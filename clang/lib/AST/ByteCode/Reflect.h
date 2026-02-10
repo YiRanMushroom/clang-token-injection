@@ -44,6 +44,14 @@ public:
        << ")";
   }
   APValue toAPValue(const ASTContext &Ctx) const { return APValue(Value); }
+
+  std::string toDiagnosticString(const ASTContext &) const {
+    // FIXME: Properly implement.
+    std::string Str;
+    llvm::raw_string_ostream OS(Str);
+    print(OS);
+    return Str;
+  }
 };
 
 inline llvm::raw_ostream &operator<<(llvm::raw_ostream &OS, const Reflect &R) {
