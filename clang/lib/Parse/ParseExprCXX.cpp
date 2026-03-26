@@ -1235,9 +1235,8 @@ bool Parser::isLambdaSpecifier() {
          (Tok.is(tok::l_square) && NextToken().is(tok::l_square));
 }
 
-ExprResult
-Parser::ParseLambdaExpressionAfterIntroducer(LambdaIntroducer &Intro,
-                                             SourceLocation ConstevalBlockStart) {
+ExprResult Parser::ParseLambdaExpressionAfterIntroducer(
+    LambdaIntroducer &Intro, SourceLocation ConstevalBlockStart) {
   assert(!ConstevalBlockStart.isValid() || Tok.is(tok::l_brace));
   SourceLocation LambdaBeginLoc = Intro.Range.getBegin();
   if (getLangOpts().HLSL)
