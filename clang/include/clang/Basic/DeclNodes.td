@@ -103,6 +103,7 @@ def FriendTemplate : DeclNode<Friend>;
 def StaticAssert : DeclNode<Decl>;
 def ExplicitInstantiation : DeclNode<Decl>;
 def CXXExpansionStmt : DeclNode<Decl>, DeclContext;
+def ConstevalBlock : DeclNode<Decl>;
 def Block : DeclNode<Decl, "blocks">, DeclContext;
 def OutlinedFunction : DeclNode<Decl>, DeclContext;
 def Captured : DeclNode<Decl>, DeclContext;

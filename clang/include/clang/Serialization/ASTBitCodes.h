@@ -1484,6 +1484,8 @@ enum DeclCode {
 
   /// A C++ expansion statement.
   DECL_EXPANSION_STMT,
+  /// A ConstevalBlockDecl record.
+  DECL_CONSTEVAL_BLOCK,
 
   /// A record containing CXXBaseSpecifiers.
   DECL_CXX_BASE_SPECIFIERS,
