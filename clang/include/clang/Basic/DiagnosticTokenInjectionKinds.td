@@ -17,9 +17,9 @@ let CategoryName = "Token Injection Issue" in {
 
 // Options.
 def err_ti_option_requires_cxx26 : Error<
-  "%0 requires -std=c++26 or later">;
+  "'%0' requires '-std=c++26' or later">;
 def err_ti_option_not_in_objc : Error<
-  "%0 is not supported in Objective-C or Objective-C++">;
+  "'%0' is not supported in Objective-C or Objective-C++">;
 
 // Test-only hooks (-fti-test-hooks).
 def err_ti_test_hook_failed : Error<"token injection test hook: %0">;
