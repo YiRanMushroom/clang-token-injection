@@ -10944,20 +10944,21 @@ ASTNodeImporter::ImportAPValue(const APValue &FromValue) {
     break;
   }
   case APValue::Reflection: {
-    switch (FromValue.getReflectionOperandKind()) {
+    ReflectionValue From = FromValue.getReflection();
+    switch (From.getKind()) {
     case ReflectionKind::Null:
-      Result = APValue(ReflectionKind::Null, nullptr);
+      Result = APValue(ReflectionValue());
       break;
     case ReflectionKind::Type: {
-      auto *FromTSI =
-          const_cast<TypeSourceInfo *>(static_cast<const TypeSourceInfo *>(
-              FromValue.getReflectionOpaqueOperand()));
-      TypeSourceInfo *ToTSI = importChecked(Err, FromTSI);
+      QualType ToType = importChecked(Err, From.castAsType());
       if (Err)
         return std::move(Err);
-      Result = APValue(ReflectionKind::Type, ToTSI);
+      Result = APValue(ReflectionValue::makeType(ToType));
       break;
     }
+    default:
+      // TODO(Reflection): import the remaining kinds.
+      return llvm::make_error<ASTImportError>(ASTImportError::UnsupportedConstruct);
     }
     break;
   }

@@ -1988,6 +1988,15 @@ CXXReflectExpr *CXXReflectExpr::Create(ASTContext &C,
   return new (C) CXXReflectExpr(C, CaretCaretLoc, TSI);
 }
 
+ReflectionValue CXXReflectExpr::getReflection() const {
+  switch (Kind) {
+  case ReflectionKind::Type:
+    return ReflectionValue::makeType(getTypeSourceInfo()->getType());
+  default:
+    llvm_unreachable("unexpected reflect-expression operand kind");
+  }
+}
+
 CXXReflectExpr *CXXReflectExpr::CreateEmpty(ASTContext &C) {
   return new (C) CXXReflectExpr(EmptyShell());
 }

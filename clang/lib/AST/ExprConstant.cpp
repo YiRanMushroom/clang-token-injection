@@ -11447,8 +11447,7 @@ bool ReflectionEvaluator::VisitCXXReflectExpr(const CXXReflectExpr *E) {
     return false;
   }
   case ReflectionKind::Type: {
-    APValue ReflectionValue(ReflectionKind::Type, E->getOpaqueValue());
-    return Success(ReflectionValue, E);
+    return Success(APValue(E->getReflection()), E);
   }
   }
   assert(false && "unknown or unimplemented reflection entities");
@@ -11456,7 +11455,7 @@ bool ReflectionEvaluator::VisitCXXReflectExpr(const CXXReflectExpr *E) {
 }
 
 bool ReflectionEvaluator::ZeroInitialization(const Expr *E) {
-  Result = APValue(ReflectionKind::Null, /*Operand=*/nullptr);
+  Result = APValue(ReflectionValue());
   return true;
 }
 
@@ -11477,7 +11476,7 @@ static bool EvaluateReflectionMetafunctionBuiltin(EvalInfo &Info,
     if (!EvaluateReflection(E->getArg(0), Reflection, Info))
       return false;
     Result = APValue(Info.Ctx.MakeIntValue(
-        Reflection.getReflectionOperandKind() == ReflectionKind::Type,
+        Reflection.getReflectionKind() == ReflectionKind::Type,
         E->getType()));
     return true;
   }

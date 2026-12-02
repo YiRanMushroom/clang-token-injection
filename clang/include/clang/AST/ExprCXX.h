@@ -5597,7 +5597,9 @@ public:
   /// Returns location of the '^^'-operator.
   SourceLocation getOperatorLoc() const { return CaretCaretLoc; }
   ReflectionKind getKind() const { return Kind; }
-  const void *getOpaqueValue() const { return Operand.getOpaqueValue(); }
+  /// The reflection this expression designates (for a dependent operand, the
+  /// dependent type).
+  ReflectionValue getReflection() const;
   const TypeSourceInfo *getTypeSourceInfo() const {
     return cast<const TypeSourceInfo *>(Operand);
   }

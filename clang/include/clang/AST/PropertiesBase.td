@@ -619,12 +619,12 @@ def ReflectionKind : EnumPropertyType<"ReflectionKind">;
 
 let Class = PropertyTypeCase<APValue, "Reflection"> in {
   def : Property<"reflectionKind", ReflectionKind> {
-    let Read = [{ node.getReflectionOperandKind() }];
+    let Read = [{ node.getReflectionKind() }];
   }
   def : Property<"reflectionType", QualType> {
     let Conditional = [{ reflectionKind == ReflectionKind::Type }];
     let Read = [{
-      static_cast<const TypeSourceInfo *>(node.getReflectionOpaqueOperand())->getType()
+      node.getReflection().castAsType()
     }];
   }
   def : Creator<[{
@@ -632,9 +632,11 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
     // TODO(Reflection): Add support for TypeSourceInfo, NamespaceReference
     // TemplateReference and DeclRefExpr
     case ReflectionKind::Null:
-      return APValue(reflectionKind, nullptr);
+      return APValue(ReflectionValue());
     case ReflectionKind::Type:
-      return APValue(reflectionKind, ctx.getTrivialTypeSourceInfo(*reflectionType));
+      return APValue(ReflectionValue::makeType(*reflectionType));
+    default:
+      break;
     }
     llvm_unreachable("unimplemented or unknow reflection entities");
   }]>;

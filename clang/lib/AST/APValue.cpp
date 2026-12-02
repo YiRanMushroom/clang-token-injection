@@ -433,8 +433,7 @@ APValue::APValue(const APValue &RHS)
     setAddrLabelDiff(RHS.getAddrLabelDiffLHS(), RHS.getAddrLabelDiffRHS());
     break;
   case Reflection:
-    MakeReflection(RHS.getReflectionOperandKind(),
-                   RHS.getReflectionOpaqueOperand());
+    MakeReflection(RHS.getReflection());
     break;
   }
 }
@@ -491,8 +490,6 @@ void APValue::DestroyDataAndMakeUninit() {
     ((MemberPointerData *)(char *)&Data)->~MemberPointerData();
   else if (Kind == AddrLabelDiff)
     ((AddrLabelDiffData *)(char *)&Data)->~AddrLabelDiffData();
-  else if (Kind == Reflection)
-    ((ReflectionData *)(char *)&Data)->~ReflectionData();
   Kind = None;
   AllowConstexprUnknown = false;
 }
@@ -549,46 +546,6 @@ void APValue::swap(APValue &RHS) {
 static void profileIntValue(llvm::FoldingSetNodeID &ID, const llvm::APInt &V) {
   for (unsigned I = 0, N = V.getBitWidth(); I < N; I += 32)
     ID.AddInteger((uint32_t)V.extractBitsAsZExtValue(std::min(32u, N - I), I));
-}
-
-/// Unwrap reflected type for profiling
-static void profileTypeReflection(llvm::FoldingSetNodeID &ID, QualType QT) {
-  // TODO(Reflection)
-
-  if (isTypeAliasAsReflectionName(QT)) {
-    ID.AddBoolean(true);
-    if (const auto *TDT = dyn_cast<TypedefType>(QT.getTypePtr())) {
-      ID.AddPointer(TDT->getDecl()->getCanonicalDecl());
-    } else {
-      const auto *TST = cast<TemplateSpecializationType>(QT.getTypePtr());
-      auto *TD = cast<TypeAliasTemplateDecl>(
-          TST->getTemplateName().getAsTemplateDecl()->getCanonicalDecl());
-      const ASTContext &Ctx = TD->getASTContext();
-      // Alias identity depends on the template and arguments.
-      TemplateSpecializationType::Profile(
-          ID, ElaboratedTypeKeyword::None, TemplateName(TD),
-          TST->template_arguments(), /*Underlying=*/QualType(), Ctx);
-    }
-    return;
-  }
-
-  ID.AddBoolean(false);
-  QT.getCanonicalType().Profile(ID);
-}
-
-static void profileReflection(llvm::FoldingSetNodeID &ID, APValue V) {
-  ID.AddInteger(static_cast<int>(V.getReflectionOperandKind()));
-  switch (V.getReflectionOperandKind()) {
-  case ReflectionKind::Null:
-    return;
-  case ReflectionKind::Type: {
-    const TypeSourceInfo *Info =
-        static_cast<const TypeSourceInfo *>(V.getReflectionOpaqueOperand());
-    profileTypeReflection(ID, Info->getType());
-    return;
-  }
-  }
-  assert(false && "unknown or unimplemented reflection entities");
 }
 
 void APValue::Profile(llvm::FoldingSetNodeID &ID) const {
@@ -738,7 +695,7 @@ void APValue::Profile(llvm::FoldingSetNodeID &ID) const {
       ID.AddPointer(D);
     return;
   case Reflection:
-    profileReflection(ID, *this);
+    getReflection().Profile(ID);
     return;
   }
 
@@ -1089,17 +1046,7 @@ void APValue::printPretty(raw_ostream &Out, const PrintingPolicy &Policy,
     Out << "&&" << getAddrLabelDiffRHS()->getLabel()->getName();
     return;
   case APValue::Reflection:
-    switch (getReflectionOperandKind()) {
-    case ReflectionKind::Null:
-      Out << "std::meta::info{}";
-      break;
-    case ReflectionKind::Type: {
-      const auto *TInfo =
-          static_cast<const TypeSourceInfo *>(getReflectionOpaqueOperand());
-      Out << "^^" << TInfo->getType().stream(Policy);
-      break;
-    }
-    }
+    getReflection().print(Out, Policy, Ctx);
     return;
   }
   llvm_unreachable("Unknown APValue kind!");

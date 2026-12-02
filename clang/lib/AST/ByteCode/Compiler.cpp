@@ -4665,7 +4665,8 @@ bool Compiler<Emitter>::VisitCXXReflectExpr(const CXXReflectExpr *E) {
     return false;
   }
   case ReflectionKind::Type: {
-    return this->emitReflectValue(E->getKind(), E->getOpaqueValue(), E);
+    ReflectionValue R = E->getReflection();
+    return this->emitReflectValue(R.getKind(), R.getOpaqueOperand(), E);
   }
   }
 
@@ -6025,8 +6026,8 @@ bool Compiler<Emitter>::visitAPValue(const APValue &Val, PrimType ValType,
   if (Val.isFloat())
     return this->emitFloat(Val.getFloat(), Info);
   if (Val.isReflection())
-    return this->emitReflectValue(Val.getReflectionOperandKind(),
-                                  Val.getReflectionOpaqueOperand(), Info);
+    return this->emitReflectValue(Val.getReflection().getKind(),
+                                  Val.getReflection().getOpaqueOperand(), Info);
 
   if (Val.isMemberPointer()) {
     if (const ValueDecl *MemberDecl = Val.getMemberPointerDecl()) {

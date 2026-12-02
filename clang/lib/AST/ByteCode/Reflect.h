@@ -17,34 +17,33 @@
 namespace clang {
 namespace interp {
 
+/// A value of type std::meta::info on the interpreter's stack: the same
+/// ReflectionValue the classic evaluator keeps in an APValue.
 class Reflect final {
 private:
-  ReflectionKind Kind;
-  const void *Operand;
+  ReflectionValue Value;
 
 public:
-  Reflect() : Kind(ReflectionKind::Null), Operand(nullptr) {}
+  Reflect() = default;
+  explicit Reflect(ReflectionValue Value) : Value(Value) {}
+  /// Used by the ReflectValue opcode, which encodes kind and operand.
   Reflect(ReflectionKind Kind, const void *Operand)
-      : Kind(Kind), Operand(Operand) {}
+      : Value(ReflectionValue::CreateUnsafe(Kind, Operand)) {}
 
-  ReflectionKind getKind() const { return Kind; }
+  ReflectionValue getValue() const { return Value; }
+  ReflectionKind getKind() const { return Value.getKind(); }
 
   ComparisonCategoryResult compare(const Reflect &RHS) const {
-    llvm::FoldingSetNodeID LID, RID;
-    APValue(Kind, Operand).Profile(LID);
-    APValue(RHS.Kind, RHS.Operand).Profile(RID);
-
-    if (LID == RID)
+    if (Value == RHS.Value)
       return ComparisonCategoryResult::Equal;
     return ComparisonCategoryResult::Unordered;
   }
 
   void print(llvm::raw_ostream &OS) const {
-    OS << "Reflect(" << Kind << ", " << Operand << ")";
+    OS << "Reflect(" << Value.getKind() << ", " << Value.getOpaqueOperand()
+       << ")";
   }
-  APValue toAPValue(const ASTContext &Ctx) const {
-    return APValue(Kind, Operand);
-  }
+  APValue toAPValue(const ASTContext &Ctx) const { return APValue(Value); }
 };
 
 inline llvm::raw_ostream &operator<<(llvm::raw_ostream &OS, const Reflect &R) {

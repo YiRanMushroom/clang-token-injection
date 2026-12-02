@@ -81,7 +81,7 @@ namespace {
 
     /// Visit a single template argument.
     void VisitTemplateArgument(const TemplateArgument &Arg);
-    void VisitReflection(ReflectionKind Kind, const void *Operand);
+    void VisitReflection(ReflectionValue R);
   };
 
   class StmtProfilerWithPointers : public StmtProfiler {
@@ -1461,8 +1461,7 @@ void StmtProfiler::VisitConstantExpr(const ConstantExpr *S) {
     // profile the reflection instead.
     HandleStmtClass(Stmt::CXXReflectExprClass);
     APValue Value = S->getAPValueResult();
-    VisitReflection(Value.getReflectionOperandKind(),
-                    Value.getReflectionOpaqueOperand());
+    VisitReflection(Value.getReflection());
     return;
   }
   // Profile exactly as the sub-expression.
@@ -2284,16 +2283,18 @@ StmtProfiler::VisitLambdaExpr(const LambdaExpr *S) {
 
 void StmtProfiler::VisitCXXReflectExpr(const CXXReflectExpr *E) {
   VisitExpr(E);
-  VisitReflection(E->getKind(), E->getOpaqueValue());
+  VisitReflection(E->getReflection());
 }
 
-void StmtProfiler::VisitReflection(ReflectionKind Kind, const void *Operand) {
-  ID.AddInteger(static_cast<int>(Kind));
-  switch (Kind) {
-  case ReflectionKind::Null:
+void StmtProfiler::VisitReflection(ReflectionValue R) {
+  if (!R.isType()) {
+    // Only types can be dependent; everything else has its value identity.
+    R.Profile(ID);
     return;
-  case ReflectionKind::Type: {
-    QualType QT = static_cast<const TypeSourceInfo *>(Operand)->getType();
+  }
+  ID.AddInteger(static_cast<int>(R.getKind()));
+  {
+    QualType QT = R.castAsType();
     if (isTypeAliasAsReflectionName(QT)) {
       ID.AddBoolean(true);
       if (const auto *TDT = dyn_cast<TypedefType>(QT.getTypePtr())) {
@@ -2311,10 +2312,7 @@ void StmtProfiler::VisitReflection(ReflectionKind Kind, const void *Operand) {
     }
     ID.AddBoolean(false);
     VisitType(QT);
-    return;
   }
-  }
-  assert(false && "unknown or unimplemented reflection entities");
 }
 
 void
