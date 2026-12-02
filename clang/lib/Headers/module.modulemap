@@ -379,3 +379,17 @@ module _Builtin_meta [system] {
   header "meta"
   export *
 }
+
+// The interface of native macro libraries. The C++ layers are textual: the
+// wire header depends on TOKEN_INJECTION_RUNTIME, and both include the
+// standard library of whatever compiler builds the library.
+module _Builtin_token_injection [system] {
+  explicit module native [extern_c] {
+    header "token_injection_native.h"
+    export *
+  }
+  explicit module cxx {
+    textual header "token_injection_native.hpp"
+    textual header "token_injection_wire.hpp"
+  }
+}
