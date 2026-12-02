@@ -132,6 +132,13 @@ struct DepCollectorPPCallbacks : public PPCallbacks {
                                     /*IsMissing=*/false);
   }
 
+  void ExternalFileDependency(StringRef FileName) override {
+    DepCollector.maybeAddDependency(
+        llvm::sys::path::remove_leading_dotslash(FileName),
+        /*FromModule=*/false, /*IsSystem=*/false, /*IsModuleFile=*/false,
+        /*IsDirectModuleImport=*/false, /*IsMissing=*/false);
+  }
+
   void EndOfMainFile() override {
     DepCollector.finishedMainFile(PP.getDiagnostics());
   }

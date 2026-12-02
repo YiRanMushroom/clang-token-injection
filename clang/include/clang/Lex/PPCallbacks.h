@@ -384,6 +384,13 @@ public:
                           OptionalFileEntryRef File,
                           SrcMgr::CharacteristicKind FileType);
 
+  /// Hook called when the compilation comes to depend on a file that is not
+  /// read as source: a native macro library it loads, or a file a native
+  /// macro reads (token injection). Dependency output lists it like an
+  /// included file.
+  /// \param FileName The file as it was opened.
+  virtual void ExternalFileDependency(StringRef FileName) {}
+
   /// Hook called when a source range is skipped.
   /// \param Range The SourceRange that was skipped. The range begins at the
   /// \#if/\#else directive and ends after the \#endif/\#else directive.
@@ -661,6 +668,11 @@ public:
   void HasInclude(SourceLocation Loc, StringRef FileName, bool IsAngled,
                   OptionalFileEntryRef File,
                   SrcMgr::CharacteristicKind FileType) override;
+
+  void ExternalFileDependency(StringRef FileName) override {
+    First->ExternalFileDependency(FileName);
+    Second->ExternalFileDependency(FileName);
+  }
 
   void PragmaOpenCLExtension(SourceLocation NameLoc, const IdentifierInfo *Name,
                              SourceLocation StateLoc, unsigned State) override {
