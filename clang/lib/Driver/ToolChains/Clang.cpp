@@ -4420,6 +4420,22 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
   // The default depends on the language standard.
   Args.AddLastArg(CmdArgs, options::OPT_fchar8__t, options::OPT_fno_char8__t);
 
+  // Token injection (experimental).
+  Args.addOptInFlag(CmdArgs, options::OPT_ftoken_injection,
+                    options::OPT_fno_token_injection);
+  Args.addOptInFlag(CmdArgs, options::OPT_fproc_macro,
+                    options::OPT_fno_proc_macro);
+  Args.AddLastArg(CmdArgs, options::OPT_fmacro_lookup_EQ);
+  Args.addOptInFlag(CmdArgs, options::OPT_ftoken_reflections,
+                    options::OPT_fno_token_reflections);
+  Args.addOptInFlag(CmdArgs, options::OPT_fdecorators,
+                    options::OPT_fno_decorators);
+  Args.addOptInFlag(CmdArgs, options::OPT_fsplice_ctor_dtor,
+                    options::OPT_fno_splice_ctor_dtor);
+  Args.addOptInFlag(CmdArgs, options::OPT_fnative_call,
+                    options::OPT_fno_native_call);
+  Args.AddAllArgs(CmdArgs, options::OPT_fnative_macro_lib_EQ);
+
   if (const Arg *A = Args.getLastArg(options::OPT_fshort_wchar,
                                      options::OPT_fno_short_wchar)) {
     if (A->getOption().matches(options::OPT_fshort_wchar)) {

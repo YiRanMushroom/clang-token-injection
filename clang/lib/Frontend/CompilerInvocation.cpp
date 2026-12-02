@@ -15,6 +15,7 @@
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticDriver.h"
 #include "clang/Basic/DiagnosticFrontend.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/DiagnosticOptions.h"
 #include "clang/Basic/FileSystemOptions.h"
 #include "clang/Basic/LLVM.h"
@@ -612,6 +613,31 @@ static bool FixupInvocation(CompilerInvocation &Invocation,
   if (Args.hasArg(OPT_freflection) && !LangOpts.CPlusPlus26) {
     Diags.Report(diag::err_drv_reflection_requires_cxx26)
         << Args.getLastArg(options::OPT_freflection)->getAsString(Args);
+  }
+
+  // Token injection: every option implies -ftoken-injection, which implies
+  // -freflection (as in the GCC implementation).
+  if (!LangOpts.NativeMacroLibs.empty())
+    LangOpts.NativeCall = true;
+  if (LangOpts.ProcMacro || LangOpts.TokenReflections || LangOpts.Decorators ||
+      LangOpts.NativeCall || LangOpts.TokenInjectionTestHooks)
+    LangOpts.TokenInjection = true;
+  if (LangOpts.TokenInjection || LangOpts.SpliceCtorDtor) {
+    if (!LangOpts.CPlusPlus26) {
+      const Arg *A = Args.getLastArg(
+          OPT_ftoken_injection, OPT_fproc_macro, OPT_ftoken_reflections,
+          OPT_fdecorators, OPT_fnative_call, OPT_fnative_macro_lib_EQ,
+          OPT_fsplice_ctor_dtor, OPT_fti_test_hooks);
+      Diags.Report(diag::err_ti_option_requires_cxx26)
+          << (A ? A->getAsString(Args) : "-ftoken-injection");
+    }
+    LangOpts.Reflection = true;
+  }
+  if (LangOpts.Decorators && LangOpts.ObjC) {
+    // Decorators are not available in Objective-C or Objective-C++: '@'
+    // keeps its Objective-C meaning there.
+    Diags.Report(diag::err_ti_option_not_in_objc) << "-fdecorators";
+    LangOpts.Decorators = false;
   }
 
   LangOpts.NamedLoops =

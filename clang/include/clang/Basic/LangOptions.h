@@ -341,6 +341,14 @@ public:
     ExtendTo64
   };
 
+  /// Which macro a raw-token macro call name!(...) names (-fmacro-lookup=).
+  enum class MacroLookupKind {
+    /// Friend macros of the class of the receiver and expression macros.
+    Full,
+    /// Only the macros that ordinary lookup of the name finds.
+    Lexical,
+  };
+
   enum class GPUDefaultStreamKind {
     /// Legacy default stream
     Legacy,
@@ -557,6 +565,9 @@ public:
 
   /// A list of all -fno-builtin-* function names (e.g., memset).
   std::vector<std::string> NoBuiltinFuncs;
+
+  /// Libraries of native metafunctions (-fnative-macro-lib=).
+  std::vector<std::string> NativeMacroLibs;
 
   /// A prefix map for __FILE__, __BASE_FILE__ and __builtin_FILE().
   std::map<std::string, std::string, std::greater<std::string>> MacroPrefixMap;

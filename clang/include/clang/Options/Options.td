@@ -4199,6 +4199,64 @@ defm reflection : BoolFOption<"reflection",
   PosFlag<SetTrue, [], [CC1Option],
           "Enable C++26 reflection">,
   NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
+
+// Token injection (experimental). The spellings match the GCC implementation.
+// The implications (each option implies -ftoken-injection, which implies
+// -freflection) are applied in CompilerInvocation, not by marshalling.
+let Visibility = [ClangOption, CC1Option] in {
+defm token_injection : BoolFOption<"token-injection",
+  LangOpts<"TokenInjection">, DefaultFalse,
+  PosFlag<SetTrue, [], [], "Enable experimental token sequences and token "
+          "injection (implies -freflection)">,
+  NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
+defm proc_macro : BoolFOption<"proc-macro",
+  LangOpts<"ProcMacro">, DefaultFalse,
+  PosFlag<SetTrue, [], [], "Enable experimental raw-token macro calls "
+          "name!(...) (implies -ftoken-injection)">,
+  NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
+def fmacro_lookup_EQ : Joined<["-"], "fmacro-lookup=">, Group<f_Group>,
+  HelpText<"Which macro a call name!(...) names: full (friend macros of the "
+           "class of the receiver, expression macros) or lexical (only what "
+           "ordinary lookup of the name finds)">,
+  Values<"full,lexical">, NormalizedValuesScope<"LangOptions::MacroLookupKind">,
+  NormalizedValues<["Full", "Lexical"]>,
+  MarshallingInfoEnum<LangOpts<"MacroLookup">, "Full">,
+  ShouldParseIf<cplusplus.KeyPath>;
+defm token_reflections : BoolFOption<"token-reflections",
+  LangOpts<"TokenReflections">, DefaultFalse,
+  PosFlag<SetTrue, [], [], "Enable experimental token reflections "
+          "(implies -ftoken-injection)">,
+  NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
+defm decorators : BoolFOption<"decorators",
+  LangOpts<"Decorators">, DefaultFalse,
+  PosFlag<SetTrue, [], [], "Enable experimental decorators @d on "
+          "declarations (implies -ftoken-injection; not available in "
+          "Objective-C)">,
+  NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
+def fmetaclass : Flag<["-"], "fmetaclass">, Group<f_Group>, Alias<fdecorators>,
+  HelpText<"Same as -fdecorators (the spelling of the GCC implementation)">;
+defm splice_ctor_dtor : BoolFOption<"splice-ctor-dtor",
+  LangOpts<"SpliceCtorDtor">, DefaultFalse,
+  PosFlag<SetTrue, [], [], "Allow reflections of constructors and destructors "
+          "to be spliced in calls (implies -freflection)">,
+  NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
+defm native_call : BoolFOption<"native-call",
+  LangOpts<"NativeCall">, DefaultFalse,
+  PosFlag<SetTrue, [], [], "Enable experimental std::meta::native_call "
+          "(implies -ftoken-injection)">,
+  NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
+def fnative_macro_lib_EQ : Joined<["-"], "fnative-macro-lib=">, Group<f_Group>,
+  MetaVarName<"<path>">,
+  HelpText<"Load a library of native metafunctions for std::meta::native_call "
+           "(implies -fnative-call)">,
+  MarshallingInfoStringVector<LangOpts<"NativeMacroLibs">>,
+  ShouldParseIf<cplusplus.KeyPath>;
+} // let Visibility = [ClangOption, CC1Option]
+def fti_test_hooks : Flag<["-"], "fti-test-hooks">,
+  Visibility<[CC1Option]>,
+  HelpText<"Enable test-only token injection hooks (implies -ftoken-injection)">,
+  MarshallingInfoFlag<LangOpts<"TokenInjectionTestHooks">>,
+  ShouldParseIf<cplusplus.KeyPath>;
 defm sized_deallocation : BoolFOption<"sized-deallocation",
   LangOpts<"SizedDeallocation">, Default<cpp14.KeyPath>,
   PosFlag<SetTrue, [], [], "Enable C++14 sized global deallocation functions">,

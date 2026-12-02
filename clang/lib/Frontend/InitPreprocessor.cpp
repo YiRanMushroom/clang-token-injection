@@ -770,6 +770,14 @@ static void InitializeCPlusPlusFeatureTestMacros(const LangOptions &LangOpts,
   if (LangOpts.Reflection)
     Builder.defineMacro("__CLANG_CXX_REFLECTION__");
 
+  // Token injection (experimental); the values match the GCC implementation.
+  if (LangOpts.TokenInjection)
+    Builder.defineMacro("__cpp_impl_token_injection", "202410L");
+  if (LangOpts.TokenReflections)
+    Builder.defineMacro("__cpp_impl_token_reflections", "202611L");
+  if (LangOpts.Decorators)
+    Builder.defineMacro("__cpp_impl_metaclass", "202612L");
+
   if (LangOpts.Char8)
     Builder.defineMacro("__cpp_char8_t", "202207L");
   Builder.defineMacro("__cpp_impl_destroying_delete", "201806L");
