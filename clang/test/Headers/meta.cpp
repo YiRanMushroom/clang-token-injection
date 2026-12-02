@@ -104,11 +104,11 @@ auto *fp = &meta_is_type;
 // builtin-error@-4 {{cannot take address of consteval function '__builtin_meta_is_type' outside of an immediate invocation}}
 
 consteval void test_fail() {
-  static_assert(meta_is_type(^^S)); // expected-error {{unknown or unimplemented reflectable entity}}
+  static_assert(meta_is_type(^^S));
   static_assert(!meta_is_type(^^A)); // expected-error {{unknown or unimplemented reflectable entity}}
-  static_assert(meta_is_type(^^int*)); // expected-error {{unknown or unimplemented reflectable entity}}
-  static_assert(meta_is_type(^^int&)); // expected-error {{unknown or unimplemented reflectable entity}}
-  static_assert(meta_is_type(^^int[3])); // expected-error {{unknown or unimplemented reflectable entity}}
+  static_assert(meta_is_type(^^int*));
+  static_assert(meta_is_type(^^int&));
+  static_assert(meta_is_type(^^int[3]));
 }
 
 consteval bool test_with_no_arg() {
