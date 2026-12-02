@@ -1,0 +1,24 @@
+// Converted from gcc/testsuite/g++.dg/token-injection/report-tokens.C by dg2lit.py
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// P3294R2 §4.6 — __report_tokens(e) prints a token sequence during constant evaluation
+
+#include <meta>
+#include <string_view>
+using namespace std::literals;
+
+constexpr auto t1 = ^^{ c = };
+constexpr auto t2 = ^^{ a + b; };
+
+// TODO(diag): output format and stream are not specified by the paper; the
+// patterns assume a note at the call site containing the token spellings.
+consteval {
+  __report_tokens(^^{ \tokens(t1) \tokens(t2) });   // expected-note {{c = a + b;}}
+}
+
+consteval {
+  __report_tokens(^^{ int \id("get_"sv, 1) = \(42); });   // expected-note {{get_1}}
+}
+
+consteval {
+  __report_tokens(^^{ });   // expected-note {{}}
+}

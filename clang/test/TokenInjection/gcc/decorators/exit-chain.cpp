@@ -1,0 +1,71 @@
+// Converted from gcc/testsuite/g++.dg/decorators/exit-chain.C by dg2lit.py
+// REQUIRES: token-injection-run
+// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// RUN: %t
+// @value_check @value: value runs first on the open class (remove +
+// add_members); value_check checks what it did and keeps the class.
+
+#include <meta>
+#include <compare>
+#include <type_traits>
+
+// @value on the open class: its data members are replaced with private
+// `name_` members, and a constructor from all of them, getters and
+// defaulted comparisons are added (remove + add_members).
+consteval std::meta::decorator_result value(std::meta::info cls) {
+  auto ctx = std::meta::access_context::unchecked();
+  auto name = std::meta::id(has_template_arguments(cls) ? identifier_of(template_of(cls)) : identifier_of(cls));
+  std::meta::token_sequence data = ^^{ };
+  std::meta::token_sequence getters = ^^{ };
+  auto params = std::meta::list_builder(^^{ , });
+  auto inits = std::meta::list_builder(^^{ , });
+  for (auto m : nonstatic_data_members_of(cls, ctx)) {
+    auto id = std::meta::id(identifier_of(m));
+    auto member = std::meta::id(identifier_of(m), "_");
+    data += ^^{ \(type_of(m)) \(member); };
+    getters += ^^{ constexpr const \(type_of(m))& \(id)() const { return \(member); } };
+    params += ^^{ \(type_of(m)) \(id) };
+    inits += ^^{ \(member)(\(id)) };
+    std::meta::remove(m);
+  }
+  return std::meta::add_members(^^{
+  private:
+    \(data)
+  public:
+    constexpr \(name)(\(params)) : \(inits) {}
+    \(getters)
+    constexpr bool operator==(const \(name)&) const = default;
+    constexpr auto operator<=>(const \(name)&) const = default;
+  });
+}
+// Asserts that its input is a value class (comparable, every data member
+// private) and keeps it.
+consteval std::meta::decorator_result value_check(std::meta::info proto) {
+  auto ctx = std::meta::access_context::unchecked();
+  bool eq = false;
+  for (auto m : members_of(proto, ctx))
+    if (is_operator_function(m) and operator_of(m) == std::meta::operators::op_equals_equals)
+      eq = true;
+  if (not eq)
+    throw "value_check: no operator==";
+  for (auto m : nonstatic_data_members_of(proto, ctx))
+    if (not is_private(m))
+      throw "value_check: public data member";
+  return std::meta::keep();
+}
+
+@value_check @value struct Money {
+  long cents;
+  int currency;
+};
+
+static_assert(std::is_constructible_v<Money, long, int>);
+static_assert(Money(150, 1).cents() == 150);
+static_assert(Money(1, 1) < Money(2, 1));
+static_assert(identifier_of(^^Money) == "Money");
+
+int main() {
+  Money m(250, 978);
+  if (m.cents() != 250 or m.currency() != 978 or m != Money(250, 978))
+    __builtin_abort();
+}

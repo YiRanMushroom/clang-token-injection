@@ -1,0 +1,30 @@
+// Converted from gcc/testsuite/g++.dg/token-injection/receiver-neg-flag-off.C by dg2lit.py
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// P4380R1 §3.10, project form (receiver macro) — obj.name!(...) and ptr->name!(...) are recognised only with -fproc-macro
+// PROJECT DESIGN.  The functions themselves are ordinary consteval functions
+// and need only -ftoken-injection; the `!` syntax needs -fproc-macro.
+
+#include <meta>
+
+consteval auto twice(std::meta::token_sequence receiver, std::meta::token_sequence)
+    -> std::meta::token_sequence {
+  return ^^{ ((\(receiver)).m * 2) };
+}
+
+struct S { int m; };
+constexpr S x{1};
+constexpr const S* p = &x;
+
+// Calling the function directly is fine without the flag.
+static_assert(twice(^^{ x }, ^^{ }) == ^^{ ((x).m * 2) });
+
+constexpr int a = x.twice!();
+constexpr int b = p->twice!();
+constexpr int c = x.m!();
+constexpr int d = twice!(x);
+
+// expected-error@-5 {{'const struct S' has no member named 'twice'}}
+// expected-error@-5 {{'const struct S' has no member named 'twice'}}
+// expected-error@-5 {{expected ',' or ';' before '!' token}}
+// expected-error-re@-5 {{invalid conversion from 'std::meta::token_sequence {{....}}std::meta::toke}}
+// expected-error-re@-6 {{conversion from pointer type 'std::meta::token_sequence {{....}}std::meta:}}

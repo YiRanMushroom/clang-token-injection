@@ -1,0 +1,14 @@
+// Converted from gcc/testsuite/g++.dg/token-injection/interp-parens-mandatory.C by dg2lit.py
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// P3294R2 §4.2 — parentheses are mandatory on every interpolator; a stray backslash is an error
+
+#include <meta>
+
+constexpr int x = 1;
+constexpr auto ts = ^^{ a };
+
+constexpr auto t1 = ^^{ \x };          // expected-error {{}}
+constexpr auto t2 = ^^{ \ (x) \ };     // expected-error {{}}
+constexpr auto t3 = ^^{ \id };         // expected-error {{}}
+constexpr auto t4 = ^^{ \tokens ts };  // expected-error {{}}
+constexpr auto t5 = ^^{ \unknown(x) }; // expected-error {{}}

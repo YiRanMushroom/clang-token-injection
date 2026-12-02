@@ -1,0 +1,51 @@
+// Converted from gcc/testsuite/g++.dg/token-injection/template-neg.C by dg2lit.py
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// M6 — injection at instantiation: what does not work, and that errors carry both the instantiation and the injection context
+
+#include <meta>
+
+// The block's access applies to what it injects.
+template <class T> class Acc {
+  consteval { queue_injection(^^{ T priv() const { return 1; } }); }	// expected-note {{declared private here}}
+public:
+  consteval { queue_injection(^^{ T pub() const { return priv(); } }); }
+};
+int a1 = Acc<int>().pub();
+int a2 = Acc<int>().priv();	// expected-error {{is private within this context}}
+
+// Template parameter packs and function parameter packs are not visible by
+// name in injected tokens.
+template <class... Ts> struct Pk {
+  consteval { queue_injection(^^{ static constexpr int n = sizeof...(Ts); }); }	// expected-error {{'Ts' has not been declared}}
+  // expected-note@-1 {{in token sequence injected here}}
+};
+int pk = Pk<int, char>::n;	// expected-note {{required from here}}
+
+template <class... Ts> int fp(Ts... ts) {
+  consteval { queue_injection(^^{ return (ts + ...); }); }	// expected-error {{}}
+  // expected-note@-1 {{in token sequence injected here}}
+}
+int fpv = fp(1, 2);
+
+// A break outside a loop stays an error (inside one: template-loop-context.C).
+template <class T> int lp(T n) {
+  if (n) { consteval { queue_injection(^^{ break; }); } }	// expected-error {{break statement not within loop or switch}}
+  // expected-note@-1 {{in token sequence injected here}}
+  return 0;
+}
+int lpv = lp(1);
+
+// Ill-formed tokens are a hard error of the instantiation.
+template <class T> struct Bad {
+  consteval { queue_injection(^^{ typename T::type m; }); }	// expected-error {{is not a class, namespace, or enumeration}}
+  // expected-note@-1 {{in token sequence injected here}}
+};
+Bad<int> bad;
+struct HasType { using type = int; };
+Bad<HasType> good;
+
+// A template that is never instantiated queues nothing.
+template <class U>
+struct Unused {
+  consteval { queue_injection(^^{ this is never parsed }); }
+};

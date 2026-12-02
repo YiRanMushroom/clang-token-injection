@@ -1,0 +1,25 @@
+// Converted from gcc/testsuite/g++.dg/token-injection/inject-no-repreprocess.C by dg2lit.py
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// P4380R1 §2 — token sequences operate after preprocessing: a macro name captured alone is just an identifier at injection
+
+#include <meta>
+
+#define PLUS_ONE(x) ((x) + 1)
+
+// Expanded when written: fine.
+consteval { queue_injection(^^{ constexpr int a = PLUS_ONE(1); }); }
+static_assert(a == 2);
+
+// Not followed by `(`, so the function-like macro is not invoked here; the
+// identifier token is captured.
+// TODO(diag): the undeclared-name error is expected at this token (§2.11), once
+// per injection below.
+constexpr auto name_only = ^^{ PLUS_ONE };   // expected-error {{}}
+constexpr auto call = ^^{ constexpr int b = \(name_only) (1); };
+
+// `PLUS_ONE` is looked up as an ordinary (undeclared) name here.
+consteval { queue_injection(call); }   // expected-note {{injected here}}
+
+// The same through the + operator.
+constexpr auto call2 = ^^{ constexpr int c = } + name_only + ^^{ (1); };
+consteval { queue_injection(call2); }  // expected-note {{injected here}}
