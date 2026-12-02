@@ -337,6 +337,14 @@ set(utility_files
   mm_malloc.h
 )
 
+# The interface of native macro libraries (std::meta::native_call): included
+# by the libraries, which are built for the host by any C or C++ compiler.
+set(token_injection_files
+  token_injection_native.h
+  token_injection_native.hpp
+  token_injection_wire.hpp
+)
+
 set(files
   ${core_files}
   ${arm_common_files}
@@ -359,6 +367,7 @@ set(files
   ${webassembly_files}
   ${windows_only_files}
   ${utility_files}
+  ${token_injection_files}
   )
 
 set(cuda_wrapper_files
@@ -595,7 +604,8 @@ add_dependencies("clang-resource-headers"
                  "openmp-resource-headers"
                  "llvm-libc-resource-headers"
                  "windows-resource-headers"
-                 "utility-resource-headers")
+                 "utility-resource-headers"
+                 "token-injection-resource-headers")
 
 # Core/common headers
 add_header_target("core-resource-headers" ${core_files})
@@ -627,6 +637,7 @@ add_header_target("openmp-resource-headers" ${openmp_wrapper_files})
 add_header_target("llvm-offload-resource-headers" ${llvm_libc_wrapper_files})
 add_header_target("windows-resource-headers" ${windows_only_files})
 add_header_target("utility-resource-headers" ${utility_files})
+add_header_target("token-injection-resource-headers" ${token_injection_files})
 
 get_clang_resource_dir(header_install_dir SUBDIR include)
 target_include_directories(clang-resource-headers INTERFACE
@@ -882,6 +893,12 @@ install(
   DESTINATION ${header_install_dir}
   EXCLUDE_FROM_ALL
   COMPONENT windows-resource-headers)
+
+install(
+  FILES ${token_injection_files}
+  DESTINATION ${header_install_dir}
+  EXCLUDE_FROM_ALL
+  COMPONENT token-injection-resource-headers)
 #############################################################
 
 if (NOT LLVM_ENABLE_IDE)
@@ -953,6 +970,9 @@ if (NOT LLVM_ENABLE_IDE)
   add_llvm_install_targets(install-utility-resource-headers
                            DEPENDS utility-resource-headers
                            COMPONENT utility-resource-headers)
+  add_llvm_install_targets(install-token-injection-resource-headers
+                           DEPENDS token-injection-resource-headers
+                           COMPONENT token-injection-resource-headers)
 endif()
 
 source_group("Clang Runtime Headers" FILES ${files})
