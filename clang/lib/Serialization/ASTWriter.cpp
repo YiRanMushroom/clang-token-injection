@@ -7740,10 +7740,12 @@ static bool refersToExpressionObject(const APValue &V) {
 
 /// Whether the evaluated value \p V of a variable of type \p T is stored in the
 /// AST file, so that a reader takes it instead of evaluating the initializer
-/// again: integer and floating-point values (as always), and values with a
-/// reflection constituent (P2996): evaluating those again would run without
-/// Sema and at another point of the program, where a reflection query answers
-/// differently or cannot run at all. Not a value that refers to an
+/// again: integer and floating-point values (as always), and consteval-only
+/// values (P4101: a reflection, or a pointer or reference to an immediate object
+/// or function, such as a span over the array of define_static_array of
+/// reflections): evaluating those again would run without Sema and at another
+/// point of the program, where a reflection query answers differently or
+/// cannot run at all. Not a value that refers to an
 /// expression's object (refersToExpressionObject) or that has a token sequence
 /// constituent, which the APValue serialization cannot represent yet (token
 /// injection, T6-SEQ). Other values are evaluated again by the reader, as
@@ -7756,18 +7758,16 @@ static bool shouldStoreEvaluatedValue(const ASTContext &Ctx, const APValue &V,
     return true;
   if (V.isAbsent() || refersToExpressionObject(V))
     return false;
-  bool HasReflection = false, HasTokenSequence = false;
+  bool IsConstevalOnly = false, HasTokenSequence = false;
   visitConstevalOnlyConstituents(
       Ctx, V, T, [&](const ConstevalOnlyConstituent &C) {
-        if (C.Kind == ConstevalOnlyKind::Reflection) {
-          HasReflection = true;
-          if (C.Value->getReflection().getKind() ==
-              ReflectionKind::TokenSequence)
-            HasTokenSequence = true;
-        }
+        IsConstevalOnly = true;
+        if (C.Kind == ConstevalOnlyKind::Reflection &&
+            C.Value->getReflection().getKind() == ReflectionKind::TokenSequence)
+          HasTokenSequence = true;
         return true;
       });
-  return HasReflection && !HasTokenSequence;
+  return IsConstevalOnly && !HasTokenSequence;
 }
 
 void ASTRecordWriter::AddVarDeclInit(const VarDecl *VD) {

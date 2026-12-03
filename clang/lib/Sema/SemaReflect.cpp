@@ -204,10 +204,12 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
 
   // [expr.reflect]/5.1: a reflection-name found through a using-declarator
   // is ill-formed; an id-expression names the entity it introduced. A
-  // using-enum-declarator is not a using-declarator: the enumerator is
-  // reflected (as the GCC fork, expr7).
+  // using-enum-declaration is equivalent to a using-declaration for each
+  // enumerator ([enum.udecl]), so the same holds for it (the GCC fork accepts
+  // and reflects a separate entity, ^^S::R != ^^Color::R; recorded in
+  // gcc-divergences.md).
   if (auto *USD = dyn_cast<UsingShadowDecl>(D)) {
-    if (IsReflectionName && !isa<UsingEnumDecl>(USD->getIntroducer())) {
+    if (IsReflectionName) {
       Diag(Loc, diag::err_reflect_using_declaration);
       Diag(USD->getIntroducer()->getLocation(), diag::note_using_decl) << 0;
       return ExprError();
