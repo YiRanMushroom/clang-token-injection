@@ -20,8 +20,9 @@
 // (BuildMemberReferenceExpr for a splice). Differences: a splice that does not
 // depend on a template parameter is replaced by the expression it designates
 // (no CXXSpliceExpr "model" wrapper); the operand is evaluated with the
-// bytecode interpreter through an EvalProxy; the fork's overload-set, entity
-// proxy and base-specifier (P3293, R2B) kinds are not handled here.
+// bytecode interpreter through an EvalProxy; the fork's overload-set and entity
+// proxy kinds are not handled here. Base class subobject splices (P3293) are
+// our own (buildBaseSubobject).
 //
 //===----------------------------------------------------------------------===//
 
@@ -295,7 +296,7 @@ ExprResult SemaReflection::BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
   }
 
   default:
-    // FIXME (R2B / P3293): base specifiers in member access.
+    // (A base-specifier is spliced only after '.' or '->': BuildMemberSpliceExpr.)
     Diag(Loc, diag::err_splice_expr_kind) << kindName(R) << Range;
     return ExprError();
   }
@@ -304,6 +305,50 @@ ExprResult SemaReflection::BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
 //===----------------------------------------------------------------------===//
 // Class member access through a splice
 //===----------------------------------------------------------------------===//
+
+/// P3293: 'obj.[: b :]' where b designates the direct base class relationship
+/// (D, B) is the B subobject of obj through exactly that base-specifier. obj
+/// is of class D or of a class unambiguously derived from D (GCC accepts only
+/// D, and crashes on a derived class; member splices accept derived classes,
+/// so base splices do too). As for member splices, nothing is looked up, so
+/// nothing is access-checked. \p Base is the object expression, or for '->' a
+/// pointer prvalue to it; \p ObjectType is the (cv-qualified) class type.
+static ExprResult buildBaseSubobject(Sema &S, Expr *Base, bool IsArrow,
+                                     QualType ObjectType,
+                                     CXXRecordDecl *ObjectRD,
+                                     CXXRecordDecl *DerivedRD,
+                                     const CXXBaseSpecifier *BaseSpec,
+                                     SourceLocation OpLoc, SourceRange Range) {
+  ASTContext &Ctx = S.Context;
+  CXXCastPath Path;
+  if (ObjectRD->getCanonicalDecl() != DerivedRD->getCanonicalDecl()) {
+    QualType DerivedTy = Ctx.getCanonicalTagType(DerivedRD);
+    if (!S.IsDerivedFrom(OpLoc, ObjectRD, DerivedRD)) {
+      S.Diag(Range.getBegin(), diag::err_base_splice_not_derived)
+          << DerivedTy << ObjectType
+          << SourceRange(Base->getBeginLoc(), Range.getEnd());
+      return ExprError();
+    }
+    if (S.CheckDerivedToBaseConversion(ObjectType, DerivedTy, OpLoc,
+                                       SourceRange(Base->getBeginLoc(),
+                                                   Range.getEnd()),
+                                       &Path, /*IgnoreAccess=*/true))
+      return ExprError();
+  }
+  Path.push_back(const_cast<CXXBaseSpecifier *>(BaseSpec));
+
+  // The object as a glvalue: '->' designates the pointee (an lvalue), a
+  // prvalue object is materialized (an xvalue, as for 'prvalue.member').
+  ExprResult Obj = IsArrow ? S.CreateBuiltinUnaryOp(OpLoc, UO_Deref, Base)
+                   : Base->isPRValue() ? S.TemporaryMaterializationConversion(Base)
+                                       : ExprResult(Base);
+  if (Obj.isInvalid())
+    return ExprError();
+  QualType BaseTy = Ctx.getQualifiedType(
+      BaseSpec->getType().getUnqualifiedType(), ObjectType.getQualifiers());
+  return S.ImpCastExprToType(Obj.get(), BaseTy, CK_UncheckedDerivedToBase,
+                             Obj.get()->getValueKind(), &Path);
+}
 
 ExprResult SemaReflection::ActOnMemberSpliceExpr(Expr *Base,
                                                  SourceLocation OpLoc,
@@ -335,9 +380,19 @@ ExprResult SemaReflection::BuildMemberSpliceExpr(Expr *Base,
   SourceRange Range = Splice->getSourceRange();
   bool WantsTemplate = TemplateKWLoc.isValid() || Splice->isSpecialization();
 
-  // The member designated.
+  // The member designated, or the direct base class relationship (P3293).
   NamedDecl *Member = nullptr;
-  if (R.isDeclaration()) {
+  const CXXBaseSpecifier *BaseSpec = nullptr;
+  CXXRecordDecl *MemberRD = nullptr;
+  if (R.isBaseSpecifier()) {
+    if (WantsTemplate) {
+      Diag(Loc, diag::err_splice_template_requires_template)
+          << Splice->isSpecialization() << Range;
+      return ExprError();
+    }
+    BaseSpec = R.castAsBaseSpecifier()->getBaseSpecifier();
+    MemberRD = const_cast<CXXRecordDecl *>(R.castAsBaseSpecifier()->getDerived());
+  } else if (R.isDeclaration()) {
     if (WantsTemplate) {
       Diag(Loc, diag::err_splice_template_requires_template)
           << Splice->isSpecialization() << Range;
@@ -360,11 +415,13 @@ ExprResult SemaReflection::BuildMemberSpliceExpr(Expr *Base,
         << ("a " + kindName(R) + " reflection").str() << Range;
     return ExprError();
   }
-  auto *MemberRD = dyn_cast<CXXRecordDecl>(
-      Member->getDeclContext()->getRedeclContext());
-  if (!MemberRD) {
-    Diag(Loc, diag::err_member_splice_not_member) << Member << Range;
-    return ExprError();
+  if (!BaseSpec) {
+    MemberRD =
+        dyn_cast<CXXRecordDecl>(Member->getDeclContext()->getRedeclContext());
+    if (!MemberRD) {
+      Diag(Loc, diag::err_member_splice_not_member) << Member << Range;
+      return ExprError();
+    }
   }
 
   // The object expression: a class, or a pointer to a class for '->' (as
@@ -398,6 +455,9 @@ ExprResult SemaReflection::BuildMemberSpliceExpr(Expr *Base,
   if (SemaRef.RequireCompleteType(OpLoc, ObjectType,
                                   diag::err_incomplete_member_access))
     return ExprError();
+  if (BaseSpec)
+    return buildBaseSubobject(SemaRef, Base, IsArrow, ObjectType, ObjectRD,
+                              MemberRD, BaseSpec, OpLoc, Range);
   if (ObjectRD->getCanonicalDecl() != MemberRD->getCanonicalDecl() &&
       !SemaRef.IsDerivedFrom(OpLoc, ObjectRD, MemberRD)) {
     Diag(Loc, diag::err_member_splice_not_derived)
