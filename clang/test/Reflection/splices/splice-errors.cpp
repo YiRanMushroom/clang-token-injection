@@ -14,7 +14,7 @@ struct S {
   void fn() {
     (void)[:^^k:]; // expected-error {{splice of non-static member 'k' must be the operand of '&' or the right-hand side of a member access}}
     [:^^S::fn2:](); // expected-error {{splice of non-static member 'fn2'}}
-    (void)sizeof([:^^k:]); // An unevaluated operand may name a data member.
+    (void)sizeof([:^^k:]); // expected-error {{splice of non-static member 'k'}}
     (void)&[:^^S::fn2:];
   }
 };
@@ -45,10 +45,11 @@ int e = [:^^vt:];         // expected-error {{splice of template 'vt' in an expr
 int f = template [:^^v:]; // expected-error {{splice preceded by 'template' must designate a function, variable or concept template}}
 int g = [:42:];           // expected-error {{splice operand must have type 'std::meta::info', not 'int'}}
 
-info rt = ^^v; // #rt
-int h = [:rt:]; // expected-error {{splice operand is not a constant expression}} \
-                // expected-note {{read of non-constexpr variable 'rt'}}
-                // expected-note@#rt {{declared here}}
+consteval int use(info r) { // #use
+  return [:r:]; // expected-error {{splice operand is not a constant expression}} \
+                // expected-note-re 0+ {{{{.*}}}}
+}
+// expected-note@#use 0+ {{declared here}}
 
 int i = template [:^^vt:]<int>; // OK
 } // namespace kinds

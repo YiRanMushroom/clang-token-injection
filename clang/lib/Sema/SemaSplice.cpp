@@ -220,10 +220,9 @@ ExprResult SemaReflection::BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
     }
     D = normalizeSplicedMember(D);
     // A non-static member is designated only to form a pointer to member
-    // (or, for a data member, in an unevaluated operand, as 'sizeof(C::m)').
-    if (isNonStaticMember(D) && !AllowMemberReference &&
-        !(SemaRef.isUnevaluatedContext() &&
-          isa<FieldDecl, IndirectFieldDecl>(D))) {
+    // (no implicit 'this->', and unlike an id-expression not even in an
+    // unevaluated operand; as GCC and clang-p2996).
+    if (isNonStaticMember(D) && !AllowMemberReference) {
       Diag(Loc, diag::err_splice_member_reference) << D << Range;
       return ExprError();
     }

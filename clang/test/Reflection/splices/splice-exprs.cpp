@@ -13,8 +13,9 @@
 // Expression splices (R2A). Adapted from bloomberg/clang-p2996@562409c79426
 // (clang/test/Reflection/splice-exprs.cpp): the parts with splices in
 // nested-name-specifiers ([:^^S:]::m, R2B), using-declaration proxies and the
-// member access through a private base are left out; a member of a
-// namespace-scope anonymous union is an object here (as for name lookup).
+// member access through a private base are left out, and so is '&' of a
+// member of a namespace-scope anonymous union (ill-formed in GCC and the
+// fork; FIXME: needs its own diagnostic).
 
 using info = decltype(^^int);
 
@@ -30,8 +31,7 @@ auto v = c.[:^^C::i:];
 
 static union { int m; };
 constexpr auto r = ^^m;
-auto p = &[:r:];
-static_assert(__is_same(decltype(p), int *));
+int read() { return [:r:]; }
 } // namespace anon_union_member_splice
 
 namespace idempotency {
