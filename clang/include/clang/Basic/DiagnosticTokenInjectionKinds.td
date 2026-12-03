@@ -21,6 +21,17 @@ def err_ti_option_requires_cxx26 : Error<
 def err_ti_option_not_in_objc : Error<
   "'%0' is not supported in Objective-C or Objective-C++">;
 
+// Parsing injected tokens.
+def err_ti_no_parser : Error<
+  "cannot parse injected tokens here: no parser is available">;
+def err_ti_inject_into_enclosing_class : Error<
+  "cannot inject members into %0 while the definition of the nested class %1 "
+  "is being parsed">;
+def err_ti_tokens_after_injected_expression : Error<
+  "extra tokens after the injected expression">;
+def err_ti_unexpected_injected_token : Error<
+  "unexpected token in injected tokens">;
+
 // Test-only hooks (-fti-test-hooks).
 def err_ti_test_hook_failed : Error<"token injection test hook: %0">;
 def note_ti_test_hook : Note<"token injection test hook: %0">;
