@@ -15,6 +15,10 @@
 
 #include "PipSqueak.h"
 
+#if defined(HAVE_DLOPEN) && !defined(_WIN32)
+#include <dlfcn.h>
+#endif
+
 // FIXME: Missing globals/DSO https://github.com/llvm/llvm-project/issues/57206.
 #if !LLVM_HWADDRESS_SANITIZER_BUILD
 
@@ -58,6 +62,40 @@ template <class T> static void* PtrFunc(T *Func) {
 static const char *OverloadTestA() { return "OverloadCall"; }
 
 std::string StdString(const char *Ptr) { return Ptr ? Ptr : ""; }
+
+// Before TEST(DynamicLibrary, Overload): it loads PipSqueak with the default
+// flags (global symbols), which would hide what this test checks.
+TEST(DynamicLibrary, LoadFlags)
+#ifdef __clang__
+LLVM_NO_SANITIZE("cfi-icall")
+#endif
+{
+  std::string Err;
+  DynamicLibrary DL = DynamicLibrary::getPermanentLibrary(
+      LibPath("LocalLib").c_str(), &Err,
+      DynamicLibrary::LF_Now | DynamicLibrary::LF_Local |
+          DynamicLibrary::LF_SearchLibraryDir);
+  EXPECT_TRUE(DL.isValid());
+  EXPECT_TRUE(Err.empty());
+
+  GetString GS = FuncPtr<GetString>(DL.getAddressOfSymbol("TestA"));
+  EXPECT_NE(GS, nullptr);
+  EXPECT_NE(GS, &TestA);
+  EXPECT_EQ(StdString(GS()), "LibCall");
+  EXPECT_NE(DL.getAddressOfSymbol("TestOrder"), nullptr);
+
+#if defined(HAVE_DLOPEN) && !defined(_WIN32)
+  // LF_Local: the library's symbols do not join the global namespace.
+  EXPECT_EQ(::dlsym(RTLD_DEFAULT, "TestOrder"), nullptr);
+#endif
+
+  // A file that is not a library fails to load, with a message.
+  DynamicLibrary Bad = DynamicLibrary::getPermanentLibrary(
+      (LibPath("LocalLib") + ".missing").c_str(), &Err,
+      DynamicLibrary::LF_Now | DynamicLibrary::LF_Local);
+  EXPECT_FALSE(Bad.isValid());
+  EXPECT_FALSE(Err.empty());
+}
 
 TEST(DynamicLibrary, Overload)
 #ifdef __clang__

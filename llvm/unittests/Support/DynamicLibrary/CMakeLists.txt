@@ -71,3 +71,4 @@ endif()
 
 dynlib_add_module(PipSqueak)
 dynlib_add_module(SecondLib)
+dynlib_add_module(LocalLib)

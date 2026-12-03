@@ -16,6 +16,14 @@
 
 #include <psapi.h>
 
+// Windows 7 with KB2533623 and later; older SDK headers may lack them.
+#ifndef LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
+#define LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR 0x00000100
+#endif
+#ifndef LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
+#define LOAD_LIBRARY_SEARCH_DEFAULT_DIRS 0x00001000
+#endif
+
 //===----------------------------------------------------------------------===//
 //=== WARNING: Implementation here must contain only Win32 specific code
 //===          and must not be UNIX code.
@@ -31,7 +39,8 @@ DynamicLibrary::HandleSet::~HandleSet() {
   DynamicLibrary::SearchOrder = DynamicLibrary::SO_Linker;
 }
 
-void *DynamicLibrary::HandleSet::DLOpen(const char *File, std::string *Err) {
+void *DynamicLibrary::HandleSet::DLOpen(const char *File, std::string *Err,
+                                        unsigned Flags) {
   // Create the instance and return it to be the *Process* handle
   // simillar to dlopen(NULL, RTLD_LAZY|RTLD_GLOBAL)
   if (!File)
@@ -44,7 +53,14 @@ void *DynamicLibrary::HandleSet::DLOpen(const char *File, std::string *Err) {
     return &DynamicLibrary::Invalid;
   }
 
-  HMODULE Handle = LoadLibraryW(FileUnicode.data());
+  // LF_Now and LF_Local are what LoadLibrary always does; LF_DeepBind has no
+  // equivalent.
+  HMODULE Handle =
+      (Flags & LF_SearchLibraryDir)
+          ? LoadLibraryExW(FileUnicode.data(), NULL,
+                           LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+                               LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
+          : LoadLibraryW(FileUnicode.data());
   if (Handle == NULL) {
     MakeErrMsg(Err, std::string(File) + ": Can't open");
     return &DynamicLibrary::Invalid;
