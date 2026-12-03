@@ -471,16 +471,16 @@ static bool extract(MetaContext &Ctx, QualType T, ReflectionValue R,
   if (R.isValue()) {
     U = R.castAsConstant()->getType();
     V = R.castAsConstant()->getValue();
-  } else if (R.isObject()) {
-    U = R.castAsConstant()->getType();
-    V = R.castAsConstant()->getValue();
-    IsObject = true;
-    What = 1;
-  } else if (const auto *VD = dyn_cast_if_present<VarDecl>(D)) {
-    if (!objectOfVariable(Ctx, R, VD, V))
+  } else if (R.isObject() || isa_and_present<VarDecl>(D)) {
+    // extract-value<T>(constant_of(r)) ([meta.reflection.extract]): the value
+    // must be one reflect_constant can represent (a structural type; an array
+    // becomes its reflect_constant_array object), as the GCC fork (crash24).
+    ReflectionValue Constant;
+    if (!constantOf(Ctx, R, Constant))
       return false;
-    U = VD->getType().getNonReferenceType();
-    IsObject = true;
+    U = Constant.castAsConstant()->getType();
+    V = Constant.castAsConstant()->getValue();
+    IsObject = Constant.isObject();
     What = 1;
   } else if (const auto *ECD = dyn_cast_if_present<EnumConstantDecl>(D)) {
     U = ECD->getType();
