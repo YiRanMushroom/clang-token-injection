@@ -19,20 +19,34 @@
 #else
 
 // One header per group of metafunctions (see clang/AST/MetaGroups.def).
-#include <__meta/core.h>
-#include <__meta/exception.h>
-#include <__meta/names.h>
-#include <__meta/predicates.h>
-#include <__meta/members.h>
-#include <__meta/access.h>
-#include <__meta/types.h>
-#include <__meta/substitute.h>
-#include <__meta/define.h>
-#include <__meta/params.h>
-#include <__meta/annotations.h>
+// In the order of the synopsis ([meta.syn]); each part includes what it uses.
+#include <__meta/core.h>        // info
+#include <__meta/exception.h>   // [meta.reflection.exception] (P3560)
+#include <__meta/names.h>       // [meta.reflection.operators], [meta.reflection.names]
+#include <__meta/predicates.h>  // [meta.reflection.queries]: the predicates
+#include <__meta/params.h>      // [meta.reflection.queries]: parameters (P3096)
+#include <__meta/members.h>     // [meta.reflection.queries], [meta.reflection.member.queries]
+#include <__meta/access.h>      // [meta.reflection.access.context], [meta.reflection.access.queries]
+#include <__meta/annotations.h> // [meta.reflection.annotation] (P3394)
+#include <__meta/substitute.h>  // [meta.reflection.substitute], [meta.reflection.result], [meta.reflection.extract]
+#include <__meta/types.h>       // [meta.reflection.traits], layout (before define.h, whose
+                                // define_static_array uses the traits)
+#include <__meta/define.h>      // [meta.reflection.define.aggregate], [meta.define.static] (P3491)
+// Extensions: compile-time diagnostics and token sequences (P4380, -ftoken-injection).
 #include <__meta/diag.h>
 // Token injection (-ftoken-injection).
 #include <__meta/tokens.h>
+
+// Feature-test macros ([version.syn]); the values are those of the GCC
+// implementation of the same draft. The vector-returning queries, and
+// define_static_string/array/object, need the standard library's containers.
+#if !defined(__cpp_lib_reflection) && __has_include(<vector>)
+#define __cpp_lib_reflection 202603L
+#endif
+#if !defined(__cpp_lib_define_static) && __has_include(<ranges>) &&            \
+    __has_include(<vector>) && __has_include(<array>) && __has_include(<span>)
+#define __cpp_lib_define_static 202506L
+#endif
 
 #endif
 

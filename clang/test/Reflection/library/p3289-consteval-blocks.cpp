@@ -1,0 +1,70 @@
+//===----------------------------------------------------------------------===//
+//
+// Copyright 2024 Bloomberg Finance L.P.
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Copied from bloomberg/clang-p2996@562409c7942 (libcxx/test/std/experimental/reflection/p3289-consteval-blocks.verify.cpp) for R4:
+// only the directives below are ours. Compile-time checks only (-fsyntax-only);
+// main() is not run.
+// XFAIL: *
+// R4 (fork deviation): data_member_spec(^^T) without options; annotate (fork extension)
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -fexperimental-new-constant-interpreter -fsyntax-only \
+// RUN:   -Xclang -verify %s
+
+
+// <experimental/reflection>
+//
+// [reflection]
+
+#include <meta>
+
+
+                            // =====================
+                            // consteval_block_tuple
+                            // =====================
+
+namespace consteval_block_tuple {
+
+template<typename... Ts> struct Tuple {
+  struct storage;
+  consteval {
+    define_aggregate(^^storage, {data_member_spec(^^Ts)...});
+  }
+  storage data;
+};
+
+Tuple<int, bool, char> tup;
+}  // namespace consteval_block_tuple
+
+                         // ===========================
+                         // consteval_block_annotations
+                         // ===========================
+
+namespace consteval_block_annotations {
+
+struct S {
+  consteval {
+    annotate(^^S, std::meta::reflect_constant(42));
+  }
+};
+
+static_assert(extract<int>(annotations_of(^^S)[0]) == 42);
+
+}  // namespace consteval_block_annotations
+
+                             // ==================
+                             // non_void_returning
+                             // ==================
+
+namespace non_void_returning {
+consteval { return 1; }  // expected-error {{should not return a value}}
+
+}  // namespace non_void_returning
+
+int main() { }
