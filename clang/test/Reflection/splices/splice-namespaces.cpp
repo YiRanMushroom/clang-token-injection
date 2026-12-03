@@ -148,3 +148,17 @@ int i3 = [:^^myns:]::nope; // expected-error {{no member named 'nope' in namespa
 template <info R> int dep() { return [:R:]::x; } // expected-error {{cannot splice a declaration reflection in a nested-name-specifier}}
 int i4 = dep<^^x>(); // expected-note {{in instantiation of function template specialization}}
 }  // namespace errors
+
+                      // =============================
+                      // dependent_using_declarations
+                      // =============================
+
+// A using-declaration at block scope through a dependent splice, which may
+// designate a namespace (as GCC).
+namespace dependent_using_declarations {
+namespace N { struct S { int m = 3; }; int v; }
+template <info ns> int g() { using typename [:ns:]::S; S s; return s.m; }
+template <info ns> void k() { using [:ns:]::v; v = 1; }
+int i = g<^^N>();
+void h() { k<^^N>(); }
+}  // namespace dependent_using_declarations

@@ -1370,7 +1370,8 @@ void TypePrinter::printReflectionSpliceBefore(const ReflectionSpliceType *T,
     return;
   }
   const SpliceSpecifier *Splice = T->getSplice();
-  OS << "typename [:";
+  // (No 'typename' in a nested-name-specifier, which suppresses keywords.)
+  OS << (Policy.SuppressTagKeyword ? "[:" : "typename [:");
   Splice->getOperand()->printPretty(OS, nullptr, Policy);
   OS << ":]";
   if (Splice->isSpecialization())
