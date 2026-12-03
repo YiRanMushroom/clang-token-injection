@@ -103,8 +103,10 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
 
   // __builtin_ti_test_generic1(mode, "declarations") (INF-LOC): gives the
   // tokens expansion locations of the kind `mode` (SrcMgr::ExpansionKind)
-  // whose range is the call, then parses them as declarations of the
-  // enclosing namespace. 16 + kind relocates them twice (the second time at
+  // at the start of the call, then parses them as declarations of the
+  // enclosing namespace. (Not with the range of the call: the tokens are
+  // spelled in the call's string literal, and relocateInjectedTokens leaves
+  // tokens written inside the site where they are, like macro arguments.) 16 + kind relocates them twice (the second time at
   // the closing parenthesis; they keep the first locations). -1 lowers the
   // injection location limit to the space already used (the guard).
   std::optional<int64_t> LocMode;
@@ -132,8 +134,7 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
           SemaRef.getSourceManager().getNextLocalOffset());
     } else {
       auto Kind = static_cast<SrcMgr::ExpansionKind>(*LocMode & 15);
-      PP.relocateInjectedTokens(Toks, SourceRange(Loc, TheCall->getRParenLoc()),
-                                Kind);
+      PP.relocateInjectedTokens(Toks, Loc, Kind);
       if (*LocMode & 16)
         PP.relocateInjectedTokens(Toks, TheCall->getRParenLoc(), Kind);
     }

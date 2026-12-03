@@ -13,18 +13,18 @@ template <int> struct Tag {};
 // The tokens have a syntax error: the parse fails, the evaluation fails, and
 // the requires-expression is false, without a diagnostic.
 template <class C, class T> consteval int add_bad() {
-  return ADD(C, "int bad = ;");
+  return ADD(C, "int bad bad2;");
 }
 template <class C, class T> consteval int add_good() {
   return ADD(C, "int good;");
 }
 struct D {
   template <class T>
-  static constexpr bool bad = requires { typename Tag<add_bad<D, T>()>; };
+  static constexpr bool adds_bad = requires { typename Tag<add_bad<D, T>()>; };
   template <class T>
-  static constexpr bool good = requires { typename Tag<add_good<D, T>()>; };
-  static_assert(!bad<int>);
-  static_assert(good<int>);
+  static constexpr bool adds_good = requires { typename Tag<add_good<D, T>()>; };
+  static_assert(!adds_bad<int>);
+  static_assert(adds_good<int>);
 };
 static_assert(sizeof(D) == sizeof(int));
 
