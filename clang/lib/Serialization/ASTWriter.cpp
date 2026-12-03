@@ -7518,6 +7518,7 @@ void ASTRecordWriter::AddCXXBaseSpecifier(const CXXBaseSpecifier &Base) {
   AddSourceRange(Base.getSourceRange());
   AddSourceLocation(Base.isPackExpansion()? Base.getEllipsisLoc()
                                           : SourceLocation());
+  AddAttributes(Base.attrs());
 }
 
 static uint64_t EmitCXXBaseSpecifiers(ASTContext &Context, ASTWriter &W,
