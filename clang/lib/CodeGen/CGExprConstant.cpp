@@ -2813,7 +2813,9 @@ llvm::Constant *
 CodeGenModule::getMemberPointerConstant(const UnaryOperator *uo) {
   // Member pointer constants always have a very particular form.
   const MemberPointerType *type = cast<MemberPointerType>(uo->getType());
-  const ValueDecl *decl = cast<DeclRefExpr>(uo->getSubExpr())->getDecl();
+  // (Not parenthesized; IgnoreParens skips a C++26 splice.)
+  const ValueDecl *decl =
+      cast<DeclRefExpr>(uo->getSubExpr()->IgnoreParens())->getDecl();
 
   // A member function pointer.
   if (const CXXMethodDecl *method = dyn_cast<CXXMethodDecl>(decl))

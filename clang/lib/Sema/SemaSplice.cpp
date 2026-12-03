@@ -18,10 +18,10 @@
 // BuildReflectionSpliceExpr, CreateRefToDecl, CheckSpliceVar,
 // normalizeSplicedMemberDecl) and clang/lib/Sema/SemaExprMember.cpp
 // (BuildMemberReferenceExpr for a splice). Differences: a splice that does not
-// depend on a template parameter is replaced by the expression it designates
-// (no CXXSpliceExpr "model" wrapper); the operand is evaluated with the
-// bytecode interpreter through an EvalProxy; the fork's overload-set and entity
-// proxy kinds are not handled here. Base class subobject splices (P3293) are
+// depend on a template parameter is a transparent node around the expression
+// it designates (its semantic form; splice-node-decision.md); the operand is
+// evaluated with the bytecode interpreter through sema::evaluateMandated; the
+// fork's overload-set and entity proxy kinds are not handled here. Base class subobject splices (P3293) are
 // our own (buildBaseSubobject).
 //
 //===----------------------------------------------------------------------===//
@@ -35,7 +35,7 @@
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/Sema.h"
-#include "clang/Sema/SemaProxy.h"
+#include "clang/Sema/MandatedEvaluation.h"
 #include "clang/Sema/SemaReflection.h"
 
 #include "TypeLocBuilder.h"
@@ -92,22 +92,26 @@ SpliceSpecifier *SemaReflection::BuildSpliceSpecifier(
                                  TemplateArgs);
 }
 
+// The operand is a constant expression the language requires (EVAL-HELPER):
+// its effects are kept only when it is one and designates a reflection.
 bool SemaReflection::evaluateSpliceOperand(const SpliceSpecifier *Splice,
                                            ReflectionValue &Result) {
   Expr *Operand = Splice->getOperand();
-  SmallVector<PartialDiagnosticAt, 8> Notes;
-  Expr::EvalResult Eval;
-  Eval.Diag = &Notes;
-  sema::EvalProxy SProxy(SemaRef);
-  if (!Operand->EvaluateAsMandatedConstantExpr(Eval, getASTContext(), SProxy) ||
-      !Notes.empty() || !Eval.Val.isReflection()) {
-    Diag(Operand->getExprLoc(), diag::err_splice_operand_not_constant)
-        << Operand->getSourceRange();
-    for (const PartialDiagnosticAt &Note : Notes)
-      Diag(Note.first, Note.second);
+  sema::MandatedEvaluationOptions Opts;
+  Opts.Accept = [](const sema::MandatedEvaluation &R) {
+    return R.isConstant() && R.Val.isReflection();
+  };
+  sema::MandatedEvaluation Eval = sema::evaluateMandated(
+      SemaRef, Operand, ConstantExprKind::Normal, Opts);
+  if (!Eval.EffectsKept) {
+    if (!Eval.alreadyDiagnosed()) {
+      Diag(Operand->getExprLoc(), diag::err_splice_operand_not_constant)
+          << Operand->getSourceRange();
+      for (const PartialDiagnosticAt &Note : Eval.Notes)
+        Diag(Note.first, Note.second);
+    }
     return false;
   }
-  SProxy.commitEffects();
   Result = Eval.Val.getReflection();
   return true;
 }
@@ -192,6 +196,8 @@ ExprResult SemaReflection::ActOnCXXSpliceExpr(SourceLocation TemplateKWLoc,
   return BuildCXXSpliceExpr(TemplateKWLoc, Splice, AllowMemberReference);
 }
 
+// A non-dependent splice is kept as a transparent node around the expression
+// it designates (splice-node-decision.md, "Refined design").
 ExprResult SemaReflection::BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
                                               SpliceSpecifier *Splice,
                                               bool AllowMemberReference) {
@@ -199,7 +205,42 @@ ExprResult SemaReflection::BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
   if (Splice->isDependent())
     return CXXSpliceExpr::Create(Ctx, TemplateKWLoc, Splice,
                                  AllowMemberReference);
+  ExprResult Semantic =
+      buildSpliceSemantic(TemplateKWLoc, Splice, AllowMemberReference);
+  if (Semantic.isInvalid())
+    return ExprError();
+  return CXXSpliceExpr::Create(Ctx, TemplateKWLoc, Splice,
+                               AllowMemberReference, Semantic.get());
+}
 
+Expr *SemaReflection::RebuildSplice(CXXSpliceBaseExpr *E, Expr *Semantic) {
+  ASTContext &Ctx = getASTContext();
+  if (auto *SE = dyn_cast<CXXSpliceExpr>(E))
+    return SE->isSynthetic()
+               ? CXXSpliceExpr::CreateSynthetic(Ctx, Semantic)
+               : CXXSpliceExpr::Create(Ctx, SE->getTemplateKWLoc(),
+                                       SE->getSplice(),
+                                       SE->allowMemberReference(), Semantic);
+  auto *ME = cast<CXXMemberSpliceExpr>(E);
+  return CXXMemberSpliceExpr::Create(Ctx, ME->getBase(), ME->getOperatorLoc(),
+                                     ME->isArrow(), ME->getTemplateKWLoc(),
+                                     ME->getSplice(), Semantic);
+}
+
+// The synthetic node is semantically the bare expression (same lookup,
+// argument-dependent lookup and access), so a test whose result changes under
+// -fsplice-wrap-stress shows code that does not look through splices.
+ExprResult SemaReflection::ActOnSpliceWrapStress(ExprResult E) {
+  if (!getLangOpts().SpliceWrapStress || !E.isUsable() ||
+      !isa<DeclRefExpr, MemberExpr, UnresolvedLookupExpr>(E.get()))
+    return E;
+  return CXXSpliceExpr::CreateSynthetic(getASTContext(), E.get());
+}
+
+ExprResult SemaReflection::buildSpliceSemantic(SourceLocation TemplateKWLoc,
+                                               SpliceSpecifier *Splice,
+                                               bool AllowMemberReference) {
+  ASTContext &Ctx = getASTContext();
   ReflectionValue R;
   if (!evaluateSpliceOperand(Splice, R))
     return ExprError();
@@ -371,8 +412,18 @@ ExprResult SemaReflection::BuildMemberSpliceExpr(Expr *Base,
   ASTContext &Ctx = getASTContext();
   if (Base->isTypeDependent() || Splice->isDependent())
     return CXXMemberSpliceExpr::Create(Ctx, Base, OpLoc, IsArrow,
-                                                TemplateKWLoc, Splice);
+                                       TemplateKWLoc, Splice);
+  ExprResult Semantic =
+      buildMemberSpliceSemantic(Base, OpLoc, IsArrow, TemplateKWLoc, Splice);
+  if (Semantic.isInvalid())
+    return ExprError();
+  return CXXMemberSpliceExpr::Create(Ctx, Base, OpLoc, IsArrow, TemplateKWLoc,
+                                     Splice, Semantic.get());
+}
 
+ExprResult SemaReflection::buildMemberSpliceSemantic(
+    Expr *Base, SourceLocation OpLoc, bool IsArrow,
+    SourceLocation TemplateKWLoc, SpliceSpecifier *Splice) {
   ReflectionValue R;
   if (!evaluateSpliceOperand(Splice, R))
     return ExprError();

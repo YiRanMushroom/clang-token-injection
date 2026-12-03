@@ -1897,10 +1897,13 @@ Decl *TemplateDeclInstantiator::VisitVarDecl(VarDecl *D,
   SemaRef.BuildVariableInstantiation(Var, D, TemplateArgs, LateAttrs, Owner,
                                      StartingScope, InstantiatingVarTemplate);
   if (D->isNRVOVariable() && !Var->isInvalidDecl()) {
+    // The variable may be declared in the body of an expansion statement:
+    // the return statement belongs to the enclosing function.
+    const DeclContext *FnDC = DC->getEnclosingNonExpansionStatementContext();
     QualType RT;
-    if (auto *F = dyn_cast<FunctionDecl>(DC))
+    if (auto *F = dyn_cast<FunctionDecl>(FnDC))
       RT = F->getReturnType();
-    else if (isa<BlockDecl>(DC))
+    else if (isa<BlockDecl>(FnDC))
       RT = cast<FunctionType>(SemaRef.getCurBlock()->FunctionType)
                ->getReturnType();
     else
@@ -7387,6 +7390,13 @@ NamedDecl *Sema::FindInstantiatedDecl(SourceLocation Loc, NamedDecl *D,
   //  - otherwise find its instantiated decl.
   if (isa<ParmVarDecl>(D) && !ParentDependsOnArgs &&
       !cast<ParmVarDecl>(D)->getType()->isInstantiationDependentType())
+    return D;
+  // A parameter of a function that depends only on retained outer levels is
+  // not substituted either, whatever its type: e.g. a parameter of a function
+  // template used in the body of an expansion statement that is expanded
+  // while the template is defined (only the expansion index is substituted).
+  if (isa<ParmVarDecl>(D) && !ParentDependsOnArgs &&
+      TemplateArgs.getNumRetainedOuterLevels() && ParentDC->isFunctionOrMethod())
     return D;
   if (isa<ParmVarDecl>(D) || isa<NonTypeTemplateParmDecl>(D) ||
       isa<TemplateTypeParmDecl>(D) || isa<TemplateTemplateParmDecl>(D) ||

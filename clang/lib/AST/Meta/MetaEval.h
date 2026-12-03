@@ -338,6 +338,13 @@ const ParmVarDecl *getMostRecentParmVarDecl(const ParmVarDecl *PVD);
 /// closure type or template specialization.
 bool isReflectableDecl(MetaSema &Sema, Decl *D);
 
+/// has-type(r) ([meta.reflection.queries]) for a reflection of the
+/// declaration \p VD: false for constructors, destructors, structured
+/// bindings and entities whose type contains an undeduced placeholder type.
+/// The one predicate of every query that needs the type of a declaration
+/// (type_of, return_type_of).
+bool declarationHasType(const ValueDecl *VD);
+
 /// The first declaration, starting at \p D (if \p Inclusive) or after it,
 /// that member iteration visits in \p D's semantic context, or null at the
 /// end. Descends into linkage specifications and walks the blocks of a

@@ -11611,7 +11611,9 @@ bool MemberPointerExprEvaluator::VisitCastExpr(const CastExpr *E) {
 bool MemberPointerExprEvaluator::VisitUnaryAddrOf(const UnaryOperator *E) {
   // C++11 [expr.unary.op]p3 has very strict rules on how the address of a
   // member can be formed.
-  return Success(cast<DeclRefExpr>(E->getSubExpr())->getDecl());
+  // (The operand is not parenthesized; IgnoreParens skips a splice.)
+  return Success(
+      cast<DeclRefExpr>(E->getSubExpr()->IgnoreParens())->getDecl());
 }
 
 //===----------------------------------------------------------------------===//

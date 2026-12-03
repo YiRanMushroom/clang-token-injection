@@ -423,7 +423,9 @@ static bool CheckUnaryTypeTraitTypeCompleteness(Sema &S, TypeTrait UTT,
 
     // has_unique_object_representations<T>
     // remove_all_extents_t<T> shall be a complete type or cv void (LWG4113).
+    // is_structural<T> (C++26 [meta.unary.prop]): the same.
   case UTT_HasUniqueObjectRepresentations:
+  case UTT_IsStructural:
     ArgTy = QualType(ArgTy->getBaseElementTypeUnsafe(), 0);
     if (ArgTy->isVoidType())
       return true;
@@ -1088,6 +1090,9 @@ static bool EvaluateUnaryTypeTrait(Sema &Self, TypeTrait UTT,
     return false;
   case UTT_IsTriviallyEqualityComparable:
     return isTriviallyEqualityComparableType(Self, T, KeyLoc);
+  case UTT_IsStructural:
+    // The same answer as std::meta::is_structural_type (MetaTypes.cpp).
+    return T->isStructuralType();
   case UTT_IsImplicitLifetime: {
     DiagnoseVLAInCXXTypeTrait(Self, TInfo,
                               tok::kw___builtin_is_implicit_lifetime);

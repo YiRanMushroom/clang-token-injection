@@ -25,6 +25,7 @@ struct ASTTemplateArgumentListInfo;
 class CXXScopeSpec;
 class Expr;
 class NamedDecl;
+class CXXSpliceBaseExpr;
 class SpliceSpecifier;
 class TypeLocBuilder;
 class UnqualifiedId;
@@ -126,7 +127,28 @@ public:
                                      SourceLocation TypenameKWLoc,
                                      SpliceSpecifier *Splice);
 
+  /// A resolved splice node like \p E designating \p Semantic instead (for
+  /// transformations of the semantic form, e.g. overload resolution).
+  Expr *RebuildSplice(CXXSpliceBaseExpr *E, Expr *Semantic);
+
+  /// -fsplice-wrap-stress: a name expression the parser has built (an
+  /// id-expression or a class member access) is wrapped in a synthetic
+  /// splice node; otherwise \p E is returned unchanged.
+  ExprResult ActOnSpliceWrapStress(ExprResult E);
+
 private:
+  /// The expression a non-dependent splice designates (the semantic form of
+  /// its CXXSpliceExpr).
+  ExprResult buildSpliceSemantic(SourceLocation TemplateKWLoc,
+                                 SpliceSpecifier *Splice,
+                                 bool AllowMemberReference);
+  /// The class member access a non-dependent member splice designates (the
+  /// semantic form of its CXXMemberSpliceExpr).
+  ExprResult buildMemberSpliceSemantic(Expr *Base, SourceLocation OpLoc,
+                                       bool IsArrow,
+                                       SourceLocation TemplateKWLoc,
+                                       SpliceSpecifier *Splice);
+
   ExprResult BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
                                  UnresolvedLookupExpr *ULE);
 };

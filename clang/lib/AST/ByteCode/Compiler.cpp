@@ -89,8 +89,6 @@ template <class Emitter> class VariableScope {
 public:
   VariableScope(Compiler<Emitter> *Ctx, ScopeKind Kind = ScopeKind::Block)
       : Ctx(Ctx), Parent(Ctx->VarScope), Kind(Kind) {
-    if (Parent)
-      this->LocalsAlwaysEnabled = Parent->LocalsAlwaysEnabled;
     Ctx->VarScope = this;
   }
 
@@ -100,27 +98,29 @@ public:
     llvm_unreachable("Shouldn't be called");
   }
   /// Like addExtended, but adds to the nearest scope of the given kind.
-  void addForScopeKind(const Scope::Local &Local, ScopeKind Kind) {
-    VariableScope *P = this;
-    while (P) {
-      // We found the right scope kind.
-      if (P->Kind == Kind) {
-        P->addLocal(Local);
-        return;
-      }
-      // If we reached the root scope and we're looking for a Block scope,
-      // attach it to the root instead of the current scope.
-      if (!P->Parent && Kind == ScopeKind::Block) {
-        P->addLocal(Local);
-        return;
-      }
-      P = P->Parent;
-      if (!P)
+  /// Called where the lifetime of \p Local starts. If the local is created
+  /// conditionally relative to the scope that destroys it, it is destroyed only
+  /// if its "enabled" flag is set, and this emits the op that sets it.
+  bool addForScopeKind(Scope::Local Local, ScopeKind Kind) {
+    bool Conditional = false;
+    VariableScope *Target = this;
+    for (VariableScope *P = this; P; P = P->Parent) {
+      Conditional |= !P->LocalsAlwaysEnabled;
+      // We found the right scope kind, or we reached the root scope and are
+      // looking for a Block scope: attach it there.
+      if (P->Kind == Kind || (!P->Parent && Kind == ScopeKind::Block)) {
+        Target = P;
         break;
+      }
     }
+    if (Target == this)
+      Conditional = !this->LocalsAlwaysEnabled;
 
-    // Add to this scope.
-    this->addLocal(Local);
+    Local.EnabledByDefault = !Conditional;
+    Target->addLocal(Local);
+    if (Conditional && !Local.Desc->hasTrivialDtor())
+      return Ctx->emitEnableLocal(Local.Offset, SourceInfo{});
+    return true;
   }
 
   virtual bool emitDestructors(const Expr *E = nullptr) { return true; }
@@ -129,9 +129,9 @@ public:
   ScopeKind getKind() const { return Kind; }
   bool is(ScopeKind K) const { return Kind == K; }
 
-  /// Whether locals added to this scope are enabled by default.
-  /// This is almost always true, except for the two branches
-  /// of a conditional operator.
+  /// False while code of a conditionally evaluated subexpression is emitted
+  /// in this scope (see ConditionalEvaluationScope). Locals created then and
+  /// destroyed by this scope or an enclosing one get an "enabled" flag.
   bool LocalsAlwaysEnabled = true;
 
 protected:
@@ -173,7 +173,6 @@ public:
       this->Ctx->Descriptors.emplace_back();
     }
 
-    Local.EnabledByDefault = this->LocalsAlwaysEnabled;
     this->Ctx->Descriptors[*Idx].emplace_back(Local);
   }
 
@@ -232,6 +231,19 @@ public:
 
   /// Index of the scope in the chain.
   UnsignedOrNone Idx = std::nullopt;
+};
+
+/// Marks the code emitted during its lifetime as conditionally evaluated:
+/// the arms of a conditional operator and the right operand of && and ||.
+/// They open no scope, so their temporaries are destroyed by an enclosing
+/// scope, and only if they were created.
+template <class Emitter> class ConditionalEvaluationScope final {
+public:
+  ConditionalEvaluationScope(Compiler<Emitter> *Ctx)
+      : Saved(Ctx->VarScope->LocalsAlwaysEnabled, /*NewValue=*/false) {}
+
+private:
+  llvm::SaveAndRestore<bool> Saved;
 };
 
 /// A regular LocalScope that additionally destroys the exception object.
@@ -1647,8 +1659,11 @@ bool Compiler<Emitter>::VisitLogicalBinOp(const BinaryOperator *E) {
     if (!this->jumpTrue(LabelTrue, E))
       return false;
 
-    if (!this->visitBool(RHS))
-      return false;
+    {
+      ConditionalEvaluationScope<Emitter> CES(this);
+      if (!this->visitBool(RHS))
+        return false;
+    }
     if (!this->jump(LabelEnd, E))
       return false;
 
@@ -1669,8 +1684,11 @@ bool Compiler<Emitter>::VisitLogicalBinOp(const BinaryOperator *E) {
     if (!this->jumpFalse(LabelFalse, E))
       return false;
 
-    if (!this->visitBool(RHS))
-      return false;
+    {
+      ConditionalEvaluationScope<Emitter> CES(this);
+      if (!this->visitBool(RHS))
+        return false;
+    }
     if (!this->jump(LabelEnd, E))
       return false;
 
@@ -3209,13 +3227,8 @@ bool Compiler<Emitter>::VisitAbstractConditionalOperator(
     return false;
   }
 
-  // The TrueExpr and FalseExpr of a conditional operator do _not_ create a
-  // scope, which means the local variables created within them unconditionally
-  // always exist. However, we need to later differentiate which branch was
-  // taken and only destroy the varibles of the active branch. This is what the
-  // "enabled" flags on local variables are used for.
-  llvm::SaveAndRestore LAAA(this->VarScope->LocalsAlwaysEnabled,
-                            /*NewValue=*/false);
+  // Only the variables of the branch taken are destroyed.
+  ConditionalEvaluationScope<Emitter> CES(this);
 
   if (!this->jumpFalse(LabelFalse, E))
     return false;
@@ -3691,9 +3704,6 @@ bool Compiler<Emitter>::VisitMaterializeTemporaryExpr(
     bool IsVolatile = Inner->getType().isVolatileQualified();
     unsigned LocalIndex =
         allocateLocalPrimitive(E, *InnerT, IsConst, IsVolatile, VarScope);
-    if (!this->VarScope->LocalsAlwaysEnabled &&
-        !this->emitEnableLocal(LocalIndex, E))
-      return false;
 
     if (!this->visit(Inner))
       return false;
@@ -3713,9 +3723,6 @@ bool Compiler<Emitter>::VisitMaterializeTemporaryExpr(
   RegisterLocalScope<Emitter> RLS(this, *Local, VarScope);
 
   InitLinkScope<Emitter> ILS(this, InitLink::Temp(Local->Offset));
-  if (!this->VarScope->LocalsAlwaysEnabled &&
-      !this->emitEnableLocal(Local->Offset, E))
-    return false;
 
   if (!this->emitGetPtrLocal(Local->Offset, E))
     return false;
@@ -5757,7 +5764,8 @@ UnsignedOrNone Compiler<Emitter>::allocateLocal(DeclOrExpr Src, QualType Ty,
   std::optional<Scope::Local> Local = allocateLocalUnscoped(Src, Ty);
   if (!Local)
     return std::nullopt;
-  VarScope->addForScopeKind(*Local, SC);
+  if (!VarScope->addForScopeKind(*Local, SC))
+    return std::nullopt;
   return Local->Offset;
 }
 
@@ -8663,7 +8671,9 @@ bool Compiler<Emitter>::VisitUnaryOperator(const UnaryOperator *E) {
       // member can be formed.
       if (DiscardResult)
         return true;
-      return this->emitGetMemberPtr(cast<DeclRefExpr>(SubExpr)->getDecl(), E);
+      // (The operand is not parenthesized; IgnoreParens skips a splice.)
+      return this->emitGetMemberPtr(
+          cast<DeclRefExpr>(SubExpr->IgnoreParens())->getDecl(), E);
     }
     // [C11 6.5.3.2p3]: if the operand of '&' is the result of a unary '*'
     // operator, neither operator is evaluated and the result is as if both
@@ -9550,6 +9560,11 @@ bool Compiler<Emitter>::emitBuiltinBitCast(const CastExpr *E) {
   const llvm::fltSemantics *TargetSemantics = nullptr;
   if (ToT == PT_Float)
     TargetSemantics = &Ctx.getFloatSemantics(ToType);
+
+  // P4101: no reflection is made from bits (checkBitcastType rejects
+  // std::meta::info as a source type and inside class types).
+  if (ToT == PT_Reflect)
+    return this->emitInvalid(E);
 
   // Conversion to a primitive type. FromType can be another
   // primitive type, or a record/array.

@@ -321,6 +321,9 @@ PRESERVE_NONE inline bool AfterRet(InterpState &S) {
   while (S.Stk.size() != S.Current->getFrameOffset())
     S.Stk.discardSlow();
 
+  // The exception now propagates through the caller.
+  if (!S.Current->isBottomFrame())
+    S.ThrownValue->Frame = S.Current->Caller;
   return RetVoid(S);
 }
 
@@ -348,7 +351,8 @@ bool Catch(InterpState &S, CodePtr OpPC);
 inline bool HasException(InterpState &S) {
   assert(S.getContext().ExceptionsEnabled);
   S.Stk.push<Boolean>(Boolean::from(S.ThrownValue && S.ThrownValue->Active &&
-                                    !S.ThrownValue->Caught));
+                                    !S.ThrownValue->Caught &&
+                                    S.ThrownValue->Frame == S.Current));
   return true;
 }
 

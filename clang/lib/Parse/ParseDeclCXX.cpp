@@ -3303,7 +3303,14 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
       } else
         ParseCXXNonStaticMemberInitializer(ThisDecl);
     } else if (HasStaticInitializer) {
-      // Normal initializer.
+      // Normal initializer. Its expression evaluation context lasts until the
+      // variable is complete, as for a variable declared outside a class
+      // (InitializerScopeRAII in ParseDecl.cpp): whether the initializer is
+      // manifestly constant-evaluated is known only then.
+      bool EnteredInit = ThisDecl && isa<VarDecl>(ThisDecl) &&
+                         !ThisDecl->isInvalidDecl();
+      if (EnteredInit)
+        Actions.ActOnCXXEnterDeclInitializer(/*S=*/nullptr, ThisDecl);
       ExprResult Init = ParseCXXMemberInitializer(
           ThisDecl, DeclaratorInfo.isDeclarationOfFunction(), EqualLoc);
 
@@ -3314,6 +3321,8 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
       } else if (ThisDecl)
         Actions.AddInitializerToDecl(ThisDecl, Init.get(),
                                      EqualLoc.isInvalid());
+      if (EnteredInit)
+        Actions.ActOnCXXExitDeclInitializer(/*S=*/nullptr, ThisDecl);
     } else if (ThisDecl && DeclaratorInfo.isStaticMember())
       // No initializer.
       Actions.ActOnUninitializedDecl(ThisDecl);
@@ -3407,12 +3416,22 @@ ExprResult Parser::ParseCXXMemberInitializer(Decl *D, bool IsFunction,
 
   bool IsFieldInitialization = isa_and_present<FieldDecl>(D);
 
-  EnterExpressionEvaluationContext Context(
-      Actions,
-      IsFieldInitialization
-          ? Sema::ExpressionEvaluationContext::PotentiallyEvaluatedIfUsed
-          : Sema::ExpressionEvaluationContext::PotentiallyEvaluated,
-      D);
+  // A static data member's initializer is already in its variable
+  // initializer context (ParseCXXClassMemberDeclaration).
+  const Sema::ExpressionEvaluationContextRecord &Outer =
+      Actions.currentEvaluationContext();
+  bool InVariableInit =
+      D && Outer.ManglingContextDecl == D &&
+      Outer.ExprContext ==
+          Sema::ExpressionEvaluationContextRecord::EK_VariableInit;
+  std::optional<EnterExpressionEvaluationContext> Context;
+  if (!InVariableInit)
+    Context.emplace(
+        Actions,
+        IsFieldInitialization
+            ? Sema::ExpressionEvaluationContext::PotentiallyEvaluatedIfUsed
+            : Sema::ExpressionEvaluationContext::PotentiallyEvaluated,
+        D);
 
   // CWG2760
   // Default member initializers used to initialize a base or member subobject

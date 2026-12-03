@@ -37,6 +37,7 @@
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaObjC.h"
+#include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/DenseSet.h"
@@ -17337,6 +17338,17 @@ Sema::BuildForRangeBeginEndCall(SourceLocation Loc,
 
 ExprResult Sema::FixOverloadedFunctionReference(Expr *E, DeclAccessPair Found,
                                                 FunctionDecl *Fn) {
+  // A resolved C++26 splice is its semantic form.
+  if (auto *SE = dyn_cast<CXXSpliceBaseExpr>(E); SE && SE->isResolved()) {
+    ExprResult Semantic =
+        FixOverloadedFunctionReference(SE->getSemanticExpr(), Found, Fn);
+    if (Semantic.isInvalid())
+      return ExprError();
+    if (Semantic.get() == SE->getSemanticExpr())
+      return SE;
+    return Reflection().RebuildSplice(SE, Semantic.get());
+  }
+
   if (ParenExpr *PE = dyn_cast<ParenExpr>(E)) {
     ExprResult SubExpr =
         FixOverloadedFunctionReference(PE->getSubExpr(), Found, Fn);
@@ -17421,10 +17433,11 @@ ExprResult Sema::FixOverloadedFunctionReference(Expr *E, DeclAccessPair Found,
                                                   SubExpr.get(), Method))
           return ExprError();
 
-        assert(isa<DeclRefExpr>(SubExpr.get()) &&
+        // (Through a C++26 splice, which is not a parenthesis.)
+        assert(isa<DeclRefExpr>(SubExpr.get()->IgnoreParens()) &&
                "fixed to something other than a decl ref");
         NestedNameSpecifier Qualifier =
-            cast<DeclRefExpr>(SubExpr.get())->getQualifier();
+            cast<DeclRefExpr>(SubExpr.get()->IgnoreParens())->getQualifier();
         assert(Qualifier &&
                "fixed to a member ref with no nested name qualifier");
 

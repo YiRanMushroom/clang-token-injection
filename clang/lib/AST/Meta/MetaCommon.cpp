@@ -458,6 +458,12 @@ const ParmVarDecl *meta::getMostRecentParmVarDecl(const ParmVarDecl *PVD) {
 
 // Declarations and members.
 
+bool meta::declarationHasType(const ValueDecl *VD) {
+  if (isa<CXXConstructorDecl, CXXDestructorDecl, BindingDecl>(VD))
+    return false;
+  return !VD->getType()->isUndeducedType();
+}
+
 // Adapted from clang-p2996 isReflectableDecl (no entity proxies:
 // using-declarations are not visited).
 bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
