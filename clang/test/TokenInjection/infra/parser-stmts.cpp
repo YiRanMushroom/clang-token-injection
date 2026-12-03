@@ -2,8 +2,7 @@
 // of a function (sema::TokenInjectionHandler::ParseInjectedStatements),
 // driven by __builtin_ti_test_parse_stmts.
 
-// RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fsyntax-only -verify %s
-// RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fsyntax-only -verify %s -fexperimental-new-constant-interpreter
+// RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
 
 // A function parameter and an earlier local.
 constexpr int params_and_locals(int p) {

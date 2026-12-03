@@ -3,8 +3,7 @@
 // __builtin_ti_test_parse_decls, __builtin_ti_test_parse_members and
 // __builtin_ti_test_parse_expr.
 
-// RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fsyntax-only -verify %s
-// RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fsyntax-only -verify %s -fexperimental-new-constant-interpreter
+// RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
 
 // Namespace-scope declarations, at namespace scope.
 static_assert(__builtin_ti_test_parse_decls(

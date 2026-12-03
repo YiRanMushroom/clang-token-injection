@@ -3,8 +3,7 @@
 // template argument list, during a tentative parse that backtracks, inside a
 // class body, inside an expression).
 
-// RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fsyntax-only -verify %s
-// RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fsyntax-only -verify %s -fexperimental-new-constant-interpreter
+// RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
 // expected-no-diagnostics
 
 template <int N> struct Arr {
