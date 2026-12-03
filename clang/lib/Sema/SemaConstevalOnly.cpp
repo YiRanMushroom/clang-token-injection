@@ -342,16 +342,22 @@ void clang::checkConstevalOnlyVariable(Sema &S, VarDecl *VD) {
       findConstevalOnlyConstituent(S.getASTContext(), *V, VD->getType(), Path);
   if (!C)
     return;
-  // As for a leaf: nothing to check in an immediate function context; in an
-  // immediate-escalating function, the function escalates (GCC: a local of a
+  // As for a leaf, but in the context of the declaration, not of its
+  // initializer (a constinit initializer is manifestly constant-evaluated,
+  // hence an immediate function context, and the variable is still not
+  // constexpr): a local of an immediate function is fine, one of an
+  // immediate-escalating function makes it escalate (GCC: a local of a
   // consteval function or of a lambda is fine, one of a constexpr function
   // is not).
-  if (S.isImmediateFunctionContext())
-    return;
-  if (escalatesInContext(S, S.currentEvaluationContext())) {
-    if (sema::FunctionScopeInfo *FSI = S.getCurFunction())
-      FSI->FoundImmediateEscalatingExpression = true;
-    return;
+  if (const auto *FD =
+          dyn_cast_or_null<FunctionDecl>(VD->getParentFunctionOrMethod())) {
+    if (FD->isImmediateFunction())
+      return;
+    if (FD->isImmediateEscalating()) {
+      if (sema::FunctionScopeInfo *FSI = S.getCurFunction())
+        FSI->FoundImmediateEscalatingExpression = true;
+      return;
+    }
   }
   const Expr *Init = VD->getInit();
   S.Diag(VD->getLocation(), diag::err_consteval_only_value_in_variable)
