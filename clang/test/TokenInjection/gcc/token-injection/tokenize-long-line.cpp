@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/tokenize-long-line.C by dg2lit.py
-// XFAIL: *
-// clang: needs std::meta::queue_injection (T1-INJECT).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics

@@ -14,10 +14,13 @@
 
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/DeclTemplate.h"
+#include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticParse.h"
+#include "clang/Basic/DiagnosticSema.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
 #include "clang/Parse/TokenInjectionParser.h"
+#include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaOpenEntity.h"
@@ -58,7 +61,118 @@ bool TokenInjectionParser::onPrimaryExpression(ExprResult &Result) {
 
 bool TokenInjectionParser::onPostfixSuffix(ExprResult &LHS) { return false; }
 
-void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {}
+void TokenInjectionParser::onStatementEnd(Parser::StmtVector &Stmts,
+                                          Parser::ParsedStmtContext StmtCtx,
+                                          ArrayRef<LabelDecl *> PrecedingLabels,
+                                          StmtResult &Res) {
+  if (!DrainedBlock)
+    return;
+  auto *DS = dyn_cast_or_null<DeclStmt>(Res.get());
+  if (!DS || !DS->isSingleDecl() || DS->getSingleDecl() != DrainedBlock)
+    return;
+  DrainedBlock = nullptr;
+  SmallVector<Stmt *, 8> Injected = std::move(DrainedStmts);
+  DrainedStmts.clear();
+  if ((StmtCtx & Parser::ParsedStmtContext::AllowDeclarationsInC) !=
+          Parser::ParsedStmtContext() &&
+      PrecedingLabels.empty()) {
+    // In a compound statement: the statements follow the block in it (a
+    // block of their own would end the lifetime of their variables).
+    Stmts.push_back(DS);
+    Stmts.append(Injected.begin(), Injected.end());
+    Res = StmtEmpty();
+    return;
+  }
+  // A substatement (or a labeled one): the block and the statements are its
+  // compound statement. Their names were declared in its scope.
+  SmallVector<Stmt *, 8> Body{DS};
+  Body.append(Injected.begin(), Injected.end());
+  Res = CompoundStmt::Create(P.Actions.Context, Body, FPOptionsOverride(),
+                             DS->getBeginLoc(), DS->getEndLoc());
+}
+
+void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
+  // T1-INJECT: parse what the block queued with queue_injection, in the
+  // order of the calls, as if it followed the block.
+  auto *Block = dyn_cast_or_null<ConstevalBlockDecl>(D);
+  if (!Block)
+    return;
+  for (const sema::PendingInjection &E :
+       P.Actions.TokenInjection().getEffectJournal().takePendingInjections(
+           Block))
+    injectAtBlock(Block, E.Target, E.Seq, E.Site);
+}
+
+void TokenInjectionParser::InjectAtConstevalBlock(
+    const ConstevalBlockDecl *Block, const TokenSequence *Seq,
+    SourceRange Site) {
+  // immediate_injection: as a queued sequence, during the evaluation.
+  injectAtBlock(Block, /*Target=*/nullptr, Seq, Site);
+}
+
+void TokenInjectionParser::injectAtBlock(const ConstevalBlockDecl *Block,
+                                         Decl *Target, const TokenSequence *Seq,
+                                         SourceRange Site) {
+  if (Seq->empty())
+    return;
+  SmallVector<Token, 32> Toks(Seq->tokens());
+  // The site is the start of the call (a point, as GCC's note): tokens
+  // written in its arguments, a literal passed to it, are injected tokens
+  // too, not macro call arguments that keep their place.
+  P.PP.relocateInjectedTokens(Toks, SourceRange(Site.getBegin()),
+                              SrcMgr::ExpansionKind::Injection);
+  InjectionContext Ctx;
+  Ctx.Loc = Site.getBegin();
+  InjectedResult Result;
+  if (Target) {
+    // X2: into a class only from a decorator of that class (T4); once the
+    // class is complete, only from its own decorators.
+    if (auto *RD = dyn_cast<CXXRecordDecl>(Target)) {
+      if (RD->isCompleteDefinition()) {
+        P.Diag(Ctx.Loc, diag::err_ti_inject_into_complete_class) << RD;
+        P.Diag(RD->getLocation(), diag::note_defined_here) << RD;
+      } else {
+        P.Diag(Ctx.Loc, diag::err_ti_inject_into_class) << RD;
+      }
+      return;
+    }
+    // Into a namespace: at its scope, whatever the scope of the block.
+    Ctx.Context = Decl::castToDeclContext(Target);
+    Ctx.Owner = Target;
+    ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
+    return;
+  }
+  // As if the tokens followed the block, where the block is.
+  Ctx.InPlace = true;
+  Ctx.Context = const_cast<DeclContext *>(Block->getDeclContext());
+  Ctx.Owner = cast<Decl>(Ctx.Context);
+  if (Ctx.Context->getRedeclContext()->isFileContext()) {
+    ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
+  } else if (auto *RD = dyn_cast<CXXRecordDecl>(Ctx.Context)) {
+    // The members continue the member-specification, with the access in
+    // effect at the block; an access-specifier among them stays in effect.
+    Ctx.OpenClass = P.Actions.OpenEntity().getOpenClass(RD);
+    MemberAccessScope *Access = findMemberAccess(RD);
+    Ctx.Access = Access ? Access->AS : RD->isClass() ? AS_private : AS_public;
+    ParseInjected(InjectedPosition::MemberSpecification, Toks, Ctx, Result);
+    if (Access)
+      Access->AS = Result.Access;
+  } else if (Ctx.Context->isFunctionOrMethod()) {
+    // The statements follow the block in its scope: the names they declare
+    // are visible after them (GCC, inject-contexts.C). onStatementEnd places
+    // them after the block; a consteval block among them has placed what it
+    // injects among them.
+    Decl *SavedBlock = std::exchange(DrainedBlock, nullptr);
+    SmallVector<Stmt *, 8> Saved = std::move(DrainedStmts);
+    DrainedStmts.clear();
+    ParseInjected(InjectedPosition::StatementSeq, Toks, Ctx, Result);
+    assert(!DrainedBlock && "the statements of a drain were not placed");
+    assert((!SavedBlock || SavedBlock == Block) && "one drain at a time");
+    DrainedBlock = const_cast<ConstevalBlockDecl *>(Block);
+    DrainedStmts = std::move(Saved);
+    DrainedStmts.append(Result.Stmts.begin(), Result.Stmts.end());
+  }
+}
 
 void TokenInjectionParser::onMemberSpecificationEnd(Decl *TagDecl) {}
 
@@ -69,6 +183,18 @@ void TokenInjectionParser::onInitializerStart(Decl *D) {}
 bool TokenInjectionParser::onDecoratorStart() { return false; }
 
 bool TokenInjectionParser::onDeferrableClassEnd(Decl *TagDecl) { return false; }
+
+TokenInjectionParser::MemberAccessScope *
+TokenInjectionParser::findMemberAccess(const CXXRecordDecl *RD) const {
+  for (MemberAccessScope *S = InnermostMemberAccess; S; S = S->Prev) {
+    Decl *D = S->TagDecl;
+    if (auto *CTD = dyn_cast_or_null<ClassTemplateDecl>(D))
+      D = CTD->getTemplatedDecl();
+    if (D == RD)
+      return S;
+  }
+  return nullptr;
+}
 
 //===----------------------------------------------------------------------===//
 // Parsing injected tokens
@@ -81,8 +207,11 @@ bool TokenInjectionParser::onDeferrableClassEnd(Decl *TagDecl) { return false; }
 /// input; the destructor removes the scopes and restores the outer parse.
 class TokenInjectionParser::InjectedParseScope {
 public:
+  /// \p InPlace: the parse continues where the outer parse is
+  /// (InjectionContext::InPlace): its scope, classes being parsed and
+  /// template depth stay.
   InjectedParseScope(TokenInjectionParser &TIP, unsigned TemplateDepth,
-                     SourceLocation Loc);
+                     SourceLocation Loc, bool InPlace = false);
   ~InjectedParseScope();
 
   /// Enters one scope per context from the translation unit down to
@@ -104,13 +233,15 @@ public:
     return P.Tok.is(tok::eof) && P.Tok.getEofData() == this;
   }
 
-  /// Diagnoses and consumes a '}' that matches nothing in the tokens (it must
-  /// not end anything of the outer parse). Returns true if there was one.
+  /// A '}' that matches nothing in the tokens tries to close what they are
+  /// injected into (it must not end anything of the outer parse): diagnoses
+  /// it by that context and skips the rest of the tokens, as GCC does.
+  /// Returns true if there was one.
   ///
-  /// The handling of a stray '}' and the rule for stuck items (finishItem)
-  /// are adapted (not copied) from brevzin/llvm-project, branch
-  /// compiler-explorer/barry, commit 954c3daea842, clang/lib/Parse/
-  /// ParseDeclCXX.cpp, Parser::ParseTokensAsClassMembers.
+  /// The rule for stuck items (finishItem) is adapted (not copied) from
+  /// brevzin/llvm-project, branch compiler-explorer/barry, commit
+  /// 954c3daea842, clang/lib/Parse/ParseDeclCXX.cpp,
+  /// Parser::ParseTokensAsClassMembers.
   bool skipStrayCloseBrace();
 
   /// Called after each item of a parse loop. Adds Sema's instantiation notes
@@ -122,14 +253,13 @@ public:
   void finishItem(const Token &First, unsigned ErrorsBefore, bool Produced);
 
   /// Parses items with \p ParseItem (which returns whether it produced
-  /// anything) until the end of the tokens. \p SkipStrayCloseBraces: a '}'
-  /// that matches nothing is diagnosed and skipped before an item (the
-  /// grammar of the item would end at it).
-  template <typename ParseItemFn>
-  void parseItems(bool SkipStrayCloseBraces, ParseItemFn ParseItem) {
+  /// anything) until the end of the tokens. A '}' that matches nothing ends
+  /// the parse (skipStrayCloseBrace) before an item (the grammar of the item
+  /// would end at it).
+  template <typename ParseItemFn> void parseItems(ParseItemFn ParseItem) {
     while (!atEnd()) {
-      if (SkipStrayCloseBraces && skipStrayCloseBrace())
-        continue;
+      if (skipStrayCloseBrace())
+        break;
       Token First = P.Tok;
       unsigned ErrorsBefore = getNumErrors();
       finishItem(First, ErrorsBefore, ParseItem());
@@ -180,6 +310,7 @@ private:
   Parser &P;
   InjectedParseScope *Enclosing;
   SourceLocation Loc;
+  bool InPlace;
   unsigned ErrorsAtStart;
   bool Failed = false;
   llvm::SmallPtrSet<const Scope *, 8> SiteScopes;
@@ -211,9 +342,10 @@ private:
 };
 
 TokenInjectionParser::InjectedParseScope::InjectedParseScope(
-    TokenInjectionParser &TIP, unsigned TemplateDepth, SourceLocation Loc)
+    TokenInjectionParser &TIP, unsigned TemplateDepth, SourceLocation Loc,
+    bool InPlace)
     : TIP(TIP), P(TIP.P), Enclosing(TIP.InnermostParse), Loc(Loc),
-      ErrorsAtStart(P.Diags.getNumErrors()),
+      InPlace(InPlace), ErrorsAtStart(P.Diags.getNumErrors()),
       SavedScope(P.Actions.CurScope), SavedTok(P.Tok),
       SavedParenCount(P.ParenCount), SavedBracketCount(P.BracketCount),
       SavedBraceCount(P.BraceCount),
@@ -229,10 +361,13 @@ TokenInjectionParser::InjectedParseScope::InjectedParseScope(
       SavedExprStatementTokLoc(P.ExprStatementTokLoc),
       SavedPreferredType(P.PreferredType) {
   // Lookup must not see the locals of the outer parse: start from the
-  // translation unit scope.
-  P.Actions.CurScope = P.Actions.TUScope;
+  // translation unit scope. In place, the tokens continue the outer parse.
+  if (!InPlace) {
+    P.Actions.CurScope = P.Actions.TUScope;
+    P.TemplateParameterDepth = TemplateDepth;
+    std::swap(SavedClassStack, P.ClassStack);
+  }
   P.ParenCount = P.BracketCount = P.BraceCount = 0;
-  P.TemplateParameterDepth = TemplateDepth;
   P.GreaterThanIsOperator = true;
   P.ColonIsSacred = false;
   P.InMessageExpression = false;
@@ -240,7 +375,6 @@ TokenInjectionParser::InjectedParseScope::InjectedParseScope(
   P.DelayTemplateIdDestruction = false;
   P.CalledSignatureHelp = false;
   P.OffsetOfState = OffsetOfKind::Outside;
-  std::swap(SavedClassStack, P.ClassStack);
   std::swap(SavedTemplateIds, P.TemplateIds);
   std::swap(SavedTentativelyDeclaredIdentifiers,
             P.TentativelyDeclaredIdentifiers);
@@ -288,7 +422,8 @@ TokenInjectionParser::InjectedParseScope::~InjectedParseScope() {
   P.PrevTokLocation = SavedPrevTokLocation;
   P.ExprStatementTokLoc = SavedExprStatementTokLoc;
   P.PreferredType = SavedPreferredType;
-  std::swap(SavedClassStack, P.ClassStack);
+  if (!InPlace)
+    std::swap(SavedClassStack, P.ClassStack);
   std::swap(SavedTemplateIds, P.TemplateIds);
   std::swap(SavedTentativelyDeclaredIdentifiers,
             P.TentativelyDeclaredIdentifiers);
@@ -367,9 +502,22 @@ void TokenInjectionParser::InjectedParseScope::enterTokens(
 bool TokenInjectionParser::InjectedParseScope::skipStrayCloseBrace() {
   if (P.Tok.isNot(tok::r_brace))
     return false;
-  P.Diag(P.Tok, diag::err_extraneous_closing_brace);
+  // What the tokens are injected into (GCC: class, function, a namespace
+  // other than the global one).
+  enum { Class, Function, Namespace, None } What = None;
+  const DeclContext *DC = P.Actions.CurContext;
+  if (isa<RecordDecl>(DC))
+    What = Class;
+  else if (DC->isFunctionOrMethod())
+    What = Function;
+  else if (!DC->getRedeclContext()->isTranslationUnit())
+    What = Namespace;
+  if (What == None)
+    P.Diag(P.Tok, diag::err_ti_injection_unexpected_close_brace);
+  else
+    P.Diag(P.Tok, diag::err_ti_injection_closes_definition) << What;
   P.Actions.PrintContextStack();
-  P.ConsumeBrace();
+  skipRest();
   return true;
 }
 
@@ -462,13 +610,17 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   // Decided before the parse saves the outer one.
   bool ReachConsumerWithEnclosing =
       reachesConsumerWithEnclosing(Pos, Ctx.Owner);
-  InjectedParseScope IPS(*this, Ctx.TemplateDepth, Ctx.Loc);
+  assert((!Ctx.InPlace || Pos == InjectedPosition::DeclarationSeq ||
+          Pos == InjectedPosition::MemberSpecification ||
+          Pos == InjectedPosition::StatementSeq) &&
+         "only sequences are parsed in place");
+  InjectedParseScope IPS(*this, Ctx.TemplateDepth, Ctx.Loc, Ctx.InPlace);
   switch (Pos) {
   case InjectedPosition::StatementSeq:
     parseStatementSeq(IPS, Toks, Ctx, Result);
     break;
   case InjectedPosition::MemberSpecification:
-    parseMemberSpecification(IPS, Toks, Ctx);
+    parseMemberSpecification(IPS, Toks, Ctx, Result);
     break;
   case InjectedPosition::DeclarationSeq:
     parseDeclarationSeq(IPS, Toks, Ctx, ReachConsumerWithEnclosing);
@@ -513,7 +665,7 @@ bool TokenInjectionParser::reachesConsumerWithEnclosing(
   case InjectedPosition::ExpressionList:
     return false;
   }
-  return DC->isFileContext() && isBeingParsed(DC);
+  return DC->getRedeclContext()->isFileContext() && isBeingParsed(DC);
 }
 
 void TokenInjectionParser::parseStatementSeq(InjectedParseScope &IPS,
@@ -524,27 +676,74 @@ void TokenInjectionParser::parseStatementSeq(InjectedParseScope &IPS,
          "statements are injected into a function");
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, getBodyEvaluationContext(Ctx.Context));
-  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
-  // The block of the injected statements.
-  IPS.enterScope(Scope::DeclScope | Scope::CompoundStmtScope, nullptr, nullptr);
+  if (!Ctx.InPlace) {
+    IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
+    // The block of the injected statements.
+    IPS.enterScope(Scope::DeclScope | Scope::CompoundStmtScope, nullptr,
+                   nullptr);
+  }
   IPS.enterTokens(Toks);
-  IPS.parseItems(/*SkipStrayCloseBraces=*/true, [&] {
+  IPS.parseItems([&] {
+    // The statement list: a consteval block among the statements appends
+    // itself and what it injects (onStatementEnd).
     Parser::StmtVector Stmts;
     StmtResult R = P.ParseStatementOrDeclaration(
         Stmts, Parser::ParsedStmtContext::Compound);
     if (R.isUsable())
-      Result.Stmts.push_back(R.get());
-    return R.isUsable();
+      Stmts.push_back(R.get());
+    Result.Stmts.append(Stmts.begin(), Stmts.end());
+    return !Stmts.empty();
   });
 }
 
 void TokenInjectionParser::parseMemberSpecification(
-    InjectedParseScope &IPS, ArrayRef<Token> Toks,
-    const InjectionContext &Ctx) {
+    InjectedParseScope &IPS, ArrayRef<Token> Toks, const InjectionContext &Ctx,
+    InjectedResult &Result) {
   assert(Ctx.OpenClass && Ctx.Owner == Ctx.OpenClass->getClass() &&
          "members are injected into an open class");
   sema::OpenClass &OC = *Ctx.OpenClass;
   CXXRecordDecl *Class = OC.getClass();
+  DeclSpec::TST TagType = Class->isUnion()       ? DeclSpec::TST_union
+                          : Class->isStruct()    ? DeclSpec::TST_struct
+                          : Class->isInterface() ? DeclSpec::TST_interface
+                                                 : DeclSpec::TST_class;
+  AccessSpecifier AS = Ctx.Access;
+  auto ParseMembers = [&] {
+    IPS.parseItems([&] {
+      if (P.Tok.is(tok::kw_namespace)) {
+        // Not a member. The parser's recovery for it (a '}' of the class
+        // forgotten before the namespace) does not apply: the class does not
+        // end in injected tokens, and the '};' it pushes would come back
+        // before the namespace for ever. GCC: expected unqualified-id.
+        P.Diag(P.Tok, diag::err_expected_unqualified_id) << /*C++*/ 1;
+        P.ConsumeToken();
+        P.SkipUntil(tok::l_brace, Parser::StopAtSemi | Parser::StopBeforeMatch);
+        if (P.Tok.is(tok::l_brace)) {
+          P.ConsumeBrace();
+          P.SkipUntil(tok::r_brace);
+        }
+        return true;
+      }
+      ParsedAttributes AccessAttrs(P.AttrFactory);
+      Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
+          AS, AccessAttrs, TagType, Class);
+      return bool(G);
+    });
+    Result.Access = AS;
+  };
+
+  if (Ctx.InPlace) {
+    // The member-specification of Class goes on: its scope, ParsingClass
+    // (which collects the late-parsed parts) and Sema state are current.
+    assert(!P.ClassStack.empty() &&
+           P.getCurrentClass().TagOrTemplate &&
+           "in place, the class is being parsed");
+    EnterExpressionEvaluationContext EvalContext(
+        P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
+    IPS.enterTokens(Toks);
+    ParseMembers();
+    return;
+  }
 
   // The ParsingClass that collects the late-parsed parts of the members.
   Parser::ParsingClass *PC = nullptr;
@@ -582,17 +781,7 @@ void TokenInjectionParser::parseMemberSpecification(
   Sema::ParsingClassState State = P.Actions.PushParsingClass();
 
   IPS.enterTokens(Toks);
-  DeclSpec::TST TagType = Class->isUnion()       ? DeclSpec::TST_union
-                          : Class->isStruct()    ? DeclSpec::TST_struct
-                          : Class->isInterface() ? DeclSpec::TST_interface
-                                                 : DeclSpec::TST_class;
-  AccessSpecifier AS = Ctx.Access;
-  IPS.parseItems(/*SkipStrayCloseBraces=*/true, [&] {
-    ParsedAttributes AccessAttrs(P.AttrFactory);
-    Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
-        AS, AccessAttrs, TagType, Class);
-    return bool(G);
-  });
+  ParseMembers();
 
   // Not Parser::PopParsingClass: the ParsingClass keeps the late-parsed
   // parts.
@@ -630,17 +819,22 @@ void TokenInjectionParser::parseDeclarationSeq(
     InjectedParseScope &IPS, ArrayRef<Token> Toks, const InjectionContext &Ctx,
     bool ReachConsumerWithEnclosing) {
   DeclContext *NS = Decl::castToDeclContext(Ctx.Owner);
-  assert(NS->isFileContext() && "declarations are injected into a namespace");
+  // In place, NS may be a linkage specification or export block.
+  assert((Ctx.InPlace ? NS->getRedeclContext() : NS)->isFileContext() &&
+         "declarations are injected into a namespace");
   // The parser hands each top-level declaration to the consumer when it ends.
   // If that has not happened yet for the one containing NS, the injected
   // declarations reach the consumer with it; otherwise (NS is the translation
   // unit, or was closed already) they go to the consumer one by one.
-  Sema::ContextRAII SavedContext(P.Actions, NS);
+  std::optional<Sema::ContextRAII> SavedContext;
+  if (!Ctx.InPlace) {
+    SavedContext.emplace(P.Actions, NS);
+    IPS.enterSite(NS, Ctx, /*LocalFrames=*/false);
+  }
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
-  IPS.enterSite(NS, Ctx, /*LocalFrames=*/false);
   IPS.enterTokens(Toks);
-  IPS.parseItems(/*SkipStrayCloseBraces=*/false, [&] {
+  IPS.parseItems([&] {
     ParsedAttributes DeclAttrs(P.AttrFactory);
     ParsedAttributes DeclSpecAttrs(P.AttrFactory);
     while (P.MaybeParseCXX11Attributes(DeclAttrs) ||

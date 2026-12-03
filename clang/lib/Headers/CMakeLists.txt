@@ -389,6 +389,7 @@ set(cxx_meta_files
   cxx/__meta/annotations.h
   cxx/__meta/diag.h
   cxx/__meta/tokens.h
+  cxx/__meta/inject.h
 )
 
 set(cuda_wrapper_files

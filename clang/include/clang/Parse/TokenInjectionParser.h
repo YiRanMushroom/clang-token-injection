@@ -42,6 +42,9 @@ public:
                      const InjectionContext &Ctx,
                      InjectedResult &Result) override;
   void finishInjectedClass(sema::OpenClass &OC) override;
+  void InjectAtConstevalBlock(const ConstevalBlockDecl *Block,
+                              const TokenSequence *Seq,
+                              SourceRange Site) override;
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
                                SourceLocation InjectionLoc) override;
@@ -57,6 +60,16 @@ public:
 
   /// The start of a statement (ParseStatementOrDeclaration).
   bool onStatementStart(Parser::ParsedStmtContext StmtCtx, StmtResult &Result);
+
+  /// The end of a statement \p Res parsed by ParseStatementOrDeclaration
+  /// into the statement list \p Stmts in context \p StmtCtx after the labels
+  /// \p PrecedingLabels. If it is a consteval block whose queue was drained
+  /// as statements, they follow it: in a compound statement, the block and
+  /// the statements are appended to \p Stmts and \p Res becomes empty;
+  /// otherwise \p Res becomes a compound statement of them.
+  void onStatementEnd(Parser::StmtVector &Stmts,
+                      Parser::ParsedStmtContext StmtCtx,
+                      ArrayRef<LabelDecl *> PrecedingLabels, StmtResult &Res);
 
   /// The start of a namespace-scope declaration (ParseExternalDeclaration).
   bool onDeclarationStart(Parser::DeclGroupPtrTy &Result);
@@ -94,6 +107,31 @@ public:
   bool onDeferrableClassEnd(Decl *TagDecl);
 
   ///@}
+
+  /// Registers, for one member-declaration of the class \p TagDecl
+  /// (ParseCXXClassMemberDeclarationWithPragmas), the access in effect in the
+  /// member-specification, \p AS: the members a consteval block in the
+  /// declaration injects start with it, and an access-specifier among them
+  /// stays in effect after them, as if written in place.
+  class MemberAccessScope {
+  public:
+    MemberAccessScope(TokenInjectionParser &TIP, AccessSpecifier &AS,
+                      Decl *TagDecl)
+        : TIP(TIP), Prev(TIP.InnermostMemberAccess), AS(AS),
+          TagDecl(TagDecl) {
+      TIP.InnermostMemberAccess = this;
+    }
+    ~MemberAccessScope() { TIP.InnermostMemberAccess = Prev; }
+    MemberAccessScope(const MemberAccessScope &) = delete;
+    MemberAccessScope &operator=(const MemberAccessScope &) = delete;
+
+  private:
+    friend class TokenInjectionParser;
+    TokenInjectionParser &TIP;
+    MemberAccessScope *Prev;
+    AccessSpecifier &AS;
+    Decl *TagDecl;
+  };
 
   /// A token sequence literal: the current token is the '{' after the '^^'
   /// at \p OpLoc (ParseTokenSequence.cpp).
@@ -150,7 +188,8 @@ private:
   void parseStatementSeq(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                          const InjectionContext &Ctx, InjectedResult &Result);
   void parseMemberSpecification(InjectedParseScope &IPS, ArrayRef<Token> Toks,
-                                const InjectionContext &Ctx);
+                                const InjectionContext &Ctx,
+                                InjectedResult &Result);
   void parseDeclarationSeq(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                            const InjectionContext &Ctx,
                            bool ReachConsumerWithEnclosing);
@@ -166,6 +205,16 @@ private:
                            const InjectionContext &Ctx, InjectedResult &Result);
   void parseExpressionList(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                            const InjectionContext &Ctx, InjectedResult &Result);
+
+  /// Parses \p Seq, injected at \p Site, as what the consteval block
+  /// \p Block (which has just been parsed, or is being evaluated) injects:
+  /// into the namespace \p Target, or, if it is null, in place after the
+  /// block (T1-INJECT).
+  void injectAtBlock(const ConstevalBlockDecl *Block, Decl *Target,
+                     const TokenSequence *Seq, SourceRange Site);
+
+  /// The innermost member-declaration of \p RD being parsed, if any.
+  MemberAccessScope *findMemberAccess(const CXXRecordDecl *RD) const;
 
   /// A namespace, linkage specification or export block that is \p NS or
   /// lexically contains it is being parsed, so the declarations of \p NS
@@ -215,6 +264,13 @@ private:
   llvm::DenseSet<SourceLocation> EvaluatedTestCalls;
   /// The starts of the runs replaced by -fti-splice-stress so far.
   llvm::DenseSet<SourceLocation> StressedRuns;
+
+  /// The innermost member-declaration being parsed, if any.
+  MemberAccessScope *InnermostMemberAccess = nullptr;
+  /// The consteval block at block scope whose queue has just been drained,
+  /// and the statements it produced, for onStatementEnd.
+  Decl *DrainedBlock = nullptr;
+  SmallVector<Stmt *, 8> DrainedStmts;
 };
 
 } // namespace clang

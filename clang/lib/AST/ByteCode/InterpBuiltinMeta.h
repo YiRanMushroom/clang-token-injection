@@ -15,6 +15,7 @@
 namespace clang {
 class APValue;
 class CallExpr;
+class TokenInjectionSema;
 
 namespace interp {
 class InterpState;
@@ -24,6 +25,14 @@ class InterpState;
 /// (Meta/MetaEval.h) and pushes the result.
 bool InterpretMetaBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
                           unsigned BuiltinID);
+
+/// The services through which the evaluation \p S may request token
+/// injection effects, or null if effects are refused in it
+/// (clang/AST/TokenInjectionSema.h): it is not language-mandated (no
+/// SemaProxy), it checks for a potential constant expression or for undefined
+/// behavior, or it is speculative. Refusal comes without a note, so that a
+/// function containing the effect is not "never a constant expression".
+TokenInjectionSema *getEffectsHost(const InterpState &S);
 
 /// Evaluates \p E, a constant expression on its own, as an evaluation nested
 /// in the running evaluation \p Parent (G6-NESTED): a separate state on the

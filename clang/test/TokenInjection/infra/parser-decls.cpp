@@ -80,12 +80,13 @@ struct E {
   static_assert(!__builtin_ti_test_parse_members((E *)0, "int x y; int z;")); // expected-error {{expected ';' at end of declaration list}}
 };
 
-// A closing brace in the tokens does not end the class.
+// A closing brace in the tokens does not end the class; the rest of the
+// tokens is skipped.
 struct E2 {
-  static_assert(!__builtin_ti_test_parse_members((E2 *)0, "int x; } int y;")); // expected-error {{extraneous closing brace}}
+  static_assert(!__builtin_ti_test_parse_members((E2 *)0, "int x; } int y;")); // expected-error {{injected tokens close the class definition in which they are injected}}
   int z;
 };
-static_assert(sizeof(E2) == 3 * sizeof(int));
+static_assert(sizeof(E2) == 2 * sizeof(int));
 
 // Expressions, at namespace scope and in a function.
 constexpr int ce = 7;

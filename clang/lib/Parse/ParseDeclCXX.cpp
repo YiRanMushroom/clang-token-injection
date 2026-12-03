@@ -1077,7 +1077,8 @@ Decl *Parser::ParseConstevalBlockDeclaration(SourceLocation &DeclEnd) {
   //
   //     [] static consteval -> void compound-statement ()
   //
-  EnterExpressionEvaluationContext ConstantEvaluated(
+  std::optional<EnterExpressionEvaluationContext> ConstantEvaluated;
+  ConstantEvaluated.emplace(
       Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated);
 
   // Fabricate a fake lambda introducer.
@@ -1098,7 +1099,13 @@ Decl *Parser::ParseConstevalBlockDeclaration(SourceLocation &DeclEnd) {
     return nullptr;
 
   DeclEnd = Tok.getLocation();
-  return Actions.ActOnConstevalBlockDeclaration(ConstevalLoc, Call.get());
+  Decl *D = Actions.ActOnConstevalBlockDeclaration(ConstevalLoc, Call.get());
+  // Token injection: what the evaluation queued is parsed after the block,
+  // outside its constant-evaluated context.
+  ConstantEvaluated.reset();
+  if (getLangOpts().TokenInjection)
+    TokenInjection->onAfterConstevalBlock(D);
+  return D;
 }
 
 SourceLocation Parser::ParseDecltypeSpecifier(DeclSpec &DS) {
@@ -3611,6 +3618,8 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclarationWithPragmas(
   while (TokenInjection->trySpliceMacroCall(
       TokenInjectionParser::MacroCallSite::MemberDeclaration))
     ;
+  TokenInjectionParser::MemberAccessScope InjectionAccess(*TokenInjection, AS,
+                                                          TagDecl);
 
   switch (Tok.getKind()) {
   case tok::kw___if_exists:

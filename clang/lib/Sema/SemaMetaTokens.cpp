@@ -6,9 +6,9 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Checks of calls of __builtin_ti_token_seq, __builtin_ti_token_query and
-// __builtin_ti_token_text (BuiltinsTokenInjection.td; evaluated in
-// clang/lib/AST/Meta/MetaTokens.cpp). They have custom type checking: the
+// Checks of calls of __builtin_ti_token_seq, __builtin_ti_token_query,
+// __builtin_ti_token_text and __builtin_ti_inject (BuiltinsTokenInjection.td;
+// evaluated in clang/lib/AST/Meta/MetaTokens.cpp). They have custom type checking: the
 // first argument is the operation, an integer constant; the shape of the
 // others depends on it. SemaTokenInjection::CheckBuiltinFunctionCall routes
 // the calls here.
@@ -90,6 +90,14 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       return false;
     Shapes.assign({Op == 3 ? S::Integer : S::Sequence});
     return true;
+  case Builtin::BI__builtin_ti_inject:
+    if (Op < 0 || Op > 2)
+      return false;
+    if (Op == 1)
+      Shapes.assign({S::Info, S::Sequence});
+    else
+      Shapes.assign({S::Sequence});
+    return true;
   default:
     return false;
   }
@@ -115,6 +123,7 @@ bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
   case Builtin::BI__builtin_ti_token_seq:
   case Builtin::BI__builtin_ti_token_query:
   case Builtin::BI__builtin_ti_token_text:
+  case Builtin::BI__builtin_ti_inject:
     break;
   default:
     return false;

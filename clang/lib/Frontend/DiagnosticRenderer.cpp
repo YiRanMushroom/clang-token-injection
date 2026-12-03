@@ -396,48 +396,6 @@ void DiagnosticRenderer::emitCaret(FullSourceLoc Loc,
   emitCodeContext(Loc, Level, SpellingRanges, Hints);
 }
 
-/// Writes the text of the note for an expansion level \p Loc of a diagnostic
-/// when the expansion is one of the token injection kinds (source locations
-/// of injected tokens), and returns false for a preprocessor macro.
-static bool writeTokenInjectionExpansionNote(FullSourceLoc Loc,
-                                             const LangOptions &LangOpts,
-                                             raw_ostream &Message) {
-  const SourceManager &SM = Loc.getManager();
-  SourceLocation L = Loc;
-  while (SM.isMacroArgExpansion(L))
-    L = SM.getImmediateExpansionRange(L).getBegin();
-  if (!L.isMacroID())
-    return false;
-  const SrcMgr::ExpansionInfo &Expansion =
-      SM.getSLocEntry(SM.getFileID(L)).getExpansion();
-  switch (Expansion.getKind()) {
-  case SrcMgr::ExpansionKind::Macro:
-    return false;
-  case SrcMgr::ExpansionKind::MacroCall: {
-    // The expansion range starts at the macro name, written in the source or
-    // in an outer expansion.
-    SourceLocation NameLoc = SM.getSpellingLoc(Expansion.getExpansionLocStart());
-    unsigned Length = Lexer::MeasureTokenLength(NameLoc, SM, LangOpts);
-    Message << "in expansion of macro '"
-            << StringRef(SM.getCharacterData(NameLoc), Length) << "'";
-    return true;
-  }
-  case SrcMgr::ExpansionKind::Injection:
-    Message << "in token sequence injected here";
-    return true;
-  case SrcMgr::ExpansionKind::AtRuntime:
-    Message << "in code queued by at_runtime here";
-    return true;
-  case SrcMgr::ExpansionKind::SetBody:
-    Message << "in function body set by set_body here";
-    return true;
-  case SrcMgr::ExpansionKind::SetInitializer:
-    Message << "in initializer set by set_initializer here";
-    return true;
-  }
-  llvm_unreachable("unknown expansion kind");
-}
-
 /// A helper function for emitMacroExpansion to print the
 /// macro expansion message
 void DiagnosticRenderer::emitSingleMacroExpansion(
@@ -453,14 +411,15 @@ void DiagnosticRenderer::emitSingleMacroExpansion(
 
   SmallString<100> MessageStorage;
   llvm::raw_svector_ostream Message(MessageStorage);
-  if (!writeTokenInjectionExpansionNote(Loc, LangOpts, Message)) {
-    StringRef MacroName = Lexer::getImmediateMacroNameForDiagnostics(
-        Loc, Loc.getManager(), LangOpts);
-    if (MacroName.empty())
-      Message << "expanded from here";
-    else
-      Message << "expanded from macro '" << MacroName << "'";
-  }
+  // A level made by token injection has no macro name: it shows where the
+  // tokens were written; DiagnosticsEngine reports the injection itself as a
+  // note at its site (note_ti_expansion).
+  StringRef MacroName = Lexer::getImmediateMacroNameForDiagnostics(
+      Loc, Loc.getManager(), LangOpts);
+  if (MacroName.empty())
+    Message << "expanded from here";
+  else
+    Message << "expanded from macro '" << MacroName << "'";
 
   emitDiagnostic(SpellingLoc, DiagnosticsEngine::Note, Message.str(),
                  SpellingRanges, {});
