@@ -69,13 +69,22 @@ public:
   bool isOpen() const { return Open; }
 
 private:
-  class Buffer;
+  /// The consumer while the checkpoint is open: keeps each diagnostic. A
+  /// member, so that an empty checkpoint (one per evaluation frame of the
+  /// effect journal) allocates nothing; the checkpoint cannot move while the
+  /// engine points at it.
+  class Buffer final : public DiagnosticConsumer {
+  public:
+    std::vector<StoredDiagnostic> Diags;
+    void HandleDiagnostic(DiagnosticsEngine::Level Level,
+                          const Diagnostic &Info) override;
+  };
 
   /// Gives the consumer back to the engine.
   void close();
 
   DiagnosticsEngine &Diags;
-  std::unique_ptr<Buffer> Buf;
+  Buffer Buf;
   DiagnosticConsumer *Prev;
   std::unique_ptr<DiagnosticConsumer> PrevOwner;
   DiagnosticsEngine::ErrorState Saved;
