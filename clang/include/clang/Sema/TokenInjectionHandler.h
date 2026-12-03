@@ -142,6 +142,9 @@ struct InjectedResult {
   ExprResult Expr;
   /// ExpressionList: the expressions, in order.
   SmallVector<clang::Expr *, 4> Exprs;
+  /// MemberSpecification: the access in effect after the tokens (an
+  /// access-specifier in them changes it).
+  AccessSpecifier Access = AS_none;
 };
 
 namespace sema {

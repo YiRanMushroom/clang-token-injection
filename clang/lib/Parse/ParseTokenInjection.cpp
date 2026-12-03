@@ -93,8 +93,19 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
     Ctx.InPlace = true;
     Ctx.Context = P.Actions.CurContext;
     Ctx.Owner = cast<Decl>(Ctx.Context);
-    if (Ctx.Context->getRedeclContext()->isFileContext())
+    if (Ctx.Context->getRedeclContext()->isFileContext()) {
       ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
+    } else if (auto *RD = dyn_cast<CXXRecordDecl>(Ctx.Context)) {
+      // The members continue the member-specification, with the access in
+      // effect at the block; an access-specifier among them stays in effect.
+      Ctx.OpenClass = P.Actions.OpenEntity().getOpenClass(RD);
+      MemberAccessScope *Access = findMemberAccess(RD);
+      Ctx.Access = Access ? Access->AS
+                          : RD->isClass() ? AS_private : AS_public;
+      ParseInjected(InjectedPosition::MemberSpecification, Toks, Ctx, Result);
+      if (Access)
+        Access->AS = Result.Access;
+    }
   }
 }
 
@@ -107,6 +118,18 @@ void TokenInjectionParser::onInitializerStart(Decl *D) {}
 bool TokenInjectionParser::onDecoratorStart() { return false; }
 
 bool TokenInjectionParser::onDeferrableClassEnd(Decl *TagDecl) { return false; }
+
+TokenInjectionParser::MemberAccessScope *
+TokenInjectionParser::findMemberAccess(const CXXRecordDecl *RD) const {
+  for (MemberAccessScope *S = InnermostMemberAccess; S; S = S->Prev) {
+    Decl *D = S->TagDecl;
+    if (auto *CTD = dyn_cast_or_null<ClassTemplateDecl>(D))
+      D = CTD->getTemplatedDecl();
+    if (D == RD)
+      return S;
+  }
+  return nullptr;
+}
 
 //===----------------------------------------------------------------------===//
 // Parsing injected tokens
@@ -518,7 +541,7 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
     parseStatementSeq(IPS, Toks, Ctx, Result);
     break;
   case InjectedPosition::MemberSpecification:
-    parseMemberSpecification(IPS, Toks, Ctx);
+    parseMemberSpecification(IPS, Toks, Ctx, Result);
     break;
   case InjectedPosition::DeclarationSeq:
     parseDeclarationSeq(IPS, Toks, Ctx, ReachConsumerWithEnclosing);
@@ -589,12 +612,37 @@ void TokenInjectionParser::parseStatementSeq(InjectedParseScope &IPS,
 }
 
 void TokenInjectionParser::parseMemberSpecification(
-    InjectedParseScope &IPS, ArrayRef<Token> Toks,
-    const InjectionContext &Ctx) {
+    InjectedParseScope &IPS, ArrayRef<Token> Toks, const InjectionContext &Ctx,
+    InjectedResult &Result) {
   assert(Ctx.OpenClass && Ctx.Owner == Ctx.OpenClass->getClass() &&
          "members are injected into an open class");
   sema::OpenClass &OC = *Ctx.OpenClass;
   CXXRecordDecl *Class = OC.getClass();
+  DeclSpec::TST TagType = Class->isUnion()       ? DeclSpec::TST_union
+                          : Class->isStruct()    ? DeclSpec::TST_struct
+                          : Class->isInterface() ? DeclSpec::TST_interface
+                                                 : DeclSpec::TST_class;
+  AccessSpecifier AS = Ctx.Access;
+  auto ParseMembers = [&] {
+    IPS.parseItems(/*SkipStrayCloseBraces=*/true, [&] {
+      ParsedAttributes AccessAttrs(P.AttrFactory);
+      Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
+          AS, AccessAttrs, TagType, Class);
+      return bool(G);
+    });
+    Result.Access = AS;
+  };
+
+  if (Ctx.InPlace) {
+    // The member-specification of Class goes on: its scope, ParsingClass
+    // (which collects the late-parsed parts) and Sema state are current.
+    assert(!P.ClassStack.empty() &&
+           P.getCurrentClass().TagOrTemplate &&
+           "in place, the class is being parsed");
+    IPS.enterTokens(Toks);
+    ParseMembers();
+    return;
+  }
 
   // The ParsingClass that collects the late-parsed parts of the members.
   Parser::ParsingClass *PC = nullptr;
@@ -632,17 +680,7 @@ void TokenInjectionParser::parseMemberSpecification(
   Sema::ParsingClassState State = P.Actions.PushParsingClass();
 
   IPS.enterTokens(Toks);
-  DeclSpec::TST TagType = Class->isUnion()       ? DeclSpec::TST_union
-                          : Class->isStruct()    ? DeclSpec::TST_struct
-                          : Class->isInterface() ? DeclSpec::TST_interface
-                                                 : DeclSpec::TST_class;
-  AccessSpecifier AS = Ctx.Access;
-  IPS.parseItems(/*SkipStrayCloseBraces=*/true, [&] {
-    ParsedAttributes AccessAttrs(P.AttrFactory);
-    Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
-        AS, AccessAttrs, TagType, Class);
-    return bool(G);
-  });
+  ParseMembers();
 
   // Not Parser::PopParsingClass: the ParsingClass keeps the late-parsed
   // parts.
