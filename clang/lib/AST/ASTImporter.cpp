@@ -10988,9 +10988,77 @@ ASTNodeImporter::ImportAPValue(const APValue &FromValue) {
       Result = APValue(ReflectionValue::makeType(ToType));
       break;
     }
-    default:
-      // TODO(Reflection): import the remaining kinds.
-      return llvm::make_error<ASTImportError>(ASTImportError::UnsupportedConstruct);
+    case ReflectionKind::Declaration:
+    case ReflectionKind::Parameter:
+    case ReflectionKind::Namespace: {
+      Decl *ToD = importChecked(Err, const_cast<Decl *>(From.getDecl()));
+      if (Err)
+        return std::move(Err);
+      if (From.isNamespace())
+        Result = APValue(ReflectionValue::makeNamespace(ToD));
+      else if (From.isParameter())
+        Result = APValue(
+            ReflectionValue::makeParameter(cast<ParmVarDecl>(ToD)));
+      else
+        Result =
+            APValue(ReflectionValue::makeDeclaration(cast<ValueDecl>(ToD)));
+      break;
+    }
+    case ReflectionKind::Template: {
+      TemplateName ToName = importChecked(Err, From.castAsTemplate());
+      if (Err)
+        return std::move(Err);
+      Result = APValue(ReflectionValue::makeTemplate(ToName));
+      break;
+    }
+    case ReflectionKind::Value:
+    case ReflectionKind::Object: {
+      const ReflectedConstant *C = From.castAsConstant();
+      QualType ToType = importChecked(Err, C->getType());
+      if (Err)
+        return std::move(Err);
+      Expected<APValue> ToValue = ImportAPValue(C->getValue());
+      if (!ToValue)
+        return ToValue.takeError();
+      ASTContext &ToCtx = Importer.getToContext();
+      Result = APValue(
+          From.isValue()
+              ? ReflectionValue::makeValue(ToCtx, ToType, *ToValue)
+              : ReflectionValue::makeObject(ToCtx, ToType, *ToValue));
+      break;
+    }
+    case ReflectionKind::BaseSpecifier: {
+      const ReflectedBaseSpecifier *B = From.castAsBaseSpecifier();
+      Decl *ToD = importChecked(
+          Err, static_cast<Decl *>(const_cast<CXXRecordDecl *>(B->getDerived())));
+      if (Err)
+        return std::move(Err);
+      Result = APValue(ReflectionValue::makeBaseSpecifier(
+          Importer.getToContext(), cast<CXXRecordDecl>(ToD), B->getIndex()));
+      break;
+    }
+    case ReflectionKind::DataMemberSpec: {
+      DataMemberSpecInfo Info = From.castAsDataMemberSpec()->getInfo();
+      Info.Type = importChecked(Err, Info.Type);
+      if (Err)
+        return std::move(Err);
+      if (Info.Name)
+        Info.Name = Importer.Import(Info.Name);
+      Result = APValue(ReflectionValue::makeDataMemberSpec(
+          ReflectedDataMemberSpec::get(Importer.getToContext(), Info)));
+      break;
+    }
+    case ReflectionKind::Annotation: {
+      Expected<Attr *> ToAttr = Importer.Import(From.castAsAnnotation());
+      if (!ToAttr)
+        return ToAttr.takeError();
+      Result = APValue(ReflectionValue::makeAnnotation(*ToAttr));
+      break;
+    }
+    case ReflectionKind::TokenSequence:
+      // Extension hook (H1): token injection imports token sequences.
+      return llvm::make_error<ASTImportError>(
+          ASTImportError::UnsupportedConstruct);
     }
     break;
   }
