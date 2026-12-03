@@ -121,6 +121,10 @@ def TITestParseExpr : TokenInjectionTestBuiltin<"parse_expr", "int(...)",
 // (clang/lib/Sema/TokenInjectionNodeTest.cpp).
 def TITestGeneric0 : TokenInjectionTestBuiltin<"generic0", "int(...)",
                                                [CustomTypeChecking]>;
+// generic1 (INF-LOC): int __builtin_ti_test_generic1(mode, "declarations")
+// gives the tokens expansion locations of kind `mode` (SrcMgr::ExpansionKind;
+// 16 + kind: relocated twice; -1: lowers the injection location limit) at the
+// call and parses them as declarations of the enclosing namespace.
 def TITestGeneric1 : TokenInjectionTestBuiltin<"generic1", "int(...)",
                                                [CustomTypeChecking]>;
 def TITestGeneric2 : TokenInjectionTestBuiltin<"generic2", "int(...)",
