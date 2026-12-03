@@ -1,0 +1,93 @@
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fexperimental-new-constant-interpreter -fsyntax-only -verify -fti-splice-stress %s
+
+// Raw-token macro calls name!(...) (T2-CALL): the expansion is spliced into
+// the token stream like a C macro (GCC, milestones-r1 2026-12-02 "macro
+// expansion changed to splicing").
+
+#include <meta>
+
+using seq = std::meta::token_sequence;
+
+consteval seq id(seq, seq a) { return a; }
+consteval seq stmt(seq, seq b) { return ^^{ \(b); }; }
+consteval seq paren(seq, seq a) { return ^^{ (\(a)) }; }
+
+// Expression position: spliced, not one expression.
+static_assert(id!(1 + 2) * 3 == 7);
+static_assert(paren!(1 + 2) * 3 == 9);
+static_assert(id!(1 +) 2 == 3);
+// All three brackets; whitespace between the parts.
+static_assert(id![4] + id!{5} + id ! (6) == 15);
+// Brackets of any kind balance inside the argument.
+static_assert(id!([] { return (7); }()) == 7);
+
+// Qualified names.
+namespace ns {
+consteval seq two(seq, seq) { return ^^{ 2 }; }
+namespace in { consteval seq three(seq, seq) { return ^^{ 3 }; } }
+} // namespace ns
+static_assert(ns::two!() + ::ns::in::three!() == 5);
+
+// Declaration position, with the ';' rule.
+stmt!(constexpr int g1 = 1);
+stmt!(constexpr int g2 = 2)
+id!(constexpr int g3 = 3;);
+static_assert(g1 + g2 + g3 == 6);
+
+// Member declarations.
+struct S {
+  stmt!(int x = 4);
+  id!(int) y = 5;
+  int z = id!(6);
+};
+static_assert(S{}.x + S{}.y + S{}.z == 15);
+
+constexpr int f() {
+  stmt!(int n = 1);
+  stmt!(n += 1);
+  // One statement under if/else: the ';' after the call goes with it.
+  if (n == 2)
+    stmt!(n = 3);
+  else
+    stmt!(n = 4);
+  id!(int) k = n;                  // a decl-specifier
+  for (id!(int) i = 0; i < 2; ++i) // a for-init declaration
+    k += id!(i);
+  return k;                        // 3 + 0 + 1
+}
+static_assert(f() == 4);
+
+// "! matches macros only": a variable or a type of that name is ignored.
+consteval seq twice(seq, seq a) { return ^^{ ((\(a)) * 2) }; }
+constexpr int r1() { int twice = 5; return twice!(twice); }
+static_assert(r1() == 10);
+constexpr int r2() { struct twice {}; return twice!(4); }
+static_assert(r2() == 8);
+
+// Rescan: calls in an expansion are expanded in turn.
+consteval seq nest(seq, seq a) { return ^^{ id!(\(a)) + 1 }; }
+static_assert(nest!(nest!(1)) == 3);
+
+// Errors.
+int variable;
+int plain(int); // expected-note {{declared here}}
+constexpr auto not_consteval(seq, seq x) -> seq { return x; } // expected-note {{declared here}}
+consteval seq fails(seq, seq) { int z = 0; return ^^{ \(1 / z) }; } // expected-note {{division by zero}}
+
+int e1 = variable!(1);      // expected-error {{'variable' is not a macro}}
+int e2 = undeclared!(1);    // expected-error {{use of undeclared identifier 'undeclared'}}
+int e3 = not_consteval!(1); // expected-error {{'not_consteval' is not a macro: it is not 'consteval'}}
+int e5 = plain!(1);         // expected-error {{too many arguments to function call}}
+int e6 = fails!(1);         // expected-error {{expansion of macro 'fails' is not a constant expression}} expected-note {{in call to}}
+int e7 = id!( ( ] ) );      // expected-error {{mismatched ']' in macro argument}}
+int e8 = nowhere::id!(1);   // expected-error {{use of undeclared identifier 'nowhere'}}
+
+// Not calls: '!=' is one token.
+constexpr bool neq = 1 !=(0);
+static_assert(neq);
+
+// A macro that expands to itself stops at the depth limit.
+consteval seq self(seq, seq) { return ^^{ self!() }; }
+int e9 = self!(); // expected-error {{macro expansions nested more than 256 deep in the expansion of 'self'}} \
+                  // expected-note-re 256 {{in expansion of macro 'self'{{.*}}}}

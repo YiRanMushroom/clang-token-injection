@@ -16,9 +16,13 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticParse.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/SourceManager.h"
 #include "clang/Parse/TokenInjectionParser.h"
+#include "clang/Sema/DeclSpec.h"
+#include "clang/Sema/SemaTokenInjection.h"
 
 using namespace clang;
 
@@ -30,6 +34,8 @@ bool TokenInjectionParser::spliceMacroCall(MacroCallSite Site) {
       P.Tok.getIdentifierInfo()->isStr("__ti_test_splice") &&
       P.NextToken().is(tok::exclaim) && P.GetLookAheadToken(2).is(tok::l_paren))
     return spliceTestMacroCall();
+  if (LangOpts.ProcMacro && spliceRawMacroCall(Site))
+    return true;
   if (LangOpts.TokenSpliceStress)
     return spliceStressRun();
   return false;
@@ -80,5 +86,152 @@ bool TokenInjectionParser::spliceStressRun() {
     Run.push_back(P.Tok);
   }
   spliceTokens(Begin, Run);
+  return true;
+}
+
+/// The closing bracket of the opening bracket \p K, or tok::unknown.
+static tok::TokenKind closerOf(tok::TokenKind K) {
+  switch (K) {
+  case tok::l_paren:
+    return tok::r_paren;
+  case tok::l_square:
+    return tok::r_square;
+  case tok::l_brace:
+    return tok::r_brace;
+  default:
+    return tok::unknown;
+  }
+}
+
+/// GCC's limit on expansions in expansions (a macro that expands to itself).
+static constexpr unsigned MaxMacroCallDepth = 256;
+
+/// The number of macro-call expansions \p Loc is in.
+static unsigned macroCallDepth(const SourceManager &SM, SourceLocation Loc) {
+  unsigned Depth = 0;
+  for (; Loc.isMacroID(); Loc = SM.getImmediateMacroCallerLoc(Loc)) {
+    if (SM.isMacroArgExpansion(Loc))
+      continue;
+    if (SM.getSLocEntry(SM.getFileID(Loc)).getExpansion().getKind() ==
+        SrcMgr::ExpansionKind::MacroCall)
+      ++Depth;
+  }
+  return Depth;
+}
+
+bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
+  // The shape [::] (identifier ::)* identifier ! bracket, the qualifier
+  // possibly annotated already. The common case costs one lookahead.
+  if (P.Tok.is(tok::identifier) &&
+      !P.NextToken().isOneOf(tok::exclaim, tok::coloncolon))
+    return false;
+  auto Peek = [&](unsigned I) -> const Token & {
+    return I == 0 ? P.Tok : P.GetLookAheadToken(I);
+  };
+  unsigned I = 0;
+  if (Peek(0).isOneOf(tok::annot_cxxscope, tok::coloncolon))
+    ++I;
+  while (Peek(I).is(tok::identifier) && Peek(I + 1).is(tok::coloncolon))
+    I += 2;
+  if (!Peek(I).is(tok::identifier) || !Peek(I + 1).is(tok::exclaim) ||
+      closerOf(Peek(I + 2).getKind()) == tok::unknown)
+    return false;
+
+  // The qualifier, by the parser's own nested-name-specifier.
+  CXXScopeSpec SS;
+  if (I != 0) {
+    if (P.Tok.isNot(tok::annot_cxxscope) &&
+        (P.TryAnnotateCXXScopeToken() || P.Tok.isNot(tok::annot_cxxscope)))
+      return false;
+    if (P.NextToken().isNot(tok::identifier) ||
+        P.GetLookAheadToken(2).isNot(tok::exclaim))
+      return false;
+  }
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  if (P.Tok.is(tok::annot_cxxscope)) {
+    P.Actions.RestoreNestedNameSpecifierAnnotation(
+        P.Tok.getAnnotationValue(), P.Tok.getAnnotationRange(), SS);
+    P.ConsumeAnnotationToken();
+  }
+  IdentifierInfo *Name = P.Tok.getIdentifierInfo();
+  SourceLocation NameLoc = P.ConsumeToken();
+  P.ConsumeToken(); // '!'
+
+  // The arguments: every token up to the matching closing bracket; (), []
+  // and {} must balance, whatever bracket opened the argument.
+  SourceLocation OpenLoc = P.Tok.getLocation();
+  SmallVector<tok::TokenKind, 16> Closers{closerOf(P.Tok.getKind())};
+  P.ConsumeAnyToken();
+  SmallVector<Token, 32> Args;
+  bool Balanced = true;
+  while (true) {
+    if (P.Tok.is(tok::eof)) {
+      P.Diag(OpenLoc, diag::err_ti_macro_unterminated);
+      return true;
+    }
+    tok::TokenKind K = P.Tok.getKind();
+    if (tok::TokenKind C = closerOf(K); C != tok::unknown) {
+      Closers.push_back(C);
+    } else if (K == tok::r_paren || K == tok::r_square || K == tok::r_brace) {
+      if (K != Closers.back()) {
+        if (Balanced)
+          P.Diag(P.Tok, diag::err_ti_macro_mismatched_bracket)
+              << tok::getPunctuatorSpelling(K);
+        Balanced = false;
+        // A bracket that closes an outer one ends the inner ones; any other
+        // is skipped.
+        if (llvm::is_contained(Closers, K)) {
+          while (Closers.back() != K)
+            Closers.pop_back();
+        }
+      }
+      if (Closers.back() == K) {
+        Closers.pop_back();
+        if (Closers.empty())
+          break;
+      }
+    }
+    Args.push_back(P.Tok);
+    P.ConsumeAnyToken();
+  }
+  // The current token is the closing bracket.
+  SourceRange CallRange(NameLoc, P.Tok.getLocation());
+
+  const TokenSequence *Seq = nullptr;
+  // An invalid qualifier has been diagnosed.
+  if (Balanced && !SS.isInvalid()) {
+    if (macroCallDepth(P.PP.getSourceManager(), NameLoc) >= MaxMacroCallDepth)
+      P.Diag(NameLoc, diag::err_ti_macro_depth) << MaxMacroCallDepth << Name;
+    else
+      Seq = P.Actions.TokenInjection().ActOnMacroCall(
+          P.getCurScope(), SS, Name, NameLoc, /*Receiver=*/{}, Args, CallRange);
+  }
+
+  bool StartsUnit = Site == MacroCallSite::Statement ||
+                    Site == MacroCallSite::Declaration ||
+                    Site == MacroCallSite::MemberDeclaration;
+  SmallVector<Token, 32> Expansion;
+  if (Seq) {
+    Expansion.assign(Seq->tokens().begin(), Seq->tokens().end());
+    P.PP.relocateInjectedTokens(Expansion, CallRange,
+                                SrcMgr::ExpansionKind::MacroCall);
+    // A ';' after the call at the start of a statement or declaration goes
+    // with it if the expansion ends with ';' (GCC M4 decision 8).
+    if (StartsUnit && !Expansion.empty() && Expansion.back().is(tok::semi) &&
+        P.NextToken().is(tok::semi))
+      P.ConsumeAnyToken();
+  } else if (Site != MacroCallSite::Declaration &&
+             Site != MacroCallSite::MemberDeclaration) {
+    // Where an expression can stand, an erroneous call is an invalid one, so
+    // that the error does not cascade.
+    Token Placeholder;
+    Placeholder.startToken();
+    Placeholder.setKind(tok::annot_primary_expr);
+    Placeholder.setLocation(NameLoc);
+    Placeholder.setAnnotationEndLoc(CallRange.getEnd());
+    Parser::setExprAnnotation(Placeholder, ExprError());
+    Expansion.push_back(Placeholder);
+  }
+  spliceTokens(Begin, Expansion);
   return true;
 }
