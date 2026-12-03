@@ -97,3 +97,31 @@ template <class E> constexpr int dep_class_var(E v) {
   return -1;
 }
 static_assert(dep_class_var(Color::green) == 11);
+
+// A local of the expansion body returned by value is an NRVO candidate; its
+// enclosing function is the one outside the expansion statement
+// (FIX-R9-NRVO-EXPANSION: crashed instantiating it, upstream too; metalib
+// enumerator_test name_of).
+struct N {
+  int v;
+  constexpr N(int x) : v(x) {}
+  constexpr N(const N &o) : v(o.v) {}
+};
+template <class T> constexpr N nrvo_nondep(T t) {
+  template for (constexpr int e : {1, 2}) {
+    constexpr N n = e;
+    if (t == e)
+      return n;
+  }
+  return N(0);
+}
+static_assert(nrvo_nondep(2).v == 2);
+template <class E> constexpr N nrvo_dep(E v) {
+  template for (constexpr W w : {W{static_cast<int>(E::red)}, W{static_cast<int>(E::blue)}}) {
+    constexpr N n = w.get();
+    if (static_cast<int>(v) == n.v)
+      return n;
+  }
+  return N(-1);
+}
+static_assert(nrvo_dep(Color::blue).v == 2);
