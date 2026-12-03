@@ -8663,7 +8663,9 @@ bool Compiler<Emitter>::VisitUnaryOperator(const UnaryOperator *E) {
       // member can be formed.
       if (DiscardResult)
         return true;
-      return this->emitGetMemberPtr(cast<DeclRefExpr>(SubExpr)->getDecl(), E);
+      // (The operand is not parenthesized; IgnoreParens skips a splice.)
+      return this->emitGetMemberPtr(
+          cast<DeclRefExpr>(SubExpr->IgnoreParens())->getDecl(), E);
     }
     // [C11 6.5.3.2p3]: if the operand of '&' is the result of a unary '*'
     // operator, neither operator is evaluated and the result is as if both
