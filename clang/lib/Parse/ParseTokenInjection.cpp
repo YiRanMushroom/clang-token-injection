@@ -16,6 +16,7 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticParse.h"
+#include "clang/Basic/DiagnosticSema.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
 #include "clang/Parse/TokenInjectionParser.h"
@@ -124,9 +125,15 @@ void TokenInjectionParser::injectAtBlock(const ConstevalBlockDecl *Block,
   Ctx.Loc = Site.getBegin();
   InjectedResult Result;
   if (Target) {
-    // X2: into a class only from a decorator of that class (T4).
+    // X2: into a class only from a decorator of that class (T4); once the
+    // class is complete, only from its own decorators.
     if (auto *RD = dyn_cast<CXXRecordDecl>(Target)) {
-      P.Diag(Ctx.Loc, diag::err_ti_inject_into_class) << RD;
+      if (RD->isCompleteDefinition()) {
+        P.Diag(Ctx.Loc, diag::err_ti_inject_into_complete_class) << RD;
+        P.Diag(RD->getLocation(), diag::note_defined_here) << RD;
+      } else {
+        P.Diag(Ctx.Loc, diag::err_ti_inject_into_class) << RD;
+      }
       return;
     }
     // Into a namespace: at its scope, whatever the scope of the block.
@@ -226,13 +233,15 @@ public:
     return P.Tok.is(tok::eof) && P.Tok.getEofData() == this;
   }
 
-  /// Diagnoses and consumes a '}' that matches nothing in the tokens (it must
-  /// not end anything of the outer parse). Returns true if there was one.
+  /// A '}' that matches nothing in the tokens tries to close what they are
+  /// injected into (it must not end anything of the outer parse): diagnoses
+  /// it by that context and skips the rest of the tokens, as GCC does.
+  /// Returns true if there was one.
   ///
-  /// The handling of a stray '}' and the rule for stuck items (finishItem)
-  /// are adapted (not copied) from brevzin/llvm-project, branch
-  /// compiler-explorer/barry, commit 954c3daea842, clang/lib/Parse/
-  /// ParseDeclCXX.cpp, Parser::ParseTokensAsClassMembers.
+  /// The rule for stuck items (finishItem) is adapted (not copied) from
+  /// brevzin/llvm-project, branch compiler-explorer/barry, commit
+  /// 954c3daea842, clang/lib/Parse/ParseDeclCXX.cpp,
+  /// Parser::ParseTokensAsClassMembers.
   bool skipStrayCloseBrace();
 
   /// Called after each item of a parse loop. Adds Sema's instantiation notes
@@ -244,14 +253,13 @@ public:
   void finishItem(const Token &First, unsigned ErrorsBefore, bool Produced);
 
   /// Parses items with \p ParseItem (which returns whether it produced
-  /// anything) until the end of the tokens. \p SkipStrayCloseBraces: a '}'
-  /// that matches nothing is diagnosed and skipped before an item (the
-  /// grammar of the item would end at it).
-  template <typename ParseItemFn>
-  void parseItems(bool SkipStrayCloseBraces, ParseItemFn ParseItem) {
+  /// anything) until the end of the tokens. A '}' that matches nothing ends
+  /// the parse (skipStrayCloseBrace) before an item (the grammar of the item
+  /// would end at it).
+  template <typename ParseItemFn> void parseItems(ParseItemFn ParseItem) {
     while (!atEnd()) {
-      if (SkipStrayCloseBraces && skipStrayCloseBrace())
-        continue;
+      if (skipStrayCloseBrace())
+        break;
       Token First = P.Tok;
       unsigned ErrorsBefore = getNumErrors();
       finishItem(First, ErrorsBefore, ParseItem());
@@ -494,9 +502,22 @@ void TokenInjectionParser::InjectedParseScope::enterTokens(
 bool TokenInjectionParser::InjectedParseScope::skipStrayCloseBrace() {
   if (P.Tok.isNot(tok::r_brace))
     return false;
-  P.Diag(P.Tok, diag::err_extraneous_closing_brace);
+  // What the tokens are injected into (GCC: class, function, a namespace
+  // other than the global one).
+  enum { Class, Function, Namespace, None } What = None;
+  const DeclContext *DC = P.Actions.CurContext;
+  if (isa<RecordDecl>(DC))
+    What = Class;
+  else if (DC->isFunctionOrMethod())
+    What = Function;
+  else if (!DC->getRedeclContext()->isTranslationUnit())
+    What = Namespace;
+  if (What == None)
+    P.Diag(P.Tok, diag::err_ti_injection_unexpected_close_brace);
+  else
+    P.Diag(P.Tok, diag::err_ti_injection_closes_definition) << What;
   P.Actions.PrintContextStack();
-  P.ConsumeBrace();
+  skipRest();
   return true;
 }
 
@@ -662,7 +683,7 @@ void TokenInjectionParser::parseStatementSeq(InjectedParseScope &IPS,
                    nullptr);
   }
   IPS.enterTokens(Toks);
-  IPS.parseItems(/*SkipStrayCloseBraces=*/true, [&] {
+  IPS.parseItems([&] {
     // The statement list: a consteval block among the statements appends
     // itself and what it injects (onStatementEnd).
     Parser::StmtVector Stmts;
@@ -688,7 +709,7 @@ void TokenInjectionParser::parseMemberSpecification(
                                                  : DeclSpec::TST_class;
   AccessSpecifier AS = Ctx.Access;
   auto ParseMembers = [&] {
-    IPS.parseItems(/*SkipStrayCloseBraces=*/true, [&] {
+    IPS.parseItems([&] {
       if (P.Tok.is(tok::kw_namespace)) {
         // Not a member. The parser's recovery for it (a '}' of the class
         // forgotten before the namespace) does not apply: the class does not
@@ -813,7 +834,7 @@ void TokenInjectionParser::parseDeclarationSeq(
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
   IPS.enterTokens(Toks);
-  IPS.parseItems(/*SkipStrayCloseBraces=*/false, [&] {
+  IPS.parseItems([&] {
     ParsedAttributes DeclAttrs(P.AttrFactory);
     ParsedAttributes DeclSpecAttrs(P.AttrFactory);
     while (P.MaybeParseCXX11Attributes(DeclAttrs) ||
