@@ -57,16 +57,25 @@ public:
     ++FieldCount.back();
   }
 
-  /// Removes \p D from the fields of the currently parsed class (undo of an
-  /// addition requested by the constant evaluator). Returns false if it is
-  /// not one of them.
-  bool RemoveFromCurrent(FieldDecl *D) {
-    if (FieldCount.empty())
-      return false;
-    for (auto I = Fields.end() - getCurNumFields(); I != Fields.end(); ++I) {
-      if (*I == D) {
-        Fields.erase(I);
-        --FieldCount.back();
+  /// The number of classes being parsed: the segment of the innermost one is
+  /// getNumClasses() - 1, that of the outermost one 0.
+  unsigned getNumClasses() const { return FieldCount.size(); }
+
+  /// Adds \p D at the end of the fields of the class of segment \p Segment,
+  /// which may enclose the innermost class (token injection).
+  void Add(FieldDecl *D, unsigned Segment) {
+    Fields.insert(Fields.begin() + getSegmentEnd(Segment), D);
+    ++FieldCount[Segment];
+  }
+
+  /// Removes \p D from the fields of the class of segment \p Segment (token
+  /// injection). Returns false if it is not one of them.
+  bool Remove(FieldDecl *D, unsigned Segment) {
+    size_t End = getSegmentEnd(Segment);
+    for (size_t I = End - FieldCount[Segment]; I != End; ++I) {
+      if (Fields[I] == D) {
+        Fields.erase(Fields.begin() + I);
+        --FieldCount[Segment];
         return true;
       }
     }
@@ -87,6 +96,16 @@ public:
   void FinishClass() {
     Fields.resize(Fields.size() - getCurNumFields());
     FieldCount.pop_back();
+  }
+
+private:
+  /// The fields of a class come before those of the classes nested in it.
+  size_t getSegmentEnd(unsigned Segment) const {
+    assert(Segment < FieldCount.size() && "no such class being parsed");
+    size_t End = Fields.size();
+    for (unsigned I = Segment + 1, N = FieldCount.size(); I != N; ++I)
+      End -= FieldCount[I];
+    return End;
   }
 };
 

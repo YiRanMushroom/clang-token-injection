@@ -51,6 +51,7 @@
 #include "clang/Sema/SemaConstevalOnly.h"
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaObjC.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/SemaReflection.h"
@@ -3846,7 +3847,10 @@ Sema::ActOnCXXMemberDeclarator(Scope *S, AccessSpecifier AS, Declarator &D,
 
   if (isInstField) {
     FieldDecl *FD = cast<FieldDecl>(Member);
-    FieldCollector->Add(FD);
+    if (getLangOpts().TokenInjection)
+      OpenEntity().addField(FD);
+    else
+      FieldCollector->Add(FD);
 
     if (!Diags.isIgnored(diag::warn_unused_private_field, FD->getLocation()) &&
         IsUnusedPrivateField(FD)) {

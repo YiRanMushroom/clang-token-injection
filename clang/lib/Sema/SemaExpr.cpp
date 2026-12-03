@@ -6089,10 +6089,15 @@ ExprResult Sema::BuildCXXDefaultInitInternal(SourceLocation Loc,
     // pattern FieldDecl to see if it has one.
     FieldDecl *Pattern =
         FindFieldDeclInstantiationPattern(getASTContext(), Field);
-    assert(Pattern && "We must have set the Pattern!");
-    if (!Pattern->hasInClassInitializer() ||
-        InstantiateInClassInitializer(Loc, Field, Pattern,
-                                      getTemplateInstantiationArgs(Field)))
+    // A field that token injection added to the instantiation has no
+    // pattern: its initializer is parsed, not instantiated, and is diagnosed
+    // below if it is not parsed yet.
+    assert((Pattern || getLangOpts().TokenInjection) &&
+           "We must have set the Pattern!");
+    if (Pattern &&
+        (!Pattern->hasInClassInitializer() ||
+         InstantiateInClassInitializer(Loc, Field, Pattern,
+                                       getTemplateInstantiationArgs(Field))))
       return ExprError();
   }
 

@@ -19,7 +19,7 @@
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/Scope.h"
-#include "clang/Sema/SemaTokenInjection.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "llvm/ADT/ScopeExit.h"
 
 using namespace clang;
@@ -366,7 +366,7 @@ void Parser::ParseLexedMethodDeclarations(ParsingClass &Class) {
 void Parser::ParseLexedMethodDeclaration(LateParsedMethodDeclaration &LM) {
   // The member was removed after its default arguments were cached (token
   // injection).
-  if (Actions.TokenInjection().isRemovedMember(LM.Method))
+  if (Actions.OpenEntity().isRemovedMember(LM.Method))
     return;
 
   // If this is a member template, introduce the template parameter scope.
@@ -572,7 +572,7 @@ void Parser::ParseLexedMethodDefs(ParsingClass &Class) {
 
 void Parser::ParseLexedMethodDef(LexedMethod &LM) {
   // The member was removed after its body was cached (token injection).
-  if (Actions.TokenInjection().isRemovedMember(LM.D))
+  if (Actions.OpenEntity().isRemovedMember(LM.D))
     return;
 
   // If this is a member template, introduce the template parameter scope.
@@ -647,7 +647,7 @@ void Parser::ParseLexedMemberInitializers(ParsingClass &Class) {
 
 void Parser::ParseLexedMemberInitializer(LateParsedMemberInitializer &MI) {
   if (!MI.Field || MI.Field->isInvalidDecl() ||
-      Actions.TokenInjection().isRemovedMember(MI.Field))
+      Actions.OpenEntity().isRemovedMember(MI.Field))
     return;
 
   ParenBraceBracketBalancer BalancerRAIIObj(*this);

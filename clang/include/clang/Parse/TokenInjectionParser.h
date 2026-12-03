@@ -40,6 +40,7 @@ public:
   bool ParseInjected(InjectedPosition Pos, ArrayRef<Token> Toks,
                      const InjectionContext &Ctx,
                      InjectedResult &Result) override;
+  void finishInjectedClass(sema::OpenClass &OC) override;
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
                                SourceLocation InjectionLoc) override;
@@ -105,6 +106,10 @@ private:
   /// tokens, rebuilds the Scope chain of the site and enters the tokens
   /// (ParseTokenInjection.cpp).
   class InjectedParseScope;
+
+  /// The late-parsed parts of the members injected into a class template
+  /// specialization (ParseTokenInjection.cpp).
+  class InjectedLateParts;
 
   /// The positions of ParseInjected (ParseTokenInjection.cpp). Each one sets
   /// up what its grammar needs around \p IPS, enters the tokens and parses

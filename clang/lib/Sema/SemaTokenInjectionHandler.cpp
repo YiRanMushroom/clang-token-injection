@@ -23,17 +23,6 @@ using namespace clang;
 
 sema::TokenInjectionHandler::~TokenInjectionHandler() = default;
 
-bool sema::TokenInjectionHandler::ParseInjectedMemberDeclarations(
-    CXXRecordDecl *Class, AccessSpecifier AS, const InjectionSite &Site,
-    ArrayRef<Token> Toks) {
-  InjectionContext Ctx(Site);
-  Ctx.Owner = Class;
-  Ctx.Access = AS;
-  InjectedResult Result;
-  return ParseInjected(InjectedPosition::MemberSpecification, Toks, Ctx,
-                       Result);
-}
-
 InjectionSite InjectionSite::capture(Scope *S, DeclContext *Context,
                                      unsigned TemplateDepth,
                                      SourceLocation Loc) {
