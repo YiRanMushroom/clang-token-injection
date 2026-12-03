@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/template-function-template-block-inject.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // P4380R1 §2.3 — block-scope injection when a function template is instantiated
 // DECISION NEEDED: block-scope injection inside a function template.

@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/replace-chain.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // std::meta::replace in a chain of decorators.  Decorators apply in the
 // order written, so in `@a @b @c D' with b replacing D by D', a has run on

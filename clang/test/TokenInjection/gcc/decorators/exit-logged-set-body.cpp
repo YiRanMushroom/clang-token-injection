@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-logged-set-body.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections %s -o %t
 // RUN: %t | FileCheck %s
 // X2 decorators exit (ported to set_body, open-entity) — @logged on a
 // function: the decorator wraps the written body (body_tokens_of, read

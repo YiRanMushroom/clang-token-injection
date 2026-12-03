@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-order.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections %s -o %t
 // RUN: %t
 // X2 decorators exit — @a @b decl runs a, then b: the decorators run in the order written; a decorator can be any expression that gives a callable (@append(1))
 

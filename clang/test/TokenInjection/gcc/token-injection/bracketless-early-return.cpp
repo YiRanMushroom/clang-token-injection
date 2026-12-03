@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/bracketless-early-return.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro -Wno-pedantic %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro -Wno-pedantic %s -o %t
 // RUN: %t
 // Rust-style early return with a bracketless chain, std::optional and
 // `return`.

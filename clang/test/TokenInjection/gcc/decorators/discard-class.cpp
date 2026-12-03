@@ -2,8 +2,8 @@
 // DG2LIT-MANUAL: dg-final scan-assembler-times (dump/assembler scan)
 // DG2LIT-MANUAL: dg-final scan-assembler-not (dump/assembler scan)
 // DG2LIT-MANUAL: dg-final scan-lang-dump (dump/assembler scan)
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // std::meta::discard: the decorated entity is processed completely (all its
 // decorators, its work queue, completion, on_definition, on_finalize of it

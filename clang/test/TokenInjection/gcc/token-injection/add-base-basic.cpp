@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/add-base-basic.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // add_base: a base appended to a class from a consteval block in its body is a direct base at once: bases_of in the class and after, lookup from members declared later, member function bodies, NSDMIs and default arguments (parsed at completion), derived-to-base conversions; the returned reflection is the new direct base relationship; members declared before the addition keep what they found
 

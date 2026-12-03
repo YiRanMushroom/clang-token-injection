@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/nested-copy-replace.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections %s -o %t
 // RUN: %t
 // A decorated class nested in a decorated class whose decorator copies the
 // body: copy replaces the class (std::meta::replace) by one whose

@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/add-base-spec-hooks.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // add_base from an on_derived or on_class_completing metafunction run for a
 // class template specialization (KNOWN_ISSUES 342), and from a decorator of

@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/annotate-template-id.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
 // ^^\(tmpl)<T> in injected tokens reflects the template-id (it was read as \(tmpl) < T >); here in a partial specialization injected by a decorator before the template-head
 

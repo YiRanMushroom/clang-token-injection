@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/splice-basic.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // Macro expansions are spliced into the token stream like C macros (user
 // decision 2026-12-02): the tokens of the expansion replace the tokens of

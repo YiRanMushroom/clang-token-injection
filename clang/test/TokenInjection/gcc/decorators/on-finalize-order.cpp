@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/on-finalize-order.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // on_finalize: the metafunctions run on the final entity in the order they were attached (decorators in the order written, then the chain of each result), those an on_finalize returns after all of them; there are no void decorators (a decorator that only acts on the final entity returns on_finalize).  The full order for a class: member decorators as the members are parsed, at the closing brace the class decorators on the open class, then its work queue (the members' on_class_completing), then the class is completed, then the class's on_finalize, then the members'
 

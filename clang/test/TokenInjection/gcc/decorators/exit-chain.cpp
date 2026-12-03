@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-chain.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // @value @value_check: value runs first and replaces the class
 // (std::meta::replace); value_check, which has not run yet, runs on the new

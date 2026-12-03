@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/added-hash-node.C by dg2lit.py
 // DG2LIT-MANUAL: dg-final scan-assembler (dump/assembler scan)
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -O0 -I %S/Inputs %s %S/Inputs/added-hash-node-b.C -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -O0 -I %S/Inputs %s %S/Inputs/added-hash-node-b.C -o %t
 // RUN: %t
 // Symbol names of added members: two translation units add different
 // nested classes S::Node.  Each Node carries its own content tag, so do

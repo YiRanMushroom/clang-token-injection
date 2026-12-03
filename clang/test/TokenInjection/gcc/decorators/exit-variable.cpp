@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-variable.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
 // X2 decorators round 2 exit — @registered on variables: the decorator runs on the real variable after its init-declarator (its initializer runs once, for the variable) and emits a registration entry with define_outside (namespace scope, static data member); the version that changes the variable's type is exit-variable-needs-remove.C
 

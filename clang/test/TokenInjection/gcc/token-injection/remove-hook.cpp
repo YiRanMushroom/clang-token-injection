@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/remove-hook.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Changing a member's type or signature: the member's own decorator returns std::meta::replace (the old idiom, std::meta::remove + add_members from an on_class_completing metafunction, is refused: a hook only adds).  The hooks queued by the decorators that ran before the replacing one (nearer to the declaration) go to the new member; a later on_class_completing metafunction sees the replacement.  (A hook that tries to change a member: decorators/own-decorator-neg.C.)
 

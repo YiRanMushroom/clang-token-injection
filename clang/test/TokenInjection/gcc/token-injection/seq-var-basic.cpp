@@ -1,6 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/seq-var-basic.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// XFAIL: *
+// clang: needs name! expansion of token sequence variables (T2-CALL).
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // Project design (user decision 2026-12-01): `name!` with a token sequence variable expands to its tokens
 //

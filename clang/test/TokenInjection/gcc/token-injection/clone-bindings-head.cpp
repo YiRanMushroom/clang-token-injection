@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/clone-bindings-head.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // P4380R1 §2.9 — push-based structured bindings for any template shape: on_template_defined clones the template head with declaration_of
 // The paper's example without the M9 annotation hooks (on_template_defined,

@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-template-id-less.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro -Wno-parentheses %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro -Wno-parentheses %s -o %t
 // RUN: %t
 // name < ... > ! ( is a macro call with a template-id only if the name can
 // be that of a template: a < b > !(c) with a variable a is (a < b) > (!c),

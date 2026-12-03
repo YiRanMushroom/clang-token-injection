@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/immediate-block-scope.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // project extension (milestones-r1.md M4) — std::meta::immediate_injection(ts) in a consteval block at block scope: statements and local declarations
 // PROJECT DESIGN (milestones-r1.md M4).

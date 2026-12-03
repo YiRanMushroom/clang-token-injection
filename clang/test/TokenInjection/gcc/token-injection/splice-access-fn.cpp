@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/splice-access-fn.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection %s -o %t
 // RUN: %t
 // A private member function designated by a splice-expression is not access-checked when it is called ([class.access.base]/5), like a spliced private data member; also in templates (non-dependent and dependent reflections)
 

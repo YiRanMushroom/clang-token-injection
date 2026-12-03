@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-exit-defer.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // P4380R1 §3.11, project form (raw-token macro) — M4 exit: defer!{ ... }; a statement macro that expands to a scope guard
 // PROJECT DESIGN (milestones-r1.md, M4): `defer` is an ordinary consteval

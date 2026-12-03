@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/inst-replace-order.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Replace at instantiation: what runs after a replace.  The decorators
 // written in the replacement run on the new definition, then the hooks of

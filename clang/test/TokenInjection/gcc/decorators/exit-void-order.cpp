@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-void-order.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -fdecorator-eager-instantiation %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -fdecorator-eager-instantiation %s -o %t
 // RUN: %t | FileCheck %s
 // X2 decorators round 2 exit — decorators that add members and on_finalize together: add_members takes effect at once, on_finalize runs on the complete class whatever the order of the decorators; on a class template it runs once per specialization; on a function it registers the function in a table (the version whose decorator renames the data members is exit-void-order-needs-remove.C)
 

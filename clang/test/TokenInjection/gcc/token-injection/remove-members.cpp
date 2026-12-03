@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/remove-members.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // std::meta::replace of each kind of member, by the member's own decorator at its declaration (the class is being defined): non-static and static data members, member functions with and without a body, one overload of several, constructors, the destructor, operators, conversion functions, virtual functions, aliases, nested classes, member function templates, member class templates, alias templates and static data member templates.  The replaced declaration takes no part in layout, overload resolution or the generation of special members; the tokens declare the new member of the same name and kind.  (Removing a member of a class from a consteval block or a class decorator is no longer possible: only the member's own decorators change it.)
 

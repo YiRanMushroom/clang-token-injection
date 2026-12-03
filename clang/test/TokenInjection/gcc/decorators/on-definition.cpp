@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/on-definition.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections %s -o %t
 // RUN: %t
 // on_definition: the metafunction runs on the final entity when it gets its definition: a member function defined in its class after the class is complete (its body parsed: function_body_of works), a function declared first at its later definition (out of class, at namespace scope), a class declared first when it is completed; if it is defined when the decorators finish, it runs like on_finalize
 

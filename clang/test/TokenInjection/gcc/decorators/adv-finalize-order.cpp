@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/adv-finalize-order.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Adversarial round 1, rule 3: all define_outside results run after the
 // on_finalize metafunctions, whatever the order of the decorators.

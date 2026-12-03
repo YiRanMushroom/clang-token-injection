@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-getter.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // P4380R1 §2 — the make_getter example: queue a member function into a class body (old plan §3.1 example, new spelling)
 

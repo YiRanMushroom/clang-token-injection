@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/inst-replace-incomplete.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Replace at instantiation: a specialization used only as an incomplete
 // type before (pointer member, function parameter) is replaced when it is

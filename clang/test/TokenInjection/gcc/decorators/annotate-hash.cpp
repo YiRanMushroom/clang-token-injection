@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/annotate-hash.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -I %S/Inputs %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -I %S/Inputs %s -o %t
 // RUN: %t | FileCheck %s
 // annotate and query-driven completion: std::hash of a decorated class template through one generic constrained partial specialization; works whichever is used first (the class, std::hash of it, a container that names std::hash of it), because the constraint queries annotations_of, which completes the specialization, whose decorator annotates it and adds a hidden friend
 

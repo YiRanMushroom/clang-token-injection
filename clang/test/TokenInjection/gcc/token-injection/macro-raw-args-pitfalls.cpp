@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-raw-args-pitfalls.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // P4380R1 §3.3, project form (raw-token macro) — what raw-token arguments do NOT guarantee: single evaluation, hygiene, precedence
 // PROJECT DESIGN (milestones-r1.md M4, 不做): arguments are raw tokens,

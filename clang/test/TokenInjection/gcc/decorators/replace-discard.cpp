@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/decorators/replace-discard.C by dg2lit.py
 // DG2LIT-MANUAL: dg-final scan-assembler-not (dump/assembler scan)
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // std::meta::replace followed by discard, and what a replacement inherits.
 // - `@rep @dis D': rep replaces D by D'; dis had not run and runs on D',

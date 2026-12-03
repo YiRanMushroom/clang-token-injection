@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-exit-logger.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // P4380R1 §3.10, project form (receiver macro) — M7 exit: Logger with one macro per LogLevel, log.debug!("x={}", x), also on a type-dependent object in a template
 // PROJECT DESIGN (milestones-r1.md M7).  The paper declares member macros

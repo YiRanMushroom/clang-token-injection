@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-template-whole.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
 // X2 decorators round 3 exit — a decorator before the template-head runs once on the template itself, while it is open (a class template at the closing brace of its definition): add_members adds members to the template (they may name its parameters); declaration_tokens_of gives the declaration with its template-head. on_finalize from a decorator before the template-head runs once on the real template.
 

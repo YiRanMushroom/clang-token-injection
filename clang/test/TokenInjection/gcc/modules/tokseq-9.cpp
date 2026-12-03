@@ -1,12 +1,14 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-9_a.C, tokseq-9_b.C, tokseq-9_c.C by dg2lit.py
-// REQUIRES: token-injection-run
+// XFAIL: *
+// clang: needs replace and the token reflection functions across modules (T4-REPLACE, T7-REC, T6-DEC).
+// REQUIRES: cxx-stdlib-run
 // RUN: rm -rf %t
 // RUN: split-file --leading-lines %s %t
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -emit-module-interface -verify %t/tokseq-9_a.cppm -o %t/other9.pcm
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -fmodule-file=other9=%t/other9.pcm -emit-module-interface -verify %t/tokseq-9_b.cppm -o %t/m_imp.pcm
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -c %t/other9.pcm -o %t/other9.o
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -c %t/m_imp.pcm -o %t/m_imp.o
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -fmodule-file=other9=%t/other9.pcm -fmodule-file=m_imp=%t/m_imp.pcm %t/tokseq-9_c.cpp %t/other9.o %t/m_imp.o -o %t/tokseq-9_c.out
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections --precompile -Xclang -verify %t/tokseq-9_a.cppm -o %t/other9.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections -fmodule-file=other9=%t/other9.pcm --precompile -Xclang -verify %t/tokseq-9_b.cppm -o %t/m_imp.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections -c %t/other9.pcm -o %t/other9.o
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections -c %t/m_imp.pcm -o %t/m_imp.o
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections -fmodule-file=other9=%t/other9.pcm -fmodule-file=m_imp=%t/m_imp.pcm %t/tokseq-9_c.cpp %t/other9.o %t/m_imp.o -o %t/tokseq-9_c.out
 // RUN: %t/tokseq-9_c.out
 
 //--- tokseq-9_a.cppm

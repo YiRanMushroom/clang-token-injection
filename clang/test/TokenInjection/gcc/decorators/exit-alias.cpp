@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-alias.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // X2 decorators exit — @m using T = ...;: the decorator runs on the alias after its declaration and adds a second alias next to it (define_outside at namespace scope; for a member alias, an on_class_completing metafunction of the enclosing class); the case that changed the alias is in exit-alias-needs-remove.C
 

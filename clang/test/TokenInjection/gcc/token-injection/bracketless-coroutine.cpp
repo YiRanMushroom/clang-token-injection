@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/bracketless-coroutine.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro -Wno-pedantic %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro -Wno-pedantic %s -o %t
 // RUN: %t
 // Rust-style `result.await!.unwrap_or_co_return!()` in a coroutine.
 // `await` has to parenthesize its expansion: with `co_await (\(receiver))`

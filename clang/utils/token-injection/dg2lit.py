@@ -15,7 +15,9 @@ Mapping (see the report for details):
                              or, if the test includes a standard header (<meta> too):
                              REQUIRES: cxx-stdlib; RUN: %clang %{cxx-stdlib} -std=c++26 <flags>
                              -fsyntax-only -Xclang -verify %s (the library lit.cfg.py finds)
-  dg-do run               -> REQUIRES: token-injection-run; RUN: %clangxx ... -o %t; RUN: %t [| FileCheck %s]
+  dg-do run               -> REQUIRES: cxx-stdlib-run; RUN: %clangxx %{cxx-stdlib-run} ... -o %t;
+                             RUN: %t [| FileCheck %s] (compiled, linked and run with that library;
+                             module tests: every step through the driver, interfaces with --precompile)
   dg-error/warning/message-> expected-error/warning/note[-re][@+N|@-N|@*:*] {{...}}
   dg-output               -> CHECK:/CHECK-NEXT:/CHECK-EMPTY: lines appended at the end of the file
   dg-bogus                -> dropped (the default under -verify)
@@ -35,7 +37,8 @@ import sys
 
 MARKER = 'by dg2lit.py'
 SUBDIRS = ['token-injection', 'decorators', 'token-reflections']
-MODULES_GLOB = re.compile(r'^tokseq-.*\.C$')   # our modules tests (modules/token-* are GCC upstream's)
+# our modules tests (modules/token-* are GCC upstream's); .H parts are header units
+MODULES_GLOB = re.compile(r'^tokseq-.*\.[CH]$')
 
 # ---------------------------------------------------------------- options
 
@@ -53,7 +56,7 @@ IMPLIES = {
 KEEP_PREFIXES = ['-fproc-macro', '-fmetaclass', '-ftoken-reflections', '-fdecorator-eager-instantiation',
                  '-fmacro-lookup=', '-fnative-call', '-fnative-macro-lib=', '-fsplice-ctor-dtor']
 KEEP_WARNINGS = {'-Wno-pedantic', '-Wreturn-type', '-Wno-parentheses'}
-DROP_SILENT = {'-fmodules-ts', '-fmodules'}            # modules are set up by the RUN lines
+DROP_SILENT = {'-fmodules-ts', '-fmodules', '-fmodule-header'}   # modules are set up by the RUN lines
 DROP_NOTE = {'-fdiagnostics-show-caret': 'caret output is not checked by -verify'}
 
 # dg-prune-output patterns that only remove notes / context lines in GCC
@@ -918,6 +921,13 @@ def driver_args(args):
     return ' '.join(out)
 
 
+# Tests that include a standard header (REQUIRES: cxx-stdlib) compile through the driver with the
+# library lit.cfg.py finds; run tests (REQUIRES: cxx-stdlib-run) also link and run with it, every step
+# through the driver. -cc1 options reach the frontend with -Xclang (driver_args).
+STDLIB_CC = '%clang %{cxx-stdlib}'
+RUN_CC = '%clangxx %{cxx-stdlib-run}'
+
+
 def is_line_sensitive(text):
     return bool(re.search(r'__LINE__|source_location|\.line\(\)', text))
 
@@ -945,27 +955,25 @@ def convert_file(sub, name, text, src_rel, opts):
         ignore.append('-verify-ignore-unexpected=error')
     run = []
     verify_opts = ' '.join(['-verify'] + ignore)
-    std_library = t.kind == 'compile' and uses_std_library(t)
-    if t.kind == 'compile':
-        if t.sources:
-            t.caveats.append('dg-additional-sources in a compile test: extra sources ignored')
+    std_library = uses_std_library(t)
+    if t.kind == 'compile' and t.sources:
+        t.caveats.append('dg-additional-sources in a compile test: extra sources ignored')
+    if t.kind == 'compile' or t.expects or t.excess:
         if std_library:
-            run.append('RUN: %%clang %%{cxx-stdlib} %s -fsyntax-only %s %%s' %
-                       (driver_args(t.flags + inputs_flag), driver_args(['-verify'] + ignore)))
+            run.append('RUN: %s %s -fsyntax-only %s %%s' %
+                       (STDLIB_CC, driver_args(t.flags + inputs_flag), driver_args(['-verify'] + ignore)))
         else:
             run.append('RUN: %%clang_cc1 %s -fsyntax-only %s %%s' % (flags, verify_opts))
-    else:
-        if t.expects or t.excess:
-            run.append('RUN: %%clang_cc1 %s -fsyntax-only %s %%s' % (flags, verify_opts))
+    if t.kind == 'run':
         srcs = ' '.join(['%s'] + ['%%S/Inputs/%s' % s for s in t.sources])
-        run.append('RUN: %%clangxx %s %s -o %%t' % (flags, srcs))
+        run.append('RUN: %s %s %s -o %%t' % (RUN_CC, driver_args(t.flags + inputs_flag), srcs))
         run.append('RUN: %t | FileCheck %s' if t.check_lines else 'RUN: %t')
     header = ['// Converted from gcc/testsuite/g++.dg/%s by dg2lit.py' % src_rel]
     for r in dict.fromkeys(t.manual):
         header.append('// DG2LIT-MANUAL: ' + defang(r))
     if t.kind == 'run':
-        header.append('// REQUIRES: token-injection-run')
-    if std_library:
+        header.append('// REQUIRES: cxx-stdlib-run')
+    elif std_library:
         header.append('// REQUIRES: cxx-stdlib')
     for s in t.skip:
         header.append('// ' + s)
@@ -1010,37 +1018,64 @@ def convert_module_group(stem, parts, src_dir, opts):
         convs.append(t)
     run = ['RUN: rm -rf %t', 'RUN: split-file --leading-lines %s %t']
     has_run = any(t.kind == 'run' for t in convs)
+    std_library = any(uses_std_library(t) for t in convs)
+    # A .H part is a header unit (GCC: -fmodule-header), built with the driver's -fmodule-header and
+    # loaded by the later parts with -fmodule-file=<pcm> (no object: header units have no code of their own).
+    header_units = any(name.endswith('.H') for name, _ in parts)
+    # A group that runs a program, includes a standard header or has a header unit builds every step through
+    # the driver with the library (the module, its object and its importers with the same options); the
+    # others use -cc1.
+    use_driver = has_run or std_library or header_units
     pcms = []
+    hus = []
     files = []
     for t, (name, _) in zip(convs, parts):
         flags = ' '.join(t.flags)
+        dflags = driver_args(t.flags)
         base = name[:-2]
         ignore = []
         if t.expects and not t.notes_checked:
             ignore.append('-verify-ignore-unexpected=note')
         vopts = ' '.join(['-verify'] + ignore)
-        modfiles = ' '.join('-fmodule-file=%s=%%t/%s.pcm' % (m, m) for m in pcms)
-        if t.module_cmi:
+        dvopts = driver_args(['-verify'] + ignore)
+        modfiles = ' '.join(['-fmodule-file=%s=%%t/%s.pcm' % (m, m) for m in pcms] +
+                            ['-fmodule-file=%%t/%s.pcm' % h for h in hus] +
+                            ['-Wno-experimental-header-units'] * bool(hus))
+        if name.endswith('.H'):
+            fname = name
+            run.append(re.sub(r'  +', ' ', 'RUN: %s %s %s -fmodule-header %s %%t/%s -o %%t/%s.pcm' %
+                              (STDLIB_CC, dflags, modfiles, dvopts, fname, base)))
+            hus.append(base)
+        elif t.module_cmi:
             fname = base + '.cppm'
-            run.append('RUN: %%clang_cc1 %s %s -emit-module-interface %s %%t/%s -o %%t/%s.pcm' %
-                       (flags, modfiles, vopts, fname, t.module_cmi))
+            if use_driver:
+                run.append('RUN: %s %s %s --precompile %s %%t/%s -o %%t/%s.pcm' %
+                           (STDLIB_CC, dflags, modfiles, dvopts, fname, t.module_cmi))
+            else:
+                run.append('RUN: %%clang_cc1 %s %s -emit-module-interface %s %%t/%s -o %%t/%s.pcm' %
+                           (flags, modfiles, vopts, fname, t.module_cmi))
             run[-1] = re.sub(r'  +', ' ', run[-1])
             pcms.append(t.module_cmi)
         else:
             fname = base + '.cpp'
             if t.kind == 'compile' or t.expects:
-                run.append(re.sub(r'  +', ' ', 'RUN: %%clang_cc1 %s %s -fsyntax-only %s %%t/%s' %
-                                  (flags, modfiles, vopts, fname)))
+                if use_driver:
+                    run.append('RUN: %s %s %s -fsyntax-only %s %%t/%s' %
+                               (STDLIB_CC, dflags, modfiles, dvopts, fname))
+                else:
+                    run.append('RUN: %%clang_cc1 %s %s -fsyntax-only %s %%t/%s' %
+                               (flags, modfiles, vopts, fname))
+                run[-1] = re.sub(r'  +', ' ', run[-1])
             if t.kind == 'run':
                 objs = []
                 for m in pcms:
-                    run.append('RUN: %%clangxx %s -c %%t/%s.pcm -o %%t/%s.o' % (flags, m, m))
+                    run.append('RUN: %s %s -c %%t/%s.pcm -o %%t/%s.o' % (STDLIB_CC, dflags, m, m))
                     objs.append('%%t/%s.o' % m)
-                run.append(re.sub(r'  +', ' ', 'RUN: %%clangxx %s %s %%t/%s %s -o %%t/%s.out' %
-                                  (flags, modfiles, fname, ' '.join(objs), base)))
+                run.append(re.sub(r'  +', ' ', 'RUN: %s %s %s %%t/%s %s -o %%t/%s.out' %
+                                  (RUN_CC, dflags, modfiles, fname, ' '.join(objs), base)))
                 run.append('RUN: %%t/%s.out' % base + (' | FileCheck %s' if t.check_lines else ''))
         files.append(fname)
-        if t.kind == 'run' and not t.module_cmi:
+        if t.kind == 'run' and not t.module_cmi and not name.endswith('.H'):
             t.notes.append('module importer run test')
     header = ['// Converted from gcc/testsuite/g++.dg/modules/%s by dg2lit.py' %
               ', '.join(n for n, _ in parts)]
@@ -1048,7 +1083,9 @@ def convert_module_group(stem, parts, src_dir, opts):
         for r in dict.fromkeys(t.manual):
             header.append('// DG2LIT-MANUAL: %s: %s' % (t.name, defang(r)))
     if has_run:
-        header.append('// REQUIRES: token-injection-run')
+        header.append('// REQUIRES: cxx-stdlib-run')
+    elif std_library:
+        header.append('// REQUIRES: cxx-stdlib')
     header += ['// ' + r for r in run]
     out = list(header)
     for t, fname in zip(convs, files):
@@ -1137,14 +1174,14 @@ def main():
     groups = collections.OrderedDict()
     for name in sorted(os.listdir(mdir)):
         if MODULES_GLOB.match(name):
-            stem = re.sub(r'(_[a-z])?\.C$', '', name)
+            stem = re.sub(r'(_[a-z])?\.[CH]$', '', name)
             groups.setdefault(stem, []).append(name)
     for stem, names in groups.items():
         parts = []
         for name in names:
             with open(os.path.join(mdir, name), encoding='utf-8', errors='surrogateescape') as f:
                 parts.append((name, f.read()))
-        if len(parts) == 1 and not re.search(r'_[a-z]\.C$', names[0]):
+        if len(parts) == 1 and not re.search(r'_[a-z]\.[CH]$', names[0]):
             t, out = convert_file('modules', names[0], parts[0][1], 'modules/' + names[0], opts)
         else:
             t, out = convert_module_group(stem, parts, mdir, opts)

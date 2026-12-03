@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/add-base-on-derived.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // add_base and decorators: the on_derived metafunctions of an added base (and of its bases) run for the class as for a written base; add_base works from an on_class_completing metafunction (the class is still open) and from an on_derived metafunction, whose added bases then run their own on_derived metafunctions; bases_of sees the bases added so far
 

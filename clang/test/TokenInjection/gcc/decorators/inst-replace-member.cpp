@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/inst-replace-member.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Replace at instantiation: a member of a class template replaced or
 // discarded by its decorator, per specialization.  The replacing member

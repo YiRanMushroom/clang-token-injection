@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/open-entity-function.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Decorators on the open entity: a function's decorators run after its
 // declarator, on the real function, before its body is parsed (the body

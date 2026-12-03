@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/decorators/decorator-macro.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -fsyntax-only -verify -verify-ignore-unexpected=note %s
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections %s -o %t
 // RUN: %t
 // Decorator macros (user decision): a consteval function
 // token_sequence m (token_sequence args, info target) after @, with or

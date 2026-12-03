@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/expansion-context-deferral.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // PROJECT DESIGN (user decision 2026-12-02): macro_expansion_context() is
 // the template when the macro is expanded where the template is defined,

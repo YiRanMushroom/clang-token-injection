@@ -1,8 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/decorators/replace-function.C by dg2lit.py
 // DG2LIT-MANUAL: dg-final scan-assembler-not (dump/assembler scan)
 // DG2LIT-MANUAL: dg-final scan-assembler (dump/assembler scan)
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -Wall -Wextra %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections -Wall -Wextra %s -o %t
 // RUN: %t
 // "Change a function's signature": the function's own decorator returns
 // std::meta::replace with the new declaration.  The new function may have

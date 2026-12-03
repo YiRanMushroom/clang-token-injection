@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/clone-exit-logging-vector.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // P4380R1 §2.7 — M10 exit: LoggingVector<T> clones every named member function (template) of std::vector<int> with declaration_of and forwards with forwarding_call_for
 // The paper's example over the real std::vector, except that the wrapper is

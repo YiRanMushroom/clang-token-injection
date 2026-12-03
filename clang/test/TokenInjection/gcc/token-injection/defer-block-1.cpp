@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/defer-block-1.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro -Wreturn-type %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro -Wreturn-type %s -o %t
 // RUN: %t
 // Rest-of-block deferral (user decision 2026-12-02): in a template, a
 // macro call whose selection depends on a template parameter defers that

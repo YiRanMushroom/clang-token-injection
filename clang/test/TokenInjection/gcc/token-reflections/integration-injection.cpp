@@ -1,8 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/integration-injection.C by dg2lit.py
 // XFAIL: *
 // clang: needs the token reflection functions (T7-REC).
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -ftoken-reflections -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fproc-macro %s -o %t
 // RUN: %t
 // Integration (X1 with M3, M4 and M6): token reflections build injected code, also inside a class template and with a raw-token macro in the reflected body; declarations made from injected tokens have token reflections too (decorators-2)
 

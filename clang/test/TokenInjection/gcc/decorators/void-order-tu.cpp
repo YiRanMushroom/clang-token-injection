@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/void-order-tu.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -fdecorator-eager-instantiation -I %S/Inputs %s %S/Inputs/void-order-tu2.cc -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -fdecorator-eager-instantiation -I %S/Inputs %s %S/Inputs/void-order-tu2.cc -o %t
 // RUN: %t | FileCheck %s
 // Instantiation order for void decorators, two translation units: one completes Box<long> itself, the other only uses std::hash<Box<long>>; both use the injected specialization
 

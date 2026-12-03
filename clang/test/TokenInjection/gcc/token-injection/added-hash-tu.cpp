@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/added-hash-tu.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -O0 -I %S/Inputs %s %S/Inputs/added-hash-tu-b.cc -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -O0 -I %S/Inputs %s %S/Inputs/added-hash-tu-b.cc -o %t
 // RUN: %t
 // Symbol names of added members across translation units: both add same,
 // counter and bump with the same tokens (at other lines, in another
