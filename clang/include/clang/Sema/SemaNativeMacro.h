@@ -22,6 +22,7 @@
 #ifndef LLVM_CLANG_SEMA_SEMANATIVEMACRO_H
 #define LLVM_CLANG_SEMA_SEMANATIVEMACRO_H
 
+#include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Lex/Token.h"
@@ -69,9 +70,12 @@ public:
 
   /// Calls the structured native function \p Fn with \p Args. True and the
   /// sequence it built in \p Result on success; false with the message in
-  /// \p Message: the function's own (ok == 0), or the first misuse of a
-  /// handle during the call, which fails the call even if the function
-  /// returned ok.
+  /// \p Message: the first misuse of a handle during the call (which fails
+  /// the call even if the function returned ok), else the function's own
+  /// (ok == 0), else the message of the first error reported during the
+  /// call (error_at, or any other error of the compiler), which fails the
+  /// call as well. The diagnostics of the call are held while it runs
+  /// (DiagnosticCheckpoint) and reported before this returns.
   bool callStructured(void *Fn, const TokenSequence *Args,
                       const TokenSequence *&Result, std::string &Message);
 
@@ -100,6 +104,12 @@ public:
   /// Records a misuse of the interface (the call fails when the function
   /// returns); returns false.
   bool failMisuse(const Twine &Why);
+  /// error_at, warning_at, note_at: reports \p Msg with \p Level at the
+  /// token \p T, where it was written; a token without a place in the
+  /// source (made by seq_append_text) at the call. False for a misused
+  /// handle.
+  bool diagnoseAt(uint32_t T, const char *Msg, DiagnosticsEngine::Level Level,
+                  const char *Fn);
   const char *lastError() const {
     return LastError ? LastError->c_str() : nullptr;
   }
