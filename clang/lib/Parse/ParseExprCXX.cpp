@@ -3463,6 +3463,31 @@ ExprResult Parser::ParseRequiresExpression() {
 
           // We need to consume the typename to allow 'requires { typename a; }'
           SourceLocation TypenameKWLoc = ConsumeToken();
+
+          // C++26: 'typename [: r :];', 'typename [: r :]<args>;'.
+          if (Tok.isOneOf(tok::l_splice, tok::annot_splice)) {
+            if (ParseSpliceSpecifier(/*TryParseSpecialization=*/true)) {
+              TPA.Commit();
+              SkipUntil(tok::semi, tok::r_brace,
+                        SkipUntilFlags::StopBeforeMatch);
+              break;
+            }
+            if (NextToken().is(tok::semi)) {
+              TPA.Commit();
+              AnnotateTypeSplice(TypenameKWLoc);
+              TypeResult Ty = getTypeAnnotation(Tok);
+              ConsumeAnnotationToken();
+              TypeSourceInfo *TSI = nullptr;
+              if (!Ty.isInvalid())
+                Actions.GetTypeFromParser(Ty.get(), &TSI);
+              if (TSI)
+                Requirements.push_back(Actions.BuildTypeRequirement(TSI));
+              break;
+            }
+            TPA.Revert();
+            goto SimpleRequirement;
+          }
+
           if (TryAnnotateOptionalCXXScopeToken()) {
             TPA.Commit();
             SkipUntil(tok::semi, tok::r_brace, SkipUntilFlags::StopBeforeMatch);
@@ -3500,6 +3525,7 @@ ExprResult Parser::ParseRequiresExpression() {
           }
           TPA.Revert();
         }
+      SimpleRequirement:
         // Simple requirement
         // C++ [expr.prim.req.simple]
         //     simple-requirement:

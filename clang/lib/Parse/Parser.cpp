@@ -1907,8 +1907,22 @@ bool Parser::TryAnnotateTypeOrScopeToken(
           Tok.is(tok::kw_typename) || Tok.is(tok::annot_cxxscope) ||
           Tok.is(tok::kw_decltype) || Tok.is(tok::annot_template_id) ||
           Tok.is(tok::kw___super) || Tok.is(tok::kw_auto) ||
-          Tok.is(tok::annot_pack_indexing_type)) &&
+          Tok.is(tok::annot_pack_indexing_type) || Tok.is(tok::l_splice) ||
+          Tok.is(tok::annot_splice)) &&
          "Cannot be a type or scope token!");
+
+  if (Tok.isOneOf(tok::l_splice, tok::annot_splice)) {
+    // C++26: without 'typename', a splice is a type only in a type-only
+    // context ([temp.res.general]); elsewhere it is left as a
+    // tok::annot_splice for the expression parser. A '::' after it makes it a
+    // splice-scope-specifier (R2B-NNS).
+    bool TypeOnly = AllowImplicitTypename == ImplicitTypenameContext::Yes;
+    if (ParseSpliceSpecifier(/*TryParseSpecialization=*/TypeOnly))
+      return true;
+    if (TypeOnly && NextToken().isNot(tok::coloncolon))
+      return AnnotateTypeSplice(SourceLocation());
+    return false;
+  }
 
   if (Tok.is(tok::kw_typename)) {
     // MSVC lets you do stuff like:
@@ -1935,6 +1949,16 @@ bool Parser::TryAnnotateTypeOrScopeToken(
     //     'typename' '::' [opt] nested-name-specifier template [opt]
     //            simple-template-id
     SourceLocation TypenameLoc = ConsumeToken();
+
+    // C++26 splice-type-specifier: 'typename [: r :]', 'typename [: r :]<args>'.
+    // Before '::' the splice is a splice-scope-specifier (R2B-NNS).
+    if (Tok.isOneOf(tok::l_splice, tok::annot_splice)) {
+      if (ParseSpliceSpecifier(/*TryParseSpecialization=*/true))
+        return true;
+      if (NextToken().isNot(tok::coloncolon))
+        return AnnotateTypeSplice(TypenameLoc);
+    }
+
     CXXScopeSpec SS;
     if (ParseOptionalCXXScopeSpecifier(SS, /*ObjectType=*/nullptr,
                                        /*ObjectHasErrors=*/false,

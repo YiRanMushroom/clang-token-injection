@@ -1403,6 +1403,18 @@ TypeResult Parser::ParseBaseTypeSpecifier(SourceLocation &BaseLoc,
 
   BaseLoc = Tok.getLocation();
 
+  // C++26 splice-type-specifier ('[: r :]', '[: r :]<args>'), as GCC.
+  if (SS.isEmpty() && Tok.isOneOf(tok::l_splice, tok::annot_splice)) {
+    if (TryAnnotateTypeOrScopeToken(ImplicitTypenameContext::Yes))
+      return true;
+    if (Tok.is(tok::annot_typename)) {
+      TypeResult Type = getTypeAnnotation(Tok);
+      EndLocation = Tok.getAnnotationEndLoc();
+      ConsumeAnnotationToken();
+      return Type;
+    }
+  }
+
   // Parse decltype-specifier
   // tok == kw_decltype is just error recovery, it can only happen when SS
   // isn't empty

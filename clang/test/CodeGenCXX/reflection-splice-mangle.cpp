@@ -27,3 +27,25 @@ void use() {
 // CHECK-DAG: define {{.*}} @_Z2f2ILDmdm1S1mEEDtdtfp_DST_EES0_(
 // CHECK-DAG: define {{.*}} @_Z2f3ILDmdm1S1mEEDtptfp_DST_EEPS0_(
 // CHECK-DAG: define {{.*}} @_Z2f4ILDmft2tfEEDTclDST_IiEELi0EEEv(
+
+// Dependent type splices: the splice as a type, substitutable.
+template <class T> struct C { T t; };
+template <info R> void t1(typename [:R:] *) {}
+template <info R> void t2(typename [:R:]<int>) {}
+template <info R> auto t3(int) -> [:R:] { return {}; }
+template <info R> void t4(typename [:R:], typename [:R:]) {}
+template <info R, info Q> void t5(typename [:R:], typename [:Q:]) {}
+
+void use2() {
+  t1<^^int>(nullptr);
+  t2<^^C>({});
+  t3<^^int>(0);
+  t4<^^int>(0, 0);
+  t5<^^int, ^^long>(0, 0);
+}
+
+// CHECK-DAG: define {{.*}} @_Z2t1ILDmtyiEEvPDST_E(
+// CHECK-DAG: define {{.*}} @_Z2t2ILDmct1CEEvDST_IiEE(
+// CHECK-DAG: define {{.*}} @_Z2t3ILDmtyiEEDST_Ei(
+// CHECK-DAG: define {{.*}} @_Z2t4ILDmtyiEEvDST_ES0_(
+// CHECK-DAG: define {{.*}} @_Z2t5ILDmtyiELDmtylEEvDST_EDST0_E(

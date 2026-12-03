@@ -26,6 +26,7 @@ class CXXScopeSpec;
 class Expr;
 class NamedDecl;
 class SpliceSpecifier;
+class TypeLocBuilder;
 class UnqualifiedId;
 class UnresolvedLookupExpr;
 
@@ -117,9 +118,12 @@ public:
   /// information. Returns an invalid result on error (diagnosed).
   TypeResult ActOnReflectionSpliceType(SourceLocation TypenameKWLoc,
                                        SpliceSpecifier *Splice);
-  /// Builds the ReflectionSpliceType of a splice (dependent if its operand
-  /// is). Returns a null type on error (diagnosed).
-  QualType BuildReflectionSpliceType(SourceLocation TypenameKWLoc,
+  /// Builds the type of a type splice and pushes its source information onto
+  /// \p TLB: a ReflectionSpliceType (dependent if the operand is), or for a
+  /// class template without arguments the placeholder for class template
+  /// argument deduction. Returns a null type on error (diagnosed).
+  QualType BuildReflectionSpliceType(TypeLocBuilder &TLB,
+                                     SourceLocation TypenameKWLoc,
                                      SpliceSpecifier *Splice);
 
 private:
