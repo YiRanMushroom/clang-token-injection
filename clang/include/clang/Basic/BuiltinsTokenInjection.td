@@ -76,6 +76,22 @@ def TITokenText : TokenInjectionBuiltin<"token_text", "char const*(...)",
                                         [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
+// Injection (T1-INJECT). void __builtin_ti_inject(op, args...): an effect of
+// the evaluation of a consteval block (clang/AST/TokenInjectionSema.h), for
+// the <meta> functions of clang/lib/Headers/cxx/__meta/inject.h. Evaluated in
+// clang/lib/AST/Meta/MetaTokens.cpp, checked in
+// clang/lib/Sema/SemaMetaTokens.cpp.
+//    0 (s)      queue_injection(s): s is parsed right after the consteval
+//               block, as if it followed the block
+//    1 (t, s)   queue_injection(t, s): likewise, as declarations of the
+//               namespace t (a class t: from a decorator of t only)
+//    2 (s)      immediate_injection(s): s is parsed now, during the
+//               evaluation, where the consteval block is
+//===----------------------------------------------------------------------===//
+def TIInject : TokenInjectionBuiltin<"inject", "void(...)",
+                                     [NoThrow, CustomTypeChecking]>;
+
+//===----------------------------------------------------------------------===//
 // Test-only builtins, available with -cc1 -fti-test-hooks. They drive the hook
 // layer (Sema-to-Parser parsing, evaluator-requested effects) before the
 // features that use it exist. They are constexpr, not consteval, so that tests

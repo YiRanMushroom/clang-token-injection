@@ -35,6 +35,22 @@ def err_ti_tokens_after_injected_expression : Error<
 def err_ti_unexpected_injected_token : Error<
   "unexpected token in injected tokens">;
 
+// Injection (T1-INJECT; texts of the GCC implementation).
+def note_ti_inject_outside_block : Note<
+  "'%0' not evaluated from 'consteval' block">;
+def note_ti_inject_bad_target : Note<
+  "first argument of 'queue_injection' does not represent a namespace or a "
+  "class">;
+def err_ti_inject_into_class : Error<
+  "'queue_injection' into the class %0 is allowed only from a decorator of "
+  "that class">;
+// One level of the expansion chain of a diagnostic in injected tokens (the
+// kind is SrcMgr::ExpansionKind minus one).
+def note_ti_expansion : Note<
+  "%select{in expansion of macro '%1'|in token sequence injected here|"
+  "in code queued by at_runtime here|in function body set by set_body here|"
+  "in initializer set by set_initializer here}0">;
+
 // Source locations of injected tokens.
 def warn_ti_injection_locations_exhausted : Warning<
   "too many injected tokens; injected code is no longer traced in "
