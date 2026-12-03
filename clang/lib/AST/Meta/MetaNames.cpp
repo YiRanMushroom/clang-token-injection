@@ -1,29 +1,443 @@
 //===--- MetaNames.cpp - Metafunctions: Names -----------------------------===//
 //
+// Copyright 2024 Bloomberg Finance L.P.
+// Copyright 2026 Jump Trading LLC
+//
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
 //
-// The names and source locations metafunction builtins (G1), for both constant evaluators.
+// The names and source locations metafunction builtins (G1), for both
+// constant evaluators ([meta.reflection.names]): identifier_of,
+// u8identifier_of, has_identifier, display_string_of, u8display_string_of,
+// operator_of, source_location_of. symbol_of is <meta> only.
 // Builtins: clang/include/clang/Basic/BuiltinsMetaNames.td.
+//
+// Origins:
+// - identifier_of, has_identifier, operator_of, source_location_of: adapted
+//   from bloomberg/clang-p2996, branch p2996, commit 562409c7942
+//   (clang/lib/AST/ExprConstantMeta.cpp:2698-3036, findDeclLoc and its
+//   siblings at 1255-1320). Changes: one function (findIdentifier) decides
+//   both identifier_of and has_identifier, so that they agree; has_identifier
+//   follows [meta.reflection.names] where the fork differs (literal operators
+//   and literal operator templates, direct base class relationships,
+//   cv-qualified types, typedef names for linkage purposes).
+// - display_string_of: adapted from brevzin/llvm-project, branch
+//   compiler-explorer/barry, commit 59a728cc
+//   (clang/lib/AST/ExprConstantMeta.cpp, display_string_of).
 //
 //===----------------------------------------------------------------------===//
 
 #include "MetaEval.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
+#include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclTemplate.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/PrettyPrinter.h"
 #include "clang/Basic/Builtins.h"
+#include "llvm/Support/raw_ostream.h"
+#include <iterator>
+#include <optional>
 
 using namespace clang;
 using namespace clang::meta;
 
+//===----------------------------------------------------------------------===//
+// identifier_of, has_identifier
+//===----------------------------------------------------------------------===//
+
+namespace {
+/// Why a reflection has no identifier: the note identifier_of fails with.
+struct NoIdentifier {
+  unsigned DiagID;
+  /// The %select of metafn_name_is_not_identifier and
+  /// metafn_name_of_unnamed_singleton; otherwise -1, and the note takes the
+  /// description of the reflection.
+  int Select = -1;
+};
+} // namespace
+
+static NoIdentifier notIdentifier(int Select) {
+  return {diag::metafn_name_is_not_identifier, Select};
+}
+static NoIdentifier anonymous() { return {diag::metafn_anonymous_entity}; }
+
+/// The identifier of a name: the identifier, or the ud-suffix of a literal
+/// operator. Empty if there is none.
+static StringRef identifierOfName(DeclarationName Name) {
+  if (const IdentifierInfo *II = Name.getAsIdentifierInfo())
+    return II->getName();
+  if (const IdentifierInfo *II = Name.getCXXLiteralIdentifier())
+    return II->getName();
+  return {};
+}
+
+/// The identifier of the type \p T ([meta.reflection.names] has_identifier:
+/// a type alias that is not an alias template specialization; a
+/// cv-unqualified class or enumeration type that is not a template
+/// specialization and is named, possibly by a typedef name for linkage
+/// purposes).
+static std::optional<NoIdentifier> findTypeIdentifier(QualType T,
+                                                      std::string &Name) {
+  if (isTemplateSpecialization(T))
+    return notIdentifier(0);
+  if (isTypeAliasAsReflectionName(T)) {
+    if (const NamedDecl *D = findTypeDecl(T))
+      Name = identifierOfName(D->getDeclName());
+    return Name.empty() ? std::optional(anonymous()) : std::nullopt;
+  }
+  if (T.hasLocalQualifiers())
+    return anonymous();
+  const auto *TD = dyn_cast_or_null<TagDecl>(findTypeDecl(T));
+  if (!TD)
+    return anonymous();
+  if (const IdentifierInfo *II = TD->getIdentifier())
+    Name = II->getName();
+  else if (const TypedefNameDecl *TND = TD->getTypedefNameForAnonDecl())
+    Name = TND->getName();
+  return Name.empty() ? std::optional(anonymous()) : std::nullopt;
+}
+
+/// Sets \p Name to the identifier of \p R; or returns why it has none.
+/// has_identifier(R) is whether this succeeds; identifier_of(R) fails with
+/// the returned note.
+static std::optional<NoIdentifier> findIdentifier(const ASTContext &C,
+                                                  ReflectionValue R,
+                                                  std::string &Name) {
+  Name.clear();
+  switch (R.getKind()) {
+  case ReflectionKind::Null:
+    return NoIdentifier{diag::metafn_name_of_unnamed_singleton, 0};
+  case ReflectionKind::Type:
+    return findTypeIdentifier(R.castAsType(), Name);
+  case ReflectionKind::Declaration: {
+    const ValueDecl *D = R.castAsDeclaration();
+    if (!findTemplateOfDecl(D).isNull() ||
+        isa<VarTemplateSpecializationDecl>(D))
+      return notIdentifier(0);
+    switch (D->getDeclName().getNameKind()) {
+    case DeclarationName::CXXConstructorName:
+      return notIdentifier(1);
+    case DeclarationName::CXXDestructorName:
+      return notIdentifier(2);
+    case DeclarationName::CXXOperatorName:
+      return notIdentifier(3);
+    case DeclarationName::CXXConversionFunctionName:
+      return notIdentifier(4);
+    default:
+      break;
+    }
+    // A variable instantiated from a function parameter pack has none.
+    if (const auto *PVD = dyn_cast<ParmVarDecl>(D)) {
+      std::string ParamName;
+      (void)getParameterName(PVD, ParamName);
+      if (ParamName.empty())
+        return anonymous();
+    }
+    Name = identifierOfName(D->getDeclName());
+    break;
+  }
+  case ReflectionKind::Parameter:
+    if (!getParameterName(R.castAsParameter(), Name))
+      return NoIdentifier{diag::metafn_inconsistent_name};
+    break;
+  case ReflectionKind::Template: {
+    const TemplateDecl *TD = R.castAsTemplate().getAsTemplateDecl();
+    if (!TD)
+      return anonymous();
+    if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(TD)) {
+      if (isa<CXXConstructorDecl>(FTD->getTemplatedDecl()))
+        return notIdentifier(5);
+      if (FTD->getDeclName().getNameKind() == DeclarationName::CXXOperatorName)
+        return notIdentifier(6);
+      if (FTD->getDeclName().getNameKind() ==
+          DeclarationName::CXXConversionFunctionName)
+        return notIdentifier(7);
+    }
+    Name = identifierOfName(TD->getDeclName());
+    break;
+  }
+  case ReflectionKind::Namespace: {
+    const Decl *D = R.castAsNamespace();
+    if (isa<TranslationUnitDecl>(D))
+      return NoIdentifier{diag::metafn_name_of_unnamed_singleton, 1};
+    Name = identifierOfName(cast<NamedDecl>(D)->getDeclName());
+    break;
+  }
+  case ReflectionKind::BaseSpecifier:
+    // has_identifier(type_of(r)).
+    return findTypeIdentifier(
+        desugarType(R.castAsBaseSpecifier()->getBaseSpecifier()->getType(),
+                    /*UnwrapAliases=*/true, /*DropCV=*/true,
+                    /*DropRefs=*/false),
+        Name);
+  case ReflectionKind::DataMemberSpec:
+    if (const IdentifierInfo *II = R.castAsDataMemberSpec()->getInfo().Name)
+      Name = II->getName();
+    break;
+  case ReflectionKind::Value:
+  case ReflectionKind::Object:
+  case ReflectionKind::Annotation:
+  case ReflectionKind::TokenSequence:
+    return NoIdentifier{diag::metafn_cannot_have_name};
+  }
+  if (Name.empty())
+    return anonymous();
+  return std::nullopt;
+}
+
+static bool evaluateIdentifierOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                                 APValue &Result, bool IsUtf8) {
+  ASTContext &C = Ctx.getASTContext();
+  ReflectionValue R = Args[0].getReflection();
+  std::string Name;
+  if (std::optional<NoIdentifier> Why = findIdentifier(C, R, Name)) {
+    if (Why->Select >= 0)
+      Ctx.fail(Why->DiagID) << Why->Select;
+    else
+      Ctx.fail(Why->DiagID) << describeReflection(R);
+    return false;
+  }
+  Result = Ctx.makeStaticString(Name, IsUtf8 ? C.Char8Ty : C.CharTy);
+  return true;
+}
+
+static bool evaluateHasIdentifier(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                                  APValue &Result) {
+  std::string Name;
+  Result = Ctx.makeBool(
+      !findIdentifier(Ctx.getASTContext(), Args[0].getReflection(), Name));
+  return true;
+}
+
+//===----------------------------------------------------------------------===//
+// display_string_of
+//===----------------------------------------------------------------------===//
+
+static std::string displayString(const ASTContext &C, ReflectionValue R) {
+  std::string Out;
+  llvm::raw_string_ostream OS(Out);
+  PrintingPolicy Policy(C.getLangOpts());
+  Policy.SuppressTagKeyword = true;
+  Policy.Bool = true;
+
+  switch (R.getKind()) {
+  case ReflectionKind::Null:
+    return "(null-reflection)";
+  case ReflectionKind::Namespace: {
+    const Decl *D = R.castAsNamespace();
+    if (isa<TranslationUnitDecl>(D))
+      return "(global-namespace)";
+    if (const auto *NS = dyn_cast<NamespaceDecl>(D))
+      return NS->isAnonymousNamespace() ? "(anonymous-namespace)"
+                                        : NS->getNameAsString();
+    return cast<NamedDecl>(D)->getNameAsString();
+  }
+  case ReflectionKind::Type: {
+    QualType T = R.castAsType();
+    if (const auto *RD = T->getAsCXXRecordDecl();
+        RD && (RD->isLambda() || RD->isAnonymousStructOrUnion()))
+      return "(anonymous type)";
+    if (const auto *TT = dyn_cast<TypedefType>(T.getTypePtr()))
+      if (const auto *TAD = dyn_cast<TypeAliasDecl>(TT->getDecl()))
+        if (const TypeAliasTemplateDecl *ATD =
+                TAD->getDescribedAliasTemplate())
+          return ATD->getNameAsString();
+    T.print(OS, Policy);
+    break;
+  }
+  case ReflectionKind::Template: {
+    TemplateName TN = R.castAsTemplate();
+    if (const TemplateDecl *TD = TN.getAsTemplateDecl()) {
+      if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(TD);
+          FTD && FTD->getTemplatedDecl()->isOverloadedOperator())
+        return "operator template";
+      TD->printName(OS, Policy);
+    } else {
+      TN.print(OS, Policy);
+    }
+    break;
+  }
+  case ReflectionKind::Declaration: {
+    const ValueDecl *D = R.castAsDeclaration();
+    if (D->getDeclName().getNameKind() ==
+        DeclarationName::CXXLiteralOperatorName)
+      OS << "operator\"\"" << D->getDeclName().getCXXLiteralIdentifier()->getName();
+    else
+      D->printName(OS, Policy);
+    break;
+  }
+  case ReflectionKind::Parameter:
+    R.castAsParameter()->printName(OS, Policy);
+    break;
+  case ReflectionKind::BaseSpecifier:
+    R.castAsBaseSpecifier()->getBaseSpecifier()->getType().print(OS, Policy);
+    break;
+  case ReflectionKind::Value:
+  case ReflectionKind::Object: {
+    const ReflectedConstant *RC = R.castAsConstant();
+    RC->getValue().printPretty(OS, Policy, RC->getType(), &C);
+    break;
+  }
+  case ReflectionKind::DataMemberSpec:
+  case ReflectionKind::Annotation:
+  case ReflectionKind::TokenSequence:
+    return "(reflection)";
+  }
+  return Out;
+}
+
+static bool evaluateDisplayStringOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                                    APValue &Result, bool IsUtf8) {
+  ASTContext &C = Ctx.getASTContext();
+  Result = Ctx.makeStaticString(displayString(C, Args[0].getReflection()),
+                                IsUtf8 ? C.Char8Ty : C.CharTy);
+  return true;
+}
+
+//===----------------------------------------------------------------------===//
+// operator_of
+//===----------------------------------------------------------------------===//
+
+/// The operators in the order of the enumerators of std::meta::operators
+/// (op_new = 1, ...; <meta> __meta/names.h).
+static constexpr OverloadedOperatorKind OperatorIndices[] = {
+    OO_None,         OO_New,          OO_Delete,
+    OO_Array_New,    OO_Array_Delete, OO_Coawait,
+    OO_Call,         OO_Subscript,    OO_Arrow,
+    OO_ArrowStar,    OO_Tilde,        OO_Exclaim,
+    OO_Plus,         OO_Minus,        OO_Star,
+    OO_Slash,        OO_Percent,      OO_Caret,
+    OO_Amp,          OO_Pipe,         OO_Equal,
+    OO_PlusEqual,    OO_MinusEqual,   OO_StarEqual,
+    OO_SlashEqual,   OO_PercentEqual, OO_CaretEqual,
+    OO_AmpEqual,     OO_PipeEqual,    OO_EqualEqual,
+    OO_ExclaimEqual, OO_Less,         OO_Greater,
+    OO_LessEqual,    OO_GreaterEqual, OO_Spaceship,
+    OO_AmpAmp,       OO_PipePipe,     OO_LessLess,
+    OO_GreaterGreater, OO_LessLessEqual, OO_GreaterGreaterEqual,
+    OO_PlusPlus,     OO_MinusMinus,   OO_Comma,
+};
+
+static bool evaluateOperatorOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                               APValue &Result) {
+  ReflectionValue R = Args[0].getReflection();
+  const FunctionDecl *FD = nullptr;
+  if (R.isTemplate()) {
+    if (const auto *FTD = dyn_cast_or_null<FunctionTemplateDecl>(
+            R.castAsTemplate().getAsTemplateDecl()))
+      FD = FTD->getTemplatedDecl();
+  } else if (R.isDeclaration()) {
+    FD = dyn_cast<FunctionDecl>(R.castAsDeclaration());
+  }
+  OverloadedOperatorKind OO = FD ? FD->getOverloadedOperator() : OO_None;
+  const auto *It = llvm::find(OperatorIndices, OO);
+  if (OO == OO_None || It == std::end(OperatorIndices)) {
+    Ctx.fail(diag::metafn_not_an_operator) << describeReflection(R);
+    return false;
+  }
+  Result = Ctx.makeInt(It - std::begin(OperatorIndices));
+  return true;
+}
+
+//===----------------------------------------------------------------------===//
+// source_location_of
+//===----------------------------------------------------------------------===//
+
+static bool evaluateSourceLocationOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                                     APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  ReflectionValue R = Args[0].getReflection();
+  SourceLocation Loc;
+  const DeclContext *DC = nullptr;
+  auto FromDecl = [&](const Decl *D) {
+    if (D) {
+      Loc = D->getLocation();
+      DC = D->getDeclContext();
+    }
+  };
+  switch (R.getKind()) {
+  case ReflectionKind::Type:
+    FromDecl(findTypeDecl(R.castAsType()));
+    break;
+  case ReflectionKind::Declaration:
+    FromDecl(R.castAsDeclaration());
+    break;
+  case ReflectionKind::Template:
+    FromDecl(R.castAsTemplate().getAsTemplateDecl());
+    break;
+  case ReflectionKind::Namespace:
+    FromDecl(R.castAsNamespace());
+    break;
+  case ReflectionKind::Parameter:
+    FromDecl(R.castAsParameter());
+    break;
+  case ReflectionKind::BaseSpecifier: {
+    const ReflectedBaseSpecifier *B = R.castAsBaseSpecifier();
+    Loc = B->getBaseSpecifier()->getBeginLoc();
+    DC = B->getDerived();
+    break;
+  }
+  case ReflectionKind::Annotation:
+    Loc = R.castAsAnnotation()->getLocation();
+    break;
+  case ReflectionKind::Null:
+  case ReflectionKind::Value:
+  case ReflectionKind::Object:
+  case ReflectionKind::DataMemberSpec:
+  case ReflectionKind::TokenSequence:
+    break;
+  }
+  // Without a location (an unnamed type, a value, the null reflection, ...),
+  // a null pointer: the source_location is then the default-constructed one
+  // (its properties are implementation-defined).
+  if (Loc.isInvalid()) {
+    QualType PtrTy = Ctx.getResultType();
+    Result = APValue(APValue::LValueBase(),
+                     CharUnits::fromQuantity(C.getTargetNullPointerValue(PtrTy)),
+                     APValue::NoLValuePath(), /*IsNullPtr=*/true);
+    return true;
+  }
+  if (!DC)
+    DC = C.getTranslationUnitDecl();
+  // The std::source_location::__impl object __builtin_source_location() gives
+  // at that location, in that context (the call's type is the type of
+  // __builtin_source_location(); SemaMetaNames.cpp). Evaluated nested, so
+  // that the evaluator creates the object.
+  auto *SLE = new (C) SourceLocExpr(C, SourceLocIdentKind::SourceLocStruct,
+                                    Ctx.getResultType(), Loc, SourceLocation(),
+                                    const_cast<DeclContext *>(DC));
+  return Ctx.evaluateNested(SLE, ConstantExprKind::Normal, Result);
+}
+
+//===----------------------------------------------------------------------===//
+// Dispatch
+//===----------------------------------------------------------------------===//
+
 bool meta::evaluateMetaNames(unsigned BuiltinID, MetaContext &Ctx,
-                          ArrayRef<MetaArg> Args, APValue &Result,
-                          bool &Handled) {
-  // One case per builtin of the group, in this form:
-  //   case Builtin::BI__builtin_meta_<name>:
-  //     Handled = true;
-  //     return evaluate<Name>(Ctx, Args, Result);
-  return false;
+                             ArrayRef<MetaArg> Args, APValue &Result,
+                             bool &Handled) {
+  Handled = true;
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_meta_identifier_of:
+    return evaluateIdentifierOf(Ctx, Args, Result, /*IsUtf8=*/false);
+  case Builtin::BI__builtin_meta_u8identifier_of:
+    return evaluateIdentifierOf(Ctx, Args, Result, /*IsUtf8=*/true);
+  case Builtin::BI__builtin_meta_has_identifier:
+    return evaluateHasIdentifier(Ctx, Args, Result);
+  case Builtin::BI__builtin_meta_display_string_of:
+    return evaluateDisplayStringOf(Ctx, Args, Result, /*IsUtf8=*/false);
+  case Builtin::BI__builtin_meta_u8display_string_of:
+    return evaluateDisplayStringOf(Ctx, Args, Result, /*IsUtf8=*/true);
+  case Builtin::BI__builtin_meta_operator_of:
+    return evaluateOperatorOf(Ctx, Args, Result);
+  case Builtin::BI__builtin_meta_source_location_of:
+    return evaluateSourceLocationOf(Ctx, Args, Result);
+  default:
+    Handled = false;
+    return false;
+  }
 }
