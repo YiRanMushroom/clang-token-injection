@@ -194,6 +194,18 @@ void CXXRecordDecl::restoreDefinitionData(const DefinitionDataSnapshot &Saved) {
 #include "clang/AST/CXXRecordDeclDefinitionBits.def"
 }
 
+void CXXBaseSpecifier::setAttrs(const ASTContext &C,
+                                ArrayRef<const Attr *> As) {
+  NumAttrs = As.size();
+  if (As.empty()) {
+    Attrs = nullptr;
+    return;
+  }
+  auto *Mem = new (C) const Attr *[As.size()];
+  llvm::copy(As, Mem);
+  Attrs = Mem;
+}
+
 void
 CXXRecordDecl::setBases(CXXBaseSpecifier const * const *Bases,
                         unsigned NumBases) {

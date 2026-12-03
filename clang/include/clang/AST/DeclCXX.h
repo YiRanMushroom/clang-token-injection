@@ -54,6 +54,7 @@
 namespace clang {
 
 class ASTContext;
+class Attr;
 class ClassTemplateDecl;
 class ConstructorUsingShadowDecl;
 class CXXBasePath;
@@ -182,6 +183,13 @@ class CXXBaseSpecifier {
   /// range does not include the \c virtual or the access specifier.
   TypeSourceInfo *BaseTypeInfo;
 
+  /// The attributes appertaining to the base-specifier (C++26 annotations,
+  /// P3394): NumAttrs of them, allocated in the ASTContext. Copies of the
+  /// specifier (setBases, template instantiation of a non-dependent base)
+  /// share them.
+  const Attr *const *Attrs = nullptr;
+  unsigned NumAttrs = 0;
+
 public:
   CXXBaseSpecifier() = default;
   CXXBaseSpecifier(SourceRange R, bool V, bool BC, AccessSpecifier A,
@@ -252,6 +260,14 @@ public:
 
   /// Retrieves the type and source location of the base class.
   TypeSourceInfo *getTypeSourceInfo() const { return BaseTypeInfo; }
+
+  /// The attributes of the base-specifier (C++26 annotations), in source
+  /// order.
+  ArrayRef<const Attr *> attrs() const { return {Attrs, NumAttrs}; }
+
+  /// Sets the attributes of the base-specifier (the array is copied into
+  /// \p C).
+  void setAttrs(const ASTContext &C, ArrayRef<const Attr *> As);
 };
 
 /// Represents a C++ struct/union/class.
