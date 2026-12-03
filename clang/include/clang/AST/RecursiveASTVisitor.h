@@ -39,6 +39,7 @@
 #include "clang/AST/StmtOpenACC.h"
 #include "clang/AST/StmtOpenMP.h"
 #include "clang/AST/StmtSYCL.h"
+#include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/TemplateBase.h"
 #include "clang/AST/TemplateName.h"
 #include "clang/AST/Type.h"
@@ -2948,6 +2949,12 @@ DEF_TRAVERSE_STMT(CXXReflectExpr, {
   if (S->getKind() == ReflectionKind::Type)
     TRY_TO(TraverseTypeLoc(S->getTypeSourceInfo()->getTypeLoc()));
 })
+
+// Token injection. The generator of an InjectedTokensStmt and the
+// interpolations of a CXXTokenSequenceExpr are their children; the bindings
+// are references, not traversed.
+DEF_TRAVERSE_STMT(InjectedTokensStmt, {})
+DEF_TRAVERSE_STMT(CXXTokenSequenceExpr, {})
 
 // These expressions all might take explicit template arguments.
 // We traverse those if so.  FIXME: implement these.

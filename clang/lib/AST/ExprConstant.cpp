@@ -23241,6 +23241,9 @@ static ICEDiag CheckICE(const Expr* E, const ASTContext &Ctx) {
   case Expr::CXXNoexceptExprClass:
   case Expr::CXXReflectExprClass:
     return NoDiag();
+  case Expr::CXXTokenSequenceExprClass:
+    // A token sequence (class type) is never an integer constant expression.
+    return ICEDiag(IK_NotICE, E->getBeginLoc());
   case Expr::CallExprClass:
   case Expr::CXXOperatorCallExprClass: {
     // C99 6.6/3 allows function calls within unevaluated subexpressions of

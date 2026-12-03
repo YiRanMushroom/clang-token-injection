@@ -2738,6 +2738,58 @@ void StmtPrinter::VisitCXXReflectExpr(CXXReflectExpr *S) {
   }
 }
 
+// Token injection.
+
+void StmtPrinter::VisitInjectedTokensStmt(InjectedTokensStmt *Node) {
+  // The generator as written; fixed tokens are printed as the code they
+  // stand for.
+  if (Stmt *G = Node->getGenerator()) {
+    PrintStmt(G);
+    return;
+  }
+  Indent();
+  Node->getTokens()->print(OS);
+  OS << NL;
+}
+
+// Adapted from brevzin/llvm-project, branch compiler-explorer/barry, commit
+// 954c3daea842, clang/lib/AST/StmtPrinter.cpp:2982-3062 (one line; the
+// multi-line layout is not ported).
+void StmtPrinter::VisitCXXTokenSequenceExpr(CXXTokenSequenceExpr *Node) {
+  const SourceManager *SM = Context ? &Context->getSourceManager() : nullptr;
+  OS << "^^{";
+  unsigned NextInterpolation = 0;
+  bool First = true;
+  for (const Token &T : Node->getTokens()->tokens()) {
+    if (First || T.hasLeadingSpace())
+      OS << ' ';
+    First = false;
+    if (CXXTokenSequenceExpr::isInterpolationSlot(T)) {
+      Expr *E = NextInterpolation < Node->getNumInterpolations()
+                    ? Node->getInterpolation(NextInterpolation++)
+                    : nullptr;
+      auto *DRE = dyn_cast_or_null<DeclRefExpr>(E ? E->IgnoreImplicit() : E);
+      if (DRE && !DRE->hasQualifier() && DRE->getDecl()->getIdentifier()) {
+        OS << '$' << DRE->getDecl()->getName();
+      } else {
+        OS << "${ ";
+        if (E)
+          PrintExpr(E);
+        OS << " }";
+      }
+    } else if (T.isAnnotation()) {
+      OS << "${ ... }";
+    } else if (T.isLiteral() && T.getLiteralData()) {
+      OS << StringRef(T.getLiteralData(), T.getLength());
+    } else if (T.isLiteral() && SM && T.getLocation().isValid()) {
+      OS << Lexer::getSpelling(T, *SM, Context->getLangOpts());
+    } else {
+      OS << TokenSequence::spelling(T);
+    }
+  }
+  OS << " }";
+}
+
 void StmtPrinter::VisitDependentTemplateIdExpr(DependentTemplateIdExpr *Node) {
   Node->getTemplateName().print(OS, Policy, TemplateName::Qualified::None);
   printTemplateArgumentList(OS, Node->template_arguments(), Policy,

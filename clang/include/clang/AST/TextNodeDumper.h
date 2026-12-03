@@ -330,6 +330,8 @@ public:
   void VisitOMPIteratorExpr(const OMPIteratorExpr *Node);
   void VisitConceptSpecializationExpr(const ConceptSpecializationExpr *Node);
   void VisitRequiresExpr(const RequiresExpr *Node);
+  void VisitInjectedTokensStmt(const InjectedTokensStmt *Node);
+  void VisitCXXTokenSequenceExpr(const CXXTokenSequenceExpr *Node);
 
   void VisitRValueReferenceType(const ReferenceType *T);
   void VisitArrayType(const ArrayType *T);

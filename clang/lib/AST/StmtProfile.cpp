@@ -2288,6 +2288,29 @@ void StmtProfiler::VisitCXXReflectExpr(const CXXReflectExpr *E) {
     VisitReflection(E->getReflection());
 }
 
+void StmtProfiler::VisitInjectedTokensStmt(const InjectedTokensStmt *S) {
+  VisitStmt(S);
+  ID.AddInteger(static_cast<unsigned>(S->getForm()));
+  S->getTokens()->Profile(ID);
+  for (const InjectedTokensFrame &F : S->getFrames()) {
+    ID.AddInteger(F.NumBindings);
+    ID.AddInteger(F.Flags);
+  }
+  for (const InjectedTokensBinding &B : S->getBindings()) {
+    ID.AddInteger(static_cast<unsigned>(B.Kind));
+    VisitDecl(B.Decl);
+  }
+}
+
+// Adapted from brevzin/llvm-project, branch compiler-explorer/barry, commit
+// 954c3daea842, clang/lib/AST/StmtProfile.cpp:2494-2497. Slot tokens have no
+// annotation value, so the profile holds no pointers; the interpolations are
+// profiled as children.
+void StmtProfiler::VisitCXXTokenSequenceExpr(const CXXTokenSequenceExpr *E) {
+  VisitExpr(E);
+  E->getTokens()->Profile(ID);
+}
+
 void StmtProfiler::VisitReflection(ReflectionValue R) {
   ID.AddInteger(static_cast<int>(R.getKind()));
   switch (R.getKind()) {

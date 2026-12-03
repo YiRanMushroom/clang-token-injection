@@ -21,6 +21,11 @@ SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {}
 
 SemaTokenInjection::~SemaTokenInjection() = default;
 
+namespace clang {
+// __builtin_ti_test_generic0 (TokenInjectionNodeTest.cpp).
+ExprResult checkTokenInjectionNodeTestHook(Sema &S, CallExpr *Call);
+} // namespace clang
+
 ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
                                                         CallExpr *TheCall) {
   switch (BuiltinID) {
@@ -28,6 +33,8 @@ ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
   case Builtin::BI__builtin_ti_test_native_call_text:
   case Builtin::BI__builtin_ti_test_native_call_seq:
     return CheckNativeTestBuiltinCall(BuiltinID, TheCall);
+  case Builtin::BI__builtin_ti_test_generic0:
+    return checkTokenInjectionNodeTestHook(SemaRef, TheCall);
   default:
     return TheCall;
   }

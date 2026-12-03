@@ -30,6 +30,7 @@
 #include "clang/AST/StmtOpenACC.h"
 #include "clang/AST/StmtOpenMP.h"
 #include "clang/AST/StmtSYCL.h"
+#include "clang/AST/StmtTokenInjection.h"
 #include "clang/Basic/DiagnosticParse.h"
 #include "clang/Basic/OpenMPKinds.h"
 #include "clang/Sema/Designator.h"
@@ -13831,6 +13832,59 @@ ExprResult TreeTransform<Derived>::TransformCXXReflectExpr(CXXReflectExpr *E) {
   }
   }
   llvm_unreachable("unknown reflect-expression operand kind");
+}
+
+template <typename Derived>
+StmtResult
+TreeTransform<Derived>::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
+  // FIXME (T3-INST): template instantiation replaces the placeholder by the
+  // statements parsed from the tokens (in TransformCompoundStmt); this keeps
+  // a still-dependent placeholder, with its generator and bindings
+  // transformed.
+  Stmt *Generator = S->getGenerator();
+  if (Generator) {
+    StmtResult G = getDerived().TransformStmt(Generator);
+    if (G.isInvalid())
+      return StmtError();
+    Generator = G.get();
+  }
+  bool Changed = Generator != S->getGenerator();
+  SmallVector<InjectedTokensBinding, 4> Bindings;
+  for (const InjectedTokensBinding &B : S->getBindings()) {
+    auto *D = cast_or_null<NamedDecl>(
+        getDerived().TransformDecl(S->getBeginLoc(), B.Decl));
+    if (!D)
+      return StmtError();
+    Changed |= D != B.Decl;
+    Bindings.push_back({D, B.Kind});
+  }
+  if (!getDerived().AlwaysRebuild() && !Changed)
+    return S;
+  return InjectedTokensStmt::Create(
+      SemaRef.Context, S->getForm(),
+      SourceRange(S->getBeginLoc(), S->getEndLoc()), S->getContext(),
+      Generator, S->getTokens(), Bindings, S->getFrames());
+}
+
+template <typename Derived>
+ExprResult
+TreeTransform<Derived>::TransformCXXTokenSequenceExpr(CXXTokenSequenceExpr *E) {
+  // The tokens are kept as written; T1 substitutes what interpolations and
+  // names of the template refer to. Only the interpolations are transformed.
+  bool Changed = false;
+  SmallVector<Expr *, 4> Interpolations;
+  for (unsigned I = 0, N = E->getNumInterpolations(); I != N; ++I) {
+    ExprResult R = getDerived().TransformExpr(E->getInterpolation(I));
+    if (R.isInvalid())
+      return ExprError();
+    Changed |= R.get() != E->getInterpolation(I);
+    Interpolations.push_back(R.get());
+  }
+  if (!getDerived().AlwaysRebuild() && !Changed)
+    return E;
+  return CXXTokenSequenceExpr::Create(
+      SemaRef.Context, E->getType(), E->getOperatorLoc(), E->getBraceRange(),
+      E->getTokens(), Interpolations);
 }
 
 template<typename Derived>

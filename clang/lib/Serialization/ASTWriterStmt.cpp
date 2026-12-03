@@ -500,6 +500,68 @@ void ASTStmtWriter::VisitCXXReflectExpr(CXXReflectExpr *E) {
   Code = serialization::EXPR_REFLECT;
 }
 
+// Token injection.
+
+// The tokens of a token injection node. Adapted from brevzin/llvm-project,
+// branch compiler-explorer/barry, commit 954c3daea842,
+// clang/lib/Serialization/ASTWriterStmt.cpp:511-537.
+static void writeTokens(ASTRecordWriter &Record, const TokenSequence *TS) {
+  ArrayRef<Token> Toks = TS->tokens();
+  Record.push_back(Toks.size());
+  for (const Token &T : Toks) {
+    Record.AddSourceLocation(T.getLocation());
+    // FIXME (T6-SEQ): annotation tokens other than interpolation slots are
+    // not serialized yet; they read as tok::unknown.
+    bool Supported =
+        !T.isAnnotation() || CXXTokenSequenceExpr::isInterpolationSlot(T);
+    Record.push_back(Supported ? T.getKind() : tok::unknown);
+    Record.push_back(T.getFlags());
+    if (!Supported) {
+      Record.push_back(0);
+      Record.AddIdentifierRef(nullptr);
+    } else if (T.isAnnotation()) {
+      Record.AddSourceLocation(T.getAnnotationEndLoc());
+    } else {
+      Record.push_back(T.getLength());
+      Record.AddIdentifierRef(T.isLiteral() ? nullptr
+                                            : T.getIdentifierInfo());
+    }
+  }
+}
+
+void ASTStmtWriter::VisitInjectedTokensStmt(InjectedTokensStmt *S) {
+  VisitStmt(S);
+  // Read by ReadStmtFromStream to allocate the node.
+  Record.push_back(S->getBindings().size());
+  Record.push_back(S->getFrames().size());
+  Record.push_back(static_cast<uint64_t>(S->getForm()));
+  Record.AddSourceRange(SourceRange(S->getBeginLoc(), S->getEndLoc()));
+  Record.AddDeclRef(cast_or_null<Decl>(S->getContext()));
+  Record.AddStmt(S->getGenerator());
+  writeTokens(Record, S->getTokens());
+  for (const InjectedTokensFrame &F : S->getFrames()) {
+    Record.push_back(F.NumBindings);
+    Record.push_back(F.Flags);
+  }
+  for (const InjectedTokensBinding &B : S->getBindings()) {
+    Record.AddDeclRef(B.Decl);
+    Record.push_back(static_cast<uint64_t>(B.Kind));
+  }
+  Code = serialization::STMT_INJECTED_TOKENS;
+}
+
+void ASTStmtWriter::VisitCXXTokenSequenceExpr(CXXTokenSequenceExpr *E) {
+  VisitExpr(E);
+  // Read by ReadStmtFromStream to allocate the node.
+  Record.push_back(E->getNumInterpolations());
+  Record.AddSourceLocation(E->getOperatorLoc());
+  Record.AddSourceRange(E->getBraceRange());
+  writeTokens(Record, E->getTokens());
+  for (Stmt *Child : E->children())
+    Record.AddStmt(Child);
+  Code = serialization::EXPR_TOKEN_SEQUENCE;
+}
+
 void ASTStmtWriter::VisitDependentCoawaitExpr(DependentCoawaitExpr *E) {
   VisitExpr(E);
   Record.AddSourceLocation(E->getKeywordLoc());
