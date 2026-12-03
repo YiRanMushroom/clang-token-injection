@@ -2677,6 +2677,13 @@ bool Expr::isUnusedResultAWarning(const Expr *&WarnE, SourceLocation &Loc,
     return false;
 
   switch (getStmtClass()) {
+  case CXXSpliceExprClass:
+  case CXXMemberSpliceExprClass:
+    // A resolved splice is its designated expression; an unresolved one is
+    // treated as any other expression.
+    if (const Expr *Semantic = cast<CXXSpliceBaseExpr>(this)->getSemanticExpr())
+      return Semantic->isUnusedResultAWarning(WarnE, Loc, R1, R2, Ctx);
+    [[fallthrough]];
   default:
     if (getType()->isVoidType())
       return false;
@@ -2687,11 +2694,6 @@ bool Expr::isUnusedResultAWarning(const Expr *&WarnE, SourceLocation &Loc,
   case ParenExprClass:
     return cast<ParenExpr>(this)->getSubExpr()->
       isUnusedResultAWarning(WarnE, Loc, R1, R2, Ctx);
-  case CXXSpliceExprClass:
-  case CXXMemberSpliceExprClass:
-    if (const Expr *Semantic = cast<CXXSpliceBaseExpr>(this)->getSemanticExpr())
-      return Semantic->isUnusedResultAWarning(WarnE, Loc, R1, R2, Ctx);
-    break;
   case GenericSelectionExprClass:
     return cast<GenericSelectionExpr>(this)->getResultExpr()->
       isUnusedResultAWarning(WarnE, Loc, R1, R2, Ctx);
