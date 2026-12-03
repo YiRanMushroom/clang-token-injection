@@ -122,9 +122,11 @@ void locals(int x) {
   switch (x) { case fail(0): break; }
   (void)b;
 }
+// The erroneous atomic constraint is not satisfied, which our constraint
+// checker reports as such (Revzin's tree reports a failed deduction).
 template <int N> requires (fail(N) == 0) void rq() {}
 void use_rq() { rq<0>(); } // expected-error {{no matching function for call to 'rq'}}
-                           // expected-note@-2 {{candidate template ignored: failed template argument deduction}}
+                           // expected-note@-2 {{candidate template ignored: constraints not satisfied [with N = 0]}}
 
 // A constexpr function whose every evaluation reports an error still can be
 // part of a constant expression: it is not diagnosed as never being one.

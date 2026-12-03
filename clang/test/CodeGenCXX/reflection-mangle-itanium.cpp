@@ -1,8 +1,17 @@
 // RUN: %clang_cc1 -std=c++26 -freflection -triple x86_64-unknown-linux-gnu -fblocks \
-// RUN:   -emit-llvm -o - %s | FileCheck %s
-// RUN: %if cir-enabled %{ %clang_cc1 -fclangir -std=c++26 -freflection -triple x86_64-unknown-linux-gnu -fblocks -emit-llvm -o - %s | FileCheck %s %}
+// RUN:   -emit-llvm -o - %s | FileCheck %s --check-prefixes=CHECK,GCC
+// RUN: %if cir-enabled %{ %clang_cc1 -fclangir -std=c++26 -freflection -triple x86_64-unknown-linux-gnu -fblocks -emit-llvm -o - %s | FileCheck %s --check-prefixes=CHECK,GCC %}
 // RUN: %clang_cc1 -std=c++26 -freflection -triple x86_64-unknown-linux-gnu -fblocks \
-// RUN:   -fexperimental-new-constant-interpreter -emit-llvm -o - %s | FileCheck %s
+// RUN:   -fexperimental-new-constant-interpreter -emit-llvm -o - %s | FileCheck %s --check-prefixes=CHECK,GCC
+// RUN: %clang_cc1 -std=c++26 -freflection -triple x86_64-unknown-linux-gnu -fblocks \
+// RUN:   -fexperimental-new-constant-interpreter -freflection-alias-mangling=abi-proposal \
+// RUN:   -emit-llvm -o - %s | FileCheck %s --check-prefixes=CHECK,ABI
+
+// Reflections of type aliases (ta): GCC's form by default,
+//   ta [<prefix>] <source-name> [<template-args>] _ <type>
+// (GCC itself drops the template arguments of an alias template
+// specialization), and the ABI proposal's 'ta <name>' with
+// -freflection-alias-mangling=abi-proposal.
 
 using info = decltype(^^int);
 using Type = int;
@@ -50,7 +59,8 @@ int main() {
   foo <^^unsigned __int128> ();
   // CHECK: @_Z3fooITnDaLDmtyoEEvv
   foo <^^Type> ();
-  // CHECK: @_Z3fooITnDaLDmta4TypeEEvv
+  // GCC: @_Z3fooITnDaLDmta4Type_iEEvv
+  // ABI: @_Z3fooITnDaLDmta4TypeEEvv
   return 0;
 }
 
@@ -73,7 +83,8 @@ void test() {
   reflect<^^void(int)>();
   // CHECK: call void @_Z7reflectITnDaLDmtyM6RecordiEEvv()
   reflect<^^int Record::*>();
-  // CHECK: call void @_Z7reflectITnDaLDmta5AliasEEvv()
+  // GCC: call void @_Z7reflectITnDaLDmta5Alias_6RecordEEvv()
+  // ABI: call void @_Z7reflectITnDaLDmta5AliasEEvv()
   reflect<^^Alias>();
   // CHECK: call void @_Z7reflectITnDaLDmtyDv4_iEEvv()
   reflect<^^int __attribute__((ext_vector_type(4)))>();
@@ -85,7 +96,8 @@ void test() {
   dependent<int>();
   // CHECK: call void @_Z7reflectITnDaLDmtyPiEEvv()
   reflect<^^decltype(pointer)>();
-  // CHECK: call void @_Z7reflectITnDaLDmta7PointerEEvv()
+  // GCC: call void @_Z7reflectITnDaLDmta7Pointer_PiEEvv()
+  // ABI: call void @_Z7reflectITnDaLDmta7PointerEEvv()
   reflect<^^Pointer>();
   // CHECK: call void @_Z7reflectITnDaLDmtyiEEvv()
   reflect<^^typename WithType::type>();
@@ -105,29 +117,41 @@ template <class T> struct Owner { template <class U> using Alias = int; };
 template <class T> Reflected<^^A<T>> dependent_alias() { return {}; }
 // CHECK-LABEL: define {{.*}} @_ZN14AliasTemplates5callsEv()
 void calls() {
-  // CHECK: call void @_Z7reflectITnDaLDmtaN14AliasTemplates1AIiEEEEvv()
+  // GCC: call void @_Z7reflectITnDaLDmta14AliasTemplates1AIiE_iEEvv()
+  // ABI: call void @_Z7reflectITnDaLDmtaN14AliasTemplates1AIiEEEEvv()
   reflect<^^A<>>();
-  // CHECK: call void @_Z7reflectITnDaLDmtaN14AliasTemplates1BIiEEEEvv()
+  // GCC: call void @_Z7reflectITnDaLDmta14AliasTemplates1BIiE_iEEvv()
+  // ABI: call void @_Z7reflectITnDaLDmtaN14AliasTemplates1BIiEEEEvv()
   reflect<^^B<int>>();
-  // CHECK: call void @_Z7reflectITnDaLDmtaN14AliasTemplates7NumbersILj2ELj3EEEEEvv()
+  // GCC: call void @_Z7reflectITnDaLDmta14AliasTemplates7NumbersILj2ELj3EE_iEEvv()
+  // ABI: call void @_Z7reflectITnDaLDmtaN14AliasTemplates7NumbersILj2ELj3EEEEEvv()
   reflect<^^Numbers<1 + 1>>();
-  // CHECK: call void @_Z7reflectITnDaLDmtaN14AliasTemplates4PackIJifEEEEEvv()
+  // GCC: call void @_Z7reflectITnDaLDmta14AliasTemplates4PackIJifEE_iEEvv()
+  // ABI: call void @_Z7reflectITnDaLDmtaN14AliasTemplates4PackIJifEEEEEvv()
   reflect<^^Pack<int, float>>();
-  // CHECK: call void @_Z7reflectITnDaLDmtaN14AliasTemplates9MixedPackIiJfdEEEEEvv()
+  // GCC: call void @_Z7reflectITnDaLDmta14AliasTemplates9MixedPackIiJfdEE_iEEvv()
+  // ABI: call void @_Z7reflectITnDaLDmtaN14AliasTemplates9MixedPackIiJfdEEEEEvv()
   reflect<^^MixedPack<int, float, double>>();
-  // CHECK: call void @_Z7reflect{{.*}}9TemplatesIJ{{.*}}EEEEEvv()
+  // GCC: call void @_Z7reflect{{.*}}9TemplatesIJ{{.*}}EE_iEEvv()
+  // ABI: call void @_Z7reflect{{.*}}9TemplatesIJ{{.*}}EEEEEvv()
   reflect<^^Templates<A, B>>();
-  // CHECK: call void @_Z7reflectITnDaLDmtaN14AliasTemplates6Nested5AliasIiEEEEvv()
+  // GCC: call void @_Z7reflectITnDaLDmta14AliasTemplates6Nested5AliasIiE_iEEvv()
+  // ABI: call void @_Z7reflectITnDaLDmtaN14AliasTemplates6Nested5AliasIiEEEEvv()
   reflect<^^Nested::Alias<int>>();
-  // CHECK: call void @_Z7reflectITnDaLDmtaN14AliasTemplates5OwnerIiE5AliasIfEEEEvv()
+  // GCC: call void @_Z7reflectITnDaLDmta14AliasTemplates5OwnerIiE5AliasIfE_iEEvv()
+  // ABI: call void @_Z7reflectITnDaLDmtaN14AliasTemplates5OwnerIiE5AliasIfEEEEvv()
   reflect<^^Owner<int>::Alias<float>>();
-  // CHECK: call void @_Z7reflectITnDaLDmtaN14AliasTemplates7IgnoredIiEEEEvv()
+  // GCC: call void @_Z7reflectITnDaLDmta14AliasTemplates7IgnoredIiE_iEEvv()
+  // ABI: call void @_Z7reflectITnDaLDmtaN14AliasTemplates7IgnoredIiEEEEvv()
   reflect<^^Ignored<int>>();
-  // CHECK: call void @_Z7reflectITnDaLDmtaN14AliasTemplates7IgnoredIfEEEEvv()
+  // GCC: call void @_Z7reflectITnDaLDmta14AliasTemplates7IgnoredIfE_iEEvv()
+  // ABI: call void @_Z7reflectITnDaLDmtaN14AliasTemplates7IgnoredIfEEEEvv()
   reflect<^^Ignored<float>>();
-  // CHECK: call void @_Z7reflectITnDaLDmtaN14AliasTemplates10ReflectionILDmtaNS0_1AIiEEEEEEEvv()
+  // GCC: call void @_Z7reflectITnDaLDmta14AliasTemplates10ReflectionILDmtaS0_1AIiE_iEE_iEEvv()
+  // ABI: call void @_Z7reflectITnDaLDmtaN14AliasTemplates10ReflectionILDmtaNS0_1AIiEEEEEEEvv()
   reflect<^^Reflection<^^A<int>>>();
-  // CHECK: call {{.*}} @_ZN14AliasTemplates15dependent_aliasIiEE9ReflectedILDmtaNS_1AIT_EEEEv()
+  // GCC: call {{.*}} @_ZN14AliasTemplates15dependent_aliasIiEE9ReflectedILDmtaS_1AIT_E_T_EEv()
+  // ABI: call {{.*}} @_ZN14AliasTemplates15dependent_aliasIiEE9ReflectedILDmtaNS_1AIT_EEEEv()
   dependent_alias<int>();
 }
 }
@@ -143,9 +167,11 @@ void calls() {
   Owner<^^int>::f<2>(a);
   // CHECK: call void @_ZN11Substituted5Owner{{.*}}eqLDmnuELDmtyiE
   Owner<info{}>::f<1>(a);
-  // CHECK: call void @_ZN11Substituted5Owner{{.*}}eqLDmta4TypeELDmtyiE
+  // GCC: call void @_ZN11Substituted5Owner{{.*}}eqLDmta4Type_iELDmtyiE
+  // ABI: call void @_ZN11Substituted5Owner{{.*}}eqLDmta4TypeELDmtyiE
   Owner<^^Type>::f<1>(a);
-  // CHECK: call void @_ZN11Substituted5Owner{{.*}}eqLDmtaNS2_IiEEELDmtyiE
+  // GCC: call void @_ZN11Substituted5Owner{{.*}}eqLDmta{{S[0-9]*_}}7IgnoredIiE_iELDmtyiE
+  // ABI: call void @_ZN11Substituted5Owner{{.*}}eqLDmtaNS2_IiEEELDmtyiE
   Owner<^^AliasTemplates::Ignored<int>>::f<1>(a);
 }
 }
@@ -272,7 +298,8 @@ void test() {
   reflect<^^Anon>();
   // CHECK-DAG: define internal void @_Z7reflectITnDaLDmvrN7LinkageL12internal_varEEEvv()
   reflect<^^internal_var>();
-  // CHECK-DAG: define internal void @_Z7reflectITnDaLDmtaN7Linkage11HiddenAliasEEEvv()
+  // GCC-DAG: define internal void @_Z7reflectITnDaLDmta7Linkage11HiddenAlias_NS0_12_GLOBAL__N_16HiddenEEEvv()
+  // ABI-DAG: define internal void @_Z7reflectITnDaLDmtaN7Linkage11HiddenAliasEEEvv()
   reflect<^^HiddenAlias>();
   // CHECK-DAG: define linkonce_odr void @_Z7reflectITnDaLDmvrN7Linkage12external_varEEEvv()
   reflect<^^external_var>();

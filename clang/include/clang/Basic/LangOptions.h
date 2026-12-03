@@ -349,6 +349,15 @@ public:
     Lexical,
   };
 
+  /// The Itanium mangling of a reflection of a type alias
+  /// (-freflection-alias-mangling=).
+  enum class ReflectionAliasManglingKind {
+    /// As GCC: ta [<prefix>] <source-name> [<template-args>] _ <type>.
+    GCC,
+    /// As the ABI proposal (itanium-cxx-abi#208): ta <name>.
+    ABIProposal,
+  };
+
   enum class GPUDefaultStreamKind {
     /// Legacy default stream
     Legacy,

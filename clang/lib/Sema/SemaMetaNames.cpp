@@ -19,6 +19,29 @@
 using namespace clang;
 
 bool clang::checkMetaNamesCall(Sema &S, unsigned BuiltinID, CallExpr *TheCall,
-                            bool &Handled) {
-  return false;
+                               bool &Handled) {
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_meta_u8identifier_of:
+  case Builtin::BI__builtin_meta_u8display_string_of:
+    // Declared returning const char * (builtin prototypes have no char8_t).
+    Handled = true;
+    TheCall->setType(S.Context.getPointerType(S.Context.Char8Ty.withConst()));
+    return false;
+  case Builtin::BI__builtin_meta_source_location_of: {
+    // Returns what __builtin_source_location() returns: a pointer to a
+    // std::source_location::__impl object, from which <meta> makes the
+    // std::source_location with source_location::current(ptr). The type is
+    // found (and its absence diagnosed) as for __builtin_source_location().
+    Handled = true;
+    ExprResult SL =
+        S.ActOnSourceLocExpr(SourceLocIdentKind::SourceLocStruct,
+                             TheCall->getBeginLoc(), TheCall->getEndLoc());
+    if (SL.isInvalid())
+      return true;
+    TheCall->setType(SL.get()->getType());
+    return false;
+  }
+  default:
+    return false;
+  }
 }
