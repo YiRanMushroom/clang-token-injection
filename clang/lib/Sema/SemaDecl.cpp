@@ -23,6 +23,7 @@
 #include "clang/AST/EvaluatedExprVisitor.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/ExprObjC.h"
 #include "clang/AST/MangleNumberingContext.h"
 #include "clang/AST/NonTrivialTypeVisitor.h"
@@ -13545,7 +13546,8 @@ namespace {
     if (!DirectInit && !cast<VarDecl>(OrigDecl)->getType()->isRecordType())
       if (ImplicitCastExpr *ICE = dyn_cast<ImplicitCastExpr>(E))
         if (ICE->getCastKind() == CK_LValueToRValue)
-          if (DeclRefExpr *DRE = dyn_cast<DeclRefExpr>(ICE->getSubExpr()))
+          if (DeclRefExpr *DRE =
+                  dyn_cast<DeclRefExpr>(IgnoreSplices(ICE->getSubExpr())))
             if (DRE->getDecl() == OrigDecl)
               return;
 

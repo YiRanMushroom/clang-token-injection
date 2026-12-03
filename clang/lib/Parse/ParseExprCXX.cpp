@@ -703,11 +703,11 @@ ExprResult Parser::tryParseCXXIdExpression(CXXScopeSpec &SS,
 
   // Might be a pack index expression!
   E = tryParseCXXPackIndexingExpression(E);
-  E = Actions.Reflection().ActOnSpliceWrapStress(E);
 
   if (!E.isInvalid() && !E.isUnset() && Tok.is(tok::less))
     checkPotentialAngleBracket(E);
-  return E;
+  // After the checks that apply only to a name spelled as an identifier.
+  return Actions.Reflection().ActOnSpliceWrapStress(E);
 }
 
 ExprResult Parser::ParseCXXPackIndexingExpression(ExprResult PackIdExpression) {

@@ -21,6 +21,7 @@
 #include "clang/AST/DeclGroup.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/OperationKinds.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/StmtVisitor.h"
@@ -726,7 +727,7 @@ void VarMapBuilder::VisitCallExpr(const CallExpr *CE) {
     const ValueDecl *VDec = nullptr;
     if (ParamType->isReferenceType() &&
         !ParamType->getPointeeType().isConstQualified()) {
-      if (const auto *DRE = dyn_cast<DeclRefExpr>(Arg))
+      if (const auto *DRE = dyn_cast<DeclRefExpr>(IgnoreSplices(Arg)))
         VDec = DRE->getDecl();
     } else if (ParamType->isPointerType() &&
                !ParamType->getPointeeType().isConstQualified()) {
@@ -1443,6 +1444,9 @@ static const ValueDecl *getValueDecl(const Expr *Exp) {
   if (const auto *CE = dyn_cast<ImplicitCastExpr>(Exp))
     return getValueDecl(CE->getSubExpr());
 
+  if (const Expr *E = IgnoreSplices(Exp); E != Exp)
+    return getValueDecl(E);
+
   if (const auto *DR = dyn_cast<DeclRefExpr>(Exp))
     return DR->getDecl();
 
@@ -1637,6 +1641,9 @@ const CallExpr* ThreadSafetyAnalyzer::getTrylockCallExpr(const Stmt *Cond,
     return getTrylockCallExpr(CE->getSubExpr(), C, Negate);
   else if (const auto *FE = dyn_cast<FullExpr>(Cond))
     return getTrylockCallExpr(FE->getSubExpr(), C, Negate);
+  else if (const auto *SE = dyn_cast<CXXSpliceBaseExpr>(Cond);
+           SE && SE->isResolved())
+    return getTrylockCallExpr(SE->getSemanticExpr(), C, Negate);
   else if (const auto *DRE = dyn_cast<DeclRefExpr>(Cond)) {
     const Expr *E = LocalVarMap.lookupExpr(DRE->getDecl(), C);
     return getTrylockCallExpr(E, C, Negate);

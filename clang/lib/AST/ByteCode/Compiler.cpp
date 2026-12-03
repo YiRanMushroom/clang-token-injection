@@ -17,6 +17,7 @@
 #include "PrimType.h"
 #include "Program.h"
 #include "clang/AST/Attr.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/DynamicRecursiveASTVisitor.h"
 #include "llvm/Support/SaveAndRestore.h"
 
@@ -2966,10 +2967,10 @@ bool Compiler<Emitter>::VisitUnaryExprOrTypeTraitExpr(
 
       // alignof decl is always accepted, even if it doesn't make sense: we
       // default to 1 in those cases.
-      if (const auto *DRE = dyn_cast<DeclRefExpr>(Arg))
+      if (const auto *DRE = dyn_cast<DeclRefExpr>(IgnoreSplices(Arg)))
         Size = ASTCtx.getDeclAlign(DRE->getDecl(),
                                    /*ForAlignOf=*/true);
-      else if (const auto *ME = dyn_cast<MemberExpr>(Arg))
+      else if (const auto *ME = dyn_cast<MemberExpr>(IgnoreSplices(Arg)))
         Size = ASTCtx.getDeclAlign(ME->getMemberDecl(),
                                    /*ForAlignOf=*/true);
       else
@@ -6254,7 +6255,7 @@ bool Compiler<Emitter>::visitWithSubstitutions(const FunctionDecl *Callee,
     if (This->getType()->isPointerType()) {
       // Nothing to do here, the evaluation will fail if the instance
       // pointer is used.
-    } else if (const auto *DRE = dyn_cast<DeclRefExpr>(This)) {
+    } else if (const auto *DRE = dyn_cast<DeclRefExpr>(IgnoreSplices(This))) {
       InitStack.push_back(InitLink::Decl(DRE->getDecl()));
     } else {
       assert(!canClassify(This->getType()));
@@ -6964,7 +6965,7 @@ bool Compiler<Emitter>::VisitCallExpr(const CallExpr *E) {
     assert(HasRVO == Func->hasRVO());
 
     bool HasQualifier = false;
-    if (const auto *ME = dyn_cast<MemberExpr>(E->getCallee()))
+    if (const auto *ME = dyn_cast<MemberExpr>(IgnoreSplices(E->getCallee())))
       HasQualifier = ME->hasQualifier();
 
     bool IsVirtual = false;
@@ -7247,6 +7248,11 @@ static bool hasTrivialDefaultCtorParent(const FieldDecl *FD) {
 
 template <class Emitter> bool Compiler<Emitter>::refersToUnion(const Expr *E) {
   for (;;) {
+    if (const Expr *Sub = IgnoreSplices(E); Sub != E) {
+      E = Sub;
+      continue;
+    }
+
     if (const auto *ME = dyn_cast<MemberExpr>(E)) {
       if (const auto *FD = dyn_cast<FieldDecl>(ME->getMemberDecl());
           FD && FD->getParent()->isUnion() && hasTrivialDefaultCtorParent(FD))
@@ -8489,9 +8495,8 @@ bool Compiler<Emitter>::visitFunc(const FunctionDecl *F) {
 
 static uint32_t getBitWidth(const Expr *E) {
   assert(E->refersToBitField());
-  const auto *ME = cast<MemberExpr>(E);
-  const auto *FD = cast<FieldDecl>(ME->getMemberDecl());
-  return FD->getBitWidthValue();
+  // Through parentheses and resolved splices, as refersToBitField.
+  return E->getSourceBitField()->getBitWidthValue();
 }
 
 template <class Emitter>

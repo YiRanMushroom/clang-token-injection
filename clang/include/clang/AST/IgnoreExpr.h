@@ -158,6 +158,16 @@ inline Expr *IgnoreSplicesSingleStep(Expr *E) {
   return E;
 }
 
+/// Strip resolved splices and nothing else: for code that inspects the form
+/// of an operand as written (dyn_cast<DeclRefExpr>(BO->getLHS()) and the like)
+/// and must not skip parentheses or casts.
+inline Expr *IgnoreSplices(Expr *E) {
+  return IgnoreExprNodes(E, IgnoreSplicesSingleStep);
+}
+inline const Expr *IgnoreSplices(const Expr *E) {
+  return IgnoreExprNodes(E, IgnoreSplicesSingleStep);
+}
+
 inline Expr *IgnoreParensOnlySingleStep(Expr *E) {
   if (auto *PE = dyn_cast<ParenExpr>(E))
     return PE->getSubExpr();

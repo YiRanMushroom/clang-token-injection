@@ -246,9 +246,17 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
     return ExprError();
   }
 
-  if (auto *VD = dyn_cast<VarDecl>(D);
-      VD && diagnoseUnreflectableVar(SemaRef, VD, OperandRange))
-    return ExprError();
+  if (auto *VD = dyn_cast<VarDecl>(D)) {
+    if (diagnoseUnreflectableVar(SemaRef, VD, OperandRange))
+      return ExprError();
+    // Reflecting a variable counts as reading it for
+    // -Wunused-but-set-variable, as in GCC (it is not an odr-use).
+    // (The variables tracked as in DoMarkVarDeclReferenced.)
+    const VarDecl *Canon = VD->getCanonicalDecl();
+    if ((Canon->isLocalVarDeclOrParm() || Canon->isInternalLinkageFileVar()) &&
+        !Canon->hasExternalStorage())
+      ++SemaRef.RefsMinusAssignments.insert({Canon, 0}).first->second;
+  }
 
   if (diagnoseLocalExtern(SemaRef, D, OperandRange))
     return ExprError();
