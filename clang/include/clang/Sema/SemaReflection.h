@@ -153,9 +153,15 @@ public:
   /// transformations of the semantic form, e.g. overload resolution).
   Expr *RebuildSplice(CXXSpliceBaseExpr *E, Expr *Semantic);
 
+  /// Whether a splice could be written where the parser is: the language
+  /// has splices (C++; -freflection only enables their spelling, the
+  /// semantic paths are the same).
+  bool canWriteSplice() const;
+
   /// -fsplice-wrap-stress: a name expression the parser has built (an
   /// id-expression or a class member access) is wrapped in a synthetic
-  /// splice node; otherwise \p E is returned unchanged.
+  /// splice node where a real splice could be written (canWriteSplice());
+  /// otherwise \p E is returned unchanged.
   ExprResult ActOnSpliceWrapStress(ExprResult E);
 
 private:

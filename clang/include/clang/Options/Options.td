@@ -4272,6 +4272,12 @@ def fti_test_hooks : Flag<["-"], "fti-test-hooks">,
   HelpText<"Enable test-only token injection hooks (implies -ftoken-injection)">,
   MarshallingInfoFlag<LangOpts<"TokenInjectionTestHooks">>,
   ShouldParseIf<cplusplus.KeyPath>;
+// Scope of -fsplice-wrap-stress: a name is wrapped only where a real splice
+// could be written in its place (SemaReflection::canWriteSplice): in C++
+// (with or without -freflection, which only enables the spelling). A test
+// that fails only
+// under the option then always shows a real look-through gap, never an
+// artefact of wrapping a name that no splice could replace.
 def fsplice_wrap_stress : Flag<["-"], "fsplice-wrap-stress">,
   Visibility<[CC1Option]>, Flags<[HelpHidden]>,
   HelpText<"Wrap every id-expression and member access in a synthetic splice "

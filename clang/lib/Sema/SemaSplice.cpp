@@ -259,11 +259,17 @@ Expr *SemaReflection::RebuildSplice(CXXSpliceBaseExpr *E, Expr *Semantic) {
                                      ME->getSplice(), Semantic);
 }
 
+bool SemaReflection::canWriteSplice() const {
+  return getLangOpts().CPlusPlus;
+}
+
 // The synthetic node is semantically the bare expression (same lookup,
 // argument-dependent lookup and access), so a test whose result changes under
-// -fsplice-wrap-stress shows code that does not look through splices.
+// -fsplice-wrap-stress shows code that does not look through splices. Only
+// where a real splice could be written: elsewhere a changed result shows
+// nothing about real code.
 ExprResult SemaReflection::ActOnSpliceWrapStress(ExprResult E) {
-  if (!getLangOpts().SpliceWrapStress || !E.isUsable() ||
+  if (!getLangOpts().SpliceWrapStress || !canWriteSplice() || !E.isUsable() ||
       !isa<DeclRefExpr, MemberExpr, UnresolvedLookupExpr>(E.get()))
     return E;
   return CXXSpliceExpr::CreateSynthetic(getASTContext(), E.get());
