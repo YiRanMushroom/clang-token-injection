@@ -127,9 +127,11 @@ def TITestGeneric0 : TokenInjectionTestBuiltin<"generic0", "int(...)",
 // call and parses them as declarations of the enclosing namespace.
 def TITestGeneric1 : TokenInjectionTestBuiltin<"generic1", "int(...)",
                                                [CustomTypeChecking]>;
-// generic2 (G6-NESTED): int __builtin_ti_test_generic2(^^v) is the value of
-// the initializer of the integer variable v, evaluated as an evaluation nested
-// in the running one (bytecode only; ByteCode/InterpBuiltinMeta.cpp).
+// generic2 (G6-NESTED): int __builtin_ti_test_generic2(^^e [, fallback]) is
+// the value of the initializer of the integer variable e, or of the call e()
+// of the function e without parameters, evaluated as an evaluation nested in
+// the running one; if that fails and fallback is given, fallback (bytecode
+// only; ByteCode/InterpBuiltinMeta.cpp).
 def TITestGeneric2 : TokenInjectionTestBuiltin<"generic2", "int(...)",
                                                [CustomTypeChecking]>;
 def TITestGeneric3 : TokenInjectionTestBuiltin<"generic3", "int(...)",

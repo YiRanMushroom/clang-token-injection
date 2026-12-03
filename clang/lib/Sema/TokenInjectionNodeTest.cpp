@@ -21,9 +21,11 @@
 //         a first frame (template-params), the others in a second frame
 //         (break continue).
 //
-// __builtin_ti_test_generic2(^^v) (G6-NESTED): the value of the initializer of
-// the integer variable v, evaluated as an evaluation nested in the running
-// one (interp::evaluateNested); bytecode interpreter only.
+// __builtin_ti_test_generic2(^^e [, fallback]) (G6-NESTED): the value of the
+// initializer of the integer variable e, or of the call e() of the function e
+// without parameters, evaluated as an evaluation nested in the running one
+// (interp::evaluateNested); if that fails, fallback if given; bytecode
+// interpreter only.
 //
 //===----------------------------------------------------------------------===//
 
@@ -53,13 +55,22 @@ ExprResult clang::checkTokenInjectionNodeTestHook(Sema &S, CallExpr *Call) {
     return ExprError();
   };
 
-  // __builtin_ti_test_generic2(^^v) (G6-NESTED): evaluated by the bytecode
-  // interpreter (interp::interpretNestedEvaluationTestHook); one reflection.
+  // __builtin_ti_test_generic2(^^e [, fallback]) (G6-NESTED): evaluated by
+  // the bytecode interpreter (interp::interpretNestedEvaluationTestHook); a
+  // reflection and an optional integer.
   if (Call->getBuiltinCallee() == Builtin::BI__builtin_ti_test_generic2) {
-    if (S.checkArgCount(Call, 1))
+    if (S.checkArgCountRange(Call, 1, 2))
       return ExprError();
     if (!Call->getArg(0)->getType()->isMetaInfoType())
       return Fail("generic2 takes a reflection");
+    if (Call->getNumArgs() == 2) {
+      ExprResult Fallback = S.DefaultLvalueConversion(Call->getArg(1));
+      if (Fallback.isInvalid())
+        return ExprError();
+      if (!Fallback.get()->getType()->isIntegerType())
+        return Fail("generic2: the fallback is an integer");
+      Call->setArg(1, Fallback.get());
+    }
     return Call;
   }
   if (S.checkArgCountAtLeast(Call, 2))

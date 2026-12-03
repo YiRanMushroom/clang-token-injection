@@ -68,6 +68,14 @@ public:
   /// An evaluation frame is open: effects can be recorded.
   bool hasOpenFrame() const { return !Frames.empty(); }
 
+  unsigned openNestedFrame() override {
+    assert(hasOpenFrame() && "a nested evaluation runs inside an open frame");
+    return openFrame();
+  }
+  void closeNestedFrame(unsigned Depth, bool Commit) override {
+    closeFrame(Depth, Commit);
+  }
+
   uint64_t testCount(int64_t Key) override;
   bool testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,
                       SourceLocation Loc) override;
