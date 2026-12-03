@@ -19,6 +19,7 @@
 #ifndef LLVM_CLANG_PARSE_TOKENINJECTIONPARSER_H
 #define LLVM_CLANG_PARSE_TOKENINJECTIONPARSER_H
 
+#include "clang/AST/TokenRecorder.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseSet.h"
@@ -105,6 +106,13 @@ public:
   /// The '}' of the class \p TagDecl. Returns true when the class's
   /// completion is deferred (the class becomes pending).
   bool onDeferrableClassEnd(Decl *TagDecl);
+
+  /// Token reflections: the tokens of the part \p Part of \p D, from the
+  /// token at \p First to the one before the current token, have just been
+  /// cached for parsing later; records their range in the TokenRecorder
+  /// (ParseTokenReflections.cpp). Called where default arguments, default
+  /// member initializers and member function bodies are cached.
+  void onTokensOf(TokenRecorder::Part Part, Decl *D, SourceLocation First);
 
   ///@}
 

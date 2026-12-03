@@ -1,9 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/default-argument.C by dg2lit.py
-// XFAIL: *
-// clang: needs the token reflection functions (T7-REC).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// expected-no-diagnostics
+// clang: -Wunused-value warns below (GCC: no diagnostics).
 // project extension X1 — default_argument_of(p): the tokens after the `=', without the `='
 
 #include <meta>
@@ -19,7 +17,8 @@ void f(int plain,
        const char* s = "ab" "cd",
        int m = FORTY + 2,
        std::pair<int, int> braced = {1, 2},
-       int call = (two, 3),
+       // clang: -Wunused-value is on by default.
+       int call = (two, 3),   // expected-warning {{left operand of comma operator has no effect}}
        std::pair<int, int> tmpl = std::pair<int, int>(1, 2),
        int (*fp)(int) = [](int v) { return v + 1; });
 

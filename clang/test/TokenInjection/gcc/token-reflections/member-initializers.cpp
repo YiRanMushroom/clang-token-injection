@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/member-initializers.C by dg2lit.py
-// XFAIL: *
-// clang: needs the token reflection functions (T7-REC).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // project extension X1 — member_initializers_of(body): one (what is initialized, initializer tokens) pair per mem-initializer, in source order
@@ -19,7 +17,8 @@ struct S : Base, TBase<int> {
   int a, b;
   constexpr S() : Base(0), TBase<int>(0), a(1), b{2} {}
   constexpr S(int v) : S() { a = v; }                 // delegating to S()
-  constexpr S(int x, int y) : Base{x}, TBase<int>{y}, a(x + y), b((x, y)) { int unused = 0; (void)unused; }
+  // clang: -Wunused-value is on by default.
+  constexpr S(int x, int y) : Base{x}, TBase<int>{y}, a(x + y), b((x, y)) { int unused = 0; (void)unused; } // expected-warning {{left operand of comma operator has no effect}}
   constexpr S(char c) : S(c, 1) { }                   // delegating to S(int, int)
   constexpr S(long) noexcept(true) : Base(2), TBase(2), a(), b() {}
   S(double);                                          // defined out of class below
@@ -189,4 +188,6 @@ static_assert(target_unknown(ctor_template_n(^^Del, 2)));
 static_assert(!target_unknown(substitute(ctor_template_n(^^Del, 1), {^^long})));
 static_assert(inits(substitute(ctor_template_n(^^Del, 1), {^^long}))[0].first == ctor(^^Del, ^^void, 0));
 static_assert(inits(substitute(ctor_template_n(^^Del, 2), {^^int}))[0].first == ctor(^^Del, ^^int, 2));
-constexpr auto pattern = member_initializers_of(function_body_of(ctor_template_n(^^Del, 1)));  // expected-error {{known only at instantiation}}
+// clang: an escaping exception is the error of the constant expression (the
+// initializer of the constexpr variable); the uncaught exception is a note.
+constexpr auto pattern = member_initializers_of(function_body_of(ctor_template_n(^^Del, 1)));  // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{known only at instantiation}}

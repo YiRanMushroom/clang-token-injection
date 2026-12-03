@@ -564,6 +564,21 @@ bool gatherAnnotations(MetaContext &Ctx, ReflectionValue R,
 bool annotationConstant(MetaContext &Ctx, ReflectionValue R,
                         ReflectionValue &Result);
 
+//===----------------------------------------------------------------------===//
+// T7: token reflections (MetaTokenReflections.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Evaluates __builtin_ti_token_reflection or
+/// __builtin_ti_token_reflection_query (routed from the TokenInjection group).
+bool evaluateTokenReflection(unsigned BuiltinID, MetaContext &Ctx,
+                             ArrayRef<MetaArg> Args, APValue &Result);
+
+/// Whether the metafunction builtin \p BuiltinID reports its errors as a
+/// thrown std::meta::exception (P3560): the reflection metafunctions and the
+/// token reflection queries. The bytecode compiler emits the catch epilog
+/// after a call of each of them.
+bool throwsMetaException(const ASTContext &C, unsigned BuiltinID);
+
 } // namespace meta
 } // namespace clang
 

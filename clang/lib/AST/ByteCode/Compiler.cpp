@@ -8,6 +8,7 @@
 
 #include "Compiler.h"
 #include "../ExprConstShared.h"
+#include "../Meta/MetaEval.h"
 #include "ByteCodeEmitter.h"
 #include "Context.h"
 #include "FixedPoint.h"
@@ -6854,8 +6855,7 @@ bool Compiler<Emitter>::VisitBuiltinCallExpr(const CallExpr *E,
     return false;
 
   // R10C: a metafunction throws std::meta::exception on error.
-  if (Ctx.ExceptionsEnabled &&
-      ASTCtx.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID) &&
+  if (Ctx.ExceptionsEnabled && meta::throwsMetaException(ASTCtx, BuiltinID) &&
       !this->emitCallCatchEpilog(E))
     return false;
 

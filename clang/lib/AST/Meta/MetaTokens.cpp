@@ -803,6 +803,9 @@ bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateTokenText(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_inject:
     return evaluateInject(Ctx, Args);
+  case Builtin::BI__builtin_ti_token_reflection:
+  case Builtin::BI__builtin_ti_token_reflection_query:
+    return evaluateTokenReflection(BuiltinID, Ctx, Args, Result);
   default:
     Handled = false;
     return false;

@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/member-initializers-neg.C by dg2lit.py
-// XFAIL: *
-// clang: needs the token reflection functions (T7-REC).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // project extension X1 — member_initializers_of takes a function-body reflection: anything else throws, and constructors without a written definition have no body to pass
@@ -54,4 +52,6 @@ consteval std::meta::info the_ctor() {
 static_assert(throws(the_ctor()));
 static_assert(!throws(function_body_of(the_ctor())));
 
-constexpr auto t = member_initializers_of(^^D::f);   // expected-error {{uncaught exception}}
+// clang: an escaping exception is the error of the constant expression (the
+// initializer of the constexpr variable); the uncaught exception is a note.
+constexpr auto t = member_initializers_of(^^D::f);   // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception}}

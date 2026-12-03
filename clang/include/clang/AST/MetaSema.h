@@ -55,6 +55,7 @@ class NamedDecl;
 class PartialDiagnostic;
 class ReflectedDataMemberSpec;
 class TemplateDecl;
+class TokenRecorder;
 class TypeAliasTemplateDecl;
 class VarDecl;
 class VarTemplateDecl;
@@ -208,6 +209,26 @@ public:
   /// by \p CE.
   virtual AttributeCommonInfo *synthesizeAnnotation(Expr *CE,
                                                     SourceLocation Loc) = 0;
+
+  //===--------------------------------------------------------------------===//
+  // T7: token reflections (-ftoken-reflections)
+  //===--------------------------------------------------------------------===//
+
+  /// The tokens of the translation unit and the ranges of the parts the
+  /// parser cached (clang/AST/TokenRecorder.h); null without
+  /// -ftoken-reflections.
+  virtual const TokenRecorder *getTokenRecorder() = 0;
+
+  /// Substitutes the template arguments of the class \p Spec (a class
+  /// template specialization, or a member class of one) into \p T, a type
+  /// written in the definition \p Spec is instantiated from, and appends the
+  /// result to \p Out. If \p Expand, \p T is the pattern of a pack expansion
+  /// and each element of the expansion is appended. Returns false, without a
+  /// diagnostic, if the substitution fails.
+  virtual bool substituteIntoSpecialization(QualType T,
+                                            const CXXRecordDecl *Spec,
+                                            bool Expand, SourceLocation Loc,
+                                            SmallVectorImpl<QualType> &Out) = 0;
 };
 
 } // namespace clang
