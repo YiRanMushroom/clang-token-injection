@@ -1198,11 +1198,10 @@ Parser::isCXXDeclarationSpecifier(ImplicitTypenameContext AllowImplicitTypename,
     return isCXXDeclarationSpecifier(ImplicitTypenameContext::Yes,
                                      BracedCastResult, InvalidAsDeclSpec);
 
-  // C++26: '[: r :]' without 'typename' is a type only in a type-only context.
+  // C++26: '[: r :]' without 'typename' is a type only in a type-only context;
+  // before '::' it starts a qualified name.
   case tok::l_splice:
   case tok::annot_splice:
-    if (AllowImplicitTypename != ImplicitTypenameContext::Yes)
-      return TPResult::False;
     if (TryAnnotateTypeOrScopeToken(AllowImplicitTypename))
       return TPResult::Error;
     if (Tok.is(tok::annot_splice))

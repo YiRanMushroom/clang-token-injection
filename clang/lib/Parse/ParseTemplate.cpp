@@ -20,6 +20,7 @@
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
+#include "clang/Sema/SemaReflection.h"
 using namespace clang;
 
 unsigned Parser::ReenterTemplateScopes(MultiParseScope &S, Decl *D) {
@@ -1357,17 +1358,29 @@ ParsedTemplateArgument Parser::ParseTemplateArgument() {
     /*LambdaContextDecl=*/nullptr,
     /*ExprContext=*/Sema::ExpressionEvaluationContextRecord::EK_TemplateArgument);
 
-  // C++26: an unparenthesized splice cannot be a template argument (as GCC;
-  // 'typename [: r :]' and '([: r :])' can).
-  // FIXME (R2B-TMPL): a non-dependent splice designating a template is a
-  // template template argument, as in GCC.
+  // C++26: an unparenthesized splice is not an expression template argument
+  // (as GCC; 'typename [: r :]' and '([: r :])' are), but a non-dependent one
+  // designating a template is a template template argument, as in GCC.
   if (Tok.isOneOf(tok::l_splice, tok::annot_splice)) {
     if (ParseSpliceSpecifier())
       return ParsedTemplateArgument();
     if (NextToken().is(tok::ellipsis) || isEndOfTemplateArgument(NextToken())) {
-      Diag(Tok.getLocation(), diag::err_splice_template_argument)
-          << getSpliceAnnotation(Tok)->getSourceRange();
-      return ParsedTemplateArgument();
+      SpliceSpecifier *Splice = getSpliceAnnotation(Tok);
+      SourceLocation Loc = Tok.getLocation();
+      bool IsPack = NextToken().is(tok::ellipsis);
+      ConsumeAnnotationToken();
+      TemplateName Name =
+          IsPack ? TemplateName()
+                 : Actions.Reflection().BuildSpliceTemplateArgument(Splice);
+      if (Name.isNull()) {
+        if (IsPack)
+          Diag(Loc, diag::err_splice_template_argument)
+              << Splice->getSourceRange();
+        return ParsedTemplateArgument();
+      }
+      return ParsedTemplateArgument(/*TemplateKwLoc=*/SourceLocation(),
+                                    CXXScopeSpec(), TemplateTy::make(Name),
+                                    Loc);
     }
   }
 

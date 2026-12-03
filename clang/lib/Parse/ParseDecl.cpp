@@ -4647,11 +4647,10 @@ void Parser::ParseDeclarationSpecifiers(
       break;
 
     // C++26 splice-type-specifier without 'typename': only in a type-only
-    // context.
+    // context. Before '::' the splice starts a qualified type name.
     case tok::l_splice:
     case tok::annot_splice:
-      if (DS.hasTypeSpecifier() ||
-          AllowImplicitTypename != ImplicitTypenameContext::Yes)
+      if (DS.hasTypeSpecifier())
         goto DoneWithDeclSpec;
       if (TryAnnotateTypeOrScopeToken(AllowImplicitTypename)) {
         DS.SetTypeSpecError();
@@ -6019,11 +6018,10 @@ bool Parser::isDeclarationSpecifier(
 
     return isDeclarationSpecifier(AllowImplicitTypename);
 
-  // C++26: '[: r :]' without 'typename' is a type only in a type-only context.
+  // C++26: '[: r :]' without 'typename' is a type only in a type-only context;
+  // before '::' it starts a qualified name.
   case tok::l_splice:
   case tok::annot_splice:
-    if (AllowImplicitTypename != ImplicitTypenameContext::Yes)
-      return false;
     if (TryAnnotateTypeOrScopeToken(AllowImplicitTypename))
       return true;
     if (Tok.is(tok::annot_splice))

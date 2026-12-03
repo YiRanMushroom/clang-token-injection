@@ -4828,6 +4828,19 @@ NestedNameSpecifierLoc TreeTransform<Derived>::TransformNestedNameSpecifierLoc(
         return SS.getWithLocInContext(SemaRef.Context);
       }
 
+      // A dependent splice-scope-specifier is rebuilt from its transformed
+      // splice: once constant, it may designate a namespace.
+      if (auto STL = TL.getAs<ReflectionSpliceTypeLoc>();
+          STL && STL.getType()->isDependentType()) {
+        SpliceSpecifier *Splice =
+            getDerived().TransformSpliceSpecifier(STL.getSplice());
+        if (!Splice ||
+            SemaRef.Reflection().BuildSpliceScopeSpecifier(
+                SS, SourceLocation(), Splice, Q.getLocalEndLoc()))
+          return NestedNameSpecifierLoc();
+        break;
+      }
+
       QualType T = TL.getType();
       TypeLocBuilder TLB;
       if (!getDerived().AlreadyTransformed(T)) {

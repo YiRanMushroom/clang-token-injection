@@ -542,34 +542,25 @@ ExprResult SemaReflection::buildMemberSpliceSemantic(
 // Type splices
 //===----------------------------------------------------------------------===//
 
-// 'typename [: r :]', '[: r :]' where only a type can appear, and
-// 'typename [: r :]<args>'. The result is a ReflectionSpliceType: sugar for
-// the designated type, or a dependent type uniqued by the splice while the
-// operand is dependent. A class template designated without arguments is the
-// placeholder for class template argument deduction itself, as the template
-// name written there would be (sugar over it would hide it from deduction).
-QualType SemaReflection::BuildReflectionSpliceType(TypeLocBuilder &TLB,
-                                                   SourceLocation TypenameKWLoc,
-                                                   SpliceSpecifier *Splice) {
-  ASTContext &Ctx = getASTContext();
-  auto PushSplice = [&](QualType T) {
-    TLB.push<ReflectionSpliceTypeLoc>(T).setTypenameKWLoc(TypenameKWLoc);
-    return T;
-  };
-  Expr *Operand = Splice->getOperand();
-  if (Operand->isTypeDependent() || Operand->isValueDependent())
-    return PushSplice(Ctx.getReflectionSpliceType(Splice, QualType()));
-
-  ReflectionValue R;
-  if (!evaluateSpliceOperand(Splice, R))
-    return QualType();
-
+// The type a non-dependent splice designates, with its source information
+// pushed onto \p TLB: a ReflectionSpliceType over the designated type, or for
+// a class template designated without arguments the placeholder for class
+// template argument deduction itself, as the template name written there
+// would be (sugar over it would hide it from deduction). In a
+// nested-name-specifier (\p ForNestedNameSpecifier) a template needs its
+// arguments. Returns a null type on error (diagnosed).
+static QualType buildDesignatedSpliceType(Sema &S, TypeLocBuilder &TLB,
+                                          SourceLocation TypenameKWLoc,
+                                          SpliceSpecifier *Splice,
+                                          ReflectionValue R,
+                                          bool ForNestedNameSpecifier) {
+  ASTContext &Ctx = S.Context;
   SourceLocation Loc = Splice->getBeginLoc();
   SourceRange Range = Splice->getSourceRange();
   QualType T;
   if (R.isType()) {
     if (Splice->isSpecialization()) {
-      Diag(Loc, diag::err_splice_template_requires_template)
+      S.Diag(Loc, diag::err_splice_template_requires_template)
           << /*specialization=*/1 << Range;
       return QualType();
     }
@@ -584,11 +575,13 @@ QualType SemaReflection::BuildReflectionSpliceType(TypeLocBuilder &TLB,
                                     Splice->getRAngleLoc());
       for (const TemplateArgumentLoc &Arg : Splice->template_arguments())
         Args.addArgument(Arg);
-      T = SemaRef.CheckTemplateIdType(ElaboratedTypeKeyword::None, Name, Loc,
-                                      Args, /*Scope=*/nullptr,
-                                      /*ForNestedNameSpecifier=*/false);
+      T = S.CheckTemplateIdType(ElaboratedTypeKeyword::None, Name, Loc, Args,
+                                /*Scope=*/nullptr, ForNestedNameSpecifier);
       if (T.isNull())
         return QualType();
+    } else if (ForNestedNameSpecifier) {
+      S.Diag(Loc, diag::err_splice_scope_kind) << kindName(R) << Range;
+      return QualType();
     } else {
       T = Ctx.getDeducedTemplateSpecializationType(
           DeducedKind::Undeduced, QualType(), ElaboratedTypeKeyword::None,
@@ -600,10 +593,34 @@ QualType SemaReflection::BuildReflectionSpliceType(TypeLocBuilder &TLB,
       return T;
     }
   } else {
-    Diag(Loc, diag::err_splice_type_kind) << kindName(R) << Range;
+    S.Diag(Loc, ForNestedNameSpecifier ? diag::err_splice_scope_kind
+                                       : diag::err_splice_type_kind)
+        << kindName(R) << Range;
     return QualType();
   }
-  return PushSplice(Ctx.getReflectionSpliceType(Splice, T));
+  T = Ctx.getReflectionSpliceType(Splice, T);
+  TLB.push<ReflectionSpliceTypeLoc>(T).setTypenameKWLoc(TypenameKWLoc);
+  return T;
+}
+
+// 'typename [: r :]', '[: r :]' where only a type can appear, and
+// 'typename [: r :]<args>'. The result is a ReflectionSpliceType: sugar for
+// the designated type, or a dependent type uniqued by the splice while the
+// operand is dependent.
+QualType SemaReflection::BuildReflectionSpliceType(TypeLocBuilder &TLB,
+                                                   SourceLocation TypenameKWLoc,
+                                                   SpliceSpecifier *Splice) {
+  Expr *Operand = Splice->getOperand();
+  if (Operand->isTypeDependent() || Operand->isValueDependent()) {
+    QualType T = getASTContext().getReflectionSpliceType(Splice, QualType());
+    TLB.push<ReflectionSpliceTypeLoc>(T).setTypenameKWLoc(TypenameKWLoc);
+    return T;
+  }
+  ReflectionValue R;
+  if (!evaluateSpliceOperand(Splice, R))
+    return QualType();
+  return buildDesignatedSpliceType(SemaRef, TLB, TypenameKWLoc, Splice, R,
+                                   /*ForNestedNameSpecifier=*/false);
 }
 
 TypeResult SemaReflection::ActOnReflectionSpliceType(SourceLocation TypenameKWLoc,
@@ -613,4 +630,136 @@ TypeResult SemaReflection::ActOnReflectionSpliceType(SourceLocation TypenameKWLo
   if (T.isNull())
     return TypeError();
   return SemaRef.CreateParsedType(T, TLB.getTypeSourceInfo(getASTContext(), T));
+}
+
+//===----------------------------------------------------------------------===//
+// Splice scope specifiers
+//===----------------------------------------------------------------------===//
+
+bool SemaReflection::ActOnSpliceScopeSpecifier(CXXScopeSpec &SS,
+                                               SourceLocation TemplateKWLoc,
+                                               SpliceSpecifier *Splice,
+                                               SourceLocation ColonColonLoc) {
+  return BuildSpliceScopeSpecifier(SS, TemplateKWLoc, Splice, ColonColonLoc);
+}
+
+// '[: r :]::' and 'template [: r :]<args>::' ([basic.lookup.qual.general]).
+// No nested-name-specifier kind of its own: a namespace (or namespace alias)
+// is a namespace qualifier, the global namespace the global qualifier, a class
+// or enumeration a type qualifier over the ReflectionSpliceType. A dependent
+// splice is a type qualifier over the dependent ReflectionSpliceType;
+// TreeTransform rebuilds it through this function once the operand is
+// constant, so it may become a namespace qualifier then. Adapted from
+// brevzin/llvm-project@954c3dae (clang/lib/Sema/SemaReflect.cpp,
+// ActOnCXXSpliceScopeSpecifier), without its splice nested-name-specifier
+// kind.
+bool SemaReflection::BuildSpliceScopeSpecifier(CXXScopeSpec &SS,
+                                               SourceLocation TemplateKWLoc,
+                                               SpliceSpecifier *Splice,
+                                               SourceLocation ColonColonLoc) {
+  assert(SS.isEmpty() && "a splice-scope-specifier comes first");
+  ASTContext &Ctx = getASTContext();
+  SourceLocation Loc = Splice->getBeginLoc();
+  SourceRange Range = Splice->getSourceRange();
+  // The scope specifier covers the tokens from 'template' on (the parser
+  // annotates from its begin location): the keyword location of the type
+  // splice.
+  TypeLocBuilder TLB;
+  QualType T;
+
+  Expr *Operand = Splice->getOperand();
+  if (Operand->isTypeDependent() || Operand->isValueDependent()) {
+    T = Ctx.getReflectionSpliceType(Splice, QualType());
+    TLB.push<ReflectionSpliceTypeLoc>(T).setTypenameKWLoc(TemplateKWLoc);
+  } else {
+    ReflectionValue R;
+    if (!evaluateSpliceOperand(Splice, R))
+      return true;
+    if ((TemplateKWLoc.isValid() || Splice->isSpecialization()) &&
+        !R.isTemplate()) {
+      Diag(Loc, diag::err_splice_template_requires_template)
+          << Splice->isSpecialization() << Range;
+      return true;
+    }
+    if (R.isNamespace()) {
+      const Decl *D = R.castAsNamespace();
+      // The global qualifier has one location, normally of its '::': here
+      // the splice's, so that the qualifier covers the splice.
+      if (isa<TranslationUnitDecl>(D))
+        SS.MakeGlobal(Ctx, Loc);
+      else
+        SS.Extend(Ctx, const_cast<NamespaceBaseDecl *>(
+                           cast<NamespaceBaseDecl>(D)),
+                  Loc, ColonColonLoc);
+      return false;
+    }
+    T = buildDesignatedSpliceType(SemaRef, TLB, TemplateKWLoc, Splice, R,
+                                  /*ForNestedNameSpecifier=*/true);
+    if (T.isNull())
+      return true;
+    if (!T->isDependentType() && !isa<TagType>(T.getCanonicalType())) {
+      Diag(Loc, diag::err_expected_class_or_namespace)
+          << T << getLangOpts().CPlusPlus;
+      return true;
+    }
+  }
+  SS.Make(Ctx, TLB.getTypeLocInContext(Ctx, T), ColonColonLoc);
+  return false;
+}
+
+// 'namespace A = [: r :];' and 'using namespace [: r :];': the splice
+// designates a namespace or namespace alias other than the global namespace
+// ([namespace.alias], [namespace.udir]). A dependent splice in a
+// using-directive is ill-formed, as in GCC (the names it would make visible
+// are unknown while the template is parsed).
+NamespaceBaseDecl *SemaReflection::BuildSpliceNamespace(SpliceSpecifier *Splice,
+                                                        bool IsUsingDirective) {
+  SourceLocation Loc = Splice->getBeginLoc();
+  SourceRange Range = Splice->getSourceRange();
+  Expr *Operand = Splice->getOperand();
+  if (Operand->isTypeDependent() || Operand->isValueDependent()) {
+    if (IsUsingDirective)
+      Diag(Loc, diag::err_splice_dependent_using_directive) << Range;
+    else
+      // FIXME (R2B-NSALIAS-DEP): GCC accepts a dependent alias target.
+      Diag(Loc, diag::err_splice_unsupported)
+          << "a dependent splice in a namespace alias definition" << Range;
+    return nullptr;
+  }
+  ReflectionValue R;
+  if (!evaluateSpliceOperand(Splice, R))
+    return nullptr;
+  if (!R.isNamespace()) {
+    Diag(Loc, diag::err_splice_namespace_kind) << kindName(R) << Range;
+    return nullptr;
+  }
+  const Decl *D = R.castAsNamespace();
+  if (isa<TranslationUnitDecl>(D)) {
+    Diag(Loc, diag::err_splice_global_namespace) << IsUsingDirective << Range;
+    return nullptr;
+  }
+  return const_cast<NamespaceBaseDecl *>(cast<NamespaceBaseDecl>(D));
+}
+
+//===----------------------------------------------------------------------===//
+// Splices as template template arguments
+//===----------------------------------------------------------------------===//
+
+// 'TT<[: r :]>': GCC accepts a non-dependent splice designating a template
+// and rejects every other unparenthesized splice as a template argument.
+TemplateName
+SemaReflection::BuildSpliceTemplateArgument(SpliceSpecifier *Splice) {
+  SourceLocation Loc = Splice->getBeginLoc();
+  SourceRange Range = Splice->getSourceRange();
+  Expr *Operand = Splice->getOperand();
+  if (!Operand->isTypeDependent() && !Operand->isValueDependent() &&
+      !Splice->isSpecialization()) {
+    ReflectionValue R;
+    if (!evaluateSpliceOperand(Splice, R))
+      return TemplateName();
+    if (R.isTemplate() && R.castAsTemplate().getAsTemplateDecl())
+      return R.castAsTemplate();
+  }
+  Diag(Loc, diag::err_splice_template_argument) << Range;
+  return TemplateName();
 }

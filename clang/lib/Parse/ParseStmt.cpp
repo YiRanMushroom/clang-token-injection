@@ -278,6 +278,22 @@ Retry:
                                      TemplateLoc);
     }
 
+    // C++26: 'template [: r :]<args>' starts a splice-expression or, before
+    // '::', a qualified name (of an expression, or of the type of a
+    // declaration).
+    if (getLangOpts().Reflection &&
+        NextToken().isOneOf(tok::l_splice, tok::annot_splice)) {
+      CXXScopeSpec SS;
+      if (ParseOptionalCXXScopeSpecifier(SS, /*ObjectType=*/nullptr,
+                                         /*ObjectHadErrors=*/false,
+                                         /*EnteringContext=*/false))
+        return StmtError();
+      if (SS.isEmpty())
+        return ParseExprStatement(StmtCtx);
+      AnnotateScopeToken(SS, /*IsNewAnnotation=*/true);
+      goto Retry;
+    }
+
     SourceLocation DeclEnd;
     ParseTemplateDeclarationOrSpecialization(DeclaratorContext::Block, DeclEnd,
                                              getAccessSpecifierIfPresent());
