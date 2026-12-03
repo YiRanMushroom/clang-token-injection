@@ -7,10 +7,12 @@
 
 struct P { int a, b; };
 
-constexpr auto t1 = ^^{ \(P{1, 2}) };   // expected-error {{}}
+// clang: a failed immediate invocation in a constexpr initializer is two
+// errors (the variable's and the call's).
+constexpr auto t1 = ^^{ \(P{1, 2}) };   // expected-error 2 {{}}
 // Floating-point values are accepted, beyond what the plan asks for.
 static_assert(^^{ \(1.5) } == ^^{ \(1.5) });
-constexpr auto t3 = ^^{ \(nullptr) };   // expected-error {{}}
+constexpr auto t3 = ^^{ \(nullptr) };   // expected-error 2 {{}}
 
 void f();
 constexpr auto t4 = ^^{ \(f()) };       // expected-error {{}}

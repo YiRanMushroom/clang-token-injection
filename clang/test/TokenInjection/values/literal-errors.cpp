@@ -35,7 +35,7 @@ consteval token_sequence l3() {
 
 // Packs.
 consteval auto p1(int x) {
-  return ^^{ \(x...) };              // expected-error {{pattern of pack expansion contains no unexpanded parameter packs}}
+  return ^^{ \(x...) };              // expected-error {{pack expansion does not contain any unexpanded parameter packs}}
 }
 template <int... Is> consteval auto p2() {
   return ^^{ \(1; ^^{ + }) };        // expected-error {{a separator after ';' needs a pack expansion '...' before it}}
@@ -49,8 +49,9 @@ template <int... Is> consteval auto p4() {
 
 // Values that cannot become tokens.
 struct A {};
-constexpr auto t1 = ^^{ \(A{}) };    // expected-error {{}}
-// expected-note@-1 {{'A' cannot become a token}}
+constexpr auto t1 = ^^{ \(A{}) };    // expected-error {{constexpr variable 't1' must be initialized by a constant expression}} \
+                                     // expected-error {{call to consteval function 'std::meta::__tokens_literal' is not a constant expression}}
+// expected-note@*:* {{'A' cannot become a token}}
 
 // The literal ends at the first unmatched '}'.
 constexpr auto e1 = ^^{ a } b };     // expected-error {{expected ';' after top level declarator}} \

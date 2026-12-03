@@ -41,6 +41,11 @@ ExprResult SemaTokenInjection::buildStdMetaCall(StringRef Name,
                                                 SourceLocation Loc,
                                                 MultiExprArg Args) {
   Sema &S = SemaRef;
+  // An operand with errors has been diagnosed. Build no reference to the
+  // consteval function: one that ends up in no call is diagnosed as taking
+  // its address.
+  if (llvm::any_of(Args, [](Expr *E) { return !E || E->containsErrors(); }))
+    return ExprError();
   LookupResult R(S, &getASTContext().Idents.get(Name), Loc,
                  Sema::LookupOrdinaryName);
   NamespaceDecl *Meta = S.lookupStdMetaNamespace();
@@ -53,7 +58,15 @@ ExprResult SemaTokenInjection::buildStdMetaCall(StringRef Name,
   ExprResult Fn = S.BuildDeclarationNameExpr(SS, R, /*NeedsADL=*/false);
   if (Fn.isInvalid())
     return ExprError();
-  return S.BuildCallExpr(/*Scope=*/nullptr, Fn.get(), Loc, Args, Loc);
+  ExprResult Call =
+      S.BuildCallExpr(/*Scope=*/nullptr, Fn.get(), Loc, Args, Loc);
+  if (Call.isInvalid() || Call.get()->containsErrors()) {
+    // The call has been diagnosed; the reference is not an escaping one.
+    if (auto *DRE = dyn_cast<DeclRefExpr>(Fn.get()->IgnoreImplicit()))
+      S.ExprEvalContexts.back().ReferenceToConsteval.erase(DRE);
+    return ExprError();
+  }
+  return Call;
 }
 
 ExprResult SemaTokenInjection::BuildTokenInterpolation(InterpolationKind K,
@@ -102,6 +115,8 @@ ExprResult SemaTokenInjection::ActOnTokenSequenceLiteral(
     return ExprError();
   }
   Check.suppressDiagnostics();
+  if (llvm::any_of(Pieces, [](Expr *E) { return !E || E->containsErrors(); }))
+    return ExprError();
 
   LookupResult Builtin(S, &C.Idents.get("__builtin_ti_token_seq"), OpLoc,
                        Sema::LookupOrdinaryName);
@@ -122,8 +137,11 @@ ExprResult SemaTokenInjection::ActOnTokenSequenceLiteral(
   Args.append(Pieces.begin(), Pieces.end());
   ExprResult Seq =
       S.BuildCallExpr(/*Scope=*/nullptr, Fn.get(), OpLoc, Args, OpLoc);
-  if (Seq.isInvalid())
+  if (Seq.isInvalid() || Seq.get()->containsErrors()) {
+    if (auto *DRE = dyn_cast<DeclRefExpr>(Fn.get()->IgnoreImplicit()))
+      S.ExprEvalContexts.back().ReferenceToConsteval.erase(DRE);
     return ExprError();
+  }
   Expr *SeqArg = Seq.get();
   return buildStdMetaCall("__tokens_literal", OpLoc, SeqArg);
 }
