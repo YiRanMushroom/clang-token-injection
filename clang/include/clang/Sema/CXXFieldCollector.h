@@ -57,6 +57,22 @@ public:
     ++FieldCount.back();
   }
 
+  /// Removes \p D from the fields of the currently parsed class (undo of an
+  /// addition requested by the constant evaluator). Returns false if it is
+  /// not one of them.
+  bool RemoveFromCurrent(FieldDecl *D) {
+    if (FieldCount.empty())
+      return false;
+    for (auto I = Fields.end() - getCurNumFields(); I != Fields.end(); ++I) {
+      if (*I == D) {
+        Fields.erase(I);
+        --FieldCount.back();
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// getCurNumField - The number of fields added to the currently parsed class.
   size_t getCurNumFields() const {
     assert(!FieldCount.empty() && "no currently-parsed class");

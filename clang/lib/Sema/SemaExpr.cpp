@@ -18754,6 +18754,7 @@ Sema::VerifyIntegerConstantExpression(Expr *E, llvm::APSInt *Result,
   // which is not a constant expression. If no diagnostics were produced, then
   // this is a constant expression.
   if (Folded && getLangOpts().CPlusPlus11 && Notes.empty()) {
+    SProxy.commitEffects();
     if (Result)
       *Result = EvalResult.Val.getInt();
     return E;
@@ -18782,6 +18783,7 @@ Sema::VerifyIntegerConstantExpression(Expr *E, llvm::APSInt *Result,
   for (const PartialDiagnosticAt &Note : Notes)
     Diag(Note.first, Note.second);
 
+  SProxy.commitEffects();
   if (Result)
     *Result = EvalResult.Val.getInt();
   return E;
@@ -19100,6 +19102,7 @@ ExprResult Sema::CheckForImmediateInvocation(ExprResult E, FunctionDecl *Decl) {
     bool Res = E.get()->EvaluateAsMandatedConstantExpr(
         Eval, getASTContext(), SProxy, ConstantExprKind::ImmediateInvocation);
     if (Res && !Eval.DiagEmitted) {
+      SProxy.commitEffects();
       Cached = std::move(Eval.Val);
       return true;
     }
@@ -19188,6 +19191,7 @@ static void EvaluateAndDiagnoseImmediateInvocation(
       SemaRef.Diag(Note.first, Note.second);
     return;
   }
+  SProxy.commitEffects();
   CE->MoveIntoResult(Eval.Val, SemaRef.getASTContext());
 }
 

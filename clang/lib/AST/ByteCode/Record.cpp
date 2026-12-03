@@ -8,9 +8,21 @@
 
 #include "Record.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 
 using namespace clang;
 using namespace clang::interp;
+
+static bool isNoexcept(const FunctionDecl *FD) {
+  const auto *FPT = FD->getType()->getAs<FunctionProtoType>();
+  if (!FPT)
+    return true;
+
+  ExceptionSpecificationType EST = FPT->getExceptionSpecType();
+  if (isUnresolvedExceptionSpec(EST))
+    return true;
+  return FPT->isNothrow() || FD->hasAttr<NoThrowAttr>();
+}
 
 Record::Record(const RecordDecl *Decl, ArrayRef<Base> Bases,
                ArrayRef<Field> Fields, ArrayRef<Base> VirtualBases,
@@ -21,6 +33,17 @@ Record::Record(const RecordDecl *Decl, ArrayRef<Base> Bases,
       HasPtrField(HasPtrField) {
   for (const Base &B : this->Bases)
     BaseMap[cast<RecordDecl>(B.Decl->getFirstDecl())] = &B;
+
+  if (isAnonymousUnion()) {
+    HasTrivialDtor = true;
+    HasNothrowDtor = true;
+  } else if (const CXXDestructorDecl *Dtor = getDestructor()) {
+    HasTrivialDtor = Dtor->isTrivial();
+    HasNothrowDtor = isNoexcept(Dtor);
+  } else {
+    HasTrivialDtor = true;
+    HasNothrowDtor = true;
+  }
 }
 
 std::string Record::getName() const {
@@ -29,13 +52,6 @@ std::string Record::getName() const {
   Decl->getNameForDiagnostic(OS, Decl->getASTContext().getPrintingPolicy(),
                              /*Qualified=*/true);
   return Ret;
-}
-
-bool Record::hasTrivialDtor() const {
-  if (isAnonymousUnion())
-    return true;
-  const CXXDestructorDecl *Dtor = getDestructor();
-  return !Dtor || Dtor->isTrivial();
 }
 
 const Record::Field *Record::findField(unsigned Offset) const {

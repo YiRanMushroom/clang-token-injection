@@ -1,0 +1,66 @@
+//===--- TokenInjectionSema.h - Sema services for builtins ---- -*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// The services of semantic analysis that the constant evaluation of the token
+// injection builtins needs, reached through SemaProxy::getTokenInjectionSema()
+// of a language-mandated evaluation.
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef LLVM_CLANG_AST_TOKENINJECTIONSEMA_H
+#define LLVM_CLANG_AST_TOKENINJECTIONSEMA_H
+
+#include "clang/Basic/SourceLocation.h"
+#include <cstdint>
+
+namespace clang {
+
+class CXXRecordDecl;
+class Expr;
+
+/// Effects requested by the constant evaluator, and services for builtins.
+///
+/// Effects take place at once: later queries of the same evaluation see them.
+/// Each is recorded in the journal frame of the language-mandated evaluation
+/// that requested it (the frame belongs to the evaluation's SemaProxy). The
+/// Sema call site that requested the evaluation commits the frame when the
+/// evaluation counts as a success; otherwise the effects are undone, in
+/// reverse order, when the proxy goes away. A frame committed while an
+/// enclosing evaluation's frame is open (a nested evaluation, for example one
+/// that a parse requested by an effect needs) joins the enclosing frame.
+///
+/// The evaluator does not ask for effects (the builtin fails without a note,
+/// so that a function containing it is not "never a constant expression")
+/// when the evaluation has no SemaProxy (it is not language-mandated: a
+/// warning, folding, tooling), when it checks for a potential constant
+/// expression or for undefined behavior, and in a speculative
+/// sub-evaluation (__builtin_constant_p and the like).
+class TokenInjectionSema {
+public:
+  virtual ~TokenInjectionSema() = default;
+
+  /// \name Test effects (-fti-test-hooks)
+  ///@{
+
+  /// Increments the counter \p Key and returns its new value. Not undone:
+  /// it counts the evaluations that reach it.
+  virtual uint64_t testCount(int64_t Key) = 0;
+
+  /// Parses the tokens of the string literal \p Tokens as member-declarations
+  /// of \p RD, which must be being defined, at \p Loc. Returns false, after a
+  /// diagnostic, if \p RD is not being defined or the tokens had errors; the
+  /// failing evaluation then undoes what was parsed.
+  virtual bool testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,
+                              SourceLocation Loc) = 0;
+
+  ///@}
+};
+
+} // namespace clang
+
+#endif // LLVM_CLANG_AST_TOKENINJECTIONSEMA_H

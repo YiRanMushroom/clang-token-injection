@@ -6810,6 +6810,7 @@ Sema::EvaluateConvertedConstantExpression(Expr *E, QualType T, APValue &Value,
     // for constant folding in non-SFINAE contexts
     bool CantFold = isSFINAEContext() && !MSWarning.empty();
     if (Notes.empty() && !CantFold) {
+      SProxy.commitEffects();
       for (auto &Info : MSWarning)
         Diag(Info.first, Info.second);
       // It's a constant expression.

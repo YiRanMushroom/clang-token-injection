@@ -18,6 +18,7 @@
 #include "clang/AST/SemaProxy.h"
 #include "clang/Basic/SourceLocation.h"
 #include <memory>
+#include <optional>
 
 namespace clang {
 class ConstevalBlockDecl;
@@ -38,6 +39,16 @@ public:
 
   MetaSema *getMetaSema() override;
 
+  /// The journal of evaluator-requested effects, with the frame of this
+  /// evaluation innermost; null when token injection is off.
+  TokenInjectionSema *getTokenInjectionSema() override;
+
+  /// The evaluation counts as a success: the effects it requested stay (or
+  /// join those of the enclosing evaluation). Without this call, they are
+  /// undone when the proxy is destroyed. Called by the Sema call site, which
+  /// knows the success criterion of its evaluation.
+  void commitEffects() { CommitEffects = true; }
+
   const ConstevalBlockDecl *getConstevalBlock() const override {
     return Block;
   }
@@ -45,6 +56,11 @@ public:
 private:
   Sema &SemaRef;
   const ConstevalBlockDecl *Block;
+
+  /// The depth of the frame of this evaluation in the effect journal, opened
+  /// by the constructor when token injection is on.
+  std::optional<unsigned> EffectFrame;
+  bool CommitEffects = false;
 
   /// Created on first use: most evaluations call no metafunction that needs
   /// Sema.

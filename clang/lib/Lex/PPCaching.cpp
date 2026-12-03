@@ -14,6 +14,37 @@
 #include "clang/Lex/Preprocessor.h"
 using namespace clang;
 
+Preprocessor::IsolatedTokenStreamRAII::IsolatedTokenStreamRAII(Preprocessor &PP)
+    : PP(PP), SavedCachedTokens(std::move(PP.CachedTokens)),
+      SavedCachedLexPos(PP.CachedLexPos),
+      SavedBacktrackPositions(std::move(PP.BacktrackPositions)),
+      SavedUnannotatedBacktrackTokens(std::move(PP.UnannotatedBacktrackTokens)),
+      WasCaching(PP.InCachingLexMode()) {
+  assert(PP.LexLevel == 0 && "cannot isolate the token stream while lexing");
+  PP.ExitCachingLexMode();
+  PP.CachedTokens.clear();
+  PP.CachedLexPos = 0;
+  PP.BacktrackPositions.clear();
+  PP.UnannotatedBacktrackTokens.clear();
+  LexerStackDepth = PP.IncludeMacroStack.size();
+}
+
+Preprocessor::IsolatedTokenStreamRAII::~IsolatedTokenStreamRAII() {
+  assert(PP.BacktrackPositions.empty() &&
+         "unbalanced backtracking in an isolated token stream");
+  // Leave caching lex mode if the nested parse peeked ahead, then remove the
+  // lexers it entered.
+  PP.ExitCachingLexMode();
+  while (PP.IncludeMacroStack.size() > LexerStackDepth)
+    PP.RemoveTopOfLexerStack();
+  PP.CachedTokens = std::move(SavedCachedTokens);
+  PP.CachedLexPos = SavedCachedLexPos;
+  PP.BacktrackPositions = std::move(SavedBacktrackPositions);
+  PP.UnannotatedBacktrackTokens = std::move(SavedUnannotatedBacktrackTokens);
+  if (WasCaching)
+    PP.EnterCachingLexModeUnchecked();
+}
+
 std::pair<Preprocessor::CachedTokensTy::size_type, bool>
 Preprocessor::LastBacktrackPos() {
   assert(isBacktrackEnabled());

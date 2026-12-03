@@ -602,6 +602,16 @@ public:
 
   unsigned getODRHash() const;
 
+  /// The bits of the definition data that adding a member changes
+  /// (addedMember), saved to undo the addition of members to a class that is
+  /// being defined (token injection: evaluator-requested effects).
+  struct DefinitionDataSnapshot {
+#define FIELD(Name, Width, Merge) unsigned Name : Width;
+#include "CXXRecordDeclDefinitionBits.def"
+  };
+  DefinitionDataSnapshot saveDefinitionData() const;
+  void restoreDefinitionData(const DefinitionDataSnapshot &Saved);
+
   /// Sets the base classes of this struct or class.
   void setBases(CXXBaseSpecifier const * const *Bases, unsigned NumBases);
 
