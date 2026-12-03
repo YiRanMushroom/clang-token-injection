@@ -32,6 +32,7 @@
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/SpliceSpecifier.h"
 #include "clang/Basic/DiagnosticSema.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Lookup.h"
@@ -137,6 +138,13 @@ bool SemaReflection::evaluateSpliceOperand(const SpliceSpecifier *Splice,
     return false;
   }
   Result = Eval.Val.getReflection();
+  // Token reflections (as GCC): a function body or class definition is a
+  // reflection of no entity, and no splice of any form designates it.
+  if (Result.isFunctionBody() || Result.isClassDefinition()) {
+    Diag(Operand->getExprLoc(), diag::err_ti_splice_token_reflection)
+        << Result.isClassDefinition() << Operand->getSourceRange();
+    return false;
+  }
   return true;
 }
 
