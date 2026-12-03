@@ -54,6 +54,9 @@ template <std::meta::info R> struct Holder {
   static constexpr std::meta::info r = R;
 };
 inline Holder<^^int> h_int; // instantiated in the writer
+template <std::meta::info R>
+constexpr auto members_arr = std::define_static_array(std::meta::members_of(R, ctx));
+inline constexpr std::size_t n_arr = members_arr<^^N>.size(); // instantiated in the writer
 template <std::meta::info R> constexpr int tag = 1;
 template <> constexpr int tag<^^N::fn> = 2;
 
@@ -97,6 +100,10 @@ static_assert(Holder<^^N::v>::r == ^^N::v); // instantiated in the reader
 static_assert(__is_same(decltype(h_int), Holder<^^int>));
 static_assert(!__is_same(decltype(h_int), Holder<^^long>));
 static_assert((tag<^^N::fn> == 2) && (tag<^^int> == 1));
+// A span into the array of define_static_array (a consteval-only value that
+// holds no reflection itself), instantiated in the writer.
+static_assert(members_arr<^^N>.size() == 6);
+static_assert(members_arr<^^N>[0] == ^^N::v);
 
 //--- use.cpp
 // expected-no-diagnostics
