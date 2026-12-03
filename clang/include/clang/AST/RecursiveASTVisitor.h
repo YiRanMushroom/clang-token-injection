@@ -2965,6 +2965,17 @@ DEF_TRAVERSE_STMT(CXXReflectExpr, {
   }
 })
 
+// C++26 splices: the operand (and the object expression of a member splice)
+// are children; template arguments are traversed here.
+DEF_TRAVERSE_STMT(CXXSpliceExpr, {
+  for (const TemplateArgumentLoc &Arg : S->getSplice()->template_arguments())
+    TRY_TO(TraverseTemplateArgumentLoc(Arg));
+})
+DEF_TRAVERSE_STMT(CXXDependentMemberSpliceExpr, {
+  for (const TemplateArgumentLoc &Arg : S->getSplice()->template_arguments())
+    TRY_TO(TraverseTemplateArgumentLoc(Arg));
+})
+
 // Token injection. The generator of an InjectedTokensStmt and the
 // interpolations of a CXXTokenSequenceExpr are their children; the bindings
 // are references, not traversed.

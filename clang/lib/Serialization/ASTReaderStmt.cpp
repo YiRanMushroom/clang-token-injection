@@ -561,6 +561,37 @@ void ASTStmtReader::VisitCXXReflectExpr(CXXReflectExpr *E) {
   }
 }
 
+// C++26 splices.
+static SpliceSpecifier *readSpliceSpecifier(ASTRecordReader &Record) {
+  SourceLocation LSpliceLoc = Record.readSourceLocation();
+  SourceLocation RSpliceLoc = Record.readSourceLocation();
+  Expr *Operand = Record.readSubExpr();
+  const ASTTemplateArgumentListInfo *TemplateArgs = nullptr;
+  if (Record.readInt())
+    TemplateArgs = Record.readASTTemplateArgumentListInfo();
+  return SpliceSpecifier::Create(Record.getContext(), LSpliceLoc, Operand,
+                                 RSpliceLoc, TemplateArgs);
+}
+
+void ASTStmtReader::VisitCXXSpliceExpr(CXXSpliceExpr *E) {
+  VisitExpr(E);
+  E->TemplateKWLoc = readSourceLocation();
+  E->AllowMemberReference = Record.readInt();
+  E->Splice = readSpliceSpecifier(Record);
+}
+
+void ASTStmtReader::VisitCXXDependentMemberSpliceExpr(
+    CXXDependentMemberSpliceExpr *E) {
+  VisitExpr(E);
+  E->SubExprs[CXXDependentMemberSpliceExpr::BASE] = Record.readSubExpr();
+  E->OpLoc = readSourceLocation();
+  E->IsArrow = Record.readInt();
+  E->TemplateKWLoc = readSourceLocation();
+  E->Splice = readSpliceSpecifier(Record);
+  E->SubExprs[CXXDependentMemberSpliceExpr::OPERAND] =
+      E->Splice->getOperand();
+}
+
 // Token injection.
 
 // The tokens of a token injection node (see writeTokens in ASTWriterStmt.cpp).
@@ -4798,6 +4829,12 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
       S = CXXReflectExpr::CreateEmpty(Context);
       break;
     }
+    case EXPR_CXX_SPLICE:
+      S = CXXSpliceExpr::CreateEmpty(Context);
+      break;
+    case EXPR_CXX_DEPENDENT_MEMBER_SPLICE:
+      S = CXXDependentMemberSpliceExpr::CreateEmpty(Context);
+      break;
 
     case STMT_INJECTED_TOKENS:
       S = InjectedTokensStmt::CreateEmpty(

@@ -1976,6 +1976,8 @@ enum StmtCode {
 
   // Reflection
   EXPR_REFLECT,
+  EXPR_CXX_SPLICE,                  // CXXSpliceExpr
+  EXPR_CXX_DEPENDENT_MEMBER_SPLICE, // CXXDependentMemberSpliceExpr
 
   // Token injection
   STMT_INJECTED_TOKENS, // InjectedTokensStmt

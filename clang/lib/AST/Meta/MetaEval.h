@@ -399,7 +399,9 @@ enum class MemberQuery : unsigned {
                             ///< members
   Enumerators = 5,          ///< enumerators_of (no access context)
   TemplateArguments = 6,    ///< template_arguments_of (no access context)
-  Last = TemplateArguments
+  Parameters = 7,           ///< parameters_of (R8, MetaParams.cpp; no access
+                            ///< context)
+  Last = Parameters
 };
 
 /// Appends to \p Out the reflections that query \p Q yields for \p R in the
@@ -423,6 +425,55 @@ bool gatherMembers(MetaContext &Ctx, ReflectionValue R, MemberQuery Q,
 /// are not checked). Returns false after failing the evaluation.
 bool isAccessibleIn(MetaContext &Ctx, ReflectionValue R, ReflectionValue Scope,
                     ReflectionValue Designating, bool &Accessible);
+
+//===----------------------------------------------------------------------===//
+// G6: substitute, extract and reflect_constant (MetaSubstitute.cpp), also for
+// other groups (the substitute-based type traits of G5)
+//===----------------------------------------------------------------------===//
+
+/// [meta.reflection.substitute] substitute(Templ, Args): sets \p Result to
+/// the reflection of Templ<Args...>: the type of a class or alias template
+/// specialization (not instantiated), the function or variable template
+/// specialization, or the bool value of a concept-id. Fails the evaluation if
+/// \p Templ is not a template, an argument cannot be a template argument, or
+/// Templ<Args...> is not a valid template-id (checked as in SFINAE).
+bool substituteTemplate(MetaContext &Ctx, ReflectionValue Templ,
+                        ArrayRef<ReflectionValue> Args,
+                        ReflectionValue &Result);
+
+/// can_substitute(Templ, Args): sets \p Result to whether Templ<Args...> is a
+/// valid template-id. Fails the evaluation if \p Templ is not a template or
+/// an argument cannot be a template argument.
+bool canSubstituteTemplate(MetaContext &Ctx, ReflectionValue Templ,
+                           ArrayRef<ReflectionValue> Args, bool &Result);
+
+/// [meta.reflection.extract] extract<T>(R) for a type \p T that is neither a
+/// reference nor a class type: sets \p Result to the value of the value,
+/// object, variable or enumerator \p R represents, or to the pointer (to
+/// member) to the function or non-static member it represents. Objects and
+/// variables are read by an evaluation nested in this one.
+bool extractValue(MetaContext &Ctx, QualType T, ReflectionValue R,
+                  APValue &Result);
+
+/// [meta.reflection.result] reflect_constant(V) for the value \p V of type
+/// \p T: a reflection of the value, or of the template parameter object for a
+/// class type. Fails the evaluation if \p T is not structural or \p V cannot
+/// be the value of a constant template argument.
+bool reflectConstant(MetaContext &Ctx, QualType T, const APValue &V,
+                     ReflectionValue &Result);
+
+//===----------------------------------------------------------------------===//
+// R8: function parameters (MetaParams.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Appends to \p Out what parameters_of(\p R) yields
+/// ([meta.reflection.queries]): the parameters of the function \p R
+/// reflects (those of its first declaration, so that the reflection of a
+/// parameter does not depend on the declaration it came from), or the types
+/// in the parameter-type-list of the function type \p R reflects. Fails the
+/// evaluation if \p R is neither.
+bool gatherParameters(MetaContext &Ctx, ReflectionValue R,
+                      SmallVectorImpl<ReflectionValue> &Out);
 
 } // namespace meta
 } // namespace clang

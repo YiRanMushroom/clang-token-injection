@@ -2288,6 +2288,30 @@ void StmtProfiler::VisitCXXReflectExpr(const CXXReflectExpr *E) {
     VisitReflection(E->getReflection());
 }
 
+// C++26 splices: the operand (and the object expression) are children.
+void StmtProfiler::VisitCXXSpliceExpr(const CXXSpliceExpr *E) {
+  VisitExpr(E);
+  ID.AddBoolean(E->hasTemplateKeyword());
+  ID.AddBoolean(E->allowMemberReference());
+  const SpliceSpecifier *S = E->getSplice();
+  ID.AddBoolean(S->isSpecialization());
+  if (S->isSpecialization())
+    VisitTemplateArguments(S->template_arguments().data(),
+                           S->template_arguments().size());
+}
+
+void StmtProfiler::VisitCXXDependentMemberSpliceExpr(
+    const CXXDependentMemberSpliceExpr *E) {
+  VisitExpr(E);
+  ID.AddBoolean(E->isArrow());
+  ID.AddBoolean(E->hasTemplateKeyword());
+  const SpliceSpecifier *S = E->getSplice();
+  ID.AddBoolean(S->isSpecialization());
+  if (S->isSpecialization())
+    VisitTemplateArguments(S->template_arguments().data(),
+                           S->template_arguments().size());
+}
+
 void StmtProfiler::VisitInjectedTokensStmt(const InjectedTokensStmt *S) {
   VisitStmt(S);
   ID.AddInteger(static_cast<unsigned>(S->getForm()));

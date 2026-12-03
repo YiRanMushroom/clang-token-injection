@@ -15,14 +15,15 @@
  * source_location_of): on the __builtin_meta_* builtins, working with any
  * standard library (string_view and source_location only if it has them);
  * symbol_of gives "^=" and "co_await" as specified (the fork has "^" and
- * "coawait") and is not a constant expression for a value that is not an
- * enumerator.
+ * "coawait") and throws std::meta::exception for a value that is not an
+ * enumerator (P3560R2).
  */
 
 #ifndef __CLANG_META_NAMES_H
 #define __CLANG_META_NAMES_H
 
 #include <__meta/core.h>
+#include <__meta/exception.h>
 
 #if __has_include(<version>)
 #include <version>
@@ -81,15 +82,35 @@ template <> struct __operator_symbols<char8_t> {
       u8"++", u8"--", u8","};
 };
 
-// Not a constant expression if __op is not an enumerator (the read is out
-// of bounds).
+#if !__has_feature(cxx_exceptions)
+// Called only when the value is not an enumerator, without exceptions: not
+// constexpr, so the evaluation stops at the call with a note naming it.
+void __symbol_of_requires_an_enumerator_of_operators();
+#endif
+
+// Throws std::meta::exception (P3560R2) if __op is not an enumerator.
+template <class _CharT>
+consteval const _CharT *__symbol_of(operators __op, info __from) {
+  __SIZE_TYPE__ __i = static_cast<__SIZE_TYPE__>(__op) - 1;
+  if (__i >= sizeof(__operator_symbols<_CharT>::__s) /
+                 sizeof(__operator_symbols<_CharT>::__s[0])) {
+#if __has_feature(cxx_exceptions)
+    throw std::meta::exception(
+        u8"the value is not an enumerator of std::meta::operators", __from);
+#else
+    __symbol_of_requires_an_enumerator_of_operators();
+#endif
+  }
+  return __operator_symbols<_CharT>::__s[__i];
+}
+
+// ^^symbol_of names this function alone: symbol_of(punctuator) of
+// <__meta/tokens.h> is declared later (tokens.h includes this header).
 consteval string_view symbol_of(operators __op) {
-  return string_view(
-      __operator_symbols<char>::__s[static_cast<__SIZE_TYPE__>(__op) - 1]);
+  return string_view(__symbol_of<char>(__op, ^^symbol_of));
 }
 consteval u8string_view u8symbol_of(operators __op) {
-  return u8string_view(
-      __operator_symbols<char8_t>::__s[static_cast<__SIZE_TYPE__>(__op) - 1]);
+  return u8string_view(__symbol_of<char8_t>(__op, ^^u8symbol_of));
 }
 
 consteval string_view identifier_of(info __r) {

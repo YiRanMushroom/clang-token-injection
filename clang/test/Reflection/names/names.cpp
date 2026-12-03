@@ -160,9 +160,13 @@ static_assert(sv_is(std::meta::symbol_of(std::meta::op_caret_equals), "^="));
 static_assert(sv_is(std::meta::symbol_of(std::meta::op_co_await), "co_await"));
 static_assert(sv_is(std::meta::symbol_of(std::meta::op_comma), ","));
 static_assert(std::meta::u8symbol_of(std::meta::op_spaceship).size() == 3);
+// Not an enumerator: std::meta::exception with exceptions (exception.cpp),
+// otherwise the evaluation stops at a named non-constexpr function.
 static_assert(std::meta::symbol_of(std::meta::operators(0)).size() == 0); // expected-error {{not an integral constant expression}} \
-                                                                          // expected-note-re {{cannot refer to element {{[0-9]+}} of array}} \
-                                                                          // expected-note {{in call to}}
+                                                                          // expected-note@__meta/names.h:* {{non-constexpr function '__symbol_of_requires_an_enumerator_of_operators' cannot be used in a constant expression}} \
+                                                                          // expected-note@__meta/names.h:* {{declared here}} \
+                                                                          // expected-note@__meta/names.h:* {{in call to '__symbol_of<char>}} \
+                                                                          // expected-note {{in call to 'symbol_of}}
 
 // source_location_of: the location of the declaration; none (a
 // default-constructed source_location) for a reflection without one.

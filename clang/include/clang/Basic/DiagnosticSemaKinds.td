@@ -8703,6 +8703,33 @@ def err_reflect_local_requires_param : Error<
 def err_reflect_intervening_lambda : Error<
   "cannot take the reflection of a local entity for which there is an "
   "intervening lambda expression">;
+// C++26 splices (R2).
+def err_splice_operand_not_constant : Error<
+  "splice operand is not a constant expression">;
+def err_splice_operand_not_info : Error<
+  "splice operand must have type 'std::meta::info', not %0">;
+def err_splice_expr_kind : Error<
+  "cannot splice a %0 reflection as an expression">;
+def err_splice_template_requires_template : Error<
+  "splice %select{preceded by 'template'|with template arguments}0 must "
+  "designate a function, variable or concept template">;
+def err_splice_template_requires_kw : Error<
+  "splice of template %0 in an expression requires the 'template' keyword">;
+def err_splice_type_template_expr : Error<
+  "cannot splice %select{class|alias}0 template %1 as an expression">;
+def err_splice_member_reference : Error<
+  "splice of non-static member %0 must be the operand of '&' or the "
+  "right-hand side of a member access">;
+def err_splice_unnamed_bit_field : Error<"cannot splice an unnamed bit-field">;
+def err_splice_intervening_lambda : Error<
+  "splice of local entity %0 for which there is an intervening lambda "
+  "expression">;
+def err_member_splice_not_member : Error<
+  "splice in a member access must designate a member of a class, not %0">;
+def err_member_splice_not_derived : Error<
+  "%0 is not a member of %1 or of one of its base classes">;
+def err_splice_scope_unsupported : Error<
+  "splice in a nested-name-specifier is not supported yet">;
 def err_static_illegal_in_new : Error<
   "the 'static' modifier for the array size is not legal in new expressions">;
 def err_array_new_needs_size : Error<

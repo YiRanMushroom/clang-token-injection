@@ -19,6 +19,7 @@
 #include "clang/AST/Expr.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Sema/Initialization.h"
 #include "clang/Sema/Sema.h"
 
 using namespace clang;
@@ -156,6 +157,17 @@ bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
     TheCall->setArg(I, Arg.get());
     ArgShape Shape = Shapes[std::min<size_t>(I - 1, Shapes.size() - 1)];
     QualType T = Arg.get()->getType();
+    // A token_sequence or token object is passed by value: the evaluation
+    // reads its first member, and cannot read through a glvalue.
+    if (Shape == ArgShape::Sequence && T->isRecordType() &&
+        Arg.get()->isGLValue()) {
+      Arg = S.PerformCopyInitialization(
+          InitializedEntity::InitializeTemporary(T.getUnqualifiedType()),
+          Arg.get()->getExprLoc(), Arg.get());
+      if (Arg.isInvalid())
+        return true;
+      TheCall->setArg(I, Arg.get());
+    }
     if (!hasShape(T, Shape))
       return Error(Arg.get()->getExprLoc(),
                    "argument " + Twine(I + 1) + " of type '" + T.getAsString() +

@@ -21,8 +21,11 @@
 
 namespace clang {
 
+struct ASTTemplateArgumentListInfo;
 class CXXScopeSpec;
+class Expr;
 class NamedDecl;
+class SpliceSpecifier;
 class UnqualifiedId;
 class UnresolvedLookupExpr;
 
@@ -60,6 +63,54 @@ public:
   /// DeclRefExpr, an UnresolvedLookupExpr naming one function or a template,
   /// or (in a template) a dependent id-expression kept until instantiation.
   ExprResult BuildCXXReflectExpr(SourceLocation CaretCaretLoc, Expr *E);
+
+  // ===== R2: splices (SemaSplice.cpp) =====
+
+  /// '[: Operand :]'. Returns null on error (diagnosed).
+  SpliceSpecifier *ActOnSpliceSpecifier(SourceLocation LSpliceLoc,
+                                        Expr *Operand,
+                                        SourceLocation RSpliceLoc);
+  /// '[: Operand :]<TemplateArgs>'.
+  SpliceSpecifier *ActOnSpliceSpecifier(SourceLocation LSpliceLoc,
+                                        Expr *Operand,
+                                        SourceLocation RSpliceLoc,
+                                        SourceLocation LAngleLoc,
+                                        ASTTemplateArgsPtr TemplateArgs,
+                                        SourceLocation RAngleLoc);
+  /// Converts \p Operand to std::meta::info (unless it is dependent) and
+  /// builds the splice-specifier. Returns null on error (diagnosed).
+  SpliceSpecifier *
+  BuildSpliceSpecifier(SourceLocation LSpliceLoc, Expr *Operand,
+                       SourceLocation RSpliceLoc,
+                       const ASTTemplateArgumentListInfo *TemplateArgs);
+
+  /// Evaluates the operand of a non-dependent splice. Returns false after
+  /// diagnosing if it is not a constant expression.
+  bool evaluateSpliceOperand(const SpliceSpecifier *Splice,
+                             ReflectionValue &Result);
+
+  /// A splice-expression ('[: r :]', 'template [: r :]<args>').
+  /// \p AllowMemberReference: the splice is the operand of '&', so it may
+  /// designate a non-static member.
+  ExprResult ActOnCXXSpliceExpr(SourceLocation TemplateKWLoc,
+                                SpliceSpecifier *Splice,
+                                bool AllowMemberReference);
+  /// Builds the expression a splice designates, or a CXXSpliceExpr if the
+  /// splice is dependent.
+  ExprResult BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
+                                SpliceSpecifier *Splice,
+                                bool AllowMemberReference);
+
+  /// A class member access whose member is named by a splice
+  /// ('obj.[: r :]', 'p->template [: r :]<args>').
+  ExprResult ActOnMemberSpliceExpr(Expr *Base, SourceLocation OpLoc,
+                                   bool IsArrow, SourceLocation TemplateKWLoc,
+                                   SpliceSpecifier *Splice);
+  /// Builds the member access, or a CXXDependentMemberSpliceExpr if the
+  /// object expression or the splice is dependent.
+  ExprResult BuildMemberSpliceExpr(Expr *Base, SourceLocation OpLoc,
+                                   bool IsArrow, SourceLocation TemplateKWLoc,
+                                   SpliceSpecifier *Splice);
 
 private:
   ExprResult BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
