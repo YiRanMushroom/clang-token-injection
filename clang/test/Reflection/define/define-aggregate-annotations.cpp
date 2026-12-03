@@ -1,5 +1,4 @@
 // RUN: %clang_cc1 -std=c++26 -freflection -fcxx-exceptions -fsyntax-only -verify %s -fexperimental-new-constant-interpreter
-// expected-no-diagnostics
 
 // data_member_options::annotations (P3795R2, R5): the description holds
 // constant_of of each annotation, define_aggregate gives the member those
@@ -32,7 +31,7 @@ struct Tag {
 };
 constexpr int answer = 42;
 constexpr int arr[] = {1, 2};
-int mut = 0;
+int mut = 0; // #mut
 void fn();
 
 // The annotations are part of the description.
@@ -65,8 +64,12 @@ static_assert(!valid(^^int, {.name = "a", .annotations = {^^int}}));
 static_assert(!valid(^^int, {.name = "a", .annotations = {^^arr}}));
 static_assert(!valid(^^int, {.name = "a", .annotations = {^^fn}}));
 static_assert(!valid(^^int, {.name = "a", .annotations = {info{}}}));
-// ... and a constant value.
+// ... and a constant value: constant_of of a variable that is not usable in
+// constant expressions is not a constant expression (no exception; as GCC).
 static_assert(!valid(^^int, {.name = "a", .annotations = {^^mut}}));
+// expected-error@-1 {{static assertion expression is not an integral constant expression}}
+// expected-note@*:* {{read of non-const variable}}
+// expected-note@#mut {{declared here}}
 
 // define_aggregate gives the members the annotations, in order.
 struct S;
@@ -80,6 +83,7 @@ static_assert(count(^^S::y) == 0);
 static_assert(count(^^S::x, ^^Tag) == 1);
 static_assert(std::meta::is_annotation(nth(^^S::x, 0)));
 static_assert(std::meta::extract<int>(nth(^^S::x, 0)) == 1);
-static_assert(std::meta::type_of(nth(^^S::x, 1)) == ^^Tag);
+// The annotation is a template parameter object: its type is const (as GCC).
+static_assert(std::meta::type_of(nth(^^S::x, 1)) == ^^const Tag);
 static_assert(std::meta::extract<Tag>(nth(^^S::x, 1)).v == 7);
 static_assert(std::meta::constant_of(nth(^^S::x, 1)) == reflect_constant(Tag{7}));

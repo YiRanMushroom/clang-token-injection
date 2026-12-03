@@ -172,5 +172,29 @@ def note_meta_injected_decl_outside_cone : Note<
   "cannot define %0 from this consteval block: the %select{class|function}1 "
   "%2 encloses one of them but not the other">;
 
+//===----------------------------------------------------------------------===//
+// P4101 consteval-only values (R11).
+//===----------------------------------------------------------------------===//
+
+def err_consteval_only_value_in_variable : Error<
+  "%0 is initialized with a consteval-only value but is not declared "
+  "constexpr">;
+def err_consteval_only_value_outside_immediate_context : Error<
+  "consteval-only value outside an immediate function context">;
+// %0: ConstevalOnlyKind (clang/AST/ConstevalOnly.h); %1: the entity;
+// %2: whether a subobject path follows; %3: the path.
+def note_consteval_only_constituent : Note<
+  "%select{a reflection|a pointer to the immediate function %1|"
+  "a pointer into the immediate object %1|"
+  "a reference to the immediate function %1|"
+  "a reference to the immediate object %1}0 is a consteval-only value"
+  "%select{| (subobject %3)}2">;
+def note_consteval_only_immediate_variable : Note<
+  "%0 is an immediate variable: its value has a consteval-only constituent">;
+def note_immediate_function_reason_consteval_only : Note<
+  "%0 is an immediate %select{function|constructor}1 because "
+  "%select{its body|the%select{| default}3 initializer of %4}2 "
+  "contains an expression with a consteval-only value">;
+
 } // end of CategoryName
 } // end of Component "Meta"
