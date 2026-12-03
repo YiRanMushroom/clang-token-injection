@@ -220,10 +220,9 @@ ExprResult SemaReflection::BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
     }
     D = normalizeSplicedMember(D);
     // A non-static member is designated only to form a pointer to member
-    // (or, for a data member, in an unevaluated operand, as 'sizeof(C::m)').
-    if (isNonStaticMember(D) && !AllowMemberReference &&
-        !(SemaRef.isUnevaluatedContext() &&
-          isa<FieldDecl, IndirectFieldDecl>(D))) {
+    // (no implicit 'this->', and unlike an id-expression not even in an
+    // unevaluated operand; as GCC and clang-p2996).
+    if (isNonStaticMember(D) && !AllowMemberReference) {
       Diag(Loc, diag::err_splice_member_reference) << D << Range;
       return ExprError();
     }
@@ -311,6 +310,10 @@ ExprResult SemaReflection::ActOnMemberSpliceExpr(Expr *Base,
                                                  bool IsArrow,
                                                  SourceLocation TemplateKWLoc,
                                                  SpliceSpecifier *Splice) {
+  // '->' on a class without operator->: ActOnStartCXXMemberReference has
+  // diagnosed it and recovers as '.'.
+  if (IsArrow && !Base->isTypeDependent() && Base->getType()->isRecordType())
+    IsArrow = false;
   return BuildMemberSpliceExpr(Base, OpLoc, IsArrow, TemplateKWLoc, Splice);
 }
 
@@ -367,26 +370,29 @@ ExprResult SemaReflection::BuildMemberSpliceExpr(Expr *Base,
   // The object expression: a class, or a pointer to a class for '->' (as
   // LookupMemberExpr does for a named member: '->' takes a pointer prvalue,
   // so an array decays).
-  if (IsArrow) {
+  if (IsArrow &&
+      (Base->getType()->isPointerType() || Base->getType()->isArrayType())) {
     ExprResult Converted = SemaRef.PerformMemberExprBaseConversion(Base, true);
     if (Converted.isInvalid())
       return ExprError();
     Base = Converted.get();
   }
   QualType ObjectType = Base->getType();
-  if (IsArrow) {
-    if (const auto *PT = ObjectType->getAs<PointerType>())
-      ObjectType = PT->getPointeeType();
+  bool IsPointer = false;
+  if (const auto *PT = ObjectType->getAs<PointerType>()) {
+    IsPointer = true;
+    ObjectType = PT->getPointeeType();
   }
   CXXRecordDecl *ObjectRD = ObjectType->getAsCXXRecordDecl();
-  if (!ObjectRD || IsArrow != Base->getType()->isPointerType()) {
-    if (ObjectRD || (IsArrow && !Base->getType()->isPointerType()))
-      Diag(OpLoc, diag::err_typecheck_member_reference_suggestion)
-          << Base->getType() << int(IsArrow) << Base->getSourceRange()
-          << FixItHint::CreateReplacement(OpLoc, IsArrow ? "." : "->");
-    else
-      Diag(OpLoc, diag::err_typecheck_member_reference_struct_union)
-          << Base->getType() << Base->getSourceRange() << Range;
+  if (ObjectRD && IsPointer != IsArrow) {
+    Diag(OpLoc, diag::err_typecheck_member_reference_suggestion)
+        << Base->getType() << int(IsArrow) << Base->getSourceRange()
+        << FixItHint::CreateReplacement(OpLoc, IsArrow ? "." : "->");
+    return ExprError();
+  }
+  if (!ObjectRD || IsPointer != IsArrow) {
+    Diag(OpLoc, diag::err_typecheck_member_reference_struct_union)
+        << Base->getType() << Base->getSourceRange() << Range;
     return ExprError();
   }
   if (SemaRef.RequireCompleteType(OpLoc, ObjectType,
