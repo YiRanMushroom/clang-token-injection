@@ -117,10 +117,9 @@ consteval { return static_cast<void>(4); }
 consteval { return 4; } // expected-error {{consteval block should not return a value}}
 consteval { return "foobar"; } // expected-error {{consteval block should not return a value}}
 
-// FIXME: We should diagnose this; this is https://github.com/llvm/llvm-project/issues/188661.
-consteval { return {}; }
-
-// FIXME: The diagnostics for these are weird, probably due to the same issue.
-consteval { return {1}; } // expected-error {{could not evaluate consteval block}} expected-note {{subexpression not valid in a constant expression}}
-consteval { return {1, 2}; } // expected-error {{could not evaluate consteval block}} expected-note {{subexpression not valid in a constant expression}}
-consteval { return {"foobar"}; } // expected-error {{could not evaluate consteval block}} expected-note {{subexpression not valid in a constant expression}}
+// A braced-init-list in a return statement of a void lambda is diagnosed
+// (https://github.com/llvm/llvm-project/issues/188661, fixed on trunk).
+consteval { return {}; } // expected-error {{consteval block should not return a value}}
+consteval { return {1}; } // expected-error {{consteval block should not return a value}}
+consteval { return {1, 2}; } // expected-error {{consteval block should not return a value}}
+consteval { return {"foobar"}; } // expected-error {{consteval block should not return a value}}

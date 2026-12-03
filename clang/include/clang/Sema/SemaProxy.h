@@ -20,6 +20,7 @@
 #include <memory>
 
 namespace clang {
+class ConstevalBlockDecl;
 class FunctionDecl;
 class Sema;
 
@@ -27,7 +28,9 @@ namespace sema {
 
 class EvalProxy : public clang::SemaProxy {
 public:
-  explicit EvalProxy(clang::Sema &SemaRef);
+  /// \p Block is the consteval block being evaluated, if any.
+  explicit EvalProxy(clang::Sema &SemaRef,
+                     const ConstevalBlockDecl *Block = nullptr);
   ~EvalProxy() override;
 
   void instantiateFunctionDefinition(SourceLocation PointOfInstantiation,
@@ -35,8 +38,13 @@ public:
 
   MetaSema *getMetaSema() override;
 
+  const ConstevalBlockDecl *getConstevalBlock() const override {
+    return Block;
+  }
+
 private:
   Sema &SemaRef;
+  const ConstevalBlockDecl *Block;
 
   /// Created on first use: most evaluations call no metafunction that needs
   /// Sema.

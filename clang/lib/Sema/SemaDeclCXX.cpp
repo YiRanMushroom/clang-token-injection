@@ -18878,15 +18878,19 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
     return nullptr;
 
   Expr *E = FullExpr.get();
-  Decl *D = ConstevalBlockDecl::Create(Context, CurContext, ConstevalLoc, Call);
+  auto *D = ConstevalBlockDecl::Create(Context, CurContext, ConstevalLoc, Call);
   CurContext->addDecl(D);
 
   if (!E->isTypeDependent() && !E->isValueDependent()) {
     SmallVector<PartialDiagnosticAt, 4> PDiags;
     Expr::EvalResult ER;
     ER.Diag = &PDiags;
-    if (!Call->EvaluateAsConstantExpr(ER, Context,
-                                      ConstantExprKind::ConstevalBlock)) {
+    // The evaluation is language-mandated: it may instantiate functions and
+    // call metafunctions that need Sema, and the proxy tells them which
+    // consteval block is being evaluated.
+    sema::EvalProxy SProxy(*this, D);
+    if (!Call->EvaluateAsMandatedConstantExpr(
+            ER, Context, SProxy, ConstantExprKind::ConstevalBlock)) {
       Diag(ConstevalLoc, diag::err_consteval_block_eval_failed);
       for (PartialDiagnosticAt PD : PDiags)
         Diag(PD.first, PD.second);
