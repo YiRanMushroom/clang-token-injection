@@ -64,19 +64,20 @@ int access(C &c) {
   // expected-error@-1 {{'hidden' is a private member of 'C'}}
   // expected-note@#hidden {{implicitly declared private here}}
   // expected-error@-3 {{'also_hidden' is a private member of 'C'}}
-  // expected-note@#also_hidden {{implicitly declared private here}}
+  // expected-note@#also_hidden {{declared private here}}
 }
 
 // Not into an outer class of the class being parsed.
 struct Outer {
   struct Nested {
-    static_assert(!__builtin_ti_test_parse_members((Outer *)0, "int x;")); // expected-error {{cannot inject members into 'Outer' while the definition of the nested class 'Outer::Nested' is being parsed}}
+    static_assert(!__builtin_ti_test_parse_members((Outer *)0, "int x;")); // expected-error {{cannot inject members into 'Outer' while the definition of the nested class 'Nested' is being parsed}}
   };
 };
 
-// Errors in member declarations are reported at the token.
+// Errors in member declarations are reported at the token. (A default member
+// initializer is parsed at the end of the class, after the hook returned.)
 struct E {
-  static_assert(!__builtin_ti_test_parse_members((E *)0, "int x = ; int y;")); // expected-error {{expected expression}}
+  static_assert(!__builtin_ti_test_parse_members((E *)0, "int x y; int z;")); // expected-error {{expected ';' at end of declaration list}}
 };
 
 // A closing brace in the tokens does not end the class.

@@ -136,16 +136,17 @@ struct L {
   // expected-error@-2 {{constexpr variable 'v' must be initialized by a constant expression}}
   // expected-note@#fail4 2 {{dereferencing a null pointer}}
   // expected-note@-4 2 {{in call to}}
-  static_assert(ADD(L, "int g() { return l + 3; } int n = 4;"));
+  static_assert(ADD(L, "constexpr int g() { return l + 3; } int n = 4;"));
 };
 static_assert(sizeof(L) == 2 * sizeof(int));
 constexpr int useL() { L x{}; return x.g() + x.n; }
 static_assert(useL() == 7);
 
 // Errors in the added tokens make the evaluation fail; what was parsed is
-// undone.
+// undone. (An error in a default member initializer is found at the end of
+// the class, after the evaluation.)
 struct M {
-  static_assert(ADD(M, "int ok; int bad = ;")); // expected-error {{expected expression}} expected-error {{static assertion expression is not an integral constant expression}} expected-note {{token injection test hook: the members were not added}}
+  static_assert(ADD(M, "int ok; int bad bad2;")); // expected-error {{expected ';' at end of declaration list}} expected-error {{static assertion expression is not an integral constant expression}} expected-note {{token injection test hook: the members were not added}}
 };
 static_assert(sizeof(M) == 1);
 

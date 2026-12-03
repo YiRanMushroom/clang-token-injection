@@ -612,6 +612,19 @@ public:
   DefinitionDataSnapshot saveDefinitionData() const;
   void restoreDefinitionData(const DefinitionDataSnapshot &Saved);
 
+  /// Recomputes the definition data of a class that is being defined from its
+  /// current bases and members (token injection: a base added, or a member
+  /// removed, while the class is being defined).
+  ///
+  /// setBases() and addedMember() update the data incrementally and cannot
+  /// subtract, and some bits depend on the order of bases and members, so the
+  /// data is reset and both are replayed: the bases first, then the members
+  /// in declaration order, as in the original parse. This is sound while the
+  /// class is being defined, because no implicit special member exists yet.
+  /// \p KeepExplicitAbstract keeps an 'abstract' class-virt-specifier
+  /// (Microsoft extension), which the members do not imply.
+  void recomputeDefinitionData(bool KeepExplicitAbstract = false);
+
   /// Sets the base classes of this struct or class.
   void setBases(CXXBaseSpecifier const * const *Bases, unsigned NumBases);
 
