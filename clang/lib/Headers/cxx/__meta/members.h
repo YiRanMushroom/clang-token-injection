@@ -28,9 +28,6 @@ consteval info parent_of(info __r) { return __builtin_meta_parent_of(__r); }
 consteval bool has_parent(info __r) { return __builtin_meta_has_parent(__r); }
 consteval info dealias(info __r) { return __builtin_meta_dealias(__r); }
 consteval info template_of(info __r) { return __builtin_meta_template_of(__r); }
-consteval bool has_template_arguments(info __r) {
-  return __builtin_meta_has_template_arguments(__r);
-}
 
 } // namespace meta
 } // namespace std

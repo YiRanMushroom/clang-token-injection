@@ -216,8 +216,10 @@ static bool evaluateDealias(MetaContext &Ctx, ReflectionValue R,
   return true;
 }
 
-// Adapted from clang-p2996 has_template_arguments.
-static bool hasTemplateArguments(ReflectionValue R) {
+// Adapted from clang-p2996 has_template_arguments (the builtin itself is
+// G2's predicate; this is the precondition of template_of and
+// template_arguments_of).
+static bool isSpecializationWithArgs(ReflectionValue R) {
   if (R.isType())
     return isTemplateSpecialization(R.castAsType());
   if (R.isDeclaration()) {
@@ -233,7 +235,7 @@ static bool hasTemplateArguments(ReflectionValue R) {
 static bool evaluateTemplateOf(MetaContext &Ctx, ReflectionValue R,
                                APValue &Result) {
   TemplateName TName;
-  if (hasTemplateArguments(R))
+  if (isSpecializationWithArgs(R))
     TName = R.isType() ? findTemplateOfType(R.castAsType())
                        : findTemplateOfDecl(R.castAsDeclaration());
   if (TName.isNull())
@@ -410,7 +412,7 @@ public:
   bool templateArguments() {
     SmallVector<TemplateArgument, 4> TArgs;
     bool IsSpecialization =
-        hasTemplateArguments(R) &&
+        isSpecializationWithArgs(R) &&
         (R.isType() ? getTemplateArgumentsFromType(R.castAsType(), TArgs)
                     : getTemplateArgumentsFromDecl(R.castAsDeclaration(),
                                                    TArgs));
@@ -515,9 +517,6 @@ bool meta::evaluateMetaMembers(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateDealias(Ctx, Args[0].getReflection(), Result);
   case Builtin::BI__builtin_meta_template_of:
     return evaluateTemplateOf(Ctx, Args[0].getReflection(), Result);
-  case Builtin::BI__builtin_meta_has_template_arguments:
-    Result = Ctx.makeBool(hasTemplateArguments(Args[0].getReflection()));
-    return true;
   case Builtin::BI__builtin_meta_members_gather:
     return evaluateMembersGather(Ctx, Args, Result);
   default:
