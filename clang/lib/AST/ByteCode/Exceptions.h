@@ -11,6 +11,7 @@
 
 #include "PrimType.h"
 #include "clang/Basic/SourceLocation.h"
+#include <memory>
 
 namespace clang {
 class Type;
@@ -18,6 +19,7 @@ class ASTContext;
 
 namespace interp {
 class Block;
+class InterpFrame;
 
 struct ExceptionTableEntry final {
   unsigned CodeStart;
@@ -40,6 +42,13 @@ struct ThrowValue final {
   unsigned CastOffset = 0;
   bool Caught = false;
   bool Active = false;
+  /// The frame the exception is propagating through. Only an exception in the
+  /// current frame is seen by the check after a call (HasException): the
+  /// destructors run while a frame unwinds are calls into frames of their own.
+  const InterpFrame *Frame = nullptr;
+  /// The exception whose unwinding called the code that threw this one. It
+  /// becomes the thrown value again when this one has been handled.
+  std::unique_ptr<ThrowValue> Unwinding;
 
   explicit ThrowValue(const Type *Ty, SourceLocation Loc, Block *B,
                       OptPrimType T)

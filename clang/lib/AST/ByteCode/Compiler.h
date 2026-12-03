@@ -29,6 +29,7 @@ class QualType;
 namespace interp {
 
 template <class Emitter> class CatchExceptionScope;
+template <class Emitter> class ConditionalEvaluationScope;
 template <class Emitter> class LocalScope;
 template <class Emitter> class VariableScope;
 template <class Emitter> class DeclScope;
@@ -365,6 +366,7 @@ protected:
 
 private:
   friend class CatchExceptionScope<Emitter>;
+  friend class ConditionalEvaluationScope<Emitter>;
   friend class LocalScope<Emitter>;
   friend class VariableScope<Emitter>;
   friend class DeclScope<Emitter>;
