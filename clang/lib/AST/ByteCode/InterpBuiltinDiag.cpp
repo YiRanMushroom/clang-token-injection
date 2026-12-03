@@ -1,0 +1,271 @@
+//===--- InterpBuiltinDiag.cpp - __builtin_constexpr_diag in the VM -------===//
+//
+// Copyright 2026 Jump Trading LLC
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// __builtin_constexpr_diag (P2758, R12) on the bytecode interpreter.
+//
+// Adapted from brevzin/llvm-project@386ef2ef and @b451ec14 (branch
+// compiler-explorer/barry; clang/lib/AST/ExprConstant.cpp,
+// EvaluateBuiltinConstexprDiag and readConstexprDiagString), which
+// implement it in the classic evaluator: when to report, where, and the
+// erroneous end of the evaluation. Ours: the bytecode interpreter, GCC's
+// three-argument form (string literals or objects with data() and size(),
+// called here) and kind | 16 (report at the caller's call).
+//
+//===----------------------------------------------------------------------===//
+
+#include "InterpBuiltinDiag.h"
+#include "Context.h"
+#include "Interp.h"
+#include "InterpState.h"
+#include "PrimType.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/DeclCXX.h"
+#include "clang/AST/Expr.h"
+#include "clang/Basic/CharInfo.h"
+#include "clang/Basic/SourceManager.h"
+#include "llvm/ADT/SmallString.h"
+
+using namespace clang;
+using namespace clang::interp;
+
+namespace {
+
+/// Pops an integer of type \p T into \p Out.
+bool popInteger(InterpState &S, QualType T, uint64_t &Out, bool &Negative) {
+  OptPrimType PT = S.getContext().classify(T);
+  if (!PT)
+    return false;
+  INT_TYPE_SWITCH(*PT, {
+    const auto &Val = S.Stk.pop<T>();
+    if (!Val.isNumber())
+      return false;
+    llvm::APSInt I = Val.toAPSInt();
+    Negative = I.isNegative();
+    Out = Negative ? 0 : I.getZExtValue();
+    return true;
+  });
+}
+
+/// Appends \p N characters (char or char8_t) at \p P to \p Out; with
+/// \p UntilNul, the characters up to a NUL instead (a string literal).
+bool readChars(const Pointer &P, uint64_t N, bool UntilNul,
+               SmallVectorImpl<char> &Out) {
+  if (P.isStringPointer()) {
+    const StringLiteral *Lit = P.asStringPointer().getLiteral();
+    int64_t Off = P.getByteOffset();
+    if (Lit->getCharByteWidth() != 1 || Off < 0 ||
+        static_cast<uint64_t>(Off) > Lit->getByteLength())
+      return false;
+    StringRef Rest = Lit->getBytes().substr(Off);
+    if (UntilNul)
+      Rest = Rest.substr(0, Rest.find('\0'));
+    else if (N > Rest.size())
+      return false;
+    else
+      Rest = Rest.substr(0, N);
+    Out.append(Rest.begin(), Rest.end());
+    return true;
+  }
+  if (!UntilNul && N == 0)
+    return true;
+  if (!P.isBlockPointer() || !P.isLive() || P.isDummy() ||
+      !P.getFieldDesc()->isPrimitiveArray())
+    return false;
+  PrimType ElemT = P.getFieldDesc()->getPrimType();
+  if (ElemT != PT_Sint8 && ElemT != PT_Uint8)
+    return false;
+  uint64_t End = P.getNumElems();
+  if (!UntilNul && P.getIndex() + N > End)
+    return false;
+  if (!UntilNul)
+    End = P.getIndex() + N;
+  for (uint64_t I = P.getIndex(); I < End; ++I) {
+    Pointer Elem = P.atIndex(I);
+    if (!Elem.isInitialized())
+      return false;
+    char C;
+    FIXED_SIZE_INT_TYPE_SWITCH(ElemT, {
+      C = static_cast<char>(static_cast<uint32_t>(Elem.deref<T>()));
+    });
+    if (UntilNul && C == 0)
+      return true;
+    Out.push_back(C);
+  }
+  return !UntilNul;
+}
+
+/// The non-static member function \p Name of \p RD or of a base, callable
+/// with no arguments.
+const CXXMethodDecl *findNullaryMember(const CXXRecordDecl *RD,
+                                       StringRef Name) {
+  if (!RD || !RD->hasDefinition())
+    return nullptr;
+  RD = RD->getDefinition();
+  for (const NamedDecl *ND :
+       RD->lookup(&RD->getASTContext().Idents.get(Name))) {
+    const auto *MD = dyn_cast<CXXMethodDecl>(ND->getUnderlyingDecl());
+    if (MD && !MD->isStatic() && MD->getMinRequiredArguments() == 0)
+      return MD;
+  }
+  for (const CXXBaseSpecifier &B : RD->bases())
+    if (const CXXMethodDecl *MD =
+            findNullaryMember(B.getType()->getAsCXXRecordDecl(), Name))
+      return MD;
+  return nullptr;
+}
+
+/// Calls the member function \p MD on \p This; its result is left on the
+/// stack.
+bool callMember(InterpState &S, CodePtr OpPC, const CXXMethodDecl *MD,
+                const Pointer &This) {
+  const Function *Func = S.getContext().getOrCreateFunction(MD);
+  if (!Func || !Func->hasThisPointer())
+    return false;
+  S.Stk.push<Pointer>(This);
+  return Func->isVirtual() ? CallVirt(S, OpPC, Func, 0)
+                           : Call(S, OpPC, Func, 0);
+}
+
+/// Reads the string of a GCC-form argument \p Arg, whose value \p P is the
+/// decayed string literal or the object with data() and size().
+bool readString(InterpState &S, CodePtr OpPC, const Expr *Arg,
+                const Pointer &P, SmallVectorImpl<char> &Out) {
+  const CXXRecordDecl *RD = Arg->getType()->getAsCXXRecordDecl();
+  if (!RD)
+    return readChars(P, 0, /*UntilNul=*/true, Out);
+  const CXXMethodDecl *Data = findNullaryMember(RD, "data");
+  const CXXMethodDecl *Size = findNullaryMember(RD, "size");
+  if (!Data || !Size)
+    return false;
+  if (!callMember(S, OpPC, Size, P))
+    return false;
+  uint64_t N;
+  bool Negative;
+  if (!popInteger(S, Size->getReturnType(), N, Negative) || Negative)
+    return false;
+  if (!callMember(S, OpPC, Data, P))
+    return false;
+  Pointer Str = S.Stk.pop<Pointer>();
+  return readChars(Str, N, /*UntilNul=*/false, Out);
+}
+
+} // namespace
+
+bool clang::interp::interp__builtin_constexpr_diag(InterpState &S,
+                                                   CodePtr OpPC,
+                                                   const CallExpr *Call) {
+  // Pop the arguments (pushed left to right).
+  SmallString<32> Tag;
+  SmallString<128> Msg;
+  uint64_t Kind;
+  bool Negative;
+  if (Call->getNumArgs() == 5) {
+    uint64_t TagLen, MsgLen;
+    bool NegTag, NegMsg;
+    if (!popInteger(S, Call->getArg(4)->getType(), MsgLen, NegMsg))
+      return false;
+    Pointer MsgPtr = S.Stk.pop<Pointer>();
+    if (!popInteger(S, Call->getArg(2)->getType(), TagLen, NegTag))
+      return false;
+    Pointer TagPtr = S.Stk.pop<Pointer>();
+    if (!popInteger(S, Call->getArg(0)->getType(), Kind, Negative))
+      return false;
+    if (NegTag || NegMsg ||
+        !readChars(TagPtr, TagLen, /*UntilNul=*/false, Tag) ||
+        !readChars(MsgPtr, MsgLen, /*UntilNul=*/false, Msg)) {
+      S.FFDiag(Call);
+      return false;
+    }
+  } else {
+    assert(Call->getNumArgs() == 3 && "Sema checks the arity");
+    Pointer MsgObj = S.Stk.pop<Pointer>();
+    Pointer TagObj = S.Stk.pop<Pointer>();
+    if (!popInteger(S, Call->getArg(0)->getType(), Kind, Negative))
+      return false;
+    if (!readString(S, OpPC, Call->getArg(1), TagObj, Tag) ||
+        !readString(S, OpPC, Call->getArg(2), MsgObj, Msg)) {
+      if (!S.ThrownValue)
+        S.FFDiag(Call);
+      return false;
+    }
+  }
+
+  // An error reported earlier ended the evaluation.
+  if (S.ConstexprErroneous)
+    return false;
+
+  // kind: 0 print, 1 warning, 2 error; | 16: at the caller's call.
+  if (Negative || Kind > 18 || (Kind & 15) > 2 || (Kind & ~uint64_t(31)) != 0) {
+    S.FFDiag(Call, diag::note_constexpr_diag_bad_kind)
+        << (Negative ? -1 : static_cast<int>(std::min<uint64_t>(Kind, 1000)));
+    return false;
+  }
+  for (char C : Tag)
+    if (!isAsciiIdentifierContinue(C) && C != '-' && C != '=') {
+      S.FFDiag(Call, diag::note_constexpr_diag_bad_tag);
+      return false;
+    }
+  bool AtCaller = Kind & 16;
+  Kind &= 15;
+
+  // The potential-constant check of a constexpr function stays silent: a call
+  // that reports an error can still be part of a constant expression.
+  if (S.checkingPotentialConstantExpression())
+    return true;
+  // Only an evaluation that requires a constant expression reports: in a
+  // constant context and gathering notes (not a probe or a speculation). An
+  // error ends the evaluation regardless.
+  if (!S.inConstantContext() || !S.diagnosing())
+    return Kind != 2;
+
+  // Where: the call, or the call of its caller (| 16); then out of system
+  // headers, where warnings would be suppressed (the library's facade).
+  const SourceManager &SM = S.getASTContext().getSourceManager();
+  const InterpFrame *F = S.Current;
+  SourceLocation Loc = F->getLocation(OpPC);
+  auto Up = [&] {
+    if (!F || F->isBottomFrame())
+      return false;
+    Loc = F->getCallRange().getBegin();
+    F = static_cast<const InterpFrame *>(F->getCaller());
+    return true;
+  };
+  if (AtCaller)
+    Up();
+  while (Loc.isValid() && SM.isInSystemHeader(Loc) && Up())
+    ;
+
+  DiagnosticsEngine &Diags = S.getASTContext().getDiagnostics();
+  bool HasTag = !Tag.empty();
+  switch (Kind) {
+  case 0:
+    // A print is a free-standing note, not one trailing an ignored diagnostic.
+    Diags.setLastDiagnosticIgnored(false);
+    if (HasTag)
+      Diags.Report(Loc, diag::note_constexpr_message_tag) << Tag << Msg;
+    else
+      Diags.Report(Loc, diag::note_constexpr_message) << Msg;
+    return true;
+  case 1:
+    if (HasTag)
+      Diags.Report(Loc, diag::warn_constexpr_message_tag) << Tag << Msg;
+    else
+      Diags.Report(Loc, diag::warn_constexpr_message) << Msg;
+    return true;
+  default:
+    if (HasTag)
+      Diags.Report(Loc, diag::err_constexpr_message_tag) << Tag << Msg;
+    else
+      Diags.Report(Loc, diag::err_constexpr_message) << Msg;
+    S.ConstexprErroneous = true;
+    S.FFDiag(Call, diag::note_constexpr_erroneous);
+    return false;
+  }
+}
