@@ -5167,6 +5167,14 @@ tryAgain:
       E = cast<ParenExpr>(E)->getSubExpr();
       goto tryAgain;
 
+    case Stmt::CXXSpliceExprClass:
+    case Stmt::CXXMemberSpliceExprClass:
+      if (Expr *Semantic = cast<CXXSpliceBaseExpr>(E)->getSemanticExpr()) {
+        E = Semantic;
+        goto tryAgain;
+      }
+      return VisitChildrenForTemporaries(E, false, Context);
+
     case Stmt::MaterializeTemporaryExprClass: {
       const MaterializeTemporaryExpr* MTE = cast<MaterializeTemporaryExpr>(E);
       ExternallyDestructed = (MTE->getStorageDuration() != SD_FullExpression);

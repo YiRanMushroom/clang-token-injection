@@ -164,6 +164,10 @@ static ValueDecl *normalizeSplicedMember(ValueDecl *D) {
 static bool checkSpliceVar(Sema &S, VarDecl *VD, SourceRange Range) {
   if (!VD->isLocalVarDeclOrParm() || VD->isStaticLocal())
     return false;
+  // A variable usable in constant expressions is named across the lambda
+  // without a capture, as by an id-expression (and as GCC).
+  if (VD->isUsableInConstantExpressions(S.Context))
+    return false;
   if (!S.currentEvaluationContext().isPotentiallyEvaluated())
     return false;
   for (DeclContext *DC = S.CurContext; DC && DC != VD->getDeclContext();

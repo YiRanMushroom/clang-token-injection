@@ -8446,9 +8446,8 @@ bool Compiler<Emitter>::visitFunc(const FunctionDecl *F) {
 
 static uint32_t getBitWidth(const Expr *E) {
   assert(E->refersToBitField());
-  const auto *ME = cast<MemberExpr>(E);
-  const auto *FD = cast<FieldDecl>(ME->getMemberDecl());
-  return FD->getBitWidthValue();
+  // Through parentheses and resolved splices, as refersToBitField.
+  return E->getSourceBitField()->getBitWidthValue();
 }
 
 template <class Emitter>

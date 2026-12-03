@@ -15008,6 +15008,9 @@ static void CheckIdentityFieldAssignment(Expr *LHSExpr, Expr *RHSExpr,
   if (LHSExpr->getExprLoc().isMacroID() || RHSExpr->getExprLoc().isMacroID())
     return;
 
+  LHSExpr = IgnoreSplices(LHSExpr);
+  RHSExpr = IgnoreSplices(RHSExpr);
+
   // C / C++ fields
   MemberExpr *ML = dyn_cast<MemberExpr>(LHSExpr);
   MemberExpr *MR = dyn_cast<MemberExpr>(RHSExpr);
@@ -15436,6 +15439,11 @@ static ValueDecl *getPrimaryDecl(Expr *E) {
   }
   case Stmt::ParenExprClass:
     return getPrimaryDecl(cast<ParenExpr>(E)->getSubExpr());
+  case Stmt::CXXSpliceExprClass:
+  case Stmt::CXXMemberSpliceExprClass:
+    if (Expr *Semantic = cast<CXXSpliceBaseExpr>(E)->getSemanticExpr())
+      return getPrimaryDecl(Semantic);
+    return nullptr;
   case Stmt::ImplicitCastExprClass:
     // If the result of an implicit cast is an l-value, we care about
     // the sub-expression; otherwise, the result here doesn't matter.
