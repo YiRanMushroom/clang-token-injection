@@ -98,27 +98,28 @@ static_assert(!__builtin_meta_has_identifier(info{}));
 static_assert(std::meta::has_identifier(^^var));
 
 // Reflections without an identifier: identifier_of is not a constant
-// expression.
+// expression. The notes point at the failing builtin call (in id_is, line
+// 25, or in <meta>), as for any failure in a constant evaluation.
 static_assert(id_is(^^int, "")); // expected-error {{not an integral constant expression}} \
-                                 // expected-note {{reflected a type is anonymous and has no associated identifier}} \
+                                 // expected-note@25 {{reflected a type is anonymous and has no associated identifier}} \
                                  // expected-note {{in call to}}
 static_assert(id_is(^^TS<int>, "")); // expected-error {{not an integral constant expression}} \
-                                     // expected-note {{names of template specializations are not identifiers}} \
+                                     // expected-note@25 {{names of template specializations are not identifiers}} \
                                      // expected-note {{in call to}}
 static_assert(id_is(^^N::S::operator==, "")); // expected-error {{not an integral constant expression}} \
-                                              // expected-note {{names of operators are not identifiers}} \
+                                              // expected-note@25 {{names of operators are not identifiers}} \
                                               // expected-note {{in call to}}
 static_assert(id_is(^^N::S::operator int, "")); // expected-error {{not an integral constant expression}} \
-                                                // expected-note {{names of conversion functions are not identifiers}} \
+                                                // expected-note@25 {{names of conversion functions are not identifiers}} \
                                                 // expected-note {{in call to}}
 static_assert(id_is(^^N::S::operator<, "")); // expected-error {{not an integral constant expression}} \
-                                             // expected-note {{names of operator templates are not identifiers}} \
+                                             // expected-note@25 {{names of operator templates are not identifiers}} \
                                              // expected-note {{in call to}}
 static_assert(id_is(^^::, "")); // expected-error {{not an integral constant expression}} \
-                                // expected-note {{the global namespace has no associated identifier}} \
+                                // expected-note@25 {{the global namespace has no associated identifier}} \
                                 // expected-note {{in call to}}
 static_assert(id_is(info{}, "")); // expected-error {{not an integral constant expression}} \
-                                  // expected-note {{the null reflection has no associated identifier}} \
+                                  // expected-note@25 {{the null reflection has no associated identifier}} \
                                   // expected-note {{in call to}}
 
 // operator_of.
@@ -127,7 +128,7 @@ static_assert(std::meta::operator_of(^^N::S::operator==) ==
 static_assert(std::meta::operator_of(^^N::S::operator<) == std::meta::op_less);
 static_assert(static_cast<int>(std::meta::op_equals_equals) == 29);
 static_assert(std::meta::operator_of(^^fn) == std::meta::op_new); // expected-error {{not an integral constant expression}} \
-                                                                 // expected-note {{a function is not an operator or operator template}} \
+                                                                 // expected-note@__meta/names.h:* {{a function is not an operator or operator template}} \
                                                                  // expected-note {{in call to}}
 
 // display_string_of.
