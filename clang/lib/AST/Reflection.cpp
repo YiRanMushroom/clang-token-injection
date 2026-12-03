@@ -69,6 +69,14 @@ ReflectionValue ReflectionValue::makeType(QualType T) {
 
 ReflectionValue ReflectionValue::makeDeclaration(const ValueDecl *D) {
   assert(D && "reflection of a null declaration");
+  // A template parameter object (also the result of reflect_constant_string
+  // and reflect_constant_array) is an object, not a variable: it is reflected
+  // as ReflectionKind::Object with the object as its lvalue base, so that
+  // is_object, is_variable, has_identifier, has_parent, object_of and
+  // constant_of classify it as [meta.reflection.queries] and
+  // [meta.define.static] specify.
+  assert(!isa<TemplateParamObjectDecl>(D) &&
+         "a template parameter object is reflected as an object");
   return ReflectionValue(ReflectionKind::Declaration, D);
 }
 
