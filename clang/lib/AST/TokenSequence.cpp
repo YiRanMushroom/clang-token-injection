@@ -7,12 +7,19 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/TokenSequence.h"
+#include "clang/AST/APValue.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/Reflection.h"
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/IdentifierTable.h"
 #include "clang/Basic/TokenKinds.h"
+#include "llvm/ADT/APFloat.h"
+#include "llvm/ADT/APInt.h"
 #include "llvm/ADT/FoldingSet.h"
+#include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/raw_ostream.h"
 #include <algorithm>
 
@@ -82,12 +89,169 @@ StringRef TokenSequence::spelling(const Token &Tok) {
   return {};
 }
 
-static bool tokensEqual(const Token &A, const Token &B) {
+//===----------------------------------------------------------------------===//
+// Bound tokens and classification
+//===----------------------------------------------------------------------===//
+
+Token TokenSequence::makeBoundToken(const ASTContext &C, QualType T,
+                                    const APValue &V, SourceLocation Loc) {
+  auto *OVE = new (C) OpaqueValueExpr(Loc, T, VK_PRValue);
+  Token Tok;
+  Tok.startToken();
+  Tok.setKind(tok::annot_primary_expr);
+  Tok.setLocation(Loc);
+  Tok.setAnnotationEndLoc(Loc);
+  Tok.setAnnotationValue(ConstantExpr::Create(C, OVE, V));
+  return Tok;
+}
+
+const ConstantExpr *TokenSequence::getBoundValue(const Token &Tok) {
+  if (!Tok.is(tok::annot_primary_expr) || !Tok.getAnnotationValue())
+    return nullptr;
+  const auto *CE = dyn_cast<ConstantExpr>(
+      static_cast<const Expr *>(Tok.getAnnotationValue()));
+  return CE && CE->hasAPValueResult() ? CE : nullptr;
+}
+
+bool TokenSequence::isEntityToken(const Token &Tok) {
+  const ConstantExpr *CE = getBoundValue(Tok);
+  return CE && CE->getType()->isMetaInfoType();
+}
+
+bool TokenSequence::isValueToken(const Token &Tok) {
+  const ConstantExpr *CE = getBoundValue(Tok);
+  return CE && !CE->getType()->isMetaInfoType();
+}
+
+TokenClass TokenSequence::classify(const Token &Tok) {
+  if (Tok.isAnnotation())
+    return TokenClass::Annotation;
+  tok::TokenKind K = Tok.getKind();
+  if (K == tok::identifier || K == tok::raw_identifier)
+    return TokenClass::Identifier;
+  if (tok::isLiteral(K))
+    return TokenClass::Literal;
+  // 'and', 'bitor', ... keep their identifier; they are keywords here.
+  if (const IdentifierInfo *II = Tok.getIdentifierInfo();
+      II && II->isCPlusPlusOperatorKeyword())
+    return TokenClass::Keyword;
+  if (tok::getKeywordSpelling(K))
+    return TokenClass::Keyword;
+  if (tok::getPunctuatorSpelling(K))
+    return TokenClass::Punctuator;
+  return TokenClass::Unknown;
+}
+
+//===----------------------------------------------------------------------===//
+// Equality
+//===----------------------------------------------------------------------===//
+
+/// The type a standard integer suffix gives, as a key, or a user-defined
+/// suffix verbatim.
+static std::string integerSuffixKey(StringRef Suffix) {
+  std::string L = Suffix.lower();
+  StringRef R(L);
+  bool U = R.consume_front("u");
+  unsigned Long = R.consume_front("ll") ? 2 : R.consume_front("l") ? 1 : 0;
+  bool Z = !Long && R.consume_front("z");
+  if (!U)
+    U = R.consume_front("u");
+  if (!R.empty())
+    return ("ud:" + Suffix).str();
+  return ("u" + Twine(U) + "l" + Twine(Long) + "z" + Twine(Z)).str();
+}
+
+static std::string floatingSuffixKey(StringRef Suffix) {
+  std::string L = Suffix.lower();
+  if (L.empty() || L == "f" || L == "l" || L == "f16" || L == "f32" ||
+      L == "f64" || L == "f128" || L == "bf16")
+    return L;
+  return ("ud:" + Suffix).str();
+}
+
+std::string TokenSequence::getNumericLiteralKey(StringRef Spelling) {
+  std::string Str;
+  for (char Ch : Spelling)
+    if (Ch != '\'')
+      Str += Ch;
+  StringRef R(Str);
+  bool Hex = R.starts_with_insensitive("0x");
+  bool Bin = R.starts_with_insensitive("0b");
+  size_t DigitsBegin = Hex || Bin ? 2 : 0, I = DigitsBegin;
+  auto IsDigit = [&](char Ch) { return Hex ? isHexDigit(Ch) : isDigit(Ch); };
+  while (I < R.size() && IsDigit(R[I]))
+    ++I;
+  bool IsFloat = false;
+  if (!Bin) {
+    if (I < R.size() && R[I] == '.') {
+      IsFloat = true;
+      for (++I; I < R.size() && IsDigit(R[I]);)
+        ++I;
+    }
+    if (I < R.size() && toLowercase(R[I]) == (Hex ? 'p' : 'e')) {
+      size_t J = I + 1;
+      if (J < R.size() && (R[J] == '+' || R[J] == '-'))
+        ++J;
+      if (J < R.size() && isDigit(R[J])) {
+        IsFloat = true;
+        for (I = J; I < R.size() && isDigit(R[I]);)
+          ++I;
+      }
+    }
+  }
+  StringRef Num = R.substr(0, I), Suffix = R.substr(I);
+  if (Num.size() <= DigitsBegin || Num == ".")
+    return {};
+  if (IsFloat) {
+    llvm::APFloat F(llvm::APFloat::IEEEquad());
+    auto Status = F.convertFromString(Num, llvm::APFloat::rmNearestTiesToEven);
+    if (!Status) {
+      llvm::consumeError(Status.takeError());
+      return {};
+    }
+    SmallString<40> Bits;
+    F.bitcastToAPInt().toStringUnsigned(Bits, 16);
+    return ("f" + Bits + "|" + floatingSuffixKey(Suffix)).str();
+  }
+  unsigned Radix = Hex ? 16 : Bin ? 2 : Num.size() > 1 && Num[0] == '0' ? 8 : 10;
+  llvm::APInt V;
+  if (Num.substr(DigitsBegin).getAsInteger(Radix, V))
+    return {};
+  return "i" + llvm::toString(V, 10, /*Signed=*/false) + "|" +
+         integerSuffixKey(Suffix);
+}
+
+static void profileBound(llvm::FoldingSetNodeID &ID, const ConstantExpr *CE) {
+  ID.AddPointer(
+      CE->getType().getCanonicalType().getUnqualifiedType().getAsOpaquePtr());
+  CE->getAPValueResult().Profile(ID);
+}
+
+/// What identifies a token that is not an annotation.
+static std::string tokenKey(const Token &T) {
+  StringRef S = TokenSequence::spelling(T);
+  if (T.is(tok::numeric_constant))
+    if (std::string K = TokenSequence::getNumericLiteralKey(S); !K.empty())
+      return K;
+  return ("s" + S).str();
+}
+
+bool TokenSequence::tokensEqual(const Token &A, const Token &B) {
   if (A.getKind() != B.getKind())
     return false;
-  if (A.isAnnotation())
+  if (A.isAnnotation()) {
+    const ConstantExpr *CA = getBoundValue(A), *CB = getBoundValue(B);
+    if (CA && CB) {
+      llvm::FoldingSetNodeID L, R;
+      profileBound(L, CA);
+      profileBound(R, CB);
+      return L == R;
+    }
     return A.getAnnotationValue() == B.getAnnotationValue();
-  return TokenSequence::spelling(A) == TokenSequence::spelling(B);
+  }
+  if (spelling(A) == spelling(B))
+    return true;
+  return A.is(tok::numeric_constant) && tokenKey(A) == tokenKey(B);
 }
 
 bool TokenSequence::isIdentical(const TokenSequence &Other) const {
@@ -106,22 +270,21 @@ void TokenSequence::Profile(llvm::FoldingSetNodeID &ID) const {
   ID.AddInteger(Size);
   for (const Token &T : tokens()) {
     ID.AddInteger(T.getKind());
-    if (T.isAnnotation())
+    if (const ConstantExpr *CE = getBoundValue(T))
+      profileBound(ID, CE);
+    else if (T.isAnnotation())
       ID.AddPointer(T.getAnnotationValue());
     else
-      ID.AddString(spelling(T));
+      ID.AddString(tokenKey(T));
   }
 }
 
 /// Whether the spelling of \p Prev followed directly by that of \p Cur could
 /// lex differently from the two tokens.
-static bool needsSpace(const Token &Prev, const Token &Cur) {
+static bool needsSpace(const Token &Prev, StringRef P, const Token &Cur,
+                       StringRef C) {
   if (Cur.hasLeadingSpace())
     return true;
-  if (Prev.isAnnotation() || Cur.isAnnotation())
-    return true;
-  StringRef P = TokenSequence::spelling(Prev);
-  StringRef C = TokenSequence::spelling(Cur);
   if (P.empty() || C.empty())
     return false;
   auto IsWordChar = [](char Ch) {
@@ -141,8 +304,7 @@ static bool needsSpace(const Token &Prev, const Token &Cur) {
     return true;
   // Two punctuators: whether the first one plus the next character starts
   // a longer punctuator (+ +, - >, < <, : :, . . ., / *, ...).
-  if (tok::getPunctuatorSpelling(Prev.getKind()) &&
-      tok::getPunctuatorSpelling(Cur.getKind())) {
+  if (!isAlphanumeric(P.back()) && !isAlphanumeric(C.front())) {
     std::string Joined = (P + C.substr(0, 1)).str();
     for (unsigned K = 0; K != tok::NUM_TOKENS; ++K)
       if (const char *S = tok::getPunctuatorSpelling(tok::TokenKind(K)))
@@ -155,15 +317,47 @@ static bool needsSpace(const Token &Prev, const Token &Cur) {
   return false;
 }
 
-void TokenSequence::print(raw_ostream &OS) const {
+/// Prints \p Toks; \p Spell gives the text of each token.
+template <class SpellFn>
+static void printTokens(raw_ostream &OS, ArrayRef<Token> Toks,
+                        bool SpaceAnnotations, SpellFn Spell) {
   const Token *Prev = nullptr;
-  for (const Token &T : tokens()) {
-    if (Prev && needsSpace(*Prev, T))
+  std::string PrevText;
+  for (const Token &T : Toks) {
+    std::string Text = Spell(T);
+    if (Prev && ((SpaceAnnotations &&
+                  (Prev->isAnnotation() || T.isAnnotation())) ||
+                 needsSpace(*Prev, PrevText, T, Text)))
       OS << ' ';
-    if (T.isAnnotation())
-      OS << '<' << tok::getTokenName(T.getKind()) << '>';
-    else
-      OS << spelling(T);
+    OS << Text;
     Prev = &T;
+    PrevText = std::move(Text);
   }
+}
+
+void TokenSequence::print(raw_ostream &OS) const {
+  printTokens(OS, tokens(), /*SpaceAnnotations=*/true, [](const Token &T) {
+    if (T.isAnnotation())
+      return ("<" + Twine(tok::getTokenName(T.getKind())) + ">").str();
+    return spelling(T).str();
+  });
+}
+
+void TokenSequence::print(raw_ostream &OS, const ASTContext &C) const {
+  printTokens(OS, tokens(), /*SpaceAnnotations=*/false, [&](const Token &T) {
+    std::string Text;
+    llvm::raw_string_ostream TOS(Text);
+    if (const ConstantExpr *CE = getBoundValue(T)) {
+      APValue V = CE->getAPValueResult();
+      if (V.isReflection())
+        V.getReflection().print(TOS, C);
+      else
+        V.printPretty(TOS, C, CE->getType());
+    } else if (T.isAnnotation()) {
+      TOS << '<' << tok::getTokenName(T.getKind()) << '>';
+    } else {
+      TOS << spelling(T);
+    }
+    return Text;
+  });
 }
