@@ -21,6 +21,7 @@
 
 #include "clang/Parse/Parser.h"
 #include "clang/Sema/TokenInjectionHandler.h"
+#include "llvm/ADT/DenseSet.h"
 
 namespace clang {
 
@@ -98,6 +99,23 @@ public:
   /// at \p OpLoc (ParseTokenSequence.cpp).
   ExprResult ParseTokenSequenceLiteral(SourceLocation OpLoc);
 
+  /// A macro-call splice site (ParseMacroCall.cpp). The core parser calls this
+  /// at every place where it chooses a production from the kind of the current
+  /// token and a raw-token macro call name!(...) may start, including the
+  /// tentative twin of such a choice (the declaration-specifier scanner).
+  ///
+  /// If the current token starts a call that is expanded here, the call is
+  /// evaluated and replaced by its expansion in the token stream, permanently
+  /// even under backtracking (Preprocessor::SpliceTokens); the current token
+  /// becomes the first token of the expansion, or the token after the call if
+  /// the expansion is empty, and the result is true: the caller parses the
+  /// production from the new current token. Otherwise the result is false and
+  /// nothing has been consumed. Inactive (one test) unless a feature that
+  /// splices is enabled, so the sites need no guard.
+  bool trySpliceMacroCall() {
+    return SpliceSitesActive && P.Tok.is(tok::identifier) && spliceMacroCall();
+  }
+
 private:
   /// The parser of one token sequence literal (ParseTokenSequence.cpp).
   class LiteralParser;
@@ -146,9 +164,37 @@ private:
   bool reachesConsumerWithEnclosing(InjectedPosition Pos,
                                     const Decl *Owner) const;
 
+  /// trySpliceMacroCall() after its quick test.
+  bool spliceMacroCall();
+
+  /// The test hook __ti_test_splice!(tokens) (-fti-test-hooks): a macro that
+  /// expands to its argument tokens. A second evaluation of one call, which
+  /// only a splice lost by a backtrack can cause, is an error.
+  bool spliceTestMacroCall();
+
+  /// -fti-splice-stress: the current identifier is replaced by itself, once
+  /// per location.
+  bool spliceStressIdentifier();
+
+  /// Replaces the tokens from \p Begin to the current token by \p Expansion
+  /// and consumes the current token.
+  void spliceTokens(Preprocessor::CurrentTokenMark Begin,
+                    ArrayRef<Token> Expansion);
+
+  static bool spliceSitesActive(const LangOptions &LangOpts) {
+    return LangOpts.TokenInjectionTestHooks || LangOpts.TokenSpliceStress;
+  }
+
   Parser &P;
   /// The innermost nested parse of injected tokens, if any.
   InjectedParseScope *InnermostParse = nullptr;
+
+  /// Whether trySpliceMacroCall() can splice.
+  const bool SpliceSitesActive = spliceSitesActive(P.getLangOpts());
+  /// The calls of __ti_test_splice evaluated so far.
+  llvm::DenseSet<SourceLocation> EvaluatedTestCalls;
+  /// The identifiers replaced by -fti-splice-stress so far.
+  llvm::DenseSet<SourceLocation> StressedIdentifiers;
 };
 
 } // namespace clang

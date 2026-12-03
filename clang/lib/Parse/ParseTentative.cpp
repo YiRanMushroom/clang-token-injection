@@ -13,6 +13,7 @@
 
 #include "clang/Parse/Parser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
+#include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/ParsedTemplate.h"
 using namespace clang;
 
@@ -1106,6 +1107,11 @@ Parser::isCXXDeclarationSpecifier(ImplicitTypenameContext AllowImplicitTypename,
             (TemplateId->NumArgs == 0 &&
              GetLookAheadToken(Lookahead + 1).isOneOf(tok::amp, tok::ampamp)));
   };
+  // Raw-token macro calls where a decl-specifier may start: the scanner is
+  // the tentative twin of the decl-specifier loop, and the declaration or
+  // expression choice is often made here, before any tentative parse.
+  while (TokenInjection->trySpliceMacroCall())
+    ;
   switch (Tok.getKind()) {
   case tok::identifier: {
     if (GetLookAheadToken(1).is(tok::ellipsis) &&

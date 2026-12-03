@@ -24,6 +24,7 @@
 #include "clang/Parse/ParseHLSLRootSignature.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
+#include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/ParsedTemplate.h"
@@ -3605,6 +3606,10 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclarationWithPragmas(
     AccessSpecifier &AS, ParsedAttributes &AccessAttrs, DeclSpec::TST TagType,
     Decl *TagDecl) {
   ParenBraceBracketBalancer BalancerRAIIObj(*this);
+
+  // Raw-token macro calls where a member-declaration starts.
+  while (TokenInjection->trySpliceMacroCall())
+    ;
 
   switch (Tok.getKind()) {
   case tok::kw___if_exists:

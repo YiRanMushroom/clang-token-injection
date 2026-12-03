@@ -1,0 +1,69 @@
+//===--- ParseMacroCall.cpp - Raw-token macro calls in the token stream ---===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// This file implements the macro-call splice sites of the token injection
+// extension: a raw-token macro call name!(...) met where the parser chooses a
+// production is replaced by its expansion in the token stream, and the parser
+// goes on with the expansion's first token. GCC's model: the call is evaluated
+// once, at the first parse that reaches it, and the expansion stays in the
+// token stream whatever a tentative parse around it decides
+// (recon/clang/spikes/spike-a-backtracking.md).
+//
+//===----------------------------------------------------------------------===//
+
+#include "clang/Basic/DiagnosticParse.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Parse/TokenInjectionParser.h"
+
+using namespace clang;
+
+bool TokenInjectionParser::spliceMacroCall() {
+  const LangOptions &LangOpts = P.getLangOpts();
+  if (LangOpts.TokenInjectionTestHooks &&
+      P.Tok.getIdentifierInfo()->isStr("__ti_test_splice") &&
+      P.NextToken().is(tok::exclaim) &&
+      P.GetLookAheadToken(2).is(tok::l_paren))
+    return spliceTestMacroCall();
+  if (LangOpts.TokenSpliceStress)
+    return spliceStressIdentifier();
+  return false;
+}
+
+void TokenInjectionParser::spliceTokens(Preprocessor::CurrentTokenMark Begin,
+                                        ArrayRef<Token> Expansion) {
+  P.PP.SpliceTokens(Begin, Expansion);
+  P.ConsumeAnyToken();
+}
+
+bool TokenInjectionParser::spliceTestMacroCall() {
+  SourceLocation CallLoc = P.Tok.getLocation();
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  P.ConsumeToken(); // name
+  P.ConsumeToken(); // '!'
+  P.ConsumeParen();
+  CachedTokens Args;
+  if (!P.ConsumeAndStoreUntil(tok::r_paren, Args, /*StopAtSemi=*/false,
+                              /*ConsumeFinalToken=*/false)) {
+    // At the end of the file: nothing to splice.
+    P.Diag(P.Tok, diag::err_expected) << tok::r_paren;
+    return true;
+  }
+  if (!EvaluatedTestCalls.insert(CallLoc).second)
+    P.Diag(CallLoc, diag::err_ti_test_hook_failed)
+        << "the macro call is evaluated a second time";
+  spliceTokens(Begin, Args);
+  return true;
+}
+
+bool TokenInjectionParser::spliceStressIdentifier() {
+  if (!StressedIdentifiers.insert(P.Tok.getLocation()).second)
+    return false;
+  Token Identifier = P.Tok;
+  spliceTokens(P.PP.markCurrentToken(P.Tok), Identifier);
+  return true;
+}

@@ -28,6 +28,7 @@
 #include "clang/Lex/LiteralSupport.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
+#include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/ParsedTemplate.h"
@@ -322,6 +323,12 @@ Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
 
   auto SavedType = PreferredType;
   while (true) {
+    // A raw-token macro call where a binary operator may be.
+    if (TokenInjection->trySpliceMacroCall()) {
+      NextTokPrec = getBinOpPrecedence(Tok.getKind(), GreaterThanIsOperator,
+                                       getLangOpts().CPlusPlus11);
+      continue;
+    }
     // Every iteration may rely on a preferred type for the whole expression.
     PreferredType = SavedType;
     // If this token has a lower precedence than we are allowed to parse (e.g.
@@ -745,6 +752,9 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
                             bool &NotCastExpr,
                             TypoCorrectionTypeBehavior CorrectionBehavior,
                             bool isVectorLiteral, bool *NotPrimaryExpression) {
+  // Raw-token macro calls where a cast-expression starts.
+  while (TokenInjection->trySpliceMacroCall())
+    ;
   ExprResult Res;
   tok::TokenKind SavedKind = Tok.getKind();
   auto SavedType = PreferredType;
