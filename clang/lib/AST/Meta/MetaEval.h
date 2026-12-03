@@ -180,6 +180,13 @@ public:
 
   virtual bool readElement(unsigned ArgNo, uint64_t Index,
                            APValue &Result) = 0;
+  /// Writes \p V, a prvalue of the pointee type, to the element \p Index
+  /// (relative to the pointer) of the array that pointer argument \p ArgNo
+  /// points into (G3: the vector<info> queries write their results into the
+  /// vector's buffer). Fails the evaluation (with a note) if the element
+  /// cannot be written. The base implementation fails as unsupported; the
+  /// bytecode adapter overrides it for std::meta::info elements.
+  virtual bool writeElement(unsigned ArgNo, uint64_t Index, const APValue &V);
   /// Reads \p Count elements of pointer argument \p ArgNo.
   bool readArray(unsigned ArgNo, uint64_t Count,
                  SmallVectorImpl<APValue> &Result);
@@ -369,6 +376,46 @@ bool failExpectedReflection(MetaContext &Ctx, StringRef Expected,
 /// false.
 bool failExpectedReflection(MetaContext &Ctx, StringRef Expected);
 /// @}
+
+//===----------------------------------------------------------------------===//
+// G3: members, scopes and templates (MetaMembers.cpp)
+//===----------------------------------------------------------------------===//
+
+/// The queries of __builtin_meta_members_gather. The values are a contract
+/// with <meta> (clang/lib/Headers/cxx/__meta/members.h): append only.
+enum class MemberQuery : unsigned {
+  Members = 0,              ///< members_of
+  Bases = 1,                ///< bases_of
+  StaticDataMembers = 2,    ///< static_data_members_of
+  NonstaticDataMembers = 3, ///< nonstatic_data_members_of
+  Subobjects = 4,           ///< subobjects_of: bases, then non-static data
+                            ///< members
+  Enumerators = 5,          ///< enumerators_of (no access context)
+  TemplateArguments = 6,    ///< template_arguments_of (no access context)
+  Last = TemplateArguments
+};
+
+/// Appends to \p Out the reflections that query \p Q yields for \p R in the
+/// access context (\p Scope, \p Designating): members and bases that are not
+/// accessible there are left out. A null \p Scope is the unchecked context
+/// (access_context::unchecked()), in which nothing is left out. Fails the
+/// evaluation if \p R does not satisfy the query's precondition. The member
+/// queries need the Sema services (the evaluation fails without them).
+bool gatherMembers(MetaContext &Ctx, ReflectionValue R, MemberQuery Q,
+                   ReflectionValue Scope, ReflectionValue Designating,
+                   SmallVectorImpl<ReflectionValue> &Out);
+
+//===----------------------------------------------------------------------===//
+// G3 -> G4: access checking of the member queries (MetaAccess.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Sets \p Accessible to whether \p R, a reflection of a class member or of
+/// a direct base class relationship, is accessible in the access context
+/// (\p Scope, \p Designating) ([meta.reflection.access.queries]
+/// is_accessible). \p Scope is not the null reflection (unchecked contexts
+/// are not checked). Returns false after failing the evaluation.
+bool isAccessibleIn(MetaContext &Ctx, ReflectionValue R, ReflectionValue Scope,
+                    ReflectionValue Designating, bool &Accessible);
 
 } // namespace meta
 } // namespace clang

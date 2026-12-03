@@ -27,3 +27,13 @@ bool meta::evaluateMetaAccess(unsigned BuiltinID, MetaContext &Ctx,
   //     return evaluate<Name>(Ctx, Args, Result);
   return false;
 }
+
+// G3 -> G4 (MetaEval.h): the access check of the member queries. G4 replaces
+// this stub with [meta.reflection.access.queries] is_accessible; until then
+// the member queries work in the unchecked context only
+// (access_context::unchecked(), which never gets here).
+bool meta::isAccessibleIn(MetaContext &Ctx, ReflectionValue R,
+                          ReflectionValue Scope, ReflectionValue Designating,
+                          bool &Accessible) {
+  return Ctx.failNotImplemented();
+}
