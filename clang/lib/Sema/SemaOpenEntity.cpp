@@ -131,6 +131,13 @@ void SemaOpenEntity::checkFrozenClass(const CXXRecordDecl *RD) const {
   auto I = Frozen.find(RD);
   if (I == Frozen.end() || RD->isInvalidDecl())
     return;
+  // The snapshot is of the definition RD. A new definition of the class
+  // (error recovery for an explicit specialization of a member class after
+  // its instantiation: TagDecl::startDefinition gives the whole redeclaration
+  // chain new definition data) replaces it; the new definition is frozen when
+  // it retires.
+  if (RD->getDefinition() != RD)
+    return;
   const CXXRecordDecl::DefinitionDataSnapshot &Then = I->second;
   CXXRecordDecl::DefinitionDataSnapshot Now = RD->saveDefinitionData();
   bool Changed = false;
