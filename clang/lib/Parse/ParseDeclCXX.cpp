@@ -3938,6 +3938,13 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
     // delayed attributes.
 
     SourceLocation SavedPrevTokLocation = PrevTokLocation;
+    // The late-parsed parts are entered as token streams in front of the
+    // current token. While backtracking, those tokens would be cached as if
+    // they followed the class, and a revert would read them again; so the
+    // cache is set aside meanwhile.
+    std::optional<Preprocessor::IsolatedTokenStreamRAII> IsolateFromCache;
+    if (PP.isBacktrackEnabled())
+      IsolateFromCache.emplace(PP);
     ParseLexedPragmas(getCurrentClass());
     ParseLexedAttributes(getCurrentClass());
     ParseLexedMethodDeclarations(getCurrentClass());
@@ -3947,6 +3954,7 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
 
     ParseLexedMemberInitializers(getCurrentClass());
     ParseLexedMethodDefs(getCurrentClass());
+    IsolateFromCache.reset();
     PrevTokLocation = SavedPrevTokLocation;
 
     // We've finished parsing everything, including default argument
