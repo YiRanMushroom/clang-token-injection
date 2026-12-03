@@ -24,13 +24,13 @@ using namespace clang;
 
 bool TokenInjectionParser::spliceMacroCall() {
   const LangOptions &LangOpts = P.getLangOpts();
-  if (LangOpts.TokenInjectionTestHooks &&
+  if (LangOpts.TokenInjectionTestHooks && P.Tok.is(tok::identifier) &&
       P.Tok.getIdentifierInfo()->isStr("__ti_test_splice") &&
       P.NextToken().is(tok::exclaim) &&
       P.GetLookAheadToken(2).is(tok::l_paren))
     return spliceTestMacroCall();
   if (LangOpts.TokenSpliceStress)
-    return spliceStressIdentifier();
+    return spliceStressRun();
   return false;
 }
 
@@ -60,10 +60,24 @@ bool TokenInjectionParser::spliceTestMacroCall() {
   return true;
 }
 
-bool TokenInjectionParser::spliceStressIdentifier() {
-  if (!StressedIdentifiers.insert(P.Tok.getLocation()).second)
+bool TokenInjectionParser::spliceStressRun() {
+  if (P.Tok.is(tok::annot_cxxscope) && P.NextToken().isNot(tok::identifier))
     return false;
-  Token Identifier = P.Tok;
-  spliceTokens(P.PP.markCurrentToken(P.Tok), Identifier);
+  if (!StressedRuns.insert(P.Tok.getLocation()).second)
+    return false;
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  SmallVector<Token, 4> Run{P.Tok};
+  if (P.Tok.is(tok::annot_cxxscope)) {
+    P.ConsumeAnnotationToken();
+    Run.push_back(P.Tok);
+  }
+  while (P.NextToken().isOneOf(tok::coloncolon, tok::period, tok::arrow) &&
+         P.GetLookAheadToken(2).is(tok::identifier)) {
+    P.ConsumeToken();
+    Run.push_back(P.Tok);
+    P.ConsumeToken();
+    Run.push_back(P.Tok);
+  }
+  spliceTokens(Begin, Run);
   return true;
 }

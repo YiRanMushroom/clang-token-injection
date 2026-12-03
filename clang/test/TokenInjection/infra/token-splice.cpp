@@ -140,5 +140,26 @@ constexpr int f() {
 static_assert(f() == 3);
 } // namespace local_class
 
+// Qualified names and member chains, which -fti-splice-stress replaces as
+// runs of several tokens (annotated in the token cache once the parser has
+// annotated a nested-name-specifier, unannotated in the backtrack copies).
+namespace runs {
+namespace ns { template <int N> struct R { static int m; }; struct P { int a; P *p; }; }
+template <> int ns::R<1>::m = 5;
+template <> int ::runs::ns::R<__ti_test_splice!(2)>::m = ns::R<1>::m;
+constexpr int f(ns::P p) {
+  ns::P q = p;
+  q.p->a = 3;
+  ns::P *r = q.p;
+  r->p->a += q.p->a;
+  return q.p->p->a;
+}
+constexpr int g() { ns::P x{1, nullptr}; x.p = &x; return f(x); }
+static_assert(g() == 6);
+template <class U> constexpr int h(U u) { typename U::type t = u.v; decltype(u.v) w = typename U::type(t); return w; }
+struct V { using type = int; int v; };
+static_assert(h(V{7}) == 7);
+} // namespace runs
+
 // A call that is not closed.
 int unclosed = __ti_test_splice!(1; // expected-error {{expected ')'}} expected-error {{expected ';' after top level declarator}}

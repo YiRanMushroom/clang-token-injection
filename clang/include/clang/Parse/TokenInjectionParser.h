@@ -113,7 +113,9 @@ public:
   /// nothing has been consumed. Inactive (one test) unless a feature that
   /// splices is enabled, so the sites need no guard.
   bool trySpliceMacroCall() {
-    return SpliceSitesActive && P.Tok.is(tok::identifier) && spliceMacroCall();
+    return SpliceSitesActive &&
+           P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope) &&
+           spliceMacroCall();
   }
 
 private:
@@ -172,9 +174,14 @@ private:
   /// only a splice lost by a backtrack can cause, is an error.
   bool spliceTestMacroCall();
 
-  /// -fti-splice-stress: the current identifier is replaced by itself, once
-  /// per location.
-  bool spliceStressIdentifier();
+  /// -fti-splice-stress: a run of tokens from the current one is replaced by
+  /// itself, once per location of its first token. The run is an identifier
+  /// or a nested-name-specifier annotation followed by an identifier, and
+  /// then any '::', '.' or '->' followed by an identifier, like the receiver
+  /// of a call obj.m!(...), which is spliced from its start (T2-RECV): so the
+  /// stress also covers runs of several tokens, and runs that the token cache
+  /// holds annotated but its unannotated backtrack copies do not.
+  bool spliceStressRun();
 
   /// Replaces the tokens from \p Begin to the current token by \p Expansion
   /// and consumes the current token.
@@ -193,8 +200,8 @@ private:
   const bool SpliceSitesActive = spliceSitesActive(P.getLangOpts());
   /// The calls of __ti_test_splice evaluated so far.
   llvm::DenseSet<SourceLocation> EvaluatedTestCalls;
-  /// The identifiers replaced by -fti-splice-stress so far.
-  llvm::DenseSet<SourceLocation> StressedIdentifiers;
+  /// The starts of the runs replaced by -fti-splice-stress so far.
+  llvm::DenseSet<SourceLocation> StressedRuns;
 };
 
 } // namespace clang
