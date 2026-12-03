@@ -54,7 +54,10 @@ static_assert(reflect_object(arr[1]) != reflect_object(arr[2]));
 static_assert(&extract<const int &>(reflect_object(g)) == &g);
 static_assert(extract<const int &>(reflect_object(arr[2])) == 3);
 static_assert(extract<int>(reflect_object(pair.b)) == 4);
-static_assert(extract<const int *>(reflect_object(arr)) == &arr[0]);
+// extract-value<T>(constant_of(r)): the reflect_constant_array object, not arr
+// (as the GCC fork).
+static_assert(extract<const int *>(reflect_object(arr)) != &arr[0]);
+static_assert(extract<const int *>(reflect_object(arr))[2] == 3);
 static_assert(extract<Pair>(reflect_object(pair)).a == 3);
 static_assert(object_of(^^g) == reflect_object(g));
 static_assert(object_of(^^ref) == reflect_object(g));
