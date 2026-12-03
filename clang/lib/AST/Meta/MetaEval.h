@@ -465,6 +465,11 @@ bool extractValue(MetaContext &Ctx, QualType T, ReflectionValue R,
 bool reflectConstant(MetaContext &Ctx, QualType T, const APValue &V,
                      ReflectionValue &Result);
 
+/// [meta.reflection.extract] constant_of(R): the reflection of the value of
+/// what \p R represents (a value or a template parameter object), \p R itself
+/// for a function.
+bool constantOf(MetaContext &Ctx, ReflectionValue R, ReflectionValue &Result);
+
 /// [meta.define.static] reflect_constant_array (R5, MetaDefine.cpp): the
 /// reflection of the template parameter object of type const T[n] whose
 /// elements are the values that \p Elems (reflect_constant results of type

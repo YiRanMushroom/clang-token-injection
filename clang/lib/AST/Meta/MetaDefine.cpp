@@ -39,6 +39,7 @@
 
 #include "MetaEval.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/MetaSema.h"
@@ -105,11 +106,43 @@ enum DataMemberSpecProblem {
   DMS_AlignmentNotPowerOf2,
   DMS_AlignmentTooSmall,
   DMS_NotObjectOrReference,
+  DMS_UnnamedAnnotations,
+  DMS_AnnotationType,
 };
 
+/// type_of(R) if has-type(R), else null: the type an element of
+/// data_member_options::annotations is checked for (P3795R2).
+static QualType typeOfForAnnotation(ReflectionValue R) {
+  switch (R.getKind()) {
+  case ReflectionKind::Value:
+  case ReflectionKind::Object:
+    return R.castAsConstant()->getType();
+  case ReflectionKind::Declaration: {
+    const ValueDecl *D = R.castAsDeclaration();
+    if (isa<CXXConstructorDecl, CXXDestructorDecl>(D))
+      return QualType();
+    return D->getType();
+  }
+  case ReflectionKind::Parameter:
+    return R.castAsParameter()->getType().getUnqualifiedType();
+  case ReflectionKind::BaseSpecifier:
+    return R.castAsBaseSpecifier()->getBaseSpecifier()->getType();
+  case ReflectionKind::DataMemberSpec:
+    return R.castAsDataMemberSpec()->getInfo().Type;
+  case ReflectionKind::Annotation:
+    return cast<CXX26AnnotationAttr>(R.castAsAnnotation())
+        ->getArg()
+        ->getType()
+        .getUnqualifiedType();
+  default:
+    return QualType();
+  }
+}
+
 /// data_member_spec(type, name, name_len, has_name, has_alignment, alignment,
-/// has_width, width, no_unique_address): <meta> passes data_member_options
-/// decomposed; the name is a char or char8_t string (UTF-8 either way).
+/// has_width, width, no_unique_address, annotations, n_annotations): <meta>
+/// passes data_member_options decomposed; the name is a char or char8_t
+/// string (UTF-8 either way).
 static bool evaluateDataMemberSpec(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                                    APValue &Result) {
   ASTContext &C = Ctx.getASTContext();
@@ -152,8 +185,11 @@ static bool evaluateDataMemberSpec(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   int64_t Width = Args[7].getInt().getExtValue();
   Info.NoUniqueAddress = Args[8].getBool();
 
+  uint64_t NumAnnotations = Args[10].getInt().getZExtValue();
   if (!HasName && !HasWidth)
     return Fail(DMS_NoNameNoWidth);
+  if (!HasName && NumAnnotations)
+    return Fail(DMS_UnnamedAnnotations);
   if (HasWidth) {
     if (!DT->isIntegralOrEnumerationType())
       return Fail(DMS_BitFieldType);
@@ -183,6 +219,24 @@ static bool evaluateDataMemberSpec(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     }
     Info.Alignment = static_cast<uint64_t>(Alignment);
   }
+
+  // P3795R2: each annotation has a non-array object type; the description
+  // holds constant_of of each.
+  SmallVector<APValue, 4> AnnotationArgs;
+  if (NumAnnotations && !Ctx.readArray(9, NumAnnotations, AnnotationArgs))
+    return false;
+  SmallVector<ReflectionValue, 4> Annotations;
+  for (uint64_t I = 0; I != NumAnnotations; ++I) {
+    ReflectionValue AR = AnnotationArgs[I].getReflection();
+    QualType AT = typeOfForAnnotation(AR);
+    if (AT.isNull() || !AT->isObjectType() || AT->isArrayType())
+      return Fail(DMS_AnnotationType, I);
+    ReflectionValue K;
+    if (!constantOf(Ctx, AR, K))
+      return false;
+    Annotations.push_back(K);
+  }
+  Info.Annotations = Annotations;
 
   Result = APValue(ReflectionValue::makeDataMemberSpec(
       ReflectedDataMemberSpec::get(C, Info)));

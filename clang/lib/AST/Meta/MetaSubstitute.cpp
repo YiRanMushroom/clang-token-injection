@@ -544,8 +544,8 @@ static bool objectOf(MetaContext &Ctx, ReflectionValue R,
 
 /// constant_of(R): the reflection of the value of what R represents, as by
 /// reflect_constant (a function: R itself).
-static bool constantOf(MetaContext &Ctx, ReflectionValue R,
-                       ReflectionValue &Result) {
+bool meta::constantOf(MetaContext &Ctx, ReflectionValue R,
+                      ReflectionValue &Result) {
   ASTContext &C = Ctx.getASTContext();
   if (R.isValue()) {
     Result = R;
