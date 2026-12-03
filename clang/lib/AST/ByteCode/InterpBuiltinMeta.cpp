@@ -357,7 +357,11 @@ bool clang::interp::evaluateNested(InterpState &Parent, const Expr *E,
   }
   if (Effects)
     Effects->closeNestedFrame(EffectFrame, Ok);
-  if (Status.HasUndefinedBehavior)
+  // Undefined behaviour of a nested evaluation that failed is reported by
+  // its failure, which the caller may handle and go on (the parent is then
+  // still a constant expression); copying the flag would make the parent
+  // fail without a note.
+  if (Ok && Status.HasUndefinedBehavior)
     Parent.getEvalStatus().HasUndefinedBehavior = true;
   return Ok;
 }
