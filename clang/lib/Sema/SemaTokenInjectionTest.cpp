@@ -26,11 +26,11 @@
 
 using namespace clang;
 
-/// Lexes the contents of the string literal \p Arg in place, so that the
-/// tokens have the locations of their characters in the source. The literal
-/// is made of ordinary or raw string literal pieces without escape sequences.
-static bool lexTestTokens(Sema &S, const Expr *Arg, SourceLocation Loc,
-                          SmallVectorImpl<Token> &Toks) {
+// The literal is made of ordinary or raw string literal pieces without escape
+// sequences.
+bool SemaTokenInjection::lexTestTokens(const Expr *Arg, SourceLocation Loc,
+                                       SmallVectorImpl<Token> &Toks) {
+  Sema &S = SemaRef;
   auto Fail = [&](StringRef Message) {
     S.Diag(Loc, diag::err_ti_test_hook_failed) << Message;
     return false;
@@ -99,7 +99,7 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
   if (TheCall->getNumArgs() != NumArgs)
     return Fail("wrong number of arguments");
   SmallVector<Token, 32> Toks;
-  if (!lexTestTokens(SemaRef, TheCall->getArg(NumArgs - 1), Loc, Toks))
+  if (!lexTestTokens(TheCall->getArg(NumArgs - 1), Loc, Toks))
     return ExprError();
   sema::TokenInjectionHandler *Handler = requireTokenInjectionHandler(Loc);
   if (!Handler)

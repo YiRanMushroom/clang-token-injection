@@ -18,12 +18,16 @@
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBase.h"
+#include "llvm/ADT/SmallVector.h"
 #include <memory>
 
 namespace clang {
 class NativeMacroLibraries;
 class CallExpr;
+class Expr;
+class Token;
 namespace sema {
+class EffectJournal;
 class TokenInjectionHandler;
 } // namespace sema
 
@@ -57,11 +61,23 @@ public:
   /// and returns null.
   sema::TokenInjectionHandler *requireTokenInjectionHandler(SourceLocation Loc);
 
+  /// The journal of the effects requested by the constant evaluator
+  /// (SemaTokenInjectionEffects.cpp), created on first use.
+  sema::EffectJournal &getEffectJournal();
+
+  /// Test hooks: lexes the contents of the string literal \p Arg in place, so
+  /// that the tokens have the locations of their characters in the source.
+  /// Diagnoses at \p Loc and returns false if \p Arg is not a string literal
+  /// without escape sequences (SemaTokenInjectionTest.cpp).
+  bool lexTestTokens(const Expr *Arg, SourceLocation Loc,
+                     SmallVectorImpl<Token> &Toks);
+
 private:
   /// The test-only builtins that parse tokens (SemaTokenInjectionTest.cpp).
   ExprResult CheckParseTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
 
   sema::TokenInjectionHandler *Handler = nullptr;
+  std::unique_ptr<sema::EffectJournal> Journal;
 };
 
 } // namespace clang

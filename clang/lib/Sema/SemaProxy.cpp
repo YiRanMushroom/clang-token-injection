@@ -15,14 +15,29 @@
 #include "clang/Sema/SemaProxy.h"
 #include "SemaMetaImpl.h"
 #include "clang/AST/Decl.h"
+#include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaTokenInjection.h"
 
 namespace clang {
 namespace sema {
 
-EvalProxy::EvalProxy(clang::Sema &SemaRef) : SemaRef(SemaRef) {}
+EvalProxy::EvalProxy(clang::Sema &SemaRef) : SemaRef(SemaRef) {
+  if (SemaRef.getLangOpts().TokenInjection)
+    EffectFrame = SemaRef.TokenInjection().getEffectJournal().openFrame();
+}
 
-EvalProxy::~EvalProxy() = default;
+EvalProxy::~EvalProxy() {
+  if (EffectFrame)
+    SemaRef.TokenInjection().getEffectJournal().closeFrame(*EffectFrame,
+                                                           CommitEffects);
+}
+
+TokenInjectionSema *EvalProxy::getTokenInjectionSema() {
+  if (!EffectFrame)
+    return nullptr;
+  return &SemaRef.TokenInjection().getEffectJournal();
+}
 
 MetaSema *EvalProxy::getMetaSema() {
   if (!Meta && SemaRef.getLangOpts().Reflection)

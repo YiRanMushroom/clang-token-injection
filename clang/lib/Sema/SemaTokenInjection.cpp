@@ -12,6 +12,7 @@
 
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Basic/Builtins.h"
+#include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/NativeMacroLibraries.h"
 #include "clang/Sema/Sema.h"
 
@@ -20,6 +21,12 @@ using namespace clang;
 SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {}
 
 SemaTokenInjection::~SemaTokenInjection() = default;
+
+sema::EffectJournal &SemaTokenInjection::getEffectJournal() {
+  if (!Journal)
+    Journal = std::make_unique<sema::EffectJournal>(SemaRef);
+  return *Journal;
+}
 
 ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
                                                         CallExpr *TheCall) {
