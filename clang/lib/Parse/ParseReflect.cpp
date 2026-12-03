@@ -46,6 +46,21 @@ ExprResult Parser::ParseCXXReflectExpression() {
                                      /*EnteringContext=*/false))
     return ExprError();
 
+  // '^^T::template X' and '^^ns::template X' name the template itself.
+  // ParseUnqualifiedId would require a template argument list after
+  // 'template' for function, variable and dependent templates.
+  if (SS.isSet() && Tok.is(tok::kw_template) &&
+      NextToken().is(tok::identifier) &&
+      GetLookAheadToken(2).isNot(tok::less) &&
+      GetLookAheadToken(2).isNot(tok::coloncolon)) {
+    SourceLocation TemplateKWLoc = ConsumeToken();
+    UnqualifiedId Name;
+    Name.setIdentifier(Tok.getIdentifierInfo(), Tok.getLocation());
+    ConsumeToken();
+    return Actions.Reflection().ActOnCXXReflectExpr(CaretCaretLoc,
+                                                    TemplateKWLoc, SS, Name);
+  }
+
   // A reflection-name or id-expression: '^^x', '^^ns::f', '^^C', '^^T::m',
   // '^^vt<int>', '^^template X'. Revert and parse a type-id when the operand
   // continues like a type ('^^S*', '^^C<int>').
