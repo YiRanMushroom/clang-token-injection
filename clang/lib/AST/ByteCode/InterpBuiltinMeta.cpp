@@ -28,6 +28,8 @@
 #include "Program.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/SemaProxy.h"
+#include "clang/AST/TokenInjectionSema.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "llvm/ADT/SmallString.h"
 
@@ -335,6 +337,12 @@ bool clang::interp::evaluateNested(InterpState &Parent, const Expr *E,
   EvalSettings Settings(EvaluationMode::ConstantExpression, Status, SP, Kind);
   Settings.InConstantContext = true;
 
+  // A journal frame of its own: on success its effects join the parent's
+  // frame (and are undone if the parent fails later); on failure they are
+  // undone at once, since the caller may handle the failure and go on.
+  TokenInjectionSema *Effects = SP ? SP->getTokenInjectionSema() : nullptr;
+  unsigned EffectFrame = Effects ? Effects->openNestedFrame() : 0;
+
   Context &Ctx = Parent.getContext();
   bool Ok;
   {
@@ -347,33 +355,69 @@ bool clang::interp::evaluateNested(InterpState &Parent, const Expr *E,
     Ok = Ctx.evaluate(Settings, E, Result);
     --NestedEvaluationDepth;
   }
+  if (Effects)
+    Effects->closeNestedFrame(EffectFrame, Ok);
   if (Status.HasUndefinedBehavior)
     Parent.getEvalStatus().HasUndefinedBehavior = true;
   return Ok;
 }
 
-/// int __builtin_ti_test_generic2(^^v) (-fti-test-hooks, G6-NESTED): the
-/// value of the initializer of the variable v, evaluated as an evaluation
-/// nested in this one.
+/// int __builtin_ti_test_generic2(^^e [, fallback]) (-fti-test-hooks,
+/// G6-NESTED): evaluates, as an evaluation nested in this one, the initializer
+/// of the variable e, or a call e() of the function e without parameters. If
+/// the nested evaluation fails and \p fallback is given, the hook gives
+/// fallback and drops the nested evaluation's notes: a caller that handles
+/// the failure and goes on (as native code may with invoke).
 bool clang::interp::interpretNestedEvaluationTestHook(InterpState &S,
                                                       CodePtr OpPC,
                                                       const CallExpr *Call) {
+  std::optional<llvm::APSInt> Fallback;
+  if (Call->getNumArgs() == 2) {
+    PrimType FT = *S.getContext().classify(Call->getArg(1));
+    INT_TYPE_SWITCH(FT, { Fallback = S.Stk.pop<T>().toAPSInt(); });
+  }
   ReflectionValue R = S.Stk.pop<Reflect>().getValue();
-  const auto *VD =
-      R.isDeclaration() ? dyn_cast<VarDecl>(R.getDecl()) : nullptr;
-  const Expr *Init = VD ? VD->getAnyInitializer() : nullptr;
-  if (!Init) {
+  const Decl *D = R.isDeclaration() ? R.getDecl() : nullptr;
+  const Expr *E = nullptr;
+  if (const auto *VD = dyn_cast_if_present<VarDecl>(D)) {
+    E = VD->getAnyInitializer();
+  } else if (const auto *FD = dyn_cast_if_present<FunctionDecl>(D);
+             FD && FD->getNumParams() == 0 && !isa<CXXMethodDecl>(FD)) {
+    // The call e(), built here: the nodes stay in the ASTContext.
+    ASTContext &AC = S.getASTContext();
+    auto *F = const_cast<FunctionDecl *>(FD);
+    SourceLocation Loc = Call->getExprLoc();
+    auto *Ref = DeclRefExpr::Create(AC, NestedNameSpecifierLoc(),
+                                    SourceLocation(), F,
+                                    /*RefersToEnclosingVariableOrCapture=*/false,
+                                    Loc, F->getType(), VK_LValue);
+    auto *Fn = ImplicitCastExpr::Create(
+        AC, AC.getPointerType(F->getType()), CK_FunctionToPointerDecay, Ref,
+        nullptr, VK_PRValue, FPOptionsOverride());
+    E = CallExpr::Create(AC, Fn, {}, F->getCallResultType(),
+                         Expr::getValueKindForType(F->getReturnType()), Loc,
+                         FPOptionsOverride());
+  }
+  if (!E) {
     S.FFDiag(Call, diag::note_ti_test_hook)
-        << "generic2 takes a reflection of a variable with an initializer";
+        << "generic2 takes a reflection of a variable with an initializer or "
+           "of a function without parameters";
     return false;
   }
+  SmallVectorImpl<PartialDiagnosticAt> *Notes = S.getEvalStatus().Diag;
+  size_t NotesBefore = Notes ? Notes->size() : 0;
   APValue Value;
-  if (!evaluateNested(S, Init, ConstantExprKind::Normal, Value))
-    return false;
+  if (!evaluateNested(S, E, ConstantExprKind::Normal, Value)) {
+    if (!Fallback)
+      return false;
+    if (Notes)
+      Notes->truncate(NotesBefore);
+    Value = APValue(*Fallback);
+  }
   OptPrimType RetT = S.getContext().classify(Call);
   if (!Value.isInt() || !RetT || !isIntegerType(*RetT)) {
     S.FFDiag(Call, diag::note_ti_test_hook)
-        << "generic2 takes a variable of integer type";
+        << "generic2 evaluates to an integer";
     return false;
   }
   pushInteger(S, Value.getInt(), Call->getType(), *RetT);

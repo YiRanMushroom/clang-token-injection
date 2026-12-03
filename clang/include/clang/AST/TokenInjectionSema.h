@@ -59,6 +59,26 @@ public:
                               SourceLocation Loc) = 0;
 
   ///@}
+
+  /// \name Frames of nested evaluations
+  ///
+  /// An evaluation started from inside a running one (a builtin evaluating
+  /// another expression, interp::evaluateNested) gets its own journal frame,
+  /// opened and closed within the builtin call, so that a nested evaluation
+  /// that fails is undone even if the enclosing one goes on.
+  ///@{
+
+  /// Opens the frame of a nested evaluation inside the innermost open frame
+  /// and returns its depth.
+  virtual unsigned openNestedFrame() = 0;
+
+  /// Closes the innermost frame, of depth \p Depth, opened by
+  /// openNestedFrame(). If \p Commit (the nested evaluation succeeded), its
+  /// effects join the enclosing frame; otherwise they are undone at once, in
+  /// reverse order.
+  virtual void closeNestedFrame(unsigned Depth, bool Commit) = 0;
+
+  ///@}
 };
 
 } // namespace clang
