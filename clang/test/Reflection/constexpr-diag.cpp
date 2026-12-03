@@ -9,8 +9,8 @@
 // and (kind, tag, tag_len, msg, msg_len).
 //
 // Adapted in part from brevzin/llvm-project@f5231523
-// (clang/test/SemaCXX/constexpr-diag.cpp). The rest of that test needs
-// constexpr-erroneous evaluations in Sema (R12-ERR).
+// (clang/test/SemaCXX/constexpr-diag.cpp); that test itself is
+// SemaCXX/constexpr-diag.cpp.
 
 #include <meta>
 
@@ -88,21 +88,32 @@ constexpr bool bad_kind() {
 static_assert(bad_kind()); // expected-error {{static assertion expression is not an integral constant expression}} \
                            // expected-note {{in call to 'bad_kind()'}}
 
-// An error ends the evaluation: nothing after it is reported.
-// FIXME: R12-ERR: the evaluation is constexpr-erroneous and must not be
-// diagnosed again as non-constant (the error and the 'ended by' note).
+// An error ends the evaluation: nothing after it is reported. The evaluation
+// is constexpr-erroneous: the variable is invalid, not diagnosed again as
+// non-constant, and neither are its uses.
 constexpr int stops(int a) {
   __builtin_constexpr_diag(0, "", 0, "before", 6); // expected-note {{constexpr message: before}}
   if (a == 0) {
-    __builtin_constexpr_diag(2, "first", 5, "first error", 11); // expected-error {{constexpr message with tag 'first': first error}} \
-                                                                 // expected-note {{constant evaluation ended by the error above}}
+    __builtin_constexpr_diag(2, "first", 5, "first error", 11); // expected-error {{constexpr message with tag 'first': first error}}
     __builtin_constexpr_diag(2, "second", 6, "second error", 12);
     __builtin_constexpr_diag(0, "", 0, "after", 5);
   }
   return a;
 }
-constexpr int bad = stops(0); // expected-error {{constexpr variable 'bad' must be initialized by a constant expression}} \
-                              // expected-note {{in call to 'stops(0)'}}
+constexpr int bad = stops(0);
+static_assert(bad == 0);
+
+// The library's error, from an immediate invocation: reported once per
+// evaluation, at the call in user code; for a constexpr variable not again by
+// the immediate invocation in its initializer.
+consteval int lib_error(int a) {
+  if (a < 0)
+    std::consteval_error_str("lib-err", "negative"); // expected-error 2 {{constexpr message with tag 'lib-err': negative}}
+  return a;
+}
+static_assert(lib_error(1) == 1);
+static_assert(lib_error(-1) == -1);
+constexpr int lib_bad = lib_error(-1);
 
 // Arity and argument types are checked.
 void check_args(int i) {

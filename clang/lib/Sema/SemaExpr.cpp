@@ -43,6 +43,7 @@
 #include "clang/Lex/LiteralSupport.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/AnalysisBasedWarnings.h"
+#include "clang/Sema/ConstexprErroneous.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/DelayedDiagnostic.h"
 #include "clang/Sema/Designator.h"
@@ -18760,6 +18761,11 @@ Sema::VerifyIntegerConstantExpression(Expr *E, llvm::APSInt *Result,
     return E;
   }
 
+  // A constexpr-erroneous evaluation has already been diagnosed (P2758;
+  // brevzin/llvm-project@b451ec14).
+  if (isConstexprErroneous(Notes))
+    return ExprError();
+
   // If our only note is the usual "invalid subexpression" note, just point
   // the caret at its location rather than producing an essentially
   // redundant note.
@@ -19162,6 +19168,10 @@ static void EvaluateAndDiagnoseImmediateInvocation(
                                          ConstantExprKind::ImmediateInvocation);
   if (!Result || !Notes.empty()) {
     SemaRef.FailedImmediateInvocations.insert(CE);
+    // A constexpr-erroneous evaluation has already been diagnosed (P2758;
+    // brevzin/llvm-project@b451ec14).
+    if (isConstexprErroneous(Notes))
+      return;
     Expr *InnerExpr = CE->getSubExpr()->IgnoreImplicit();
     if (auto *FunctionalCast = dyn_cast<CXXFunctionalCastExpr>(InnerExpr))
       InnerExpr = FunctionalCast->getSubExpr()->IgnoreImplicit();

@@ -39,6 +39,7 @@
 #include "clang/Lex/ModuleLoader.h" // TODO: Sema shouldn't depend on Lex
 #include "clang/Lex/Preprocessor.h" // Included for isCodeCompletionEnabled()
 #include "clang/Sema/CXXFieldCollector.h"
+#include "clang/Sema/ConstexprErroneous.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/DelayedDiagnostic.h"
 #include "clang/Sema/Initialization.h"
@@ -15181,6 +15182,39 @@ void Sema::addLifetimeBoundToImplicitThis(CXXMethodDecl *MD) {
       FTL.setParam(I, MD->getParamDecl(I));
 }
 
+// Constexpr-erroneous initializers (P2758): adapted from
+// brevzin/llvm-project@b451ec14 (clang/lib/Sema/SemaDecl.cpp).
+
+/// The immediate invocations within \p S.
+static void
+collectImmediateInvocations(Stmt *S,
+                            llvm::SmallPtrSetImpl<ConstantExpr *> &Found) {
+  if (!S)
+    return;
+  if (auto *CE = dyn_cast<ConstantExpr>(S); CE && CE->isImmediateInvocation())
+    Found.insert(CE);
+  for (Stmt *Child : S->children())
+    collectImmediateInvocations(Child, Found);
+}
+
+/// Drops the pending immediate invocations within the initializer \p Init,
+/// whose evaluation was constexpr-erroneous: that evaluation evaluated them,
+/// and reported the error, so they need not be evaluated (and the error
+/// reported) again when the expression evaluation context ends.
+static void discardImmediateInvocationsIn(Sema &S, Expr *Init) {
+  auto &Candidates = S.ExprEvalContexts.back().ImmediateInvocationCandidates;
+  if (Candidates.empty())
+    return;
+  llvm::SmallPtrSet<ConstantExpr *, 4> InInit;
+  collectImmediateInvocations(Init, InInit);
+  llvm::erase_if(Candidates, [&](Sema::ImmediateInvocationCandidate C) {
+    if (!InInit.contains(C.getPointer()))
+      return false;
+    S.FailedImmediateInvocations.insert(C.getPointer());
+    return true;
+  });
+}
+
 void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
   if (var->isInvalidDecl()) return;
 
@@ -15395,7 +15429,13 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
         SProxy.commitEffects();
     }
 
-    if (HasConstInit) {
+    if (!HasConstInit && isConstexprErroneous(Notes)) {
+      // The initialization is constexpr-erroneous, which has already been
+      // diagnosed: it is not dynamic initialization, nor a non-constant
+      // initializer to diagnose, but an invalid one.
+      var->setInvalidDecl();
+      discardImmediateInvocationsIn(*this, Init);
+    } else if (HasConstInit) {
       // FIXME: Consider replacing the initializer with a ConstantExpr.
     } else if (var->isConstexpr()) {
       SourceLocation DiagLoc = var->getLocation();

@@ -73,5 +73,5 @@ static_assert(count<A, B>() == 2);
 
 template <template <class> class... TT>
 consteval info unexpanded() {
-  return ^^TT; // expected-error {{expression contains unexpanded parameter pack TT}}
+  return ^^TT; // expected-error {{expression contains unexpanded parameter pack 'TT'}}
 }
