@@ -42,8 +42,10 @@
 #include "clang/AST/OptionalDiagnostic.h"
 #include "clang/AST/Reflection.h"
 #include "clang/Basic/DiagnosticMeta.h"
+#include "clang/Basic/PartialDiagnostic.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
+#include <optional>
 #include <string>
 
 namespace clang {
@@ -103,6 +105,10 @@ class MetaContext {
   const CallExpr *Call;
   unsigned BuiltinID;
   EvaluatorKind Kind;
+  /// Whether fail() records its error as a thrown exception (P3560).
+  bool ThrowFailures = false;
+  /// The error recorded by fail() when ThrowFailures is set.
+  std::optional<PartialDiagnostic> Failure;
 
 protected:
   MetaContext(interp::State &S, const CallExpr *Call, unsigned BuiltinID,
@@ -133,16 +139,29 @@ public:
   MetaSema *requireMetaSema();
 
   /// The error funnel: every error of a metafunction is reported through
-  /// fail(), after which the metafunction returns false. Today the error is a
-  /// note explaining why the call is not a constant expression. P3560
-  /// (std::meta::exception, R10) turns it into a thrown exception: fail()
-  /// then records the exception and the adapters throw it when the core
-  /// returns false.
+  /// fail(), after which the metafunction returns false. By default the error
+  /// is a note explaining why the call is not a constant expression. When the
+  /// adapter has called setThrowFailures() (P3560, R10C: the bytecode
+  /// interpreter with C++26 exceptions and the thrower of <meta>), fail()
+  /// records the first error of the call instead, and the adapter throws it
+  /// as a std::meta::exception when the core returns false.
   OptionalDiagnostic fail(unsigned DiagID);
-  /// fail(note_meta_not_implemented) << this builtin.
+  /// Fails the evaluation with a note even in throw mode: for limits of this
+  /// implementation, which are not errors of the program.
+  OptionalDiagnostic failHard(unsigned DiagID);
+  /// failHard(note_meta_not_implemented) << this builtin.
   bool failNotImplemented();
-  /// fail(note_meta_unsupported_by_evaluator) << this builtin.
+  /// failHard(note_meta_unsupported_by_evaluator) << this builtin.
   bool failUnsupported();
+  /// Makes fail() record its error for the adapter to throw.
+  void setThrowFailures() { ThrowFailures = true; }
+  /// The error fail() recorded in throw mode, or null.
+  const PartialDiagnostic *getThrownFailure() const {
+    return Failure ? &*Failure : nullptr;
+  }
+  /// Reports the recorded error as the note fail() gives outside throw mode
+  /// (when the adapter cannot throw it).
+  void reportThrownFailure();
 
   /// Reads the element \p Index (relative to the pointer) of the array that
   /// pointer argument \p ArgNo points into, as a prvalue of the pointee type.
