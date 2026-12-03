@@ -33,6 +33,7 @@
 #include "clang/AST/SpliceSpecifier.h"
 #include "clang/Basic/DiagnosticSema.h"
 #include "clang/Sema/DeclSpec.h"
+#include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/MandatedEvaluation.h"
@@ -69,7 +70,12 @@ SpliceSpecifier *SemaReflection::BuildSpliceSpecifier(
   if (Operand->containsErrors())
     return nullptr;
   if (!Operand->isTypeDependent()) {
-    // A converted constant expression of type std::meta::info.
+    // A converted constant expression of type std::meta::info, and a
+    // full-expression ([intro.execution]): the conversion (a consteval
+    // conversion function of a temporary, say) is checked in a constant
+    // context and its cleanups stay inside the operand.
+    EnterExpressionEvaluationContext ConstantEvaluated(
+        SemaRef, Sema::ExpressionEvaluationContext::ConstantEvaluated);
     QualType T = Operand->getType();
     if (!Ctx.hasSameUnqualifiedType(T, Ctx.MetaInfoTy)) {
       if (!T->isRecordType()) {
@@ -84,6 +90,10 @@ SpliceSpecifier *SemaReflection::BuildSpliceSpecifier(
       Operand = Converted.get();
     }
     ExprResult R = SemaRef.DefaultLvalueConversion(Operand);
+    if (!R.isInvalid())
+      R = SemaRef.ActOnFinishFullExpr(R.get(), Operand->getExprLoc(),
+                                      /*DiscardedValue=*/false,
+                                      /*IsConstexpr=*/true);
     if (R.isInvalid())
       return nullptr;
     Operand = R.get();

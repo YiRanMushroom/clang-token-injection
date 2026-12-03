@@ -228,3 +228,17 @@ V<[:^^k:]> e4; // expected-error {{unparenthesized splice expression cannot be u
 V<([:^^k:])> ok4;
 template <info R> void f(V<[:R:]>); // expected-error {{unparenthesized splice expression cannot be used as a template argument}}
 } // namespace errors
+
+namespace operand_full_expression {
+// The operand is a full-expression: the temporary and the consteval
+// conversion leave no cleanups in the function (as GCC; GCC test init1).
+struct X {
+  consteval operator decltype(^^int)() const { return ^^int; }
+};
+void h() {
+  typename [: X{} :] j = 0;
+  (void)j;
+}
+template <class T> void ht() { typename [: T{} :] j = 0; (void)j; }
+template void ht<X>();
+} // namespace operand_full_expression
