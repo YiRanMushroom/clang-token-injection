@@ -60,6 +60,15 @@ void useNested() {
 }
 static_assert(bump(3) == 2);
 
+// A nested invocation under an implicit conversion, not in an initializer
+// position (the operand of +): evaluated once, by the outer one.
+consteval long idl(long c) { return c; }
+void useNestedConv() {
+  long n = idl(bump(4) + 1L);
+  (void)n;
+}
+static_assert(bump(4) == 2);
+
 // The value does not fit: the narrowing check sees the stored value.
 consteval int big() { return __builtin_ti_test_count(2) + 999; }
 void useBig() {
