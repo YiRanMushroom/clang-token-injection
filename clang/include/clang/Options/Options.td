@@ -4251,6 +4251,12 @@ def fnative_macro_lib_EQ : Joined<["-"], "fnative-macro-lib=">, Group<f_Group>,
            "(implies -fnative-call)">,
   MarshallingInfoStringVector<LangOpts<"NativeMacroLibs">>,
   ShouldParseIf<cplusplus.KeyPath>;
+def fnative_macro_path_EQ : Joined<["-"], "fnative-macro-path=">,
+  Group<f_Group>, MetaVarName<"<dir>">,
+  HelpText<"Search <dir> for the native macro libraries that "
+           "std::meta::require_native_library and imported modules name "
+           "(implies -fnative-call)">,
+  MarshallingInfoStringVector<PreprocessorOpts<"NativeMacroPaths">>;
 } // let Visibility = [ClangOption, CC1Option]
 def fti_test_hooks : Flag<["-"], "fti-test-hooks">,
   Visibility<[CC1Option]>,

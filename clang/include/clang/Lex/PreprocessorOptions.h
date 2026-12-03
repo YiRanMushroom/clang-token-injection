@@ -81,6 +81,11 @@ public:
   std::vector<std::string> Includes;
   std::vector<std::string> MacroIncludes;
 
+  /// Directories searched for native macro libraries named by
+  /// std::meta::require_native_library and by imported modules
+  /// (-fnative-macro-path=, token injection).
+  std::vector<std::string> NativeMacroPaths;
+
   /// Perform extra checks when loading PCM files for mutable file systems.
   bool ModulesCheckRelocated = true;
 
