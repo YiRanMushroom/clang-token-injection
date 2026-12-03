@@ -52,21 +52,41 @@ MetaSema *MetaContext::getMetaSema() const {
 MetaSema *MetaContext::requireMetaSema() {
   if (MetaSema *MS = getMetaSema())
     return MS;
-  fail(diag::note_meta_requires_sema) << getBuiltinName();
+  failHard(diag::note_meta_requires_sema) << getBuiltinName();
   return nullptr;
 }
 
 OptionalDiagnostic MetaContext::fail(unsigned DiagID) {
+  if (!ThrowFailures)
+    return failHard(DiagID);
+  // Only the first error of a call becomes the exception.
+  if (Failure)
+    return OptionalDiagnostic();
+  Failure.emplace(DiagID, getASTContext().getDiagAllocator());
+  return OptionalDiagnostic(&*Failure);
+}
+
+OptionalDiagnostic MetaContext::failHard(unsigned DiagID) {
   return S.FFDiag(Call, DiagID);
 }
 
+void MetaContext::reportThrownFailure() {
+  assert(Failure && "no recorded failure");
+  failHard(Failure->getDiagID());
+  // State::diag puts the new note first; give it the recorded arguments.
+  if (auto *Notes = S.getEvalStatus().Diag;
+      Notes && !Notes->empty() &&
+      (*Notes)[0].second.getDiagID() == Failure->getDiagID())
+    (*Notes)[0].second = *Failure;
+}
+
 bool MetaContext::failNotImplemented() {
-  fail(diag::note_meta_not_implemented) << getBuiltinName();
+  failHard(diag::note_meta_not_implemented) << getBuiltinName();
   return false;
 }
 
 bool MetaContext::failUnsupported() {
-  fail(diag::note_meta_unsupported_by_evaluator)
+  failHard(diag::note_meta_unsupported_by_evaluator)
       << getBuiltinName() << (Kind == EvaluatorKind::Bytecode);
   return false;
 }

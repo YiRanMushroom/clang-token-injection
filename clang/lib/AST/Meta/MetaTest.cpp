@@ -74,6 +74,11 @@ bool meta::evaluateMetaTest(unsigned BuiltinID, MetaContext &Ctx,
   Handled = true;
   switch (BuiltinID) {
   case Builtin::BI__builtin_meta_test_info:
+    // A reflection of a namespace violates its precondition: tests the error
+    // funnel (a note, or std::meta::exception with C++26 exceptions; R10C).
+    if (ReflectionValue R = Args[0].getValue().getReflection();
+        R.getKind() == ReflectionKind::Namespace)
+      return failExpectedReflection(Ctx, "a type or a declaration", R);
     Result = Args[0].getValue();
     return true;
   case Builtin::BI__builtin_meta_test_int:

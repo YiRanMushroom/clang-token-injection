@@ -6659,6 +6659,12 @@ bool Compiler<Emitter>::VisitBuiltinCallExpr(const CallExpr *E,
   if (!this->emitCallBI(E, BuiltinID, E))
     return false;
 
+  // R10C: a metafunction throws std::meta::exception on error.
+  if (Ctx.ExceptionsEnabled &&
+      ASTCtx.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID) &&
+      !this->emitCallCatchEpilog(E))
+    return false;
+
   if (DiscardResult && !ReturnType->isVoidType())
     return this->emitPop(ReturnT.value_or(PT_Ptr), E);
 

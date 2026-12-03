@@ -11,8 +11,8 @@
 // APValue result back into a stack value. The classic adapter is in
 // ExprConstant.cpp.
 //
-// Sections: arguments and results of the calling convention (R0); class
-// values (G6, below).
+// Sections: arguments and results of the calling convention (R0); errors
+// thrown as std::meta::exception (R10C); class values (G6, below).
 //
 //===----------------------------------------------------------------------===//
 
@@ -26,6 +26,7 @@
 #include "Program.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Expr.h"
+#include "llvm/ADT/SmallString.h"
 
 using namespace clang;
 using namespace clang::interp;
@@ -134,6 +135,81 @@ static bool pushPointer(InterpState &S, const APValue &V) {
   return false;
 }
 
+//===----------------------------------------------------------------------===//
+// R10C: metafunction errors thrown as std::meta::exception (P3560)
+//===----------------------------------------------------------------------===//
+
+/// The thrower <meta> provides for the metafunction errors:
+///   namespace std::meta {
+///   consteval void __throw_meta_exception(const char8_t *what, size_t len,
+///                                         info from);
+///   }
+/// which throws std::meta::exception(u8string_view(what, len), from). Null if
+/// it is not declared with that signature or has no definition.
+static const FunctionDecl *findMetaExceptionThrower(ASTContext &C) {
+  auto FindNamespace = [&](const DeclContext *DC,
+                           StringRef Name) -> const NamespaceDecl * {
+    for (const NamedDecl *ND : DC->lookup(&C.Idents.get(Name)))
+      if (const auto *NS = dyn_cast<NamespaceDecl>(ND))
+        return NS;
+    return nullptr;
+  };
+  const NamespaceDecl *Std = FindNamespace(C.getTranslationUnitDecl(), "std");
+  const NamespaceDecl *Meta = Std ? FindNamespace(Std, "meta") : nullptr;
+  if (!Meta)
+    return nullptr;
+  for (const NamedDecl *ND :
+       Meta->lookup(&C.Idents.get("__throw_meta_exception"))) {
+    const auto *FD = dyn_cast<FunctionDecl>(ND);
+    if (!FD || FD->getNumParams() != 3)
+      continue;
+    QualType What = FD->getParamDecl(0)->getType();
+    if (!What->isPointerType() || !What->getPointeeType()->isChar8Type() ||
+        !FD->getParamDecl(1)->getType()->isIntegerType() ||
+        !FD->getParamDecl(2)->getType()->isMetaInfoType())
+      continue;
+    const FunctionDecl *Def = nullptr;
+    if (FD->hasBody(Def))
+      return Def;
+  }
+  return nullptr;
+}
+
+/// Throws the error \p Failure of the metafunction call through the thrower:
+/// what() is the text of the note the error would otherwise be, from() the
+/// function that called the builtin (the metafunction of <meta>). The call
+/// epilog the compiler emits after a metafunction builtin then unwinds. Without
+/// a thrower the error stays the note.
+static bool throwMetaFailure(InterpState &S, CodePtr OpPC,
+                             meta::MetaContext &MetaCtx,
+                             const PartialDiagnostic &Failure) {
+  ASTContext &C = MetaCtx.getASTContext();
+  const FunctionDecl *Thrower = findMetaExceptionThrower(C);
+  const Function *Func =
+      Thrower ? S.getContext().getOrCreateFunction(Thrower) : nullptr;
+  QualType LenTy = Thrower ? Thrower->getParamDecl(1)->getType() : QualType();
+  OptPrimType LenT = Thrower ? S.getContext().classify(LenTy) : std::nullopt;
+  if (!Func || !LenT) {
+    MetaCtx.reportThrownFailure();
+    return false;
+  }
+
+  SmallString<128> What;
+  Failure.EmitToString(C.getDiagnostics(), What);
+  ReflectionValue From;
+  if (const Function *Caller = S.Current->getFunction())
+    if (const FunctionDecl *FD = Caller->getDecl())
+      From = makeDeclReflection(C, FD);
+
+  if (!pushPointer(S, MetaCtx.makeStaticString(What, C.Char8Ty)))
+    return false;
+  pushInteger(S, llvm::APSInt::getUnsigned(What.size()), LenTy, *LenT);
+  S.Stk.push<Reflect>(Reflect(From));
+  if (!Call(S, OpPC, Func, 0))
+    return false;
+  return S.ThrownValue && S.ThrownValue->Active && !S.ThrownValue->Caught;
+}
+
 bool clang::interp::InterpretMetaBuiltin(InterpState &S, CodePtr OpPC,
                                          const CallExpr *Call,
                                          unsigned BuiltinID) {
@@ -168,9 +244,15 @@ bool clang::interp::InterpretMetaBuiltin(InterpState &S, CodePtr OpPC,
     Args.emplace_back(Call->getArg(I), std::move(Values[I]));
 
   BytecodeMetaContext MetaCtx(S, OpPC, Call, BuiltinID, Ptrs);
+  // R10C: with C++26 exceptions, errors are thrown as std::meta::exception.
+  if (Ctx.ExceptionsEnabled && !S.checkingPotentialConstantExpression())
+    MetaCtx.setThrowFailures();
   APValue Result;
-  if (!meta::evaluate(BuiltinID, MetaCtx, Args, Result))
+  if (!meta::evaluate(BuiltinID, MetaCtx, Args, Result)) {
+    if (const PartialDiagnostic *Failure = MetaCtx.getThrownFailure())
+      return throwMetaFailure(S, OpPC, MetaCtx, *Failure);
     return false;
+  }
 
   // Push the result.
   QualType RT = Call->getType();
