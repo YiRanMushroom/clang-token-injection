@@ -54,6 +54,19 @@ static_assert(usesNotConstant() == 0); // expected-error {{static assertion expr
 // The hook's own checks.
 int notReflection = __builtin_ti_test_generic2(1); // expected-error {{token injection test hook: generic2 takes a reflection}}
 
+// A failure that the caller handles, from undefined behaviour (null pointer
+// dereference, signed overflow): the parent is still a constant expression.
+consteval int nullDeref() {
+  int *p = nullptr;
+  return *p;
+}
+consteval int overflow() {
+  int x = 2147483647;
+  return x + 1;
+}
+static_assert(__builtin_ti_test_generic2(^^nullDeref, -1) == -1);
+static_assert(__builtin_ti_test_generic2(^^overflow, -2) == -2);
+
 // A call e() of a function without parameters.
 consteval int fortyTwo() { return 42; }
 static_assert(__builtin_ti_test_generic2(^^fortyTwo) == 42);

@@ -13,6 +13,7 @@
 #include "CheckExprLifetime.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/DeclObjC.h"
+#include "clang/AST/DynamicRecursiveASTVisitor.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/ExprObjC.h"
@@ -31,6 +32,7 @@
 #include "clang/Sema/SemaBPF.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaObjC.h"
+#include "clang/Sema/SemaProxy.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/PointerIntPair.h"
@@ -7788,7 +7790,7 @@ static void DiagnoseNarrowingInInitList(Sema &S,
                                         const ImplicitConversionSequence &ICS,
                                         QualType PreNarrowingType,
                                         QualType EntityType,
-                                        const Expr *PostInit);
+                                        Expr *PostInit);
 
 static void CheckC23ConstexprInitConversion(Sema &S, QualType FromType,
                                             QualType ToType, Expr *Init);
@@ -9966,11 +9968,106 @@ static NarrowingKind getNarrowingKindWithEmbedExpanded(
   return NK_Not_Narrowing;
 }
 
+/// Token injection: the operand of a narrowing check may need effects (a
+/// consteval call that adds a member, say). The plain evaluation in
+/// StandardConversionSequence::getNarrowingKind has no SemaProxy, refuses
+/// them and reports a non-constant operand. Returns an expression holding the
+/// operand's value for a second check, or null.
+///
+/// The pending immediate invocations of the operand (in the current
+/// evaluation context) are evaluated now, exactly once, as
+/// HandleImmediateInvocations would evaluate them later, and keep their
+/// values: the later handling reads the stored value, and
+/// RemoveNestedImmediateInvocation keeps an evaluated invocation nested in
+/// another one. The operand is then evaluated with a SemaProxy whose effects
+/// are undone: in a constant-evaluated context (a static_assert, a consteval
+/// function body) the enclosing evaluation applies them, once, in order.
+static Expr *evaluateNarrowingOperandWithEffects(Sema &S, Expr *PostInit) {
+  if (S.RebuildingImmediateInvocation)
+    return nullptr;
+
+  // The operand before the conversions of the narrowing (the casts that
+  // IgnoreNarrowingConversion in SemaOverload.cpp skips).
+  auto IsNarrowingCast = [](CastKind K) {
+    switch (K) {
+    case CK_NoOp:
+    case CK_IntegralCast:
+    case CK_IntegralToBoolean:
+    case CK_IntegralToFloating:
+    case CK_BooleanToSignedIntegral:
+    case CK_FloatingToIntegral:
+    case CK_FloatingToBoolean:
+    case CK_FloatingCast:
+      return true;
+    default:
+      return false;
+    }
+  };
+  Expr *Operand = PostInit;
+  for (auto *ICE = dyn_cast<ImplicitCastExpr>(Operand);
+       ICE && IsNarrowingCast(ICE->getCastKind());
+       ICE = dyn_cast<ImplicitCastExpr>(Operand))
+    Operand = ICE->getSubExpr();
+  if (Operand->isValueDependent() || !Operand->isPRValue() ||
+      isa<EmbedExpr>(Operand->IgnoreParenImpCasts()))
+    return nullptr;
+
+  // The outermost pending immediate invocations of the operand, in order.
+  struct PendingInvocations : DynamicRecursiveASTVisitor {
+    SmallVector<ConstantExpr *, 2> Found;
+    bool TraverseConstantExpr(ConstantExpr *E) override {
+      if (E->isImmediateInvocation() && !E->hasAPValueResult()) {
+        Found.push_back(E);
+        return true;
+      }
+      return DynamicRecursiveASTVisitor::TraverseConstantExpr(E);
+    }
+    bool TraverseLambdaExpr(LambdaExpr *) override { return true; }
+  } Pending;
+  Pending.TraverseStmt(Operand);
+  auto &Candidates = S.ExprEvalContexts.back().ImmediateInvocationCandidates;
+  for (ConstantExpr *CE : Pending.Found) {
+    if (llvm::none_of(Candidates, [CE](Sema::ImmediateInvocationCandidate C) {
+          return C.getPointer() == CE && !C.getInt();
+        }))
+      continue;
+    // As EvaluateAndDiagnoseImmediateInvocation; a failure is left to it.
+    SmallVector<PartialDiagnosticAt, 8> Notes;
+    Expr::EvalResult Eval;
+    Eval.Diag = &Notes;
+    sema::EvalProxy SProxy(S);
+    if (CE->EvaluateAsMandatedConstantExpr(
+            Eval, S.Context, SProxy, ConstantExprKind::ImmediateInvocation) &&
+        Notes.empty()) {
+      SProxy.commitEffects();
+      CE->MoveIntoResult(Eval.Val, S.Context);
+    }
+  }
+  if (auto *CE = dyn_cast<ConstantExpr>(Operand))
+    return CE->hasAPValueResult() ? CE : nullptr;
+
+  SmallVector<PartialDiagnosticAt, 8> Notes;
+  Expr::EvalResult Eval;
+  Eval.Diag = &Notes;
+  {
+    // In a SFINAE context, the journal withdraws the diagnostics of the
+    // undone effects (EffectJournal::closeFrame); the evaluation that applies
+    // the effects reports them.
+    Sema::TentativeAnalysisScope Tentative(S);
+    sema::EvalProxy SProxy(S);
+    if (!Operand->EvaluateAsMandatedConstantExpr(Eval, S.Context, SProxy,
+                                                 ConstantExprKind::Normal) ||
+        !Notes.empty())
+      return nullptr;
+  }
+  return ConstantExpr::Create(S.Context, Operand, Eval.Val);
+}
+
 static void DiagnoseNarrowingInInitList(Sema &S,
                                         const ImplicitConversionSequence &ICS,
                                         QualType PreNarrowingType,
                                         QualType EntityType,
-                                        const Expr *PostInit) {
+                                        Expr *PostInit) {
   const StandardConversionSequence *SCS = nullptr;
   switch (ICS.getKind()) {
   case ImplicitConversionSequence::StandardConversion:
@@ -10002,8 +10099,13 @@ static void DiagnoseNarrowingInInitList(Sema &S,
   // C++11 [dcl.init.list]p7: Check whether this is a narrowing conversion.
   APValue ConstantValue;
   QualType ConstantType;
-  switch (getNarrowingKindWithEmbedExpanded(S, *SCS, PostInit, ConstantValue,
-                                            ConstantType)) {
+  NarrowingKind NK = getNarrowingKindWithEmbedExpanded(
+      S, *SCS, PostInit, ConstantValue, ConstantType);
+  if (NK == NK_Variable_Narrowing && S.getLangOpts().TokenInjection)
+    if (Expr *Evaluated = evaluateNarrowingOperandWithEffects(S, PostInit))
+      NK = SCS->getNarrowingKind(S.Context, Evaluated, ConstantValue,
+                                 ConstantType);
+  switch (NK) {
   case NK_Not_Narrowing:
   case NK_Dependent_Narrowing:
     // No narrowing occurred.
