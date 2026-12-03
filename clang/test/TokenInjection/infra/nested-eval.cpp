@@ -111,9 +111,8 @@ consteval int nestedThenFail() {
 struct F3 {
   int f;
   static constexpr int v = nestedThenFail();
-  // expected-error@-1 {{call to consteval function 'nestedThenFail' is not a constant expression}}
-  // expected-error@-2 {{constexpr variable 'v' must be initialized by a constant expression}}
+  // expected-error@-1 {{constexpr variable 'v' must be initialized by a constant expression}}
   // expected-note@#fail-nested 1+ {{dereferencing a null pointer}}
-  // expected-note@-4 1+ {{in call to}}
+  // expected-note@-3 1+ {{in call to}}
 };
 static_assert(sizeof(F3) == sizeof(int)); // x3 is gone

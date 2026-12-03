@@ -18,10 +18,9 @@ template <class C> consteval int add_bodies_then_fail() {
 }
 struct U1 {
   static constexpr int v = add_bodies_then_fail<U1>();
-  // expected-error@-1 {{call to consteval function 'add_bodies_then_fail<U1>' is not a constant expression}}
-  // expected-error@-2 {{constexpr variable 'v' must be initialized by a constant expression}}
-  // expected-note@#fail1 2 {{dereferencing a null pointer}}
-  // expected-note@-4 2 {{in call to}}
+  // expected-error@-1 {{constexpr variable 'v' must be initialized by a constant expression}}
+  // expected-note@#fail1 {{dereferencing a null pointer}}
+  // expected-note@-3 {{in call to}}
   int keep;
 };
 static_assert(sizeof(U1) == sizeof(int));
@@ -36,10 +35,9 @@ template <class C> consteval int add_friend_then_fail() {
 class Guarded {
   int secret = 1; // expected-note {{implicitly declared private here}}
   static constexpr int v = add_friend_then_fail<Guarded>();
-  // expected-error@-1 {{call to consteval function 'add_friend_then_fail<Guarded>' is not a constant expression}}
-  // expected-error@-2 {{constexpr variable 'v' must be initialized by a constant expression}}
-  // expected-note@#fail2 2 {{dereferencing a null pointer}}
-  // expected-note@-4 2 {{in call to}}
+  // expected-error@-1 {{constexpr variable 'v' must be initialized by a constant expression}}
+  // expected-note@#fail2 {{dereferencing a null pointer}}
+  // expected-note@-3 {{in call to}}
 };
 struct Spy {
   int peek(Guarded &g) { return g.secret; } // expected-error {{'secret' is a private member of 'Guarded'}}
@@ -55,10 +53,9 @@ template <class C> consteval int add_friend_function_then_fail() {
 }
 struct Befriending {
   static constexpr int v = add_friend_function_then_fail<Befriending>();
-  // expected-error@-1 {{call to consteval function 'add_friend_function_then_fail<Befriending>' is not a constant expression}}
-  // expected-error@-2 {{constexpr variable 'v' must be initialized by a constant expression}}
-  // expected-note@#fail3 2 {{dereferencing a null pointer}}
-  // expected-note@-4 2 {{in call to}}
+  // expected-error@-1 {{constexpr variable 'v' must be initialized by a constant expression}}
+  // expected-note@#fail3 {{dereferencing a null pointer}}
+  // expected-note@-3 {{in call to}}
 };
 int use_hidden = hidden_friend(Befriending{}); // expected-error {{use of undeclared identifier 'hidden_friend'}}
 
