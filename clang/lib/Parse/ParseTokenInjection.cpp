@@ -115,7 +115,11 @@ void TokenInjectionParser::injectAtBlock(const ConstevalBlockDecl *Block,
   if (Seq->empty())
     return;
   SmallVector<Token, 32> Toks(Seq->tokens());
-  P.PP.relocateInjectedTokens(Toks, Site, SrcMgr::ExpansionKind::Injection);
+  // The site is the start of the call (a point, as GCC's note): tokens
+  // written in its arguments, a literal passed to it, are injected tokens
+  // too, not macro call arguments that keep their place.
+  P.PP.relocateInjectedTokens(Toks, SourceRange(Site.getBegin()),
+                              SrcMgr::ExpansionKind::Injection);
   InjectionContext Ctx;
   Ctx.Loc = Site.getBegin();
   InjectedResult Result;
