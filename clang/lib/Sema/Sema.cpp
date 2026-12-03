@@ -21,6 +21,7 @@
 #include "clang/AST/DeclObjC.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/PrettyDeclStackTrace.h"
 #include "clang/AST/StmtCXX.h"
 #include "clang/Basic/DarwinSDKInfo.h"
@@ -3091,7 +3092,7 @@ static bool IsCPUDispatchCPUSpecificMultiVersion(const Expr *E) {
   if (const auto *UO = dyn_cast<UnaryOperator>(E))
     E = UO->getSubExpr();
 
-  if (const auto *ULE = dyn_cast<UnresolvedLookupExpr>(E)) {
+  if (const auto *ULE = dyn_cast<UnresolvedLookupExpr>(IgnoreSplices(E))) {
     if (ULE->getNumDecls() == 0)
       return false;
 
