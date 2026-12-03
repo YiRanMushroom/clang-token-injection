@@ -1,4 +1,4 @@
-// RUN: %clang_cc1 -std=c++26 -freflection -fsyntax-only -verify -Wunused-but-set-variable -Wtautological-pointer-compare %s -fexperimental-new-constant-interpreter
+// RUN: %clang_cc1 -std=c++26 -freflection -fsyntax-only -verify -Wunused-but-set-variable -Wtautological-pointer-compare -Wduplicate-enum -Wint-in-bool-context %s -fexperimental-new-constant-interpreter
 //
 // A resolved splice is the expression it designates (SPLICE-WRAP-3): code that
 // inspects the form of an expression sees through it. Behaviour as GCC.
@@ -69,3 +69,51 @@ bool f() {
   return &[:^^z:] != nullptr; // expected-warning {{comparison of address of 'z' not equal to a null pointer is always true}}
 }
 } // namespace null_compare
+
+namespace field_uninitialized {
+// Uses of a field before its initialization are found through splices.
+struct R {
+  struct Inner { constexpr int f() const { return 0; } };
+  int a;
+  Inner b;
+  R() : a(b.[:^^Inner::f:]()) {} // expected-warning {{field 'b' is uninitialized when used here}}
+};
+struct P { int num; P() {} P(int *) {} };
+struct Q {
+  P a;
+  Q() : a(&a.[:^^P::num:]) {} // expected-warning {{field 'a' is uninitialized when used here}}
+};
+// An assignment through a splice initializes the field.
+struct V {
+  int a, b, c;
+  V() : a(this->[:^^V::c:] = 5), b(c), c(a) {}
+};
+} // namespace field_uninitialized
+
+namespace call_dependent_arguments {
+// A call with dependent arguments is checked at instantiation, as for a name.
+int gi;
+template <class T> void h(T t) { [:^^gi:](t); }
+} // namespace call_dependent_arguments
+
+namespace enum_constant_in_bool {
+enum E { two = 2 };
+bool f(int n) { return n || [:^^two:]; } // expected-warning {{converting the enum constant to a boolean}}
+} // namespace enum_constant_in_bool
+
+namespace duplicate_enum {
+// 'Max = Count - 1' is the intended duplicate, also through a splice.
+enum F { F0, F1, FCount, FMax = [:^^FCount:] - 1 };
+} // namespace duplicate_enum
+
+namespace bytecode_direct_load {
+// The bytecode compiler loads a variable named directly or through a splice the
+// same way (the result for the name is an upstream FIXME: both should be
+// accepted, test/AST/ByteCode/literals.cpp switchInSE2).
+void f() {
+  static_assert(({ // expected-error {{not an integral constant expression}}
+    int i = 20; // expected-note {{declared here}} expected-note {{read of non-const variable}}
+    [:^^i:];
+  }) == 300);
+}
+} // namespace bytecode_direct_load

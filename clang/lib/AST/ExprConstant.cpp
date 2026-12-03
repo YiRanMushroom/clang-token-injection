@@ -46,6 +46,7 @@
 #include "clang/AST/ComparisonCategories.h"
 #include "clang/AST/CurrentSourceLocExprScope.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/InferAlloc.h"
 #include "clang/AST/OSLog.h"
 #include "clang/AST/OptionalDiagnostic.h"
@@ -7074,6 +7075,11 @@ static bool MaybeHandleUnionActiveMemberChange(EvalInfo &Info,
   //   define the set S(E) of subexpressions of E as follows:
   unsigned PathLength = LHS.Designator.Entries.size();
   for (const Expr *E = LHSExpr; E != nullptr;) {
+    // A resolved splice is the expression it designates.
+    if (const Expr *Sub = IgnoreSplices(E); Sub != E) {
+      E = Sub;
+      continue;
+    }
     //   -- If E is of the form A.B, S(E) contains the elements of S(A)...
     if (auto *ME = dyn_cast<MemberExpr>(E)) {
       auto *FD = dyn_cast<FieldDecl>(ME->getMemberDecl());

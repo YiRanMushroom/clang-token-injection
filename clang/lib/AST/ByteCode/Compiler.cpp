@@ -46,7 +46,7 @@ static bool isSideEffectFree(const Expr *E) {
   if (isa<IntegerLiteral, FloatingLiteral, CharacterLiteral,
           CXXBoolLiteralExpr>(E))
     return true;
-  if (isa<DeclRefExpr>(E))
+  if (isa<DeclRefExpr>(IgnoreSplices(E)))
     return true;
 
   return false;
@@ -520,7 +520,8 @@ bool Compiler<Emitter>::VisitCastExpr(const CastExpr *E) {
     // Try to load the value directly. This is purely a performance
     // optimization.
     if (SubExprT) {
-      if (const auto *DRE = dyn_cast<DeclRefExpr>(SubExpr)) {
+      // (A splice of the variable is the same load.)
+      if (const auto *DRE = dyn_cast<DeclRefExpr>(IgnoreSplices(SubExpr))) {
         const ValueDecl *D = DRE->getDecl();
         bool IsReference = D->getType()->isReferenceType();
 

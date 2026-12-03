@@ -17,6 +17,7 @@
 #include "CodeGenFunction.h"
 #include "ConstantEmitter.h"
 #include "TargetInfo.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/Basic/CodeGenOptions.h"
 #include "clang/Basic/OperatorKinds.h"
 #include "clang/CodeGen/CGFunctionInfo.h"
@@ -362,7 +363,7 @@ RValue CodeGenFunction::EmitCXXMemberOrOperatorMemberCallExpr(
     bool IsImplicitObjectCXXThis = IsWrappedCXXThis(IOA);
     if (IsImplicitObjectCXXThis)
       SkippedChecks.set(SanitizerKind::Alignment, true);
-    if (IsImplicitObjectCXXThis || isa<DeclRefExpr>(IOA))
+    if (IsImplicitObjectCXXThis || isa<DeclRefExpr>(IgnoreSplices(IOA)))
       SkippedChecks.set(SanitizerKind::Null, true);
   }
 
