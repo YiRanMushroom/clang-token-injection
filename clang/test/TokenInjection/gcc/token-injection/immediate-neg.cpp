@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/immediate-neg.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // project extension (milestones-r1.md M4) — errors in tokens given to immediate_injection: reported at the literal with a note at the call; what the rest of the block does afterwards
 // PROJECT DESIGN (milestones-r1.md M4).  Diagnostics follow §2.11 as for
 // queued injection (m3/inject-ill-formed.C): the error points into the

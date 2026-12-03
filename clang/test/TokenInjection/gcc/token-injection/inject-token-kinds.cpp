@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-token-kinds.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P4380R1 §2 — every kind of token the M2 library makes, through an injection: value tokens keep type and value, string values are literals, operators and punctuators are themselves, tokenize output parses like source, a local constexpr sequence can be interpolated in a consteval block
 

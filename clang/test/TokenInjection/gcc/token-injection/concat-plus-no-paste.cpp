@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/concat-plus-no-paste.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P4380R1 §2 — concatenation with + / += never pastes tokens: sequences operate after preprocessing, there is no `##`
 // (replaces the P3294R2-era not-planned/plus-operator.C; the interpolation

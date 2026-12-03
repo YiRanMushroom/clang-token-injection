@@ -1,68 +1,42 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/remove-use-neg.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
-// A use of a member after std::meta::remove removed it is diagnosed where it happens, with a note where it was removed: splicing a reflection formed before (in an NSDMI, a member function body, at namespace scope, also of a static data member, a member function and a nested class), an entity token in an injected token sequence naming it; a member function body or an NSDMI parsed at the closing brace that names it gets the ordinary lookup error, with a note about the removal.  Nothing is checked at the time of the removal.
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// Uses of members discarded by their own decorators (std::meta::discard):
+// the class is processed completely (member function bodies and default
+// member initializers are parsed as usual and may use the members), then
+// the members' names are unbound.  Since adversarial round 1 (rule 13) a
+// discarded member still exists: splicing a reflection formed before (of a
+// static data member, a member function, a nested class) or an entity
+// token naming one works; a name lookup does not find it, with a note
+// where it was removed.  A non-static data member cannot be discarded
+// (rule 7).
 // dg2lit: was { dg-prune-output "in token sequence injected here" }
 
 #include <meta>
 
 using namespace std::meta;
 
+consteval decorator_result dis (info) { return discard (); }
+
 struct C
 {
-  int p;
-  static int sp;
-  void f ();
-  struct N { };
-  static constexpr info rp = ^^p;
+  @dis int p;		// expected-error {{a non-static data member cannot be discarded}}
+  @dis static int sp;	// expected-note {{removed from 'C' here}}
+  @dis void f () { }
+  @dis struct N { };
   static constexpr info rsp = ^^sp;
   static constexpr info rf = ^^f;
   static constexpr info rn = ^^N;
-  consteval {
-    remove (^^C::p);  // expected-note {{removed here}}
-    remove (^^C::sp);  // expected-note {{removed here}}
-    remove (^^C::f);  // expected-note {{removed here}}
-    remove (^^C::N);  // expected-note {{removed here}}
-  }
-  int q = [: rp :];  // expected-error {{'C::p' was removed from 'C'}}
-  void h ()
-  {
-    (void) this->[: rp :];  // expected-error {{'C::p' was removed from 'C'}}
-    (void) [: rsp :];  // expected-error {{'C::sp' was removed from 'C'}}
-    [: rf :] ();  // expected-error {{'void C::f()' was removed from 'C'}}
-  }
+  void h () { (void) [: rsp :]; }
 };
 
-struct D
-{
-  int m;
-  int n;
-  static constexpr info rm = ^^m;
-  consteval { remove (^^D::m); }  // expected-note {{removed here}}
-  consteval { queue_injection (^^{ int k = \(rm); }); }  // expected-error {{'D::m' was removed from 'D'}}
-};
+typename [: C::rn :] gn;
+void k (C &c) { c.[: C::rf :] (); }
+int s = [: C::rsp :];
 
-struct E
-{
-  struct In { };
-  static constexpr info ri = ^^In;
-  consteval { remove (^^E::In); }  // expected-note {{removed here}}
-  consteval { queue_injection (^^{ \(ri) *p; }); }  // expected-error {{'struct E::In' was removed from 'E'}}
-};
+// An entity token in an injected token sequence.
+consteval { queue_injection (^^{ int k2 = sizeof (\(C::rn)); }); }
 
-struct F
-{
-  int a;
-  int b;
-  int c = b;  // expected-error {{'b' was not declared in this scope}}
-  int use () { return a; }  // expected-error {{'a' was not declared in this scope}}
-  int qual () { return F::a + this->a; }  // expected-error {{'a' is not a member of 'F'}}
-  // expected-error@-1 {{'struct F' has no member named 'a'}}
-  consteval {
-    remove (^^F::a);  // expected-note {{'F::a' was removed from 'F' here}}
-    remove (^^F::b);  // expected-note {{'F::b' was removed from 'F' here}}
-  }
-};
-
-constexpr info rp2 = C::rp;
-int g (C &c) { return c.[: rp2 :]; }  // expected-error {{'C::p' was removed from 'C'}}
-typename [: C::rn :] gn;  // expected-error {{'struct C::N' was removed from 'C'}}
+// A name lookup.
+int u = C::sp;		// expected-error {{'sp' is not a member of 'C'}}
+C::N cn;		// expected-error {{'N' in 'struct C' does not name a type}}

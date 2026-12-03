@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/template-function-template-nondependent-block.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2.3 — a consteval block inside a function template that depends on no template parameter
 // DECIDED (follows GCC): every consteval block written in a template is
 // evaluated once per instantiation, also when it depends on no template

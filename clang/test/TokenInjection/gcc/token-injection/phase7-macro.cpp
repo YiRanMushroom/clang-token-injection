@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/phase7-macro.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P3294R2 §4.3 — preprocessor macros are expanded before tokens are captured, and never afterwards
 

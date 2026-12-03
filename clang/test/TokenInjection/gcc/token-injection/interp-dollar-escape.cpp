@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/interp-dollar-escape.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §4.2 — \$e inside a literal is the ordinary identifier `$e` (one that starts with a dollar sign), not an interpolation
 // "If you specifically want an identifier which begins with a dollar sign,
 // you can escape it like \$e."

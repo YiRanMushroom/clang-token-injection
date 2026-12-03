@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-access-specifier.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2.5 — access specifiers in injected tokens stay in effect after the injection
 // The paper injects `public:` at the head of member sequences (§2.5, §2.7,
 // §2.8, §2.9): the label behaves exactly as if written in place.

@@ -35,7 +35,7 @@ consteval result sees_extra(std::meta::info spec) {
   return std::meta::keep();
 }
 template <class T>
-@sees_extra @add_member<T> struct Chained {
+@add_member<T> @sees_extra struct Chained {
   T v;
 };
 static_assert(std::is_same_v<decltype(Chained<long>::v), long>);

@@ -1,6 +1,10 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-dependent.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3.10, project form (macro_expr) — a macro_expr call that depends on a template parameter: the declaration is selected, and the impl evaluated, at instantiation
+// Round 3: the expression macros are declared as consteval name!(params) = impl;
+// (a receiver macro with this before its first parameter); the annotation
+// form [[=std::meta::macro_expr(^^impl)]] is tested by the other macro-expr-* tests.
 // PROJECT DESIGN (milestones-r1.md M8): "when the call depends on template
 // parameters, selecting the declaration and expanding are postponed to
 // instantiation (relies on M6's parsing during instantiation)".  This is the
@@ -21,12 +25,12 @@ consteval auto one_impl(seq receiver, seq) -> seq {
 struct LenLogger {
   int total = 0;
   constexpr int add(int n) { return total += n; }
-  [[=std::meta::macro_expr(^^len_impl)]] friend decltype(auto) debug(LenLogger&, std::string_view msg) = default;
+  consteval debug!(this LenLogger&, std::string_view msg) = len_impl;
 };
 struct CountLogger {
   int total = 0;
   constexpr int add(int n) { return total += n; }
-  [[=std::meta::macro_expr(^^one_impl)]] friend decltype(auto) debug(CountLogger&, std::string_view msg) = default;
+  consteval debug!(this CountLogger&, std::string_view msg) = one_impl;
 };
 
 // The object is type-dependent.
@@ -46,8 +50,8 @@ static_assert(lam(CountLogger{}) == 1);
 // An argument is type-dependent: free declarations, overloads, ADL.
 consteval auto i_impl(seq, seq args) -> seq { return ^^{ (static_cast<void>(\(args)), 'i') }; }
 consteval auto d_impl(seq, seq args) -> seq { return ^^{ (static_cast<void>(\(args)), 'd') }; }
-[[=std::meta::macro_expr(^^i_impl)]] decltype(auto) tag(int) = default;
-[[=std::meta::macro_expr(^^d_impl)]] decltype(auto) tag(double) = default;
+consteval tag!(int) = i_impl;
+consteval tag!(double) = d_impl;
 template <class T>
 constexpr char tag_of(T v) { return tag!(v); }
 static_assert(tag_of(1) == 'i');
@@ -56,29 +60,28 @@ static_assert(tag_of(1.0) == 'd');
 // The impl still receives the tokens as written in the template (`v`, `t`),
 // not anything substituted; its result is parsed in the instantiation.
 consteval auto ntok_impl(seq, seq args) -> seq { return ^^{ \(args.size()) }; }
-template <class T> [[=std::meta::macro_expr(^^ntok_impl)]] decltype(auto) ntok(T&&) = default;
+template <class T> consteval ntok!(T&&) = ntok_impl;
 template <class T>
 constexpr int tokens(T v) { return ntok!(v); }
 static_assert(tokens(0) == 1 and tokens(LenLogger{}) == 1);
 
-// Name lookup for the expansion of a dependent call happens where the
-// compiler instantiates (NOT two-phase: the tokens are parsed during the
-// instantiation, see KNOWN_ISSUES.md).  A non-dependent call is expanded at
-// the definition, unless it is in the rest of a block deferred by a
-// dependent call before it (rest-of-block deferral, 2026-12-02).
+// The expansion of a call is parsed at the instantiation (every call in a
+// block of a template waits with the rest of its block), but names are
+// looked up as of the definition; argument-dependent lookup is done at the
+// instantiation (round 3).
 constexpr int helper(long) { return 1; }
 consteval auto call_impl(seq, seq args) -> seq { return ^^{ helper(\(args)) }; }
-template <class T> [[=std::meta::macro_expr(^^call_impl)]] decltype(auto) call(T) = default;
+template <class T> consteval call!(T) = call_impl;
 template <class T>
 constexpr int uses_helper(T v) { return call!(v) + call!(0); }
 template <class T>
 constexpr int uses_helper2(T v) { int r = call!(0); return r + call!(v); }
 constexpr int helper(int) { return 2; }         // declared after the template
-static_assert(uses_helper(0L) == 3);            // the whole statement is deferred: helper(long) + helper(int)
-static_assert(uses_helper2(0L) == 2);           // `call!(0)` is before the deferred region: helper(long) twice
+static_assert(uses_helper(0L) == 2);            // looked up as of the definition: helper(long) twice
+static_assert(uses_helper2(0L) == 2);           // likewise
 
-// Not dependent: selected and expanded at the definition, even inside a
-// template; errors need no instantiation.
+// Round 3: not dependent, but in a template: waits for the instantiation;
+// a template that is not instantiated gets no diagnostic.
 template <class T>
 int never_instantiated() {
   LenLogger l;
@@ -99,7 +102,7 @@ consteval auto debug2(seq receiver, seq) -> seq { return ^^{ ((\(receiver)).tota
 struct HasDebug2 {
   int total = 0;
   constexpr int add(int n) { return total += n; }
-  [[=std::meta::macro_expr(^^one_impl)]] friend decltype(auto) debug2(HasDebug2&) = default;
+  consteval debug2!(this HasDebug2&) = one_impl;
 };
 template <class T>
 constexpr int which(T t) { return t.debug2!(); }
@@ -137,7 +140,7 @@ static_assert(a3<void>() == 'i');
 
 // Statement position; the result used.
 consteval auto get_impl(seq receiver, seq) -> seq { return ^^{ (\(receiver)).v }; }
-struct H { int v; [[=std::meta::macro_expr(^^get_impl)]] friend decltype(auto) get(const H&) = default; };
+struct H { int v; consteval get!(this const H&) = get_impl; };
 template <class T> constexpr int a5(T t) { t.get!(); return t.get!() + 1; }
 static_assert(a5(H{4}) == 5);
 
@@ -145,12 +148,11 @@ static_assert(a5(H{4}) == 5);
 // elements, not tokens parsed again (macro-expr-pack-args.C).
 template <class... Ts> constexpr int cnt_helper(Ts...) { return sizeof...(Ts); }
 consteval auto cnt_impl(seq, seq args) -> seq { return ^^{ ::cnt_helper(\(args)) }; }
-template <class... Ts> [[=std::meta::macro_expr(^^cnt_impl)]] decltype(auto) cnt(Ts...) = default;
+template <class... Ts> consteval cnt!(Ts...) = cnt_impl;
 static_assert(cnt!(1, 2, 3) == 3);
 template <class... Ts> constexpr int a4(Ts... ts) { return cnt!(ts...); }
 constexpr int packed = a4(1, 2, 3);
 static_assert(packed == 3);
 
-// expected-error@-69 {{macro 'no_such' has not been declared}}
-// expected-note@-63 {{in token sequence injected here}}
-// expected-error@-64 {{macro 'debug' has not been declared}}
+// expected-note@-62 {{in token sequence injected here}}
+// expected-error@-63 {{macro 'debug' has not been declared}}

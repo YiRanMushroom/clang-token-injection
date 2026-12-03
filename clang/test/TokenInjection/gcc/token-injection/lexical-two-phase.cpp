@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/lexical-two-phase.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fmacro-lookup=lexical -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -Xclang -fmacro-lookup=lexical -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // PROJECT DESIGN (user decision 2026-12-02): with -fmacro-lookup=lexical
 // every macro call expands where it is written, also in a template whose
 // receiver is type-dependent.  The expansion is template code, checked in

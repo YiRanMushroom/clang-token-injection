@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/interp-pack-neg.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2 — ill-formed pack interpolations: `...` with no pack, an unexpanded pack, a separator that is not interpolable
 // The paper gives the two valid forms only; the errors follow the ordinary
 // rules for pack expansions.

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-member-first.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Project design (user decisions 2026-12-01 and 2026-12-02): `obj.name!(...)` looks at the member macros of the object's class first
 //
 //   (a) the class of obj (or a base) has member macros `name` (annotated

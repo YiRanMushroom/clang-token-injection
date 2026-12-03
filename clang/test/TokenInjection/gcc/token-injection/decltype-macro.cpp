@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/decltype-macro.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // The operand of decltype with a macro call in it is what the spliced
 // tokens are: an id-expression or a class member access gives the

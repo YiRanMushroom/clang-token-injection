@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-specialization.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2.2 — explicit and partial specializations of a template injected into its namespace with queue_injection(ns, ts)
 // §2.2 injects `template <> struct formatter<\(ty)>` into ^^std from
 // on_complete, §2.5 injects partial specializations of tuple_size /

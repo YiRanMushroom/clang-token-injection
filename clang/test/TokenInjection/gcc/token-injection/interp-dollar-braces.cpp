@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/interp-dollar-braces.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §4.2 — ${e} is an equivalent spelling of \(e): same type dispatch, same result, for an arbitrary expression e
 // Last item of M2 (milestones-r1.md).  The exit examples stay in the \(e)
 // spelling so that they do not depend on this item.

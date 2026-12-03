@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/interface-rejects-data.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // X2 decorators — a decorator can reject the open class (P0707 `interface` rule); the failure is reported at the decorator, and the class stays as written
 
 #include <meta>

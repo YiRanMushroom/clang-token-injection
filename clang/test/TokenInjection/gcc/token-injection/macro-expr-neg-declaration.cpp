@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-neg-declaration.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3, project form (macro_expr) — errors at an annotated declaration: return type other than decltype(auto), a body, an impl without the macro signature, the annotation on a non-function
 // PROJECT DESIGN (milestones-r1.md M8): "the return type must be written
 // `decltype(auto)`; no function body is needed"; "impl has the same

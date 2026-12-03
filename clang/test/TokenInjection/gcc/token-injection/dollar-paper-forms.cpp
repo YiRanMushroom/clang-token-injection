@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/dollar-paper-forms.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P4380R1 §4.2 — the paper's uses of the $ spelling (§2.10 bitmask operators, §3.4 fun, §3.11 defer) as token-value checks
 // No injection and no macros here: each shape is built as a value and

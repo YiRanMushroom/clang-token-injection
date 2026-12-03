@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/neg-metafn.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // X2 decorators — the expression after @ is a postfix-expression (parenthesize anything else) that is called with one std::meta::info, the real entity while it is open, and gives a std::meta::decorator_result; tokens it adds must parse where they go
 
 #include <meta>

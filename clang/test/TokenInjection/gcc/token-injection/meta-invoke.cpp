@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/meta-invoke.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // std::meta::invoke<R> (fn, args...) and std::meta::invoke_reflect (fn,
 // args...): call what a reflection that need not be a constant designates

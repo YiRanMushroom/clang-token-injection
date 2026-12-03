@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/neg-decorator-macro.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Decorator macros: errors.
 // dg2lit: was { dg-prune-output "in expansion of macro" }
 // dg2lit: was { dg-prune-output "skipping" }

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/void-order-self.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fdecorator-eager-instantiation -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -fdecorator-eager-instantiation -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // Instantiation order for void decorators: a specialization that is being instantiated (members std::vector<Node<T>>, std::unique_ptr<Node<T>>, std::vector<Node<T>*> of Node<T>) is not completed again, the decorator runs once at the end
 

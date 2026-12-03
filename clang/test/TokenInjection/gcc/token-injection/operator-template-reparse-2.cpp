@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/operator-template-reparse-2.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Two-phase checking of a template that has operator expressions which
 // may select an operator macro is as usual.
 #include <meta>

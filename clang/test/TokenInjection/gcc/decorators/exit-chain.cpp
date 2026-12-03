@@ -2,16 +2,17 @@
 // REQUIRES: token-injection-run
 // RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
 // RUN: %t
-// @value_check @value: value runs first on the open class (remove +
-// add_members); value_check checks what it did and keeps the class.
+// @value @value_check: value runs first and replaces the class
+// (std::meta::replace); value_check, which has not run yet, runs on the new
+// class at its closing brace, checks it and keeps it.
 
 #include <meta>
 #include <compare>
 #include <type_traits>
 
-// @value on the open class: its data members are replaced with private
-// `name_` members, and a constructor from all of them, getters and
-// defaulted comparisons are added (remove + add_members).
+// @value: the class is replaced (std::meta::replace) by one with private
+// `name_` data members, a constructor from all of them, getters and
+// defaulted comparisons.
 consteval std::meta::decorator_result value(std::meta::info cls) {
   auto ctx = std::meta::access_context::unchecked();
   auto name = std::meta::id(has_template_arguments(cls) ? identifier_of(template_of(cls)) : identifier_of(cls));
@@ -26,9 +27,8 @@ consteval std::meta::decorator_result value(std::meta::info cls) {
     getters += ^^{ constexpr const \(type_of(m))& \(id)() const { return \(member); } };
     params += ^^{ \(type_of(m)) \(id) };
     inits += ^^{ \(member)(\(id)) };
-    std::meta::remove(m);
   }
-  return std::meta::add_members(^^{
+  return std::meta::replace(^^{ struct \(name) {
   private:
     \(data)
   public:
@@ -36,7 +36,7 @@ consteval std::meta::decorator_result value(std::meta::info cls) {
     \(getters)
     constexpr bool operator==(const \(name)&) const = default;
     constexpr auto operator<=>(const \(name)&) const = default;
-  });
+  }; });
 }
 // Asserts that its input is a value class (comparable, every data member
 // private) and keeps it.
@@ -54,7 +54,7 @@ consteval std::meta::decorator_result value_check(std::meta::info proto) {
   return std::meta::keep();
 }
 
-@value_check @value struct Money {
+@value @value_check struct Money {
   long cents;
   int currency;
 };

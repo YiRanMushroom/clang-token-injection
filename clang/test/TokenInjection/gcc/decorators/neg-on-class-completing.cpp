@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/neg-on-class-completing.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // on_class_completing: a metafunction run in the work queue must return void or a decorator_result (there is no redefine and no token_sequence shorthand); on_class_completing applies to decorators of class definitions and of members; a decorator must return a result (there are no void decorators)
 
 #include <meta>

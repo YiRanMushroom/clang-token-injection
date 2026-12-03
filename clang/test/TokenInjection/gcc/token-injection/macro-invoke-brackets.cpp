@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-invoke-brackets.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3.9, project form (raw-token macro) — a macro can be invoked with ( ), [ ] or { }; the bracket kind makes no difference to what the macro receives
 // "Macro invocation can use any bracket ... For macro invocations with braces
 // (but not parentheses or square brackets), a trailing comma can be supplied."

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/annotate-basic.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // std::meta::annotate: any entity may be annotated during an evaluation that may have effects (consteval block, decorator); later queries see it (a later consteval block, a later requires-clause); an equal annotation (same type and value, written in the source or added before) is not added again; annotations_of on a specialization of a class template with a per-instantiation void decorator completes it first
 

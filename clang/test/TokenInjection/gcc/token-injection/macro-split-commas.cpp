@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-split-commas.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3.12, project form (raw-token macro) — std::meta::split_commas(ts): the pieces of a sequence between its top-level commas
 // PROJECT DESIGN (milestones-r1.md M5).  The compiler hands a macro one
 // unsplit sequence; this library function is the usual way to get arguments

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/clone-neg-declaration-of.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2.7 — limits of declaration cloning: what declaration_of rejects, and where a declaration description may be interpolated
 // The paper shows declaration_of on member functions, member function
 // templates (§2.7), virtual functions (§2.8) and a class template (§2.9), and

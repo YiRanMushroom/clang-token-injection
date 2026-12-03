@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/merge6-own-class-neg.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Without -fdecorator-eager-instantiation a decorator that runs per
 // instantiation may only change its own class (annotate's rule), also when
 // it returns a decorator_result: define_outside from a decorator attached by

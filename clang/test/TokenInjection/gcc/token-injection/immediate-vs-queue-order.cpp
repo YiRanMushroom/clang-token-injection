@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/immediate-vs-queue-order.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // project extension (milestones-r1.md M4) — immediate_injection against queue_injection in one consteval block: immediate tokens land at the call, queued ones when the block finishes
 // PROJECT DESIGN (milestones-r1.md M4).  The queue timing is the assumption
 // used throughout m3 (m3/queue-end-of-block.C).

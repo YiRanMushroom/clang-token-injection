@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-error.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3.4, project form (raw-token macro) — a macro reports failure by throwing or with std::constexpr_error_str; the invocation is then ill-formed
 // §3.4's `fun` throws a string; §3.5, §3.8 and §3.12 call
 // std::constexpr_error_str(tag, message) and note that "the error produces no

@@ -30,8 +30,8 @@ consteval decorator_result addm(info) { return add_members(^^{ int y = 4; }); }
 consteval decorator_result count(info p) {
   return add_members(^^{ static constexpr int count = \(reflect_constant((int) fields(p))); });
 }
-@count @addm struct C1 { int a; };
-@addm @count struct C2 { int a; };
+@addm @count struct C1 { int a; };
+@count @addm struct C2 { int a; };
 static_assert(C1::count == 2 && fields(^^C1) == 2);
 static_assert(C2::count == 1 && fields(^^C2) == 2);
 

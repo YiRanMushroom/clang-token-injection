@@ -1,8 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/remove-template.C by dg2lit.py
 // REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
 // RUN: %t
-// std::meta::remove in a consteval block of a class template runs per specialization, when it is instantiated: it removes the members of that specialization declared before the block; each specialization decides for itself; a removed member can be declared again with queue_injection.
+// Changing the members of a class template: a decorator before the template-head replaces the template (std::meta::replace); what differs per specialization is written in the replacement (here an explicit specialization declared after the new template).  (Before: std::meta::remove in a consteval block of the template, per specialization; refused now, since only a declaration's own decorators change it.  A member decorator of a class template runs per specialization and cannot replace the member: decorators/replace-neg.C.)
 
 #include <meta>
 #include <string_view>
@@ -17,24 +17,28 @@ consteval info find (info cls, std::string_view n)
   return info ();
 }
 
-template <class T>
-struct Box
+consteval decorator_result slim_for_int (info t)
 {
-  T v;
-  int extra;
-  int get () const { return extra; }
-  template <class U> static U conv (U u) { return u; }
-  consteval {
-    static_assert (is_open (^^Box));
-    if (^^T == ^^int)
+  auto name = id (identifier_of (t));
+  return replace (^^{
+      template <class T>
+      struct \(name)
       {
-	remove (^^extra);
-	remove (find (^^Box, "get"));
-	remove (find (^^Box, "conv"));
-	queue_injection (^^{ long get () const { return 7; } });
-      }
-  }
-};
+	T v;
+	int extra;
+	int get () const { return extra; }
+	template <class U> static U conv (U u) { return u; }
+      };
+      template <>
+      struct \(name)<int>
+      {
+	int v;
+	long get () const { return 7; }
+      };
+    });
+}
+
+@slim_for_int template <class T> struct Box { T only; };
 
 static_assert (sizeof (Box<int>) == sizeof (int));
 static_assert (sizeof (Box<long>) == 2 * sizeof (long));
@@ -44,28 +48,7 @@ static_assert (find (^^Box<int>, "conv") == info ());
 static_assert (find (^^Box<long>, "conv") != info ());
 static_assert (return_type_of (find (^^Box<int>, "get")) == ^^long);
 static_assert (return_type_of (find (^^Box<long>, "get")) == ^^int);
-static_assert (!is_open (^^Box<int>));
-
-// The members to remove computed from the template argument.
-template <class Keep>
-struct Fields
-{
-  int a;
-  int b;
-  int c;
-  consteval {
-    for (info m : nonstatic_data_members_of (^^Fields,
-					     access_context::unchecked ()))
-      if (identifier_of (m) != identifier_of (^^Keep))
-	remove (m);
-  }
-};
-struct a { };
-struct c { };
-static_assert (nonstatic_data_members_of (^^Fields<a>,
-					  access_context::unchecked ()).size ()
-	       == 1);
-static_assert (sizeof (Fields<c>) == sizeof (int));
+static_assert (find (^^Box<long>, "only") == info ());
 
 int main ()
 {
@@ -73,7 +56,4 @@ int main ()
   Box<long> bl { 3, 4 };
   if (bi.get () != 7 || bl.get () != 4 || bl.conv (5) != 5)
     return 1;
-  Fields<c> f { 9 };
-  if (f.c != 9)
-    return 2;
 }
