@@ -11402,6 +11402,16 @@ def err_block_returning_array_function : Error<
   "block cannot return %select{array|function}0 type %1">;
 
 // Builtin annotation
+// P2758 (R12): __builtin_constexpr_diag. Adapted from
+// brevzin/llvm-project@386ef2ef (DiagnosticSemaKinds.td).
+def err_builtin_constexpr_diag_arg_count : Error<
+  "'__builtin_constexpr_diag' takes 3 or 5 arguments, not %0">;
+def err_builtin_constexpr_diag_arg : Error<
+  "argument %0 of '__builtin_constexpr_diag' must be %select{an integer|"
+  "a pointer to 'char'|a pointer to 'char' or 'char8_t'|"
+  "a string literal or an object with data() returning a pointer to 'char' "
+  "and size()|a string literal or an object with data() returning a pointer "
+  "to 'char' or 'char8_t' and size()}1">;
 def err_builtin_annotation_first_arg : Error<
   "first argument to __builtin_annotation must be an integer">;
 def err_builtin_annotation_second_arg : Error<

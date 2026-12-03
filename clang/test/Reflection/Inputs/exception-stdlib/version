@@ -1,0 +1,8 @@
+// A minimal standard library for clang/test/Reflection/exception.cpp: the
+// parts std::meta::exception uses. CONSTEXPR_STD_EXCEPTION: a library that
+// implements P3378 (constexpr std::exception).
+#define __cpp_lib_string_view 201803L
+#define __cpp_lib_source_location 201907L
+#ifdef CONSTEXPR_STD_EXCEPTION
+#define __cpp_lib_constexpr_exceptions 202502L
+#endif

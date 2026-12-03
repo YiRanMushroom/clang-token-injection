@@ -47,6 +47,31 @@ def note_constexpr_bpf_preserve_ai_enumerator : Note<
 def note_constexpr_invalid_inhctor : Note<
   "constructor inherited from base class %0 cannot be used in a "
   "constant expression; derived class cannot be implicitly initialized">;
+// P2758 (R12): messages of __builtin_constexpr_diag (std::constexpr_print_str,
+// constexpr_warning_str, consteval_error_str), emitted by the constant
+// evaluator when the call is manifestly constant-evaluated.
+// note_constexpr_erroneous marks an evaluation that ended at an error message,
+// which its caller need not diagnose again. Adapted from
+// brevzin/llvm-project@386ef2ef, b451ec14 (DiagnosticASTKinds.td).
+def note_constexpr_message : Note<"constexpr message: %0">,
+  ShowInSystemHeader;
+def note_constexpr_message_tag : Note<
+  "constexpr message with tag '%0': %1">, ShowInSystemHeader;
+def warn_constexpr_message : Warning<"constexpr message: %0">,
+  InGroup<ConstexprMessages>, ShowInSystemHeader;
+def warn_constexpr_message_tag : Warning<
+  "constexpr message with tag '%0': %1">,
+  InGroup<ConstexprMessages>, ShowInSystemHeader;
+def err_constexpr_message : Error<"constexpr message: %0">;
+def err_constexpr_message_tag : Error<
+  "constexpr message with tag '%0': %1">;
+def note_constexpr_erroneous : Note<
+  "constant evaluation ended by the error above">;
+def note_constexpr_diag_bad_tag : Note<
+  "tag of a constexpr message may only contain letters, digits, '_', '-', "
+  "and '='">;
+def note_constexpr_diag_bad_kind : Note<
+  "kind of a constexpr message must be 0, 1, 2, 16, 17 or 18, not %0">;
 def note_constexpr_no_return : Note<
   "control reached end of constexpr function">;
 def note_constexpr_virtual_call : Note<

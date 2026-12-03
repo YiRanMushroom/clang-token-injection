@@ -376,6 +376,7 @@ set(cxx_files
 
 set(cxx_meta_files
   cxx/__meta/core.h
+  cxx/__meta/exception.h
   cxx/__meta/names.h
   cxx/__meta/predicates.h
   cxx/__meta/members.h

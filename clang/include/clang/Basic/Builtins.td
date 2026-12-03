@@ -1253,6 +1253,20 @@ def IsConstantEvaluated : LangBuiltin<"CXX_LANG"> {
   let Prototype = "bool()";
 }
 
+// P2758 (R12): emitting messages at compile time. Two forms:
+//   __builtin_constexpr_diag(kind, tag, msg)                 (GCC)
+//   __builtin_constexpr_diag(kind, tag, tag_len, msg, msg_len)
+// kind: 0 print (note), 1 warning, 2 error; | 16: at the caller's call. tag
+// and msg are string literals or objects with data() and size() (GCC form),
+// or pointers with lengths; msg may be char or char8_t. Only a manifestly
+// constant evaluation reports; an error ends the evaluation.
+// Adapted from brevzin/llvm-project@386ef2ef (Builtins.td).
+def ConstexprDiag : LangBuiltin<"CXX_LANG"> {
+  let Spellings = ["__builtin_constexpr_diag"];
+  let Attributes = [NoThrow, Constexpr, CustomTypeChecking];
+  let Prototype = "void(...)";
+}
+
 def IsWithinLifetime : LangBuiltin<"CXX_LANG"> {
   let Spellings = ["__builtin_is_within_lifetime"];
   let Attributes = [NoThrow, CustomTypeChecking, Consteval];

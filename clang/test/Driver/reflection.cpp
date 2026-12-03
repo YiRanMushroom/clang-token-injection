@@ -17,4 +17,4 @@
 
 // Outside C++26, cc1 rejects the forwarded option.
 // RUN: not %clang -fsyntax-only -std=c++23 -freflection %s 2>&1 | FileCheck %s --check-prefix=CXX23
-// CXX23: error: option -freflection is only supported when compiling in C++26 mode
+// CXX23: error: option '-freflection' is only supported when compiling in C++26 mode
