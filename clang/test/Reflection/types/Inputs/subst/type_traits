@@ -1,0 +1,96 @@
+// A minimal <type_traits> for the tests of the traits that <meta> takes from
+// the standard library (simplified definitions, enough to tell the traits
+// apart).
+#ifndef TEST_TYPE_TRAITS
+#define TEST_TYPE_TRAITS
+
+namespace std {
+using size_t = __SIZE_TYPE__;
+
+template <class _Tp, _Tp __v> struct integral_constant {
+  static constexpr _Tp value = __v;
+};
+template <class...> using void_t = void;
+template <class _Tp> _Tp &&declval() noexcept;
+
+template <class _Tp>
+  requires(__is_constructible(_Tp, _Tp &&) && __is_assignable(_Tp &, _Tp &&))
+void swap(_Tp &__a, _Tp &__b) noexcept(__is_nothrow_assignable(_Tp &, _Tp &&));
+
+template <class _Tp, class _Up>
+inline constexpr bool is_swappable_with_v = requires {
+  swap(declval<_Tp>(), declval<_Up>());
+  swap(declval<_Up>(), declval<_Tp>());
+};
+template <class _Tp, class _Up, bool = is_swappable_with_v<_Tp, _Up>>
+inline constexpr bool is_nothrow_swappable_with_v = false;
+template <class _Tp, class _Up>
+inline constexpr bool is_nothrow_swappable_with_v<_Tp, _Up, true> =
+    noexcept(swap(declval<_Tp>(), declval<_Up>())) &&
+    noexcept(swap(declval<_Up>(), declval<_Tp>()));
+template <class _Tp>
+inline constexpr bool is_swappable_v = is_swappable_with_v<_Tp &, _Tp &>;
+template <class _Tp>
+inline constexpr bool is_nothrow_swappable_v =
+    is_nothrow_swappable_with_v<_Tp &, _Tp &>;
+
+// Callables only (no pointers to members).
+template <class _Fp, class... _Args>
+using invoke_result_t = decltype(declval<_Fp>()(declval<_Args>()...));
+template <class _Void, class _Fp, class... _Args>
+inline constexpr bool __invocable = false;
+template <class _Fp, class... _Args>
+inline constexpr bool __invocable<void_t<invoke_result_t<_Fp, _Args...>>, _Fp, _Args...> = true;
+template <class _Fp, class... _Args>
+inline constexpr bool is_invocable_v = __invocable<void, _Fp, _Args...>;
+template <bool, class _Rp, class _Fp, class... _Args>
+inline constexpr bool __invocable_r = false;
+template <class _Rp, class _Fp, class... _Args>
+inline constexpr bool __invocable_r<true, _Rp, _Fp, _Args...> =
+    __is_same(_Rp, void) || __is_convertible(invoke_result_t<_Fp, _Args...>, _Rp);
+template <class _Rp, class _Fp, class... _Args>
+inline constexpr bool is_invocable_r_v =
+    __invocable_r<is_invocable_v<_Fp, _Args...>, _Rp, _Fp, _Args...>;
+template <bool, class _Fp, class... _Args>
+inline constexpr bool __nothrow_invocable = false;
+template <class _Fp, class... _Args>
+inline constexpr bool __nothrow_invocable<true, _Fp, _Args...> =
+    noexcept(declval<_Fp>()(declval<_Args>()...));
+template <class _Fp, class... _Args>
+inline constexpr bool is_nothrow_invocable_v =
+    __nothrow_invocable<is_invocable_v<_Fp, _Args...>, _Fp, _Args...>;
+template <class _Rp, class _Fp, class... _Args>
+inline constexpr bool is_nothrow_invocable_r_v =
+    is_invocable_r_v<_Rp, _Fp, _Args...> &&
+    is_nothrow_invocable_v<_Fp, _Args...>;
+
+template <class... _Tp> struct common_type {};
+template <class _Tp> struct common_type<_Tp> { using type = __decay(_Tp); };
+template <class _Tp, class _Up>
+  requires requires { true ? declval<_Tp>() : declval<_Up>(); }
+struct common_type<_Tp, _Up> {
+  using type = __decay(decltype(true ? declval<_Tp>() : declval<_Up>()));
+};
+template <class _Tp, class _Up, class _Vp, class... _Rest>
+  requires requires { typename common_type<_Tp, _Up>::type; }
+struct common_type<_Tp, _Up, _Vp, _Rest...>
+    : common_type<typename common_type<_Tp, _Up>::type, _Vp, _Rest...> {};
+template <class... _Tp> using common_type_t = typename common_type<_Tp...>::type;
+
+// Differs from common_type for two lvalue references to the same type.
+template <class... _Tp> struct common_reference : common_type<_Tp...> {};
+template <class _Tp> struct common_reference<_Tp &, _Tp &> { using type = _Tp &; };
+template <class... _Tp>
+using common_reference_t = typename common_reference<_Tp...>::type;
+
+template <class _Tp> class reference_wrapper;
+template <class _Tp> struct unwrap_reference { using type = _Tp; };
+template <class _Tp> struct unwrap_reference<reference_wrapper<_Tp>> {
+  using type = _Tp &;
+};
+template <class _Tp> using unwrap_reference_t = typename unwrap_reference<_Tp>::type;
+template <class _Tp>
+using unwrap_ref_decay_t = unwrap_reference_t<__decay(_Tp)>;
+} // namespace std
+
+#endif
