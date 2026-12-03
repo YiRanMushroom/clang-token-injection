@@ -2847,6 +2847,28 @@ emitClangAttrUnevaluatedStringLiteralList(const RecordKeeper &Records,
   OS << "#endif // CLANG_ATTR_STRING_LITERAL_ARG_LIST\n\n";
 }
 
+// Emits the list of arguments that name a declaration (DeclArgument) for each
+// attribute: they are written as a name, so a splice cannot appear in them.
+static void emitClangAttrDeclArgList(const RecordKeeper &Records,
+                                     raw_ostream &OS) {
+  OS << "#if defined(CLANG_ATTR_DECL_ARG_LIST)\n";
+  std::map<StringRef, FSIVecTy> FSIMap;
+  for (const auto *Attr : Records.getAllDerivedDefinitions("Attr")) {
+    std::vector<const Record *> Args = Attr->getValueAsListOfDefs("Args");
+    assert(Args.size() <= 32 && "unsupported number of arguments in attribute");
+    uint32_t ArgMask = 0;
+    for (uint32_t N = 0; N < Args.size(); ++N)
+      if (Args[N]->isSubClassOf("DeclArgument") &&
+          !Args[N]->getValueAsBit("Fake"))
+        ArgMask |= 1u << N;
+    if (!ArgMask)
+      continue;
+    generateFlattenedSpellingInfo(*Attr, FSIMap, ArgMask);
+  }
+  emitStringSwitchCases(FSIMap, OS);
+  OS << "#endif // CLANG_ATTR_DECL_ARG_LIST\n\n";
+}
+
 // Emits the first-argument-is-identifier property for attributes.
 static void emitClangAttrIdentifierArgList(const RecordKeeper &Records,
                                            raw_ostream &OS) {
@@ -5480,6 +5502,7 @@ void EmitClangAttrParserStringSwitches(const RecordKeeper &Records,
   emitClangAttrArgContextList(Records, OS);
   emitClangAttrIdentifierArgList(Records, OS);
   emitClangAttrUnevaluatedStringLiteralList(Records, OS);
+  emitClangAttrDeclArgList(Records, OS);
   emitClangAttrVariadicIdentifierArgList(Records, OS);
   emitClangAttrThisIsaIdentifierArgList(Records, OS);
   emitClangAttrAcceptsExprPack(Records, OS);

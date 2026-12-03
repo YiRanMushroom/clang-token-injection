@@ -967,17 +967,22 @@ private:
 };
 
 struct ParsedAttributeArgumentsProperties {
-  ParsedAttributeArgumentsProperties(uint32_t StringLiteralBits)
-      : StringLiterals(StringLiteralBits) {}
+  ParsedAttributeArgumentsProperties(uint32_t StringLiteralBits,
+                                     uint32_t DeclBits = 0)
+      : StringLiterals(StringLiteralBits), Decls(DeclBits) {}
   bool isStringLiteralArg(unsigned I) const {
     // If the last bit is set, assume we have a variadic parameter
     if (I >= StringLiterals.size())
       return StringLiterals.test(StringLiterals.size() - 1);
     return StringLiterals.test(I);
   }
+  /// Whether argument \p I names a declaration (a DeclArgument): it is
+  /// written as a name, so it cannot contain a splice.
+  bool isDeclArg(unsigned I) const { return I < Decls.size() && Decls.test(I); }
 
 private:
   std::bitset<32> StringLiterals;
+  std::bitset<32> Decls;
 };
 
 /// ParsedAttributes - A collection of parsed attributes.  Currently

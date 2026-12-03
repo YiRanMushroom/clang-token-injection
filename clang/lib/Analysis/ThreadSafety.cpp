@@ -2548,7 +2548,7 @@ void BuildLockset::examineArguments(const FunctionDecl *FD,
 
 void BuildLockset::VisitCallExpr(const CallExpr *Exp) {
   if (const auto *CE = dyn_cast<CXXMemberCallExpr>(Exp)) {
-    const auto *ME = dyn_cast<MemberExpr>(CE->getCallee());
+    const auto *ME = dyn_cast<MemberExpr>(IgnoreSplices(CE->getCallee()));
     // ME can be null when calling a method pointer
     const CXXMethodDecl *MD = CE->getMethodDecl();
 
