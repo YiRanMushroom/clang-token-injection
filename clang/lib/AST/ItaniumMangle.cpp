@@ -5141,6 +5141,14 @@ recurse:
 
   case Expr::CXXReflectExprClass: {
     const CXXReflectExpr *RE = cast<CXXReflectExpr>(E);
+    if (RE->hasDependentOperand()) {
+      // TODO(Reflection): itanium-cxx-abi#208 has no production for a
+      // dependent id-expression operand yet.
+      Out << "LDmdx";
+      mangleExpression(RE->getDependentOperand());
+      Out << 'E';
+      break;
+    }
     mangleReflection(RE->getReflection());
     break;
   }

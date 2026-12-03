@@ -4658,20 +4658,10 @@ bool Compiler<Emitter>::VisitCXXReflectExpr(const CXXReflectExpr *E) {
   if (DiscardResult)
     return true;
 
-  switch (E->getKind()) {
-  case ReflectionKind::Null: {
-    assert(false && "null reflection can't be constructed from parsing a "
-                    "reflection operand");
-    return false;
-  }
-  case ReflectionKind::Type: {
-    ReflectionValue R = E->getReflection();
-    return this->emitReflectValue(R.getKind(), R.getOpaqueOperand(), E);
-  }
-  }
-
-  assert(false && "unknown or unimplemented reflection entities");
-  return false;
+  if (E->isValueDependent())
+    return this->emitError(E);
+  ReflectionValue R = E->getReflection();
+  return this->emitReflectValue(R.getKind(), R.getOpaqueOperand(), E);
 }
 
 template <class Emitter>

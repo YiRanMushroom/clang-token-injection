@@ -11440,18 +11440,9 @@ public:
 };
 
 bool ReflectionEvaluator::VisitCXXReflectExpr(const CXXReflectExpr *E) {
-  switch (E->getKind()) {
-  case ReflectionKind::Null: {
-    assert(false && "null reflection can't be constructed from parsing a "
-                    "reflection operand");
-    return false;
-  }
-  case ReflectionKind::Type: {
-    return Success(APValue(E->getReflection()), E);
-  }
-  }
-  assert(false && "unknown or unimplemented reflection entities");
-  return false;
+  if (E->isValueDependent())
+    return Error(E);
+  return Success(APValue(E->getReflection()), E);
 }
 
 bool ReflectionEvaluator::ZeroInitialization(const Expr *E) {

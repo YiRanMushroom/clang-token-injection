@@ -1978,7 +1978,27 @@ CXXReflectExpr::CXXReflectExpr(EmptyShell Empty)
 CXXReflectExpr::CXXReflectExpr(ASTContext &C, SourceLocation CaretCaretLoc,
                                const TypeSourceInfo *TSI)
     : Expr(CXXReflectExprClass, C.MetaInfoTy, VK_PRValue, OK_Ordinary),
-      CaretCaretLoc(CaretCaretLoc), Kind(ReflectionKind::Type), Operand(TSI) {
+      CaretCaretLoc(CaretCaretLoc), Kind(ReflectionKind::Type),
+      OpKind(OperandKind::Type), Operand(TSI) {
+  setDependence(computeDependence(this));
+}
+
+CXXReflectExpr::CXXReflectExpr(ASTContext &C, SourceLocation CaretCaretLoc,
+                               SourceRange OperandRange, ReflectionValue R)
+    : Expr(CXXReflectExprClass, C.MetaInfoTy, VK_PRValue, OK_Ordinary),
+      CaretCaretLoc(CaretCaretLoc), OperandRange(OperandRange),
+      Kind(R.getKind()), OpKind(OperandKind::Entity),
+      Operand(R.getOpaqueOperand()) {
+  assert((R.isDeclaration() || R.isNamespace() || R.isTemplate()) &&
+         "not an entity operand");
+  setDependence(computeDependence(this));
+}
+
+CXXReflectExpr::CXXReflectExpr(ASTContext &C, SourceLocation CaretCaretLoc,
+                               Expr *Operand)
+    : Expr(CXXReflectExprClass, C.MetaInfoTy, VK_PRValue, OK_Ordinary),
+      CaretCaretLoc(CaretCaretLoc), Kind(ReflectionKind::Null),
+      OpKind(OperandKind::DependentExpr), DependentOperand(Operand) {
   setDependence(computeDependence(this));
 }
 
@@ -1988,17 +2008,45 @@ CXXReflectExpr *CXXReflectExpr::Create(ASTContext &C,
   return new (C) CXXReflectExpr(C, CaretCaretLoc, TSI);
 }
 
-ReflectionValue CXXReflectExpr::getReflection() const {
-  switch (Kind) {
-  case ReflectionKind::Type:
-    return ReflectionValue::makeType(getTypeSourceInfo()->getType());
-  default:
-    llvm_unreachable("unexpected reflect-expression operand kind");
-  }
+CXXReflectExpr *CXXReflectExpr::Create(ASTContext &C,
+                                       SourceLocation CaretCaretLoc,
+                                       SourceRange OperandRange,
+                                       ReflectionValue R) {
+  return new (C) CXXReflectExpr(C, CaretCaretLoc, OperandRange, R);
+}
+
+CXXReflectExpr *CXXReflectExpr::CreateDependent(ASTContext &C,
+                                                SourceLocation CaretCaretLoc,
+                                                Expr *Operand) {
+  return new (C) CXXReflectExpr(C, CaretCaretLoc, Operand);
 }
 
 CXXReflectExpr *CXXReflectExpr::CreateEmpty(ASTContext &C) {
   return new (C) CXXReflectExpr(EmptyShell());
+}
+
+SourceRange CXXReflectExpr::getOperandRange() const {
+  switch (OpKind) {
+  case OperandKind::Type:
+    return getTypeSourceInfo()->getTypeLoc().getSourceRange();
+  case OperandKind::Entity:
+    return OperandRange;
+  case OperandKind::DependentExpr:
+    return getDependentOperand()->getSourceRange();
+  }
+  llvm_unreachable("unknown operand kind");
+}
+
+ReflectionValue CXXReflectExpr::getReflection() const {
+  switch (OpKind) {
+  case OperandKind::Type:
+    return ReflectionValue::makeType(getTypeSourceInfo()->getType());
+  case OperandKind::Entity:
+    return ReflectionValue::CreateUnsafe(Kind, Operand);
+  case OperandKind::DependentExpr:
+    break;
+  }
+  llvm_unreachable("reflection of a dependent operand");
 }
 
 CUDAKernelCallExpr::CUDAKernelCallExpr(Expr *Fn, CallExpr *Config,

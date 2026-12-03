@@ -105,7 +105,7 @@ auto *fp = &meta_is_type;
 
 consteval void test_fail() {
   static_assert(meta_is_type(^^S));
-  static_assert(!meta_is_type(^^A)); // expected-error {{unknown or unimplemented reflectable entity}}
+  static_assert(!meta_is_type(^^A));
   static_assert(meta_is_type(^^int*));
   static_assert(meta_is_type(^^int&));
   static_assert(meta_is_type(^^int[3]));

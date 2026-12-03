@@ -8686,6 +8686,22 @@ def err_reflect_variably_modified_type : Error<
   "cannot reflect variably modified type %0">;
 def err_reflect_using_declaration : Error<
   "cannot reflect a name found through a using-declaration">;
+def err_reflect_general_expression : Error<
+  "reflection operand must be a named entity">;
+def err_reflect_overload_set : Error<
+  "cannot take the reflection of an overload set">;
+def err_reflect_nttp : Error<
+  "cannot take the reflection of a non-type template parameter">;
+def err_reflect_unqualified_member_function : Error<
+  "cannot take the reflection of non-static member function %0 named by an "
+  "unqualified name">;
+def err_reflect_init_capture : Error<
+  "cannot take the reflection of a local entity declared by init-capture">;
+def err_reflect_local_requires_param : Error<
+  "cannot take the reflection of a local parameter of a requires-expression">;
+def err_reflect_intervening_lambda : Error<
+  "cannot take the reflection of a local entity for which there is an "
+  "intervening lambda expression">;
 def err_static_illegal_in_new : Error<
   "the 'static' modifier for the array size is not legal in new expressions">;
 def err_array_new_needs_size : Error<

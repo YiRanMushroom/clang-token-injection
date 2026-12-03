@@ -180,6 +180,7 @@ class SemaOpenMP;
 class SemaPPC;
 class SemaPseudoObject;
 class SemaRISCV;
+class SemaReflection;
 class SemaSPIRV;
 class SemaSYCL;
 class SemaSwift;
@@ -1595,6 +1596,11 @@ public:
     return *RISCVPtr;
   }
 
+  SemaReflection &Reflection() {
+    assert(ReflectionPtr);
+    return *ReflectionPtr;
+  }
+
   SemaSPIRV &SPIRV() {
     assert(SPIRVPtr);
     return *SPIRVPtr;
@@ -1678,6 +1684,7 @@ private:
   std::unique_ptr<SemaPPC> PPCPtr;
   std::unique_ptr<SemaPseudoObject> PseudoObjectPtr;
   std::unique_ptr<SemaRISCV> RISCVPtr;
+  std::unique_ptr<SemaReflection> ReflectionPtr;
   std::unique_ptr<SemaSPIRV> SPIRVPtr;
   std::unique_ptr<SemaSYCL> SYCLPtr;
   std::unique_ptr<SemaSwift> SwiftPtr;
@@ -9654,6 +9661,9 @@ public:
     /// Look up a friend of a local class. This lookup does not look
     /// outside the innermost non-class scope. See C++11 [class.friend]p11.
     LookupLocalFriendName,
+    /// Look up any operand of the reflection operator '^^' (C++26):
+    /// namespaces, types, templates and values.
+    LookupReflectOperandName,
     /// Look up the name of an Objective-C protocol.
     LookupObjCProtocolName,
     /// Look up implicit 'self' parameter of an objective-c method.

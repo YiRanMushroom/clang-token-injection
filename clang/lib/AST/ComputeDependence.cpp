@@ -319,6 +319,27 @@ ExprDependence clang::computeDependence(CXXUuidofExpr *E) {
 }
 
 ExprDependence clang::computeDependence(CXXReflectExpr *E) {
+  switch (E->getOperandKind()) {
+  case CXXReflectExpr::OperandKind::Type:
+    break;
+  case CXXReflectExpr::OperandKind::DependentExpr:
+    // The type of a reflect-expression is never dependent.
+    return turnTypeToValueDependence(E->getDependentOperand()->getDependence()) |
+           ExprDependence::ValueInstantiation;
+  case CXXReflectExpr::OperandKind::Entity: {
+    ReflectionValue R = E->getReflection();
+    ExprDependence D = ExprDependence::None;
+    if (R.isTemplate())
+      D |= turnTypeToValueDependence(
+          toExprDependence(R.castAsTemplate().getDependence()));
+    // An entity declared in a template is replaced by its instantiation.
+    if (const Decl *Decl = R.getDecl();
+        Decl && Decl->getDeclContext() &&
+        Decl->getDeclContext()->isDependentContext())
+      D |= ExprDependence::ValueInstantiation;
+    return D;
+  }
+  }
   QualType QT = E->getTypeSourceInfo()->getType();
   ExprDependence D =
       turnTypeToValueDependence(toExprDependenceAsWritten(QT->getDependence()));

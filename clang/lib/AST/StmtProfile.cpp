@@ -2283,7 +2283,9 @@ StmtProfiler::VisitLambdaExpr(const LambdaExpr *S) {
 
 void StmtProfiler::VisitCXXReflectExpr(const CXXReflectExpr *E) {
   VisitExpr(E);
-  VisitReflection(E->getReflection());
+  ID.AddInteger(static_cast<unsigned>(E->getOperandKind()));
+  if (!E->hasDependentOperand())
+    VisitReflection(E->getReflection());
 }
 
 void StmtProfiler::VisitReflection(ReflectionValue R) {

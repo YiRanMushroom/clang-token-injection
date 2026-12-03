@@ -8789,11 +8789,43 @@ ExpectedStmt ASTNodeImporter::VisitCXXBoolLiteralExpr(CXXBoolLiteralExpr *E) {
 ExpectedStmt ASTNodeImporter::VisitCXXReflectExpr(CXXReflectExpr *E) {
   Error Err = Error::success();
   auto ToOperatorLoc = importChecked(Err, E->getOperatorLoc());
-  auto ToTSI = importChecked(Err, E->getTypeSourceInfo());
-  if (Err)
-    return std::move(Err);
-
-  return CXXReflectExpr::Create(Importer.getToContext(), ToOperatorLoc, ToTSI);
+  ASTContext &ToCtx = Importer.getToContext();
+  switch (E->getOperandKind()) {
+  case CXXReflectExpr::OperandKind::Type: {
+    auto ToTSI = importChecked(Err, E->getTypeSourceInfo());
+    if (Err)
+      return std::move(Err);
+    return CXXReflectExpr::Create(ToCtx, ToOperatorLoc, ToTSI);
+  }
+  case CXXReflectExpr::OperandKind::Entity: {
+    auto ToRange = importChecked(Err, E->getOperandRange());
+    ReflectionValue R = E->getReflection();
+    ReflectionValue ToR;
+    if (R.isTemplate()) {
+      auto ToName = importChecked(Err, R.castAsTemplate());
+      if (Err)
+        return std::move(Err);
+      ToR = ReflectionValue::makeTemplate(ToName);
+    } else {
+      auto *ToD = importChecked(Err, const_cast<Decl *>(R.getDecl()));
+      if (Err)
+        return std::move(Err);
+      ToR = R.isNamespace()
+                ? ReflectionValue::makeNamespace(ToD)
+                : ReflectionValue::makeDeclaration(cast<ValueDecl>(ToD));
+    }
+    if (Err)
+      return std::move(Err);
+    return CXXReflectExpr::Create(ToCtx, ToOperatorLoc, ToRange, ToR);
+  }
+  case CXXReflectExpr::OperandKind::DependentExpr: {
+    auto ToOp = importChecked(Err, E->getDependentOperand());
+    if (Err)
+      return std::move(Err);
+    return CXXReflectExpr::CreateDependent(ToCtx, ToOperatorLoc, ToOp);
+  }
+  }
+  llvm_unreachable("unknown reflect-expression operand kind");
 }
 
 ExpectedStmt ASTNodeImporter::VisitMemberExpr(MemberExpr *E) {

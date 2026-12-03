@@ -45,6 +45,7 @@
 #include "clang/Sema/SemaOpenACC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaPseudoObject.h"
+#include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaSYCL.h"
 #include "clang/Sema/Template.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -13758,8 +13759,8 @@ StmtResult TreeTransform<Derived>::TransformUnresolvedSYCLKernelCallStmt(
 
 template <typename Derived>
 ExprResult TreeTransform<Derived>::TransformCXXReflectExpr(CXXReflectExpr *E) {
-  switch (E->getKind()) {
-  case ReflectionKind::Type: {
+  switch (E->getOperandKind()) {
+  case CXXReflectExpr::OperandKind::Type: {
     auto *TSI = const_cast<TypeSourceInfo *>(E->getTypeSourceInfo());
     TypeSourceInfo *NewT;
 
@@ -13777,12 +13778,49 @@ ExprResult TreeTransform<Derived>::TransformCXXReflectExpr(CXXReflectExpr *E) {
       return ExprError();
     return SemaRef.BuildCXXReflectExpr(E->getOperatorLoc(), NewT);
   }
-  case ReflectionKind::Null:
-    llvm_unreachable("A null reflection should not reach here");
+  case CXXReflectExpr::OperandKind::Entity: {
+    ReflectionValue R = E->getReflection();
+    SourceRange Range = E->getOperandRange();
+    if (R.isNamespace())
+      return E;
+    if (R.isTemplate()) {
+      NestedNameSpecifierLoc QualifierLoc;
+      TemplateName Name = getDerived().TransformTemplateName(
+          QualifierLoc, /*TemplateKWLoc=*/SourceLocation(),
+          R.castAsTemplate(), Range.getBegin());
+      if (Name.isNull())
+        return ExprError();
+      if (!getDerived().AlwaysRebuild() && Name == R.castAsTemplate())
+        return E;
+      return SemaRef.Reflection().BuildCXXReflectExpr(E->getOperatorLoc(),
+                                                      Range, Name);
+    }
+    auto *D = const_cast<ValueDecl *>(R.castAsDeclaration());
+    auto *NewD = cast_or_null<NamedDecl>(
+        getDerived().TransformDecl(Range.getBegin(), D));
+    if (!NewD)
+      return ExprError();
+    if (!getDerived().AlwaysRebuild() && NewD == D)
+      return E;
+    return SemaRef.Reflection().BuildCXXReflectExpr(
+        E->getOperatorLoc(), Range, NewD, /*IsReflectionName=*/false,
+        /*IsQualified=*/true);
   }
-
-  assert(false && "unknown or unimplemented reflection entities");
-  return ExprError();
+  case CXXReflectExpr::OperandKind::DependentExpr: {
+    Expr *Op = E->getDependentOperand();
+    ExprResult NewOp;
+    if (auto *DRE = dyn_cast<DependentScopeDeclRefExpr>(Op))
+      NewOp = getDerived().TransformDependentScopeDeclRefExpr(
+          DRE, /*IsAddressOfOperand=*/true, /*RecoveryTSI=*/nullptr);
+    else
+      NewOp = getDerived().TransformExpr(Op);
+    if (NewOp.isInvalid())
+      return ExprError();
+    return SemaRef.Reflection().BuildCXXReflectExpr(E->getOperatorLoc(),
+                                                    NewOp.get());
+  }
+  }
+  llvm_unreachable("unknown reflect-expression operand kind");
 }
 
 template<typename Derived>

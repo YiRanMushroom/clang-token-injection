@@ -5563,54 +5563,87 @@ class CXXReflectExpr : public Expr {
   friend class ASTStmtReader;
   friend class ASTStmtWriter;
 
-private:
-  // TODO(Reflection): add support for TemplateReference, NamespaceReference and
-  // DeclRefExpr
-  using operand_type = llvm::PointerUnion<const TypeSourceInfo *>;
+public:
+  /// How the operand of '^^' is held.
+  enum class OperandKind : uint8_t {
+    /// A type-id (getTypeSourceInfo()); the reflection kind is Type.
+    Type,
+    /// A named entity other than a type: a namespace, a declaration or a
+    /// template (whose name may be dependent); see getReflection().
+    Entity,
+    /// A dependent id-expression, resolved at instantiation
+    /// (getDependentOperand()).
+    DependentExpr,
+  };
 
+private:
   SourceLocation CaretCaretLoc;
-  ReflectionKind Kind;
-  operand_type Operand;
+  SourceRange OperandRange;
+  ReflectionKind Kind = ReflectionKind::Null;
+  OperandKind OpKind = OperandKind::Type;
+  /// The TypeSourceInfo (Type) or the reflection operand (Entity).
+  const void *Operand = nullptr;
+  /// The dependent operand (DependentExpr), the only child.
+  Stmt *DependentOperand = nullptr;
 
   CXXReflectExpr(ASTContext &C, SourceLocation CaretCaretLoc,
                  const TypeSourceInfo *TSI);
+  CXXReflectExpr(ASTContext &C, SourceLocation CaretCaretLoc,
+                 SourceRange OperandRange, ReflectionValue R);
+  CXXReflectExpr(ASTContext &C, SourceLocation CaretCaretLoc, Expr *Operand);
   CXXReflectExpr(EmptyShell Empty);
 
 public:
-  static CXXReflectExpr *Create(ASTContext &C, SourceLocation OperatorLoc,
+  /// '^^type-id'.
+  static CXXReflectExpr *Create(ASTContext &C, SourceLocation CaretCaretLoc,
                                 const TypeSourceInfo *TSI);
-
+  /// '^^' of a namespace, declaration or template; \p R is not a type
+  /// reflection.
+  static CXXReflectExpr *Create(ASTContext &C, SourceLocation CaretCaretLoc,
+                                SourceRange OperandRange, ReflectionValue R);
+  /// '^^' of a dependent id-expression.
+  static CXXReflectExpr *CreateDependent(ASTContext &C,
+                                         SourceLocation CaretCaretLoc,
+                                         Expr *Operand);
   static CXXReflectExpr *CreateEmpty(ASTContext &C);
 
-  SourceLocation getBeginLoc() const LLVM_READONLY {
-    return llvm::TypeSwitch<operand_type, SourceLocation>(Operand)
-        .Case<const TypeSourceInfo *>(
-            [](const auto *Ptr) { return Ptr->getTypeLoc().getBeginLoc(); });
-  }
-
+  SourceLocation getBeginLoc() const LLVM_READONLY { return CaretCaretLoc; }
   SourceLocation getEndLoc() const LLVM_READONLY {
-    return llvm::TypeSwitch<operand_type, SourceLocation>(Operand)
-        .Case<const TypeSourceInfo *>(
-            [](auto *Ptr) { return Ptr->getTypeLoc().getEndLoc(); });
+    return getOperandRange().getEnd();
   }
 
   /// Returns location of the '^^'-operator.
   SourceLocation getOperatorLoc() const { return CaretCaretLoc; }
+  SourceRange getOperandRange() const;
+
+  OperandKind getOperandKind() const { return OpKind; }
+  bool hasDependentOperand() const {
+    return OpKind == OperandKind::DependentExpr;
+  }
+
+  /// The kind of the reflection; Null for a dependent operand.
   ReflectionKind getKind() const { return Kind; }
-  /// The reflection this expression designates (for a dependent operand, the
-  /// dependent type).
+  /// The reflection this expression designates (for a dependent type or
+  /// template name, the dependent one). Not valid for a dependent operand.
   ReflectionValue getReflection() const;
   const TypeSourceInfo *getTypeSourceInfo() const {
-    return cast<const TypeSourceInfo *>(Operand);
+    assert(OpKind == OperandKind::Type && "not a type operand");
+    return static_cast<const TypeSourceInfo *>(Operand);
+  }
+  Expr *getDependentOperand() const {
+    assert(hasDependentOperand() && "not a dependent operand");
+    return cast<Expr>(DependentOperand);
   }
 
   child_range children() {
-    // TODO(Reflection)
+    if (DependentOperand)
+      return child_range(&DependentOperand, &DependentOperand + 1);
     return child_range(child_iterator(), child_iterator());
   }
 
   const_child_range children() const {
-    // TODO(Reflection)
+    if (DependentOperand)
+      return const_child_range(&DependentOperand, &DependentOperand + 1);
     return const_child_range(const_child_iterator(), const_child_iterator());
   }
 

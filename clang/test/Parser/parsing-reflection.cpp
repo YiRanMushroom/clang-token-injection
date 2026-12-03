@@ -23,12 +23,12 @@ consteval void test()
     (void)(^^const void);
     (void)(^^decltype(nullptr));
 
-    (void)(^^::); // expected-error {{unknown or unimplemented reflectable entity}}
+    (void)(^^::);
     constexpr auto x = 1;
-    (void)(^^x); // expected-error {{unknown or unimplemented reflectable entity}}
+    (void)(^^x);
     (void)(^^A);
-    (void)(^^B); // expected-error {{unknown or unimplemented reflectable entity}}
-    (void)(^^f); // expected-error {{unknown or unimplemented reflectable entity}}
+    (void)(^^B);
+    (void)(^^f);
 }
 
 auto a = ^^auto; // expected-error {{'auto' not allowed here}}
