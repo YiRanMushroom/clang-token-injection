@@ -45,5 +45,3 @@ static_assert(std::meta::tokenize("a\nb").size() == 2);
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
-// XFAIL: *
-// clang: needs raw-token macro calls name!(...) (T2-CALL).
