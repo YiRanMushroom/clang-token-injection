@@ -27,6 +27,7 @@ class NativeMacroLibraries;
 class CallExpr;
 class Expr;
 class Token;
+class TokenRecorder;
 namespace sema {
 class EffectJournal;
 class TokenInjectionHandler;
@@ -65,6 +66,10 @@ public:
   /// The journal of the effects requested by the constant evaluator
   /// (SemaTokenInjectionEffects.cpp), created on first use.
   sema::EffectJournal &getEffectJournal();
+
+  /// The tokens of the translation unit for token reflections (recorded from
+  /// the creation of Sema on); null without -ftoken-reflections.
+  TokenRecorder *getTokenRecorder() const { return Recorder.get(); }
 
   /// Test hooks: lexes the contents of the string literal \p Arg in place, so
   /// that the tokens have the locations of their characters in the source.
@@ -122,6 +127,9 @@ private:
 
   sema::TokenInjectionHandler *Handler = nullptr;
   std::unique_ptr<sema::EffectJournal> Journal;
+  /// Shared with the token watcher of the preprocessor, which may outlive
+  /// Sema.
+  std::shared_ptr<TokenRecorder> Recorder;
 };
 
 } // namespace clang

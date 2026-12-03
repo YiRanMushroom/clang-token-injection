@@ -80,11 +80,12 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
     auto [FID, Off] = SM.getDecomposedLoc(Loc);
     if (InSite(FID, Off))
       continue;
-    // The token's extent in its spelling buffer; an annotation spans to its
-    // end location when that is in the same buffer.
-    unsigned EndOff = Off + std::max(Tok.getLength(), 1u);
-    if (Tok.isAnnotation()) {
-      EndOff = Off + 1;
+    // The token's extent in its spelling buffer; an annotation (which has no
+    // length) spans to its end location when that is in the same buffer.
+    unsigned EndOff = Off + 1;
+    if (!Tok.isAnnotation()) {
+      EndOff = Off + std::max(Tok.getLength(), 1u);
+    } else {
       SourceLocation AnnotEnd = Tok.getAnnotationEndLoc();
       if (AnnotEnd.isFileID()) {
         auto [EndFID, AnnotEndOff] = SM.getDecomposedLoc(AnnotEnd);

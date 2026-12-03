@@ -1,5 +1,6 @@
 // The expansion kind of injected tokens survives a PCH: a note pointing into
-// tokens injected in the header keeps its wording.
+// tokens injected in the header is followed by the injection note of its
+// kind.
 
 // RUN: rm -rf %t
 // RUN: split-file %s %t
@@ -10,10 +11,12 @@
 
 // CHECK: main.cpp:2:3: warning: 'old' is deprecated
 // CHECK-NEXT: h.h:1:9: note: 'old' has been explicitly marked deprecated here
-// CHECK-NEXT: h.h:1:42: note: in token sequence injected here
+// CHECK-NEXT: h.h:1:42: note: expanded from here
+// CHECK-NEXT: h.h:1:9: note: in token sequence injected here
 // CHECK-NEXT: main.cpp:3:3: warning: 'older' is deprecated
 // CHECK-NEXT: h.h:2:9: note: 'older' has been explicitly marked deprecated here
-// CHECK-NEXT: h.h:2:42: note: in expansion of macro '__builtin_ti_test_generic1'
+// CHECK-NEXT: h.h:2:42: note: expanded from here
+// CHECK-NEXT: h.h:2:9: note: in expansion of macro '__builtin_ti_test_generic1'
 
 //--- h.h
 int h = __builtin_ti_test_generic1(2, "[[deprecated]] void old();");

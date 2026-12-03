@@ -11,6 +11,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/SemaTokenInjection.h"
+#include "clang/AST/TokenRecorder.h"
+#include "clang/Lex/Preprocessor.h"
 #include "SemaMetaImpl.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Sema/EffectJournal.h"
@@ -19,7 +21,15 @@
 
 using namespace clang;
 
-SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {}
+SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {
+  // Token reflections record every token the parser receives the first time
+  // (clang/AST/TokenRecorder.h).
+  if (S.getLangOpts().TokenReflections) {
+    Recorder = std::make_shared<TokenRecorder>();
+    S.getPreprocessor().addTokenWatcher(
+        [R = Recorder](const Token &Tok) { R->record(Tok); });
+  }
+}
 
 SemaTokenInjection::~SemaTokenInjection() = default;
 
@@ -39,7 +49,10 @@ ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
   switch (BuiltinID) {
   case Builtin::BI__builtin_ti_token_seq:
   case Builtin::BI__builtin_ti_token_query:
-  case Builtin::BI__builtin_ti_token_text: {
+  case Builtin::BI__builtin_ti_token_text:
+  case Builtin::BI__builtin_ti_inject:
+  case Builtin::BI__builtin_ti_token_reflection:
+  case Builtin::BI__builtin_ti_token_reflection_query: {
     // The token sequence builtins (SemaMetaTokens.cpp).
     bool Handled = false;
     if (checkMetaTokenInjectionCall(SemaRef, BuiltinID, TheCall, Handled))

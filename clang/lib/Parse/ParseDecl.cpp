@@ -22,6 +22,7 @@
 #include "clang/Basic/TokenKinds.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
+#include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/ParsedAttr.h"
@@ -3486,6 +3487,10 @@ void Parser::ParseDeclarationSpecifiers(
   // We use Sema's policy to get bool macros right.
   PrintingPolicy Policy = Actions.getPrintingPolicy();
   while (true) {
+    // A raw-token macro call where a decl-specifier may start.
+    if (TokenInjection->trySpliceMacroCall(
+            TokenInjectionParser::MacroCallSite::DeclSpecifier))
+      continue;
     bool isInvalid = false;
     bool isStorageClass = false;
     const char *PrevSpec = nullptr;
@@ -7989,13 +7994,14 @@ void Parser::ParseParameterDeclarationClause(
         SourceLocation EqualLoc = Tok.getLocation();
 
         // Parse the default argument
+        SourceLocation ArgStartLoc;
         if (DeclaratorCtx == DeclaratorContext::Member) {
           // If we're inside a class definition, cache the tokens
           // corresponding to the default argument. We'll actually parse
           // them when we see the end of the class definition.
           DefArgToks.reset(new CachedTokens);
 
-          SourceLocation ArgStartLoc = NextToken().getLocation();
+          ArgStartLoc = NextToken().getLocation();
           ConsumeAndStoreInitializer(*DefArgToks,
                                      CachedInitKind::DefaultArgument);
           Actions.ActOnParamUnparsedDefaultArgument(Param, EqualLoc,
@@ -8003,6 +8009,7 @@ void Parser::ParseParameterDeclarationClause(
         } else {
           // Consume the '='.
           ConsumeToken();
+          ArgStartLoc = Tok.getLocation();
 
           // The default argument may contain a lambda whose body triggers
           // MaybeDestroyTemplateIds at the end of the inner statements; avoid
@@ -8045,6 +8052,9 @@ void Parser::ParseParameterDeclarationClause(
                                               DefArgResult.get());
           }
         }
+        if (TokenInjection)
+          TokenInjection->onTokensOf(TokenRecorder::Part::DefaultArgument,
+                                     Param, ArgStartLoc);
       }
 
       ParamInfo.push_back(DeclaratorChunk::ParamInfo(ParmII,

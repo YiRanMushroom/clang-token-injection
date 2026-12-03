@@ -19,8 +19,10 @@
 #ifndef LLVM_CLANG_PARSE_TOKENINJECTIONPARSER_H
 #define LLVM_CLANG_PARSE_TOKENINJECTIONPARSER_H
 
+#include "clang/AST/TokenRecorder.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Sema/TokenInjectionHandler.h"
+#include "llvm/ADT/DenseSet.h"
 
 namespace clang {
 
@@ -41,6 +43,9 @@ public:
                      const InjectionContext &Ctx,
                      InjectedResult &Result) override;
   void finishInjectedClass(sema::OpenClass &OC) override;
+  void InjectAtConstevalBlock(const ConstevalBlockDecl *Block,
+                              const TokenSequence *Seq,
+                              SourceRange Site) override;
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
                                SourceLocation InjectionLoc) override;
@@ -56,6 +61,16 @@ public:
 
   /// The start of a statement (ParseStatementOrDeclaration).
   bool onStatementStart(Parser::ParsedStmtContext StmtCtx, StmtResult &Result);
+
+  /// The end of a statement \p Res parsed by ParseStatementOrDeclaration
+  /// into the statement list \p Stmts in context \p StmtCtx after the labels
+  /// \p PrecedingLabels. If it is a consteval block whose queue was drained
+  /// as statements, they follow it: in a compound statement, the block and
+  /// the statements are appended to \p Stmts and \p Res becomes empty;
+  /// otherwise \p Res becomes a compound statement of them.
+  void onStatementEnd(Parser::StmtVector &Stmts,
+                      Parser::ParsedStmtContext StmtCtx,
+                      ArrayRef<LabelDecl *> PrecedingLabels, StmtResult &Res);
 
   /// The start of a namespace-scope declaration (ParseExternalDeclaration).
   bool onDeclarationStart(Parser::DeclGroupPtrTy &Result);
@@ -92,11 +107,75 @@ public:
   /// completion is deferred (the class becomes pending).
   bool onDeferrableClassEnd(Decl *TagDecl);
 
+  /// Token reflections: the tokens of the part \p Part of \p D, from the
+  /// token at \p First to the one before the current token, have just been
+  /// cached for parsing later; records their range in the TokenRecorder
+  /// (ParseTokenReflections.cpp). Called where default arguments, default
+  /// member initializers and member function bodies are cached.
+  void onTokensOf(TokenRecorder::Part Part, Decl *D, SourceLocation First);
+
   ///@}
+
+  /// Registers, for one member-declaration of the class \p TagDecl
+  /// (ParseCXXClassMemberDeclarationWithPragmas), the access in effect in the
+  /// member-specification, \p AS: the members a consteval block in the
+  /// declaration injects start with it, and an access-specifier among them
+  /// stays in effect after them, as if written in place.
+  class MemberAccessScope {
+  public:
+    MemberAccessScope(TokenInjectionParser &TIP, AccessSpecifier &AS,
+                      Decl *TagDecl)
+        : TIP(TIP), Prev(TIP.InnermostMemberAccess), AS(AS),
+          TagDecl(TagDecl) {
+      TIP.InnermostMemberAccess = this;
+    }
+    ~MemberAccessScope() { TIP.InnermostMemberAccess = Prev; }
+    MemberAccessScope(const MemberAccessScope &) = delete;
+    MemberAccessScope &operator=(const MemberAccessScope &) = delete;
+
+  private:
+    friend class TokenInjectionParser;
+    TokenInjectionParser &TIP;
+    MemberAccessScope *Prev;
+    AccessSpecifier &AS;
+    Decl *TagDecl;
+  };
 
   /// A token sequence literal: the current token is the '{' after the '^^'
   /// at \p OpLoc (ParseTokenSequence.cpp).
   ExprResult ParseTokenSequenceLiteral(SourceLocation OpLoc);
+
+  /// The grammar positions of the macro-call splice sites. What an expansion
+  /// becomes depends on it (GCC: statements at a statement start, one
+  /// parenthesized expression at an expression start).
+  enum class MacroCallSite {
+    Statement,         ///< ParseStatementOrDeclarationAfterAttributes
+    Declaration,       ///< ParseExternalDeclaration
+    MemberDeclaration, ///< ParseCXXClassMemberDeclarationWithPragmas
+    DeclSpecifier,     ///< ParseDeclarationSpecifiers
+    DeclSpecifierScan, ///< isCXXDeclarationSpecifier (tentative twin)
+    CastExpression,    ///< ParseCastExpression
+    BinaryOperator,    ///< ParseRHSOfBinaryExpression
+  };
+
+  /// A macro-call splice site (ParseMacroCall.cpp). The core parser calls this
+  /// at every place where it chooses a production from the kind of the current
+  /// token and a raw-token macro call name!(...) may start, including the
+  /// tentative twin of such a choice (the declaration-specifier scanner).
+  ///
+  /// If the current token starts a call that is expanded here, the call is
+  /// evaluated and replaced by its expansion in the token stream, permanently
+  /// even under backtracking (Preprocessor::SpliceTokens); the current token
+  /// becomes the first token of the expansion, or the token after the call if
+  /// the expansion is empty, and the result is true: the caller parses the
+  /// production from the new current token. Otherwise the result is false and
+  /// nothing has been consumed. Inactive (one test) unless a feature that
+  /// splices is enabled, so the sites need no guard.
+  bool trySpliceMacroCall(MacroCallSite Site) {
+    return SpliceSitesActive &&
+           P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope) &&
+           spliceMacroCall(Site);
+  }
 
 private:
   /// The parser of one token sequence literal (ParseTokenSequence.cpp).
@@ -117,7 +196,8 @@ private:
   void parseStatementSeq(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                          const InjectionContext &Ctx, InjectedResult &Result);
   void parseMemberSpecification(InjectedParseScope &IPS, ArrayRef<Token> Toks,
-                                const InjectionContext &Ctx);
+                                const InjectionContext &Ctx,
+                                InjectedResult &Result);
   void parseDeclarationSeq(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                            const InjectionContext &Ctx,
                            bool ReachConsumerWithEnclosing);
@@ -134,6 +214,16 @@ private:
   void parseExpressionList(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                            const InjectionContext &Ctx, InjectedResult &Result);
 
+  /// Parses \p Seq, injected at \p Site, as what the consteval block
+  /// \p Block (which has just been parsed, or is being evaluated) injects:
+  /// into the namespace \p Target, or, if it is null, in place after the
+  /// block (T1-INJECT).
+  void injectAtBlock(const ConstevalBlockDecl *Block, Decl *Target,
+                     const TokenSequence *Seq, SourceRange Site);
+
+  /// The innermost member-declaration of \p RD being parsed, if any.
+  MemberAccessScope *findMemberAccess(const CXXRecordDecl *RD) const;
+
   /// A namespace, linkage specification or export block that is \p NS or
   /// lexically contains it is being parsed, so the declarations of \p NS
   /// will reach the ASTConsumer with the top-level declaration containing it.
@@ -146,9 +236,49 @@ private:
   bool reachesConsumerWithEnclosing(InjectedPosition Pos,
                                     const Decl *Owner) const;
 
+  /// trySpliceMacroCall() after its quick test.
+  bool spliceMacroCall(MacroCallSite Site);
+
+  /// The test hook __ti_test_splice!(tokens) (-fti-test-hooks): a macro that
+  /// expands to its argument tokens. A second evaluation of one call, which
+  /// only a splice lost by a backtrack can cause, is an error.
+  bool spliceTestMacroCall();
+
+  /// -fti-splice-stress: a run of tokens from the current one is replaced by
+  /// itself, once per location of its first token. The run is an identifier
+  /// or a nested-name-specifier annotation followed by an identifier, and
+  /// then any '::', '.' or '->' followed by an identifier, like the receiver
+  /// of a call obj.m!(...), which is spliced from its start (T2-RECV): so the
+  /// stress also covers runs of several tokens, and runs that the token cache
+  /// holds annotated but its unannotated backtrack copies do not.
+  bool spliceStressRun();
+
+  /// Replaces the tokens from \p Begin to the current token by \p Expansion
+  /// and consumes the current token.
+  void spliceTokens(Preprocessor::CurrentTokenMark Begin,
+                    ArrayRef<Token> Expansion);
+
+  static bool spliceSitesActive(const LangOptions &LangOpts) {
+    return LangOpts.TokenInjectionTestHooks || LangOpts.TokenSpliceStress;
+  }
+
   Parser &P;
   /// The innermost nested parse of injected tokens, if any.
   InjectedParseScope *InnermostParse = nullptr;
+
+  /// Whether trySpliceMacroCall() can splice.
+  const bool SpliceSitesActive = spliceSitesActive(P.getLangOpts());
+  /// The calls of __ti_test_splice evaluated so far.
+  llvm::DenseSet<SourceLocation> EvaluatedTestCalls;
+  /// The starts of the runs replaced by -fti-splice-stress so far.
+  llvm::DenseSet<SourceLocation> StressedRuns;
+
+  /// The innermost member-declaration being parsed, if any.
+  MemberAccessScope *InnermostMemberAccess = nullptr;
+  /// The consteval block at block scope whose queue has just been drained,
+  /// and the statements it produced, for onStatementEnd.
+  Decl *DrainedBlock = nullptr;
+  SmallVector<Stmt *, 8> DrainedStmts;
 };
 
 } // namespace clang

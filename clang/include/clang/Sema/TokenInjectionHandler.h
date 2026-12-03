@@ -31,6 +31,7 @@
 
 namespace clang {
 
+class ConstevalBlockDecl;
 class CXXRecordDecl;
 class Decl;
 class DeclContext;
@@ -39,6 +40,7 @@ class NamedDecl;
 class Scope;
 class Stmt;
 class Token;
+class TokenSequence;
 namespace sema {
 class OpenClass;
 } // namespace sema
@@ -124,6 +126,13 @@ struct InjectionContext : InjectionSite {
   /// MemberSpecification: the open class Owner, which receives the fields
   /// and the late-parsed parts of the members (SemaOpenEntity.h).
   sema::OpenClass *OpenClass = nullptr;
+  /// The tokens are parsed where the parser is, as if they followed what it
+  /// has just parsed (the drain after a consteval block): in its current
+  /// scope, class and Sema state, which they may change (names they declare
+  /// stay visible after them). The site is not rebuilt; Context and Owner
+  /// are the parser's current context. DeclarationSeq, MemberSpecification
+  /// (of the class being parsed) and StatementSeq only.
+  bool InPlace = false;
 };
 
 /// What a parse of injected tokens produced, by position.
@@ -135,6 +144,9 @@ struct InjectedResult {
   ExprResult Expr;
   /// ExpressionList: the expressions, in order.
   SmallVector<clang::Expr *, 4> Exprs;
+  /// MemberSpecification: the access in effect after the tokens (an
+  /// access-specifier in them changes it).
+  AccessSpecifier Access = AS_none;
 };
 
 namespace sema {
@@ -170,6 +182,14 @@ public:
   /// template specialization \p OC (sema::LatePartsMode::AtCompletion). Sema
   /// calls it once, after the specialization's completion.
   virtual void finishInjectedClass(sema::OpenClass &OC) = 0;
+
+  /// immediate_injection (T1-INJECT): parses the tokens \p Seq, injected at
+  /// \p Site, now, as they would be parsed if \p Block had queued them: in
+  /// place where the block is. \p Block is the consteval block that the
+  /// parser has just parsed and Sema is evaluating.
+  virtual void InjectAtConstevalBlock(const ConstevalBlockDecl *Block,
+                                      const TokenSequence *Seq,
+                                      SourceRange Site) = 0;
 
   /// Parse 'Code' as a single expression. Any identifier token whose name is
   /// equal to a key in 'Replacements' will be replaced with the corresponding

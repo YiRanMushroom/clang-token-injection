@@ -65,6 +65,7 @@ class NamedDecl;
 class ParmVarDecl;
 class SemaProxy;
 class TemplateArgument;
+class TokenInjectionSema;
 
 namespace interp {
 class State;
@@ -202,6 +203,19 @@ public:
   /// the program made, out of system headers). The base implementation (the
   /// classic evaluator) fails; the bytecode adapter overrides it.
   virtual RecoverableErrorMode getRecoverableErrorMode(SourceLocation &Loc);
+
+  /// The call of the <meta> function the program called (the outermost of
+  /// the <meta> frames around this builtin call), or this builtin call if it
+  /// is not called from <meta>: where an effect such as queue_injection takes
+  /// place. The base implementation returns the builtin call.
+  virtual SourceRange getMetafunctionCallRange() const;
+
+  /// The services through which this evaluation may request token injection
+  /// effects (clang/AST/TokenInjectionSema.h), or null if effects are refused
+  /// in it (not language-mandated, a check for a potential constant
+  /// expression, speculative). The base implementation (the classic
+  /// evaluator) refuses them.
+  virtual TokenInjectionSema *getEffectsHost() const;
 
   virtual bool readElement(unsigned ArgNo, uint64_t Index,
                            APValue &Result) = 0;
@@ -549,6 +563,21 @@ bool gatherAnnotations(MetaContext &Ctx, ReflectionValue R,
 /// annotation are those of this reflection.
 bool annotationConstant(MetaContext &Ctx, ReflectionValue R,
                         ReflectionValue &Result);
+
+//===----------------------------------------------------------------------===//
+// T7: token reflections (MetaTokenReflections.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Evaluates __builtin_ti_token_reflection or
+/// __builtin_ti_token_reflection_query (routed from the TokenInjection group).
+bool evaluateTokenReflection(unsigned BuiltinID, MetaContext &Ctx,
+                             ArrayRef<MetaArg> Args, APValue &Result);
+
+/// Whether the metafunction builtin \p BuiltinID reports its errors as a
+/// thrown std::meta::exception (P3560): the reflection metafunctions and the
+/// token reflection queries. The bytecode compiler emits the catch epilog
+/// after a call of each of them.
+bool throwsMetaException(const ASTContext &C, unsigned BuiltinID);
 
 } // namespace meta
 } // namespace clang

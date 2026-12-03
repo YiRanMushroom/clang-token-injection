@@ -104,6 +104,12 @@ public:
                  SourceLocation DefinitionLoc) override;
   AttributeCommonInfo *synthesizeAnnotation(Expr *CE,
                                             SourceLocation Loc) override;
+
+  // T7: token reflections (SemaMetaTokens.cpp).
+  const TokenRecorder *getTokenRecorder() override;
+  bool substituteIntoSpecialization(QualType T, const CXXRecordDecl *Spec,
+                                    bool Expand, SourceLocation Loc,
+                                    SmallVectorImpl<QualType> &Out) override;
 };
 
 /// Checks a call of the metafunction builtin \p BuiltinID (called from

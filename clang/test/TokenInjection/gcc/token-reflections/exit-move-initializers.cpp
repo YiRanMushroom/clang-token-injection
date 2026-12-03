@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/exit-move-initializers.C by dg2lit.py
-// XFAIL: *
-// clang: needs the token reflection functions (T7-REC).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // project extension X1 — exit example, without injection: carry a class's default member initializers and a constructor's mem-initializer-list and body over into the text of another class

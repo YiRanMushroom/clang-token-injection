@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/default-initializer-neg.C by dg2lit.py
-// XFAIL: *
-// clang: needs the token reflection functions (T7-REC).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // project extension X1 — default_initializer_of throws when the member has no initializer or is not a non-static data member
@@ -31,4 +29,6 @@ static_assert(throws(parameters_of(^^S::f)[0]));
 static_assert(throws(^^S));
 static_assert(throws(^^S::f));
 
-constexpr auto t = default_initializer_of(^^S::none);   // expected-error {{uncaught exception}}
+// clang: an escaping exception is the error of the constant expression (the
+// initializer of the constexpr variable); the uncaught exception is a note.
+constexpr auto t = default_initializer_of(^^S::none);   // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception}}

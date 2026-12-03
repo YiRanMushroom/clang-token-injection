@@ -875,11 +875,21 @@ unsigned Lexer::getTokenPrefixLength(SourceLocation TokStart, unsigned CharNo,
 /// location should refer to. The default offset (0) produces a source
 /// location pointing just past the end of the token; an offset of 1 produces
 /// a source location pointing to the last character in the token, etc.
+static bool isInTokenInjectionExpansion(SourceLocation Loc,
+                                        const SourceManager &SM);
+
 SourceLocation Lexer::getLocForEndOfToken(SourceLocation Loc, unsigned Offset,
                                           const SourceManager &SM,
                                           const LangOptions &LangOpts) {
   if (Loc.isInvalid())
     return {};
+
+  // The last token of injected tokens: the end of their expansion is the end
+  // of the injection site, outside the injection, so a diagnostic there would
+  // lose the injection notes. It points at the token itself.
+  if (Loc.isMacroID() && Offset == 0 && isInTokenInjectionExpansion(Loc, SM) &&
+      isAtEndOfMacroExpansion(Loc, SM, LangOpts))
+    return Loc;
 
   if (Loc.isMacroID()) {
     // Token split (for example, splitting '>>' into two '>' tokens) is

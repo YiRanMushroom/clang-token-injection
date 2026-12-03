@@ -15,6 +15,7 @@
 #include "clang/Basic/DiagnosticSema.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
+#include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Lookup.h"
@@ -218,6 +219,9 @@ NamedDecl *Parser::ParseCXXInlineMethodDef(
     // to know this.
     Actions.CheckForFunctionRedefinition(FD);
     FD->setWillHaveBody(true);
+    if (TokenInjection)
+      TokenInjection->onTokensOf(TokenRecorder::Part::FunctionBody, FD,
+                                 Toks.front().getLocation());
   } else {
     // If semantic analysis could not build a function declaration,
     // just throw away the late-parsed declaration.
@@ -242,6 +246,7 @@ void Parser::ParseCXXNonStaticMemberInitializer(Decl *VarD) {
     Toks.push_back(Tok);
     ConsumeToken();
   }
+  SourceLocation FirstLoc = Tok.getLocation();
 
   if (kind == tok::l_brace) {
     // Begin by storing the '{' token.
@@ -254,6 +259,10 @@ void Parser::ParseCXXNonStaticMemberInitializer(Decl *VarD) {
     // Consume everything up to (but excluding) the comma or semicolon.
     ConsumeAndStoreInitializer(Toks, CachedInitKind::DefaultInitializer);
   }
+
+  if (TokenInjection)
+    TokenInjection->onTokensOf(TokenRecorder::Part::DefaultMemberInitializer,
+                               VarD, FirstLoc);
 
   // Store an artificial EOF token to ensure that we don't run off the end of
   // the initializer when we come to parse it.

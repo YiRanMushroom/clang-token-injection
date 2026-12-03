@@ -1,0 +1,113 @@
+//===--- TokenRecorder.h - The tokens of a translation unit -----*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// TokenRecorder, the token buffer of token reflections (-ftoken-reflections,
+/// clang/docs/TokenInjection.rst; the GCC fork's X1): every token of the
+/// translation unit as the parser receives it from the preprocessor the first
+/// time (translation phase 7: macros expanded, '>>' one token, no annotation
+/// tokens), once. Replays of backtracking and of late-parsed token caches are
+/// not recorded again (Preprocessor::addTokenWatcher: LexLevel 0, not
+/// IsReinjected).
+///
+/// A part of a declaration (a function body, a default argument, a class
+/// definition) is a range of indices into this one buffer, found from the
+/// source locations of its first and last token. The AST gives the locations
+/// of most parts once they are parsed. The parts whose tokens the parser
+/// caches and parses later (default arguments and default member
+/// initializers in a class, member function bodies defined in a class) are
+/// available as soon as they are cached, as in the GCC implementation, so the
+/// parser records their ranges here when it caches them
+/// (TokenInjectionParser::onTokensOf).
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef LLVM_CLANG_AST_TOKENRECORDER_H
+#define LLVM_CLANG_AST_TOKENRECORDER_H
+
+#include "clang/Basic/SourceLocation.h"
+#include "clang/Lex/Token.h"
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include <optional>
+#include <utility>
+#include <vector>
+
+namespace clang {
+
+class Decl;
+
+class TokenRecorder {
+public:
+  /// The parts of declarations whose token ranges the parser records when
+  /// it caches their tokens.
+  enum class Part : unsigned {
+    /// The default argument of a ParmVarDecl: the tokens after the '='.
+    DefaultArgument,
+    /// The default member initializer of a FieldDecl: '= e' gives e,
+    /// '{ ... }' the braces and what is between them.
+    DefaultMemberInitializer,
+    /// The function-body of a FunctionDecl defined in its class, as written:
+    /// from 'try', the ':' of the ctor-initializer or the '{' to the last
+    /// '}'.
+    FunctionBody,
+  };
+
+  /// An inclusive range of indices into the buffer.
+  struct Range {
+    unsigned First;
+    unsigned Last;
+  };
+
+  /// Appends \p Tok, a token the parser receives for the first time.
+  void record(const Token &Tok) {
+    if (Tok.isAnnotation() || Tok.isOneOf(tok::eof, tok::eod))
+      return;
+    if (Tok.getLocation().isValid())
+      Index.try_emplace(Tok.getLocation().getRawEncoding(), Tokens.size());
+    Tokens.push_back(Tok);
+  }
+
+  /// The index of the recorded token that starts at \p Loc, if any.
+  std::optional<unsigned> find(SourceLocation Loc) const {
+    auto It = Index.find(Loc.getRawEncoding());
+    if (It == Index.end())
+      return std::nullopt;
+    return It->second;
+  }
+
+  ArrayRef<Token> tokens() const { return Tokens; }
+
+  /// The tokens of \p R.
+  ArrayRef<Token> tokens(Range R) const {
+    return ArrayRef<Token>(Tokens).slice(R.First, R.Last + 1 - R.First);
+  }
+
+  /// Records the range of the part \p P of \p D.
+  void setPart(Part P, const Decl *D, Range R) {
+    Parts[{D, static_cast<unsigned>(P)}] = R;
+  }
+
+  /// The recorded range of the part \p P of \p D (this declaration only, not
+  /// its redeclarations), if any.
+  std::optional<Range> getPart(Part P, const Decl *D) const {
+    auto It = Parts.find({D, static_cast<unsigned>(P)});
+    if (It == Parts.end())
+      return std::nullopt;
+    return It->second;
+  }
+
+private:
+  std::vector<Token> Tokens;
+  /// The index of the token that starts at each source location.
+  llvm::DenseMap<SourceLocation::UIntTy, unsigned> Index;
+  llvm::DenseMap<std::pair<const Decl *, unsigned>, Range> Parts;
+};
+
+} // namespace clang
+
+#endif // LLVM_CLANG_AST_TOKENRECORDER_H

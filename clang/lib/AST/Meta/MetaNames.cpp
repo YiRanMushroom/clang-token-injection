@@ -288,16 +288,19 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
   case ReflectionKind::Annotation:
   case ReflectionKind::TokenSequence:
     return "(reflection)";
-  // Token reflections, as GCC: <function-body of f>, <class-definition of C>.
+  // Token reflections, as GCC: <function-body of int f(int)> (the function
+  // with its signature), <class-definition of C>.
   case ReflectionKind::FunctionBody: {
     const Decl *D = R.castAsFunctionBody();
-    ReflectionValue Of =
-        isa<FunctionTemplateDecl>(D)
-            ? ReflectionValue::makeTemplate(TemplateName(
-                  const_cast<FunctionTemplateDecl *>(
-                      cast<FunctionTemplateDecl>(D))))
-            : ReflectionValue::makeDeclaration(cast<FunctionDecl>(D));
-    return "<function-body of " + displayString(C, Of) + ">";
+    if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+      return "<function-body of " +
+             displayString(C, ReflectionValue::makeTemplate(TemplateName(
+                                  const_cast<FunctionTemplateDecl *>(FTD)))) +
+             ">";
+    return "<function-body of " +
+           PredefinedExpr::ComputeName(
+               PredefinedIdentKind::PrettyFunctionNoVirtual, D) +
+           ">";
   }
   case ReflectionKind::ClassDefinition:
     return "<class-definition of " +

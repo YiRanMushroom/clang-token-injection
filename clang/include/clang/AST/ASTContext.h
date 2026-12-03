@@ -98,6 +98,7 @@ class CXXABI;
 class CXXConstructorDecl;
 class CXXMethodDecl;
 class CXXRecordDecl;
+class CXXRecordReadObserver;
 class DiagnosticsEngine;
 class DynTypedNodeList;
 class Expr;
@@ -885,6 +886,11 @@ public:
   IntrusiveRefCntPtr<ExternalASTSource> ExternalSource;
   ASTMutationListener *Listener = nullptr;
 
+  /// Token injection verify mode: observes the reads of the definition data
+  /// of the classes whose reads are tracked
+  /// (CXXRecordDecl::setTrackDefinitionDataReads).
+  CXXRecordReadObserver *RecordReadObserver = nullptr;
+
   /// Returns the clang bytecode interpreter context.
   interp::Context &getInterpContext() const;
 
@@ -1541,6 +1547,15 @@ public:
   /// Retrieve a pointer to the AST mutation listener associated
   /// with this AST context, if any.
   ASTMutationListener *getASTMutationListener() const { return Listener; }
+
+  /// The observer of the reads of the definition data of classes whose reads
+  /// are tracked (token injection verify mode).
+  void setCXXRecordReadObserver(CXXRecordReadObserver *Observer) {
+    RecordReadObserver = Observer;
+  }
+  CXXRecordReadObserver *getCXXRecordReadObserver() const {
+    return RecordReadObserver;
+  }
 
   void PrintStats() const;
 

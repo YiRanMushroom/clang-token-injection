@@ -4288,6 +4288,30 @@ def fsplice_wrap_stress : Flag<["-"], "fsplice-wrap-stress">,
            "node (test-only; finds code that does not look through splices)">,
   MarshallingInfoFlag<LangOpts<"SpliceWrapStress">>,
   ShouldParseIf<cplusplus.KeyPath>;
+// Read tracking of open classes (recon/clang/spikes/class-openness.md 4.5.2):
+// in any C++ mode, with or without -ftoken-injection (without it, the members
+// declared after a read are what changes the answer, which finds the same
+// readers that an injection would invalidate).
+def ftoken_injection_verify_open_reads
+    : Flag<["-"], "ftoken-injection-verify-open-reads">,
+  Visibility<[CC1Option]>, Flags<[HelpHidden]>,
+  HelpText<"Report reads of a property of a class while it is being defined "
+           "whose answer changes before the class is complete (test-only)">,
+  MarshallingInfoFlag<LangOpts<"TokenInjectionVerifyOpenReads">>,
+  ShouldParseIf<cplusplus.KeyPath>;
+// -fti-splice-stress: at every place where the parser recognizes a raw-token
+// macro call name!(...), an identifier is replaced by itself through the token
+// splice that replaces a call by its expansion (once per identifier, wherever
+// it is met first, also during tentative parsing). The program does not
+// change, so a test that fails only under the option shows a bug of the token
+// splice (the token cache and its backtrack copies). It does not enable token
+// injection.
+def fti_splice_stress : Flag<["-"], "fti-splice-stress">,
+  Visibility<[CC1Option]>, Flags<[HelpHidden]>,
+  HelpText<"Splice every identifier at a macro-call site by itself "
+           "(test-only; exercises the token splice under backtracking)">,
+  MarshallingInfoFlag<LangOpts<"TokenSpliceStress">>,
+  ShouldParseIf<cplusplus.KeyPath>;
 defm sized_deallocation : BoolFOption<"sized-deallocation",
   LangOpts<"SizedDeallocation">, Default<cpp14.KeyPath>,
   PosFlag<SetTrue, [], [], "Enable C++14 sized global deallocation functions">,

@@ -6,9 +6,9 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Checks of calls of __builtin_ti_token_seq, __builtin_ti_token_query and
-// __builtin_ti_token_text (BuiltinsTokenInjection.td; evaluated in
-// clang/lib/AST/Meta/MetaTokens.cpp). They have custom type checking: the
+// Checks of calls of __builtin_ti_token_seq, __builtin_ti_token_query,
+// __builtin_ti_token_text and __builtin_ti_inject (BuiltinsTokenInjection.td;
+// evaluated in clang/lib/AST/Meta/MetaTokens.cpp). They have custom type checking: the
 // first argument is the operation, an integer constant; the shape of the
 // others depends on it. SemaTokenInjection::CheckBuiltinFunctionCall routes
 // the calls here.
@@ -19,8 +19,11 @@
 #include "clang/AST/Expr.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/AST/TokenRecorder.h"
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaTokenInjection.h"
+#include "clang/Sema/Template.h"
 
 using namespace clang;
 
@@ -90,6 +93,28 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       return false;
     Shapes.assign({Op == 3 ? S::Integer : S::Sequence});
     return true;
+  case Builtin::BI__builtin_ti_inject:
+    if (Op < 0 || Op > 2)
+      return false;
+    if (Op == 1)
+      Shapes.assign({S::Info, S::Sequence});
+    else
+      Shapes.assign({S::Sequence});
+    return true;
+  // Token reflections (MetaTokenReflections.cpp).
+  case Builtin::BI__builtin_ti_token_reflection:
+    if (Op < 0 || Op > 8)
+      return false;
+    if (Op == 4 || Op == 5) // (b, i)
+      Shapes.assign({S::Info, S::Integer});
+    else
+      Shapes.assign({S::Info});
+    return true;
+  case Builtin::BI__builtin_ti_token_reflection_query:
+    if (Op < 0 || Op > 3)
+      return false;
+    Shapes.assign({S::Info});
+    return true;
   default:
     return false;
   }
@@ -115,6 +140,9 @@ bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
   case Builtin::BI__builtin_ti_token_seq:
   case Builtin::BI__builtin_ti_token_query:
   case Builtin::BI__builtin_ti_token_text:
+  case Builtin::BI__builtin_ti_inject:
+  case Builtin::BI__builtin_ti_token_reflection:
+  case Builtin::BI__builtin_ti_token_reflection_query:
     break;
   default:
     return false;
@@ -178,4 +206,47 @@ bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
                             : "a token sequence"));
   }
   return false;
+}
+
+//===----------------------------------------------------------------------===//
+// T7: token reflections, the Sema services (MetaSema)
+//===----------------------------------------------------------------------===//
+
+const TokenRecorder *MetaSemaImpl::getTokenRecorder() {
+  return S.TokenInjection().getTokenRecorder();
+}
+
+bool MetaSemaImpl::substituteIntoSpecialization(QualType T,
+                                                const CXXRecordDecl *Spec,
+                                                bool Expand, SourceLocation Loc,
+                                                SmallVectorImpl<QualType> &Out) {
+  MultiLevelTemplateArgumentList Args = S.getTemplateInstantiationArgs(Spec);
+  // Members of the pattern named in T (a member typedef) are found in Spec
+  // from inside it, as when its members are instantiated.
+  Sema::ContextRAII InSpec(S, const_cast<CXXRecordDecl *>(Spec),
+                           /*NewThisContext=*/false);
+  Sema::SFINAETrap Trap(S);
+  auto SubstOne = [&] {
+    QualType R = S.SubstType(T, Args, Loc, DeclarationName());
+    if (R.isNull() || Trap.hasErrorOccurred())
+      return false;
+    Out.push_back(R);
+    return true;
+  };
+  if (!Expand)
+    return SubstOne();
+  // T is the pattern of the expansion (a mem-initializer keeps the pattern
+  // and the ellipsis apart).
+  if (const auto *PE = T->getAs<PackExpansionType>())
+    T = PE->getPattern();
+  UnsignedOrNone N = S.getNumArgumentsInExpansion(
+      S.Context.getPackExpansionType(T, std::nullopt), Args);
+  if (!N)
+    return false;
+  for (unsigned I = 0; I != *N; ++I) {
+    Sema::ArgPackSubstIndexRAII SubstIndex(S, I);
+    if (!SubstOne())
+      return false;
+  }
+  return true;
 }

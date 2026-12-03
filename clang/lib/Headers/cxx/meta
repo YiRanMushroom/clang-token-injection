@@ -37,6 +37,9 @@
 #include <__meta/diag.h>
 // Token injection (-ftoken-injection).
 #include <__meta/tokens.h>
+#include <__meta/inject.h>
+// Token reflections (-ftoken-reflections).
+#include <__meta/token-reflections.h>
 
 // Feature-test macros ([version.syn]); the values are those of the GCC
 // implementation of the same draft. The vector-returning queries, and

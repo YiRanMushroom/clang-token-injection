@@ -23,5 +23,6 @@ module _Builtin_meta [system] {
   textual header "__meta/annotations.h"
   textual header "__meta/diag.h"
   textual header "__meta/tokens.h"
+  textual header "__meta/inject.h"
   export *
 }

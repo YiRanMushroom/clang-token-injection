@@ -118,6 +118,13 @@ MetaContext::getRecoverableErrorMode(SourceLocation &) {
   return RecoverableErrorMode::Fail;
 }
 
+SourceRange MetaContext::getMetafunctionCallRange() const {
+  return Call->getSourceRange();
+}
+
+// T1-INJECT: effects are bytecode only.
+TokenInjectionSema *MetaContext::getEffectsHost() const { return nullptr; }
+
 bool MetaContext::readArray(unsigned ArgNo, uint64_t Count,
                             SmallVectorImpl<APValue> &Result) {
   Result.reserve(Result.size() + Count);
@@ -171,11 +178,25 @@ bool meta::isMetaBuiltin(const ASTContext &C, unsigned BuiltinID) {
   case Builtin::BI__builtin_ti_token_seq:
   case Builtin::BI__builtin_ti_token_query:
   case Builtin::BI__builtin_ti_token_text:
+  case Builtin::BI__builtin_ti_inject:
+  // Token reflections (MetaTokenReflections.cpp).
+  case Builtin::BI__builtin_ti_token_reflection:
+  case Builtin::BI__builtin_ti_token_reflection_query:
     return true;
   default:
     break;
   }
   return C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);
+}
+
+bool meta::throwsMetaException(const ASTContext &C, unsigned BuiltinID) {
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_ti_token_reflection:
+  case Builtin::BI__builtin_ti_token_reflection_query:
+    return true;
+  default:
+    return C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);
+  }
 }
 
 bool meta::evaluate(unsigned BuiltinID, MetaContext &Ctx,

@@ -86,7 +86,7 @@ void no_loop() {
 void errors() {
   __builtin_ti_test_parse_stmts("int x = undeclared_name;"); // expected-error {{use of undeclared identifier 'undeclared_name'}}
   __builtin_ti_test_parse_stmts("int y = ;"); // expected-error {{expected expression}}
-  __builtin_ti_test_parse_stmts("int z = 1 }; int w = 2;"); // expected-error {{expected ';' at end of declaration}} expected-error {{extraneous closing brace ('}')}}
+  __builtin_ti_test_parse_stmts("int z = 1 }; int w = 2;"); // expected-error {{expected ';' at end of declaration}} expected-error {{injected tokens close the function definition in which they are injected}}
   __builtin_ti_test_parse_stmts("int u = 1;"); // a later injection is unaffected
 }
 

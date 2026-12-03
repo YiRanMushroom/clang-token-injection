@@ -44,6 +44,13 @@ def note_ti_inject_bad_target : Note<
 def err_ti_inject_into_class : Error<
   "'queue_injection' into the class %0 is allowed only from a decorator of "
   "that class">;
+def err_ti_inject_into_complete_class : Error<
+  "%0 is complete; only its own decorators can still add to it">;
+def err_ti_injection_closes_definition : Error<
+  "injected tokens close the %select{class|function|namespace}0 definition "
+  "in which they are injected">;
+def err_ti_injection_unexpected_close_brace : Error<
+  "unexpected '}' in injected token sequence">;
 // One level of the expansion chain of a diagnostic in injected tokens (the
 // kind is SrcMgr::ExpansionKind minus one).
 def note_ti_expansion : Note<
