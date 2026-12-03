@@ -37,10 +37,8 @@ void bar() {
   };
 }
 
-// The initializer and the immediate invocation are diagnosed each.
-constexpr info a = current_function(); // expected-error {{constexpr variable 'a' must be initialized by a constant expression}} \
-                                       // expected-error {{call to consteval function 'std::meta::current_function' is not a constant expression}}
-// expected-note@__meta/scope.h:* 2 {{uncaught exception of type 'std::meta::exception': 'current scope does not represent a function'}}
+constexpr info a = current_function(); // expected-error {{constexpr variable 'a' must be initialized by a constant expression}}
+// expected-note@__meta/scope.h:* {{uncaught exception of type 'std::meta::exception': 'current scope does not represent a function'}}
 
 struct C {
   void f() { static_assert(current_class() == ^^C); }
@@ -55,9 +53,8 @@ void cls() {
   };
 }
 void nocls() {
-  constexpr info c = current_class(); // expected-error {{constexpr variable 'c' must be initialized by a constant expression}} \
-                                      // expected-error {{call to consteval function 'std::meta::current_class' is not a constant expression}}
-  // expected-note@__meta/scope.h:* 2 {{uncaught exception of type 'std::meta::exception': 'current scope does not represent a class nor a member function'}}
+  constexpr info c = current_class(); // expected-error {{constexpr variable 'c' must be initialized by a constant expression}}
+  // expected-note@__meta/scope.h:* {{uncaught exception of type 'std::meta::exception': 'current scope does not represent a class nor a member function'}}
 }
 
 static_assert(current_namespace() == ^^::);
