@@ -7,6 +7,7 @@
 // standard library, with a C++20 one (STD; Inputs/exception-stdlib), and with
 // one whose std::exception is constexpr (BASE, P3378); and metafunction errors
 // thrown through std::meta::__throw_meta_exception (R10C).
+// FIXME: (^^x) is parenthesized before &&: R1-PARSE-AMP.
 
 #include <meta>
 
@@ -50,7 +51,7 @@ consteval bool members() {
   c = n;
   m = static_cast<std::meta::exception &&>(n);
   return same(c.what(), "narrow") && same(m.what(), "narrow") &&
-         c.from() == ^^N && same(n.what(), "");
+         c.from() == (^^N) && same(n.what(), "");
 }
 static_assert(members());
 
@@ -84,7 +85,7 @@ consteval bool user() {
   try {
     throw std::meta::exception(u8"user", ^^N);
   } catch (const std::meta::exception &e) {
-    return same(e.what(), "user") && e.from() == ^^N;
+    return same(e.what(), "user") && e.from() == (^^N);
   }
   return false;
 }
@@ -94,14 +95,22 @@ consteval bool by_value() {
   try {
     throw std::meta::exception("value", ^^int);
   } catch (std::meta::exception e) {
-    return same(text(e.u8what()), u8"value") && e.from() == ^^int;
+    return same(text(e.u8what()), u8"value") && e.from() == (^^int);
   }
   return false;
 }
 static_assert(by_value());
 
-constexpr int uncaught_user = (throw std::meta::exception(u8"oops", ^^N), 0); // expected-error {{constexpr variable 'uncaught_user' must be initialized by a constant expression}} \
-  // exc-note {{uncaught exception of type 'std::meta::exception': 'oops'}}
+// (Under 'if consteval': an immediate invocation of the constructor could not
+// hold the storage of the text.)
+constexpr int throw_user() {
+  if consteval {
+    throw std::meta::exception(u8"oops", ^^N); // #throwUser
+  }
+  return 0;
+}
+constexpr int uncaught_user = throw_user(); // expected-error {{constexpr variable 'uncaught_user' must be initialized by a constant expression}}
+// exc-note@#throwUser {{uncaught exception of type 'std::meta::exception': 'oops'}}
 
 // A metafunction error caught: what() is the text of the note, from() the
 // metafunction.
