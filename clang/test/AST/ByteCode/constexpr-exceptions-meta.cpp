@@ -23,7 +23,7 @@ struct exception {
 #ifndef NO_THROWER
 consteval void __throw_meta_exception(const char8_t *what, size_t len,
                                       info from) {
-  throw exception{what, len, from}; // #throw
+  throw std::meta::exception{what, len, from}; // #throw
 }
 #endif
 } // namespace std::meta
@@ -43,11 +43,19 @@ constexpr bool same(const char8_t *a, const char8_t *b) {
 // No error: the value comes back.
 static_assert(checked(^^int) == ^^int);
 
-// Uncaught: the note gives the type and what().
-constexpr info r1 = checked(^^N); // expected-error {{constexpr variable 'r1' must be initialized by a constant expression}}
+// Uncaught: the note gives the type and what(). (Called under 'if consteval':
+// an immediate invocation of checked would be diagnosed on its own as well.)
+constexpr info via(info r) {
+  if consteval {
+    return checked(r); // #via
+  }
+  return r;
+}
+constexpr info r1 = via(^^N); // expected-error {{constexpr variable 'r1' must be initialized by a constant expression}}
 // thrower-note@#throw {{uncaught exception of type 'std::meta::exception': 'expected a reflection of a type or a declaration, but got a namespace'}}
 // note-note@#builtin {{expected a reflection of a type or a declaration, but got a namespace}}
-// note-note-re@-3 {{in call to 'checked({{.*}})'}}
+// note-note-re@#via {{in call to 'checked({{.*}})'}}
+// note-note-re@-4 {{in call to 'via({{.*}})'}}
 
 #if __has_feature(cxx_exceptions) && !defined(NO_THROWER)
 // Caught: what() is the text of the note, from() the metafunction.
