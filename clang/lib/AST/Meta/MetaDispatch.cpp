@@ -102,6 +102,13 @@ bool MetaContext::evaluateNested(const Expr *E, ConstantExprKind Kind,
   return true;
 }
 
+// G3: the classic evaluator does not write through pointer arguments (new
+// work is bytecode only).
+bool MetaContext::writeElement(unsigned ArgNo, uint64_t Index,
+                               const APValue &V) {
+  return failUnsupported();
+}
+
 bool MetaContext::readArray(unsigned ArgNo, uint64_t Count,
                             SmallVectorImpl<APValue> &Result) {
   Result.reserve(Result.size() + Count);
