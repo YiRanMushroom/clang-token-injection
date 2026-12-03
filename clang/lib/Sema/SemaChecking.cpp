@@ -11,6 +11,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "SemaMetaImpl.h"
 #include "CheckExprLifetime.h"
 #include "clang/AST/APValue.h"
 #include "clang/AST/ASTContext.h"
@@ -3289,6 +3290,10 @@ Sema::CheckBuiltinFunctionCall(FunctionDecl *FDecl, unsigned BuiltinID,
         return true;
     }
   }
+
+  // Metafunction builtins (__builtin_meta_*): checked by their group.
+  if (Context.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID))
+    return checkMetaBuiltinCall(*this, BuiltinID, TheCall);
 
   FPOptions FPO;
   switch (BuiltinID) {

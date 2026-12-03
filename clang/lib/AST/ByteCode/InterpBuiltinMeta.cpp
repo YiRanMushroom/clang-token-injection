@@ -1,0 +1,213 @@
+//===--- InterpBuiltinMeta.cpp - Metafunction builtins in the VM ----------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// The bytecode adapter of the evaluator-independent metafunction core
+// (Meta/MetaEval.h): converts the arguments on the stack into MetaArgs and the
+// APValue result back into a stack value. The classic adapter is in
+// ExprConstant.cpp.
+//
+// Sections: arguments and results of the calling convention (R0); class
+// values (G6, below).
+//
+//===----------------------------------------------------------------------===//
+
+#include "InterpBuiltinMeta.h"
+#include "../Meta/MetaEval.h"
+#include "Boolean.h"
+#include "Interp.h"
+#include "InterpHelpers.h"
+#include "InterpState.h"
+#include "PrimType.h"
+#include "Program.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/Expr.h"
+
+using namespace clang;
+using namespace clang::interp;
+
+namespace {
+
+class BytecodeMetaContext final : public meta::MetaContext {
+  InterpState &S;
+  CodePtr OpPC;
+  /// The pointer value of each pointer or glvalue argument.
+  ArrayRef<Pointer> Ptrs;
+
+public:
+  BytecodeMetaContext(InterpState &S, CodePtr OpPC, const CallExpr *Call,
+                      unsigned BuiltinID, ArrayRef<Pointer> Ptrs)
+      : MetaContext(S, Call, BuiltinID, meta::EvaluatorKind::Bytecode), S(S),
+        OpPC(OpPC), Ptrs(Ptrs) {}
+
+  bool readElement(unsigned ArgNo, uint64_t Index, APValue &Result) override {
+    const Expr *ArgE = getCall()->getArg(ArgNo);
+    QualType ElemTy = ArgE->getType()->getPointeeType();
+    OptPrimType ElemT = S.getContext().classify(ElemTy);
+    if (!ElemT)
+      return failUnsupported();
+
+    // Pointer plus Index, with the interpreter's own arithmetic and checks.
+    using IndexT = PrimConv<PT_Uint64>::T;
+    S.Stk.push<Pointer>(Ptrs[ArgNo]);
+    S.Stk.push<IndexT>(IndexT::from(Index));
+    if (!AddOffset<PT_Uint64>(S, OpPC))
+      return false;
+    Pointer Elem = S.Stk.pop<Pointer>();
+    if (!CheckLoad(S, OpPC, Elem) || !Elem.canDeref(*ElemT))
+      return false;
+    const ASTContext &ASTCtx = S.getASTContext();
+    TYPE_SWITCH(*ElemT, { Result = Elem.load<T>().toAPValue(ASTCtx); });
+    return true;
+  }
+};
+
+} // end anonymous namespace
+
+/// Pushes the integer \p V as a value of type \p QT.
+static void pushInteger(InterpState &S, const llvm::APSInt &V, QualType QT,
+                        PrimType T) {
+  if (T == PT_IntAPS || T == PT_IntAP) {
+    unsigned BitWidth = S.getASTContext().getIntWidth(QT);
+    if (T == PT_IntAPS) {
+      auto R = S.allocAP<IntegralAP<true>>(BitWidth);
+      R.copy(V.extOrTrunc(BitWidth));
+      S.Stk.push<IntegralAP<true>>(R);
+    } else {
+      auto R = S.allocAP<IntegralAP<false>>(BitWidth);
+      R.copy(V.extOrTrunc(BitWidth));
+      S.Stk.push<IntegralAP<false>>(R);
+    }
+    return;
+  }
+  if (isSignedType(T)) {
+    int64_t I = V.getSExtValue();
+    INT_TYPE_SWITCH(T, { S.Stk.push<T>(T::from(I)); });
+  } else {
+    uint64_t I = V.getZExtValue();
+    INT_TYPE_SWITCH(T, { S.Stk.push<T>(T::from(I)); });
+  }
+}
+
+/// Converts an LValue APValue the core produced into a VM pointer: null
+/// pointers, string literals (the static strings of string results) and
+/// global variables, optionally with one array index.
+static bool pushPointer(InterpState &S, const APValue &V) {
+  if (V.isNullPointer()) {
+    S.Stk.push<Pointer>();
+    return true;
+  }
+  ArrayRef<APValue::LValuePathEntry> Path;
+  if (V.hasLValuePath())
+    Path = V.getLValuePath();
+  if (Path.size() > 1 || (!V.getLValueOffset().isZero() && Path.empty()))
+    return false;
+  uint64_t Index = Path.empty() ? 0 : Path[0].getAsArrayIndex();
+
+  APValue::LValueBase Base = V.getLValueBase();
+  if (const Expr *E = Base.dyn_cast<const Expr *>()) {
+    if (!isa<StringLiteral>(E))
+      return false;
+    Pointer Str(E, S.newStringID());
+    if (Path.empty()) {
+      S.Stk.push<Pointer>(Str);
+      return true;
+    }
+    unsigned CharWidth = cast<StringLiteral>(E)->getCharByteWidth();
+    S.Stk.push<Pointer>(Str.asStringPointer().decay(), Index * CharWidth);
+    return true;
+  }
+  if (const ValueDecl *VD = Base.dyn_cast<const ValueDecl *>()) {
+    UnsignedOrNone Idx = S.P.getGlobal(VD);
+    if (!Idx)
+      return false;
+    Pointer P = S.P.getPtrGlobal(*Idx);
+    if (!Path.empty())
+      P = P.atIndex(Index);
+    S.Stk.push<Pointer>(P);
+    return true;
+  }
+  return false;
+}
+
+bool clang::interp::InterpretMetaBuiltin(InterpState &S, CodePtr OpPC,
+                                         const CallExpr *Call,
+                                         unsigned BuiltinID) {
+  const ASTContext &ASTCtx = S.getASTContext();
+  const Context &Ctx = S.getContext();
+
+  // Pop the arguments (pushed left to right). Glvalues and pointers arrive as
+  // pointers; class prvalues as pointers to their temporaries.
+  unsigned NumArgs = Call->getNumArgs();
+  SmallVector<APValue, 4> Values(NumArgs);
+  SmallVector<Pointer, 4> Ptrs(NumArgs);
+  for (unsigned I = NumArgs; I-- != 0;) {
+    const Expr *Arg = Call->getArg(I);
+    OptPrimType T = Ctx.classify(Arg);
+    if (!T) {
+      Ptrs[I] = S.Stk.pop<Pointer>();
+      std::optional<APValue> RV = Ptrs[I].toRValue(Ctx, Arg->getType());
+      if (!RV)
+        return false;
+      Values[I] = std::move(*RV);
+    } else if (*T == PT_Ptr) {
+      Ptrs[I] = S.Stk.pop<Pointer>();
+      Values[I] = Ptrs[I].toAPValue(ASTCtx);
+    } else {
+      TYPE_SWITCH(*T, { Values[I] = S.Stk.pop<T>().toAPValue(ASTCtx); });
+    }
+  }
+
+  SmallVector<meta::MetaArg, 4> Args;
+  Args.reserve(NumArgs);
+  for (unsigned I = 0; I != NumArgs; ++I)
+    Args.emplace_back(Call->getArg(I), std::move(Values[I]));
+
+  BytecodeMetaContext MetaCtx(S, OpPC, Call, BuiltinID, Ptrs);
+  APValue Result;
+  if (!meta::evaluate(BuiltinID, MetaCtx, Args, Result))
+    return false;
+
+  // Push the result.
+  QualType RT = Call->getType();
+  if (RT->isVoidType())
+    return true;
+  OptPrimType RetT = Ctx.classify(Call);
+  bool Pushed = false;
+  if (RetT) {
+    switch (*RetT) {
+    case PT_Bool:
+      S.Stk.push<Boolean>(Boolean::from(Result.getInt().getBoolValue()));
+      Pushed = true;
+      break;
+    case PT_Reflect:
+      S.Stk.push<Reflect>(Reflect(Result.getReflection()));
+      Pushed = true;
+      break;
+    case PT_Ptr:
+      Pushed = pushPointer(S, Result);
+      break;
+    default:
+      if (isIntegerType(*RetT)) {
+        pushInteger(S, Result.getInt(), RT, *RetT);
+        Pushed = true;
+      }
+      break;
+    }
+  }
+  if (!Pushed) {
+    // Class and array results (G6) and other shapes are not converted yet.
+    MetaCtx.fail(diag::note_meta_unsupported_result)
+        << RT << MetaCtx.getBuiltinName() << 1;
+    return false;
+  }
+  return true;
+}
+
+//===----------------------------------------------------------------------===//
+// G6: class values (APValue <-> Pointer)
+//===----------------------------------------------------------------------===//

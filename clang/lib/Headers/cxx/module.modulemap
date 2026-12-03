@@ -1,0 +1,25 @@
+/*===---- module.modulemap - C++ builtin headers module map ----------------===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ */
+
+module _Builtin_meta [system] {
+  requires reflection
+  header "meta"
+  textual header "__meta/core.h"
+  textual header "__meta/names.h"
+  textual header "__meta/predicates.h"
+  textual header "__meta/members.h"
+  textual header "__meta/access.h"
+  textual header "__meta/types.h"
+  textual header "__meta/substitute.h"
+  textual header "__meta/define.h"
+  textual header "__meta/params.h"
+  textual header "__meta/annotations.h"
+  textual header "__meta/diag.h"
+  export *
+}

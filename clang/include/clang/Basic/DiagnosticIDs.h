@@ -49,6 +49,7 @@ enum {
   DIAG_SIZE_REFACTORING = 1000,
   DIAG_SIZE_INSTALLAPI = 100,
   DIAG_SIZE_TRAP = 100,
+  DIAG_SIZE_META = 300,
 };
 // Start position for diagnostics.
 // clang-format off
@@ -68,7 +69,8 @@ enum {
   DIAG_START_REFACTORING   = DIAG_START_ANALYSIS      + static_cast<int>(DIAG_SIZE_ANALYSIS),
   DIAG_START_INSTALLAPI    = DIAG_START_REFACTORING   + static_cast<int>(DIAG_SIZE_REFACTORING),
   DIAG_START_TRAP          = DIAG_START_INSTALLAPI    + static_cast<int>(DIAG_SIZE_INSTALLAPI),
-  DIAG_UPPER_LIMIT         = DIAG_START_TRAP          + static_cast<int>(DIAG_SIZE_TRAP)
+  DIAG_START_META          = DIAG_START_TRAP          + static_cast<int>(DIAG_SIZE_TRAP),
+  DIAG_UPPER_LIMIT         = DIAG_START_META          + static_cast<int>(DIAG_SIZE_META)
 };
 // clang-format on
 

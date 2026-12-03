@@ -17,6 +17,7 @@
 
 #include "clang/AST/SemaProxy.h"
 #include "clang/Basic/SourceLocation.h"
+#include <memory>
 
 namespace clang {
 class FunctionDecl;
@@ -26,13 +27,20 @@ namespace sema {
 
 class EvalProxy : public clang::SemaProxy {
 public:
-  explicit EvalProxy(clang::Sema &SemaRef) : SemaRef(SemaRef) {}
+  explicit EvalProxy(clang::Sema &SemaRef);
+  ~EvalProxy() override;
 
   void instantiateFunctionDefinition(SourceLocation PointOfInstantiation,
                                      FunctionDecl *Function) override;
 
+  MetaSema *getMetaSema() override;
+
 private:
   Sema &SemaRef;
+
+  /// Created on first use: most evaluations call no metafunction that needs
+  /// Sema.
+  std::unique_ptr<MetaSema> Meta;
 };
 
 } // namespace sema

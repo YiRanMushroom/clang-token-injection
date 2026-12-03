@@ -1,0 +1,118 @@
+//===--- SemaMetaImpl.h - Sema services for metafunctions -------*- C++ -*-===//
+//
+// Copyright 2024 Bloomberg Finance L.P.
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+//  MetaSemaImpl implements MetaSema (clang/AST/MetaSema.h) on top of Sema; it
+//  is handed to the constant evaluator by sema::EvalProxy. The method bodies
+//  live in the file of the group that owns them (SemaMeta<Group>.cpp); the
+//  general ones in SemaMetaCommon.cpp. The class is adapted from
+//  MetaActionsImpl in bloomberg/clang-p2996, branch p2996, commit 562409c7942,
+//  clang/lib/Sema/SemaReflect.cpp; the group files say which method bodies
+//  they adapt from there.
+//
+//  This header also declares the Sema-side checks of metafunction builtin
+//  calls (checkMetaBuiltinCall and one checkMeta<Group>Call per group).
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef LLVM_CLANG_LIB_SEMA_SEMAMETAIMPL_H
+#define LLVM_CLANG_LIB_SEMA_SEMAMETAIMPL_H
+
+#include "clang/AST/MetaSema.h"
+#include "clang/Sema/Ownership.h"
+
+namespace clang {
+
+class CallExpr;
+class Sema;
+
+class MetaSemaImpl final : public MetaSema {
+  Sema &S;
+
+public:
+  explicit MetaSemaImpl(Sema &S) : S(S) {}
+
+  Sema &getSema() const { return S; }
+
+  // General (SemaMetaCommon.cpp).
+  Decl *currentAccessScope() override;
+  bool lookupQualified(DeclContext *DC, DeclarationName Name,
+                       SmallVectorImpl<NamedDecl *> &Results) override;
+  bool requireCompleteType(SourceLocation Loc, QualType T) override;
+  void diagnoseAt(SourceLocation Loc, const PartialDiagnostic &PD) override;
+
+  // G2 (SemaMetaPredicates.cpp).
+  void ensureInstantiationOfExceptionSpec(SourceLocation Loc,
+                                          FunctionDecl *FD) override;
+
+  // G3 (SemaMetaMembers.cpp).
+  bool ensureInstantiated(Decl *D, SourceRange Range) override;
+  void ensureDeclarationOfImplicitMembers(CXXRecordDecl *RD) override;
+  bool hasSatisfiedConstraints(FunctionDecl *FD) override;
+
+  // G4 (SemaMetaAccess.cpp).
+  bool isAccessible(NamedDecl *Target, DeclContext *Ctx,
+                    CXXRecordDecl *NamingCls) override;
+  bool isAccessibleBase(QualType BaseTy, QualType DerivedTy,
+                        const CXXBasePath &Path, DeclContext *Ctx,
+                        SourceLocation AccessLoc) override;
+
+  // G5 (SemaMetaTypes.cpp).
+  std::optional<bool> evaluateTypeTrait(TypeTrait Kind,
+                                        ArrayRef<QualType> Args,
+                                        SourceLocation Loc) override;
+  QualType transformType(UnaryTransformType::UTTKind Kind, QualType T,
+                         SourceLocation Loc) override;
+
+  // G6 (SemaMetaSubstitute.cpp).
+  bool checkTemplateArgumentList(TemplateDecl *TD,
+                                 SmallVectorImpl<TemplateArgument> &TArgs,
+                                 bool SuppressDiagnostics,
+                                 SourceLocation InstantiateLoc) override;
+  QualType substitute(TypeAliasTemplateDecl *TD,
+                      ArrayRef<TemplateArgument> TArgs,
+                      SourceLocation InstantiateLoc) override;
+  FunctionDecl *substitute(FunctionTemplateDecl *TD,
+                           ArrayRef<TemplateArgument> TArgs,
+                           SourceLocation InstantiateLoc) override;
+  VarDecl *substitute(VarTemplateDecl *TD, ArrayRef<TemplateArgument> TArgs,
+                      SourceLocation InstantiateLoc) override;
+  Expr *substitute(ConceptDecl *TD, ArrayRef<TemplateArgument> TArgs,
+                   SourceLocation InstantiateLoc) override;
+
+  // R5 (SemaMetaDefine.cpp).
+  CXXRecordDecl *defineAggregate(CXXRecordDecl *IncompleteDecl,
+                                 ArrayRef<const ReflectedDataMemberSpec *> MemberSpecs,
+                                 Decl *ContainingDecl,
+                                 SourceLocation DefinitionLoc) override;
+
+  // R7 (SemaMetaAnnotations.cpp).
+  Attr *annotate(Decl *TargetDecl, const APValue &Value, Decl *ContainingDecl,
+                 SourceLocation DefinitionLoc) override;
+  AttributeCommonInfo *synthesizeAnnotation(Expr *CE,
+                                            SourceLocation Loc) override;
+};
+
+/// Checks a call of the metafunction builtin \p BuiltinID (called from
+/// Sema::CheckBuiltinFunctionCall). Asks each group's checkMeta<Group>Call in
+/// turn; a builtin no group claims needs no check beyond its prototype.
+ExprResult checkMetaBuiltinCall(Sema &S, unsigned BuiltinID,
+                                CallExpr *TheCall);
+
+/// Per-group checks. Set \p Handled if \p BuiltinID belongs to the group;
+/// return true on error (the Sema convention). A group can rewrite the call
+/// (e.g. set the result type of a CustomTypeChecking builtin) in place.
+#define META_GROUP(Name)                                                       \
+  bool checkMeta##Name##Call(Sema &S, unsigned BuiltinID, CallExpr *TheCall,   \
+                             bool &Handled);
+#include "clang/AST/MetaGroups.def"
+
+} // namespace clang
+
+#endif // LLVM_CLANG_LIB_SEMA_SEMAMETAIMPL_H

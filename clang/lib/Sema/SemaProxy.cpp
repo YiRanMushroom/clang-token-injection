@@ -13,11 +13,22 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/SemaProxy.h"
+#include "SemaMetaImpl.h"
 #include "clang/AST/Decl.h"
 #include "clang/Sema/Sema.h"
 
 namespace clang {
 namespace sema {
+
+EvalProxy::EvalProxy(clang::Sema &SemaRef) : SemaRef(SemaRef) {}
+
+EvalProxy::~EvalProxy() = default;
+
+MetaSema *EvalProxy::getMetaSema() {
+  if (!Meta && SemaRef.getLangOpts().Reflection)
+    Meta = std::make_unique<MetaSemaImpl>(SemaRef);
+  return Meta.get();
+}
 
 void EvalProxy::instantiateFunctionDefinition(
     SourceLocation PointOfInstantiation, FunctionDecl *Function) {
