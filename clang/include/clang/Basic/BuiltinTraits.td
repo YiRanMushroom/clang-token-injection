@@ -194,6 +194,12 @@ def IsImplicitLifetime : UnaryTrait {
   let Spelling = "__builtin_is_implicit_lifetime";
 }
 
+// std::is_structural (C++26, P2996 [meta.unary.prop]); the GCC spelling, which
+// libstdc++ tests for __cpp_lib_is_structural.
+def IsStructural : UnaryTrait {
+  let Spelling = "__builtin_is_structural";
+}
+
 def IsVirtualBaseOf : BinaryTrait {
   let Spelling = "__builtin_is_virtual_base_of";
 }
