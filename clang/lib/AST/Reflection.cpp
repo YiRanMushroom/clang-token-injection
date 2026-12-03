@@ -19,6 +19,7 @@
 #include "clang/AST/Reflection.h"
 #include "clang/AST/APValue.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/PrettyPrinter.h"
@@ -126,9 +127,24 @@ ReflectionValue::makeDataMemberSpec(const ReflectedDataMemberSpec *S) {
   return ReflectionValue(ReflectionKind::DataMemberSpec, S);
 }
 
-ReflectionValue ReflectionValue::makeAnnotation(const Attr *A) {
+ReflectionValue
+ReflectionValue::makeAnnotation(const ReflectedAnnotation *A) {
   assert(A && "reflection of a null annotation");
   return ReflectionValue(ReflectionKind::Annotation, A);
+}
+
+ReflectionValue ReflectionValue::makeAnnotation(const ASTContext &Ctx,
+                                                const Decl *Owner,
+                                                unsigned Ordinal) {
+  return makeAnnotation(ReflectedAnnotation::get(
+      Ctx, Owner, ReflectedAnnotation::NoBase, Ordinal));
+}
+
+ReflectionValue ReflectionValue::makeBaseAnnotation(
+    const ASTContext &Ctx, const CXXRecordDecl *Derived, unsigned BaseIndex,
+    unsigned Ordinal) {
+  return makeAnnotation(
+      ReflectedAnnotation::get(Ctx, Derived, BaseIndex, Ordinal));
 }
 
 ReflectionValue ReflectionValue::makeTokenSequence(const TokenSequence *TS) {
@@ -177,8 +193,12 @@ const ReflectedDataMemberSpec *ReflectionValue::castAsDataMemberSpec() const {
 }
 
 const Attr *ReflectionValue::castAsAnnotation() const {
+  return getAnnotationOperand()->getAttr();
+}
+
+const ReflectedAnnotation *ReflectionValue::getAnnotationOperand() const {
   assert(isAnnotation() && "not an annotation reflection");
-  return static_cast<const Attr *>(Operand);
+  return static_cast<const ReflectedAnnotation *>(Operand);
 }
 
 const TokenSequence *ReflectionValue::castAsTokenSequence() const {
@@ -493,6 +513,39 @@ const ReflectedConstant *ReflectedConstant::get(const ASTContext &Ctx,
   auto *N = new (Ctx) ReflectedConstant(CanonTy, Copy, IsObject);
   Ctx.ReflectedConstants.insert(N, Token);
   return N;
+}
+
+const ReflectedAnnotation *ReflectedAnnotation::get(const ASTContext &Ctx,
+                                                    const Decl *Owner,
+                                                    unsigned BaseIndex,
+                                                    unsigned Ordinal) {
+  if (BaseIndex != NoBase)
+    Owner = cast<CXXRecordDecl>(Owner)->getDefinition();
+  assert(Owner && "annotation without a declaration");
+  llvm::FoldingSetNodeID ID;
+  Profile(ID, Owner, BaseIndex, Ordinal);
+  llvm::FoldingSetInsertToken Token;
+  if (ReflectedAnnotation *N = Ctx.ReflectedAnnotations.lookup(ID, Token))
+    return N;
+  auto *N = new (Ctx) ReflectedAnnotation(Owner, BaseIndex, Ordinal);
+  Ctx.ReflectedAnnotations.insert(N, Token);
+  return N;
+}
+
+const Attr *ReflectedAnnotation::getAttr() const {
+  unsigned I = 0;
+  if (isOnBaseSpecifier()) {
+    const auto *RD = cast<CXXRecordDecl>(Owner);
+    assert(BaseIndex < RD->getNumBases() && "base index out of range");
+    for (const Attr *A : (RD->bases_begin() + BaseIndex)->attrs())
+      if (isa<CXX26AnnotationAttr>(A) && I++ == Ordinal)
+        return A;
+  } else {
+    for (const auto *A : Owner->specific_attrs<CXX26AnnotationAttr>())
+      if (I++ == Ordinal)
+        return A;
+  }
+  llvm_unreachable("annotation ordinal out of range");
 }
 
 const CXXBaseSpecifier *ReflectedBaseSpecifier::getBaseSpecifier() const {

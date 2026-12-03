@@ -39,6 +39,7 @@ class Decl;
 class IdentifierInfo;
 class ParmVarDecl;
 struct PrintingPolicy;
+class ReflectedAnnotation;
 class ReflectedBaseSpecifier;
 class ReflectedConstant;
 class ReflectedDataMemberSpec;
@@ -161,7 +162,16 @@ public:
                                            const CXXRecordDecl *Derived,
                                            unsigned Index);
   static ReflectionValue makeDataMemberSpec(const ReflectedDataMemberSpec *S);
-  static ReflectionValue makeAnnotation(const Attr *A);
+  static ReflectionValue makeAnnotation(const ReflectedAnnotation *A);
+  /// The \p Ordinal-th annotation written on the declaration \p Owner.
+  static ReflectionValue makeAnnotation(const ASTContext &Ctx,
+                                        const Decl *Owner, unsigned Ordinal);
+  /// The \p Ordinal-th annotation of the \p BaseIndex-th base-specifier of
+  /// the class \p Derived.
+  static ReflectionValue makeBaseAnnotation(const ASTContext &Ctx,
+                                            const CXXRecordDecl *Derived,
+                                            unsigned BaseIndex,
+                                            unsigned Ordinal);
   static ReflectionValue makeTokenSequence(const TokenSequence *TS);
   /// @}
 
@@ -206,6 +216,7 @@ public:
   const ReflectedBaseSpecifier *castAsBaseSpecifier() const;
   const ReflectedDataMemberSpec *castAsDataMemberSpec() const;
   const Attr *castAsAnnotation() const;
+  const ReflectedAnnotation *getAnnotationOperand() const;
   const TokenSequence *castAsTokenSequence() const;
   /// @}
 
@@ -268,6 +279,53 @@ public:
   void Profile(llvm::FoldingSetNodeID &ID) const;
   static void Profile(llvm::FoldingSetNodeID &ID, QualType Type,
                       const APValue &Value, bool IsObject);
+};
+
+/// The operand of an Annotation reflection: the \p Ordinal-th annotation
+/// (C++26 [dcl.attr.annotation]) written on a declaration, or on the
+/// \p BaseIndex-th base-specifier of a class. An annotation is identified by
+/// where it is written, not by its attribute object, so that the identity
+/// survives AST files (the reader's attribute is a new object) and copies of
+/// the attribute. Uniqued per ASTContext.
+class ReflectedAnnotation : public llvm::FoldingSetNode {
+  const Decl *Owner;
+  unsigned BaseIndex;
+  unsigned Ordinal;
+
+  ReflectedAnnotation(const Decl *Owner, unsigned BaseIndex, unsigned Ordinal)
+      : Owner(Owner), BaseIndex(BaseIndex), Ordinal(Ordinal) {}
+
+public:
+  /// BaseIndex of an annotation written on the declaration itself.
+  static constexpr unsigned NoBase = ~0u;
+
+  /// Returns the unique node for the \p Ordinal-th annotation of \p Owner
+  /// (BaseIndex == NoBase) or of the \p BaseIndex-th base-specifier of the
+  /// class \p Owner (its definition).
+  static const ReflectedAnnotation *get(const ASTContext &Ctx,
+                                        const Decl *Owner, unsigned BaseIndex,
+                                        unsigned Ordinal);
+
+  /// The declaration the annotation is written on (for a base-specifier: the
+  /// class definition).
+  const Decl *getOwner() const { return Owner; }
+  bool isOnBaseSpecifier() const { return BaseIndex != NoBase; }
+  unsigned getBaseIndex() const { return BaseIndex; }
+  /// The position among the annotations written on the owner (or its
+  /// base-specifier), in order.
+  unsigned getOrdinal() const { return Ordinal; }
+  /// The attribute of the annotation.
+  const Attr *getAttr() const;
+
+  void Profile(llvm::FoldingSetNodeID &ID) const {
+    Profile(ID, Owner, BaseIndex, Ordinal);
+  }
+  static void Profile(llvm::FoldingSetNodeID &ID, const Decl *Owner,
+                      unsigned BaseIndex, unsigned Ordinal) {
+    ID.AddPointer(Owner);
+    ID.AddInteger(BaseIndex);
+    ID.AddInteger(Ordinal);
+  }
 };
 
 /// The operand of a BaseSpecifier reflection: the \p Index-th direct base
