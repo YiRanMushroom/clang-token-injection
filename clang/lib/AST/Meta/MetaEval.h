@@ -399,7 +399,9 @@ enum class MemberQuery : unsigned {
                             ///< members
   Enumerators = 5,          ///< enumerators_of (no access context)
   TemplateArguments = 6,    ///< template_arguments_of (no access context)
-  Last = TemplateArguments
+  Parameters = 7,           ///< parameters_of (R8, MetaParams.cpp; no access
+                            ///< context)
+  Last = Parameters
 };
 
 /// Appends to \p Out the reflections that query \p Q yields for \p R in the
@@ -459,6 +461,19 @@ bool extractValue(MetaContext &Ctx, QualType T, ReflectionValue R,
 /// be the value of a constant template argument.
 bool reflectConstant(MetaContext &Ctx, QualType T, const APValue &V,
                      ReflectionValue &Result);
+
+//===----------------------------------------------------------------------===//
+// R8: function parameters (MetaParams.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Appends to \p Out what parameters_of(\p R) yields
+/// ([meta.reflection.queries]): the parameters of the function \p R
+/// reflects (those of its first declaration, so that the reflection of a
+/// parameter does not depend on the declaration it came from), or the types
+/// in the parameter-type-list of the function type \p R reflects. Fails the
+/// evaluation if \p R is neither.
+bool gatherParameters(MetaContext &Ctx, ReflectionValue R,
+                      SmallVectorImpl<ReflectionValue> &Out);
 
 } // namespace meta
 } // namespace clang

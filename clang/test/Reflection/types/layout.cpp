@@ -102,7 +102,8 @@ static_assert(size_of(^^Box<short>) == 2 * sizeof(short));
 static_assert(offset_of(^^Box<long>::b) == std::meta::member_offset{8, 0});
 
 // Not constant.
-int &r = x;
+int xi;
+int &r = xi;
 void fn();
 struct Incomplete;
 static_assert(size_of(^^r) == 8); // expected-error {{not an integral constant expression}}
