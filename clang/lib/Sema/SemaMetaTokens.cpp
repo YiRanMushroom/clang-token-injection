@@ -1,0 +1,169 @@
+//===--- SemaMetaTokens.cpp - Checks of the token sequence builtins -------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Checks of calls of __builtin_ti_token_seq, __builtin_ti_token_query and
+// __builtin_ti_token_text (BuiltinsTokenInjection.td; evaluated in
+// clang/lib/AST/Meta/MetaTokens.cpp). They have custom type checking: the
+// first argument is the operation, an integer constant; the shape of the
+// others depends on it. SemaTokenInjection::CheckBuiltinFunctionCall routes
+// the calls here.
+//
+//===----------------------------------------------------------------------===//
+
+#include "SemaMetaImpl.h"
+#include "clang/AST/Expr.h"
+#include "clang/Basic/Builtins.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Sema/Sema.h"
+
+using namespace clang;
+
+namespace {
+/// What an argument after the operation must be.
+enum class ArgShape {
+  Any,      // a value that the evaluation checks (pieces, values)
+  Sequence, // std::meta::info, or a token_sequence or token object
+  Info,     // std::meta::info
+  Integer,
+};
+} // namespace
+
+/// The arguments operation \p Op of \p BuiltinID takes after the operation:
+/// fixed shapes in \p Shapes, or, if \p Variadic, any number of arguments of
+/// the last shape after the fixed ones. False if there is no such operation.
+static bool getOperationShape(unsigned BuiltinID, int64_t Op,
+                              SmallVectorImpl<ArgShape> &Shapes,
+                              bool &Variadic) {
+  using S = ArgShape;
+  Variadic = false;
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_ti_token_seq:
+    switch (Op) {
+    case 0: // raw, pieces...
+      Shapes.assign({S::Sequence, S::Sequence});
+      Variadic = true;
+      return true;
+    case 1:
+      return true;
+    case 2:
+      Shapes.assign({S::Sequence, S::Sequence});
+      return true;
+    case 3:
+      Shapes.assign({S::Sequence, S::Integer, S::Integer});
+      return true;
+    case 4:
+      Shapes.assign({S::Any});
+      return true;
+    case 5:
+      Shapes.assign({S::Info});
+      return true;
+    case 6:
+    case 7:
+      Shapes.assign({S::Integer});
+      return true;
+    case 8:
+    case 9:
+    case 10:
+      Shapes.assign({S::Any});
+      Variadic = true;
+      return true;
+    case 11:
+    case 12:
+      Shapes.assign({S::Sequence});
+      return true;
+    default:
+      return false;
+    }
+  case Builtin::BI__builtin_ti_token_query:
+    if (Op < 0 || Op > 5)
+      return false;
+    Shapes.assign({S::Sequence});
+    return true;
+  case Builtin::BI__builtin_ti_token_text:
+    if (Op < 0 || Op > 3)
+      return false;
+    Shapes.assign({Op == 3 ? S::Integer : S::Sequence});
+    return true;
+  default:
+    return false;
+  }
+}
+
+static bool hasShape(QualType T, ArgShape Shape) {
+  switch (Shape) {
+  case ArgShape::Any:
+    return true;
+  case ArgShape::Sequence:
+    return T->isMetaInfoType() || T->isRecordType();
+  case ArgShape::Info:
+    return T->isMetaInfoType();
+  case ArgShape::Integer:
+    return T->isIntegerType();
+  }
+  llvm_unreachable("unknown argument shape");
+}
+
+bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
+                                        CallExpr *TheCall, bool &Handled) {
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_ti_token_seq:
+  case Builtin::BI__builtin_ti_token_query:
+  case Builtin::BI__builtin_ti_token_text:
+    break;
+  default:
+    return false;
+  }
+  Handled = true;
+  if (S.checkArgCountAtLeast(TheCall, 1))
+    return true;
+  for (const Expr *Arg : TheCall->arguments())
+    if (Arg->isTypeDependent() || Arg->isValueDependent())
+      return false;
+
+  llvm::APSInt OpVal;
+  if (S.BuiltinConstantArg(TheCall, 0, OpVal))
+    return true;
+  int64_t Op = OpVal.getSExtValue();
+  auto Error = [&](SourceLocation Loc, const Twine &Msg) {
+    S.Diag(Loc, diag::err_ti_bad_token_builtin_call)
+        << S.Context.BuiltinInfo.getQuotedName(BuiltinID) << Msg.str();
+    return true;
+  };
+
+  SmallVector<ArgShape, 4> Shapes;
+  bool Variadic;
+  if (!getOperationShape(BuiltinID, Op, Shapes, Variadic))
+    return Error(TheCall->getArg(0)->getExprLoc(),
+                 "operation " + Twine(Op) + " does not exist");
+  unsigned NumArgs = TheCall->getNumArgs() - 1;
+  unsigned NumFixed = Variadic ? Shapes.size() - 1 : Shapes.size();
+  if (NumArgs < NumFixed || (!Variadic && NumArgs != NumFixed))
+    return Error(TheCall->getExprLoc(),
+                 "operation " + Twine(Op) + " takes " +
+                     (Variadic ? "at least " : "") + Twine(NumFixed) +
+                     " argument" + (NumFixed == 1 ? "" : "s") +
+                     " after the operation");
+
+  for (unsigned I = 1, E = TheCall->getNumArgs(); I != E; ++I) {
+    ExprResult Arg = S.DefaultFunctionArrayLvalueConversion(TheCall->getArg(I));
+    if (Arg.isInvalid())
+      return true;
+    TheCall->setArg(I, Arg.get());
+    ArgShape Shape = Shapes[std::min<size_t>(I - 1, Shapes.size() - 1)];
+    QualType T = Arg.get()->getType();
+    if (!hasShape(T, Shape))
+      return Error(Arg.get()->getExprLoc(),
+                   "argument " + Twine(I + 1) + " of type '" + T.getAsString() +
+                       "' is not " +
+                       (Shape == ArgShape::Integer ? "an integer"
+                        : Shape == ArgShape::Info
+                            ? "a std::meta::info"
+                            : "a token sequence"));
+  }
+  return false;
+}

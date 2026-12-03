@@ -75,6 +75,35 @@ public:
     TYPE_SWITCH(*ElemT, { Result = Elem.load<T>().toAPValue(ASTCtx); });
     return true;
   }
+
+  // G3: the vector<info> queries write their results into the vector's
+  // buffer. Only std::meta::info elements are needed.
+  bool writeElement(unsigned ArgNo, uint64_t Index,
+                    const APValue &V) override {
+    const Expr *ArgE = getCall()->getArg(ArgNo);
+    QualType ElemTy = ArgE->getType()->getPointeeType();
+    if (S.getContext().classify(ElemTy) != PT_Reflect || !V.isReflection())
+      return failUnsupported();
+
+    // Pointer plus Index, then a store, with the interpreter's own checks.
+    using IndexT = PrimConv<PT_Uint64>::T;
+    S.Stk.push<Pointer>(Ptrs[ArgNo]);
+    S.Stk.push<IndexT>(IndexT::from(Index));
+    if (!AddOffset<PT_Uint64>(S, OpPC))
+      return false;
+    S.Stk.push<Reflect>(Reflect(V.getReflection()));
+    return StorePop<PT_Reflect>(S, OpPC);
+  }
+
+  // G4: the caller of the frame the builtin runs in (access_context::current).
+  const FunctionDecl *getCallingFunction() const override {
+    const InterpFrame *Caller =
+        S.Current ? static_cast<const InterpFrame *>(S.Current->getCaller())
+                  : nullptr;
+    if (!Caller || Caller->isBottomFrame())
+      return nullptr;
+    return Caller->getCallee();
+  }
 };
 
 } // end anonymous namespace

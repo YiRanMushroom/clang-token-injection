@@ -102,6 +102,17 @@ bool MetaContext::evaluateNested(const Expr *E, ConstantExprKind Kind,
   return true;
 }
 
+// G3: the classic evaluator does not write through pointer arguments (new
+// work is bytecode only).
+bool MetaContext::writeElement(unsigned ArgNo, uint64_t Index,
+                               const APValue &V) {
+  return failUnsupported();
+}
+
+// G4: the classic evaluator does not report its call stack (new work is
+// bytecode only); the point of evaluation is then Sema's current context.
+const FunctionDecl *MetaContext::getCallingFunction() const { return nullptr; }
+
 bool MetaContext::readArray(unsigned ArgNo, uint64_t Count,
                             SmallVectorImpl<APValue> &Result) {
   Result.reserve(Result.size() + Count);
@@ -150,6 +161,15 @@ APValue MetaContext::makeStaticString(StringRef Str, QualType CharTy) const {
 }
 
 bool meta::isMetaBuiltin(const ASTContext &C, unsigned BuiltinID) {
+  // The token sequence builtins of token injection (MetaTokens.cpp).
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_ti_token_seq:
+  case Builtin::BI__builtin_ti_token_query:
+  case Builtin::BI__builtin_ti_token_text:
+    return true;
+  default:
+    break;
+  }
   return C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);
 }
 

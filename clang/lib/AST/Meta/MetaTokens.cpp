@@ -1,0 +1,735 @@
+//===--- MetaTokens.cpp - Token injection: token sequence builtins --------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Evaluation of __builtin_ti_token_seq, __builtin_ti_token_query and
+// __builtin_ti_token_text (clang/include/clang/Basic/BuiltinsTokenInjection.td
+// documents the operations), the builtins behind std::meta::token_sequence
+// and std::meta::token (clang/lib/Headers/cxx/__meta/tokens.h). Calls are
+// checked by clang/lib/Sema/SemaMetaTokens.cpp.
+//
+// <meta> checks the preconditions it documents and throws
+// std::meta::exception itself; what is left for these builtins are errors in
+// the arguments of id, str_lit and tokenize and in interpolated values, which
+// are notes of a failed evaluation (failHard: the compiler emits no catch
+// epilog after these builtins).
+//
+// Tokens these builtins make (value, entity, operator, punctuator, identifier
+// and string literal tokens) have no source location and no leading space;
+// substituting a piece for an interpolation slot (operation 0) gives them the
+// location of the slot, and the first token of the piece the slot's spacing.
+//
+//===----------------------------------------------------------------------===//
+
+#include "MetaEval.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/StmtTokenInjection.h"
+#include "clang/AST/TokenSequence.h"
+#include "clang/Basic/Builtins.h"
+#include "clang/Basic/CharInfo.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/IdentifierTable.h"
+#include "clang/Basic/SourceManager.h"
+#include "clang/Lex/Lexer.h"
+#include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/raw_ostream.h"
+#include <cstring>
+#include <iterator>
+
+using namespace clang;
+using namespace clang::meta;
+
+//===----------------------------------------------------------------------===//
+// Tables
+//===----------------------------------------------------------------------===//
+
+/// The token of each std::meta::punctuator enumerator, in enumerator order
+/// (clang/lib/Headers/cxx/__meta/tokens.h).
+static const tok::TokenKind PunctuatorKinds[] = {
+    tok::l_brace,       tok::r_brace,
+    tok::l_square,      tok::r_square,
+    tok::l_paren,       tok::r_paren,
+    tok::semi,          tok::colon,
+    tok::ellipsis,      tok::question,
+    tok::coloncolon,    tok::period,
+    tok::periodstar,    tok::arrow,
+    tok::arrowstar,     tok::tilde,
+    tok::exclaim,       tok::plus,
+    tok::minus,         tok::star,
+    tok::slash,         tok::percent,
+    tok::caret,         tok::caretcaret,
+    tok::amp,           tok::pipe,
+    tok::equal,         tok::plusequal,
+    tok::minusequal,    tok::starequal,
+    tok::slashequal,    tok::percentequal,
+    tok::caretequal,    tok::ampequal,
+    tok::pipeequal,     tok::equalequal,
+    tok::exclaimequal,  tok::less,
+    tok::greater,       tok::lessequal,
+    tok::greaterequal,  tok::spaceship,
+    tok::ampamp,        tok::pipepipe,
+    tok::lessless,      tok::greatergreater,
+    tok::lesslessequal, tok::greatergreaterequal,
+    tok::plusplus,      tok::minusminus,
+    tok::comma,         tok::hash,
+    tok::hashhash,
+};
+static_assert(std::size(PunctuatorKinds) == 53,
+              "one entry per std::meta::punctuator enumerator");
+
+namespace {
+/// The tokens of an operator function name.
+struct OperatorTokens {
+  tok::TokenKind Kinds[3];
+  unsigned NumKinds;
+};
+} // namespace
+
+/// The tokens of each std::meta::operators enumerator; entry I is the
+/// enumerator of value I + 1 (the order of clang/lib/Headers/cxx/__meta/
+/// names.h and OperatorIndices in clang/lib/AST/Meta/MetaNames.cpp).
+static const OperatorTokens OperatorTable[] = {
+    {{tok::kw_new}, 1},
+    {{tok::kw_delete}, 1},
+    {{tok::kw_new, tok::l_square, tok::r_square}, 3},
+    {{tok::kw_delete, tok::l_square, tok::r_square}, 3},
+    {{tok::kw_co_await}, 1},
+    {{tok::l_paren, tok::r_paren}, 2},
+    {{tok::l_square, tok::r_square}, 2},
+    {{tok::arrow}, 1},
+    {{tok::arrowstar}, 1},
+    {{tok::tilde}, 1},
+    {{tok::exclaim}, 1},
+    {{tok::plus}, 1},
+    {{tok::minus}, 1},
+    {{tok::star}, 1},
+    {{tok::slash}, 1},
+    {{tok::percent}, 1},
+    {{tok::caret}, 1},
+    {{tok::amp}, 1},
+    {{tok::pipe}, 1},
+    {{tok::equal}, 1},
+    {{tok::plusequal}, 1},
+    {{tok::minusequal}, 1},
+    {{tok::starequal}, 1},
+    {{tok::slashequal}, 1},
+    {{tok::percentequal}, 1},
+    {{tok::caretequal}, 1},
+    {{tok::ampequal}, 1},
+    {{tok::pipeequal}, 1},
+    {{tok::equalequal}, 1},
+    {{tok::exclaimequal}, 1},
+    {{tok::less}, 1},
+    {{tok::greater}, 1},
+    {{tok::lessequal}, 1},
+    {{tok::greaterequal}, 1},
+    {{tok::spaceship}, 1},
+    {{tok::ampamp}, 1},
+    {{tok::pipepipe}, 1},
+    {{tok::lessless}, 1},
+    {{tok::greatergreater}, 1},
+    {{tok::lesslessequal}, 1},
+    {{tok::greatergreaterequal}, 1},
+    {{tok::plusplus}, 1},
+    {{tok::minusminus}, 1},
+    {{tok::comma}, 1},
+};
+static_assert(std::size(OperatorTable) == 44,
+              "one entry per std::meta::operators enumerator");
+
+/// The std::meta::operators value of a token of kind \p K (an operator that
+/// is one token; alternative tokens have the kind of their primary
+/// spelling), or 0.
+static unsigned operatorOfKind(tok::TokenKind K) {
+  for (unsigned I = 0; I != std::size(OperatorTable); ++I)
+    if (OperatorTable[I].NumKinds == 1 && OperatorTable[I].Kinds[0] == K)
+      return I + 1;
+  return 0;
+}
+
+/// The std::meta::punctuator value of a token of kind \p K, or -1. A digraph
+/// has the kind of its primary spelling.
+static int punctuatorOfKind(tok::TokenKind K) {
+  for (unsigned I = 0; I != std::size(PunctuatorKinds); ++I)
+    if (PunctuatorKinds[I] == K)
+      return I;
+  return -1;
+}
+
+//===----------------------------------------------------------------------===//
+// Making tokens
+//===----------------------------------------------------------------------===//
+
+/// A keyword or punctuator token of kind \p K, without a location.
+static Token makeToken(ASTContext &C, tok::TokenKind K) {
+  Token T;
+  T.startToken();
+  T.setKind(K);
+  if (const char *KW = tok::getKeywordSpelling(K)) {
+    T.setIdentifierInfo(&C.Idents.get(KW));
+    T.setLength(std::strlen(KW));
+  } else if (const char *P = tok::getPunctuatorSpelling(K)) {
+    T.setLength(std::strlen(P));
+  }
+  return T;
+}
+
+/// An identifier token for \p II.
+static Token makeIdentifierToken(IdentifierInfo &II) {
+  Token T;
+  T.startToken();
+  T.setKind(tok::identifier);
+  T.setIdentifierInfo(&II);
+  T.setLength(II.getLength());
+  return T;
+}
+
+/// A literal token of kind \p K spelled \p Spelling (copied into \p C).
+static Token makeLiteralToken(ASTContext &C, tok::TokenKind K,
+                              StringRef Spelling) {
+  char *Data = new (C) char[Spelling.size()];
+  std::memcpy(Data, Spelling.data(), Spelling.size());
+  Token T;
+  T.startToken();
+  T.setKind(K);
+  T.setLiteralData(Data);
+  T.setLength(Spelling.size());
+  return T;
+}
+
+/// The spelling of an ordinary string literal holding \p Str.
+static std::string quoteString(StringRef Str) {
+  std::string Out = "\"";
+  for (unsigned char Ch : Str) {
+    switch (Ch) {
+    case '\\': Out += "\\\\"; break;
+    case '"': Out += "\\\""; break;
+    case '\n': Out += "\\n"; break;
+    case '\t': Out += "\\t"; break;
+    case '\r': Out += "\\r"; break;
+    case '\a': Out += "\\a"; break;
+    case '\b': Out += "\\b"; break;
+    case '\f': Out += "\\f"; break;
+    case '\v': Out += "\\v"; break;
+    default:
+      if (Ch < 0x20 || Ch == 0x7f) {
+        // Three octal digits: an octal escape ends after three, so a digit
+        // that follows does not join it (a hex escape would take it).
+        Out += '\\';
+        Out += char('0' + ((Ch >> 6) & 7));
+        Out += char('0' + ((Ch >> 3) & 7));
+        Out += char('0' + (Ch & 7));
+      } else {
+        Out += char(Ch);
+      }
+    }
+  }
+  Out += '"';
+  return Out;
+}
+
+static const TokenSequence *makeSequence(ASTContext &C, ArrayRef<Token> Toks) {
+  return TokenSequence::create(C, Toks);
+}
+
+static APValue reflect(const TokenSequence *TS) {
+  return APValue(ReflectionValue::makeTokenSequence(TS));
+}
+
+//===----------------------------------------------------------------------===//
+// Arguments
+//===----------------------------------------------------------------------===//
+
+/// Fails with "<builtin>: <op> is not a valid operation".
+static bool failBadOperation(MetaContext &Ctx, int64_t Op) {
+  Ctx.failHard(diag::note_ti_bad_token_operation)
+      << Ctx.getBuiltinName() << std::to_string(Op);
+  return false;
+}
+
+/// The sequence argument \p Arg: a std::meta::info reflecting a token
+/// sequence, or a token_sequence or token object (whose first member is
+/// that info).
+static bool getSequence(MetaContext &Ctx, const MetaArg &Arg,
+                        const TokenSequence *&Out) {
+  const APValue *V = &Arg.getValue();
+  if (V->isStruct() && V->getStructNumFields() != 0)
+    V = &V->getStructField(0);
+  if (V->isReflection()) {
+    ReflectionValue R = V->getReflection();
+    if (R.isTokenSequence()) {
+      Out = R.castAsTokenSequence();
+      return true;
+    }
+    Ctx.failHard(diag::note_ti_expected_token_sequence)
+        << 1 << describeReflection(R);
+    return false;
+  }
+  Ctx.failHard(diag::note_ti_expected_token_sequence) << 0;
+  return false;
+}
+
+/// The one token of the sequence argument \p Arg.
+static bool getOneToken(MetaContext &Ctx, const MetaArg &Arg,
+                        const Token *&Out) {
+  const TokenSequence *TS;
+  if (!getSequence(Ctx, Arg, TS))
+    return false;
+  if (TS->size() != 1) {
+    Ctx.failHard(diag::note_ti_expected_one_token) << TS->size();
+    return false;
+  }
+  Out = &TS->tokens()[0];
+  return true;
+}
+
+/// Concatenates the pieces Args[First...] of id, str_lit and tokenize into
+/// \p Out. <meta> passes a string as a pointer to its first character (char
+/// or char8_t) followed by its length, and anything else as it is: integers
+/// are written in decimal; other values are errors. Sets \p FirstIsString
+/// if the first piece is a string.
+static bool concatPieces(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                         unsigned First, std::string &Out,
+                         bool &FirstIsString) {
+  FirstIsString = false;
+  for (unsigned I = First; I < Args.size(); ++I) {
+    QualType T = Args[I].getType();
+    bool IsFirst = I == First, IsString = false;
+    if (T->isPointerType()) {
+      QualType CharTy = T->getPointeeType().getUnqualifiedType();
+      if (CharTy->isWideCharType() || CharTy->isChar16Type() ||
+          CharTy->isChar32Type()) {
+        Ctx.failHard(diag::note_ti_bad_string_kind);
+        return false;
+      }
+      if (!CharTy->isCharType() && !CharTy->isChar8Type()) {
+        Ctx.failHard(diag::note_ti_bad_piece);
+        return false;
+      }
+      if (I + 1 == Args.size() || !Args[I + 1].getType()->isIntegerType())
+        return failBadOperation(Ctx, Args[0].getInt().getSExtValue());
+      if (Args[I].getValue().isNullPointer()) {
+        Ctx.failHard(diag::note_ti_cannot_become_token) << T;
+        return false;
+      }
+      if (!Ctx.readString(I, Args[I + 1].getInt().getZExtValue(), Out))
+        return false;
+      IsString = true;
+      ++I;
+    } else if (T->isNullPtrType()) {
+      Ctx.failHard(diag::note_ti_cannot_become_token) << T;
+      return false;
+    } else if (T->isIntegerType() && !T->isBooleanType()) {
+      Out += llvm::toString(Args[I].getInt(), 10);
+    } else {
+      Ctx.failHard(diag::note_ti_bad_piece);
+      return false;
+    }
+    if (IsFirst)
+      FirstIsString = IsString;
+  }
+  return true;
+}
+
+//===----------------------------------------------------------------------===//
+// __builtin_ti_token_seq
+//===----------------------------------------------------------------------===//
+
+/// 0 (raw, s1, ..., sN): the tokens of raw with slot I replaced by sI.
+static bool evaluateSubstitute(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                               APValue &Result) {
+  const TokenSequence *Raw;
+  if (!getSequence(Ctx, Args[1], Raw))
+    return false;
+  SmallVector<Token, 32> Out;
+  Out.reserve(Raw->size());
+  unsigned Next = 2;
+  for (const Token &Slot : Raw->tokens()) {
+    if (!CXXTokenSequenceExpr::isInterpolationSlot(Slot)) {
+      Out.push_back(Slot);
+      continue;
+    }
+    if (Next == Args.size())
+      return failBadOperation(Ctx, 0);
+    const TokenSequence *Piece;
+    if (!getSequence(Ctx, Args[Next++], Piece))
+      return false;
+    size_t Begin = Out.size();
+    Out.append(Piece->tokens().begin(), Piece->tokens().end());
+    for (size_t I = Begin; I != Out.size(); ++I) {
+      Token &T = Out[I];
+      if (T.getLocation().isInvalid()) {
+        T.setLocation(Slot.getLocation());
+        if (T.isAnnotation())
+          T.setAnnotationEndLoc(Slot.getLocation());
+      }
+    }
+    if (Begin != Out.size())
+      Out[Begin].setFlagValue(Token::LeadingSpace, Slot.hasLeadingSpace());
+  }
+  if (Next != Args.size())
+    return failBadOperation(Ctx, 0);
+  Result = reflect(makeSequence(Ctx.getASTContext(), Out));
+  return true;
+}
+
+/// 4 (v): a value token.
+static bool evaluateValueToken(MetaContext &Ctx, const MetaArg &Arg,
+                               APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  QualType T = Arg.getType().getUnqualifiedType();
+  // Arithmetic and enumeration values. Strings become string literal tokens
+  // in <meta> (str_lit); other types are not supported as values (yet).
+  if (Arg.isGLValue() || !(T->isArithmeticType() || T->isEnumeralType())) {
+    Ctx.failHard(diag::note_ti_cannot_become_token) << T;
+    return false;
+  }
+  Token Tok =
+      TokenSequence::makeBoundToken(C, T, Arg.getValue(), SourceLocation());
+  Result = reflect(makeSequence(C, Tok));
+  return true;
+}
+
+/// 8 (pieces...): id.
+static bool evaluateIdentifier(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                               APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  std::string Name;
+  bool FirstIsString;
+  if (!concatPieces(Ctx, Args, 1, Name, FirstIsString))
+    return false;
+  if (Args.size() > 1 && !FirstIsString) {
+    Ctx.failHard(diag::note_ti_first_piece_not_string);
+    return false;
+  }
+  auto IsWordChar = [](unsigned char Ch, bool Start) {
+    if (Ch >= 0x80)
+      return true;
+    return Start ? isAsciiIdentifierStart(Ch, /*AllowDollar=*/true)
+                 : isAsciiIdentifierContinue(Ch, /*AllowDollar=*/true);
+  };
+  bool Valid = !Name.empty();
+  for (size_t I = 0; Valid && I != Name.size(); ++I)
+    Valid = IsWordChar(Name[I], I == 0);
+  IdentifierInfo *II = Valid ? &C.Idents.get(Name) : nullptr;
+  if (II && (II->isKeyword(Ctx.getLangOpts()) ||
+             II->isCPlusPlusOperatorKeyword() ||
+             II->getTokenID() != tok::identifier))
+    Valid = false;
+  if (!Valid) {
+    Ctx.failHard(diag::note_ti_invalid_identifier) << Name;
+    return false;
+  }
+  Result = reflect(makeSequence(C, makeIdentifierToken(*II)));
+  return true;
+}
+
+/// 10 (pieces...): tokenize, without preprocessing.
+static bool evaluateTokenize(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                             APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  std::string Text;
+  bool FirstIsString;
+  if (!concatPieces(Ctx, Args, 1, Text, FirstIsString))
+    return false;
+
+  // The text gets a buffer of its own, included at the call, so that the
+  // tokens have locations and keep their literal data.
+  SourceManager &SM = C.getSourceManager();
+  FileID FID = SM.createFileID(
+      llvm::MemoryBuffer::getMemBufferCopy(Text, "<tokenize>"),
+      SrcMgr::C_User, /*LoadedID=*/0, /*LoadedOffset=*/0, Ctx.getLoc());
+  Lexer L(FID, SM.getBufferOrFake(FID), SM, C.getLangOpts());
+  SmallVector<Token, 16> Toks;
+  while (true) {
+    Token T;
+    L.LexFromRawLexer(T);
+    if (T.is(tok::eof))
+      break;
+    if (T.is(tok::raw_identifier)) {
+      // As Preprocessor::LookUpIdentifierInfo: keywords get their kind.
+      IdentifierInfo &II = C.Idents.get(T.getRawIdentifier());
+      T.setIdentifierInfo(&II);
+      T.setKind(II.getTokenID());
+    } else if (T.isOneOf(tok::unknown, tok::hash, tok::hashhash,
+                         tok::hashat)) {
+      StringRef Spelling(SM.getCharacterData(T.getLocation()), T.getLength());
+      if (T.is(tok::unknown) && Spelling.size() > 1)
+        Spelling = Spelling.take_front(1);
+      Ctx.failHard(diag::note_ti_tokenize_failed)
+          << Text << ("stray '" + Spelling + "' in program").str();
+      return false;
+    }
+    Toks.push_back(T);
+  }
+  if (!Toks.empty())
+    Toks.front().clearFlag(Token::LeadingSpace);
+  Result = reflect(makeSequence(C, Toks));
+  return true;
+}
+
+static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                             APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  int64_t Op = Args[0].getInt().getSExtValue();
+  switch (Op) {
+  case 0:
+    return evaluateSubstitute(Ctx, Args, Result);
+  case 1:
+    Result = reflect(TokenSequence::createEmpty(C));
+    return true;
+  case 2: {
+    const TokenSequence *A, *B;
+    if (!getSequence(Ctx, Args[1], A) || !getSequence(Ctx, Args[2], B))
+      return false;
+    Result = reflect(TokenSequence::concat(C, A, B));
+    return true;
+  }
+  case 3: {
+    const TokenSequence *S;
+    if (!getSequence(Ctx, Args[1], S))
+      return false;
+    uint64_t Pos = Args[2].getInt().getZExtValue();
+    uint64_t N = Args[3].getInt().getZExtValue();
+    if (Pos > S->size())
+      return failBadOperation(Ctx, Op);
+    N = std::min<uint64_t>(N, S->size() - Pos);
+    Result = reflect(makeSequence(C, S->tokens().slice(Pos, N)));
+    return true;
+  }
+  case 4:
+    return evaluateValueToken(Ctx, Args[1], Result);
+  case 5: {
+    if (!Args[1].getValue().isReflection()) {
+      Ctx.failHard(diag::note_ti_cannot_become_token) << Args[1].getType();
+      return false;
+    }
+    Token Tok = TokenSequence::makeBoundToken(
+        C, C.MetaInfoTy, Args[1].getValue(), SourceLocation());
+    Result = reflect(makeSequence(C, Tok));
+    return true;
+  }
+  case 6: {
+    uint64_t V = Args[1].getInt().getZExtValue();
+    if (V == 0 || V > std::size(OperatorTable)) {
+      Ctx.failHard(diag::note_ti_cannot_become_token)
+          << ("the std::meta::operators value " + Twine(V)).str();
+      return false;
+    }
+    const OperatorTokens &OT = OperatorTable[V - 1];
+    SmallVector<Token, 3> Toks;
+    for (unsigned I = 0; I != OT.NumKinds; ++I)
+      Toks.push_back(makeToken(C, OT.Kinds[I]));
+    Result = reflect(makeSequence(C, Toks));
+    return true;
+  }
+  case 7: {
+    uint64_t V = Args[1].getInt().getZExtValue();
+    if (V >= std::size(PunctuatorKinds)) {
+      Ctx.failHard(diag::note_ti_cannot_become_token)
+          << ("the std::meta::punctuator value " + Twine(V)).str();
+      return false;
+    }
+    Result = reflect(makeSequence(C, makeToken(C, PunctuatorKinds[V])));
+    return true;
+  }
+  case 8:
+    return evaluateIdentifier(Ctx, Args, Result);
+  case 9: {
+    std::string Str;
+    bool FirstIsString;
+    if (!concatPieces(Ctx, Args, 1, Str, FirstIsString))
+      return false;
+    Result = reflect(makeSequence(
+        C, makeLiteralToken(C, tok::string_literal, quoteString(Str))));
+    return true;
+  }
+  case 10:
+    return evaluateTokenize(Ctx, Args, Result);
+  case 11:
+  case 12: {
+    const Token *Tok;
+    if (!getOneToken(Ctx, Args[1], Tok))
+      return false;
+    bool WantEntity = Op == 11;
+    const ConstantExpr *CE = TokenSequence::getBoundValue(*Tok);
+    if (!CE || CE->getType()->isMetaInfoType() != WantEntity) {
+      Ctx.failHard(diag::note_ti_not_entity_token) << int(!WantEntity);
+      return false;
+    }
+    if (WantEntity)
+      Result = CE->getAPValueResult();
+    else
+      Result = APValue(ReflectionValue::makeValue(
+          C, CE->getType().getUnqualifiedType(), CE->getAPValueResult()));
+    return true;
+  }
+  default:
+    return failBadOperation(Ctx, Op);
+  }
+}
+
+//===----------------------------------------------------------------------===//
+// __builtin_ti_token_query
+//===----------------------------------------------------------------------===//
+
+static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                               APValue &Result) {
+  int64_t Op = Args[0].getInt().getSExtValue();
+  if (Op == 0) {
+    const TokenSequence *S;
+    if (!getSequence(Ctx, Args[1], S))
+      return false;
+    Result = Ctx.makeInt(S->size());
+    return true;
+  }
+  const Token *Tok;
+  if (Op < 0 || Op > 5)
+    return failBadOperation(Ctx, Op);
+  if (!getOneToken(Ctx, Args[1], Tok))
+    return false;
+  switch (Op) {
+  case 1:
+    Result = Ctx.makeInt(static_cast<unsigned>(TokenSequence::classify(*Tok)));
+    return true;
+  case 2:
+    Result = Ctx.makeInt(Tok->isAnnotation() ? 0
+                                             : operatorOfKind(Tok->getKind()));
+    return true;
+  case 3: {
+    int P = Tok->isAnnotation() ? -1 : punctuatorOfKind(Tok->getKind());
+    Result = Ctx.makeInt(llvm::APSInt::get(P));
+    return true;
+  }
+  case 4:
+    Result = Ctx.makeBool(TokenSequence::isEntityToken(*Tok));
+    return true;
+  default:
+    Result = Ctx.makeBool(TokenSequence::isValueToken(*Tok));
+    return true;
+  }
+}
+
+//===----------------------------------------------------------------------===//
+// __builtin_ti_token_text
+//===----------------------------------------------------------------------===//
+
+/// The text of one token for pretty_string_of: an entity token as ^^ and the
+/// entity, a value token as its value followed by a comment.
+static std::string prettyToken(const ASTContext &C, const Token &T) {
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  if (const ConstantExpr *CE = TokenSequence::getBoundValue(T)) {
+    APValue V = CE->getAPValueResult();
+    if (V.isReflection()) {
+      V.getReflection().print(OS, C);
+    } else {
+      V.printPretty(OS, C, CE->getType());
+      OS << " /*value*/";
+    }
+  } else if (T.isAnnotation()) {
+    OS << '<' << tok::getTokenName(T.getKind()) << '>';
+  } else {
+    OS << TokenSequence::spelling(T);
+  }
+  return Text;
+}
+
+/// pretty_string_of: one line per statement or declaration (after ';', '{'
+/// and '}'), indented by two spaces per brace level, tokens separated by
+/// single spaces.
+static std::string prettyString(const ASTContext &C, const TokenSequence &S) {
+  std::string Out;
+  unsigned Depth = 0;
+  bool LineStart = true;
+  auto NewLine = [&] {
+    if (!LineStart)
+      Out += '\n';
+    LineStart = true;
+  };
+  for (const Token &T : S.tokens()) {
+    if (T.is(tok::r_brace)) {
+      NewLine();
+      if (Depth)
+        --Depth;
+    }
+    if (LineStart)
+      Out.append(2 * Depth, ' ');
+    else
+      Out += ' ';
+    Out += prettyToken(C, T);
+    LineStart = false;
+    if (T.is(tok::l_brace)) {
+      ++Depth;
+      NewLine();
+    } else if (T.isOneOf(tok::semi, tok::r_brace)) {
+      NewLine();
+    }
+  }
+  return Out;
+}
+
+static bool evaluateTokenText(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                              APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  int64_t Op = Args[0].getInt().getSExtValue();
+  std::string Text;
+  switch (Op) {
+  case 0:
+  case 1: {
+    const TokenSequence *S;
+    if (!getSequence(Ctx, Args[1], S))
+      return false;
+    if (Op == 0) {
+      llvm::raw_string_ostream OS(Text);
+      S->print(OS, C);
+    } else {
+      Text = prettyString(C, *S);
+    }
+    break;
+  }
+  case 2: {
+    const Token *Tok;
+    if (!getOneToken(Ctx, Args[1], Tok))
+      return false;
+    if (TokenSequence::classify(*Tok) != TokenClass::Identifier)
+      return failBadOperation(Ctx, Op);
+    Text = TokenSequence::spelling(*Tok).str();
+    break;
+  }
+  case 3: {
+    uint64_t V = Args[1].getInt().getZExtValue();
+    if (V >= std::size(PunctuatorKinds))
+      return failBadOperation(Ctx, Op);
+    Text = tok::getPunctuatorSpelling(PunctuatorKinds[V]);
+    break;
+  }
+  default:
+    return failBadOperation(Ctx, Op);
+  }
+  Result = Ctx.makeStaticString(Text, C.CharTy);
+  return true;
+}
+
+bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
+                                      ArrayRef<MetaArg> Args, APValue &Result,
+                                      bool &Handled) {
+  Handled = true;
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_ti_token_seq:
+    return evaluateTokenSeq(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_token_query:
+    return evaluateTokenQuery(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_token_text:
+    return evaluateTokenText(Ctx, Args, Result);
+  default:
+    Handled = false;
+    return false;
+  }
+}

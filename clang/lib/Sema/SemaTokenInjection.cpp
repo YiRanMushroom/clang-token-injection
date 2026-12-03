@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/SemaTokenInjection.h"
+#include "SemaMetaImpl.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/NativeMacroLibraries.h"
@@ -36,6 +37,15 @@ ExprResult checkTokenInjectionNodeTestHook(Sema &S, CallExpr *Call);
 ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
                                                         CallExpr *TheCall) {
   switch (BuiltinID) {
+  case Builtin::BI__builtin_ti_token_seq:
+  case Builtin::BI__builtin_ti_token_query:
+  case Builtin::BI__builtin_ti_token_text: {
+    // The token sequence builtins (SemaMetaTokens.cpp).
+    bool Handled = false;
+    if (checkMetaTokenInjectionCall(SemaRef, BuiltinID, TheCall, Handled))
+      return ExprError();
+    return TheCall;
+  }
   case Builtin::BI__builtin_ti_test_native_require:
   case Builtin::BI__builtin_ti_test_native_call_text:
   case Builtin::BI__builtin_ti_test_native_call_seq:
