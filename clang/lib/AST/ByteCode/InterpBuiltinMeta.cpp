@@ -66,6 +66,14 @@ static const InterpFrame *getMetafunctionFrame(const InterpFrame *F) {
   return Result;
 }
 
+TokenInjectionSema *clang::interp::getEffectsHost(const InterpState &S) {
+  SemaProxy *SP = S.getSemaProxy();
+  if (!SP || S.checkingPotentialConstantExpression() ||
+      S.checkingForUndefinedBehavior() || S.SpeculationDepth != 0)
+    return nullptr;
+  return SP->getTokenInjectionSema();
+}
+
 namespace {
 
 class BytecodeMetaContext final : public meta::MetaContext {
@@ -145,6 +153,21 @@ public:
       return RecoverableErrorMode::Fail;
     }
     llvm_unreachable("unknown report mode");
+  }
+
+  // T1-INJECT: queue_injection takes place at the call of the <meta>
+  // function.
+  SourceRange getMetafunctionCallRange() const override {
+    const InterpFrame *Meta = getMetafunctionFrame(S.Current);
+    if (Meta && !Meta->isBottomFrame() && Meta->getCallee() &&
+        isMetaLibraryFunction(Meta->getCallee()) &&
+        Meta->getCallRange().isValid())
+      return Meta->getCallRange();
+    return getCall()->getSourceRange();
+  }
+
+  TokenInjectionSema *getEffectsHost() const override {
+    return interp::getEffectsHost(S);
   }
 };
 

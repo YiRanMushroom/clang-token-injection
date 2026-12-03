@@ -27,7 +27,10 @@
 
 #include "MetaEval.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/DeclCXX.h"
+#include "clang/AST/SemaProxy.h"
 #include "clang/AST/StmtTokenInjection.h"
+#include "clang/AST/TokenInjectionSema.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/AST/TokenSequenceLexing.h"
 #include "clang/Basic/Builtins.h"
@@ -725,6 +728,59 @@ static bool evaluateTokenText(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   return true;
 }
 
+//===----------------------------------------------------------------------===//
+// __builtin_ti_inject (T1-INJECT)
+//===----------------------------------------------------------------------===//
+
+/// The target of queue_injection(t, s): a namespace (an alias stands for its
+/// namespace) or a class. Null after a note.
+static Decl *getInjectionTarget(MetaContext &Ctx, const MetaArg &Arg) {
+  const APValue &V = Arg.getValue();
+  if (V.isReflection()) {
+    ReflectionValue R = V.getReflection();
+    if (R.isNamespace()) {
+      const Decl *D = R.castAsNamespace();
+      if (const auto *Alias = dyn_cast<NamespaceAliasDecl>(D))
+        D = Alias->getNamespace();
+      return const_cast<Decl *>(D);
+    }
+    if (R.isType())
+      if (CXXRecordDecl *RD = R.castAsType()->getAsCXXRecordDecl())
+        return RD;
+  }
+  Ctx.failHard(diag::note_ti_inject_bad_target);
+  return nullptr;
+}
+
+/// 0 (s) and 1 (t, s): queue_injection, an effect of the evaluation of a
+/// consteval block. 2 (s): immediate_injection.
+static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
+  int64_t Op = Args[0].getInt().getSExtValue();
+  if (Op < 0 || Op > 1)
+    return failBadOperation(Ctx, Op);
+  const TokenSequence *Seq;
+  if (!getSequence(Ctx, Args[Op == 1 ? 2 : 1], Seq))
+    return false;
+  Decl *Target = nullptr;
+  if (Op == 1 && !(Target = getInjectionTarget(Ctx, Args[1])))
+    return false;
+  // Effects are refused without a note where the evaluation may not have
+  // any (speculation, potential constant expression checks, folding).
+  TokenInjectionSema *TIS = Ctx.getEffectsHost();
+  if (!TIS) {
+    if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
+      return Ctx.failUnsupported();
+    return false;
+  }
+  const ConstevalBlockDecl *Block = Ctx.getSemaProxy()->getConstevalBlock();
+  if (!Block) {
+    Ctx.failHard(diag::note_ti_inject_outside_block) << "queue_injection";
+    return false;
+  }
+  TIS->queueInjection(Block, Target, Seq, Ctx.getMetafunctionCallRange());
+  return true;
+}
+
 bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
                                       ArrayRef<MetaArg> Args, APValue &Result,
                                       bool &Handled) {
@@ -736,6 +792,8 @@ bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateTokenQuery(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_token_text:
     return evaluateTokenText(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_inject:
+    return evaluateInject(Ctx, Args);
   default:
     Handled = false;
     return false;

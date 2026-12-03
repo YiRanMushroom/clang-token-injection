@@ -81,6 +81,46 @@ uint64_t EffectJournal::testCount(int64_t Key) { return ++Counters[Key]; }
 
 namespace {
 
+/// An entry of the queue of pending injections.
+class QueuedInjection final : public JournalEntry {
+public:
+  QueuedInjection(EffectJournal &J, uint64_t Serial) : J(J), Serial(Serial) {}
+  void undo(Sema &) override { J.dropPendingInjection(Serial); }
+
+private:
+  EffectJournal &J;
+  uint64_t Serial;
+};
+
+} // namespace
+
+void EffectJournal::queueInjection(const ConstevalBlockDecl *Block,
+                                   Decl *Target, const TokenSequence *Seq,
+                                   SourceRange Site) {
+  uint64_t Serial = NextSerial++;
+  Pending.push_back({Block, Target, Seq, Site, Serial});
+  record(std::make_unique<QueuedInjection>(*this, Serial));
+}
+
+SmallVector<PendingInjection, 2>
+EffectJournal::takePendingInjections(const ConstevalBlockDecl *Block) {
+  SmallVector<PendingInjection, 2> Taken;
+  llvm::erase_if(Pending, [&](const PendingInjection &P) {
+    if (P.Block != Block)
+      return false;
+    Taken.push_back(P);
+    return true;
+  });
+  return Taken;
+}
+
+void EffectJournal::dropPendingInjection(uint64_t Serial) {
+  llvm::erase_if(Pending,
+                 [&](const PendingInjection &P) { return P.Serial == Serial; });
+}
+
+namespace {
+
 /// Members parsed into a class that is being defined. The entry is recorded
 /// before the parse (so that the entries of nested evaluations that join the
 /// frame during the parse come after it and are undone first) and completed

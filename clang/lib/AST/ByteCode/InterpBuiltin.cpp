@@ -4816,20 +4816,6 @@ static bool interp_builtin_ia32_cvt_vector_to_int(InterpState &S, CodePtr OpPC,
   return true;
 }
 
-/// The services through which the evaluation \p S may request token
-/// injection effects, or null if effects are refused in it
-/// (clang/AST/TokenInjectionSema.h): it is not language-mandated (no
-/// SemaProxy), it checks for a potential constant expression or for undefined
-/// behavior, or it is speculative. Refusal comes without a note, so that a
-/// function containing the effect is not "never a constant expression".
-static TokenInjectionSema *getEffectsHost(const InterpState &S) {
-  SemaProxy *SP = S.getSemaProxy();
-  if (!SP || S.checkingPotentialConstantExpression() ||
-      S.checkingForUndefinedBehavior() || S.SpeculationDepth != 0)
-    return nullptr;
-  return SP->getTokenInjectionSema();
-}
-
 /// The test builtins of evaluator-requested effects (-fti-test-hooks):
 ///   int __builtin_ti_test_count(int key): increments the counter of key;
 ///   int __builtin_ti_test_add_member((C *)0, "member-declarations"): parses

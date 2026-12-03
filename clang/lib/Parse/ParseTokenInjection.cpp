@@ -14,10 +14,12 @@
 
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/DeclTemplate.h"
+#include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticParse.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
 #include "clang/Parse/TokenInjectionParser.h"
+#include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaOpenEntity.h"
@@ -58,7 +60,43 @@ bool TokenInjectionParser::onPrimaryExpression(ExprResult &Result) {
 
 bool TokenInjectionParser::onPostfixSuffix(ExprResult &LHS) { return false; }
 
-void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {}
+void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
+  // T1-INJECT: parse what the block queued with queue_injection, in the
+  // order of the calls, as if it followed the block.
+  auto *Block = dyn_cast_or_null<ConstevalBlockDecl>(D);
+  if (!Block)
+    return;
+  SmallVector<sema::PendingInjection, 2> Queue =
+      P.Actions.TokenInjection().getEffectJournal().takePendingInjections(
+          Block);
+  for (const sema::PendingInjection &E : Queue) {
+    if (E.Seq->empty())
+      continue;
+    SmallVector<Token, 32> Toks(E.Seq->tokens());
+    P.PP.relocateInjectedTokens(Toks, E.Site, SrcMgr::ExpansionKind::Injection);
+    InjectionContext Ctx;
+    Ctx.Loc = E.Site.getBegin();
+    InjectedResult Result;
+    if (E.Target) {
+      // X2: into a class only from a decorator of that class (T4).
+      if (auto *RD = dyn_cast<CXXRecordDecl>(E.Target)) {
+        P.Diag(Ctx.Loc, diag::err_ti_inject_into_class) << RD;
+        continue;
+      }
+      // Into a namespace: at its scope, whatever the scope of the block.
+      Ctx.Context = Decl::castToDeclContext(E.Target);
+      Ctx.Owner = E.Target;
+      ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
+      continue;
+    }
+    // As if the tokens followed the block, where the block is.
+    Ctx.InPlace = true;
+    Ctx.Context = P.Actions.CurContext;
+    Ctx.Owner = cast<Decl>(Ctx.Context);
+    if (Ctx.Context->getRedeclContext()->isFileContext())
+      ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
+  }
+}
 
 void TokenInjectionParser::onMemberSpecificationEnd(Decl *TagDecl) {}
 
@@ -81,8 +119,11 @@ bool TokenInjectionParser::onDeferrableClassEnd(Decl *TagDecl) { return false; }
 /// input; the destructor removes the scopes and restores the outer parse.
 class TokenInjectionParser::InjectedParseScope {
 public:
+  /// \p InPlace: the parse continues where the outer parse is
+  /// (InjectionContext::InPlace): its scope, classes being parsed and
+  /// template depth stay.
   InjectedParseScope(TokenInjectionParser &TIP, unsigned TemplateDepth,
-                     SourceLocation Loc);
+                     SourceLocation Loc, bool InPlace = false);
   ~InjectedParseScope();
 
   /// Enters one scope per context from the translation unit down to
@@ -180,6 +221,7 @@ private:
   Parser &P;
   InjectedParseScope *Enclosing;
   SourceLocation Loc;
+  bool InPlace;
   unsigned ErrorsAtStart;
   bool Failed = false;
   llvm::SmallPtrSet<const Scope *, 8> SiteScopes;
@@ -211,9 +253,10 @@ private:
 };
 
 TokenInjectionParser::InjectedParseScope::InjectedParseScope(
-    TokenInjectionParser &TIP, unsigned TemplateDepth, SourceLocation Loc)
+    TokenInjectionParser &TIP, unsigned TemplateDepth, SourceLocation Loc,
+    bool InPlace)
     : TIP(TIP), P(TIP.P), Enclosing(TIP.InnermostParse), Loc(Loc),
-      ErrorsAtStart(P.Diags.getNumErrors()),
+      InPlace(InPlace), ErrorsAtStart(P.Diags.getNumErrors()),
       SavedScope(P.Actions.CurScope), SavedTok(P.Tok),
       SavedParenCount(P.ParenCount), SavedBracketCount(P.BracketCount),
       SavedBraceCount(P.BraceCount),
@@ -229,10 +272,13 @@ TokenInjectionParser::InjectedParseScope::InjectedParseScope(
       SavedExprStatementTokLoc(P.ExprStatementTokLoc),
       SavedPreferredType(P.PreferredType) {
   // Lookup must not see the locals of the outer parse: start from the
-  // translation unit scope.
-  P.Actions.CurScope = P.Actions.TUScope;
+  // translation unit scope. In place, the tokens continue the outer parse.
+  if (!InPlace) {
+    P.Actions.CurScope = P.Actions.TUScope;
+    P.TemplateParameterDepth = TemplateDepth;
+    std::swap(SavedClassStack, P.ClassStack);
+  }
   P.ParenCount = P.BracketCount = P.BraceCount = 0;
-  P.TemplateParameterDepth = TemplateDepth;
   P.GreaterThanIsOperator = true;
   P.ColonIsSacred = false;
   P.InMessageExpression = false;
@@ -240,7 +286,6 @@ TokenInjectionParser::InjectedParseScope::InjectedParseScope(
   P.DelayTemplateIdDestruction = false;
   P.CalledSignatureHelp = false;
   P.OffsetOfState = OffsetOfKind::Outside;
-  std::swap(SavedClassStack, P.ClassStack);
   std::swap(SavedTemplateIds, P.TemplateIds);
   std::swap(SavedTentativelyDeclaredIdentifiers,
             P.TentativelyDeclaredIdentifiers);
@@ -288,7 +333,8 @@ TokenInjectionParser::InjectedParseScope::~InjectedParseScope() {
   P.PrevTokLocation = SavedPrevTokLocation;
   P.ExprStatementTokLoc = SavedExprStatementTokLoc;
   P.PreferredType = SavedPreferredType;
-  std::swap(SavedClassStack, P.ClassStack);
+  if (!InPlace)
+    std::swap(SavedClassStack, P.ClassStack);
   std::swap(SavedTemplateIds, P.TemplateIds);
   std::swap(SavedTentativelyDeclaredIdentifiers,
             P.TentativelyDeclaredIdentifiers);
@@ -462,7 +508,11 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   // Decided before the parse saves the outer one.
   bool ReachConsumerWithEnclosing =
       reachesConsumerWithEnclosing(Pos, Ctx.Owner);
-  InjectedParseScope IPS(*this, Ctx.TemplateDepth, Ctx.Loc);
+  assert((!Ctx.InPlace || Pos == InjectedPosition::DeclarationSeq ||
+          Pos == InjectedPosition::MemberSpecification ||
+          Pos == InjectedPosition::StatementSeq) &&
+         "only sequences are parsed in place");
+  InjectedParseScope IPS(*this, Ctx.TemplateDepth, Ctx.Loc, Ctx.InPlace);
   switch (Pos) {
   case InjectedPosition::StatementSeq:
     parseStatementSeq(IPS, Toks, Ctx, Result);
@@ -513,7 +563,7 @@ bool TokenInjectionParser::reachesConsumerWithEnclosing(
   case InjectedPosition::ExpressionList:
     return false;
   }
-  return DC->isFileContext() && isBeingParsed(DC);
+  return DC->getRedeclContext()->isFileContext() && isBeingParsed(DC);
 }
 
 void TokenInjectionParser::parseStatementSeq(InjectedParseScope &IPS,
@@ -630,15 +680,20 @@ void TokenInjectionParser::parseDeclarationSeq(
     InjectedParseScope &IPS, ArrayRef<Token> Toks, const InjectionContext &Ctx,
     bool ReachConsumerWithEnclosing) {
   DeclContext *NS = Decl::castToDeclContext(Ctx.Owner);
-  assert(NS->isFileContext() && "declarations are injected into a namespace");
+  // In place, NS may be a linkage specification or export block.
+  assert((Ctx.InPlace ? NS->getRedeclContext() : NS)->isFileContext() &&
+         "declarations are injected into a namespace");
   // The parser hands each top-level declaration to the consumer when it ends.
   // If that has not happened yet for the one containing NS, the injected
   // declarations reach the consumer with it; otherwise (NS is the translation
   // unit, or was closed already) they go to the consumer one by one.
-  Sema::ContextRAII SavedContext(P.Actions, NS);
+  std::optional<Sema::ContextRAII> SavedContext;
+  if (!Ctx.InPlace) {
+    SavedContext.emplace(P.Actions, NS);
+    IPS.enterSite(NS, Ctx, /*LocalFrames=*/false);
+  }
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
-  IPS.enterSite(NS, Ctx, /*LocalFrames=*/false);
   IPS.enterTokens(Toks);
   IPS.parseItems(/*SkipStrayCloseBraces=*/false, [&] {
     ParsedAttributes DeclAttrs(P.AttrFactory);

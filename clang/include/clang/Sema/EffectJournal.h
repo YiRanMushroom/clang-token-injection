@@ -23,7 +23,10 @@
 #include <memory>
 
 namespace clang {
+class ConstevalBlockDecl;
+class Decl;
 class Sema;
+class TokenSequence;
 
 namespace sema {
 
@@ -33,6 +36,20 @@ public:
   virtual ~JournalEntry();
   /// Undoes the effect. Entries are undone in reverse order of recording.
   virtual void undo(Sema &S) = 0;
+};
+
+/// A token sequence queued by queue_injection (TokenInjectionSema), which the
+/// parser takes after the evaluation of its consteval block.
+struct PendingInjection {
+  /// The consteval block whose evaluation queued it.
+  const ConstevalBlockDecl *Block;
+  /// The namespace or class to inject into, or null: where the block is.
+  Decl *Target;
+  const TokenSequence *Seq;
+  /// The call of queue_injection.
+  SourceRange Site;
+  /// Identifies the entry for the undo of its effect.
+  uint64_t Serial;
 };
 
 /// Implements TokenInjectionSema for the evaluations of one Sema. Frames are
@@ -76,6 +93,19 @@ public:
     closeFrame(Depth, Commit);
   }
 
+  void queueInjection(const ConstevalBlockDecl *Block, Decl *Target,
+                      const TokenSequence *Seq, SourceRange Site) override;
+
+  /// The token sequences that the evaluation of \p Block queued and that
+  /// stay (the evaluation counted as a success), in the order of the calls.
+  /// They are forgotten: each is parsed once.
+  SmallVector<PendingInjection, 2>
+  takePendingInjections(const ConstevalBlockDecl *Block);
+
+  /// Drops the pending entry \p Serial, if it was not taken (the undo of
+  /// queueInjection).
+  void dropPendingInjection(uint64_t Serial);
+
   uint64_t testCount(int64_t Key) override;
   bool testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,
                       SourceLocation Loc) override;
@@ -91,6 +121,8 @@ private:
   /// A deque: the open checkpoints must not move.
   std::deque<Frame> Frames;
   llvm::DenseMap<int64_t, uint64_t> Counters;
+  SmallVector<PendingInjection, 4> Pending;
+  uint64_t NextSerial = 0;
 };
 
 } // namespace sema

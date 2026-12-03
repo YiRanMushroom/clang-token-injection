@@ -124,6 +124,13 @@ struct InjectionContext : InjectionSite {
   /// MemberSpecification: the open class Owner, which receives the fields
   /// and the late-parsed parts of the members (SemaOpenEntity.h).
   sema::OpenClass *OpenClass = nullptr;
+  /// The tokens are parsed where the parser is, as if they followed what it
+  /// has just parsed (the drain after a consteval block): in its current
+  /// scope, class and Sema state, which they may change (names they declare
+  /// stay visible after them). The site is not rebuilt; Context and Owner
+  /// are the parser's current context. DeclarationSeq, MemberSpecification
+  /// (of the class being parsed) and StatementSeq only.
+  bool InPlace = false;
 };
 
 /// What a parse of injected tokens produced, by position.
