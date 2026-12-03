@@ -114,7 +114,7 @@ CXXRecordDecl::DefinitionData::DefinitionData(CXXRecordDecl *D)
       IsAnyDestructorNoReturn(false), IsHLSLIntangible(false),
       IsHLSLBuiltinRecord(false), IsPFPType(false), IsLambda(false),
       IsParsingBaseSpecifiers(false), ComputedVisibleConversions(false),
-      HasODRHash(false), Definition(D) {}
+      HasODRHash(false), TrackReads(false), Definition(D) {}
 
 CXXBaseSpecifier *CXXRecordDecl::DefinitionData::getBasesSlowCase() const {
   return Bases.get(Definition->getASTContext().getExternalSource());
@@ -194,6 +194,15 @@ void CXXRecordDecl::restoreDefinitionData(const DefinitionDataSnapshot &Saved) {
 #define FIELD(Name, Width, Merge) data().Name = Saved.Name;
 #include "clang/AST/CXXRecordDeclDefinitionBits.def"
 }
+
+void CXXRecordDecl::noteDefinitionDataRead(DefinitionField F, unsigned Mask,
+                                           unsigned Value) const {
+  CXXRecordReadObserver *Observer = getASTContext().getCXXRecordReadObserver();
+  assert(Observer && "the reads of a class are tracked without an observer");
+  Observer->definitionDataRead(data().Definition, F, Mask, Value);
+}
+
+CXXRecordReadObserver::~CXXRecordReadObserver() = default;
 
 void CXXBaseSpecifier::setAttrs(const ASTContext &C,
                                 ArrayRef<const Attr *> As) {
@@ -1787,7 +1796,7 @@ bool CXXRecordDecl::isCLike() const {
   if (!hasDefinition())
     return true;
 
-  return isPOD() && data().HasOnlyCMembers;
+  return isPOD() && readHasOnlyCMembers();
 }
 
 bool CXXRecordDecl::isGenericLambda() const {
