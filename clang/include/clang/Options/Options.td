@@ -4199,6 +4199,15 @@ defm reflection : BoolFOption<"reflection",
   PosFlag<SetTrue, [], [CC1Option],
           "Enable C++26 reflection">,
   NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
+def freflection_alias_mangling_EQ : Joined<["-"], "freflection-alias-mangling=">,
+  Group<f_Group>, Visibility<[ClangOption, CC1Option]>,
+  HelpText<"Itanium mangling of reflections of type aliases: gcc (as GCC, "
+           "the default) or abi-proposal (as the Itanium C++ ABI proposal)">,
+  Values<"gcc,abi-proposal">,
+  NormalizedValuesScope<"LangOptions::ReflectionAliasManglingKind">,
+  NormalizedValues<["GCC", "ABIProposal"]>,
+  MarshallingInfoEnum<LangOpts<"ReflectionAliasMangling">, "GCC">,
+  ShouldParseIf<cplusplus.KeyPath>;
 
 // Token injection (experimental). The spellings match the GCC implementation.
 // The implications (each option implies -ftoken-injection, which implies
