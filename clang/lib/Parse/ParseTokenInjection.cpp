@@ -81,7 +81,8 @@ bool TokenInjectionParser::onDeferrableClassEnd(Decl *TagDecl) { return false; }
 /// input; the destructor removes the scopes and restores the outer parse.
 class TokenInjectionParser::InjectedParseScope {
 public:
-  InjectedParseScope(Parser &P, unsigned TemplateDepth, SourceLocation Loc);
+  InjectedParseScope(TokenInjectionParser &TIP, unsigned TemplateDepth,
+                     SourceLocation Loc);
   ~InjectedParseScope();
 
   /// Enters one scope per context from the translation unit down to
@@ -131,10 +132,20 @@ public:
   /// The outer parse is parsing the definition of \p RD.
   bool isOuterClass(const CXXRecordDecl *RD) const;
 
+  /// \p S was entered to rebuild the site, it is not being parsed.
+  bool isSiteScope(const Scope *S) const { return SiteScopes.contains(S); }
+  /// The current scope of the outer parse.
+  Scope *getSavedScope() const { return SavedScope; }
+  /// The nested parse this one is nested in, if any.
+  InjectedParseScope *getEnclosing() const { return Enclosing; }
+
 private:
+  TokenInjectionParser &TIP;
   Parser &P;
+  InjectedParseScope *Enclosing;
   SourceLocation Loc;
   unsigned ErrorsAtStart;
+  llvm::SmallPtrSet<const Scope *, 8> SiteScopes;
 
   Scope *SavedScope;
   Token SavedTok;
@@ -157,8 +168,9 @@ private:
 };
 
 TokenInjectionParser::InjectedParseScope::InjectedParseScope(
-    Parser &P, unsigned TemplateDepth, SourceLocation Loc)
-    : P(P), Loc(Loc), ErrorsAtStart(P.Diags.getNumErrors()),
+    TokenInjectionParser &TIP, unsigned TemplateDepth, SourceLocation Loc)
+    : TIP(TIP), P(TIP.P), Enclosing(TIP.InnermostParse), Loc(Loc),
+      ErrorsAtStart(P.Diags.getNumErrors()),
       SavedScope(P.Actions.CurScope), SavedTok(P.Tok),
       SavedParenCount(P.ParenCount), SavedBracketCount(P.BracketCount),
       SavedBraceCount(P.BraceCount),
@@ -190,9 +202,11 @@ TokenInjectionParser::InjectedParseScope::InjectedParseScope(
   std::swap(SavedTentativelyDeclaredIdentifiers,
             P.TentativelyDeclaredIdentifiers);
   std::swap(SavedAngleBrackets, P.AngleBrackets);
+  TIP.InnermostParse = this;
 }
 
 TokenInjectionParser::InjectedParseScope::~InjectedParseScope() {
+  TIP.InnermostParse = Enclosing;
   // The bound names belong to the scopes they were declared in; remove them
   // before ActOnPopScope sees them.
   while (!BoundPerScope.empty()) {
@@ -232,6 +246,7 @@ TokenInjectionParser::InjectedParseScope::~InjectedParseScope() {
 void TokenInjectionParser::InjectedParseScope::enterScope(
     unsigned Flags, DeclContext *Entity, const InjectionSite::Frame *F) {
   P.EnterScope(Flags);
+  SiteScopes.insert(P.getCurScope());
   if (Entity)
     P.getCurScope()->setEntity(Entity);
   BoundPerScope.emplace_back();
@@ -346,7 +361,7 @@ bool TokenInjectionParser::ParseInjectedStatements(
     SmallVectorImpl<Stmt *> &Out) {
   assert(Site.Context && Site.Context->isFunctionOrMethod() &&
          "statements are injected into a function");
-  InjectedParseScope IPS(P, Site.TemplateDepth, Site.Loc);
+  InjectedParseScope IPS(*this, Site.TemplateDepth, Site.Loc);
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, getBodyEvaluationContext(Site.Context));
   IPS.enterSite(Site.Context, Site, /*LocalFrames=*/true);
@@ -371,7 +386,7 @@ bool TokenInjectionParser::ParseInjectedStatements(
 bool TokenInjectionParser::ParseInjectedMemberDeclarations(
     CXXRecordDecl *Class, AccessSpecifier AS, const InjectionSite &Site,
     ArrayRef<Token> Toks) {
-  InjectedParseScope IPS(P, Site.TemplateDepth, Site.Loc);
+  InjectedParseScope IPS(*this, Site.TemplateDepth, Site.Loc);
 
   // When the outer parse is parsing the class, its late-parsed parts collect
   // ours. Sema keeps per-class state for the innermost class being defined
@@ -441,7 +456,12 @@ bool TokenInjectionParser::ParseInjectedMemberDeclarations(
 bool TokenInjectionParser::ParseInjectedNamespaceDeclarations(
     DeclContext *NS, const InjectionSite &Site, ArrayRef<Token> Toks) {
   assert(NS->isFileContext() && "declarations are injected into a namespace");
-  InjectedParseScope IPS(P, Site.TemplateDepth, Site.Loc);
+  // The parser hands each top-level declaration to the consumer when it ends.
+  // If that has not happened yet for the one containing NS, the injected
+  // declarations reach the consumer with it; otherwise (NS is the translation
+  // unit, or was closed already) they go to the consumer one by one.
+  bool ReachConsumerWithEnclosing = isBeingParsed(NS);
+  InjectedParseScope IPS(*this, Site.TemplateDepth, Site.Loc);
   Sema::ContextRAII SavedContext(P.Actions, NS);
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
@@ -458,20 +478,47 @@ bool TokenInjectionParser::ParseInjectedNamespaceDeclarations(
       ;
     Parser::DeclGroupPtrTy G =
         P.ParseExternalDeclaration(DeclAttrs, DeclSpecAttrs);
-    // Declarations of the translation unit go to the consumer as the
-    // parser's own top-level declarations do. Those of a namespace reach it
-    // with the namespace.
-    if (G && NS->isTranslationUnit())
+    if (G && !ReachConsumerWithEnclosing)
       P.Actions.getASTConsumer().HandleTopLevelDecl(G.get());
     IPS.finishItem(First, ErrorsBefore, bool(G));
   }
   return IPS.succeeded();
 }
 
+/// \p S is the scope of a namespace, linkage specification or export block
+/// that is being parsed.
+static bool isFileContextBlockScope(const Scope *S) {
+  // Declarator and initializer scopes of out-of-line definitions (not
+  // declaration scopes) and template parameter scopes have the semantic
+  // context as entity.
+  const DeclContext *E = S->getEntity();
+  return E && (S->getFlags() & Scope::DeclScope) && !S->isTemplateParamScope() &&
+         isa<NamespaceDecl, LinkageSpecDecl, ExportDecl>(E);
+}
+
+bool TokenInjectionParser::isBeingParsed(const DeclContext *NS) const {
+  // The scopes being parsed: those of the current parse, except the ones a
+  // nested parse entered for its site, and those of each outer parse.
+  const Scope *S = P.getCurScope();
+  for (const InjectedParseScope *I = InnermostParse;; I = I->getEnclosing()) {
+    for (; S; S = S->getParent()) {
+      if ((I && I->isSiteScope(S)) || !isFileContextBlockScope(S))
+        continue;
+      for (const DeclContext *DC = NS; DC && !DC->isTranslationUnit();
+           DC = DC->getLexicalParent())
+        if (DC == S->getEntity())
+          return true;
+    }
+    if (!I)
+      return false;
+    S = I->getSavedScope();
+  }
+}
+
 ExprResult
 TokenInjectionParser::ParseInjectedExpression(const InjectionSite &Site,
                                               ArrayRef<Token> Toks) {
-  InjectedParseScope IPS(P, Site.TemplateDepth, Site.Loc);
+  InjectedParseScope IPS(*this, Site.TemplateDepth, Site.Loc);
   IPS.enterSite(Site.Context, Site, /*LocalFrames=*/true);
   IPS.enterTokens(Toks);
   ExprResult E = P.ParseExpression();

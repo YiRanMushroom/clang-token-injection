@@ -103,7 +103,15 @@ private:
   /// (ParseTokenInjection.cpp).
   class InjectedParseScope;
 
+  /// A namespace, linkage specification or export block that is \p NS or
+  /// lexically contains it is being parsed, so the declarations of \p NS
+  /// will reach the ASTConsumer with the top-level declaration containing it.
+  /// False for the translation unit.
+  bool isBeingParsed(const DeclContext *NS) const;
+
   Parser &P;
+  /// The innermost nested parse of injected tokens, if any.
+  InjectedParseScope *InnermostParse = nullptr;
 };
 
 } // namespace clang
