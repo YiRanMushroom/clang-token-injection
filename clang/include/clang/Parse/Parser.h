@@ -32,6 +32,7 @@
 namespace clang {
 class PragmaHandler;
 class Scope;
+class SpliceSpecifier;
 class BalancedDelimiterTracker;
 class CorrectionCandidateCallback;
 class DeclGroupRef;
@@ -5293,6 +5294,33 @@ private:
   /// \returns on success, an expression holding the constructed CXXReflectExpr;
   ///          on failure, an ExprError.
   ExprResult ParseCXXReflectExpression();
+
+  //===--------------------------------------------------------------------===//
+  // C++26 splices (ParseSplice.cpp)
+
+  /// Parses a splice-specifier '[: constant-expression :]' (and, if
+  /// \p TryParseSpecialization and a '<' follows, its template argument list)
+  /// and replaces it by one tok::annot_splice token, so that tentative parses
+  /// see a splice as one token. Returns true on error (diagnosed).
+  bool ParseSpliceSpecifier(bool TryParseSpecialization = false);
+
+  /// Parses a splice-expression from the current tok::annot_splice token.
+  /// \p AllowMemberReference: the splice is the operand of '&'.
+  ExprResult ParseCXXSpliceAsExpr(SourceLocation TemplateKWLoc,
+                                  bool AllowMemberReference);
+
+  /// Parses the splice after '.' or '->' of a class member access
+  /// ('[: r :]', 'template [: r :]<args>'), the current token being '[:' or
+  /// 'template'; \p Base is the object expression.
+  ExprResult ParseCXXMemberSpliceExpr(Expr *Base, SourceLocation OpLoc,
+                                      bool IsArrow);
+
+  static SpliceSpecifier *getSpliceAnnotation(const Token &Tok) {
+    return static_cast<SpliceSpecifier *>(Tok.getAnnotationValue());
+  }
+  static void setSpliceAnnotation(Token &Tok, SpliceSpecifier *S) {
+    Tok.setAnnotationValue(S);
+  }
 
   //
   //
