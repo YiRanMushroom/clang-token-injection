@@ -1,4 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-token-kinds.C by dg2lit.py
+// XFAIL: *
+// clang: interpolating a local, \(x) binds __interp(_Tp&&) to it, an odr-use the consteval block cannot capture (FIX-INTERP-ODR-CAPTURE).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics

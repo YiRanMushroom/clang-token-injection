@@ -78,28 +78,23 @@ consteval { std::meta::immediate_injection(^^{ }); }
 // TODO(diag): "in tokens injected here" note wording and location.
 
 // Expected diagnostics, as the compiler reports them (line numbers are absolute).
-// expected-note@-68 {{in token sequence injected here}}
-// expected-error@-69 {{expected unqualified-id before '=' token}}
-// expected-note@-63 {{in token sequence injected here}}
-// expected-error@-64 {{'undeclared' was not declared in this scope}}
-// expected-note@-63 {{in token sequence injected here}}
-// expected-error@-64 {{redefinition of 'constexpr const int semantic::ok'}}
-// expected-note@-66 {{'constexpr const int semantic::ok' previously defined here}}
-// expected-note@-58 {{in token sequence injected here}}
-// expected-error@-61 {{'int built::Half::missing' is not a static data member of 'struct buil}}
-// expected-note@-53 {{in token sequence injected here}}
-// expected-error@-54 {{expected primary-expression at end of input}}
-// expected-note@-54 {{in token sequence injected here}}
-// expected-error@-55 {{expected unqualified-id before numeric constant}}
-// expected-note@-50 {{in token sequence injected here}}
-// expected-error@-51 {{expected unqualified-id before 'namespace'}}
-// expected-note@-51 {{in token sequence injected here}}
-// expected-error@-52 {{expected unqualified-id before 'return'}}
-// expected-note@-50 {{in token sequence injected here}}
-// expected-error@-51 {{expected primary-expression before 'public'}}
-// expected-note@-42 {{in token sequence injected here}}
-// expected-error@-43 {{expected unqualified-id before '=' token}}
-// expected-error@-33 {{too few arguments to function 'consteval void std::meta::immediate_inj}}
+// clang: Clang's wording; errors in injected tokens are reported at the
+// injection site, with the note there (line 30, not 28, for bad_decl); the
+// incomplete declaration of line 37 has no ';' either; the block of the
+// argument errors is an error too.
+// expected-error@13 {{expected unqualified-id}} expected-note@13 {{in token sequence injected here}}
+// expected-error@20 {{use of undeclared identifier 'undeclared'}} expected-note@20 {{in token sequence injected here}}
+// expected-error@22 {{redefinition of 'ok'}} expected-note@22 {{in token sequence injected here}}
+// expected-note@21 {{previous definition is here}}
+// expected-error@30 {{no member named 'missing' in 'built::Half'}} expected-note@30 {{in token sequence injected here}}
+// expected-error@37 {{expected expression}} expected-error@37 {{expected ';' after top level declarator}} expected-note@37 {{in token sequence injected here}}
+// expected-error@38 {{expected unqualified-id}} expected-note@38 {{in token sequence injected here}}
+// expected-error@44 {{expected unqualified-id}} expected-note@44 {{in token sequence injected here}}
+// expected-error@45 {{expected member name or ';' after declaration specifiers}} expected-note@45 {{in token sequence injected here}}
+// expected-error@48 {{expected expression}} expected-note@48 {{in token sequence injected here}}
+// expected-error@58 {{expected unqualified-id}} expected-note@58 {{in token sequence injected here}}
+// expected-error@68 {{could not evaluate consteval block}}
+// expected-error@69 {{too few arguments to function call}}
 // expected-note@*:* {{declared here}}
-// expected-error-re@-34 {{could not convert '{{.}}const char{{...}}int v;{{.}}' from 'const char{{.}}' to 'std::}}
-// expected-error-re@-34 {{could not convert '{{..}}int' from 'std::meta::info' to 'std::meta::token_}}
+// expected-error@70 {{no viable conversion from 'const char[7]' to 'token_sequence'}}
+// expected-error@71 {{no viable conversion from 'std::meta::info' to 'token_sequence'}}
