@@ -8880,6 +8880,8 @@ inline bool QualType::isCForbiddenLValueType() const {
 inline bool Type::isFundamentalType() const {
   return isVoidType() ||
          isNullPtrType() ||
+         // C++26 [basic.fundamental]: std::meta::info is a fundamental type.
+         isMetaInfoType() ||
          // FIXME: It's really annoying that we don't have an
          // 'isArithmeticType()' which agrees with the standard definition.
          (isArithmeticType() && !isEnumeralType());

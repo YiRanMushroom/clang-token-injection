@@ -575,6 +575,14 @@ bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
 bool meta::evaluateMetaPredicates(unsigned BuiltinID, MetaContext &Ctx,
                                   ArrayRef<MetaArg> Args, APValue &Result,
                                   bool &Handled) {
+  // The groups are tried in turn (MetaDispatch.cpp), so this is asked about
+  // builtins of later groups too, which may take no argument or a
+  // non-reflection one. Every predicate takes exactly one std::meta::info:
+  // anything else is not ours, and Args must not be read as a reflection.
+  if (Args.size() != 1 || !Args[0].getValue().isReflection()) {
+    Handled = false;
+    return false;
+  }
   bool Value = false;
   if (!evaluatePredicate(BuiltinID, Ctx, Args[0].getReflection(), Value,
                          Handled))

@@ -19245,6 +19245,29 @@ static void RemoveNestedImmediateInvocation(
         return E;
       return Base::TransformExpr(E->getSubExpr());
     }
+    /// Base::TransformImplicitCastExpr transforms getSubExprAsWritten(), which
+    /// skips a ConstantExpr below the cast (a full-expression): handle it here.
+    /// Otherwise a nested immediate invocation under an implicit conversion
+    /// stays a candidate and is evaluated twice, on its own and inside the
+    /// outer one, its effects applied twice; and an invocation evaluated by a
+    /// narrowing check loses its value.
+    ExprResult TransformImplicitCastExpr(ImplicitCastExpr *E) {
+      Expr *Sub = E->getSubExpr();
+      while (true) {
+        if (auto *ICE = dyn_cast<ImplicitCastExpr>(Sub))
+          Sub = ICE->getSubExpr();
+        else if (auto *MTE = dyn_cast<MaterializeTemporaryExpr>(Sub))
+          Sub = MTE->getSubExpr();
+        else if (auto *BTE = dyn_cast<CXXBindTemporaryExpr>(Sub))
+          Sub = BTE->getSubExpr();
+        else
+          break;
+      }
+      if (auto *CE = dyn_cast<ConstantExpr>(Sub);
+          CE && CE->isImmediateInvocation())
+        return TransformConstantExpr(CE);
+      return Base::TransformImplicitCastExpr(E);
+    }
     /// Base::TransfromCXXOperatorCallExpr doesn't traverse the callee so
     /// we need to remove its DeclRefExpr from the DRSet.
     ExprResult TransformCXXOperatorCallExpr(CXXOperatorCallExpr *E) {

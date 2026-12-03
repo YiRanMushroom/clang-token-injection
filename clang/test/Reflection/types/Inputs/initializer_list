@@ -1,0 +1,11 @@
+namespace std {
+template <class _E> class initializer_list {
+  const _E *__b;
+  __SIZE_TYPE__ __n;
+public:
+  constexpr initializer_list() noexcept : __b(nullptr), __n(0) {}
+  constexpr __SIZE_TYPE__ size() const noexcept { return __n; }
+  constexpr const _E *begin() const noexcept { return __b; }
+  constexpr const _E *end() const noexcept { return __b + __n; }
+};
+}
