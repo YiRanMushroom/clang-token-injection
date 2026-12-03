@@ -2174,6 +2174,7 @@ private:
     DiagnoseProhibitedAttributes(Attrs, FixItLoc);
     Attrs.clearListOnly();
   }
+
   void DiagnoseProhibitedAttributes(const ParsedAttributesView &Attrs,
                                     SourceLocation FixItLoc);
 
@@ -3135,6 +3136,10 @@ private:
                                IdentifierInfo *ScopeName,
                                SourceLocation ScopeLoc,
                                CachedTokens &OpenMPTokens);
+
+  /// Parse an annotation as specified from C++26.
+  void ParseAnnotationSpecifier(ParsedAttributes &Attrs,
+                                SourceLocation *EndLoc);
 
   /// Parse the argument to C++23's [[assume()]] attribute. Returns true on
   /// error.

@@ -142,9 +142,13 @@ bool meta::gatherParameters(MetaContext &Ctx, ReflectionValue R,
     return true;
   }
   if (const FunctionType *FT = getFunctionType(R)) {
+    // The parameter-type-list has no top-level cv-qualifiers ([dcl.fct]);
+    // the written prototype keeps them, also behind an alias.
     if (const auto *FPT = dyn_cast<FunctionProtoType>(FT))
       for (QualType T : FPT->getParamTypes())
-        Out.push_back(ReflectionValue::makeType(reportedType(T)));
+        Out.push_back(ReflectionValue::makeType(
+            desugarType(T, /*UnwrapAliases=*/true, /*DropCV=*/true,
+                        /*DropRefs=*/false)));
     return true;
   }
   return failExpectedReflection(Ctx, "a function or a function type", R);

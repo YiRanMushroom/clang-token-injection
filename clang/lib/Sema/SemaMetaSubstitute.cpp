@@ -95,14 +95,24 @@ static bool checkExtract(Sema &S, unsigned BuiltinID, CallExpr *TheCall) {
   TheCall->setArg(0, Dummy.get());
   TheCall->setArg(1, R.get());
 
+  // A glvalue call needs a callee returning a reference: the value category
+  // of a call is computed from the return type of its callee.
+  auto SetGLValue = [&](QualType RefTy) {
+    Expr *Callee = TheCall->getCallee();
+    if (const auto *PT = Callee->getType()->getAs<PointerType>())
+      if (const auto *CalleeFPT =
+              PT->getPointeeType()->getAs<FunctionProtoType>())
+        Callee->setType(S.Context.getPointerType(S.Context.getFunctionType(
+            RefTy, CalleeFPT->getParamTypes(), CalleeFPT->getExtProtoInfo())));
+    TheCall->setType(RefTy.getNonReferenceType());
+    TheCall->setValueKind(RefTy->isLValueReferenceType() ? VK_LValue
+                                                         : VK_XValue);
+  };
   QualType T = FPT->getReturnType();
-  if (const auto *RT = T->getAs<ReferenceType>()) {
-    TheCall->setType(RT->getPointeeType());
-    TheCall->setValueKind(isa<LValueReferenceType>(RT) ? VK_LValue
-                                                       : VK_XValue);
+  if (T->isReferenceType()) {
+    SetGLValue(T);
   } else if (T->isRecordType()) {
-    TheCall->setType(T.withConst());
-    TheCall->setValueKind(VK_LValue);
+    SetGLValue(S.Context.getLValueReferenceType(T.withConst()));
   } else {
     TheCall->setType(T.getUnqualifiedType());
     TheCall->setValueKind(VK_PRValue);

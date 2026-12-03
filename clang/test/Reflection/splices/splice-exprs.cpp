@@ -13,8 +13,9 @@
 // Expression splices (R2A). Adapted from bloomberg/clang-p2996@562409c79426
 // (clang/test/Reflection/splice-exprs.cpp): the parts with splices in
 // nested-name-specifiers ([:^^S:]::m, R2B), using-declaration proxies and the
-// member access through a private base are left out; a member of a
-// namespace-scope anonymous union is an object here (as for name lookup).
+// member access through a private base are left out, and so is '&' of a
+// member of a namespace-scope anonymous union (ill-formed in GCC and the
+// fork; FIXME: needs its own diagnostic).
 
 using info = decltype(^^int);
 
@@ -30,8 +31,7 @@ auto v = c.[:^^C::i:];
 
 static union { int m; };
 constexpr auto r = ^^m;
-auto p = &[:r:];
-static_assert(__is_same(decltype(p), int *));
+int read() { return [:r:]; }
 } // namespace anon_union_member_splice
 
 namespace idempotency {
@@ -285,6 +285,23 @@ static_assert(arr->[:^^S::k:] == 4);
 template <info M> consteval int splice_member(const S *p) { return p->[:M:]; }
 static_assert(splice_member<^^S::k>(&s) == 3);
 } // namespace bb_clang_p2996_issue_350_regression_test
+
+// The P2996 example "selecting members" (part 1), adapted from clang-p2996
+// p2996-ex-selecting-members-pt1.cpp.
+namespace selecting_members_pt1 {
+struct S { unsigned i : 2, j : 6; };
+consteval auto member_number(int n) {
+  if (n == 0)
+    return ^^S::i;
+  return ^^S::j;
+}
+consteval unsigned test() {
+  S s{0, 0};
+  s.[:member_number(1):] = 42; // Same as: s.j = 42;
+  return s.j;
+}
+static_assert(test() == 42);
+} // namespace selecting_members_pt1
 
 // Packs of reflections.
 namespace packs {

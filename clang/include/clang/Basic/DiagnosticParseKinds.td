@@ -494,6 +494,8 @@ def ext_warn_gnu_final : ExtWarn<
 // Declarations.
 def err_typename_requires_specqual : Error<
   "type name requires a specifier or qualifier">;
+def err_annotation_used_on : Error<
+  "annotations are not permitted on %select{defining-type-id}0">;
 def err_typename_invalid_storageclass : Error<
   "type name does not allow storage class to be specified">;
 def err_typename_invalid_functionspec : Error<
@@ -749,6 +751,10 @@ def err_attribute_requires_arguments : Error<
   "parentheses must be omitted if %0 attribute's argument list is empty">;
 def err_cxx11_attribute_forbids_ellipsis : Error<
   "attribute %0 cannot be used as an attribute pack">;
+def err_cxx26_compat_annotation : ExtWarn<
+  "annotations are a C++26 extension">, InGroup<CXXPre26Compat>, DefaultError;
+def err_mixed_attributes_and_annotations : Error<
+  "attribute specifier cannot contain both attributes and annotations">;
 def err_using_attribute_ns_conflict : Error<
   "attribute with scope specifier cannot follow default scope specifier">;
 def err_attributes_not_allowed : Error<"an attribute list cannot appear here">;
@@ -1720,6 +1726,8 @@ def err_placeholder_expected_auto_or_decltype_auto : Error<
 let CategoryName = "Reflection Diagnostics" in {
 def err_cannot_reflect_operand : Error<
   "unknown or unimplemented reflectable entity">;
+def err_annotation_with_using : Error<
+  "annotations are not permitted following an attribute-using-prefix">;
 }
 
 def warn_max_tokens : Warning<

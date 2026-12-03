@@ -587,6 +587,7 @@ private:
   void mangleFixedPointLiteral();
   void mangleNullPointer(QualType T);
   void mangleReflection(ReflectionValue R);
+  void mangleSplice(const SpliceSpecifier *Splice);
   void mangleReflectionDeclaration(const ValueDecl *D);
   void mangleReflectionTemplate(TemplateName Name);
   void mangleReflectionScope(const DeclContext *DC);
@@ -1491,6 +1492,19 @@ void CXXNameMangler::mangleReflectionTemplate(TemplateName Name) {
   if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(TD))
     GD = getReflectedFunctionGlobalDecl(FTD->getTemplatedDecl());
   mangleReflectionScopedName(GD, DC);
+}
+
+/// Mangles a dependent splice as GCC does (proposed, itanium-cxx-abi issue
+/// 208):
+///   <splice> ::= DS <expression> [<template-args>] E
+void CXXNameMangler::mangleSplice(const SpliceSpecifier *Splice) {
+  Out << "DS";
+  mangleExpression(Splice->getOperand());
+  if (Splice->isSpecialization()) {
+    ArrayRef<TemplateArgumentLoc> Args = Splice->template_arguments();
+    mangleTemplateArgs(TemplateName(), Args.data(), Args.size());
+  }
+  Out << 'E';
 }
 
 void CXXNameMangler::mangleReflection(ReflectionValue R) {
@@ -5003,7 +5017,9 @@ void CXXNameMangler::mangleType(const DecltypeType *T) {
       isa<UnresolvedLookupExpr>(E) ||
       isa<DependentScopeDeclRefExpr>(E) ||
       isa<CXXDependentScopeMemberExpr>(E) ||
-      isa<UnresolvedMemberExpr>(E))
+      isa<UnresolvedMemberExpr>(E) ||
+      // An unparenthesized splice-expression, as GCC.
+      isa<CXXSpliceExpr>(E) || isa<CXXDependentMemberSpliceExpr>(E))
     Out << "Dt";
   else
     Out << "DT";
@@ -5481,6 +5497,25 @@ recurse:
       break;
     }
     mangleReflection(RE->getReflection());
+    break;
+  }
+
+  // C++26 dependent splices, as GCC mangles them (proposed,
+  // itanium-cxx-abi issue 208):
+  //   <expression> ::= <splice>
+  //                ::= dt <expression> <splice>   # obj.[: r :]
+  //                ::= pt <expression> <splice>   # p->[: r :]
+  case Expr::CXXSpliceExprClass:
+    NotPrimaryExpr();
+    mangleSplice(cast<CXXSpliceExpr>(E)->getSplice());
+    break;
+
+  case Expr::CXXDependentMemberSpliceExprClass: {
+    NotPrimaryExpr();
+    const auto *ME = cast<CXXDependentMemberSpliceExpr>(E);
+    Out << (ME->isArrow() ? "pt" : "dt");
+    mangleExpression(ME->getBase());
+    mangleSplice(ME->getSplice());
     break;
   }
 

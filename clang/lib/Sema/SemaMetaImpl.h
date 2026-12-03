@@ -29,7 +29,10 @@
 
 namespace clang {
 
+class AttributeCommonInfo;
 class CallExpr;
+class CXX26AnnotationAttr;
+class Expr;
 class Sema;
 
 class MetaSemaImpl final : public MetaSema {
@@ -115,6 +118,19 @@ ExprResult checkMetaBuiltinCall(Sema &S, unsigned BuiltinID,
   bool checkMeta##Name##Call(Sema &S, unsigned BuiltinID, CallExpr *TheCall,   \
                              bool &Handled);
 #include "clang/AST/MetaGroups.def"
+
+//===----------------------------------------------------------------------===//
+// R7: annotations (built in SemaDeclAttr.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Builds the C++26 annotation ([dcl.attr.annotation]) whose expression is
+/// \p E, with the source information of \p CI. A value-dependent \p E is
+/// kept for instantiation; otherwise its value (that of
+/// std::meta::reflect_constant(E): E copied, of structural type, usable as a
+/// template argument) is evaluated and stored in the attribute. Returns null
+/// after a diagnostic.
+CXX26AnnotationAttr *buildCXX26AnnotationAttr(Sema &S, Expr *E,
+                                              const AttributeCommonInfo &CI);
 
 } // namespace clang
 
