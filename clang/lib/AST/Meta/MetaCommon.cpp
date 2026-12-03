@@ -241,18 +241,18 @@ bool meta::reflectTemplateArgument(MetaContext &Ctx,
     // Only the arguments of alias template specializations and of dependent
     // specializations are kept as written.
     const Expr *E = Arg.getAsExpr();
-    if (E->isValueDependent() ||
-        Ctx.getEvaluatorKind() == EvaluatorKind::Bytecode)
+    if (E->isValueDependent())
       return Ctx.failUnsupported();
-    Expr::EvalResult Eval;
     QualType T = E->getType();
-    if (!E->EvaluateAsConstantExpr(
-            Eval, C,
-            T->isRecordType() ? ConstantExprKind::ClassTemplateArgument
-                              : ConstantExprKind::NonClassTemplateArgument))
-      return Ctx.failUnsupported();
+    APValue Value;
+    if (!Ctx.evaluateNested(E,
+                            T->isRecordType()
+                                ? ConstantExprKind::ClassTemplateArgument
+                                : ConstantExprKind::NonClassTemplateArgument,
+                            Value))
+      return false;
     Result = reflectConstantArgument(
-        C, E->isGLValue() ? C.getLValueReferenceType(T) : T, Eval.Val);
+        C, E->isGLValue() ? C.getLValueReferenceType(T) : T, Value);
     return true;
   }
   case TemplateArgument::TemplateExpansion:

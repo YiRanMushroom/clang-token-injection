@@ -19,6 +19,8 @@
 #include "InterpBuiltinMeta.h"
 #include "../Meta/MetaEval.h"
 #include "Boolean.h"
+#include "Context.h"
+#include "EvalSettings.h"
 #include "Interp.h"
 #include "InterpHelpers.h"
 #include "InterpState.h"
@@ -44,6 +46,11 @@ public:
                       unsigned BuiltinID, ArrayRef<Pointer> Ptrs)
       : MetaContext(S, Call, BuiltinID, meta::EvaluatorKind::Bytecode), S(S),
         OpPC(OpPC), Ptrs(Ptrs) {}
+
+  bool evaluateNested(const Expr *E, ConstantExprKind Kind,
+                      APValue &Result) override {
+    return interp::evaluateNested(S, E, Kind, Result);
+  }
 
   bool readElement(unsigned ArgNo, uint64_t Index, APValue &Result) override {
     const Expr *ArgE = getCall()->getArg(ArgNo);
@@ -293,3 +300,53 @@ bool clang::interp::InterpretMetaBuiltin(InterpState &S, CodePtr OpPC,
 //===----------------------------------------------------------------------===//
 // G6: class values (APValue <-> Pointer)
 //===----------------------------------------------------------------------===//
+
+//===----------------------------------------------------------------------===//
+// G6-NESTED: evaluations nested in a running evaluation
+//===----------------------------------------------------------------------===//
+
+/// The number of evaluations started by evaluateNested that are running on
+/// this thread.
+static thread_local unsigned NestedEvaluationDepth = 0;
+static constexpr unsigned MaxNestedEvaluationDepth = 32;
+
+bool clang::interp::evaluateNested(InterpState &Parent, const Expr *E,
+                                   ConstantExprKind Kind, APValue &Result) {
+  // The value of a nested evaluation is unknowable while checking whether a
+  // function can be a constant expression at all.
+  if (Parent.checkingPotentialConstantExpression())
+    return false;
+  if (NestedEvaluationDepth >= MaxNestedEvaluationDepth) {
+    Parent.FFDiag(E, diag::note_constexpr_depth_limit_exceeded)
+        << MaxNestedEvaluationDepth;
+    return false;
+  }
+
+  // The nested evaluation may request effects and Sema services only if the
+  // parent may.
+  SemaProxy *SP = Parent.getSemaProxy();
+  if (Parent.checkingForUndefinedBehavior() || Parent.SpeculationDepth != 0)
+    SP = nullptr;
+
+  // Its notes, with its own call stack, become the parent's.
+  Expr::EvalStatus Status;
+  Status.Diag = Parent.getEvalStatus().Diag;
+  EvalSettings Settings(EvaluationMode::ConstantExpression, Status, SP, Kind);
+  Settings.InConstantContext = true;
+
+  Context &Ctx = Parent.getContext();
+  bool Ok;
+  {
+    // Context::evaluate starts a new evaluation ID and does not restore the
+    // old one; the parent's allocations after this point must keep the
+    // parent's ID (operator new and AllocException use Ctx.getEvalID(), and
+    // SaveException asserts that it equals the parent's).
+    EvalIDScope Scope(Ctx);
+    ++NestedEvaluationDepth;
+    Ok = Ctx.evaluate(Settings, E, Result);
+    --NestedEvaluationDepth;
+  }
+  if (Status.HasUndefinedBehavior)
+    Parent.getEvalStatus().HasUndefinedBehavior = true;
+  return Ok;
+}

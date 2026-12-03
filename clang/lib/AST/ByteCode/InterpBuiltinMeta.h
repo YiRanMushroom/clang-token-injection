@@ -10,8 +10,10 @@
 #define LLVM_CLANG_AST_INTERP_INTERPBUILTINMETA_H
 
 #include "Source.h"
+#include "clang/AST/Expr.h"
 
 namespace clang {
+class APValue;
 class CallExpr;
 
 namespace interp {
@@ -22,6 +24,14 @@ class InterpState;
 /// (Meta/MetaEval.h) and pushes the result.
 bool InterpretMetaBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
                           unsigned BuiltinID);
+
+/// Evaluates \p E, a constant expression on its own, as an evaluation nested
+/// in the running evaluation \p Parent (G6-NESTED): a separate state on the
+/// same Context, with the parent's Sema proxy if the parent may have effects.
+/// Its failure notes become the parent's. Only values that are constant
+/// expression results cross: \p E cannot refer to objects of the parent.
+bool evaluateNested(InterpState &Parent, const Expr *E, ConstantExprKind Kind,
+                    APValue &Result);
 
 } // namespace interp
 } // namespace clang
