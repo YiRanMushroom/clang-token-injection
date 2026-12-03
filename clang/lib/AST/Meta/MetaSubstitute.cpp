@@ -305,6 +305,12 @@ static bool extract(MetaContext &Ctx, QualType T, ReflectionValue R,
                     APValue &Result) {
   ASTContext &C = Ctx.getASTContext();
   SourceLocation Loc = Ctx.getLoc();
+  if (R.isAnnotation()) {
+    // extract<T>(constant_of(r)) (R7).
+    ReflectionValue Constant;
+    return annotationConstant(Ctx, R, Constant) &&
+           extract(Ctx, T, Constant, Result);
+  }
   const ValueDecl *D = R.isDeclaration() ? R.castAsDeclaration() : nullptr;
   if (isa_and_present<BindingDecl>(D)) {
     Ctx.fail(diag::metafn_extract_structured_binding);
@@ -400,8 +406,6 @@ static bool extract(MetaContext &Ctx, QualType T, ReflectionValue R,
     U = ECD->getType();
     V = APValue(ECD->getInitVal());
     What = 2;
-  } else if (R.isAnnotation()) {
-    return Ctx.failNotImplemented(); // R7
   } else {
     return CannotExtract(0);
   }
@@ -468,7 +472,7 @@ static bool constantOf(MetaContext &Ctx, ReflectionValue R,
     return true;
   }
   if (R.isAnnotation())
-    return Ctx.failNotImplemented(); // R7
+    return annotationConstant(Ctx, R, Result); // R7
   Expr *GL = nullptr;
   if (R.isObject()) {
     GL = makeObjectExpr(C, Ctx.getLoc(), R.castAsConstant()->getType(),
