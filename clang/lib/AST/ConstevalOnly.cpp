@@ -213,13 +213,12 @@ private:
       return false;
     SmallVector<ConstevalOnlyPathEntry, 8> NestedPath;
     bool Found = false;
-    Walker Nested(
-        Ctx,
-        [&](const ConstevalOnlyConstituent &) {
-          Found = true;
-          return false;
-        },
-        NestedPath, InProgress);
+    // A named lambda: the walker keeps only a function_ref to it.
+    auto OnFound = [&](const ConstevalOnlyConstituent &) {
+      Found = true;
+      return false;
+    };
+    Walker Nested(Ctx, OnFound, NestedPath, InProgress);
     Nested.walk(V, T);
     InProgress.erase(Key);
     return Found;
