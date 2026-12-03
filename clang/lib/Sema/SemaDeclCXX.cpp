@@ -17164,8 +17164,10 @@ void Sema::FinalizeVarWithDestructor(VarDecl *VD, CXXRecordDecl *ClassDecl) {
       HasConstantInit = VD->evaluateValue();
     SmallVector<PartialDiagnosticAt, 8> Notes;
     sema::EvalProxy SProxy(*this);
-    if (!VD->evaluateConstantDestruction(Notes, SProxy) && VD->isConstexpr() &&
-        HasConstantInit) {
+    bool HasConstantDestruction = VD->evaluateConstantDestruction(Notes, SProxy);
+    if (HasConstantDestruction)
+      SProxy.commitEffects();
+    else if (VD->isConstexpr() && HasConstantInit) {
       Diag(VD->getLocation(),
            diag::err_constexpr_var_requires_const_destruction) << VD;
       for (const PartialDiagnosticAt &Note : Notes)
@@ -18616,6 +18618,7 @@ static bool EvaluateAsStringImpl(Sema &SemaRef, Expr *Message,
       SemaRef.Diag(Note.first, Note.second);
     return !ErrorOnInvalidMessage;
   }
+  SProxy.commitEffects();
   return true;
 }
 

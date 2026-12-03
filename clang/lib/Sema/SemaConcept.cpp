@@ -936,6 +936,7 @@ ExprResult ConstraintSatisfactionChecker::EvaluateSlow(
       S.Diag(PDiag.first, PDiag.second);
     return ExprError();
   }
+  SProxy.commitEffects();
 
   assert(EvalResult.Val.isInt() &&
          "evaluating bool expression didn't produce int");

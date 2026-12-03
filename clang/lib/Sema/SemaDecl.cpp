@@ -15375,7 +15375,8 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
           }
         }
         EvalProxy SProxy(*this);
-        (void)var->checkForConstantInitialization(Notes, SProxy);
+        if (var->checkForConstantInitialization(Notes, SProxy))
+          SProxy.commitEffects();
         Notes.clear();
       } else if (CacheCulprit) {
         Notes.emplace_back(CacheCulprit->getExprLoc(),
@@ -15386,6 +15387,8 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
       // Evaluate the initializer to see if it's a constant initializer.
       EvalProxy SProxy(*this);
       HasConstInit = var->checkForConstantInitialization(Notes, SProxy);
+      if (HasConstInit)
+        SProxy.commitEffects();
     }
 
     if (HasConstInit) {
