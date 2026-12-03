@@ -1,5 +1,7 @@
 //===--- SemaMetaPredicates.cpp - Sema for metafunctions: Predicates ------===//
 //
+// Copyright 2024 Bloomberg Finance L.P.
+//
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -23,7 +25,12 @@ bool clang::checkMetaPredicatesCall(Sema &S, unsigned BuiltinID, CallExpr *TheCa
   return false;
 }
 
+// Adapted from bloomberg/clang-p2996, branch p2996, commit 562409c7942,
+// clang/lib/Sema/SemaReflect.cpp:380-389 (MetaActionsImpl::
+// EnsureInstantiationOfExceptionSpec); ResolveExceptionSpec covers both the
+// uninstantiated and the unevaluated case.
 void MetaSemaImpl::ensureInstantiationOfExceptionSpec(SourceLocation Loc,
                                                       FunctionDecl *FD) {
-  // Stub until G2.
+  if (const auto *Proto = FD->getType()->getAs<FunctionProtoType>())
+    S.ResolveExceptionSpec(Loc, Proto);
 }
