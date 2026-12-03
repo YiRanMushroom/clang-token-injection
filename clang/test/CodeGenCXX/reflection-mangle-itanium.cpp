@@ -221,6 +221,8 @@ void test() {
   reflect<^^N::C::s>();
   // CHECK-DAG: define linkonce_odr void @_Z7reflectITnDaLDmfnN5Kinds1N1C2mfEvEEvv()
   reflect<^^N::C::mf>();
+  // CHECK-DAG: define linkonce_odr void @_Z7reflectITnDaLDmfnN5Kinds1N1CD4EvEEvv()
+  reflect<^^N::C::~C>();
   // CHECK-DAG: define linkonce_odr void @_Z7reflectITnDaLDmft5Kinds1N1C2mtEEvv()
   reflect<^^N::C::mt>();
   // CHECK-DAG: define linkonce_odr void @_Z7reflectITnDaLDmfnN5Kinds1N1fEiiEEvv()
