@@ -39,7 +39,10 @@ static bool isReflectionNameForm(DeclarationName Name, bool HasTemplateArgs) {
 /// Diagnoses an id-expression naming \p D for which '&id-expression' would be
 /// ill-formed ([expr.reflect]/7.2), and returns whether it did. A
 /// reflection-name naming a function template is not an id-expression: it
-/// represents the template.
+/// represents the template. A non-static member function named without
+/// qualification inside its class is reflected (as GCC): the rule that '&'
+/// needs a qualified-id is about forming a pointer to member, not about the
+/// entity (coordinator decision 2026-12-03, FIX-REFLECT-UNQUAL-MEMBER).
 ///
 /// A qualified destructor name (^^C::~C) is not an overload set and
 /// represents the destructor, although its address cannot be taken (as the
@@ -50,11 +53,6 @@ static bool diagnoseIllFormedAddressOfFunction(Sema &S, SourceLocation Loc,
                                                DeclarationName Name,
                                                bool IsQualified,
                                                bool HasTemplateArgs) {
-  if (const auto *MD = dyn_cast<CXXMethodDecl>(D);
-      MD && MD->isInstance() && !IsQualified) {
-    S.Diag(Loc, diag::err_reflect_unqualified_member_function) << MD;
-    return true;
-  }
   if (isa<FunctionTemplateDecl>(D) && !HasTemplateArgs &&
       !isReflectionNameForm(Name, /*HasTemplateArgs=*/false)) {
     S.Diag(Loc, diag::err_reflect_overload_set);
