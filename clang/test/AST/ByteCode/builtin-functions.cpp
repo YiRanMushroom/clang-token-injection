@@ -2009,11 +2009,10 @@ namespace WithinLifetime {
   }
 
 
+  // The initializer of a constexpr variable is manifestly constant-evaluated:
+  // the call is not an immediate invocation of its own, one error.
   constexpr bool self = __builtin_is_within_lifetime(&self); // both-error {{must be initialized by a constant expression}} \
-                                                             // both-note {{'__builtin_is_within_lifetime' cannot be called with a pointer to an object whose lifetime has not yet begun}} \
-                                                             // ref-error {{call to consteval function '__builtin_is_within_lifetime' is not a constant expression}} \
-                                                             // ref-note {{initializer of 'self' is not a constant expression}} \
-                                                             // ref-note {{declared here}}
+                                                             // both-note {{'__builtin_is_within_lifetime' cannot be called with a pointer to an object whose lifetime has not yet begun}}
 
   int nontCE(int p) { // both-note {{declared here}}
     return __builtin_is_within_lifetime(&p); // both-error {{call to consteval function}} \

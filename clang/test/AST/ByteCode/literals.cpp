@@ -280,10 +280,11 @@ namespace SizeOf {
 #if __cplusplus >= 202002L
   /// FIXME: The following code should be accepted.
   consteval int foo(int n) { // both-error {{consteval function never produces a constant expression}}
-    return sizeof(int[n]); // both-note 3{{not valid in a constant expression}}
+    return sizeof(int[n]); // both-note 2{{not valid in a constant expression}}
   }
-  constinit int var = foo(5); // both-error {{not a constant expression}} \
-                              // both-note 2{{in call to}} \
+  // The initializer of a constinit variable is manifestly constant-evaluated,
+  // so foo(5) is not an immediate invocation of its own: one error.
+  constinit int var = foo(5); // both-note {{in call to}} \
                               // both-error {{does not have a constant initializer}} \
                               // both-note {{required by 'constinit' specifier}}
 
