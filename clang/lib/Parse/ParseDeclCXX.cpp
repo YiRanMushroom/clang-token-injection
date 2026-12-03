@@ -3613,13 +3613,13 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclarationWithPragmas(
     AccessSpecifier &AS, ParsedAttributes &AccessAttrs, DeclSpec::TST TagType,
     Decl *TagDecl) {
   ParenBraceBracketBalancer BalancerRAIIObj(*this);
-  TokenInjectionParser::MemberAccessScope InjectionAccess(*TokenInjection, AS,
-                                                          TagDecl);
 
   // Raw-token macro calls where a member-declaration starts.
   while (TokenInjection->trySpliceMacroCall(
       TokenInjectionParser::MacroCallSite::MemberDeclaration))
     ;
+  TokenInjectionParser::MemberAccessScope InjectionAccess(*TokenInjection, AS,
+                                                          TagDecl);
 
   switch (Tok.getKind()) {
   case tok::kw___if_exists:
