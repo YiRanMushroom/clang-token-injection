@@ -118,12 +118,28 @@ private:
                            bool ReachConsumerWithEnclosing);
   void parseExpression(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                        const InjectionContext &Ctx, InjectedResult &Result);
+  void parseFunctionBody(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                         const InjectionContext &Ctx,
+                         bool ReachConsumerWithEnclosing);
+  void parseInitializer(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                        const InjectionContext &Ctx,
+                        bool ReachConsumerWithEnclosing);
+  void parseMemInitializer(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                           const InjectionContext &Ctx, InjectedResult &Result);
+  void parseExpressionList(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                           const InjectionContext &Ctx, InjectedResult &Result);
 
   /// A namespace, linkage specification or export block that is \p NS or
   /// lexically contains it is being parsed, so the declarations of \p NS
   /// will reach the ASTConsumer with the top-level declaration containing it.
   /// False for the translation unit.
   bool isBeingParsed(const DeclContext *NS) const;
+
+  /// What the parse at \p Pos adds to \p Owner reaches the ASTConsumer with
+  /// the top-level declaration that is being parsed and contains it, so the
+  /// position does not hand it to the consumer itself.
+  bool reachesConsumerWithEnclosing(InjectedPosition Pos,
+                                    const Decl *Owner) const;
 
   Parser &P;
   /// The innermost nested parse of injected tokens, if any.

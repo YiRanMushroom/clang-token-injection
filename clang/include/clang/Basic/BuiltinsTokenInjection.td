@@ -195,6 +195,15 @@ def TITestGeneric2 : TokenInjectionTestBuiltin<"generic2", "int(...)",
 // (clang/lib/Sema/SemaClassMutation.cpp).
 def TITestGeneric3 : TokenInjectionTestBuiltin<"generic3", "int(...)",
                                                [CustomTypeChecking]>;
+// generic4 (INJ-PARSE): __builtin_ti_test_generic4(position, target,
+// "tokens") parses the tokens at the InjectedPosition position, at the call
+// (TokenInjectionHandler.h; SemaTokenInjectionTest.cpp). target: (C *)0 for
+// MemberSpecification; a function, &C::f or (C *)0 (the first undefined
+// constructor of C) for FunctionBody; a variable for Initializer; (T *)0 for
+// MemInitializer and ExpressionList, which are replaced by T(...) or T{...}
+// built from what they produce; ignored otherwise. Positions with an owner
+// give 1 on success, 0 after errors; StatementSeq and Expression as
+// parse_stmts and parse_expr.
 def TITestGeneric4 : TokenInjectionTestBuiltin<"generic4", "int(...)",
                                                [CustomTypeChecking]>;
 def TITestGeneric5 : TokenInjectionTestBuiltin<"generic5", "int(...)",
