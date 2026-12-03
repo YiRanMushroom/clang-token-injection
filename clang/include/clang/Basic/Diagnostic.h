@@ -939,6 +939,35 @@ public:
 
   void setNumWarnings(unsigned NumWarnings) { this->NumWarnings = NumWarnings; }
 
+  /// Whether and how many errors and warnings occurred, and the level of the
+  /// last diagnostic: saved before diagnostics that may be withdrawn, and
+  /// restored when they are (token injection: DiagnosticCheckpoint).
+  struct ErrorState {
+    bool ErrorOccurred, UncompilableErrorOccurred, FatalErrorOccurred,
+        UnrecoverableErrorOccurred;
+    unsigned TrapNumErrorsOccurred, TrapNumUnrecoverableErrorsOccurred;
+    Level LastDiagLevel;
+    unsigned NumWarnings, NumErrors;
+  };
+  ErrorState getErrorState() const {
+    return {ErrorOccurred,         UncompilableErrorOccurred,
+            FatalErrorOccurred,    UnrecoverableErrorOccurred,
+            TrapNumErrorsOccurred, TrapNumUnrecoverableErrorsOccurred,
+            LastDiagLevel,         NumWarnings,
+            NumErrors};
+  }
+  void setErrorState(const ErrorState &S) {
+    ErrorOccurred = S.ErrorOccurred;
+    UncompilableErrorOccurred = S.UncompilableErrorOccurred;
+    FatalErrorOccurred = S.FatalErrorOccurred;
+    UnrecoverableErrorOccurred = S.UnrecoverableErrorOccurred;
+    TrapNumErrorsOccurred = S.TrapNumErrorsOccurred;
+    TrapNumUnrecoverableErrorsOccurred = S.TrapNumUnrecoverableErrorsOccurred;
+    LastDiagLevel = S.LastDiagLevel;
+    NumWarnings = S.NumWarnings;
+    NumErrors = S.NumErrors;
+  }
+
   /// Return an ID for a diagnostic with the specified format string and
   /// level.
   ///

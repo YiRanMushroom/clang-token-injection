@@ -5,6 +5,7 @@
 add_distinct_clang_unittest(SemaTests
   ExternalSemaSourceTest.cpp
   CodeCompleteTest.cpp
+  DiagnosticCheckpointTest.cpp
   HeuristicResolverTest.cpp
   GslOwnerPointerInference.cpp
   LifetimeBoundImplicitThisTest.cpp

@@ -19,6 +19,7 @@
 #include "clang/AST/Mangle.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/Builtins.h"
+#include "clang/Basic/FileManager.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/LangOptions.h"
 #include "clang/Lex/PPCallbacks.h"
@@ -28,8 +29,9 @@
 #include "clang/Sema/SemaNativeMacro.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "llvm/ADT/StringExtras.h"
-#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/IOSandbox.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
@@ -55,9 +57,10 @@ bool NativeMacroLibraries::isValidName(StringRef Name) {
 bool NativeMacroLibraries::load(StringRef Path, SourceLocation Loc,
                                 StringRef ModuleName) {
   // The real path identifies the file, and it is absolute, which
-  // LF_SearchLibraryDir needs on Windows.
+  // LF_SearchLibraryDir needs on Windows. Files are looked at through the
+  // compilation's file system (the IO sandbox of -cc1 refuses direct access).
   SmallString<256> Real;
-  if (llvm::sys::fs::real_path(Path, Real))
+  if (PP.getFileManager().getVirtualFileSystem().getRealPath(Path, Real))
     Real = Path;
   auto [It, Inserted] = LoadedFiles.try_emplace(Real, false);
   if (!Inserted)
@@ -65,6 +68,9 @@ bool NativeMacroLibraries::load(StringRef Path, SourceLocation Loc,
 
   using llvm::sys::DynamicLibrary;
   std::string Err;
+  // Loading code into the compiler's process cannot go through the virtual
+  // file system: the one place that bypasses the IO sandbox.
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   DynamicLibrary Lib = DynamicLibrary::getPermanentLibrary(
       Real.c_str(), &Err,
       DynamicLibrary::LF_Now | DynamicLibrary::LF_Local |
@@ -116,7 +122,7 @@ bool NativeMacroLibraries::requireLibrary(StringRef Name, SourceLocation Loc,
       SmallString<256> Path(Dir);
       llvm::sys::path::append(Path, F);
       llvm::sys::path::native(Path);
-      if (llvm::sys::fs::exists(Path))
+      if (PP.getFileManager().getVirtualFileSystem().exists(Path))
         return It->second = load(Path, Loc, ModuleName);
     }
 

@@ -19,6 +19,7 @@ add_clang_library(clangSema
   CodeCompleteConsumer.cpp
   DeclSpec.cpp
   DelayedDiagnostic.cpp
+  DiagnosticCheckpoint.cpp
   HeuristicResolver.cpp
   HLSLBuiltinTypeDeclBuilder.cpp
   HLSLExternalSemaSource.cpp
