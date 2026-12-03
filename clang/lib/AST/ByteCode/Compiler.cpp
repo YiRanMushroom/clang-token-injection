@@ -9559,6 +9559,11 @@ bool Compiler<Emitter>::emitBuiltinBitCast(const CastExpr *E) {
   if (ToT == PT_Float)
     TargetSemantics = &Ctx.getFloatSemantics(ToType);
 
+  // P4101: no reflection is made from bits (checkBitcastType rejects
+  // std::meta::info as a source type and inside class types).
+  if (ToT == PT_Reflect)
+    return this->emitInvalid(E);
+
   // Conversion to a primitive type. FromType can be another
   // primitive type, or a record/array.
   bool ToTypeIsUChar = (ToType->isSpecificBuiltinType(BuiltinType::UChar) ||
