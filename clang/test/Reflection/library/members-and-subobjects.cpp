@@ -11,8 +11,6 @@
 // Copied from bloomberg/clang-p2996@562409c7942 (libcxx/test/std/experimental/reflection/members-and-subobjects.pass.cpp) for R4:
 // only the directives below are ours. Compile-time checks only (-fsyntax-only);
 // main() is not run.
-// XFAIL: *
-// R4 (our bug): FIX-R4-MEMBERS-ELAB (members_of misses a class declared by an elaborated-type-specifier and a friend defined in its namespace)
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -fexperimental-new-constant-interpreter -fsyntax-only \
 // RUN:   -Xclang -verify %s

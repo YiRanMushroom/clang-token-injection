@@ -503,9 +503,9 @@ bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
 
 // Adapted from clang-p2996 findIterableMember. The fork also visits the
 // declarations whose lexical context is elsewhere (members of a namespace
-// defined with a qualified name) through a chain it adds to DeclContext;
-// trunk has no such chain, so iteration ends at them (members_of, G3,
-// decides whether to add one).
+// declared outside its blocks) through a chain it adds to DeclContext; here
+// iteration ends at them, and members_of of a namespace takes those members
+// from the namespace's lookup table (Gatherer::namespaceMembers).
 Decl *meta::findIterableMember(MetaSema &Sema, Decl *D, bool Inclusive) {
   if (!D)
     return D;
