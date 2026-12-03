@@ -150,7 +150,8 @@ void calls() {
   // GCC: call void @_Z7reflectITnDaLDmta14AliasTemplates10ReflectionILDmtaS0_1AIiE_iEE_iEEvv()
   // ABI: call void @_Z7reflectITnDaLDmtaN14AliasTemplates10ReflectionILDmtaNS0_1AIiEEEEEEEvv()
   reflect<^^Reflection<^^A<int>>>();
-  // GCC: call {{.*}} @_ZN14AliasTemplates15dependent_aliasIiEE9ReflectedILDmtaS_1AIT_E_T_EEv()
+  // The aliased type T_ repeats a template parameter, a substitution candidate.
+  // GCC: call {{.*}} @_ZN14AliasTemplates15dependent_aliasIiEE9ReflectedILDmtaS_1AIT_E_S2_EEv()
   // ABI: call {{.*}} @_ZN14AliasTemplates15dependent_aliasIiEE9ReflectedILDmtaNS_1AIT_EEEEv()
   dependent_alias<int>();
 }
