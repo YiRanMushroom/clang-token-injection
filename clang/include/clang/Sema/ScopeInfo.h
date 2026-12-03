@@ -179,6 +179,19 @@ public:
   /// Whether we found an immediate-escalating expression.
   bool FoundImmediateEscalatingExpression : 1;
 
+  /// Immediate-escalating expressions-to-be of this body: calls or references
+  /// (an expression and the function it names), in an immediate-escalating
+  /// context, to immediate-escalating functions that were not defined yet
+  /// (e.g. a specialization of a member of a local class, whose instantiation
+  /// is deferred to PendingLocalImplicitInstantiations), so whether they are
+  /// immediate functions is not known yet. Recorded by
+  /// deferImmediateEscalation (SemaExpr.cpp); resolved before this body is
+  /// finished by CheckImmediateEscalatingFunctionDefinition: an entry whose
+  /// function is an immediate function by then is an immediate-escalating
+  /// expression ([expr.const], P2564), exactly as if that had been known.
+  llvm::SmallVector<std::pair<Expr *, FunctionDecl *>, 0>
+      EscalationsPendingDefinition;
+
   /// First coroutine statement in the current function.
   /// (ex co_return, co_await, co_yield)
   SourceLocation FirstCoroutineStmtLoc;

@@ -28,11 +28,11 @@
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Lookup.h"
+#include "clang/Sema/MandatedEvaluation.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBPF.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaObjC.h"
-#include "clang/Sema/SemaProxy.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/PointerIntPair.h"
@@ -10043,34 +10043,26 @@ static Expr *evaluateNarrowingOperandWithEffects(Sema &S, Expr *PostInit) {
         }))
       continue;
     // As EvaluateAndDiagnoseImmediateInvocation; a failure is left to it.
-    SmallVector<PartialDiagnosticAt, 8> Notes;
-    Expr::EvalResult Eval;
-    Eval.Diag = &Notes;
-    sema::EvalProxy SProxy(S);
-    if (CE->EvaluateAsMandatedConstantExpr(
-            Eval, S.Context, SProxy, ConstantExprKind::ImmediateInvocation) &&
-        Notes.empty()) {
-      SProxy.commitEffects();
+    sema::MandatedEvaluation Eval =
+        sema::evaluateMandated(S, CE, ConstantExprKind::ImmediateInvocation);
+    if (Eval.isConstant())
       CE->MoveIntoResult(Eval.Val, S.Context);
-    }
   }
   if (auto *CE = dyn_cast<ConstantExpr>(Operand))
     return CE->hasAPValueResult() ? CE : nullptr;
 
-  SmallVector<PartialDiagnosticAt, 8> Notes;
-  Expr::EvalResult Eval;
-  Eval.Diag = &Notes;
+  sema::MandatedEvaluation Eval;
   {
-    // In a SFINAE context, the journal withdraws the diagnostics of the
-    // undone effects (EffectJournal::closeFrame); the evaluation that applies
-    // the effects reports them.
+    // Tentative: in a SFINAE context, the journal withdraws the diagnostics of
+    // the undone effects (EffectJournal::closeFrame); the evaluation that
+    // applies the effects reports them.
     Sema::TentativeAnalysisScope Tentative(S);
-    sema::EvalProxy SProxy(S);
-    if (!Operand->EvaluateAsMandatedConstantExpr(Eval, S.Context, SProxy,
-                                                 ConstantExprKind::Normal) ||
-        !Notes.empty())
-      return nullptr;
+    sema::MandatedEvaluationOptions Opts;
+    Opts.KeepEffects = false;
+    Eval = sema::evaluateMandated(S, Operand, ConstantExprKind::Normal, Opts);
   }
+  if (!Eval.isConstant())
+    return nullptr;
   return ConstantExpr::Create(S.Context, Operand, Eval.Val);
 }
 
