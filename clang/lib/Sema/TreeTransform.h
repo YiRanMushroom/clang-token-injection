@@ -9665,8 +9665,14 @@ StmtResult TreeTransform<Derived>::TransformCXXExpansionStmtPattern(
   StmtResult Range;
   SmallVector<MaterializeTemporaryExpr *, 8> LifetimeExtendTemps;
   if (S->isDependent() || S->isIterating()) {
-    EnterExpressionEvaluationContext ExprEvalCtx(
-        SemaRef, SemaRef.currentEvaluationContext().Context);
+    // As when parsing (ParseForRangeInitializerAfterColon), the initializer of
+    // a constexpr expansion statement is in an immediate function context: it
+    // is manifestly constant-evaluated, so a consteval call in it does not
+    // escalate the enclosing function.
+    auto Ctx = SemaRef.currentEvaluationContext().Context;
+    if (S->getExpansionVariable()->isConstexpr())
+      Ctx = Sema::ExpressionEvaluationContext::ImmediateFunctionContext;
+    EnterExpressionEvaluationContext ExprEvalCtx(SemaRef, Ctx);
     SemaRef.currentEvaluationContext().InLifetimeExtendingContext = true;
     SemaRef.currentEvaluationContext().RebuildDefaultArgOrDefaultInit = true;
 

@@ -11,8 +11,6 @@
 // Copied from bloomberg/clang-p2996@562409c7942 (libcxx/test/std/experimental/reflection/p2996-ex-enum-to-string.pass.cpp) for R4:
 // only the directives below are ours. Compile-time checks only (-fsyntax-only);
 // main() is not run.
-// XFAIL: *
-// R4 (our bug): FIX-R4-EXPANSION-ESCALATE (consteval call in a template for range escalates the function)
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -fexperimental-new-constant-interpreter -fsyntax-only \
 // RUN:   -Wno-inconsistent-missing-override -Xclang -verify %s
