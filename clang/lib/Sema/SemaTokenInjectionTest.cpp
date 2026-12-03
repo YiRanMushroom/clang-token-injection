@@ -94,13 +94,50 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
       SemaRef.inTemplateInstantiation())
     return Fail("the parse hooks cannot be used in templates");
 
-  unsigned NumArgs =
-      BuiltinID == Builtin::BI__builtin_ti_test_parse_members ? 2 : 1;
+  unsigned NumArgs = BuiltinID == Builtin::BI__builtin_ti_test_parse_members ||
+                             BuiltinID == Builtin::BI__builtin_ti_test_generic1
+                         ? 2
+                         : 1;
   if (TheCall->getNumArgs() != NumArgs)
     return Fail("wrong number of arguments");
+
+  // __builtin_ti_test_generic1(mode, "declarations") (INF-LOC): gives the
+  // tokens expansion locations of the kind `mode` (SrcMgr::ExpansionKind)
+  // whose range is the call, then parses them as declarations of the
+  // enclosing namespace. 16 + kind relocates them twice (the second time at
+  // the closing parenthesis; they keep the first locations). -1 lowers the
+  // injection location limit to the space already used (the guard).
+  std::optional<int64_t> LocMode;
+  if (BuiltinID == Builtin::BI__builtin_ti_test_generic1) {
+    std::optional<llvm::APSInt> Mode =
+        TheCall->getArg(0)->getIntegerConstantExpr(Ctx);
+    if (!Mode)
+      return Fail("the mode must be an integer constant");
+    LocMode = Mode->getExtValue();
+    unsigned Kind = *LocMode & 15;
+    bool Valid = *LocMode == -1 ||
+                 (*LocMode >= 0 && *LocMode < 32 &&
+                  Kind <= unsigned(SrcMgr::ExpansionKind::LastKind));
+    if (!Valid)
+      return Fail("unknown mode");
+  }
+
   SmallVector<Token, 32> Toks;
   if (!lexTestTokens(TheCall->getArg(NumArgs - 1), Loc, Toks))
     return ExprError();
+  if (LocMode) {
+    Preprocessor &PP = SemaRef.getPreprocessor();
+    if (*LocMode == -1) {
+      PP.setInjectionLocationLimit(
+          SemaRef.getSourceManager().getNextLocalOffset());
+    } else {
+      auto Kind = static_cast<SrcMgr::ExpansionKind>(*LocMode & 15);
+      PP.relocateInjectedTokens(Toks, SourceRange(Loc, TheCall->getRParenLoc()),
+                                Kind);
+      if (*LocMode & 16)
+        PP.relocateInjectedTokens(Toks, TheCall->getRParenLoc(), Kind);
+    }
+  }
   sema::TokenInjectionHandler *Handler = requireTokenInjectionHandler(Loc);
   if (!Handler)
     return ExprError();
@@ -134,6 +171,7 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
         RD, RD->isClass() ? AS_private : AS_public, Site, Toks));
   }
   case Builtin::BI__builtin_ti_test_parse_decls:
+  case Builtin::BI__builtin_ti_test_generic1:
     return Succeeded(Handler->ParseInjectedNamespaceDeclarations(
         SemaRef.CurContext->getEnclosingNamespaceContext(), Site, Toks));
   case Builtin::BI__builtin_ti_test_parse_expr:
