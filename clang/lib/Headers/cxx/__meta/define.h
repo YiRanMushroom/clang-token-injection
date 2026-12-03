@@ -32,6 +32,7 @@
 
 #include <__meta/core.h>
 #include <__meta/substitute.h>
+#include <__meta/types.h> // is_array_type, extent (define_static_array); std::extent_v
 
 #if __has_include(<version>)
 #include <version>
