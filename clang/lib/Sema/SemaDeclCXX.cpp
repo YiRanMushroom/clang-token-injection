@@ -5219,7 +5219,11 @@ BuildImplicitMemberInitializer(Sema &SemaRef, CXXConstructorDecl *Constructor,
   QualType FieldBaseElementType =
     SemaRef.Context.getBaseElementType(Field->getType());
 
-  if (FieldBaseElementType->isRecordType()) {
+  // A member without an initializer is default-initialized; that initializes
+  // a class (its default constructor) and std::meta::info (zero-initialized,
+  // [dcl.init.general]; also when const), see TryDefaultInitialization.
+  if (FieldBaseElementType->isRecordType() ||
+      FieldBaseElementType->isMetaInfoType()) {
     InitializedEntity InitEntity =
         Indirect ? InitializedEntity::InitializeMemberImplicit(Indirect)
                  : InitializedEntity::InitializeMemberImplicit(Field);
