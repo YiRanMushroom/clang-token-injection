@@ -4288,6 +4288,17 @@ def fsplice_wrap_stress : Flag<["-"], "fsplice-wrap-stress">,
            "node (test-only; finds code that does not look through splices)">,
   MarshallingInfoFlag<LangOpts<"SpliceWrapStress">>,
   ShouldParseIf<cplusplus.KeyPath>;
+// Read tracking of open classes (recon/clang/spikes/class-openness.md 4.5.2):
+// in any C++ mode, with or without -ftoken-injection (without it, the members
+// declared after a read are what changes the answer, which finds the same
+// readers that an injection would invalidate).
+def ftoken_injection_verify_open_reads
+    : Flag<["-"], "ftoken-injection-verify-open-reads">,
+  Visibility<[CC1Option]>, Flags<[HelpHidden]>,
+  HelpText<"Report reads of a property of a class while it is being defined "
+           "whose answer changes before the class is complete (test-only)">,
+  MarshallingInfoFlag<LangOpts<"TokenInjectionVerifyOpenReads">>,
+  ShouldParseIf<cplusplus.KeyPath>;
 // -fti-splice-stress: at every place where the parser recognizes a raw-token
 // macro call name!(...), an identifier is replaced by itself through the token
 // splice that replaces a call by its expansion (once per identifier, wherever

@@ -306,6 +306,13 @@ public:
     LDK_NeverDependent,
   };
 
+  /// The fields of the definition data (CXXRecordDeclDefinitionBits.def), as
+  /// the property getters report their reads (CXXRecordReadObserver).
+  enum class DefinitionField : unsigned {
+#define FIELD(Name, Width, Merge) Name,
+#include "CXXRecordDeclDefinitionBits.def"
+  };
+
 private:
   struct DefinitionData {
     #define FIELD(Name, Width, Merge) \
@@ -327,6 +334,11 @@ private:
 
     LLVM_PREFERRED_TYPE(bool)
     unsigned HasODRHash : 1;
+
+    /// Whether the property getters report their reads of the fields above
+    /// (CXXRecordDecl::setTrackDefinitionDataReads).
+    LLVM_PREFERRED_TYPE(bool)
+    unsigned TrackReads : 1;
 
     /// A hash of parts of the class to help in ODR checking.
     unsigned ODRHash = 0;
@@ -495,6 +507,25 @@ private:
     return static_cast<LambdaDefinitionData&>(*DD);
   }
 
+  /// The property getters read the fields of the definition data
+  /// (CXXRecordDeclDefinitionBits.def) through these: read<Field>(Mask) is
+  /// data().<Field> & Mask. While the reads of the class are tracked
+  /// (setTrackDefinitionDataReads), each read is reported; otherwise the cost
+  /// is the test of one bit next to the field.
+#define FIELD(Name, Width, Merge)                                              \
+  unsigned read##Name(unsigned Mask = ~0u) const {                             \
+    const struct DefinitionData &D = data();                                   \
+    if (LLVM_UNLIKELY(D.TrackReads))                                           \
+      noteDefinitionDataRead(DefinitionField::Name, Mask, D.Name);             \
+    return D.Name & Mask;                                                      \
+  }
+#include "CXXRecordDeclDefinitionBits.def"
+
+  /// Reports a read of \p Mask of the field \p F, whose value is \p Value,
+  /// to the ASTContext's CXXRecordReadObserver.
+  void noteDefinitionDataRead(DefinitionField F, unsigned Mask,
+                              unsigned Value) const;
+
   /// The template or declaration that this declaration
   /// describes or was instantiated from, respectively.
   ///
@@ -596,7 +627,7 @@ public:
                                            GlobalDeclID ID);
 
   bool isDynamicClass() const {
-    return data().Polymorphic || data().NumVBases != 0;
+    return readPolymorphic() || data().NumVBases != 0;
   }
 
   /// @returns true if class is dynamic or might be dynamic because the
@@ -628,6 +659,14 @@ public:
   };
   DefinitionDataSnapshot saveDefinitionData() const;
   void restoreDefinitionData(const DefinitionDataSnapshot &Saved);
+
+  /// Whether every read of a field of the definition data through a property
+  /// getter of this class (any redeclaration) is reported to the
+  /// ASTContext's CXXRecordReadObserver, which must be set while it is (token
+  /// injection verify mode -ftoken-injection-verify-open-reads: Sema tracks
+  /// the reads of a class while it is being defined).
+  void setTrackDefinitionDataReads(bool Track) { data().TrackReads = Track; }
+  bool tracksDefinitionDataReads() const { return data().TrackReads; }
 
   /// Recomputes the definition data of a class that is being defined from its
   /// current bases and members (token injection: a base added, or a member
@@ -749,7 +788,7 @@ public:
     assert((!needsOverloadResolutionForCopyConstructor() ||
             (data().DeclaredSpecialMembers & SMF_CopyConstructor)) &&
            "this property has not yet been computed by Sema");
-    return data().DefaultedCopyConstructorIsDeleted;
+    return readDefaultedCopyConstructorIsDeleted();
   }
 
   /// \c true if a defaulted move constructor for this class would be
@@ -758,7 +797,7 @@ public:
     assert((!needsOverloadResolutionForMoveConstructor() ||
             (data().DeclaredSpecialMembers & SMF_MoveConstructor)) &&
            "this property has not yet been computed by Sema");
-    return data().DefaultedMoveConstructorIsDeleted;
+    return readDefaultedMoveConstructorIsDeleted();
   }
 
   /// \c true if a defaulted destructor for this class would be deleted.
@@ -766,47 +805,47 @@ public:
     assert((!needsOverloadResolutionForDestructor() ||
             (data().DeclaredSpecialMembers & SMF_Destructor)) &&
            "this property has not yet been computed by Sema");
-    return data().DefaultedDestructorIsDeleted;
+    return readDefaultedDestructorIsDeleted();
   }
 
   /// \c true if we know for sure that this class has a single,
   /// accessible, unambiguous copy constructor that is not deleted.
   bool hasSimpleCopyConstructor() const {
     return !hasUserDeclaredCopyConstructor() &&
-           !data().DefaultedCopyConstructorIsDeleted;
+           !readDefaultedCopyConstructorIsDeleted();
   }
 
   /// \c true if we know for sure that this class has a single,
   /// accessible, unambiguous move constructor that is not deleted.
   bool hasSimpleMoveConstructor() const {
     return !hasUserDeclaredMoveConstructor() && hasMoveConstructor() &&
-           !data().DefaultedMoveConstructorIsDeleted;
+           !readDefaultedMoveConstructorIsDeleted();
   }
 
   /// \c true if we know for sure that this class has a single,
   /// accessible, unambiguous copy assignment operator that is not deleted.
   bool hasSimpleCopyAssignment() const {
     return !hasUserDeclaredCopyAssignment() &&
-           !data().DefaultedCopyAssignmentIsDeleted;
+           !readDefaultedCopyAssignmentIsDeleted();
   }
 
   /// \c true if we know for sure that this class has a single,
   /// accessible, unambiguous move assignment operator that is not deleted.
   bool hasSimpleMoveAssignment() const {
     return !hasUserDeclaredMoveAssignment() && hasMoveAssignment() &&
-           !data().DefaultedMoveAssignmentIsDeleted;
+           !readDefaultedMoveAssignmentIsDeleted();
   }
 
   /// \c true if we know for sure that this class has an accessible
   /// destructor that is not deleted.
   bool hasSimpleDestructor() const {
     return !hasUserDeclaredDestructor() &&
-           !data().DefaultedDestructorIsDeleted;
+           !readDefaultedDestructorIsDeleted();
   }
 
   /// Determine whether this class has any default constructors.
   bool hasDefaultConstructor() const {
-    return (data().DeclaredSpecialMembers & SMF_DefaultConstructor) ||
+    return readDeclaredSpecialMembers(SMF_DefaultConstructor) ||
            needsImplicitDefaultConstructor();
   }
 
@@ -816,40 +855,40 @@ public:
   /// This value is used for lazy creation of default constructors.
     bool needsImplicitDefaultConstructor() const {
     return (!getLangOpts().HLSL || isHLSLBuiltinRecord()) &&
-           ((!data().UserDeclaredConstructor &&
-            !(data().DeclaredSpecialMembers & SMF_DefaultConstructor) &&
+           ((!readUserDeclaredConstructor() &&
+            !readDeclaredSpecialMembers(SMF_DefaultConstructor) &&
             (!isLambda() || lambdaIsDefaultConstructibleAndAssignable())) ||
            // FIXME: Proposed fix to core wording issue: if a class inherits
            // a default constructor and doesn't explicitly declare one, one
            // is declared implicitly.
-           (data().HasInheritedDefaultConstructor &&
-            !(data().DeclaredSpecialMembers & SMF_DefaultConstructor)));
+           (readHasInheritedDefaultConstructor() &&
+            !readDeclaredSpecialMembers(SMF_DefaultConstructor)));
   }
 
   /// Determine whether this class has any user-declared constructors.
   ///
   /// When true, a default constructor will not be implicitly declared.
   bool hasUserDeclaredConstructor() const {
-    return data().UserDeclaredConstructor;
+    return readUserDeclaredConstructor();
   }
 
   /// Whether this class has a user-provided default constructor
   /// per C++11.
   bool hasUserProvidedDefaultConstructor() const {
-    return data().UserProvidedDefaultConstructor;
+    return readUserProvidedDefaultConstructor();
   }
 
   /// Determine whether this class has a user-declared copy constructor.
   ///
   /// When false, a copy constructor will be implicitly declared.
   bool hasUserDeclaredCopyConstructor() const {
-    return data().UserDeclaredSpecialMembers & SMF_CopyConstructor;
+    return readUserDeclaredSpecialMembers(SMF_CopyConstructor);
   }
 
   /// Determine whether this class needs an implicit copy
   /// constructor to be lazily declared.
   bool needsImplicitCopyConstructor() const {
-    return !(data().DeclaredSpecialMembers & SMF_CopyConstructor) &&
+    return !readDeclaredSpecialMembers(SMF_CopyConstructor) &&
            (!getLangOpts().HLSL || isHLSLBuiltinRecord());
   }
 
@@ -862,24 +901,24 @@ public:
     //   deleted.
     // In MSVC mode, sometimes a declared move assignment does not delete an
     // implicit copy constructor, so defer this choice to Sema.
-    if (data().UserDeclaredSpecialMembers &
-        (SMF_MoveConstructor | SMF_MoveAssignment))
+    if (readUserDeclaredSpecialMembers(SMF_MoveConstructor |
+                                       SMF_MoveAssignment))
       return true;
-    return data().NeedOverloadResolutionForCopyConstructor;
+    return readNeedOverloadResolutionForCopyConstructor();
   }
 
   /// Determine whether an implicit copy constructor for this type
   /// would have a parameter with a const-qualified reference type.
   bool implicitCopyConstructorHasConstParam() const {
-    return data().ImplicitCopyConstructorCanHaveConstParamForNonVBase &&
+    return readImplicitCopyConstructorCanHaveConstParamForNonVBase() &&
            (isAbstract() ||
-            data().ImplicitCopyConstructorCanHaveConstParamForVBase);
+            readImplicitCopyConstructorCanHaveConstParamForVBase());
   }
 
   /// Determine whether this class has a copy constructor with
   /// a parameter type which is a reference to a const-qualified type.
   bool hasCopyConstructorWithConstParam() const {
-    return data().HasDeclaredCopyConstructorWithConstParam ||
+    return readHasDeclaredCopyConstructorWithConstParam() ||
            (needsImplicitCopyConstructor() &&
             implicitCopyConstructorHasConstParam());
   }
@@ -890,19 +929,19 @@ public:
   /// When false, a move constructor and assignment operator may be
   /// implicitly declared.
   bool hasUserDeclaredMoveOperation() const {
-    return data().UserDeclaredSpecialMembers &
-             (SMF_MoveConstructor | SMF_MoveAssignment);
+    return readUserDeclaredSpecialMembers(SMF_MoveConstructor |
+                                          SMF_MoveAssignment);
   }
 
   /// Determine whether this class has had a move constructor
   /// declared by the user.
   bool hasUserDeclaredMoveConstructor() const {
-    return data().UserDeclaredSpecialMembers & SMF_MoveConstructor;
+    return readUserDeclaredSpecialMembers(SMF_MoveConstructor);
   }
 
   /// Determine whether this class has a move constructor.
   bool hasMoveConstructor() const {
-    return (data().DeclaredSpecialMembers & SMF_MoveConstructor) ||
+    return readDeclaredSpecialMembers(SMF_MoveConstructor) ||
            needsImplicitMoveConstructor();
   }
 
@@ -943,7 +982,7 @@ public:
   /// Determine whether this class should get an implicit move
   /// constructor or if any existing special member function inhibits this.
   bool needsImplicitMoveConstructor() const {
-    return !(data().DeclaredSpecialMembers & SMF_MoveConstructor) &&
+    return !readDeclaredSpecialMembers(SMF_MoveConstructor) &&
            (!getLangOpts().HLSL || isHLSLBuiltinRecord()) &&
            !hasUserDeclaredCopyConstructor() &&
            !hasUserDeclaredCopyAssignment() &&
@@ -954,7 +993,7 @@ public:
   /// Determine whether we need to eagerly declare a defaulted move
   /// constructor for this class.
   bool needsOverloadResolutionForMoveConstructor() const {
-    return data().NeedOverloadResolutionForMoveConstructor;
+    return readNeedOverloadResolutionForMoveConstructor();
   }
 
   /// Determine whether this class has a user-declared copy assignment
@@ -962,7 +1001,7 @@ public:
   ///
   /// When false, a copy assignment operator will be implicitly declared.
   bool hasUserDeclaredCopyAssignment() const {
-    return data().UserDeclaredSpecialMembers & SMF_CopyAssignment;
+    return readUserDeclaredSpecialMembers(SMF_CopyAssignment);
   }
 
   /// Set that we attempted to declare an implicit copy assignment
@@ -977,7 +1016,7 @@ public:
   /// Determine whether this class needs an implicit copy
   /// assignment operator to be lazily declared.
   bool needsImplicitCopyAssignment() const {
-    return !(data().DeclaredSpecialMembers & SMF_CopyAssignment) &&
+    return !readDeclaredSpecialMembers(SMF_CopyAssignment) &&
            (!getLangOpts().HLSL || isHLSLBuiltinRecord());
   }
 
@@ -990,23 +1029,23 @@ public:
     //   as deleted.
     // In MSVC mode, sometimes a declared move constructor does not delete an
     // implicit copy assignment, so defer this choice to Sema.
-    if (data().UserDeclaredSpecialMembers &
-        (SMF_MoveConstructor | SMF_MoveAssignment))
+    if (readUserDeclaredSpecialMembers(SMF_MoveConstructor |
+                                       SMF_MoveAssignment))
       return true;
-    return data().NeedOverloadResolutionForCopyAssignment;
+    return readNeedOverloadResolutionForCopyAssignment();
   }
 
   /// Determine whether an implicit copy assignment operator for this
   /// type would have a parameter with a const-qualified reference type.
   bool implicitCopyAssignmentHasConstParam() const {
-    return data().ImplicitCopyAssignmentHasConstParam;
+    return readImplicitCopyAssignmentHasConstParam();
   }
 
   /// Determine whether this class has a copy assignment operator with
   /// a parameter type which is a reference to a const-qualified type or is not
   /// a reference.
   bool hasCopyAssignmentWithConstParam() const {
-    return data().HasDeclaredCopyAssignmentWithConstParam ||
+    return readHasDeclaredCopyAssignmentWithConstParam() ||
            (needsImplicitCopyAssignment() &&
             implicitCopyAssignmentHasConstParam());
   }
@@ -1014,12 +1053,12 @@ public:
   /// Determine whether this class has had a move assignment
   /// declared by the user.
   bool hasUserDeclaredMoveAssignment() const {
-    return data().UserDeclaredSpecialMembers & SMF_MoveAssignment;
+    return readUserDeclaredSpecialMembers(SMF_MoveAssignment);
   }
 
   /// Determine whether this class has a move assignment operator.
   bool hasMoveAssignment() const {
-    return (data().DeclaredSpecialMembers & SMF_MoveAssignment) ||
+    return readDeclaredSpecialMembers(SMF_MoveAssignment) ||
            needsImplicitMoveAssignment();
   }
 
@@ -1036,7 +1075,7 @@ public:
   /// assignment operator or if any existing special member function inhibits
   /// this.
   bool needsImplicitMoveAssignment() const {
-    return !(data().DeclaredSpecialMembers & SMF_MoveAssignment) &&
+    return !readDeclaredSpecialMembers(SMF_MoveAssignment) &&
            (!getLangOpts().HLSL || isHLSLBuiltinRecord()) &&
            !hasUserDeclaredCopyConstructor() &&
            !hasUserDeclaredCopyAssignment() &&
@@ -1048,26 +1087,26 @@ public:
   /// Determine whether we need to eagerly declare a move assignment
   /// operator for this class.
   bool needsOverloadResolutionForMoveAssignment() const {
-    return data().NeedOverloadResolutionForMoveAssignment;
+    return readNeedOverloadResolutionForMoveAssignment();
   }
 
   /// Determine whether this class has a user-declared destructor.
   ///
   /// When false, a destructor will be implicitly declared.
   bool hasUserDeclaredDestructor() const {
-    return data().UserDeclaredSpecialMembers & SMF_Destructor;
+    return readUserDeclaredSpecialMembers(SMF_Destructor);
   }
 
   /// Determine whether this class needs an implicit destructor to
   /// be lazily declared.
   bool needsImplicitDestructor() const {
-    return !(data().DeclaredSpecialMembers & SMF_Destructor);
+    return !readDeclaredSpecialMembers(SMF_Destructor);
   }
 
   /// Determine whether we need to eagerly declare a destructor for this
   /// class.
   bool needsOverloadResolutionForDestructor() const {
-    return data().NeedOverloadResolutionForDestructor;
+    return readNeedOverloadResolutionForDestructor();
   }
 
   /// Determine whether this class describes a lambda function object.
@@ -1200,12 +1239,12 @@ public:
   /// which is a class with no user-declared constructors, no private
   /// or protected non-static data members, no base classes, and no virtual
   /// functions (C++ [dcl.init.aggr]p1).
-  bool isAggregate() const { return data().Aggregate; }
+  bool isAggregate() const { return readAggregate(); }
 
   /// Whether this class has any in-class initializers
   /// for non-static data members (including those in anonymous unions or
   /// structs).
-  bool hasInClassInitializer() const { return data().HasInClassInitializer; }
+  bool hasInClassInitializer() const { return readHasInClassInitializer(); }
 
   /// Whether this class or any of its subobjects has any members of
   /// reference type which would make value-initialization ill-formed.
@@ -1217,7 +1256,7 @@ public:
   ///    value-initialization of an entity of reference type is ill-formed.
   bool hasUninitializedReferenceMember() const {
     return !isUnion() && !hasUserDeclaredConstructor() &&
-           data().HasUninitializedReferenceMember;
+           readHasUninitializedReferenceMember();
   }
 
   /// Whether this class is a POD-type (C++ [class]p4)
@@ -1228,7 +1267,7 @@ public:
   /// user-defined destructor.
   ///
   /// Note that this is the C++ TR1 definition of POD.
-  bool isPOD() const { return data().PlainOldData; }
+  bool isPOD() const { return readPlainOldData(); }
 
   /// True if this class is C-like, without C++-specific features, e.g.
   /// it contains only public fields, no bases, tag kind is not 'class', etc.
@@ -1243,23 +1282,23 @@ public:
   /// and no base class B for which is_empty<B>::value is false.
   ///
   /// \note This does NOT include a check for union-ness.
-  bool isEmpty() const { return data().Empty; }
+  bool isEmpty() const { return readEmpty(); }
 
   void setInitMethod(bool Val) { data().HasInitMethod = Val; }
-  bool hasInitMethod() const { return data().HasInitMethod; }
+  bool hasInitMethod() const { return readHasInitMethod(); }
 
   bool hasPrivateFields() const {
-    return data().HasPrivateFields;
+    return readHasPrivateFields();
   }
 
   bool hasProtectedFields() const {
-    return data().HasProtectedFields;
+    return readHasProtectedFields();
   }
 
   /// Determine whether this class has direct non-static data members.
   bool hasDirectFields() const {
-    auto &D = data();
-    return D.HasPublicFields || D.HasProtectedFields || D.HasPrivateFields;
+    return readHasPublicFields() || readHasProtectedFields() ||
+           readHasPrivateFields();
   }
 
   /// If this is a standard-layout class or union, any and all data members will
@@ -1271,55 +1310,55 @@ public:
 
   /// Whether this class is polymorphic (C++ [class.virtual]),
   /// which means that the class contains or inherits a virtual function.
-  bool isPolymorphic() const { return data().Polymorphic; }
+  bool isPolymorphic() const { return readPolymorphic(); }
 
   /// Determine whether this class has a pure virtual function.
   ///
   /// The class is abstract per (C++ [class.abstract]p2) if it declares
   /// a pure virtual function or inherits a pure virtual function that is
   /// not overridden.
-  bool isAbstract() const { return data().Abstract; }
+  bool isAbstract() const { return readAbstract(); }
 
   /// Determine whether this class is standard-layout per
   /// C++ [class]p7.
-  bool isStandardLayout() const { return data().IsStandardLayout; }
+  bool isStandardLayout() const { return readIsStandardLayout(); }
 
   /// Determine whether this class was standard-layout per
   /// C++11 [class]p7, specifically using the C++11 rules without any DRs.
-  bool isCXX11StandardLayout() const { return data().IsCXX11StandardLayout; }
+  bool isCXX11StandardLayout() const { return readIsCXX11StandardLayout(); }
 
   /// Determine whether this class, or any of its class subobjects,
   /// contains a mutable field.
-  bool hasMutableFields() const { return data().HasMutableFields; }
+  bool hasMutableFields() const { return readHasMutableFields(); }
 
   /// Determine whether this class has any variant members.
-  bool hasVariantMembers() const { return data().HasVariantMembers; }
+  bool hasVariantMembers() const { return readHasVariantMembers(); }
 
   /// Returns whether the pointer fields in this class should have pointer field
   /// protection (PFP) by default, either because of an attribute, the
   /// -fexperimental-pointer-field-protection-abi compiler flag or inheritance
   /// from a base or member with PFP.
-  bool isPFPType() const { return data().IsPFPType; }
+  bool isPFPType() const { return readIsPFPType(); }
 
   /// Determine whether this class has a trivial default constructor
   /// (C++11 [class.ctor]p5).
   bool hasTrivialDefaultConstructor() const {
     return hasDefaultConstructor() &&
-           (data().HasTrivialSpecialMembers & SMF_DefaultConstructor);
+           readHasTrivialSpecialMembers(SMF_DefaultConstructor);
   }
 
   /// Determine whether this class has a non-trivial default constructor
   /// (C++11 [class.ctor]p5).
   bool hasNonTrivialDefaultConstructor() const {
-    return (data().DeclaredNonTrivialSpecialMembers & SMF_DefaultConstructor) ||
+    return readDeclaredNonTrivialSpecialMembers(SMF_DefaultConstructor) ||
            (needsImplicitDefaultConstructor() &&
-            !(data().HasTrivialSpecialMembers & SMF_DefaultConstructor));
+            !readHasTrivialSpecialMembers(SMF_DefaultConstructor));
   }
 
   /// Determine whether this class has at least one constexpr constructor
   /// other than the copy or move constructors.
   bool hasConstexprNonCopyMoveConstructor() const {
-    return data().HasConstexprNonCopyMoveConstructor ||
+    return readHasConstexprNonCopyMoveConstructor() ||
            (needsImplicitDefaultConstructor() &&
             defaultedDefaultConstructorIsConstexpr());
   }
@@ -1327,14 +1366,14 @@ public:
   /// Determine whether a defaulted default constructor for this class
   /// would be constexpr.
   bool defaultedDefaultConstructorIsConstexpr() const {
-    return data().DefaultedDefaultConstructorIsConstexpr &&
+    return readDefaultedDefaultConstructorIsConstexpr() &&
            (!isUnion() || hasInClassInitializer() || !hasVariantMembers() ||
             getLangOpts().CPlusPlus20);
   }
 
   /// Determine whether this class has a constexpr default constructor.
   bool hasConstexprDefaultConstructor() const {
-    return data().HasConstexprDefaultConstructor ||
+    return readHasConstexprDefaultConstructor() ||
            (needsImplicitDefaultConstructor() &&
             defaultedDefaultConstructorIsConstexpr());
   }
@@ -1342,23 +1381,22 @@ public:
   /// Determine whether this class has a trivial copy constructor
   /// (C++ [class.copy]p6, C++11 [class.copy]p12)
   bool hasTrivialCopyConstructor() const {
-    return data().HasTrivialSpecialMembers & SMF_CopyConstructor;
+    return readHasTrivialSpecialMembers(SMF_CopyConstructor);
   }
 
   bool hasTrivialCopyConstructorForCall() const {
-    return data().HasTrivialSpecialMembersForCall & SMF_CopyConstructor;
+    return readHasTrivialSpecialMembersForCall(SMF_CopyConstructor);
   }
 
   /// Determine whether this class has a non-trivial copy constructor
   /// (C++ [class.copy]p6, C++11 [class.copy]p12)
   bool hasNonTrivialCopyConstructor() const {
-    return data().DeclaredNonTrivialSpecialMembers & SMF_CopyConstructor ||
+    return readDeclaredNonTrivialSpecialMembers(SMF_CopyConstructor) ||
            !hasTrivialCopyConstructor();
   }
 
   bool hasNonTrivialCopyConstructorForCall() const {
-    return (data().DeclaredNonTrivialSpecialMembersForCall &
-            SMF_CopyConstructor) ||
+    return readDeclaredNonTrivialSpecialMembersForCall(SMF_CopyConstructor) ||
            !hasTrivialCopyConstructorForCall();
   }
 
@@ -1366,39 +1404,38 @@ public:
   /// (C++11 [class.copy]p12)
   bool hasTrivialMoveConstructor() const {
     return hasMoveConstructor() &&
-           (data().HasTrivialSpecialMembers & SMF_MoveConstructor);
+           readHasTrivialSpecialMembers(SMF_MoveConstructor);
   }
 
   bool hasTrivialMoveConstructorForCall() const {
     return hasMoveConstructor() &&
-           (data().HasTrivialSpecialMembersForCall & SMF_MoveConstructor);
+           readHasTrivialSpecialMembersForCall(SMF_MoveConstructor);
   }
 
   /// Determine whether this class has a non-trivial move constructor
   /// (C++11 [class.copy]p12)
   bool hasNonTrivialMoveConstructor() const {
-    return (data().DeclaredNonTrivialSpecialMembers & SMF_MoveConstructor) ||
+    return readDeclaredNonTrivialSpecialMembers(SMF_MoveConstructor) ||
            (needsImplicitMoveConstructor() &&
-            !(data().HasTrivialSpecialMembers & SMF_MoveConstructor));
+            !readHasTrivialSpecialMembers(SMF_MoveConstructor));
   }
 
   bool hasNonTrivialMoveConstructorForCall() const {
-    return (data().DeclaredNonTrivialSpecialMembersForCall &
-            SMF_MoveConstructor) ||
+    return readDeclaredNonTrivialSpecialMembersForCall(SMF_MoveConstructor) ||
            (needsImplicitMoveConstructor() &&
-            !(data().HasTrivialSpecialMembersForCall & SMF_MoveConstructor));
+            !readHasTrivialSpecialMembersForCall(SMF_MoveConstructor));
   }
 
   /// Determine whether this class has a trivial copy assignment operator
   /// (C++ [class.copy]p11, C++11 [class.copy]p25)
   bool hasTrivialCopyAssignment() const {
-    return data().HasTrivialSpecialMembers & SMF_CopyAssignment;
+    return readHasTrivialSpecialMembers(SMF_CopyAssignment);
   }
 
   /// Determine whether this class has a non-trivial copy assignment
   /// operator (C++ [class.copy]p11, C++11 [class.copy]p25)
   bool hasNonTrivialCopyAssignment() const {
-    return data().DeclaredNonTrivialSpecialMembers & SMF_CopyAssignment ||
+    return readDeclaredNonTrivialSpecialMembers(SMF_CopyAssignment) ||
            !hasTrivialCopyAssignment();
   }
 
@@ -1406,21 +1443,21 @@ public:
   /// (C++11 [class.copy]p25)
   bool hasTrivialMoveAssignment() const {
     return hasMoveAssignment() &&
-           (data().HasTrivialSpecialMembers & SMF_MoveAssignment);
+           readHasTrivialSpecialMembers(SMF_MoveAssignment);
   }
 
   /// Determine whether this class has a non-trivial move assignment
   /// operator (C++11 [class.copy]p25)
   bool hasNonTrivialMoveAssignment() const {
-    return (data().DeclaredNonTrivialSpecialMembers & SMF_MoveAssignment) ||
+    return readDeclaredNonTrivialSpecialMembers(SMF_MoveAssignment) ||
            (needsImplicitMoveAssignment() &&
-            !(data().HasTrivialSpecialMembers & SMF_MoveAssignment));
+            !readHasTrivialSpecialMembers(SMF_MoveAssignment));
   }
 
   /// Determine whether a defaulted default constructor for this class
   /// would be constexpr.
   bool defaultedDestructorIsConstexpr() const {
-    return data().DefaultedDestructorIsConstexpr &&
+    return readDefaultedDestructorIsConstexpr() &&
            getLangOpts().CPlusPlus20;
   }
 
@@ -1430,21 +1467,21 @@ public:
   /// Determine whether this class has a trivial destructor
   /// (C++ [class.dtor]p3)
   bool hasTrivialDestructor() const {
-    return data().HasTrivialSpecialMembers & SMF_Destructor;
+    return readHasTrivialSpecialMembers(SMF_Destructor);
   }
 
   bool hasTrivialDestructorForCall() const {
-    return data().HasTrivialSpecialMembersForCall & SMF_Destructor;
+    return readHasTrivialSpecialMembersForCall(SMF_Destructor);
   }
 
   /// Determine whether this class has a non-trivial destructor
   /// (C++ [class.dtor]p3)
   bool hasNonTrivialDestructor() const {
-    return !(data().HasTrivialSpecialMembers & SMF_Destructor);
+    return !readHasTrivialSpecialMembers(SMF_Destructor);
   }
 
   bool hasNonTrivialDestructorForCall() const {
-    return !(data().HasTrivialSpecialMembersForCall & SMF_Destructor);
+    return !readHasTrivialSpecialMembersForCall(SMF_Destructor);
   }
 
   void setHasTrivialSpecialMemberForCall() {
@@ -1455,8 +1492,8 @@ public:
   /// Determine whether declaring a const variable with this type is ok
   /// per core issue 253.
   bool allowConstDefaultInit() const {
-    return !data().HasUninitializedFields ||
-           !(data().HasDefaultedDefaultConstructor ||
+    return !readHasUninitializedFields() ||
+           !(readHasDefaultedDefaultConstructor() ||
              needsImplicitDefaultConstructor());
   }
 
@@ -1466,25 +1503,25 @@ public:
   /// Any such destructor will be trivial, public, defaulted and not deleted,
   /// and will call only irrelevant destructors.
   bool hasIrrelevantDestructor() const {
-    return data().HasIrrelevantDestructor;
+    return readHasIrrelevantDestructor();
   }
 
   /// Determine whether this class has a non-literal or/ volatile type
   /// non-static data member or base class.
   bool hasNonLiteralTypeFieldsOrBases() const {
-    return data().HasNonLiteralTypeFieldsOrBases;
+    return readHasNonLiteralTypeFieldsOrBases();
   }
 
   /// Determine whether this class has a using-declaration that names
   /// a user-declared base class constructor.
   bool hasInheritedConstructor() const {
-    return data().HasInheritedConstructor;
+    return readHasInheritedConstructor();
   }
 
   /// Determine whether this class has a using-declaration that names
   /// a base class assignment operator.
   bool hasInheritedAssignment() const {
-    return data().HasInheritedAssignment;
+    return readHasInheritedAssignment();
   }
 
   /// Determine whether this class is considered trivially copyable per
@@ -1522,7 +1559,7 @@ public:
 
   /// Determine whether this is a structural type.
   bool isStructural() const {
-    return isLiteral() && data().StructuralIfLiteral;
+    return isLiteral() && readStructuralIfLiteral();
   }
 
   /// Notify the class that this destructor is now selected.
@@ -1609,14 +1646,14 @@ public:
 
   /// Returns true if the class destructor, or any implicitly invoked
   /// destructors are marked noreturn.
-  bool isAnyDestructorNoReturn() const { return data().IsAnyDestructorNoReturn; }
+  bool isAnyDestructorNoReturn() const { return readIsAnyDestructorNoReturn(); }
 
   /// Returns true if the class contains HLSL intangible type, either as
   /// a field or in base class.
-  bool isHLSLIntangible() const { return data().IsHLSLIntangible; }
+  bool isHLSLIntangible() const { return readIsHLSLIntangible(); }
 
   /// Returns true if the class is a built-in HLSL record.
-  bool isHLSLBuiltinRecord() const { return data().IsHLSLBuiltinRecord; }
+  bool isHLSLBuiltinRecord() const { return readIsHLSLBuiltinRecord(); }
 
   /// Sets the flag that the class is a built-in HLSL record.
   void setIsHLSLBuiltinRecord(bool Value) {
@@ -1992,6 +2029,20 @@ public:
     return K >= firstCXXRecord && K <= lastCXXRecord;
   }
   void markAbstract() { data().Abstract = true; }
+};
+
+/// Observes the reads of the definition data of the classes whose reads are
+/// tracked (CXXRecordDecl::setTrackDefinitionDataReads): the token injection
+/// verify mode -ftoken-injection-verify-open-reads, implemented by Sema.
+class CXXRecordReadObserver {
+public:
+  virtual ~CXXRecordReadObserver();
+
+  /// A property getter of the class \p RD (its definition) read \p Mask of
+  /// the field \p F of its definition data, whose value is \p Value.
+  virtual void definitionDataRead(const CXXRecordDecl *RD,
+                                  CXXRecordDecl::DefinitionField F,
+                                  unsigned Mask, unsigned Value) = 0;
 };
 
 /// Store information needed for an explicit specifier.
