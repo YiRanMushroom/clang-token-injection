@@ -49,8 +49,7 @@ template <int... Is> consteval auto p4() {
 
 // Values that cannot become tokens.
 struct A {};
-constexpr auto t1 = ^^{ \(A{}) };    // expected-error {{constexpr variable 't1' must be initialized by a constant expression}} \
-                                     // expected-error {{call to consteval function 'std::meta::__tokens_literal' is not a constant expression}}
+constexpr auto t1 = ^^{ \(A{}) };    // expected-error {{constexpr variable 't1' must be initialized by a constant expression}}
 // expected-note@*:* {{'A' cannot become a token}}
 
 // The literal ends at the first unmatched '}'.

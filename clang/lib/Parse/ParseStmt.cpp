@@ -21,6 +21,7 @@
 #include "clang/Parse/RAIIObjectsForParser.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
+#include "clang/Sema/ManifestlyConstantEvaluated.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCodeCompletion.h"
 #include "clang/Sema/SemaObjC.h"
@@ -2011,17 +2012,17 @@ bool Parser::isForRangeIdentifier() {
 
 void Parser::ParseForRangeInitializerAfterColon(ForRangeInit &FRI,
                                                 ParsingDeclSpec *VarDeclSpec) {
-  // Use an immediate function context if this is the initializer for a
-  // constexpr variable in an expansion statement.
-  auto Ctx = Sema::ExpressionEvaluationContext::PotentiallyEvaluated;
-  if (FRI.ExpansionStmt && VarDeclSpec && VarDeclSpec->hasConstexprSpecifier())
-    Ctx = Sema::ExpressionEvaluationContext::ImmediateFunctionContext;
-
   EnterExpressionEvaluationContext InitContext(
-      Actions, Ctx,
+      Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated,
       /*LambdaContextDecl=*/nullptr,
       Sema::ExpressionEvaluationContextRecord::EK_Other,
       getLangOpts().CPlusPlus23);
+
+  // The expansion-initializer of a constexpr expansion statement initializes a
+  // constexpr variable (the range or the structured bindings).
+  if (getLangOpts().CPlusPlus23 && FRI.ExpansionStmt && VarDeclSpec &&
+      sema::hasManifestlyConstantEvaluatedInitializer(*VarDeclSpec))
+    sema::enterManifestlyConstantEvaluatedInitializer(Actions);
 
   // P2718R0 - Lifetime extension in range-based for loops.
   if (getLangOpts().CPlusPlus23) {

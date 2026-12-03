@@ -55,19 +55,19 @@ template int ff<int>();
 int ff_use = ff<int>();
 static_assert(COUNT(12) == 3);
 
-// A failing constant initializer: twice (constant initialization, then the
-// immediate invocation on its own); the counter is not undone.
+// A failing constant initializer: once (its initializer is manifestly
+// constant-evaluated, so fail(14) is not an immediate invocation of its own);
+// the counter is not undone.
 consteval int fail(int k) {
   COUNT(k);
   int *p = nullptr;
   return *p; // #fail
 }
 constexpr int g1 = fail(14);
-// expected-error@-1 {{call to consteval function 'fail' is not a constant expression}}
-// expected-error@-2 {{constexpr variable 'g1' must be initialized by a constant expression}}
-// expected-note@#fail 2 {{dereferencing a null pointer}}
-// expected-note@-4 2 {{in call to}}
-static_assert(COUNT(14) == 3);
+// expected-error@-1 {{constexpr variable 'g1' must be initialized by a constant expression}}
+// expected-note@#fail {{dereferencing a null pointer}}
+// expected-note@-3 {{in call to}}
+static_assert(COUNT(14) == 2);
 
 // A failed static_assert: once with a proxy; the re-evaluation for the notes
 // has none.

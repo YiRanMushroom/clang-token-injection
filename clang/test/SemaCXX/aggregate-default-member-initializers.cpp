@@ -2,6 +2,7 @@
 // RUN: %clang_cc1 -std=c++23 -Wno-unused-value -verify %s
 // RUN: %clang_cc1 -std=c++20 -Wno-unused-value -verify %s -fexperimental-new-constant-interpreter
 // RUN: %clang_cc1 -std=c++23 -Wno-unused-value -verify %s -fexperimental-new-constant-interpreter
+// expected-no-diagnostics
 
 namespace lifetime {
 
@@ -71,16 +72,14 @@ struct Inner {
   static consteval int decrement(int &x) {
     return --x;
   }
-  // FIXME: The aggregate result object does not exist yet when the immediate
-  // invocation is checked, so reading 'a' fails. This is long-standing and is
-  // independent of which full-expression the initializer belongs to.
-  int b = decrement(a); // expected-error {{call to consteval function 'immediate::Inner::decrement' is not a constant expression}} \
-                        // expected-note {{implicit use of 'this' pointer is only allowed within the evaluation of a call to a 'constexpr' member function}} \
-                        // expected-note {{declared here}}
+  // Used only in the initializer of a constexpr variable (manifestly
+  // constant-evaluated, so an immediate function context): decrement(a) is
+  // evaluated with that initializer, where the aggregate's 'a' exists.
+  int b = decrement(a);
 };
 
 struct Outer {
-  const Inner &inner = Inner{1}; // expected-note {{in the default initializer of 'b'}}
+  const Inner &inner = Inner{1};
 };
 
 constexpr int value = Outer{}.inner.a;

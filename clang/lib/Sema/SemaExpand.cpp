@@ -17,6 +17,7 @@
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Lookup.h"
+#include "clang/Sema/ManifestlyConstantEvaluated.h"
 #include "clang/Sema/Overload.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaTokenInjection.h"
@@ -152,10 +153,11 @@ static IterableExpansionStmtData TryBuildIterableExpansionStmtInitializer(
                          !HasADLCandidate(EndName.getName())))
     return Data;
 
-  auto Ctx = Sema::ExpressionEvaluationContext::PotentiallyEvaluated;
+  // The range variable is constexpr if the expansion variable is.
+  EnterExpressionEvaluationContext ExprEvalCtx(
+      S, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
   if (VarIsConstexpr)
-    Ctx = Sema::ExpressionEvaluationContext::ImmediateFunctionContext;
-  EnterExpressionEvaluationContext ExprEvalCtx(S, Ctx);
+    sema::enterManifestlyConstantEvaluatedInitializer(S);
 
   // The declarations should be attached to the parent decl context.
   Sema::ContextRAII CtxGuard(S, S.CurContext->getParent(),
@@ -255,10 +257,11 @@ static StmtResult BuildDestructuringDecompositionDecl(
     Sema &S, Expr *ExpansionInitializer, SourceLocation ColonLoc,
     bool VarIsConstexpr,
     ArrayRef<MaterializeTemporaryExpr *> LifetimeExtendTemps) {
-  auto Ctx = Sema::ExpressionEvaluationContext::PotentiallyEvaluated;
+  // The decomposition is constexpr if the expansion variable is.
+  EnterExpressionEvaluationContext ExprEvalCtx(
+      S, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
   if (VarIsConstexpr)
-    Ctx = Sema::ExpressionEvaluationContext::ImmediateFunctionContext;
-  EnterExpressionEvaluationContext ExprEvalCtx(S, Ctx);
+    sema::enterManifestlyConstantEvaluatedInitializer(S);
 
   // The declarations should be attached to the parent decl context.
   Sema::ContextRAII CtxGuard(S, S.CurContext->getParent(),
@@ -417,7 +420,8 @@ StmtResult Sema::BuildNonEnumeratingCXXExpansionStmtPattern(
   // Otherwise, if it can be an iterating expansion statement, it is one.
   DeclRefExpr *Index = BuildIndexDRE(*this, ESD);
   IterableExpansionStmtData Data = TryBuildIterableExpansionStmtInitializer(
-      *this, ExpansionInitializer, Index, ColonLoc, ExpansionVar->isConstexpr(),
+      *this, ExpansionInitializer, Index, ColonLoc,
+      sema::hasManifestlyConstantEvaluatedInitializer(*ExpansionVar),
       LifetimeExtendTemps);
   if (Data.hasError()) {
     ActOnInitializerError(ExpansionVar);
@@ -448,7 +452,8 @@ StmtResult Sema::BuildNonEnumeratingCXXExpansionStmtPattern(
 
   // If not, try destructuring.
   StmtResult DecompDeclStmt = BuildDestructuringDecompositionDecl(
-      *this, ExpansionInitializer, ColonLoc, ExpansionVar->isConstexpr(),
+      *this, ExpansionInitializer, ColonLoc,
+      sema::hasManifestlyConstantEvaluatedInitializer(*ExpansionVar),
       LifetimeExtendTemps);
   if (DecompDeclStmt.isInvalid()) {
     Diag(ExpansionInitializer->getBeginLoc(),
