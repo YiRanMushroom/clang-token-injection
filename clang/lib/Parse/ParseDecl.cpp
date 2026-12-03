@@ -7994,13 +7994,14 @@ void Parser::ParseParameterDeclarationClause(
         SourceLocation EqualLoc = Tok.getLocation();
 
         // Parse the default argument
+        SourceLocation ArgStartLoc;
         if (DeclaratorCtx == DeclaratorContext::Member) {
           // If we're inside a class definition, cache the tokens
           // corresponding to the default argument. We'll actually parse
           // them when we see the end of the class definition.
           DefArgToks.reset(new CachedTokens);
 
-          SourceLocation ArgStartLoc = NextToken().getLocation();
+          ArgStartLoc = NextToken().getLocation();
           ConsumeAndStoreInitializer(*DefArgToks,
                                      CachedInitKind::DefaultArgument);
           Actions.ActOnParamUnparsedDefaultArgument(Param, EqualLoc,
@@ -8008,6 +8009,7 @@ void Parser::ParseParameterDeclarationClause(
         } else {
           // Consume the '='.
           ConsumeToken();
+          ArgStartLoc = Tok.getLocation();
 
           // The default argument may contain a lambda whose body triggers
           // MaybeDestroyTemplateIds at the end of the inner statements; avoid
@@ -8050,6 +8052,9 @@ void Parser::ParseParameterDeclarationClause(
                                               DefArgResult.get());
           }
         }
+        if (TokenInjection)
+          TokenInjection->onTokensOf(TokenRecorder::Part::DefaultArgument,
+                                     Param, ArgStartLoc);
       }
 
       ParamInfo.push_back(DeclaratorChunk::ParamInfo(ParmII,

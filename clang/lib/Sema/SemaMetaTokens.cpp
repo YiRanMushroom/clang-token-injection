@@ -19,8 +19,11 @@
 #include "clang/AST/Expr.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/AST/TokenRecorder.h"
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaTokenInjection.h"
+#include "clang/Sema/Template.h"
 
 using namespace clang;
 
@@ -187,4 +190,38 @@ bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
                             : "a token sequence"));
   }
   return false;
+}
+
+//===----------------------------------------------------------------------===//
+// T7: token reflections, the Sema services (MetaSema)
+//===----------------------------------------------------------------------===//
+
+const TokenRecorder *MetaSemaImpl::getTokenRecorder() {
+  return S.TokenInjection().getTokenRecorder();
+}
+
+bool MetaSemaImpl::substituteIntoSpecialization(QualType T,
+                                                const CXXRecordDecl *Spec,
+                                                bool Expand, SourceLocation Loc,
+                                                SmallVectorImpl<QualType> &Out) {
+  MultiLevelTemplateArgumentList Args = S.getTemplateInstantiationArgs(Spec);
+  Sema::SFINAETrap Trap(S);
+  auto SubstOne = [&] {
+    QualType R = S.SubstType(T, Args, Loc, DeclarationName());
+    if (R.isNull() || Trap.hasErrorOccurred())
+      return false;
+    Out.push_back(R);
+    return true;
+  };
+  if (!Expand)
+    return SubstOne();
+  UnsignedOrNone N = S.getNumArgumentsInExpansion(T, Args);
+  if (!N)
+    return false;
+  for (unsigned I = 0; I != *N; ++I) {
+    Sema::ArgPackSubstIndexRAII SubstIndex(S, I);
+    if (!SubstOne())
+      return false;
+  }
+  return true;
 }

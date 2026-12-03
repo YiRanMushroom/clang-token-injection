@@ -26,6 +26,7 @@ add_clang_library(clangParse
   ParseTemplate.cpp
   ParseTentative.cpp
   ParseTokenInjection.cpp
+  ParseTokenReflections.cpp
   ParseTokenSequence.cpp
   Parser.cpp
   ParseOpenACC.cpp
