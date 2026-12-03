@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-info-entity-not-keyword.C by dg2lit.py
-// XFAIL: *
-// clang: needs entity tokens that designate their entity where injected tokens are parsed (T1-ENTITY).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2 — \(^^int) is the type int, not the keyword `int`; \(^^std::vector<int>) is one token, not the tokens of its spelling
@@ -13,11 +11,13 @@ consteval { queue_injection(^^{ const \(^^int) ok = 1; }); }
 static_assert(ok == 1);
 
 // ...but not with other simple type specifiers, as the keyword would.
-constexpr auto bad_unsigned = ^^{ unsigned \(^^int) u = 1; };   // expected-error {{}}
-consteval { queue_injection(bad_unsigned); }                    // expected-note {{injected here}}
+// clang: errors in injected tokens are reported at the injection site (the
+// spelling is an "expanded from here" note).
+constexpr auto bad_unsigned = ^^{ unsigned \(^^int) u = 1; };
+consteval { queue_injection(bad_unsigned); }                    // expected-note {{injected here}} expected-error {{'type-name' cannot be signed or unsigned}}
 
-constexpr auto bad_long = ^^{ long \(^^int) l = 1; };           // expected-error {{}}
-consteval { queue_injection(bad_long); }                        // expected-note {{injected here}}
+constexpr auto bad_long = ^^{ long \(^^int) l = 1; };
+consteval { queue_injection(bad_long); }                        // expected-note {{injected here}} expected-error {{'long type-name' is invalid}}
 
 // One token: nothing can be appended to "the template-argument-list".
 constexpr auto vec = ^^{ \(^^std::vector<int>) };
