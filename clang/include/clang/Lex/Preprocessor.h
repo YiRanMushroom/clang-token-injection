@@ -394,6 +394,11 @@ private:
   /// Whether the last token we lexed was an 'export' keyword.
   Token LastExportKeyword;
 
+  /// Whether 'module' and 'import' at the start of a line are plain
+  /// identifiers (inside a token sequence literal: its tokens are data, not
+  /// directives of this translation unit; token injection, T1-MODDECL).
+  bool ModuleDirectivesSuspended = false;
+
   /// First pp-token source location in current translation unit.
   SourceLocation FirstPPTokenLoc;
 
@@ -2429,6 +2434,20 @@ public:
   /// rather than one per token.
   void spellTokensInScratch(MutableArrayRef<Token> Toks,
                             ArrayRef<StringRef> Spellings);
+
+  /// Suspends (or resumes) the recognition of 'module' and 'import' at
+  /// the start of a line as module directives; returns the previous state.
+  bool suspendModuleDirectives(bool Suspend) {
+    return std::exchange(ModuleDirectivesSuspended, Suspend);
+  }
+
+  /// Diagnoses every module-declaration and import-declaration in the
+  /// injected tokens \p Toks and removes it up to (not including) its ';',
+  /// which stays as an empty declaration: tokens produced by metaprogramming
+  /// cannot change the module structure of the translation unit. Tokens of a
+  /// nested token sequence literal are data and are not looked at. Returns
+  /// whether any was removed.
+  bool dropInjectedModuleDeclarations(SmallVectorImpl<Token> &Toks);
 
   /// The local source location offset above which injected tokens get no
   /// more expansion entries. For tests.
