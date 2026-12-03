@@ -144,5 +144,31 @@ def metafn_cannot_annotate : Note<"cannot attach an annotation to %0">;
 def note_meta_type_trait_not_applicable : Note<
   "'std::meta::%0' cannot be applied to %1">;
 
+//===----------------------------------------------------------------------===//
+// R5: data member descriptions and define_aggregate.
+//===----------------------------------------------------------------------===//
+
+def note_meta_data_member_spec_invalid : Note<
+  "invalid data member description: %select{"
+  "neither a name nor a bit-field width is given|"
+  "a bit-field must have integral or enumeration type, not %1|"
+  "a bit-field cannot have an alignment|"
+  "a bit-field cannot be [[no_unique_address]]|"
+  "a bit-field cannot have a negative width|"
+  "a bit-field of width zero cannot have a name|"
+  "an unnamed bit-field cannot have the cv-qualified type %1|"
+  "the alignment %2 is not a positive power of two|"
+  "the alignment %2 is less than the alignment %3 of %1|"
+  "%1 is neither an object type nor a reference type}0">;
+def note_meta_name_is_keyword : Note<"provided name '%0' is a keyword">;
+def note_meta_define_aggregate_target : Note<
+  "%0 cannot be defined by 'define_aggregate': it is %select{not a class type|"
+  "a type alias|cv-qualified|being defined}1">;
+def note_meta_define_aggregate_incomplete_member : Note<
+  "cannot define a data member of incomplete type %0">;
+def note_meta_injected_decl_outside_cone : Note<
+  "cannot define %0 from this consteval block: the %select{class|function}1 "
+  "%2 encloses one of them but not the other">;
+
 } // end of CategoryName
 } // end of Component "Meta"
