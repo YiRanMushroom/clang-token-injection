@@ -45,5 +45,5 @@ int main() {
 // CHECK: ret i32
 
 // CHECK-DAG: !DIBasicType(tag: DW_TAG_unspecified_type, name: "decltype(^^int)")
-// CHECK-DAG: !DITemplateValueParameter(name: "R", type: !{{[0-9]+}})
+// CHECK-DAG: !DITemplateValueParameter(name: "R", type: !{{[0-9]+}}, value: null)
 // CHECK-NOT: !DILocalVariable(name: "r"
