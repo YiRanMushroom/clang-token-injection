@@ -136,6 +136,22 @@ public:
     }
   }
 
+  /// Ends a position that parses one unit: diagnoses (with \p TrailingDiagID)
+  /// and skips the tokens after it, and adds Sema's instantiation notes after
+  /// errors. Returns whether the parse succeeded.
+  bool finishUnit(unsigned TrailingDiagID);
+
+  /// Parses '( expression-list )' (or '( )' if \p AllowEmptyParens) as a
+  /// ParenListExpr, or a braced-init-list; the current token is '(' or '{'.
+  ExprResult parseParenOrBraceInit(bool AllowEmptyParens);
+
+  /// Consumes the rest of the tokens (after an error that has been
+  /// diagnosed).
+  void skipRest() {
+    while (!atEnd())
+      P.ConsumeAnyToken();
+  }
+
   /// Marks the parse as failed although no error was reported.
   void setFailed() { Failed = true; }
 
@@ -371,6 +387,32 @@ void TokenInjectionParser::InjectedParseScope::finishItem(const Token &First,
     P.Actions.PrintContextStack();
 }
 
+bool TokenInjectionParser::InjectedParseScope::finishUnit(
+    unsigned TrailingDiagID) {
+  if (!atEnd()) {
+    P.Diag(P.Tok, TrailingDiagID);
+    skipRest();
+  }
+  if (succeeded())
+    return true;
+  P.Actions.PrintContextStack();
+  return false;
+}
+
+ExprResult TokenInjectionParser::InjectedParseScope::parseParenOrBraceInit(
+    bool AllowEmptyParens) {
+  if (P.Tok.is(tok::l_brace))
+    return P.ParseBraceInitializer();
+  BalancedDelimiterTracker T(P, tok::l_paren);
+  T.consumeOpen();
+  Parser::ExprVector Exprs;
+  bool Empty = AllowEmptyParens && P.Tok.is(tok::r_paren);
+  if ((!Empty && P.ParseExpressionList(Exprs)) || T.consumeClose())
+    return ExprError();
+  return P.Actions.ActOnParenListExpr(T.getOpenLocation(), T.getCloseLocation(),
+                                      Exprs);
+}
+
 bool TokenInjectionParser::InjectedParseScope::isOuterClass(
     const CXXRecordDecl *RD) const {
   std::stack<Parser::ParsingClass *> Classes = SavedClassStack;
@@ -399,8 +441,7 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
                                          InjectedResult &Result) {
   // Decided before the parse saves the outer one.
   bool ReachConsumerWithEnclosing =
-      Pos == InjectedPosition::DeclarationSeq &&
-      isBeingParsed(Decl::castToDeclContext(Ctx.Owner));
+      reachesConsumerWithEnclosing(Pos, Ctx.Owner);
   InjectedParseScope IPS(*this, Ctx.TemplateDepth, Ctx.Loc);
   switch (Pos) {
   case InjectedPosition::StatementSeq:
@@ -415,8 +456,44 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   case InjectedPosition::Expression:
     parseExpression(IPS, Toks, Ctx, Result);
     break;
+  case InjectedPosition::FunctionBody:
+    parseFunctionBody(IPS, Toks, Ctx, ReachConsumerWithEnclosing);
+    break;
+  case InjectedPosition::Initializer:
+    parseInitializer(IPS, Toks, Ctx, ReachConsumerWithEnclosing);
+    break;
+  case InjectedPosition::MemInitializer:
+    parseMemInitializer(IPS, Toks, Ctx, Result);
+    break;
+  case InjectedPosition::ExpressionList:
+    parseExpressionList(IPS, Toks, Ctx, Result);
+    break;
   }
   return IPS.succeeded();
+}
+
+bool TokenInjectionParser::reachesConsumerWithEnclosing(
+    InjectedPosition Pos, const Decl *Owner) const {
+  // The declarations of a namespace and the definitions of functions and
+  // variables declared in one (the consumer walks the declarations of a
+  // namespace, but not the member functions of a class).
+  const DeclContext *DC = nullptr;
+  switch (Pos) {
+  case InjectedPosition::DeclarationSeq:
+    DC = Decl::castToDeclContext(Owner);
+    break;
+  case InjectedPosition::FunctionBody:
+  case InjectedPosition::Initializer:
+    DC = Owner->getLexicalDeclContext();
+    break;
+  case InjectedPosition::StatementSeq:
+  case InjectedPosition::MemberSpecification:
+  case InjectedPosition::Expression:
+  case InjectedPosition::MemInitializer:
+  case InjectedPosition::ExpressionList:
+    return false;
+  }
+  return DC->isFileContext() && isBeingParsed(DC);
 }
 
 void TokenInjectionParser::parseStatementSeq(InjectedParseScope &IPS,
@@ -573,19 +650,125 @@ void TokenInjectionParser::parseExpression(InjectedParseScope &IPS,
   IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
   IPS.enterTokens(Toks);
   ExprResult E = P.ParseExpression();
-  if (!IPS.atEnd()) {
-    P.Diag(P.Tok, diag::err_ti_tokens_after_injected_expression);
-    while (!IPS.atEnd())
-      P.ConsumeAnyToken();
+  if (!IPS.finishUnit(diag::err_ti_tokens_after_injected_expression))
     E = ExprError();
-  }
-  if (!IPS.succeeded()) {
-    P.Actions.PrintContextStack();
-    E = ExprError();
-  }
   if (E.isInvalid())
     IPS.setFailed();
   Result.Expr = E;
+}
+
+void TokenInjectionParser::parseFunctionBody(InjectedParseScope &IPS,
+                                             ArrayRef<Token> Toks,
+                                             const InjectionContext &Ctx,
+                                             bool ReachConsumerWithEnclosing) {
+  // Modelled on Parser::ParseLexedMethodDef and ParseLateTemplatedFuncDef.
+  auto *FD = cast<FunctionDecl>(Ctx.Owner);
+  assert(!FD->isDefined() && "a function that is not defined");
+  assert(!FD->getDescribedFunctionTemplate() &&
+         "the body of a function template: when a feature asks");
+  DeclContext *LexicalParent = FD->getLexicalParent();
+  Sema::ContextRAII SavedContext(P.Actions, LexicalParent);
+  IPS.enterSite(LexicalParent, Ctx, /*LocalFrames=*/false);
+  IPS.enterTokens(Toks);
+  if (P.Tok.isNot(tok::l_brace) && P.Tok.isNot(tok::colon) &&
+      P.Tok.isNot(tok::kw_try)) {
+    P.Diag(P.Tok, diag::err_expected_fn_body);
+    IPS.skipRest();
+    IPS.finishUnit(diag::err_ti_unexpected_injected_token);
+    return;
+  }
+
+  {
+    Parser::ParseScope FnScope(&P, Scope::FnScope | Scope::DeclScope |
+                                       Scope::CompoundStmtScope);
+    Sema::FPFeaturesStateRAII SaveFPFeatures(P.Actions);
+    Decl *D = P.Actions.ActOnStartOfFunctionDef(P.getCurScope(), FD);
+    P.ParseFunctionBody(D, FnScope);
+  }
+  IPS.finishUnit(diag::err_ti_unexpected_injected_token);
+  if (!ReachConsumerWithEnclosing)
+    P.Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(FD));
+}
+
+void TokenInjectionParser::parseInitializer(InjectedParseScope &IPS,
+                                            ArrayRef<Token> Toks,
+                                            const InjectionContext &Ctx,
+                                            bool ReachConsumerWithEnclosing) {
+  // Modelled on Parser::ParseDeclarationAfterDeclaratorAndAttributes and
+  // Sema::InstantiateVariableInitializer.
+  auto *Var = cast<VarDecl>(Ctx.Owner);
+  assert(!Var->isLocalVarDeclOrParm() &&
+         "the initializer of a local variable: when a feature asks");
+  Sema &Actions = P.Actions;
+  DeclContext *DC = Var->getDeclContext();
+  Sema::ContextRAII SavedContext(Actions, DC);
+  IPS.enterSite(DC, Ctx, /*LocalFrames=*/false);
+  IPS.enterTokens(Toks);
+
+  if (IPS.atEnd()) {
+    Actions.ActOnUninitializedDecl(Var);
+  } else {
+    bool Entered = !Var->isInvalidDecl();
+    if (Entered)
+      Actions.ActOnCXXEnterDeclInitializer(/*S=*/nullptr, Var);
+    ExprResult Init;
+    bool DirectInit = true;
+    if (P.Tok.is(tok::equal)) {
+      P.ConsumeToken();
+      DirectInit = false;
+      Init = P.ParseInitializer(Var);
+    } else if (P.Tok.isOneOf(tok::l_paren, tok::l_brace)) {
+      Init = IPS.parseParenOrBraceInit(/*AllowEmptyParens=*/false);
+    } else {
+      P.Diag(P.Tok, diag::err_expected_either) << tok::equal << tok::l_brace;
+      IPS.skipRest();
+      Init = ExprError();
+    }
+    if (Init.isInvalid())
+      Actions.ActOnInitializerError(Var);
+    else
+      Actions.AddInitializerToDecl(Var, Init.get(), DirectInit);
+    if (Entered)
+      Actions.ActOnCXXExitDeclInitializer(/*S=*/nullptr, Var);
+  }
+  IPS.finishUnit(diag::err_ti_unexpected_injected_token);
+  if (!ReachConsumerWithEnclosing)
+    Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(Var));
+}
+
+void TokenInjectionParser::parseMemInitializer(InjectedParseScope &IPS,
+                                               ArrayRef<Token> Toks,
+                                               const InjectionContext &Ctx,
+                                               InjectedResult &Result) {
+  // Modelled on Parser::ParseMemInitializer.
+  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
+  IPS.enterTokens(Toks);
+  ExprResult Init;
+  if (P.Tok.isOneOf(tok::l_paren, tok::l_brace)) {
+    Init = IPS.parseParenOrBraceInit(/*AllowEmptyParens=*/true);
+  } else {
+    P.Diag(P.Tok, diag::err_expected_either) << tok::l_paren << tok::l_brace;
+    IPS.skipRest();
+    Init = ExprError();
+  }
+  if (!IPS.finishUnit(diag::err_ti_unexpected_injected_token))
+    Init = ExprError();
+  if (Init.isInvalid())
+    IPS.setFailed();
+  Result.Expr = Init;
+}
+
+void TokenInjectionParser::parseExpressionList(InjectedParseScope &IPS,
+                                               ArrayRef<Token> Toks,
+                                               const InjectionContext &Ctx,
+                                               InjectedResult &Result) {
+  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
+  IPS.enterTokens(Toks);
+  Parser::ExprVector Exprs;
+  if (!IPS.atEnd() && P.ParseExpressionList(Exprs))
+    IPS.setFailed();
+  if (IPS.finishUnit(diag::err_ti_unexpected_injected_token))
+    Result.Exprs.append(Exprs.begin(), Exprs.end());
 }
 
 /// Adapted from llvm/llvm-project#208877 (Sirraide, head cbdaf27d8dd7),

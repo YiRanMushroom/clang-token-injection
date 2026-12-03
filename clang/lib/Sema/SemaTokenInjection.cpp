@@ -55,6 +55,7 @@ ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
   case Builtin::BI__builtin_ti_test_parse_decls:
   case Builtin::BI__builtin_ti_test_parse_expr:
   case Builtin::BI__builtin_ti_test_generic1:
+  case Builtin::BI__builtin_ti_test_generic4:
     return CheckParseTestBuiltinCall(BuiltinID, TheCall);
   case Builtin::BI__builtin_ti_test_generic0:
   case Builtin::BI__builtin_ti_test_generic2:
