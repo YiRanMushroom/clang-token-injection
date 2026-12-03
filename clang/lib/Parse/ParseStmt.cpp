@@ -80,6 +80,8 @@ StmtResult Parser::ParseStatementOrDeclaration(
   StmtResult Res = ParseStatementOrDeclarationAfterAttributes(
       Stmts, StmtCtx, TrailingElseLoc, CXX11Attrs, GNUOrMSAttrs,
       PrecedingLabels);
+  if (getLangOpts().TokenInjection)
+    TokenInjection->onStatementEnd(Stmts, StmtCtx, PrecedingLabels, Res);
   MaybeDestroyTemplateIds();
 
   takeAndConcatenateAttrs(CXX11Attrs, std::move(GNUOrMSAttrs));

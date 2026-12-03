@@ -60,6 +60,36 @@ bool TokenInjectionParser::onPrimaryExpression(ExprResult &Result) {
 
 bool TokenInjectionParser::onPostfixSuffix(ExprResult &LHS) { return false; }
 
+void TokenInjectionParser::onStatementEnd(Parser::StmtVector &Stmts,
+                                          Parser::ParsedStmtContext StmtCtx,
+                                          ArrayRef<LabelDecl *> PrecedingLabels,
+                                          StmtResult &Res) {
+  if (!DrainedBlock)
+    return;
+  auto *DS = dyn_cast_or_null<DeclStmt>(Res.get());
+  if (!DS || !DS->isSingleDecl() || DS->getSingleDecl() != DrainedBlock)
+    return;
+  DrainedBlock = nullptr;
+  SmallVector<Stmt *, 8> Injected = std::move(DrainedStmts);
+  DrainedStmts.clear();
+  if ((StmtCtx & Parser::ParsedStmtContext::AllowDeclarationsInC) !=
+          Parser::ParsedStmtContext() &&
+      PrecedingLabels.empty()) {
+    // In a compound statement: the statements follow the block in it (a
+    // block of their own would end the lifetime of their variables).
+    Stmts.push_back(DS);
+    Stmts.append(Injected.begin(), Injected.end());
+    Res = StmtEmpty();
+    return;
+  }
+  // A substatement (or a labeled one): the block and the statements are its
+  // compound statement. Their names were declared in its scope.
+  SmallVector<Stmt *, 8> Body{DS};
+  Body.append(Injected.begin(), Injected.end());
+  Res = CompoundStmt::Create(P.Actions.Context, Body, FPOptionsOverride(),
+                             DS->getBeginLoc(), DS->getEndLoc());
+}
+
 void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
   // T1-INJECT: parse what the block queued with queue_injection, in the
   // order of the calls, as if it followed the block.
@@ -69,6 +99,9 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
   SmallVector<sema::PendingInjection, 2> Queue =
       P.Actions.TokenInjection().getEffectJournal().takePendingInjections(
           Block);
+  // At block scope: the statements, for onStatementEnd. A consteval block
+  // among them has been handled when they were parsed.
+  SmallVector<Stmt *, 8> Stmts;
   for (const sema::PendingInjection &E : Queue) {
     if (E.Seq->empty())
       continue;
@@ -105,7 +138,17 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
       ParseInjected(InjectedPosition::MemberSpecification, Toks, Ctx, Result);
       if (Access)
         Access->AS = Result.Access;
+    } else if (Ctx.Context->isFunctionOrMethod()) {
+      // The statements follow the block in its scope: the names they
+      // declare are visible after them (GCC, inject-contexts.C).
+      ParseInjected(InjectedPosition::StatementSeq, Toks, Ctx, Result);
+      Stmts.append(Result.Stmts.begin(), Result.Stmts.end());
     }
+  }
+  if (!Stmts.empty()) {
+    assert(!DrainedBlock && "the statements of a drain were not placed");
+    DrainedBlock = Block;
+    DrainedStmts = std::move(Stmts);
   }
 }
 
@@ -595,19 +638,25 @@ void TokenInjectionParser::parseStatementSeq(InjectedParseScope &IPS,
                                              InjectedResult &Result) {
   assert(Ctx.Context && Ctx.Context->isFunctionOrMethod() &&
          "statements are injected into a function");
-  EnterExpressionEvaluationContext EvalContext(
-      P.Actions, getBodyEvaluationContext(Ctx.Context));
-  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
-  // The block of the injected statements.
-  IPS.enterScope(Scope::DeclScope | Scope::CompoundStmtScope, nullptr, nullptr);
+  std::optional<EnterExpressionEvaluationContext> EvalContext;
+  if (!Ctx.InPlace) {
+    EvalContext.emplace(P.Actions, getBodyEvaluationContext(Ctx.Context));
+    IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
+    // The block of the injected statements.
+    IPS.enterScope(Scope::DeclScope | Scope::CompoundStmtScope, nullptr,
+                   nullptr);
+  }
   IPS.enterTokens(Toks);
   IPS.parseItems(/*SkipStrayCloseBraces=*/true, [&] {
+    // The statement list: a consteval block among the statements appends
+    // itself and what it injects (onStatementEnd).
     Parser::StmtVector Stmts;
     StmtResult R = P.ParseStatementOrDeclaration(
         Stmts, Parser::ParsedStmtContext::Compound);
     if (R.isUsable())
-      Result.Stmts.push_back(R.get());
-    return R.isUsable();
+      Stmts.push_back(R.get());
+    Result.Stmts.append(Stmts.begin(), Stmts.end());
+    return !Stmts.empty();
   });
 }
 

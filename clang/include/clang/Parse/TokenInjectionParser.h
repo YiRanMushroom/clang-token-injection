@@ -58,6 +58,16 @@ public:
   /// The start of a statement (ParseStatementOrDeclaration).
   bool onStatementStart(Parser::ParsedStmtContext StmtCtx, StmtResult &Result);
 
+  /// The end of a statement \p Res parsed by ParseStatementOrDeclaration
+  /// into the statement list \p Stmts in context \p StmtCtx after the labels
+  /// \p PrecedingLabels. If it is a consteval block whose queue was drained
+  /// as statements, they follow it: in a compound statement, the block and
+  /// the statements are appended to \p Stmts and \p Res becomes empty;
+  /// otherwise \p Res becomes a compound statement of them.
+  void onStatementEnd(Parser::StmtVector &Stmts,
+                      Parser::ParsedStmtContext StmtCtx,
+                      ArrayRef<LabelDecl *> PrecedingLabels, StmtResult &Res);
+
   /// The start of a namespace-scope declaration (ParseExternalDeclaration).
   bool onDeclarationStart(Parser::DeclGroupPtrTy &Result);
 
@@ -247,6 +257,10 @@ private:
 
   /// The innermost member-declaration being parsed, if any.
   MemberAccessScope *InnermostMemberAccess = nullptr;
+  /// The consteval block at block scope whose queue has just been drained,
+  /// and the statements it produced, for onStatementEnd.
+  Decl *DrainedBlock = nullptr;
+  SmallVector<Stmt *, 8> DrainedStmts;
 };
 
 } // namespace clang
