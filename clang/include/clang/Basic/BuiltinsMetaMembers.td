@@ -22,8 +22,7 @@ def MetaDealias : CXXMetaBuiltin<"dealias",
     "std::meta::info(std::meta::info)", [NoThrow]>;
 def MetaTemplateOf : CXXMetaBuiltin<"template_of",
     "std::meta::info(std::meta::info)", [NoThrow]>;
-def MetaHasTemplateArguments : CXXMetaBuiltin<"has_template_arguments",
-    "bool(std::meta::info)", [NoThrow]>;
+// has_template_arguments is a predicate (G2, BuiltinsMetaPredicates.td).
 
 // The vector<info> queries, gathered natively (c++26-milestone.md section
 // 5.2): members_gather(dst, capacity, r, query, scope, designating_class)
