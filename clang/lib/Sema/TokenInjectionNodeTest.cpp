@@ -21,6 +21,10 @@
 //         a first frame (template-params), the others in a second frame
 //         (break continue).
 //
+// __builtin_ti_test_generic2(^^v) (G6-NESTED): the value of the initializer of
+// the integer variable v, evaluated as an evaluation nested in the running
+// one (interp::evaluateNested); bytecode interpreter only.
+//
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/ASTContext.h"
@@ -29,6 +33,7 @@
 #include "clang/AST/Expr.h"
 #include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/TokenSequence.h"
+#include "clang/Basic/Builtins.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/Sema.h"
@@ -47,6 +52,16 @@ ExprResult clang::checkTokenInjectionNodeTestHook(Sema &S, CallExpr *Call) {
     S.Diag(Loc, diag::err_ti_test_hook_failed) << Msg;
     return ExprError();
   };
+
+  // __builtin_ti_test_generic2(^^v) (G6-NESTED): evaluated by the bytecode
+  // interpreter (interp::interpretNestedEvaluationTestHook); one reflection.
+  if (Call->getBuiltinCallee() == Builtin::BI__builtin_ti_test_generic2) {
+    if (S.checkArgCount(Call, 1))
+      return ExprError();
+    if (!Call->getArg(0)->getType()->isMetaInfoType())
+      return Fail("generic2 takes a reflection");
+    return Call;
+  }
   if (S.checkArgCountAtLeast(Call, 2))
     return ExprError();
   std::optional<llvm::APSInt> Mode =

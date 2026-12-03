@@ -39,6 +39,7 @@
 #define LLVM_CLANG_LIB_AST_META_METAEVAL_H
 
 #include "clang/AST/APValue.h"
+#include "clang/AST/Expr.h"
 #include "clang/AST/OptionalDiagnostic.h"
 #include "clang/AST/Reflection.h"
 #include "clang/Basic/DiagnosticMeta.h"
@@ -166,6 +167,17 @@ public:
   /// Reads the element \p Index (relative to the pointer) of the array that
   /// pointer argument \p ArgNo points into, as a prvalue of the pointee type.
   /// Fails the evaluation (with a note) if the element cannot be read.
+  /// Evaluates \p E, a constant expression on its own (of kind \p Kind), as
+  /// an evaluation nested in this one (G6-NESTED, architecture.md): a
+  /// separate evaluation whose failure notes become this one's. Only values
+  /// that are constant expression results cross: \p E cannot refer to
+  /// objects of this evaluation. Returns false on failure; the caller then
+  /// fails without a note of its own. The base implementation is the
+  /// classic evaluator's (merged behaviour); the bytecode adapter overrides
+  /// it.
+  virtual bool evaluateNested(const Expr *E, ConstantExprKind Kind,
+                              APValue &Result);
+
   virtual bool readElement(unsigned ArgNo, uint64_t Index,
                            APValue &Result) = 0;
   /// Reads \p Count elements of pointer argument \p ArgNo.

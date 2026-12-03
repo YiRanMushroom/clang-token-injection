@@ -4906,6 +4906,8 @@ bool InterpretBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
   case Builtin::BI__builtin_ti_test_add_member:
   case Builtin::BI__builtin_ti_test_member_count:
     return interp__builtin_ti_test_effect(S, OpPC, Call, BuiltinID);
+  case Builtin::BI__builtin_ti_test_generic2:
+    return interpretNestedEvaluationTestHook(S, OpPC, Call);
 
   case Builtin::BI__builtin_is_constant_evaluated:
     return interp__builtin_is_constant_evaluated(S, OpPC, Frame, Call);

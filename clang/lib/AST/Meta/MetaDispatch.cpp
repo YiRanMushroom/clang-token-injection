@@ -91,6 +91,17 @@ bool MetaContext::failUnsupported() {
   return false;
 }
 
+bool MetaContext::evaluateNested(const Expr *E, ConstantExprKind Kind,
+                                 APValue &Result) {
+  // The classic evaluator: a separate top-level evaluation (moved from
+  // reflectTemplateArgument; no new classic work, G6-NESTED).
+  Expr::EvalResult Eval;
+  if (!E->EvaluateAsConstantExpr(Eval, getASTContext(), Kind))
+    return failUnsupported();
+  Result = std::move(Eval.Val);
+  return true;
+}
+
 bool MetaContext::readArray(unsigned ArgNo, uint64_t Count,
                             SmallVectorImpl<APValue> &Result) {
   Result.reserve(Result.size() + Count);

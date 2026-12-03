@@ -47,6 +47,7 @@ ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
   case Builtin::BI__builtin_ti_test_generic1:
     return CheckParseTestBuiltinCall(BuiltinID, TheCall);
   case Builtin::BI__builtin_ti_test_generic0:
+  case Builtin::BI__builtin_ti_test_generic2:
     return checkTokenInjectionNodeTestHook(SemaRef, TheCall);
   default:
     return TheCall;
