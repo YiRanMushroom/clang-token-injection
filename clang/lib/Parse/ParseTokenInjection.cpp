@@ -122,7 +122,10 @@ public:
   void finishItem(const Token &First, unsigned ErrorsBefore, bool Produced);
 
   unsigned getNumErrors() const { return P.Diags.getNumErrors(); }
-  bool succeeded() const { return getNumErrors() == ErrorsAtStart; }
+  bool succeeded() const {
+    return getNumErrors() == ErrorsAtStart &&
+           !(Trap && Trap->hasErrorOccurred());
+  }
 
   /// The innermost class the outer parse is parsing, if any.
   Parser::ParsingClass *getOuterClass() const {
@@ -163,6 +166,12 @@ private:
   Parser::AngleBracketTracker SavedAngleBrackets;
 
   std::optional<Preprocessor::IsolatedTokenStreamRAII> Isolation;
+  /// In a SFINAE context, Sema traps its errors instead of reporting them, so
+  /// the error count does not see them: the parse has a trap of its own,
+  /// which shares the outer trap's deduction information and passes an error
+  /// on to the outer trap when the parse ends.
+  Sema::SFINAETrap *OuterTrap = nullptr;
+  std::optional<Sema::SFINAETrap> Trap;
   /// The names bound in each scope entered, innermost last.
   SmallVector<SmallVector<NamedDecl *, 4>, 8> BoundPerScope;
 };
@@ -203,9 +212,18 @@ TokenInjectionParser::InjectedParseScope::InjectedParseScope(
             P.TentativelyDeclaredIdentifiers);
   std::swap(SavedAngleBrackets, P.AngleBrackets);
   TIP.InnermostParse = this;
+  if ((OuterTrap = P.Actions.getSFINAEContext())) {
+    if (sema::TemplateDeductionInfo *Info = OuterTrap->getDeductionInfo())
+      Trap.emplace(P.Actions, *Info);
+    else
+      Trap.emplace(P.Actions, OuterTrap->withAccessChecking());
+  }
 }
 
 TokenInjectionParser::InjectedParseScope::~InjectedParseScope() {
+  if (Trap && Trap->hasErrorOccurred())
+    OuterTrap->setErrorOccurred();
+  Trap.reset();
   TIP.InnermostParse = Enclosing;
   // The bound names belong to the scopes they were declared in; remove them
   // before ActOnPopScope sees them.
