@@ -345,10 +345,26 @@ static std::optional<std::string> callWhat(InterpState &S, CodePtr OpPC) {
   if (!Func || !Func->hasThisPointer())
     return std::nullopt;
 
+  // The object expression of the call is the thrown object converted to the
+  // class that declares what() (a base, e.g. runtime_error::what of a
+  // format_error), as a handler of that class would bind it: by the
+  // non-virtual base offset, as catchException does. An ambiguous or virtual
+  // base has no such conversion here.
+  Pointer This(S.ThrownValue->B);
+  if (const CXXRecordDecl *WhatClass = What->getParent(); WhatClass != RD) {
+    CXXBasePaths Paths(/*FindAmbiguities=*/true, /*RecordPaths=*/true,
+                       /*DetectVirtual=*/true);
+    if (!RD->isDerivedFrom(WhatClass, Paths) ||
+        Paths.isAmbiguous(S.getASTContext().getCanonicalTagType(WhatClass)) ||
+        Paths.getDetectedVirtual())
+      return std::nullopt;
+    This = This.atField(S.getContext().collectBaseOffset(WhatClass, RD));
+  }
+
   std::unique_ptr<ThrowValue> Thrown = std::move(S.ThrownValue);
   size_t StackSize = S.Stk.size();
   PushIgnoreDiags(S);
-  S.Stk.push<Pointer>(Pointer(Thrown->B));
+  S.Stk.push<Pointer>(This);
   bool Success = Func->isVirtual() ? CallVirt(S, OpPC, Func, 0)
                                    : Call(S, OpPC, Func, 0);
   std::optional<std::string> Result;
@@ -367,8 +383,12 @@ bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
   QualType UncaughtType = QualType(S.ThrownValue->Ty, 0);
   std::string ValString;
 
-  // R10C: a class with a what() is described by it, like std::exception.
-  if (std::optional<std::string> What = callWhat(S, OpPC)) {
+  // R10C: a class with a what() is described by it, like std::exception. Only
+  // for a note that is shown: a speculative evaluation (isEvaluatable, the
+  // constant folding of CodeGen) runs no code for a description.
+  if (!S.diagnosing()) {
+    // No description.
+  } else if (std::optional<std::string> What = callWhat(S, OpPC)) {
     ValString = std::move(*What);
   } else if (S.ThrownValue->T) {
     TYPE_SWITCH(*S.ThrownValue->T, {
