@@ -102,6 +102,7 @@ add_clang_library(clangSema
   SemaPseudoObject.cpp
   SemaRISCV.cpp
   SemaReflect.cpp
+  SemaSplice.cpp
   SemaStmt.cpp
   SemaStmtAsm.cpp
   SemaStmtAttr.cpp

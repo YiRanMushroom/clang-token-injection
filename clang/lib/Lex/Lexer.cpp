@@ -4192,6 +4192,21 @@ LexStart:
     break;
   case '[':
     Kind = tok::l_square;
+    // C++26 reflection: '[:' begins a splice-specifier, except in '[::'
+    // (a '[' followed by '::'); '[:::' is '[:' followed by '::'. Adapted from
+    // brevzin/llvm-project@954c3dae (clang/lib/Lex/Lexer.cpp).
+    if (LangOpts.Reflection) {
+      Char = getCharAndSize(CurPtr, SizeTmp);
+      if (Char == ':') {
+        unsigned SizeTmp2, SizeTmp3;
+        char Next = getCharAndSize(CurPtr + SizeTmp, SizeTmp2);
+        char Third = getCharAndSize(CurPtr + SizeTmp + SizeTmp2, SizeTmp3);
+        if (Next != ':' || Third == ':') {
+          Kind = tok::l_splice;
+          CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
+        }
+      }
+    }
     break;
   case ']':
     Kind = tok::r_square;
@@ -4514,6 +4529,10 @@ LexStart:
       CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
     } else if (Char == ':') {
       Kind = tok::coloncolon;
+      CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
+    } else if (Char == ']' && LangOpts.Reflection) {
+      // C++26 reflection: ':]' ends a splice-specifier.
+      Kind = tok::r_splice;
       CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
     } else {
       Kind = tok::colon;

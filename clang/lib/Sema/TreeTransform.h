@@ -678,6 +678,10 @@ public:
   /// routine.
   ///
   /// Returns true if an error occurred.
+  /// Transforms a C++26 splice-specifier: its operand (in a constant-evaluated
+  /// context) and its template arguments. Returns null on error.
+  SpliceSpecifier *TransformSpliceSpecifier(SpliceSpecifier *Splice);
+
   bool TransformTemplateArguments(const TemplateArgumentLoc *Inputs,
                                   unsigned NumInputs,
                                   TemplateArgumentListInfo &Outputs,
@@ -13832,6 +13836,65 @@ ExprResult TreeTransform<Derived>::TransformCXXReflectExpr(CXXReflectExpr *E) {
   }
   }
   llvm_unreachable("unknown reflect-expression operand kind");
+}
+
+// C++26 splices. Adapted from clang-p2996 as rebased onto trunk by Barry
+// Revzin (brevzin/llvm-project, branch compiler-explorer/barry, commit
+// 954c3dae, clang/lib/Sema/TreeTransform.h TransformSpliceSpecifier,
+// TransformCXXSpliceExpr, TransformCXXDependentMemberSpliceExpr).
+
+template <typename Derived>
+SpliceSpecifier *
+TreeTransform<Derived>::TransformSpliceSpecifier(SpliceSpecifier *Splice) {
+  ExprResult Operand;
+  {
+    EnterExpressionEvaluationContext EvalCtx(
+        getSema(), Sema::ExpressionEvaluationContext::ConstantEvaluated);
+    Operand = getDerived().TransformExpr(Splice->getOperand());
+  }
+  if (Operand.isInvalid())
+    return nullptr;
+
+  const ASTTemplateArgumentListInfo *NewArgs = nullptr;
+  if (Splice->isSpecialization()) {
+    TemplateArgumentListInfo TransArgs(Splice->getLAngleLoc(),
+                                       Splice->getRAngleLoc());
+    ArrayRef<TemplateArgumentLoc> Args = Splice->template_arguments();
+    if (getDerived().TransformTemplateArguments(Args.data(), Args.size(),
+                                                TransArgs))
+      return nullptr;
+    NewArgs = ASTTemplateArgumentListInfo::Create(getSema().Context, TransArgs);
+  }
+
+  if (!getDerived().AlwaysRebuild() && Operand.get() == Splice->getOperand() &&
+      !Splice->isSpecialization())
+    return Splice;
+  return getSema().Reflection().BuildSpliceSpecifier(
+      Splice->getLSpliceLoc(), Operand.get(), Splice->getRSpliceLoc(),
+      NewArgs);
+}
+
+template <typename Derived>
+ExprResult TreeTransform<Derived>::TransformCXXSpliceExpr(CXXSpliceExpr *E) {
+  SpliceSpecifier *Splice = getDerived().TransformSpliceSpecifier(E->getSplice());
+  if (!Splice)
+    return ExprError();
+  return getSema().Reflection().BuildCXXSpliceExpr(
+      E->getTemplateKWLoc(), Splice, E->allowMemberReference());
+}
+
+template <typename Derived>
+ExprResult TreeTransform<Derived>::TransformCXXDependentMemberSpliceExpr(
+    CXXDependentMemberSpliceExpr *E) {
+  ExprResult Base = getDerived().TransformExpr(E->getBase());
+  if (Base.isInvalid())
+    return ExprError();
+  SpliceSpecifier *Splice = getDerived().TransformSpliceSpecifier(E->getSplice());
+  if (!Splice)
+    return ExprError();
+  return getSema().Reflection().BuildMemberSpliceExpr(
+      Base.get(), E->getOperatorLoc(), E->isArrow(), E->getTemplateKWLoc(),
+      Splice);
 }
 
 template <typename Derived>
