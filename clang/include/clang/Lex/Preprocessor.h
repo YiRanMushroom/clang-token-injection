@@ -1816,6 +1816,31 @@ public:
     return !UnannotatedBacktrackTokens.empty();
   }
 
+  /// Sets the token cache and the backtrack positions aside for a nested
+  /// parse of tokens entered with EnterTokenStream, so that the nested parse
+  /// neither sees nor changes them, even when it starts while the parser is
+  /// caching or backtracking. The destructor removes the lexers entered since
+  /// the construction (the nested token stream) and restores the cache.
+  ///
+  /// The nested parse must not lex past the end of the tokens it entered.
+  class IsolatedTokenStreamRAII {
+    Preprocessor &PP;
+    CachedTokensTy SavedCachedTokens;
+    CachedTokensTy::size_type SavedCachedLexPos;
+    std::vector<CachedTokensTy::size_type> SavedBacktrackPositions;
+    std::vector<std::pair<CachedTokensTy, CachedTokensTy::size_type>>
+        SavedUnannotatedBacktrackTokens;
+    size_t LexerStackDepth;
+    bool WasCaching;
+
+  public:
+    explicit IsolatedTokenStreamRAII(Preprocessor &PP);
+    ~IsolatedTokenStreamRAII();
+    IsolatedTokenStreamRAII(const IsolatedTokenStreamRAII &) = delete;
+    IsolatedTokenStreamRAII &
+    operator=(const IsolatedTokenStreamRAII &) = delete;
+  };
+
   /// Lex the next token for this preprocessor.
   void Lex(Token &Result);
 

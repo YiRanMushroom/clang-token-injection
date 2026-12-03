@@ -11,6 +11,8 @@
 /// Parser, exists when token injection is enabled, and is a friend of the
 /// Parser. The core parser reaches it only through the hook entry points
 /// below, each called from one place guarded by LangOptions::TokenInjection.
+/// Sema reaches it as its sema::TokenInjectionHandler, to parse injected
+/// tokens at any time.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -18,18 +20,34 @@
 #define LLVM_CLANG_PARSE_TOKENINJECTIONPARSER_H
 
 #include "clang/Parse/Parser.h"
+#include "clang/Sema/TokenInjectionHandler.h"
 
 namespace clang {
 
-class TokenInjectionParser {
+class TokenInjectionParser final : public sema::TokenInjectionHandler {
 public:
+  /// Registers this object as Sema's token injection handler.
   explicit TokenInjectionParser(Parser &P);
-  ~TokenInjectionParser();
+  ~TokenInjectionParser() override;
 
   TokenInjectionParser(const TokenInjectionParser &) = delete;
   TokenInjectionParser &operator=(const TokenInjectionParser &) = delete;
 
   Parser &getParser() const { return P; }
+
+  /// \name sema::TokenInjectionHandler
+  ///@{
+  bool ParseInjectedStatements(const InjectionSite &Site, ArrayRef<Token> Toks,
+                               SmallVectorImpl<Stmt *> &Out) override;
+  bool ParseInjectedMemberDeclarations(CXXRecordDecl *Class, AccessSpecifier AS,
+                                       const InjectionSite &Site,
+                                       ArrayRef<Token> Toks) override;
+  bool ParseInjectedNamespaceDeclarations(DeclContext *NS,
+                                          const InjectionSite &Site,
+                                          ArrayRef<Token> Toks) override;
+  ExprResult ParseInjectedExpression(const InjectionSite &Site,
+                                     ArrayRef<Token> Toks) override;
+  ///@}
 
   /// \name Hook entry points
   /// The hooks that take a result parameter return true when they have parsed
@@ -80,7 +98,20 @@ public:
   ///@}
 
 private:
+  /// Saves and restores the parser state around a nested parse of injected
+  /// tokens, rebuilds the Scope chain of the site and enters the tokens
+  /// (ParseTokenInjection.cpp).
+  class InjectedParseScope;
+
+  /// A namespace, linkage specification or export block that is \p NS or
+  /// lexically contains it is being parsed, so the declarations of \p NS
+  /// will reach the ASTConsumer with the top-level declaration containing it.
+  /// False for the translation unit.
+  bool isBeingParsed(const DeclContext *NS) const;
+
   Parser &P;
+  /// The innermost nested parse of injected tokens, if any.
+  InjectedParseScope *InnermostParse = nullptr;
 };
 
 } // namespace clang

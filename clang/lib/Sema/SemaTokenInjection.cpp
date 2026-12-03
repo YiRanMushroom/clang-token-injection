@@ -12,6 +12,7 @@
 
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Basic/Builtins.h"
+#include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/NativeMacroLibraries.h"
 #include "clang/Sema/Sema.h"
 
@@ -21,6 +22,12 @@ SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {}
 
 SemaTokenInjection::~SemaTokenInjection() = default;
 
+sema::EffectJournal &SemaTokenInjection::getEffectJournal() {
+  if (!Journal)
+    Journal = std::make_unique<sema::EffectJournal>(SemaRef);
+  return *Journal;
+}
+
 ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
                                                         CallExpr *TheCall) {
   switch (BuiltinID) {
@@ -28,6 +35,11 @@ ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
   case Builtin::BI__builtin_ti_test_native_call_text:
   case Builtin::BI__builtin_ti_test_native_call_seq:
     return CheckNativeTestBuiltinCall(BuiltinID, TheCall);
+  case Builtin::BI__builtin_ti_test_parse_stmts:
+  case Builtin::BI__builtin_ti_test_parse_members:
+  case Builtin::BI__builtin_ti_test_parse_decls:
+  case Builtin::BI__builtin_ti_test_parse_expr:
+    return CheckParseTestBuiltinCall(BuiltinID, TheCall);
   default:
     return TheCall;
   }

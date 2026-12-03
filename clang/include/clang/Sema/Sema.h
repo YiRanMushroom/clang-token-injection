@@ -1642,6 +1642,7 @@ public:
 
 protected:
   friend class Parser;
+  friend class TokenInjectionParser;
   friend class InitializationSequence;
   friend class ASTReader;
   friend class ASTDeclReader;

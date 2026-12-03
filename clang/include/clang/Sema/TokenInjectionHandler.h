@@ -1,0 +1,117 @@
+//===--- TokenInjectionHandler.h - Sema asks the parser to parse tokens ---===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// This file declares sema::TokenInjectionHandler, through which Sema asks the
+/// parser to parse saved tokens now, in a given context, while the parser may
+/// be in the middle of parsing something else (an instantiation, a constant
+/// evaluation, a tentative parse). The shape follows the handler of
+/// llvm/llvm-project#208877 (iterating expansion statements); the methods
+/// below are those of token injection.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef LLVM_CLANG_SEMA_TOKENINJECTIONHANDLER_H
+#define LLVM_CLANG_SEMA_TOKENINJECTIONHANDLER_H
+
+#include "clang/Basic/SourceLocation.h"
+#include "clang/Basic/Specifiers.h"
+#include "clang/Sema/Ownership.h"
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
+
+namespace clang {
+
+class CXXRecordDecl;
+class DeclContext;
+class NamedDecl;
+class Scope;
+class Stmt;
+class Token;
+
+/// Where injected tokens are parsed: the context and the names that are in
+/// scope there in addition to those of the context's enclosing classes and
+/// namespaces (which are found through the DeclContext chain).
+struct InjectionSite {
+  /// One Scope of the chain at the site, other than a class or namespace
+  /// scope.
+  struct Frame {
+    /// A template-parameter scope. These are entered after the enclosing
+    /// namespaces, before the first enclosing class or function.
+    bool IsTemplateParams = false;
+    /// Scope::BreakScope, Scope::ContinueScope and Scope::SwitchScope of a
+    /// scope inside the innermost function.
+    unsigned Flags = 0;
+    /// The names declared in the scope.
+    SmallVector<NamedDecl *, 4> Decls;
+  };
+
+  /// The innermost context of the site (a function, class or namespace).
+  DeclContext *Context = nullptr;
+  /// The frames, outermost first.
+  SmallVector<Frame, 4> Frames;
+  /// The template parameter depth of declarations made by the tokens.
+  unsigned TemplateDepth = 0;
+  SourceLocation Loc;
+
+  /// Records the site of the Scope chain \p S (the parser's current scope)
+  /// whose innermost context is \p Context.
+  static InjectionSite capture(Scope *S, DeclContext *Context,
+                               unsigned TemplateDepth, SourceLocation Loc);
+};
+
+namespace sema {
+
+/// Implemented by the parser (TokenInjectionParser), which registers itself
+/// with SemaTokenInjection for its lifetime.
+///
+/// Each method saves the parser state, rebuilds the Scope chain of the site,
+/// parses \p Toks to their end, restores the state and returns false when
+/// the tokens had errors. The parser's diagnostics in the tokens are followed
+/// by Sema's instantiation notes. Sema state (the current context, function
+/// scope, expression evaluation context) is the caller's: the parse uses the
+/// one Sema has, except where a method says otherwise.
+class TokenInjectionHandler {
+protected:
+  TokenInjectionHandler() = default;
+
+public:
+  virtual ~TokenInjectionHandler();
+
+  /// Parses \p Toks as statements of a block inside the function
+  /// Site.Context, appending them to \p Out.
+  virtual bool ParseInjectedStatements(const InjectionSite &Site,
+                                       ArrayRef<Token> Toks,
+                                       SmallVectorImpl<Stmt *> &Out) = 0;
+
+  /// Parses \p Toks as member-declarations of \p Class, starting with access
+  /// \p AS. Site supplies the template-parameter frames. When the class is
+  /// being parsed, the late-parsed parts (member function bodies, default
+  /// member initializers, default arguments) join the class's and are parsed
+  /// at its end; otherwise they are parsed before returning. Sema's current
+  /// context is \p Class for the duration.
+  virtual bool ParseInjectedMemberDeclarations(CXXRecordDecl *Class,
+                                               AccessSpecifier AS,
+                                               const InjectionSite &Site,
+                                               ArrayRef<Token> Toks) = 0;
+
+  /// Parses \p Toks as declarations of the namespace (or translation unit)
+  /// \p NS. Site supplies the template-parameter frames. Sema's current
+  /// context is \p NS for the duration.
+  virtual bool ParseInjectedNamespaceDeclarations(DeclContext *NS,
+                                                  const InjectionSite &Site,
+                                                  ArrayRef<Token> Toks) = 0;
+
+  /// Parses \p Toks as one expression at the site.
+  virtual ExprResult ParseInjectedExpression(const InjectionSite &Site,
+                                             ArrayRef<Token> Toks) = 0;
+};
+
+} // namespace sema
+} // namespace clang
+
+#endif // LLVM_CLANG_SEMA_TOKENINJECTIONHANDLER_H

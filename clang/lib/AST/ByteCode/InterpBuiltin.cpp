@@ -21,7 +21,10 @@
 #include "clang/AST/InferAlloc.h"
 #include "clang/AST/OSLog.h"
 #include "clang/AST/RecordLayout.h"
+#include "clang/AST/SemaProxy.h"
+#include "clang/AST/TokenInjectionSema.h"
 #include "clang/Basic/Builtins.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/TargetBuiltins.h"
 #include "clang/Basic/TargetInfo.h"
 #include "llvm/ADT/StringExtras.h"
@@ -4812,6 +4815,85 @@ static bool interp_builtin_ia32_cvt_vector_to_int(InterpState &S, CodePtr OpPC,
   return true;
 }
 
+/// The services through which the evaluation \p S may request token
+/// injection effects, or null if effects are refused in it
+/// (clang/AST/TokenInjectionSema.h): it is not language-mandated (no
+/// SemaProxy), it checks for a potential constant expression or for undefined
+/// behavior, or it is speculative. Refusal comes without a note, so that a
+/// function containing the effect is not "never a constant expression".
+static TokenInjectionSema *getEffectsHost(const InterpState &S) {
+  SemaProxy *SP = S.getSemaProxy();
+  if (!SP || S.checkingPotentialConstantExpression() ||
+      S.checkingForUndefinedBehavior() || S.SpeculationDepth != 0)
+    return nullptr;
+  return SP->getTokenInjectionSema();
+}
+
+/// The test builtins of evaluator-requested effects (-fti-test-hooks):
+///   int __builtin_ti_test_count(int key): increments the counter of key;
+///   int __builtin_ti_test_add_member((C *)0, "member-declarations"): parses
+///     the member-declarations into the class C being defined;
+///   int __builtin_ti_test_member_count((C *)0): the number of named members
+///     of C that are not implicit (a query, allowed in every evaluation).
+static bool interp__builtin_ti_test_effect(InterpState &S, CodePtr OpPC,
+                                           const CallExpr *Call,
+                                           unsigned BuiltinID) {
+  int64_t Result = 0;
+  if (BuiltinID == Builtin::BI__builtin_ti_test_count) {
+    APSInt Key;
+    if (!popToAPSInt(S, Call->getArg(0), Key))
+      return false;
+    TokenInjectionSema *TIS = getEffectsHost(S);
+    if (!TIS)
+      return false;
+    Result = static_cast<int64_t>(TIS->testCount(Key.getExtValue()));
+    pushInteger(S, Result, Call->getType());
+    return true;
+  }
+
+  // The arguments are read from the expressions: the static type of the
+  // first, the string literal of the second.
+  for (int I = Call->getNumArgs() - 1; I >= 0; --I)
+    discard(S.Stk, S.getContext().classify(Call->getArg(I)).value_or(PT_Ptr));
+  bool IsAddMember = BuiltinID == Builtin::BI__builtin_ti_test_add_member;
+  CXXRecordDecl *RD = nullptr;
+  if (Call->getNumArgs() == (IsAddMember ? 2u : 1u)) {
+    QualType T = Call->getArg(0)->getType();
+    if (T->isPointerType())
+      RD = T->getPointeeType()->getAsCXXRecordDecl();
+  }
+  if (!RD) {
+    S.FFDiag(Call, diag::note_ti_test_hook)
+        << "the first argument must be a pointer to a class";
+    return false;
+  }
+  if (CXXRecordDecl *Def = RD->getDefinition())
+    RD = Def;
+
+  if (!IsAddMember) {
+    for (const Decl *D : RD->decls())
+      if (isa<NamedDecl>(D) && !D->isImplicit())
+        ++Result;
+    pushInteger(S, Result, Call->getType());
+    return true;
+  }
+
+  TokenInjectionSema *TIS = getEffectsHost(S);
+  if (!TIS)
+    return false;
+  if (!RD->isBeingDefined()) {
+    S.FFDiag(Call, diag::note_ti_test_hook)
+        << "members can only be added to a class that is being defined";
+    return false;
+  }
+  if (!TIS->testAddMembers(RD, Call->getArg(1), Call->getExprLoc())) {
+    S.FFDiag(Call, diag::note_ti_test_hook) << "the members were not added";
+    return false;
+  }
+  pushInteger(S, 1, Call->getType());
+  return true;
+}
+
 bool InterpretBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
                       uint32_t BuiltinID) {
   // Metafunction builtins (__builtin_meta_*): the evaluator-independent core.
@@ -4820,6 +4902,11 @@ bool InterpretBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
 
   const InterpFrame *Frame = S.Current;
   switch (BuiltinID) {
+  case Builtin::BI__builtin_ti_test_count:
+  case Builtin::BI__builtin_ti_test_add_member:
+  case Builtin::BI__builtin_ti_test_member_count:
+    return interp__builtin_ti_test_effect(S, OpPC, Call, BuiltinID);
+
   case Builtin::BI__builtin_is_constant_evaluated:
     return interp__builtin_is_constant_evaluated(S, OpPC, Frame, Call);
 
