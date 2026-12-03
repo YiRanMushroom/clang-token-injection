@@ -22,6 +22,60 @@ class TokenInjectionBuiltin<string name, string prototype,
 }
 
 //===----------------------------------------------------------------------===//
+// Token sequences (T1). <meta> (clang/lib/Headers/cxx/__meta/tokens.h)
+// implements std::meta::token_sequence and std::meta::token as classes around
+// one std::meta::info whose reflection is a token sequence
+// (ReflectionKind::TokenSequence; a token is a sequence of one token). The
+// operation is the first argument, an integer constant; the numbers are an
+// interface between <meta> and clang/lib/AST/Meta/MetaTokens.cpp, which
+// evaluates them. A sequence argument is an info or a token_sequence/token
+// object. Calls are checked by clang/lib/Sema/SemaMetaTokens.cpp.
+//===----------------------------------------------------------------------===//
+
+// std::meta::info __builtin_ti_token_seq(op, args...): a new sequence (or,
+// for 11 and 12, another reflection).
+//    0 (raw, s1, ..., sN)   the tokens of raw with its I-th interpolation
+//                           slot replaced by the tokens of sI (what the
+//                           compiler builds for a ^^{ } literal)
+//    1 ()                   the empty sequence
+//    2 (a, b)               a followed by b
+//    3 (s, pos, n)          the tokens [pos, pos + n) of s (n clamped)
+//    4 (v)                  a value token for the constant v (a string
+//                           becomes a string literal token)
+//    5 (r)                  an entity token for the reflection r
+//    6 (op)                 the token of the std::meta::operators value op
+//    7 (p)                  the token of the std::meta::punctuator value p
+//    8 (pieces...)          id: one identifier from strings and integers
+//    9 (pieces...)          str_lit: one string literal token
+//   10 (pieces...)          tokenize: the tokens of the concatenated text,
+//                           lexed without preprocessing
+//   11 (t)                  entity_of: the reflection of an entity token
+//   12 (t)                  constant_of: the value of a value token, as
+//                           reflect_constant gives it
+//   13...                   reserved (native calls, NAT-CALL)
+def TITokenSeq : TokenInjectionBuiltin<"token_seq", "std::meta::info(...)",
+                                       [NoThrow, CustomTypeChecking]>;
+
+// long __builtin_ti_token_query(op, s): a property of a sequence or token.
+//    0 size
+//    1 token_kind of the first token (std::meta::token_kind)
+//    2 the std::meta::operators value of the token, or 0
+//    3 the std::meta::punctuator value of the token, or -1
+//    4 whether the token is an entity token
+//    5 whether the token is a value token
+def TITokenQuery : TokenInjectionBuiltin<"token_query", "long int(...)",
+                                         [NoThrow, CustomTypeChecking]>;
+
+// const char *__builtin_ti_token_text(op, arg): text in static storage.
+//    0 (s)   display_string_of: the tokens, a space where the source had one
+//            or where two tokens would join
+//    1 (s)   pretty_string_of: several lines, indented
+//    2 (t)   the spelling of the identifier token t
+//    3 (p)   the spelling of the std::meta::punctuator value p
+def TITokenText : TokenInjectionBuiltin<"token_text", "char const*(...)",
+                                        [NoThrow, CustomTypeChecking]>;
+
+//===----------------------------------------------------------------------===//
 // Test-only builtins, available with -cc1 -fti-test-hooks. They drive the hook
 // layer (Sema-to-Parser parsing, evaluator-requested effects) before the
 // features that use it exist. They are constexpr, not consteval, so that tests

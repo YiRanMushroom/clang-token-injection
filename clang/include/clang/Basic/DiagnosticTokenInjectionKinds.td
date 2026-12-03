@@ -44,6 +44,56 @@ def warn_ti_injection_locations_exhausted : Warning<
 def err_ti_test_hook_failed : Error<"token injection test hook: %0">;
 def note_ti_test_hook : Note<"token injection test hook: %0">;
 
+// Token sequence literals and interpolation (T1; texts of the GCC
+// implementation where its tests check them).
+def err_ti_literal_unclosed : Error<
+  "token sequence literal is missing its closing '}'">;
+def err_ti_literal_requires_meta : Error<
+  "a token sequence literal requires '%0'; include <meta>">;
+def err_ti_stray_backslash : Error<"stray '\\' in program">;
+def err_ti_interp_outside_literal : Error<
+  "interpolation outside a token sequence literal">;
+def err_ti_bad_interpolator : Error<
+  "expected '(', 'tokens(', 'id(' or '$' after '\\' in a token sequence "
+  "literal">;
+def err_ti_dollar_expected_identifier : Error<
+  "expected an identifier after '$'">;
+def err_ti_interp_level : Error<
+  "this interpolator belongs to the literal %0 %plural{1:level|:levels}0 "
+  "outward, but only %1 %plural{1:literal encloses|:literals enclose}1 the "
+  "one it is in">;
+def note_ti_interp_level : Note<
+  "each '^' after the backslash goes one literal outward">;
+def note_ti_interp_level_lookup : Note<
+  "if a name is not found, the tokens may have been put into a further token "
+  "sequence literal">;
+def err_ti_interp_separator_without_pack : Error<
+  "a separator after ';' needs a pack expansion '...' before it">;
+def err_ti_interp_extra_separator : Error<
+  "an interpolation has at most one separator">;
+def err_ti_interp_id_args : Error<
+  "'\\id' needs at least one argument, a string first">;
+
+// Token sequence builtins (notes of a failed constant evaluation).
+def note_ti_cannot_become_token : Note<"%0 cannot become a token">;
+def note_ti_invalid_identifier : Note<"'%0' is not a valid identifier">;
+def note_ti_first_piece_not_string : Note<
+  "the first argument must be a string">;
+def note_ti_bad_piece : Note<"arguments must be strings or integers">;
+def note_ti_bad_string_kind : Note<
+  "only ordinary and UTF-8 strings can become tokens">;
+def note_ti_tokenize_failed : Note<"cannot tokenize '%0': %1">;
+def note_ti_expected_token_sequence : Note<
+  "expected a token sequence%select{|, but got %1}0">;
+def note_ti_expected_one_token : Note<
+  "expected exactly one token, but got %0">;
+def note_ti_bad_token_operation : Note<
+  "%0: %1 is not a valid operation">;
+def note_ti_not_entity_token : Note<
+  "the token is not %select{an entity|a value}0 token">;
+def err_ti_bad_token_builtin_call : Error<
+  "%0: %1">;
+
 // Native macro libraries (the texts of the GCC implementation).
 def err_native_library_load : Error<
   "cannot load native macro library: %0">;
