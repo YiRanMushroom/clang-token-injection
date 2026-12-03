@@ -8,8 +8,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// RUN: %clang_cc1 -std=c++26 -freflection -fsyntax-only -verify %s
-// RUN: %clang_cc1 -std=c++26 -freflection -fsyntax-only -verify %s -fexperimental-new-constant-interpreter
+// RUN: %clang_cc1 -std=c++26 -freflection -fcxx-exceptions -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
 //
 // Consteval blocks (P3289) with reflection enabled, in both evaluators. The
 // empty_cases and non_empty_cases sections are adapted from

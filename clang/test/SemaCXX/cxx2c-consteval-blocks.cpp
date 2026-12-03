@@ -1,4 +1,4 @@
-// RUN: %clang_cc1 -std=c++26 -verify=expected,old-interp %s
+// RUN: %clang_cc1 -std=c++26 -verify=expected,old-interp -fno-experimental-new-constant-interpreter %s
 // RUN: %clang_cc1 -std=c++26 -verify -fexperimental-new-constant-interpreter %s
 
 constexpr void foo(int) {}
