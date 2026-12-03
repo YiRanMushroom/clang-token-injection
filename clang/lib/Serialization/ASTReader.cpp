@@ -2082,9 +2082,13 @@ bool ASTReader::ReadSLocEntry(int ID) {
     SourceLocation ExpansionEnd = ReadSourceLocation(*F, Record[1], Chain);
     SourceLocation ExpansionBegin = ReadSourceLocation(*F, Record[2], Chain);
     SourceLocation SpellingLoc = ReadSourceLocation(*F, Record[3], Chain);
+    auto Kind = SrcMgr::ExpansionKind::Macro;
+    if (Record.size() > 6 &&
+        Record[6] <= static_cast<unsigned>(SrcMgr::ExpansionKind::LastKind))
+      Kind = static_cast<SrcMgr::ExpansionKind>(Record[6]);
     SourceMgr.createExpansionLoc(SpellingLoc, ExpansionBegin, ExpansionEnd,
                                  Record[5], Record[4], ID,
-                                 BaseOffset + EntryOffset);
+                                 BaseOffset + EntryOffset, Kind);
     break;
   }
   }

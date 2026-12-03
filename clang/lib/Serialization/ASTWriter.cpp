@@ -2134,6 +2134,7 @@ static unsigned CreateSLocExpansionAbbrev(llvm::BitstreamWriter &Stream) {
   Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::VBR, 6)); // Spelling location
   Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Fixed, 1)); // Is token range
   Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::VBR, 6)); // Token length
+  Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Fixed, 3)); // Expansion kind
   return Stream.EmitAbbrev(std::move(Abbrev));
 }
 
@@ -2546,6 +2547,7 @@ void ASTWriter::WriteSourceManagerBlock(SourceManager &SourceMgr) {
       if (I + 1 != N)
         NextOffset = SourceMgr.getLocalSLocEntry(I + 1).getOffset();
       Record.push_back(getAdjustedOffset(NextOffset - SLoc->getOffset()) - 1);
+      Record.push_back(static_cast<unsigned>(Expansion.getKind()));
       Stream.EmitRecordWithAbbrev(SLocExpansionAbbrv, Record);
     }
   }

@@ -356,6 +356,27 @@ public:
   StringRef getName() const { return getContentCache().Filename; }
 };
 
+/// What made an expansion: a preprocessor macro (or a token split, a macro
+/// argument, a string created by the preprocessor), or one of the token
+/// injection kinds, which DiagnosticRenderer words differently and for which
+/// Lexer::getImmediateMacroName* return no name.
+enum class ExpansionKind : uint8_t {
+  /// A preprocessor macro expansion; everything Clang makes on its own.
+  Macro,
+  /// The expansion of a token injection macro call `name!(...)`; the
+  /// expansion range starts at the macro name.
+  MacroCall,
+  /// Tokens injected by a token sequence (queue_injection and friends).
+  Injection,
+  /// Code queued by std::meta::at_runtime.
+  AtRuntime,
+  /// A function body set by std::meta::set_body.
+  SetBody,
+  /// An initializer set by std::meta::set_initializer.
+  SetInitializer,
+  LastKind = SetInitializer
+};
+
 /// Each ExpansionInfo encodes the expansion location - where
 /// the token was ultimately expanded, and the SpellingLoc - where the actual
 /// character data for the token came from.
@@ -376,6 +397,10 @@ class ExpansionInfo {
   /// Whether the expansion range is a token range.
   bool ExpansionIsTokenRange;
 
+  /// What made the expansion. It fits in the padding after
+  /// ExpansionIsTokenRange, so SLocEntry does not grow.
+  ExpansionKind Kind;
+
 public:
   SourceLocation getSpellingLoc() const {
     return SpellingLoc.isInvalid() ? getExpansionLocStart() : SpellingLoc;
@@ -391,6 +416,14 @@ public:
   }
 
   bool isExpansionTokenRange() const { return ExpansionIsTokenRange; }
+
+  ExpansionKind getKind() const { return Kind; }
+
+  /// Whether the expansion is one of the token injection kinds rather than a
+  /// preprocessor macro.
+  bool isTokenInjectionExpansion() const {
+    return Kind != ExpansionKind::Macro;
+  }
 
   CharSourceRange getExpansionLocRange() const {
     return CharSourceRange(
@@ -420,12 +453,14 @@ public:
   /// normal File SLocs or expansion locations.
   static ExpansionInfo create(SourceLocation SpellingLoc, SourceLocation Start,
                               SourceLocation End,
-                              bool ExpansionIsTokenRange = true) {
+                              bool ExpansionIsTokenRange = true,
+                              ExpansionKind Kind = ExpansionKind::Macro) {
     ExpansionInfo X;
     X.SpellingLoc = SpellingLoc;
     X.ExpansionLocStart = Start;
     X.ExpansionLocEnd = End;
     X.ExpansionIsTokenRange = ExpansionIsTokenRange;
+    X.Kind = Kind;
     return X;
   }
 
@@ -474,6 +509,8 @@ public:
 // very large. Any other fields needed in FileInfo should go in ContentCache.
 static_assert(sizeof(FileInfo) <= sizeof(ExpansionInfo),
               "FileInfo must be no larger than ExpansionInfo.");
+static_assert(sizeof(ExpansionInfo) <= 4 * sizeof(SourceLocation),
+              "The expansion kind must fit in ExpansionInfo's padding.");
 
 /// This is a discriminated union of FileInfo and ExpansionInfo.
 ///
@@ -963,14 +1000,15 @@ public:
   /// Creates an expansion SLocEntry for a macro use. Returns its start.
   ///
   /// The macro body begins at \p SpellingLoc with length \p Length.
-  /// The macro use spans [ExpansionLocStart, ExpansionLocEnd].
-  SourceLocation createExpansionLoc(SourceLocation SpellingLoc,
-                                    SourceLocation ExpansionLocStart,
-                                    SourceLocation ExpansionLocEnd,
-                                    unsigned Length,
-                                    bool ExpansionIsTokenRange = true,
-                                    int LoadedID = 0,
-                                    SourceLocation::UIntTy LoadedOffset = 0);
+  /// The macro use spans [ExpansionLocStart, ExpansionLocEnd]. \p Kind is
+  /// what made the expansion (a token injection kind, or a macro).
+  SourceLocation
+  createExpansionLoc(SourceLocation SpellingLoc,
+                     SourceLocation ExpansionLocStart,
+                     SourceLocation ExpansionLocEnd, unsigned Length,
+                     bool ExpansionIsTokenRange = true, int LoadedID = 0,
+                     SourceLocation::UIntTy LoadedOffset = 0,
+                     SrcMgr::ExpansionKind Kind = SrcMgr::ExpansionKind::Macro);
 
   /// Return a new SourceLocation that encodes that the token starting
   /// at \p TokenStart ends prematurely at \p TokenEnd.
