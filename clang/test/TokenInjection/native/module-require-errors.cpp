@@ -13,14 +13,15 @@
 // Not found: searched -fnative-macro-path=, then the module file's directory.
 // RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fexperimental-new-constant-interpreter -fsyntax-only \
 // RUN:   -fnative-macro-path=%t/empty -fprebuilt-module-path=%t/pcm -verify=missing %t/use.cpp
-// Without -fnative-macro-path=, the module file's directory is still searched.
+// Without -fnative-macro-path= (and without -fnative-call, which the importer
+// does not need), the module file's directory is still searched.
 // RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fexperimental-new-constant-interpreter -fsyntax-only \
-// RUN:   -fnative-call -fprebuilt-module-path=%t/pcm -verify=missing-nodirs %t/use.cpp
+// RUN:   -fprebuilt-module-path=%t/pcm -verify=missing-nodirs %t/use.cpp
 
 // Found in the module file's directory but not a library.
 // RUN: echo "not a shared library" > %t/pcm/libtst.so
 // RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fexperimental-new-constant-interpreter -fsyntax-only \
-// RUN:   -fnative-call -fprebuilt-module-path=%t/pcm -verify=bad %t/use.cpp
+// RUN:   -fprebuilt-module-path=%t/pcm -verify=bad %t/use.cpp
 
 // The interface searches only -fnative-macro-path= (not %t/pcm, where a file
 // of that name now is).

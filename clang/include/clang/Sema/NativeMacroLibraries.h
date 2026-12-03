@@ -94,6 +94,12 @@ public:
 
   ArrayRef<Library> libraries() const { return Libraries; }
 
+  /// Whether native calls (std::meta::native_call) are allowed: with
+  /// -fnative-call (implied by -fnative-macro-lib= and -fnative-macro-path=),
+  /// or once a library is loaded, which a module import does without any
+  /// flag (NativeCall is a benign language option).
+  bool callsEnabled() const;
+
   /// The symbol of \p FD in a library: the plain name for extern "C" (so that
   /// a library made by another compiler or language can be used), the
   /// mangled name of the target ABI otherwise.
