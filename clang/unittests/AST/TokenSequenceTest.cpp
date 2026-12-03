@@ -248,6 +248,56 @@ TEST_F(TokenSequenceTest, NumericLiteralKey) {
   EXPECT_EQ(Key("0x"), "");
 }
 
+// Integer and floating literal tokens compare by the type [lex.icon] and
+// [lex.fcon] give them on the target, and by their value.
+TEST_F(TokenSequenceTest, NumbersByTargetType) {
+  std::unique_ptr<ASTUnit> LP64 = tooling::buildASTFromCodeWithArgs(
+      "", {"--target=x86_64-unknown-linux-gnu"}, "input.cpp");
+  std::unique_ptr<ASTUnit> ILP32 = tooling::buildASTFromCodeWithArgs(
+      "", {"--target=i686-unknown-linux-gnu"}, "input.cpp");
+  ASSERT_TRUE(LP64 && ILP32);
+  const ASTContext &L = LP64->getASTContext(), &I = ILP32->getASTContext();
+  auto Equal = [&](const ASTContext &C, const char *A, const char *B) {
+    bool E = TokenSequence::tokensEqual(C, number(A), number(B));
+    // Sequences of their context compare and hash alike.
+    const TokenSequence *SA = TokenSequence::create(C, {number(A)});
+    const TokenSequence *SB = TokenSequence::create(C, {number(B)});
+    EXPECT_EQ(SA->isIdentical(*SB), E) << A << " " << B;
+    llvm::FoldingSetNodeID IA, IB;
+    SA->Profile(IA);
+    SB->Profile(IB);
+    EXPECT_EQ(IA == IB, E) << A << " " << B;
+    return E;
+  };
+
+  for (const ASTContext *C : {&L, &I}) {
+    EXPECT_TRUE(Equal(*C, "16", "0x10"));
+    EXPECT_TRUE(Equal(*C, "16", "0b1'0000"));
+    EXPECT_TRUE(Equal(*C, "0xffffffff", "4294967295u")); // unsigned int
+    EXPECT_FALSE(Equal(*C, "1", "1u"));
+    EXPECT_FALSE(Equal(*C, "1", "1l")); // int, long
+    EXPECT_TRUE(Equal(*C, "1.5", "15e-1"));
+    EXPECT_FALSE(Equal(*C, "1.5", "1.5f"));
+    EXPECT_FALSE(Equal(*C, "1", "1.0"));
+  }
+  // A decimal literal no int holds is long where long has 64 bits, long long
+  // where it has 32.
+  EXPECT_TRUE(Equal(L, "2147483648", "2147483648l"));
+  EXPECT_FALSE(Equal(L, "2147483648", "2147483648ll"));
+  EXPECT_TRUE(Equal(I, "2147483648", "2147483648l"));
+  EXPECT_TRUE(Equal(I, "2147483648", "2147483648ll"));
+  // A hexadecimal one may be unsigned int.
+  for (const ASTContext *C : {&L, &I}) {
+    EXPECT_TRUE(Equal(*C, "0x80000000", "2147483648u"));
+    EXPECT_FALSE(Equal(*C, "0x80000000", "2147483648"));
+  }
+  // size_t is unsigned long on LP64, unsigned int on ILP32.
+  EXPECT_TRUE(Equal(L, "42uz", "42ul"));
+  EXPECT_FALSE(Equal(L, "42uz", "42u"));
+  EXPECT_TRUE(Equal(I, "42uz", "42u"));
+  EXPECT_FALSE(Equal(I, "42uz", "42ul"));
+}
+
 TEST_F(TokenSequenceTest, Classify) {
   EXPECT_EQ(TokenSequence::classify(ident("final")), TokenClass::Identifier);
   EXPECT_EQ(TokenSequence::classify(keyword("int")), TokenClass::Keyword);
@@ -272,10 +322,10 @@ TEST_F(TokenSequenceTest, BoundTokens) {
   Token V17 = TokenSequence::makeBoundToken(ctx(), Int, IntVal(17), {});
   EXPECT_TRUE(TokenSequence::isValueToken(V16));
   EXPECT_FALSE(TokenSequence::isEntityToken(V16));
-  EXPECT_TRUE(TokenSequence::tokensEqual(V16, V16b));
-  EXPECT_FALSE(TokenSequence::tokensEqual(V16, V17));
+  EXPECT_TRUE(TokenSequence::tokensEqual(ctx(), V16, V16b));
+  EXPECT_FALSE(TokenSequence::tokensEqual(ctx(), V16, V17));
   // A value token is not the literal it prints as.
-  EXPECT_FALSE(TokenSequence::tokensEqual(V16, number("16")));
+  EXPECT_FALSE(TokenSequence::tokensEqual(ctx(), V16, number("16")));
   llvm::FoldingSetNodeID ID1, ID2;
   seq({V16})->Profile(ID1);
   seq({V16b})->Profile(ID2);
