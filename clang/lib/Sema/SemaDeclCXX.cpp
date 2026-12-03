@@ -52,6 +52,7 @@
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/ConvertUTF.h"
 #include "llvm/Support/SaveAndRestore.h"
@@ -1662,6 +1663,22 @@ static bool checkMemberDecomposition(Sema &S, ArrayRef<BindingDecl*> Bindings,
 }
 
 void Sema::CheckCompleteDecompositionDeclaration(DecompositionDecl *DD) {
+  // The bindings are built from expressions that name the decomposed variable
+  // e. For a constexpr e, such a reference is a potential non-odr-use, which is
+  // decided at the end of its full-expression (CleanupVarDeclMarking). The
+  // initializers of the holding variables of the tuple-like case are
+  // full-expressions; the other binding expressions are not built inside one.
+  // So building the bindings is a full-expression boundary for odr-use
+  // marking, for every kind of decomposition, kept apart from whatever the
+  // enclosing context has pending. (Was: "Leftover expressions for odr-use
+  // checking" for constexpr structured bindings in a function, C++26 P2686.)
+  MaybeODRUseExprSet EnclosingMaybeODRUseExprs;
+  std::swap(EnclosingMaybeODRUseExprs, MaybeODRUseExprs);
+  llvm::scope_exit ResolveBindingODRUses([&] {
+    CleanupVarDeclMarking();
+    std::swap(EnclosingMaybeODRUseExprs, MaybeODRUseExprs);
+  });
+
   QualType DecompType = DD->getType();
 
   // If the type of the decomposition is dependent, then so is the type of
