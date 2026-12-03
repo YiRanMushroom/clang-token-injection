@@ -1238,26 +1238,38 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
   case tok::kw_template:
     // C++26: 'template [: r :]' and 'template [: r :]<args>' are
     // splice-expressions.
-    if (getLangOpts().Reflection && NextToken().is(tok::l_splice)) {
+    if (!getLangOpts().Reflection ||
+        !NextToken().isOneOf(tok::l_splice, tok::annot_splice)) {
+      NotCastExpr = true;
+      return ExprError();
+    }
+    {
       SourceLocation TemplateKWLoc = ConsumeToken();
       if (ParseSpliceSpecifier(/*TryParseSpecialization=*/true))
         return ExprError();
-      Res = ParseCXXSpliceAsExpr(TemplateKWLoc, isAddressOfOperand);
-      break;
+      if (NextToken().isNot(tok::coloncolon)) {
+        Res = ParseCXXSpliceAsExpr(TemplateKWLoc, isAddressOfOperand);
+        break;
+      }
     }
-    NotCastExpr = true;
-    return ExprError();
-
+    // 'template [: r :]<args>::': a splice-scope-specifier (below).
+    [[fallthrough]];
   case tok::l_splice: // C++26 splice-expression '[: r :]'
     if (ParseSpliceSpecifier())
       return ExprError();
     [[fallthrough]];
   case tok::annot_splice:
     if (NextToken().is(tok::coloncolon)) {
-      // FIXME (R2B): splice-scope-specifiers.
-      Diag(Tok, diag::err_splice_scope_unsupported);
-      ConsumeAnnotationToken();
-      return ExprError();
+      // '[: r :]::': a qualified-id (or a type, for a functional cast).
+      if (TryAnnotateTypeOrScopeToken())
+        return ExprError();
+      if (Tok.is(tok::annot_splice)) {
+        Diag(Tok, diag::err_expected_expression);
+        return ExprError();
+      }
+      return ParseCastExpression(ParseKind, isAddressOfOperand,
+                                 CorrectionBehavior, isVectorLiteral,
+                                 NotPrimaryExpression);
     }
     Res = ParseCXXSpliceAsExpr(SourceLocation(), isAddressOfOperand);
     break;

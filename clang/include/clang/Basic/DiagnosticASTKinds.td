@@ -360,7 +360,8 @@ def note_constexpr_bit_cast_unsupported_bitfield : Note<
   "constexpr bit_cast involving bit-field is not yet supported">;
 def note_constexpr_bit_cast_invalid_type : Note<
   "bit_cast %select{from|to}0 a %select{|type with a }1"
-  "%select{union|pointer|member pointer|volatile|reference}2 "
+  "%select{union|pointer|member pointer|volatile|reference|"
+  "std::meta::info}2 "
   "%select{type|member}1 is not allowed in a constant expression">;
 def note_constexpr_bit_cast_invalid_subtype : Note<
   "invalid type %0 is a %select{member|base}1 of %2">;

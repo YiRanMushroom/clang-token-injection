@@ -13269,6 +13269,52 @@ static bool TryNamespaceTypoCorrection(Sema &S, LookupResult &R, Scope *Sc,
   return false;
 }
 
+/// The using-directive nominating \p Named (a namespace or a namespace alias,
+/// found by name lookup or designated by a splice) in the declaration scope
+/// \p S.
+static UsingDirectiveDecl *
+buildUsingDirective(Sema &SemaRef, Scope *S, SourceLocation UsingLoc,
+                    SourceLocation NamespcLoc, NestedNameSpecifierLoc Qualifier,
+                    SourceLocation IdentLoc, NamedDecl *Named,
+                    const ParsedAttributesView &AttrList) {
+  DeclContext *CurContext = SemaRef.CurContext;
+  SourceManager &SourceMgr = SemaRef.SourceMgr;
+  auto *NS = cast<NamespaceDecl>(Named->getUnderlyingDecl());
+
+  // The use of a nested name specifier may trigger deprecation warnings.
+  SemaRef.DiagnoseUseOfDecl(Named, IdentLoc);
+
+  // C++ [namespace.udir]p1:
+  //   A using-directive specifies that the names in the nominated
+  //   namespace can be used in the scope in which the
+  //   using-directive appears after the using-directive. During
+  //   unqualified name lookup (3.4.1), the names appear as if they
+  //   were declared in the nearest enclosing namespace which
+  //   contains both the using-directive and the nominated
+  //   namespace. [Note: in this context, "contains" means "contains
+  //   directly or indirectly". ]
+
+  // Find enclosing context containing both using-directive and
+  // nominated namespace.
+  DeclContext *CommonAncestor = NS;
+  while (CommonAncestor && !CommonAncestor->Encloses(CurContext))
+    CommonAncestor = CommonAncestor->getParent();
+
+  UsingDirectiveDecl *UDir = UsingDirectiveDecl::Create(
+      SemaRef.Context, CurContext, UsingLoc, NamespcLoc, Qualifier, IdentLoc,
+      Named, CommonAncestor);
+
+  if (IsUsingDirectiveInToplevelContext(CurContext) &&
+      !SourceMgr.isInMainFile(SourceMgr.getExpansionLoc(IdentLoc))) {
+    SemaRef.Diag(IdentLoc, diag::warn_using_directive_in_header);
+  }
+
+  SemaRef.PushUsingDirective(S, UDir);
+  SemaRef.ProcessDeclAttributeList(S, UDir, AttrList);
+  SemaRef.ProcessAPINotes(UDir);
+  return UDir;
+}
+
 Decl *Sema::ActOnUsingDirective(Scope *S, SourceLocation UsingLoc,
                                 SourceLocation NamespcLoc, CXXScopeSpec &SS,
                                 SourceLocation IdentLoc,
@@ -13281,7 +13327,6 @@ Decl *Sema::ActOnUsingDirective(Scope *S, SourceLocation UsingLoc,
   // Get the innermost enclosing declaration scope.
   S = S->getDeclParent();
 
-  UsingDirectiveDecl *UDir = nullptr;
   NestedNameSpecifier Qualifier = SS.getScopeRep();
 
   // Lookup namespace name.
@@ -13306,50 +13351,25 @@ Decl *Sema::ActOnUsingDirective(Scope *S, SourceLocation UsingLoc,
       TryNamespaceTypoCorrection(*this, R, S, SS, IdentLoc, NamespcName);
   }
 
-  if (!R.empty()) {
-    NamedDecl *Named = R.getRepresentativeDecl();
-    NamespaceDecl *NS = R.getAsSingle<NamespaceDecl>();
-    assert(NS && "expected namespace decl");
-
-    // The use of a nested name specifier may trigger deprecation warnings.
-    DiagnoseUseOfDecl(Named, IdentLoc);
-
-    // C++ [namespace.udir]p1:
-    //   A using-directive specifies that the names in the nominated
-    //   namespace can be used in the scope in which the
-    //   using-directive appears after the using-directive. During
-    //   unqualified name lookup (3.4.1), the names appear as if they
-    //   were declared in the nearest enclosing namespace which
-    //   contains both the using-directive and the nominated
-    //   namespace. [Note: in this context, "contains" means "contains
-    //   directly or indirectly". ]
-
-    // Find enclosing context containing both using-directive and
-    // nominated namespace.
-    DeclContext *CommonAncestor = NS;
-    while (CommonAncestor && !CommonAncestor->Encloses(CurContext))
-      CommonAncestor = CommonAncestor->getParent();
-
-    UDir = UsingDirectiveDecl::Create(Context, CurContext, UsingLoc, NamespcLoc,
-                                      SS.getWithLocInContext(Context),
-                                      IdentLoc, Named, CommonAncestor);
-
-    if (IsUsingDirectiveInToplevelContext(CurContext) &&
-        !SourceMgr.isInMainFile(SourceMgr.getExpansionLoc(IdentLoc))) {
-      Diag(IdentLoc, diag::warn_using_directive_in_header);
-    }
-
-    PushUsingDirective(S, UDir);
-  } else {
+  if (R.empty()) {
     Diag(IdentLoc, diag::err_expected_namespace_name) << SS.getRange();
+    return nullptr;
   }
+  return buildUsingDirective(*this, S, UsingLoc, NamespcLoc,
+                             SS.getWithLocInContext(Context), IdentLoc,
+                             R.getRepresentativeDecl(), AttrList);
+}
 
-  if (UDir) {
-    ProcessDeclAttributeList(S, UDir, AttrList);
-    ProcessAPINotes(UDir);
-  }
-
-  return UDir;
+// C++26 'using namespace [: r :];': the splice designates the namespace (or
+// namespace alias) Target; nothing is looked up.
+Decl *Sema::ActOnUsingDirective(Scope *S, SourceLocation UsingLoc,
+                                SourceLocation NamespcLoc,
+                                NamespaceBaseDecl *Target,
+                                SourceRange TargetRange,
+                                const ParsedAttributesView &AttrList) {
+  return buildUsingDirective(*this, S->getDeclParent(), UsingLoc, NamespcLoc,
+                             NestedNameSpecifierLoc(), TargetRange.getBegin(),
+                             Target, AttrList);
 }
 
 void Sema::PushUsingDirective(Scope *S, UsingDirectiveDecl *UDir) {
@@ -14648,6 +14668,70 @@ Decl *Sema::ActOnAliasDeclaration(Scope *S, AccessSpecifier AS,
   return NewND;
 }
 
+/// The namespace alias \p Alias of \p ND (a namespace or a namespace alias,
+/// found by name lookup or designated by a splice).
+static Decl *buildNamespaceAlias(Sema &SemaRef, Scope *S,
+                                 SourceLocation NamespaceLoc,
+                                 SourceLocation AliasLoc, IdentifierInfo *Alias,
+                                 NestedNameSpecifierLoc Qualifier,
+                                 SourceLocation IdentLoc,
+                                 NamespaceBaseDecl *ND) {
+  DeclContext *CurContext = SemaRef.CurContext;
+
+  // Check if we have a previous declaration with the same name.
+  LookupResult PrevR(SemaRef, Alias, AliasLoc, Sema::LookupOrdinaryName,
+                     RedeclarationKind::ForVisibleRedeclaration);
+  SemaRef.LookupName(PrevR, S);
+
+  // Check we're not shadowing a template parameter.
+  if (PrevR.isSingleResult() && PrevR.getFoundDecl()->isTemplateParameter()) {
+    SemaRef.DiagnoseTemplateParameterShadow(AliasLoc, PrevR.getFoundDecl());
+    PrevR.clear();
+  }
+
+  // Filter out any other lookup result from an enclosing scope.
+  SemaRef.FilterLookupForScope(PrevR, CurContext, S, /*ConsiderLinkage*/ false,
+                               /*AllowInlineNamespace*/ false);
+
+  // Find the previous declaration and check that we can redeclare it.
+  NamespaceAliasDecl *Prev = nullptr;
+  if (PrevR.isSingleResult()) {
+    NamedDecl *PrevDecl = PrevR.getRepresentativeDecl();
+    if (NamespaceAliasDecl *AD = dyn_cast<NamespaceAliasDecl>(PrevDecl)) {
+      // We already have an alias with the same name that points to the same
+      // namespace; check that it matches.
+      if (AD->getNamespace()->Equals(getNamespaceDecl(ND))) {
+        Prev = AD;
+      } else if (SemaRef.isVisible(PrevDecl)) {
+        SemaRef.Diag(AliasLoc, diag::err_redefinition_different_namespace_alias)
+            << Alias;
+        SemaRef.Diag(AD->getLocation(), diag::note_previous_namespace_alias)
+            << AD->getNamespace();
+        return nullptr;
+      }
+    } else if (SemaRef.isVisible(PrevDecl)) {
+      unsigned DiagID = isa<NamespaceDecl>(PrevDecl->getUnderlyingDecl())
+                            ? diag::err_redefinition
+                            : diag::err_redefinition_different_kind;
+      SemaRef.Diag(AliasLoc, DiagID) << Alias;
+      SemaRef.Diag(PrevDecl->getLocation(), diag::note_previous_definition);
+      return nullptr;
+    }
+  }
+
+  // The use of a nested name specifier may trigger deprecation warnings.
+  SemaRef.DiagnoseUseOfDecl(ND, IdentLoc);
+
+  NamespaceAliasDecl *AliasDecl =
+      NamespaceAliasDecl::Create(SemaRef.Context, CurContext, NamespaceLoc,
+                                 AliasLoc, Alias, Qualifier, IdentLoc, ND);
+  if (Prev)
+    AliasDecl->setPreviousDecl(Prev);
+
+  SemaRef.PushOnScopeChains(AliasDecl, S);
+  return AliasDecl;
+}
+
 Decl *Sema::ActOnNamespaceAliasDef(Scope *S, SourceLocation NamespaceLoc,
                                    SourceLocation AliasLoc,
                                    IdentifierInfo *Alias, CXXScopeSpec &SS,
@@ -14669,60 +14753,20 @@ Decl *Sema::ActOnNamespaceAliasDef(Scope *S, SourceLocation NamespaceLoc,
   }
   assert(!R.isAmbiguous() && !R.empty());
   auto *ND = cast<NamespaceBaseDecl>(R.getRepresentativeDecl());
+  return buildNamespaceAlias(*this, S, NamespaceLoc, AliasLoc, Alias,
+                             SS.getWithLocInContext(Context), IdentLoc, ND);
+}
 
-  // Check if we have a previous declaration with the same name.
-  LookupResult PrevR(*this, Alias, AliasLoc, LookupOrdinaryName,
-                     RedeclarationKind::ForVisibleRedeclaration);
-  LookupName(PrevR, S);
-
-  // Check we're not shadowing a template parameter.
-  if (PrevR.isSingleResult() && PrevR.getFoundDecl()->isTemplateParameter()) {
-    DiagnoseTemplateParameterShadow(AliasLoc, PrevR.getFoundDecl());
-    PrevR.clear();
-  }
-
-  // Filter out any other lookup result from an enclosing scope.
-  FilterLookupForScope(PrevR, CurContext, S, /*ConsiderLinkage*/false,
-                       /*AllowInlineNamespace*/false);
-
-  // Find the previous declaration and check that we can redeclare it.
-  NamespaceAliasDecl *Prev = nullptr;
-  if (PrevR.isSingleResult()) {
-    NamedDecl *PrevDecl = PrevR.getRepresentativeDecl();
-    if (NamespaceAliasDecl *AD = dyn_cast<NamespaceAliasDecl>(PrevDecl)) {
-      // We already have an alias with the same name that points to the same
-      // namespace; check that it matches.
-      if (AD->getNamespace()->Equals(getNamespaceDecl(ND))) {
-        Prev = AD;
-      } else if (isVisible(PrevDecl)) {
-        Diag(AliasLoc, diag::err_redefinition_different_namespace_alias)
-          << Alias;
-        Diag(AD->getLocation(), diag::note_previous_namespace_alias)
-          << AD->getNamespace();
-        return nullptr;
-      }
-    } else if (isVisible(PrevDecl)) {
-      unsigned DiagID = isa<NamespaceDecl>(PrevDecl->getUnderlyingDecl())
-                            ? diag::err_redefinition
-                            : diag::err_redefinition_different_kind;
-      Diag(AliasLoc, DiagID) << Alias;
-      Diag(PrevDecl->getLocation(), diag::note_previous_definition);
-      return nullptr;
-    }
-  }
-
-  // The use of a nested name specifier may trigger deprecation warnings.
-  DiagnoseUseOfDecl(ND, IdentLoc);
-
-  NamespaceAliasDecl *AliasDecl =
-    NamespaceAliasDecl::Create(Context, CurContext, NamespaceLoc, AliasLoc,
-                               Alias, SS.getWithLocInContext(Context),
-                               IdentLoc, ND);
-  if (Prev)
-    AliasDecl->setPreviousDecl(Prev);
-
-  PushOnScopeChains(AliasDecl, S);
-  return AliasDecl;
+// C++26 'namespace A = [: r :];': the splice designates the namespace (or
+// namespace alias) Target; nothing is looked up.
+Decl *Sema::ActOnNamespaceAliasDef(Scope *S, SourceLocation NamespaceLoc,
+                                   SourceLocation AliasLoc,
+                                   IdentifierInfo *Alias,
+                                   NamespaceBaseDecl *Target,
+                                   SourceRange TargetRange) {
+  return buildNamespaceAlias(*this, S, NamespaceLoc, AliasLoc, Alias,
+                             NestedNameSpecifierLoc(), TargetRange.getBegin(),
+                             Target);
 }
 
 namespace {

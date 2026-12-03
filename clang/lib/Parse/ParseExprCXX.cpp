@@ -186,6 +186,49 @@ bool Parser::ParseOptionalCXXScopeSpecifier(
     HasScopeSpecifier = true;
   }
 
+  // C++26 splice-scope-specifier ([basic.lookup.qual.general]):
+  //   splice-specifier '::'
+  //   'template'[opt] splice-specialization-specifier '::'
+  // A '<' after a splice starts a template argument list only after
+  // 'template' or 'typename' ([temp.names]/3); a type splice in a type-only
+  // context has its arguments parsed already (TryAnnotateTypeOrScopeToken).
+  // Adapted from brevzin/llvm-project@954c3dae (branch compiler-explorer/barry,
+  // clang/lib/Parse/ParseExprCXX.cpp, ParseOptionalCXXScopeSpecifier, the
+  // 'template [:' and '[:' branches; Copyright 2024 Bloomberg Finance L.P.):
+  // one branch for both forms; the semantic side builds ordinary
+  // nested-name-specifiers (SemaReflection::ActOnSpliceScopeSpecifier).
+  else if (!HasScopeSpecifier && getLangOpts().Reflection &&
+           (Tok.isOneOf(tok::l_splice, tok::annot_splice) ||
+            (Tok.is(tok::kw_template) &&
+             NextToken().isOneOf(tok::l_splice, tok::annot_splice)))) {
+    Token TemplateTok;
+    SourceLocation TemplateKWLoc;
+    if (Tok.is(tok::kw_template)) {
+      TemplateTok = Tok;
+      TemplateKWLoc = ConsumeToken();
+    }
+    if (ParseSpliceSpecifier(
+            /*TryParseSpecialization=*/TemplateKWLoc.isValid() || IsTypename))
+      return true;
+    if (NextToken().isNot(tok::coloncolon)) {
+      // Not a nested-name-specifier: a splice-expression or a type splice,
+      // left as a tok::annot_splice (after 'template', which the caller sees
+      // again).
+      if (TemplateKWLoc.isValid())
+        UnconsumeToken(TemplateTok);
+      return false;
+    }
+    SpliceSpecifier *Splice = getSpliceAnnotation(Tok);
+    SourceLocation BeginLoc =
+        TemplateKWLoc.isValid() ? TemplateKWLoc : Tok.getLocation();
+    ConsumeAnnotationToken();
+    SourceLocation CCLoc = ConsumeToken();
+    if (Actions.Reflection().ActOnSpliceScopeSpecifier(SS, TemplateKWLoc,
+                                                       Splice, CCLoc))
+      SS.SetInvalid(SourceRange(BeginLoc, CCLoc));
+    HasScopeSpecifier = true;
+  }
+
   else if (!HasScopeSpecifier && Tok.is(tok::identifier) &&
            GetLookAheadToken(1).is(tok::ellipsis) &&
            GetLookAheadToken(2).is(tok::l_square) &&
