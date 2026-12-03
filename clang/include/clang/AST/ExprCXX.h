@@ -5653,48 +5653,106 @@ public:
   }
 };
 
-/// A C++26 splice-expression ('[: r :]', 'template [: r :]',
-/// 'template [: r :]<args>') whose splice-specifier is dependent.
+/// The common base of the C++26 splice expressions: CXXSpliceExpr
+/// ('[: r :]', 'template [: r :]<args>') and CXXMemberSpliceExpr
+/// ('obj.[: r :]', 'p->template [: r :]<args>', P3293 'obj.[: base :]').
 ///
-/// A splice that does not depend on a template parameter is replaced, when it
-/// is parsed or instantiated, by the expression it designates (a DeclRefExpr,
-/// an UnresolvedLookupExpr without argument-dependent lookup, a ConstantExpr
-/// for a value or an object, ...), so this node only occurs in templates. Its
-/// child is the splice operand.
+/// A splice node is transparent sugar, with the semantic-form discipline of
+/// CXXRewrittenBinaryOperator. Once the splice is resolved (nothing it depends
+/// on is dependent), the node holds the expression the splice designates, its
+/// *semantic form*, and type, value kind, object kind and dependence are those
+/// of the semantic form. The semantic form is the only child: the operand, a
+/// std::meta::info constant expression already evaluated, is not a child
+/// (RecursiveASTVisitor and the AST dumpers show it explicitly). The rule for
+/// every client: a resolved splice *is* its semantic form, plus spelling.
+/// IgnoreParens and the rest of the Ignore* family look through it, and each
+/// evaluator and code generator forwards to it in one visit of this class.
 ///
-/// The fork (clang-p2996, CXXSpliceExpr) keeps a node with the designated
-/// expression as a "model" for non-dependent splices too; see SpliceSpecifier.h
-/// for the provenance.
-class CXXSpliceExpr final : public Expr {
+/// While the splice is dependent there is no semantic form: the node is
+/// type-dependent and its children are what it depends on.
+///
+/// A synthetic CXXSpliceExpr (no splice-specifier) wraps an ordinary
+/// expression; only -fsplice-wrap-stress builds one, to find code that fails
+/// to look through splices.
+///
+/// The fork (clang-p2996, CXXSpliceExpr) also keeps the designated expression,
+/// as a "model"; see SpliceSpecifier.h for the provenance.
+class CXXSpliceBaseExpr : public Expr {
   friend class ASTStmtReader;
   friend class ASTStmtWriter;
 
+protected:
   SourceLocation TemplateKWLoc;
+  /// Null for a synthetic node.
   SpliceSpecifier *Splice = nullptr;
+  /// The semantic form; null while the splice is dependent.
+  Stmt *Semantic = nullptr;
+
+  /// A resolved splice designating \p Semantic takes its type, value kind and
+  /// object kind; a dependent one (\p Semantic null) is of dependent type.
+  CXXSpliceBaseExpr(StmtClass SC, const ASTContext &C,
+                    SourceLocation TemplateKWLoc, SpliceSpecifier *Splice,
+                    Expr *Semantic);
+  CXXSpliceBaseExpr(StmtClass SC, EmptyShell Empty) : Expr(SC, Empty) {}
+
+public:
+  /// The splice-specifier; null for a synthetic node.
+  SpliceSpecifier *getSplice() const { return Splice; }
+  /// The splice operand; null for a synthetic node.
+  Expr *getOperand() const;
+  /// The expression the splice designates; null while it is dependent.
+  Expr *getSemanticExpr() const { return cast_or_null<Expr>(Semantic); }
+  bool isResolved() const { return Semantic != nullptr; }
+  bool isSynthetic() const { return Splice == nullptr; }
+  /// The location of 'template', if it was written.
+  SourceLocation getTemplateKWLoc() const { return TemplateKWLoc; }
+  bool hasTemplateKeyword() const { return TemplateKWLoc.isValid(); }
+
+  static bool classof(const Stmt *T) {
+    return T->getStmtClass() >= firstCXXSpliceBaseExprConstant &&
+           T->getStmtClass() <= lastCXXSpliceBaseExprConstant;
+  }
+};
+
+/// A C++26 splice-expression ('[: r :]', 'template [: r :]',
+/// 'template [: r :]<args>'); see CXXSpliceBaseExpr. The semantic form is a
+/// DeclRefExpr, an UnresolvedLookupExpr without argument-dependent lookup, a
+/// variable or concept template-id, or a ConstantExpr for a value or an
+/// object. While dependent, the child is the operand.
+class CXXSpliceExpr final : public CXXSpliceBaseExpr {
+  friend class ASTStmtReader;
+  friend class ASTStmtWriter;
+
   /// Whether the splice is the operand of '&' (a non-static member may then
   /// be designated, forming a pointer to member).
   bool AllowMemberReference = false;
 
   CXXSpliceExpr(const ASTContext &C, SourceLocation TemplateKWLoc,
-                SpliceSpecifier *Splice, bool AllowMemberReference);
-  CXXSpliceExpr(EmptyShell Empty) : Expr(CXXSpliceExprClass, Empty) {}
+                SpliceSpecifier *Splice, bool AllowMemberReference,
+                Expr *Semantic);
+  CXXSpliceExpr(EmptyShell Empty)
+      : CXXSpliceBaseExpr(CXXSpliceExprClass, Empty) {}
 
 public:
+  /// A splice whose splice-specifier is dependent.
   static CXXSpliceExpr *Create(const ASTContext &C,
                                SourceLocation TemplateKWLoc,
                                SpliceSpecifier *Splice,
                                bool AllowMemberReference);
+  /// A resolved splice designating \p Semantic.
+  static CXXSpliceExpr *Create(const ASTContext &C,
+                               SourceLocation TemplateKWLoc,
+                               SpliceSpecifier *Splice,
+                               bool AllowMemberReference, Expr *Semantic);
+  /// A synthetic wrapper around \p Semantic (-fsplice-wrap-stress).
+  static CXXSpliceExpr *CreateSynthetic(const ASTContext &C, Expr *Semantic);
   static CXXSpliceExpr *CreateEmpty(const ASTContext &C);
 
-  SpliceSpecifier *getSplice() const { return Splice; }
-  Expr *getOperand() const;
   bool allowMemberReference() const { return AllowMemberReference; }
-  /// The location of 'template', if it was written.
-  SourceLocation getTemplateKWLoc() const { return TemplateKWLoc; }
-  bool hasTemplateKeyword() const { return TemplateKWLoc.isValid(); }
 
   SourceLocation getBeginLoc() const LLVM_READONLY;
   SourceLocation getEndLoc() const LLVM_READONLY;
+  SourceLocation getExprLoc() const LLVM_READONLY;
 
   child_range children();
   const_child_range children() const {
@@ -5707,58 +5765,58 @@ public:
 };
 
 /// A C++26 class member access whose member is named by a splice
-/// ('obj.[: r :]', 'p->template [: r :]<args>') where the splice or the
-/// object expression is dependent. Instantiation rebuilds it as a MemberExpr
-/// (or whatever member access the splice designates). Its children are the
-/// object expression and the splice operand.
-class CXXDependentMemberSpliceExpr final : public Expr {
+/// ('obj.[: r :]', 'p->template [: r :]<args>', and P3293 base class
+/// subobjects 'obj.[: base :]'); see CXXSpliceBaseExpr. The semantic form is
+/// a MemberExpr, an UnresolvedMemberExpr, or a derived-to-base conversion of
+/// the object. The object expression is kept for printing (shared with the
+/// semantic form, not a separate child once resolved). While dependent, the
+/// children are the object expression and the splice operand.
+class CXXMemberSpliceExpr final : public CXXSpliceBaseExpr {
   friend class ASTStmtReader;
   friend class ASTStmtWriter;
 
-  enum { BASE, OPERAND, NUM_CHILDREN };
-  /// The object expression and a copy of the splice operand, so that both are
-  /// children.
-  Stmt *SubExprs[NUM_CHILDREN] = {};
-  SpliceSpecifier *Splice = nullptr;
+  enum { BASE, OPERAND, NUM_DEPENDENT_CHILDREN };
+  /// The object expression and a copy of the splice operand: the children
+  /// while dependent.
+  Stmt *SubExprs[NUM_DEPENDENT_CHILDREN] = {};
   SourceLocation OpLoc;
-  SourceLocation TemplateKWLoc;
   bool IsArrow = false;
 
-  CXXDependentMemberSpliceExpr(const ASTContext &C, Expr *Base,
-                               SourceLocation OpLoc, bool IsArrow,
-                               SourceLocation TemplateKWLoc,
-                               SpliceSpecifier *Splice);
-  CXXDependentMemberSpliceExpr(EmptyShell Empty)
-      : Expr(CXXDependentMemberSpliceExprClass, Empty) {}
+  CXXMemberSpliceExpr(const ASTContext &C, Expr *Base, SourceLocation OpLoc,
+                      bool IsArrow, SourceLocation TemplateKWLoc,
+                      SpliceSpecifier *Splice, Expr *Semantic);
+  CXXMemberSpliceExpr(EmptyShell Empty)
+      : CXXSpliceBaseExpr(CXXMemberSpliceExprClass, Empty) {}
 
 public:
-  static CXXDependentMemberSpliceExpr *
+  /// A member splice; \p Semantic is null while it is dependent.
+  static CXXMemberSpliceExpr *
   Create(const ASTContext &C, Expr *Base, SourceLocation OpLoc, bool IsArrow,
-         SourceLocation TemplateKWLoc, SpliceSpecifier *Splice);
-  static CXXDependentMemberSpliceExpr *CreateEmpty(const ASTContext &C);
+         SourceLocation TemplateKWLoc, SpliceSpecifier *Splice,
+         Expr *Semantic = nullptr);
+  static CXXMemberSpliceExpr *CreateEmpty(const ASTContext &C);
 
   Expr *getBase() const { return cast<Expr>(SubExprs[BASE]); }
-  SpliceSpecifier *getSplice() const { return Splice; }
-  Expr *getOperand() const { return cast<Expr>(SubExprs[OPERAND]); }
   SourceLocation getOperatorLoc() const { return OpLoc; }
   bool isArrow() const { return IsArrow; }
-  SourceLocation getTemplateKWLoc() const { return TemplateKWLoc; }
-  bool hasTemplateKeyword() const { return TemplateKWLoc.isValid(); }
 
   SourceLocation getBeginLoc() const LLVM_READONLY {
     return getBase()->getBeginLoc();
   }
   SourceLocation getEndLoc() const LLVM_READONLY;
+  SourceLocation getExprLoc() const LLVM_READONLY;
 
   child_range children() {
-    return child_range(SubExprs, SubExprs + NUM_CHILDREN);
+    if (isResolved())
+      return child_range(&Semantic, &Semantic + 1);
+    return child_range(SubExprs, SubExprs + NUM_DEPENDENT_CHILDREN);
   }
   const_child_range children() const {
-    return const_child_range(SubExprs, SubExprs + NUM_CHILDREN);
+    return const_cast<CXXMemberSpliceExpr *>(this)->children();
   }
 
   static bool classof(const Stmt *T) {
-    return T->getStmtClass() == CXXDependentMemberSpliceExprClass;
+    return T->getStmtClass() == CXXMemberSpliceExprClass;
   }
 };
 

@@ -1016,6 +1016,18 @@ public:
     }
   }
 
+  /// The operand of a resolved C++26 splice is not a child (the semantic form
+  /// is); show it, and the template arguments, before the children.
+  void VisitCXXSpliceBaseExpr(const CXXSpliceBaseExpr *Node) {
+    const SpliceSpecifier *Splice = Node->getSplice();
+    if (!Splice)
+      return;
+    if (Node->isResolved())
+      Visit(Splice->getOperand());
+    for (const TemplateArgumentLoc &Arg : Splice->template_arguments())
+      Visit(Arg.getArgument(), Arg.getSourceRange());
+  }
+
   void VisitCXXRewrittenBinaryOperator(const CXXRewrittenBinaryOperator *Node) {
     if (Traversal == TK_IgnoreUnlessSpelledInSource) {
       Visit(Node->getLHS());

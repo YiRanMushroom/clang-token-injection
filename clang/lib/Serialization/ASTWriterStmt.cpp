@@ -511,23 +511,29 @@ static void writeSpliceSpecifier(ASTRecordWriter &Record,
     Record.AddASTTemplateArgumentListInfo(S->getTemplateArgs());
 }
 
-void ASTStmtWriter::VisitCXXSpliceExpr(CXXSpliceExpr *E) {
+void ASTStmtWriter::VisitCXXSpliceBaseExpr(CXXSpliceBaseExpr *E) {
   VisitExpr(E);
   Record.AddSourceLocation(E->getTemplateKWLoc());
+  Record.push_back(E->getSplice() != nullptr);
+  if (E->getSplice())
+    writeSpliceSpecifier(Record, E->getSplice());
+  Record.push_back(E->isResolved());
+  if (E->isResolved())
+    Record.AddStmt(E->getSemanticExpr());
+}
+
+void ASTStmtWriter::VisitCXXSpliceExpr(CXXSpliceExpr *E) {
+  VisitCXXSpliceBaseExpr(E);
   Record.push_back(E->allowMemberReference());
-  writeSpliceSpecifier(Record, E->getSplice());
   Code = serialization::EXPR_CXX_SPLICE;
 }
 
-void ASTStmtWriter::VisitCXXDependentMemberSpliceExpr(
-    CXXDependentMemberSpliceExpr *E) {
-  VisitExpr(E);
+void ASTStmtWriter::VisitCXXMemberSpliceExpr(CXXMemberSpliceExpr *E) {
+  VisitCXXSpliceBaseExpr(E);
   Record.AddStmt(E->getBase());
   Record.AddSourceLocation(E->getOperatorLoc());
   Record.push_back(E->isArrow());
-  Record.AddSourceLocation(E->getTemplateKWLoc());
-  writeSpliceSpecifier(Record, E->getSplice());
-  Code = serialization::EXPR_CXX_DEPENDENT_MEMBER_SPLICE;
+  Code = serialization::EXPR_CXX_MEMBER_SPLICE;
 }
 
 // Token injection.

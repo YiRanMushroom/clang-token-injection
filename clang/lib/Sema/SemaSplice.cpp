@@ -369,7 +369,7 @@ ExprResult SemaReflection::BuildMemberSpliceExpr(Expr *Base,
                                                  SpliceSpecifier *Splice) {
   ASTContext &Ctx = getASTContext();
   if (Base->isTypeDependent() || Splice->isDependent())
-    return CXXDependentMemberSpliceExpr::Create(Ctx, Base, OpLoc, IsArrow,
+    return CXXMemberSpliceExpr::Create(Ctx, Base, OpLoc, IsArrow,
                                                 TemplateKWLoc, Splice);
 
   ReflectionValue R;

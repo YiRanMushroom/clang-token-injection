@@ -192,9 +192,10 @@ def RequiresExpr : StmtNode<Expr>;
 
 // c++ 26 reflection
 def CXXReflectExpr : StmtNode<Expr>;
-// C++26 splices whose operand or template arguments are dependent.
-def CXXSpliceExpr : StmtNode<Expr>;
-def CXXDependentMemberSpliceExpr : StmtNode<Expr>;
+// C++26 splices: transparent wrappers of the expression they designate.
+def CXXSpliceBaseExpr : StmtNode<Expr, 1>;
+def CXXSpliceExpr : StmtNode<CXXSpliceBaseExpr>;
+def CXXMemberSpliceExpr : StmtNode<CXXSpliceBaseExpr>;
 
 // Token injection: token sequence literals ^^{ ... }.
 def CXXTokenSequenceExpr : StmtNode<Expr>;

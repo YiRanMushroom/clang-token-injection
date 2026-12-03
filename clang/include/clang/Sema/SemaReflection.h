@@ -106,7 +106,7 @@ public:
   ExprResult ActOnMemberSpliceExpr(Expr *Base, SourceLocation OpLoc,
                                    bool IsArrow, SourceLocation TemplateKWLoc,
                                    SpliceSpecifier *Splice);
-  /// Builds the member access, or a CXXDependentMemberSpliceExpr if the
+  /// Builds the member access, or a CXXMemberSpliceExpr if the
   /// object expression or the splice is dependent.
   ExprResult BuildMemberSpliceExpr(Expr *Base, SourceLocation OpLoc,
                                    bool IsArrow, SourceLocation TemplateKWLoc,

@@ -1865,7 +1865,7 @@ void ExprEngine::Visit(const Stmt *S, ExplodedNode *Pred,
     case Stmt::CXXDependentScopeMemberExprClass:
     case Stmt::CXXReflectExprClass:
     case Stmt::CXXSpliceExprClass:
-    case Stmt::CXXDependentMemberSpliceExprClass:
+    case Stmt::CXXMemberSpliceExprClass:
     case Stmt::CXXTryStmtClass:
     case Stmt::CXXTokenSequenceExprClass:
     case Stmt::InjectedTokensStmtClass:

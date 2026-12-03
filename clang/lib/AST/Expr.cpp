@@ -2687,6 +2687,11 @@ bool Expr::isUnusedResultAWarning(const Expr *&WarnE, SourceLocation &Loc,
   case ParenExprClass:
     return cast<ParenExpr>(this)->getSubExpr()->
       isUnusedResultAWarning(WarnE, Loc, R1, R2, Ctx);
+  case CXXSpliceExprClass:
+  case CXXMemberSpliceExprClass:
+    if (const Expr *Semantic = cast<CXXSpliceBaseExpr>(this)->getSemanticExpr())
+      return Semantic->isUnusedResultAWarning(WarnE, Loc, R1, R2, Ctx);
+    break;
   case GenericSelectionExprClass:
     return cast<GenericSelectionExpr>(this)->getResultExpr()->
       isUnusedResultAWarning(WarnE, Loc, R1, R2, Ctx);
@@ -3116,11 +3121,13 @@ Expr *Expr::IgnoreCasts() {
 }
 
 Expr *Expr::IgnoreImplicit() {
-  return IgnoreExprNodes(this, IgnoreImplicitSingleStep);
+  return IgnoreExprNodes(this, IgnoreImplicitSingleStep,
+                         IgnoreSplicesSingleStep);
 }
 
 Expr *Expr::IgnoreImplicitAsWritten() {
-  return IgnoreExprNodes(this, IgnoreImplicitAsWrittenSingleStep);
+  return IgnoreExprNodes(this, IgnoreImplicitAsWrittenSingleStep,
+                         IgnoreSplicesSingleStep);
 }
 
 Expr *Expr::IgnoreParens() {
@@ -3528,6 +3535,11 @@ bool Expr::isConstantInitializer(ASTContext &Ctx, bool IsForRef,
   case ParenExprClass:
     return cast<ParenExpr>(this)->getSubExpr()
       ->isConstantInitializer(Ctx, IsForRef, Culprit);
+  case CXXSpliceExprClass:
+  case CXXMemberSpliceExprClass:
+    if (const Expr *Semantic = cast<CXXSpliceBaseExpr>(this)->getSemanticExpr())
+      return Semantic->isConstantInitializer(Ctx, IsForRef, Culprit);
+    break;
   case GenericSelectionExprClass:
     return cast<GenericSelectionExpr>(this)->getResultExpr()
       ->isConstantInitializer(Ctx, IsForRef, Culprit);
@@ -3742,9 +3754,13 @@ bool Expr::HasSideEffects(const ASTContext &Ctx,
 #include "clang/AST/StmtNodes.inc"
     llvm_unreachable("unexpected Expr kind");
 
-  case DependentScopeDeclRefExprClass:
   case CXXSpliceExprClass:
-  case CXXDependentMemberSpliceExprClass:
+  case CXXMemberSpliceExprClass:
+    if (const Expr *Semantic = cast<CXXSpliceBaseExpr>(this)->getSemanticExpr())
+      return Semantic->HasSideEffects(Ctx, IncludePossibleEffects);
+    return IncludePossibleEffects;
+
+  case DependentScopeDeclRefExprClass:
   case DependentTemplateIdExprClass:
   case CXXUnresolvedConstructExprClass:
   case CXXDependentScopeMemberExprClass:

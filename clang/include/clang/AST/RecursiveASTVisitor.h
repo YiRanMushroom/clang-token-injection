@@ -2965,13 +2965,20 @@ DEF_TRAVERSE_STMT(CXXReflectExpr, {
   }
 })
 
-// C++26 splices: the operand (and the object expression of a member splice)
-// are children; template arguments are traversed here.
+// C++26 splices. The children are the semantic form of a resolved splice, or
+// the operand (and the object expression of a member splice) of a dependent
+// one; the operand of a resolved splice and the template arguments are
+// traversed here, so that tools see the splice as written.
 DEF_TRAVERSE_STMT(CXXSpliceExpr, {
-  for (const TemplateArgumentLoc &Arg : S->getSplice()->template_arguments())
-    TRY_TO(TraverseTemplateArgumentLoc(Arg));
+  if (S->isResolved() && S->getOperand())
+    TRY_TO(TraverseStmt(S->getOperand()));
+  if (S->getSplice())
+    for (const TemplateArgumentLoc &Arg : S->getSplice()->template_arguments())
+      TRY_TO(TraverseTemplateArgumentLoc(Arg));
 })
-DEF_TRAVERSE_STMT(CXXDependentMemberSpliceExpr, {
+DEF_TRAVERSE_STMT(CXXMemberSpliceExpr, {
+  if (S->isResolved())
+    TRY_TO(TraverseStmt(S->getOperand()));
   for (const TemplateArgumentLoc &Arg : S->getSplice()->template_arguments())
     TRY_TO(TraverseTemplateArgumentLoc(Arg));
 })

@@ -134,8 +134,6 @@ static Cl::Kinds ClassifyInternal(ASTContext &Ctx, const Expr *E) {
   case Expr::DependentCoawaitExprClass:
   case Expr::CXXDependentScopeMemberExprClass:
   case Expr::DependentScopeDeclRefExprClass:
-  case Expr::CXXSpliceExprClass:
-  case Expr::CXXDependentMemberSpliceExprClass:
     // ObjC instance variables are lvalues
     // FIXME: ObjC++0x might have different rules
   case Expr::ObjCIvarRefExprClass:
@@ -345,6 +343,14 @@ static Cl::Kinds ClassifyInternal(ASTContext &Ctx, const Expr *E) {
     //   whether the expression is an lvalue.
   case Expr::ParenExprClass:
     return ClassifyInternal(Ctx, cast<ParenExpr>(E)->getSubExpr());
+
+    // A resolved C++26 splice is its semantic form; a dependent one is
+    // classified as an lvalue, like an unresolved lookup.
+  case Expr::CXXSpliceExprClass:
+  case Expr::CXXMemberSpliceExprClass:
+    if (const Expr *Semantic = cast<CXXSpliceBaseExpr>(E)->getSemanticExpr())
+      return ClassifyInternal(Ctx, Semantic);
+    return Cl::CL_LValue;
 
     // C11 6.5.1.1p4: [A generic selection] is an lvalue, a function designator,
     // or a void expression if its result expression is, respectively, an

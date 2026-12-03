@@ -2753,11 +2753,14 @@ static void printSplice(raw_ostream &OS, const SpliceSpecifier *S,
 }
 
 void StmtPrinter::VisitCXXSpliceExpr(CXXSpliceExpr *S) {
+  if (S->isSynthetic()) {
+    PrintExpr(S->getSemanticExpr());
+    return;
+  }
   printSplice(OS, S->getSplice(), S->getTemplateKWLoc(), *this, Policy);
 }
 
-void StmtPrinter::VisitCXXDependentMemberSpliceExpr(
-    CXXDependentMemberSpliceExpr *S) {
+void StmtPrinter::VisitCXXMemberSpliceExpr(CXXMemberSpliceExpr *S) {
   PrintExpr(S->getBase());
   OS << (S->isArrow() ? "->" : ".");
   printSplice(OS, S->getSplice(), S->getTemplateKWLoc(), *this, Policy);

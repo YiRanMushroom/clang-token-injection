@@ -13841,7 +13841,7 @@ ExprResult TreeTransform<Derived>::TransformCXXReflectExpr(CXXReflectExpr *E) {
 // C++26 splices. Adapted from clang-p2996 as rebased onto trunk by Barry
 // Revzin (brevzin/llvm-project, branch compiler-explorer/barry, commit
 // 954c3dae, clang/lib/Sema/TreeTransform.h TransformSpliceSpecifier,
-// TransformCXXSpliceExpr, TransformCXXDependentMemberSpliceExpr).
+// TransformCXXSpliceExpr, TransformCXXMemberSpliceExpr).
 
 template <typename Derived>
 SpliceSpecifier *
@@ -13884,8 +13884,8 @@ ExprResult TreeTransform<Derived>::TransformCXXSpliceExpr(CXXSpliceExpr *E) {
 }
 
 template <typename Derived>
-ExprResult TreeTransform<Derived>::TransformCXXDependentMemberSpliceExpr(
-    CXXDependentMemberSpliceExpr *E) {
+ExprResult TreeTransform<Derived>::TransformCXXMemberSpliceExpr(
+    CXXMemberSpliceExpr *E) {
   ExprResult Base = getDerived().TransformExpr(E->getBase());
   if (Base.isInvalid())
     return ExprError();
