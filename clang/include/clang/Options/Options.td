@@ -4277,7 +4277,9 @@ def fti_test_hooks : Flag<["-"], "fti-test-hooks">,
 // (with or without -freflection, which only enables the spelling), and not
 // for a name that no splice could replace with the same meaning (an overload
 // set or a possible implicit member reference as the operand of '&': a splice
-// designates one entity). A test that fails only
+// designates one entity), and not where a real splice is ill-formed (a
+// SpliceProhibitedScope is active: an attribute argument that names a
+// declaration). A test that fails only
 // under the option then always shows a real look-through gap, never an
 // artefact of wrapping a name that no splice could replace.
 def fsplice_wrap_stress : Flag<["-"], "fsplice-wrap-stress">,

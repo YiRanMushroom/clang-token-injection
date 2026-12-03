@@ -31,6 +31,7 @@
 #include "clang/Sema/SemaCodeCompletion.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
+#include "clang/Sema/SemaReflection.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/StringSwitch.h"
@@ -322,15 +323,27 @@ static bool attributeHasIdentifierArg(const llvm::Triple &T,
 }
 
 /// Determine whether the given attribute has string arguments.
-static ParsedAttributeArgumentsProperties
-attributeStringLiteralListArg(const llvm::Triple &T, const IdentifierInfo &II,
-                              ParsedAttr::Syntax Syntax,
-                              IdentifierInfo *ScopeName) {
+static uint32_t attributeStringLiteralListArg(const llvm::Triple &T,
+                                              const IdentifierInfo &II,
+                                              ParsedAttr::Syntax Syntax,
+                                              IdentifierInfo *ScopeName) {
 #define CLANG_ATTR_STRING_LITERAL_ARG_LIST
   return llvm::StringSwitch<uint32_t>(normalizeAttrName(II.getName()))
 #include "clang/Parse/AttrParserStringSwitches.inc"
       .Default(0);
 #undef CLANG_ATTR_STRING_LITERAL_ARG_LIST
+}
+
+/// The arguments of the given attribute that name a declaration.
+static uint32_t attributeDeclArgList(const llvm::Triple &T,
+                                     const IdentifierInfo &II,
+                                     ParsedAttr::Syntax Syntax,
+                                     IdentifierInfo *ScopeName) {
+#define CLANG_ATTR_DECL_ARG_LIST
+  return llvm::StringSwitch<uint32_t>(normalizeAttrName(II.getName()))
+#include "clang/Parse/AttrParserStringSwitches.inc"
+      .Default(0);
+#undef CLANG_ATTR_DECL_ARG_LIST
 }
 
 /// Determine whether the given attribute has a variadic identifier argument.
@@ -459,6 +472,14 @@ bool Parser::ParseAttributeArgumentList(
   bool SawError = false;
   while (true) {
     ExprResult Expr;
+    // An argument that names a declaration is written as a name: a splice
+    // in it is ill-formed (as GCC, whose 'cleanup' takes an identifier), and
+    // -fsplice-wrap-stress does not wrap the name.
+    std::optional<SemaReflection::SpliceProhibitedScope> NoSplice;
+    if (ArgsProperties.isDeclArg(Arg))
+      NoSplice.emplace(Actions.Reflection(),
+                       Actions.PDiag(diag::err_splice_in_attr_decl_arg)
+                           << &AttrName << Arg + 1);
     if (ArgsProperties.isStringLiteralArg(Arg)) {
       Expr = ParseUnevaluatedStringInAttribute(AttrName);
     } else if (getLangOpts().CPlusPlus11 && Tok.is(tok::l_brace)) {
@@ -608,9 +629,11 @@ unsigned Parser::ParseAttributeArgsCommon(
               EK_AttrArgument);
 
       ExprVector ParsedExprs;
-      ParsedAttributeArgumentsProperties ArgProperties =
+      ParsedAttributeArgumentsProperties ArgProperties(
           attributeStringLiteralListArg(getTargetInfo().getTriple(), *AttrName,
-                                        Form.getSyntax(), ScopeName);
+                                        Form.getSyntax(), ScopeName),
+          attributeDeclArgList(getTargetInfo().getTriple(), *AttrName,
+                               Form.getSyntax(), ScopeName));
       if (ParseAttributeArgumentList(*AttrName, ParsedExprs, ArgProperties,
                                      ArgExprs.size())) {
         SkipUntil(tok::r_paren, StopAtSemi);

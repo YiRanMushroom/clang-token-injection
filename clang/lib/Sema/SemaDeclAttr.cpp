@@ -24,6 +24,7 @@
 #include "clang/AST/DynamicRecursiveASTVisitor.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/Mangle.h"
 #include "clang/AST/Type.h"
 #include "clang/Basic/CharInfo.h"
@@ -1909,8 +1910,10 @@ static void handleRestrictAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
     return;
   }
 
-  // [[gnu::malloc(deallocator)]] with args specifies a deallocator function
-  Expr *DeallocE = AL.getArgAsExpr(0);
+  // [[gnu::malloc(deallocator)]] with args specifies a deallocator function.
+  // The argument is an expression: a splice designating the deallocator is
+  // accepted (as GCC; unlike 'cleanup', whose argument names a declaration).
+  Expr *DeallocE = IgnoreSplices(AL.getArgAsExpr(0));
   SourceLocation DeallocLoc = DeallocE->getExprLoc();
   FunctionDecl *DeallocFD = nullptr;
   DeclarationNameInfo DeallocNI;

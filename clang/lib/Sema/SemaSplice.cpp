@@ -46,9 +46,21 @@ using namespace clang;
 // Splice-specifiers
 //===----------------------------------------------------------------------===//
 
+bool SemaReflection::diagnoseProhibitedSplice(SourceLocation Loc) {
+  if (!SpliceProhibition)
+    return false;
+  Diag(Loc, *SpliceProhibition);
+  return true;
+}
+
+// The parser's entry points: a splice it reads inside a SpliceProhibitedScope
+// is diagnosed here (template instantiation rebuilds splices through
+// BuildSpliceSpecifier, outside any such scope).
 SpliceSpecifier *SemaReflection::ActOnSpliceSpecifier(SourceLocation LSpliceLoc,
                                                       Expr *Operand,
                                                       SourceLocation RSpliceLoc) {
+  if (diagnoseProhibitedSplice(LSpliceLoc))
+    return nullptr;
   return BuildSpliceSpecifier(LSpliceLoc, Operand, RSpliceLoc, nullptr);
 }
 
@@ -56,6 +68,8 @@ SpliceSpecifier *SemaReflection::ActOnSpliceSpecifier(
     SourceLocation LSpliceLoc, Expr *Operand, SourceLocation RSpliceLoc,
     SourceLocation LAngleLoc, ASTTemplateArgsPtr TemplateArgs,
     SourceLocation RAngleLoc) {
+  if (diagnoseProhibitedSplice(LSpliceLoc))
+    return nullptr;
   TemplateArgumentListInfo Args(LAngleLoc, RAngleLoc);
   SemaRef.translateTemplateArguments(TemplateArgs, Args);
   return BuildSpliceSpecifier(
@@ -260,7 +274,7 @@ Expr *SemaReflection::RebuildSplice(CXXSpliceBaseExpr *E, Expr *Semantic) {
 }
 
 bool SemaReflection::canWriteSplice() const {
-  return getLangOpts().CPlusPlus;
+  return getLangOpts().CPlusPlus && !SpliceProhibition;
 }
 
 // The synthetic node is semantically the bare expression (same lookup,

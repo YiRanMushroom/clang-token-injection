@@ -153,9 +153,29 @@ public:
   /// transformations of the semantic form, e.g. overload resolution).
   Expr *RebuildSplice(CXXSpliceBaseExpr *E, Expr *Semantic);
 
+  /// Marks source where a splice is ill-formed although the language has
+  /// splices (an attribute argument that names a declaration): while it is
+  /// active, a splice-specifier the parser reads is diagnosed with \p PD,
+  /// and canWriteSplice() is false.
+  class SpliceProhibitedScope {
+  public:
+    SpliceProhibitedScope(SemaReflection &S, PartialDiagnostic PD)
+        : S(S), PD(std::move(PD)), Prev(S.SpliceProhibition) {
+      S.SpliceProhibition = &this->PD;
+    }
+    ~SpliceProhibitedScope() { S.SpliceProhibition = Prev; }
+    SpliceProhibitedScope(const SpliceProhibitedScope &) = delete;
+    SpliceProhibitedScope &operator=(const SpliceProhibitedScope &) = delete;
+
+  private:
+    SemaReflection &S;
+    PartialDiagnostic PD;
+    const PartialDiagnostic *Prev;
+  };
+
   /// Whether a splice could be written where the parser is: the language
   /// has splices (C++; -freflection only enables their spelling, the
-  /// semantic paths are the same).
+  /// semantic paths are the same) and no SpliceProhibitedScope is active.
   bool canWriteSplice() const;
 
   /// -fsplice-wrap-stress: a name expression the parser has built (an
@@ -167,6 +187,13 @@ public:
                                    bool IsAddressOfOperand = false);
 
 private:
+  /// The diagnostic of the innermost active SpliceProhibitedScope.
+  const PartialDiagnostic *SpliceProhibition = nullptr;
+
+  /// Diagnoses a splice-specifier at \p Loc read inside a
+  /// SpliceProhibitedScope; returns true if it did.
+  bool diagnoseProhibitedSplice(SourceLocation Loc);
+
   /// The expression a non-dependent splice designates (the semantic form of
   /// its CXXSpliceExpr).
   ExprResult buildSpliceSemantic(SourceLocation TemplateKWLoc,
