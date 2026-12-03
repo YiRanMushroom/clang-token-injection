@@ -14,22 +14,16 @@
 
 using namespace clang;
 
-/// The consumer while a checkpoint is open: keeps each diagnostic.
-class DiagnosticCheckpoint::Buffer final : public DiagnosticConsumer {
-public:
-  std::vector<StoredDiagnostic> Diags;
-
-  void HandleDiagnostic(DiagnosticsEngine::Level Level,
-                        const Diagnostic &Info) override {
-    DiagnosticConsumer::HandleDiagnostic(Level, Info);
-    Diags.emplace_back(Level, Info);
-  }
-};
+void DiagnosticCheckpoint::Buffer::HandleDiagnostic(
+    DiagnosticsEngine::Level Level, const Diagnostic &Info) {
+  DiagnosticConsumer::HandleDiagnostic(Level, Info);
+  Diags.emplace_back(Level, Info);
+}
 
 DiagnosticCheckpoint::DiagnosticCheckpoint(DiagnosticsEngine &Diags)
-    : Diags(Diags), Buf(std::make_unique<Buffer>()), Prev(Diags.getClient()),
-      PrevOwner(Diags.takeClient()), Saved(Diags.getErrorState()) {
-  Diags.setClient(Buf.get(), /*ShouldOwnClient=*/false);
+    : Diags(Diags), Prev(Diags.getClient()), PrevOwner(Diags.takeClient()),
+      Saved(Diags.getErrorState()) {
+  Diags.setClient(&Buf, /*ShouldOwnClient=*/false);
 }
 
 DiagnosticCheckpoint::~DiagnosticCheckpoint() {
@@ -38,11 +32,11 @@ DiagnosticCheckpoint::~DiagnosticCheckpoint() {
 }
 
 ArrayRef<StoredDiagnostic> DiagnosticCheckpoint::held() const {
-  return Buf->Diags;
+  return Buf.Diags;
 }
 
 bool DiagnosticCheckpoint::hasError() const {
-  for (const StoredDiagnostic &D : Buf->Diags)
+  for (const StoredDiagnostic &D : Buf.Diags)
     if (D.getLevel() >= DiagnosticsEngine::Error)
       return true;
   return false;
@@ -50,7 +44,7 @@ bool DiagnosticCheckpoint::hasError() const {
 
 std::string DiagnosticCheckpoint::errorText() const {
   std::string Text;
-  for (const StoredDiagnostic &D : Buf->Diags) {
+  for (const StoredDiagnostic &D : Buf.Diags) {
     if (D.getLevel() < DiagnosticsEngine::Error)
       continue;
     if (!Text.empty())
@@ -62,7 +56,7 @@ std::string DiagnosticCheckpoint::errorText() const {
 
 void DiagnosticCheckpoint::close() {
   assert(Open && "checkpoint closed twice");
-  assert(Diags.getClient() == Buf.get() &&
+  assert(Diags.getClient() == &Buf &&
          "checkpoints closed out of order, or the consumer was replaced");
   if (PrevOwner)
     Diags.setClient(PrevOwner.release(), /*ShouldOwnClient=*/true);
@@ -76,14 +70,14 @@ void DiagnosticCheckpoint::release() {
   // Report(StoredDiagnostic) counts warnings again; they were counted when
   // they were reported (errors are counted only then).
   unsigned NumWarnings = Diags.getNumWarnings();
-  for (const StoredDiagnostic &D : Buf->Diags)
+  for (const StoredDiagnostic &D : Buf.Diags)
     Diags.Report(D);
   Diags.setNumWarnings(NumWarnings);
-  Buf->Diags.clear();
+  Buf.Diags.clear();
 }
 
 void DiagnosticCheckpoint::drop() {
   close();
   Diags.setErrorState(Saved);
-  Buf->Diags.clear();
+  Buf.Diags.clear();
 }

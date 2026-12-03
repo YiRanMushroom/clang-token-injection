@@ -36,32 +36,44 @@ EffectJournal::~EffectJournal() {
 }
 
 unsigned EffectJournal::openFrame() {
-  Frames.emplace_back();
+  Frames.emplace_back(S.getDiagnostics());
   return Frames.size() - 1;
 }
 
 void EffectJournal::closeFrame(unsigned Depth, bool Commit) {
   assert(Depth + 1 == Frames.size() && "evaluation frames must nest");
   (void)Depth;
-  Frame F = Frames.pop_back_val();
+  Frame &F = Frames.back();
   if (Commit) {
+    F.Diagnostics.release();
+    SmallVector<std::unique_ptr<JournalEntry>, 2> Entries =
+        std::move(F.Entries);
+    Frames.pop_back();
     if (!Frames.empty())
-      for (std::unique_ptr<JournalEntry> &E : F)
-        Frames.back().push_back(std::move(E));
+      for (std::unique_ptr<JournalEntry> &E : Entries)
+        Frames.back().Entries.push_back(std::move(E));
     return;
   }
-  for (std::unique_ptr<JournalEntry> &E : llvm::reverse(F))
+  for (std::unique_ptr<JournalEntry> &E : llvm::reverse(F.Entries))
     E->undo(S);
+  // Only what an undone effect reported is withdrawn: a frame without
+  // entries keeps its diagnostics (an error of an instantiation done during
+  // the evaluation is not undone and must not disappear).
+  if (!F.Entries.empty() && S.isSFINAEContext())
+    F.Diagnostics.drop();
+  else
+    F.Diagnostics.release();
+  Frames.pop_back();
 }
 
 unsigned EffectJournal::record(std::unique_ptr<JournalEntry> E) {
   assert(hasOpenFrame() && "effects are recorded in an evaluation frame");
-  Frames.back().push_back(std::move(E));
-  return Frames.back().size() - 1;
+  Frames.back().Entries.push_back(std::move(E));
+  return Frames.back().Entries.size() - 1;
 }
 
 JournalEntry &EffectJournal::getEntry(unsigned Index) {
-  return *Frames.back()[Index];
+  return *Frames.back().Entries[Index];
 }
 
 uint64_t EffectJournal::testCount(int64_t Key) { return ++Counters[Key]; }

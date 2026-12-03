@@ -16,8 +16,10 @@
 #define LLVM_CLANG_SEMA_EFFECTJOURNAL_H
 
 #include "clang/AST/TokenInjectionSema.h"
+#include "clang/Sema/DiagnosticCheckpoint.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
+#include <deque>
 #include <memory>
 
 namespace clang {
@@ -41,12 +43,17 @@ public:
   explicit EffectJournal(Sema &S);
   ~EffectJournal() override;
 
-  /// Opens the frame of a new evaluation and returns its depth.
+  /// Opens the frame of a new evaluation and returns its depth. The frame
+  /// holds the diagnostics reported while it is open (a DiagnosticCheckpoint).
   unsigned openFrame();
 
-  /// Closes the innermost frame, of depth \p Depth. If \p Commit, its entries
-  /// join the enclosing frame, or become permanent if there is none;
-  /// otherwise they are undone in reverse order.
+  /// Closes the innermost frame, of depth \p Depth. If \p Commit, its
+  /// diagnostics are released (to the enclosing frame, if any) and its
+  /// entries join the enclosing frame, or become permanent if there is none.
+  /// Otherwise its entries are undone in reverse order; then, if it had
+  /// entries and Sema is in a SFINAE context, its diagnostics are dropped
+  /// with the error state they caused (a speculative parse that failed
+  /// leaves nothing), else they are released.
   void closeFrame(unsigned Depth, bool Commit);
 
   /// Records an effect that has been applied in the innermost frame. Returns
@@ -66,10 +73,15 @@ public:
                       SourceLocation Loc) override;
 
 private:
-  using Frame = SmallVector<std::unique_ptr<JournalEntry>, 2>;
+  struct Frame {
+    explicit Frame(DiagnosticsEngine &Diags) : Diagnostics(Diags) {}
+    SmallVector<std::unique_ptr<JournalEntry>, 2> Entries;
+    DiagnosticCheckpoint Diagnostics;
+  };
 
   Sema &S;
-  SmallVector<Frame, 4> Frames;
+  /// A deque: the open checkpoints must not move.
+  std::deque<Frame> Frames;
   llvm::DenseMap<int64_t, uint64_t> Counters;
 };
 
