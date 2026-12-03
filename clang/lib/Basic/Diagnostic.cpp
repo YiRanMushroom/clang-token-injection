@@ -17,6 +17,7 @@
 #include "clang/Basic/DiagnosticFrontend.h"
 #include "clang/Basic/DiagnosticIDs.h"
 #include "clang/Basic/DiagnosticOptions.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/IdentifierTable.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
@@ -662,6 +663,41 @@ void DiagnosticsEngine::Report(Level DiagLevel, const Diagnostic &Info) {
   }
 }
 
+/// Token injection: reports, after a diagnostic at \p Loc, a note for each
+/// level of the expansion chain of \p Loc that an injection made (the kinds
+/// of SrcMgr::ExpansionKind other than Macro), at the site of that level,
+/// from the innermost level outward. They are diagnostics of their own, so
+/// that -verify sees them, and reported here, so that they follow every
+/// diagnostic, the parser's and Sema's alike.
+static void reportTokenInjectionExpansions(DiagnosticsEngine &Diags,
+                                           SourceLocation Loc) {
+  if (!Loc.isMacroID() || !Diags.hasSourceManager())
+    return;
+  const SourceManager &SM = Diags.getSourceManager();
+  for (SourceLocation L = Loc; L.isMacroID();
+       L = SM.getImmediateMacroCallerLoc(L)) {
+    if (SM.isMacroArgExpansion(L))
+      continue;
+    const SrcMgr::ExpansionInfo &Expansion =
+        SM.getSLocEntry(SM.getFileID(L)).getExpansion();
+    if (!Expansion.isTokenInjectionExpansion())
+      continue;
+    SourceLocation Site = Expansion.getExpansionLocStart();
+    // A macro call name!(...): the site starts at the macro name.
+    StringRef Name;
+    if (Expansion.getKind() == SrcMgr::ExpansionKind::MacroCall) {
+      bool Invalid = false;
+      const char *Begin = SM.getCharacterData(SM.getSpellingLoc(Site), &Invalid);
+      const char *End = Begin;
+      while (!Invalid && (isAsciiIdentifierContinue(*End) || !isASCII(*End)))
+        ++End;
+      Name = StringRef(Begin, End - Begin);
+    }
+    Diags.Report(Site, diag::note_ti_expansion)
+        << unsigned(Expansion.getKind()) - 1 << Name;
+  }
+}
+
 /// ProcessDiag - This is the method used to report a diagnostic that is
 /// finally fully formed.
 bool DiagnosticsEngine::ProcessDiag(const DiagnosticBuilder &DiagBuilder) {
@@ -736,6 +772,8 @@ bool DiagnosticsEngine::ProcessDiag(const DiagnosticBuilder &DiagBuilder) {
 
   // Finally, report it.
   Report(DiagLevel, Info);
+  if (DiagID != diag::note_ti_expansion)
+    reportTokenInjectionExpansions(*this, Info.getLocation());
   return true;
 }
 
