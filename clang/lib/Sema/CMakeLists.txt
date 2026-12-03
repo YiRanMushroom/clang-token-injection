@@ -70,6 +70,7 @@ add_clang_library(clangSema
   SemaLambda.cpp
   SemaLookup.cpp
   SemaLoongArch.cpp
+  SemaMacroCall.cpp
   SemaMetaAccess.cpp
   SemaMetaAnnotations.cpp
   SemaMetaCommon.cpp
