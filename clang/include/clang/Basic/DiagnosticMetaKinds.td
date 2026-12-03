@@ -135,5 +135,12 @@ def metafn_cannot_annotate : Note<"cannot attach an annotation to %0">;
 // Group sections (G1-G6, R5, R7, R8, R12): append below, one section each.
 //===----------------------------------------------------------------------===//
 
+//===----------------------------------------------------------------------===//
+// G5: types, traits and layout.
+//===----------------------------------------------------------------------===//
+
+def note_meta_type_trait_not_applicable : Note<
+  "'std::meta::%0' cannot be applied to %1">;
+
 } // end of CategoryName
 } // end of Component "Meta"
