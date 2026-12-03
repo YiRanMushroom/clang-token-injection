@@ -216,6 +216,13 @@ static bool builtinIsSupported(const llvm::StringTable &Strings,
   /* Reflection unsupported */
   if (!LangOpts.Reflection && (BuiltinInfo.Langs & REFLECTION_LANG))
     return false;
+  /* Token injection unsupported */
+  if (!LangOpts.TokenInjection && (BuiltinInfo.Langs & TOKEN_INJECTION_LANG))
+    return false;
+  /* Token injection test hooks unsupported */
+  if (!LangOpts.TokenInjectionTestHooks &&
+      (BuiltinInfo.Langs & TI_TEST_HOOKS_LANG))
+    return false;
   return true;
 }
 
