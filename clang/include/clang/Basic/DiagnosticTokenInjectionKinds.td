@@ -12,6 +12,9 @@
 //
 //===----------------------------------------------------------------------===//
 
+// Warning groups of the component.
+def TokenInjectionLocations : DiagGroup<"token-injection-locations">;
+
 let Component = "TokenInjection" in {
 let CategoryName = "Token Injection Issue" in {
 
@@ -31,6 +34,11 @@ def err_ti_tokens_after_injected_expression : Error<
   "extra tokens after the injected expression">;
 def err_ti_unexpected_injected_token : Error<
   "unexpected token in injected tokens">;
+
+// Source locations of injected tokens.
+def warn_ti_injection_locations_exhausted : Warning<
+  "too many injected tokens; injected code is no longer traced in "
+  "diagnostics">, InGroup<TokenInjectionLocations>;
 
 // Test-only hooks (-fti-test-hooks).
 def err_ti_test_hook_failed : Error<"token injection test hook: %0">;
