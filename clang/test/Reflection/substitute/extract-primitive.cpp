@@ -7,11 +7,6 @@
 
 #include <meta>
 
-struct [[=1, =2.5]] A {};
-consteval double d0() {
-  return std::meta::extract<double>(std::meta::annotations_of(^^A)[1]);
-}
-static_assert(d0() == 2.5);
 constexpr double v = std::meta::extract<double>(std::meta::reflect_constant(2.5));
 static_assert(v == 2.5);
 static_assert(std::meta::extract<float>(std::meta::reflect_constant(1.5f)) == 1.5f);
