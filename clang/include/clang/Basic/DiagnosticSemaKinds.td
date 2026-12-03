@@ -8752,6 +8752,8 @@ def err_splice_scope_requires_template : Error<
 def err_splice_template_argument : Error<
   "unparenthesized splice expression cannot be used as a template argument">;
 def err_splice_unsupported : Error<"%0 is not supported yet">;
+def err_splice_in_attr_decl_arg : Error<
+  "%0 attribute argument %1 names a declaration and cannot contain a splice">;
 def err_static_illegal_in_new : Error<
   "the 'static' modifier for the array size is not legal in new expressions">;
 def err_array_new_needs_size : Error<
