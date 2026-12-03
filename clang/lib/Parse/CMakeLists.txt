@@ -29,6 +29,7 @@ add_clang_library(clangParse
   Parser.cpp
   ParseOpenACC.cpp
   ParseReflect.cpp
+  ParseSplice.cpp
 
   LINK_LIBS
   clangAST

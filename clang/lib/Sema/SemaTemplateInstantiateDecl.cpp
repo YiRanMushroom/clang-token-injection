@@ -9,6 +9,7 @@
 //
 //===----------------------------------------------------------------------===/
 
+#include "SemaMetaImpl.h"
 #include "TreeTransform.h"
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
@@ -147,6 +148,22 @@ static void instantiateDependentAlignedAttr(
       instantiateDependentAlignedAttr(S, TemplateArgs, Aligned, New, false);
     }
   }
+}
+
+static void instantiateCxx26AnnotationAttr(
+    Sema &S, const MultiLevelTemplateArgumentList &TemplateArgs,
+    const CXX26AnnotationAttr *Annotation, Decl *New) {
+  // A copy inherited from an earlier declaration of the template is not an
+  // annotation of this declaration (annotations_of skips such copies).
+  if (Annotation->isInherited())
+    return;
+  ExprResult Result = S.SubstExpr(Annotation->getArg(), TemplateArgs);
+  if (Result.isInvalid())
+    return;
+  // The checks and the evaluation of a non-dependent annotation.
+  if (CXX26AnnotationAttr *Annot =
+          buildCXX26AnnotationAttr(S, Result.get(), *Annotation))
+    New->addAttr(Annot);
 }
 
 static void instantiateDependentAssumeAlignedAttr(
@@ -927,6 +944,10 @@ void Sema::InstantiateAttrs(const MultiLevelTemplateArgumentList &TemplateArgs,
                             const Decl *Tmpl, Decl *New,
                             LateInstantiatedAttrVec *LateAttrs,
                             LocalInstantiationScope *OuterMostScope) {
+  // This function can be called more than once for the same specialization
+  // (llvm/llvm-project#138596): annotations are instantiated only the first
+  // time, so that they are not duplicated.
+  bool InstantiateAnnotations = !New->hasAttr<CXX26AnnotationAttr>();
   for (const auto *TmplAttr : Tmpl->attrs()) {
     if (!isRelevantAttr(*this, New, TmplAttr))
       continue;
@@ -935,6 +956,13 @@ void Sema::InstantiateAttrs(const MultiLevelTemplateArgumentList &TemplateArgs,
     const AlignedAttr *Aligned = dyn_cast<AlignedAttr>(TmplAttr);
     if (Aligned && Aligned->isAlignmentDependent()) {
       instantiateDependentAlignedAttr(*this, TemplateArgs, Aligned, New);
+      continue;
+    }
+
+    if (const auto *Cxx26Annotation = dyn_cast<CXX26AnnotationAttr>(TmplAttr)) {
+      if (InstantiateAnnotations)
+        instantiateCxx26AnnotationAttr(*this, TemplateArgs, Cxx26Annotation,
+                                       New);
       continue;
     }
 

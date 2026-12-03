@@ -2738,6 +2738,31 @@ void StmtPrinter::VisitCXXReflectExpr(CXXReflectExpr *S) {
   }
 }
 
+// C++26 splices.
+
+static void printSplice(raw_ostream &OS, const SpliceSpecifier *S,
+                        SourceLocation TemplateKWLoc, StmtPrinter &P,
+                        const PrintingPolicy &Policy) {
+  if (TemplateKWLoc.isValid())
+    OS << "template ";
+  OS << "[:";
+  P.Visit(S->getOperand());
+  OS << ":]";
+  if (S->isSpecialization())
+    printTemplateArgumentList(OS, S->template_arguments(), Policy);
+}
+
+void StmtPrinter::VisitCXXSpliceExpr(CXXSpliceExpr *S) {
+  printSplice(OS, S->getSplice(), S->getTemplateKWLoc(), *this, Policy);
+}
+
+void StmtPrinter::VisitCXXDependentMemberSpliceExpr(
+    CXXDependentMemberSpliceExpr *S) {
+  PrintExpr(S->getBase());
+  OS << (S->isArrow() ? "->" : ".");
+  printSplice(OS, S->getSplice(), S->getTemplateKWLoc(), *this, Policy);
+}
+
 // Token injection.
 
 void StmtPrinter::VisitInjectedTokensStmt(InjectedTokensStmt *Node) {

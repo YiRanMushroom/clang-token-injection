@@ -1,0 +1,30 @@
+// A minimal <tuple> for the tests of std::meta::tuple_size and tuple_element.
+#ifndef TEST_TUPLE
+#define TEST_TUPLE
+
+#include <type_traits>
+
+namespace std {
+template <class... _Tp> class tuple {};
+
+template <class _Tp> struct tuple_size;
+template <class _Tp> struct tuple_size<const _Tp> {
+  static constexpr size_t value = tuple_size<_Tp>::value;
+};
+template <class... _Tp> struct tuple_size<tuple<_Tp...>> {
+  static constexpr size_t value = sizeof...(_Tp);
+};
+template <class _Tp> inline constexpr size_t tuple_size_v = tuple_size<_Tp>::value;
+
+template <size_t _Ip, class _Tp> struct tuple_element;
+template <size_t _Ip, class _Tp> struct tuple_element<_Ip, const _Tp> {
+  using type = const typename tuple_element<_Ip, _Tp>::type;
+};
+template <size_t _Ip, class... _Tp> struct tuple_element<_Ip, tuple<_Tp...>> {
+  using type = __type_pack_element<_Ip, _Tp...>;
+};
+template <size_t _Ip, class _Tp>
+using tuple_element_t = typename tuple_element<_Ip, _Tp>::type;
+} // namespace std
+
+#endif

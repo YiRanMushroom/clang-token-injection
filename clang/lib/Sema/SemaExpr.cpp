@@ -19246,11 +19246,14 @@ static void RemoveNestedImmediateInvocation(
       return Base::TransformExpr(E->getSubExpr());
     }
     /// Base::TransformImplicitCastExpr transforms getSubExprAsWritten(), which
-    /// skips a ConstantExpr below the cast (a full-expression): handle it here.
-    /// Otherwise a nested immediate invocation under an implicit conversion
-    /// stays a candidate and is evaluated twice, on its own and inside the
-    /// outer one, its effects applied twice; and an invocation evaluated by a
-    /// narrowing check loses its value.
+    /// skips a ConstantExpr below the cast (a full-expression). Such a nested
+    /// immediate invocation stays a candidate and is evaluated on its own, as
+    /// upstream does (its errors are reported there: heap allocations that
+    /// escape it, uninitialized subobjects). But it must not be unwrapped in
+    /// the outer invocation either: the outer evaluation would run it again,
+    /// applying its effects twice, and an invocation evaluated by a narrowing
+    /// check would lose its value. Keep the cast and the ConstantExpr as they
+    /// are: once evaluated, the outer evaluation reads its value.
     ExprResult TransformImplicitCastExpr(ImplicitCastExpr *E) {
       Expr *Sub = E->getSubExpr();
       while (true) {
@@ -19265,7 +19268,7 @@ static void RemoveNestedImmediateInvocation(
       }
       if (auto *CE = dyn_cast<ConstantExpr>(Sub);
           CE && CE->isImmediateInvocation())
-        return TransformConstantExpr(CE);
+        return E;
       return Base::TransformImplicitCastExpr(E);
     }
     /// Base::TransfromCXXOperatorCallExpr doesn't traverse the callee so

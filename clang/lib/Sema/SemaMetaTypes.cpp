@@ -20,13 +20,41 @@
 
 using namespace clang;
 
+namespace {
+/// Runs a tentative Sema action quietly: under a SFINAE trap, with every
+/// diagnostic suppressed, since some errors of type traits are not SFINAE
+/// errors (an incomplete type where the trait needs a complete one is
+/// NoSFINAE) and would otherwise be reported as errors of the program. Any
+/// error, reported or not, makes the action fail.
+class QuietTrap {
+  Sema::SFINAETrap Trap;
+  DiagnosticsEngine &Diags;
+  DiagnosticErrorTrap Errors;
+  bool PrevSuppress;
+
+public:
+  explicit QuietTrap(Sema &S)
+      : Trap(S), Diags(S.getDiagnostics()), Errors(Diags),
+        PrevSuppress(Diags.getSuppressAllDiagnostics()) {
+    Diags.setSuppressAllDiagnostics(true);
+  }
+  ~QuietTrap() { Diags.setSuppressAllDiagnostics(PrevSuppress); }
+  QuietTrap(const QuietTrap &) = delete;
+  QuietTrap &operator=(const QuietTrap &) = delete;
+
+  bool failed() const {
+    return Trap.hasErrorOccurred() || Errors.hasErrorOccurred();
+  }
+};
+} // namespace
+
 bool clang::checkMetaTypesCall(Sema &S, unsigned BuiltinID, CallExpr *TheCall,
                                bool &Handled) {
   return false;
 }
 
 // The trait is built as the corresponding __is_* / __has_* expression would
-// be, in a SFINAE context: an ill-formed use (an incomplete type where the
+// be, quietly (QuietTrap): an ill-formed use (an incomplete type where the
 // trait needs a complete one) is an error of the metafunction call, not of
 // the program.
 std::optional<bool> MetaSemaImpl::evaluateTypeTrait(TypeTrait Kind,
@@ -35,9 +63,9 @@ std::optional<bool> MetaSemaImpl::evaluateTypeTrait(TypeTrait Kind,
   SmallVector<TypeSourceInfo *, 4> TInfos;
   for (QualType T : Args)
     TInfos.push_back(S.Context.getTrivialTypeSourceInfo(T, Loc));
-  Sema::SFINAETrap Trap(S);
+  QuietTrap Trap(S);
   ExprResult R = S.BuildTypeTrait(Kind, Loc, TInfos, Loc);
-  if (R.isInvalid() || Trap.hasErrorOccurred())
+  if (R.isInvalid() || Trap.failed())
     return std::nullopt;
   const auto *TTE = cast<TypeTraitExpr>(R.get());
   if (TTE->isValueDependent())
@@ -49,9 +77,9 @@ std::optional<bool> MetaSemaImpl::evaluateTypeTrait(TypeTrait Kind,
 // context (make_signed of bool is ill-formed, say).
 QualType MetaSemaImpl::transformType(UnaryTransformType::UTTKind Kind,
                                      QualType T, SourceLocation Loc) {
-  Sema::SFINAETrap Trap(S);
+  QuietTrap Trap(S);
   QualType R = S.BuildUnaryTransformType(T, Kind, Loc);
-  if (R.isNull() || Trap.hasErrorOccurred())
+  if (R.isNull() || Trap.failed())
     return QualType();
   return R;
 }

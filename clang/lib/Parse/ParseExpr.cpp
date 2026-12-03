@@ -1233,6 +1233,33 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     AllowSuffix = false;
     Res = ParseUnaryExprOrTypeTraitExpression();
     break;
+  case tok::kw_template:
+    // C++26: 'template [: r :]' and 'template [: r :]<args>' are
+    // splice-expressions.
+    if (getLangOpts().Reflection && NextToken().is(tok::l_splice)) {
+      SourceLocation TemplateKWLoc = ConsumeToken();
+      if (ParseSpliceSpecifier(/*TryParseSpecialization=*/true))
+        return ExprError();
+      Res = ParseCXXSpliceAsExpr(TemplateKWLoc, isAddressOfOperand);
+      break;
+    }
+    NotCastExpr = true;
+    return ExprError();
+
+  case tok::l_splice: // C++26 splice-expression '[: r :]'
+    if (ParseSpliceSpecifier())
+      return ExprError();
+    [[fallthrough]];
+  case tok::annot_splice:
+    if (NextToken().is(tok::coloncolon)) {
+      // FIXME (R2B): splice-scope-specifiers.
+      Diag(Tok, diag::err_splice_scope_unsupported);
+      ConsumeAnnotationToken();
+      return ExprError();
+    }
+    Res = ParseCXXSpliceAsExpr(SourceLocation(), isAddressOfOperand);
+    break;
+
   case tok::caretcaret: {
     if (!getLangOpts().Reflection) {
       NotCastExpr = true;
@@ -1980,6 +2007,15 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
             cutOffParsing();
             return ExprError();
           }
+          break;
+        }
+        // C++26: a member named by a splice ('obj.[: r :]',
+        // 'p->template [: r :]<args>').
+        if (getLangOpts().Reflection &&
+            (Tok.is(tok::l_splice) ||
+             (Tok.is(tok::kw_template) && NextToken().is(tok::l_splice)))) {
+          LHS = ParseCXXMemberSpliceExpr(LHS.get(), OpLoc,
+                                         OpKind == tok::arrow);
           break;
         }
         ParseOptionalCXXScopeSpecifier(

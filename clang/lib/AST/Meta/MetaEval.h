@@ -399,7 +399,12 @@ enum class MemberQuery : unsigned {
                             ///< members
   Enumerators = 5,          ///< enumerators_of (no access context)
   TemplateArguments = 6,    ///< template_arguments_of (no access context)
-  Last = TemplateArguments
+  Parameters = 7,           ///< parameters_of (R8, MetaParams.cpp; no access
+                            ///< context)
+  Annotations = 8,          ///< annotations_of (R7, MetaAnnotations.cpp); the
+                            ///< scope argument is the type of
+                            ///< annotations_of_with_type (null: all)
+  Last = Annotations
 };
 
 /// Appends to \p Out the reflections that query \p Q yields for \p R in the
@@ -459,6 +464,43 @@ bool extractValue(MetaContext &Ctx, QualType T, ReflectionValue R,
 /// be the value of a constant template argument.
 bool reflectConstant(MetaContext &Ctx, QualType T, const APValue &V,
                      ReflectionValue &Result);
+
+//===----------------------------------------------------------------------===//
+// R8: function parameters (MetaParams.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Appends to \p Out what parameters_of(\p R) yields
+/// ([meta.reflection.queries]): the parameters of the function \p R
+/// reflects (those of its first declaration, so that the reflection of a
+/// parameter does not depend on the declaration it came from), or the types
+/// in the parameter-type-list of the function type \p R reflects. Fails the
+/// evaluation if \p R is neither.
+bool gatherParameters(MetaContext &Ctx, ReflectionValue R,
+                      SmallVectorImpl<ReflectionValue> &Out);
+
+//===----------------------------------------------------------------------===//
+// R7: annotations (MetaAnnotations.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Appends to \p Out what annotations_of(\p R) yields
+/// ([meta.reflection.annotation]): the annotations of every declaration of
+/// the entity \p R represents (for a function parameter, of its declaration
+/// in every declaration of its function), in the order of their declarations.
+/// If \p Type is not null, annotations_of_with_type(\p R, \p Type): only the
+/// annotations whose type is that type, cv ignored. Fails the evaluation if
+/// \p R is not a type, type alias, variable, function, function parameter,
+/// namespace, enumerator, direct base class relationship or non-static data
+/// member, or \p Type is not a complete type.
+bool gatherAnnotations(MetaContext &Ctx, ReflectionValue R,
+                       ReflectionValue Type,
+                       SmallVectorImpl<ReflectionValue> &Out);
+
+/// Sets \p Result to constant_of(\p R) for the annotation \p R: the
+/// reflection of its underlying constant, as reflect_constant gives it (a
+/// value, or a template parameter object). type_of and extract of an
+/// annotation are those of this reflection.
+bool annotationConstant(MetaContext &Ctx, ReflectionValue R,
+                        ReflectionValue &Result);
 
 } // namespace meta
 } // namespace clang

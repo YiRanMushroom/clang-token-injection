@@ -1864,6 +1864,8 @@ void ExprEngine::Visit(const Stmt *S, ExplodedNode *Pred,
     // C++, OpenMP and ARC stuff we don't support yet.
     case Stmt::CXXDependentScopeMemberExprClass:
     case Stmt::CXXReflectExprClass:
+    case Stmt::CXXSpliceExprClass:
+    case Stmt::CXXDependentMemberSpliceExprClass:
     case Stmt::CXXTryStmtClass:
     case Stmt::CXXTokenSequenceExprClass:
     case Stmt::InjectedTokensStmtClass:
