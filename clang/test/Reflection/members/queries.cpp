@@ -170,8 +170,7 @@ enum class Opaque : int;
 static_assert(__builtin_meta_members_gather(nullptr, 0, ^^Inc, 0, info{}, info{})); // expected-error {{not an integral constant expression}} \
   // expected-note {{cannot introspect the members of an incomplete type}}
 static_assert(__builtin_meta_members_gather(nullptr, 0, ^^Col, 0, info{}, info{})); // expected-error {{not an integral constant expression}} \
-  // expected-note {{cannot introspect the members of a non-class type}} \
-  // expected-note {{did you mean to use 'enumerators_of'?}}
+  // expected-note {{cannot introspect the members of a non-class type}}
 static_assert(__builtin_meta_members_gather(nullptr, 0, ^^int, 1, info{}, info{})); // expected-error {{not an integral constant expression}} \
   // expected-note {{cannot introspect the bases of a non-class type}}
 static_assert(__builtin_meta_members_gather(nullptr, 0, ^^NS, 2, info{}, info{})); // expected-error {{not an integral constant expression}} \
