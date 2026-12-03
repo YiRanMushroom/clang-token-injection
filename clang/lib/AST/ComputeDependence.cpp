@@ -631,6 +631,14 @@ ExprDependence clang::computeDependence(DeclRefExpr *E, const ASTContext &Ctx) {
       if (Var->mightBeUsableInConstantExpressions(Ctx) &&
           Init->isValueDependent())
         Deps |= ExprDependence::ValueInstantiation;
+    } else if (isa<CXXExpansionStmtDecl>(Var->getDeclContext()) &&
+               Var->mightBeUsableInConstantExpressions(Ctx)) {
+      // The expansion variable of an expansion statement whose expansion
+      // initializer is type-dependent gets its initializer ('*iter') only at
+      // instantiation; until then its value depends on the expansion
+      // (a const or constexpr variable without an initializer is otherwise
+      // ill-formed).
+      Deps |= ExprDependence::ValueInstantiation;
     }
 
     // - it names a static data member that is a dependent member of the
