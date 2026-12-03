@@ -594,4 +594,8 @@ void profileAlignedAttr(const AlignedAttr &A, llvm::FoldingSetNodeID &ID,
 }
 } // namespace
 
+APValue CXX26AnnotationAttr::getValue() const {
+  return cast<ConstantExpr>(getArg())->getAPValueResult();
+}
+
 #include "clang/AST/AttrImpl.inc"

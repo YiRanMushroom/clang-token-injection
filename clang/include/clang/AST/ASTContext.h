@@ -241,6 +241,7 @@ struct QualTypeBoolInfo {
   }
 };
 
+class ReflectedAnnotation;
 class ReflectedBaseSpecifier;
 class ReflectedConstant;
 class ReflectedDataMemberSpec;
@@ -249,6 +250,7 @@ class ReflectedDataMemberSpec;
 /// referred to throughout the semantic analysis of a file.
 class ASTContext : public RefCountedBase<ASTContext> {
   friend class NestedNameSpecifier;
+  friend class ReflectedAnnotation;
   friend class ReflectedBaseSpecifier;
   friend class ReflectedConstant;
   friend class ReflectedDataMemberSpec;
@@ -256,6 +258,7 @@ class ASTContext : public RefCountedBase<ASTContext> {
   /// Uniqued operands of reflections (see AST/Reflection.h).
   mutable llvm::FoldingSet<ReflectedConstant> ReflectedConstants;
   mutable llvm::FoldingSet<ReflectedBaseSpecifier> ReflectedBaseSpecifiers;
+  mutable llvm::FoldingSet<ReflectedAnnotation> ReflectedAnnotations;
   mutable llvm::FoldingSet<ReflectedDataMemberSpec> ReflectedDataMemberSpecs;
 
   /// The number of types created so far, per type class.

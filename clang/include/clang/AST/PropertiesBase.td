@@ -624,6 +624,11 @@ def ReflectionKind : EnumPropertyType<"ReflectionKind">;
 let Class = PropertyTypeCase<APValue, "Reflection"> in {
   def : ReadHelper<[{
     ReflectionValue reflection = node.getReflection();
+    SmallVector<APValue, 2> memberSpecAnnots;
+    if (reflection.getKind() == ReflectionKind::DataMemberSpec)
+      for (ReflectionValue annot :
+           reflection.castAsDataMemberSpec()->getInfo().Annotations)
+        memberSpecAnnots.push_back(APValue(annot));
   }]>;
   def : Property<"reflectionKind", ReflectionKind> {
     let Read = [{ reflection.getKind() }];
@@ -683,9 +688,24 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
     let Conditional = [{ reflectionKind == ReflectionKind::DataMemberSpec }];
     let Read = [{ reflection.castAsDataMemberSpec()->getInfo().NoUniqueAddress }];
   }
-  def : Property<"reflectionAttr", Attr> {
+  // The underlying constants of the annotations (P3795R2), as reflections.
+  def : Property<"memberSpecAnnotations", Array<APValue>> {
+    let Conditional = [{ reflectionKind == ReflectionKind::DataMemberSpec }];
+    let Read = [{ memberSpecAnnots }];
+  }
+  // An annotation: where it is written (ReflectedAnnotation), so that the
+  // reader designates the same annotation, not a copy of its attribute.
+  def : Property<"annotationOwner", DeclRef> {
     let Conditional = [{ reflectionKind == ReflectionKind::Annotation }];
-    let Read = [{ reflection.castAsAnnotation() }];
+    let Read = [{ reflection.getAnnotationOperand()->getOwner() }];
+  }
+  def : Property<"annotationBaseIndex", UInt32> {
+    let Conditional = [{ reflectionKind == ReflectionKind::Annotation }];
+    let Read = [{ reflection.getAnnotationOperand()->getBaseIndex() }];
+  }
+  def : Property<"annotationOrdinal", UInt32> {
+    let Conditional = [{ reflectionKind == ReflectionKind::Annotation }];
+    let Read = [{ reflection.getAnnotationOperand()->getOrdinal() }];
   }
   def : Creator<[{
     switch (reflectionKind) {
@@ -719,11 +739,17 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
       info.Alignment = *memberSpecAlignment;
       info.BitWidth = *memberSpecBitWidth;
       info.NoUniqueAddress = *memberSpecNoUniqueAddress;
+      // ReflectedDataMemberSpec::get copies them into the ASTContext.
+      SmallVector<ReflectionValue, 2> annots;
+      for (const APValue &annot : *memberSpecAnnotations)
+        annots.push_back(annot.getReflection());
+      info.Annotations = annots;
       return APValue(ReflectionValue::makeDataMemberSpec(
           ReflectedDataMemberSpec::get(ctx, info)));
     }
     case ReflectionKind::Annotation:
-      return APValue(ReflectionValue::makeAnnotation(*reflectionAttr));
+      return APValue(ReflectionValue::makeAnnotation(ReflectedAnnotation::get(
+          ctx, *annotationOwner, *annotationBaseIndex, *annotationOrdinal)));
     case ReflectionKind::TokenSequence:
       // Extension hook (H1): token injection serializes token sequences.
       break;

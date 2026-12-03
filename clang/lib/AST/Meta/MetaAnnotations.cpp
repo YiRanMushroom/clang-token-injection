@@ -41,13 +41,17 @@ class AnnotationCollector {
   QualType Filter;
   SmallVectorImpl<ReflectionValue> &Out;
 
-  void add(const CXX26AnnotationAttr *A) {
+  /// The annotation \p A, written at \p Ordinal on \p Owner (or on its
+  /// \p BaseIndex-th base-specifier).
+  void add(const CXX26AnnotationAttr *A, const Decl *Owner, unsigned BaseIndex,
+           unsigned Ordinal) {
     if (A->isInherited() || A->getArg()->isValueDependent())
       return;
     if (!Filter.isNull() &&
         !C.hasSameUnqualifiedType(A->getArg()->getType(), Filter))
       return;
-    Out.push_back(ReflectionValue::makeAnnotation(A));
+    Out.push_back(ReflectionValue::makeAnnotation(
+        ReflectedAnnotation::get(C, Owner, BaseIndex, Ordinal)));
   }
 
 public:
@@ -59,15 +63,19 @@ public:
   /// Copies inherited from an earlier declaration are not annotations of
   /// \p D; uninstantiated (dependent) annotations have no value yet.
   void addOwn(const Decl *D) {
+    unsigned Ordinal = 0;
     for (const auto *A : D->specific_attrs<CXX26AnnotationAttr>())
-      add(A);
+      add(A, D, ReflectedAnnotation::NoBase, Ordinal++);
   }
 
-  /// The annotations of the base-specifier \p BS, in source order.
-  void addBase(const CXXBaseSpecifier &BS) {
-    for (const Attr *A : BS.attrs())
+  /// The annotations of the \p Index-th base-specifier of \p Derived, in
+  /// source order.
+  void addBase(const CXXRecordDecl *Derived, unsigned Index) {
+    Derived = Derived->getDefinition();
+    unsigned Ordinal = 0;
+    for (const Attr *A : (Derived->bases_begin() + Index)->attrs())
       if (const auto *Annot = dyn_cast<CXX26AnnotationAttr>(A))
-        add(Annot);
+        add(Annot, Derived, Index, Ordinal++);
   }
 
   /// The annotations of every declaration of the entity \p D declares, the
@@ -165,7 +173,8 @@ bool meta::gatherAnnotations(MetaContext &Ctx, ReflectionValue R,
   case ReflectionKind::BaseSpecifier:
     // A direct base class relationship: the annotations of its
     // base-specifier (R7-BASE).
-    Collect.addBase(*R.castAsBaseSpecifier()->getBaseSpecifier());
+    Collect.addBase(R.castAsBaseSpecifier()->getDerived(),
+                    R.castAsBaseSpecifier()->getIndex());
     return true;
   case ReflectionKind::Null:
   case ReflectionKind::Template:

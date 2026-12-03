@@ -7076,10 +7076,12 @@ CXX26AnnotationAttr *clang::buildCXX26AnnotationAttr(
       S.Diag(P.first, P.second);
     return nullptr;
   }
-  auto *Annot = CXX26AnnotationAttr::Create(S.Context, CE, CI);
-  Annot->setValue(Result.Val);
-  Annot->setEqLoc(CI.getLoc());
-  return Annot;
+  // The argument keeps the underlying constant as its result
+  // (CXX26AnnotationAttr::getValue).
+  if (auto *Wrapped = dyn_cast<ConstantExpr>(CE))
+    CE = Wrapped->getSubExpr();
+  CE = ConstantExpr::Create(S.Context, CE, Result.Val);
+  return CXX26AnnotationAttr::Create(S.Context, CE, CI);
 }
 
 static void handleCxx26AnnotationAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
