@@ -22,6 +22,7 @@
 #include "clang/Basic/TokenKinds.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
+#include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/ParsedAttr.h"
@@ -3486,6 +3487,10 @@ void Parser::ParseDeclarationSpecifiers(
   // We use Sema's policy to get bool macros right.
   PrintingPolicy Policy = Actions.getPrintingPolicy();
   while (true) {
+    // A raw-token macro call where a decl-specifier may start.
+    if (TokenInjection->trySpliceMacroCall(
+            TokenInjectionParser::MacroCallSite::DeclSpecifier))
+      continue;
     bool isInvalid = false;
     bool isStorageClass = false;
     const char *PrevSpec = nullptr;

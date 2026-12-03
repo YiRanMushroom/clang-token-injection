@@ -62,12 +62,141 @@ Preprocessor::LastBacktrackPos() {
 // Nested backtracks are allowed, meaning that EnableBacktrackAtThisPos can
 // be called multiple times and CommitBacktrackedTokens/Backtrack calls will
 // be combined with the EnableBacktrackAtThisPos calls in reverse order.
+//
+// An unannotated backtrack copies the cached tokens from the backtrack
+// position on: nothing changes the cached tokens before the innermost backtrack
+// position while it is active (annotations assert it, and the parser's
+// tentative parses keep their current token inside the window, see
+// EnableBacktrackAtCurrentToken), so Backtrack() restores the copied part only.
 void Preprocessor::EnableBacktrackAtThisPos(bool Unannotated) {
   assert(LexLevel == 0 && "cannot use lookahead while lexing");
+  assert(CachedLexPos <= CachedTokens.size() && "Confused caching.");
   BacktrackPositions.push_back(Unannotated ? ~CachedLexPos : CachedLexPos);
   if (Unannotated)
-    UnannotatedBacktrackTokens.emplace_back(CachedTokens, CachedTokens.size());
+    UnannotatedBacktrackTokens.emplace_back(
+        CachedTokensTy(CachedTokens.begin() + CachedLexPos, CachedTokens.end()),
+        CachedTokens.size() - CachedLexPos);
   EnterCachingLexMode();
+}
+
+/// Whether \p A and \p B are the same token of the token stream, possibly
+/// changed in place by the parser.
+static bool isSameStreamToken(const Token &A, const Token &B) {
+  return A.getKind() == B.getKind() && A.getLocation() == B.getLocation() &&
+         A.getLastLoc() == B.getLastLoc();
+}
+
+Preprocessor::CachedTokensTy::size_type
+Preprocessor::cacheCurrentToken(const Token &Current) {
+  if (InCachingLexMode() && CachedLexPos != 0 &&
+      isSameStreamToken(CachedTokens[CachedLexPos - 1], Current)) {
+    // The usual case while caching: the current token is the last one read.
+    // The parser may have changed it in place (e.g. an annotation value); the
+    // cache takes what the parser holds.
+    CachedTokens[CachedLexPos - 1] = Current;
+    return CachedLexPos - 1;
+  }
+  assert(!isBacktrackEnabled() &&
+         "the parser's current token is not the last cached token");
+  // The current token came from below the cache. Without backtracking nothing
+  // re-reads the cached tokens already read, so it can be put in front of the
+  // unread ones.
+  EnterCachingLexMode();
+  CachedTokens.insert(CachedTokens.begin() + CachedLexPos, Current);
+  return CachedLexPos++;
+}
+
+void Preprocessor::EnableBacktrackAtCurrentToken(const Token &Current,
+                                                 bool Unannotated) {
+  assert(LexLevel == 0 && "cannot use lookahead while lexing");
+  CachedTokensTy::size_type Pos = cacheCurrentToken(Current);
+  CachedLexPos = Pos;
+  EnableBacktrackAtThisPos(Unannotated);
+  CachedLexPos = Pos + 1;
+}
+
+Preprocessor::CurrentTokenMark
+Preprocessor::markCurrentToken([[maybe_unused]] const Token &Current) const {
+  CurrentTokenMark Mark;
+  Mark.BacktrackDepth = BacktrackPositions.size();
+  if (isBacktrackEnabled()) {
+    assert(CachedLexPos != 0 &&
+           isSameStreamToken(CachedTokens[CachedLexPos - 1], Current) &&
+           "the parser's current token is not the last cached token");
+    Mark.CacheIndex = CachedLexPos - 1;
+  }
+  return Mark;
+}
+
+void Preprocessor::SpliceTokens(CurrentTokenMark Begin,
+                                ArrayRef<Token> Expansion) {
+  assert(LexLevel == 0 && "cannot splice tokens while lexing");
+  assert(Begin.BacktrackDepth == BacktrackPositions.size() &&
+         "a backtrack position enabled since the mark is still active");
+  if (!isBacktrackEnabled()) {
+    // Nothing re-reads the replaced tokens: the expansion goes in front of the
+    // tokens that follow them.
+    EnterCachingLexMode();
+    CachedTokens.insert(CachedTokens.begin() + CachedLexPos, Expansion.begin(),
+                        Expansion.end());
+    return;
+  }
+
+  CachedTokensTy::size_type B = Begin.CacheIndex, E = CachedLexPos;
+  assert(B < E && B >= LastBacktrackPos().first &&
+         "the replaced tokens start before the innermost backtrack position");
+  SourceLocation FirstLoc = CachedTokens[B].getLocation();
+  SourceLocation LastLoc = CachedTokens[E - 1].getLastLoc();
+  CachedTokensTy::size_type Tail = CachedTokens.size() - E;
+  CachedTokens.erase(CachedTokens.begin() + B, CachedTokens.begin() + E);
+  CachedTokens.insert(CachedTokens.begin() + B, Expansion.begin(),
+                      Expansion.end());
+  CachedLexPos = B;
+  if (isUnannotatedBacktrackEnabled())
+    spliceUnannotatedBacktrackTokens(FirstLoc, LastLoc, Tail, Expansion);
+}
+
+void Preprocessor::spliceUnannotatedBacktrackTokens(
+    SourceLocation FirstLoc, SourceLocation LastLoc,
+    CachedTokensTy::size_type Tail, ArrayRef<Token> Expansion) {
+  // The tokens after the run are unread, so never annotated, and every token
+  // lexed is appended to the innermost copy as to the cache: the run ends Tail
+  // tokens before the end of the innermost copy. A copy holds unannotated
+  // tokens where the cache may hold an annotation, so the start of the run is
+  // found by its location.
+  CachedTokensTy::size_type FromEnd = Tail;
+  for (auto It = UnannotatedBacktrackTokens.rbegin(),
+            End = UnannotatedBacktrackTokens.rend();
+       It != End; ++It) {
+    auto &[Toks, NumSnapshot] = *It;
+    bool Found = Toks.size() > FromEnd &&
+                 Toks[Toks.size() - FromEnd - 1].getLastLoc() == LastLoc;
+    CachedTokensTy::size_type E = Toks.size() - FromEnd, B = E;
+    while (Found && Toks[B - 1].getLocation() != FirstLoc)
+      Found = --B != 0;
+    assert(Found && "the replaced tokens are not in a backtrack copy");
+    if (!Found)
+      return;
+    --B;
+    Toks.erase(Toks.begin() + B, Toks.begin() + E);
+    Toks.insert(Toks.begin() + B, Expansion.begin(), Expansion.end());
+
+    // The first NumSnapshot tokens of this copy were cached when it was taken,
+    // so they are also at the end of the next outer copy (the first one
+    // possibly as several unannotated tokens); the others reach it when this
+    // backtrack position ends.
+    if (B >= NumSnapshot)
+      return;
+    if (E <= NumSnapshot) {
+      FromEnd = NumSnapshot - E;
+      NumSnapshot = NumSnapshot - (E - B) + Expansion.size();
+    } else {
+      // The run continues past the snapshot: the outer copy holds its start,
+      // and receives the whole expansion now.
+      FromEnd = 0;
+      NumSnapshot = B + Expansion.size();
+    }
+  }
 }
 
 Preprocessor::CachedTokensTy Preprocessor::PopUnannotatedBacktrackTokens() {
@@ -99,8 +228,12 @@ void Preprocessor::Backtrack() {
   auto [BacktrackPos, Unannotated] = LastBacktrackPos();
   BacktrackPositions.pop_back();
   CachedLexPos = BacktrackPos;
-  if (Unannotated)
-    CachedTokens = PopUnannotatedBacktrackTokens();
+  if (Unannotated) {
+    CachedTokensTy Toks = PopUnannotatedBacktrackTokens();
+    assert(CachedTokens.size() >= BacktrackPos && "Confused caching.");
+    CachedTokens.truncate(BacktrackPos);
+    CachedTokens.append(Toks.begin(), Toks.end());
+  }
   recomputeCurLexerKind();
 }
 

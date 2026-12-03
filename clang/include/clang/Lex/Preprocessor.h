@@ -1224,7 +1224,11 @@ private:
   std::vector<CachedTokensTy::size_type> BacktrackPositions;
 
   /// Stack of cached tokens/initial number of cached tokens pairs, allowing
-  /// nested unannotated backtracks.
+  /// nested unannotated backtracks. Each entry holds the cached tokens from its
+  /// backtrack position on, unannotated, and how many of them were cached when
+  /// the backtrack was enabled (the tokens lexed afterwards follow them). The
+  /// cached tokens before a backtrack position do not change while it is
+  /// active, so they are not copied.
   std::vector<std::pair<CachedTokensTy, CachedTokensTy::size_type>>
       UnannotatedBacktrackTokens;
 
@@ -1814,8 +1818,54 @@ public:
   /// Backtrack().
   void EnableBacktrackAtThisPos(bool Unannotated = false);
 
+  /// Like EnableBacktrackAtThisPos(), but the backtrack position is the
+  /// parser's current token \p Current, which has already been lexed: after
+  /// Backtrack() the next token lexed is \p Current again, as the token stream
+  /// holds it then (annotated, or replaced by SpliceTokens()), so the parser
+  /// re-lexes it instead of restoring a saved copy.
+  void EnableBacktrackAtCurrentToken(const Token &Current,
+                                     bool Unannotated = false);
+
+  /// A position in the token stream: the parser's current token when the
+  /// mark was taken by markCurrentToken(). It stays valid while the parser
+  /// consumes tokens, as long as every backtrack position enabled since the
+  /// mark was taken has been committed or backtracked.
+  class CurrentTokenMark {
+    friend class Preprocessor;
+    CachedTokensTy::size_type CacheIndex = 0;
+    size_t BacktrackDepth = 0;
+  };
+
+  /// Marks the parser's current token \p Current, for SpliceTokens().
+  CurrentTokenMark markCurrentToken(const Token &Current) const;
+
+  /// Replaces the tokens from the one marked by \p Begin to the parser's
+  /// current token, inclusive, by \p Expansion in the token stream. The next
+  /// token lexed is the first token of \p Expansion (or the token after the
+  /// replaced ones if \p Expansion is empty), so the parser consumes its
+  /// current token next. The replacement is permanent: a later Backtrack() of
+  /// any active backtrack position, annotated or unannotated, reads \p
+  /// Expansion instead of the replaced tokens. The tokens of \p Expansion are
+  /// not macro-expanded.
+  void SpliceTokens(CurrentTokenMark Begin, ArrayRef<Token> Expansion);
+
 private:
   std::pair<CachedTokensTy::size_type, bool> LastBacktrackPos();
+
+  /// The index in CachedTokens of the parser's current token \p Current,
+  /// which is the last token read from the cache when backtracking is
+  /// enabled; otherwise \p Current is put in front of the unread cached
+  /// tokens if it is not the last token read.
+  CachedTokensTy::size_type cacheCurrentToken(const Token &Current);
+
+  /// The part of SpliceTokens() for the unannotated backtrack copies: replaces
+  /// the run that ends \p Tail tokens before the end of the innermost copy,
+  /// and the part of it that outer copies hold, by \p Expansion. \p FirstLoc
+  /// and \p LastLoc are the locations of the first and last token of the run.
+  void spliceUnannotatedBacktrackTokens(SourceLocation FirstLoc,
+                                        SourceLocation LastLoc,
+                                        CachedTokensTy::size_type Tail,
+                                        ArrayRef<Token> Expansion);
 
   CachedTokensTy PopUnannotatedBacktrackTokens();
 

@@ -754,6 +754,11 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
     return nullptr;
   }
 
+  // Raw-token macro calls where a declaration starts.
+  while (TokenInjection->trySpliceMacroCall(
+      TokenInjectionParser::MacroCallSite::Declaration))
+    ;
+
   Decl *SingleDecl = nullptr;
   switch (Tok.getKind()) {
   case tok::annot_pragma_vis:

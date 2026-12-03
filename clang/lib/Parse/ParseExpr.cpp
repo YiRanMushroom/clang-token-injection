@@ -28,6 +28,7 @@
 #include "clang/Lex/LiteralSupport.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
+#include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/ParsedTemplate.h"
@@ -315,9 +316,17 @@ bool Parser::isFoldOperator(tok::TokenKind Kind) const {
 
 ExprResult
 Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
-  prec::Level NextTokPrec = getBinOpPrecedence(Tok.getKind(),
-                                               GreaterThanIsOperator,
-                                               getLangOpts().CPlusPlus11);
+  // The precedence of the current token as a binary operator, after an
+  // operand. A raw-token macro call there is spliced first: its expansion may
+  // start with the operator.
+  auto OperatorPrecedence = [this] {
+    while (TokenInjection->trySpliceMacroCall(
+        TokenInjectionParser::MacroCallSite::BinaryOperator))
+      ;
+    return getBinOpPrecedence(Tok.getKind(), GreaterThanIsOperator,
+                              getLangOpts().CPlusPlus11);
+  };
+  prec::Level NextTokPrec = OperatorPrecedence();
   SourceLocation ColonLoc;
 
   auto SavedType = PreferredType;
@@ -486,8 +495,7 @@ Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
     // Remember the precedence of this operator and get the precedence of the
     // operator immediately to the right of the RHS.
     prec::Level ThisPrec = NextTokPrec;
-    NextTokPrec = getBinOpPrecedence(Tok.getKind(), GreaterThanIsOperator,
-                                     getLangOpts().CPlusPlus11);
+    NextTokPrec = OperatorPrecedence();
 
     // Assignment and conditional expressions are right-associative.
     bool isRightAssoc = ThisPrec == prec::Conditional ||
@@ -515,8 +523,7 @@ Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
         LHS = ExprError();
       }
 
-      NextTokPrec = getBinOpPrecedence(Tok.getKind(), GreaterThanIsOperator,
-                                       getLangOpts().CPlusPlus11);
+      NextTokPrec = OperatorPrecedence();
     }
 
     if (!RHS.isInvalid() && RHSIsInitList) {
@@ -745,6 +752,10 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
                             bool &NotCastExpr,
                             TypoCorrectionTypeBehavior CorrectionBehavior,
                             bool isVectorLiteral, bool *NotPrimaryExpression) {
+  // Raw-token macro calls where a cast-expression starts.
+  while (TokenInjection->trySpliceMacroCall(
+      TokenInjectionParser::MacroCallSite::CastExpression))
+    ;
   ExprResult Res;
   tok::TokenKind SavedKind = Tok.getKind();
   auto SavedType = PreferredType;

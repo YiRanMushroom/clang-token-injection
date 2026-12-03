@@ -24,6 +24,7 @@
 #include "clang/Parse/ParseHLSLRootSignature.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
+#include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/ParsedTemplate.h"
@@ -3606,6 +3607,11 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclarationWithPragmas(
     Decl *TagDecl) {
   ParenBraceBracketBalancer BalancerRAIIObj(*this);
 
+  // Raw-token macro calls where a member-declaration starts.
+  while (TokenInjection->trySpliceMacroCall(
+      TokenInjectionParser::MacroCallSite::MemberDeclaration))
+    ;
+
   switch (Tok.getKind()) {
   case tok::kw___if_exists:
   case tok::kw___if_not_exists:
@@ -3938,6 +3944,13 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
     // delayed attributes.
 
     SourceLocation SavedPrevTokLocation = PrevTokLocation;
+    // The late-parsed parts are entered as token streams in front of the
+    // current token. While backtracking, those tokens would be cached as if
+    // they followed the class, and a revert would read them again; so the
+    // cache is set aside meanwhile.
+    std::optional<Preprocessor::IsolatedTokenStreamRAII> IsolateFromCache;
+    if (PP.isBacktrackEnabled())
+      IsolateFromCache.emplace(PP);
     ParseLexedPragmas(getCurrentClass());
     ParseLexedAttributes(getCurrentClass());
     ParseLexedMethodDeclarations(getCurrentClass());
@@ -3947,6 +3960,7 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
 
     ParseLexedMemberInitializers(getCurrentClass());
     ParseLexedMethodDefs(getCurrentClass());
+    IsolateFromCache.reset();
     PrevTokLocation = SavedPrevTokLocation;
 
     // We've finished parsing everything, including default argument

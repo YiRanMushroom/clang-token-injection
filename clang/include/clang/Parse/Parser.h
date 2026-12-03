@@ -8631,10 +8631,14 @@ private:
   ///
   /// If the Unannotated parameter is true, any token annotations created
   /// during the tentative parse are reverted.
+  ///
+  /// The current token at the start is inside the backtrack window: Revert()
+  /// re-lexes it, so a change made to the token stream at it during the
+  /// tentative parse (an annotation, a token splice) is seen after the revert
+  /// as anywhere else in the window.
   class TentativeParsingAction {
     Parser &P;
     PreferredTypeBuilder PrevPreferredType;
-    Token PrevTok;
     size_t PrevTentativelyDeclaredIdentifierCount;
     unsigned short PrevParenCount, PrevBracketCount, PrevBraceCount;
     bool isActive;
@@ -8642,13 +8646,12 @@ private:
   public:
     explicit TentativeParsingAction(Parser &p, bool Unannotated = false)
         : P(p), PrevPreferredType(P.PreferredType) {
-      PrevTok = P.Tok;
       PrevTentativelyDeclaredIdentifierCount =
           P.TentativelyDeclaredIdentifiers.size();
       PrevParenCount = P.ParenCount;
       PrevBracketCount = P.BracketCount;
       PrevBraceCount = P.BraceCount;
-      P.PP.EnableBacktrackAtThisPos(Unannotated);
+      P.PP.EnableBacktrackAtCurrentToken(P.Tok, Unannotated);
       isActive = true;
     }
     void Commit() {
@@ -8662,7 +8665,7 @@ private:
       assert(isActive && "Parsing action was finished!");
       P.PP.Backtrack();
       P.PreferredType = PrevPreferredType;
-      P.Tok = PrevTok;
+      P.PP.Lex(P.Tok);
       P.TentativelyDeclaredIdentifiers.resize(
           PrevTentativelyDeclaredIdentifierCount);
       P.ParenCount = PrevParenCount;

@@ -4288,6 +4288,19 @@ def fsplice_wrap_stress : Flag<["-"], "fsplice-wrap-stress">,
            "node (test-only; finds code that does not look through splices)">,
   MarshallingInfoFlag<LangOpts<"SpliceWrapStress">>,
   ShouldParseIf<cplusplus.KeyPath>;
+// -fti-splice-stress: at every place where the parser recognizes a raw-token
+// macro call name!(...), an identifier is replaced by itself through the token
+// splice that replaces a call by its expansion (once per identifier, wherever
+// it is met first, also during tentative parsing). The program does not
+// change, so a test that fails only under the option shows a bug of the token
+// splice (the token cache and its backtrack copies). It does not enable token
+// injection.
+def fti_splice_stress : Flag<["-"], "fti-splice-stress">,
+  Visibility<[CC1Option]>, Flags<[HelpHidden]>,
+  HelpText<"Splice every identifier at a macro-call site by itself "
+           "(test-only; exercises the token splice under backtracking)">,
+  MarshallingInfoFlag<LangOpts<"TokenSpliceStress">>,
+  ShouldParseIf<cplusplus.KeyPath>;
 defm sized_deallocation : BoolFOption<"sized-deallocation",
   LangOpts<"SizedDeallocation">, Default<cpp14.KeyPath>,
   PosFlag<SetTrue, [], [], "Enable C++14 sized global deallocation functions">,
