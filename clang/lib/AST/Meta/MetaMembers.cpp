@@ -103,9 +103,12 @@ static bool evaluateTypeOf(MetaContext &Ctx, ReflectionValue R,
   case ReflectionKind::DataMemberSpec:
     T = reportedType(R.castAsDataMemberSpec()->getInfo().Type);
     break;
-  case ReflectionKind::Annotation:
-    // R7 (annotations) provides the type of an annotation.
-    return Ctx.failNotImplemented();
+  case ReflectionKind::Annotation: {
+    // [meta.reflection.queries]: type_of(constant_of(r)) (R7).
+    ReflectionValue Constant;
+    return annotationConstant(Ctx, R, Constant) &&
+           evaluateTypeOf(Ctx, Constant, Result);
+  }
   }
   Result = APValue(ReflectionValue::makeType(T));
   return true;
@@ -441,6 +444,8 @@ bool meta::gatherMembers(MetaContext &Ctx, ReflectionValue R, MemberQuery Q,
     return G.templateArguments();
   case MemberQuery::Parameters:
     return gatherParameters(Ctx, R, Out);
+  case MemberQuery::Annotations:
+    return gatherAnnotations(Ctx, R, Scope, Out);
   case MemberQuery::Members:
   case MemberQuery::Bases:
   case MemberQuery::StaticDataMembers:
@@ -466,6 +471,7 @@ bool meta::gatherMembers(MetaContext &Ctx, ReflectionValue R, MemberQuery Q,
   case MemberQuery::Enumerators:
   case MemberQuery::TemplateArguments:
   case MemberQuery::Parameters:
+  case MemberQuery::Annotations:
     break;
   }
   llvm_unreachable("handled above");

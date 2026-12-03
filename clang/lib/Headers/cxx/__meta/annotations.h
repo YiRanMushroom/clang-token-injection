@@ -1,5 +1,7 @@
 /*===---- __meta/annotations.h - <meta>: annotations (P3394) ---===
  *
+ * Copyright 2026 Jump Trading LLC
+ *
  * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
  * See https://llvm.org/LICENSE.txt for license information.
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
@@ -11,11 +13,46 @@
 #define __CLANG_META_ANNOTATIONS_H
 
 #include <__meta/core.h>
+#include <__meta/members.h>
+
+// [meta.reflection.annotation]: annotation reflection (R7). Evaluated by
+// clang/lib/AST/Meta/MetaAnnotations.cpp. type_of, constant_of and extract of
+// an annotation are those of its underlying constant (<__meta/members.h>,
+// <__meta/substitute.h>).
 
 namespace std {
 namespace meta {
 
+/// \return \c true if \p __r represents an annotation.
+consteval bool is_annotation(info __r) {
+  return __builtin_meta_is_annotation(__r);
+}
+
 } // namespace meta
 } // namespace std
+
+#if __has_include(<vector>)
+namespace std {
+namespace meta {
+
+/// \return the annotations of every declaration of the entity \p __r
+/// represents, in the order of their declarations (query 8 of the native
+/// gather, clang::meta::MemberQuery::Annotations).
+consteval vector<info> annotations_of(info __r) {
+  return __gather_members(__r, 8);
+}
+/// \return the annotations of \p __r whose type is the type \p __type
+/// represents, cv-qualifiers ignored (query 8 with the type in the scope
+/// argument).
+// Adapted from annotations_of_with_type of brevzin/llvm-project, branch
+// compiler-explorer/barry, commit 954c3daea842, libcxx/include/meta: the
+// filter by type is done natively by the gather.
+consteval vector<info> annotations_of_with_type(info __r, info __type) {
+  return __gather_members(__r, 8, __type);
+}
+
+} // namespace meta
+} // namespace std
+#endif
 
 #endif // __CLANG_META_ANNOTATIONS_H

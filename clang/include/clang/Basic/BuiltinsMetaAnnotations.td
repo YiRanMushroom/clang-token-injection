@@ -11,3 +11,9 @@
 // clang/lib/Sema/SemaMetaAnnotations.cpp.
 //
 //===----------------------------------------------------------------------===//
+
+// [meta.reflection.annotation]: is_annotation. annotations_of and
+// annotations_of_with_type are query 8 of the native gather
+// (meta::MemberQuery::Annotations, BuiltinsMetaMembers.td members_gather).
+def MetaIsAnnotation : CXXMetaBuiltin<"is_annotation",
+    "bool(std::meta::info)", [NoThrow]>;
