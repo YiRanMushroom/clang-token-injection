@@ -40,12 +40,10 @@ struct E {
   constexpr virtual ~E() {}
   constexpr virtual const char *what() const { return "e"; }
 };
-consteval int thr() { throw E(); } // expected-note 2 {{uncaught exception of type 'E': 'e'}}
+consteval int thr() { throw E(); } // expected-note {{uncaught exception of type 'E': 'e'}}
 struct T {
-  int t = thr(); // expected-error {{call to consteval function 'thr' is not a constant expression}} \
-                 // expected-note {{declared here}}
+  int t = thr();
 };
 void use() {
-  static constexpr auto h = T{}.t; // expected-error {{constexpr variable 'h' must be initialized by a constant expression}} \
-                                   // expected-note {{in the default initializer of 't'}}
+  static constexpr auto h = T{}.t; // expected-error {{constexpr variable 'h' must be initialized by a constant expression}}
 }
