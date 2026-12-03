@@ -54,6 +54,11 @@ def err_native_symbol_not_found : Error<
   "%0: %1 (symbol '%2') is not defined in %select{the native macro libraries "
   "required by 'std::meta::require_native_library' or imported modules|"
   "a library given with '-fnative-macro-lib='}3">;
+def err_native_library_module_not_found : Error<
+  "module '%0' requires the native macro library '%1' ('%2'), which was not "
+  "found">;
+def note_native_library_required_by : Note<
+  "the library is required by module '%0'">;
 
 } // end of CategoryName
 } // end of Component
