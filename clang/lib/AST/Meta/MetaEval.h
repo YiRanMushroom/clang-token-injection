@@ -50,10 +50,18 @@ namespace clang {
 
 class ASTContext;
 class CallExpr;
+class CXXBaseSpecifier;
+class CXXRecordDecl;
+class Decl;
 class Expr;
+class FieldDecl;
+class FunctionDecl;
 class LangOptions;
 class MetaSema;
+class NamedDecl;
+class ParmVarDecl;
 class SemaProxy;
+class TemplateArgument;
 
 namespace interp {
 class State;
@@ -175,6 +183,161 @@ bool evaluate(unsigned BuiltinID, MetaContext &Ctx, ArrayRef<MetaArg> Args,
 //===----------------------------------------------------------------------===//
 // Shared helpers (MetaCommon.cpp). Groups append their sections below.
 //===----------------------------------------------------------------------===//
+
+//===----------------------------------------------------------------------===//
+// R0: shared helpers, adapted from clang-p2996's ExprConstantMeta.cpp (see
+// MetaCommon.cpp for the origin of each).
+//===----------------------------------------------------------------------===//
+
+/// \name Templates and template arguments
+/// @{
+
+/// The template that the function or variable \p D is a specialization of,
+/// or a null TemplateName. Class template specializations are types: use
+/// findTemplateOfType.
+TemplateName findTemplateOfDecl(const Decl *D);
+
+/// The template that the type \p T names a specialization of (class
+/// templates and alias templates), or a null TemplateName.
+TemplateName findTemplateOfType(QualType T);
+
+/// Whether \p T, as written, is a specialization of a class or alias
+/// template (an alias of a specialization is an alias, not a specialization).
+bool isTemplateSpecialization(QualType T);
+
+/// Appends \p Args to \p Out with every pack expanded into its elements.
+void expandTemplateArgPacks(ArrayRef<TemplateArgument> Args,
+                            SmallVectorImpl<TemplateArgument> &Out);
+
+/// Appends the template arguments of the class or alias template
+/// specialization \p T to \p Out (packs expanded). Returns false if \p T is
+/// not a template specialization.
+bool getTemplateArgumentsFromType(QualType T,
+                                  SmallVectorImpl<TemplateArgument> &Out);
+
+/// Appends the template arguments of the function or variable template
+/// specialization \p D to \p Out (packs expanded). Returns false if \p D is
+/// not a template specialization.
+bool getTemplateArgumentsFromDecl(const Decl *D,
+                                  SmallVectorImpl<TemplateArgument> &Out);
+
+/// Sets \p Result to the reflection of the template argument \p Arg
+/// ([meta.reflection.queries] template_arguments_of): the type (never an
+/// alias), the template, the object or function a reference parameter
+/// refers to, the template parameter object of a class-type parameter, or
+/// the value. \p Arg must not be a pack. Fails the evaluation if the
+/// argument cannot be evaluated here.
+bool reflectTemplateArgument(MetaContext &Ctx, const TemplateArgument &Arg,
+                             ReflectionValue &Result);
+/// @}
+
+/// \name Types
+/// @{
+
+/// The declaration of the type \p T names: the typedef-name, using-shadow
+/// declaration, class or enumeration, or class template specialization.
+/// Null if there is none.
+NamedDecl *findTypeDecl(QualType T);
+
+/// Removes the sugar of \p T that does not change what it reflects:
+/// deduced placeholders and substituted template parameters always; aliases
+/// (typedef-names, using-declarations, alias template specializations) if
+/// \p UnwrapAliases; references if \p DropRefs; top-level const and volatile
+/// if \p DropCV. Elaborations (keywords, qualifiers) of class and
+/// enumeration types are removed as well.
+QualType desugarType(QualType T, bool UnwrapAliases, bool DropCV,
+                     bool DropRefs);
+
+/// Whether the function type \p T has a non-throwing exception
+/// specification (noexcept or noexcept(true)).
+bool isFunctionOrMethodNoexcept(QualType T);
+/// Whether \p T is const-qualified, or is the type of a const member
+/// function.
+bool isConstQualifiedType(QualType T);
+/// Whether \p T is volatile-qualified, or is the type of a volatile member
+/// function.
+bool isVolatileQualifiedType(QualType T);
+/// @}
+
+/// \name Names
+/// @{
+
+/// The name of the template \p TName, unqualified.
+std::string getTemplateName(const ASTContext &C, TemplateName TName);
+
+/// The name of the declaration \p D, unqualified; for a function or variable
+/// template specialization, the name of its template. Empty for an unnamed
+/// declaration and for template parameter objects.
+std::string getDeclName(const ASTContext &C, const Decl *D);
+
+/// Sets \p Out to the name of the function parameter \p PVD as its
+/// declarations agree on it ([meta.reflection.names] identifier_of): the
+/// name given by every declaration that names it, or empty if none does.
+/// Returns false if two declarations give different names. A parameter
+/// expanded from a function parameter pack has no name.
+bool getParameterName(const ParmVarDecl *PVD, std::string &Out);
+
+/// The parameter of the most recent declaration of \p PVD's function that
+/// corresponds to \p PVD.
+const ParmVarDecl *getMostRecentParmVarDecl(const ParmVarDecl *PVD);
+/// @}
+
+/// \name Declarations and members
+/// @{
+
+/// Whether \p D is a declaration that member iteration (members_of) visits:
+/// the first declaration of an entity in its lexical scope that is a
+/// variable, function (with satisfied constraints and a deduced return
+/// type), type, non-static data member, template, namespace or namespace
+/// alias, and not a block-scope extern declaration, injected-class-name,
+/// closure type or template specialization.
+bool isReflectableDecl(MetaSema &Sema, Decl *D);
+
+/// The first declaration, starting at \p D (if \p Inclusive) or after it,
+/// that member iteration visits in \p D's semantic context, or null at the
+/// end. Descends into linkage specifications and walks the blocks of a
+/// namespace. Declarations whose lexical context differs from their
+/// semantic context (members defined out of line) are not visited.
+Decl *findIterableMember(MetaSema &Sema, Decl *D, bool Inclusive);
+
+/// Sets \p Result to the reflection of the parent of the declaration \p D
+/// (the closest enclosing namespace, class, enumeration or function). Fails
+/// the evaluation if \p D is null (\p R has no declaration) or has C
+/// language linkage. \p R is the reflection being queried, for diagnostics.
+bool parentOf(MetaContext &Ctx, ReflectionValue R, const Decl *D,
+              ReflectionValue &Result);
+
+/// Whether \p FD is a special member function (a default, copy or move
+/// constructor, a copy or move assignment operator, or a destructor).
+bool isSpecialMember(const FunctionDecl *FD);
+/// @}
+
+/// \name Layout
+/// @{
+
+/// The offset in bits of the non-static data member \p FD in its class.
+uint64_t getBitOffsetOfField(const ASTContext &C, const FieldDecl *FD);
+/// The offset of the base class subobject \p Base (a base-specifier of
+/// \p Derived) in \p Derived.
+CharUnits getOffsetOfBase(const ASTContext &C, const CXXRecordDecl *Derived,
+                          const CXXBaseSpecifier *Base);
+/// @}
+
+/// \name Diagnostics
+/// @{
+
+/// A description of what \p R reflects for diagnostics ("a type", "a
+/// non-static data member", "the global namespace", ...).
+StringRef describeReflection(ReflectionValue R);
+
+/// Fails the evaluation with "expected a reflection of \p Expected, but got
+/// <describeReflection(Got)>"; returns false.
+bool failExpectedReflection(MetaContext &Ctx, StringRef Expected,
+                            ReflectionValue Got);
+/// Fails the evaluation with "expected a reflection of \p Expected"; returns
+/// false.
+bool failExpectedReflection(MetaContext &Ctx, StringRef Expected);
+/// @}
 
 } // namespace meta
 } // namespace clang
