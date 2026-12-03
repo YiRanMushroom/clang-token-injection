@@ -19138,16 +19138,12 @@ ExprResult Sema::CheckForImmediateInvocation(ExprResult E, FunctionDecl *Decl) {
   // immediate invocation.
   APValue Cached;
   auto CheckConstantExpressionAndKeepResult = [&]() {
-    Expr::EvalResult Eval;
-    EvalProxy SProxy(*this);
-    bool Res = E.get()->EvaluateAsMandatedConstantExpr(
-        Eval, getASTContext(), SProxy, ConstantExprKind::ImmediateInvocation);
-    if (Res && !Eval.DiagEmitted) {
-      SProxy.commitEffects();
-      Cached = std::move(Eval.Val);
-      return true;
-    }
-    return false;
+    sema::MandatedEvaluation Eval = sema::evaluateMandated(
+        *this, E.get(), ConstantExprKind::ImmediateInvocation);
+    if (!Eval.isConstant())
+      return false;
+    Cached = std::move(Eval.Val);
+    return true;
   };
 
   if (!E.get()->isValueDependent() &&
