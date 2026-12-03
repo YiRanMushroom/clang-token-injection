@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/decorator-result-templates-replace.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Structured decorator results on a class template, decorator before the
 // template-head: the template is replaced (std::meta::replace) by a new

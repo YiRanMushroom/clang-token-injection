@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/mangle.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -I %S/Inputs %s %S/Inputs/mangle-tu2.cc -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -I %S/Inputs %s %S/Inputs/mangle-tu2.cc -o %t
 // RUN: %t
 // X2 — the members that decorators add to the open class (also in a chain, per specialization, in a nested class) mangle as members of the class, the same in every translation unit; two translation units with the same classes link
 

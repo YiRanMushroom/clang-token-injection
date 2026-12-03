@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/inst-replace-consequences.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -fdecorator-eager-instantiation %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -fdecorator-eager-instantiation %s -o %t
 // RUN: %t
 // Replace at instantiation: consequences.  (a) A member function body in
 // the replacement is parsed when it is first needed, like those that

@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-template-id-stream.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // Project design (milestones-r1.md M7 + M8), example: a "stream" chain built from receiver macros, TypeScript-style arrow functions, and an expression macro with a template template argument
 //

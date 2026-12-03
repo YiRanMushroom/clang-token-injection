@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-operator-binary.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // P4380R1 §3.4, project form (macro_expr) — macro_expr on a binary operator declaration: short-circuiting `or` / `and` for a user type; the call site writes the operator, no `!`
 // PROJECT DESIGN (milestones-r1.md M8, operator form).  The paper's version

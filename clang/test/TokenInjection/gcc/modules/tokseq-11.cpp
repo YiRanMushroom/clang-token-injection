@@ -1,10 +1,12 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-11_a.C, tokseq-11_b.C by dg2lit.py
-// REQUIRES: token-injection-run
+// XFAIL: *
+// clang: needs replace at instantiation across modules (T4-REPLACE, T3-INST, T6-DEC).
+// REQUIRES: cxx-stdlib-run
 // RUN: rm -rf %t
 // RUN: split-file --leading-lines %s %t
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -emit-module-interface -verify %t/tokseq-11_a.cppm -o %t/mt11.pcm
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -c %t/mt11.pcm -o %t/mt11.o
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -fmodule-file=mt11=%t/mt11.pcm %t/tokseq-11_b.cpp %t/mt11.o -o %t/tokseq-11_b.out
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass --precompile -Xclang -verify %t/tokseq-11_a.cppm -o %t/mt11.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -c %t/mt11.pcm -o %t/mt11.o
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fmodule-file=mt11=%t/mt11.pcm %t/tokseq-11_b.cpp %t/mt11.o -o %t/tokseq-11_b.out
 // RUN: %t/tokseq-11_b.out
 
 //--- tokseq-11_a.cppm

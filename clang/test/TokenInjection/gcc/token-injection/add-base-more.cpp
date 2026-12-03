@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/add-base-more.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // add_base: more cases.  Annotations of written bases survive an addition; an empty added base is laid out as an empty base; a nested class adds a base to the enclosing class while both are open; a local class; a repeated base gets the usual warning; using-declarations of members (and overloads) of an added private base
 

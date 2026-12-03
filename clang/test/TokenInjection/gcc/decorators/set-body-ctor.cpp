@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/set-body-ctor.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections %s -o %t
 // RUN: %t
 // std::meta::set_body on constructors and destructors: a new body without
 // a ctor-initializer keeps the written one (in the class and out of it,

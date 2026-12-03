@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-formattable.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
 // X2 decorators round 2 exit — void decorators: @formattable and @hashable return void, replace nothing, run on the complete real class and inject std::formatter / std::hash specializations into the global namespace (qualified names)
 

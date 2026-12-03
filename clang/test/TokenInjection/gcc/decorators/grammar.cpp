@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/grammar.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Decorator grammar (user decision): @ is followed by a name, possibly
 // qualified and with template arguments, and at most one call; any other

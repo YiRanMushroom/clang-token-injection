@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-member-template-needs-remove.C by dg2lit.py
-// REQUIRES: token-injection-run
+// REQUIRES: cxx-stdlib-run
 // REQUIRES: token-injection-open-entity
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections %s -o %t
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections %s -o %t
 // RUN: %t | FileCheck %s
 // (needs std::meta::remove and define_outside: integral_only changes the signature; set_initializer on a static data member template specialization is not supported; the set_body part is exit-member-template.C) X2 decorators round 3 exit — member function templates and static data member templates with the decorator after the template-head: each specialization is transformed once; the transformed members are added to the class under a reserved name, so they do not take part in overload resolution; a member whose transformed form does not accept the call is discarded and another overload chosen
 

@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/operator-template-reparse.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // Operator macros in function templates (user decision 2026-12-02,
 // "option 3").  A type-dependent operator expression is parsed into a

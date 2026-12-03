@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/at-runtime-basic.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
 // std::meta::at_runtime: statements queued from a consteval block, from a decorator and from a per-instantiation class decorator (once per specialization) run during dynamic initialization; names are looked up in the namespace of the code that queued them; the generated variable is not seen by members_of
 

@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/clone-forwarding-call-for.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // P4380R1 §2.7 — forwarding_call_for(d, receiver): the complete call of the cloned member on a receiver, with cv/ref cast and explicit template arguments
 // §4.1: -> token_sequence, `(receiver).name<T0...>(args...)`, receiver cast to

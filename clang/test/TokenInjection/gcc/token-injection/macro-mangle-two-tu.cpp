@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-mangle-two-tu.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro -I %S/Inputs %s %S/Inputs/macro-mangle-two-tu-aux.cc -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro -I %S/Inputs %s %S/Inputs/macro-mangle-two-tu-aux.cc -o %t
 // RUN: %t
 // A macro call that waits for the instantiation in a signature is mangled
 // by what is written, not by its number in the translation unit

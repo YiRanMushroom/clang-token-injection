@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/basic.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // X2 decorators — @m struct Name { }: m(^^Name) runs on the real class while it is open (at the closing brace, before it is completed) and returns a std::meta::decorator_result; add_members parses members into it at once, define_outside declares things after it (open-entity design; results that dropped members or the class are in basic-needs-remove.C)
 

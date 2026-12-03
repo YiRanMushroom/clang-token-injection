@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/template-contexts.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // M6 — injection at instantiation: access, nested classes, partial specializations, parameter kinds, member and lambda templates, late parsed parts
 

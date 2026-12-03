@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-fn-template-signature.C by dg2lit.py
-// REQUIRES: token-injection-run
+// REQUIRES: cxx-stdlib-run
 // REQUIRES: token-injection-open-entity
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections %s -o %t
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections %s -o %t
 // RUN: %t
 // X2 decorators round 2 exit — a decorator that changes the signature of a function template's specializations (T -> const T&, an added defaulted parameter): calls resolved with the template as written still work, since the transformed function accepts the same arguments; taking its address is an error (neg-templates.C)
 

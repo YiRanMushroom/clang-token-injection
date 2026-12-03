@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/set-initializer-spec.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections %s -o %t
 // RUN: %t
 // std::meta::set_initializer on members of class template specializations:
 // the decorators of a member of a class template run per specialization

@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/open-entity-class.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Decorators on the open entity: a class decorator runs at the closing
 // brace of the member-specification, on the real class (not a prototype),

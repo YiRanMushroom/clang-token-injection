@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/decorator-result.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Structured decorator results (user decision): std::meta::decorator_result
 // with keep / add_members / define_outside / on_finalize, chained with

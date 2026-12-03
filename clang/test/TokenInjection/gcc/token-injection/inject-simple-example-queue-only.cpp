@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-simple-example-queue-only.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // P4380R1 §4.1 — introductory example with the one-argument queue_injection only (example from P3294R2 §4.4)
 // (the two-overload form is queue-ns-paper-example.C)

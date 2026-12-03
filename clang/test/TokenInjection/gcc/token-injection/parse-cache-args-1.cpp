@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/parse-cache-args-1.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // Parse cache: the arguments of an expression macro are parsed to select
 // the declaration.  Where the expansion has the tokens of one argument

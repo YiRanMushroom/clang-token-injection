@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/member-template-after-head.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
 // Decorators after the template-head of a member function template of a class template (as of a plain class) run on each used specialization (the version with a decorator that replaces each specialization is member-template-after-head-needs-set_body.C)
 

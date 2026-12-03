@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/deferred-region-constructs.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // Constructs in the part of a block that waits for the instantiation (the
 // code after a dependent macro call), parsed there as template code:

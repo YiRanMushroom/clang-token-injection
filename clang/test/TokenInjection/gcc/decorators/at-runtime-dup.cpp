@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/at-runtime-dup.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
 // std::meta::at_runtime (seq, allow_duplicates): by default (true) every call runs; with false a token sequence equal to one queued before in the translation unit (bound elements included) is not queued again
 

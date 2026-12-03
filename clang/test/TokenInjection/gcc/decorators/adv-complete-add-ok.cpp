@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/adv-complete-add-ok.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Adversarial round 1, rule 9: what may be added to a complete class,
 // among it the first conversion function.

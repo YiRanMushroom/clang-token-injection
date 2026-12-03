@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/integration-clone-in-template.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // Integration (M10 with M6): declaration_of / forwarding_call_for used in a consteval block of a class template; the clones are parsed per specialization at instantiation
 

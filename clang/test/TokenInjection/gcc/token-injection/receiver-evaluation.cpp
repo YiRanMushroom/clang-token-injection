@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-evaluation.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // P4380R1 §3.3, project form (receiver macro) — the receiver is tokens: it is evaluated as many times as the macro pastes it, zero, one or several
 // PROJECT DESIGN (milestones-r1.md M7, 不做).  The paper guarantees that an

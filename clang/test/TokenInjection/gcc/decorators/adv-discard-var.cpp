@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/adv-discard-var.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Adversarial round 1, rule 2 (bug 3; reproducers 11, 11b): a discarded
 // variable that generated code refers to is emitted and initialized, with

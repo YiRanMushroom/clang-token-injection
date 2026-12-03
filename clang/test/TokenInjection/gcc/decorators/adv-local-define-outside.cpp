@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/adv-local-define-outside.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Adversarial round 1, rule 12 (reproducers 08, 08b): define_outside from
 // the decorators of a declaration at block scope (a local class, a local

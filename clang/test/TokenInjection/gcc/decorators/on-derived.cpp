@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/decorators/on-derived.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // on_derived: a metafunction attached to a class runs, for every class defined afterwards that has it as a base (direct or indirect, once per derived class), with a reflection of the derived class at its closing brace before it is completed (it may add members); for a derived class template, per specialization
 

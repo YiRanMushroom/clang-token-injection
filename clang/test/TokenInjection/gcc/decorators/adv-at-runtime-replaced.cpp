@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/adv-at-runtime-replaced.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Adversarial round 1, rule 11 (bug 10; reproducer 27): at_runtime
 // registered by the decorators of members of a replaced class is dropped

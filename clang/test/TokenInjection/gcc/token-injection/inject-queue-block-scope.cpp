@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-queue-block-scope.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // P4380R1 §2.3 — queue_injection from a block-scope consteval block injects into the function body
 

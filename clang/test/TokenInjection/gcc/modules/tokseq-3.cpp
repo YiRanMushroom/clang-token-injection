@@ -1,10 +1,12 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-3_a.C, tokseq-3_b.C by dg2lit.py
-// REQUIRES: token-injection-run
+// XFAIL: *
+// clang: needs decorators, add_members, on_finalize, queue_injection across modules (T4-DEC, T4-ADD, T1-INJECT, T6-DEC).
+// REQUIRES: cxx-stdlib-run
 // RUN: rm -rf %t
 // RUN: split-file --leading-lines %s %t
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -emit-module-interface -verify %t/tokseq-3_a.cppm -o %t/deco.pcm
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -c %t/deco.pcm -o %t/deco.o
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -fmodule-file=deco=%t/deco.pcm %t/tokseq-3_b.cpp %t/deco.o -o %t/tokseq-3_b.out
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass --precompile -Xclang -verify %t/tokseq-3_a.cppm -o %t/deco.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -c %t/deco.pcm -o %t/deco.o
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fmodule-file=deco=%t/deco.pcm %t/tokseq-3_b.cpp %t/deco.o -o %t/tokseq-3_b.out
 // RUN: %t/tokseq-3_b.out
 
 //--- tokseq-3_a.cppm

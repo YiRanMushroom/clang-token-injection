@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-exit-iterator-interface.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // P4380R1 §2.4 — M3 exit: iterator_interface on non-template classes, direct path and adaptor path
 // The paper's implementation as written.  It needs the §2.4 extension to

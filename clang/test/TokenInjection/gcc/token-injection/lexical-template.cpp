@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/lexical-template.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro -fmacro-lookup=lexical %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro -Xclang -fmacro-lookup=lexical %s -o %t
 // RUN: %t
 // PROJECT DESIGN (user decision 2026-12-02): with -fmacro-lookup=lexical
 // a macro call with a type-dependent receiver expands at the definition of

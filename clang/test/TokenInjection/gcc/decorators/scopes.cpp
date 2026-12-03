@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/scopes.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // X2 decorators — decorated classes in scopes other than a namespace: nested classes and local classes, at their closing braces while they are open (the members they add are usable by later members and statements); decorated member functions.  The decorator that gave a declared member function a body is in scopes-needs-set_body.C.
 

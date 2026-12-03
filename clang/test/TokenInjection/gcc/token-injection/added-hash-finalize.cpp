@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/added-hash-finalize.C by dg2lit.py
 // DG2LIT-MANUAL: dg-final scan-assembler (dump/assembler scan)
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -O0 %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -O0 %s -o %t
 // RUN: %t
 // Symbol names of added members: members that the class's own
 // on_finalize metafunction adds after the class is complete carry their

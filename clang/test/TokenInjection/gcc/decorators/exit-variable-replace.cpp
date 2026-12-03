@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-variable-replace.C by dg2lit.py
 // DG2LIT-MANUAL: dg-final scan-assembler-times (dump/assembler scan)
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
 // Decorators on variables: @registered keeps the variable and defines a
 // registration entry for it; @widened replaces the variable

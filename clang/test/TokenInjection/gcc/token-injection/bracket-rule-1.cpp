@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/bracket-rule-1.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // The bracket rule (user decision 2026-12-02, correction of 续二十五): in any
 // bracketed scope, expanding or not expanding the macros inside must not

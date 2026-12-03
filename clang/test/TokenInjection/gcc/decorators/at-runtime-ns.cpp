@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/at-runtime-ns.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
 // std::meta::at_runtime: names in the statements are looked up in the namespace enclosing the decorated declaration (for a member, the namespace enclosing the outermost class), not in the namespace of the decorator; from a consteval block, in the namespace enclosing the block
 

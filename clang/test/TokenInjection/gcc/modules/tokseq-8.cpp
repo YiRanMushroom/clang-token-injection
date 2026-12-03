@@ -1,10 +1,11 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-8_a.C, tokseq-8_b.C by dg2lit.py
 // XFAIL: *
 // clang: needs decorators and the token reflection functions (T4-DEC, T7-REC).
+// REQUIRES: cxx-stdlib
 // RUN: rm -rf %t
 // RUN: split-file --leading-lines %s %t
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -emit-module-interface -verify %t/tokseq-8_a.cppm -o %t/sb8.pcm
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -fmodule-file=sb8=%t/sb8.pcm -fsyntax-only -verify -verify-ignore-unexpected=note %t/tokseq-8_b.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections --precompile -Xclang -verify %t/tokseq-8_a.cppm -o %t/sb8.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections -fmodule-file=sb8=%t/sb8.pcm -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %t/tokseq-8_b.cpp
 
 //--- tokseq-8_a.cppm
 // expected-no-diagnostics

@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-macros-only.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // obj.name!(...): `!` only matches macros (user decision 2026-12-02).
 // Round 3: the expression macros are declared as consteval name!(params) = impl;

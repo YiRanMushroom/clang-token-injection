@@ -1,10 +1,12 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-7_a.C, tokseq-7_b.C by dg2lit.py
-// REQUIRES: token-injection-run
+// XFAIL: *
+// clang: needs set_body, set_initializer, replace and the token reflection functions across modules (T4-SELF, T4-REPLACE, T7-REC, T6-DEC).
+// REQUIRES: cxx-stdlib-run
 // RUN: rm -rf %t
 // RUN: split-file --leading-lines %s %t
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -emit-module-interface -verify %t/tokseq-7_a.cppm -o %t/sb.pcm
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -c %t/sb.pcm -o %t/sb.o
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -fmodule-file=sb=%t/sb.pcm %t/tokseq-7_b.cpp %t/sb.o -o %t/tokseq-7_b.out
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections --precompile -Xclang -verify %t/tokseq-7_a.cppm -o %t/sb.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections -c %t/sb.pcm -o %t/sb.o
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections -fmodule-file=sb=%t/sb.pcm %t/tokseq-7_b.cpp %t/sb.o -o %t/tokseq-7_b.out
 // RUN: %t/tokseq-7_b.out
 
 //--- tokseq-7_a.cppm

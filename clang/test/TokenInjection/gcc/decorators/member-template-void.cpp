@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/member-template-void.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
 // Void decorators on members of a class template run per instantiation of the class, on the instantiated member (functions, data members, static data members), before the class's own void decorators; the decorator expression may depend on the template parameters
 

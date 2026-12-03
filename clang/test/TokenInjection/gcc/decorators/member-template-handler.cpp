@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/member-template-handler.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
 // A void decorator before the template-head of a member template of a class template runs once per instantiation of the class, on the member template of that specialization (M<int>::handler, a template); here it records the template on its class with annotate (parent_of), and the recorded reflection is spliced and substituted; the same on a plain class
 

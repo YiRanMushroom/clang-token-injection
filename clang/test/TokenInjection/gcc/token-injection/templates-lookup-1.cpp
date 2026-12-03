@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/templates-lookup-1.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // Macros in templates, round 3 (user decision 2026-12-02): in a deferred
 // region, unqualified and namespace-qualified names are looked up as of the

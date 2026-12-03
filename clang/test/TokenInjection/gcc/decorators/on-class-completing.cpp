@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/on-class-completing.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // on_class_completing: a decorator of a member attaches a metafunction that runs at the closing brace of the class, before it is completed, with a reflection of the class (all members are declared); its add_members are appended to the class; several run in member declaration order.  @count_me marks members and adds  static constexpr int n  once (a guard); @getter adds a getter for a data member; in a class template per specialization
 

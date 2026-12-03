@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/decorators/operator-templates-needs-remove.C by dg2lit.py
-// REQUIRES: token-injection-run
+// REQUIRES: cxx-stdlib-run
 // REQUIRES: token-injection-open-entity
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // (needs std::meta::remove and define_outside: the decorator changes the
 // signature of the selected specialization) Decorated operator function
