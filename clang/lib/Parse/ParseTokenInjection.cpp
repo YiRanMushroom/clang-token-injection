@@ -689,6 +689,20 @@ void TokenInjectionParser::parseMemberSpecification(
   AccessSpecifier AS = Ctx.Access;
   auto ParseMembers = [&] {
     IPS.parseItems(/*SkipStrayCloseBraces=*/true, [&] {
+      if (P.Tok.is(tok::kw_namespace)) {
+        // Not a member. The parser's recovery for it (a '}' of the class
+        // forgotten before the namespace) does not apply: the class does not
+        // end in injected tokens, and the '};' it pushes would come back
+        // before the namespace for ever. GCC: expected unqualified-id.
+        P.Diag(P.Tok, diag::err_expected_unqualified_id) << /*C++*/ 1;
+        P.ConsumeToken();
+        P.SkipUntil(tok::l_brace, Parser::StopAtSemi | Parser::StopBeforeMatch);
+        if (P.Tok.is(tok::l_brace)) {
+          P.ConsumeBrace();
+          P.SkipUntil(tok::r_brace);
+        }
+        return true;
+      }
       ParsedAttributes AccessAttrs(P.AttrFactory);
       Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
           AS, AccessAttrs, TagType, Class);
