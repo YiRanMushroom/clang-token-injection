@@ -38,7 +38,7 @@ void bar() {
 }
 
 constexpr info a = current_function(); // expected-error {{constexpr variable 'a' must be initialized by a constant expression}}
-// expected-note@__meta/scope.h:* {{uncaught exception of type 'std::meta::exception': 'current scope does not represent a function'}}
+// expected-note@__meta/exception.h:* {{uncaught exception of type 'std::meta::exception': 'current scope does not represent a function'}}
 
 struct C {
   void f() { static_assert(current_class() == ^^C); }
@@ -54,7 +54,7 @@ void cls() {
 }
 void nocls() {
   constexpr info c = current_class(); // expected-error {{constexpr variable 'c' must be initialized by a constant expression}}
-  // expected-note@__meta/scope.h:* {{uncaught exception of type 'std::meta::exception': 'current scope does not represent a class nor a member function'}}
+  // expected-note@__meta/exception.h:* {{uncaught exception of type 'std::meta::exception': 'current scope does not represent a class nor a member function'}}
 }
 
 static_assert(current_namespace() == ^^::);

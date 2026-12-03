@@ -161,6 +161,18 @@ consteval bool caught_from_where() {
   return false;
 }
 static_assert(caught_from_where());
+
+// The same for an error <meta> detects itself (__builtin_meta_library_error).
+consteval bool library_from_where() {
+  try {
+    (void)std::meta::symbol_of(std::meta::operators(0));
+  } catch (const std::meta::exception &e) {
+    return e.from() == ^^std::meta::symbol_of &&
+           e.where().line() == __LINE__ - 3;
+  }
+  return false;
+}
+static_assert(library_from_where());
 #endif
 
 #ifdef BASE
