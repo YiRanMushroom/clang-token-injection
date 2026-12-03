@@ -19,6 +19,7 @@
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/TextNodeDumper.h"
 #include "clang/Basic/OperatorPrecedence.h"
+#include "clang/Sema/ConstexprErroneous.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Overload.h"
@@ -927,6 +928,10 @@ ExprResult ConstraintSatisfactionChecker::EvaluateSlow(
   if (!SubstitutedAtomicExpr.get()->EvaluateAsMandatedConstantExpr(
           EvalResult, S.Context, SProxy) ||
       !EvaluationDiags.empty()) {
+    // A constexpr-erroneous evaluation has already been diagnosed (P2758;
+    // brevzin/llvm-project@b451ec14).
+    if (isConstexprErroneous(EvaluationDiags))
+      return ExprError();
     // C++2a [temp.constr.atomic]p1
     //   ...E shall be a constant expression of type bool.
     S.Diag(SubstitutedAtomicExpr.get()->getBeginLoc(),
