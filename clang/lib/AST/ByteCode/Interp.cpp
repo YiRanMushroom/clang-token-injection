@@ -1611,12 +1611,23 @@ static bool RunDestructors(InterpState &S, CodePtr OpPC, const Block *B) {
 }
 
 bool DestroyException(InterpState &S, CodePtr OpPC) {
-  if (S.ThrownValue && S.ThrownValue->B->isInitialized()) {
+  // Emitted at the end of a handler, possibly more than once on a path; the
+  // exception it handles is caught. One that is not is an exception whose
+  // unwinding called this code (made current again below).
+  if (!S.ThrownValue || !S.ThrownValue->Caught)
+    return true;
+
+  if (S.ThrownValue->B->isInitialized()) {
     if (!RunDestructors(S, OpPC, S.ThrownValue->B))
       return false;
     S.ThrownValue->B->invokeDtor();
   }
 
+  // Handled during the unwinding of another exception: that one continues.
+  if (S.ThrownValue->Unwinding) {
+    std::unique_ptr<ThrowValue> Outer = std::move(S.ThrownValue->Unwinding);
+    S.ThrownValue = std::move(Outer);
+  }
   return true;
 }
 
@@ -2215,6 +2226,17 @@ static bool catchException(InterpState &S, CodePtr OpPC) {
   assert(S.ThrownValue);
   assert(!S.ThrownValue->Caught);
   assert(S.ThrownValue->B->isInitialized());
+  S.ThrownValue->Frame = S.Current;
+
+  // An exception thrown by a destructor that runs while a frame unwinds must
+  // not leave the destructor ([except.terminate]).
+  if (const ThrowValue *Outer = S.ThrownValue->Unwinding.get();
+      Outer && Outer->Frame == S.Current) {
+    S.FFDiag(S.Current->getSource(OpPC),
+             diag::note_constexpr_throw_with_active_exception, 1);
+    S.Note(Outer->Loc, diag::note_previous_throw);
+    return false;
+  }
 
   // We've reached the bottom frame. We can't go any higher, so diagnose
   // an uncaught exception.
@@ -2327,18 +2349,26 @@ bool SaveException(InterpState &S, CodePtr OpPC, const Type *Ty,
   assert(Ptr.block()->isInitialized());
 
   // If we already have a thrown exception, it must be caught already,
-  // in which case we simply override it below.
-  // If it isn't caught, we need to diagnose.
+  // in which case we simply override it below, or propagating through another
+  // frame: then this code runs in a call made while that frame unwinds (a
+  // destructor), and the new exception is set on top of it.
+  // Otherwise, we need to diagnose.
+  std::unique_ptr<ThrowValue> Unwinding;
   if (S.ThrownValue && !S.ThrownValue->Caught) {
-    S.FFDiag(S.Current->getSource(OpPC),
-             diag::note_constexpr_throw_with_active_exception, 1);
-    S.Note(S.ThrownValue->Loc, diag::note_previous_throw);
-    return false;
+    if (!S.ThrownValue->Active || S.ThrownValue->Frame == S.Current) {
+      S.FFDiag(S.Current->getSource(OpPC),
+               diag::note_constexpr_throw_with_active_exception, 1);
+      S.Note(S.ThrownValue->Loc, diag::note_previous_throw);
+      return false;
+    }
+    Unwinding = std::move(S.ThrownValue);
   }
 
   SourceLocation Loc = S.Current->getLocation(OpPC);
   S.ThrownValue = std::make_unique<ThrowValue>(
       Ty, Loc, const_cast<Block *>(Ptr.block()), T);
+  S.ThrownValue->Frame = S.Current;
+  S.ThrownValue->Unwinding = std::move(Unwinding);
   return true;
 }
 
