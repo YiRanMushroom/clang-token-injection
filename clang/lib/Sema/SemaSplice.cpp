@@ -310,6 +310,10 @@ ExprResult SemaReflection::ActOnMemberSpliceExpr(Expr *Base,
                                                  bool IsArrow,
                                                  SourceLocation TemplateKWLoc,
                                                  SpliceSpecifier *Splice) {
+  // '->' on a class without operator->: ActOnStartCXXMemberReference has
+  // diagnosed it and recovers as '.'.
+  if (IsArrow && !Base->isTypeDependent() && Base->getType()->isRecordType())
+    IsArrow = false;
   return BuildMemberSpliceExpr(Base, OpLoc, IsArrow, TemplateKWLoc, Splice);
 }
 
