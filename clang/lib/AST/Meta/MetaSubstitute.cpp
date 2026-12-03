@@ -202,14 +202,14 @@ static const APValue *walkLValuePath(ASTContext &C, QualType T,
 /// evaluation nested in the running one.
 static bool readValue(MetaContext &Ctx, Expr *GL, APValue &Result) {
   ASTContext &C = Ctx.getASTContext();
-  if (!GL->getType()->isRecordType()) {
+  if (!GL->getType()->isRecordType() && !GL->getType()->isArrayType()) {
     Expr *E = ImplicitCastExpr::Create(C, GL->getType().getUnqualifiedType(),
                                        CK_LValueToRValue, GL, nullptr,
                                        VK_PRValue, FPOptionsOverride());
     return Ctx.evaluateNested(E, ConstantExprKind::Normal, Result);
   }
-  // A class object (there is no lvalue-to-rvalue conversion of class type):
-  // the object is found by a nested evaluation, its value is read from the
+  // A class or array object (there is no lvalue-to-rvalue conversion of
+  // these types): the object is found by a nested evaluation, its value is read from the
   // value of its complete object, a variable usable in constant expressions
   // or a template parameter object.
   APValue LV;
@@ -574,12 +574,28 @@ static bool constantOf(MetaContext &Ctx, ReflectionValue R,
   if (!GL)
     return failExpectedReflection(
         Ctx, "a value, an object, a variable, an enumerator or a function", R);
-  // An array becomes reflect_constant_array of its elements (R5).
-  if (GL->getType()->isArrayType())
-    return Ctx.failNotImplemented();
   APValue V;
   if (!readValue(Ctx, GL, V))
     return false;
+  // An array: reflect_constant_array([: R :]), the reflect_constant of each
+  // element made into a template parameter object of type const T[n]
+  // (P2996R13 [meta.reflection.extract], R5).
+  if (const ArrayType *AT = C.getAsArrayType(GL->getType())) {
+    if (!V.isArray())
+      return Ctx.failNotImplemented();
+    QualType ElemTy = AT->getElementType().getUnqualifiedType();
+    SmallVector<ReflectionValue, 16> Elems;
+    for (unsigned I = 0, N = V.getArraySize(); I != N; ++I) {
+      const APValue &E = I < V.getArrayInitializedElts()
+                             ? V.getArrayInitializedElt(I)
+                             : V.getArrayFiller();
+      ReflectionValue ER;
+      if (!reflectConstant(Ctx, ElemTy, E, ER))
+        return false;
+      Elems.push_back(ER);
+    }
+    return reflectConstantArray(Ctx, ElemTy, Elems, Result);
+  }
   return reflectConstant(Ctx, GL->getType(), V, Result);
 }
 

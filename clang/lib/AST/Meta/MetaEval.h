@@ -465,6 +465,15 @@ bool extractValue(MetaContext &Ctx, QualType T, ReflectionValue R,
 bool reflectConstant(MetaContext &Ctx, QualType T, const APValue &V,
                      ReflectionValue &Result);
 
+/// [meta.define.static] reflect_constant_array (R5, MetaDefine.cpp): the
+/// reflection of the template parameter object of type const T[n] whose
+/// elements are the values that \p Elems (reflect_constant results of type
+/// \p T) represent. Fails the evaluation for an empty \p Elems (the library
+/// makes the std::array<T, 0> object).
+bool reflectConstantArray(MetaContext &Ctx, QualType T,
+                          ArrayRef<ReflectionValue> Elems,
+                          ReflectionValue &Result);
+
 //===----------------------------------------------------------------------===//
 // R8: function parameters (MetaParams.cpp)
 //===----------------------------------------------------------------------===//

@@ -327,7 +327,6 @@ static const APValue *getConstantValue(ReflectionValue R, QualType &Type) {
 static bool evaluateReflectConstantArray(MetaContext &Ctx,
                                          ArrayRef<MetaArg> Args,
                                          APValue &Result) {
-  ASTContext &C = Ctx.getASTContext();
   ReflectionValue TypeR = Args[0].getReflection();
   if (!TypeR.isType())
     return failExpectedReflection(Ctx, "a type", TypeR);
@@ -341,6 +340,21 @@ static bool evaluateReflectConstantArray(MetaContext &Ctx,
   SmallVector<APValue, 16> Elems;
   if (!Ctx.readArray(1, N, Elems))
     return false;
+  SmallVector<ReflectionValue, 16> Refls;
+  for (const APValue &E : Elems)
+    Refls.push_back(E.getReflection());
+  ReflectionValue R;
+  if (!meta::reflectConstantArray(Ctx, T, Refls, R))
+    return false;
+  Result = APValue(R);
+  return true;
+}
+
+bool meta::reflectConstantArray(MetaContext &Ctx, QualType T,
+                                ArrayRef<ReflectionValue> Elems,
+                                ReflectionValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  uint64_t N = Elems.size();
   if (N == 0) {
     // <meta> gives the std::array<T, 0> object for an empty range.
     Ctx.fail(diag::metafn_result_not_representable) << 1;
@@ -349,7 +363,7 @@ static bool evaluateReflectConstantArray(MetaContext &Ctx,
   APValue Array(APValue::UninitArray(), N, N);
   for (uint64_t I = 0; I != N; ++I) {
     QualType ElemTy;
-    const APValue *V = getConstantValue(Elems[I].getReflection(), ElemTy);
+    const APValue *V = getConstantValue(Elems[I], ElemTy);
     if (!V || !C.hasSameUnqualifiedType(ElemTy, T)) {
       Ctx.fail(diag::metafn_result_not_representable) << 0;
       return false;
@@ -363,7 +377,7 @@ static bool evaluateReflectConstantArray(MetaContext &Ctx,
       C.getTemplateParamObjectDecl(ArrTy, Array);
   APValue LV(APValue::LValueBase(TPO), CharUnits::Zero(),
              ArrayRef<APValue::LValuePathEntry>(), /*OnePastTheEnd=*/false);
-  Result = APValue(ReflectionValue::makeObject(C, TPO->getType(), LV));
+  Result = ReflectionValue::makeObject(C, TPO->getType(), LV);
   return true;
 }
 
