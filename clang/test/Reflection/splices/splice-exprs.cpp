@@ -286,6 +286,23 @@ template <info M> consteval int splice_member(const S *p) { return p->[:M:]; }
 static_assert(splice_member<^^S::k>(&s) == 3);
 } // namespace bb_clang_p2996_issue_350_regression_test
 
+// The P2996 example "selecting members" (part 1), adapted from clang-p2996
+// p2996-ex-selecting-members-pt1.cpp.
+namespace selecting_members_pt1 {
+struct S { unsigned i : 2, j : 6; };
+consteval auto member_number(int n) {
+  if (n == 0)
+    return ^^S::i;
+  return ^^S::j;
+}
+consteval unsigned test() {
+  S s{0, 0};
+  s.[:member_number(1):] = 42; // Same as: s.j = 42;
+  return s.j;
+}
+static_assert(test() == 42);
+} // namespace selecting_members_pt1
+
 // Packs of reflections.
 namespace packs {
 constexpr int a = 1, b = 2, c = 3;

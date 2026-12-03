@@ -367,26 +367,29 @@ ExprResult SemaReflection::BuildMemberSpliceExpr(Expr *Base,
   // The object expression: a class, or a pointer to a class for '->' (as
   // LookupMemberExpr does for a named member: '->' takes a pointer prvalue,
   // so an array decays).
-  if (IsArrow) {
+  if (IsArrow &&
+      (Base->getType()->isPointerType() || Base->getType()->isArrayType())) {
     ExprResult Converted = SemaRef.PerformMemberExprBaseConversion(Base, true);
     if (Converted.isInvalid())
       return ExprError();
     Base = Converted.get();
   }
   QualType ObjectType = Base->getType();
-  if (IsArrow) {
-    if (const auto *PT = ObjectType->getAs<PointerType>())
-      ObjectType = PT->getPointeeType();
+  bool IsPointer = false;
+  if (const auto *PT = ObjectType->getAs<PointerType>()) {
+    IsPointer = true;
+    ObjectType = PT->getPointeeType();
   }
   CXXRecordDecl *ObjectRD = ObjectType->getAsCXXRecordDecl();
-  if (!ObjectRD || IsArrow != Base->getType()->isPointerType()) {
-    if (ObjectRD || (IsArrow && !Base->getType()->isPointerType()))
-      Diag(OpLoc, diag::err_typecheck_member_reference_suggestion)
-          << Base->getType() << int(IsArrow) << Base->getSourceRange()
-          << FixItHint::CreateReplacement(OpLoc, IsArrow ? "." : "->");
-    else
-      Diag(OpLoc, diag::err_typecheck_member_reference_struct_union)
-          << Base->getType() << Base->getSourceRange() << Range;
+  if (ObjectRD && IsPointer != IsArrow) {
+    Diag(OpLoc, diag::err_typecheck_member_reference_suggestion)
+        << Base->getType() << int(IsArrow) << Base->getSourceRange()
+        << FixItHint::CreateReplacement(OpLoc, IsArrow ? "." : "->");
+    return ExprError();
+  }
+  if (!ObjectRD || IsPointer != IsArrow) {
+    Diag(OpLoc, diag::err_typecheck_member_reference_struct_union)
+        << Base->getType() << Base->getSourceRange() << Range;
     return ExprError();
   }
   if (SemaRef.RequireCompleteType(OpLoc, ObjectType,
