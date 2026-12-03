@@ -57,3 +57,14 @@ namespace NS8 { struct G { void f(struct GZ *); }; }
 namespace NS8 { int z; }
 static_assert(idx(^^NS8, ^^NS8::GZ) == 1);
 static_assert(idx(^^NS8, ^^NS8::z) == 2);
+
+// A namespace reopened later, also with empty bodies before and after: the
+// members of all its blocks (FIX-R4-MEMBERS-REOPENED).
+namespace RA { int x; namespace RB { int y; } }
+namespace RA { namespace RB { } }
+namespace RA { namespace RB { int z; } }
+namespace RA { namespace RB { } }
+static_assert(count(^^RA::RB) == 2);
+static_assert(count(^^RA) == 2);
+namespace RC {} namespace RC { int q; } namespace RC {}
+static_assert(count(^^RC) == 1);
