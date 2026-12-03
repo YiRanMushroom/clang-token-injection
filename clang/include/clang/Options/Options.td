@@ -4272,6 +4272,12 @@ def fti_test_hooks : Flag<["-"], "fti-test-hooks">,
   HelpText<"Enable test-only token injection hooks (implies -ftoken-injection)">,
   MarshallingInfoFlag<LangOpts<"TokenInjectionTestHooks">>,
   ShouldParseIf<cplusplus.KeyPath>;
+def fsplice_wrap_stress : Flag<["-"], "fsplice-wrap-stress">,
+  Visibility<[CC1Option]>, Flags<[HelpHidden]>,
+  HelpText<"Wrap every id-expression and member access in a synthetic splice "
+           "node (test-only; finds code that does not look through splices)">,
+  MarshallingInfoFlag<LangOpts<"SpliceWrapStress">>,
+  ShouldParseIf<cplusplus.KeyPath>;
 defm sized_deallocation : BoolFOption<"sized-deallocation",
   LangOpts<"SizedDeallocation">, Default<cpp14.KeyPath>,
   PosFlag<SetTrue, [], [], "Enable C++14 sized global deallocation functions">,
