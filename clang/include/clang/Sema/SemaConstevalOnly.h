@@ -22,10 +22,11 @@
 //   like the P2564 cases), and is ill-formed otherwise.
 //
 // The classification of values is the one walk of clang/AST/ConstevalOnly.h.
-// Leaves are collected by one walk over each full-expression (and over the
-// implicit member initializers of a constructor), resolved at once, or, in a
-// variable initializer, when the expression evaluation context ends (once it
-// is known whether the initializer is manifestly constant-evaluated).
+// Leaves are collected by one walk over each full-expression (default member
+// initializers used by a constructor are full-expressions of it too), resolved
+// at once, or, in a variable initializer, when the expression evaluation
+// context ends (once it is known whether the initializer is manifestly
+// constant-evaluated).
 //
 // Behaviour as the GCC fork (check_out_of_consteval_use, store_init_value;
 // gcc/cp/reflect.cc, gcc/cp/typeck2.cc); written for this port, no code taken.
@@ -40,7 +41,6 @@
 namespace clang {
 
 class ConstantExpr;
-class CXXConstructorDecl;
 class Expr;
 class FunctionDecl;
 class VarDecl;
@@ -65,9 +65,6 @@ bool isConstevalOnlyLeaf(const ASTContext &Ctx, const Expr *E);
 /// resolves them (escalation or error), or keeps them for the end of the
 /// context in a variable initializer.
 void checkConstevalOnlyFullExpr(Sema &S, Expr *FE);
-
-/// The same for the implicit (not written) member initializers of \p Ctor.
-void checkConstevalOnlyCtorInitializers(Sema &S, CXXConstructorDecl *Ctor);
 
 /// At the end of the expression evaluation context \p Rec: resolves the kept
 /// leaves and the evaluated immediate invocations \p Evaluated whose value has

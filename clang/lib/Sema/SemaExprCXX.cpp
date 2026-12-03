@@ -40,6 +40,7 @@
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/SemaCUDA.h"
+#include "clang/Sema/SemaConstevalOnly.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaLambda.h"
 #include "clang/Sema/SemaObjC.h"
@@ -7903,6 +7904,9 @@ ExprResult Sema::ActOnFinishFullExpr(Expr *FE, SourceLocation CC,
     return ExprError();
 
   CheckCompletedExpr(FullExpr.get(), CC, IsConstexpr);
+
+  // P4101: consteval-only values outside an immediate function context.
+  checkConstevalOnlyFullExpr(*this, FullExpr.get());
 
   // At the end of this full expression (which could be a deeply nested
   // lambda), if there is a potential capture within the nested lambda,

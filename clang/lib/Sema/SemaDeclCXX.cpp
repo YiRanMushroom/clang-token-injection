@@ -45,6 +45,7 @@
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/SemaCUDA.h"
+#include "clang/Sema/SemaConstevalOnly.h"
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
@@ -2702,7 +2703,10 @@ void Sema::DiagnoseImmediateEscalatingReason(FunctionDecl *FD) {
       ShouldVisitLambdaBody = false;
     }
 
+    bool Found = false;
+
     void Diag(const Expr *E, const FunctionDecl *Fn, bool IsCall) {
+      Found = true;
       SourceLocation Loc = E->getBeginLoc();
       SourceRange Range = E->getSourceRange();
       if (CurrentConstructor && CurrentInit) {
@@ -2771,6 +2775,9 @@ void Sema::DiagnoseImmediateEscalatingReason(FunctionDecl *FD) {
 
   } Visitor(*this, FD);
   Visitor.TraverseDecl(FD);
+  // P4101: an expression with a consteval-only value carries no mark.
+  if (!Visitor.Found)
+    noteConstevalOnlyEscalationReason(*this, FD);
 }
 
 CXXRecordDecl *Sema::getCurrentClass(Scope *, const CXXScopeSpec *SS) {

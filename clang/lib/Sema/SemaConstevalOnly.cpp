@@ -113,8 +113,13 @@ public:
     case Stmt::RequiresExprClass:
     case Stmt::ConceptSpecializationExprClass:
     case Stmt::CXXUuidofExprClass:
-    // Own full-expressions or functions, checked where they end.
+      return;
+    // A statement expression is part of the enclosing full-expression (its
+    // own full-expressions are not checked on their own: checkLeavesOf).
     case Stmt::StmtExprClass:
+      stmt(cast<StmtExpr>(S)->getSubStmt());
+      return;
+    // A function of its own, checked where it ends.
     case Stmt::BlockExprClass:
     // Seen where its source expression is.
     case Stmt::OpaqueValueExprClass:
@@ -236,6 +241,16 @@ static void resolveLeaves(Sema &S,
                           SmallVectorImpl<Expr *> &Leaves) {
   if (Leaves.empty())
     return;
+  const auto *VarInit =
+      Rec.ExprContext ==
+              Sema::ExpressionEvaluationContextRecord::EK_VariableInit
+          ? dyn_cast_or_null<VarDecl>(Rec.ManglingContextDecl)
+          : nullptr;
+  // The initializer of a constexpr variable is manifestly constant-evaluated
+  // even when it is not a constant expression (that error is reported
+  // already).
+  if (VarInit && VarInit->isConstexpr())
+    return;
   SourceManager &SM = S.getSourceManager();
   llvm::stable_sort(Leaves, [&](const Expr *A, const Expr *B) {
     return SM.isBeforeInTranslationUnit(A->getBeginLoc(), B->getBeginLoc());
@@ -248,14 +263,11 @@ static void resolveLeaves(Sema &S,
   }
 
   // GCC: one error per variable, one per leaf elsewhere.
-  if (Rec.ExprContext ==
-      Sema::ExpressionEvaluationContextRecord::EK_VariableInit) {
-    if (auto *VD = dyn_cast_or_null<VarDecl>(Rec.ManglingContextDecl)) {
-      S.Diag(VD->getLocation(), diag::err_consteval_only_value_in_variable)
-          << VD << Leaves.front()->getSourceRange();
-      noteLeaf(S, Leaves.front());
-      return;
-    }
+  if (VarInit) {
+    S.Diag(VarInit->getLocation(), diag::err_consteval_only_value_in_variable)
+        << VarInit << Leaves.front()->getSourceRange();
+    noteLeaf(S, Leaves.front());
+    return;
   }
   for (Expr *E : Leaves) {
     S.Diag(E->getExprLoc(),
@@ -270,6 +282,11 @@ static void resolveLeaves(Sema &S,
 static void checkLeavesOf(Sema &S, Expr *E) {
   if (!E || !S.getLangOpts().Reflection || !tracksImmediateEscalation(S) ||
       S.CurContext->isDependentContext() || E->isInstantiationDependent())
+    return;
+  // A full-expression within a statement expression is part of the full-
+  // expression that contains the statement expression, which checks it.
+  if (sema::FunctionScopeInfo *FSI = S.getCurFunction();
+      FSI && !FSI->CompoundScopes.empty() && S.getCurCompoundScope().IsStmtExpr)
     return;
   SmallVector<Expr *, 4> Leaves;
   LeafFinder(S.getASTContext(), Leaves, /*FirstOnly=*/false).expr(E);
@@ -290,13 +307,6 @@ void clang::checkConstevalOnlyFullExpr(Sema &S, Expr *FE) {
   checkLeavesOf(S, FE);
 }
 
-void clang::checkConstevalOnlyCtorInitializers(Sema &S,
-                                               CXXConstructorDecl *Ctor) {
-  for (CXXCtorInitializer *Init : Ctor->inits())
-    if (!Init->isWritten())
-      checkLeavesOf(S, Init->getInit());
-}
-
 void clang::resolveConstevalOnlyLeaves(
     Sema &S, Sema::ExpressionEvaluationContextRecord &Rec,
     ArrayRef<ConstantExpr *> Evaluated) {
@@ -306,6 +316,17 @@ void clang::resolveConstevalOnlyLeaves(
   for (ConstantExpr *CE : Evaluated)
     if (isConstevalOnlyLeaf(S.getASTContext(), CE))
       Leaves.insert(CE);
+  if (Leaves.empty())
+    return;
+  // A default member initializer or default argument rebuilt where it is used
+  // has a context of its own but is part of the enclosing full-expression
+  // (an aggregate initialization, a call): the enclosing context decides.
+  if (isa_and_present<FieldDecl, ParmVarDecl>(Rec.ManglingContextDecl) &&
+      S.ExprEvalContexts.size() >= 2 && &S.ExprEvalContexts.back() == &Rec) {
+    S.ExprEvalContexts[S.ExprEvalContexts.size() - 2]
+        .ConstevalOnlyLeaves.insert(Leaves.begin(), Leaves.end());
+    return;
+  }
   SmallVector<Expr *, 4> Sorted(Leaves.begin(), Leaves.end());
   resolveLeaves(S, Rec, Sorted);
 }
