@@ -22,6 +22,7 @@
 
 #include "clang/AST/TemplateName.h"
 #include "clang/AST/TypeBase.h"
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/FoldingSet.h"
 #include "llvm/Support/raw_ostream.h"
 #include <cstdint>
@@ -308,6 +309,10 @@ struct DataMemberSpecInfo {
   std::optional<uint64_t> Alignment;
   std::optional<uint64_t> BitWidth;
   bool NoUniqueAddress = false;
+  /// The underlying constants of the annotations (P3795R2): constant_of(r)
+  /// for each r in data_member_options::annotations, reflections of values or
+  /// of template parameter objects. Owned by the ASTContext once uniqued.
+  llvm::ArrayRef<ReflectionValue> Annotations;
 };
 
 /// The operand of a DataMemberSpec reflection. Uniqued per ASTContext.

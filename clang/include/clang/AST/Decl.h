@@ -920,6 +920,16 @@ struct EvaluatedStmt {
   LLVM_PREFERRED_TYPE(bool)
   unsigned CheckedForSideEffects : 1;
 
+  /// P4101 (C++26): whether the evaluated value has a consteval-only
+  /// constituent, i.e. whether the variable declares or refers to an immediate
+  /// object (an immediate variable). A cache of the walk in
+  /// clang/AST/ConstevalOnly.h, valid when CheckedForConstevalOnly is set; it
+  /// is not serialized (recomputed from the value).
+  LLVM_PREFERRED_TYPE(bool)
+  unsigned HasConstevalOnlyValue : 1;
+  LLVM_PREFERRED_TYPE(bool)
+  unsigned CheckedForConstevalOnly : 1;
+
   LazyDeclStmtPtr Value;
   APValue Evaluated;
 
@@ -927,7 +937,8 @@ struct EvaluatedStmt {
       : WasEvaluated(false), IsEvaluating(false),
         HasConstantInitialization(false), HasConstantDestruction(false),
         HasICEInit(false), CheckedForICEInit(false), HasSideEffects(false),
-        CheckedForSideEffects(false) {}
+        CheckedForSideEffects(false), HasConstevalOnlyValue(false),
+        CheckedForConstevalOnly(false) {}
 };
 
 /// Represents a variable declaration or definition.

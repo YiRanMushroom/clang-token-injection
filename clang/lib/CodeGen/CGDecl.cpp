@@ -26,6 +26,7 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/CharUnits.h"
+#include "clang/AST/ConstevalOnly.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclObjC.h"
 #include "clang/AST/DeclOpenACC.h"
@@ -218,6 +219,11 @@ void CodeGenFunction::EmitDecl(const Decl &D, bool EvaluateConditionDecl) {
 void CodeGenFunction::EmitVarDecl(const VarDecl &D) {
   if (D.hasExternalStorage())
     // Don't emit it now, allow it to be emitted lazily on its first use.
+    return;
+
+  // An immediate variable (P4101: its value has a consteval-only constituent)
+  // only exists at compile time; no run-time code may use it.
+  if (isImmediateVariable(getContext(), &D))
     return;
 
   // Some function-scope variable does not have static storage but still

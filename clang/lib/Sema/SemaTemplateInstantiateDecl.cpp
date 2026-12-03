@@ -869,6 +869,12 @@ void Sema::InstantiateAttrsForDecl(
       if (!isRelevantAttr(*this, New, TmplAttr))
         continue;
 
+      // C++26 annotations are instantiated (and evaluated) once, with the
+      // definition (InstantiateAttrs); the generic instantiation here would
+      // add a copy without a value each time a specialization is named.
+      if (isa<CXX26AnnotationAttr>(TmplAttr))
+        continue;
+
       // FIXME: If any of the special case versions from InstantiateAttrs become
       // applicable to template declaration, we'll need to add them here.
       CXXThisScopeRAII ThisScope(

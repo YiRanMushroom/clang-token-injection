@@ -14102,7 +14102,9 @@ ASTContext::getUnnamedGlobalConstantDecl(QualType Ty,
 
 TemplateParamObjectDecl *
 ASTContext::getTemplateParamObjectDecl(QualType T, const APValue &V) const {
-  assert(T->isRecordType() && "template param object of unexpected type");
+  // Class types; array types for P3491 reflect_constant_array (R5).
+  assert((T->isRecordType() || T->isArrayType()) &&
+         "template param object of unexpected type");
 
   // C++ [temp.param]p8:
   //   [...] a static storage duration object of type 'const T' [...]

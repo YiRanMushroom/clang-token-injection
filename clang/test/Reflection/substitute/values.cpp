@@ -83,33 +83,51 @@ static_assert(constant_of(^^e2) == reflect_constant(e2));
 static_assert(constant_of(^^pair) == reflect_constant(Pair{3, 4}));
 static_assert(constant_of(^^fn) == ^^fn);
 
-// Errors.
+// Errors. The failure of an immediate invocation in a constexpr initializer
+// is reported for the invocation and for the initializer, each with its notes.
 constexpr info c1 = reflect_constant(NotStructural{}); // expected-error {{must be initialized by a constant expression}} \
-  // expected-note@*:* {{values of non-structural type 'NotStructural' cannot be represented as reflections}} \
-  // expected-note {{in call to}}
+  // expected-error {{call to consteval function 'std::meta::reflect_constant<NotStructural>' is not a constant expression}} \
+  // expected-note@*:* 2 {{values of non-structural type 'NotStructural' cannot be represented as reflections}} \
+  // expected-note 2 {{in call to}}
 constexpr int x1 = extract<long>(reflect_constant(1)); // expected-error {{must be initialized by a constant expression}} \
-  // expected-note@*:* {{reflected value of type 'int' cannot be extracted as a value of type 'long'}} \
-  // expected-note {{in call to}}
+  // expected-error {{call to consteval function 'std::meta::extract<long>' is not a constant expression}} \
+  // expected-note@*:* 2 {{reflected value of type 'int' cannot be extracted as a value of type 'long'}} \
+  // expected-note 2 {{in call to}}
 constexpr int x2 = extract<int>(^^int); // expected-error {{must be initialized by a constant expression}} \
-  // expected-note@*:* {{cannot extract a value from a reflection of a type}} \
-  // expected-note {{in call to}}
+  // expected-error {{call to consteval function 'std::meta::extract<int>' is not a constant expression}} \
+  // expected-note@*:* 2 {{cannot extract a value from a reflection of a type}} \
+  // expected-note 2 {{in call to}}
 constexpr int x3 = extract<int>(^^mut); // expected-error {{must be initialized by a constant expression}} \
-  // expected-note@*:* {{read of non-const variable 'mut'}} \
-  // expected-note@*:* {{declared here}} \
-  // expected-note {{in call to}}
+  // expected-error {{call to consteval function 'std::meta::extract<int>' is not a constant expression}} \
+  // expected-note@*:* 2 {{read of non-const variable 'mut'}} \
+  // expected-note@*:* 2 {{declared here}}
 constexpr int x4 = extract<int &>(^^mut); // expected-error {{must be initialized by a constant expression}} \
-  // expected-note@*:* {{cannot extract a reference from a reflection of a variable}} \
-  // expected-note {{in call to}}
+  // expected-error {{call to consteval function 'std::meta::extract<int &>' is not a constant expression}} \
+  // expected-note@*:* 2 {{cannot extract a reference from a reflection of a variable}} \
+  // expected-note 2 {{in call to}}
 constexpr int S::*x5 = extract<int S::*>(^^S::bits); // expected-error {{must be initialized by a constant expression}} \
-  // expected-note@*:* {{cannot extract a pointer to member from a reflection of a bit-field}} \
-  // expected-note {{in call to}}
+  // expected-error {{call to consteval function 'std::meta::extract<int S::*>' is not a constant expression}} \
+  // expected-note@*:* 2 {{cannot extract a pointer to member from a reflection of a bit-field}} \
+  // expected-note 2 {{in call to}}
 constexpr void (*x6)() noexcept = extract<void (*)() noexcept>(^^fn); // expected-error {{must be initialized by a constant expression}} \
-  // expected-note@*:* {{a pointer of type 'void (*)() noexcept' cannot be extracted from a reflection of a function whose pointer has type 'void (*)()'}} \
-  // expected-note {{in call to}}
+  // expected-error {{call to consteval function 'std::meta::extract<void (*)() noexcept>' is not a constant expression}} \
+  // expected-note@*:* 2 {{a pointer of type 'void (*)() noexcept' cannot be extracted from a reflection of a function whose pointer has type 'void (*)()'}} \
+  // expected-note 2 {{in call to}}
 consteval info local() {
   int l = 0;
-  return reflect_object(l); // expected-note@*:* {{provided object cannot be represented by a reflection}} \
-                            // expected-note {{in call to}}
+  return reflect_object(l); // expected-note@*:* 2 {{provided object cannot be represented by a reflection}} \
+                            // expected-note 2 {{in call to}}
 }
 constexpr info c2 = local(); // expected-error {{must be initialized by a constant expression}} \
-                             // expected-note {{in call to}}
+                             // expected-error {{call to consteval function 'local' is not a constant expression}} \
+                             // expected-note 2 {{in call to}}
+const int arr_nc[] = {1, 2};
+constexpr info c3 = constant_of(^^arr_nc); // expected-error {{must be initialized by a constant expression}} \
+  // expected-error {{call to consteval function 'std::meta::constant_of' is not a constant expression}} \
+  // expected-note@*:* 2 {{read of non-constexpr variable 'arr_nc'}} \
+  // expected-note 2 {{in call to}}
+constexpr int arr2d[2][2] = {};
+constexpr info c4 = constant_of(^^arr2d); // expected-error {{must be initialized by a constant expression}} \
+  // expected-error {{call to consteval function 'std::meta::constant_of' is not a constant expression}} \
+  // expected-note@*:* 2 {{values of non-structural type 'int[2]' cannot be represented as reflections}} \
+  // expected-note 2 {{in call to}}

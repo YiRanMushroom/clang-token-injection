@@ -429,8 +429,19 @@ void ReflectionValue::print(llvm::raw_ostream &OS,
       OS << Sep << ".bit_width=" << *I.BitWidth;
       Sep = ", ";
     }
-    if (I.NoUniqueAddress)
+    if (I.NoUniqueAddress) {
       OS << Sep << ".no_unique_address=true";
+      Sep = ", ";
+    }
+    if (!I.Annotations.empty()) {
+      OS << Sep << ".annotations={";
+      for (size_t K = 0; K != I.Annotations.size(); ++K) {
+        if (K)
+          OS << ", ";
+        I.Annotations[K].print(OS, Policy, Ctx);
+      }
+      OS << '}';
+    }
     OS << "})";
     return;
   }
@@ -518,6 +529,9 @@ void ReflectedDataMemberSpec::Profile(llvm::FoldingSetNodeID &ID,
   if (Info.BitWidth)
     ID.AddInteger(*Info.BitWidth);
   ID.AddBoolean(Info.NoUniqueAddress);
+  ID.AddInteger(Info.Annotations.size());
+  for (const ReflectionValue &A : Info.Annotations)
+    A.Profile(ID);
 }
 
 const ReflectedDataMemberSpec *
@@ -530,7 +544,15 @@ ReflectedDataMemberSpec::get(const ASTContext &Ctx,
           Ctx.ReflectedDataMemberSpecs.lookup(ID, Token))
     return N;
 
-  auto *N = new (Ctx) ReflectedDataMemberSpec(Info);
+  // The node owns a copy of the annotations.
+  DataMemberSpecInfo Owned = Info;
+  if (!Info.Annotations.empty()) {
+    auto *Mem = Ctx.Allocate<ReflectionValue>(Info.Annotations.size());
+    std::uninitialized_copy(Info.Annotations.begin(), Info.Annotations.end(),
+                            Mem);
+    Owned.Annotations = llvm::ArrayRef(Mem, Info.Annotations.size());
+  }
+  auto *N = new (Ctx) ReflectedDataMemberSpec(Owned);
   Ctx.ReflectedDataMemberSpecs.insert(N, Token);
   return N;
 }

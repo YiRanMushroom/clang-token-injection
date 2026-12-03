@@ -187,3 +187,13 @@ static_assert(throws([] { (void)punctuator_of(id("x")); }));
 static_assert(throws([] { (void)entity_of(__interp(1)[0]); }));
 static_assert(throws([] { (void)constant_of(__interp(^^int)[0]); }));
 static_assert(!throws([] { (void)ab[2]; }));
+
+// The splice delimiters [: and :] (R2A tokens) are punctuators without a
+// std::meta::punctuator enumerator, as in the GCC fork: punctuator_of throws.
+// "[ :" stays two tokens.
+static_assert(tokenize("[:r:]").size() == 3);
+static_assert(token_kind_of(tokenize("[:r:]")[0]) == token_kind::punctuator);
+static_assert(token_kind_of(tokenize("[:r:]")[2]) == token_kind::punctuator);
+static_assert(throws([] { (void)punctuator_of(tokenize("[:")[0]); }));
+static_assert(throws([] { (void)punctuator_of(tokenize(":]")[0]); }));
+static_assert(tokenize("a[ :b]").size() == 5);

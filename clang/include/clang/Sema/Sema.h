@@ -7075,6 +7075,15 @@ public:
     /// context not already known to be immediately invoked.
     llvm::SmallPtrSet<DeclRefExpr *, 4> ReferenceToConsteval;
 
+    /// P4101 (C++26): expressions that produce or designate a consteval-only
+    /// value (a non-null reflection, a pointer or reference to an immediate
+    /// function or object; ^^, names of immediate variables, results of
+    /// immediate invocations, ...) in a context not already known to be an
+    /// immediate function context. Resolved like ReferenceToConsteval when
+    /// the context is popped: escalation or an error. See
+    /// clang/Sema/SemaConstevalOnly.h.
+    llvm::SmallPtrSet<Expr *, 4> ConstevalOnlyLeaves;
+
     /// P2718R0 - Lifetime extension in range-based for loops.
     /// MaterializeTemporaryExprs in for-range-init expressions which need to
     /// extend lifetime. Add MaterializeTemporaryExpr* if the value of
