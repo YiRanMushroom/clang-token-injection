@@ -274,12 +274,103 @@ static bool CheckGlobal(InterpState &S, CodePtr OpPC, const Block *B) {
   return true;
 }
 
+// R10C: the what() of an uncaught exception.
+
+/// The member function 'what()' of \p RD or of one of its bases: no
+/// parameters, returning a pointer to a narrow character type.
+static const CXXMethodDecl *findWhat(const CXXRecordDecl *RD,
+                                     const IdentifierInfo *What) {
+  if (!RD || !RD->hasDefinition())
+    return nullptr;
+  RD = RD->getDefinition();
+  for (const NamedDecl *ND : RD->lookup(What)) {
+    const auto *MD = dyn_cast<CXXMethodDecl>(ND->getUnderlyingDecl());
+    if (!MD || MD->isStatic() || MD->getNumParams() != 0)
+      continue;
+    QualType RT = MD->getReturnType();
+    if (RT->isPointerType() && RT->getPointeeType()->isCharType())
+      return MD;
+    if (RT->isPointerType() && RT->getPointeeType()->isChar8Type())
+      return MD;
+  }
+  for (const CXXBaseSpecifier &B : RD->bases())
+    if (const CXXMethodDecl *MD =
+            findWhat(B.getType()->getAsCXXRecordDecl(), What))
+      return MD;
+  return nullptr;
+}
+
+/// The NUL-terminated narrow string \p P points to.
+static std::optional<std::string> readCString(const Pointer &P) {
+  if (P.isStringPointer()) {
+    const StringLiteral *Lit = P.asStringPointer().getLiteral();
+    int64_t Off = P.getByteOffset();
+    if (Lit->getCharByteWidth() != 1 || Off < 0 ||
+        static_cast<uint64_t>(Off) > Lit->getByteLength())
+      return std::nullopt;
+    StringRef Rest = Lit->getBytes().substr(Off);
+    return Rest.substr(0, Rest.find('\0')).str();
+  }
+  if (!P.isBlockPointer() || !P.isLive() || P.isDummy() ||
+      !P.getFieldDesc()->isPrimitiveArray())
+    return std::nullopt;
+  PrimType ElemT = P.getFieldDesc()->getPrimType();
+  if (ElemT != PT_Sint8 && ElemT != PT_Uint8)
+    return std::nullopt;
+  std::string Str;
+  for (unsigned I = P.getIndex(), N = P.getNumElems(); I < N; ++I) {
+    Pointer Elem = P.atIndex(I);
+    if (!Elem.isInitialized())
+      return std::nullopt;
+    char C;
+    FIXED_SIZE_INT_TYPE_SWITCH(
+        ElemT, { C = static_cast<char>(static_cast<uint32_t>(Elem.deref<T>())); });
+    if (C == 0)
+      return Str;
+    Str += C;
+  }
+  return std::nullopt;
+}
+
+/// Calls what() on the thrown class object, with the exception set aside and
+/// diagnostics off. Returns its string, or nothing if the type has no what()
+/// or the call does not produce a readable string.
+static std::optional<std::string> callWhat(InterpState &S, CodePtr OpPC) {
+  const auto *RD = QualType(S.ThrownValue->Ty, 0)->getAsCXXRecordDecl();
+  const CXXMethodDecl *What =
+      findWhat(RD, &S.getASTContext().Idents.get("what"));
+  if (!What)
+    return std::nullopt;
+  const Function *Func = S.getContext().getOrCreateFunction(What);
+  if (!Func || !Func->hasThisPointer())
+    return std::nullopt;
+
+  std::unique_ptr<ThrowValue> Thrown = std::move(S.ThrownValue);
+  size_t StackSize = S.Stk.size();
+  PushIgnoreDiags(S);
+  S.Stk.push<Pointer>(Pointer(Thrown->B));
+  bool Success = Func->isVirtual() ? CallVirt(S, OpPC, Func, 0)
+                                   : Call(S, OpPC, Func, 0);
+  std::optional<std::string> Result;
+  // A what() that throws counts as unreadable.
+  if (Success && !S.ThrownValue && S.Stk.size() == StackSize + primSize(PT_Ptr))
+    Result = readCString(S.Stk.peek<Pointer>());
+  while (S.Stk.size() > StackSize)
+    S.Stk.discardSlow();
+  PopIgnoreDiags(S);
+  S.ThrownValue = std::move(Thrown);
+  return Result;
+}
+
 bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
   assert(S.ThrownValue);
   QualType UncaughtType = QualType(S.ThrownValue->Ty, 0);
   std::string ValString;
 
-  if (S.ThrownValue->T) {
+  // R10C: a class with a what() is described by it, like std::exception.
+  if (std::optional<std::string> What = callWhat(S, OpPC)) {
+    ValString = std::move(*What);
+  } else if (S.ThrownValue->T) {
     TYPE_SWITCH(*S.ThrownValue->T, {
       ValString =
           S.ThrownValue->B->deref<T>().toDiagnosticString(S.getASTContext());

@@ -1156,8 +1156,7 @@ namespace Uncaught2 {
     }
   };
   constexpr int foo() {
-    // FIXME: Call what() instead(?)
-    throw E(); // expected-note {{uncaught exception of type 'E': '&E()'}}
+    throw E(); // expected-note {{uncaught exception of type 'E': 'SOME EXCEPTION WHADDAYAKNOW'}}
     return 1;
   }
   static_assert(foo() == 1); // expected-error {{static assertion expression is not an integral constant expression}}
