@@ -7659,6 +7659,11 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
       types::isCXX(InputType))
     CmdArgs.push_back("-fcoro-aligned-allocation");
 
+  // C++26 reflection. CompilerInvocation rejects it outside C++26.
+  if (types::isCXX(InputType))
+    Args.addOptInFlag(CmdArgs, options::OPT_freflection,
+                      options::OPT_fno_reflection);
+
   if (Args.hasFlag(options::OPT_fdefer_ts, options::OPT_fno_defer_ts,
                    /*Default=*/false))
     CmdArgs.push_back("-fdefer-ts");
