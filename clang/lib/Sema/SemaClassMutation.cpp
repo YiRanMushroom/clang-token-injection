@@ -104,14 +104,15 @@ void SemaTokenInjection::removeMemberOfOpenClass(NamedDecl *ND) {
   S.UnusedPrivateFields.remove(ND);
   RD->removeDecl(ND);
 
-  // The parser skips the late-parsed parts of the member, and of the members
-  // of a removed nested class.
-  RemovedMembers.insert(ND);
-  if (auto *TD = dyn_cast<TemplateDecl>(ND))
-    if (NamedDecl *Pattern = TD->getTemplatedDecl())
-      RemovedMembers.insert(Pattern);
-
+  markRemovedMember(ND);
   RD->recomputeDefinitionData(KeepAbstract);
+}
+
+void SemaTokenInjection::markRemovedMember(const Decl *D) {
+  RemovedMembers.insert(D);
+  if (const auto *TD = dyn_cast<TemplateDecl>(D))
+    if (const NamedDecl *Pattern = TD->getTemplatedDecl())
+      RemovedMembers.insert(Pattern);
 }
 
 bool SemaTokenInjection::isRemovedMemberSlow(const Decl *D) const {
