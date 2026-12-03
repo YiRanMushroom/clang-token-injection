@@ -90,6 +90,8 @@ def metafn_cannot_be_arg : Note<
 def metafn_undeduced_placeholder : Note<
   "cannot form a reflection of function %0 whose type %1 contains an undeduced "
   "placeholder">;
+def note_meta_invalid_template_id : Note<
+  "the template arguments do not form a valid template-id for %0">;
 
 // Layout.
 def metafn_offset_virtual_base_of_abstract : Note<

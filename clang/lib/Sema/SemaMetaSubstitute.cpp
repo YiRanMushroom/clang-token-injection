@@ -35,6 +35,12 @@ QualType MetaSemaImpl::substitute(TypeAliasTemplateDecl *TD,
   return QualType(); // Stub until G6.
 }
 
+QualType MetaSemaImpl::substitute(ClassTemplateDecl *TD,
+                                  ArrayRef<TemplateArgument> TArgs,
+                                  SourceLocation InstantiateLoc) {
+  return QualType(); // Stub until G6.
+}
+
 FunctionDecl *MetaSemaImpl::substitute(FunctionTemplateDecl *TD,
                                        ArrayRef<TemplateArgument> TArgs,
                                        SourceLocation InstantiateLoc) {
