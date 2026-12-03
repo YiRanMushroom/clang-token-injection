@@ -3369,6 +3369,12 @@ void Sema::CheckOverrideControl(NamedDecl *D) {
 
   CXXMethodDecl *MD = dyn_cast<CXXMethodDecl>(D);
 
+  // Token injection: a member function of an open class is checked at the
+  // class's completion (CheckCompletedCXXClass), because the base whose
+  // function it overrides may still be added (add_base), as in GCC.
+  if (MD && OpenEntity().getOpenClass(MD->getParent()))
+    return;
+
   // We can't check dependent instance methods.
   if (MD && MD->isInstance() &&
       (MD->getParent()->hasAnyDependentBases() ||
@@ -7171,6 +7177,13 @@ ReportOverrides(Sema &S, unsigned DiagID, const CXXMethodDecl *MD,
 void Sema::CheckCompletedCXXClass(Scope *S, CXXRecordDecl *Record) {
   if (!Record)
     return;
+
+  // Token injection: the override and final specifiers of the member
+  // functions of an open class, which CheckOverrideControl did not check at
+  // their declaration.
+  if (OpenEntity().isCompleting(Record))
+    for (CXXMethodDecl *M : Record->methods())
+      CheckOverrideControl(M);
 
   if (Record->isAbstract() && !Record->isInvalidDecl()) {
     AbstractUsageInfo Info(*this, Record);

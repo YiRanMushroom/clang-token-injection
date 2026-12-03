@@ -108,6 +108,14 @@ public:
   /// on; null otherwise.
   sema::OpenClass *getOpenClass(const CXXRecordDecl *RD) const;
 
+  /// Whether \p RD is complete but its OpenClass has not retired yet: from
+  /// its completion in ActOnFields through CheckCompletedCXXClass (and the
+  /// late-parsed parts that follow). The checks that an open class defers
+  /// to its completion run then.
+  bool isCompleting(const CXXRecordDecl *RD) const {
+    return RD->isCompleteDefinition() && Open.count(RD);
+  }
+
   /// \name Lifecycle (called only with token injection on)
   ///@{
   /// A class whose member-specification is parsed (or built by Sema, as
