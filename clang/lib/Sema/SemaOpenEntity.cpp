@@ -29,6 +29,7 @@
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/Format.h"
 #include "llvm/Support/raw_ostream.h"
 
 using namespace clang;
@@ -53,9 +54,150 @@ bool OpenClass::removeField(FieldDecl *FD) {
   return true;
 }
 
-SemaOpenEntity::SemaOpenEntity(Sema &S) : SemaBase(S) {}
+namespace clang::sema {
+/// The observer of the reads of the classes being defined
+/// (-ftoken-injection-verify-open-reads).
+class OpenReadTracker final : public CXXRecordReadObserver {
+public:
+  explicit OpenReadTracker(SemaOpenEntity &OE) : OE(OE) {}
 
-SemaOpenEntity::~SemaOpenEntity() = default;
+  void definitionDataRead(const CXXRecordDecl *RD,
+                          CXXRecordDecl::DefinitionField F, unsigned Mask,
+                          unsigned Value) override;
+  void begin(const CXXRecordDecl *RD);
+  void finish(const CXXRecordDecl *RD);
+
+private:
+  static constexpr unsigned NumFields = 0
+#define FIELD(Name, Width, Merge) +1
+#include "clang/AST/CXXRecordDeclDefinitionBits.def"
+      ;
+  /// The reads of one field since its value last changed: the bits read and
+  /// their value, and the member declared last at the first of them.
+  struct Read {
+    unsigned Value = 0;
+    unsigned Mask = 0;
+    const Decl *After = nullptr;
+  };
+  struct ClassReads {
+    Read Fields[NumFields];
+  };
+
+  void report(const CXXRecordDecl *RD, unsigned Field, const Read &R,
+              unsigned Now, bool AtEnd) const;
+
+  SemaOpenEntity &OE;
+  llvm::DenseMap<const CXXRecordDecl *, std::unique_ptr<ClassReads>> Classes;
+};
+} // namespace clang::sema
+
+static const char *const DefinitionFieldNames[] = {
+#define FIELD(Name, Width, Merge) #Name,
+#include "clang/AST/CXXRecordDeclDefinitionBits.def"
+};
+
+static unsigned
+getDefinitionField(const CXXRecordDecl::DefinitionDataSnapshot &Data,
+                   unsigned Field) {
+  switch (static_cast<CXXRecordDecl::DefinitionField>(Field)) {
+#define FIELD(Name, Width, Merge)                                              \
+  case CXXRecordDecl::DefinitionField::Name:                                   \
+    return Data.Name;
+#include "clang/AST/CXXRecordDeclDefinitionBits.def"
+  }
+  llvm_unreachable("not a field of the definition data");
+}
+
+void OpenReadTracker::begin(const CXXRecordDecl *RD) {
+  Classes[RD] = std::make_unique<ClassReads>();
+}
+
+void OpenReadTracker::definitionDataRead(const CXXRecordDecl *RD,
+                                         CXXRecordDecl::DefinitionField F,
+                                         unsigned Mask, unsigned Value) {
+  if (OE.PrefixReads || !RD->isBeingDefined())
+    return;
+  auto I = Classes.find(RD);
+  if (I == Classes.end())
+    return;
+  unsigned Field = static_cast<unsigned>(F);
+  Read &R = I->second->Fields[Field];
+  if ((R.Value ^ Value) & R.Mask) {
+    report(RD, Field, R, Value, /*AtEnd=*/false);
+    R = Read();
+  }
+  if (!R.Mask)
+    for (const Decl *D : RD->decls())
+      R.After = D;
+  R.Mask |= Mask;
+  R.Value = Value;
+}
+
+void OpenReadTracker::finish(const CXXRecordDecl *RD) {
+  auto I = Classes.find(RD);
+  if (I == Classes.end())
+    return;
+  CXXRecordDecl::DefinitionDataSnapshot Now = RD->saveDefinitionData();
+  for (unsigned Field = 0; Field != NumFields; ++Field) {
+    const Read &R = I->second->Fields[Field];
+    unsigned Value = getDefinitionField(Now, Field);
+    if ((R.Value ^ Value) & R.Mask)
+      report(RD, Field, R, Value, /*AtEnd=*/true);
+  }
+  Classes.erase(I);
+}
+
+void OpenReadTracker::report(const CXXRecordDecl *RD, unsigned Field,
+                             const Read &R, unsigned Now, bool AtEnd) const {
+  // A verify mode: an error, so that the farm sees the test fail, but no
+  // diagnostic of the .td files (it is not a diagnostic of the language).
+  ASTContext &Ctx = OE.getASTContext();
+  DiagnosticsEngine &Diags = Ctx.getDiagnostics();
+  std::string Property = DefinitionFieldNames[Field];
+  if (R.Mask != ~0u)
+    llvm::raw_string_ostream(Property) << " & " << llvm::format_hex(R.Mask, 4);
+  std::string Class;
+  llvm::raw_string_ostream OS(Class);
+  RD->getNameForDiagnostic(OS, Ctx.getPrintingPolicy(), /*Qualified=*/true);
+  Diags.Report(RD->getLocation(),
+               Diags.getCustomDiagID(
+                   DiagnosticsEngine::Error,
+                   "open read: %0 of class '%1' was read as %2 while the class "
+                   "was being defined, and is %3 %select{at a later read|at "
+                   "the end of its member specification}4"))
+      << Property << Class << (R.Value & R.Mask) << (Now & R.Mask) << AtEnd;
+  const auto *Injected = dyn_cast_or_null<CXXRecordDecl>(R.After);
+  if (R.After && !(Injected && Injected->isInjectedClassName()))
+    Diags.Report(R.After->getLocation(),
+                 Diags.getCustomDiagID(DiagnosticsEngine::Note,
+                                       "read after this member was declared"));
+}
+
+SemaOpenEntity::SemaOpenEntity(Sema &S) : SemaBase(S) {
+  if (getLangOpts().TokenInjectionVerifyOpenReads) {
+    ReadTracker = std::make_unique<OpenReadTracker>(*this);
+    getASTContext().setCXXRecordReadObserver(ReadTracker.get());
+  }
+}
+
+SemaOpenEntity::~SemaOpenEntity() {
+  if (ReadTracker)
+    getASTContext().setCXXRecordReadObserver(nullptr);
+}
+
+void SemaOpenEntity::beginReadTracking(CXXRecordDecl *RD) {
+  if (!ReadTracker || RD->isLambda())
+    return;
+  RD->setTrackDefinitionDataReads(true);
+  ReadTracker->begin(RD->getDefinition());
+}
+
+void SemaOpenEntity::endReadTracking(CXXRecordDecl *RD) {
+  if (!ReadTracker || !RD->hasDefinition() || !RD->tracksDefinitionDataReads())
+    return;
+  RD->setTrackDefinitionDataReads(false);
+  ReadTracker->finish(RD->getDefinition());
+}
 
 OpenClass *SemaOpenEntity::getOpenClass(const CXXRecordDecl *RD) const {
   if (!RD->isBeingDefined())
@@ -231,7 +373,11 @@ bool SemaOpenEntity::addBase(OpenClass &OC, CXXBaseSpecifier *Base) {
   assert(!RD->isLambda() && !RD->isDependentContext() &&
          "bases are added to a class that is neither a lambda nor dependent");
   Sema &S = SemaRef;
-  bool KeepAbstract = hasExplicitAbstract(RD);
+  bool KeepAbstract;
+  {
+    PrefixReadScope Prefix(*this);
+    KeepAbstract = hasExplicitAbstract(RD);
+  }
   // Attach all bases again: AttachBaseSpecifiers diagnoses a duplicate (and
   // keeps the other bases) and calls setBases, whose flags only accumulate;
   // they are recomputed below.
@@ -294,7 +440,11 @@ void SemaOpenEntity::removeMembers(OpenClass &OC, ArrayRef<Decl *> Members) {
   assert(getOpenClass(RD) == &OC && !RD->isLambda() &&
          !RD->isDependentContext() && "members are removed from an open class");
   Sema &S = SemaRef;
-  bool KeepAbstract = hasExplicitAbstract(RD);
+  bool KeepAbstract;
+  {
+    PrefixReadScope Prefix(*this);
+    KeepAbstract = hasExplicitAbstract(RD);
+  }
   for (Decl *D : Members) {
     // An earlier removal (an undo of a nested evaluation) may have removed
     // it already.
