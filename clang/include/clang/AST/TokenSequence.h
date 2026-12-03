@@ -31,6 +31,7 @@
 #include "clang/Basic/LLVM.h"
 #include "clang/Lex/Token.h"
 #include "llvm/ADT/ArrayRef.h"
+#include <string>
 
 namespace llvm {
 class FoldingSetNodeID;
@@ -39,10 +40,49 @@ class raw_ostream;
 
 namespace clang {
 
+class APValue;
 class ASTContext;
+class ConstantExpr;
+class QualType;
+
+/// The classification of a token by std::meta::token_kind_of; the values are
+/// those of std::meta::token_kind.
+enum class TokenClass : unsigned {
+  Identifier,
+  Keyword,
+  Literal,
+  Punctuator,
+  Annotation,
+  Unknown,
+};
 
 class TokenSequence {
 public:
+  /// \name Bound tokens
+  ///
+  /// A bound token is what interpolating a constant makes: an
+  /// annot_primary_expr token whose annotation value is a ConstantExpr
+  /// holding the constant and its type. If the type is std::meta::info, it
+  /// is an entity token (the entity the reflection represents); otherwise a
+  /// value token. Two bound tokens are equal if their types and values are.
+  ///@{
+
+  /// A bound token for the constant \p V of type \p T at \p Loc.
+  static Token makeBoundToken(const ASTContext &C, QualType T, const APValue &V,
+                              SourceLocation Loc);
+  /// The constant of the bound token \p Tok, or null if it is not one.
+  static const ConstantExpr *getBoundValue(const Token &Tok);
+  static bool isEntityToken(const Token &Tok);
+  static bool isValueToken(const Token &Tok);
+  ///@}
+
+  /// The classification of \p Tok (std::meta::token_kind_of): alternative
+  /// tokens (and, bitor, ...) are keywords; contextual keywords are
+  /// identifiers; bound tokens are annotations; a token clang lexes as
+  /// unknown (the backslash of an interpolator of a nested literal) is
+  /// unknown.
+  static TokenClass classify(const Token &Tok);
+
   /// The empty sequence (one per ASTContext is not needed: any empty node
   /// is equal to any other).
   static const TokenSequence *createEmpty(const ASTContext &C);
@@ -67,10 +107,15 @@ public:
   }
 
   /// Equality of token sequences: the same number of tokens and, in order,
-  /// the same kind and value (identifier, literal spelling, annotation
-  /// value). Source locations and whitespace are ignored, as in the GCC
-  /// implementation. Equal sequences need not share a node.
+  /// equal tokens. Tokens are equal if they have the same kind and value:
+  /// identifiers and keywords by spelling (so an alternative token differs
+  /// from its primary spelling), numbers by type and value (0x10 equals 16,
+  /// 1 differs from 1u), other literals by spelling, bound tokens by type
+  /// and value, other annotations by annotation value. Source locations and
+  /// whitespace are ignored, as in the GCC implementation. Equal sequences
+  /// need not share a node.
   bool isIdentical(const TokenSequence &Other) const;
+  static bool tokensEqual(const Token &A, const Token &B);
 
   /// Hashes what isIdentical compares.
   void Profile(llvm::FoldingSetNodeID &ID) const;
@@ -79,6 +124,15 @@ public:
   /// two tokens would otherwise lex as one. Annotation tokens (bound
   /// elements) print as their annotation kind in angle brackets.
   void print(raw_ostream &OS) const;
+  /// Likewise, but bound tokens print as their constant: an entity token as
+  /// ^^ and the entity, a value token as its value (display_string_of).
+  void print(raw_ostream &OS, const ASTContext &C) const;
+
+  /// A key identifying the value of the numeric literal spelled \p Spelling
+  /// (digit separators, radix, the spelling of the suffix and of the
+  /// exponent do not matter; the type the suffix gives does). Empty if
+  /// \p Spelling is not a valid integer or floating literal.
+  static std::string getNumericLiteralKey(StringRef Spelling);
 
   /// The spelling of \p Tok without a SourceManager: identifiers and keywords
   /// by their IdentifierInfo, literals by their literal data, punctuators by

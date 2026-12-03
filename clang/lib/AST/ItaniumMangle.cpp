@@ -1660,9 +1660,17 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     mangleReflectionIndex(Out,
                           Context.getAnnotationNumber(R.castAsAnnotation()));
     break;
-  case ReflectionKind::TokenSequence:
-    // Extension hook (H1): token injection mangles token sequences.
-    llvm_unreachable("token sequences are mangled by token injection");
+  case ReflectionKind::TokenSequence: {
+    // A token sequence has no identity across translation units (token
+    // injection, H1); std::meta::token_sequence is not a structural type, so
+    // this is reached only through a raw reflection.
+    DiagnosticsEngine &Diags = Context.getDiags();
+    Diags.Report(Diags.getCustomDiagID(
+        DiagnosticsEngine::Error,
+        "cannot mangle a reflection of a token sequence"));
+    Out << "ts";
+    break;
+  }
   }
   Out << 'E';
 }

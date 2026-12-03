@@ -116,6 +116,7 @@ add_clang_library(clangAST
   Meta/MetaPredicates.cpp
   Meta/MetaSubstitute.cpp
   Meta/MetaTest.cpp
+  Meta/MetaTokens.cpp
   Meta/MetaTypes.cpp
   Mangle.cpp
   MicrosoftCXXABI.cpp

@@ -22,6 +22,7 @@
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/PrettyPrinter.h"
+#include "clang/AST/TokenSequence.h"
 #include "clang/Basic/IdentifierTable.h"
 
 using namespace clang;
@@ -317,9 +318,8 @@ bool ReflectionValue::operator==(const ReflectionValue &RHS) const {
     // Every annotation is distinct.
     return false;
   case ReflectionKind::TokenSequence:
-    // Extension hook (H1): token injection compares token sequences by their
-    // tokens (TokenSequence::isIdentical).
-    return false;
+    // Token sequences are equal if their tokens are (token injection, H1).
+    return castAsTokenSequence()->isIdentical(*RHS.castAsTokenSequence());
   }
   llvm_unreachable("unknown reflection kind");
 }
@@ -353,9 +353,8 @@ void ReflectionValue::Profile(llvm::FoldingSetNodeID &ID) const {
     ID.AddPointer(Operand);
     return;
   case ReflectionKind::TokenSequence:
-    // Extension hook (H1): token injection hashes the tokens
-    // (TokenSequence::Profile).
-    ID.AddPointer(Operand);
+    // The tokens, as equality compares them (token injection, H1).
+    castAsTokenSequence()->Profile(ID);
     return;
   }
   llvm_unreachable("unknown reflection kind");
@@ -439,8 +438,13 @@ void ReflectionValue::print(llvm::raw_ostream &OS,
     OS << "(annotation)";
     return;
   case ReflectionKind::TokenSequence:
-    // Extension hook (H1): token injection prints the tokens.
-    OS << "^^{...}";
+    // The tokens (token injection, H1).
+    OS << "^^{ ";
+    if (Ctx)
+      castAsTokenSequence()->print(OS, *Ctx);
+    else
+      castAsTokenSequence()->print(OS);
+    OS << (castAsTokenSequence()->empty() ? "}" : " }");
     return;
   }
   llvm_unreachable("unknown reflection kind");

@@ -7,7 +7,10 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/TokenSequence.h"
+#include "clang/AST/APValue.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/Reflection.h"
 #include "clang/Frontend/ASTUnit.h"
 #include "clang/Tooling/Tooling.h"
 #include "llvm/ADT/FoldingSet.h"
@@ -180,8 +183,9 @@ TEST_F(TokenSequenceTest, Equality) {
   EXPECT_FALSE(A1->isIdentical(*seq({ident("a"), punct(tok::plus), number("2")})));
   EXPECT_FALSE(A1->isIdentical(*seq({ident("a"), punct(tok::minus), number("1")})));
   EXPECT_FALSE(A1->isIdentical(*seq({ident("a"), punct(tok::plus)})));
-  // '1' and '01' are different spellings.
-  EXPECT_FALSE(A1->isIdentical(*seq({ident("a"), punct(tok::plus), number("01")})));
+  // Numbers compare by type and value: '01' is the octal 1.
+  EXPECT_TRUE(A1->isIdentical(*seq({ident("a"), punct(tok::plus), number("01")})));
+  EXPECT_FALSE(A1->isIdentical(*seq({ident("a"), punct(tok::plus), number("1u")})));
 
   llvm::FoldingSetNodeID ID3;
   seq({ident("b"), punct(tok::plus), number("1")})->Profile(ID3);
@@ -221,6 +225,72 @@ TEST_F(TokenSequenceTest, Print) {
   int V;
   EXPECT_EQ(str(seq({ident("a"), annot(&V), ident("b")})),
             "a <annot_primary_expr> b");
+}
+
+TEST_F(TokenSequenceTest, NumericLiteralKey) {
+  auto Key = TokenSequence::getNumericLiteralKey;
+  EXPECT_EQ(Key("0x10"), Key("16"));
+  EXPECT_EQ(Key("020"), Key("16"));
+  EXPECT_EQ(Key("0b1'0000"), Key("16"));
+  EXPECT_EQ(Key("007"), Key("7"));
+  EXPECT_NE(Key("1"), Key("1u"));
+  EXPECT_EQ(Key("1u"), Key("1U"));
+  EXPECT_EQ(Key("1ull"), Key("1LLU"));
+  EXPECT_NE(Key("1l"), Key("1ll"));
+  EXPECT_EQ(Key("1.0"), Key("1.00"));
+  EXPECT_EQ(Key("1e3"), Key("1000.0"));
+  EXPECT_EQ(Key("0x1p4"), Key("16.0"));
+  EXPECT_NE(Key("1.0"), Key("1.0f"));
+  EXPECT_NE(Key("1"), Key("1.0"));
+  EXPECT_EQ(Key("42_km"), Key("0x2a_km"));
+  EXPECT_NE(Key("42_km"), Key("42_m"));
+  EXPECT_EQ(Key("08"), "");   // not an octal number
+  EXPECT_EQ(Key("0x"), "");
+}
+
+TEST_F(TokenSequenceTest, Classify) {
+  EXPECT_EQ(TokenSequence::classify(ident("final")), TokenClass::Identifier);
+  EXPECT_EQ(TokenSequence::classify(keyword("int")), TokenClass::Keyword);
+  EXPECT_EQ(TokenSequence::classify(number("1")), TokenClass::Literal);
+  EXPECT_EQ(TokenSequence::classify(punct(tok::spaceship)),
+            TokenClass::Punctuator);
+  int V;
+  EXPECT_EQ(TokenSequence::classify(annot(&V)), TokenClass::Annotation);
+  Token U;
+  U.startToken();
+  U.setKind(tok::unknown);
+  EXPECT_EQ(TokenSequence::classify(U), TokenClass::Unknown);
+}
+
+TEST_F(TokenSequenceTest, BoundTokens) {
+  QualType Int = ctx().IntTy;
+  auto IntVal = [&](int N) {
+    return APValue(llvm::APSInt(llvm::APInt(32, N), /*isUnsigned=*/false));
+  };
+  Token V16 = TokenSequence::makeBoundToken(ctx(), Int, IntVal(16), {});
+  Token V16b = TokenSequence::makeBoundToken(ctx(), Int, IntVal(16), {});
+  Token V17 = TokenSequence::makeBoundToken(ctx(), Int, IntVal(17), {});
+  EXPECT_TRUE(TokenSequence::isValueToken(V16));
+  EXPECT_FALSE(TokenSequence::isEntityToken(V16));
+  EXPECT_TRUE(TokenSequence::tokensEqual(V16, V16b));
+  EXPECT_FALSE(TokenSequence::tokensEqual(V16, V17));
+  // A value token is not the literal it prints as.
+  EXPECT_FALSE(TokenSequence::tokensEqual(V16, number("16")));
+  llvm::FoldingSetNodeID ID1, ID2;
+  seq({V16})->Profile(ID1);
+  seq({V16b})->Profile(ID2);
+  EXPECT_EQ(ID1, ID2);
+
+  Token E = TokenSequence::makeBoundToken(
+      ctx(), ctx().MetaInfoTy,
+      APValue(ReflectionValue::makeType(ctx().IntTy)), {});
+  EXPECT_TRUE(TokenSequence::isEntityToken(E));
+
+  std::string Out;
+  llvm::raw_string_ostream OS(Out);
+  seq({ident("f"), punct(tok::l_paren), V16, punct(tok::r_paren)})
+      ->print(OS, ctx());
+  EXPECT_EQ(Out, "f(16)");
 }
 
 } // namespace

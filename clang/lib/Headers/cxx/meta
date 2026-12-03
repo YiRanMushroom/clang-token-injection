@@ -31,6 +31,8 @@
 #include <__meta/params.h>
 #include <__meta/annotations.h>
 #include <__meta/diag.h>
+// Token injection (-ftoken-injection).
+#include <__meta/tokens.h>
 
 #endif
 
