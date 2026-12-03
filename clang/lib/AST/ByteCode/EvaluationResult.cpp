@@ -315,7 +315,10 @@ static bool checkFunctionPtr(InterpState &S, const Pointer &Ptr,
   // E.g. ObjC block pointers.
   if (!FD)
     return true;
-  if (FD->isImmediateFunction()) {
+  // P4101 (C++26): a template parameter object may be an immediate object
+  // (C<f> for a consteval f); GCC accepts it too.
+  if (FD->isImmediateFunction() &&
+      !(isTemplateArgument(ConstexprKind) && S.getLangOpts().CPlusPlus26)) {
     S.FFDiag(Info, diag::note_consteval_address_accessible)
         << !PtrType->isAnyPointerType();
     S.Note(FD->getLocation(), diag::note_declared_at);
@@ -634,7 +637,8 @@ bool EvaluationResult::checkMemberPointer(InterpState &S,
   if (!MD)
     return true;
 
-  if (MD->isImmediateFunction()) {
+  if (MD->isImmediateFunction() &&
+      !(isTemplateArgument(ConstexprKind) && S.getLangOpts().CPlusPlus26)) {
     S.FFDiag(Info, diag::note_consteval_address_accessible)
         << /*pointer=*/false;
     S.Note(MD->getLocation(), diag::note_declared_at);

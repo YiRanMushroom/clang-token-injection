@@ -59,6 +59,7 @@
 #include "clang/Sema/SemaARM.h"
 #include "clang/Sema/SemaBPF.h"
 #include "clang/Sema/SemaCUDA.h"
+#include "clang/Sema/SemaConstevalOnly.h"
 #include "clang/Sema/SemaFixItUtils.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaHexagon.h"
@@ -19074,8 +19075,11 @@ void Sema::MarkExpressionAsImmediateEscalating(Expr *E) {
          ExprEvalContexts.back().InImmediateEscalatingFunctionContext &&
          "Cannot mark an immediate escalating expression outside of an "
          "immediate escalating context");
-  if (auto *Call = dyn_cast<CallExpr>(E->IgnoreImplicit());
-      Call && Call->getCallee()) {
+  if (isConstevalOnlyLeaf(getASTContext(), E)) {
+    // P4101: nothing to mark; noteConstevalOnlyEscalationReason finds the
+    // leaf again (SemaConstevalOnly.h).
+  } else if (auto *Call = dyn_cast<CallExpr>(E->IgnoreImplicit());
+             Call && Call->getCallee()) {
     if (auto *DeclRef =
             dyn_cast<DeclRefExpr>(Call->getCallee()->IgnoreImplicit()))
       DeclRef->setIsImmediateEscalating(true);
@@ -19381,7 +19385,8 @@ static void
 HandleImmediateInvocations(Sema &SemaRef,
                            Sema::ExpressionEvaluationContextRecord &Rec) {
   if ((Rec.ImmediateInvocationCandidates.size() == 0 &&
-       Rec.ReferenceToConsteval.size() == 0) ||
+       Rec.ReferenceToConsteval.size() == 0 &&
+       Rec.ConstevalOnlyLeaves.size() == 0) ||
       Rec.isImmediateFunctionContext() || SemaRef.RebuildingImmediateInvocation)
     return;
 
@@ -19437,9 +19442,14 @@ HandleImmediateInvocations(Sema &SemaRef,
     Visitor.TraverseStmt(
         Rec.ImmediateInvocationCandidates.front().getPointer()->getSubExpr());
   }
+  // The evaluated immediate invocations: P4101 checks their values.
+  SmallVector<ConstantExpr *, 4> Evaluated;
   for (auto CE : Rec.ImmediateInvocationCandidates)
-    if (!CE.getInt())
+    if (!CE.getInt()) {
       EvaluateAndDiagnoseImmediateInvocation(SemaRef, CE);
+      if (!SemaRef.FailedImmediateInvocations.contains(CE.getPointer()))
+        Evaluated.push_back(CE.getPointer());
+    }
   for (auto *DR : Rec.ReferenceToConsteval) {
     // If the expression is immediate escalating, it is not an error;
     // The outer context itself becomes immediate and further errors,
@@ -19457,17 +19467,7 @@ HandleImmediateInvocations(Sema &SemaRef,
     // initially in an immediate function context and it is [...] a
     // potentially-evaluated id-expression that denotes an immediate function
     // that is not a subexpression of an immediate invocation.
-    bool ImmediateEscalating = false;
-    bool IsPotentiallyEvaluated =
-        Rec.Context ==
-            Sema::ExpressionEvaluationContext::PotentiallyEvaluated ||
-        Rec.Context ==
-            Sema::ExpressionEvaluationContext::PotentiallyEvaluatedIfUsed;
-    if (SemaRef.inTemplateInstantiation() && IsPotentiallyEvaluated)
-      ImmediateEscalating = Rec.InImmediateEscalatingFunctionContext;
-
-    if (!Rec.InImmediateEscalatingFunctionContext ||
-        (SemaRef.inTemplateInstantiation() && !ImmediateEscalating)) {
+    if (!escalatesInContext(SemaRef, Rec)) {
       SemaRef.Diag(DR->getBeginLoc(), diag::err_invalid_consteval_take_address)
           << ND << isa<CXXRecordDecl>(ND) << FD->isConsteval();
       if (!FD->getBuiltinID())
@@ -19485,6 +19485,8 @@ HandleImmediateInvocations(Sema &SemaRef,
       SemaRef.MarkExpressionAsImmediateEscalating(DR);
     }
   }
+  // P4101: consteval-only values (SemaConstevalOnly.h).
+  resolveConstevalOnlyLeaves(SemaRef, Rec, Evaluated);
 }
 
 void Sema::PopExpressionEvaluationContext() {
@@ -21775,11 +21777,8 @@ void Sema::MarkDeclRefReferenced(DeclRefExpr *E, const Expr *Base) {
       OdrUse = false;
 
   if (auto *FD = dyn_cast<FunctionDecl>(E->getDecl())) {
-    if (!isUnevaluatedContext() && !isConstantEvaluatedContext() &&
-        !isImmediateFunctionContext() &&
-        !isCheckingDefaultArgumentOrInitializer() &&
-        FD->isImmediateFunction() && !RebuildingImmediateInvocation &&
-        !FD->isDependentContext())
+    if (FD->isImmediateFunction() && !FD->isDependentContext() &&
+        tracksImmediateEscalation(*this))
       ExprEvalContexts.back().ReferenceToConsteval.insert(E);
   }
   MarkExprReferenced(*this, E->getLocation(), E->getDecl(), E, OdrUse,

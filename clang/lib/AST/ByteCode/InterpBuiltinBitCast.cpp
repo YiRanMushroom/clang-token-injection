@@ -290,6 +290,11 @@ static bool checkBitcastType(InterpState &S, CodePtr OpPC, QualType T,
     return diag(E_MemberPointer);
   if (T.isVolatileQualified())
     return diag(E_Volatile);
+  // P4101: the representation of a reflection is not observable in a
+  // constant expression (GCC: "not a constant expression because its type
+  // is std::meta::info").
+  if (T->isMetaInfoType())
+    return unsupported(T);
 
   if (const RecordDecl *RD = T->getAsRecordDecl()) {
     if (const auto *CXXRD = dyn_cast<CXXRecordDecl>(RD)) {
