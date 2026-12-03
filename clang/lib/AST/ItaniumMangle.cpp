@@ -34,6 +34,7 @@
 #include "clang/Basic/Thunk.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/raw_ostream.h"
 #include <optional>
 
@@ -1314,10 +1315,12 @@ static void mangleReflectionIndex(raw_ostream &Out, unsigned Index) {
 /// Returns the declaration that a reflection of the function \p FD mangles:
 /// the complete-object variant of a constructor or destructor.
 static GlobalDecl getReflectedFunctionGlobalDecl(const FunctionDecl *FD) {
+  // A reflection represents the constructor or destructor, not one of its
+  // variants: the unified C4 / D4 names, as the GCC fork mangles them.
   if (const auto *CD = dyn_cast<CXXConstructorDecl>(FD))
-    return GlobalDecl(CD, Ctor_Complete);
+    return GlobalDecl(CD, Ctor_Unified);
   if (const auto *DD = dyn_cast<CXXDestructorDecl>(FD))
-    return GlobalDecl(DD, Dtor_Complete);
+    return GlobalDecl(DD, Dtor_Unified);
   return GlobalDecl(FD);
 }
 
@@ -1350,10 +1353,22 @@ void CXXNameMangler::mangleReflectionScopedName(GlobalDecl GD,
 }
 
 void CXXNameMangler::mangleReflectionDeclaration(const ValueDecl *D) {
-  // Functions: fn <function encoding>.
+  // Functions: fn <function encoding>. A constructor or destructor is named
+  // by its unified variant (C4 / D4), as the GCC fork mangles it: a nested
+  // structor name is otherwise mangled as the complete-object variant.
   if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
     Out << "fn";
-    mangleFunctionEncoding(getReflectedFunctionGlobalDecl(FD));
+    GlobalDecl GD = getReflectedFunctionGlobalDecl(FD);
+    llvm::SaveAndRestore SaveStructor(Structor);
+    llvm::SaveAndRestore SaveStructorType(StructorType);
+    if (isa<CXXConstructorDecl>(FD)) {
+      Structor = getStructor(FD);
+      StructorType = GD.getCtorType();
+    } else if (isa<CXXDestructorDecl>(FD)) {
+      Structor = getStructor(FD);
+      StructorType = GD.getDtorType();
+    }
+    mangleFunctionEncoding(GD);
     return;
   }
 
