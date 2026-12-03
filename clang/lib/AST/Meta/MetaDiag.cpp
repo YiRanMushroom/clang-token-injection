@@ -18,6 +18,17 @@
 using namespace clang;
 using namespace clang::meta;
 
+/// library_error(what, len): an error <meta> detects itself always fails,
+/// with the text as the note (thrown as std::meta::exception when exceptions
+/// are enabled, like every metafunction error).
+static bool evaluateLibraryError(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
+  std::string What;
+  if (!Ctx.readString(0, Args[1].getInt().getZExtValue(), What))
+    return false;
+  Ctx.fail(diag::note_meta_library_error) << What;
+  return false;
+}
+
 bool meta::evaluateMetaDiag(unsigned BuiltinID, MetaContext &Ctx,
                           ArrayRef<MetaArg> Args, APValue &Result,
                           bool &Handled) {
@@ -25,5 +36,11 @@ bool meta::evaluateMetaDiag(unsigned BuiltinID, MetaContext &Ctx,
   //   case Builtin::BI__builtin_meta_<name>:
   //     Handled = true;
   //     return evaluate<Name>(Ctx, Args, Result);
-  return false;
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_meta_library_error:
+    Handled = true;
+    return evaluateLibraryError(Ctx, Args);
+  default:
+    return false;
+  }
 }

@@ -9,7 +9,7 @@ using info = decltype(^^int);
 struct S { info m; }; // #m
 struct L { unsigned long v; };
 
-constexpr auto b1 = __builtin_bit_cast(unsigned long, ^^int); // expected-error {{constexpr variable 'b1' must be initialized by a constant expression}} expected-note {{constexpr bit cast involving type}}
-constexpr auto b2 = __builtin_bit_cast(L, S{^^int});          // expected-error {{constexpr variable 'b2' must be initialized by a constant expression}} expected-note {{constexpr bit cast involving type}}
+constexpr auto b1 = __builtin_bit_cast(unsigned long, ^^int); // expected-error {{constexpr variable 'b1' must be initialized by a constant expression}} expected-note {{bit_cast from a std::meta::info type is not allowed in a constant expression}}
+constexpr auto b2 = __builtin_bit_cast(L, S{^^int});          // expected-error {{constexpr variable 'b2' must be initialized by a constant expression}} expected-note {{bit_cast from a std::meta::info type is not allowed in a constant expression}}
 // expected-note@#m {{invalid type 'info' (aka 'std::meta::info') is a member of 'S'}}
 constexpr auto b3 = __builtin_bit_cast(info, 0ul);            // expected-error {{constexpr variable 'b3' must be initialized by a constant expression}}

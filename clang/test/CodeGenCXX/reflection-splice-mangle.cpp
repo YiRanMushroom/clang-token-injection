@@ -49,3 +49,34 @@ void use2() {
 // CHECK-DAG: define {{.*}} @_Z2t3ILDmtyiEEDST_Ei(
 // CHECK-DAG: define {{.*}} @_Z2t4ILDmtyiEEvDST_ES0_(
 // CHECK-DAG: define {{.*}} @_Z2t5ILDmtyiELDmtylEEvDST_EDST0_E(
+
+// Dependent splices in nested-name-specifiers (a namespace or a class once
+// substituted): the splice as an unresolved type.
+namespace ns { int v; struct In { static int w; }; }
+struct S2 { using type = int; static int v;
+            template <class T> struct In { using t = T; }; };
+template <class T> struct TC { using type = T; static int zero; };
+template <info R> typename [:R:]::type n1() { return 0; }
+template <info R> auto n2() -> decltype([:R:]::v) { return 0; }
+template <info R> void n3(typename [:R:]::template In<int>::t) {}
+template <info R> auto n4() -> decltype(template [:R:]<int>::zero) { return 0; }
+template <info R> void n5(typename [:R:]<int>::type) {}
+template <info R> auto n6() -> decltype([:R:]::In::w) { return 0; }
+
+void use3() {
+  n1<^^S2>();
+  n2<^^S2>();
+  n2<^^ns>();
+  n3<^^S2>(0);
+  n4<^^TC>();
+  n5<^^TC>(0);
+  n6<^^ns>();
+}
+
+// CHECK-DAG: define {{.*}} @_Z2n1ILDmty2S2EENDST_E4typeEv(
+// CHECK-DAG: define {{.*}} @_Z2n2ILDmty2S2EEDtsrDST_E1vEv(
+// CHECK-DAG: define {{.*}} @_Z2n2ILDmns2nsEEDtsrDST_E1vEv(
+// CHECK-DAG: define {{.*}} @_Z2n3ILDmty2S2EEvNDST_E2InIiE1tE(
+// CHECK-DAG: define {{.*}} @_Z2n4ILDmct2TCEEDtsrDST_IiEE4zeroEv(
+// CHECK-DAG: define {{.*}} @_Z2n5ILDmct2TCEEvNDST_IiEE4typeE(
+// CHECK-DAG: define {{.*}} @_Z2n6ILDmns2nsEEDtsrNDST_E2InE1wEv(

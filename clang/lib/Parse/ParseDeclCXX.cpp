@@ -30,6 +30,7 @@
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCodeCompletion.h"
 #include "clang/Sema/SemaHLSL.h"
+#include "clang/Sema/SemaReflection.h"
 #include "llvm/Support/TimeProfiler.h"
 #include <optional>
 
@@ -284,6 +285,23 @@ Decl *Parser::ParseNamespaceAlias(SourceLocation NamespaceLoc,
                                  /*LastII=*/nullptr,
                                  /*OnlyNamespace=*/true);
 
+  // C++26: 'namespace A = [: r :];'.
+  if (SS.isEmpty() && Tok.is(tok::annot_splice)) {
+    SpliceSpecifier *Splice = getSpliceAnnotation(Tok);
+    ConsumeAnnotationToken();
+    NamespaceBaseDecl *Target = Actions.Reflection().BuildSpliceNamespace(
+        Splice, /*IsUsingDirective=*/false);
+    DeclEnd = Tok.getLocation();
+    if (ExpectAndConsume(tok::semi,
+                         diag::err_expected_semi_after_namespace_name))
+      SkipUntil(tok::semi);
+    if (!Target)
+      return nullptr;
+    return Actions.ActOnNamespaceAliasDef(getCurScope(), NamespaceLoc, AliasLoc,
+                                          Alias, Target,
+                                          Splice->getSourceRange());
+  }
+
   if (Tok.isNot(tok::identifier)) {
     Diag(Tok, diag::err_expected_namespace_name);
     // Skip to end of the definition and eat the ';'.
@@ -506,6 +524,30 @@ Decl *Parser::ParseUsingDirective(DeclaratorContext Context,
 
   IdentifierInfo *NamespcName = nullptr;
   SourceLocation IdentLoc = SourceLocation();
+
+  // C++26: 'using namespace [: r :];'.
+  if (SS.isEmpty() && Tok.is(tok::annot_splice)) {
+    SpliceSpecifier *Splice = getSpliceAnnotation(Tok);
+    ConsumeAnnotationToken();
+    NamespaceBaseDecl *Target = Actions.Reflection().BuildSpliceNamespace(
+        Splice, /*IsUsingDirective=*/true);
+    // Parse (optional) attributes (most likely GNU strong-using extension).
+    bool GNUAttr = false;
+    if (Tok.is(tok::kw___attribute)) {
+      GNUAttr = true;
+      ParseGNUAttributes(attrs);
+    }
+    DeclEnd = Tok.getLocation();
+    if (ExpectAndConsume(tok::semi,
+                         GNUAttr
+                             ? diag::err_expected_semi_after_attribute_list
+                             : diag::err_expected_semi_after_namespace_name))
+      SkipUntil(tok::semi);
+    if (!Target)
+      return nullptr;
+    return Actions.ActOnUsingDirective(getCurScope(), UsingLoc, NamespcLoc,
+                                       Target, Splice->getSourceRange(), attrs);
+  }
 
   // Parse namespace-name.
   if (Tok.isNot(tok::identifier)) {

@@ -1915,13 +1915,12 @@ bool Parser::TryAnnotateTypeOrScopeToken(
     // C++26: without 'typename', a splice is a type only in a type-only
     // context ([temp.res.general]); elsewhere it is left as a
     // tok::annot_splice for the expression parser. A '::' after it makes it a
-    // splice-scope-specifier (R2B-NNS).
+    // splice-scope-specifier, parsed below.
     bool TypeOnly = AllowImplicitTypename == ImplicitTypenameContext::Yes;
     if (ParseSpliceSpecifier(/*TryParseSpecialization=*/TypeOnly))
       return true;
-    if (TypeOnly && NextToken().isNot(tok::coloncolon))
-      return AnnotateTypeSplice(SourceLocation());
-    return false;
+    if (NextToken().isNot(tok::coloncolon))
+      return TypeOnly ? AnnotateTypeSplice(SourceLocation()) : false;
   }
 
   if (Tok.is(tok::kw_typename)) {

@@ -8696,9 +8696,6 @@ def err_reflect_overload_set : Error<
   "cannot take the reflection of an overload set">;
 def err_reflect_nttp : Error<
   "cannot take the reflection of a non-type template parameter">;
-def err_reflect_unqualified_member_function : Error<
-  "cannot take the reflection of non-static member function %0 named by an "
-  "unqualified name">;
 def err_reflect_init_capture : Error<
   "cannot take the reflection of a local entity declared by init-capture">;
 def err_reflect_local_requires_param : Error<
@@ -8731,8 +8728,6 @@ def err_member_splice_not_member : Error<
   "splice in a member access must designate a member of a class, not %0">;
 def err_member_splice_not_derived : Error<
   "%0 is not a member of %1 or of one of its base classes">;
-def err_splice_scope_unsupported : Error<
-  "splice in a nested-name-specifier is not supported yet">;
 def err_base_splice_not_derived : Error<
   "splice designates a direct base class of %0, but %1 is not derived from %0">;
 def err_splice_type_kind : Error<

@@ -25,6 +25,7 @@ struct ASTTemplateArgumentListInfo;
 class CXXScopeSpec;
 class Expr;
 class NamedDecl;
+class NamespaceBaseDecl;
 class CXXSpliceBaseExpr;
 class SpliceSpecifier;
 class TypeLocBuilder;
@@ -126,6 +127,27 @@ public:
   QualType BuildReflectionSpliceType(TypeLocBuilder &TLB,
                                      SourceLocation TypenameKWLoc,
                                      SpliceSpecifier *Splice);
+
+  /// A splice-scope-specifier ('[: r :]::', 'template [: r :]<args>::'):
+  /// extends the empty \p SS by the namespace, class or enumeration the
+  /// splice designates (a dependent splice: by its dependent type). Returns
+  /// true on error (diagnosed).
+  bool ActOnSpliceScopeSpecifier(CXXScopeSpec &SS, SourceLocation TemplateKWLoc,
+                                 SpliceSpecifier *Splice,
+                                 SourceLocation ColonColonLoc);
+  bool BuildSpliceScopeSpecifier(CXXScopeSpec &SS, SourceLocation TemplateKWLoc,
+                                 SpliceSpecifier *Splice,
+                                 SourceLocation ColonColonLoc);
+  /// The namespace a splice designates in a namespace-alias-definition or a
+  /// using-directive ([namespace.alias], [namespace.udir]); \p IsUsingDirective
+  /// selects the diagnostics. Returns null on error (diagnosed).
+  NamespaceBaseDecl *BuildSpliceNamespace(SpliceSpecifier *Splice,
+                                          bool IsUsingDirective);
+  /// An unparenthesized splice as a template argument: the template it
+  /// designates, as a template template argument (as GCC; a dependent splice
+  /// or one designating anything else is diagnosed). Returns a null name on
+  /// error (diagnosed).
+  TemplateName BuildSpliceTemplateArgument(SpliceSpecifier *Splice);
 
   /// A resolved splice node like \p E designating \p Semantic instead (for
   /// transformations of the semantic form, e.g. overload resolution).

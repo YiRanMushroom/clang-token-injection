@@ -746,3 +746,131 @@ bool meta::failExpectedReflection(MetaContext &Ctx, StringRef Expected) {
   Ctx.fail(diag::metafn_expected_reflection_of) << Expected;
   return false;
 }
+
+namespace {
+/// A what() text of the GCC fork (gcc/cp/reflect.cc, the throw_exception
+/// calls; texts compared on the same programs) for the errors of one
+/// metafunction, or of every metafunction when Metafunction is empty. DiagID
+/// 0 matches every error of the metafunction; Arg (with HasArg) restricts the
+/// first argument of the note: a string, or a %select value.
+struct MetaExceptionText {
+  StringRef Metafunction;
+  unsigned DiagID;
+  bool HasArg;
+  StringRef ArgStr;
+  uint64_t ArgVal;
+  StringRef Text;
+};
+} // namespace
+
+static constexpr MetaExceptionText forFunction(StringRef F, StringRef Text) {
+  return {F, 0, false, {}, 0, Text};
+}
+static constexpr MetaExceptionText forError(StringRef F, unsigned DiagID,
+                                  StringRef Text) {
+  return {F, DiagID, false, {}, 0, Text};
+}
+static constexpr MetaExceptionText forErrorArg(StringRef F, unsigned DiagID,
+                                     StringRef Arg, StringRef Text) {
+  return {F, DiagID, true, Arg, 0, Text};
+}
+static constexpr MetaExceptionText forErrorSelect(StringRef F, unsigned DiagID,
+                                        uint64_t Select, StringRef Text) {
+  return {F, DiagID, true, {}, Select, Text};
+}
+
+/// First match wins: the rows of one metafunction before the general ones.
+static constexpr MetaExceptionText MetaExceptionTexts[] = {
+    // Names.
+    forFunction("identifier_of", "reflection with has_identifier false"),
+    forFunction("u8identifier_of", "reflection with has_identifier false"),
+    // Queries.
+    forFunction("object_of", "reflection does not represent an object with "
+                             "static storage duration, or a reference to such "
+                             "an object"),
+    forFunction("constant_of", "reflection does not represent an annotation "
+                               "or a valid argument to a splice-expression"),
+    forFunction("parent_of", "reflection does not represent an entity with "
+                             "parent"),
+    forFunction("type_of", "reflection does not have a type"),
+    forFunction("variable_of",
+                "reflection does not represent parameter of current function"),
+    forFunction("return_type_of", "reflection does not represent a function "
+                                  "or function type with a return type"),
+    forFunction("parameters_of",
+                "reflection does not represent a function or function type"),
+    forFunction("underlying_type",
+                "reflection does not represent a complete enumeration type"),
+    // Templates.
+    forFunction("template_of", "reflection does not have template arguments"),
+    forFunction("template_arguments_of",
+                "reflection does not have template arguments"),
+    forFunction("can_substitute", "invalid argument to can_substitute"),
+    forFunction("substitute", "invalid argument to can_substitute"),
+    forError("extract", diag::metafn_cannot_extract,
+             "reflection does not represent an annotation or a valid argument "
+             "to a splice-expression"),
+    forError("extract", diag::metafn_extract_type_mismatch,
+             "value cannot be extracted"),
+    // Members.
+    forFunction("members_of", "neither complete class type nor namespace"),
+    forFunction("bases_of", "not a complete class type"),
+    forFunction("static_data_members_of", "not a complete class type"),
+    forFunction("nonstatic_data_members_of", "not a complete class type"),
+    forFunction("subobjects_of", "not a complete class type"),
+    forFunction("has_inaccessible_nonstatic_data_members",
+                "not a complete class type"),
+    forFunction("has_inaccessible_bases", "not a complete class type"),
+    forFunction("has_inaccessible_subobjects", "not a complete class type"),
+    forFunction("enumerators_of",
+                "reflection does not represent an enumerable enumeration type"),
+    forFunction("via", "via argument other than null or complete class type "
+                       "reflection"),
+    // Layout.
+    forFunction("offset_of", "reflection unsuitable for offset_of"),
+    forFunction("size_of", "reflection not suitable for size_of"),
+    forFunction("alignment_of", "reflection not suitable for alignment_of"),
+    forFunction("bit_size_of", "reflection not suitable for bit_size_of"),
+    // Data member descriptions.
+    forError("data_member_spec", diag::note_meta_name_is_keyword,
+             "name is a keyword"),
+    forErrorSelect("data_member_spec", diag::note_meta_data_member_spec_invalid,
+                   4, "bit_width is negative"),
+    forErrorSelect("data_member_spec", diag::note_meta_data_member_spec_invalid,
+                   7, "alignment is not power of two"),
+    // Every metafunction (the type traits, ...).
+    forErrorArg("", diag::metafn_expected_reflection_of_but_got, "a type",
+                "reflection does not represent a type"),
+    forErrorArg("", diag::metafn_expected_reflection_of, "a type",
+                "reflection does not represent a type"),
+    forErrorArg("", diag::metafn_expected_reflection_of_but_got,
+                "a function or a function type",
+                "reflection does not represent a function or function type"),
+};
+
+std::optional<StringRef>
+meta::getMetaExceptionText(const FunctionDecl *Metafunction,
+                           const PartialDiagnostic &Failure) {
+  StringRef Name;
+  if (Metafunction && Metafunction->getIdentifier())
+    Name = Metafunction->getName();
+  const DiagnosticStorage *Args = Failure.getStorage();
+  auto ArgMatches = [&](const MetaExceptionText &T) {
+    if (!T.HasArg)
+      return true;
+    if (!Args || Args->NumDiagArgs == 0)
+      return false;
+    if (Args->DiagArgumentsKind[0] == DiagnosticsEngine::ak_std_string)
+      return !T.ArgStr.empty() && Args->DiagArgumentsStr[0] == T.ArgStr;
+    return T.ArgStr.empty() && Args->DiagArgumentsVal[0] == T.ArgVal;
+  };
+  for (const MetaExceptionText &T : MetaExceptionTexts) {
+    if (!T.Metafunction.empty() && T.Metafunction != Name)
+      continue;
+    if (T.DiagID && T.DiagID != Failure.getDiagID())
+      continue;
+    if (ArgMatches(T))
+      return T.Text;
+  }
+  return std::nullopt;
+}
