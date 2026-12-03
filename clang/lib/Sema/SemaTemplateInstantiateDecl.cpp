@@ -7388,6 +7388,13 @@ NamedDecl *Sema::FindInstantiatedDecl(SourceLocation Loc, NamedDecl *D,
   if (isa<ParmVarDecl>(D) && !ParentDependsOnArgs &&
       !cast<ParmVarDecl>(D)->getType()->isInstantiationDependentType())
     return D;
+  // A parameter of a function that depends only on retained outer levels is
+  // not substituted either, whatever its type: e.g. a parameter of a function
+  // template used in the body of an expansion statement that is expanded
+  // while the template is defined (only the expansion index is substituted).
+  if (isa<ParmVarDecl>(D) && !ParentDependsOnArgs &&
+      TemplateArgs.getNumRetainedOuterLevels() && ParentDC->isFunctionOrMethod())
+    return D;
   if (isa<ParmVarDecl>(D) || isa<NonTypeTemplateParmDecl>(D) ||
       isa<TemplateTypeParmDecl>(D) || isa<TemplateTemplateParmDecl>(D) ||
       (ParentDependsOnArgs && (ParentDC->isFunctionOrMethod() ||
