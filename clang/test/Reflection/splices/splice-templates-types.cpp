@@ -363,6 +363,6 @@ namespace namespace_scope_template_splice {
 template <int N> struct TCls { using type = int; };
 template [:^^TCls:]<3>::type v4 = 4;
 static_assert(__is_same(decltype(v4), int));
-[:^^TCls:]<3>::type v6 = 6; // expected-error {{missing template before a splice with template arguments in a nested-name-specifier}}
-constexpr [:^^TCls:]<3>::type v7 = 4; // expected-error {{missing template before a splice with template arguments in a nested-name-specifier}}
+[:^^TCls:]<3>::type v6 = 6; // expected-error {{missing 'template' before a splice with template arguments in a nested-name-specifier}}
+constexpr [:^^TCls:]<3>::type v7 = 4; // expected-error {{missing 'template' before a splice with template arguments in a nested-name-specifier}}
 }  // namespace namespace_scope_template_splice
