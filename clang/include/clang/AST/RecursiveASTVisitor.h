@@ -1140,6 +1140,12 @@ DEF_TRAVERSE_TYPE(TypeOfType, { TRY_TO(TraverseType(T->getUnmodifiedType())); })
 DEF_TRAVERSE_TYPE(DecltypeType,
                   { TRY_TO(TraverseStmt(T->getUnderlyingExpr())); })
 
+DEF_TRAVERSE_TYPE(ReflectionSpliceType, {
+  TRY_TO(TraverseStmt(T->getSplice()->getOperand()));
+  for (const TemplateArgumentLoc &Arg : T->getSplice()->template_arguments())
+    TRY_TO(TraverseTemplateArgument(Arg.getArgument()));
+})
+
 DEF_TRAVERSE_TYPE(PackIndexingType, {
   TRY_TO(TraverseType(T->getPattern()));
   TRY_TO(TraverseStmt(T->getIndexExpr()));
@@ -1477,6 +1483,12 @@ DEF_TRAVERSE_TYPELOC(TypeOfType, {
 // FIXME: location of underlying expr
 DEF_TRAVERSE_TYPELOC(DecltypeType, {
   TRY_TO(TraverseStmt(TL.getTypePtr()->getUnderlyingExpr()));
+})
+
+DEF_TRAVERSE_TYPELOC(ReflectionSpliceType, {
+  TRY_TO(TraverseStmt(TL.getSplice()->getOperand()));
+  for (const TemplateArgumentLoc &Arg : TL.getSplice()->template_arguments())
+    TRY_TO(TraverseTemplateArgumentLoc(Arg));
 })
 
 DEF_TRAVERSE_TYPELOC(PackIndexingType, {

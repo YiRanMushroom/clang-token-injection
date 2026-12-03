@@ -798,6 +798,7 @@ static bool IsPossiblyOpaquelyQualifiedTypeInternal(const Type *T) {
   case Type::TypeOf:
   case Type::DependentName:
   case Type::Decltype:
+  case Type::ReflectionSplice:
   case Type::PackIndexing:
   case Type::UnresolvedUsing:
   case Type::TemplateTypeParm:
@@ -2570,6 +2571,7 @@ static TemplateDeductionResult DeduceTemplateArgumentsByTypeMatch(
     case Type::DependentName:
     case Type::UnresolvedUsing:
     case Type::Decltype:
+    case Type::ReflectionSplice:
     case Type::UnaryTransform:
     case Type::DeducedTemplateSpecialization:
     case Type::PackExpansion:
@@ -7268,6 +7270,18 @@ MarkUsedTemplateParameters(ASTContext &Ctx, QualType T,
       MarkUsedTemplateParameters(Ctx,
                                  cast<DecltypeType>(T)->getUnderlyingExpr(),
                                  OnlyDeduced, Depth, Used);
+    break;
+
+  case Type::ReflectionSplice:
+    // A splice is a non-deduced context.
+    if (!OnlyDeduced) {
+      const SpliceSpecifier *Splice = cast<ReflectionSpliceType>(T)->getSplice();
+      MarkUsedTemplateParameters(Ctx, Splice->getOperand(), OnlyDeduced, Depth,
+                                 Used);
+      for (const TemplateArgumentLoc &Arg : Splice->template_arguments())
+        MarkUsedTemplateParameters(Ctx, Arg.getArgument(), OnlyDeduced, Depth,
+                                   Used);
+    }
     break;
 
   case Type::PackIndexing:

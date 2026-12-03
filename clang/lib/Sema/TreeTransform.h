@@ -1148,6 +1148,13 @@ public:
   /// Subclasses may override this routine to provide different behavior.
   QualType RebuildDecltypeType(Expr *Underlying, SourceLocation Loc);
 
+  /// Build a new C++26 type splice.
+  QualType RebuildReflectionSpliceType(SourceLocation TypenameKWLoc,
+                                       SpliceSpecifier *Splice) {
+    return SemaRef.Reflection().BuildReflectionSpliceType(TypenameKWLoc,
+                                                          Splice);
+  }
+
   QualType RebuildPackIndexingType(QualType Pattern, Expr *IndexExpr,
                                    SourceLocation Loc, bool FullySubstituted,
                                    ArrayRef<QualType> Expansions = {});
@@ -7251,6 +7258,28 @@ QualType TreeTransform<Derived>::TransformTypeOfType(TypeLocBuilder &TLB,
   NewTL.setRParenLoc(TL.getRParenLoc());
   NewTL.setUnmodifiedTInfo(New_Under_TI);
 
+  return Result;
+}
+
+// A type splice is rebuilt from its transformed splice-specifier: once the
+// operand is no longer dependent, it becomes sugar for the designated type.
+template <typename Derived>
+QualType
+TreeTransform<Derived>::TransformReflectionSpliceType(TypeLocBuilder &TLB,
+                                                      ReflectionSpliceTypeLoc TL) {
+  SpliceSpecifier *Splice = TL.getSplice();
+  SpliceSpecifier *NewSplice = getDerived().TransformSpliceSpecifier(Splice);
+  if (!NewSplice)
+    return QualType();
+  QualType Result = TL.getType();
+  if (getDerived().AlwaysRebuild() || NewSplice != Splice) {
+    Result = getDerived().RebuildReflectionSpliceType(TL.getTypenameKWLoc(),
+                                                      NewSplice);
+    if (Result.isNull())
+      return QualType();
+  }
+  ReflectionSpliceTypeLoc NewTL = TLB.push<ReflectionSpliceTypeLoc>(Result);
+  NewTL.setTypenameKWLoc(TL.getTypenameKWLoc());
   return Result;
 }
 

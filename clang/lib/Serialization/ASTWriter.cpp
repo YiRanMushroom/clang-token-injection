@@ -543,6 +543,23 @@ void TypeLocWriter::VisitTypeOfTypeLoc(TypeOfTypeLoc TL) {
   Record.AddTypeSourceInfo(TL.getUnmodifiedTInfo());
 }
 
+void TypeLocWriter::VisitReflectionSpliceTypeLoc(ReflectionSpliceTypeLoc TL) {
+  addSourceLocation(TL.getTypenameKWLoc());
+}
+
+// Adapted from clang-p2996 as rebased onto trunk by Barry Revzin
+// (brevzin/llvm-project, branch compiler-explorer/barry, commit 954c3dae,
+// clang/lib/Serialization/ASTWriter.cpp AddSpliceSpecifier). The
+// statement serializer uses the same layout (ASTWriterStmt.cpp).
+void ASTRecordWriter::AddSpliceSpecifier(const SpliceSpecifier *Splice) {
+  AddSourceLocation(Splice->getLSpliceLoc());
+  AddSourceLocation(Splice->getRSpliceLoc());
+  AddStmt(Splice->getOperand());
+  push_back(Splice->isSpecialization());
+  if (Splice->isSpecialization())
+    AddASTTemplateArgumentListInfo(Splice->getTemplateArgs());
+}
+
 void TypeLocWriter::VisitDecltypeTypeLoc(DecltypeTypeLoc TL) {
   addSourceLocation(TL.getDecltypeLoc());
   addSourceLocation(TL.getRParenLoc());

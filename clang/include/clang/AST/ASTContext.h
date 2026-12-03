@@ -296,6 +296,9 @@ class ASTContext : public RefCountedBase<ASTContext> {
       DependentTypeOfExprTypes;
   mutable llvm::ContextualFoldingSet<DependentDecltypeType, ASTContext &>
       DependentDecltypeTypes;
+  mutable llvm::ContextualFoldingSet<DependentReflectionSpliceType,
+                                     ASTContext &>
+      DependentReflectionSpliceTypes;
 
   mutable llvm::ContextualFoldingSet<PackIndexingType, ASTContext &>
       DependentPackIndexingTypes;
@@ -2231,6 +2234,11 @@ public:
 
   /// C++11 decltype.
   QualType getDecltypeType(Expr *e, QualType UnderlyingType) const;
+
+  /// C++26 type splice; \p UnderlyingType is the designated type, null while
+  /// the splice operand is dependent.
+  QualType getReflectionSpliceType(SpliceSpecifier *Splice,
+                                   QualType UnderlyingType) const;
 
   QualType getPackIndexingType(QualType Pattern, Expr *IndexExpr,
                                bool FullySubstituted = false,

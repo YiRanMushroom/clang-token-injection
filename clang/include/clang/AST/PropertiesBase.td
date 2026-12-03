@@ -147,6 +147,10 @@ def RefQualifierKind : EnumPropertyType;
 def Selector : PropertyType;
 def SourceLocation : PropertyType;
 def StmtRef : RefPropertyType<"Stmt"> { let ConstWhenWriting = 1; }
+// A C++26 splice-specifier (operand, locations, template arguments).
+def SpliceSpecifierRef : RefPropertyType<"SpliceSpecifier"> {
+  let ConstWhenWriting = 1;
+}
   def ExprRef : SubclassPropertyType<"Expr", StmtRef>;
 def TemplateArgument : PropertyType;
 def TemplateArgumentKind : EnumPropertyType<"TemplateArgument::ArgKind">;

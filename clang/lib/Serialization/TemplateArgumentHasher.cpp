@@ -274,6 +274,10 @@ public:
     AddQualType(T->getUnderlyingType());
   }
 
+  void VisitReflectionSpliceType(const ReflectionSpliceType *T) {
+    AddQualType(T->getUnderlyingType());
+  }
+
   void VisitDeducedType(const DeducedType *T) {
     AddQualType(T->getDeducedType());
   }

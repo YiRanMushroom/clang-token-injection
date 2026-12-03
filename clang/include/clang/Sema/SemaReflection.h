@@ -112,6 +112,16 @@ public:
                                    bool IsArrow, SourceLocation TemplateKWLoc,
                                    SpliceSpecifier *Splice);
 
+  /// A type splice ('typename [: r :]', '[: r :]' where only a type can
+  /// appear, 'typename [: r :]<args>'): the type with its source
+  /// information. Returns an invalid result on error (diagnosed).
+  TypeResult ActOnReflectionSpliceType(SourceLocation TypenameKWLoc,
+                                       SpliceSpecifier *Splice);
+  /// Builds the ReflectionSpliceType of a splice (dependent if its operand
+  /// is). Returns a null type on error (diagnosed).
+  QualType BuildReflectionSpliceType(SourceLocation TypenameKWLoc,
+                                     SpliceSpecifier *Splice);
+
 private:
   ExprResult BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
                                  UnresolvedLookupExpr *ULE);

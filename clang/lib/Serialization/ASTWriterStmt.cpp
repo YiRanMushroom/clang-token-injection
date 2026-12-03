@@ -501,22 +501,13 @@ void ASTStmtWriter::VisitCXXReflectExpr(CXXReflectExpr *E) {
 }
 
 // C++26 splices.
-static void writeSpliceSpecifier(ASTRecordWriter &Record,
-                                 const SpliceSpecifier *S) {
-  Record.AddSourceLocation(S->getLSpliceLoc());
-  Record.AddSourceLocation(S->getRSpliceLoc());
-  Record.AddStmt(S->getOperand());
-  Record.push_back(S->isSpecialization());
-  if (S->isSpecialization())
-    Record.AddASTTemplateArgumentListInfo(S->getTemplateArgs());
-}
 
 void ASTStmtWriter::VisitCXXSpliceBaseExpr(CXXSpliceBaseExpr *E) {
   VisitExpr(E);
   Record.AddSourceLocation(E->getTemplateKWLoc());
   Record.push_back(E->getSplice() != nullptr);
   if (E->getSplice())
-    writeSpliceSpecifier(Record, E->getSplice());
+    Record.AddSpliceSpecifier(E->getSplice());
   Record.push_back(E->isResolved());
   if (E->isResolved())
     Record.AddStmt(E->getSemanticExpr());

@@ -2943,6 +2943,7 @@ bool CXXNameMangler::mangleUnresolvedTypeOrSimpleId(QualType Ty,
   case Type::TypeOfExpr:
   case Type::TypeOf:
   case Type::Decltype:
+  case Type::ReflectionSplice:
   case Type::PackIndexing:
   case Type::TemplateTypeParm:
   case Type::UnaryTransform:
@@ -4999,6 +5000,12 @@ void CXXNameMangler::mangleType(const TypeOfExprType *T) {
   // FIXME: this is pretty unsatisfactory, but there isn't an obvious
   // "extension with parameters" mangling.
   Out << "u6typeof";
+}
+
+// A dependent type splice, as GCC mangles it (itanium-cxx-abi issue 208):
+//   <type> ::= <splice>     # DS <expression> [<template-args>] E
+void CXXNameMangler::mangleType(const ReflectionSpliceType *T) {
+  mangleSplice(T->getSplice());
 }
 
 void CXXNameMangler::mangleType(const DecltypeType *T) {

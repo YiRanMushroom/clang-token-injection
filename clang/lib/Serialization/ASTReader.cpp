@@ -7787,6 +7787,24 @@ void TypeLocReader::VisitTypeOfTypeLoc(TypeOfTypeLoc TL) {
   TL.setUnmodifiedTInfo(GetTypeSourceInfo());
 }
 
+void TypeLocReader::VisitReflectionSpliceTypeLoc(ReflectionSpliceTypeLoc TL) {
+  TL.setTypenameKWLoc(readSourceLocation());
+}
+
+// Adapted from clang-p2996 as rebased onto trunk by Barry Revzin
+// (brevzin/llvm-project, branch compiler-explorer/barry, commit 954c3dae,
+// clang/lib/Serialization/ASTReader.cpp readSpliceSpecifierRef).
+SpliceSpecifier *ASTRecordReader::readSpliceSpecifierRef() {
+  SourceLocation LSpliceLoc = readSourceLocation();
+  SourceLocation RSpliceLoc = readSourceLocation();
+  Expr *Operand = readExpr();
+  const ASTTemplateArgumentListInfo *TemplateArgs = nullptr;
+  if (readBool())
+    TemplateArgs = readASTTemplateArgumentListInfo();
+  return SpliceSpecifier::Create(getContext(), LSpliceLoc, Operand, RSpliceLoc,
+                                 TemplateArgs);
+}
+
 void TypeLocReader::VisitDecltypeTypeLoc(DecltypeTypeLoc TL) {
   TL.setDecltypeLoc(readSourceLocation());
   TL.setRParenLoc(readSourceLocation());

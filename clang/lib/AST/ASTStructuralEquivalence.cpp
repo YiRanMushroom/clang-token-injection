@@ -1365,6 +1365,23 @@ bool ASTStructuralEquivalence::isEquivalent(
       return false;
     break;
 
+  case Type::ReflectionSplice: {
+    const SpliceSpecifier *S1 = cast<ReflectionSpliceType>(T1)->getSplice();
+    const SpliceSpecifier *S2 = cast<ReflectionSpliceType>(T2)->getSplice();
+    if (!IsStructurallyEquivalent(Context, S1->getOperand(), S2->getOperand()))
+      return false;
+    ArrayRef<TemplateArgumentLoc> A1 = S1->template_arguments();
+    ArrayRef<TemplateArgumentLoc> A2 = S2->template_arguments();
+    if (S1->isSpecialization() != S2->isSpecialization() ||
+        A1.size() != A2.size())
+      return false;
+    for (unsigned I = 0; I != A1.size(); ++I)
+      if (!IsStructurallyEquivalent(Context, A1[I].getArgument(),
+                                    A2[I].getArgument()))
+        return false;
+    break;
+  }
+
   case Type::Auto: {
     auto *Auto1 = cast<AutoType>(T1);
     auto *Auto2 = cast<AutoType>(T2);

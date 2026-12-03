@@ -38,6 +38,7 @@
 #include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/SemaReflection.h"
 
+#include "TypeLocBuilder.h"
 using namespace clang;
 
 //===----------------------------------------------------------------------===//
@@ -484,4 +485,72 @@ ExprResult SemaReflection::BuildMemberSpliceExpr(Expr *Base,
       Base, Base->getType(), OpLoc, IsArrow, SS, TemplateKWLoc,
       /*FirstQualifierInScope=*/nullptr, Found,
       Splice->isSpecialization() ? &Args : nullptr, /*S=*/nullptr);
+}
+
+//===----------------------------------------------------------------------===//
+// Type splices
+//===----------------------------------------------------------------------===//
+
+// 'typename [: r :]', '[: r :]' where only a type can appear, and
+// 'typename [: r :]<args>'. The result is a ReflectionSpliceType: sugar for
+// the designated type, or a dependent type uniqued by the splice while the
+// operand is dependent. A class or alias template designated without
+// arguments is a placeholder for class template argument deduction.
+QualType SemaReflection::BuildReflectionSpliceType(SourceLocation TypenameKWLoc,
+                                                   SpliceSpecifier *Splice) {
+  ASTContext &Ctx = getASTContext();
+  Expr *Operand = Splice->getOperand();
+  if (Operand->isTypeDependent() || Operand->isValueDependent())
+    return Ctx.getReflectionSpliceType(Splice, QualType());
+
+  ReflectionValue R;
+  if (!evaluateSpliceOperand(Splice, R))
+    return QualType();
+
+  SourceLocation Loc = Splice->getBeginLoc();
+  SourceRange Range = Splice->getSourceRange();
+  QualType T;
+  if (R.isType()) {
+    if (Splice->isSpecialization()) {
+      Diag(Loc, diag::err_splice_template_requires_template)
+          << /*specialization=*/1 << Range;
+      return QualType();
+    }
+    T = R.castAsType();
+  } else if (R.isTemplate() && R.castAsTemplate().getAsTemplateDecl() &&
+             isa<ClassTemplateDecl, TypeAliasTemplateDecl,
+                 TemplateTemplateParmDecl, BuiltinTemplateDecl>(
+                 R.castAsTemplate().getAsTemplateDecl())) {
+    TemplateName Name = R.castAsTemplate();
+    if (Splice->isSpecialization()) {
+      TemplateArgumentListInfo Args(Splice->getLAngleLoc(),
+                                    Splice->getRAngleLoc());
+      for (const TemplateArgumentLoc &Arg : Splice->template_arguments())
+        Args.addArgument(Arg);
+      T = SemaRef.CheckTemplateIdType(ElaboratedTypeKeyword::None, Name, Loc,
+                                      Args, /*Scope=*/nullptr,
+                                      /*ForNestedNameSpecifier=*/false);
+      if (T.isNull())
+        return QualType();
+    } else {
+      T = Ctx.getDeducedTemplateSpecializationType(
+          DeducedKind::Undeduced, QualType(), ElaboratedTypeKeyword::None,
+          Name);
+    }
+  } else {
+    Diag(Loc, diag::err_splice_type_kind) << kindName(R) << Range;
+    return QualType();
+  }
+  return Ctx.getReflectionSpliceType(Splice, T);
+}
+
+TypeResult SemaReflection::ActOnReflectionSpliceType(SourceLocation TypenameKWLoc,
+                                                     SpliceSpecifier *Splice) {
+  QualType T = BuildReflectionSpliceType(TypenameKWLoc, Splice);
+  if (T.isNull())
+    return TypeError();
+  TypeLocBuilder TLB;
+  ReflectionSpliceTypeLoc TL = TLB.push<ReflectionSpliceTypeLoc>(T);
+  TL.setTypenameKWLoc(TypenameKWLoc);
+  return SemaRef.CreateParsedType(T, TLB.getTypeSourceInfo(getASTContext(), T));
 }

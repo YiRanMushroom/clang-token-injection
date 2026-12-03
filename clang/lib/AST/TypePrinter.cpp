@@ -223,6 +223,7 @@ bool TypePrinter::canPrefixQualifiers(const Type *T,
     case Type::TypeOfExpr:
     case Type::TypeOf:
     case Type::Decltype:
+    case Type::ReflectionSplice:
     case Type::UnaryTransform:
     case Type::Record:
     case Type::Enum:
@@ -1359,6 +1360,28 @@ void TypePrinter::printDecltypeBefore(const DecltypeType *T, raw_ostream &OS) {
   }
   OS << ')';
   spaceBeforePlaceHolder(OS);
+}
+
+// A type splice prints as the type it designates; a dependent one as written.
+void TypePrinter::printReflectionSpliceBefore(const ReflectionSpliceType *T,
+                                              raw_ostream &OS) {
+  if (T->isSugared()) {
+    printBefore(T->desugar(), OS);
+    return;
+  }
+  const SpliceSpecifier *Splice = T->getSplice();
+  OS << "typename [:";
+  Splice->getOperand()->printPretty(OS, nullptr, Policy);
+  OS << ":]";
+  if (Splice->isSpecialization())
+    printTemplateArgumentList(OS, Splice->template_arguments(), Policy);
+  spaceBeforePlaceHolder(OS);
+}
+
+void TypePrinter::printReflectionSpliceAfter(const ReflectionSpliceType *T,
+                                             raw_ostream &OS) {
+  if (T->isSugared())
+    printAfter(T->desugar(), OS);
 }
 
 void TypePrinter::printPackIndexingBefore(const PackIndexingType *T,

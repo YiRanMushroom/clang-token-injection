@@ -2182,23 +2182,23 @@ SourceLocation SpliceSpecifier::getRAngleLoc() const {
   return TemplateArgs ? TemplateArgs->RAngleLoc : SourceLocation();
 }
 
-static ExprDependence getSpliceDependence(const SpliceSpecifier *S) {
-  ExprDependence D = S->getOperand()->getDependence();
-  for (const TemplateArgumentLoc &A : S->template_arguments())
+ExprDependence SpliceSpecifier::getDependence() const {
+  ExprDependence D = getOperand()->getDependence();
+  for (const TemplateArgumentLoc &A : template_arguments())
     D |= toExprDependence(A.getArgument().getDependence());
   return D;
 }
 
 bool SpliceSpecifier::isDependent() const {
-  return getSpliceDependence(this) & ExprDependence::TypeValue;
+  return getDependence() & ExprDependence::TypeValue;
 }
 
 bool SpliceSpecifier::containsUnexpandedParameterPack() const {
-  return getSpliceDependence(this) & ExprDependence::UnexpandedPack;
+  return getDependence() & ExprDependence::UnexpandedPack;
 }
 
 bool SpliceSpecifier::containsErrors() const {
-  return getSpliceDependence(this) & ExprDependence::Error;
+  return getDependence() & ExprDependence::Error;
 }
 
 CXXSpliceBaseExpr::CXXSpliceBaseExpr(StmtClass SC, const ASTContext &C,
