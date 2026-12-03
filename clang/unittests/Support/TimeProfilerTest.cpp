@@ -337,6 +337,12 @@ constexpr int slow_init_list[] = {1, 1, 2, 3, 5, 8, 13, 21}; // 25th line
   setupProfiler();
   ASSERT_TRUE(compileFromString(Code, "-std=c++20", "test.cc"));
   std::string Json = teardownProfiler();
+  // The initializer of the constexpr variable slow_value (17th line) is
+  // manifestly constant-evaluated, so the consteval call in it is in an
+  // immediate function context and not an immediate invocation of its own
+  // (C++26 [expr.const]; clang/Sema/ManifestlyConstantEvaluated.h): it is
+  // evaluated once, as part of EvaluateAsMandatedConstantInitializer
+  // (slow_value), with no separate EvaluateAsMandatedConstantExpr.
   std::string ExpectedGraph = R"(
 ExecuteCompiler
 | Frontend (test.cc)
@@ -357,7 +363,6 @@ ExecuteCompiler
 | | ParseDeclarationOrFunctionDefinition (test.cc:16:1)
 | | | ParseFunctionDefinition (slow_test)
 | | | | EvaluateAsMandatedConstantInitializer (slow_value)
-| | | | EvaluateAsMandatedConstantExpr (<test.cc:17:33, col:59>)
 | | | | EvaluateAsMandatedConstantExpr (<test.cc:18:11, col:37>)
 | | ParseDeclarationOrFunctionDefinition (test.cc:22:1)
 | | | EvaluateAsMandatedConstantExpr (<test.cc:23:31, col:57>)
