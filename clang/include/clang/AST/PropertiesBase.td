@@ -644,6 +644,12 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
                          reflectionKind == ReflectionKind::Namespace }];
     let Read = [{ reflection.getDecl() }];
   }
+  // Token reflections: the function or class of a body or definition.
+  def : Property<"reflectionBodyOf", DeclRef> {
+    let Conditional = [{ reflectionKind == ReflectionKind::FunctionBody ||
+                         reflectionKind == ReflectionKind::ClassDefinition }];
+    let Read = [{ static_cast<const Decl *>(reflection.getOpaqueOperand()) }];
+  }
   def : Property<"reflectionTemplate", TemplateName> {
     let Conditional = [{ reflectionKind == ReflectionKind::Template }];
     let Read = [{ reflection.castAsTemplate() }];
@@ -753,6 +759,11 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
     case ReflectionKind::TokenSequence:
       // Extension hook (H1): token injection serializes token sequences.
       break;
+    case ReflectionKind::FunctionBody:
+      return APValue(ReflectionValue::makeFunctionBody(*reflectionBodyOf));
+    case ReflectionKind::ClassDefinition:
+      return APValue(ReflectionValue::makeClassDefinition(
+          cast<CXXRecordDecl>(*reflectionBodyOf)));
     }
     llvm_unreachable("token sequences are serialized by token injection");
   }]>;

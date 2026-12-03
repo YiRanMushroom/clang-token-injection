@@ -1330,6 +1330,14 @@ LinkageInfo LinkageComputer::getLVForValue(const APValue &V,
     case ReflectionKind::TokenSequence:
       // Extension hook (H1): token sequences are identified by their tokens.
       return;
+    case ReflectionKind::FunctionBody:
+      // Token reflections: the linkage of the function or class.
+      MergeLV(getLVForDecl(cast<NamedDecl>(R.castAsFunctionBody()),
+                           computation));
+      return;
+    case ReflectionKind::ClassDefinition:
+      MergeLV(getLVForDecl(R.castAsClassDefinition(), computation));
+      return;
     }
     llvm_unreachable("unknown reflection kind");
   };

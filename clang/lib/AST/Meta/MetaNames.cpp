@@ -182,6 +182,8 @@ static std::optional<NoIdentifier> findIdentifier(const ASTContext &C,
   case ReflectionKind::Object:
   case ReflectionKind::Annotation:
   case ReflectionKind::TokenSequence:
+  case ReflectionKind::FunctionBody:
+  case ReflectionKind::ClassDefinition:
     return NoIdentifier{diag::metafn_cannot_have_name};
   }
   if (Name.empty())
@@ -286,6 +288,22 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
   case ReflectionKind::Annotation:
   case ReflectionKind::TokenSequence:
     return "(reflection)";
+  // Token reflections, as GCC: <function-body of f>, <class-definition of C>.
+  case ReflectionKind::FunctionBody: {
+    const Decl *D = R.castAsFunctionBody();
+    ReflectionValue Of =
+        isa<FunctionTemplateDecl>(D)
+            ? ReflectionValue::makeTemplate(TemplateName(
+                  const_cast<FunctionTemplateDecl *>(
+                      cast<FunctionTemplateDecl>(D))))
+            : ReflectionValue::makeDeclaration(cast<FunctionDecl>(D));
+    return "<function-body of " + displayString(C, Of) + ">";
+  }
+  case ReflectionKind::ClassDefinition:
+    return "<class-definition of " +
+           displayString(C, ReflectionValue::makeType(C.getCanonicalTagType(
+                                R.castAsClassDefinition()))) +
+           ">";
   }
   return Out;
 }
@@ -389,6 +407,8 @@ static bool evaluateSourceLocationOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   case ReflectionKind::Object:
   case ReflectionKind::DataMemberSpec:
   case ReflectionKind::TokenSequence:
+  case ReflectionKind::FunctionBody:
+  case ReflectionKind::ClassDefinition:
     break;
   }
   // Without a location (an unnamed type, a value, the null reflection, ...),

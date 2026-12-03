@@ -1406,6 +1406,21 @@ public:
     OnToken = std::move(F);
   }
 
+  /// Like setTokenWatcher, but keeps the function registered before: both
+  /// are called on each token, that one first (token reflections record
+  /// the tokens while -fcoverage-mapping, for example, watches them too).
+  void addTokenWatcher(llvm::unique_function<void(const clang::Token &)> F) {
+    if (!OnToken) {
+      OnToken = std::move(F);
+      return;
+    }
+    OnToken = [Prev = std::move(OnToken),
+               Next = std::move(F)](const clang::Token &Tok) mutable {
+      Prev(Tok);
+      Next(Tok);
+    };
+  }
+
   void setDependencyDirectivesGetter(DependencyDirectivesGetter &Get) {
     GetDependencyDirectives = &Get;
   }

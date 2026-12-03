@@ -11099,6 +11099,20 @@ ASTNodeImporter::ImportAPValue(const APValue &FromValue) {
       // Extension hook (H1): token injection imports token sequences.
       return llvm::make_error<ASTImportError>(
           ASTImportError::UnsupportedConstruct);
+    case ReflectionKind::FunctionBody:
+    case ReflectionKind::ClassDefinition: {
+      // Token reflections: the function or class, imported.
+      Decl *ToD = importChecked(
+          Err, const_cast<Decl *>(
+                   static_cast<const Decl *>(From.getOpaqueOperand())));
+      if (Err)
+        return std::move(Err);
+      Result = APValue(From.isFunctionBody()
+                           ? ReflectionValue::makeFunctionBody(ToD)
+                           : ReflectionValue::makeClassDefinition(
+                                 cast<CXXRecordDecl>(ToD)));
+      break;
+    }
     }
     break;
   }

@@ -115,6 +115,23 @@ def note_ti_not_entity_token : Note<
 def err_ti_bad_token_builtin_call : Error<
   "%0: %1">;
 
+// Token reflections (T7-REC; the what() texts of the GCC implementation).
+def note_ti_tokrefl_not_kind : Note<
+  "reflection does not represent a %select{function parameter|non-static data "
+  "member|function|class|class definition|function body}0">;
+def note_ti_tokrefl_not_written : Note<
+  "%select{parameter has no default argument|member has no default member "
+  "initializer|function has no body|class has no definition}0 written in this "
+  "translation unit">;
+def note_ti_tokrefl_body_not_parsed : Note<
+  "the body of '%0' is not parsed at this point; member function bodies are "
+  "parsed at the end of the class">;
+def note_ti_tokrefl_delegation_target : Note<
+  "the target of a delegating constructor of a class template is known only "
+  "at instantiation">;
+def err_ti_splice_token_reflection : Error<
+  "cannot splice a reflection of a %select{function body|class definition}0">;
+
 // Native macro libraries (the texts of the GCC implementation).
 def err_native_library_load : Error<
   "cannot load native macro library: %0">;
