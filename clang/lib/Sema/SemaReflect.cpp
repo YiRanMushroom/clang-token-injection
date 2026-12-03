@@ -89,6 +89,18 @@ static bool diagnoseUnreflectableVar(Sema &S, const VarDecl *VD,
   return false;
 }
 
+/// Diagnoses a reflection of a block-scope extern declaration, and returns
+/// whether it did. The declaration it names is local and has no reflection of
+/// its own (its parameters may differ in default arguments); [expr.reflect],
+/// as the GCC fork (pr123612).
+static bool diagnoseLocalExtern(Sema &S, const NamedDecl *D,
+                                SourceRange Range) {
+  if (!D->isLocalExternDecl())
+    return false;
+  S.Diag(Range.getBegin(), diag::err_reflect_block_scope_extern) << D << Range;
+  return true;
+}
+
 ExprResult
 SemaReflection::ActOnCXXReflectGlobalNamespace(SourceLocation CaretCaretLoc,
                                                SourceLocation ColonColonLoc) {
@@ -190,10 +202,12 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
   ASTContext &Ctx = getASTContext();
   SourceLocation Loc = OperandRange.getBegin();
 
-  // [expr.reflect]/5.1: a reflection-name found through a using-declaration
-  // is ill-formed; an id-expression names the entity it introduced.
+  // [expr.reflect]/5.1: a reflection-name found through a using-declarator
+  // is ill-formed; an id-expression names the entity it introduced. A
+  // using-enum-declarator is not a using-declarator: the enumerator is
+  // reflected (as the GCC fork, expr7).
   if (auto *USD = dyn_cast<UsingShadowDecl>(D)) {
-    if (IsReflectionName) {
+    if (IsReflectionName && !isa<UsingEnumDecl>(USD->getIntroducer())) {
       Diag(Loc, diag::err_reflect_using_declaration);
       Diag(USD->getIntroducer()->getLocation(), diag::note_using_decl) << 0;
       return ExprError();
@@ -235,6 +249,21 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
   if (auto *VD = dyn_cast<VarDecl>(D);
       VD && diagnoseUnreflectableVar(SemaRef, VD, OperandRange))
     return ExprError();
+
+  if (diagnoseLocalExtern(SemaRef, D, OperandRange))
+    return ExprError();
+
+  // A function parameter pack or structured binding pack is reflected element
+  // by element: '(^^xs, ...)' expands the operand (GCC expr17). Keep the
+  // reference to the pack as a dependent operand; instantiation names each
+  // element.
+  if (auto *VD = dyn_cast<ValueDecl>(D); VD && VD->isParameterPack()) {
+    ExprResult E = SemaRef.BuildDeclarationNameExpr(
+        CXXScopeSpec(), DeclarationNameInfo(VD->getDeclName(), Loc), VD);
+    if (E.isInvalid())
+      return ExprError();
+    return BuildCXXReflectExpr(CaretCaretLoc, E.get());
+  }
 
   if (isa<VarDecl, BindingDecl, FunctionDecl, FieldDecl, EnumConstantDecl>(D))
     return CXXReflectExpr::Create(
@@ -316,6 +345,12 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
         ULE, /*Complain=*/false, &Found);
   } else if (ULE->getNumDecls() == 1) {
     Found = ULE->decls_begin().getPair();
+    if (isa<UsingShadowDecl>(Found.getDecl()) &&
+        isReflectionNameForm(ULE->getName(), /*HasTemplateArgs=*/false))
+      return BuildCXXReflectExpr(
+          CaretCaretLoc, ULE->getSourceRange(), Found.getDecl(),
+          /*IsReflectionName=*/true,
+          ULE->getQualifier().getKind() != NestedNameSpecifier::Kind::Null);
     FD = dyn_cast<FunctionDecl>(Found->getUnderlyingDecl());
     if (!FD) {
       if (auto *FTD =
@@ -333,6 +368,8 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
           SemaRef, ULE->getNameLoc(), FD, ULE->getName(),
           ULE->getQualifier().getKind() != NestedNameSpecifier::Kind::Null,
           ULE->hasExplicitTemplateArgs()))
+    return ExprError();
+  if (diagnoseLocalExtern(SemaRef, FD, ULE->getSourceRange()))
     return ExprError();
   return CXXReflectExpr::Create(getASTContext(), CaretCaretLoc,
                                 ULE->getSourceRange(),
