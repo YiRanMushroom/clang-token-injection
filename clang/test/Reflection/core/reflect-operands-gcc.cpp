@@ -18,13 +18,13 @@ consteval info baz() {
 }
 static_assert(^^a != ^^foo);
 
-// A using-enum-declarator is not a using-declarator: the enumerator is
-// reflected.
+// A using-enum-declaration is equivalent to using-declarations ([enum.udecl]):
+// a name it introduced is not reflected (GCC divergence: GCC accepts, expr7).
 enum class Color { R, G };
-struct S { using enum Color; };
-static_assert(^^S::R != ^^S::G);
-static_assert(^^S::R == ^^Color::R);
-static_assert([:^^S::R:] == Color::R);
+struct S { using enum Color; }; // #uenum
+constexpr info re = ^^S::R; // expected-error {{cannot reflect a name found through a using-declaration}}
+                            // expected-note@#uenum {{using declaration}}
+static_assert(S::R == Color::R);
 
 // A function template found through a using-declaration is not reflected.
 namespace Inner {
