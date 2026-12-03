@@ -13858,9 +13858,14 @@ ExprResult TreeTransform<Derived>::TransformCXXReflectExpr(CXXReflectExpr *E) {
   case CXXReflectExpr::OperandKind::DependentExpr: {
     Expr *Op = E->getDependentOperand();
     ExprResult NewOp;
+    // A name is the operand of '^^' as of '&': a non-static member is named,
+    // not accessed through an implicit 'this'.
     if (auto *DRE = dyn_cast<DependentScopeDeclRefExpr>(Op))
       NewOp = getDerived().TransformDependentScopeDeclRefExpr(
           DRE, /*IsAddressOfOperand=*/true, /*RecoveryTSI=*/nullptr);
+    else if (auto *ULE = dyn_cast<UnresolvedLookupExpr>(Op))
+      NewOp = getDerived().TransformUnresolvedLookupExpr(
+          ULE, /*IsAddressOfOperand=*/true);
     else
       NewOp = getDerived().TransformExpr(Op);
     if (NewOp.isInvalid())
