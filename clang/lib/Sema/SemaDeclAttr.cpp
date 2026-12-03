@@ -10,6 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "SemaMetaImpl.h"
 #include "clang/AST/APValue.h"
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
@@ -7006,14 +7007,12 @@ static void handleRequiresCapabilityAttr(Sema &S, Decl *D,
   D->addAttr(RCA);
 }
 
-static void handleCxx26AnnotationAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
-  Expr *CE = AL.getArgAsExpr(0);
+CXX26AnnotationAttr *clang::buildCXX26AnnotationAttr(
+    Sema &S, Expr *CE, const AttributeCommonInfo &CI) {
   // If the expression is dependent we merely attach an unevaluated annotation
   // to be later evaluated at instantiation.
-  if (CE->isValueDependent()) {
-    D->addAttr(CXX26AnnotationAttr::Create(S.Context, CE, AL));
-    return;
-  }
+  if (CE->isValueDependent())
+    return CXX26AnnotationAttr::Create(S.Context, CE, CI);
 
   // Let E be the expression std​::​meta​::​reflect_constant(CE). E
   // shall be a constant expression; the result of E is the underlying constant
@@ -7026,7 +7025,7 @@ static void handleCxx26AnnotationAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
         S.Diag(CE->getBeginLoc(),
                diag::err_annotation_argument_copy_precondition);
         S.NoteDeletedFunction(const_cast<CXXConstructorDecl *>(Ctor));
-        return;
+        return nullptr;
       }
     }
   }
@@ -7044,11 +7043,11 @@ static void handleCxx26AnnotationAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
       if (CopyResult.isInvalid()) {
         S.Diag(CE->getBeginLoc(),
                diag::err_annotation_argument_copy_precondition);
-        return;
+        return nullptr;
       }
       CE = CopyResult.get();
     } else {
-      ExprResult RVExprResult = S.DefaultLvalueConversion(AL.getArgAsExpr(0));
+      ExprResult RVExprResult = S.DefaultLvalueConversion(CE);
       assert(!RVExprResult.isInvalid() && RVExprResult.get());
       CE = RVExprResult.get();
     }
@@ -7064,7 +7063,7 @@ static void handleCxx26AnnotationAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
     S.Diag(CE->getBeginLoc(), diag::err_attribute_argument_type)
         << "C++26 annotation" << /*value or structural type*/ 5
         << CE->getSourceRange();
-    return;
+    return nullptr;
   }
   // Argument to annotation must be usable as template argument.
   ConstantExprKind CEKind = (CE->getType()->isClassType()
@@ -7075,14 +7074,18 @@ static void handleCxx26AnnotationAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
         << "C++26 annotation" << /*template arg=*/4 << CE->getSourceRange();
     for (auto P : Notes)
       S.Diag(P.first, P.second);
-    return;
+    return nullptr;
   }
-  auto *Annot = CXX26AnnotationAttr::Create(S.Context, CE, AL);
-  if (Result.Val.hasValue()) {
-    Annot->setValue(Result.Val);
-    Annot->setEqLoc(AL.getLoc());
-  }
-  D->addAttr(Annot);
+  auto *Annot = CXX26AnnotationAttr::Create(S.Context, CE, CI);
+  Annot->setValue(Result.Val);
+  Annot->setEqLoc(CI.getLoc());
+  return Annot;
+}
+
+static void handleCxx26AnnotationAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
+  if (CXX26AnnotationAttr *Annot =
+          buildCXX26AnnotationAttr(S, AL.getArgAsExpr(0), AL))
+    D->addAttr(Annot);
 }
 
 static void handleDeprecatedAttr(Sema &S, Decl *D, const ParsedAttr &AL) {

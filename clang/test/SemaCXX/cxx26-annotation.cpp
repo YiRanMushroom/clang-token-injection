@@ -60,11 +60,13 @@ struct [[ =u ]] deletedCopy{}; // expected-error {{annotation requires an eligib
 struct [[ =U{} ]] deletedCopy2{}; // expected-error {{annotation requires an eligible copy constructor}}
                       // expected-note@#del-U {{'U' has been explicitly marked deleted here}}
 
+// The same checks at instantiation: reflect_constant requires a copyable type.
 template <class T>
-[[=T{}]] void deletedCopy3();
+[[=T{}]] void deletedCopy3(); // expected-error {{annotation requires an eligible copy constructor}}
+                              // expected-note@#del-U {{'U' has been explicitly marked deleted here}}
 
 void f_deletedCopy3() {
-  deletedCopy3<U>();
+  deletedCopy3<U>(); // expected-note {{in instantiation of function template specialization 'deletedCopy3<U>' requested here}}
 }
 
 // Non structural

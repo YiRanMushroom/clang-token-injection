@@ -9,6 +9,7 @@
 //
 //===----------------------------------------------------------------------===/
 
+#include "SemaMetaImpl.h"
 #include "TreeTransform.h"
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
@@ -151,37 +152,18 @@ static void instantiateDependentAlignedAttr(
 
 static void instantiateCxx26AnnotationAttr(
     Sema &S, const MultiLevelTemplateArgumentList &TemplateArgs,
-    const CXX26AnnotationAttr *CXX26AnnotationAttr, Decl *New) {
-  Expr *CE = CXX26AnnotationAttr->getArg();
-  ExprResult Result = S.SubstExpr(CE, TemplateArgs);
+    const CXX26AnnotationAttr *Annotation, Decl *New) {
+  // A copy inherited from an earlier declaration of the template is not an
+  // annotation of this declaration (annotations_of skips such copies).
+  if (Annotation->isInherited())
+    return;
+  ExprResult Result = S.SubstExpr(Annotation->getArg(), TemplateArgs);
   if (Result.isInvalid())
     return;
-
-  CE = Result.get();
-  if (CE->getType()->isRecordType()) {
-    InitializedEntity Entity = InitializedEntity::InitializeTemporary(
-        CE->getType().getUnqualifiedType());
-    InitializationKind Kind =
-        InitializationKind::CreateCopy(CE->getExprLoc(), SourceLocation());
-    InitializationSequence Seq(S, Entity, Kind, CE);
-
-    ExprResult CopyResult = Seq.Perform(S, Entity, Kind, CE);
-    if (CopyResult.isInvalid()) {
-      return;
-    }
-
-    CE = CopyResult.get();
-  }
-
-  Expr::EvalResult V;
-  if (!CE->EvaluateAsRValue(V, S.getASTContext(), true))
-    llvm_unreachable("failed to evaluate annotation expression");
-
-  auto *Annot =
-      CXX26AnnotationAttr::Create(S.Context, CE, *CXX26AnnotationAttr);
-  Annot->setEqLoc(CXX26AnnotationAttr->getEqLoc());
-  Annot->setValue(V.Val);
-  New->addAttr(Annot);
+  // The checks and the evaluation of a non-dependent annotation.
+  if (CXX26AnnotationAttr *Annot =
+          buildCXX26AnnotationAttr(S, Result.get(), *Annotation))
+    New->addAttr(Annot);
 }
 
 static void instantiateDependentAssumeAlignedAttr(
@@ -962,6 +944,10 @@ void Sema::InstantiateAttrs(const MultiLevelTemplateArgumentList &TemplateArgs,
                             const Decl *Tmpl, Decl *New,
                             LateInstantiatedAttrVec *LateAttrs,
                             LocalInstantiationScope *OuterMostScope) {
+  // This function can be called more than once for the same specialization
+  // (llvm/llvm-project#138596): annotations are instantiated only the first
+  // time, so that they are not duplicated.
+  bool InstantiateAnnotations = !New->hasAttr<CXX26AnnotationAttr>();
   for (const auto *TmplAttr : Tmpl->attrs()) {
     if (!isRelevantAttr(*this, New, TmplAttr))
       continue;
@@ -974,7 +960,9 @@ void Sema::InstantiateAttrs(const MultiLevelTemplateArgumentList &TemplateArgs,
     }
 
     if (const auto *Cxx26Annotation = dyn_cast<CXX26AnnotationAttr>(TmplAttr)) {
-      instantiateCxx26AnnotationAttr(*this, TemplateArgs, Cxx26Annotation, New);
+      if (InstantiateAnnotations)
+        instantiateCxx26AnnotationAttr(*this, TemplateArgs, Cxx26Annotation,
+                                       New);
       continue;
     }
 
