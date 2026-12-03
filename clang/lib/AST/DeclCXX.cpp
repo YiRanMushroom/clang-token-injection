@@ -26,6 +26,7 @@
 #include "clang/AST/LambdaCapture.h"
 #include "clang/AST/NestedNameSpecifier.h"
 #include "clang/AST/ODRHash.h"
+#include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/Type.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/AST/UnresolvedSet.h"
@@ -3531,6 +3532,17 @@ NamespaceAliasDecl *NamespaceAliasDecl::Create(
     Namespace = NS->getFirstDecl();
   return new (C, DC) NamespaceAliasDecl(C, DC, UsingLoc, AliasLoc, Alias,
                                         QualifierLoc, IdentLoc, Namespace);
+}
+
+NamespaceAliasDecl *NamespaceAliasDecl::CreateDependent(
+    ASTContext &C, DeclContext *DC, SourceLocation NamespaceLoc,
+    SourceLocation AliasLoc, IdentifierInfo *Alias, SpliceSpecifier *Target) {
+  auto *D = new (C, DC)
+      NamespaceAliasDecl(C, DC, NamespaceLoc, AliasLoc, Alias,
+                         NestedNameSpecifierLoc(), Target->getBeginLoc(),
+                         /*Namespace=*/nullptr);
+  D->DependentTarget = Target;
+  return D;
 }
 
 NamespaceAliasDecl *NamespaceAliasDecl::CreateDeserialized(ASTContext &C,

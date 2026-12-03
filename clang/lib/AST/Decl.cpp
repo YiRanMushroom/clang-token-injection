@@ -1970,7 +1970,9 @@ NamedDecl *NamedDecl::getUnderlyingDeclImpl() {
   if (auto *AD = dyn_cast<ObjCCompatibleAliasDecl>(ND))
     return AD->getClassInterface();
 
-  if (auto *AD = dyn_cast<NamespaceAliasDecl>(ND))
+  // (A dependent alias has no namespace yet: it stands for itself.)
+  if (auto *AD = dyn_cast<NamespaceAliasDecl>(ND);
+      AD && !AD->isDependentAlias())
     return AD->getNamespace();
 
   return ND;

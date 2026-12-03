@@ -1576,6 +1576,9 @@ void ASTDeclWriter::VisitNamespaceAliasDecl(NamespaceAliasDecl *D) {
   Record.AddSourceLocation(D->getTargetNameLoc());
   Record.AddNestedNameSpecifierLoc(D->getQualifierLoc());
   Record.AddDeclRef(D->getNamespace());
+  Record.push_back(D->isDependentAlias());
+  if (D->isDependentAlias())
+    Record.AddSpliceSpecifier(D->getDependentTarget());
   Code = serialization::DECL_NAMESPACE_ALIAS;
 }
 

@@ -289,17 +289,12 @@ Decl *Parser::ParseNamespaceAlias(SourceLocation NamespaceLoc,
   if (SS.isEmpty() && Tok.is(tok::annot_splice)) {
     SpliceSpecifier *Splice = getSpliceAnnotation(Tok);
     ConsumeAnnotationToken();
-    NamespaceBaseDecl *Target = Actions.Reflection().BuildSpliceNamespace(
-        Splice, /*IsUsingDirective=*/false);
     DeclEnd = Tok.getLocation();
     if (ExpectAndConsume(tok::semi,
                          diag::err_expected_semi_after_namespace_name))
       SkipUntil(tok::semi);
-    if (!Target)
-      return nullptr;
     return Actions.ActOnNamespaceAliasDef(getCurScope(), NamespaceLoc, AliasLoc,
-                                          Alias, Target,
-                                          Splice->getSourceRange());
+                                          Alias, Splice);
   }
 
   if (Tok.isNot(tok::identifier)) {
