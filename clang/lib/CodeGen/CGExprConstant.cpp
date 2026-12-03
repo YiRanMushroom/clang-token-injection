@@ -2776,7 +2776,11 @@ ConstantEmitter::tryEmitPrivate(const APValue &Value, QualType DestType,
   case APValue::MemberPointer:
     return CGM.getCXXABI().EmitMemberPointer(Value, DestType);
   case APValue::Reflection:
-    llvm_unreachable("std::meta::info is consteval-only type");
+    // Only the null reflection reaches run time: a non-null one is a
+    // consteval-only value (P4101), which Sema keeps out of run-time code.
+    assert(Value.getReflection().isNull() &&
+           "consteval-only value reached CodeGen");
+    return llvm::Constant::getNullValue(CGM.getTypes().ConvertType(DestType));
   }
   llvm_unreachable("Unknown APValue kind");
 }
