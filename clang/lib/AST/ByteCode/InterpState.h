@@ -291,6 +291,9 @@ public:
 
   EvaluationKind EvalKind = EvaluationKind::None;
   std::unique_ptr<ThrowValue> ThrownValue;
+  /// R12: this evaluation reached an error of __builtin_constexpr_diag, which
+  /// reported it and ends the evaluation: no message after it is emitted.
+  bool ConstexprErroneous = false;
 
   /// Things needed to do speculative execution.
   SmallVectorImpl<PartialDiagnosticAt> *PrevDiags = nullptr;

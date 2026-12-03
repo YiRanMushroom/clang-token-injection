@@ -80,6 +80,7 @@ add_clang_library(clangAST
   ByteCode/Exceptions.cpp
   ByteCode/Function.cpp
   ByteCode/InterpBuiltin.cpp
+  ByteCode/InterpBuiltinDiag.cpp
   ByteCode/InterpBuiltinMeta.cpp
   ByteCode/InterpBuiltinBitCast.cpp
   ByteCode/InterpBuiltinObjectSize.cpp

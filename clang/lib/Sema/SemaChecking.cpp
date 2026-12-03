@@ -217,6 +217,117 @@ bool Sema::convertArgumentToType(Expr *&Value, QualType Ty) {
 
 /// Check that the first argument to __builtin_annotation is an integer
 /// and the second argument is a non-wide string literal.
+/// The non-static member function \p Name of \p RD or of one of its bases
+/// taking no arguments (R12: data() and size() of a __builtin_constexpr_diag
+/// string).
+static const CXXMethodDecl *findNullaryMember(const CXXRecordDecl *RD,
+                                              StringRef Name) {
+  if (!RD || !RD->hasDefinition())
+    return nullptr;
+  RD = RD->getDefinition();
+  for (const NamedDecl *ND :
+       RD->lookup(&RD->getASTContext().Idents.get(Name))) {
+    const auto *MD = dyn_cast<CXXMethodDecl>(ND->getUnderlyingDecl());
+    if (MD && !MD->isStatic() && MD->getMinRequiredArguments() == 0)
+      return MD;
+  }
+  for (const CXXBaseSpecifier &B : RD->bases())
+    if (const CXXMethodDecl *MD =
+            findNullaryMember(B.getType()->getAsCXXRecordDecl(), Name))
+      return MD;
+  return nullptr;
+}
+
+/// __builtin_constexpr_diag (P2758, R12), the engine of std::constexpr_print_str,
+/// constexpr_warning_str and consteval_error_str, in two forms:
+///   (kind, tag, msg): GCC's; tag and msg are string literals or objects with
+///     data() and size() (string_view, u8string_view), read when evaluated;
+///   (kind, tag, tag_len, msg, msg_len): pointers and lengths.
+/// The tag is char, the message char or char8_t.
+/// Adapted from brevzin/llvm-project@386ef2ef (SemaChecking.cpp,
+/// BuiltinConstexprDiag): the three-argument form is ours.
+static bool BuiltinConstexprDiag(Sema &S, CallExpr *TheCall) {
+  unsigned NumArgs = TheCall->getNumArgs();
+  if (NumArgs != 3 && NumArgs != 5) {
+    S.Diag(TheCall->getEndLoc(), diag::err_builtin_constexpr_diag_arg_count)
+        << NumArgs << TheCall->getSourceRange();
+    return true;
+  }
+  auto Fail = [&](unsigned I, unsigned Kind) {
+    Expr *Arg = TheCall->getArg(I);
+    S.Diag(Arg->getBeginLoc(), diag::err_builtin_constexpr_diag_arg)
+        << (I + 1) << Kind << Arg->getSourceRange();
+    return true;
+  };
+  // Custom type checking skips the usual conversions: string literals decay.
+  auto Convert = [&](unsigned I) {
+    ExprResult Conv = S.DefaultFunctionArrayLvalueConversion(TheCall->getArg(I));
+    if (Conv.isInvalid())
+      return false;
+    TheCall->setArg(I, Conv.get());
+    return true;
+  };
+  auto IsCharPointer = [](QualType T, bool AllowChar8) {
+    const auto *PT = T->getAs<PointerType>();
+    if (!PT)
+      return false;
+    QualType Elt = PT->getPointeeType();
+    return Elt->isCharType() || (AllowChar8 && Elt->isChar8Type());
+  };
+  auto CheckInt = [&](unsigned I) {
+    if (!Convert(I))
+      return true;
+    QualType T = TheCall->getArg(I)->getType();
+    if (T->isDependentType() || T->isIntegralOrUnscopedEnumerationType())
+      return false;
+    return Fail(I, 0);
+  };
+  auto CheckPointer = [&](unsigned I, bool AllowChar8) {
+    if (!Convert(I))
+      return true;
+    QualType T = TheCall->getArg(I)->getType();
+    if (T->isDependentType() || IsCharPointer(T, AllowChar8))
+      return false;
+    return Fail(I, AllowChar8 ? 2 : 1);
+  };
+  // GCC form: a string literal, or an object with data() and size().
+  auto CheckString = [&](unsigned I, bool AllowChar8) {
+    Expr *Arg = TheCall->getArg(I);
+    if (Arg->isTypeDependent())
+      return false;
+    if (isa<StringLiteral>(Arg->IgnoreParens())) {
+      if (!Convert(I))
+        return true;
+      if (IsCharPointer(TheCall->getArg(I)->getType(), AllowChar8))
+        return false;
+      return Fail(I, AllowChar8 ? 4 : 3);
+    }
+    QualType T = Arg->getType();
+    if (T->isRecordType() && S.isCompleteType(Arg->getExprLoc(), T)) {
+      const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
+      const CXXMethodDecl *Data = findNullaryMember(RD, "data");
+      const CXXMethodDecl *Size = findNullaryMember(RD, "size");
+      if (Data && Size && IsCharPointer(Data->getReturnType(), AllowChar8) &&
+          Size->getReturnType()->isIntegerType())
+        return false;
+    }
+    return Fail(I, AllowChar8 ? 4 : 3);
+  };
+
+  if (CheckInt(0))
+    return true;
+  if (NumArgs == 5) {
+    if (CheckPointer(1, /*AllowChar8=*/false) || CheckInt(2) ||
+        CheckPointer(3, /*AllowChar8=*/true) || CheckInt(4))
+      return true;
+  } else if (CheckString(1, /*AllowChar8=*/false) ||
+             CheckString(2, /*AllowChar8=*/true)) {
+    return true;
+  }
+  TheCall->setType(S.Context.VoidTy);
+  return false;
+}
+
 static bool BuiltinAnnotation(Sema &S, CallExpr *TheCall) {
   if (S.checkArgCount(TheCall, 2))
     return true;
@@ -3744,6 +3855,10 @@ Sema::CheckBuiltinFunctionCall(FunctionDecl *FDecl, unsigned BuiltinID,
   }
   case Builtin::BI__builtin_annotation:
     if (BuiltinAnnotation(*this, TheCall))
+      return ExprError();
+    break;
+  case Builtin::BI__builtin_constexpr_diag:
+    if (BuiltinConstexprDiag(*this, TheCall))
       return ExprError();
     break;
   case Builtin::BI__builtin_addressof:

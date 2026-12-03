@@ -12,6 +12,7 @@
 #include "Interp.h"
 #include "InterpBuiltinBitCast.h"
 #include "InterpBuiltinMeta.h"
+#include "InterpBuiltinDiag.h"
 #include "InterpHelpers.h"
 #include "PrimType.h"
 #include "Program.h"
@@ -4911,6 +4912,9 @@ bool InterpretBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
 
   case Builtin::BI__builtin_is_constant_evaluated:
     return interp__builtin_is_constant_evaluated(S, OpPC, Frame, Call);
+
+  case Builtin::BI__builtin_constexpr_diag:
+    return interp__builtin_constexpr_diag(S, OpPC, Call);
 
   case Builtin::BI__builtin_assume:
   case Builtin::BI__assume:

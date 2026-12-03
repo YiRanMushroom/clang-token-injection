@@ -73,11 +73,20 @@ static_assert(where());
 // No error: the value comes back.
 static_assert(checked(^^int) == ^^int);
 
-// Uncaught metafunction error: with exceptions the note gives what().
-constexpr std::meta::info r1 = checked(^^N); // expected-error {{constexpr variable 'r1' must be initialized by a constant expression}}
+// Uncaught metafunction error: with exceptions the note gives what(). (Called
+// under 'if consteval': an immediate invocation of checked would be diagnosed
+// on its own as well.)
+constexpr std::meta::info via(std::meta::info r) {
+  if consteval {
+    return checked(r); // #via
+  }
+  return r;
+}
+constexpr std::meta::info r1 = via(^^N); // expected-error {{constexpr variable 'r1' must be initialized by a constant expression}}
 // exc-note@__meta/exception.h:* {{uncaught exception of type 'std::meta::exception': 'expected a reflection of a type or a declaration, but got a namespace'}}
 // noexc-note@#builtin {{expected a reflection of a type or a declaration, but got a namespace}}
-// noexc-note-re@-3 {{in call to 'checked({{.*}})'}}
+// noexc-note-re@#via {{in call to 'checked({{.*}})'}}
+// noexc-note-re@-4 {{in call to 'via({{.*}})'}}
 
 #if __has_feature(cxx_exceptions)
 // Thrown and caught in user code.
