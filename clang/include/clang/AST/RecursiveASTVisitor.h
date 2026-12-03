@@ -2945,9 +2945,24 @@ DEF_TRAVERSE_STMT(CXXUnresolvedConstructExpr, {
   TRY_TO(TraverseTypeLoc(S->getTypeSourceInfo()->getTypeLoc()));
 })
 
+// A reflection refers to an entity declared elsewhere: like a DeclRefExpr, it
+// does not contain the declaration of that entity, which is not traversed (it
+// may contain this very expression, as ^^f in the body of f). Types and
+// template names are traversed, as they may mention template parameters
+// (unexpanded packs among them). Adapted from XRay3D/clang-p2996, branch
+// p3294-token-injection, commit 62add60fc2a.
 DEF_TRAVERSE_STMT(CXXReflectExpr, {
-  if (S->getKind() == ReflectionKind::Type)
+  switch (S->getOperandKind()) {
+  case CXXReflectExpr::OperandKind::Type:
     TRY_TO(TraverseTypeLoc(S->getTypeSourceInfo()->getTypeLoc()));
+    break;
+  case CXXReflectExpr::OperandKind::Entity:
+    if (S->getKind() == ReflectionKind::Template)
+      TRY_TO(TraverseTemplateName(S->getReflection().castAsTemplate()));
+    break;
+  case CXXReflectExpr::OperandKind::DependentExpr:
+    break; // The operand is the child.
+  }
 })
 
 // Token injection. The generator of an InjectedTokensStmt and the
