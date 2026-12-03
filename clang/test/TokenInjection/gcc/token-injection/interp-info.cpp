@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/interp-info.C by dg2lit.py
 // XFAIL: *
-// clang: needs queue_injection (T1-INJECT).
+// clang: needs entity tokens that designate their entity where injected tokens are parsed (T1-ENTITY).
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t | FileCheck %s

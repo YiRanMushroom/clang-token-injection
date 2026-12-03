@@ -481,6 +481,26 @@ void TokenInjectionParser::InjectedParseScope::enterSite(
                    nullptr, &F);
 }
 
+/// Turns the bound tokens of \p Toks into what the parser reads in their
+/// place, as GCC does when it materializes injected tokens. A value token
+/// becomes a fresh expression for its constant at the token's location for
+/// every use, built as for a non-type template argument (a literal for an
+/// integral or floating value): the sequence holds one ConstantExpr per
+/// token, without a location and shared by every injection of it, and a bare
+/// ConstantExpr over an OpaqueValueExpr is not what Sema expects where it
+/// looks through full-expressions (a case label: ActOnFinishSwitchStmt).
+static void materializeBoundTokens(Sema &S, MutableArrayRef<Token> Toks) {
+  for (Token &T : Toks) {
+    if (!TokenSequence::isValueToken(T))
+      continue;
+    const ConstantExpr *CE = TokenSequence::getBoundValue(T);
+    TemplateArgument Arg(S.Context, CE->getType(), CE->getAPValueResult());
+    ExprResult E =
+        S.BuildExpressionFromNonTypeTemplateArgument(Arg, T.getLocation());
+    T.setAnnotationValue(E.getAsOpaquePointer());
+  }
+}
+
 void TokenInjectionParser::InjectedParseScope::enterTokens(
     ArrayRef<Token> Toks) {
   // Two sentinels, so that a parse that consumes one by mistake still stops
@@ -488,6 +508,7 @@ void TokenInjectionParser::InjectedParseScope::enterTokens(
   unsigned N = Toks.size();
   auto Buf = std::make_unique<Token[]>(N + 2);
   std::copy(Toks.begin(), Toks.end(), Buf.get());
+  materializeBoundTokens(P.Actions, MutableArrayRef<Token>(Buf.get(), N));
   SourceLocation EndLoc = N ? Toks.back().getEndLoc() : Loc;
   Buf[N] = Token::createEof(EndLoc, this);
   Buf[N + 1] = Buf[N];

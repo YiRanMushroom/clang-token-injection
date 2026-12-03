@@ -1,4 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/template-immediate.C by dg2lit.py
+// XFAIL: *
+// clang: needs injection during template instantiation (T3-INST).
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t

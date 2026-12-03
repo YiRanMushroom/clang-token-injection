@@ -10,11 +10,13 @@
 
 #include <meta>
 
+// clang: each evaluation is an error, the reason a note (in <meta>).
 consteval int queue_it() {
-  queue_injection(^^{ int from_initializer; });   // expected-error-re {{{{.}}queue_injection{{.}} not evaluated from {{.}}consteval{{.}} block}}
+  queue_injection(^^{ int from_initializer; });
   return 0;
 }
 
-constexpr int a = queue_it();                 // error reported at the call above
-static_assert(queue_it() == 0);               // expected-error {{}}
-int arr[queue_it() + 1];                      // expected-error {{}}
+constexpr int a = queue_it();                 // expected-error {{must be initialized by a constant expression}} expected-note-re@*:* {{{{.}}queue_injection{{.}} not evaluated from {{.}}consteval{{.}} block}}
+static_assert(queue_it() == 0);               // expected-error {{}} expected-note-re@*:* {{{{.}}queue_injection{{.}} not evaluated from {{.}}consteval{{.}} block}}
+// clang: the bound makes a variable length array (an extension warning).
+int arr[queue_it() + 1];                      // expected-error 2 {{}} expected-warning {{variable length arrays}}

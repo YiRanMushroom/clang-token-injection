@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-3_a.C, tokseq-3_b.C by dg2lit.py
 // XFAIL: *
-// clang: needs decorators, add_members, on_finalize, queue_injection across modules (T4-DEC, T4-ADD, T1-INJECT, T6-DEC).
+// clang: needs decorators, add_members, on_finalize, queue_injection across modules (T4-DEC, T4-ADD, T6-DEC).
 // REQUIRES: cxx-stdlib-run
 // RUN: rm -rf %t
 // RUN: split-file --leading-lines %s %t

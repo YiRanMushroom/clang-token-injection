@@ -14,13 +14,14 @@
 
 namespace N {}
 
+// clang: each evaluation is an error, the reason a note (in <meta>).
 consteval int inject_one() {
-  queue_injection(^^N, ^^{ constexpr int from_initializer = 1; });   // expected-error-re {{{{.}}queue_injection{{.}} not evaluated from {{.}}consteval{{.}} block}}
+  queue_injection(^^N, ^^{ constexpr int from_initializer = 1; });
   return 0;
 }
 
-constexpr int trigger = inject_one();        // error reported at the call above
-static_assert(inject_one() == 0);            // expected-error {{}}
+constexpr int trigger = inject_one();        // expected-error {{must be initialized by a constant expression}} expected-note-re@*:* {{{{.}}queue_injection{{.}} not evaluated from {{.}}consteval{{.}} block}}
+static_assert(inject_one() == 0);            // expected-error {{}} expected-note-re@*:* {{{{.}}queue_injection{{.}} not evaluated from {{.}}consteval{{.}} block}}
 
 // From a consteval block the same helper is fine.
 consteval { inject_one(); }

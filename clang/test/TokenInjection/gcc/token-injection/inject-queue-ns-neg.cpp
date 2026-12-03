@@ -17,13 +17,15 @@ consteval { queue_injection(^^T1, ^^{ int x; }); }         // expected-error {{}
 consteval { queue_injection(std::meta::info{}, ^^{ int x; }); }   // expected-error {{}}
 
 // Type errors: no overload takes these.
-consteval { queue_injection(^^{ }, ^^{ int x; }); }        // expected-error {{}}
-consteval { queue_injection(^^N, ^^int); }                 // expected-error {{}}
+// clang: the block, whose body is invalid, is an error too.
+consteval { queue_injection(^^{ }, ^^{ int x; }); }        // expected-error 2 {{}}
+consteval { queue_injection(^^N, ^^int); }                 // expected-error 2 {{}}
 
 // Ill-formed tokens are diagnosed at injection.
-constexpr auto bad = ^^{ int y = ; };                       // expected-error {{}}
-consteval { queue_injection(^^N, bad); }                    // expected-note {{injected here}}
+// clang: errors in injected tokens are reported at the injection site.
+constexpr auto bad = ^^{ int y = ; };
+consteval { queue_injection(^^N, bad); }                    // expected-error {{expected expression}} expected-note {{injected here}}
 
 // Namespace-scope injection takes declarations only.
-constexpr auto stmt = ^^{ 1 + 2; };                         // expected-error {{}}
-consteval { queue_injection(^^N, stmt); }                   // expected-note {{injected here}}
+constexpr auto stmt = ^^{ 1 + 2; };
+consteval { queue_injection(^^N, stmt); }                   // expected-error {{expected unqualified-id}} expected-note {{injected here}}

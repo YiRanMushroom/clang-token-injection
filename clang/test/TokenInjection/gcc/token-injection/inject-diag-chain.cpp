@@ -7,11 +7,14 @@
 
 // An injection made by a consteval block that was itself injected: one note
 // per level, innermost first.
-constexpr auto inner = ^^{ int a = undeclared_a; };	// expected-error {{'undeclared_a' was not declared}}
+// clang: errors in injected tokens are reported at the injection site (the
+// spelling is an "expanded from here" note); Clang's wording.
+// The inner site is itself in injected tokens: both notes are at the outer one.
+constexpr auto inner = ^^{ int a = undeclared_a; };
 struct S {
   consteval {
-    queue_injection(^^{					// expected-note {{in token sequence injected here}}
-      consteval { queue_injection(inner); }		// expected-note {{in token sequence injected here}}
+    queue_injection(^^{					// expected-note 2 {{in token sequence injected here}} expected-error {{use of undeclared identifier 'undeclared_a'}}
+      consteval { queue_injection(inner); }
     });
   }
 };
@@ -20,10 +23,10 @@ struct S {
 // complete, after the injection itself is over.
 struct L {
   consteval {
-    queue_injection(^^{					// expected-note {{in token sequence injected here}}
-      int f() { return undeclared_b; }			// expected-error {{'undeclared_b' was not declared}}
-      int g(int x = undeclared_c);			// expected-error {{'undeclared_c' was not declared}}
-      int m = undeclared_d;				// expected-error {{'undeclared_d' was not declared}}
+    queue_injection(^^{					// expected-note {{in token sequence injected here}} expected-error {{use of undeclared identifier 'undeclared_b'}} expected-error {{use of undeclared identifier 'undeclared_c'}} expected-error {{use of undeclared identifier 'undeclared_d'}}
+      int f() { return undeclared_b; }
+      int g(int x = undeclared_c);
+      int m = undeclared_d;
     });
   }
 };
@@ -32,9 +35,9 @@ struct L {
 namespace N {}
 void h() {
   consteval {
-    queue_injection(^^N, ^^{ int v = undeclared_e; });	// expected-error {{'undeclared_e' was not declared}}
+    queue_injection(^^N, ^^{ int v = undeclared_e; });	// expected-error {{use of undeclared identifier 'undeclared_e'}}
     // expected-note@-1 {{in token sequence injected here}}
-    queue_injection(^^{ undeclared_f(); });		// expected-error {{'undeclared_f' was not declared}}
+    queue_injection(^^{ undeclared_f(); });		// expected-error {{use of undeclared identifier 'undeclared_f'}}
     // expected-note@-1 {{in token sequence injected here}}
   }
 }

@@ -77,5 +77,6 @@ namespace D {
 // hook's queued tokens would, before them.  No test until M9.
 
 // Expected diagnostics, as the compiler reports them (line numbers are absolute).
-// expected-note@-33 {{in token sequence injected here}}
-// expected-error@-34 {{'queued' was not declared in this scope}}
+// clang: Clang's wording.
+// expected-note@47 {{in token sequence injected here}}
+// expected-error@47 {{use of undeclared identifier 'queued'}}
