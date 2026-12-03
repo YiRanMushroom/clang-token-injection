@@ -53,11 +53,19 @@ namespace meta {
 
 #if __has_feature(cxx_exceptions)
 // The thrower of metafunction errors: the constant evaluator calls it with the
-// text of the error and a reflection of the metafunction that failed (the
-// function that called the builtin). Its name and signature are a contract
-// with clang/lib/AST/ByteCode/InterpBuiltinMeta.cpp (findMetaExceptionThrower).
+// text of the error, a reflection of the metafunction that failed (the one
+// the program called) and, with source_location, the location of that call.
+// Its name and signature are a contract with
+// clang/lib/AST/ByteCode/InterpBuiltinMeta.cpp (findMetaExceptionThrower).
+#if __CLANG_META_EXCEPTION_STD
+consteval void __throw_meta_exception(const char8_t *__what,
+                                      __SIZE_TYPE__ __len, info __from,
+                                      decltype(__builtin_source_location())
+                                          __where);
+#else
 consteval void __throw_meta_exception(const char8_t *__what,
                                       __SIZE_TYPE__ __len, info __from);
+#endif
 #endif
 
 class exception
@@ -112,8 +120,14 @@ class exception
   }
 
 #if __has_feature(cxx_exceptions)
+#if __CLANG_META_EXCEPTION_STD
+  friend consteval void
+  __throw_meta_exception(const char8_t *, __SIZE_TYPE__, info,
+                         decltype(__builtin_source_location()));
+#else
   friend consteval void __throw_meta_exception(const char8_t *, __SIZE_TYPE__,
                                                info);
+#endif
 #endif
 
   struct __text {
@@ -237,11 +251,21 @@ public:
 };
 
 #if __has_feature(cxx_exceptions)
+// Named in full: the uncaught-exception note prints the type as written.
+#if __CLANG_META_EXCEPTION_STD
+consteval void __throw_meta_exception(const char8_t *__what,
+                                      __SIZE_TYPE__ __len, info __from,
+                                      decltype(__builtin_source_location())
+                                          __where) {
+  throw std::meta::exception(exception::__text{__what, __len}, __from,
+                             source_location::current(__where));
+}
+#else
 consteval void __throw_meta_exception(const char8_t *__what,
                                       __SIZE_TYPE__ __len, info __from) {
-  // Named in full: the uncaught-exception note prints the type as written.
   throw std::meta::exception(exception::__text{__what, __len}, __from);
 }
+#endif
 #endif
 
 } // namespace meta

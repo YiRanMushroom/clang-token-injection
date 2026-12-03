@@ -148,6 +148,19 @@ consteval bool caught_symbol() {
   return false;
 }
 static_assert(caught_symbol());
+
+// from() is the metafunction the program called, not the helper of <meta>
+// that reached the builtin, and where() is the location of that call (as GCC).
+consteval bool caught_from_where() {
+  try {
+    (void)std::meta::is_class_type(^^N);
+  } catch (const std::meta::exception &e) {
+    return e.from() == ^^std::meta::is_class_type &&
+           e.where().line() == __LINE__ - 3;
+  }
+  return false;
+}
+static_assert(caught_from_where());
 #endif
 
 #ifdef BASE

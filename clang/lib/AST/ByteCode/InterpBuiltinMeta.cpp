@@ -27,6 +27,7 @@
 #include "PrimType.h"
 #include "Program.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/SemaProxy.h"
 #include "clang/AST/TokenInjectionSema.h"
@@ -35,6 +36,34 @@
 
 using namespace clang;
 using namespace clang::interp;
+
+/// Whether \p FD is a function of <meta> (declared in namespace std::meta or
+/// in a namespace or class nested in it).
+static bool isMetaLibraryFunction(const FunctionDecl *FD) {
+  for (const DeclContext *DC = FD->getDeclContext(); DC; DC = DC->getParent())
+    if (const auto *NS = dyn_cast<NamespaceDecl>(DC);
+        NS && NS->getIdentifier() && NS->getName() == "meta" &&
+        NS->getParent()->getRedeclContext()->isStdNamespace())
+      return true;
+  return false;
+}
+
+/// The frame of the metafunction call a builtin running in frame \p F serves:
+/// the outermost of the consecutive <meta> frames from \p F up, i.e. the
+/// <meta> function the program called; \p F itself if the builtin is not
+/// called from <meta>. Its caller is the scope of the call (G4:
+/// access_context::current) and its call is the location of std::meta::exception
+/// (R10C: from() and where()).
+static const InterpFrame *getMetafunctionFrame(const InterpFrame *F) {
+  const InterpFrame *Result = F;
+  for (; F && !F->isBottomFrame(); F = F->Caller) {
+    const FunctionDecl *FD = F->getCallee();
+    if (!FD || !isMetaLibraryFunction(FD))
+      break;
+    Result = F;
+  }
+  return Result;
+}
 
 namespace {
 
@@ -95,11 +124,10 @@ public:
     return StorePop<PT_Reflect>(S, OpPC);
   }
 
-  // G4: the caller of the frame the builtin runs in (access_context::current).
+  // G4: the caller of the metafunction (access_context::current).
   const FunctionDecl *getCallingFunction() const override {
-    const InterpFrame *Caller =
-        S.Current ? static_cast<const InterpFrame *>(S.Current->getCaller())
-                  : nullptr;
+    const InterpFrame *Meta = getMetafunctionFrame(S.Current);
+    const InterpFrame *Caller = Meta ? Meta->Caller : nullptr;
     if (!Caller || Caller->isBottomFrame())
       return nullptr;
     return Caller->getCallee();
@@ -184,10 +212,13 @@ static bool pushLValue(InterpState &S, CodePtr OpPC, const APValue &V,
 /// The thrower <meta> provides for the metafunction errors:
 ///   namespace std::meta {
 ///   consteval void __throw_meta_exception(const char8_t *what, size_t len,
-///                                         info from);
+///                                         info from
+///                                         [, const source_location::__impl
+///                                            *where]);
 ///   }
-/// which throws std::meta::exception(u8string_view(what, len), from). Null if
-/// it is not declared with that signature or has no definition.
+/// which throws std::meta::exception(u8string_view(what, len), from[, where])
+/// (where only with a standard library that has source_location). Null if it
+/// is not declared with that signature or has no definition.
 static const FunctionDecl *findMetaExceptionThrower(ASTContext &C) {
   auto FindNamespace = [&](const DeclContext *DC,
                            StringRef Name) -> const NamespaceDecl * {
@@ -203,12 +234,14 @@ static const FunctionDecl *findMetaExceptionThrower(ASTContext &C) {
   for (const NamedDecl *ND :
        Meta->lookup(&C.Idents.get("__throw_meta_exception"))) {
     const auto *FD = dyn_cast<FunctionDecl>(ND);
-    if (!FD || FD->getNumParams() != 3)
+    if (!FD || FD->getNumParams() < 3 || FD->getNumParams() > 4)
       continue;
     QualType What = FD->getParamDecl(0)->getType();
     if (!What->isPointerType() || !What->getPointeeType()->isChar8Type() ||
         !FD->getParamDecl(1)->getType()->isIntegerType() ||
-        !FD->getParamDecl(2)->getType()->isMetaInfoType())
+        !FD->getParamDecl(2)->getType()->isMetaInfoType() ||
+        (FD->getNumParams() == 4 &&
+         !FD->getParamDecl(3)->getType()->getPointeeCXXRecordDecl()))
       continue;
     const FunctionDecl *Def = nullptr;
     if (FD->hasBody(Def))
@@ -219,9 +252,10 @@ static const FunctionDecl *findMetaExceptionThrower(ASTContext &C) {
 
 /// Throws the error \p Failure of the metafunction call through the thrower:
 /// what() is the text of the note the error would otherwise be, from() the
-/// function that called the builtin (the metafunction of <meta>). The call
-/// epilog the compiler emits after a metafunction builtin then unwinds. Without
-/// a thrower the error stays the note.
+/// metafunction the program called (its template for a specialization) and
+/// where() the location of that call, as GCC. The call epilog the compiler
+/// emits after a metafunction builtin then unwinds. Without a thrower the
+/// error stays the note.
 static bool throwMetaFailure(InterpState &S, CodePtr OpPC,
                              meta::MetaContext &MetaCtx,
                              const PartialDiagnostic &Failure) {
@@ -238,15 +272,41 @@ static bool throwMetaFailure(InterpState &S, CodePtr OpPC,
 
   SmallString<128> What;
   Failure.EmitToString(C.getDiagnostics(), What);
+  const InterpFrame *Meta = getMetafunctionFrame(S.Current);
   ReflectionValue From;
-  if (const Function *Caller = S.Current->getFunction())
-    if (const FunctionDecl *FD = Caller->getDecl())
+  if (const FunctionDecl *FD = Meta->getCallee()) {
+    if (const FunctionTemplateDecl *FTD = FD->getPrimaryTemplate())
+      From = makeDeclReflection(C, FTD);
+    else
       From = makeDeclReflection(C, FD);
+  }
 
   if (!pushPointer(S, MetaCtx.makeStaticString(What, C.Char8Ty)))
     return false;
   pushInteger(S, llvm::APSInt::getUnsigned(What.size()), LenTy, *LenT);
   S.Stk.push<Reflect>(Reflect(From));
+  if (Thrower->getNumParams() == 4) {
+    // where(): what source_location::current() gives at the call of the
+    // metafunction, in the function that contains the call.
+    SourceLocation Loc = Meta->isBottomFrame()
+                             ? S.Current->getLocation(OpPC)
+                             : Meta->getCallRange().getBegin();
+    const InterpFrame *Caller = Meta->isBottomFrame() ? nullptr : Meta->Caller;
+    const FunctionDecl *CallerFD =
+        Caller && !Caller->isBottomFrame() ? Caller->getCallee() : nullptr;
+    DeclContext *DC = CallerFD
+                          ? static_cast<DeclContext *>(
+                                const_cast<FunctionDecl *>(CallerFD))
+                          : C.getTranslationUnitDecl();
+    auto *Where = new (C)
+        SourceLocExpr(C, SourceLocIdentKind::SourceLocStruct,
+                      Thrower->getParamDecl(3)->getType().getCanonicalType(),
+                      Loc, Loc, DC);
+    APValue WhereV;
+    if (!evaluateNested(S, Where, ConstantExprKind::Normal, WhereV) ||
+        !pushLValue(S, OpPC, WhereV, Loc))
+      return false;
+  }
   if (!Call(S, OpPC, Func, 0))
     return false;
   return S.ThrownValue && S.ThrownValue->Active && !S.ThrownValue->Caught;

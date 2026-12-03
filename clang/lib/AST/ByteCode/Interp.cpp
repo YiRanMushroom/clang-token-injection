@@ -2519,7 +2519,18 @@ static bool getDynamicDecl(InterpState &S, CodePtr OpPC, const Pointer &Ptr,
     return diagUnknownDynamicType(Ptr);
 
   PtrView TypePtr = Ptr.view();
-  if (S.InitializingPtrs.empty()) {
+  // Only the construction of this object limits its dynamic type (the
+  // innermost one; as for dynamic_cast): a virtual call on another object
+  // made while one is constructed (e.g. what() of an exception thrown by a
+  // default member initializer) sees that object's own dynamic type.
+  const PtrView *Initializing = nullptr;
+  for (const PtrView &V : llvm::reverse(S.InitializingPtrs)) {
+    if (V.block() == TypePtr.block()) {
+      Initializing = &V;
+      break;
+    }
+  }
+  if (!Initializing) {
     TypePtr = TypePtr.stripBaseCasts();
   } else {
     auto depth = [](PtrView V) -> unsigned {
@@ -2540,7 +2551,7 @@ static bool getDynamicDecl(InterpState &S, CodePtr OpPC, const Pointer &Ptr,
     // When we use a pointer of D*, cast it to B's A* and
     // use it during the construction of C*, the expected
     // dynamic type is B.
-    PtrView InitPtr = S.InitializingPtrs.back();
+    PtrView InitPtr = *Initializing;
     assert(depth(TypePtr) >= depth(InitPtr));
     unsigned D = depth(TypePtr) - depth(InitPtr);
     for (unsigned I = 0; I != D; ++I)

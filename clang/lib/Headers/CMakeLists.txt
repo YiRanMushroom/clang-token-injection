@@ -382,6 +382,7 @@ set(cxx_meta_files
   cxx/__meta/members.h
   cxx/__meta/access.h
   cxx/__meta/types.h
+  cxx/__meta/scope.h
   cxx/__meta/substitute.h
   cxx/__meta/define.h
   cxx/__meta/params.h
