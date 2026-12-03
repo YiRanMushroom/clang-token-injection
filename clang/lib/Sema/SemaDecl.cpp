@@ -9439,6 +9439,10 @@ bool Sema::AddOverriddenMethods(CXXRecordDecl *DC, CXXMethodDecl *MD) {
           IsOverride(MD, BaseMD, /*UseMemberUsingDeclRules=*/false,
                      /*ConsiderCudaAttrs=*/true))
         continue;
+      // Already recorded: called again after a base was added to a class
+      // that is being defined (token injection, SemaClassMutation.cpp).
+      if (llvm::is_contained(MD->overridden_methods(), BaseMD))
+        return true;
       if (!CheckExplicitObjectOverride(MD, BaseMD))
         continue;
       if (Overridden.insert(BaseMD).second) {

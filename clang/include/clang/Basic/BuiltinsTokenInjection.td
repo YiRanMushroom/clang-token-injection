@@ -134,6 +134,11 @@ def TITestGeneric1 : TokenInjectionTestBuiltin<"generic1", "int(...)",
 // only; ByteCode/InterpBuiltinMeta.cpp).
 def TITestGeneric2 : TokenInjectionTestBuiltin<"generic2", "int(...)",
                                                [CustomTypeChecking]>;
+// generic3 (INF-MUT): int __builtin_ti_test_generic3(mode, arg), in the member
+// specification of a class that is not a template, edits that class: mode 0
+// removes the members named by the string literal arg ("~X": destructor),
+// mode 1 adds the class *arg as a base, mode 2 as a virtual base
+// (clang/lib/Sema/SemaClassMutation.cpp).
 def TITestGeneric3 : TokenInjectionTestBuiltin<"generic3", "int(...)",
                                                [CustomTypeChecking]>;
 def TITestGeneric4 : TokenInjectionTestBuiltin<"generic4", "int(...)",

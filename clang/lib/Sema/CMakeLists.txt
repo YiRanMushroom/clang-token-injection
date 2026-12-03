@@ -44,6 +44,7 @@ add_clang_library(clangSema
   SemaCXXScopeSpec.cpp
   SemaCast.cpp
   SemaChecking.cpp
+  SemaClassMutation.cpp
   SemaCodeComplete.cpp
   SemaConcept.cpp
   SemaConsumer.cpp
