@@ -1203,6 +1203,11 @@ public:
     return Visit(PE->getSubExpr(), T);
   }
 
+  llvm::Constant *VisitCXXSpliceBaseExpr(const CXXSpliceBaseExpr *E,
+                                         QualType T) {
+    return Visit(E->getSemanticExpr(), T);
+  }
+
   llvm::Constant *
   VisitSubstNonTypeTemplateParmExpr(const SubstNonTypeTemplateParmExpr *PE,
                                     QualType T) {

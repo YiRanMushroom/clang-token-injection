@@ -119,6 +119,9 @@ public:
 
   void VisitStmt(Stmt *S) { CGF.ErrorUnsupported(S, "aggregate expression"); }
   void VisitParenExpr(ParenExpr *PE) { Visit(PE->getSubExpr()); }
+  void VisitCXXSpliceBaseExpr(CXXSpliceBaseExpr *E) {
+    Visit(E->getSemanticExpr());
+  }
   void VisitGenericSelectionExpr(GenericSelectionExpr *GE) {
     Visit(GE->getResultExpr());
   }

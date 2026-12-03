@@ -111,6 +111,9 @@ public:
   ComplexPairTy VisitParenExpr(ParenExpr *PE) {
     return Visit(PE->getSubExpr());
   }
+  ComplexPairTy VisitCXXSpliceBaseExpr(CXXSpliceBaseExpr *E) {
+    return Visit(E->getSemanticExpr());
+  }
   ComplexPairTy VisitGenericSelectionExpr(GenericSelectionExpr *GE) {
     return Visit(GE->getResultExpr());
   }
