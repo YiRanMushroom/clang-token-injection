@@ -295,8 +295,13 @@ static bool BuiltinConstexprDiag(Sema &S, CallExpr *TheCall) {
     Expr *Arg = TheCall->getArg(I);
     if (Arg->isTypeDependent())
       return false;
-    if (isa<StringLiteral>(Arg->IgnoreParens()))
-      return CheckPointer(I, AllowChar8);
+    if (isa<StringLiteral>(Arg->IgnoreParens())) {
+      if (!Convert(I))
+        return true;
+      if (IsCharPointer(TheCall->getArg(I)->getType(), AllowChar8))
+        return false;
+      return Fail(I, AllowChar8 ? 4 : 3);
+    }
     QualType T = Arg->getType();
     if (T->isRecordType() && S.isCompleteType(Arg->getExprLoc(), T)) {
       const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
