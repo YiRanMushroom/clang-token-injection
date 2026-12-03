@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/function-body-neg.C by dg2lit.py
-// XFAIL: *
-// clang: needs the token reflection functions (T7-REC).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // project extension X1 — function_body_of throws for functions without a written body (declared only, = default, = delete, implicit) and for non-functions; body_tokens_of throws for anything but a body
@@ -74,8 +72,10 @@ static_assert(!inits_throw(function_body_of(^^defined)));
 static_assert(inits_throw(^^defined));
 static_assert(inits_throw(^^S));
 
-constexpr auto t = function_body_of(^^declared_only);   // expected-error {{uncaught exception}}
-constexpr auto v = body_tokens_of(^^defined);           // expected-error {{uncaught exception}}
+// clang: an escaping exception is the error of the constant expression (the
+// initializer of the constexpr variable); the uncaught exception is a note.
+constexpr auto t = function_body_of(^^declared_only);   // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception}}
+constexpr auto v = body_tokens_of(^^defined);           // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception}}
 
 // A body cannot be spliced.
 int w = [: function_body_of(^^defined) :];              // expected-error {{cannot splice}}

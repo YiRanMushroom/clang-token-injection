@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/class-definition-neg.C by dg2lit.py
-// XFAIL: *
-// clang: needs the token reflection functions (T7-REC).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // project extension X1 — class_definition_of throws for classes without a written definition and for non-classes; member_specification_tokens_of throws for anything but a class definition
@@ -81,8 +79,10 @@ consteval bool body_tokens_throw(std::meta::info r) {
 }
 static_assert(body_tokens_throw(class_definition_of(^^Defined)));
 
-constexpr auto t = class_definition_of(^^Declared);              // expected-error {{uncaught exception}}
-constexpr auto v = member_specification_tokens_of(^^Defined);    // expected-error {{uncaught exception}}
+// clang: an escaping exception is the error of the constant expression (the
+// initializer of the constexpr variable); the uncaught exception is a note.
+constexpr auto t = class_definition_of(^^Declared);              // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception}}
+constexpr auto v = member_specification_tokens_of(^^Defined);    // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception}}
 
 // A class definition cannot be spliced.
 int w = [: class_definition_of(^^Defined) :];                    // expected-error {{cannot splice}}

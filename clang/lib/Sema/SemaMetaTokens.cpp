@@ -101,6 +101,20 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     else
       Shapes.assign({S::Sequence});
     return true;
+  // Token reflections (MetaTokenReflections.cpp).
+  case Builtin::BI__builtin_ti_token_reflection:
+    if (Op < 0 || Op > 8)
+      return false;
+    if (Op == 4 || Op == 5) // (b, i)
+      Shapes.assign({S::Info, S::Integer});
+    else
+      Shapes.assign({S::Info});
+    return true;
+  case Builtin::BI__builtin_ti_token_reflection_query:
+    if (Op < 0 || Op > 3)
+      return false;
+    Shapes.assign({S::Info});
+    return true;
   default:
     return false;
   }
@@ -127,6 +141,8 @@ bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
   case Builtin::BI__builtin_ti_token_query:
   case Builtin::BI__builtin_ti_token_text:
   case Builtin::BI__builtin_ti_inject:
+  case Builtin::BI__builtin_ti_token_reflection:
+  case Builtin::BI__builtin_ti_token_reflection_query:
     break;
   default:
     return false;
@@ -205,6 +221,10 @@ bool MetaSemaImpl::substituteIntoSpecialization(QualType T,
                                                 bool Expand, SourceLocation Loc,
                                                 SmallVectorImpl<QualType> &Out) {
   MultiLevelTemplateArgumentList Args = S.getTemplateInstantiationArgs(Spec);
+  // Members of the pattern named in T (a member typedef) are found in Spec
+  // from inside it, as when its members are instantiated.
+  Sema::ContextRAII InSpec(S, const_cast<CXXRecordDecl *>(Spec),
+                           /*NewThisContext=*/false);
   Sema::SFINAETrap Trap(S);
   auto SubstOne = [&] {
     QualType R = S.SubstType(T, Args, Loc, DeclarationName());
@@ -215,7 +235,12 @@ bool MetaSemaImpl::substituteIntoSpecialization(QualType T,
   };
   if (!Expand)
     return SubstOne();
-  UnsignedOrNone N = S.getNumArgumentsInExpansion(T, Args);
+  // T is the pattern of the expansion (a mem-initializer keeps the pattern
+  // and the ellipsis apart).
+  if (const auto *PE = T->getAs<PackExpansionType>())
+    T = PE->getPattern();
+  UnsignedOrNone N = S.getNumArgumentsInExpansion(
+      S.Context.getPackExpansionType(T, std::nullopt), Args);
   if (!N)
     return false;
   for (unsigned I = 0; I != *N; ++I) {

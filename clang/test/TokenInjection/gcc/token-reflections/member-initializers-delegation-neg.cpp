@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/member-initializers-delegation-neg.C by dg2lit.py
-// XFAIL: *
-// clang: needs the token reflection functions (T7-REC).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // project extension X1 — member_initializers_of instantiates a delegating constructor of a specialization to find the target; an error in that instantiation is a hard error at the query

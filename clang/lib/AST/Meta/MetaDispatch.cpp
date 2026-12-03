@@ -179,11 +179,24 @@ bool meta::isMetaBuiltin(const ASTContext &C, unsigned BuiltinID) {
   case Builtin::BI__builtin_ti_token_query:
   case Builtin::BI__builtin_ti_token_text:
   case Builtin::BI__builtin_ti_inject:
+  // Token reflections (MetaTokenReflections.cpp).
+  case Builtin::BI__builtin_ti_token_reflection:
+  case Builtin::BI__builtin_ti_token_reflection_query:
     return true;
   default:
     break;
   }
   return C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);
+}
+
+bool meta::throwsMetaException(const ASTContext &C, unsigned BuiltinID) {
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_ti_token_reflection:
+  case Builtin::BI__builtin_ti_token_reflection_query:
+    return true;
+  default:
+    return C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);
+  }
 }
 
 bool meta::evaluate(unsigned BuiltinID, MetaContext &Ctx,
