@@ -34,6 +34,12 @@ META_GROUP(Define)
 META_GROUP(Params)
 META_GROUP(Annotations)
 META_GROUP(Diag)
+// The token sequence builtins of token injection (__builtin_ti_token_*,
+// clang/include/clang/Basic/BuiltinsTokenInjection.td): evaluated in
+// clang/lib/AST/Meta/MetaTokens.cpp, checked in clang/lib/Sema/SemaMetaTokens.cpp,
+// <meta> part clang/lib/Headers/cxx/__meta/tokens.h, tests in
+// clang/test/TokenInjection/values/.
+META_GROUP(TokenInjection)
 META_GROUP(Test)
 
 #undef META_GROUP

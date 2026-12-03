@@ -150,6 +150,15 @@ APValue MetaContext::makeStaticString(StringRef Str, QualType CharTy) const {
 }
 
 bool meta::isMetaBuiltin(const ASTContext &C, unsigned BuiltinID) {
+  // The token sequence builtins of token injection (MetaTokens.cpp).
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_ti_token_seq:
+  case Builtin::BI__builtin_ti_token_query:
+  case Builtin::BI__builtin_ti_token_text:
+    return true;
+  default:
+    break;
+  }
   return C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);
 }
 
