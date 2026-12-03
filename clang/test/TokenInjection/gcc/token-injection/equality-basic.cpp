@@ -2,9 +2,6 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
-// XFAIL: *
-// clang: a digraph compares equal to its primary spelling ('<:' == '['): the
-// token has no digraph flag (T1-DIGRAPH).
 // P3294R2 §4.3 — token sequences compare equal iff they hold the same tokens in the same order
 
 #include <meta>
