@@ -28,6 +28,7 @@
 #include "Program.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Expr.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "llvm/ADT/SmallString.h"
 
 using namespace clang;
@@ -349,4 +350,32 @@ bool clang::interp::evaluateNested(InterpState &Parent, const Expr *E,
   if (Status.HasUndefinedBehavior)
     Parent.getEvalStatus().HasUndefinedBehavior = true;
   return Ok;
+}
+
+/// int __builtin_ti_test_generic2(^^v) (-fti-test-hooks, G6-NESTED): the
+/// value of the initializer of the variable v, evaluated as an evaluation
+/// nested in this one.
+bool clang::interp::interpretNestedEvaluationTestHook(InterpState &S,
+                                                      CodePtr OpPC,
+                                                      const CallExpr *Call) {
+  ReflectionValue R = S.Stk.pop<Reflect>().getValue();
+  const auto *VD =
+      R.isDeclaration() ? dyn_cast<VarDecl>(R.getDecl()) : nullptr;
+  const Expr *Init = VD ? VD->getAnyInitializer() : nullptr;
+  if (!Init) {
+    S.FFDiag(Call, diag::note_ti_test_hook)
+        << "generic2 takes a reflection of a variable with an initializer";
+    return false;
+  }
+  APValue Value;
+  if (!evaluateNested(S, Init, ConstantExprKind::Normal, Value))
+    return false;
+  OptPrimType RetT = S.getContext().classify(Call);
+  if (!Value.isInt() || !RetT || !isIntegerType(*RetT)) {
+    S.FFDiag(Call, diag::note_ti_test_hook)
+        << "generic2 takes a variable of integer type";
+    return false;
+  }
+  pushInteger(S, Value.getInt(), Call->getType(), *RetT);
+  return true;
 }

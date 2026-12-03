@@ -33,6 +33,11 @@ bool InterpretMetaBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
 bool evaluateNested(InterpState &Parent, const Expr *E, ConstantExprKind Kind,
                     APValue &Result);
 
+/// Interprets __builtin_ti_test_generic2(^^v), the test hook of
+/// evaluateNested.
+bool interpretNestedEvaluationTestHook(InterpState &S, CodePtr OpPC,
+                                       const CallExpr *Call);
+
 } // namespace interp
 } // namespace clang
 
