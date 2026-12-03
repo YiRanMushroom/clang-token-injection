@@ -500,6 +500,36 @@ void ASTStmtWriter::VisitCXXReflectExpr(CXXReflectExpr *E) {
   Code = serialization::EXPR_REFLECT;
 }
 
+// C++26 splices.
+static void writeSpliceSpecifier(ASTRecordWriter &Record,
+                                 const SpliceSpecifier *S) {
+  Record.AddSourceLocation(S->getLSpliceLoc());
+  Record.AddSourceLocation(S->getRSpliceLoc());
+  Record.AddStmt(S->getOperand());
+  Record.push_back(S->isSpecialization());
+  if (S->isSpecialization())
+    Record.AddASTTemplateArgumentListInfo(S->getTemplateArgs());
+}
+
+void ASTStmtWriter::VisitCXXSpliceExpr(CXXSpliceExpr *E) {
+  VisitExpr(E);
+  Record.AddSourceLocation(E->getTemplateKWLoc());
+  Record.push_back(E->allowMemberReference());
+  writeSpliceSpecifier(Record, E->getSplice());
+  Code = serialization::EXPR_CXX_SPLICE;
+}
+
+void ASTStmtWriter::VisitCXXDependentMemberSpliceExpr(
+    CXXDependentMemberSpliceExpr *E) {
+  VisitExpr(E);
+  Record.AddStmt(E->getBase());
+  Record.AddSourceLocation(E->getOperatorLoc());
+  Record.push_back(E->isArrow());
+  Record.AddSourceLocation(E->getTemplateKWLoc());
+  writeSpliceSpecifier(Record, E->getSplice());
+  Code = serialization::EXPR_CXX_DEPENDENT_MEMBER_SPLICE;
+}
+
 // Token injection.
 
 // The tokens of a token injection node. Adapted from brevzin/llvm-project,

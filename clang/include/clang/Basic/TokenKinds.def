@@ -258,6 +258,10 @@ PUNCTUATOR(periodstar,          ".*")
 PUNCTUATOR(arrowstar,           "->*")
 PUNCTUATOR(coloncolon,          "::")
 
+// C++26 reflection: splice-specifier delimiters (lexed under -freflection).
+PUNCTUATOR(l_splice,            "[:")
+PUNCTUATOR(r_splice,            ":]")
+
 // Objective C support.
 PUNCTUATOR(at,                  "@")
 
@@ -774,6 +778,8 @@ ANNOTATION(expansion_stmt_declare_begin_end) // a "ValueDecl *" that is the "ran
                                              // statement using which we should build
                                              // declarations for "begin" and "end"
 ANNOTATION(expr) // an "ExprResult"
+ANNOTATION(splice) // a C++26 splice-specifier, possibly with template
+                   // arguments: a "SpliceSpecifier *" (null if invalid)
 
 // Annotation for #pragma unused(...)
 // For each argument inside the parentheses the pragma handler will produce

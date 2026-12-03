@@ -1,0 +1,421 @@
+//===--- SemaSplice.cpp - Semantic analysis for C++26 splices -------------===//
+//
+// Copyright 2024 Bloomberg Finance L.P.
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// This file implements semantic analysis for C++26 splice-specifiers and
+// splice-expressions ([expr.prim.splice]) and for class member access through
+// a splice ([expr.ref]).
+//
+// Adapted from Bloomberg's clang-p2996 fork as rebased onto trunk by Barry
+// Revzin (brevzin/llvm-project, branch compiler-explorer/barry, commit
+// 954c3dae): clang/lib/Sema/SemaReflect.cpp (BuildSpliceSpecifier,
+// BuildReflectionSpliceExpr, CreateRefToDecl, CheckSpliceVar,
+// normalizeSplicedMemberDecl) and clang/lib/Sema/SemaExprMember.cpp
+// (BuildMemberReferenceExpr for a splice). Differences: a splice that does not
+// depend on a template parameter is replaced by the expression it designates
+// (no CXXSpliceExpr "model" wrapper); the operand is evaluated with the
+// bytecode interpreter through an EvalProxy; the fork's overload-set, entity
+// proxy and base-specifier (P3293, R2B) kinds are not handled here.
+//
+//===----------------------------------------------------------------------===//
+
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclTemplate.h"
+#include "clang/AST/ExprCXX.h"
+#include "clang/AST/SpliceSpecifier.h"
+#include "clang/Basic/DiagnosticSema.h"
+#include "clang/Sema/DeclSpec.h"
+#include "clang/Sema/Lookup.h"
+#include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaProxy.h"
+#include "clang/Sema/SemaReflection.h"
+
+using namespace clang;
+
+//===----------------------------------------------------------------------===//
+// Splice-specifiers
+//===----------------------------------------------------------------------===//
+
+SpliceSpecifier *SemaReflection::ActOnSpliceSpecifier(SourceLocation LSpliceLoc,
+                                                      Expr *Operand,
+                                                      SourceLocation RSpliceLoc) {
+  return BuildSpliceSpecifier(LSpliceLoc, Operand, RSpliceLoc, nullptr);
+}
+
+SpliceSpecifier *SemaReflection::ActOnSpliceSpecifier(
+    SourceLocation LSpliceLoc, Expr *Operand, SourceLocation RSpliceLoc,
+    SourceLocation LAngleLoc, ASTTemplateArgsPtr TemplateArgs,
+    SourceLocation RAngleLoc) {
+  TemplateArgumentListInfo Args(LAngleLoc, RAngleLoc);
+  SemaRef.translateTemplateArguments(TemplateArgs, Args);
+  return BuildSpliceSpecifier(
+      LSpliceLoc, Operand, RSpliceLoc,
+      ASTTemplateArgumentListInfo::Create(getASTContext(), Args));
+}
+
+SpliceSpecifier *SemaReflection::BuildSpliceSpecifier(
+    SourceLocation LSpliceLoc, Expr *Operand, SourceLocation RSpliceLoc,
+    const ASTTemplateArgumentListInfo *TemplateArgs) {
+  ASTContext &Ctx = getASTContext();
+  if (Operand->containsErrors())
+    return nullptr;
+  if (!Operand->isTypeDependent()) {
+    // A converted constant expression of type std::meta::info.
+    QualType T = Operand->getType();
+    if (!Ctx.hasSameUnqualifiedType(T, Ctx.MetaInfoTy)) {
+      if (!T->isRecordType()) {
+        Diag(Operand->getExprLoc(), diag::err_splice_operand_not_info)
+            << T << Operand->getSourceRange();
+        return nullptr;
+      }
+      ExprResult Converted = SemaRef.PerformImplicitConversion(
+          Operand, Ctx.MetaInfoTy, AssignmentAction::Converting);
+      if (Converted.isInvalid())
+        return nullptr;
+      Operand = Converted.get();
+    }
+    ExprResult R = SemaRef.DefaultLvalueConversion(Operand);
+    if (R.isInvalid())
+      return nullptr;
+    Operand = R.get();
+  }
+  return SpliceSpecifier::Create(Ctx, LSpliceLoc, Operand, RSpliceLoc,
+                                 TemplateArgs);
+}
+
+bool SemaReflection::evaluateSpliceOperand(const SpliceSpecifier *Splice,
+                                           ReflectionValue &Result) {
+  Expr *Operand = Splice->getOperand();
+  SmallVector<PartialDiagnosticAt, 8> Notes;
+  Expr::EvalResult Eval;
+  Eval.Diag = &Notes;
+  sema::EvalProxy SProxy(SemaRef);
+  if (!Operand->EvaluateAsMandatedConstantExpr(Eval, getASTContext(), SProxy) ||
+      !Notes.empty() || !Eval.Val.isReflection()) {
+    Diag(Operand->getExprLoc(), diag::err_splice_operand_not_constant)
+        << Operand->getSourceRange();
+    for (const PartialDiagnosticAt &Note : Notes)
+      Diag(Note.first, Note.second);
+    return false;
+  }
+  SProxy.commitEffects();
+  Result = Eval.Val.getReflection();
+  return true;
+}
+
+//===----------------------------------------------------------------------===//
+// Splice-expressions
+//===----------------------------------------------------------------------===//
+
+/// The kind of a reflection, for diagnostics ("type", "null", ...).
+static StringRef kindName(ReflectionValue R) {
+  return R.isNull() ? StringRef("null") : getReflectionKindName(R.getKind());
+}
+
+/// Whether \p D is a non-static data member or an implicit object member
+/// function: designating one needs an object or a pointer-to-member context.
+static bool isNonStaticMember(const NamedDecl *D) {
+  if (const auto *TD = dyn_cast<FunctionTemplateDecl>(D))
+    D = TD->getTemplatedDecl();
+  // (A member of an anonymous union at namespace scope is an IndirectFieldDecl
+  // of the namespace: an object, as name lookup finds it.)
+  if (isa<FieldDecl, IndirectFieldDecl>(D))
+    return D->getDeclContext()->getRedeclContext()->isRecord();
+  const auto *MD = dyn_cast<CXXMethodDecl>(D);
+  return MD && MD->isImplicitObjectMemberFunction();
+}
+
+/// A member of an anonymous struct or union is designated through the
+/// IndirectFieldDecl of the enclosing non-anonymous class (or namespace), as
+/// name lookup finds it.
+static ValueDecl *normalizeSplicedMember(ValueDecl *D) {
+  auto *FD = dyn_cast<FieldDecl>(D);
+  if (!FD || !FD->getDeclName())
+    return D;
+  auto *RD = dyn_cast<RecordDecl>(FD->getDeclContext());
+  if (!RD || !RD->isAnonymousStructOrUnion())
+    return D;
+  DeclContext *Outer = RD->getDeclContext();
+  while (isa<RecordDecl>(Outer) &&
+         cast<RecordDecl>(Outer)->isAnonymousStructOrUnion())
+    Outer = Outer->getParent();
+  for (NamedDecl *ND : Outer->getRedeclContext()->lookup(FD->getDeclName()))
+    if (auto *IFD = dyn_cast<IndirectFieldDecl>(ND);
+        IFD && IFD->getAnonField() == FD)
+      return IFD;
+  return D;
+}
+
+/// A local variable may not be spliced across a lambda that does not see it
+/// ([expr.prim.splice]); unevaluated operands are fine.
+static bool checkSpliceVar(Sema &S, VarDecl *VD, SourceRange Range) {
+  if (!VD->isLocalVarDeclOrParm() || VD->isStaticLocal())
+    return false;
+  if (!S.currentEvaluationContext().isPotentiallyEvaluated())
+    return false;
+  for (DeclContext *DC = S.CurContext; DC && DC != VD->getDeclContext();
+       DC = DC->getParent()) {
+    if (auto *RD = dyn_cast<CXXRecordDecl>(DC); RD && RD->isLambda()) {
+      S.Diag(Range.getBegin(), diag::err_splice_intervening_lambda)
+          << VD << Range;
+      S.Diag(VD->getLocation(), diag::note_entity_declared_at) << VD;
+      return true;
+    }
+  }
+  return false;
+}
+
+/// The scope specifier naming the class of a class member (empty for other
+/// declarations), so that '&[: ^^C::m :]' forms a pointer to member.
+static void makeClassScope(Sema &S, const Decl *D, SourceLocation Loc,
+                           CXXScopeSpec &SS) {
+  auto *RD = dyn_cast<CXXRecordDecl>(D->getDeclContext());
+  if (!RD)
+    return;
+  QualType T = S.Context.getCanonicalTagType(RD);
+  SS.Make(S.Context, S.Context.getTrivialTypeSourceInfo(T, Loc)->getTypeLoc(),
+          Loc);
+}
+
+ExprResult SemaReflection::ActOnCXXSpliceExpr(SourceLocation TemplateKWLoc,
+                                              SpliceSpecifier *Splice,
+                                              bool AllowMemberReference) {
+  return BuildCXXSpliceExpr(TemplateKWLoc, Splice, AllowMemberReference);
+}
+
+ExprResult SemaReflection::BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
+                                              SpliceSpecifier *Splice,
+                                              bool AllowMemberReference) {
+  ASTContext &Ctx = getASTContext();
+  if (Splice->isDependent())
+    return CXXSpliceExpr::Create(Ctx, TemplateKWLoc, Splice,
+                                 AllowMemberReference);
+
+  ReflectionValue R;
+  if (!evaluateSpliceOperand(Splice, R))
+    return ExprError();
+
+  SourceLocation Loc = Splice->getBeginLoc();
+  SourceRange Range = Splice->getSourceRange();
+  bool WantsTemplate = TemplateKWLoc.isValid() || Splice->isSpecialization();
+  if (WantsTemplate && !R.isTemplate()) {
+    Diag(Loc, diag::err_splice_template_requires_template)
+        << Splice->isSpecialization() << Range;
+    return ExprError();
+  }
+
+  switch (R.getKind()) {
+  case ReflectionKind::Declaration: {
+    auto *D = const_cast<ValueDecl *>(R.castAsDeclaration());
+    if (auto *FD = dyn_cast<FieldDecl>(D); FD && FD->isUnnamedBitField()) {
+      Diag(Loc, diag::err_splice_unnamed_bit_field) << Range;
+      return ExprError();
+    }
+    D = normalizeSplicedMember(D);
+    // A non-static member is designated only to form a pointer to member
+    // (or, for a data member, in an unevaluated operand, as 'sizeof(C::m)').
+    if (isNonStaticMember(D) && !AllowMemberReference &&
+        !(SemaRef.isUnevaluatedContext() &&
+          isa<FieldDecl, IndirectFieldDecl>(D))) {
+      Diag(Loc, diag::err_splice_member_reference) << D << Range;
+      return ExprError();
+    }
+    if (auto *VD = dyn_cast<VarDecl>(D); VD && checkSpliceVar(SemaRef, VD, Range))
+      return ExprError();
+
+    CXXScopeSpec SS;
+    makeClassScope(SemaRef, D, Loc, SS);
+    DeclarationNameInfo NameInfo(D->getDeclName(), Loc);
+    return SemaRef.BuildDeclarationNameExpr(SS, NameInfo, D);
+  }
+
+  case ReflectionKind::Template: {
+    TemplateDecl *TD = R.castAsTemplate().getAsTemplateDecl();
+    if (!TD) {
+      Diag(Loc, diag::err_splice_expr_kind) << kindName(R) << Range;
+      return ExprError();
+    }
+    if (TemplateKWLoc.isInvalid()) {
+      Diag(Loc, diag::err_splice_template_requires_kw) << TD << Range;
+      return ExprError();
+    }
+    if (isa<ClassTemplateDecl, TypeAliasTemplateDecl, TemplateTemplateParmDecl,
+            BuiltinTemplateDecl>(TD)) {
+      Diag(Loc, diag::err_splice_type_template_expr)
+          << isa<TypeAliasTemplateDecl>(TD) << TD << Range;
+      return ExprError();
+    }
+
+    TemplateArgumentListInfo Args(Splice->getLAngleLoc(),
+                                  Splice->getRAngleLoc());
+    for (const TemplateArgumentLoc &Arg : Splice->template_arguments())
+      Args.addArgument(Arg);
+    const TemplateArgumentListInfo *ArgsPtr =
+        Splice->isSpecialization() ? &Args : nullptr;
+
+    CXXScopeSpec SS;
+    makeClassScope(SemaRef, TD, Loc, SS);
+    DeclarationNameInfo NameInfo(TD->getDeclName(), Loc);
+
+    if (auto *VTD = dyn_cast<VarTemplateDecl>(TD))
+      return SemaRef.CheckVarTemplateId(SS, NameInfo, VTD, VTD, TemplateKWLoc,
+                                        ArgsPtr);
+    if (auto *CD = dyn_cast<ConceptDecl>(TD))
+      return SemaRef.CheckConceptTemplateId(SS, TemplateKWLoc, NameInfo, CD,
+                                            CD, ArgsPtr);
+
+    // A function template: the lookup set of exactly that template, without
+    // argument-dependent lookup.
+    if (isNonStaticMember(TD) && !AllowMemberReference) {
+      Diag(Loc, diag::err_splice_member_reference) << TD << Range;
+      return ExprError();
+    }
+    UnresolvedSet<1> Set;
+    Set.addDecl(TD, AS_public);
+    return UnresolvedLookupExpr::Create(
+        Ctx, /*NamingClass=*/nullptr, SS.getWithLocInContext(Ctx),
+        TemplateKWLoc, NameInfo, /*RequiresADL=*/false, ArgsPtr, Set.begin(),
+        Set.end(), /*KnownDependent=*/false,
+        /*KnownInstantiationDependent=*/false);
+  }
+
+  case ReflectionKind::Value:
+  case ReflectionKind::Object: {
+    // A value is spliced as a prvalue, an object as an lvalue designating it.
+    const ReflectedConstant *C = R.castAsConstant();
+    ExprValueKind VK = R.isObject() ? VK_LValue : VK_PRValue;
+    auto *OVE = new (Ctx) OpaqueValueExpr(Loc, C->getType(), VK);
+    return ConstantExpr::Create(Ctx, OVE, C->getValue());
+  }
+
+  default:
+    // FIXME (R2B / P3293): base specifiers in member access.
+    Diag(Loc, diag::err_splice_expr_kind) << kindName(R) << Range;
+    return ExprError();
+  }
+}
+
+//===----------------------------------------------------------------------===//
+// Class member access through a splice
+//===----------------------------------------------------------------------===//
+
+ExprResult SemaReflection::ActOnMemberSpliceExpr(Expr *Base,
+                                                 SourceLocation OpLoc,
+                                                 bool IsArrow,
+                                                 SourceLocation TemplateKWLoc,
+                                                 SpliceSpecifier *Splice) {
+  return BuildMemberSpliceExpr(Base, OpLoc, IsArrow, TemplateKWLoc, Splice);
+}
+
+ExprResult SemaReflection::BuildMemberSpliceExpr(Expr *Base,
+                                                 SourceLocation OpLoc,
+                                                 bool IsArrow,
+                                                 SourceLocation TemplateKWLoc,
+                                                 SpliceSpecifier *Splice) {
+  ASTContext &Ctx = getASTContext();
+  if (Base->isTypeDependent() || Splice->isDependent())
+    return CXXDependentMemberSpliceExpr::Create(Ctx, Base, OpLoc, IsArrow,
+                                                TemplateKWLoc, Splice);
+
+  ReflectionValue R;
+  if (!evaluateSpliceOperand(Splice, R))
+    return ExprError();
+
+  SourceLocation Loc = Splice->getBeginLoc();
+  SourceRange Range = Splice->getSourceRange();
+  bool WantsTemplate = TemplateKWLoc.isValid() || Splice->isSpecialization();
+
+  // The member designated.
+  NamedDecl *Member = nullptr;
+  if (R.isDeclaration()) {
+    if (WantsTemplate) {
+      Diag(Loc, diag::err_splice_template_requires_template)
+          << Splice->isSpecialization() << Range;
+      return ExprError();
+    }
+    auto *D = const_cast<ValueDecl *>(R.castAsDeclaration());
+    if (auto *FD = dyn_cast<FieldDecl>(D); FD && FD->isUnnamedBitField()) {
+      Diag(Loc, diag::err_splice_unnamed_bit_field) << Range;
+      return ExprError();
+    }
+    Member = normalizeSplicedMember(D);
+  } else if (R.isTemplate() && R.castAsTemplate().getAsTemplateDecl()) {
+    Member = R.castAsTemplate().getAsTemplateDecl();
+    if (TemplateKWLoc.isInvalid()) {
+      Diag(Loc, diag::err_splice_template_requires_kw) << Member << Range;
+      return ExprError();
+    }
+  } else {
+    Diag(Loc, diag::err_member_splice_not_member)
+        << ("a " + kindName(R) + " reflection").str() << Range;
+    return ExprError();
+  }
+  auto *MemberRD = dyn_cast<CXXRecordDecl>(
+      Member->getDeclContext()->getRedeclContext());
+  if (!MemberRD) {
+    Diag(Loc, diag::err_member_splice_not_member) << Member << Range;
+    return ExprError();
+  }
+
+  // The object expression: a class, or a pointer to a class for '->' (as
+  // LookupMemberExpr does for a named member: '->' takes a pointer prvalue,
+  // so an array decays).
+  if (IsArrow) {
+    ExprResult Converted = SemaRef.PerformMemberExprBaseConversion(Base, true);
+    if (Converted.isInvalid())
+      return ExprError();
+    Base = Converted.get();
+  }
+  QualType ObjectType = Base->getType();
+  if (IsArrow) {
+    if (const auto *PT = ObjectType->getAs<PointerType>())
+      ObjectType = PT->getPointeeType();
+  }
+  CXXRecordDecl *ObjectRD = ObjectType->getAsCXXRecordDecl();
+  if (!ObjectRD || IsArrow != Base->getType()->isPointerType()) {
+    if (ObjectRD || (IsArrow && !Base->getType()->isPointerType()))
+      Diag(OpLoc, diag::err_typecheck_member_reference_suggestion)
+          << Base->getType() << int(IsArrow) << Base->getSourceRange()
+          << FixItHint::CreateReplacement(OpLoc, IsArrow ? "." : "->");
+    else
+      Diag(OpLoc, diag::err_typecheck_member_reference_struct_union)
+          << Base->getType() << Base->getSourceRange() << Range;
+    return ExprError();
+  }
+  if (SemaRef.RequireCompleteType(OpLoc, ObjectType,
+                                  diag::err_incomplete_member_access))
+    return ExprError();
+  if (ObjectRD->getCanonicalDecl() != MemberRD->getCanonicalDecl() &&
+      !SemaRef.IsDerivedFrom(OpLoc, ObjectRD, MemberRD)) {
+    Diag(Loc, diag::err_member_splice_not_derived)
+        << Member << ObjectType << SourceRange(Base->getBeginLoc(),
+                                               Range.getEnd());
+    return ExprError();
+  }
+
+  // A splice names the member directly: there is no lookup of its name here,
+  // hence no access check (whoever formed the reflection had the access).
+  // Record the member as found with public access so that no later step
+  // (overload resolution over a member template) checks it again.
+  DeclarationNameInfo NameInfo(Member->getDeclName(), Loc);
+  LookupResult Found(SemaRef, NameInfo, Sema::LookupMemberName);
+  Found.addDecl(Member, AS_public);
+  Found.resolveKind();
+
+  TemplateArgumentListInfo Args(Splice->getLAngleLoc(), Splice->getRAngleLoc());
+  for (const TemplateArgumentLoc &Arg : Splice->template_arguments())
+    Args.addArgument(Arg);
+
+  CXXScopeSpec SS;
+  return SemaRef.BuildMemberReferenceExpr(
+      Base, Base->getType(), OpLoc, IsArrow, SS, TemplateKWLoc,
+      /*FirstQualifierInScope=*/nullptr, Found,
+      Splice->isSpecialization() ? &Args : nullptr, /*S=*/nullptr);
+}

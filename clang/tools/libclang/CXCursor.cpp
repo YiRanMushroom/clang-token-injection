@@ -312,6 +312,8 @@ CXCursor cxcursor::MakeCXCursor(const Stmt *S, const Decl *Parent,
   case Stmt::CXXDefaultInitExprClass:
   case Stmt::CXXFoldExprClass:
   case Stmt::CXXReflectExprClass:
+  case Stmt::CXXSpliceExprClass:
+  case Stmt::CXXDependentMemberSpliceExprClass:
   case Stmt::CXXRewrittenBinaryOperatorClass:
   case Stmt::CXXTokenSequenceExprClass:
   case Stmt::CXXStdInitializerListExprClass:

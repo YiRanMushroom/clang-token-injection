@@ -101,10 +101,12 @@ struct Friendly {
 static_assert(Friendly::sees());
 static_assert(!accessible(secret));
 
-// A protected member through a derived class (via).
+// A protected member through a derived class (via). Inside D, the name prot
+// finds the member C::prot, so the reflection is named with a leading ::.
 struct D : C {
   static consteval bool sees_prot_via_d() {
-    return std::meta::is_accessible(prot, access_context::current().via(^^D));
+    return std::meta::is_accessible(::prot,
+                                    access_context::current().via(^^D));
   }
 };
 static_assert(D::sees_prot_via_d());
@@ -139,9 +141,9 @@ class G {
 // via() requires a complete class type.
 struct Incomplete;
 static_assert(access_context::unprivileged().via(^^int).scope() == ^^::); // expected-error {{not an integral constant expression}} \
-  // expected-note {{expected a reflection of a complete class type, but got a type}} \
+  // expected-note@__meta/access.h:* {{expected a reflection of a complete class type, but got a type}} \
   // expected-note {{in call to}}
 static_assert(access_context::unprivileged().via(^^Incomplete).scope() == ^^::); // expected-error {{not an integral constant expression}} \
-  // expected-note {{expected a reflection of a complete class type, but got a type}} \
+  // expected-note@__meta/access.h:* {{expected a reflection of a complete class type, but got a type}} \
   // expected-note {{in call to}}
 static_assert(access_context::unprivileged().via(info{}).scope() == ^^::);

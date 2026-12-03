@@ -1367,6 +1367,8 @@ CanThrowResult Sema::canThrow(const Stmt *S) {
   case Expr::CXXDependentScopeMemberExprClass:
   case Expr::CXXUnresolvedConstructExprClass:
   case Expr::DependentScopeDeclRefExprClass:
+  case Expr::CXXSpliceExprClass:
+  case Expr::CXXDependentMemberSpliceExprClass:
   case Expr::CXXFoldExprClass:
   case Expr::RecoveryExprClass:
     return CT_Dependent;
