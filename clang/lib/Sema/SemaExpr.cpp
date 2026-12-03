@@ -28,6 +28,7 @@
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/ExprObjC.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/MangleNumberingContext.h"
 #include "clang/AST/OperationKinds.h"
 #include "clang/AST/StmtVisitor.h"
@@ -15466,7 +15467,8 @@ bool Sema::CheckUseOfCXXMethodAsAddressOfOperand(SourceLocation OpLoc,
                                                  const CXXMethodDecl *MD) {
   const auto *DRE = cast<DeclRefExpr>(Op->IgnoreParens());
 
-  if (Op != DRE)
+  // Parenthesized, that is: a C++26 splice in between is not a parenthesis.
+  if (IgnoreExprNodes(Op, IgnoreSplicesSingleStep) != DRE)
     return Diag(OpLoc, diag::err_parens_pointer_member_function)
            << Op->getSourceRange();
 

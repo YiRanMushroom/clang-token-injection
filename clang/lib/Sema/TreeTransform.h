@@ -13910,6 +13910,19 @@ TreeTransform<Derived>::TransformSpliceSpecifier(SpliceSpecifier *Splice) {
 
 template <typename Derived>
 ExprResult TreeTransform<Derived>::TransformCXXSpliceExpr(CXXSpliceExpr *E) {
+  // A synthetic node (-fsplice-wrap-stress) is rebuilt around its transformed
+  // semantic form; a written splice is built again from its splice-specifier
+  // (re-evaluated, so that a reflection of a local entity designates its
+  // instantiation).
+  if (E->isSynthetic()) {
+    ExprResult Semantic = getDerived().TransformExpr(E->getSemanticExpr());
+    if (Semantic.isInvalid())
+      return ExprError();
+    if (!getDerived().AlwaysRebuild() &&
+        Semantic.get() == E->getSemanticExpr())
+      return E;
+    return getSema().Reflection().RebuildSplice(E, Semantic.get());
+  }
   SpliceSpecifier *Splice = getDerived().TransformSpliceSpecifier(E->getSplice());
   if (!Splice)
     return ExprError();

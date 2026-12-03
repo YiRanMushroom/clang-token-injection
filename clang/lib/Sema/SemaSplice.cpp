@@ -192,6 +192,8 @@ ExprResult SemaReflection::ActOnCXXSpliceExpr(SourceLocation TemplateKWLoc,
   return BuildCXXSpliceExpr(TemplateKWLoc, Splice, AllowMemberReference);
 }
 
+// A non-dependent splice is kept as a transparent node around the expression
+// it designates (splice-node-decision.md, "Refined design").
 ExprResult SemaReflection::BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
                                               SpliceSpecifier *Splice,
                                               bool AllowMemberReference) {
@@ -199,7 +201,42 @@ ExprResult SemaReflection::BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
   if (Splice->isDependent())
     return CXXSpliceExpr::Create(Ctx, TemplateKWLoc, Splice,
                                  AllowMemberReference);
+  ExprResult Semantic =
+      buildSpliceSemantic(TemplateKWLoc, Splice, AllowMemberReference);
+  if (Semantic.isInvalid())
+    return ExprError();
+  return CXXSpliceExpr::Create(Ctx, TemplateKWLoc, Splice,
+                               AllowMemberReference, Semantic.get());
+}
 
+Expr *SemaReflection::RebuildSplice(CXXSpliceBaseExpr *E, Expr *Semantic) {
+  ASTContext &Ctx = getASTContext();
+  if (auto *SE = dyn_cast<CXXSpliceExpr>(E))
+    return SE->isSynthetic()
+               ? CXXSpliceExpr::CreateSynthetic(Ctx, Semantic)
+               : CXXSpliceExpr::Create(Ctx, SE->getTemplateKWLoc(),
+                                       SE->getSplice(),
+                                       SE->allowMemberReference(), Semantic);
+  auto *ME = cast<CXXMemberSpliceExpr>(E);
+  return CXXMemberSpliceExpr::Create(Ctx, ME->getBase(), ME->getOperatorLoc(),
+                                     ME->isArrow(), ME->getTemplateKWLoc(),
+                                     ME->getSplice(), Semantic);
+}
+
+// The synthetic node is semantically the bare expression (same lookup,
+// argument-dependent lookup and access), so a test whose result changes under
+// -fsplice-wrap-stress shows code that does not look through splices.
+ExprResult SemaReflection::ActOnSpliceWrapStress(ExprResult E) {
+  if (!getLangOpts().SpliceWrapStress || !E.isUsable() ||
+      !isa<DeclRefExpr, MemberExpr, UnresolvedLookupExpr>(E.get()))
+    return E;
+  return CXXSpliceExpr::CreateSynthetic(getASTContext(), E.get());
+}
+
+ExprResult SemaReflection::buildSpliceSemantic(SourceLocation TemplateKWLoc,
+                                               SpliceSpecifier *Splice,
+                                               bool AllowMemberReference) {
+  ASTContext &Ctx = getASTContext();
   ReflectionValue R;
   if (!evaluateSpliceOperand(Splice, R))
     return ExprError();
@@ -371,8 +408,18 @@ ExprResult SemaReflection::BuildMemberSpliceExpr(Expr *Base,
   ASTContext &Ctx = getASTContext();
   if (Base->isTypeDependent() || Splice->isDependent())
     return CXXMemberSpliceExpr::Create(Ctx, Base, OpLoc, IsArrow,
-                                                TemplateKWLoc, Splice);
+                                       TemplateKWLoc, Splice);
+  ExprResult Semantic =
+      buildMemberSpliceSemantic(Base, OpLoc, IsArrow, TemplateKWLoc, Splice);
+  if (Semantic.isInvalid())
+    return ExprError();
+  return CXXMemberSpliceExpr::Create(Ctx, Base, OpLoc, IsArrow, TemplateKWLoc,
+                                     Splice, Semantic.get());
+}
 
+ExprResult SemaReflection::buildMemberSpliceSemantic(
+    Expr *Base, SourceLocation OpLoc, bool IsArrow,
+    SourceLocation TemplateKWLoc, SpliceSpecifier *Splice) {
   ReflectionValue R;
   if (!evaluateSpliceOperand(Splice, R))
     return ExprError();
