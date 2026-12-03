@@ -14,11 +14,11 @@
 // RUN: %clang_cc1 -std=c++20 -x hip -triple x86_64-unknown-linux-gnu \
 // RUN:   -fcxx-exceptions -fsyntax-only -verify=host,host-used,host-key %s
 
-// Defaulted functions are immediate-escalating in C++20, which defers their
-// emission status, so check them in C++17 too.
+// Functions defaulted on their first declaration are immediate-escalating in
+// C++20, which defers their emission status, so check them in C++17 too.
 // RUN: %clang_cc1 -std=c++17 -triple nvptx64-nvidia-cuda \
 // RUN:   -aux-triple x86_64-unknown-linux-gnu -fcxx-exceptions -fcuda-is-device \
-// RUN:   -femit-all-decls -fsyntax-only -verify=dev,dev-all,dev-cxx17 %s
+// RUN:   -femit-all-decls -fsyntax-only -verify=dev,dev-all %s
 
 // An inline function cannot be a key function in this ABI.
 // RUN: %clang_cc1 -std=c++20 -triple arm64-apple-macosx -fcxx-exceptions \
@@ -226,14 +226,16 @@ struct Inheriting : Base {
 };
 void use_inheriting() { Inheriting i(0); }
 
-// Unlike a function defaulted after its first declaration.
+// Unlike a function defaulted after its first declaration, which is
+// user-provided and so not immediate-escalating (CWG3153): it is checked when
+// it is defined, in every language mode.
 struct DefaultedOutOfLine {
   HostOnly m;
   __host__ __device__ ~DefaultedOutOfLine();
 };
 inline __host__ __device__ DefaultedOutOfLine::~DefaultedOutOfLine() = default;
 // dev-all-error@-1 {{reference to __host__ function '~HostOnly' in __host__ __device__ function}}
-// dev-cxx17-note@-2 {{in defaulted destructor for 'DefaultedOutOfLine' first required here}}
+// dev-all-note@-2 {{in defaulted destructor for 'DefaultedOutOfLine' first required here}}
 
 // Uses of RTTI in device code are diagnosed the same way.
 namespace std {

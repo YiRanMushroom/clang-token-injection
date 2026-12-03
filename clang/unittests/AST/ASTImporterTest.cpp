@@ -746,13 +746,12 @@ TEST_P(ImportReflection, ImportReflectionAPValueAsType) {
 
   const APValue &ToVal = ToArg.getAsStructuralValue();
   ASSERT_TRUE(ToVal.isReflection());
-  EXPECT_EQ(ReflectionKind::Type, ToVal.getReflectionOperandKind());
+  EXPECT_EQ(ReflectionKind::Type, ToVal.getReflectionKind());
 
-  const auto *ToTSI =
-      static_cast<const TypeSourceInfo *>(ToVal.getReflectionOpaqueOperand());
-  ASSERT_TRUE(ToTSI);
+  QualType ToT = ToVal.getReflection().castAsType();
+  ASSERT_FALSE(ToT.isNull());
   EXPECT_EQ(ToTA->getASTContext().IntTy.getAsOpaquePtr(),
-            ToTSI->getType().getCanonicalType().getAsOpaquePtr());
+            ToT.getCanonicalType().getAsOpaquePtr());
 }
 
 TEST_P(ImportReflection, ImportReflectionAPValueAsNullReflection) {
@@ -780,9 +779,9 @@ TEST_P(ImportReflection, ImportReflectionAPValueAsNullReflection) {
 
   const APValue &ToVal = ToArg.getAsStructuralValue();
   ASSERT_TRUE(ToVal.isReflection());
-  EXPECT_EQ(ReflectionKind::Null, ToVal.getReflectionOperandKind());
+  EXPECT_EQ(ReflectionKind::Null, ToVal.getReflectionKind());
 
-  EXPECT_EQ(ToVal.getReflectionOpaqueOperand(), nullptr);
+  EXPECT_EQ(ToVal.getReflection().getOpaqueOperand(), nullptr);
 }
 
 TEST_P(ImportDecl, ImportFunctionTemplateDecl) {
