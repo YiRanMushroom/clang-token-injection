@@ -13,9 +13,9 @@
 // Expression splices (R2A). Adapted from bloomberg/clang-p2996@562409c79426
 // (clang/test/Reflection/splice-exprs.cpp): the parts with splices in
 // nested-name-specifiers ([:^^S:]::m, R2B), using-declaration proxies and the
-// member access through a private base are left out, and so is '&' of a
-// member of a namespace-scope anonymous union (ill-formed in GCC and the
-// fork; FIXME: needs its own diagnostic).
+// member access through a private base are left out. A member of an
+// anonymous union at namespace or block scope cannot be spliced, as in GCC
+// (tests anon1, anon2); the fork accepts it at namespace scope.
 
 using info = decltype(^^int);
 
@@ -31,7 +31,13 @@ auto v = c.[:^^C::i:];
 
 static union { int m; };
 constexpr auto r = ^^m;
-int read() { return [:r:]; }
+int read() { return [:r:]; } // expected-error {{cannot splice member 'm' of an anonymous union that is not a member of a named class}}
+int *addr() { return &[:r:]; } // expected-error {{cannot splice member 'm' of an anonymous union}}
+void local() {
+  union { int what; };
+  (void)&[:^^what:]; // expected-error {{cannot splice member 'what' of an anonymous union}}
+  (void)[:^^what:]; // expected-error {{cannot splice member 'what' of an anonymous union}}
+}
 } // namespace anon_union_member_splice
 
 namespace idempotency {

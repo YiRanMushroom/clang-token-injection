@@ -148,6 +148,24 @@ static bool isNonStaticMember(const NamedDecl *D) {
   return MD && MD->isImplicitObjectMemberFunction();
 }
 
+/// A member of an anonymous union that is not (transitively) a member of a
+/// named class: one at namespace or block scope.
+static bool isAnonUnionMemberOutsideClass(const ValueDecl *D) {
+  if (const auto *IFD = dyn_cast<IndirectFieldDecl>(D))
+    D = IFD->getAnonField();
+  else if (!isa<FieldDecl>(D))
+    return false;
+  const auto *RD = dyn_cast<RecordDecl>(D->getDeclContext());
+  if (!RD || !RD->isAnonymousStructOrUnion())
+    return false;
+  while (RD->isAnonymousStructOrUnion()) {
+    RD = dyn_cast<RecordDecl>(RD->getDeclContext());
+    if (!RD)
+      return true;
+  }
+  return false;
+}
+
 /// A member of an anonymous struct or union is designated through the
 /// IndirectFieldDecl of the enclosing non-anonymous class (or namespace), as
 /// name lookup finds it.
@@ -273,6 +291,12 @@ ExprResult SemaReflection::buildSpliceSemantic(SourceLocation TemplateKWLoc,
     auto *D = const_cast<ValueDecl *>(R.castAsDeclaration());
     if (auto *FD = dyn_cast<FieldDecl>(D); FD && FD->isUnnamedBitField()) {
       Diag(Loc, diag::err_splice_unnamed_bit_field) << Range;
+      return ExprError();
+    }
+    // Such a member is not a member of a named class, nor a variable: it
+    // cannot be spliced, also not as the operand of '&' (as GCC).
+    if (isAnonUnionMemberOutsideClass(D)) {
+      Diag(Loc, diag::err_splice_anon_union_member) << D << Range;
       return ExprError();
     }
     D = normalizeSplicedMember(D);
