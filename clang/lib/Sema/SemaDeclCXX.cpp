@@ -40,6 +40,7 @@
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/MandatedEvaluation.h"
+#include "clang/Sema/ManifestlyConstantEvaluated.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
@@ -20082,6 +20083,9 @@ void Sema::ActOnCXXEnterDeclInitializer(Scope *S, Decl *D) {
   PushExpressionEvaluationContext(
       ExpressionEvaluationContext::PotentiallyEvaluated, D,
       ExpressionEvaluationContextRecord::EK_VariableInit);
+  if (auto *VD = dyn_cast<VarDecl>(D);
+      VD && sema::hasManifestlyConstantEvaluatedInitializer(*VD))
+    sema::enterManifestlyConstantEvaluatedInitializer(*this);
 }
 
 void Sema::ActOnCXXExitDeclInitializer(Scope *S, Decl *D) {

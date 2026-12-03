@@ -51,6 +51,7 @@
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/MandatedEvaluation.h"
+#include "clang/Sema/ManifestlyConstantEvaluated.h"
 #include "clang/Sema/Overload.h"
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
@@ -18946,6 +18947,22 @@ void Sema::PushExpressionEvaluationContextForFunction(
     else
       Current.InImmediateFunctionContext = FD->isConsteval();
   }
+}
+
+bool sema::hasManifestlyConstantEvaluatedInitializer(const VarDecl &VD) {
+  return VD.isConstexpr() || VD.hasAttr<ConstInitAttr>();
+}
+
+bool sema::hasManifestlyConstantEvaluatedInitializer(const DeclSpec &DS) {
+  return DS.getConstexprSpecifier() == ConstexprSpecKind::Constexpr ||
+         DS.getConstexprSpecifier() == ConstexprSpecKind::Constinit;
+}
+
+void sema::enterManifestlyConstantEvaluatedInitializer(Sema &S) {
+  // C++26 [expr.const]: An expression or conversion is in an immediate
+  // function context if it is potentially evaluated and [...] it is a
+  // subexpression of a manifestly constant-evaluated expression or conversion.
+  S.currentEvaluationContext().InImmediateFunctionContext = true;
 }
 
 ExprResult Sema::ActOnCXXReflectExpr(SourceLocation CaretCaretLoc,

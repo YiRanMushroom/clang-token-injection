@@ -36,6 +36,7 @@
 #include "clang/Sema/Designator.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Lookup.h"
+#include "clang/Sema/ManifestlyConstantEvaluated.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/ScopeInfo.h"
@@ -9694,13 +9695,13 @@ StmtResult TreeTransform<Derived>::TransformCXXExpansionStmtPattern(
   SmallVector<MaterializeTemporaryExpr *, 8> LifetimeExtendTemps;
   if (S->isDependent() || S->isIterating()) {
     // As when parsing (ParseForRangeInitializerAfterColon), the initializer of
-    // a constexpr expansion statement is in an immediate function context: it
-    // is manifestly constant-evaluated, so a consteval call in it does not
-    // escalate the enclosing function.
-    auto Ctx = SemaRef.currentEvaluationContext().Context;
-    if (S->getExpansionVariable()->isConstexpr())
-      Ctx = Sema::ExpressionEvaluationContext::ImmediateFunctionContext;
-    EnterExpressionEvaluationContext ExprEvalCtx(SemaRef, Ctx);
+    // a constexpr expansion statement is manifestly constant-evaluated, so a
+    // consteval call in it does not escalate the enclosing function.
+    EnterExpressionEvaluationContext ExprEvalCtx(
+        SemaRef, SemaRef.currentEvaluationContext().Context);
+    if (sema::hasManifestlyConstantEvaluatedInitializer(
+            *S->getExpansionVariable()))
+      sema::enterManifestlyConstantEvaluatedInitializer(SemaRef);
     SemaRef.currentEvaluationContext().InLifetimeExtendingContext = true;
     SemaRef.currentEvaluationContext().RebuildDefaultArgOrDefaultInit = true;
 

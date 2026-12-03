@@ -6719,6 +6719,8 @@ void Sema::InstantiateVariableInitializer(
   EnterExpressionEvaluationContext Evaluated(
       *this, Sema::ExpressionEvaluationContext::PotentiallyEvaluated, Var,
       ExpressionEvaluationContextRecord::EK_VariableInit);
+  if (sema::hasManifestlyConstantEvaluatedInitializer(*Var))
+    sema::enterManifestlyConstantEvaluatedInitializer(*this);
   currentEvaluationContext().InLifetimeExtendingContext =
       parentEvaluationContext().InLifetimeExtendingContext;
   currentEvaluationContext().RebuildDefaultArgOrDefaultInit =

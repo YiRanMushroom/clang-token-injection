@@ -79,20 +79,18 @@ static_assert(!can(^^Num, ^^h));
 // A placeholder return type is deduced from the instantiated body.
 static_assert(sub(^^deduced, ^^int) == ^^deduced<int>);
 
-// The failure is reported for the immediate invocation and for the
-// initializer, each with its notes.
+// The failure: the initializer of a constexpr variable is manifestly constant-evaluated,
+// so the consteval calls in it are not immediate invocations of their own: one
+// error (the variable's) with the notes of the failed evaluation.
 constexpr info bad1 = sub(^^Four, ^^char); // expected-error {{must be initialized by a constant expression}} \
-  // expected-error {{call to consteval function 'sub<std::meta::info>' is not a constant expression}} \
-  // expected-note 2 {{in call to 'sub<std::meta::info>(^^Four, ^^char)'}}
-// expected-note@#sub_builtin 2 {{the template arguments do not form a valid template-id for 'Four'}}
-// expected-note@#sub_fwd 2 {{in call to 'sub_n(^^Four, &a[0], 1)'}}
+  // expected-note {{in call to 'sub<std::meta::info>(^^Four, ^^char)'}}
+// expected-note@#sub_builtin {{the template arguments do not form a valid template-id for 'Four'}}
+// expected-note@#sub_fwd {{in call to 'sub_n(^^Four, &a[0], 1)'}}
 constexpr info bad2 = sub(^^int, ^^int); // expected-error {{must be initialized by a constant expression}} \
-  // expected-error {{call to consteval function 'sub<std::meta::info>' is not a constant expression}} \
-  // expected-note 2 {{in call to 'sub<std::meta::info>(^^int, ^^int)'}}
-// expected-note@#sub_builtin 2 {{expected a reflection of a template, but got a type}}
-// expected-note@#sub_fwd 2 {{in call to 'sub_n(^^int, &a[0], 1)'}}
+  // expected-note {{in call to 'sub<std::meta::info>(^^int, ^^int)'}}
+// expected-note@#sub_builtin {{expected a reflection of a template, but got a type}}
+// expected-note@#sub_fwd {{in call to 'sub_n(^^int, &a[0], 1)'}}
 constexpr bool bad3 = can(^^TS, info{}); // expected-error {{must be initialized by a constant expression}} \
-  // expected-error {{call to consteval function 'can<std::meta::info>' is not a constant expression}} \
-  // expected-note 2 {{in call to 'can<std::meta::info>(^^TS, std::meta::info{})'}}
-// expected-note@#can_builtin 2 {{a reflection of a null reflection cannot represent a template argument}}
-// expected-note@#can_fwd 2 {{in call to 'can_n(^^TS, &a[0], 1)'}}
+  // expected-note {{in call to 'can<std::meta::info>(^^TS, std::meta::info{})'}}
+// expected-note@#can_builtin {{a reflection of a null reflection cannot represent a template argument}}
+// expected-note@#can_fwd {{in call to 'can_n(^^TS, &a[0], 1)'}}

@@ -42,10 +42,9 @@ static_assert(A2::v == 1 && sizeof(A2) == 2 * sizeof(int));
 struct B {
   int b;
   static constexpr int v = add_then_fail<B>();
-  // expected-error@-1 {{call to consteval function 'add_then_fail<B>' is not a constant expression}}
-  // expected-error@-2 {{constexpr variable 'v' must be initialized by a constant expression}}
-  // expected-note@#fail1 2 {{dereferencing a null pointer}}
-  // expected-note@-4 2 {{in call to}}
+  // expected-error@-1 {{constexpr variable 'v' must be initialized by a constant expression}}
+  // expected-note@#fail1 {{dereferencing a null pointer}}
+  // expected-note@-3 {{in call to}}
 };
 static_assert(sizeof(B) == sizeof(int)); // z is gone and B is valid
 
@@ -90,10 +89,9 @@ template <class C> consteval int fail_outer(int k) {
 struct G {
   static constexpr int n = add_y<G>(add_x<G>());
   static constexpr int m = fail_outer<G>(add_y3<G>(0));
-  // expected-error@-1 {{call to consteval function 'fail_outer<G>' is not a constant expression}}
-  // expected-error@-2 {{constexpr variable 'm' must be initialized by a constant expression}}
-  // expected-note@#fail2 2 {{dereferencing a null pointer}}
-  // expected-note@-4 2 {{in call to}}
+  // expected-error@-1 {{constexpr variable 'm' must be initialized by a constant expression}}
+  // expected-note@#fail2 {{dereferencing a null pointer}}
+  // expected-note@-3 {{in call to}}
 };
 static_assert(sizeof(G) == 2 * sizeof(int)); // x and y; y3 and y2 are undone
 
@@ -115,10 +113,9 @@ template <class C> consteval int nested_then_fail() {
 }
 struct H2 {
   static constexpr int v = nested_then_fail<H2>();
-  // expected-error@-1 {{call to consteval function 'nested_then_fail<H2>' is not a constant expression}}
-  // expected-error@-2 {{constexpr variable 'v' must be initialized by a constant expression}}
-  // expected-note@#fail3 2 {{dereferencing a null pointer}}
-  // expected-note@-4 2 {{in call to}}
+  // expected-error@-1 {{constexpr variable 'v' must be initialized by a constant expression}}
+  // expected-note@#fail3 {{dereferencing a null pointer}}
+  // expected-note@-3 {{in call to}}
 };
 static_assert(sizeof(H2) == 1);
 
@@ -132,10 +129,9 @@ template <class C> consteval int add_fn_then_fail() {
 struct L {
   int l;
   static constexpr int v = add_fn_then_fail<L>();
-  // expected-error@-1 {{call to consteval function 'add_fn_then_fail<L>' is not a constant expression}}
-  // expected-error@-2 {{constexpr variable 'v' must be initialized by a constant expression}}
-  // expected-note@#fail4 2 {{dereferencing a null pointer}}
-  // expected-note@-4 2 {{in call to}}
+  // expected-error@-1 {{constexpr variable 'v' must be initialized by a constant expression}}
+  // expected-note@#fail4 {{dereferencing a null pointer}}
+  // expected-note@-3 {{in call to}}
   static_assert(ADD(L, "constexpr int g() { return l + 3; } int n = 4;"));
 };
 static_assert(sizeof(L) == 2 * sizeof(int));
@@ -154,9 +150,8 @@ static_assert(sizeof(M) == 1);
 struct I { int i; };
 constexpr int not_open = add_x<I>();
 // expected-error@-1 {{constexpr variable 'not_open' must be initialized by a constant expression}}
-// expected-error@-2 {{call to consteval function 'add_x<I>' is not a constant expression}}
-// expected-note@#add_x 2 {{token injection test hook: members can only be added to a class that is being defined}}
-// expected-note@-4 2 {{in call to}}
+// expected-note@#add_x {{token injection test hook: members can only be added to a class that is being defined}}
+// expected-note@-3 {{in call to}}
 
 // A consteval or constexpr function with an effect is not "never a constant
 // expression": the check for a potential constant expression refuses the
