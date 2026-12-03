@@ -663,6 +663,7 @@ void TokenInjectionParser::InjectedParseScope::enterTokens(
   // inside the injected stream.
   SmallVector<Token, 32> Mat;
   materializeBoundTokens(P.Actions, P.PP, Toks, Mat);
+  P.PP.dropInjectedModuleDeclarations(Mat);
   unsigned N = Mat.size();
   auto Buf = std::make_unique<Token[]>(N + 2);
   std::copy(Mat.begin(), Mat.end(), Buf.get());

@@ -220,6 +220,7 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
     Expansion.assign(Seq->tokens().begin(), Seq->tokens().end());
     P.PP.relocateInjectedTokens(Expansion, CallRange,
                                 SrcMgr::ExpansionKind::MacroCall);
+    P.PP.dropInjectedModuleDeclarations(Expansion);
     // A ';' after the call at the start of a statement or declaration goes
     // with it if the expansion ends with ';' (GCC M4 decision 8).
     if (StartsUnit && !Expansion.empty() && Expansion.back().is(tok::semi) &&

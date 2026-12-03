@@ -41,6 +41,7 @@
 #include "clang/Parse/RAIIObjectsForParser.h"
 #include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "llvm/ADT/ScopeExit.h"
 
 using namespace clang;
 
@@ -325,6 +326,12 @@ ExprResult TokenInjectionParser::LiteralParser::parse(SourceLocation OpLoc) {
   GreaterThanIsOperatorScope G(P.GreaterThanIsOperator, true);
   ColonProtectionRAIIObject ColonProtection(P, false);
 
+  // The tokens of the literal are data: 'import x;' at the start of a line in
+  // it is three tokens, not a module directive of this translation unit
+  // (rejected if the tokens are ever injected, T1-MODDECL).
+  bool WasSuspended = P.PP.suspendModuleDirectives(true);
+  llvm::scope_exit Resume(
+      [&] { P.PP.suspendModuleDirectives(WasSuspended); });
   SourceLocation LBraceLoc = P.ConsumeBrace();
   // The open braces of each literal level: this literal, then the nested
   // literals it is copying, innermost last.
@@ -379,6 +386,8 @@ ExprResult TokenInjectionParser::LiteralParser::parse(SourceLocation OpLoc) {
     }
     pushRaw();
   }
+  // The token after the literal is lexed as usual.
+  P.PP.suspendModuleDirectives(WasSuspended);
   SourceLocation RBraceLoc = P.ConsumeBrace();
   if (Invalid)
     return ExprError();
