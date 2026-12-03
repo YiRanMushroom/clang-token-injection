@@ -1,4 +1,4 @@
-/*===---- meta - header for reflection metafunctions -----------------------===
+/*===---- __meta/predicates.h - <meta>: predicates on reflections ---===
  *
  * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
  * See https://llvm.org/LICENSE.txt for license information.
@@ -7,22 +7,13 @@
  *===-----------------------------------------------------------------------===
  */
 
-#ifndef __CLANG_META
-#define __CLANG_META
+#ifndef __CLANG_META_PREDICATES_H
+#define __CLANG_META_PREDICATES_H
 
-#if !defined(__clang__)
-#error "this <meta> header is part of Clang and can only be used when compiling with Clang"
-#elif !defined(__cplusplus)
-#error "<meta> is only available in C++ mode"
-#elif !defined(__CLANG_CXX_REFLECTION__)
-#error "<meta> is only available when -freflection is enabled"
-#else
-
+#include <__meta/core.h>
 
 namespace std {
 namespace meta {
-
-using info = decltype(^^int);
 
 /// \return \c true if \p __r represents an entity whose underlying entity is a type; \c false otherwise.
 consteval bool is_type(info __r) {
@@ -32,6 +23,4 @@ consteval bool is_type(info __r) {
 } // namespace meta
 } // namespace std
 
-#endif
-
-#endif // __CLANG_META
+#endif // __CLANG_META_PREDICATES_H

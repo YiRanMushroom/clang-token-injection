@@ -29,6 +29,7 @@
 #include "clang/Basic/DiagnosticSerialization.h"
 #include "clang/Basic/DiagnosticTrap.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/DiagnosticMeta.h"
 
 namespace clang {
 template <size_t SizeOfStr, typename FieldType> class StringSizerHelper {

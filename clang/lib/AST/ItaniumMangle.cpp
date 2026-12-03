@@ -74,6 +74,7 @@ class ItaniumMangleContextImpl : public ItaniumMangleContext {
   using DiscriminatorKeyTy = std::pair<const DeclContext *, IdentifierInfo *>;
   llvm::DenseMap<DiscriminatorKeyTy, unsigned> Discriminator;
   llvm::DenseMap<const NamedDecl*, unsigned> Uniquifier;
+  llvm::DenseMap<const Attr *, unsigned> AnnotationNumbers;
   const DiscriminatorOverrideTy DiscriminatorOverride = nullptr;
   NamespaceDecl *StdNamespace = nullptr;
 
@@ -95,6 +96,13 @@ public:
   }
 
   bool isUniqueInternalLinkageDecl(const NamedDecl *ND) override;
+
+  /// The number of an annotation in a reflection: annotations are
+  /// numbered in the order they are first mangled.
+  unsigned getAnnotationNumber(const Attr *A) {
+    return AnnotationNumbers.try_emplace(A, AnnotationNumbers.size())
+        .first->second;
+  }
   void needsUniqueInternalLinkageNames() override {
     NeedsUniqueInternalLinkageNames = true;
   }
@@ -577,7 +585,11 @@ private:
   void mangleFloatLiteral(QualType T, const llvm::APFloat &V);
   void mangleFixedPointLiteral();
   void mangleNullPointer(QualType T);
-  void mangleReflection(ReflectionKind Kind, const void *OpaqueOperand);
+  void mangleReflection(ReflectionValue R);
+  void mangleReflectionDeclaration(const ValueDecl *D);
+  void mangleReflectionTemplate(TemplateName Name);
+  void mangleReflectionScope(const DeclContext *DC);
+  void mangleReflectionScopedName(GlobalDecl GD, const DeclContext *DC);
 
   void mangleMemberExprBase(const Expr *base, bool isArrow);
   void mangleMemberExpr(const Expr *base, bool isArrow,
@@ -1283,11 +1295,192 @@ void CXXNameMangler::mangleNullPointer(QualType T) {
   Out << "0E";
 }
 
-void CXXNameMangler::mangleReflection(ReflectionKind Kind,
-                                      const void *OpaqueOperand) {
-  // https://github.com/itanium-cxx-abi/cxx-abi/issues/208
-  // TODO(Reflection): add support for remaining items in the grammar below
+/// Returns whether \p DC is, or is nested in, a function, block or other
+/// local container.
+static bool isInLocalScope(const DeclContext *DC) {
+  for (; DC; DC = DC->getParent())
+    if (isLocalContainerContext(DC))
+      return true;
+  return false;
+}
 
+/// '[ <nonnegative number> ] _': nothing for 0, N-1 otherwise.
+static void mangleReflectionIndex(raw_ostream &Out, unsigned Index) {
+  if (Index)
+    Out << (Index - 1);
+  Out << '_';
+}
+
+/// Returns the declaration that a reflection of the function \p FD mangles:
+/// the complete-object variant of a constructor or destructor.
+static GlobalDecl getReflectedFunctionGlobalDecl(const FunctionDecl *FD) {
+  if (const auto *CD = dyn_cast<CXXConstructorDecl>(FD))
+    return GlobalDecl(CD, Ctor_Complete);
+  if (const auto *DD = dyn_cast<CXXDestructorDecl>(FD))
+    return GlobalDecl(DD, Dtor_Complete);
+  return GlobalDecl(FD);
+}
+
+/// Mangles the scope of a reflected member or template: the '[<prefix>]',
+/// '<class name>' or '<enum name>' of the itanium-cxx-abi#208 productions.
+/// A class or enumeration inside a function is mangled as its <local-name>
+/// ('Z <encoding> E <name>') so that members of local classes of different
+/// functions stay distinct.
+void CXXNameMangler::mangleReflectionScope(const DeclContext *DC) {
+  if (DC->isTranslationUnit())
+    return;
+  if (isInLocalScope(DC->getParent())) {
+    mangleName(GlobalDecl(cast<NamedDecl>(DC)));
+    return;
+  }
+  manglePrefix(DC);
+}
+
+/// Mangles '<scope> <unqualified-name>' of a reflected entity declared in
+/// \p DC; an entity declared directly in a function is mangled as its
+/// <local-name>.
+void CXXNameMangler::mangleReflectionScopedName(GlobalDecl GD,
+                                                const DeclContext *DC) {
+  if (isLocalContainerContext(DC)) {
+    mangleName(GD);
+    return;
+  }
+  mangleReflectionScope(DC);
+  mangleUnqualifiedName(GD, DC);
+}
+
+void CXXNameMangler::mangleReflectionDeclaration(const ValueDecl *D) {
+  // Functions: fn <function encoding>.
+  if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
+    Out << "fn";
+    mangleFunctionEncoding(getReflectedFunctionGlobalDecl(FD));
+    return;
+  }
+
+  // The variable of a function parameter: vr <local-name>, the parameter
+  // named in the scope of its function.
+  if (const auto *PVD = dyn_cast<ParmVarDecl>(D)) {
+    Out << "vrZ";
+    mangleFunctionEncoding(getReflectedFunctionGlobalDecl(
+        cast<FunctionDecl>(PVD->getDeclContext())));
+    Out << 'E';
+    mangleSourceName(PVD->getIdentifier());
+    return;
+  }
+
+  // Variables: vr <variable name>.
+  if (const auto *VD = dyn_cast<VarDecl>(D)) {
+    Out << "vr";
+    mangleName(GlobalDecl(VD));
+    return;
+  }
+
+  // Structured bindings: sb <sb name>.
+  if (const auto *BD = dyn_cast<BindingDecl>(D)) {
+    Out << "sb";
+    mangleName(GlobalDecl(BD));
+    return;
+  }
+
+  // Enumerators: en <enum name> <unqualified-name>.
+  if (const auto *ECD = dyn_cast<EnumConstantDecl>(D)) {
+    Out << "en";
+    const DeclContext *Enum = ECD->getDeclContext();
+    mangleReflectionScope(Enum);
+    mangleSourceName(ECD->getIdentifier());
+    return;
+  }
+
+  const DeclContext *Class = D->getDeclContext();
+  if (const auto *FD = dyn_cast<FieldDecl>(D)) {
+    // Unnamed bit-fields: un <class name> [ <nonnegative number> ] _.
+    // Unnamed members of anonymous union or struct type:
+    // da <class name> [ <nonnegative number> ] _.
+    // Each is numbered among the members of its own kind.
+    auto IsAnonymousAggregateMember = [](const FieldDecl *F) {
+      if (F->getDeclName())
+        return false;
+      const auto *FieldRD = F->getType()->getAsRecordDecl();
+      return FieldRD && FieldRD->isAnonymousStructOrUnion();
+    };
+    bool IsUnnamedBitField = FD->isUnnamedBitField();
+    if (IsUnnamedBitField || IsAnonymousAggregateMember(FD)) {
+      unsigned Index = 0;
+      for (const FieldDecl *F : FD->getParent()->fields()) {
+        if (F == FD)
+          break;
+        if (IsUnnamedBitField ? F->isUnnamedBitField()
+                              : IsAnonymousAggregateMember(F))
+          ++Index;
+      }
+      Out << (IsUnnamedBitField ? "un" : "da");
+      mangleReflectionScope(Class);
+      mangleReflectionIndex(Out, Index);
+      return;
+    }
+  }
+
+  // Non-static data members: dm <class name> <unqualified-name>; a member of
+  // an anonymous union or struct is named in the enclosing class.
+  assert((isa<FieldDecl, IndirectFieldDecl>(D)) &&
+         "unexpected declaration reflection");
+  while (cast<RecordDecl>(Class)->isAnonymousStructOrUnion())
+    Class = Class->getParent();
+  Out << "dm";
+  mangleReflectionScope(Class);
+  mangleSourceName(D->getIdentifier());
+}
+
+void CXXNameMangler::mangleReflectionTemplate(TemplateName Name) {
+  const TemplateDecl *TD = Name.getAsTemplateDecl();
+  if (!TD) {
+    // A dependent template name 'T::template X': de <expression>, its
+    // unresolved name.
+    const DependentTemplateName *Dependent = Name.getAsDependentTemplateName();
+    assert(Dependent && "unexpected template name kind");
+    Out << "de";
+    IdentifierOrOverloadedOperator N = Dependent->getName();
+    DeclarationName DN =
+        N.getIdentifier()
+            ? DeclarationName(N.getIdentifier())
+            : getASTContext().DeclarationNames.getCXXOperatorName(
+                  N.getOperator());
+    mangleUnresolvedName(Dependent->getQualifier(), DN, nullptr, 0);
+    return;
+  }
+
+  // A template template parameter: tt <template-template-param>.
+  if (const auto *TTP = dyn_cast<TemplateTemplateParmDecl>(TD)) {
+    Out << "tt";
+    if (mangleSubstitution(Name))
+      return;
+    mangleTemplateParameter(TTP->getDepth(), TTP->getIndex());
+    addSubstitution(Name);
+    return;
+  }
+
+  // ct, ft, vt, at, co [ <prefix> ] <unqualified-name>.
+  if (isa<FunctionTemplateDecl>(TD))
+    Out << "ft";
+  else if (isa<VarTemplateDecl>(TD))
+    Out << "vt";
+  else if (isa<TypeAliasTemplateDecl>(TD))
+    Out << "at";
+  else if (isa<ConceptDecl>(TD))
+    Out << "co";
+  else
+    Out << "ct";
+
+  const DeclContext *DC = Context.getEffectiveDeclContext(TD);
+  GlobalDecl GD(TD);
+  if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(TD))
+    GD = getReflectedFunctionGlobalDecl(FTD->getTemplatedDecl());
+  mangleReflectionScopedName(GD, DC);
+}
+
+void CXXNameMangler::mangleReflection(ReflectionValue R) {
+  // https://github.com/itanium-cxx-abi/cxx-abi/issues/208, as GCC implements
+  // it:
   // <reflection> ::= nu                                 # null reflection
   //              ::= vl <expression>                    # value
   //              ::= ob <expression>                    # object
@@ -1296,13 +1489,16 @@ void CXXNameMangler::mangleReflection(ReflectionKind Kind,
   //              ::= fn <function encoding>             # function
   //              ::= pa [ <nonnegative number> ] _ <encoding>  # function
   //                                                              parameter
-  //              ::= en <prefix> <unqualified-name>     # enumerator
+  //              ::= en <enum name> <unqualified-name>  # enumerator
   //              ::= an [ <nonnegative number> ] _      # annotation
   //              ::= ta <alias prefix>                  # type alias
   //              ::= ty <type>                          # type
-  //              ::= dm <prefix> <unqualified-name>     # non-static data
+  //              ::= dm <class name> <unqualified-name> # non-static data
   //                                                       member
-  //              ::= un <prefix> [ <nonnegative number> ] _ # unnamed bit-field
+  //              ::= da <class name> [ <nonnegative number> ] _  # unnamed
+  //                                 member of anonymous union or struct type
+  //              ::= un <class name> [ <nonnegative number> ] _  # unnamed
+  //                                                                bit-field
   //              ::= ct [ <prefix> ] <unqualified-name> # class template
   //              ::= ft [ <prefix> ] <unqualified-name> # function template
   //              ::= vt [ <prefix> ] <unqualified-name> # variable template
@@ -1310,35 +1506,119 @@ void CXXNameMangler::mangleReflection(ReflectionKind Kind,
   //              ::= co [ <prefix> ] <unqualified-name> # concept
   //              ::= na [ <prefix> ] <unqualified-name> # namespace alias
   //              ::= ns [ <prefix> ] <unqualified-name> # namespace
-  //              ::= ng                                 # ^^::
+  //              ::= gs                                 # ^^::
+  //              ::= tt <template-template-param>       # template template
+  //                                                       parameter
+  //              ::= de <expression>                    # dependent operand
   //              ::= ba [ <nonnegative number> ] _ <type> # direct base class
   //                                                         relationship
   //              ::= ds <type> _ [ <unqualified-name> ] _
   //                  [ <alignment number> ] _ [ <bit-width number> ] _
   //                  [ n ]                              # data member
-  //                  description
+  //                                                       description
+  //
+  // Unlike GCC, a scope inside a function is mangled as a <local-name>. The
+  // type alias production predates the trailing '_ <type>' GCC now emits.
 
   Out << "LDm";
-  switch (Kind) {
+  switch (R.getKind()) {
   case ReflectionKind::Null:
     Out << "nu";
     break;
   case ReflectionKind::Type: {
-    const auto *TSI = static_cast<const TypeSourceInfo *>(OpaqueOperand);
-    QualType QT = TSI->getType();
+    QualType QT = R.castAsType();
 
     if (isTypeAliasAsReflectionName(QT)) {
-      if (const auto *TDT = QT->getAs<TypedefType>()) {
-        Out << "ta";
+      Out << "ta";
+      if (const auto *TDT = dyn_cast<TypedefType>(QT.getTypePtr())) {
         mangleName(TDT->getDecl()->getCanonicalDecl());
-        break;
+      } else {
+        mangleType(cast<TemplateSpecializationType>(QT.getTypePtr()));
       }
+      break;
     }
 
     Out << "ty";
     mangleType(QT);
     break;
   }
+  case ReflectionKind::Declaration:
+    mangleReflectionDeclaration(R.castAsDeclaration());
+    break;
+  case ReflectionKind::Template:
+    mangleReflectionTemplate(R.castAsTemplate());
+    break;
+  case ReflectionKind::Namespace: {
+    const Decl *D = R.castAsNamespace();
+    if (isa<TranslationUnitDecl>(D)) {
+      Out << "gs";
+      break;
+    }
+    Out << (isa<NamespaceAliasDecl>(D) ? "na" : "ns");
+    const auto *ND = cast<NamedDecl>(D);
+    mangleReflectionScopedName(GlobalDecl(ND),
+                               Context.getEffectiveDeclContext(ND));
+    break;
+  }
+  case ReflectionKind::Value: {
+    const ReflectedConstant *C = R.castAsConstant();
+    Out << "vl";
+    mangleValueInTemplateArg(C->getType(), C->getValue(), /*TopLevel=*/false,
+                             /*NeedExactType=*/true);
+    break;
+  }
+  case ReflectionKind::Object: {
+    const ReflectedConstant *C = R.castAsConstant();
+    Out << "ob";
+    mangleValueInTemplateArg(
+        getASTContext().getLValueReferenceType(C->getType()), C->getValue(),
+        /*TopLevel=*/false, /*NeedExactType=*/true);
+    break;
+  }
+  case ReflectionKind::Parameter: {
+    const ParmVarDecl *PVD = R.castAsParameter();
+    Out << "pa";
+    mangleReflectionIndex(Out, PVD->getFunctionScopeIndex());
+    mangleFunctionEncoding(getReflectedFunctionGlobalDecl(
+        cast<FunctionDecl>(PVD->getDeclContext())));
+    break;
+  }
+  case ReflectionKind::BaseSpecifier: {
+    const ReflectedBaseSpecifier *B = R.castAsBaseSpecifier();
+    Out << "ba";
+    mangleReflectionIndex(Out, B->getIndex());
+    mangleType(getASTContext().getCanonicalTagType(B->getDerived()));
+    break;
+  }
+  case ReflectionKind::DataMemberSpec: {
+    const DataMemberSpecInfo &Info = R.castAsDataMemberSpec()->getInfo();
+    Out << "ds";
+    mangleType(Info.Type);
+    Out << '_';
+    if (Info.Name)
+      mangleSourceName(Info.Name);
+    Out << '_';
+    if (Info.Alignment)
+      Out << *Info.Alignment;
+    Out << '_';
+    if (Info.BitWidth)
+      Out << *Info.BitWidth;
+    Out << '_';
+    if (Info.NoUniqueAddress)
+      Out << 'n';
+    break;
+  }
+  case ReflectionKind::Annotation:
+    // Annotations are numbered in the order they are first mangled. The
+    // number only means something within the translation unit, so
+    // specializations involving annotations have internal linkage.
+    Out << "an";
+    mangleReflectionIndex(Out,
+                          Context.getAnnotationNumber(R.castAsAnnotation()));
+    break;
+  case ReflectionKind::TokenSequence:
+    // Extension hook (H1): token injection mangles token sequences.
+    llvm_unreachable("token sequences are mangled by token injection");
   }
   Out << 'E';
 }
@@ -5128,13 +5408,27 @@ recurse:
   case Expr::CXXExpansionSelectExprClass:
     llvm_unreachable("unexpected statement kind");
 
-  case Expr::ConstantExprClass:
-    E = cast<ConstantExpr>(E)->getSubExpr();
+  case Expr::ConstantExprClass: {
+    const auto *CE = cast<ConstantExpr>(E);
+    if (CE->getResultAPValueKind() == APValue::Reflection) {
+      APValue Value = CE->getAPValueResult();
+      mangleReflection(Value.getReflection());
+      break;
+    }
+    E = CE->getSubExpr();
     goto recurse;
+  }
 
   case Expr::CXXReflectExprClass: {
     const CXXReflectExpr *RE = cast<CXXReflectExpr>(E);
-    mangleReflection(RE->getKind(), RE->getOpaqueValue());
+    if (RE->hasDependentOperand()) {
+      // <reflection> ::= de <expression>
+      Out << "LDmde";
+      mangleExpression(RE->getDependentOperand());
+      Out << 'E';
+      break;
+    }
+    mangleReflection(RE->getReflection());
     break;
   }
 
@@ -6702,7 +6996,7 @@ static bool isZeroInitialized(QualType T, const APValue &V) {
     return !V.getMemberPointerDecl();
 
   case APValue::Reflection:
-    return !V.getReflectionOpaqueOperand();
+    return V.getReflection().isNull();
   }
 
   llvm_unreachable("Unhandled APValue::ValueKind enum");
@@ -7100,8 +7394,7 @@ void CXXNameMangler::mangleValueInTemplateArg(QualType T, const APValue &V,
   }
 
   case APValue::Reflection: {
-    mangleReflection(V.getReflectionOperandKind(),
-                     V.getReflectionOpaqueOperand());
+    mangleReflection(V.getReflection());
     break;
   }
 

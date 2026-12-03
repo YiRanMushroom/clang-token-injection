@@ -539,19 +539,23 @@ void ASTStmtReader::VisitCapturedStmt(CapturedStmt *S) {
 }
 
 void ASTStmtReader::VisitCXXReflectExpr(CXXReflectExpr *E) {
-  // TODO(Reflection): add support for TemplateReference, NamespaceReference and
-  // DeclRefExpr
   VisitExpr(E);
   E->CaretCaretLoc = readSourceLocation();
+  E->OpKind = static_cast<CXXReflectExpr::OperandKind>(Record.readInt());
   E->Kind = static_cast<ReflectionKind>(Record.readInt());
-  switch (E->Kind) {
-  case ReflectionKind::Null:
-    assert(false && "null reflection can't be constructed from parsing a "
-                    "reflection operand");
-    E->Operand = nullptr;
-    break;
-  case ReflectionKind::Type:
+  switch (E->OpKind) {
+  case CXXReflectExpr::OperandKind::Type:
     E->Operand = Record.readTypeSourceInfo();
+    break;
+  case CXXReflectExpr::OperandKind::Entity:
+    E->OperandRange = readSourceRange();
+    if (E->Kind == ReflectionKind::Template)
+      E->Operand = Record.readTemplateName().getAsVoidPointer();
+    else
+      E->Operand = readDecl();
+    break;
+  case CXXReflectExpr::OperandKind::DependentExpr:
+    E->DependentOperand = Record.readSubExpr();
     break;
   }
 }

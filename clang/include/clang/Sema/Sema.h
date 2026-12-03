@@ -180,6 +180,7 @@ class SemaOpenMP;
 class SemaPPC;
 class SemaPseudoObject;
 class SemaRISCV;
+class SemaReflection;
 class SemaSPIRV;
 class SemaSYCL;
 class SemaSwift;
@@ -1596,6 +1597,11 @@ public:
     return *RISCVPtr;
   }
 
+  SemaReflection &Reflection() {
+    assert(ReflectionPtr);
+    return *ReflectionPtr;
+  }
+
   SemaSPIRV &SPIRV() {
     assert(SPIRVPtr);
     return *SPIRVPtr;
@@ -1684,6 +1690,7 @@ private:
   std::unique_ptr<SemaPPC> PPCPtr;
   std::unique_ptr<SemaPseudoObject> PseudoObjectPtr;
   std::unique_ptr<SemaRISCV> RISCVPtr;
+  std::unique_ptr<SemaReflection> ReflectionPtr;
   std::unique_ptr<SemaSPIRV> SPIRVPtr;
   std::unique_ptr<SemaSYCL> SYCLPtr;
   std::unique_ptr<SemaSwift> SwiftPtr;
@@ -5499,6 +5506,9 @@ public:
   /// implicitly define the namespace.
   NamespaceDecl *getOrCreateStdNamespace();
 
+  /// Look up the special "std::meta" namespace (C++26).
+  NamespaceDecl *lookupStdMetaNamespace();
+
   CXXRecordDecl *getStdBadAlloc() const;
   EnumDecl *getStdAlignValT() const;
 
@@ -6752,6 +6762,9 @@ public:
 
   /// The C++ "std" namespace, where the standard library resides.
   LazyDeclPtr StdNamespace;
+
+  /// The C++ "std::meta" namespace (C++26).
+  LazyDeclPtr StdMetaNamespace;
 
   /// The C++ "std::initializer_list" template, which is defined in
   /// \<initializer_list>.
@@ -9655,6 +9668,9 @@ public:
     /// Look up a friend of a local class. This lookup does not look
     /// outside the innermost non-class scope. See C++11 [class.friend]p11.
     LookupLocalFriendName,
+    /// Look up any operand of the reflection operator '^^' (C++26):
+    /// namespaces, types, templates and values.
+    LookupReflectOperandName,
     /// Look up the name of an Objective-C protocol.
     LookupObjCProtocolName,
     /// Look up implicit 'self' parameter of an objective-c method.

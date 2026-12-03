@@ -104,11 +104,11 @@ auto *fp = &meta_is_type;
 // builtin-error@-4 {{cannot take address of consteval function '__builtin_meta_is_type' outside of an immediate invocation}}
 
 consteval void test_fail() {
-  static_assert(meta_is_type(^^S)); // expected-error {{unknown or unimplemented reflectable entity}}
-  static_assert(!meta_is_type(^^A)); // expected-error {{unknown or unimplemented reflectable entity}}
-  static_assert(meta_is_type(^^int*)); // expected-error {{unknown or unimplemented reflectable entity}}
-  static_assert(meta_is_type(^^int&)); // expected-error {{unknown or unimplemented reflectable entity}}
-  static_assert(meta_is_type(^^int[3])); // expected-error {{unknown or unimplemented reflectable entity}}
+  static_assert(meta_is_type(^^S));
+  static_assert(!meta_is_type(^^A));
+  static_assert(meta_is_type(^^int*));
+  static_assert(meta_is_type(^^int&));
+  static_assert(meta_is_type(^^int[3]));
 }
 
 consteval bool test_with_no_arg() {
@@ -130,4 +130,12 @@ consteval bool test_with_wrong_type() {
   // std-error@-1 {{cannot initialize a parameter of type 'info' (aka 'std::meta::info') with an rvalue of type 'int'}}
   // std-note@*:* {{passing argument to parameter '__r' here}}
   // builtin-error@-3 {{cannot initialize a parameter of type 'std::meta::info' with an rvalue of type 'int'}}
+}
+
+consteval void test_associated_namespace_std_meta() {
+  const std::meta::info &ref = r;
+
+  static_assert(is_type(r));
+  static_assert(is_type(ref));
+  static_assert(is_type(^^int));
 }

@@ -8,23 +8,90 @@
 //
 //  This file implements parsing for reflection facilities.
 //
+//  The operand disambiguation follows Bloomberg's clang-p2996 fork
+//  (clang/lib/Parse/ParseReflect.cpp, ParseCXXReflectExpression), Copyright
+//  2024 Bloomberg Finance L.P.
+//
 //===----------------------------------------------------------------------===//
 
-#include "clang/AST/LocInfoType.h"
+#include "clang/AST/ASTContext.h"
 #include "clang/Basic/DiagnosticParse.h"
 #include "clang/Parse/Parser.h"
+#include "clang/Parse/RAIIObjectsForParser.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
+#include "clang/Sema/SemaReflection.h"
 using namespace clang;
 
 ExprResult Parser::ParseCXXReflectExpression() {
-  // TODO(reflection) : support parsing for global namespace,
-  // reflection-name, id-expression and remaining supports for
-  // type-id (placeholder type, alias template, etc.)
   EnterExpressionEvaluationContext Unevaluated(
       Actions, Sema::ExpressionEvaluationContext::Unevaluated);
   assert(Tok.is(tok::caretcaret));
   SourceLocation CaretCaretLoc = ConsumeToken();
   SourceLocation OperandLoc = Tok.getLocation();
+
+  // '^^::' reflects the global namespace.
+  if (Tok.is(tok::coloncolon) &&
+      !NextToken().isOneOf(tok::identifier, tok::kw_template,
+                           tok::kw_operator, tok::tilde,
+                           tok::annot_template_id, tok::kw_new,
+                           tok::kw_delete)) {
+    SourceLocation ColonColonLoc = ConsumeToken();
+    return Actions.Reflection().ActOnCXXReflectGlobalNamespace(CaretCaretLoc,
+                                                               ColonColonLoc);
+  }
+
+  CXXScopeSpec SS;
+  if (ParseOptionalCXXScopeSpecifier(SS, /*ObjectType=*/nullptr,
+                                     /*ObjectHasErrors=*/false,
+                                     /*EnteringContext=*/false))
+    return ExprError();
+
+  // A reflection-name or id-expression: '^^x', '^^ns::f', '^^C', '^^T::m',
+  // '^^vt<int>', '^^template X'. Revert and parse a type-id when the operand
+  // continues like a type ('^^S*', '^^C<int>').
+  if (Tok.isOneOf(tok::identifier, tok::kw_operator, tok::kw_template,
+                  tok::tilde, tok::annot_template_id)) {
+    TentativeParsingAction TPA(*this);
+    SourceLocation TemplateKWLoc;
+    UnqualifiedId Name;
+    if (!ParseUnqualifiedId(SS, /*ObjectType=*/nullptr,
+                            /*ObjectHadErrors=*/false,
+                            /*EnteringContext=*/false,
+                            /*AllowDestructorName=*/true,
+                            /*AllowConstructorName=*/false,
+                            /*AllowDeductionGuide=*/false, &TemplateKWLoc,
+                            Name)) {
+      bool AssumeType =
+          (Name.getKind() == UnqualifiedIdKind::IK_TemplateId &&
+           Name.TemplateId->Kind == TNK_Type_template) ||
+          Tok.isOneOf(tok::l_square, tok::l_paren, tok::star, tok::amp,
+                      tok::ampamp, tok::kw_const, tok::kw_volatile,
+                      tok::kw_restrict, tok::coloncolon);
+      // A name that denotes a type is parsed as a type-id, so that
+      // '^^T const' and '^^T __attribute__((...))' work and aliases keep
+      // their sugar.
+      if (!AssumeType && Name.getKind() == UnqualifiedIdKind::IK_Identifier &&
+          Actions.getTypeName(*Name.Identifier, Name.StartLocation,
+                              getCurScope(), &SS, /*isClassName=*/false,
+                              /*HasTrailingDot=*/false,
+                              /*ObjectType=*/nullptr,
+                              /*IsCtorOrDtorName=*/false,
+                              /*WantNontrivialTypeSourceInfo=*/false,
+                              /*IsClassTemplateDeductionContext=*/false))
+        AssumeType = true;
+      if (!AssumeType) {
+        TPA.Commit();
+        return Actions.Reflection().ActOnCXXReflectExpr(
+            CaretCaretLoc, TemplateKWLoc, SS, Name);
+      }
+    }
+    TPA.Revert();
+  }
+
+  if (SS.isSet() &&
+      TryAnnotateTypeOrScopeTokenAfterScopeSpec(SS, /*IsNewScope=*/true,
+                                                ImplicitTypenameContext::No))
+    return ExprError();
 
   if (isCXXTypeId(TentativeCXXTypeIdContext::AsReflectionOperand)) {
     TypeResult TR = ParseTypeName(/*TypeOf=*/nullptr);
@@ -40,11 +107,7 @@ ExprResult Parser::ParseCXXReflectExpression() {
     if (!TSI)
       TSI = Actions.getASTContext().getTrivialTypeSourceInfo(QT, OperandLoc);
 
-    QT = QT.getCanonicalType().getUnqualifiedType();
-    if (TSI && QT.getTypePtr()->isBuiltinType()) {
-      // Only supports builtin types for now
-      return Actions.ActOnCXXReflectExpr(CaretCaretLoc, TSI);
-    }
+    return Actions.ActOnCXXReflectExpr(CaretCaretLoc, TSI);
   }
 
   Diag(OperandLoc, diag::err_cannot_reflect_operand);

@@ -79,6 +79,7 @@ add_clang_library(clangAST
   ByteCode/EvalEmitter.cpp
   ByteCode/Function.cpp
   ByteCode/InterpBuiltin.cpp
+  ByteCode/InterpBuiltinMeta.cpp
   ByteCode/InterpBuiltinBitCast.cpp
   ByteCode/InterpBuiltinObjectSize.cpp
   ByteCode/Floating.cpp
@@ -101,6 +102,19 @@ add_clang_library(clangAST
   ItaniumCXXABI.cpp
   ItaniumMangle.cpp
   JSONNodeDumper.cpp
+  Meta/MetaAccess.cpp
+  Meta/MetaAnnotations.cpp
+  Meta/MetaCommon.cpp
+  Meta/MetaDefine.cpp
+  Meta/MetaDiag.cpp
+  Meta/MetaDispatch.cpp
+  Meta/MetaMembers.cpp
+  Meta/MetaNames.cpp
+  Meta/MetaParams.cpp
+  Meta/MetaPredicates.cpp
+  Meta/MetaSubstitute.cpp
+  Meta/MetaTest.cpp
+  Meta/MetaTypes.cpp
   Mangle.cpp
   MicrosoftCXXABI.cpp
   MicrosoftMangle.cpp
@@ -118,6 +132,7 @@ add_clang_library(clangAST
   RawCommentList.cpp
   RecordLayout.cpp
   RecordLayoutBuilder.cpp
+  Reflection.cpp
   ScanfFormatString.cpp
   SelectorLocationsKind.cpp
   Stmt.cpp

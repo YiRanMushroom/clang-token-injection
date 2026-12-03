@@ -4658,19 +4658,10 @@ bool Compiler<Emitter>::VisitCXXReflectExpr(const CXXReflectExpr *E) {
   if (DiscardResult)
     return true;
 
-  switch (E->getKind()) {
-  case ReflectionKind::Null: {
-    assert(false && "null reflection can't be constructed from parsing a "
-                    "reflection operand");
-    return false;
-  }
-  case ReflectionKind::Type: {
-    return this->emitReflectValue(E->getKind(), E->getOpaqueValue(), E);
-  }
-  }
-
-  assert(false && "unknown or unimplemented reflection entities");
-  return false;
+  if (E->isValueDependent())
+    return this->emitError(E);
+  ReflectionValue R = E->getReflection();
+  return this->emitReflectValue(R.getKind(), R.getOpaqueOperand(), E);
 }
 
 template <class Emitter>
@@ -6024,6 +6015,9 @@ bool Compiler<Emitter>::visitAPValue(const APValue &Val, PrimType ValType,
     return this->emitConst(Val.getInt(), ValType, Info);
   if (Val.isFloat())
     return this->emitFloat(Val.getFloat(), Info);
+  if (Val.isReflection())
+    return this->emitReflectValue(Val.getReflection().getKind(),
+                                  Val.getReflection().getOpaqueOperand(), Info);
 
   if (Val.isMemberPointer()) {
     if (const ValueDecl *MemberDecl = Val.getMemberPointerDecl()) {

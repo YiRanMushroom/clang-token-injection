@@ -2715,16 +2715,25 @@ void StmtPrinter::VisitCXXUnresolvedConstructExpr(
 }
 
 void StmtPrinter::VisitCXXReflectExpr(CXXReflectExpr *S) {
-  // TODO(Reflection): add support for the remaining reflection kinds.
   OS << "^^";
-  switch (S->getKind()) {
-  case ReflectionKind::Null:
-    assert(false && "null reflection can't be constructed from parsing a "
-                    "reflection operand");
-    break;
-  case ReflectionKind::Type:
+  switch (S->getOperandKind()) {
+  case CXXReflectExpr::OperandKind::Type:
     S->getTypeSourceInfo()->getType().print(OS, Policy);
-    break;
+    return;
+  case CXXReflectExpr::OperandKind::DependentExpr:
+    PrintExpr(S->getDependentOperand());
+    return;
+  case CXXReflectExpr::OperandKind::Entity: {
+    ReflectionValue R = S->getReflection();
+    if (R.isTemplate()) {
+      R.castAsTemplate().print(OS, Policy);
+    } else if (const auto *ND = dyn_cast<NamedDecl>(R.getDecl())) {
+      ND->printQualifiedName(OS, Policy);
+    } else {
+      OS << "::";
+    }
+    return;
+  }
   }
 }
 

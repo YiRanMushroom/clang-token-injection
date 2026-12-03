@@ -1,0 +1,532 @@
+//===--- Reflection.cpp - Representation of reflection values ---*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// This file implements ReflectionValue and the uniqued reflection operands.
+// Every operation that depends on the reflection kind (equality, profiling,
+// printing) lives here, so that an extension kind plugs in at one place.
+//
+// The canonicalization rules for parameters and templates follow Bloomberg's
+// clang-p2996 fork (clang/lib/AST/APValue.cpp, profileReflection; Copyright
+// 2024 Bloomberg Finance L.P.).
+//
+//===----------------------------------------------------------------------===//
+
+#include "clang/AST/Reflection.h"
+#include "clang/AST/APValue.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclTemplate.h"
+#include "clang/AST/PrettyPrinter.h"
+#include "clang/Basic/IdentifierTable.h"
+
+using namespace clang;
+
+StringRef clang::getReflectionKindName(ReflectionKind Kind) {
+  switch (Kind) {
+  case ReflectionKind::Null:
+    return "null";
+  case ReflectionKind::Type:
+    return "type";
+  case ReflectionKind::Declaration:
+    return "declaration";
+  case ReflectionKind::Template:
+    return "template";
+  case ReflectionKind::Namespace:
+    return "namespace";
+  case ReflectionKind::Value:
+    return "value";
+  case ReflectionKind::Object:
+    return "object";
+  case ReflectionKind::Parameter:
+    return "parameter";
+  case ReflectionKind::BaseSpecifier:
+    return "base specifier";
+  case ReflectionKind::DataMemberSpec:
+    return "data member description";
+  case ReflectionKind::Annotation:
+    return "annotation";
+  case ReflectionKind::TokenSequence:
+    return "token sequence";
+  }
+  llvm_unreachable("unknown reflection kind");
+}
+
+//===----------------------------------------------------------------------===//
+// Typed constructors and accessors
+//===----------------------------------------------------------------------===//
+
+ReflectionValue ReflectionValue::makeType(QualType T) {
+  assert(!T.isNull() && "reflection of a null type");
+  return ReflectionValue(ReflectionKind::Type, T.getAsOpaquePtr());
+}
+
+ReflectionValue ReflectionValue::makeDeclaration(const ValueDecl *D) {
+  assert(D && "reflection of a null declaration");
+  return ReflectionValue(ReflectionKind::Declaration, D);
+}
+
+ReflectionValue ReflectionValue::makeTemplate(TemplateName Name) {
+  assert(!Name.isNull() && "reflection of a null template name");
+  return ReflectionValue(ReflectionKind::Template, Name.getAsVoidPointer());
+}
+
+ReflectionValue ReflectionValue::makeNamespace(const Decl *D) {
+  assert((isa<NamespaceDecl, NamespaceAliasDecl, TranslationUnitDecl>(D)) &&
+         "not a namespace");
+  return ReflectionValue(ReflectionKind::Namespace, D);
+}
+
+ReflectionValue ReflectionValue::makeValue(const ReflectedConstant *C) {
+  assert(C && !C->isObject() && "not a value");
+  return ReflectionValue(ReflectionKind::Value, C);
+}
+
+ReflectionValue ReflectionValue::makeObject(const ReflectedConstant *C) {
+  assert(C && C->isObject() && "not an object");
+  return ReflectionValue(ReflectionKind::Object, C);
+}
+
+ReflectionValue ReflectionValue::makeValue(const ASTContext &Ctx, QualType Type,
+                                           const APValue &V) {
+  return makeValue(ReflectedConstant::get(Ctx, Type, V, /*IsObject=*/false));
+}
+
+ReflectionValue ReflectionValue::makeObject(const ASTContext &Ctx,
+                                            QualType Type, const APValue &LV) {
+  assert(LV.isLValue() && "an object reflection needs an lvalue");
+  return makeObject(ReflectedConstant::get(Ctx, Type, LV, /*IsObject=*/true));
+}
+
+ReflectionValue ReflectionValue::makeParameter(const ParmVarDecl *P) {
+  assert(P && "reflection of a null parameter");
+  return ReflectionValue(ReflectionKind::Parameter, P);
+}
+
+ReflectionValue
+ReflectionValue::makeBaseSpecifier(const ReflectedBaseSpecifier *B) {
+  assert(B && "reflection of a null base specifier");
+  return ReflectionValue(ReflectionKind::BaseSpecifier, B);
+}
+
+ReflectionValue ReflectionValue::makeBaseSpecifier(const ASTContext &Ctx,
+                                                   const CXXRecordDecl *Derived,
+                                                   unsigned Index) {
+  return makeBaseSpecifier(ReflectedBaseSpecifier::get(Ctx, Derived, Index));
+}
+
+ReflectionValue
+ReflectionValue::makeDataMemberSpec(const ReflectedDataMemberSpec *S) {
+  assert(S && "reflection of a null data member description");
+  return ReflectionValue(ReflectionKind::DataMemberSpec, S);
+}
+
+ReflectionValue ReflectionValue::makeAnnotation(const Attr *A) {
+  assert(A && "reflection of a null annotation");
+  return ReflectionValue(ReflectionKind::Annotation, A);
+}
+
+ReflectionValue ReflectionValue::makeTokenSequence(const TokenSequence *TS) {
+  assert(TS && "reflection of a null token sequence");
+  return ReflectionValue(ReflectionKind::TokenSequence, TS);
+}
+
+QualType ReflectionValue::castAsType() const {
+  assert(isType() && "not a type reflection");
+  return QualType::getFromOpaquePtr(Operand);
+}
+
+const ValueDecl *ReflectionValue::castAsDeclaration() const {
+  assert(isDeclaration() && "not a declaration reflection");
+  return static_cast<const ValueDecl *>(Operand);
+}
+
+TemplateName ReflectionValue::castAsTemplate() const {
+  assert(isTemplate() && "not a template reflection");
+  return TemplateName::getFromVoidPointer(const_cast<void *>(Operand));
+}
+
+const Decl *ReflectionValue::castAsNamespace() const {
+  assert(isNamespace() && "not a namespace reflection");
+  return static_cast<const Decl *>(Operand);
+}
+
+const ReflectedConstant *ReflectionValue::castAsConstant() const {
+  assert((isValue() || isObject()) && "not a value or object reflection");
+  return static_cast<const ReflectedConstant *>(Operand);
+}
+
+const ParmVarDecl *ReflectionValue::castAsParameter() const {
+  assert(isParameter() && "not a parameter reflection");
+  return static_cast<const ParmVarDecl *>(Operand);
+}
+
+const ReflectedBaseSpecifier *ReflectionValue::castAsBaseSpecifier() const {
+  assert(isBaseSpecifier() && "not a base specifier reflection");
+  return static_cast<const ReflectedBaseSpecifier *>(Operand);
+}
+
+const ReflectedDataMemberSpec *ReflectionValue::castAsDataMemberSpec() const {
+  assert(isDataMemberSpec() && "not a data member description reflection");
+  return static_cast<const ReflectedDataMemberSpec *>(Operand);
+}
+
+const Attr *ReflectionValue::castAsAnnotation() const {
+  assert(isAnnotation() && "not an annotation reflection");
+  return static_cast<const Attr *>(Operand);
+}
+
+const TokenSequence *ReflectionValue::castAsTokenSequence() const {
+  assert(isTokenSequence() && "not a token sequence reflection");
+  return static_cast<const TokenSequence *>(Operand);
+}
+
+const Decl *ReflectionValue::getDecl() const {
+  switch (Kind) {
+  case ReflectionKind::Declaration:
+    return castAsDeclaration();
+  case ReflectionKind::Parameter:
+    return castAsParameter();
+  case ReflectionKind::Namespace:
+    return castAsNamespace();
+  case ReflectionKind::Template:
+    return castAsTemplate().getAsTemplateDecl();
+  case ReflectionKind::Type: {
+    QualType T = castAsType();
+    if (T.hasLocalQualifiers())
+      return nullptr;
+    if (const auto *TT = dyn_cast<TypedefType>(T.getTypePtr()))
+      return TT->getDecl();
+    if (isTypeAliasAsReflectionName(T))
+      return nullptr;
+    return T->getAsTagDecl();
+  }
+  case ReflectionKind::Null:
+  case ReflectionKind::Value:
+  case ReflectionKind::Object:
+  case ReflectionKind::BaseSpecifier:
+  case ReflectionKind::DataMemberSpec:
+  case ReflectionKind::Annotation:
+  case ReflectionKind::TokenSequence:
+    return nullptr;
+  }
+  llvm_unreachable("unknown reflection kind");
+}
+
+ReflectionValue clang::makeDeclReflection(const ASTContext &Ctx,
+                                          const Decl *D) {
+  if (isa<NamespaceDecl, NamespaceAliasDecl, TranslationUnitDecl>(D))
+    return ReflectionValue::makeNamespace(D);
+  if (const auto *TD = dyn_cast<TemplateDecl>(D))
+    return ReflectionValue::makeTemplate(
+        TemplateName(const_cast<TemplateDecl *>(TD)));
+  if (const auto *TD = dyn_cast<TypeDecl>(D)) {
+    if (isa<TypedefNameDecl, TagDecl>(TD))
+      return ReflectionValue::makeType(Ctx.getTypeDeclType(
+          ElaboratedTypeKeyword::None, /*Qualifier=*/std::nullopt, TD));
+    return ReflectionValue();
+  }
+  if (const auto *VD = dyn_cast<ValueDecl>(D))
+    return ReflectionValue::makeDeclaration(VD);
+  return ReflectionValue();
+}
+
+//===----------------------------------------------------------------------===//
+// Equality and profiling
+//===----------------------------------------------------------------------===//
+
+/// The declaration that identifies a reflected variable, function, ... or
+/// parameter: redeclarations of a function share their parameters' identity
+/// through the parameters of the first declaration.
+static const Decl *getCanonicalDeclOperand(const Decl *D) {
+  if (const auto *PVD = dyn_cast<ParmVarDecl>(D)) {
+    if (const auto *FD = dyn_cast<FunctionDecl>(PVD->getDeclContext()))
+      if (PVD->getFunctionScopeIndex() < FD->getFirstDecl()->getNumParams())
+        return FD->getFirstDecl()->getParamDecl(PVD->getFunctionScopeIndex());
+    return PVD;
+  }
+  return D->getCanonicalDecl();
+}
+
+static const void *getCanonicalTemplateOperand(TemplateName Name) {
+  if (const TemplateDecl *TD = Name.getAsTemplateDecl())
+    return TD->getCanonicalDecl();
+  return nullptr;
+}
+
+/// Profiles the identity of a reflected type: an alias (a typedef or an alias
+/// template specialization without local qualifiers) by its declaration or
+/// its template and arguments, any other type by its canonical type.
+static void profileTypeReflection(llvm::FoldingSetNodeID &ID, QualType QT) {
+  if (isTypeAliasAsReflectionName(QT)) {
+    ID.AddBoolean(true);
+    if (const auto *TDT = dyn_cast<TypedefType>(QT.getTypePtr())) {
+      ID.AddPointer(TDT->getDecl()->getCanonicalDecl());
+    } else {
+      const auto *TST = cast<TemplateSpecializationType>(QT.getTypePtr());
+      auto *TD = cast<TypeAliasTemplateDecl>(
+          TST->getTemplateName().getAsTemplateDecl()->getCanonicalDecl());
+      const ASTContext &Ctx = TD->getASTContext();
+      // Alias identity depends on the template and arguments.
+      TemplateSpecializationType::Profile(
+          ID, ElaboratedTypeKeyword::None, TemplateName(TD),
+          TST->template_arguments(), /*Underlying=*/QualType(), Ctx);
+    }
+    return;
+  }
+
+  ID.AddBoolean(false);
+  QT.getCanonicalType().Profile(ID);
+}
+
+bool ReflectionValue::operator==(const ReflectionValue &RHS) const {
+  if (Kind != RHS.Kind)
+    return false;
+  if (Operand == RHS.Operand)
+    return true;
+
+  switch (Kind) {
+  case ReflectionKind::Null:
+    return true;
+  case ReflectionKind::Type: {
+    llvm::FoldingSetNodeID L, R;
+    profileTypeReflection(L, castAsType());
+    profileTypeReflection(R, RHS.castAsType());
+    return L == R;
+  }
+  case ReflectionKind::Declaration:
+  case ReflectionKind::Parameter:
+  case ReflectionKind::Namespace:
+    return getCanonicalDeclOperand(static_cast<const Decl *>(Operand)) ==
+           getCanonicalDeclOperand(static_cast<const Decl *>(RHS.Operand));
+  case ReflectionKind::Template: {
+    const void *L = getCanonicalTemplateOperand(castAsTemplate());
+    return L && L == getCanonicalTemplateOperand(RHS.castAsTemplate());
+  }
+  case ReflectionKind::Value:
+  case ReflectionKind::Object:
+  case ReflectionKind::BaseSpecifier:
+  case ReflectionKind::DataMemberSpec:
+    // Uniqued nodes.
+    return false;
+  case ReflectionKind::Annotation:
+    // Every annotation is distinct.
+    return false;
+  case ReflectionKind::TokenSequence:
+    // Extension hook (H1): token injection compares token sequences by their
+    // tokens (TokenSequence::isIdentical).
+    return false;
+  }
+  llvm_unreachable("unknown reflection kind");
+}
+
+void ReflectionValue::Profile(llvm::FoldingSetNodeID &ID) const {
+  ID.AddInteger(static_cast<unsigned>(Kind));
+  switch (Kind) {
+  case ReflectionKind::Null:
+    return;
+  case ReflectionKind::Type:
+    profileTypeReflection(ID, castAsType());
+    return;
+  case ReflectionKind::Declaration:
+  case ReflectionKind::Parameter:
+  case ReflectionKind::Namespace:
+    ID.AddPointer(getCanonicalDeclOperand(static_cast<const Decl *>(Operand)));
+    return;
+  case ReflectionKind::Template: {
+    TemplateName Name = castAsTemplate();
+    if (const void *TD = getCanonicalTemplateOperand(Name))
+      ID.AddPointer(TD);
+    else
+      ID.AddPointer(Name.getAsVoidPointer());
+    return;
+  }
+  case ReflectionKind::Value:
+  case ReflectionKind::Object:
+  case ReflectionKind::BaseSpecifier:
+  case ReflectionKind::DataMemberSpec:
+  case ReflectionKind::Annotation:
+    ID.AddPointer(Operand);
+    return;
+  case ReflectionKind::TokenSequence:
+    // Extension hook (H1): token injection hashes the tokens
+    // (TokenSequence::Profile).
+    ID.AddPointer(Operand);
+    return;
+  }
+  llvm_unreachable("unknown reflection kind");
+}
+
+//===----------------------------------------------------------------------===//
+// Printing
+//===----------------------------------------------------------------------===//
+
+void ReflectionValue::print(llvm::raw_ostream &OS, const ASTContext &Ctx) const {
+  print(OS, Ctx.getPrintingPolicy(), &Ctx);
+}
+
+void ReflectionValue::print(llvm::raw_ostream &OS,
+                            const PrintingPolicy &Policy,
+                            const ASTContext *Ctx) const {
+  switch (Kind) {
+  case ReflectionKind::Null:
+    OS << "std::meta::info{}";
+    return;
+  case ReflectionKind::Type:
+    OS << "^^";
+    castAsType().print(OS, Policy);
+    return;
+  case ReflectionKind::Declaration:
+  case ReflectionKind::Parameter:
+    OS << "^^";
+    cast<NamedDecl>(static_cast<const Decl *>(Operand))
+        ->printQualifiedName(OS, Policy);
+    return;
+  case ReflectionKind::Template:
+    OS << "^^";
+    castAsTemplate().print(OS, Policy, TemplateName::Qualified::AsWritten);
+    return;
+  case ReflectionKind::Namespace:
+    OS << "^^";
+    if (const auto *ND = dyn_cast<NamedDecl>(castAsNamespace()))
+      ND->printQualifiedName(OS, Policy);
+    else
+      OS << "::";
+    return;
+  case ReflectionKind::Value:
+  case ReflectionKind::Object: {
+    const ReflectedConstant *C = castAsConstant();
+    OS << (C->isObject() ? "reflect_object(" : "reflect_constant(");
+    C->getValue().printPretty(OS, Policy, C->getType(), Ctx);
+    OS << ')';
+    return;
+  }
+  case ReflectionKind::BaseSpecifier: {
+    const ReflectedBaseSpecifier *B = castAsBaseSpecifier();
+    OS << "bases_of(^^";
+    B->getDerived()->printQualifiedName(OS, Policy);
+    OS << ")[" << B->getIndex() << ']';
+    return;
+  }
+  case ReflectionKind::DataMemberSpec: {
+    const DataMemberSpecInfo &I = castAsDataMemberSpec()->getInfo();
+    OS << "data_member_spec(^^";
+    I.Type.print(OS, Policy);
+    OS << ", {";
+    StringRef Sep = "";
+    if (I.Name) {
+      OS << ".name=\"" << I.Name->getName() << '"';
+      Sep = ", ";
+    }
+    if (I.Alignment) {
+      OS << Sep << ".alignment=" << *I.Alignment;
+      Sep = ", ";
+    }
+    if (I.BitWidth) {
+      OS << Sep << ".bit_width=" << *I.BitWidth;
+      Sep = ", ";
+    }
+    if (I.NoUniqueAddress)
+      OS << Sep << ".no_unique_address=true";
+    OS << "})";
+    return;
+  }
+  case ReflectionKind::Annotation:
+    OS << "(annotation)";
+    return;
+  case ReflectionKind::TokenSequence:
+    // Extension hook (H1): token injection prints the tokens.
+    OS << "^^{...}";
+    return;
+  }
+  llvm_unreachable("unknown reflection kind");
+}
+
+//===----------------------------------------------------------------------===//
+// Uniqued operands
+//===----------------------------------------------------------------------===//
+
+void ReflectedConstant::Profile(llvm::FoldingSetNodeID &ID) const {
+  Profile(ID, Type, *Value, IsObject);
+}
+
+void ReflectedConstant::Profile(llvm::FoldingSetNodeID &ID, QualType Type,
+                                const APValue &Value, bool IsObject) {
+  ID.AddBoolean(IsObject);
+  Type.Profile(ID);
+  Value.Profile(ID);
+}
+
+const ReflectedConstant *ReflectedConstant::get(const ASTContext &Ctx,
+                                                QualType Type,
+                                                const APValue &Value,
+                                                bool IsObject) {
+  QualType CanonTy = Ctx.getCanonicalType(Type);
+  llvm::FoldingSetNodeID ID;
+  Profile(ID, CanonTy, Value, IsObject);
+  llvm::FoldingSetInsertToken Token;
+  if (ReflectedConstant *N =
+          Ctx.ReflectedConstants.lookup(ID, Token))
+    return N;
+
+  auto *Copy = new (Ctx) APValue(Value);
+  Ctx.addDestruction(Copy);
+  auto *N = new (Ctx) ReflectedConstant(CanonTy, Copy, IsObject);
+  Ctx.ReflectedConstants.insert(N, Token);
+  return N;
+}
+
+const CXXBaseSpecifier *ReflectedBaseSpecifier::getBaseSpecifier() const {
+  assert(Index < Derived->getNumBases() && "base index out of range");
+  return Derived->bases_begin() + Index;
+}
+
+const ReflectedBaseSpecifier *
+ReflectedBaseSpecifier::get(const ASTContext &Ctx, const CXXRecordDecl *Derived,
+                            unsigned Index) {
+  Derived = Derived->getDefinition();
+  assert(Derived && Index < Derived->getNumBases() &&
+         "base specifier of a class without that base");
+  llvm::FoldingSetNodeID ID;
+  Profile(ID, Derived, Index);
+  llvm::FoldingSetInsertToken Token;
+  if (ReflectedBaseSpecifier *N =
+          Ctx.ReflectedBaseSpecifiers.lookup(ID, Token))
+    return N;
+
+  auto *N = new (Ctx) ReflectedBaseSpecifier(Derived, Index);
+  Ctx.ReflectedBaseSpecifiers.insert(N, Token);
+  return N;
+}
+
+void ReflectedDataMemberSpec::Profile(llvm::FoldingSetNodeID &ID,
+                                      const DataMemberSpecInfo &Info) {
+  Info.Type.getCanonicalType().Profile(ID);
+  ID.AddPointer(Info.Name);
+  ID.AddBoolean(Info.Alignment.has_value());
+  if (Info.Alignment)
+    ID.AddInteger(*Info.Alignment);
+  ID.AddBoolean(Info.BitWidth.has_value());
+  if (Info.BitWidth)
+    ID.AddInteger(*Info.BitWidth);
+  ID.AddBoolean(Info.NoUniqueAddress);
+}
+
+const ReflectedDataMemberSpec *
+ReflectedDataMemberSpec::get(const ASTContext &Ctx,
+                             const DataMemberSpecInfo &Info) {
+  llvm::FoldingSetNodeID ID;
+  Profile(ID, Info);
+  llvm::FoldingSetInsertToken Token;
+  if (ReflectedDataMemberSpec *N =
+          Ctx.ReflectedDataMemberSpecs.lookup(ID, Token))
+    return N;
+
+  auto *N = new (Ctx) ReflectedDataMemberSpec(Info);
+  Ctx.ReflectedDataMemberSpecs.insert(N, Token);
+  return N;
+}

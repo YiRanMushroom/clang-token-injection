@@ -1,0 +1,200 @@
+//===--- MetaSema.h - Sema services for reflection metafunctions -*- C++ -*-===//
+//
+// Copyright 2024 Bloomberg Finance L.P.
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+//  This file defines MetaSema, the services of semantic analysis that the C++26
+//  reflection metafunctions need during constant evaluation (access checking,
+//  template substitution, completion and instantiation of entities, type
+//  traits, class synthesis, ...). It is reached through the evaluation's
+//  SemaProxy (SemaProxy::getMetaSema()) and implemented in Sema
+//  (lib/Sema/SemaMetaImpl.h, one SemaMeta<Group>.cpp per metafunction group).
+//
+//  The interface is adapted from MetaActions in bloomberg/clang-p2996, branch p2996, commit 562409c7942,
+//  clang/include/clang/AST/MetaActions.h: renamed methods, without the
+//  reflect_invoke and define_enum services, plus type traits, type
+//  transformations, lookup, completion and diagnostics at a location.
+//
+//  Every method a group needs is declared here, in that group's section. A
+//  group that needs a new method appends it to its own section.
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef LLVM_CLANG_AST_METASEMA_H
+#define LLVM_CLANG_AST_METASEMA_H
+
+#include "clang/AST/TemplateBase.h"
+#include "clang/AST/Type.h"
+#include "clang/Basic/SourceLocation.h"
+#include "clang/Basic/BuiltinTraits.h"
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
+#include <optional>
+
+namespace clang {
+
+class APValue;
+class Attr;
+class AttributeCommonInfo;
+class ConceptDecl;
+class CXXBasePath;
+class CXXRecordDecl;
+class Decl;
+class DeclContext;
+class DeclarationName;
+class Expr;
+class FunctionDecl;
+class FunctionTemplateDecl;
+class NamedDecl;
+class PartialDiagnostic;
+class ReflectedDataMemberSpec;
+class TemplateDecl;
+class TypeAliasTemplateDecl;
+class VarDecl;
+class VarTemplateDecl;
+
+/// The services of semantic analysis available to the reflection
+/// metafunctions during a language-mandated constant evaluation.
+class MetaSema {
+public:
+  virtual ~MetaSema();
+
+  //===--------------------------------------------------------------------===//
+  // General (R0)
+  //===--------------------------------------------------------------------===//
+
+  /// The declaration whose scope the evaluation happens in (the point of
+  /// evaluation): the function, class, namespace or translation unit whose
+  /// body contains the manifestly constant-evaluated expression. Used for
+  /// std::meta::access_context::current() and for injection-point rules.
+  virtual Decl *currentAccessScope() = 0;
+
+  /// Qualified name lookup of \p Name in \p DC, as by Sema::LookupQualifiedName
+  /// (ordinary names). Returns false if nothing was found.
+  virtual bool lookupQualified(DeclContext *DC, DeclarationName Name,
+                               SmallVectorImpl<NamedDecl *> &Results) = 0;
+
+  /// Requires \p T to be complete at \p Loc, instantiating it if it is a
+  /// class template specialization. Returns false (without diagnosing) if the
+  /// type cannot be completed.
+  virtual bool requireCompleteType(SourceLocation Loc, QualType T) = 0;
+
+  /// Emits \p PD at \p Loc as a diagnostic of the program (not as a note of
+  /// the evaluation).
+  virtual void diagnoseAt(SourceLocation Loc, const PartialDiagnostic &PD) = 0;
+
+  //===--------------------------------------------------------------------===//
+  // G2: predicates
+  //===--------------------------------------------------------------------===//
+
+  /// Ensures instantiation of the exception specification of \p FD.
+  virtual void ensureInstantiationOfExceptionSpec(SourceLocation Loc,
+                                                  FunctionDecl *FD) = 0;
+
+  //===--------------------------------------------------------------------===//
+  // G3: members, scopes and templates
+  //===--------------------------------------------------------------------===//
+
+  /// If \p D is a template specialization, ensures that it is instantiated.
+  /// Returns false if \p D could not be instantiated (e.g., failed
+  /// constraints).
+  virtual bool ensureInstantiated(Decl *D, SourceRange Range) = 0;
+
+  /// Ensures that the implicit members of \p RD have been declared.
+  virtual void ensureDeclarationOfImplicitMembers(CXXRecordDecl *RD) = 0;
+
+  /// Returns true if the constraints of \p FD are satisfied.
+  virtual bool hasSatisfiedConstraints(FunctionDecl *FD) = 0;
+
+  //===--------------------------------------------------------------------===//
+  // G4: access
+  //===--------------------------------------------------------------------===//
+
+  /// Returns whether \p Target, named in \p NamingCls, is accessible from
+  /// \p Ctx.
+  virtual bool isAccessible(NamedDecl *Target, DeclContext *Ctx,
+                            CXXRecordDecl *NamingCls) = 0;
+
+  /// Returns whether the base class \p BaseTy of \p DerivedTy reached along
+  /// \p Path is accessible from \p Ctx.
+  virtual bool isAccessibleBase(QualType BaseTy, QualType DerivedTy,
+                                const CXXBasePath &Path, DeclContext *Ctx,
+                                SourceLocation AccessLoc) = 0;
+
+  //===--------------------------------------------------------------------===//
+  // G5: types, traits and layout
+  //===--------------------------------------------------------------------===//
+
+  /// Evaluates the type trait \p Kind on \p Args, as for the corresponding
+  /// __is_* / __has_* builtin. Returns std::nullopt if the trait cannot be
+  /// evaluated on these types (e.g., an incomplete type where a complete one
+  /// is required).
+  virtual std::optional<bool> evaluateTypeTrait(TypeTrait Kind,
+                                                ArrayRef<QualType> Args,
+                                                SourceLocation Loc) = 0;
+
+  /// Applies the type transformation \p Kind (e.g., __remove_cv, __decay) to
+  /// \p T. Returns a null type if the transformation is ill-formed.
+  virtual QualType transformType(UnaryTransformType::UTTKind Kind, QualType T,
+                                 SourceLocation Loc) = 0;
+
+  //===--------------------------------------------------------------------===//
+  // G6: substitution
+  //===--------------------------------------------------------------------===//
+
+  /// Returns true if \p TArgs are valid template arguments for \p TD; converts
+  /// them in place.
+  virtual bool checkTemplateArgumentList(TemplateDecl *TD,
+                                         SmallVectorImpl<TemplateArgument> &TArgs,
+                                         bool SuppressDiagnostics,
+                                         SourceLocation InstantiateLoc) = 0;
+
+  /// Returns the specialization 'TD<TArgs...>'. The template arguments are
+  /// valid for the template, as a precondition.
+  virtual QualType substitute(TypeAliasTemplateDecl *TD,
+                              ArrayRef<TemplateArgument> TArgs,
+                              SourceLocation InstantiateLoc) = 0;
+  virtual FunctionDecl *substitute(FunctionTemplateDecl *TD,
+                                   ArrayRef<TemplateArgument> TArgs,
+                                   SourceLocation InstantiateLoc) = 0;
+  virtual VarDecl *substitute(VarTemplateDecl *TD,
+                              ArrayRef<TemplateArgument> TArgs,
+                              SourceLocation InstantiateLoc) = 0;
+  virtual Expr *substitute(ConceptDecl *TD, ArrayRef<TemplateArgument> TArgs,
+                           SourceLocation InstantiateLoc) = 0;
+
+  //===--------------------------------------------------------------------===//
+  // R5: class synthesis (define_aggregate)
+  //===--------------------------------------------------------------------===//
+
+  /// Completes \p IncompleteDecl with the data members \p MemberSpecs.
+  /// \p ContainingDecl is the consteval block the request comes from.
+  virtual CXXRecordDecl *
+  defineAggregate(CXXRecordDecl *IncompleteDecl,
+                  ArrayRef<const ReflectedDataMemberSpec *> MemberSpecs,
+                  Decl *ContainingDecl, SourceLocation DefinitionLoc) = 0;
+
+  //===--------------------------------------------------------------------===//
+  // R7: annotations
+  //===--------------------------------------------------------------------===//
+
+  /// Appertains the annotation \p Value to \p TargetDecl. Returns the new
+  /// annotation attribute, or null on error.
+  virtual Attr *annotate(Decl *TargetDecl, const APValue &Value,
+                         Decl *ContainingDecl,
+                         SourceLocation DefinitionLoc) = 0;
+
+  /// Builds the attribute information of an annotation whose value is given
+  /// by \p CE.
+  virtual AttributeCommonInfo *synthesizeAnnotation(Expr *CE,
+                                                    SourceLocation Loc) = 0;
+};
+
+} // namespace clang
+
+#endif // LLVM_CLANG_AST_METASEMA_H

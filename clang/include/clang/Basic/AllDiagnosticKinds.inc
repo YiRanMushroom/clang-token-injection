@@ -33,4 +33,5 @@
 #include "clang/Basic/DiagnosticInstallAPIKinds.inc"
 #include "clang/Basic/DiagnosticTrapKinds.inc"
 #include "clang/Basic/DiagnosticTokenInjectionKinds.inc"
+#include "clang/Basic/DiagnosticMetaKinds.inc"
 // clang-format on

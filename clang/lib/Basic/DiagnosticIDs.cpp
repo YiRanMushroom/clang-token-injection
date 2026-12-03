@@ -175,6 +175,7 @@ VALIDATE_DIAG_SIZE(REFACTORING)
 VALIDATE_DIAG_SIZE(INSTALLAPI)
 VALIDATE_DIAG_SIZE(TRAP)
 VALIDATE_DIAG_SIZE(TOKENINJECTION)
+VALIDATE_DIAG_SIZE(META)
 #undef VALIDATE_DIAG_SIZE
 #undef STRINGIFY_NAME
 
@@ -213,6 +214,7 @@ const StaticDiagInfoRec StaticDiagInfo[] = {
 #include "clang/Basic/DiagnosticInstallAPIKinds.inc"
 #include "clang/Basic/DiagnosticTrapKinds.inc"
 #include "clang/Basic/DiagnosticTokenInjectionKinds.inc"
+#include "clang/Basic/DiagnosticMetaKinds.inc"
 // clang-format on
 #undef DIAG
 };
@@ -259,6 +261,7 @@ CATEGORY(REFACTORING, ANALYSIS)
 CATEGORY(INSTALLAPI, REFACTORING)
 CATEGORY(TRAP, INSTALLAPI)
 CATEGORY(TOKENINJECTION, TRAP)
+CATEGORY(META, TOKENINJECTION)
 #undef CATEGORY
 
   // Avoid out of bounds reads.

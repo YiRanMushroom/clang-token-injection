@@ -81,6 +81,7 @@ namespace {
 
     /// Visit a single template argument.
     void VisitTemplateArgument(const TemplateArgument &Arg);
+    void VisitReflection(ReflectionValue R);
   };
 
   class StmtProfilerWithPointers : public StmtProfiler {
@@ -1455,6 +1456,14 @@ void StmtProfiler::VisitExpr(const Expr *S) {
 }
 
 void StmtProfiler::VisitConstantExpr(const ConstantExpr *S) {
+  if (S->getResultAPValueKind() == APValue::Reflection) {
+    // Substituted reflections have an opaque placeholder subexpression;
+    // profile the reflection instead.
+    HandleStmtClass(Stmt::CXXReflectExprClass);
+    APValue Value = S->getAPValueResult();
+    VisitReflection(Value.getReflection());
+    return;
+  }
   // Profile exactly as the sub-expression.
   Visit(S->getSubExpr());
 }
@@ -2273,30 +2282,54 @@ StmtProfiler::VisitLambdaExpr(const LambdaExpr *S) {
 }
 
 void StmtProfiler::VisitCXXReflectExpr(const CXXReflectExpr *E) {
-  // TODO(Reflection): Add support for Null, TypeSourceInfo,
-  // TemplateReference and DeclRefExpr
   VisitExpr(E);
-  ID.AddInteger(static_cast<int>(E->getKind()));
-  switch (E->getKind()) {
-  case ReflectionKind::Null:
-    assert(false && "null reflection can't be constructed from parsing a "
-                    "reflection operand");
+  ID.AddInteger(static_cast<unsigned>(E->getOperandKind()));
+  if (!E->hasDependentOperand())
+    VisitReflection(E->getReflection());
+}
+
+void StmtProfiler::VisitReflection(ReflectionValue R) {
+  ID.AddInteger(static_cast<int>(R.getKind()));
+  switch (R.getKind()) {
+  case ReflectionKind::Declaration:
+  case ReflectionKind::Parameter:
+  case ReflectionKind::Namespace:
+    // Through VisitDecl: parameters are identified by position when
+    // profiling canonically, and ODR hashes contain no pointers.
+    VisitDecl(R.getDecl());
     return;
-  case ReflectionKind::Type: {
-    QualType QT = E->getTypeSourceInfo()->getType();
+  case ReflectionKind::Template:
+    // Template template parameters are identified by position.
+    VisitTemplateName(R.castAsTemplate());
+    return;
+  case ReflectionKind::Type:
+    break;
+  default:
+    // The remaining kinds are never dependent; they have their value
+    // identity.
+    R.Profile(ID);
+    return;
+  }
+  {
+    QualType QT = R.castAsType();
     if (isTypeAliasAsReflectionName(QT)) {
-      if (const auto *TDT = QT->getAs<TypedefType>()) {
-        ID.AddBoolean(true);
+      ID.AddBoolean(true);
+      if (const auto *TDT = dyn_cast<TypedefType>(QT.getTypePtr())) {
         VisitDecl(TDT->getDecl()->getCanonicalDecl());
-        return;
+      } else {
+        const auto *TST = cast<TemplateSpecializationType>(QT.getTypePtr());
+        auto *TD = cast<TypeAliasTemplateDecl>(
+            TST->getTemplateName().getAsTemplateDecl()->getCanonicalDecl());
+        VisitDecl(TD);
+        ID.AddInteger(TST->template_arguments().size());
+        for (const auto &Arg : TST->template_arguments())
+          VisitTemplateArgument(Arg);
       }
+      return;
     }
     ID.AddBoolean(false);
     VisitType(QT);
-    return;
   }
-  }
-  assert(false && "unknown or unimplemented reflection entities");
 }
 
 void

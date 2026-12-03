@@ -36,6 +36,7 @@ clang_diag_gen(Sema)
 clang_diag_gen(Serialization)
 clang_diag_gen(Trap)
 clang_diag_gen(TokenInjection)
+clang_diag_gen(Meta)
 clang_tablegen(DiagnosticGroups.inc -gen-clang-diag-groups
   SOURCE Diagnostic.td
   TARGET ClangDiagnosticGroups)

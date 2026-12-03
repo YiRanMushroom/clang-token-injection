@@ -20,6 +20,7 @@
 namespace clang {
 
 class FunctionDecl;
+class MetaSema;
 
 /// Classes implementing SemaProxy present a restricted view of the (possibly
 /// mutating) actions and queries defined by language semantics against the
@@ -33,6 +34,14 @@ public:
   virtual void
   instantiateFunctionDefinition(SourceLocation PointOfInstantiation,
                                 FunctionDecl *Function) = 0;
+
+  // Sub-interfaces for language extensions. Each groups the services one
+  // family of builtins needs, is declared in its own header and returns null
+  // when the proxy does not provide it (the builtins then fail with a note).
+
+  /// The services of semantic analysis used by the C++26 reflection
+  /// metafunctions (see clang/AST/MetaSema.h).
+  virtual MetaSema *getMetaSema() { return nullptr; }
 };
 
 } // namespace clang

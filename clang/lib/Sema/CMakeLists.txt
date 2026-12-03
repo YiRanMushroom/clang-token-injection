@@ -66,6 +66,18 @@ add_clang_library(clangSema
   SemaLambda.cpp
   SemaLookup.cpp
   SemaLoongArch.cpp
+  SemaMetaAccess.cpp
+  SemaMetaAnnotations.cpp
+  SemaMetaCommon.cpp
+  SemaMetaDefine.cpp
+  SemaMetaDiag.cpp
+  SemaMetaMembers.cpp
+  SemaMetaNames.cpp
+  SemaMetaParams.cpp
+  SemaMetaPredicates.cpp
+  SemaMetaSubstitute.cpp
+  SemaMetaTest.cpp
+  SemaMetaTypes.cpp
   SemaM68k.cpp
   SemaMIPS.cpp
   SemaMSP430.cpp
@@ -84,6 +96,7 @@ add_clang_library(clangSema
   SemaProxy.cpp
   SemaPseudoObject.cpp
   SemaRISCV.cpp
+  SemaReflect.cpp
   SemaStmt.cpp
   SemaStmtAsm.cpp
   SemaStmtAttr.cpp

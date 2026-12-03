@@ -374,11 +374,6 @@ module ptrauth [system] {
   export *
 }
 
-module _Builtin_meta [system] {
-  requires reflection
-  header "meta"
-  export *
-}
 
 // The interface of native macro libraries. The C++ layers are textual: the
 // wire header depends on TOKEN_INJECTION_RUNTIME, and both include the

@@ -475,19 +475,26 @@ void ASTStmtWriter::VisitCoyieldExpr(CoyieldExpr *E) {
 }
 
 void ASTStmtWriter::VisitCXXReflectExpr(CXXReflectExpr *E) {
-  // TODO(Reflection): add support for TemplateReference, NamespaceReference and
-  // DeclRefExpr
   VisitExpr(E);
   Record.AddSourceLocation(E->getOperatorLoc());
+  Record.push_back(static_cast<uint64_t>(E->getOperandKind()));
   Record.push_back(static_cast<uint64_t>(E->getKind()));
-  switch (E->getKind()) {
-  case ReflectionKind::Null:
-    assert(false && "null reflection can't be constructed from parsing a "
-                    "reflection operand");
-    break;
-  case ReflectionKind::Type:
+  switch (E->getOperandKind()) {
+  case CXXReflectExpr::OperandKind::Type:
     Record.AddTypeSourceInfo(
         const_cast<TypeSourceInfo *>(E->getTypeSourceInfo()));
+    break;
+  case CXXReflectExpr::OperandKind::Entity: {
+    Record.AddSourceRange(E->getOperandRange());
+    ReflectionValue R = E->getReflection();
+    if (R.isTemplate())
+      Record.AddTemplateName(R.castAsTemplate());
+    else
+      Record.AddDeclRef(R.getDecl());
+    break;
+  }
+  case CXXReflectExpr::OperandKind::DependentExpr:
+    Record.AddStmt(E->getDependentOperand());
     break;
   }
   Code = serialization::EXPR_REFLECT;
