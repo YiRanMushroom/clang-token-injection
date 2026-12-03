@@ -115,6 +115,22 @@ static_assert(value<size_t>(^^TS<double>, 0) == sizeof(double));
 template <int N> [[=N, =N + 1]] void tf();
 static_assert(count(^^tf<3>) == 2 && value<int>(^^tf<3>, 1) == 4);
 
+// A function parameter: its declaration in each declaration of the function
+// (parameters_of is query 7 of the gather).
+void pf([[=7]] int);
+void pf(int);
+void pf([[=8]] int q);
+consteval info param0(info f) {
+  info *p = new info[1];
+  (void)__builtin_meta_members_gather(p, 1, f, 7, info{}, info{});
+  info x = p[0];
+  delete[] p;
+  return x;
+}
+static_assert(count(param0(^^pf)) == 2);
+static_assert(value<int>(param0(^^pf), 0) == 7);
+static_assert(value<int>(param0(^^pf), 1) == 8);
+
 // Errors (the builtin called directly: no call notes).
 struct Inc;
 #define GATHER(r, ty) __builtin_meta_members_gather(nullptr, 0, r, Annotations, ty, info{})
