@@ -15732,10 +15732,13 @@ TreeTransform<Derived>::TransformCXXNewExpr(CXXNewExpr *E) {
                                   PlacementArgs, &ArgumentChanged))
     return ExprError();
 
-  // Transform the initializer (if any).
+  // Transform the initializer (if any). Without a written one, the object is
+  // default-initialized again (the stored initializer is implicit: a default
+  // constructor call, or zero-initialization of a std::meta::info).
   Expr *OldInit = E->getInitializer();
   ExprResult NewInit;
-  if (OldInit)
+  if (OldInit &&
+      E->getInitializationStyle() != CXXNewInitializationStyle::None)
     NewInit = getDerived().TransformInitializer(OldInit, true);
   if (NewInit.isInvalid())
     return ExprError();
