@@ -7357,6 +7357,11 @@ public:
                                          unsigned CapturingScopeIndex);
 
   ExprResult CheckLValueToRValueConversionOperand(Expr *E);
+
+  /// Mark the potential results of the discarded-value expression \p E,
+  /// to which the lvalue-to-rvalue conversion is not applied, as non-odr-uses
+  /// ([basic.def.odr]p5, CWG712).
+  ExprResult CheckDiscardedValueOperand(Expr *E);
   void CleanupVarDeclMarking();
 
   /// Try to capture the given variable.
