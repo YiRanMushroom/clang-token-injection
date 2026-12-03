@@ -1,5 +1,6 @@
 // RUN: %clang_cc1 -std=c++26 -freflection -fsyntax-only -verify %s \
 // RUN:   -fexperimental-new-constant-interpreter
+// expected-no-diagnostics
 
 // A non-type operand of '^^' followed by '&&', '&' or '*' ends there: those
 // tokens are binary operators, not declarator operators.
