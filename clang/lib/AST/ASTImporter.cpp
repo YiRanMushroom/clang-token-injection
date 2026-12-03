@@ -11085,10 +11085,14 @@ ASTNodeImporter::ImportAPValue(const APValue &FromValue) {
       break;
     }
     case ReflectionKind::Annotation: {
-      Expected<Attr *> ToAttr = Importer.Import(From.castAsAnnotation());
-      if (!ToAttr)
-        return ToAttr.takeError();
-      Result = APValue(ReflectionValue::makeAnnotation(*ToAttr));
+      const ReflectedAnnotation *A = From.getAnnotationOperand();
+      Expected<Decl *> ToOwner =
+          Importer.Import(const_cast<Decl *>(A->getOwner()));
+      if (!ToOwner)
+        return ToOwner.takeError();
+      Result = APValue(ReflectionValue::makeAnnotation(ReflectedAnnotation::get(
+          Importer.getToContext(), *ToOwner, A->getBaseIndex(),
+          A->getOrdinal())));
       break;
     }
     case ReflectionKind::TokenSequence:

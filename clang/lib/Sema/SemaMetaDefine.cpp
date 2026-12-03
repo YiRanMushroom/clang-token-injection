@@ -100,10 +100,7 @@ static CXX26AnnotationAttr *makeAnnotation(ASTContext &C, ReflectionValue A,
   }
   auto *OVE = new (C) OpaqueValueExpr(Loc, T, VK_PRValue);
   Expr *E = ConstantExpr::Create(C, OVE, *V);
-  auto *Attr = CXX26AnnotationAttr::CreateImplicit(C, E, SourceRange(Loc));
-  Attr->setValue(*V);
-  Attr->setEqLoc(Loc);
-  return Attr;
+  return CXX26AnnotationAttr::CreateImplicit(C, E, SourceRange(Loc));
 }
 
 /// data_member_spec(info type, const CharT *name, size_t name_len,

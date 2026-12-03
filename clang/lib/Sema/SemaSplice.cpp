@@ -73,7 +73,9 @@ SpliceSpecifier *SemaReflection::BuildSpliceSpecifier(
     // A converted constant expression of type std::meta::info, and a
     // full-expression ([intro.execution]): the conversion (a consteval
     // conversion function of a temporary, say) is checked in a constant
-    // context and its cleanups stay inside the operand.
+    // context and its cleanups stay inside the operand. (Not
+    // ActOnFinishFullExpr: the operand may name an unexpanded pack, as in
+    // '[: Rs :]...'; the enclosing expansion expands it.)
     EnterExpressionEvaluationContext ConstantEvaluated(
         SemaRef, Sema::ExpressionEvaluationContext::ConstantEvaluated);
     QualType T = Operand->getType();
@@ -91,9 +93,7 @@ SpliceSpecifier *SemaReflection::BuildSpliceSpecifier(
     }
     ExprResult R = SemaRef.DefaultLvalueConversion(Operand);
     if (!R.isInvalid())
-      R = SemaRef.ActOnFinishFullExpr(R.get(), Operand->getExprLoc(),
-                                      /*DiscardedValue=*/false,
-                                      /*IsConstexpr=*/true);
+      R = SemaRef.MaybeCreateExprWithCleanups(R);
     if (R.isInvalid())
       return nullptr;
     Operand = R.get();

@@ -14326,6 +14326,22 @@ bool Sema::CheckUsingDeclRedeclaration(SourceLocation UsingLoc,
   return false;
 }
 
+/// Whether \p SS begins with a dependent splice ('[: R :]::'), which
+/// designates a namespace or a type once instantiated.
+static bool isDependentSpliceQualifier(const CXXScopeSpec &SS) {
+  NestedNameSpecifier NNS = SS.getScopeRep();
+  while (NNS.getKind() == NestedNameSpecifier::Kind::Type) {
+    const Type *T = NNS.getAsType();
+    if (const auto *ST = dyn_cast<ReflectionSpliceType>(T))
+      return ST->isDependentType();
+    const auto *DNT = dyn_cast<DependentNameType>(T);
+    if (!DNT)
+      return false;
+    NNS = DNT->getQualifier();
+  }
+  return false;
+}
+
 bool Sema::CheckUsingDeclQualifier(SourceLocation UsingLoc, bool HasTypename,
                                    const CXXScopeSpec &SS,
                                    const DeclarationNameInfo &NameInfo,
@@ -14369,9 +14385,10 @@ bool Sema::CheckUsingDeclQualifier(SourceLocation UsingLoc, bool HasTypename,
 
     // If we weren't able to compute a valid scope, it might validly be a
     // dependent class or enumeration scope. If we have a 'typename' keyword,
-    // the scope must resolve to a class type.
+    // the scope must resolve to a class type, unless it is a dependent splice
+    // (C++26), which may designate a namespace.
     if (NamedContext ? !NamedContext->getRedeclContext()->isRecord()
-                     : !HasTypename)
+                     : !HasTypename || isDependentSpliceQualifier(SS))
       return false; // OK
 
     Diag(NameLoc,

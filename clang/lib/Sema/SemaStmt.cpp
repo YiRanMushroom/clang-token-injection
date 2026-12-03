@@ -2234,7 +2234,7 @@ namespace {
           Increment = false;
           break;
       }
-      DRE = dyn_cast<DeclRefExpr>(UO->getSubExpr());
+      DRE = dyn_cast<DeclRefExpr>(IgnoreSplices(UO->getSubExpr()));
       return DRE;
     }
 
@@ -2250,7 +2250,7 @@ namespace {
           Increment = false;
           break;
       }
-      DRE = dyn_cast<DeclRefExpr>(Call->getArg(0));
+      DRE = dyn_cast<DeclRefExpr>(IgnoreSplices(Call->getArg(0)));
       return DRE;
     }
 

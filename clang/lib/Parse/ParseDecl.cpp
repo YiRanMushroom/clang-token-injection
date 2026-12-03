@@ -1926,6 +1926,23 @@ Parser::DeclGroupPtrTy Parser::ParseDeclaration(DeclaratorContext Context,
   Decl *SingleDecl = nullptr;
   switch (Tok.getKind()) {
   case tok::kw_template:
+    // C++26: 'template [: r :]<args>::name' starts a qualified type name,
+    // not a template declaration or explicit instantiation (as GCC).
+    if (getLangOpts().Reflection &&
+        NextToken().isOneOf(tok::l_splice, tok::annot_splice)) {
+      CXXScopeSpec SS;
+      if (ParseOptionalCXXScopeSpecifier(SS, /*ObjectType=*/nullptr,
+                                         /*ObjectHadErrors=*/false,
+                                         /*EnteringContext=*/false))
+        return nullptr;
+      if (SS.isNotEmpty()) {
+        AnnotateScopeToken(SS, /*IsNewAnnotation=*/true);
+        return ParseSimpleDeclaration(Context, DeclEnd, DeclAttrs,
+                                      DeclSpecAttrs, true, nullptr,
+                                      DeclSpecStart);
+      }
+    }
+    [[fallthrough]];
   case tok::kw_export:
     ProhibitAttributes(DeclAttrs);
     ProhibitAttributes(DeclSpecAttrs);

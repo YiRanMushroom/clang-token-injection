@@ -964,17 +964,14 @@ def CXX26Annotation : InheritableParamAttr {
   let Spellings = [];
   let Args = [ExprArgument<"Arg">];
   let AdditionalMembers = [{
-private:
-  APValue Value;
-  SourceLocation EqLoc;
+  /// The underlying constant of a non-dependent annotation. Sema keeps it as
+  /// the result of the argument, a ConstantExpr, so that it goes wherever the
+  /// expression goes: AST files, copies of the attribute (AttrImpl.cpp).
+  APValue getValue() const;
 
-public:
-
-  const APValue & getValue() const { return Value; }
-  void setValue(APValue V) { Value = V; }
-
-  SourceLocation getEqLoc() const { return EqLoc; }
-  void setEqLoc(SourceLocation Loc) { EqLoc = Loc; }
+  /// The location of the '=' of the annotation: the location of the
+  /// attribute.
+  SourceLocation getEqLoc() const { return getLocation(); }
   }];
   let HasCustomParsing = 1;
   let TemplateDependent = 1;

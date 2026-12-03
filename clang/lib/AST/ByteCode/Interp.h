@@ -2475,14 +2475,30 @@ bool StoreBitFieldActivatePop(InterpState &S, CodePtr OpPC) {
   return true;
 }
 
+/// Initializes the primitive \p Storage with \p Value. Storage initialized
+/// before still holds a live value: a trivially destructible object re-created
+/// in place (std::construct_at after a reset that ran no destructor, e.g.
+/// libstdc++'s __non_propagating_cache in views::cache_latest). A Pointer is
+/// registered with the block it points to, so it is assigned, not constructed
+/// again over itself.
+template <typename T>
+static inline void initPrimitive(T &Storage, const T &Value,
+                                 bool WasInitialized) {
+  if (WasInitialized)
+    Storage = Value;
+  else
+    new (&Storage) T(Value);
+}
+
 template <PrimType Name, class T = typename PrimConv<Name>::T>
 bool Init(InterpState &S, CodePtr OpPC) {
   const T &Value = S.Stk.pop<T>();
   const Pointer &Ptr = S.Stk.peek<Pointer>();
   if (!CheckInit(S, OpPC, Ptr))
     return false;
+  bool WasInitialized = Ptr.isInitialized();
   Ptr.initialize();
-  new (&Ptr.deref<T>()) T(Value);
+  initPrimitive(Ptr.deref<T>(), Value, WasInitialized);
   return true;
 }
 
@@ -2492,8 +2508,9 @@ bool InitPop(InterpState &S, CodePtr OpPC) {
   const Pointer &Ptr = S.Stk.pop<Pointer>();
   if (!CheckInit(S, OpPC, Ptr))
     return false;
+  bool WasInitialized = Ptr.isInitialized();
   Ptr.initialize();
-  new (&Ptr.deref<T>()) T(Value);
+  initPrimitive(Ptr.deref<T>(), Value, WasInitialized);
   return true;
 }
 
@@ -2515,8 +2532,9 @@ bool InitElem(InterpState &S, CodePtr OpPC, uint32_t Idx) {
   // In the unlikely event that we're initializing the first item of
   // a non-array, skip the atIndex().
   if (Idx == 0 && !Desc->isArray()) {
+    bool WasInitialized = Ptr.isInitialized();
     Ptr.initialize();
-    new (&Ptr.deref<T>()) T(Value);
+    initPrimitive(Ptr.deref<T>(), Value, WasInitialized);
     return true;
   }
 
@@ -2531,8 +2549,9 @@ bool InitElem(InterpState &S, CodePtr OpPC, uint32_t Idx) {
     }
     return false;
   }
+  bool WasInitialized = Ptr.isElementInitialized(Idx);
   Ptr.initializeElement(Idx);
-  new (&Ptr.elem<T>(Idx)) T(Value);
+  initPrimitive(Ptr.elem<T>(Idx), Value, WasInitialized);
   return true;
 }
 
@@ -2552,8 +2571,9 @@ bool InitElemPop(InterpState &S, CodePtr OpPC, uint32_t Idx) {
   // In the unlikely event that we're initializing the first item of
   // a non-array, skip the atIndex().
   if (Idx == 0 && !Desc->isArray()) {
+    bool WasInitialized = Ptr.isInitialized();
     Ptr.initialize();
-    new (&Ptr.deref<T>()) T(Value);
+    initPrimitive(Ptr.deref<T>(), Value, WasInitialized);
     return true;
   }
 
@@ -2568,8 +2588,9 @@ bool InitElemPop(InterpState &S, CodePtr OpPC, uint32_t Idx) {
     }
     return false;
   }
+  bool WasInitialized = Ptr.isElementInitialized(Idx);
   Ptr.initializeElement(Idx);
-  new (&Ptr.elem<T>(Idx)) T(Value);
+  initPrimitive(Ptr.elem<T>(Idx), Value, WasInitialized);
   return true;
 }
 

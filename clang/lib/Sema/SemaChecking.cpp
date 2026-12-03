@@ -16895,10 +16895,10 @@ void Sema::DiagnoseSelfMove(const Expr *LHSExpr, const Expr *RHSExpr,
     RHSExpr = CXXSCE->getSubExpr();
   else
     return;
+  RHSExpr = IgnoreSplices(RHSExpr);
 
   const DeclRefExpr *LHSDeclRef = dyn_cast<DeclRefExpr>(LHSExpr);
-  const DeclRefExpr *RHSDeclRef =
-      dyn_cast<DeclRefExpr>(IgnoreSplices(RHSExpr));
+  const DeclRefExpr *RHSDeclRef = dyn_cast<DeclRefExpr>(RHSExpr);
 
   // Two DeclRefExpr's, check that the decls are the same.
   if (LHSDeclRef && RHSDeclRef) {
@@ -16936,8 +16936,8 @@ void Sema::DiagnoseSelfMove(const Expr *LHSExpr, const Expr *RHSExpr,
         RHSME->getMemberDecl()->getCanonicalDecl())
       return;
 
-    LHSBase = LHSME->getBase();
-    RHSBase = RHSME->getBase();
+    LHSBase = IgnoreSplices(LHSME->getBase());
+    RHSBase = IgnoreSplices(RHSME->getBase());
     LHSME = dyn_cast<MemberExpr>(LHSBase);
     RHSME = dyn_cast<MemberExpr>(RHSBase);
   }
