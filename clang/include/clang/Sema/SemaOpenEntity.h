@@ -48,6 +48,7 @@ struct InjectionSite;
 class SemaOpenEntity;
 
 namespace sema {
+class OpenReadTracker;
 
 /// When the late-parsed parts of the members added to an open class are
 /// parsed.
@@ -196,6 +197,38 @@ public:
   void checkFrozenClasses() const;
   ///@}
 
+  /// \name Read tracking (-ftoken-injection-verify-open-reads)
+  /// A verify mode, in any C++ mode, with or without token injection: while
+  /// a class is being defined, up to the start of its completion
+  /// (ActOnFields), the reads of its definition data through the property
+  /// getters of CXXRecordDecl are recorded (CXXRecordReadObserver). A read
+  /// whose answer changed afterwards, before the completion, is an error
+  /// ("open read: ..."): its reader acted on a part of the class that a
+  /// later member, or an injection, made wrong. Design:
+  /// recon/clang/spikes/class-openness.md 4.5.2.
+  ///@{
+
+  /// From ActOnStartCXXMemberDeclarations and Sema::InstantiateClassImpl ...
+  void beginReadTracking(CXXRecordDecl *RD);
+  /// ... to the start of ActOnFields: reports the reads whose answer
+  /// changed.
+  void endReadTracking(CXXRecordDecl *RD);
+
+  /// The reads made while a PrefixReadScope lives are not recorded: the
+  /// reader wants the answer for the members declared so far (and is
+  /// correct if a later member changes it).
+  class PrefixReadScope {
+  public:
+    explicit PrefixReadScope(SemaOpenEntity &OE) : OE(OE) { ++OE.PrefixReads; }
+    ~PrefixReadScope() { --OE.PrefixReads; }
+    PrefixReadScope(const PrefixReadScope &) = delete;
+    PrefixReadScope &operator=(const PrefixReadScope &) = delete;
+
+  private:
+    SemaOpenEntity &OE;
+  };
+  ///@}
+
 private:
   sema::OpenClass &create(CXXRecordDecl *RD, sema::LatePartsMode Mode);
   void retire(const CXXRecordDecl *RD);
@@ -208,6 +241,11 @@ private:
   /// The definition data of each class that was open, saved when it retired.
   llvm::DenseMap<const CXXRecordDecl *, CXXRecordDecl::DefinitionDataSnapshot>
       Frozen;
+  /// With -ftoken-injection-verify-open-reads: the observer of the reads.
+  std::unique_ptr<sema::OpenReadTracker> ReadTracker;
+  /// The number of live PrefixReadScopes.
+  unsigned PrefixReads = 0;
+  friend class sema::OpenReadTracker;
 };
 
 } // namespace clang

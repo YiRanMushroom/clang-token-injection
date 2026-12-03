@@ -1101,8 +1101,8 @@ static void DeclareImplicitMemberFunctionsWithName(Sema &S,
 
   case DeclarationName::CXXDestructorName:
     if (const CXXRecordDecl *Record = dyn_cast<CXXRecordDecl>(DC))
-      if (Record->getDefinition() && Record->needsImplicitDestructor() &&
-          CanDeclareSpecialMemberFunction(Record))
+      if (Record->getDefinition() && CanDeclareSpecialMemberFunction(Record) &&
+          Record->needsImplicitDestructor())
         S.DeclareImplicitDestructor(const_cast<CXXRecordDecl *>(Record));
     break;
 

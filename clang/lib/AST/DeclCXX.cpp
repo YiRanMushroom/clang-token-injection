@@ -204,6 +204,27 @@ void CXXRecordDecl::noteDefinitionDataRead(DefinitionField F, unsigned Mask,
 
 CXXRecordReadObserver::~CXXRecordReadObserver() = default;
 
+namespace {
+/// The bookkeeping of the definition data (the mutators of CXXRecordDecl)
+/// reads the properties of its own class to update them; those are no reads
+/// that act on an answer (read tracking, setTrackDefinitionDataReads).
+class UntrackedReads {
+  CXXRecordDecl *RD;
+  bool Tracked;
+
+public:
+  explicit UntrackedReads(CXXRecordDecl *RD)
+      : RD(RD), Tracked(RD->hasDefinition() && RD->tracksDefinitionDataReads()) {
+    if (Tracked)
+      RD->setTrackDefinitionDataReads(false);
+  }
+  ~UntrackedReads() {
+    if (Tracked)
+      RD->setTrackDefinitionDataReads(true);
+  }
+};
+} // namespace
+
 void CXXBaseSpecifier::setAttrs(const ASTContext &C,
                                 ArrayRef<const Attr *> As) {
   NumAttrs = As.size();
@@ -219,6 +240,7 @@ void CXXBaseSpecifier::setAttrs(const ASTContext &C,
 void
 CXXRecordDecl::setBases(CXXBaseSpecifier const * const *Bases,
                         unsigned NumBases) {
+  UntrackedReads Untracked(this);
   ASTContext &C = getASTContext();
 
   if (!data().Bases.isOffset() && data().NumBases > 0)
@@ -531,6 +553,7 @@ CXXRecordDecl::setBases(CXXBaseSpecifier const * const *Bases,
 // The design and the code follow the phase-0 spike S3 of this project (branch
 // spike/class-mutation, commit 8134ee660a7e).
 void CXXRecordDecl::recomputeDefinitionData(bool KeepExplicitAbstract) {
+  UntrackedReads Untracked(this);
   assert(hasDefinition() && isBeingDefined() && !isCompleteDefinition() &&
          "only the definition data of an open class can be recomputed");
   assert(!isLambda() && "lambda definition data is not recomputed");
@@ -624,6 +647,7 @@ unsigned CXXRecordDecl::getODRHash() const {
 }
 
 void CXXRecordDecl::addedClassSubobject(CXXRecordDecl *Subobj) {
+  UntrackedReads Untracked(this);
   // C++11 [class.copy]p11:
   //   A defaulted copy/move constructor for a class X is defined as
   //   deleted if X has:
@@ -755,6 +779,7 @@ bool CXXRecordDecl::isTriviallyCopyConstructible() const {
 }
 
 void CXXRecordDecl::markedVirtualFunctionPure() {
+  UntrackedReads Untracked(this);
   // C++ [class.abstract]p2:
   //   A class is abstract if it has at least one pure virtual function.
   data().Abstract = true;
@@ -862,6 +887,7 @@ bool CXXRecordDecl::lambdaIsDefaultConstructibleAndAssignable() const {
 }
 
 void CXXRecordDecl::addedMember(Decl *D) {
+  UntrackedReads Untracked(this);
   // A block literal in the member-specification (in a default member
   // initializer, a default argument, an unevaluated operand) has the class as
   // its declaration context, but it is no member, like the closure type of a
@@ -1652,12 +1678,14 @@ bool CXXRecordDecl::isLiteral() const {
 }
 
 void CXXRecordDecl::addedSelectedDestructor(CXXDestructorDecl *DD) {
+  UntrackedReads Untracked(this);
   DD->setIneligibleOrNotSelected(false);
   addedEligibleSpecialMemberFunction(DD, SMF_Destructor);
 }
 
 void CXXRecordDecl::addedEligibleSpecialMemberFunction(const CXXMethodDecl *MD,
                                                        unsigned SMKind) {
+  UntrackedReads Untracked(this);
   // FIXME: We shouldn't change DeclaredNonTrivialSpecialMembers if `MD` is
   // a function template, but this needs CWG attention before we break ABI.
   // See https://github.com/llvm/llvm-project/issues/59206
@@ -1703,6 +1731,7 @@ void CXXRecordDecl::addedEligibleSpecialMemberFunction(const CXXMethodDecl *MD,
 }
 
 void CXXRecordDecl::finishedDefaultedOrDeletedMember(CXXMethodDecl *D) {
+  UntrackedReads Untracked(this);
   assert(!D->isImplicit() && !D->isUserProvided());
 
   // The kind of special member this declaration is, if any.
@@ -1772,6 +1801,7 @@ void CXXRecordDecl::setCaptures(ASTContext &Context,
 }
 
 void CXXRecordDecl::setTrivialForCallFlags(CXXMethodDecl *D) {
+  UntrackedReads Untracked(this);
   unsigned SMKind = 0;
 
   if (const auto *Constructor = dyn_cast<CXXConstructorDecl>(D)) {

@@ -5780,6 +5780,9 @@ static SourceLocation findDefaultInitializer(const CXXRecordDecl *Record) {
 
 static void checkDuplicateDefaultInit(Sema &S, CXXRecordDecl *Parent,
                                       SourceLocation DefaultInitLoc) {
+  // Whether a variant member declared so far has an initializer: each later
+  // one is checked when it is declared.
+  SemaOpenEntity::PrefixReadScope Prefix(S.OpenEntity());
   if (!Parent->isUnion() || !Parent->hasInClassInitializer())
     return;
 
@@ -5789,6 +5792,7 @@ static void checkDuplicateDefaultInit(Sema &S, CXXRecordDecl *Parent,
 
 static void checkDuplicateDefaultInit(Sema &S, CXXRecordDecl *Parent,
                                       CXXRecordDecl *AnonUnion) {
+  SemaOpenEntity::PrefixReadScope Prefix(S.OpenEntity());
   if (!Parent->isUnion() || !Parent->hasInClassInitializer())
     return;
 
@@ -19447,6 +19451,8 @@ void Sema::ActOnStartCXXMemberDeclarations(Scope *S, Decl *TagD,
   FieldCollector->StartClass();
   if (getLangOpts().TokenInjection)
     OpenEntity().beginParsedClass(Record);
+  if (getLangOpts().TokenInjectionVerifyOpenReads)
+    OpenEntity().beginReadTracking(Record);
 
   if (!Record->getIdentifier())
     return;
@@ -20311,6 +20317,9 @@ void Sema::ActOnFields(Scope *S, SourceLocation RecLoc, Decl *EnclosingDecl,
                        SourceLocation RBrac,
                        const ParsedAttributesView &Attrs) {
   assert(EnclosingDecl && "missing record or interface decl");
+  if (getLangOpts().TokenInjectionVerifyOpenReads)
+    if (auto *CXXRD = dyn_cast<CXXRecordDecl>(EnclosingDecl))
+      OpenEntity().endReadTracking(CXXRD);
 
   // If this is an Objective-C @implementation or category and we have
   // new fields here we should reset the layout of the interface since
