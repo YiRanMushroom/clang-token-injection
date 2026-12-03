@@ -77,6 +77,28 @@ const TokenSequence *TokenSequence::concat(const ASTContext &C,
       makeBuffer(C, LHS->tokens(), RHS->tokens(), std::max(2 * N, 16u)), N);
 }
 
+/// The digraph spelling of the punctuator kind \p K, or null if it has none.
+static const char *getDigraphSpelling(tok::TokenKind K) {
+  switch (K) {
+  case tok::l_square:
+    return "<:";
+  case tok::r_square:
+    return ":>";
+  case tok::l_brace:
+    return "<%";
+  case tok::r_brace:
+    return "%>";
+  case tok::hash:
+    return "%:";
+  case tok::hashhash:
+    return "%:%:";
+  case tok::hashat:
+    return "%:@";
+  default:
+    return nullptr;
+  }
+}
+
 StringRef TokenSequence::spelling(const Token &Tok) {
   if (Tok.isAnnotation())
     return {};
@@ -86,6 +108,10 @@ StringRef TokenSequence::spelling(const Token &Tok) {
     return Tok.getRawIdentifier();
   if (Tok.isLiteral() && Tok.getLiteralData())
     return StringRef(Tok.getLiteralData(), Tok.getLength());
+  // A digraph keeps its spelling: '<:' is not '[' (as GCC).
+  if (Tok.isDigraph())
+    if (const char *D = getDigraphSpelling(Tok.getKind()))
+      return D;
   if (const char *P = tok::getPunctuatorSpelling(Tok.getKind()))
     return P;
   if (const char *K = tok::getKeywordSpelling(Tok.getKind()))
@@ -490,12 +516,34 @@ void TokenSequence::Profile(llvm::FoldingSetNodeID &ID) const {
   }
 }
 
-/// Whether the spelling of \p Prev followed directly by that of \p Cur could
-/// lex differently from the two tokens.
-static bool needsSpace(const Token &Prev, StringRef P, const Token &Cur,
-                       StringRef C) {
-  if (Cur.hasLeadingSpace())
-    return true;
+/// Whether the text \p P ends with a number (a pp-number: 1, 1.5e, .5).
+static bool endsWithNumber(StringRef P) {
+  size_t I = P.size();
+  while (I && (isAsciiIdentifierContinue(P[I - 1]) || P[I - 1] == '.' ||
+               P[I - 1] == '\''))
+    --I;
+  StringRef Run = P.substr(I);
+  return !Run.empty() &&
+         (isDigit(Run[0]) || (Run.size() > 1 && Run[0] == '.' && isDigit(Run[1])));
+}
+
+/// Whether the punctuator text \p Joined begins a punctuator, in its primary
+/// spelling or as a digraph.
+static bool beginsPunctuator(StringRef Joined) {
+  for (unsigned K = 0; K != tok::NUM_TOKENS; ++K) {
+    if (const char *S = tok::getPunctuatorSpelling(tok::TokenKind(K)))
+      if (StringRef(S).starts_with(Joined))
+        return true;
+    if (const char *D = getDigraphSpelling(tok::TokenKind(K)))
+      if (StringRef(D).starts_with(Joined))
+        return true;
+  }
+  return false;
+}
+
+/// Whether the text \p P of a token followed directly by the text \p C of the
+/// next one could lex differently from the two tokens.
+static bool textsMerge(StringRef P, StringRef C) {
   if (P.empty() || C.empty())
     return false;
   auto IsWordChar = [](char Ch) {
@@ -509,23 +557,75 @@ static bool needsSpace(const Token &Prev, StringRef P, const Token &Cur,
     return true;
   if ((P.back() == '"' || P.back() == '\'') && IsWordChar(C.front()))
     return true;
-  // A number followed by '.' or a sign could extend it (1. or 1e+).
-  if (Prev.is(tok::numeric_constant) &&
-      (C.front() == '.' || C.front() == '+' || C.front() == '-'))
+  // A number followed by '.' or, after an exponent, a sign extends it (1. or
+  // 1e+). The text decides: a bound value prints as a number too.
+  if (endsWithNumber(P) &&
+      (C.front() == '.' || ((C.front() == '+' || C.front() == '-') &&
+                            StringRef("eEpP").contains(P.back()))))
     return true;
   // Two punctuators: whether the first one plus the next character starts
-  // a longer punctuator (+ +, - >, < <, : :, . . ., / *, ...).
+  // a longer punctuator or a digraph (+ +, - >, < <, : :, . . ., < :, % >).
   if (!isAlphanumeric(P.back()) && !isAlphanumeric(C.front())) {
-    std::string Joined = (P + C.substr(0, 1)).str();
-    for (unsigned K = 0; K != tok::NUM_TOKENS; ++K)
-      if (const char *S = tok::getPunctuatorSpelling(tok::TokenKind(K)))
-        if (StringRef(S).starts_with(Joined))
-          return true;
+    if (beginsPunctuator((P + C.substr(0, 1)).str()))
+      return true;
     // Comments: '/' followed by '/' or '*'.
     if (P.back() == '/' && (C.front() == '/' || C.front() == '*'))
       return true;
   }
   return false;
+}
+
+/// Whether \p T is a word for the spacing of printed tokens: identifiers,
+/// keywords (also 'and' and the other alternative operator spellings),
+/// literals and bound tokens; punctuators and unknown tokens are not.
+static bool isWordToken(const Token &T) {
+  switch (TokenSequence::classify(T)) {
+  case TokenClass::Identifier:
+  case TokenClass::Keyword:
+  case TokenClass::Literal:
+  case TokenClass::Annotation:
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// Parentheses, brackets and braces in their primary spelling, commas and
+/// semicolons: no space is printed next to them.
+static bool isInertToken(const Token &T) {
+  if (T.isDigraph())
+    return false;
+  switch (T.getKind()) {
+  case tok::l_paren:
+  case tok::r_paren:
+  case tok::l_square:
+  case tok::r_square:
+  case tok::l_brace:
+  case tok::r_brace:
+  case tok::comma:
+  case tok::semi:
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// Whether a space is printed between \p Prev (text \p P) and \p Cur (text
+/// \p C). As the GCC implementation (token_needs_space_p): where the source
+/// had one; otherwise none next to an inert token; between two words or two
+/// punctuators; between a word and a punctuator only next to a numeric
+/// literal (1 . 5, 1 - 1). And always where the two texts written together
+/// would lex differently, which GCC's rule misses in a few cases ('-' before
+/// the value token -1, the value token 1 before '.', '[' before ':').
+static bool needsSpace(const Token &Prev, StringRef P, const Token &Cur,
+                       StringRef C) {
+  if (Cur.hasLeadingSpace())
+    return true;
+  if (!isInertToken(Prev) && !isInertToken(Cur) &&
+      (isWordToken(Prev) == isWordToken(Cur) ||
+       Prev.is(tok::numeric_constant) || Cur.is(tok::numeric_constant)))
+    return true;
+  return textsMerge(P, C);
 }
 
 /// Prints \p Toks; \p Spell gives the text of each token.

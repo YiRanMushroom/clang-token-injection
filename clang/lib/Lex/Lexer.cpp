@@ -4360,8 +4360,10 @@ LexStart:
     } else if (LangOpts.Digraphs && Char == '>') {
       Kind = tok::r_brace;                             // '%>' -> '}'
       CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
+      Result.setFlag(Token::IsDigraph);
     } else if (LangOpts.Digraphs && Char == ':') {
       CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
+      Result.setFlag(Token::IsDigraph);                // '%:', '%:%:', '%:@'
       Char = getCharAndSize(CurPtr, SizeTmp);
       if (Char == '%' && getCharAndSize(CurPtr+SizeTmp, SizeTmp2) == ':') {
         Kind = tok::hashhash;                          // '%:%:' -> '##'
@@ -4455,9 +4457,11 @@ LexStart:
 
       CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
       Kind = tok::l_square;
+      Result.setFlag(Token::IsDigraph);
     } else if (LangOpts.Digraphs && Char == '%') { // '<%' -> '{'
       CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
       Kind = tok::l_brace;
+      Result.setFlag(Token::IsDigraph);
     } else if (Char == '#' && /*Not a trigraph*/ SizeTmp == 1 &&
                lexEditorPlaceholder(Result, CurPtr)) {
       return true;
@@ -4529,6 +4533,7 @@ LexStart:
     if (LangOpts.Digraphs && Char == '>') {
       Kind = tok::r_square; // ':>' -> ']'
       CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
+      Result.setFlag(Token::IsDigraph);
     } else if (Char == ':') {
       Kind = tok::coloncolon;
       CurPtr = ConsumeChar(CurPtr, SizeTmp, Result);
