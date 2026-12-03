@@ -18,6 +18,7 @@
 #include "clang/AST/Attr.h"
 #include "clang/AST/CXXInheritance.h"
 #include "clang/AST/DeclBase.h"
+#include "clang/AST/DeclFriend.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/DeclarationName.h"
 #include "clang/AST/Expr.h"
@@ -503,6 +504,85 @@ CXXRecordDecl::setBases(CXXBaseSpecifier const * const *Bases,
   }
 
   data().IsParsingBaseSpecifiers = false;
+}
+
+// The design and the code follow the phase-0 spike S3 of this project (branch
+// spike/class-mutation, commit 8134ee660a7e).
+void CXXRecordDecl::recomputeDefinitionData(bool KeepExplicitAbstract) {
+  assert(hasDefinition() && isBeingDefined() && !isCompleteDefinition() &&
+         "only the definition data of an open class can be recomputed");
+  assert(!isLambda() && "lambda definition data is not recomputed");
+  ASTContext &C = getASTContext();
+  struct DefinitionData &DD = data();
+
+  // Copy the bases: setBases() deallocates the array. Whether a base's
+  // constructors are inherited is recomputed from the remaining
+  // using-declarations (Sema sets it in CheckInheritingConstructorUsingDecl).
+  SmallVector<CXXBaseSpecifier, 4> SavedBases(DD.bases().begin(),
+                                              DD.bases().end());
+  for (CXXBaseSpecifier &B : SavedBases)
+    B.setInheritConstructors(false);
+  for (Decl *D : decls()) {
+    auto *UD = dyn_cast<UsingDecl>(D);
+    if (!UD || UD->getDeclName().getNameKind() !=
+                   DeclarationName::CXXConstructorName)
+      continue;
+    const Type *Src = UD->getQualifier().getAsType();
+    if (!Src)
+      continue;
+    for (CXXBaseSpecifier &B : SavedBases)
+      if (C.hasSameUnqualifiedType(B.getType(), QualType(Src, 0)))
+        B.setInheritConstructors(true);
+  }
+
+  // Reset every bit of CXXRecordDeclDefinitionBits.def to its initial value.
+  bool HLSLBuiltin = DD.IsHLSLBuiltinRecord;
+  {
+    struct DefinitionData Fresh(this);
+#define FIELD(Name, Width, Merge) DD.Name = Fresh.Name;
+#include "clang/AST/CXXRecordDeclDefinitionBits.def"
+  }
+  DD.IsHLSLBuiltinRecord = HLSLBuiltin;
+  DD.IsParsingBaseSpecifiers = false;
+  DD.HasODRHash = false;
+  DD.ODRHash = 0;
+  DD.Conversions.get(C).clear();
+  DD.VisibleConversions.get(C).clear();
+  DD.ComputedVisibleConversions = false;
+  if (!DD.VBases.isOffset() && DD.NumVBases > 0)
+    C.Deallocate(DD.getVBases());
+  DD.VBases = nullptr;
+  DD.NumVBases = 0;
+  DD.FirstFriend = nullptr;
+
+  // RecordDecl bits that setBases() and addedMember() set before completion
+  // (ActOnFields sets the others when the class is completed).
+  setHasObjectMember(false);
+  setHasVolatileMember(false);
+  setArgPassingRestrictions(RecordArgPassingKind::CanPassInRegs);
+  setHasUninitializedExplicitInitFields(false);
+
+  // Replay in the order of the original parse: bases, then members.
+  if (!SavedBases.empty()) {
+    SmallVector<const CXXBaseSpecifier *, 4> BasePtrs;
+    for (const CXXBaseSpecifier &B : SavedBases)
+      BasePtrs.push_back(&B);
+    setBases(BasePtrs.data(), BasePtrs.size());
+  }
+  for (Decl *D : decls()) {
+    addedMember(D);
+    if (auto *FD = dyn_cast<FriendDecl>(D)) {
+      FD->NextFriend = nullptr;
+      pushFriendDecl(FD);
+    }
+    // Abstract comes from FunctionDecl::setIsPureVirtual, not addedMember.
+    if (auto *MD = dyn_cast<CXXMethodDecl>(D); MD && MD->isPureVirtual())
+      markedVirtualFunctionPure();
+  }
+  // No FieldDecl index is stale: getFieldIndex() is asked only of the fields
+  // of a complete class (record layout, initialization, constant evaluation).
+  if (KeepExplicitAbstract)
+    markAbstract();
 }
 
 unsigned CXXRecordDecl::getODRHash() const {
