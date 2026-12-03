@@ -47,6 +47,7 @@ add_clang_library(clangSema
   SemaClassMutation.cpp
   SemaCodeComplete.cpp
   SemaConcept.cpp
+  SemaConstevalOnly.cpp
   SemaConsumer.cpp
   SemaCoroutine.cpp
   SemaCUDA.cpp
