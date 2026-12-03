@@ -16,7 +16,9 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/DynamicRecursiveASTVisitor.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/ExprCXX.h"
 #include "clang/AST/FormatString.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/ParentMapContext.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/StmtVisitor.h"
@@ -1441,6 +1443,8 @@ namespace {
 // track uses of variables (aka DeclRefExprs).
 using DeclUseList = SmallVector<const DeclRefExpr *, 1>;
 
+class DeclUseTracker;
+
 // Convenience typedef.
 using FixItList = SmallVector<FixItHint, 4>;
 } // namespace
@@ -1522,8 +1526,10 @@ public:
 
   /// Returns a fixit that would fix the current gadget according to
   /// the current strategy. Returns std::nullopt if the fix cannot be produced;
-  /// returns an empty list if no fixes are necessary.
-  virtual std::optional<FixItList> getFixits(const FixitStrategy &) const {
+  /// returns an empty list if no fixes are necessary. The tracker gives the
+  /// claimed uses as written (DeclUseTracker::getUseAsWritten).
+  virtual std::optional<FixItList> getFixits(const FixitStrategy &,
+                                             const DeclUseTracker &) const {
     return std::nullopt;
   }
 
@@ -1542,6 +1548,25 @@ public:
 static bool isSupportedVariable(const DeclRefExpr &Node) {
   const Decl *D = Node.getDecl();
   return D != nullptr && isa<VarDecl>(D);
+}
+
+// C++26 splices. A use of a variable can be written as a splice `[: r :]`
+// that designates it: a CXXSpliceExpr whose semantic expression is the
+// DeclRefExpr, which is located at the `[:` token only. Gadgets match and
+// claim the DeclRefExpr through splices (getVarRef here; IgnoreParenImpCasts
+// and the other Ignore* helpers look through splices already). A fix-it that
+// rewrites a use rewrites the use as written (DeclUseTracker::
+// getUseAsWritten, getUseText): it inserts after, or copies the text of, the
+// whole splice. That is sound: the splice still designates the variable after
+// its type changes, and the splice operand is a constant expression, so a copy
+// of the splice text (`++[: r :]` -> `([: r :] = [: r :].subspan(1)).data()`)
+// designates the same variable again. The variable's name would not: it may
+// be hidden at the use, and a splice need not mention it.
+
+/// The DeclRefExpr that \p E is, as written or as the expression a resolved
+/// splice designates; null if \p E is something else.
+static const DeclRefExpr *getVarRef(const Expr *E) {
+  return dyn_cast<DeclRefExpr>(IgnoreSplices(E));
 }
 
 // Returns true for RecordDecl of type std::unique_ptr<T[]>
@@ -1925,7 +1950,7 @@ public:
   DeclUseList getClaimedVarUseSites() const override {
     // If the constructor call is of the form `std::span{var, n}`, `var` is
     // considered an unsafe variable.
-    if (auto *DRE = dyn_cast<DeclRefExpr>(Ctor->getArg(0))) {
+    if (auto *DRE = getVarRef(Ctor->getArg(0))) {
       if (isa<VarDecl>(DRE->getDecl()))
         return {DRE};
     }
@@ -1990,7 +2015,7 @@ public:
   DeclUseList getClaimedVarUseSites() const override {
     // If the constructor call is of the form `std::string_view{var, n}`, `var`
     // is considered an unsafe variable.
-    if (auto *DRE = dyn_cast<DeclRefExpr>(Ctor->getArg(0))) {
+    if (auto *DRE = getVarRef(Ctor->getArg(0))) {
       if (isa<VarDecl>(DRE->getDecl()))
         return {DRE};
     }
@@ -2138,7 +2163,7 @@ public:
   }
 
   virtual std::optional<FixItList>
-  getFixits(const FixitStrategy &S) const override;
+  getFixits(const FixitStrategy &S, const DeclUseTracker &) const override;
   SourceLocation getSourceLoc() const override {
     return PtrInitRHS->getBeginLoc();
   }
@@ -2188,12 +2213,9 @@ public:
           !isSupportedVariable(*RHSRef)) {
         return;
       }
-      const auto *LHS = BO->getLHS();
-      if (const auto *LHSRef = dyn_cast<DeclRefExpr>(LHS);
-          !LHSRef || !hasPointerType(*LHSRef) ||
-          !isSupportedVariable(*LHSRef)) {
+      const auto *LHS = getVarRef(BO->getLHS());
+      if (!LHS || !hasPointerType(*LHS) || !isSupportedVariable(*LHS))
         return;
-      }
       MatchResult R;
       R.addNode(PointerAssignLHSTag, DynTypedNode::create(*LHS));
       R.addNode(PointerAssignRHSTag, DynTypedNode::create(*RHS));
@@ -2203,7 +2225,7 @@ public:
   }
 
   virtual std::optional<FixItList>
-  getFixits(const FixitStrategy &S) const override;
+  getFixits(const FixitStrategy &S, const DeclUseTracker &) const override;
   SourceLocation getSourceLoc() const override { return PtrLHS->getBeginLoc(); }
 
   virtual DeclUseList getClaimedVarUseSites() const override {
@@ -2253,12 +2275,9 @@ public:
           !isSupportedVariable(*RHSRef)) {
         return;
       }
-      const auto *LHS = BO->getLHS();
-      if (const auto *LHSRef = dyn_cast<DeclRefExpr>(LHS);
-          !LHSRef || !hasPointerType(*LHSRef) ||
-          !isSupportedVariable(*LHSRef)) {
+      const auto *LHS = getVarRef(BO->getLHS());
+      if (!LHS || !hasPointerType(*LHS) || !isSupportedVariable(*LHS))
         return;
-      }
       MatchResult R;
       R.addNode(PointerAssignLHSTag, DynTypedNode::create(*LHS));
       R.addNode(PointerAssignRHSTag, DynTypedNode::create(*RHS));
@@ -2268,7 +2287,7 @@ public:
   }
 
   virtual std::optional<FixItList>
-  getFixits(const FixitStrategy &S) const override;
+  getFixits(const FixitStrategy &S, const DeclUseTracker &) const override;
   SourceLocation getSourceLoc() const override { return PtrLHS->getBeginLoc(); }
 
   virtual DeclUseList getClaimedVarUseSites() const override {
@@ -2749,7 +2768,7 @@ public:
   }
 
   virtual std::optional<FixItList>
-  getFixits(const FixitStrategy &S) const override;
+  getFixits(const FixitStrategy &S, const DeclUseTracker &) const override;
   SourceLocation getSourceLoc() const override { return Node->getBeginLoc(); }
 
   virtual DeclUseList getClaimedVarUseSites() const override {
@@ -2799,7 +2818,7 @@ public:
   }
 
   virtual std::optional<FixItList>
-  getFixits(const FixitStrategy &S) const override;
+  getFixits(const FixitStrategy &S, const DeclUseTracker &) const override;
   SourceLocation getSourceLoc() const override { return Node->getBeginLoc(); }
 
   virtual DeclUseList getClaimedVarUseSites() const override { return {Node}; }
@@ -2849,7 +2868,7 @@ public:
   }
 
   virtual std::optional<FixItList>
-  getFixits(const FixitStrategy &S) const override;
+  getFixits(const FixitStrategy &S, const DeclUseTracker &) const override;
   SourceLocation getSourceLoc() const override { return Op->getBeginLoc(); }
 };
 
@@ -2898,7 +2917,7 @@ public:
   }
 
   virtual std::optional<FixItList>
-  getFixits(const FixitStrategy &) const override;
+  getFixits(const FixitStrategy &, const DeclUseTracker &) const override;
   SourceLocation getSourceLoc() const override { return Node->getBeginLoc(); }
 
   virtual DeclUseList getClaimedVarUseSites() const override {
@@ -2917,10 +2936,13 @@ namespace {
 class DeclUseTracker {
   using UseSetTy = llvm::SmallPtrSet<const DeclRefExpr *, 16>;
   using DefMapTy = llvm::DenseMap<const VarDecl *, const DeclStmt *>;
+  using WrittenMapTy = llvm::DenseMap<const DeclRefExpr *, const Expr *>;
 
   // Allocate on the heap for easier move.
   std::unique_ptr<UseSetTy> Uses{std::make_unique<UseSetTy>()};
   DefMapTy Defs{};
+  // The outermost splice that writes a DeclRefExpr (see getVarRef).
+  WrittenMapTy WrittenAs{};
 
 public:
   DeclUseTracker() = default;
@@ -2931,6 +2953,19 @@ public:
 
   // Start tracking a freshly discovered DRE.
   void discoverUse(const DeclRefExpr *DRE) { Uses->insert(DRE); }
+
+  // Record the splice \p SE as the use as written of its DeclRefExpr. Splices
+  // are discovered before what they designate, so the outermost one is kept.
+  void discoverSplice(const CXXSpliceBaseExpr *SE) {
+    if (const DeclRefExpr *DRE = getVarRef(SE))
+      WrittenAs.try_emplace(DRE, SE);
+  }
+
+  // The use \p DRE as written: its outermost splice, or \p DRE itself. Its
+  // range is the extent of the use in the source.
+  const Expr *getUseAsWritten(const DeclRefExpr *DRE) const {
+    return WrittenAs.lookup_or(DRE, DRE);
+  }
 
   // Stop tracking the DRE as it's been fully figured out.
   void claimUse(const DeclRefExpr *DRE) {
@@ -3009,7 +3044,7 @@ public:
       const auto *UO = dyn_cast<UnaryOperator>(E->IgnoreImpCasts());
       if (!UO || UO->getOpcode() != UO_PreInc)
         return;
-      const auto *DRE = dyn_cast<DeclRefExpr>(UO->getSubExpr());
+      const auto *DRE = getVarRef(UO->getSubExpr());
       if (!DRE || !isSupportedVariable(*DRE))
         return;
       MatchResult R;
@@ -3020,11 +3055,11 @@ public:
   }
 
   virtual std::optional<FixItList>
-  getFixits(const FixitStrategy &S) const override;
+  getFixits(const FixitStrategy &S, const DeclUseTracker &) const override;
   SourceLocation getSourceLoc() const override { return Node->getBeginLoc(); }
 
   virtual DeclUseList getClaimedVarUseSites() const override {
-    return {dyn_cast<DeclRefExpr>(Node->getSubExpr())};
+    return {getVarRef(Node->getSubExpr())};
   }
 };
 
@@ -3061,7 +3096,7 @@ public:
       const auto *BO = dyn_cast<BinaryOperator>(E->IgnoreImpCasts());
       if (!BO || BO->getOpcode() != BO_AddAssign)
         return;
-      const auto *DRE = dyn_cast<DeclRefExpr>(BO->getLHS());
+      const auto *DRE = getVarRef(BO->getLHS());
       if (!DRE || !hasPointerType(*DRE) || !isSupportedVariable(*DRE))
         return;
       MatchResult R;
@@ -3073,11 +3108,11 @@ public:
   }
 
   virtual std::optional<FixItList>
-  getFixits(const FixitStrategy &S) const override;
+  getFixits(const FixitStrategy &S, const DeclUseTracker &) const override;
   SourceLocation getSourceLoc() const override { return Node->getBeginLoc(); }
 
   virtual DeclUseList getClaimedVarUseSites() const override {
-    return {dyn_cast<DeclRefExpr>(Node->getLHS())};
+    return {getVarRef(Node->getLHS())};
   }
 };
 
@@ -3152,7 +3187,7 @@ public:
   }
 
   virtual std::optional<FixItList>
-  getFixits(const FixitStrategy &s) const final;
+  getFixits(const FixitStrategy &s, const DeclUseTracker &) const final;
   SourceLocation getSourceLoc() const override {
     return DerefOp->getBeginLoc();
   }
@@ -3220,6 +3255,8 @@ public:
     Results = {};                                                              \
   }
 #include "clang/Analysis/Analyses/UnsafeBufferUsageGadgets.def"
+    if (const auto *SE = dyn_cast<CXXSpliceBaseExpr>(S))
+      Tracker.discoverSplice(SE);
     // In parallel, match all DeclRefExprs so that to find out
     // whether there are any uncovered by gadgets.
     if (auto *DRE = findDeclRefExpr(S); DRE) {
@@ -3398,7 +3435,8 @@ bool clang::internal::anyConflict(const SmallVectorImpl<FixItHint> &FixIts,
 }
 
 std::optional<FixItList>
-PtrToPtrAssignmentGadget::getFixits(const FixitStrategy &S) const {
+PtrToPtrAssignmentGadget::getFixits(const FixitStrategy &S,
+                                    const DeclUseTracker &) const {
   const auto *LeftVD = cast<VarDecl>(PtrLHS->getDecl());
   const auto *RightVD = cast<VarDecl>(PtrRHS->getDecl());
   switch (S.lookup(LeftVD)) {
@@ -3417,12 +3455,25 @@ PtrToPtrAssignmentGadget::getFixits(const FixitStrategy &S) const {
   return std::nullopt;
 }
 
-/// \returns fixit that adds .data() call after \DRE.
+/// \returns fixit that adds .data() call after the use \p Use (as written).
 static inline std::optional<FixItList> createDataFixit(const ASTContext &Ctx,
-                                                       const DeclRefExpr *DRE);
+                                                       const Expr *Use);
+
+/// The text that designates the variable of the use \p Use (as written) in a
+/// fix-it: the name for a DeclRefExpr, the source text of a splice.
+static std::optional<std::string> getUseText(const Expr *Use,
+                                             const ASTContext &Ctx) {
+  if (const auto *DRE = dyn_cast<DeclRefExpr>(Use))
+    return DRE->getDecl()->getName().str();
+  if (std::optional<StringRef> Text =
+          getExprText(Use, Ctx.getSourceManager(), Ctx.getLangOpts()))
+    return Text->str();
+  return std::nullopt;
+}
 
 std::optional<FixItList>
-CArrayToPtrAssignmentGadget::getFixits(const FixitStrategy &S) const {
+CArrayToPtrAssignmentGadget::getFixits(const FixitStrategy &S,
+                                       const DeclUseTracker &Tracker) const {
   const auto *LeftVD = cast<VarDecl>(PtrLHS->getDecl());
   const auto *RightVD = cast<VarDecl>(PtrRHS->getDecl());
   // TLDR: Implementing fixits for non-Wontfix strategy on both LHS and RHS is
@@ -3447,14 +3498,16 @@ CArrayToPtrAssignmentGadget::getFixits(const FixitStrategy &S) const {
     }
   } else if (S.lookup(LeftVD) == FixitStrategy::Kind::Wontfix) {
     if (S.lookup(RightVD) == FixitStrategy::Kind::Array) {
-      return createDataFixit(RightVD->getASTContext(), PtrRHS);
+      return createDataFixit(RightVD->getASTContext(),
+                             Tracker.getUseAsWritten(PtrRHS));
     }
   }
   return std::nullopt;
 }
 
 std::optional<FixItList>
-PointerInitGadget::getFixits(const FixitStrategy &S) const {
+PointerInitGadget::getFixits(const FixitStrategy &S,
+                             const DeclUseTracker &) const {
   const auto *LeftVD = PtrInitLHS;
   const auto *RightVD = cast<VarDecl>(PtrInitRHS->getDecl());
   switch (S.lookup(LeftVD)) {
@@ -3484,7 +3537,8 @@ static bool isNonNegativeIntegerExpr(const Expr *Expr, const VarDecl *VD,
 }
 
 std::optional<FixItList>
-ULCArraySubscriptGadget::getFixits(const FixitStrategy &S) const {
+ULCArraySubscriptGadget::getFixits(const FixitStrategy &S,
+                                   const DeclUseTracker &) const {
   if (const auto *DRE =
           dyn_cast<DeclRefExpr>(Node->getBase()->IgnoreImpCasts()))
     if (const auto *VD = dyn_cast<VarDecl>(DRE->getDecl())) {
@@ -3512,16 +3566,17 @@ ULCArraySubscriptGadget::getFixits(const FixitStrategy &S) const {
 }
 
 static std::optional<FixItList> // forward declaration
-fixUPCAddressofArraySubscriptWithSpan(const UnaryOperator *Node);
+fixUPCAddressofArraySubscriptWithSpan(const UnaryOperator *Node,
+                                      const DeclUseTracker &Tracker);
 
-std::optional<FixItList>
-UPCAddressofArraySubscriptGadget::getFixits(const FixitStrategy &S) const {
+std::optional<FixItList> UPCAddressofArraySubscriptGadget::getFixits(
+    const FixitStrategy &S, const DeclUseTracker &Tracker) const {
   auto DREs = getClaimedVarUseSites();
   const auto *VD = cast<VarDecl>(DREs.front()->getDecl());
 
   switch (S.lookup(VD)) {
   case FixitStrategy::Kind::Span:
-    return fixUPCAddressofArraySubscriptWithSpan(Node);
+    return fixUPCAddressofArraySubscriptWithSpan(Node, Tracker);
   case FixitStrategy::Kind::Wontfix:
   case FixitStrategy::Kind::Iterator:
   case FixitStrategy::Kind::Array:
@@ -3631,7 +3686,8 @@ getSpanTypeText(StringRef EltTyText,
 }
 
 std::optional<FixItList>
-DerefSimplePtrArithFixableGadget::getFixits(const FixitStrategy &s) const {
+DerefSimplePtrArithFixableGadget::getFixits(const FixitStrategy &s,
+                                            const DeclUseTracker &) const {
   const VarDecl *VD = dyn_cast<VarDecl>(BaseDeclRefExpr->getDecl());
 
   if (VD && s.lookup(VD) == FixitStrategy::Kind::Span) {
@@ -3694,7 +3750,8 @@ DerefSimplePtrArithFixableGadget::getFixits(const FixitStrategy &s) const {
 }
 
 std::optional<FixItList>
-PointerDereferenceGadget::getFixits(const FixitStrategy &S) const {
+PointerDereferenceGadget::getFixits(const FixitStrategy &S,
+                                    const DeclUseTracker &Tracker) const {
   const VarDecl *VD = cast<VarDecl>(BaseDeclRefExpr->getDecl());
   switch (S.lookup(VD)) {
   case FixitStrategy::Kind::Span: {
@@ -3705,8 +3762,8 @@ PointerDereferenceGadget::getFixits(const FixitStrategy &S) const {
     CharSourceRange derefRange = clang::CharSourceRange::getCharRange(
         Op->getBeginLoc(), Op->getBeginLoc().getLocWithOffset(1));
     // Inserts the [0]
-    if (auto LocPastOperand =
-            getPastLoc(BaseDeclRefExpr, SM, Ctx.getLangOpts())) {
+    if (auto LocPastOperand = getPastLoc(
+            Tracker.getUseAsWritten(BaseDeclRefExpr), SM, Ctx.getLangOpts())) {
       return FixItList{{FixItHint::CreateRemoval(derefRange),
                         FixItHint::CreateInsertion(*LocPastOperand, "[0]")}};
     }
@@ -3725,11 +3782,11 @@ PointerDereferenceGadget::getFixits(const FixitStrategy &S) const {
 }
 
 static inline std::optional<FixItList> createDataFixit(const ASTContext &Ctx,
-                                                       const DeclRefExpr *DRE) {
+                                                       const Expr *Use) {
   const SourceManager &SM = Ctx.getSourceManager();
-  // Inserts the .data() after the DRE
+  // Inserts the .data() after the use
   std::optional<SourceLocation> EndOfOperand =
-      getPastLoc(DRE, SM, Ctx.getLangOpts());
+      getPastLoc(Use, SM, Ctx.getLangOpts());
 
   if (EndOfOperand)
     return FixItList{{FixItHint::CreateInsertion(*EndOfOperand, ".data()")}};
@@ -3740,12 +3797,13 @@ static inline std::optional<FixItList> createDataFixit(const ASTContext &Ctx,
 // Generates fix-its replacing an expression of the form UPC(DRE) with
 // `DRE.data()`
 std::optional<FixItList>
-UPCStandalonePointerGadget::getFixits(const FixitStrategy &S) const {
+UPCStandalonePointerGadget::getFixits(const FixitStrategy &S,
+                                      const DeclUseTracker &Tracker) const {
   const auto VD = cast<VarDecl>(Node->getDecl());
   switch (S.lookup(VD)) {
   case FixitStrategy::Kind::Array:
   case FixitStrategy::Kind::Span: {
-    return createDataFixit(VD->getASTContext(), Node);
+    return createDataFixit(VD->getASTContext(), Tracker.getUseAsWritten(Node));
     // FIXME: Points inside a macro expansion.
     break;
   }
@@ -3762,7 +3820,8 @@ UPCStandalonePointerGadget::getFixits(const FixitStrategy &S) const {
 // Generates fix-its replacing an expression of the form `&DRE[e]` with
 // `&DRE.data()[e]`:
 static std::optional<FixItList>
-fixUPCAddressofArraySubscriptWithSpan(const UnaryOperator *Node) {
+fixUPCAddressofArraySubscriptWithSpan(const UnaryOperator *Node,
+                                      const DeclUseTracker &Tracker) {
   const auto *ArraySub = cast<ArraySubscriptExpr>(Node->getSubExpr());
   const auto *DRE = cast<DeclRefExpr>(ArraySub->getBase()->IgnoreImpCasts());
   // FIXME: this `getASTContext` call is costly, we should pass the
@@ -3777,7 +3836,8 @@ fixUPCAddressofArraySubscriptWithSpan(const UnaryOperator *Node) {
   if (auto ICE = Idx->getIntegerConstantExpr(Ctx))
     if ((*ICE).isZero())
       IdxIsLitZero = true;
-  std::optional<StringRef> DreString = getExprText(DRE, SM, LangOpts);
+  std::optional<StringRef> DreString =
+      getExprText(Tracker.getUseAsWritten(DRE), SM, LangOpts);
   if (!DreString)
     return std::nullopt;
 
@@ -3797,7 +3857,8 @@ fixUPCAddressofArraySubscriptWithSpan(const UnaryOperator *Node) {
 }
 
 std::optional<FixItList>
-UUCAddAssignGadget::getFixits(const FixitStrategy &S) const {
+UUCAddAssignGadget::getFixits(const FixitStrategy &S,
+                              const DeclUseTracker &Tracker) const {
   DeclUseList DREs = getClaimedVarUseSites();
 
   if (DREs.size() != 1)
@@ -3808,16 +3869,19 @@ UUCAddAssignGadget::getFixits(const FixitStrategy &S) const {
       FixItList Fixes;
 
       const Stmt *AddAssignNode = Node;
-      StringRef varName = VD->getName();
       const ASTContext &Ctx = VD->getASTContext();
 
       if (!isNonNegativeIntegerExpr(Offset, VD, Ctx))
+        return std::nullopt;
+      std::optional<std::string> VarText =
+          getUseText(Tracker.getUseAsWritten(DREs.front()), Ctx);
+      if (!VarText)
         return std::nullopt;
 
       // To transform UUC(p += n) to UUC(p = p.subspan(..)):
       bool NotParenExpr =
           (Offset->IgnoreParens()->getBeginLoc() == Offset->getBeginLoc());
-      std::string SS = varName.str() + " = " + varName.str() + ".subspan";
+      std::string SS = *VarText + " = " + *VarText + ".subspan";
       if (NotParenExpr)
         SS += "(";
 
@@ -3829,9 +3893,14 @@ UUCAddAssignGadget::getFixits(const FixitStrategy &S) const {
       Fixes.push_back(FixItHint::CreateReplacement(
           SourceRange(AddAssignNode->getBeginLoc(), Node->getOperatorLoc()),
           SS));
-      if (NotParenExpr)
-        Fixes.push_back(FixItHint::CreateInsertion(
-            Offset->getEndLoc().getLocWithOffset(1), ")"));
+      if (NotParenExpr) {
+        // After the last token of the offset (which may be a splice's `:]`).
+        std::optional<SourceLocation> PastOffset =
+            getPastLoc(Offset, Ctx.getSourceManager(), Ctx.getLangOpts());
+        if (!PastOffset)
+          return std::nullopt;
+        Fixes.push_back(FixItHint::CreateInsertion(*PastOffset, ")"));
+      }
       return Fixes;
     }
   }
@@ -3839,7 +3908,8 @@ UUCAddAssignGadget::getFixits(const FixitStrategy &S) const {
 }
 
 std::optional<FixItList>
-UPCPreIncrementGadget::getFixits(const FixitStrategy &S) const {
+UPCPreIncrementGadget::getFixits(const FixitStrategy &S,
+                                 const DeclUseTracker &Tracker) const {
   DeclUseList DREs = getClaimedVarUseSites();
 
   if (DREs.size() != 1)
@@ -3849,12 +3919,14 @@ UPCPreIncrementGadget::getFixits(const FixitStrategy &S) const {
     if (S.lookup(VD) == FixitStrategy::Kind::Span) {
       FixItList Fixes;
       std::stringstream SS;
-      StringRef varName = VD->getName();
       const ASTContext &Ctx = VD->getASTContext();
+      std::optional<std::string> VarText =
+          getUseText(Tracker.getUseAsWritten(DREs.front()), Ctx);
+      if (!VarText)
+        return std::nullopt;
 
       // To transform UPC(++p) to UPC((p = p.subspan(1)).data()):
-      SS << "(" << varName.data() << " = " << varName.data()
-         << ".subspan(1)).data()";
+      SS << "(" << *VarText << " = " << *VarText << ".subspan(1)).data()";
       std::optional<SourceLocation> PreIncLocation =
           getEndCharLoc(Node, Ctx.getSourceManager(), Ctx.getLangOpts());
       if (!PreIncLocation)
@@ -3942,7 +4014,7 @@ FixVarInitializerWithSpan(const Expr *Init, ASTContext &Ctx,
     // casts, where `&` is the built-in operator, the extent is 1.
     if (auto AddrOfExpr = dyn_cast<UnaryOperator>(Init->IgnoreImpCasts()))
       if (AddrOfExpr->getOpcode() == UnaryOperatorKind::UO_AddrOf &&
-          isa_and_present<DeclRefExpr>(AddrOfExpr->getSubExpr()))
+          getVarRef(AddrOfExpr->getSubExpr()))
         ExtentText = One;
     // TODO: we can handle more cases, e.g., `&a[0]`, `&a`, `std::addressof`,
     // and explicit casting, etc. etc.
@@ -4582,7 +4654,7 @@ getFixIts(FixableGadgetSets &FixablesForAllVars, const FixitStrategy &S,
       continue;
     }
     for (const auto &F : Fixables) {
-      std::optional<FixItList> Fixits = F->getFixits(S);
+      std::optional<FixItList> Fixits = F->getFixits(S, Tracker);
 
       if (Fixits) {
         FixItsForVariable[VD].insert(FixItsForVariable[VD].end(),
