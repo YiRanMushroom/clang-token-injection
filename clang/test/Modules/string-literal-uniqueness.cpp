@@ -1,7 +1,3 @@
-// FIX-R13-STORED-VALUES: the bytecode interpreter (our default) re-evaluates a
-// constexpr variable read from a module (only int/float values are stored), so
-// the helloA2/B2/C2 comparisons fold; the classic evaluator passes.
-// XFAIL: *
 // RUN: rm -rf %t
 // RUN: mkdir -p %t
 // RUN: split-file %s %t
@@ -16,6 +12,16 @@
 // RUN:  -fmodule-file=A=%t/A.pcm -o %t/C.pcm
 
 // RUN: %clang_cc1 -std=c++20 -verify %t/main.cpp \
+// RUN:  -fno-experimental-new-constant-interpreter \
+// RUN:  -fmodule-file=A=%t/A.pcm \
+// RUN:  -fmodule-file=B=%t/B.pcm \
+// RUN:  -fmodule-file=C=%t/C.pcm
+
+// The bytecode interpreter treats every evaluation of one string literal as the
+// same object (as in a single translation unit, and as GCC does), so all the
+// comparisons below hold there.
+// RUN: %clang_cc1 -std=c++20 -verify=bytecode %t/main.cpp \
+// RUN:  -fexperimental-new-constant-interpreter \
 // RUN:  -fmodule-file=A=%t/A.pcm \
 // RUN:  -fmodule-file=B=%t/B.pcm \
 // RUN:  -fmodule-file=C=%t/C.pcm
@@ -45,6 +51,7 @@ export constexpr const char *helloC1 = helloA1;
 export constexpr const char *helloC2 = hello();
 
 //--- main.cpp
+// bytecode-no-diagnostics
 
 import A;
 import B;

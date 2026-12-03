@@ -8696,6 +8696,8 @@ def err_reflect_overload_set : Error<
   "cannot take the reflection of an overload set">;
 def err_reflect_nttp : Error<
   "cannot take the reflection of a non-type template parameter">;
+def err_reflect_block_scope_extern : Error<
+  "cannot take the reflection of a block-scope extern %0">;
 def err_reflect_init_capture : Error<
   "cannot take the reflection of a local entity declared by init-capture">;
 def err_reflect_local_requires_param : Error<
@@ -8721,6 +8723,9 @@ def err_splice_member_reference : Error<
   "splice of non-static member %0 must be the operand of '&' or the "
   "right-hand side of a member access">;
 def err_splice_unnamed_bit_field : Error<"cannot splice an unnamed bit-field">;
+def err_splice_anon_union_member : Error<
+  "cannot splice member %0 of an anonymous union that is not a member of a "
+  "named class">;
 def err_splice_intervening_lambda : Error<
   "splice of local entity %0 for which there is an intervening lambda "
   "expression">;

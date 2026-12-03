@@ -9772,6 +9772,8 @@ static bool requiresParensToAddCast(const Expr *E) {
   case Stmt::ParenExprClass:
   case Stmt::StringLiteralClass:
   case Stmt::UnaryOperatorClass:
+  case Stmt::CXXSpliceExprClass:
+  case Stmt::CXXMemberSpliceExprClass:
     return false;
   default:
     return true;
@@ -11919,7 +11921,8 @@ void CheckFreeArgumentsOnLvalue(Sema &S, const std::string &CalleeName,
 
 void CheckFreeArgumentsAddressof(Sema &S, const std::string &CalleeName,
                                  const UnaryOperator *UnaryExpr) {
-  if (const auto *Lvalue = dyn_cast<DeclRefExpr>(UnaryExpr->getSubExpr())) {
+  const Expr *Sub = IgnoreSplices(UnaryExpr->getSubExpr());
+  if (const auto *Lvalue = dyn_cast<DeclRefExpr>(Sub)) {
     const Decl *D = Lvalue->getDecl();
     if (const auto *DD = dyn_cast<DeclaratorDecl>(D)) {
       if (!DD->getType()->isReferenceType())
@@ -11927,7 +11930,7 @@ void CheckFreeArgumentsAddressof(Sema &S, const std::string &CalleeName,
     }
   }
 
-  if (const auto *Lvalue = dyn_cast<MemberExpr>(UnaryExpr->getSubExpr()))
+  if (const auto *Lvalue = dyn_cast<MemberExpr>(Sub))
     return CheckFreeArgumentsOnLvalue(S, CalleeName, UnaryExpr,
                                       Lvalue->getMemberDecl());
 }
@@ -14774,7 +14777,7 @@ void Sema::DiagnoseAlwaysNonNullPointer(Expr *E,
     if (UO->getOpcode() != UO_AddrOf)
       return;
     IsAddressOf = true;
-    E = UO->getSubExpr();
+    E = IgnoreSplices(UO->getSubExpr());
   }
 
   if (IsAddressOf) {
@@ -16894,7 +16897,8 @@ void Sema::DiagnoseSelfMove(const Expr *LHSExpr, const Expr *RHSExpr,
     return;
 
   const DeclRefExpr *LHSDeclRef = dyn_cast<DeclRefExpr>(LHSExpr);
-  const DeclRefExpr *RHSDeclRef = dyn_cast<DeclRefExpr>(RHSExpr);
+  const DeclRefExpr *RHSDeclRef =
+      dyn_cast<DeclRefExpr>(IgnoreSplices(RHSExpr));
 
   // Two DeclRefExpr's, check that the decls are the same.
   if (LHSDeclRef && RHSDeclRef) {

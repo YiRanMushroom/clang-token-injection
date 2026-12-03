@@ -3115,11 +3115,12 @@ QualType Expr::findBoundMemberType(const Expr *expr) {
 }
 
 Expr *Expr::IgnoreImpCasts() {
-  return IgnoreExprNodes(this, IgnoreImplicitCastsSingleStep);
+  return IgnoreExprNodes(this, IgnoreImplicitCastsSingleStep,
+                         IgnoreSplicesSingleStep);
 }
 
 Expr *Expr::IgnoreCasts() {
-  return IgnoreExprNodes(this, IgnoreCastsSingleStep);
+  return IgnoreExprNodes(this, IgnoreCastsSingleStep, IgnoreSplicesSingleStep);
 }
 
 Expr *Expr::IgnoreImplicit() {

@@ -15,9 +15,11 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/NestedNameSpecifier.h"
+#include "clang/AST/SpliceSpecifier.h"
 #include "clang/Basic/PartialDiagnostic.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/Lookup.h"
+#include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TypoCorrection.h"
 #include "llvm/ADT/STLExtras.h"
@@ -304,8 +306,9 @@ bool Sema::isAcceptableNestedNameSpecifier(const NamedDecl *SD,
 
   SD = SD->getUnderlyingDecl();
 
-  // Namespace and namespace aliases are fine.
-  if (isa<NamespaceDecl>(SD))
+  // Namespace and namespace aliases are fine (a dependent alias, C++26, is
+  // its own underlying declaration).
+  if (isa<NamespaceDecl, NamespaceAliasDecl>(SD))
     return true;
 
   if (!isa<TypeDecl>(SD))
@@ -691,6 +694,18 @@ bool Sema::BuildCXXNestedNameSpecifier(Scope *S, NestedNameSpecInfo &IdInfo,
     }
 
     if (NamespaceAliasDecl *Alias = dyn_cast<NamespaceAliasDecl>(SD)) {
+      // C++26: an alias of a dependent splice (in a template) is that splice,
+      // written at the alias name: the dependent splice qualifier, rebuilt
+      // at instantiation. (Such an alias is local to a function template,
+      // so it is the first component.)
+      if (Alias->isDependentAlias() && SS.isEmpty()) {
+        SpliceSpecifier *Target = Alias->getDependentTarget();
+        SpliceSpecifier *Use = SpliceSpecifier::Create(
+            Context, IdInfo.IdentifierLoc, Target->getOperand(),
+            IdInfo.IdentifierLoc, /*TemplateArgs=*/nullptr);
+        return Reflection().BuildSpliceScopeSpecifier(
+            SS, /*TemplateKWLoc=*/SourceLocation(), Use, IdInfo.CCLoc);
+      }
       SS.Extend(Context, Alias, IdInfo.IdentifierLoc, IdInfo.CCLoc);
       return false;
     }

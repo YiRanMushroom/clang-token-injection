@@ -18,6 +18,7 @@
 #include "clang/AST/ASTUnresolvedSet.h"
 #include "clang/AST/AbstractTypeWriter.h"
 #include "clang/AST/Attr.h"
+#include "clang/AST/ConstevalOnly.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclBase.h"
 #include "clang/AST/DeclCXX.h"
@@ -34,6 +35,7 @@
 #include "clang/AST/OpenACCClause.h"
 #include "clang/AST/OpenMPClause.h"
 #include "clang/AST/RawCommentList.h"
+#include "clang/AST/Reflection.h"
 #include "clang/AST/TemplateName.h"
 #include "clang/AST/Type.h"
 #include "clang/AST/TypeLoc.h"
@@ -7692,6 +7694,82 @@ void ASTRecordWriter::AddCXXDefinitionData(const CXXRecordDecl *D) {
   }
 }
 
+/// Whether \p V refers to an object whose identity is an expression: an lvalue
+/// whose base is a string literal, a compound literal or a temporary of a
+/// constant evaluation (or an address-of-label difference). A stored copy
+/// cannot keep that identity: each value read back would refer to its own copy
+/// of the expression, so two variables holding the same literal's address
+/// would no longer compare equal.
+static bool refersToExpressionObject(const APValue &V) {
+  switch (V.getKind()) {
+  case APValue::LValue:
+    return V.getLValueBase().is<const Expr *>();
+  case APValue::AddrLabelDiff:
+    return true;
+  case APValue::Vector:
+    for (unsigned I = 0, N = V.getVectorLength(); I != N; ++I)
+      if (refersToExpressionObject(V.getVectorElt(I)))
+        return true;
+    return false;
+  case APValue::Array:
+    for (unsigned I = 0, N = V.getArrayInitializedElts(); I != N; ++I)
+      if (refersToExpressionObject(V.getArrayInitializedElt(I)))
+        return true;
+    return V.hasArrayFiller() && refersToExpressionObject(V.getArrayFiller());
+  case APValue::Struct:
+    for (unsigned I = 0, N = V.getStructNumBases(); I != N; ++I)
+      if (refersToExpressionObject(V.getStructBase(I)))
+        return true;
+    for (unsigned I = 0, N = V.getStructNumFields(); I != N; ++I)
+      if (refersToExpressionObject(V.getStructField(I)))
+        return true;
+    return false;
+  case APValue::Union:
+    return V.getUnionField() && refersToExpressionObject(V.getUnionValue());
+  case APValue::Reflection: {
+    const ReflectionValue &R = V.getReflection();
+    if (R.getKind() == ReflectionKind::Value ||
+        R.getKind() == ReflectionKind::Object)
+      return refersToExpressionObject(R.castAsConstant()->getValue());
+    return false;
+  }
+  default:
+    return false;
+  }
+}
+
+/// Whether the evaluated value \p V of a variable of type \p T is stored in the
+/// AST file, so that a reader takes it instead of evaluating the initializer
+/// again: integer and floating-point values (as always), and values with a
+/// reflection constituent (P2996): evaluating those again would run without
+/// Sema and at another point of the program, where a reflection query answers
+/// differently or cannot run at all. Not a value that refers to an
+/// expression's object (refersToExpressionObject) or that has a token sequence
+/// constituent, which the APValue serialization cannot represent yet (token
+/// injection, T6-SEQ). Other values are evaluated again by the reader, as
+/// upstream does; storing them too needs the bytecode interpreter to register a
+/// non-scalar stored value for an earlier declaration of the variable
+/// (Compiler::registerRedecl), see FIX-R13-STORED-VALUES.
+static bool shouldStoreEvaluatedValue(const ASTContext &Ctx, const APValue &V,
+                                      QualType T) {
+  if (V.isInt() || V.isFloat())
+    return true;
+  if (V.isAbsent() || refersToExpressionObject(V))
+    return false;
+  bool HasReflection = false, HasTokenSequence = false;
+  visitConstevalOnlyConstituents(
+      Ctx, V, T, [&](const ConstevalOnlyConstituent &C) {
+        if (C.Kind == ConstevalOnlyKind::Reflection) {
+          HasReflection = true;
+          if (C.Value->getReflection().getKind() ==
+              ReflectionKind::TokenSequence)
+            HasTokenSequence = true;
+        }
+        return true;
+      });
+  return HasReflection && !HasTokenSequence;
+}
+
 void ASTRecordWriter::AddVarDeclInit(const VarDecl *VD) {
   const Expr *Init = VD->getInit();
   if (!Init) {
@@ -7707,9 +7785,13 @@ void ASTRecordWriter::AddVarDeclInit(const VarDecl *VD) {
     assert(ES->CheckedForSideEffects);
     Val |= (ES->HasConstantInitialization ? 2 : 0);
     Val |= (ES->HasConstantDestruction ? 4 : 0);
+    // If the initializer was evaluated, emit the value when a reader must take
+    // it instead of evaluating the initializer again
+    // (shouldStoreEvaluatedValue; VarDecl::evaluateValue and the bytecode
+    // interpreter take it).
     const APValue *Evaluated = VD->getEvaluatedValue();
-    // If the evaluated result is constant, emit it.
-    if (Evaluated && (Evaluated->isInt() || Evaluated->isFloat()))
+    if (Evaluated &&
+        shouldStoreEvaluatedValue(VD->getASTContext(), *Evaluated, VD->getType()))
       Val |= 8;
   }
   push_back(Val);

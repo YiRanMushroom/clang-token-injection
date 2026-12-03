@@ -13834,8 +13834,20 @@ ExprResult TreeTransform<Derived>::TransformCXXReflectExpr(CXXReflectExpr *E) {
   case CXXReflectExpr::OperandKind::Entity: {
     ReflectionValue R = E->getReflection();
     SourceRange Range = E->getOperandRange();
-    if (R.isNamespace())
-      return E;
+    if (R.isNamespace()) {
+      // A namespace alias local to a function template (C++26: possibly of a
+      // dependent splice) is replaced by its instantiation.
+      const auto *Alias = dyn_cast<NamespaceAliasDecl>(R.castAsNamespace());
+      if (!Alias || !Alias->getDeclContext()->isDependentContext())
+        return E;
+      auto *NewAlias = cast_or_null<NamedDecl>(getDerived().TransformDecl(
+          Range.getBegin(), const_cast<NamespaceAliasDecl *>(Alias)));
+      if (!NewAlias)
+        return ExprError();
+      return getSema().Reflection().BuildCXXReflectExpr(
+          E->getOperatorLoc(), Range, NewAlias, /*IsReflectionName=*/true,
+          /*IsQualified=*/false);
+    }
     if (R.isTemplate()) {
       NestedNameSpecifierLoc QualifierLoc;
       SourceLocation TemplateKWLoc;

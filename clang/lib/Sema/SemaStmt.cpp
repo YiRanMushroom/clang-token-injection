@@ -2029,6 +2029,13 @@ namespace {
       Visit(E->getSubExpr());
     }
 
+    void VisitCXXSpliceBaseExpr(CXXSpliceBaseExpr *E) {
+      if (Expr *Semantic = E->getSemanticExpr())
+        Visit(Semantic);
+      else
+        Simple = false;
+    }
+
     void VisitBinaryConditionalOperator(BinaryConditionalOperator *E) {
       Visit(E->getOpaqueValue()->getSourceExpr());
       Visit(E->getFalseExpr());
@@ -2981,7 +2988,7 @@ Sema::ForRangeBeginEndInfo Sema::BuildCXXForRangeBeginEndVars(
         BEFFailure == BEF_begin) {
       // If the range is being built from an array parameter, emit a
       // a diagnostic that it is being treated as a pointer.
-      if (DeclRefExpr *DRE = dyn_cast<DeclRefExpr>(Range)) {
+      if (auto *DRE = dyn_cast<DeclRefExpr>(IgnoreSplices(Range))) {
         if (ParmVarDecl *PVD = dyn_cast<ParmVarDecl>(DRE->getDecl())) {
           QualType ArrayTy = PVD->getOriginalType();
           QualType PointerTy = PVD->getType();

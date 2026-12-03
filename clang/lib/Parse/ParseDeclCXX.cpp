@@ -289,17 +289,12 @@ Decl *Parser::ParseNamespaceAlias(SourceLocation NamespaceLoc,
   if (SS.isEmpty() && Tok.is(tok::annot_splice)) {
     SpliceSpecifier *Splice = getSpliceAnnotation(Tok);
     ConsumeAnnotationToken();
-    NamespaceBaseDecl *Target = Actions.Reflection().BuildSpliceNamespace(
-        Splice, /*IsUsingDirective=*/false);
     DeclEnd = Tok.getLocation();
     if (ExpectAndConsume(tok::semi,
                          diag::err_expected_semi_after_namespace_name))
       SkipUntil(tok::semi);
-    if (!Target)
-      return nullptr;
     return Actions.ActOnNamespaceAliasDef(getCurScope(), NamespaceLoc, AliasLoc,
-                                          Alias, Target,
-                                          Splice->getSourceRange());
+                                          Alias, Splice);
   }
 
   if (Tok.isNot(tok::identifier)) {
@@ -729,6 +724,29 @@ Parser::DeclGroupPtrTy Parser::ParseUsingDeclaration(
             << TemplateId->Name->getName()
             << SourceRange(TemplateId->TemplateNameLoc, TemplateId->RAngleLoc);
       }
+    } else if (SS.isEmpty() &&
+               (Tok.isOneOf(tok::l_splice, tok::annot_splice) ||
+                (Tok.is(tok::kw_typename) &&
+                 NextToken().isOneOf(tok::l_splice, tok::annot_splice)))) {
+      // C++26: 'using enum [: r :];' (a splice-type-specifier), as GCC.
+      TryConsumeToken(tok::kw_typename);
+      if (TryAnnotateTypeOrScopeToken(ImplicitTypenameContext::Yes) ||
+          Tok.isNot(tok::annot_typename)) {
+        SkipUntil(tok::semi);
+        return nullptr;
+      }
+      TypeResult Type = getTypeAnnotation(Tok);
+      SourceRange Loc = Tok.getAnnotationRange();
+      ConsumeAnnotationToken();
+      if (Type.isInvalid()) {
+        SkipUntil(tok::semi);
+        return nullptr;
+      }
+      // The name is used only to diagnose a type that could not be formed,
+      // which a splice reports itself.
+      UED = Actions.ActOnUsingEnumDeclaration(
+          getCurScope(), AS, UsingLoc, UELoc, Loc,
+          Actions.getASTContext().Idents.get(""), Type.get(), SS);
     } else {
       Diag(Tok.getLocation(), diag::err_using_enum_expect_identifier)
           << Tok.is(tok::kw_enum);
@@ -1429,10 +1447,12 @@ bool Parser::MaybeParseTypeTransformTypeSpecifier(DeclSpec &DS) {
 
 TypeResult Parser::ParseBaseTypeSpecifier(SourceLocation &BaseLoc,
                                           SourceLocation &EndLocation) {
-  // Ignore attempts to use typename
+  // Ignore attempts to use typename. A C++26 splice-type-specifier may be
+  // written with it ('typename [: r :]').
   if (Tok.is(tok::kw_typename)) {
-    Diag(Tok, diag::err_expected_class_name_not_template)
-        << FixItHint::CreateRemoval(Tok.getLocation());
+    if (!NextToken().isOneOf(tok::l_splice, tok::annot_splice))
+      Diag(Tok, diag::err_expected_class_name_not_template)
+          << FixItHint::CreateRemoval(Tok.getLocation());
     ConsumeToken();
   }
 

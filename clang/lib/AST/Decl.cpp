@@ -1970,7 +1970,9 @@ NamedDecl *NamedDecl::getUnderlyingDeclImpl() {
   if (auto *AD = dyn_cast<ObjCCompatibleAliasDecl>(ND))
     return AD->getClassInterface();
 
-  if (auto *AD = dyn_cast<NamespaceAliasDecl>(ND))
+  // (A dependent alias has no namespace yet: it stands for itself.)
+  if (auto *AD = dyn_cast<NamespaceAliasDecl>(ND);
+      AD && !AD->isDependentAlias())
     return AD->getNamespace();
 
   return ND;
@@ -3391,9 +3393,10 @@ bool FunctionDecl::isImmediateEscalating() const {
   //  specifier,
   if (isLambdaCallOperator(this) && !isConsteval())
     return true;
-  // - a defaulted special member function that is not declared with the
-  // consteval specifier,
-  if (isDefaulted() && !isConsteval())
+  // - a defaulted function that is not user-provided and is not declared
+  // with the consteval specifier (CWG3153: not one defaulted after its first
+  // declaration, which is user-provided; as the GCC fork, cwg3153-2),
+  if (isDefaulted() && getCanonicalDecl()->isDefaulted() && !isConsteval())
     return true;
 
   if (auto *CD = dyn_cast<CXXConstructorDecl>(this);

@@ -21,6 +21,7 @@
 #include "clang/AST/DeclObjC.h"
 #include "clang/AST/DynamicRecursiveASTVisitor.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/ExprConcepts.h"
 #include "clang/AST/ExprObjC.h"
 #include "clang/AST/Type.h"
@@ -7626,16 +7627,16 @@ static void MaybeDecrementCount(
       return;
     else
       IsCompoundAssign = BO->isCompoundAssignmentOp();
-    LHS = dyn_cast<DeclRefExpr>(BO->getLHS());
+    LHS = dyn_cast<DeclRefExpr>(IgnoreSplices(BO->getLHS()));
   } else if (CXXOperatorCallExpr *COCE = dyn_cast<CXXOperatorCallExpr>(E)) {
     if (COCE->getOperator() != OO_Equal)
       return;
-    LHS = dyn_cast<DeclRefExpr>(COCE->getArg(0));
+    LHS = dyn_cast<DeclRefExpr>(IgnoreSplices(COCE->getArg(0)));
   } else if (UnaryOperator *UO = dyn_cast<UnaryOperator>(E)) {
     if (!UO->isIncrementDecrementOp())
       return;
     isIncrementDecrementUnaryOp = true;
-    LHS = dyn_cast<DeclRefExpr>(UO->getSubExpr());
+    LHS = dyn_cast<DeclRefExpr>(IgnoreSplices(UO->getSubExpr()));
   }
   if (!LHS)
     return;

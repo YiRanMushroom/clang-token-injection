@@ -458,9 +458,17 @@ const ParmVarDecl *meta::getMostRecentParmVarDecl(const ParmVarDecl *PVD) {
 
 // Declarations and members.
 
-bool meta::declarationHasType(const ValueDecl *VD) {
+bool meta::declarationHasType(MetaContext &Ctx, const ValueDecl *VD) {
   if (isa<CXXConstructorDecl, CXXDestructorDecl, BindingDecl>(VD))
     return false;
+  // A placeholder return type is deduced from the definition, instantiated if
+  // needed, as a use of the function would ([dcl.spec.auto.general]/12; the
+  // GCC fork does the same, type_of3). Without a definition the declaration
+  // has no type.
+  if (const auto *FD = dyn_cast<FunctionDecl>(VD);
+      FD && FD->getReturnType()->isUndeducedType())
+    if (MetaSema *Sema = Ctx.getMetaSema())
+      Sema->deduceReturnType(Ctx.getLoc(), const_cast<FunctionDecl *>(FD));
   return !VD->getType()->isUndeducedType();
 }
 

@@ -25,6 +25,7 @@
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/RecordLayout.h"
+#include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/StmtVisitor.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/AST/TypeOrdering.h"
@@ -51,6 +52,7 @@
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaProxy.h"
+#include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -13355,6 +13357,12 @@ Decl *Sema::ActOnUsingDirective(Scope *S, SourceLocation UsingLoc,
     Diag(IdentLoc, diag::err_expected_namespace_name) << SS.getRange();
     return nullptr;
   }
+  // A dependent alias names a dependent splice (as 'using namespace [:R:];').
+  if (auto *AD = dyn_cast<NamespaceAliasDecl>(R.getRepresentativeDecl());
+      AD && AD->isDependentAlias()) {
+    Diag(IdentLoc, diag::err_splice_dependent_using_directive);
+    return nullptr;
+  }
   return buildUsingDirective(*this, S, UsingLoc, NamespcLoc,
                              SS.getWithLocInContext(Context), IdentLoc,
                              R.getRepresentativeDecl(), AttrList);
@@ -14669,13 +14677,14 @@ Decl *Sema::ActOnAliasDeclaration(Scope *S, AccessSpecifier AS,
 }
 
 /// The namespace alias \p Alias of \p ND (a namespace or a namespace alias,
-/// found by name lookup or designated by a splice).
+/// found by name lookup or designated by a splice), or, with \p ND null, the
+/// dependent alias of the splice \p DependentTarget (C++26, in a template).
 static Decl *buildNamespaceAlias(Sema &SemaRef, Scope *S,
                                  SourceLocation NamespaceLoc,
                                  SourceLocation AliasLoc, IdentifierInfo *Alias,
                                  NestedNameSpecifierLoc Qualifier,
-                                 SourceLocation IdentLoc,
-                                 NamespaceBaseDecl *ND) {
+                                 SourceLocation IdentLoc, NamespaceBaseDecl *ND,
+                                 SpliceSpecifier *DependentTarget = nullptr) {
   DeclContext *CurContext = SemaRef.CurContext;
 
   // Check if we have a previous declaration with the same name.
@@ -14699,14 +14708,18 @@ static Decl *buildNamespaceAlias(Sema &SemaRef, Scope *S,
     NamedDecl *PrevDecl = PrevR.getRepresentativeDecl();
     if (NamespaceAliasDecl *AD = dyn_cast<NamespaceAliasDecl>(PrevDecl)) {
       // We already have an alias with the same name that points to the same
-      // namespace; check that it matches.
-      if (AD->getNamespace()->Equals(getNamespaceDecl(ND))) {
+      // namespace; check that it matches (a dependent one never does).
+      if (ND && !AD->isDependentAlias() &&
+          AD->getNamespace()->Equals(getNamespaceDecl(ND))) {
         Prev = AD;
       } else if (SemaRef.isVisible(PrevDecl)) {
         SemaRef.Diag(AliasLoc, diag::err_redefinition_different_namespace_alias)
             << Alias;
-        SemaRef.Diag(AD->getLocation(), diag::note_previous_namespace_alias)
-            << AD->getNamespace();
+        if (AD->isDependentAlias())
+          SemaRef.Diag(AD->getLocation(), diag::note_previous_definition);
+        else
+          SemaRef.Diag(AD->getLocation(), diag::note_previous_namespace_alias)
+              << AD->getNamespace();
         return nullptr;
       }
     } else if (SemaRef.isVisible(PrevDecl)) {
@@ -14719,12 +14732,18 @@ static Decl *buildNamespaceAlias(Sema &SemaRef, Scope *S,
     }
   }
 
-  // The use of a nested name specifier may trigger deprecation warnings.
-  SemaRef.DiagnoseUseOfDecl(ND, IdentLoc);
-
-  NamespaceAliasDecl *AliasDecl =
-      NamespaceAliasDecl::Create(SemaRef.Context, CurContext, NamespaceLoc,
-                                 AliasLoc, Alias, Qualifier, IdentLoc, ND);
+  NamespaceAliasDecl *AliasDecl;
+  if (ND) {
+    // The use of a nested name specifier may trigger deprecation warnings.
+    SemaRef.DiagnoseUseOfDecl(ND, IdentLoc);
+    AliasDecl =
+        NamespaceAliasDecl::Create(SemaRef.Context, CurContext, NamespaceLoc,
+                                   AliasLoc, Alias, Qualifier, IdentLoc, ND);
+  } else {
+    AliasDecl = NamespaceAliasDecl::CreateDependent(
+        SemaRef.Context, CurContext, NamespaceLoc, AliasLoc, Alias,
+        DependentTarget);
+  }
   if (Prev)
     AliasDecl->setPreviousDecl(Prev);
 
@@ -14753,20 +14772,34 @@ Decl *Sema::ActOnNamespaceAliasDef(Scope *S, SourceLocation NamespaceLoc,
   }
   assert(!R.isAmbiguous() && !R.empty());
   auto *ND = cast<NamespaceBaseDecl>(R.getRepresentativeDecl());
+  // An alias of a dependent alias is dependent on the same splice.
+  if (auto *AD = dyn_cast<NamespaceAliasDecl>(ND); AD && AD->isDependentAlias())
+    return buildNamespaceAlias(*this, S, NamespaceLoc, AliasLoc, Alias,
+                               NestedNameSpecifierLoc(), IdentLoc, nullptr,
+                               AD->getDependentTarget());
   return buildNamespaceAlias(*this, S, NamespaceLoc, AliasLoc, Alias,
                              SS.getWithLocInContext(Context), IdentLoc, ND);
 }
 
 // C++26 'namespace A = [: r :];': the splice designates the namespace (or
-// namespace alias) Target; nothing is looked up.
+// namespace alias); nothing is looked up. In a template, a dependent splice
+// makes a dependent alias.
 Decl *Sema::ActOnNamespaceAliasDef(Scope *S, SourceLocation NamespaceLoc,
                                    SourceLocation AliasLoc,
                                    IdentifierInfo *Alias,
-                                   NamespaceBaseDecl *Target,
-                                   SourceRange TargetRange) {
+                                   SpliceSpecifier *Target) {
+  Expr *Operand = Target->getOperand();
+  if (Operand->isTypeDependent() || Operand->isValueDependent())
+    return buildNamespaceAlias(*this, S, NamespaceLoc, AliasLoc, Alias,
+                               NestedNameSpecifierLoc(), Target->getBeginLoc(),
+                               nullptr, Target);
+  NamespaceBaseDecl *ND =
+      Reflection().BuildSpliceNamespace(Target, /*IsUsingDirective=*/false);
+  if (!ND)
+    return nullptr;
   return buildNamespaceAlias(*this, S, NamespaceLoc, AliasLoc, Alias,
-                             NestedNameSpecifierLoc(), TargetRange.getBegin(),
-                             Target);
+                             NestedNameSpecifierLoc(), Target->getBeginLoc(),
+                             ND);
 }
 
 namespace {

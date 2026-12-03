@@ -93,7 +93,7 @@ bool evaluateReturnTypeOf(MetaContext &Ctx, ReflectionValue R,
   if (const FunctionType *FT = getFunctionType(R)) {
     T = FT->getReturnType();
   } else if (const FunctionDecl *FD = getFunction(R);
-             FD && declarationHasType(FD)) {
+             FD && declarationHasType(Ctx, FD)) {
     T = FD->getReturnType();
   } else {
     return failExpectedReflection(

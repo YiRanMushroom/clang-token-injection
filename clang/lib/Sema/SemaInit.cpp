@@ -6671,7 +6671,7 @@ InitializationSequence::InitializationSequence(
 /// Tries to get a FunctionDecl out of `E`. If it succeeds and we can take the
 /// address of that function, this returns true. Otherwise, it returns false.
 static bool isExprAnUnaddressableFunction(Sema &S, const Expr *E) {
-  auto *DRE = dyn_cast<DeclRefExpr>(E);
+  auto *DRE = dyn_cast<DeclRefExpr>(IgnoreSplices(E));
   if (!DRE || !isa<FunctionDecl>(DRE->getDecl()))
     return false;
 
@@ -9182,7 +9182,8 @@ bool InitializationSequence::Diagnose(Sema &S,
   }
 
   case FK_AddressOfUnaddressableFunction: {
-    auto *FD = cast<FunctionDecl>(cast<DeclRefExpr>(OnlyArg)->getDecl());
+    auto *FD = cast<FunctionDecl>(
+        cast<DeclRefExpr>(IgnoreSplices(OnlyArg))->getDecl());
     S.checkAddressOfFunctionIsAvailable(FD, /*Complain=*/true,
                                         OnlyArg->getBeginLoc());
     break;

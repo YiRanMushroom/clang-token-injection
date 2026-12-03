@@ -17,6 +17,7 @@
 #include "PrimType.h"
 #include "Program.h"
 #include "clang/AST/Attr.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/DynamicRecursiveASTVisitor.h"
 #include "llvm/Support/SaveAndRestore.h"
 
@@ -2966,10 +2967,10 @@ bool Compiler<Emitter>::VisitUnaryExprOrTypeTraitExpr(
 
       // alignof decl is always accepted, even if it doesn't make sense: we
       // default to 1 in those cases.
-      if (const auto *DRE = dyn_cast<DeclRefExpr>(Arg))
+      if (const auto *DRE = dyn_cast<DeclRefExpr>(IgnoreSplices(Arg)))
         Size = ASTCtx.getDeclAlign(DRE->getDecl(),
                                    /*ForAlignOf=*/true);
-      else if (const auto *ME = dyn_cast<MemberExpr>(Arg))
+      else if (const auto *ME = dyn_cast<MemberExpr>(IgnoreSplices(Arg)))
         Size = ASTCtx.getDeclAlign(ME->getMemberDecl(),
                                    /*ForAlignOf=*/true);
       else
@@ -5989,6 +5990,22 @@ bool Compiler<Emitter>::visitDeclAndReturn(const VarDecl *VD, const Expr *Init,
   return VDScope.destroyLocals() && this->emitCheckAllocations(VD);
 }
 
+/// The value of \p VD that the AST file \p VD was read from holds, if any
+/// (ASTRecordWriter::AddVarDeclInit stores the evaluated values of
+/// initializers). Only for the initializing declaration itself: another
+/// declaration of the variable (an extern declaration of this translation
+/// unit, completed by a definition from a module) keeps evaluating the
+/// initializer as its own.
+static const APValue *storedValueFromASTFile(const VarDecl *VD) {
+  if (VD->getInitializingDeclaration() != VD || !VD->isFromASTFile())
+    return nullptr;
+  const EvaluatedStmt *ES = VD->getEvaluatedStmt();
+  if (!ES || !ES->WasEvaluated)
+    return nullptr;
+  const APValue &V = ES->Evaluated;
+  return V.isAbsent() || V.isIndeterminate() ? nullptr : &V;
+}
+
 template <class Emitter>
 VarCreationState Compiler<Emitter>::visitVarDecl(const VarDecl *VD,
                                                  const Expr *Init,
@@ -6035,6 +6052,28 @@ VarCreationState Compiler<Emitter>::visitVarDecl(const VarDecl *VD,
 
     if (!checkDecl())
       return false;
+
+    // A variable read from an AST file whose value the file holds
+    // (ASTRecordWriter::AddVarDeclInit) takes that value: the initializer is
+    // not evaluated again here, where it would run at another point of the
+    // program and without Sema (a reflection query in it, P2996, depends on
+    // both), as VarDecl::evaluateValue does not evaluate it again either.
+    if (const APValue *Stored = storedValueFromASTFile(VD)) {
+      if (VarT) {
+        if (!this->visitAPValue(*Stored, *VarT, Init))
+          return false;
+        return this->emitInitGlobal(*VarT, *GlobalIndex, VD);
+      }
+      if (!this->emitGetPtrGlobal(*GlobalIndex, Init))
+        return false;
+      if (!this->emitStartInit(Init))
+        return false;
+      if (!this->visitAPValueInitializer(*Stored, Init, VarTy))
+        return false;
+      if (!this->emitEndInit(Init))
+        return false;
+      return this->emitFinishInitGlobal(Init);
+    }
 
     if (VarT) {
       if (!this->visit(Init))
@@ -6216,7 +6255,7 @@ bool Compiler<Emitter>::visitWithSubstitutions(const FunctionDecl *Callee,
     if (This->getType()->isPointerType()) {
       // Nothing to do here, the evaluation will fail if the instance
       // pointer is used.
-    } else if (const auto *DRE = dyn_cast<DeclRefExpr>(This)) {
+    } else if (const auto *DRE = dyn_cast<DeclRefExpr>(IgnoreSplices(This))) {
       InitStack.push_back(InitLink::Decl(DRE->getDecl()));
     } else {
       assert(!canClassify(This->getType()));
@@ -6564,15 +6603,20 @@ bool Compiler<Emitter>::registerRedecl(const VarDecl *VD, const APValue &Val) {
   if (P.getGlobal(VD))
     return true;
 
+  // Only self-contained scalar values are registered here (ASTReader stores
+  // values of every kind): any other value may refer to declarations and
+  // needs an expression to build it from, so the variable takes it from the
+  // AST file when it is first used (visitVarDecl, storedValueFromASTFile).
+  if (!canClassify(VD->getType()) ||
+      !(Val.isInt() || Val.isFloat() || Val.isReflection()))
+    return true;
+
   UnsignedOrNone GlobalIndex =
       P.createGlobal(VD, /*Init=*/nullptr, /*IsConstexprUnknown=*/false,
                      /*CanBeExtern=*/false);
   if (!GlobalIndex) {
     llvm_unreachable("Why didn't that work?");
   }
-
-  assert(canClassify(VD->getType()) &&
-         "registerRedecl should only be called with primitive values");
 
   PrimType T = classifyPrim(VD->getType());
   if (!visitAPValue(Val, T, VD))
@@ -6921,7 +6965,7 @@ bool Compiler<Emitter>::VisitCallExpr(const CallExpr *E) {
     assert(HasRVO == Func->hasRVO());
 
     bool HasQualifier = false;
-    if (const auto *ME = dyn_cast<MemberExpr>(E->getCallee()))
+    if (const auto *ME = dyn_cast<MemberExpr>(IgnoreSplices(E->getCallee())))
       HasQualifier = ME->hasQualifier();
 
     bool IsVirtual = false;
@@ -7204,6 +7248,11 @@ static bool hasTrivialDefaultCtorParent(const FieldDecl *FD) {
 
 template <class Emitter> bool Compiler<Emitter>::refersToUnion(const Expr *E) {
   for (;;) {
+    if (const Expr *Sub = IgnoreSplices(E); Sub != E) {
+      E = Sub;
+      continue;
+    }
+
     if (const auto *ME = dyn_cast<MemberExpr>(E)) {
       if (const auto *FD = dyn_cast<FieldDecl>(ME->getMemberDecl());
           FD && FD->getParent()->isUnion() && hasTrivialDefaultCtorParent(FD))
@@ -8446,9 +8495,8 @@ bool Compiler<Emitter>::visitFunc(const FunctionDecl *F) {
 
 static uint32_t getBitWidth(const Expr *E) {
   assert(E->refersToBitField());
-  const auto *ME = cast<MemberExpr>(E);
-  const auto *FD = cast<FieldDecl>(ME->getMemberDecl());
-  return FD->getBitWidthValue();
+  // Through parentheses and resolved splices, as refersToBitField.
+  return E->getSourceBitField()->getBitWidthValue();
 }
 
 template <class Emitter>

@@ -25,6 +25,7 @@
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/ExprConcepts.h"
 #include "clang/AST/ExprObjC.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/Mangle.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/Basic/ABI.h"
@@ -5281,8 +5282,9 @@ static bool isParenthesizedADLCallee(const CallExpr *call) {
 
   // Must be parenthesized.  IgnoreParens() skips __extension__ nodes,
   // too, but for those to appear in the callee, it would have to be
-  // parenthesized.
-  if (callee == fn) return false;
+  // parenthesized.  A C++26 splice is not a parenthesis (and its lookup
+  // never uses ADL): '[: ^^g :](t)' mangles as 'cl', as GCC.
+  if (IgnoreSplices(callee) == fn) return false;
 
   // Must be an unresolved lookup.
   const UnresolvedLookupExpr *lookup = dyn_cast<UnresolvedLookupExpr>(fn);

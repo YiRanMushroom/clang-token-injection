@@ -70,6 +70,7 @@ class FunctionTemplateDecl;
 class IdentifierInfo;
 class MemberSpecializationInfo;
 class BaseUsingDecl;
+class SpliceSpecifier;
 class TemplateDecl;
 class TemplateParameterList;
 class UsingDecl;
@@ -3309,8 +3310,12 @@ class NamespaceAliasDecl : public NamespaceBaseDecl,
   NestedNameSpecifierLoc QualifierLoc;
 
   /// The Decl that this alias points to, either a NamespaceDecl or
-  /// a NamespaceAliasDecl.
+  /// a NamespaceAliasDecl; null for a dependent alias.
   NamespaceBaseDecl *Namespace;
+
+  /// C++26: in a template, the dependent splice the alias designates
+  /// ('namespace A = [: R :];'); the namespace is known once instantiated.
+  SpliceSpecifier *DependentTarget = nullptr;
 
   NamespaceAliasDecl(ASTContext &C, DeclContext *DC,
                      SourceLocation NamespaceLoc, SourceLocation AliasLoc,
@@ -3335,7 +3340,19 @@ public:
          NestedNameSpecifierLoc QualifierLoc, SourceLocation IdentLoc,
          NamespaceBaseDecl *Namespace);
 
+  /// An alias whose target is the dependent splice \p Target (C++26).
+  static NamespaceAliasDecl *CreateDependent(ASTContext &C, DeclContext *DC,
+                                             SourceLocation NamespaceLoc,
+                                             SourceLocation AliasLoc,
+                                             IdentifierInfo *Alias,
+                                             SpliceSpecifier *Target);
+
   static NamespaceAliasDecl *CreateDeserialized(ASTContext &C, GlobalDeclID ID);
+
+  /// Whether the target is a dependent splice: there is no namespace yet.
+  bool isDependentAlias() const { return DependentTarget; }
+  /// The dependent splice the alias designates (null if not dependent).
+  SpliceSpecifier *getDependentTarget() const { return DependentTarget; }
 
   using redecl_range = redeclarable_base::redecl_range;
   using redecl_iterator = redeclarable_base::redecl_iterator;
@@ -3363,8 +3380,11 @@ public:
     return QualifierLoc.getNestedNameSpecifier();
   }
 
-  /// Retrieve the namespace declaration aliased by this directive.
+  /// Retrieve the namespace declaration aliased by this directive (null for
+  /// a dependent alias).
   NamespaceDecl *getNamespace() {
+    if (!Namespace)
+      return nullptr;
     if (auto *AD = dyn_cast<NamespaceAliasDecl>(Namespace))
       return AD->getNamespace();
 
