@@ -11,9 +11,11 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/Reflection.h"
+#include "clang/AST/Type.h"
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/IdentifierTable.h"
 #include "clang/Basic/SourceManager.h"
+#include "clang/Basic/TargetInfo.h"
 #include "clang/Basic/TokenKinds.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
@@ -21,6 +23,7 @@
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/Format.h"
 #include "llvm/Support/raw_ostream.h"
 #include <algorithm>
 
@@ -33,7 +36,7 @@ TokenSequence::Buffer *TokenSequence::makeBuffer(const ASTContext &C,
   assert(A.size() + B.size() <= Capacity && "buffer too small");
   Token *Data = new (C) Token[Capacity];
   std::copy(B.begin(), B.end(), std::copy(A.begin(), A.end(), Data));
-  return new (C) Buffer{Data, unsigned(A.size() + B.size()), Capacity};
+  return new (C) Buffer{Data, unsigned(A.size() + B.size()), Capacity, &C};
 }
 
 const TokenSequence *TokenSequence::createEmpty(const ASTContext &C) {
@@ -222,22 +225,229 @@ std::string TokenSequence::getNumericLiteralKey(StringRef Spelling) {
          integerSuffixKey(Suffix);
 }
 
+namespace {
+/// An integer or floating literal: its value and the type [lex.icon] and
+/// [lex.fcon] give it (null for a user-defined literal, an extended floating
+/// type or an integer no standard type holds).
+struct NumericLiteral {
+  bool Valid = false;
+  bool IsFloat = false;
+  llvm::APInt Int;
+  std::optional<llvm::APFloat> Float;
+  QualType Type;
+  /// The ud-suffix of a user-defined integer literal (Valid is false).
+  std::string UDSuffix;
+};
+} // namespace
+
+/// The type of the integer literal of value \p V, written with \p Suffix
+/// (lowercase, standard) in radix \p Radix ([lex.icon] table 8); null if
+/// none holds it.
+static QualType integerLiteralType(const ASTContext &C, const llvm::APInt &V,
+                                   StringRef Suffix, unsigned Radix) {
+  bool U = Suffix.contains('u');
+  bool Z = Suffix.contains('z');
+  unsigned Long = Suffix.contains("ll") ? 2 : Suffix.contains('l') ? 1 : 0;
+  bool Decimal = Radix == 10;
+  SmallVector<QualType, 6> Candidates;
+  auto Add = [&](QualType S, QualType Uns) {
+    if (!U)
+      Candidates.push_back(S);
+    if (U || !Decimal)
+      Candidates.push_back(Uns);
+  };
+  if (Z) {
+    Add(C.getSignedSizeType(), C.getSizeType());
+  } else {
+    if (Long == 0)
+      Add(C.IntTy, C.UnsignedIntTy);
+    if (Long <= 1)
+      Add(C.LongTy, C.UnsignedLongTy);
+    Add(C.LongLongTy, C.UnsignedLongLongTy);
+  }
+  for (QualType T : Candidates) {
+    unsigned Width = C.getIntWidth(T);
+    bool Signed = T->isSignedIntegerType();
+    if (V.getActiveBits() <= (Signed ? Width - 1 : Width))
+      return T;
+  }
+  return QualType();
+}
+
+/// Analyzes the spelling of a numeric literal token.
+static NumericLiteral analyzeNumericLiteral(const ASTContext &C,
+                                            StringRef Spelling) {
+  NumericLiteral L;
+  std::string Str;
+  for (char Ch : Spelling)
+    if (Ch != '\'')
+      Str += Ch;
+  StringRef R(Str);
+  bool Hex = R.starts_with_insensitive("0x");
+  bool Bin = R.starts_with_insensitive("0b");
+  size_t DigitsBegin = Hex || Bin ? 2 : 0, I = DigitsBegin;
+  auto IsDigit = [&](char Ch) { return Hex ? isHexDigit(Ch) : isDigit(Ch); };
+  while (I < R.size() && IsDigit(R[I]))
+    ++I;
+  if (!Bin) {
+    if (I < R.size() && R[I] == '.') {
+      L.IsFloat = true;
+      for (++I; I < R.size() && IsDigit(R[I]);)
+        ++I;
+    }
+    if (I < R.size() && toLowercase(R[I]) == (Hex ? 'p' : 'e')) {
+      size_t J = I + 1;
+      if (J < R.size() && (R[J] == '+' || R[J] == '-'))
+        ++J;
+      if (J < R.size() && isDigit(R[J])) {
+        L.IsFloat = true;
+        for (I = J; I < R.size() && isDigit(R[I]);)
+          ++I;
+      }
+    }
+  }
+  StringRef Num = R.substr(0, I), Suffix = R.substr(I);
+  if (Num.size() <= DigitsBegin || Num == ".")
+    return L;
+  std::string S = Suffix.lower();
+  if (L.IsFloat) {
+    QualType T = S.empty()  ? C.DoubleTy
+                 : S == "f" ? C.FloatTy
+                 : S == "l" ? C.LongDoubleTy
+                            : QualType();
+    if (T.isNull())
+      return L;
+    llvm::APFloat F(C.getFloatTypeSemantics(T));
+    auto Status = F.convertFromString(Num, llvm::APFloat::rmNearestTiesToEven);
+    if (!Status) {
+      llvm::consumeError(Status.takeError());
+      return L;
+    }
+    L.Float = F;
+    L.Type = T;
+    L.Valid = true;
+    return L;
+  }
+  unsigned Radix = Hex                               ? 16
+                   : Bin                             ? 2
+                   : Num.size() > 1 && Num[0] == '0' ? 8
+                                                     : 10;
+  if (Num.substr(DigitsBegin).getAsInteger(Radix, L.Int))
+    return L;
+  // u, l, ll, z and their combinations, in either order ([lex.icon]).
+  static constexpr StringRef Standard[] = {"",    "u",   "l", "ul", "lu", "ll",
+                                           "ull", "llu", "z", "uz", "zu"};
+  if (!Suffix.empty() && Suffix[0] == '_') {
+    L.UDSuffix = Suffix.str();
+    return L;
+  }
+  if (!llvm::is_contained(Standard, StringRef(S)) || Suffix.contains("lL") ||
+      Suffix.contains("Ll"))
+    return L;
+  L.Type = integerLiteralType(C, L.Int, S, Radix);
+  L.Valid = !L.Type.isNull();
+  return L;
+}
+
+/// The suffix GCC prints for a literal of type \p T.
+static StringRef literalSuffix(const ASTContext &C, QualType T) {
+  T = C.getCanonicalType(T);
+  if (const auto *BT = T->getAs<BuiltinType>()) {
+    switch (BT->getKind()) {
+    case BuiltinType::UInt:
+      return "u";
+    case BuiltinType::Long:
+      return "l";
+    case BuiltinType::ULong:
+      return "ul";
+    case BuiltinType::LongLong:
+      return "ll";
+    case BuiltinType::ULongLong:
+      return "ull";
+    case BuiltinType::Float:
+      return "f";
+    case BuiltinType::LongDouble:
+      return "l";
+    default:
+      break;
+    }
+  }
+  return "";
+}
+
+/// A floating value as GCC prints it: as many significant digits as the type
+/// needs to round-trip (max_digits10), trailing zeros dropped, one digit kept
+/// after the point; an exponent without leading zeros (1.5e+0,
+/// 1.0000000000000001e-1); zero as 0.0.
+static void printFloatLikeGCC(raw_ostream &OS, const llvm::APFloat &F) {
+  if (F.isZero()) {
+    OS << (F.isNegative() ? "-0.0" : "0.0");
+    return;
+  }
+  unsigned Precision = llvm::APFloat::semanticsPrecision(F.getSemantics());
+  // max_digits10 = ceil(1 + p * log10(2)).
+  unsigned Digits = 1 + (Precision * 30103 + 99999) / 100000;
+  SmallString<64> Str;
+  F.toString(Str, Digits, /*FormatMaxPadding=*/0, /*TruncateZero=*/true);
+  for (char &Ch : Str)
+    if (Ch == 'E')
+      Ch = 'e';
+  OS << Str;
+}
+
+/// Prints the integer or floating literal token spelled \p Spelling as GCC
+/// does (a user-defined integer literal: its value and its ud-suffix); false
+/// if GCC's form would not lex as the same token (an extended floating type,
+/// a user-defined floating literal): then the spelling is the text.
+static bool printNumericLiteral(raw_ostream &OS, const ASTContext &C,
+                                StringRef Spelling) {
+  NumericLiteral L = analyzeNumericLiteral(C, Spelling);
+  if (!L.UDSuffix.empty()) {
+    OS << llvm::toString(L.Int, 10, /*Signed=*/false) << L.UDSuffix;
+    return true;
+  }
+  if (!L.Valid)
+    return false;
+  if (L.IsFloat)
+    printFloatLikeGCC(OS, *L.Float);
+  else
+    OS << llvm::toString(L.Int, 10, /*Signed=*/false);
+  OS << literalSuffix(C, L.Type);
+  return true;
+}
+
 static void profileBound(llvm::FoldingSetNodeID &ID, const ConstantExpr *CE) {
   ID.AddPointer(
       CE->getType().getCanonicalType().getUnqualifiedType().getAsOpaquePtr());
   CE->getAPValueResult().Profile(ID);
 }
 
-/// What identifies a token that is not an annotation.
-static std::string tokenKey(const Token &T) {
+/// What identifies a token that is not an annotation: a numeric literal of a
+/// standard type its type and value, another one (user-defined, extended
+/// floating type) the key of its spelling, others their spelling.
+static std::string tokenKey(const ASTContext &C, const Token &T) {
   StringRef S = TokenSequence::spelling(T);
-  if (T.is(tok::numeric_constant))
+  if (T.is(tok::numeric_constant)) {
+    NumericLiteral L = analyzeNumericLiteral(C, S);
+    if (L.Valid) {
+      std::string K;
+      llvm::raw_string_ostream OS(K);
+      OS << (L.IsFloat ? "f" : "i") << L.Type.getCanonicalType().getAsString()
+         << '|';
+      if (L.IsFloat)
+        OS << llvm::toString(L.Float->bitcastToAPInt(), 16, false);
+      else
+        OS << llvm::toString(L.Int, 10, false);
+      return K;
+    }
     if (std::string K = TokenSequence::getNumericLiteralKey(S); !K.empty())
       return K;
+  }
   return ("s" + S).str();
 }
 
-bool TokenSequence::tokensEqual(const Token &A, const Token &B) {
+bool TokenSequence::tokensEqual(const ASTContext &C, const Token &A,
+                                const Token &B) {
   if (A.getKind() != B.getKind())
     return false;
   if (A.isAnnotation()) {
@@ -252,7 +462,7 @@ bool TokenSequence::tokensEqual(const Token &A, const Token &B) {
   }
   if (spelling(A) == spelling(B))
     return true;
-  return A.is(tok::numeric_constant) && tokenKey(A) == tokenKey(B);
+  return A.is(tok::numeric_constant) && tokenKey(C, A) == tokenKey(C, B);
 }
 
 bool TokenSequence::isIdentical(const TokenSequence &Other) const {
@@ -262,7 +472,7 @@ bool TokenSequence::isIdentical(const TokenSequence &Other) const {
     return false;
   ArrayRef<Token> A = tokens(), B = Other.tokens();
   for (unsigned I = 0; I != Size; ++I)
-    if (!tokensEqual(A[I], B[I]))
+    if (!tokensEqual(*Buf->Ctx, A[I], B[I]))
       return false;
   return true;
 }
@@ -276,7 +486,7 @@ void TokenSequence::Profile(llvm::FoldingSetNodeID &ID) const {
     else if (T.isAnnotation())
       ID.AddPointer(T.getAnnotationValue());
     else
-      ID.AddString(tokenKey(T));
+      ID.AddString(tokenKey(*Buf->Ctx, T));
   }
 }
 
@@ -350,13 +560,34 @@ void TokenSequence::print(raw_ostream &OS, const ASTContext &C) const {
     llvm::raw_string_ostream TOS(Text);
     if (const ConstantExpr *CE = getBoundValue(T)) {
       APValue V = CE->getAPValueResult();
-      if (V.isReflection())
+      QualType Ty = CE->getType();
+      if (V.isReflection()) {
         V.getReflection().print(TOS, C);
-      else
-        V.printPretty(TOS, C, CE->getType());
+      } else if (V.isFloat()) {
+        // As GCC: 1.5e+0, 1.5e+0f.
+        printFloatLikeGCC(TOS, V.getFloat());
+        TOS << literalSuffix(C, Ty);
+      } else if (V.isInt() && Ty->isCharType()) {
+        // A char as a character literal ('a'), as GCC.
+        TOS << '\'';
+        char Ch = static_cast<char>(V.getInt().getExtValue());
+        if (Ch == '\'' || Ch == '\\')
+          TOS << '\\' << Ch;
+        else if (isPrintable(Ch))
+          TOS << Ch;
+        else
+          TOS << '\\' << llvm::format("%03o", static_cast<unsigned char>(Ch));
+        TOS << '\'';
+      } else {
+        V.printPretty(TOS, C, Ty);
+      }
+    } else if (T.is(tok::numeric_constant) &&
+               printNumericLiteral(TOS, C, spelling(T))) {
+      // Printed by type and value.
     } else if (T.isAnnotation()) {
       TOS << '<' << tok::getTokenName(T.getKind()) << '>';
-    } else if (StringRef S = spelling(T); !S.empty() || T.getLocation().isInvalid()) {
+    } else if (StringRef S = spelling(T);
+               !S.empty() || T.getLocation().isInvalid()) {
       TOS << S;
     } else {
       // A token whose kind does not give its spelling (tok::unknown: the
