@@ -427,8 +427,17 @@ static bool pushLValue(InterpState &S, CodePtr OpPC, const APValue &V,
       return false;
     Index = Lookup();
   }
-  if (!Index)
+  if (!Index) {
+    // A variable the compiler does not evaluate (one not usable in constant
+    // expressions, e.g. a non-const global) is referred to through an opaque
+    // pointer (Compiler::visitDeclRef, emitDummyPtr); extract designates it
+    // the same way, so the result compares equal to its address.
+    if (VD && V.getLValuePath().empty() && !V.isLValueOnePastTheEnd()) {
+      S.Stk.push<Pointer>(DeclOrExpr(VD));
+      return true;
+    }
     return false;
+  }
 
   S.Stk.push<Pointer>(S.P.getPtrGlobal(*Index));
   QualType T = VD ? VD->getType() : E->getType();
