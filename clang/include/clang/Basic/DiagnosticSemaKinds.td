@@ -8733,6 +8733,22 @@ def err_member_splice_not_derived : Error<
   "%0 is not a member of %1 or of one of its base classes">;
 def err_splice_scope_unsupported : Error<
   "splice in a nested-name-specifier is not supported yet">;
+def err_base_splice_not_derived : Error<
+  "splice designates a direct base class of %0, but %1 is not derived from %0">;
+def err_splice_type_kind : Error<
+  "cannot splice a %0 reflection as a type">;
+def err_splice_namespace_kind : Error<
+  "cannot splice a %0 reflection as a namespace">;
+def err_splice_scope_kind : Error<
+  "cannot splice a %0 reflection in a nested-name-specifier">;
+def err_splice_global_namespace : Error<
+  "cannot splice the global namespace in a "
+  "%select{namespace alias definition|using-directive}0">;
+def err_splice_dependent_using_directive : Error<
+  "splice in a using-directive cannot be dependent">;
+def err_splice_template_argument : Error<
+  "unparenthesized splice expression cannot be used as a template argument">;
+def err_splice_unsupported : Error<"%0 is not supported yet">;
 def err_static_illegal_in_new : Error<
   "the 'static' modifier for the array size is not legal in new expressions">;
 def err_array_new_needs_size : Error<
