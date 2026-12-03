@@ -18,19 +18,18 @@
 #error "<meta> is only available when -freflection is enabled"
 #else
 
-
-namespace std {
-namespace meta {
-
-using info = decltype(^^int);
-
-/// \return \c true if \p __r represents an entity whose underlying entity is a type; \c false otherwise.
-consteval bool is_type(info __r) {
-    return __builtin_meta_is_type(__r);
-}
-
-} // namespace meta
-} // namespace std
+// One header per group of metafunctions (see clang/AST/MetaGroups.def).
+#include <__meta/core.h>
+#include <__meta/names.h>
+#include <__meta/predicates.h>
+#include <__meta/members.h>
+#include <__meta/access.h>
+#include <__meta/types.h>
+#include <__meta/substitute.h>
+#include <__meta/define.h>
+#include <__meta/params.h>
+#include <__meta/annotations.h>
+#include <__meta/diag.h>
 
 #endif
 

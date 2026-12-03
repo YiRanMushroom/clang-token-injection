@@ -365,6 +365,20 @@ set(cxx_files
   cxx/module.modulemap
 )
 
+set(cxx_meta_files
+  cxx/__meta/core.h
+  cxx/__meta/names.h
+  cxx/__meta/predicates.h
+  cxx/__meta/members.h
+  cxx/__meta/access.h
+  cxx/__meta/types.h
+  cxx/__meta/substitute.h
+  cxx/__meta/define.h
+  cxx/__meta/params.h
+  cxx/__meta/annotations.h
+  cxx/__meta/diag.h
+)
+
 set(cuda_wrapper_files
   cuda_wrappers/algorithm
   cuda_wrappers/cmath
@@ -486,7 +500,7 @@ endfunction(clang_generate_header)
 
 
 # Copy header files from the source directory to the build directory
-foreach( f ${files} ${cxx_files} ${cuda_wrapper_files} ${cuda_wrapper_bits_files}
+foreach( f ${files} ${cxx_files} ${cxx_meta_files} ${cuda_wrapper_files} ${cuda_wrapper_bits_files}
            ${cuda_wrapper_utility_files} ${ppc_wrapper_files} ${openmp_wrapper_files}
            ${zos_wrapper_files} ${hlsl_files} ${llvm_libc_wrapper_files}
            ${llvm_offload_wrapper_files} ${gpu_hip_wrapper_files})
@@ -602,7 +616,7 @@ add_dependencies("clang-resource-headers"
                  "utility-resource-headers")
 
 # Core/common headers
-add_header_target("core-resource-headers" "${core_files};${cxx_files}")
+add_header_target("core-resource-headers" "${core_files};${cxx_files};${cxx_meta_files}")
 add_header_target("arm-common-resource-headers" "${arm_common_files};${arm_common_generated_files}")
 
 # Architecture/platform specific targets
@@ -648,6 +662,11 @@ install(
 install(
   FILES ${cxx_files}
   DESTINATION ${header_install_dir}/cxx
+  COMPONENT clang-resource-headers)
+
+install(
+  FILES ${cxx_meta_files}
+  DESTINATION ${header_install_dir}/cxx/__meta
   COMPONENT clang-resource-headers)
 
 install(
