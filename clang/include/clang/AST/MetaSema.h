@@ -97,6 +97,11 @@ public:
   virtual void ensureInstantiationOfExceptionSpec(SourceLocation Loc,
                                                   FunctionDecl *FD) = 0;
 
+  /// Deduces the placeholder return type of \p FD from its definition,
+  /// instantiating it if needed, as a use of the function would. Leaves the
+  /// type undeduced (no diagnostic) when there is no definition.
+  virtual void deduceReturnType(SourceLocation Loc, FunctionDecl *FD) = 0;
+
   //===--------------------------------------------------------------------===//
   // G3: members, scopes and templates
   //===--------------------------------------------------------------------===//

@@ -51,6 +51,7 @@ public:
   void diagnoseAt(SourceLocation Loc, const PartialDiagnostic &PD) override;
 
   // G2 (SemaMetaPredicates.cpp).
+  void deduceReturnType(SourceLocation Loc, FunctionDecl *FD) override;
   void ensureInstantiationOfExceptionSpec(SourceLocation Loc,
                                           FunctionDecl *FD) override;
 
