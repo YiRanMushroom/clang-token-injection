@@ -1175,6 +1175,9 @@ public:
   const Expr *VisitParenExpr(const ParenExpr *E) {
     return Visit(E->getSubExpr());
   }
+  const Expr *VisitCXXSpliceBaseExpr(const CXXSpliceBaseExpr *E) {
+    return Visit(E->getSemanticExpr());
+  }
   const Expr *VisitUnaryAddrOf(const UnaryOperator *E) {
     return Visit(E->getSubExpr());
   }
@@ -1822,6 +1825,10 @@ LValue CodeGenFunction::EmitLValueHelper(const Expr *E,
   }
   case Expr::ParenExprClass:
     return EmitLValue(cast<ParenExpr>(E)->getSubExpr(), IsKnownNonNull);
+  case Expr::CXXSpliceExprClass:
+  case Expr::CXXMemberSpliceExprClass:
+    return EmitLValue(cast<CXXSpliceBaseExpr>(E)->getSemanticExpr(),
+                      IsKnownNonNull);
   case Expr::GenericSelectionExprClass:
     return EmitLValue(cast<GenericSelectionExpr>(E)->getResultExpr(),
                       IsKnownNonNull);
@@ -5002,6 +5009,9 @@ struct StructFieldAccess
   }
   const Expr *VisitParenExpr(const ParenExpr *E) {
     return Visit(E->getSubExpr());
+  }
+  const Expr *VisitCXXSpliceBaseExpr(const CXXSpliceBaseExpr *E) {
+    return Visit(E->getSemanticExpr());
   }
 };
 

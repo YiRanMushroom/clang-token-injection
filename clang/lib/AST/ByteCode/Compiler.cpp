@@ -1369,6 +1369,12 @@ bool Compiler<Emitter>::VisitParenExpr(const ParenExpr *E) {
   return this->delegate(E->getSubExpr());
 }
 
+// A resolved splice is its semantic form.
+template <class Emitter>
+bool Compiler<Emitter>::VisitCXXSpliceBaseExpr(const CXXSpliceBaseExpr *E) {
+  return this->delegate(E->getSemanticExpr());
+}
+
 template <class Emitter>
 bool Compiler<Emitter>::VisitBinaryOperator(const BinaryOperator *E) {
   // Need short-circuiting for these.

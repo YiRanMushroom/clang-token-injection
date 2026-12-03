@@ -1148,10 +1148,12 @@ public:
   /// Subclasses may override this routine to provide different behavior.
   QualType RebuildDecltypeType(Expr *Underlying, SourceLocation Loc);
 
-  /// Build a new C++26 type splice.
-  QualType RebuildReflectionSpliceType(SourceLocation TypenameKWLoc,
+  /// Build a new C++26 type splice, pushing its source information onto
+  /// \p TLB.
+  QualType RebuildReflectionSpliceType(TypeLocBuilder &TLB,
+                                       SourceLocation TypenameKWLoc,
                                        SpliceSpecifier *Splice) {
-    return SemaRef.Reflection().BuildReflectionSpliceType(TypenameKWLoc,
+    return SemaRef.Reflection().BuildReflectionSpliceType(TLB, TypenameKWLoc,
                                                           Splice);
   }
 
@@ -7262,7 +7264,8 @@ QualType TreeTransform<Derived>::TransformTypeOfType(TypeLocBuilder &TLB,
 }
 
 // A type splice is rebuilt from its transformed splice-specifier: once the
-// operand is no longer dependent, it becomes sugar for the designated type.
+// operand is no longer dependent, it becomes sugar for the designated type
+// (or the placeholder for class template argument deduction).
 template <typename Derived>
 QualType
 TreeTransform<Derived>::TransformReflectionSpliceType(TypeLocBuilder &TLB,
@@ -7271,16 +7274,12 @@ TreeTransform<Derived>::TransformReflectionSpliceType(TypeLocBuilder &TLB,
   SpliceSpecifier *NewSplice = getDerived().TransformSpliceSpecifier(Splice);
   if (!NewSplice)
     return QualType();
-  QualType Result = TL.getType();
-  if (getDerived().AlwaysRebuild() || NewSplice != Splice) {
-    Result = getDerived().RebuildReflectionSpliceType(TL.getTypenameKWLoc(),
-                                                      NewSplice);
-    if (Result.isNull())
-      return QualType();
-  }
-  ReflectionSpliceTypeLoc NewTL = TLB.push<ReflectionSpliceTypeLoc>(Result);
-  NewTL.setTypenameKWLoc(TL.getTypenameKWLoc());
-  return Result;
+  if (getDerived().AlwaysRebuild() || NewSplice != Splice)
+    return getDerived().RebuildReflectionSpliceType(
+        TLB, TL.getTypenameKWLoc(), NewSplice);
+  TLB.push<ReflectionSpliceTypeLoc>(TL.getType())
+      .setTypenameKWLoc(TL.getTypenameKWLoc());
+  return TL.getType();
 }
 
 template<typename Derived>

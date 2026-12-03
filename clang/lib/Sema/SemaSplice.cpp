@@ -494,14 +494,20 @@ ExprResult SemaReflection::BuildMemberSpliceExpr(Expr *Base,
 // 'typename [: r :]', '[: r :]' where only a type can appear, and
 // 'typename [: r :]<args>'. The result is a ReflectionSpliceType: sugar for
 // the designated type, or a dependent type uniqued by the splice while the
-// operand is dependent. A class or alias template designated without
-// arguments is a placeholder for class template argument deduction.
-QualType SemaReflection::BuildReflectionSpliceType(SourceLocation TypenameKWLoc,
+// operand is dependent. A class template designated without arguments is the
+// placeholder for class template argument deduction itself, as the template
+// name written there would be (sugar over it would hide it from deduction).
+QualType SemaReflection::BuildReflectionSpliceType(TypeLocBuilder &TLB,
+                                                   SourceLocation TypenameKWLoc,
                                                    SpliceSpecifier *Splice) {
   ASTContext &Ctx = getASTContext();
+  auto PushSplice = [&](QualType T) {
+    TLB.push<ReflectionSpliceTypeLoc>(T).setTypenameKWLoc(TypenameKWLoc);
+    return T;
+  };
   Expr *Operand = Splice->getOperand();
   if (Operand->isTypeDependent() || Operand->isValueDependent())
-    return Ctx.getReflectionSpliceType(Splice, QualType());
+    return PushSplice(Ctx.getReflectionSpliceType(Splice, QualType()));
 
   ReflectionValue R;
   if (!evaluateSpliceOperand(Splice, R))
@@ -536,21 +542,24 @@ QualType SemaReflection::BuildReflectionSpliceType(SourceLocation TypenameKWLoc,
       T = Ctx.getDeducedTemplateSpecializationType(
           DeducedKind::Undeduced, QualType(), ElaboratedTypeKeyword::None,
           Name);
+      auto TL = TLB.push<DeducedTemplateSpecializationTypeLoc>(T);
+      TL.setElaboratedKeywordLoc(SourceLocation());
+      TL.setQualifierLoc(NestedNameSpecifierLoc());
+      TL.setTemplateNameLoc(Loc);
+      return T;
     }
   } else {
     Diag(Loc, diag::err_splice_type_kind) << kindName(R) << Range;
     return QualType();
   }
-  return Ctx.getReflectionSpliceType(Splice, T);
+  return PushSplice(Ctx.getReflectionSpliceType(Splice, T));
 }
 
 TypeResult SemaReflection::ActOnReflectionSpliceType(SourceLocation TypenameKWLoc,
                                                      SpliceSpecifier *Splice) {
-  QualType T = BuildReflectionSpliceType(TypenameKWLoc, Splice);
+  TypeLocBuilder TLB;
+  QualType T = BuildReflectionSpliceType(TLB, TypenameKWLoc, Splice);
   if (T.isNull())
     return TypeError();
-  TypeLocBuilder TLB;
-  ReflectionSpliceTypeLoc TL = TLB.push<ReflectionSpliceTypeLoc>(T);
-  TL.setTypenameKWLoc(TypenameKWLoc);
   return SemaRef.CreateParsedType(T, TLB.getTypeSourceInfo(getASTContext(), T));
 }

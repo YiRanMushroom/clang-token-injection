@@ -104,7 +104,7 @@ struct E : C, D {};
 void f() {
   C c;
   B &b = c.[:base(^^C, 0):]; // expected-error {{non-const lvalue reference to type 'B' cannot bind to a value of unrelated type 'A'}}
-  A &a = c.[:base(^^D, 0):]; // expected-error {{splice designates a direct base class of 'D', but 'C' is not derived from 'D'}}
+  A &a = c.[:base(^^D, 0):]; // expected-error {{splice designates a direct base class of 'errors::D', but 'C' is not derived from 'errors::D'}}
   E e;
   A &a2 = e.[:base(^^C, 0):];
   A &a3 = e.[:base(^^A, 0):]; // expected-error {{splice operand is not a constant expression}} \

@@ -4646,6 +4646,21 @@ void Parser::ParseDeclarationSpecifiers(
         continue;
       break;
 
+    // C++26 splice-type-specifier without 'typename': only in a type-only
+    // context.
+    case tok::l_splice:
+    case tok::annot_splice:
+      if (DS.hasTypeSpecifier() ||
+          AllowImplicitTypename != ImplicitTypenameContext::Yes)
+        goto DoneWithDeclSpec;
+      if (TryAnnotateTypeOrScopeToken(AllowImplicitTypename)) {
+        DS.SetTypeSpecError();
+        goto DoneWithDeclSpec;
+      }
+      if (Tok.is(tok::annot_splice))
+        goto DoneWithDeclSpec;
+      continue;
+
     // C23/GNU typeof support.
     case tok::kw_typeof:
     case tok::kw_typeof_unqual:
@@ -6002,6 +6017,17 @@ bool Parser::isDeclarationSpecifier(
         isStartOfObjCClassMessageMissingOpenBracket())
       return false;
 
+    return isDeclarationSpecifier(AllowImplicitTypename);
+
+  // C++26: '[: r :]' without 'typename' is a type only in a type-only context.
+  case tok::l_splice:
+  case tok::annot_splice:
+    if (AllowImplicitTypename != ImplicitTypenameContext::Yes)
+      return false;
+    if (TryAnnotateTypeOrScopeToken(AllowImplicitTypename))
+      return true;
+    if (Tok.is(tok::annot_splice))
+      return false;
     return isDeclarationSpecifier(AllowImplicitTypename);
 
   case tok::coloncolon:   // ::foo::bar

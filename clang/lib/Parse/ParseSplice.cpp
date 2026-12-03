@@ -31,26 +31,43 @@
 using namespace clang;
 
 bool Parser::ParseSpliceSpecifier(bool TryParseSpecialization) {
-  assert(Tok.is(tok::l_splice) && "expected '[:'");
-  SourceLocation LSpliceLoc = ConsumeToken();
+  SourceLocation LSpliceLoc, RSpliceLoc;
+  Expr *Operand;
+  if (Tok.is(tok::annot_splice)) {
+    // Parsed before (e.g. while disambiguating, where a '<' after it was not
+    // known to start a template argument list): only the template argument
+    // list can be added.
+    SpliceSpecifier *Parsed = getSpliceAnnotation(Tok);
+    if (!TryParseSpecialization || Parsed->isSpecialization() ||
+        NextToken().isNot(tok::less))
+      return false;
+    LSpliceLoc = Parsed->getLSpliceLoc();
+    RSpliceLoc = Parsed->getRSpliceLoc();
+    Operand = Parsed->getOperand();
+    ConsumeAnnotationToken();
+  } else {
+    assert(Tok.is(tok::l_splice) && "expected '[:'");
+    LSpliceLoc = ConsumeToken();
 
-  // The operand is a constant-expression; '>' may appear in it (the splice
-  // delimiters bracket it).
-  ExprResult Operand;
-  {
-    GreaterThanIsOperatorScope G(GreaterThanIsOperator, true);
-    Operand = ParseConstantExpression();
-  }
-  if (Operand.isInvalid() || Tok.isNot(tok::r_splice)) {
-    if (!Operand.isInvalid()) {
-      Diag(Tok, diag::err_expected) << tok::r_splice;
-      Diag(LSpliceLoc, diag::note_matching) << tok::l_splice;
+    // The operand is a constant-expression; '>' may appear in it (the splice
+    // delimiters bracket it).
+    ExprResult Result;
+    {
+      GreaterThanIsOperatorScope G(GreaterThanIsOperator, true);
+      Result = ParseConstantExpression();
     }
-    SkipUntil(tok::r_splice, StopAtSemi | StopBeforeMatch);
-    TryConsumeToken(tok::r_splice);
-    return true;
+    if (Result.isInvalid() || Tok.isNot(tok::r_splice)) {
+      if (!Result.isInvalid()) {
+        Diag(Tok, diag::err_expected) << tok::r_splice;
+        Diag(LSpliceLoc, diag::note_matching) << tok::l_splice;
+      }
+      SkipUntil(tok::r_splice, StopAtSemi | StopBeforeMatch);
+      TryConsumeToken(tok::r_splice);
+      return true;
+    }
+    RSpliceLoc = ConsumeToken();
+    Operand = Result.get();
   }
-  SourceLocation RSpliceLoc = ConsumeToken();
 
   SpliceSpecifier *Splice;
   if (TryParseSpecialization && Tok.is(tok::less)) {
@@ -61,11 +78,11 @@ bool Parser::ParseSpliceSpecifier(bool TryParseSpecialization) {
       return true;
     ASTTemplateArgsPtr TemplateArgsPtr(TemplateArgs);
     Splice = Actions.Reflection().ActOnSpliceSpecifier(
-        LSpliceLoc, Operand.get(), RSpliceLoc, LAngleLoc, TemplateArgsPtr,
+        LSpliceLoc, Operand, RSpliceLoc, LAngleLoc, TemplateArgsPtr,
         RAngleLoc);
   } else {
-    Splice = Actions.Reflection().ActOnSpliceSpecifier(
-        LSpliceLoc, Operand.get(), RSpliceLoc);
+    Splice = Actions.Reflection().ActOnSpliceSpecifier(LSpliceLoc, Operand,
+                                                       RSpliceLoc);
   }
   if (!Splice)
     return true;
@@ -79,6 +96,26 @@ bool Parser::ParseSpliceSpecifier(bool TryParseSpecialization) {
   Tok.setKind(tok::annot_splice);
   setSpliceAnnotation(Tok, Splice);
   Tok.setAnnotationRange(Splice->getSourceRange());
+  PP.AnnotateCachedTokens(Tok);
+  return false;
+}
+
+// A splice-type-specifier: the splice (with its template argument list, a
+// '<' after it in a type being one) becomes a tok::annot_typename token,
+// starting at 'typename' when that is written. As for a typename-specifier,
+// an invalid type is annotated too, so that the tokens are consumed once.
+bool Parser::AnnotateTypeSplice(SourceLocation TypenameKWLoc) {
+  if (ParseSpliceSpecifier(/*TryParseSpecialization=*/true))
+    return true;
+  assert(Tok.is(tok::annot_splice) && "expected a splice");
+  TypeResult Ty = Actions.Reflection().ActOnReflectionSpliceType(
+      TypenameKWLoc, getSpliceAnnotation(Tok));
+  SourceLocation EndLoc = Tok.getAnnotationEndLoc();
+  Tok.setKind(tok::annot_typename);
+  setTypeAnnotation(Tok, Ty);
+  Tok.setAnnotationEndLoc(EndLoc);
+  if (TypenameKWLoc.isValid())
+    Tok.setLocation(TypenameKWLoc);
   PP.AnnotateCachedTokens(Tok);
   return false;
 }
