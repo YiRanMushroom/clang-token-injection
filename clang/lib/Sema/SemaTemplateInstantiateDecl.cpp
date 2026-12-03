@@ -1897,10 +1897,13 @@ Decl *TemplateDeclInstantiator::VisitVarDecl(VarDecl *D,
   SemaRef.BuildVariableInstantiation(Var, D, TemplateArgs, LateAttrs, Owner,
                                      StartingScope, InstantiatingVarTemplate);
   if (D->isNRVOVariable() && !Var->isInvalidDecl()) {
+    // The variable may be declared in the body of an expansion statement:
+    // the return statement belongs to the enclosing function.
+    const DeclContext *FnDC = DC->getEnclosingNonExpansionStatementContext();
     QualType RT;
-    if (auto *F = dyn_cast<FunctionDecl>(DC))
+    if (auto *F = dyn_cast<FunctionDecl>(FnDC))
       RT = F->getReturnType();
-    else if (isa<BlockDecl>(DC))
+    else if (isa<BlockDecl>(FnDC))
       RT = cast<FunctionType>(SemaRef.getCurBlock()->FunctionType)
                ->getReturnType();
     else
