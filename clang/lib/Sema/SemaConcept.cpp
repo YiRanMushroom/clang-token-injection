@@ -1937,8 +1937,16 @@ static void diagnoseWellFormedUnsatisfiedConstraintExpr(Sema &S,
                                                   /*First=*/false);
       return;
     case BO_LAnd: {
-      bool LHSSatisfied =
-          BO->getLHS()->EvaluateKnownConstInt(S.Context).getBoolValue();
+      // These evaluations repeat the satisfaction check without a SemaProxy,
+      // so an operand that needs an effect does not evaluate here: it is
+      // diagnosed as not satisfied.
+      auto IsSatisfied = [&](const Expr *E) {
+        bool Value;
+        return E->EvaluateAsBooleanCondition(Value, S.Context,
+                                             /*InConstantContext=*/true) &&
+               Value;
+      };
+      bool LHSSatisfied = IsSatisfied(BO->getLHS());
       if (LHSSatisfied) {
         // LHS is true, so RHS must be false.
         diagnoseWellFormedUnsatisfiedConstraintExpr(S, BO->getRHS(), First);
@@ -1948,8 +1956,7 @@ static void diagnoseWellFormedUnsatisfiedConstraintExpr(Sema &S,
       diagnoseWellFormedUnsatisfiedConstraintExpr(S, BO->getLHS(), First);
 
       // RHS might also be false
-      bool RHSSatisfied =
-          BO->getRHS()->EvaluateKnownConstInt(S.Context).getBoolValue();
+      bool RHSSatisfied = IsSatisfied(BO->getRHS());
       if (!RHSSatisfied)
         diagnoseWellFormedUnsatisfiedConstraintExpr(S, BO->getRHS(),
                                                     /*First=*/false);
@@ -1965,13 +1972,15 @@ static void diagnoseWellFormedUnsatisfiedConstraintExpr(Sema &S,
           BO->getRHS()->getType()->isIntegerType()) {
         Expr::EvalResult SimplifiedLHS;
         Expr::EvalResult SimplifiedRHS;
-        BO->getLHS()->EvaluateAsInt(SimplifiedLHS, S.Context,
-                                    Expr::SE_NoSideEffects,
-                                    /*InConstantContext=*/true);
-        BO->getRHS()->EvaluateAsInt(SimplifiedRHS, S.Context,
-                                    Expr::SE_NoSideEffects,
-                                    /*InConstantContext=*/true);
-        if (!SimplifiedLHS.Diag && !SimplifiedRHS.Diag) {
+        // An operand that needs an effect does not evaluate here (no
+        // SemaProxy): then the comparison is not elaborated.
+        if (BO->getLHS()->EvaluateAsInt(SimplifiedLHS, S.Context,
+                                        Expr::SE_NoSideEffects,
+                                        /*InConstantContext=*/true) &&
+            BO->getRHS()->EvaluateAsInt(SimplifiedRHS, S.Context,
+                                        Expr::SE_NoSideEffects,
+                                        /*InConstantContext=*/true) &&
+            !SimplifiedLHS.Diag && !SimplifiedRHS.Diag) {
           S.Diag(SubstExpr->getBeginLoc(),
                  diag::note_atomic_constraint_evaluated_to_false_elaborated)
               << (int)First << SubstExpr
