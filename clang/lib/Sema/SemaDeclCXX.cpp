@@ -18897,6 +18897,8 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
       Diag(ConstevalLoc, diag::err_consteval_block_eval_failed);
       for (PartialDiagnosticAt PD : PDiags)
         Diag(PD.first, PD.second);
+    } else {
+      SProxy.commitEffects();
     }
   }
 
