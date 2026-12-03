@@ -57,6 +57,30 @@ public:
   /// AddSymbol().
   LLVM_ABI void *getAddressOfSymbol(const char *symbolName);
 
+  /// How getPermanentLibrary() opens a library; flags may be or-ed. The
+  /// default (0) is the host's usual plugin mode: on Unix RTLD_LAZY |
+  /// RTLD_GLOBAL, on Windows LoadLibraryW.
+  enum LoadFlags : unsigned {
+    /// Resolve every reference of the library when it is loaded, so that a
+    /// library with an unresolved reference fails to load instead of failing
+    /// when the reference is used (Unix: RTLD_NOW; Windows always does this).
+    LF_Now = 1 << 0,
+    /// Keep the library's symbols out of the process's global namespace: they
+    /// are reachable through getAddressOfSymbol() and
+    /// SearchForAddressOfSymbol() only (Unix: RTLD_LOCAL instead of
+    /// RTLD_GLOBAL; Windows always does this).
+    LF_Local = 1 << 1,
+    /// Resolve the library's references in itself and its own dependencies
+    /// before the process's symbols (RTLD_DEEPBIND where the host has it;
+    /// ignored elsewhere). Not usable in sanitizer builds.
+    LF_DeepBind = 1 << 2,
+    /// Find the DLLs the library depends on in the library's own directory
+    /// first (Windows: LoadLibraryExW with LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+    /// LOAD_LIBRARY_SEARCH_DEFAULT_DIRS; the path must be absolute). Ignored
+    /// elsewhere, where an $ORIGIN run path does this.
+    LF_SearchLibraryDir = 1 << 3,
+  };
+
   /// This function permanently loads the dynamic library at the given path
   /// using the library load operation from the host operating system. The
   /// library instance will only be closed when global destructors run, and
@@ -64,12 +88,14 @@ public:
   ///
   /// This returns a valid DynamicLibrary instance on success and an invalid
   /// instance on failure (see isValid()). \p *errMsg will only be modified if
-  /// the library fails to load.
+  /// the library fails to load. \p Flags (LoadFlags) select how the library
+  /// is opened.
   ///
   /// It is safe to call this function multiple times for the same library.
   /// Open a dynamic library permanently.
   LLVM_ABI static DynamicLibrary
-  getPermanentLibrary(const char *filename, std::string *errMsg = nullptr);
+  getPermanentLibrary(const char *filename, std::string *errMsg = nullptr,
+                      unsigned Flags = 0);
 
   /// Registers an externally loaded library. The library will be unloaded
   /// when the program terminates.

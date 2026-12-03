@@ -24,8 +24,15 @@ DynamicLibrary::HandleSet::~HandleSet() {
   DynamicLibrary::SearchOrder = DynamicLibrary::SO_Linker;
 }
 
-void *DynamicLibrary::HandleSet::DLOpen(const char *File, std::string *Err) {
-  void *Handle = ::dlopen(File, RTLD_LAZY | RTLD_GLOBAL);
+void *DynamicLibrary::HandleSet::DLOpen(const char *File, std::string *Err,
+                                        unsigned Flags) {
+  int Mode = (Flags & LF_Now) ? RTLD_NOW : RTLD_LAZY;
+  Mode |= (Flags & LF_Local) ? RTLD_LOCAL : RTLD_GLOBAL;
+#ifdef RTLD_DEEPBIND
+  if (Flags & LF_DeepBind)
+    Mode |= RTLD_DEEPBIND;
+#endif
+  void *Handle = ::dlopen(File, Mode);
   if (!Handle) {
     if (Err)
       *Err = ::dlerror();
@@ -52,7 +59,8 @@ void *DynamicLibrary::HandleSet::DLSym(void *Handle, const char *Symbol) {
 
 DynamicLibrary::HandleSet::~HandleSet() {}
 
-void *DynamicLibrary::HandleSet::DLOpen(const char *File, std::string *Err) {
+void *DynamicLibrary::HandleSet::DLOpen(const char *File, std::string *Err,
+                                        unsigned Flags) {
   if (Err)
     *Err = "dlopen() not supported on this platform";
   return &Invalid;

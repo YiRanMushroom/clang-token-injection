@@ -28,7 +28,8 @@ class DynamicLibrary::HandleSet {
   void *Process = &Invalid;
 
 public:
-  static void *DLOpen(const char *Filename, std::string *Err);
+  static void *DLOpen(const char *Filename, std::string *Err,
+                      unsigned Flags = 0);
   static void DLClose(void *Handle);
   static void *DLSym(void *Handle, const char *Symbol);
 
@@ -163,9 +164,10 @@ void DynamicLibrary::AddSymbol(StringRef SymbolName, void *SymbolValue) {
 }
 
 DynamicLibrary DynamicLibrary::getPermanentLibrary(const char *FileName,
-                                                   std::string *Err) {
+                                                   std::string *Err,
+                                                   unsigned Flags) {
   auto &G = getGlobals();
-  void *Handle = HandleSet::DLOpen(FileName, Err);
+  void *Handle = HandleSet::DLOpen(FileName, Err, Flags);
   if (Handle != &Invalid) {
     SmartScopedLock<true> Lock(G.SymbolsMutex);
     G.OpenedHandles.AddLibrary(Handle, /*IsProcess*/ FileName == nullptr);
