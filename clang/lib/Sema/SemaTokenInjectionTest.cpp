@@ -1,0 +1,143 @@
+//===--- SemaTokenInjectionTest.cpp - Test-only token injection hooks -----===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// This file implements the test-only builtins of token injection
+// (-fti-test-hooks) that drive the parser's token injection handler before
+// the features that use it exist.
+//
+//===----------------------------------------------------------------------===//
+
+#include "clang/Sema/SemaTokenInjection.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/Stmt.h"
+#include "clang/Basic/Builtins.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/SourceManager.h"
+#include "clang/Lex/Lexer.h"
+#include "clang/Lex/Preprocessor.h"
+#include "clang/Sema/Sema.h"
+#include "clang/Sema/TokenInjectionHandler.h"
+
+using namespace clang;
+
+/// Lexes the contents of the string literal \p Arg in place, so that the
+/// tokens have the locations of their characters in the source. The literal
+/// is made of ordinary or raw string literal pieces without escape sequences.
+static bool lexTestTokens(Sema &S, const Expr *Arg, SourceLocation Loc,
+                          SmallVectorImpl<Token> &Toks) {
+  auto Fail = [&](StringRef Message) {
+    S.Diag(Loc, diag::err_ti_test_hook_failed) << Message;
+    return false;
+  };
+  const auto *SL = dyn_cast<StringLiteral>(Arg->IgnoreParenImpCasts());
+  if (!SL || !SL->isOrdinary())
+    return Fail("the tokens must be given as a string literal");
+
+  SourceManager &SM = S.getSourceManager();
+  std::string Contents;
+  for (unsigned I = 0, N = SL->getNumConcatenated(); I != N; ++I) {
+    SourceLocation PieceLoc = SM.getSpellingLoc(SL->getStrTokenLoc(I));
+    auto [FID, Offset] = SM.getDecomposedLoc(PieceLoc);
+    bool Invalid = false;
+    StringRef Buffer = SM.getBufferData(FID, &Invalid);
+    if (Invalid)
+      return false;
+    StringRef Piece = Buffer.substr(Offset);
+    size_t Begin, End;
+    if (Piece.starts_with("R\"")) {
+      size_t Paren = Piece.find('(');
+      std::string Close = (")" + Piece.substr(2, Paren - 2) + "\"").str();
+      Begin = Paren + 1;
+      End = Piece.find(Close, Begin);
+    } else {
+      Begin = 1;
+      End = Piece.find('"', Begin);
+      if (Piece.substr(Begin, End - Begin).contains('\\'))
+        return Fail("escape sequences are not supported in the tokens");
+    }
+    Contents += Piece.substr(Begin, End - Begin);
+    unsigned EndOffset = Offset + End;
+
+    Lexer L(SM.getLocForStartOfFile(FID), S.getLangOpts(), Buffer.begin(),
+            Piece.data() + Begin, Buffer.end());
+    while (true) {
+      Token T;
+      L.LexFromRawLexer(T);
+      if (T.is(tok::eof) || SM.getFileOffset(T.getLocation()) >= EndOffset)
+        break;
+      if (T.is(tok::raw_identifier))
+        S.getPreprocessor().LookUpIdentifierInfo(T);
+      Toks.push_back(T);
+    }
+  }
+  if (Contents != SL->getString())
+    return Fail("the tokens could not be read from the string literal");
+  return true;
+}
+
+ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
+                                                         CallExpr *TheCall) {
+  ASTContext &Ctx = getASTContext();
+  SourceLocation Loc = TheCall->getBeginLoc();
+  auto Fail = [&](StringRef Message) {
+    Diag(Loc, diag::err_ti_test_hook_failed) << Message;
+    return ExprError();
+  };
+  // At instantiation the call is rebuilt without the parser's scopes.
+  if (SemaRef.CurContext->isDependentContext() ||
+      SemaRef.inTemplateInstantiation())
+    return Fail("the parse hooks cannot be used in templates");
+
+  unsigned NumArgs =
+      BuiltinID == Builtin::BI__builtin_ti_test_parse_members ? 2 : 1;
+  if (TheCall->getNumArgs() != NumArgs)
+    return Fail("wrong number of arguments");
+  SmallVector<Token, 32> Toks;
+  if (!lexTestTokens(SemaRef, TheCall->getArg(NumArgs - 1), Loc, Toks))
+    return ExprError();
+  sema::TokenInjectionHandler *Handler = requireTokenInjectionHandler(Loc);
+  if (!Handler)
+    return ExprError();
+  InjectionSite Site = InjectionSite::capture(
+      SemaRef.getCurScope(), SemaRef.CurContext, /*TemplateDepth=*/0, Loc);
+  auto Succeeded = [&](bool OK) -> ExprResult {
+    return IntegerLiteral::Create(
+        Ctx, llvm::APInt(Ctx.getIntWidth(Ctx.IntTy), OK), Ctx.IntTy, Loc);
+  };
+
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_ti_test_parse_stmts: {
+    if (!SemaRef.CurContext->isFunctionOrMethod())
+      return Fail("statements can only be parsed in a function body");
+    SmallVector<Stmt *, 8> Stmts;
+    Handler->ParseInjectedStatements(Site, Toks, Stmts);
+    SourceLocation RParenLoc = TheCall->getRParenLoc();
+    CompoundStmt *Body =
+        CompoundStmt::Create(Ctx, Stmts, FPOptionsOverride(), Loc, RParenLoc);
+    return new (Ctx)
+        StmtExpr(Body, Ctx.VoidTy, Loc, RParenLoc, /*TemplateDepth=*/0);
+  }
+  case Builtin::BI__builtin_ti_test_parse_members: {
+    auto *RD = const_cast<CXXRecordDecl *>(
+        TheCall->getArg(0)->getType()->getPointeeCXXRecordDecl());
+    if (RD)
+      RD = RD->getDefinition();
+    if (!RD)
+      return Fail("the first argument must be a pointer to a defined class");
+    return Succeeded(Handler->ParseInjectedMemberDeclarations(
+        RD, RD->isClass() ? AS_private : AS_public, Site, Toks));
+  }
+  case Builtin::BI__builtin_ti_test_parse_decls:
+    return Succeeded(Handler->ParseInjectedNamespaceDeclarations(
+        SemaRef.CurContext->getEnclosingNamespaceContext(), Site, Toks));
+  case Builtin::BI__builtin_ti_test_parse_expr:
+    return Handler->ParseInjectedExpression(Site, Toks);
+  }
+  llvm_unreachable("not a parse test builtin");
+}

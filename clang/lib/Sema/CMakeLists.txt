@@ -107,6 +107,7 @@ add_clang_library(clangSema
   SemaSystemZ.cpp
   SemaTokenInjection.cpp
   SemaTokenInjectionHandler.cpp
+  SemaTokenInjectionTest.cpp
   SemaTemplate.cpp
   SemaTemplateDeduction.cpp
   SemaTemplateDeductionGuide.cpp

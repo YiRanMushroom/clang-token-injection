@@ -28,6 +28,11 @@ ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
   case Builtin::BI__builtin_ti_test_native_call_text:
   case Builtin::BI__builtin_ti_test_native_call_seq:
     return CheckNativeTestBuiltinCall(BuiltinID, TheCall);
+  case Builtin::BI__builtin_ti_test_parse_stmts:
+  case Builtin::BI__builtin_ti_test_parse_members:
+  case Builtin::BI__builtin_ti_test_parse_decls:
+  case Builtin::BI__builtin_ti_test_parse_expr:
+    return CheckParseTestBuiltinCall(BuiltinID, TheCall);
   default:
     return TheCall;
   }
