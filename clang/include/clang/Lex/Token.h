@@ -94,6 +94,8 @@ public:
                 // current position.
     PhysicalStartOfLine =
         0x2000, // This token is at the start of a physical line.
+    IsDigraph = 0x4000, // This punctuator was spelled as a digraph
+                        // (<: :> <% %> %: %:%:).
   };
 
   tok::TokenKind getKind() const { return Kind; }
@@ -368,6 +370,9 @@ public:
   bool hasSeenNoTrivialPPDirective() const {
     return getFlag(HasSeenNoTrivialPPDirective);
   }
+
+  /// Return true if this punctuator was spelled as a digraph.
+  bool isDigraph() const { return getFlag(IsDigraph); }
 };
 
 /// Information about the conditional stack (\#if directives)
