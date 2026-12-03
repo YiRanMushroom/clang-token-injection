@@ -1799,6 +1799,7 @@ More information can be found [here](Modules.md).
 | Trivial Relocatability                        | `__cpp_trivial_relocatability`     | C++26         | C++03         |
 | `#embed`                                      | `__cpp_pp_embed`                   | C++26         | C++03         |
 |``auto()`` cast                                | `__cpp_auto_cast`                  | C++26         | C++03         |
+| `consteval` Blocks                             |                                    | C++26         | C++20         |
 | Pack Indexing for Template Names              | `__cpp_pack_indexing >= 202606L`   | C++2d         | C++03         |
 | Defaulted postfix `++` and `--` operators     |                                    | C++2d         | C++03         |
 | Designated initializers (N494)                |                                    | C99           | C89           |

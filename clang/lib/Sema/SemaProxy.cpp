@@ -20,7 +20,8 @@
 namespace clang {
 namespace sema {
 
-EvalProxy::EvalProxy(clang::Sema &SemaRef) : SemaRef(SemaRef) {}
+EvalProxy::EvalProxy(clang::Sema &SemaRef, const ConstevalBlockDecl *Block)
+    : SemaRef(SemaRef), Block(Block) {}
 
 EvalProxy::~EvalProxy() = default;
 

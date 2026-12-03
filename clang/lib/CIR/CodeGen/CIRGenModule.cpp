@@ -2880,6 +2880,7 @@ void CIRGenModule::emitTopLevelDecl(Decl *decl) {
   case Decl::ExplicitInstantiation:
   case Decl::FunctionTemplate:
   case Decl::StaticAssert:
+  case Decl::ConstevalBlock:
   case Decl::TypeAliasTemplate:
   case Decl::UsingShadow:
   case Decl::VarTemplate:
