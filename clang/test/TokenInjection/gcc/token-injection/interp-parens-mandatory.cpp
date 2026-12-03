@@ -12,3 +12,5 @@ constexpr auto t2 = ^^{ \ (x) \ };     // expected-error {{}}
 constexpr auto t3 = ^^{ \id };         // expected-error {{}}
 constexpr auto t4 = ^^{ \tokens ts };  // expected-error {{}}
 constexpr auto t5 = ^^{ \unknown(x) }; // expected-error {{}}
+// clang: the lexer warns about the \u that starts no universal character name.
+// expected-warning@-2 {{no following hex digits}}

@@ -100,7 +100,14 @@ public:
 
   ///@}
 
+  /// A token sequence literal: the current token is the '{' after the '^^'
+  /// at \p OpLoc (ParseTokenSequence.cpp).
+  ExprResult ParseTokenSequenceLiteral(SourceLocation OpLoc);
+
 private:
+  /// The parser of one token sequence literal (ParseTokenSequence.cpp).
+  class LiteralParser;
+
   /// Saves and restores the parser state around a nested parse of injected
   /// tokens, rebuilds the Scope chain of the site and enters the tokens
   /// (ParseTokenInjection.cpp).

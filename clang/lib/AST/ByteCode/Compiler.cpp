@@ -4877,6 +4877,19 @@ bool Compiler<Emitter>::VisitCXXReflectExpr(const CXXReflectExpr *E) {
 }
 
 template <class Emitter>
+bool Compiler<Emitter>::VisitCXXTokenSequenceExpr(
+    const CXXTokenSequenceExpr *E) {
+  if (DiscardResult)
+    return true;
+  // The raw part of a lowered literal (SemaTokenSequence.cpp): a reflection
+  // of the tokens as written; __builtin_ti_token_seq fills the slots.
+  if (E->getNumInterpolations() != 0)
+    return this->emitInvalid(E);
+  return this->emitReflectValue(ReflectionKind::TokenSequence, E->getTokens(),
+                                E);
+}
+
+template <class Emitter>
 bool Compiler<Emitter>::VisitExpressionTraitExpr(const ExpressionTraitExpr *E) {
   assert(Ctx.getLangOpts().CPlusPlus);
   return this->emitConstBool(E->getValue(), E);

@@ -93,8 +93,11 @@ CXXTokenSequenceExpr *CXXTokenSequenceExpr::Create(
     ArrayRef<Expr *> Interpolations) {
   if (!Tokens)
     Tokens = TokenSequence::createEmpty(C);
-  assert(llvm::count_if(Tokens->tokens(), isInterpolationSlot) ==
-             (long)Interpolations.size() &&
+  // Without interpolations, the node is the raw part of a lowered literal
+  // (SemaTokenSequence.cpp): the pieces for its slots are elsewhere.
+  assert((Interpolations.empty() ||
+          llvm::count_if(Tokens->tokens(), isInterpolationSlot) ==
+              (long)Interpolations.size()) &&
          "slot tokens do not match the interpolations");
   void *Mem = C.Allocate(totalSizeToAlloc<Stmt *>(Interpolations.size()),
                          alignof(CXXTokenSequenceExpr));
