@@ -618,27 +618,113 @@ let Class = PropertyTypeCase<APValue, "LValue"> in {
 def ReflectionKind : EnumPropertyType<"ReflectionKind">;
 
 let Class = PropertyTypeCase<APValue, "Reflection"> in {
+  def : ReadHelper<[{
+    ReflectionValue reflection = node.getReflection();
+  }]>;
   def : Property<"reflectionKind", ReflectionKind> {
-    let Read = [{ node.getReflectionKind() }];
+    let Read = [{ reflection.getKind() }];
   }
   def : Property<"reflectionType", QualType> {
     let Conditional = [{ reflectionKind == ReflectionKind::Type }];
-    let Read = [{
-      node.getReflection().castAsType()
-    }];
+    let Read = [{ reflection.castAsType() }];
+  }
+  // Declarations, parameters and namespaces.
+  def : Property<"reflectionDecl", DeclRef> {
+    let Conditional = [{ reflectionKind == ReflectionKind::Declaration ||
+                         reflectionKind == ReflectionKind::Parameter ||
+                         reflectionKind == ReflectionKind::Namespace }];
+    let Read = [{ reflection.getDecl() }];
+  }
+  def : Property<"reflectionTemplate", TemplateName> {
+    let Conditional = [{ reflectionKind == ReflectionKind::Template }];
+    let Read = [{ reflection.castAsTemplate() }];
+  }
+  // Values and objects.
+  def : Property<"constantType", QualType> {
+    let Conditional = [{ reflectionKind == ReflectionKind::Value ||
+                         reflectionKind == ReflectionKind::Object }];
+    let Read = [{ reflection.castAsConstant()->getType() }];
+  }
+  def : Property<"constantValue", APValue> {
+    let Conditional = [{ reflectionKind == ReflectionKind::Value ||
+                         reflectionKind == ReflectionKind::Object }];
+    let Read = [{ reflection.castAsConstant()->getValue() }];
+  }
+  def : Property<"baseDerived", DeclRef> {
+    let Conditional = [{ reflectionKind == ReflectionKind::BaseSpecifier }];
+    let Read = [{ reflection.castAsBaseSpecifier()->getDerived() }];
+  }
+  def : Property<"baseIndex", UInt32> {
+    let Conditional = [{ reflectionKind == ReflectionKind::BaseSpecifier }];
+    let Read = [{ reflection.castAsBaseSpecifier()->getIndex() }];
+  }
+  def : Property<"memberSpecType", QualType> {
+    let Conditional = [{ reflectionKind == ReflectionKind::DataMemberSpec }];
+    let Read = [{ reflection.castAsDataMemberSpec()->getInfo().Type }];
+  }
+  def : Property<"memberSpecName", Optional<Identifier>> {
+    let Conditional = [{ reflectionKind == ReflectionKind::DataMemberSpec }];
+    let Read = [{ makeOptionalFromPointer(
+                    reflection.castAsDataMemberSpec()->getInfo().Name) }];
+  }
+  def : Property<"memberSpecAlignment", Optional<UInt64>> {
+    let Conditional = [{ reflectionKind == ReflectionKind::DataMemberSpec }];
+    let Read = [{ reflection.castAsDataMemberSpec()->getInfo().Alignment }];
+  }
+  def : Property<"memberSpecBitWidth", Optional<UInt64>> {
+    let Conditional = [{ reflectionKind == ReflectionKind::DataMemberSpec }];
+    let Read = [{ reflection.castAsDataMemberSpec()->getInfo().BitWidth }];
+  }
+  def : Property<"memberSpecNoUniqueAddress", Bool> {
+    let Conditional = [{ reflectionKind == ReflectionKind::DataMemberSpec }];
+    let Read = [{ reflection.castAsDataMemberSpec()->getInfo().NoUniqueAddress }];
+  }
+  def : Property<"reflectionAttr", Attr> {
+    let Conditional = [{ reflectionKind == ReflectionKind::Annotation }];
+    let Read = [{ reflection.castAsAnnotation() }];
   }
   def : Creator<[{
     switch (reflectionKind) {
-    // TODO(Reflection): Add support for TypeSourceInfo, NamespaceReference
-    // TemplateReference and DeclRefExpr
     case ReflectionKind::Null:
       return APValue(ReflectionValue());
     case ReflectionKind::Type:
       return APValue(ReflectionValue::makeType(*reflectionType));
-    default:
+    case ReflectionKind::Declaration:
+      return APValue(ReflectionValue::makeDeclaration(
+          cast<ValueDecl>(*reflectionDecl)));
+    case ReflectionKind::Parameter:
+      return APValue(ReflectionValue::makeParameter(
+          cast<ParmVarDecl>(*reflectionDecl)));
+    case ReflectionKind::Namespace:
+      return APValue(ReflectionValue::makeNamespace(*reflectionDecl));
+    case ReflectionKind::Template:
+      return APValue(ReflectionValue::makeTemplate(*reflectionTemplate));
+    case ReflectionKind::Value:
+      return APValue(ReflectionValue::makeValue(ctx, *constantType,
+                                                *constantValue));
+    case ReflectionKind::Object:
+      return APValue(ReflectionValue::makeObject(ctx, *constantType,
+                                                 *constantValue));
+    case ReflectionKind::BaseSpecifier:
+      return APValue(ReflectionValue::makeBaseSpecifier(
+          ctx, cast<CXXRecordDecl>(*baseDerived), *baseIndex));
+    case ReflectionKind::DataMemberSpec: {
+      DataMemberSpecInfo info;
+      info.Type = *memberSpecType;
+      info.Name = *memberSpecName ? **memberSpecName : nullptr;
+      info.Alignment = *memberSpecAlignment;
+      info.BitWidth = *memberSpecBitWidth;
+      info.NoUniqueAddress = *memberSpecNoUniqueAddress;
+      return APValue(ReflectionValue::makeDataMemberSpec(
+          ReflectedDataMemberSpec::get(ctx, info)));
+    }
+    case ReflectionKind::Annotation:
+      return APValue(ReflectionValue::makeAnnotation(*reflectionAttr));
+    case ReflectionKind::TokenSequence:
+      // Extension hook (H1): token injection serializes token sequences.
       break;
     }
-    llvm_unreachable("unimplemented or unknow reflection entities");
+    llvm_unreachable("token sequences are serialized by token injection");
   }]>;
 }
 
