@@ -18,7 +18,6 @@
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBase.h"
-#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include <memory>
@@ -26,11 +25,7 @@
 namespace clang {
 class NativeMacroLibraries;
 class CallExpr;
-class CXXBaseSpecifier;
-class CXXRecordDecl;
-class Decl;
 class Expr;
-class NamedDecl;
 class Token;
 namespace sema {
 class EffectJournal;
@@ -113,44 +108,6 @@ public:
                                        ArrayRef<Expr *> Pieces);
   ///@}
 
-  /// \name Edits of a class that is being defined (SemaClassMutation.cpp)
-  /// The mechanism only: the callers check who may make the edit, and when,
-  /// and record it in the effect journal.
-  ///@{
-
-  /// Adds \p Base (made by Sema::CheckBaseSpecifier for \p RD) to the bases
-  /// of \p RD, which is being defined and is neither a template nor a lambda.
-  /// Recomputes the definition data, and the functions that the members
-  /// declared so far override. Returns false if the bases are invalid (for
-  /// example a duplicate), after a diagnostic.
-  bool addBaseToOpenClass(CXXRecordDecl *RD, CXXBaseSpecifier *Base);
-
-  /// Whether removeMemberOfOpenClass supports \p ND: an explicit member
-  /// declaration, other than a using-declaration or using-shadow declaration
-  /// and an anonymous struct or union or one of its members.
-  static bool canRemoveMember(const NamedDecl *ND);
-
-  /// Removes the member \p ND from its class, which is being defined: from
-  /// lookup and the class scope, from the fields that the class's closing
-  /// brace lays out and from the unused-private-field candidates. The parser
-  /// does not parse its cached parts (body, default arguments, default member
-  /// initializer). Then recomputes the class's definition data.
-  void removeMemberOfOpenClass(NamedDecl *ND);
-
-  /// Records that the member \p D was removed from its class (by
-  /// removeMemberOfOpenClass, or by the undo of an addition): the parser does
-  /// not parse its late-parsed parts, nor those of the pattern of a template
-  /// or of the members of a class.
-  void markRemovedMember(const Decl *D);
-
-  /// Whether \p D, or a class that contains it, was removed
-  /// (markRemovedMember): the parser skips its late-parsed parts.
-  bool isRemovedMember(const Decl *D) const {
-    return !RemovedMembers.empty() && isRemovedMemberSlow(D);
-  }
-
-  ///@}
-
 private:
   /// The test-only builtins that parse tokens (SemaTokenInjectionTest.cpp).
   ExprResult CheckParseTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
@@ -159,15 +116,12 @@ private:
   /// (__builtin_ti_test_generic3, SemaClassMutation.cpp).
   ExprResult CheckClassMutationTestBuiltinCall(CallExpr *TheCall);
 
-  bool isRemovedMemberSlow(const Decl *D) const;
-
   /// A call of std::meta::\p Name at \p Loc; diagnoses a missing <meta>.
   ExprResult buildStdMetaCall(StringRef Name, SourceLocation Loc,
                               MultiExprArg Args);
 
   sema::TokenInjectionHandler *Handler = nullptr;
   std::unique_ptr<sema::EffectJournal> Journal;
-  llvm::SmallPtrSet<const Decl *, 4> RemovedMembers;
 };
 
 } // namespace clang

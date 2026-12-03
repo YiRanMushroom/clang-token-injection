@@ -23,44 +23,6 @@ using namespace clang;
 
 sema::TokenInjectionHandler::~TokenInjectionHandler() = default;
 
-bool sema::TokenInjectionHandler::ParseInjectedStatements(
-    const InjectionSite &Site, ArrayRef<Token> Toks,
-    SmallVectorImpl<Stmt *> &Out) {
-  InjectedResult Result;
-  bool OK = ParseInjected(InjectedPosition::StatementSeq, Toks,
-                          InjectionContext(Site), Result);
-  Out.append(Result.Stmts.begin(), Result.Stmts.end());
-  return OK;
-}
-
-bool sema::TokenInjectionHandler::ParseInjectedMemberDeclarations(
-    CXXRecordDecl *Class, AccessSpecifier AS, const InjectionSite &Site,
-    ArrayRef<Token> Toks) {
-  InjectionContext Ctx(Site);
-  Ctx.Owner = Class;
-  Ctx.Access = AS;
-  InjectedResult Result;
-  return ParseInjected(InjectedPosition::MemberSpecification, Toks, Ctx,
-                       Result);
-}
-
-bool sema::TokenInjectionHandler::ParseInjectedNamespaceDeclarations(
-    DeclContext *NS, const InjectionSite &Site, ArrayRef<Token> Toks) {
-  InjectionContext Ctx(Site);
-  Ctx.Owner = Decl::castFromDeclContext(NS);
-  InjectedResult Result;
-  return ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
-}
-
-ExprResult
-sema::TokenInjectionHandler::ParseInjectedExpression(const InjectionSite &Site,
-                                                     ArrayRef<Token> Toks) {
-  InjectedResult Result;
-  ParseInjected(InjectedPosition::Expression, Toks, InjectionContext(Site),
-                Result);
-  return Result.Expr;
-}
-
 InjectionSite InjectionSite::capture(Scope *S, DeclContext *Context,
                                      unsigned TemplateDepth,
                                      SourceLocation Loc) {

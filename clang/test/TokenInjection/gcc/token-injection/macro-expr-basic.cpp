@@ -1,6 +1,10 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-basic.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3, project form (macro_expr) — a function declaration annotated macro_expr: f!(args) and obj.f!(args) select the declaration like a call, then impl(receiver, args) is evaluated on the tokens and its result is parsed as one expression
+// Round 3: the expression macros are declared as consteval name!(params) = impl;
+// (a receiver macro with this before its first parameter); the annotation
+// form [[=std::meta::macro_expr(^^impl)]] is tested by the other macro-expr-* tests.
 // PROJECT DESIGN (milestones-r1.md M8).  What the impl receives is the same
 // as for a raw-token macro (M4/M7): `receiver` is the tokens left of the dot
 // or arrow (empty if there is none), `args` is everything between the
@@ -20,8 +24,7 @@ using seq = std::meta::token_sequence;
 
 // --- Free function. ---
 consteval auto id_impl(seq, seq args) -> seq { return args; }
-[[=std::meta::macro_expr(^^id_impl)]]
-decltype(auto) id(int x) = default;               // declaration only, never defined
+consteval id!(int x) = id_impl;               // declaration only, never defined
 
 // The expansion is ONE expression: tokens around the invocation do not reach
 // into it (a raw-token macro gives 7: m4/precedence-pitfall.C).
@@ -31,8 +34,8 @@ static_assert(2 * id!(3 + 4) == 14);
 // it means what it meant at the call, also next to an operator.
 consteval auto twice_impl(seq, seq args) -> seq { return ^^{ \(args) * 2 }; }
 consteval auto twice_ok_impl(seq, seq args) -> seq { return ^^{ (\(args)) * 2 }; }
-[[=std::meta::macro_expr(^^twice_impl)]]    decltype(auto) twice_bad(int) = default;
-[[=std::meta::macro_expr(^^twice_ok_impl)]] decltype(auto) twice(int) = default;
+consteval twice_bad!(int) = twice_impl;
+consteval twice!(int) = twice_ok_impl;
 static_assert(twice_bad!(1 + 2) == 6);          // (1 + 2) * 2, not 1 + 2 * 2
 static_assert(twice!(1 + 2) == 6);
 
@@ -47,8 +50,8 @@ static_assert(std::same_as<decltype((id!(g))), int&>);  // value category too
 consteval auto count_impl(seq receiver, seq args) -> seq {
   return ^^{ \(receiver.size() * 100 + args.size()) };
 }
-[[=std::meta::macro_expr(^^count_impl)]] decltype(auto) count(int, int) = default;
-[[=std::meta::macro_expr(^^count_impl)]] decltype(auto) count() = default;
+consteval count!(int, int) = count_impl;
+consteval count!() = count_impl;
 static_assert(count!(1, 2) == 3);               // 1 , 2 — unsplit, comma included
 static_assert(count!(1 + 1, (2)) == 7);
 static_assert(count!() == 0);
@@ -58,7 +61,7 @@ consteval auto sub_impl(seq, seq args) -> seq {
   auto p = std::meta::split_commas(args);
   return ^^{ (\(p[0])) - (\(p[1])) };
 }
-[[=std::meta::macro_expr(^^sub_impl)]] decltype(auto) sub(int, int) = default;
+consteval sub!(int, int) = sub_impl;
 static_assert(sub!(5, 3) == 2);
 static_assert(sub!(sub!(9, 1), sub!(4, 1)) == 5);
 // A comma inside `< >` in an argument: the compiler parsed
@@ -72,7 +75,7 @@ consteval auto sub_angle_impl(seq, seq args) -> seq {
   auto p = std::meta::split_commas(args, {.angle_brackets = true});
   return ^^{ (\(p[0])) - (\(p[1])) };
 }
-[[=std::meta::macro_expr(^^sub_angle_impl)]] decltype(auto) sub_angle(int, int) = default;
+consteval sub_angle!(int, int) = sub_angle_impl;
 static_assert(sub_angle!(std::pair<int, int>(3, 2).first, 1) == 2);
 
 // --- Member function: the receiver is the tokens left of the dot/arrow. ---
@@ -85,11 +88,11 @@ consteval auto arrow_scaled_impl(seq receiver, seq args) -> seq {
 consteval auto make_impl(seq, seq args) -> seq { return ^^{ ::Num{\(args)} }; }
 struct Num {
   int v;
-  [[=std::meta::macro_expr(^^scaled_impl)]] friend decltype(auto) scaled(const Num&, int k) = default;
-  [[=std::meta::macro_expr(^^arrow_scaled_impl)]] friend decltype(auto) pscaled(const Num&, int k) = default;
+  consteval scaled!(this const Num&, int k) = scaled_impl;
+  consteval pscaled!(this const Num&, int k) = arrow_scaled_impl;
   // (macros are not members: make_num is declared after the class)
-  [[=std::meta::macro_expr(^^count_impl)]] friend decltype(auto) count(const Num&, int) = default;
-}; [[=std::meta::macro_expr(^^make_impl)]] decltype(auto) make_num(int v) = default;
+  consteval count!(this const Num&, int) = count_impl;
+}; consteval make_num!(int v) = make_impl;
 constexpr Num n{7};
 static_assert(n.scaled!(2) == 14);
 static_assert(n.scaled!(1 + 1) == 14);
@@ -114,7 +117,7 @@ consteval auto any_scaled_impl(seq receiver, seq args) -> seq {
 }
 struct Num2 {
   int v;
-  [[=std::meta::macro_expr(^^any_scaled_impl)]] friend decltype(auto) scaled(const Num2&, int k) = default;
+  consteval scaled!(this const Num2&, int k) = any_scaled_impl;
 };
 constexpr Num2 n2{7};
 static_assert(n2.scaled!(2) == 14 && (&n2)->scaled!(3) == 21);

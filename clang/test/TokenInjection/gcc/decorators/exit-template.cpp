@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-template.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // X2 decorators exit — template <class T> @value struct Box (decorator after the template-head): the decorator runs on each specialization while it is open, sees its data members with the arguments substituted, and adds members to it (the version that makes the data members private under new names is exit-template-needs-remove.C)
 

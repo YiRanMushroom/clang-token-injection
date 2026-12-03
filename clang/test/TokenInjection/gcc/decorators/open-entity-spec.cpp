@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/open-entity-spec.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Decorators on the open entity, class templates: decorators after the
 // template-head run on each specialization while it is open (during its

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/integration-macros.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fproc-macro -ftoken-reflections -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fproc-macro -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Integration (X2 with the mainline round 2026-12-02 b): macro calls in a decorated class body and in the members a decorator adds; dependent macro calls in member templates (rest-of-block deferral) in the class, non-template and class template; a macro declared after the class is rejected in a deferred region of the class
 
 #include <meta>

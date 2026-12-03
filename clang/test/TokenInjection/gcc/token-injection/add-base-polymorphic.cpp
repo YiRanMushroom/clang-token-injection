@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/add-base-polymorphic.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // add_base: polymorphic bases.  A class without virtual functions becomes polymorphic; member functions declared before or after the addition override virtual functions of the added base (overriding is decided at completion, also for "override"); pure virtual functions make the class abstract until overridden; virtual calls, dynamic_cast, typeid and virtual destructors at run time
 

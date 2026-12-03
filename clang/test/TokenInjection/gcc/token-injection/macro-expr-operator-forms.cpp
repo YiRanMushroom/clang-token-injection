@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-operator-forms.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Project design (milestones-r1.md M8, operator form): which operator expressions expand, and what `args` holds for each
 //
 //   a @ b, a @= b, a = b    receiver: tokens of a; args: tokens of b

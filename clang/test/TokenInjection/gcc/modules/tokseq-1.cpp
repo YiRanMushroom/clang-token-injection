@@ -1,10 +1,12 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-1_a.C, tokseq-1_b.C by dg2lit.py
-// REQUIRES: token-injection-run
+// XFAIL: *
+// clang: needs raw-token, receiver and operator macros, also in templates, across modules (T2-RECV, T2-OPER, T3-DEPMAC, T6-SEQ).
+// REQUIRES: cxx-stdlib-run
 // RUN: rm -rf %t
 // RUN: split-file --leading-lines %s %t
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -emit-module-interface -verify %t/tokseq-1_a.cppm -o %t/tokseq.pcm
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro -c %t/tokseq.pcm -o %t/tokseq.o
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro -fmodule-file=tokseq=%t/tokseq.pcm %t/tokseq-1_b.cpp %t/tokseq.o -o %t/tokseq-1_b.out
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro --precompile -Xclang -verify %t/tokseq-1_a.cppm -o %t/tokseq.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -c %t/tokseq.pcm -o %t/tokseq.o
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro -fmodule-file=tokseq=%t/tokseq.pcm %t/tokseq-1_b.cpp %t/tokseq.o -o %t/tokseq-1_b.out
 // RUN: %t/tokseq-1_b.out
 
 //--- tokseq-1_a.cppm

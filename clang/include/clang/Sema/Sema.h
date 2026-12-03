@@ -176,6 +176,7 @@ class SemaNVPTX;
 class SemaObjC;
 class SemaOpenACC;
 class SemaOpenCL;
+class SemaOpenEntity;
 class SemaOpenMP;
 class SemaPPC;
 class SemaPseudoObject;
@@ -1577,6 +1578,12 @@ public:
     return *OpenCLPtr;
   }
 
+  /// Classes open to token injection (SemaOpenEntity.h).
+  SemaOpenEntity &OpenEntity() {
+    assert(OpenEntityPtr);
+    return *OpenEntityPtr;
+  }
+
   SemaOpenMP &OpenMP() {
     assert(OpenMPPtr && "SemaOpenMP is dead");
     return *OpenMPPtr;
@@ -1687,6 +1694,7 @@ private:
   std::unique_ptr<SemaObjC> ObjCPtr;
   std::unique_ptr<SemaOpenACC> OpenACCPtr;
   std::unique_ptr<SemaOpenCL> OpenCLPtr;
+  std::unique_ptr<SemaOpenEntity> OpenEntityPtr;
   std::unique_ptr<SemaOpenMP> OpenMPPtr;
   std::unique_ptr<SemaPPC> PPCPtr;
   std::unique_ptr<SemaPseudoObject> PseudoObjectPtr;

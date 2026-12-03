@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-fn-template-fallback.C by dg2lit.py
-// REQUIRES: token-injection-run
+// REQUIRES: cxx-stdlib-run
 // REQUIRES: token-injection-open-entity
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
 // X2 decorators round 2 exit — a decorator that makes a specialization unusable for a call: overload resolution with the templates as written selects it, its transformed form does not accept the arguments, the candidate is discarded and another overload is chosen
 

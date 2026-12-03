@@ -1,8 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-order.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections %s -o %t
 // RUN: %t
-// X2 decorators exit — @a @b decl is a(b(decl)): the decorator nearest to the declaration runs first; a decorator can be any expression that gives a callable (@append(1))
+// X2 decorators exit — @a @b decl runs a, then b: the decorators run in the order written; a decorator can be any expression that gives a callable (@append(1))
 
 #include <meta>
 
@@ -20,15 +20,15 @@ struct appender {
 consteval appender append(int n) { return {n}; }
 
 @append(1) @append(2) struct X { int v; };
-static_assert(X::order0 == 2 and X::order1 == 1);
+static_assert(X::order0 == 1 and X::order1 == 2);
 
 @append(10)
 @append(20)
 @append(30)
 struct Y { };
-static_assert(Y::order0 == 30 and Y::order1 == 20 and Y::order2 == 10);
+static_assert(Y::order0 == 10 and Y::order1 == 20 and Y::order2 == 30);
 
 int main() {
   X x{4};
-  if (x.v + X::order0 + Y::order2 != 16) __builtin_abort();
+  if (x.v + X::order0 + Y::order2 != 35) __builtin_abort();
 }

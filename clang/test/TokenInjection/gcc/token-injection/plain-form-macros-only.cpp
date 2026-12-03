@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/plain-form-macros-only.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // PROJECT DESIGN (user decision 2026-12-02): `name!(...)` looks for macros
 // only.  An entity of the same name that is not a function (a variable, a
 // type, a data member) does not hide a macro of an enclosing namespace.

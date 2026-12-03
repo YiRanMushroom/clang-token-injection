@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-lambda-fun-arrow.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // P4380R1 §3.4, project form (raw-token macro) — fun!(p => p.x) and fun!((l, r) => l.y < r.y): a lambda macro that parses its own tokens
 // Adapted from the paper: it computes {args, body} with a P2806 do expression

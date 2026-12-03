@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-queue-block-scope-statements.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // P4380R1 §2.3 — injecting non-declaration statements into a function body
 // §2.3 queues expression statements (`test(...);`) from a consteval block

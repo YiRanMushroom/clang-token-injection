@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/annotate-hash-tu.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -I %S/Inputs %s %S/Inputs/annotate-hash-tu2.cc -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -I %S/Inputs %s %S/Inputs/annotate-hash-tu2.cc -o %t
 // RUN: %t | FileCheck %s
 // annotate and query-driven completion, two translation units: one completes Box<long> itself, the other only uses std::hash<Box<long>> on a reference; both select the annotation-keyed partial specialization and agree
 

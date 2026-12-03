@@ -4204,7 +4204,7 @@ bool Compiler<Emitter>::VisitCXXConstructExpr(const CXXConstructExpr *E) {
     // Trivial default constructors might never be implicitly defined by the
     // AST, so we need to special-case them here.
     if (Ctor->isTrivial() && Ctor->isDefaultConstructor()) {
-      if (!this->emitDefaultInit(Ctor, E))
+      if (!this->visitTrivialDefaultConstruction(Ctor, E))
         return false;
       if (DiscardResult)
         return this->emitPopPtr(E);
@@ -4274,7 +4274,8 @@ bool Compiler<Emitter>::VisitCXXConstructExpr(const CXXConstructExpr *E) {
   }
 
   if (T->isArrayType()) {
-    const Function *Func = getFunction(E->getConstructor());
+    const CXXConstructorDecl *Ctor = E->getConstructor();
+    const Function *Func = getFunction(Ctor);
     if (!Func)
       return false;
 
@@ -4284,6 +4285,10 @@ bool Compiler<Emitter>::VisitCXXConstructExpr(const CXXConstructExpr *E) {
     std::function<bool(QualType)> initArrayDimension;
     initArrayDimension = [&](QualType T) -> bool {
       if (!T->isArrayType()) {
+        if (Ctor->isTrivial() && Ctor->isDefaultConstructor())
+          return this->visitTrivialDefaultConstruction(Ctor, E) &&
+                 this->emitPopPtr(E);
+
         // Constructor arguments.
         for (const auto *Arg : E->arguments()) {
           if (!this->visit(Arg))
@@ -4661,9 +4666,11 @@ bool Compiler<Emitter>::VisitCXXNewExpr(const CXXNewExpr *E) {
       //      the remaining elements.
 
       if (DynamicInit || ElemT || InitType->isIncompleteArrayType()) {
+        const CXXConstructorDecl *Ctor = nullptr;
         const Function *CtorFunc = nullptr;
         if (const auto *CE = dyn_cast<CXXConstructExpr>(Init)) {
-          CtorFunc = getFunction(CE->getConstructor());
+          Ctor = CE->getConstructor();
+          CtorFunc = getFunction(Ctor);
           if (!CtorFunc)
             return false;
         } else if (!DynamicInit && !ElemT)
@@ -4722,6 +4729,8 @@ bool Compiler<Emitter>::VisitCXXNewExpr(const CXXNewExpr *E) {
             assert(ElemType->isArrayType());
             if (!this->visitZeroArrayInitializer(ElemType, E))
               return false;
+            if (!this->emitPopPtr(E))
+              return false;
           }
         } else if (DynamicInit) {
           if (OptPrimType InitT = classify(DynamicInit)) {
@@ -4739,6 +4748,11 @@ bool Compiler<Emitter>::VisitCXXNewExpr(const CXXNewExpr *E) {
                   Init))
             return false;
           if (!this->emitStorePop(*ElemT, E))
+            return false;
+        } else if (Ctor->isTrivial() && Ctor->isDefaultConstructor()) {
+          if (!this->visitTrivialDefaultConstruction(Ctor, E))
+            return false;
+          if (!this->emitPopPtr(E))
             return false;
         } else {
           assert(CtorFunc);
@@ -5605,6 +5619,114 @@ bool Compiler<Emitter>::visitZeroArrayInitializer(QualType T, const Expr *E) {
   }
 
   return false;
+}
+
+/// Whether default-initializing an object described by \p D, without a
+/// constructor body, initializes anything: whether it has a std::meta::info
+/// subobject outside a union ([dcl.init.general]).
+static bool hasDefaultInitMetaInfo(const Record *R);
+static bool hasDefaultInitMetaInfo(const Descriptor *D) {
+  if (D->isPrimitive() || D->isPrimitiveArray())
+    return D->getPrimType() == PT_Reflect;
+  if (D->isCompositeArray())
+    return hasDefaultInitMetaInfo(D->ElemDesc);
+  return D->isRecord() && hasDefaultInitMetaInfo(D->ElemRecord);
+}
+static bool hasDefaultInitMetaInfo(const Record *R) {
+  // Default-initializing a union initializes no member.
+  if (R->isUnion())
+    return false;
+  for (const Record::Field &F : R->fields())
+    if (hasDefaultInitMetaInfo(F.Desc))
+      return true;
+  for (const Record::Base &B : R->bases())
+    if (hasDefaultInitMetaInfo(B.R))
+      return true;
+  return false;
+}
+
+/// The one place for a trivial default constructor, which the AST never
+/// defines: it starts the lifetime of the object and default-initializes the
+/// bases and members, which initializes only the std::meta::info ones (the
+/// null reflection, [dcl.init.general]); the other subobjects stay
+/// uninitialized. A non-trivial constructor gets the same from Sema, as
+/// member initializers.
+template <class Emitter>
+bool Compiler<Emitter>::visitTrivialDefaultConstruction(
+    const CXXConstructorDecl *Ctor, const Expr *E) {
+  assert(Ctor->isTrivial() && Ctor->isDefaultConstructor());
+  if (!this->emitDefaultInit(Ctor, E))
+    return false;
+  if (!Ctx.getLangOpts().Reflection)
+    return true;
+  const Record *R = getRecord(Ctor->getParent());
+  if (!R)
+    return false;
+  if (!hasDefaultInitMetaInfo(R))
+    return true;
+  return this->visitDefaultInitMetaInfo(R, E);
+}
+
+template <class Emitter>
+bool Compiler<Emitter>::visitDefaultInitMetaInfo(const Record *R,
+                                                 const Expr *E) {
+  for (const Record::Field &F : R->fields()) {
+    const Descriptor *D = F.Desc;
+    if (!hasDefaultInitMetaInfo(D))
+      continue;
+    if (D->isPrimitive()) {
+      if (!this->visitZeroInitializer(PT_Reflect, D->getType(), E))
+        return false;
+      if (!this->emitInitField(PT_Reflect, F.Offset, E))
+        return false;
+      continue;
+    }
+    if (!this->emitGetPtrField(F.Offset, E))
+      return false;
+    if (!this->visitDefaultInitMetaInfo(D, E))
+      return false;
+    if (!this->emitPopPtr(E))
+      return false;
+  }
+  for (const Record::Base &B : R->bases()) {
+    if (!hasDefaultInitMetaInfo(B.R))
+      continue;
+    if (!this->emitGetPtrBase(B.Offset, E))
+      return false;
+    if (!this->visitDefaultInitMetaInfo(B.R, E))
+      return false;
+    if (!this->emitPopPtr(E))
+      return false;
+  }
+  return true;
+}
+
+template <class Emitter>
+bool Compiler<Emitter>::visitDefaultInitMetaInfo(const Descriptor *D,
+                                                 const Expr *E) {
+  if (D->isRecord())
+    return this->visitDefaultInitMetaInfo(D->ElemRecord, E);
+  if (D->isPrimitiveArray()) {
+    for (unsigned I = 0, N = D->getNumElems(); I != N; ++I) {
+      if (!this->visitZeroInitializer(PT_Reflect, D->getElemQualType(), E))
+        return false;
+      if (!this->emitInitElem(PT_Reflect, I, E))
+        return false;
+    }
+    return true;
+  }
+  assert(D->isCompositeArray());
+  for (unsigned I = 0, N = D->getNumElems(); I != N; ++I) {
+    if (!this->emitConstUint32(I, E))
+      return false;
+    if (!this->emitArrayElemPtr(PT_Uint32, E))
+      return false;
+    if (!this->visitDefaultInitMetaInfo(D->ElemDesc, E))
+      return false;
+    if (!this->emitPopPtr(E))
+      return false;
+  }
+  return true;
 }
 
 template <class Emitter>

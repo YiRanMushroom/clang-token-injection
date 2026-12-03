@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/merge6-member-forms-set-body.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Member decorators of class templates (template-member-decorators) with
 // the decorator grammar (decorator-grammar): a struct decorator with a

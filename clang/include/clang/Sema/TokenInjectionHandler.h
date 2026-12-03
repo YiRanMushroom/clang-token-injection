@@ -34,10 +34,14 @@ namespace clang {
 class CXXRecordDecl;
 class Decl;
 class DeclContext;
+class Expr;
 class NamedDecl;
 class Scope;
 class Stmt;
 class Token;
+namespace sema {
+class OpenClass;
+} // namespace sema
 
 /// Where injected tokens are parsed: the context and the names that are in
 /// scope there in addition to those of the context's enclosing classes and
@@ -82,6 +86,25 @@ enum class InjectedPosition {
   DeclarationSeq,
   /// One expression at the site.
   Expression,
+  /// The function-body (ctor-initializer_opt compound-statement, or
+  /// function-try-block) that defines the function InjectionContext::Owner,
+  /// which is declared and not defined. The position enters the Sema state
+  /// of the definition itself; the site supplies the template-parameter
+  /// frames.
+  FunctionBody,
+  /// The initializer ('= initializer-clause', '( expression-list )' or a
+  /// braced-init-list) of the variable InjectionContext::Owner, which is
+  /// declared without one and is not a local variable; no tokens: the
+  /// variable is default-initialized. Sema's current context is the
+  /// variable's for the duration; the site supplies the template-parameter
+  /// frames.
+  Initializer,
+  /// The initializer of a mem-initializer ('( expression-list_opt )' or a
+  /// braced-init-list) at the site, in a constructor. The caller builds the
+  /// mem-initializer for its member or base from InjectedResult::Expr.
+  MemInitializer,
+  /// An expression-list (initializer-clauses, possibly none) at the site.
+  ExpressionList,
 };
 
 /// Where and how injected tokens are parsed: the site (its context, frames,
@@ -92,19 +115,26 @@ struct InjectionContext : InjectionSite {
 
   /// The entity the parsed tokens become part of: the class
   /// (MemberSpecification), the namespace or translation unit
-  /// (DeclarationSeq). Unused by the other positions, whose tokens belong to
-  /// the site's context.
+  /// (DeclarationSeq), the function (FunctionBody), the variable
+  /// (Initializer). Unused by the other positions, whose tokens belong to the
+  /// site's context.
   Decl *Owner = nullptr;
   /// The access of the first member-declarations (MemberSpecification).
   AccessSpecifier Access = AS_none;
+  /// MemberSpecification: the open class Owner, which receives the fields
+  /// and the late-parsed parts of the members (SemaOpenEntity.h).
+  sema::OpenClass *OpenClass = nullptr;
 };
 
 /// What a parse of injected tokens produced, by position.
 struct InjectedResult {
   /// StatementSeq: the statements, in order.
   SmallVector<Stmt *, 8> Stmts;
-  /// Expression: the expression, invalid after an error.
+  /// Expression: the expression; MemInitializer: the initializer (a
+  /// ParenListExpr or an InitListExpr). Invalid after an error.
   ExprResult Expr;
+  /// ExpressionList: the expressions, in order.
+  SmallVector<clang::Expr *, 4> Exprs;
 };
 
 namespace sema {
@@ -113,13 +143,14 @@ namespace sema {
 /// with SemaTokenInjection for its lifetime.
 ///
 /// Nested parses of injected tokens go through the one entry point
-/// ParseInjected; the ParseInjected* methods are shorthands for its
-/// positions. A nested parse saves the parser state, rebuilds the Scope chain
-/// of the site, parses the tokens to their end, restores the state and
-/// returns false when the tokens had errors. The parser's diagnostics in the
-/// tokens are followed by Sema's instantiation notes. Sema state (the current
-/// context, function scope, expression evaluation context) is the caller's:
-/// the parse uses the one Sema has, except where a position says otherwise.
+/// ParseInjected (finishInjectedClass completes the member-specification
+/// position for class template specializations). A nested parse saves the
+/// parser state, rebuilds the Scope chain of the site, parses the tokens to
+/// their end, restores the state and returns false when the tokens had
+/// errors. The parser's diagnostics in the tokens are followed by Sema's
+/// instantiation notes. Sema state (the current context, function scope,
+/// expression evaluation context) is the caller's: the parse uses the one
+/// Sema has, except where a position says otherwise.
 class TokenInjectionHandler {
 protected:
   TokenInjectionHandler() = default;
@@ -133,31 +164,12 @@ public:
                              const InjectionContext &Ctx,
                              InjectedResult &Result) = 0;
 
-  /// Parses \p Toks as statements of a block inside the function
-  /// Site.Context, appending them to \p Out.
-  bool ParseInjectedStatements(const InjectionSite &Site, ArrayRef<Token> Toks,
-                               SmallVectorImpl<Stmt *> &Out);
-
-  /// Parses \p Toks as member-declarations of \p Class, starting with access
-  /// \p AS. Site supplies the template-parameter frames. When the class is
-  /// being parsed, the late-parsed parts (member function bodies, default
-  /// member initializers, default arguments) join the class's and are parsed
-  /// at its end; otherwise they are parsed before returning. Sema's current
-  /// context is \p Class for the duration.
-  bool ParseInjectedMemberDeclarations(CXXRecordDecl *Class, AccessSpecifier AS,
-                                       const InjectionSite &Site,
-                                       ArrayRef<Token> Toks);
-
-  /// Parses \p Toks as declarations of the namespace (or translation unit)
-  /// \p NS. Site supplies the template-parameter frames. Sema's current
-  /// context is \p NS for the duration.
-  bool ParseInjectedNamespaceDeclarations(DeclContext *NS,
-                                          const InjectionSite &Site,
-                                          ArrayRef<Token> Toks);
-
-  /// Parses \p Toks as one expression at the site.
-  ExprResult ParseInjectedExpression(const InjectionSite &Site,
-                                     ArrayRef<Token> Toks);
+  /// Not a parse of tokens: parses the late-parsed parts (member function
+  /// bodies, default arguments, default member initializers, exception
+  /// specifications) of the members that ParseInjected added to the class
+  /// template specialization \p OC (sema::LatePartsMode::AtCompletion). Sema
+  /// calls it once, after the specialization's completion.
+  virtual void finishInjectedClass(sema::OpenClass &OC) = 0;
 
   /// Parse 'Code' as a single expression. Any identifier token whose name is
   /// equal to a key in 'Replacements' will be replaced with the corresponding

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/decorator-macro-attr-layout.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -Wunused -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Wunused -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Attributes from decorator macros on a class take effect before its
 // layout (the class decorators run at the closing brace, before
 // finish_struct): packed, alignas, aligned.  deprecated and maybe_unused on

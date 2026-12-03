@@ -1,0 +1,187 @@
+//===--- SemaOpenEntity.h - Classes open to token injection -----*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Open classes of the token injection extension: one sema::OpenClass per
+/// class being defined (parsed or instantiated) while token injection is on,
+/// and the only entry points that add members or bases to such a class or
+/// remove a member from it. Reached as Sema::OpenEntity().
+///
+/// A class is open while CXXRecordDecl::isBeingDefined(): nothing computed at
+/// completion (layout, implicit special members, abstractness, the final
+/// overriders) exists yet, so an edit needs no invalidation. The OpenClass
+/// owns what the class's completion and late parse consume: the list of
+/// fields that ActOnFields lays out, and the late-parsed parts (member
+/// function bodies, default arguments, default member initializers,
+/// exception specifications) of the members added to it. Design:
+/// recon/clang/spikes/class-openness.md §4 and
+/// recon/clang/spikes/spike-c-late-parts-instantiation.md.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef LLVM_CLANG_SEMA_SEMAOPENENTITY_H
+#define LLVM_CLANG_SEMA_SEMAOPENENTITY_H
+
+#include "clang/Basic/Specifiers.h"
+#include "clang/Sema/SemaBase.h"
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/SmallVector.h"
+#include <memory>
+
+namespace clang {
+class CXXBaseSpecifier;
+class CXXFieldCollector;
+class CXXRecordDecl;
+class Decl;
+class FieldDecl;
+class NamedDecl;
+class Token;
+struct InjectionSite;
+class SemaOpenEntity;
+
+namespace sema {
+
+/// When the late-parsed parts of the members added to an open class are
+/// parsed.
+enum class LatePartsMode {
+  /// A parsed class: they join the class's own, which the parser parses
+  /// after the class's completion.
+  JoinOuter,
+  /// A class template specialization: SemaOpenEntity::finishInstantiatedClass
+  /// parses them after the specialization's completion.
+  AtCompletion,
+};
+
+/// The parser's state for the late-parsed parts of the members added to a
+/// specialization (LatePartsMode::AtCompletion). Made, filled and run by the
+/// parser (sema::TokenInjectionHandler); opaque to Sema.
+class LateParts {
+public:
+  virtual ~LateParts();
+};
+
+/// A class being defined while token injection is on.
+class OpenClass {
+public:
+  CXXRecordDecl *getClass() const { return RD; }
+  LatePartsMode getLatePartsMode() const { return Mode; }
+
+  /// The parser's state for the late-parsed parts (AtCompletion), made by the
+  /// parser at the first addition.
+  LateParts *getLateParts() const { return Late.get(); }
+  void setLateParts(std::unique_ptr<LateParts> L) { Late = std::move(L); }
+
+private:
+  friend class ::clang::SemaOpenEntity;
+  OpenClass(CXXRecordDecl *RD, LatePartsMode Mode) : RD(RD), Mode(Mode) {}
+
+  /// The fields that ActOnFields lays out at completion.
+  void addField(FieldDecl *FD);
+  bool removeField(FieldDecl *FD);
+
+  CXXRecordDecl *RD;
+  LatePartsMode Mode;
+  /// A parsed class: its segment of the field collector.
+  CXXFieldCollector *Collector = nullptr;
+  unsigned Segment = 0;
+  /// A specialization: the field list of Sema::InstantiateClassImpl.
+  SmallVectorImpl<Decl *> *InstantiatedFields = nullptr;
+  std::unique_ptr<LateParts> Late;
+};
+
+} // namespace sema
+
+class SemaOpenEntity : public SemaBase {
+public:
+  SemaOpenEntity(Sema &S);
+  ~SemaOpenEntity();
+
+  /// The OpenClass of \p RD while \p RD is being defined with token injection
+  /// on; null otherwise.
+  sema::OpenClass *getOpenClass(const CXXRecordDecl *RD) const;
+
+  /// \name Lifecycle (called only with token injection on)
+  ///@{
+  /// A class whose member-specification is parsed (or built by Sema, as
+  /// define_aggregate does): from ActOnStartCXXMemberDeclarations, after the
+  /// field collector started the class's segment ...
+  void beginParsedClass(CXXRecordDecl *RD);
+  /// ... to ActOnTagFinishDefinition, before the segment is dropped.
+  void endParsedClass(CXXRecordDecl *RD);
+
+  /// A class template specialization: from Sema::InstantiateClassImpl,
+  /// before its member walk; \p Fields is the list it passes to ActOnFields.
+  sema::OpenClass &beginInstantiatedClass(CXXRecordDecl *RD,
+                                          SmallVectorImpl<Decl *> &Fields);
+  /// Right after CheckCompletedCXXClass of the specialization: parses the
+  /// late-parsed parts of the members added to it, then retires \p OC.
+  void finishInstantiatedClass(sema::OpenClass &OC);
+  ///@}
+
+  /// Adds the field \p FD, just declared, to the fields of its class
+  /// (ActOnCXXMemberDeclarator, anonymous structs and unions).
+  void addField(FieldDecl *FD);
+
+  /// \name Edits of an open class
+  /// The mechanism only: the callers check who may make the edit, and when,
+  /// and record it in the effect journal if it is an effect of a constant
+  /// evaluation.
+  ///@{
+
+  /// Parses \p Toks as member-declarations of the open class, starting with
+  /// access \p AS, at \p Site (its template-parameter frames). Returns false
+  /// when the tokens had errors.
+  bool addMembers(sema::OpenClass &OC, ArrayRef<Token> Toks,
+                  const InjectionSite &Site, AccessSpecifier AS);
+
+  /// Adds \p Base (made by Sema::CheckBaseSpecifier for the class) to the
+  /// bases of the open class, which is neither a lambda nor dependent.
+  /// Recomputes the definition data, and the functions that the members
+  /// declared so far override. Returns false if the bases are invalid (for
+  /// example a duplicate), after a diagnostic.
+  bool addBase(sema::OpenClass &OC, CXXBaseSpecifier *Base);
+
+  /// Whether removeMember supports \p ND: an explicit member declaration,
+  /// other than a using-declaration or using-shadow declaration and an
+  /// anonymous struct or union or one of its members.
+  static bool canRemoveMember(const NamedDecl *ND);
+
+  /// Removes the member \p ND (canRemoveMember) from the open class.
+  void removeMember(sema::OpenClass &OC, NamedDecl *ND);
+
+  /// Removes the declarations \p Members of the open class, in order (any
+  /// kind; those no longer in the class are skipped): from lookup and the
+  /// class scope, from the fields the class lays out and the unused private
+  /// field candidates; the function a friend declaration declared leaves its
+  /// namespace's lookup. The parser does not parse their late-parsed parts.
+  /// Then recomputes the class's definition data.
+  void removeMembers(sema::OpenClass &OC, ArrayRef<Decl *> Members);
+
+  /// Whether \p D, or a class that contains it, was removed: the parser skips
+  /// its late-parsed parts.
+  bool isRemovedMember(const Decl *D) const {
+    return !RemovedMembers.empty() && isRemovedMemberSlow(D);
+  }
+  ///@}
+
+private:
+  sema::OpenClass &create(CXXRecordDecl *RD, sema::LatePartsMode Mode);
+  void retire(const CXXRecordDecl *RD);
+  void markRemovedMember(const Decl *D);
+  bool isRemovedMemberSlow(const Decl *D) const;
+
+  llvm::DenseMap<const CXXRecordDecl *, std::unique_ptr<sema::OpenClass>>
+      Open;
+  llvm::SmallPtrSet<const Decl *, 4> RemovedMembers;
+};
+
+} // namespace clang
+
+#endif // LLVM_CLANG_SEMA_SEMAOPENENTITY_H

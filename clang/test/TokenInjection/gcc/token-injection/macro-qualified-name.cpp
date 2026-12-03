@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-qualified-name.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3, project form (raw-token macro) — invoking a macro through a qualified name: ns::name!(...)
 // Every invocation in the paper uses a simple identifier (or `obj.name!`,
 // §3.10).  PROJECT DESIGN (milestones-r1.md, M4): the name before `!`

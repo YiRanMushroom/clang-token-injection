@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/annotations-survive.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // Annotations on the open entity (open-entity design; "annotations survive
 // replacement" is moot without prototypes): a decorator sees the
@@ -42,7 +43,7 @@ consteval decorator_result sees_two(info p) {
   if (count(p) != 2) throw "annotate is not visible to the next decorator";
   return keep();
 }
-@sees_two @add_b [[=A{4}]] int h();
+@add_b @sees_two [[=A{4}]] int h();
 static_assert(count(^^h) == 2);
 
 // On a class, with members added.

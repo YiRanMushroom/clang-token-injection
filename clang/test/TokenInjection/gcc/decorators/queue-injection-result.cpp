@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/queue-injection-result.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // queue_injection in a decorator (every decorator returns a result): queue_injection (ts) is define_outside (ts) (right after the declaration, in the namespace enclosing it), queue_injection (ns, ts) is define_outside (ts, ns), queue_injection (cls, ts) for the decorated class is add_members (ts), parsed into the open class at once; also in a decorator macro.  The token_sequence decorator that replaced the function is in queue-injection-result-needs-set_body.C.
 
@@ -46,7 +46,7 @@ consteval token_sequence noted(token_sequence, info target) {
 namespace lib {
   @twice int f() { return 21; }
   @counted int v = 7;
-  @sees_size @with_size struct S { int a; };
+  @with_size @sees_size struct S { int a; };
   @noted!() int w;
 }
 

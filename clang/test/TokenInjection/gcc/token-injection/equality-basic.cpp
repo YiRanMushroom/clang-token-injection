@@ -1,9 +1,10 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/equality-basic.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // XFAIL: *
 // clang: a digraph compares equal to its primary spelling ('<:' == '['): the
-// token has no digraph flag (T1-VALUES open item).
+// token has no digraph flag (T1-DIGRAPH).
 // P3294R2 §4.3 — token sequences compare equal iff they hold the same tokens in the same order
 
 #include <meta>

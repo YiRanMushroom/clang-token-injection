@@ -14,6 +14,7 @@
 
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/DeclCXX.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/Stmt.h"
 #include "clang/Basic/Builtins.h"
@@ -22,6 +23,7 @@
 #include "clang/Lex/Lexer.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 
 using namespace clang;
@@ -89,17 +91,58 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
     Diag(Loc, diag::err_ti_test_hook_failed) << Message;
     return ExprError();
   };
-  // At instantiation the call is rebuilt without the parser's scopes.
+  // At instantiation the call is rebuilt without the parser's scopes; only
+  // member declarations, which need none, can be parsed there.
   if (SemaRef.CurContext->isDependentContext() ||
-      SemaRef.inTemplateInstantiation())
+      (SemaRef.inTemplateInstantiation() &&
+       BuiltinID != Builtin::BI__builtin_ti_test_parse_members))
     return Fail("the parse hooks cannot be used in templates");
 
-  unsigned NumArgs = BuiltinID == Builtin::BI__builtin_ti_test_parse_members ||
-                             BuiltinID == Builtin::BI__builtin_ti_test_generic1
-                         ? 2
-                         : 1;
+  // The position, and the argument naming what the tokens belong to or the
+  // type built from what they produce.
+  InjectedPosition Pos = InjectedPosition::Expression;
+  unsigned NumArgs = 1;
+  const Expr *Target = nullptr;
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_ti_test_parse_stmts:
+    Pos = InjectedPosition::StatementSeq;
+    break;
+  case Builtin::BI__builtin_ti_test_parse_members:
+    Pos = InjectedPosition::MemberSpecification;
+    NumArgs = 2;
+    break;
+  case Builtin::BI__builtin_ti_test_parse_decls:
+    Pos = InjectedPosition::DeclarationSeq;
+    break;
+  case Builtin::BI__builtin_ti_test_generic1:
+    Pos = InjectedPosition::DeclarationSeq;
+    NumArgs = 2;
+    break;
+  case Builtin::BI__builtin_ti_test_parse_expr:
+    Pos = InjectedPosition::Expression;
+    break;
+  case Builtin::BI__builtin_ti_test_generic4:
+    NumArgs = 3;
+    break;
+  default:
+    llvm_unreachable("not a parse test builtin");
+  }
   if (TheCall->getNumArgs() != NumArgs)
     return Fail("wrong number of arguments");
+  if (BuiltinID == Builtin::BI__builtin_ti_test_parse_members)
+    Target = TheCall->getArg(0);
+
+  // __builtin_ti_test_generic4(position, target, "tokens") (INJ-PARSE):
+  // position is an InjectedPosition.
+  if (BuiltinID == Builtin::BI__builtin_ti_test_generic4) {
+    std::optional<llvm::APSInt> P =
+        TheCall->getArg(0)->getIntegerConstantExpr(Ctx);
+    if (!P || P->isNegative() ||
+        P->getExtValue() > int64_t(InjectedPosition::ExpressionList))
+      return Fail("the position must be an integer constant naming one");
+    Pos = static_cast<InjectedPosition>(P->getExtValue());
+    Target = TheCall->getArg(1);
+  }
 
   // __builtin_ti_test_generic1(mode, "declarations") (INF-LOC): gives the
   // tokens expansion locations of the kind `mode` (SrcMgr::ExpansionKind)
@@ -142,41 +185,113 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
   sema::TokenInjectionHandler *Handler = requireTokenInjectionHandler(Loc);
   if (!Handler)
     return ExprError();
-  InjectionSite Site = InjectionSite::capture(
-      SemaRef.getCurScope(), SemaRef.CurContext, /*TemplateDepth=*/0, Loc);
+  InjectionContext IC(InjectionSite::capture(
+      SemaRef.getCurScope(), SemaRef.CurContext, /*TemplateDepth=*/0, Loc));
+  InjectedResult Result;
+  auto Parse = [&] { return Handler->ParseInjected(Pos, Toks, IC, Result); };
   auto Succeeded = [&](bool OK) -> ExprResult {
     return IntegerLiteral::Create(
         Ctx, llvm::APInt(Ctx.getIntWidth(Ctx.IntTy), OK), Ctx.IntTy, Loc);
   };
+  // The target (T *)0 of MemInitializer and ExpressionList: what they
+  // produce becomes T(...) or T{...}.
+  auto BuildTarget = [&](SourceLocation LParenLoc, MultiExprArg Args,
+                         SourceLocation RParenLoc,
+                         bool ListInit) -> ExprResult {
+    QualType T = Target->getType()->getPointeeType();
+    if (T.isNull())
+      return Fail("the target must be a pointer (T *)0");
+    return SemaRef.BuildCXXTypeConstructExpr(
+        Ctx.getTrivialTypeSourceInfo(T, Loc), LParenLoc, Args, RParenLoc,
+        ListInit);
+  };
 
-  switch (BuiltinID) {
-  case Builtin::BI__builtin_ti_test_parse_stmts: {
+  switch (Pos) {
+  case InjectedPosition::StatementSeq: {
     if (!SemaRef.CurContext->isFunctionOrMethod())
       return Fail("statements can only be parsed in a function body");
-    SmallVector<Stmt *, 8> Stmts;
-    Handler->ParseInjectedStatements(Site, Toks, Stmts);
+    Parse();
     SourceLocation RParenLoc = TheCall->getRParenLoc();
-    CompoundStmt *Body =
-        CompoundStmt::Create(Ctx, Stmts, FPOptionsOverride(), Loc, RParenLoc);
+    CompoundStmt *Body = CompoundStmt::Create(
+        Ctx, Result.Stmts, FPOptionsOverride(), Loc, RParenLoc);
     return new (Ctx)
         StmtExpr(Body, Ctx.VoidTy, Loc, RParenLoc, /*TemplateDepth=*/0);
   }
-  case Builtin::BI__builtin_ti_test_parse_members: {
+  case InjectedPosition::MemberSpecification: {
     auto *RD = const_cast<CXXRecordDecl *>(
-        TheCall->getArg(0)->getType()->getPointeeCXXRecordDecl());
+        Target->getType()->getPointeeCXXRecordDecl());
     if (RD)
       RD = RD->getDefinition();
-    if (!RD)
-      return Fail("the first argument must be a pointer to a defined class");
-    return Succeeded(Handler->ParseInjectedMemberDeclarations(
-        RD, RD->isClass() ? AS_private : AS_public, Site, Toks));
+    sema::OpenClass *OC = RD ? SemaRef.OpenEntity().getOpenClass(RD) : nullptr;
+    if (!OC)
+      return Fail("the target must be a pointer to a class that is being "
+                  "defined");
+    // The scopes of the class come from its context, and the class is not a
+    // template: no frames.
+    InjectionSite ClassSite;
+    ClassSite.Context = RD;
+    ClassSite.Loc = Loc;
+    return Succeeded(SemaRef.OpenEntity().addMembers(
+        *OC, Toks, ClassSite, RD->isClass() ? AS_private : AS_public));
   }
-  case Builtin::BI__builtin_ti_test_parse_decls:
-  case Builtin::BI__builtin_ti_test_generic1:
-    return Succeeded(Handler->ParseInjectedNamespaceDeclarations(
-        SemaRef.CurContext->getEnclosingNamespaceContext(), Site, Toks));
-  case Builtin::BI__builtin_ti_test_parse_expr:
-    return Handler->ParseInjectedExpression(Site, Toks);
+  case InjectedPosition::DeclarationSeq:
+    IC.Owner = Decl::castFromDeclContext(
+        SemaRef.CurContext->getEnclosingNamespaceContext());
+    return Succeeded(Parse());
+  case InjectedPosition::Expression:
+    Parse();
+    return Result.Expr;
+  case InjectedPosition::FunctionBody: {
+    // A function f or &C::f, or (C *)0 for the first constructor of C that
+    // is not defined.
+    const Expr *E = Target->IgnoreParenImpCasts();
+    if (const auto *UO = dyn_cast<UnaryOperator>(E);
+        UO && UO->getOpcode() == UO_AddrOf)
+      E = UO->getSubExpr()->IgnoreParens();
+    FunctionDecl *FD = nullptr;
+    if (const auto *DRE = dyn_cast<DeclRefExpr>(E))
+      FD = dyn_cast<FunctionDecl>(const_cast<ValueDecl *>(DRE->getDecl()));
+    else if (const CXXRecordDecl *RD =
+                 Target->getType()->getPointeeCXXRecordDecl())
+      for (CXXConstructorDecl *Ctor : RD->ctors())
+        if (!Ctor->isImplicit() && !Ctor->isDefined()) {
+          FD = Ctor;
+          break;
+        }
+    if (!FD || FD->getDescribedFunctionTemplate() || FD->isDefined())
+      return Fail("the target must name a function that is not defined and "
+                  "not a template, or be (C *)0 for a class C with an "
+                  "undefined constructor");
+    IC.Owner = FD;
+    return Succeeded(Parse());
   }
-  llvm_unreachable("not a parse test builtin");
+  case InjectedPosition::Initializer: {
+    const auto *DRE = dyn_cast<DeclRefExpr>(Target->IgnoreParenImpCasts());
+    auto *Var = DRE ? dyn_cast<VarDecl>(const_cast<ValueDecl *>(DRE->getDecl()))
+                    : nullptr;
+    if (!Var || Var->isLocalVarDeclOrParm() || Var->hasInit())
+      return Fail("the target must name a variable that is not local and "
+                  "has no initializer");
+    IC.Owner = Var;
+    return Succeeded(Parse());
+  }
+  case InjectedPosition::MemInitializer: {
+    if (!Parse() || Result.Expr.isInvalid())
+      return ExprError();
+    Expr *Init = Result.Expr.get();
+    if (auto *PLE = dyn_cast<ParenListExpr>(Init))
+      return BuildTarget(PLE->getLParenLoc(),
+                         MultiExprArg(PLE->getExprs(), PLE->getNumExprs()),
+                         PLE->getRParenLoc(), /*ListInit=*/false);
+    auto *ILE = cast<InitListExpr>(Init);
+    return BuildTarget(ILE->getLBraceLoc(), Init, ILE->getRBraceLoc(),
+                       /*ListInit=*/true);
+  }
+  case InjectedPosition::ExpressionList:
+    if (!Parse())
+      return ExprError();
+    return BuildTarget(Loc, Result.Exprs, TheCall->getRParenLoc(),
+                       /*ListInit=*/false);
+  }
+  llvm_unreachable("unknown position");
 }

@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/clone-exit-mocking.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // P4380R1 §2.8 — M10 exit: mock<I> overrides every virtual function of I from a cloned declaration (make_override, make_noexcept, argument_list_for)
 // The paper's example, except that the mock is the non-template class

@@ -1,6 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/expansion-range.C by dg2lit.py
 // DG2LIT-MANUAL: dg-begin-multiline-output (caret/source-line output)
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // The range of an expression that has an expansion in it is formed with
 // the call, not with the place where the expanded tokens are written
 // (combination test, 2026-12-02).

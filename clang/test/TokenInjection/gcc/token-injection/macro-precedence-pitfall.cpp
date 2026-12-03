@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-precedence-pitfall.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P4380R1 §3, project form (raw-token macro) — arguments are raw tokens and the expansion is spliced into the token stream: id!(1 + 2) * 3 is 7
 // The paper's `__macro id(int x)` gives `id!(1 + 2) * 3 == 9` because its

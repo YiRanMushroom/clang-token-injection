@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/add-base-init.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // add_base with an initializer: the tokens (( ... ) or { ... }) initialize the base in every user-provided constructor of the class whose mem-initializer list does not name it (in-class and out-of-class definitions, constructors without a ctor-initializer); constructors inherited from that base initialize it themselves; a constructor that names the base keeps its own initializer; a delegating constructor gets nothing; the names in the initializer are looked up in the constructor (members, parameters if present); construction order follows the bases, not the order of the mem-initializers
 

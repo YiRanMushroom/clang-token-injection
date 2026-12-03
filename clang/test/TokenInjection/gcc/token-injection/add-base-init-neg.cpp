@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/add-base-init-neg.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // add_base with an initializer: only user-provided constructors use it, so a class with an implicit or defaulted default constructor, or with constructors inherited from another base, is an error at completion (deleted ones are fine); errors in the initializer tokens are reported where a constructor uses them
 
 #include <meta>

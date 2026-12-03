@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/template-member-functions.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // P4380R1 §2.1 — member function definitions, nested classes and member templates injected into a class template
 // §2.1 injects a nested struct, a static variable template, a member template

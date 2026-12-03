@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/void-order.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -fdecorator-eager-instantiation %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -fdecorator-eager-instantiation %s -o %t
 // RUN: %t | FileCheck %s
 // Instantiation order for void decorators: a specialization of a class template with a void decorator after the template-head is completed (its decorators run) wherever it is named as a type itself, e.g. as a template argument, so std::hash<Box<long>> sees the injected explicit specialization even when Box<long> was not instantiated before
 

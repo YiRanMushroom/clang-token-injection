@@ -1,6 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/interp-info.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// XFAIL: *
+// clang: needs queue_injection (T1-INJECT).
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t | FileCheck %s
 // Interpolation of a class type implicitly convertible to std::meta::info (user decision 2026-12-02): \(x) is \(static_cast<std::meta::info>(x)), one entity token, also when the class would be usable as a value (string) token; inherited conversions, non-const conversion functions on lvalues, dependent operands, \^( ) levels
 

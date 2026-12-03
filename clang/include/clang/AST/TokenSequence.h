@@ -110,12 +110,13 @@ public:
   /// equal tokens. Tokens are equal if they have the same kind and value:
   /// identifiers and keywords by spelling (so an alternative token differs
   /// from its primary spelling), numbers by type and value (0x10 equals 16,
-  /// 1 differs from 1u), other literals by spelling, bound tokens by type
-  /// and value, other annotations by annotation value. Source locations and
+  /// 1 differs from 1u, 100000000000 equals 100000000000l where long is the
+  /// type of both), other literals by spelling, bound tokens by type and
+  /// value, other annotations by annotation value. Source locations and
   /// whitespace are ignored, as in the GCC implementation. Equal sequences
   /// need not share a node.
   bool isIdentical(const TokenSequence &Other) const;
-  static bool tokensEqual(const Token &A, const Token &B);
+  static bool tokensEqual(const ASTContext &C, const Token &A, const Token &B);
 
   /// Hashes what isIdentical compares.
   void Profile(llvm::FoldingSetNodeID &ID) const;
@@ -124,8 +125,12 @@ public:
   /// two tokens would otherwise lex as one. Annotation tokens (bound
   /// elements) print as their annotation kind in angle brackets.
   void print(raw_ostream &OS) const;
-  /// Likewise, but bound tokens print as their constant: an entity token as
-  /// ^^ and the entity, a value token as its value (display_string_of).
+  /// Likewise, but as the GCC implementation prints them
+  /// (display_string_of): bound tokens as their constant (an entity token as
+  /// ^^ and the entity, a value token as its value), integer and floating
+  /// literals of a standard type by type and value (0x10 as 16, 1'000ull as
+  /// 1000ull, 0.1 as 1.0000000000000001e-1, 1.f as 1.0e+0f), other literals
+  /// by spelling.
   void print(raw_ostream &OS, const ASTContext &C) const;
 
   /// A key identifying the value of the numeric literal spelled \p Spelling
@@ -142,11 +147,13 @@ public:
 
 private:
   /// Storage shared by the sequences built on it; Used tokens are written,
-  /// Capacity fit.
+  /// Capacity fit. Ctx: the context the tokens belong to (the target gives
+  /// the types of numeric literals).
   struct Buffer {
     Token *Data;
     unsigned Used;
     unsigned Capacity;
+    const ASTContext *Ctx;
   };
 
   TokenSequence(Buffer *Buf, unsigned Size) : Buf(Buf), Size(Size) {}

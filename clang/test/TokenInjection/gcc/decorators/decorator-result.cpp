@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/decorator-result.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // Structured decorator results (user decision): std::meta::decorator_result
 // with keep / add_members / define_outside / on_finalize, chained with
@@ -30,8 +30,8 @@ consteval decorator_result addm(info) { return add_members(^^{ int y = 4; }); }
 consteval decorator_result count(info p) {
   return add_members(^^{ static constexpr int count = \(reflect_constant((int) fields(p))); });
 }
-@count @addm struct C1 { int a; };
-@addm @count struct C2 { int a; };
+@addm @count struct C1 { int a; };
+@count @addm struct C2 { int a; };
 static_assert(C1::count == 2 && fields(^^C1) == 2);
 static_assert(C2::count == 1 && fields(^^C2) == 2);
 

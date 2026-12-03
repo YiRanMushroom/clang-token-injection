@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-neg-not-a-macro.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3, project form (raw-token macro) — what `name!(...)` rejects: names that are not functions with the macro signature (token_sequence receiver, token_sequence args) -> token_sequence
 // PROJECT DESIGN (milestones-r1.md, M4).  There is no macro declaration,
 // so "not a macro" means: the call `name(^^{ }, ^^{...})` is not a valid constant

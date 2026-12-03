@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/template.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections %s -o %t
 // RUN: %t
 // X2 — class templates: the decorators after the template-head run on each specialization while it is open, with the decorator expressions substituted; chains, bases, member templates, X1 on a specialization
 
@@ -35,7 +35,7 @@ consteval result sees_extra(std::meta::info spec) {
   return std::meta::keep();
 }
 template <class T>
-@sees_extra @add_member<T> struct Chained {
+@add_member<T> @sees_extra struct Chained {
   T v;
 };
 static_assert(std::is_same_v<decltype(Chained<long>::v), long>);

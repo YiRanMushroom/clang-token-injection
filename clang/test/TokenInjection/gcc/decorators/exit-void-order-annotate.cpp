@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/exit-void-order-annotate.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
 // exit-void-order.C without -fdecorator-eager-instantiation: the per-instantiation decorator only annotates its class; one constrained partial specialization of members<T> reads the annotation; members<Box<char>> completes Box<char> through the annotations_of in the constraint (query-driven), so it is "v w" too
 

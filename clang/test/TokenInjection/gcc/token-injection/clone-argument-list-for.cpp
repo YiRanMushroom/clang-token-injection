@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/clone-argument-list-for.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2.8 — argument_list_for(d): the clone's parameter names as a call argument list, forwarding by default
 // §4.1: -> token_sequence, `static_cast<decltype(p0)&&>(p0), p1...`, or
 // `p0, p1...` with {.forward = false}.

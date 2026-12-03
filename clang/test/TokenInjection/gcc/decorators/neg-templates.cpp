@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/neg-templates.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // X2 decorators round 2 — errors for function templates and for decorators that throw.  Decorators after the template-head run on each specialization that is used, for their effects; the tests of transformed forms (a specialization replaced by what its decorators declare) are in neg-templates-needs-remove.C.
 
 #include <meta>

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/meta-error-at.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // std::meta::error_at, warning_at, note_at (user decision 2026-12-02): a
 // diagnostic at the source location of the first token of a sequence;
 // error_at does not stop the evaluation, so several errors can be

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/token-kind.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P4380R1 §4.1 — token_kind_of(token) classifies a token: identifier, keyword, literal, punctuator, annotation, unknown
 // Used by §3.4 (`== token_kind::identifier`), §3.6 and §3.12 (`== token_kind::punctuator`).

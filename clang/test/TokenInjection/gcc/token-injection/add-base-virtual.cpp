@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/add-base-virtual.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // add_base: virtual bases.  A class without virtual bases gets one; a class with a virtual base gets another base that shares it (diamond); the most derived class initializes the shared base once; layout, conversions and construction order at run time; several additions keep the order of addition after the written bases
 

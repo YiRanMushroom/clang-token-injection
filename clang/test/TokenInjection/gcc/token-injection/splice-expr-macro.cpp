@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/splice-expr-macro.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // Expression macros (macro_expr) splice too: overload resolution selects
 // the implementation, then its tokens replace the call (receiver included)

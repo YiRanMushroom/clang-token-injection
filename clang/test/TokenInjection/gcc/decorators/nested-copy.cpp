@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/nested-copy.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections %s -o %t
 // RUN: %t
 // X2 decorators — a decorated class nested in a decorated class: the decorators run on the real classes while they are open, at their closing braces, and the X1 reflections of their definitions work there (combination test t06, ported from class(metafn)).  The part that copied the body into a replacement class is in nested-copy-needs-remove.C.
 

@@ -1,8 +1,11 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-macros-only.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // obj.name!(...): `!` only matches macros (user decision 2026-12-02).
+// Round 3: the expression macros are declared as consteval name!(params) = impl;
+// (a receiver macro with this before its first parameter); the annotation
+// form [[=std::meta::macro_expr(^^impl)]] is tested by the other macro-expr-* tests.
 // (1) The macros among the members of the object's class named `name`:
 //     member functions annotated macro_expr, and static consteval member
 //     functions with the raw-token macro shape.  Members that are not
@@ -27,7 +30,7 @@ consteval seq set(seq receiver, seq args) { return ^^{ \(receiver).v = \(args) *
 // an ordinary member function does not.
 struct Ann {
   static consteval seq debug_impl(seq, seq) { return ^^{ 2 }; }
-  [[=std::meta::macro_expr(^^debug_impl)]] friend decltype(auto) debug(Ann&) = default;
+  consteval debug!(this Ann&) = debug_impl;
   int size() const { return 7; }
 };
 
@@ -53,7 +56,7 @@ struct Derived : Raw { };
 // Overload resolution sees the annotated members only.
 struct Mixed {
   static consteval seq one_impl(seq, seq) { return ^^{ 1 }; }
-  [[=std::meta::macro_expr(^^one_impl)]] friend decltype(auto) pick(Mixed&, int) = default;
+  consteval pick!(this Mixed&, int) = one_impl;
   int pick(double) const { return 2; }
 };
 

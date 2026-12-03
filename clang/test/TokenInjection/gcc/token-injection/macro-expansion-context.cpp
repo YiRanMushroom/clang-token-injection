@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expansion-context.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3.5, project form (raw-token macro) — macro_expansion_context() reflects the function, class or namespace that a `name!(...)` expansion lands in
 // PROJECT DESIGN (milestones-r1.md M4/M5): macros are ordinary consteval
 // functions, so "usable only in macro bodies" (§4.1) becomes "usable only

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/native-call-signature.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fnative-call -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fnative-call -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // X4: the function must be std::meta::native_result (const char*)
 // (user decision 2026-12-02)
 

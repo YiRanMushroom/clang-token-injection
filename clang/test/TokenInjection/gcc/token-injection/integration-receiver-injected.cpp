@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/integration-receiver-injected.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // Integration (M6 with the macros-only rule and deferral of 2026-12-02): obj.name!() in tokens injected into a template means the same as the call written in the template, in expression and statement position (KNOWN_ISSUES 177)
 

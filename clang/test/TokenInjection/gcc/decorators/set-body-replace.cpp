@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/set-body-replace.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections %s -o %t
 // RUN: %t
 // std::meta::set_body replaces a body: return type deduction sees the new
 // body; a function-try-block; a member function declared without a
@@ -36,25 +36,22 @@ consteval decorator_result define_it(info f) {
   return keep();
 }
 
-consteval decorator_result complete_it(info cls) {
-  for (info m : members_of(cls, access_context::unchecked()))
-    if (is_function(m) && has_identifier(m) && identifier_of(m) == "late")
-      set_body(m, ^^{ { return 11; } });
+// A member function's body is changed by its own decorator (a class
+// decorator, its work queue or a consteval block may only add).
+consteval decorator_result body5(info f) {
+  if (!is_open(f)) throw "early";
+  set_body(f, ^^{ { return 5; } });
+  return keep();
+}
+consteval decorator_result body11(info f) {
+  set_body(f, ^^{ { return 11; } });
   return keep();
 }
 
-consteval decorator_result queue_it(info) {
-  return on_class_completing(^^complete_it);
-}
-
-@queue_it struct T {
+struct T {
   @define_it int declared();
-  int early() { return 1; }
-  int late() { return 2; }
-  consteval {
-    if (!is_open(^^early)) throw "early";
-    set_body(^^early, ^^{ { return 5; } });
-  }
+  @body5 int early() { return 1; }
+  @body11 int late() { return 2; }
 };
 
 static_assert(!is_open(^^T));

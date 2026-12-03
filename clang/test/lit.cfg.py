@@ -522,6 +522,50 @@ if "system-aix" in config.available_features:
 # default configs for the test runs.
 config.environment["CLANG_NO_DEFAULT_CONFIG"] = "1"
 
+# Tests that need a C++ standard library with the C++23/26 parts they use
+# (<print>, std::ranges::to, constexpr containers: libstdc++ 14 or later; the
+# reflection and token injection tests) declare "REQUIRES: cxx-stdlib" and
+# compile with "%clang %{cxx-stdlib} ...". CLANG_TEST_GCC_TOOLCHAIN names a GCC
+# installation whose libstdc++ to use; otherwise the host's /usr is used when
+# its libstdc++ has <print>. Without one, those tests are unsupported.
+#
+# Tests that also link and run a program with that library declare
+# "REQUIRES: cxx-stdlib-run" (a native target and the library) and compile and
+# link with "%clangxx %{cxx-stdlib-run} ...": the program finds the library's
+# shared objects at run time through an rpath when it is not the host's.
+def _cxx_stdlib_root():
+    import glob
+
+    for root in (os.environ.get("CLANG_TEST_GCC_TOOLCHAIN", ""), "/usr"):
+        if root and glob.glob(os.path.join(root, "include", "c++", "*", "print")):
+            return root
+    return None
+
+
+def _cxx_stdlib_rpath(root):
+    import glob
+
+    if root == "/usr" or platform.system() in ("Windows", "Darwin"):
+        return None
+    for libdir in ("lib64", "lib"):
+        if glob.glob(os.path.join(root, libdir, "libstdc++.so*")):
+            return "-Wl,-rpath," + os.path.join(root, libdir)
+    return None
+
+
+_cxx_stdlib_dir = _cxx_stdlib_root()
+_cxx_stdlib = ""
+_cxx_stdlib_run = ""
+if _cxx_stdlib_dir is not None:
+    config.available_features.add("cxx-stdlib")
+    _cxx_stdlib = "--gcc-toolchain=" + _cxx_stdlib_dir
+    _rpath = _cxx_stdlib_rpath(_cxx_stdlib_dir)
+    _cxx_stdlib_run = _cxx_stdlib + (" " + _rpath if _rpath else "")
+    if "native" in config.available_features:
+        config.available_features.add("cxx-stdlib-run")
+config.substitutions.append(("%{cxx-stdlib-run}", _cxx_stdlib_run))
+config.substitutions.append(("%{cxx-stdlib}", _cxx_stdlib))
+
 if lit_config.update_tests:
     import sys
     import os

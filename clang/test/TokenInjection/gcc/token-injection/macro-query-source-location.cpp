@@ -89,5 +89,6 @@ consteval auto outer(seq, seq) -> seq {
 static_assert(outer!() == outer_body_line);
 
 // RUN lines at the end: the test depends on its line numbers
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics

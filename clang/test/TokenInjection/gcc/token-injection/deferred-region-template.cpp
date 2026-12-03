@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/deferred-region-template.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // PROJECT DESIGN (user decision 2026-12-02): the part of a block of a
 // function template that waits for the instantiation (it starts with a

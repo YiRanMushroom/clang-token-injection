@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-operator-unary.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3.4, project form (macro_expr) — macro_expr on unary operator declarations (prefix, postfix, member and non-member)
 // PROJECT DESIGN (milestones-r1.md M8, operator form).
 // Operand passing (user decision 2026-12-01): the operand's tokens are the

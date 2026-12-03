@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/integration-friend-macros.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass -fproc-macro -ftoken-reflections %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fproc-macro -Xclang -ftoken-reflections %s -o %t
 // RUN: %t
 // Integration (decorators-3 with the mainline design round 2026-12-02 e;
 // ported to set_body, open-entity): the new body that a decorator gives a

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/clone-declaration-of-basic.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P4380R1 §2.7 — declaration_of(fn) returns a reflection of a cloned declaration, interpolated as one token in declarator position: \(d) { body }
 // §4.1: `consteval auto declaration_of(info fn, clone_naming = {}) -> info;`

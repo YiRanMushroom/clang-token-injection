@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-diag-location.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2.11 — errors in injected code point at the token inside the literal; for an identifier built with id(...), at the id call
 // The two cases of §2.11.  TODO(diag): columns are not checked; the note on
 // the injecting call is this project's addition (milestone M3 注入位置诊断链).

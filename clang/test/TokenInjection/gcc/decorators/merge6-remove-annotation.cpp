@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/merge6-remove-annotation.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // std::meta::remove of an annotation in a decorator removes it from the
 // real entity at once: written annotations, annotations added by an earlier
@@ -45,7 +46,7 @@ consteval decorator_result drop2(info p) {
   drop_value(p, reflect_constant(tag{2}));
   return keep();
 }
-@drop2 @add2 int g();
+@add2 @drop2 int g();
 static_assert(count(^^g, 2) == 0);
 
 // A written annotation removed by the first decorator and added again by
@@ -59,7 +60,7 @@ consteval decorator_result add3(info p) {
   annotate(p, reflect_constant(tag{3}));
   return keep();
 }
-[[=tag{3}]] @add3 @drop3 int h();
+[[=tag{3}]] @drop3 @add3 int h();
 static_assert(count(^^h, 3) == 1);
 
 // On a class, with add_members.

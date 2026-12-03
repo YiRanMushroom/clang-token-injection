@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/native-call-structured.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fnative-call -I %S/Inputs -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fnative-call -I %S/Inputs -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // X4 structured interface (user decision 2026-12-02): a native function
 // declared  tin_result fn (const tin_api *, tin_seq, tin_seq *)  of
 // token_injection_native.h gets its argument as a handle, so the argument

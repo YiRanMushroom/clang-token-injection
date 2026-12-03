@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/proto-properties.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // X2 decorators on the open entity — the decorators of a class run once, at its closing brace, on the real class: a class that lookup finds, whose members declared so far are visible, before it is completed (no layout yet); its member function bodies are parsed after the class is complete (formerly: a complete hidden prototype)
 
 #include <meta>

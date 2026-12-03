@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/merge6-annotate-redefine.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // std::meta::annotate in a decorator (a decorator evaluation) annotates the
 // real entity at once: a function, a class with a chain of decorators (the
@@ -42,7 +43,7 @@ consteval decorator_result t4(info p) {
   annotate(p, reflect_constant(tag{4}));
   return keep();
 }
-@t4 @t3 struct [[=tag{5}]] S { };
+@t3 @t4 struct [[=tag{5}]] S { };
 static_assert(count(^^S, 3) == 1 && count(^^S, 4) == 1 && count(^^S, 5) == 1);
 static_assert(nonstatic_data_members_of(^^S, access_context::unchecked()).size() == 1);
 

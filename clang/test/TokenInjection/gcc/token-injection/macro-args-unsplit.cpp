@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-args-unsplit.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3.6, project form (raw-token macro) — the compiler never splits: empty contents, commas and braces all arrive in the one `args` sequence, and `receiver` is empty for name!(...)
 // PROJECT DESIGN (milestones-r1.md M4, 不做 "the compiler splitting arguments
 // for the macro").  The paper splits by parameter types (§3.6); the project's

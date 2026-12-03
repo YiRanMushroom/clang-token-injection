@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/static-member-inline.C by dg2lit.py
-// REQUIRES: token-injection-run
-// RUN: %clangxx -std=c++26 -freflection -ftoken-injection -fmetaclass %s -o %t
+// REQUIRES: cxx-stdlib-run
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t
 // A decorated inline static data member with an initializer in a class
 // that is not a template (with prototypes: the prototype in the reserved

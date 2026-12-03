@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/add-base-access.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // add_base: the access of a base description (public, protected, private) is that of the base: is_public / is_protected / is_private of the base relationship, access checks of members and conversions as for a written base-specifier
 
 #include <meta>

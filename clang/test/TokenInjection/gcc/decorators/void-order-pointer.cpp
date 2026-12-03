@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/void-order-pointer.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fdecorator-eager-instantiation -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -fdecorator-eager-instantiation -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // Instantiation order for void decorators: a declaration that names a specialization only under a pointer or a reference, outside template arguments, does not complete it; a template argument that mentions it in any form (Box<long>*) does
 

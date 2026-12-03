@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-neg-incomplete-stmt.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3.11, project form (raw-token macro) — in statement position an expansion may leave a ( open or close one it did not open
 // PROJECT DESIGN (milestones-r1.md, M4): the returned tokens are parsed in
 // place as statements together with the tokens following the invocation, so

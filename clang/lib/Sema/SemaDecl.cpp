@@ -57,6 +57,7 @@
 #include "clang/Sema/SemaHexagon.h"
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaObjC.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaOpenACC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaPPC.h"
@@ -6003,7 +6004,9 @@ Decl *Sema::BuildAnonymousStructOrUnion(Scope *S, DeclSpec &DS,
     Anon->setAccess(AS);
     ProcessDeclAttributes(S, Anon, Dc);
 
-    if (getLangOpts().CPlusPlus)
+    if (getLangOpts().TokenInjection)
+      OpenEntity().addField(cast<FieldDecl>(Anon));
+    else if (getLangOpts().CPlusPlus)
       FieldCollector->Add(cast<FieldDecl>(Anon));
   } else {
     DeclSpec::SCS SCSpec = DS.getStorageClassSpec();
@@ -19442,6 +19445,8 @@ void Sema::ActOnStartCXXMemberDeclarations(Scope *S, Decl *TagD,
   CXXRecordDecl *Record = cast<CXXRecordDecl>(TagD);
 
   FieldCollector->StartClass();
+  if (getLangOpts().TokenInjection)
+    OpenEntity().beginParsedClass(Record);
 
   if (!Record->getIdentifier())
     return;
@@ -19488,6 +19493,8 @@ void Sema::ActOnTagFinishDefinition(Scope *S, Decl *TagD,
   }
 
   if (auto *RD = dyn_cast<CXXRecordDecl>(Tag)) {
+    if (getLangOpts().TokenInjection)
+      OpenEntity().endParsedClass(RD);
     FieldCollector->FinishClass();
     if (RD->hasAttr<SYCLSpecialClassAttr>()) {
       auto *Def = RD->getDefinition();

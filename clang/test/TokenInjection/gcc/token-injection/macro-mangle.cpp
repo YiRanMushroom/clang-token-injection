@@ -1,7 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-mangle.C by dg2lit.py
 // DG2LIT-MANUAL: dg-final scan-assembler (dump/assembler scan)
 // DG2LIT-MANUAL: dg-final scan-assembler-not (dump/assembler scan)
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // The mangling of a macro call that waits for the instantiation in a
 // signature depends only on the call as written (KNOWN_ISSUES 209):

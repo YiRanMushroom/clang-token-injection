@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/literal-not-parsed.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P3294R2 §4 — tokens are neither parsed nor looked up where the literal is written
 

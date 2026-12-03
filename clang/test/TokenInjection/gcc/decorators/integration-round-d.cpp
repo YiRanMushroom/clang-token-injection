@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/integration-round-d.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fproc-macro -ftoken-reflections -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fproc-macro -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // Integration (decorators-2 with the mainline round 2026-12-02 d): has_definition asked by decorators (before the body is parsed) and by on_finalize metafunctions on real functions; decltype of a macro call in a decorated declaration; X1 tokens of code parsed from injected tokens (marked expansion locations) through source_text_of
 
