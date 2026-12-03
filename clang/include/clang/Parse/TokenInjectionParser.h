@@ -42,6 +42,9 @@ public:
                      const InjectionContext &Ctx,
                      InjectedResult &Result) override;
   void finishInjectedClass(sema::OpenClass &OC) override;
+  void InjectAtConstevalBlock(const ConstevalBlockDecl *Block,
+                              const TokenSequence *Seq,
+                              SourceRange Site) override;
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
                                SourceLocation InjectionLoc) override;
@@ -202,6 +205,13 @@ private:
                            const InjectionContext &Ctx, InjectedResult &Result);
   void parseExpressionList(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                            const InjectionContext &Ctx, InjectedResult &Result);
+
+  /// Parses \p Seq, injected at \p Site, as what the consteval block
+  /// \p Block (which has just been parsed, or is being evaluated) injects:
+  /// into the namespace \p Target, or, if it is null, in place after the
+  /// block (T1-INJECT).
+  void injectAtBlock(const ConstevalBlockDecl *Block, Decl *Target,
+                     const TokenSequence *Seq, SourceRange Site);
 
   /// The innermost member-declaration of \p RD being parsed, if any.
   MemberAccessScope *findMemberAccess(const CXXRecordDecl *RD) const;

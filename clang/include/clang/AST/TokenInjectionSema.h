@@ -74,6 +74,15 @@ public:
   virtual void queueInjection(const ConstevalBlockDecl *Block, Decl *Target,
                               const TokenSequence *Seq, SourceRange Site) = 0;
 
+  /// immediate_injection: the tokens \p Seq are parsed now, where the
+  /// consteval block \p Block, whose evaluation this is, was written, as if
+  /// queued. Not undone (as in GCC). Returns false, without a diagnostic, if
+  /// the block is not the one the parser has just parsed (it is evaluated by
+  /// a template instantiation).
+  virtual bool immediateInjection(const ConstevalBlockDecl *Block,
+                                  const TokenSequence *Seq,
+                                  SourceRange Site) = 0;
+
   ///@}
 
   /// \name Frames of nested evaluations

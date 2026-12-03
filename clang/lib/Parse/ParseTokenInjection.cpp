@@ -96,59 +96,70 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
   auto *Block = dyn_cast_or_null<ConstevalBlockDecl>(D);
   if (!Block)
     return;
-  SmallVector<sema::PendingInjection, 2> Queue =
-      P.Actions.TokenInjection().getEffectJournal().takePendingInjections(
-          Block);
-  // At block scope: the statements, for onStatementEnd. A consteval block
-  // among them has been handled when they were parsed.
-  SmallVector<Stmt *, 8> Stmts;
-  for (const sema::PendingInjection &E : Queue) {
-    if (E.Seq->empty())
-      continue;
-    SmallVector<Token, 32> Toks(E.Seq->tokens());
-    P.PP.relocateInjectedTokens(Toks, E.Site, SrcMgr::ExpansionKind::Injection);
-    InjectionContext Ctx;
-    Ctx.Loc = E.Site.getBegin();
-    InjectedResult Result;
-    if (E.Target) {
-      // X2: into a class only from a decorator of that class (T4).
-      if (auto *RD = dyn_cast<CXXRecordDecl>(E.Target)) {
-        P.Diag(Ctx.Loc, diag::err_ti_inject_into_class) << RD;
-        continue;
-      }
-      // Into a namespace: at its scope, whatever the scope of the block.
-      Ctx.Context = Decl::castToDeclContext(E.Target);
-      Ctx.Owner = E.Target;
-      ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
-      continue;
+  for (const sema::PendingInjection &E :
+       P.Actions.TokenInjection().getEffectJournal().takePendingInjections(
+           Block))
+    injectAtBlock(Block, E.Target, E.Seq, E.Site);
+}
+
+void TokenInjectionParser::InjectAtConstevalBlock(
+    const ConstevalBlockDecl *Block, const TokenSequence *Seq,
+    SourceRange Site) {
+  // immediate_injection: as a queued sequence, during the evaluation.
+  injectAtBlock(Block, /*Target=*/nullptr, Seq, Site);
+}
+
+void TokenInjectionParser::injectAtBlock(const ConstevalBlockDecl *Block,
+                                         Decl *Target, const TokenSequence *Seq,
+                                         SourceRange Site) {
+  if (Seq->empty())
+    return;
+  SmallVector<Token, 32> Toks(Seq->tokens());
+  P.PP.relocateInjectedTokens(Toks, Site, SrcMgr::ExpansionKind::Injection);
+  InjectionContext Ctx;
+  Ctx.Loc = Site.getBegin();
+  InjectedResult Result;
+  if (Target) {
+    // X2: into a class only from a decorator of that class (T4).
+    if (auto *RD = dyn_cast<CXXRecordDecl>(Target)) {
+      P.Diag(Ctx.Loc, diag::err_ti_inject_into_class) << RD;
+      return;
     }
-    // As if the tokens followed the block, where the block is.
-    Ctx.InPlace = true;
-    Ctx.Context = P.Actions.CurContext;
-    Ctx.Owner = cast<Decl>(Ctx.Context);
-    if (Ctx.Context->getRedeclContext()->isFileContext()) {
-      ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
-    } else if (auto *RD = dyn_cast<CXXRecordDecl>(Ctx.Context)) {
-      // The members continue the member-specification, with the access in
-      // effect at the block; an access-specifier among them stays in effect.
-      Ctx.OpenClass = P.Actions.OpenEntity().getOpenClass(RD);
-      MemberAccessScope *Access = findMemberAccess(RD);
-      Ctx.Access = Access ? Access->AS
-                          : RD->isClass() ? AS_private : AS_public;
-      ParseInjected(InjectedPosition::MemberSpecification, Toks, Ctx, Result);
-      if (Access)
-        Access->AS = Result.Access;
-    } else if (Ctx.Context->isFunctionOrMethod()) {
-      // The statements follow the block in its scope: the names they
-      // declare are visible after them (GCC, inject-contexts.C).
-      ParseInjected(InjectedPosition::StatementSeq, Toks, Ctx, Result);
-      Stmts.append(Result.Stmts.begin(), Result.Stmts.end());
-    }
+    // Into a namespace: at its scope, whatever the scope of the block.
+    Ctx.Context = Decl::castToDeclContext(Target);
+    Ctx.Owner = Target;
+    ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
+    return;
   }
-  if (!Stmts.empty()) {
+  // As if the tokens followed the block, where the block is.
+  Ctx.InPlace = true;
+  Ctx.Context = const_cast<DeclContext *>(Block->getDeclContext());
+  Ctx.Owner = cast<Decl>(Ctx.Context);
+  if (Ctx.Context->getRedeclContext()->isFileContext()) {
+    ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
+  } else if (auto *RD = dyn_cast<CXXRecordDecl>(Ctx.Context)) {
+    // The members continue the member-specification, with the access in
+    // effect at the block; an access-specifier among them stays in effect.
+    Ctx.OpenClass = P.Actions.OpenEntity().getOpenClass(RD);
+    MemberAccessScope *Access = findMemberAccess(RD);
+    Ctx.Access = Access ? Access->AS : RD->isClass() ? AS_private : AS_public;
+    ParseInjected(InjectedPosition::MemberSpecification, Toks, Ctx, Result);
+    if (Access)
+      Access->AS = Result.Access;
+  } else if (Ctx.Context->isFunctionOrMethod()) {
+    // The statements follow the block in its scope: the names they declare
+    // are visible after them (GCC, inject-contexts.C). onStatementEnd places
+    // them after the block; a consteval block among them has placed what it
+    // injects among them.
+    Decl *SavedBlock = std::exchange(DrainedBlock, nullptr);
+    SmallVector<Stmt *, 8> Saved = std::move(DrainedStmts);
+    DrainedStmts.clear();
+    ParseInjected(InjectedPosition::StatementSeq, Toks, Ctx, Result);
     assert(!DrainedBlock && "the statements of a drain were not placed");
-    DrainedBlock = Block;
-    DrainedStmts = std::move(Stmts);
+    assert((!SavedBlock || SavedBlock == Block) && "one drain at a time");
+    DrainedBlock = const_cast<ConstevalBlockDecl *>(Block);
+    DrainedStmts = std::move(Saved);
+    DrainedStmts.append(Result.Stmts.begin(), Result.Stmts.end());
   }
 }
 
@@ -638,9 +649,9 @@ void TokenInjectionParser::parseStatementSeq(InjectedParseScope &IPS,
                                              InjectedResult &Result) {
   assert(Ctx.Context && Ctx.Context->isFunctionOrMethod() &&
          "statements are injected into a function");
-  std::optional<EnterExpressionEvaluationContext> EvalContext;
+  EnterExpressionEvaluationContext EvalContext(
+      P.Actions, getBodyEvaluationContext(Ctx.Context));
   if (!Ctx.InPlace) {
-    EvalContext.emplace(P.Actions, getBodyEvaluationContext(Ctx.Context));
     IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
     // The block of the injected statements.
     IPS.enterScope(Scope::DeclScope | Scope::CompoundStmtScope, nullptr,
@@ -688,6 +699,8 @@ void TokenInjectionParser::parseMemberSpecification(
     assert(!P.ClassStack.empty() &&
            P.getCurrentClass().TagOrTemplate &&
            "in place, the class is being parsed");
+    EnterExpressionEvaluationContext EvalContext(
+        P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
     IPS.enterTokens(Toks);
     ParseMembers();
     return;

@@ -31,6 +31,7 @@
 
 namespace clang {
 
+class ConstevalBlockDecl;
 class CXXRecordDecl;
 class Decl;
 class DeclContext;
@@ -39,6 +40,7 @@ class NamedDecl;
 class Scope;
 class Stmt;
 class Token;
+class TokenSequence;
 namespace sema {
 class OpenClass;
 } // namespace sema
@@ -180,6 +182,14 @@ public:
   /// template specialization \p OC (sema::LatePartsMode::AtCompletion). Sema
   /// calls it once, after the specialization's completion.
   virtual void finishInjectedClass(sema::OpenClass &OC) = 0;
+
+  /// immediate_injection (T1-INJECT): parses the tokens \p Seq, injected at
+  /// \p Site, now, as they would be parsed if \p Block had queued them: in
+  /// place where the block is. \p Block is the consteval block that the
+  /// parser has just parsed and Sema is evaluating.
+  virtual void InjectAtConstevalBlock(const ConstevalBlockDecl *Block,
+                                      const TokenSequence *Seq,
+                                      SourceRange Site) = 0;
 
   /// Parse 'Code' as a single expression. Any identifier token whose name is
   /// equal to a key in 'Replacements' will be replaced with the corresponding

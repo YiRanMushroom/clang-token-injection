@@ -756,7 +756,7 @@ static Decl *getInjectionTarget(MetaContext &Ctx, const MetaArg &Arg) {
 /// consteval block. 2 (s): immediate_injection.
 static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
   int64_t Op = Args[0].getInt().getSExtValue();
-  if (Op < 0 || Op > 1)
+  if (Op < 0 || Op > 2)
     return failBadOperation(Ctx, Op);
   const TokenSequence *Seq;
   if (!getSequence(Ctx, Args[Op == 1 ? 2 : 1], Seq))
@@ -772,12 +772,21 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
       return Ctx.failUnsupported();
     return false;
   }
+  StringRef Name = Op == 2 ? "immediate_injection" : "queue_injection";
   const ConstevalBlockDecl *Block = Ctx.getSemaProxy()->getConstevalBlock();
   if (!Block) {
-    Ctx.failHard(diag::note_ti_inject_outside_block) << "queue_injection";
+    Ctx.failHard(diag::note_ti_inject_outside_block) << Name;
     return false;
   }
-  TIS->queueInjection(Block, Target, Seq, Ctx.getMetafunctionCallRange());
+  if (Op != 2) {
+    TIS->queueInjection(Block, Target, Seq, Ctx.getMetafunctionCallRange());
+    return true;
+  }
+  if (!TIS->immediateInjection(Block, Seq, Ctx.getMetafunctionCallRange())) {
+    Ctx.failHard(diag::note_meta_not_implemented)
+        << "immediate_injection during template instantiation";
+    return false;
+  }
   return true;
 }
 

@@ -102,6 +102,18 @@ void EffectJournal::queueInjection(const ConstevalBlockDecl *Block,
   record(std::make_unique<QueuedInjection>(*this, Serial));
 }
 
+bool EffectJournal::immediateInjection(const ConstevalBlockDecl *Block,
+                                       const TokenSequence *Seq,
+                                       SourceRange Site) {
+  // The parser waits for the block only outside template instantiation.
+  sema::TokenInjectionHandler *H =
+      S.TokenInjection().getTokenInjectionHandler();
+  if (!H || S.inTemplateInstantiation())
+    return false;
+  H->InjectAtConstevalBlock(Block, Seq, Site);
+  return true;
+}
+
 SmallVector<PendingInjection, 2>
 EffectJournal::takePendingInjections(const ConstevalBlockDecl *Block) {
   SmallVector<PendingInjection, 2> Taken;

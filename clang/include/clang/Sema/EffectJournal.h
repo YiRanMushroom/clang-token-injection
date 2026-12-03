@@ -96,6 +96,9 @@ public:
   void queueInjection(const ConstevalBlockDecl *Block, Decl *Target,
                       const TokenSequence *Seq, SourceRange Site) override;
 
+  bool immediateInjection(const ConstevalBlockDecl *Block,
+                          const TokenSequence *Seq, SourceRange Site) override;
+
   /// The token sequences that the evaluation of \p Block queued and that
   /// stay (the evaluation counted as a success), in the order of the calls.
   /// They are forgotten: each is parsed once.

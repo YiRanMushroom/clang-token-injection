@@ -8,7 +8,7 @@
  *
  * Injection of token sequences (P4380R1 plus extensions,
  * clang/docs/TokenInjection.rst), with -ftoken-injection: queue_injection and
- * immediate_injection, on the builtin __builtin_ti_inject, whose first
+ * immediate_injection (a project extension), on the builtin __builtin_ti_inject, whose first
  * argument is the operation (clang/include/clang/Basic/
  * BuiltinsTokenInjection.td; evaluated in clang/lib/AST/Meta/MetaTokens.cpp).
  * The declarations are those of the GCC implementation's <meta>.
@@ -37,6 +37,13 @@ consteval void queue_injection(token_sequence __seq) {
 /// class: of the class __ns).
 consteval void queue_injection(info __ns, token_sequence __seq) {
   __builtin_ti_inject(1, __ns, __seq.__info());
+}
+
+/// Parses the token sequence __seq now, where the consteval block being
+/// evaluated was written, as if it had been queued (project extension): what
+/// it declares is visible to the rest of the evaluation.
+consteval void immediate_injection(token_sequence __seq) {
+  __builtin_ti_inject(2, __seq.__info());
 }
 
 } // namespace meta
