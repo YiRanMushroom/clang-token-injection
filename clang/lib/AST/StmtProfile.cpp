@@ -2289,12 +2289,27 @@ void StmtProfiler::VisitCXXReflectExpr(const CXXReflectExpr *E) {
 }
 
 void StmtProfiler::VisitReflection(ReflectionValue R) {
-  if (!R.isType()) {
-    // Only types can be dependent; everything else has its value identity.
+  ID.AddInteger(static_cast<int>(R.getKind()));
+  switch (R.getKind()) {
+  case ReflectionKind::Declaration:
+  case ReflectionKind::Parameter:
+  case ReflectionKind::Namespace:
+    // Through VisitDecl: parameters are identified by position when
+    // profiling canonically, and ODR hashes contain no pointers.
+    VisitDecl(R.getDecl());
+    return;
+  case ReflectionKind::Template:
+    // Template template parameters are identified by position.
+    VisitTemplateName(R.castAsTemplate());
+    return;
+  case ReflectionKind::Type:
+    break;
+  default:
+    // The remaining kinds are never dependent; they have their value
+    // identity.
     R.Profile(ID);
     return;
   }
-  ID.AddInteger(static_cast<int>(R.getKind()));
   {
     QualType QT = R.castAsType();
     if (isTypeAliasAsReflectionName(QT)) {
