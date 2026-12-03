@@ -1108,10 +1108,26 @@ StringRef Lexer::getSourceText(CharSourceRange Range,
   return file.substr(beginInfo.second, EndOffs - beginInfo.second);
 }
 
+/// Whether the innermost expansion of \p Loc other than a macro argument
+/// expansion is one of the token injection kinds: tokens injected by a token
+/// sequence or a macro call `name!(...)` are not the expansion of a
+/// preprocessor macro, and the token at the start of their expansion range is
+/// not a macro name.
+static bool isInTokenInjectionExpansion(SourceLocation Loc,
+                                        const SourceManager &SM) {
+  while (SM.isMacroArgExpansion(Loc))
+    Loc = SM.getImmediateExpansionRange(Loc).getBegin();
+  return Loc.isMacroID() && SM.getSLocEntry(SM.getFileID(Loc))
+                                .getExpansion()
+                                .isTokenInjectionExpansion();
+}
+
 StringRef Lexer::getImmediateMacroName(SourceLocation Loc,
                                        const SourceManager &SM,
                                        const LangOptions &LangOpts) {
   assert(Loc.isMacroID() && "Only reasonable to call this on macros");
+  if (isInTokenInjectionExpansion(Loc, SM))
+    return {};
 
   // Find the location of the immediate macro expansion.
   while (true) {
@@ -1161,6 +1177,10 @@ StringRef Lexer::getImmediateMacroNameForDiagnostics(
   // Walk past macro argument expansions.
   while (SM.isMacroArgExpansion(Loc))
     Loc = SM.getImmediateExpansionRange(Loc).getBegin();
+
+  // Injected tokens are not the expansion of a macro.
+  if (isInTokenInjectionExpansion(Loc, SM))
+    return {};
 
   // If the macro's spelling isn't FileID or from scratch space, then it's
   // actually a token paste or stringization (or similar) and not a macro at

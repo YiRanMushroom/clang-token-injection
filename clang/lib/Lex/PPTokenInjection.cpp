@@ -1,0 +1,184 @@
+//===--- PPTokenInjection.cpp - Source locations of injected tokens -------===//
+//
+// Copyright 2026 Jump Trading LLC
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// This file gives tokens injected by token injection (token sequences, macro
+// calls name!(...), at_runtime, set_body, set_initializer) expansion
+// locations, so that a diagnostic in them points at the injection site with a
+// note at their spelling (architecture.md section 7, spike S6).
+//
+// relocateInjectedTokens is adapted from brevzin/llvm-project, branch
+// compiler-explorer/barry, commit 954c3daea842,
+// clang/lib/Parse/ParseReflect.cpp:1403-1462 (Parser::relocateExpansionTokens:
+// tokens outside the invocation get an expansion whose range is the
+// invocation, a token keeps its offset within the expansion, annotation
+// extents). Changed: one expansion per run of consecutive tokens instead of one
+// per spelling buffer, tokens that already have an expansion location keep it,
+// an expansion kind, and a guard on the source location space.
+//
+//===----------------------------------------------------------------------===//
+
+#include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/SourceManager.h"
+#include "clang/Lex/Preprocessor.h"
+#include "clang/Lex/ScratchBuffer.h"
+#include "clang/Lex/Token.h"
+#include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/SmallVector.h"
+#include <memory>
+
+using namespace clang;
+
+namespace {
+/// Tokens of a run are at most this many characters apart in their spelling
+/// buffer; the characters between them (an interpolation, whitespace) are
+/// covered by the run's entry. The preprocessor uses 50 for macro arguments.
+constexpr unsigned MaxRunGap = 64;
+
+/// A run of relocated tokens and its expansion entry.
+struct Run {
+  FileID FID;
+  unsigned Begin, End;
+  SourceLocation Base;
+};
+} // namespace
+
+void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
+                                          SourceRange Site,
+                                          SrcMgr::ExpansionKind Kind) {
+  SourceManager &SM = getSourceManager();
+  SourceLocation Begin = Site.getBegin();
+  SourceLocation End = Site.getEnd().isValid() ? Site.getEnd() : Begin;
+  if (Begin.isInvalid() || Toks.empty())
+    return;
+
+  // Tokens written inside the site (the arguments of a macro call) stay where
+  // they are, as Revzin's invocation check does.
+  FileIDAndOffset SiteBegin = SM.getDecomposedLoc(SM.getFileLoc(Begin));
+  FileIDAndOffset SiteEnd = SM.getDecomposedLoc(SM.getFileLoc(End));
+  auto InSite = [&](FileID FID, unsigned Off) {
+    return FID == SiteBegin.first && FID == SiteEnd.first &&
+           Off >= SiteBegin.second && Off <= SiteEnd.second;
+  };
+
+  // A relocated token's run, or -1 for a token that keeps its location.
+  SmallVector<int, 64> RunOf(Toks.size(), -1);
+  SmallVector<Run, 4> Runs;
+  SmallVector<std::pair<unsigned, unsigned>, 64> Extents(Toks.size());
+  for (unsigned I = 0, N = Toks.size(); I != N; ++I) {
+    const Token &Tok = Toks[I];
+    SourceLocation Loc = Tok.getLocation();
+    // Without a location, or re-injected from an earlier expansion.
+    if (Loc.isInvalid() || Loc.isMacroID())
+      continue;
+    auto [FID, Off] = SM.getDecomposedLoc(Loc);
+    if (InSite(FID, Off))
+      continue;
+    // The token's extent in its spelling buffer; an annotation spans to its
+    // end location when that is in the same buffer.
+    unsigned EndOff = Off + std::max(Tok.getLength(), 1u);
+    if (Tok.isAnnotation()) {
+      EndOff = Off + 1;
+      SourceLocation AnnotEnd = Tok.getAnnotationEndLoc();
+      if (AnnotEnd.isFileID()) {
+        auto [EndFID, AnnotEndOff] = SM.getDecomposedLoc(AnnotEnd);
+        if (EndFID == FID && AnnotEndOff >= Off)
+          EndOff = AnnotEndOff + 1;
+      }
+    }
+    Extents[I] = {Off, EndOff};
+    Run *R = Runs.empty() ? nullptr : &Runs.back();
+    if (R && R->FID == FID && Off >= R->End && Off - R->End <= MaxRunGap) {
+      R->End = std::max(R->End, EndOff);
+    } else if (R && R->FID == FID && Off >= R->Begin && EndOff <= R->End) {
+      // Inside the current run (an annotation's inner token).
+    } else {
+      Runs.push_back({FID, Off, EndOff, SourceLocation()});
+    }
+    RunOf[I] = Runs.size() - 1;
+  }
+  if (Runs.empty())
+    return;
+
+  // The guard: half the location space stays for ordinary code. Past the
+  // limit, relocated tokens take the site's location.
+  uint64_t Needed = 0;
+  for (const Run &R : Runs)
+    Needed += R.End - R.Begin + 1;
+  if (InjectionLocationsExhausted ||
+      SM.getNextLocalOffset() + Needed > InjectionLocationLimit) {
+    if (!InjectionLocationsExhausted) {
+      InjectionLocationsExhausted = true;
+      Diag(Begin, diag::warn_ti_injection_locations_exhausted);
+    }
+    for (unsigned I = 0, N = Toks.size(); I != N; ++I) {
+      if (RunOf[I] < 0)
+        continue;
+      if (Toks[I].isAnnotation())
+        Toks[I].setAnnotationEndLoc(Begin);
+      Toks[I].setLocation(Begin);
+    }
+    return;
+  }
+
+  for (Run &R : Runs)
+    R.Base = SM.createExpansionLoc(SM.getComposedLoc(R.FID, R.Begin), Begin,
+                                   End, R.End - R.Begin,
+                                   /*ExpansionIsTokenRange=*/true,
+                                   /*LoadedID=*/0, /*LoadedOffset=*/0, Kind);
+  for (unsigned I = 0, N = Toks.size(); I != N; ++I) {
+    if (RunOf[I] < 0)
+      continue;
+    const Run &R = Runs[RunOf[I]];
+    auto [Off, EndOff] = Extents[I];
+    if (Toks[I].isAnnotation())
+      Toks[I].setAnnotationEndLoc(R.Base.getLocWithOffset(EndOff - 1 - R.Begin));
+    Toks[I].setLocation(R.Base.getLocWithOffset(Off - R.Begin));
+  }
+}
+
+void Preprocessor::EnterInjectedTokenStream(ArrayRef<Token> Toks,
+                                            SourceRange Site,
+                                            SrcMgr::ExpansionKind Kind) {
+  auto Buf = std::make_unique<Token[]>(Toks.size());
+  std::copy(Toks.begin(), Toks.end(), Buf.get());
+  relocateInjectedTokens(MutableArrayRef<Token>(Buf.get(), Toks.size()), Site,
+                         Kind);
+  EnterTokenStream(std::move(Buf), Toks.size(),
+                   /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+}
+
+void Preprocessor::spellTokensInScratch(MutableArrayRef<Token> Toks,
+                                        ArrayRef<StringRef> Spellings) {
+  assert(Toks.size() == Spellings.size() && "one spelling per token");
+  if (Toks.empty())
+    return;
+  // One space between spellings, so that a token followed by another is
+  // never read as one token (a numeric literal parser looks at the next
+  // character).
+  SmallString<256> Text;
+  SmallVector<unsigned, 32> Offsets;
+  for (StringRef S : Spellings) {
+    if (!Offsets.empty())
+      Text += ' ';
+    Offsets.push_back(Text.size());
+    Text += S;
+  }
+  const char *Data = nullptr;
+  SourceLocation Start = ScratchBuf->getToken(Text.data(), Text.size(), Data);
+  for (unsigned I = 0, N = Toks.size(); I != N; ++I) {
+    Token &Tok = Toks[I];
+    Tok.setLocation(Start.getLocWithOffset(Offsets[I]));
+    Tok.setLength(Spellings[I].size());
+    if (Tok.is(tok::raw_identifier))
+      Tok.setRawIdentifierData(Data + Offsets[I]);
+    else if (Tok.isLiteral())
+      Tok.setLiteralData(Data + Offsets[I]);
+  }
+}

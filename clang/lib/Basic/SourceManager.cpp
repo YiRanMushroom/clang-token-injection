@@ -683,9 +683,10 @@ SourceLocation SourceManager::createExpansionLoc(
     SourceLocation SpellingLoc, SourceLocation ExpansionLocStart,
     SourceLocation ExpansionLocEnd, unsigned Length,
     bool ExpansionIsTokenRange, int LoadedID,
-    SourceLocation::UIntTy LoadedOffset) {
-  ExpansionInfo Info = ExpansionInfo::create(
-      SpellingLoc, ExpansionLocStart, ExpansionLocEnd, ExpansionIsTokenRange);
+    SourceLocation::UIntTy LoadedOffset, SrcMgr::ExpansionKind Kind) {
+  ExpansionInfo Info =
+      ExpansionInfo::create(SpellingLoc, ExpansionLocStart, ExpansionLocEnd,
+                            ExpansionIsTokenRange, Kind);
   return createExpansionLocImpl(Info, Length, LoadedID, LoadedOffset);
 }
 

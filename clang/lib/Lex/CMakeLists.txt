@@ -24,6 +24,7 @@ add_clang_library(clangLex
   PPExpressions.cpp
   PPLexerChange.cpp
   PPMacroExpansion.cpp
+  PPTokenInjection.cpp
   Pragma.cpp
   PreprocessingRecord.cpp
   Preprocessor.cpp

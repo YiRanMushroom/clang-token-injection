@@ -2,8 +2,8 @@
 // layer does not change anything else with -ftoken-injection.
 
 // RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fsyntax-only -verify=hooks %s
-// RUN: %clang_cc1 -std=c++26 -ftoken-injection -fsyntax-only -verify=nohooks %s
-// RUN: %clang_cc1 -std=c++26 -fsyntax-only -verify=nohooks %s
+// RUN: %clang_cc1 -std=c++26 -ftoken-injection -fno-spell-checking -fsyntax-only -verify=nohooks %s
+// RUN: %clang_cc1 -std=c++26 -fno-spell-checking -fsyntax-only -verify=nohooks %s
 
 // hooks-no-diagnostics
 

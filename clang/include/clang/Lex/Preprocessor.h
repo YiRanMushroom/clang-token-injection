@@ -197,6 +197,12 @@ class Preprocessor {
   FileManager       &FileMgr;
   SourceManager     &SourceMgr;
   std::unique_ptr<ScratchBuffer> ScratchBuf;
+
+  /// Source locations of injected tokens (PPTokenInjection.cpp): above this
+  /// local offset no more expansion entries are created for injected tokens.
+  SourceLocation::UIntTy InjectionLocationLimit = 3u << 29; // 1.5 GiB
+  /// Whether the limit was reached (and diagnosed).
+  bool InjectionLocationsExhausted = false;
   HeaderSearch      &HeaderInfo;
   ModuleLoader      &TheModuleLoader;
   TextEncoding TE;
@@ -2318,6 +2324,52 @@ public:
   void CreateString(StringRef Str, Token &Tok,
                     SourceLocation ExpansionLocStart = SourceLocation(),
                     SourceLocation ExpansionLocEnd = SourceLocation());
+
+  /// \name Source locations of injected tokens (PPTokenInjection.cpp)
+  /// @{
+
+  /// Gives the tokens \p Toks, about to be injected at \p Site, expansion
+  /// locations of kind \p Kind, whose expansion range is \p Site (for a
+  /// macro call \c name!(...), from the name to the closing parenthesis): a
+  /// diagnostic in them then points at the site, with a note at the spelling.
+  ///
+  /// Tokens are grouped into runs of tokens that are consecutive in one
+  /// spelling buffer (a token sequence literal is one run, interpolations
+  /// skipped); each run gets one expansion entry covering its characters.
+  /// Tokens that keep their locations: those that already have an expansion
+  /// location (re-injected from an earlier expansion), those spelled inside
+  /// \p Site (macro call arguments), and those without a location.
+  ///
+  /// When the local source location space passes the injection limit
+  /// (1.5 GiB), warns once and gives every further relocated token the
+  /// location of the site instead.
+  void relocateInjectedTokens(MutableArrayRef<Token> Toks, SourceRange Site,
+                              SrcMgr::ExpansionKind Kind);
+
+  /// Copies \p Toks, relocates them as relocateInjectedTokens does and
+  /// enters them as a token stream without macro expansion, marked as
+  /// reinjected.
+  void EnterInjectedTokenStream(ArrayRef<Token> Toks, SourceRange Site,
+                                SrcMgr::ExpansionKind Kind);
+
+  /// Spells the synthesized tokens \p Toks consecutively into the scratch
+  /// buffer, one call for all of them, and sets their locations, lengths and
+  /// data (\p Spellings[I] is the spelling of \p Toks[I]), so that
+  /// relocateInjectedTokens covers them with one entry per scratch chunk
+  /// rather than one per token.
+  void spellTokensInScratch(MutableArrayRef<Token> Toks,
+                            ArrayRef<StringRef> Spellings);
+
+  /// The local source location offset above which injected tokens get no
+  /// more expansion entries. For tests.
+  void setInjectionLocationLimit(SourceLocation::UIntTy Limit) {
+    InjectionLocationLimit = Limit;
+  }
+  SourceLocation::UIntTy getInjectionLocationLimit() const {
+    return InjectionLocationLimit;
+  }
+
+  /// @}
 
   /// Split the first Length characters out of the token starting at TokLoc
   /// and return a location pointing to the split token. Re-lexing from the
