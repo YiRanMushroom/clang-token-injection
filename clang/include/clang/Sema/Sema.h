@@ -5577,12 +5577,24 @@ public:
                             IdentifierInfo *NamespcName,
                             const ParsedAttributesView &AttrList);
 
+  /// 'using namespace [: r :];' (C++26): the namespace is designated by a
+  /// splice, not looked up.
+  Decl *ActOnUsingDirective(Scope *CurScope, SourceLocation UsingLoc,
+                            SourceLocation NamespcLoc,
+                            NamespaceBaseDecl *Target, SourceRange TargetRange,
+                            const ParsedAttributesView &AttrList);
+
   void PushUsingDirective(Scope *S, UsingDirectiveDecl *UDir);
 
   Decl *ActOnNamespaceAliasDef(Scope *CurScope, SourceLocation NamespaceLoc,
                                SourceLocation AliasLoc, IdentifierInfo *Alias,
                                CXXScopeSpec &SS, SourceLocation IdentLoc,
                                IdentifierInfo *Ident);
+  /// 'namespace A = [: r :];' (C++26): the target is designated by a splice.
+  Decl *ActOnNamespaceAliasDef(Scope *CurScope, SourceLocation NamespaceLoc,
+                               SourceLocation AliasLoc, IdentifierInfo *Alias,
+                               NamespaceBaseDecl *Target,
+                               SourceRange TargetRange);
 
   /// Remove decls we can't actually see from a lookup being used to declare
   /// shadow using decls.

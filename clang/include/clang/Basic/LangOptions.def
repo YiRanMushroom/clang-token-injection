@@ -558,6 +558,7 @@ LANGOPT(SpliceCtorDtor  , 1, 0, NotCompatible, "splicing reflections of construc
 // no flag; loading the library enables native calls (as in GCC).
 LANGOPT(NativeCall      , 1, 0, Benign, "native metafunctions (std::meta::native_call)")
 LANGOPT(TokenInjectionTestHooks, 1, 0, NotCompatible, "test-only token injection hooks")
+LANGOPT(SpliceWrapStress, 1, 0, Benign, "test-only: wrap names in synthetic splice nodes")
 
 LANGOPT(StablePointerSubtraction, 1, 0, NotCompatible, "Make unaligned pointer subtraction stable")
 

@@ -23130,8 +23130,6 @@ static ICEDiag CheckICE(const Expr* E, const ASTContext &Ctx) {
   case Expr::UnresolvedLookupExprClass:
   case Expr::RecoveryExprClass:
   case Expr::DependentScopeDeclRefExprClass:
-  case Expr::CXXSpliceExprClass:
-  case Expr::CXXDependentMemberSpliceExprClass:
   case Expr::DependentTemplateIdExprClass:
   case Expr::CXXConstructExprClass:
   case Expr::CXXInheritedCtorInitExprClass:
@@ -23227,6 +23225,11 @@ static ICEDiag CheckICE(const Expr* E, const ASTContext &Ctx) {
 
   case Expr::ParenExprClass:
     return CheckICE(cast<ParenExpr>(E)->getSubExpr(), Ctx);
+  case Expr::CXXSpliceExprClass:
+  case Expr::CXXMemberSpliceExprClass:
+    if (const Expr *Semantic = cast<CXXSpliceBaseExpr>(E)->getSemanticExpr())
+      return CheckICE(Semantic, Ctx);
+    return ICEDiag(IK_NotICE, E->getBeginLoc());
   case Expr::GenericSelectionExprClass:
     return CheckICE(cast<GenericSelectionExpr>(E)->getResultExpr(), Ctx);
   case Expr::IntegerLiteralClass:

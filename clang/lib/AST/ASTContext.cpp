@@ -942,6 +942,7 @@ ASTContext::ASTContext(LangOptions &LOpts, SourceManager &SM,
       DependentSizedMatrixTypes(this_()),
       FunctionProtoTypes(this_(), FunctionProtoTypesLog2InitSize),
       DependentTypeOfExprTypes(this_()), DependentDecltypeTypes(this_()),
+      DependentReflectionSpliceTypes(this_()),
       DependentPackIndexingTypes(this_()), TemplateSpecializationTypes(this_()),
       AttributedTypes(this_()), DependentBitIntTypes(this_()),
       HLSLAttributedResourceTypes(this_()),
@@ -4391,6 +4392,7 @@ QualType ASTContext::getVariableArrayDecayedType(QualType type) const {
   case Type::TypeOfExpr:
   case Type::TypeOf:
   case Type::Decltype:
+  case Type::ReflectionSplice:
   case Type::UnaryTransform:
   case Type::DependentName:
   case Type::InjectedClassName:
@@ -6837,6 +6839,38 @@ QualType ASTContext::getReferenceQualifiedType(const Expr *E) const {
     return T;
   }
   llvm_unreachable("Unknown value kind");
+}
+
+// Adapted from clang-p2996 as rebased onto trunk by Barry Revzin
+// (brevzin/llvm-project, branch compiler-explorer/barry, commit 954c3dae,
+// clang/lib/AST/ASTContext.cpp getReflectionSpliceType). As decltype: the
+// sugar is not uniqued; a dependent splice type is canonicalized to a
+// DependentReflectionSpliceType uniqued by operand and template arguments.
+QualType ASTContext::getReflectionSpliceType(SpliceSpecifier *Splice,
+                                             QualType UnderlyingType) const {
+  QualType CanonType;
+  if (!UnderlyingType.isNull()) {
+    CanonType = getCanonicalType(UnderlyingType);
+  } else {
+    llvm::FoldingSetNodeID ID;
+    DependentReflectionSpliceType::Profile(ID, *this, Splice);
+    llvm::FoldingSetInsertToken Token;
+    DependentReflectionSpliceType *Canon =
+        DependentReflectionSpliceTypes.lookup(ID, Token);
+    if (!Canon) {
+      Canon = new (*this, alignof(DependentReflectionSpliceType))
+          DependentReflectionSpliceType(Splice);
+      DependentReflectionSpliceTypes.insert(Canon, Token);
+      addType(Canon);
+    }
+    if (Canon->getSplice() == Splice)
+      return QualType(Canon, 0);
+    CanonType = QualType(Canon, 0);
+  }
+  auto *RST = new (*this, alignof(ReflectionSpliceType))
+      ReflectionSpliceType(Splice, UnderlyingType, CanonType);
+  addType(RST);
+  return QualType(RST, 0);
 }
 
 /// Unlike many "get<Type>" functions, we don't unique DecltypeType
@@ -14821,6 +14855,10 @@ static QualType getCommonNonSugarTypeNode(const ASTContext &Ctx, const Type *X,
     // As Decltype is not uniqued, building a common type would be wasteful.
     return QualType(DX, 0);
   }
+  case Type::ReflectionSplice: {
+    // Both are the same canonical dependent splice; not uniqued either.
+    return QualType(cast<ReflectionSpliceType>(X), 0);
+  }
   case Type::PackIndexing: {
     const auto *DX = cast<PackIndexingType>(X);
     [[maybe_unused]] const auto *DY = cast<PackIndexingType>(Y);
@@ -14999,6 +15037,7 @@ static QualType getCommonSugarTypeNode(const ASTContext &Ctx, const Type *X,
   }
   case Type::PackIndexing:
   case Type::Decltype:
+  case Type::ReflectionSplice:
     return QualType();
   case Type::DeducedTemplateSpecialization:
     // FIXME: Try to merge these.

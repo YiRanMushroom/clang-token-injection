@@ -431,6 +431,11 @@ public:
   void VisitDecltypeType(const DecltypeType *T) {
     Visit(T->getUnderlyingExpr());
   }
+  void VisitReflectionSpliceType(const ReflectionSpliceType *T) {
+    Visit(T->getSplice()->getOperand());
+    if (T->isSugared())
+      Visit(T->getUnderlyingType());
+  }
 
   void VisitPackIndexingType(const PackIndexingType *T) {
     Visit(T->getPattern());
@@ -536,6 +541,9 @@ public:
   }
   void VisitDecltypeType(DecltypeType TL) {
     Visit(TL.getUnderlyingExpr());
+  }
+  void VisitReflectionSpliceTypeLoc(ReflectionSpliceTypeLoc TL) {
+    Visit(TL.getSplice()->getOperand());
   }
   void VisitTemplateSpecializationTypeLoc(TemplateSpecializationTypeLoc TL) {
     for (unsigned I=0, N=TL.getNumArgs(); I < N; ++I)
@@ -1014,6 +1022,18 @@ public:
          })) {
       Visit(Child);
     }
+  }
+
+  /// The operand of a resolved C++26 splice is not a child (the semantic form
+  /// is); show it, and the template arguments, before the children.
+  void VisitCXXSpliceBaseExpr(const CXXSpliceBaseExpr *Node) {
+    const SpliceSpecifier *Splice = Node->getSplice();
+    if (!Splice)
+      return;
+    if (Node->isResolved())
+      Visit(Splice->getOperand());
+    for (const TemplateArgumentLoc &Arg : Splice->template_arguments())
+      Visit(Arg.getArgument(), Arg.getSourceRange());
   }
 
   void VisitCXXRewrittenBinaryOperator(const CXXRewrittenBinaryOperator *Node) {

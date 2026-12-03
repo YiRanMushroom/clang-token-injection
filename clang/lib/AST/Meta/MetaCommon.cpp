@@ -290,6 +290,9 @@ NamedDecl *meta::findTypeDecl(QualType T) {
     return findTypeDecl(STTP->getReplacementType());
   if (const auto *DTT = dyn_cast<DecltypeType>(T))
     return findTypeDecl(DTT->getUnderlyingType());
+  if (const auto *RST = dyn_cast<ReflectionSpliceType>(T);
+      RST && RST->isSugared())
+    return findTypeDecl(RST->getUnderlyingType());
   return nullptr;
 }
 

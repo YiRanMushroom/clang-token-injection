@@ -2958,6 +2958,7 @@ bool CXXNameMangler::mangleUnresolvedTypeOrSimpleId(QualType Ty,
   case Type::TypeOfExpr:
   case Type::TypeOf:
   case Type::Decltype:
+  case Type::ReflectionSplice:
   case Type::PackIndexing:
   case Type::TemplateTypeParm:
   case Type::UnaryTransform:
@@ -5016,6 +5017,12 @@ void CXXNameMangler::mangleType(const TypeOfExprType *T) {
   Out << "u6typeof";
 }
 
+// A dependent type splice, as GCC mangles it (itanium-cxx-abi issue 208):
+//   <type> ::= <splice>     # DS <expression> [<template-args>] E
+void CXXNameMangler::mangleType(const ReflectionSpliceType *T) {
+  mangleSplice(T->getSplice());
+}
+
 void CXXNameMangler::mangleType(const DecltypeType *T) {
   Expr *E = T->getUnderlyingExpr();
 
@@ -5034,7 +5041,7 @@ void CXXNameMangler::mangleType(const DecltypeType *T) {
       isa<CXXDependentScopeMemberExpr>(E) ||
       isa<UnresolvedMemberExpr>(E) ||
       // An unparenthesized splice-expression, as GCC.
-      isa<CXXSpliceExpr>(E) || isa<CXXDependentMemberSpliceExpr>(E))
+      isa<CXXSpliceExpr>(E) || isa<CXXMemberSpliceExpr>(E))
     Out << "Dt";
   else
     Out << "DT";
@@ -5520,14 +5527,24 @@ recurse:
   //   <expression> ::= <splice>
   //                ::= dt <expression> <splice>   # obj.[: r :]
   //                ::= pt <expression> <splice>   # p->[: r :]
+  //
+  // A resolved splice mangles as the expression it designates.
   case Expr::CXXSpliceExprClass:
+    if (const Expr *Semantic = cast<CXXSpliceExpr>(E)->getSemanticExpr()) {
+      mangleExpression(Semantic, Arity, AsTemplateArg);
+      break;
+    }
     NotPrimaryExpr();
     mangleSplice(cast<CXXSpliceExpr>(E)->getSplice());
     break;
 
-  case Expr::CXXDependentMemberSpliceExprClass: {
+  case Expr::CXXMemberSpliceExprClass: {
+    const auto *ME = cast<CXXMemberSpliceExpr>(E);
+    if (const Expr *Semantic = ME->getSemanticExpr()) {
+      mangleExpression(Semantic, Arity, AsTemplateArg);
+      break;
+    }
     NotPrimaryExpr();
-    const auto *ME = cast<CXXDependentMemberSpliceExpr>(E);
     Out << (ME->isArrow() ? "pt" : "dt");
     mangleExpression(ME->getBase());
     mangleSplice(ME->getSplice());

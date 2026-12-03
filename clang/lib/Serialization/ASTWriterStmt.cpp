@@ -501,33 +501,30 @@ void ASTStmtWriter::VisitCXXReflectExpr(CXXReflectExpr *E) {
 }
 
 // C++26 splices.
-static void writeSpliceSpecifier(ASTRecordWriter &Record,
-                                 const SpliceSpecifier *S) {
-  Record.AddSourceLocation(S->getLSpliceLoc());
-  Record.AddSourceLocation(S->getRSpliceLoc());
-  Record.AddStmt(S->getOperand());
-  Record.push_back(S->isSpecialization());
-  if (S->isSpecialization())
-    Record.AddASTTemplateArgumentListInfo(S->getTemplateArgs());
+
+void ASTStmtWriter::VisitCXXSpliceBaseExpr(CXXSpliceBaseExpr *E) {
+  VisitExpr(E);
+  Record.AddSourceLocation(E->getTemplateKWLoc());
+  Record.push_back(E->getSplice() != nullptr);
+  if (E->getSplice())
+    Record.AddSpliceSpecifier(E->getSplice());
+  Record.push_back(E->isResolved());
+  if (E->isResolved())
+    Record.AddStmt(E->getSemanticExpr());
 }
 
 void ASTStmtWriter::VisitCXXSpliceExpr(CXXSpliceExpr *E) {
-  VisitExpr(E);
-  Record.AddSourceLocation(E->getTemplateKWLoc());
+  VisitCXXSpliceBaseExpr(E);
   Record.push_back(E->allowMemberReference());
-  writeSpliceSpecifier(Record, E->getSplice());
   Code = serialization::EXPR_CXX_SPLICE;
 }
 
-void ASTStmtWriter::VisitCXXDependentMemberSpliceExpr(
-    CXXDependentMemberSpliceExpr *E) {
-  VisitExpr(E);
+void ASTStmtWriter::VisitCXXMemberSpliceExpr(CXXMemberSpliceExpr *E) {
+  VisitCXXSpliceBaseExpr(E);
   Record.AddStmt(E->getBase());
   Record.AddSourceLocation(E->getOperatorLoc());
   Record.push_back(E->isArrow());
-  Record.AddSourceLocation(E->getTemplateKWLoc());
-  writeSpliceSpecifier(Record, E->getSplice());
-  Code = serialization::EXPR_CXX_DEPENDENT_MEMBER_SPLICE;
+  Code = serialization::EXPR_CXX_MEMBER_SPLICE;
 }
 
 // Token injection.

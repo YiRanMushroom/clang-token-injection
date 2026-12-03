@@ -126,6 +126,9 @@ public:
   /// Reads an expression.
   Expr *readExpr() { return Reader->ReadExpr(*F); }
 
+  /// Reads a C++26 splice-specifier (ASTRecordWriter::AddSpliceSpecifier).
+  SpliceSpecifier *readSpliceSpecifierRef();
+
   /// Reads a sub-statement operand during statement reading.
   Stmt *readSubStmt() { return Reader->ReadSubStmt(); }
 

@@ -23,6 +23,7 @@
 #ifndef LLVM_CLANG_AST_SPLICESPECIFIER_H
 #define LLVM_CLANG_AST_SPLICESPECIFIER_H
 
+#include "clang/AST/DependenceFlags.h"
 #include "clang/Basic/SourceLocation.h"
 #include "llvm/ADT/ArrayRef.h"
 
@@ -74,6 +75,8 @@ public:
   SourceLocation getLAngleLoc() const;
   SourceLocation getRAngleLoc() const;
 
+  /// The dependence of the operand and the template arguments.
+  ExprDependence getDependence() const;
   /// Whether what the splice designates depends on a template parameter: the
   /// operand is type- or value-dependent, or a template argument is
   /// dependent.

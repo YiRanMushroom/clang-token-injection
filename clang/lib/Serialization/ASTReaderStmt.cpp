@@ -573,23 +573,24 @@ static SpliceSpecifier *readSpliceSpecifier(ASTRecordReader &Record) {
                                  RSpliceLoc, TemplateArgs);
 }
 
-void ASTStmtReader::VisitCXXSpliceExpr(CXXSpliceExpr *E) {
+void ASTStmtReader::VisitCXXSpliceBaseExpr(CXXSpliceBaseExpr *E) {
   VisitExpr(E);
   E->TemplateKWLoc = readSourceLocation();
-  E->AllowMemberReference = Record.readInt();
-  E->Splice = readSpliceSpecifier(Record);
+  E->Splice = Record.readInt() ? readSpliceSpecifier(Record) : nullptr;
+  E->Semantic = Record.readInt() ? Record.readSubExpr() : nullptr;
 }
 
-void ASTStmtReader::VisitCXXDependentMemberSpliceExpr(
-    CXXDependentMemberSpliceExpr *E) {
-  VisitExpr(E);
-  E->SubExprs[CXXDependentMemberSpliceExpr::BASE] = Record.readSubExpr();
+void ASTStmtReader::VisitCXXSpliceExpr(CXXSpliceExpr *E) {
+  VisitCXXSpliceBaseExpr(E);
+  E->AllowMemberReference = Record.readInt();
+}
+
+void ASTStmtReader::VisitCXXMemberSpliceExpr(CXXMemberSpliceExpr *E) {
+  VisitCXXSpliceBaseExpr(E);
+  E->SubExprs[CXXMemberSpliceExpr::BASE] = Record.readSubExpr();
   E->OpLoc = readSourceLocation();
   E->IsArrow = Record.readInt();
-  E->TemplateKWLoc = readSourceLocation();
-  E->Splice = readSpliceSpecifier(Record);
-  E->SubExprs[CXXDependentMemberSpliceExpr::OPERAND] =
-      E->Splice->getOperand();
+  E->SubExprs[CXXMemberSpliceExpr::OPERAND] = E->Splice->getOperand();
 }
 
 // Token injection.
@@ -4832,8 +4833,8 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
     case EXPR_CXX_SPLICE:
       S = CXXSpliceExpr::CreateEmpty(Context);
       break;
-    case EXPR_CXX_DEPENDENT_MEMBER_SPLICE:
-      S = CXXDependentMemberSpliceExpr::CreateEmpty(Context);
+    case EXPR_CXX_MEMBER_SPLICE:
+      S = CXXMemberSpliceExpr::CreateEmpty(Context);
       break;
 
     case STMT_INJECTED_TOKENS:

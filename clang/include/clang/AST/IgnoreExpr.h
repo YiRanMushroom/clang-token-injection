@@ -148,6 +148,16 @@ inline Expr *IgnoreImplicitAsWrittenSingleStep(Expr *E) {
   return IgnoreImplicitSingleStep(E);
 }
 
+/// A resolved C++26 splice is transparent: it is the expression it designates
+/// (see CXXSpliceBaseExpr). IgnoreParens and everything built on it, and
+/// Expr::IgnoreImplicit, look through it; IgnoreUnlessSpelledInSource keeps it.
+inline Expr *IgnoreSplicesSingleStep(Expr *E) {
+  if (auto *SE = dyn_cast<CXXSpliceBaseExpr>(E))
+    if (Expr *Semantic = SE->getSemanticExpr())
+      return Semantic;
+  return E;
+}
+
 inline Expr *IgnoreParensOnlySingleStep(Expr *E) {
   if (auto *PE = dyn_cast<ParenExpr>(E))
     return PE->getSubExpr();
@@ -157,6 +167,9 @@ inline Expr *IgnoreParensOnlySingleStep(Expr *E) {
 inline Expr *IgnoreParensSingleStep(Expr *E) {
   if (auto *PE = dyn_cast<ParenExpr>(E))
     return PE->getSubExpr();
+
+  if (Expr *SubE = IgnoreSplicesSingleStep(E); SubE != E)
+    return SubE;
 
   if (auto *UO = dyn_cast<UnaryOperator>(E)) {
     if (UO->getOpcode() == UO_Extension)

@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/TypeLoc.h"
+#include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/ASTConcept.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
@@ -900,4 +901,12 @@ SourceLocation TypeLoc::getTemplateKeywordLoc() const {
   if (const auto TSTL = getAsAdjusted<TemplateSpecializationTypeLoc>())
     return TSTL.getTemplateKeywordLoc();
   return SourceLocation();
+}
+
+SourceRange ReflectionSpliceTypeLoc::getLocalSourceRange() const {
+  SpliceSpecifier *Splice = getSplice();
+  SourceLocation Begin = getTypenameKWLoc();
+  if (Begin.isInvalid())
+    Begin = Splice->getBeginLoc();
+  return SourceRange(Begin, Splice->getEndLoc());
 }
