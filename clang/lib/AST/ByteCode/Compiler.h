@@ -386,6 +386,14 @@ private:
   bool visitZeroRecordInitializer(const Record *R, const Expr *E,
                                   bool IsCompleteClass = true);
   bool visitZeroArrayInitializer(QualType T, const Expr *E);
+  /// Default construction by a trivial default constructor of the object
+  /// whose pointer is on the stack (the pointer stays there).
+  bool visitTrivialDefaultConstruction(const CXXConstructorDecl *Ctor,
+                                       const Expr *E);
+  /// Default-initialization of the std::meta::info subobjects of an object
+  /// that no constructor body initializes.
+  bool visitDefaultInitMetaInfo(const Record *R, const Expr *E);
+  bool visitDefaultInitMetaInfo(const Descriptor *D, const Expr *E);
   bool visitAssignment(const Expr *LHS, const Expr *RHS, const Expr *E);
 
   /// Emits an APSInt constant.
