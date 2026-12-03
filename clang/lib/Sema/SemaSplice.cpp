@@ -46,9 +46,21 @@ using namespace clang;
 // Splice-specifiers
 //===----------------------------------------------------------------------===//
 
+bool SemaReflection::diagnoseProhibitedSplice(SourceLocation Loc) {
+  if (!SpliceProhibition)
+    return false;
+  Diag(Loc, *SpliceProhibition);
+  return true;
+}
+
+// The parser's entry points: a splice it reads inside a SpliceProhibitedScope
+// is diagnosed here (template instantiation rebuilds splices through
+// BuildSpliceSpecifier, outside any such scope).
 SpliceSpecifier *SemaReflection::ActOnSpliceSpecifier(SourceLocation LSpliceLoc,
                                                       Expr *Operand,
                                                       SourceLocation RSpliceLoc) {
+  if (diagnoseProhibitedSplice(LSpliceLoc))
+    return nullptr;
   return BuildSpliceSpecifier(LSpliceLoc, Operand, RSpliceLoc, nullptr);
 }
 
@@ -56,6 +68,8 @@ SpliceSpecifier *SemaReflection::ActOnSpliceSpecifier(
     SourceLocation LSpliceLoc, Expr *Operand, SourceLocation RSpliceLoc,
     SourceLocation LAngleLoc, ASTTemplateArgsPtr TemplateArgs,
     SourceLocation RAngleLoc) {
+  if (diagnoseProhibitedSplice(LSpliceLoc))
+    return nullptr;
   TemplateArgumentListInfo Args(LAngleLoc, RAngleLoc);
   SemaRef.translateTemplateArguments(TemplateArgs, Args);
   return BuildSpliceSpecifier(
@@ -259,12 +273,26 @@ Expr *SemaReflection::RebuildSplice(CXXSpliceBaseExpr *E, Expr *Semantic) {
                                      ME->getSplice(), Semantic);
 }
 
+bool SemaReflection::canWriteSplice() const {
+  return getLangOpts().CPlusPlus && !SpliceProhibition;
+}
+
 // The synthetic node is semantically the bare expression (same lookup,
 // argument-dependent lookup and access), so a test whose result changes under
-// -fsplice-wrap-stress shows code that does not look through splices.
-ExprResult SemaReflection::ActOnSpliceWrapStress(ExprResult E) {
-  if (!getLangOpts().SpliceWrapStress || !E.isUsable() ||
+// -fsplice-wrap-stress shows code that does not look through splices. Only
+// where a real splice could be written: elsewhere a changed result shows
+// nothing about real code.
+ExprResult SemaReflection::ActOnSpliceWrapStress(ExprResult E,
+                                                 bool IsAddressOfOperand) {
+  if (!getLangOpts().SpliceWrapStress || !canWriteSplice() || !E.isUsable() ||
       !isa<DeclRefExpr, MemberExpr, UnresolvedLookupExpr>(E.get()))
+    return E;
+  // '&' of an overload set or of a possible implicit member reference: the
+  // target type or the class context decides from the bare name what the
+  // address designates. A splice designates one entity and decides '&' when
+  // it is built (BuildCXXSpliceExpr, AllowMemberReference), so no splice has
+  // this form.
+  if (IsAddressOfOperand && isa<UnresolvedLookupExpr>(E.get()))
     return E;
   return CXXSpliceExpr::CreateSynthetic(getASTContext(), E.get());
 }

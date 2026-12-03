@@ -37,16 +37,9 @@ public:
 
   /// \name sema::TokenInjectionHandler
   ///@{
-  bool ParseInjectedStatements(const InjectionSite &Site, ArrayRef<Token> Toks,
-                               SmallVectorImpl<Stmt *> &Out) override;
-  bool ParseInjectedMemberDeclarations(CXXRecordDecl *Class, AccessSpecifier AS,
-                                       const InjectionSite &Site,
-                                       ArrayRef<Token> Toks) override;
-  bool ParseInjectedNamespaceDeclarations(DeclContext *NS,
-                                          const InjectionSite &Site,
-                                          ArrayRef<Token> Toks) override;
-  ExprResult ParseInjectedExpression(const InjectionSite &Site,
-                                     ArrayRef<Token> Toks) override;
+  bool ParseInjected(InjectedPosition Pos, ArrayRef<Token> Toks,
+                     const InjectionContext &Ctx,
+                     InjectedResult &Result) override;
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
                                SourceLocation InjectionLoc) override;
@@ -112,6 +105,19 @@ private:
   /// tokens, rebuilds the Scope chain of the site and enters the tokens
   /// (ParseTokenInjection.cpp).
   class InjectedParseScope;
+
+  /// The positions of ParseInjected (ParseTokenInjection.cpp). Each one sets
+  /// up what its grammar needs around \p IPS, enters the tokens and parses
+  /// them to their end.
+  void parseStatementSeq(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                         const InjectionContext &Ctx, InjectedResult &Result);
+  void parseMemberSpecification(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                                const InjectionContext &Ctx);
+  void parseDeclarationSeq(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                           const InjectionContext &Ctx,
+                           bool ReachConsumerWithEnclosing);
+  void parseExpression(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                       const InjectionContext &Ctx, InjectedResult &Result);
 
   /// A namespace, linkage specification or export block that is \p NS or
   /// lexically contains it is being parsed, so the declarations of \p NS

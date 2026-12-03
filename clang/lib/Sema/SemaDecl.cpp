@@ -21158,7 +21158,7 @@ static bool ValidDuplicateEnum(EnumConstantDecl *ECD, EnumDecl *Enum) {
   }
 
   // This checks if the elements are from the same enum.
-  DeclRefExpr *DRE = dyn_cast<DeclRefExpr>(InitExpr);
+  DeclRefExpr *DRE = dyn_cast<DeclRefExpr>(IgnoreSplices(InitExpr));
   if (!DRE)
     return true;
 

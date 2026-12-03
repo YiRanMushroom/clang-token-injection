@@ -1749,7 +1749,7 @@ LValue CodeGenFunction::EmitCheckedLValue(const Expr *E, TypeCheckKind TCK) {
       bool IsBaseCXXThis = IsWrappedCXXThis(ME->getBase());
       if (IsBaseCXXThis)
         SkippedChecks.set(SanitizerKind::Alignment, true);
-      if (IsBaseCXXThis || isa<DeclRefExpr>(ME->getBase()))
+      if (IsBaseCXXThis || isa<DeclRefExpr>(IgnoreSplices(ME->getBase())))
         SkippedChecks.set(SanitizerKind::Null, true);
     }
     EmitTypeCheck(TCK, E->getExprLoc(), LV, E->getType(), SkippedChecks);
@@ -5829,7 +5829,7 @@ LValue CodeGenFunction::EmitMemberExpr(const MemberExpr *E) {
     bool IsBaseCXXThis = IsWrappedCXXThis(BaseExpr);
     if (IsBaseCXXThis)
       SkippedChecks.set(SanitizerKind::Alignment, true);
-    if (IsBaseCXXThis || isa<DeclRefExpr>(BaseExpr))
+    if (IsBaseCXXThis || isa<DeclRefExpr>(IgnoreSplices(BaseExpr)))
       SkippedChecks.set(SanitizerKind::Null, true);
     EmitTypeCheck(TCK_MemberAccess, E->getExprLoc(), Addr, PtrTy,
                   /*Alignment=*/CharUnits::Zero(), SkippedChecks);
