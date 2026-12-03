@@ -10482,6 +10482,10 @@ ASTRecordReader::readCXXBaseSpecifier() {
   CXXBaseSpecifier Result(Range, isVirtual, isBaseOfClass, AS, TInfo,
                           EllipsisLoc);
   Result.setInheritConstructors(inheritConstructors);
+  AttrVec Attrs;
+  readAttributes(Attrs);
+  Result.setAttrs(getContext(),
+                  ArrayRef<const Attr *>(Attrs.data(), Attrs.size()));
   return Result;
 }
 

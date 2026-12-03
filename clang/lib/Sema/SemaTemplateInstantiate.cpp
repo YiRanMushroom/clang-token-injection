@@ -9,6 +9,7 @@
 //
 //===----------------------------------------------------------------------===/
 
+#include "SemaMetaImpl.h"
 #include "TreeTransform.h"
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
@@ -3560,6 +3561,33 @@ PreparePackForExpansion(Sema &S, const CXXBaseSpecifier &Base,
   return false;
 }
 
+/// Instantiates the attributes (C++26 annotations, P3394) of the
+/// base-specifier \p Pattern onto \p New: like the annotations of a
+/// declaration (instantiateCxx26AnnotationAttr), each one is substituted and
+/// built again, so every specialization has annotations of its own.
+static void
+substBaseSpecifierAttrs(Sema &S, const CXXBaseSpecifier &Pattern,
+                        CXXBaseSpecifier *New,
+                        const MultiLevelTemplateArgumentList &TemplateArgs) {
+  if (Pattern.attrs().empty())
+    return;
+  SmallVector<const Attr *, 2> Attrs;
+  for (const Attr *A : Pattern.attrs()) {
+    const auto *Annotation = dyn_cast<CXX26AnnotationAttr>(A);
+    if (!Annotation) {
+      Attrs.push_back(A);
+      continue;
+    }
+    ExprResult Result = S.SubstExpr(Annotation->getArg(), TemplateArgs);
+    if (Result.isInvalid())
+      continue;
+    if (CXX26AnnotationAttr *Annot =
+            buildCXX26AnnotationAttr(S, Result.get(), *Annotation))
+      Attrs.push_back(Annot);
+  }
+  New->setAttrs(S.Context, Attrs);
+}
+
 bool
 Sema::SubstBaseSpecifiers(CXXRecordDecl *Instantiation,
                           CXXRecordDecl *Pattern,
@@ -3572,7 +3600,9 @@ Sema::SubstBaseSpecifiers(CXXRecordDecl *Instantiation,
         if (RD->isInvalidDecl())
           Instantiation->setInvalidDecl();
       }
-      InstantiatedBases.push_back(new (Context) CXXBaseSpecifier(Base));
+      auto *Copy = new (Context) CXXBaseSpecifier(Base);
+      substBaseSpecifierAttrs(*this, Base, Copy, TemplateArgs);
+      InstantiatedBases.push_back(Copy);
       continue;
     }
 
@@ -3607,9 +3637,11 @@ Sema::SubstBaseSpecifiers(CXXRecordDecl *Instantiation,
           if (CXXBaseSpecifier *InstantiatedBase = CheckBaseSpecifier(
                   Instantiation, Base.getSourceRange(), Base.isVirtual(),
                   Base.getAccessSpecifierAsWritten(), Expanded,
-                  SourceLocation()))
+                  SourceLocation())) {
+            substBaseSpecifierAttrs(*this, Base, InstantiatedBase,
+                                    *ArgsForSubst);
             InstantiatedBases.push_back(InstantiatedBase);
-          else
+          } else
             Invalid = true;
         }
 
@@ -3640,9 +3672,10 @@ Sema::SubstBaseSpecifiers(CXXRecordDecl *Instantiation,
                                Base.isVirtual(),
                                Base.getAccessSpecifierAsWritten(),
                                BaseTypeLoc,
-                               EllipsisLoc))
+                               EllipsisLoc)) {
+      substBaseSpecifierAttrs(*this, Base, InstantiatedBase, TemplateArgs);
       InstantiatedBases.push_back(InstantiatedBase);
-    else
+    } else
       Invalid = true;
   }
 
