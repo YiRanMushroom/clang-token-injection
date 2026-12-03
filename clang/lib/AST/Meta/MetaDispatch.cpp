@@ -109,6 +109,10 @@ bool MetaContext::writeElement(unsigned ArgNo, uint64_t Index,
   return failUnsupported();
 }
 
+// G4: the classic evaluator does not report its call stack (new work is
+// bytecode only); the point of evaluation is then Sema's current context.
+const FunctionDecl *MetaContext::getCallingFunction() const { return nullptr; }
+
 bool MetaContext::readArray(unsigned ArgNo, uint64_t Count,
                             SmallVectorImpl<APValue> &Result) {
   Result.reserve(Result.size() + Count);

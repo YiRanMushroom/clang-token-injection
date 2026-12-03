@@ -178,6 +178,13 @@ public:
   virtual bool evaluateNested(const Expr *E, ConstantExprKind Kind,
                               APValue &Result);
 
+  /// The function that called the function whose body contains this builtin
+  /// call (G4: access_context::current() is the scope of its caller), or
+  /// null if that function was called by the expression being evaluated
+  /// itself (the point of evaluation is then the scope of Sema's current
+  /// context). The base implementation returns null.
+  virtual const FunctionDecl *getCallingFunction() const;
+
   virtual bool readElement(unsigned ArgNo, uint64_t Index,
                            APValue &Result) = 0;
   /// Writes \p V, a prvalue of the pointee type, to the element \p Index
