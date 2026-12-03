@@ -1053,7 +1053,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     if (!Res.isInvalid() && Tok.is(tok::less))
       checkPotentialAngleBracket(Res);
     // After the checks that apply only to a name spelled as an identifier.
-    Res = Actions.Reflection().ActOnSpliceWrapStress(Res);
+    Res = Actions.Reflection().ActOnSpliceWrapStress(Res, isAddressOfOperand);
     break;
   }
   case tok::char_constant:     // constant: character-constant

@@ -161,8 +161,10 @@ public:
   /// -fsplice-wrap-stress: a name expression the parser has built (an
   /// id-expression or a class member access) is wrapped in a synthetic
   /// splice node where a real splice could be written (canWriteSplice());
-  /// otherwise \p E is returned unchanged.
-  ExprResult ActOnSpliceWrapStress(ExprResult E);
+  /// otherwise \p E is returned unchanged. \p IsAddressOfOperand: the name
+  /// is the operand of '&'.
+  ExprResult ActOnSpliceWrapStress(ExprResult E,
+                                   bool IsAddressOfOperand = false);
 
 private:
   /// The expression a non-dependent splice designates (the semantic form of

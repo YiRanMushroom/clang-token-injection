@@ -268,9 +268,17 @@ bool SemaReflection::canWriteSplice() const {
 // -fsplice-wrap-stress shows code that does not look through splices. Only
 // where a real splice could be written: elsewhere a changed result shows
 // nothing about real code.
-ExprResult SemaReflection::ActOnSpliceWrapStress(ExprResult E) {
+ExprResult SemaReflection::ActOnSpliceWrapStress(ExprResult E,
+                                                 bool IsAddressOfOperand) {
   if (!getLangOpts().SpliceWrapStress || !canWriteSplice() || !E.isUsable() ||
       !isa<DeclRefExpr, MemberExpr, UnresolvedLookupExpr>(E.get()))
+    return E;
+  // '&' of an overload set or of a possible implicit member reference: the
+  // target type or the class context decides from the bare name what the
+  // address designates. A splice designates one entity and decides '&' when
+  // it is built (BuildCXXSpliceExpr, AllowMemberReference), so no splice has
+  // this form.
+  if (IsAddressOfOperand && isa<UnresolvedLookupExpr>(E.get()))
     return E;
   return CXXSpliceExpr::CreateSynthetic(getASTContext(), E.get());
 }

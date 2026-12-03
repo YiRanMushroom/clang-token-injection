@@ -707,7 +707,7 @@ ExprResult Parser::tryParseCXXIdExpression(CXXScopeSpec &SS,
   if (!E.isInvalid() && !E.isUnset() && Tok.is(tok::less))
     checkPotentialAngleBracket(E);
   // After the checks that apply only to a name spelled as an identifier.
-  return Actions.Reflection().ActOnSpliceWrapStress(E);
+  return Actions.Reflection().ActOnSpliceWrapStress(E, isAddressOfOperand);
 }
 
 ExprResult Parser::ParseCXXPackIndexingExpression(ExprResult PackIdExpression) {
