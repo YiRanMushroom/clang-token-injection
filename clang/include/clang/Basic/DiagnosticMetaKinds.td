@@ -159,7 +159,9 @@ def note_meta_data_member_spec_invalid : Note<
   "an unnamed bit-field cannot have the cv-qualified type %1|"
   "the alignment %2 is not a positive power of two|"
   "the alignment %2 is less than the alignment %3 of %1|"
-  "%1 is neither an object type nor a reference type}0">;
+  "%1 is neither an object type nor a reference type|"
+  "an unnamed bit-field cannot have annotations|"
+  "annotation %2 does not have a non-array object type}0">;
 def note_meta_name_is_keyword : Note<"provided name '%0' is a keyword">;
 def note_meta_define_aggregate_target : Note<
   "%0 cannot be defined by 'define_aggregate': it is %select{not a class type|"

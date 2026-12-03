@@ -1316,11 +1316,13 @@ LinkageInfo LinkageComputer::getLVForValue(const APValue &V,
     case ReflectionKind::BaseSpecifier:
       MergeLV(getLVForDecl(R.castAsBaseSpecifier()->getDerived(), computation));
       return;
-    case ReflectionKind::DataMemberSpec:
-      MergeLV(getLVForType(
-          *R.castAsDataMemberSpec()->getInfo().Type.getCanonicalType(),
-          computation));
+    case ReflectionKind::DataMemberSpec: {
+      const DataMemberSpecInfo &Info = R.castAsDataMemberSpec()->getInfo();
+      MergeLV(getLVForType(*Info.Type.getCanonicalType(), computation));
+      for (ReflectionValue Annot : Info.Annotations)
+        MergeLV(getLVForValue(APValue(Annot), computation));
       return;
+    }
     case ReflectionKind::Annotation:
       // Annotations are numbered per translation unit when mangled.
       LV = LinkageInfo::internal();

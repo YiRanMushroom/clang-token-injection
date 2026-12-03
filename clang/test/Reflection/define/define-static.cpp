@@ -18,7 +18,7 @@ consteval bool same(const char *a, const char *b) {
 // is_string_literal.
 constexpr char not_literal[] = "abc";
 static_assert(std::is_string_literal("abc"));
-static_assert(std::is_string_literal("abc" + 1));
+static_assert(std::is_string_literal(&"abc"[1]));
 static_assert(std::is_string_literal(u8"abc"));
 static_assert(std::is_string_literal(U"abc"));
 static_assert(!std::is_string_literal(not_literal));
@@ -61,3 +61,18 @@ static_assert(pp[1].x == 3 && pp[1].y == 4);
 constexpr const P *obj = std::define_static_object(P{5, 6});
 static_assert(obj->x == 5 && obj->y == 6);
 static_assert(obj == std::define_static_object(P{5, 6}));
+
+// constant_of of an array: reflect_constant_array of its elements, the same
+// template parameter object (P2996R13 [meta.reflection.extract]).
+static_assert(std::meta::constant_of(^^ints) == arr);
+static_assert(std::meta::constant_of(std::meta::object_of(^^ints)) == arr);
+static_assert(std::meta::constant_of(arr) == arr);
+static_assert(std::meta::type_of(std::meta::constant_of(^^ps)) ==
+              ^^const P[2]);
+static_assert(std::meta::constant_of(^^ps) ==
+              std::meta::reflect_constant_array(ps));
+constexpr int filled[4] = {7}; // elements 1..3 come from the array filler
+static_assert(std::meta::constant_of(^^filled) ==
+              std::meta::reflect_constant_array(filled));
+static_assert(std::meta::extract<const int *>(
+                  std::meta::constant_of(^^filled))[3] == 0);

@@ -41,6 +41,15 @@ class AnnotationCollector {
   QualType Filter;
   SmallVectorImpl<ReflectionValue> &Out;
 
+  void add(const CXX26AnnotationAttr *A) {
+    if (A->isInherited() || A->getArg()->isValueDependent())
+      return;
+    if (!Filter.isNull() &&
+        !C.hasSameUnqualifiedType(A->getArg()->getType(), Filter))
+      return;
+    Out.push_back(ReflectionValue::makeAnnotation(A));
+  }
+
 public:
   AnnotationCollector(ASTContext &C, QualType Filter,
                       SmallVectorImpl<ReflectionValue> &Out)
@@ -50,14 +59,15 @@ public:
   /// Copies inherited from an earlier declaration are not annotations of
   /// \p D; uninstantiated (dependent) annotations have no value yet.
   void addOwn(const Decl *D) {
-    for (const auto *A : D->specific_attrs<CXX26AnnotationAttr>()) {
-      if (A->isInherited() || A->getArg()->isValueDependent())
-        continue;
-      if (!Filter.isNull() &&
-          !C.hasSameUnqualifiedType(A->getArg()->getType(), Filter))
-        continue;
-      Out.push_back(ReflectionValue::makeAnnotation(A));
-    }
+    for (const auto *A : D->specific_attrs<CXX26AnnotationAttr>())
+      add(A);
+  }
+
+  /// The annotations of the base-specifier \p BS, in source order.
+  void addBase(const CXXBaseSpecifier &BS) {
+    for (const Attr *A : BS.attrs())
+      if (const auto *Annot = dyn_cast<CXX26AnnotationAttr>(A))
+        add(Annot);
   }
 
   /// The annotations of every declaration of the entity \p D declares, the
@@ -153,8 +163,9 @@ bool meta::gatherAnnotations(MetaContext &Ctx, ReflectionValue R,
       Collect.addRedecls(R.castAsNamespace());
     return true;
   case ReflectionKind::BaseSpecifier:
-    // Annotations of base-specifiers are not supported yet (Sema rejects
-    // them): a direct base class relationship has none.
+    // A direct base class relationship: the annotations of its
+    // base-specifier (R7-BASE).
+    Collect.addBase(*R.castAsBaseSpecifier()->getBaseSpecifier());
     return true;
   case ReflectionKind::Null:
   case ReflectionKind::Template:
