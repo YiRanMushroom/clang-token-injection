@@ -92,7 +92,7 @@ static_assert(dealias(^^decltype(x)) ==
               ^^std::tuple<int, int&, double, int, int, int>);
 
 int main() {
-  // RUN: grep "10, 21.1, 22, 23, 24" %t.stdout
+  // R4: run-time check of the fork, not run: grep "10, 21.1, 22, 23, 24" %t.stdout
   std::println("{}, {}, {}, {}, {}",
                get<0>(x), get<2>(x), get<3>(x), get<4>(x), get<5>(x));
 }

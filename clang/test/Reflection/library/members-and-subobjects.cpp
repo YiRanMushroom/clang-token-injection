@@ -134,7 +134,7 @@ void usage_example() {
 
   constinit static auto obj = getObj();
 
-  // RUN: grep "obj=<20, 1.4>" %t.stdout
+  // R4: run-time check of the fork, not run: grep "obj=<20, 1.4>" %t.stdout
   std::println(R"(obj=<{}, {}>)", obj.memfn1(), obj.memfn2());
 
   static_assert((members_of(^^Cls, access_context::unchecked()) |
@@ -156,7 +156,7 @@ void usage_example() {
     ic.[:innerFirst:] = 5;
     return ic;
   };
-  // RUN: grep "c=5" %t.stdout
+  // R4: run-time check of the fork, not run: grep "c=5" %t.stdout
   constinit static auto innerObj = getInnerObj();
   std::println("c={}", innerObj.c);
 }

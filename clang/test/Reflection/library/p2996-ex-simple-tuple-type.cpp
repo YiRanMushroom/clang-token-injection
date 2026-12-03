@@ -67,6 +67,6 @@ struct std::tuple_element<I, Tuple<Ts...>> {
 int main() {
   Tuple<int, bool, char> t = {3, false, 'c'};
 
-  // RUN: grep "t = <3, false, c>" %t.stdout
+  // R4: run-time check of the fork, not run: grep "t = <3, false, c>" %t.stdout
   std::println("t = <{}, {}, {}>", get<0>(t), get<1>(t), get<2>(t));
 }

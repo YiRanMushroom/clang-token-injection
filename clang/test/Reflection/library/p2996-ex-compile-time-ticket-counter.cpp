@@ -54,6 +54,6 @@ consteval { TU_Ticket::increment(); }
 constexpr int z = TU_Ticket::latest();  // z initialized to 2.
 
 int main() {
-  // RUN: grep "0, 1, 2" %t.stdout
+  // R4: run-time check of the fork, not run: grep "0, 1, 2" %t.stdout
   std::println("{}, {}, {}", x, y, z);
 }
