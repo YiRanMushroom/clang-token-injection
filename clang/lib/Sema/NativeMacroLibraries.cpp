@@ -52,7 +52,8 @@ bool NativeMacroLibraries::isValidName(StringRef Name) {
   return !Name.empty() && Name.find_first_of("/\\") == StringRef::npos;
 }
 
-bool NativeMacroLibraries::load(StringRef Path, SourceLocation Loc) {
+bool NativeMacroLibraries::load(StringRef Path, SourceLocation Loc,
+                                StringRef ModuleName) {
   // The real path identifies the file, and it is absolute, which
   // LF_SearchLibraryDir needs on Windows.
   SmallString<256> Real;
@@ -70,6 +71,8 @@ bool NativeMacroLibraries::load(StringRef Path, SourceLocation Loc) {
           DynamicLibrary::LF_SearchLibraryDir);
   if (!Lib.isValid()) {
     PP.Diag(Loc, diag::err_native_library_load) << Err;
+    if (!ModuleName.empty())
+      PP.Diag(Loc, diag::note_native_library_required_by) << ModuleName;
     return false;
   }
   Libraries.push_back({std::string(Path), Lib});
@@ -90,7 +93,8 @@ bool NativeMacroLibraries::loadCommandLineLibraries(SourceLocation Loc) {
 }
 
 bool NativeMacroLibraries::requireLibrary(StringRef Name, SourceLocation Loc,
-                                          ArrayRef<std::string> ExtraDirs) {
+                                          ArrayRef<std::string> ExtraDirs,
+                                          StringRef ModuleName) {
   if (!isValidName(Name)) {
     PP.Diag(Loc, diag::err_native_library_bad_name)
         << Name << hostFileNames("mymacros").front();
@@ -113,15 +117,27 @@ bool NativeMacroLibraries::requireLibrary(StringRef Name, SourceLocation Loc,
       llvm::sys::path::append(Path, F);
       llvm::sys::path::native(Path);
       if (llvm::sys::fs::exists(Path))
-        return It->second = load(Path, Loc);
+        return It->second = load(Path, Loc, ModuleName);
     }
 
-  PP.Diag(Loc, diag::err_native_library_not_found) << Name << Files.front();
+  if (!ModuleName.empty())
+    PP.Diag(Loc, diag::err_native_library_module_not_found)
+        << ModuleName << Name << Files.front();
+  else
+    PP.Diag(Loc, diag::err_native_library_not_found) << Name << Files.front();
   if (Dirs.empty())
     PP.Diag(Loc, diag::note_native_library_no_dirs);
   else
     PP.Diag(Loc, diag::note_native_library_searched) << llvm::join(Dirs, ", ");
   return false;
+}
+
+bool NativeMacroLibraries::requireForTU(StringRef Name, SourceLocation Loc) {
+  if (!requireLibrary(Name, Loc))
+    return false;
+  if (!llvm::is_contained(RequiredByTU, Name))
+    RequiredByTU.push_back(Name.str());
+  return true;
 }
 
 void *NativeMacroLibraries::lookup(StringRef Symbol) const {
@@ -181,7 +197,7 @@ ExprResult SemaTokenInjection::CheckNativeTestBuiltinCall(unsigned BuiltinID,
   ASTContext &Ctx = getASTContext();
   SourceLocation Loc = Call->getBeginLoc();
 
-  // int __builtin_ti_test_native_require("name"): requireLibrary now; 1.
+  // int __builtin_ti_test_native_require("name"): requireForTU now; 1.
   if (BuiltinID == Builtin::BI__builtin_ti_test_native_require) {
     if (SemaRef.checkArgCount(Call, 1))
       return ExprError();
@@ -191,7 +207,7 @@ ExprResult SemaTokenInjection::CheckNativeTestBuiltinCall(unsigned BuiltinID,
           << "native_require expects a string literal";
       return ExprError();
     }
-    if (!nativeLibraries().requireLibrary(Name->getString(), Loc))
+    if (!nativeLibraries().requireForTU(Name->getString(), Loc))
       return ExprError();
     return IntegerLiteral::Create(
         Ctx, llvm::APInt(Ctx.getIntWidth(Ctx.IntTy), 1), Ctx.IntTy, Loc);
