@@ -93,10 +93,7 @@ bool evaluateReturnTypeOf(MetaContext &Ctx, ReflectionValue R,
   if (const FunctionType *FT = getFunctionType(R)) {
     T = FT->getReturnType();
   } else if (const FunctionDecl *FD = getFunction(R);
-             FD && !isa<CXXConstructorDecl, CXXDestructorDecl>(FD) &&
-             !FD->getReturnType()->isUndeducedType()) {
-    // has-type(r): constructors, destructors and functions whose return type
-    // is still to be deduced have none.
+             FD && declarationHasType(FD)) {
     T = FD->getReturnType();
   } else {
     return failExpectedReflection(
