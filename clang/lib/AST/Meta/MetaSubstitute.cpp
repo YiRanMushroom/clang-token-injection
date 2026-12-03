@@ -44,6 +44,7 @@
 #include "clang/AST/ExprConcepts.h"
 #include "clang/AST/MetaSema.h"
 #include "clang/Basic/Builtins.h"
+#include "clang/Basic/DiagnosticAST.h"
 
 using namespace clang;
 using namespace clang::meta;
@@ -150,14 +151,93 @@ static Expr *makeVarRef(ASTContext &C, SourceLocation Loc, const VarDecl *VD) {
                              VD->getType().getNonReferenceType(), VK_LValue);
 }
 
+/// The value of the subobject that the path of the lvalue \p LV designates
+/// in \p V, the value of its complete object of type \p T; null if the value
+/// does not have it.
+static const APValue *walkLValuePath(ASTContext &C, QualType T,
+                                     const APValue *V, const APValue &LV) {
+  if (!LV.hasLValuePath())
+    return LV.getLValueOffset().isZero() ? V : nullptr;
+  for (APValue::LValuePathEntry E : LV.getLValuePath()) {
+    if (const ArrayType *AT = C.getAsArrayType(T)) {
+      uint64_t I = E.getAsArrayIndex();
+      if (!V->isArray() || I >= V->getArraySize())
+        return nullptr;
+      V = I < V->getArrayInitializedElts() ? &V->getArrayInitializedElt(I)
+                                           : &V->getArrayFiller();
+      T = AT->getElementType();
+      continue;
+    }
+    const Decl *D = E.getAsBaseOrMember().getPointer();
+    if (const auto *FD = dyn_cast<FieldDecl>(D)) {
+      if (V->isUnion() && V->getUnionField() == FD)
+        V = &V->getUnionValue();
+      else if (V->isStruct())
+        V = &V->getStructField(FD->getFieldIndex());
+      else
+        return nullptr;
+      T = FD->getType();
+      continue;
+    }
+    // A non-virtual base class subobject.
+    const auto *Base = cast<CXXRecordDecl>(D);
+    const auto *RD = T->getAsCXXRecordDecl();
+    if (!RD || !V->isStruct() || E.getAsBaseOrMember().getInt())
+      return nullptr;
+    unsigned I = 0;
+    for (const CXXBaseSpecifier &B : RD->bases()) {
+      if (declaresSameEntity(B.getType()->getAsCXXRecordDecl(), Base))
+        break;
+      ++I;
+    }
+    if (I == V->getStructNumBases())
+      return nullptr;
+    V = &V->getStructBase(I);
+    T = C.getCanonicalTagType(Base);
+  }
+  return V;
+}
+
 /// Reads the value of the object the glvalue \p GL designates, as an
 /// evaluation nested in the running one.
 static bool readValue(MetaContext &Ctx, Expr *GL, APValue &Result) {
   ASTContext &C = Ctx.getASTContext();
-  Expr *E = ImplicitCastExpr::Create(C, GL->getType().getUnqualifiedType(),
-                                     CK_LValueToRValue, GL, nullptr,
-                                     VK_PRValue, FPOptionsOverride());
-  return Ctx.evaluateNested(E, ConstantExprKind::Normal, Result);
+  if (!GL->getType()->isRecordType()) {
+    Expr *E = ImplicitCastExpr::Create(C, GL->getType().getUnqualifiedType(),
+                                       CK_LValueToRValue, GL, nullptr,
+                                       VK_PRValue, FPOptionsOverride());
+    return Ctx.evaluateNested(E, ConstantExprKind::Normal, Result);
+  }
+  // A class object (there is no lvalue-to-rvalue conversion of class type):
+  // the object is found by a nested evaluation, its value is read from the
+  // value of its complete object, a variable usable in constant expressions
+  // or a template parameter object.
+  APValue LV;
+  if (!Ctx.evaluateNested(GL, ConstantExprKind::Normal, LV))
+    return false;
+  if (!LV.isLValue())
+    return Ctx.failNotImplemented();
+  const ValueDecl *Base = LV.getLValueBase().dyn_cast<const ValueDecl *>();
+  const APValue *V = nullptr;
+  QualType T;
+  if (const auto *VD = dyn_cast_if_present<VarDecl>(Base)) {
+    if (!VD->isUsableInConstantExpressions(C)) {
+      Ctx.fail(diag::note_constexpr_ltor_non_constexpr) << VD;
+      return false;
+    }
+    V = const_cast<VarDecl *>(VD)->evaluateValue();
+    T = VD->getType().getNonReferenceType();
+  } else if (const auto *TPO =
+                 dyn_cast_if_present<TemplateParamObjectDecl>(Base)) {
+    V = &TPO->getValue();
+    T = TPO->getType();
+  }
+  if (V)
+    V = walkLValuePath(C, T, V, LV);
+  if (!V)
+    return Ctx.failNotImplemented();
+  Result = *V;
+  return true;
 }
 
 /// Instantiates the declaration \p D if it is a specialization (variable
