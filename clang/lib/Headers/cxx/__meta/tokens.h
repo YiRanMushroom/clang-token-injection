@@ -106,7 +106,32 @@ constexpr __SIZE_TYPE__ __token_strlen(const _CharT *__s) {
 #if defined(__cpp_lib_string_view)
 using __token_text = string_view;
 #else
-using __token_text = const char *;
+/// The text of a token without a standard library: what string_view gives
+/// that the queries need (comparison by contents, data, size).
+class __token_text {
+  const char *__p_;
+  __SIZE_TYPE__ __n_;
+
+public:
+  consteval __token_text(const char *__p)
+      : __p_(__p), __n_(__builtin_strlen(__p)) {}
+
+  consteval const char *data() const { return __p_; }
+  consteval __SIZE_TYPE__ size() const { return __n_; }
+  consteval bool empty() const { return __n_ == 0; }
+  consteval const char *begin() const { return __p_; }
+  consteval const char *end() const { return __p_ + __n_; }
+  consteval char operator[](__SIZE_TYPE__ __i) const { return __p_[__i]; }
+
+  friend consteval bool operator==(__token_text __a, __token_text __b) {
+    if (__a.__n_ != __b.__n_)
+      return false;
+    for (__SIZE_TYPE__ __i = 0; __i != __a.__n_; ++__i)
+      if (__a.__p_[__i] != __b.__p_[__i])
+        return false;
+    return true;
+  }
+};
 #endif
 
 /// One token. P4380R1 leaves its type unspecified.
@@ -230,6 +255,19 @@ public:
   consteval token_sequence(initializer_list<token> __il) : token_sequence() {
     for (token __t : __il)
       *this += __t;
+  }
+#else
+  /// Without <initializer_list>: token_sequence{t1, t2, ...}.
+  consteval explicit token_sequence(token __t) : token_sequence() {
+    *this += __t;
+  }
+  template <class... _Ts>
+    requires(__is_same(_Ts, token) && ...)
+  consteval token_sequence(token __a, token __b, _Ts... __ts)
+      : token_sequence() {
+    *this += __a;
+    *this += __b;
+    ((*this += __ts), ...);
   }
 #endif
 
