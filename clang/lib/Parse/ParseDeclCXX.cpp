@@ -3609,7 +3609,7 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclarationWithPragmas(
 
   // Raw-token macro calls where a member-declaration starts.
   while (TokenInjection->trySpliceMacroCall(
-          TokenInjectionParser::MacroCallSite::MemberDeclaration))
+      TokenInjectionParser::MacroCallSite::MemberDeclaration))
     ;
 
   switch (Tok.getKind()) {

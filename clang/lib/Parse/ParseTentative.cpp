@@ -1111,7 +1111,7 @@ Parser::isCXXDeclarationSpecifier(ImplicitTypenameContext AllowImplicitTypename,
   // the tentative twin of the decl-specifier loop, and the declaration or
   // expression choice is often made here, before any tentative parse.
   while (TokenInjection->trySpliceMacroCall(
-          TokenInjectionParser::MacroCallSite::DeclSpecifierScan))
+      TokenInjectionParser::MacroCallSite::DeclSpecifierScan))
     ;
   switch (Tok.getKind()) {
   case tok::identifier: {

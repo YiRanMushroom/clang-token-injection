@@ -756,7 +756,7 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
 
   // Raw-token macro calls where a declaration starts.
   while (TokenInjection->trySpliceMacroCall(
-          TokenInjectionParser::MacroCallSite::Declaration))
+      TokenInjectionParser::MacroCallSite::Declaration))
     ;
 
   Decl *SingleDecl = nullptr;

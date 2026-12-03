@@ -28,8 +28,7 @@ bool TokenInjectionParser::spliceMacroCall(MacroCallSite Site) {
   const LangOptions &LangOpts = P.getLangOpts();
   if (LangOpts.TokenInjectionTestHooks && P.Tok.is(tok::identifier) &&
       P.Tok.getIdentifierInfo()->isStr("__ti_test_splice") &&
-      P.NextToken().is(tok::exclaim) &&
-      P.GetLookAheadToken(2).is(tok::l_paren))
+      P.NextToken().is(tok::exclaim) && P.GetLookAheadToken(2).is(tok::l_paren))
     return spliceTestMacroCall();
   if (LangOpts.TokenSpliceStress)
     return spliceStressRun();

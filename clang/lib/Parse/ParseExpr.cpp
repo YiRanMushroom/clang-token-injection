@@ -754,7 +754,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
                             bool isVectorLiteral, bool *NotPrimaryExpression) {
   // Raw-token macro calls where a cast-expression starts.
   while (TokenInjection->trySpliceMacroCall(
-          TokenInjectionParser::MacroCallSite::CastExpression))
+      TokenInjectionParser::MacroCallSite::CastExpression))
     ;
   ExprResult Res;
   tok::TokenKind SavedKind = Tok.getKind();
