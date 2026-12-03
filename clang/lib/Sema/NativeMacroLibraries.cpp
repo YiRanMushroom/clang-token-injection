@@ -1,0 +1,240 @@
+//===--- NativeMacroLibraries.cpp - Native macro libraries ----------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// This file implements the native macro libraries of a compilation and the
+// test-only builtins that drive them (-fti-test-hooks).
+//
+//===----------------------------------------------------------------------===//
+
+#include "clang/Sema/NativeMacroLibraries.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/Decl.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/Mangle.h"
+#include "clang/Basic/Builtins.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/LangOptions.h"
+#include "clang/Lex/PPCallbacks.h"
+#include "clang/Lex/Preprocessor.h"
+#include "clang/Lex/PreprocessorOptions.h"
+#include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaTokenInjection.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/Path.h"
+#include "llvm/Support/raw_ostream.h"
+#include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/Triple.h"
+
+using namespace clang;
+
+NativeMacroLibraries::NativeMacroLibraries(Preprocessor &PP) : PP(PP) {}
+
+SmallVector<std::string, 2>
+NativeMacroLibraries::hostFileNames(StringRef Name) {
+  llvm::Triple Host(llvm::sys::getProcessTriple());
+  if (Host.isOSWindows())
+    return {(Name + ".dll").str(), ("lib" + Name + ".dll").str()};
+  if (Host.isOSDarwin())
+    return {("lib" + Name + ".dylib").str()};
+  return {("lib" + Name + ".so").str()};
+}
+
+bool NativeMacroLibraries::isValidName(StringRef Name) {
+  return !Name.empty() && Name.find_first_of("/\\") == StringRef::npos;
+}
+
+bool NativeMacroLibraries::load(StringRef Path, SourceLocation Loc) {
+  // The real path identifies the file, and it is absolute, which
+  // LF_SearchLibraryDir needs on Windows.
+  SmallString<256> Real;
+  if (llvm::sys::fs::real_path(Path, Real))
+    Real = Path;
+  auto [It, Inserted] = LoadedFiles.try_emplace(Real, false);
+  if (!Inserted)
+    return It->second;
+
+  using llvm::sys::DynamicLibrary;
+  std::string Err;
+  DynamicLibrary Lib = DynamicLibrary::getPermanentLibrary(
+      Real.c_str(), &Err,
+      DynamicLibrary::LF_Now | DynamicLibrary::LF_Local |
+          DynamicLibrary::LF_SearchLibraryDir);
+  if (!Lib.isValid()) {
+    PP.Diag(Loc, diag::err_native_library_load) << Err;
+    return false;
+  }
+  Libraries.push_back({std::string(Path), Lib});
+  It->second = true;
+  if (PPCallbacks *CB = PP.getPPCallbacks())
+    CB->ExternalFileDependency(Path);
+  return true;
+}
+
+bool NativeMacroLibraries::loadCommandLineLibraries(SourceLocation Loc) {
+  if (CommandLine != CommandLineState::NotLoaded)
+    return CommandLine == CommandLineState::Loaded;
+  bool Ok = true;
+  for (const std::string &Path : PP.getLangOpts().NativeMacroLibs)
+    Ok &= load(Path, Loc);
+  CommandLine = Ok ? CommandLineState::Loaded : CommandLineState::Failed;
+  return Ok;
+}
+
+bool NativeMacroLibraries::requireLibrary(StringRef Name, SourceLocation Loc,
+                                          ArrayRef<std::string> ExtraDirs) {
+  if (!isValidName(Name)) {
+    PP.Diag(Loc, diag::err_native_library_bad_name)
+        << Name << hostFileNames("mymacros").front();
+    return false;
+  }
+  auto [It, Inserted] = RequiredNames.try_emplace(Name, false);
+  if (!Inserted)
+    return It->second;
+
+  SmallVector<std::string, 2> Files = hostFileNames(Name);
+  SmallVector<StringRef, 8> Dirs;
+  for (const std::string &D : PP.getPreprocessorOpts().NativeMacroPaths)
+    Dirs.push_back(D);
+  for (const std::string &D : ExtraDirs)
+    Dirs.push_back(D.empty() ? StringRef(".") : StringRef(D));
+
+  for (StringRef Dir : Dirs)
+    for (const std::string &F : Files) {
+      SmallString<256> Path(Dir);
+      llvm::sys::path::append(Path, F);
+      llvm::sys::path::native(Path);
+      if (llvm::sys::fs::exists(Path))
+        return It->second = load(Path, Loc);
+    }
+
+  PP.Diag(Loc, diag::err_native_library_not_found) << Name << Files.front();
+  if (Dirs.empty())
+    PP.Diag(Loc, diag::note_native_library_no_dirs);
+  else
+    PP.Diag(Loc, diag::note_native_library_searched) << llvm::join(Dirs, ", ");
+  return false;
+}
+
+void *NativeMacroLibraries::lookup(StringRef Symbol) const {
+  std::string S(Symbol);
+  for (const Library &L : Libraries) {
+    llvm::sys::DynamicLibrary Handle = L.Handle;
+    if (void *P = Handle.getAddressOfSymbol(S.c_str()))
+      return P;
+  }
+  return nullptr;
+}
+
+std::string NativeMacroLibraries::symbolName(ASTContext &Ctx,
+                                             const FunctionDecl *FD) {
+  if (FD->isExternC())
+    return FD->getName().str();
+  std::unique_ptr<MangleContext> MC(Ctx.createMangleContext());
+  std::string S;
+  llvm::raw_string_ostream OS(S);
+  MC->mangleName(GlobalDecl(FD), OS);
+  return S;
+}
+
+void *NativeMacroLibraries::findFunction(ASTContext &Ctx,
+                                         const FunctionDecl *FD,
+                                         StringRef Caller,
+                                         SourceLocation Loc) {
+  if (!loadCommandLineLibraries(Loc))
+    return nullptr;
+  std::string Sym = symbolName(Ctx, FD);
+  if (void *P = lookup(Sym))
+    return P;
+  if (Libraries.empty())
+    PP.Diag(Loc, diag::err_native_no_library) << Caller;
+  else
+    PP.Diag(Loc, diag::err_native_symbol_not_found)
+        << Caller << FD << Sym << !PP.getLangOpts().NativeMacroLibs.empty();
+  return nullptr;
+}
+
+//===----------------------------------------------------------------------===//
+// SemaTokenInjection: the libraries and their test-only builtins.
+//===----------------------------------------------------------------------===//
+
+NativeMacroLibraries &SemaTokenInjection::nativeLibraries() {
+  if (!NativeLibs)
+    NativeLibs = std::make_unique<NativeMacroLibraries>(SemaRef.PP);
+  return *NativeLibs;
+}
+
+static StringLiteral *stringArg(CallExpr *Call, unsigned I) {
+  return dyn_cast<StringLiteral>(Call->getArg(I)->IgnoreParenImpCasts());
+}
+
+ExprResult SemaTokenInjection::CheckNativeTestBuiltinCall(unsigned BuiltinID,
+                                                          CallExpr *Call) {
+  ASTContext &Ctx = getASTContext();
+  SourceLocation Loc = Call->getBeginLoc();
+
+  // int __builtin_ti_test_native_require("name"): requireLibrary now; 1.
+  if (BuiltinID == Builtin::BI__builtin_ti_test_native_require) {
+    if (SemaRef.checkArgCount(Call, 1))
+      return ExprError();
+    StringLiteral *Name = stringArg(Call, 0);
+    if (!Name) {
+      Diag(Loc, diag::err_ti_test_hook_failed)
+          << "native_require expects a string literal";
+      return ExprError();
+    }
+    if (!nativeLibraries().requireLibrary(Name->getString(), Loc))
+      return ExprError();
+    return IntegerLiteral::Create(
+        Ctx, llvm::APInt(Ctx.getIntWidth(Ctx.IntTy), 1), Ctx.IntTy, Loc);
+  }
+
+  if (BuiltinID == Builtin::BI__builtin_ti_test_native_call_seq) {
+    Diag(Loc, diag::err_ti_test_hook_failed)
+        << "native_call_seq is not implemented yet";
+    return ExprError();
+  }
+
+  // const char *__builtin_ti_test_native_call_text(fn, "argument"): calls the
+  // text-interface native function fn now; its result text as a string
+  // literal.
+  if (SemaRef.checkArgCount(Call, 2))
+    return ExprError();
+  auto *DRE = dyn_cast<DeclRefExpr>(Call->getArg(0)->IgnoreParenImpCasts());
+  auto *FD = DRE ? dyn_cast<FunctionDecl>(DRE->getDecl()) : nullptr;
+  StringLiteral *Arg = stringArg(Call, 1);
+  if (!FD || !Arg) {
+    Diag(Loc, diag::err_ti_test_hook_failed)
+        << "native_call_text expects a function and a string literal";
+    return ExprError();
+  }
+  void *P = nativeLibraries().findFunction(
+      Ctx, FD, "'__builtin_ti_test_native_call_text'", Loc);
+  if (!P)
+    return ExprError();
+
+  // The layout of std::meta::native_result and tin_result; called through
+  // the real function type, so that the host compiler applies the C ABI.
+  struct Result {
+    bool Ok;
+    const char *Text;
+  };
+  std::string In = Arg->getString().str();
+  Result R = reinterpret_cast<Result (*)(const char *)>(P)(In.c_str());
+  if (!R.Ok) {
+    Diag(Loc, diag::err_ti_test_hook_failed)
+        << ("the native function failed: " +
+            std::string(R.Text ? R.Text : "(no message)"));
+    return ExprError();
+  }
+  StringRef Out = R.Text ? StringRef(R.Text) : StringRef();
+  QualType StrTy = Ctx.getStringLiteralArrayType(Ctx.CharTy, Out.size());
+  Expr *SL = StringLiteral::Create(Ctx, Out, StringLiteralKind::Ordinary,
+                                   /*Pascal=*/false, StrTy, Loc);
+  return SemaRef.DefaultFunctionArrayConversion(SL);
+}

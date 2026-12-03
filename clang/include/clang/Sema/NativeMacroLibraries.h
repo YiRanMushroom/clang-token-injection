@@ -1,0 +1,111 @@
+//===--- NativeMacroLibraries.h - Native macro libraries --------*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// The shared libraries of native metafunctions (std::meta::native_call) that
+/// one compilation loads (token injection): given by path
+/// (-fnative-macro-lib=) or by name (searched in the -fnative-macro-path=
+/// directories, and for a module's requirement in the directory of the module
+/// file too). Each file is loaded once and never unloaded; symbols are looked
+/// up in load order.
+///
+/// Host independence: libraries are opened only through
+/// llvm::sys::DynamicLibrary, always with a path found here (never a bare
+/// name, so the host's own library search does not apply), and a library name
+/// maps to file names in one place, hostFileNames(). A library calls back into
+/// the compiler only through the tin_api table it is passed, never through
+/// exported compiler symbols.
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef LLVM_CLANG_SEMA_NATIVEMACROLIBRARIES_H
+#define LLVM_CLANG_SEMA_NATIVEMACROLIBRARIES_H
+
+#include "clang/Basic/LLVM.h"
+#include "clang/Basic/SourceLocation.h"
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/Support/DynamicLibrary.h"
+#include <string>
+#include <vector>
+
+namespace clang {
+
+class ASTContext;
+class FunctionDecl;
+class Preprocessor;
+
+class NativeMacroLibraries {
+public:
+  struct Library {
+    /// The file as it was found (native separators).
+    std::string Path;
+    llvm::sys::DynamicLibrary Handle;
+  };
+
+  explicit NativeMacroLibraries(Preprocessor &PP);
+
+  /// The file names a library called \p Name has on the host, in the order
+  /// they are probed in each directory: lib<name>.so (ELF), lib<name>.dylib
+  /// (Darwin), <name>.dll then lib<name>.dll (Windows; the second is what
+  /// MinGW toolchains make). The library runs in the compiler's process, so
+  /// the host decides, not the target.
+  static SmallVector<std::string, 2> hostFileNames(StringRef Name);
+
+  /// A library name: not empty and without '/' or '\' (on every host, so that
+  /// a name means the same everywhere).
+  static bool isValidName(StringRef Name);
+
+  /// Load the -fnative-macro-lib= libraries, in command-line order, the first
+  /// time this is called. Diagnoses at \p Loc. False if any failed to load
+  /// (also on later calls).
+  bool loadCommandLineLibraries(SourceLocation Loc);
+
+  /// Find the library \p Name in the -fnative-macro-path= directories, then
+  /// in \p ExtraDirs (an empty one is the current directory), and load it;
+  /// once per name, later calls give the first result. Diagnoses at \p Loc:
+  /// not a library name, not found (with the directories searched), cannot
+  /// be loaded.
+  bool requireLibrary(StringRef Name, SourceLocation Loc,
+                      ArrayRef<std::string> ExtraDirs = {});
+
+  /// The address of \p Symbol in the first loaded library that defines it,
+  /// or null.
+  void *lookup(StringRef Symbol) const;
+
+  ArrayRef<Library> libraries() const { return Libraries; }
+
+  /// The symbol of \p FD in a library: the plain name for extern "C" (so that
+  /// a library made by another compiler or language can be used), the
+  /// mangled name of the target ABI otherwise.
+  static std::string symbolName(ASTContext &Ctx, const FunctionDecl *FD);
+
+  /// Load the command-line libraries and find \p FD in the loaded libraries;
+  /// null after a diagnostic at \p Loc (no library is loaded, the symbol is
+  /// not defined). \p Caller names what calls, quoted ("'native_call'").
+  void *findFunction(ASTContext &Ctx, const FunctionDecl *FD,
+                     StringRef Caller, SourceLocation Loc);
+
+private:
+  /// Open \p Path, once per file (by real path), and add it to the dependency
+  /// output.
+  bool load(StringRef Path, SourceLocation Loc);
+
+  Preprocessor &PP;
+  std::vector<Library> Libraries;
+  /// Whether each file opened (by real path), each name required, loaded.
+  llvm::StringMap<bool> LoadedFiles;
+  llvm::StringMap<bool> RequiredNames;
+  enum class CommandLineState { NotLoaded, Loaded, Failed };
+  CommandLineState CommandLine = CommandLineState::NotLoaded;
+};
+
+} // namespace clang
+
+#endif // LLVM_CLANG_SEMA_NATIVEMACROLIBRARIES_H

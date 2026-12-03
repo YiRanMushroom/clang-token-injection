@@ -4453,6 +4453,7 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
   Args.addOptInFlag(CmdArgs, options::OPT_fnative_call,
                     options::OPT_fno_native_call);
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_macro_lib_EQ);
+  Args.AddAllArgs(CmdArgs, options::OPT_fnative_macro_path_EQ);
 
   if (const Arg *A = Args.getLastArg(options::OPT_fshort_wchar,
                                      options::OPT_fno_short_wchar)) {
