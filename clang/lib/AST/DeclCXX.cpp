@@ -181,6 +181,19 @@ static bool hasRepeatedBaseClass(const CXXRecordDecl *StartRD) {
   return false;
 }
 
+CXXRecordDecl::DefinitionDataSnapshot
+CXXRecordDecl::saveDefinitionData() const {
+  DefinitionDataSnapshot Saved;
+#define FIELD(Name, Width, Merge) Saved.Name = data().Name;
+#include "clang/AST/CXXRecordDeclDefinitionBits.def"
+  return Saved;
+}
+
+void CXXRecordDecl::restoreDefinitionData(const DefinitionDataSnapshot &Saved) {
+#define FIELD(Name, Width, Merge) data().Name = Saved.Name;
+#include "clang/AST/CXXRecordDeclDefinitionBits.def"
+}
+
 void
 CXXRecordDecl::setBases(CXXBaseSpecifier const * const *Bases,
                         unsigned NumBases) {
