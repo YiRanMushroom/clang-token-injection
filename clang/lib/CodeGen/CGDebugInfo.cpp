@@ -21,6 +21,7 @@
 #include "TargetInfo.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
+#include "clang/AST/ConstevalOnly.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclFriend.h"
 #include "clang/AST/DeclObjC.h"
@@ -1285,7 +1286,9 @@ llvm::DIType *CGDebugInfo::CreateType(const BuiltinType *BT) {
     Encoding = llvm::dwarf::DW_ATE_unsigned_fixed;
     break;
   case BuiltinType::MetaInfo:
-    llvm_unreachable("std::meta::info is consteval-only type");
+    // A null reflection can reach run time (P4101: only non-null reflections
+    // are consteval-only). Described as the GCC fork does.
+    return DBuilder.createUnspecifiedType("decltype(^^int)");
   }
 
   BTName = BT->getName(CGM.getLangOpts());
@@ -2826,8 +2829,15 @@ CGDebugInfo::CollectTemplateParams(std::optional<TemplateArgs> OArgs,
     case TemplateArgument::StructuralValue: {
       QualType T = TA.getStructuralValueType();
       llvm::DIType *TTy = getOrCreateType(T, Unit);
-      llvm::Constant *V = ConstantEmitter(CGM).emitAbstract(
-          SourceLocation(), TA.getAsStructuralValue(), T);
+      // A consteval-only value (P4101: a non-null reflection, a pointer to an
+      // immediate function or object) has no run-time representation: the
+      // parameter is described without a value (as the GCC fork does).
+      llvm::Constant *V =
+          hasConstevalOnlyConstituent(CGM.getContext(),
+                                      TA.getAsStructuralValue(), T)
+              ? nullptr
+              : ConstantEmitter(CGM).emitAbstract(
+                    SourceLocation(), TA.getAsStructuralValue(), T);
       TemplateParams.push_back(DBuilder.createTemplateValueParameter(
           TheCU, Name, TTy, defaultParameter, V));
     } break;
