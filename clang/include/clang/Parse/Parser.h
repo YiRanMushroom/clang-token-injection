@@ -39,6 +39,7 @@ class DiagnosticBuilder;
 struct LoopHint;
 class Parser;
 class ParsingDeclRAIIObject;
+class TokenInjectionParser;
 class ParsingDeclSpec;
 class ParsingDeclarator;
 class ParsingFieldDeclarator;
@@ -292,6 +293,7 @@ public:
   friend class PoisonSEHIdentifiersRAIIObject;
   friend class ParenBraceBracketBalancer;
   friend class BalancedDelimiterTracker;
+  friend class TokenInjectionParser;
 
   Parser(Preprocessor &PP, Sema &Actions, bool SkipFunctionBodies);
   ~Parser() override;
@@ -674,6 +676,10 @@ private:
   IdentifierInfo *Ident_except;
 
   std::unique_ptr<CommentHandler> CommentSemaHandler;
+
+  /// The parser part of token injection; exists when token injection is
+  /// enabled.
+  std::unique_ptr<TokenInjectionParser> TokenInjection;
 
   /// Gets set to true after calling ProduceSignatureHelp, it is for a
   /// workaround to make sure ProduceSignatureHelp is only called at the deepest

@@ -78,6 +78,7 @@
 #include "clang/Sema/SemaSPIRV.h"
 #include "clang/Sema/SemaSYCL.h"
 #include "clang/Sema/SemaSystemZ.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/SemaWasm.h"
 #include "clang/Sema/SemaX86.h"
 #include "llvm/ADT/APFloat.h"
@@ -3289,6 +3290,9 @@ Sema::CheckBuiltinFunctionCall(FunctionDecl *FDecl, unsigned BuiltinID,
         return true;
     }
   }
+
+  if (Context.BuiltinInfo.isTokenInjectionBuiltin(BuiltinID))
+    return TokenInjection().CheckBuiltinFunctionCall(BuiltinID, TheCall);
 
   FPOptions FPO;
   switch (BuiltinID) {

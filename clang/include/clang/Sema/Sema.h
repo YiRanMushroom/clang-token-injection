@@ -184,6 +184,7 @@ class SemaSPIRV;
 class SemaSYCL;
 class SemaSwift;
 class SemaSystemZ;
+class SemaTokenInjection;
 class SemaWasm;
 class SemaX86;
 class StandardConversionSequence;
@@ -1615,6 +1616,11 @@ public:
     return *SystemZPtr;
   }
 
+  SemaTokenInjection &TokenInjection() {
+    assert(TokenInjectionPtr);
+    return *TokenInjectionPtr;
+  }
+
   SemaWasm &Wasm() {
     assert(WasmPtr);
     return *WasmPtr;
@@ -1682,6 +1688,7 @@ private:
   std::unique_ptr<SemaSYCL> SYCLPtr;
   std::unique_ptr<SemaSwift> SwiftPtr;
   std::unique_ptr<SemaSystemZ> SystemZPtr;
+  std::unique_ptr<SemaTokenInjection> TokenInjectionPtr;
   std::unique_ptr<SemaWasm> WasmPtr;
   std::unique_ptr<SemaX86> X86Ptr;
 
