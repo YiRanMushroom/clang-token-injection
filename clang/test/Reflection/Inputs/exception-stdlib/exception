@@ -1,4 +1,5 @@
 // A minimal standard library: see <version>. Constexpr std::exception (P3378).
+#pragma once
 #include <version>
 namespace std {
 class exception {

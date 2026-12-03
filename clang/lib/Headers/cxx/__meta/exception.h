@@ -239,7 +239,8 @@ public:
 #if __has_feature(cxx_exceptions)
 consteval void __throw_meta_exception(const char8_t *__what,
                                       __SIZE_TYPE__ __len, info __from) {
-  throw exception(exception::__text{__what, __len}, __from);
+  // Named in full: the uncaught-exception note prints the type as written.
+  throw std::meta::exception(exception::__text{__what, __len}, __from);
 }
 #endif
 

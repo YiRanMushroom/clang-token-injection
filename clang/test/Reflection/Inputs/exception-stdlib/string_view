@@ -1,4 +1,5 @@
 // A minimal standard library: see <version>.
+#pragma once
 #include <version>
 namespace std {
 template <class C> class basic_string_view {
