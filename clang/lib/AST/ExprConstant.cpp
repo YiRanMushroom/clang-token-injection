@@ -52,6 +52,7 @@
 #include "clang/AST/RecordLayout.h"
 #include "clang/AST/Reflection.h"
 #include "clang/AST/SemaProxy.h"
+#include "Meta/MetaEval.h"
 #include "clang/AST/StmtVisitor.h"
 #include "clang/AST/Type.h"
 #include "clang/AST/TypeLoc.h"
@@ -1736,6 +1737,8 @@ void SubobjectDesignator::adjustIndex(EvalInfo &Info, const Expr *E, APSInt N,
 }
 
 static bool Evaluate(APValue &Result, EvalInfo &Info, const Expr *E);
+static bool EvaluateMetaBuiltinCall(EvalInfo &Info, const CallExpr *E,
+                                    unsigned BuiltinID, APValue &Result);
 static bool EvaluateInPlace(APValue &Result, EvalInfo &Info,
                             const LValue &This, const Expr *E,
                             bool AllowNonLiteralTypes = false);
@@ -8824,8 +8827,11 @@ protected:
 
   bool IsConstantEvaluatedBuiltinCall(const CallExpr *E) {
     unsigned BuiltinOp = E->getBuiltinCallee();
+    // Metafunction builtins take the path of ordinary calls, to the hook in
+    // handleCallExpr, whatever their result type.
     return BuiltinOp != 0 &&
-           Info.Ctx.BuiltinInfo.isConstantEvaluated(BuiltinOp);
+           Info.Ctx.BuiltinInfo.isConstantEvaluated(BuiltinOp) &&
+           !meta::isMetaBuiltin(Info.Ctx, BuiltinOp);
   }
 
 public:
@@ -9043,6 +9049,13 @@ public:
   bool handleCallExpr(const CallExpr *E, APValue &Result,
                      const LValue *ResultSlot) {
     CallScopeRAII CallScope(Info);
+
+    // Metafunction builtins (__builtin_meta_*): the evaluator-independent
+    // core in Meta/, through the classic adapter.
+    if (unsigned BuiltinID = E->getBuiltinCallee();
+        BuiltinID && meta::isMetaBuiltin(Info.Ctx, BuiltinID))
+      return EvaluateMetaBuiltinCall(Info, E, BuiltinID, Result) &&
+             CallScope.destroy();
 
     const Expr *Callee = E->getCallee()->IgnoreParens();
     QualType CalleeType = Callee->getType();
@@ -11466,23 +11479,55 @@ static bool EvaluateReflection(const Expr *E, APValue &Result, EvalInfo &Info) {
   return ReflectionEvaluator(Info, Result).Visit(E);
 }
 
-static bool EvaluateReflectionMetafunctionBuiltin(EvalInfo &Info,
-                                                  const CallExpr *E,
-                                                  unsigned BuiltinOp,
-                                                  APValue &Result) {
-  switch (BuiltinOp) {
-  case Builtin::BI__builtin_meta_is_type: {
-    APValue Reflection;
-    if (!EvaluateReflection(E->getArg(0), Reflection, Info))
+//===----------------------------------------------------------------------===//
+// Metafunction builtins: the classic adapter of the evaluator-independent core
+// (Meta/MetaEval.h). The bytecode adapter is ByteCode/InterpBuiltinMeta.cpp.
+//===----------------------------------------------------------------------===//
+
+namespace {
+class ClassicMetaContext final : public meta::MetaContext {
+  EvalInfo &Info;
+  ArrayRef<meta::MetaArg> Args;
+
+public:
+  ClassicMetaContext(EvalInfo &Info, const CallExpr *E, unsigned BuiltinID,
+                     ArrayRef<meta::MetaArg> Args)
+      : MetaContext(Info, E, BuiltinID, meta::EvaluatorKind::Classic),
+        Info(Info), Args(Args) {}
+
+  bool readElement(unsigned ArgNo, uint64_t Index, APValue &Result) override {
+    const meta::MetaArg &Arg = Args[ArgNo];
+    const Expr *ArgE = Arg.getExpr();
+    QualType ElemTy = ArgE->getType()->getPointeeType();
+    LValue LV;
+    LV.setFrom(Info.Ctx, Arg.getValue());
+    if (Index != 0 &&
+        !HandleLValueArrayAdjustment(Info, ArgE, LV, ElemTy,
+                                     static_cast<int64_t>(Index)))
       return false;
-    Result = APValue(Info.Ctx.MakeIntValue(
-        Reflection.getReflectionKind() == ReflectionKind::Type,
-        E->getType()));
-    return true;
+    return handleLValueToRValueConversion(Info, ArgE, ElemTy, LV, Result);
   }
-  default:
-    llvm_unreachable("unknown metafunction builtin");
+};
+} // end anonymous namespace
+
+static bool EvaluateMetaBuiltinCall(EvalInfo &Info, const CallExpr *E,
+                                    unsigned BuiltinID, APValue &Result) {
+  SmallVector<meta::MetaArg, 4> Args;
+  Args.reserve(E->getNumArgs());
+  for (const Expr *Arg : E->arguments()) {
+    APValue V;
+    if (Arg->isGLValue()) {
+      LValue LV;
+      if (!EvaluateLValue(Arg, LV, Info))
+        return false;
+      LV.moveInto(V);
+    } else if (!Evaluate(V, Info, Arg)) {
+      return false;
+    }
+    Args.emplace_back(Arg, std::move(V));
   }
+  ClassicMetaContext Ctx(Info, E, BuiltinID, Args);
+  return meta::evaluate(BuiltinID, Ctx, Args, Result);
 }
 
 //===----------------------------------------------------------------------===//
@@ -17256,13 +17301,6 @@ static bool EvaluateStdcLoad8(EvalInfo &Info, const CallExpr *E, bool IsBE,
 
 bool IntExprEvaluator::VisitBuiltinCallExpr(const CallExpr *E,
                                             unsigned BuiltinOp) {
-  if (Info.Ctx.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinOp)) {
-    APValue Result;
-    if (!EvaluateReflectionMetafunctionBuiltin(Info, E, BuiltinOp, Result))
-      return false;
-    return Success(Result, E);
-  }
-
   auto EvalTestOp = [&](llvm::function_ref<bool(const APInt &, const APInt &)>
                             Fn) {
     APValue SourceLHS, SourceRHS;

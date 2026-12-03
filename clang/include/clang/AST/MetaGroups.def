@@ -1,0 +1,39 @@
+//===--- MetaGroups.def - Groups of metafunction builtins -------*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// The groups of metafunction builtins. Each group X has its own files:
+//
+//   clang/include/clang/Basic/BuiltinsMetaX.td  the builtins
+//   clang/lib/AST/Meta/MetaX.cpp                evaluateMetaX (both evaluators)
+//   clang/lib/Sema/SemaMetaX.cpp                checkMetaXCall and the
+//                                               MetaSemaImpl methods of X
+//   clang/lib/Headers/cxx/__meta/X.h            the <meta> part
+//   clang/test/Reflection/X/                    the tests
+//
+// The evaluator dispatch (meta::evaluate) and the Sema dispatch
+// (checkMetaBuiltinCall) ask the groups in this order.
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef META_GROUP
+#define META_GROUP(Name)
+#endif
+
+META_GROUP(Names)
+META_GROUP(Predicates)
+META_GROUP(Members)
+META_GROUP(Access)
+META_GROUP(Types)
+META_GROUP(Substitute)
+META_GROUP(Define)
+META_GROUP(Params)
+META_GROUP(Annotations)
+META_GROUP(Diag)
+META_GROUP(Test)
+
+#undef META_GROUP
