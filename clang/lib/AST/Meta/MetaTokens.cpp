@@ -29,6 +29,7 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/TokenSequence.h"
+#include "clang/AST/TokenSequenceLexing.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
@@ -457,14 +458,21 @@ static bool evaluateTokenize(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       IdentifierInfo &II = C.Idents.get(T.getRawIdentifier());
       T.setIdentifierInfo(&II);
       T.setKind(II.getTokenID());
-    } else if (T.isOneOf(tok::unknown, tok::hash, tok::hashhash,
-                         tok::hashat)) {
-      StringRef Spelling(SM.getCharacterData(T.getLocation()), T.getLength());
-      if (T.is(tok::unknown) && Spelling.size() > 1)
-        Spelling = Spelling.take_front(1);
-      Ctx.failHard(diag::note_ti_tokenize_failed)
-          << Text << ("stray '" + Spelling + "' in program").str();
-      return false;
+    } else if (std::optional<StrayToken> Stray = getStrayToken(T, SM)) {
+      // As GCC: an error at the call, and the token is dropped.
+      SourceLocation Loc;
+      switch (Ctx.getRecoverableErrorMode(Loc)) {
+      case MetaContext::RecoverableErrorMode::Report:
+        C.getDiagnostics().Report(Loc, diag::err_ti_stray_token)
+            << Stray->Unterminated << Stray->Text;
+        continue;
+      case MetaContext::RecoverableErrorMode::Silent:
+        continue;
+      case MetaContext::RecoverableErrorMode::Fail:
+        Ctx.failHard(diag::note_ti_tokenize_failed)
+            << Text << Stray->Unterminated << Stray->Text;
+        return false;
+      }
     }
     Toks.push_back(T);
   }

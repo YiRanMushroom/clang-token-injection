@@ -37,6 +37,7 @@ class CXXBaseSpecifier;
 class CXXRecordDecl;
 class Decl;
 class IdentifierInfo;
+class CXXRecordDecl;
 class ParmVarDecl;
 struct PrintingPolicy;
 class ReflectedAnnotation;
@@ -104,7 +105,20 @@ enum class ReflectionKind : std::uint8_t {
   /// Never created unless token injection is enabled.
   TokenSequence,
 
-  LastKind = TokenSequence
+  /// The function-body of a function (token reflections, -ftoken-reflections:
+  /// std::meta::function_body_of). Operand: const FunctionDecl *, or the
+  /// FunctionTemplateDecl when the template itself was asked. Equal for the
+  /// same function; never equal to the function. Every metafunction but the
+  /// token reflection queries and display_string_of sees it as it sees a
+  /// token sequence (as GCC).
+  FunctionBody,
+
+  /// The definition of a class (token reflections: class_definition_of).
+  /// Operand: const CXXRecordDecl *, the class asked (for a class template,
+  /// its pattern). Otherwise as FunctionBody.
+  ClassDefinition,
+
+  LastKind = ClassDefinition
 };
 
 /// Returns the name of a reflection kind ("type", "declaration", ...).
@@ -173,6 +187,9 @@ public:
                                             unsigned BaseIndex,
                                             unsigned Ordinal);
   static ReflectionValue makeTokenSequence(const TokenSequence *TS);
+  /// \p D is a FunctionDecl or a FunctionTemplateDecl.
+  static ReflectionValue makeFunctionBody(const Decl *D);
+  static ReflectionValue makeClassDefinition(const CXXRecordDecl *RD);
   /// @}
 
   /// Do not use this other than to implement serialization and the bytecode
@@ -203,6 +220,10 @@ public:
   bool isTokenSequence() const {
     return Kind == ReflectionKind::TokenSequence;
   }
+  bool isFunctionBody() const { return Kind == ReflectionKind::FunctionBody; }
+  bool isClassDefinition() const {
+    return Kind == ReflectionKind::ClassDefinition;
+  }
 
   /// \name Asserting accessors, one per kind.
   /// @{
@@ -218,6 +239,9 @@ public:
   const Attr *castAsAnnotation() const;
   const ReflectedAnnotation *getAnnotationOperand() const;
   const TokenSequence *castAsTokenSequence() const;
+  /// The FunctionDecl or FunctionTemplateDecl whose body this is.
+  const Decl *castAsFunctionBody() const;
+  const CXXRecordDecl *castAsClassDefinition() const;
   /// @}
 
   /// The declaration of the reflected entity, or null if it has none

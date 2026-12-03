@@ -132,6 +132,8 @@ const Decl *getMemberDecl(ReflectionValue R) {
   case ReflectionKind::DataMemberSpec:
   case ReflectionKind::Annotation:
   case ReflectionKind::TokenSequence:
+  case ReflectionKind::FunctionBody:
+  case ReflectionKind::ClassDefinition:
     return nullptr;
   }
   llvm_unreachable("unknown reflection kind");
@@ -172,6 +174,8 @@ const NamedDecl *getLinkageDecl(ReflectionValue R) {
   case ReflectionKind::DataMemberSpec:
   case ReflectionKind::Annotation:
   case ReflectionKind::TokenSequence:
+  case ReflectionKind::FunctionBody:
+  case ReflectionKind::ClassDefinition:
     return nullptr;
   }
   llvm_unreachable("unknown reflection kind");
@@ -213,6 +217,8 @@ QualType getTypeForQualifierQuery(ReflectionValue R) {
   case ReflectionKind::Namespace:
   case ReflectionKind::Annotation: // FIXME: R7, the type of the annotation.
   case ReflectionKind::TokenSequence:
+  case ReflectionKind::FunctionBody:
+  case ReflectionKind::ClassDefinition:
     return QualType();
   }
   llvm_unreachable("unknown reflection kind");

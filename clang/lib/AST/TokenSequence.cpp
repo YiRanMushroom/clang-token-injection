@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/TokenSequence.h"
+#include "clang/AST/TokenSequenceLexing.h"
 #include "clang/AST/APValue.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Expr.h"
@@ -117,6 +118,33 @@ StringRef TokenSequence::spelling(const Token &Tok) {
   if (const char *K = tok::getKeywordSpelling(Tok.getKind()))
     return K;
   return {};
+}
+
+//===----------------------------------------------------------------------===//
+// Stray tokens (TokenSequenceLexing.h)
+//===----------------------------------------------------------------------===//
+
+std::optional<StrayToken> clang::getStrayToken(const Token &Tok,
+                                               const SourceManager &SM) {
+  if (Tok.isOneOf(tok::hash, tok::hashhash, tok::hashat))
+    return StrayToken{false, TokenSequence::spelling(Tok).str()};
+  if (Tok.isNot(tok::unknown))
+    return std::nullopt;
+  // Clang lexes a character that begins no token as one unknown token, and
+  // an unterminated literal as one with the rest of the line. GCC names the
+  // character, or the quote; a literal with a prefix ("u8'x") is a stray
+  // first character of the prefix there.
+  StringRef Text(SM.getCharacterData(Tok.getLocation()), Tok.getLength());
+  unsigned char C = Text.empty() ? 0 : Text[0];
+  if (C == '\'' || C == '"')
+    return StrayToken{true, std::string(1, C)};
+  if (isPrintable(C))
+    return StrayToken{false, std::string(1, C)};
+  if (C >= 0x80) // one code point
+    return StrayToken{false, Text.str()};
+  std::string Octal = "\\";
+  llvm::raw_string_ostream(Octal) << llvm::format("%o", C);
+  return StrayToken{false, Octal};
 }
 
 //===----------------------------------------------------------------------===//

@@ -1701,6 +1701,21 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     Out << "ts";
     break;
   }
+  // Token reflections: 'fb' + the encoding of the function, 'cd' + the class
+  // type (the GCC fork's mangling, a project invention).
+  case ReflectionKind::FunctionBody: {
+    const Decl *D = R.castAsFunctionBody();
+    if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+      D = FTD->getTemplatedDecl();
+    Out << "fb";
+    mangleFunctionEncoding(
+        getReflectedFunctionGlobalDecl(cast<FunctionDecl>(D)));
+    break;
+  }
+  case ReflectionKind::ClassDefinition:
+    Out << "cd";
+    mangleType(getASTContext().getCanonicalTagType(R.castAsClassDefinition()));
+    break;
   }
   Out << 'E';
 }
