@@ -3488,7 +3488,8 @@ void Parser::ParseDeclarationSpecifiers(
   PrintingPolicy Policy = Actions.getPrintingPolicy();
   while (true) {
     // A raw-token macro call where a decl-specifier may start.
-    if (TokenInjection->trySpliceMacroCall())
+    if (TokenInjection->trySpliceMacroCall(
+            TokenInjectionParser::MacroCallSite::DeclSpecifier))
       continue;
     bool isInvalid = false;
     bool isStorageClass = false;

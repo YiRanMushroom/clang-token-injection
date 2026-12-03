@@ -146,7 +146,8 @@ StmtResult Parser::ParseStatementOrDeclarationAfterAttributes(
   // or they directly 'return;' if not.
 Retry:
   // A raw-token macro call where a statement starts.
-  if (TokenInjection->trySpliceMacroCall())
+  if (TokenInjection->trySpliceMacroCall(
+          TokenInjectionParser::MacroCallSite::Statement))
     goto Retry;
   tok::TokenKind Kind  = Tok.getKind();
   SourceLocation AtLoc;

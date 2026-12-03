@@ -3608,7 +3608,8 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclarationWithPragmas(
   ParenBraceBracketBalancer BalancerRAIIObj(*this);
 
   // Raw-token macro calls where a member-declaration starts.
-  while (TokenInjection->trySpliceMacroCall())
+  while (TokenInjection->trySpliceMacroCall(
+          TokenInjectionParser::MacroCallSite::MemberDeclaration))
     ;
 
   switch (Tok.getKind()) {

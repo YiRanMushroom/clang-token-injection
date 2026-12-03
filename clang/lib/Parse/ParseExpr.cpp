@@ -324,7 +324,8 @@ Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
   auto SavedType = PreferredType;
   while (true) {
     // A raw-token macro call where a binary operator may be.
-    if (TokenInjection->trySpliceMacroCall()) {
+    if (TokenInjection->trySpliceMacroCall(
+            TokenInjectionParser::MacroCallSite::BinaryOperator)) {
       NextTokPrec = getBinOpPrecedence(Tok.getKind(), GreaterThanIsOperator,
                                        getLangOpts().CPlusPlus11);
       continue;
@@ -753,7 +754,8 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
                             TypoCorrectionTypeBehavior CorrectionBehavior,
                             bool isVectorLiteral, bool *NotPrimaryExpression) {
   // Raw-token macro calls where a cast-expression starts.
-  while (TokenInjection->trySpliceMacroCall())
+  while (TokenInjection->trySpliceMacroCall(
+          TokenInjectionParser::MacroCallSite::CastExpression))
     ;
   ExprResult Res;
   tok::TokenKind SavedKind = Tok.getKind();

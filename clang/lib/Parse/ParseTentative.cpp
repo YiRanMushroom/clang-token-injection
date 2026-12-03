@@ -1110,7 +1110,8 @@ Parser::isCXXDeclarationSpecifier(ImplicitTypenameContext AllowImplicitTypename,
   // Raw-token macro calls where a decl-specifier may start: the scanner is
   // the tentative twin of the decl-specifier loop, and the declaration or
   // expression choice is often made here, before any tentative parse.
-  while (TokenInjection->trySpliceMacroCall())
+  while (TokenInjection->trySpliceMacroCall(
+          TokenInjectionParser::MacroCallSite::DeclSpecifierScan))
     ;
   switch (Tok.getKind()) {
   case tok::identifier: {

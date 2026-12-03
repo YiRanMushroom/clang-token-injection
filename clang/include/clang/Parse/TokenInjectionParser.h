@@ -99,6 +99,19 @@ public:
   /// at \p OpLoc (ParseTokenSequence.cpp).
   ExprResult ParseTokenSequenceLiteral(SourceLocation OpLoc);
 
+  /// The grammar positions of the macro-call splice sites. What an expansion
+  /// becomes depends on it (GCC: statements at a statement start, one
+  /// parenthesized expression at an expression start).
+  enum class MacroCallSite {
+    Statement,         ///< ParseStatementOrDeclarationAfterAttributes
+    Declaration,       ///< ParseExternalDeclaration
+    MemberDeclaration, ///< ParseCXXClassMemberDeclarationWithPragmas
+    DeclSpecifier,     ///< ParseDeclarationSpecifiers
+    DeclSpecifierScan, ///< isCXXDeclarationSpecifier (tentative twin)
+    CastExpression,    ///< ParseCastExpression
+    BinaryOperator,    ///< ParseRHSOfBinaryExpression
+  };
+
   /// A macro-call splice site (ParseMacroCall.cpp). The core parser calls this
   /// at every place where it chooses a production from the kind of the current
   /// token and a raw-token macro call name!(...) may start, including the
@@ -112,10 +125,10 @@ public:
   /// production from the new current token. Otherwise the result is false and
   /// nothing has been consumed. Inactive (one test) unless a feature that
   /// splices is enabled, so the sites need no guard.
-  bool trySpliceMacroCall() {
+  bool trySpliceMacroCall(MacroCallSite Site) {
     return SpliceSitesActive &&
            P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope) &&
-           spliceMacroCall();
+           spliceMacroCall(Site);
   }
 
 private:
@@ -167,7 +180,7 @@ private:
                                     const Decl *Owner) const;
 
   /// trySpliceMacroCall() after its quick test.
-  bool spliceMacroCall();
+  bool spliceMacroCall(MacroCallSite Site);
 
   /// The test hook __ti_test_splice!(tokens) (-fti-test-hooks): a macro that
   /// expands to its argument tokens. A second evaluation of one call, which

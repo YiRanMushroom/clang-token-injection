@@ -22,7 +22,9 @@
 
 using namespace clang;
 
-bool TokenInjectionParser::spliceMacroCall() {
+// The test hook and the stress mode splice the same tokens at every site; the
+// real calls (T2-CALL) depend on Site.
+bool TokenInjectionParser::spliceMacroCall(MacroCallSite Site) {
   const LangOptions &LangOpts = P.getLangOpts();
   if (LangOpts.TokenInjectionTestHooks && P.Tok.is(tok::identifier) &&
       P.Tok.getIdentifierInfo()->isStr("__ti_test_splice") &&
