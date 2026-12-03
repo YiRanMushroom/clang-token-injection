@@ -170,8 +170,7 @@ enum class Opaque : int;
 static_assert(__builtin_meta_members_gather(nullptr, 0, ^^Inc, 0, info{}, info{})); // expected-error {{not an integral constant expression}} \
   // expected-note {{cannot introspect the members of an incomplete type}}
 static_assert(__builtin_meta_members_gather(nullptr, 0, ^^Col, 0, info{}, info{})); // expected-error {{not an integral constant expression}} \
-  // expected-note {{cannot introspect the members of a non-class type}} \
-  // expected-note {{did you mean to use 'enumerators_of'?}}
+  // expected-note {{cannot introspect the members of a non-class type}}
 static_assert(__builtin_meta_members_gather(nullptr, 0, ^^int, 1, info{}, info{})); // expected-error {{not an integral constant expression}} \
   // expected-note {{cannot introspect the bases of a non-class type}}
 static_assert(__builtin_meta_members_gather(nullptr, 0, ^^NS, 2, info{}, info{})); // expected-error {{not an integral constant expression}} \
@@ -180,9 +179,12 @@ static_assert(__builtin_meta_members_gather(nullptr, 0, ^^Opaque, 5, info{}, inf
   // expected-note {{expected a reflection of an enumeration type with a reachable definition, but got a type}}
 static_assert(__builtin_meta_members_gather(nullptr, 0, ^^XI, 6, info{}, info{})); // expected-error {{not an integral constant expression}} \
   // expected-note {{expected a reflection of a template specialization, but got a type alias}}
-// Class members are access-checked by G4 (not yet).
-static_assert(__builtin_meta_members_gather(nullptr, 0, ^^S, 0, ^^::, info{})); // expected-error {{not an integral constant expression}} \
-  // expected-note {{'__builtin_meta_members_gather' is not implemented yet}}
+// Class members and bases are access-checked (G4; Reflection/access/): from
+// the global namespace, S's members are all public, its base B2 is private.
+static_assert(__builtin_meta_members_gather(nullptr, 0, ^^S, 0, ^^::,
+                                            info{}) == count(^^S, Members));
+static_assert(__builtin_meta_members_gather(nullptr, 0, ^^S, 1, ^^::,
+                                            info{}) == 1);
 static_assert(__builtin_meta_type_of(^^int) == ^^int); // expected-error {{not an integral constant expression}} \
   // expected-note {{a type has no type}}
 static_assert(__builtin_meta_parent_of(^^::) == ^^::); // expected-error {{not an integral constant expression}} \

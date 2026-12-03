@@ -94,6 +94,16 @@ public:
     S.Stk.push<Reflect>(Reflect(V.getReflection()));
     return StorePop<PT_Reflect>(S, OpPC);
   }
+
+  // G4: the caller of the frame the builtin runs in (access_context::current).
+  const FunctionDecl *getCallingFunction() const override {
+    const InterpFrame *Caller =
+        S.Current ? static_cast<const InterpFrame *>(S.Current->getCaller())
+                  : nullptr;
+    if (!Caller || Caller->isBottomFrame())
+      return nullptr;
+    return Caller->getCallee();
+  }
 };
 
 } // end anonymous namespace

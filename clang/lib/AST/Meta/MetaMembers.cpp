@@ -353,8 +353,9 @@ public:
     const ASTContext &C = Ctx.getASTContext();
     DeclContext *DC = nullptr;
     if (TagDecl *TD = getReflectedTag(R); TD && isa<EnumDecl>(TD)) {
+      // (The fork adds metafn_members_of_enum; the error funnel keeps one
+      // note per failure.)
       Ctx.fail(diag::metafn_cannot_introspect_type) << 1 << 1;
-      Ctx.fail(diag::metafn_members_of_enum);
       return false;
     }
     if (R.isNamespace() && Kind == 0) {
