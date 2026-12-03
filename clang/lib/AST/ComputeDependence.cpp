@@ -1051,3 +1051,25 @@ ExprDependence clang::computeDependence(OpenACCAsteriskSizeExpr *E) {
   // way.
   return ExprDependence::None;
 }
+
+// C++26 splices. A dependent splice designates an unknown entity, so the
+// expression is type-dependent whatever its operand.
+ExprDependence clang::computeDependence(CXXSpliceExpr *E) {
+  ExprDependence D = ExprDependence::TypeValueInstantiation;
+  D |= E->getOperand()->getDependence() &
+       (ExprDependence::UnexpandedPack | ExprDependence::Error);
+  for (const TemplateArgumentLoc &A : E->getSplice()->template_arguments())
+    D |= toExprDependence(A.getArgument().getDependence()) &
+         (ExprDependence::UnexpandedPack | ExprDependence::Error);
+  return D;
+}
+
+ExprDependence clang::computeDependence(CXXDependentMemberSpliceExpr *E) {
+  ExprDependence D = ExprDependence::TypeValueInstantiation;
+  D |= (E->getBase()->getDependence() | E->getOperand()->getDependence()) &
+       (ExprDependence::UnexpandedPack | ExprDependence::Error);
+  for (const TemplateArgumentLoc &A : E->getSplice()->template_arguments())
+    D |= toExprDependence(A.getArgument().getDependence()) &
+         (ExprDependence::UnexpandedPack | ExprDependence::Error);
+  return D;
+}
