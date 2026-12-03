@@ -19,6 +19,7 @@
 #include "InterpBuiltinMeta.h"
 #include "../Meta/MetaEval.h"
 #include "Boolean.h"
+#include "InterpBuiltinDiag.h"
 #include "Context.h"
 #include "EvalSettings.h"
 #include "Interp.h"
@@ -131,6 +132,19 @@ public:
     if (!Caller || Caller->isBottomFrame())
       return nullptr;
     return Caller->getCallee();
+  }
+
+  // As the messages of __builtin_constexpr_diag.
+  RecoverableErrorMode getRecoverableErrorMode(SourceLocation &Loc) override {
+    switch (getReportMode(S, OpPC, /*AtCaller=*/false, Loc)) {
+    case ReportMode::Report:
+      return RecoverableErrorMode::Report;
+    case ReportMode::Silent:
+      return RecoverableErrorMode::Silent;
+    case ReportMode::NotReporting:
+      return RecoverableErrorMode::Fail;
+    }
+    llvm_unreachable("unknown report mode");
   }
 };
 

@@ -27,6 +27,7 @@
 #ifndef LLVM_CLANG_SEMA_SEMAOPENENTITY_H
 #define LLVM_CLANG_SEMA_SEMAOPENENTITY_H
 
+#include "clang/AST/DeclCXX.h"
 #include "clang/Basic/Specifiers.h"
 #include "clang/Sema/SemaBase.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -107,6 +108,14 @@ public:
   /// on; null otherwise.
   sema::OpenClass *getOpenClass(const CXXRecordDecl *RD) const;
 
+  /// Whether \p RD is complete but its OpenClass has not retired yet: from
+  /// its completion in ActOnFields through CheckCompletedCXXClass (and the
+  /// late-parsed parts that follow). The checks that an open class defers
+  /// to its completion run then.
+  bool isCompleting(const CXXRecordDecl *RD) const {
+    return RD->isCompleteDefinition() && Open.count(RD);
+  }
+
   /// \name Lifecycle (called only with token injection on)
   ///@{
   /// A class whose member-specification is parsed (or built by Sema, as
@@ -171,6 +180,22 @@ public:
   }
   ///@}
 
+  /// \name The freeze of completed classes
+  /// When an open class retires, after its completion, its definition data
+  /// (the bits of CXXRecordDeclDefinitionBits.def) is saved: what was
+  /// computed at completion (layout facts, triviality, abstractness, the
+  /// codegen-relevant isCLike()) must not change afterwards, except for the
+  /// bits that Sema updates when it declares an implicit special member
+  /// lazily. In assertion builds, a change asserts, naming the bit.
+  ///@{
+
+  /// Checks the definition data of \p RD against its value at completion,
+  /// if \p RD was open.
+  void checkFrozenClass(const CXXRecordDecl *RD) const;
+  /// Checks every class that was open (at the end of the translation unit).
+  void checkFrozenClasses() const;
+  ///@}
+
 private:
   sema::OpenClass &create(CXXRecordDecl *RD, sema::LatePartsMode Mode);
   void retire(const CXXRecordDecl *RD);
@@ -180,6 +205,9 @@ private:
   llvm::DenseMap<const CXXRecordDecl *, std::unique_ptr<sema::OpenClass>>
       Open;
   llvm::SmallPtrSet<const Decl *, 4> RemovedMembers;
+  /// The definition data of each class that was open, saved when it retired.
+  llvm::DenseMap<const CXXRecordDecl *, CXXRecordDecl::DefinitionDataSnapshot>
+      Frozen;
 };
 
 } // namespace clang

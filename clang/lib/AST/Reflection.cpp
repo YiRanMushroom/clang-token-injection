@@ -54,6 +54,10 @@ StringRef clang::getReflectionKindName(ReflectionKind Kind) {
     return "annotation";
   case ReflectionKind::TokenSequence:
     return "token sequence";
+  case ReflectionKind::FunctionBody:
+    return "function body";
+  case ReflectionKind::ClassDefinition:
+    return "class definition";
   }
   llvm_unreachable("unknown reflection kind");
 }
@@ -160,6 +164,18 @@ ReflectionValue ReflectionValue::makeTokenSequence(const TokenSequence *TS) {
   return ReflectionValue(ReflectionKind::TokenSequence, TS);
 }
 
+ReflectionValue ReflectionValue::makeFunctionBody(const Decl *D) {
+  assert((isa<FunctionDecl, FunctionTemplateDecl>(D)) &&
+         "a function body belongs to a function");
+  return ReflectionValue(ReflectionKind::FunctionBody, D);
+}
+
+ReflectionValue
+ReflectionValue::makeClassDefinition(const CXXRecordDecl *RD) {
+  assert(RD && "definition of a null class");
+  return ReflectionValue(ReflectionKind::ClassDefinition, RD);
+}
+
 QualType ReflectionValue::castAsType() const {
   assert(isType() && "not a type reflection");
   return QualType::getFromOpaquePtr(Operand);
@@ -214,6 +230,16 @@ const TokenSequence *ReflectionValue::castAsTokenSequence() const {
   return static_cast<const TokenSequence *>(Operand);
 }
 
+const Decl *ReflectionValue::castAsFunctionBody() const {
+  assert(isFunctionBody() && "not a function body reflection");
+  return static_cast<const Decl *>(Operand);
+}
+
+const CXXRecordDecl *ReflectionValue::castAsClassDefinition() const {
+  assert(isClassDefinition() && "not a class definition reflection");
+  return static_cast<const CXXRecordDecl *>(Operand);
+}
+
 const Decl *ReflectionValue::getDecl() const {
   switch (Kind) {
   case ReflectionKind::Declaration:
@@ -241,6 +267,9 @@ const Decl *ReflectionValue::getDecl() const {
   case ReflectionKind::DataMemberSpec:
   case ReflectionKind::Annotation:
   case ReflectionKind::TokenSequence:
+  // A body or a definition is not the entity it belongs to.
+  case ReflectionKind::FunctionBody:
+  case ReflectionKind::ClassDefinition:
     return nullptr;
   }
   llvm_unreachable("unknown reflection kind");
@@ -330,6 +359,9 @@ bool ReflectionValue::operator==(const ReflectionValue &RHS) const {
   case ReflectionKind::Declaration:
   case ReflectionKind::Parameter:
   case ReflectionKind::Namespace:
+  // The body or definition of the same function or class.
+  case ReflectionKind::FunctionBody:
+  case ReflectionKind::ClassDefinition:
     return getCanonicalDeclOperand(static_cast<const Decl *>(Operand)) ==
            getCanonicalDeclOperand(static_cast<const Decl *>(RHS.Operand));
   case ReflectionKind::Template: {
@@ -363,6 +395,8 @@ void ReflectionValue::Profile(llvm::FoldingSetNodeID &ID) const {
   case ReflectionKind::Declaration:
   case ReflectionKind::Parameter:
   case ReflectionKind::Namespace:
+  case ReflectionKind::FunctionBody:
+  case ReflectionKind::ClassDefinition:
     ID.AddPointer(getCanonicalDeclOperand(static_cast<const Decl *>(Operand)));
     return;
   case ReflectionKind::Template: {
@@ -484,6 +518,16 @@ void ReflectionValue::print(llvm::raw_ostream &OS,
     else
       castAsTokenSequence()->print(OS);
     OS << (castAsTokenSequence()->empty() ? "}" : " }");
+    return;
+  case ReflectionKind::FunctionBody:
+    OS << "function_body_of(^^";
+    cast<NamedDecl>(castAsFunctionBody())->printQualifiedName(OS, Policy);
+    OS << ')';
+    return;
+  case ReflectionKind::ClassDefinition:
+    OS << "class_definition_of(^^";
+    castAsClassDefinition()->printQualifiedName(OS, Policy);
+    OS << ')';
     return;
   }
   llvm_unreachable("unknown reflection kind");

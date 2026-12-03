@@ -66,7 +66,10 @@ def err_ti_literal_unclosed : Error<
   "token sequence literal is missing its closing '}'">;
 def err_ti_literal_requires_meta : Error<
   "a token sequence literal requires '%0'; include <meta>">;
-def err_ti_stray_backslash : Error<"stray '\\' in program">;
+// A preprocessing token that is no token of C++ where the tokens of a sequence
+// are lexed (TokenSequenceLexing.h).
+def err_ti_stray_token : Error<
+  "%select{stray '%1' in program|missing terminating %1 character}0">;
 def err_ti_interp_outside_literal : Error<
   "interpolation outside a token sequence literal">;
 def err_ti_bad_interpolator : Error<
@@ -98,7 +101,9 @@ def note_ti_first_piece_not_string : Note<
 def note_ti_bad_piece : Note<"arguments must be strings or integers">;
 def note_ti_bad_string_kind : Note<
   "only ordinary and UTF-8 strings can become tokens">;
-def note_ti_tokenize_failed : Note<"cannot tokenize '%0': %1">;
+def note_ti_tokenize_failed : Note<
+  "cannot tokenize '%0': %select{stray '%2' in program|"
+  "missing terminating %2 character}1">;
 def note_ti_expected_token_sequence : Note<
   "expected a token sequence%select{|, but got %1}0">;
 def note_ti_expected_one_token : Note<
@@ -109,6 +114,23 @@ def note_ti_not_entity_token : Note<
   "the token is not %select{an entity|a value}0 token">;
 def err_ti_bad_token_builtin_call : Error<
   "%0: %1">;
+
+// Token reflections (T7-REC; the what() texts of the GCC implementation).
+def note_ti_tokrefl_not_kind : Note<
+  "reflection does not represent a %select{function parameter|non-static data "
+  "member|function|class|class definition|function body}0">;
+def note_ti_tokrefl_not_written : Note<
+  "%select{parameter has no default argument|member has no default member "
+  "initializer|function has no body|class has no definition}0 written in this "
+  "translation unit">;
+def note_ti_tokrefl_body_not_parsed : Note<
+  "the body of '%0' is not parsed at this point; member function bodies are "
+  "parsed at the end of the class">;
+def note_ti_tokrefl_delegation_target : Note<
+  "the target of a delegating constructor of a class template is known only "
+  "at instantiation">;
+def err_ti_splice_token_reflection : Error<
+  "cannot splice a reflection of a %select{function body|class definition}0">;
 
 // Native macro libraries (the texts of the GCC implementation).
 def err_native_library_load : Error<

@@ -737,6 +737,10 @@ StringRef meta::describeReflection(ReflectionValue R) {
     return "an annotation";
   case ReflectionKind::TokenSequence:
     return "a token sequence";
+  case ReflectionKind::FunctionBody:
+    return "a function body";
+  case ReflectionKind::ClassDefinition:
+    return "a class definition";
   }
   llvm_unreachable("unknown reflection kind");
 }

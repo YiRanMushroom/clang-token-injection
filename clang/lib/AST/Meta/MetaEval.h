@@ -185,6 +185,24 @@ public:
   /// context). The base implementation returns null.
   virtual const FunctionDecl *getCallingFunction() const;
 
+  /// How this evaluation handles an error of the program that the GCC
+  /// implementation reports where it finds it during an evaluation and
+  /// recovers from (a stray token in the text of tokenize).
+  enum class RecoverableErrorMode {
+    /// Report it as an error at the location given and go on.
+    Report,
+    /// Go on without reporting (the potential-constant check of a constexpr
+    /// function).
+    Silent,
+    /// Fail with a note instead: an evaluation that does not report (a probe
+    /// or a speculation; the evaluation the language requires reports it).
+    Fail,
+  };
+  /// The mode for such an error, and in \p Loc where to report it (the call
+  /// the program made, out of system headers). The base implementation (the
+  /// classic evaluator) fails; the bytecode adapter overrides it.
+  virtual RecoverableErrorMode getRecoverableErrorMode(SourceLocation &Loc);
+
   virtual bool readElement(unsigned ArgNo, uint64_t Index,
                            APValue &Result) = 0;
   /// Writes \p V, a prvalue of the pointee type, to the element \p Index

@@ -34,6 +34,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/StmtTokenInjection.h"
+#include "clang/AST/TokenSequenceLexing.h"
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/DiagnosticParse.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
@@ -360,8 +361,20 @@ ExprResult TokenInjectionParser::LiteralParser::parse(SourceLocation OpLoc) {
       handleBackslash(Depth);
       continue;
     }
-    if (Depth == 0 && isDollarStart(P.Tok)) {
-      handleDollar();
+    if (isDollarStart(P.Tok)) {
+      if (Depth == 0)
+        handleDollar();
+      else
+        pushRaw(); // the nested literal's
+      continue;
+    }
+    // A preprocessing token that is no token of C++ ('#', '@', an
+    // unterminated literal): an error, and dropped (as GCC), at any depth.
+    if (std::optional<StrayToken> Stray =
+            getStrayToken(P.Tok, P.PP.getSourceManager())) {
+      P.Diag(P.Tok, diag::err_ti_stray_token)
+          << Stray->Unterminated << Stray->Text;
+      consumeRaw();
       continue;
     }
     pushRaw();

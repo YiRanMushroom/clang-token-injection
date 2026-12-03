@@ -92,6 +92,45 @@ def TIInject : TokenInjectionBuiltin<"inject", "void(...)",
                                      [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
+// Token reflections (T7-REC, -ftoken-reflections): the tokens of parts of
+// declarations as written in this translation unit, for the <meta> functions
+// of clang/lib/Headers/cxx/__meta/token-reflections.h (the GCC fork's X1).
+// Evaluated in clang/lib/AST/Meta/MetaTokens.cpp, checked in
+// clang/lib/Sema/SemaMetaTokens.cpp. Errors are thrown as
+// std::meta::exception. b is a function-body reflection
+// (ReflectionKind::FunctionBody), d a class-definition reflection
+// (ReflectionKind::ClassDefinition).
+//
+// std::meta::info __builtin_ti_token_reflection(op, args...):
+//    0 (r)      default_argument_of: the tokens after the '=' of parameter r
+//    1 (r)      default_initializer_of: the default member initializer of
+//               the non-static data member r ('= e': e; '{...}' whole)
+//    2 (r)      function_body_of: the function-body reflection of function r
+//    3 (b)      body_tokens_of: the compound-statement with its braces, or
+//               the function-try-block without the ctor-initializer
+//    4 (b, i)   member_initializers_of, entry i: what it initializes (the
+//               member, base class type or target constructor), or null
+//    5 (b, i)   ... entry i: its initializer with its ( ) or { }
+//    6 (r)      class_definition_of: the class-definition reflection of the
+//               class r
+//    7 (d)      member_specification_tokens_of: the tokens between the braces
+//    8 (d)      base_clause_tokens_of: the base-clause without the ':'
+def TITokenReflection : TokenInjectionBuiltin<"token_reflection",
+                                              "std::meta::info(...)",
+                                              [NoThrow, CustomTypeChecking]>;
+
+// long __builtin_ti_token_reflection_query(op, r):
+//    0 (r)      is_function_body
+//    1 (r)      is_class_definition
+//    2 (d)      class_key_of: 0 class, 1 struct, 2 union
+//               (std::meta::class_key)
+//    3 (b)      member_initializers_of: the number of entries
+def TITokenReflectionQuery : TokenInjectionBuiltin<"token_reflection_query",
+                                                   "long int(...)",
+                                                   [NoThrow,
+                                                    CustomTypeChecking]>;
+
+//===----------------------------------------------------------------------===//
 // Test-only builtins, available with -cc1 -fti-test-hooks. They drive the hook
 // layer (Sema-to-Parser parsing, evaluator-requested effects) before the
 // features that use it exist. They are constexpr, not consteval, so that tests

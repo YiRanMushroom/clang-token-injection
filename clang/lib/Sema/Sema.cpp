@@ -1357,6 +1357,11 @@ void Sema::ActOnEndOfTranslationUnit() {
   assert(DelayedDllExportClasses.empty());
   assert(DelayedDllExportMemberFunctions.empty());
 
+  // The classes that were open to token injection kept the definition data
+  // of their completion.
+  if (LangOpts.TokenInjection)
+    OpenEntity().checkFrozenClasses();
+
   // Remove file scoped decls that turned out to be used.
   UnusedFileScopedDecls.erase(
       std::remove_if(UnusedFileScopedDecls.begin(nullptr, true),

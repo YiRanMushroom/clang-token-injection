@@ -853,7 +853,14 @@ bool CXXRecordDecl::lambdaIsDefaultConstructibleAndAssignable() const {
 }
 
 void CXXRecordDecl::addedMember(Decl *D) {
+  // A block literal in the member-specification (in a default member
+  // initializer, a default argument, an unevaluated operand) has the class as
+  // its declaration context, but it is no member, like the closure type of a
+  // lambda there (which is implicit). Its BlockDecl can also arrive after the
+  // completion of the class: from a default member initializer of a nested
+  // class, parsed with the outermost class, or instantiated on first use.
   if (!D->isImplicit() && !isa<FieldDecl>(D) && !isa<IndirectFieldDecl>(D) &&
+      !isa<BlockDecl>(D) &&
       (!isa<TagDecl>(D) ||
        cast<TagDecl>(D)->getTagKind() == TagTypeKind::Class ||
        cast<TagDecl>(D)->getTagKind() == TagTypeKind::Interface))
