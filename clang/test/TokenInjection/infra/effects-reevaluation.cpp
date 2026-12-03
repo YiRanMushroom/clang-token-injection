@@ -41,13 +41,17 @@ void e(int x = f(10)) {}
 void e_use() { e(); e(); }
 static_assert(COUNT(10) == 3);
 
-// if constexpr in a template: at the definition and per instantiation.
+// if constexpr in a template: at the definition and per instantiation. (An
+// implicit instantiation of a function definition happens at the end of the
+// translation unit, after the static_assert; an explicit instantiation
+// definition happens in place.)
 template <class T> int ff() {
   if constexpr (f(12) > 0)
     return 1;
   else
     return 0;
 }
+template int ff<int>();
 int ff_use = ff<int>();
 static_assert(COUNT(12) == 3);
 
@@ -73,9 +77,9 @@ static_assert(COUNT(15) == 2);
 // A function template: a non-dependent invocation at the definition and per
 // specialization, a dependent one per specialization.
 template <class T> int h() { return f(16) + f(17 + (int)sizeof(T) * 0); }
+template int h<int>();
+template int h<long>();
 int h1 = h<int>();
-int h2 = h<int>();
-int h3 = h<long>();
 static_assert(COUNT(16) == 4 && COUNT(17) == 3);
 
 // Constraint satisfaction is cached; a failed substitution is not.

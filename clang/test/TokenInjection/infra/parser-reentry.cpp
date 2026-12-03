@@ -44,10 +44,12 @@ static_assert(sizeof(ns::K) == sizeof(int) * 5 + sizeof(ns::Inj));
 constexpr int arr[] = {1, (__builtin_ti_test_parse_expr("(2)")), 3};
 static_assert(arr[__builtin_ti_test_parse_expr("[]{ return 1; }()")] == 2);
 
-// The statement form inside an expression of a statement.
+// The statement form inside an expression of a statement. (The constant
+// evaluators accept a statement expression only if its last statement is an
+// expression statement.)
 constexpr int stmt_in_expr() {
   int r = 1;
-  int s = (__builtin_ti_test_parse_stmts("r += 1; { int t = r * 10; r = t; }"),
+  int s = (__builtin_ti_test_parse_stmts("r += 1; { int t = r * 10; r = t; } r += 0;"),
            r + 1);
   return s;
 }
