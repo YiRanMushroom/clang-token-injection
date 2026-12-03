@@ -552,3 +552,48 @@ TokenInjectionParser::ParseInjectedExpression(const InjectionSite &Site,
   }
   return E;
 }
+
+/// Adapted from llvm/llvm-project#208877 (Sirraide, head cbdaf27d8dd7),
+/// clang/lib/Parse/Parser.cpp, Parser::TokenInjectionHandlerImpl::
+/// ParseAsExpression: lexing and replacements copied; the parse runs in an
+/// InjectedParseScope (isolated from the outer parse, including its token
+/// cache) instead of saving only the current token.
+ExprResult TokenInjectionParser::ParseAsExpression(
+    StringRef Code, const llvm::StringMap<Token> &Replacements,
+    SourceLocation InjectionLoc) {
+  // Collect tokens. The lexer of the string must not feed a token cache of
+  // the outer parse (a tentative parse).
+  SmallVector<Token> Tokens;
+  {
+    Preprocessor::IsolatedTokenStreamRAII Isolation(P.PP);
+    P.PP.LexTokensInString(Tokens, Code, InjectionLoc);
+  }
+
+  // The lexer should have added an EOF marker to the token list; the
+  // injected parse adds its own.
+  assert(!Tokens.empty() && Tokens.back().is(tok::eof));
+  Tokens.pop_back();
+
+  // Apply replacements.
+  for (Token &T : Tokens) {
+    if (T.is(tok::identifier)) {
+      auto It = Replacements.find(T.getIdentifierInfo()->getName());
+      if (It != Replacements.end())
+        T = It->getValue();
+    }
+  }
+
+  InjectionSite Site;
+  Site.Context = P.Actions.CurContext;
+  Site.Loc = InjectionLoc;
+  InjectedParseScope IPS(*this, P.TemplateParameterDepth, InjectionLoc);
+  IPS.enterSite(Site.Context, Site, /*LocalFrames=*/false);
+  IPS.enterTokens(Tokens);
+  ExprResult Res = P.ParseExpression();
+
+  // We should have parsed exactly one expression.
+  assert(IPS.atEnd() && "tokens after the injected expression");
+  while (!IPS.atEnd())
+    P.ConsumeAnyToken();
+  return Res;
+}

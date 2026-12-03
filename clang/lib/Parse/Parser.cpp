@@ -90,8 +90,10 @@ Parser::Parser(Preprocessor &pp, Sema &actions, bool skipFunctionBodies)
   CommentSemaHandler.reset(new ActionCommentHandler(actions));
   PP.addCommentHandler(CommentSemaHandler.get());
 
-  if (getLangOpts().TokenInjection)
-    TokenInjection = std::make_unique<TokenInjectionParser>(*this);
+  // Sema's parser of injected tokens and strings. Standard C++ uses it too
+  // (iterating expansion statements), so it exists in every language mode;
+  // the token injection hooks are called only under -ftoken-injection.
+  TokenInjection = std::make_unique<TokenInjectionParser>(*this);
 
   PP.setCodeCompletionHandler(*this);
 
