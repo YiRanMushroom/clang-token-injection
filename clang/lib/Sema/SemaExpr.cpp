@@ -19083,12 +19083,39 @@ void Sema::MarkExpressionAsImmediateEscalating(Expr *E) {
     FI->FoundImmediateEscalatingExpression = true;
 }
 
+/// \p E (a call or a reference) names \p FD, an immediate-escalating function
+/// that is not defined yet, in an immediate-escalating context: whether \p E is
+/// an immediate-escalating expression is known only once \p FD is defined.
+/// Record it in the current body; CheckImmediateEscalatingFunctionDefinition
+/// resolves it before that body is finished (InstantiateFunctionDefinition
+/// first instantiates the deferred local definitions). This is the one place
+/// that defers an escalation decision; every expression kind that can escalate
+/// through a function whose definition is pending goes through it.
+///
+/// \returns whether \p E was recorded.
+static bool deferImmediateEscalation(Sema &S, Expr *E, FunctionDecl *FD) {
+  if (!FD->isImmediateEscalating() || FD->isDefined() ||
+      E->isValueDependent() ||
+      !S.ExprEvalContexts.back().InImmediateEscalatingFunctionContext)
+    return false;
+  sema::FunctionScopeInfo *FSI = S.getCurFunction();
+  if (!FSI)
+    return false;
+  FSI->EscalationsPendingDefinition.emplace_back(E, FD->getCanonicalDecl());
+  return true;
+}
+
 ExprResult Sema::CheckForImmediateInvocation(ExprResult E, FunctionDecl *Decl) {
   if (isUnevaluatedContext() || !E.isUsable() || !Decl ||
-      !Decl->isImmediateFunction() || isAlwaysConstantEvaluatedContext() ||
+      isAlwaysConstantEvaluatedContext() ||
       isCheckingDefaultArgumentOrInitializer() ||
       RebuildingImmediateInvocation || isImmediateFunctionContext())
     return E;
+
+  if (!Decl->isImmediateFunction()) {
+    deferImmediateEscalation(*this, E.get(), Decl);
+    return E;
+  }
 
   /// Opportunistically remove the callee from ReferencesToConsteval if we can.
   /// It's OK if this fails; we'll also remove this in

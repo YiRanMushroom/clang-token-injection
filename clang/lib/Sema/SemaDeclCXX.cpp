@@ -2635,11 +2635,25 @@ bool Sema::CheckImmediateEscalatingFunctionDefinition(
     FunctionDecl *FD, const sema::FunctionScopeInfo *FSI) {
   if (!getLangOpts().CPlusPlus20 || !FD->isImmediateEscalating())
     return true;
+  // Calls to callees that were not defined at the call: those that are
+  // immediate functions now are immediate-escalating expressions.
+  if (FSI == getCurFunction() &&
+      ExprEvalContexts.back().InImmediateEscalatingFunctionContext)
+    for (auto [Call, Callee] : FSI->EscalationsPendingDefinition)
+      if (Callee->getMostRecentDecl()->isImmediateFunction())
+        MarkExpressionAsImmediateEscalating(Call);
   FD->setBodyContainsImmediateEscalatingExpressions(
       FSI->FoundImmediateEscalatingExpression);
   if (FSI->FoundImmediateEscalatingExpression) {
     auto it = UndefinedButUsed.find(FD->getCanonicalDecl());
-    if (it != UndefinedButUsed.end()) {
+    bool CallBeingResolved = llvm::any_of(
+        FunctionScopes, [&](const sema::FunctionScopeInfo *Caller) {
+          return llvm::is_contained(
+              llvm::make_second_range(
+                  Caller->EscalationsPendingDefinition),
+              FD->getCanonicalDecl());
+        });
+    if (it != UndefinedButUsed.end() && !CallBeingResolved) {
       Diag(it->second, diag::err_immediate_function_used_before_definition)
           << it->first;
       Diag(FD->getLocation(), diag::note_defined_here) << FD;
