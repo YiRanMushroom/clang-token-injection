@@ -41,6 +41,7 @@ namespace clang {
 class APValue;
 class Attr;
 class AttributeCommonInfo;
+class ClassTemplateDecl;
 class ConceptDecl;
 class CXXBasePath;
 class CXXRecordDecl;
@@ -147,16 +148,25 @@ public:
   // G6: substitution
   //===--------------------------------------------------------------------===//
 
-  /// Returns true if \p TArgs are valid template arguments for \p TD; converts
-  /// them in place.
+  /// Returns true if \p TArgs are valid template arguments for \p TD, and
+  /// replaces them with the converted (canonical) arguments. Errors in the
+  /// immediate context are not diagnosed if \p SuppressDiagnostics.
   virtual bool checkTemplateArgumentList(TemplateDecl *TD,
                                          SmallVectorImpl<TemplateArgument> &TArgs,
                                          bool SuppressDiagnostics,
                                          SourceLocation InstantiateLoc) = 0;
 
-  /// Returns the specialization 'TD<TArgs...>'. The template arguments are
-  /// valid for the template, as a precondition.
+  /// Forms the specialization 'TD<TArgs...>' from the converted arguments of
+  /// checkTemplateArgumentList: the type of a class or alias template
+  /// specialization (without instantiating it), the declaration of a function
+  /// or variable template specialization, the concept-id of a concept.
+  /// Returns null if the substitution fails; errors in its immediate context
+  /// are not diagnosed (they make the template-id invalid, as for
+  /// std::meta::can_substitute).
   virtual QualType substitute(TypeAliasTemplateDecl *TD,
+                              ArrayRef<TemplateArgument> TArgs,
+                              SourceLocation InstantiateLoc) = 0;
+  virtual QualType substitute(ClassTemplateDecl *TD,
                               ArrayRef<TemplateArgument> TArgs,
                               SourceLocation InstantiateLoc) = 0;
   virtual FunctionDecl *substitute(FunctionTemplateDecl *TD,
