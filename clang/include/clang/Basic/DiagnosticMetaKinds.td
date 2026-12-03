@@ -50,6 +50,8 @@ def err_meta_builtin_requires_pointer_argument : Error<
 def metafn_expected_reflection_of : Note<"expected a reflection of %0">;
 def metafn_expected_reflection_of_but_got : Note<
   "expected a reflection of %0, but got %1">;
+// R10C: an error <meta> detects itself (__builtin_meta_library_error).
+def note_meta_library_error : Note<"%0">;
 def metafn_no_associated_property : Note<
   "%0 has no %select{type|parent}1">;
 def metafn_cannot_query_property : Note<"cannot query the "
