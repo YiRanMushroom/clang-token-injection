@@ -135,6 +135,21 @@ consteval bool caught() {
 }
 static_assert(caught());
 
+#ifdef STD
+// symbol_of of a value that is not an enumerator (library-side check).
+consteval bool caught_symbol() {
+  try {
+    (void)std::meta::symbol_of(std::meta::operators(0));
+  } catch (const std::meta::exception &e) {
+    return same(e.what(), "the value is not an enumerator of "
+                          "std::meta::operators") &&
+           e.from() == ^^std::meta::symbol_of;
+  }
+  return false;
+}
+static_assert(caught_symbol());
+#endif
+
 #ifdef BASE
 // With a constexpr std::exception (P3378) it is the base.
 static_assert(__is_base_of(std::exception, std::meta::exception));
