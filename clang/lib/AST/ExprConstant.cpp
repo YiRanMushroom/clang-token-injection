@@ -8873,6 +8873,9 @@ public:
 
   bool VisitParenExpr(const ParenExpr *E)
     { return StmtVisitorTy::Visit(E->getSubExpr()); }
+  bool VisitCXXSpliceBaseExpr(const CXXSpliceBaseExpr *E) {
+    return StmtVisitorTy::Visit(E->getSemanticExpr());
+  }
   bool VisitUnaryExtension(const UnaryOperator *E)
     { return StmtVisitorTy::Visit(E->getSubExpr()); }
   bool VisitUnaryPlus(const UnaryOperator *E)

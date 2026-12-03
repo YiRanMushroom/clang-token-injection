@@ -6438,6 +6438,12 @@ void Sema::InstantiateFunctionDefinition(SourceLocation PointOfInstantiation,
       if (Body.isInvalid())
         Function->setInvalidDecl();
     }
+    // Calls in this body to deferred local members whose escalation is not
+    // known yet: instantiate those definitions now, so that this body
+    // escalates if one is an immediate function (P2564).
+    if (!getCurFunction()->EscalationsPendingDefinition.empty())
+      LocalInstantiations.perform();
+
     // FIXME: finishing the function body while in an expression evaluation
     // context seems wrong. Investigate more.
     ActOnFinishFunctionBody(Function, Body.get(), /*IsInstantiation=*/true);

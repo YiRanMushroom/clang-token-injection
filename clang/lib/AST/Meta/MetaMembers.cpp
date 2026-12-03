@@ -45,9 +45,11 @@
 #include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclLookups.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/MetaSema.h"
 #include "clang/Basic/Builtins.h"
+#include "clang/Basic/SourceManager.h"
 
 using namespace clang;
 using namespace clang::meta;
@@ -348,53 +350,101 @@ public:
     return true;
   }
 
+  /// Appends the member \p D unless query \p Kind (see members()) filters it
+  /// out. Returns false after failing.
+  bool addMember(Decl *D, unsigned Kind, bool InClass) {
+    if (isImplicitDeductionGuide(D))
+      return true;
+    ReflectionValue M = makeDeclReflection(Ctx.getASTContext(), D);
+    if (M.isNull())
+      return true;
+    if (Kind == 1 && !(M.isDeclaration() && isa<VarDecl>(D)))
+      return true;
+    // An unnamed bit-field is not a member ([class.bit]): members_of lists
+    // it, nonstatic_data_members_of does not.
+    if (Kind == 2 && !(M.isDeclaration() && isa<FieldDecl>(D) &&
+                       !cast<FieldDecl>(D)->isUnnamedBitField()))
+      return true;
+    return addChecked(M, InClass);
+  }
+
   // Adapted from clang-p2996 get_begin_member_decl_of and
   // get_next_member_decl_of (with map_decl_to_entity). \p Kind filters the
   // members: 0 all, 1 static data members, 2 non-static data members. Only
   // members_of (Kind 0) accepts a namespace.
   bool members(MetaSema &Sema, unsigned Kind) {
-    const ASTContext &C = Ctx.getASTContext();
-    DeclContext *DC = nullptr;
     if (TagDecl *TD = getReflectedTag(R); TD && isa<EnumDecl>(TD)) {
       // (The fork adds metafn_members_of_enum; the error funnel keeps one
       // note per failure.)
       Ctx.fail(diag::metafn_cannot_introspect_type) << 1 << 1;
       return false;
     }
-    if (R.isNamespace() && Kind == 0) {
-      const Decl *NS = R.castAsNamespace();
-      if (const auto *A = dyn_cast<NamespaceAliasDecl>(NS))
-        NS = A->getNamespace();
-      // The last block of the namespace: findIterableMember goes on with the
-      // previous ones.
-      DC = cast<DeclContext>(const_cast<Decl *>(NS)->getMostRecentDecl());
-    } else if (R.isType() || Kind != 0) {
-      CXXRecordDecl *RD = getClass(Sema, 1);
-      if (!RD)
-        return false;
-      DC = RD;
-    } else {
+    if (R.isNamespace() && Kind == 0)
+      return namespaceMembers(Sema);
+    if (!R.isType() && Kind == 0)
       return failExpectedReflection(Ctx, "a class type or a namespace", R);
-    }
-
-    bool InClass = DC->isRecord();
-    for (Decl *D = findIterableMember(Sema, *DC->decls_begin(), true); D;
-         D = findIterableMember(Sema, D, false)) {
-      if (isImplicitDeductionGuide(D))
-        continue;
-      ReflectionValue M = makeDeclReflection(C, D);
-      if (M.isNull())
-        continue;
-      if (Kind == 1 && !(M.isDeclaration() && isa<VarDecl>(D)))
-        continue;
-      // An unnamed bit-field is not a member ([class.bit]): members_of lists
-      // it, nonstatic_data_members_of does not.
-      if (Kind == 2 && !(M.isDeclaration() && isa<FieldDecl>(D) &&
-                         !cast<FieldDecl>(D)->isUnnamedBitField()))
-        continue;
-      if (!addChecked(M, InClass))
+    CXXRecordDecl *RD = getClass(Sema, 1);
+    if (!RD)
+      return false;
+    for (Decl *D = findIterableMember(Sema, *RD->decls_begin(), true); D;
+         D = findIterableMember(Sema, D, false))
+      if (!addMember(D, Kind, /*InClass=*/true))
         return false;
-    }
+    return true;
+  }
+
+  /// The members of the namespace R reflects, in declaration order (as GCC):
+  /// the declarations in its blocks, and the members whose declarations all
+  /// lie outside them (a class first declared by an elaborated-type-specifier
+  /// in a member function of a class of the namespace; a friend function
+  /// later defined with a qualified name). Trunk lists those only in the
+  /// lookup table of the namespace (the fork chains them in DeclContext).
+  bool namespaceMembers(MetaSema &Sema) {
+    Decl *NS = const_cast<Decl *>(R.castAsNamespace());
+    if (auto *A = dyn_cast<NamespaceAliasDecl>(NS))
+      NS = A->getNamespace();
+    DeclContext *Primary = cast<DeclContext>(NS)->getPrimaryContext();
+    auto IsThisNamespace = [&](const DeclContext *DC) {
+      return DC->getRedeclContext()->getPrimaryContext() == Primary;
+    };
+    SmallVector<Decl *, 32> Ds;
+
+    // The declarations in the blocks: findIterableMember goes on from a block
+    // to the previous ones, so start in the last block that has declarations.
+    DeclContext *Block = cast<DeclContext>(NS->getMostRecentDecl());
+    while (Block->decls_empty() && isa<NamespaceDecl>(Block) &&
+           cast<NamespaceDecl>(Block)->getPreviousDecl())
+      Block = cast<NamespaceDecl>(Block)->getPreviousDecl();
+    for (Decl *D = findIterableMember(Sema, *Block->decls_begin(), true); D;
+         D = findIterableMember(Sema, D, false))
+      Ds.push_back(D);
+
+    // The members declared only elsewhere, unless every declaration is a
+    // friend declaration (such a member is not visible: GCC omits it).
+    for (DeclContextLookupResult Found : Primary->lookups())
+      for (NamedDecl *ND : Found) {
+        if (!IsThisNamespace(ND->getDeclContext()))
+          continue; // A member of an inline namespace, an enumerator, ...
+        bool InBlock = false, Visible = false;
+        for (Decl *RD : ND->redecls()) {
+          InBlock |= IsThisNamespace(RD->getLexicalDeclContext());
+          Visible |= RD->getFriendObjectKind() == Decl::FOK_None;
+        }
+        Decl *First = ND->getCanonicalDecl();
+        if (!InBlock && Visible && isReflectableDecl(Sema, First))
+          Ds.push_back(First);
+      }
+
+    const SourceManager &SM = Ctx.getASTContext().getSourceManager();
+    llvm::stable_sort(Ds, [&](const Decl *A, const Decl *B) {
+      SourceLocation LA = A->getLocation(), LB = B->getLocation();
+      if (LA.isInvalid() || LB.isInvalid())
+        return LA.isInvalid() && LB.isValid();
+      return SM.isBeforeInTranslationUnit(LA, LB);
+    });
+    for (Decl *D : Ds)
+      if (!addMember(D, /*Kind=*/0, /*InClass=*/false))
+        return false;
     return true;
   }
 

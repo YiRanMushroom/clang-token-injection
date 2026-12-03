@@ -26,10 +26,10 @@
 #include "clang/Basic/PartialDiagnostic.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Basic/TargetInfo.h"
-#include "clang/Sema/ConstexprErroneous.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Lookup.h"
+#include "clang/Sema/MandatedEvaluation.h"
 #include "clang/Sema/Overload.h"
 #include "clang/Sema/SemaAMDGPU.h"
 #include "clang/Sema/SemaARM.h"
@@ -37,7 +37,6 @@
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaObjC.h"
-#include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/DenseSet.h"
@@ -6783,11 +6782,7 @@ Sema::EvaluateConvertedConstantExpression(Expr *E, QualType T, APValue &Value,
 
   ExprResult Result = E;
   // Check the expression is a constant expression.
-  SmallVector<PartialDiagnosticAt, 8> Notes;
   SmallVector<PartialDiagnosticAt> MSWarning;
-  Expr::EvalResult Eval;
-  Eval.Diag = &Notes;
-  Eval.ExtendedDiag = &MSWarning;
 
   assert(CCE != CCEKind::TempArgStrict && "unnexpected CCE Kind");
 
@@ -6799,19 +6794,23 @@ Sema::EvaluateConvertedConstantExpression(Expr *E, QualType T, APValue &Value,
   else
     Kind = ConstantExprKind::Normal;
 
-  EvalProxy SProxy(*this);
-  if (!E->EvaluateAsMandatedConstantExpr(Eval, Context, SProxy, Kind) ||
-      (RequireInt && !Eval.Val.isInt())) {
+  sema::MandatedEvaluationOptions Opts;
+  Opts.ExtendedNotes = &MSWarning;
+  // For -fms-compatibility mode we relax some requirements for constant
+  // folding in non-SFINAE contexts.
+  Opts.Accept = [&](const sema::MandatedEvaluation &R) {
+    return R.isConstant() && (!RequireInt || R.Val.isInt()) &&
+           !(isSFINAEContext() && !MSWarning.empty());
+  };
+  sema::MandatedEvaluation Eval = sema::evaluateMandated(*this, E, Kind, Opts);
+  SmallVectorImpl<PartialDiagnosticAt> &Notes = Eval.Notes;
+  if (!Eval.Evaluated || (RequireInt && !Eval.Val.isInt())) {
     // The expression can't be folded, so we can't keep it at this position in
     // the AST.
     Result = ExprError();
   } else {
     Value = Eval.Val;
-    // For -fms-compatibility mode we relax some requirements
-    // for constant folding in non-SFINAE contexts
-    bool CantFold = isSFINAEContext() && !MSWarning.empty();
-    if (Notes.empty() && !CantFold) {
-      SProxy.commitEffects();
+    if (Eval.EffectsKept) {
       for (auto &Info : MSWarning)
         Diag(Info.first, Info.second);
       // It's a constant expression.
@@ -6833,7 +6832,7 @@ Sema::EvaluateConvertedConstantExpression(Expr *E, QualType T, APValue &Value,
 
   // A constexpr-erroneous evaluation has already been diagnosed (P2758;
   // brevzin/llvm-project@b451ec14).
-  if (isConstexprErroneous(Notes))
+  if (Eval.alreadyDiagnosed())
     return ExprError();
 
   // It's not a constant expression. Produce an appropriate diagnostic.

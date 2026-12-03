@@ -11,8 +11,6 @@
 // Copied from bloomberg/clang-p2996@562409c7942 (libcxx/test/std/experimental/reflection/members-and-subobjects.pass.cpp) for R4:
 // only the directives below are ours. Compile-time checks only (-fsyntax-only);
 // main() is not run.
-// XFAIL: *
-// R4 (our bug): FIX-R4-MEMBERS-ELAB (members_of misses a class declared by an elaborated-type-specifier and a friend defined in its namespace)
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -fexperimental-new-constant-interpreter -fsyntax-only \
 // RUN:   -Xclang -verify %s
@@ -136,7 +134,7 @@ void usage_example() {
 
   constinit static auto obj = getObj();
 
-  // RUN: grep "obj=<20, 1.4>" %t.stdout
+  // R4: run-time check of the fork, not run: grep "obj=<20, 1.4>" %t.stdout
   std::println(R"(obj=<{}, {}>)", obj.memfn1(), obj.memfn2());
 
   static_assert((members_of(^^Cls, access_context::unchecked()) |
@@ -158,7 +156,7 @@ void usage_example() {
     ic.[:innerFirst:] = 5;
     return ic;
   };
-  // RUN: grep "c=5" %t.stdout
+  // R4: run-time check of the fork, not run: grep "c=5" %t.stdout
   constinit static auto innerObj = getInnerObj();
   std::println("c={}", innerObj.c);
 }

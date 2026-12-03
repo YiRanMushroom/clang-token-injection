@@ -536,6 +536,9 @@ public:
   Value *VisitParenExpr(ParenExpr *PE) {
     return Visit(PE->getSubExpr());
   }
+  Value *VisitCXXSpliceBaseExpr(CXXSpliceBaseExpr *E) {
+    return Visit(E->getSemanticExpr());
+  }
   Value *VisitSubstNonTypeTemplateParmExpr(SubstNonTypeTemplateParmExpr *E) {
     return Visit(E->getReplacement());
   }

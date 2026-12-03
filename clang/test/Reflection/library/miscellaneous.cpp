@@ -87,7 +87,7 @@ void run_test() {
     (void) a; (void) b; (void) d;
   };
 
-  // RUN: grep "Lambda state: <1, true, \"hello\">" %t.stdout
+  // R4: run-time check of the fork, not run: grep "Lambda state: <1, true, \"hello\">" %t.stdout
   auto t = struct_to_tuple(fn);
   std::println(R"(Lambda state: <{}, {}, "{}">)",
                get<0>(t), get<1>(t), get<2>(t));
@@ -175,8 +175,8 @@ void run_test() {
     std::vector<int> b = {3, 2, 1};
     do_swap_representations(a, b);
 
-    // RUN: grep "universal-swap: a = \[3, 2, 1]" %t.stdout
-    // RUN: grep "universal-swap: b = \[1, 2, 3]" %t.stdout
+    // R4: run-time check of the fork, not run: grep "universal-swap: a = \[3, 2, 1]" %t.stdout
+    // R4: run-time check of the fork, not run: grep "universal-swap: b = \[1, 2, 3]" %t.stdout
     std::println("universal-swap: a = [{}, {}, {}]", a[0], a[1], a[2]);
     std::println("universal-swap: b = [{}, {}, {}]", b[0], b[1], b[2]);
 }
@@ -194,7 +194,7 @@ void run_test() {
     }
   };
 
-  // RUN: grep "std::apply: Hello, world!" %t.stdout
+  // R4: run-time check of the fork, not run: grep "std::apply: Hello, world!" %t.stdout
   std::apply([:^^S::print:], std::tuple {"Hello, world!"});
 }
 }  // namespace std_apply_with_function_splice
@@ -223,10 +223,10 @@ constexpr auto block = std::meta::reflect_constant(^int() { return 4; });
 static_assert(type_of(block) == ^^int(^)());
 
 void run_test() {
-  // RUN: grep "block result 1: 4" %t.stdout
+  // R4: run-time check of the fork, not run: grep "block result 1: 4" %t.stdout
   std::println("block result 1: {}", [:block:]());
 
-  // RUN: grep "block result 2: 6" %t.stdout
+  // R4: run-time check of the fork, not run: grep "block result 2: 6" %t.stdout
   std::println("block result 2: {}", 4 ^^(void){ return 2; }());
 }
 }  // namespace compatible_with_blocks

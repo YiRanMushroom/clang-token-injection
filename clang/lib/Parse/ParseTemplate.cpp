@@ -1356,6 +1356,21 @@ ParsedTemplateArgument Parser::ParseTemplateArgument() {
     Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated,
     /*LambdaContextDecl=*/nullptr,
     /*ExprContext=*/Sema::ExpressionEvaluationContextRecord::EK_TemplateArgument);
+
+  // C++26: an unparenthesized splice cannot be a template argument (as GCC;
+  // 'typename [: r :]' and '([: r :])' can).
+  // FIXME (R2B-TMPL): a non-dependent splice designating a template is a
+  // template template argument, as in GCC.
+  if (Tok.isOneOf(tok::l_splice, tok::annot_splice)) {
+    if (ParseSpliceSpecifier())
+      return ParsedTemplateArgument();
+    if (NextToken().is(tok::ellipsis) || isEndOfTemplateArgument(NextToken())) {
+      Diag(Tok.getLocation(), diag::err_splice_template_argument)
+          << getSpliceAnnotation(Tok)->getSourceRange();
+      return ParsedTemplateArgument();
+    }
+  }
+
   if (isCXXTypeId(TentativeCXXTypeIdContext::AsTemplateArgument)) {
     TypeResult TypeArg = ParseTypeName(
         /*Range=*/nullptr, DeclaratorContext::TemplateArg);
