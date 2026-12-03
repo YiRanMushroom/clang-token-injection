@@ -18,7 +18,7 @@ consteval bool same(const char *a, const char *b) {
 // is_string_literal.
 constexpr char not_literal[] = "abc";
 static_assert(std::is_string_literal("abc"));
-static_assert(std::is_string_literal("abc" + 1));
+static_assert(std::is_string_literal(&"abc"[1]));
 static_assert(std::is_string_literal(u8"abc"));
 static_assert(std::is_string_literal(U"abc"));
 static_assert(!std::is_string_literal(not_literal));
