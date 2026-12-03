@@ -7084,7 +7084,8 @@ static bool MayBeFunctionType(const ASTContext &Context, const Expr *E) {
     return true;
 
   return isa<CallExpr, DeclRefExpr, MemberExpr, CXXPseudoDestructorExpr,
-             OverloadExpr, UnresolvedMemberExpr, UnaryOperator>(E);
+             OverloadExpr, UnresolvedMemberExpr, UnaryOperator>(
+      IgnoreSplices(E));
 }
 
 ExprResult Sema::BuildCallExpr(Scope *Scope, Expr *Fn, SourceLocation LParenLoc,
@@ -14463,7 +14464,7 @@ inline QualType Sema::CheckLogicalOperands(ExprResult &LHS, ExprResult &RHS,
 
   bool EnumConstantInBoolContext = false;
   for (const ExprResult &HS : {LHS, RHS}) {
-    if (const auto *DREHS = dyn_cast<DeclRefExpr>(HS.get())) {
+    if (const auto *DREHS = dyn_cast<DeclRefExpr>(IgnoreSplices(HS.get()))) {
       const auto *ECDHS = dyn_cast<EnumConstantDecl>(DREHS->getDecl());
       if (ECDHS && ECDHS->getInitVal() != 0 && ECDHS->getInitVal() != 1)
         EnumConstantInBoolContext = true;
@@ -22301,6 +22302,14 @@ namespace {
       return rebuildSugarExpr(E);
     }
 
+    /// A resolved splice is the expression it designates.
+    ExprResult VisitCXXSpliceBaseExpr(CXXSpliceBaseExpr *E) {
+      ExprResult SubResult = Visit(E->getSemanticExpr());
+      if (SubResult.isInvalid())
+        return ExprError();
+      return S.Reflection().RebuildSplice(E, SubResult.get());
+    }
+
     ExprResult VisitUnaryAddrOf(UnaryOperator *E) {
       ExprResult SubResult = Visit(E->getSubExpr());
       if (SubResult.isInvalid()) return ExprError();
@@ -22393,6 +22402,14 @@ namespace {
 
     ExprResult VisitUnaryExtension(UnaryOperator *E) {
       return rebuildSugarExpr(E);
+    }
+
+    /// A resolved splice is the expression it designates.
+    ExprResult VisitCXXSpliceBaseExpr(CXXSpliceBaseExpr *E) {
+      ExprResult SubResult = Visit(E->getSemanticExpr());
+      if (SubResult.isInvalid())
+        return ExprError();
+      return S.Reflection().RebuildSplice(E, SubResult.get());
     }
 
     ExprResult VisitUnaryAddrOf(UnaryOperator *E) {

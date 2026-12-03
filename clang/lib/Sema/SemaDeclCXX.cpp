@@ -24,6 +24,7 @@
 #include "clang/AST/EvaluatedExprVisitor.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/RecordLayout.h"
 #include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/StmtVisitor.h"
@@ -4126,7 +4127,7 @@ namespace {
 
     void VisitCXXMemberCallExpr(CXXMemberCallExpr *E) {
       Expr *Callee = E->getCallee();
-      if (isa<MemberExpr>(Callee)) {
+      if (isa<MemberExpr>(IgnoreSplices(Callee))) {
         HandleValue(Callee, false /*AddressOf*/);
         for (auto *Arg : E->arguments())
           Visit(Arg);
@@ -4161,7 +4162,7 @@ namespace {
       // If a field assignment is detected, remove the field from the
       // uninitiailized field set.
       if (E->getOpcode() == BO_Assign)
-        if (MemberExpr *ME = dyn_cast<MemberExpr>(E->getLHS()))
+        if (MemberExpr *ME = dyn_cast<MemberExpr>(IgnoreSplices(E->getLHS())))
           if (FieldDecl *FD = dyn_cast<FieldDecl>(ME->getMemberDecl()))
             if (!FD->getType()->isReferenceType())
               DeclsToRemove.push_back(FD);
@@ -4181,7 +4182,8 @@ namespace {
         return;
       }
       if (E->getOpcode() == UO_AddrOf) {
-        if (MemberExpr *ME = dyn_cast<MemberExpr>(E->getSubExpr())) {
+        if (MemberExpr *ME =
+                dyn_cast<MemberExpr>(IgnoreSplices(E->getSubExpr()))) {
           HandleValue(ME->getBase(), true /*AddressOf*/);
           return;
         }
