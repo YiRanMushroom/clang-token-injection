@@ -3393,9 +3393,10 @@ bool FunctionDecl::isImmediateEscalating() const {
   //  specifier,
   if (isLambdaCallOperator(this) && !isConsteval())
     return true;
-  // - a defaulted special member function that is not declared with the
-  // consteval specifier,
-  if (isDefaulted() && !isConsteval())
+  // - a defaulted function that is not user-provided and is not declared
+  // with the consteval specifier (CWG3153: not one defaulted after its first
+  // declaration, which is user-provided; as the GCC fork, cwg3153-2),
+  if (isDefaulted() && getCanonicalDecl()->isDefaulted() && !isConsteval())
     return true;
 
   if (auto *CD = dyn_cast<CXXConstructorDecl>(this);
