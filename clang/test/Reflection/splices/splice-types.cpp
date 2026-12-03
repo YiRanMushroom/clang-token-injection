@@ -256,3 +256,11 @@ static_assert(S0::X == Enum::X);
 template <class T> struct S { using enum typename [:^^Enum:]; };
 static_assert(S<int>::Y == Enum::Y);
 } // namespace typename_base_using_enum
+
+namespace typename_base_qualified {
+// Only a plain splice-type-specifier may take typename in a base-specifier;
+// a name qualified by a splice may not, as GCC (GCC test pr122634-2).
+namespace N { struct A {}; }
+struct B : typename [: ^^N :]::A {}; // expected-error {{'typename' is redundant; base classes are implicitly types}}
+template <auto I> struct D : typename [: I :]::A {}; // expected-error {{'typename' is redundant; base classes are implicitly types}}
+} // namespace typename_base_qualified
