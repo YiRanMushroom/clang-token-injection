@@ -13,16 +13,19 @@
  * <initializer_list>, type_order and member_offset's operator<=> only if it
  * has <compare>).
  *
- * Not here yet (they need substitute, G6): is_swappable*, is_invocable*,
- * common_type, common_reference, invoke_result, unwrap_reference,
- * unwrap_ref_decay, tuple_size, tuple_element, variant_size,
- * variant_alternative.
+ * The traits that the standard library defines (is_swappable*,
+ * is_invocable*, common_type, common_reference, invoke_result,
+ * unwrap_reference, unwrap_ref_decay; tuple_size, tuple_element;
+ * variant_size, variant_alternative) substitute into the library's trait
+ * (G6) and exist only if it has <type_traits>, <tuple> and <variant>
+ * respectively.
  */
 
 #ifndef __CLANG_META_TYPES_H
 #define __CLANG_META_TYPES_H
 
 #include <__meta/core.h>
+#include <__meta/substitute.h>
 
 #if __has_include(<initializer_list>)
 #include <initializer_list>
@@ -31,6 +34,18 @@
 #if __has_include(<compare>)
 #include <compare>
 #define __CLANG_META_HAS_COMPARE 1
+#endif
+#if __has_include(<type_traits>)
+#include <type_traits>
+#define __CLANG_META_HAS_TYPE_TRAITS 1
+#endif
+#if __has_include(<tuple>)
+#include <tuple>
+#define __CLANG_META_HAS_TUPLE 1
+#endif
+#if __has_include(<variant>)
+#include <variant>
+#define __CLANG_META_HAS_VARIANT 1
 #endif
 
 namespace std {
@@ -617,10 +632,165 @@ consteval strong_ordering type_order(info __t, info __u) {
 }
 #endif
 
+// The traits that the standard library defines ([meta.reflection.traits]):
+// each substitutes its arguments into the library's own trait and reads the
+// value (extract) or the type (dealias) of the result. Not a constant
+// expression if the substitution fails (no common type, say). Adapted from
+// bloomberg/clang-p2996, branch p2996, commit 562409c7942 (libcxx/include/meta:
+// is_swappable_with_type ... variant_alternative): on the builtins directly,
+// so that they need neither <ranges> nor <vector>.
+
+namespace __detail {
+
+// __templ substituted with the reflections __pre[0..__npre) followed by those
+// of the range __rg.
+template <class _Rg>
+consteval info __substitute_after(info __templ, const info *__pre,
+                                  __SIZE_TYPE__ __npre, _Rg &&__rg) {
+  __SIZE_TYPE__ __n = __npre;
+  for (info __r : __rg) {
+    (void)__r;
+    ++__n;
+  }
+  __info_buffer __b{new info[__n]};
+  for (__SIZE_TYPE__ __i = 0; __i != __npre; ++__i)
+    __b.__p[__i] = __pre[__i];
+  __SIZE_TYPE__ __i = __npre;
+  for (info __r : __rg)
+    __b.__p[__i++] = __r;
+  return __builtin_meta_substitute(__templ, __b.__p, __n);
+}
+
+template <__SIZE_TYPE__ _Np>
+consteval info __substitute(info __templ, const info (&__args)[_Np]) {
+  return __builtin_meta_substitute(__templ, __args, _Np);
+}
+
+consteval info __type_result(info __r) { return __builtin_meta_dealias(__r); }
+
+} // namespace __detail
+
+#if defined(__CLANG_META_HAS_TYPE_TRAITS)
+
+consteval bool is_swappable_with_type(info __dst, info __src) {
+  return extract<bool>(
+      __detail::__substitute(^^::std::is_swappable_with_v, {__dst, __src}));
+}
+
+consteval bool is_swappable_type(info __t) {
+  return extract<bool>(__detail::__substitute(^^::std::is_swappable_v, {__t}));
+}
+
+consteval bool is_nothrow_swappable_with_type(info __dst, info __src) {
+  return extract<bool>(__detail::__substitute(
+      ^^::std::is_nothrow_swappable_with_v, {__dst, __src}));
+}
+
+consteval bool is_nothrow_swappable_type(info __t) {
+  return extract<bool>(
+      __detail::__substitute(^^::std::is_nothrow_swappable_v, {__t}));
+}
+
+consteval info unwrap_reference(info __t) {
+  return __detail::__type_result(
+      __detail::__substitute(^^::std::unwrap_reference_t, {__t}));
+}
+
+consteval info unwrap_ref_decay(info __t) {
+  return __detail::__type_result(
+      __detail::__substitute(^^::std::unwrap_ref_decay_t, {__t}));
+}
+
+#if defined(__CLANG_META_HAS_INITIALIZER_LIST)
+
+template <class _Rg = initializer_list<info>>
+consteval bool is_invocable_type(info __t, _Rg &&__args) {
+  info __pre[1] = {__t};
+  return extract<bool>(__detail::__substitute_after(
+      ^^::std::is_invocable_v, __pre, 1, __args));
+}
+
+template <class _Rg = initializer_list<info>>
+consteval bool is_invocable_r_type(info __r, info __t, _Rg &&__args) {
+  info __pre[2] = {__r, __t};
+  return extract<bool>(__detail::__substitute_after(
+      ^^::std::is_invocable_r_v, __pre, 2, __args));
+}
+
+template <class _Rg = initializer_list<info>>
+consteval bool is_nothrow_invocable_type(info __t, _Rg &&__args) {
+  info __pre[1] = {__t};
+  return extract<bool>(__detail::__substitute_after(
+      ^^::std::is_nothrow_invocable_v, __pre, 1, __args));
+}
+
+template <class _Rg = initializer_list<info>>
+consteval bool is_nothrow_invocable_r_type(info __r, info __t, _Rg &&__args) {
+  info __pre[2] = {__r, __t};
+  return extract<bool>(__detail::__substitute_after(
+      ^^::std::is_nothrow_invocable_r_v, __pre, 2, __args));
+}
+
+template <class _Rg = initializer_list<info>>
+consteval info common_type(_Rg &&__args) {
+  return __detail::__type_result(__detail::__substitute_after(
+      ^^::std::common_type_t, nullptr, 0, __args));
+}
+
+template <class _Rg = initializer_list<info>>
+consteval info common_reference(_Rg &&__args) {
+  return __detail::__type_result(__detail::__substitute_after(
+      ^^::std::common_reference_t, nullptr, 0, __args));
+}
+
+template <class _Rg = initializer_list<info>>
+consteval info invoke_result(info __t, _Rg &&__args) {
+  info __pre[1] = {__t};
+  return __detail::__type_result(__detail::__substitute_after(
+      ^^::std::invoke_result_t, __pre, 1, __args));
+}
+
+#endif // __CLANG_META_HAS_INITIALIZER_LIST
+
+#endif // __CLANG_META_HAS_TYPE_TRAITS
+
+#if defined(__CLANG_META_HAS_TUPLE)
+
+consteval __SIZE_TYPE__ tuple_size(info __t) {
+  return extract<__SIZE_TYPE__>(
+      __detail::__substitute(^^::std::tuple_size_v, {__t}));
+}
+
+consteval info tuple_element(__SIZE_TYPE__ __index, info __t) {
+  return __detail::__type_result(__detail::__substitute(
+      ^^::std::tuple_element_t,
+      {__builtin_meta_reflect_constant(__index), __t}));
+}
+
+#endif // __CLANG_META_HAS_TUPLE
+
+#if defined(__CLANG_META_HAS_VARIANT)
+
+consteval __SIZE_TYPE__ variant_size(info __t) {
+  return extract<__SIZE_TYPE__>(
+      __detail::__substitute(^^::std::variant_size_v, {__t}));
+}
+
+consteval info variant_alternative(__SIZE_TYPE__ __index, info __t) {
+  return __detail::__type_result(__detail::__substitute(
+      ^^::std::variant_alternative_t,
+      {__builtin_meta_reflect_constant(__index), __t}));
+}
+
+#endif // __CLANG_META_HAS_VARIANT
+
 } // namespace meta
 } // namespace std
 
 #undef __CLANG_META_HAS_INITIALIZER_LIST
 #undef __CLANG_META_HAS_COMPARE
+#undef __CLANG_META_HAS_TYPE_TRAITS
+#undef __CLANG_META_HAS_TUPLE
+#undef __CLANG_META_HAS_VARIANT
 
 #endif // __CLANG_META_TYPES_H

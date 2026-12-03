@@ -711,7 +711,7 @@ StringRef meta::describeReflection(ReflectionValue R) {
     return "a namespace";
   }
   case ReflectionKind::Parameter:
-    return "a parameter";
+    return "a function parameter";
   case ReflectionKind::BaseSpecifier:
     return "a base class specifier";
   case ReflectionKind::DataMemberSpec:

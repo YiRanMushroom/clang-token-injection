@@ -1,0 +1,33 @@
+// A minimal <variant> for the tests of std::meta::variant_size and
+// variant_alternative.
+#ifndef TEST_VARIANT
+#define TEST_VARIANT
+
+#include <type_traits>
+
+namespace std {
+template <class... _Tp> class variant {};
+
+template <class _Tp> struct variant_size;
+template <class _Tp> struct variant_size<const _Tp> {
+  static constexpr size_t value = variant_size<_Tp>::value;
+};
+template <class... _Tp> struct variant_size<variant<_Tp...>> {
+  static constexpr size_t value = sizeof...(_Tp);
+};
+template <class _Tp>
+inline constexpr size_t variant_size_v = variant_size<_Tp>::value;
+
+template <size_t _Ip, class _Tp> struct variant_alternative;
+template <size_t _Ip, class _Tp> struct variant_alternative<_Ip, const _Tp> {
+  using type = const typename variant_alternative<_Ip, _Tp>::type;
+};
+template <size_t _Ip, class... _Tp>
+struct variant_alternative<_Ip, variant<_Tp...>> {
+  using type = __type_pack_element<_Ip, _Tp...>;
+};
+template <size_t _Ip, class _Tp>
+using variant_alternative_t = typename variant_alternative<_Ip, _Tp>::type;
+} // namespace std
+
+#endif
