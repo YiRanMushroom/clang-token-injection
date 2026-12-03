@@ -47,6 +47,9 @@ public:
                                           ArrayRef<Token> Toks) override;
   ExprResult ParseInjectedExpression(const InjectionSite &Site,
                                      ArrayRef<Token> Toks) override;
+  ExprResult ParseAsExpression(StringRef Code,
+                               const llvm::StringMap<Token> &Replacements,
+                               SourceLocation InjectionLoc) override;
   ///@}
 
   /// \name Hook entry points

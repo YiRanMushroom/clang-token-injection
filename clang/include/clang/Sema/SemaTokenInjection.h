@@ -101,8 +101,14 @@ public:
   /// initializer). Then recomputes the class's definition data.
   void removeMemberOfOpenClass(NamedDecl *ND);
 
-  /// Whether \p D, or a class that contains it, was removed by
-  /// removeMemberOfOpenClass (the parser skips its late-parsed parts).
+  /// Records that the member \p D was removed from its class (by
+  /// removeMemberOfOpenClass, or by the undo of an addition): the parser does
+  /// not parse its late-parsed parts, nor those of the pattern of a template
+  /// or of the members of a class.
+  void markRemovedMember(const Decl *D);
+
+  /// Whether \p D, or a class that contains it, was removed
+  /// (markRemovedMember): the parser skips its late-parsed parts.
   bool isRemovedMember(const Decl *D) const {
     return !RemovedMembers.empty() && isRemovedMemberSlow(D);
   }

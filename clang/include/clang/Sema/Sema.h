@@ -11446,7 +11446,7 @@ public:
       SourceLocation CoawaitLoc,
       ArrayRef<MaterializeTemporaryExpr *> LifetimeExtendTemps,
       BuildForRangeKind Kind, bool IsConstexpr,
-      StmtResult *RebuildResult = nullptr,
+      bool AccessibleViaNameLookup = false, StmtResult *RebuildResult = nullptr,
       llvm::function_ref<StmtResult()> RebuildWithDereference = {},
       IdentifierInfo *BeginName = nullptr, IdentifierInfo *EndName = nullptr);
 

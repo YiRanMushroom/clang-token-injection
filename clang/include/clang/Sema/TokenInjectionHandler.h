@@ -9,9 +9,12 @@
 /// This file declares sema::TokenInjectionHandler, through which Sema asks the
 /// parser to parse saved tokens now, in a given context, while the parser may
 /// be in the middle of parsing something else (an instantiation, a constant
-/// evaluation, a tentative parse). The shape follows the handler of
-/// llvm/llvm-project#208877 (iterating expansion statements); the methods
-/// below are those of token injection.
+/// evaluation, a tentative parse). The class and its method ParseAsExpression
+/// come from llvm/llvm-project#208877 (Sirraide, iterating expansion
+/// statements, head cbdaf27d8dd7), adapted: one class with the methods of
+/// token injection, declared here instead of Sema.h and owned by the parser.
+/// Standard C++ uses it too, so the parser installs it in every language
+/// mode.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -23,6 +26,8 @@
 #include "clang/Sema/Ownership.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringRef.h"
 
 namespace clang {
 
@@ -109,6 +114,18 @@ public:
   /// Parses \p Toks as one expression at the site.
   virtual ExprResult ParseInjectedExpression(const InjectionSite &Site,
                                              ArrayRef<Token> Toks) = 0;
+
+  /// Parse 'Code' as a single expression. Any identifier token whose name is
+  /// equal to a key in 'Replacements' will be replaced with the corresponding
+  /// token in the map before parsing.
+  ///
+  /// (Ours:) The code is lexed with macro expansion, as the expansion of a
+  /// macro at \p InjectionLoc, and parsed in Sema's current context; the
+  /// names of the outer parse are not visible. Errors do not make the result
+  /// invalid.
+  virtual ExprResult
+  ParseAsExpression(StringRef Code, const llvm::StringMap<Token> &Replacements,
+                    SourceLocation InjectionLoc) = 0;
 };
 
 } // namespace sema
