@@ -40,6 +40,7 @@ add_clang_unittest(ASTTests
   StructuralEquivalenceTest.cpp
   SubobjectVisitorTest.cpp
   TemplateNameTest.cpp
+  TokenSequenceTest.cpp
   TypePrinterTest.cpp
   UnresolvedSetTest.cpp
   CLANG_LIBS
