@@ -25,3 +25,14 @@ def MetaDataMemberSpec : CXXMetaBuiltin<"data_member_spec",
 def MetaDefineAggregate : CXXMetaBuiltin<"define_aggregate",
     "std::meta::info(std::meta::info, std::meta::info const*, size_t)",
     [NoThrow]>;
+
+// [meta.define.static] (P3491) reflect_constant_array(r), reflect_constant_string(r)
+// and define_static_*: (info T, const info *elems, size_t n) with n > 0 and
+// each elems[i] a reflection of a value or object of type T (reflect_constant
+// results): the template parameter object of type const T[n] holding them.
+def MetaReflectConstantArray : CXXMetaBuiltin<"reflect_constant_array",
+    "std::meta::info(std::meta::info, std::meta::info const*, size_t)",
+    [NoThrow]>;
+// [meta.string.literal] is_string_literal(p) for a pointer to a character type.
+def MetaIsStringLiteral : CXXMetaBuiltin<"is_string_literal",
+    "bool(...)", [NoThrow, CustomTypeChecking]>;
