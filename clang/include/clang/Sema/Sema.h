@@ -5590,11 +5590,11 @@ public:
                                SourceLocation AliasLoc, IdentifierInfo *Alias,
                                CXXScopeSpec &SS, SourceLocation IdentLoc,
                                IdentifierInfo *Ident);
-  /// 'namespace A = [: r :];' (C++26): the target is designated by a splice.
+  /// 'namespace A = [: r :];' (C++26): the target is designated by a splice
+  /// (in a template, possibly a dependent one).
   Decl *ActOnNamespaceAliasDef(Scope *CurScope, SourceLocation NamespaceLoc,
                                SourceLocation AliasLoc, IdentifierInfo *Alias,
-                               NamespaceBaseDecl *Target,
-                               SourceRange TargetRange);
+                               SpliceSpecifier *Target);
 
   /// Remove decls we can't actually see from a lookup being used to declare
   /// shadow using decls.

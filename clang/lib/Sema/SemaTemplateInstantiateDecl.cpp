@@ -19,6 +19,7 @@
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/PrettyDeclStackTrace.h"
+#include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Basic/TargetInfo.h"
@@ -31,6 +32,7 @@
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
+#include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaSwift.h"
 #include "clang/Sema/Template.h"
 #include "llvm/Support/SaveAndRestore.h"
@@ -1621,6 +1623,44 @@ Decl *TemplateDeclInstantiator::VisitOpenACCRoutineDecl(OpenACCRoutineDecl *D) {
 
 Decl *
 TemplateDeclInstantiator::VisitNamespaceAliasDecl(NamespaceAliasDecl *D) {
+  // C++26 'namespace A = [: R :];': the alias of the namespace the
+  // substituted splice designates. (The uses of the alias in the template
+  // are splice qualifiers of their own, rebuilt by TreeTransform.)
+  if (D->isDependentAlias()) {
+    SpliceSpecifier *Splice = D->getDependentTarget();
+    ExprResult Operand;
+    {
+      EnterExpressionEvaluationContext EvalCtx(
+          SemaRef, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+      Operand = SemaRef.SubstExpr(Splice->getOperand(), TemplateArgs);
+    }
+    if (Operand.isInvalid())
+      return nullptr;
+    SpliceSpecifier *NewSplice = SemaRef.Reflection().BuildSpliceSpecifier(
+        Splice->getLSpliceLoc(), Operand.get(), Splice->getRSpliceLoc(),
+        /*TemplateArgs=*/nullptr);
+    if (!NewSplice)
+      return nullptr;
+    Expr *NewOperand = NewSplice->getOperand();
+    if (NewOperand->isTypeDependent() || NewOperand->isValueDependent()) {
+      auto *Inst = NamespaceAliasDecl::CreateDependent(
+          SemaRef.Context, Owner, D->getNamespaceLoc(), D->getAliasLoc(),
+          D->getIdentifier(), NewSplice);
+      Owner->addDecl(Inst);
+      return Inst;
+    }
+    NamespaceBaseDecl *Target = SemaRef.Reflection().BuildSpliceNamespace(
+        NewSplice, /*IsUsingDirective=*/false);
+    if (!Target)
+      return nullptr;
+    auto *Inst = NamespaceAliasDecl::Create(
+        SemaRef.Context, Owner, D->getNamespaceLoc(), D->getAliasLoc(),
+        D->getIdentifier(), NestedNameSpecifierLoc(), D->getTargetNameLoc(),
+        Target);
+    Owner->addDecl(Inst);
+    return Inst;
+  }
+
   NamespaceAliasDecl *Inst
     = NamespaceAliasDecl::Create(SemaRef.Context, Owner,
                                  D->getNamespaceLoc(),

@@ -711,19 +711,16 @@ bool SemaReflection::BuildSpliceScopeSpecifier(CXXScopeSpec &SS,
 // designates a namespace or namespace alias other than the global namespace
 // ([namespace.alias], [namespace.udir]). A dependent splice in a
 // using-directive is ill-formed, as in GCC (the names it would make visible
-// are unknown while the template is parsed).
+// are unknown while the template is parsed); in an alias it makes a
+// dependent alias (Sema::ActOnNamespaceAliasDef), not handled here.
 NamespaceBaseDecl *SemaReflection::BuildSpliceNamespace(SpliceSpecifier *Splice,
                                                         bool IsUsingDirective) {
   SourceLocation Loc = Splice->getBeginLoc();
   SourceRange Range = Splice->getSourceRange();
   Expr *Operand = Splice->getOperand();
   if (Operand->isTypeDependent() || Operand->isValueDependent()) {
-    if (IsUsingDirective)
-      Diag(Loc, diag::err_splice_dependent_using_directive) << Range;
-    else
-      // FIXME (R2B-NSALIAS-DEP): GCC accepts a dependent alias target.
-      Diag(Loc, diag::err_splice_unsupported)
-          << "a dependent splice in a namespace alias definition" << Range;
+    assert(IsUsingDirective && "a dependent alias has no namespace yet");
+    Diag(Loc, diag::err_splice_dependent_using_directive) << Range;
     return nullptr;
   }
   ReflectionValue R;

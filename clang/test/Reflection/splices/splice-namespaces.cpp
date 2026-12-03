@@ -13,9 +13,9 @@
 // Splices in nested-name-specifiers, namespace alias definitions and
 // using-directives (R2B-NNS). Adapted from bloomberg/clang-p2996
 // (clang/test/Reflection/splice-namespaces.cpp, as in
-// brevzin/llvm-project@954c3dae); the dependent namespace alias is left out
-// (R2B-NSALIAS-DEP); the dependent, class and error cases are ours, with the
-// GCC fork's behaviour.
+// brevzin/llvm-project@954c3dae); the dependent namespace alias is in
+// splice-namespace-alias-dependent.cpp; the dependent, class and error cases
+// are ours, with the GCC fork's behaviour.
 
 using info = decltype(^^int);
 
@@ -140,9 +140,6 @@ template <info R> void g() {
   using namespace [:R:]; // expected-error {{splice in a using-directive cannot be dependent}}
 }
 
-template <info R> void h() {
-  namespace A = [:R:]; // expected-error {{a dependent splice in a namespace alias definition is not supported yet}}
-}
 
 int i1 = [:^^int:]::x; // expected-error {{is not a class, namespace, or enumeration}}
 int i2 = [:^^x:]::y; // expected-error {{cannot splice a declaration reflection in a nested-name-specifier}}

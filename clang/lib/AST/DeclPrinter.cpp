@@ -20,6 +20,7 @@
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/PrettyPrinter.h"
+#include "clang/AST/SpliceSpecifier.h"
 #include "clang/Basic/Module.h"
 #include "clang/Basic/SourceManager.h"
 #include "llvm/ADT/StringExtras.h"
@@ -1144,6 +1145,13 @@ void DeclPrinter::VisitUsingDirectiveDecl(UsingDirectiveDecl *D) {
 
 void DeclPrinter::VisitNamespaceAliasDecl(NamespaceAliasDecl *D) {
   Out << "namespace " << *D << " = ";
+  if (SpliceSpecifier *Splice = D->getDependentTarget()) {
+    Out << "[: ";
+    Splice->getOperand()->printPretty(Out, nullptr, Policy, Indentation, "\n",
+                                      &Context);
+    Out << " :]";
+    return;
+  }
   D->getQualifier().print(Out, Policy);
   Out << *D->getAliasedNamespace();
 }

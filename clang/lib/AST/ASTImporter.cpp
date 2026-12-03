@@ -3078,6 +3078,10 @@ ExpectedDecl ASTNodeImporter::VisitNamespaceDecl(NamespaceDecl *D) {
 }
 
 ExpectedDecl ASTNodeImporter::VisitNamespaceAliasDecl(NamespaceAliasDecl *D) {
+  // FIXME: a C++26 alias whose target is a dependent splice.
+  if (D->isDependentAlias())
+    return make_error<ASTImportError>(ASTImportError::UnsupportedConstruct);
+
   // Import the major distinguishing characteristics of this namespace.
   DeclContext *DC, *LexicalDC;
   DeclarationName Name;

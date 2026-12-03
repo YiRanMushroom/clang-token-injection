@@ -1915,6 +1915,8 @@ void ASTDeclReader::VisitNamespaceAliasDecl(NamespaceAliasDecl *D) {
   D->IdentLoc = readSourceLocation();
   D->QualifierLoc = Record.readNestedNameSpecifierLoc();
   D->Namespace = readDeclAs<NamespaceBaseDecl>();
+  if (Record.readInt())
+    D->DependentTarget = Record.readSpliceSpecifierRef();
   mergeRedeclarable(D, Redecl);
 }
 
