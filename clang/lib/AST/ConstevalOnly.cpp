@@ -159,6 +159,12 @@ public:
   }
 
   bool isImmediateVariable(const VarDecl *VD) {
+    // A parameter has no value of its own: its initializer slot holds the
+    // default argument, and the parameters CodeGen synthesizes have neither a
+    // context nor redeclarations to walk (after a PCH, walking them would ask
+    // the AST reader to complete a chain it cannot place).
+    if (isa<ParmVarDecl, ImplicitParamDecl>(VD))
+      return false;
     const VarDecl *Def = nullptr;
     if (!VD->getAnyInitializer(Def) || !Def)
       return false;
