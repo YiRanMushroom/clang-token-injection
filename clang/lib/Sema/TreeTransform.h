@@ -13785,9 +13785,19 @@ ExprResult TreeTransform<Derived>::TransformCXXReflectExpr(CXXReflectExpr *E) {
       return E;
     if (R.isTemplate()) {
       NestedNameSpecifierLoc QualifierLoc;
+      SourceLocation TemplateKWLoc;
+      if (const DependentTemplateName *DTN =
+              R.castAsTemplate().getAsDependentTemplateName()) {
+        // '^^T::template X': the reflect-expression keeps no source
+        // locations for the qualifier.
+        NestedNameSpecifierLocBuilder Builder;
+        Builder.MakeTrivial(SemaRef.Context, DTN->getQualifier(), Range);
+        QualifierLoc = Builder.getWithLocInContext(SemaRef.Context);
+        if (DTN->hasTemplateKeyword())
+          TemplateKWLoc = Range.getBegin();
+      }
       TemplateName Name = getDerived().TransformTemplateName(
-          QualifierLoc, /*TemplateKWLoc=*/SourceLocation(),
-          R.castAsTemplate(), Range.getBegin());
+          QualifierLoc, TemplateKWLoc, R.castAsTemplate(), Range.getBegin());
       if (Name.isNull())
         return ExprError();
       if (!getDerived().AlwaysRebuild() && Name == R.castAsTemplate())
