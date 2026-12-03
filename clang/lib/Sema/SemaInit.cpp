@@ -5972,6 +5972,17 @@ static void TryDefaultInitialization(Sema &S,
     return;
   }
 
+  //     - if T is std::meta::info, the object is zero-initialized
+  //       ([dcl.init.general], C++26); a const std::meta::info may be
+  //       default-initialized. Not for a new-expression yet: TreeTransform
+  //       turns the ImplicitValueInitExpr of a new-expression in a template
+  //       into an empty parenthesized list, which BuildCXXNew rejects.
+  if (DestType->isMetaInfoType() &&
+      Entity.getKind() != InitializedEntity::EK_New) {
+    Sequence.AddZeroInitializationStep(Entity.getType());
+    return;
+  }
+
   //     - otherwise, no initialization is performed.
 
   //   If a program calls for the default initialization of an object of
