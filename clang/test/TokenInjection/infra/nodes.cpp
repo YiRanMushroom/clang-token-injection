@@ -29,7 +29,7 @@ int tiLiteral() { return __builtin_ti_test_generic0(0, "a + __interp", 42); }
 // DUMP:      StmtExpr {{.*}} 'void'
 // DUMP-NEXT: CompoundStmt
 // DUMP-NEXT: InjectedTokensStmt {{.*}} statements tokens='if (i) break; int x = N + a;'
-// DUMP-SAME: frame(template-params NonTypeTemplateParm {{0x[0-9a-f]+}} 'N' 'int')
+// DUMP-SAME: frame(template-params template-parameter NonTypeTemplateParm {{0x[0-9a-f]+}} 'N' 'int')
 // DUMP-SAME: frame(break continue local Var {{0x[0-9a-f]+}} 'i' 'int' structured-binding Binding {{0x[0-9a-f]+}} 'a'
 // DUMP:      CXXTokenSequenceExpr {{.*}} 'int' tokens='int y = <annot_primary_expr> + 1;'
 // DUMP-NEXT: DeclRefExpr {{.*}} 'int' NonTypeTemplateParm {{0x[0-9a-f]+}} 'N' 'int'
