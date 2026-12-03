@@ -11,3 +11,23 @@
 // clang/lib/Sema/SemaMetaNames.cpp.
 //
 //===----------------------------------------------------------------------===//
+
+// Strings are returned as pointers to static NUL-terminated string objects;
+// <meta> makes the string_view. The u8 variants are declared with char and
+// retyped to const char8_t * by Sema (prototypes have no char8_t), as is
+// source_location_of to the type of __builtin_source_location().
+def MetaIdentifierOf : CXXMetaBuiltin<"identifier_of",
+    "char const*(std::meta::info)", [NoThrow]>;
+def MetaU8IdentifierOf : CXXMetaBuiltin<"u8identifier_of",
+    "char const*(std::meta::info)", [NoThrow]>;
+def MetaHasIdentifier : CXXMetaBuiltin<"has_identifier",
+    "bool(std::meta::info)", [NoThrow]>;
+def MetaDisplayStringOf : CXXMetaBuiltin<"display_string_of",
+    "char const*(std::meta::info)", [NoThrow]>;
+def MetaU8DisplayStringOf : CXXMetaBuiltin<"u8display_string_of",
+    "char const*(std::meta::info)", [NoThrow]>;
+// The enumerator of std::meta::operators, as its value.
+def MetaOperatorOf : CXXMetaBuiltin<"operator_of",
+    "size_t(std::meta::info)", [NoThrow]>;
+def MetaSourceLocationOf : CXXMetaBuiltin<"source_location_of",
+    "void const*(std::meta::info)", [NoThrow]>;
