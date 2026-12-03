@@ -27,9 +27,19 @@
 
 using namespace clang;
 
+/// Whether the expressions of the context \p Rec are evaluated at run time:
+/// not unevaluated, not constant-evaluated and not an immediate function
+/// context. An array bound is constant-evaluated even though it evaluates its
+/// immediate invocations itself (it may turn out to be the bound of a VLA).
+static bool isRuntimeEvaluatedContext(
+    const Sema::ExpressionEvaluationContextRecord &Rec) {
+  return !Rec.isUnevaluated() && !Rec.isConstantEvaluated() &&
+         !Rec.isImmediateFunctionContext();
+}
+
 bool clang::tracksImmediateEscalation(const Sema &S) {
-  return !S.isUnevaluatedContext() && !S.isConstantEvaluatedContext() &&
-         !S.isImmediateFunctionContext() &&
+  return isRuntimeEvaluatedContext(S.currentEvaluationContext()) &&
+         !S.isConstantEvaluatedContext() &&
          !S.isCheckingDefaultArgumentOrInitializer() &&
          !S.RebuildingImmediateInvocation;
 }
@@ -327,6 +337,11 @@ void clang::resolveConstevalOnlyLeaves(
         .ConstevalOnlyLeaves.insert(Leaves.begin(), Leaves.end());
     return;
   }
+  // As for the leaves found directly (checkLeavesOf): nothing to resolve in a
+  // context that is not evaluated at run time, also for the immediate
+  // invocations it evaluated (an array bound).
+  if (!isRuntimeEvaluatedContext(Rec))
+    return;
   SmallVector<Expr *, 4> Sorted(Leaves.begin(), Leaves.end());
   resolveLeaves(S, Rec, Sorted);
 }
