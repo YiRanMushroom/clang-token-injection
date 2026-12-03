@@ -7362,6 +7362,12 @@ public:
   /// to which the lvalue-to-rvalue conversion is not applied, as non-odr-uses
   /// ([basic.def.odr]p5, CWG712).
   ExprResult CheckDiscardedValueOperand(Expr *E);
+
+  /// \p E is an operand whose value is used only by constant evaluation (the
+  /// operand of a token-sequence interpolation): mark its potential results
+  /// that are variables usable in constant expressions as non-odr-uses, also
+  /// for class types (the value is taken, as GCC does).
+  ExprResult CheckConstantValueOperand(Expr *E);
   void CleanupVarDeclMarking();
 
   /// Try to capture the given variable.

@@ -21453,6 +21453,20 @@ ExprResult Sema::CheckDiscardedValueOperand(Expr *E) {
   return Result.get() ? Result : E;
 }
 
+ExprResult Sema::CheckConstantValueOperand(Expr *E) {
+  // Like CheckLValueToRValueConversionOperand, but the value of a class-type
+  // operand is taken too: only the variable's constant value is used, never
+  // its address at run time.
+  if (E->getType().isVolatileQualified())
+    return E;
+
+  ExprResult Result =
+      rebuildPotentialResultsAsNonOdrUsed(*this, E, NOUR_Constant);
+  if (Result.isInvalid())
+    return ExprError();
+  return Result.get() ? Result : E;
+}
+
 ExprResult Sema::ActOnConstantExpression(ExprResult Res) {
   if (!Res.isUsable())
     return Res;
