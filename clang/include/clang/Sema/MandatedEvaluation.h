@@ -28,6 +28,7 @@
 #include "clang/Sema/ConstexprErroneous.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include <functional>
 
 namespace clang {
 class ConstevalBlockDecl;
@@ -72,8 +73,8 @@ struct MandatedEvaluationOptions {
   /// Whether the evaluation is accepted, so that its effects are kept, when
   /// that is not just isConstant(): a further requirement on the value (e.g.
   /// "is a reflection"), or a language rule that accepts more (e.g. folding as
-  /// an extension).
-  llvm::function_ref<bool(const MandatedEvaluation &)> Accept = nullptr;
+  /// an extension). Owns the callable, so a lambda may be assigned directly.
+  std::function<bool(const MandatedEvaluation &)> Accept;
 };
 
 /// Run \p Evaluate, an evaluator entry given the status to fill in (whose
