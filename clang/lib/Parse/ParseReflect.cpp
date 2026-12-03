@@ -76,12 +76,14 @@ ExprResult Parser::ParseCXXReflectExpression() {
                             /*AllowConstructorName=*/false,
                             /*AllowDeductionGuide=*/false, &TemplateKWLoc,
                             Name)) {
+      // A following '*', '&' or '&&' is no type hint: names that denote types
+      // are found by the template-id kind or the lookup below, and after any
+      // other name they are binary operators ('^^v == ^^v && b', '^^v & m').
       bool AssumeType =
           (Name.getKind() == UnqualifiedIdKind::IK_TemplateId &&
            Name.TemplateId->Kind == TNK_Type_template) ||
-          Tok.isOneOf(tok::l_square, tok::l_paren, tok::star, tok::amp,
-                      tok::ampamp, tok::kw_const, tok::kw_volatile,
-                      tok::kw_restrict, tok::coloncolon);
+          Tok.isOneOf(tok::l_square, tok::l_paren, tok::kw_const,
+                      tok::kw_volatile, tok::kw_restrict, tok::coloncolon);
       // A name that denotes a type is parsed as a type-id, so that
       // '^^T const' and '^^T __attribute__((...))' work and aliases keep
       // their sugar.
