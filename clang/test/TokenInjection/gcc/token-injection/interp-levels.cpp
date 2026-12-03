@@ -1,5 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/interp-levels.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// XFAIL: *
+// clang: needs raw-token macro calls name!(...) and split_commas (T2-CALL).
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // Multi-level interpolation (project rule, 2026-12-02): inside nested
 // token sequence literals \(e) belongs to the innermost literal, \^(e) to

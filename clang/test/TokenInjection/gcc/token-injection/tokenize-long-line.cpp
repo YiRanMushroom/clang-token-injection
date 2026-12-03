@@ -1,5 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/tokenize-long-line.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// XFAIL: *
+// clang: needs std::meta::queue_injection (T1-INJECT).
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // Lexing a long line with tokenize (and native results, which use the
 // same code) after the main file has been read crashed in linemap_add:

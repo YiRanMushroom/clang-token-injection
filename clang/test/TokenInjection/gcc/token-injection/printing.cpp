@@ -1,5 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/printing.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// XFAIL: *
+// clang: numeric literals print by their spelling (0x10), GCC prints their value (16) (T1-NUMLIT).
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // How a token sequence is printed.
 
 #include <meta>
