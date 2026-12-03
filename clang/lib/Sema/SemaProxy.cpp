@@ -14,6 +14,7 @@
 
 #include "clang/Sema/SemaProxy.h"
 #include "SemaMetaImpl.h"
+#include "clang/Sema/MandatedEvaluation.h"
 #include "clang/AST/Decl.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Sema.h"
@@ -44,6 +45,38 @@ MetaSema *EvalProxy::getMetaSema() {
   if (!Meta && SemaRef.getLangOpts().Reflection)
     Meta = std::make_unique<MetaSemaImpl>(SemaRef);
   return Meta.get();
+}
+
+MandatedEvaluation evaluateMandated(
+    Sema &S,
+    llvm::function_ref<bool(Expr::EvalResult &, SemaProxy &)> Evaluate,
+    const MandatedEvaluationOptions &Opts) {
+  MandatedEvaluation R;
+  Expr::EvalResult Eval;
+  Eval.Diag = &R.Notes;
+  Eval.ExtendedDiag = Opts.ExtendedNotes;
+  EvalProxy SProxy(S, Opts.Block);
+  R.Evaluated = Evaluate(Eval, SProxy);
+  R.Val = std::move(Eval.Val);
+  R.HasSideEffects = Eval.HasSideEffects;
+  R.HasUndefinedBehavior = Eval.HasUndefinedBehavior;
+  R.EffectsKept =
+      Opts.KeepEffects && (Opts.Accept ? Opts.Accept(R) : R.isConstant());
+  if (R.EffectsKept)
+    SProxy.commitEffects();
+  return R;
+}
+
+MandatedEvaluation evaluateMandated(Sema &S, const Expr *E,
+                                    ConstantExprKind Kind,
+                                    const MandatedEvaluationOptions &Opts) {
+  return evaluateMandated(
+      S,
+      [&](Expr::EvalResult &Eval, SemaProxy &SProxy) {
+        return E->EvaluateAsMandatedConstantExpr(Eval, S.getASTContext(),
+                                                 SProxy, Kind);
+      },
+      Opts);
 }
 
 void EvalProxy::instantiateFunctionDefinition(

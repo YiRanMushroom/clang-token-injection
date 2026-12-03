@@ -43,13 +43,13 @@
 #include "clang/Lex/LiteralSupport.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/AnalysisBasedWarnings.h"
-#include "clang/Sema/ConstexprErroneous.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/DelayedDiagnostic.h"
 #include "clang/Sema/Designator.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Lookup.h"
+#include "clang/Sema/MandatedEvaluation.h"
 #include "clang/Sema/Overload.h"
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
@@ -18723,42 +18723,48 @@ Sema::VerifyIntegerConstantExpression(Expr *E, llvm::APSInt *Result,
     return E;
   }
 
-  Expr::EvalResult EvalResult;
-  SmallVector<PartialDiagnosticAt, 8> Notes;
   SmallVector<PartialDiagnosticAt> MSWarning;
-  EvalResult.Diag = &Notes;
-  EvalResult.ExtendedDiag = &MSWarning;
-
+  // Whether the value folds to an integer. For -fms-compatibility mode we
+  // relax some requirements for constant folding in non-SFINAE contexts.
+  auto IsFolded = [&](const sema::MandatedEvaluation &R) {
+    return R.Evaluated && R.Val.isInt() && !R.HasSideEffects &&
+           (!getLangOpts().CPlusPlus || !R.HasUndefinedBehavior) &&
+           !(isSFINAEContext() && !MSWarning.empty());
+  };
+  // In C++11, we can rely on diagnostics being produced for any expression
+  // which is not a constant expression. If no diagnostics were produced, then
+  // this is a constant expression. Otherwise a folded value is accepted as an
+  // extension where the caller allows it.
+  sema::MandatedEvaluationOptions Opts;
+  Opts.ExtendedNotes = &MSWarning;
+  Opts.Accept = [&](const sema::MandatedEvaluation &R) {
+    return IsFolded(R) &&
+           ((getLangOpts().CPlusPlus11 && R.Notes.empty()) ||
+            CanFold != AllowFoldKind::No);
+  };
   // Try to evaluate the expression, and produce diagnostics explaining why it's
   // not a constant expression as a side-effect.
-  EvalProxy SProxy(*this);
-  bool Folded =
-      (getLangOpts().CPlusPlus
-           ? E->EvaluateAsMandatedConstantRValue(EvalResult, Context, SProxy)
-           : E->EvaluateAsRValue(EvalResult, Context,
-                                 /*isConstantContext=*/true)) &&
-      EvalResult.Val.isInt() && !EvalResult.HasSideEffects &&
-      (!getLangOpts().CPlusPlus || !EvalResult.HasUndefinedBehavior);
+  sema::MandatedEvaluation EvalResult = sema::evaluateMandated(
+      *this,
+      [&](Expr::EvalResult &Status, SemaProxy &SProxy) {
+        return getLangOpts().CPlusPlus
+                   ? E->EvaluateAsMandatedConstantRValue(Status, Context,
+                                                         SProxy)
+                   : E->EvaluateAsRValue(Status, Context,
+                                         /*isConstantContext=*/true);
+      },
+      Opts);
+  SmallVectorImpl<PartialDiagnosticAt> &Notes = EvalResult.Notes;
+  bool Folded = IsFolded(EvalResult);
 
   if (Folded && !isa<ConstantExpr>(E))
     E = ConstantExpr::Create(Context, E, EvalResult.Val);
 
-  // For -fms-compatibility mode we relax some requirements
-  // for constant folding in non-SFINAE contexts
-  if (!MSWarning.empty()) {
-    if (isSFINAEContext()) {
-      Folded = false;
-    } else {
-      for (auto &Info : MSWarning)
-        Diag(Info.first, Info.second);
-    }
-  }
+  if (!MSWarning.empty() && !isSFINAEContext())
+    for (auto &Info : MSWarning)
+      Diag(Info.first, Info.second);
 
-  // In C++11, we can rely on diagnostics being produced for any expression
-  // which is not a constant expression. If no diagnostics were produced, then
-  // this is a constant expression.
   if (Folded && getLangOpts().CPlusPlus11 && Notes.empty()) {
-    SProxy.commitEffects();
     if (Result)
       *Result = EvalResult.Val.getInt();
     return E;
@@ -18766,7 +18772,7 @@ Sema::VerifyIntegerConstantExpression(Expr *E, llvm::APSInt *Result,
 
   // A constexpr-erroneous evaluation has already been diagnosed (P2758;
   // brevzin/llvm-project@b451ec14).
-  if (isConstexprErroneous(Notes))
+  if (EvalResult.alreadyDiagnosed())
     return ExprError();
 
   // If our only note is the usual "invalid subexpression" note, just point
@@ -18792,7 +18798,6 @@ Sema::VerifyIntegerConstantExpression(Expr *E, llvm::APSInt *Result,
   for (const PartialDiagnosticAt &Note : Notes)
     Diag(Note.first, Note.second);
 
-  SProxy.commitEffects();
   if (Result)
     *Result = EvalResult.Val.getInt();
   return E;
@@ -19188,19 +19193,14 @@ ExprResult Sema::CheckForImmediateInvocation(ExprResult E, FunctionDecl *Decl) {
 
 static void EvaluateAndDiagnoseImmediateInvocation(
     Sema &SemaRef, Sema::ImmediateInvocationCandidate Candidate) {
-  llvm::SmallVector<PartialDiagnosticAt, 8> Notes;
-  Expr::EvalResult Eval;
-  Eval.Diag = &Notes;
   ConstantExpr *CE = Candidate.getPointer();
-  EvalProxy SProxy(SemaRef);
-  bool Result =
-      CE->EvaluateAsMandatedConstantExpr(Eval, SemaRef.getASTContext(), SProxy,
-                                         ConstantExprKind::ImmediateInvocation);
-  if (!Result || !Notes.empty()) {
+  sema::MandatedEvaluation Eval = sema::evaluateMandated(
+      SemaRef, CE, ConstantExprKind::ImmediateInvocation);
+  if (!Eval.isConstant()) {
     SemaRef.FailedImmediateInvocations.insert(CE);
     // A constexpr-erroneous evaluation has already been diagnosed (P2758;
     // brevzin/llvm-project@b451ec14).
-    if (isConstexprErroneous(Notes))
+    if (Eval.alreadyDiagnosed())
       return;
     Expr *InnerExpr = CE->getSubExpr()->IgnoreImplicit();
     if (auto *FunctionalCast = dyn_cast<CXXFunctionalCastExpr>(InnerExpr))
@@ -19227,11 +19227,10 @@ static void EvaluateAndDiagnoseImmediateInvocation(
     }
     if (!FD->isConsteval())
       SemaRef.DiagnoseImmediateEscalatingReason(FD);
-    for (auto &Note : Notes)
+    for (auto &Note : Eval.Notes)
       SemaRef.Diag(Note.first, Note.second);
     return;
   }
-  SProxy.commitEffects();
   CE->MoveIntoResult(Eval.Val, SemaRef.getASTContext());
 }
 
