@@ -121,9 +121,27 @@ public:
   /// repeats tokens with the same locations).
   void finishItem(const Token &First, unsigned ErrorsBefore, bool Produced);
 
+  /// Parses items with \p ParseItem (which returns whether it produced
+  /// anything) until the end of the tokens. \p SkipStrayCloseBraces: a '}'
+  /// that matches nothing is diagnosed and skipped before an item (the
+  /// grammar of the item would end at it).
+  template <typename ParseItemFn>
+  void parseItems(bool SkipStrayCloseBraces, ParseItemFn ParseItem) {
+    while (!atEnd()) {
+      if (SkipStrayCloseBraces && skipStrayCloseBrace())
+        continue;
+      Token First = P.Tok;
+      unsigned ErrorsBefore = getNumErrors();
+      finishItem(First, ErrorsBefore, ParseItem());
+    }
+  }
+
+  /// Marks the parse as failed although no error was reported.
+  void setFailed() { Failed = true; }
+
   unsigned getNumErrors() const { return P.Diags.getNumErrors(); }
   bool succeeded() const {
-    return getNumErrors() == ErrorsAtStart &&
+    return !Failed && getNumErrors() == ErrorsAtStart &&
            !(Trap && Trap->hasErrorOccurred());
   }
 
@@ -148,6 +166,7 @@ private:
   InjectedParseScope *Enclosing;
   SourceLocation Loc;
   unsigned ErrorsAtStart;
+  bool Failed = false;
   llvm::SmallPtrSet<const Scope *, 8> SiteScopes;
 
   Scope *SavedScope;
@@ -374,37 +393,58 @@ getBodyEvaluationContext(const DeclContext *DC) {
   return Sema::ExpressionEvaluationContext::PotentiallyEvaluated;
 }
 
-bool TokenInjectionParser::ParseInjectedStatements(
-    const InjectionSite &Site, ArrayRef<Token> Toks,
-    SmallVectorImpl<Stmt *> &Out) {
-  assert(Site.Context && Site.Context->isFunctionOrMethod() &&
-         "statements are injected into a function");
-  InjectedParseScope IPS(*this, Site.TemplateDepth, Site.Loc);
-  EnterExpressionEvaluationContext EvalContext(
-      P.Actions, getBodyEvaluationContext(Site.Context));
-  IPS.enterSite(Site.Context, Site, /*LocalFrames=*/true);
-  // The block of the injected statements.
-  IPS.enterScope(Scope::DeclScope | Scope::CompoundStmtScope, nullptr, nullptr);
-  IPS.enterTokens(Toks);
-  while (!IPS.atEnd()) {
-    if (IPS.skipStrayCloseBrace())
-      continue;
-    Token First = P.Tok;
-    unsigned ErrorsBefore = IPS.getNumErrors();
-    Parser::StmtVector Stmts;
-    StmtResult R = P.ParseStatementOrDeclaration(
-        Stmts, Parser::ParsedStmtContext::Compound);
-    if (R.isUsable())
-      Out.push_back(R.get());
-    IPS.finishItem(First, ErrorsBefore, R.isUsable());
+bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
+                                         ArrayRef<Token> Toks,
+                                         const InjectionContext &Ctx,
+                                         InjectedResult &Result) {
+  // Decided before the parse saves the outer one.
+  bool ReachConsumerWithEnclosing =
+      Pos == InjectedPosition::DeclarationSeq &&
+      isBeingParsed(Decl::castToDeclContext(Ctx.Owner));
+  InjectedParseScope IPS(*this, Ctx.TemplateDepth, Ctx.Loc);
+  switch (Pos) {
+  case InjectedPosition::StatementSeq:
+    parseStatementSeq(IPS, Toks, Ctx, Result);
+    break;
+  case InjectedPosition::MemberSpecification:
+    parseMemberSpecification(IPS, Toks, Ctx);
+    break;
+  case InjectedPosition::DeclarationSeq:
+    parseDeclarationSeq(IPS, Toks, Ctx, ReachConsumerWithEnclosing);
+    break;
+  case InjectedPosition::Expression:
+    parseExpression(IPS, Toks, Ctx, Result);
+    break;
   }
   return IPS.succeeded();
 }
 
-bool TokenInjectionParser::ParseInjectedMemberDeclarations(
-    CXXRecordDecl *Class, AccessSpecifier AS, const InjectionSite &Site,
-    ArrayRef<Token> Toks) {
-  InjectedParseScope IPS(*this, Site.TemplateDepth, Site.Loc);
+void TokenInjectionParser::parseStatementSeq(InjectedParseScope &IPS,
+                                             ArrayRef<Token> Toks,
+                                             const InjectionContext &Ctx,
+                                             InjectedResult &Result) {
+  assert(Ctx.Context && Ctx.Context->isFunctionOrMethod() &&
+         "statements are injected into a function");
+  EnterExpressionEvaluationContext EvalContext(
+      P.Actions, getBodyEvaluationContext(Ctx.Context));
+  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
+  // The block of the injected statements.
+  IPS.enterScope(Scope::DeclScope | Scope::CompoundStmtScope, nullptr, nullptr);
+  IPS.enterTokens(Toks);
+  IPS.parseItems(/*SkipStrayCloseBraces=*/true, [&] {
+    Parser::StmtVector Stmts;
+    StmtResult R = P.ParseStatementOrDeclaration(
+        Stmts, Parser::ParsedStmtContext::Compound);
+    if (R.isUsable())
+      Result.Stmts.push_back(R.get());
+    return R.isUsable();
+  });
+}
+
+void TokenInjectionParser::parseMemberSpecification(
+    InjectedParseScope &IPS, ArrayRef<Token> Toks,
+    const InjectionContext &Ctx) {
+  auto *Class = cast<CXXRecordDecl>(Ctx.Owner);
 
   // When the outer parse is parsing the class, its late-parsed parts collect
   // ours. Sema keeps per-class state for the innermost class being defined
@@ -416,16 +456,16 @@ bool TokenInjectionParser::ParseInjectedMemberDeclarations(
     if (auto *CTD = dyn_cast_or_null<ClassTemplateDecl>(D))
       D = CTD->getTemplatedDecl();
     if (D != Class) {
-      P.Diag(Site.Loc, diag::err_ti_inject_into_enclosing_class)
+      P.Diag(Ctx.Loc, diag::err_ti_inject_into_enclosing_class)
           << Class << cast<NamedDecl>(D);
-      return false;
+      return;
     }
   }
 
   Sema::ContextRAII SavedContext(P.Actions, Class);
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
-  IPS.enterSite(Class, Site, /*LocalFrames=*/false);
+  IPS.enterSite(Class, Ctx, /*LocalFrames=*/false);
 
   std::optional<Sema::ParsingClassState> State;
   if (ClassIsBeingParsed) {
@@ -445,16 +485,13 @@ bool TokenInjectionParser::ParseInjectedMemberDeclarations(
                           : Class->isStruct()    ? DeclSpec::TST_struct
                           : Class->isInterface() ? DeclSpec::TST_interface
                                                  : DeclSpec::TST_class;
-  while (!IPS.atEnd()) {
-    if (IPS.skipStrayCloseBrace())
-      continue;
-    Token First = P.Tok;
-    unsigned ErrorsBefore = IPS.getNumErrors();
+  AccessSpecifier AS = Ctx.Access;
+  IPS.parseItems(/*SkipStrayCloseBraces=*/true, [&] {
     ParsedAttributes AccessAttrs(P.AttrFactory);
     Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
         AS, AccessAttrs, TagType, Class);
-    IPS.finishItem(First, ErrorsBefore, bool(G));
-  }
+    return bool(G);
+  });
 
   if (ClassIsBeingParsed) {
     P.ClassStack.pop();
@@ -468,26 +505,23 @@ bool TokenInjectionParser::ParseInjectedMemberDeclarations(
     P.Actions.FieldCollector->FinishClass();
     P.PopParsingClass(*State);
   }
-  return IPS.succeeded();
 }
 
-bool TokenInjectionParser::ParseInjectedNamespaceDeclarations(
-    DeclContext *NS, const InjectionSite &Site, ArrayRef<Token> Toks) {
+void TokenInjectionParser::parseDeclarationSeq(
+    InjectedParseScope &IPS, ArrayRef<Token> Toks, const InjectionContext &Ctx,
+    bool ReachConsumerWithEnclosing) {
+  DeclContext *NS = Decl::castToDeclContext(Ctx.Owner);
   assert(NS->isFileContext() && "declarations are injected into a namespace");
   // The parser hands each top-level declaration to the consumer when it ends.
   // If that has not happened yet for the one containing NS, the injected
   // declarations reach the consumer with it; otherwise (NS is the translation
   // unit, or was closed already) they go to the consumer one by one.
-  bool ReachConsumerWithEnclosing = isBeingParsed(NS);
-  InjectedParseScope IPS(*this, Site.TemplateDepth, Site.Loc);
   Sema::ContextRAII SavedContext(P.Actions, NS);
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
-  IPS.enterSite(NS, Site, /*LocalFrames=*/false);
+  IPS.enterSite(NS, Ctx, /*LocalFrames=*/false);
   IPS.enterTokens(Toks);
-  while (!IPS.atEnd()) {
-    Token First = P.Tok;
-    unsigned ErrorsBefore = IPS.getNumErrors();
+  IPS.parseItems(/*SkipStrayCloseBraces=*/false, [&] {
     ParsedAttributes DeclAttrs(P.AttrFactory);
     ParsedAttributes DeclSpecAttrs(P.AttrFactory);
     while (P.MaybeParseCXX11Attributes(DeclAttrs) ||
@@ -498,9 +532,8 @@ bool TokenInjectionParser::ParseInjectedNamespaceDeclarations(
         P.ParseExternalDeclaration(DeclAttrs, DeclSpecAttrs);
     if (G && !ReachConsumerWithEnclosing)
       P.Actions.getASTConsumer().HandleTopLevelDecl(G.get());
-    IPS.finishItem(First, ErrorsBefore, bool(G));
-  }
-  return IPS.succeeded();
+    return bool(G);
+  });
 }
 
 /// \p S is the scope of a namespace, linkage specification or export block
@@ -533,11 +566,11 @@ bool TokenInjectionParser::isBeingParsed(const DeclContext *NS) const {
   }
 }
 
-ExprResult
-TokenInjectionParser::ParseInjectedExpression(const InjectionSite &Site,
-                                              ArrayRef<Token> Toks) {
-  InjectedParseScope IPS(*this, Site.TemplateDepth, Site.Loc);
-  IPS.enterSite(Site.Context, Site, /*LocalFrames=*/true);
+void TokenInjectionParser::parseExpression(InjectedParseScope &IPS,
+                                           ArrayRef<Token> Toks,
+                                           const InjectionContext &Ctx,
+                                           InjectedResult &Result) {
+  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
   IPS.enterTokens(Toks);
   ExprResult E = P.ParseExpression();
   if (!IPS.atEnd()) {
@@ -548,9 +581,11 @@ TokenInjectionParser::ParseInjectedExpression(const InjectionSite &Site,
   }
   if (!IPS.succeeded()) {
     P.Actions.PrintContextStack();
-    return ExprError();
+    E = ExprError();
   }
-  return E;
+  if (E.isInvalid())
+    IPS.setFailed();
+  Result.Expr = E;
 }
 
 /// Adapted from llvm/llvm-project#208877 (Sirraide, head cbdaf27d8dd7),
