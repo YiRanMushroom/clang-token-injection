@@ -19229,6 +19229,10 @@ static void RemoveNestedImmediateInvocation(
       if (!E->isImmediateInvocation())
         return Base::TransformConstantExpr(E);
       RemoveImmediateInvocation(E);
+      // Already evaluated (the operand of a narrowing check, with its
+      // effects): keep the value, a second evaluation would repeat them.
+      if (E->hasAPValueResult())
+        return E;
       return Base::TransformExpr(E->getSubExpr());
     }
     /// Base::TransfromCXXOperatorCallExpr doesn't traverse the callee so
@@ -19259,8 +19263,11 @@ static void RemoveNestedImmediateInvocation(
       /// ConstantExprs are the first layer of implicit node to be removed so if
       /// Init isn't a ConstantExpr, no ConstantExpr will be skipped.
       if (auto *CE = dyn_cast<ConstantExpr>(Init);
-          CE && CE->isImmediateInvocation())
+          CE && CE->isImmediateInvocation()) {
         RemoveImmediateInvocation(CE);
+        if (CE->hasAPValueResult())
+          return CE;
+      }
       return Base::TransformInitializer(Init, NotCopyInit);
     }
     ExprResult TransformDeclRefExpr(DeclRefExpr *E) {
