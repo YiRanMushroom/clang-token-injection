@@ -242,3 +242,17 @@ void h() {
 template <class T> void ht() { typename [: T{} :] j = 0; (void)j; }
 template void ht<X>();
 } // namespace operand_full_expression
+
+namespace typename_base_using_enum {
+// A splice-type-specifier may be written with typename in a base-specifier
+// and may be a using-enum-declarator, as GCC (GCC tests pr122634-1, type5).
+struct A { int a; };
+struct C : typename [: ^^A :] {};
+struct G : public typename [: ^^A :] {};
+static_assert(__is_base_of(A, C) && __is_base_of(A, G));
+enum class Enum { X, Y };
+struct S0 { using enum [:^^Enum:]; };
+static_assert(S0::X == Enum::X);
+template <class T> struct S { using enum typename [:^^Enum:]; };
+static_assert(S<int>::Y == Enum::Y);
+} // namespace typename_base_using_enum
