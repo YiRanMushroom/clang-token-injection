@@ -1518,7 +1518,9 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
   //                                                       description
   //
   // Unlike GCC, a scope inside a function is mangled as a <local-name>. The
-  // type alias production predates the trailing '_ <type>' GCC now emits.
+  // type alias production above is the proposal's, used with
+  // -freflection-alias-mangling=abi-proposal; by default it is GCC's,
+  //   ta [ <prefix> ] <source-name> [ <template-args> ] _ <type>.
 
   Out << "LDm";
   switch (R.getKind()) {
@@ -1530,10 +1532,37 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
 
     if (isTypeAliasAsReflectionName(QT)) {
       Out << "ta";
+      if (getASTContext().getLangOpts().getReflectionAliasMangling() ==
+          LangOptions::ReflectionAliasManglingKind::ABIProposal) {
+        // ta <name>.
+        if (const auto *TDT = dyn_cast<TypedefType>(QT.getTypePtr())) {
+          mangleName(TDT->getDecl()->getCanonicalDecl());
+        } else {
+          mangleType(cast<TemplateSpecializationType>(QT.getTypePtr()));
+        }
+        break;
+      }
+      // As GCC (link-compatible): ta [<prefix>] <source-name>
+      // [<template-args>] _ <type>, the aliased type last; neither the alias
+      // nor its specialization is a substitution candidate. GCC means to
+      // write the template arguments of an alias template specialization
+      // but drops them (so A<int> and A<float> collide there); they are
+      // written here.
       if (const auto *TDT = dyn_cast<TypedefType>(QT.getTypePtr())) {
-        mangleName(TDT->getDecl()->getCanonicalDecl());
+        const TypedefNameDecl *TND = TDT->getDecl()->getCanonicalDecl();
+        mangleReflectionScopedName(GlobalDecl(TND),
+                                   Context.getEffectiveDeclContext(TND));
+        Out << '_';
+        mangleType(TND->getUnderlyingType());
       } else {
-        mangleType(cast<TemplateSpecializationType>(QT.getTypePtr()));
+        const auto *TST = cast<TemplateSpecializationType>(QT.getTypePtr());
+        TemplateName TN = TST->getTemplateName();
+        const TemplateDecl *TD = TN.getAsTemplateDecl();
+        mangleReflectionScopedName(GlobalDecl(TD),
+                                   Context.getEffectiveDeclContext(TD));
+        mangleTemplateArgs(TN, TST->template_arguments());
+        Out << '_';
+        mangleType(TST->getAliasedType());
       }
       break;
     }
