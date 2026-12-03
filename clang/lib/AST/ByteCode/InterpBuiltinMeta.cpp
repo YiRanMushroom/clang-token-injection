@@ -270,9 +270,16 @@ static bool throwMetaFailure(InterpState &S, CodePtr OpPC,
     return false;
   }
 
-  SmallString<128> What;
-  Failure.EmitToString(C.getDiagnostics(), What);
   const InterpFrame *Meta = getMetafunctionFrame(S.Current);
+  const FunctionDecl *Metafunction = Meta->getCallee();
+  if (Metafunction && !isMetaLibraryFunction(Metafunction))
+    Metafunction = nullptr;
+  SmallString<128> What;
+  if (std::optional<StringRef> Text =
+          meta::getMetaExceptionText(Metafunction, Failure))
+    What = *Text;
+  else
+    Failure.EmitToString(C.getDiagnostics(), What);
   ReflectionValue From;
   if (const FunctionDecl *FD = Meta->getCallee()) {
     if (const FunctionTemplateDecl *FTD = FD->getPrimaryTemplate())

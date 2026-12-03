@@ -389,6 +389,15 @@ bool failExpectedReflection(MetaContext &Ctx, StringRef Expected,
 /// Fails the evaluation with "expected a reflection of \p Expected"; returns
 /// false.
 bool failExpectedReflection(MetaContext &Ctx, StringRef Expected);
+
+/// R10C: what() of the std::meta::exception thrown for the error \p Failure
+/// of the metafunction \p Metafunction (the <meta> function the program
+/// called; null if the builtin was called from elsewhere): the GCC fork's
+/// text where it has one (what() is observable program behaviour, so it
+/// matches the behavioural reference), else nothing (the caller uses the text
+/// of the note). One table (MetaCommon.cpp).
+std::optional<StringRef> getMetaExceptionText(const FunctionDecl *Metafunction,
+                                              const PartialDiagnostic &Failure);
 /// @}
 
 //===----------------------------------------------------------------------===//
