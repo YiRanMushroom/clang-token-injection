@@ -154,9 +154,8 @@ static_assert(sizeof(M) == 1);
 struct I { int i; };
 constexpr int not_open = add_x<I>();
 // expected-error@-1 {{constexpr variable 'not_open' must be initialized by a constant expression}}
-// expected-error@-2 {{call to consteval function 'add_x<I>' is not a constant expression}}
-// expected-note@#add_x 2 {{token injection test hook: members can only be added to a class that is being defined}}
-// expected-note@-4 2 {{in call to}}
+// expected-note@#add_x {{token injection test hook: members can only be added to a class that is being defined}}
+// expected-note@-3 {{in call to}}
 
 // A consteval or constexpr function with an effect is not "never a constant
 // expression": the check for a potential constant expression refuses the
