@@ -145,9 +145,9 @@ public:
   /// at \p OpLoc (ParseTokenSequence.cpp).
   ExprResult ParseTokenSequenceLiteral(SourceLocation OpLoc);
 
-  /// The grammar positions of the macro-call splice sites. What an expansion
-  /// becomes depends on it (GCC: statements at a statement start, one
-  /// parenthesized expression at an expression start).
+  /// The grammar positions of the macro-call splice sites. An expansion is
+  /// spliced like a C macro everywhere (GCC); the position decides the ';'
+  /// rule and what an erroneous call leaves behind.
   enum class MacroCallSite {
     Statement,         ///< ParseStatementOrDeclarationAfterAttributes
     Declaration,       ///< ParseExternalDeclaration
@@ -173,7 +173,8 @@ public:
   /// splices is enabled, so the sites need no guard.
   bool trySpliceMacroCall(MacroCallSite Site) {
     return SpliceSitesActive &&
-           P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope) &&
+           P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope,
+                         tok::coloncolon) &&
            spliceMacroCall(Site);
   }
 
@@ -244,6 +245,14 @@ private:
   /// only a splice lost by a backtrack can cause, is an error.
   bool spliceTestMacroCall();
 
+  /// A raw-token macro call [::] nested-name-specifier_opt name!(...),
+  /// name![...] or name!{...} (-fproc-macro, T2-CALL): evaluated through
+  /// SemaTokenInjection::ActOnMacroCall and spliced. At the start of a
+  /// statement, declaration or member-declaration a ';' right after the call
+  /// goes with it if the expansion ends with ';'. An erroneous call becomes an
+  /// invalid expression where one can stand, and nothing elsewhere.
+  bool spliceRawMacroCall(MacroCallSite Site);
+
   /// -fti-splice-stress: a run of tokens from the current one is replaced by
   /// itself, once per location of its first token. The run is an identifier
   /// or a nested-name-specifier annotation followed by an identifier, and
@@ -259,7 +268,8 @@ private:
                     ArrayRef<Token> Expansion);
 
   static bool spliceSitesActive(const LangOptions &LangOpts) {
-    return LangOpts.TokenInjectionTestHooks || LangOpts.TokenSpliceStress;
+    return LangOpts.TokenInjectionTestHooks || LangOpts.TokenSpliceStress ||
+           LangOpts.ProcMacro;
   }
 
   Parser &P;

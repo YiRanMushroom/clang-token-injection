@@ -163,5 +163,20 @@ def err_native_library_module_not_found : Error<
 def note_native_library_required_by : Note<
   "the library is required by module '%0'">;
 
+// Raw-token macro calls name!(...) (T2-CALL; the texts of the GCC
+// implementation).
+def err_ti_macro_not_a_macro : Error<"%0 is not a macro">;
+def err_ti_macro_not_consteval : Error<
+  "%0 is not a macro: it is not 'consteval'">;
+def err_ti_macro_bad_result : Error<
+  "macro %0 does not return a 'std::meta::token_sequence'">;
+def err_ti_macro_not_constant : Error<
+  "expansion of macro %0 is not a constant expression">;
+def err_ti_macro_unterminated : Error<"unterminated macro argument">;
+def err_ti_macro_mismatched_bracket : Error<
+  "mismatched '%0' in macro argument">;
+def err_ti_macro_depth : Error<
+  "macro expansions nested more than %0 deep in the expansion of %1">;
+
 } // end of CategoryName
 } // end of Component
