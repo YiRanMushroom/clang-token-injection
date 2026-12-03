@@ -40,7 +40,7 @@ struct Further : Final {
 
 // No base was added: diagnosed at completion.
 struct NoBase {
-  int area() const override; // expected-error {{'area' marked 'override' but does not override any member functions}}
+  int area() const override; // expected-error {{only virtual member functions can be marked 'override'}}
   int sides() const final;   // expected-error {{only virtual member functions can be marked 'final'}}
 };
 
