@@ -29,6 +29,7 @@
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/raw_ostream.h"
 
 using namespace clang;
 using namespace clang::sema;
@@ -76,6 +77,86 @@ void SemaOpenEntity::retire(const CXXRecordDecl *RD) {
   bool Erased = Open.erase(RD);
   assert(Erased && "the class was not open");
   (void)Erased;
+  assert(RD->isCompleteDefinition() && "a class retires after its completion");
+  Frozen[RD] = RD->saveDefinitionData();
+}
+
+#ifndef NDEBUG
+namespace {
+/// The bits of CXXRecordDeclDefinitionBits.def.
+enum class DefinitionBit {
+#define FIELD(Name, Width, Merge) Name,
+#include "clang/AST/CXXRecordDeclDefinitionBits.def"
+};
+} // namespace
+
+/// Whether Sema updates \p B after the completion of a class, when it
+/// declares an implicit special member of the class lazily
+/// (Sema::DeclareImplicit*, through CXXRecordDecl::addedMember): the record
+/// of which special members are declared, and values that the getters
+/// already derive at completion from needsImplicit* and
+/// needsOverloadResolutionFor* (the overload resolution that declaring the
+/// member performs decides them).
+static bool isUpdatedByLazyImplicitMembers(DefinitionBit B) {
+  switch (B) {
+  // Which special members are declared, and which of those are trivial.
+  case DefinitionBit::DeclaredSpecialMembers:
+  case DefinitionBit::DeclaredNonTrivialSpecialMembers:
+  case DefinitionBit::DeclaredNonTrivialSpecialMembersForCall:
+  case DefinitionBit::HasTrivialSpecialMembers:
+  case DefinitionBit::HasTrivialSpecialMembersForCall:
+  case DefinitionBit::HasDeclaredCopyConstructorWithConstParam:
+  case DefinitionBit::HasDeclaredCopyAssignmentWithConstParam:
+  // The implicit default constructor (hasConstexprDefaultConstructor() and
+  // hasConstexprNonCopyMoveConstructor() include it while undeclared).
+  case DefinitionBit::HasDefaultedDefaultConstructor:
+  case DefinitionBit::HasConstexprDefaultConstructor:
+  case DefinitionBit::HasConstexprNonCopyMoveConstructor:
+  // setImplicit*IsDeleted, when needsOverloadResolutionFor*.
+  case DefinitionBit::DefaultedCopyConstructorIsDeleted:
+  case DefinitionBit::DefaultedMoveConstructorIsDeleted:
+  case DefinitionBit::DefaultedCopyAssignmentIsDeleted:
+  case DefinitionBit::DefaultedMoveAssignmentIsDeleted:
+  case DefinitionBit::DefaultedDestructorIsDeleted:
+  case DefinitionBit::DefaultedDestructorIsConstexpr:
+    return true;
+  default:
+    return false;
+  }
+}
+#endif
+
+void SemaOpenEntity::checkFrozenClass(const CXXRecordDecl *RD) const {
+#ifndef NDEBUG
+  auto I = Frozen.find(RD);
+  if (I == Frozen.end() || RD->isInvalidDecl())
+    return;
+  const CXXRecordDecl::DefinitionDataSnapshot &Then = I->second;
+  CXXRecordDecl::DefinitionDataSnapshot Now = RD->saveDefinitionData();
+  bool Changed = false;
+#define FIELD(Name, Width, Merge)                                              \
+  if (Now.Name != Then.Name &&                                                 \
+      !isUpdatedByLazyImplicitMembers(DefinitionBit::Name)) {                 \
+    llvm::errs() << "token injection: the definition data bit " #Name         \
+                 << " of class '" << RD->getQualifiedNameAsString()            \
+                 << "' changed after its completion, from " << Then.Name      \
+                 << " to " << Now.Name << "\n";                                \
+    Changed = true;                                                            \
+  }
+#include "clang/AST/CXXRecordDeclDefinitionBits.def"
+  assert(!Changed && "the definition data of a class changed after its "
+                     "completion (SemaOpenEntity.h, the freeze)");
+  (void)Changed;
+#else
+  (void)RD;
+#endif
+}
+
+void SemaOpenEntity::checkFrozenClasses() const {
+#ifndef NDEBUG
+  for (const auto &Entry : Frozen)
+    checkFrozenClass(Entry.first);
+#endif
 }
 
 void SemaOpenEntity::beginParsedClass(CXXRecordDecl *RD) {
