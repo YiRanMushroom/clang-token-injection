@@ -149,7 +149,7 @@ static_assert(eq(__builtin_ti_test_native_call_seq(reverse, "a + 1 ;"),
                  "; 1 +a"));
 static_assert(eq(__builtin_ti_test_native_call_seq(reverse, ""), ""));
 static_assert(eq(__builtin_ti_test_native_call_seq(describe,
-                                                   "x int 0x1f \"s\" ->"),
+                                                   R"(x int 0x1f "s" ->)"),
                  "identifier(x)keyword(int)literal(0x1f)literal(\"s\")"
                  "punctuator(->)"));
 static_assert(eq(__builtin_ti_test_native_call_seq(build, "40 + 2"),

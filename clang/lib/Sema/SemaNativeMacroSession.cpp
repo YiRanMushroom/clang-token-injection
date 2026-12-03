@@ -22,7 +22,9 @@
 #include "clang/AST/Type.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Lex/Lexer.h"
+#include "clang/Lex/PPCallbacks.h"
 #include "clang/Lex/Preprocessor.h"
+#include "clang/Sema/DiagnosticCheckpoint.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include <cstring>
@@ -32,6 +34,10 @@
 #include "../Headers/token_injection_native.h"
 
 using namespace clang;
+
+/// The buffer seq_append_text lexes into: its tokens have no place in the
+/// source, so diagnostics at them go to the call.
+static constexpr StringRef NativeTextBuffer = "<native macro text>";
 
 //===----------------------------------------------------------------------===//
 // Signatures and lexing
@@ -201,18 +207,63 @@ bool NativeMacroSession::failMisuse(const Twine &Why) {
   return false;
 }
 
+bool NativeMacroSession::diagnoseAt(uint32_t T, const char *Msg,
+                                    DiagnosticsEngine::Level Level,
+                                    const char *Fn) {
+  const Token *Tok = token(T, Fn);
+  if (!Tok)
+    return false;
+  SourceManager &SM = PP.getSourceManager();
+  SourceLocation Loc = Tok->getLocation();
+  if (Loc.isInvalid() ||
+      SM.getBufferOrFake(SM.getFileID(SM.getSpellingLoc(Loc)))
+              .getBufferIdentifier() == NativeTextBuffer)
+    Loc = CallLoc;
+  DiagnosticsEngine &Diags = PP.getDiagnostics();
+  unsigned ID;
+  switch (Level) {
+  case DiagnosticsEngine::Error:
+    ID = Diags.getCustomDiagID(DiagnosticsEngine::Error, "%0");
+    break;
+  case DiagnosticsEngine::Warning:
+    ID = Diags.getCustomDiagID(DiagnosticsEngine::Warning, "%0");
+    break;
+  default:
+    ID = Diags.getCustomDiagID(DiagnosticsEngine::Note, "%0");
+    break;
+  }
+  Diags.Report(Loc, ID) << StringRef(Msg ? Msg : "");
+  return true;
+}
+
 bool NativeMacroSession::callStructured(void *Fn, const TokenSequence *Args,
                                         const TokenSequence *&Result,
                                         std::string &Message) {
   uint32_t ArgsH = addSequence(Args);
   tin_seq ResultH = 0;
-  tin_result R = reinterpret_cast<tin_native_fn *>(Fn)(api(), ArgsH, &ResultH);
+  // The first error reported while the function runs fails the call.
+  std::optional<std::string> FirstError;
+  tin_result R;
+  {
+    DiagnosticCheckpoint Held(PP.getDiagnostics());
+    R = reinterpret_cast<tin_native_fn *>(Fn)(api(), ArgsH, &ResultH);
+    for (const StoredDiagnostic &D : Held.held())
+      if (D.getLevel() >= DiagnosticsEngine::Error) {
+        FirstError = D.getMessage().str();
+        break;
+      }
+    Held.release();
+  }
   if (Misuse) {
     Message = *Misuse;
     return false;
   }
   if (!R.ok) {
     Message = R.text ? R.text : "the native function failed";
+    return false;
+  }
+  if (FirstError) {
+    Message = *FirstError;
     return false;
   }
   const TokenSequence **P = sequence(ResultH, "result");
@@ -351,7 +402,7 @@ int32_t seqAppendText(tin_seq S, const char *Text) {
     return 0;
   }
   SmallVector<Token, 16> Toks;
-  lexNativeText(Sess.getPreprocessor(), Text, "<native macro text>", Toks);
+  lexNativeText(Sess.getPreprocessor(), Text, NativeTextBuffer, Toks);
   return append(Sess, S, Toks, "seq_append_text");
 }
 
@@ -387,7 +438,27 @@ int32_t seqAppendToken(tin_seq S, tin_token T) {
 
 const char *lastError() { return session().lastError(); }
 
-// Version 2 and 3 members of later tickets (NAT-INVOKE, NAT-DIAG, NAT-WIRE).
+int32_t errorAt(tin_token T, const char *Msg) {
+  return session().diagnoseAt(T, Msg, DiagnosticsEngine::Error, "error_at");
+}
+int32_t warningAt(tin_token T, const char *Msg) {
+  return session().diagnoseAt(T, Msg, DiagnosticsEngine::Warning,
+                              "warning_at");
+}
+int32_t noteAt(tin_token T, const char *Msg) {
+  return session().diagnoseAt(T, Msg, DiagnosticsEngine::Note, "note_at");
+}
+
+// A dependency of the translation unit, as given (as in the GCC
+// implementation); nothing for a null or empty path.
+int32_t dependOnFile(const char *Path) {
+  if (Path && *Path)
+    if (PPCallbacks *CB = session().getPreprocessor().getPPCallbacks())
+      CB->ExternalFileDependency(Path);
+  return 1;
+}
+
+// Version 2 and 3 members of later tickets (NAT-INVOKE, NAT-WIRE).
 int32_t invoke(const char *, const tin_value *, uint32_t, tin_value *) {
   return notYet("invoke");
 }
@@ -395,10 +466,6 @@ uint32_t arraySize(tin_array) { return notYet("array_size"); }
 tin_info arrayAt(tin_array, uint32_t) { return notYet("array_at"); }
 tin_array arrayNew() { return notYet("array_new"); }
 int32_t arrayAppend(tin_array, tin_info) { return notYet("array_append"); }
-int32_t errorAt(tin_token, const char *) { return notYet("error_at"); }
-int32_t warningAt(tin_token, const char *) { return notYet("warning_at"); }
-int32_t noteAt(tin_token, const char *) { return notYet("note_at"); }
-int32_t dependOnFile(const char *) { return notYet("depend_on_file"); }
 int32_t invokeInfo(tin_info, const tin_value *, uint32_t, tin_value *) {
   return notYet("invoke_info");
 }

@@ -255,10 +255,12 @@ ExprResult SemaTokenInjection::CheckNativeTestBuiltinCall(unsigned BuiltinID,
   std::string Out;
   if (IsSeq) {
     // const char *__builtin_ti_test_native_call_seq(fn, "tokens"): fn gets the
-    // tokens of the text; the tokens it returns, printed.
+    // tokens of the literal, lexed where they are written (so that they have
+    // source locations, as the tokens of ^^{ } have); the tokens it returns,
+    // printed.
     SmallVector<Token, 16> Toks;
-    lexNativeText(SemaRef.PP, Arg->getString(), "<native call argument>",
-                  Toks);
+    if (!lexTestTokens(Arg, Loc, Toks))
+      return ExprError();
     NativeMacroSession Session(SemaRef.PP, Ctx, Loc);
     const TokenSequence *Result = nullptr;
     std::string Message;
