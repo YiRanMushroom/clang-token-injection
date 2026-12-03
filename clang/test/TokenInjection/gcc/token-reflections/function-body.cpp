@@ -1,4 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/function-body.C by dg2lit.py
+// XFAIL: *
+// clang: needs the token reflection functions (T7-REC).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // project extension X1 — function_body_of(f) is a reflection of the function body; body_tokens_of gives its compound-statement with the braces

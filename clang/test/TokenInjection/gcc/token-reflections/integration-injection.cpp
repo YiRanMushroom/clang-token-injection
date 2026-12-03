@@ -1,4 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/integration-injection.C by dg2lit.py
+// XFAIL: *
+// clang: needs the token reflection functions (T7-REC).
 // REQUIRES: token-injection-run
 // RUN: %clangxx -std=c++26 -freflection -ftoken-injection -ftoken-reflections -fproc-macro %s -o %t
 // RUN: %t

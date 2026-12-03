@@ -1,4 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/class-key.C by dg2lit.py
+// XFAIL: *
+// clang: needs the token reflection functions (T7-REC).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // project extension X1 — class_key_of(class definition): the class-key the definition was written with

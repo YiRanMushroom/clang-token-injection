@@ -1,4 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-inject-module-neg.C by dg2lit.py
+// XFAIL: *
+// clang: needs queue_injection and the rejection of module and import declarations (T1-INJECT, T1-MODDECL).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Tokens produced by metaprogramming cannot change the module structure of

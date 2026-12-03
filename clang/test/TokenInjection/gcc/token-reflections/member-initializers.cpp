@@ -1,4 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/member-initializers.C by dg2lit.py
+// XFAIL: *
+// clang: needs the token reflection functions (T7-REC).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // project extension X1 — member_initializers_of(body): one (what is initialized, initializer tokens) pair per mem-initializer, in source order

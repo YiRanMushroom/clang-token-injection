@@ -1,4 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-8_a.C, tokseq-8_b.C by dg2lit.py
+// XFAIL: *
+// clang: needs decorators and the token reflection functions (T4-DEC, T7-REC).
 // RUN: rm -rf %t
 // RUN: split-file --leading-lines %s %t
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -emit-module-interface -verify %t/tokseq-8_a.cppm -o %t/sb8.pcm

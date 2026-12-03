@@ -1,4 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/class-definition-neg.C by dg2lit.py
+// XFAIL: *
+// clang: needs the token reflection functions (T7-REC).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // project extension X1 — class_definition_of throws for classes without a written definition and for non-classes; member_specification_tokens_of throws for anything but a class definition
