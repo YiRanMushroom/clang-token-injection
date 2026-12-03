@@ -4,8 +4,12 @@
 
 void use(int);
 
+#if __cplusplus < 201103L
+// expected-no-diagnostics
+#endif
+
 void f() {
-  const int a = 1; // expected-note {{here}}
+  const int a = 1;
 
 #if __cplusplus >= 201103L
   constexpr int arr[3] = {1, 2, 3}; // expected-note 2{{here}}
@@ -57,9 +61,9 @@ void f() {
 
       // comma expression
       use((i, a));
-      // FIXME: This is not an odr-use because it is a discarded-value
-      // expression applied to an expression whose potential result is 'a'.
-      use((a, a)); // expected-error {{reference to local variable}}
+      // Not an odr-use: the left operand is a discarded-value expression
+      // whose potential result is 'a' ([basic.def.odr]p5, CWG712).
+      use((a, a));
 
       // (and combinations thereof)
       use(a ? (i, a) : a);

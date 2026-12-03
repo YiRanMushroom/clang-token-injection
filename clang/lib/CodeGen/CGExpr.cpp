@@ -3707,7 +3707,12 @@ LValue CodeGenFunction::EmitDeclRefLValue(const DeclRefExpr *E) {
     // we're not permitted to emit a reference to it in general, and it might
     // not be captured if capture would be necessary for a use. Emit the
     // constant value directly instead.
-    if (E->isNonOdrUse() == NOUR_Constant &&
+    // A discarded-value expression naming a constant variable is not an
+    // odr-use either (Sema marks only variables usable in constant
+    // expressions as NOUR_Discarded); its value is not read, but its address
+    // is still formed.
+    if ((E->isNonOdrUse() == NOUR_Constant ||
+         E->isNonOdrUse() == NOUR_Discarded) &&
         (VD->getType()->isReferenceType() ||
          !canEmitSpuriousReferenceToVariable(*this, E, VD))) {
       VD->getAnyInitializer(VD);
