@@ -148,10 +148,13 @@ bool meta::getTemplateArgumentsFromDecl(
   return false;
 }
 
-/// An lvalue designating the complete object or function \p D.
+/// An lvalue designating the complete object or function \p D, in the form
+/// the classic evaluator gives the lvalue \p D (canonical declaration, empty
+/// path), so that it profiles, and thereby uniques, like reflect_object(D).
 static APValue makeDeclLValue(const ValueDecl *D) {
   return APValue(APValue::LValueBase(D), CharUnits::Zero(),
-                 APValue::NoLValuePath());
+                 ArrayRef<APValue::LValuePathEntry>(),
+                 /*OnePastTheEnd=*/false);
 }
 
 /// The reflection of the constant template argument whose value or referent
