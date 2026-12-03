@@ -174,6 +174,9 @@ static bool pushPointer(InterpState &S, const APValue &V) {
   return false;
 }
 
+static bool pushLValue(InterpState &S, CodePtr OpPC, const APValue &V,
+                       SourceLocation Loc);
+
 //===----------------------------------------------------------------------===//
 // R10C: metafunction errors thrown as std::meta::exception (P3560)
 //===----------------------------------------------------------------------===//
@@ -287,7 +290,16 @@ bool clang::interp::InterpretMetaBuiltin(InterpState &S, CodePtr OpPC,
   if (Ctx.ExceptionsEnabled && !S.checkingPotentialConstantExpression())
     MetaCtx.setThrowFailures();
   APValue Result;
-  if (!meta::evaluate(BuiltinID, MetaCtx, Args, Result)) {
+  bool Ok;
+  {
+    // The core may call into Sema, whose evaluations (of template arguments,
+    // of initializers it instantiates) start new evaluation IDs on this
+    // Context without restoring them; this evaluation's later allocations
+    // must keep its own ID.
+    EvalIDScope Scope(S.getContext());
+    Ok = meta::evaluate(BuiltinID, MetaCtx, Args, Result);
+  }
+  if (!Ok) {
     if (const PartialDiagnostic *Failure = MetaCtx.getThrownFailure())
       return throwMetaFailure(S, OpPC, MetaCtx, *Failure);
     return false;
@@ -310,7 +322,15 @@ bool clang::interp::InterpretMetaBuiltin(InterpState &S, CodePtr OpPC,
       Pushed = true;
       break;
     case PT_Ptr:
-      Pushed = pushPointer(S, Result);
+      Pushed = pushLValue(S, OpPC, Result, Call->getExprLoc());
+      break;
+    case PT_MemberPtr:
+      // G6: extract of a pointer to member.
+      if (Result.isMemberPointer() && Result.getMemberPointerPath().empty()) {
+        S.Stk.push<MemberPointer>(
+            MemberPointer(Result.getMemberPointerDecl()));
+        Pushed = true;
+      }
       break;
     default:
       if (isIntegerType(*RetT)) {
@@ -332,6 +352,89 @@ bool clang::interp::InterpretMetaBuiltin(InterpState &S, CodePtr OpPC,
 //===----------------------------------------------------------------------===//
 // G6: class values (APValue <-> Pointer)
 //===----------------------------------------------------------------------===//
+
+/// Pushes the VM pointer for the lvalue \p V the core produced (pointer and
+/// reference results, extract): null, a string literal, a function, or an
+/// object of static storage duration (a variable, a template parameter
+/// object, a lifetime-extended temporary) with a path into its subobjects,
+/// walked with the interpreter's own operations. A variable or template
+/// parameter object the program has not created or initialized yet is
+/// created by a nested evaluation of an expression designating it, as the
+/// compiler does for a reference to it.
+static bool pushLValue(InterpState &S, CodePtr OpPC, const APValue &V,
+                       SourceLocation Loc) {
+  if (V.isNullPointer()) {
+    S.Stk.push<Pointer>();
+    return true;
+  }
+  APValue::LValueBase Base = V.getLValueBase();
+  const auto *E = Base.dyn_cast<const Expr *>();
+  if (isa_and_present<StringLiteral>(E))
+    return pushPointer(S, V);
+  if (!V.hasLValuePath())
+    return false;
+  const ValueDecl *VD = Base.dyn_cast<const ValueDecl *>();
+  if (const auto *FD = dyn_cast_if_present<FunctionDecl>(VD)) {
+    const Function *F = S.getContext().getOrCreateFunction(FD);
+    if (!F || !V.getLValuePath().empty())
+      return false;
+    S.Stk.push<Pointer>(F);
+    return true;
+  }
+  if (!VD && !E)
+    return false;
+
+  auto Lookup = [&]() { return VD ? S.P.getGlobal(VD) : S.P.getGlobal(E); };
+  UnsignedOrNone Index = Lookup();
+  if (VD && (!Index || !S.P.isGlobalInitialized(*Index))) {
+    ASTContext &AC = S.getASTContext();
+    auto *OVE = new (AC) OpaqueValueExpr(Loc, VD->getType(), VK_LValue);
+    APValue BaseLV(Base, CharUnits::Zero(),
+                   ArrayRef<APValue::LValuePathEntry>(),
+                   /*OnePastTheEnd=*/false);
+    APValue Ignored;
+    if (!evaluateNested(S, ConstantExpr::Create(AC, OVE, BaseLV),
+                        ConstantExprKind::Normal, Ignored))
+      return false;
+    Index = Lookup();
+  }
+  if (!Index)
+    return false;
+
+  S.Stk.push<Pointer>(S.P.getPtrGlobal(*Index));
+  QualType T = VD ? VD->getType() : E->getType();
+  for (const APValue::LValuePathEntry &Entry : V.getLValuePath()) {
+    if (const ArrayType *AT = T->getAsArrayTypeUnsafe()) {
+      using IndexT = PrimConv<PT_Uint64>::T;
+      S.Stk.push<IndexT>(IndexT::from(Entry.getAsArrayIndex()));
+      if (!ArrayElemPtrPop<PT_Uint64>(S, OpPC))
+        return false;
+      T = AT->getElementType();
+      continue;
+    }
+    const RecordDecl *RD = T->getAsRecordDecl();
+    const Record *R = RD ? S.getContext().getRecord(RD) : nullptr;
+    if (!R)
+      return false;
+    const Decl *D = Entry.getAsBaseOrMember().getPointer();
+    if (const auto *FD = dyn_cast<FieldDecl>(D)) {
+      const Record::Field *F = R->getField(FD);
+      if (!F || !GetPtrFieldPop(S, OpPC, F->Offset))
+        return false;
+      T = FD->getType();
+      continue;
+    }
+    const auto *BD = cast<CXXRecordDecl>(D);
+    if (const Record::Base *B = R->getBaseOrNull(BD)) {
+      if (!GetPtrBasePop(S, OpPC, B->Offset, /*NullOK=*/false))
+        return false;
+    } else if (!GetPtrVirtBasePop(S, OpPC, BD)) {
+      return false;
+    }
+    T = S.getASTContext().getCanonicalTagType(BD);
+  }
+  return true;
+}
 
 //===----------------------------------------------------------------------===//
 // G6-NESTED: evaluations nested in a running evaluation
