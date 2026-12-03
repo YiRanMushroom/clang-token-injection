@@ -25,5 +25,24 @@ def err_ti_option_not_in_objc : Error<
 def err_ti_test_hook_failed : Error<"token injection test hook: %0">;
 def note_ti_test_hook : Note<"token injection test hook: %0">;
 
+// Native macro libraries (the texts of the GCC implementation).
+def err_native_library_load : Error<
+  "cannot load native macro library: %0">;
+def err_native_library_not_found : Error<
+  "native macro library '%0' ('%1') not found">;
+def note_native_library_searched : Note<"searched: %0">;
+def note_native_library_no_dirs : Note<
+  "no directory was searched; use '-fnative-macro-path='">;
+def err_native_library_bad_name : Error<
+  "'%0' is not a native macro library name (a name like 'mymacros', which is "
+  "looked up as '%1')">;
+def err_native_no_library : Error<
+  "%0: no native macro library is loaded; use '-fnative-macro-lib=' or "
+  "'std::meta::require_native_library'">;
+def err_native_symbol_not_found : Error<
+  "%0: %1 (symbol '%2') is not defined in %select{the native macro libraries "
+  "required by 'std::meta::require_native_library' or imported modules|"
+  "a library given with '-fnative-macro-lib='}3">;
+
 } // end of CategoryName
 } // end of Component

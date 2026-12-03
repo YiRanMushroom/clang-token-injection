@@ -37,6 +37,33 @@ class TokenInjectionTestBuiltin<string name, string prototype,
   let Attributes = !listconcat([NoThrow, Constexpr], Attrs);
 }
 
+// Native macro libraries. Both are replaced when they are checked, without
+// evaluation.
+
+// int __builtin_ti_test_native_require("name"): finds the native macro
+// library name in the -fnative-macro-path= directories and loads it, now;
+// replaced by 1.
+def TITestNativeRequire : TokenInjectionTestBuiltin<"native_require",
+                                                    "int(...)",
+                                                    [CustomTypeChecking]>;
+
+// const char *__builtin_ti_test_native_call_text(fn, "argument"): looks fn up
+// in the loaded native macro libraries and calls it with the text interface
+// (std::meta::native_result fn(const char *)), now; replaced by a string
+// literal holding the text it returns.
+def TITestNativeCallText : TokenInjectionTestBuiltin<"native_call_text",
+                                                     "char const*(...)",
+                                                     [CustomTypeChecking]>;
+
+// const char *__builtin_ti_test_native_call_seq(fn, "tokens"): calls the
+// structured native function fn (tin_result fn(const tin_api *, tin_seq,
+// tin_seq *)) with the tokens of the text, now; replaced by a string literal
+// printing the tokens it returns. Declared here so that the native session
+// (NAT-SESSION) needs no new builtin; until then it is diagnosed.
+def TITestNativeCallSeq : TokenInjectionTestBuiltin<"native_call_seq",
+                                                    "char const*(...)",
+                                                    [CustomTypeChecking]>;
+
 // int __builtin_ti_test_count(int key): increments the evaluation counter for
 // key and returns its new value.
 def TITestCount : TokenInjectionTestBuiltin<"count", "int(int)">;

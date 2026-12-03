@@ -17,14 +17,25 @@
 
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBase.h"
+#include <memory>
 
 namespace clang {
+class NativeMacroLibraries;
 class CallExpr;
 
 class SemaTokenInjection : public SemaBase {
+  /// The test-only builtins of native macro libraries
+  /// (NativeMacroLibraries.cpp).
+  ExprResult CheckNativeTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
+
+  std::unique_ptr<NativeMacroLibraries> NativeLibs;
+
 public:
   SemaTokenInjection(Sema &S);
   ~SemaTokenInjection();
+
+  /// The native macro libraries of this compilation, created on first use.
+  NativeMacroLibraries &nativeLibraries();
 
   /// Checks a call of a token injection builtin (including the test-only
   /// ones); called from Sema::CheckBuiltinFunctionCall after the checks of
