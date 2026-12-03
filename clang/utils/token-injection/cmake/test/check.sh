@@ -15,7 +15,7 @@ ninja -C "$work" >"$work.build1.log"
 out=$("$work/app")
 [ "$out" = ABC ] || { echo "FAIL: app printed '$out', expected ABC"; exit 1; }
 
-cmake -B "$work" -DSUFFIX='!' >>"$work.configure.log"
+cmake -S "$src" -B "$work" -DSUFFIX='!' >>"$work.configure.log"
 ninja -C "$work" >"$work.build2.log"
 grep -q 'main.cpp' "$work.build2.log" ||
   { echo "FAIL: app was not recompiled after the library changed"; exit 1; }
