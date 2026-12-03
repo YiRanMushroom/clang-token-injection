@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "TemplateArgumentHasher.h"
+#include "clang/AST/Reflection.h"
 #include "clang/AST/APValue.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclCXX.h"
@@ -97,6 +98,13 @@ void TemplateArgumentHasher::AddStructuralValue(const APValue &Value) {
   // It may be difficult to handle such cases.
 
   if (Kind == APValue::LValue || Kind == APValue::MemberPointer) {
+    return;
+  }
+
+  // A reflection (P2996) designates its entity by pointer as well: only its
+  // kind is stable across compiler invocations.
+  if (Kind == APValue::Reflection) {
+    AddInteger(llvm::to_underlying(Value.getReflection().getKind()));
     return;
   }
 
