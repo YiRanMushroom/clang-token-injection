@@ -439,6 +439,8 @@ bool meta::gatherMembers(MetaContext &Ctx, ReflectionValue R, MemberQuery Q,
     return G.enumerators();
   case MemberQuery::TemplateArguments:
     return G.templateArguments();
+  case MemberQuery::Parameters:
+    return gatherParameters(Ctx, R, Out);
   case MemberQuery::Members:
   case MemberQuery::Bases:
   case MemberQuery::StaticDataMembers:
@@ -463,6 +465,7 @@ bool meta::gatherMembers(MetaContext &Ctx, ReflectionValue R, MemberQuery Q,
     return G.bases(*Sema) && G.members(*Sema, 2);
   case MemberQuery::Enumerators:
   case MemberQuery::TemplateArguments:
+  case MemberQuery::Parameters:
     break;
   }
   llvm_unreachable("handled above");
