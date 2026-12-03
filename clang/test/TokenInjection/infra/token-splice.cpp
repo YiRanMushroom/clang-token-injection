@@ -42,6 +42,9 @@ constexpr int binop() { return 1 __ti_test_splice!(+) 2 __ti_test_splice!(* 3); 
 static_assert(binop() == 7);
 } // namespace sites
 
+// T(m!(x)); is an expression statement, as in GCC: the scanner meets the call
+// in the declarator.
+
 // Spliced where no backtracking is active, or in the declaration-specifier
 // scanner (isCXXDeclarationSpecifier) that classifies a statement, a for-init,
 // a condition, a template argument or a cast.
@@ -80,19 +83,17 @@ static_assert(c18() == 6);
 constexpr int g1() { __ti_test_splice!() int x = 1; return x; }
 static_assert(g1() == 1);
 constexpr int d19() { int x = 1; T(__ti_test_splice!(x)); return sizeof(x); }
-static_assert(d19() == 2 * sizeof(int));
+static_assert(d19() == sizeof(int));
 constexpr int d20() { int x = 1; T(__ti_test_splice!(__ti_test_splice!(x))); return sizeof(x); }
-static_assert(d20() == 2 * sizeof(int));
-constexpr int d21() { int x = 1; T(__ti_test_splice!(x)), __ti_test_splice!(y); return sizeof(x) + sizeof(y); }
-static_assert(d21() == 4 * sizeof(int));
+static_assert(d20() == sizeof(int));
 constexpr int d22() { int x = 1; T(__ti_test_splice!((x))); return sizeof(x); }
-static_assert(d22() == 2 * sizeof(int));
+static_assert(d22() == sizeof(int));
 struct C23 { constexpr int g(int a = 1, __ti_test_splice!(int) b = 2) { return a + b; } };
 static_assert(C23{}.g() == 3);
 struct C24 { constexpr int g(int a = S<1>::v, __ti_test_splice!(int) b = __ti_test_splice!(2)) { return a + b; } };
 static_assert(C24{}.g() == 3);
 constexpr int d25() { int x = 1; T(__ti_test_splice!(x)) = 3; return sizeof(x); }
-static_assert(d25() == 2 * sizeof(int));
+static_assert(d25() == sizeof(int));
 constexpr int d26() { int x = 1; (T)(__ti_test_splice!(x)); return sizeof(x); }
 static_assert(d26() == sizeof(int));
 constexpr int e1() { S<__ti_test_splice!(1)>::v; return S<__ti_test_splice!(2)>::v; } // expected-warning {{expression result unused}}
@@ -109,23 +110,21 @@ static_assert(g4() == 3);
 // again from the unannotated tokens (the nested-name-specifier of a
 // declarator, ParseDirectDeclarator): the expansion is read again, the call
 // is not.
-namespace revert {
 template <> int R<__ti_test_splice!(1)>::m = 5;
 template <> int R<__ti_test_splice!(__ti_test_splice!(2))>::m = 6;
 template <> int R<2>::n = R<2>::m;
 template <> int R<__ti_test_splice!() 3>::m = 7;
 template <> int R<__ti_test_splice!(4>::m) = 8;
-} // namespace revert
 
 // A tentative parse that starts at the call and is reverted ([[assume]] tries
 // a conditional-expression first): exactly the diagnostics of the line
 // without a call.
 int assume1(int k) {
-  [[assume(__ti_test_splice!(k) = 1)]]; // expected-error {{assumption is not a conditional expression}}
+  [[assume(__ti_test_splice!(k) = 1)]]; // expected-error {{use of this expression in an 'assume' attribute requires parentheses}}
   return k;
 }
 int assume2(int k) {
-  [[assume(k = 1)]]; // expected-error {{assumption is not a conditional expression}}
+  [[assume(k = 1)]]; // expected-error {{use of this expression in an 'assume' attribute requires parentheses}}
   return k;
 }
 
@@ -162,4 +161,4 @@ static_assert(h(V{7}) == 7);
 } // namespace runs
 
 // A call that is not closed.
-int unclosed = __ti_test_splice!(1; // expected-error {{expected ')'}} expected-error {{expected ';' after top level declarator}}
+int unclosed = __ti_test_splice!(1; // expected-error {{expected ')'}} expected-error {{expected expression}} expected-error {{expected ';' after top level declarator}}

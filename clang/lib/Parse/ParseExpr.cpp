@@ -316,20 +316,21 @@ bool Parser::isFoldOperator(tok::TokenKind Kind) const {
 
 ExprResult
 Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
-  prec::Level NextTokPrec = getBinOpPrecedence(Tok.getKind(),
-                                               GreaterThanIsOperator,
-                                               getLangOpts().CPlusPlus11);
+  // The precedence of the current token as a binary operator, after an
+  // operand. A raw-token macro call there is spliced first: its expansion may
+  // start with the operator.
+  auto OperatorPrecedence = [this] {
+    while (TokenInjection->trySpliceMacroCall(
+        TokenInjectionParser::MacroCallSite::BinaryOperator))
+      ;
+    return getBinOpPrecedence(Tok.getKind(), GreaterThanIsOperator,
+                              getLangOpts().CPlusPlus11);
+  };
+  prec::Level NextTokPrec = OperatorPrecedence();
   SourceLocation ColonLoc;
 
   auto SavedType = PreferredType;
   while (true) {
-    // A raw-token macro call where a binary operator may be.
-    if (TokenInjection->trySpliceMacroCall(
-            TokenInjectionParser::MacroCallSite::BinaryOperator)) {
-      NextTokPrec = getBinOpPrecedence(Tok.getKind(), GreaterThanIsOperator,
-                                       getLangOpts().CPlusPlus11);
-      continue;
-    }
     // Every iteration may rely on a preferred type for the whole expression.
     PreferredType = SavedType;
     // If this token has a lower precedence than we are allowed to parse (e.g.
@@ -494,8 +495,7 @@ Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
     // Remember the precedence of this operator and get the precedence of the
     // operator immediately to the right of the RHS.
     prec::Level ThisPrec = NextTokPrec;
-    NextTokPrec = getBinOpPrecedence(Tok.getKind(), GreaterThanIsOperator,
-                                     getLangOpts().CPlusPlus11);
+    NextTokPrec = OperatorPrecedence();
 
     // Assignment and conditional expressions are right-associative.
     bool isRightAssoc = ThisPrec == prec::Conditional ||
@@ -523,8 +523,7 @@ Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
         LHS = ExprError();
       }
 
-      NextTokPrec = getBinOpPrecedence(Tok.getKind(), GreaterThanIsOperator,
-                                       getLangOpts().CPlusPlus11);
+      NextTokPrec = OperatorPrecedence();
     }
 
     if (!RHS.isInvalid() && RHSIsInitList) {
