@@ -15,6 +15,7 @@
 #ifndef LLVM_CLANG_SEMA_SEMATOKENINJECTION_H
 #define LLVM_CLANG_SEMA_SEMATOKENINJECTION_H
 
+#include "clang/Basic/SourceLocation.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBase.h"
 #include <memory>
@@ -22,6 +23,9 @@
 namespace clang {
 class NativeMacroLibraries;
 class CallExpr;
+namespace sema {
+class TokenInjectionHandler;
+} // namespace sema
 
 class SemaTokenInjection : public SemaBase {
   /// The test-only builtins of native macro libraries
@@ -41,6 +45,23 @@ public:
   /// ones); called from Sema::CheckBuiltinFunctionCall after the checks of
   /// integer-constant arguments.
   ExprResult CheckBuiltinFunctionCall(unsigned BuiltinID, CallExpr *TheCall);
+
+  /// The parser, which parses injected tokens. Set by the parser for its
+  /// lifetime; null without a parser (AST input, after the parser is gone).
+  sema::TokenInjectionHandler *getTokenInjectionHandler() const {
+    return Handler;
+  }
+  void setTokenInjectionHandler(sema::TokenInjectionHandler *H) { Handler = H; }
+
+  /// Returns the parser, or diagnoses at \p Loc that no parser is available
+  /// and returns null.
+  sema::TokenInjectionHandler *requireTokenInjectionHandler(SourceLocation Loc);
+
+private:
+  /// The test-only builtins that parse tokens (SemaTokenInjectionTest.cpp).
+  ExprResult CheckParseTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
+
+  sema::TokenInjectionHandler *Handler = nullptr;
 };
 
 } // namespace clang
