@@ -10,6 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "SemaMetaImpl.h"
 #include "TypeLocBuilder.h"
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
@@ -2926,11 +2927,23 @@ BaseResult Sema::ActOnBaseSpecifier(Decl *classdecl, SourceRange SpecifierRange,
   // We haven't yet attached the base specifiers.
   Class->setIsParsingBaseSpecifiers();
 
-  // We do not support any C++11 attributes on base-specifiers yet.
-  // Diagnose any attributes we see.
+  // C++26 annotations (P3394) appertain to the base-specifier; no other
+  // C++11 attribute is supported on base-specifiers yet. Diagnose those.
+  SmallVector<const Attr *, 2> Annotations;
   for (const ParsedAttr &AL : Attributes) {
     if (AL.isInvalid() || AL.getKind() == ParsedAttr::IgnoredAttribute)
       continue;
+    if (AL.getKind() == ParsedAttr::AT_CXX26Annotation) {
+      // The annotations belong to the pattern of a pack expansion
+      // ([temp.variadic]); elsewhere a pack in them is unexpanded.
+      Expr *E = AL.getArgAsExpr(0);
+      if (EllipsisLoc.isInvalid() &&
+          DiagnoseUnexpandedParameterPack(E, UPPC_Expression))
+        continue;
+      if (CXX26AnnotationAttr *A = buildCXX26AnnotationAttr(*this, E, AL))
+        Annotations.push_back(A);
+      continue;
+    }
     if (AL.getKind() == ParsedAttr::UnknownAttribute)
       DiagnoseUnknownAttribute(AL);
     else
@@ -2956,8 +2969,10 @@ BaseResult Sema::ActOnBaseSpecifier(Decl *classdecl, SourceRange SpecifierRange,
 
   if (CXXBaseSpecifier *BaseSpec = CheckBaseSpecifier(Class, SpecifierRange,
                                                       Virtual, Access, TInfo,
-                                                      EllipsisLoc))
+                                                      EllipsisLoc)) {
+    BaseSpec->setAttrs(Context, Annotations);
     return BaseSpec;
+  }
 
   Class->setInvalidDecl();
   return true;
