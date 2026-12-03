@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/ComparisonCategories.h"
@@ -506,6 +507,33 @@ UnresolvedLookupExpr *UnresolvedLookupExpr::CreateEmpty(
   void *Mem = Context.Allocate(Size, alignof(UnresolvedLookupExpr));
   return new (Mem)
       UnresolvedLookupExpr(EmptyShell(), NumResults, HasTemplateKWAndArgsInfo);
+}
+
+// (Out of line: an operand '&[: r :]' is not parenthesized, so the
+// member-pointer form looks through C++26 splice nodes, not parentheses.)
+OverloadExpr::FindResult OverloadExpr::find(Expr *E) {
+  assert(E->getType()->isSpecificBuiltinType(BuiltinType::Overload));
+
+  FindResult Result;
+  bool HasParen = isa<ParenExpr>(E);
+
+  E = E->IgnoreParens();
+  if (isa<UnaryOperator>(E)) {
+    assert(cast<UnaryOperator>(E)->getOpcode() == UO_AddrOf);
+    E = cast<UnaryOperator>(E)->getSubExpr();
+    auto *Ovl = cast<OverloadExpr>(E->IgnoreParens());
+
+    Result.HasFormOfMemberPointer =
+        (IgnoreExprNodes(E, IgnoreSplicesSingleStep) == Ovl &&
+         Ovl->getQualifier());
+    Result.IsAddressOfOperand = true;
+    Result.IsAddressOfOperandWithParen = HasParen;
+    Result.Expression = Ovl;
+  } else {
+    Result.Expression = cast<OverloadExpr>(E);
+  }
+
+  return Result;
 }
 
 OverloadExpr::OverloadExpr(StmtClass SC, const ASTContext &Context,

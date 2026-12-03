@@ -13858,9 +13858,14 @@ ExprResult TreeTransform<Derived>::TransformCXXReflectExpr(CXXReflectExpr *E) {
   case CXXReflectExpr::OperandKind::DependentExpr: {
     Expr *Op = E->getDependentOperand();
     ExprResult NewOp;
+    // A name is the operand of '^^' as of '&': a non-static member is named,
+    // not accessed through an implicit 'this'.
     if (auto *DRE = dyn_cast<DependentScopeDeclRefExpr>(Op))
       NewOp = getDerived().TransformDependentScopeDeclRefExpr(
           DRE, /*IsAddressOfOperand=*/true, /*RecoveryTSI=*/nullptr);
+    else if (auto *ULE = dyn_cast<UnresolvedLookupExpr>(Op))
+      NewOp = getDerived().TransformUnresolvedLookupExpr(
+          ULE, /*IsAddressOfOperand=*/true);
     else
       NewOp = getDerived().TransformExpr(Op);
     if (NewOp.isInvalid())
@@ -13910,6 +13915,19 @@ TreeTransform<Derived>::TransformSpliceSpecifier(SpliceSpecifier *Splice) {
 
 template <typename Derived>
 ExprResult TreeTransform<Derived>::TransformCXXSpliceExpr(CXXSpliceExpr *E) {
+  // A synthetic node (-fsplice-wrap-stress) is rebuilt around its transformed
+  // semantic form; a written splice is built again from its splice-specifier
+  // (re-evaluated, so that a reflection of a local entity designates its
+  // instantiation).
+  if (E->isSynthetic()) {
+    ExprResult Semantic = getDerived().TransformExpr(E->getSemanticExpr());
+    if (Semantic.isInvalid())
+      return ExprError();
+    if (!getDerived().AlwaysRebuild() &&
+        Semantic.get() == E->getSemanticExpr())
+      return E;
+    return getSema().Reflection().RebuildSplice(E, Semantic.get());
+  }
   SpliceSpecifier *Splice = getDerived().TransformSpliceSpecifier(E->getSplice());
   if (!Splice)
     return ExprError();

@@ -25,6 +25,7 @@
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCodeCompletion.h"
+#include "clang/Sema/SemaReflection.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/ErrorHandling.h"
 #include <numeric>
@@ -659,6 +660,7 @@ ExprResult Parser::tryParseCXXIdExpression(CXXScopeSpec &SS,
 
   // Might be a pack index expression!
   E = tryParseCXXPackIndexingExpression(E);
+  E = Actions.Reflection().ActOnSpliceWrapStress(E);
 
   if (!E.isInvalid() && !E.isUnset() && Tok.is(tok::less))
     checkPotentialAngleBracket(E);

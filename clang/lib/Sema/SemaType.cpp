@@ -10299,6 +10299,16 @@ QualType Sema::getDecltypeForExpr(Expr *E) {
   if (E->isTypeDependent())
     return Context.DependentTy;
 
+  // C++26 [dcl.type.decltype]: for an unparenthesized splice-expression, the
+  // type of the entity, object or value designated (a member splice is a
+  // class member access, handled below through its semantic form).
+  if (const auto *Splice = dyn_cast<CXXSpliceBaseExpr>(IDExpr)) {
+    IDExpr = Splice->getSemanticExpr();
+    if (!Splice->isSynthetic() && isa<CXXSpliceExpr>(Splice) &&
+        isa<ConstantExpr>(IDExpr))
+      return IDExpr->getType();
+  }
+
   // C++11 [dcl.type.simple]p4:
   //   The type denoted by decltype(e) is defined as follows:
 
