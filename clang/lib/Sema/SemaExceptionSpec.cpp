@@ -1264,6 +1264,10 @@ CanThrowResult Sema::canThrow(const Stmt *S) {
   case Stmt::UnresolvedSYCLKernelCallStmtClass:
     return CT_Dependent;
 
+  // Only in dependent code; what is injected is not known yet.
+  case Stmt::InjectedTokensStmtClass:
+    return CT_Dependent;
+
     // ObjC message sends are like function calls, but never have exception
     // specs.
   case Expr::ObjCMessageExprClass:
@@ -1399,6 +1403,7 @@ CanThrowResult Sema::canThrow(const Stmt *S) {
   case Expr::CXXPseudoDestructorExprClass:
   case Expr::CXXReflectExprClass:
   case Expr::CXXScalarValueInitExprClass:
+  case Expr::CXXTokenSequenceExprClass:
   case Expr::CXXThisExprClass:
   case Expr::CXXUuidofExprClass:
   case Expr::CharacterLiteralClass:

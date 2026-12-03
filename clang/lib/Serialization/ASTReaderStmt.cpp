@@ -34,6 +34,7 @@
 #include "clang/AST/StmtObjC.h"
 #include "clang/AST/StmtOpenMP.h"
 #include "clang/AST/StmtSYCL.h"
+#include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/StmtVisitor.h"
 #include "clang/AST/TemplateBase.h"
 #include "clang/AST/Type.h"
@@ -558,6 +559,79 @@ void ASTStmtReader::VisitCXXReflectExpr(CXXReflectExpr *E) {
     E->DependentOperand = Record.readSubExpr();
     break;
   }
+}
+
+// Token injection.
+
+// The tokens of a token injection node (see writeTokens in ASTWriterStmt.cpp).
+// Adapted from brevzin/llvm-project, branch compiler-explorer/barry, commit
+// 954c3daea842, clang/lib/Serialization/ASTReaderStmt.cpp:531-563.
+static const TokenSequence *readTokens(ASTRecordReader &Record) {
+  ASTContext &Ctx = Record.getContext();
+  const SourceManager &SM = Ctx.getSourceManager();
+  SmallVector<Token, 16> Toks(Record.readInt());
+  for (Token &T : Toks) {
+    T.startToken();
+    T.setLocation(Record.readSourceLocation());
+    T.setKind(static_cast<tok::TokenKind>(Record.readInt()));
+    T.setFlag(static_cast<Token::TokenFlags>(Record.readInt()));
+    if (T.isAnnotation()) {
+      T.setAnnotationEndLoc(Record.readSourceLocation());
+      T.setAnnotationValue(nullptr);
+      continue;
+    }
+    T.setLength(Record.readInt());
+    IdentifierInfo *II = Record.readIdentifier();
+    if (T.isLiteral()) {
+      // The literal data is wherever the token was spelled.
+      bool Invalid = false;
+      const char *Data =
+          SM.getCharacterData(SM.getSpellingLoc(T.getLocation()), &Invalid);
+      if (!Invalid)
+        T.setLiteralData(Data);
+    } else if (II) {
+      T.setIdentifierInfo(II);
+    }
+  }
+  return TokenSequence::create(Ctx, Toks);
+}
+
+void ASTStmtReader::VisitInjectedTokensStmt(InjectedTokensStmt *S) {
+  VisitStmt(S);
+  unsigned NumBindings = Record.readInt();
+  unsigned NumFrames = Record.readInt();
+  assert(NumBindings == S->NumBindings && NumFrames == S->NumFrames &&
+         "wrong number of bindings or frames");
+  (void)NumBindings;
+  (void)NumFrames;
+  S->Form = static_cast<InjectedTokensForm>(Record.readInt());
+  S->Range = readSourceRange();
+  S->Context = cast_or_null<DeclContext>(readDecl());
+  S->Generator = Record.readSubStmt();
+  S->Tokens = readTokens(Record);
+  for (InjectedTokensFrame &F : S->getTrailingObjects<InjectedTokensFrame>(
+           S->NumFrames)) {
+    F.NumBindings = Record.readInt();
+    F.Flags = Record.readInt();
+  }
+  for (InjectedTokensBinding &B :
+       S->getTrailingObjects<InjectedTokensBinding>(S->NumBindings)) {
+    B.Decl = readDeclAs<NamedDecl>();
+    B.Kind = static_cast<InjectedTokensBindingKind>(Record.readInt());
+  }
+}
+
+void ASTStmtReader::VisitCXXTokenSequenceExpr(CXXTokenSequenceExpr *E) {
+  VisitExpr(E);
+  unsigned NumInterpolations = Record.readInt();
+  assert(NumInterpolations == E->NumInterpolations &&
+         "wrong number of interpolations");
+  (void)NumInterpolations;
+  E->OperatorLoc = readSourceLocation();
+  E->BraceRange = readSourceRange();
+  E->Tokens = readTokens(Record);
+  for (Stmt *&Child : E->getTrailingObjects(E->NumInterpolations))
+    Child = Record.readSubExpr();
 }
 
 void ASTStmtReader::VisitSYCLKernelCallStmt(SYCLKernelCallStmt *S) {
@@ -4724,6 +4798,17 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
       S = CXXReflectExpr::CreateEmpty(Context);
       break;
     }
+
+    case STMT_INJECTED_TOKENS:
+      S = InjectedTokensStmt::CreateEmpty(
+          Context, Record[ASTStmtReader::NumStmtFields],
+          Record[ASTStmtReader::NumStmtFields + 1]);
+      break;
+
+    case EXPR_TOKEN_SEQUENCE:
+      S = CXXTokenSequenceExpr::CreateEmpty(
+          Context, Record[ASTStmtReader::NumExprFields]);
+      break;
     }
 
     // We hit a STMT_STOP, so we're done with this expression.

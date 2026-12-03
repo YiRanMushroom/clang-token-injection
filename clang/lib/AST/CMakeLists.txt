@@ -144,6 +144,7 @@ add_clang_library(clangAST
   StmtOpenMP.cpp
   StmtPrinter.cpp
   StmtProfile.cpp
+  StmtTokenInjection.cpp
   StmtViz.cpp
   TemplateBase.cpp
   TemplateName.cpp

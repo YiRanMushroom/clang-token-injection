@@ -1,0 +1,256 @@
+//===--- StmtTokenInjection.h - Token injection AST nodes -------*- C++ -*-===//
+//
+// Copyright 2026 Jump Trading LLC
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// The statement and expression nodes of token injection
+/// (clang/docs/TokenInjection.rst):
+///
+/// - InjectedTokensStmt, the placeholder left in a template for code that is
+///   injected when the template is instantiated;
+/// - CXXTokenSequenceExpr, a token sequence literal ^^{ ... }.
+///
+/// CXXTokenSequenceExpr is adapted from brevzin/llvm-project, branch
+/// compiler-explorer/barry, commit 954c3daea842,
+/// clang/include/clang/AST/ExprCXX.h:5714-5802 (the parameter bindings and
+/// the TokenSequenceData representation are not ported; the tokens are a
+/// TokenSequence, and interpolations are marked by slot tokens).
+//===----------------------------------------------------------------------===//
+
+#ifndef LLVM_CLANG_AST_STMTTOKENINJECTION_H
+#define LLVM_CLANG_AST_STMTTOKENINJECTION_H
+
+#include "clang/AST/Expr.h"
+#include "clang/AST/Stmt.h"
+#include "clang/AST/TokenSequence.h"
+#include "clang/Basic/SourceLocation.h"
+#include "llvm/Support/TrailingObjects.h"
+
+namespace clang {
+
+class ASTContext;
+class DeclContext;
+class NamedDecl;
+
+//===----------------------------------------------------------------------===//
+// InjectedTokensStmt
+//===----------------------------------------------------------------------===//
+
+/// What the tokens of an InjectedTokensStmt are parsed as.
+enum class InjectedTokensForm : unsigned {
+  /// Statements spliced into the enclosing compound statement.
+  Statements,
+  /// Member declarations of the enclosing class.
+  Members,
+  /// Declarations of the enclosing namespace.
+  NamespaceDecls,
+};
+
+/// What kind of name an InjectedTokensBinding makes visible to the injected
+/// tokens.
+enum class InjectedTokensBindingKind : unsigned {
+  /// A template parameter of the pattern; at instantiation the name stands
+  /// for the argument (a type alias, a non-type value, a template alias).
+  TemplateParameter,
+  /// A local variable, parameter or other local declaration of the pattern;
+  /// at instantiation, its instantiated declaration.
+  Local,
+  /// A structured binding of the pattern.
+  StructuredBinding,
+};
+
+/// A name visible where the placeholder was written, recorded so that the
+/// tokens parsed at instantiation can find it in the rebuilt scope chain
+/// (architecture.md 5.2, design A).
+struct InjectedTokensBinding {
+  NamedDecl *Decl;
+  InjectedTokensBindingKind Kind;
+};
+
+/// One scope of the scope chain at the placeholder, outermost first. A frame
+/// owns the next NumBindings bindings of the node.
+struct InjectedTokensFrame {
+  enum : unsigned {
+    /// A template parameter scope.
+    TemplateParams = 1u << 0,
+    /// 'break' may appear in the injected statements.
+    Break = 1u << 1,
+    /// 'continue' may appear in the injected statements.
+    Continue = 1u << 2,
+    /// The frame is the body of a 'switch' ('case' labels may appear).
+    Switch = 1u << 3,
+  };
+  unsigned NumBindings;
+  unsigned Flags;
+};
+
+/// The placeholder for tokens that are injected when the enclosing template
+/// is instantiated (architecture.md 5.3, spike S2 4.3). It occurs only in
+/// dependent code; template instantiation replaces it by the declarations or
+/// statements parsed from the tokens.
+///
+/// It holds the generator whose evaluation at instantiation produces the
+/// tokens (a consteval block or a macro call, as written; may be null when
+/// the tokens are fixed), fixed tokens (empty when the generator produces
+/// them), the bindings and scope frames needed to parse the tokens as if
+/// they were written at the placeholder, and the semantic context.
+class InjectedTokensStmt final
+    : public Stmt,
+      private llvm::TrailingObjects<InjectedTokensStmt, InjectedTokensBinding,
+                                    InjectedTokensFrame> {
+  friend class ASTStmtReader;
+  friend class ASTStmtWriter;
+  friend TrailingObjects;
+
+  InjectedTokensForm Form = InjectedTokensForm::Statements;
+  unsigned NumBindings;
+  unsigned NumFrames;
+  Stmt *Generator = nullptr;
+  const TokenSequence *Tokens = nullptr;
+  DeclContext *Context = nullptr;
+  SourceRange Range;
+
+  InjectedTokensStmt(unsigned NumBindings, unsigned NumFrames)
+      : Stmt(InjectedTokensStmtClass), NumBindings(NumBindings),
+        NumFrames(NumFrames) {}
+
+  size_t numTrailingObjects(OverloadToken<InjectedTokensBinding>) const {
+    return NumBindings;
+  }
+
+public:
+  /// \p Tokens may be null (no fixed tokens). The bindings of the frames
+  /// must add up to \p Bindings.
+  static InjectedTokensStmt *
+  Create(const ASTContext &C, InjectedTokensForm Form, SourceRange Range,
+         DeclContext *Context, Stmt *Generator, const TokenSequence *Tokens,
+         ArrayRef<InjectedTokensBinding> Bindings,
+         ArrayRef<InjectedTokensFrame> Frames);
+  static InjectedTokensStmt *CreateEmpty(const ASTContext &C,
+                                         unsigned NumBindings,
+                                         unsigned NumFrames);
+
+  InjectedTokensForm getForm() const { return Form; }
+  static StringRef getFormName(InjectedTokensForm F);
+  static StringRef getBindingKindName(InjectedTokensBindingKind K);
+
+  /// The consteval block or macro call that produces the tokens, or null.
+  Stmt *getGenerator() { return Generator; }
+  const Stmt *getGenerator() const { return Generator; }
+
+  /// The fixed tokens (never null; empty when the generator produces them).
+  const TokenSequence *getTokens() const { return Tokens; }
+
+  /// The semantic context the tokens are parsed in.
+  DeclContext *getContext() const { return Context; }
+
+  ArrayRef<InjectedTokensBinding> getBindings() const {
+    return getTrailingObjects<InjectedTokensBinding>(NumBindings);
+  }
+  ArrayRef<InjectedTokensFrame> getFrames() const {
+    return getTrailingObjects<InjectedTokensFrame>(NumFrames);
+  }
+
+  SourceLocation getBeginLoc() const LLVM_READONLY { return Range.getBegin(); }
+  SourceLocation getEndLoc() const LLVM_READONLY { return Range.getEnd(); }
+
+  child_range children() {
+    return child_range(&Generator, &Generator + (Generator ? 1 : 0));
+  }
+  const_child_range children() const {
+    return const_child_range(&Generator, &Generator + (Generator ? 1 : 0));
+  }
+
+  static bool classof(const Stmt *T) {
+    return T->getStmtClass() == InjectedTokensStmtClass;
+  }
+};
+
+//===----------------------------------------------------------------------===//
+// CXXTokenSequenceExpr
+//===----------------------------------------------------------------------===//
+
+/// A token sequence literal ^^{ tokens }.
+///
+/// The tokens are those written between the braces. Each interpolation
+/// (\(e), $name, ${e}) is one slot token in the sequence: an
+/// annot_primary_expr token without an annotation value (isInterpolationSlot);
+/// the I-th slot stands for the I-th interpolation expression, which are the
+/// children of the node. Evaluating the literal builds a new sequence with
+/// the interpolated values substituted (T1).
+class CXXTokenSequenceExpr final
+    : public Expr,
+      private llvm::TrailingObjects<CXXTokenSequenceExpr, Stmt *> {
+  friend class ASTStmtReader;
+  friend class ASTStmtWriter;
+  friend TrailingObjects;
+
+  const TokenSequence *Tokens = nullptr;
+  unsigned NumInterpolations;
+  /// The location of '^^'.
+  SourceLocation OperatorLoc;
+  /// The braces.
+  SourceRange BraceRange;
+
+  CXXTokenSequenceExpr(QualType Ty, unsigned NumInterpolations)
+      : Expr(CXXTokenSequenceExprClass, Ty, VK_PRValue, OK_Ordinary),
+        NumInterpolations(NumInterpolations) {}
+  CXXTokenSequenceExpr(EmptyShell Empty, unsigned NumInterpolations)
+      : Expr(CXXTokenSequenceExprClass, Empty),
+        NumInterpolations(NumInterpolations) {}
+
+public:
+  /// \p Ty is the type of the literal (std::meta::token_sequence). The slot
+  /// tokens of \p Tokens must match \p Interpolations in number.
+  static CXXTokenSequenceExpr *Create(const ASTContext &C, QualType Ty,
+                                      SourceLocation OperatorLoc,
+                                      SourceRange BraceRange,
+                                      const TokenSequence *Tokens,
+                                      ArrayRef<Expr *> Interpolations);
+  static CXXTokenSequenceExpr *CreateEmpty(const ASTContext &C,
+                                           unsigned NumInterpolations);
+
+  /// Whether \p Tok stands for an interpolation in the tokens of a literal.
+  static bool isInterpolationSlot(const Token &Tok) {
+    return Tok.is(tok::annot_primary_expr) && !Tok.getAnnotationValue();
+  }
+  /// A slot token at \p Loc.
+  static Token makeInterpolationSlot(SourceLocation Loc);
+
+  /// The tokens as written, with slot tokens (never null).
+  const TokenSequence *getTokens() const { return Tokens; }
+
+  unsigned getNumInterpolations() const { return NumInterpolations; }
+  Expr *getInterpolation(unsigned I) const {
+    assert(I < NumInterpolations && "interpolation index out of range");
+    return cast_or_null<Expr>(getTrailingObjects()[I]);
+  }
+
+  SourceLocation getOperatorLoc() const { return OperatorLoc; }
+  SourceRange getBraceRange() const { return BraceRange; }
+
+  SourceLocation getBeginLoc() const LLVM_READONLY { return OperatorLoc; }
+  SourceLocation getEndLoc() const LLVM_READONLY { return BraceRange.getEnd(); }
+
+  child_range children() {
+    Stmt **Begin = getTrailingObjects();
+    return child_range(Begin, Begin + NumInterpolations);
+  }
+  const_child_range children() const {
+    Stmt *const *Begin = getTrailingObjects();
+    return const_child_range(Begin, Begin + NumInterpolations);
+  }
+
+  static bool classof(const Stmt *T) {
+    return T->getStmtClass() == CXXTokenSequenceExprClass;
+  }
+};
+
+} // namespace clang
+
+#endif // LLVM_CLANG_AST_STMTTOKENINJECTION_H

@@ -120,6 +120,7 @@ add_clang_library(clangSema
   SemaTypeTraits.cpp
   SemaWasm.cpp
   SemaX86.cpp
+  TokenInjectionNodeTest.cpp
   TypeLocBuilder.cpp
 
   DEPENDS

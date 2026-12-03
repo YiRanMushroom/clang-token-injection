@@ -26,6 +26,9 @@ def CapturedStmt : StmtNode<Stmt>;
 def SYCLKernelCallStmt : StmtNode<Stmt>;
 def UnresolvedSYCLKernelCallStmt : StmtNode<Stmt>;
 
+// Token injection: the placeholder for tokens injected at instantiation.
+def InjectedTokensStmt : StmtNode<Stmt>;
+
 // Break/continue.
 def LoopControlStmt : StmtNode<Stmt, 1>;
 def ContinueStmt : StmtNode<LoopControlStmt>;
@@ -189,6 +192,9 @@ def RequiresExpr : StmtNode<Expr>;
 
 // c++ 26 reflection
 def CXXReflectExpr : StmtNode<Expr>;
+
+// Token injection: token sequence literals ^^{ ... }.
+def CXXTokenSequenceExpr : StmtNode<Expr>;
 
 // C++26 Expansion statement support expressions
 def CXXExpansionSelectExpr : StmtNode<Expr>;

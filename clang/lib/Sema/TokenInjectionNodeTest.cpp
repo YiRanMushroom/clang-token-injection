@@ -1,0 +1,117 @@
+//===--- TokenInjectionNodeTest.cpp - Test hook for token injection nodes -===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// __builtin_ti_test_generic0(mode, "text", args...): builds the token
+// injection AST nodes (StmtTokenInjection.h) before the features that create
+// them exist, for dump, printing and serialization tests (-fti-test-hooks).
+// The text is lexed without preprocessing.
+//
+// mode 0: replaced by a CXXTokenSequenceExpr (of type int) of the tokens;
+//         each identifier __interp is an interpolation slot, and args are
+//         the interpolations, in order.
+// mode 1: only in a template; replaced by ({ <InjectedTokensStmt> }): form
+//         statements, the tokens as fixed tokens, no generator. Each arg
+//         names a declaration (a template parameter, a variable or a
+//         structured binding) that becomes a binding: template parameters in
+//         a first frame (template-params), the others in a second frame
+//         (break continue).
+//
+//===----------------------------------------------------------------------===//
+
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclTemplate.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/StmtTokenInjection.h"
+#include "clang/AST/TokenSequence.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Lex/Preprocessor.h"
+#include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaNativeMacro.h"
+
+using namespace clang;
+
+namespace clang {
+ExprResult checkTokenInjectionNodeTestHook(Sema &S, CallExpr *Call);
+} // namespace clang
+
+ExprResult clang::checkTokenInjectionNodeTestHook(Sema &S, CallExpr *Call) {
+  ASTContext &Ctx = S.Context;
+  SourceLocation Loc = Call->getBeginLoc();
+  auto Fail = [&](const char *Msg) {
+    S.Diag(Loc, diag::err_ti_test_hook_failed) << Msg;
+    return ExprError();
+  };
+  if (S.checkArgCountAtLeast(Call, 2))
+    return ExprError();
+  std::optional<llvm::APSInt> Mode =
+      Call->getArg(0)->getIntegerConstantExpr(Ctx);
+  auto *Text = dyn_cast<StringLiteral>(Call->getArg(1)->IgnoreParenImpCasts());
+  if (!Mode || !Text)
+    return Fail("generic0 takes (mode, \"text\", ...)");
+  ArrayRef<Expr *> Args(Call->getArgs() + 2, Call->getNumArgs() - 2);
+
+  SmallVector<Token, 16> Toks;
+  lexNativeText(S.PP, Text->getString(), "<generic0 text>", Toks);
+
+  if (*Mode == 0) {
+    IdentifierInfo *Slot = S.PP.getIdentifierInfo("__interp");
+    unsigned NumSlots = 0;
+    for (Token &T : Toks) {
+      if (T.getIdentifierInfo() != Slot || T.isLiteral())
+        continue;
+      Token Marker =
+          CXXTokenSequenceExpr::makeInterpolationSlot(T.getLocation());
+      Marker.setFlagValue(Token::LeadingSpace, T.hasLeadingSpace());
+      T = Marker;
+      ++NumSlots;
+    }
+    if (NumSlots != Args.size())
+      return Fail("generic0(0, ...): one argument per __interp");
+    return CXXTokenSequenceExpr::Create(
+        Ctx, Call->getType(), Loc, SourceRange(Loc, Call->getRParenLoc()),
+        TokenSequence::create(Ctx, Toks),
+        SmallVector<Expr *, 4>(Args.begin(), Args.end()));
+  }
+
+  if (*Mode == 1) {
+    if (!S.CurContext->isDependentContext())
+      return Fail("generic0(1, ...) is only allowed in a template");
+    SmallVector<InjectedTokensBinding, 4> Params, Others;
+    for (Expr *A : Args) {
+      auto *DRE = dyn_cast<DeclRefExpr>(A->IgnoreParenImpCasts());
+      if (!DRE)
+        return Fail("generic0(1, ...): bindings must name declarations");
+      NamedDecl *D = DRE->getDecl();
+      if (isa<NonTypeTemplateParmDecl>(D))
+        Params.push_back({D, InjectedTokensBindingKind::TemplateParameter});
+      else if (isa<BindingDecl>(D))
+        Others.push_back({D, InjectedTokensBindingKind::StructuredBinding});
+      else
+        Others.push_back({D, InjectedTokensBindingKind::Local});
+    }
+    InjectedTokensFrame Frames[] = {
+        {unsigned(Params.size()), InjectedTokensFrame::TemplateParams},
+        {unsigned(Others.size()),
+         InjectedTokensFrame::Break | InjectedTokensFrame::Continue}};
+    SmallVector<InjectedTokensBinding, 8> Bindings(Params.begin(),
+                                                   Params.end());
+    Bindings.append(Others);
+    Stmt *Placeholder = InjectedTokensStmt::Create(
+        Ctx, InjectedTokensForm::Statements,
+        SourceRange(Loc, Call->getRParenLoc()), S.CurContext,
+        /*Generator=*/nullptr, TokenSequence::create(Ctx, Toks), Bindings,
+        Frames);
+    auto *Body = CompoundStmt::Create(Ctx, Placeholder, FPOptionsOverride(),
+                                      Loc, Call->getRParenLoc());
+    return new (Ctx) StmtExpr(Body, Ctx.VoidTy, Loc, Call->getRParenLoc(),
+                              S.getTemplateDepth(S.getCurScope()));
+  }
+
+  return Fail("generic0: mode must be 0 or 1");
+}

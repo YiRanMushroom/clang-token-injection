@@ -28,6 +28,11 @@ sema::EffectJournal &SemaTokenInjection::getEffectJournal() {
   return *Journal;
 }
 
+namespace clang {
+// __builtin_ti_test_generic0 (TokenInjectionNodeTest.cpp).
+ExprResult checkTokenInjectionNodeTestHook(Sema &S, CallExpr *Call);
+} // namespace clang
+
 ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
                                                         CallExpr *TheCall) {
   switch (BuiltinID) {
@@ -40,6 +45,8 @@ ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
   case Builtin::BI__builtin_ti_test_parse_decls:
   case Builtin::BI__builtin_ti_test_parse_expr:
     return CheckParseTestBuiltinCall(BuiltinID, TheCall);
+  case Builtin::BI__builtin_ti_test_generic0:
+    return checkTokenInjectionNodeTestHook(SemaRef, TheCall);
   default:
     return TheCall;
   }

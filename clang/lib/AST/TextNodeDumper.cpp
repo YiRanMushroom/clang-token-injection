@@ -2087,6 +2087,45 @@ void TextNodeDumper::VisitConceptSpecializationExpr(
   dumpBareDeclRef(Node->getFoundDecl());
 }
 
+void TextNodeDumper::VisitInjectedTokensStmt(const InjectedTokensStmt *Node) {
+  OS << ' ' << InjectedTokensStmt::getFormName(Node->getForm());
+  if (!Node->getTokens()->empty()) {
+    OS << " tokens='";
+    Node->getTokens()->print(OS);
+    OS << '\'';
+  }
+  ArrayRef<InjectedTokensBinding> Bindings = Node->getBindings();
+  for (const InjectedTokensFrame &F : Node->getFrames()) {
+    OS << " frame(";
+    bool First = true;
+    auto Flag = [&](unsigned Bit, StringRef Name) {
+      if (!(F.Flags & Bit))
+        return;
+      OS << (First ? "" : " ") << Name;
+      First = false;
+    };
+    Flag(InjectedTokensFrame::TemplateParams, "template-params");
+    Flag(InjectedTokensFrame::Break, "break");
+    Flag(InjectedTokensFrame::Continue, "continue");
+    Flag(InjectedTokensFrame::Switch, "switch");
+    for (const InjectedTokensBinding &B : Bindings.take_front(F.NumBindings)) {
+      OS << (First ? "" : " ")
+         << InjectedTokensStmt::getBindingKindName(B.Kind) << ' ';
+      First = false;
+      dumpBareDeclRef(B.Decl);
+    }
+    Bindings = Bindings.drop_front(F.NumBindings);
+    OS << ')';
+  }
+}
+
+void TextNodeDumper::VisitCXXTokenSequenceExpr(
+    const CXXTokenSequenceExpr *Node) {
+  OS << " tokens='";
+  Node->getTokens()->print(OS);
+  OS << '\'';
+}
+
 void TextNodeDumper::VisitRequiresExpr(
     const RequiresExpr *Node) {
   if (!Node->isValueDependent())

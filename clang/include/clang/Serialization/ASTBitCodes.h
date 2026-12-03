@@ -1977,6 +1977,10 @@ enum StmtCode {
   // Reflection
   EXPR_REFLECT,
 
+  // Token injection
+  STMT_INJECTED_TOKENS, // InjectedTokensStmt
+  EXPR_TOKEN_SEQUENCE,  // CXXTokenSequenceExpr
+
   // CUDA
   EXPR_CUDA_KERNEL_CALL, // CUDAKernelCallExpr
 

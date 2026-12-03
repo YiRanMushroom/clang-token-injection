@@ -112,6 +112,13 @@ def TITestParseExpr : TokenInjectionTestBuiltin<"parse_expr", "int(...)",
 // its meaning (argument and result types in the Sema check, evaluation in the
 // bytecode interpreter) and documents it here. Until then a call is not a
 // constant expression.
+//
+// generic0 (T0-NODES): __builtin_ti_test_generic0(mode, "text", args...)
+// builds the token injection AST nodes for dump and serialization tests:
+// mode 0 gives a CXXTokenSequenceExpr of the tokens (identifiers __interp are
+// interpolation slots for args); mode 1, in a template only, gives
+// ({ InjectedTokensStmt }) with the tokens and args as bindings
+// (clang/lib/Sema/TokenInjectionNodeTest.cpp).
 def TITestGeneric0 : TokenInjectionTestBuiltin<"generic0", "int(...)",
                                                [CustomTypeChecking]>;
 def TITestGeneric1 : TokenInjectionTestBuiltin<"generic1", "int(...)",
