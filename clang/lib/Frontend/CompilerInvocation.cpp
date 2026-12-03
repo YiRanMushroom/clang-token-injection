@@ -635,6 +635,15 @@ static bool FixupInvocation(CompilerInvocation &Invocation,
     }
     LangOpts.Reflection = true;
   }
+  // A metaprogram over reflections takes far more constant-evaluation steps
+  // than the default limit allows (generating a library's interfaces: 1-2
+  // million). As GCC (-fconstexpr-ops-limit defaults to 2^33), -freflection
+  // raises the default; ConstexprStepLimit is 32 bits wide, so 2^32 - 1 is
+  // the nearest value (widening the option for a factor of 2 would rebuild
+  // every user of LangOptions). An explicit -fconstexpr-steps= wins.
+  if (LangOpts.Reflection && !Args.hasArg(OPT_fconstexpr_steps_EQ))
+    LangOpts.ConstexprStepLimit = std::numeric_limits<unsigned>::max();
+
   if (LangOpts.Decorators && LangOpts.ObjC) {
     // Decorators are not available in Objective-C or Objective-C++: '@'
     // keeps its Objective-C meaning there.
