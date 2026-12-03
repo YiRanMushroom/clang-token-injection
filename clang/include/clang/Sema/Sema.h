@@ -5577,12 +5577,24 @@ public:
                             IdentifierInfo *NamespcName,
                             const ParsedAttributesView &AttrList);
 
+  /// 'using namespace [: r :];' (C++26): the namespace is designated by a
+  /// splice, not looked up.
+  Decl *ActOnUsingDirective(Scope *CurScope, SourceLocation UsingLoc,
+                            SourceLocation NamespcLoc,
+                            NamespaceBaseDecl *Target, SourceRange TargetRange,
+                            const ParsedAttributesView &AttrList);
+
   void PushUsingDirective(Scope *S, UsingDirectiveDecl *UDir);
 
   Decl *ActOnNamespaceAliasDef(Scope *CurScope, SourceLocation NamespaceLoc,
                                SourceLocation AliasLoc, IdentifierInfo *Alias,
                                CXXScopeSpec &SS, SourceLocation IdentLoc,
                                IdentifierInfo *Ident);
+  /// 'namespace A = [: r :];' (C++26): the target is designated by a splice.
+  Decl *ActOnNamespaceAliasDef(Scope *CurScope, SourceLocation NamespaceLoc,
+                               SourceLocation AliasLoc, IdentifierInfo *Alias,
+                               NamespaceBaseDecl *Target,
+                               SourceRange TargetRange);
 
   /// Remove decls we can't actually see from a lookup being used to declare
   /// shadow using decls.
@@ -7062,6 +7074,15 @@ public:
     /// Set of DeclRefExprs referencing a consteval function when used in a
     /// context not already known to be immediately invoked.
     llvm::SmallPtrSet<DeclRefExpr *, 4> ReferenceToConsteval;
+
+    /// P4101 (C++26): expressions that produce or designate a consteval-only
+    /// value (a non-null reflection, a pointer or reference to an immediate
+    /// function or object; ^^, names of immediate variables, results of
+    /// immediate invocations, ...) in a context not already known to be an
+    /// immediate function context. Resolved like ReferenceToConsteval when
+    /// the context is popped: escalation or an error. See
+    /// clang/Sema/SemaConstevalOnly.h.
+    llvm::SmallPtrSet<Expr *, 4> ConstevalOnlyLeaves;
 
     /// P2718R0 - Lifetime extension in range-based for loops.
     /// MaterializeTemporaryExprs in for-range-init expressions which need to

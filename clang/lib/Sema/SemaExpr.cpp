@@ -4758,6 +4758,9 @@ static void forEachVariableArrayType(
     case Type::Decltype:
       T = cast<DecltypeType>(Ty)->desugar();
       break;
+    case Type::ReflectionSplice:
+      T = cast<ReflectionSpliceType>(Ty)->desugar();
+      break;
     case Type::PackIndexing:
       T = cast<PackIndexingType>(Ty)->desugar();
       break;

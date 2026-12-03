@@ -1052,9 +1052,16 @@ ExprDependence clang::computeDependence(OpenACCAsteriskSizeExpr *E) {
   return ExprDependence::None;
 }
 
-// C++26 splices. A dependent splice designates an unknown entity, so the
-// expression is type-dependent whatever its operand.
-ExprDependence clang::computeDependence(CXXSpliceExpr *E) {
+// C++26 splices. A resolved splice has the dependence of the expression it
+// designates (plus errors in its operand); a dependent splice designates an
+// unknown entity, so it is type-dependent whatever its operand.
+static ExprDependence getSpliceDependence(CXXSpliceBaseExpr *E) {
+  if (Expr *Semantic = E->getSemanticExpr()) {
+    ExprDependence D = Semantic->getDependence();
+    if (Expr *Operand = E->getOperand())
+      D |= Operand->getDependence() & ExprDependence::Error;
+    return D;
+  }
   ExprDependence D = ExprDependence::TypeValueInstantiation;
   D |= E->getOperand()->getDependence() &
        (ExprDependence::UnexpandedPack | ExprDependence::Error);
@@ -1064,12 +1071,14 @@ ExprDependence clang::computeDependence(CXXSpliceExpr *E) {
   return D;
 }
 
-ExprDependence clang::computeDependence(CXXDependentMemberSpliceExpr *E) {
-  ExprDependence D = ExprDependence::TypeValueInstantiation;
-  D |= (E->getBase()->getDependence() | E->getOperand()->getDependence()) &
-       (ExprDependence::UnexpandedPack | ExprDependence::Error);
-  for (const TemplateArgumentLoc &A : E->getSplice()->template_arguments())
-    D |= toExprDependence(A.getArgument().getDependence()) &
+ExprDependence clang::computeDependence(CXXSpliceExpr *E) {
+  return getSpliceDependence(E);
+}
+
+ExprDependence clang::computeDependence(CXXMemberSpliceExpr *E) {
+  ExprDependence D = getSpliceDependence(E);
+  if (!E->isResolved())
+    D |= E->getBase()->getDependence() &
          (ExprDependence::UnexpandedPack | ExprDependence::Error);
   return D;
 }

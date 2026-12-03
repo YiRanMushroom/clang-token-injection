@@ -1140,6 +1140,12 @@ DEF_TRAVERSE_TYPE(TypeOfType, { TRY_TO(TraverseType(T->getUnmodifiedType())); })
 DEF_TRAVERSE_TYPE(DecltypeType,
                   { TRY_TO(TraverseStmt(T->getUnderlyingExpr())); })
 
+DEF_TRAVERSE_TYPE(ReflectionSpliceType, {
+  TRY_TO(TraverseStmt(T->getSplice()->getOperand()));
+  for (const TemplateArgumentLoc &Arg : T->getSplice()->template_arguments())
+    TRY_TO(TraverseTemplateArgument(Arg.getArgument()));
+})
+
 DEF_TRAVERSE_TYPE(PackIndexingType, {
   TRY_TO(TraverseType(T->getPattern()));
   TRY_TO(TraverseStmt(T->getIndexExpr()));
@@ -1477,6 +1483,12 @@ DEF_TRAVERSE_TYPELOC(TypeOfType, {
 // FIXME: location of underlying expr
 DEF_TRAVERSE_TYPELOC(DecltypeType, {
   TRY_TO(TraverseStmt(TL.getTypePtr()->getUnderlyingExpr()));
+})
+
+DEF_TRAVERSE_TYPELOC(ReflectionSpliceType, {
+  TRY_TO(TraverseStmt(TL.getSplice()->getOperand()));
+  for (const TemplateArgumentLoc &Arg : TL.getSplice()->template_arguments())
+    TRY_TO(TraverseTemplateArgumentLoc(Arg));
 })
 
 DEF_TRAVERSE_TYPELOC(PackIndexingType, {
@@ -2965,13 +2977,20 @@ DEF_TRAVERSE_STMT(CXXReflectExpr, {
   }
 })
 
-// C++26 splices: the operand (and the object expression of a member splice)
-// are children; template arguments are traversed here.
+// C++26 splices. The children are the semantic form of a resolved splice, or
+// the operand (and the object expression of a member splice) of a dependent
+// one; the operand of a resolved splice and the template arguments are
+// traversed here, so that tools see the splice as written.
 DEF_TRAVERSE_STMT(CXXSpliceExpr, {
-  for (const TemplateArgumentLoc &Arg : S->getSplice()->template_arguments())
-    TRY_TO(TraverseTemplateArgumentLoc(Arg));
+  if (S->isResolved() && S->getOperand())
+    TRY_TO(TraverseStmt(S->getOperand()));
+  if (S->getSplice())
+    for (const TemplateArgumentLoc &Arg : S->getSplice()->template_arguments())
+      TRY_TO(TraverseTemplateArgumentLoc(Arg));
 })
-DEF_TRAVERSE_STMT(CXXDependentMemberSpliceExpr, {
+DEF_TRAVERSE_STMT(CXXMemberSpliceExpr, {
+  if (S->isResolved())
+    TRY_TO(TraverseStmt(S->getOperand()));
   for (const TemplateArgumentLoc &Arg : S->getSplice()->template_arguments())
     TRY_TO(TraverseTemplateArgumentLoc(Arg));
 })

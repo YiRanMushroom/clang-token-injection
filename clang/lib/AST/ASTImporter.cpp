@@ -1725,6 +1725,13 @@ ExpectedType ASTNodeImporter::VisitUsingType(const UsingType *T) {
       T->getKeyword(), *ToQualifierOrErr, *ToDeclOrErr, *ToTypeOrErr);
 }
 
+ExpectedType
+ASTNodeImporter::VisitReflectionSpliceType(const ReflectionSpliceType *T) {
+  if (T->isSugared())
+    return import(T->getUnderlyingType());
+  return make_error<ASTImportError>(ASTImportError::UnsupportedConstruct);
+}
+
 ExpectedType ASTNodeImporter::VisitDecltypeType(const DecltypeType *T) {
   // FIXME: Make sure that the "to" context supports C++0x!
   ExpectedExpr ToExprOrErr = import(T->getUnderlyingExpr());

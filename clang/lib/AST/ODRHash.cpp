@@ -1044,6 +1044,13 @@ public:
     VisitDecltypeType(T);
   }
 
+  void VisitReflectionSpliceType(const ReflectionSpliceType *T) {
+    Hash.AddStmt(T->getSplice()->getOperand());
+    for (const TemplateArgumentLoc &Arg : T->getSplice()->template_arguments())
+      Hash.AddTemplateArgument(Arg.getArgument());
+    VisitType(T);
+  }
+
   void VisitDeducedType(const DeducedType *T) {
     AddQualType(T->getDeducedType());
     VisitType(T);

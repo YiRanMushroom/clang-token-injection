@@ -2423,6 +2423,34 @@ public:
   }
 };
 
+// typename [: r :]<args>
+// ~~~~~~~~                  TypenameKWLoc (invalid if not written)
+//          ~~~~~~~~~~~~~~~  the splice-specifier, with its own locations
+struct ReflectionSpliceTypeLocInfo {
+  SourceLocation TypenameKWLoc;
+};
+
+class ReflectionSpliceTypeLoc
+    : public ConcreteTypeLoc<UnqualTypeLoc, ReflectionSpliceTypeLoc,
+                             ReflectionSpliceType,
+                             ReflectionSpliceTypeLocInfo> {
+public:
+  SpliceSpecifier *getSplice() const { return getTypePtr()->getSplice(); }
+
+  SourceLocation getTypenameKWLoc() const {
+    return getLocalData()->TypenameKWLoc;
+  }
+  void setTypenameKWLoc(SourceLocation Loc) {
+    getLocalData()->TypenameKWLoc = Loc;
+  }
+
+  SourceRange getLocalSourceRange() const;
+
+  void initializeLocal(ASTContext &Context, SourceLocation Loc) {
+    setTypenameKWLoc(SourceLocation());
+  }
+};
+
 struct PackIndexingTypeLocInfo {
   SourceLocation EllipsisLoc;
 };

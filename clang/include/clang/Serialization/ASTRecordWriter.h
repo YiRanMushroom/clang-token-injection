@@ -136,6 +136,12 @@ public:
     AddStmt(const_cast<Stmt*>(S));
   }
 
+  /// Emits a C++26 splice-specifier.
+  void AddSpliceSpecifier(const SpliceSpecifier *Splice);
+  void writeSpliceSpecifierRef(const SpliceSpecifier *Splice) {
+    AddSpliceSpecifier(Splice);
+  }
+
   void writeAttr(const Attr *A) { AddAttr(A); }
 
   /// Write an BTFTypeTagAttr object.

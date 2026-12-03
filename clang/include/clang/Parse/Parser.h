@@ -5320,6 +5320,12 @@ private:
   ExprResult ParseCXXMemberSpliceExpr(Expr *Base, SourceLocation OpLoc,
                                       bool IsArrow);
 
+  /// Replaces a type splice ('typename [: r :]<args>' when \p TypenameKWLoc
+  /// is valid, '[: r :]' otherwise; the current token being '[:' or
+  /// tok::annot_splice) by a tok::annot_typename token. Returns true on
+  /// error (diagnosed).
+  bool AnnotateTypeSplice(SourceLocation TypenameKWLoc);
+
   static SpliceSpecifier *getSpliceAnnotation(const Token &Tok) {
     return static_cast<SpliceSpecifier *>(Tok.getAnnotationValue());
   }

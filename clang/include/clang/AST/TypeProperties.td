@@ -488,6 +488,22 @@ let Class = TypeOfType in {
   }]>;
 }
 
+// Adapted from clang-p2996 as rebased onto trunk by Barry Revzin
+// (brevzin/llvm-project, branch compiler-explorer/barry, commit 954c3dae,
+// ReflectionSpliceType).
+let Class = ReflectionSpliceType in {
+  def : Property<"splice", SpliceSpecifierRef> {
+    let Read = [{ node->getSplice() }];
+  }
+  def : Property<"underlyingType", QualType> {
+    let Read = [{ node->getUnderlyingType() }];
+  }
+
+  def : Creator<[{
+    return ctx.getReflectionSpliceType(splice, underlyingType);
+  }]>;
+}
+
 let Class = DecltypeType in {
   def : Property<"underlyingType", QualType> {
     let Read = [{ node->getUnderlyingType() }];

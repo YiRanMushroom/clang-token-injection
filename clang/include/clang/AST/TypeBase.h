@@ -18,6 +18,7 @@
 #define LLVM_CLANG_AST_TYPE_BASE_H
 
 #include "clang/AST/DependenceFlags.h"
+#include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/NestedNameSpecifierBase.h"
 #include "clang/AST/TemplateName.h"
 #include "clang/Basic/AddressSpaces.h"
@@ -6672,6 +6673,57 @@ public:
 
   static void Profile(llvm::FoldingSetNodeID &ID, const ASTContext &Context,
                       Expr *E);
+};
+
+/// A C++26 type splice: 'typename [: r :]', '[: r :]' where only a type can
+/// appear, 'typename [: r :]<args>'.
+///
+/// Sugar for the type the splice designates (for '<args>', the
+/// specialization). While the operand is dependent there is no designated
+/// type and the canonical type is a DependentReflectionSpliceType, uniqued by
+/// the operand and the template arguments (as decltype(expr)).
+///
+/// Adapted from clang-p2996 as rebased onto trunk by Barry Revzin
+/// (brevzin/llvm-project, branch compiler-explorer/barry, commit 954c3dae,
+/// ReflectionSpliceType).
+class ReflectionSpliceType : public Type {
+  SpliceSpecifier *Splice;
+  /// The designated type; null while the operand is dependent.
+  QualType UnderlyingType;
+
+protected:
+  friend class ASTContext; // ASTContext creates these.
+
+  ReflectionSpliceType(SpliceSpecifier *Splice, QualType UnderlyingType,
+                       QualType Can = QualType());
+
+public:
+  SpliceSpecifier *getSplice() const { return Splice; }
+  /// The designated type; null while the operand is dependent.
+  QualType getUnderlyingType() const { return UnderlyingType; }
+
+  bool isSugared() const { return !UnderlyingType.isNull(); }
+  QualType desugar() const {
+    return isSugared() ? UnderlyingType : QualType(this, 0);
+  }
+
+  static bool classof(const Type *T) {
+    return T->getTypeClass() == ReflectionSplice;
+  }
+};
+
+/// The canonical type of a type splice whose operand is dependent; clients
+/// see it only through ReflectionSpliceType.
+class DependentReflectionSpliceType : public ReflectionSpliceType,
+                                      public llvm::FoldingSetNode {
+public:
+  DependentReflectionSpliceType(SpliceSpecifier *Splice);
+
+  void Profile(llvm::FoldingSetNodeID &ID, const ASTContext &Context) {
+    Profile(ID, Context, getSplice());
+  }
+  static void Profile(llvm::FoldingSetNodeID &ID, const ASTContext &Context,
+                      const SpliceSpecifier *Splice);
 };
 
 class PackIndexingType final

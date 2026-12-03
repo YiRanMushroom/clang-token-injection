@@ -1363,12 +1363,16 @@ CanThrowResult Sema::canThrow(const Stmt *S) {
       return CT_Dependent;
     return canThrow(cast<GenericSelectionExpr>(S)->getResultExpr());
 
+  case Expr::CXXSpliceExprClass:
+  case Expr::CXXMemberSpliceExprClass:
+    if (const Expr *Semantic = cast<CXXSpliceBaseExpr>(S)->getSemanticExpr())
+      return canThrow(Semantic);
+    return CT_Dependent;
+
     // Some expressions are always dependent.
   case Expr::CXXDependentScopeMemberExprClass:
   case Expr::CXXUnresolvedConstructExprClass:
   case Expr::DependentScopeDeclRefExprClass:
-  case Expr::CXXSpliceExprClass:
-  case Expr::CXXDependentMemberSpliceExprClass:
   case Expr::CXXFoldExprClass:
   case Expr::RecoveryExprClass:
     return CT_Dependent;

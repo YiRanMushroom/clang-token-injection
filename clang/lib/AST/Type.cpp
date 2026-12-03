@@ -1438,6 +1438,7 @@ public:
   SUGARED_TYPE_CLASS(TypeOfExpr)
   SUGARED_TYPE_CLASS(TypeOf)
   SUGARED_TYPE_CLASS(Decltype)
+  SUGARED_TYPE_CLASS(ReflectionSplice)
   SUGARED_TYPE_CLASS(UnaryTransform)
   TRIVIAL_TYPE_CLASS(Record)
   TRIVIAL_TYPE_CLASS(Enum)
@@ -4536,6 +4537,47 @@ void DependentDecltypeType::Profile(llvm::FoldingSetNodeID &ID,
   E->Profile(ID, Context, true);
 }
 
+// Adapted from clang-p2996 as rebased onto trunk by Barry Revzin
+// (brevzin/llvm-project, branch compiler-explorer/barry, commit 954c3dae,
+// clang/lib/AST/Type.cpp ReflectionSpliceType). A dependent splice type is
+// uniqued by its operand and template arguments, unlike the original.
+static TypeDependence getReflectionSpliceTypeDependence(
+    const SpliceSpecifier *Splice, QualType UnderlyingType) {
+  TypeDependence D = UnderlyingType.isNull()
+                         ? TypeDependence::DependentInstantiation
+                         : UnderlyingType->getDependence();
+  ExprDependence SD = Splice->getDependence();
+  if (SD & ExprDependence::UnexpandedPack)
+    D |= TypeDependence::UnexpandedPack;
+  if (SD & ExprDependence::Instantiation)
+    D |= TypeDependence::Instantiation;
+  if (SD & ExprDependence::Error)
+    D |= TypeDependence::Error;
+  return D;
+}
+
+ReflectionSpliceType::ReflectionSpliceType(SpliceSpecifier *Splice,
+                                           QualType UnderlyingType,
+                                           QualType Can)
+    : Type(ReflectionSplice, Can,
+           getReflectionSpliceTypeDependence(Splice, UnderlyingType)),
+      Splice(Splice), UnderlyingType(UnderlyingType) {}
+
+DependentReflectionSpliceType::DependentReflectionSpliceType(
+    SpliceSpecifier *Splice)
+    : ReflectionSpliceType(Splice, QualType()) {}
+
+void DependentReflectionSpliceType::Profile(llvm::FoldingSetNodeID &ID,
+                                            const ASTContext &Context,
+                                            const SpliceSpecifier *Splice) {
+  Splice->getOperand()->Profile(ID, Context, /*Canonical=*/true);
+  ArrayRef<TemplateArgumentLoc> Args = Splice->template_arguments();
+  ID.AddBoolean(Splice->isSpecialization());
+  ID.AddInteger(Args.size());
+  for (const TemplateArgumentLoc &Arg : Args)
+    Arg.getArgument().Profile(ID, Context);
+}
+
 PackIndexingType::PackIndexingType(QualType Canonical, QualType Pattern,
                                    Expr *IndexExpr, bool FullySubstituted,
                                    ArrayRef<QualType> Expansions)
@@ -5401,6 +5443,7 @@ bool Type::canHaveNullability(bool ResultIfUnknown) const {
   case Type::TypeOfExpr:
   case Type::TypeOf:
   case Type::Decltype:
+  case Type::ReflectionSplice:
   case Type::PackIndexing:
   case Type::UnaryTransform:
   case Type::TemplateTypeParm:

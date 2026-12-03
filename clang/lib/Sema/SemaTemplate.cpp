@@ -6451,6 +6451,11 @@ bool UnnamedLocalNoLinkageFinder::VisitDecltypeType(const DecltypeType*) {
   return false;
 }
 
+bool UnnamedLocalNoLinkageFinder::VisitReflectionSpliceType(
+    const ReflectionSpliceType *) {
+  return false;
+}
+
 bool UnnamedLocalNoLinkageFinder::VisitPackIndexingType(
     const PackIndexingType *) {
   return false;

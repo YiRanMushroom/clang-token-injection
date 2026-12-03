@@ -2288,11 +2288,20 @@ void StmtProfiler::VisitCXXReflectExpr(const CXXReflectExpr *E) {
     VisitReflection(E->getReflection());
 }
 
-// C++26 splices: the operand (and the object expression) are children.
-void StmtProfiler::VisitCXXSpliceExpr(const CXXSpliceExpr *E) {
+// C++26 splices. A resolved splice is its semantic form; a dependent one is
+// profiled by its spelling (the operand, and the object expression of a
+// member splice, are its children).
+void StmtProfiler::VisitCXXSpliceBaseExpr(const CXXSpliceBaseExpr *E) {
+  if (const Expr *Semantic = E->getSemanticExpr()) {
+    Visit(Semantic);
+    return;
+  }
   VisitExpr(E);
   ID.AddBoolean(E->hasTemplateKeyword());
-  ID.AddBoolean(E->allowMemberReference());
+  if (const auto *ME = dyn_cast<CXXMemberSpliceExpr>(E))
+    ID.AddBoolean(ME->isArrow());
+  else
+    ID.AddBoolean(cast<CXXSpliceExpr>(E)->allowMemberReference());
   const SpliceSpecifier *S = E->getSplice();
   ID.AddBoolean(S->isSpecialization());
   if (S->isSpecialization())
@@ -2300,16 +2309,12 @@ void StmtProfiler::VisitCXXSpliceExpr(const CXXSpliceExpr *E) {
                            S->template_arguments().size());
 }
 
-void StmtProfiler::VisitCXXDependentMemberSpliceExpr(
-    const CXXDependentMemberSpliceExpr *E) {
-  VisitExpr(E);
-  ID.AddBoolean(E->isArrow());
-  ID.AddBoolean(E->hasTemplateKeyword());
-  const SpliceSpecifier *S = E->getSplice();
-  ID.AddBoolean(S->isSpecialization());
-  if (S->isSpecialization())
-    VisitTemplateArguments(S->template_arguments().data(),
-                           S->template_arguments().size());
+void StmtProfiler::VisitCXXSpliceExpr(const CXXSpliceExpr *E) {
+  VisitCXXSpliceBaseExpr(E);
+}
+
+void StmtProfiler::VisitCXXMemberSpliceExpr(const CXXMemberSpliceExpr *E) {
+  VisitCXXSpliceBaseExpr(E);
 }
 
 void StmtProfiler::VisitInjectedTokensStmt(const InjectedTokensStmt *S) {

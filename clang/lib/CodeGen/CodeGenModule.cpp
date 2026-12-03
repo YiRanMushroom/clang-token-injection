@@ -32,6 +32,7 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ASTLambda.h"
 #include "clang/AST/CharUnits.h"
+#include "clang/AST/ConstevalOnly.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclObjC.h"
@@ -6613,7 +6614,10 @@ void CodeGenModule::EmitGlobalVarDefinition(const VarDecl *D,
   if (getLangOpts().OpenCL && ASTTy->isSamplerT())
     return;
 
-  // TODO(Reflection): add support for consteval-only types.
+  // An immediate variable (P4101: its value has a consteval-only constituent)
+  // only exists at compile time; no run-time code may use it.
+  if (isImmediateVariable(getContext(), D))
+    return;
 
   // HLSL default buffer constants will be emitted during HLSLBufferDecl
   // codegen. Also skip emitting globals for structs or arrays of structs

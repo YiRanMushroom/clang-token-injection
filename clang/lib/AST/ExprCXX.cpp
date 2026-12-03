@@ -2149,7 +2149,7 @@ CXXExpansionSelectExpr::CXXExpansionSelectExpr(const ASTContext &C,
 // Adapted from clang-p2996 as rebased onto trunk by Barry Revzin
 // (brevzin/llvm-project, branch compiler-explorer/barry, commit 954c3dae,
 // clang/lib/AST/SpliceSpecifier.cpp and the CXXSpliceExpr /
-// CXXDependentMemberSpliceExpr parts of clang/lib/AST/ExprCXX.cpp),
+// CXXMemberSpliceExpr parts of clang/lib/AST/ExprCXX.cpp),
 // Copyright 2025 Bloomberg Finance L.P.
 //===----------------------------------------------------------------------===//
 
@@ -2182,30 +2182,42 @@ SourceLocation SpliceSpecifier::getRAngleLoc() const {
   return TemplateArgs ? TemplateArgs->RAngleLoc : SourceLocation();
 }
 
-static ExprDependence getSpliceDependence(const SpliceSpecifier *S) {
-  ExprDependence D = S->getOperand()->getDependence();
-  for (const TemplateArgumentLoc &A : S->template_arguments())
+ExprDependence SpliceSpecifier::getDependence() const {
+  ExprDependence D = getOperand()->getDependence();
+  for (const TemplateArgumentLoc &A : template_arguments())
     D |= toExprDependence(A.getArgument().getDependence());
   return D;
 }
 
 bool SpliceSpecifier::isDependent() const {
-  return getSpliceDependence(this) & ExprDependence::TypeValue;
+  return getDependence() & ExprDependence::TypeValue;
 }
 
 bool SpliceSpecifier::containsUnexpandedParameterPack() const {
-  return getSpliceDependence(this) & ExprDependence::UnexpandedPack;
+  return getDependence() & ExprDependence::UnexpandedPack;
 }
 
 bool SpliceSpecifier::containsErrors() const {
-  return getSpliceDependence(this) & ExprDependence::Error;
+  return getDependence() & ExprDependence::Error;
+}
+
+CXXSpliceBaseExpr::CXXSpliceBaseExpr(StmtClass SC, const ASTContext &C,
+                                     SourceLocation TemplateKWLoc,
+                                     SpliceSpecifier *Splice, Expr *Semantic)
+    : Expr(SC, Semantic ? Semantic->getType() : C.DependentTy,
+           Semantic ? Semantic->getValueKind() : VK_LValue,
+           Semantic ? Semantic->getObjectKind() : OK_Ordinary),
+      TemplateKWLoc(TemplateKWLoc), Splice(Splice), Semantic(Semantic) {}
+
+Expr *CXXSpliceBaseExpr::getOperand() const {
+  return Splice ? Splice->getOperand() : nullptr;
 }
 
 CXXSpliceExpr::CXXSpliceExpr(const ASTContext &C, SourceLocation TemplateKWLoc,
-                             SpliceSpecifier *Splice,
-                             bool AllowMemberReference)
-    : Expr(CXXSpliceExprClass, C.DependentTy, VK_LValue, OK_Ordinary),
-      TemplateKWLoc(TemplateKWLoc), Splice(Splice),
+                             SpliceSpecifier *Splice, bool AllowMemberReference,
+                             Expr *Semantic)
+    : CXXSpliceBaseExpr(CXXSpliceExprClass, C, TemplateKWLoc, Splice,
+                        Semantic),
       AllowMemberReference(AllowMemberReference) {
   setDependence(computeDependence(this));
 }
@@ -2214,52 +2226,84 @@ CXXSpliceExpr *CXXSpliceExpr::Create(const ASTContext &C,
                                      SourceLocation TemplateKWLoc,
                                      SpliceSpecifier *Splice,
                                      bool AllowMemberReference) {
-  return new (C) CXXSpliceExpr(C, TemplateKWLoc, Splice, AllowMemberReference);
+  return new (C)
+      CXXSpliceExpr(C, TemplateKWLoc, Splice, AllowMemberReference, nullptr);
+}
+
+CXXSpliceExpr *CXXSpliceExpr::Create(const ASTContext &C,
+                                     SourceLocation TemplateKWLoc,
+                                     SpliceSpecifier *Splice,
+                                     bool AllowMemberReference,
+                                     Expr *Semantic) {
+  return new (C)
+      CXXSpliceExpr(C, TemplateKWLoc, Splice, AllowMemberReference, Semantic);
+}
+
+CXXSpliceExpr *CXXSpliceExpr::CreateSynthetic(const ASTContext &C,
+                                              Expr *Semantic) {
+  return new (C) CXXSpliceExpr(C, SourceLocation(), /*Splice=*/nullptr,
+                               /*AllowMemberReference=*/false, Semantic);
 }
 
 CXXSpliceExpr *CXXSpliceExpr::CreateEmpty(const ASTContext &C) {
   return new (C) CXXSpliceExpr(EmptyShell());
 }
 
-Expr *CXXSpliceExpr::getOperand() const { return Splice->getOperand(); }
-
 SourceLocation CXXSpliceExpr::getBeginLoc() const {
+  if (!Splice)
+    return getSemanticExpr()->getBeginLoc();
   return TemplateKWLoc.isValid() ? TemplateKWLoc : Splice->getBeginLoc();
 }
 
-SourceLocation CXXSpliceExpr::getEndLoc() const { return Splice->getEndLoc(); }
+SourceLocation CXXSpliceExpr::getEndLoc() const {
+  if (!Splice)
+    return getSemanticExpr()->getEndLoc();
+  return Splice->getEndLoc();
+}
+
+SourceLocation CXXSpliceExpr::getExprLoc() const {
+  if (!Splice)
+    return getSemanticExpr()->getExprLoc();
+  return Splice->getBeginLoc();
+}
 
 Stmt::child_range CXXSpliceExpr::children() {
+  if (Semantic)
+    return child_range(&Semantic, &Semantic + 1);
   if (!Splice)
     return child_range(child_iterator(), child_iterator());
   Stmt **Slot = Splice->getOperandSlot();
   return child_range(Slot, Slot + 1);
 }
 
-CXXDependentMemberSpliceExpr::CXXDependentMemberSpliceExpr(
-    const ASTContext &C, Expr *Base, SourceLocation OpLoc, bool IsArrow,
-    SourceLocation TemplateKWLoc, SpliceSpecifier *Splice)
-    : Expr(CXXDependentMemberSpliceExprClass, C.DependentTy, VK_LValue,
-           OK_Ordinary),
-      Splice(Splice), OpLoc(OpLoc), TemplateKWLoc(TemplateKWLoc),
-      IsArrow(IsArrow) {
+CXXMemberSpliceExpr::CXXMemberSpliceExpr(const ASTContext &C, Expr *Base,
+                                         SourceLocation OpLoc, bool IsArrow,
+                                         SourceLocation TemplateKWLoc,
+                                         SpliceSpecifier *Splice,
+                                         Expr *Semantic)
+    : CXXSpliceBaseExpr(CXXMemberSpliceExprClass, C, TemplateKWLoc, Splice,
+                        Semantic),
+      OpLoc(OpLoc), IsArrow(IsArrow) {
   SubExprs[BASE] = Base;
   SubExprs[OPERAND] = Splice->getOperand();
   setDependence(computeDependence(this));
 }
 
-CXXDependentMemberSpliceExpr *CXXDependentMemberSpliceExpr::Create(
+CXXMemberSpliceExpr *CXXMemberSpliceExpr::Create(
     const ASTContext &C, Expr *Base, SourceLocation OpLoc, bool IsArrow,
-    SourceLocation TemplateKWLoc, SpliceSpecifier *Splice) {
-  return new (C) CXXDependentMemberSpliceExpr(C, Base, OpLoc, IsArrow,
-                                              TemplateKWLoc, Splice);
+    SourceLocation TemplateKWLoc, SpliceSpecifier *Splice, Expr *Semantic) {
+  return new (C) CXXMemberSpliceExpr(C, Base, OpLoc, IsArrow, TemplateKWLoc,
+                                     Splice, Semantic);
 }
 
-CXXDependentMemberSpliceExpr *
-CXXDependentMemberSpliceExpr::CreateEmpty(const ASTContext &C) {
-  return new (C) CXXDependentMemberSpliceExpr(EmptyShell());
+CXXMemberSpliceExpr *CXXMemberSpliceExpr::CreateEmpty(const ASTContext &C) {
+  return new (C) CXXMemberSpliceExpr(EmptyShell());
 }
 
-SourceLocation CXXDependentMemberSpliceExpr::getEndLoc() const {
+SourceLocation CXXMemberSpliceExpr::getEndLoc() const {
   return Splice->getEndLoc();
+}
+
+SourceLocation CXXMemberSpliceExpr::getExprLoc() const {
+  return Splice->getBeginLoc();
 }
