@@ -20,6 +20,7 @@
 
 // One header per group of metafunctions (see clang/AST/MetaGroups.def).
 #include <__meta/core.h>
+#include <__meta/exception.h>
 #include <__meta/names.h>
 #include <__meta/predicates.h>
 #include <__meta/members.h>

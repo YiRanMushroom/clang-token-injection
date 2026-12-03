@@ -1,0 +1,21 @@
+// A minimal standard library: see <version>.
+#include <version>
+namespace std {
+template <class C> class basic_string_view {
+  const C *p = nullptr;
+  decltype(sizeof 0) n = 0;
+
+public:
+  constexpr basic_string_view() = default;
+  constexpr basic_string_view(const C *s, decltype(sizeof 0) len)
+      : p(s), n(len) {}
+  constexpr basic_string_view(const C *s) : p(s) {
+    while (s[n])
+      ++n;
+  }
+  constexpr const C *data() const { return p; }
+  constexpr decltype(sizeof 0) size() const { return n; }
+};
+using string_view = basic_string_view<char>;
+using u8string_view = basic_string_view<char8_t>;
+} // namespace std

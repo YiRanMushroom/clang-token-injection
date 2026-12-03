@@ -1,0 +1,14 @@
+// A minimal standard library: see <version>. Constexpr std::exception (P3378).
+#include <version>
+namespace std {
+class exception {
+public:
+  constexpr exception() noexcept {}
+  constexpr exception(const exception &) noexcept = default;
+  constexpr exception &operator=(const exception &) noexcept = default;
+  constexpr virtual ~exception() {}
+  constexpr virtual const char *what() const noexcept {
+    return "std::exception";
+  }
+};
+} // namespace std
