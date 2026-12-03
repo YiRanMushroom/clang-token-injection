@@ -268,6 +268,18 @@ consteval void __throw_meta_exception(const char8_t *__what,
 #endif
 #endif
 
+// An error of a precondition <meta> checks itself: the evaluator reports it
+// as it reports the errors of the builtins (thrown as std::meta::exception
+// with from() the metafunction the program called and where() that call, or,
+// without exceptions, a note), through __builtin_meta_library_error.
+[[noreturn]] consteval void __library_error(const char *__what) {
+  __SIZE_TYPE__ __n = 0;
+  while (__what[__n])
+    ++__n;
+  (void)__builtin_meta_library_error(__what, __n);
+  __builtin_unreachable();
+}
+
 } // namespace meta
 } // namespace std
 

@@ -161,10 +161,10 @@ static_assert(sv_is(std::meta::symbol_of(std::meta::op_co_await), "co_await"));
 static_assert(sv_is(std::meta::symbol_of(std::meta::op_comma), ","));
 static_assert(std::meta::u8symbol_of(std::meta::op_spaceship).size() == 3);
 // Not an enumerator: std::meta::exception with exceptions (exception.cpp),
-// otherwise the evaluation stops at a named non-constexpr function.
+// otherwise the library error (__builtin_meta_library_error) is the note.
 static_assert(std::meta::symbol_of(std::meta::operators(0)).size() == 0); // expected-error {{not an integral constant expression}} \
-                                                                          // expected-note@__meta/names.h:* {{non-constexpr function '__symbol_of_requires_an_enumerator_of_operators' cannot be used in a constant expression}} \
-                                                                          // expected-note@__meta/names.h:* {{declared here}} \
+                                                                          // expected-note@__meta/exception.h:* {{the value is not an enumerator of std::meta::operators}} \
+                                                                          // expected-note@__meta/names.h:* {{in call to '__library_error}} \
                                                                           // expected-note@__meta/names.h:* {{in call to '__symbol_of<char>}} \
                                                                           // expected-note {{in call to 'symbol_of}}
 

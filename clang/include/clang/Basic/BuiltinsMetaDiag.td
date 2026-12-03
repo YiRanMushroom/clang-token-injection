@@ -11,3 +11,12 @@
 // clang/lib/Sema/SemaMetaDiag.cpp.
 //
 //===----------------------------------------------------------------------===//
+
+// R10C: an error of a precondition that a function of <meta> checks itself
+// (symbol_of, the token functions, current_function, ...): fails the
+// evaluation with the note "%0" (the text), and is thrown as
+// std::meta::exception exactly like the errors of the builtins
+// (InterpBuiltinMeta.cpp throwMetaFailure), so from(), where() and what() are
+// found in one place. Called through std::meta::__library_error.
+def MetaLibraryError : CXXMetaBuiltin<"library_error",
+    "bool(char const*, size_t)", [NoThrow]>;

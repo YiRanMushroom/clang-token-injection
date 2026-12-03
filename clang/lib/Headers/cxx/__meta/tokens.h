@@ -93,14 +93,7 @@ constexpr __SIZE_TYPE__ __token_strlen(const _CharT *__s) {
 
 // A precondition of a token function is violated.
 [[noreturn]] consteval void __token_error(const char *__what) {
-#if __has_feature(cxx_exceptions)
-  throw exception(__what, ^^token_sequence);
-#elif __has_builtin(__builtin_constexpr_diag)
-  __builtin_constexpr_diag(2 | 16, "", 0, __what, __token_strlen(__what));
-  __builtin_unreachable();
-#else
-  __builtin_unreachable();
-#endif
+  __library_error(__what);
 }
 
 #if defined(__cpp_lib_string_view)
