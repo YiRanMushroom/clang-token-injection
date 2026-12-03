@@ -56,11 +56,9 @@ static_assert (std::meta::is_final (^^A::bar));
 static_assert (std::meta::is_final (^^B::bar));
 static_assert (std::meta::is_final (^^C::bar));
 
-// FIXME: R1-DTOR-OPERAND: ^^A::~A is parsed as taking the address of a
-// destructor.
-// static_assert (!std::meta::is_final (^^A::~A));
-// static_assert (std::meta::is_final (^^B::~B));
-// static_assert (!std::meta::is_final (^^C::~C));
+static_assert (!std::meta::is_final (^^A::~A));
+static_assert (std::meta::is_final (^^B::~B));
+static_assert (!std::meta::is_final (^^C::~C));
 
 A a;
 B b;

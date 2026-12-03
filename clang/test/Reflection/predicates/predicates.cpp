@@ -210,6 +210,36 @@ static_assert(is_type_alias(^^TA<int>));
 static_assert(is_type_alias(^^TCInt));
 static_assert(!is_type_alias(^^TC<int>));
 
+// Destructors, reflected by their qualified names: user-declared, defaulted,
+// implicit (declared by the lookup), deleted.
+struct UserDtor {
+  ~UserDtor();
+};
+struct DefaultedDtor {
+  ~DefaultedDtor() = default;
+};
+struct ImplicitDtor {};
+struct DeletedDtor {
+  ~DeletedDtor() = delete;
+};
+static_assert(is_destructor(^^UserDtor::~UserDtor));
+static_assert(is_special_member_function(^^UserDtor::~UserDtor));
+static_assert(is_user_provided(^^UserDtor::~UserDtor));
+static_assert(is_class_member(^^UserDtor::~UserDtor));
+static_assert(is_function(^^UserDtor::~UserDtor));
+static_assert(!is_constructor(^^UserDtor::~UserDtor));
+static_assert(!is_const(^^UserDtor::~UserDtor)); // no type in this sense
+static_assert(is_defaulted(^^DefaultedDtor::~DefaultedDtor));
+static_assert(is_user_declared(^^DefaultedDtor::~DefaultedDtor));
+static_assert(!is_user_provided(^^DefaultedDtor::~DefaultedDtor));
+static_assert(is_destructor(^^ImplicitDtor::~ImplicitDtor));
+static_assert(!is_user_declared(^^ImplicitDtor::~ImplicitDtor));
+static_assert(is_defaulted(^^ImplicitDtor::~ImplicitDtor));
+static_assert(is_noexcept(^^ImplicitDtor::~ImplicitDtor));
+static_assert(is_deleted(^^DeletedDtor::~DeletedDtor));
+static_assert(^^ImplicitDtor::~ImplicitDtor == ^^ImplicitDtor::~ImplicitDtor);
+static_assert(^^UserDtor::~UserDtor != ^^ImplicitDtor::~ImplicitDtor);
+
 // Final classes and member functions.
 struct Final final {};
 struct NotFinal {

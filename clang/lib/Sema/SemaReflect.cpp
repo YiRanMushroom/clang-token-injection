@@ -40,15 +40,16 @@ static bool isReflectionNameForm(DeclarationName Name, bool HasTemplateArgs) {
 /// ill-formed ([expr.reflect]/7.2), and returns whether it did. A
 /// reflection-name naming a function template is not an id-expression: it
 /// represents the template.
+///
+/// A qualified destructor name (^^C::~C) is not an overload set and
+/// represents the destructor, although its address cannot be taken (as the
+/// GCC fork does; clang-p2996 rejects it, but its own libc++ test is-final.cpp
+/// reflects destructors this way).
 static bool diagnoseIllFormedAddressOfFunction(Sema &S, SourceLocation Loc,
                                                const NamedDecl *D,
                                                DeclarationName Name,
                                                bool IsQualified,
                                                bool HasTemplateArgs) {
-  if (isa<CXXDestructorDecl>(D)) {
-    S.Diag(Loc, diag::err_typecheck_addrof_dtor) << SourceRange(Loc, Loc);
-    return true;
-  }
   if (const auto *MD = dyn_cast<CXXMethodDecl>(D);
       MD && MD->isInstance() && !IsQualified) {
     S.Diag(Loc, diag::err_reflect_unqualified_member_function) << MD;
