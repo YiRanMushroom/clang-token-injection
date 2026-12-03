@@ -32,6 +32,7 @@
 #include <__meta/types.h>       // [meta.reflection.traits], layout (before define.h, whose
                                 // define_static_array uses the traits)
 #include <__meta/define.h>      // [meta.reflection.define.aggregate], [meta.define.static] (P3491)
+#include <__meta/scope.h>       // [meta.reflection.scope] (P3795)
 // Extensions: compile-time diagnostics and token sequences (P4380, -ftoken-injection).
 #include <__meta/diag.h>
 // Token injection (-ftoken-injection).

@@ -19,6 +19,7 @@
 #include "clang/AST/DynamicRecursiveASTVisitor.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/Mangle.h"
 #include "clang/AST/TemplateName.h"
 #include "clang/AST/Type.h"
@@ -6875,7 +6876,9 @@ static bool CheckTemplateArgumentAddressOfObjectOrFunction(
     // See http://www.open-std.org/jtc1/sc22/wg21/docs/cwg_defects.html#773
     if (IsSpecified) {
       bool ExtraParens = false;
-      while (ParenExpr *Parens = dyn_cast<ParenExpr>(Arg)) {
+      // Resolved splices are the expressions they designate: not parentheses.
+      while (ParenExpr *Parens = dyn_cast<ParenExpr>(
+                 Arg = IgnoreExprNodes(Arg, IgnoreSplicesSingleStep))) {
         if (!ExtraParens) {
           S.DiagCompat(Arg->getBeginLoc(),
                        diag_compat::template_arg_extra_parens)
@@ -6893,7 +6896,7 @@ static bool CheckTemplateArgumentAddressOfObjectOrFunction(
 
     if (UnaryOperator *UnOp = dyn_cast<UnaryOperator>(Arg)) {
       if (UnOp->getOpcode() == UO_AddrOf) {
-        Arg = UnOp->getSubExpr();
+        Arg = IgnoreExprNodes(UnOp->getSubExpr(), IgnoreSplicesSingleStep);
         AddressTaken = true;
         AddrOpLoc = UnOp->getOperatorLoc();
       }
@@ -7092,7 +7095,9 @@ static bool CheckTemplateArgumentPointerToMember(
   // In C++98/03 mode, give an extension warning on any extra parentheses.
   // See http://www.open-std.org/jtc1/sc22/wg21/docs/cwg_defects.html#773
   bool ExtraParens = false;
-  while (ParenExpr *Parens = dyn_cast<ParenExpr>(Arg)) {
+  // Resolved splices are the expressions they designate: not parentheses.
+  while (ParenExpr *Parens = dyn_cast<ParenExpr>(
+             Arg = IgnoreExprNodes(Arg, IgnoreSplicesSingleStep))) {
     if (!Invalid && !ExtraParens) {
       S.DiagCompat(Arg->getBeginLoc(), diag_compat::template_arg_extra_parens)
           << Arg->getSourceRange();
@@ -7109,7 +7114,8 @@ static bool CheckTemplateArgumentPointerToMember(
   // A pointer-to-member constant written &Class::member.
   if (UnaryOperator *UnOp = dyn_cast<UnaryOperator>(Arg)) {
     if (UnOp->getOpcode() == UO_AddrOf) {
-      DRE = dyn_cast<DeclRefExpr>(UnOp->getSubExpr());
+      DRE = dyn_cast<DeclRefExpr>(
+          IgnoreExprNodes(UnOp->getSubExpr(), IgnoreSplicesSingleStep));
       if (DRE && !DRE->getQualifier())
         DRE = nullptr;
     }
@@ -8745,9 +8751,15 @@ static bool CheckNonTypeTemplatePartialSpecializationArgs(
     if (PackExpansionExpr *Expansion = dyn_cast<PackExpansionExpr>(ArgExpr))
       ArgExpr = Expansion->getPattern();
 
-    // Strip off any implicit casts we added as part of type checking.
-    while (ImplicitCastExpr *ICE = dyn_cast<ImplicitCastExpr>(ArgExpr))
-      ArgExpr = ICE->getSubExpr();
+    // Strip off any implicit casts we added as part of type checking, and
+    // resolved splices (a splice is the expression it designates).
+    ArgExpr = IgnoreExprNodes(
+        ArgExpr,
+        [](Expr *E) {
+          auto *ICE = dyn_cast<ImplicitCastExpr>(E);
+          return ICE ? ICE->getSubExpr() : E;
+        },
+        IgnoreSplicesSingleStep);
 
     // C++ [temp.class.spec]p8:
     //   A non-type argument is non-specialized if it is the name of a

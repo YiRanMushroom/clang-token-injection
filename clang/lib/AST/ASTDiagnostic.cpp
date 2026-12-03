@@ -501,6 +501,12 @@ void clang::FormatASTNodeDiagnosticArgument(
       const Attr *At = reinterpret_cast<Attr *>(Val);
       assert(At && "Received null Attr object!");
 
+      // An annotation (C++26 [dcl.attr.annotation], [[=expr]]) has no name.
+      if (At->isCXX26Annotation()) {
+        OS << "annotation";
+        NeedQuotes = false;
+        break;
+      }
       OS << '\'';
       if (At->hasScope()) {
         OS << At->getNormalizedFullName(At->getScopeName()->getName(),
@@ -522,6 +528,11 @@ void clang::FormatASTNodeDiagnosticArgument(
       AttributeCommonInfo *AT = reinterpret_cast<AttributeCommonInfo *>(Val);
       assert(AT && "Received null AttributeCommonInfo object!");
 
+      if (AT->isCXX26Annotation()) {
+        OS << "annotation";
+        NeedQuotes = false;
+        break;
+      }
       OS << '\'';
       if (AT->isStandardAttributeSyntax()) {
         OS << AT->getNormalizedFullName();

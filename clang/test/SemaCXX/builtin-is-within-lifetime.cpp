@@ -184,12 +184,11 @@ consteval bool test_volatile() {
 }
 static_assert(test_volatile());
 
+// The initializer of a constexpr variable is manifestly constant-evaluated, so
+// the call is not an immediate invocation of its own: one error (GCC agrees).
 constexpr bool self = __builtin_is_within_lifetime(&self);
 // expected-error@-1 {{constexpr variable 'self' must be initialized by a constant expression}}
 //   expected-note@-2 {{'__builtin_is_within_lifetime' cannot be called with a pointer to an object whose lifetime has not yet begun}}
-// expected-error@-3 {{call to consteval function '__builtin_is_within_lifetime' is not a constant expression}}
-//   expected-note@-4 {{initializer of 'self' is not a constant expression}}
-//   expected-note@-5 {{declared here}}
 constexpr int external{};
 static_assert(__builtin_is_within_lifetime(&external));
 void not_constexpr() {
@@ -236,10 +235,8 @@ constexpr struct NSDMI { // #NSDMI
 // expected-error@-1 {{constexpr variable 'x2' must be initialized by a constant expression}}
 //   expected-note@#NSDMI-read {{'__builtin_is_within_lifetime' cannot be called with a pointer to an object whose lifetime has not yet begun}}
 //   expected-note@-3 {{in call to 'NSDMI()'}}
-// expected-error@-4 {{call to immediate function 'NSDMI::NSDMI' is not a constant expression}}
-//   expected-note@#NSDMI {{'NSDMI' is an immediate constructor because the default initializer of 'b' contains a call to a consteval function '__builtin_is_within_lifetime' and that call is not a constant expression}}
-//   expected-note@#NSDMI-read {{'__builtin_is_within_lifetime' cannot be called with a pointer to an object whose lifetime has not yet begun}}
-//   expected-note@-7 {{in call to 'NSDMI()'}}
+// (one error: the initializer of a constexpr variable is manifestly
+// constant-evaluated, so NSDMI() is not an immediate invocation of its own)
 
 struct X3 {
   consteval X3() {

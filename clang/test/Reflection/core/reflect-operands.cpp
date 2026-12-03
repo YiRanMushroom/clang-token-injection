@@ -92,9 +92,10 @@ constexpr info r1 = ^^ns::g; // expected-error {{overload set}}
 struct Q {
   void mf();
   static consteval info get() {
-    return ^^mf; // expected-error {{unqualified name}}
+    return ^^mf; // an unqualified non-static member function, as GCC
   }
 };
+static_assert(Q::get() == ^^Q::mf);
 using ns::v;
 constexpr info r2 = ^^v; // expected-error {{using-declaration}}
                          // expected-note@-2 {{using declaration}}

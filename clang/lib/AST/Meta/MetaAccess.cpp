@@ -27,6 +27,7 @@
 
 #include "MetaEval.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/ASTLambda.h"
 #include "clang/AST/CXXInheritance.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclCXX.h"
@@ -182,14 +183,28 @@ static bool evaluateAccessContext(MetaContext &Ctx, APValue &Result) {
       return false;
     D = Sema->currentAccessScope();
   }
+  // While a lambda declarator is parsed, its call operator has no type yet:
+  // the point is in the enclosing scope (as for source_location and GCC).
+  if (const auto *MD = dyn_cast<CXXMethodDecl>(D);
+      MD && isLambdaCallOperator(MD) && MD->getFunctionTypeLoc().isNull())
+    D = cast<Decl>(MD->getParent()->getParent());
   // An inheriting constructor has the access of its class.
   if (const auto *Ctor = dyn_cast<CXXConstructorDecl>(D);
       Ctor && Ctor->isInheritingConstructor())
     D = cast<Decl>(Ctor->getDeclContext());
-  // The closest enclosing function, class or namespace.
+  // The closest enclosing function, class or namespace. A consteval block is
+  // not a scope of its own: its body is the call operator of a lambda (as
+  // GCC).
   const DeclContext *DC = cast<DeclContext>(D);
-  while (!isa<FunctionDecl, RecordDecl, NamespaceDecl, TranslationUnitDecl>(DC))
-    DC = DC->getParent();
+  while (true) {
+    while (
+        !isa<FunctionDecl, RecordDecl, NamespaceDecl, TranslationUnitDecl>(DC))
+      DC = DC->getParent();
+    const auto *MD = dyn_cast<CXXMethodDecl>(DC);
+    if (!MD || !MD->getParent()->isLambdaForConstevalBlock())
+      break;
+    DC = MD->getParent()->getParent();
+  }
   Result = APValue(makeDeclReflection(Ctx.getASTContext(), cast<Decl>(DC)));
   return true;
 }

@@ -69,6 +69,7 @@
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/SemaPseudoObject.h"
+#include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/Template.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -21245,6 +21246,19 @@ static ExprResult rebuildPotentialResultsAsNonOdrUsed(Sema &S, Expr *E,
     if (!Sub.isUsable())
       return Sub;
     return S.ActOnParenExpr(PE->getLParen(), PE->getRParen(), Sub.get());
+  }
+
+  //   -- If e is a splice-expression, ... (a resolved splice is the
+  //      expression it designates)
+  case Expr::CXXSpliceExprClass:
+  case Expr::CXXMemberSpliceExprClass: {
+    auto *SE = cast<CXXSpliceBaseExpr>(E);
+    if (!SE->isResolved())
+      break;
+    ExprResult Sub = Rebuild(SE->getSemanticExpr());
+    if (!Sub.isUsable())
+      return Sub;
+    return S.Reflection().RebuildSplice(SE, Sub.get());
   }
 
   //   -- If e is a glvalue conditional expression, ...

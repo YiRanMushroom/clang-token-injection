@@ -27,9 +27,19 @@
 
 using namespace clang;
 
+/// Whether the expressions of the context \p Rec are evaluated at run time:
+/// not unevaluated, not constant-evaluated and not an immediate function
+/// context. An array bound is constant-evaluated even though it evaluates its
+/// immediate invocations itself (it may turn out to be the bound of a VLA).
+static bool isRuntimeEvaluatedContext(
+    const Sema::ExpressionEvaluationContextRecord &Rec) {
+  return !Rec.isUnevaluated() && !Rec.isConstantEvaluated() &&
+         !Rec.isImmediateFunctionContext();
+}
+
 bool clang::tracksImmediateEscalation(const Sema &S) {
-  return !S.isUnevaluatedContext() && !S.isConstantEvaluatedContext() &&
-         !S.isImmediateFunctionContext() &&
+  return isRuntimeEvaluatedContext(S.currentEvaluationContext()) &&
+         !S.isConstantEvaluatedContext() &&
          !S.isCheckingDefaultArgumentOrInitializer() &&
          !S.RebuildingImmediateInvocation;
 }
@@ -327,6 +337,11 @@ void clang::resolveConstevalOnlyLeaves(
         .ConstevalOnlyLeaves.insert(Leaves.begin(), Leaves.end());
     return;
   }
+  // As for the leaves found directly (checkLeavesOf): nothing to resolve in a
+  // context that is not evaluated at run time, also for the immediate
+  // invocations it evaluated (an array bound).
+  if (!isRuntimeEvaluatedContext(Rec))
+    return;
   SmallVector<Expr *, 4> Sorted(Leaves.begin(), Leaves.end());
   resolveLeaves(S, Rec, Sorted);
 }
@@ -342,16 +357,22 @@ void clang::checkConstevalOnlyVariable(Sema &S, VarDecl *VD) {
       findConstevalOnlyConstituent(S.getASTContext(), *V, VD->getType(), Path);
   if (!C)
     return;
-  // As for a leaf: nothing to check in an immediate function context; in an
-  // immediate-escalating function, the function escalates (GCC: a local of a
+  // As for a leaf, but in the context of the declaration, not of its
+  // initializer (a constinit initializer is manifestly constant-evaluated,
+  // hence an immediate function context, and the variable is still not
+  // constexpr): a local of an immediate function is fine, one of an
+  // immediate-escalating function makes it escalate (GCC: a local of a
   // consteval function or of a lambda is fine, one of a constexpr function
   // is not).
-  if (S.isImmediateFunctionContext())
-    return;
-  if (escalatesInContext(S, S.currentEvaluationContext())) {
-    if (sema::FunctionScopeInfo *FSI = S.getCurFunction())
-      FSI->FoundImmediateEscalatingExpression = true;
-    return;
+  if (const auto *FD =
+          dyn_cast_or_null<FunctionDecl>(VD->getParentFunctionOrMethod())) {
+    if (FD->isImmediateFunction())
+      return;
+    if (FD->isImmediateEscalating()) {
+      if (sema::FunctionScopeInfo *FSI = S.getCurFunction())
+        FSI->FoundImmediateEscalatingExpression = true;
+      return;
+    }
   }
   const Expr *Init = VD->getInit();
   S.Diag(VD->getLocation(), diag::err_consteval_only_value_in_variable)

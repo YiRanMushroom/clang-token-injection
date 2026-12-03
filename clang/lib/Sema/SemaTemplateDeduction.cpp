@@ -156,6 +156,10 @@ static const Expr *unwrapExpressionForDeduction(const Expr *E) {
       E = CE->getSubExpr();
     else if (const auto *Subst = dyn_cast<SubstNonTypeTemplateParmExpr>(E))
       E = Subst->getReplacement();
+    else if (const auto *SE = dyn_cast<CXXSpliceBaseExpr>(E);
+             SE && SE->isResolved())
+      // A resolved splice is the expression it designates.
+      E = SE->getSemanticExpr();
     else if (const auto *CCE = dyn_cast<CXXConstructExpr>(E)) {
       // Look through implicit copy construction from an lvalue of the same type.
       if (CCE->getParenOrBraceRange().isValid())
