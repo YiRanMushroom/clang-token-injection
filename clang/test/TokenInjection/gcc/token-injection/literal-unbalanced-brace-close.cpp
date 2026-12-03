@@ -5,3 +5,5 @@
 #include <meta>
 
 constexpr auto t = ^^{ abc } def };  // expected-error {{}}
+// clang: the stray closing brace is a second error.
+// expected-error@-2 {{extraneous closing brace}}

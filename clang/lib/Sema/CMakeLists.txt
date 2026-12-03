@@ -110,6 +110,7 @@ add_clang_library(clangSema
   SemaSwift.cpp
   SemaSystemZ.cpp
   SemaTokenInjection.cpp
+  SemaTokenSequence.cpp
   SemaTokenInjectionEffects.cpp
   SemaTokenInjectionHandler.cpp
   SemaTokenInjectionTest.cpp

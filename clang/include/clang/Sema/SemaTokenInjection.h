@@ -20,6 +20,7 @@
 #include "clang/Sema/SemaBase.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringRef.h"
 #include <memory>
 
 namespace clang {
@@ -77,6 +78,41 @@ public:
   bool lexTestTokens(const Expr *Arg, SourceLocation Loc,
                      SmallVectorImpl<Token> &Toks);
 
+  /// \name Token sequence literals (SemaTokenSequence.cpp)
+  /// ^^{ ... } is lowered to
+  /// std::meta::__tokens_literal(__builtin_ti_token_seq(0, raw, piece...)):
+  /// raw is a CXXTokenSequenceExpr of type std::meta::info without children
+  /// whose slot tokens stand for the interpolations, and each piece is a call
+  /// of a <meta> function that turns one interpolation into a token_sequence.
+  ///@{
+
+  /// The forms of an interpolation.
+  enum class InterpolationKind {
+    /// \\(e), ${e}, $name: __interp(e).
+    Value,
+    /// \\(p...): __interp_comma(p...); the argument is the pack expansion.
+    Comma,
+    /// \\(p...; sep): __interp_list(sep, p...); the arguments are the
+    /// separator and the pack expansion.
+    List,
+    /// \\tokens(e): __interp_tokens(e).
+    Tokens,
+    /// \\id(args): __interp(std::meta::id(args)).
+    Id,
+  };
+
+  /// Builds the piece of one interpolation written at \p Loc.
+  ExprResult BuildTokenInterpolation(InterpolationKind K, SourceLocation Loc,
+                                     MultiExprArg Args);
+
+  /// Builds the literal from the tokens between its braces \p Toks, with one
+  /// slot token per interpolation, and the pieces of the interpolations.
+  ExprResult ActOnTokenSequenceLiteral(SourceLocation OpLoc,
+                                       SourceRange Braces,
+                                       ArrayRef<Token> Toks,
+                                       ArrayRef<Expr *> Pieces);
+  ///@}
+
   /// \name Edits of a class that is being defined (SemaClassMutation.cpp)
   /// The mechanism only: the callers check who may make the edit, and when,
   /// and record it in the effect journal.
@@ -124,6 +160,10 @@ private:
   ExprResult CheckClassMutationTestBuiltinCall(CallExpr *TheCall);
 
   bool isRemovedMemberSlow(const Decl *D) const;
+
+  /// A call of std::meta::\p Name at \p Loc; diagnoses a missing <meta>.
+  ExprResult buildStdMetaCall(StringRef Name, SourceLocation Loc,
+                              MultiExprArg Args);
 
   sema::TokenInjectionHandler *Handler = nullptr;
   std::unique_ptr<sema::EffectJournal> Journal;

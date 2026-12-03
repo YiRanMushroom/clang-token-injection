@@ -18,11 +18,22 @@
 #include "clang/Basic/DiagnosticParse.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
+#include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/SemaReflection.h"
 using namespace clang;
 
 ExprResult Parser::ParseCXXReflectExpression() {
+  // '^^{ ... }' is a token sequence literal (token injection), a primary
+  // expression of class type: '^^{ a }.size()'.
+  if (getLangOpts().TokenInjection && NextToken().is(tok::l_brace)) {
+    SourceLocation OpLoc = ConsumeToken();
+    ExprResult Res = TokenInjection->ParseTokenSequenceLiteral(OpLoc);
+    if (Res.isInvalid())
+      return Res;
+    return ParsePostfixExpressionSuffix(Res);
+  }
+
   EnterExpressionEvaluationContext Unevaluated(
       Actions, Sema::ExpressionEvaluationContext::Unevaluated);
   assert(Tok.is(tok::caretcaret));
