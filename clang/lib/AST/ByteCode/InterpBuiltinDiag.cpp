@@ -158,6 +158,30 @@ bool readString(InterpState &S, CodePtr OpPC, const Expr *Arg,
 
 } // namespace
 
+ReportMode clang::interp::getReportMode(InterpState &S, CodePtr OpPC,
+                                        bool AtCaller, SourceLocation &Loc) {
+  if (S.checkingPotentialConstantExpression())
+    return ReportMode::Silent;
+  if (!S.inConstantContext() || !S.diagnosing())
+    return ReportMode::NotReporting;
+
+  const SourceManager &SM = S.getASTContext().getSourceManager();
+  const InterpFrame *F = S.Current;
+  Loc = F->getLocation(OpPC);
+  auto Up = [&] {
+    if (!F || F->isBottomFrame())
+      return false;
+    Loc = F->getCallRange().getBegin();
+    F = static_cast<const InterpFrame *>(F->getCaller());
+    return true;
+  };
+  if (AtCaller)
+    Up();
+  while (Loc.isValid() && SM.isInSystemHeader(Loc) && Up())
+    ;
+  return ReportMode::Report;
+}
+
 bool clang::interp::interp__builtin_constexpr_diag(InterpState &S,
                                                    CodePtr OpPC,
                                                    const CallExpr *Call) {
@@ -215,32 +239,17 @@ bool clang::interp::interp__builtin_constexpr_diag(InterpState &S,
   bool AtCaller = Kind & 16;
   Kind &= 15;
 
-  // The potential-constant check of a constexpr function stays silent: a call
-  // that reports an error can still be part of a constant expression.
-  if (S.checkingPotentialConstantExpression())
+  // Only an evaluation that requires a constant expression reports; an error
+  // ends the evaluation regardless.
+  SourceLocation Loc;
+  switch (getReportMode(S, OpPC, AtCaller, Loc)) {
+  case ReportMode::Silent:
     return true;
-  // Only an evaluation that requires a constant expression reports: in a
-  // constant context and gathering notes (not a probe or a speculation). An
-  // error ends the evaluation regardless.
-  if (!S.inConstantContext() || !S.diagnosing())
+  case ReportMode::NotReporting:
     return Kind != 2;
-
-  // Where: the call, or the call of its caller (| 16); then out of system
-  // headers, where warnings would be suppressed (the library's facade).
-  const SourceManager &SM = S.getASTContext().getSourceManager();
-  const InterpFrame *F = S.Current;
-  SourceLocation Loc = F->getLocation(OpPC);
-  auto Up = [&] {
-    if (!F || F->isBottomFrame())
-      return false;
-    Loc = F->getCallRange().getBegin();
-    F = static_cast<const InterpFrame *>(F->getCaller());
-    return true;
-  };
-  if (AtCaller)
-    Up();
-  while (Loc.isValid() && SM.isInSystemHeader(Loc) && Up())
-    ;
+  case ReportMode::Report:
+    break;
+  }
 
   DiagnosticsEngine &Diags = S.getASTContext().getDiagnostics();
   bool HasTag = !Tag.empty();

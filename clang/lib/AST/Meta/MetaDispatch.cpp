@@ -113,6 +113,11 @@ bool MetaContext::writeElement(unsigned ArgNo, uint64_t Index,
 // bytecode only); the point of evaluation is then Sema's current context.
 const FunctionDecl *MetaContext::getCallingFunction() const { return nullptr; }
 
+MetaContext::RecoverableErrorMode
+MetaContext::getRecoverableErrorMode(SourceLocation &) {
+  return RecoverableErrorMode::Fail;
+}
+
 bool MetaContext::readArray(unsigned ArgNo, uint64_t Count,
                             SmallVectorImpl<APValue> &Result) {
   Result.reserve(Result.size() + Count);

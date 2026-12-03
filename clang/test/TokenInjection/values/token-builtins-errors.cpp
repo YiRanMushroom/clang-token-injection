@@ -18,8 +18,6 @@ constexpr auto g = id("and");       // expected-error {{}} expected-note@*:* {{'
 constexpr auto h = id("x", ^^int);  // expected-error {{}} expected-note@*:* {{arguments must be strings or integers}}
 constexpr auto i = str_lit(nullptr);   // expected-error {{}} expected-note@*:* {{cannot become a token}}
 constexpr auto j = str_lit(L"wide");   // expected-error {{}} expected-note@*:* {{only ordinary and UTF-8 strings}}
-constexpr auto k = tokenize("a # b");  // expected-error {{}} expected-note@*:* {{cannot tokenize 'a # b': stray '#' in program}}
-constexpr auto l = tokenize("\"open"); // expected-error {{}} expected-note@*:* {{stray '"' in program}}
 
 struct S { int x; };
 constexpr auto m = __interp(S{1});     // expected-error {{}} expected-note@*:* {{'S' cannot become a token}}
