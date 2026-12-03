@@ -67,12 +67,14 @@
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Lex/Token.h"
 #include "clang/Sema/IdentifierResolver.h"
+#include "clang/Sema/NativeMacroLibraries.h"
 #include "clang/Sema/ObjCMethodList.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaRISCV.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Weak.h"
 #include "clang/Serialization/ASTBitCodes.h"
 #include "clang/Serialization/ASTReader.h"
@@ -997,6 +999,7 @@ void ASTWriter::WriteBlockInfoBlock() {
   RECORD(PP_UNSAFE_BUFFER_USAGE);
   RECORD(VTABLES_TO_EMIT);
   RECORD(RISCV_VECTOR_INTRINSICS_PRAGMA);
+  RECORD(NATIVE_MACRO_LIBRARIES);
 
   // SourceManager Block.
   BLOCK(SOURCE_MANAGER_BLOCK);
@@ -6359,6 +6362,25 @@ ASTFileSignature ASTWriter::WriteASTCore(Sema *SemaPtr, StringRef isysroot,
     WriteOpenCLExtensions(*SemaPtr);
     WriteCUDAPragmas(*SemaPtr);
     WriteRISCVIntrinsicPragmas(*SemaPtr);
+
+    // Token injection: the native macro libraries this translation unit
+    // requires (not those of its imports, whose module files are read
+    // anyway), loaded again by every importer.
+    ArrayRef<std::string> NativeLibs =
+        SemaPtr->TokenInjection().nativeLibraries().requiredByTU();
+    if (!NativeLibs.empty()) {
+      auto Abbrev = std::make_shared<llvm::BitCodeAbbrev>();
+      Abbrev->Add(llvm::BitCodeAbbrevOp(NATIVE_MACRO_LIBRARIES));
+      Abbrev->Add(llvm::BitCodeAbbrevOp(llvm::BitCodeAbbrevOp::Blob));
+      unsigned AbbrevID = Stream.EmitAbbrev(std::move(Abbrev));
+      std::string Blob;
+      for (const std::string &Name : NativeLibs) {
+        Blob += Name;
+        Blob += '\0';
+      }
+      RecordData::value_type Record[] = {NATIVE_MACRO_LIBRARIES};
+      Stream.EmitRecordWithBlob(AbbrevID, Record, Blob);
+    }
   }
 
   // If we're emitting a module, write out the submodule information.
@@ -7611,6 +7633,7 @@ void ASTRecordWriter::AddCXXDefinitionData(const CXXRecordDecl *D) {
     BitsPacker LambdaBits;
     LambdaBits.addBits(Lambda.DependencyKind, /*Width=*/2);
     LambdaBits.addBit(Lambda.IsGenericLambda);
+    LambdaBits.addBit(Lambda.IsConstevalBlock);
     LambdaBits.addBits(Lambda.CaptureDefault, /*Width=*/2);
     LambdaBits.addBits(Lambda.NumCaptures, /*Width=*/15);
     LambdaBits.addBit(Lambda.HasKnownInternalLinkage);

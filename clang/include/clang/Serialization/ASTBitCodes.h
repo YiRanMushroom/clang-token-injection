@@ -754,6 +754,11 @@ enum ASTRecordTypes {
 
   /// Record code for the OpenMP 'requires' directives seen in the TU.
   OMP_REQUIRES_DECLS = 81,
+
+  /// Record code for the native macro libraries that the translation unit
+  /// requires (token injection): the library names, each followed by a NUL,
+  /// in the blob.
+  NATIVE_MACRO_LIBRARIES = 82,
 };
 
 /// Record types used within a source manager block.
@@ -1484,6 +1489,8 @@ enum DeclCode {
 
   /// A C++ expansion statement.
   DECL_EXPANSION_STMT,
+  /// A ConstevalBlockDecl record.
+  DECL_CONSTEVAL_BLOCK,
 
   /// A record containing CXXBaseSpecifiers.
   DECL_CXX_BASE_SPECIFIERS,

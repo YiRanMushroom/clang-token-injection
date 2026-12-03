@@ -798,6 +798,8 @@ public:
     /// is not destroyed, and undefined behavior is folded through like
     /// isConstantInitializer allows.
     Initializer,
+    /// A consteval block.
+    ConstevalBlock,
   };
 
   /// Evaluate an expression that is required to be a constant expression. Does

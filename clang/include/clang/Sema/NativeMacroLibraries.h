@@ -71,9 +71,22 @@ public:
   /// in \p ExtraDirs (an empty one is the current directory), and load it;
   /// once per name, later calls give the first result. Diagnoses at \p Loc:
   /// not a library name, not found (with the directories searched), cannot
-  /// be loaded.
+  /// be loaded. \p ModuleName names the module that requires the library
+  /// (an imported module file; empty for a requirement of this translation
+  /// unit or of a PCH) for the diagnostics.
   bool requireLibrary(StringRef Name, SourceLocation Loc,
-                      ArrayRef<std::string> ExtraDirs = {});
+                      ArrayRef<std::string> ExtraDirs = {},
+                      StringRef ModuleName = {});
+
+  /// A requirement of this translation unit (std::meta::require_native_library,
+  /// the test client): requireLibrary(), searching only the
+  /// -fnative-macro-path= directories, and on success record \p Name for the
+  /// module file or PCH this translation unit writes.
+  bool requireForTU(StringRef Name, SourceLocation Loc);
+
+  /// The names this translation unit required, in order, each once (not
+  /// those of its imports).
+  ArrayRef<std::string> requiredByTU() const { return RequiredByTU; }
 
   /// The address of \p Symbol in the first loaded library that defines it,
   /// or null.
@@ -95,13 +108,14 @@ public:
 private:
   /// Open \p Path, once per file (by real path), and add it to the dependency
   /// output.
-  bool load(StringRef Path, SourceLocation Loc);
+  bool load(StringRef Path, SourceLocation Loc, StringRef ModuleName = {});
 
   Preprocessor &PP;
   std::vector<Library> Libraries;
   /// Whether each file opened (by real path), each name required, loaded.
   llvm::StringMap<bool> LoadedFiles;
   llvm::StringMap<bool> RequiredNames;
+  std::vector<std::string> RequiredByTU;
   enum class CommandLineState { NotLoaded, Loaded, Failed };
   CommandLineState CommandLine = CommandLineState::NotLoaded;
 };

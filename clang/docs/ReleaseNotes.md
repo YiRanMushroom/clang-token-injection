@@ -305,6 +305,9 @@ documentation](CIR/index.md) for more information regarding ClangIR's status and
 
 #### C++2c Feature Support
 
+- Clang now supports more parts of [P2996](https://wg21.link/p2996) Reflection for C++26, including
+  `consteval` blocks.
+
 - `#embed` ([P1967R14](https://wg21.link/P1967R14)) is no longer diagnosed as
   an extension in C++26 mode. In earlier C++ language modes, the directive is
   now diagnosed as a C++26 extension under `-Wc++26-extensions` (previously it

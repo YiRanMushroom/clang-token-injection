@@ -7320,6 +7320,7 @@ CXCursor clang_getCursorDefinition(CXCursor C) {
   case Decl::TopLevelStmt:
   case Decl::StaticAssert:
   case Decl::ExplicitInstantiation:
+  case Decl::ConstevalBlock:
   case Decl::Block:
   case Decl::OutlinedFunction:
   case Decl::Captured:

@@ -146,6 +146,7 @@ namespace clang {
     void VisitStaticAssertDecl(StaticAssertDecl *D);
     void VisitExplicitInstantiationDecl(ExplicitInstantiationDecl *D);
     void VisitCXXExpansionStmtDecl(CXXExpansionStmtDecl *D);
+    void VisitConstevalBlockDecl(ConstevalBlockDecl *D);
     void VisitBlockDecl(BlockDecl *D);
     void VisitOutlinedFunctionDecl(OutlinedFunctionDecl *D);
     void VisitCapturedDecl(CapturedDecl *D);
@@ -2252,6 +2253,12 @@ void ASTDeclWriter::VisitCXXExpansionStmtDecl(CXXExpansionStmtDecl *D) {
   Record.AddStmt(D->getInstantiations());
   Record.AddDeclRef(D->getIndexTemplateParm());
   Code = serialization::DECL_EXPANSION_STMT;
+}
+
+void ASTDeclWriter::VisitConstevalBlockDecl(ConstevalBlockDecl *D) {
+  VisitDecl(D);
+  Record.AddStmt(D->getCallExpr());
+  Code = serialization::DECL_CONSTEVAL_BLOCK;
 }
 
 /// Emit the DeclContext part of a declaration context decl.

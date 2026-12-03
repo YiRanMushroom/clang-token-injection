@@ -1775,6 +1775,9 @@ DEF_TRAVERSE_DECL(ExplicitInstantiationDecl, {
       TRY_TO(TraverseTemplateArgumentLoc(D->getTemplateArg(I)));
 })
 
+DEF_TRAVERSE_DECL(ConstevalBlockDecl,
+                  { TRY_TO(TraverseStmt(D->getCallExpr())); })
+
 DEF_TRAVERSE_DECL(TranslationUnitDecl, {
   // Code in an unnamed namespace shows up automatically in
   // decls_begin()/decls_end().  Thus we don't need to recurse on

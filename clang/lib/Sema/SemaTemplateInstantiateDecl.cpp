@@ -2390,6 +2390,17 @@ Decl *TemplateDeclInstantiator::VisitCXXExpansionStmtDecl(
   return NewESD;
 }
 
+Decl *TemplateDeclInstantiator::VisitConstevalBlockDecl(ConstevalBlockDecl *D) {
+  EnterExpressionEvaluationContext Unevaluated(
+      SemaRef, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+
+  ExprResult Call = SemaRef.SubstExpr(D->getCallExpr(), TemplateArgs);
+  if (Call.isInvalid())
+    return nullptr;
+
+  return SemaRef.BuildConstevalBlockDeclaration(D->getLocation(), Call.get());
+}
+
 Decl *TemplateDeclInstantiator::VisitEnumDecl(EnumDecl *D) {
   EnumDecl *PrevDecl = nullptr;
   if (EnumDecl *PatternPrev = getPreviousDeclForInstantiation(D)) {
@@ -2899,7 +2910,7 @@ Decl *TemplateDeclInstantiator::VisitCXXRecordDecl(CXXRecordDecl *D) {
     Record = CXXRecordDecl::CreateLambda(
         SemaRef.Context, Owner, D->getLambdaTypeInfo(), D->getLocation(),
         D->getLambdaDependencyKind(), D->isGenericLambda(),
-        D->getLambdaCaptureDefault());
+        D->isLambdaForConstevalBlock(), D->getLambdaCaptureDefault());
   else
     Record = CXXRecordDecl::Create(SemaRef.Context, D->getTagKind(), Owner,
                                    D->getBeginLoc(), D->getLocation(),
