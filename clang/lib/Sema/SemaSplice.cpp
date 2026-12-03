@@ -18,10 +18,10 @@
 // BuildReflectionSpliceExpr, CreateRefToDecl, CheckSpliceVar,
 // normalizeSplicedMemberDecl) and clang/lib/Sema/SemaExprMember.cpp
 // (BuildMemberReferenceExpr for a splice). Differences: a splice that does not
-// depend on a template parameter is replaced by the expression it designates
-// (no CXXSpliceExpr "model" wrapper); the operand is evaluated with the
-// bytecode interpreter through an EvalProxy; the fork's overload-set and entity
-// proxy kinds are not handled here. Base class subobject splices (P3293) are
+// depend on a template parameter is a transparent node around the expression
+// it designates (its semantic form; splice-node-decision.md); the operand is
+// evaluated with the bytecode interpreter through sema::evaluateMandated; the
+// fork's overload-set and entity proxy kinds are not handled here. Base class subobject splices (P3293) are
 // our own (buildBaseSubobject).
 //
 //===----------------------------------------------------------------------===//
@@ -35,7 +35,7 @@
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/Sema.h"
-#include "clang/Sema/SemaProxy.h"
+#include "clang/Sema/MandatedEvaluation.h"
 #include "clang/Sema/SemaReflection.h"
 
 #include "TypeLocBuilder.h"
@@ -92,22 +92,26 @@ SpliceSpecifier *SemaReflection::BuildSpliceSpecifier(
                                  TemplateArgs);
 }
 
+// The operand is a constant expression the language requires (EVAL-HELPER):
+// its effects are kept only when it is one and designates a reflection.
 bool SemaReflection::evaluateSpliceOperand(const SpliceSpecifier *Splice,
                                            ReflectionValue &Result) {
   Expr *Operand = Splice->getOperand();
-  SmallVector<PartialDiagnosticAt, 8> Notes;
-  Expr::EvalResult Eval;
-  Eval.Diag = &Notes;
-  sema::EvalProxy SProxy(SemaRef);
-  if (!Operand->EvaluateAsMandatedConstantExpr(Eval, getASTContext(), SProxy) ||
-      !Notes.empty() || !Eval.Val.isReflection()) {
-    Diag(Operand->getExprLoc(), diag::err_splice_operand_not_constant)
-        << Operand->getSourceRange();
-    for (const PartialDiagnosticAt &Note : Notes)
-      Diag(Note.first, Note.second);
+  sema::MandatedEvaluationOptions Opts;
+  Opts.Accept = [](const sema::MandatedEvaluation &R) {
+    return R.isConstant() && R.Val.isReflection();
+  };
+  sema::MandatedEvaluation Eval = sema::evaluateMandated(
+      SemaRef, Operand, ConstantExprKind::Normal, Opts);
+  if (!Eval.EffectsKept) {
+    if (!Eval.alreadyDiagnosed()) {
+      Diag(Operand->getExprLoc(), diag::err_splice_operand_not_constant)
+          << Operand->getSourceRange();
+      for (const PartialDiagnosticAt &Note : Eval.Notes)
+        Diag(Note.first, Note.second);
+    }
     return false;
   }
-  SProxy.commitEffects();
   Result = Eval.Val.getReflection();
   return true;
 }
