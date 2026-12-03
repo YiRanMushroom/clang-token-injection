@@ -31,6 +31,7 @@
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaConcept.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
@@ -3794,6 +3795,12 @@ bool Sema::InstantiateClassImpl(
   TemplateDeclInstantiator Instantiator(*this, Instantiation, TemplateArgs);
   Instantiator.setEvaluateConstraints(false);
   SmallVector<Decl*, 4> Fields;
+  // Token injection: members injected during the member walk add their
+  // fields to Fields; their late-parsed parts are parsed at completion.
+  sema::OpenClass *OpenClass =
+      getLangOpts().TokenInjection
+          ? &OpenEntity().beginInstantiatedClass(Instantiation, Fields)
+          : nullptr;
   // Delay instantiation of late parsed attributes.
   LateInstantiatedAttrVec LateAttrs;
   Instantiator.enableLateAttributeInstantiation(&LateAttrs);
@@ -3876,6 +3883,10 @@ bool Sema::InstantiateClassImpl(
   ActOnFields(nullptr, Instantiation->getLocation(), Instantiation, Fields,
               SourceLocation(), SourceLocation(), ParsedAttributesView());
   CheckCompletedCXXClass(nullptr, Instantiation);
+  // As after the member-specification of a parsed class, before
+  // ActOnFinishCXXNonNestedClass and the drain of the delayed checks.
+  if (OpenClass)
+    OpenEntity().finishInstantiatedClass(*OpenClass);
 
   // Default arguments are parsed, if not instantiated. We can go instantiate
   // default arg exprs for default constructors if necessary now. Unless we're

@@ -17,11 +17,10 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/DeclCXX.h"
-#include "clang/AST/DeclContextInternals.h"
 #include "clang/AST/DeclFriend.h"
-#include "clang/Sema/CXXFieldCollector.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Lex/Token.h"
 #include "clang/Sema/TokenInjectionHandler.h"
@@ -104,66 +103,30 @@ public:
   }
 
   void undo(Sema &S) override {
-    SemaTokenInjection &TI = S.TokenInjection();
-    for (Decl *D : llvm::reverse(Added)) {
-      // An entry of a nested evaluation may have removed it already.
-      if (!RD->containsDecl(D))
-        continue;
-      RD->removeDecl(D);
-      // Sema's list of the fields of the class being parsed: at the closing
-      // brace, ActOnFields would see the removed field and make the class
-      // invalid.
-      if (auto *Field = dyn_cast<FieldDecl>(D); Field && S.FieldCollector)
-        S.FieldCollector->RemoveFromCurrent(Field);
-      if (auto *ND = dyn_cast<NamedDecl>(D))
-        S.UnusedPrivateFields.remove(ND);
-      // The late-parsed parts of the declaration (a member function body,
-      // default arguments, a default member initializer) are not parsed at
-      // the end of the class.
-      TI.markRemovedMember(D);
-      if (auto *Friend = dyn_cast<FriendDecl>(D))
-        unlinkFriend(Friend, TI);
-      D->setInvalidDecl();
-    }
-    if (!RD->isBeingDefined()) {
-      RD->restoreDefinitionData(Saved);
+    // The class was completed during the evaluation: it is a specialization
+    // that the evaluation instantiated, which is not undone, and neither are
+    // the members added while it was being defined.
+    sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);
+    if (!OC)
       return;
+    SmallVector<Decl *, 4> Members(llvm::reverse(Added));
+    S.OpenEntity().removeMembers(*OC, Members);
+    // Declarations that the evaluation still refers to must not be used.
+    for (Decl *D : Members) {
+      D->setInvalidDecl();
+      if (auto *Friend = dyn_cast<FriendDecl>(D))
+        if (NamedDecl *ND = Friend->getFriendDecl())
+          ND->setInvalidDecl();
     }
     // A field of an incomplete type made the class invalid (and public).
     RD->setInvalidDecl(WasInvalid);
     RD->setAccess(SavedAccess);
-    // The friend chain and the conversion functions are rebuilt from the
-    // remaining members; the bits are restored exactly.
-    RD->recomputeDefinitionData();
+    // removeMembers rebuilt the friend chain and the conversion functions
+    // from the remaining members; the bits are restored exactly.
     RD->restoreDefinitionData(Saved);
   }
 
 private:
-  /// A friend declaration declares (or redeclares) a function or a function
-  /// template in the enclosing namespace, which only the FriendDecl holds:
-  /// remove it from that namespace's lookup table, putting back the
-  /// declaration it replaced there. (It stays in a redeclaration chain it
-  /// joined, invalid.)
-  static void unlinkFriend(FriendDecl *Friend, SemaTokenInjection &TI) {
-    NamedDecl *ND = Friend->getFriendDecl();
-    if (!ND)
-      return;
-    TI.markRemovedMember(ND);
-    ND->setInvalidDecl();
-    DeclContext *DC =
-        ND->getDeclContext()->getRedeclContext()->getPrimaryContext();
-    StoredDeclsMap *Map = DC->getLookupPtr();
-    if (!Map)
-      return;
-    auto Pos = Map->find(ND->getDeclName());
-    if (Pos == Map->end() || !llvm::is_contained(Pos->second.getLookupResult(),
-                                                 ND))
-      return;
-    Pos->second.remove(ND);
-    if (auto *Prev = dyn_cast_or_null<NamedDecl>(ND->getPreviousDecl()))
-      Pos->second.addOrReplaceDecl(Prev);
-  }
-
   static Decl *lastDecl(CXXRecordDecl *RD) {
     Decl *Last = nullptr;
     for (Decl *D : RD->decls())
@@ -183,21 +146,19 @@ private:
 
 bool EffectJournal::testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,
                                    SourceLocation Loc) {
-  assert(RD->isBeingDefined() && "members are added to an open class");
-  SemaTokenInjection &TI = S.TokenInjection();
-  SmallVector<Token, 32> Toks;
-  if (!TI.lexTestTokens(Tokens, Loc, Toks))
+  sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);
+  if (!OC)
     return false;
-  sema::TokenInjectionHandler *Handler = TI.requireTokenInjectionHandler(Loc);
-  if (!Handler)
+  SmallVector<Token, 32> Toks;
+  if (!S.TokenInjection().lexTestTokens(Tokens, Loc, Toks))
     return false;
   // The class is not a template: no template-parameter frames.
   InjectionSite Site;
   Site.Context = RD;
   Site.Loc = Loc;
   unsigned Index = record(std::make_unique<AddedMembers>(RD));
-  bool OK = Handler->ParseInjectedMemberDeclarations(
-      RD, RD->isClass() ? AS_private : AS_public, Site, Toks);
+  bool OK = S.OpenEntity().addMembers(
+      *OC, Toks, Site, RD->isClass() ? AS_private : AS_public);
   static_cast<AddedMembers &>(getEntry(Index)).collectAdded();
   return OK;
 }

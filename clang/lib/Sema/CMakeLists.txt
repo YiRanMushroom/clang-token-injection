@@ -96,6 +96,7 @@ add_clang_library(clangSema
   SemaOpenACCClause.cpp
   SemaOpenACCClauseAppertainment.cpp
   SemaOpenCL.cpp
+  SemaOpenEntity.cpp
   SemaOpenMP.cpp
   SemaOverload.cpp
   SemaPPC.cpp

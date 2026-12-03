@@ -1,0 +1,259 @@
+//===--- SemaOpenEntity.cpp - Classes open to token injection -------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// This file implements the open classes of the token injection extension
+// (SemaOpenEntity.h): their lifecycle, their field lists, and the edits of an
+// open class. The edits (add_base, the removal of a member) follow the
+// phase-0 spike S3 of this project (branch spike/class-mutation, commit
+// 8134ee660a7e); the removal also serves the undo of added members (effect
+// journal, spike branch spike/effects, commits 3423b7166800 and
+// 32002e6e5adb).
+//
+//===----------------------------------------------------------------------===//
+
+#include "clang/Sema/SemaOpenEntity.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclContextInternals.h"
+#include "clang/AST/DeclFriend.h"
+#include "clang/AST/DeclTemplate.h"
+#include "clang/Lex/Token.h"
+#include "clang/Sema/CXXFieldCollector.h"
+#include "clang/Sema/Scope.h"
+#include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaTokenInjection.h"
+#include "clang/Sema/TokenInjectionHandler.h"
+#include "llvm/ADT/STLExtras.h"
+
+using namespace clang;
+using namespace clang::sema;
+
+LateParts::~LateParts() = default;
+
+void OpenClass::addField(FieldDecl *FD) {
+  if (InstantiatedFields)
+    InstantiatedFields->push_back(FD);
+  else
+    Collector->Add(FD, Segment);
+}
+
+bool OpenClass::removeField(FieldDecl *FD) {
+  if (!InstantiatedFields)
+    return Collector->Remove(FD, Segment);
+  auto I = llvm::find(*InstantiatedFields, FD);
+  if (I == InstantiatedFields->end())
+    return false;
+  InstantiatedFields->erase(I);
+  return true;
+}
+
+SemaOpenEntity::SemaOpenEntity(Sema &S) : SemaBase(S) {}
+
+SemaOpenEntity::~SemaOpenEntity() = default;
+
+OpenClass *SemaOpenEntity::getOpenClass(const CXXRecordDecl *RD) const {
+  if (!RD->isBeingDefined())
+    return nullptr;
+  auto I = Open.find(RD);
+  return I == Open.end() ? nullptr : I->second.get();
+}
+
+OpenClass &SemaOpenEntity::create(CXXRecordDecl *RD, LatePartsMode Mode) {
+  assert(getLangOpts().TokenInjection && RD->isBeingDefined() &&
+         "open classes exist with token injection, while being defined");
+  std::unique_ptr<OpenClass> &Slot = Open[RD];
+  assert(!Slot && "the class is already open");
+  Slot.reset(new OpenClass(RD, Mode));
+  return *Slot;
+}
+
+void SemaOpenEntity::retire(const CXXRecordDecl *RD) {
+  bool Erased = Open.erase(RD);
+  assert(Erased && "the class was not open");
+  (void)Erased;
+}
+
+void SemaOpenEntity::beginParsedClass(CXXRecordDecl *RD) {
+  OpenClass &OC = create(RD, LatePartsMode::JoinOuter);
+  OC.Collector = SemaRef.FieldCollector.get();
+  OC.Segment = OC.Collector->getNumClasses() - 1;
+}
+
+void SemaOpenEntity::endParsedClass(CXXRecordDecl *RD) { retire(RD); }
+
+OpenClass &
+SemaOpenEntity::beginInstantiatedClass(CXXRecordDecl *RD,
+                                       SmallVectorImpl<Decl *> &Fields) {
+  OpenClass &OC = create(RD, LatePartsMode::AtCompletion);
+  OC.InstantiatedFields = &Fields;
+  return OC;
+}
+
+void SemaOpenEntity::finishInstantiatedClass(OpenClass &OC) {
+  assert(OC.getClass()->isCompleteDefinition() &&
+         "late parts are parsed after the completion");
+  OC.InstantiatedFields = nullptr;
+  // Only members added by injected tokens have late parts here, so the
+  // parser that parsed them is still there.
+  if (OC.getLateParts())
+    SemaRef.TokenInjection().getTokenInjectionHandler()->finishInjectedClass(
+        OC);
+  retire(OC.getClass());
+}
+
+void SemaOpenEntity::addField(FieldDecl *FD) {
+  OpenClass *OC = getOpenClass(cast<CXXRecordDecl>(FD->getParent()));
+  assert(OC && "fields are declared in an open class");
+  OC->addField(FD);
+}
+
+bool SemaOpenEntity::addMembers(OpenClass &OC, ArrayRef<Token> Toks,
+                                const InjectionSite &Site, AccessSpecifier AS) {
+  sema::TokenInjectionHandler *Handler =
+      SemaRef.TokenInjection().requireTokenInjectionHandler(Site.Loc);
+  if (!Handler)
+    return false;
+  InjectionContext Ctx(Site);
+  Ctx.Owner = OC.getClass();
+  Ctx.Access = AS;
+  Ctx.OpenClass = &OC;
+  InjectedResult Result;
+  return Handler->ParseInjected(InjectedPosition::MemberSpecification, Toks,
+                                Ctx, Result);
+}
+
+/// The Microsoft 'abstract' class-virt-specifier sets Abstract directly
+/// (ActOnStartCXXMemberDeclarations). While the class is being defined the
+/// only other source is a pure virtual member, so this must be asked before
+/// an edit.
+static bool hasExplicitAbstract(const CXXRecordDecl *RD) {
+  return RD->isAbstract() &&
+         llvm::none_of(RD->methods(), [](const CXXMethodDecl *M) {
+           return M->isPureVirtual();
+         });
+}
+
+bool SemaOpenEntity::addBase(OpenClass &OC, CXXBaseSpecifier *Base) {
+  CXXRecordDecl *RD = OC.getClass();
+  assert(!RD->isLambda() && !RD->isDependentContext() &&
+         "bases are added to a class that is neither a lambda nor dependent");
+  Sema &S = SemaRef;
+  bool KeepAbstract = hasExplicitAbstract(RD);
+  // Attach all bases again: AttachBaseSpecifiers diagnoses a duplicate (and
+  // keeps the other bases) and calls setBases, whose flags only accumulate;
+  // they are recomputed below.
+  SmallVector<CXXBaseSpecifier *, 8> All;
+  for (const CXXBaseSpecifier &B : RD->bases())
+    All.push_back(new (getASTContext()) CXXBaseSpecifier(B));
+  All.push_back(Base);
+  bool Invalid = S.AttachBaseSpecifiers(RD, All);
+  // Members declared before the base was added may override its virtual
+  // functions. AddOverriddenMethods skips the overrides already recorded.
+  for (CXXMethodDecl *MD : RD->methods())
+    if (!isa<CXXConstructorDecl>(MD) && !MD->isStatic())
+      S.AddOverriddenMethods(RD, MD);
+  // Also clears IsParsingBaseSpecifiers.
+  RD->recomputeDefinitionData(KeepAbstract);
+  return !Invalid;
+}
+
+bool SemaOpenEntity::canRemoveMember(const NamedDecl *ND) {
+  if (isa<IndirectFieldDecl, UsingShadowDecl, BaseUsingDecl, UsingPackDecl>(
+          ND))
+    return false;
+  if (const auto *FD = dyn_cast<FieldDecl>(ND);
+      FD && FD->isAnonymousStructOrUnion())
+    return false;
+  if (const auto *RD = dyn_cast<CXXRecordDecl>(ND);
+      RD && RD->isAnonymousStructOrUnion())
+    return false;
+  return !ND->isImplicit();
+}
+
+void SemaOpenEntity::removeMember(OpenClass &OC, NamedDecl *ND) {
+  assert(canRemoveMember(ND) && "removeMember does not support this member");
+  Decl *D = ND;
+  removeMembers(OC, D);
+}
+
+/// A friend declaration declares (or redeclares) a function or a function
+/// template in the enclosing namespace, which only the FriendDecl holds:
+/// remove it from that namespace's lookup table, putting back the
+/// declaration it replaced there. (It stays in a redeclaration chain it
+/// joined.)
+static void unlinkFriend(NamedDecl *ND) {
+  DeclContext *DC =
+      ND->getDeclContext()->getRedeclContext()->getPrimaryContext();
+  StoredDeclsMap *Map = DC->getLookupPtr();
+  if (!Map)
+    return;
+  auto Pos = Map->find(ND->getDeclName());
+  if (Pos == Map->end() ||
+      !llvm::is_contained(Pos->second.getLookupResult(), ND))
+    return;
+  Pos->second.remove(ND);
+  if (auto *Prev = dyn_cast_or_null<NamedDecl>(ND->getPreviousDecl()))
+    Pos->second.addOrReplaceDecl(Prev);
+}
+
+void SemaOpenEntity::removeMembers(OpenClass &OC, ArrayRef<Decl *> Members) {
+  CXXRecordDecl *RD = OC.getClass();
+  assert(getOpenClass(RD) == &OC && !RD->isLambda() &&
+         !RD->isDependentContext() && "members are removed from an open class");
+  Sema &S = SemaRef;
+  bool KeepAbstract = hasExplicitAbstract(RD);
+  for (Decl *D : Members) {
+    // An earlier removal (an undo of a nested evaluation) may have removed
+    // it already.
+    if (!RD->containsDecl(D))
+      continue;
+    if (auto *ND = dyn_cast<NamedDecl>(D)) {
+      // Unqualified lookup inside the member specification goes through the
+      // class Scope and the IdResolver; qualified lookup goes through the
+      // StoredDeclsMap, which DeclContext::removeDecl updates.
+      for (Scope *Sc = S.getCurScope(); Sc; Sc = Sc->getParent()) {
+        if (Sc->isDeclScope(ND)) {
+          Sc->RemoveDecl(ND);
+          S.IdResolver.RemoveDecl(ND);
+          break;
+        }
+      }
+      S.UnusedPrivateFields.remove(ND);
+    }
+    if (auto *FD = dyn_cast<FieldDecl>(D)) {
+      bool Removed = OC.removeField(FD);
+      assert(Removed && "a field of an open class is in its field list");
+      (void)Removed;
+    }
+    RD->removeDecl(D);
+    markRemovedMember(D);
+    if (auto *Friend = dyn_cast<FriendDecl>(D)) {
+      if (NamedDecl *ND = Friend->getFriendDecl()) {
+        markRemovedMember(ND);
+        unlinkFriend(ND);
+      }
+    }
+  }
+  RD->recomputeDefinitionData(KeepAbstract);
+}
+
+void SemaOpenEntity::markRemovedMember(const Decl *D) {
+  RemovedMembers.insert(D);
+  if (const auto *TD = dyn_cast<TemplateDecl>(D))
+    if (const NamedDecl *Pattern = TD->getTemplatedDecl())
+      RemovedMembers.insert(Pattern);
+}
+
+bool SemaOpenEntity::isRemovedMemberSlow(const Decl *D) const {
+  while (D) {
+    if (RemovedMembers.contains(D))
+      return true;
+    D = dyn_cast_or_null<CXXRecordDecl>(D->getLexicalDeclContext());
+  }
+  return false;
+}

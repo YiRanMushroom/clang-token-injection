@@ -23,6 +23,7 @@
 #include "clang/Lex/Lexer.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 
 using namespace clang;
@@ -90,9 +91,11 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
     Diag(Loc, diag::err_ti_test_hook_failed) << Message;
     return ExprError();
   };
-  // At instantiation the call is rebuilt without the parser's scopes.
+  // At instantiation the call is rebuilt without the parser's scopes; only
+  // member declarations, which need none, can be parsed there.
   if (SemaRef.CurContext->isDependentContext() ||
-      SemaRef.inTemplateInstantiation())
+      (SemaRef.inTemplateInstantiation() &&
+       BuiltinID != Builtin::BI__builtin_ti_test_parse_members))
     return Fail("the parse hooks cannot be used in templates");
 
   // The position, and the argument naming what the tokens belong to or the
@@ -219,11 +222,17 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
         Target->getType()->getPointeeCXXRecordDecl());
     if (RD)
       RD = RD->getDefinition();
-    if (!RD)
-      return Fail("the target must be a pointer to a defined class");
-    IC.Owner = RD;
-    IC.Access = RD->isClass() ? AS_private : AS_public;
-    return Succeeded(Parse());
+    sema::OpenClass *OC = RD ? SemaRef.OpenEntity().getOpenClass(RD) : nullptr;
+    if (!OC)
+      return Fail("the target must be a pointer to a class that is being "
+                  "defined");
+    // The scopes of the class come from its context, and the class is not a
+    // template: no frames.
+    InjectionSite ClassSite;
+    ClassSite.Context = RD;
+    ClassSite.Loc = Loc;
+    return Succeeded(SemaRef.OpenEntity().addMembers(
+        *OC, Toks, ClassSite, RD->isClass() ? AS_private : AS_public));
   }
   case InjectedPosition::DeclarationSeq:
     IC.Owner = Decl::castFromDeclContext(

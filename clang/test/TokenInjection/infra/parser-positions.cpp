@@ -22,8 +22,10 @@
 static_assert(PARSE(EXPRESSION, 0, "1 + 2") == 3);
 static_assert(PARSE(DECLARATION_SEQ, 0, "constexpr int via_generic = 4;"));
 static_assert(via_generic == 4);
-struct Grown {};
-static_assert(PARSE(MEMBER_SPECIFICATION, (Grown *)0, "int added = 5;"));
+// Members are injected into a class that is being defined.
+struct Grown {
+  static_assert(PARSE(MEMBER_SPECIFICATION, (Grown *)0, "int added = 5;"));
+};
 static_assert(Grown{}.added == 5);
 constexpr int stmts() {
   int r = 1;
