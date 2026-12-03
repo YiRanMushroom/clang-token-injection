@@ -1917,10 +1917,17 @@ bool Parser::TryAnnotateTypeOrScopeToken(
     // tok::annot_splice for the expression parser. A '::' after it makes it a
     // splice-scope-specifier, parsed below.
     bool TypeOnly = AllowImplicitTypename == ImplicitTypenameContext::Yes;
+    bool ParsedHere = Tok.is(tok::l_splice);
     if (ParseSpliceSpecifier(/*TryParseSpecialization=*/TypeOnly))
       return true;
     if (NextToken().isNot(tok::coloncolon))
       return TypeOnly ? AnnotateTypeSplice(SourceLocation()) : false;
+    // The splice of a splice-scope-specifier is not itself in a type-only
+    // context: template arguments after it need 'template' (as GCC; the
+    // parse goes on as if it were written).
+    if (ParsedHere && getSpliceAnnotation(Tok)->isSpecialization())
+      Diag(Tok.getLocation(), diag::err_splice_scope_requires_template)
+          << FixItHint::CreateInsertion(Tok.getLocation(), "template ");
   }
 
   if (Tok.is(tok::kw_typename)) {

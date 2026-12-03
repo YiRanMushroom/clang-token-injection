@@ -351,3 +351,18 @@ template <info R> struct TU {
 constexpr int k = 0;
 TT<[:^^k:]> bad; // expected-error {{unparenthesized splice expression cannot be used as a template argument}}
 }  // namespace template_template_arguments
+
+                       // ===============================
+                       // namespace_scope_template_splice
+                       // ===============================
+
+// template binds to the splice-scope-specifier, also at namespace scope; a
+// splice with template arguments in a nested-name-specifier needs it (as
+// GCC).
+namespace namespace_scope_template_splice {
+template <int N> struct TCls { using type = int; };
+template [:^^TCls:]<3>::type v4 = 4;
+static_assert(__is_same(decltype(v4), int));
+[:^^TCls:]<3>::type v6 = 6; // expected-error {{missing template before a splice with template arguments in a nested-name-specifier}}
+constexpr [:^^TCls:]<3>::type v7 = 4; // expected-error {{missing template before a splice with template arguments in a nested-name-specifier}}
+}  // namespace namespace_scope_template_splice

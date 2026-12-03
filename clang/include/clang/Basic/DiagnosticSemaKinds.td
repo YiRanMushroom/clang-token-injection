@@ -8741,6 +8741,9 @@ def err_splice_global_namespace : Error<
   "%select{namespace alias definition|using-directive}0">;
 def err_splice_dependent_using_directive : Error<
   "splice in a using-directive cannot be dependent">;
+def err_splice_scope_requires_template : Error<
+  "missing 'template' before a splice with template arguments in a "
+  "nested-name-specifier">;
 def err_splice_template_argument : Error<
   "unparenthesized splice expression cannot be used as a template argument">;
 def err_splice_unsupported : Error<"%0 is not supported yet">;
