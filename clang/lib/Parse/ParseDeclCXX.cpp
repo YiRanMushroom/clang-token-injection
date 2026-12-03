@@ -1448,9 +1448,13 @@ bool Parser::MaybeParseTypeTransformTypeSpecifier(DeclSpec &DS) {
 TypeResult Parser::ParseBaseTypeSpecifier(SourceLocation &BaseLoc,
                                           SourceLocation &EndLocation) {
   // Ignore attempts to use typename. A C++26 splice-type-specifier may be
-  // written with it ('typename [: r :]').
+  // written with it ('typename [: r :]'), but not a name qualified by a
+  // splice ('typename [: r :]::A'), as GCC: decided after the scope.
+  SourceLocation SpliceTypenameLoc;
   if (Tok.is(tok::kw_typename)) {
-    if (!NextToken().isOneOf(tok::l_splice, tok::annot_splice))
+    if (NextToken().isOneOf(tok::l_splice, tok::annot_splice))
+      SpliceTypenameLoc = Tok.getLocation();
+    else
       Diag(Tok, diag::err_expected_class_name_not_template)
           << FixItHint::CreateRemoval(Tok.getLocation());
     ConsumeToken();
@@ -1462,6 +1466,10 @@ TypeResult Parser::ParseBaseTypeSpecifier(SourceLocation &BaseLoc,
                                      /*ObjectHasErrors=*/false,
                                      /*EnteringContext=*/false))
     return true;
+
+  if (SpliceTypenameLoc.isValid() && SS.isNotEmpty())
+    Diag(SpliceTypenameLoc, diag::err_expected_class_name_not_template)
+        << FixItHint::CreateRemoval(SpliceTypenameLoc);
 
   BaseLoc = Tok.getLocation();
 
