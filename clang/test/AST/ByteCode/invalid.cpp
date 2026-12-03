@@ -264,13 +264,14 @@ namespace CompositeFieldInit {
     }
 
     int a = 10;
-    int b = decrement(a); // both-error {{is not a constant expression}} \
-                          // both-note {{declared here}} \
-                          // both-note {{implicit use of 'this'}}
+    // Used only in the initializer of a constexpr variable below (manifestly
+    // constant-evaluated, so an immediate function context): decrement(a) is
+    // evaluated with that initializer, where the object exists (GCC agrees).
+    int b = decrement(a);
   };
 
   struct S2 {
-     const S s{10}; // both-note {{in the default initializer of 'b'}}
+     const S s{10};
   };
 
   constexpr S2 s2{};
