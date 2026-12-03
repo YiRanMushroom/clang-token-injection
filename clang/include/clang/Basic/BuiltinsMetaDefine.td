@@ -16,7 +16,7 @@
 // data_member_options decomposed by <meta>:
 //   (info type, const CharT *name, size_t name_len, bool has_name,
 //    bool has_alignment, int alignment, bool has_width, int width,
-//    bool no_unique_address)
+//    bool no_unique_address, const info *annotations, size_t n_annotations)
 // The name is a char or char8_t string (hence CustomTypeChecking).
 def MetaDataMemberSpec : CXXMetaBuiltin<"data_member_spec",
     "std::meta::info(...)", [NoThrow, CustomTypeChecking]>;

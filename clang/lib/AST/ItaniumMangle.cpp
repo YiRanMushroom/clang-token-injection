@@ -1664,6 +1664,21 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     Out << '_';
     if (Info.NoUniqueAddress)
       Out << 'n';
+    // The underlying constants of the annotations as template arguments
+    // (P3795R2; GCC: ds <type> _ ... _ [ n ] [ <template-arg>* ]).
+    for (ReflectionValue A : Info.Annotations) {
+      const ReflectedConstant *K = A.castAsConstant();
+      QualType T = K->getType();
+      const APValue *V = &K->getValue();
+      if (A.isObject())
+        if (const auto *TPO = dyn_cast_if_present<TemplateParamObjectDecl>(
+                V->getLValueBase().dyn_cast<const ValueDecl *>())) {
+          T = TPO->getType().getUnqualifiedType();
+          V = &TPO->getValue();
+        }
+      mangleTemplateArg(TemplateArgument(getASTContext(), T, *V),
+                        /*NeedExactType=*/true);
+    }
     break;
   }
   case ReflectionKind::Annotation:

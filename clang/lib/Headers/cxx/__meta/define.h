@@ -53,17 +53,20 @@ consteval bool is_string_literal(const _CharT *__p) {
 
 namespace meta {
 
-// The standard library's optional, if it has one; otherwise just what
-// designated initializers of data_member_options need.
-#if __has_include(<optional>) && __has_include(<string>)
+// The standard library's optional and vector, if it has them; otherwise just
+// what designated initializers of data_member_options need.
+#if __has_include(<optional>) && __has_include(<string>) &&                    \
+    __has_include(<vector>)
 } // namespace meta
 } // namespace std
 #include <optional>
 #include <string>
+#include <vector>
 namespace std {
 namespace meta {
 #define __CLANG_META_DEFINE_STD 1
 template <class _Tp> using __dmo_optional = optional<_Tp>;
+using __dmo_infos = vector<info>;
 #else
 #define __CLANG_META_DEFINE_STD 0
 template <class _Tp> struct __dmo_optional {
@@ -77,6 +80,17 @@ template <class _Tp> struct __dmo_optional {
   constexpr bool has_value() const { return __has_; }
   constexpr const _Tp &operator*() const { return __v_; }
   constexpr const _Tp *operator->() const { return &__v_; }
+};
+// Up to 16 annotations, from a braced list: .annotations = {r1, r2}.
+struct __dmo_infos {
+  info __v_[16] = {};
+  __SIZE_TYPE__ __n_ = 0;
+  constexpr __dmo_infos() = default;
+  template <class... _Ts>
+    requires(sizeof...(_Ts) <= 16 && (__is_same(_Ts, info) && ...))
+  consteval __dmo_infos(_Ts... __ts) : __v_{__ts...}, __n_(sizeof...(_Ts)) {}
+  constexpr const info *data() const { return __v_; }
+  constexpr __SIZE_TYPE__ size() const { return __n_; }
 };
 #endif
 
@@ -129,6 +143,7 @@ struct data_member_options {
   __dmo_optional<int> alignment;
   __dmo_optional<int> bit_width;
   bool no_unique_address = false;
+  __dmo_infos annotations = {};
 };
 
 // The checks of the options are the builtin's (std::meta::exception).
@@ -138,16 +153,19 @@ consteval info data_member_spec(info __type, data_member_options __options = {})
   bool __has_width = __options.bit_width.has_value();
   int __width = __has_width ? *__options.bit_width : 0;
   bool __nua = __options.no_unique_address;
+  const info *__ann = __options.annotations.data();
+  __SIZE_TYPE__ __n_ann = __options.annotations.size();
   if (__options.name.has_value() && __options.name->__is_u8_)
     return __builtin_meta_data_member_spec(
         __type, __options.name->__u8_data(), __options.name->__size(), true,
-        __has_align, __align, __has_width, __width, __nua);
+        __has_align, __align, __has_width, __width, __nua, __ann, __n_ann);
   if (__options.name.has_value())
     return __builtin_meta_data_member_spec(
         __type, __options.name->__data(), __options.name->__size(), true,
-        __has_align, __align, __has_width, __width, __nua);
+        __has_align, __align, __has_width, __width, __nua, __ann, __n_ann);
   return __builtin_meta_data_member_spec(__type, "", 0, false, __has_align,
-                                         __align, __has_width, __width, __nua);
+                                         __align, __has_width, __width, __nua,
+                                         __ann, __n_ann);
 }
 
 #if __has_include(<ranges>) && __has_include(<vector>) &&                      \

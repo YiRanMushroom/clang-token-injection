@@ -94,7 +94,8 @@ static_assert(__is_aggregate(S1));
 constexpr S1 s1{1, 'x'};
 static_assert(s1.a == 1 && s1.b == 'x');
 static_assert(std::meta::type_of(^^S1::b) == ^^char);
-static_assert(std::meta::identifier_of(^^S1::a)[0] == 'a');
+// identifier_of needs string_view: the builtin behind it.
+static_assert(__builtin_meta_identifier_of(^^S1::a)[0] == 'a');
 
 struct S2;
 consteval {

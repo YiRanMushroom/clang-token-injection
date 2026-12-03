@@ -82,12 +82,37 @@ static bool convertCharPointerArg(Sema &S, unsigned BuiltinID,
   return false;
 }
 
+/// The annotation of a member made by define_aggregate whose underlying
+/// constant \p A represents (a value, or a template parameter object), as the
+/// annotation [[=v]] with that value would be (P3795R2).
+static CXX26AnnotationAttr *makeAnnotation(ASTContext &C, ReflectionValue A,
+                                           SourceLocation Loc) {
+  const ReflectedConstant *K = A.castAsConstant();
+  QualType T = K->getType().getUnqualifiedType();
+  const APValue *V = &K->getValue();
+  if (A.isObject()) {
+    const auto *TPO = dyn_cast_if_present<TemplateParamObjectDecl>(
+        V->getLValueBase().dyn_cast<const ValueDecl *>());
+    if (!TPO)
+      return nullptr;
+    T = TPO->getType().getUnqualifiedType();
+    V = &TPO->getValue();
+  }
+  auto *OVE = new (C) OpaqueValueExpr(Loc, T, VK_PRValue);
+  Expr *E = ConstantExpr::Create(C, OVE, *V);
+  auto *Attr = CXX26AnnotationAttr::CreateImplicit(C, E, SourceRange(Loc));
+  Attr->setValue(*V);
+  Attr->setEqLoc(Loc);
+  return Attr;
+}
+
 /// data_member_spec(info type, const CharT *name, size_t name_len,
 /// bool has_name, bool has_alignment, int alignment, bool has_width,
-/// int width, bool no_unique_address), CharT char or char8_t.
+/// int width, bool no_unique_address, const info *annotations,
+/// size_t n_annotations), CharT char or char8_t.
 static bool checkDataMemberSpec(Sema &S, unsigned BuiltinID,
                                 CallExpr *TheCall) {
-  if (S.checkArgCount(TheCall, 9))
+  if (S.checkArgCount(TheCall, 11))
     return true;
   ASTContext &C = S.Context;
   if (convertArg(S, TheCall, 0, C.MetaInfoTy) ||
@@ -99,7 +124,8 @@ static bool checkDataMemberSpec(Sema &S, unsigned BuiltinID,
   for (unsigned I = 0; I != 6; ++I)
     if (convertArg(S, TheCall, 3 + I, Rest[I]))
       return true;
-  return false;
+  return convertArg(S, TheCall, 9, C.getPointerType(C.MetaInfoTy.withConst())) ||
+         convertArg(S, TheCall, 10, C.getSizeType());
 }
 
 /// is_string_literal(const CharT *p), CharT a character type.
@@ -342,8 +368,14 @@ CXXRecordDecl *MetaSemaImpl::defineAggregate(
           S.Context.getSizeType(), DefinitionLoc);
 
     VirtSpecifiers VS;
-    S.ActOnCXXMemberDeclarator(&ClsScope, AS_public, MemberDeclarator, MTP,
-                               BitWidthE, VS, ICIS_NoInit);
+    Decl *Member = S.ActOnCXXMemberDeclarator(
+        &ClsScope, AS_public, MemberDeclarator, MTP, BitWidthE, VS,
+        ICIS_NoInit);
+    if (Member)
+      for (ReflectionValue A : Info.Annotations)
+        if (CXX26AnnotationAttr *Attr =
+                makeAnnotation(S.Context, A, DefinitionLoc))
+          Member->addAttr(Attr);
   }
 
   // Finish the member-specification and the class definition.
