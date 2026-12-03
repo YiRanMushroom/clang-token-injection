@@ -33,14 +33,14 @@
 // DEP: lib{{/|\\}}libtst.so
 // DEP-NOT: libtst.so
 
-// Found in the module file's directory, without -fnative-macro-path= (the
-// language options of the module, which -fnative-macro-path= implied, must
-// still match: -fnative-call).
+// Found in the module file's directory, without -fnative-macro-path= and
+// without -fnative-call: the importer needs no flag (the module was built
+// with -fnative-call, which -fnative-macro-path= implied).
 // RUN: mv %t/lib/libtst.so %t/pcm/
 // RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fexperimental-new-constant-interpreter -fsyntax-only -verify \
-// RUN:   -fnative-call -fprebuilt-module-path=%t/pcm %t/use.cpp
+// RUN:   -fprebuilt-module-path=%t/pcm %t/use.cpp
 // RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fexperimental-new-constant-interpreter -fsyntax-only -verify \
-// RUN:   -fnative-call -fprebuilt-module-path=%t/pcm %t/use-indirect.cpp
+// RUN:   -fprebuilt-module-path=%t/pcm %t/use-indirect.cpp
 
 //--- tst.c
 #include <token_injection_native.h>

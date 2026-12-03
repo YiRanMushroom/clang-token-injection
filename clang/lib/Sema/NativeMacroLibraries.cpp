@@ -156,6 +156,10 @@ void *NativeMacroLibraries::lookup(StringRef Symbol) const {
   return nullptr;
 }
 
+bool NativeMacroLibraries::callsEnabled() const {
+  return PP.getLangOpts().NativeCall || !Libraries.empty();
+}
+
 std::string NativeMacroLibraries::symbolName(ASTContext &Ctx,
                                              const FunctionDecl *FD) {
   if (FD->isExternC())
