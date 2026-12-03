@@ -59,7 +59,11 @@ consteval int stray() { std::meta::immediate_injection(^^{ int never; }); return
 constexpr int e1 = stray();
 
 // Expected diagnostics, as the compiler reports them (line numbers are absolute).
-// expected-note@-15 {{in token sequence injected here}}
-// expected-error@-16 {{'late' was not declared in this scope}}
-// expected-error-re@-10 {{could not convert '{{..}}Other' from 'std::meta::info' to 'std::meta::toke}}
-// expected-error@-7 {{'immediate_injection' not evaluated from 'consteval' block}}
+// clang: Clang's wording; the block of the call with two arguments is an
+// error too; the evaluation outside a block is the error, the reason a note.
+// expected-note@47 {{in token sequence injected here}}
+// expected-error@47 {{use of undeclared identifier 'late'}}
+// expected-error@54 {{too many arguments to function call}}
+// expected-error@54 {{could not evaluate consteval block}}
+// expected-error@59 {{must be initialized by a constant expression}}
+// expected-note@*:* {{'immediate_injection' not evaluated from 'consteval' block}}

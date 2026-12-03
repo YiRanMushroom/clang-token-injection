@@ -1451,13 +1451,18 @@ bool Parser::ConsumeAndStoreInitializer(CachedTokens &Toks,
       [[fallthrough]];
     default:
     consume_token:
-      // If it's an annotation token, then we've run out of tokens and should
-      // bail out. Otherwise, cache the token and consume it.
-      if (Tok.isAnnotation())
+      // If it's a module or pragma annotation token, then we've run out of
+      // tokens and should bail out. Otherwise, cache the token and consume it.
+      // Other annotation tokens are part of the initializer, as for
+      // ConsumeAndStoreUntil: injected tokens (token injection) give the
+      // parser annotation tokens, such as the annot_primary_expr of a value.
+      if (Tok.isOneOf(tok::annot_module_begin, tok::annot_module_end,
+                      tok::annot_module_include) ||
+          tok::isPragmaAnnotation(Tok.getKind()))
         return false;
 
       Toks.push_back(Tok);
-      ConsumeToken();
+      ConsumeAnyToken();
       break;
     }
     IsFirstToken = false;

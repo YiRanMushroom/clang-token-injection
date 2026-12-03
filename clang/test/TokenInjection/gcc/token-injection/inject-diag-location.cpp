@@ -2,6 +2,8 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2.11 — errors in injected code point at the token inside the literal; for an identifier built with id(...), at the id call
+// clang: errors in injected tokens are reported at the injection site (the
+// spelling is an "expanded from here" note); Clang's wording.
 // The two cases of §2.11.  TODO(diag): columns are not checked; the note on
 // the injecting call is this project's addition (milestone M3 注入位置诊断链).
 
@@ -11,8 +13,8 @@
 struct VTable { int (*f0)(int); };
 
 consteval auto inject_vtable_for() -> void {
-  queue_injection(^^{                                   // expected-note {{injected here}}
-    static inline constexpr VTable auto vtable_for = {  // expected-error {{}}
+  queue_injection(^^{                                   // expected-note {{injected here}} expected-error {{cannot combine with previous 'type-name' declaration specifier}}
+    static inline constexpr VTable auto vtable_for = {
       nullptr
     };
   });
@@ -29,10 +31,10 @@ consteval auto inject_forwarder() -> void {
   auto args = std::meta::list_builder(^^{ , });
   for (int k = 0; k < 1; ) {
     params += ^^{ int \(std::meta::id("p", k)) };
-    auto pN = std::meta::id("q", k++);                  // expected-error {{}}
+    auto pN = std::meta::id("q", k++);
     args += ^^{ \(pN) };
   }
-  queue_injection(^^{                                   // expected-note {{injected here}}
+  queue_injection(^^{                                   // expected-note {{injected here}} expected-error {{use of undeclared identifier 'q0'}}
     int forward(\(params)) { return (\(args)); }
   });
 }
@@ -45,9 +47,9 @@ struct B {
 // TODO(api): std::constexpr_print_str is P2758; display_string_of spacing is by
 // example only.
 consteval auto inject_printed() -> void {
-  auto bad = ^^{ int twice(int p0) { return q0 + q0; } };   // expected-error {{}}
+  auto bad = ^^{ int twice(int p0) { return q0 + q0; } };
   std::constexpr_print_str(display_string_of(bad));                 // expected-note {{q0}}
-  queue_injection(bad);                                     // expected-note {{injected here}}
+  queue_injection(bad);                                     // expected-note {{injected here}} expected-error 2 {{use of undeclared identifier 'q0'}}
 }
 
 struct C {

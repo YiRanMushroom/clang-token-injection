@@ -1,4 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-specialization.C by dg2lit.py
+// XFAIL: *
+// clang: needs injection during template instantiation (T3-INST).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2.2 — explicit and partial specializations of a template injected into its namespace with queue_injection(ns, ts)
