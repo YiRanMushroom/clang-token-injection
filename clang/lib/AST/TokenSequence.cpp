@@ -13,6 +13,7 @@
 #include "clang/AST/Reflection.h"
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/IdentifierTable.h"
+#include "clang/Basic/SourceManager.h"
 #include "clang/Basic/TokenKinds.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
@@ -355,8 +356,14 @@ void TokenSequence::print(raw_ostream &OS, const ASTContext &C) const {
         V.printPretty(TOS, C, CE->getType());
     } else if (T.isAnnotation()) {
       TOS << '<' << tok::getTokenName(T.getKind()) << '>';
+    } else if (StringRef S = spelling(T); !S.empty() || T.getLocation().isInvalid()) {
+      TOS << S;
     } else {
-      TOS << spelling(T);
+      // A token whose kind does not give its spelling (tok::unknown: the
+      // backslash of an interpolator of an enclosing literal): its text.
+      const SourceManager &SM = C.getSourceManager();
+      TOS << StringRef(SM.getCharacterData(SM.getSpellingLoc(T.getLocation())),
+                       T.getLength());
     }
     return Text;
   });
