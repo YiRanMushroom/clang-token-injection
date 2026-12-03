@@ -19,14 +19,13 @@
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/TextNodeDumper.h"
 #include "clang/Basic/OperatorPrecedence.h"
-#include "clang/Sema/ConstexprErroneous.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Initialization.h"
+#include "clang/Sema/MandatedEvaluation.h"
 #include "clang/Sema/Overload.h"
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaInternal.h"
-#include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/DenseMap.h"
@@ -921,27 +920,22 @@ ExprResult ConstraintSatisfactionChecker::EvaluateSlow(
     return SubstitutedAtomicExpr;
   }
 
-  SmallVector<PartialDiagnosticAt, 2> EvaluationDiags;
-  Expr::EvalResult EvalResult;
-  EvalResult.Diag = &EvaluationDiags;
-  EvalProxy SProxy(S);
-  if (!SubstitutedAtomicExpr.get()->EvaluateAsMandatedConstantExpr(
-          EvalResult, S.Context, SProxy) ||
-      !EvaluationDiags.empty()) {
+  sema::MandatedEvaluation EvalResult =
+      sema::evaluateMandated(S, SubstitutedAtomicExpr.get());
+  if (!EvalResult.isConstant()) {
     // A constexpr-erroneous evaluation has already been diagnosed (P2758;
     // brevzin/llvm-project@b451ec14).
-    if (isConstexprErroneous(EvaluationDiags))
+    if (EvalResult.alreadyDiagnosed())
       return ExprError();
     // C++2a [temp.constr.atomic]p1
     //   ...E shall be a constant expression of type bool.
     S.Diag(SubstitutedAtomicExpr.get()->getBeginLoc(),
            diag::err_non_constant_constraint_expression)
         << SubstitutedAtomicExpr.get()->getSourceRange();
-    for (const PartialDiagnosticAt &PDiag : EvaluationDiags)
+    for (const PartialDiagnosticAt &PDiag : EvalResult.Notes)
       S.Diag(PDiag.first, PDiag.second);
     return ExprError();
   }
-  SProxy.commitEffects();
 
   assert(EvalResult.Val.isInt() &&
          "evaluating bool expression didn't produce int");

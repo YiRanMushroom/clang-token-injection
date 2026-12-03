@@ -39,6 +39,7 @@
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Lookup.h"
+#include "clang/Sema/MandatedEvaluation.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
@@ -52,6 +53,7 @@
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/ConvertUTF.h"
 #include "llvm/Support/SaveAndRestore.h"
@@ -1662,6 +1664,22 @@ static bool checkMemberDecomposition(Sema &S, ArrayRef<BindingDecl*> Bindings,
 }
 
 void Sema::CheckCompleteDecompositionDeclaration(DecompositionDecl *DD) {
+  // The bindings are built from expressions that name the decomposed variable
+  // e. For a constexpr e, such a reference is a potential non-odr-use, which is
+  // decided at the end of its full-expression (CleanupVarDeclMarking). The
+  // initializers of the holding variables of the tuple-like case are
+  // full-expressions; the other binding expressions are not built inside one.
+  // So building the bindings is a full-expression boundary for odr-use
+  // marking, for every kind of decomposition, kept apart from whatever the
+  // enclosing context has pending. (Was: "Leftover expressions for odr-use
+  // checking" for constexpr structured bindings in a function, C++26 P2686.)
+  MaybeODRUseExprSet EnclosingMaybeODRUseExprs;
+  std::swap(EnclosingMaybeODRUseExprs, MaybeODRUseExprs);
+  llvm::scope_exit ResolveBindingODRUses([&] {
+    CleanupVarDeclMarking();
+    std::swap(EnclosingMaybeODRUseExprs, MaybeODRUseExprs);
+  });
+
   QualType DecompType = DD->getType();
 
   // If the type of the decomposition is dependent, then so is the type of
@@ -2635,11 +2653,25 @@ bool Sema::CheckImmediateEscalatingFunctionDefinition(
     FunctionDecl *FD, const sema::FunctionScopeInfo *FSI) {
   if (!getLangOpts().CPlusPlus20 || !FD->isImmediateEscalating())
     return true;
+  // Calls to callees that were not defined at the call: those that are
+  // immediate functions now are immediate-escalating expressions.
+  if (FSI == getCurFunction() &&
+      ExprEvalContexts.back().InImmediateEscalatingFunctionContext)
+    for (auto [Call, Callee] : FSI->EscalationsPendingDefinition)
+      if (Callee->getMostRecentDecl()->isImmediateFunction())
+        MarkExpressionAsImmediateEscalating(Call);
   FD->setBodyContainsImmediateEscalatingExpressions(
       FSI->FoundImmediateEscalatingExpression);
   if (FSI->FoundImmediateEscalatingExpression) {
     auto it = UndefinedButUsed.find(FD->getCanonicalDecl());
-    if (it != UndefinedButUsed.end()) {
+    bool CallBeingResolved = llvm::any_of(
+        FunctionScopes, [&](const sema::FunctionScopeInfo *Caller) {
+          return llvm::is_contained(
+              llvm::make_second_range(
+                  Caller->EscalationsPendingDefinition),
+              FD->getCanonicalDecl());
+        });
+    if (it != UndefinedButUsed.end() && !CallBeingResolved) {
       Diag(it->second, diag::err_immediate_function_used_before_definition)
           << it->first;
       Diag(FD->getLocation(), diag::note_defined_here) << FD;
@@ -17178,15 +17210,18 @@ void Sema::FinalizeVarWithDestructor(VarDecl *VD, CXXRecordDecl *ClassDecl) {
     bool HasConstantInit = false;
     if (VD->getInit() && !VD->getInit()->isValueDependent())
       HasConstantInit = VD->evaluateValue();
-    SmallVector<PartialDiagnosticAt, 8> Notes;
-    sema::EvalProxy SProxy(*this);
-    bool HasConstantDestruction = VD->evaluateConstantDestruction(Notes, SProxy);
-    if (HasConstantDestruction)
-      SProxy.commitEffects();
-    else if (VD->isConstexpr() && HasConstantInit) {
+    sema::MandatedEvaluationOptions Opts;
+    Opts.Accept = [](const sema::MandatedEvaluation &R) { return R.Evaluated; };
+    sema::MandatedEvaluation Eval = sema::evaluateMandated(
+        *this,
+        [&](Expr::EvalResult &Status, SemaProxy &SProxy) {
+          return VD->evaluateConstantDestruction(*Status.Diag, SProxy);
+        },
+        Opts);
+    if (!Eval.Evaluated && VD->isConstexpr() && HasConstantInit) {
       Diag(VD->getLocation(),
            diag::err_constexpr_var_requires_const_destruction) << VD;
-      for (const PartialDiagnosticAt &Note : Notes)
+      for (const PartialDiagnosticAt &Note : Eval.Notes)
         Diag(Note.first, Note.second);
     }
   }
@@ -18618,23 +18653,21 @@ static bool EvaluateAsStringImpl(Sema &SemaRef, Expr *Message,
       SemaRef.Diags.isIgnored(diag::warn_user_defined_msg_constexpr, Loc))
     return true;
 
-  Expr::EvalResult Status;
-  SmallVector<PartialDiagnosticAt, 8> Notes;
-  Status.Diag = &Notes;
-  sema::EvalProxy SProxy(SemaRef);
-  if (!Message->EvaluateCharRangeAsString(Result, EvaluatedSize.get(),
-                                          EvaluatedData.get(), Ctx, SProxy,
-                                          Status) ||
-      !Notes.empty()) {
+  sema::MandatedEvaluation Eval = sema::evaluateMandated(
+      SemaRef, [&](Expr::EvalResult &Status, SemaProxy &SProxy) {
+        return Message->EvaluateCharRangeAsString(
+            Result, EvaluatedSize.get(), EvaluatedData.get(), Ctx, SProxy,
+            Status);
+      });
+  if (!Eval.isConstant()) {
     SemaRef.Diag(Message->getBeginLoc(),
                  ErrorOnInvalidMessage ? diag::err_user_defined_msg_constexpr
                                        : diag::warn_user_defined_msg_constexpr)
         << EvalContext;
-    for (const auto &Note : Notes)
+    for (const auto &Note : Eval.Notes)
       SemaRef.Diag(Note.first, Note.second);
     return !ErrorOnInvalidMessage;
   }
-  SProxy.commitEffects();
   return true;
 }
 
@@ -18900,20 +18933,15 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
   CurContext->addDecl(D);
 
   if (!E->isTypeDependent() && !E->isValueDependent()) {
-    SmallVector<PartialDiagnosticAt, 4> PDiags;
-    Expr::EvalResult ER;
-    ER.Diag = &PDiags;
-    // The evaluation is language-mandated: it may instantiate functions and
-    // call metafunctions that need Sema, and the proxy tells them which
-    // consteval block is being evaluated.
-    sema::EvalProxy SProxy(*this, D);
-    if (!Call->EvaluateAsMandatedConstantExpr(
-            ER, Context, SProxy, ConstantExprKind::ConstevalBlock)) {
+    // Metafunctions are told which consteval block is being evaluated.
+    sema::MandatedEvaluationOptions Opts;
+    Opts.Block = D;
+    sema::MandatedEvaluation Eval = sema::evaluateMandated(
+        *this, Call, ConstantExprKind::ConstevalBlock, Opts);
+    if (!Eval.isConstant() && !Eval.alreadyDiagnosed()) {
       Diag(ConstevalLoc, diag::err_consteval_block_eval_failed);
-      for (PartialDiagnosticAt PD : PDiags)
+      for (PartialDiagnosticAt PD : Eval.Notes)
         Diag(PD.first, PD.second);
-    } else {
-      SProxy.commitEffects();
     }
   }
 

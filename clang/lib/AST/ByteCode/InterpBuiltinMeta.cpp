@@ -252,6 +252,64 @@ static bool throwMetaFailure(InterpState &S, CodePtr OpPC,
   return S.ThrownValue && S.ThrownValue->Active && !S.ThrownValue->Caught;
 }
 
+/// Pushes \p V, the value the core produced for a result of type \p QT whose
+/// primitive type is \p T. One case per primitive type and no default, so a
+/// new primitive type has to say how its values are pushed (-Wswitch).
+/// \returns false for a value of a shape not representable here.
+static bool pushPrimitive(InterpState &S, CodePtr OpPC, PrimType T,
+                          const APValue &V, QualType QT, SourceLocation Loc) {
+  switch (T) {
+  case PT_Sint8:
+  case PT_Uint8:
+  case PT_Sint16:
+  case PT_Uint16:
+  case PT_Sint32:
+  case PT_Uint32:
+  case PT_Sint64:
+  case PT_Uint64:
+  case PT_IntAP:
+  case PT_IntAPS:
+    if (!V.isInt())
+      return false;
+    pushInteger(S, V.getInt(), QT, T);
+    return true;
+  case PT_Bool:
+    if (!V.isInt())
+      return false;
+    S.Stk.push<Boolean>(Boolean::from(V.getInt().getBoolValue()));
+    return true;
+  case PT_FixedPoint: {
+    if (!V.isFixedPoint())
+      return false;
+    llvm::APFixedPoint F = V.getFixedPoint();
+    S.Stk.push<FixedPoint>(FixedPoint(std::move(F)));
+    return true;
+  }
+  case PT_Float: {
+    if (!V.isFloat())
+      return false;
+    Floating F = S.allocFloat(V.getFloat().getSemantics());
+    F.copy(V.getFloat());
+    S.Stk.push<Floating>(F);
+    return true;
+  }
+  case PT_Ptr:
+    return pushLValue(S, OpPC, V, Loc);
+  case PT_MemberPtr:
+    // G6: extract of a pointer to member.
+    if (!V.isMemberPointer() || !V.getMemberPointerPath().empty())
+      return false;
+    S.Stk.push<MemberPointer>(MemberPointer(V.getMemberPointerDecl()));
+    return true;
+  case PT_Reflect:
+    if (!V.isReflection())
+      return false;
+    S.Stk.push<Reflect>(Reflect(V.getReflection()));
+    return true;
+  }
+  llvm_unreachable("unknown primitive type");
+}
+
 bool clang::interp::InterpretMetaBuiltin(InterpState &S, CodePtr OpPC,
                                          const CallExpr *Call,
                                          unsigned BuiltinID) {
@@ -310,37 +368,8 @@ bool clang::interp::InterpretMetaBuiltin(InterpState &S, CodePtr OpPC,
   if (RT->isVoidType())
     return true;
   OptPrimType RetT = Ctx.classify(Call);
-  bool Pushed = false;
-  if (RetT) {
-    switch (*RetT) {
-    case PT_Bool:
-      S.Stk.push<Boolean>(Boolean::from(Result.getInt().getBoolValue()));
-      Pushed = true;
-      break;
-    case PT_Reflect:
-      S.Stk.push<Reflect>(Reflect(Result.getReflection()));
-      Pushed = true;
-      break;
-    case PT_Ptr:
-      Pushed = pushLValue(S, OpPC, Result, Call->getExprLoc());
-      break;
-    case PT_MemberPtr:
-      // G6: extract of a pointer to member.
-      if (Result.isMemberPointer() && Result.getMemberPointerPath().empty()) {
-        S.Stk.push<MemberPointer>(
-            MemberPointer(Result.getMemberPointerDecl()));
-        Pushed = true;
-      }
-      break;
-    default:
-      if (isIntegerType(*RetT)) {
-        pushInteger(S, Result.getInt(), RT, *RetT);
-        Pushed = true;
-      }
-      break;
-    }
-  }
-  if (!Pushed) {
+  if (!RetT ||
+      !pushPrimitive(S, OpPC, *RetT, Result, RT, Call->getExprLoc())) {
     // Class and array results (G6) and other shapes are not converted yet.
     MetaCtx.fail(diag::note_meta_unsupported_result)
         << RT << MetaCtx.getBuiltinName() << 1;
@@ -398,8 +427,17 @@ static bool pushLValue(InterpState &S, CodePtr OpPC, const APValue &V,
       return false;
     Index = Lookup();
   }
-  if (!Index)
+  if (!Index) {
+    // A variable the compiler does not evaluate (one not usable in constant
+    // expressions, e.g. a non-const global) is referred to through an opaque
+    // pointer (Compiler::visitDeclRef, emitDummyPtr); extract designates it
+    // the same way, so the result compares equal to its address.
+    if (VD && V.getLValuePath().empty() && !V.isLValueOnePastTheEnd()) {
+      S.Stk.push<Pointer>(DeclOrExpr(VD));
+      return true;
+    }
     return false;
+  }
 
   S.Stk.push<Pointer>(S.P.getPtrGlobal(*Index));
   QualType T = VD ? VD->getType() : E->getType();

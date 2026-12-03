@@ -40,6 +40,7 @@ void FunctionScopeInfo::Clear() {
   FirstSEHTryLoc = SourceLocation();
   FirstVLALoc = SourceLocation();
   FoundImmediateEscalatingExpression = false;
+  EscalationsPendingDefinition.clear();
 
   // Coroutine state
   FirstCoroutineStmtLoc = SourceLocation();
