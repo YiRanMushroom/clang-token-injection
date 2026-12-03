@@ -547,6 +547,15 @@ static std::optional<std::string> normalizeTriple(OptSpecifier Opt,
 
 static StringRef GetInputKindName(InputKind IK);
 
+/// Whether the language options of an input of kind \p IK come from the
+/// command line. Those of an AST file (a PCH or a module BMI) come from the
+/// file; an IR input has none.
+static bool hasLanguageOptionsFromCommandLine(InputKind IK) {
+  return IK.getFormat() != InputKind::Precompiled &&
+         IK.getLanguage() != Language::LLVM_IR &&
+         IK.getLanguage() != Language::CIR;
+}
+
 static bool FixupInvocation(CompilerInvocation &Invocation,
                             DiagnosticsEngine &Diags, const ArgList &Args,
                             InputKind IK) {
@@ -610,7 +619,11 @@ static bool FixupInvocation(CompilerInvocation &Invocation,
     LangOpts.RawStringLiterals = true;
   }
 
-  if (Args.hasArg(OPT_freflection) && !LangOpts.CPlusPlus26) {
+  // The language of an AST file comes from the file: -freflection given
+  // alongside it (as build systems pass the same flags to compile a module
+  // BMI to an object) is checked when the file is built.
+  if (Args.hasArg(OPT_freflection) && !LangOpts.CPlusPlus26 &&
+      hasLanguageOptionsFromCommandLine(IK)) {
     Diags.Report(diag::err_drv_reflection_requires_cxx26)
         << Args.getLastArg(options::OPT_freflection)->getAsString(Args);
   }
@@ -3828,9 +3841,7 @@ void CompilerInvocationBase::GenerateLangArgs(const LangOptions &Opts,
                                               ArgumentConsumer Consumer,
                                               const llvm::Triple &T,
                                               InputKind IK) {
-  if (IK.getFormat() == InputKind::Precompiled ||
-      IK.getLanguage() == Language::LLVM_IR ||
-      IK.getLanguage() == Language::CIR) {
+  if (!hasLanguageOptionsFromCommandLine(IK)) {
     if (Opts.ObjCAutoRefCount)
       GenerateArg(Consumer, OPT_fobjc_arc);
     if (Opts.PICLevel != 0)
@@ -4120,9 +4131,7 @@ bool CompilerInvocation::ParseLangArgs(LangOptions &Opts, ArgList &Args,
                                        DiagnosticsEngine &Diags) {
   unsigned NumErrorsBefore = Diags.getNumErrors();
 
-  if (IK.getFormat() == InputKind::Precompiled ||
-      IK.getLanguage() == Language::LLVM_IR ||
-      IK.getLanguage() == Language::CIR) {
+  if (!hasLanguageOptionsFromCommandLine(IK)) {
     // ObjCAAutoRefCount and Sanitize LangOpts are used to setup the
     // PassManager in BackendUtil.cpp. They need to be initialized no matter
     // what the input type is.
