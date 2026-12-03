@@ -11,8 +11,6 @@
 // Copied from bloomberg/clang-p2996@562409c7942 (libcxx/test/std/experimental/reflection/p2996-ex-struct-to-tuple.pass.cpp) for R4:
 // only the directives below are ours. Compile-time checks only (-fsyntax-only);
 // main() is not run.
-// XFAIL: *
-// R4 (R2B (type/namespace/template splices, w2)): using T = [: r :]
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -fexperimental-new-constant-interpreter -fsyntax-only \
 // RUN:   -Wno-inconsistent-missing-override -Xclang -verify %s

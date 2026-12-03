@@ -83,7 +83,7 @@ static bool evaluateTypeOf(MetaContext &Ctx, ReflectionValue R,
     break;
   case ReflectionKind::Declaration: {
     const ValueDecl *VD = R.castAsDeclaration();
-    if (isa<CXXConstructorDecl, CXXDestructorDecl, BindingDecl>(VD)) {
+    if (!declarationHasType(VD)) {
       Ctx.fail(diag::metafn_cannot_query_property)
           << 0 << describeReflection(R);
       return false;
