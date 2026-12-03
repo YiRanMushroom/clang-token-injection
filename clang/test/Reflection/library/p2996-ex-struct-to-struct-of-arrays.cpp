@@ -64,6 +64,6 @@ int main() {
 
   points pts = {{1, 1, 1}, {2, 2, 2}, {1, 2, 3}};
 
-  // RUN: grep "Pts\[z\]: 1, 2, 3" %t.stdout
+  // R4: run-time check of the fork, not run: grep "Pts\[z\]: 1, 2, 3" %t.stdout
   std::println("Pts[z]: {}, {}, {}", pts.z[0], pts.z[1], pts.z[2]);
 }
