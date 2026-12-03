@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/token-queries-neg.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §4.1 — identifier_of / operator_of / punctuator_of on a token of the wrong kind
 // §4.1 only comments the requirement: "must be an identifier", "must be an
 // operator", "must be a punctuator".

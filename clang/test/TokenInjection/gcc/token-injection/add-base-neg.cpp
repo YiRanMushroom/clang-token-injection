@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/add-base-neg.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // add_base / define_base: errors.  The class must be being defined (not complete, not only declared, not a union); the base must be a complete class type that is not final, not the class itself and not already a direct base; add_base is evaluated where queue_injection may be; the initializer starts with ( or {; define_base takes a class type
 
 #include <meta>
@@ -12,7 +13,7 @@ struct Incomplete;
 union U { int i; };
 template <class T> struct Tmpl { T t; };
 
-struct Done { };
+struct Done { };	// expected-note {{'Done' is complete since its definition}}
 struct Declared;
 
 struct S1 {

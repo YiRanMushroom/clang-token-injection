@@ -1,6 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/decorators/class-head-extras-needs-remove.C by dg2lit.py
+// REQUIRES: cxx-stdlib
 // UNSUPPORTED: true
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // X2 decorators (needs std::meta::remove: the decorator drops the declarators) — the whole written declaration is the prototype (base-clause, final, attributes, alignas, declarators after the `}`); the decorator re-emits what it wants (declaration_tokens_of gives all of it)
 
 #include <meta>

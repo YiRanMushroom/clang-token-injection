@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-lookup.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3.10, project form (receiver macro) — in expr.name!(...) the name is found by ordinary name lookup from the point of use, never as a member of the receiver's type
 // PROJECT DESIGN (milestones-r1.md M7, 不做 "raw-token macros looked up by the
 // receiver's type (member macros, ADL)").  The receiver's type plays no part:
@@ -71,7 +72,7 @@ struct Own {
   constexpr int bad() const { return half!(); }
 };
 static_assert(Own{8}.half!() == 4 and Own{8}.use() == 4);
-constexpr int out5 = Own::half!(ignored);       // a class has no macros of its own
+constexpr int out5 = Own::half!(ignored);       // round 3: the friend macro of Own, no receiver: an error in the expansion
 static_assert(Own_macros::half!(ignored) == 0);
 
 // A qualified name after the dot is looked up as such (receiver-qualified.C).
@@ -98,7 +99,7 @@ static_assert(not_hidden() == 8);
 // expected-note@-42 {{in expansion of macro 'twice'}}
 // expected-error-re@-85 {{no match for 'operator{{.}}' in 'hm {{.}} 2' {{.}}operand types are 'const HasMemb}}
 // expected-error@-29 {{macro 'half' has not been declared}}
-// expected-error@-27 {{macro 'half' has not been declared}}
+// expected-note-re@-27 {{in expansion of macro {{.}}half{{.}}}}
 // expected-note@-27 {{in expansion of macro 'half'}}
 // expected-error-re@-40 {{expected primary-expression before '{{.}}' token}}
 // expected-note@-21 {{in expansion of macro 'get_v'}}

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/display-string-of.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // Project form of P4380R1 §2.3 stringize (user decision 2026-12-02: stringize is removed) — std::meta::display_string_of(token_sequence) and display_string_of(token): a description for debugging, as a string_view
 

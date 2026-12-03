@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-overloads.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3.1, project form (macro_expr) — selection among annotated declarations is ordinary overload resolution: argument types, templates and deduction, constraints, cv/ref-qualifiers, ADL
 // PROJECT DESIGN (milestones-r1.md M8): "lookup and overload resolution as
 // for an ordinary call (member lookup, ADL, template deduction all as usual),

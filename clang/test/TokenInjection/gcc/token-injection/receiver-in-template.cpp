@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-in-template.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3.10, project form (receiver macro) — t.name!(...) inside a template, with a type-dependent t, is looked up and expanded at instantiation
 // PROJECT DESIGN (user decision 2026-12-02): the member macros of the
 // receiver's class come first, so with a type-dependent receiver nothing

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/decltype-macro-neg.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // A macro call that waits for the instantiation is printed as written.
 #include <meta>
 using seq = std::meta::token_sequence;

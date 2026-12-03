@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-queue-ns-timing.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P4380R1 §4.1 — queue_injection(ns, ts) is queued, not immediate: nothing is injected until the consteval block finishes
 // DECISION NEEDED: when queued injections take effect, and the relative order of the two overloads

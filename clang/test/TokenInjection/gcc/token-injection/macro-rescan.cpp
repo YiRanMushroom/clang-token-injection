@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-rescan.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P4380R1 §3.2, project form (raw-token macro) — an expansion that itself contains macro invocations is processed for them
 // Not stated as a rule; shown by example (`fwd!(lhs)` inside check's result,

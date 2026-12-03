@@ -47,7 +47,8 @@ struct S {
 
 @logged int S::out(int x) { return v + x; }
 
-// @mark_b runs first (nearest), so its tokens end up inside mark_a's.
+// @mark_a runs first (written first), so its tokens end up inside
+// mark_b's: b's statement runs first.
 @mark_a @mark_b void both() { order[order_n++] = 'f'; }
 
 int main() {
@@ -58,6 +59,6 @@ int main() {
   if (!(s == s) || log_count != 4) __builtin_abort();
   if (s.out(1) != 4 || log_count != 5) __builtin_abort();
   both();
-  if (order_n != 3 || order[0] != 'a' || order[1] != 'b' || order[2] != 'f')
+  if (order_n != 3 || order[0] != 'b' || order[1] != 'a' || order[2] != 'f')
     __builtin_abort();
 }

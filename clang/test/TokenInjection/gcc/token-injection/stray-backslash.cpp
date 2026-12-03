@@ -3,6 +3,6 @@
 // A backslash is still a stray character without -ftoken-injection.
 
 constexpr int x = 1;
-constexpr int y = \(x);		// expected-error {{stray '\' in program}}
-constexpr auto z = ^^{ \(x) };	// expected-error {{stray '\' in program}}
-// expected-error-re@-1 {{{{(cannot be applied|expected)}}}}
+// clang: the parser reports the stray '\' (GCC: stray '\' in program).
+constexpr int y = \(x);		// expected-error {{expected expression}}
+constexpr auto z = ^^{ \(x) };	// expected-error {{unknown or unimplemented reflectable entity}}

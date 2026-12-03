@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-no-repreprocess.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2 — token sequences operate after preprocessing: a macro name captured alone is just an identifier at injection
 
 #include <meta>

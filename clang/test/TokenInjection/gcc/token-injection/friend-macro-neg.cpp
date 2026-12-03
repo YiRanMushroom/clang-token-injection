@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/friend-macro-neg.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // PROJECT DESIGN (user decisions 2026-12-02): a member macro is an error;
 // an expression macro is declared `= default` and has no body.
 
@@ -39,3 +40,5 @@ int i() { B b; return b.A::one!(); }
 // expected-error@-17 {{macro 'raw' has not been declared}}
 // expected-error@-11 {{'B' is not a base of 'A'}}
 // expected-error@-10 {{'A' is not a base of 'B'}}
+// Round 3: S::raw!() means the friend macros of S, of which there are none.
+// expected-error@-23 {{'S' has no friend macro named 'raw'}}

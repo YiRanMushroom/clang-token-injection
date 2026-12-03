@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-queue-end-of-block.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P4380R1 §4.1 — queued tokens are injected when the consteval block finishes, not at the call, and they land where the block stands
 // DECISION NEEDED: when queued injections take effect

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/native-call-extern-c.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fnative-macro-lib=/nonexistent/libx4-no-such.so -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fnative-macro-lib=/nonexistent/libx4-no-such.so -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // X4: a native function declared extern "C" is looked up by its plain
 // name, another one by its mangled name (user decision 2026-12-02).
 

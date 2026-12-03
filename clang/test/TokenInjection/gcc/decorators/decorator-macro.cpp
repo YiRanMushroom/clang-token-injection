@@ -66,9 +66,10 @@ struct S {
 static_assert(a_value == 1 && b_value == 2 && c_value == 3 && e_value == 11
 	      && i_value == 9 && j_value == 10);
 
-// Order: written after expansion v1, v2, r2, r1; all apply bottom-up (r1,
-// r2, v2, v1): r2 sees what r1 annotated; the on_finalize metafunctions
-// run in the order they were attached (v2 then v1: v1 checks that v2 ran).
+// Order: written after expansion r1, r2, v2, v1; all apply in that order
+// (the order written): r2 sees what r1 annotated; the on_finalize
+// metafunctions run in the order they were attached (v2 then v1: v1
+// checks that v2 ran).
 struct step { int n; };
 consteval decorator_result r1(info p) {
   annotate(p, reflect_constant(step{1}));
@@ -87,9 +88,9 @@ consteval void v1_fin(info) {
 consteval decorator_result v1(info) { return on_finalize(^^v1_fin); }
 consteval void v3_fin(info) { }
 consteval decorator_result v3(info) { return on_finalize(^^v3_fin); }
-consteval seq order_m(seq, info) { return ^^{ @v2 @r2 }; }
+consteval seq order_m(seq, info) { return ^^{ @r2 @v2 }; }
 consteval seq late_void(seq, info) { return ^^{ @v3 }; }
-@v1 @order_m{} @r1 constexpr int ordered() { return 0; }
+@r1 @order_m{} @v1 constexpr int ordered() { return 0; }
 static_assert(annotations_of(^^ordered).size() == 2
 	      && extract<step>(annotations_of(^^ordered)[1]).n == 2);
 static_assert(v1_ran == 1);

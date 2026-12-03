@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-neg-use.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3, project form (macro_expr) — errors at a use: an annotated function called without `!`, `!` selecting an unannotated function, an expansion that is not one expression, an impl that throws
 // PROJECT DESIGN (milestones-r1.md M8): "input and output can only be
 // expressions"; the `!` and the annotation on the selected declaration must

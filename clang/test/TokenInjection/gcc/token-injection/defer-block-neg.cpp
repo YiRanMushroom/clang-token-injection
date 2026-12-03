@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/defer-block-neg.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -Wreturn-type -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -Wreturn-type -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Deferred regions: what is diagnosed, and when.
 #include <meta>
 using seq = std::meta::token_sequence;

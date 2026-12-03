@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/class-head-extras.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -ftoken-reflections -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // X2 decorators — a decorated class keeps its whole written declaration (base-clause, final, attributes, alignas, declarators after the `}`); the decorator runs on the open class and sees its bases (open-entity design; dropping the declarators is in class-head-extras-needs-remove.C)
 

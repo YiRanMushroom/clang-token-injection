@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-arrow.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3.10, project form (receiver macro) — expr->name!(...): the receiver is the tokens left of the arrow; the macro decides whether to dereference
 // PROJECT DESIGN (milestones-r1.md M7): "with `->` the receiver is still the
 // tokens left of the arrow, and the macro itself decides whether to

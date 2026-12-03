@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-qualified.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Project design (user decision 2026-12-01): a qualified macro name after the dot, `obj.ns::name!(...)` and `obj->ns::name!(...)`
 //
 // The qualified name is looked up by ordinary qualified lookup; it need

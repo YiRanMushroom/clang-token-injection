@@ -522,6 +522,26 @@ if "system-aix" in config.available_features:
 # default configs for the test runs.
 config.environment["CLANG_NO_DEFAULT_CONFIG"] = "1"
 
+# Tests that need a C++ standard library with the C++23/26 parts they use
+# (<print>, std::ranges::to, constexpr containers: libstdc++ 14 or later; the
+# reflection and token injection tests) declare "REQUIRES: cxx-stdlib" and
+# compile with "%clang %{cxx-stdlib} ...". CLANG_TEST_GCC_TOOLCHAIN names a GCC
+# installation whose libstdc++ to use; otherwise the host's /usr is used when
+# its libstdc++ has <print>. Without one, those tests are unsupported.
+def _cxx_stdlib_flags():
+    import glob
+
+    for root in (os.environ.get("CLANG_TEST_GCC_TOOLCHAIN", ""), "/usr"):
+        if root and glob.glob(os.path.join(root, "include", "c++", "*", "print")):
+            return "--gcc-toolchain=" + root
+    return None
+
+
+_cxx_stdlib = _cxx_stdlib_flags()
+if _cxx_stdlib is not None:
+    config.available_features.add("cxx-stdlib")
+config.substitutions.append(("%{cxx-stdlib}", _cxx_stdlib or ""))
+
 if lit_config.update_tests:
     import sys
     import os

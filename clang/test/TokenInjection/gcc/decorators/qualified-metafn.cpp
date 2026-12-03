@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/qualified-metafn.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // X2 decorators — the expression after @ may be a qualified name; ordinary lookup from the point of the declaration, no ADL
 
 #include <meta>

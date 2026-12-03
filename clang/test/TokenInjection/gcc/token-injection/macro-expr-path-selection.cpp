@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-path-selection.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Project design (milestones-r1.md M8): which kind of macro `name!(...)` and `obj.name!(...)` is.  Decided by name lookup alone (open decision, see IMPLEMENTATION_NOTES.md M8)
 //
 //   name!(...)      lookup of `name` finds functions and one of them is

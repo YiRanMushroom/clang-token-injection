@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/proto-is-separate.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // X2 decorators on the open entity — there is no prototype: the reflection a decorator gets is the real class, so interpolated into add_members it names the class itself, and the types of the members written in the class are about the class itself (formerly: the prototype was a type of its own).
 

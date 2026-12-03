@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/source-text-of.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // source_text_of: the written text of one piece of source, an exception
 // otherwise (user decision 2026-12-02); display_string_of for debugging.
 // Tokens that come from a preprocessor macro are source too: the text is

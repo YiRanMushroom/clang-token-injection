@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/immediate-class-scope.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // project extension (milestones-r1.md M4) — std::meta::immediate_injection(ts) in a consteval block at class scope: the members exist before the call returns
 // PROJECT DESIGN (milestones-r1.md M4, owner decision 2026-11-30):

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/list-builder.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P4380R1 §2.1 — std::meta::list_builder: delimited concatenation that skips empty pieces and converts to token_sequence
 // Behaviour follows the class definition printed in §2.1 and the listing in §4.1.

@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/clone-make-noexcept.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2.8 — cloning a declaration strips noexcept; make_noexcept(d) declares the clone noexcept
 // "cloning a declaration will strip the noexcept by default so we can add it
 // back (proper noexcept handling is still an open question)".

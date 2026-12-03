@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/annotate-neg.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // std::meta::annotate errors: outside an evaluation that may have effects, a first argument that is not an annotatable entity, a second argument that is not a value
 
 #include <meta>

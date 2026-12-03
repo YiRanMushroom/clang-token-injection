@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/interp-dollar-outside-literal.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §4.2 — `$` is special only inside a token sequence literal; everywhere else it keeps its existing meaning as an identifier character
 // "$ is a valid character to use in an identifier — so we would have to
 // special case single $ in the lexer when inside of a token sequence."

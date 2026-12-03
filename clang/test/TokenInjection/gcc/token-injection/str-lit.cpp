@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/str-lit.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P4380R1 §2.2 — std::meta::str_lit(Ts const&...) concatenates its arguments into one string-literal token
 // The prose of §2.2 says "returns a token sequence containing a single string

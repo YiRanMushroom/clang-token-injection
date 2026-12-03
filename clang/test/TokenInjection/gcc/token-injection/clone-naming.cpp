@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/clone-naming.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2.7 — clone_naming: replacement name, template parameter prefix and parameter prefix of a cloned declaration
 // §4.1: struct clone_naming { token_sequence name = ^^{ }; string_view
 // template_parameter_prefix = "T"; string_view parameter_prefix = "p"; };

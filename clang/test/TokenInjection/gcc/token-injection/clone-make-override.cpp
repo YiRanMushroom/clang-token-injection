@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/clone-make-override.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2.8 — make_override(d): a new declaration description that is declared `override`; not available for templates
 // §4.1: "Transformations: description in, new description out (composable)";
 // "clone declared 'override' (not for templates)".

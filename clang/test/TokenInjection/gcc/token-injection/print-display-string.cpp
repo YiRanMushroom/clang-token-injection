@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/print-display-string.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2.11 — std::constexpr_print_str(display_string_of(e)) prints a token sequence during constant evaluation
 // This is the paper's replacement for the P3294R2-era __report_tokens (which
 // M1 keeps as an internal builtin: m1/report-tokens.C).

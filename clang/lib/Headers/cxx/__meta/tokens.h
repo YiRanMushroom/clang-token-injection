@@ -33,7 +33,11 @@
 
 #include <__meta/core.h>
 #include <__meta/exception.h>
+#include <__meta/members.h>    // __has_info_conversion
 #include <__meta/names.h>
+#include <__meta/params.h>     // __has_info_conversion
+#include <__meta/predicates.h> // __has_info_conversion
+#include <__meta/types.h>      // __has_info_conversion
 
 #if defined(__cpp_impl_token_injection)
 
@@ -509,11 +513,41 @@ consteval info constant_of(token __t) {
 // \(p...; sep) in a token sequence literal.
 //===--------------------------------------------------------------------===//
 
+/// Whether the class \p __c or a base of it declares a conversion function
+/// to info that is not explicit, whatever its access (as in the GCC
+/// implementation's <meta>).
+consteval bool __has_info_conversion(info __c) {
+  // Query 0: the members, 1: the direct bases (clang::meta::MemberQuery);
+  // null scopes: unchecked access.
+  for (unsigned __query = 0; __query != 2; ++__query) {
+    __SIZE_TYPE__ __n =
+        __builtin_meta_members_gather(nullptr, 0, __c, __query, info(), info());
+    if (__n == 0)
+      continue;
+    info *__v = new info[__n];
+    (void)__builtin_meta_members_gather(__v, __n, __c, __query, info(), info());
+    bool __found = false;
+    for (__SIZE_TYPE__ __i = 0; __i != __n && !__found; ++__i)
+      __found = __query == 0 ? is_conversion_function(__v[__i]) &&
+                                   !is_explicit(__v[__i]) &&
+                                   dealias(remove_cvref(return_type_of(
+                                       __v[__i]))) == dealias(^^info)
+                             : __has_info_conversion(type_of(__v[__i]));
+    delete[] __v;
+    if (__found)
+      return true;
+  }
+  return false;
+}
+
 /// \(v): the operand is passed as written (an lvalue stays non-const), so a
 /// class operand converts to token_sequence or info as static_cast would.
 /// In this order: a token sequence gives its tokens; a reflection one entity
 /// token; a token itself; an operators or punctuator value its token(s); a
-/// string one string literal token; any other value one value token.
+/// class with a conversion function to info that is ambiguous or not
+/// accessible the reflection it converts to (that is, the usual error of the
+/// conversion, as in the GCC implementation); a string one string literal
+/// token; any other value one value token.
 template <class _Tp> consteval token_sequence __interp(_Tp &&__v) {
   using _Up = __remove_cvref(_Tp);
   if constexpr (__is_convertible(_Tp, token_sequence)) {
@@ -529,6 +563,9 @@ template <class _Tp> consteval token_sequence __interp(_Tp &&__v) {
   } else if constexpr (__is_same(_Up, punctuator)) {
     return token_sequence(__token_tag(),
                           __builtin_ti_token_seq(7, static_cast<int>(__v)));
+  } else if constexpr (__is_class(_Up) && __has_info_conversion(^^_Up)) {
+    info __r = __v;
+    return token_sequence(__token_tag(), __builtin_ti_token_seq(5, __r));
   } else if constexpr (__token_string_object<_Up> ||
                        (__is_array(_Up) &&
                         __token_char<__remove_all_extents(_Up)>) ||
@@ -590,8 +627,37 @@ public:
   consteval operator token_sequence() const { return __seq_; }
 };
 
+/// The note "token sequence: " and the text of the token sequence (a
+/// reflection of one) \p __r at the call of __report_tokens.
+consteval void __report_tokens_of(info __r) {
+  const char *__text = __builtin_ti_token_text(0, __r);
+  constexpr char __prefix[] = "token sequence: ";
+  constexpr __SIZE_TYPE__ __np = sizeof(__prefix) - 1;
+  __SIZE_TYPE__ __n = __np + __builtin_strlen(__text);
+  char *__msg = new char[__n];
+  for (__SIZE_TYPE__ __i = 0; __i != __n; ++__i)
+    __msg[__i] = __i < __np ? __prefix[__i] : __text[__i - __np];
+  // Kind 0 | 16: a note at the call of the caller (__report_tokens).
+  __builtin_constexpr_diag(16, "", 0, __msg, __n);
+  delete[] __msg;
+}
+
 } // namespace meta
 } // namespace std
+
+/// __report_tokens(s): the GCC implementation's builtin, kept for its tests;
+/// prints a token sequence, a token, or a reflection of a token sequence as a
+/// note at the call. P4380R1 spells it
+/// std::constexpr_print_str(display_string_of(s)).
+consteval void __report_tokens(const std::meta::token_sequence &__s) {
+  std::meta::__report_tokens_of(__s.__info());
+}
+consteval void __report_tokens(std::meta::token __t) {
+  std::meta::__report_tokens_of(__t.__info());
+}
+consteval void __report_tokens(std::meta::info __r) {
+  std::meta::__report_tokens_of(__r);
+}
 
 #undef __CLANG_META_TOKENS_IL
 #undef __CLANG_META_TOKENS_ITER

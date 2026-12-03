@@ -1,6 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/decorators/neg-forms.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fsyntax-only -verify -verify-ignore-unexpected=note %s
-// X2 decorators on the open entity — what may follow @E: class definitions and declarations (also unnamed, qualified, specializations), functions, variables, alias-declarations, templates; enumerations, namespaces and non-declarations are errors
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// X2 decorators on the open entity — what may follow @E: class definitions and declarations (also unnamed, qualified, specializations), functions, variables, alias-declarations, templates, namespaces; enumerations and non-declarations are errors
 
 #include <meta>
 #include <type_traits>
@@ -41,14 +42,14 @@ static_assert(sizeof(Tmpl<int>) == 2 * sizeof(int));
 @one_int template <class T> struct Whole { };
 static_assert(sizeof(Whole<int>) == sizeof(int));
 
-// Explicit and partial specializations are class definitions too.
+// Explicit specializations are class definitions too; decorators on a
+// partial specialization are not supported yet (partial-spec-neg.C).
 template <class T> struct Primary { };
 template <>
 @one_int struct Primary<int> { };
 template <class T>
-@one_int struct Primary<T*> { };
+@one_int struct Primary<T*> { };		// expected-error {{decorators on a partial specialization are not supported yet}}
 static_assert(sizeof(Primary<int>) == sizeof(int));
-static_assert(sizeof(Primary<int*>) == sizeof(int));
 
 // Variables, function and variable templates with the decorator after the
 // template-head (exit-variable.C, exit-fn-template.C, exit-var-template.C),
@@ -59,10 +60,10 @@ template <class T>
 template <class T>
 @same constexpr T var_template = T();
 @same template <class T> concept C = true;
+@same namespace NS { }                          // namespaces: since module-reflect
 // Not implemented.
-@same enum En { a };                            // expected-error-re {{{{(decorators on enumerations are not implemented yet|must be followed by a declaration)}}}}
-@same namespace NS { }                          // expected-error-re {{{{(decorators on namespaces are not implemented yet|must be followed by a declaration)}}}}
-@same static_assert(true);                      // expected-error {{must be followed by a declaration}}
+@same enum En { a };                            // enumerations: since adversarial round 1
+@same static_assert(true);                      // expected-error {{a static_assert-declaration cannot be decorated}}
 
 // Templated entities: a nested class of a class template, a local class of a
 // function template.

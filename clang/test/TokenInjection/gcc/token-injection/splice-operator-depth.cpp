@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/splice-operator-depth.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // An operator macro whose expansion selects itself again is stopped by
 // the expansion depth limit.
 #include <meta>

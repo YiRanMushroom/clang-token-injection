@@ -77,23 +77,21 @@ consteval decorator_result nsdmi(info f) {
   return keep();
 }
 
-consteval decorator_result fix_members(info cls) {
-  for (info m : nonstatic_data_members_of(cls, access_context::unchecked()))
-    {
-      if (!is_open(m)) throw "member closed";
-      if (identifier_of(m) == "gone")
-	set_initializer(m, ^^{ });
-      else if (identifier_of(m) == "fresh")
-	set_initializer(m, ^^{ { 8 } });
-    }
+// Each member's own decorator (a class decorator may only add).
+consteval decorator_result fix_member(info m) {
+  if (!is_open(m)) throw "member closed";
+  if (identifier_of(m) == "gone")
+    set_initializer(m, ^^{ });
+  else if (identifier_of(m) == "fresh")
+    set_initializer(m, ^^{ { 8 } });
   return keep();
 }
 
-@fix_members struct S {
+struct S {
   @nsdmi int lit = 1;
   @nsdmi int expr = n + 1;
-  int gone = 5;
-  int fresh;
+  @fix_member int gone = 5;
+  @fix_member int fresh;
   consteval {
     if (!same(initializer_tokens_of(^^lit), ^^{ = 100 })) throw "lit";
     if (!same(default_initializer_of(^^lit), ^^{ 100 })) throw "lit2";

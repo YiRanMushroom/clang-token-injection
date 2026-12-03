@@ -107,6 +107,16 @@ constexpr void constexpr_warning_str(__tag_string __tag,
                                      u8string_view __msg) noexcept {
   __CLANG_META_DIAG(1, __tag, __msg);
 }
+// constexpr_error_str reports an error at the caller, which makes the
+// program ill-formed (as in the GCC implementation's <meta>).
+constexpr void constexpr_error_str(__tag_string __tag,
+                                   string_view __msg) noexcept {
+  __CLANG_META_DIAG(2, __tag, __msg);
+}
+constexpr void constexpr_error_str(__tag_string __tag,
+                                   u8string_view __msg) noexcept {
+  __CLANG_META_DIAG(2, __tag, __msg);
+}
 // An evaluation of a call to consteval_error_str reports the error and ends
 // there: the call never returns.
 [[noreturn]] consteval void consteval_error_str(__tag_string __tag,
@@ -141,6 +151,14 @@ constexpr void constexpr_warning_str(__tag_string __tag,
 constexpr void constexpr_warning_str(__tag_string __tag,
                                      const char8_t *__msg) noexcept {
   __CLANG_META_DIAG(1, __tag, __msg);
+}
+constexpr void constexpr_error_str(__tag_string __tag,
+                                   const char *__msg) noexcept {
+  __CLANG_META_DIAG(2, __tag, __msg);
+}
+constexpr void constexpr_error_str(__tag_string __tag,
+                                   const char8_t *__msg) noexcept {
+  __CLANG_META_DIAG(2, __tag, __msg);
 }
 [[noreturn]] consteval void consteval_error_str(__tag_string __tag,
                                                 const char *__msg) noexcept {

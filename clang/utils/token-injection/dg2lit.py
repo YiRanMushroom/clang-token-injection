@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """dg2lit.py: convert our GCC DejaGnu tests (g++.dg/token-injection, g++.dg/decorators,
-g++.dg/modules/tokseq-*) into Clang lit tests.
+g++.dg/token-reflections, g++.dg/modules/tokseq-*) into Clang lit tests.
 
 Usage:
   dg2lit.py --src /opt/p3294/gcc/gcc/testsuite/g++.dg --dst OUT --report REPORT.md
 
-Output: OUT/clang/test/TokenInjection/gcc/<token-injection|decorators|modules>/<name>.cpp,
+Output: OUT/clang/test/TokenInjection/gcc/<token-injection|decorators|token-reflections|modules>/<name>.cpp,
 auxiliary files (dg-additional-sources, sibling headers) in .../<dir>/Inputs/.
 The script is idempotent: it rewrites every output file and removes earlier outputs of
 its own (files carrying the "by dg2lit.py" marker) that it no longer produces.
 
 Mapping (see the report for details):
   dg-do compile           -> RUN: %clang_cc1 -std=c++26 <flags> -fsyntax-only -verify %s
+                             or, if the test includes a standard header (<meta> too):
+                             REQUIRES: cxx-stdlib; RUN: %clang %{cxx-stdlib} -std=c++26 <flags>
+                             -fsyntax-only -Xclang -verify %s (the library lit.cfg.py finds)
   dg-do run               -> REQUIRES: token-injection-run; RUN: %clangxx ... -o %t; RUN: %t [| FileCheck %s]
   dg-error/warning/message-> expected-error/warning/note[-re][@+N|@-N|@*:*] {{...}}
   dg-output               -> CHECK:/CHECK-NEXT:/CHECK-EMPTY: lines appended at the end of the file
@@ -31,7 +34,7 @@ import shutil
 import sys
 
 MARKER = 'by dg2lit.py'
-SUBDIRS = ['token-injection', 'decorators']
+SUBDIRS = ['token-injection', 'decorators', 'token-reflections']
 MODULES_GLOB = re.compile(r'^tokseq-.*\.C$')   # our modules tests (modules/token-* are GCC upstream's)
 
 # ---------------------------------------------------------------- options
@@ -897,6 +900,24 @@ class TestConv:
         return out
 
 
+# Flags the driver takes as they are; the others reach -cc1 through -Xclang.
+DRIVER_FLAGS = re.compile(r'^(-std=|-freflection$|-ftoken-injection$|-fproc-macro$|-W|-O|-I$|%S/Inputs$)')
+
+
+def uses_std_library(t):
+    """Whether the test includes a standard header. The GCC tests are written for GCC's <meta>, which is
+    part of libstdc++ and brings much of it (std::size_t, initializer lists, string_view; exceptions are on):
+    they run with a standard library. Clang's tests of <meta> without a library are its own."""
+    return any(i.startswith('<') for i in t.includes)
+
+
+def driver_args(args):
+    out = []
+    for a in args:
+        out += [a] if DRIVER_FLAGS.match(a) else ['-Xclang', a]
+    return ' '.join(out)
+
+
 def is_line_sensitive(text):
     return bool(re.search(r'__LINE__|source_location|\.line\(\)', text))
 
@@ -924,10 +945,15 @@ def convert_file(sub, name, text, src_rel, opts):
         ignore.append('-verify-ignore-unexpected=error')
     run = []
     verify_opts = ' '.join(['-verify'] + ignore)
+    std_library = t.kind == 'compile' and uses_std_library(t)
     if t.kind == 'compile':
         if t.sources:
             t.caveats.append('dg-additional-sources in a compile test: extra sources ignored')
-        run.append('RUN: %%clang_cc1 %s -fsyntax-only %s %%s' % (flags, verify_opts))
+        if std_library:
+            run.append('RUN: %%clang %%{cxx-stdlib} %s -fsyntax-only %s %%s' %
+                       (driver_args(t.flags + inputs_flag), driver_args(['-verify'] + ignore)))
+        else:
+            run.append('RUN: %%clang_cc1 %s -fsyntax-only %s %%s' % (flags, verify_opts))
     else:
         if t.expects or t.excess:
             run.append('RUN: %%clang_cc1 %s -fsyntax-only %s %%s' % (flags, verify_opts))
@@ -939,6 +965,8 @@ def convert_file(sub, name, text, src_rel, opts):
         header.append('// DG2LIT-MANUAL: ' + defang(r))
     if t.kind == 'run':
         header.append('// REQUIRES: token-injection-run')
+    if std_library:
+        header.append('// REQUIRES: cxx-stdlib')
     for s in t.skip:
         header.append('// ' + s)
     for r in run:

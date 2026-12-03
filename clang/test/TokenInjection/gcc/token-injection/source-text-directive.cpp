@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/source-text-directive.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // source_text_of: tokens with a preprocessor directive or an empty
 // preprocessor macro between them are consecutive tokens of the

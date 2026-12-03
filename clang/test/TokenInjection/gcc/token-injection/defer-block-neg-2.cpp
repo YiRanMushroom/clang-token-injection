@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/defer-block-neg-2.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -verify -verify-ignore-unexpected=note -verify-ignore-unexpected=error %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note -Xclang -verify-ignore-unexpected=error %s
 // In a template, the rest of a block that waits for the instantiation is
 // delimited by the braces of the source: a brace opened before the
 // dependent call cannot be closed by its expansion, and the expansion

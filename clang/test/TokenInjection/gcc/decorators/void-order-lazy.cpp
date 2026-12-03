@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/void-order-lazy.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fmetaclass -fdecorator-eager-instantiation -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -fdecorator-eager-instantiation -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // Instantiation order for void decorators: class templates without void decorators keep lazy instantiation, also as template arguments and in type-ids, in a translation unit that has a decorated class template
 

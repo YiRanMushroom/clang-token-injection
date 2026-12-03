@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/meta-invoke-neg.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // std::meta::invoke / invoke_reflect: failures.  Wrong arguments, a
 // reflection that is not a function, a wrong R and a result that cannot be
 // reflected throw std::meta::exception; an exception of the callee

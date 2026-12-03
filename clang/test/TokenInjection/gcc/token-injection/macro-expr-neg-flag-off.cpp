@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-neg-flag-off.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3, project form (macro_expr) — without -fproc-macro there is no `!` call and no expansion through an annotated operator; an annotated declaration is an ordinary undefined function
 // PROJECT DESIGN.  The impl is an ordinary consteval function and needs only
 // -ftoken-injection.

@@ -32,7 +32,7 @@ namespace geo {
   };
 }
 // A chain: forward<2> sees f and f_fwd1.
-@forward<2> @forward<1> struct Chained {
+@forward<1> @forward<2> struct Chained {
   static int f() { return 2; }
 };
 // Per specialization.

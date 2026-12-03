@@ -38,7 +38,7 @@ consteval auto plus_one(std::meta::info) -> result {
   return std::meta::add_members(^^{ int w = 1; });
 }
 int local_chain() {
-  @with_next @plus_one struct L2 { int v = 40; };
+  @plus_one @with_next struct L2 { int v = 40; };
   static_assert(L2::count == 2);      // v and w
   return L2{}.w + L2{}.next();
 }

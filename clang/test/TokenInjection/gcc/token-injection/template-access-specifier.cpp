@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/template-access-specifier.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // M6 — an access-specifier in tokens injected into a class template lasts until the next access-specifier written in the template, as it does outside templates
 
 #include <meta>

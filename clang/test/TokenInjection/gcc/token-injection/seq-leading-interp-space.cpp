@@ -1,6 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/seq-leading-interp-space.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
+// clang: the type long prints as 'long' (GCC: 'long int').
 // A literal that starts with an interpolation spaces the inserted tokens like the interpolator, also when the result is appended to later (the append-in-place path of the token store must not lose it)
 
 #include <meta>
@@ -17,7 +19,7 @@ consteval seq params()
   s += ^^{ \(^^long) b ) };
   return s;
 }
-static_assert(str(params()) == "f ( ^^int a , ^^long int b )");
+static_assert(str(params()) == "f ( ^^int a , ^^long b )");
 
 // s = ^^{ \(s) ... } in a loop still appends.
 consteval seq many(int n)

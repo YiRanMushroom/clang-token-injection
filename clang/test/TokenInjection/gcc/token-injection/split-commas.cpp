@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/split-commas.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P4380R1 §3.12 — the user-written split_commas / is / expand helpers of the using_ example, as plain consteval functions over literals
 // The helpers are the paper's, verbatim.  They need only the M2 token API; the
