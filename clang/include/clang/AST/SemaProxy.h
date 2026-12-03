@@ -19,8 +19,10 @@
 
 namespace clang {
 
+class ConstevalBlockDecl;
 class FunctionDecl;
 class MetaSema;
+class TokenInjectionSema;
 
 /// Classes implementing SemaProxy present a restricted view of the (possibly
 /// mutating) actions and queries defined by language semantics against the
@@ -42,6 +44,21 @@ public:
   /// The services of semantic analysis used by the C++26 reflection
   /// metafunctions (see clang/AST/MetaSema.h).
   virtual MetaSema *getMetaSema() { return nullptr; }
+
+  /// The services of semantic analysis used by the token injection builtins
+  /// (see clang/AST/TokenInjectionSema.h): effects that take place at once and
+  /// are undone if this evaluation fails, and token services. Null when token
+  /// injection is off.
+  virtual TokenInjectionSema *getTokenInjectionSema() { return nullptr; }
+
+  /// The consteval block (C++26 [dcl.pre]) whose evaluation this is, or null
+  /// if this is the evaluation of anything else. Metafunctions that produce
+  /// injected declarations (define_aggregate) require one: a consteval block
+  /// is the only plainly constant-evaluated context (P3289), and the block is
+  /// where injected declarations are placed.
+  virtual const ConstevalBlockDecl *getConstevalBlock() const {
+    return nullptr;
+  }
 };
 
 } // namespace clang

@@ -77,3 +77,54 @@ def TITestAddMember : TokenInjectionTestBuiltin<"add_member", "int(...)",
 // that are not implicit, now.
 def TITestMemberCount : TokenInjectionTestBuiltin<"member_count", "int(...)",
                                                   [CustomTypeChecking]>;
+
+// The parse builtins are replaced when they are checked, without evaluation:
+// they parse the contents of their string literal argument (no escapes; a raw
+// string literal for tokens containing quotes) through the parser's token
+// injection handler, at the location of the call.
+
+// __builtin_ti_test_parse_stmts("statements"): in a function body; parses
+// the statements in a block at the call and is replaced by them (a void
+// statement expression).
+def TITestParseStmts : TokenInjectionTestBuiltin<"parse_stmts", "int(...)",
+                                                 [CustomTypeChecking]>;
+
+// int __builtin_ti_test_parse_members((C *)0, "member-declarations"): parses
+// the member-declarations into C; 1 on success, 0 after errors.
+def TITestParseMembers : TokenInjectionTestBuiltin<"parse_members",
+                                                   "int(...)",
+                                                   [CustomTypeChecking]>;
+
+// int __builtin_ti_test_parse_decls("declarations"): parses the declarations
+// into the innermost enclosing namespace of the call; 1 on success, 0 after
+// errors.
+def TITestParseDecls : TokenInjectionTestBuiltin<"parse_decls", "int(...)",
+                                                 [CustomTypeChecking]>;
+
+// __builtin_ti_test_parse_expr("expression"): replaced by the expression,
+// parsed at the call.
+def TITestParseExpr : TokenInjectionTestBuiltin<"parse_expr", "int(...)",
+                                                [CustomTypeChecking]>;
+
+// Reserved generic test builtins __builtin_ti_test_generic0 ... 7, so that
+// tickets can add test hooks without a clang-wide rebuild. Each is
+// int(...) with custom type checking: the ticket that takes one gives it
+// its meaning (argument and result types in the Sema check, evaluation in the
+// bytecode interpreter) and documents it here. Until then a call is not a
+// constant expression.
+def TITestGeneric0 : TokenInjectionTestBuiltin<"generic0", "int(...)",
+                                               [CustomTypeChecking]>;
+def TITestGeneric1 : TokenInjectionTestBuiltin<"generic1", "int(...)",
+                                               [CustomTypeChecking]>;
+def TITestGeneric2 : TokenInjectionTestBuiltin<"generic2", "int(...)",
+                                               [CustomTypeChecking]>;
+def TITestGeneric3 : TokenInjectionTestBuiltin<"generic3", "int(...)",
+                                               [CustomTypeChecking]>;
+def TITestGeneric4 : TokenInjectionTestBuiltin<"generic4", "int(...)",
+                                               [CustomTypeChecking]>;
+def TITestGeneric5 : TokenInjectionTestBuiltin<"generic5", "int(...)",
+                                               [CustomTypeChecking]>;
+def TITestGeneric6 : TokenInjectionTestBuiltin<"generic6", "int(...)",
+                                               [CustomTypeChecking]>;
+def TITestGeneric7 : TokenInjectionTestBuiltin<"generic7", "int(...)",
+                                               [CustomTypeChecking]>;
