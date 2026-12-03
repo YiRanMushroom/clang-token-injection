@@ -31,7 +31,10 @@ using namespace clang;
 //   destructor and "X" the constructors of the class X);
 // - mode 1, arg (B *)0: adds B as a base, with the access of a base-specifier
 //   without access-specifier;
-// - mode 2, arg (B *)0: the same, as a virtual base.
+// - mode 2, arg (B *)0: the same, as a virtual base;
+// - mode 3, arg 0: reads whether the class is an aggregate, polymorphic and
+//   empty so far, and discards the answers: a reader of a prefix of the class
+//   for the read tracking (-ftoken-injection-verify-open-reads).
 // The call is replaced by 1.
 ExprResult
 SemaTokenInjection::CheckClassMutationTestBuiltinCall(CallExpr *TheCall) {
@@ -53,11 +56,15 @@ SemaTokenInjection::CheckClassMutationTestBuiltinCall(CallExpr *TheCall) {
     return Fail("wrong number of arguments");
   std::optional<llvm::APSInt> Mode =
       TheCall->getArg(0)->getIntegerConstantExpr(Ctx);
-  if (!Mode || Mode->isNegative() || Mode->getZExtValue() > 2)
+  if (!Mode || Mode->isNegative() || Mode->getZExtValue() > 3)
     return Fail("unknown mode");
   const Expr *Arg = TheCall->getArg(1);
 
-  if (Mode->isZero()) {
+  if (Mode->getZExtValue() == 3) {
+    (void)RD->isAggregate();
+    (void)RD->isPolymorphic();
+    (void)RD->isEmpty();
+  } else if (Mode->isZero()) {
     const auto *SL = dyn_cast<StringLiteral>(Arg->IgnoreParenImpCasts());
     if (!SL || !SL->isOrdinary())
       return Fail("the member name must be a string literal");

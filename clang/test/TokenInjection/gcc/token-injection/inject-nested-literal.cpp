@@ -117,7 +117,8 @@ static_assert(block() == 10);
 // The inner literal is checked only when it is parsed (never, here).
 constexpr auto unchecked = ^^{ auto bad = ^^{ \(no_such_name) $nor_this }; };
 
+// clang: Clang's wording.
 consteval {
-  queue_injection(^^{ constexpr auto bad = ^^{ \(no_such_name) }; });	// expected-error {{'no_such_name' was not declared}}
+  queue_injection(^^{ constexpr auto bad = ^^{ \(no_such_name) }; });	// expected-error {{use of undeclared identifier 'no_such_name'}}
   // expected-note@-1 {{in token sequence injected here}}
 }

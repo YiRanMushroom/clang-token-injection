@@ -7680,6 +7680,13 @@ ExprResult Sema::IgnoredValueConversions(Expr *E) {
       // Per C++2a [expr.ass]p5, a volatile assignment is not deprecated if
       // it occurs as a discarded-value expression.
       CheckUnusedVolatileAssignment(E);
+
+      // No lvalue-to-rvalue conversion is applied, so the potential results
+      // of E are not odr-used ([basic.def.odr]p5).
+      ExprResult Res = CheckDiscardedValueOperand(E);
+      if (Res.isInvalid())
+        return E;
+      E = Res.get();
     }
 
     // C++1z:

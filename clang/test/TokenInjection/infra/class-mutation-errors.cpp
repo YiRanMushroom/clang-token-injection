@@ -26,7 +26,7 @@ struct Err1 {
   ADD_BASE(E);
   ADD_BASE(E); // expected-error {{base class 'E' specified more than once as a direct base class}}
   ADD_BASE(int); // expected-error {{the base must be given as a pointer to a class}}
-  static_assert(__builtin_ti_test_generic3(3, "a")); // expected-error {{unknown mode}}
+  static_assert(__builtin_ti_test_generic3(4, "a")); // expected-error {{unknown mode}}
   static_assert(__builtin_ti_test_generic3(0)); // expected-error {{wrong number of arguments}}
   static_assert(__builtin_ti_test_generic3(0, 42)); // expected-error {{the member name must be a string literal}}
 };

@@ -3801,6 +3801,8 @@ bool Sema::InstantiateClassImpl(
       getLangOpts().TokenInjection
           ? &OpenEntity().beginInstantiatedClass(Instantiation, Fields)
           : nullptr;
+  if (getLangOpts().TokenInjectionVerifyOpenReads)
+    OpenEntity().beginReadTracking(Instantiation);
   // Delay instantiation of late parsed attributes.
   LateInstantiatedAttrVec LateAttrs;
   Instantiator.enableLateAttributeInstantiation(&LateAttrs);

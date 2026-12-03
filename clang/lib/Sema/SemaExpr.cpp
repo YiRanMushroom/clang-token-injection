@@ -21119,6 +21119,12 @@ static ExprResult rebuildPotentialResultsAsNonOdrUsed(Sema &S, Expr *E,
     case NOUR_Discarded:
       if (VD->getType()->isReferenceType())
         return true;
+      // A variable that is not usable in constant expressions was odr-used
+      // (and captured) when it was named, see DoMarkVarDeclReferenced; only a
+      // constant variable's odr-use is still pending here. This matches GCC,
+      // which rejects '[] { x; }' for a non-constant local 'x'.
+      if (!VD->isUsableInConstantExpressions(S.Context))
+        return true;
       break;
     }
     return false;
@@ -21423,6 +21429,35 @@ ExprResult Sema::CheckLValueToRValueConversionOperand(Expr *E) {
   //   [...] an expression of non-volatile-qualified non-class type to which
   //   the lvalue-to-rvalue conversion is applied [...]
   if (E->getType().isVolatileQualified() || E->getType()->isRecordType())
+    return E;
+
+  ExprResult Result =
+      rebuildPotentialResultsAsNonOdrUsed(*this, E, NOUR_Constant);
+  if (Result.isInvalid())
+    return ExprError();
+  return Result.get() ? Result : E;
+}
+
+ExprResult Sema::CheckDiscardedValueOperand(Expr *E) {
+  // C++2a [basic.def.odr]p4:
+  //   [...] e is an element of the set of potential results of a
+  //   discarded-value expression to which the lvalue-to-rvalue conversion is
+  //   not applied
+  if (!E->isGLValue())
+    return E;
+
+  ExprResult Result =
+      rebuildPotentialResultsAsNonOdrUsed(*this, E, NOUR_Discarded);
+  if (Result.isInvalid())
+    return ExprError();
+  return Result.get() ? Result : E;
+}
+
+ExprResult Sema::CheckConstantValueOperand(Expr *E) {
+  // Like CheckLValueToRValueConversionOperand, but the value of a class-type
+  // operand is taken too: only the variable's constant value is used, never
+  // its address at run time.
+  if (E->getType().isVolatileQualified())
     return E;
 
   ExprResult Result =

@@ -15,12 +15,14 @@ static_assert(a == 2);
 // identifier token is captured.
 // TODO(diag): the undeclared-name error is expected at this token (§2.11), once
 // per injection below.
-constexpr auto name_only = ^^{ PLUS_ONE };   // expected-error {{}}
+// clang: errors in injected tokens are reported at the injection site (the
+// spelling is an "expanded from here" note); Clang names the macro once.
+constexpr auto name_only = ^^{ PLUS_ONE };
 constexpr auto call = ^^{ constexpr int b = \(name_only) (1); };
 
 // `PLUS_ONE` is looked up as an ordinary (undeclared) name here.
-consteval { queue_injection(call); }   // expected-note {{injected here}}
+consteval { queue_injection(call); }   // expected-note {{injected here}} expected-error {{'PLUS_ONE' is defined as a function-like macro}}
 
 // The same through the + operator.
 constexpr auto call2 = ^^{ constexpr int c = } + name_only + ^^{ (1); };
-consteval { queue_injection(call2); }  // expected-note {{injected here}}
+consteval { queue_injection(call2); }  // expected-note {{injected here}} expected-error {{use of undeclared identifier 'PLUS_ONE'}}

@@ -7,15 +7,17 @@
 
 #include <meta>
 
+// clang: a block whose body is invalid is an error too. queue_injection is
+// found by argument-dependent lookup only: with a string it is undeclared.
 struct S {
-  consteval {
+  consteval { // expected-error {{could not evaluate consteval block}}
     queue_injection(^^int);                 // expected-error {{}}
   }
-  consteval {
+  consteval { // expected-error {{could not evaluate consteval block}}
     queue_injection(std::meta::info{});     // expected-error {{}}
   }
-  consteval {
-    queue_injection("int x;");              // expected-error {{}}
+  consteval { // expected-error {{could not evaluate consteval block}}
+    queue_injection("int x;");              // expected-error 2 {{}}
   }
 };
 

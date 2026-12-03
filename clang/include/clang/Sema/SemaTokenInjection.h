@@ -25,8 +25,12 @@
 namespace clang {
 class NativeMacroLibraries;
 class CallExpr;
+class CXXScopeSpec;
 class Expr;
+class IdentifierInfo;
+class Scope;
 class Token;
+class TokenSequence;
 class TokenRecorder;
 namespace sema {
 class EffectJournal;
@@ -111,6 +115,21 @@ public:
                                        SourceRange Braces,
                                        ArrayRef<Token> Toks,
                                        ArrayRef<Expr *> Pieces);
+  ///@}
+
+  /// \name Raw-token macro calls name!(...) (SemaMacroCall.cpp)
+  ///@{
+
+  /// The call \p SS \p Name!(...) written at \p Site in the scope \p S, the
+  /// name at \p NameLoc: looks up the macro (ordinary lookup; an unqualified
+  /// name ignores what is not a function), calls it with the token sequences
+  /// \p Receiver and \p Args as written, and evaluates the call. Returns the
+  /// expansion, or null after a diagnostic.
+  const TokenSequence *ActOnMacroCall(Scope *S, CXXScopeSpec &SS,
+                                      IdentifierInfo *Name,
+                                      SourceLocation NameLoc,
+                                      ArrayRef<Token> Receiver,
+                                      ArrayRef<Token> Args, SourceRange Site);
   ///@}
 
 private:
