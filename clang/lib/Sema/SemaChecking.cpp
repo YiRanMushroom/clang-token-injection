@@ -16013,7 +16013,10 @@ bool Sema::CheckParmsForFunctionDef(ArrayRef<ParmVarDecl *> Parameters,
                              diag::err_typecheck_decl_incomplete_type) ||
          RequireNonAbstractType(Param->getBeginLoc(), Param->getOriginalType(),
                                 diag::err_abstract_type_in_decl,
-                                AbstractParamType))) {
+                                AbstractParamType) ||
+         CheckAnonymousRecordUse(Param->getLocation(), Param->getType(),
+                                 AnonymousRecordUse::Parameter,
+                                 Param->getDeclName()))) {
       Param->setInvalidDecl();
       HasInvalidParm = true;
     }

@@ -9088,6 +9088,15 @@ void Sema::CheckVariableDeclarationType(VarDecl *NewVD) {
   if (T->isUndeducedType())
     return;
 
+  if (CheckAnonymousRecordUse(NewVD->getLocation(), T,
+                              NewVD->isStaticDataMember()
+                                  ? AnonymousRecordUse::Member
+                                  : AnonymousRecordUse::Variable,
+                              NewVD->getDeclName())) {
+    NewVD->setInvalidDecl();
+    return;
+  }
+
   if (NewVD->hasAttrs())
     CheckAlignasUnderalignment(NewVD);
 
@@ -19876,6 +19885,10 @@ FieldDecl *Sema::CheckFieldDecl(DeclarationName Name, QualType T,
   if (!InvalidDecl && RequireNonAbstractType(Loc, T,
                                              diag::err_abstract_type_in_decl,
                                              AbstractFieldType))
+    InvalidDecl = true;
+
+  if (!InvalidDecl &&
+      CheckAnonymousRecordUse(Loc, T, AnonymousRecordUse::Member, Name))
     InvalidDecl = true;
 
   if (InvalidDecl)
