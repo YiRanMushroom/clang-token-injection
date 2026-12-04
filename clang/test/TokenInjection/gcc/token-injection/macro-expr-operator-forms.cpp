@@ -89,5 +89,6 @@ constexpr C c{};
 static_assert(c(1) == 11);
 bool e3 = c != c;                               // rewritten from operator==
 
-// expected-error-re@-9 {{expression macro 'decltype{{.}}auto{{.}} operator{{..}}A, int{{.}}' is selected by a c}}
-// expected-error-re@-3 {{expression macro 'decltype{{.}}auto{{.}} operator=={{.}}const C{{.}}, const C{{..}}' is se}}
+// clang: Clang's wording.
+// expected-error@-10 {{'operator%' is an operator macro: it is used by its operator}}
+// expected-error@-4 {{'operator==' is an operator macro: it is used by its operator}}

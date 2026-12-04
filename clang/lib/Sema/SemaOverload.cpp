@@ -38,6 +38,7 @@
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaReflection.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/DenseSet.h"
@@ -15759,6 +15760,10 @@ ExprResult Sema::CreateOverloadedBinOp(SourceLocation OpLoc,
   if (DefaultedFn)
     CandidateSet.exclude(DefaultedFn);
   LookupOverloadedBinOp(CandidateSet, Op, Fns, Args, PerformADL);
+  // Token injection: non-member operator= macros (T2-OPER-FORM).
+  if (Op == OO_Equal && getLangOpts().ProcMacro)
+    TokenInjection().addNonMemberOperatorMacros(Op, OpLoc, Args,
+                                                CandidateSet);
 
   bool HadMultipleCandidates = (CandidateSet.size() > 1);
 
@@ -15777,6 +15782,15 @@ ExprResult Sema::CreateOverloadedBinOp(SourceLocation OpLoc,
 
         if (FnDecl->isInvalidDecl())
           return ExprError();
+
+        // An operator macro expands for the operator it declares, with the
+        // operands as written; a rewritten candidate is an error (token
+        // injection, T2-OPER-FORM).
+        if (Best->RewriteKind && FnDecl->hasAttr<TIMacroAttr>()) {
+          TokenInjection().diagnoseMacroUse(FnDecl, OpLoc,
+                                            /*Rewritten=*/true);
+          return ExprError();
+        }
 
         Expr *Base = nullptr;
         // We matched an overloaded operator. Build a call to that
@@ -16325,6 +16339,10 @@ ExprResult Sema::CreateOverloadedArraySubscriptExpr(SourceLocation LLoc,
 
   // Add operator candidates that are member functions.
   AddMemberOperatorCandidates(OO_Subscript, LLoc, Args, CandidateSet);
+  // Token injection: non-member operator[] macros (T2-OPER-FORM).
+  if (getLangOpts().ProcMacro)
+    TokenInjection().addNonMemberOperatorMacros(OO_Subscript, LLoc, Args,
+                                                CandidateSet);
 
   // Add builtin operator candidates.
   if (Args.size() == 2)
@@ -16340,6 +16358,13 @@ ExprResult Sema::CreateOverloadedArraySubscriptExpr(SourceLocation LLoc,
       FunctionDecl *FnDecl = Best->Function;
 
       if (FnDecl) {
+        // An operator macro (possibly a non-member) is expanded by the parser
+        // or diagnosed (token injection, T2-OPER-FORM).
+        if (FnDecl->hasAttr<TIMacroAttr>()) {
+          DiagnoseUseOfDecl(FnDecl, LLoc);
+          return ExprError();
+        }
+
         // We matched an overloaded operator. Build a call to that
         // operator.
 
@@ -16844,6 +16869,13 @@ Sema::BuildCallToObjectOfClassType(Scope *S, Expr *Obj,
                        Object.get()->Classify(Context), Args, CandidateSet,
                        /*SuppressUserConversion=*/false);
   }
+  // Token injection: non-member operator() macros (T2-OPER-FORM).
+  if (getLangOpts().ProcMacro) {
+    SmallVector<Expr *, 4> OperatorArgs{Object.get()};
+    OperatorArgs.append(Args.begin(), Args.end());
+    TokenInjection().addNonMemberOperatorMacros(OO_Call, LParenLoc,
+                                                OperatorArgs, CandidateSet);
+  }
 
   // When calling a lambda, both the call operator, and
   // the conversion operator to function pointer
@@ -16992,6 +17024,13 @@ Sema::BuildCallToObjectOfClassType(Scope *S, Expr *Obj,
         nullptr, VK_PRValue, CurFPFeatureOverrides());
 
     return BuildCallExpr(S, Call.get(), LParenLoc, Args, RParenLoc);
+  }
+
+  // An operator macro (possibly a non-member) is expanded by the parser or
+  // diagnosed (token injection, T2-OPER-FORM).
+  if (Best->Function->hasAttr<TIMacroAttr>()) {
+    DiagnoseUseOfDecl(Best->Function, LParenLoc);
+    return ExprError();
   }
 
   CheckMemberOperatorAccess(LParenLoc, Object.get(), nullptr, Best->FoundDecl);

@@ -633,7 +633,124 @@ bool TokenInjectionParser::spliceReceiverCall(ExprResult &LHS) {
     return true;
   }
   Call.splice(Scope->Mark, MacroCallSite::CastExpression, Exp);
+  Scope->Restarted = true;
   LHS = Scope->Restart();
+  return true;
+}
+
+//===----------------------------------------------------------------------===//
+// Operator macros (T2-OPER-FORM)
+//===----------------------------------------------------------------------===//
+//
+// GCC (IMPLEMENTATION_NOTES M8 item 100040, rounds 2026-12-01 b and
+// 2026-12-02 b): the selection is made on the parse of the operator
+// expression and stands; receiver = the left or only operand as written,
+// args = the right operand or what is between the brackets; the tokens of
+// the expression are replaced by the expansion, which is parsed from there
+// as the replaced tokens would have been. Operators in the expansion select
+// operator macros again (the depth limit stops a macro that expands to
+// itself).
+
+std::optional<TokenInjectionParser::OperandStart>
+TokenInjectionParser::leftOperandStart(const ExprResult &LHS) const {
+  if (!ReceiverSitesActive || !LastCastStart || !LHS.isUsable() ||
+      LHS.get()->getBeginLoc() != LastCastStart->Loc)
+    return std::nullopt;
+  return LastCastStart;
+}
+
+bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
+                                         llvm::function_ref<ExprResult()> Build,
+                                         ExprResult &Result) {
+  if (!ReceiverSitesActive) {
+    Result = Build();
+    return false;
+  }
+  FunctionDecl *Macro;
+  {
+    SemaTokenInjection::OperatorMacroScope Scope(P.Actions.TokenInjection(),
+                                                 Site.OpLoc);
+    Result = Build();
+    Macro = Scope.getSelected();
+  }
+  if (!Macro)
+    return false;
+  Result = ExprError();
+
+  // The replaced tokens start at Start; the closing bracket of a[...] and
+  // a(...), and the '++' or '--' of a postfix operator, are the current
+  // token, which is replaced too; otherwise the current token follows the
+  // expression.
+  std::optional<OperandStart> Start;
+  PostfixStartScope *Scope = nullptr;
+  SourceLocation ReceiverBegin, ReceiverEnd = Site.OpLoc;
+  bool ReplacesCurrent = false;
+  switch (Site.Form) {
+  case OperatorForm::Binary:
+    Start = Site.LeftStart;
+    if (Start)
+      ReceiverBegin = Start->Loc;
+    break;
+  case OperatorForm::Prefix:
+  case OperatorForm::Postfix:
+  case OperatorForm::Bracket: {
+    SourceLocation First =
+        Site.Form == OperatorForm::Prefix ? Site.OpLoc : Site.OperandBegin;
+    Scope = InnermostPostfixStart;
+    if (Scope && Scope->Start == First)
+      Start = OperandStart{Scope->Start, Scope->Mark};
+    if (Site.Form == OperatorForm::Prefix) {
+      ReceiverBegin = Site.OperandBegin;
+      ReceiverEnd = P.Tok.getLocation();
+    } else {
+      ReceiverBegin = Site.OperandBegin;
+      ReplacesCurrent = true;
+    }
+    break;
+  }
+  }
+  SmallVector<Token, 16> Receiver, Args;
+  bool HasArgs =
+      Site.Form == OperatorForm::Bracket || Site.Form == OperatorForm::Binary;
+  if (!Start || !getReceiverTokens(ReceiverBegin, ReceiverEnd, Receiver) ||
+      (HasArgs &&
+       !getReceiverTokens(Site.ArgsBegin, P.Tok.getLocation(), Args))) {
+    P.Diag(Site.OpLoc, diag::err_ti_macro_receiver_unavailable) << Macro;
+    return false;
+  }
+  const SourceManager &SM = P.PP.getSourceManager();
+  if (macroCallDepth(SM, Site.OpLoc) >= MaxMacroCallDepth) {
+    P.Diag(Site.OpLoc, diag::err_ti_macro_depth) << MaxMacroCallDepth << Macro;
+    return false;
+  }
+  // The operator begins the range of the expansion, so that an operator in
+  // it is one expansion deeper (macroCallDepth).
+  SourceLocation Last =
+      ReplacesCurrent ? P.Tok.getLocation() : P.PrevTokLocation;
+  SourceRange Range(Site.OpLoc, Last);
+  const TokenSequence *Seq = P.Actions.TokenInjection().ActOnOperatorMacro(
+      P.getCurScope(), Macro, Receiver, Args, Site.OpLoc,
+      SourceRange(Start->Loc, Last));
+  if (!Seq)
+    return false;
+
+  SmallVector<Token, 32> Expansion(Seq->tokens().begin(), Seq->tokens().end());
+  P.PP.relocateInjectedTokens(Expansion, Range,
+                              SrcMgr::ExpansionKind::MacroCall);
+  prepareInjectedTokens(Expansion);
+  // The stream goes on after the last replaced token.
+  if (!InjectedLog.empty())
+    InjectedLog.back().ReplacedEnd = Last;
+  // The current token follows the expression: it stays after the expansion.
+  if (!ReplacesCurrent)
+    Expansion.push_back(P.Tok);
+  spliceTokens(Start->Mark, Expansion);
+  if (Scope) {
+    Scope->Restarted = true;
+    Result = Scope->Restart();
+  } else {
+    Result = P.ParseCastExpression(CastParseKind::AnyCastExpr);
+  }
   return true;
 }
 

@@ -16,6 +16,7 @@
 #define LLVM_CLANG_SEMA_SEMATOKENINJECTION_H
 
 #include "clang/AST/TemplateBase.h"
+#include "clang/Basic/OperatorKinds.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
 #include "clang/Sema/Ownership.h"
@@ -45,6 +46,7 @@ class CXXScopeSpec;
 class Decl;
 class Declarator;
 class LookupResult;
+class OverloadCandidateSet;
 class NamedDecl;
 class Expr;
 class FunctionDecl;
@@ -283,7 +285,62 @@ public:
 
   /// A use of \p D at \p Loc other than a macro call (Sema::DiagnoseUseOfDecl):
   /// diagnoses and returns true if \p D is an expression or operator macro.
-  bool diagnoseMacroUse(const NamedDecl *D, SourceLocation Loc);
+  /// The operator macro that overload resolution selects for the operator
+  /// expression of the innermost OperatorMacroScope is not diagnosed: it is
+  /// recorded there, and the result is true (the expression is not built),
+  /// unless \p Rewritten (a rewritten candidate was selected).
+  bool diagnoseMacroUse(const NamedDecl *D, SourceLocation Loc,
+                        bool Rewritten = false);
+
+  /// Active while the parser builds one operator expression, whose operator
+  /// (the opening bracket of a[...] and a(...)) is at OpLoc (T2-OPER-FORM):
+  /// if overload resolution selects an operator macro for it, the expression
+  /// is invalid without a diagnostic and the macro is getSelected(); the
+  /// parser then expands it (ActOnOperatorMacro). An operator macro selected
+  /// by a rewritten candidate, by a call written operator@(...), or outside
+  /// such a scope is an error (diagnoseMacroUse).
+  class OperatorMacroScope {
+  public:
+    OperatorMacroScope(SemaTokenInjection &TI, SourceLocation OpLoc)
+        : TI(TI), Prev(TI.InnermostOperatorMacro), OpLoc(OpLoc) {
+      TI.InnermostOperatorMacro = this;
+    }
+    ~OperatorMacroScope() { TI.InnermostOperatorMacro = Prev; }
+    OperatorMacroScope(const OperatorMacroScope &) = delete;
+    OperatorMacroScope &operator=(const OperatorMacroScope &) = delete;
+
+    FunctionDecl *getSelected() const { return Selected; }
+
+  private:
+    friend class SemaTokenInjection;
+    SemaTokenInjection &TI;
+    OperatorMacroScope *Prev;
+    SourceLocation OpLoc;
+    FunctionDecl *Selected = nullptr;
+  };
+
+  /// The non-member operator macros operator= , operator[] and operator() for
+  /// the operator expression of the innermost OperatorMacroScope, its
+  /// operator at \p OpLoc: C++ looks up only members for these operators;
+  /// their non-member declarations, which can only be operator macros, are
+  /// found by unqualified lookup and argument-dependent lookup as for the
+  /// other operators, and added to \p CandidateSet for the operands \p Args
+  /// (the object first).
+  void addNonMemberOperatorMacros(OverloadedOperatorKind Op,
+                                  SourceLocation OpLoc, ArrayRef<Expr *> Args,
+                                  OverloadCandidateSet &CandidateSet);
+
+  /// The operator macro \p Macro, selected for the operator at \p OpLoc in
+  /// the scope \p S (OperatorMacroScope), whose operator expression is
+  /// written at \p Site: calls its implementation with the token sequences
+  /// \p Receiver (the left or only operand as written) and \p Args (the
+  /// right operand, or what is between the brackets of a[...] and a(...)),
+  /// and evaluates the call. Returns the expansion; null after a diagnostic.
+  const TokenSequence *ActOnOperatorMacro(Scope *S, FunctionDecl *Macro,
+                                          ArrayRef<Token> Receiver,
+                                          ArrayRef<Token> Args,
+                                          SourceLocation OpLoc,
+                                          SourceRange Site);
 
   /// The operand \p Found of '^^' at \p CaretCaretLoc: if it names a macro,
   /// the reflection of its implementation (an error if the name has more
@@ -467,6 +524,20 @@ private:
   /// For each macro call being evaluated, innermost last: whether it is
   /// written with '->'.
   SmallVector<bool, 4> MacroCallArrows;
+  /// The innermost operator expression being built by the parser
+  /// (T2-OPER-FORM).
+  OperatorMacroScope *InnermostOperatorMacro = nullptr;
+
+  /// Calls the macro implementation found in \p R (named with \p CallSS) in
+  /// the scope \p Sc with the token sequences \p ReceiverTokens and \p Args
+  /// and evaluates the call (ActOnMacroCall, ActOnOperatorMacro); \p Name at
+  /// \p NameLoc names the macro in diagnostics.
+  const TokenSequence *callMacro(Scope *Sc, LookupResult &R,
+                                 CXXScopeSpec &CallSS, DeclarationName Name,
+                                 SourceLocation NameLoc,
+                                 ArrayRef<Token> ReceiverTokens, bool IsArrow,
+                                 ArrayRef<Token> Args, SourceRange Site,
+                                 StringRef DumpKind);
   std::unique_ptr<TokenInjectionDump> InjectionDump;
   std::unique_ptr<TokenInjectionDump> ClassFinalDump;
   /// The innermost instantiation scope (T3-INST).
