@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-precedence-pitfall.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
 // expected-no-diagnostics
 // P4380R1 §3, project form (raw-token macro) — arguments are raw tokens and the expansion is spliced into the token stream: id!(1 + 2) * 3 is 7
 // The paper's `__macro id(int x)` gives `id!(1 + 2) * 3 == 9` because its
@@ -10,7 +10,7 @@
 // token stream like a C macro; it is not one complete expression.  This is
 // the C macro pitfall in full: parentheses are needed around each argument
 // where it is used and around the whole expansion.
-// The same holds for the impl of a `macro_expr` declaration (M8).
+// The same holds for the impl of an expression macro declaration (M8).
 
 #include <meta>
 #include <vector>

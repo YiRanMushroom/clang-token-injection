@@ -22,7 +22,7 @@ using seq = std::meta::token_sequence;
 // ---- comma
 struct L { int v; };
 consteval seq comma_impl(seq r, seq a) { return ^^{ L{ (\(r)).v * 10 + (\(a)).v } }; }
-[[=std::meta::macro_expr(^^comma_impl)]] decltype(auto) operator,(L, L) = default;
+consteval operator,(L, L) = comma_impl;
 
 constexpr int plain2(L x, L y) { return x.v + y.v; }
 
@@ -48,15 +48,15 @@ consteval seq call_impl(seq r, seq a) { return ^^{ (\(r)).k * 100 + ::id(\(a)) }
 consteval seq call2_impl(seq r, seq a) { return ^^{ ::sum3((\(r)).k, \(a)) }; }
 struct F {
   int k;
-  [[=std::meta::macro_expr(^^call_impl)]] friend decltype(auto) operator()(F, int) = default;
-  [[=std::meta::macro_expr(^^call2_impl)]] friend decltype(auto) operator()(F, int, int) = default;
+  friend consteval operator()(F, int) = call_impl;
+  friend consteval operator()(F, int, int) = call2_impl;
 };
 
 // Both an ordinary operator() and a macro.
 consteval seq gcall_impl(seq, seq a) { return ^^{ 1000 + std::string_view(\(a)).size() }; }
 struct G {
   int operator()(int x) const { return x + 1; }
-  [[=std::meta::macro_expr(^^gcall_impl)]] friend decltype(auto) operator()(G, const char *) = default;
+  friend consteval operator()(G, const char *) = gcall_impl;
 };
 
 template <class T> int tcall(T f) { return f(5); }

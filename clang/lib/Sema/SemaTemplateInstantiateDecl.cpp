@@ -980,6 +980,13 @@ void Sema::InstantiateAttrs(const MultiLevelTemplateArgumentList &TemplateArgs,
       continue;
     }
 
+    // An expression or operator macro: its implementation is substituted and
+    // checked (T2-OPER).
+    if (const auto *Macro = dyn_cast<TIMacroAttr>(TmplAttr)) {
+      TokenInjection().instantiateMacroAttr(TemplateArgs, Macro, New);
+      continue;
+    }
+
     if (const auto *AlignValue = dyn_cast<AlignValueAttr>(TmplAttr)) {
       instantiateDependentAlignValueAttr(*this, TemplateArgs, AlignValue, New);
       continue;

@@ -1,10 +1,10 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-basic.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// P4380R1 §3, project form (macro_expr) — a function declaration annotated macro_expr: f!(args) and obj.f!(args) select the declaration like a call, then impl(receiver, args) is evaluated on the tokens and its result is parsed as one expression
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
+// P4380R1 §3, project form (expression macros) — an expression macro declaration: f!(args) and obj.f!(args) select the declaration like a call, then impl(receiver, args) is evaluated on the tokens and its result is parsed as one expression
 // Round 3: the expression macros are declared as consteval name!(params) = impl;
 // (a receiver macro with this before its first parameter); the annotation
-// form [[=std::meta::macro_expr(^^impl)]] is tested by the other macro-expr-* tests.
+// form was removed on 2026-12-04 (macro-expr-annotation-neg.C).
 // PROJECT DESIGN (milestones-r1.md M8).  What the impl receives is the same
 // as for a raw-token macro (M4/M7): `receiver` is the tokens left of the dot
 // or arrow (empty if there is none), `args` is everything between the
@@ -100,7 +100,7 @@ static_assert((&n)->pscaled!(2) == 14);         // receiver is `(&n)`: the impl 
 static_assert(make_num!(3).v == 3);
 static_assert(n.count!(5) == 101);
 static_assert(Num{1}.count!(5) == 401);         // Num { 1 }
-// `ptr->f!()` for a macro_expr member: the member is selected through the
+// `ptr->f!()` for an expression macro: the member is selected through the
 // pointer, the receiver is the tokens left of the arrow, as in M7; an impl
 // that serves both asks std::meta::macro_receiver_is_arrow().
 constexpr int arrow_dot = (&n)->scaled!(2);     // expands to ((&n)).v * (2)

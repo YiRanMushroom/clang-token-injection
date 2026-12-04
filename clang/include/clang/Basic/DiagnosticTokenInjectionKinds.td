@@ -192,6 +192,48 @@ def note_ti_macro_query_outside_call : Note<
   "'%0' not evaluated in the expansion of a macro call">;
 def err_ti_macro_receiver_unavailable : Error<
   "the tokens of the receiver of macro %0 are not available here">;
+
+// Expression and operator macros (T2-OPER; the texts of the GCC
+// implementation where it has them). %select{expression|operator}0.
+def err_ti_macro_decl_expected_impl : Error<
+  "expected '= implementation' after the parameters of "
+  "%select{expression|operator}0 macro %1">;
+def err_ti_macro_decl_empty_impl : Error<
+  "expected the implementation function of %select{expression|operator}0 "
+  "macro %1">;
+def err_ti_macro_decl_after_impl : Error<
+  "expected ';' after the implementation function of "
+  "%select{expression|operator}0 macro %1">;
+def err_ti_macro_decl_bad_impl : Error<
+  "the implementation of %select{expression|operator}0 macro %1 is not a "
+  "'consteval' function callable as a macro (std::meta::token_sequence "
+  "receiver, std::meta::token_sequence args)">;
+def err_ti_macro_decl_in_block : Error<
+  "an %select{expression|operator}0 macro is declared at namespace or class "
+  "scope">;
+def err_ti_macro_decl_lexical : Error<
+  "expression and operator macros are not available with "
+  "'-fmacro-lookup=lexical'">;
+def err_ti_macro_expr_use : Error<
+  "%0 is an %select{expression macro: write '%1!(...)'|operator macro: it is "
+  "used by its operator}2">;
+def err_ti_macro_expr_selects_function : Error<
+  "'%0!' selects %1, which is not an expression macro">;
+def err_ti_macro_expr_other_form : Error<
+  "%select{'%0!' declares only macros called with a receiver: write "
+  "'obj.%0!(...)'|'%0!' declares only macros called without a receiver: "
+  "write '%0!(...)'}1">;
+def err_ti_macro_expr_no_match : Error<
+  "no expression macro %0 matches the arguments">;
+def err_ti_macro_expr_ambiguous : Error<
+  "call of expression macro %0 is ambiguous">;
+def err_ti_macro_expr_bad_arguments : Error<
+  "the arguments of expression macro %0 are not expressions">;
+def err_ti_macro_expr_dependent : Error<
+  "the call of expression macro %0 depends on a template parameter; such "
+  "calls are not implemented yet">;
+def err_ti_macro_reflect_ambiguous : Error<
+  "%0 has more than one declaration; its reflection is ambiguous">;
 // Token sequence variables name! (T2-BRACKETLESS).
 def err_ti_seq_var_dependent : Error<
   "'%0!': the value of %1 depends on a template parameter; expanding a token "

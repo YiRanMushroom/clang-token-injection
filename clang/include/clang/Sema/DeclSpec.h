@@ -504,6 +504,14 @@ private:
 
   ObjCDeclSpec *ObjCQualifiers;
 
+  /// Token injection (T2-OPER): the declaration is an expression or operator
+  /// macro, 'consteval name!(params) = impl;' or 'consteval
+  /// operator@(params) = impl;', which the parser rewrote to an ordinary
+  /// function declaration: the form (TIMacroAttr::MacroForm; 0 if it is no
+  /// macro) and the reflection of the implementation (null after an error).
+  unsigned TIMacroForm = 0;
+  Expr *TIMacroImpl = nullptr;
+
   static bool isTypeRep(TST T) {
     return T == TST_atomic || T == TST_typename || T == TST_typeofType ||
            T == TST_typeof_unqualType || isTransformTypeTrait(T) ||
@@ -918,6 +926,14 @@ public:
   void ClearConstexprSpec() {
     ConstexprSpecifier = static_cast<unsigned>(ConstexprSpecKind::Unspecified);
     ConstexprLoc = SourceLocation();
+  }
+
+  /// Token injection (T2-OPER): see TIMacroForm.
+  unsigned getTIMacroForm() const { return TIMacroForm; }
+  Expr *getTIMacroImpl() const { return TIMacroImpl; }
+  void setTIMacro(unsigned Form, Expr *Impl) {
+    TIMacroForm = Form;
+    TIMacroImpl = Impl;
   }
 
   AttributePool &getAttributePool() const {

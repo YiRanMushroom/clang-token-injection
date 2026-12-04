@@ -1024,6 +1024,35 @@ def TIHiding : Attr {
   let Documentation = [InternalOnly];
 }
 
+// Token injection (T2-OPER): an expression or operator macro, declared as
+// 'consteval name!(params) = impl;' or 'consteval operator@(params) = impl;'
+// (clang/docs/TokenInjection.rst). Implicit, made from the declaration, which
+// the parser rewrote to 'consteval decltype(auto) name(params);'. Impl is the
+// reflection of the implementation function, a ConstantExpr once it has been
+// checked; null after an error in the declaration (the macro exists, its uses
+// give no further errors). In a template it may be dependent; it is
+// substituted and checked with the declaration. Inherited: a redeclaration of
+// the function is the same macro.
+def TIMacro : InheritableAttr {
+  let Spellings = [];
+  let Args = [ExprArgument<"Impl", /*opt=*/1>, UnsignedArgument<"Form">];
+  let TemplateDependent = 1;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+  let AdditionalMembers = [{
+  /// How the macro is called (DeclSpec::TIMacroForm).
+  enum MacroForm : unsigned {
+    /// obj.name!(args): the first parameter was written with 'this'.
+    ReceiverForm = 1,
+    /// name!(args).
+    PlainForm = 2,
+    /// An operator expression (consteval operator@(params) = impl;).
+    OperatorForm = 3,
+  };
+  MacroForm getMacroForm() const { return MacroForm(getForm()); }
+  }];
+}
+
 def Artificial : InheritableAttr {
   let Spellings = [GCC<"artificial">];
   let Subjects = SubjectList<[InlineFunction]>;

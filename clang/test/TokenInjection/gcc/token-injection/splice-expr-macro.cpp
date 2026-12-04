@@ -2,7 +2,7 @@
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
-// Expression macros (macro_expr) splice too: overload resolution selects
+// Expression macros splice too: overload resolution selects
 // the implementation, then its tokens replace the call (receiver included)
 // and parsing goes on from there.
 #include <meta>
@@ -16,12 +16,12 @@ consteval seq free_impl(seq, seq a) { return ^^{ \(a) + \(a) }; }
 
 struct S {
   int v;
-  [[=std::meta::macro_expr(^^sum_impl)]] friend decltype(auto) add(const S&, int) = default;
-  [[=std::meta::macro_expr(^^dbl_impl)]] friend decltype(auto) add(const S&, double) = default;
-  [[=std::meta::macro_expr(^^pre_impl)]] friend decltype(auto) plus(const S&) = default;
-  [[=std::meta::macro_expr(^^ty_impl)]] friend decltype(auto) ty(const S&) = default;
+  friend consteval add!(this const S&, int) = sum_impl;
+  friend consteval add!(this const S&, double) = dbl_impl;
+  friend consteval plus!(this const S&) = pre_impl;
+  friend consteval ty!(this const S&) = ty_impl;
 };
-[[=std::meta::macro_expr(^^free_impl)]] decltype(auto) twice(int) = default;
+consteval twice!(int) = free_impl;
 
 constexpr S s{3};
 static_assert(s.add!(1) == 4);

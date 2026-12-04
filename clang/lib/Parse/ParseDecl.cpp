@@ -3494,6 +3494,8 @@ void Parser::ParseDeclarationSpecifiers(
   ParsedAttributes attrs(AttrFactory);
   // We use Sema's policy to get bool macros right.
   PrintingPolicy Policy = Actions.getPrintingPolicy();
+  // A declaration of an expression or operator macro (token injection).
+  TokenInjection->onDeclSpecifiersStart(DS, DSContext);
   while (true) {
     // A raw-token macro call where a decl-specifier may start.
     if (TokenInjection->trySpliceMacroCall(

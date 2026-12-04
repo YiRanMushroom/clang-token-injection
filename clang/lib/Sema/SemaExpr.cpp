@@ -241,6 +241,9 @@ bool Sema::DiagnoseUseOfDecl(NamedDecl *D, ArrayRef<SourceLocation> Locs,
                              ObjCInterfaceDecl *ClassReceiver,
                              bool SkipTrailingRequiresClause) {
   SourceLocation Loc = Locs.front();
+  // An expression or operator macro is only called as a macro (T2-OPER).
+  if (D->hasAttr<TIMacroAttr>() && TokenInjection().diagnoseMacroUse(D, Loc))
+    return true;
   if (getLangOpts().CPlusPlus && isa<FunctionDecl>(D)) {
     // If there were any diagnostics suppressed by template argument deduction,
     // emit them now.

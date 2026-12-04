@@ -10,14 +10,14 @@ using seq = std::meta::token_sequence;
 
 consteval seq impl(seq r, seq a) { return ^^{ 1 }; }
 
-[[=std::meta::macro_expr(^^impl)]] decltype(auto) em(int) = default; // expected-error {{expression macros are not available with '-fmacro-lookup=lexical'}}
+consteval em!(int) = impl; // expected-error {{expression macros are not available with '-fmacro-lookup=lexical'}}
 template <class T>
-[[=std::meta::macro_expr(^^impl)]] decltype(auto) emt(T) = default; // expected-error {{expression macros are not available}}
+consteval emt!(T) = impl; // expected-error {{expression macros are not available}}
 
 struct V {
   int v;
-  [[=std::meta::macro_expr(^^impl)]] friend decltype(auto) operator+(V, V) = default; // expected-error {{expression macros are not available}}
-  [[=std::meta::macro_expr(^^impl)]] friend decltype(auto) get(const V&) = default; // expected-error {{expression macros are not available}}
+  friend consteval operator+(V, V) = impl; // expected-error {{expression macros are not available}}
+  friend consteval get!(const V&) = impl; // expected-error {{expression macros are not available}}
 };
 
 // Without a raw-token macro of that name nothing is found: no

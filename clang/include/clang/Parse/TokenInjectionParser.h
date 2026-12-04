@@ -387,6 +387,20 @@ public:
            spliceMacroCall(Site);
   }
 
+  /// The start of a decl-specifier-seq in the context \p DSC
+  /// (ParseDeclarationSpecifiers, before anything is parsed): a declaration
+  /// of an expression or operator macro (-fproc-macro, T2-OPER),
+  /// 'friend_opt consteval name ! ( parameter-list ) = impl ;' or
+  /// 'friend_opt consteval operator-function-id ( parameter-list ) = impl ;',
+  /// is rewritten in the token stream to 'friend_opt consteval decltype(auto)
+  /// name ( parameter-list ) ;' (a leading 'this' dropped; 'friend' added at
+  /// class scope); impl is parsed as the operand of '^^' and recorded with
+  /// the form in \p DS (DeclSpec::setTIMacro) (ParseMacroCall.cpp).
+  void onDeclSpecifiersStart(DeclSpec &DS, Parser::DeclSpecContext DSC) {
+    if (ReceiverSitesActive && P.Tok.isOneOf(tok::kw_consteval, tok::kw_friend))
+      rewriteMacroDeclaration(DS, DSC);
+  }
+
 private:
   /// Makes \p Toks, tokens of a token sequence about to be parsed (already
   /// relocated to the injection site), what the parser reads: each value or
@@ -402,6 +416,16 @@ private:
   /// The parser of one raw-token macro call, plain or with a receiver, and
   /// its splice (ParseMacroCall.cpp).
   class MacroCallParser;
+
+  /// See onDeclSpecifiersStart() (ParseMacroCall.cpp).
+  void rewriteMacroDeclaration(DeclSpec &DS, Parser::DeclSpecContext DSC);
+
+  /// Parses \p Toks where the parser is (its scope and Sema state), as one
+  /// expression into \p One, or as an expression-list (possibly empty) into
+  /// \p List if it is not null; the tokens must be used up. Returns false
+  /// after an error (ParseMacroCall.cpp).
+  bool parseInPlace(ArrayRef<Token> Toks, SourceLocation Loc, ExprResult *One,
+                    SmallVectorImpl<Expr *> *List);
 
   /// The call that onExpressionStatement() has chosen as the statement macro
   /// (ParseMacroCall.cpp).

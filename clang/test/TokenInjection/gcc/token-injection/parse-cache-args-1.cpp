@@ -16,7 +16,7 @@ int sum(int a, int b) { return a + b; }
 
 // args whole: each argument is its own parsed expression.
 consteval seq add_impl(seq, seq args) { return ^^{ sum(\(args)) }; }
-[[=std::meta::macro_expr(^^add_impl)]] decltype(auto) add(int, int) = default;
+consteval add!(int, int) = add_impl;
 
 // One piece of split_commas whole.  An argument is one operand: a + b
 // times c is (a + b) * c.
@@ -24,7 +24,7 @@ consteval seq mul_impl(seq, seq args) {
   auto p = std::meta::split_commas(args);
   return ^^{ \(p[0]) * \(p[1]) };
 }
-[[=std::meta::macro_expr(^^mul_impl)]] decltype(auto) mul(int, int) = default;
+consteval mul!(int, int) = mul_impl;
 
 // An argument used twice is evaluated twice; one that is not used is not
 // evaluated.
@@ -32,18 +32,18 @@ consteval seq dup_impl(seq, seq args) {
   auto p = std::meta::split_commas(args);
   return ^^{ (\(p[0]) + \(p[0])) };
 }
-[[=std::meta::macro_expr(^^dup_impl)]] decltype(auto) dup(int, int) = default;
+consteval dup!(int, int) = dup_impl;
 
 // Every whole occurrence is one operand, not only the first.
 consteval seq sq_impl(seq, seq args) { return ^^{ \(args) * \(args) }; }
-[[=std::meta::macro_expr(^^sq_impl)]] decltype(auto) sq(int) = default;
+consteval sq!(int) = sq_impl;
 static_assert(sq!(1 + 2) == 9);
 template <int N> constexpr int sq_dep = sq!(N + 2);
 static_assert(sq_dep<1> == 9);
 
 // In a lambda in the expansion.
 consteval seq later_impl(seq, seq args) { return ^^{ [&] { return \(args); } }; }
-[[=std::meta::macro_expr(^^later_impl)]] decltype(auto) later(int) = default;
+consteval later!(int) = later_impl;
 
 // The object of a member-style call and the arguments.
 struct box {
@@ -51,7 +51,7 @@ struct box {
   consteval static seq scaled_impl(seq receiver, seq args) {
     return ^^{ (\(receiver).v * \(args)) };
   }
-  [[=std::meta::macro_expr(^^scaled_impl)]] friend decltype(auto) scaled(const box&, int) = default;
+  friend consteval scaled!(this const box&, int) = scaled_impl;
 };
 box make(int v) { ++calls; return box{v}; }
 

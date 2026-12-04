@@ -1,5 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-5_a.H, tokseq-5_b.C by dg2lit.py
-// XFAIL: *
 // clang: needs operator macros and decorators in a header unit (T2-OPER, T4-DEC, T4-ADD, T6-DEC).
 // REQUIRES: cxx-stdlib-run
 // RUN: rm -rf %t
@@ -21,10 +20,10 @@ using std::meta::info;
 consteval seq sq(seq, seq a) { return ^^{ ((\(a)) * (\(a))) }; }
 consteval seq getv(seq r, seq) { return ^^{ \(r).v }; }
 consteval seq twice_impl(seq, seq a) { return ^^{ (\(a)) * 2 }; }
-[[=std::meta::macro_expr(^^twice_impl)]] decltype(auto) twice(int) = default;
+consteval twice!(int) = twice_impl;
 struct W { int v; };
 consteval seq inc_impl(seq r, seq) { return ^^{ \(r).v + 1 }; }
-[[=std::meta::macro_expr(^^inc_impl)]] decltype(auto) operator++(W, int) = default;
+consteval operator++(W, int) = inc_impl;
 template <class T> constexpr int waiting(T t) { return t.getv!() + 1; }
 
 consteval std::meta::decorator_result add_z(info) { return std::meta::add_members(^^{ int z = 3; }); }

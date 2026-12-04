@@ -13,7 +13,7 @@ using seq = std::meta::token_sequence;
 template <int N>
 consteval seq plus_impl(seq, seq args) { return ^^{ (\(args) + \(N)) }; }
 template <int N>
-[[=std::meta::macro_expr(^^plus_impl<N>)]] decltype(auto) plus(int) = default;
+consteval plus!(int) = plus_impl<N>;
 
 enum { e0, e1 };
 

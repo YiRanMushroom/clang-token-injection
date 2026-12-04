@@ -17913,8 +17913,10 @@ bool Sema::CheckOverloadedOperatorDeclaration(FunctionDecl *FnDecl) {
            << FnDecl->getDeclName();
   }
 
-  // Some operators must be member functions.
-  if (MustBeMemberOperator && !isa<CXXMethodDecl>(FnDecl)) {
+  // Some operators must be member functions; an operator macro (T2-OPER),
+  // which is never called, may be a non-member.
+  if (MustBeMemberOperator && !isa<CXXMethodDecl>(FnDecl) &&
+      !FnDecl->hasAttr<TIMacroAttr>()) {
     return Diag(FnDecl->getLocation(),
                 diag::err_operator_overload_must_be_member)
       << FnDecl->getDeclName();
