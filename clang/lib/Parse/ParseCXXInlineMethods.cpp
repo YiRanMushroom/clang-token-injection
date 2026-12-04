@@ -584,6 +584,11 @@ void Parser::ParseLexedMethodDef(LexedMethod &LM) {
   if (Actions.OpenEntity().isRemovedMember(LM.D))
     return;
 
+  // A body given by the function's own decorators (std::meta::set_body).
+  if (TokenInjection && getLangOpts().Decorators && LM.D)
+    if (FunctionDecl *FD = LM.D->getAsFunction())
+      TokenInjection->takeSetBody(FD, LM.Toks);
+
   // If this is a member template, introduce the template parameter scope.
   ReenterTemplateScopeRAII InFunctionTemplateScope(*this, LM.D);
 

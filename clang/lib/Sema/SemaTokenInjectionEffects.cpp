@@ -21,6 +21,7 @@
 #include "clang/AST/DeclFriend.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
@@ -279,6 +280,31 @@ void EffectJournal::removeAnnotation(CXX26AnnotationAttr *A) {
     return;
   A->setRemoved(true);
   record(std::make_unique<RemovedAnnotation>(A));
+}
+
+namespace {
+/// A body set by std::meta::set_body.
+class SetFunctionBody final : public JournalEntry {
+public:
+  SetFunctionBody(const FunctionDecl *FD, SemaDecorator::SetBody Old)
+      : FD(FD), Old(Old) {}
+  void undo(Sema &S) override {
+    S.TokenInjection().decorators().restoreBody(FD, Old);
+  }
+
+private:
+  const FunctionDecl *FD;
+  SemaDecorator::SetBody Old;
+};
+} // namespace
+
+bool EffectJournal::setBody(const FunctionDecl *FD, const TokenSequence *Body,
+                            SourceRange Site) {
+  SemaDecorator::SetBody Old;
+  if (!S.TokenInjection().decorators().setBody(FD, Body, Site.getBegin(), Old))
+    return false;
+  record(std::make_unique<SetFunctionBody>(FD, Old));
+  return true;
 }
 
 namespace {

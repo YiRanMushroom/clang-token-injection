@@ -211,9 +211,24 @@ def TITokenReflectionQuery : TokenInjectionBuiltin<"token_reflection_query",
 //    3 (r)        remove(r): r is an annotation; it is no annotation of its
 //                 entity any more (the others keep their identity). Returns
 //                 the null reflection.
+//    4 (f, s)     set_body(f, s): the function f, whose own decorators are
+//                 running and whose body is not parsed, gets the body s
+//                 (beginning with '{', 'try' or ':'), parsed in place of the
+//                 written one (SemaDecorator::setBody). Returns the null
+//                 reflection.
 //===----------------------------------------------------------------------===//
 def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
                                    [NoThrow, CustomTypeChecking]>;
+
+//===----------------------------------------------------------------------===//
+// Queries about edits of entities (T4-SELF). long __builtin_ti_edit_query(op,
+// args...), allowed in any constant evaluation; the answer depends on how far
+// the translation unit is parsed.
+//    0 (r)        is_open(r): 1 if the entity r reflects may still be changed
+//                 by its own decorators (SemaDecorator::isOpen), else 0.
+//===----------------------------------------------------------------------===//
+def TIEditQuery : TokenInjectionBuiltin<"edit_query", "long int(...)",
+                                        [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
 // Test-only builtins, available with -cc1 -fti-test-hooks. They drive the hook

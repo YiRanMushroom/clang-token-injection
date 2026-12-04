@@ -65,6 +65,8 @@
 #include "clang/Sema/SemaRISCV.h"
 #include "clang/Sema/SemaSYCL.h"
 #include "clang/Sema/SemaSwift.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/SemaWasm.h"
 #include "clang/Sema/Template.h"
@@ -16588,6 +16590,11 @@ Sema::CheckForFunctionRedefinition(FunctionDecl *FD,
     Diag(FD->getLocation(), diag::err_redefinition) << FD;
 
   Diag(Definition->getLocation(), diag::note_previous_definition);
+  // The earlier body came from std::meta::set_body (token injection).
+  if (getLangOpts().Decorators)
+    if (const SemaDecorator::SetBody *B =
+            TokenInjection().decorators().getSetBody(Definition))
+      Diag(B->Site, diag::note_ti_set_body_here);
   FD->setInvalidDecl();
 }
 

@@ -1423,9 +1423,26 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
     ParseLexedAttributeList(*LateParsedAttrs, Res, /*EnterScope=*/false,
                             /*OnDefinition=*/true);
 
-  // The decorators of the declaration run before the body (T4-DEC).
-  if (getLangOpts().Decorators)
-    TokenInjection->onFunctionBodyStart(Res);
+  // The decorators of the declaration run before the body (T4-DEC); they
+  // read the written body and may replace it (std::meta::set_body): it is
+  // then parsed from the tokens they leave.
+  CachedTokens DecoratedBody;
+  if (getLangOpts().Decorators &&
+      TokenInjection->onFunctionBodyStart(Res, DecoratedBody)) {
+    DecoratedBody.push_back(
+        Token::createEof(DecoratedBody.back().getEndLoc(), Res));
+    DecoratedBody.push_back(Tok);
+    PP.EnterTokenStream(DecoratedBody, true, /*IsReinject=*/true);
+    ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+    Decl *Result = Res;
+    if (Tok.isOneOf(tok::l_brace, tok::colon, tok::kw_try))
+      Result = ParseFunctionBody(Res, BodyScope);
+    while (Tok.isNot(tok::eof))
+      ConsumeAnyToken();
+    if (Tok.getEofData() == Res)
+      ConsumeAnyToken();
+    return Result;
+  }
 
   if (SkipFunctionBodies && (!Res || Actions.canSkipFunctionBody(Res)) &&
       trySkippingFunctionBody()) {

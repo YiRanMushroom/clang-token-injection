@@ -262,8 +262,23 @@ public:
 
   /// A function definition \p FnDecl, before its body is parsed (after its
   /// late-parsed attributes): the decorators of the declaration, if they are
-  /// pending, are taken and run on the function (T4-DEC).
-  void onFunctionBodyStart(Decl *FnDecl);
+  /// pending, are taken and run on the function (T4-DEC). Before they run,
+  /// the written body is consumed into \p Body (so that function_body_of
+  /// sees it); afterwards \p Body holds the body to parse: the written one,
+  /// or the one std::meta::set_body gave. Returns whether \p Body was filled
+  /// (the caller parses it as a token stream); false leaves the body in the
+  /// input.
+  bool onFunctionBodyStart(Decl *FnDecl, CachedTokens &Body);
+
+  /// The body std::meta::set_body gave to \p FD, relocated to the call of
+  /// set_body, into \p Body (a constructor body without ctor-initializer
+  /// keeps the one \p Body had). False if none was set.
+  bool takeSetBody(const FunctionDecl *FD, CachedTokens &Body);
+
+  /// At the end of the decorated declaration \p D: if it declares a
+  /// function without a body to which its decorators gave one (set_body),
+  /// the function is defined with it (a member with the bodies of its class).
+  void defineFromSetBody(Decl *D);
 
   /// An init-declarator \p D, before its initializer is parsed (or found
   /// absent): if \p D is a variable (or the variable of a variable
@@ -820,8 +835,12 @@ private:
   /// arguments (none: empty), appended to \p Out with \p Callee.
   bool parseDecoratorMacro(Expr *Callee, SourceLocation NameLoc,
                            SmallVectorImpl<Expr *> &Out);
-  /// Takes the pending decorators for \p Entity and runs them.
-  void takeAndRunDecorators(DecoratedDeclaration &D, Decl *Entity);
+  /// Takes the pending decorators for \p Entity and runs them. Unless
+  /// \p RecordTokens is false (the caller recorded them), the declaration as
+  /// written so far, up to the current token, is recorded first
+  /// (declaration_tokens_of).
+  void takeAndRunDecorators(DecoratedDeclaration &D, Decl *Entity,
+                            bool RecordTokens = true);
   /// Records the tokens of the decorated declaration \p D parsed so far
   /// (before the current token) as the declaration of its entity \p Entity
   /// (TokenRecorder::Part::Declaration).

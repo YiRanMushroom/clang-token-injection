@@ -27,6 +27,7 @@
 
 #include "MetaEval.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/MetaSema.h"
@@ -1084,13 +1085,50 @@ static bool evaluateRemove(MetaContext &Ctx, TokenInjectionSema &TIS,
   return true;
 }
 
+/// set_body(f, s) (__builtin_ti_edit op 4).
+static bool evaluateSetBody(MetaContext &Ctx, TokenInjectionSema &TIS,
+                            ArrayRef<MetaArg> Args, APValue &Result) {
+  const APValue &F = Args[1].getValue();
+  const FunctionDecl *FD = nullptr;
+  if (F.isReflection()) {
+    const ReflectionValue &R = F.getReflection();
+    if (R.isDeclaration())
+      FD = dyn_cast<FunctionDecl>(R.castAsDeclaration());
+    else if (R.isTemplate())
+      if (const auto *FTD = dyn_cast_or_null<FunctionTemplateDecl>(
+              R.castAsTemplate().getAsTemplateDecl()))
+        FD = FTD->getTemplatedDecl();
+  }
+  if (!FD) {
+    Ctx.failHard(diag::note_ti_set_body_not_function);
+    return false;
+  }
+  const TokenSequence *Body;
+  if (!getSequence(Ctx, Args[2], Body))
+    return false;
+  if (Body->empty() ||
+      !(Body->tokens().front().isOneOf(tok::l_brace, tok::kw_try) ||
+        (Body->tokens().front().is(tok::colon) &&
+         isa<CXXConstructorDecl>(FD)))) {
+    Ctx.failHard(diag::note_ti_set_body_bad_start);
+    return false;
+  }
+  if (!TIS.setBody(FD, Body, Ctx.getMetafunctionCallRange())) {
+    Ctx.failHard(diag::note_ti_self_edit_not_own) << "set_body";
+    Ctx.note(FD->getLocation(), diag::note_declared_at);
+    return false;
+  }
+  Result = APValue(ReflectionValue());
+  return true;
+}
+
 /// __builtin_ti_edit(op, ...): an edit of an entity, an effect of the
 /// evaluation (BuiltinsTokenInjection.td). 0 (e, v, d): annotate; 1 (t, a,
 /// v): define_base; 2 (c, b, s): add_base; 3 (r): remove.
 static bool evaluateEdit(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                          APValue &Result) {
   int64_t Op = Args[0].getInt().getSExtValue();
-  if (Op < 0 || Op > 3)
+  if (Op < 0 || Op > 4)
     return failBadOperation(Ctx, Op);
   // define_base makes a value: no effect.
   if (Op == 1)
@@ -1105,13 +1143,18 @@ static bool evaluateEdit(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   }
   if (!Ctx.getSemaProxy()->getInjectionSource()) {
     Ctx.failHard(diag::note_ti_inject_outside_block)
-        << (Op == 0 ? "annotate" : Op == 2 ? "add_base" : "remove");
+        << (Op == 0   ? "annotate"
+            : Op == 2 ? "add_base"
+            : Op == 3 ? "remove"
+                      : "set_body");
     return false;
   }
   if (Op == 2)
     return evaluateAddBase(Ctx, *TIS, Args, Result);
   if (Op == 3)
     return evaluateRemove(Ctx, *TIS, Args, Result);
+  if (Op == 4)
+    return evaluateSetBody(Ctx, *TIS, Args, Result);
   Decl *Entity = nullptr;
   if (Args[1].getValue().isReflection())
     Entity = getAnnotatableEntity(Args[1].getValue().getReflection());
@@ -1129,6 +1172,34 @@ static bool evaluateEdit(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return false;
   }
   Result = APValue(ReflectionValue());
+  return true;
+}
+
+/// __builtin_ti_edit_query(op, ...): 0 (r): is_open(r).
+static bool evaluateEditQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                              APValue &Result) {
+  int64_t Op = Args[0].getInt().getSExtValue();
+  if (Op != 0)
+    return failBadOperation(Ctx, Op);
+  const APValue &V = Args[1].getValue();
+  const Decl *D = nullptr;
+  if (V.isReflection()) {
+    const ReflectionValue &R = V.getReflection();
+    if (R.isType())
+      D = R.castAsType().getCanonicalType()->getAsCXXRecordDecl();
+    else if (R.isDeclaration())
+      D = R.castAsDeclaration();
+    else if (R.isTemplate())
+      D = R.castAsTemplate().getAsTemplateDecl();
+  }
+  bool Open = false;
+  if (D) {
+    MetaSema *MS = Ctx.requireMetaSema();
+    if (!MS)
+      return false;
+    Open = MS->isOpenEntity(D);
+  }
+  Result = Ctx.makeBool(Open);
   return true;
 }
 
@@ -1178,6 +1249,8 @@ bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateMacroQuery(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_edit:
     return evaluateEdit(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_edit_query:
+    return evaluateEditQuery(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_native:
   case Builtin::BI__builtin_ti_native_query:
     return evaluateNative(BuiltinID, Ctx, Args, Result);

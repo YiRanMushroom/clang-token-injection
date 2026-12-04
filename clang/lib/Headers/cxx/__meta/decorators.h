@@ -128,6 +128,15 @@ consteval decorator_result discard() {
   return decorator_result{decorator_action::discard, {}, {}, {}};
 }
 
+/// For the function __f, whose own decorators are running and whose body is
+/// not parsed yet: __body is its body, parsed where the written one would
+/// have been: a compound-statement, a function-try-block, or for a
+/// constructor a ctor-initializer and a compound-statement (it replaces the
+/// written ctor-initializer). function_body_of(__f) gives it from then on.
+consteval void set_body(info __f, token_sequence __body) {
+  __builtin_ti_edit(4, __f, __body.__info());
+}
+
 #if defined(__cpp_impl_metaclass)
 /// The declaration of the decorated entity \p __r as written after its
 /// decorators: while its decorators run, what has been parsed (a class
