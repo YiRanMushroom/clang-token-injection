@@ -194,7 +194,9 @@ void SemaTokenInjection::InstantiationScope::inject(Decl *Target,
       InjectedAccess != AS_none ? InjectedAccess : PatternAccess;
   AccessSpecifier Access = AtBlock;
   SmallVector<Stmt *, 8> Parsed;
-  H->InjectAtInstantiation(Target, Seq, At, S, Access, Parsed);
+  H->InjectAtInstantiation(
+      Target, Seq, At, S, Access,
+      [&](ArrayRef<Stmt *> St) { Parsed.append(St.begin(), St.end()); });
   if (Access != AtBlock)
     InjectedAccess = Access;
   if (!Stmts)
@@ -371,7 +373,7 @@ ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
 ExprResult SemaTokenInjection::parseTemplateCode(
     const InjectedTokensStmt *S, const InjectedTokensExpr *E,
     const InjectionSite &Site, const MultiLevelTemplateArgumentList &Args,
-    SmallVectorImpl<Stmt *> &Stmts) {
+    llvm::function_ref<void(ArrayRef<Stmt *>)> Substitute) {
   Sema &SR = SemaRef;
   sema::TokenInjectionHandler *H =
       requireTokenInjectionHandler(S->getBeginLoc());
@@ -426,9 +428,29 @@ ExprResult SemaTokenInjection::parseTemplateCode(
     if (E) {
       Result = H->InjectExpressionAtInstantiation(S->getTokens(), Range, Site);
     } else {
+      // Each statement is substituted as soon as it is parsed, in Sema's
+      // state at the instantiation: the function scope of the instantiation
+      // (the scratch one of the pattern is set aside), its context, 'this'
+      // and pack element. The locals it declares are then instantiated, so
+      // that the macro calls of the next statement can be decided with them
+      // (substituteKnown); GCC uses stand-in declarations instead.
       AccessSpecifier Access = AS_none;
-      H->InjectAtInstantiation(/*Target=*/nullptr, S->getTokens(), Range, Site,
-                               Access, Stmts);
+      H->InjectAtInstantiation(
+          /*Target=*/nullptr, S->getTokens(), Range, Site, Access,
+          [&](ArrayRef<Stmt *> Pattern) {
+            sema::FunctionScopeInfo *PatternScope =
+                SR.FunctionScopes.pop_back_val();
+            {
+              Sema::ContextRAII AtInstantiation(SR, State.Instantiation,
+                                                /*NewThisContext=*/false);
+              QualType SavedThis =
+                  std::exchange(SR.CXXThisTypeOverride, State.ThisType);
+              Sema::ArgPackSubstIndexRAII Element(SR, State.PackIndex);
+              Substitute(Pattern);
+              SR.CXXThisTypeOverride = SavedThis;
+            }
+            SR.FunctionScopes.push_back(PatternScope);
+          });
     }
     if (InFunction)
       SR.PopFunctionScopeInfo();
@@ -440,15 +462,15 @@ ExprResult SemaTokenInjection::parseTemplateCode(
 void SemaTokenInjection::ParseTemplateCodeAtInstantiation(
     const InjectedTokensStmt *S, const InjectionSite &Site,
     const MultiLevelTemplateArgumentList &Args,
-    SmallVectorImpl<Stmt *> &Stmts) {
-  parseTemplateCode(S, /*E=*/nullptr, Site, Args, Stmts);
+    llvm::function_ref<void(ArrayRef<Stmt *>)> Substitute) {
+  parseTemplateCode(S, /*E=*/nullptr, Site, Args, Substitute);
 }
 
 ExprResult SemaTokenInjection::ParseTemplateCodeAtInstantiation(
     const InjectedTokensExpr *E, const InjectionSite &Site,
     const MultiLevelTemplateArgumentList &Args) {
-  SmallVector<Stmt *, 1> None;
-  return parseTemplateCode(E->getPlaceholder(), E, Site, Args, None);
+  return parseTemplateCode(E->getPlaceholder(), E, Site, Args,
+                           /*Substitute=*/nullptr);
 }
 
 bool SemaTokenInjection::isKnownTypeName(const CXXScopeSpec &SS,
@@ -611,6 +633,15 @@ bool SemaTokenInjection::substituteKnown(const TemplateArgumentListInfo &In,
     return false;
   Out = std::move(Result);
   return true;
+}
+
+void SemaTokenInjection::selectKnownOperator(Expr *E) {
+  // The substitution rebuilds the operator expression at the same operator
+  // location: an operator macro chosen there is recorded by
+  // diagnoseMacroUse in the innermost OperatorMacroScope (the rebuilt
+  // expression itself is not used).
+  if (InnermostOperatorMacro && !InnermostOperatorMacro->Selected)
+    substituteKnown(E);
 }
 
 SpliceSpecifier *

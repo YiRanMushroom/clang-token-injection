@@ -1024,6 +1024,12 @@ bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
     SemaTokenInjection::OperatorMacroScope Scope(P.Actions.TokenInjection(),
                                                  Site.OpLoc);
     Result = Build();
+    // Template code at an instantiation (T3-DEPMAC, T2-OPER-TMPL): the
+    // operands are known, so the operator macro is selected now.
+    if (!Scope.getSelected() && Result.isUsable() &&
+        Result.get()->isTypeDependent() &&
+        P.Actions.TokenInjection().isParsingTemplateCode())
+      P.Actions.TokenInjection().selectKnownOperator(Result.get());
     Macro = Scope.getSelected();
   }
   if (!Macro)
