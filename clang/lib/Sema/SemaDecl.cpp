@@ -9471,7 +9471,12 @@ bool Sema::AddOverriddenMethods(CXXRecordDecl *DC, CXXMethodDecl *MD) {
     return false;
   };
 
-  DC->lookupInBases(VisitBase, Paths);
+  {
+    // A search of the bases for the name of MD (read tracking).
+    SemaOpenEntity::BaseLookupScope TrackRead(OpenEntity(), DC,
+                                              MD->getDeclName());
+    DC->lookupInBases(VisitBase, Paths);
+  }
   return !Overridden.empty();
 }
 
