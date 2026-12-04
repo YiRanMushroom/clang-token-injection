@@ -69,22 +69,13 @@ ExprResult checkTokenInjectionNodeTestHook(Sema &S, CallExpr *Call);
 
 ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
                                                         CallExpr *TheCall) {
-  switch (BuiltinID) {
-  case Builtin::BI__builtin_ti_token_seq:
-  case Builtin::BI__builtin_ti_token_query:
-  case Builtin::BI__builtin_ti_token_text:
-  case Builtin::BI__builtin_ti_inject:
-  case Builtin::BI__builtin_ti_token_reflection:
-  case Builtin::BI__builtin_ti_token_reflection_query:
-  case Builtin::BI__builtin_ti_macro_query:
-  case Builtin::BI__builtin_ti_native:
-  case Builtin::BI__builtin_ti_native_query: {
-    // The token sequence builtins (SemaMetaTokens.cpp).
-    bool Handled = false;
-    if (checkMetaTokenInjectionCall(SemaRef, BuiltinID, TheCall, Handled))
-      return ExprError();
+  // The metafunction builtins (SemaMetaTokens.cpp).
+  bool Handled = false;
+  if (checkMetaTokenInjectionCall(SemaRef, BuiltinID, TheCall, Handled))
+    return ExprError();
+  if (Handled)
     return TheCall;
-  }
+  switch (BuiltinID) {
   case Builtin::BI__builtin_ti_test_native_require:
   case Builtin::BI__builtin_ti_test_native_call_text:
   case Builtin::BI__builtin_ti_test_native_call_seq:

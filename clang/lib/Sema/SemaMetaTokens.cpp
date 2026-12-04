@@ -140,7 +140,8 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     Shapes.clear();
     return true;
   default:
-    return false;
+    llvm_unreachable("token injection builtin without argument shapes: add "
+                     "its case to getOperationShape");
   }
 }
 
@@ -160,20 +161,8 @@ static bool hasShape(QualType T, ArgShape Shape) {
 
 bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
                                         CallExpr *TheCall, bool &Handled) {
-  switch (BuiltinID) {
-  case Builtin::BI__builtin_ti_token_seq:
-  case Builtin::BI__builtin_ti_token_query:
-  case Builtin::BI__builtin_ti_token_text:
-  case Builtin::BI__builtin_ti_inject:
-  case Builtin::BI__builtin_ti_token_reflection:
-  case Builtin::BI__builtin_ti_token_reflection_query:
-  case Builtin::BI__builtin_ti_macro_query:
-  case Builtin::BI__builtin_ti_native:
-  case Builtin::BI__builtin_ti_native_query:
-    break;
-  default:
+  if (!S.Context.BuiltinInfo.isTokenInjectionMetaBuiltin(BuiltinID))
     return false;
-  }
   Handled = true;
   if (S.checkArgCountAtLeast(TheCall, 1))
     return true;

@@ -872,7 +872,11 @@ static bool evaluateMacroQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
                                       ArrayRef<MetaArg> Args, APValue &Result,
                                       bool &Handled) {
-  Handled = true;
+  // The builtins of BuiltinsTokenInjection.td's TokenInjectionBuiltin class.
+  Handled = Ctx.getASTContext().BuiltinInfo.isTokenInjectionMetaBuiltin(
+      BuiltinID);
+  if (!Handled)
+    return false;
   switch (BuiltinID) {
   case Builtin::BI__builtin_ti_token_seq:
     return evaluateTokenSeq(Ctx, Args, Result);
@@ -891,7 +895,7 @@ bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
   case Builtin::BI__builtin_ti_token_reflection_query:
     return evaluateTokenReflection(BuiltinID, Ctx, Args, Result);
   default:
-    Handled = false;
-    return false;
+    llvm_unreachable("token injection builtin without an evaluator: add its "
+                     "case to evaluateMetaTokenInjection");
   }
 }
