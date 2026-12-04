@@ -683,9 +683,27 @@ namespace {
 class DependentOperatorFinder
     : public RecursiveASTVisitor<DependentOperatorFinder> {
 public:
-  explicit DependentOperatorFinder(SmallVectorImpl<Expr *> *Sites)
-      : Sites(Sites) {}
+  /// \p Sites: collect the sites (else only whether there is one) and the
+  /// 'if constexpr' statements in \p ConstexprIfs, whose branches are not
+  /// searched: only the branch that an instantiation keeps is substituted.
+  explicit DependentOperatorFinder(SmallVectorImpl<Expr *> *Sites,
+                                   SmallVectorImpl<IfStmt *> *ConstexprIfs =
+                                       nullptr)
+      : Sites(Sites), ConstexprIfs(ConstexprIfs) {}
   bool Found = false;
+
+  bool TraverseIfStmt(IfStmt *S) {
+    if (!S->isConstexpr() || !ConstexprIfs)
+      return RecursiveASTVisitor::TraverseIfStmt(S);
+    if (!TraverseStmt(S->getInit()) ||
+        !TraverseStmt(S->getConditionVariableDeclStmt()) ||
+        !TraverseStmt(S->getCond()))
+      return false;
+    ConstexprIfs->push_back(S);
+    return true;
+  }
+  // Satisfied or not as the instantiation decides; never probed.
+  bool TraverseRequiresExpr(RequiresExpr *) { return true; }
 
   bool TraverseStmt(Stmt *S) {
     if (auto *E = dyn_cast_or_null<Expr>(S); E && isSite(E)) {
@@ -715,14 +733,20 @@ private:
       return UnaryOperator::getOverloadedOperator(UO->getOpcode()) !=
                  OO_None &&
              UO->getSubExpr()->isTypeDependent();
-    // a(...) with an object a of a dependent type (not a call of a function
-    // found by name).
-    if (const auto *CE = dyn_cast<CallExpr>(E); CE && !isa<CXXOperatorCallExpr>(E))
-      return CE->getCallee()->isTypeDependent() &&
-             !isa<UnresolvedLookupExpr>(CE->getCallee()->IgnoreParens());
+    // a(...) with a variable a of a dependent type; a call of a function
+    // found by name (qualified or not, a member function included) is not
+    // an operator.
+    if (const auto *CE = dyn_cast<CallExpr>(E);
+        CE && !isa<CXXOperatorCallExpr>(E)) {
+      const auto *Callee =
+          dyn_cast<DeclRefExpr>(CE->getCallee()->IgnoreParenImpCasts());
+      return Callee && Callee->isTypeDependent() &&
+             isa<VarDecl, BindingDecl>(Callee->getDecl());
+    }
     return isa<CXXOperatorCallExpr, ArraySubscriptExpr>(E);
   }
   SmallVectorImpl<Expr *> *Sites;
+  SmallVectorImpl<IfStmt *> *ConstexprIfs;
 };
 } // namespace
 
@@ -736,12 +760,37 @@ bool SemaTokenInjection::hasDependentOperator(Stmt *S) {
 
 bool SemaTokenInjection::selectsOperatorMacro(
     Stmt *S, const MultiLevelTemplateArgumentList &Args) {
-  if (isa<CompoundStmt>(S))
+  if (!S || isa<CompoundStmt>(S))
     return false;
   SmallVector<Expr *, 4> Sites;
-  DependentOperatorFinder F(&Sites);
+  SmallVector<IfStmt *, 2> ConstexprIfs;
+  DependentOperatorFinder F(&Sites, &ConstexprIfs);
   F.TraverseStmt(S);
   Sema &SR = SemaRef;
+  // The branch of an 'if constexpr' that the instantiation keeps, if its
+  // condition is known; the other one is never substituted.
+  for (IfStmt *If : ConstexprIfs) {
+    if (If->getInit() || If->getConditionVariable() ||
+        !isKnown(If->getCond(), /*Expands=*/false, SR.ArgPackSubstIndex,
+                 SR.CurrentInstantiationScope))
+      continue;
+    ExprResult Cond;
+    {
+      EnterExpressionEvaluationContext ConstantEvaluated(
+          SR, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+      Sema::SFINAETrap Trap(SR);
+      Cond = SR.SubstExpr(If->getCond(), Args);
+      if (Trap.hasErrorOccurred())
+        continue;
+    }
+    bool Value;
+    if (!Cond.isUsable() || Cond.get()->isValueDependent() ||
+        !Cond.get()->EvaluateAsBooleanCondition(Value, SR.Context))
+      continue;
+    if (Value ? selectsOperatorMacro(If->getThen(), Args)
+              : selectsOperatorMacro(If->getElse(), Args))
+      return true;
+  }
   for (Expr *E : Sites) {
     if (!isKnown(E, /*Expands=*/false, SR.ArgPackSubstIndex,
                  SR.CurrentInstantiationScope))
