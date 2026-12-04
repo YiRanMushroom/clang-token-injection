@@ -23,6 +23,8 @@
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 
 namespace clang {
@@ -78,7 +80,8 @@ public:
   struct RunContext {
     /// A class at the '}' of its member-specification, with the parser
     /// there: add_members parses the tokens at the end of the
-    /// member-specification, starting with the access \p Access in effect.
+    /// member-specification, starting with the access \p Access in effect;
+    /// after the run, \p Access is the access in effect after them.
     bool AtClassEnd = false;
     AccessSpecifier Access = AS_none;
   };
@@ -86,29 +89,48 @@ public:
   /// Runs the decorators of the TIDecorators attribute of \p D, in the order
   /// written, on the entity \p D declares, each result applied before the
   /// next decorator runs. A decorator that fails stops the others; what the
-  /// earlier ones did stays.
-  void run(Decl *D, const RunContext &Ctx);
+  /// earlier ones did stays. What waits for the final entity (define_outside,
+  /// on_finalize) is queued (flushFinal).
+  void run(Decl *D, RunContext &Ctx);
 
-  /// \name define_outside
-  /// The tokens of define_outside, and of queue_injection(ts) and
-  /// queue_injection(ns, ts) in a decorator, are parsed after the decorated
-  /// declaration (for a member: after the outermost enclosing class).
+  /// \name The work queue of a class
+  /// At the '}' of every class, after its own decorators and before its
+  /// completion (GCC cp_class_work_queue): the on_class_completing
+  /// metafunctions attached to it (by its members' decorators while its body
+  /// was parsed, then by its own), and the on_derived metafunctions of its
+  /// bases (direct and indirect, the most basic first, each once), called
+  /// with a reflection of the class. What is attached during a round runs in
+  /// the next one, at most 256 rounds.
+  ///@{
+  void runWorkQueue(CXXRecordDecl *RD, RunContext &Ctx);
+  ///@}
+
+  /// \name What waits for the final entity
+  /// define_outside (also queue_injection(ts), queue_injection(ns, ts) in a
+  /// decorator) and on_finalize run after the decorated declaration (for a
+  /// member: after the outermost enclosing class); a declaration's before
+  /// what its members queued (GCC decorator_fin_queue). The on_finalize
+  /// metafunctions of a declaration run first, then its define_outside.
   ///@{
   /// A decorated declaration begins ...
-  void hold() { ++Holds; }
+  void hold() { HoldAt.push_back(Finals.size()); }
   /// ... and ends.
-  void release() { --Holds; }
-  /// Parses the waiting tokens, in the order they were queued, unless a
-  /// decorated declaration being parsed holds them.
-  void flushOutside();
+  void release() { HoldAt.pop_back(); }
+  /// Runs what waits, in order, unless a decorated declaration being parsed
+  /// holds it.
+  void flushFinal();
   ///@}
 
 private:
-  struct Outside {
-    const TokenSequence *Seq;
-    /// The namespace to parse them in.
-    DeclContext *Namespace;
-    SourceLocation Site;
+  /// What is called (GCC's modes of cp_metaclass_apply_ops).
+  enum class Mode {
+    /// A decorator of the declaration, on the open entity.
+    Decorator,
+    /// A metafunction of on_finalize, on the final entity.
+    Final,
+    /// A metafunction of the work queue of an open class
+    /// (on_class_completing, on_derived), on the class.
+    Queue,
   };
 
   /// One operation of a decorator result (decorator_action).
@@ -121,15 +143,34 @@ private:
     SourceLocation Site;
   };
 
-  /// Calls the decorator \p Callable on the entity \p Entity of \p D and
-  /// collects its operations into \p Ops. False after a diagnostic.
-  bool call(Decl *D, Decl *Entity, Expr *Callable,
+  /// What waits for the final entity of the declaration \p D: its
+  /// define_outside and on_finalize operations, in order.
+  struct Final {
+    Decl *D;
+    SmallVector<Operation, 2> Ops;
+  };
+
+  /// An on_class_completing metafunction attached to a class being defined.
+  struct Hook {
+    const CXXRecordDecl *Class;
+    const Decl *Metafn;
+    SourceLocation Loc;
+  };
+
+  /// Calls \p Callable (a decorator, or a metafunction for \p M) on the
+  /// entity \p Entity, for the declaration \p D, and collects the operations
+  /// of its result and of what it queued into \p Ops. False after a
+  /// diagnostic.
+  bool call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
             SmallVectorImpl<Operation> &Ops);
-  /// The operations of what a decorator (or decorator macro) of \p D
-  /// queued with queue_injection, \p Queued, appended to \p Ops: false after
-  /// a diagnostic.
+  /// An expression that names the metafunction \p Metafn, at \p Loc, in the
+  /// context of \p D; null after a diagnostic.
+  Expr *nameMetafunction(Decl *D, const Decl *Metafn, SourceLocation Loc);
+  /// The operations of what a decorator (or decorator macro, or metafunction
+  /// for \p M) of \p D queued with queue_injection, \p Queued, appended to
+  /// \p Ops: false after a diagnostic.
   bool queuedOperations(Decl *D, ArrayRef<sema::PendingInjection> Queued,
-                        SmallVectorImpl<Operation> &Ops);
+                        Mode M, SmallVectorImpl<Operation> &Ops);
   /// Expands the decorator macros among the decorators \p Items of \p D
   /// (nested \p Depth expansions deep), in order, on the entity \p Entity:
   /// appends the other decorators, and those of the expansions in place of
@@ -148,18 +189,45 @@ private:
   /// \p Ops.
   bool readResult(const APValue &V, const CXXRecordDecl *RD,
                   SourceLocation Loc, SmallVectorImpl<Operation> &Ops);
-  /// Applies \p Op of a decorator of \p D, on the entity \p Entity.
-  bool apply(Decl *D, Decl *Entity, const Operation &Op,
-             const RunContext &Ctx);
+  /// Applies \p Op of a decorator of \p D (or of a work queue metafunction
+  /// of the class \p D, \p M), on the open entity \p Entity; what waits for
+  /// the final entity is appended to \p Later.
+  bool applyOpen(Decl *D, Decl *Entity, const Operation &Op, Mode M,
+                 RunContext &Ctx, SmallVectorImpl<Operation> &Later);
+  /// Attaches the on_derived metafunction \p Metafn to the class \p Entity
+  /// (a class template: its pattern); false after a diagnostic.
+  bool attachOnDerived(Decl *Entity, const Decl *Metafn, SourceLocation Loc);
+  /// Appends to \p Items the on_derived metafunctions of the bases of
+  /// \p RD, direct and indirect, the most basic first, that are not in
+  /// \p Seen.
+  void collectOnDerived(const CXXRecordDecl *RD,
+                        llvm::SmallPtrSetImpl<const Decl *> &Seen,
+                        SmallVectorImpl<Hook> &Items);
+  /// Queues \p Ops, which wait for the final entity of \p D: before what the
+  /// members of the innermost decorated declaration queued, or at the end if
+  /// \p AtEnd.
+  void queueFinal(Decl *D, ArrayRef<Operation> Ops, bool AtEnd);
+  /// Runs what waits for the final entity of \p F.D (GCC
+  /// cp_metaclass_run_thens).
+  void runFinal(const Final &F);
   /// Parses \p Seq, injected at \p Site, as declarations of \p NS.
   void parseOutside(const TokenSequence *Seq, DeclContext *NS,
                     SourceLocation Site);
 
   Sema &S;
-  SmallVector<Outside, 4> Waiting;
-  unsigned Holds = 0;
-  /// The access in effect after the members that add_members parsed last.
-  AccessSpecifier LastAccess = AS_none;
+  /// What waits for final entities, in the order it runs.
+  SmallVector<Final, 4> Finals;
+  /// For each decorated declaration being parsed, the length of Finals when
+  /// it began: what it queues goes there.
+  SmallVector<unsigned, 4> HoldAt;
+  bool Flushing = false;
+  /// The on_class_completing metafunctions of the classes being defined, in
+  /// the order they were attached.
+  SmallVector<Hook, 4> Completing;
+  /// The on_derived metafunctions of each class (the canonical declaration;
+  /// a class template's pattern), in the order they were attached.
+  llvm::DenseMap<const CXXRecordDecl *, SmallVector<std::pair<const Decl *, SourceLocation>, 1>>
+      DerivedHooks;
 };
 
 } // namespace clang

@@ -279,7 +279,7 @@ TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
   // What waits for the end of the declaration waits for the outermost class
   // if the declaration is a member.
   if (P.ClassStack.empty())
-    SD.flushOutside();
+    SD.flushFinal();
 }
 
 /// The declarations of \p DC after \p After (all of them if it is null).
@@ -488,21 +488,28 @@ TokenInjectionParser::ClassBody::ClassBody(TokenInjectionParser &TIP,
 }
 
 void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
-  if (!Took || Took->Decorators.empty() || TagDecl->isInvalidDecl())
+  if (TagDecl->isInvalidDecl())
     return;
   Parser &P = TIP.P;
   SemaDecorator &SD = P.Actions.TokenInjection().decorators();
-  SD.attach(TagDecl, Took->Decorators, Took->AtLoc, Took->PerSpecialization);
-  if (Took->PerSpecialization) {
-    P.Diag(Took->AtLoc, diag::err_ti_decorator_unsupported)
-        << "after a template-head or in a templated entity";
-    return;
-  }
-  TIP.recordDeclarationTokens(*Took, TagDecl);
   SemaDecorator::RunContext Ctx;
   Ctx.AtClassEnd = true;
   Ctx.Access = AS;
-  SD.run(TagDecl, Ctx);
+  // The class's own decorators, then its work queue (on_class_completing,
+  // on_derived of its bases), before its completion.
+  if (Took && !Took->Decorators.empty()) {
+    SD.attach(TagDecl, Took->Decorators, Took->AtLoc,
+              Took->PerSpecialization);
+    if (Took->PerSpecialization) {
+      P.Diag(Took->AtLoc, diag::err_ti_decorator_unsupported)
+          << "after a template-head or in a templated entity";
+      return;
+    }
+    TIP.recordDeclarationTokens(*Took, TagDecl);
+    SD.run(TagDecl, Ctx);
+  }
+  if (auto *RD = dyn_cast<CXXRecordDecl>(TagDecl))
+    SD.runWorkQueue(RD, Ctx);
 }
 
 TokenInjectionParser::ClassBody::~ClassBody() {
