@@ -394,10 +394,15 @@ private:
   /// Whether the last token we lexed was an 'export' keyword.
   Token LastExportKeyword;
 
-  /// Whether 'module' and 'import' at the start of a line are plain
-  /// identifiers (inside a token sequence literal: its tokens are data, not
-  /// directives of this translation unit; token injection, T1-MODDECL).
-  bool ModuleDirectivesSuspended = false;
+  /// The nesting depth of token sequence literals ^^{ ... } at the last
+  /// token lexed from a file (noteLexedToken), and whether that token was
+  /// '^^'. Inside a literal, 'module' and 'import' at the start of a line are
+  /// plain identifiers: its tokens are data, not directives of this
+  /// translation unit (token injection, T1-MODDECL). Tracked where the lexer
+  /// produces the tokens, so every reader sees the same, also a lookahead
+  /// that reads past the '{' before any parser has seen the literal.
+  unsigned TokenSequenceLiteralDepth = 0;
+  bool LexedCaretCaret = false;
 
   /// First pp-token source location in current translation unit.
   SourceLocation FirstPPTokenLoc;
@@ -2435,10 +2440,17 @@ public:
   void spellTokensInScratch(MutableArrayRef<Token> Toks,
                             ArrayRef<StringRef> Spellings);
 
-  /// Suspends (or resumes) the recognition of 'module' and 'import' at
-  /// the start of a line as module directives; returns the previous state.
-  bool suspendModuleDirectives(bool Suspend) {
-    return std::exchange(ModuleDirectivesSuspended, Suspend);
+  /// Called by the lexer for each token it lexes from a file outside raw
+  /// mode and directives, with token injection: follows the nesting of token
+  /// sequence literals (TokenSequenceLiteralDepth).
+  void noteLexedToken(const Token &Tok) {
+    if (Tok.is(tok::l_brace)) {
+      if (LexedCaretCaret || TokenSequenceLiteralDepth)
+        ++TokenSequenceLiteralDepth;
+    } else if (Tok.is(tok::r_brace) && TokenSequenceLiteralDepth) {
+      --TokenSequenceLiteralDepth;
+    }
+    LexedCaretCaret = Tok.is(tok::caretcaret);
   }
 
   /// Diagnoses every module-declaration and import-declaration in the

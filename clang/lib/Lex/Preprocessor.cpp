@@ -1402,7 +1402,7 @@ bool Preprocessor::HandleModuleName(StringRef DirType, SourceLocation UseLoc,
 /// Otherwise the token is treated as an identifier.
 bool Preprocessor::HandleModuleContextualKeyword(Token &Result) {
   if (!getLangOpts().CPlusPlusModules || !Result.isModuleContextualKeyword() ||
-      ModuleDirectivesSuspended)
+      TokenSequenceLiteralDepth)
     return false;
 
   if (Result.is(tok::kw_export)) {
