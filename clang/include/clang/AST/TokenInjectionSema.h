@@ -254,6 +254,22 @@ public:
   /// builtins write their records into it.
   virtual TokenInjectionDump *getInjectionDump() { return nullptr; }
 
+  /// \name Edits of entities (T4-ADD)
+  ///@{
+
+  /// annotate: adds the annotation whose underlying constant \p Value (a
+  /// Value or Object reflection) represents to the latest declaration of
+  /// \p Entity, after its annotations, as if [[=v]] had been written there;
+  /// unless \p AllowDuplicates, nothing if a declaration of \p Entity has an
+  /// annotation of the same type and value. \p Site is the call of the
+  /// <meta> function. Undone if the evaluation fails. Returns false, without
+  /// a diagnostic, if \p Value cannot be the value of an annotation (an
+  /// object that is not a template parameter object).
+  virtual bool annotate(Decl *Entity, ReflectionValue Value,
+                        bool AllowDuplicates, SourceRange Site) = 0;
+
+  ///@}
+
   /// \name Frames of nested evaluations
   ///
   /// An evaluation started from inside a running one (a builtin evaluating

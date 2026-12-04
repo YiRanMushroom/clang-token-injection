@@ -180,6 +180,23 @@ def TITokenReflectionQuery : TokenInjectionBuiltin<"token_reflection_query",
                                                     CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
+// Edits of entities (T4-ADD). std::meta::info __builtin_ti_edit(op, args...),
+// for the <meta> functions of clang/lib/Headers/cxx/__meta/annotations.h.
+// Evaluated in clang/lib/AST/Meta/MetaTokens.cpp (TokenInjectionSema), checked
+// in clang/lib/Sema/SemaMetaTokens.cpp. Allowed where queue_injection is (a
+// consteval block, a decorator, a metafunction a decorator result runs), never
+// in a speculative evaluation. The edit takes effect at the call, so the rest
+// of the evaluation sees it; it is undone if the evaluation fails.
+//    0 (e, v, d)  annotate(e, v, d): adds the annotation whose underlying
+//                 constant v reflects (reflect_constant) to the entity e, as
+//                 if [[=v]] had been written on its latest declaration; if d
+//                 is 0, nothing when an equal annotation is already there.
+//                 Returns the null reflection.
+//===----------------------------------------------------------------------===//
+def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
+                                   [NoThrow, CustomTypeChecking]>;
+
+//===----------------------------------------------------------------------===//
 // Test-only builtins, available with -cc1 -fti-test-hooks. They drive the hook
 // layer (Sema-to-Parser parsing, evaluator-requested effects) before the
 // features that use it exist. They are constexpr, not consteval, so that tests

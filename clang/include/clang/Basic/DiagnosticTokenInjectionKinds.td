@@ -43,6 +43,12 @@ def note_ti_inject_outside_block : Note<
 def note_ti_inject_bad_target : Note<
   "first argument of 'queue_injection' does not represent a namespace or a "
   "class">;
+// Edits of entities (T4-ADD; __builtin_ti_edit).
+def note_ti_annotate_bad_entity : Note<
+  "first argument of 'annotate' does not represent a class, enumeration, "
+  "variable, function, namespace, enumerator or non-static data member">;
+def note_ti_annotate_bad_value : Note<
+  "second argument of 'annotate' does not represent a value">;
 def err_ti_inject_into_class : Error<
   "'queue_injection' into the class %0 is allowed only from a decorator of "
   "that class">;
@@ -316,6 +322,32 @@ def err_ti_decorator_action_unsupported : Error<
 def err_ti_decorator_own_result_only : Error<
   "'%0' is only a result of a decorator of the declaration itself, not of a "
   "hook or of a decorator that runs on a specialization">;
+def err_ti_decorator_declaration_only : Error<
+  "%select{members are added to %1 only by the decorators of its definition, "
+  "not by those of a declaration that only declares it|'on_finalize' applies "
+  "to the definition of %1, not to a declaration that only declares it (use "
+  "'on_definition')}0">;
+def err_ti_on_class_completing_misplaced : Error<
+  "'on_class_completing' applies to a decorator of a class definition or of a "
+  "member">;
+def err_ti_on_derived_not_class : Error<"'on_derived' applies to a class">;
+def err_ti_work_queue_rounds : Error<
+  "the work queue of %0 is not empty after %1 rounds">;
+def note_ti_work_queue_again : Note<
+  "%0 was attached again in the last round">;
+def err_ti_on_finalize_result : Error<
+  "a metafunction run by 'on_finalize' may return only 'keep', "
+  "'define_outside', 'on_finalize', 'on_definition', 'on_derived' (for a "
+  "class) and, for a class template, 'on_instantiation'">;
+// Additions to a complete class by its own on_finalize metafunctions (T4-ADD;
+// GCC "Additions to a complete class").
+def err_ti_complete_class_addition : Error<
+  "cannot add %select{a non-static data member|a virtual function|a function "
+  "that overrides a virtual function of a base|a constructor|a destructor|"
+  "a copy or move assignment operator|a using-declaration|a conversion "
+  "function}0 to the complete class %1">;
+def note_ti_complete_class_since : Note<
+  "%0 is complete since %select{its definition|it was instantiated}1">;
 def err_ti_decorator_macro_mixed : Error<
   "%0 names decorator macros and other functions">;
 def err_ti_decorator_macro_not_macro : Error<

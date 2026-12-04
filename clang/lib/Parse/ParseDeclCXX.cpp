@@ -4035,7 +4035,7 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
   // What the decorators of members define outside waits for the outermost
   // class (T4-DEC).
   if (NonNestedClass && getLangOpts().Decorators)
-    Actions.TokenInjection().decorators().flushOutside();
+    Actions.TokenInjection().decorators().flushFinal();
 }
 
 void Parser::DiagnoseUnexpectedNamespace(NamedDecl *D) {

@@ -119,6 +119,12 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     else
       Shapes.assign({S::Sequence});
     return true;
+  // Edits of entities (MetaTokens.cpp).
+  case Builtin::BI__builtin_ti_edit:
+    if (Op != 0)
+      return false;
+    Shapes.assign({S::Info, S::Info, S::Integer}); // annotate (e, v, d)
+    return true;
   // Token reflections (MetaTokenReflections.cpp).
   case Builtin::BI__builtin_ti_token_reflection:
     if (Op < 0 || Op > 9)
