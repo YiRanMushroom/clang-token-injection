@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/interp-levels.C by dg2lit.py
-// XFAIL: *
-// clang: needs raw-token macro calls name!(...) and split_commas (T2-CALL).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
