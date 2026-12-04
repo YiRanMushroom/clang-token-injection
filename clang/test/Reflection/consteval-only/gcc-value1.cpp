@@ -4,8 +4,8 @@
 // Ported from GCC g++.dg/reflect/value1.C (P4101 consteval-only values): the
 // dg- directives are replaced by -verify expectations of Clang's diagnostics,
 // which are on the lines of GCC's.
-// constexpr variables pointing to an immediate function: P4101R1 calls them
-// valid, GCC rejects them (dg-bogus xfail) and so does Clang (R11-VAR).
+// constexpr variables pointing to an immediate function are valid (P4101R1,
+// user decision 2026-12-04; GCC still rejects them, dg-bogus xfail).
 
 // PR c++/125820
 // P4101R1, Consteval-only Values for C++26
@@ -29,9 +29,9 @@ DS ds{ { ^^int }, 0 }; // expected-error {{'ds' is initialized with a consteval-
 auto basep1 = (S *) &cds; // expected-error {{'basep1' is initialized with a consteval-only value but is not declared constexpr}} // expected-note {{a pointer into the immediate object 'cds' is a consteval-only value}}
 constexpr auto basep2 = (S *) &cds;
 
-struct O { consteval int f() const { return 1; } }; // expected-note {{declared here}} // expected-note {{declared here}}
-auto pm1 = &O::f; // expected-error {{cannot take address of consteval function 'f' outside of an immediate invocation}}
-constexpr auto pm2 = &O::f; // expected-error {{constexpr variable 'pm2' must be initialized by a constant expression}} // expected-note {{pointer to a consteval declaration is not a constant expression}}
+struct O { consteval int f() const { return 1; } };
+auto pm1 = &O::f; // expected-error {{'pm1' is initialized with a consteval-only value but is not declared constexpr}} // expected-note {{a pointer to the immediate function 'f' is a consteval-only value}}
+constexpr auto pm2 = &O::f;
 
 struct C {
   info r;
