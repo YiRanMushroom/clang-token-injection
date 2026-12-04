@@ -625,8 +625,11 @@ bool TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
       Init.empty() ? P.Tok.getLocation() : Init.back().getEndLoc();
   Init.push_back(Token::createEof(End, VD));
   Init.push_back(P.Tok);
-  P.PP.EnterTokenStream(Init, /*DisableMacroExpansion=*/true,
-                        /*IsReinject=*/true);
+  // The stream owns a copy: Init dies with this call.
+  auto Buffer = std::make_unique<Token[]>(Init.size());
+  std::copy(Init.begin(), Init.end(), Buffer.get());
+  P.PP.EnterTokenStream(std::move(Buffer), Init.size(),
+                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
   P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
   return true;
 }

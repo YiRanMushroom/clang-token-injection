@@ -668,9 +668,13 @@ void Parser::ParseLexedMemberInitializer(LateParsedMemberInitializer &MI) {
   // (std::meta::set_initializer); the empty one removes it.
   if (TokenInjection && getLangOpts().Decorators)
     if (auto *FD = dyn_cast<FieldDecl>(MI.Field))
-      if (TokenInjection->takeSetInitializer(FD, MI.Toks) && MI.Toks.empty()) {
-        FD->removeInClassInitializer();
-        return;
+      if (TokenInjection->takeSetInitializer(FD, MI.Toks)) {
+        if (MI.Toks.empty()) {
+          FD->removeInClassInitializer();
+          return;
+        }
+        // Ended by the artificial EOF token, as a written one is.
+        MI.Toks.push_back(Token::createEof(MI.Toks.back().getEndLoc(), FD));
       }
 
   ParenBraceBracketBalancer BalancerRAIIObj(*this);
