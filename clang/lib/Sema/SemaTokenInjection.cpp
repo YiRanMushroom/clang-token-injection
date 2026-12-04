@@ -52,7 +52,8 @@ ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
   case Builtin::BI__builtin_ti_token_text:
   case Builtin::BI__builtin_ti_inject:
   case Builtin::BI__builtin_ti_token_reflection:
-  case Builtin::BI__builtin_ti_token_reflection_query: {
+  case Builtin::BI__builtin_ti_token_reflection_query:
+  case Builtin::BI__builtin_ti_macro_query: {
     // The token sequence builtins (SemaMetaTokens.cpp).
     bool Handled = false;
     if (checkMetaTokenInjectionCall(SemaRef, BuiltinID, TheCall, Handled))

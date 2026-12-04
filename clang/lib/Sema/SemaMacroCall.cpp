@@ -122,7 +122,7 @@ static const TokenSequence *tokenSequenceOf(const APValue &V) {
 
 const TokenSequence *SemaTokenInjection::ActOnMacroCall(
     Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name, SourceLocation NameLoc,
-    ArrayRef<Token> Receiver, ArrayRef<Token> Args, SourceRange Site) {
+    const MacroReceiver *Receiver, ArrayRef<Token> Args, SourceRange Site) {
   Sema &S = SemaRef;
   // The call is evaluated once, by the first parse that reaches it, and its
   // expansion stays whatever a tentative parse around it decides
@@ -148,7 +148,8 @@ const TokenSequence *SemaTokenInjection::ActOnMacroCall(
   EnterExpressionEvaluationContext Eval(
       S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
   SourceLocation Loc = Site.getBegin();
-  ExprResult Recv = ActOnTokenSequenceLiteral(Loc, Site, Receiver, {});
+  ExprResult Recv = ActOnTokenSequenceLiteral(
+      Loc, Site, Receiver ? Receiver->Tokens : ArrayRef<Token>(), {});
   if (Recv.isInvalid())
     return nullptr;
   ExprResult ArgSeq = ActOnTokenSequenceLiteral(Loc, Site, Args, {});
@@ -191,8 +192,12 @@ const TokenSequence *SemaTokenInjection::ActOnMacroCall(
   Opts.Accept = [](const sema::MandatedEvaluation &E) {
     return E.isConstant() && tokenSequenceOf(E.Val);
   };
+  // std::meta::macro_receiver_is_arrow() answers for this call while it is
+  // evaluated (also in default arguments of the macro).
+  MacroCallArrows.push_back(Receiver && Receiver->IsArrow);
   sema::MandatedEvaluation Result =
       sema::evaluateMandated(S, Conv.get(), ConstantExprKind::Normal, Opts);
+  MacroCallArrows.pop_back();
   if (!Result.EffectsKept) {
     if (Result.isConstant()) {
       Diag(NameLoc, diag::err_ti_macro_bad_result) << Name;

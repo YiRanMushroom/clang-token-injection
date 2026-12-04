@@ -109,6 +109,8 @@ public:
   /// queueInjection).
   void dropPendingInjection(uint64_t Serial);
 
+  std::optional<int64_t> macroCallQuery(int64_t Op) override;
+
   uint64_t testCount(int64_t Key) override;
   bool testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,
                       SourceLocation Loc) override;

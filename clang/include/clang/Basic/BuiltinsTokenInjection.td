@@ -92,6 +92,19 @@ def TIInject : TokenInjectionBuiltin<"inject", "void(...)",
                                      [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
+// Raw-token macro calls (T2-CALL, T2-RECV). long __builtin_ti_macro_query(op):
+// a property of the macro call whose expansion is being evaluated, for the
+// <meta> functions of clang/lib/Headers/cxx/__meta/tokens.h. Evaluated in
+// clang/lib/AST/Meta/MetaTokens.cpp (TokenInjectionSema::macroCallQuery),
+// checked in clang/lib/Sema/SemaMetaTokens.cpp. Outside the evaluation of a
+// macro call it is not a constant expression.
+//    0 ()       macro_receiver_is_arrow: 1 if the innermost call is written
+//               obj->name!(...), 0 for obj.name!(...) and name!(...)
+//===----------------------------------------------------------------------===//
+def TIMacroQuery : TokenInjectionBuiltin<"macro_query", "long int(...)",
+                                         [NoThrow, CustomTypeChecking]>;
+
+//===----------------------------------------------------------------------===//
 // Token reflections (T7-REC, -ftoken-reflections): the tokens of parts of
 // declarations as written in this translation unit, for the <meta> functions
 // of clang/lib/Headers/cxx/__meta/token-reflections.h (the GCC fork's X1).

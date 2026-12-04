@@ -179,6 +179,7 @@ bool meta::isMetaBuiltin(const ASTContext &C, unsigned BuiltinID) {
   case Builtin::BI__builtin_ti_token_query:
   case Builtin::BI__builtin_ti_token_text:
   case Builtin::BI__builtin_ti_inject:
+  case Builtin::BI__builtin_ti_macro_query:
   // Token reflections (MetaTokenReflections.cpp).
   case Builtin::BI__builtin_ti_token_reflection:
   case Builtin::BI__builtin_ti_token_reflection_query:
