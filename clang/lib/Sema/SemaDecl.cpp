@@ -11174,6 +11174,12 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
           NewFD->setInvalidDecl();
     }
 
+    // Token injection: a special member or virtual function added to a
+    // complete class is rejected before it is checked as a redeclaration.
+    if (getLangOpts().TokenInjection && !NewFD->isInvalidDecl() &&
+        OpenEntity().rejectCompleteClassFunction(NewFD))
+      NewFD->setInvalidDecl();
+
     // Perform semantic checking on the function declaration.
     if (!NewFD->isInvalidDecl() && NewFD->isMain())
       CheckMain(NewFD, D.getDeclSpec());

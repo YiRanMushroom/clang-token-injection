@@ -355,9 +355,10 @@ def err_ti_complete_class_addition : Error<
 def note_ti_complete_class_since : Note<
   "%0 is complete since %select{its definition|it was instantiated}1">;
 def err_ti_complete_class_hides : Error<
-  "cannot add %0 to the complete class %1: it would hide %2 of its base %3">;
+  "cannot add %q0 to the complete class %1: it would hide %q2 of its base "
+  "%3">;
 def err_ti_complete_class_redeclares : Error<
-  "cannot add %0 to the complete class %1: %2 is already declared in it">;
+  "cannot add %q0 to the complete class %1: %2 is already declared in it">;
 def note_ti_complete_class_new_names : Note<
   "a complete class gets only names that are new to it and its bases">;
 def err_ti_decorator_macro_mixed : Error<
