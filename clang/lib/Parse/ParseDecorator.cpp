@@ -274,7 +274,7 @@ TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
       TIP.takeAndRunDecorators(*this, Entity);
   }
   if (Taken)
-    TIP.defineFromSetBody(Taken);
+    TIP.applyGivenCode(Taken);
   // From now on declaration_tokens_of gives the whole declaration.
   if (Taken && !Decorators.empty())
     TIP.recordDeclarationTokens(*this, Taken);
@@ -507,7 +507,22 @@ static std::pair<unsigned, unsigned> ctorInitializer(ArrayRef<Token> Body) {
   return {Begin, I};
 }
 
-void TokenInjectionParser::defineFromSetBody(Decl *D) {
+void TokenInjectionParser::applyGivenCode(Decl *D) {
+  if (auto *Field = dyn_cast_or_null<FieldDecl>(D)) {
+    const SemaDecorator::GivenCode *G =
+        P.Actions.TokenInjection().decorators().getSetInitializer(Field);
+    if (!G || G->Tokens->empty() || Field->isInvalidDecl() ||
+        Field->hasInClassInitializer() || P.ClassStack.empty())
+      return;
+    // ParseLexedMemberInitializer takes the tokens.
+    Field->addInClassInitializer(G->Tokens->tokens().front().is(tok::equal)
+                                     ? ICIS_CopyInit
+                                     : ICIS_ListInit);
+    cast<CXXRecordDecl>(Field->getParent())->addedInClassInitializer(Field);
+    P.getCurrentClass().LateParsedDeclarations.push_back(
+        new Parser::LateParsedMemberInitializer(&P, Field));
+    return;
+  }
   auto *FD = dyn_cast_or_null<FunctionDecl>(D);
   if (!FD || FD->isInvalidDecl() || FD->willHaveBody() || FD->isDefined() ||
       FD->getDescribedFunctionTemplate() ||
@@ -532,13 +547,13 @@ void TokenInjectionParser::defineFromSetBody(Decl *D) {
 
 bool TokenInjectionParser::takeSetBody(const FunctionDecl *FD,
                                        CachedTokens &Body) {
-  const SemaDecorator::SetBody *B =
+  const SemaDecorator::GivenCode *B =
       P.Actions.TokenInjection().decorators().getSetBody(FD);
   if (!B)
     return false;
   SmallVector<Token, 32> Toks(B->Tokens->tokens());
   P.PP.relocateInjectedTokens(Toks, SourceRange(B->Site),
-                              SrcMgr::ExpansionKind::Injection);
+                              SrcMgr::ExpansionKind::SetBody);
   // A constructor body without a ctor-initializer keeps the written one
   // (after the 'try' of a function-try-block).
   SmallVector<Token, 32> Init;
@@ -558,17 +573,75 @@ bool TokenInjectionParser::takeSetBody(const FunctionDecl *FD,
   return true;
 }
 
-void TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
+bool TokenInjectionParser::takeSetInitializer(const Decl *D,
+                                              CachedTokens &Init) {
+  const SemaDecorator::GivenCode *G =
+      P.Actions.TokenInjection().decorators().getSetInitializer(D);
+  if (!G)
+    return false;
+  SmallVector<Token, 32> Toks(G->Tokens->tokens());
+  P.PP.relocateInjectedTokens(Toks, SourceRange(G->Site),
+                              SrcMgr::ExpansionKind::SetInitializer);
+  Init.assign(Toks.begin(), Toks.end());
+  return true;
+}
+
+bool TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
   DecoratedDeclaration *D = PendingDecorated;
   if (!D || D->Taken || !ThisDecl)
-    return;
+    return false;
   auto *VD = dyn_cast<VarDecl>(ThisDecl);
   if (!VD || isa<ParmVarDecl>(VD))
-    return;
+    return false;
   Decl *Entity = VD;
   if (VarTemplateDecl *VT = VD->getDescribedVarTemplate())
     Entity = VT;
-  takeAndRunDecorators(*D, Entity);
+  if (D->Decorators.empty() || VD->isInvalidDecl()) {
+    takeAndRunDecorators(*D, Entity);
+    return false;
+  }
+  // The declaration as written ends before the initializer, which is
+  // cached: the decorators may replace it (std::meta::set_initializer).
+  recordDeclarationTokens(*D, VD);
+  CachedTokens Init;
+  if (P.Tok.is(tok::equal)) {
+    Init.push_back(P.Tok);
+    P.ConsumeToken();
+    P.ConsumeAndStoreInitializer(Init, CachedInitKind::DefaultInitializer);
+  } else if (P.Tok.is(tok::l_paren) && !VD->getLexicalDeclContext()->isRecord()) {
+    Init.push_back(P.Tok);
+    P.ConsumeParen();
+    P.ConsumeAndStoreUntil(tok::r_paren, Init, /*StopAtSemi=*/false);
+  } else if (P.Tok.is(tok::l_brace) && P.getLangOpts().CPlusPlus11) {
+    Init.push_back(P.Tok);
+    P.ConsumeBrace();
+    P.ConsumeAndStoreUntil(tok::r_brace, Init, /*StopAtSemi=*/false);
+  }
+  bool Written = !Init.empty();
+  takeAndRunDecorators(*D, Entity, /*RecordTokens=*/false);
+  if (!takeSetInitializer(VD, Init) && !Written)
+    return false;
+  SourceLocation End =
+      Init.empty() ? P.Tok.getLocation() : Init.back().getEndLoc();
+  Init.push_back(Token::createEof(End, VD));
+  Init.push_back(P.Tok);
+  // The stream owns a copy: Init dies with this call.
+  auto Buffer = std::make_unique<Token[]>(Init.size());
+  std::copy(Init.begin(), Init.end(), Buffer.get());
+  P.PP.EnterTokenStream(std::move(Buffer), Init.size(),
+                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+  P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+  return true;
+}
+
+void TokenInjectionParser::onInitializerEnd(Decl *D) {
+  if (P.Tok.isNot(tok::eof) &&
+      P.Actions.TokenInjection().decorators().getSetInitializer(D))
+    P.Diag(P.Tok, diag::err_ti_unexpected_injected_token);
+  while (P.Tok.isNot(tok::eof))
+    P.ConsumeAnyToken();
+  if (P.Tok.getEofData() == D)
+    P.ConsumeAnyToken();
 }
 
 void TokenInjectionParser::onInitDeclaratorEnd(Decl *D) {

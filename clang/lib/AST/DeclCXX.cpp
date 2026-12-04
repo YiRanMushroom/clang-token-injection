@@ -815,6 +815,17 @@ bool CXXRecordDecl::isTriviallyCopyConstructible() const {
   return true;
 }
 
+void CXXRecordDecl::addedInClassInitializer(const FieldDecl *FD) {
+  // What addedMember records for a member with a default member initializer.
+  if (isUnion() && !FD->isMutable())
+    data().HasUninitializedFields = false;
+  data().HasInClassInitializer = true;
+  data().HasTrivialSpecialMembers &= ~SMF_DefaultConstructor;
+  if (!getASTContext().getLangOpts().CPlusPlus14)
+    data().Aggregate = false;
+  data().PlainOldData = false;
+}
+
 void CXXRecordDecl::markedVirtualFunctionPure() {
   UntrackedReads Untracked(this);
   // C++ [class.abstract]p2:

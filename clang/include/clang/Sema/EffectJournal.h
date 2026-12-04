@@ -27,6 +27,7 @@ class ConstevalBlockDecl;
 class CXX26AnnotationAttr;
 class FunctionDecl;
 class Decl;
+class DeclaratorDecl;
 class Sema;
 class TokenSequence;
 
@@ -121,6 +122,8 @@ public:
   void removeAnnotation(CXX26AnnotationAttr *A) override;
   bool setBody(const FunctionDecl *FD, const TokenSequence *Body,
                SourceRange Site) override;
+  bool setInitializer(const DeclaratorDecl *D, const TokenSequence *Init,
+                      SourceRange Site) override;
   AddBaseResult addBase(CXXRecordDecl *RD, QualType Base,
                         AccessSpecifier Access, bool Virtual,
                         const TokenSequence *Init, SourceRange Site,

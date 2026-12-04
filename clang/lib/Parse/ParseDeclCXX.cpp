@@ -3389,6 +3389,17 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
     else if (ThisDecl && VS.getAbstractLoc().isValid())
       Actions.ActOnPureSpecifier(ThisDecl, VS.getAbstractLoc());
 
+    // The decorators of a static data member run before its initializer, as
+    // for a variable (T4-DEC); they may replace it (set_initializer).
+    bool DecoratedInit = false;
+    if (getLangOpts().Decorators && HasInClassInit == ICIS_NoInit &&
+        isa_and_nonnull<VarDecl>(ThisDecl) &&
+        (HasStaticInitializer || DeclaratorInfo.isStaticMember())) {
+      DecoratedInit = TokenInjection->onInitializerStart(ThisDecl);
+      if (DecoratedInit)
+        HasStaticInitializer = Tok.isOneOf(tok::equal, tok::l_brace);
+    }
+
     // Handle the initializer.
     if (HasInClassInit != ICIS_NoInit) {
       // The initializer was deferred; parse it and cache the tokens.
@@ -3432,6 +3443,8 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
     } else if (ThisDecl && DeclaratorInfo.isStaticMember())
       // No initializer.
       Actions.ActOnUninitializedDecl(ThisDecl);
+    if (DecoratedInit)
+      TokenInjection->onInitializerEnd(ThisDecl);
 
     if (ThisDecl) {
       if (!ThisDecl->isInvalidDecl()) {

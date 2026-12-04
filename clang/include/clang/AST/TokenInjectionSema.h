@@ -31,6 +31,7 @@ class ConstevalBlockDecl;
 class CXX26AnnotationAttr;
 class CXXRecordDecl;
 class Decl;
+class DeclaratorDecl;
 class Expr;
 class FunctionDecl;
 class Token;
@@ -309,6 +310,15 @@ public:
   /// Undone if the evaluation fails.
   virtual bool setBody(const FunctionDecl *FD, const TokenSequence *Body,
                        SourceRange Site) = 0;
+
+  /// set_initializer: the variable or non-static data member \p D gets the
+  /// initializer \p Init (empty: none; otherwise it begins with '=', '{' or,
+  /// for a variable not declared in a class, '(': the caller checked), parsed
+  /// in place of the written one. False, with nothing done, if \p D is not
+  /// the open declaration whose decorators are running. Undone if the
+  /// evaluation fails.
+  virtual bool setInitializer(const DeclaratorDecl *D,
+                              const TokenSequence *Init, SourceRange Site) = 0;
 
   enum class AddBaseResult {
     Added,

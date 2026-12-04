@@ -141,6 +141,8 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       Shapes.assign({S::Info}); // remove (r)
     else if (Op == 4)
       Shapes.assign({S::Info, S::Sequence}); // set_body (f, s)
+    else if (Op == 5)
+      Shapes.assign({S::Info, S::Sequence}); // set_initializer (v, s)
     else
       return false;
     return true;
@@ -266,7 +268,7 @@ bool MetaSemaImpl::isOpenEntity(const Decl *D) {
 }
 
 const TokenSequence *MetaSemaImpl::getSetBody(const FunctionDecl *FD) {
-  const SemaDecorator::SetBody *B =
+  const SemaDecorator::GivenCode *B =
       S.TokenInjection().decorators().getSetBody(FD);
   return B ? B->Tokens : nullptr;
 }

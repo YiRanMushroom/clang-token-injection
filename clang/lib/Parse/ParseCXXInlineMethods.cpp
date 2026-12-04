@@ -664,6 +664,19 @@ void Parser::ParseLexedMemberInitializer(LateParsedMemberInitializer &MI) {
       Actions.OpenEntity().isRemovedMember(MI.Field))
     return;
 
+  // An initializer given by the member's own decorators
+  // (std::meta::set_initializer); the empty one removes it.
+  if (TokenInjection && getLangOpts().Decorators)
+    if (auto *FD = dyn_cast<FieldDecl>(MI.Field))
+      if (TokenInjection->takeSetInitializer(FD, MI.Toks)) {
+        if (MI.Toks.empty()) {
+          FD->removeInClassInitializer();
+          return;
+        }
+        // Ended by the artificial EOF token, as a written one is.
+        MI.Toks.push_back(Token::createEof(MI.Toks.back().getEndLoc(), FD));
+      }
+
   ParenBraceBracketBalancer BalancerRAIIObj(*this);
 
   // Append the current token at the end of the new token stream so that it

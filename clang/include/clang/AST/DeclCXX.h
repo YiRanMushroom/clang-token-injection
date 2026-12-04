@@ -545,6 +545,10 @@ public:
   /// NumVBases, NumConversions, NumFriends), without reporting a read.
   unsigned getDefinitionListLength(DefinitionField F) const;
 
+  /// Notify the class that its member \p FD, added without one, got a
+  /// default member initializer (FieldDecl::addInClassInitializer).
+  void addedInClassInitializer(const FieldDecl *FD);
+
 private:
 
   /// The template or declaration that this declaration

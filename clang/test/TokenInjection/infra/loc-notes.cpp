@@ -27,11 +27,11 @@ int rt = __builtin_ti_test_generic1(3, "int c = ;");
 int body = __builtin_ti_test_generic1(4, "int d = ;");
 // CHECK-NEXT: loc-notes.cpp:[[@LINE-1]]:12: error: expected expression
 // CHECK-NEXT: note: expanded from here
-// CHECK-NEXT: loc-notes.cpp:[[@LINE-3]]:12: note: in function body set by set_body here
+// CHECK-NEXT: loc-notes.cpp:[[@LINE-3]]:12: note: in body set here by set_body
 int init = __builtin_ti_test_generic1(5, "int e = ;");
 // CHECK-NEXT: loc-notes.cpp:[[@LINE-1]]:12: error: expected expression
 // CHECK-NEXT: note: expanded from here
-// CHECK-NEXT: loc-notes.cpp:[[@LINE-3]]:12: note: in initializer set by set_initializer here
+// CHECK-NEXT: loc-notes.cpp:[[@LINE-3]]:12: note: in initializer set here by set_initializer
 
 // Kind 0, a preprocessor macro: Clang's own wording.
 int mac = __builtin_ti_test_generic1(0, "int f = ;");

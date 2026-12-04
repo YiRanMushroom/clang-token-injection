@@ -839,36 +839,66 @@ bool SemaDecorator::isOpen(const Decl *D) const {
   return false;
 }
 
+bool SemaDecorator::isRunning(const Decl *D) const {
+  const Decl *Owner = D;
+  if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
+    if (const FunctionTemplateDecl *FTD = FD->getDescribedFunctionTemplate())
+      Owner = FTD->getCanonicalDecl();
+  } else if (const auto *VD = dyn_cast<VarDecl>(D)) {
+    if (const VarTemplateDecl *VTD = VD->getDescribedVarTemplate())
+      Owner = VTD->getCanonicalDecl();
+  }
+  return llvm::is_contained(Running, D) || llvm::is_contained(Running, Owner);
+}
+
+void SemaDecorator::give(const Decl *D, const TokenSequence *Tokens,
+                         SourceLocation Site, GivenCode &Old) {
+  auto It = Given.find(D);
+  Old = It == Given.end() ? GivenCode() : It->second;
+  Given[D] = GivenCode{Tokens, Site};
+}
+
 bool SemaDecorator::setBody(const FunctionDecl *FD,
                             const TokenSequence *Tokens, SourceLocation Site,
-                            SetBody &Old) {
+                            GivenCode &Old) {
   const FunctionDecl *Canon = FD->getCanonicalDecl();
-  const Decl *Owner = Canon;
-  if (const FunctionTemplateDecl *FTD = FD->getDescribedFunctionTemplate())
-    Owner = FTD->getCanonicalDecl();
-  if (!llvm::is_contained(Running, Canon) &&
-      !llvm::is_contained(Running, Owner))
+  if (!isRunning(Canon) || !isOpen(FD))
     return false;
-  if (!isOpen(FD))
-    return false;
-  auto It = Bodies.find(Canon);
-  Old = It == Bodies.end() ? SetBody() : It->second;
-  Bodies[Canon] = SetBody{Tokens, Site};
+  give(Canon, Tokens, Site, Old);
   return true;
 }
 
-void SemaDecorator::restoreBody(const FunctionDecl *FD, SetBody Old) {
-  const FunctionDecl *Canon = FD->getCanonicalDecl();
-  if (Old.Tokens)
-    Bodies[Canon] = Old;
-  else
-    Bodies.erase(Canon);
+bool SemaDecorator::setInitializer(const DeclaratorDecl *D,
+                                   const TokenSequence *Tokens,
+                                   SourceLocation Site, GivenCode &Old) {
+  // Default arguments (parameters) are not supported yet (T4-SELF).
+  if (!isa<VarDecl, FieldDecl>(D) || isa<ParmVarDecl>(D))
+    return false;
+  const Decl *Canon = D->getCanonicalDecl();
+  if (!isRunning(Canon) || !isOpen(D))
+    return false;
+  give(Canon, Tokens, Site, Old);
+  return true;
 }
 
-const SemaDecorator::SetBody *
+void SemaDecorator::restoreCode(const Decl *D, GivenCode Old) {
+  const Decl *Canon = D->getCanonicalDecl();
+  if (Old.Tokens)
+    Given[Canon] = Old;
+  else
+    Given.erase(Canon);
+}
+
+const SemaDecorator::GivenCode *
 SemaDecorator::getSetBody(const FunctionDecl *FD) const {
-  auto It = Bodies.find(FD->getCanonicalDecl());
-  return It == Bodies.end() ? nullptr : &It->second;
+  auto It = Given.find(FD->getCanonicalDecl());
+  return It == Given.end() ? nullptr : &It->second;
+}
+
+const SemaDecorator::GivenCode *
+SemaDecorator::getSetInitializer(const Decl *D) const {
+  auto It = Given.find(D->getCanonicalDecl());
+  return It == Given.end() ? nullptr : &It->second;
 }
 
 bool SemaDecorator::generatedDepthOk(const TokenSequence *Seq,
