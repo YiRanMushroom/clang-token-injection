@@ -211,7 +211,11 @@ constexpr long long twice(long long X) { return 2 * X; }
 
 // is_public(c), size_of(S), identifier_of(S), members unchecked /
 // unprivileged / current, lookup == entity, twice(21), twice(value 6).
-static_assert(native_call(^^facts, ^^{ \(^^ns::S) \(^^ns::S::c) \(^^twice) }) ==
+// ^^ns::S::c is access-checked (as GCC): the private member from an unchecked
+// query.
+constexpr std::meta::info C = std::meta::nonstatic_data_members_of(
+    ^^ns::S, std::meta::access_context::unchecked())[2];
+static_assert(native_call(^^facts, ^^{ \(^^ns::S) \(C) \(^^twice) }) ==
               ^^{ 0 24 S 3 2 2 1 42 12 });
 
 consteval bool fails(std::meta::info Fn, std::string_view Msg) {
