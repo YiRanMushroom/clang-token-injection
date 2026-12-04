@@ -15,7 +15,7 @@ struct shape
 {
   std::string name;
   int n;
-  tin::wire::info type;
+  gtl::native::wire::info type;
   std::vector<int> v;
   inner in;
   std::vector<inner> ins;
@@ -29,7 +29,7 @@ struct generated
   std::string name;
   int n;
   inner in;
-  consteval { std::meta::queue_injection (tin::wire::make_wire (^^generated)); }
+  consteval { std::meta::queue_injection (gtl::native::wire::make_wire (^^generated)); }
 };
 struct written
 {
