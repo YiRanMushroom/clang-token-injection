@@ -82,6 +82,3 @@ int f() {
 // expected-error@58 {{constexpr variable 'b' must be initialized by a constant expression}}
 // Round 3: `local!` in f waits for the instantiation with the rest of
 // its block, where the value is known (seq-var-in-template.C).
-// clang: until T3-DEPMAC (rest-of-block deferral) it is an error as in a
-// clang: class template.
-// expected-error-re@64 {{'local!': the value of '{{.*}}local' depends on a template parameter; expa}}

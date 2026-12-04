@@ -63,12 +63,6 @@ template <class T>
 constexpr int early(T t) { return t.later!(); }
 consteval auto later(seq receiver, seq) -> seq { return receiver; }
 
-// clang: a call with a type-dependent receiver is expanded at the definition
-// clang: until T3-DEPMAC (GCC: at the instantiation), so a macro that is
-// clang: not found at the definition may still be an expression macro found by
-// clang: argument-dependent lookup at the instantiation: not implemented yet.
-// expected-error@54 {{the call of expression macro 'no_such_macro' depends on a template parameter; such calls are not implemented yet}}
-// expected-error@63 {{the call of expression macro 'later' depends on a template parameter; such calls are not implemented yet}}
 // clang: Clang's wording; the error in the expansion is reported at the call.
 // expected-error@57 {{member reference base type 'int' is not a structure or union}}
 // expected-error@58 {{constexpr variable 'bad' must be initialized by a constant expression}}
