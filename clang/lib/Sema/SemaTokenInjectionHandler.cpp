@@ -377,7 +377,8 @@ InjectedTokensStmt *SemaTokenInjection::BuildInjectedTokensStmt(
                                        : InjectedTokensBindingKind::Local});
   }
   return InjectedTokensStmt::Create(getASTContext(), Form, Range, Site.Context,
-                                    Generator, Tokens, Bindings, Frames);
+                                    Generator, Tokens, Bindings, Frames,
+                                    Site.LookupMark);
 }
 
 ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
@@ -388,6 +389,81 @@ ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
       BuildInjectedTokensStmt(Site, /*Generator=*/nullptr, Tokens, Range,
                               InjectedTokensForm::Expression),
       Operands, Call);
+}
+
+//===----------------------------------------------------------------------===//
+// Lookup in template code that waits (T3-DEPMAC R2)
+//===----------------------------------------------------------------------===//
+
+/// The position of \p P, allocated by \p C, in the order of allocation
+/// (negative for an object of a slab of its own, which no declaration
+/// needs).
+static int64_t allocationPoint(const ASTContext &C, const void *P) {
+  return C.getAllocator().identifyKnownObject(P);
+}
+
+uint64_t SemaTokenInjection::getLookupMarkNow() {
+  if (hasActiveLookupMark())
+    return ActiveLookupMark;
+  // Every declaration made from now on is allocated after this byte. The
+  // mark is its position + 1, so that 0 means no mark and 1 (a mark read
+  // from an AST file) is before every declaration of this translation unit.
+  ASTContext &C = getASTContext();
+  return allocationPoint(C, C.Allocate(1, alignof(Decl))) + 1;
+}
+
+InjectionSite SemaTokenInjection::captureWaitingSite(Scope *S,
+                                                     DeclContext *Context,
+                                                     unsigned TemplateDepth,
+                                                     SourceLocation Loc) {
+  InjectionSite Site = InjectionSite::capture(S, Context, TemplateDepth, Loc);
+  Site.LookupMark = getLookupMarkNow();
+  return Site;
+}
+
+SemaTokenInjection::LookupMarkScope::LookupMarkScope(SemaTokenInjection &TI,
+                                                     uint64_t Mark)
+    : TI(TI), SavedMark(TI.ActiveLookupMark),
+      SavedLevel(TI.LookupMarkLevel) {
+  TI.ActiveLookupMark = Mark;
+  TI.LookupMarkLevel = TI.SemaRef.CodeSynthesisContexts.size();
+}
+
+SemaTokenInjection::LookupMarkScope::~LookupMarkScope() {
+  TI.ActiveLookupMark = SavedMark;
+  TI.LookupMarkLevel = SavedLevel;
+}
+
+bool SemaTokenInjection::hasActiveLookupMark() const {
+  return ActiveLookupMark &&
+         SemaRef.CodeSynthesisContexts.size() == LookupMarkLevel;
+}
+
+bool SemaTokenInjection::isVisibleAtLookupMarkSlow(const NamedDecl *D) const {
+  // Class and block scopes are not limited (block scope is rebuilt from the
+  // names recorded at the site).
+  if (!hasActiveLookupMark() ||
+      !D->getDeclContext()->getRedeclContext()->isFileContext())
+    return true;
+  const ASTContext &C = getASTContext();
+  int64_t Mark = static_cast<int64_t>(ActiveLookupMark) - 1;
+  for (const Decl *R : D->redecls()) {
+    // Builtins are declared before everything (Clang declares them when
+    // they are first looked up), and so are the other implicit declarations
+    // of namespaces, except the shadows of a using-declaration (implicit, but
+    // made where the using-declaration is written). An entity of an AST
+    // file: GCC decides by the position of the import; Clang finds it
+    // (imports precede the templates that use them).
+    if ((R->isImplicit() && !isa<UsingShadowDecl>(R)) || R->isFromASTFile())
+      return true;
+    // A friend or block-scope declaration does not make the name visible
+    // to ordinary lookup.
+    if (R->getFriendObjectKind() != Decl::FOK_None || R->isLocalExternDecl())
+      continue;
+    if (allocationPoint(C, R) < Mark)
+      return true;
+  }
+  return false;
 }
 
 //===----------------------------------------------------------------------===//
@@ -411,6 +487,9 @@ ExprResult SemaTokenInjection::parseTemplateCode(
                           SR.CXXThisTypeOverride,
                           InnermostTemplateCode};
   InnermostTemplateCode = &State;
+  // Names are looked up as of the point where the tokens started to wait
+  // (R2), also in the substitution of each statement.
+  LookupMarkScope Mark(*this, Site.LookupMark);
   ExprResult Result;
   {
     // The code of the pattern: its context, a function scope of its own

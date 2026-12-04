@@ -22,7 +22,7 @@ InjectedTokensStmt *InjectedTokensStmt::Create(
     const ASTContext &C, InjectedTokensForm Form, SourceRange Range,
     DeclContext *Context, Stmt *Generator, const TokenSequence *Tokens,
     ArrayRef<InjectedTokensBinding> Bindings,
-    ArrayRef<InjectedTokensFrame> Frames) {
+    ArrayRef<InjectedTokensFrame> Frames, uint64_t LookupMark) {
 #ifndef NDEBUG
   unsigned Owned = 0;
   for (const InjectedTokensFrame &F : Frames)
@@ -39,6 +39,7 @@ InjectedTokensStmt *InjectedTokensStmt::Create(
   S->Context = Context;
   S->Generator = Generator;
   S->Tokens = Tokens ? Tokens : TokenSequence::createEmpty(C);
+  S->LookupMark = LookupMark;
   llvm::copy(Bindings, S->getTrailingObjects<InjectedTokensBinding>());
   llvm::copy(Frames, S->getTrailingObjects<InjectedTokensFrame>());
   return S;

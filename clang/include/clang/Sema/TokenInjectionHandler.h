@@ -71,6 +71,11 @@ struct InjectionSite {
   /// The template parameter depth of declarations made by the tokens.
   unsigned TemplateDepth = 0;
   SourceLocation Loc;
+  /// For tokens of a template that wait for its instantiation (GCC "Macros
+  /// in templates round 3", rule R2): the point as of which names are looked
+  /// up at namespace scope (SemaTokenInjection::LookupMarkScope); 0 for
+  /// none.
+  uint64_t LookupMark = 0;
 
   /// Records the site of the Scope chain \p S (the parser's current scope)
   /// whose innermost context is \p Context.

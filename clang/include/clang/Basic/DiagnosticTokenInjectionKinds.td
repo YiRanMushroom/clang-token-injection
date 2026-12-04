@@ -290,6 +290,9 @@ def err_native_call_bad_result : Error<
 // Raw-token macro calls name!(...) (T2-CALL; the texts of the GCC
 // implementation).
 def err_ti_macro_not_a_macro : Error<"%0 is not a macro">;
+def err_ti_macro_after_template : Error<
+  "macro %0 was not declared at the point of definition of the template">;
+def note_ti_macro_after_template : Note<"declared here, after the template">;
 def err_ti_macro_not_consteval : Error<
   "%0 is not a macro: it is not 'consteval'">;
 def err_ti_macro_bad_result : Error<

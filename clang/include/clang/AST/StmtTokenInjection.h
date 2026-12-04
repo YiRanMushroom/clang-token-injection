@@ -130,6 +130,7 @@ class InjectedTokensStmt final
   const TokenSequence *Tokens = nullptr;
   DeclContext *Context = nullptr;
   SourceRange Range;
+  uint64_t LookupMark = 0;
 
   InjectedTokensStmt(unsigned NumBindings, unsigned NumFrames)
       : Stmt(InjectedTokensStmtClass), NumBindings(NumBindings),
@@ -146,7 +147,7 @@ public:
   Create(const ASTContext &C, InjectedTokensForm Form, SourceRange Range,
          DeclContext *Context, Stmt *Generator, const TokenSequence *Tokens,
          ArrayRef<InjectedTokensBinding> Bindings,
-         ArrayRef<InjectedTokensFrame> Frames);
+         ArrayRef<InjectedTokensFrame> Frames, uint64_t LookupMark = 0);
   static InjectedTokensStmt *CreateEmpty(const ASTContext &C,
                                          unsigned NumBindings,
                                          unsigned NumFrames);
@@ -164,6 +165,10 @@ public:
 
   /// The semantic context the tokens are parsed in.
   DeclContext *getContext() const { return Context; }
+
+  /// The point as of which the tokens look up names at namespace scope
+  /// (InjectionSite::LookupMark); 0 for none.
+  uint64_t getLookupMark() const { return LookupMark; }
 
   ArrayRef<InjectedTokensBinding> getBindings() const {
     return getTrailingObjects<InjectedTokensBinding>(NumBindings);
