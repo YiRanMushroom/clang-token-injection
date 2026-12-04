@@ -56,6 +56,7 @@ add_clang_library(clangSema
   SemaDeclAttr.cpp
   SemaDeclCXX.cpp
   SemaDeclObjC.cpp
+  SemaDecorator.cpp
   SemaExceptionSpec.cpp
   SemaExpand.cpp
   SemaExpr.cpp

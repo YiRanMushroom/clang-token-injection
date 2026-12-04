@@ -15,6 +15,7 @@
 #ifndef LLVM_CLANG_AST_TOKENINJECTIONSEMA_H
 #define LLVM_CLANG_AST_TOKENINJECTIONSEMA_H
 
+#include "clang/AST/SemaProxy.h"
 #include "clang/Basic/SourceLocation.h"
 #include <cstdint>
 #include <optional>
@@ -25,6 +26,7 @@ class ConstevalBlockDecl;
 class CXXRecordDecl;
 class Decl;
 class Expr;
+class TokenInjectionDump;
 class TokenSequence;
 
 /// Effects requested by the constant evaluator, and services for builtins.
@@ -67,12 +69,13 @@ public:
   /// \name Injection (T1-INJECT)
   ///@{
 
-  /// queue_injection: the tokens \p Seq are parsed right after the consteval
-  /// block \p Block, whose evaluation this is: as declarations of \p Target
-  /// (a namespace, or a class: the decorator case) or, if \p Target is null,
-  /// as if they followed the block. \p Site is the call of the <meta>
-  /// function. The entry is dropped if the evaluation fails.
-  virtual void queueInjection(const ConstevalBlockDecl *Block, Decl *Target,
+  /// queue_injection: the tokens \p Seq are parsed right after the
+  /// evaluation \p Source: as declarations of \p Target (a namespace, or a
+  /// class: the decorator case) or, if \p Target is null, as if they followed
+  /// the consteval block (from a decorator: as define_outside). \p Site is
+  /// the call of the <meta> function. The entry is dropped if the evaluation
+  /// fails.
+  virtual void queueInjection(InjectionSource Source, Decl *Target,
                               const TokenSequence *Seq, SourceRange Site) = 0;
 
   /// immediate_injection: the tokens \p Seq are parsed now, where the
@@ -95,6 +98,10 @@ public:
   virtual std::optional<int64_t> macroCallQuery(int64_t Op) = 0;
 
   ///@}
+
+  /// The expansion log (-fdump-lang-injection), or null when it is off: the
+  /// builtins write their records into it.
+  virtual TokenInjectionDump *getInjectionDump() { return nullptr; }
 
   /// \name Frames of nested evaluations
   ///

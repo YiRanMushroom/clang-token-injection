@@ -956,8 +956,14 @@ Sema::ActOnDecompositionDeclarator(Scope *S, Declarator &D,
 
     ProcessDeclAttributeList(S, BD, *B.Attrs);
 
+    // -ftoken-injection: a binding declared with the hiding marker hides the
+    // visible variable of its name instead of shadowing or redeclaring it.
+    bool Hiding = B.HidingLoc.isValid();
+    bool DeferHiding =
+        Hiding && TokenInjection().hidesVisibleVariable(Previous);
+
     // Find the shadowed declaration before filtering for scope.
-    NamedDecl *ShadowedDecl = D.getCXXScopeSpec().isEmpty()
+    NamedDecl *ShadowedDecl = D.getCXXScopeSpec().isEmpty() && !Hiding
                                   ? getShadowedDeclaration(BD, Previous)
                                   : nullptr;
 
@@ -965,6 +971,8 @@ Sema::ActOnDecompositionDeclarator(Scope *S, Declarator &D,
                            DS.getStorageClassSpec() == DeclSpec::SCS_extern;
     FilterLookupForScope(Previous, DC, S, ConsiderLinkage,
                          /*AllowInlineNamespace*/false);
+    if (Hiding)
+      TokenInjection().markHidingDeclaration(BD, B.HidingLoc, Previous);
 
     bool IsPlaceholder = DS.getStorageClassSpec() != DeclSpec::SCS_static &&
                          DC->isFunctionOrMethod() && VarName->isPlaceholder();
@@ -987,7 +995,11 @@ Sema::ActOnDecompositionDeclarator(Scope *S, Declarator &D,
     } else if (ShadowedDecl && !D.isRedeclaration()) {
       CheckShadow(BD, ShadowedDecl, Previous);
     }
-    PushOnScopeChains(BD, S, true);
+    // The hidden variable stays visible in the initializer.
+    if (DeferHiding)
+      TokenInjection().deferHidingDeclaration(BD, S);
+    else
+      PushOnScopeChains(BD, S, true);
     Bindings.push_back(BD);
     ParsingInitForAutoVars.insert(BD);
   }
@@ -19070,7 +19082,7 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
   if (!E->isTypeDependent() && !E->isValueDependent()) {
     // Metafunctions are told which consteval block is being evaluated.
     sema::MandatedEvaluationOptions Opts;
-    Opts.Block = D;
+    Opts.Source.Block = D;
     sema::MandatedEvaluation Eval = sema::evaluateMandated(
         *this, Call, ConstantExprKind::ConstevalBlock, Opts);
     if (!Eval.isConstant() && !Eval.alreadyDiagnosed()) {

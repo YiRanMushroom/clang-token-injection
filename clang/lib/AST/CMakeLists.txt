@@ -153,6 +153,7 @@ add_clang_library(clangAST
   TemplateBase.cpp
   TemplateName.cpp
   TextNodeDumper.cpp
+  TokenInjectionDump.cpp
   TokenSequence.cpp
   Type.cpp
   TypeLoc.cpp

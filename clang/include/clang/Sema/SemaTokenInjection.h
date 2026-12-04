@@ -29,6 +29,7 @@
 
 namespace clang {
 class NativeMacroLibraries;
+class SemaDecorator;
 class CallExpr;
 class ConstevalBlockDecl;
 class CXXRecordDecl;
@@ -40,10 +41,15 @@ class NamedDecl;
 class Stmt;
 class VarDecl;
 class CXXScopeSpec;
+class Decl;
+class Declarator;
+class LookupResult;
+class NamedDecl;
 class Expr;
 class IdentifierInfo;
 class Scope;
 class Token;
+class TokenInjectionDump;
 class TokenSequence;
 class TokenRecorder;
 namespace sema {
@@ -57,6 +63,7 @@ class SemaTokenInjection : public SemaBase {
   ExprResult CheckNativeTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
 
   std::unique_ptr<NativeMacroLibraries> NativeLibs;
+  std::unique_ptr<SemaDecorator> Decorators;
 
 public:
   SemaTokenInjection(Sema &S);
@@ -64,6 +71,9 @@ public:
 
   /// The native macro libraries of this compilation, created on first use.
   NativeMacroLibraries &nativeLibraries();
+
+  /// Decorators (T4-DEC, SemaDecorator.h), created on first use.
+  SemaDecorator &decorators();
 
   /// Checks a call of a token injection builtin (including the test-only
   /// ones); called from Sema::CheckBuiltinFunctionCall after the checks of
@@ -89,6 +99,13 @@ public:
   /// receivers of macro calls (recorded from the creation of Sema on); null
   /// without -ftoken-reflections and -fproc-macro.
   TokenRecorder *getTokenRecorder() const { return Recorder.get(); }
+
+  /// The expansion log (-fdump-lang-injection) and the final class
+  /// definitions (-fdump-lang-class-final); null when the dump is off.
+  TokenInjectionDump *getInjectionDump() const { return InjectionDump.get(); }
+  TokenInjectionDump *getClassFinalDump() const {
+    return ClassFinalDump.get();
+  }
 
   /// Test hooks: lexes the contents of the string literal \p Arg in place, so
   /// that the tokens have the locations of their characters in the source.
@@ -291,9 +308,10 @@ public:
   /// The name of the template parameter \p Param bound to its argument in
   /// \p Args, for injected tokens parsed at \p Loc: a type alias for a type
   /// parameter, for a non-type parameter a name whose use is the argument
-  /// (BuildBoundParameterRef; it is no object). Null if \p Param is not
-  /// bound: its level is not substituted, it is a pack (as in GCC), or a
-  /// template template parameter.
+  /// (BuildBoundParameterRef; it is no object), for a template template
+  /// parameter a using-declaration of the argument template. Null if
+  /// \p Param is not bound: its level is not substituted or it is a pack (as
+  /// in GCC).
   NamedDecl *bindTemplateParameter(const NamedDecl *Param,
                                    const MultiLevelTemplateArgumentList &Args,
                                    SourceLocation Loc);
@@ -311,6 +329,43 @@ public:
                                               Stmt *Generator,
                                               const TokenSequence *Tokens,
                                               SourceRange Range);
+  ///@}
+
+  /// \name The hiding marker (T2-HIDE, SemaTokenInjection.cpp)
+  /// \c new immediately before a declarator-id (\c auto \c new \c v \c =
+  /// \c f(v);) marks a variable, or one structured binding, of a block scope
+  /// of a function body. The marked declaration may redeclare a visible
+  /// variable of the same name (also one of the same scope) and hides it from
+  /// its point of declaration on; while its initializer is parsed, the name
+  /// still denotes the earlier variable. Both are distinct objects. A marked
+  /// declaration that hides nothing is an ordinary declaration.
+  ///@{
+
+  /// Diagnoses the hiding markers of \p D if \p D does not declare a
+  /// variable of a block scope of a function body, and drops them. Called for
+  /// every declarator (Sema::GetTypeForDeclarator), before any declaration is
+  /// built from it.
+  void checkHidingMarkers(Declarator &D);
+
+  /// Whether a marked declaration whose redeclaration lookup found
+  /// \p Previous (not yet filtered for the scope) hides a visible variable:
+  /// then the new declaration is entered into its scope only when its
+  /// initializer is complete (deferHidingDeclaration).
+  bool hidesVisibleVariable(const LookupResult &Previous) const;
+
+  /// Marks the declaration \p New, whose marker is at \p MarkerLoc, and
+  /// drops the variables of its own scope from \p Previous (filtered for the
+  /// scope), which it hides instead of redeclaring them.
+  void markHidingDeclaration(NamedDecl *New, SourceLocation MarkerLoc,
+                             LookupResult &Previous);
+
+  /// Adds \p New to the current context now and to the scope \p S when its
+  /// initializer is complete (finishHidingDeclaration).
+  void deferHidingDeclaration(NamedDecl *New, Scope *S);
+
+  /// The initializer of \p D is complete (Sema::FinalizeDeclaration): enters
+  /// \p D into its scope if it was deferred.
+  void finishHidingDeclaration(Decl *D);
   ///@}
 
 private:
@@ -333,10 +388,15 @@ private:
   /// For each macro call being evaluated, innermost last: whether it is
   /// written with '->'.
   SmallVector<bool, 4> MacroCallArrows;
+  std::unique_ptr<TokenInjectionDump> InjectionDump;
+  std::unique_ptr<TokenInjectionDump> ClassFinalDump;
   /// The innermost instantiation scope (T3-INST).
   InstantiationScope *InnermostInstantiation = nullptr;
   /// The bindings of non-type template parameters and their arguments.
   llvm::DenseMap<const NamedDecl *, TemplateArgument> BoundParameters;
+  /// Marked declarations whose initializer is being parsed, with the scope
+  /// they enter afterwards.
+  llvm::SmallDenseMap<NamedDecl *, Scope *, 4> PendingHiding;
 };
 
 } // namespace clang

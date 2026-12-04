@@ -1,0 +1,361 @@
+//===--- ParseDecorator.cpp - Decorators @d (token injection) -------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// The parser side of decorators '@d1 @d2 ... declaration' (T4-DEC;
+// TokenInjectionParser.h): their grammar, which declaration takes them, and
+// when they run. Sema runs them (SemaDecorator.cpp). The behaviour is that of
+// the GCC implementation (IMPLEMENTATION_NOTES.md, "Decorators on the open
+// entity", "Decorator grammar", "One entity per decorated declaration",
+// "Decorators run in the order written").
+//
+//===----------------------------------------------------------------------===//
+
+#include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclTemplate.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Parse/RAIIObjectsForParser.h"
+#include "clang/Parse/TokenInjectionParser.h"
+#include "clang/Sema/Scope.h"
+#include "clang/Sema/SemaDecorator.h"
+#include "clang/Sema/SemaTokenInjection.h"
+
+using namespace clang;
+
+//===----------------------------------------------------------------------===//
+// Grammar
+//===----------------------------------------------------------------------===//
+
+/// Whether the current token can follow a decorator: another decorator, an
+/// attribute-specifier, or the start of a declaration.
+static bool canFollowDecorator(Parser &P, const Token &Tok,
+                               const Token &Next) {
+  if (Tok.isAnnotation() || Tok.isOneOf(tok::identifier, tok::at,
+                                        tok::coloncolon, tok::tilde, tok::semi))
+    return true;
+  if (Tok.is(tok::l_square))
+    return Next.is(tok::l_square);
+  if (const IdentifierInfo *II = Tok.getIdentifierInfo())
+    return II->isKeyword(P.getLangOpts());
+  return false;
+}
+
+/// Skips the rest of a malformed decorator: up to the next '@', ';', or a
+/// keyword or name at bracket depth 0 that may begin a declaration.
+static void skipBadDecorator(Parser &P, Token &Tok) {
+  while (!Tok.isOneOf(tok::eof, tok::at, tok::semi, tok::r_brace)) {
+    if (Tok.isOneOf(tok::l_paren, tok::l_square, tok::l_brace)) {
+      tok::TokenKind Close = Tok.is(tok::l_paren)    ? tok::r_paren
+                             : Tok.is(tok::l_square) ? tok::r_square
+                                                     : tok::r_brace;
+      P.ConsumeAnyToken();
+      P.SkipUntil(Close);
+      continue;
+    }
+    if (const IdentifierInfo *II = Tok.getIdentifierInfo())
+      if (II->isKeyword(P.getLangOpts()))
+        return;
+    P.ConsumeAnyToken();
+  }
+}
+
+bool TokenInjectionParser::parseDecorator(DecoratedDeclaration &D) {
+  Token &Tok = P.Tok;
+  P.ConsumeToken(); // '@'
+  SourceLocation Start = Tok.getLocation();
+  ExprResult E;
+  if (Tok.is(tok::l_paren)) {
+    // '@(' expression ')'
+    BalancedDelimiterTracker T(P, tok::l_paren);
+    T.consumeOpen();
+    E = P.ParseExpression();
+    if (T.consumeClose())
+      E = ExprError();
+  } else {
+    // '@' ::opt nested-name-specifier_opt name template-args_opt, then one
+    // call or, after a type, one braced-init-list (the decorator object).
+    // A '::' after the name continues it; written with white space before it
+    // ('@ns::d ::T f();') the declaration was meant to begin there (GCC).
+    unsigned N = Tok.is(tok::coloncolon) ? 1 : 0;
+    while (P.GetLookAheadToken(N).is(tok::identifier) &&
+           P.GetLookAheadToken(N + 1).is(tok::coloncolon)) {
+      if (P.GetLookAheadToken(N + 1).hasLeadingSpace()) {
+        P.Diag(P.GetLookAheadToken(N + 1),
+               diag::err_ti_decorator_scope_continues);
+        P.Diag(Start, diag::note_ti_decorator_parenthesize);
+        for (unsigned I = 0; I <= N; ++I)
+          P.ConsumeAnyToken();
+        return false;
+      }
+      N += 2;
+    }
+    if (Tok.isOneOf(tok::identifier, tok::coloncolon))
+      P.TryAnnotateTypeOrScopeToken();
+    if (!Tok.isOneOf(tok::identifier, tok::annot_cxxscope,
+                     tok::annot_template_id, tok::annot_typename)) {
+      P.Diag(Tok, diag::err_ti_decorator_expected_name);
+      skipBadDecorator(P, Tok);
+      return false;
+    }
+    // A type is followed by its construction, which the primary expression
+    // parses: '@T{...}', '@ns::T(1)'.
+    bool IsType = Tok.is(tok::annot_typename) &&
+                  P.NextToken().isOneOf(tok::l_paren, tok::l_brace);
+    E = P.ParseCastExpression(CastParseKind::PrimaryExprOnly);
+    if (!IsType && !E.isInvalid() && Tok.is(tok::l_paren)) {
+      BalancedDelimiterTracker T(P, tok::l_paren);
+      T.consumeOpen();
+      SmallVector<Expr *, 4> Args;
+      bool Bad = Tok.isNot(tok::r_paren) && P.ParseExpressionList(Args);
+      if (T.consumeClose() || Bad) {
+        E = ExprError();
+      } else {
+        E = P.Actions.ActOnCallExpr(P.getCurScope(), E.get(),
+                                    T.getOpenLocation(), Args,
+                                    T.getCloseLocation());
+      }
+    }
+  }
+  if (E.isInvalid()) {
+    skipBadDecorator(P, Tok);
+    return false;
+  }
+  if (!canFollowDecorator(P, Tok, P.NextToken())) {
+    P.Diag(Start, diag::err_ti_decorator_grammar)
+        << SourceRange(Start, Tok.getLocation());
+    skipBadDecorator(P, Tok);
+    return false;
+  }
+  D.Decorators.push_back(E.get());
+  return true;
+}
+
+//===----------------------------------------------------------------------===//
+// Decorated declarations
+//===----------------------------------------------------------------------===//
+
+TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
+    TokenInjectionParser &TIP, DecoratorSite Site, ParsedAttributes &Attrs)
+    : TIP(TIP), Prev(TIP.PendingDecorated), Site(Site) {
+  Parser &P = TIP.P;
+  AtLoc = P.Tok.getLocation();
+  // Decorators after a template-head or in a templated entity run on each
+  // specialization (T4-SPEC).
+  PerSpecialization = Site == DecoratorSite::AfterTemplateHead ||
+                      P.Actions.CurContext->isDependentContext();
+  bool Valid = true;
+  while (P.Tok.is(tok::at))
+    Valid &= TIP.parseDecorator(*this);
+  // A declaration with a decorator that had errors is parsed as if it had
+  // none.
+  if (!Valid)
+    Decorators.clear();
+  // Attributes may follow the decorators too.
+  P.MaybeParseCXX11Attributes(Attrs);
+  Context = P.Actions.CurContext;
+  for (Decl *D : Context->noload_decls())
+    LastBefore = D;
+  TIP.PendingDecorated = this;
+  P.Actions.TokenInjection().decorators().hold();
+}
+
+TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
+  Parser &P = TIP.P;
+  TIP.PendingDecorated = Prev;
+  if (!Taken) {
+    if (Decl *Entity = TIP.findDecoratedEntity(*this))
+      TIP.takeAndRunDecorators(*this, Entity);
+  }
+  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  SD.release();
+  // What waits for the end of the declaration waits for the outermost class
+  // if the declaration is a member.
+  if (P.ClassStack.empty())
+    SD.flushOutside();
+}
+
+/// The declarations of \p DC after \p After (all of them if it is null).
+static SmallVector<Decl *, 4> declarationsAfter(DeclContext *DC, Decl *After) {
+  SmallVector<Decl *, 4> Result;
+  bool Seen = !After;
+  for (Decl *D : DC->noload_decls()) {
+    if (Seen)
+      Result.push_back(D);
+    else if (D == After)
+      Seen = true;
+  }
+  return Result;
+}
+
+Decl *
+TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
+  // What the declaration added to its scope: a template, a class, an
+  // enumeration, a function, an alias or a variable, in this order of
+  // preference (GCC cp_decorated_new_entity); a namespace (its definition
+  // has been parsed). A linkage specification or export declaration stands
+  // for what it contains.
+  SmallVector<Decl *, 4> New = declarationsAfter(D.Context, D.LastBefore);
+  for (unsigned I = 0; I != New.size(); ++I) {
+    if (isa<LinkageSpecDecl, ExportDecl>(New[I])) {
+      SmallVector<Decl *, 4> Inner =
+          declarationsAfter(cast<DeclContext>(New[I]), nullptr);
+      New.append(Inner.begin(), Inner.end());
+    }
+  }
+  Decl *Template = nullptr, *Class = nullptr, *Enum = nullptr, *Fn = nullptr,
+       *Alias = nullptr, *Var = nullptr, *Namespace = nullptr;
+  const char *Unsupported = nullptr;
+  int NoEntity = -1;
+  for (Decl *N : New) {
+    if (N->isImplicit())
+      continue;
+    if (isa<ConceptDecl>(N)) {
+      Unsupported = "on concepts";
+    } else if (isa<TemplateDecl>(N)) {
+      if (!Template)
+        Template = N;
+    } else if (auto *ED = dyn_cast<EnumDecl>(N)) {
+      if (!Enum)
+        Enum = ED;
+    } else if (auto *RD = dyn_cast<RecordDecl>(N)) {
+      if (auto *CRD = dyn_cast<CXXRecordDecl>(RD);
+          CRD && CRD->isInjectedClassName())
+        continue;
+      if (auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(RD))
+        if (Spec->getSpecializationKind() ==
+                TSK_ExplicitInstantiationDeclaration ||
+            Spec->getSpecializationKind() ==
+                TSK_ExplicitInstantiationDefinition) {
+          NoEntity = 3;
+          continue;
+        }
+      if (!Class)
+        Class = RD;
+    } else if (isa<FunctionDecl>(N)) {
+      if (!Fn)
+        Fn = N;
+    } else if (isa<TypedefNameDecl>(N)) {
+      if (!Alias)
+        Alias = N;
+    } else if (isa<VarDecl, FieldDecl>(N)) {
+      if (!Var)
+        Var = N;
+    } else if (isa<NamespaceDecl, NamespaceAliasDecl>(N)) {
+      if (!Namespace)
+        Namespace = N;
+    } else if (isa<UsingDecl, UsingPackDecl>(N)) {
+      NoEntity = 0;
+    } else if (isa<UsingDirectiveDecl>(N)) {
+      NoEntity = 1;
+    } else if (isa<UsingEnumDecl>(N)) {
+      NoEntity = 2;
+    } else if (isa<StaticAssertDecl>(N)) {
+      NoEntity = 4;
+    } else if (isa<FriendDecl>(N)) {
+      Unsupported = "on friend declarations";
+    }
+  }
+  for (Decl *Found : {Template, Class, Enum, Fn, Alias, Var, Namespace})
+    if (Found)
+      return Found;
+  if (D.Decorators.empty())
+    return nullptr;
+  if (Unsupported)
+    P.Diag(D.AtLoc, diag::err_ti_decorator_unsupported) << Unsupported;
+  else if (NoEntity >= 0)
+    P.Diag(D.AtLoc, diag::err_ti_decorator_no_entity) << NoEntity;
+  else if (!P.Diags.hasErrorOccurred())
+    P.Diag(D.AtLoc, diag::err_ti_decorator_no_declaration);
+  return nullptr;
+}
+
+void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
+                                                Decl *Entity) {
+  D.Taken = Entity;
+  if (D.Decorators.empty() || Entity->isInvalidDecl())
+    return;
+  // The attribute goes on the declaration itself (the pattern of a
+  // template); Sema runs the decorators on the entity it declares.
+  Decl *Owner = Entity;
+  if (auto *TD = dyn_cast<TemplateDecl>(Owner))
+    if (Decl *Pattern = TD->getTemplatedDecl())
+      Owner = Pattern;
+  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  SD.attach(Owner, D.Decorators, D.AtLoc, D.PerSpecialization);
+  if (D.PerSpecialization) {
+    P.Diag(D.AtLoc, diag::err_ti_decorator_unsupported)
+        << "after a template-head or in a templated entity";
+    return;
+  }
+  SemaDecorator::RunContext Ctx;
+  SD.run(Owner, Ctx);
+}
+
+//===----------------------------------------------------------------------===//
+// Hooks
+//===----------------------------------------------------------------------===//
+
+void TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl) {
+  DecoratedDeclaration *D = PendingDecorated;
+  if (!D || D->Taken || !FnDecl)
+    return;
+  takeAndRunDecorators(*D, FnDecl);
+}
+
+void TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
+  DecoratedDeclaration *D = PendingDecorated;
+  if (!D || D->Taken || !ThisDecl)
+    return;
+  auto *VD = dyn_cast<VarDecl>(ThisDecl);
+  if (!VD || isa<ParmVarDecl>(VD))
+    return;
+  Decl *Entity = VD;
+  if (VarTemplateDecl *VT = VD->getDescribedVarTemplate())
+    Entity = VT;
+  takeAndRunDecorators(*D, Entity);
+}
+
+void TokenInjectionParser::onSecondDeclarator(SourceLocation CommaLoc) {
+  DecoratedDeclaration *D = PendingDecorated;
+  if (!D || D->DiagnosedSecondDeclarator || D->Decorators.empty())
+    return;
+  D->DiagnosedSecondDeclarator = true;
+  P.Diag(P.Tok.getLocation(), diag::err_ti_decorated_multiple_declarators);
+}
+
+TokenInjectionParser::ClassBody::ClassBody(TokenInjectionParser &TIP,
+                                           Decl *TagDecl)
+    : TIP(TIP), TagDecl(TagDecl),
+      Saved(std::exchange(TIP.PendingDecorated, nullptr)) {
+  // The class-specifier of a decorated declaration takes its decorators
+  // when its member-specification begins; they run at its '}'.
+  if (Saved && !Saved->Taken && TagDecl && !TagDecl->isInvalidDecl()) {
+    Saved->Taken = TagDecl;
+    Took = Saved;
+  }
+}
+
+void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
+  if (!Took || Took->Decorators.empty() || TagDecl->isInvalidDecl())
+    return;
+  Parser &P = TIP.P;
+  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  SD.attach(TagDecl, Took->Decorators, Took->AtLoc, Took->PerSpecialization);
+  if (Took->PerSpecialization) {
+    P.Diag(Took->AtLoc, diag::err_ti_decorator_unsupported)
+        << "after a template-head or in a templated entity";
+    return;
+  }
+  SemaDecorator::RunContext Ctx;
+  Ctx.AtClassEnd = true;
+  Ctx.Access = AS;
+  SD.run(TagDecl, Ctx);
+}
+
+TokenInjectionParser::ClassBody::~ClassBody() {
+  TIP.PendingDecorated = Saved;
+}

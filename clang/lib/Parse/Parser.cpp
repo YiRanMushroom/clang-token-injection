@@ -759,6 +759,12 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
       TokenInjectionParser::MacroCallSite::Declaration))
     ;
 
+  // Decorators '@d declaration' (T4-DEC): pending until the declaration
+  // takes them or ends.
+  std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
+  if (TokenInjection->atDecorator())
+    Decorated.emplace(*TokenInjection, TokenInjectionParser::DecoratorSite::Namespace, Attrs);
+
   Decl *SingleDecl = nullptr;
   switch (Tok.getKind()) {
   case tok::annot_pragma_vis:
@@ -1416,6 +1422,10 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
   if (LateParsedAttrs)
     ParseLexedAttributeList(*LateParsedAttrs, Res, /*EnterScope=*/false,
                             /*OnDefinition=*/true);
+
+  // The decorators of the declaration run before the body (T4-DEC).
+  if (getLangOpts().Decorators)
+    TokenInjection->onFunctionBodyStart(Res);
 
   if (SkipFunctionBodies && (!Res || Actions.canSkipFunctionBody(Res)) &&
       trySkippingFunctionBody()) {

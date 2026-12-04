@@ -656,41 +656,136 @@ static bool needsSpace(const Token &Prev, StringRef P, const Token &Cur,
   return textsMerge(P, C);
 }
 
-/// Prints \p Toks; \p Spell gives the text of each token.
+/// Prints \p Toks; \p Spell(T, Mark) gives the text of each token, and in
+/// \p Mark a comment printed after it (not taken into account for the
+/// spacing). \p Lines: line breaks and indentation as
+/// TokenSequence::PrintLines describes.
 template <class SpellFn>
 static void printTokens(raw_ostream &OS, ArrayRef<Token> Toks,
-                        bool SpaceAnnotations, SpellFn Spell) {
+                        bool SpaceAnnotations, bool Lines, SpellFn Spell) {
+  // The open braces: a block, a braced list or an empty block.
+  enum BraceKind { Block, List, Empty };
+  SmallVector<BraceKind, 16> Braces;
+  unsigned Depth = 0;   // open blocks
+  unsigned Nesting = 0; // open parentheses and brackets
+  bool LineStart = true;
+  auto EndLine = [&] {
+    if (!LineStart)
+      OS << '\n';
+    LineStart = true;
+  };
   const Token *Prev = nullptr;
   std::string PrevText;
-  for (const Token &T : Toks) {
-    std::string Text = Spell(T);
-    if (Prev && ((SpaceAnnotations &&
-                  (Prev->isAnnotation() || T.isAnnotation())) ||
-                 needsSpace(*Prev, PrevText, T, Text)))
+  for (size_t I = 0, N = Toks.size(); I != N; ++I) {
+    const Token &T = Toks[I];
+    tok::TokenKind Next = I + 1 != N ? Toks[I + 1].getKind() : tok::eof;
+    bool InList = !Braces.empty() && Braces.back() == List;
+    // A closing brace: the end of what its opening brace began. A block's
+    // closing brace goes on a line of its own, one level out.
+    bool ClosesBlock = false;
+    if (T.is(tok::r_brace) && !Braces.empty()) {
+      BraceKind K = Braces.pop_back_val();
+      ClosesBlock = K != List;
+      if (Lines && K == Block) {
+        if (Depth)
+          --Depth;
+        EndLine();
+      }
+    }
+
+    std::string Mark;
+    std::string Text = Spell(T, Mark);
+    if (Lines && LineStart) {
+      OS.indent(2 * Depth);
+    } else if (Prev && ((SpaceAnnotations &&
+                         (Prev->isAnnotation() || T.isAnnotation())) ||
+                        needsSpace(*Prev, PrevText, T, Text))) {
       OS << ' ';
-    OS << Text;
+    }
+    OS << Text << Mark;
+    LineStart = false;
+
+    switch (T.getKind()) {
+    case tok::l_paren:
+    case tok::l_square:
+      ++Nesting;
+      break;
+    case tok::r_paren:
+    case tok::r_square:
+      if (Nesting)
+        --Nesting;
+      break;
+    case tok::l_brace: {
+      bool IsList = Nesting || InList ||
+                    (Prev && Prev->isOneOf(tok::equal, tok::comma,
+                                           tok::l_paren, tok::l_square,
+                                           tok::kw_return));
+      BraceKind K = IsList ? List : Next == tok::r_brace ? Empty : Block;
+      Braces.push_back(K);
+      if (Lines && K == Block) {
+        ++Depth;
+        EndLine();
+      }
+      break;
+    }
+    case tok::r_brace:
+      if (Lines && ClosesBlock &&
+          !llvm::is_contained({tok::semi, tok::comma, tok::r_paren}, Next))
+        EndLine();
+      break;
+    case tok::semi:
+      if (Lines && !Nesting && !InList)
+        EndLine();
+      break;
+    case tok::colon:
+      // After an access label.
+      if (Lines && Prev &&
+          Prev->isOneOf(tok::kw_public, tok::kw_protected, tok::kw_private))
+        EndLine();
+      break;
+    default:
+      break;
+    }
     Prev = &T;
     PrevText = std::move(Text);
   }
 }
 
 void TokenSequence::print(raw_ostream &OS) const {
-  printTokens(OS, tokens(), /*SpaceAnnotations=*/true, [](const Token &T) {
-    if (T.isAnnotation())
-      return ("<" + Twine(tok::getTokenName(T.getKind())) + ">").str();
-    return spelling(T).str();
-  });
+  printTokens(OS, tokens(), /*SpaceAnnotations=*/true, /*Lines=*/false,
+              [](const Token &T, std::string &) {
+                if (T.isAnnotation())
+                  return ("<" + Twine(tok::getTokenName(T.getKind())) + ">")
+                      .str();
+                return spelling(T).str();
+              });
 }
 
 void TokenSequence::print(raw_ostream &OS, const ASTContext &C) const {
-  printTokens(OS, tokens(), /*SpaceAnnotations=*/false, [&](const Token &T) {
+  print(OS, C, 0);
+}
+
+void TokenSequence::print(raw_ostream &OS, const ASTContext &C,
+                          unsigned Flags) const {
+  bool Marks = Flags & PrintMarks;
+  printTokens(OS, tokens(), /*SpaceAnnotations=*/false, Flags & PrintLines,
+              [&](const Token &T, std::string &Mark) {
     std::string Text;
     llvm::raw_string_ostream TOS(Text);
     if (const ConstantExpr *CE = getBoundValue(T)) {
       APValue V = CE->getAPValueResult();
       QualType Ty = CE->getType();
+      if (Marks && (V.isInt() || V.isFloat() || V.isStruct() ||
+                    V.isUnion() || V.isArray()))
+        Mark = " /*value*/";
       if (V.isReflection()) {
         V.getReflection().print(TOS, C);
+        if (Marks) {
+          // The entity, without the ^^.
+          if (StringRef(Text).starts_with("^^"))
+            Text.erase(0, 2);
+          Mark = " /*entity*/";
+        }
       } else if (V.isFloat()) {
         // As GCC: 1.5e+0, 1.5e+0f.
         printFloatLikeGCC(TOS, V.getFloat());

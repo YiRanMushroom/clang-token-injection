@@ -4619,6 +4619,9 @@ LexStart:
         }
       }
       return true;
+    } else if (LangOpts.Decorators) {
+      // Decorators '@d declaration' (token injection; never with Objective-C).
+      Kind = tok::at;
     } else
       Kind = tok::unknown;
     break;

@@ -29,9 +29,8 @@ namespace sema {
 
 class EvalProxy : public clang::SemaProxy {
 public:
-  /// \p Block is the consteval block being evaluated, if any.
-  explicit EvalProxy(clang::Sema &SemaRef,
-                     const ConstevalBlockDecl *Block = nullptr);
+  /// \p Source is what is being evaluated, if it may queue injections.
+  explicit EvalProxy(clang::Sema &SemaRef, InjectionSource Source = {});
   ~EvalProxy() override;
 
   void instantiateFunctionDefinition(SourceLocation PointOfInstantiation,
@@ -49,13 +48,11 @@ public:
   /// knows the success criterion of its evaluation.
   void commitEffects() { CommitEffects = true; }
 
-  const ConstevalBlockDecl *getConstevalBlock() const override {
-    return Block;
-  }
+  InjectionSource getInjectionSource() const override { return Source; }
 
 private:
   Sema &SemaRef;
-  const ConstevalBlockDecl *Block;
+  InjectionSource Source;
 
   /// The depth of the frame of this evaluation in the effect journal, opened
   /// by the constructor when token injection is on.

@@ -38,6 +38,7 @@
 #include "clang/AST/DeclFriend.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticSema.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
@@ -313,7 +314,14 @@ const TokenSequence *SemaTokenInjection::ActOnSequenceVariable(
     CXXScopeSpec &SS, VarDecl *Var, SourceLocation NameLoc, SourceRange Site) {
   // Reported also in a tentative analysis, as for a macro call.
   Sema::NonSFINAEContext Reported(SemaRef);
-  return evaluateSequenceVariable(SemaRef, Var, NameLoc, Site);
+  const TokenSequence *Expansion =
+      evaluateSequenceVariable(SemaRef, Var, NameLoc, Site);
+  // The expansion log (GCC "macro:variable").
+  if (TokenInjectionDump *Dump = getInjectionDump(); Dump && Expansion)
+    Dump->record(Dump->levelOf(NameLoc), "macro:variable",
+                 Var->getQualifiedNameAsString(), /*Target=*/"", NameLoc,
+                 /*Extra=*/"", Expansion);
+  return Expansion;
 }
 
 SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
@@ -391,8 +399,10 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
       S.BuildCallExpr(Sc, Fn.get(), NameLoc, CallArgs, Site.getEnd());
   if (Call.isInvalid() || Call.get()->containsErrors())
     return {};
+  const FunctionDecl *Macro = nullptr;
   if (const auto *CE = dyn_cast<CallExpr>(Call.get()->IgnoreImplicit())) {
     const FunctionDecl *FD = CE->getDirectCallee();
+    Macro = FD;
     if (FD && !FD->isConsteval()) {
       Diag(NameLoc, diag::err_ti_macro_not_consteval) << FD;
       Diag(FD->getLocation(), diag::note_declared_at);
@@ -416,8 +426,16 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   // std::meta::macro_receiver_is_arrow() answers for this call while it is
   // evaluated (also in default arguments of the macro).
   MacroCallArrows.push_back(Receiver && Receiver->IsArrow);
+  // The expansion log: what the evaluation does is one level deeper than the
+  // macro's record, which follows it.
+  TokenInjectionDump *Dump = getInjectionDump();
+  unsigned DumpLevel = Dump ? Dump->levelOf(NameLoc) : 0;
+  if (Dump)
+    Dump->pushEvaluation(DumpLevel + 1);
   sema::MandatedEvaluation Result =
       sema::evaluateMandated(S, Conv.get(), ConstantExprKind::Normal, Opts);
+  if (Dump)
+    Dump->popEvaluation();
   MacroCallArrows.pop_back();
   if (!Result.EffectsKept) {
     if (Result.isConstant()) {
@@ -429,5 +447,11 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     }
     return {};
   }
-  return {tokenSequenceOf(Result.Val), /*KeepsReceiver=*/false};
+  const TokenSequence *Expansion = tokenSequenceOf(Result.Val);
+  if (Dump)
+    Dump->record(DumpLevel, Receiver ? "macro:receiver" : "macro:raw",
+                 Macro ? Macro->getQualifiedNameAsString()
+                       : Name->getName().str(),
+                 /*Target=*/"", NameLoc, /*Extra=*/"", Expansion);
+  return {Expansion, /*KeepsReceiver=*/false};
 }

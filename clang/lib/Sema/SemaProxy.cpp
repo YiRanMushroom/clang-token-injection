@@ -23,8 +23,8 @@
 namespace clang {
 namespace sema {
 
-EvalProxy::EvalProxy(clang::Sema &SemaRef, const ConstevalBlockDecl *Block)
-    : SemaRef(SemaRef), Block(Block) {
+EvalProxy::EvalProxy(clang::Sema &SemaRef, InjectionSource Source)
+    : SemaRef(SemaRef), Source(Source) {
   if (SemaRef.getLangOpts().TokenInjection)
     EffectFrame = SemaRef.TokenInjection().getEffectJournal().openFrame();
 }
@@ -55,7 +55,7 @@ MandatedEvaluation evaluateMandated(
   Expr::EvalResult Eval;
   Eval.Diag = &R.Notes;
   Eval.ExtendedDiag = Opts.ExtendedNotes;
-  EvalProxy SProxy(S, Opts.Block);
+  EvalProxy SProxy(S, Opts.Source);
   R.Evaluated = Evaluate(Eval, SProxy);
   R.Val = std::move(Eval.Val);
   R.HasSideEffects = Eval.HasSideEffects;
