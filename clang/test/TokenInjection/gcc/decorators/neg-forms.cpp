@@ -72,7 +72,7 @@ template <class T> struct Enclosing {
 };
 template <class T>
 T in_template(T t) {
-  @one_int struct Local { };                    // expected-note {{sorry, unimplemented}}
+  @one_int struct Local { };                    // expected-error {{decorators in a templated entity are not implemented yet}} clang: an error, GCC: sorry
   return t;
 }
 

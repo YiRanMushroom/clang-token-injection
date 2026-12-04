@@ -53,7 +53,7 @@ namespace N { int x; }
 template <class T> @keeps struct T1 { };
 template <class T> struct T2 {
   @keeps int m;
-  @keeps struct In { }; // expected-error {{decorators after a template-head or in a templated entity are not implemented yet}}
+  @keeps struct In { }; // expected-error {{decorators on this member of a class template are not implemented yet}}
 };
 T1<int> t1;
 T2<int> t2;
