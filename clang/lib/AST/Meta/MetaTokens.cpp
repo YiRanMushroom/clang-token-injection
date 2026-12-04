@@ -631,58 +631,14 @@ static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 // __builtin_ti_token_text
 //===----------------------------------------------------------------------===//
 
-/// The text of one token for pretty_string_of: an entity token as ^^ and the
-/// entity, a value token as its value followed by a comment.
-static std::string prettyToken(const ASTContext &C, const Token &T) {
-  std::string Text;
-  llvm::raw_string_ostream OS(Text);
-  if (const ConstantExpr *CE = TokenSequence::getBoundValue(T)) {
-    APValue V = CE->getAPValueResult();
-    if (V.isReflection()) {
-      V.getReflection().print(OS, C);
-    } else {
-      V.printPretty(OS, C, CE->getType());
-      OS << " /*value*/";
-    }
-  } else if (T.isAnnotation()) {
-    OS << '<' << tok::getTokenName(T.getKind()) << '>';
-  } else {
-    OS << TokenSequence::spelling(T);
-  }
-  return Text;
-}
-
-/// pretty_string_of: one line per statement or declaration (after ';', '{'
-/// and '}'), indented by two spaces per brace level, tokens separated by
-/// single spaces.
+/// pretty_string_of: the text of the dumps (lines, indentation, entity and
+/// value tokens marked), without a final line break.
 static std::string prettyString(const ASTContext &C, const TokenSequence &S) {
   std::string Out;
-  unsigned Depth = 0;
-  bool LineStart = true;
-  auto NewLine = [&] {
-    if (!LineStart)
-      Out += '\n';
-    LineStart = true;
-  };
-  for (const Token &T : S.tokens()) {
-    if (T.is(tok::r_brace)) {
-      NewLine();
-      if (Depth)
-        --Depth;
-    }
-    if (LineStart)
-      Out.append(2 * Depth, ' ');
-    else
-      Out += ' ';
-    Out += prettyToken(C, T);
-    LineStart = false;
-    if (T.is(tok::l_brace)) {
-      ++Depth;
-      NewLine();
-    } else if (T.isOneOf(tok::semi, tok::r_brace)) {
-      NewLine();
-    }
-  }
+  llvm::raw_string_ostream OS(Out);
+  S.print(OS, C, TokenSequence::PrintLines | TokenSequence::PrintMarks);
+  while (!Out.empty() && Out.back() == '\n')
+    Out.pop_back();
   return Out;
 }
 
