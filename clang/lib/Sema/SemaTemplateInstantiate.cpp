@@ -2277,14 +2277,23 @@ TemplateInstantiator::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
 
 ExprResult
 TemplateInstantiator::TransformInjectedTokensExpr(InjectedTokensExpr *E) {
-  if (SemaRef.CurContext->isDependentContext())
+  // The call waits while an argument for a template parameter visible to it
+  // is not known: in a context that stays dependent, unless every level of
+  // template parameters it sees is substituted by non-dependent arguments
+  // (the declaration of a function template specialization, whose type is
+  // substituted in the context of the template).
+  InjectionSite Site =
+      mapInjectionSite(E->getPlaceholder(), /*AsTemplateCode=*/true);
+  if (SemaRef.CurContext->isDependentContext() &&
+      (TemplateArgs.getNumRetainedOuterLevels() != 0 ||
+       TemplateArgs.getNumLevels() < Site.TemplateDepth ||
+       TemplateArgs.isAnyArgInstantiationDependent()))
     return inherited::TransformInjectedTokensExpr(E);
   // The call is code of the template, parsed where it stands and
   // substituted (an element of a pack included, in an expansion).
   ExprResult Pattern =
       SemaRef.TokenInjection().ParseTemplateCodeAtInstantiation(
-          E, mapInjectionSite(E->getPlaceholder(), /*AsTemplateCode=*/true),
-          TemplateArgs);
+          E, Site, TemplateArgs);
   if (!Pattern.isUsable())
     return ExprError();
   return TransformExpr(Pattern.get());
