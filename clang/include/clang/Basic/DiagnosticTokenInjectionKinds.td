@@ -59,6 +59,9 @@ def note_ti_set_initializer_not_inline : Note<
   "%0 is not open: it is declared in its class without 'inline', so an "
   "initializer belongs to its definition outside the class (decorate that "
   "one)">;
+def note_ti_set_initializer_spec_param : Note<
+  "'set_initializer' on a parameter of the specialization %0 is not "
+  "supported (its default arguments are those of its template)">;
 def note_ti_self_edit_not_own : Note<
   "'%0' can change only the declaration being decorated, while its "
   "decorators run">;

@@ -34,8 +34,10 @@
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaSwift.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/TimeProfiler.h"
 #include <optional>
@@ -6096,6 +6098,17 @@ void Sema::InstantiateFunctionDefinition(SourceLocation PointOfInstantiation,
     Function = const_cast<FunctionDecl*>(ExistingDefn);
   }
 
+  // Token injection (T4-SPEC): the decorators of a function template
+  // specialization run before its definition is instantiated; a body that a
+  // decorator of the specialization gave it (std::meta::set_body) replaces
+  // the template's.
+  if (getLangOpts().Decorators) {
+    SemaDecorator &SD = TokenInjection().decorators();
+    SD.specializationUsed(Function);
+    if (SD.defineSpecializationFromSetBody(Function))
+      return;
+  }
+
 #ifndef NDEBUG
   RecursiveInstGuard AlreadyInstantiating(*this, Function,
                                           RecursiveInstGuard::Kind::Template);
@@ -6779,6 +6792,26 @@ void Sema::InstantiateVariableInitializer(
   // Set DeclForInitializer for this variable so DiagIfReachable can properly
   // suppress runtime diagnostics for constexpr/static member variables
   currentEvaluationContext().DeclForInitializer = Var;
+
+  // Token injection (T4-SPEC): the decorators of a variable template
+  // specialization or of a static data member of a class template
+  // specialization run before its initializer is instantiated; an
+  // initializer that one of them gave it replaces the template's. What waits
+  // for the declaration (define_outside, on_finalize) runs after the
+  // initializer.
+  SemaDecorator *Decorators =
+      getLangOpts().Decorators ? &TokenInjection().decorators() : nullptr;
+  if (Decorators)
+    Decorators->hold();
+  llvm::scope_exit FlushDecorated([Decorators] {
+    if (Decorators) {
+      Decorators->release();
+      Decorators->flushFinal();
+    }
+  });
+  if (Decorators &&
+      Decorators->initializeSpecialization(Var, OldVar, TemplateArgs))
+    return;
 
   if (OldVar->getInit()) {
     // Instantiate the initializer.

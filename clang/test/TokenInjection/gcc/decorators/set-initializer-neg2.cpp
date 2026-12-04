@@ -11,9 +11,7 @@
 // "missing default argument on parameter", "default argument given for
 // parameter N" as "redefinition of default argument", and diagnoses the
 // constexpr member left without initializer as not initialized by a constant
-// expression (C++17: the in-class declaration is a definition). Decorators
-// after a template-head or in a templated entity are T4-SPEC: refused until
-// then, so the per-specialization default argument errors do not occur.
+// expression (C++17: the in-class declaration is a definition).
 
 #include <meta>
 
@@ -130,11 +128,11 @@ consteval {	// expected-error {{could not evaluate consteval block}}
 }
 
 // Per-specialization default arguments: not supported.
-template <class T> @spec_arg T g(T a) { return a; }	// expected-error {{decorators after a template-head or in a templated entity are not implemented yet}}
+template <class T> @spec_arg T g(T a) { return a; }	// expected-error {{the call of the decorator is not a constant expression}} expected-note@*:* {{on a parameter of the specialization}}
 int gi = g(1);
 template <class T>
 struct C {
-  @spec_arg void m(int a) { }	// expected-error {{decorators after a template-head or in a templated entity are not implemented yet}}
+  @spec_arg void m(int a) { }	// expected-error {{the call of the decorator is not a constant expression}} expected-note@*:* {{on a parameter of the specialization}}
 };
 C<int> ci;
 

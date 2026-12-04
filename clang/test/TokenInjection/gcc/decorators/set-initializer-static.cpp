@@ -11,8 +11,6 @@
 // without an initializer gets one; a decorated out-of-class definition of
 // a static data member is decorated like a namespace-scope variable.
 
-// clang: decorators after a template-head or in a templated entity (w2, C)
-// are T4-SPEC; until then they are refused, so those parts are left out.
 
 #include <meta>
 #include <string>
@@ -92,7 +90,7 @@ struct S {
   @five static constexpr int c;
   @keep_it static inline int z;
   @five template <class U> static inline U w;
-  // clang: T4-SPEC: template <class U> @five static inline U w2;
+  template <class U> @five static inline U w2;
   // Defined outside the class.
   static int d;
   static int e;
@@ -111,7 +109,10 @@ const int S::declared_only = 6;
 @paren int S::e;
 static_assert(S::c == 5);
 
-// clang: T4-SPEC: template <class T> struct C { @five static inline T y; };
+template <class T>
+struct C {
+  @five static inline T y;
+};
 
 static_assert(S::n == 84);
 static_assert(S::k == 2);
@@ -134,6 +135,6 @@ int main() {
     __builtin_abort();
   if (S::x != 5 || S::z != 0 || S::d != 5 || S::e != 6)
     __builtin_abort();
-  if (S::w<int> != 5) // clang: T4-SPEC: S::w2<long>, C<int>::y
+  if (S::w<int> != 5 || S::w2<long> != 5 || C<int>::y != 5)
     __builtin_abort();
 }

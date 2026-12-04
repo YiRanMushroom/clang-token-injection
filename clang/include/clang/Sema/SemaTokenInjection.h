@@ -500,6 +500,24 @@ public:
   /// names of the template parameters to the arguments. Null otherwise.
   const InjectionSite *getInstantiationSite(const CXXRecordDecl *RD);
 
+  /// The site of code given to a specialization (T4-SPEC: std::meta::set_body
+  /// and set_initializer by a decorator that runs per specialization), in
+  /// \p Context, at \p Loc: one frame that binds the names of the template
+  /// parameters of \p Pattern and of the templates enclosing it to their
+  /// arguments \p Args, as for the site of a class template specialization.
+  InjectionSite
+  makeSpecializationSite(const Decl *Pattern, DeclContext *Context,
+                         const MultiLevelTemplateArgumentList &Args,
+                         SourceLocation Loc);
+
+  /// T4-SPEC (add_members from a decorator that runs per specialization):
+  /// parses \p Seq, injected at \p Site, as members of the class template
+  /// specialization \p RD if it is being instantiated (its innermost
+  /// instantiation scope), as the tokens a consteval block of its pattern
+  /// injects. False (nothing done) if \p RD is not being instantiated.
+  bool injectIntoInstantiatedClass(const CXXRecordDecl *RD,
+                                   const TokenSequence *Seq, SourceRange Site);
+
   /// immediate_injection of \p Seq at \p Site from the evaluation of
   /// \p Block: if \p Block is being instantiated, parses \p Seq into its
   /// instantiation scope and returns true.

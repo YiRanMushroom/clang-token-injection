@@ -1015,16 +1015,21 @@ def TIConstantValue : InheritableParamAttr {
 // function and a token sequence literal of its arguments (an entry of type
 // std::meta::token_sequence is never a decorator); it is expanded when the
 // decorators run (SemaDecorator.h). PerSpecialization: written after a
-// template-head or on a member of
-// a templated entity, so they run on each specialization (T4-SPEC), which
-// substitutes them from the pattern's attribute itself: the attribute is not
-// copied by template instantiation (a decorator written before a
-// template-head runs once, on the template). Not inherited: decorators
-// belong to one declaration, not to its redeclarations.
+// template-head or on a member of a templated entity, so they run on each
+// specialization (T4-SPEC), which substitutes them from the pattern's
+// attribute itself: the attribute is not copied by template instantiation (a
+// decorator written before a template-head runs once, on the template).
+// AfterTemplateHead: written after the template-head of the declaration's
+// own template: they run on each specialization of that template (a member
+// function or variable template of a class template: on each specialization
+// of the member template, not when the class is instantiated). Not
+// inherited: decorators belong to one declaration, not to its
+// redeclarations.
 def TIDecorators : Attr {
   let Spellings = [];
   let Args = [VariadicExprArgument<"Decorators">,
-              BoolArgument<"PerSpecialization">];
+              BoolArgument<"PerSpecialization">,
+              BoolArgument<"AfterTemplateHead">];
   let Clone = 0;
   let SemaHandler = 0;
   let Documentation = [InternalOnly];

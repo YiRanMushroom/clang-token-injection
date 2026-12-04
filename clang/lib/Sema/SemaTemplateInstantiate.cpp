@@ -33,6 +33,7 @@
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaConcept.h"
 #include "clang/Sema/SemaOpenEntity.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/Template.h"
@@ -4093,6 +4094,9 @@ bool Sema::InstantiateClassImpl(
   Instantiator.enableLateAttributeInstantiation(&LateAttrs);
 
   bool MightHaveConstexprVirtualFunctions = false;
+  // Token injection (T4-SPEC): the members whose decorators run on each
+  // specialization, with their instantiations.
+  SmallVector<std::pair<Decl *, Decl *>, 2> DecoratedMembers;
   for (auto *Member : Pattern->decls()) {
     // Don't instantiate members not belonging in this semantic context.
     // e.g. for:
@@ -4127,6 +4131,9 @@ bool Sema::InstantiateClassImpl(
     Decl *NewMember = Instantiator.Visit(Member);
     if (InjectionScope)
       InjectionScope->noteInstantiatedMember(Member, NewMember);
+    if (getLangOpts().Decorators &&
+        SemaDecorator::atClassInstantiation(Member))
+      DecoratedMembers.emplace_back(Member, NewMember);
     if (NewMember) {
       if (FieldDecl *Field = dyn_cast<FieldDecl>(NewMember)) {
         Fields.push_back(Field);
@@ -4167,6 +4174,13 @@ bool Sema::InstantiateClassImpl(
       // For now, we expect to skip some members that we can't yet handle.
     }
   }
+
+  // Token injection (T4-SPEC): on the open specialization, the decorators of
+  // its members and its own that run per specialization, then its work
+  // queue.
+  if (getLangOpts().Decorators)
+    TokenInjection().decorators().runAtClassInstantiation(
+        Instantiation, Pattern, DecoratedMembers, TemplateArgs);
 
   // Finish checking fields.
   ActOnFields(nullptr, Instantiation->getLocation(), Instantiation, Fields,
@@ -4249,6 +4263,11 @@ bool Sema::InstantiateClassImpl(
 
   Consumer.HandleTagDeclDefinition(Instantiation);
 
+  // Token injection (T4-SPEC): what the decorators of the specialization
+  // left for its complete class (on_finalize, define_outside).
+  if (getLangOpts().Decorators)
+    TokenInjection().decorators().flushFinal();
+
   return Instantiation->isInvalidDecl();
 }
 
@@ -4310,6 +4329,13 @@ bool Sema::InstantiateEnum(SourceLocation PointOfInstantiation,
 bool Sema::InstantiateInClassInitializer(
     SourceLocation PointOfInstantiation, FieldDecl *Instantiation,
     FieldDecl *Pattern, const MultiLevelTemplateArgumentList &TemplateArgs) {
+  // Token injection (T4-SPEC): a default member initializer that a decorator
+  // of the specialization's member gave it replaces the template's.
+  if (getLangOpts().Decorators &&
+      TokenInjection().decorators().initializeFieldSpecialization(
+          Instantiation, Pattern, TemplateArgs))
+    return Instantiation->isInvalidDecl();
+
   // If there is no initializer, we don't need to do anything.
   if (!Pattern->hasInClassInitializer())
     return false;

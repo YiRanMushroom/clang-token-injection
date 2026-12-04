@@ -757,6 +757,11 @@ private:
   void parseFunctionBody(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                          const InjectionContext &Ctx,
                          bool ReachConsumerWithEnclosing);
+  /// InjectedPosition::Initializer for the non-static data member \p Field
+  /// of a class template specialization (T4-SPEC): its default member
+  /// initializer.
+  void parseMemberInitializer(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                              const InjectionContext &Ctx, FieldDecl *Field);
   void parseInitializer(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                         const InjectionContext &Ctx,
                         bool ReachConsumerWithEnclosing);
