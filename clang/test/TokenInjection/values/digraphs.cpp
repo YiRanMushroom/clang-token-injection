@@ -2,8 +2,7 @@
 // implementation: '<:' is a different token from '[' (equality), and
 // display_string_of prints it as written. punctuator_of and symbol_of give
 // the primary punctuator. Printed tokens are spaced as GCC spaces them
-// (T1-DIGRAPH); the expected texts are GCC's, except where GCC's text would
-// not lex as the same tokens.
+// (T1-DIGRAPH); the expected texts are GCC's.
 //
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -triple x86_64-unknown-linux-gnu -fsyntax-only -verify %s
 // expected-no-diagnostics
@@ -67,8 +66,13 @@ static_assert(prints(^^{x} + ^^{\(^^int)}, "x ^^int"));
 static_assert(prints(^^{\(^^int)} + ^^{+} + ^^{x}, "^^int+x"));
 static_assert(prints(^^{a and(b)}, "a and(b)"));
 
-// GCC prints these without the space, which would lex differently: '--1',
-// '1.x' (one number), '[:' (a splice).
-static_assert(prints(^^{-} + ^^{\(-1)}, "- -1"));
-static_assert(prints(^^{\(1)} + ^^{.x}, "1 .x"));
-static_assert(prints(tokenize("[") + tokenize(":"), "[ :"));
+// Where GCC's spacing would lex as other tokens ('--1', '1.x' as one number,
+// '[:' a splice), the text is unspecified: display_string_of is debugging
+// output with no re-lex guarantee (user decision 2026-12-02), so either
+// spelling is accepted.
+static_assert(prints(^^{-} + ^^{\(-1)}, "--1") ||
+              prints(^^{-} + ^^{\(-1)}, "- -1"));
+static_assert(prints(^^{\(1)} + ^^{.x}, "1.x") ||
+              prints(^^{\(1)} + ^^{.x}, "1 .x"));
+static_assert(prints(tokenize("[") + tokenize(":"), "[:") ||
+              prints(tokenize("[") + tokenize(":"), "[ :"));
