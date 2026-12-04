@@ -160,13 +160,10 @@ static void instantiateCxx26AnnotationAttr(
   // annotation of this declaration (annotations_of skips such copies).
   if (Annotation->isInherited())
     return;
-  ExprResult Result = S.SubstExpr(Annotation->getArg(), TemplateArgs);
-  if (Result.isInvalid())
-    return;
-  // The checks and the evaluation of a non-dependent annotation.
-  if (CXX26AnnotationAttr *Annot =
-          buildCXX26AnnotationAttr(S, Result.get(), *Annotation))
-    New->addAttr(Annot);
+  SmallVector<const Attr *, 4> Annots;
+  substCXX26Annotation(S, Annotation, TemplateArgs, Annots);
+  for (const Attr *A : Annots)
+    New->addAttr(const_cast<Attr *>(A));
 }
 
 static void instantiateDependentAssumeAlignedAttr(
