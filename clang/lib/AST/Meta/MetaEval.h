@@ -518,6 +518,15 @@ bool gatherMembers(MetaContext &Ctx, ReflectionValue R, MemberQuery Q,
 bool isAccessibleIn(MetaContext &Ctx, ReflectionValue R, ReflectionValue Scope,
                     ReflectionValue Designating, bool &Accessible);
 
+/// Sets \p Scope to the scope of access_context::current() called by the
+/// function whose body contains this builtin call: the closest function,
+/// class or namespace around the caller (MetaContext::getCallingFunction), or
+/// around Sema's current context if there is none; a consteval block is not a
+/// scope of its own. Also the scope of TIN_ACCESS_CURRENT in a native invoke,
+/// where the builtin is the one in std::meta::native_call. Returns false after
+/// failing the evaluation.
+bool getCurrentAccessScope(MetaContext &Ctx, ReflectionValue &Scope);
+
 //===----------------------------------------------------------------------===//
 // G6: substitute, extract and reflect_constant (MetaSubstitute.cpp), also for
 // other groups (the substitute-based type traits of G5)
