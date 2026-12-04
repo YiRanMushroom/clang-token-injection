@@ -291,6 +291,9 @@ public:
   /// The expansion log (-fdump-lang-injection), or null when it is off: the
   /// builtins write their records into it.
   virtual TokenInjectionDump *getInjectionDump() { return nullptr; }
+  /// The final class definitions (-fdump-lang-class-final), or null when
+  /// the dump is off: the builtins note their edits in it.
+  virtual TokenInjectionDump *getClassFinalDump() { return nullptr; }
 
   /// \name Edits of entities (T4-ADD)
   ///@{

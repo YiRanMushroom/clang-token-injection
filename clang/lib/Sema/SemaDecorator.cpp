@@ -20,6 +20,7 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/Reflection.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Lex/Preprocessor.h"
@@ -443,6 +444,10 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
           return;
         break;
       }
+      // -fdump-lang-class-final: what its operations add.
+      TokenInjectionDump::OriginScope Origin(
+          S.TokenInjection().getClassFinalDump(), D, Decorators[I],
+          Decorators[I]->getBeginLoc());
       if (!Apply(Ops))
         break;
     }
@@ -721,6 +726,9 @@ void SemaDecorator::runAtClassInstantiation(
         SmallVector<Operation, 4> Ops;
         if (!Callee || !call(Inst, Inst, Callee, Mode::Queue, Ops))
           continue;
+        // -fdump-lang-class-final: what the operations add.
+        TokenInjectionDump::OriginScope Origin(
+            S.TokenInjection().getClassFinalDump(), Inst, Callee, Loc);
         for (const Operation &Op : Ops)
           if (!applyOpen(Inst, Inst, Op, Mode::Queue, QCtx, Later))
             break;
@@ -929,6 +937,9 @@ void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
       SmallVector<Operation, 4> Ops;
       if (!Callee || !call(RD, Entity, Callee, Mode::Queue, Ops))
         continue;
+      // -fdump-lang-class-final: what the operations add.
+      TokenInjectionDump::OriginScope Origin(
+          S.TokenInjection().getClassFinalDump(), RD, Callee, H.Loc);
       for (Operation &Op : Ops) {
         Op.Site = Op.Site.isValid() ? Op.Site : H.Loc;
         if (!applyOpen(RD, Entity, Op, Mode::Queue, Ctx, Later))

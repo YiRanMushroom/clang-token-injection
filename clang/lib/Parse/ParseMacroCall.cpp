@@ -38,6 +38,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/SpliceSpecifier.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/StmtTokenInjection.h"
@@ -909,6 +910,35 @@ void TokenInjectionParser::logInjectedTokens(ArrayRef<Token> Toks) {
     return;
   unsigned Entry = InjectedLog.size();
   InjectedLog.push_back({SmallVector<Token, 0>(Toks.begin(), Toks.end()), {}});
+  // -fdump-lang-class-final: who made them and where, by the expansion the
+  // newest relocated tokens are in (tokens re-injected from an earlier
+  // expansion keep theirs).
+  if (TokenInjectionDump *Dump =
+          P.Actions.TokenInjection().getClassFinalDump()) {
+    const SourceManager &SM = P.PP.getSourceManager();
+    std::optional<SrcMgr::ExpansionInfo> Newest;
+    SourceLocation::UIntTy NewestOffset = 0;
+    for (const Token &T : Toks) {
+      if (!T.getLocation().isMacroID())
+        continue;
+      const SrcMgr::SLocEntry &E =
+          SM.getSLocEntry(SM.getFileID(T.getLocation()));
+      if (!E.isExpansion() ||
+          E.getExpansion().getKind() == SrcMgr::ExpansionKind::Macro)
+        continue;
+      if (!Newest || E.getOffset() > NewestOffset) {
+        Newest = E.getExpansion();
+        NewestOffset = E.getOffset();
+      }
+    }
+    if (Newest) {
+      TokenInjectionDump::Origin O = Dump->originOf(
+          Newest->getExpansionLocStart(),
+          Newest->getKind() == SrcMgr::ExpansionKind::MacroCall);
+      InjectedLog.back().DumpWho = O.Who;
+      InjectedLog.back().DumpWhere = O.Where;
+    }
+  }
   for (unsigned I = 0, N = Toks.size(); I != N; ++I)
     if (Toks[I].getLocation().isValid())
       InjectedTokenIndex[Toks[I].getLocation().getRawEncoding()].push_back(

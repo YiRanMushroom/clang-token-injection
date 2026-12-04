@@ -28,6 +28,7 @@
 #include "clang/AST/RecordLayout.h"
 #include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/StmtVisitor.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/AST/TypeOrdering.h"
 #include "clang/Basic/AttributeCommonInfo.h"
@@ -7270,6 +7271,12 @@ ReportOverrides(Sema &S, unsigned DiagID, const CXXMethodDecl *MD,
 void Sema::CheckCompletedCXXClass(Scope *S, CXXRecordDecl *Record) {
   if (!Record)
     return;
+
+  // Token injection: -fdump-lang-class-final, the definition of a class that
+  // metaprogramming changed (its decorators and work queue have run).
+  if (getLangOpts().TokenInjection)
+    if (TokenInjectionDump *Dump = TokenInjection().getClassFinalDump())
+      Dump->printClass(Record);
 
   // Token injection: the override and final specifiers of the member
   // functions of an open class, which CheckOverrideControl did not check at

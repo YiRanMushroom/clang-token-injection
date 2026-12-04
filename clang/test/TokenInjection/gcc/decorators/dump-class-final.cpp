@@ -2,7 +2,8 @@
 // DG2LIT-MANUAL: dg-final scan-lang-dump (dump/assembler scan)
 // DG2LIT-MANUAL: dg-final scan-lang-dump-not (dump/assembler scan)
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note -fdump-lang-class-final=%t.class-final %s
+// RUN: FileCheck %s --input-file=%t.class-final --strict-whitespace --match-full-lines
 // expected-no-diagnostics
 // -fdump-lang-class-final (IMPLEMENTATION_NOTES, "Dumps"): the definition
 // of every class that metaprogramming changed, printed when it is
@@ -87,3 +88,38 @@ struct E {
 // dg2lit: was { dg-final { scan-lang-dump {\ntemplate<> struct Box<int> \{\n  int w;\n  int extra = 5;  // added by extra at [^\n]*:67\n\};\n} "class-final" } }
 // dg2lit: was { dg-final { scan-lang-dump {\ntemplate<> struct Wrap<long int> \{\n  long int t;\n  void f\(\);\n  int extra = 5;  // added by extra at [^\n]*:70\n\};\n} "class-final" } }
 // dg2lit: was { dg-final { scan-lang-dump {\nstruct E \{\n  int a;\n  int from_block;  // added by <consteval-block> at [^\n]*:77\n\};\n} "class-final" } }
+
+// The dump (clang prints the type 'long int' as 'long').
+// CHECK:;; -fdump-lang-class-final, format 1
+// CHECK-NEXT:struct {{\[\[}}=7{{\]\]}} D : public Base {  // base Base added by change at {{.*}}dump-class-final.cpp:27
+// CHECK-NEXT:  int x;
+// CHECK-NEXT:  int y;
+// CHECK-NEXT:  int get () const {
+// CHECK-NEXT:    return x;
+// CHECK-NEXT:  }  // added by make_getter at {{.*}}dump-class-final.cpp:56; tag inj108abf0c35a6c4e5
+// CHECK-NEXT:  int f () {
+// CHECK-NEXT:    return 7;
+// CHECK-NEXT:  }  // body set by rebody at {{.*}}dump-class-final.cpp:37
+// CHECK-NEXT:  {{\[\[}}=2{{\]\]}} {{\[\[}}=5{{\]\]}} int m = 99;  // initializer set by reinit at {{.*}}dump-class-final.cpp:44
+// CHECK-NEXT:  int n {{\[\[}}= 3{{\]\]}} = 4;
+// CHECK-NEXT:private:
+// CHECK-NEXT:  int z = [: std::meta::reflect_constant(3) /*entity*/ :];  // added by change at {{.*}}dump-class-final.cpp:53
+// CHECK-NEXT:  using base_t = Base /*entity*/;  // added by change at {{.*}}dump-class-final.cpp:53
+// CHECK-NEXT:  double q;  // added by change at {{.*}}dump-class-final.cpp:53
+// CHECK-NEXT:};
+// CHECK-EMPTY:
+// CHECK-NEXT:template<> struct Box<int> {
+// CHECK-NEXT:  int w;
+// CHECK-NEXT:  int extra = 5;  // added by extra at {{.*}}dump-class-final.cpp:72
+// CHECK-NEXT:};
+// CHECK-EMPTY:
+// CHECK-NEXT:template<> struct Wrap<long> {
+// CHECK-NEXT:  long t;
+// CHECK-NEXT:  void f();
+// CHECK-NEXT:  int extra = 5;  // added by extra at {{.*}}dump-class-final.cpp:75
+// CHECK-NEXT:};
+// CHECK-EMPTY:
+// CHECK-NEXT:struct E {
+// CHECK-NEXT:  int a;
+// CHECK-NEXT:  int from_block;  // added by <consteval-block> at {{.*}}dump-class-final.cpp:82
+// CHECK-NEXT:};

@@ -8,12 +8,14 @@
 //
 // TokenInjectionParser::MemberDeclarationScope: which member-declarations of
 // a class metaprogramming added, and their tokens as written, for the symbol
-// names of added members (T4-HASH, SemaAddedMembers.cpp).
+// names of added members (T4-HASH, SemaAddedMembers.cpp) and the final class
+// definitions (-fdump-lang-class-final, TokenInjectionDump).
 //
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclGroup.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/SemaTokenInjection.h"
 
@@ -21,7 +23,7 @@ using namespace clang;
 
 TokenInjectionParser::MemberDeclarationScope::MemberDeclarationScope(
     TokenInjectionParser &TIP, Decl *TagDecl)
-    : TIP(TIP) {
+    : TIP(TIP), Outer(TIP.InnermostMemberDeclaration) {
   auto *RD = dyn_cast_or_null<CXXRecordDecl>(TagDecl);
   if (!RD || !TIP.P.getLangOpts().TokenInjection || !TIP.LogInjected)
     return;
@@ -30,11 +32,20 @@ TokenInjectionParser::MemberDeclarationScope::MemberDeclarationScope(
   // the one the class is defined in, if any (GCC: the injected buffer, by
   // location discriminator). The members of a class written wholly in
   // injected tokens are written members.
-  First = TIP.P.Tok.getLocation();
-  std::optional<unsigned> Entry = TIP.getInjectedEntry(First);
-  if (!Entry || Entry == TIP.getInjectedEntry(RD->getLocation()))
+  First = DumpFirst = TIP.P.Tok.getLocation();
+  std::optional<unsigned> E = TIP.getInjectedEntry(First);
+  Added = E && E != TIP.getInjectedEntry(RD->getLocation());
+  if (!Added && !TIP.P.Actions.TokenInjection().getClassFinalDump())
     return;
+  if (Added)
+    Entry = *E;
   Class = RD;
+  TIP.InnermostMemberDeclaration = this;
+}
+
+TokenInjectionParser::MemberDeclarationScope::~MemberDeclarationScope() {
+  if (Class)
+    TIP.InnermostMemberDeclaration = Outer;
 }
 
 void TokenInjectionParser::MemberDeclarationScope::finish(DeclGroupRef G) {
@@ -49,6 +60,23 @@ void TokenInjectionParser::MemberDeclarationScope::finish(DeclGroupRef G) {
   SmallVector<Token, 32> Shaped;
   TIP.shapeEntityTokens(Toks, Shaped);
   SmallVector<Decl *, 4> Decls(G.begin(), G.end());
-  TIP.P.Actions.TokenInjection().onAddedMemberDeclaration(Class, Decls,
-                                                          Shaped);
+  SemaTokenInjection &STI = TIP.P.Actions.TokenInjection();
+  std::string Tag;
+  if (Added)
+    Tag = STI.onAddedMemberDeclaration(Class, Decls, Shaped);
+  TokenInjectionDump *Dump = STI.getClassFinalDump();
+  if (!Dump)
+    return;
+  // The dump shows the member-declaration without its decorators.
+  ArrayRef<Token> Written = Shaped;
+  if (DumpFirst != First)
+    while (!Written.empty() && Written.front().getLocation() != DumpFirst)
+      Written = Written.drop_front();
+  TokenInjectionDump::Origin By;
+  if (Added) {
+    const InjectedTokens &E = TIP.InjectedLog[Entry];
+    By.Who = E.DumpWho.empty() ? "<injection>" : E.DumpWho;
+    By.Where = E.DumpWhere.isValid() ? E.DumpWhere : First;
+  }
+  Dump->noteMember(Class, Decls, Written, Added ? &By : nullptr, Tag);
 }

@@ -131,9 +131,10 @@ public:
 
   /// The member-declaration with the tokens \p Toks as written (the pristine
   /// injected tokens) was added to \p Class and declared \p Decls: tags
-  /// what carries the content tag.
-  void onAddedMemberDeclaration(CXXRecordDecl *Class, ArrayRef<Decl *> Decls,
-                                ArrayRef<Token> Toks);
+  /// what carries the content tag, and returns the tag (empty: none).
+  std::string onAddedMemberDeclaration(CXXRecordDecl *Class,
+                                       ArrayRef<Decl *> Decls,
+                                       ArrayRef<Token> Toks);
   /// The content tag of the member-declaration \p Toks ("inj" and the FNV-1a
   /// 64 hash of the canonical spellings of the tokens joined by spaces).
   std::string computeAddedMemberTag(ArrayRef<Token> Toks);

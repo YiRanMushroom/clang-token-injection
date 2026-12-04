@@ -1198,6 +1198,12 @@ const TokenSequence *SemaTokenInjection::evaluateMacroCall(
     return nullptr;
   }
   const TokenSequence *Expansion = tokenSequenceOf(Result.Val);
+  if (TokenInjectionDump *CF = getClassFinalDump())
+    CF->noteInjectionBy(
+        Site.getBegin(),
+        Macro ? TokenInjectionDump::metafunctionName(Macro)
+              : Name.getAsString(),
+        /*Decorated=*/nullptr);
   if (Dump)
     Dump->record(DumpLevel, DumpKind,
                  Macro ? Macro->getQualifiedNameAsString() : Name.getAsString(),

@@ -537,25 +537,39 @@ public:
   /// One member-declaration of the class \p TagDecl
   /// (ParseCXXClassMemberDeclarationWithPragmas), for the symbol names of
   /// added members (T4-HASH, IMPLEMENTATION_NOTES "Symbol names of added
-  /// members"): a member-declaration is added if its first token comes from
-  /// injected tokens (a token sequence, a macro expansion) other than those
-  /// the class is defined in. finish() hands what an added one declared and
-  /// its tokens as written to Sema
-  /// (SemaTokenInjection::onAddedMemberDeclaration).
+  /// members") and the final class definitions (-fdump-lang-class-final,
+  /// T4-DUMP-CLASS): a member-declaration is added if its first token comes
+  /// from injected tokens (a token sequence, a macro expansion) other than
+  /// those the class is defined in. finish() hands what an added one
+  /// declared and its tokens as written to Sema
+  /// (SemaTokenInjection::onAddedMemberDeclaration), and, with the dump on,
+  /// every member-declaration to the dump (TokenInjectionDump::noteMember).
   class MemberDeclarationScope {
   public:
     MemberDeclarationScope(TokenInjectionParser &TIP, Decl *TagDecl);
+    ~MemberDeclarationScope();
     MemberDeclarationScope(const MemberDeclarationScope &) = delete;
     MemberDeclarationScope &operator=(const MemberDeclarationScope &) = delete;
     /// The member-declaration ended, having declared \p G.
     void finish(DeclGroupRef G);
+    /// Decorators written at \p AtLoc ended before the token at \p Next:
+    /// if they begin the member-declaration, its tokens for the dump begin
+    /// at \p Next (DecoratedDeclaration).
+    void decoratorsEnd(SourceLocation AtLoc, SourceLocation Next) {
+      if (AtLoc == First)
+        DumpFirst = Next;
+    }
 
   private:
     TokenInjectionParser &TIP;
-    /// The class, if the member-declaration is added.
+    MemberDeclarationScope *Outer;
+    /// The class, if the member-declaration is added or the dump is on.
     CXXRecordDecl *Class = nullptr;
-    /// Its first token.
-    SourceLocation First;
+    /// Whether it is added, and the entry of InjectedLog it comes from.
+    bool Added = false;
+    unsigned Entry = 0;
+    /// Its first token; the first one after its decorators.
+    SourceLocation First, DumpFirst;
   };
 
   /// Registers that a postfix-expression may start at the current token: in
@@ -955,6 +969,10 @@ private:
   struct InjectedTokens {
     SmallVector<Token, 0> Tokens;
     SourceLocation ReplacedEnd;
+    /// With -fdump-lang-class-final: who made them and where
+    /// (TokenInjectionDump::originOf).
+    std::string DumpWho;
+    SourceLocation DumpWhere;
   };
   /// The injected token sequences, in the order they were read; the source
   /// tokens are those of Sema's TokenRecorder.
@@ -981,6 +999,8 @@ private:
 
   /// The innermost member-declaration being parsed, if any.
   MemberAccessScope *InnermostMemberAccess = nullptr;
+  /// The innermost MemberDeclarationScope that records, if any.
+  MemberDeclarationScope *InnermostMemberDeclaration = nullptr;
 
   /// \name Decorators (ParseDecorator.cpp)
   ///@{

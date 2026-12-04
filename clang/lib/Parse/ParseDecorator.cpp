@@ -258,6 +258,8 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
   // included (std::meta::declaration_tokens_of).
   if (const TokenRecorder *R = P.Actions.TokenInjection().getTokenRecorder())
     FirstToken = R->find(P.Tok.getLocation());
+  if (MemberDeclarationScope *M = TIP.InnermostMemberDeclaration)
+    M->decoratorsEnd(AtLoc, P.Tok.getLocation());
   // Attributes may follow the decorators too.
   P.MaybeParseCXX11Attributes(Attrs);
   Context = P.Actions.CurContext;

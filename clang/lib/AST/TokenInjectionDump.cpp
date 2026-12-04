@@ -13,11 +13,16 @@
 
 #include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclFriend.h"
+#include "clang/AST/DeclTemplate.h"
+#include "clang/AST/ExprCXX.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticFrontend.h"
 #include "clang/Basic/SourceManager.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -29,6 +34,420 @@ TokenInjectionDump::TokenInjectionDump(ASTContext &C,
     : Ctx(C), Owned(std::move(Owned)), OS(OS) {}
 
 TokenInjectionDump::~TokenInjectionDump() { OS->flush(); }
+
+//===----------------------------------------------------------------------===//
+// The final class definitions
+//===----------------------------------------------------------------------===//
+//
+// The GCC fork's IMPLEMENTATION_NOTES, "Final class definitions": for every
+// class that metaprogramming touched, when it is complete, the definition as
+// text: the head (template<> for a specialization, the annotations, the
+// final base clause, a comment per base added), the members in their final
+// order with access labels where the access changes; a member as written
+// (the tokens of its member-declaration), one added with "// added by <who>
+// at <file>:<line>" and its content tag, a replaced body or initializer in
+// its new form; a member without tokens (an instantiated one) as the
+// declaration printer writes it.
+
+struct TokenInjectionDump::MemberRecord {
+  SmallVector<const Decl *, 1> Decls;
+  SmallVector<Token, 0> Toks;
+  bool Added = false;
+  Origin By;
+  std::string Tag;
+};
+
+struct TokenInjectionDump::ClassRecord {
+  SmallVector<std::unique_ptr<MemberRecord>, 0> Members;
+  /// The record of each declaration (key()).
+  llvm::DenseMap<const Decl *, unsigned> ByDecl;
+};
+
+struct TokenInjectionDump::DeclEdits {
+  /// 1: set_body, 2: set_initializer, with the tokens Toks and the comment
+  /// Note.
+  int Replaced = 0;
+  const TokenSequence *Toks = nullptr;
+  std::string Note;
+  /// The annotations changed.
+  bool Annotated = false;
+  /// Of a class: the comments of the bases added.
+  std::string BaseNotes;
+};
+
+const Decl *TokenInjectionDump::key(const Decl *D) {
+  if (const auto *TD = dyn_cast<TemplateDecl>(D))
+    if (const Decl *T = TD->getTemplatedDecl())
+      D = T;
+  return D->getCanonicalDecl();
+}
+
+const TokenInjectionDump::DeclEdits *
+TokenInjectionDump::editsOf(const Decl *D) const {
+  auto It = Edits.find(key(D));
+  return It == Edits.end() ? nullptr : It->second.get();
+}
+
+TokenInjectionDump::DeclEdits &TokenInjectionDump::edits(const Decl *D) {
+  std::unique_ptr<DeclEdits> &E = Edits[key(D)];
+  if (!E)
+    E = std::make_unique<DeclEdits>();
+  return *E;
+}
+
+std::string TokenInjectionDump::where(SourceLocation Loc) const {
+  const SourceManager &SM = Ctx.getSourceManager();
+  PresumedLoc PL = SM.getPresumedLoc(SM.getFileLoc(Loc));
+  if (PL.isInvalid())
+    return "<unknown>";
+  return (Twine(PL.getFilename()) + ":" + Twine(PL.getLine())).str();
+}
+
+std::string TokenInjectionDump::calleeName(const Expr *Callable) {
+  if (!Callable)
+    return "<injection>";
+  const Expr *E = Callable->IgnoreParenImpCasts();
+  if (const auto *CE = dyn_cast<CallExpr>(E))
+    if (const FunctionDecl *FD = CE->getDirectCallee())
+      return metafunctionName(FD);
+  if (const auto *DRE = dyn_cast<DeclRefExpr>(E)) {
+    if (const auto *FD = dyn_cast<FunctionDecl>(DRE->getDecl()))
+      return metafunctionName(FD);
+    return DRE->getDecl()->getQualifiedNameAsString();
+  }
+  if (const auto *OE = dyn_cast<OverloadExpr>(E))
+    return OE->getName().getAsString();
+  return "<decorator>";
+}
+
+void TokenInjectionDump::noteInjectionBy(SourceLocation Site, StringRef Who,
+                                         const Decl *Decorated) {
+  InjectionsBy[Site] = {Who.str(), Decorated};
+}
+
+TokenInjectionDump::OriginScope::OriginScope(TokenInjectionDump *Dump,
+                                             const Decl *Decorated,
+                                             const Expr *Callable,
+                                             SourceLocation Loc)
+    : Dump(Dump) {
+  if (Dump)
+    Dump->Scopes.push_back({{calleeName(Callable), Loc}, Decorated});
+}
+
+TokenInjectionDump::OriginScope::~OriginScope() {
+  if (Dump)
+    Dump->Scopes.pop_back();
+}
+
+TokenInjectionDump::Origin
+TokenInjectionDump::originOf(SourceLocation Site, bool MacroCall) const {
+  auto It = InjectionsBy.find(Site);
+  bool Known = It != InjectionsBy.end();
+  if (MacroCall)
+    return {Known ? It->second.Who : "<injection>", Site};
+  // The operations of a running decorator or hook, what it queued with
+  // queue_injection included (by the caller of queue_injection), are parsed
+  // at the decorator (GCC). A consteval block evaluated meanwhile has its own
+  // sites.
+  if (!Scopes.empty() &&
+      (!Known || It->second.Decorated == Scopes.back().Decorated))
+    return {Known ? It->second.Who : Scopes.back().O.Who,
+            Scopes.back().O.Where};
+  return {Known ? It->second.Who : "<injection>", Site};
+}
+
+void TokenInjectionDump::noteMember(const CXXRecordDecl *Class,
+                                    ArrayRef<Decl *> Decls,
+                                    ArrayRef<Token> Toks, const Origin *Added,
+                                    StringRef Tag) {
+  std::unique_ptr<ClassRecord> &CR = Classes[Class];
+  if (!CR)
+    CR = std::make_unique<ClassRecord>();
+  auto R = std::make_unique<MemberRecord>();
+  R->Toks.assign(Toks.begin(), Toks.end());
+  if (Added) {
+    R->Added = true;
+    R->By = *Added;
+  }
+  R->Tag = Tag.str();
+  unsigned Index = CR->Members.size();
+  for (Decl *D : Decls) {
+    if (!D)
+      continue;
+    R->Decls.push_back(D);
+    CR->ByDecl[key(D)] = Index;
+    // struct N { ... } n; defines N too.
+    if (isa<FieldDecl, VarDecl>(D))
+      if (const TagDecl *TD = cast<ValueDecl>(D)->getType()->getAsTagDecl();
+          TD && TD->isEmbeddedInDeclarator() &&
+          TD->getLexicalDeclContext() == Class)
+        CR->ByDecl.try_emplace(key(TD), Index);
+  }
+  CR->Members.push_back(std::move(R));
+}
+
+void TokenInjectionDump::noteReplaced(const Decl *D, bool Body,
+                                      const TokenSequence *Toks, StringRef Who,
+                                      SourceLocation Where) {
+  DeclEdits &E = edits(D);
+  E.Replaced = Body ? 1 : 2;
+  E.Toks = Toks;
+  E.Note = (Twine(Body ? "body" : "initializer") + " set by " + Who + " at " +
+            where(Where))
+               .str();
+}
+
+void TokenInjectionDump::noteBaseAdded(const CXXRecordDecl *Class,
+                                       const QualType &Base, StringRef Who,
+                                       SourceLocation Where) {
+  DeclEdits &E = edits(Class);
+  PrintingPolicy Policy = Ctx.getPrintingPolicy();
+  Policy.SuppressTagKeyword = true;
+  if (!E.BaseNotes.empty())
+    E.BaseNotes += "; ";
+  E.BaseNotes += "base " + Base.getAsString(Policy) + " added by " +
+                 Who.str() + " at " + where(Where);
+}
+
+void TokenInjectionDump::noteAnnotationsChanged(const Decl *D) {
+  edits(D).Annotated = true;
+}
+
+/// The annotations of \p D as [[=v]] each: after \p Sep, or followed by a
+/// space if \p Sep is empty.
+static void printAnnotations(raw_ostream &Out, const ASTContext &C,
+                             const Decl *D, StringRef Sep) {
+  if (const auto *TD = dyn_cast<TemplateDecl>(D))
+    D = TD->getTemplatedDecl();
+  PrintingPolicy Policy = C.getPrintingPolicy();
+  Policy.SuppressTagKeyword = true;
+  Policy.Bool = true;
+  Policy.FullyQualifiedName = true;
+  Policy.UseEnumeratorsInValues = true;
+  for (const auto *A : D->specific_attrs<CXX26AnnotationAttr>()) {
+    if (A->isRemoved())
+      continue;
+    Out << Sep << "[[=";
+    if (A->getArg()->isValueDependent())
+      A->getArg()->printPretty(Out, nullptr, Policy);
+    else
+      A->getValue().printPretty(Out, Policy, A->getArg()->getType(), &C);
+    Out << "]]";
+    if (Sep.empty())
+      Out << ' ';
+  }
+}
+
+/// Removes the annotations ('[[' '=' ... ']]') from \p Toks.
+static void stripAnnotations(SmallVectorImpl<Token> &Toks) {
+  for (unsigned I = 0; I + 2 < Toks.size();) {
+    if (!Toks[I].is(tok::l_square) || !Toks[I + 1].is(tok::l_square) ||
+        !Toks[I + 2].is(tok::equal)) {
+      ++I;
+      continue;
+    }
+    unsigned Depth = 0, J = I;
+    for (; J != Toks.size(); ++J) {
+      if (Toks[J].is(tok::l_square))
+        ++Depth;
+      else if (Toks[J].is(tok::r_square) && --Depth == 0)
+        break;
+    }
+    if (J == Toks.size())
+      return;
+    Toks.erase(Toks.begin() + I, Toks.begin() + J + 1);
+  }
+}
+
+/// Where the written body (\p Body) or initializer of a declaration begins
+/// in its tokens \p Toks: the first '{', '=', 'try' or ':' (an initializer:
+/// '=' or '{') outside brackets; otherwise at its final ';'.
+static unsigned replacedStart(ArrayRef<Token> Toks, bool Body) {
+  int Depth = 0;
+  for (unsigned I = 0, N = Toks.size(); I != N; ++I) {
+    const Token &T = Toks[I];
+    if (Depth == 0 && (T.isOneOf(tok::l_brace, tok::equal) ||
+                       (Body && T.isOneOf(tok::kw_try, tok::colon))))
+      return I;
+    if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      ++Depth;
+    else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
+      --Depth;
+  }
+  if (!Toks.empty() && Toks.back().is(tok::semi))
+    return Toks.size() - 1;
+  return Toks.size();
+}
+
+void TokenInjectionDump::printMember(raw_ostream &Out, const MemberRecord *R,
+                                     const Decl *D) {
+  const DeclEdits *E = nullptr;
+  if (R) {
+    for (const Decl *M : R->Decls)
+      if ((E = editsOf(M)))
+        break;
+  } else {
+    E = editsOf(D);
+  }
+  bool Annotated = E && E->Annotated;
+  const unsigned Flags =
+      TokenSequence::PrintLines | TokenSequence::PrintMarks;
+  std::string Text;
+  llvm::raw_string_ostream TOS(Text);
+  if (R && !R->Toks.empty()) {
+    SmallVector<Token, 32> Toks(R->Toks.begin(), R->Toks.end());
+    if (Annotated)
+      stripAnnotations(Toks);
+    if (E && E->Replaced) {
+      Toks.resize(replacedStart(Toks, E->Replaced == 1));
+      Toks.append(E->Toks->tokens().begin(), E->Toks->tokens().end());
+      if (E->Replaced == 2) {
+        Token Semi;
+        Semi.startToken();
+        Semi.setKind(tok::semi);
+        Toks.push_back(Semi);
+      }
+    }
+    TokenSequence::create(Ctx, Toks)->print(TOS, Ctx, Flags);
+  } else {
+    // No tokens: the declaration printer's declaration, then the new body
+    // or initializer.
+    PrintingPolicy Policy = Ctx.getPrintingPolicy();
+    Policy.TerseOutput = true;
+    D->print(TOS, Policy);
+    if (E && E->Replaced) {
+      TOS << ' ';
+      E->Toks->print(TOS, Ctx, Flags);
+      if (E->Replaced == 2)
+        TOS << ';';
+    } else {
+      TOS << ';';
+    }
+    Annotated = true;
+  }
+  if (Annotated) {
+    std::string Prefix;
+    llvm::raw_string_ostream POS(Prefix);
+    printAnnotations(POS, Ctx, D, /*Sep=*/"");
+    Text = Prefix + Text;
+  }
+  // The comments, after the last line.
+  std::string Notes = E ? E->Note : "";
+  if (R && R->Added)
+    Notes = "added by " + R->By.Who + " at " + where(R->By.Where) +
+            (Notes.empty() ? "" : "; " + Notes);
+  if (R && !R->Tag.empty())
+    Notes += (Notes.empty() ? "" : "; ") + ("tag " + R->Tag);
+  SmallVector<StringRef, 8> Lines;
+  StringRef(Text).rtrim('\n').split(Lines, '\n');
+  for (unsigned I = 0, N = Lines.size(); I != N; ++I) {
+    Out << "  " << Lines[I];
+    if (I + 1 == N && !Notes.empty())
+      Out << "  // " << Notes;
+    Out << '\n';
+  }
+}
+
+static StringRef accessSpelling(AccessSpecifier AS) {
+  switch (AS) {
+  case AS_public:
+    return "public";
+  case AS_protected:
+    return "protected";
+  case AS_private:
+    return "private";
+  case AS_none:
+    break;
+  }
+  return "";
+}
+
+void TokenInjectionDump::printClass(const CXXRecordDecl *Class) {
+  std::unique_ptr<ClassRecord> CR;
+  if (auto It = Classes.find(Class); It != Classes.end()) {
+    CR = std::move(It->second);
+    Classes.erase(It);
+  }
+  // Touched: members added, the class or a member edited.
+  const DeclEdits *CE = editsOf(Class);
+  bool Touched = CE != nullptr;
+  if (CR)
+    for (const auto &R : CR->Members)
+      Touched |= R->Added;
+  for (const Decl *D : Class->decls())
+    Touched |= editsOf(D) != nullptr;
+  if (!Touched)
+    return;
+
+  raw_ostream &Out = *OS;
+  PrintingPolicy Policy = Ctx.getPrintingPolicy();
+  Policy.SuppressTagKeyword = true;
+  // The head.
+  const TemplateParameterList *Params = nullptr;
+  if (const auto *P = dyn_cast<ClassTemplatePartialSpecializationDecl>(Class))
+    Params = P->getTemplateParameters();
+  else if (isa<ClassTemplateSpecializationDecl>(Class))
+    Out << "template<> ";
+  else if (const ClassTemplateDecl *CT = Class->getDescribedClassTemplate())
+    Params = CT->getTemplateParameters();
+  if (Params) {
+    Out << "template<";
+    for (unsigned I = 0, N = Params->size(); I != N; ++I) {
+      if (I)
+        Out << ", ";
+      Params->getParam(I)->print(Out, Policy);
+    }
+    Out << "> ";
+  }
+  Out << Class->getKindName();
+  printAnnotations(Out, Ctx, Class, /*Sep=*/" ");
+  Out << ' ';
+  if (const auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(Class))
+    CTS->getNameForDiagnostic(Out, Policy, /*Qualified=*/true);
+  else
+    Class->printQualifiedName(Out, Policy);
+  if (Class->hasAttr<FinalAttr>())
+    Out << " final";
+  bool First = true;
+  for (const CXXBaseSpecifier &B : Class->bases()) {
+    Out << (First ? " : " : ", ") << accessSpelling(B.getAccessSpecifier())
+        << ' ' << (B.isVirtual() ? "virtual " : "");
+    B.getType().print(Out, Policy);
+    if (B.isPackExpansion())
+      Out << "...";
+    First = false;
+  }
+  Out << " {";
+  if (CE && !CE->BaseNotes.empty())
+    Out << "  // " << CE->BaseNotes;
+  Out << '\n';
+
+  // The members in their final order. Friends, static_assert and consteval
+  // blocks are not members; compiler-generated members are not shown.
+  AccessSpecifier Cur = Class->isClass() ? AS_private : AS_public;
+  llvm::SmallPtrSet<const MemberRecord *, 16> Printed;
+  for (const Decl *D : Class->decls()) {
+    if (D->isImplicit() ||
+        isa<AccessSpecDecl, FriendDecl, StaticAssertDecl, ConstevalBlockDecl,
+            EmptyDecl, IndirectFieldDecl>(D))
+      continue;
+    const MemberRecord *R = nullptr;
+    if (CR)
+      if (auto It = CR->ByDecl.find(key(D)); It != CR->ByDecl.end())
+        R = CR->Members[It->second].get();
+    if (R && !Printed.insert(R).second)
+      continue;
+    AccessSpecifier AS = D->getAccess();
+    if (AS != AS_none && AS != Cur) {
+      Out << accessSpelling(AS) << ":\n";
+      Cur = AS;
+    }
+    printMember(Out, R, D);
+  }
+  Out << "};\n\n";
+  // The front end may end without destroying Sema (-disable-free).
+  Out.flush();
+}
 
 std::unique_ptr<TokenInjectionDump>
 TokenInjectionDump::create(ASTContext &C, StringRef Path, StringRef Name) {
