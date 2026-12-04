@@ -395,6 +395,14 @@ def err_ti_decorator_no_entity : Error<
   "a static_assert-declaration cannot be decorated}0">;
 def err_ti_decorator_unsupported : Error<
   "decorators %0 are not implemented yet">;
+def err_ti_decorated_partial_specialization : Error<
+  "decorators on a partial specialization are not supported yet">;
+def err_ti_partial_specialization_of_decorated : Error<
+  "partial specializations of a decorated template are not supported yet">;
+def note_ti_template_decorated : Note<"%0 is decorated">;
+def err_ti_on_instantiation_misplaced : Error<
+  "'on_instantiation' applies to a class template%select{|, not to a "
+  "specialization}0">;
 def err_ti_decorated_multiple_declarators : Error<
   "a decorated declaration must declare a single entity; split it into "
   "separate declarations">;

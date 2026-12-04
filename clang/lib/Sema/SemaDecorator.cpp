@@ -27,6 +27,7 @@
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/MandatedEvaluation.h"
+#include "clang/Sema/Scope.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaReflection.h"
@@ -74,12 +75,117 @@ static const char *actionName(int Kind) {
   return "keep";
 }
 
-void SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
+bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
                            SourceLocation AtLoc, bool PerSpecialization,
                            bool AfterTemplateHead) {
-  D->addAttr(TIDecoratorsAttr::CreateImplicit(
+  if (isa<ClassTemplatePartialSpecializationDecl>(D)) {
+    S.Diag(AtLoc, diag::err_ti_decorated_partial_specialization);
+    return false;
+  }
+  auto *A = TIDecoratorsAttr::CreateImplicit(
       S.Context, const_cast<Expr **>(Decorators.data()), Decorators.size(),
-      PerSpecialization, AfterTemplateHead, SourceRange(AtLoc)));
+      PerSpecialization, AfterTemplateHead, SourceRange(AtLoc));
+  D->addAttr(A);
+  // A class template decorated (before its template-head: the template;
+  // after it: its pattern) after partial specializations of it were
+  // declared.
+  auto *CT = dyn_cast<ClassTemplateDecl>(D);
+  if (auto *RD = dyn_cast<CXXRecordDecl>(D))
+    CT = RD->getDescribedClassTemplate();
+  if (CT) {
+    SmallVector<ClassTemplatePartialSpecializationDecl *, 4> Partials;
+    CT->getPartialSpecializations(Partials);
+    for (ClassTemplatePartialSpecializationDecl *P : Partials)
+      diagnosePartialSpecialization(P, A);
+  }
+  return true;
+}
+
+//===----------------------------------------------------------------------===//
+// Specializations of decorated templates (T4-SPEC-EXPL)
+//===----------------------------------------------------------------------===//
+
+const TIDecoratorsAttr *
+SemaDecorator::templateDecoration(const ClassTemplateDecl *CT) {
+  for (const RedeclarableTemplateDecl *R : CT->redecls()) {
+    if (const auto *A = R->getAttr<TIDecoratorsAttr>())
+      return A;
+    for (const TagDecl *P :
+         cast<ClassTemplateDecl>(R)->getTemplatedDecl()->redecls())
+      if (const auto *A = P->getAttr<TIDecoratorsAttr>())
+        return A;
+  }
+  return nullptr;
+}
+
+void SemaDecorator::diagnosePartialSpecialization(
+    ClassTemplatePartialSpecializationDecl *P, const TIDecoratorsAttr *A) {
+  if (!DiagnosedPartials.insert(P->getCanonicalDecl()).second)
+    return;
+  S.Diag(P->getLocation(), diag::err_ti_partial_specialization_of_decorated);
+  S.Diag(A->getLocation(), diag::note_ti_template_decorated)
+      << P->getSpecializedTemplate();
+}
+
+void SemaDecorator::checkPartialSpecialization(
+    ClassTemplatePartialSpecializationDecl *P) {
+  if (const TIDecoratorsAttr *A =
+          templateDecoration(P->getSpecializedTemplate()))
+    diagnosePartialSpecialization(P, A);
+}
+
+SemaDecorator::ExplicitSpecializationScope::ExplicitSpecializationScope(
+    SemaDecorator &SD)
+    : SD(SD) {
+  SD.ExplicitSpecializations.push_back({SD.S.getCurScope(), {}});
+}
+
+bool SemaDecorator::defersMemberDecorators() const {
+  if (ExplicitSpecializations.empty())
+    return false;
+  // Not in a function body or a class definition of the declaration (GCC
+  // cp_defer_member_decorators_p).
+  const Scope *At = ExplicitSpecializations.back().At;
+  for (const Scope *Sc = S.getCurScope(); Sc && Sc != At; Sc = Sc->getParent())
+    if (Sc->getFlags() & (Scope::FnScope | Scope::ClassScope))
+      return false;
+  return true;
+}
+
+SemaDecorator::ExplicitSpecializationScope::~ExplicitSpecializationScope() {
+  SmallVector<DeferredMembers, 1> Deferred =
+      std::move(SD.ExplicitSpecializations.back().Deferred);
+  SD.ExplicitSpecializations.pop_back();
+  // The classes are complete by now: what waits for their completion runs
+  // at once (GCC cp_run_deferred_member_decorators).
+  for (DeferredMembers &M : Deferred) {
+    if (M.Inst->isInvalidDecl())
+      continue;
+    MultiLevelTemplateArgumentList Args =
+        SD.S.getTemplateInstantiationArgs(M.Inst);
+    RunContext Ctx;
+    Ctx.Instantiating = true;
+    Ctx.Specialization = true;
+    SD.runMemberDecorators(M.Members, Args, Ctx, /*SkipExplicit=*/true);
+  }
+  SD.flushFinal();
+}
+
+bool SemaDecorator::attachOnInstantiation(Decl *Entity, const Decl *Metafn,
+                                          SourceLocation Loc,
+                                          bool Specialization) {
+  if (Specialization) {
+    S.Diag(Loc, diag::err_ti_on_instantiation_misplaced) << 1;
+    return false;
+  }
+  auto *CT = dyn_cast<ClassTemplateDecl>(Entity);
+  if (!CT) {
+    S.Diag(Loc, diag::err_ti_on_instantiation_misplaced) << 0;
+    return false;
+  }
+  InstantiationHooks[CT->getTemplatedDecl()->getCanonicalDecl()].push_back(
+      {Metafn, Loc});
+  return true;
 }
 
 /// The entity a decorator of the declaration \p D receives: the template
@@ -290,7 +396,7 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
         break;
     }
   }
-  queueFinal(D, Later, /*AtEnd=*/false);
+  queueFinal(D, Later, /*AtEnd=*/false, Ctx.Specialization);
 }
 
 //===----------------------------------------------------------------------===//
@@ -333,6 +439,32 @@ bool SemaDecorator::substitute(const TIDecoratorsAttr *A, Decl *Spec,
   return true;
 }
 
+void SemaDecorator::runMemberDecorators(
+    ArrayRef<std::pair<Decl *, Decl *>> Members,
+    const MultiLevelTemplateArgumentList &Args, RunContext &Ctx,
+    bool SkipExplicit) {
+  for (auto [Member, NewMember] : Members) {
+    if (!NewMember || NewMember->isInvalidDecl())
+      continue;
+    Decl *Spec = NewMember;
+    if (auto *TD = dyn_cast<TemplateDecl>(Spec))
+      Spec = TD->getTemplatedDecl();
+    // A member explicitly specialized by the declaration that instantiated
+    // the class is an entity of its own.
+    if (SkipExplicit) {
+      TemplateSpecializationKind TSK = TSK_Undeclared;
+      if (auto *FD = dyn_cast<FunctionDecl>(Spec))
+        TSK = FD->getTemplateSpecializationKind();
+      else if (auto *VD = dyn_cast<VarDecl>(Spec))
+        TSK = VD->getTemplateSpecializationKind();
+      if (TSK == TSK_ExplicitSpecialization)
+        continue;
+    }
+    if (const TIDecoratorsAttr *A = atClassInstantiation(Member))
+      runOnSpecialization(A, Spec, Args, Ctx);
+  }
+}
+
 void SemaDecorator::runAtClassInstantiation(
     CXXRecordDecl *Inst, const CXXRecordDecl *Pattern,
     ArrayRef<std::pair<Decl *, Decl *>> Members,
@@ -341,26 +473,49 @@ void SemaDecorator::runAtClassInstantiation(
     return;
   RunContext Ctx;
   Ctx.Instantiating = true;
-  auto RunOn = [&](const TIDecoratorsAttr *A, Decl *Spec) {
-    runOnSpecialization(A, Spec, Args, Ctx);
-  };
+  Ctx.Specialization = true;
   // The members' decorators, in the order of declaration (GCC
   // cp_run_template_member_decorators), on the members of the open
-  // specialization.
-  for (auto [Member, NewMember] : Members) {
-    if (!NewMember || NewMember->isInvalidDecl())
-      continue;
-    Decl *Spec = NewMember;
-    if (auto *TD = dyn_cast<TemplateDecl>(Spec))
-      Spec = TD->getTemplatedDecl();
-    if (const TIDecoratorsAttr *A = atClassInstantiation(Member))
-      RunOn(A, Spec);
+  // specialization; for a class instantiated by the declaration of an
+  // explicit specialization outside a function body and a class
+  // definition, at the end of that declaration (ExplicitSpecializationScope).
+  if (defersMemberDecorators()) {
+    DeferredMembers &M = ExplicitSpecializations.back().Deferred.emplace_back();
+    M.Inst = Inst;
+    M.Members.assign(Members.begin(), Members.end());
+  } else {
+    runMemberDecorators(Members, Args, Ctx, /*SkipExplicit=*/false);
   }
   // Then its own, written after the template-head (GCC
   // cp_decorated_class_open).
   if (const auto *A = Pattern->getAttr<TIDecoratorsAttr>();
       A && A->getPerSpecialization())
-    RunOn(A, Inst);
+    runOnSpecialization(A, Inst, Args, Ctx);
+  // Then the on_instantiation metafunctions of its template, as members of
+  // its work queue.
+  if (auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(Inst)) {
+    ClassTemplateDecl *CT = CTS->getSpecializedTemplate();
+    while (ClassTemplateDecl *From = CT->getInstantiatedFromMemberTemplate())
+      CT = From;
+    auto It = InstantiationHooks.find(
+        CT->getTemplatedDecl()->getCanonicalDecl());
+    if (It != InstantiationHooks.end()) {
+      auto Hooks = It->second;
+      RunContext QCtx = Ctx;
+      QCtx.AtClassEnd = true;
+      SmallVector<Operation, 4> Later;
+      for (auto [Metafn, Loc] : Hooks) {
+        Expr *Callee = nameMetafunction(Inst, Metafn, Loc);
+        SmallVector<Operation, 4> Ops;
+        if (!Callee || !call(Inst, Inst, Callee, Mode::Queue, Ops))
+          continue;
+        for (const Operation &Op : Ops)
+          if (!applyOpen(Inst, Inst, Op, Mode::Queue, QCtx, Later))
+            break;
+      }
+      queueFinal(Inst, Later, /*AtEnd=*/false, /*Specialization=*/true);
+    }
+  }
   // Then its work queue (also the on_derived metafunctions of its bases),
   // before its completion.
   runWorkQueue(Inst, Ctx);
@@ -394,6 +549,7 @@ void SemaDecorator::runOnSpecialization(
     return;
   // A variable's initializer is instantiated after its decorators.
   llvm::SaveAndRestore Pending(Ctx.InitializerPending, isa<VarDecl>(Spec));
+  llvm::SaveAndRestore InSpecialization(Ctx.Specialization, true);
   runDecorators(Spec, decoratedEntity(Spec), Decorators, Ctx);
 }
 
@@ -426,8 +582,10 @@ bool SemaDecorator::initializeSpecialization(
     const MultiLevelTemplateArgumentList &Args) {
   if (isa<VarTemplateSpecializationDecl>(Var)) {
     specializationUsed(Var);
-  } else if (Var->isStaticDataMember()) {
-    // The decorators of the member in its class (the first declaration).
+  } else if (Var->isStaticDataMember() && !defersMemberDecorators()) {
+    // The decorators of the member in its class (the first declaration);
+    // while an explicit specialization is declared, with those of the other
+    // members of its class (runAtClassInstantiation).
     if (const TIDecoratorsAttr *A =
             atClassInstantiation(Pattern->getCanonicalDecl())) {
       RunContext Ctx;
@@ -494,6 +652,7 @@ void SemaDecorator::specializationUsed(Decl *D) {
   RunContext Ctx;
   // A variable's initializer is instantiated after its decorators.
   Ctx.InitializerPending = isa<VarDecl>(D);
+  Ctx.Specialization = true;
   runDecorators(D, D, Decorators, Ctx);
   flushFinal();
 }
@@ -905,6 +1064,9 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
   case DefineOutside:
     Later.push_back(Op);
     return true;
+  case OnInstantiation:
+    return attachOnInstantiation(Entity, Op.Metafn, Op.Site,
+                                 Ctx.Specialization);
   case OnFinalize:
     if (DeclarationOnly) {
       S.Diag(Op.Site, diag::err_ti_decorator_declaration_only) << 1 << RD;
@@ -944,13 +1106,15 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
   }
 }
 
-void SemaDecorator::queueFinal(Decl *D, ArrayRef<Operation> Ops, bool AtEnd) {
+void SemaDecorator::queueFinal(Decl *D, ArrayRef<Operation> Ops, bool AtEnd,
+                               bool Specialization) {
   if (Ops.empty())
     return;
   unsigned At = AtEnd || HoldAt.empty() ? Finals.size()
                                         : std::min<unsigned>(HoldAt.back(),
                                                              Finals.size());
-  Final F{D, SmallVector<Operation, 2>(Ops.begin(), Ops.end()), GenDepth};
+  Final F{D, SmallVector<Operation, 2>(Ops.begin(), Ops.end()), GenDepth,
+          Specialization};
   Finals.insert(Finals.begin() + At, std::move(F));
   // What the members of the declarations being parsed queue comes after.
   for (unsigned &H : HoldAt)
@@ -993,6 +1157,9 @@ void SemaDecorator::runFinal(const Final &F) {
         break;
       case OnDerived:
         attachOnDerived(Entity, Op.Metafn, Op.Site);
+        break;
+      case OnInstantiation:
+        attachOnInstantiation(Entity, Op.Metafn, Op.Site, F.Specialization);
         break;
       case AddMembers:
         // Members added to the complete class, the decorated one or the

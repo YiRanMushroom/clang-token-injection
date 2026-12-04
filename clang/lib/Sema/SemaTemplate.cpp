@@ -38,7 +38,9 @@
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCUDA.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaInternal.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/STLExtras.h"
@@ -9111,6 +9113,11 @@ DeclResult Sema::ActOnClassTemplateSpecialization(
       Partial->setMemberSpecialization();
 
     CheckTemplatePartialSpecialization(Partial);
+
+    // Token injection (T4-SPEC-EXPL): partial specializations of a decorated
+    // class template are not supported.
+    if (getLangOpts().Decorators)
+      TokenInjection().decorators().checkPartialSpecialization(Partial);
   }
 
   // C++ [temp.expl.spec]p6:

@@ -29,6 +29,8 @@
 
 namespace clang {
 class APValue;
+class ClassTemplateDecl;
+class ClassTemplatePartialSpecializationDecl;
 class CXXRecordDecl;
 class Decl;
 class DeclContext;
@@ -39,6 +41,7 @@ class FieldDecl;
 class FunctionDecl;
 class VarDecl;
 class MultiLevelTemplateArgumentList;
+class Scope;
 class Sema;
 class TIDecoratorsAttr;
 class TokenSequence;
@@ -80,7 +83,9 @@ public:
 
   /// Attaches the TIDecorators attribute (the decorators \p Decorators, in
   /// the order written, the first '@' at \p AtLoc) to the declaration \p D.
-  void attach(Decl *D, ArrayRef<Expr *> Decorators, SourceLocation AtLoc,
+  /// False, after a diagnostic, if \p D cannot be decorated (a partial
+  /// specialization): its decorators do not run.
+  bool attach(Decl *D, ArrayRef<Expr *> Decorators, SourceLocation AtLoc,
               bool PerSpecialization, bool AfterTemplateHead);
 
   /// Where the entity is when its decorators run.
@@ -100,6 +105,10 @@ public:
     /// add_members parses the tokens as members of the specialization, as
     /// those of a consteval block of its pattern.
     bool Instantiating = false;
+    /// Decorators (or metafunctions) that run on a specialization: of a
+    /// class template, its members, a function or variable template. They
+    /// may change only the specialization: no namespace injection.
+    bool Specialization = false;
   };
 
   /// Runs the decorators of the TIDecorators attribute of \p D, in the order
@@ -162,6 +171,33 @@ public:
   /// \p Args) and returns true.
   bool initializeFieldSpecialization(FieldDecl *Field, const FieldDecl *Pattern,
                                      const MultiLevelTemplateArgumentList &Args);
+  ///@}
+
+  /// \name Specializations of decorated templates (T4-SPEC-EXPL)
+  /// An explicit specialization is an entity of its own: none of the
+  /// decorators of its template run on it, also not those written on a
+  /// member in the class template for an explicit specialization of that
+  /// member (GCC KNOWN_ISSUES 520). Partial specializations of a decorated
+  /// class template, and decorators on a partial specialization, are errors
+  /// (GCC IMPLEMENTATION_NOTES "Specializations of decorated templates").
+  ///@{
+  /// While the declaration of an explicit specialization ('template <>') is
+  /// parsed: the member decorators of a class instantiated by it outside a
+  /// function body and a class definition (the nested-name-specifier of
+  /// 'template <> int S<char>::m()' instantiates S<char>) wait for the end
+  /// of the declaration, and then do not run on the member it explicitly
+  /// specialized.
+  class ExplicitSpecializationScope {
+  public:
+    explicit ExplicitSpecializationScope(SemaDecorator &SD);
+    ~ExplicitSpecializationScope();
+
+  private:
+    SemaDecorator &SD;
+  };
+  /// The partial specialization \p P was declared: an error if its template
+  /// is decorated.
+  void checkPartialSpecialization(ClassTemplatePartialSpecializationDecl *P);
   ///@}
 
   /// \name The work queue of a class
@@ -235,6 +271,47 @@ public:
   ///@}
 
 private:
+  /// The decoration of the class template \p CT (decorators before or after
+  /// its template-head): the TIDecorators attribute of a declaration of its
+  /// pattern, or null.
+  static const TIDecoratorsAttr *templateDecoration(const ClassTemplateDecl *CT);
+  /// The error at the partial specialization \p P of the template decorated
+  /// by \p A, once for each partial specialization.
+  void diagnosePartialSpecialization(ClassTemplatePartialSpecializationDecl *P,
+                                     const TIDecoratorsAttr *A);
+  /// The partial specializations diagnosed.
+  llvm::SmallPtrSet<const Decl *, 4> DiagnosedPartials;
+  /// The member decorators of a class instantiated in the declaration of an
+  /// explicit specialization (ExplicitSpecializationScope).
+  struct DeferredMembers {
+    CXXRecordDecl *Inst;
+    SmallVector<std::pair<Decl *, Decl *>, 4> Members;
+  };
+  struct ExplicitSpecializationFrame {
+    /// The parser's scope when the declaration began.
+    const Scope *At;
+    SmallVector<DeferredMembers, 1> Deferred;
+  };
+  /// Whether the member decorators of a class instantiated now wait for the
+  /// end of the explicit specialization being declared.
+  bool defersMemberDecorators() const;
+  SmallVector<ExplicitSpecializationFrame, 1> ExplicitSpecializations;
+  /// Runs the decorators of the members \p Members of the specialization
+  /// \p Inst (runAtClassInstantiation), except on the members that are
+  /// explicit specializations.
+  void runMemberDecorators(ArrayRef<std::pair<Decl *, Decl *>> Members,
+                           const MultiLevelTemplateArgumentList &Args,
+                           RunContext &Ctx, bool SkipExplicit);
+  /// The on_instantiation metafunctions of each class template (its
+  /// pattern, canonical), in the order they were attached.
+  llvm::DenseMap<const CXXRecordDecl *,
+                 SmallVector<std::pair<const Decl *, SourceLocation>, 1>>
+      InstantiationHooks;
+  /// Attaches the on_instantiation metafunction \p Metafn to the class
+  /// template \p Entity; false after a diagnostic.
+  bool attachOnInstantiation(Decl *Entity, const Decl *Metafn,
+                             SourceLocation Loc, bool Specialization);
+
   /// Runs the decorators \p Items (as in TIDecorators) of the declaration
   /// \p D on the entity \p Entity: run() for written decorators, and for
   /// those substituted for a specialization.
@@ -285,6 +362,9 @@ private:
     SmallVector<Operation, 2> Ops;
     /// The depth of generated declarations it was queued at (GenDepth).
     unsigned Depth = 0;
+    /// Queued by a decorator that ran on a specialization
+    /// (RunContext::Specialization).
+    bool Specialization = false;
   };
 
   /// An on_class_completing metafunction attached to a class being defined.
@@ -343,7 +423,8 @@ private:
   /// Queues \p Ops, which wait for the final entity of \p D: before what the
   /// members of the innermost decorated declaration queued, or at the end if
   /// \p AtEnd.
-  void queueFinal(Decl *D, ArrayRef<Operation> Ops, bool AtEnd);
+  void queueFinal(Decl *D, ArrayRef<Operation> Ops, bool AtEnd,
+                  bool Specialization = false);
   /// Runs what waits for the final entity of \p F.D (GCC
   /// cp_metaclass_run_thens).
   void runFinal(const Final &F);
