@@ -66,6 +66,12 @@ bool NativeMacroLibraries::isValidName(StringRef Name) {
   return !Name.empty() && Name.find_first_of("/\\") == StringRef::npos;
 }
 
+bool NativeMacroLibraries::isPath(StringRef Name) {
+  return llvm::sys::path::is_absolute(Name) ||
+         llvm::any_of(Name,
+                      [](char C) { return llvm::sys::path::is_separator(C); });
+}
+
 bool NativeMacroLibraries::load(StringRef Path, SourceLocation Loc,
                                 StringRef ModuleName) {
   // The real path identifies the file, and it is absolute, which
@@ -121,49 +127,100 @@ bool NativeMacroLibraries::loadCommandLineLibraries(SourceLocation Loc) {
 
 bool NativeMacroLibraries::requireLibrary(StringRef Name, SourceLocation Loc,
                                           ArrayRef<std::string> ExtraDirs,
-                                          StringRef ModuleName) {
-  if (!isValidName(Name)) {
+                                          StringRef ModuleName,
+                                          std::string *File) {
+  using namespace llvm::sys;
+  // A path names the file; a name is mapped to the host's file names. A path
+  // is not cached here: the same relative path means different files in
+  // different directories, and load() opens each file once.
+  bool IsPath = isPath(Name);
+  bool IsAbsolute = IsPath && path::is_absolute(Name);
+  if (!IsPath && !isValidName(Name)) {
     PP.Diag(Loc, diag::err_native_library_bad_name)
         << Name << hostFileNames("mymacros").front();
     return false;
   }
-  auto [It, Inserted] = RequiredNames.try_emplace(Name, false);
-  if (!Inserted)
-    return It->second;
+  bool *Cached = nullptr;
+  if (!IsPath) {
+    auto [It, Inserted] = RequiredNames.try_emplace(Name, false);
+    if (!Inserted)
+      return It->second;
+    Cached = &It->second;
+  }
 
-  SmallVector<std::string, 2> Files = hostFileNames(Name);
-  SmallVector<StringRef, 8> Dirs;
-  for (const std::string &D : PP.getPreprocessorOpts().NativeMacroPaths)
-    Dirs.push_back(D);
-  for (const std::string &D : ExtraDirs)
-    Dirs.push_back(D.empty() ? StringRef(".") : StringRef(D));
+  SmallVector<std::string, 2> Files;
+  if (IsPath)
+    Files.push_back(Name.str());
+  else
+    Files = hostFileNames(Name);
 
-  for (StringRef Dir : Dirs)
-    for (const std::string &F : Files) {
-      SmallString<256> Path(Dir);
-      llvm::sys::path::append(Path, F);
-      llvm::sys::path::native(Path);
-      if (PP.getFileManager().getVirtualFileSystem().exists(Path))
-        return It->second = load(Path, Loc, ModuleName);
+  // The directories, like #include "...": for a relative path first the
+  // directory of the file containing Loc. An absolute path searches none.
+  SmallVector<std::string, 8> Dirs;
+  if (IsPath && !IsAbsolute && Loc.isValid()) {
+    SourceManager &SM = PP.getSourceManager();
+    if (OptionalFileEntryRef F =
+            SM.getFileEntryRefForID(SM.getFileID(SM.getExpansionLoc(Loc)))) {
+      StringRef Dir = path::parent_path(F->getName());
+      Dirs.push_back(Dir.empty() ? "." : Dir.str());
     }
+  }
+  if (!IsAbsolute) {
+    for (const std::string &D : PP.getPreprocessorOpts().NativeMacroPaths)
+      Dirs.push_back(D);
+    for (const std::string &D : ExtraDirs)
+      Dirs.push_back(D.empty() ? "." : D);
+  }
+
+  llvm::vfs::FileSystem &FS = PP.getFileManager().getVirtualFileSystem();
+  auto Found = [&](StringRef Path) {
+    bool Ok = load(Path, Loc, ModuleName);
+    if (Cached)
+      *Cached = Ok;
+    if (Ok && File) {
+      SmallString<256> Abs(Path);
+      FS.makeAbsolute(Abs);
+      path::remove_dots(Abs, /*remove_dot_dot=*/true);
+      *File = std::string(Abs);
+    }
+    return Ok;
+  };
+  if (IsAbsolute) {
+    if (FS.exists(Name))
+      return Found(Name);
+  } else {
+    for (StringRef Dir : Dirs)
+      for (const std::string &F : Files) {
+        SmallString<256> Path(Dir);
+        path::append(Path, F);
+        path::native(Path);
+        if (FS.exists(Path))
+          return Found(Path);
+      }
+  }
 
   if (!ModuleName.empty())
     PP.Diag(Loc, diag::err_native_library_module_not_found)
-        << ModuleName << Name << Files.front();
+        << ModuleName << Name << Files.front() << IsPath;
   else
-    PP.Diag(Loc, diag::err_native_library_not_found) << Name << Files.front();
-  if (Dirs.empty())
+    PP.Diag(Loc, diag::err_native_library_not_found)
+        << Name << Files.front() << IsPath;
+  if (Dirs.empty() && !IsAbsolute)
     PP.Diag(Loc, diag::note_native_library_no_dirs);
-  else
+  else if (!Dirs.empty())
     PP.Diag(Loc, diag::note_native_library_searched) << llvm::join(Dirs, ", ");
   return false;
 }
 
 bool NativeMacroLibraries::requireForTU(StringRef Name, SourceLocation Loc) {
-  if (!requireLibrary(Name, Loc))
+  std::string File;
+  if (!requireLibrary(Name, Loc, {}, {}, &File))
     return false;
-  if (!llvm::is_contained(RequiredByTU, Name))
-    RequiredByTU.push_back(Name.str());
+  // A path is recorded as the file found, so that an importer loads the same
+  // file wherever it is.
+  std::string Required = isPath(Name) ? File : Name.str();
+  if (!llvm::is_contained(RequiredByTU, Required))
+    RequiredByTU.push_back(std::move(Required));
   return true;
 }
 
