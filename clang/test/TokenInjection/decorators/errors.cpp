@@ -1,4 +1,4 @@
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fdecorators -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fdecorators -fcxx-exceptions -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
 
 // Errors of decorators (T4-DEC; texts of the GCC implementation).
 
@@ -25,14 +25,15 @@ struct Holder {
 @adds int f1(); // expected-error {{'add_members' applies to the definition of a class}}
 @finalizes struct B2 { }; // expected-error {{'on_finalize' in a decorator result is not implemented yet}}
 @throws struct B3 { }; // expected-error {{the call of the decorator is not a constant expression}}
+                       // expected-note@13 {{uncaught exception of type 'int'}}
 
 // A failing decorator stops the decorators of the declaration.
 consteval decorator_result counts(info cls) {
   int n = nonstatic_data_members_of(cls, access_context::unchecked()).size();
-  return add_members(^^{ static constexpr int seen = \(n); });
+  return add_members(^^{ int seen = \(n); });
 }
 @not_a_result @counts struct B4 { }; // expected-error {{a decorator must return}}
-static_assert(!requires { B4::seen; });
+static_assert(sizeof(B4) == 1);
 
 // Grammar.
 @1 struct G1 { }; // expected-error {{expected a name or '(' after '@'}}
