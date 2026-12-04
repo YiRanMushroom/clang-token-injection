@@ -52,6 +52,7 @@ enum class Expected : unsigned {
   Class,
   ClassDefinition,
   FunctionBody,
+  DecoratedDeclaration,
 };
 
 /// The %select of note_ti_tokrefl_not_written.
@@ -78,12 +79,14 @@ public:
   explicit TokenReflections(MetaContext &Ctx)
       : Ctx(Ctx), C(Ctx.getASTContext()) {}
 
-  /// Finds the recorder; fails the evaluation if there is none.
-  bool init() {
+  /// Finds the recorder; fails the evaluation if there is none. The
+  /// declarations of decorated entities (\p Decorated) need no
+  /// -ftoken-reflections: the recorder of the translation unit.
+  bool init(bool Decorated = false) {
     MetaSema *MS = Ctx.requireMetaSema();
     if (!MS)
       return false;
-    Rec = MS->getTokenRecorder();
+    Rec = Decorated ? MS->getTranslationUnitTokens() : MS->getTokenRecorder();
     if (!Rec) {
       Ctx.failHard(diag::note_meta_requires_sema) << Ctx.getBuiltinName();
       return false;
@@ -317,6 +320,32 @@ public:
     return tokensBetween(Def->bases_begin()->getBeginLoc(),
                          Last.isPackExpansion() ? Last.getEllipsisLoc()
                                                 : Last.getEndLoc());
+  }
+
+  /// The tokens of the declaration of the decorated entity \p R as written
+  /// after its decorators; empty if \p R is not a decorated entity.
+  ArrayRef<Token> declaration(ReflectionValue R) const {
+    // The key of TokenRecorder::Part::Declaration: the canonical declaration
+    // of the entity, of the templated declaration of a template.
+    const Decl *D = nullptr;
+    if (R.isType()) {
+      QualType T = R.castAsType();
+      if (const auto *TT = dyn_cast<TypedefType>(T.getTypePtr()))
+        D = TT->getDecl();
+      else
+        D = T->getAsTagDecl();
+    } else if (R.isTemplate()) {
+      if (const TemplateDecl *TD = R.castAsTemplate().getAsTemplateDecl())
+        D = TD->getTemplatedDecl();
+    } else if (R.isDeclaration()) {
+      D = R.castAsDeclaration();
+    }
+    if (!D)
+      return {};
+    if (std::optional<TokenRecorder::Range> Range = Rec->getPart(
+            TokenRecorder::Part::Declaration, D->getCanonicalDecl()))
+      return Rec->tokens(*Range);
+    return {};
   }
 
   /// The entries of member_initializers_of for the body of \p FD.
@@ -590,6 +619,12 @@ bool TokenReflections::evaluate(int64_t Op, ArrayRef<MetaArg> Args,
     return makeSequence(
         Op == 7 ? Body.drop_front().drop_back() : baseClause(Def), Result);
   }
+  case 9: { // declaration_tokens_of
+    ArrayRef<Token> T = declaration(R);
+    if (T.empty())
+      return failKind(Expected::DecoratedDeclaration);
+    return makeSequence(T, Result);
+  }
   default:
     Ctx.failHard(diag::note_ti_bad_token_operation)
         << Ctx.getBuiltinName() << std::to_string(Op);
@@ -640,5 +675,5 @@ bool meta::evaluateTokenReflection(unsigned BuiltinID, MetaContext &Ctx,
       return false;
     return TR.query(Op, Args[1].getReflection(), Result);
   }
-  return TR.init() && TR.evaluate(Op, Args, Result);
+  return TR.init(/*Decorated=*/Op == 9) && TR.evaluate(Op, Args, Result);
 }

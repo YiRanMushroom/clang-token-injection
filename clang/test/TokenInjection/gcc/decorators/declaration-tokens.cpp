@@ -1,6 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/decorators/declaration-tokens.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// XFAIL: *
+// clang: needs on_finalize (record_fin; T4-ADD).
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // X2 decorators — std::meta::declaration_tokens_of(info): the tokens of a decorated entity's declaration as written after its decorators.  While the decorators run, what has been parsed: a class through its closing brace, a function through its declarator, a variable through its declarator (its decorators run before the initializer, set_body branch); once the declaration is parsed (on_finalize), all of it (class-head and body with the declarators and the `;`, a function declaration or definition, an alias-declaration).  It throws for an entity that was not decorated.
 

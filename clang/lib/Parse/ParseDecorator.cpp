@@ -250,6 +250,10 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
   // none.
   if (!Valid)
     Decorators.clear();
+  // The declaration as written begins here, attributes after the decorators
+  // included (std::meta::declaration_tokens_of).
+  if (const TokenRecorder *R = P.Actions.TokenInjection().getTokenRecorder())
+    FirstToken = R->find(P.Tok.getLocation());
   // Attributes may follow the decorators too.
   P.MaybeParseCXX11Attributes(Attrs);
   Context = P.Actions.CurContext;
@@ -267,6 +271,9 @@ TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
     if (Decl *Entity = TIP.findDecoratedEntity(*this))
       TIP.takeAndRunDecorators(*this, Entity);
   }
+  // From now on declaration_tokens_of gives the whole declaration.
+  if (Taken && !Decorators.empty())
+    TIP.recordDeclarationTokens(*this, Taken);
   SemaDecorator &SD = P.Actions.TokenInjection().decorators();
   SD.release();
   // What waits for the end of the declaration waits for the outermost class
@@ -388,8 +395,33 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
         << "after a template-head or in a templated entity";
     return;
   }
+  recordDeclarationTokens(D, Owner);
   SemaDecorator::RunContext Ctx;
   SD.run(Owner, Ctx);
+}
+
+void TokenInjectionParser::recordDeclarationTokens(
+    const DecoratedDeclaration &D, const Decl *Entity) {
+  TokenRecorder *R = P.Actions.TokenInjection().getTokenRecorder();
+  if (!R || !D.FirstToken || !Entity)
+    return;
+  // The tokens end before the current token, which the recorder has (as in
+  // onTokensOf); at the end of a token stream, with the last token consumed.
+  std::optional<unsigned> End;
+  if (P.Tok.isNot(tok::eof))
+    End = R->find(P.Tok.getLocation());
+  if (!End)
+    if (std::optional<unsigned> Last = R->find(P.PrevTokLocation))
+      End = *Last + 1;
+  if (!End || *End <= *D.FirstToken)
+    return;
+  // The key: the canonical declaration of the entity, of the templated
+  // declaration of a template (TokenRecorder::Part::Declaration).
+  if (const auto *TD = dyn_cast<TemplateDecl>(Entity))
+    if (const Decl *Pattern = TD->getTemplatedDecl())
+      Entity = Pattern;
+  R->setPart(TokenRecorder::Part::Declaration, Entity->getCanonicalDecl(),
+             {*D.FirstToken, *End - 1});
 }
 
 //===----------------------------------------------------------------------===//
@@ -414,6 +446,25 @@ void TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
   if (VarTemplateDecl *VT = VD->getDescribedVarTemplate())
     Entity = VT;
   takeAndRunDecorators(*D, Entity);
+}
+
+void TokenInjectionParser::onInitDeclaratorEnd(Decl *D) {
+  DecoratedDeclaration *DD = PendingDecorated;
+  if (!DD || DD->Taken || !D)
+    return;
+  // A template is decorated as a whole, at the end of its declaration; a
+  // friend declaration is diagnosed there.
+  if (auto *FD = dyn_cast<FunctionDecl>(D)) {
+    if (FD->getDescribedFunctionTemplate() ||
+        FD->getFriendObjectKind() != Decl::FOK_None)
+      return;
+  } else if (auto *VD = dyn_cast<VarDecl>(D)) {
+    if (isa<ParmVarDecl>(VD) || VD->getDescribedVarTemplate())
+      return;
+  } else {
+    return;
+  }
+  takeAndRunDecorators(*DD, D);
 }
 
 void TokenInjectionParser::onSecondDeclarator(SourceLocation CommaLoc) {
@@ -447,6 +498,7 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
         << "after a template-head or in a templated entity";
     return;
   }
+  TIP.recordDeclarationTokens(*Took, TagDecl);
   SemaDecorator::RunContext Ctx;
   Ctx.AtClassEnd = true;
   Ctx.Access = AS;

@@ -213,6 +213,13 @@ public:
   /// on it (T4-DEC).
   void onInitializerStart(Decl *D);
 
+  /// The end of the init-declarator or member-declarator that declared
+  /// \p D, before the ',' or ';' after it: if \p D is a function or a
+  /// variable that is not a template, the pending decorators of the
+  /// declaration are taken and run on it, on what has been parsed through
+  /// the declarator, as in GCC (T7-DECLTOKENS).
+  void onInitDeclaratorEnd(Decl *D);
+
   /// The declarator after the comma at \p CommaLoc in a simple-declaration
   /// or member-declaration: an error if the declaration is decorated (a
   /// decorated declaration declares a single entity; T4-DEC).
@@ -295,6 +302,10 @@ public:
     /// The number of errors before the declaration: "must be followed by a
     /// declaration" only if parsing it gave none.
     unsigned ErrorsBefore = 0;
+    /// The index in the TokenRecorder of the first token after the
+    /// decorators, if it is recorded: where the declaration as written
+    /// begins (std::meta::declaration_tokens_of).
+    std::optional<unsigned> FirstToken;
   };
 
   /// Hides the pending decorated declaration while a construct inside it
@@ -697,6 +708,11 @@ private:
                            SmallVectorImpl<Expr *> &Out);
   /// Takes the pending decorators for \p Entity and runs them.
   void takeAndRunDecorators(DecoratedDeclaration &D, Decl *Entity);
+  /// Records the tokens of the decorated declaration \p D parsed so far
+  /// (before the current token) as the declaration of its entity \p Entity
+  /// (TokenRecorder::Part::Declaration).
+  void recordDeclarationTokens(const DecoratedDeclaration &D,
+                               const Decl *Entity);
   /// The entity, if any, that the declaration \p D added to its scope.
   Decl *findDecoratedEntity(const DecoratedDeclaration &D) const;
   ///@}
