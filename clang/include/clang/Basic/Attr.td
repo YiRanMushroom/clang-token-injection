@@ -979,6 +979,20 @@ def CXX26Annotation : InheritableParamAttr {
   let Documentation = [InternalOnly];
 }
 
+// Token injection: the argument for this parameter is used only for its
+// constant value, so naming a variable usable in constant expressions there
+// is not an odr-use (Sema::GatherArgumentsForCall). On the parameters of the
+// functions a token interpolation \(e) lowers to (<meta>), so that the rule
+// applies alike when the call is built and when template instantiation
+// rebuilds it.
+def TIConstantValue : InheritableParamAttr {
+  let Spellings = [GNU<"__ti_constant_value">];
+  let Subjects = SubjectList<[ParmVar]>;
+  let SimpleHandler = 1;
+  let PragmaAttributeSupport = 0;
+  let Documentation = [InternalOnly];
+}
+
 def Artificial : InheritableAttr {
   let Spellings = [GCC<"artificial">];
   let Subjects = SubjectList<[InlineFunction]>;

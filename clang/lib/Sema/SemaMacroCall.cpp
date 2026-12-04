@@ -124,6 +124,12 @@ const TokenSequence *SemaTokenInjection::ActOnMacroCall(
     Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name, SourceLocation NameLoc,
     ArrayRef<Token> Receiver, ArrayRef<Token> Args, SourceRange Site) {
   Sema &S = SemaRef;
+  // The call is evaluated once, by the first parse that reaches it, and its
+  // expansion stays whatever a tentative parse around it decides
+  // (ParseMacroCall.cpp). So its errors are reported here, also when the parse
+  // that reaches it is a tentative analysis (Sema::TentativeAnalysisScope, the
+  // default-argument comma heuristic): a SFINAE trap would swallow them.
+  Sema::NonSFINAEContext Reported(S);
   LookupResult R(S, DeclarationNameInfo(Name, NameLoc),
                  Sema::LookupOrdinaryName);
   if (!lookupMacro(S, Sc, SS, R)) {

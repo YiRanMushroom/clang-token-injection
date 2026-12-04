@@ -164,10 +164,14 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
   P.ConsumeAnyToken();
   SmallVector<Token, 32> Args;
   bool Balanced = true;
+  // An unterminated argument takes the rest of the file, as in GCC; the call
+  // is then erroneous like any other.
+  bool Unterminated = false;
   while (true) {
     if (P.Tok.is(tok::eof)) {
       P.Diag(OpenLoc, diag::err_ti_macro_unterminated);
-      return true;
+      Unterminated = true;
+      break;
     }
     tok::TokenKind K = P.Tok.getKind();
     if (tok::TokenKind C = closerOf(K); C != tok::unknown) {
@@ -194,12 +198,13 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
     Args.push_back(P.Tok);
     P.ConsumeAnyToken();
   }
-  // The current token is the closing bracket.
-  SourceRange CallRange(NameLoc, P.Tok.getLocation());
+  // The current token is the closing bracket, or the end of the file.
+  SourceRange CallRange(NameLoc, Unterminated ? P.PrevTokLocation
+                                              : P.Tok.getLocation());
 
   const TokenSequence *Seq = nullptr;
   // An invalid qualifier has been diagnosed.
-  if (Balanced && !SS.isInvalid()) {
+  if (Balanced && !Unterminated && !SS.isInvalid()) {
     if (macroCallDepth(P.PP.getSourceManager(), NameLoc) >= MaxMacroCallDepth)
       P.Diag(NameLoc, diag::err_ti_macro_depth) << MaxMacroCallDepth << Name;
     else
@@ -215,6 +220,7 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
     Expansion.assign(Seq->tokens().begin(), Seq->tokens().end());
     P.PP.relocateInjectedTokens(Expansion, CallRange,
                                 SrcMgr::ExpansionKind::MacroCall);
+    prepareInjectedTokens(Expansion);
     // A ';' after the call at the start of a statement or declaration goes
     // with it if the expansion ends with ';' (GCC M4 decision 8).
     if (StartsUnit && !Expansion.empty() && Expansion.back().is(tok::semi) &&
@@ -232,6 +238,9 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
     Parser::setExprAnnotation(Placeholder, ExprError());
     Expansion.push_back(Placeholder);
   }
+  // The end of the file is not part of the call: it follows the expansion.
+  if (Unterminated)
+    Expansion.push_back(P.Tok);
   spliceTokens(Begin, Expansion);
   return true;
 }

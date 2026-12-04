@@ -548,7 +548,9 @@ consteval bool __has_info_conversion(info __c) {
 /// accessible the reflection it converts to (that is, the usual error of the
 /// conversion, as in the GCC implementation); a string one string literal
 /// token; any other value one value token.
-template <class _Tp> consteval token_sequence __interp(_Tp &&__v) {
+template <class _Tp>
+consteval token_sequence
+__interp(_Tp &&__v __attribute__((__ti_constant_value))) {
   using _Up = __remove_cvref(_Tp);
   if constexpr (__is_convertible(_Tp, token_sequence)) {
     return __v;
@@ -577,12 +579,16 @@ template <class _Tp> consteval token_sequence __interp(_Tp &&__v) {
 }
 
 /// \tokens(s), the P3294R2 spelling: exactly one token sequence.
-consteval token_sequence __interp_tokens(token_sequence __s) { return __s; }
+consteval token_sequence
+__interp_tokens(token_sequence __s __attribute__((__ti_constant_value))) {
+  return __s;
+}
 
 /// \(vs...; sep): the pieces separated by sep (evaluated once).
 template <class _Sep, class... _Ts>
-consteval token_sequence __interp_list(const _Sep &__sep,
-                                       const _Ts &...__vs) {
+consteval token_sequence
+__interp_list(const _Sep &__sep __attribute__((__ti_constant_value)),
+              const _Ts &...__vs __attribute__((__ti_constant_value))) {
   token_sequence __r;
   if constexpr (sizeof...(_Ts) != 0) {
     token_sequence __s = __interp(__sep);
@@ -600,7 +606,8 @@ consteval token_sequence __interp_list(const _Sep &__sep,
 
 /// \(vs...): the pieces separated by commas.
 template <class... _Ts>
-consteval token_sequence __interp_comma(const _Ts &...__vs) {
+consteval token_sequence
+__interp_comma(const _Ts &...__vs __attribute__((__ti_constant_value))) {
   return __interp_list(punctuator::comma, __vs...);
 }
 

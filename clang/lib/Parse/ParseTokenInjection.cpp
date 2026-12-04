@@ -481,35 +481,200 @@ void TokenInjectionParser::InjectedParseScope::enterSite(
                    nullptr, &F);
 }
 
-/// Turns the bound tokens of \p Toks into what the parser reads in their
-/// place, as GCC does when it materializes injected tokens. A value token
-/// becomes a fresh expression for its constant at the token's location for
-/// every use, built as for a non-type template argument (a literal for an
-/// integral or floating value): the sequence holds one ConstantExpr per
-/// token, without a location and shared by every injection of it, and a bare
-/// ConstantExpr over an OpaqueValueExpr is not what Sema expects where it
-/// looks through full-expressions (a case label: ActOnFinishSwitchStmt).
-static void materializeBoundTokens(Sema &S, MutableArrayRef<Token> Toks) {
-  for (Token &T : Toks) {
-    if (!TokenSequence::isValueToken(T))
-      continue;
-    const ConstantExpr *CE = TokenSequence::getBoundValue(T);
-    TemplateArgument Arg(S.Context, CE->getType(), CE->getAPValueResult());
-    ExprResult E =
-        S.BuildExpressionFromNonTypeTemplateArgument(Arg, T.getLocation());
-    T.setAnnotationValue(E.getAsOpaquePointer());
+/// The bound token \p T with a fresh expression for its constant at its
+/// location, built as for a non-type template argument (a literal for an
+/// integral or floating value, a ConstantExpr for a reflection): the sequence
+/// holds one ConstantExpr per token, without a location and shared by every
+/// injection of it, and a bare ConstantExpr over an OpaqueValueExpr is not
+/// what Sema expects where it looks through full-expressions (a case label:
+/// ActOnFinishSwitchStmt).
+static Token freshBoundToken(Sema &S, const Token &T) {
+  const ConstantExpr *CE = TokenSequence::getBoundValue(T);
+  TemplateArgument Arg(S.Context, CE->getType(), CE->getAPValueResult());
+  ExprResult E =
+      S.BuildExpressionFromNonTypeTemplateArgument(Arg, T.getLocation());
+  Token R = T;
+  R.setAnnotationValue(E.getAsOpaquePointer());
+  return R;
+}
+
+/// A punctuator or keyword token of kind \p K, spelled in the scratch buffer
+/// and expanded at \p Loc (the entity token it is made for). Each made token
+/// needs a location of its own: the parser finds the tokens an annotation
+/// replaces in its token cache by their locations
+/// (Preprocessor::AnnotateCachedTokens).
+static Token makeToken(Preprocessor &PP, tok::TokenKind K,
+                       SourceLocation Loc) {
+  Token T;
+  T.startToken();
+  T.setKind(K);
+  const char *Keyword = tok::getKeywordSpelling(K);
+  PP.CreateString(Keyword ? Keyword : tok::getPunctuatorSpelling(K), T, Loc,
+                  Loc);
+  if (Keyword)
+    T.setIdentifierInfo(PP.getIdentifierInfo(Keyword));
+  return T;
+}
+
+/// Whether the tokens from \p I, a '<', are a balanced < ... > followed by
+/// '::'.
+static bool templateArgsThenScope(ArrayRef<Token> Toks, size_t I) {
+  int Angle = 0, Other = 0;
+  for (; I < Toks.size(); ++I) {
+    switch (Toks[I].getKind()) {
+    case tok::l_paren:
+    case tok::l_square:
+    case tok::l_brace:
+    case tok::l_splice:
+      ++Other;
+      break;
+    case tok::r_paren:
+    case tok::r_square:
+    case tok::r_brace:
+    case tok::r_splice:
+      if (--Other < 0)
+        return false;
+      break;
+    case tok::less:
+      if (!Other)
+        ++Angle;
+      break;
+    case tok::greater:
+    case tok::greatergreater:
+      if (!Other) {
+        Angle -= Toks[I].is(tok::greatergreater) ? 2 : 1;
+        if (Angle <= 0)
+          return Angle == 0 && I + 1 < Toks.size() &&
+                 Toks[I + 1].is(tok::coloncolon);
+      }
+      break;
+    default:
+      break;
+    }
   }
+  return false;
+}
+
+/// Writes \p In to \p Out as the parser reads it, as GCC does when it
+/// materializes injected tokens (parser.cc, cp_materialize_injection).
+///
+/// A value token is a fresh expression for its constant (freshBoundToken).
+/// An entity token (an interpolated reflection) designates its entity:
+///  - '[: \(r) :]' and '^^\(r)' are r (the splice operand, the reflection);
+///    '^^\(tmpl)<args>' reflects the template-id;
+///  - a type is a type name (annot_typename), with no 'typename', 'struct',
+///    'class', 'union' or 'enum' before it (those are dropped, except
+///    'typename' before '::' and an elaborated type after 'using'); the class
+///    being defined, in its own member-specification, is its name (so that
+///    '\(cls)(' declares a constructor); before '::' a type is spliced;
+///  - anything else is a splice '[: \(r) :]', after 'template' for a function
+///    template, and for a template followed by '<': after 'template' if the
+///    template arguments are followed by '::', after 'typename' for a class or
+///    alias template or a template template parameter, after 'template'
+///    otherwise (unless the tokens say 'typename' already).
+static void materializeBoundTokens(Sema &S, Preprocessor &PP,
+                                   ArrayRef<Token> In,
+                                   SmallVectorImpl<Token> &Out) {
+  Out.reserve(In.size());
+  for (size_t I = 0, N = In.size(); I != N; ++I) {
+    const Token &Tok = In[I];
+    if (TokenSequence::isValueToken(Tok)) {
+      Out.push_back(freshBoundToken(S, Tok));
+      continue;
+    }
+    if (!TokenSequence::isEntityToken(Tok)) {
+      Out.push_back(Tok);
+      continue;
+    }
+
+    Token Entity = freshBoundToken(S, Tok);
+    SourceLocation Loc = Tok.getLocation();
+    ReflectionValue R =
+        TokenSequence::getBoundValue(Tok)->getAPValueResult().getReflection();
+    tok::TokenKind Prev = I ? In[I - 1].getKind() : tok::eof;
+    tok::TokenKind Next = I + 1 < N ? In[I + 1].getKind() : tok::eof;
+    TemplateDecl *TD =
+        R.isTemplate() ? R.castAsTemplate().getAsTemplateDecl() : nullptr;
+
+    if (Prev == tok::l_splice && Next == tok::r_splice) {
+      Out.push_back(Entity);
+      continue;
+    }
+    if (Prev == tok::caretcaret && !(Next == tok::less && TD)) {
+      Out.pop_back();
+      Out.push_back(Entity);
+      continue;
+    }
+
+    if (R.isType() && Next != tok::coloncolon) {
+      QualType T = R.castAsType();
+      if (auto *RD = dyn_cast<CXXRecordDecl>(S.CurContext);
+          RD && RD->getIdentifier() && !T.hasLocalQualifiers() &&
+          T->getAsCXXRecordDecl() &&
+          T->getAsCXXRecordDecl()->getCanonicalDecl() ==
+              RD->getCanonicalDecl()) {
+        Token Name;
+        Name.startToken();
+        Name.setKind(tok::identifier);
+        Name.setLocation(Loc);
+        Name.setIdentifierInfo(RD->getIdentifier());
+        Out.push_back(Name);
+        continue;
+      }
+      if (Prev == tok::kw_typename ||
+          ((Prev == tok::kw_class || Prev == tok::kw_struct ||
+            Prev == tok::kw_union || Prev == tok::kw_enum) &&
+           !(I > 1 && In[I - 2].is(tok::kw_using))))
+        Out.pop_back();
+      Token Type;
+      Type.startToken();
+      Type.setKind(tok::annot_typename);
+      Type.setLocation(Loc);
+      Type.setAnnotationEndLoc(Loc);
+      Type.setAnnotationValue(
+          S.CreateParsedType(T, S.Context.getTrivialTypeSourceInfo(T, Loc))
+              .getAsOpaquePtr());
+      Out.push_back(Type);
+      continue;
+    }
+
+    tok::TokenKind Keyword = tok::unknown;
+    if (Prev == tok::kw_typename)
+      ; // The tokens say typename already.
+    else if (isa_and_present<FunctionTemplateDecl>(TD))
+      Keyword = tok::kw_template;
+    else if (TD && Next == tok::less)
+      Keyword = !templateArgsThenScope(In, I + 1) &&
+                        isa<ClassTemplateDecl, TypeAliasTemplateDecl,
+                            TemplateTemplateParmDecl>(TD)
+                    ? tok::kw_typename
+                    : tok::kw_template;
+    if (Keyword != tok::unknown)
+      Out.push_back(makeToken(PP, Keyword, Loc));
+    Out.push_back(makeToken(PP, tok::l_splice, Loc));
+    Out.push_back(Entity);
+    Out.push_back(makeToken(PP, tok::r_splice, Loc));
+  }
+}
+
+void TokenInjectionParser::prepareInjectedTokens(
+    SmallVectorImpl<Token> &Toks) {
+  SmallVector<Token, 32> Mat;
+  materializeBoundTokens(P.Actions, P.PP, Toks, Mat);
+  P.PP.dropInjectedModuleDeclarations(Mat);
+  Toks.assign(Mat.begin(), Mat.end());
 }
 
 void TokenInjectionParser::InjectedParseScope::enterTokens(
     ArrayRef<Token> Toks) {
   // Two sentinels, so that a parse that consumes one by mistake still stops
   // inside the injected stream.
-  unsigned N = Toks.size();
+  SmallVector<Token, 32> Mat(Toks.begin(), Toks.end());
+  TIP.prepareInjectedTokens(Mat);
+  unsigned N = Mat.size();
   auto Buf = std::make_unique<Token[]>(N + 2);
-  std::copy(Toks.begin(), Toks.end(), Buf.get());
-  materializeBoundTokens(P.Actions, MutableArrayRef<Token>(Buf.get(), N));
-  SourceLocation EndLoc = N ? Toks.back().getEndLoc() : Loc;
+  std::copy(Mat.begin(), Mat.end(), Buf.get());
+  SourceLocation EndLoc = N ? Mat.back().getEndLoc() : Loc;
   Buf[N] = Token::createEof(EndLoc, this);
   Buf[N + 1] = Buf[N];
 

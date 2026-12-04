@@ -80,7 +80,11 @@ constexpr int e1 = add!(1, 2,);               // still `1 + 2`: add reads pieces
 static_assert(e1 == 3);
 
 // Mismatched delimiters.
-constexpr int e4 = identity!(1];  // expected-error {{}}
+// clang: the argument is also unterminated (GCC reports both errors on this
+// line). It takes the rest of the file, so the declaration has no ';' at the
+// end of the file.
+constexpr int e4 = identity!(1];  // expected-error 2 {{}}
+// expected-error@* {{expected ';' after top level declarator}}
 
 // All three kinds work in statement and declaration position too.
 consteval auto decl(seq, seq d) -> seq { return ^^{ constexpr \(d); }; }

@@ -726,12 +726,16 @@ Parser::DeclGroupPtrTy Parser::ParseUsingDeclaration(
             << SourceRange(TemplateId->TemplateNameLoc, TemplateId->RAngleLoc);
       }
     } else if (SS.isEmpty() &&
-               (Tok.isOneOf(tok::l_splice, tok::annot_splice) ||
+               (Tok.isOneOf(tok::l_splice, tok::annot_splice,
+                            tok::annot_typename) ||
                 (Tok.is(tok::kw_typename) &&
                  NextToken().isOneOf(tok::l_splice, tok::annot_splice)))) {
-      // C++26: 'using enum [: r :];' (a splice-type-specifier), as GCC.
+      // C++26: 'using enum [: r :];' (a splice-type-specifier), as GCC, or a
+      // type given as an annotation token (an entity token of token
+      // injection).
       TryConsumeToken(tok::kw_typename);
-      if (TryAnnotateTypeOrScopeToken(ImplicitTypenameContext::Yes) ||
+      if ((Tok.isNot(tok::annot_typename) &&
+           TryAnnotateTypeOrScopeToken(ImplicitTypenameContext::Yes)) ||
           Tok.isNot(tok::annot_typename)) {
         SkipUntil(tok::semi);
         return nullptr;
@@ -1481,9 +1485,12 @@ TypeResult Parser::ParseBaseTypeSpecifier(SourceLocation &BaseLoc,
 
   BaseLoc = Tok.getLocation();
 
-  // C++26 splice-type-specifier ('[: r :]', '[: r :]<args>'), as GCC.
-  if (SS.isEmpty() && Tok.isOneOf(tok::l_splice, tok::annot_splice)) {
-    if (TryAnnotateTypeOrScopeToken(ImplicitTypenameContext::Yes))
+  // C++26 splice-type-specifier ('[: r :]', '[: r :]<args>'), as GCC, or a
+  // type given as an annotation token (an entity token of token injection).
+  if (SS.isEmpty() &&
+      Tok.isOneOf(tok::l_splice, tok::annot_splice, tok::annot_typename)) {
+    if (Tok.isNot(tok::annot_typename) &&
+        TryAnnotateTypeOrScopeToken(ImplicitTypenameContext::Yes))
       return true;
     if (Tok.is(tok::annot_typename)) {
       TypeResult Type = getTypeAnnotation(Tok);

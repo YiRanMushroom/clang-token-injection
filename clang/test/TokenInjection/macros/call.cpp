@@ -87,6 +87,23 @@ int e8 = nowhere::id!(1);   // expected-error {{use of undeclared identifier 'no
 constexpr bool neq = 1 !=(0);
 static_assert(neq);
 
+// Value and entity tokens (from interpolations in an expansion) inside the
+// arguments of a call in that expansion reach the macro as one token each, as
+// in GCC: they are tokens of the sequence, not parser annotations.
+consteval seq count(seq, seq a) {
+  int n = 0;
+  for (auto t : a)
+    ++n;
+  return ^^{ \(n) };
+}
+consteval seq value_arg(seq, seq) { int v = 5; return ^^{ id!( \(v) + 1 ) }; }
+consteval seq count_value(seq, seq) { int v = 5; return ^^{ count!( \(v) + 1 ) }; }
+consteval seq entity_arg(seq, seq) { return ^^{ id!( typename [: \(^^int) :] ) }; }
+static_assert(value_arg!() == 6);
+static_assert(count_value!() == 3);
+entity_arg!() from_entity = 3;
+static_assert(__is_same(decltype(from_entity), int));
+
 // A macro that expands to itself stops at the depth limit.
 consteval seq self(seq, seq) { return ^^{ self!() }; }
 int e9 = self!(); // expected-error {{macro expansions nested more than 256 deep in the expansion of 'self'}} \

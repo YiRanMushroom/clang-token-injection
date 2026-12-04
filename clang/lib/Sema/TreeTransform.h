@@ -13746,6 +13746,13 @@ ExprResult TreeTransform<Derived>::TransformOpenACCAsteriskSizeExpr(
 template<typename Derived>
 ExprResult
 TreeTransform<Derived>::TransformConstantExpr(ConstantExpr *E) {
+  // A constant that is only its value (over an OpaqueValueExpr without a
+  // source expression: a value of a non-type template argument, a spliced
+  // value, an interpolated constant of token injection) depends on nothing;
+  // without the ConstantExpr it would have no value.
+  if (auto *OVE = dyn_cast<OpaqueValueExpr>(E->getSubExpr());
+      OVE && !OVE->getSourceExpr() && E->hasAPValueResult())
+    return E;
   return TransformExpr(E->getSubExpr());
 }
 
