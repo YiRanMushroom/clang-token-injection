@@ -12,7 +12,7 @@ constexpr int $k = 100;
 consteval {
   queue_injection(^^{
     consteval std::meta::token_sequence make(int n) {
-      return ^^{ constexpr int nested = \(n) + $n + ${n} + \$k; };
+      return ^^{ constexpr int nested = \(std::meta::reflect_constant(n)) + \(std::meta::reflect_constant(n)) + ${std::meta::reflect_constant(n)} + \$k; };
     }
     consteval { queue_injection(make(7)); }
   });
@@ -30,9 +30,9 @@ static_assert(token_kind_of(outer[2]) == std::meta::token_kind::unknown);
 consteval std::meta::token_sequence gen(std::string_view name, int v) {
   return ^^{
     consteval std::meta::token_sequence \id("make_", name)(int n) {
-      auto nm = std::meta::id(\(name));
-      int factor = \(v);
-      return ^^{ constexpr int $nm = \(n) * ${factor}; };
+      auto nm = std::meta::id(\(std::meta::str_lit(name)));
+      int factor = \(std::meta::reflect_constant(v));
+      return ^^{ constexpr int $nm = \(std::meta::reflect_constant(n)) * ${std::meta::reflect_constant(factor)}; };
     }
     consteval { queue_injection(\id("make_", name)(3)); }
   };
@@ -47,7 +47,7 @@ consteval {
     template <class... Ts>
     consteval std::meta::token_sequence pack_sum(Ts... vs) {
       auto plus = ^^{ + };
-      return ^^{ constexpr int \id("sum", sizeof...(vs)) = (\(vs...; plus)) + f(${vs...}) \tokens(plus) 1; };
+      return ^^{ constexpr int \id("sum", sizeof...(vs)) = (\(std::meta::reflect_constant(vs)...; plus)) + f(${std::meta::reflect_constant(vs)...}) \tokens(plus) 1; };
     }
     consteval std::meta::token_sequence two_parts() {
       auto a = ^^{ constexpr int }, b = ^^{ parts };
@@ -68,9 +68,9 @@ consteval {
     consteval std::meta::token_sequence level1(int x) {
       return ^^{
 	consteval std::meta::token_sequence level2(int y) {
-	  return ^^{ constexpr int deep = \(y) + 1; };
+	  return ^^{ constexpr int deep = \(std::meta::reflect_constant(y)) + 1; };
 	}
-	consteval { queue_injection(level2($x * 2)); }
+	consteval { queue_injection(level2(\(std::meta::reflect_constant(x)) * 2)); }
       };
     }
     consteval { queue_injection(level1(10)); }
@@ -85,7 +85,7 @@ consteval {
       static consteval std::meta::token_sequence member(int n) {
 	auto name = ^^{ m };
 	std::meta::token_sequence r;
-	r = ^^{ int $name = ${n}; };
+	r = ^^{ int $name = ${std::meta::reflect_constant(n)}; };
 	return r;
       }
     };

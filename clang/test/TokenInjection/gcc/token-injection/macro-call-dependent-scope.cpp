@@ -14,7 +14,7 @@ using seq = std::meta::token_sequence;
 
 namespace lib_macros {
   consteval seq one(seq, seq) { return ^^{ 1 }; }
-  consteval seq twice(seq r, seq a) { return ^^{ (\(r.size()) + (\(a)) * 2) }; }
+  consteval seq twice(seq r, seq a) { return ^^{ (\(std::meta::reflect_constant(r.size())) + (\(a)) * 2) }; }
 }
 consteval seq sum_impl(seq, seq a) { return ^^{ (\(a) + 1000) }; }
 struct Lib {

@@ -27,6 +27,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Format.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
 #include <algorithm>
@@ -389,8 +390,6 @@ struct NumericLiteral {
   llvm::APInt Int;
   std::optional<llvm::APFloat> Float;
   QualType Type;
-  /// The ud-suffix of a user-defined integer literal (Valid is false).
-  std::string UDSuffix;
 };
 } // namespace
 
@@ -465,10 +464,12 @@ static NumericLiteral analyzeNumericLiteral(const ASTContext &C,
     return L;
   std::string S = Suffix.lower();
   if (L.IsFloat) {
-    QualType T = S.empty()  ? C.DoubleTy
-                 : S == "f" ? C.FloatTy
-                 : S == "l" ? C.LongDoubleTy
-                            : QualType();
+    QualType T = S.empty()     ? C.DoubleTy
+                 : S == "f"    ? C.FloatTy
+                 : S == "l"    ? C.LongDoubleTy
+                 : S == "f16"  ? C.Float16Ty
+                 : S == "bf16" ? C.BFloat16Ty
+                               : QualType();
     if (T.isNull())
       return L;
     llvm::APFloat F(C.getFloatTypeSemantics(T));
@@ -491,10 +492,6 @@ static NumericLiteral analyzeNumericLiteral(const ASTContext &C,
   // u, l, ll, z and their combinations, in either order ([lex.icon]).
   static constexpr StringRef Standard[] = {"",    "u",   "l", "ul", "lu", "ll",
                                            "ull", "llu", "z", "uz", "zu"};
-  if (!Suffix.empty() && Suffix[0] == '_') {
-    L.UDSuffix = Suffix.str();
-    return L;
-  }
   if (!llvm::is_contained(Standard, StringRef(S)) || Suffix.contains("lL") ||
       Suffix.contains("Ll"))
     return L;
@@ -522,6 +519,10 @@ static StringRef literalSuffix(const ASTContext &C, QualType T) {
       return "f";
     case BuiltinType::LongDouble:
       return "l";
+    case BuiltinType::Float16:
+      return "f16";
+    case BuiltinType::BFloat16:
+      return "bf16";
     default:
       break;
     }
@@ -550,16 +551,13 @@ static void printFloatLikeGCC(raw_ostream &OS, const llvm::APFloat &F) {
 }
 
 /// Prints the integer or floating literal token spelled \p Spelling as GCC
-/// does (a user-defined integer literal: its value and its ud-suffix); false
-/// if GCC's form would not lex as the same token (an extended floating type,
-/// a user-defined floating literal): then the spelling is the text.
+/// does (by type and value: 0x10 as 16, 1.5f16 as 1.5e+0f16); false for a
+/// user-defined literal, which keeps its spelling (as in GCC since
+/// 70a151375c7), and for a literal of no standard type: then the spelling is
+/// the text.
 static bool printNumericLiteral(raw_ostream &OS, const ASTContext &C,
                                 StringRef Spelling) {
   NumericLiteral L = analyzeNumericLiteral(C, Spelling);
-  if (!L.UDSuffix.empty()) {
-    OS << llvm::toString(L.Int, 10, /*Signed=*/false) << L.UDSuffix;
-    return true;
-  }
   if (!L.Valid)
     return false;
   if (L.IsFloat)
@@ -568,6 +566,55 @@ static bool printNumericLiteral(raw_ostream &OS, const ASTContext &C,
     OS << llvm::toString(L.Int, 10, /*Signed=*/false);
   OS << literalSuffix(C, L.Type);
   return true;
+}
+
+/// A constant of type \p T as GCC prints it in a token: a floating value as
+/// a literal with its suffix (1.5e+0, 1.5e+0f16), a character as a character
+/// literal with its encoding prefix ('a', u8'b', L'c'), others as the value
+/// (an enumeration value as its enumerator, also inside a class value).
+static void printConstant(raw_ostream &OS, const ASTContext &C, QualType T,
+                          const APValue &V) {
+  if (V.isFloat()) {
+    printFloatLikeGCC(OS, V.getFloat());
+    OS << literalSuffix(C, T);
+    return;
+  }
+  if (V.isInt() && T->isAnyCharacterType()) {
+    const auto *BT = T->castAs<BuiltinType>();
+    switch (BT->getKind()) {
+    case BuiltinType::Char8:
+      OS << "u8";
+      break;
+    case BuiltinType::Char16:
+      OS << 'u';
+      break;
+    case BuiltinType::Char32:
+      OS << 'U';
+      break;
+    case BuiltinType::WChar_S:
+    case BuiltinType::WChar_U:
+      OS << 'L';
+      break;
+    default:
+      break;
+    }
+    uint64_t Ch = V.getInt().getZExtValue() &
+                  llvm::maskTrailingOnes<uint64_t>(C.getTypeSize(T));
+    OS << '\'';
+    if (Ch == '\'' || Ch == '\\')
+      OS << '\\' << static_cast<char>(Ch);
+    else if (Ch < 0x80 && isPrintable(static_cast<char>(Ch)))
+      OS << static_cast<char>(Ch);
+    else if (Ch < 0x100)
+      OS << '\\' << llvm::format("%03o", static_cast<unsigned>(Ch));
+    else
+      OS << "\\U" << llvm::format("%08x", static_cast<unsigned>(Ch));
+    OS << '\'';
+    return;
+  }
+  PrintingPolicy Policy = C.getPrintingPolicy();
+  Policy.UseEnumeratorsInValues = true;
+  V.printPretty(OS, Policy, T, &C);
 }
 
 static void profileBound(llvm::FoldingSetNodeID &ID, const ConstantExpr *CE) {
@@ -878,7 +925,16 @@ void TokenSequence::print(raw_ostream &OS, const ASTContext &C,
       if (Marks && (V.isInt() || V.isFloat() || V.isStruct() ||
                     V.isUnion() || V.isArray()))
         Mark = " /*value*/";
-      if (V.isReflection()) {
+      if (V.isReflection() && V.getReflection().isValue()) {
+        // A constant reflection as the call that makes it, so that the text
+        // parses again (GCC 70a151375c7).
+        const ReflectedConstant *RC = V.getReflection().castAsConstant();
+        TOS << "std::meta::reflect_constant(";
+        printConstant(TOS, C, RC->getType(), RC->getValue());
+        TOS << ')';
+        if (Marks)
+          Mark = " /*entity*/";
+      } else if (V.isReflection()) {
         V.getReflection().print(TOS, C);
         if (Marks) {
           // The entity, without the ^^.
@@ -886,23 +942,8 @@ void TokenSequence::print(raw_ostream &OS, const ASTContext &C,
             Text.erase(0, 2);
           Mark = " /*entity*/";
         }
-      } else if (V.isFloat()) {
-        // As GCC: 1.5e+0, 1.5e+0f.
-        printFloatLikeGCC(TOS, V.getFloat());
-        TOS << literalSuffix(C, Ty);
-      } else if (V.isInt() && Ty->isCharType()) {
-        // A char as a character literal ('a'), as GCC.
-        TOS << '\'';
-        char Ch = static_cast<char>(V.getInt().getExtValue());
-        if (Ch == '\'' || Ch == '\\')
-          TOS << '\\' << Ch;
-        else if (isPrintable(Ch))
-          TOS << Ch;
-        else
-          TOS << '\\' << llvm::format("%03o", static_cast<unsigned char>(Ch));
-        TOS << '\'';
       } else {
-        V.printPretty(TOS, C, Ty);
+        printConstant(TOS, C, Ty, V);
       }
     } else if (T.is(tok::numeric_constant) &&
                printNumericLiteral(TOS, C, spelling(T))) {

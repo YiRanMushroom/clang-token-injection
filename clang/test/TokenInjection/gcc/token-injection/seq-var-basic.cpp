@@ -83,7 +83,7 @@ static_assert(Holder::piece! == 7 and Holder::v == 7 and Holder{}.get() == 8);
 
 // Built by a function.
 consteval auto make_field(int n) -> seq {
-  return ^^{ int \(std::meta::id("field_", n)) = \(n); };
+  return ^^{ int \(std::meta::id("field_", n)) = \(std::meta::reflect_constant(n)); };
 }
 constexpr auto fields = make_field(1) + make_field(2);
 struct Fields { fields! };

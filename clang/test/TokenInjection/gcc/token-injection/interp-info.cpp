@@ -49,7 +49,7 @@ consteval void gen() {
   mutable_handle mh{^^char};
   queue_injection(^^{
     \(t) g_type = sizeof(\(t));
-    int g_member = S{}.[:\(m):];
+    int g_member = S{}.\(m);
     int g_fn = \(fn)(41);
     \(d) g_derived = 2;
     \(sh) g_structural = 3;

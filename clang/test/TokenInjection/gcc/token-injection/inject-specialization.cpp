@@ -32,7 +32,7 @@ consteval void specialize_traits(std::meta::info ty, int kind) {
   queue_injection(^^lib, ^^{
     template <>
     struct traits<\(ty)> {
-      static constexpr int kind = \(kind);
+      static constexpr int kind = \(std::meta::reflect_constant(kind));
       using self = \(ty);
     };
   });

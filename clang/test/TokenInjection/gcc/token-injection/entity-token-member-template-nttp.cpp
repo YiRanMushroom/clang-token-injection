@@ -47,9 +47,9 @@ struct S0 : V<int> {
 struct S1 : V<int> {
   BODY
   consteval {
-    queue_injection(^^{ template <class... A> void ke(A&&...) { this->h<^^\(member(^^V<int>, "e"))>(); } });
-    queue_injection(^^{ template <class... A> void kv(A&&...) { this->h<^^\(member(^^V<int>, "v"))>(); } });
-    queue_injection(^^{ template <class... A> void ko(A&&...) { this->h<^^\(member(^^V<int>, "o"))>(); } });
+    queue_injection(^^{ template <class... A> void ke(A&&...) { this->h<(\(std::meta::reflect_constant(member(^^V<int>, "e"))))>(); } });
+    queue_injection(^^{ template <class... A> void kv(A&&...) { this->h<(\(std::meta::reflect_constant(member(^^V<int>, "v"))))>(); } });
+    queue_injection(^^{ template <class... A> void ko(A&&...) { this->h<(\(std::meta::reflect_constant(member(^^V<int>, "o"))))>(); } });
   }
 };
 
@@ -58,8 +58,8 @@ struct S1 : V<int> {
 struct S2 : std::vector<int> {
   BODY
   consteval {
-    queue_injection(^^{ template <class... A> void k(A&&...) { this->h<^^\(member(^^std::vector<int>, "emplace_back"))>(); } });
-    queue_injection(^^{ void n() { this->h<^^\(member(^^std::vector<int>, "emplace_back"))>(); } });
+    queue_injection(^^{ template <class... A> void k(A&&...) { this->h<(\(std::meta::reflect_constant(member(^^std::vector<int>, "emplace_back"))))>(); } });
+    queue_injection(^^{ void n() { this->h<(\(std::meta::reflect_constant(member(^^std::vector<int>, "emplace_back"))))>(); } });
   }
 };
 
@@ -67,7 +67,7 @@ struct S2 : std::vector<int> {
 template <class T> struct W : V<T> {
   BODY
   consteval {
-    queue_injection(^^{ template <class... A> void k(A&&...) { this->h<^^\(member(^^V<T>, "v"))>(); } });
+    queue_injection(^^{ template <class... A> void k(A&&...) { this->h<(\(std::meta::reflect_constant(member(^^V<T>, "v"))))>(); } });
   }
 };
 

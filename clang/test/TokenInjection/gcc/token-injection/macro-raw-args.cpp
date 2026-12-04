@@ -41,7 +41,7 @@ static_assert(is_abc(^^{ }, ^^{ a b c }) == ^^{ true });
 // Preprocessor macros in the argument are expanded before the function sees
 // it (token sequences operate after preprocessing, §2).
 #define TWO_TOKENS a b
-consteval auto count(seq, seq arg) -> seq { return ^^{ \(arg.size()) }; }
+consteval auto count(seq, seq arg) -> seq { return ^^{ \(std::meta::reflect_constant(arg.size())) }; }
 static_assert(count!(TWO_TOKENS c) == 3);
 #define COMMA ,
 static_assert(count!(a COMMA b) == 3);  // the comma is a real token by then; the compiler does not split

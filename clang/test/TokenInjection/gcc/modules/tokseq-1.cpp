@@ -26,7 +26,7 @@ export using seq = std::meta::token_sequence;
 // Token sequence constants in the CMI: plain tokens, entity and value
 // tokens, a default member initializer.
 export constexpr seq answer_tokens = ^^{ 6 * 7 };
-export constexpr seq typed_tokens = ^^{ constexpr \(^^int) typed_var = \(40) + 2; };
+export constexpr seq typed_tokens = ^^{ constexpr \(^^int) typed_var = \(std::meta::reflect_constant(40)) + 2; };
 export struct holder { seq ts = ^^{ 1 + 2 }; };
 
 // Literals in the bodies of exported consteval functions (macros).

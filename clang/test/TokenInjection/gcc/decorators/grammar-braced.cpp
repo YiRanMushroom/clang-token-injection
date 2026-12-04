@@ -18,7 +18,7 @@ namespace mixin {
     at where = at::back;
     consteval dr operator()(std::meta::info p) const {
       int v = predicate * 10 + (where == at::front ? 1 : 2);
-      return std::meta::define_outside(^^{ int \(std::meta::id(identifier_of(p)))() { return \(v); } });
+      return std::meta::define_outside(^^{ int \(std::meta::id(identifier_of(p)))() { return \(std::meta::reflect_constant(v)); } });
     }
   };
 }
@@ -27,7 +27,7 @@ template <class T>
 struct tag {
   T a, b;
   consteval dr operator()(std::meta::info p) const {
-    return std::meta::define_outside(^^{ int \(std::meta::id(identifier_of(p)))() { return \(a + b); } });
+    return std::meta::define_outside(^^{ int \(std::meta::id(identifier_of(p)))() { return \(std::meta::reflect_constant(a + b)); } });
   }
 };
 

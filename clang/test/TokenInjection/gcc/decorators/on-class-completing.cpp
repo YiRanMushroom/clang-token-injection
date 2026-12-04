@@ -26,7 +26,7 @@ consteval decorator_result add_count(info cls) {
   for (info m : members_of(cls, access_context::unchecked()))
     if (!annotations_of_with_type(m, ^^counted_tag).empty())
       ++k;
-  return add_members(^^{ static constexpr int n = \(k); });
+  return add_members(^^{ static constexpr int n = \(std::meta::reflect_constant(k)); });
 }
 
 consteval decorator_result count_me(info m) {

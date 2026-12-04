@@ -15,12 +15,12 @@ namespace ns {
   // Define the declared function.
   template <int N>
   consteval dr plus(std::meta::info p) {
-    return std::meta::define_outside(^^{ int \(std::meta::id(identifier_of(p)))() { return \(N); } });
+    return std::meta::define_outside(^^{ int \(std::meta::id(identifier_of(p)))() { return \(std::meta::reflect_constant(N)); } });
   }
   struct Maker {
     int k;
     consteval dr operator()(std::meta::info p) const {
-      return std::meta::define_outside(^^{ int \(std::meta::id(identifier_of(p)))() { return \(k); } });
+      return std::meta::define_outside(^^{ int \(std::meta::id(identifier_of(p)))() { return \(std::meta::reflect_constant(k)); } });
     }
   };
   consteval Maker make(int k) { return Maker{k}; }

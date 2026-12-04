@@ -52,11 +52,11 @@ static_assert(add8!(1) == 109);
 // \^^^( ) is three levels ('^^' then '^'); a value is interpolated like
 // with \( ).
 consteval seq three(int v) {
-  return ^^{ ^^{ ^^{ ^^{ \^^^(v) } } } };
+  return ^^{ ^^{ ^^{ ^^{ \^^^(std::meta::reflect_constant(v)) } } } };
 }
 static_assert(three(4).size() == 10);
 consteval seq two(int v) {
-  return ^^{ ^^{ ^^{ \^^(v) \^(w) \(u) } } };
+  return ^^{ ^^{ ^^{ \^^(std::meta::reflect_constant(v)) \^(w) \(u) } } };
 }
 static_assert(two(4).size() == 16);
 
@@ -73,7 +73,7 @@ static_assert(inner_dollar().size() == 10);
 
 // A level in the literal where it is written directly counts from there.
 consteval seq direct(int v) {
-  seq in = ^^{ [ \(v) ] };
+  seq in = ^^{ [ \(std::meta::reflect_constant(v)) ] };
   return ^^{ ^^{ \^(in) } };
 }
 static_assert(direct(2).size() == 6);

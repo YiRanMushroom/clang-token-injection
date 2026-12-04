@@ -17,7 +17,7 @@ consteval {
 }
 
 consteval {
-  __report_tokens(^^{ int \id("get_"sv, 1) = \(42); });   // expected-note {{get_1}}
+  __report_tokens(^^{ int \id("get_"sv, 1) = \(std::meta::reflect_constant(42)); });   // expected-note {{get_1}}
 }
 
 consteval {

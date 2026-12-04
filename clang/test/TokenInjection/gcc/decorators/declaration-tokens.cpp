@@ -12,12 +12,12 @@ using namespace std::meta;
 // (NAME_text) as strings.
 consteval void record_fin(info p) {
   queue_injection(^^{
-    constexpr const char* \(id(identifier_of(p), "_text")) = \(display_string_of(declaration_tokens_of(p)));
+    constexpr const char* \(id(identifier_of(p), "_text")) = \(std::meta::str_lit(display_string_of(declaration_tokens_of(p))));
   });
 }
 consteval decorator_result record(info p) {
   return define_outside(^^{
-    constexpr const char* \(id(identifier_of(p), "_now")) = \(display_string_of(declaration_tokens_of(p)));
+    constexpr const char* \(id(identifier_of(p), "_now")) = \(std::meta::str_lit(display_string_of(declaration_tokens_of(p))));
   }).with_next(on_finalize(^^record_fin));
 }
 

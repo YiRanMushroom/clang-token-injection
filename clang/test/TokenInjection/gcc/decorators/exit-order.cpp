@@ -13,7 +13,7 @@ struct appender {
   consteval std::meta::decorator_result operator()(std::meta::info cls) const {
     auto k = static_data_members_of(cls, std::meta::access_context::unchecked()).size();
     return std::meta::add_members(^^{
-      static constexpr int \(std::meta::id("order", k)) = \(n);
+      static constexpr int \(std::meta::id("order", k)) = \(std::meta::reflect_constant(n));
     });
   }
 };

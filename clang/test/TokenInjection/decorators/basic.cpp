@@ -25,7 +25,7 @@ static_assert(Point{3, 4}.sum() == 7);
 // The class is open: its written members are visible.
 consteval decorator_result with_count(info cls) {
   int n = nonstatic_data_members_of(cls, access_context::unchecked()).size();
-  return add_members(^^{ static constexpr int count = \(n); });
+  return add_members(^^{ static constexpr int count = \(reflect_constant(n)); });
 }
 @with_count struct Pair { int a; double b; };
 static_assert(Pair::count == 2);
@@ -47,7 +47,7 @@ consteval decorator_result add_one(info) {
 }
 consteval decorator_result add_count(info cls) {
   int n = nonstatic_data_members_of(cls, access_context::unchecked()).size();
-  return add_members(^^{ static constexpr int seen = \(n); });
+  return add_members(^^{ static constexpr int seen = \(reflect_constant(n)); });
 }
 @add_one @add_count struct Ordered { int zero; };
 static_assert(Ordered::seen == 2);
@@ -105,12 +105,12 @@ namespace ns {
   consteval decorator_result same(info) { return keep(); }
   template <int N>
   consteval decorator_result value(info p) {
-    return define_outside(^^{ constexpr int \id(identifier_of(p), "_v") = \(N); });
+    return define_outside(^^{ constexpr int \id(identifier_of(p), "_v") = \(reflect_constant(N)); });
   }
   struct Maker {
     int k;
     consteval decorator_result operator()(info p) const {
-      return define_outside(^^{ constexpr int \id(identifier_of(p), "_k") = \(k); });
+      return define_outside(^^{ constexpr int \id(identifier_of(p), "_k") = \(reflect_constant(k)); });
     }
   };
   consteval Maker make(int k) { return Maker{k}; }

@@ -32,7 +32,7 @@ static_assert(N::injected == 2 and N::after == 6 and N::f() == 4);
 // Global namespace, several kinds of declaration, a loop.
 consteval {
   for (int i = 0; i < 3; ++i)
-    std::meta::immediate_injection(^^{ constexpr int \(std::meta::id("g", i)) = \(i * 10); });
+    std::meta::immediate_injection(^^{ constexpr int \(std::meta::id("g", i)) = \(std::meta::reflect_constant(i * 10)); });
   std::meta::immediate_injection(^^{
     namespace made { constexpr int inner = g2; }
     template <class T> constexpr T tripled(T t) { return t * 3; }

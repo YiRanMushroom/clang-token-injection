@@ -55,5 +55,5 @@ static_assert(str_lit("line\n") == ^^{ "line\n" });
 // interpolates display_string_of(ty) that way), while str_lit makes a real
 // string literal.  Here both are the same ordinary string literal token
 // (see IMPLEMENTATION_NOTES.md).
-static_assert(^^{ \(std::string_view("abc")) } == ^^{ "abc" });
+static_assert(^^{ \(std::meta::str_lit(std::string_view("abc"))) } == ^^{ "abc" });
 static_assert(^^{ \(str_lit("abc")) } == ^^{ "abc" });

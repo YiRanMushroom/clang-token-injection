@@ -32,11 +32,11 @@ static_assert (pretty_string_of (^^{ int a[] = {1, 2}; for (int i = 0; i < 2; ++
 	       == "int a[] = {1, 2};\n"
 		  "for (int i = 0; i < 2; ++i) f({i});");
 
-// Entity and value tokens.
-static_assert (pretty_string_of (^^{ \(^^A) a = {\(42)}; })
-	       == "A /*entity*/ a = {42 /*value*/};");
-static_assert (display_string_of (^^{ \(^^A) a = {\(42)}; })
-	       == "^^A a = {42};");
+// Entity tokens; a constant is the entity token of its reflection.
+static_assert (pretty_string_of (^^{ \(^^A) a = {\(std::meta::reflect_constant(42))}; })
+	       == "A /*entity*/ a = {std::meta::reflect_constant(42) /*entity*/};");
+static_assert (display_string_of (^^{ \(^^A) a = {\(std::meta::reflect_constant(42))}; })
+	       == "^^A a = {std::meta::reflect_constant(42)};");
 
 consteval seq show (seq, seq args)
 {

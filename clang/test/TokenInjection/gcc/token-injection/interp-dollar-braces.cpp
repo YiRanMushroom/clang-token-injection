@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-constexpr int n = 3;
+constexpr std::meta::info n = std::meta::reflect_constant(3);
 constexpr std::meta::token_sequence seq = ^^{ a b };
 
 // Dispatch case 1: a token_sequence (or something convertible to one) is
@@ -41,19 +41,20 @@ static_assert(^^{ ${std::meta::id("get_", 1)} } == ^^{ get_1 });
 static_assert(^^{ ${seq[0]} } == ^^{ a });
 static_assert(^^{ ${std::meta::str_lit("x", 1)} } == ^^{ "x1" });
 
-// Dispatch case 4: anything else becomes one value token.
+// Dispatch case 4: a reflection (here of a constant) is one entity token;
+// a plain value is an error, it is written as reflect_constant(v).
 static_assert(^^{ x ${n} } == ^^{ x \(n) });
-static_assert(^^{ x ${n + 1} } == ^^{ x \(n + 1) });
-static_assert(^^{ x ${n + 1} } == ^^{ x \(4) });
+static_assert(^^{ x ${std::meta::reflect_constant([:n:] + 1)} } == ^^{ x \(std::meta::reflect_constant([:n:] + 1)) });
+static_assert(^^{ x ${std::meta::reflect_constant([:n:] + 1)} } == ^^{ x \(std::meta::reflect_constant(4)) });
 static_assert(^^{ ${n} }.size() == 1);
-static_assert(^^{ ${seq.size()} } == ^^{ \(seq.size()) });
-static_assert(^^{ ${std::string_view("s")} } == ^^{ \(std::string_view("s")) });
+static_assert(^^{ ${std::meta::reflect_constant(seq.size())} } == ^^{ \(std::meta::reflect_constant(seq.size())) });
+static_assert(^^{ ${std::meta::str_lit(std::string_view("s"))} } == ^^{ \(std::meta::str_lit(std::string_view("s"))) });
 
 // The expression may itself contain braces; the interpolation ends at the
 // matching `}`.
 struct P { int a, b; };
-static_assert(^^{ ${P{1, 2}.b} } == ^^{ \(2) });
-static_assert(^^{ ${[]{ return 5; }()} } == ^^{ \(5) });
+static_assert(^^{ ${std::meta::reflect_constant(P{1, 2}.b)} } == ^^{ \(std::meta::reflect_constant(2)) });
+static_assert(^^{ ${std::meta::reflect_constant([]{ return 5; }())} } == ^^{ \(std::meta::reflect_constant(5)) });
 
 // Both spellings can be mixed in one literal, and adjacent interpolations do
 // not paste.
@@ -62,9 +63,9 @@ static_assert(^^{ ${std::meta::id("a")}${std::meta::id("b")} } == ^^{ a b });
 
 // Like \(e), the expression is parsed where the literal is written ...
 consteval std::meta::token_sequence gen(int k) {
-  return ^^{ int ${std::meta::id("v", k)} = ${k}; };
+  return ^^{ int ${std::meta::id("v", k)} = ${std::meta::reflect_constant(k)}; };
 }
-static_assert(gen(1) == ^^{ int v1 = \(1); });
+static_assert(gen(1) == ^^{ int v1 = \(std::meta::reflect_constant(1)); });
 static_assert(gen(1) != gen(2));
 
 // ... and an unknown name in it is an error at the literal, whether or not

@@ -21,7 +21,7 @@ consteval decorator_result with_count(info cls) {
   }
   return replace(^^{ struct \id(identifier_of(cls)) {
       \tokens(body)
-      static constexpr int member_count() { return \(n); }
+      static constexpr int member_count() { return \(std::meta::reflect_constant(n)); }
     }; });
 }
 

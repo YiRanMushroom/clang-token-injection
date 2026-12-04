@@ -14,16 +14,16 @@ enum class E { a, b = 5 };
 // Value tokens: the constant with its type, not a literal of that spelling.
 consteval {
   queue_injection(^^{
-    constexpr auto v_int = \(42);
-    constexpr auto v_neg = \(-7);
-    constexpr auto v_ull = \(5ull);
-    constexpr auto v_short = \(short(3));
-    constexpr auto v_char = \('x');
-    constexpr auto v_bool = \(true);
-    constexpr auto v_dbl = \(1.5);
-    constexpr auto v_enum = \(E::b);
-    constexpr int arr[\(3)] = { \(1), \(2), \(3) };
-    constexpr int after_minus = 10 - \(-7);
+    constexpr auto v_int = \(std::meta::reflect_constant(42));
+    constexpr auto v_neg = \(std::meta::reflect_constant(-7));
+    constexpr auto v_ull = \(std::meta::reflect_constant(5ull));
+    constexpr auto v_short = \(std::meta::reflect_constant(short(3)));
+    constexpr auto v_char = \(std::meta::reflect_constant('x'));
+    constexpr auto v_bool = \(std::meta::reflect_constant(true));
+    constexpr auto v_dbl = \(std::meta::reflect_constant(1.5));
+    constexpr auto v_enum = \(std::meta::reflect_constant(E::b));
+    constexpr int arr[\(std::meta::reflect_constant(3))] = { \(std::meta::reflect_constant(1)), \(std::meta::reflect_constant(2)), \(std::meta::reflect_constant(3)) };
+    constexpr int after_minus = 10 - \(std::meta::reflect_constant(-7));
   });
 }
 static_assert(v_int == 42 && ^^decltype(v_int) == ^^const int);
@@ -42,10 +42,10 @@ template <int N> struct W { static constexpr int value = N; };
 struct Bits {
   consteval {
     queue_injection(^^{
-      unsigned field : \(3);
-      static constexpr int w = W<\(11)>::value;
+      unsigned field : \(std::meta::reflect_constant(3));
+      static constexpr int w = W<(\(std::meta::reflect_constant(11)))>::value;
       static constexpr int pick(int i) {
-	switch (i) { case \(1): return 10; default: return 20; }
+	switch (i) { case \(std::meta::reflect_constant(1)): return 10; default: return 20; }
       }
     });
   }
@@ -57,7 +57,7 @@ consteval {
   using std::meta::punctuator;
   auto name = std::meta::id("made_", 1);
   queue_injection(^^{
-    constexpr std::string_view \(name) = \("a\"b"sv);
+    constexpr std::string_view \(name) = \(std::meta::str_lit("a\"b"sv));
     constexpr int op = 6 \(std::meta::operators::op_star) 7;
     constexpr int \$dollar = (1 \(punctuator::comma) 2);
   });
@@ -74,7 +74,7 @@ static_assert(tk == 28 && ^^decltype(tk) == ^^const unsigned long long);
 consteval {
   std::meta::list_builder lb(^^{ + });
   for (int i = 1; i <= 4; ++i)
-    lb += ^^{ \(i) };
+    lb += ^^{ \(std::meta::reflect_constant(i)) };
   std::meta::token_sequence sum = lb;
   auto decl = ^^{ constexpr int total = } + sum + ^^{ ; };
   queue_injection(decl.subseq(0, decl.size() - 1) + decl.back());
@@ -89,7 +89,7 @@ constexpr int local() {
   constexpr auto piece = ^^{ 40 };
   constexpr int two = 2;
   consteval {
-    queue_injection(^^{ return \(piece) + $two; });
+    queue_injection(^^{ return \(piece) + \(std::meta::reflect_constant(two)); });
   }
 }
 static_assert(local() == 42);

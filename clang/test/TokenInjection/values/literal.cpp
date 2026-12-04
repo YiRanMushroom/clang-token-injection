@@ -22,26 +22,29 @@ static_assert(^^{ "a" "b" }.size() == 2);
 constexpr token_sequence ab = ^^{ a b };
 static_assert(ab[1] == id("b"));
 
-// \(e) and its spellings ${e} and $name.
-constexpr int n = 3;
-constexpr int nx = 7;
-static_assert(^^{ x \(n) } != ^^{ x 3 }); // a value token is bound
-static_assert(^^{ x \(n) } == ^^{ x \(3) });
+// \(e) and its spellings ${e} and $name. A value is interpolated as the
+// reflection of a constant (GCC 70a151375c7): \( ) takes no plain values.
+constexpr info n = reflect_constant(3);
+constexpr info nx = reflect_constant(7);
+static_assert(^^{ x \(n) } != ^^{ x 3 }); // an entity token is bound
+static_assert(^^{ x \(n) } == ^^{ x \(reflect_constant(3)) });
 static_assert(^^{ x \(n) } == ^^{ x ${n} });
 static_assert(^^{ x \(n) } == ^^{ x $n });
-static_assert(^^{ $nx } == ^^{ \(7) });
-static_assert(^^{ $n x } == ^^{ \(3) x });
+static_assert(^^{ $nx } == ^^{ \(reflect_constant(7)) });
+static_assert(^^{ $n x } == ^^{ \(reflect_constant(3)) x });
 static_assert(^^{ $n$nx$n }.size() == 3);
-static_assert(^^{ $n$nx } == ^^{ \(3) \(7) });
-static_assert(^^{ ${ab.size()} } == ^^{ \(2uz) });
+static_assert(^^{ $n$nx } == ^^{ \(reflect_constant(3)) \(reflect_constant(7)) });
+static_assert(^^{ ${reflect_constant(ab.size())} } ==
+              ^^{ \(reflect_constant(2uz)) });
 static_assert(^^{ [ $ab ] } == ^^{ [ a b ] });
 static_assert(^^{ \(ab) . size ( ) } == ^^{ $ab.size() });
-static_assert(is_value_token(^^{ \(n) }[0]));
+static_assert(is_entity_token(^^{ \(n) }[0]));
+static_assert(!is_value_token(^^{ \(n) }[0]));
 static_assert(is_entity_token(^^{ \(^^int) }[0]));
 static_assert(^^{ \(id("name")) } == ^^{ name });
 static_assert(^^{ l \(operators::op_pipe) r } == ^^{ l | r });
 static_assert(^^{ \(punctuator::comma) } == ^^{ , });
-static_assert(^^{ \("text") } == ^^{ "text" });
+static_assert(^^{ \(str_lit("text")) } == ^^{ "text" });
 
 // \tokens(e) and \id(args).
 static_assert(^^{ \tokens(ab) c } == ^^{ a b c });
@@ -58,34 +61,38 @@ static_assert(^^{ a$b }.size() == 1);
 
 // Packs: \(p...) separated by commas, \(p...; sep) by sep.
 template <int... Is> consteval token_sequence commas() {
-  return ^^{ f(\(Is...)) };
+  return ^^{ f(\(reflect_constant(Is)...)) };
 }
 static_assert(commas<>() == ^^{ f() });
-static_assert(commas<1>() == ^^{ f(\(1)) });
-static_assert(commas<1, 2, 3>() == ^^{ f(\(1), \(2), \(3)) });
+static_assert(commas<1>() == ^^{ f(\(reflect_constant(1))) });
+static_assert(commas<1, 2, 3>() ==
+              ^^{ f(\(reflect_constant(1)), \(reflect_constant(2)),
+                    \(reflect_constant(3))) });
 template <int... Is> consteval token_sequence plus() {
-  return ^^{ \(Is...; ^^{ + }) };
+  return ^^{ \(reflect_constant(Is)...; ^^{ + }) };
 }
-static_assert(plus<1, 2>() == ^^{ \(1) + \(2) });
+static_assert(plus<1, 2>() ==
+              ^^{ \(reflect_constant(1)) + \(reflect_constant(2)) });
 static_assert(plus<>() == ^^{});
 template <int... Is> consteval token_sequence ops() {
-  return ^^{ \(Is...; operators::op_star) };
+  return ^^{ \(reflect_constant(Is)...; operators::op_star) };
 }
-static_assert(ops<4, 5>() == ^^{ \(4) * \(5) });
+static_assert(ops<4, 5>() ==
+              ^^{ \(reflect_constant(4)) * \(reflect_constant(5)) });
 
 // Evaluated on every evaluation, with the values of that evaluation.
 consteval token_sequence local(int k) {
   auto name = id("v", k);
-  return ^^{ int $name = $k; };
+  return ^^{ int $name = ${reflect_constant(k)}; };
 }
-static_assert(local(2) == ^^{ int v2 = \(2); });
+static_assert(local(2) == ^^{ int v2 = \(reflect_constant(2)); });
 static_assert(local(2) != local(3));
 
 // In templates: dependent interpolations.
 template <class T> consteval token_sequence decl(T v) {
-  return ^^{ \(^^T) x = \(v); };
+  return ^^{ \(^^T) x = \(reflect_constant(v)); };
 }
-static_assert(decl(1) == ^^{ \(^^int) x = \(1); });
+static_assert(decl(1) == ^^{ \(^^int) x = \(reflect_constant(1)); });
 static_assert(decl(1.5) != decl(1));
 
 // A nested literal is copied as tokens with its interpolators; an
@@ -96,19 +103,19 @@ consteval token_sequence gen(int k) {
 static_assert(gen(1) == gen(2));
 static_assert(gen(1).size() == 14);
 static_assert(^^{ ^^{ \(not_declared) } }.size() == 7);
-consteval token_sequence both(int k) {
+consteval token_sequence both(info k) {
   return ^^{ \(k) ^^{ \(k) ^^{ \(k) } } \(k) };
 }
-static_assert(both(1) != both(2));
-static_assert(both(1).size() == 16);
-consteval token_sequence two(int v) {
+static_assert(both(reflect_constant(1)) != both(reflect_constant(2)));
+static_assert(both(reflect_constant(1)).size() == 16);
+consteval token_sequence two(info v) {
   return ^^{ ^^{ ^^{ \^^(v) \^(w) \(u) } } };
 }
-static_assert(two(4).size() == 16);
-consteval token_sequence three(int v) {
+static_assert(two(reflect_constant(4)).size() == 16);
+consteval token_sequence three(info v) {
   return ^^{ ^^{ ^^{ ^^{ \^^^(v) } } } };
 }
-static_assert(three(4).size() == 10);
+static_assert(three(reflect_constant(4)).size() == 10);
 consteval token_sequence spell(token_sequence t) {
   return ^^{ ^^{ \^tokens(t) + \^id("a", 1) } };
 }
@@ -121,5 +128,6 @@ static_assert(^^{ x \tokens(^^{ y z }) } == ^^{ x y z });
 static_assert(^^{ \tokens(^^{ \tokens(^^{ deep }) }) } == ^^{ deep });
 
 // The spacing of an interpolation is that of its interpolator.
-static_assert(display_string_of(^^{ f(\(1)) }) == "f(1)");
+static_assert(display_string_of(^^{ f(\(reflect_constant(1))) }) ==
+              "f(std::meta::reflect_constant(1))");
 static_assert(display_string_of(^^{ x , \(ab) }) == "x , a b");

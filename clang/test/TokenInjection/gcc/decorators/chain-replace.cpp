@@ -26,7 +26,7 @@ consteval decorator_result constify(info cls) {
 // Records how many data members it saw.
 consteval decorator_result count(info cls) {
   auto n = nonstatic_data_members_of(cls, access_context::unchecked()).size();
-  return add_members(^^{ static constexpr int seen = \(n); });
+  return add_members(^^{ static constexpr int seen = \(std::meta::reflect_constant(n)); });
 }
 
 // Order matters: the decorator written first runs first.

@@ -9,7 +9,7 @@
 #include <meta>
 
 consteval void tag(int v) {
-  queue_injection(^^{ static constexpr int which = \(v); });
+  queue_injection(^^{ static constexpr int which = \(std::meta::reflect_constant(v)); });
 }
 
 template <class T> struct X { consteval { tag(0); } };

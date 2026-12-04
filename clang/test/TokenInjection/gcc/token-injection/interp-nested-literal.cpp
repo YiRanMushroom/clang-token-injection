@@ -32,11 +32,11 @@ static_assert(^^{ ^^{ \(a) } } != ^^{ ^^{ \(b) } });
 
 // The interpolators of the outer literal are still its own.
 consteval std::meta::token_sequence both(int n) {
-  return ^^{ \(n) ^^{ \(n) ^^{ \(n) } } \(n) };
+  return ^^{ \(std::meta::reflect_constant(n)) ^^{ \(n) ^^{ \(n) } } \(std::meta::reflect_constant(n)) };
 }
 static_assert(both(1) != both(2));
 static_assert(both(1).size() == 16);
 
 consteval {
-  __report_tokens(both(7));   // expected-note {{token sequence: 7 ^^{ \(n) ^^{ \(n) } } 7}}
+  __report_tokens(both(7));   // expected-note {{token sequence: std::meta::reflect_constant(7) ^^{ \(n) ^^{ \(n) } } std::meta::reflect_constant(7)}}
 }

@@ -15,7 +15,7 @@ consteval std::meta::token_sequence call_sum(int n) {
     constexpr int total = ::sum(0
   };
   for (int i = 1; i <= n; ++i) {
-    tok += ^^{ , \(i) };
+    tok += ^^{ , \(std::meta::reflect_constant(i)) };
   }
   // now the close paren
   tok += ^^{ ); };

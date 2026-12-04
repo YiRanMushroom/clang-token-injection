@@ -90,8 +90,8 @@ static_assert(kind(^^{ || }) == token_kind::punctuator);
 // reading (the tokens of an `[[=...]]` annotation) has nothing to attach to.
 static_assert(kind(^^{ \(^^int) }) == token_kind::annotation);
 static_assert(kind(^^{ \(^^std::meta::token_sequence) }) == token_kind::annotation);
-static_assert(kind(^^{ \(42) }) == token_kind::annotation);     // "not an integer literal"
-static_assert(kind(^^{ \(42) }) != token_kind::literal);
+static_assert(kind(^^{ \(std::meta::reflect_constant(42)) }) == token_kind::annotation);     // "not an integer literal"
+static_assert(kind(^^{ \(std::meta::reflect_constant(42)) }) != token_kind::literal);
 // Interpolated tokens / operators / punctuators are the real token.
 static_assert(kind(^^{ \(std::meta::operators::op_plus) }) == token_kind::punctuator);
 static_assert(kind(^^{ \(std::meta::id("x")) }) == token_kind::identifier);

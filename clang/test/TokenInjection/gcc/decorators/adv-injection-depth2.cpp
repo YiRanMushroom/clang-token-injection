@@ -12,7 +12,7 @@ template <int N> struct gen_t {
     if constexpr (N == 0)
       return keep();
     else
-      return define_outside(^^{ @gen<\(N - 1)> struct \id(identifier_of(c), "x") { }; });	// expected-error {{nested more than 3 deep}}
+      return define_outside(^^{ @gen<(\(std::meta::reflect_constant(N - 1)))> struct \id(identifier_of(c), "x") { }; });	// expected-error {{nested more than 3 deep}}
   }
 };
 template <int N> constexpr gen_t<N> gen{};

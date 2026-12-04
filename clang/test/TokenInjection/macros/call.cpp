@@ -73,7 +73,7 @@ static_assert(nest!(nest!(1)) == 3);
 int variable;
 int plain(int); // expected-note {{declared here}}
 constexpr auto not_consteval(seq, seq x) -> seq { return x; } // expected-note {{declared here}}
-consteval seq fails(seq, seq) { int z = 0; return ^^{ \(1 / z) }; } // expected-note {{division by zero}}
+consteval seq fails(seq, seq) { int z = 0; return ^^{ \(std::meta::reflect_constant(1 / z)) }; } // expected-note {{division by zero}}
 
 int e1 = variable!(1);      // expected-error {{'variable' is not a macro}}
 int e2 = undeclared!(1);    // expected-error {{use of undeclared identifier 'undeclared'}}
@@ -94,11 +94,11 @@ consteval seq count(seq, seq a) {
   int n = 0;
   for (auto t : a)
     ++n;
-  return ^^{ \(n) };
+  return ^^{ \(std::meta::reflect_constant(n)) };
 }
-consteval seq value_arg(seq, seq) { int v = 5; return ^^{ id!( \(v) + 1 ) }; }
-consteval seq count_value(seq, seq) { int v = 5; return ^^{ count!( \(v) + 1 ) }; }
-consteval seq entity_arg(seq, seq) { return ^^{ id!( typename [: \(^^int) :] ) }; }
+consteval seq value_arg(seq, seq) { int v = 5; return ^^{ id!( \(std::meta::reflect_constant(v)) + 1 ) }; }
+consteval seq count_value(seq, seq) { int v = 5; return ^^{ count!( \(std::meta::reflect_constant(v)) + 1 ) }; }
+consteval seq entity_arg(seq, seq) { return ^^{ id!( typename \(^^int) ) }; }
 static_assert(value_arg!() == 6);
 static_assert(count_value!() == 3);
 entity_arg!() from_entity = 3;

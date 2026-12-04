@@ -24,7 +24,9 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/ExprConcepts.h"
 #include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
@@ -69,16 +71,61 @@ ExprResult SemaTokenInjection::buildStdMetaCall(StringRef Name,
   return Call;
 }
 
+ExprResult SemaTokenInjection::CheckInterpolationOperand(Expr *E) {
+  Sema &S = SemaRef;
+  ASTContext &C = getASTContext();
+  SourceLocation Loc = E->getExprLoc();
+  // An operand naming a pack not expanded inside it (\(Is)... in a literal,
+  // or a literal in a fold expression) is checked element by element where
+  // the instantiation rebuilds the call; an unexpanded pack is diagnosed by
+  // its own rules.
+  if (E->containsUnexpandedParameterPack())
+    return S.CheckConstantValueOperand(E);
+  // The rule is the concept std::meta::__interpolable of <meta>, asked of
+  // the type a forwarding reference deduces for the operand.
+  LookupResult R(S, &C.Idents.get("__interpolable"), Loc,
+                 Sema::LookupOrdinaryName);
+  NamespaceDecl *Meta = S.lookupStdMetaNamespace();
+  ConceptDecl *Concept = nullptr;
+  if (Meta && S.LookupQualifiedName(R, Meta))
+    Concept = R.getAsSingle<ConceptDecl>();
+  R.suppressDiagnostics();
+  if (!Concept) {
+    Diag(Loc, diag::err_ti_literal_requires_meta) << MetaTypeName;
+    return ExprError();
+  }
+  QualType T = E->getType();
+  if (E->isLValue())
+    T = C.getLValueReferenceType(T);
+  TemplateArgumentListInfo TArgs(Loc, Loc);
+  TArgs.addArgument(TemplateArgumentLoc(TemplateArgument(T),
+                                        C.getTrivialTypeSourceInfo(T, Loc)));
+  CXXScopeSpec SS;
+  DeclarationNameInfo Name(Concept->getDeclName(), Loc);
+  ExprResult Check = S.CheckConceptTemplateId(SS, SourceLocation(), Name,
+                                              Concept, Concept, &TArgs);
+  if (Check.isInvalid())
+    return ExprError();
+  if (!cast<ConceptSpecializationExpr>(Check.get())->isSatisfied()) {
+    Diag(Loc, diag::err_ti_interp_not_interpolable)
+        << E->getType() << E->getSourceRange();
+    Diag(Loc, diag::note_ti_interp_reflect_constant);
+    return ExprError();
+  }
+  return S.CheckConstantValueOperand(E);
+}
+
 ExprResult SemaTokenInjection::BuildTokenInterpolation(InterpolationKind K,
                                                        SourceLocation Loc,
                                                        MultiExprArg Args) {
-  // An interpolation takes the constant value of its operands, so naming a
-  // constexpr local there is not an odr-use: it can be interpolated in a
-  // lambda or consteval block that does not capture it. The parameters of
-  // the __interp functions carry __attribute__((__ti_constant_value)), which
-  // Sema::GatherArgumentsForCall honours, also when an instantiation rebuilds
-  // the call. The operands of \id(...) are ordinary arguments of
-  // std::meta::id.
+  // The parameters of the __interp functions carry
+  // __attribute__((__ti_constant_value)): Sema::GatherArgumentsForCall checks
+  // their arguments with CheckInterpolationOperand where the call is built
+  // and again when an instantiation rebuilds it, so an operand that is no
+  // token sequence, token or reflection is an error in both, and naming a
+  // constexpr local there is not an odr-use (it can be interpolated in a
+  // lambda or consteval block that does not capture it). The operands of
+  // \id(...) are ordinary arguments of std::meta::id.
   switch (K) {
   case InterpolationKind::Value:
     assert(Args.size() == 1 && "\\(e) has one operand");

@@ -9,7 +9,7 @@ using seq = std::meta::token_sequence;
 
 consteval seq decl(seq, seq name) {
   constexpr int v = 1;
-  return ^^{ constexpr \(^^int) \(name) = \(v) + \(v); };
+  return ^^{ constexpr \(^^int) \(name) = \(std::meta::reflect_constant(v)) + \(std::meta::reflect_constant(v)); };
 }
 decl!(x);
 static_assert(x == 2);

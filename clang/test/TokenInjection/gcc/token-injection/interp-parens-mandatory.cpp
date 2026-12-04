@@ -9,7 +9,8 @@ constexpr int x = 1;
 constexpr auto ts = ^^{ a };
 
 constexpr auto t1 = ^^{ \x };          // expected-error {{}}
-constexpr auto t2 = ^^{ \ (x) \ };     // expected-error {{}}
+// clang: two errors, '\( )' of the int x and the stray '\'.
+constexpr auto t2 = ^^{ \ (x) \ };     // expected-error 2 {{}}
 constexpr auto t3 = ^^{ \id };         // expected-error {{}}
 constexpr auto t4 = ^^{ \tokens ts };  // expected-error {{}}
 constexpr auto t5 = ^^{ \unknown(x) }; // expected-error {{}}

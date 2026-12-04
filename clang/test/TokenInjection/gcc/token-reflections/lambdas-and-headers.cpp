@@ -26,10 +26,10 @@ static_assert(body(^^decltype(tlam<int>)::operator()) == ^^{ { return x + T(2); 
 
 // A body containing a token sequence literal with an interpolation: the
 // tokens are returned as written, the interpolation has not happened.
-consteval std::meta::token_sequence gen(int n) { return ^^{ int v = \(n); }; }
+consteval std::meta::token_sequence gen(int n) { return ^^{ int v = \(std::meta::reflect_constant(n)); }; }
 static_assert(has_body(^^gen));
-static_assert(body(^^gen).size() == 15);
+static_assert(body(^^gen).size() == 22);
 static_assert(body(^^gen)[2] == ^^{ ^^ });
 // The same body written as a nested literal: its inner interpolator is left
 // for the inner literal (M2, innermost rule), so the two are equal.
-static_assert(body(^^gen) == ^^{ { return ^^{ int v = \(n); }; } });
+static_assert(body(^^gen) == ^^{ { return ^^{ int v = \(std::meta::reflect_constant(n)); }; } });

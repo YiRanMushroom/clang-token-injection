@@ -30,7 +30,7 @@ consteval twice!(int) = twice_impl;
 consteval seq answer (seq, seq) { return ^^{ twice!(21) }; }
 
 // Entity and value tokens.
-consteval seq typed (seq, seq) { return ^^{ \(^^P) q = {\(42)}; }; }
+consteval seq typed (seq, seq) { return ^^{ \(^^P) q = {\(std::meta::reflect_constant(42))}; }; }
 
 constexpr seq three = ^^{ 3 };
 
@@ -56,4 +56,4 @@ int use ()
 // dg2lit: was { dg-final { scan-lang-dump {\n#[0-9]+ macro:operator operator\+ at [^\n]*:43:13 impl plus_impl\n  \| \(p\)\.v \+ \(p\)\.v\n} "injection" } }
 // dg2lit: was { dg-final { scan-lang-dump {\n#[0-9]+ macro:variable three at [^\n]*:44:11\n  \| 3\n} "injection" } }
 // dg2lit: was { dg-final { scan-lang-dump {\n#[0-9]+ macro:raw answer at [^\n]*:45:11\n  \| twice!\(21\)\n  #[0-9]+ macro:expr twice at [^\n]*:27:46 impl twice_impl\n    \| \(21\) \* 2\n} "injection" } }
-// dg2lit: was { dg-final { scan-lang-dump {\n#[0-9]+ macro:raw typed at [^\n]*:46:3\n  \| P /\*entity\*/ q = [{]42 /\*value\*/[}];\n} "injection" } }
+// dg2lit: was { dg-final { scan-lang-dump {\n#[0-9]+ macro:raw typed at [^\n]*:46:3\n  \| P /\*entity\*/ q = [{]std::meta::reflect_constant\(42\) /\*entity\*/[}];\n} "injection" } }

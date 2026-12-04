@@ -17,7 +17,7 @@ consteval decorator_result same(info) { return keep(); }
 struct Maker {
   int k;
   consteval decorator_result operator()(info p) const {
-    return define_outside(^^{ constexpr int \(id(identifier_of(p), "_value")) = \(k); });
+    return define_outside(^^{ constexpr int \(id(identifier_of(p), "_value")) = \(reflect_constant(k)); });
   }
 };
 consteval Maker make(int k) { return Maker{k}; }
@@ -28,7 +28,7 @@ namespace ns {
   consteval seq twice(seq, info) { return ^^{ @same @same }; }
   template <int N>
   consteval seq add(seq, info target) {
-    return ^^{ @(make(\(N) + \(reflect_constant
+    return ^^{ @(make(\(reflect_constant(N)) + \(reflect_constant
                                    ((int) identifier_of(target).size())))) };
   }
 }
@@ -40,7 +40,7 @@ consteval seq nested(seq args, info) { return ^^{ @value_is{\(args)} }; }
 struct S {
   int x;
   consteval decorator_result operator()(info p) const {
-    return define_outside(^^{ constexpr int \(id(identifier_of(p), "_value")) = \(x); });
+    return define_outside(^^{ constexpr int \(id(identifier_of(p), "_value")) = \(reflect_constant(x)); });
   }
 };
 

@@ -10,7 +10,7 @@ using std::meta::token_sequence;
 using std::meta::info;
 
 struct S {
-  static consteval token_sequence open (int n) { return ^^{ f ( ( \(n) }; }
+  static consteval token_sequence open (int n) { return ^^{ f ( ( \(std::meta::reflect_constant(n)) }; }
   static consteval token_sequence close () { return ^^{ ) ] ) }; }
   static consteval token_sequence both () { return ^^{ \(open (1)) \(close ()) }; }
   consteval token_sequence member (token_sequence x) const { return ^^{ [ \(x) }; }
@@ -21,9 +21,9 @@ struct S {
 static_assert (S::defarg () == ^^{ ( , > });
 static_assert (S ().nsdmi == ^^{ ) , ; });
 
-static_assert (S::open (1) == ^^{ f ( ( \(1) });
+static_assert (S::open (1) == ^^{ f ( ( \(std::meta::reflect_constant(1)) });
 static_assert (S::close () == ^^{ ) ] ) });
-static_assert (S::both () == ^^{ f ( ( \(1) ) ] ) });
+static_assert (S::both () == ^^{ f ( ( \(std::meta::reflect_constant(1)) ) ] ) });
 static_assert (S ().member (^^{ ) ; ( }) == ^^{ [ ) ; ( });
 
 struct T {

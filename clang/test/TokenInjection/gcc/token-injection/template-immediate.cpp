@@ -21,7 +21,7 @@ template <class T> T f(T v) {
   consteval { std::meta::immediate_injection(^^{ return w + 1; }); }
 }
 template <int I> struct NS {
-  consteval { queue_injection(^^N, ^^{ constexpr int \(std::meta::id("inst", I)) = \(I); }); }
+  consteval { queue_injection(^^N, ^^{ constexpr int \(std::meta::id("inst", I)) = \(std::meta::reflect_constant(I)); }); }
 };
 NS<1> n1; NS<7> n7;
 template <class T> int g() {

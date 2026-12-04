@@ -28,7 +28,7 @@ consteval decorator_result change (info c)
      decorators: std::meta::replace, discard, set_body,
      set_initializer).  */
   queue_injection (c, ^^{ double q; });
-  return add_members (^^{ private: int z = \(1 + 2); using base_t = \(^^Base); });
+  return add_members (^^{ private: int z = \(std::meta::reflect_constant(1 + 2)); using base_t = \(^^Base); });
 }
 
 consteval decorator_result rebody (info f)
@@ -82,7 +82,7 @@ struct E {
 };
 
 // dg2lit: was { dg-final { scan-lang-dump {^;; -fdump-lang-class-final, format 1\n} "class-final" } }
-// dg2lit: was { dg-final { scan-lang-dump {\nstruct \[\[=7\]\] D : public Base \{  // base Base added by change at [^\n]*:22\n  int x;\n  int y;\n  int get \(\) const \{\n    return x;\n  \}  // added by make_getter at [^\n]*:51; tag inj[0-9a-f]{16}\n  int f \(\) \{\n    return 7;\n  \}  // body set by rebody at [^\n]*:32\n  \[\[=2\]\] \[\[=5\]\] int m = 99;  // initializer set by reinit at [^\n]*:39\n  int n \[\[= 3\]\] = 4;\nprivate:\n  int z = 3 /\*value\*/;  // added by change at [^\n]*:48\n  using base_t = Base /\*entity\*/;  // added by change at [^\n]*:48\n  double q;  // added by change at [^\n]*:48\n\};\n} "class-final" } }
+// dg2lit: was { dg-final { scan-lang-dump {\nstruct \[\[=7\]\] D : public Base \{  // base Base added by change at [^\n]*:22\n  int x;\n  int y;\n  int get \(\) const \{\n    return x;\n  \}  // added by make_getter at [^\n]*:51; tag inj[0-9a-f]{16}\n  int f \(\) \{\n    return 7;\n  \}  // body set by rebody at [^\n]*:32\n  \[\[=2\]\] \[\[=5\]\] int m = 99;  // initializer set by reinit at [^\n]*:39\n  int n \[\[= 3\]\] = 4;\nprivate:\n  int z = \[: std::meta::reflect_constant\(3\) /\*entity\*/ :\];  // added by change at [^\n]*:48\n  using base_t = Base /\*entity\*/;  // added by change at [^\n]*:48\n  double q;  // added by change at [^\n]*:48\n\};\n} "class-final" } }
 // dg2lit: was { dg-final { scan-lang-dump-not {struct Plain} "class-final" } }
 // dg2lit: was { dg-final { scan-lang-dump {\ntemplate<> struct Box<int> \{\n  int w;\n  int extra = 5;  // added by extra at [^\n]*:67\n\};\n} "class-final" } }
 // dg2lit: was { dg-final { scan-lang-dump {\ntemplate<> struct Wrap<long int> \{\n  long int t;\n  void f\(\);\n  int extra = 5;  // added by extra at [^\n]*:70\n\};\n} "class-final" } }

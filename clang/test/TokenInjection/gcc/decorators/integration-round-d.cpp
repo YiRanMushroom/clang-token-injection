@@ -19,7 +19,7 @@ consteval std::meta::decorator_result def_flag(std::meta::info f)
 {
   return std::meta::define_outside(^^{
     constexpr int \(std::meta::id(identifier_of(f), "_flag"))
-      = \(std::meta::has_definition(f) ? 1 : 0);
+      = \(std::meta::reflect_constant(std::meta::has_definition(f) ? 1 : 0));
   });
 }
 @def_flag constexpr int defined() { return 5; }
@@ -38,7 +38,7 @@ consteval void note_def_fin(std::meta::info f)
 {
   std::meta::queue_injection(^^{
     constexpr bool \(std::meta::id(identifier_of(f), "_has_def"))
-      = \(std::meta::has_definition(f));
+      = \(std::meta::reflect_constant(std::meta::has_definition(f)));
   });
 }
 consteval std::meta::decorator_result note_def(std::meta::info) { return std::meta::on_finalize(^^note_def_fin); }

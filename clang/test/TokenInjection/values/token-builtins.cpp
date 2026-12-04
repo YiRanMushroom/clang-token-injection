@@ -12,6 +12,12 @@ using namespace std::meta;
 
 constexpr token_sequence ab = tokenize("a + b");
 
+// A value token, as the native interface makes one: \( ) takes no plain
+// values (GCC 70a151375c7), so the builtin itself.
+template <class T> consteval token_sequence vt(T v) {
+  return token_sequence(__token_tag(), __builtin_ti_token_seq(4, v));
+}
+
 // Size and element access.
 static_assert(ab.size() == 3);
 static_assert(!ab.empty() && token_sequence().empty());
@@ -82,7 +88,9 @@ static_assert(token_kind_of(str_lit("a")) == token_kind::literal);
 static_assert(token_kind_of(tokenize(7, "ull")[0]) == token_kind::literal);
 static_assert(token_kind_of(tokenize("<=>")[0]) == token_kind::punctuator);
 static_assert(token_kind_of(tokenize("^^")[0]) == token_kind::punctuator);
-static_assert(token_kind_of(__interp(42)[0]) == token_kind::annotation);
+static_assert(token_kind_of(vt(42)[0]) == token_kind::annotation);
+static_assert(token_kind_of(__interp(reflect_constant(42))[0]) ==
+              token_kind::annotation);
 static_assert(token_kind_of(__interp(^^int)[0]) == token_kind::annotation);
 static_assert(token_kind_of(__interp(operators::op_plus)[0]) ==
               token_kind::punctuator);
@@ -105,30 +113,42 @@ static_assert(identifier_of(id("p", 0)) == "p0");
 static_assert(identifier_of(id("$x")) == "$x");
 
 // Value tokens and entity tokens.
-static_assert(__interp(42).size() == 1);
-static_assert(__interp(-42).size() == 1);
-static_assert(__interp(42) == __interp(40 + 2));
-static_assert(__interp(42) != tokenize("42"));
-static_assert(__interp(42) != __interp(42u));
-static_assert(__interp(true) != __interp(1));
-static_assert(__interp('c') != __interp(99));
-static_assert(__interp(1.5) == __interp(1.5));
+static_assert(vt(42).size() == 1);
+static_assert(vt(-42).size() == 1);
+static_assert(vt(42) == vt(40 + 2));
+static_assert(vt(42) != tokenize("42"));
+static_assert(vt(42) != vt(42u));
+static_assert(vt(true) != vt(1));
+static_assert(vt('c') != vt(99));
+static_assert(vt(1.5) == vt(1.5));
 enum E { e0, e1 };
-static_assert(__interp(e1) == __interp(e1) && __interp(e1) != __interp(1));
+static_assert(vt(e1) == vt(e1) && vt(e1) != vt(1));
+// A constant is interpolated as its reflection: an entity token
+// (GCC 70a151375c7).
+static_assert(__interp(reflect_constant(42)).size() == 1);
+static_assert(__interp(reflect_constant(42)) ==
+              __interp(reflect_constant(40 + 2)));
+static_assert(__interp(reflect_constant(42)) != vt(42));
+static_assert(__interp(reflect_constant(42)) !=
+              __interp(reflect_constant(42u)));
+static_assert(is_entity_token(__interp(reflect_constant(7))[0]));
+static_assert(!is_value_token(__interp(reflect_constant(7))[0]));
+static_assert(entity_of(__interp(reflect_constant(7))[0]) ==
+              reflect_constant(7));
 static_assert(__interp(^^int) == __interp(^^int));
 static_assert(__interp(^^int) != __interp(^^long));
 static_assert(__interp(^^int) != tokenize("int"));
 static_assert(__interp(info{}).size() == 1);
 static_assert(is_entity_token(__interp(^^int)[0]));
 static_assert(!is_value_token(__interp(^^int)[0]));
-static_assert(is_value_token(__interp(7)[0]));
+static_assert(is_value_token(vt(7)[0]));
 static_assert(!is_entity_token(tokenize("x")[0]));
 static_assert(entity_of(__interp(^^int)[0]) == ^^int);
-static_assert(constant_of(__interp(7)[0]) == constant_of(__interp(3 + 4)[0]));
-static_assert(constant_of(__interp(7)[0]) != constant_of(__interp(8)[0]));
+static_assert(constant_of(vt(7)[0]) == constant_of(vt(3 + 4)[0]));
+static_assert(constant_of(vt(7)[0]) != constant_of(vt(8)[0]));
 
 // Strings become string literal tokens.
-static_assert(__interp("a\"b\n") == tokenize("\"a\\\"b\\n\""));
+static_assert(__interp(str_lit("a\"b\n")) == tokenize("\"a\\\"b\\n\""));
 static_assert(str_lit("a", 1) == tokenize("\"a1\""));
 static_assert(str_lit() == tokenize("\"\""));
 static_assert(str_lit(u8"x") == tokenize("\"x\""));
@@ -138,7 +158,15 @@ static_assert(display_string_of(tokenize("f(a, b)")) == "f(a, b)");
 static_assert(display_string_of(tokenize("a+b")) == "a+b");
 static_assert(display_string_of(tokenize("+") + tokenize("+")) == "+ +");
 static_assert(display_string_of(token_sequence() + id("a") + id("b")) == "a b");
-static_assert(display_string_of(__interp(42)) == "42");
+static_assert(display_string_of(vt(42)) == "42");
+static_assert(display_string_of(__interp(reflect_constant(42))) ==
+              "std::meta::reflect_constant(42)");
+static_assert(display_string_of(__interp(reflect_constant(u8'b'))) ==
+              "std::meta::reflect_constant(u8'b')");
+static_assert(display_string_of(__interp(reflect_constant(L'c'))) ==
+              "std::meta::reflect_constant(L'c')");
+static_assert(display_string_of(__interp(reflect_constant(1.5))) ==
+              "std::meta::reflect_constant(1.5e+0)");
 static_assert(display_string_of(str_lit("a", 1)) == "\"a1\"");
 static_assert(display_string_of(id("p", 0)) == "p0");
 static_assert(display_string_of(__interp(^^int)) == "^^int");
@@ -147,8 +175,8 @@ static_assert(tokenize(display_string_of(tokenize("x->*y += 1.5e3f"))) ==
               tokenize("x->*y += 1.5e3f"));
 
 // The pieces of a literal: \(p...), \(p...; sep), \tokens(s).
-static_assert(__interp_comma(1, 2) ==
-              __interp(1) + tokenize(",") + __interp(2));
+static_assert(__interp_comma(^^int, ^^long) ==
+              __interp(^^int) + tokenize(",") + __interp(^^long));
 static_assert(__interp_comma().empty());
 static_assert(__interp_comma(ab) == ab);
 static_assert(__interp_list(punctuator::semicolon, ab, ab) ==
@@ -184,7 +212,7 @@ static_assert(throws([] { (void)ab.subseq(4); }));
 static_assert(throws([] { (void)identifier_of(tokenize("int")[0]); }));
 static_assert(throws([] { (void)operator_of(tokenize("(")[0]); }));
 static_assert(throws([] { (void)punctuator_of(id("x")); }));
-static_assert(throws([] { (void)entity_of(__interp(1)[0]); }));
+static_assert(throws([] { (void)entity_of(vt(1)[0]); }));
 static_assert(throws([] { (void)constant_of(__interp(^^int)[0]); }));
 static_assert(!throws([] { (void)ab[2]; }));
 

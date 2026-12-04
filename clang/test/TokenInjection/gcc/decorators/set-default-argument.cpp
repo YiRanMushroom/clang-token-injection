@@ -26,7 +26,7 @@ consteval decorator_result numbered(info f) {
   for (info p : parameters_of(f))
     {
       if (!is_open(p)) throw "parameter closed";
-      set_initializer(p, ^^{ = 10 + \(i) });
+      set_initializer(p, ^^{ = 10 + \(std::meta::reflect_constant(i)) });
       ++i;
     }
   return keep();

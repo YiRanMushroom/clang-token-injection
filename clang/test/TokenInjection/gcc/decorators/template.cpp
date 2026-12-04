@@ -44,7 +44,7 @@ static_assert(std::is_same_v<decltype(Chained<long>::extra), long>);
 // The written body of a specialization, as tokens.
 consteval result body_size(std::meta::info spec) {
   auto n = member_specification_tokens_of(class_definition_of(spec)).size();
-  return std::meta::add_members(^^{ static constexpr unsigned tokens = \(n); });
+  return std::meta::add_members(^^{ static constexpr unsigned tokens = \(std::meta::reflect_constant(n)); });
 }
 template <class T>
 @body_size struct Measured { T a; T b; };

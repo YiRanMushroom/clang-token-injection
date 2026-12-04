@@ -21,7 +21,7 @@ static_assert(token_kind_of((^^{ \(std::meta::operators::op_star) })[0])
               == std::meta::token_kind::punctuator);
 
 // The result is the real token, not a value token holding an enumerator.
-static_assert(^^{ \(std::meta::operators::op_plus) } != ^^{ \(static_cast<int>(std::meta::operators::op_plus)) });
+static_assert(^^{ \(std::meta::operators::op_plus) } != ^^{ \(std::meta::reflect_constant(static_cast<int>(std::meta::operators::op_plus))) });
 
 // punctuator
 static_assert(^^{ f \(std::meta::punctuator::left_paren) x \(std::meta::punctuator::right_paren) } == ^^{ f(x) });
@@ -40,7 +40,7 @@ static_assert(^^{ puts(\(std::meta::str_lit("a", 1))) } == ^^{ puts("a1") });
 static_assert(^^{ \(src.front()) } == src.subseq(0, 1));
 
 // A token interpolates as itself whatever its kind, artificial ones included.
-constexpr auto mixed = ^^{ int 42 "s" \(^^long) \(7) };
+constexpr auto mixed = ^^{ int 42 "s" \(^^long) \(std::meta::reflect_constant(7)) };
 consteval bool each_token_round_trips() {
   for (token t : mixed) {
     if (^^{ \(t) } != token_sequence{t}) return false;

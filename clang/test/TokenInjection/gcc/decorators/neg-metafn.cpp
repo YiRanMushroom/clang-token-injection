@@ -19,7 +19,7 @@ consteval auto takes_tokens(seq) -> result { return std::meta::keep(); }
 consteval auto two_params(std::meta::info, std::meta::info) -> result { return std::meta::keep(); }
 consteval auto with_default(std::meta::info, int = 0) -> result { return std::meta::keep(); }
 template <int N> consteval auto templ(std::meta::info) -> result {
-  return std::meta::add_members(^^{ int t[\(N)]; });
+  return std::meta::add_members(^^{ int t[\(std::meta::reflect_constant(N))]; });
 }
 int variable;
 struct Type {};

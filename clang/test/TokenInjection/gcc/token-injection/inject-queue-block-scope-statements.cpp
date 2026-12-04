@@ -23,7 +23,7 @@ int g() {
   int n = 0;
   consteval {
     for (int i = 1; i <= 4; ++i) {
-      queue_injection(^^{ n += \(i); });
+      queue_injection(^^{ n += \(std::meta::reflect_constant(i)); });
     }
   }
   return n;

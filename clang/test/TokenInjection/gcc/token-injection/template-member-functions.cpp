@@ -24,9 +24,9 @@ struct Box {
   consteval {
     queue_injection(make_getter("v", ^^T));
     queue_injection(^^{ struct Node { \(^^T) value; Node* next; }; });
-    queue_injection(^^{ static int count() { return \(static_cast<int>(sizeof(T))); } });
+    queue_injection(^^{ static int count() { return \(std::meta::reflect_constant(static_cast<int>(sizeof(T)))); } });
     queue_injection(^^{ template <class U> auto plus(U u) const { return m_v + u; } });
-    queue_injection(^^{ template <class U> static constexpr int pair_size = sizeof(U) + \(static_cast<int>(sizeof(T))); });
+    queue_injection(^^{ template <class U> static constexpr int pair_size = sizeof(U) + \(std::meta::reflect_constant(static_cast<int>(sizeof(T)))); });
   }
 };
 

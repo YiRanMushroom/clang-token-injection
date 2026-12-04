@@ -23,18 +23,18 @@ static_assert($M(1) == 2);
 
 // Inside the EXPRESSION of an interpolation we are back in ordinary code:
 // `$x` there is the variable, not a nested interpolation.
-static_assert(^^{ \($x) } == ^^{ \(1) });
-static_assert(^^{ ${$x + $} } == ^^{ \(4) });
-static_assert(^^{ ${$S{6}.$m} } == ^^{ \(6) });
+static_assert(^^{ \(std::meta::reflect_constant($x)) } == ^^{ \(std::meta::reflect_constant(1)) });
+static_assert(^^{ ${std::meta::reflect_constant($x + $)} } == ^^{ \(std::meta::reflect_constant(4)) });
+static_assert(^^{ ${std::meta::reflect_constant($S{6}.$m)} } == ^^{ \(std::meta::reflect_constant(6)) });
 
 // Inside the literal itself, `$x` is an interpolation of the variable `$x`?
 // No: the `$` starts the interpolation and the identifier is `x`.
-constexpr int x = 100;
+constexpr std::meta::info x = std::meta::reflect_constant(100);
 static_assert(^^{ $x } == ^^{ \(x) });
-static_assert(^^{ $x } != ^^{ \($x) });
+static_assert(^^{ $x } != ^^{ \(std::meta::reflect_constant($x)) });
 // To interpolate the variable named `$x` use braces; to write its name as a
 // token use the escape.
-static_assert(^^{ ${$x} } == ^^{ \(1) });
+static_assert(^^{ ${std::meta::reflect_constant($x)} } == ^^{ \(std::meta::reflect_constant(1)) });
 static_assert(identifier_of(^^{ \$x }[0]) == "$x");
 
 // A preprocessor macro whose name starts with `$` is expanded before any
