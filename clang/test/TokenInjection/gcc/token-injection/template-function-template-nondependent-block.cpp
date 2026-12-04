@@ -21,5 +21,6 @@ double d = scaled(1.5);
 template <class T>
 T scaled2(T v) {
   consteval { queue_injection(^^{ int factor = 3; }); }
-  return v * factor;       // expected-error {{'factor' was not declared}}
+  // clang: Clang words the error differently.
+  return v * factor;       // expected-error {{use of undeclared identifier 'factor'}}
 }

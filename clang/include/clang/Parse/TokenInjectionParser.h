@@ -48,6 +48,10 @@ public:
   void InjectAtConstevalBlock(const ConstevalBlockDecl *Block,
                               const TokenSequence *Seq,
                               SourceRange Site) override;
+  void InjectAtInstantiation(Decl *Target, const TokenSequence *Seq,
+                             SourceRange Site, const InjectionSite &At,
+                             AccessSpecifier &Access,
+                             SmallVectorImpl<Stmt *> &Stmts) override;
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
                                SourceLocation InjectionLoc) override;
@@ -337,6 +341,14 @@ private:
   void injectAtBlock(const ConstevalBlockDecl *Block, Decl *Target,
                      const TokenSequence *Seq, SourceRange Site);
 
+  /// The start of every injection of \p Seq at \p Site: returns false if
+  /// there is nothing more to do (\p Seq is empty, or \p Target is a
+  /// namespace, whose declarations the tokens are and have been parsed, or a
+  /// class, which has been diagnosed); otherwise \p Toks are the tokens,
+  /// relocated to the site.
+  bool beginInjection(Decl *Target, const TokenSequence *Seq,
+                      SourceRange Site, SmallVectorImpl<Token> &Toks);
+
   /// The innermost member-declaration of \p RD being parsed, if any.
   MemberAccessScope *findMemberAccess(const CXXRecordDecl *RD) const;
 
@@ -433,6 +445,12 @@ private:
   /// and the statements it produced, for onStatementEnd.
   Decl *DrainedBlock = nullptr;
   SmallVector<Stmt *, 8> DrainedStmts;
+  /// The consteval block in a function template (a dependent function
+  /// context) that has just been parsed, and the site at it, for
+  /// onStatementEnd: its statement becomes the placeholder of what it
+  /// injects at instantiation (T3-INST).
+  Decl *PlaceholderBlock = nullptr;
+  InjectionSite PlaceholderSite;
 };
 
 } // namespace clang

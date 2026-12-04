@@ -55,6 +55,7 @@
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/SemaReflection.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -2308,6 +2309,11 @@ CheckConstexprFunctionStmt(Sema &SemaRef, const FunctionDecl *Dcl, Stmt *S,
   switch (S->getStmtClass()) {
   case Stmt::NullStmtClass:
     //   - null statements,
+    return true;
+
+  case Stmt::InjectedTokensStmtClass:
+    // Token injection (T3-INST): in a template, a consteval block and the
+    // statements it injects at instantiation, which are checked there.
     return true;
 
   case Stmt::DeclStmtClass: {
@@ -19056,6 +19062,10 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
   Expr *E = FullExpr.get();
   auto *D = ConstevalBlockDecl::Create(Context, CurContext, ConstevalLoc, Call);
   CurContext->addDecl(D);
+  // The instantiation of a template that is waiting for this block parses
+  // what its evaluation injects (T3-INST).
+  if (getLangOpts().TokenInjection)
+    TokenInjection().noteConstevalBlock(D);
 
   if (!E->isTypeDependent() && !E->isValueDependent()) {
     // Metafunctions are told which consteval block is being evaluated.

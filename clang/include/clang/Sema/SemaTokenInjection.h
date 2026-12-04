@@ -15,9 +15,13 @@
 #ifndef LLVM_CLANG_SEMA_SEMATOKENINJECTION_H
 #define LLVM_CLANG_SEMA_SEMATOKENINJECTION_H
 
+#include "clang/AST/TemplateBase.h"
 #include "clang/Basic/SourceLocation.h"
+#include "clang/Basic/Specifiers.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBase.h"
+#include "clang/Sema/TokenInjectionHandler.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include <memory>
@@ -26,6 +30,14 @@
 namespace clang {
 class NativeMacroLibraries;
 class CallExpr;
+class ConstevalBlockDecl;
+class CXXRecordDecl;
+class Decl;
+class DeclContext;
+class InjectedTokensStmt;
+class MultiLevelTemplateArgumentList;
+class NamedDecl;
+class Stmt;
 class CXXScopeSpec;
 class Expr;
 class IdentifierInfo;
@@ -155,6 +167,111 @@ public:
   }
   ///@}
 
+  /// \name Injection at template instantiation (T3-INST,
+  /// SemaTokenInjectionHandler.cpp)
+  /// A consteval block of a template is evaluated once per instantiation,
+  /// and what it injects is parsed there (GCC): members of a class template
+  /// specialization, statements of a function. In a function the block's
+  /// statement is a placeholder (InjectedTokensStmt) that records the names
+  /// visible at the block; template parameters are bound to their arguments
+  /// (architecture.md 5.2, design A).
+  ///@{
+
+  /// Where the tokens that the consteval blocks instantiated in one context
+  /// inject are parsed: a class template specialization (for its member
+  /// walk) or a function (for one placeholder). Scopes nest; the innermost
+  /// one whose context is Sema's current context receives the next block.
+  class InstantiationScope {
+  public:
+    /// The member walk of \p Instantiation, a specialization of the class
+    /// template (or member class) \p Pattern with \p TemplateArgs
+    /// (Sema::InstantiateClassImpl).
+    InstantiationScope(SemaTokenInjection &TI, CXXRecordDecl *Instantiation,
+                       const CXXRecordDecl *Pattern,
+                       const MultiLevelTemplateArgumentList &TemplateArgs);
+    /// One placeholder in the function being instantiated (Sema's current
+    /// context), whose names are bound by \p Site; the statements parsed
+    /// are appended to \p Stmts.
+    InstantiationScope(SemaTokenInjection &TI, InjectionSite Site,
+                       SmallVectorImpl<Stmt *> &Stmts);
+    ~InstantiationScope();
+    InstantiationScope(const InstantiationScope &) = delete;
+    InstantiationScope &operator=(const InstantiationScope &) = delete;
+
+    /// Parses \p Seq, injected at \p Site, into the context (or into the
+    /// namespace \p Target).
+    void inject(Decl *Target, const TokenSequence *Seq, SourceRange Site);
+
+    /// The member walk has instantiated the member \p Member of the pattern
+    /// as \p NewMember (null if it failed): the access an access-specifier
+    /// in injected tokens left in effect applies to the members of the
+    /// pattern up to its next access-specifier (GCC).
+    void noteInstantiatedMember(Decl *Member, Decl *NewMember);
+
+  private:
+    friend class SemaTokenInjection;
+    const InjectionSite &getSite();
+
+    SemaTokenInjection &TI;
+    InstantiationScope *Prev;
+    DeclContext *Context;
+    /// The class: its pattern and arguments, from which the site is made on
+    /// first use.
+    const CXXRecordDecl *Pattern = nullptr;
+    const MultiLevelTemplateArgumentList *TemplateArgs = nullptr;
+    std::optional<InjectionSite> Site;
+    /// The function: where the statements go.
+    SmallVectorImpl<Stmt *> *Stmts = nullptr;
+    /// The class: the access in effect by the pattern's access-specifiers,
+    /// and the access injected tokens left in effect (AS_none: none).
+    AccessSpecifier PatternAccess = AS_none;
+    AccessSpecifier InjectedAccess = AS_none;
+    /// InstantiateConstevalBlock waits for its block / the block.
+    bool AwaitingBlock = false;
+    const ConstevalBlockDecl *Block = nullptr;
+  };
+
+  /// Instantiates a consteval block whose call \p Call has been substituted,
+  /// at \p Loc (TemplateDeclInstantiator::VisitConstevalBlockDecl): builds
+  /// and evaluates it, then parses what it queued, in the innermost
+  /// instantiation scope of Sema's current context.
+  Decl *InstantiateConstevalBlock(SourceLocation Loc, Expr *Call);
+
+  /// The consteval block \p D has been created and is about to be evaluated
+  /// (Sema::BuildConstevalBlockDeclaration).
+  void noteConstevalBlock(const ConstevalBlockDecl *D);
+
+  /// immediate_injection of \p Seq at \p Site from the evaluation of
+  /// \p Block: if \p Block is being instantiated, parses \p Seq into its
+  /// instantiation scope and returns true.
+  bool injectAtInstantiation(const ConstevalBlockDecl *Block,
+                             const TokenSequence *Seq, SourceRange Site);
+
+  /// The name of the template parameter \p Param bound to its argument in
+  /// \p Args, for injected tokens parsed at \p Loc: a type alias for a type
+  /// parameter, for a non-type parameter a name whose use is the argument
+  /// (BuildBoundParameterRef; it is no object). Null if \p Param is not
+  /// bound: its level is not substituted, it is a pack (as in GCC), or a
+  /// template template parameter.
+  NamedDecl *bindTemplateParameter(const NamedDecl *Param,
+                                   const MultiLevelTemplateArgumentList &Args,
+                                   SourceLocation Loc);
+
+  /// A reference at \p Loc to \p D (Sema::BuildDeclarationNameExpr): if \p D
+  /// is the binding of a non-type template parameter, the argument as an
+  /// expression; std::nullopt otherwise.
+  std::optional<ExprResult> BuildBoundParameterRef(const NamedDecl *D,
+                                                   SourceLocation Loc);
+
+  /// The placeholder for what \p Generator (a consteval block's statement)
+  /// or the fixed tokens \p Tokens (may be null) inject at instantiation,
+  /// parsed with the names of \p Site visible.
+  InjectedTokensStmt *BuildInjectedTokensStmt(const InjectionSite &Site,
+                                              Stmt *Generator,
+                                              const TokenSequence *Tokens,
+                                              SourceRange Range);
+  ///@}
+
 private:
   /// The test-only builtins that parse tokens (SemaTokenInjectionTest.cpp).
   ExprResult CheckParseTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
@@ -175,6 +292,10 @@ private:
   /// For each macro call being evaluated, innermost last: whether it is
   /// written with '->'.
   SmallVector<bool, 4> MacroCallArrows;
+  /// The innermost instantiation scope (T3-INST).
+  InstantiationScope *InnermostInstantiation = nullptr;
+  /// The bindings of non-type template parameters and their arguments.
+  llvm::DenseMap<const NamedDecl *, TemplateArgument> BoundParameters;
 };
 
 } // namespace clang

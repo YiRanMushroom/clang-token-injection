@@ -191,6 +191,26 @@ public:
                                       const TokenSequence *Seq,
                                       SourceRange Site) = 0;
 
+  /// T3-INST: parses the tokens \p Seq, injected at \p Site by the
+  /// instantiation of a consteval block of a template (queued, or with
+  /// immediate_injection during its evaluation), as GCC does at
+  /// instantiation:
+  /// - \p Target a namespace: its declarations; a class: an error (as for a
+  ///   parsed block);
+  /// - otherwise into \p At.Context, the context of the instantiated block:
+  ///   members of the class template specialization being instantiated (its
+  ///   OpenClass; \p Access is the access in effect at the block on entry,
+  ///   and after the tokens on return), or statements of the function being
+  ///   instantiated, appended to \p Stmts.
+  /// The frames of \p At bind the names of the template parameters to their
+  /// arguments and name the locals visible at the block (architecture.md
+  /// 5.2, design A); the tokens are parsed as non-dependent code in Sema's
+  /// current state, the instantiation's.
+  virtual void InjectAtInstantiation(Decl *Target, const TokenSequence *Seq,
+                                     SourceRange Site, const InjectionSite &At,
+                                     AccessSpecifier &Access,
+                                     SmallVectorImpl<Stmt *> &Stmts) = 0;
+
   /// Parse 'Code' as a single expression. Any identifier token whose name is
   /// equal to a key in 'Replacements' will be replaced with the corresponding
   /// token in the map before parsing.
