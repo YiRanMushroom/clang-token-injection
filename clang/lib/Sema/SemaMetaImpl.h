@@ -29,10 +29,12 @@
 
 namespace clang {
 
+class Attr;
 class AttributeCommonInfo;
 class CallExpr;
 class CXX26AnnotationAttr;
 class Expr;
+class MultiLevelTemplateArgumentList;
 class Sema;
 
 class MetaSemaImpl final : public MetaSema {
@@ -147,6 +149,15 @@ ExprResult checkMetaBuiltinCall(Sema &S, unsigned BuiltinID,
 /// after a diagnostic.
 CXX26AnnotationAttr *buildCXX26AnnotationAttr(Sema &S, Expr *E,
                                               const AttributeCommonInfo &CI);
+
+/// Instantiates the annotation \p Annotation with \p TemplateArgs into
+/// \p Out: its expression is substituted and the annotation built again
+/// (buildCXX26AnnotationAttr), so every specialization has annotations of its
+/// own. A pack expansion ([[=N...]]) yields one annotation per element. Used
+/// for declarations and base-specifiers alike.
+void substCXX26Annotation(Sema &S, const CXX26AnnotationAttr *Annotation,
+                          const MultiLevelTemplateArgumentList &TemplateArgs,
+                          SmallVectorImpl<const Attr *> &Out);
 
 } // namespace clang
 

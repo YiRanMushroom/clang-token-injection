@@ -4690,6 +4690,16 @@ void Parser::ParseAnnotationSpecifier(ParsedAttributes &Attrs,
   if (AnnotExpr.isInvalid() || AnnotExpr.get()->containsErrors())
     return;
 
+  // annotation: '=' constant-expression '...'opt  ([dcl.attr.grammar]). The
+  // expansion is the argument of the one attribute; instantiation expands it
+  // into one annotation per element (substCXX26Annotation).
+  SourceLocation EllipsisLoc;
+  if (TryConsumeToken(tok::ellipsis, EllipsisLoc)) {
+    AnnotExpr = Actions.ActOnPackExpansion(AnnotExpr.get(), EllipsisLoc);
+    if (AnnotExpr.isInvalid())
+      return;
+  }
+
   ArgsVector ArgExprs;
   ArgExprs.push_back(AnnotExpr.get());
   Attrs.addNew(EqLoc, {}, ArgExprs.data(), 1, ParsedAttr::Form::Annotation());

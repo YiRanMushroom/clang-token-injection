@@ -3759,9 +3759,8 @@ PreparePackForExpansion(Sema &S, const CXXBaseSpecifier &Base,
 }
 
 /// Instantiates the attributes (C++26 annotations, P3394) of the
-/// base-specifier \p Pattern onto \p New: like the annotations of a
-/// declaration (instantiateCxx26AnnotationAttr), each one is substituted and
-/// built again, so every specialization has annotations of its own.
+/// base-specifier \p Pattern onto \p New, as those of a declaration
+/// (substCXX26Annotation).
 static void
 substBaseSpecifierAttrs(Sema &S, const CXXBaseSpecifier &Pattern,
                         CXXBaseSpecifier *New,
@@ -3770,19 +3769,26 @@ substBaseSpecifierAttrs(Sema &S, const CXXBaseSpecifier &Pattern,
     return;
   SmallVector<const Attr *, 2> Attrs;
   for (const Attr *A : Pattern.attrs()) {
-    const auto *Annotation = dyn_cast<CXX26AnnotationAttr>(A);
-    if (!Annotation) {
+    if (const auto *Annotation = dyn_cast<CXX26AnnotationAttr>(A))
+      substCXX26Annotation(S, Annotation, TemplateArgs, Attrs);
+    else
       Attrs.push_back(A);
-      continue;
-    }
-    ExprResult Result = S.SubstExpr(Annotation->getArg(), TemplateArgs);
-    if (Result.isInvalid())
-      continue;
-    if (CXX26AnnotationAttr *Annot =
-            buildCXX26AnnotationAttr(S, Result.get(), *Annotation))
-      Attrs.push_back(Annot);
   }
   New->setAttrs(S.Context, Attrs);
+}
+
+void clang::substCXX26Annotation(
+    Sema &S, const CXX26AnnotationAttr *Annotation,
+    const MultiLevelTemplateArgumentList &TemplateArgs,
+    SmallVectorImpl<const Attr *> &Out) {
+  // SubstExprs expands a PackExpansionExpr into its elements.
+  Expr *Arg = Annotation->getArg();
+  SmallVector<Expr *, 4> Results;
+  if (S.SubstExprs(Arg, /*IsCall=*/false, TemplateArgs, Results))
+    return;
+  for (Expr *E : Results)
+    if (CXX26AnnotationAttr *Annot = buildCXX26AnnotationAttr(S, E, *Annotation))
+      Out.push_back(Annot);
 }
 
 bool
