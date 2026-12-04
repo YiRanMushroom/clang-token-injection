@@ -56,6 +56,12 @@
 #else
 #define __CLANG_META_TOKENS_ITER 0
 #endif
+#if __has_include(<vector>)
+#include <vector>
+#define __CLANG_META_TOKENS_VECTOR 1
+#else
+#define __CLANG_META_TOKENS_VECTOR 0
+#endif
 
 namespace std {
 namespace meta {
@@ -681,6 +687,78 @@ public:
   consteval operator token_sequence() const { return __seq_; }
 };
 
+#if __CLANG_META_TOKENS_VECTOR
+/// Options of split_commas.
+struct split_options {
+  /// Also treat < and > as brackets: every < opens one, > closes one and >>
+  /// two; a > with no < open inside the same (), [] or {} is an ordinary
+  /// token, and so are >=, >>= and ->.
+  bool angle_brackets = false;
+};
+
+/// The pieces of \p __s between its top-level commas, without the commas:
+/// none for an empty sequence, an empty last piece after a trailing comma.
+/// (), [] and {} (also as digraphs) nest; a closer that matches nothing does
+/// not go below the top level, and ends every < opened inside it. The splice
+/// delimiters [: :] are not brackets. (Behaviour of the GCC implementation's
+/// split_commas.)
+consteval vector<token_sequence> split_commas(token_sequence __s,
+                                              split_options __o = {}) {
+  vector<token_sequence> __r;
+  if (__s.empty())
+    return __r;
+  __r.emplace_back();
+  int __depth = 0;
+  vector<int> __angles; // the bracket depth of each open <
+  auto __close_angle = [&] {
+    if (__o.angle_brackets && !__angles.empty() && __angles.back() == __depth)
+      __angles.pop_back();
+  };
+  for (token __t : __s) {
+    // The punctuator, or -1 (not a punctuator, or [: :]).
+    long __p = __builtin_ti_token_query(3, __t.__info());
+    if (__p >= 0) {
+      switch (static_cast<punctuator>(__p)) {
+      case punctuator::left_paren:
+      case punctuator::left_square:
+      case punctuator::left_brace:
+        ++__depth;
+        break;
+      case punctuator::right_paren:
+      case punctuator::right_square:
+      case punctuator::right_brace:
+        if (__depth > 0)
+          --__depth;
+        while (!__angles.empty() && __angles.back() > __depth)
+          __angles.pop_back();
+        break;
+      case punctuator::less:
+        if (__o.angle_brackets)
+          __angles.push_back(__depth);
+        break;
+      case punctuator::greater_greater:
+        __close_angle();
+        __close_angle();
+        break;
+      case punctuator::greater:
+        __close_angle();
+        break;
+      case punctuator::comma:
+        if (__depth == 0 && __angles.empty()) {
+          __r.emplace_back();
+          continue;
+        }
+        break;
+      default:
+        break;
+      }
+    }
+    __r.back() += __t;
+  }
+  return __r;
+}
+#endif // __CLANG_META_TOKENS_VECTOR
+
 /// The note "token sequence: " and the text of the token sequence (a
 /// reflection of one) \p __r at the call of __report_tokens.
 consteval void __report_tokens_of(info __r) {
@@ -715,6 +793,7 @@ consteval void __report_tokens(std::meta::info __r) {
 
 #undef __CLANG_META_TOKENS_IL
 #undef __CLANG_META_TOKENS_ITER
+#undef __CLANG_META_TOKENS_VECTOR
 
 #endif // defined(__cpp_impl_token_injection)
 
