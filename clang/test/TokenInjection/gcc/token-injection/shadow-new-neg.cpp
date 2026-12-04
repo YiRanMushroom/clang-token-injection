@@ -1,5 +1,5 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/shadow-new-neg.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -Wno-vexing-parse -fsyntax-only -verify %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fcxx-exceptions -Wno-vexing-parse -fsyntax-only -verify %s
 // Hiding marker diagnostics: without `new' redeclaration stays an error; `new' on a function, a type, a parameter, a member, an extern or a namespace-scope variable is an error; a jump that bypasses a marked declaration with initialization is ill-formed as for any declaration
 // clang: Clang's wording (a redeclared parameter or condition name is a
 // "redefinition"; a jump over an initialization is reported at the goto or at
@@ -16,7 +16,7 @@ struct S
 void h (int new p);		// expected-error {{can only mark a variable}}
 
 void
-f (int n)			// expected-note {{previous declaration is here}}
+f (int n)			// expected-note {{previous definition is here}}
 {
   int v = 1;			// expected-note {{previous definition is here}}
   int v = 2;			// expected-error {{redefinition}}
