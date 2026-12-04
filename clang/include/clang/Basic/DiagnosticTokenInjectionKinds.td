@@ -45,6 +45,7 @@ def note_ti_inject_bad_target : Note<
   "class">;
 // Edits of entities (T4-ADD; __builtin_ti_edit).
 def note_ti_set_body_not_function : Note<"'set_body' applies to a function">;
+def note_ti_set_body_here : Note<"body given by 'set_body' here">;
 def note_ti_set_body_bad_start : Note<
   "the body given to 'set_body' must begin with '{', 'try' or, for a "
   "constructor, ':'">;

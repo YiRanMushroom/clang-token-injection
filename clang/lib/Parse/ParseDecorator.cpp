@@ -273,6 +273,8 @@ TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
     if (Decl *Entity = TIP.findDecoratedEntity(*this))
       TIP.takeAndRunDecorators(*this, Entity);
   }
+  if (Taken)
+    TIP.defineFromSetBody(Taken);
   // From now on declaration_tokens_of gives the whole declaration.
   if (Taken && !Decorators.empty())
     TIP.recordDeclarationTokens(*this, Taken);
@@ -469,6 +471,65 @@ bool TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl,
   return !Body.empty();
 }
 
+/// The ctor-initializer at the start of the function body \p Body (after a
+/// 'try'): the range [Begin, End) from its ':' to the '{' of the
+/// compound-statement; empty if there is none. Each mem-initializer is an id
+/// (perhaps qualified or a template-id) followed by a parenthesized or
+/// braced list and perhaps '...'; they are separated by ','.
+static std::pair<unsigned, unsigned> ctorInitializer(ArrayRef<Token> Body) {
+  unsigned I = !Body.empty() && Body[0].is(tok::kw_try) ? 1 : 0;
+  if (I >= Body.size() || Body[I].isNot(tok::colon))
+    return {I, I};
+  unsigned Begin = I++;
+  while (I < Body.size()) {
+    // The mem-initializer-id, up to its list.
+    while (I < Body.size() && !Body[I].isOneOf(tok::l_paren, tok::l_brace))
+      ++I;
+    if (I == Body.size())
+      break;
+    // The list, balanced.
+    unsigned Depth = 0;
+    do {
+      if (Body[I].isOneOf(tok::l_paren, tok::l_brace, tok::l_square))
+        ++Depth;
+      else if (Body[I].isOneOf(tok::r_paren, tok::r_brace, tok::r_square))
+        --Depth;
+      ++I;
+    } while (I < Body.size() && Depth);
+    if (I < Body.size() && Body[I].is(tok::ellipsis))
+      ++I;
+    if (I < Body.size() && Body[I].is(tok::comma)) {
+      ++I;
+      continue;
+    }
+    break;
+  }
+  return {Begin, I};
+}
+
+void TokenInjectionParser::defineFromSetBody(Decl *D) {
+  auto *FD = dyn_cast_or_null<FunctionDecl>(D);
+  if (!FD || FD->isInvalidDecl() || FD->willHaveBody() || FD->isDefined() ||
+      FD->getDescribedFunctionTemplate() ||
+      !P.Actions.TokenInjection().decorators().getSetBody(FD))
+    return;
+  // A member declared in its class: parsed with the bodies of the member
+  // functions defined there, at the end of the outermost class.
+  if (!P.ClassStack.empty() && FD->getDeclContext() == P.Actions.CurContext) {
+    auto *LM = new Parser::LexedMethod(&P, FD);
+    takeSetBody(FD, LM->Toks);
+    P.getCurrentClass().LateParsedDeclarations.push_back(LM);
+    P.Actions.CheckForFunctionRedefinition(FD);
+    FD->setWillHaveBody(true);
+    return;
+  }
+  // Otherwise at once, after the declaration.
+  Parser::LexedMethod LM(&P, FD);
+  takeSetBody(FD, LM.Toks);
+  P.Actions.CheckForFunctionRedefinition(FD);
+  P.ParseLexedMethodDef(LM);
+}
+
 bool TokenInjectionParser::takeSetBody(const FunctionDecl *FD,
                                        CachedTokens &Body) {
   const SemaDecorator::SetBody *B =
@@ -478,7 +539,22 @@ bool TokenInjectionParser::takeSetBody(const FunctionDecl *FD,
   SmallVector<Token, 32> Toks(B->Tokens->tokens());
   P.PP.relocateInjectedTokens(Toks, SourceRange(B->Site),
                               SrcMgr::ExpansionKind::Injection);
-  Body.assign(Toks.begin(), Toks.end());
+  // A constructor body without a ctor-initializer keeps the written one
+  // (after the 'try' of a function-try-block).
+  SmallVector<Token, 32> Init;
+  if (isa<CXXConstructorDecl>(FD) && !Toks.empty() &&
+      Toks.front().isNot(tok::colon)) {
+    auto [Begin, End] = ctorInitializer(Body);
+    Init.append(Body.begin() + Begin, Body.begin() + End);
+  }
+  Body.clear();
+  unsigned Rest = 0;
+  if (!Init.empty() && Toks.front().is(tok::kw_try)) {
+    Body.push_back(Toks.front());
+    Rest = 1;
+  }
+  Body.append(Init.begin(), Init.end());
+  Body.append(Toks.begin() + Rest, Toks.end());
   return true;
 }
 

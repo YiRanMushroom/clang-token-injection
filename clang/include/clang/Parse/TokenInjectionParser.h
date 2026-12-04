@@ -271,8 +271,14 @@ public:
   bool onFunctionBodyStart(Decl *FnDecl, CachedTokens &Body);
 
   /// The body std::meta::set_body gave to \p FD, relocated to the call of
-  /// set_body, into \p Body. False if none was set.
+  /// set_body, into \p Body (a constructor body without ctor-initializer
+  /// keeps the one \p Body had). False if none was set.
   bool takeSetBody(const FunctionDecl *FD, CachedTokens &Body);
+
+  /// At the end of the decorated declaration \p D: if it declares a
+  /// function without a body to which its decorators gave one (set_body),
+  /// the function is defined with it (a member with the bodies of its class).
+  void defineFromSetBody(Decl *D);
 
   /// An init-declarator \p D, before its initializer is parsed (or found
   /// absent): if \p D is a variable (or the variable of a variable
