@@ -345,9 +345,12 @@ set(token_injection_files
   token_injection_native.hpp
   token_injection_wire.hpp
 )
+# An extensionless header comes before a header of the same name with an
+# extension: CMake matches a source named gtl/native to an existing
+# gtl/native.h, so listed the other way round gtl/native is never copied.
 set(gtl_files
-  gtl/native.h
   gtl/native
+  gtl/native.h
   gtl/wire
 )
 
