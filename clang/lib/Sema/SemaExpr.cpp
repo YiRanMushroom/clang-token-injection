@@ -19329,14 +19329,12 @@ static void RemoveNestedImmediateInvocation(
       return Base::TransformExpr(E->getSubExpr());
     }
     /// Base::TransformImplicitCastExpr transforms getSubExprAsWritten(), which
-    /// skips a ConstantExpr below the cast (a full-expression). Such a nested
-    /// immediate invocation stays a candidate and is evaluated on its own, as
-    /// upstream does (its errors are reported there: heap allocations that
-    /// escape it, uninitialized subobjects). But it must not be unwrapped in
-    /// the outer invocation either: the outer evaluation would run it again,
-    /// applying its effects twice, and an invocation evaluated by a narrowing
-    /// check would lose its value. Keep the cast and the ConstantExpr as they
-    /// are: once evaluated, the outer evaluation reads its value.
+    /// skips a ConstantExpr below the cast (a full-expression): handle it here.
+    /// C++23 [expr.const]: only the outermost immediate invocation is checked;
+    /// a nested one is part of its evaluation (GCC checks only the outermost
+    /// one too). TransformConstantExpr marks it and unwraps it, unless it
+    /// already holds a value (a narrowing check or an escalation probe
+    /// evaluated it, with its effects): then it is kept and read.
     ExprResult TransformImplicitCastExpr(ImplicitCastExpr *E) {
       Expr *Sub = E->getSubExpr();
       while (true) {
@@ -19351,7 +19349,7 @@ static void RemoveNestedImmediateInvocation(
       }
       if (auto *CE = dyn_cast<ConstantExpr>(Sub);
           CE && CE->isImmediateInvocation())
-        return E;
+        return TransformConstantExpr(CE);
       return Base::TransformImplicitCastExpr(E);
     }
     /// Base::TransfromCXXOperatorCallExpr doesn't traverse the callee so
