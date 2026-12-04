@@ -32,6 +32,7 @@
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/TokenInjectionHandler.h"
+#include "llvm/Support/SaveAndRestore.h"
 
 using namespace clang;
 
@@ -632,6 +633,9 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
     SmallVector<Token, 32> Toks(Op.Tokens->tokens());
     S.getPreprocessor().relocateInjectedTokens(
         Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
+    if (!generatedDepthOk(Op.Tokens, Op.Site))
+      return false;
+    llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
     // At the end of the member-specification, as if written before the '}'.
     InjectionContext IC;
     IC.Loc = Op.Site;
@@ -694,7 +698,7 @@ void SemaDecorator::queueFinal(Decl *D, ArrayRef<Operation> Ops, bool AtEnd) {
   unsigned At = AtEnd || HoldAt.empty() ? Finals.size()
                                         : std::min<unsigned>(HoldAt.back(),
                                                              Finals.size());
-  Final F{D, SmallVector<Operation, 2>(Ops.begin(), Ops.end())};
+  Final F{D, SmallVector<Operation, 2>(Ops.begin(), Ops.end()), GenDepth};
   Finals.insert(Finals.begin() + At, std::move(F));
   // What the members of the declarations being parsed queue comes after.
   for (unsigned &H : HoldAt)
@@ -707,6 +711,8 @@ void SemaDecorator::runFinal(const Final &F) {
   if (D->isInvalidDecl())
     return;
   Decl *Entity = decoratedEntity(D);
+  // It runs at the depth of the declaration that queued it.
+  llvm::SaveAndRestore DepthRAII(GenDepth, F.Depth);
   // The on_finalize metafunctions first, in order (those they return
   // after them), then the define_outside of all of them, in order.
   SmallVector<std::pair<const Decl *, SourceLocation>, 4> Queue;
@@ -765,8 +771,9 @@ void SemaDecorator::addToCompleteClass(CXXRecordDecl *RD,
     S.Diag(Op.Site, diag::err_ti_inject_into_class) << RD;
     return;
   }
-  if (Op.Tokens->empty())
+  if (Op.Tokens->empty() || !generatedDepthOk(Op.Tokens, Op.Site))
     return;
+  llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
   SmallVector<Token, 32> Toks(Op.Tokens->tokens());
   S.getPreprocessor().relocateInjectedTokens(
       Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
@@ -779,12 +786,13 @@ void SemaDecorator::addToCompleteClass(CXXRecordDecl *RD,
 
 void SemaDecorator::parseOutside(const TokenSequence *Seq, DeclContext *NS,
                                  SourceLocation Site) {
-  if (Seq->empty())
+  if (Seq->empty() || !generatedDepthOk(Seq, Site))
     return;
   sema::TokenInjectionHandler *H =
       S.TokenInjection().requireTokenInjectionHandler(Site);
   if (!H)
     return;
+  llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
   SmallVector<Token, 32> Toks(Seq->tokens());
   S.getPreprocessor().relocateInjectedTokens(Toks, SourceRange(Site),
                                              SrcMgr::ExpansionKind::Injection);
@@ -794,6 +802,18 @@ void SemaDecorator::parseOutside(const TokenSequence *Seq, DeclContext *NS,
   IC.Owner = Decl::castFromDeclContext(NS);
   InjectedResult R;
   H->ParseInjected(InjectedPosition::DeclarationSeq, Toks, IC, R);
+}
+
+bool SemaDecorator::generatedDepthOk(const TokenSequence *Seq,
+                                     SourceLocation Site) {
+  unsigned Max = S.getLangOpts().InjectionDepth;
+  if (GenDepth < Max)
+    return true;
+  SourceLocation Loc = Site;
+  if (!Seq->empty() && Seq->tokens().front().getLocation().isValid())
+    Loc = Seq->tokens().front().getLocation();
+  S.Diag(Loc, diag::err_ti_decorator_injection_depth) << Max;
+  return false;
 }
 
 void SemaDecorator::flushFinal() {
