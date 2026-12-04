@@ -40,6 +40,14 @@ consteval token_sequence default_initializer_of(info __r) {
   return token_sequence(__token_tag(), __builtin_ti_token_reflection(1, __r));
 }
 
+/// The initializer of the variable, non-static data member or function
+/// parameter \p __r as written after its declarator: '= e' with the '=',
+/// '{ ... }' or '( ... )' (a default argument: '= e'); empty when it has none.
+/// After std::meta::set_initializer, the initializer it gave.
+consteval token_sequence initializer_tokens_of(info __r) {
+  return token_sequence(__token_tag(), __builtin_ti_token_reflection(10, __r));
+}
+
 /// A reflection of the function-body of the function \p __r.
 consteval info function_body_of(info __r) {
   return __builtin_ti_token_reflection(2, __r);

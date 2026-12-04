@@ -170,6 +170,10 @@ def TINativeQuery : TokenInjectionBuiltin<"native_query", "long int(...)",
 //    9 (r)      declaration_tokens_of: the declaration of the decorated
 //               entity r as written after its decorators (-fdecorators;
 //               needs no -ftoken-reflections)
+//   10 (r)      initializer_tokens_of: the initializer of the variable, data
+//               member or parameter r as written after its declarator ('= e'
+//               with the '=', '{...}', '(...)'), or the one set_initializer
+//               gave; empty when there is none
 def TITokenReflection : TokenInjectionBuiltin<"token_reflection",
                                               "std::meta::info(...)",
                                               [NoThrow, CustomTypeChecking]>;

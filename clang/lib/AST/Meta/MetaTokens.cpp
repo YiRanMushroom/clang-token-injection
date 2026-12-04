@@ -1145,16 +1145,34 @@ static bool evaluateSetInitializer(MetaContext &Ctx, TokenInjectionSema &TIS,
   const TokenSequence *Init;
   if (!getSequence(Ctx, Args[2], Init))
     return false;
-  // A brace-or-equal-initializer for a member declared in its class.
-  bool InClass = isa<FieldDecl>(D) || D->getLexicalDeclContext()->isRecord();
-  if (!Init->empty() &&
-      !Init->tokens().front().isOneOf(tok::equal, tok::l_brace) &&
-      (InClass || Init->tokens().front().isNot(tok::l_paren))) {
-    Ctx.failHard(diag::note_ti_set_initializer_bad_start) << InClass;
-    return false;
+  // A brace-or-equal-initializer for a member declared in its class; '= e'
+  // for a default argument.
+  enum { Variable, InClass, DefaultArgument } Form =
+      isa<ParmVarDecl>(D) ? DefaultArgument
+      : isa<FieldDecl>(D) || D->getLexicalDeclContext()->isRecord()
+          ? InClass
+          : Variable;
+  if (!Init->empty()) {
+    const Token &First = Init->tokens().front();
+    bool OK = First.is(tok::equal) ||
+              (Form != DefaultArgument && First.is(tok::l_brace)) ||
+              (Form == Variable && First.is(tok::l_paren));
+    if (!OK) {
+      Ctx.failHard(diag::note_ti_set_initializer_bad_start)
+          << static_cast<unsigned>(Form);
+      return false;
+    }
   }
   if (!TIS.setInitializer(D, Init, Ctx.getMetafunctionCallRange())) {
-    Ctx.failHard(diag::note_ti_self_edit_not_own) << "set_initializer";
+    // A static data member declared in its class without 'inline' and
+    // without an initializer is not open to any decorator.
+    const auto *VD = dyn_cast<VarDecl>(D);
+    if (VD && !isa<ParmVarDecl>(VD) && VD->isStaticDataMember() &&
+        VD->getLexicalDeclContext()->isRecord() && !VD->isInline() &&
+        !VD->getAnyInitializer())
+      Ctx.failHard(diag::note_ti_set_initializer_not_inline) << VD;
+    else
+      Ctx.failHard(diag::note_ti_self_edit_not_own) << "set_initializer";
     Ctx.note(D->getLocation(), diag::note_declared_at);
     return false;
   }
@@ -1234,6 +1252,8 @@ static bool evaluateEditQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       D = R.castAsDeclaration();
     else if (R.isTemplate())
       D = R.castAsTemplate().getAsTemplateDecl();
+    else if (R.isParameter())
+      D = R.castAsParameter();
   }
   bool Open = false;
   if (D) {

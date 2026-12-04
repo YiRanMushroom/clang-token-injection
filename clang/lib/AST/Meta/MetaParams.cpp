@@ -133,7 +133,15 @@ bool evaluateVariableOf(MetaContext &Ctx, ReflectionValue R, APValue &Result) {
 // (query 7).
 bool meta::gatherParameters(MetaContext &Ctx, ReflectionValue R,
                             SmallVectorImpl<ReflectionValue> &Out) {
-  if (const FunctionDecl *FD = getFunction(R)) {
+  const FunctionDecl *FD = getFunction(R);
+  // The GCC fork's extension under -fdecorators: the parameters of a
+  // function template are those of its pattern, so that a decorator before
+  // its template-head can name them (std::meta::set_initializer).
+  if (!FD && R.isTemplate() && Ctx.getASTContext().getLangOpts().Decorators)
+    if (const auto *FTD = dyn_cast_or_null<FunctionTemplateDecl>(
+            R.castAsTemplate().getAsTemplateDecl()))
+      FD = FTD->getTemplatedDecl();
+  if (FD) {
     for (const ParmVarDecl *P : FD->getFirstDecl()->parameters())
       Out.push_back(ReflectionValue::makeParameter(P));
     return true;

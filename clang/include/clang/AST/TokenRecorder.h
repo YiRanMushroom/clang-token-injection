@@ -61,6 +61,10 @@ public:
     /// canonical declaration of the entity (of the templated declaration of
     /// a template). Recorded by TokenInjectionParser::DecoratedDeclaration.
     Declaration,
+    /// The initializer of a variable (not a parameter or a data member) as
+    /// written after its declarator: '= e' with the '=', '{ ... }' or
+    /// '( ... )' (std::meta::initializer_tokens_of).
+    Initializer,
   };
 
   /// An inclusive range of indices into the buffer.

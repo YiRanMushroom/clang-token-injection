@@ -237,6 +237,10 @@ public:
   /// The body std::meta::set_body gave to \p FD, or null.
   virtual const TokenSequence *getSetBody(const FunctionDecl *FD) = 0;
 
+  /// The initializer std::meta::set_initializer gave to the variable, data
+  /// member or function parameter \p D (an empty sequence: removed), or null.
+  virtual const TokenSequence *getSetInitializer(const Decl *D) = 0;
+
   /// The same buffer for what is not a token reflection: the tokens of the
   /// translation unit after preprocessing, kept under -ftoken-injection
   /// (std::meta::source_text_of of tokens that went through the

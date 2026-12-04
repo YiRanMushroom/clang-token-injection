@@ -2696,6 +2696,7 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
   // The decorators of a variable run before its initializer (T4-DEC); they
   // may replace it (std::meta::set_initializer): it is then parsed from the
   // tokens they leave.
+  SourceLocation InitStart = Tok.getLocation();
   bool DecoratedInit =
       getLangOpts().Decorators && TokenInjection->onInitializerStart(ThisDecl);
   if (DecoratedInit)
@@ -2843,8 +2844,8 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
     break;
   }
   }
-  if (DecoratedInit)
-    TokenInjection->onInitializerEnd(ThisDecl);
+  if (TokenInjection)
+    TokenInjection->onInitializerEnd(ThisDecl, InitStart, DecoratedInit);
 
   Actions.FinalizeDeclaration(ThisDecl);
   return OuterDecl ? OuterDecl : ThisDecl;
@@ -7600,6 +7601,10 @@ void Parser::ParseFunctionDeclarator(Declarator &D,
     MaybeParseCXX11Attributes(FnAttrs);
     ProhibitAttributes(FnAttrs);
   } else {
+    // The default arguments of a decorated function declared outside a class
+    // are cached and parsed after its decorators (T4-SELF).
+    bool DeferDefaultArgs = getLangOpts().Decorators && TokenInjection &&
+                            TokenInjection->defersDefaultArguments(D);
     if (Tok.isNot(tok::r_paren)) {
       // In C++, the late-parsed attributes of a function's parameters join the
       // function's own, which are parsed in its scope once it is declared.
@@ -7613,7 +7618,7 @@ void Parser::ParseFunctionDeclarator(Declarator &D,
           D.getDeclSpec().getStorageClassSpec() != DeclSpec::SCS_typedef)
         FnLateAttrs = D.getDeclarationLateAttrs();
       ParseParameterDeclarationClause(D, FirstArgAttrs, ParamInfo, EllipsisLoc,
-                                      FnLateAttrs);
+                                      FnLateAttrs, DeferDefaultArgs);
     } else if (RequiresArg)
       Diag(Tok, diag::err_argument_required_after_attribute);
 
@@ -7840,7 +7845,7 @@ void Parser::ParseParameterDeclarationClause(
     DeclaratorContext DeclaratorCtx, ParsedAttributes &FirstArgAttrs,
     SmallVectorImpl<DeclaratorChunk::ParamInfo> &ParamInfo,
     SourceLocation &EllipsisLoc, bool IsACXXFunctionDeclaration,
-    LateParsedAttrList *OuterLateParamAttrs) {
+    LateParsedAttrList *OuterLateParamAttrs, bool DeferDefaultArgs) {
 
   // Avoid exceeding the maximum function scope depth.
   // See https://bugs.llvm.org/show_bug.cgi?id=19607
@@ -8030,7 +8035,7 @@ void Parser::ParseParameterDeclarationClause(
 
         // Parse the default argument
         SourceLocation ArgStartLoc;
-        if (DeclaratorCtx == DeclaratorContext::Member) {
+        if (DeclaratorCtx == DeclaratorContext::Member || DeferDefaultArgs) {
           // If we're inside a class definition, cache the tokens
           // corresponding to the default argument. We'll actually parse
           // them when we see the end of the class definition.
@@ -8039,8 +8044,13 @@ void Parser::ParseParameterDeclarationClause(
           ArgStartLoc = NextToken().getLocation();
           ConsumeAndStoreInitializer(*DefArgToks,
                                      CachedInitKind::DefaultArgument);
-          Actions.ActOnParamUnparsedDefaultArgument(Param, EqualLoc,
-                                                    ArgStartLoc);
+          // Those of a decorated function declared outside a class are not
+          // part of its declaration until its decorators have run (T4-SELF).
+          if (DeferDefaultArgs)
+            TokenInjection->deferDefaultArgument(Param, std::move(DefArgToks));
+          else
+            Actions.ActOnParamUnparsedDefaultArgument(Param, EqualLoc,
+                                                      ArgStartLoc);
         } else {
           // Consume the '='.
           ConsumeToken();

@@ -26,6 +26,7 @@
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "llvm/ADT/ScopeExit.h"
 
 using namespace clang;
 
@@ -383,8 +384,13 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
 
 void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
                                                 Decl *Entity,
-                                                bool RecordTokens) {
+                                                bool RecordTokens,
+                                                bool InitializerPending) {
   D.Taken = Entity;
+  // The default arguments that waited for the decorators, also when they
+  // do not run.
+  llvm::scope_exit DefaultArguments(
+      [&] { parseDeferredDefaultArguments(D, Entity); });
   if (D.Decorators.empty() || Entity->isInvalidDecl())
     return;
   // The attribute goes on the declaration itself (the pattern of a
@@ -403,7 +409,108 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   if (RecordTokens)
     recordDeclarationTokens(D, Owner);
   SemaDecorator::RunContext Ctx;
+  Ctx.InitializerPending = InitializerPending;
   SD.run(Owner, Ctx);
+}
+
+//===----------------------------------------------------------------------===//
+// Default arguments (std::meta::set_initializer on parameters)
+//===----------------------------------------------------------------------===//
+
+bool TokenInjectionParser::defersDefaultArguments(const Declarator &D) {
+  DecoratedDeclaration *DD = PendingDecorated;
+  if (!DD || DD->Taken || DD->Decorators.empty() || DD->SawFunctionDeclarator)
+    return false;
+  if (D.getContext() != DeclaratorContext::File &&
+      D.getContext() != DeclaratorContext::Block)
+    return false;
+  // Only the first: the declarator of the declared function comes before
+  // those of its parameters and of what its body declares.
+  DD->SawFunctionDeclarator = true;
+  DD->DefaultArgumentsDeferred =
+      D.isFunctionDeclaratorAFunctionDeclaration() &&
+      !D.getDeclSpec().isFriendSpecified() &&
+      D.getDeclSpec().getStorageClassSpec() != DeclSpec::SCS_typedef;
+  return DD->DefaultArgumentsDeferred;
+}
+
+void TokenInjectionParser::deferDefaultArgument(
+    Decl *Param, std::unique_ptr<CachedTokens> Toks) {
+  if (DecoratedDeclaration *DD = PendingDecorated)
+    DD->DeferredDefaultArgs.emplace_back(Param, std::move(Toks));
+}
+
+void TokenInjectionParser::parseDeferredDefaultArguments(
+    DecoratedDeclaration &D, Decl *Entity) {
+  if (!D.DefaultArgumentsDeferred)
+    return;
+  D.DefaultArgumentsDeferred = false;
+  auto Deferred = std::move(D.DeferredDefaultArgs);
+  FunctionDecl *FD = Entity ? Entity->getAsFunction() : nullptr;
+  if (!FD || FD->isInvalidDecl())
+    return;
+  // As for a member function at the end of its class: every parameter in
+  // order, with its written default argument, or the one set_initializer
+  // gave (takeSetDefaultArgument).
+  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  Parser::LateParsedMethodDeclaration LM(&P, Entity);
+  bool Any = false;
+  for (ParmVarDecl *PVD : FD->parameters()) {
+    std::unique_ptr<CachedTokens> Toks;
+    for (auto &[Param, T] : Deferred)
+      if (Param == PVD)
+        Toks = std::move(T);
+    Any |= Toks || SD.getSetInitializer(PVD);
+    LM.DefaultArgs.push_back(
+        Parser::LateParsedDefaultArgument(PVD, std::move(Toks)));
+  }
+  if (!Any)
+    return;
+  // In the context of the declaration (a definition's decorators run in its
+  // body scope).
+  Sema::ContextRAII InContext(P.Actions, FD->getDeclContext());
+  P.ParseLexedMethodDeclaration(LM);
+}
+
+void TokenInjectionParser::takeSetDefaultArgument(
+    ParmVarDecl *Param, std::unique_ptr<CachedTokens> &Toks) {
+  const SemaDecorator::GivenCode *G =
+      P.Actions.TokenInjection().decorators().getSetInitializer(Param);
+  if (G) {
+    if (G->Tokens->empty()) {
+      Toks.reset();
+      // Written in its class and removed.
+      if (Param->hasUnparsedDefaultArg())
+        Param->setDefaultArg(nullptr);
+    } else {
+      Toks = std::make_unique<CachedTokens>();
+      takeSetInitializer(Param, *Toks);
+    }
+  }
+  // The default arguments of a decorated declaration are not part of it
+  // while its decorators run: one for a parameter that has one from an
+  // earlier declaration is diagnosed now, at the declaration (GCC).
+  if (Toks && Param->hasInheritedDefaultArg()) {
+    P.Diag(cast<Decl>(Param->getDeclContext())->getLocation(),
+           diag::err_param_default_argument_redefinition);
+    if (G)
+      P.Diag(G->Site, diag::note_ti_expansion)
+          << static_cast<unsigned>(SrcMgr::ExpansionKind::SetInitializer) - 1
+          << "";
+    Toks.reset();
+  }
+}
+
+void TokenInjectionParser::noteSetDefaultArguments(Decl *Method) {
+  const FunctionDecl *FD = Method ? Method->getAsFunction() : nullptr;
+  if (!FD)
+    return;
+  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  for (const ParmVarDecl *PVD : FD->parameters())
+    if (const SemaDecorator::GivenCode *G = SD.getSetInitializer(PVD))
+      P.Diag(G->Site, diag::note_ti_expansion)
+          << static_cast<unsigned>(SrcMgr::ExpansionKind::SetInitializer) - 1
+          << "";
 }
 
 void TokenInjectionParser::recordDeclarationTokens(
@@ -508,6 +615,28 @@ static std::pair<unsigned, unsigned> ctorInitializer(ArrayRef<Token> Body) {
 }
 
 void TokenInjectionParser::applyGivenCode(Decl *D) {
+  // A member function declared in its class whose default arguments do not
+  // wait for its end yet, to which its decorators gave some: they are
+  // parsed there.
+  if (FunctionDecl *FD = D ? D->getAsFunction() : nullptr;
+      FD && !FD->isInvalidDecl() && !P.ClassStack.empty() &&
+      FD->getLexicalDeclContext() == P.Actions.CurContext &&
+      FD->getFriendObjectKind() == Decl::FOK_None) {
+    SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+    bool Given = false, Waits = false;
+    for (const ParmVarDecl *PVD : FD->parameters()) {
+      Given |= SD.getSetInitializer(PVD) != nullptr;
+      Waits |= PVD->hasUnparsedDefaultArg();
+    }
+    if (const auto *FPT = FD->getType()->getAs<FunctionProtoType>())
+      Waits |= FPT->getExceptionSpecType() == EST_Unparsed;
+    if (Given && !Waits) {
+      auto *LM = new Parser::LateParsedMethodDeclaration(&P, D);
+      for (ParmVarDecl *PVD : FD->parameters())
+        LM->DefaultArgs.push_back(Parser::LateParsedDefaultArgument(PVD));
+      P.getCurrentClass().LateParsedDeclarations.push_back(LM);
+    }
+  }
   if (auto *Field = dyn_cast_or_null<FieldDecl>(D)) {
     const SemaDecorator::GivenCode *G =
         P.Actions.TokenInjection().decorators().getSetInitializer(Field);
@@ -554,6 +683,9 @@ bool TokenInjectionParser::takeSetBody(const FunctionDecl *FD,
   SmallVector<Token, 32> Toks(B->Tokens->tokens());
   P.PP.relocateInjectedTokens(Toks, SourceRange(B->Site),
                               SrcMgr::ExpansionKind::SetBody);
+  // Value and entity tokens become what designates them, as for every
+  // injection.
+  prepareInjectedTokens(Toks);
   // A constructor body without a ctor-initializer keeps the written one
   // (after the 'try' of a function-try-block).
   SmallVector<Token, 32> Init;
@@ -582,6 +714,9 @@ bool TokenInjectionParser::takeSetInitializer(const Decl *D,
   SmallVector<Token, 32> Toks(G->Tokens->tokens());
   P.PP.relocateInjectedTokens(Toks, SourceRange(G->Site),
                               SrcMgr::ExpansionKind::SetInitializer);
+  // Value and entity tokens become what designates them, as for every
+  // injection.
+  prepareInjectedTokens(Toks);
   Init.assign(Toks.begin(), Toks.end());
   return true;
 }
@@ -603,6 +738,7 @@ bool TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
   // The declaration as written ends before the initializer, which is
   // cached: the decorators may replace it (std::meta::set_initializer).
   recordDeclarationTokens(*D, VD);
+  SourceLocation First = P.Tok.getLocation();
   CachedTokens Init;
   if (P.Tok.is(tok::equal)) {
     Init.push_back(P.Tok);
@@ -618,9 +754,17 @@ bool TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
     P.ConsumeAndStoreUntil(tok::r_brace, Init, /*StopAtSemi=*/false);
   }
   bool Written = !Init.empty();
-  takeAndRunDecorators(*D, Entity, /*RecordTokens=*/false);
+  if (Written)
+    onTokensOf(TokenRecorder::Part::Initializer, VD, First);
+  // A static data member declared in its class without 'inline' and without
+  // an initializer gets none from its decorators: an initializer belongs to
+  // its definition outside the class.
+  bool Pending = Written || !VD->isStaticDataMember() ||
+                 !VD->getLexicalDeclContext()->isRecord() || VD->isInline();
+  takeAndRunDecorators(*D, Entity, /*RecordTokens=*/false, Pending);
   if (!takeSetInitializer(VD, Init) && !Written)
     return false;
+  InitializerErrors.push_back(P.Diags.getNumErrors());
   SourceLocation End =
       Init.empty() ? P.Tok.getLocation() : Init.back().getEndLoc();
   Init.push_back(Token::createEof(End, VD));
@@ -634,14 +778,30 @@ bool TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
   return true;
 }
 
-void TokenInjectionParser::onInitializerEnd(Decl *D) {
-  if (P.Tok.isNot(tok::eof) &&
-      P.Actions.TokenInjection().decorators().getSetInitializer(D))
+void TokenInjectionParser::onInitializerEnd(Decl *D, SourceLocation InitStart,
+                                            bool Entered) {
+  if (!Entered) {
+    // The initializer as written (std::meta::initializer_tokens_of); that of
+    // a decorated variable is recorded before its decorators run.
+    if (isa_and_nonnull<VarDecl>(D) && !isa<ParmVarDecl>(D))
+      onTokensOf(TokenRecorder::Part::Initializer, D, InitStart);
+    return;
+  }
+  unsigned ErrorsBefore = InitializerErrors.pop_back_val();
+  const SemaDecorator::GivenCode *G =
+      P.Actions.TokenInjection().decorators().getSetInitializer(D);
+  if (P.Tok.isNot(tok::eof) && G)
     P.Diag(P.Tok, diag::err_ti_unexpected_injected_token);
   while (P.Tok.isNot(tok::eof))
     P.ConsumeAnyToken();
   if (P.Tok.getEofData() == D)
     P.ConsumeAnyToken();
+  // A removed initializer has no tokens to point to: what its removal made
+  // ill-formed is noted at the call of set_initializer.
+  if (G && G->Tokens->empty() && P.Diags.getNumErrors() != ErrorsBefore)
+    P.Diag(G->Site, diag::note_ti_expansion)
+        << static_cast<unsigned>(SrcMgr::ExpansionKind::SetInitializer) - 1
+        << "";
 }
 
 void TokenInjectionParser::onInitDeclaratorEnd(Decl *D) {

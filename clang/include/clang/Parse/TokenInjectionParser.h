@@ -299,9 +299,36 @@ public:
   /// initializer from the current token and then calls onInitializerEnd.
   bool onInitializerStart(Decl *D);
 
-  /// After the initializer of \p D entered by onInitializerStart: the rest
-  /// of a given initializer is an error; the stream's eof is consumed.
-  void onInitializerEnd(Decl *D);
+  /// After the initializer (perhaps none) of \p D, which began at
+  /// \p InitStart: if onInitializerStart entered it (\p Entered), the rest of
+  /// a given initializer is an error and the stream's eof is consumed;
+  /// otherwise the tokens of the initializer of a variable are recorded
+  /// (TokenRecorder::Part::Initializer).
+  void onInitializerEnd(Decl *D, SourceLocation InitStart, bool Entered);
+
+  /// The function declarator \p D, before its parameter-declaration-clause:
+  /// whether its default arguments are cached and parsed after the
+  /// decorators of the declaration (T4-SELF): \p D is the first function
+  /// declarator of a decorated declaration outside a class, and declares a
+  /// function. The default arguments of a member function declared in its
+  /// class wait for the end of the class anyway.
+  bool defersDefaultArguments(const Declarator &D);
+
+  /// The cached default argument \p Toks ('=' and the argument) of the
+  /// parameter \p Param, deferred by defersDefaultArguments.
+  void deferDefaultArgument(Decl *Param, std::unique_ptr<CachedTokens> Toks);
+
+  /// Before the cached default argument \p Toks (null: none) of \p Param is
+  /// parsed: the one std::meta::set_initializer gave replaces it (none if
+  /// the sequence was empty), and one for a parameter that has a default
+  /// argument from an earlier declaration is an error (and is dropped).
+  void takeSetDefaultArgument(ParmVarDecl *Param,
+                              std::unique_ptr<CachedTokens> &Toks);
+
+  /// The default arguments of \p Method (a function or function template)
+  /// were found wrong once parsed: notes at the calls of set_initializer
+  /// that gave or removed any of them.
+  void noteSetDefaultArguments(Decl *Method);
 
   /// The end of the init-declarator or member-declarator that declared
   /// \p D, before the ',' or ';' after it: if \p D is a function or a
@@ -396,6 +423,14 @@ public:
     /// decorators, if it is recorded: where the declaration as written
     /// begins (std::meta::declaration_tokens_of).
     std::optional<unsigned> FirstToken;
+    /// The first function declarator of the declaration has been seen
+    /// (defersDefaultArguments), and its default arguments wait for the
+    /// decorators.
+    bool SawFunctionDeclarator = false;
+    bool DefaultArgumentsDeferred = false;
+    /// Those default arguments, cached: each parameter and its tokens.
+    SmallVector<std::pair<Decl *, std::unique_ptr<CachedTokens>>, 2>
+        DeferredDefaultArgs;
   };
 
   /// Hides the pending decorated declaration while a construct inside it
@@ -856,8 +891,19 @@ private:
   /// \p RecordTokens is false (the caller recorded them), the declaration as
   /// written so far, up to the current token, is recorded first
   /// (declaration_tokens_of).
+  /// \p InitializerPending: \p Entity is a variable whose initializer is
+  /// still to be parsed (SemaDecorator::RunContext). Afterwards, the default
+  /// arguments of a function that waited for the decorators are parsed.
   void takeAndRunDecorators(DecoratedDeclaration &D, Decl *Entity,
-                            bool RecordTokens = true);
+                            bool RecordTokens = true,
+                            bool InitializerPending = false);
+  /// Parses the default arguments of the function \p Entity declared by
+  /// \p D that waited for its decorators: those written, or those
+  /// std::meta::set_initializer gave.
+  void parseDeferredDefaultArguments(DecoratedDeclaration &D, Decl *Entity);
+  /// For each variable whose initializer onInitializerStart entered, the
+  /// number of errors before it.
+  SmallVector<unsigned, 2> InitializerErrors;
   /// Records the tokens of the decorated declaration \p D parsed so far
   /// (before the current token) as the declaration of its entity \p Entity
   /// (TokenRecorder::Part::Declaration).
