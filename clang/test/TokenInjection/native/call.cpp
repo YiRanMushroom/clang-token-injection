@@ -1,6 +1,6 @@
 // std::meta::native_call with a library (NAT-CALL, the GCC implementation's
 // X4): the text interface (the source text of the argument in, the tokens of
-// the returned text out), the structured interface of token_injection_native.h
+// the returned text out), the structured interface of gtl/native.h
 // (handles), lookup by the plain name for extern "C" and by the mangled name
 // otherwise, a failure as std::meta::exception (from() is the function), and
 // the errors of a structured call: an invalid handle, a result that is not a
@@ -14,7 +14,7 @@
 // RUN:   -Xclang -verify -Xclang -verify-ignore-unexpected=note %t/main.cpp
 
 //--- lib.cpp
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 static tin_result ok(const char *Text) { return {true, Text}; }
 static tin_result fail(const char *Text) { return {false, Text}; }
@@ -99,7 +99,7 @@ extern "C" TIN_EXPORT tin_result sfail(const tin_api *, tin_seq, tin_seq *) {
 //--- main.cpp
 #include <meta>
 #include <string_view>
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 using std::meta::native_call;
 using std::meta::native_result;

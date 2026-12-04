@@ -32,7 +32,7 @@
 
 // The C interface, as native libraries see it (a resource header; it is
 // plain C and includes only <stdint.h>).
-#include "../Headers/token_injection_native.h"
+#include "../Headers/gtl/native.h"
 
 using namespace clang;
 

@@ -1,5 +1,5 @@
 #include <cstdio>
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 extern "C" tin_result upper(const char *);
 

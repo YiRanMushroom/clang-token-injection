@@ -12,7 +12,7 @@
 // RUN:   -fnative-macro-lib=%t/libsess.so %t/main.cpp
 
 //--- sess.c
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 static tin_result ok(void) {
   tin_result R = {1, 0};
@@ -125,7 +125,7 @@ TIN_EXPORT tin_result text(const char *S) {
 }
 
 //--- main.cpp
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 extern "C" {
 tin_result reverse(const tin_api *, tin_seq, tin_seq *);

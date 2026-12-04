@@ -13,7 +13,7 @@
 // RUN:   -Xclang -verify %t/main.cpp
 
 //--- refl.c
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 static tin_result ok(void) {
   tin_result R = {1, 0};
@@ -126,7 +126,7 @@ TIN_EXPORT tin_result wrong(const tin_api *A, tin_seq Args, tin_seq *Result) {
 
 //--- main.cpp
 #include <meta>
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 using std::meta::native_call;
 

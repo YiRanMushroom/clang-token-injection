@@ -1,5 +1,5 @@
-// The C++ layers of the native interface: token_injection_native.hpp (C++17,
-// what a native macro library is written with) and token_injection_wire.hpp
+// The C++ layers of the native interface: gtl/native (C++17,
+// what a native macro library is written with) and gtl/wire
 // in both modes (native code with TOKEN_INJECTION_RUNTIME, compile time with
 // std::meta::info). The check value of a wire type is the same in both modes
 // and the same as with the GCC implementation (WIRE_CHECK_* below).
@@ -13,7 +13,7 @@
 // RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Wall -Wextra -Werror %s
 // RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Wall -Wextra -Werror %s -fexperimental-new-constant-interpreter
 
-#include <token_injection_wire.hpp>
+#include <gtl/wire>
 
 #define WIRE_CHECK_SHAPE 0xc388751577c8fb1cull
 #define WIRE_CHECK_OUTER 0xd702bdc25fa25730ull

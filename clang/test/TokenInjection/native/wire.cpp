@@ -14,7 +14,7 @@
 // RUN:   -Xclang -verify %t/main.cpp
 
 //--- wire.c
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 static tin_result ok(void) {
   tin_result R = {1, 0};
@@ -214,8 +214,8 @@ TIN_EXPORT tin_result append(const tin_api *A, tin_seq Args,
 //--- main.cpp
 #include <meta>
 #include <string_view>
-#include <token_injection_native.h>
-#include <token_injection_wire.hpp>
+#include <gtl/native.h>
+#include <gtl/wire>
 
 using std::meta::native_call;
 using sv = std::string_view;

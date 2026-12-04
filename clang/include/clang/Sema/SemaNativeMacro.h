@@ -7,7 +7,7 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// One call of a native metafunction (token injection, std::meta::native_call)
-/// through the structured interface of <token_injection_native.h>: the
+/// through the structured interface of <gtl/native.h>: the
 /// function sees token sequences, tokens and reflections as handles into a
 /// table that lives for the call, strings the compiler owns for the call, and
 /// the tin_api table of callbacks.

@@ -470,7 +470,7 @@ consteval __token_text source_text_of(const token_sequence &__s) {
 //===--------------------------------------------------------------------===//
 // Native metafunctions (-fnative-call, -fnative-macro-lib=, -fnative-macro-
 // path=): run-time code in a shared library that the compiler loads and
-// calls at compile time. The library side is <token_injection_native.h>.
+// calls at compile time. The library side is <gtl/native.h>.
 //===--------------------------------------------------------------------===//
 
 /// What a native function returns: ok and the text of the tokens, or not ok
@@ -489,7 +489,7 @@ struct native_result {
 /// its text as the message (from() is __fn).
 ///
 /// A function declared with the structured interface of
-/// token_injection_native.h, tin_result __fn(const tin_api *, tin_seq,
+/// gtl/native.h, tin_result __fn(const tin_api *, tin_seq,
 /// tin_seq *), gets __args (any tokens, interpolated entities included) as a
 /// handle and asks the compiler through the table of C functions; the
 /// sequence it builds is the result.

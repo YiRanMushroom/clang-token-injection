@@ -24,7 +24,7 @@
 // RUN:   -fnative-macro-lib=%t/lib/libbad.so -verify=badlib %t/call.cpp
 
 //--- tst.c
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 TIN_EXPORT tin_result fails(const char *S) {
   (void)S;
@@ -70,7 +70,7 @@ static_assert(__builtin_ti_test_native_require("tst") == 1);
 #endif
 
 //--- call.cpp
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 extern "C" tin_result fails(const char *);
 extern "C" tin_result fails_silently(const char *);

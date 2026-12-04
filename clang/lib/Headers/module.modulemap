@@ -375,15 +375,21 @@ module ptrauth [system] {
 }
 
 
-// The interface of native macro libraries. The C++ layers are textual: the
-// wire header depends on TOKEN_INJECTION_RUNTIME, and both include the
-// standard library of whatever compiler builds the library.
+// The interface of native macro libraries (gtl). The C++ layers are textual:
+// the wire header depends on TOKEN_INJECTION_RUNTIME, and all include the
+// standard library of whatever compiler builds the library. The
+// token_injection_* names forward to the gtl/ headers.
 module _Builtin_token_injection [system] {
   explicit module native [extern_c] {
-    header "token_injection_native.h"
+    header "gtl/native.h"
     export *
   }
   explicit module cxx {
+    textual header "gtl/native"
+    textual header "gtl/wire"
+  }
+  explicit module compat {
+    textual header "token_injection_native.h"
     textual header "token_injection_native.hpp"
     textual header "token_injection_wire.hpp"
   }
