@@ -251,6 +251,9 @@ private:
   /// it with the 'template' that may follow.
   SmallVector<Token, 16> ReceiverTokens;
   SmallVector<Token, 2> ReceiverOps;
+  /// The parse cache: the receiver and the arguments of an expression macro
+  /// as parsed before the macro runs.
+  ParsedPieces Pieces;
 };
 
 /// The receiver call that onExpressionStatement() (or a declaration site)
@@ -342,7 +345,13 @@ bool TokenInjectionParser::parseMacroArguments(SmallVectorImpl<Token> &Args,
           break;
       }
     }
-    Args.push_back(P.Tok);
+    // A token of the parse cache: the tokens it stands for (GCC).
+    if (P.Tok.is(tok::annot_ti_parsed_operand)) {
+      ArrayRef<Token> Toks = getParsedOperandTokens(P.Tok);
+      Args.append(Toks.begin(), Toks.end());
+    } else {
+      Args.push_back(P.Tok);
+    }
     P.ConsumeAnyToken();
   }
   return Balanced;
@@ -362,7 +371,28 @@ TokenInjectionParser::MacroCallParser::evaluate(
   if (!Balanced || Unterminated || SS.isInvalid() || tooDeep())
     return {};
   auto ParseArguments = [&](SmallVectorImpl<Expr *> &Out) {
-    return TIP.parseInPlace(Args, NameLoc, /*One=*/nullptr, &Out);
+    SmallVector<SourceLocation, 4> Starts;
+    if (!TIP.parseInPlace(Args, NameLoc, /*One=*/nullptr, &Out, /*Runs=*/{},
+                          &Starts))
+      return false;
+    // Each argument with its tokens, up to the ',' before the next one.
+    if (Starts.size() != Out.size())
+      return true;
+    SmallVector<unsigned, 4> Begins;
+    for (unsigned I = 0, J = 0, N = Args.size(); I != Starts.size(); ++I) {
+      while (J != N && Args[J].getLocation() != Starts[I])
+        ++J;
+      if (J == N)
+        return true;
+      Begins.push_back(J);
+    }
+    Begins.push_back(Args.size() + 1);
+    for (unsigned I = 0; I != Out.size(); ++I)
+      noteParsedPiece(Pieces,
+                      ArrayRef<Token>(Args).slice(
+                          Begins[I], Begins[I + 1] - 1 - Begins[I]),
+                      Out[I]);
+    return true;
   };
   return P.Actions.TokenInjection().ActOnMacroCall(
       P.getCurScope(), SS, Name, NameLoc, Receiver, Args, Bracketless,
@@ -420,8 +450,10 @@ bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
   SemaTokenInjection::MacroReceiver Receiver;
   Receiver.Tokens = ReceiverTokens;
   Receiver.IsArrow = IsArrow;
-  if (!Object.get()->isTypeDependent())
+  if (!Object.get()->isTypeDependent()) {
     Receiver.Object = Object.get();
+    noteParsedPiece(Pieces, ReceiverTokens, Object.get());
+  }
   Exp = evaluate(&Receiver);
   return true;
 }
@@ -443,6 +475,8 @@ void TokenInjectionParser::MacroCallParser::splice(
     }
     size_t Kept = Expansion.size();
     Expansion.append(Seq->tokens().begin(), Seq->tokens().end());
+    SmallVector<ParsedRun, 4> Runs;
+    findParsedRuns(Expansion, Kept, Pieces, Runs);
     P.PP.relocateInjectedTokens(
         MutableArrayRef<Token>(Expansion).drop_front(Kept), CallRange,
         SrcMgr::ExpansionKind::MacroCall);
@@ -450,7 +484,7 @@ void TokenInjectionParser::MacroCallParser::splice(
       // One expression, parsed as a unit where the call is (GCC M8): the
       // tokens around the call do not reach into it.
       ExprResult E;
-      TIP.parseInPlace(Expansion, NameLoc, &E, /*List=*/nullptr);
+      TIP.parseInPlace(Expansion, NameLoc, &E, /*List=*/nullptr, Runs);
       Token Result;
       Result.startToken();
       Result.setKind(tok::annot_primary_expr);
@@ -465,7 +499,7 @@ void TokenInjectionParser::MacroCallParser::splice(
       TIP.spliceTokens(Begin, Expansion);
       return;
     }
-    TIP.prepareInjectedTokens(Expansion);
+    TIP.prepareInjectedTokens(Expansion, Runs);
     // A ';' after the call at the start of a statement or declaration goes
     // with it if the expansion ends with ';' (GCC M4 decision 8).
     if (StartsUnit && !Expansion.empty() && Expansion.back().is(tok::semi) &&
@@ -622,7 +656,7 @@ bool TokenInjectionParser::spliceReceiverCall(ExprResult &LHS) {
   // a constraint expression) does not splice.
   PostfixStartScope *Scope = InnermostPostfixStart;
   if (!Scope ||
-      (LHS.isUsable() && LHS.get()->getBeginLoc() != Scope->Start))
+      (LHS.isUsable() && !beginsAt(LHS.get()->getBeginLoc(), Scope->Start)))
     return false;
 
   // The call that onExpressionStatement() has chosen: stop here.
@@ -662,7 +696,7 @@ bool TokenInjectionParser::spliceReceiverCall(ExprResult &LHS) {
 std::optional<TokenInjectionParser::OperandStart>
 TokenInjectionParser::leftOperandStart(const ExprResult &LHS) const {
   if (!ReceiverSitesActive || !LastCastStart || !LHS.isUsable() ||
-      LHS.get()->getBeginLoc() != LastCastStart->Loc)
+      !beginsAt(LHS.get()->getBeginLoc(), LastCastStart->Loc))
     return std::nullopt;
   return LastCastStart;
 }
@@ -705,13 +739,15 @@ bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
     SourceLocation First =
         Site.Form == OperatorForm::Prefix ? Site.OpLoc : Site.OperandBegin;
     Scope = InnermostPostfixStart;
-    if (Scope && Scope->Start == First)
+    if (Scope && beginsAt(First, Scope->Start))
       Start = OperandStart{Scope->Start, Scope->Mark};
     if (Site.Form == OperatorForm::Prefix) {
       ReceiverBegin = Site.OperandBegin;
       ReceiverEnd = P.Tok.getLocation();
     } else {
-      ReceiverBegin = Site.OperandBegin;
+      // The operand starts where the postfix-expression does (a token of
+      // the parse cache there stands for it).
+      ReceiverBegin = Start ? Start->Loc : Site.OperandBegin;
       ReplacesCurrent = true;
     }
     break;
@@ -742,10 +778,16 @@ bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
   if (!Seq)
     return false;
 
+  // The parse cache: the operands as parsed.
+  ParsedPieces Pieces;
+  noteParsedPiece(Pieces, Receiver, Site.ReceiverExpr);
+  noteParsedPiece(Pieces, Args, Site.ArgsExpr);
   SmallVector<Token, 32> Expansion(Seq->tokens().begin(), Seq->tokens().end());
+  SmallVector<ParsedRun, 4> Runs;
+  findParsedRuns(Expansion, 0, Pieces, Runs);
   P.PP.relocateInjectedTokens(Expansion, Range,
                               SrcMgr::ExpansionKind::MacroCall);
-  prepareInjectedTokens(Expansion);
+  prepareInjectedTokens(Expansion, Runs);
   // The stream goes on after the last replaced token.
   if (!InjectedLog.empty())
     InjectedLog.back().ReplacedEnd = Last;
@@ -760,6 +802,95 @@ bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
     Result = P.ParseCastExpression(CastParseKind::AnyCastExpr);
   }
   return true;
+}
+
+//===----------------------------------------------------------------------===//
+// The parse cache (T2-OPER-CACHE)
+//===----------------------------------------------------------------------===//
+
+void TokenInjectionParser::noteParsedPiece(ParsedPieces &Pieces,
+                                           ArrayRef<Token> Toks, Expr *E) {
+  // One token is as cheap to parse again, and may be meant as a name. An
+  // expression that cannot stand for its tokens elsewhere: an overload set,
+  // a bound member function, a braced list, a pack expansion, a dependent or
+  // erroneous expression.
+  if (Toks.size() < 2 || !E || E->containsErrors() || E->isTypeDependent() ||
+      E->hasPlaceholderType() ||
+      isa<OverloadExpr, InitListExpr, PackExpansionExpr>(E))
+    return;
+  Pieces.push_back({SmallVector<Token, 8>(Toks.begin(), Toks.end()), E});
+}
+
+/// Whether \p A and \p B are the same token: location, kind and value.
+static bool sameToken(const Token &A, const Token &B) {
+  if (A.getLocation() != B.getLocation() || A.getKind() != B.getKind() ||
+      A.getLocation().isInvalid())
+    return false;
+  if (A.isAnnotation())
+    return A.getAnnotationValue() == B.getAnnotationValue();
+  return A.getIdentifierInfo() == B.getIdentifierInfo();
+}
+
+void TokenInjectionParser::findParsedRuns(ArrayRef<Token> Toks, unsigned From,
+                                          const ParsedPieces &Pieces,
+                                          SmallVectorImpl<ParsedRun> &Runs) {
+  // GCC cp_materialize_injection: identity is by tokens, not by how the
+  // macro produced them; a piece rebuilt from its tokens in the same order
+  // is the same run.
+  for (const ParsedPiece &Piece : Pieces) {
+    ArrayRef<Token> PT = Piece.Tokens;
+    unsigned Len = PT.size();
+    bool First = true;
+    for (unsigned I = From; I + Len <= Toks.size(); ++I) {
+      unsigned K = 0;
+      while (K != Len && sameToken(Toks[I + K], PT[K]))
+        ++K;
+      if (K != Len)
+        continue;
+      // Not where the tokens are no expression of their own: after '.',
+      // '->', '::' or '^^', before '::', or as the whole operand of
+      // decltype (which distinguishes x.m from (x.m)).
+      tok::TokenKind Prev = I > From ? Toks[I - 1].getKind() : tok::eof;
+      tok::TokenKind Next = I + Len < Toks.size() ? Toks[I + Len].getKind()
+                                                  : tok::eof;
+      if (Prev == tok::period || Prev == tok::arrow ||
+          Prev == tok::coloncolon || Prev == tok::caretcaret ||
+          Next == tok::coloncolon ||
+          (Prev == tok::l_paren && Next == tok::r_paren && I >= From + 2 &&
+           Toks[I - 2].is(tok::kw_decltype)))
+        continue;
+      if (llvm::any_of(Runs, [&](const ParsedRun &R) {
+            return I < R.End && R.Begin < I + Len;
+          }))
+        continue;
+      Runs.push_back({I, I + Len, &Piece, First});
+      First = false;
+      I += Len - 1;
+    }
+  }
+  llvm::sort(Runs, [](const ParsedRun &A, const ParsedRun &B) {
+    return A.Begin < B.Begin;
+  });
+}
+
+ExprResult TokenInjectionParser::parseParsedOperand() {
+  const auto *PO =
+      static_cast<const ParsedOperand *>(P.Tok.getAnnotationValue());
+  SourceLocation Loc = P.Tok.getLocation();
+  P.ConsumeAnnotationToken();
+  // The expression is used where it means the same: in the same function
+  // and kind of context as where it was parsed. Elsewhere (a lambda in the
+  // expansion, sizeof, noexcept, a requires-expression), and at a further
+  // place, its tokens are parsed again as one operand.
+  ExprResult E;
+  if (PO->E && PO->Context == P.Actions.CurContext &&
+      PO->Unevaluated == P.Actions.isUnevaluatedContext())
+    E = PO->E;
+  else
+    parseInPlace(PO->Tokens, Loc, &E, /*List=*/nullptr);
+  if (E.isUsable())
+    ParsedOperandStarts[E.get()->getBeginLoc().getRawEncoding()] = Loc;
+  return E;
 }
 
 bool TokenInjectionParser::MacroCallParser::findStatementCall(

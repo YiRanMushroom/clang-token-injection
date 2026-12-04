@@ -180,6 +180,10 @@ public:
     SourceLocation ArgsBegin;
     /// Binary: the start of the left operand (leftOperandStart()).
     std::optional<OperandStart> LeftStart;
+    /// The parsed receiver and args, for the parse cache (null where there
+    /// are none, or several, as for a call).
+    Expr *ReceiverExpr = nullptr;
+    Expr *ArgsExpr = nullptr;
   };
 
   /// For ParseRHSOfBinaryExpression: the start of the left operand \p LHS,
@@ -197,6 +201,44 @@ public:
   bool buildOperator(const OperatorSite &Site,
                      llvm::function_ref<ExprResult()> Build,
                      ExprResult &Result);
+  ///@}
+
+  /// \name The parse cache (T2-OPER-CACHE)
+  ///
+  /// GCC round 2026-12-01 b sec. 1: the receiver of a macro call, the
+  /// arguments of an expression macro and the operands of an operator macro
+  /// have been parsed before the macro runs (the pieces of the parse cache).
+  /// The first place where the tokens of a piece appear whole and in order in
+  /// the expansion becomes one annot_ti_parsed_operand token that stands for
+  /// the parsed expression; each further place becomes one such token
+  /// without the expression, whose tokens are parsed again as one operand.
+  /// Where the function or the kind of context differs from the call (a
+  /// lambda in the expansion, sizeof, noexcept, a requires-expression), the
+  /// tokens are parsed again there as well.
+  ///@{
+
+  /// The value of an annot_ti_parsed_operand token.
+  struct ParsedOperand {
+    /// The tokens of the piece as the macro saw them.
+    ArrayRef<Token> Tokens;
+    /// The parsed piece; null: parse the tokens again.
+    Expr *E = nullptr;
+    /// Where it was parsed: the context and whether it was unevaluated.
+    DeclContext *Context = nullptr;
+    bool Unevaluated = false;
+  };
+
+  /// The primary-expression of the annot_ti_parsed_operand token that is the
+  /// current token (ParseCastExpression) (ParseMacroCall.cpp).
+  ExprResult parseParsedOperand();
+
+  /// The tokens that the annot_ti_parsed_operand token \p Tok stands for,
+  /// for a raw-token macro argument list or a token sequence literal that
+  /// takes it.
+  static ArrayRef<Token> getParsedOperandTokens(const Token &Tok) {
+    return static_cast<const ParsedOperand *>(Tok.getAnnotationValue())
+        ->Tokens;
+  }
   ///@}
 
   /// After a consteval block \p D has been parsed.
@@ -488,13 +530,56 @@ public:
   }
 
 private:
+  /// A piece of the parse cache: tokens of a macro call parsed as \p E.
+  struct ParsedPiece {
+    SmallVector<Token, 8> Tokens;
+    Expr *E;
+  };
+  using ParsedPieces = SmallVector<ParsedPiece, 2>;
+
+  /// A place in an expansion where the tokens of a piece appear: the tokens
+  /// [Begin, End) become one annot_ti_parsed_operand token, with the
+  /// expression if \p First.
+  struct ParsedRun {
+    unsigned Begin, End;
+    const ParsedPiece *Piece;
+    bool First;
+  };
+
   /// Makes \p Toks, tokens of a token sequence about to be parsed (already
   /// relocated to the injection site), what the parser reads: each value or
   /// entity token becomes the tokens that designate it, and module and import
   /// declarations are diagnosed and dropped. Every path that hands injected
   /// tokens to the parser calls it (InjectedParseScope::enterTokens, the
   /// expansion of a macro call) (ParseTokenInjection.cpp).
-  void prepareInjectedTokens(SmallVectorImpl<Token> &Toks);
+  /// The places \p Runs of the parse cache (findParsedRuns(), before the
+  /// tokens were relocated) become annot_ti_parsed_operand tokens after the
+  /// tokens are logged.
+  void prepareInjectedTokens(SmallVectorImpl<Token> &Toks,
+                             ArrayRef<ParsedRun> Runs = {});
+
+  /// Adds the tokens \p Toks parsed as \p E to \p Pieces if the expression
+  /// can stand for them (GCC cp_macro_note_parsed) (ParseMacroCall.cpp).
+  static void noteParsedPiece(ParsedPieces &Pieces, ArrayRef<Token> Toks,
+                              Expr *E);
+
+  /// The places in \p Toks, a macro's expansion as it returned it, from the
+  /// token \p From on, where the pieces \p Pieces appear whole as
+  /// expressions of their own (ParseMacroCall.cpp).
+  static void findParsedRuns(ArrayRef<Token> Toks, unsigned From,
+                             const ParsedPieces &Pieces,
+                             SmallVectorImpl<ParsedRun> &Runs);
+
+  /// Whether the parsed expression that begins at \p ExprBegin begins at the
+  /// token at \p Start in the token stream: the same location, or an
+  /// annot_ti_parsed_operand token there whose expression begins at
+  /// \p ExprBegin.
+  bool beginsAt(SourceLocation ExprBegin, SourceLocation Start) const {
+    if (ExprBegin == Start)
+      return true;
+    auto It = ParsedOperandStarts.find(ExprBegin.getRawEncoding());
+    return It != ParsedOperandStarts.end() && It->second == Start;
+  }
 
   /// The parser of one token sequence literal (ParseTokenSequence.cpp).
   class LiteralParser;
@@ -519,8 +604,13 @@ private:
   /// expression into \p One, or as an expression-list (possibly empty) into
   /// \p List if it is not null; the tokens must be used up. Returns false
   /// after an error (ParseMacroCall.cpp).
+  /// \p Runs: the parse cache in \p Toks (prepareInjectedTokens());
+  /// \p Starts receives the location of the first token of each expression
+  /// of the list.
   bool parseInPlace(ArrayRef<Token> Toks, SourceLocation Loc, ExprResult *One,
-                    SmallVectorImpl<Expr *> *List);
+                    SmallVectorImpl<Expr *> *List,
+                    ArrayRef<ParsedRun> Runs = {},
+                    SmallVectorImpl<SourceLocation> *Starts = nullptr);
 
   /// The call that onExpressionStatement() has chosen as the statement macro
   /// (ParseMacroCall.cpp).
@@ -667,6 +757,9 @@ private:
   PostfixStartScope *InnermostPostfixStart = nullptr;
   /// The start of the last cast-expression whose parse has ended.
   std::optional<OperandStart> LastCastStart;
+  /// The annot_ti_parsed_operand token that the parsed expression beginning
+  /// at a location stands for, by that location (beginsAt()).
+  llvm::DenseMap<SourceLocation::UIntTy, SourceLocation> ParsedOperandStarts;
   /// The statement macro call of the innermost expression statement being
   /// classified by onExpressionStatement(), if any.
   StatementCall *InnermostStatementCall = nullptr;

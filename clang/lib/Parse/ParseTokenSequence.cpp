@@ -77,7 +77,13 @@ private:
     P.PP.Lex(P.Tok);
   }
   void pushRaw() {
-    Toks.push_back(P.Tok);
+    // A token of the parse cache: the tokens it stands for (GCC).
+    if (P.Tok.is(tok::annot_ti_parsed_operand)) {
+      ArrayRef<Token> PT = getParsedOperandTokens(P.Tok);
+      Toks.append(PT.begin(), PT.end());
+    } else {
+      Toks.push_back(P.Tok);
+    }
     consumeRaw();
   }
 

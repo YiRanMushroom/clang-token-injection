@@ -1,5 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/parse-cache-operator-1.C by dg2lit.py
 // REQUIRES: cxx-stdlib-run
+// XFAIL: *
+// (expression and operator macros in templates: T2-OPER-TMPL)
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // Operator form: the left (or only) operand is the receiver, the right

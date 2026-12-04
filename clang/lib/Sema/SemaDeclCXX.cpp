@@ -707,7 +707,14 @@ bool Sema::MergeCXXFunctionDecl(FunctionDecl *New, FunctionDecl *Old,
   // C++11 [dcl.constexpr]p1: If any declaration of a function or function
   // template has a constexpr specifier then all its declarations shall
   // contain the constexpr specifier.
-  if (New->getConstexprKind() != Old->getConstexprKind()) {
+  if (New->getConstexprKind() != Old->getConstexprKind() &&
+      Old->hasAttr<TIMacroAttr>() &&
+      New->getConstexprKind() == ConstexprSpecKind::Unspecified) {
+    // A redeclaration of an expression macro (consteval name!(params) =
+    // impl;, token injection) without consteval is a redeclaration of the
+    // macro (GCC: macro-expr-basic.C).
+    New->setConstexprKind(Old->getConstexprKind());
+  } else if (New->getConstexprKind() != Old->getConstexprKind()) {
     Diag(New->getLocation(), diag::err_constexpr_redecl_mismatch)
         << New << static_cast<int>(New->getConstexprKind())
         << static_cast<int>(Old->getConstexprKind());
