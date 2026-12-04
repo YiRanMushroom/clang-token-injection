@@ -6,8 +6,8 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * Wire types (token_injection_wire.hpp and the structured native interface,
- * token_injection_native.h), with -ftoken-injection and a standard library:
+ * Wire types (gtl/wire and the structured native interface,
+ * gtl/native.h), with -ftoken-injection and a standard library:
  * std::meta::wire_token and the encoding the compiler converts to and from
  * TIN_VALUE_LIST (__wire_encode, __wire_decode). The behaviour (encoding,
  * kinds, messages) is that of the GCC implementation's <meta>; written for

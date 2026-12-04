@@ -43,7 +43,7 @@
 // RUN:   -fprebuilt-module-path=%t/pcm %t/use-indirect.cpp
 
 //--- tst.c
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 static char Buf[256];
 
@@ -67,7 +67,7 @@ TIN_EXPORT tin_result lower(const char *S) { return map(S, 0); }
 
 //--- m.cppm
 module;
-#include <token_injection_native.h>
+#include <gtl/native.h>
 export module m;
 static_assert(__builtin_ti_test_native_require("tst") == 1);
 static_assert(__builtin_ti_test_native_require("tst") == 1);
@@ -75,7 +75,7 @@ export extern "C" tin_result upper(const char *);
 
 //--- a.cppm
 module;
-#include <token_injection_native.h>
+#include <gtl/native.h>
 export module a;
 import m;
 export extern "C" tin_result lower(const char *);

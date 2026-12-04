@@ -43,7 +43,7 @@ enum class NativeInterface {
   None,
   /// The text interface: R fn(const char *).
   Text,
-  /// The structured interface of <token_injection_native.h>:
+  /// The structured interface of <gtl/native.h>:
   /// R fn(const tin_api *, U, U *).
   Structured,
 };

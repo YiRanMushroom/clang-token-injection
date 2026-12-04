@@ -16,7 +16,7 @@
 #ifndef EXAMPLE_WIRE_HPP
 #define EXAMPLE_WIRE_HPP
 
-#include <token_injection_wire.hpp>
+#include <gtl/wire>
 
 namespace geo3 {
 struct tag {

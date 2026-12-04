@@ -18,7 +18,7 @@
 //    copies them as soon as the function returns.
 //
 //  - structured:  tin_result fn(const tin_api *, tin_seq args, tin_seq *out)
-//    (token_injection_native.h). The argument as a token sequence handle,
+//    (gtl/native.h). The argument as a token sequence handle,
 //    entity tokens included; questions about reflections through the table
 //    of C functions; a result sequence that may contain entity tokens.
 //
@@ -40,7 +40,7 @@ struct native_result {
 };
 #endif
 
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 // Text interface.
 
@@ -71,7 +71,7 @@ extern "C" tin_result needs_v99(const tin_api *api, tin_seq args,
 extern "C" tin_result bad_handle(const tin_api *api, tin_seq args,
                                  tin_seq *result);
 
-// Structured interface, through the C++ layer token_injection_native.hpp.
+// Structured interface, through the C++ layer gtl/native.
 
 // \(^^C) -> field_names, field_count and for_each_field(f) for the class
 // C (the member in this->m is an entity token). For \(^^int) it fails with

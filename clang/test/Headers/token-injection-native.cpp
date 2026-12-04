@@ -1,4 +1,4 @@
-// The C interface of native macro libraries (token_injection_native.h) in C++:
+// The C interface of native macro libraries (gtl/native.h) in C++:
 // the same layout as in C, std::meta::native_result's layout for tin_result,
 // and TIN_EXPORT on functions with C and with C++ linkage.
 
@@ -16,7 +16,7 @@
 // expected-no-diagnostics
 
 #include <stddef.h>
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 static_assert(TIN_API_VERSION == 3, "");
 static_assert(TIN_VALUE_LIST == 9, "");

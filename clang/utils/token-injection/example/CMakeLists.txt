@@ -6,7 +6,7 @@
 #   cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=<llvm-build>/bin/clang++
 #   ninja -C build && ctest --test-dir build
 #
-# token_injection_native.h and token_injection_native.hpp are resource
+# gtl/native.h and gtl/native are resource
 # headers of Clang: no include directory is needed. A C++ standard library
 # other than the default one goes into CMAKE_CXX_FLAGS (and its run-time
 # path into CMAKE_EXE_LINKER_FLAGS); check.sh runs all of this.
