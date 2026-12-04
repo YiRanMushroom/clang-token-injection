@@ -45,6 +45,7 @@
 #include "clang/Basic/DiagnosticMeta.h"
 #include "clang/Basic/PartialDiagnostic.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include <optional>
 #include <string>
@@ -117,6 +118,9 @@ class MetaContext {
   std::optional<ReflectionValue> FailureFrom;
 
 protected:
+  /// The result type of a query context (runQuery), instead of the call's.
+  QualType QueryResultType;
+
   MetaContext(interp::State &S, const CallExpr *Call, unsigned BuiltinID,
               EvaluatorKind Kind)
       : S(S), Call(Call), BuiltinID(BuiltinID), Kind(Kind) {}
@@ -172,6 +176,14 @@ public:
   bool failUnsupported();
   /// Makes fail() record its error for the adapter to throw.
   void setThrowFailures() { ThrowFailures = true; }
+
+  /// Runs \p F, which evaluates the metafunction builtin \p BuiltinID with
+  /// the context it is given (as if the builtin's call had the type
+  /// \p ResultType), within this evaluation: a reflection question of native
+  /// code (NAT-REFL). Its failures are its own: false, and no note or
+  /// exception of this evaluation for an error std::meta would throw.
+  bool runQuery(unsigned BuiltinID, QualType ResultType,
+                llvm::function_ref<bool(MetaContext &)> F);
   /// The error fail() recorded in throw mode, or null.
   const PartialDiagnostic *getThrownFailure() const {
     return Failure ? &*Failure : nullptr;

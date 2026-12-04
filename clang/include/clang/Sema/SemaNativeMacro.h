@@ -84,13 +84,13 @@ public:
   enum class Kind : uint8_t { Sequence, Token, Info };
   uint32_t addSequence(const TokenSequence *Seq);
   uint32_t addToken(const Token &Tok);
+  uint32_t addInfo(ReflectionValue R);
   /// The entry behind \p H if it has that kind; null after recording the
   /// misuse in the callback \p Fn. The pointer is valid until the next
   /// handle is made.
   const TokenSequence **sequence(uint32_t H, const char *Fn);
   const Token *token(uint32_t H, const char *Fn);
-  /// Records the misuse of \p H as a reflection (none crosses yet); false.
-  bool info(uint32_t H, const char *Fn);
+  const ReflectionValue *info(uint32_t H, const char *Fn);
   /// A NUL-terminated copy of \p S that lives until the call returns.
   const char *ownString(StringRef S);
   /// Records a failure with the meaning of std::meta (the call goes on);
@@ -110,6 +110,10 @@ public:
   }
   Preprocessor &getPreprocessor() { return PP; }
   SourceLocation getCallLoc() const { return CallLoc; }
+  /// What answers the reflection questions: the evaluation of the
+  /// native_call; null for a call without one (the test builtins).
+  void setQueries(NativeReflectionQueries *Q) { Queries = Q; }
+  NativeReflectionQueries *getQueries() const { return Queries; }
   ASTContext &getASTContext() { return Ctx; }
 
 private:
@@ -119,6 +123,8 @@ private:
     const TokenSequence *Seq = nullptr;
     /// Token.
     Token Tok;
+    /// Info.
+    ReflectionValue Info;
   };
 
   Preprocessor &PP;
@@ -130,6 +136,7 @@ private:
   llvm::BumpPtrAllocator Strings;
   std::optional<std::string> LastError;
   std::optional<std::string> Misuse;
+  NativeReflectionQueries *Queries = nullptr;
 };
 
 } // namespace clang

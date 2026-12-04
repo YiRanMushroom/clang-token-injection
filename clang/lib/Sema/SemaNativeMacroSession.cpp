@@ -66,6 +66,11 @@ uint32_t NativeMacroSession::addToken(const Token &Tok) {
   return Entries.size();
 }
 
+uint32_t NativeMacroSession::addInfo(ReflectionValue R) {
+  Entries.push_back({Kind::Info, nullptr, Token(), R});
+  return Entries.size();
+}
+
 /// The kind as the GCC implementation names it in "is not a valid <kind>
 /// handle".
 static const char *kindName(NativeMacroSession::Kind K) {
@@ -99,11 +104,13 @@ const Token *NativeMacroSession::token(uint32_t H, const char *Fn) {
   return &Entries[H - 1].Tok;
 }
 
-bool NativeMacroSession::info(uint32_t H, const char *Fn) {
-  // No reflection crosses the boundary yet (NAT-REFL): every handle given
-  // as one is a misuse.
-  return failMisuse(Twine(Fn) + ": " + Twine(H) + " is not a valid " +
-                    kindName(Kind::Info) + " handle");
+const ReflectionValue *NativeMacroSession::info(uint32_t H, const char *Fn) {
+  if (H == 0 || H > Entries.size() || Entries[H - 1].K != Kind::Info) {
+    failMisuse(Twine(Fn) + ": " + Twine(H) + " is not a valid " +
+               kindName(Kind::Info) + " handle");
+    return nullptr;
+  }
+  return &Entries[H - 1].Info;
 }
 
 const char *NativeMacroSession::ownString(StringRef S) {
@@ -257,10 +264,14 @@ const char *tokenSpelling(tin_token T) {
   return Sess.ownString(TokenSequence::spelling(*Tok));
 }
 
+// The reflection of an entity token; 0 for any other token.
 tin_info tokenEntity(tin_token T) {
-  // No entity tokens yet (T1-VALUES): 0 for every token.
-  session().token(T, "token_entity");
-  return 0;
+  NativeMacroSession &Sess = session();
+  const Token *Tok = Sess.token(T, "token_entity");
+  if (!Tok || !TokenSequence::isEntityToken(*Tok))
+    return 0;
+  return Sess.addInfo(
+      TokenSequence::getBoundValue(*Tok)->getAPValueResult().getReflection());
 }
 
 const char *tokenValueText(tin_token T) {
@@ -268,39 +279,95 @@ const char *tokenValueText(tin_token T) {
   return nullptr;
 }
 
-// Reflection level (NAT-REFL): no reflection handle exists yet.
-const char *infoString(tin_info R, const char *Fn) {
-  session().info(R, Fn);
-  return nullptr;
+// Reflection level (NAT-REFL): the evaluation of the native_call answers,
+// with the semantics of std::meta; a failed precondition is a failure of the
+// callback (last_error "type_of: reflection does not have a type"), not of
+// the call.
+std::optional<NativeQueryResult> ask(tin_info H, NativeQuery Q,
+                                     const char *Fn) {
+  NativeMacroSession &Sess = session();
+  const ReflectionValue *R = Sess.info(H, Fn);
+  if (!R)
+    return std::nullopt;
+  NativeReflectionQueries *Queries = Sess.getQueries();
+  if (!Queries) {
+    Sess.failMeta(Twine(Fn) + ": no evaluation answers reflection queries");
+    return std::nullopt;
+  }
+  NativeQueryResult Res = Queries->query(Q, *R);
+  if (!Res.Ok) {
+    Sess.failMeta(Twine(Fn) + ": " + Res.Error);
+    return std::nullopt;
+  }
+  return Res;
 }
-int32_t infoPred(tin_info R, const char *Fn) {
-  session().info(R, Fn);
-  return 0;
+int32_t pred(tin_info R, NativeQuery Q, const char *Fn) {
+  std::optional<NativeQueryResult> Res = ask(R, Q, Fn);
+  return Res && Res->Bool;
 }
-const char *identifierOf(tin_info R) { return infoString(R, "identifier_of"); }
+tin_info infoQuery(tin_info R, NativeQuery Q, const char *Fn) {
+  std::optional<NativeQueryResult> Res = ask(R, Q, Fn);
+  return Res ? session().addInfo(Res->Info) : 0;
+}
+const char *stringQuery(tin_info R, NativeQuery Q, const char *Fn) {
+  std::optional<NativeQueryResult> Res = ask(R, Q, Fn);
+  return Res ? session().ownString(Res->String) : nullptr;
+}
+uint32_t membersQuery(tin_info R, tin_info *Out, uint32_t Cap, NativeQuery Q,
+                      const char *Fn) {
+  std::optional<NativeQueryResult> Res = ask(R, Q, Fn);
+  if (!Res)
+    return UINT32_MAX;
+  uint32_t N = Res->Infos.size();
+  for (uint32_t I = 0; I != N && I != Cap; ++I)
+    Out[I] = session().addInfo(Res->Infos[I]);
+  return N;
+}
+
+const char *identifierOf(tin_info R) {
+  return stringQuery(R, NativeQuery::IdentifierOf, "identifier_of");
+}
 const char *displayStringOf(tin_info R) {
-  return infoString(R, "display_string_of");
+  return stringQuery(R, NativeQuery::DisplayStringOf, "display_string_of");
 }
-int32_t hasIdentifier(tin_info R) { return infoPred(R, "has_identifier"); }
-int32_t isType(tin_info R) { return infoPred(R, "is_type"); }
-int32_t isClassType(tin_info R) { return infoPred(R, "is_class_type"); }
-int32_t isNamespace(tin_info R) { return infoPred(R, "is_namespace"); }
-int32_t isFunction(tin_info R) { return infoPred(R, "is_function"); }
-int32_t isVariable(tin_info R) { return infoPred(R, "is_variable"); }
+int32_t hasIdentifier(tin_info R) {
+  return pred(R, NativeQuery::HasIdentifier, "has_identifier");
+}
+int32_t isType(tin_info R) { return pred(R, NativeQuery::IsType, "is_type"); }
+int32_t isClassType(tin_info R) {
+  return pred(R, NativeQuery::IsClassType, "is_class_type");
+}
+int32_t isNamespace(tin_info R) {
+  return pred(R, NativeQuery::IsNamespace, "is_namespace");
+}
+int32_t isFunction(tin_info R) {
+  return pred(R, NativeQuery::IsFunction, "is_function");
+}
+int32_t isVariable(tin_info R) {
+  return pred(R, NativeQuery::IsVariable, "is_variable");
+}
 int32_t isNonstaticDataMember(tin_info R) {
-  return infoPred(R, "is_nonstatic_data_member");
+  return pred(R, NativeQuery::IsNonstaticDataMember,
+              "is_nonstatic_data_member");
 }
-int32_t isClassMember(tin_info R) { return infoPred(R, "is_class_member"); }
-tin_info typeOf(tin_info R) { return infoPred(R, "type_of"); }
-tin_info parentOf(tin_info R) { return infoPred(R, "parent_of"); }
-tin_info dealias(tin_info R) { return infoPred(R, "dealias"); }
-uint32_t membersOf(tin_info R, tin_info *, uint32_t) {
-  session().info(R, "members_of");
-  return UINT32_MAX;
+int32_t isClassMember(tin_info R) {
+  return pred(R, NativeQuery::IsClassMember, "is_class_member");
 }
-uint32_t nonstaticDataMembersOf(tin_info R, tin_info *, uint32_t) {
-  session().info(R, "nonstatic_data_members_of");
-  return UINT32_MAX;
+tin_info typeOf(tin_info R) {
+  return infoQuery(R, NativeQuery::TypeOf, "type_of");
+}
+tin_info parentOf(tin_info R) {
+  return infoQuery(R, NativeQuery::ParentOf, "parent_of");
+}
+tin_info dealias(tin_info R) {
+  return infoQuery(R, NativeQuery::Dealias, "dealias");
+}
+uint32_t membersOf(tin_info R, tin_info *Out, uint32_t Cap) {
+  return membersQuery(R, Out, Cap, NativeQuery::MembersOf, "members_of");
+}
+uint32_t nonstaticDataMembersOf(tin_info R, tin_info *Out, uint32_t Cap) {
+  return membersQuery(R, Out, Cap, NativeQuery::NonstaticDataMembersOf,
+                      "nonstatic_data_members_of");
 }
 
 tin_seq seqNew() {
@@ -320,30 +387,37 @@ int32_t append(NativeMacroSession &Sess, tin_seq S, ArrayRef<Token> Toks,
 
 int32_t seqAppendText(tin_seq S, const char *Text) {
   NativeMacroSession &Sess = session();
-  if (!Text) {
-    Sess.failMisuse("seq_append_text: the text is a null pointer");
+  if (!Sess.sequence(S, "seq_append_text"))
     return 0;
-  }
+  // As the GCC implementation: no text appends nothing.
+  if (!Text)
+    return 1;
   // Lexed like tokenize, located at the call; a stray token is an error
-  // there (which fails the call) and is dropped.
+  // there (which fails the call) and is dropped; 0 then.
   SmallVector<Token, 16> Toks;
   ASTContext &C = Sess.getASTContext();
   SourceLocation Loc = Sess.getCallLoc();
+  bool Stray = false;
   lexTokenText(C, Text, "<native macro text>", Loc, Toks,
-               [&](const StrayToken &Stray) {
+               [&](const StrayToken &T) {
                  C.getDiagnostics().Report(Loc, diag::err_ti_stray_token)
-                     << Stray.Unterminated << Stray.Text;
+                     << T.Unterminated << T.Text;
+                 Stray = true;
                  return true;
                });
-  return append(Sess, S, Toks, "seq_append_text");
+  return append(Sess, S, Toks, "seq_append_text") && !Stray;
 }
 
+// An entity token for the reflection, at the call (what \(r) makes).
 int32_t seqAppendEntity(tin_seq S, tin_info R) {
   NativeMacroSession &Sess = session();
-  if (!Sess.sequence(S, "seq_append_entity"))
+  const ReflectionValue *Info = Sess.info(R, "seq_append_entity");
+  if (!Sess.sequence(S, "seq_append_entity") || !Info)
     return 0;
-  Sess.info(R, "seq_append_entity");
-  return 0;
+  ASTContext &C = Sess.getASTContext();
+  Token T = TokenSequence::makeBoundToken(C, C.MetaInfoTy, APValue(*Info),
+                                          Sess.getCallLoc());
+  return append(Sess, S, T, "seq_append_entity");
 }
 
 int32_t seqAppendSeq(tin_seq S, tin_seq Other) {

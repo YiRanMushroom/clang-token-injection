@@ -196,7 +196,8 @@ NativeCallResult NativeMacroLibraries::call(ASTContext &Ctx,
                                             NativeInterface I,
                                             const TokenSequence *Args,
                                             StringRef Text,
-                                            SourceLocation Loc) {
+                                            SourceLocation Loc,
+                                            NativeReflectionQueries *Queries) {
   NativeCallResult Out;
   void *P = findFunction(Ctx, FD, "'native_call'", Loc);
   if (!P)
@@ -223,6 +224,7 @@ NativeCallResult NativeMacroLibraries::call(ASTContext &Ctx,
   }
 
   NativeMacroSession Session(PP, Ctx, Loc);
+  Session.setQueries(Queries);
   const TokenSequence *Result = nullptr;
   std::string Message;
   switch (Session.callStructured(P, Args, Result, Message)) {
@@ -256,9 +258,10 @@ NativeCallResult sema::EffectJournal::nativeCall(const FunctionDecl *Fn,
                                                  NativeInterface I,
                                                  const TokenSequence *Args,
                                                  StringRef Text,
-                                                 SourceLocation Loc) {
+                                                 SourceLocation Loc,
+                                                 NativeReflectionQueries &Queries) {
   return S.TokenInjection().nativeLibraries().call(S.Context, Fn, I, Args,
-                                                   Text, Loc);
+                                                   Text, Loc, &Queries);
 }
 
 bool sema::EffectJournal::requireNativeLibrary(StringRef Name,
