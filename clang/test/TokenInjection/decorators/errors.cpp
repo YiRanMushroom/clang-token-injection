@@ -1,4 +1,5 @@
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fdecorators -fcxx-exceptions -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s
 
 // Errors of decorators (T4-DEC; texts of the GCC implementation).
 
@@ -25,7 +26,7 @@ struct Holder {
 @adds int f1(); // expected-error {{'add_members' applies to the definition of a class}}
 @finalizes struct B2 { }; // expected-error {{'on_finalize' in a decorator result is not implemented yet}}
 @throws struct B3 { }; // expected-error {{the call of the decorator is not a constant expression}}
-                       // expected-note@13 {{uncaught exception of type 'int'}}
+                       // expected-note@14 {{uncaught exception of type 'int'}}
 
 // A failing decorator stops the decorators of the declaration.
 consteval decorator_result counts(info cls) {
