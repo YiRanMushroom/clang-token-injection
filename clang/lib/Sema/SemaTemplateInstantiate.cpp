@@ -552,6 +552,9 @@ MultiLevelTemplateArgumentList Sema::getTemplateInstantiationArgs(
       HandleDefaultTempArgIntoTempTempParam(TTP, Result);
     CurDecl = DC ? Decl::castFromDeclContext(DC)
                  : Response::UseNextDecl(CurDecl).NextDecl;
+    // The step from ND to its context, as in the loop below.
+    if (isMemberWrittenInInstantiation(ND, CurDecl))
+      return Result;
   } else if (!CurDecl)
     CurDecl = Decl::castFromDeclContext(DC);
 
