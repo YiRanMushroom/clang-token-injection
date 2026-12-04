@@ -462,7 +462,12 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
         TPO->getValue().printPretty(OS, Policy, T, &C);
         break;
       }
-    V.printPretty(OS, Policy, RC->getType(), &C);
+    // An object reflection displays the object it designates (GCC:
+    // lib::t.lib::T::a[1]), so its lvalue prints as a reference, without '&'.
+    V.printPretty(OS, Policy,
+                  RC->isObject() ? C.getLValueReferenceType(RC->getType())
+                                 : RC->getType(),
+                  &C);
     break;
   }
   case ReflectionKind::DataMemberSpec:
