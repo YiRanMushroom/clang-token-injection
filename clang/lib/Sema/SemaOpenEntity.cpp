@@ -694,22 +694,26 @@ static void noteCompletion(Sema &S, const CXXRecordDecl *RD) {
       << (RD->getTemplateSpecializationKind() == TSK_ImplicitInstantiation);
 }
 
-bool SemaOpenEntity::rejectCompleteClassMember(Decl *D) {
-  CXXRecordDecl *RD = Addition->RD;
-  Sema &S = SemaRef;
-  // What would change the layout, the special members or the virtual
-  // functions of the class (the select of err_ti_complete_class_addition).
-  enum {
-    NonStaticDataMember,
-    VirtualFunction,
-    Overrider,
-    Constructor,
-    Destructor,
-    CopyAssignment,
-    MoveAssignment,
-    UsingDeclaration,
-    Allowed
-  } What = Allowed;
+namespace {
+/// What would change the layout, the special members or the virtual
+/// functions of a complete class (the select of
+/// err_ti_complete_class_addition).
+enum CompleteClassAdditionKind {
+  NonStaticDataMember,
+  VirtualFunction,
+  Overrider,
+  Constructor,
+  Destructor,
+  CopyAssignment,
+  MoveAssignment,
+  UsingDeclaration,
+  Allowed
+};
+} // namespace
+
+/// The kind of the member \p D, declared in a complete class.
+static CompleteClassAdditionKind classifyCompleteClassAddition(const Decl *D) {
+  CompleteClassAdditionKind What = Allowed;
   const auto *Record = dyn_cast<CXXRecordDecl>(D);
   if (isa<FieldDecl>(D) || (Record && Record->isAnonymousStructOrUnion()))
     What = NonStaticDataMember;
@@ -731,6 +735,30 @@ bool SemaOpenEntity::rejectCompleteClassMember(Decl *D) {
     else if (MD->size_overridden_methods())
       What = Overrider;
   }
+  return What;
+}
+
+bool SemaOpenEntity::rejectCompleteClassFunction(FunctionDecl *FD) {
+  if (!Addition || FD->getDeclContext() != Addition->RD)
+    return false;
+  CompleteClassAdditionKind What = classifyCompleteClassAddition(FD);
+  if (What == Allowed)
+    return false;
+  SemaRef.Diag(FD->getLocation(), diag::err_ti_complete_class_addition)
+      << What << Addition->RD;
+  noteCompletion(SemaRef, Addition->RD);
+  Addition->Rejected.insert(FD);
+  return true;
+}
+
+bool SemaOpenEntity::rejectCompleteClassMember(Decl *D) {
+  CXXRecordDecl *RD = Addition->RD;
+  Sema &S = SemaRef;
+  // Rejected when it was declared (rejectCompleteClassFunction).
+  if (Addition->Rejected.count(D) ||
+      (D->getAsFunction() && Addition->Rejected.count(D->getAsFunction())))
+    return true;
+  CompleteClassAdditionKind What = classifyCompleteClassAddition(D);
   if (What != Allowed) {
     S.Diag(D->getLocation(), diag::err_ti_complete_class_addition)
         << What << RD;

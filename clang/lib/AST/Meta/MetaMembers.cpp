@@ -76,6 +76,7 @@ static bool evaluateTypeOf(MetaContext &Ctx, ReflectionValue R,
   case ReflectionKind::TokenSequence:
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
+  case ReflectionKind::BaseDescription:
     Ctx.fail(diag::metafn_no_associated_property)
         << describeReflection(R) << 0;
     return false;
@@ -168,6 +169,7 @@ static const Decl *getParentQueryDecl(ReflectionValue R, bool &HasProperty) {
   case ReflectionKind::TokenSequence:
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
+  case ReflectionKind::BaseDescription:
     break;
   }
   HasProperty = false;

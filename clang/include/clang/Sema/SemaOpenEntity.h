@@ -42,6 +42,7 @@ class CXXFieldCollector;
 class CXXRecordDecl;
 class Decl;
 class FieldDecl;
+class FunctionDecl;
 class NamedDecl;
 class Token;
 struct InjectionSite;
@@ -185,6 +186,14 @@ public:
   /// class or one of its bases), and restores the definition data of the
   /// class to its value at completion.
   void checkCompleteClassAddition();
+  /// Called by Sema::ActOnFunctionDeclarator before the redeclaration
+  /// checks of \p FD: a constructor, destructor, copy or move assignment
+  /// operator or virtual function declared in the complete class of the
+  /// current addition is diagnosed then, so that it neither conflicts with
+  /// nor causes the declaration of implicit special members; the caller
+  /// makes it invalid, checkCompleteClassAddition removes it. Returns true
+  /// if \p FD is rejected.
+  bool rejectCompleteClassFunction(FunctionDecl *FD);
   ///@}
 
   /// Adds \p Base (made by Sema::CheckBaseSpecifier for the class) to the
@@ -323,6 +332,8 @@ private:
     llvm::SmallPtrSet<const Decl *, 8> Added;
     /// The declarations of the member-declaration being checked.
     llvm::SmallPtrSet<const Decl *, 4> Item;
+    /// The functions rejected when they were declared.
+    llvm::SmallPtrSet<const Decl *, 2> Rejected;
     /// The definition data of RD at its completion, and before the
     /// member-declaration being checked.
     CXXRecordDecl::DefinitionDataSnapshot Then, Before;

@@ -11113,6 +11113,16 @@ ASTNodeImporter::ImportAPValue(const APValue &FromValue) {
                                  cast<CXXRecordDecl>(ToD)));
       break;
     }
+    case ReflectionKind::BaseDescription: {
+      const ReflectedBaseDescription *B = From.castAsBaseDescription();
+      QualType ToType = importChecked(Err, B->getType());
+      if (Err)
+        return std::move(Err);
+      Result = APValue(ReflectionValue::makeBaseDescription(
+          ReflectedBaseDescription::get(Importer.getToContext(), ToType,
+                                        B->getAccess(), B->isVirtual())));
+      break;
+    }
     }
     break;
   }
