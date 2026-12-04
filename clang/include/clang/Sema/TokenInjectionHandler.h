@@ -25,6 +25,7 @@
 #include "clang/Basic/Specifiers.h"
 #include "clang/Sema/Ownership.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
@@ -142,6 +143,13 @@ struct InjectionContext : InjectionSite {
   /// (of the class being parsed) and StatementSeq only; Decorators is always
   /// parsed in place.
   bool InPlace = false;
+  /// StatementSeq: if set, called with what each statement of the sequence
+  /// produced (a consteval block: itself and what it injected) as soon as it
+  /// is parsed, before the next one is, instead of collecting the statements
+  /// in InjectedResult::Stmts. Template code parsed at an instantiation is
+  /// substituted statement by statement here, so that a statement sees the
+  /// instantiated locals declared before it (T3-DEPMAC).
+  llvm::function_ref<void(ArrayRef<Stmt *>)> OnStatement;
 };
 
 /// What a parse of injected tokens produced, by position.
@@ -211,7 +219,8 @@ public:
   ///   members of the class template specialization being instantiated (its
   ///   OpenClass; \p Access is the access in effect at the block on entry,
   ///   and after the tokens on return), or statements of the function being
-  ///   instantiated, appended to \p Stmts.
+  ///   instantiated, passed to \p OnStatement one statement after the other
+  ///   as they are parsed (InjectionContext::OnStatement).
   /// The frames of \p At bind the names of the template parameters to their
   /// arguments and name the locals visible at the block (architecture.md
   /// 5.2, design A); the tokens are parsed as non-dependent code in Sema's
@@ -219,7 +228,8 @@ public:
   virtual void InjectAtInstantiation(Decl *Target, const TokenSequence *Seq,
                                      SourceRange Site, const InjectionSite &At,
                                      AccessSpecifier &Access,
-                                     SmallVectorImpl<Stmt *> &Stmts) = 0;
+                                     llvm::function_ref<void(ArrayRef<Stmt *>)>
+                                         OnStatement) = 0;
 
   /// T3-DEPMAC: parses the fixed tokens \p Seq of an InjectedTokensExpr,
   /// written at \p Site, as one expression where the template that contains

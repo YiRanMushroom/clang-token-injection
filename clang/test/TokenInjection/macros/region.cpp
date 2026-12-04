@@ -46,3 +46,17 @@ template <class T> constexpr int sw(T v) {
   return 0;
 }
 static_assert(sw(1) == 2 && sw(2) == 0);
+
+// A macro call on a local declared in the region, whose expansion is a
+// declaration: each statement of the region is substituted as soon as it
+// is parsed, so the local is known to the next one.
+consteval seq same(seq r, seq) { return ^^{ (\(r)) }; }
+consteval seq decl_v(seq r, seq a) { return ^^{ int \tokens(a) = (\(r)).v; }; }
+struct HasV { int v = 4; };
+template <class T> constexpr int m1(T t) {
+  auto u = t.same!();
+  u.decl_v!(k);
+  auto w = u.same!();
+  return k + w.v;
+}
+static_assert(m1(HasV{}) == 8);
