@@ -886,6 +886,12 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
                      Ctx.getCallingFunction()),
                  TokenInjectionDump::entityName(Target), Site.getBegin(),
                  /*Extra=*/"", Seq);
+  // The final class definitions: who queued what is parsed at the call.
+  if (TokenInjectionDump *CF = TIS->getClassFinalDump(); CF && Op != 3)
+    CF->noteInjectionBy(
+        Site.getBegin(),
+        TokenInjectionDump::metafunctionName(Ctx.getCallingFunction()),
+        Source.Decorated);
   if (Op == 3) {
     TIS->queueAtRuntime(Target, Seq, Site,
                         /*AllowDuplicates=*/!Args[2].getInt().isZero());
@@ -1064,6 +1070,11 @@ static bool evaluateAddBase(MetaContext &Ctx, TokenInjectionSema &TIS,
   case TokenInjectionSema::AddBaseResult::Failed:
     return false;
   }
+  if (TokenInjectionDump *CF = TIS.getClassFinalDump())
+    CF->noteBaseAdded(
+        Class, Base,
+        TokenInjectionDump::metafunctionName(Ctx.getCallingFunction()),
+        Ctx.getMetafunctionCallRange().getBegin());
   // The expansion log: what was added, below the call.
   if (TokenInjectionDump *Dump = TIS.getInjectionDump()) {
     std::string Text;
@@ -1100,6 +1111,9 @@ static bool evaluateRemove(MetaContext &Ctx, TokenInjectionSema &TIS,
   }
   TIS.removeAnnotation(const_cast<CXX26AnnotationAttr *>(
       cast<CXX26AnnotationAttr>(R.getReflection().castAsAnnotation())));
+  if (TokenInjectionDump *CF = TIS.getClassFinalDump())
+    CF->noteAnnotationsChanged(
+        R.getReflection().getAnnotationOperand()->getOwner());
   Result = APValue(ReflectionValue());
   return true;
 }
@@ -1137,6 +1151,11 @@ static bool evaluateSetBody(MetaContext &Ctx, TokenInjectionSema &TIS,
     Ctx.note(FD->getLocation(), diag::note_declared_at);
     return false;
   }
+  if (TokenInjectionDump *CF = TIS.getClassFinalDump())
+    CF->noteReplaced(
+        FD, /*Body=*/true, Body,
+        TokenInjectionDump::metafunctionName(Ctx.getCallingFunction()),
+        Ctx.getMetafunctionCallRange().getBegin());
   Result = APValue(ReflectionValue());
   return true;
 }
@@ -1203,6 +1222,11 @@ static bool evaluateSetInitializer(MetaContext &Ctx, TokenInjectionSema &TIS,
     Ctx.note(D->getLocation(), diag::note_declared_at);
     return false;
   }
+  if (TokenInjectionDump *CF = TIS.getClassFinalDump())
+    CF->noteReplaced(
+        D, /*Body=*/false, Init,
+        TokenInjectionDump::metafunctionName(Ctx.getCallingFunction()),
+        Ctx.getMetafunctionCallRange().getBegin());
   Result = APValue(ReflectionValue());
   return true;
 }
@@ -1259,6 +1283,8 @@ static bool evaluateEdit(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     Ctx.failHard(diag::note_ti_annotate_bad_value);
     return false;
   }
+  if (TokenInjectionDump *CF = TIS->getClassFinalDump())
+    CF->noteAnnotationsChanged(Entity);
   Result = APValue(ReflectionValue());
   return true;
 }

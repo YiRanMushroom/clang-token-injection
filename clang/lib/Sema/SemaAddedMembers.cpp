@@ -113,13 +113,12 @@ static void addAbiTag(ASTContext &C, NamedDecl *D, StringRef Tag) {
   D->addAttr(New);
 }
 
-void SemaTokenInjection::onAddedMemberDeclaration(CXXRecordDecl *Class,
-                                                  ArrayRef<Decl *> Decls,
-                                                  ArrayRef<Token> Toks) {
+std::string SemaTokenInjection::onAddedMemberDeclaration(
+    CXXRecordDecl *Class, ArrayRef<Decl *> Decls, ArrayRef<Token> Toks) {
   ASTContext &C = getASTContext();
   if (Toks.empty() || !C.getTargetInfo().getCXXABI().isItaniumFamily() ||
       !isTaggedClass(Class))
-    return;
+    return "";
   SmallVector<NamedDecl *, 4> Targets;
   // The class or enumeration this member-declaration defines, if any.
   TagDecl *Defined = nullptr;
@@ -141,7 +140,7 @@ void SemaTokenInjection::onAddedMemberDeclaration(CXXRecordDecl *Class,
       Targets.push_back(T);
   }
   if (Targets.empty())
-    return;
+    return "";
 
   // The tokens hashed: a nested class or enumeration up to the closing '}'
   // of its body (its tag is needed before the class is complete); otherwise
@@ -162,6 +161,7 @@ void SemaTokenInjection::onAddedMemberDeclaration(CXXRecordDecl *Class,
   std::string Tag = computeAddedMemberTag(Hashed);
   for (NamedDecl *T : Targets)
     addAbiTag(C, T, Tag);
+  return Tag;
 }
 
 std::string SemaTokenInjection::computeAddedMemberTag(ArrayRef<Token> Toks) {
