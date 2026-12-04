@@ -369,16 +369,26 @@ bool TokenInjectionParser::parseMacroArguments(SmallVectorImpl<Token> &Args,
 
 const Token *
 TokenInjectionParser::findInjectedEntityToken(const Token &Tok) const {
-  if (!Tok.getLocation().isValid())
+  SourceLocation L = Tok.getLocation();
+  if (L.isInvalid())
     return nullptr;
-  auto It = InjectedTokenIndex.find(Tok.getLocation().getRawEncoding());
-  if (It == InjectedTokenIndex.end() || It->second.empty())
-    return nullptr;
-  const auto &[Entry, Index] = It->second.back();
-  const Token &Logged = InjectedLog[Entry].Tokens[Index];
-  return TokenSequence::isEntityToken(Logged) && !Logged.isSpliceOperand()
-             ? &Logged
-             : nullptr;
+  auto Find = [&](SourceLocation L) -> const Token * {
+    auto It = InjectedTokenIndex.find(L.getRawEncoding());
+    if (It == InjectedTokenIndex.end() || It->second.empty())
+      return nullptr;
+    const auto &[Entry, Index] = It->second.back();
+    const Token &Logged = InjectedLog[Entry].Tokens[Index];
+    return TokenSequence::isEntityToken(Logged) && !Logged.isSpliceOperand()
+               ? &Logged
+               : nullptr;
+  };
+  if (const Token *Entity = Find(L))
+    return Entity;
+  // The '[:', ':]' and keyword that materializeBoundTokens adds are spelled
+  // in scratch space, expanded at the entity token's location.
+  if (L.isMacroID())
+    return Find(P.PP.getSourceManager().getImmediateExpansionRange(L).getBegin());
+  return nullptr;
 }
 
 bool TokenInjectionParser::MacroCallParser::tooDeep() {

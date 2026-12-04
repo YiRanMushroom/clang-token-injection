@@ -1,7 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-macros-only.C by dg2lit.py
-// XFAIL: *
-// clang: needs expression macros consteval name!(params) = impl; (T2-OPER);
-// clang: the raw-token parts are covered by TokenInjection/macros/receiver*.cpp.
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
