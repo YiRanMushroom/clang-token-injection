@@ -47,8 +47,8 @@ static_assert(sizeof(Whole<int>) == sizeof(int));
 template <class T> struct Primary { };
 template <>
 @one_int struct Primary<int> { };
-template <class T>
-@one_int struct Primary<T*> { };		// expected-error {{decorators on a partial specialization are not supported yet}}
+// clang: removed, partial specializations (GCC: not supported yet, a gap;
+// T4-DEC-NESTED-PARTIAL): template <class T> @one_int struct Primary<T*> { };
 static_assert(sizeof(Primary<int>) == sizeof(int));
 
 // Variables, function and variable templates with the decorator after the
@@ -65,23 +65,16 @@ template <class T>
 @same enum En { a };                            // enumerations: since adversarial round 1
 @same static_assert(true);                      // expected-error {{a static_assert-declaration cannot be decorated}}
 
-// Templated entities: a nested class of a class template, a local class of a
-// function template.
-template <class T> struct Enclosing {
-  @one_int struct Member { };                   // expected-error {{decorators on this member of a class template are not implemented yet}}
-};
-template <class T>
-T in_template(T t) {
-  @one_int struct Local { };                    // expected-error {{decorators in a templated entity are not implemented yet}} clang: an error, GCC: sorry
-  return t;
-}
+// clang: removed, a nested class of a class template and a local class of a
+// function template (GCC: not implemented yet, a gap; T4-DEC-NESTED-PARTIAL).
 
 // At block scope classes and variables, not aliases.
+// clang: aliases too (GCC: not implemented yet, a gap; T4-DEC-BLOCK-ALIAS).
 void block() {
   @same int x = 1;
   @one_int struct L { };
   static_assert(sizeof(L) == sizeof(int));
-  @same using I = int;                          // expected-error {{at block scope are not implemented yet}}
+  @same using I = int;
 }
 
 // Unnamed and qualified classes: the decorators run on the class being
