@@ -674,18 +674,19 @@ concept __interpolable =
     __is_same(__remove_cvref(_Tp), punctuator) ||
     __interpolable_class<__remove_cvref(_Tp)>();
 
-/// \(v): the operand is passed as written (an lvalue stays non-const), so a
-/// class operand converts to token_sequence or info as static_cast would.
-/// In this order: a token sequence gives its tokens; a token itself; an
-/// operators or punctuator value its token(s); a reflection (also through a
-/// conversion function that is ambiguous or not accessible: the usual error
-/// of the conversion, as in the GCC implementation) one entity token, which
-/// is parsed as the splice [: r :] where it is injected. The compiler
-/// rejects every other operand before the call (see __interpolable), so the
-/// last branch is not reached.
-template <class _Tp>
-consteval token_sequence
-__interp(_Tp &&__v __attribute__((__ti_constant_value))) {
+/// The tokens of one interpolated operand, passed as written (an lvalue
+/// stays non-const), so a class operand converts to token_sequence or info
+/// as static_cast would. In this order: a token sequence gives its tokens; a
+/// token itself; an operators or punctuator value its token(s); a reflection
+/// (also through a conversion function that is ambiguous or not accessible:
+/// the usual error of the conversion, as in the GCC implementation) one
+/// entity token, which is parsed as the splice [: r :] where it is injected.
+/// The compiler rejects every other operand at the call of an interpolator
+/// (see __interpolable), so the last branch is not reached. The functions
+/// below call this one, not each other: their parameters are the checked
+/// ones (__ti_constant_value), and the operands are checked once, where the
+/// program interpolates them, not again inside <meta>.
+template <class _Tp> consteval token_sequence __interp_piece(_Tp &&__v) {
   using _Up = __remove_cvref(_Tp);
   if constexpr (__is_convertible(_Tp, token_sequence)) {
     return __v;
@@ -706,6 +707,32 @@ __interp(_Tp &&__v __attribute__((__ti_constant_value))) {
   }
 }
 
+/// The pieces separated by sep (evaluated once).
+template <class _Sep, class... _Ts>
+consteval token_sequence __interp_join(const _Sep &__sep,
+                                       const _Ts &...__vs) {
+  token_sequence __r;
+  if constexpr (sizeof...(_Ts) != 0) {
+    token_sequence __s = __interp_piece(__sep);
+    bool __first = true;
+    auto __add = [&](token_sequence __piece) {
+      if (!__first)
+        __r += __s;
+      __first = false;
+      __r += __piece;
+    };
+    (__add(__interp_piece(__vs)), ...);
+  }
+  return __r;
+}
+
+/// \(v), ${v}, $v.
+template <class _Tp>
+consteval token_sequence
+__interp(_Tp &&__v __attribute__((__ti_constant_value))) {
+  return __interp_piece(static_cast<_Tp &&>(__v));
+}
+
 /// \tokens(s), the P3294R2 spelling: exactly one token sequence.
 consteval token_sequence
 __interp_tokens(token_sequence __s __attribute__((__ti_constant_value))) {
@@ -717,26 +744,14 @@ template <class _Sep, class... _Ts>
 consteval token_sequence
 __interp_list(const _Sep &__sep __attribute__((__ti_constant_value)),
               const _Ts &...__vs __attribute__((__ti_constant_value))) {
-  token_sequence __r;
-  if constexpr (sizeof...(_Ts) != 0) {
-    token_sequence __s = __interp(__sep);
-    bool __first = true;
-    auto __add = [&](token_sequence __piece) {
-      if (!__first)
-        __r += __s;
-      __first = false;
-      __r += __piece;
-    };
-    (__add(__interp(__vs)), ...);
-  }
-  return __r;
+  return __interp_join(__sep, __vs...);
 }
 
 /// \(vs...): the pieces separated by commas.
 template <class... _Ts>
 consteval token_sequence
 __interp_comma(const _Ts &...__vs __attribute__((__ti_constant_value))) {
-  return __interp_list(punctuator::comma, __vs...);
+  return __interp_join(punctuator::comma, __vs...);
 }
 
 /// In the expansion of a macro call: whether the call is written with '->'

@@ -19,9 +19,13 @@ constexpr auto h = id("x", ^^int);  // expected-error {{}} expected-note@*:* {{a
 constexpr auto i = str_lit(nullptr);   // expected-error {{}} expected-note@*:* {{cannot become a token}}
 constexpr auto j = str_lit(L"wide");   // expected-error {{}} expected-note@*:* {{only ordinary and UTF-8 strings}}
 
+// The value token builtin itself (\( ) takes no plain values since GCC
+// 70a151375c7: the operands of __interp are checked first).
 struct S { int x; };
-constexpr auto m = __interp(S{1});     // expected-error {{}} expected-note@*:* {{'S' cannot become a token}}
-constexpr auto n = __interp(nullptr);  // expected-error {{}} expected-note@*:* {{cannot become a token}}
+constexpr S s1{1};
+constexpr auto m = __builtin_ti_token_seq(4, s1);       // expected-error {{}} expected-note@*:* {{'S' cannot become a token}}
+constexpr auto n = __builtin_ti_token_seq(4, nullptr);  // expected-error {{}} expected-note@*:* {{cannot become a token}}
+constexpr auto o = __interp(S{1});     // expected-error {{'\( )' takes a token sequence, a token or a reflection, not a value of type 'S'}}
 
 consteval void calls() {
   (void)__builtin_ti_token_seq(99);        // expected-error {{operation 99 does not exist}}
