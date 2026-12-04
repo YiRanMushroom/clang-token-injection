@@ -20,6 +20,6 @@ static_assert(std::meta::is_type(S::cls));
 struct T {
   T();
   T(int);
-  static constexpr auto in = ^^T::T; // expected-error {{cannot take the reflection of an overload set}}
+  static void g() { (void)^^T::T; } // expected-error {{cannot take the reflection of an overload set}}
 };
 constexpr auto out = ^^S::S; // expected-error {{cannot take the reflection of an overload set}}
