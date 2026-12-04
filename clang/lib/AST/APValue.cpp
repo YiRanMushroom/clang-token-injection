@@ -941,6 +941,16 @@ void APValue::printPretty(raw_ostream &Out, const PrintingPolicy &Policy,
     if (InnerTy.isNull())
       InnerTy = Ty;
 
+    // With FullyQualifiedName (reflection display strings) the variable and
+    // the members on the path are written with their qualified names, as a
+    // DeclRefExpr is (StmtPrinter): lib::t.lib::T::a[1].
+    auto PrintDeclName = [&](const ValueDecl *VD) {
+      if (Policy.FullyQualifiedName)
+        VD->printQualifiedName(Out, Policy);
+      else
+        Out << *VD;
+    };
+
     LValueBase Base = getLValueBase();
     if (!Base) {
       if (isNullPointer()) {
@@ -974,7 +984,7 @@ void APValue::printPretty(raw_ostream &Out, const PrintingPolicy &Policy,
       }
 
       if (const ValueDecl *VD = Base.dyn_cast<const ValueDecl*>())
-        Out << *VD;
+        PrintDeclName(VD);
       else if (TypeInfoLValue TI = Base.dyn_cast<TypeInfoLValue>()) {
         TI.print(Out, Policy);
       } else if (DynamicAllocLValue DA = Base.dyn_cast<DynamicAllocLValue>()) {
@@ -1003,7 +1013,7 @@ void APValue::printPretty(raw_ostream &Out, const PrintingPolicy &Policy,
 
     QualType ElemTy = Base.getType().getNonReferenceType();
     if (const ValueDecl *VD = Base.dyn_cast<const ValueDecl*>()) {
-      Out << *VD;
+      PrintDeclName(VD);
     } else if (TypeInfoLValue TI = Base.dyn_cast<TypeInfoLValue>()) {
       TI.print(Out, Policy);
     } else if (DynamicAllocLValue DA = Base.dyn_cast<DynamicAllocLValue>()) {
@@ -1029,9 +1039,14 @@ void APValue::printPretty(raw_ostream &Out, const PrintingPolicy &Policy,
         } else {
           const ValueDecl *VD = cast<ValueDecl>(BaseOrMember);
           Out << ".";
-          if (CastToBase)
-            Out << *CastToBase << "::";
-          Out << *VD;
+          if (Policy.FullyQualifiedName) {
+            // The qualified name names the member's class (lib::T::a).
+            PrintDeclName(VD);
+          } else {
+            if (CastToBase)
+              Out << *CastToBase << "::";
+            Out << *VD;
+          }
           ElemTy = VD->getType();
         }
       } else if (ElemTy->isAnyComplexType()) {
