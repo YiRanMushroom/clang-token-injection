@@ -89,6 +89,78 @@ bool clang::isConstevalOnlyLeaf(const ASTContext &Ctx, const Expr *E) {
   return false;
 }
 
+/// The expression whose object \p E designates a subobject of: \p E with
+/// class member access (.), array subscripts and no-op, derived-to-base and
+/// lvalue-to-rvalue conversions stripped.
+static const Expr *subobjectRoot(const Expr *E) {
+  while (true) {
+    E = E->IgnoreParens();
+    if (const auto *ICE = dyn_cast<ImplicitCastExpr>(E)) {
+      switch (ICE->getCastKind()) {
+      case CK_LValueToRValue:
+      case CK_NoOp:
+      case CK_DerivedToBase:
+      case CK_UncheckedDerivedToBase:
+      case CK_ArrayToPointerDecay:
+        E = ICE->getSubExpr();
+        continue;
+      default:
+        return E;
+      }
+    }
+    if (const auto *ME = dyn_cast<MemberExpr>(E);
+        ME && !ME->isArrow() && isa<FieldDecl>(ME->getMemberDecl())) {
+      E = ME->getBase();
+      continue;
+    }
+    if (const auto *ASE = dyn_cast<ArraySubscriptExpr>(E)) {
+      E = ASE->getBase();
+      continue;
+    }
+    return E;
+  }
+}
+
+/// Whether \p E reads a subobject of an immediate object (an immediate
+/// variable, a template parameter object) whose value is not consteval-only:
+/// `h.n` for `constexpr H h{plus1, 1}` is a constant, not a consteval-only
+/// leaf (GCC 9b278db6e55, g++.dg/reflect/consteval-only-fnptr1.C).
+static bool readsNonConstevalOnlySubobject(const ASTContext &Ctx,
+                                           const ImplicitCastExpr *E) {
+  if (E->getCastKind() != CK_LValueToRValue ||
+      !isConstevalOnlyLeaf(Ctx, subobjectRoot(E->getSubExpr())))
+    return false;
+  Expr::EvalResult R;
+  return E->EvaluateAsRValue(R, Ctx, /*InConstantContext=*/true) &&
+         !hasConstevalOnlyConstituent(Ctx, R.Val, E->getType());
+}
+
+FunctionDecl *clang::getConstevalOnlyCallee(const ASTContext &Ctx,
+                                            const CallExpr *Call) {
+  if (!Ctx.getLangOpts().Reflection || Call->getDirectCallee() ||
+      Call->isValueDependent())
+    return nullptr;
+  const Expr *Callee = Call->getCallee()->IgnoreParens();
+  // A call through a pointer to member function: its value is the operand
+  // on the right of .* or ->*.
+  if (const auto *BO = dyn_cast<BinaryOperator>(Callee);
+      BO && BO->isPtrMemOp())
+    Callee = BO->getRHS();
+  if (Callee->isValueDependent() ||
+      !isConstevalOnlyLeaf(Ctx, subobjectRoot(Callee)))
+    return nullptr;
+  Expr::EvalResult R;
+  if (!Callee->EvaluateAsRValue(R, Ctx, /*InConstantContext=*/true))
+    return nullptr;
+  const ValueDecl *D = nullptr;
+  if (R.Val.isLValue())
+    D = R.Val.getLValueBase().dyn_cast<const ValueDecl *>();
+  else if (R.Val.isMemberPointer())
+    D = R.Val.getMemberPointerDecl();
+  auto *FD = const_cast<FunctionDecl *>(dyn_cast_if_present<FunctionDecl>(D));
+  return FD && FD->isImmediateFunction() ? FD : nullptr;
+}
+
 namespace {
 
 /// The walk over an expression (or, for the escalation reason, a function
@@ -108,6 +180,10 @@ public:
 
   void expr(Stmt *S) {
     if (!S || done())
+      return;
+    // A constant read of a subobject that is not consteval-only.
+    if (auto *ICE = dyn_cast<ImplicitCastExpr>(S);
+        ICE && readsNonConstevalOnlySubobject(Ctx, ICE))
       return;
     if (auto *E = dyn_cast<Expr>(S); E && isConstevalOnlyLeaf(Ctx, E)) {
       Leaves.push_back(E);

@@ -16554,7 +16554,10 @@ ExprResult Sema::BuildCallToMemberFunction(Scope *S, Expr *MemExprE,
     if (CheckOtherCall(call, proto))
       return ExprError();
 
-    return MaybeBindToTemporary(call);
+    // P4101: the member pointer may be a consteval-only value
+    // (getConstevalOnlyCallee).
+    return CheckForImmediateInvocation(MaybeBindToTemporary(call),
+                                       /*Decl=*/nullptr);
   }
 
   // We only try to build a recovery expr at this level if we can preserve
