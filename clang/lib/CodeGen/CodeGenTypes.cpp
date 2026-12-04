@@ -508,10 +508,14 @@ llvm::Type *CodeGenTypes::ConvertType(QualType T) {
       break;
 
     case BuiltinType::MetaInfo:
-      // FIXME(Reflection): once consteval-only types are supported,
-      // make this an llvm_unreachable instead because reflection
-      // should not reach here
-      ResultType = llvm::IntegerType::get(getLLVMContext(), 64);
+      // P4101: std::meta::info is an ordinary scalar type; only its null
+      // value reaches run time (a non-null reflection is a consteval-only
+      // value, which Sema keeps out of run-time code). It is an integer as
+      // wide as a pointer (ASTContext::getTypeInfo), zero for the null
+      // reflection, as in the GCC fork.
+      ResultType = llvm::IntegerType::get(getLLVMContext(),
+                                          static_cast<unsigned>(
+                                              Context.getTypeSize(T)));
       break;
 
     case BuiltinType::UInt128:
