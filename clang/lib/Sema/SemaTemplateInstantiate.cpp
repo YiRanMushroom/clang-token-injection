@@ -485,6 +485,43 @@ Response HandleImplicitConceptSpecializationDecl(
 Response HandleGenericDeclContext(const Decl *CurDecl) {
   return Response::UseNextDecl(CurDecl);
 }
+
+// Whether \p Member is a member of the implicit instantiation \p Parent that
+// was written into it rather than instantiated from a member of the class
+// template: it has no pattern in the template, and, like a member of an
+// explicit specialization, nothing outside it is substituted into it (token
+// injection: members parsed from tokens injected at instantiation, T3-INST).
+bool isMemberWrittenInInstantiation(const Decl *Member, const Decl *Parent) {
+  const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(Parent);
+  if (!Spec || isa<ClassTemplatePartialSpecializationDecl>(Spec) ||
+      !isTemplateInstantiation(Spec->getSpecializationKind()) ||
+      Member->getDeclContext() != Spec || Member->isImplicit())
+    return false;
+  if (const auto *FD = dyn_cast<FunctionDecl>(Member)) {
+    if (const FunctionTemplateDecl *FTD = FD->getPrimaryTemplate())
+      return !FTD->getInstantiatedFromMemberTemplate();
+    if (const FunctionTemplateDecl *FTD = FD->getDescribedFunctionTemplate())
+      return !FTD->getInstantiatedFromMemberTemplate();
+    return !FD->getInstantiatedFromMemberFunction();
+  }
+  if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(Member))
+    return !FTD->getInstantiatedFromMemberTemplate();
+  if (const auto *CTD = dyn_cast<ClassTemplateDecl>(Member))
+    return !CTD->getInstantiatedFromMemberTemplate();
+  if (const auto *VTSD = dyn_cast<VarTemplateSpecializationDecl>(Member))
+    return !VTSD->getSpecializedTemplate()->getInstantiatedFromMemberTemplate();
+  if (const auto *RD = dyn_cast<CXXRecordDecl>(Member)) {
+    if (isa<ClassTemplateSpecializationDecl>(RD))
+      return false;
+    if (const ClassTemplateDecl *CTD = RD->getDescribedClassTemplate())
+      return !CTD->getInstantiatedFromMemberTemplate();
+    return !RD->getInstantiatedFromMemberClass();
+  }
+  if (const auto *VD = dyn_cast<VarDecl>(Member))
+    return VD->isStaticDataMember() &&
+           !VD->getInstantiatedFromStaticDataMember();
+  return false;
+}
 } // namespace TemplateInstArgsHelpers
 } // namespace
 
@@ -554,7 +591,8 @@ MultiLevelTemplateArgumentList Sema::getTemplateInstantiationArgs(
       R = HandleGenericDeclContext(CurDecl);
     }
 
-    if (R.IsDone)
+    if (R.IsDone ||
+        (R.NextDecl && isMemberWrittenInInstantiation(CurDecl, R.NextDecl)))
       return Result;
     if (R.ClearRelativeToPrimary)
       RelativeToPrimary = false;
