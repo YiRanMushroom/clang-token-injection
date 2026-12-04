@@ -174,14 +174,6 @@ void TokenInjectionParser::injectAtBlock(const ConstevalBlockDecl *Block,
   }
 }
 
-void TokenInjectionParser::onMemberSpecificationEnd(Decl *TagDecl) {}
-
-void TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl) {}
-
-void TokenInjectionParser::onInitializerStart(Decl *D) {}
-
-bool TokenInjectionParser::onDecoratorStart() { return false; }
-
 bool TokenInjectionParser::onDeferrableClassEnd(Decl *TagDecl) { return false; }
 
 TokenInjectionParser::MemberAccessScope *

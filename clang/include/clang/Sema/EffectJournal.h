@@ -41,8 +41,8 @@ public:
 /// A token sequence queued by queue_injection (TokenInjectionSema), which the
 /// parser takes after the evaluation of its consteval block.
 struct PendingInjection {
-  /// The consteval block whose evaluation queued it.
-  const ConstevalBlockDecl *Block;
+  /// The evaluation that queued it: a consteval block or a decorator run.
+  InjectionSource Source;
   /// The namespace or class to inject into, or null: where the block is.
   Decl *Target;
   const TokenSequence *Seq;
@@ -93,7 +93,7 @@ public:
     closeFrame(Depth, Commit);
   }
 
-  void queueInjection(const ConstevalBlockDecl *Block, Decl *Target,
+  void queueInjection(InjectionSource Source, Decl *Target,
                       const TokenSequence *Seq, SourceRange Site) override;
 
   bool immediateInjection(const ConstevalBlockDecl *Block,
@@ -102,8 +102,13 @@ public:
   /// The token sequences that the evaluation of \p Block queued and that
   /// stay (the evaluation counted as a success), in the order of the calls.
   /// They are forgotten: each is parsed once.
+  SmallVector<PendingInjection, 2> takePendingInjections(InjectionSource Source);
   SmallVector<PendingInjection, 2>
-  takePendingInjections(const ConstevalBlockDecl *Block);
+  takePendingInjections(const ConstevalBlockDecl *Block) {
+    InjectionSource Source;
+    Source.Block = Block;
+    return takePendingInjections(Source);
+  }
 
   /// Drops the pending entry \p Serial, if it was not taken (the undo of
   /// queueInjection).

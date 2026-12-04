@@ -102,11 +102,11 @@ private:
 
 } // namespace
 
-void EffectJournal::queueInjection(const ConstevalBlockDecl *Block,
-                                   Decl *Target, const TokenSequence *Seq,
+void EffectJournal::queueInjection(InjectionSource Source, Decl *Target,
+                                   const TokenSequence *Seq,
                                    SourceRange Site) {
   uint64_t Serial = NextSerial++;
-  Pending.push_back({Block, Target, Seq, Site, Serial});
+  Pending.push_back({Source, Target, Seq, Site, Serial});
   record(std::make_unique<QueuedInjection>(*this, Serial));
 }
 
@@ -123,10 +123,10 @@ bool EffectJournal::immediateInjection(const ConstevalBlockDecl *Block,
 }
 
 SmallVector<PendingInjection, 2>
-EffectJournal::takePendingInjections(const ConstevalBlockDecl *Block) {
+EffectJournal::takePendingInjections(InjectionSource Source) {
   SmallVector<PendingInjection, 2> Taken;
   llvm::erase_if(Pending, [&](const PendingInjection &P) {
-    if (P.Block != Block)
+    if (P.Source != Source)
       return false;
     Taken.push_back(P);
     return true;

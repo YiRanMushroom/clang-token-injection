@@ -25,6 +25,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include <utility>
 
 namespace clang {
 
@@ -131,18 +132,21 @@ public:
   /// After a consteval block \p D has been parsed.
   void onAfterConstevalBlock(Decl *D);
 
-  /// The end of the member-specification of the class \p TagDecl, before
-  /// ActOnFinishCXXMemberSpecification.
-  void onMemberSpecificationEnd(Decl *TagDecl);
-
-  /// A function definition \p FnDecl, before its body is parsed.
+  /// A function definition \p FnDecl, before its body is parsed (after its
+  /// late-parsed attributes): the decorators of the declaration, if they are
+  /// pending, are taken and run on the function (T4-DEC).
   void onFunctionBodyStart(Decl *FnDecl);
 
-  /// An init-declarator \p D, before its initializer is parsed.
+  /// An init-declarator \p D, before its initializer is parsed (or found
+  /// absent): if \p D is a variable (or the variable of a variable
+  /// template), the pending decorators of the declaration are taken and run
+  /// on it (T4-DEC).
   void onInitializerStart(Decl *D);
 
-  /// A decorator '@' before a declaration.
-  bool onDecoratorStart();
+  /// The declarator after the comma at \p CommaLoc in a simple-declaration
+  /// or member-declaration: an error if the declaration is decorated (a
+  /// decorated declaration declares a single entity; T4-DEC).
+  void onSecondDeclarator(SourceLocation CommaLoc);
 
   /// The '}' of the class \p TagDecl. Returns true when the class's
   /// completion is deferred (the class becomes pending).
@@ -155,6 +159,112 @@ public:
   /// member initializers and member function bodies are cached.
   void onTokensOf(TokenRecorder::Part Part, Decl *D, SourceLocation First);
 
+  ///@}
+
+  /// \name Decorators (T4-DEC, ParseDecorator.cpp)
+  /// '@d1 @d2 ... declaration' under -fdecorators. A site that may begin a
+  /// declaration constructs a DecoratedDeclaration when atDecorator(); the
+  /// decorators are then pending for that declaration, which is parsed as
+  /// usual. The first hook that applies takes them and runs them on the
+  /// entity while it is open (a class-specifier at its '}', a function
+  /// definition before its body, a variable before its initializer); if none
+  /// did, they run when the declaration ends, on the entity it added to its
+  /// scope. Constructs inside the declaration that are not part of it
+  /// (compound statements, class and namespace bodies) hide them.
+  ///@{
+
+  /// The grammar positions where decorators are recognized.
+  enum class DecoratorSite {
+    Namespace,         ///< ParseExternalDeclaration
+    Member,            ///< ParseCXXClassMemberDeclaration
+    Block,             ///< ParseStatementOrDeclarationAfterAttributes
+    AfterTemplateHead, ///< ParseDeclarationAfterTemplate
+  };
+
+  /// Whether the current token begins decorators.
+  bool atDecorator() const {
+    return P.Tok.is(tok::at) && P.getLangOpts().Decorators;
+  }
+
+  /// One decorated declaration being parsed.
+  class DecoratedDeclaration {
+  public:
+    /// Parses the decorators at the current '@' and the attribute-specifiers
+    /// after them, which join \p Attrs (attributes may be written before or
+    /// after the decorators).
+    DecoratedDeclaration(TokenInjectionParser &TIP, DecoratorSite Site,
+                         ParsedAttributes &Attrs);
+    /// The end of the declaration: runs the decorators if no hook took them,
+    /// on the entity the declaration added to its scope.
+    ~DecoratedDeclaration();
+    DecoratedDeclaration(const DecoratedDeclaration &) = delete;
+    DecoratedDeclaration &operator=(const DecoratedDeclaration &) = delete;
+
+  private:
+    friend class TokenInjectionParser;
+    TokenInjectionParser &TIP;
+    /// The pending declaration this one hides while it is parsed.
+    DecoratedDeclaration *Prev;
+    DecoratorSite Site;
+    /// The location of the first '@'.
+    SourceLocation AtLoc;
+    /// The decorators (callables), in the order written; null entries for
+    /// decorators that had errors.
+    SmallVector<Expr *, 2> Decorators;
+    /// Written after a template-head or in a templated entity: they run on
+    /// each specialization (T4-SPEC).
+    bool PerSpecialization = false;
+    /// The entity a hook took the decorators for, if any.
+    Decl *Taken = nullptr;
+    /// The lexical context of the declaration and its last declaration before
+    /// it, to find what the declaration added.
+    DeclContext *Context = nullptr;
+    Decl *LastBefore = nullptr;
+    /// The second declarator was diagnosed.
+    bool DiagnosedSecondDeclarator = false;
+  };
+
+  /// Hides the pending decorated declaration while a construct inside it
+  /// that is not part of it is parsed (a compound statement, a namespace
+  /// body).
+  class HideDecorators {
+  public:
+    explicit HideDecorators(TokenInjectionParser &TIP)
+        : TIP(TIP), Saved(std::exchange(TIP.PendingDecorated, nullptr)) {}
+    ~HideDecorators() { TIP.PendingDecorated = Saved; }
+    HideDecorators(const HideDecorators &) = delete;
+    HideDecorators &operator=(const HideDecorators &) = delete;
+
+  private:
+    TokenInjectionParser &TIP;
+    DecoratedDeclaration *Saved;
+  };
+
+  /// The member-specification of the class \p TagDecl, from
+  /// ActOnStartCXXMemberDeclarations to the end of ParseCXXMemberSpecification:
+  /// takes the pending decorators (the class-specifier is the declaration's)
+  /// and hides them for the member-specification.
+  class ClassBody {
+  public:
+    ClassBody(TokenInjectionParser &TIP, Decl *TagDecl, bool NonNested);
+    /// The end of the class: the define_outside operations that waited for
+    /// the outermost class are parsed.
+    ~ClassBody();
+    ClassBody(const ClassBody &) = delete;
+    ClassBody &operator=(const ClassBody &) = delete;
+
+    /// The '}', before ActOnFinishCXXMemberSpecification, with the access
+    /// \p AS in effect: runs the decorators taken for the class.
+    void end(AccessSpecifier AS);
+
+  private:
+    TokenInjectionParser &TIP;
+    Decl *TagDecl;
+    bool NonNested;
+    DecoratedDeclaration *Saved;
+    /// The decorated declaration whose decorators the class took.
+    DecoratedDeclaration *Took = nullptr;
+  };
   ///@}
 
   /// Registers, for one member-declaration of the class \p TagDecl
@@ -429,6 +539,19 @@ private:
 
   /// The innermost member-declaration being parsed, if any.
   MemberAccessScope *InnermostMemberAccess = nullptr;
+
+  /// \name Decorators (ParseDecorator.cpp)
+  ///@{
+  /// The decorated declaration being parsed whose decorators are visible.
+  DecoratedDeclaration *PendingDecorated = nullptr;
+  /// Parses one decorator after its '@' into \p D; returns false after an
+  /// error (the decorator is skipped).
+  bool parseDecorator(DecoratedDeclaration &D);
+  /// Takes the pending decorators for \p Entity and runs them.
+  void takeAndRunDecorators(DecoratedDeclaration &D, Decl *Entity);
+  /// The entity, if any, that the declaration \p D added to its scope.
+  Decl *findDecoratedEntity(const DecoratedDeclaration &D) const;
+  ///@}
   /// The consteval block at block scope whose queue has just been drained,
   /// and the statements it produced, for onStatementEnd.
   Decl *DrainedBlock = nullptr;

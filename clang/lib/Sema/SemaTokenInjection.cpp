@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/SemaTokenInjection.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/AST/TokenRecorder.h"
 #include "clang/Lex/Preprocessor.h"
 #include "SemaMetaImpl.h"

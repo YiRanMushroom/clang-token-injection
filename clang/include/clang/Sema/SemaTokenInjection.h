@@ -25,6 +25,7 @@
 
 namespace clang {
 class NativeMacroLibraries;
+class SemaDecorator;
 class CallExpr;
 class CXXScopeSpec;
 class Expr;
@@ -44,6 +45,7 @@ class SemaTokenInjection : public SemaBase {
   ExprResult CheckNativeTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
 
   std::unique_ptr<NativeMacroLibraries> NativeLibs;
+  std::unique_ptr<SemaDecorator> Decorators;
 
 public:
   SemaTokenInjection(Sema &S);
@@ -51,6 +53,9 @@ public:
 
   /// The native macro libraries of this compilation, created on first use.
   NativeMacroLibraries &nativeLibraries();
+
+  /// Decorators (T4-DEC, SemaDecorator.h), created on first use.
+  SemaDecorator &decorators();
 
   /// Checks a call of a token injection builtin (including the test-only
   /// ones); called from Sema::CheckBuiltinFunctionCall after the checks of

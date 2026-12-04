@@ -773,13 +773,16 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
     return false;
   }
   StringRef Name = Op == 2 ? "immediate_injection" : "queue_injection";
-  const ConstevalBlockDecl *Block = Ctx.getSemaProxy()->getConstevalBlock();
-  if (!Block) {
+  // queue_injection from a consteval block or a decorator (T4-DEC);
+  // immediate_injection from a consteval block only.
+  InjectionSource Source = Ctx.getSemaProxy()->getInjectionSource();
+  const ConstevalBlockDecl *Block = Source.Block;
+  if (Op == 2 ? !Block : !Source) {
     Ctx.failHard(diag::note_ti_inject_outside_block) << Name;
     return false;
   }
   if (Op != 2) {
-    TIS->queueInjection(Block, Target, Seq, Ctx.getMetafunctionCallRange());
+    TIS->queueInjection(Source, Target, Seq, Ctx.getMetafunctionCallRange());
     return true;
   }
   if (!TIS->immediateInjection(Block, Seq, Ctx.getMetafunctionCallRange())) {
