@@ -12,6 +12,7 @@
 #include "clang/AST/APValue.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/ExprCXX.h"
 #include "clang/AST/Reflection.h"
 #include "clang/AST/Type.h"
 #include "clang/Basic/CharInfo.h"
@@ -278,7 +279,48 @@ bool TokenSequence::isEntityToken(const Token &Tok) {
 
 bool TokenSequence::isValueToken(const Token &Tok) {
   const ConstantExpr *CE = getBoundValue(Tok);
-  return CE && !CE->getType()->isMetaInfoType();
+  return (CE && !CE->getType()->isMetaInfoType()) || getWireCall(Tok);
+}
+
+Token TokenSequence::makeWireToken(const Expr *Call, SourceLocation Loc) {
+  Token Tok;
+  Tok.startToken();
+  Tok.setKind(tok::annot_primary_expr);
+  Tok.setLocation(Loc);
+  Tok.setAnnotationEndLoc(Loc);
+  Tok.setAnnotationValue(const_cast<Expr *>(Call));
+  return Tok;
+}
+
+const CallExpr *TokenSequence::getWireCall(const Token &Tok) {
+  if (!Tok.is(tok::annot_primary_expr) || !Tok.getAnnotationValue())
+    return nullptr;
+  const Expr *E = static_cast<const Expr *>(Tok.getAnnotationValue());
+  // The temporary of a class with a non-trivial destructor.
+  if (const auto *BT = dyn_cast<CXXBindTemporaryExpr>(E))
+    E = BT->getSubExpr();
+  const auto *Call = dyn_cast<CallExpr>(E);
+  const FunctionDecl *FD = Call ? Call->getDirectCallee() : nullptr;
+  if (!FD || !FD->getIdentifier() || FD->getName() != "__wire_decode" ||
+      Call->getNumArgs() != 1)
+    return nullptr;
+  const auto *NS = dyn_cast<NamespaceDecl>(
+      FD->getDeclContext()->getEnclosingNamespaceContext());
+  if (!NS || !NS->getIdentifier() || NS->getName() != "meta" ||
+      !NS->getParent()->isStdNamespace())
+    return nullptr;
+  return Call;
+}
+
+const ConstantExpr *TokenSequence::getWireEncoding(const CallExpr *Call) {
+  const Expr *A = Call->getArg(0);
+  while (const auto *ICE = dyn_cast<ImplicitCastExpr>(A))
+    A = ICE->getSubExpr();
+  const auto *CE = dyn_cast<ConstantExpr>(A);
+  return CE && CE->hasAPValueResult() &&
+                 CE->getAPValueResult().isReflection()
+             ? CE
+             : nullptr;
 }
 
 TokenClass TokenSequence::classify(const Token &Tok) {

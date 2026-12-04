@@ -1,14 +1,17 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/wire-compile-time.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -I %S/Inputs -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // Wire types at compile time (token_injection_wire.hpp, <meta>):
 // std::meta::__wire_encode / __wire_decode round trip, make_wire generates
-// what TIN_WIRE writes (the same check value), mismatches throw, and \(v)
-// of a wire type is a value token that is the value where it is injected.
+// what TIN_WIRE writes (the same check value), mismatches throw, and
+// \(std::meta::wire_token (v)) is a value token that is the value where it
+// is injected.
 // The native half is the CTest structured_wire of
 // contrib/token-injection/example.
 
-#include "../../../../contrib/token-injection/include/token_injection_wire.hpp"
+// clang: the support header is a resource header of Clang.
+#include <token_injection_wire.hpp>
 
 struct inner { int a; std::string s; TIN_WIRE (inner, a, s) };
 struct shape
@@ -114,11 +117,12 @@ static_assert (decode_error<unchecked_str> (inner { 1, "x" })
 	       == "wire: unchecked_str: element 1: a string expected, a signed "
 		  "integer received");
 
-// \(v) of a wire type: a value token; injected, it is the value.
+// std::meta::wire_token (v): a value token; injected, it is the value.
+// \(s) itself is an error: \( ) takes no values.
 consteval
 {
   shape s { "tok", 4, ^^char, { 9 }, { 1, "one" }, {}, 0.5, false };
-  std::meta::queue_injection (^^{ consteval shape from_token () { return \(s); } });
+  std::meta::queue_injection (^^{ consteval shape from_token () { return \(std::meta::wire_token (s)); } });
 }
 static_assert (from_token ().name == "tok" && from_token ().v[0] == 9
 	       && (from_token ().type == ^^char) && from_token ().in.s == "one");

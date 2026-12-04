@@ -362,9 +362,25 @@ class NativeInvoker {
   }
 
   bool argument(const NativeValue &V, unsigned I, MetaSema::InvokeArgument &A,
-                std::vector<ReflectionValue> &ArrayStorage) {
+                std::vector<ReflectionValue> &ArrayStorage,
+                ArrayRef<NamedDecl *> Callees) {
     A.K = MetaSema::InvokeArgument::Expression;
     switch (V.K) {
+    case NativeValue::List: {
+      // A wire value: std::meta::__wire_decode<T> (encoding) for the class
+      // type T that the parameter has in every candidate.
+      QualType PT = wireParameterType(Callees, I);
+      if (PT.isNull() || !isWireType(PT))
+        return fail("argument " + Twine(I + 1) +
+                    ": a list needs a parameter of a wire type (with "
+                    "to_wire, from_wire and wire_check)");
+      ReflectionValue Enc;
+      if (!buildWire(V, Enc))
+        return false;
+      if (!(A.E = wireDecode(PT, Enc)))
+        return fail("cannot decode argument " + Twine(I + 1));
+      return true;
+    }
     case NativeValue::Info:
       A.K = MetaSema::InvokeArgument::Reflection;
       A.R = V.R;
@@ -549,6 +565,18 @@ class NativeInvoker {
       Out.K = NativeValue::None;
       return true;
     }
+    if (isWireType(T)) {
+      // A wire type: LIST, std::meta::__wire_encode (result).
+      Expr *W = wireEncode(E);
+      APValue V;
+      if (!W)
+        return fail("cannot encode the result");
+      if (!evaluate(W, V))
+        return false;
+      if (!V.isReflection())
+        return fail("cannot encode the result");
+      return readWire(V.getReflection(), Out);
+    }
     QualType U = T.getUnqualifiedType();
     if (E->isGLValue() || U->isRecordType()) {
       // Strings and vectors of reflections have kinds of their own; any
@@ -669,6 +697,294 @@ class NativeInvoker {
     return true;
   }
 
+  //===--------------------------------------------------------------------===//
+  // Wire types (NAT-WIRE): values of class types as lists. In the compiler a
+  // value is converted with std::meta::__wire_encode and __wire_decode
+  // (<meta>, __meta/wire.h), whose encoding is a reflection: an array object
+  // of info for a list, the null reflection for an empty one, reflect_constant
+  // of bool, long long, unsigned long long, double or info for a scalar,
+  // reflect_constant_string for a string. As the GCC implementation.
+  //===--------------------------------------------------------------------===//
+
+  /// A class with the members to_wire, from_wire and wire_check.
+  bool isWireType(QualType T) {
+    T = T.getNonReferenceType().getUnqualifiedType();
+    CXXRecordDecl *RD = T->getAsCXXRecordDecl();
+    if (!RD || !MS.requireCompleteType(Loc, T) || !(RD = RD->getDefinition()))
+      return false;
+    for (const char *N : {"to_wire", "from_wire", "wire_check"}) {
+      SmallVector<NamedDecl *, 2> Found;
+      if (!MS.lookupQualified(RD, DeclarationName(&C.Idents.get(N)), Found) ||
+          Found.empty())
+        return false;
+    }
+    return true;
+  }
+
+  /// The type of parameter \p I in every candidate of \p Callees that has
+  /// one (references and cv removed); null if they differ, if it is
+  /// dependent, or if a pack comes first (the GCC implementation's
+  /// invoke_param_type).
+  QualType wireParameterType(ArrayRef<NamedDecl *> Callees, unsigned I) {
+    QualType Type;
+    for (NamedDecl *D : Callees) {
+      const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
+      if (!FD)
+        continue;
+      unsigned NP = FD->getNumParams();
+      for (unsigned J = 0; J < I && J < NP; ++J)
+        if (FD->getParamDecl(J)->isParameterPack())
+          return QualType();
+      if (I >= NP)
+        continue;
+      const ParmVarDecl *P = FD->getParamDecl(I);
+      QualType T = P->getType();
+      if (P->isParameterPack() || T->isDependentType())
+        return QualType();
+      T = T.getNonReferenceType().getUnqualifiedType();
+      if (!Type.isNull() && !C.hasSameType(Type, T))
+        return QualType();
+      Type = T;
+    }
+    return Type;
+  }
+
+  /// Reads the encoding \p R into \p Out: a list as List, the scalars as
+  /// their kinds.
+  bool readWire(ReflectionValue R, NativeValue &Out) {
+    Out = NativeValue();
+    if (R.isNull()) {
+      Out.K = NativeValue::List;
+      return true;
+    }
+    if (R.isValue()) {
+      const ReflectedConstant *RC = R.castAsConstant();
+      const APValue &V = RC->getValue();
+      QualType T = RC->getType();
+      if (V.isReflection()) {
+        Out.K = NativeValue::Info;
+        Out.R = V.getReflection();
+        return true;
+      }
+      if (V.isInt()) {
+        if (T->isBooleanType()) {
+          Out.K = NativeValue::Bool;
+          Out.I = V.getInt().getBoolValue();
+        } else if (T->isUnsignedIntegerOrEnumerationType()) {
+          Out.K = NativeValue::UInt;
+          Out.U = V.getInt().getZExtValue();
+        } else {
+          Out.K = NativeValue::Int;
+          Out.I = V.getInt().getExtValue();
+        }
+        return true;
+      }
+      if (V.isFloat()) {
+        bool LosesInfo;
+        llvm::APFloat F = V.getFloat();
+        F.convert(llvm::APFloat::IEEEdouble(),
+                  llvm::APFloat::rmNearestTiesToEven, &LosesInfo);
+        Out.K = NativeValue::Double;
+        Out.D = F.convertToDouble();
+        return true;
+      }
+    } else if (R.isObject()) {
+      const ReflectedConstant *RC = R.castAsConstant();
+      const APValue &A = RC->getValue();
+      const ArrayType *AT = C.getAsArrayType(RC->getType());
+      QualType E = AT ? AT->getElementType().getUnqualifiedType() : QualType();
+      if (!E.isNull() && C.hasSameType(E, C.CharTy)) {
+        APValue::LValuePathEntry Path[] = {
+            APValue::LValuePathEntry::ArrayIndex(0)};
+        Out.K = NativeValue::String;
+        if (constantString(
+                C, APValue(A.getLValueBase(), CharUnits::Zero(), Path, false),
+                Out.S))
+          return true;
+      } else if (!E.isNull() && C.hasSameType(E, C.MetaInfoTy)) {
+        const auto *TPO = dyn_cast_if_present<TemplateParamObjectDecl>(
+            A.getLValueBase().dyn_cast<const ValueDecl *>());
+        if (TPO && TPO->getValue().isArray()) {
+          const APValue &Arr = TPO->getValue();
+          Out.K = NativeValue::List;
+          for (unsigned I = 0, N = Arr.getArraySize(); I != N; ++I) {
+            const APValue &El = I < Arr.getArrayInitializedElts()
+                                    ? Arr.getArrayInitializedElt(I)
+                                    : Arr.getArrayFiller();
+            NativeValue V;
+            if (!El.isReflection() || !readWire(El.getReflection(), V))
+              return fail("cannot read the wire encoding");
+            Out.Elements.push_back(std::move(V));
+          }
+          return true;
+        }
+      }
+    }
+    return fail("cannot read the wire encoding");
+  }
+
+  /// The encoding of \p V (the reverse of readWire); an array is a list of
+  /// reflections.
+  bool buildWire(const NativeValue &V, ReflectionValue &Out) {
+    switch (V.K) {
+    case NativeValue::Int:
+      Out = ReflectionValue::makeValue(
+          C, C.LongLongTy, APValue(C.MakeIntValue(V.I, C.LongLongTy)));
+      return true;
+    case NativeValue::UInt:
+      Out = ReflectionValue::makeValue(
+          C, C.UnsignedLongLongTy,
+          APValue(C.MakeIntValue(V.U, C.UnsignedLongLongTy)));
+      return true;
+    case NativeValue::Bool:
+      Out = ReflectionValue::makeValue(
+          C, C.BoolTy, APValue(C.MakeIntValue(V.I != 0, C.BoolTy)));
+      return true;
+    case NativeValue::Double:
+      Out = ReflectionValue::makeValue(C, C.DoubleTy,
+                                       APValue(llvm::APFloat(V.D)));
+      return true;
+    case NativeValue::Info:
+      Out = ReflectionValue::makeValue(C, C.MetaInfoTy, APValue(V.R));
+      return true;
+    case NativeValue::String: {
+      QualType T = C.getStringLiteralArrayType(C.CharTy, V.S.size());
+      Expr *E = StringLiteral::Create(C, V.S, StringLiteralKind::Ordinary,
+                                      /*Pascal=*/false, T, Loc);
+      return reflectResult("reflect_constant_string", E, Out);
+    }
+    case NativeValue::Array:
+    case NativeValue::List: {
+      std::vector<ReflectionValue> Elems;
+      if (V.K == NativeValue::Array) {
+        for (ReflectionValue R : V.Infos)
+          Elems.push_back(
+              ReflectionValue::makeValue(C, C.MetaInfoTy, APValue(R)));
+      } else {
+        for (const NativeValue &X : V.Elements) {
+          ReflectionValue R;
+          if (!buildWire(X, R))
+            return false;
+          Elems.push_back(R);
+        }
+      }
+      if (Elems.empty()) {
+        Out = ReflectionValue();
+        return true;
+      }
+      SmallVector<NamedDecl *, 4> Found;
+      MetaSema::InvokeArgument A;
+      A.K = MetaSema::InvokeArgument::ReflectionArray;
+      A.Rs = Elems;
+      MetaSema::InvokeFailure F;
+      Expr *W = find("std::meta::reflect_constant_array", Found)
+                    ? MS.buildInvocation(Found, A, Loc, F)
+                    : nullptr;
+      APValue R;
+      if (!W)
+        return fail("cannot encode the value");
+      if (!evaluate(W, R))
+        return false;
+      if (!R.isReflection())
+        return fail("cannot encode the value");
+      Out = R.getReflection();
+      return true;
+    }
+    default:
+      return fail("a value of kind " + Twine(unsigned(V.K)) +
+                  " cannot be sent as a wire element");
+    }
+  }
+
+  /// std::meta::__wire_decode<T> (Enc), built for evaluation, or null.
+  Expr *wireDecode(QualType T, ReflectionValue Enc) {
+    SmallVector<NamedDecl *, 2> Found;
+    if (!find("std::meta::__wire_decode", Found))
+      return nullptr;
+    for (NamedDecl *D : Found) {
+      auto *FTD = dyn_cast<FunctionTemplateDecl>(D->getUnderlyingDecl());
+      if (!FTD)
+        continue;
+      SmallVector<TemplateArgument, 1> TArgs{
+          TemplateArgument(T.getNonReferenceType().getUnqualifiedType())};
+      if (!MS.checkTemplateArgumentList(FTD, TArgs,
+                                        /*SuppressDiagnostics=*/true, Loc))
+        continue;
+      FunctionDecl *Spec = MS.substitute(FTD, TArgs, Loc);
+      if (!Spec)
+        continue;
+      NamedDecl *Callee[] = {Spec};
+      MetaSema::InvokeArgument A;
+      A.E = constant(C.MetaInfoTy, APValue(Enc));
+      MetaSema::InvokeFailure F;
+      if (Expr *E = MS.buildInvocation(Callee, A, Loc, F))
+        return E;
+    }
+    return nullptr;
+  }
+
+  /// std::meta::__wire_encode (E), built for evaluation, or null.
+  Expr *wireEncode(Expr *E) {
+    SmallVector<NamedDecl *, 2> Found;
+    MetaSema::InvokeArgument A;
+    A.E = E;
+    MetaSema::InvokeFailure F;
+    return find("std::meta::__wire_encode", Found)
+               ? MS.buildInvocation(Found, A, Loc, F)
+               : nullptr;
+  }
+
+  /// static_cast<T> (V) of the scalar \p V for the arithmetic or
+  /// enumeration type \p T.
+  bool scalarValue(QualType T, const NativeValue &V, APValue &Out) {
+    bool FromFloat = V.K == NativeValue::Double;
+    llvm::APSInt I;
+    switch (V.K) {
+    case NativeValue::Int:
+      I = llvm::APSInt(llvm::APInt(64, V.I, /*isSigned=*/true), false);
+      break;
+    case NativeValue::UInt:
+      I = llvm::APSInt(llvm::APInt(64, V.U), true);
+      break;
+    case NativeValue::Bool:
+      I = llvm::APSInt(llvm::APInt(64, V.I != 0), true);
+      break;
+    case NativeValue::Double:
+      break;
+    default:
+      return fail("a scalar expected for an arithmetic type");
+    }
+    if (T->isRealFloatingType()) {
+      llvm::APFloat F(V.D);
+      if (!FromFloat) {
+        F = llvm::APFloat(C.getFloatTypeSemantics(T));
+        F.convertFromAPInt(I, I.isSigned(), llvm::APFloat::rmNearestTiesToEven);
+      } else {
+        bool LosesInfo;
+        F.convert(C.getFloatTypeSemantics(T),
+                  llvm::APFloat::rmNearestTiesToEven, &LosesInfo);
+      }
+      Out = APValue(F);
+      return true;
+    }
+    if (T->isBooleanType()) {
+      bool B = FromFloat ? !llvm::APFloat(V.D).isZero() : !I.isZero();
+      Out = APValue(C.MakeIntValue(B, T));
+      return true;
+    }
+    llvm::APSInt R(C.getIntWidth(T), T->isUnsignedIntegerOrEnumerationType());
+    if (FromFloat) {
+      bool Exact;
+      llvm::APFloat(V.D).convertToInteger(R, llvm::APFloat::rmTowardZero,
+                                          &Exact);
+    } else {
+      R = I.extOrTrunc(R.getBitWidth());
+      R.setIsUnsigned(T->isUnsignedIntegerOrEnumerationType());
+    }
+    Out = APValue(R);
+    return true;
+  }
+
   /// The overload set \p Fn names: a function or a function template.
   bool callees(ReflectionValue Fn, SmallVectorImpl<NamedDecl *> &Out) {
     // As the GCC implementation (invoke_callee).
@@ -724,7 +1040,7 @@ public:
     SmallVector<MetaSema::InvokeArgument, 8> As(Args.size());
     std::vector<std::vector<ReflectionValue>> Arrays(Args.size());
     for (unsigned I = 0, N = Args.size(); I != N; ++I)
-      if (!argument(Args[I], I, As[I], Arrays[I]))
+      if (!argument(Args[I], I, As[I], Arrays[I], Callees))
         return false;
     MetaSema::InvokeFailure F;
     Expr *E = MS.buildInvocation(Callees, As, Loc, F);
@@ -750,8 +1066,74 @@ public:
     }
     return result(E, Out);
   }
+
+  /// token_value of a wire token: its encoding \p Enc as a List.
+  bool readWireEncoding(ReflectionValue Enc, NativeValue &Out) {
+    Prefix = "token_value";
+    return readWire(Enc, Out);
+  }
+
+  /// seq_append_value: the value token of the type \p TypeR with the value
+  /// \p V (NativeReflectionQueries::makeValueToken).
+  bool makeValueToken(ReflectionValue TypeR, const NativeValue &V,
+                      Token &Out) {
+    Prefix = "seq_append_value";
+    if (!TypeR.isType())
+      return fail("the second argument is not a type");
+    QualType T = TypeR.castAsType();
+    if (isWireType(T)) {
+      if (V.K != NativeValue::List)
+        return fail("a list expected for a wire type");
+      ReflectionValue Enc;
+      if (!buildWire(V, Enc))
+        return false;
+      Expr *Call = wireDecode(T, Enc);
+      if (!Call)
+        return fail("cannot decode the value");
+      // Decoded now, so that a mismatch fails here: the value of a class
+      // with allocations is not a constant, its encoding is.
+      Expr *Check = wireEncode(Call);
+      APValue Ignored;
+      if (!Check)
+        return fail("cannot decode the value");
+      if (!evaluate(Check, Ignored))
+        return false;
+      Out = TokenSequence::makeWireToken(Call, SourceLocation());
+      return true;
+    }
+    QualType U = T.getCanonicalType().getUnqualifiedType();
+    if (U->isArithmeticType() || U->isEnumeralType()) {
+      APValue Val;
+      if (!scalarValue(U, V, Val))
+        return false;
+      Out = TokenSequence::makeBoundToken(C, T.getUnqualifiedType(), Val,
+                                          SourceLocation());
+      return true;
+    }
+    return fail("'" + T.getAsString(C.getPrintingPolicy()) +
+                "' is neither a wire type nor arithmetic");
+  }
+
+  /// wire_token: the call std::meta::__wire_decode<T> (Enc).
+  Expr *wireToken(QualType T, ReflectionValue Enc) {
+    Prefix = "std::meta::wire_token";
+    if (Expr *E = wireDecode(T, Enc))
+      return E;
+    fail("cannot build the call of std::meta::__wire_decode");
+    return nullptr;
+  }
 };
 } // namespace
+
+Expr *meta::buildWireDecode(MetaContext &Ctx, QualType T, ReflectionValue Enc,
+                            std::string &Error) {
+  MetaSema *MS = Ctx.getMetaSema();
+  if (!MS) {
+    Error = "no semantic analysis here";
+    return nullptr;
+  }
+  return NativeInvoker(Ctx, *MS, Error).wireToken(T, Enc);
+}
 
 //===----------------------------------------------------------------------===//
 // The reflection questions of a structured call (NAT-REFL)
@@ -804,6 +1186,26 @@ public:
       return false;
     }
     return NativeInvoker(Ctx, *MS, Error).run(Fn, Name, Args, Out);
+  }
+
+  bool readWireEncoding(ReflectionValue Enc, NativeValue &Out,
+                        std::string &Error) override {
+    MetaSema *MS = Ctx.getMetaSema();
+    if (!MS) {
+      Error = "token_value: no semantic analysis here";
+      return false;
+    }
+    return NativeInvoker(Ctx, *MS, Error).readWireEncoding(Enc, Out);
+  }
+
+  bool makeValueToken(ReflectionValue Type, const NativeValue &V, Token &Out,
+                      std::string &Error) override {
+    MetaSema *MS = Ctx.getMetaSema();
+    if (!MS) {
+      Error = "seq_append_value: no semantic analysis here";
+      return false;
+    }
+    return NativeInvoker(Ctx, *MS, Error).makeValueToken(Type, V, Out);
   }
 
   NativeQueryResult query(NativeQuery Q, ReflectionValue R) override {

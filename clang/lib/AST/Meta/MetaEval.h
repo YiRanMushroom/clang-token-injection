@@ -643,6 +643,12 @@ bool lexTextAtCall(MetaContext &Ctx, StringRef Text, StringRef BufferName,
 bool evaluateNative(unsigned BuiltinID, MetaContext &Ctx,
                     ArrayRef<MetaArg> Args, APValue &Result);
 
+/// The call std::meta::__wire_decode<T>(Enc) (NAT-WIRE, <meta>), built for
+/// evaluation at the call being evaluated: the expression of a wire token.
+/// Null with the reason in \p Error.
+Expr *buildWireDecode(MetaContext &Ctx, QualType T, ReflectionValue Enc,
+                      std::string &Error);
+
 /// Whether the metafunction builtin \p BuiltinID reports its errors as a
 /// thrown std::meta::exception (P3560): the reflection metafunctions, the
 /// token reflection queries and native_call. The bytecode compiler emits the catch epilog

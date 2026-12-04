@@ -38,6 +38,7 @@
 // Token injection (-ftoken-injection).
 #include <__meta/tokens.h>
 #include <__meta/inject.h>
+#include <__meta/wire.h>   // wire types of the native interface
 // Decorators (-fdecorators).
 #include <__meta/decorators.h>
 // Token reflections (-ftoken-reflections).

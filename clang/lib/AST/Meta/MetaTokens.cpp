@@ -416,6 +416,31 @@ static bool evaluateValueToken(MetaContext &Ctx, const MetaArg &Arg,
   return true;
 }
 
+/// 15 (T, enc): wire_token, the value token of the wire type T whose
+/// encoding is enc: the call std::meta::__wire_decode<T>(enc) (NAT-WIRE).
+static bool evaluateWireToken(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                              APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  const APValue &TV = Args[1].getValue(), &EV = Args[2].getValue();
+  if (!TV.isReflection() || !TV.getReflection().isType() ||
+      !EV.isReflection()) {
+    Ctx.failHard(diag::note_ti_cannot_become_token) << Args[1].getType();
+    return false;
+  }
+  QualType T = TV.getReflection().castAsType();
+  std::string Error;
+  Expr *Call = buildWireDecode(Ctx, T, EV.getReflection(), Error);
+  if (!Call) {
+    Ctx.failHard(diag::note_ti_cannot_become_token)
+        << ("the value of the wire type '" +
+            T.getAsString(C.getPrintingPolicy()) + "' (" + Error + ")");
+    return false;
+  }
+  Result = reflect(makeSequence(C, TokenSequence::makeWireToken(
+                                       Call, SourceLocation())));
+  return true;
+}
+
 /// 8 (pieces...): id.
 static bool evaluateIdentifier(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                                APValue &Result) {
@@ -649,6 +674,8 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   }
   case 14:
     return evaluateDiagAt(Ctx, Args, Result);
+  case 15:
+    return evaluateWireToken(Ctx, Args, Result);
   default:
     return failBadOperation(Ctx, Op);
   }

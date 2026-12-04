@@ -570,6 +570,27 @@ static Token freshBoundToken(Sema &S, const Token &T) {
   return R;
 }
 
+/// The wire token \p T (std::meta::wire_token, NAT-WIRE) with a fresh call
+/// std::meta::__wire_decode<T>(encoding) at its location, built where it is
+/// injected: an immediate invocation of the context it is parsed in.
+static Token freshWireToken(Sema &S, const Token &T, const CallExpr *Call) {
+  SourceLocation Loc = T.getLocation();
+  auto *FD = const_cast<FunctionDecl *>(Call->getDirectCallee());
+  const ConstantExpr *Enc = TokenSequence::getWireEncoding(Call);
+  ExprResult E = ExprError();
+  if (Enc) {
+    TemplateArgument Arg(S.Context, Enc->getType(), Enc->getAPValueResult());
+    ExprResult A = S.BuildExpressionFromNonTypeTemplateArgument(Arg, Loc);
+    Expr *Fn = S.BuildDeclRefExpr(FD, FD->getType(), VK_LValue, Loc);
+    Expr *Args[] = {A.get()};
+    if (A.isUsable())
+      E = S.BuildCallExpr(/*Scope=*/nullptr, Fn, Loc, Args, Loc);
+  }
+  Token R = T;
+  R.setAnnotationValue(E.getAsOpaquePointer());
+  return R;
+}
+
 /// A punctuator or keyword token of kind \p K, spelled in the scratch buffer
 /// and expanded at \p Loc (the entity token it is made for). Each made token
 /// needs a location of its own: the parser finds the tokens an annotation
@@ -658,6 +679,10 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
   Out.reserve(In.size());
   for (size_t I = 0, N = In.size(); I != N; ++I) {
     const Token &Tok = In[I];
+    if (const CallExpr *Wire = TokenSequence::getWireCall(Tok)) {
+      Out.push_back(freshWireToken(S, Tok, Wire));
+      continue;
+    }
     if (TokenSequence::isValueToken(Tok)) {
       Out.push_back(freshBoundToken(S, Tok));
       continue;

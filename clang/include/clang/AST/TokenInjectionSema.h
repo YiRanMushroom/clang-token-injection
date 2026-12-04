@@ -32,6 +32,7 @@ class CXXRecordDecl;
 class Decl;
 class Expr;
 class FunctionDecl;
+class Token;
 class TokenInjectionDump;
 class TokenSequence;
 
@@ -118,7 +119,18 @@ struct NativeQueryResult {
 /// A value passed to or returned by invoke and invoke_info of the structured
 /// interface (tin_value, NAT-INVOKE).
 struct NativeValue {
-  enum Kind { None, Info, Int, UInt, Double, Bool, String, Array, Access };
+  enum Kind {
+    None,
+    Info,
+    Int,
+    UInt,
+    Double,
+    Bool,
+    String,
+    Array,
+    Access,
+    List
+  };
   Kind K = None;
   /// Info.
   ReflectionValue R;
@@ -133,6 +145,8 @@ struct NativeValue {
   bool IsNull = false;
   /// Array.
   std::vector<ReflectionValue> Infos;
+  /// List (NAT-WIRE): any kinds, lists included; the value of a wire type.
+  std::vector<NativeValue> Elements;
 };
 
 /// The evaluation that runs a std::meta::native_call, answering the
@@ -152,6 +166,20 @@ public:
   virtual bool invoke(const ReflectionValue *Fn, StringRef Name,
                       ArrayRef<NativeValue> Args, NativeValue &Out,
                       std::string &Error) = 0;
+
+  /// token_value of a wire token (NAT-WIRE): reads the wire encoding \p Enc
+  /// (std::meta::__wire_encode, <meta>) into \p Out, a List. False with the
+  /// whole message in \p Error.
+  virtual bool readWireEncoding(ReflectionValue Enc, NativeValue &Out,
+                                std::string &Error) = 0;
+
+  /// seq_append_value: the value token of the type \p Type with the value
+  /// \p V: for a wire type the call std::meta::__wire_decode<T>(encoding)
+  /// (a wire token, evaluated once here so that a mismatch fails now), for an
+  /// arithmetic or enumeration type the constant static_cast<T>(V). False
+  /// with the whole message in \p Error.
+  virtual bool makeValueToken(ReflectionValue Type, const NativeValue &V,
+                              Token &Out, std::string &Error) = 0;
 };
 
 /// Effects requested by the constant evaluator, and services for builtins.
