@@ -93,6 +93,24 @@ template <class T> constexpr int loops(int n) {
 }
 static_assert(loops<char>(10) == 0 + 2 + 3);
 
+// After a case label: the statements are the case's statement.
+template <class T> constexpr int afterCase(int n) {
+  int r = 0;
+  for (int i = 0; i < n; ++i) {
+    switch (i) {
+    case 0:
+      consteval { queue_injection(^^{ r += 1; break; }); }
+    case 1:
+      consteval { std::meta::immediate_injection(^^{ r += 10; continue; }); }
+    default:
+      r += 100;
+    }
+    r += 1000;
+  }
+  return r;
+}
+static_assert(afterCase<int>(3) == 2111);
+
 // A local of a nested block shadows what was injected into an enclosing
 // block; what was injected into the nested block shadows the enclosing one.
 template <class T> constexpr int shadow() {
