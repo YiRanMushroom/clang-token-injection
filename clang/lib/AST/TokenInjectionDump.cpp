@@ -510,6 +510,8 @@ void TokenInjectionDump::writeHeader(unsigned Level, StringRef Kind,
   if (!Extra.empty())
     Out << ' ' << Extra;
   Out << '\n';
+  // The front end may end without destroying Sema (-disable-free).
+  Out.flush();
 }
 
 void TokenInjectionDump::writeLines(unsigned Level, StringRef Text) {
@@ -520,6 +522,7 @@ void TokenInjectionDump::writeLines(unsigned Level, StringRef Text) {
     *OS << Indent << "  | " << Line << '\n';
     Rest = Tail;
   }
+  OS->flush();
 }
 
 void TokenInjectionDump::record(unsigned Level, StringRef Kind,
