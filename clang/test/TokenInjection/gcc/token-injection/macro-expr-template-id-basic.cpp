@@ -20,7 +20,7 @@ consteval auto cast_impl(seq, seq args) -> seq {
   return ^^{ static_cast<\(^^T)>(\(args)) };
 }
 template <class T>
-[[=std::meta::macro_expr(^^cast_impl<T>)]] decltype(auto) cast_to(auto&&) = default;
+consteval cast_to!(auto&&) = cast_impl<T>;
 
 static_assert(cast_to<long>!(1) == 1L);
 static_assert(std::same_as<decltype(cast_to<long>!(1)), long>);
@@ -37,7 +37,7 @@ static_assert(std::same_as<decltype(cast_to<decltype((1 > 0) + 1L)>!(0)), long>)
 template <class T>
 consteval auto size_impl(seq, seq) -> seq { return ^^{ sizeof(\(^^T)) }; }
 template <class T>
-[[=std::meta::macro_expr(^^size_impl<T>)]] decltype(auto) size_of_arg(T) = default;
+consteval size_of_arg!(T) = size_impl<T>;
 static_assert(size_of_arg!('c') == 1);
 static_assert(size_of_arg!(1LL) == sizeof(long long));
 // Explicit and deduced together.
@@ -46,14 +46,14 @@ consteval auto conv_impl(seq, seq args) -> seq {
   return ^^{ (sizeof(\(^^From)) * 100 + sizeof(\(^^To)) + 0 * (\(args))) };
 }
 template <class To, class From>
-[[=std::meta::macro_expr(^^conv_impl<To, From>)]] decltype(auto) conv(From) = default;
+consteval conv!(From) = conv_impl<To, From>;
 static_assert(conv<char>!(1) == sizeof(int) * 100 + 1);
 
 // A non-type and a template template parameter.
 template <int N>
 consteval auto add_impl(seq, seq args) -> seq { return ^^{ ((\(args)) + \(N)) }; }
 template <int N>
-[[=std::meta::macro_expr(^^add_impl<N>)]] decltype(auto) add(int) = default;
+consteval add!(int) = add_impl<N>;
 static_assert(add<40>!(2) == 42);
 static_assert(add<(4 > 3)>!(2) == 3);
 
@@ -63,14 +63,14 @@ constexpr C<T> make(T t) { return C<T>{t}; }
 template <template <class...> class C>
 consteval auto wrap_impl(seq, seq args) -> seq { return ^^{ ::make<\(^^C)>(\(args)) }; }
 template <template <class...> class C, class T>
-[[=std::meta::macro_expr(^^wrap_impl<C>)]] decltype(auto) wrap(T) = default;
+consteval wrap!(T) = wrap_impl<C>;
 static_assert(wrap<Box>!(5).v == 5);
 static_assert(std::same_as<decltype(wrap<Box>!(5)), Box<int>>);
 
 // Qualified names; members; the receiver form.
 namespace lib {
   template <class T>
-  [[=std::meta::macro_expr(^^cast_impl<T>)]] decltype(auto) cast(int) = default;
+  consteval cast!(int) = cast_impl<T>;
 }
 static_assert(std::same_as<decltype(lib::cast<short>!(1)), short>);
 static_assert(std::same_as<decltype(::cast_to<short>!(1)), short>);
@@ -85,7 +85,7 @@ consteval auto member_impl(seq receiver, seq args) -> seq {
 struct S {
   int v;
   template <class T>
-  [[=std::meta::macro_expr(^^member_impl<T>)]] friend decltype(auto) plus(const S&, int) = default;
+  friend consteval plus!(this const S&, int) = member_impl<T>;
 };
 constexpr S s{40};
 static_assert(s.plus<long>!(2) == 42L);
@@ -97,10 +97,10 @@ consteval auto free_impl(seq receiver, seq args) -> seq {
   return ^^{ static_cast<\(^^T)>((\(receiver)).v - (\(args))) };
 }
 template <class T>
-[[=std::meta::macro_expr(^^free_impl<T>)]] decltype(auto) minus(const S&, int) = default;
+consteval minus!(this const S&, int) = free_impl<T>;
 static_assert(s.minus<long>!(2) == 38L);
 static_assert(std::same_as<decltype(s.minus<short>!(2)), short>);
-constexpr long e0 = minus<long>!(s, 2);                 // plain form: this impl needs the receiver
+constexpr long e0 = minus<long>!(s, 2);                 // plain form: minus is declared with `this`
 
 // In a template: template arguments that depend on its parameters.
 template <class T, int N>
@@ -120,10 +120,9 @@ int e2 = cast_to!(1);                           // T cannot be deduced
 int e3 = add<1, 2>!(1);                         // too many template arguments
 int e4 = nothing<int>!(1);                      // not declared
 
-// expected-note@-20 {{in expansion of macro 'minus'}}
-// expected-error-re@-27 {{expected primary-expression before '{{.}}' token}}
-// expected-error-re@-7 {{expected '{{.}}' after template-argument-list}}
-// expected-error-re@-7 {{no matching function for call to 'cast_to{{.}}int{{.}}'}}
-// expected-error-re@-7 {{no matching function for call to 'add<1, 2>{{.}}int{{.}}'}}
-// expected-error-re@-8 {{wrong number of template arguments {{.}}2, should be 1{{.}}}}
-// expected-error@-8 {{macro 'nothing' has not been declared}}
+// expected-error@-20 {{the expression macros named 'minus' are declared with 'this'}}
+// expected-error-re@-6 {{expected '{{.}}' after template-argument-list}}
+// expected-error-re@-6 {{no matching function for call to 'cast_to{{.}}int{{.}}'}}
+// expected-error-re@-6 {{no matching function for call to 'add<1, 2>{{.}}int{{.}}'}}
+// expected-error-re@-7 {{wrong number of template arguments {{.}}2, should be 1{{.}}}}
+// expected-error@-7 {{macro 'nothing' has not been declared}}

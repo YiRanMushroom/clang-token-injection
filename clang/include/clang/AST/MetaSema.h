@@ -28,6 +28,7 @@
 #ifndef LLVM_CLANG_AST_METASEMA_H
 #define LLVM_CLANG_AST_METASEMA_H
 
+#include "clang/AST/Reflection.h"
 #include "clang/AST/TemplateBase.h"
 #include "clang/AST/Type.h"
 #include "clang/Basic/SourceLocation.h"
@@ -42,6 +43,7 @@ class APValue;
 class Attr;
 class AttributeCommonInfo;
 class ClassTemplateDecl;
+class ClassTemplateSpecializationDecl;
 class ConceptDecl;
 class CXXBasePath;
 class CXXRecordDecl;
@@ -117,6 +119,14 @@ public:
 
   /// Returns true if the constraints of \p FD are satisfied.
   virtual bool hasSatisfiedConstraints(FunctionDecl *FD) = 0;
+
+  /// The definition the class template specialization \p Spec would be
+  /// instantiated from now (the most specialized matching partial
+  /// specialization, else the primary template), without instantiating it;
+  /// null for an explicit specialization.
+  virtual CXXRecordDecl *
+  findInstantiationPattern(SourceLocation Loc,
+                           ClassTemplateSpecializationDecl *Spec) = 0;
 
   //===--------------------------------------------------------------------===//
   // G4: access
@@ -219,6 +229,13 @@ public:
   /// -ftoken-reflections.
   virtual const TokenRecorder *getTokenRecorder() = 0;
 
+  /// The same buffer for what is not a token reflection: the tokens of the
+  /// translation unit after preprocessing, kept under -ftoken-injection
+  /// (std::meta::source_text_of of tokens that went through the
+  /// preprocessor, as the GCC implementation's main token buffer). Null
+  /// without token injection.
+  virtual const TokenRecorder *getTranslationUnitTokens() = 0;
+
   /// Substitutes the template arguments of the class \p Spec (a class
   /// template specialization, or a member class of one) into \p T, a type
   /// written in the definition \p Spec is instantiated from, and appends the
@@ -229,6 +246,61 @@ public:
                                             const CXXRecordDecl *Spec,
                                             bool Expand, SourceLocation Loc,
                                             SmallVectorImpl<QualType> &Out) = 0;
+
+  //===--------------------------------------------------------------------===//
+  // NAT-INVOKE: calls built from reflections
+  //===--------------------------------------------------------------------===//
+
+  /// One argument of buildInvocation.
+  struct InvokeArgument {
+    enum Kind {
+      /// E: an expression of the program (a constant, a string literal, an
+      /// access context; for the compile-time invoke an object of the
+      /// evaluation).
+      Expression,
+      /// R: the reflection, or the value it reflects (see buildInvocation).
+      Reflection,
+      /// Rs: an array of reflections (a compound literal info[N], a range of
+      /// info).
+      ReflectionArray,
+    };
+    Kind K = Expression;
+    Expr *E = nullptr;
+    ReflectionValue R;
+    ArrayRef<ReflectionValue> Rs;
+  };
+
+  /// Why buildInvocation failed.
+  struct InvokeFailure {
+    enum Kind {
+      /// No candidate is viable (deduction or conversion failed).
+      NoMatch,
+      /// The reflection argument Arg had to be passed as a value, and it is
+      /// not one of a value, object, variable or enumerator.
+      NotAValue,
+    };
+    Kind K = NoMatch;
+    unsigned Arg = 0;
+  };
+
+  /// Builds the call of the overload set \p Callees (functions, static member
+  /// functions, function templates and their specializations) with \p Args
+  /// at \p Loc as written in source: overload resolution, deduction and
+  /// conversions, failures without diagnostics; an immediate invocation is
+  /// not evaluated (the caller evaluates the call). A Reflection argument at
+  /// position I is the reflection if every candidate with a parameter I has
+  /// type std::meta::info there (references and cv removed), the value it
+  /// reflects ([: r :]) if every one has another non-dependent type, and
+  /// otherwise (a dependent type, a pack, the ellipsis, candidates that
+  /// disagree) the value for a value or object reflection and the reflection
+  /// for any other: the GCC implementation's rule. If a callee is an implicit
+  /// object member function, the first argument (an Expression) is the object
+  /// and the others are the arguments of the call (object.f(args...)).
+  /// Null after a failure.
+  virtual Expr *buildInvocation(ArrayRef<NamedDecl *> Callees,
+                                ArrayRef<InvokeArgument> Args,
+                                SourceLocation Loc,
+                                InvokeFailure &Failure) = 0;
 };
 
 } // namespace clang

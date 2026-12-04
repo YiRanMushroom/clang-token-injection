@@ -5,7 +5,7 @@
 // DG2LIT-MANUAL: dg-final scan-not-hidden (dump/assembler scan)
 // DG2LIT-MANUAL: dg-final scan-hidden (dump/assembler scan)
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -O2 -Xclang -fvisibility=hidden -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -O2 -Xclang -fvisibility=hidden -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // Attributes from decorator macros that must hold when optimizing, with
 // -fvisibility=hidden: used keeps unreferenced internal functions and

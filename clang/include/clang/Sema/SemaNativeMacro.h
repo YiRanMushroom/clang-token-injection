@@ -22,6 +22,7 @@
 #ifndef LLVM_CLANG_SEMA_SEMANATIVEMACRO_H
 #define LLVM_CLANG_SEMA_SEMANATIVEMACRO_H
 
+#include "clang/AST/TokenInjectionSema.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/SourceLocation.h"
@@ -41,26 +42,6 @@ class FunctionDecl;
 class Preprocessor;
 class TokenSequence;
 
-/// The interface of a native function, by its declared signature.
-enum class NativeInterface {
-  None,
-  /// std::meta::native_result fn(const char *) (or tin_result).
-  Text,
-  /// tin_result fn(const tin_api *, tin_seq, tin_seq *).
-  Structured,
-};
-
-/// The interface \p FD has, as the GCC implementation decides it: the result
-/// type is std::meta::native_result or ::tin_result, and the parameters are
-/// (const char *) or (const ::tin_api *, uint32, uint32 *).
-NativeInterface getNativeInterface(const FunctionDecl *FD);
-
-/// Lexes \p Text (no preprocessing) into \p Out: identifiers are looked up
-/// (keywords get their kind), literals point into a buffer the
-/// SourceManager owns. \p Name names the buffer.
-void lexNativeText(Preprocessor &PP, StringRef Text, StringRef Name,
-                   SmallVectorImpl<Token> &Out);
-
 class NativeMacroSession {
 public:
   NativeMacroSession(Preprocessor &PP, ASTContext &Ctx, SourceLocation CallLoc);
@@ -68,16 +49,30 @@ public:
   NativeMacroSession(const NativeMacroSession &) = delete;
   NativeMacroSession &operator=(const NativeMacroSession &) = delete;
 
-  /// Calls the structured native function \p Fn with \p Args. True and the
-  /// sequence it built in \p Result on success; false with the message in
-  /// \p Message: the first misuse of a handle during the call (which fails
-  /// the call even if the function returned ok), else the function's own
-  /// (ok == 0), else the message of the first error reported during the
-  /// call (error_at, or any other error of the compiler), which fails the
-  /// call as well. The diagnostics of the call are held while it runs
-  /// (DiagnosticCheckpoint) and reported before this returns.
-  bool callStructured(void *Fn, const TokenSequence *Args,
-                      const TokenSequence *&Result, std::string &Message);
+  /// How a structured call ended (callStructured), as in the GCC
+  /// implementation.
+  enum class Outcome {
+    /// Result is the sequence the function built (the empty one for the
+    /// result handle 0).
+    Success,
+    /// Message is the failure to throw: the function's own (ok == 0; "the
+    /// native function reported a failure" without one), else the message
+    /// of the first error reported during the call (error_at, or any other
+    /// error of the compiler).
+    Failure,
+    /// The function used an invalid handle; Message describes the first one.
+    /// An error of the program, whatever the function returned.
+    InvalidHandle,
+    /// The function returned ok with a result handle that is not a sequence;
+    /// Message is the handle.
+    BadResult,
+  };
+
+  /// Calls the structured native function \p Fn with \p Args. The
+  /// diagnostics of the call are held while it runs (DiagnosticCheckpoint)
+  /// and reported before this returns.
+  Outcome callStructured(void *Fn, const TokenSequence *Args,
+                         const TokenSequence *&Result, std::string &Message);
 
   /// The table every structured native function gets.
   static const tin_api *api();
@@ -86,16 +81,20 @@ public:
   static NativeMacroSession &current();
 
   // The implementation of the callbacks (SemaNativeMacroSession.cpp).
-  enum class Kind : uint8_t { Sequence, Token, Info };
+  enum class Kind : uint8_t { Sequence, Token, Info, Array };
   uint32_t addSequence(const TokenSequence *Seq);
   uint32_t addToken(const Token &Tok);
+  /// The handle of \p R: one per reflection within a call (equal
+  /// reflections get the same handle, as in the GCC implementation).
+  uint32_t addInfo(ReflectionValue R);
+  uint32_t addArray(std::vector<ReflectionValue> Infos);
+  std::vector<ReflectionValue> *array(uint32_t H, const char *Fn);
   /// The entry behind \p H if it has that kind; null after recording the
   /// misuse in the callback \p Fn. The pointer is valid until the next
   /// handle is made.
   const TokenSequence **sequence(uint32_t H, const char *Fn);
   const Token *token(uint32_t H, const char *Fn);
-  /// Records the misuse of \p H as a reflection (none crosses yet); false.
-  bool info(uint32_t H, const char *Fn);
+  const ReflectionValue *info(uint32_t H, const char *Fn);
   /// A NUL-terminated copy of \p S that lives until the call returns.
   const char *ownString(StringRef S);
   /// Records a failure with the meaning of std::meta (the call goes on);
@@ -105,15 +104,20 @@ public:
   /// returns); returns false.
   bool failMisuse(const Twine &Why);
   /// error_at, warning_at, note_at: reports \p Msg with \p Level at the
-  /// token \p T, where it was written; a token without a place in the
-  /// source (made by seq_append_text) at the call. False for a misused
-  /// handle.
+  /// token \p T where it was written in a source file, otherwise (a token
+  /// made by seq_append_text, tokenize, a bound token) at the call. False for
+  /// a misused handle.
   bool diagnoseAt(uint32_t T, const char *Msg, DiagnosticsEngine::Level Level,
                   const char *Fn);
   const char *lastError() const {
     return LastError ? LastError->c_str() : nullptr;
   }
   Preprocessor &getPreprocessor() { return PP; }
+  SourceLocation getCallLoc() const { return CallLoc; }
+  /// What answers the reflection questions: the evaluation of the
+  /// native_call; null for a call without one (the test builtins).
+  void setQueries(NativeReflectionQueries *Q) { Queries = Q; }
+  NativeReflectionQueries *getQueries() const { return Queries; }
   ASTContext &getASTContext() { return Ctx; }
 
 private:
@@ -123,6 +127,10 @@ private:
     const TokenSequence *Seq = nullptr;
     /// Token.
     Token Tok;
+    /// Info.
+    ReflectionValue Info;
+    /// Array.
+    std::vector<ReflectionValue> Infos;
   };
 
   Preprocessor &PP;
@@ -134,6 +142,7 @@ private:
   llvm::BumpPtrAllocator Strings;
   std::optional<std::string> LastError;
   std::optional<std::string> Misuse;
+  NativeReflectionQueries *Queries = nullptr;
 };
 
 } // namespace clang

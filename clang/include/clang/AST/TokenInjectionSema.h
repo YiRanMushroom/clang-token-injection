@@ -15,9 +15,15 @@
 #ifndef LLVM_CLANG_AST_TOKENINJECTIONSEMA_H
 #define LLVM_CLANG_AST_TOKENINJECTIONSEMA_H
 
+#include "clang/AST/Reflection.h"
+#include "clang/AST/SemaProxy.h"
+#include "clang/Basic/LLVM.h"
 #include "clang/Basic/SourceLocation.h"
+#include "llvm/ADT/StringRef.h"
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace clang {
 
@@ -25,7 +31,128 @@ class ConstevalBlockDecl;
 class CXXRecordDecl;
 class Decl;
 class Expr;
+class FunctionDecl;
+class TokenInjectionDump;
 class TokenSequence;
+
+/// The interface of a native metafunction (std::meta::native_call), chosen by
+/// its declared signature, as in the GCC implementation.
+enum class NativeInterface {
+  /// Neither signature.
+  None,
+  /// The text interface: R fn(const char *).
+  Text,
+  /// The structured interface of <token_injection_native.h>:
+  /// R fn(const tin_api *, U, U *).
+  Structured,
+};
+
+/// The interface \p FD has. R is std::meta::native_result or a class
+/// tin_result of the global namespace (either for either interface), tin_api
+/// a class of the global namespace, U a 32-bit unsigned integer type and the
+/// first pointer to const. Defined in clang/lib/AST/Meta/MetaNative.cpp.
+NativeInterface getNativeInterface(const FunctionDecl *FD);
+
+/// The outcome of one call of a native metafunction
+/// (TokenInjectionSema::nativeCall).
+struct NativeCallResult {
+  enum Kind {
+    /// An error has been reported at the call (no library, the library
+    /// cannot be loaded, the function is not defined in it, it used an
+    /// invalid handle). The program is ill-formed; the call gives the empty
+    /// sequence.
+    Error,
+    /// The function reported a failure: String is the message, thrown as
+    /// std::meta::exception.
+    Failure,
+    /// The text interface returned String, to be lexed like tokenize.
+    Text,
+    /// The structured interface built Seq.
+    Tokens,
+  };
+  Kind K = Error;
+  std::string String;
+  const TokenSequence *Seq = nullptr;
+};
+
+/// A reflection question native code asks during a structured call (the
+/// reflection functions of tin_api, NAT-REFL), answered with the semantics of
+/// the std::meta function of that name; the member queries with unchecked
+/// access.
+enum class NativeQuery {
+  HasIdentifier,
+  IsType,
+  /// A non-union class type (false for what is not a type).
+  IsClassType,
+  IsNamespace,
+  IsFunction,
+  IsVariable,
+  IsNonstaticDataMember,
+  IsClassMember,
+  TypeOf,
+  ParentOf,
+  Dealias,
+  IdentifierOf,
+  DisplayStringOf,
+  MembersOf,
+  NonstaticDataMembersOf,
+};
+
+/// The answer to a NativeQuery.
+struct NativeQueryResult {
+  /// False if the precondition of the std::meta function does not hold:
+  /// Error says why, as the GCC implementation words it ("reflection does
+  /// not have a type"); nothing is thrown or reported.
+  bool Ok = false;
+  std::string Error;
+  /// The predicates.
+  bool Bool = false;
+  /// type_of, parent_of, dealias.
+  ReflectionValue Info;
+  /// identifier_of, display_string_of.
+  std::string String;
+  /// members_of, nonstatic_data_members_of.
+  std::vector<ReflectionValue> Infos;
+};
+
+/// A value passed to or returned by invoke and invoke_info of the structured
+/// interface (tin_value, NAT-INVOKE).
+struct NativeValue {
+  enum Kind { None, Info, Int, UInt, Double, Bool, String, Array, Access };
+  Kind K = None;
+  /// Info.
+  ReflectionValue R;
+  /// Int, Bool (0 or 1), Access (TIN_ACCESS_*).
+  int64_t I = 0;
+  /// UInt.
+  uint64_t U = 0;
+  /// Double.
+  double D = 0;
+  /// String; IsNull for a null pointer result.
+  std::string S;
+  bool IsNull = false;
+  /// Array.
+  std::vector<ReflectionValue> Infos;
+};
+
+/// The evaluation that runs a std::meta::native_call, answering the
+/// reflection questions of the native function while it runs
+/// (clang/lib/AST/Meta/MetaNative.cpp).
+class NativeReflectionQueries {
+public:
+  virtual ~NativeReflectionQueries() = default;
+  virtual NativeQueryResult query(NativeQuery Q, ReflectionValue R) = 0;
+
+  /// invoke_info (\p Fn, the function to call) or, with a null \p Fn, the
+  /// by-name invoke of std::meta::\p Name (and "lookup"): builds the call
+  /// (MetaSema::buildInvocation), evaluates it as an evaluation nested in
+  /// this one, and converts the result, as the GCC implementation. False with
+  /// the whole message in \p Error ("invoke_info: f: no overload matches
+  /// ...").
+  virtual bool invoke(const ReflectionValue *Fn, StringRef Name,
+                      ArrayRef<NativeValue> Args, NativeValue &Out,
+                      std::string &Error) = 0;
+};
 
 /// Effects requested by the constant evaluator, and services for builtins.
 ///
@@ -67,12 +194,13 @@ public:
   /// \name Injection (T1-INJECT)
   ///@{
 
-  /// queue_injection: the tokens \p Seq are parsed right after the consteval
-  /// block \p Block, whose evaluation this is: as declarations of \p Target
-  /// (a namespace, or a class: the decorator case) or, if \p Target is null,
-  /// as if they followed the block. \p Site is the call of the <meta>
-  /// function. The entry is dropped if the evaluation fails.
-  virtual void queueInjection(const ConstevalBlockDecl *Block, Decl *Target,
+  /// queue_injection: the tokens \p Seq are parsed right after the
+  /// evaluation \p Source: as declarations of \p Target (a namespace, or a
+  /// class: the decorator case) or, if \p Target is null, as if they followed
+  /// the consteval block (from a decorator: as define_outside). \p Site is
+  /// the call of the <meta> function. The entry is dropped if the evaluation
+  /// fails.
+  virtual void queueInjection(InjectionSource Source, Decl *Target,
                               const TokenSequence *Seq, SourceRange Site) = 0;
 
   /// immediate_injection: the tokens \p Seq are parsed now, where the
@@ -95,6 +223,36 @@ public:
   virtual std::optional<int64_t> macroCallQuery(int64_t Op) = 0;
 
   ///@}
+
+  /// \name Native metafunctions (std::meta::native_call, NAT-CALL)
+  ///@{
+
+  /// Whether std::meta::native_call is available: with -fnative-call
+  /// (implied by -fnative-macro-lib= and -fnative-macro-path=), or once a
+  /// native macro library is loaded (an imported module loads them).
+  virtual bool nativeCallsEnabled() = 0;
+
+  /// Calls the native function \p Fn, whose interface is \p I (not None),
+  /// for a call at \p Loc: the text interface with \p Text, the structured
+  /// one with \p Args, whose reflection questions \p Queries answers. Loads
+  /// the -fnative-macro-lib= libraries the first time. Not undone: native
+  /// code has run.
+  virtual NativeCallResult nativeCall(const FunctionDecl *Fn,
+                                      NativeInterface I,
+                                      const TokenSequence *Args,
+                                      StringRef Text, SourceLocation Loc,
+                                      NativeReflectionQueries &Queries) = 0;
+
+  /// std::meta::require_native_library: loads the native macro library
+  /// \p Name now and records the requirement for the module file or PCH this
+  /// translation unit writes. False after an error at \p Loc.
+  virtual bool requireNativeLibrary(StringRef Name, SourceLocation Loc) = 0;
+
+  ///@}
+
+  /// The expansion log (-fdump-lang-injection), or null when it is off: the
+  /// builtins write their records into it.
+  virtual TokenInjectionDump *getInjectionDump() { return nullptr; }
 
   /// \name Frames of nested evaluations
   ///

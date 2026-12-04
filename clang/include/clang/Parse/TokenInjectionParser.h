@@ -25,6 +25,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include <utility>
 
 namespace clang {
 
@@ -48,6 +49,10 @@ public:
   void InjectAtConstevalBlock(const ConstevalBlockDecl *Block,
                               const TokenSequence *Seq,
                               SourceRange Site) override;
+  void InjectAtInstantiation(Decl *Target, const TokenSequence *Seq,
+                             SourceRange Site, const InjectionSite &At,
+                             AccessSpecifier &Access,
+                             SmallVectorImpl<Stmt *> &Stmts) override;
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
                                SourceLocation InjectionLoc) override;
@@ -131,18 +136,21 @@ public:
   /// After a consteval block \p D has been parsed.
   void onAfterConstevalBlock(Decl *D);
 
-  /// The end of the member-specification of the class \p TagDecl, before
-  /// ActOnFinishCXXMemberSpecification.
-  void onMemberSpecificationEnd(Decl *TagDecl);
-
-  /// A function definition \p FnDecl, before its body is parsed.
+  /// A function definition \p FnDecl, before its body is parsed (after its
+  /// late-parsed attributes): the decorators of the declaration, if they are
+  /// pending, are taken and run on the function (T4-DEC).
   void onFunctionBodyStart(Decl *FnDecl);
 
-  /// An init-declarator \p D, before its initializer is parsed.
+  /// An init-declarator \p D, before its initializer is parsed (or found
+  /// absent): if \p D is a variable (or the variable of a variable
+  /// template), the pending decorators of the declaration are taken and run
+  /// on it (T4-DEC).
   void onInitializerStart(Decl *D);
 
-  /// A decorator '@' before a declaration.
-  bool onDecoratorStart();
+  /// The declarator after the comma at \p CommaLoc in a simple-declaration
+  /// or member-declaration: an error if the declaration is decorated (a
+  /// decorated declaration declares a single entity; T4-DEC).
+  void onSecondDeclarator(SourceLocation CommaLoc);
 
   /// The '}' of the class \p TagDecl. Returns true when the class's
   /// completion is deferred (the class becomes pending).
@@ -155,6 +163,114 @@ public:
   /// member initializers and member function bodies are cached.
   void onTokensOf(TokenRecorder::Part Part, Decl *D, SourceLocation First);
 
+  ///@}
+
+  /// \name Decorators (T4-DEC, ParseDecorator.cpp)
+  /// '@d1 @d2 ... declaration' under -fdecorators. A site that may begin a
+  /// declaration constructs a DecoratedDeclaration when atDecorator(); the
+  /// decorators are then pending for that declaration, which is parsed as
+  /// usual. The first hook that applies takes them and runs them on the
+  /// entity while it is open (a class-specifier at its '}', a function
+  /// definition before its body, a variable before its initializer); if none
+  /// did, they run when the declaration ends, on the entity it added to its
+  /// scope. Constructs inside the declaration that are not part of it
+  /// (compound statements, class and namespace bodies) hide them.
+  ///@{
+
+  /// The grammar positions where decorators are recognized.
+  enum class DecoratorSite {
+    Namespace,         ///< ParseExternalDeclaration
+    Member,            ///< ParseCXXClassMemberDeclaration
+    Block,             ///< ParseStatementOrDeclarationAfterAttributes
+    AfterTemplateHead, ///< ParseDeclarationAfterTemplate
+  };
+
+  /// Whether the current token begins decorators.
+  bool atDecorator() const {
+    return P.Tok.is(tok::at) && P.getLangOpts().Decorators;
+  }
+
+  /// One decorated declaration being parsed.
+  class DecoratedDeclaration {
+  public:
+    /// Parses the decorators at the current '@' and the attribute-specifiers
+    /// after them, which join \p Attrs (attributes may be written before or
+    /// after the decorators).
+    DecoratedDeclaration(TokenInjectionParser &TIP, DecoratorSite Site,
+                         ParsedAttributes &Attrs);
+    /// The end of the declaration: runs the decorators if no hook took them,
+    /// on the entity the declaration added to its scope.
+    ~DecoratedDeclaration();
+    DecoratedDeclaration(const DecoratedDeclaration &) = delete;
+    DecoratedDeclaration &operator=(const DecoratedDeclaration &) = delete;
+
+  private:
+    friend class TokenInjectionParser;
+    TokenInjectionParser &TIP;
+    /// The pending declaration this one hides while it is parsed.
+    DecoratedDeclaration *Prev;
+    DecoratorSite Site;
+    /// The location of the first '@'.
+    SourceLocation AtLoc;
+    /// The decorators (callables, and a decorator macro as two entries, see
+    /// TIDecorators), in the order written.
+    SmallVector<Expr *, 2> Decorators;
+    /// Written after a template-head or in a templated entity: they run on
+    /// each specialization (T4-SPEC).
+    bool PerSpecialization = false;
+    /// The entity a hook took the decorators for, if any.
+    Decl *Taken = nullptr;
+    /// The lexical context of the declaration and its last declaration before
+    /// it, to find what the declaration added.
+    DeclContext *Context = nullptr;
+    Decl *LastBefore = nullptr;
+    /// The second declarator was diagnosed.
+    bool DiagnosedSecondDeclarator = false;
+    /// The number of errors before the declaration: "must be followed by a
+    /// declaration" only if parsing it gave none.
+    unsigned ErrorsBefore = 0;
+  };
+
+  /// Hides the pending decorated declaration while a construct inside it
+  /// that is not part of it is parsed (a compound statement, a namespace
+  /// body).
+  class HideDecorators {
+  public:
+    explicit HideDecorators(TokenInjectionParser &TIP)
+        : TIP(TIP), Saved(std::exchange(TIP.PendingDecorated, nullptr)) {}
+    ~HideDecorators() { TIP.PendingDecorated = Saved; }
+    HideDecorators(const HideDecorators &) = delete;
+    HideDecorators &operator=(const HideDecorators &) = delete;
+
+  private:
+    TokenInjectionParser &TIP;
+    DecoratedDeclaration *Saved;
+  };
+
+  /// The member-specification of the class \p TagDecl, from
+  /// ActOnStartCXXMemberDeclarations to the end of ParseCXXMemberSpecification:
+  /// takes the pending decorators (the class-specifier is the declaration's)
+  /// and hides them for the member-specification.
+  class ClassBody {
+  public:
+    ClassBody(TokenInjectionParser &TIP, Decl *TagDecl);
+    /// Restores the pending decorators of the enclosing declaration. (The
+    /// outermost class parses what waits for it after leaving its scope.)
+    ~ClassBody();
+    ClassBody(const ClassBody &) = delete;
+    ClassBody &operator=(const ClassBody &) = delete;
+
+    /// The '}', before ActOnFinishCXXMemberSpecification, with the access
+    /// \p AS in effect: runs the decorators taken for the class.
+    void end(AccessSpecifier AS);
+
+  private:
+    TokenInjectionParser &TIP;
+    Decl *TagDecl;
+    DecoratedDeclaration *Saved;
+    /// The decorated declaration whose decorators the class took.
+    DecoratedDeclaration *Took = nullptr;
+  };
   ///@}
 
   /// Registers, for one member-declaration of the class \p TagDecl
@@ -228,6 +344,16 @@ public:
   /// at \p OpLoc (ParseTokenSequence.cpp).
   ExprResult ParseTokenSequenceLiteral(SourceLocation OpLoc);
 
+  /// The hiding marker (T2-HIDE): under -ftoken-injection, 'new' followed
+  /// by an identifier where a declarator-id may follow marks that
+  /// declarator-id. The callers (the declarator parsers and their tentative
+  /// twin) consume it just before the declarator-id; whether a statement is a
+  /// declaration is decided as without the marker.
+  bool atHidingMarker() const {
+    return P.getLangOpts().TokenInjection && P.Tok.is(tok::kw_new) &&
+           P.NextToken().is(tok::identifier);
+  }
+
   /// The grammar positions of the macro-call splice sites. An expansion is
   /// spliced like a C macro everywhere (GCC); the position decides the ';'
   /// rule and what an erroneous call leaves behind.
@@ -261,6 +387,20 @@ public:
            spliceMacroCall(Site);
   }
 
+  /// The start of a decl-specifier-seq in the context \p DSC
+  /// (ParseDeclarationSpecifiers, before anything is parsed): a declaration
+  /// of an expression or operator macro (-fproc-macro, T2-OPER),
+  /// 'friend_opt consteval name ! ( parameter-list ) = impl ;' or
+  /// 'friend_opt consteval operator-function-id ( parameter-list ) = impl ;',
+  /// is rewritten in the token stream to 'friend_opt consteval decltype(auto)
+  /// name ( parameter-list ) ;' (a leading 'this' dropped; 'friend' added at
+  /// class scope); impl is parsed as the operand of '^^' and recorded with
+  /// the form in \p DS (DeclSpec::setTIMacro) (ParseMacroCall.cpp).
+  void onDeclSpecifiersStart(DeclSpec &DS, Parser::DeclSpecContext DSC) {
+    if (ReceiverSitesActive && P.Tok.isOneOf(tok::kw_consteval, tok::kw_friend))
+      rewriteMacroDeclaration(DS, DSC);
+  }
+
 private:
   /// Makes \p Toks, tokens of a token sequence about to be parsed (already
   /// relocated to the injection site), what the parser reads: each value or
@@ -276,6 +416,25 @@ private:
   /// The parser of one raw-token macro call, plain or with a receiver, and
   /// its splice (ParseMacroCall.cpp).
   class MacroCallParser;
+
+  /// See onDeclSpecifiersStart() (ParseMacroCall.cpp).
+  void rewriteMacroDeclaration(DeclSpec &DS, Parser::DeclSpecContext DSC);
+
+  /// The bracketed arguments of a macro call (also of a decorator macro),
+  /// from the opening bracket, the current token, on: appends the tokens
+  /// up to the matching closing bracket, which becomes the current token,
+  /// to \p Args. (), [] and {} must balance: returns false after a
+  /// mismatched bracket (diagnosed). An argument that is not closed takes
+  /// the rest of the input (diagnosed, \p Unterminated); the end of the
+  /// input is then the current token (ParseMacroCall.cpp).
+  bool parseMacroArguments(SmallVectorImpl<Token> &Args, bool &Unterminated);
+
+  /// Parses \p Toks where the parser is (its scope and Sema state), as one
+  /// expression into \p One, or as an expression-list (possibly empty) into
+  /// \p List if it is not null; the tokens must be used up. Returns false
+  /// after an error (ParseMacroCall.cpp).
+  bool parseInPlace(ArrayRef<Token> Toks, SourceLocation Loc, ExprResult *One,
+                    SmallVectorImpl<Expr *> *List);
 
   /// The call that onExpressionStatement() has chosen as the statement macro
   /// (ParseMacroCall.cpp).
@@ -329,6 +488,8 @@ private:
                            const InjectionContext &Ctx, InjectedResult &Result);
   void parseExpressionList(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                            const InjectionContext &Ctx, InjectedResult &Result);
+  void parseDecorators(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                       const InjectionContext &Ctx, InjectedResult &Result);
 
   /// Parses \p Seq, injected at \p Site, as what the consteval block
   /// \p Block (which has just been parsed, or is being evaluated) injects:
@@ -336,6 +497,14 @@ private:
   /// block (T1-INJECT).
   void injectAtBlock(const ConstevalBlockDecl *Block, Decl *Target,
                      const TokenSequence *Seq, SourceRange Site);
+
+  /// The start of every injection of \p Seq at \p Site: returns false if
+  /// there is nothing more to do (\p Seq is empty, or \p Target is a
+  /// namespace, whose declarations the tokens are and have been parsed, or a
+  /// class, which has been diagnosed); otherwise \p Toks are the tokens,
+  /// relocated to the site.
+  bool beginInjection(Decl *Target, const TokenSequence *Seq,
+                      SourceRange Site, SmallVectorImpl<Token> &Toks);
 
   /// The innermost member-declaration of \p RD being parsed, if any.
   MemberAccessScope *findMemberAccess(const CXXRecordDecl *RD) const;
@@ -362,7 +531,9 @@ private:
 
   /// A raw-token macro call [::] nested-name-specifier_opt name!(...),
   /// name![...] or name!{...} (-fproc-macro, T2-CALL): evaluated through
-  /// SemaTokenInjection::ActOnMacroCall and spliced. At the start of a
+  /// SemaTokenInjection::ActOnMacroCall and spliced; name! without a bracket
+  /// is name!() if the name is a macro's, and a token sequence variable
+  /// name! is replaced by its value (T2-BRACKETLESS). At the start of a
   /// statement, declaration or member-declaration a ';' right after the call
   /// goes with it if the expansion ends with ';'. An erroneous call becomes an
   /// invalid expression where one can stand, and nothing elsewhere.
@@ -429,10 +600,36 @@ private:
 
   /// The innermost member-declaration being parsed, if any.
   MemberAccessScope *InnermostMemberAccess = nullptr;
+
+  /// \name Decorators (ParseDecorator.cpp)
+  ///@{
+  /// The decorated declaration being parsed whose decorators are visible.
+  DecoratedDeclaration *PendingDecorated = nullptr;
+  /// Parses one decorator, the current token being its '@', and appends it
+  /// to \p Out: one entry, or two for a decorator macro (its function and
+  /// a token sequence literal of its arguments, see TIDecorators). Returns
+  /// false after an error (the decorator is skipped).
+  bool parseDecorator(SmallVectorImpl<Expr *> &Out);
+  /// The rest of a decorator macro whose name \p Callee (the name at
+  /// \p NameLoc) has been parsed: the optional '!' and the bracketed
+  /// arguments (none: empty), appended to \p Out with \p Callee.
+  bool parseDecoratorMacro(Expr *Callee, SourceLocation NameLoc,
+                           SmallVectorImpl<Expr *> &Out);
+  /// Takes the pending decorators for \p Entity and runs them.
+  void takeAndRunDecorators(DecoratedDeclaration &D, Decl *Entity);
+  /// The entity, if any, that the declaration \p D added to its scope.
+  Decl *findDecoratedEntity(const DecoratedDeclaration &D) const;
+  ///@}
   /// The consteval block at block scope whose queue has just been drained,
   /// and the statements it produced, for onStatementEnd.
   Decl *DrainedBlock = nullptr;
   SmallVector<Stmt *, 8> DrainedStmts;
+  /// The consteval block in a function template (a dependent function
+  /// context) that has just been parsed, and the site at it, for
+  /// onStatementEnd: its statement becomes the placeholder of what it
+  /// injects at instantiation (T3-INST).
+  Decl *PlaceholderBlock = nullptr;
+  InjectionSite PlaceholderSite;
 };
 
 } // namespace clang

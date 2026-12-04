@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/has-definition.C by dg2lit.py
-// XFAIL: *
-// clang: needs std::meta::has_definition (T4-QUERY).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // std::meta::has_definition: whether a definition of a function is
@@ -55,8 +53,8 @@ consteval bool ctors() {
 static_assert(ctors());
 consteval { (void) function_body_of(^^S::in); }
 // Defaulted and deleted functions have a definition but no body.
-consteval { (void) function_body_of(^^f3); }	// expected-error {{function has no body written in this translation unit}}
+consteval { (void) function_body_of(^^f3); }	// expected-error {{could not evaluate consteval block}} expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'function has no body written in this translation unit'}}
 
 int v;
 static_assert(has_definition(^^v));
-constexpr bool b = has_definition(^^int);	// expected-error {{reflection does not represent an entity that has a definition}}
+constexpr bool b = has_definition(^^int);	// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'reflection does not represent an entity that has a definition'}}

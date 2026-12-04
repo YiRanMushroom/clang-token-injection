@@ -29,17 +29,18 @@ public:
   int c;
 };
 
+// clang: Clang's wording "'b' is a private member of 'S<int>'".
 void use(S<int> s, N n) {
   s.a = 1;
-  s.b = 1;		// expected-error {{private within this context}}
-  S<int>::Tag t;	// expected-error {{private within this context}}
-  s.inj2 = 1;		// expected-error {{private within this context}}
-  S<int>::f();		// expected-error {{private within this context}}
+  s.b = 1;		// expected-error {{is a private member of}}
+  S<int>::Tag t;	// expected-error {{is a private member of}}
+  s.inj2 = 1;		// expected-error {{is a private member of}}
+  S<int>::f();		// expected-error {{is a private member of}}
   s.c = 1;
   s.inj3 = 1;
-  s.d = 1;		// expected-error {{protected within this context}}
+  s.d = 1;		// expected-error {{is a protected member of}}
   s.e = 1;
   n.a = 1;
-  n.b = 1;		// expected-error {{private within this context}}
+  n.b = 1;		// expected-error {{is a private member of}}
   n.c = 1;
 }

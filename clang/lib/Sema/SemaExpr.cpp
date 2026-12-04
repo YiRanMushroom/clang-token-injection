@@ -70,6 +70,7 @@
 #include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/SemaPseudoObject.h"
 #include "clang/Sema/SemaReflection.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -240,6 +241,9 @@ bool Sema::DiagnoseUseOfDecl(NamedDecl *D, ArrayRef<SourceLocation> Locs,
                              ObjCInterfaceDecl *ClassReceiver,
                              bool SkipTrailingRequiresClause) {
   SourceLocation Loc = Locs.front();
+  // An expression or operator macro is only called as a macro (T2-OPER).
+  if (D->hasAttr<TIMacroAttr>() && TokenInjection().diagnoseMacroUse(D, Loc))
+    return true;
   if (getLangOpts().CPlusPlus && isa<FunctionDecl>(D)) {
     // If there were any diagnostics suppressed by template argument deduction,
     // emit them now.
@@ -3455,6 +3459,12 @@ ExprResult Sema::BuildDeclarationNameExpr(
          "Cannot refer unambiguously to a function template");
 
   SourceLocation Loc = NameInfo.getLoc();
+  // Token injection (T3-INST): the name of a non-type template parameter,
+  // bound for tokens parsed at instantiation, is its argument.
+  if (getLangOpts().TokenInjection && SS.isEmpty() && isa<VarDecl>(D))
+    if (std::optional<ExprResult> R =
+            TokenInjection().BuildBoundParameterRef(D, Loc))
+      return *R;
   if (CheckDeclInExpr(*this, Loc, D, AcceptInvalidDecl)) {
     // Recovery from invalid cases (e.g. D is an invalid Decl).
     // We use the dependent type for the RecoveryExpr to prevent bogus follow-up

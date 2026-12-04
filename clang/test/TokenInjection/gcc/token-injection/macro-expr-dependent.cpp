@@ -1,10 +1,10 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-dependent.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// P4380R1 §3.10, project form (macro_expr) — a macro_expr call that depends on a template parameter: the declaration is selected, and the impl evaluated, at instantiation
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
+// P4380R1 §3.10, project form (expression macros) — an expression macro call that depends on a template parameter: the declaration is selected, and the impl evaluated, at instantiation
 // Round 3: the expression macros are declared as consteval name!(params) = impl;
 // (a receiver macro with this before its first parameter); the annotation
-// form [[=std::meta::macro_expr(^^impl)]] is tested by the other macro-expr-* tests.
+// form was removed on 2026-12-04 (macro-expr-annotation-neg.C).
 // PROJECT DESIGN (milestones-r1.md M8): "when the call depends on template
 // parameters, selecting the declaration and expanding are postponed to
 // instantiation (relies on M6's parsing during instantiation)".  This is the

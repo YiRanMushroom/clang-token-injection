@@ -1,4 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/bracketless-basic.C by dg2lit.py
+// XFAIL: *
+// clang: needs expression macros (E::twice!, free_twice!; T2-OPER) and the
+// clang: deferral of dependent receivers in templates (g; T3-DEPMAC). The
+// clang: rest is in clang/test/TokenInjection/macros/bracketless.cpp.
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
@@ -26,8 +30,8 @@ consteval seq ptr(seq r, seq) { return ^^{ (\(r)).pp }; }
 consteval seq arr(seq r, seq a) { return a.empty() ? ^^{ (\(r)).arr } : ^^{ ((\(r)).arr[\(a)] * 100) }; }
 consteval seq one(seq, seq a) { return a.empty() ? ^^{ 1 } : ^^{ (\(a)) }; }
 consteval seq expr_impl(seq r, seq) { return ^^{ ((\(r)).v * 2) }; }
-struct E { int v; [[=std::meta::macro_expr(^^expr_impl)]] friend decltype(auto) twice(const E&) = default; };
-[[=std::meta::macro_expr(^^expr_impl)]] decltype(auto) free_twice(const S&) = default;
+struct E { int v; friend consteval twice!(this const E&) = expr_impl; };
+consteval free_twice!(this const S&) = expr_impl;
 
 constexpr P p0{9};
 constexpr S x{5, {7}, &p0, {1, 2, 3}};

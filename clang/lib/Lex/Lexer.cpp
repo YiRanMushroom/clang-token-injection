@@ -3869,10 +3869,17 @@ bool Lexer::Lex(Token &Result) {
   }
 
   bool isRawLex = isLexingRawMode();
-  (void) isRawLex;
+  // Token injection: the preprocessor follows token sequence literals in the
+  // tokens of the file (Preprocessor::noteLexedToken).
+  Preprocessor *NoteTo = LangOpts.TokenInjection && PP && !isRawLex &&
+                                 !ParsingPreprocessorDirective
+                             ? PP
+                             : nullptr;
   bool returnedToken = LexTokenInternal(Result);
   // (After the LexTokenInternal call, the lexer might be destroyed.)
   assert((returnedToken || !isRawLex) && "Raw lex must succeed");
+  if (NoteTo && returnedToken)
+    NoteTo->noteLexedToken(Result);
   return returnedToken;
 }
 
@@ -4619,6 +4626,9 @@ LexStart:
         }
       }
       return true;
+    } else if (LangOpts.Decorators) {
+      // Decorators '@d declaration' (token injection; never with Objective-C).
+      Kind = tok::at;
     } else
       Kind = tok::unknown;
     break;

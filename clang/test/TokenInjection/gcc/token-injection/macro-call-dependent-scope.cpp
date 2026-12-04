@@ -20,7 +20,7 @@ consteval seq sum_impl(seq, seq a) { return ^^{ (\(a) + 1000) }; }
 struct Lib {
   friend consteval seq lib_macros::one(seq, seq);
   friend consteval seq lib_macros::twice(seq, seq);
-  [[=std::meta::macro_expr(^^sum_impl)]] friend decltype(auto) sum(int) = default;
+  friend consteval sum!(int) = sum_impl;
 };
 struct Derived : Lib { };
 struct Other {

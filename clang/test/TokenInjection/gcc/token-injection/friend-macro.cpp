@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/friend-macro.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
 // expected-no-diagnostics
 // PROJECT DESIGN (milestones-r1.md, user decisions 2026-12-02): macros are
 // declared at namespace scope.  A class associates a macro with itself by a
@@ -29,11 +29,11 @@ namespace other {
 struct V {
   int v;
   friend consteval auto twice(seq, seq) -> seq;
-  [[=std::meta::macro_expr(^^get_impl)]] friend decltype(auto) get(const V&, int) = default;
-  [[=std::meta::macro_expr(^^add_impl)]] friend decltype(auto) operator+(V, V) = default;
+  friend consteval get!(this const V&, int) = get_impl;
+  friend consteval operator+(V, V) = add_impl;
   // With the annotation, operator[] and operator= may be non-members.
-  [[=std::meta::macro_expr(^^idx_impl)]] friend decltype(auto) operator[](const V&, int) = default;
-  [[=std::meta::macro_expr(^^asg_impl)]] friend decltype(auto) operator=(const V&, const char*) = default;
+  friend consteval operator[](const V&, int) = idx_impl;
+  friend consteval operator=(const V&, const char*) = asg_impl;
   // A macro defined before the class is usable anywhere inside it.
   constexpr int in() const { return (*this).twice!(); }
   friend consteval auto k5(seq, seq) -> seq;
@@ -41,8 +41,8 @@ struct V {
 };
 struct D : V { };
 
-[[=std::meta::macro_expr(^^add_impl)]] decltype(auto) ns(int) = default;
-template <class T> [[=std::meta::macro_expr(^^add_impl)]] decltype(auto) nst(T) = default;
+consteval ns!(int) = add_impl;
+template <class T> consteval nst!(T) = add_impl;
 
 constexpr V x{3};
 static_assert(x.twice!() == 6);
@@ -74,8 +74,8 @@ static_assert(tw(V{2}) == 7 && tw(D{2}) == 7);
 template <class T> struct W {
   T v;
   friend consteval auto twice(seq, seq) -> seq;
-  [[=std::meta::macro_expr(^^get_impl)]] friend decltype(auto) get(const W&, int) = default;
-  [[=std::meta::macro_expr(^^idx_impl)]] friend decltype(auto) operator[](const W&, int) = default;
+  friend consteval get!(this const W&, int) = get_impl;
+  friend consteval operator[](const W&, int) = idx_impl;
 };
 constexpr W<int> w{5};
 static_assert(w.twice!() == 10 && w.get!(2) == 7 && w[1] == 7);

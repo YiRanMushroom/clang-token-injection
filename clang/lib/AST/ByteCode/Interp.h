@@ -277,14 +277,25 @@ enum class ArithOp { Add, Sub };
 
 void cleanupAfterFunctionCall(InterpState &S, const Function *Func);
 
+/// Drops what is left on the stack above the current frame when a function
+/// returns. Only a return out of a statement expression (-ftoken-injection,
+/// T2-STMTEXPR-RETURN) leaves anything there: the operands of the enclosing
+/// expressions computed so far.
+inline void discardToFrameOffset(InterpState &S) {
+  assert(S.Stk.size() >= S.Current->getFrameOffset() && "Invalid frame");
+  assert((S.Stk.size() == S.Current->getFrameOffset() ||
+          S.getLangOpts().TokenInjection) &&
+         "Invalid frame");
+  while (S.Stk.size() != S.Current->getFrameOffset())
+    S.Stk.discardSlow();
+}
+
 template <PrimType Name, class T = typename PrimConv<Name>::T>
 PRESERVE_NONE bool Ret(InterpState &S) {
   const T &Ret = S.Stk.pop<T>();
 
   assert(S.Current);
-#ifndef NDEBUG
-  assert(S.Current->getFrameOffset() == S.Stk.size() && "Invalid frame");
-#endif
+  discardToFrameOffset(S);
 
   // This only happens via Context::Run().
   if (S.Current->isBottomFrame())
@@ -298,9 +309,7 @@ PRESERVE_NONE bool Ret(InterpState &S) {
 
 PRESERVE_NONE inline bool RetVoid(InterpState &S) {
   assert(S.Current);
-#ifndef NDEBUG
-  assert(S.Current->getFrameOffset() == S.Stk.size() && "Invalid frame");
-#endif
+  discardToFrameOffset(S);
 
   // This only happens via Context::Run().
   if (S.Current->isBottomFrame())

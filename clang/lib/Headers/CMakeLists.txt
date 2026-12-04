@@ -389,6 +389,7 @@ set(cxx_meta_files
   cxx/__meta/annotations.h
   cxx/__meta/diag.h
   cxx/__meta/tokens.h
+  cxx/__meta/decorators.h
   cxx/__meta/inject.h
   cxx/__meta/token-reflections.h
 )

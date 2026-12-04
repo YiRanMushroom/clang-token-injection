@@ -367,6 +367,27 @@ consteval bool has_c_language_linkage(info __r) {
 /// namespace whose name has linkage; \c false otherwise.
 consteval bool has_linkage(info __r) { return __builtin_meta_has_linkage(__r); }
 
+#if defined(__cpp_impl_token_injection)
+// Token injection extensions (the GCC fork's <meta>).
+
+/// \return \c true if the entity \p __r represents is defined where the call
+/// is evaluated: a function (also deleted or defaulted; a member function
+/// defined in its class from its declaration on), a variable or static data
+/// member (the declaration seen so far is a definition), a class or
+/// enumeration (complete; not while it is being defined), a template or
+/// specialization (the template it would be instantiated from is defined);
+/// aliases, namespaces, concepts, non-static data members and enumerators
+/// always are. Throws for other reflections.
+consteval bool has_definition(info __r) {
+  return __builtin_meta_has_definition(__r);
+}
+
+/// \return \c true if \p __r represents an inline variable, an inline function
+/// (also implicitly inline) or an inline namespace; a variable or function
+/// template by its pattern; \c false otherwise.
+consteval bool is_inline(info __r) { return __builtin_meta_is_inline(__r); }
+#endif
+
 } // namespace meta
 } // namespace std
 

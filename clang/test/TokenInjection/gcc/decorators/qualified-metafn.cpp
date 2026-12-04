@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/qualified-metafn.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // X2 decorators — the expression after @ may be a qualified name; ordinary lookup from the point of the declaration, no ADL
 
 #include <meta>
@@ -46,4 +46,5 @@ static_assert(sizeof(Chain) == 2 * sizeof(int));
 static_assert(sizeof(E) == sizeof(F));
 
 // No ADL: there is no argument written at the call.
-@one_int struct G { };          // expected-error {{not declared}}
+// clang: Clang's wording for the undeclared name.
+@one_int struct G { };          // expected-error {{undeclared identifier 'one_int'}}

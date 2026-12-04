@@ -15,9 +15,14 @@
 #ifndef LLVM_CLANG_SEMA_SEMATOKENINJECTION_H
 #define LLVM_CLANG_SEMA_SEMATOKENINJECTION_H
 
+#include "clang/AST/TemplateBase.h"
 #include "clang/Basic/SourceLocation.h"
+#include "clang/Basic/Specifiers.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBase.h"
+#include "clang/Sema/TokenInjectionHandler.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include <memory>
@@ -25,12 +30,30 @@
 
 namespace clang {
 class NativeMacroLibraries;
+class SemaDecorator;
 class CallExpr;
+class ConstevalBlockDecl;
+class CXXRecordDecl;
+class Decl;
+class DeclContext;
+class InjectedTokensStmt;
+class MultiLevelTemplateArgumentList;
+class NamedDecl;
+class Stmt;
+class VarDecl;
 class CXXScopeSpec;
+class Decl;
+class Declarator;
+class LookupResult;
+class NamedDecl;
 class Expr;
+class FunctionDecl;
 class IdentifierInfo;
+class TIMacroAttr;
 class Scope;
 class Token;
+class TokenInjectionDump;
+struct InjectionSource;
 class TokenSequence;
 class TokenRecorder;
 namespace sema {
@@ -44,6 +67,7 @@ class SemaTokenInjection : public SemaBase {
   ExprResult CheckNativeTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
 
   std::unique_ptr<NativeMacroLibraries> NativeLibs;
+  std::unique_ptr<SemaDecorator> Decorators;
 
 public:
   SemaTokenInjection(Sema &S);
@@ -51,6 +75,9 @@ public:
 
   /// The native macro libraries of this compilation, created on first use.
   NativeMacroLibraries &nativeLibraries();
+
+  /// Decorators (T4-DEC, SemaDecorator.h), created on first use.
+  SemaDecorator &decorators();
 
   /// Checks a call of a token injection builtin (including the test-only
   /// ones); called from Sema::CheckBuiltinFunctionCall after the checks of
@@ -76,6 +103,13 @@ public:
   /// receivers of macro calls (recorded from the creation of Sema on); null
   /// without -ftoken-reflections and -fproc-macro.
   TokenRecorder *getTokenRecorder() const { return Recorder.get(); }
+
+  /// The expansion log (-fdump-lang-injection) and the final class
+  /// definitions (-fdump-lang-class-final); null when the dump is off.
+  TokenInjectionDump *getInjectionDump() const { return InjectionDump.get(); }
+  TokenInjectionDump *getClassFinalDump() const {
+    return ClassFinalDump.get();
+  }
 
   /// Test hooks: lexes the contents of the string literal \p Arg in place, so
   /// that the tokens have the locations of their characters in the source.
@@ -132,19 +166,134 @@ public:
     bool IsArrow = false;
   };
 
+  /// The expansion of a macro call.
+  struct MacroExpansion {
+    /// The tokens; null after a diagnostic.
+    const TokenSequence *Tokens = nullptr;
+    /// A bracketless obj.name! that names a static token_sequence member of
+    /// the class of the object: the tokens replace name! only; the receiver
+    /// and its '.' or '->' stay in front of them (T2-BRACKETLESS).
+    bool KeepsReceiver = false;
+    /// The call selected an expression macro (T2-OPER): the tokens are one
+    /// expression, parsed as a unit in place of the call (the receiver
+    /// included).
+    bool IsExpression = false;
+  };
+
+  /// Parses the argument tokens of a call as an expression-list (possibly
+  /// empty) into its argument; false after an error (diagnosed).
+  using MacroArgumentParser =
+      llvm::function_ref<bool(SmallVectorImpl<Expr *> &)>;
+
   /// The call \p SS \p Name!(...) written at \p Site in the scope \p S, the
   /// name at \p NameLoc: looks up the macro (with a receiver of class type
   /// and no qualifier, the friend macros of its class and its bases first;
   /// then ordinary lookup, where an unqualified name ignores what is not a
   /// function), calls it with the token sequences of \p Receiver (empty
-  /// without one) and \p Args as written, and evaluates the call. Returns the
-  /// expansion, or null after a diagnostic.
-  const TokenSequence *ActOnMacroCall(Scope *S, CXXScopeSpec &SS,
-                                      IdentifierInfo *Name,
-                                      SourceLocation NameLoc,
-                                      const MacroReceiver *Receiver,
-                                      ArrayRef<Token> Args, SourceRange Site);
+  /// without one) and \p Args as written, and evaluates the call. A
+  /// \p Bracketless call name! has no arguments; with a receiver and no
+  /// macro of that name, a static token_sequence member \p Name of the class
+  /// of the object is the expansion. Its tokens are null after a diagnostic.
+  ///
+  /// If the name denotes expression macros (T2-OPER), \p ParseArguments
+  /// parses the arguments, the declaration is selected by overload
+  /// resolution (with the object as the first argument of a receiver call;
+  /// nothing is converted or evaluated), and its implementation is called
+  /// with the same token sequences; the expansion is then one expression.
+  MacroExpansion ActOnMacroCall(Scope *S, CXXScopeSpec &SS,
+                                IdentifierInfo *Name, SourceLocation NameLoc,
+                                const MacroReceiver *Receiver,
+                                ArrayRef<Token> Args, bool Bracketless,
+                                SourceRange Site,
+                                MacroArgumentParser ParseArguments);
 
+  /// What the name of a call \p SS \p Name! denotes, by ordinary lookup (GCC
+  /// cp_parser_seq_var_p, cp_parser_bracketless_macro_p). The expression
+  /// macros (T2-OPER) are one more kind here.
+  enum class MacroNameKind {
+    /// Nothing that makes name! without a bracket a call.
+    None,
+    /// A raw-token macro: name! is name!().
+    RawMacro,
+    /// A variable of type std::meta::token_sequence (in a template, also
+    /// one of a dependent type): name! is replaced by its value, also when
+    /// a bracket follows.
+    SequenceVariable,
+    /// Expression macros (among other functions): name! is name!().
+    ExpressionMacro,
+  };
+
+  /// Classifies the name \p SS \p Name of a call name! in the scope \p S,
+  /// the name at \p NameLoc; \p Var receives the variable of a
+  /// SequenceVariable. Diagnoses nothing.
+  MacroNameKind classifyMacroName(Scope *S, CXXScopeSpec &SS,
+                                  IdentifierInfo *Name, SourceLocation NameLoc,
+                                  VarDecl *&Var);
+
+  /// The value of the token sequence variable \p Var, named \p SS name! at
+  /// \p Site, the name at \p NameLoc; null after a diagnostic (a value that
+  /// depends on a template parameter, or one that is not constant).
+  const TokenSequence *ActOnSequenceVariable(CXXScopeSpec &SS, VarDecl *Var,
+                                             SourceLocation NameLoc,
+                                             SourceRange Site);
+
+  /// Whether \p T is std::meta::token_sequence (cv-qualified or not).
+  bool isTokenSequenceType(QualType T);
+
+  /// The evaluation of a macro call, shared by the macro call forms (raw-token,
+  /// receiver, expression macros) and decorator macros (SemaDecorator):
+  /// \p Call is the built call of the macro named \p Name at \p NameLoc,
+  /// written at \p Site. Its result converts to \p SeqTy (token_sequence) as
+  /// the operand of 'return' would, and is evaluated as a constant expression
+  /// of its own; \p Source is what may queue injections during it (a
+  /// decorator run). Writes the expansion log record \p DumpKind with the
+  /// target \p DumpTarget. Returns the expansion; null after a diagnostic
+  /// (an invalid \p Call has been diagnosed).
+  const TokenSequence *
+  evaluateMacroCall(ExprResult Call, QualType SeqTy, DeclarationName Name,
+                    SourceLocation NameLoc, SourceRange Site,
+                    StringRef DumpKind, StringRef DumpTarget = StringRef(),
+                    const InjectionSource *Source = nullptr);
+
+  ///@}
+
+  /// \name Expression and operator macro declarations (T2-OPER,
+  /// SemaMacroCall.cpp)
+  /// 'consteval name!(params) = impl;' and 'consteval operator@(params) =
+  /// impl;' are rewritten by the parser to 'consteval decltype(auto)
+  /// name(params);' (friend at class scope); the function gets a TIMacroAttr
+  /// with the reflection of impl. The parameters serve overload resolution
+  /// only; the function is never defined, called or odr-used.
+  ///@{
+
+  /// The function \p FD has been declared from a macro declaration of form
+  /// \p Form (TIMacroAttr::MacroForm) whose implementation is \p Impl (null
+  /// after an error): checks the implementation unless it is dependent and
+  /// attaches the attribute (Sema::ActOnFunctionDeclarator).
+  void ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form, Expr *Impl);
+
+  /// Instantiates the macro attribute \p A of a template for \p New
+  /// (Sema::InstantiateAttrs): substitutes and checks the implementation.
+  void instantiateMacroAttr(const MultiLevelTemplateArgumentList &Args,
+                            const TIMacroAttr *A, Decl *New);
+
+  /// The implementation function of the macro \p FD; null if \p FD is no
+  /// macro, or if its implementation is erroneous or dependent.
+  FunctionDecl *getMacroImplementation(const FunctionDecl *FD) const;
+
+  /// A use of \p D at \p Loc other than a macro call (Sema::DiagnoseUseOfDecl):
+  /// diagnoses and returns true if \p D is an expression or operator macro.
+  bool diagnoseMacroUse(const NamedDecl *D, SourceLocation Loc);
+
+  /// The operand \p Found of '^^' at \p CaretCaretLoc: if it names a macro,
+  /// the reflection of its implementation (an error if the name has more
+  /// than one declaration); std::nullopt otherwise.
+  std::optional<ExprResult> reflectMacroName(SourceLocation CaretCaretLoc,
+                                             SourceRange Range,
+                                             const LookupResult &Found);
+  ///@}
+
+  ///@{
   /// Whether the innermost macro call being evaluated is written with '->'
   /// (std::meta::macro_receiver_is_arrow); std::nullopt outside the
   /// evaluation of a macro call.
@@ -153,6 +302,149 @@ public:
       return std::nullopt;
     return MacroCallArrows.back();
   }
+  ///@}
+
+  /// \name Injection at template instantiation (T3-INST,
+  /// SemaTokenInjectionHandler.cpp)
+  /// A consteval block of a template is evaluated once per instantiation,
+  /// and what it injects is parsed there (GCC): members of a class template
+  /// specialization, statements of a function. In a function the block's
+  /// statement is a placeholder (InjectedTokensStmt) that records the names
+  /// visible at the block; template parameters are bound to their arguments
+  /// (architecture.md 5.2, design A).
+  ///@{
+
+  /// Where the tokens that the consteval blocks instantiated in one context
+  /// inject are parsed: a class template specialization (for its member
+  /// walk) or a function (for one placeholder). Scopes nest; the innermost
+  /// one whose context is Sema's current context receives the next block.
+  class InstantiationScope {
+  public:
+    /// The member walk of \p Instantiation, a specialization of the class
+    /// template (or member class) \p Pattern with \p TemplateArgs
+    /// (Sema::InstantiateClassImpl).
+    InstantiationScope(SemaTokenInjection &TI, CXXRecordDecl *Instantiation,
+                       const CXXRecordDecl *Pattern,
+                       const MultiLevelTemplateArgumentList &TemplateArgs);
+    /// One placeholder in the function being instantiated (Sema's current
+    /// context), whose names are bound by \p Site; the statements parsed
+    /// are appended to \p Stmts.
+    InstantiationScope(SemaTokenInjection &TI, InjectionSite Site,
+                       SmallVectorImpl<Stmt *> &Stmts);
+    ~InstantiationScope();
+    InstantiationScope(const InstantiationScope &) = delete;
+    InstantiationScope &operator=(const InstantiationScope &) = delete;
+
+    /// Parses \p Seq, injected at \p Site, into the context (or into the
+    /// namespace \p Target).
+    void inject(Decl *Target, const TokenSequence *Seq, SourceRange Site);
+
+    /// The member walk has instantiated the member \p Member of the pattern
+    /// as \p NewMember (null if it failed): the access an access-specifier
+    /// in injected tokens left in effect applies to the members of the
+    /// pattern up to its next access-specifier (GCC).
+    void noteInstantiatedMember(Decl *Member, Decl *NewMember);
+
+  private:
+    friend class SemaTokenInjection;
+    const InjectionSite &getSite();
+
+    SemaTokenInjection &TI;
+    InstantiationScope *Prev;
+    DeclContext *Context;
+    /// The class: its pattern and arguments, from which the site is made on
+    /// first use.
+    const CXXRecordDecl *Pattern = nullptr;
+    const MultiLevelTemplateArgumentList *TemplateArgs = nullptr;
+    std::optional<InjectionSite> Site;
+    /// The function: where the statements go.
+    SmallVectorImpl<Stmt *> *Stmts = nullptr;
+    /// The class: the access in effect by the pattern's access-specifiers,
+    /// and the access injected tokens left in effect (AS_none: none).
+    AccessSpecifier PatternAccess = AS_none;
+    AccessSpecifier InjectedAccess = AS_none;
+    /// InstantiateConstevalBlock waits for its block / the block.
+    bool AwaitingBlock = false;
+    const ConstevalBlockDecl *Block = nullptr;
+  };
+
+  /// Instantiates a consteval block whose call \p Call has been substituted,
+  /// at \p Loc (TemplateDeclInstantiator::VisitConstevalBlockDecl): builds
+  /// and evaluates it, then parses what it queued, in the innermost
+  /// instantiation scope of Sema's current context.
+  Decl *InstantiateConstevalBlock(SourceLocation Loc, Expr *Call);
+
+  /// The consteval block \p D has been created and is about to be evaluated
+  /// (Sema::BuildConstevalBlockDeclaration).
+  void noteConstevalBlock(const ConstevalBlockDecl *D);
+
+  /// immediate_injection of \p Seq at \p Site from the evaluation of
+  /// \p Block: if \p Block is being instantiated, parses \p Seq into its
+  /// instantiation scope and returns true.
+  bool injectAtInstantiation(const ConstevalBlockDecl *Block,
+                             const TokenSequence *Seq, SourceRange Site);
+
+  /// The name of the template parameter \p Param bound to its argument in
+  /// \p Args, for injected tokens parsed at \p Loc: a type alias for a type
+  /// parameter, for a non-type parameter a name whose use is the argument
+  /// (BuildBoundParameterRef; it is no object), for a template template
+  /// parameter a using-declaration of the argument template. Null if
+  /// \p Param is not bound: its level is not substituted or it is a pack (as
+  /// in GCC).
+  NamedDecl *bindTemplateParameter(const NamedDecl *Param,
+                                   const MultiLevelTemplateArgumentList &Args,
+                                   SourceLocation Loc);
+
+  /// A reference at \p Loc to \p D (Sema::BuildDeclarationNameExpr): if \p D
+  /// is the binding of a non-type template parameter, the argument as an
+  /// expression; std::nullopt otherwise.
+  std::optional<ExprResult> BuildBoundParameterRef(const NamedDecl *D,
+                                                   SourceLocation Loc);
+
+  /// The placeholder for what \p Generator (a consteval block's statement)
+  /// or the fixed tokens \p Tokens (may be null) inject at instantiation,
+  /// parsed with the names of \p Site visible.
+  InjectedTokensStmt *BuildInjectedTokensStmt(const InjectionSite &Site,
+                                              Stmt *Generator,
+                                              const TokenSequence *Tokens,
+                                              SourceRange Range);
+  ///@}
+
+  /// \name The hiding marker (T2-HIDE, SemaTokenInjection.cpp)
+  /// \c new immediately before a declarator-id (\c auto \c new \c v \c =
+  /// \c f(v);) marks a variable, or one structured binding, of a block scope
+  /// of a function body. The marked declaration may redeclare a visible
+  /// variable of the same name (also one of the same scope) and hides it from
+  /// its point of declaration on; while its initializer is parsed, the name
+  /// still denotes the earlier variable. Both are distinct objects. A marked
+  /// declaration that hides nothing is an ordinary declaration.
+  ///@{
+
+  /// Diagnoses the hiding markers of \p D if \p D does not declare a
+  /// variable of a block scope of a function body, and drops them. Called for
+  /// every declarator (Sema::GetTypeForDeclarator), before any declaration is
+  /// built from it.
+  void checkHidingMarkers(Declarator &D);
+
+  /// Whether a marked declaration whose redeclaration lookup found
+  /// \p Previous (not yet filtered for the scope) hides a visible variable:
+  /// then the new declaration is entered into its scope only when its
+  /// initializer is complete (deferHidingDeclaration).
+  bool hidesVisibleVariable(const LookupResult &Previous) const;
+
+  /// Marks the declaration \p New, whose marker is at \p MarkerLoc, and
+  /// drops the variables of its own scope from \p Previous (filtered for the
+  /// scope), which it hides instead of redeclaring them.
+  void markHidingDeclaration(NamedDecl *New, SourceLocation MarkerLoc,
+                             LookupResult &Previous);
+
+  /// Adds \p New to the current context now and to the scope \p S when its
+  /// initializer is complete (finishHidingDeclaration).
+  void deferHidingDeclaration(NamedDecl *New, Scope *S);
+
+  /// The initializer of \p D is complete (Sema::FinalizeDeclaration): enters
+  /// \p D into its scope if it was deferred.
+  void finishHidingDeclaration(Decl *D);
   ///@}
 
 private:
@@ -175,6 +467,15 @@ private:
   /// For each macro call being evaluated, innermost last: whether it is
   /// written with '->'.
   SmallVector<bool, 4> MacroCallArrows;
+  std::unique_ptr<TokenInjectionDump> InjectionDump;
+  std::unique_ptr<TokenInjectionDump> ClassFinalDump;
+  /// The innermost instantiation scope (T3-INST).
+  InstantiationScope *InnermostInstantiation = nullptr;
+  /// The bindings of non-type template parameters and their arguments.
+  llvm::DenseMap<const NamedDecl *, TemplateArgument> BoundParameters;
+  /// Marked declarations whose initializer is being parsed, with the scope
+  /// they enter afterwards.
+  llvm::SmallDenseMap<NamedDecl *, Scope *, 4> PendingHiding;
 };
 
 } // namespace clang

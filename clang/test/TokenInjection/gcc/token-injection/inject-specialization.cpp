@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/inject-specialization.C by dg2lit.py
-// XFAIL: *
-// clang: needs injection during template instantiation (T3-INST).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §2.2 — explicit and partial specializations of a template injected into its namespace with queue_injection(ns, ts)
@@ -72,9 +70,10 @@ static_assert(std::is_same_v<lib::element_of_tuple<1, wide_result<long>>::type, 
 
 // Specializing after the specialization was already instantiated is the
 // usual error, reported in the injected tokens.
+// clang: reported at the injection site, the tokens in an "expanded from here" note.
 static_assert(lib::traits<char>::kind == 0);
-constexpr auto too_late = ^^{ template <> struct traits<char> { }; };   // expected-error {{}}
-consteval { queue_injection(^^lib, too_late); }                         // expected-note {{injected here}}
+constexpr auto too_late = ^^{ template <> struct traits<char> { }; };
+consteval { queue_injection(^^lib, too_late); }                         // expected-error {{explicit specialization of 'lib::traits<char>' after instantiation}} expected-note {{injected here}}
 
 // With the one-argument overload from inside the namespace.
 namespace lib {

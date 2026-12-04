@@ -20,7 +20,7 @@ consteval seq cbr(seq, seq) { return std::meta::tokenize("}"); }
 consteval seq id(seq, seq a) { return ^^{ (\(a)) }; }
 struct W { int v; };
 consteval seq opm(seq r, seq a) { return ^^{ W{(\(r)).v * 10 + (\(a)).v} }; }
-[[=std::meta::macro_expr(^^opm)]] decltype(auto) operator+(W, W) = default;
+consteval operator+(W, W) = opm;
 constexpr auto ts = ^^{ 40 };
 
 // Not instantiated: nothing is expanded, so no diagnostic.

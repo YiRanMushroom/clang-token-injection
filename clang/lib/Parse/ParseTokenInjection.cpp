@@ -14,6 +14,7 @@
 
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/DeclTemplate.h"
+#include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticParse.h"
 #include "clang/Basic/DiagnosticSema.h"
@@ -65,29 +66,44 @@ void TokenInjectionParser::onStatementEnd(Parser::StmtVector &Stmts,
                                           Parser::ParsedStmtContext StmtCtx,
                                           ArrayRef<LabelDecl *> PrecedingLabels,
                                           StmtResult &Res) {
-  if (!DrainedBlock)
+  Decl *Block = DrainedBlock ? DrainedBlock : PlaceholderBlock;
+  if (!Block)
     return;
   auto *DS = dyn_cast_or_null<DeclStmt>(Res.get());
-  if (!DS || !DS->isSingleDecl() || DS->getSingleDecl() != DrainedBlock)
+  if (!DS || !DS->isSingleDecl() || DS->getSingleDecl() != Block)
     return;
-  DrainedBlock = nullptr;
-  SmallVector<Stmt *, 8> Injected = std::move(DrainedStmts);
-  DrainedStmts.clear();
-  if ((StmtCtx & Parser::ParsedStmtContext::AllowDeclarationsInC) !=
-          Parser::ParsedStmtContext() &&
+  SmallVector<Stmt *, 8> Placed;
+  if (Block == PlaceholderBlock) {
+    // In a function template: the block is evaluated, and what it injects
+    // parsed, once per instantiation (T3-INST); its statement becomes the
+    // placeholder, which records the names visible here.
+    PlaceholderBlock = nullptr;
+    Placed.push_back(P.Actions.TokenInjection().BuildInjectedTokensStmt(
+        PlaceholderSite, DS, /*Tokens=*/nullptr, DS->getSourceRange()));
+  } else {
+    DrainedBlock = nullptr;
+    Placed.push_back(DS);
+    Placed.append(DrainedStmts.begin(), DrainedStmts.end());
+    DrainedStmts.clear();
+  }
+  // Directly in a compound statement, the context is Compound: a label,
+  // case or default label and a substatement position all clear
+  // AllowStandaloneOpenMPDirectives (and the statement after a label is
+  // parsed through ParseStatement, whose statement vector is not the
+  // compound statement's).
+  if ((StmtCtx & Parser::ParsedStmtContext::Compound) ==
+          Parser::ParsedStmtContext::Compound &&
       PrecedingLabels.empty()) {
     // In a compound statement: the statements follow the block in it (a
     // block of their own would end the lifetime of their variables).
-    Stmts.push_back(DS);
-    Stmts.append(Injected.begin(), Injected.end());
+    Stmts.append(Placed.begin(), Placed.end());
     Res = StmtEmpty();
     return;
   }
-  // A substatement (or a labeled one): the block and the statements are its
-  // compound statement. Their names were declared in its scope.
-  SmallVector<Stmt *, 8> Body{DS};
-  Body.append(Injected.begin(), Injected.end());
-  Res = CompoundStmt::Create(P.Actions.Context, Body, FPOptionsOverride(),
+  // A substatement, or the statement of a label, case or default label: the
+  // block and the statements are its compound statement. Their names were
+  // declared in its scope.
+  Res = CompoundStmt::Create(P.Actions.Context, Placed, FPOptionsOverride(),
                              DS->getBeginLoc(), DS->getEndLoc());
 }
 
@@ -97,6 +113,20 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
   auto *Block = dyn_cast_or_null<ConstevalBlockDecl>(D);
   if (!Block)
     return;
+  DeclContext *DC = Block->getDeclContext();
+  if (DC->isDependentContext()) {
+    // In a template, the block is evaluated once per instantiation, also if
+    // it depends on no template parameter (GCC), and what it injects is
+    // parsed there (T3-INST). A member of a class template is found by the
+    // instantiation of the class; in a function, onStatementEnd makes the
+    // block's statement a placeholder with the names visible here.
+    if (DC->isFunctionOrMethod()) {
+      PlaceholderBlock = Block;
+      PlaceholderSite = InjectionSite::capture(
+          P.getCurScope(), DC, P.TemplateParameterDepth, Block->getLocation());
+    }
+    return;
+  }
   for (const sema::PendingInjection &E :
        P.Actions.TokenInjection().getEffectJournal().takePendingInjections(
            Block))
@@ -110,38 +140,79 @@ void TokenInjectionParser::InjectAtConstevalBlock(
   injectAtBlock(Block, /*Target=*/nullptr, Seq, Site);
 }
 
-void TokenInjectionParser::injectAtBlock(const ConstevalBlockDecl *Block,
-                                         Decl *Target, const TokenSequence *Seq,
-                                         SourceRange Site) {
+bool TokenInjectionParser::beginInjection(Decl *Target,
+                                          const TokenSequence *Seq,
+                                          SourceRange Site,
+                                          SmallVectorImpl<Token> &Toks) {
   if (Seq->empty())
-    return;
-  SmallVector<Token, 32> Toks(Seq->tokens());
+    return false;
+  Toks.assign(Seq->tokens().begin(), Seq->tokens().end());
   // The site is the start of the call (a point, as GCC's note): tokens
   // written in its arguments, a literal passed to it, are injected tokens
   // too, not macro call arguments that keep their place.
   P.PP.relocateInjectedTokens(Toks, SourceRange(Site.getBegin()),
                               SrcMgr::ExpansionKind::Injection);
+  if (!Target)
+    return true;
+  InjectionContext Ctx;
+  Ctx.Loc = Site.getBegin();
+  // X2: into a class only from a decorator of that class (T4); once the
+  // class is complete, only from its own decorators.
+  if (auto *RD = dyn_cast<CXXRecordDecl>(Target)) {
+    if (RD->isCompleteDefinition()) {
+      P.Diag(Ctx.Loc, diag::err_ti_inject_into_complete_class) << RD;
+      P.Diag(RD->getLocation(), diag::note_defined_here) << RD;
+    } else {
+      P.Diag(Ctx.Loc, diag::err_ti_inject_into_class) << RD;
+    }
+    return false;
+  }
+  // Into a namespace: at its scope, whatever the scope of the block.
+  Ctx.Context = Decl::castToDeclContext(Target);
+  Ctx.Owner = Target;
+  InjectedResult Result;
+  ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
+  return false;
+}
+
+void TokenInjectionParser::InjectAtInstantiation(
+    Decl *Target, const TokenSequence *Seq, SourceRange Site,
+    const InjectionSite &At, AccessSpecifier &Access,
+    SmallVectorImpl<Stmt *> &Stmts) {
+  SmallVector<Token, 32> Toks;
+  if (!beginInjection(Target, Seq, Site, Toks))
+    return;
+  // Not in place: the parser is somewhere else (or the instantiation runs at
+  // the end of the translation unit). The site's frames bind the template
+  // parameters and name the locals at the block.
+  InjectionContext Ctx(At);
+  Ctx.Loc = Site.getBegin();
+  InjectedResult Result;
+  if (auto *RD = dyn_cast<CXXRecordDecl>(At.Context)) {
+    // Members of the specialization being instantiated; their late-parsed
+    // parts are parsed at its completion (LatePartsMode::AtCompletion).
+    Ctx.Owner = RD;
+    Ctx.OpenClass = P.Actions.OpenEntity().getOpenClass(RD);
+    Ctx.Access = Access;
+    ParseInjected(InjectedPosition::MemberSpecification, Toks, Ctx, Result);
+    Access = Result.Access;
+    return;
+  }
+  assert(At.Context->isFunctionOrMethod() &&
+         "consteval blocks are instantiated in classes and functions");
+  ParseInjected(InjectedPosition::StatementSeq, Toks, Ctx, Result);
+  Stmts.append(Result.Stmts.begin(), Result.Stmts.end());
+}
+
+void TokenInjectionParser::injectAtBlock(const ConstevalBlockDecl *Block,
+                                         Decl *Target, const TokenSequence *Seq,
+                                         SourceRange Site) {
+  SmallVector<Token, 32> Toks;
+  if (!beginInjection(Target, Seq, Site, Toks))
+    return;
   InjectionContext Ctx;
   Ctx.Loc = Site.getBegin();
   InjectedResult Result;
-  if (Target) {
-    // X2: into a class only from a decorator of that class (T4); once the
-    // class is complete, only from its own decorators.
-    if (auto *RD = dyn_cast<CXXRecordDecl>(Target)) {
-      if (RD->isCompleteDefinition()) {
-        P.Diag(Ctx.Loc, diag::err_ti_inject_into_complete_class) << RD;
-        P.Diag(RD->getLocation(), diag::note_defined_here) << RD;
-      } else {
-        P.Diag(Ctx.Loc, diag::err_ti_inject_into_class) << RD;
-      }
-      return;
-    }
-    // Into a namespace: at its scope, whatever the scope of the block.
-    Ctx.Context = Decl::castToDeclContext(Target);
-    Ctx.Owner = Target;
-    ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
-    return;
-  }
   // As if the tokens followed the block, where the block is.
   Ctx.InPlace = true;
   Ctx.Context = const_cast<DeclContext *>(Block->getDeclContext());
@@ -173,14 +244,6 @@ void TokenInjectionParser::injectAtBlock(const ConstevalBlockDecl *Block,
     DrainedStmts.append(Result.Stmts.begin(), Result.Stmts.end());
   }
 }
-
-void TokenInjectionParser::onMemberSpecificationEnd(Decl *TagDecl) {}
-
-void TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl) {}
-
-void TokenInjectionParser::onInitializerStart(Decl *D) {}
-
-bool TokenInjectionParser::onDecoratorStart() { return false; }
 
 bool TokenInjectionParser::onDeferrableClassEnd(Decl *TagDecl) { return false; }
 
@@ -453,9 +516,18 @@ void TokenInjectionParser::InjectedParseScope::enterSite(
     if (TemplateFramesDone)
       return;
     TemplateFramesDone = true;
+    // A frame of template parameters bound to their arguments at
+    // instantiation (T3-INST) names no template parameter: an ordinary
+    // scope, so that the tokens are parsed as non-dependent code.
     for (const InjectionSite::Frame &F : Site.Frames)
       if (F.IsTemplateParams)
-        enterScope(Scope::TemplateParamScope | Scope::DeclScope, nullptr, &F);
+        enterScope(llvm::any_of(F.Decls,
+                                [](const NamedDecl *D) {
+                                  return D->isTemplateParameter();
+                                })
+                       ? Scope::TemplateParamScope | Scope::DeclScope
+                       : Scope::DeclScope,
+                   nullptr, &F);
   };
 
   SmallVector<DeclContext *, 4> Chain;
@@ -659,6 +731,7 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
 
 void TokenInjectionParser::prepareInjectedTokens(
     SmallVectorImpl<Token> &Toks) {
+  logInjectedTokens(Toks);
   SmallVector<Token, 32> Mat;
   materializeBoundTokens(P.Actions, P.PP, Toks, Mat);
   P.PP.dropInjectedModuleDeclarations(Mat);
@@ -798,8 +871,9 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
       reachesConsumerWithEnclosing(Pos, Ctx.Owner);
   assert((!Ctx.InPlace || Pos == InjectedPosition::DeclarationSeq ||
           Pos == InjectedPosition::MemberSpecification ||
-          Pos == InjectedPosition::StatementSeq) &&
-         "only sequences are parsed in place");
+          Pos == InjectedPosition::StatementSeq) ==
+             (Pos != InjectedPosition::Decorators) &&
+         "only sequences are parsed in place; decorators always are");
   InjectedParseScope IPS(*this, Ctx.TemplateDepth, Ctx.Loc, Ctx.InPlace);
   switch (Pos) {
   case InjectedPosition::StatementSeq:
@@ -826,6 +900,9 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   case InjectedPosition::ExpressionList:
     parseExpressionList(IPS, Toks, Ctx, Result);
     break;
+  case InjectedPosition::Decorators:
+    parseDecorators(IPS, Toks, Ctx, Result);
+    break;
   }
   return IPS.succeeded();
 }
@@ -849,6 +926,7 @@ bool TokenInjectionParser::reachesConsumerWithEnclosing(
   case InjectedPosition::Expression:
   case InjectedPosition::MemInitializer:
   case InjectedPosition::ExpressionList:
+  case InjectedPosition::Decorators:
     return false;
   }
   return DC->getRedeclContext()->isFileContext() && isBeingParsed(DC);
@@ -1079,6 +1157,34 @@ void TokenInjectionParser::parseExpression(InjectedParseScope &IPS,
   Result.Expr = E;
 }
 
+void TokenInjectionParser::parseDecorators(InjectedParseScope &IPS,
+                                           ArrayRef<Token> Toks,
+                                           const InjectionContext &Ctx,
+                                           InjectedResult &Result) {
+  // GCC cp_decorator_expand: decorators (macros among them stay unexpanded:
+  // the caller expands them) and attribute-specifiers, in any order.
+  IPS.enterTokens(Toks);
+  ParsedAttributes Attrs(P.AttrFactory);
+  while (!IPS.atEnd()) {
+    if (P.Tok.is(tok::at)) {
+      if (!parseDecorator(Result.Exprs))
+        IPS.setFailed();
+      continue;
+    }
+    if (P.MaybeParseAttributes(Parser::PAKM_CXX11 | Parser::PAKM_GNU |
+                                   Parser::PAKM_Declspec,
+                               Attrs))
+      continue;
+    P.Diag(P.Tok, diag::err_ti_decorator_macro_expansion);
+    IPS.skipRest();
+  }
+  // The attributes apply to the entity as if they were written on its
+  // declaration.
+  if (!Attrs.empty() && Ctx.Owner)
+    P.Actions.ProcessDeclAttributeList(P.getCurScope(), Ctx.Owner, Attrs);
+  IPS.finishUnit(diag::err_ti_decorator_macro_expansion);
+}
+
 void TokenInjectionParser::parseFunctionBody(InjectedParseScope &IPS,
                                              ArrayRef<Token> Toks,
                                              const InjectionContext &Ctx,
@@ -1191,6 +1297,31 @@ void TokenInjectionParser::parseExpressionList(InjectedParseScope &IPS,
     IPS.setFailed();
   if (IPS.finishUnit(diag::err_ti_unexpected_injected_token))
     Result.Exprs.append(Exprs.begin(), Exprs.end());
+}
+
+// The arguments and the expansion of an expression macro (T2-OPER,
+// ParseMacroCall.cpp).
+bool TokenInjectionParser::parseInPlace(ArrayRef<Token> Toks,
+                                        SourceLocation Loc, ExprResult *One,
+                                        SmallVectorImpl<Expr *> *List) {
+  InjectedParseScope IPS(*this, P.TemplateParameterDepth, Loc,
+                         /*InPlace=*/true);
+  IPS.enterTokens(Toks);
+  if (List) {
+    Parser::ExprVector Exprs;
+    if (!IPS.atEnd() && P.ParseExpressionList(Exprs))
+      IPS.setFailed();
+    if (!IPS.finishUnit(diag::err_ti_unexpected_injected_token))
+      return false;
+    List->append(Exprs.begin(), Exprs.end());
+    return true;
+  }
+  ExprResult E = P.ParseExpression();
+  if (E.isInvalid())
+    IPS.setFailed();
+  bool Succeeded = IPS.finishUnit(diag::err_ti_tokens_after_injected_expression);
+  *One = Succeeded ? E : ExprError();
+  return Succeeded;
 }
 
 /// Adapted from llvm/llvm-project#208877 (Sirraide, head cbdaf27d8dd7),

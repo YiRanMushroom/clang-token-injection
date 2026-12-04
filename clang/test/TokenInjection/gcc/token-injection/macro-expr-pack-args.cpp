@@ -20,7 +20,7 @@ using seq = std::meta::token_sequence;
 // The example of KNOWN_ISSUES 223.
 template <class... Ts> constexpr int cnt_helper(Ts...) { return sizeof...(Ts); }
 consteval seq cnt_impl(seq, seq args) { return ^^{ ::cnt_helper(\(args)) }; }
-[[=std::meta::macro_expr(^^cnt_impl)]] decltype(auto) cnt(auto&&...) = default;
+consteval cnt!(auto&&...) = cnt_impl;
 
 template <class... Ts> int f(Ts... ts) { return cnt!(ts...); }
 
@@ -35,15 +35,15 @@ consteval seq sumsq_impl(seq, seq args) {
     r = ^^{ \(r) + (\(a)) * (\(a)) };
   return r;
 }
-[[=std::meta::macro_expr(^^sumsq_impl)]] decltype(auto) sumsq(auto&&...) = default;
+consteval sumsq!(auto&&...) = sumsq_impl;
 template <class... Ts> int sq(Ts... ts) { return sumsq!(ts...); }
 template <class... Ts> int sq2(Ts... ts) { return sumsq!((ts * 2)...); }
 
 // Selection that depends on the element types.
 consteval seq ints_impl(seq, seq) { return ^^{ 100 }; }
 consteval seq dbls_impl(seq, seq) { return ^^{ 200 }; }
-[[=std::meta::macro_expr(^^ints_impl)]] decltype(auto) pick(int, int) = default;
-[[=std::meta::macro_expr(^^dbls_impl)]] decltype(auto) pick(double, double) = default;
+consteval pick!(int, int) = ints_impl;
+consteval pick!(double, double) = dbls_impl;
 template <class... Ts> int which(Ts... ts) { return pick!(ts...); }
 
 // The assembled sequence: source_text_of throws, display_string_of shows
@@ -54,7 +54,7 @@ consteval seq text_impl(seq, seq args) {
   }
   return ^^{ "no throw" };
 }
-[[=std::meta::macro_expr(^^text_impl)]] decltype(auto) text(auto&&...) = default;
+consteval text!(auto&&...) = text_impl;
 template <class... Ts> std::string_view txt(Ts... ts) { return text!(ts...); }
 
 // A receiver that names a pack is the element, also where the expansion
@@ -76,7 +76,7 @@ template <class T, class... Ts> int region(T t, Ts... ts) {
 // macro on a pack in a region.
 struct V { int v; };
 consteval seq vadd_impl(seq r, seq a) { return ^^{ (\(r)).v + (\(a)).v }; }
-[[=std::meta::macro_expr(^^vadd_impl)]] decltype(auto) operator+(V, V) = default;
+consteval operator+(V, V) = vadd_impl;
 template <class... Ts> int opk(Ts... ts) {
   return cnt_helper((ts + V{1})...) * 100 + (0 + ... + (ts + V{1}));
 }

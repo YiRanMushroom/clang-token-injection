@@ -59,6 +59,9 @@ public:
   bool ensureInstantiated(Decl *D, SourceRange Range) override;
   void ensureDeclarationOfImplicitMembers(CXXRecordDecl *RD) override;
   bool hasSatisfiedConstraints(FunctionDecl *FD) override;
+  CXXRecordDecl *
+  findInstantiationPattern(SourceLocation Loc,
+                           ClassTemplateSpecializationDecl *Spec) override;
 
   // G4 (SemaMetaAccess.cpp).
   bool isAccessible(NamedDecl *Target, DeclContext *Ctx,
@@ -107,6 +110,12 @@ public:
 
   // T7: token reflections (SemaMetaTokens.cpp).
   const TokenRecorder *getTokenRecorder() override;
+  const TokenRecorder *getTranslationUnitTokens() override;
+
+  // NAT-INVOKE (SemaMetaInvoke.cpp).
+  Expr *buildInvocation(ArrayRef<NamedDecl *> Callees,
+                        ArrayRef<InvokeArgument> Args, SourceLocation Loc,
+                        InvokeFailure &Failure) override;
   bool substituteIntoSpecialization(QualType T, const CXXRecordDecl *Spec,
                                     bool Expand, SourceLocation Loc,
                                     SmallVectorImpl<QualType> &Out) override;

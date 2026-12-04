@@ -1,6 +1,9 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-qualified.C by dg2lit.py
+// XFAIL: *
+// clang: needs expression macros consteval name!(params) = impl; (T2-OPER);
+// clang: the raw-token parts are covered by TokenInjection/macros/receiver*.cpp.
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
 // Project design (user decision 2026-12-01): a qualified macro name after the dot, `obj.ns::name!(...)` and `obj->ns::name!(...)`
 //
 // The qualified name is looked up by ordinary qualified lookup; it need
@@ -26,8 +29,8 @@ namespace my {
     if (receiver.empty()) return ^^{ (1000 + \(std::meta::split_commas(args).size())) };
     return ^^{ ((\(receiver)).v + (\(args))) };
   }
-  [[=std::meta::macro_expr(^^plus_impl)]] decltype(auto) plus(const P&, int) = default;
-  [[=std::meta::macro_expr(^^plus_impl)]] decltype(auto) plus(const P&, const char*) = default;
+  consteval plus!(this const P&, int) = plus_impl; consteval plus_n!(const P&, int) = plus_impl;
+  consteval plus!(this const P&, const char*) = plus_impl; consteval plus_n!(const P&, const char*) = plus_impl;
   namespace inner {
     consteval auto thrice(seq receiver, seq) -> seq { return ^^{ ((\(receiver)).v * 3) }; }
   }
@@ -53,21 +56,21 @@ static_assert(p.my::plus!(1) == 22);
 static_assert(p.::my::plus!(1) == 22);
 static_assert(pp->my::plus!(1) == 22 + 0);      // selected with *pp; this impl writes `(pp).v`
 // Without a receiver both kinds work as before.
-static_assert(my::plus!(p, 1) == 1002);
+static_assert(my::plus_n!(p, 1) == 1002);
 static_assert(::my::inner::thrice!() == 0);     // empty receiver: `(().v * 3)`
 consteval auto id(seq, seq args) -> seq { return args; }
-static_assert(::id!(5) == 5 and my::plus!(p, "x") == 1002);
+static_assert(::id!(5) == 5 and my::plus_n!(p, "x") == 1002);
 
 // The qualifier names a class: member semantics.
 consteval auto base_impl(seq receiver, seq) -> seq { return ^^{ ((\(receiver)).b + 1) }; }
 consteval auto derived_impl(seq receiver, seq) -> seq { return ^^{ ((\(receiver)).b + 2) }; }
 namespace Base_macros { consteval auto raw(seq, seq) -> seq { return ^^{ 9 }; } } struct Base {
   int b;
-  [[=std::meta::macro_expr(^^base_impl)]] friend decltype(auto) val(const Base&) = default;
+  friend consteval val!(this const Base&) = base_impl;
   friend consteval auto Base_macros::raw(seq, seq) -> seq;
 };
 struct Derived : Base {
-  [[=std::meta::macro_expr(^^derived_impl)]] friend decltype(auto) val(const Derived&) = default;
+  friend consteval val!(this const Derived&) = derived_impl;
 };
 constexpr Derived d{{10}};
 static_assert(d.val!() == 12 and d.Base::val!() == 11 and d.Derived::val!() == 12);

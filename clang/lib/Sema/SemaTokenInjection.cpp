@@ -11,10 +11,16 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/SemaTokenInjection.h"
+#include "clang/AST/TokenInjectionDump.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/AST/TokenRecorder.h"
 #include "clang/Lex/Preprocessor.h"
 #include "SemaMetaImpl.h"
+#include "clang/AST/DeclCXX.h"
 #include "clang/Basic/Builtins.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Sema/DeclSpec.h"
+#include "clang/Sema/Lookup.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/NativeMacroLibraries.h"
 #include "clang/Sema/Sema.h"
@@ -22,16 +28,33 @@
 using namespace clang;
 
 SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {
-  // Token reflections record every token the parser receives the first time
-  // (clang/AST/TokenRecorder.h).
-  if (S.getLangOpts().TokenReflections) {
+  // Token injection records every token the parser receives the first time
+  // (clang/AST/TokenRecorder.h): for token reflections, for the receivers of
+  // macro calls, which are the tokens as written (ParseMacroCall.cpp), and
+  // for source_text_of of tokens that went through the preprocessor (the
+  // GCC implementation keeps its main token buffer under -ftoken-injection).
+  if (S.getLangOpts().TokenInjection) {
     Recorder = std::make_shared<TokenRecorder>();
     S.getPreprocessor().addTokenWatcher(
         [R = Recorder](const Token &Tok) { R->record(Tok); });
   }
+  // The dumps (clang/AST/TokenInjectionDump.h).
+  const LangOptions &LO = S.getLangOpts();
+  if (LO.TokenInjection && !LO.TokenInjectionDumpFile.empty())
+    InjectionDump = TokenInjectionDump::create(
+        S.getASTContext(), LO.TokenInjectionDumpFile, "injection");
+  if (LO.TokenInjection && !LO.TokenInjectionClassDumpFile.empty())
+    ClassFinalDump = TokenInjectionDump::create(
+        S.getASTContext(), LO.TokenInjectionClassDumpFile, "class-final");
 }
 
 SemaTokenInjection::~SemaTokenInjection() = default;
+
+SemaDecorator &SemaTokenInjection::decorators() {
+  if (!Decorators)
+    Decorators = std::make_unique<SemaDecorator>(SemaRef);
+  return *Decorators;
+}
 
 sema::EffectJournal &SemaTokenInjection::getEffectJournal() {
   if (!Journal)
@@ -46,20 +69,13 @@ ExprResult checkTokenInjectionNodeTestHook(Sema &S, CallExpr *Call);
 
 ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
                                                         CallExpr *TheCall) {
-  switch (BuiltinID) {
-  case Builtin::BI__builtin_ti_token_seq:
-  case Builtin::BI__builtin_ti_token_query:
-  case Builtin::BI__builtin_ti_token_text:
-  case Builtin::BI__builtin_ti_inject:
-  case Builtin::BI__builtin_ti_token_reflection:
-  case Builtin::BI__builtin_ti_token_reflection_query:
-  case Builtin::BI__builtin_ti_macro_query: {
-    // The token sequence builtins (SemaMetaTokens.cpp).
-    bool Handled = false;
-    if (checkMetaTokenInjectionCall(SemaRef, BuiltinID, TheCall, Handled))
-      return ExprError();
+  // The metafunction builtins (SemaMetaTokens.cpp).
+  bool Handled = false;
+  if (checkMetaTokenInjectionCall(SemaRef, BuiltinID, TheCall, Handled))
+    return ExprError();
+  if (Handled)
     return TheCall;
-  }
+  switch (BuiltinID) {
   case Builtin::BI__builtin_ti_test_native_require:
   case Builtin::BI__builtin_ti_test_native_call_text:
   case Builtin::BI__builtin_ti_test_native_call_seq:
@@ -79,4 +95,86 @@ ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
   default:
     return TheCall;
   }
+}
+
+//===----------------------------------------------------------------------===//
+// The hiding marker (T2-HIDE)
+//===----------------------------------------------------------------------===//
+
+void SemaTokenInjection::checkHidingMarkers(Declarator &D) {
+  if (!D.hasAnyHidingMarker())
+    return;
+  // Only a variable (or structured binding) of a block scope of a function
+  // body may be marked: no parameter, member, handler parameter, template
+  // parameter, namespace-scope or extern variable, function or typedef.
+  bool Allowed = false;
+  switch (D.getContext()) {
+  case DeclaratorContext::Block:
+  case DeclaratorContext::ForInit:
+  case DeclaratorContext::SelectionInit:
+  case DeclaratorContext::Condition: {
+    DeclSpec::SCS SC = D.getDeclSpec().getStorageClassSpec();
+    Allowed = SC != DeclSpec::SCS_typedef && SC != DeclSpec::SCS_extern &&
+              !D.isFunctionDeclarator();
+    break;
+  }
+  default:
+    break;
+  }
+  if (Allowed)
+    return;
+  if (D.hasHidingMarker())
+    Diag(D.getHidingLoc(), diag::err_ti_hiding_marker_misplaced);
+  if (D.isDecompositionDeclarator())
+    for (const DecompositionDeclarator::Binding &B :
+         D.getDecompositionDeclarator().bindings())
+      if (B.HidingLoc.isValid())
+        Diag(B.HidingLoc, diag::err_ti_hiding_marker_misplaced);
+  D.dropHidingMarkers();
+}
+
+/// Whether \p D is a variable a marked declaration may hide: a variable,
+/// parameter or structured binding of a function body (also of the
+/// enclosing function seen from a lambda, and the init-captures of a lambda).
+static bool isHideableVariable(const NamedDecl *D) {
+  if (const auto *VD = dyn_cast<VarDecl>(D))
+    return VD->isLocalVarDeclOrParm();
+  if (isa<BindingDecl>(D))
+    return D->getLexicalDeclContext()->isFunctionOrMethod();
+  return false;
+}
+
+bool SemaTokenInjection::hidesVisibleVariable(
+    const LookupResult &Previous) const {
+  return Previous.isSingleResult() &&
+         isHideableVariable(Previous.getFoundDecl());
+}
+
+void SemaTokenInjection::markHidingDeclaration(NamedDecl *New,
+                                               SourceLocation MarkerLoc,
+                                               LookupResult &Previous) {
+  New->addAttr(TIHidingAttr::CreateImplicit(getASTContext(), MarkerLoc));
+  // Another kind of entity of the same name in the same scope (a local
+  // function or type) is still a conflict.
+  if (!Previous.empty() && llvm::all_of(Previous, [](NamedDecl *D) {
+        return isHideableVariable(D->getUnderlyingDecl());
+      }))
+    Previous.clear();
+}
+
+void SemaTokenInjection::deferHidingDeclaration(NamedDecl *New, Scope *S) {
+  SemaRef.CurContext->addDecl(New);
+  PendingHiding[New] = S;
+}
+
+void SemaTokenInjection::finishHidingDeclaration(Decl *D) {
+  if (PendingHiding.empty())
+    return;
+  auto It = PendingHiding.find(dyn_cast_or_null<NamedDecl>(D));
+  if (It == PendingHiding.end())
+    return;
+  NamedDecl *ND = It->first;
+  Scope *S = It->second;
+  PendingHiding.erase(It);
+  SemaRef.PushOnScopeChains(ND, S, /*AddToContext=*/false);
 }

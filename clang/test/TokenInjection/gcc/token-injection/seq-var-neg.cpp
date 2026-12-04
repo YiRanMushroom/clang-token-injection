@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/seq-var-neg.C by dg2lit.py
-// XFAIL: *
-// clang: needs raw-token macro calls name! with a token sequence variable (T2-CALL).
+// clang: Clang's wording; an error in an expansion is reported at the call
+// clang: (GCC: at the token of the sequence, the call in a note).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Project design (user decision 2026-12-01): `name!` with a token sequence variable — what is not accepted
@@ -64,19 +64,24 @@ int f() {
   return local!;
 }
 
-// expected-error@-47 {{expected primary-expression before ';' token}}
-// expected-note@-46 {{in expansion of macro 'stmts'}}
-// expected-error@-54 {{expected primary-expression before 'int'}}
-// expected-error-re@-55 {{expected unqualified-id before '{{..}}' token}}
-// expected-error@-43 {{expected ',' or ';' before '!' token}}
-// expected-error@-41 {{'nothing' was not declared in this scope}}
-// expected-error-re@-39 {{'{{.}}1 {{.}} 1{{.}}' cannot be used as a function}}
-// expected-note@-33 {{in expansion of macro 'stmts'}}
-// expected-error@-60 {{redeclaration of 'int k'}}
-// expected-note@-29 {{in expansion of macro 'two'}}
-// expected-error@-65 {{expected unqualified-id before numeric constant}}
-// expected-error-re@-66 {{expected '{{.}}' before numeric constant}}
-// expected-error@-21 {{'dep!': the value of 'T<N>::dep' depends on a template parameter; expa}}
-// expected-error@-21 {{'dep!': the value of 'T<N>::dep' depends on a template parameter; expa}}
+// expected-error@20 {{expected expression}}
+// expected-error@22 {{expected '(' for function-style cast or type construction}}
+// expected-error@22 {{expected unqualified-id}}
+// expected-error@28 {{expected ';' after top level declarator}}
+// expected-error@31 {{use of undeclared identifier 'nothing'}}
+// expected-error@34 {{called object type 'int' is not a function or function pointer}}
+// clang: Clang warns of the unused value (-Wunused-value, on by default).
+// expected-warning@39 {{expression result unused}}
+// expected-error@41 {{redefinition of 'k'}}
+// expected-error@47 {{expected member name or ';' after declaration specifiers}}
+// expected-error@47 {{expected ')'}}
+// expected-error-re@58 {{'dep!': the value of '{{.*}}dep' depends on a template parameter; expa}}
+// expected-error-re@59 {{'dep!': the value of '{{.*}}dep' depends on a template parameter; expa}}
+// clang: upstream Clang reports an erroneous in-class initializer of a
+// clang: constexpr static member again (also for an undeclared name).
+// expected-error@58 {{constexpr variable 'b' must be initialized by a constant expression}}
 // Round 3: `local!` in f waits for the instantiation with the rest of
 // its block, where the value is known (seq-var-in-template.C).
+// clang: until T3-DEPMAC (rest-of-block deferral) it is an error as in a
+// clang: class template.
+// expected-error-re@64 {{'local!': the value of '{{.*}}local' depends on a template parameter; expa}}

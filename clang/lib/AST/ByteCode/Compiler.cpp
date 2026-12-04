@@ -5308,8 +5308,10 @@ bool Compiler<Emitter>::VisitStmtExpr(const StmtExpr *E) {
     }
 
     assert(S == Result);
+    // The variables of the block are destroyed after its value has been
+    // computed (FIX-BC-STMTEXPR-DTOR).
     if (const Expr *ResultExpr = dyn_cast<Expr>(S))
-      return this->delegate(ResultExpr);
+      return this->delegate(ResultExpr) && BS.destroyLocals();
     if (!this->visitStmt(S))
       return false;
     return this->emitUnsupported(E);
@@ -7446,7 +7448,11 @@ bool Compiler<Emitter>::visitDeclStmt(const DeclStmt *DS,
 
 template <class Emitter>
 bool Compiler<Emitter>::visitReturnStmt(const ReturnStmt *RS) {
-  if (this->InStmtExpr)
+  // Under -ftoken-injection a return may leave a statement expression
+  // (T2-STMTEXPR-RETURN): the operands of the enclosing expressions that are
+  // still on the stack are dropped by Ret/RetVoid, the variables of the
+  // statement expression are destroyed by the cleanups below.
+  if (this->InStmtExpr && !Ctx.getLangOpts().TokenInjection)
     return this->emitUnsupported(RS);
 
   if (const Expr *RE = RS->getRetValue()) {

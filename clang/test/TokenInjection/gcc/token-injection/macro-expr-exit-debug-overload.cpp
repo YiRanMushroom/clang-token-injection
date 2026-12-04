@@ -2,12 +2,13 @@
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
-// Project design (milestones-r1.md M8), exit example: one name `debug`, several annotated declarations, the implementation chosen by argument type; Logger's member-style `debug` declared outside the class
+// Project design (milestones-r1.md M8), exit example: one name `debug`, several declarations, the implementation chosen by argument type; Logger's member-style `debug` declared outside the class
 //
 // A raw-token macro is found by name only (M4/M7) and cannot be overloaded.
-// To select by type, write ordinary function DECLARATIONS (no body, return
-// type `decltype(auto)`) annotated `[[=std::meta::macro_expr(^^impl)]]`.
-// `debug!(log, 42)` and `log.debug!(42)` parse their arguments as
+// To select by type, declare expression macros
+// `consteval debug!(this Logger&, long) = impl;` (called as `log.debug!(42)`)
+// and `consteval log_to!(Logger&, long) = impl;` (called as `log_to!(log, 42)`).
+// `log_to!(log, 42)` and `log.debug!(42)` parse their arguments as
 // expressions and do ordinary lookup and overload resolution, only to pick
 // a declaration; no argument is converted and no call is generated.  The
 // picked declaration's `impl` is then evaluated like an M4 macro,
@@ -35,7 +36,7 @@ consteval auto object(seq receiver) -> seq {
   return std::meta::macro_receiver_is_arrow() ? ^^{ *(\(receiver)) } : receiver;
 }
 consteval auto text_impl(seq receiver, seq args) -> seq {
-  if (receiver.empty()) return ^^{ ::log_text(\(args)) };             // debug!(log, "x")
+  if (receiver.empty()) return ^^{ ::log_text(\(args)) };             // log_to!(log, "x")
   return ^^{ ::log_text(\(object(receiver)), \(args)) };              // log.debug!("x")
 }
 consteval auto number_impl(seq receiver, seq args) -> seq {
@@ -47,13 +48,16 @@ consteval auto ratio_impl(seq receiver, seq args) -> seq {
   return ^^{ ::log_ratio(\(object(receiver)), \(args)) };
 }
 
-// Logger's `debug`, declared outside the class, without touching it.  Both
-// `debug!(log, x)` and the member-style `log.debug!(x)` select among these:
-// Logger has no member `debug`, so `log.debug!(x)` is resolved as
-// `debug(log, x)`.
-[[=std::meta::macro_expr(^^text_impl)]]   decltype(auto) debug(Logger&, std::string_view) = default;
-[[=std::meta::macro_expr(^^number_impl)]] decltype(auto) debug(Logger&, long) = default;
-[[=std::meta::macro_expr(^^ratio_impl)]]  decltype(auto) debug(Logger&, double) = default;
+// Logger's `debug`, declared outside the class, without touching it: the
+// member-style `log.debug!(x)` selects among these as `debug(log, x)` would
+// (Logger has no member `debug`).  The free form `log_to!(log, x)` selects
+// among the declarations without `this`.
+consteval debug!(this Logger&, std::string_view) = text_impl;
+consteval log_to!(Logger&, std::string_view) = text_impl;
+consteval debug!(this Logger&, long) = number_impl;
+consteval log_to!(Logger&, long) = number_impl;
+consteval debug!(this Logger&, double) = ratio_impl;
+consteval log_to!(Logger&, double) = ratio_impl;
 
 // A class that declares its own: selected by member lookup.
 struct Audit {
@@ -64,8 +68,8 @@ struct Audit {
   static consteval auto audit_number_impl(seq receiver, seq args) -> seq {
     return ^^{ ::log_number((\(receiver)).sink, 1000 + (\(args))) };
   }
-  [[=std::meta::macro_expr(^^audit_impl)]] friend decltype(auto) debug(Audit&, std::string_view) = default;
-  [[=std::meta::macro_expr(^^audit_number_impl)]] friend decltype(auto) debug(Audit&, long) = default;
+  friend consteval debug!(this Audit&, std::string_view) = audit_impl;
+  friend consteval debug!(this Audit&, long) = audit_number_impl;
 };
 
 // In a template the object and the argument are type-dependent: selection
@@ -73,7 +77,7 @@ struct Audit {
 template <class L, class T>
 void report(L& l, const T& value) {
   l.debug!(value);
-  debug!(l, value);
+  log_to!(l, value);
 }
 
 int evaluations = 0;
@@ -90,9 +94,9 @@ int main() {
 
   // Free form, same selection.
   log.lines.clear();
-  debug!(log, "hi");
-  debug!(log, 42L);
-  debug!(log, 1.0 + 1.5);
+  log_to!(log, "hi");
+  log_to!(log, 42L);
+  log_to!(log, 1.0 + 1.5);
   if (log.lines != std::vector<std::string>{"text:hi", "number:42", "ratio:big"}) __builtin_abort();
 
   // Ordinary overload resolution: conversions rank as usual (`7` would be

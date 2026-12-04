@@ -19,7 +19,7 @@ consteval seq getv(seq r, seq) { return ^^{ (\(r)).v }; }
 consteval seq getp(seq r, seq) { return ^^{ (\(r))->v }; }
 consteval seq setv(seq r, seq a) { return ^^{ (\(r)).v = \(a); }; }
 consteval seq add_impl(seq, seq a) { return ^^{ (\(a) + 100) }; }
-[[=std::meta::macro_expr(^^add_impl)]] decltype(auto) add(int) = default;
+consteval add!(int) = add_impl;
 struct S { int v; };
 
 // Not dependent: resolved at once.

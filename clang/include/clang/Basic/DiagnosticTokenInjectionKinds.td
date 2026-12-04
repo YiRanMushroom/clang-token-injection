@@ -14,6 +14,8 @@
 
 // Warning groups of the component.
 def TokenInjectionLocations : DiagGroup<"token-injection-locations">;
+// std::meta::warning_at, as the GCC implementation.
+def MetaDiagnostics : DiagGroup<"meta-diagnostics">;
 
 let Component = "TokenInjection" in {
 let CategoryName = "Token Injection Issue" in {
@@ -82,6 +84,10 @@ def err_ti_literal_requires_meta : Error<
 // are lexed (TokenSequenceLexing.h).
 def err_ti_stray_token : Error<
   "%select{stray '%1' in program|missing terminating %1 character}0">;
+// std::meta::error_at, warning_at and note_at: the text the program gives.
+def err_ti_meta_diag_at : Error<"%0">;
+def warn_ti_meta_diag_at : Warning<"%0">, InGroup<MetaDiagnostics>;
+def note_ti_meta_diag_at : Note<"%0">;
 def err_ti_interp_outside_literal : Error<
   "interpolation outside a token sequence literal">;
 def err_ti_bad_interpolator : Error<
@@ -153,8 +159,8 @@ def note_native_library_searched : Note<"searched: %0">;
 def note_native_library_no_dirs : Note<
   "no directory was searched; use '-fnative-macro-path='">;
 def err_native_library_bad_name : Error<
-  "'%0' is not a native macro library name (a name like 'mymacros', which is "
-  "looked up as '%1')">;
+  "'std::meta::require_native_library': '%0' is not a library name (a name "
+  "like 'mymacros', which is looked up as '%1')">;
 def err_native_no_library : Error<
   "%0: no native macro library is loaded; use '-fnative-macro-lib=' or "
   "'std::meta::require_native_library'">;
@@ -167,6 +173,20 @@ def err_native_library_module_not_found : Error<
   "found">;
 def note_native_library_required_by : Note<
   "the library is required by module '%0'">;
+// std::meta::native_call (NAT-CALL; the texts of the GCC implementation).
+def err_native_call_disabled : Error<
+  "'std::meta::native_call' is only available with '-fnative-call' or "
+  "'-fnative-macro-lib='">;
+def err_native_call_not_function : Error<
+  "'native_call': '%0' is not a function">;
+def err_native_call_signature : Error<
+  "'native_call': '%0' does not have the signature "
+  "'std::meta::native_result(const char*)' or "
+  "'tin_result(const tin_api*, tin_seq, tin_seq*)'">;
+def err_native_call_invalid_handle : Error<
+  "'native_call': %0 used an invalid handle: %1">;
+def err_native_call_bad_result : Error<
+  "'native_call': %0 returned %1, which is not a valid token sequence handle">;
 
 // Raw-token macro calls name!(...) (T2-CALL; the texts of the GCC
 // implementation).
@@ -186,6 +206,125 @@ def note_ti_macro_query_outside_call : Note<
   "'%0' not evaluated in the expansion of a macro call">;
 def err_ti_macro_receiver_unavailable : Error<
   "the tokens of the receiver of macro %0 are not available here">;
+
+// Expression and operator macros (T2-OPER; the texts of the GCC
+// implementation where it has them). %select{expression|operator}0.
+def err_ti_macro_decl_expected_impl : Error<
+  "expected '= implementation' after the parameters of "
+  "%select{expression|operator}0 macro %1">;
+def err_ti_macro_decl_empty_impl : Error<
+  "expected the implementation function of %select{expression|operator}0 "
+  "macro %1">;
+def err_ti_macro_decl_after_impl : Error<
+  "expected ';' after the implementation function of "
+  "%select{expression|operator}0 macro %1">;
+def err_ti_macro_decl_bad_impl : Error<
+  "the implementation of %select{expression|operator}0 macro %1 is not a "
+  "'consteval' function callable as a macro (std::meta::token_sequence "
+  "receiver, std::meta::token_sequence args)">;
+def err_ti_macro_decl_in_block : Error<
+  "an %select{expression|operator}0 macro is declared at namespace or class "
+  "scope">;
+def err_ti_macro_decl_lexical : Error<
+  "expression and operator macros are not available with "
+  "'-fmacro-lookup=lexical'">;
+def err_ti_macro_expr_use : Error<
+  "%0 is an %select{expression macro: write '%1!(...)'|operator macro: it is "
+  "used by its operator}2">;
+def err_ti_macro_expr_selects_function : Error<
+  "'%0!' selects %1, which is not an expression macro">;
+def err_ti_macro_expr_other_form : Error<
+  "%select{'%0!' declares only macros called with a receiver: write "
+  "'obj.%0!(...)'|'%0!' declares only macros called without a receiver: "
+  "write '%0!(...)'}1">;
+def err_ti_macro_expr_no_match : Error<
+  "no expression macro %0 matches the arguments">;
+def err_ti_macro_expr_ambiguous : Error<
+  "call of expression macro %0 is ambiguous">;
+def err_ti_macro_expr_bad_arguments : Error<
+  "the arguments of expression macro %0 are not expressions">;
+def err_ti_macro_expr_dependent : Error<
+  "the call of expression macro %0 depends on a template parameter; such "
+  "calls are not implemented yet">;
+def err_ti_macro_reflect_ambiguous : Error<
+  "%0 has more than one declaration; its reflection is ambiguous">;
+// Token sequence variables name! (T2-BRACKETLESS).
+def err_ti_seq_var_dependent : Error<
+  "'%0!': the value of %1 depends on a template parameter; expanding a token "
+  "sequence variable at instantiation is not implemented">;
+
+// The hiding marker auto new v = f(v); (T2-HIDE; the text of the GCC
+// implementation).
+def err_ti_hiding_marker_misplaced : Error<
+  "new can only mark a variable declared in a block scope of a function "
+  "body">;
+
+// Decorators @d declaration (T4-DEC; the texts of the GCC implementation).
+def err_ti_decorator_expected_name : Error<
+  "expected a name or '(' after '@'; a decorator that is another expression "
+  "is written in parentheses, '@(...)'">;
+def err_ti_decorator_grammar : Error<
+  "a decorator is a name, possibly qualified and with template arguments, "
+  "and at most one call of it or one braced-init-list after it; write any "
+  "other expression in parentheses: '@(...)'">;
+def err_ti_decorator_scope_continues : Error<
+  "after '@', '::' continues the qualified name of the decorator, which then "
+  "does not name anything">;
+def note_ti_decorator_parenthesize : Note<
+  "a declaration that begins with '::' follows a parenthesized decorator: "
+  "'@(...) ::...'">;
+def err_ti_attributes_before_decorators : Error<
+  "attributes before decorators are not supported here; write them after "
+  "the decorators">;
+def err_ti_decorator_no_declaration : Error<
+  "a decorator must be followed by a declaration">;
+def err_ti_decorator_no_entity : Error<
+  "%select{a using-declaration cannot be decorated: it introduces a name, it "
+  "does not declare an entity|a using-directive cannot be decorated|"
+  "a using-enum-declaration cannot be decorated: it introduces names, it does "
+  "not declare an entity|an explicit instantiation cannot be decorated; the "
+  "decorators of a template apply to its specializations|"
+  "a static_assert-declaration cannot be decorated}0">;
+def err_ti_decorator_unsupported : Error<
+  "decorators %0 are not implemented yet">;
+def err_ti_decorated_multiple_declarators : Error<
+  "a decorated declaration must declare a single entity; split it into "
+  "separate declarations">;
+def err_ti_decorator_result_undeclared : Error<
+  "'std::meta::decorator_result' has not been declared; include <meta>">;
+def err_ti_decorator_bad_return : Error<
+  "a decorator must return 'std::meta::decorator_result', not %0; use "
+  "'keep()' or 'on_finalize(...)'">;
+def err_ti_metafunction_bad_return : Error<
+  "a metafunction run by a decorator result must return 'void' or "
+  "'std::meta::decorator_result', not %0">;
+def err_ti_decorator_not_constant : Error<
+  "the call of the decorator is not a constant expression">;
+def err_ti_decorator_result_malformed : Error<
+  "malformed 'std::meta::decorator_result'">;
+def err_ti_decorator_result_too_long : Error<
+  "'std::meta::decorator_result' chain too long">;
+def err_ti_define_outside_not_namespace : Error<
+  "'define_outside': not a namespace">;
+def err_ti_add_members_not_class : Error<
+  "'add_members' applies to the definition of a class">;
+def err_ti_add_members_complete : Error<
+  "class %0 is already complete: 'add_members' after its work queue">;
+def err_ti_decorator_action_unsupported : Error<
+  "'%0' in a decorator result is not implemented yet">;
+def err_ti_decorator_own_result_only : Error<
+  "'%0' is only a result of a decorator of the declaration itself, not of a "
+  "hook or of a decorator that runs on a specialization">;
+def err_ti_decorator_macro_mixed : Error<
+  "%0 names decorator macros and other functions">;
+def err_ti_decorator_macro_not_macro : Error<
+  "%0 is not a decorator macro: a 'consteval' function "
+  "'std::meta::token_sequence (std::meta::token_sequence, std::meta::info)'">;
+def err_ti_decorator_macro_depth : Error<
+  "decorator macros nested more than 256 deep">;
+def err_ti_decorator_macro_expansion : Error<
+  "the expansion of a decorator macro may contain only decorators and "
+  "attributes">;
 
 } // end of CategoryName
 } // end of Component

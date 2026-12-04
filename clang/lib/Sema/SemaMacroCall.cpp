@@ -19,13 +19,41 @@
 // local variable, a data member, a type) ignores it and takes the functions
 // of the innermost enclosing namespace that has functions of that name.
 //
+// A receiver call obj.name!(...) (T2-RECV) looks first at the macros that the
+// class of the object (of what it points to, with '->') or one of its bases
+// declares as friends under that name; obj.C::name!(...) at those of C, a
+// base of that class. Under -fmacro-lookup=lexical the object plays no part.
+//
+// Without a bracket (T2-BRACKETLESS, GCC bracketless-basic.C, seq-var-*.C):
+// name! whose name a token sequence variable is (by ordinary lookup) is
+// replaced by the variable's value, with or without a bracket after it;
+// name! of a raw-token macro is name!(); obj.name! is obj.name!(), and if no
+// macro of that name is found, a static token_sequence member name of the
+// class of the object replaces name! (the receiver stays).
+//
+// Expression and operator macros (T2-OPER, GCC 2bedb6d8cf3, IMPLEMENTATION_NOTES
+// M8, R6 and "Operator macro declarations"): 'consteval name!(params) =
+// impl;' declares a function 'consteval decltype(auto) name(params);' (the
+// parser's rewrite) with a TIMacroAttr. A name whose lookup finds such
+// functions (or, unqualified, finds nothing: argument-dependent lookup may
+// find them) is an expression macro: the arguments are parsed as expressions,
+// ordinary overload resolution selects a declaration (the object is the first
+// argument of a receiver call; nothing is converted or evaluated), and the
+// implementation is called like a raw-token macro on the tokens as written;
+// its expansion is parsed as one expression. A declaration is a candidate
+// only for its own call form (with or without a receiver).
+//
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclFriend.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TokenSequence.h"
+#include "clang/Sema/Overload.h"
+#include "clang/Sema/SemaReflection.h"
 #include "clang/Basic/DiagnosticSema.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Sema/DeclSpec.h"
@@ -75,6 +103,19 @@ static bool isRawMacroFunction(const NamedDecl *D) {
   return true;
 }
 
+/// The macro attribute of \p D (through a using-declaration, of the pattern
+/// of a function template), or null if \p D is no expression or operator
+/// macro.
+static const TIMacroAttr *macroAttr(const NamedDecl *D) {
+  D = D->getUnderlyingDecl();
+  if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+    D = FTD->getTemplatedDecl();
+  const auto *FD = dyn_cast<FunctionDecl>(D);
+  return FD ? FD->getAttr<TIMacroAttr>() : nullptr;
+}
+
+static bool isExpressionMacro(const NamedDecl *D) { return macroAttr(D); }
+
 /// The lookup of the macro name: ordinary lookup, and for an unqualified name
 /// the "macros only" rule. Returns false if nothing usable was found (\p R
 /// then holds what the ordinary lookup found, for the diagnostic).
@@ -87,7 +128,8 @@ static bool lookupMacro(Sema &S, Scope *Sc, CXXScopeSpec &SS, LookupResult &R) {
     // Member functions are ignored unless one is a static raw-token macro.
     NamedDecl *First = (*R.begin())->getUnderlyingDecl();
     if (!First->getDeclContext()->isRecord() ||
-        llvm::any_of(R, isRawMacroFunction))
+        llvm::any_of(R, isRawMacroFunction) ||
+        llvm::any_of(R, isExpressionMacro))
       return true;
   }
   // Not functions: the functions of the innermost enclosing namespace that
@@ -109,6 +151,92 @@ static bool lookupMacro(Sema &S, Scope *Sc, CXXScopeSpec &SS, LookupResult &R) {
   }
 }
 
+/// The raw-token macros named \p Name that \p RD or one of its bases
+/// declares as friends, added to \p R (GCC cp_macro_friend_macros).
+static void addFriendMacros(Sema &S, SourceLocation Loc, CXXRecordDecl *RD,
+                            DeclarationName Name, LookupResult &R,
+                            llvm::SmallPtrSetImpl<const Decl *> &Seen) {
+  if (!RD || !S.isCompleteType(Loc, S.Context.getCanonicalTagType(RD)))
+    return;
+  RD = RD->getDefinition();
+  if (!RD || !Seen.insert(RD).second)
+    return;
+  for (FriendDecl *F : RD->friends()) {
+    NamedDecl *D = F->getFriendDecl();
+    const TIMacroAttr *A = D ? macroAttr(D) : nullptr;
+    if (D && D->getDeclName() == Name &&
+        (isRawMacroFunction(D) ||
+         (A && A->getMacroForm() == TIMacroAttr::ReceiverForm)) &&
+        Seen.insert(D->getCanonicalDecl()).second)
+      R.addDecl(D);
+  }
+  for (const CXXBaseSpecifier &B : RD->bases())
+    addFriendMacros(S, Loc, B.getType()->getAsCXXRecordDecl(), Name, R, Seen);
+}
+
+/// The type of the object of a receiver call; with '->', of what it points
+/// to, through operator-> (errors there are the expansion's to report). Null
+/// if there is none.
+static QualType receiverObjectType(Sema &S, Scope *Sc, SourceLocation Loc,
+                                   const SemaTokenInjection::MacroReceiver &R) {
+  if (!R.Object)
+    return QualType();
+  if (!R.IsArrow)
+    return R.Object->getType().getNonReferenceType();
+  Sema::TentativeAnalysisScope Trap(S);
+  ParsedType ObjectType;
+  bool MayBePseudoDestructor = false;
+  ExprResult Base = S.ActOnStartCXXMemberReference(
+      Sc, R.Object, Loc, tok::arrow, ObjectType, MayBePseudoDestructor);
+  if (Base.isInvalid() || !ObjectType)
+    return QualType();
+  return ObjectType.get();
+}
+
+/// The friend macros of the receiver of a call (see the file comment): true
+/// if there are some (\p R then holds them), false if there are none or
+/// after an error (\p Failed).
+static bool lookupFriendMacros(Sema &S, Scope *Sc, const CXXScopeSpec &SS,
+                               const SemaTokenInjection::MacroReceiver &Recv,
+                               LookupResult &R, bool &Failed) {
+  Failed = false;
+  if (!Recv.Object || S.getLangOpts().getMacroLookup() ==
+                          LangOptions::MacroLookupKind::Lexical)
+    return false;
+  CXXRecordDecl *Qual = nullptr;
+  if (SS.isNotEmpty()) {
+    Qual = dyn_cast_or_null<CXXRecordDecl>(S.computeDeclContext(SS, false));
+    // A namespace qualifier names the macro as written.
+    if (!Qual)
+      return false;
+  }
+  SourceLocation Loc = R.getNameLoc();
+  QualType ObjTy = receiverObjectType(S, Sc, Loc, Recv);
+  CXXRecordDecl *RD = ObjTy.isNull() ? nullptr : ObjTy->getAsCXXRecordDecl();
+  if (!RD)
+    return false;
+  if (Qual) {
+    if (RD->getCanonicalDecl() != Qual->getCanonicalDecl() &&
+        !RD->isDerivedFrom(Qual)) {
+      S.Diag(Loc, diag::err_qualified_member_of_unrelated) << Qual << ObjTy;
+      Failed = true;
+      return false;
+    }
+    RD = Qual;
+  }
+  LookupResult F(S, R.getLookupNameInfo(), Sema::LookupOrdinaryName);
+  F.suppressDiagnostics();
+  llvm::SmallPtrSet<const Decl *, 8> Seen;
+  addFriendMacros(S, Loc, RD, R.getLookupName(), F, Seen);
+  if (F.empty())
+    return false;
+  R.clear();
+  for (NamedDecl *D : F)
+    R.addDecl(D);
+  R.resolveKind();
+  return true;
+}
+
 /// The token sequence of a token_sequence value (a class whose first member
 /// is a std::meta::info reflecting the sequence).
 static const TokenSequence *tokenSequenceOf(const APValue &V) {
@@ -120,9 +248,330 @@ static const TokenSequence *tokenSequenceOf(const APValue &V) {
   return R->getReflection().castAsTokenSequence();
 }
 
-const TokenSequence *SemaTokenInjection::ActOnMacroCall(
+/// Whether \p T is std::meta::token_sequence (cv-qualified or not).
+static bool isTokenSequenceType(Sema &S, QualType T) {
+  const auto *RD = T->getAsCXXRecordDecl();
+  if (!RD || !RD->getIdentifier() ||
+      !RD->getIdentifier()->isStr("token_sequence"))
+    return false;
+  NamespaceDecl *Meta = S.lookupStdMetaNamespace();
+  return Meta &&
+         RD->getDeclContext()->getEnclosingNamespaceContext()->Equals(Meta);
+}
+
+/// Whether \p VD is a variable that name! expands (GCC: VAR_P, so not a
+/// parameter): of type token_sequence, or in a template of a dependent type.
+static bool isSequenceVariable(Sema &S, const VarDecl *VD) {
+  if (isa<ParmVarDecl, ImplicitParamDecl>(VD))
+    return false;
+  QualType T = VD->getType();
+  return T->isDependentType() || isTokenSequenceType(S, T);
+}
+
+/// The static token_sequence data member \p Name of the class of the object
+/// of \p Recv, or null (GCC: lookup_member without access checking).
+static VarDecl *
+sequenceMember(Sema &S, Scope *Sc, DeclarationNameInfo NameInfo,
+               const SemaTokenInjection::MacroReceiver &Recv) {
+  SourceLocation Loc = NameInfo.getLoc();
+  QualType ObjTy = receiverObjectType(S, Sc, Loc, Recv);
+  CXXRecordDecl *RD = ObjTy.isNull() ? nullptr : ObjTy->getAsCXXRecordDecl();
+  if (!RD || !S.isCompleteType(Loc, ObjTy))
+    return nullptr;
+  LookupResult M(S, NameInfo, Sema::LookupMemberName);
+  M.suppressDiagnostics();
+  if (!S.LookupQualifiedName(M, RD))
+    return nullptr;
+  auto *VD = M.getAsSingle<VarDecl>();
+  return VD && VD->isStaticDataMember() && isTokenSequenceType(S, VD->getType())
+             ? VD
+             : nullptr;
+}
+
+/// The value of the token sequence variable \p Var named at \p NameLoc in
+/// \p Site (GCC cp_parser_seq_var: constant evaluation of the variable, no
+/// odr-use).
+static const TokenSequence *evaluateSequenceVariable(Sema &S, VarDecl *Var,
+                                                     SourceLocation NameLoc,
+                                                     SourceRange Site) {
+  const VarDecl *Def = nullptr;
+  const Expr *Init = Var->getAnyInitializer(Def);
+  if (Var->getType()->isDependentType() ||
+      (Init && (Init->isValueDependent() || Init->isTypeDependent()))) {
+    S.Diag(NameLoc, diag::err_ti_seq_var_dependent)
+        << Var->getName() << Var << Site;
+    return nullptr;
+  }
+  // As a use that is not an odr-use: a static data member of a class template
+  // specialization or a variable template specialization is instantiated.
+  S.MarkAnyDeclReferenced(NameLoc, Var, /*MightBeOdrUse=*/false);
+  Init = Var->getAnyInitializer(Def);
+  const APValue *V = nullptr;
+  if (Init && Def->isUsableInConstantExpressions(S.Context))
+    V = Def->evaluateValue();
+  if (const TokenSequence *Seq = V ? tokenSequenceOf(*V) : nullptr)
+    return Seq;
+  S.Diag(NameLoc, diag::err_ti_macro_not_constant) << Var->getDeclName()
+                                                     << Site;
+  S.Diag(Var->getLocation(), diag::note_declared_at);
+  return nullptr;
+}
+
+//===----------------------------------------------------------------------===//
+// Expression and operator macro declarations (T2-OPER)
+//===----------------------------------------------------------------------===//
+
+/// The function a reflection value designates, or null.
+static const FunctionDecl *reflectedFunction(const APValue &V) {
+  if (!V.isReflection() || !V.getReflection().isDeclaration())
+    return nullptr;
+  return dyn_cast<FunctionDecl>(V.getReflection().castAsDeclaration());
+}
+
+/// Checks the implementation \p Impl (a reflection) of the macro \p Macro
+/// of form \p Form (GCC handle_macro_attribute): a dependent one is kept as
+/// it is; otherwise it must designate a 'consteval' function callable as a
+/// raw-token macro. Returns it as a ConstantExpr, or null after a
+/// diagnostic.
+static Expr *checkMacroImplementation(Sema &S, const FunctionDecl *Macro,
+                                      unsigned Form, Expr *Impl) {
+  if (Impl->containsErrors())
+    return nullptr;
+  if (Impl->isValueDependent() || Impl->isTypeDependent() ||
+      Impl->isInstantiationDependent())
+    return Impl;
+  Expr::EvalResult R;
+  const FunctionDecl *FD = nullptr;
+  if (Impl->EvaluateAsConstantExpr(R, S.Context))
+    FD = reflectedFunction(R.Val);
+  if (!FD || !isRawMacroFunction(FD)) {
+    S.Diag(Impl->getExprLoc(), diag::err_ti_macro_decl_bad_impl)
+        << (Form == TIMacroAttr::OperatorForm) << Macro
+        << Impl->getSourceRange();
+    if (FD)
+      S.Diag(FD->getLocation(), diag::note_declared_at);
+    return nullptr;
+  }
+  return ConstantExpr::Create(S.Context, Impl, R.Val);
+}
+
+void SemaTokenInjection::ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form,
+                                               Expr *Impl) {
+  Expr *Checked =
+      Impl ? checkMacroImplementation(SemaRef, FD, Form, Impl) : nullptr;
+  FD->addAttr(TIMacroAttr::CreateImplicit(getASTContext(), Checked, Form,
+                                          FD->getLocation()));
+}
+
+void SemaTokenInjection::instantiateMacroAttr(
+    const MultiLevelTemplateArgumentList &Args, const TIMacroAttr *A,
+    Decl *New) {
+  auto *FD = dyn_cast<FunctionDecl>(New);
+  if (!FD || FD->hasAttr<TIMacroAttr>())
+    return;
+  Expr *Impl = A->getImpl();
+  if (Impl && Impl->isInstantiationDependent()) {
+    EnterExpressionEvaluationContext Eval(
+        SemaRef, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+    ExprResult Subst = SemaRef.SubstExpr(Impl, Args);
+    Impl = Subst.isInvalid()
+               ? nullptr
+               : checkMacroImplementation(SemaRef, FD, A->getForm(),
+                                          Subst.get());
+  }
+  FD->addAttr(TIMacroAttr::CreateImplicit(getASTContext(), Impl, A->getForm(),
+                                          A->getRange()));
+}
+
+FunctionDecl *
+SemaTokenInjection::getMacroImplementation(const FunctionDecl *FD) const {
+  const auto *A = FD->getAttr<TIMacroAttr>();
+  const auto *CE = A ? dyn_cast_or_null<ConstantExpr>(A->getImpl()) : nullptr;
+  if (!CE || !CE->hasAPValueResult())
+    return nullptr;
+  return const_cast<FunctionDecl *>(reflectedFunction(CE->getAPValueResult()));
+}
+
+bool SemaTokenInjection::diagnoseMacroUse(const NamedDecl *D,
+                                          SourceLocation Loc) {
+  const auto *FD = dyn_cast<FunctionDecl>(D);
+  const TIMacroAttr *A = FD ? FD->getAttr<TIMacroAttr>() : nullptr;
+  if (!A)
+    return false;
+  Diag(Loc, diag::err_ti_macro_expr_use)
+      << FD << FD->getNameAsString()
+      << (A->getMacroForm() == TIMacroAttr::OperatorForm);
+  return true;
+}
+
+std::optional<ExprResult>
+SemaTokenInjection::reflectMacroName(SourceLocation CaretCaretLoc,
+                                     SourceRange Range,
+                                     const LookupResult &Found) {
+  if (!llvm::any_of(Found, isExpressionMacro))
+    return std::nullopt;
+  // GCC: a name with more than one macro declaration, or a macro declaration
+  // and other functions, is ambiguous like an overloaded function name.
+  if (!Found.isSingleResult()) {
+    Diag(Found.getNameLoc(), diag::err_ti_macro_reflect_ambiguous)
+        << Found.getLookupName() << Range;
+    return ExprError();
+  }
+  NamedDecl *D = Found.getFoundDecl()->getUnderlyingDecl();
+  if (auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+    D = FTD->getTemplatedDecl();
+  auto *FD = cast<FunctionDecl>(D);
+  if (FunctionDecl *Impl = getMacroImplementation(FD))
+    return SemaRef.Reflection().BuildCXXReflectExpr(
+        CaretCaretLoc, Range, Impl, /*IsReflectionName=*/false,
+        /*IsQualified=*/false);
+  // A dependent implementation is the reflection as written; an erroneous
+  // one has been diagnosed.
+  Expr *Impl = FD->getAttr<TIMacroAttr>()->getImpl();
+  return Impl ? ExprResult(Impl) : ExprError();
+}
+
+/// The first argument of a receiver call for the selection of an expression
+/// macro: the object, for '->' what it points to (through operator->, GCC).
+static Expr *receiverArgument(Sema &S, Scope *Sc, SourceLocation Loc,
+                              const SemaTokenInjection::MacroReceiver &R) {
+  if (!R.IsArrow)
+    return R.Object;
+  ParsedType ObjectType;
+  bool MayBePseudoDestructor = false;
+  ExprResult Base = S.ActOnStartCXXMemberReference(
+      Sc, R.Object, Loc, tok::arrow, ObjectType, MayBePseudoDestructor);
+  if (Base.isInvalid())
+    return nullptr;
+  ExprResult Deref = S.CreateBuiltinUnaryOp(Loc, UO_Deref, Base.get());
+  return Deref.isInvalid() ? nullptr : Deref.get();
+}
+
+/// Selects the expression macro \p Name called with \p Args (after the
+/// object of \p Recv) among the functions \p R found and, if \p ADL, those
+/// argument-dependent lookup finds (GCC cp_macro_expr_select,
+/// cp_macro_filter_form). Returns the selected macro, or null after a
+/// diagnostic.
+static FunctionDecl *
+selectExpressionMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
+                      const SemaTokenInjection::MacroReceiver *Recv,
+                      ArrayRef<Expr *> Args) {
+  SourceLocation Loc = R.getNameLoc();
+  DeclarationName Name = R.getLookupName();
+  SmallVector<Expr *, 8> CallArgs;
+  if (Recv) {
+    Expr *Obj = receiverArgument(S, Sc, Loc, *Recv);
+    if (!Obj)
+      return nullptr;
+    CallArgs.push_back(Obj);
+  }
+  CallArgs.append(Args.begin(), Args.end());
+
+  unsigned Want =
+      Recv ? TIMacroAttr::ReceiverForm : TIMacroAttr::PlainForm;
+  LookupResult F(S, R.getLookupNameInfo(), Sema::LookupOrdinaryName);
+  F.suppressDiagnostics();
+  bool OtherForm = false;
+  auto Consider = [&](NamedDecl *D) {
+    if (const TIMacroAttr *A = macroAttr(D); A && A->getForm() != Want) {
+      OtherForm = true;
+      return;
+    }
+    F.addDecl(D);
+  };
+  for (NamedDecl *D : R)
+    Consider(D);
+  if (ADL) {
+    ADLResult Found;
+    S.ArgumentDependentLookup(Name, Loc, CallArgs, Found);
+    for (NamedDecl *D : Found)
+      Consider(D);
+  }
+  F.resolveKind();
+  if (F.empty() || !llvm::any_of(F, isExpressionMacro)) {
+    if (OtherForm)
+      S.Diag(Loc, diag::err_ti_macro_expr_other_form)
+          << Name.getAsString() << (Want == TIMacroAttr::PlainForm ? 0 : 1);
+    else
+      S.Diag(Loc, diag::err_undeclared_var_use) << Name;
+    return nullptr;
+  }
+
+  OverloadCandidateSet CS(Loc, OverloadCandidateSet::CSK_Normal);
+  S.AddOverloadedCallCandidates(F, /*ExplicitTemplateArgs=*/nullptr, CallArgs,
+                                CS);
+  OverloadCandidateSet::iterator Best;
+  switch (CS.BestViableFunction(S, Loc, Best)) {
+  case OR_Success:
+    break;
+  case OR_Ambiguous:
+    CS.NoteCandidates(
+        PartialDiagnosticAt(Loc,
+                            S.PDiag(diag::err_ti_macro_expr_ambiguous) << Name),
+        S, OCD_AmbiguousCandidates, CallArgs);
+    return nullptr;
+  case OR_No_Viable_Function:
+  case OR_Deleted:
+    CS.NoteCandidates(
+        PartialDiagnosticAt(Loc,
+                            S.PDiag(diag::err_ti_macro_expr_no_match) << Name),
+        S, OCD_AllCandidates, CallArgs);
+    return nullptr;
+  }
+  FunctionDecl *FD = Best->Function;
+  if (!FD->hasAttr<TIMacroAttr>()) {
+    S.Diag(Loc, diag::err_ti_macro_expr_selects_function)
+        << Name.getAsString() << FD;
+    S.Diag(FD->getLocation(), diag::note_declared_at);
+    return nullptr;
+  }
+  return FD;
+}
+
+SemaTokenInjection::MacroNameKind SemaTokenInjection::classifyMacroName(
     Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name, SourceLocation NameLoc,
-    const MacroReceiver *Receiver, ArrayRef<Token> Args, SourceRange Site) {
+    VarDecl *&Var) {
+  Sema &S = SemaRef;
+  Var = nullptr;
+  if (SS.isInvalid())
+    return MacroNameKind::None;
+  LookupResult R(S, DeclarationNameInfo(Name, NameLoc),
+                 Sema::LookupOrdinaryName);
+  R.suppressDiagnostics();
+  if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType()) ||
+      R.isAmbiguous())
+    return MacroNameKind::None;
+  if (auto *VD = R.getAsSingle<VarDecl>()) {
+    if (!isSequenceVariable(S, VD))
+      return MacroNameKind::None;
+    Var = VD;
+    return MacroNameKind::SequenceVariable;
+  }
+  if (foundFunctions(R) && llvm::any_of(R, isExpressionMacro))
+    return MacroNameKind::ExpressionMacro;
+  if (foundFunctions(R) && llvm::any_of(R, isRawMacroFunction))
+    return MacroNameKind::RawMacro;
+  return MacroNameKind::None;
+}
+
+const TokenSequence *SemaTokenInjection::ActOnSequenceVariable(
+    CXXScopeSpec &SS, VarDecl *Var, SourceLocation NameLoc, SourceRange Site) {
+  // Reported also in a tentative analysis, as for a macro call.
+  Sema::NonSFINAEContext Reported(SemaRef);
+  const TokenSequence *Expansion =
+      evaluateSequenceVariable(SemaRef, Var, NameLoc, Site);
+  // The expansion log (GCC "macro:variable").
+  if (TokenInjectionDump *Dump = getInjectionDump(); Dump && Expansion)
+    Dump->record(Dump->levelOf(NameLoc), "macro:variable",
+                 Var->getQualifiedNameAsString(), /*Target=*/"", NameLoc,
+                 /*Extra=*/"", Expansion);
+  return Expansion;
+}
+
+SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
+    Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name, SourceLocation NameLoc,
+    const MacroReceiver *Receiver, ArrayRef<Token> Args, bool Bracketless,
+    SourceRange Site, MacroArgumentParser ParseArguments) {
   Sema &S = SemaRef;
   // The call is evaluated once, by the first parse that reaches it, and its
   // expansion stays whatever a tentative parse around it decides
@@ -132,15 +581,103 @@ const TokenSequence *SemaTokenInjection::ActOnMacroCall(
   Sema::NonSFINAEContext Reported(S);
   LookupResult R(S, DeclarationNameInfo(Name, NameLoc),
                  Sema::LookupOrdinaryName);
-  if (!lookupMacro(S, Sc, SS, R)) {
-    if (R.isAmbiguous())
-      return nullptr;
+  // Friend macros are named without the qualifier that selected them.
+  CXXScopeSpec NoSS;
+  CXXScopeSpec *CallSS = &SS;
+  bool Failed = false;
+  bool FromFriends = false;
+  // An unqualified name that finds nothing: expression macros found by
+  // argument-dependent lookup (GCC: decided by name lookup alone).
+  bool ADLOnly = false;
+  if (Receiver && lookupFriendMacros(S, Sc, SS, *Receiver, R, Failed)) {
+    CallSS = &NoSS;
+    FromFriends = true;
+  } else if (Failed) {
+    return {};
+  } else {
+    bool Found = lookupMacro(S, Sc, SS, R);
+    // obj.name! where no raw-token macro is found: a static token_sequence
+    // member of the class of the object.
+    if (Bracketless && Receiver && SS.isEmpty() &&
+        S.getLangOpts().getMacroLookup() !=
+            LangOptions::MacroLookupKind::Lexical &&
+        !(Found && (llvm::any_of(R, isRawMacroFunction) ||
+                    llvm::any_of(R, isExpressionMacro)))) {
+      if (VarDecl *Member = sequenceMember(S, Sc, R.getLookupNameInfo(),
+                                           *Receiver)) {
+        R.suppressDiagnostics();
+        return {evaluateSequenceVariable(S, Member, NameLoc, Site),
+                /*KeepsReceiver=*/true};
+      }
+    }
+    if (!Found) {
+      if (R.isAmbiguous())
+        return {};
+      R.suppressDiagnostics();
+      if (R.empty() && SS.isEmpty() && (Receiver || !Args.empty()) &&
+          S.getLangOpts().getMacroLookup() !=
+              LangOptions::MacroLookupKind::Lexical) {
+        ADLOnly = true;
+      } else {
+        if (R.empty())
+          Diag(NameLoc, diag::err_undeclared_var_use) << Name;
+        else
+          Diag(NameLoc, diag::err_ti_macro_not_a_macro) << Name;
+        return {};
+      }
+    }
+  }
+
+  // Expression macros: parse the arguments, select a declaration, and call
+  // its implementation instead, as a raw-token macro.
+  bool IsExpression =
+      ADLOnly || (llvm::any_of(R, isExpressionMacro) &&
+                  !(FromFriends && llvm::any_of(R, isRawMacroFunction)));
+  if (IsExpression) {
     R.suppressDiagnostics();
-    if (R.empty())
-      Diag(NameLoc, diag::err_undeclared_var_use) << Name;
-    else
-      Diag(NameLoc, diag::err_ti_macro_not_a_macro) << Name;
-    return nullptr;
+    if (Receiver && !Receiver->Object) {
+      Diag(NameLoc, diag::err_ti_macro_expr_dependent) << Name;
+      return {};
+    }
+    SmallVector<Expr *, 4> ArgExprs;
+    bool Parsed;
+    if (ADLOnly) {
+      // Only argument-dependent lookup can make this a call: if the
+      // arguments are no expressions, the name is just undeclared.
+      bool Suppressed = S.Diags.getSuppressAllDiagnostics();
+      S.Diags.setSuppressAllDiagnostics(true);
+      Parsed = ParseArguments(ArgExprs);
+      S.Diags.setSuppressAllDiagnostics(Suppressed);
+      if (!Parsed) {
+        Diag(NameLoc, diag::err_undeclared_var_use) << Name;
+        return {};
+      }
+    } else if (!ParseArguments(ArgExprs)) {
+      return {};
+    }
+    if (llvm::any_of(ArgExprs, [](const Expr *E) {
+          return E->isTypeDependent() || E->containsErrors();
+        })) {
+      if (llvm::none_of(ArgExprs,
+                        [](const Expr *E) { return E->containsErrors(); }))
+        Diag(NameLoc, diag::err_ti_macro_expr_dependent) << Name;
+      return {};
+    }
+    bool ADL = !FromFriends && SS.isEmpty() &&
+               S.getLangOpts().getMacroLookup() !=
+                   LangOptions::MacroLookupKind::Lexical;
+    FunctionDecl *Macro =
+        selectExpressionMacro(S, Sc, R, ADL, Receiver, ArgExprs);
+    if (!Macro)
+      return {};
+    FunctionDecl *Impl = getMacroImplementation(Macro);
+    // An erroneous implementation has been diagnosed at the declaration.
+    if (!Impl)
+      return {};
+    R.clear();
+    R.addDecl(Impl);
+    R.resolveKind();
+    CallSS = &NoSS;
   }
 
   // The call is a constant expression of its own wherever it is written
@@ -151,27 +688,50 @@ const TokenSequence *SemaTokenInjection::ActOnMacroCall(
   ExprResult Recv = ActOnTokenSequenceLiteral(
       Loc, Site, Receiver ? Receiver->Tokens : ArrayRef<Token>(), {});
   if (Recv.isInvalid())
-    return nullptr;
+    return {};
   ExprResult ArgSeq = ActOnTokenSequenceLiteral(Loc, Site, Args, {});
   if (ArgSeq.isInvalid())
-    return nullptr;
+    return {};
   QualType SeqTy = Recv.get()->getType();
 
   NamedDecl *First = (*R.begin())->getUnderlyingDecl();
   ExprResult Fn =
       First->getDeclContext()->isRecord()
-          ? S.BuildPossibleImplicitMemberExpr(SS, SourceLocation(), R,
+          ? S.BuildPossibleImplicitMemberExpr(*CallSS, SourceLocation(), R,
                                               /*TemplateArgs=*/nullptr, Sc)
-          : S.BuildDeclarationNameExpr(SS, R, /*NeedsADL=*/false);
+          : S.BuildDeclarationNameExpr(*CallSS, R, /*NeedsADL=*/false);
   if (Fn.isInvalid())
-    return nullptr;
+    return {};
   Expr *CallArgs[] = {Recv.get(), ArgSeq.get()};
   ExprResult Call =
       S.BuildCallExpr(Sc, Fn.get(), NameLoc, CallArgs, Site.getEnd());
+  // std::meta::macro_receiver_is_arrow() answers for this call while it is
+  // evaluated (also in default arguments of the macro).
+  MacroCallArrows.push_back(Receiver && Receiver->IsArrow);
+  const TokenSequence *Expansion =
+      evaluateMacroCall(Call, SeqTy, Name, NameLoc, Site,
+                        IsExpression ? "macro:expr"
+                        : Receiver   ? "macro:receiver"
+                                     : "macro:raw");
+  MacroCallArrows.pop_back();
+  return {Expansion, /*KeepsReceiver=*/false, IsExpression};
+}
+
+bool SemaTokenInjection::isTokenSequenceType(QualType T) {
+  return ::isTokenSequenceType(SemaRef, T);
+}
+
+const TokenSequence *SemaTokenInjection::evaluateMacroCall(
+    ExprResult Call, QualType SeqTy, DeclarationName Name,
+    SourceLocation NameLoc, SourceRange Site, StringRef DumpKind,
+    StringRef DumpTarget, const InjectionSource *Source) {
+  Sema &S = SemaRef;
   if (Call.isInvalid() || Call.get()->containsErrors())
     return nullptr;
+  const FunctionDecl *Macro = nullptr;
   if (const auto *CE = dyn_cast<CallExpr>(Call.get()->IgnoreImplicit())) {
     const FunctionDecl *FD = CE->getDirectCallee();
+    Macro = FD;
     if (FD && !FD->isConsteval()) {
       Diag(NameLoc, diag::err_ti_macro_not_consteval) << FD;
       Diag(FD->getLocation(), diag::note_declared_at);
@@ -189,15 +749,21 @@ const TokenSequence *SemaTokenInjection::ActOnMacroCall(
     return nullptr;
 
   sema::MandatedEvaluationOptions Opts;
+  if (Source)
+    Opts.Source = *Source;
   Opts.Accept = [](const sema::MandatedEvaluation &E) {
     return E.isConstant() && tokenSequenceOf(E.Val);
   };
-  // std::meta::macro_receiver_is_arrow() answers for this call while it is
-  // evaluated (also in default arguments of the macro).
-  MacroCallArrows.push_back(Receiver && Receiver->IsArrow);
+  // The expansion log: what the evaluation does is one level deeper than the
+  // macro's record, which follows it.
+  TokenInjectionDump *Dump = getInjectionDump();
+  unsigned DumpLevel = Dump ? Dump->levelOf(NameLoc) : 0;
+  if (Dump)
+    Dump->pushEvaluation(DumpLevel + 1);
   sema::MandatedEvaluation Result =
       sema::evaluateMandated(S, Conv.get(), ConstantExprKind::Normal, Opts);
-  MacroCallArrows.pop_back();
+  if (Dump)
+    Dump->popEvaluation();
   if (!Result.EffectsKept) {
     if (Result.isConstant()) {
       Diag(NameLoc, diag::err_ti_macro_bad_result) << Name;
@@ -208,5 +774,10 @@ const TokenSequence *SemaTokenInjection::ActOnMacroCall(
     }
     return nullptr;
   }
-  return tokenSequenceOf(Result.Val);
+  const TokenSequence *Expansion = tokenSequenceOf(Result.Val);
+  if (Dump)
+    Dump->record(DumpLevel, DumpKind,
+                 Macro ? Macro->getQualifiedNameAsString() : Name.getAsString(),
+                 DumpTarget, NameLoc, /*Extra=*/"", Expansion);
+  return Expansion;
 }

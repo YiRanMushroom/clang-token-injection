@@ -45,6 +45,7 @@
 #include "clang/Basic/DiagnosticMeta.h"
 #include "clang/Basic/PartialDiagnostic.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include <optional>
 #include <string>
@@ -65,6 +66,7 @@ class NamedDecl;
 class ParmVarDecl;
 class SemaProxy;
 class TemplateArgument;
+class Token;
 class TokenInjectionSema;
 
 namespace interp {
@@ -111,8 +113,14 @@ class MetaContext {
   bool ThrowFailures = false;
   /// The error recorded by fail() when ThrowFailures is set.
   std::optional<PartialDiagnostic> Failure;
+  /// from() of the thrown exception, if not the metafunction the program
+  /// called (failFrom).
+  std::optional<ReflectionValue> FailureFrom;
 
 protected:
+  /// The result type of a query context (runQuery), instead of the call's.
+  QualType QueryResultType;
+
   MetaContext(interp::State &S, const CallExpr *Call, unsigned BuiltinID,
               EvaluatorKind Kind)
       : S(S), Call(Call), BuiltinID(BuiltinID), Kind(Kind) {}
@@ -148,6 +156,17 @@ public:
   /// records the first error of the call instead, and the adapter throws it
   /// as a std::meta::exception when the core returns false.
   OptionalDiagnostic fail(unsigned DiagID);
+  /// fail(), but a thrown std::meta::exception has from() \p From instead of
+  /// the metafunction the program called (native_call: the native function,
+  /// as the GCC implementation).
+  OptionalDiagnostic failFrom(unsigned DiagID, ReflectionValue From) {
+    FailureFrom = From;
+    return fail(DiagID);
+  }
+  /// The reflection failFrom() gave, or null.
+  const ReflectionValue *getThrownFrom() const {
+    return FailureFrom ? &*FailureFrom : nullptr;
+  }
   /// Fails the evaluation with a note even in throw mode: for limits of this
   /// implementation, which are not errors of the program.
   OptionalDiagnostic failHard(unsigned DiagID);
@@ -157,6 +176,14 @@ public:
   bool failUnsupported();
   /// Makes fail() record its error for the adapter to throw.
   void setThrowFailures() { ThrowFailures = true; }
+
+  /// Runs \p F, which evaluates the metafunction builtin \p BuiltinID with
+  /// the context it is given (as if the builtin's call had the type
+  /// \p ResultType), within this evaluation: a reflection question of native
+  /// code (NAT-REFL). Its failures are its own: false, and no note or
+  /// exception of this evaluation for an error std::meta would throw.
+  bool runQuery(unsigned BuiltinID, QualType ResultType,
+                llvm::function_ref<bool(MetaContext &)> F);
   /// The error fail() recorded in throw mode, or null.
   const PartialDiagnostic *getThrownFailure() const {
     return Failure ? &*Failure : nullptr;
@@ -178,6 +205,20 @@ public:
   /// it.
   virtual bool evaluateNested(const Expr *E, ConstantExprKind Kind,
                               APValue &Result);
+
+  /// How evaluateQuietly ended.
+  struct QuietOutcome {
+    bool Ok = false;
+    /// An exception escaped the evaluation.
+    bool Threw = false;
+    /// Its what(), if it is of a class type with one.
+    std::optional<std::string> What;
+  };
+  /// evaluateNested of the constant expression \p E, its notes dropped: a
+  /// failure the caller handles (native invoke). The base implementation
+  /// keeps the notes and knows of no exception; the bytecode adapter
+  /// overrides it.
+  virtual QuietOutcome evaluateQuietly(const Expr *E, APValue &Result);
 
   /// The function that called the function whose body contains this builtin
   /// call (G4: access_context::current() is the scope of its caller), or
@@ -477,6 +518,15 @@ bool gatherMembers(MetaContext &Ctx, ReflectionValue R, MemberQuery Q,
 bool isAccessibleIn(MetaContext &Ctx, ReflectionValue R, ReflectionValue Scope,
                     ReflectionValue Designating, bool &Accessible);
 
+/// Sets \p Scope to the scope of access_context::current() called by the
+/// function whose body contains this builtin call: the closest function,
+/// class or namespace around the caller (MetaContext::getCallingFunction), or
+/// around Sema's current context if there is none; a consteval block is not a
+/// scope of its own. Also the scope of TIN_ACCESS_CURRENT in a native invoke,
+/// where the builtin is the one in std::meta::native_call. Returns false after
+/// failing the evaluation.
+bool getCurrentAccessScope(MetaContext &Ctx, ReflectionValue &Scope);
+
 //===----------------------------------------------------------------------===//
 // G6: substitute, extract and reflect_constant (MetaSubstitute.cpp), also for
 // other groups (the substitute-based type traits of G5)
@@ -573,9 +623,29 @@ bool annotationConstant(MetaContext &Ctx, ReflectionValue R,
 bool evaluateTokenReflection(unsigned BuiltinID, MetaContext &Ctx,
                              ArrayRef<MetaArg> Args, APValue &Result);
 
+//===----------------------------------------------------------------------===//
+// T1: lexing text into tokens (MetaTokens.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Lexes \p Text as tokenize does (no preprocessing, a buffer of its own
+/// named \p BufferName included at this builtin call) into \p Out. A stray
+/// token is reported at the call and dropped, or fails the evaluation in an
+/// evaluation that does not report. False after such a failure.
+bool lexTextAtCall(MetaContext &Ctx, StringRef Text, StringRef BufferName,
+                   SmallVectorImpl<Token> &Out);
+
+//===----------------------------------------------------------------------===//
+// T5: native metafunctions (MetaNative.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Evaluates __builtin_ti_native or __builtin_ti_native_query (routed from
+/// the TokenInjection group).
+bool evaluateNative(unsigned BuiltinID, MetaContext &Ctx,
+                    ArrayRef<MetaArg> Args, APValue &Result);
+
 /// Whether the metafunction builtin \p BuiltinID reports its errors as a
-/// thrown std::meta::exception (P3560): the reflection metafunctions and the
-/// token reflection queries. The bytecode compiler emits the catch epilog
+/// thrown std::meta::exception (P3560): the reflection metafunctions, the
+/// token reflection queries and native_call. The bytecode compiler emits the catch epilog
 /// after a call of each of them.
 bool throwsMetaException(const ASTContext &C, unsigned BuiltinID);
 

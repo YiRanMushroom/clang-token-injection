@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-1_a.C, tokseq-1_b.C by dg2lit.py
 // XFAIL: *
+// clang: operator macro uses are T2-OPER-FORM (and in templates T2-OPER-TMPL).
 // clang: needs raw-token, receiver and operator macros, also in templates, across modules (T2-RECV, T2-OPER, T3-DEPMAC, T6-SEQ).
 // REQUIRES: cxx-stdlib-run
 // RUN: rm -rf %t
@@ -55,7 +56,7 @@ export template <class T> struct ops {
 // An operator macro of the module.
 export struct W { int v; };
 consteval seq inc_impl(seq r, seq) { return ^^{ \(r).v + 1 }; }
-export [[=std::meta::macro_expr(^^inc_impl)]] decltype(auto) operator++(W, int) = default;
+export consteval operator++(W, int) = inc_impl;
 
 //--- tokseq-1_b.cpp
 //
@@ -68,7 +69,7 @@ struct S { int v; };
 // An operator macro of the importer, selected in the module's templates.
 struct Z { int v; };
 consteval seq zinc(seq r, seq) { return ^^{ \(r).v + 100 }; }
-[[=std::meta::macro_expr(^^zinc)]] decltype(auto) operator++(Z, int) = default;
+consteval operator++(Z, int) = zinc;
 
 // Constants read from the CMI.
 static_assert(answer_tokens == ^^{ 6 * 7 });

@@ -219,6 +219,155 @@ static bool evaluateHasIdentifier(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 // display_string_of
 //===----------------------------------------------------------------------===//
 
+/// Prints the name of template parameter \p I of \p Params, with "..." for a
+/// pack; an unnamed one as GCC does, <template-parameter-DEPTH-INDEX>.
+static void printTemplateParamName(raw_ostream &OS,
+                                   const TemplateParameterList *Params,
+                                   unsigned I) {
+  const NamedDecl *P = Params->getParam(I);
+  if (P->getDeclName())
+    OS << P->getDeclName();
+  else
+    OS << "<template-parameter-" << Params->getDepth() + 1 << '-' << I + 1
+       << '>';
+  if (P->isParameterPack())
+    OS << "...";
+}
+
+/// Prints the scopes enclosing \p DC, outermost first, each followed by "::".
+/// A class template is written with its parameters (C<X>), a partial
+/// specialization with its arguments (C<T *>).
+static void printPatternScopes(raw_ostream &OS, const DeclContext *DC,
+                               const PrintingPolicy &Policy) {
+  SmallVector<const NamedDecl *, 8> Scopes;
+  for (; DC && !DC->isTranslationUnit(); DC = DC->getParent())
+    if (const auto *ND = dyn_cast<NamedDecl>(DC))
+      Scopes.push_back(ND);
+  for (const NamedDecl *ND : llvm::reverse(Scopes)) {
+    const auto *NS = dyn_cast<NamespaceDecl>(ND);
+    if (NS && NS->isAnonymousNamespace())
+      OS << "(anonymous namespace)";
+    else
+      ND->printName(OS, Policy);
+    if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(ND)) {
+      const TemplateParameterList *TPL = nullptr;
+      if (const auto *Partial =
+              dyn_cast<ClassTemplatePartialSpecializationDecl>(Spec))
+        TPL = Partial->getTemplateParameters();
+      printTemplateArgumentList(OS, Spec->getTemplateArgs().asArray(), Policy,
+                                TPL);
+    } else if (const auto *RD = dyn_cast<CXXRecordDecl>(ND)) {
+      if (const ClassTemplateDecl *CTD = RD->getDescribedClassTemplate()) {
+        const TemplateParameterList *Params = CTD->getTemplateParameters();
+        OS << '<';
+        for (unsigned I = 0, E = Params->size(); I != E; ++I) {
+          if (I)
+            OS << ", ";
+          printTemplateParamName(OS, Params, I);
+        }
+        OS << '>';
+      }
+    }
+    OS << "::";
+  }
+}
+
+/// Appends "P = A; " for each named parameter of \p Params bound by \p Args.
+static void printBindings(raw_ostream &OS, const TemplateParameterList *Params,
+                          const TemplateArgumentList &Args,
+                          const PrintingPolicy &Policy) {
+  for (unsigned I = 0, E = std::min<unsigned>(Params->size(), Args.size());
+       I != E; ++I) {
+    if (!Params->getParam(I)->getDeclName())
+      continue;
+    printTemplateParamName(OS, Params, I);
+    OS << " = ";
+    Args.get(I).print(Policy, OS,
+                      TemplateParameterList::shouldIncludeTypeForArgument(
+                          Policy, Params, I));
+    OS << "; ";
+  }
+}
+
+/// The signature of a function or function template \p D, in the shape of
+/// GCC's %D (no GCC code):
+///   [static |virtual ][constexpr |consteval ]R S<int>::f(P...)[ cv][ ref]
+///   [ requires E][ [with T = A]]
+/// The function is written as it is in its class: a member of a class
+/// template specialization in that specialization (C<int>::f(int)). A
+/// specialization of a function template is written as its template, with
+/// the template's own arguments in brackets (T f(T) [with T = int]). GCC
+/// writes members of specializations in the class template with all
+/// bindings (X C<X>::f(X) [with X = int]); Clang does not (user's choice).
+static void printFunctionSignature(raw_ostream &OS, const Decl *D,
+                                   const PrintingPolicy &Policy) {
+  if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+    D = FTD->getTemplatedDecl();
+  const auto *FD = cast<FunctionDecl>(D);
+  // The declaration printed.
+  const FunctionDecl *Pattern = FD;
+  if (const FunctionTemplateDecl *Primary = FD->getPrimaryTemplate())
+    Pattern = Primary->getTemplatedDecl();
+
+  if (const auto *MD = dyn_cast<CXXMethodDecl>(FD)) {
+    if (MD->isStatic())
+      OS << "static ";
+    else if (MD->isVirtual())
+      OS << "virtual ";
+  }
+  if (Pattern->isConsteval())
+    OS << "consteval ";
+  else if (Pattern->isConstexprSpecified())
+    OS << "constexpr ";
+
+  std::string Decl;
+  llvm::raw_string_ostream DOut(Decl);
+  printPatternScopes(DOut, Pattern->getDeclContext(), Policy);
+  Pattern->printName(DOut, Policy);
+  const auto *FPT = Pattern->getType()->getAs<FunctionProtoType>();
+  DOut << '(';
+  for (unsigned I = 0, E = Pattern->getNumParams(); I != E; ++I) {
+    if (I)
+      DOut << ", ";
+    Pattern->getParamDecl(I)->getType().print(DOut, Policy);
+  }
+  if (FPT && FPT->isVariadic())
+    DOut << (Pattern->getNumParams() ? ", ..." : "...");
+  DOut << ')';
+  if (FPT) {
+    Qualifiers Quals = FPT->getMethodQuals();
+    if (Quals.hasConst())
+      DOut << " const";
+    if (Quals.hasVolatile())
+      DOut << " volatile";
+    if (FPT->getRefQualifier() == RQ_LValue)
+      DOut << " &";
+    else if (FPT->getRefQualifier() == RQ_RValue)
+      DOut << " &&";
+  }
+  // The return type wraps the declarator (a function returning a pointer to
+  // function); constructors, destructors and conversion functions have none.
+  if (!isa<CXXConstructorDecl, CXXDestructorDecl, CXXConversionDecl>(Pattern))
+    Pattern->getReturnType().getAsStringInternal(Decl, Policy);
+  OS << Decl;
+
+  if (const AssociatedConstraint &AC = Pattern->getTrailingRequiresClause()) {
+    OS << " requires ";
+    AC.ConstraintExpr->printPretty(OS, nullptr, Policy);
+  }
+
+  std::string With;
+  llvm::raw_string_ostream WOut(With);
+  if (const FunctionTemplateSpecializationInfo *FSI =
+          FD->getTemplateSpecializationInfo())
+    printBindings(WOut, FSI->getTemplate()->getTemplateParameters(),
+                  *FSI->TemplateArguments, Policy);
+  if (!With.empty()) {
+    With.resize(With.size() - 2);
+    OS << " [with " << With << ']';
+  }
+}
+
 static std::string displayString(const ASTContext &C, ReflectionValue R) {
   std::string Out;
   llvm::raw_string_ostream OS(Out);
@@ -289,19 +438,12 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
   case ReflectionKind::TokenSequence:
     return "(reflection)";
   // Token reflections, as GCC: <function-body of int f(int)> (the function
-  // with its signature), <class-definition of C>.
-  case ReflectionKind::FunctionBody: {
-    const Decl *D = R.castAsFunctionBody();
-    if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
-      return "<function-body of " +
-             displayString(C, ReflectionValue::makeTemplate(TemplateName(
-                                  const_cast<FunctionTemplateDecl *>(FTD)))) +
-             ">";
-    return "<function-body of " +
-           PredefinedExpr::ComputeName(
-               PredefinedIdentKind::PrettyFunctionNoVirtual, D) +
-           ">";
-  }
+  // with its signature, see printFunctionSignature), <class-definition of C>.
+  case ReflectionKind::FunctionBody:
+    OS << "<function-body of ";
+    printFunctionSignature(OS, R.castAsFunctionBody(), Policy);
+    OS << ">";
+    break;
   case ReflectionKind::ClassDefinition:
     return "<class-definition of " +
            displayString(C, ReflectionValue::makeType(C.getCanonicalTagType(

@@ -31,17 +31,17 @@ consteval auto first_impl(seq receiver, seq) -> seq {
 
 struct A {
   int v;
-  [[=std::meta::macro_expr(^^count_impl)]]  friend decltype(auto) operator+=(const A&, int) = default;
-  [[=std::meta::macro_expr(^^count_impl)]]  friend decltype(auto) operator=(const A&, const char*) = default;
-  [[=std::meta::macro_expr(^^count_impl)]]  friend decltype(auto) operator[](const A&, int) = default;
-  [[=std::meta::macro_expr(^^pieces_impl)]] friend decltype(auto) operator[](const A&, int, int) = default;
-  [[=std::meta::macro_expr(^^count_impl)]]  friend decltype(auto) operator--(const A&, int) = default;
-  [[=std::meta::macro_expr(^^count_impl)]]  friend decltype(auto) operator--(const A&) = default;
-  [[=std::meta::macro_expr(^^count_impl)]]  friend decltype(auto) operator&(const A&) = default;
-  [[=std::meta::macro_expr(^^first_impl)]]  friend decltype(auto) operator<<(const A&, int) = default;
+  friend consteval operator+=(const A&, int) = count_impl;
+  friend consteval operator=(const A&, const char*) = count_impl;
+  friend consteval operator[](const A&, int) = count_impl;
+  friend consteval operator[](const A&, int, int) = pieces_impl;
+  friend consteval operator--(const A&, int) = count_impl;
+  friend consteval operator--(const A&) = count_impl;
+  friend consteval operator&(const A&) = count_impl;
+  friend consteval operator<<(const A&, int) = first_impl;
 };
-[[=std::meta::macro_expr(^^count_impl)]] decltype(auto) operator<(A, A) = default;
-[[=std::meta::macro_expr(^^count_impl)]] decltype(auto) operator%(A, int) = default;
+consteval operator<(A, A) = count_impl;
+consteval operator%(A, int) = count_impl;
 
 constexpr A a{7};
 static_assert((a += 1 + 2) == 13);              // a | 1 + 2
@@ -82,8 +82,8 @@ static_assert(B{7} % 4 == 3 and 7 % 4 == 3);
 // 2026-12-02: c(1) has receiver c, args 1; macro-expr-operator-comma-call.C).
 int e1 = operator%(a, 1);
 struct C {
-  [[=std::meta::macro_expr(^^count_impl)]] friend decltype(auto) operator()(const C&, int) = default;
-  [[=std::meta::macro_expr(^^count_impl)]] friend decltype(auto) operator==(const C&, const C&) = default;
+  friend consteval operator()(const C&, int) = count_impl;
+  friend consteval operator==(const C&, const C&) = count_impl;
 };
 constexpr C c{};
 static_assert(c(1) == 11);

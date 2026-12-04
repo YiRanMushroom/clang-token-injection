@@ -23,7 +23,8 @@ native_result_2 f10 (const char *);
 namespace other { struct native_result { bool ok; const char *text; }; }
 other::native_result f11 (const char *);
 
-constexpr auto t1 = native_call (^^f1, ^^{ }); // expected-error {{'int f1(const char*)' does not have the signature 'std::meta::native_result(const char*)'}}
+// clang: the declaration as Clang prints types ('const char *').
+constexpr auto t1 = native_call (^^f1, ^^{ }); // expected-error {{'int f1(const char *)' does not have the signature 'std::meta::native_result(const char*)'}}
 constexpr auto t2 = native_call (^^f2, ^^{ }); // expected-error {{does not have the signature}}
 constexpr auto t3 = native_call (^^f3, ^^{ }); // expected-error {{does not have the signature}}
 constexpr auto t4 = native_call (^^f4, ^^{ }); // expected-error {{does not have the signature}}

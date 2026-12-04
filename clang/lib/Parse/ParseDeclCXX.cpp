@@ -30,8 +30,10 @@
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCodeCompletion.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaReflection.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "llvm/Support/TimeProfiler.h"
 #include <optional>
 
@@ -209,8 +211,12 @@ Parser::DeclGroupPtrTy Parser::ParseNamespace(DeclaratorContext Context,
                                       NamespaceLoc, "parsing namespace");
 
   // Parse the contents of the namespace.  This includes parsing recovery on
-  // any improperly nested namespaces.
-  ParseInnerNamespace(ExtraNSs, 0, InlineLoc, attrs, T);
+  // any improperly nested namespaces. The decorators of a namespace are not
+  // taken by the declarations in its body (T4-DEC).
+  {
+    TokenInjectionParser::HideDecorators HideDecorators(*TokenInjection);
+    ParseInnerNamespace(ExtraNSs, 0, InlineLoc, attrs, T);
+  }
 
   // Leave the namespace scope.
   NamespaceScope.Exit();
@@ -2860,6 +2866,19 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
     ParsedTemplateInfo &TemplateInfo, ParsingDeclRAIIObject *TemplateDiags) {
   assert(getLangOpts().CPlusPlus &&
          "ParseCXXClassMemberDeclaration should only be called in C++ mode");
+  // Decorators '@d member-declaration' (T4-DEC); attributes may come before
+  // or after them.
+  ParsedAttributes DecoratorAttrs(AttrFactory);
+  std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
+  auto StartDecorators = [&](ParsedAttributes &Attrs) {
+    if (!Decorated && TokenInjection->atDecorator())
+      Decorated.emplace(*TokenInjection,
+                        TemplateInfo.Kind == ParsedTemplateKind::Template
+                            ? TokenInjectionParser::DecoratorSite::AfterTemplateHead
+                            : TokenInjectionParser::DecoratorSite::Member,
+                        Attrs);
+  };
+  StartDecorators(DecoratorAttrs);
   if (Tok.is(tok::at)) {
     if (getLangOpts().ObjC && NextToken().isObjCAtKeyword(tok::objc_defs))
       Diag(Tok, diag::err_at_defs_cxx);
@@ -2970,6 +2989,8 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
   ParsedAttributes DeclAttrs(AttrFactory);
   // Optional C++11 attribute-specifier
   MaybeParseCXX11Attributes(DeclAttrs);
+  StartDecorators(DeclAttrs);
+  DeclAttrs.takeAllAppendingFrom(DecoratorAttrs);
 
   // The next token may be an OpenMP pragma annotation token. That would
   // normally be handled from ParseCXXClassMemberDeclarationWithPragmas, but in
@@ -3440,6 +3461,8 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
     SourceLocation CommaLoc;
     if (!TryConsumeToken(tok::comma, CommaLoc))
       break;
+    if (getLangOpts().Decorators)
+      TokenInjection->onSecondDeclarator(CommaLoc);
 
     if (Tok.isAtStartOfLine() &&
         !MightBeDeclarator(DeclaratorContext::Member)) {
@@ -3625,6 +3648,10 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclarationWithPragmas(
   while (TokenInjection->trySpliceMacroCall(
       TokenInjectionParser::MacroCallSite::MemberDeclaration))
     ;
+  // The expansions left nothing of the member-declaration (an erroneous call
+  // before the end of the class).
+  if (Tok.isOneOf(tok::r_brace, tok::eof))
+    return nullptr;
   TokenInjectionParser::MemberAccessScope InjectionAccess(*TokenInjection, AS,
                                                           TagDecl);
 
@@ -3914,6 +3941,12 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
                                             IsFinalSpelledSealed, IsAbstract,
                                             T.getOpenLocation());
 
+  // The class-specifier of a decorated declaration takes its decorators;
+  // they run at the '}' (T4-DEC).
+  std::optional<TokenInjectionParser::ClassBody> DecoratedBody;
+  if (TagDecl && getLangOpts().Decorators)
+    DecoratedBody.emplace(*TokenInjection, TagDecl);
+
   // C++ 11p3: Members of a class defined with the keyword class are private
   // by default. Members of a class defined with the keywords struct or union
   // are public by default.
@@ -3942,6 +3975,9 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
   // If attributes exist after class contents, parse them.
   ParsedAttributes attrs(AttrFactory);
   MaybeParseGNUAttributes(attrs);
+
+  if (DecoratedBody)
+    DecoratedBody->end(CurAS);
 
   if (TagDecl)
     Actions.ActOnFinishCXXMemberSpecification(getCurScope(), RecordLoc, TagDecl,
@@ -3990,6 +4026,11 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
   // Leave the class scope.
   ParsingDef.Pop();
   ClassScope.Exit();
+
+  // What the decorators of members define outside waits for the outermost
+  // class (T4-DEC).
+  if (NonNestedClass && getLangOpts().Decorators)
+    Actions.TokenInjection().decorators().flushOutside();
 }
 
 void Parser::DiagnoseUnexpectedNamespace(NamedDecl *D) {

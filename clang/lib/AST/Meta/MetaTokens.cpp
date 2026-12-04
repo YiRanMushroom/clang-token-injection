@@ -28,8 +28,10 @@
 #include "MetaEval.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/DeclCXX.h"
+#include "clang/AST/MetaSema.h"
 #include "clang/AST/SemaProxy.h"
 #include "clang/AST/StmtTokenInjection.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TokenInjectionSema.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/AST/TokenSequenceLexing.h"
@@ -242,6 +244,20 @@ static const TokenSequence *makeSequence(ASTContext &C, ArrayRef<Token> Toks) {
   return TokenSequence::create(C, Toks);
 }
 
+/// The sequence of the tokens \p Toks that a function of <meta> made (id,
+/// str_lit, the operator and punctuator tokens), located at the call of that
+/// function the program made (P4380R1 section 2.11, as the GCC
+/// implementation): a diagnostic in code made of them points at that call.
+static const TokenSequence *makeSequenceAtCall(MetaContext &Ctx,
+                                               ArrayRef<Token> Toks) {
+  SourceLocation Loc = Ctx.getMetafunctionCallRange().getBegin();
+  SmallVector<Token, 4> Located(Toks);
+  for (Token &T : Located)
+    if (T.getLocation().isInvalid())
+      T.setLocation(Loc);
+  return makeSequence(Ctx.getASTContext(), Located);
+}
+
 static APValue reflect(const TokenSequence *TS) {
   return APValue(ReflectionValue::makeTokenSequence(TS));
 }
@@ -430,58 +446,108 @@ static bool evaluateIdentifier(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     Ctx.failHard(diag::note_ti_invalid_identifier) << Name;
     return false;
   }
-  Result = reflect(makeSequence(C, makeIdentifierToken(*II)));
+  Result = reflect(makeSequenceAtCall(Ctx, makeIdentifierToken(*II)));
   return true;
+}
+
+bool meta::lexTextAtCall(MetaContext &Ctx, StringRef Text,
+                         StringRef BufferName, SmallVectorImpl<Token> &Out) {
+  ASTContext &C = Ctx.getASTContext();
+  return lexTokenText(C, Text, BufferName, Ctx.getLoc(), Out,
+                      [&](const StrayToken &Stray) {
+    // As GCC: an error at the call, and the token is dropped.
+    SourceLocation Loc;
+    switch (Ctx.getRecoverableErrorMode(Loc)) {
+    case MetaContext::RecoverableErrorMode::Report:
+      C.getDiagnostics().Report(Loc, diag::err_ti_stray_token)
+          << Stray.Unterminated << Stray.Text;
+      return true;
+    case MetaContext::RecoverableErrorMode::Silent:
+      return true;
+    case MetaContext::RecoverableErrorMode::Fail:
+      Ctx.failHard(diag::note_ti_tokenize_failed)
+          << Text << Stray.Unterminated << Stray.Text;
+      return false;
+    }
+    llvm_unreachable("unknown recoverable error mode");
+  });
 }
 
 /// 10 (pieces...): tokenize, without preprocessing.
 static bool evaluateTokenize(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                              APValue &Result) {
-  ASTContext &C = Ctx.getASTContext();
   std::string Text;
   bool FirstIsString;
   if (!concatPieces(Ctx, Args, 1, Text, FirstIsString))
     return false;
-
-  // The text gets a buffer of its own, included at the call, so that the
-  // tokens have locations and keep their literal data.
-  SourceManager &SM = C.getSourceManager();
-  FileID FID = SM.createFileID(
-      llvm::MemoryBuffer::getMemBufferCopy(Text, "<tokenize>"),
-      SrcMgr::C_User, /*LoadedID=*/0, /*LoadedOffset=*/0, Ctx.getLoc());
-  Lexer L(FID, SM.getBufferOrFake(FID), SM, C.getLangOpts());
   SmallVector<Token, 16> Toks;
-  while (true) {
-    Token T;
-    L.LexFromRawLexer(T);
-    if (T.is(tok::eof))
-      break;
-    if (T.is(tok::raw_identifier)) {
-      // As Preprocessor::LookUpIdentifierInfo: keywords get their kind.
-      IdentifierInfo &II = C.Idents.get(T.getRawIdentifier());
-      T.setIdentifierInfo(&II);
-      T.setKind(II.getTokenID());
-    } else if (std::optional<StrayToken> Stray = getStrayToken(T, SM)) {
-      // As GCC: an error at the call, and the token is dropped.
-      SourceLocation Loc;
-      switch (Ctx.getRecoverableErrorMode(Loc)) {
-      case MetaContext::RecoverableErrorMode::Report:
-        C.getDiagnostics().Report(Loc, diag::err_ti_stray_token)
-            << Stray->Unterminated << Stray->Text;
-        continue;
-      case MetaContext::RecoverableErrorMode::Silent:
-        continue;
-      case MetaContext::RecoverableErrorMode::Fail:
-        Ctx.failHard(diag::note_ti_tokenize_failed)
-            << Text << Stray->Unterminated << Stray->Text;
-        return false;
-      }
+  if (!lexTextAtCall(Ctx, Text, "<tokenize>", Toks))
+    return false;
+  Result = reflect(makeSequence(Ctx.getASTContext(), Toks));
+  return true;
+}
+
+/// 14 (s, kind, msg...): error_at, warning_at, note_at (kind 0, 1, 2), as the
+/// GCC implementation: the diagnostic at the first token of s where that token
+/// was written in a source file (a token of a ^^{ } literal or of a macro
+/// argument), otherwise (an empty sequence, tokens made by tokenize, id, a
+/// value token) at the evaluation. Reported only by an evaluation that
+/// reports its diagnostics; error_at makes the program ill-formed and the
+/// evaluation goes on, so that several errors can be reported.
+static bool evaluateDiagAt(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                           APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  const TokenSequence *S;
+  if (!getSequence(Ctx, Args[1], S))
+    return false;
+  int64_t Kind = Args[2].getInt().getSExtValue();
+  if (Kind < 0 || Kind > 2)
+    return failBadOperation(Ctx, Args[0].getInt().getSExtValue());
+  std::string Msg;
+  bool FirstIsString;
+  if (!concatPieces(Ctx, Args, 3, Msg, FirstIsString))
+    return false;
+
+  SourceLocation Loc;
+  switch (Ctx.getRecoverableErrorMode(Loc)) {
+  case MetaContext::RecoverableErrorMode::Report:
+    break;
+  case MetaContext::RecoverableErrorMode::Silent:
+    Result = APValue(ReflectionValue());
+    return true;
+  case MetaContext::RecoverableErrorMode::Fail:
+    // An evaluation that does not report: an error ends it (the one that
+    // reports follows), a warning or note is dropped.
+    if (Kind == 0) {
+      Ctx.failHard(diag::note_ti_meta_diag_at) << Msg;
+      return false;
     }
-    Toks.push_back(T);
+    Result = APValue(ReflectionValue());
+    return true;
   }
-  if (!Toks.empty())
-    Toks.front().clearFlag(Token::LeadingSpace);
-  Result = reflect(makeSequence(C, Toks));
+
+  const SourceManager &SM = C.getSourceManager();
+  if (!S->empty()) {
+    SourceLocation TokLoc = S->tokens().front().getLocation();
+    if (TokLoc.isValid() &&
+        SM.getFileEntryRefForID(SM.getFileID(SM.getSpellingLoc(TokLoc))))
+      Loc = TokLoc;
+  }
+  DiagnosticsEngine &Diags = C.getDiagnostics();
+  switch (Kind) {
+  case 0:
+    Diags.Report(Loc, diag::err_ti_meta_diag_at) << Msg;
+    break;
+  case 1:
+    Diags.Report(Loc, diag::warn_ti_meta_diag_at) << Msg;
+    break;
+  default:
+    // A note of its own, not one trailing an ignored diagnostic.
+    Diags.setLastDiagnosticIgnored(false);
+    Diags.Report(Loc, diag::note_ti_meta_diag_at) << Msg;
+    break;
+  }
+  Result = APValue(ReflectionValue());
   return true;
 }
 
@@ -537,7 +603,7 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     SmallVector<Token, 3> Toks;
     for (unsigned I = 0; I != OT.NumKinds; ++I)
       Toks.push_back(makeToken(C, OT.Kinds[I]));
-    Result = reflect(makeSequence(C, Toks));
+    Result = reflect(makeSequenceAtCall(Ctx, Toks));
     return true;
   }
   case 7: {
@@ -547,7 +613,7 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
           << ("the std::meta::punctuator value " + Twine(V)).str();
       return false;
     }
-    Result = reflect(makeSequence(C, makeToken(C, PunctuatorKinds[V])));
+    Result = reflect(makeSequenceAtCall(Ctx, makeToken(C, PunctuatorKinds[V])));
     return true;
   }
   case 8:
@@ -557,8 +623,8 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     bool FirstIsString;
     if (!concatPieces(Ctx, Args, 1, Str, FirstIsString))
       return false;
-    Result = reflect(makeSequence(
-        C, makeLiteralToken(C, tok::string_literal, quoteString(Str))));
+    Result = reflect(makeSequenceAtCall(
+        Ctx, makeLiteralToken(C, tok::string_literal, quoteString(Str))));
     return true;
   }
   case 10:
@@ -581,6 +647,8 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
           C, CE->getType().getUnqualifiedType(), CE->getAPValueResult()));
     return true;
   }
+  case 14:
+    return evaluateDiagAt(Ctx, Args, Result);
   default:
     return failBadOperation(Ctx, Op);
   }
@@ -631,58 +699,14 @@ static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 // __builtin_ti_token_text
 //===----------------------------------------------------------------------===//
 
-/// The text of one token for pretty_string_of: an entity token as ^^ and the
-/// entity, a value token as its value followed by a comment.
-static std::string prettyToken(const ASTContext &C, const Token &T) {
-  std::string Text;
-  llvm::raw_string_ostream OS(Text);
-  if (const ConstantExpr *CE = TokenSequence::getBoundValue(T)) {
-    APValue V = CE->getAPValueResult();
-    if (V.isReflection()) {
-      V.getReflection().print(OS, C);
-    } else {
-      V.printPretty(OS, C, CE->getType());
-      OS << " /*value*/";
-    }
-  } else if (T.isAnnotation()) {
-    OS << '<' << tok::getTokenName(T.getKind()) << '>';
-  } else {
-    OS << TokenSequence::spelling(T);
-  }
-  return Text;
-}
-
-/// pretty_string_of: one line per statement or declaration (after ';', '{'
-/// and '}'), indented by two spaces per brace level, tokens separated by
-/// single spaces.
+/// pretty_string_of: the text of the dumps (lines, indentation, entity and
+/// value tokens marked), without a final line break.
 static std::string prettyString(const ASTContext &C, const TokenSequence &S) {
   std::string Out;
-  unsigned Depth = 0;
-  bool LineStart = true;
-  auto NewLine = [&] {
-    if (!LineStart)
-      Out += '\n';
-    LineStart = true;
-  };
-  for (const Token &T : S.tokens()) {
-    if (T.is(tok::r_brace)) {
-      NewLine();
-      if (Depth)
-        --Depth;
-    }
-    if (LineStart)
-      Out.append(2 * Depth, ' ');
-    else
-      Out += ' ';
-    Out += prettyToken(C, T);
-    LineStart = false;
-    if (T.is(tok::l_brace)) {
-      ++Depth;
-      NewLine();
-    } else if (T.isOneOf(tok::semi, tok::r_brace)) {
-      NewLine();
-    }
-  }
+  llvm::raw_string_ostream OS(Out);
+  S.print(OS, C, TokenSequence::PrintLines | TokenSequence::PrintMarks);
+  while (!Out.empty() && Out.back() == '\n')
+    Out.pop_back();
   return Out;
 }
 
@@ -719,6 +743,24 @@ static bool evaluateTokenText(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     if (V >= std::size(PunctuatorKinds))
       return failBadOperation(Ctx, Op);
     Text = tok::getPunctuatorSpelling(PunctuatorKinds[V]);
+    break;
+  }
+  case 4: {
+    // source_text_of: a null pointer if the sequence is not one piece of
+    // source text (<meta> throws).
+    const TokenSequence *S;
+    if (!getSequence(Ctx, Args[1], S))
+      return false;
+    MetaSema *MS = Ctx.getMetaSema();
+    std::optional<std::string> Source = getSourceText(
+        C, S->tokens(), MS ? MS->getTranslationUnitTokens() : nullptr);
+    if (!Source) {
+      Result = APValue(static_cast<const ValueDecl *>(nullptr),
+                       CharUnits::Zero(), APValue::NoLValuePath(),
+                       /*IsNullPtr=*/true);
+      return true;
+    }
+    Text = std::move(*Source);
     break;
   }
   default:
@@ -773,16 +815,28 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
     return false;
   }
   StringRef Name = Op == 2 ? "immediate_injection" : "queue_injection";
-  const ConstevalBlockDecl *Block = Ctx.getSemaProxy()->getConstevalBlock();
-  if (!Block) {
+  // queue_injection from a consteval block or a decorator (T4-DEC);
+  // immediate_injection from a consteval block only.
+  InjectionSource Source = Ctx.getSemaProxy()->getInjectionSource();
+  const ConstevalBlockDecl *Block = Source.Block;
+  if (Op == 2 ? !Block : !Source) {
     Ctx.failHard(diag::note_ti_inject_outside_block) << Name;
     return false;
   }
+  SourceRange Site = Ctx.getMetafunctionCallRange();
+  // The expansion log: at the call, with the function that made it; what
+  // immediate_injection parses follows, one level deeper.
+  if (TokenInjectionDump *Dump = TIS->getInjectionDump())
+    Dump->record(Dump->levelOf(Site.getBegin()), Name,
+                 TokenInjectionDump::metafunctionName(
+                     Ctx.getCallingFunction()),
+                 TokenInjectionDump::entityName(Target), Site.getBegin(),
+                 /*Extra=*/"", Seq);
   if (Op != 2) {
-    TIS->queueInjection(Block, Target, Seq, Ctx.getMetafunctionCallRange());
+    TIS->queueInjection(Source, Target, Seq, Site);
     return true;
   }
-  if (!TIS->immediateInjection(Block, Seq, Ctx.getMetafunctionCallRange())) {
+  if (!TIS->immediateInjection(Block, Seq, Site)) {
     Ctx.failHard(diag::note_meta_not_implemented)
         << "immediate_injection during template instantiation";
     return false;
@@ -818,7 +872,11 @@ static bool evaluateMacroQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
                                       ArrayRef<MetaArg> Args, APValue &Result,
                                       bool &Handled) {
-  Handled = true;
+  // The builtins of BuiltinsTokenInjection.td's TokenInjectionBuiltin class.
+  Handled = Ctx.getASTContext().BuiltinInfo.isTokenInjectionMetaBuiltin(
+      BuiltinID);
+  if (!Handled)
+    return false;
   switch (BuiltinID) {
   case Builtin::BI__builtin_ti_token_seq:
     return evaluateTokenSeq(Ctx, Args, Result);
@@ -830,11 +888,14 @@ bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateInject(Ctx, Args);
   case Builtin::BI__builtin_ti_macro_query:
     return evaluateMacroQuery(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_native:
+  case Builtin::BI__builtin_ti_native_query:
+    return evaluateNative(BuiltinID, Ctx, Args, Result);
   case Builtin::BI__builtin_ti_token_reflection:
   case Builtin::BI__builtin_ti_token_reflection_query:
     return evaluateTokenReflection(BuiltinID, Ctx, Args, Result);
   default:
-    Handled = false;
-    return false;
+    llvm_unreachable("token injection builtin without an evaluator: add its "
+                     "case to evaluateMetaTokenInjection");
   }
 }

@@ -37,7 +37,65 @@ std::string MetaContext::getBuiltinName() const {
   return getASTContext().BuiltinInfo.getQuotedName(BuiltinID).str().str();
 }
 
-QualType MetaContext::getResultType() const { return Call->getType(); }
+QualType MetaContext::getResultType() const {
+  return QueryResultType.isNull() ? Call->getType() : QueryResultType;
+}
+
+MetaContext::QuietOutcome MetaContext::evaluateQuietly(const Expr *E,
+                                                       APValue &Result) {
+  QuietOutcome O;
+  O.Ok = evaluateNested(E, ConstantExprKind::Normal, Result);
+  return O;
+}
+
+namespace {
+/// The context of a query run within another evaluation (runQuery): the same
+/// evaluator state and call, another builtin and result type, failures
+/// recorded instead of reported.
+class QueryContext final : public MetaContext {
+  MetaContext &Parent;
+
+public:
+  QueryContext(MetaContext &Parent, interp::State &S, unsigned BuiltinID,
+               QualType ResultType)
+      : MetaContext(S, Parent.getCall(), BuiltinID,
+                    Parent.getEvaluatorKind()),
+        Parent(Parent) {
+    QueryResultType = ResultType;
+    setThrowFailures();
+  }
+
+  bool evaluateNested(const Expr *E, ConstantExprKind Kind,
+                      APValue &Result) override {
+    return Parent.evaluateNested(E, Kind, Result);
+  }
+  QuietOutcome evaluateQuietly(const Expr *E, APValue &Result) override {
+    return Parent.evaluateQuietly(E, Result);
+  }
+  const FunctionDecl *getCallingFunction() const override {
+    return Parent.getCallingFunction();
+  }
+  RecoverableErrorMode getRecoverableErrorMode(SourceLocation &Loc) override {
+    return Parent.getRecoverableErrorMode(Loc);
+  }
+  SourceRange getMetafunctionCallRange() const override {
+    return Parent.getMetafunctionCallRange();
+  }
+  TokenInjectionSema *getEffectsHost() const override {
+    return Parent.getEffectsHost();
+  }
+  // A query has no pointer arguments.
+  bool readElement(unsigned, uint64_t, APValue &) override {
+    return failUnsupported();
+  }
+};
+} // namespace
+
+bool MetaContext::runQuery(unsigned QueryBuiltinID, QualType ResultType,
+                           llvm::function_ref<bool(MetaContext &)> F) {
+  QueryContext Q(*this, S, QueryBuiltinID, ResultType);
+  return F(Q);
+}
 
 SourceLocation MetaContext::getLoc() const { return Call->getExprLoc(); }
 
@@ -173,27 +231,15 @@ APValue MetaContext::makeStaticString(StringRef Str, QualType CharTy) const {
 }
 
 bool meta::isMetaBuiltin(const ASTContext &C, unsigned BuiltinID) {
-  // The token sequence builtins of token injection (MetaTokens.cpp).
-  switch (BuiltinID) {
-  case Builtin::BI__builtin_ti_token_seq:
-  case Builtin::BI__builtin_ti_token_query:
-  case Builtin::BI__builtin_ti_token_text:
-  case Builtin::BI__builtin_ti_inject:
-  case Builtin::BI__builtin_ti_macro_query:
-  // Token reflections (MetaTokenReflections.cpp).
-  case Builtin::BI__builtin_ti_token_reflection:
-  case Builtin::BI__builtin_ti_token_reflection_query:
-    return true;
-  default:
-    break;
-  }
-  return C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);
+  return C.BuiltinInfo.isTokenInjectionMetaBuiltin(BuiltinID) ||
+         C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);
 }
 
 bool meta::throwsMetaException(const ASTContext &C, unsigned BuiltinID) {
   switch (BuiltinID) {
   case Builtin::BI__builtin_ti_token_reflection:
   case Builtin::BI__builtin_ti_token_reflection_query:
+  case Builtin::BI__builtin_ti_native:
     return true;
   default:
     return C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);

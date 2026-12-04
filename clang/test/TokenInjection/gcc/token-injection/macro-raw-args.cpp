@@ -1,13 +1,13 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-raw-args.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
 // expected-no-diagnostics
 // P4380R1 §3, project form (raw-token macro) — everything between the brackets reaches the function as one sequence of unparsed tokens
 // "No attempt at parsing happens at the call site — the tokens are just
 // slurped up and passed through."  In the paper that holds for token_sequence
 // parameters only; in this project's design (milestones-r1.md, M4) it holds
 // for every raw-token macro: `args` is the whole bracket contents, not split
-// at commas and with no braces removed (`macro_expr` declarations, m8/, parse
+// at commas and with no braces removed (expression macro declarations, m8/, parse
 // theirs to select a declaration).  The contents need not be valid C++; only
 // the brackets must balance (neg-unbalanced-args.C).
 

@@ -34,7 +34,7 @@ struct Calc {
   int base = 10;
   friend consteval seq mac::base_plus(seq, seq);
   static consteval seq twice_impl(seq r, seq) { return ^^{ ((\(r)).base * 2) }; }
-  [[=std::meta::macro_expr(^^twice_impl)]] friend decltype(auto) twice(const Calc&) = default;
+  friend consteval twice!(this const Calc&) = twice_impl;
 
   template <class T>
   @use_macros T add(T x) const { return x; }

@@ -38,6 +38,8 @@
 // Token injection (-ftoken-injection).
 #include <__meta/tokens.h>
 #include <__meta/inject.h>
+// Decorators (-fdecorators).
+#include <__meta/decorators.h>
 // Token reflections (-ftoken-reflections).
 #include <__meta/token-reflections.h>
 

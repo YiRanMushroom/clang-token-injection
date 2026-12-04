@@ -16,6 +16,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/SemaReflection.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
@@ -164,6 +165,13 @@ ExprResult SemaReflection::ActOnCXXReflectExpr(SourceLocation CaretCaretLoc,
 
   if (Found.isAmbiguous())
     return ExprError();
+
+  // The name of an expression or operator macro reflects its implementation
+  // (token injection, T2-OPER).
+  if (!TArgs)
+    if (std::optional<ExprResult> Macro =
+            S.TokenInjection().reflectMacroName(CaretCaretLoc, Range, Found))
+      return *Macro;
 
   // Overload sets, operator names and template-ids of function templates are
   // resolved like the operand of '&': exactly one function must remain.

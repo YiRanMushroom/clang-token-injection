@@ -1,0 +1,556 @@
+//===--- SemaDecorator.cpp - Decorators @d (token injection) --------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Runs decorators and applies their std::meta::decorator_result (T4-DEC;
+// SemaDecorator.h). Behaviour of the GCC implementation
+// (IMPLEMENTATION_NOTES.md, "Decorators on the open entity", "Who may change a
+// declaration", "Decorators run in the order written").
+//
+//===----------------------------------------------------------------------===//
+
+#include "clang/Sema/SemaDecorator.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
+#include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclTemplate.h"
+#include "clang/AST/ExprCXX.h"
+#include "clang/AST/Reflection.h"
+#include "clang/AST/TokenSequence.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Lex/Preprocessor.h"
+#include "clang/Sema/EffectJournal.h"
+#include "clang/Sema/EnterExpressionEvaluationContext.h"
+#include "clang/Sema/MandatedEvaluation.h"
+#include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaOpenEntity.h"
+#include "clang/Sema/SemaReflection.h"
+#include "clang/Sema/SemaTokenInjection.h"
+#include "clang/Sema/TokenInjectionHandler.h"
+
+using namespace clang;
+
+namespace {
+/// The values of std::meta::decorator_action (the protocol with <meta>).
+enum DecoratorAction : int {
+  Keep = 0,
+  AddMembers = 2,
+  DefineOutside = 3,
+  OnFinalize = 4,
+  OnInstantiation = 5,
+  OnClassCompleting = 6,
+  OnDefinition = 7,
+  OnDerived = 8,
+  Replace = 10,
+  Discard = 11,
+};
+} // namespace
+
+static const char *actionName(int Kind) {
+  switch (Kind) {
+  case OnFinalize:
+    return "on_finalize";
+  case OnInstantiation:
+    return "on_instantiation";
+  case OnClassCompleting:
+    return "on_class_completing";
+  case OnDefinition:
+    return "on_definition";
+  case OnDerived:
+    return "on_derived";
+  case Replace:
+    return "replace";
+  case Discard:
+    return "discard";
+  }
+  return "keep";
+}
+
+void SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
+                           SourceLocation AtLoc, bool PerSpecialization) {
+  D->addAttr(TIDecoratorsAttr::CreateImplicit(
+      S.Context, const_cast<Expr **>(Decorators.data()), Decorators.size(),
+      PerSpecialization, SourceRange(AtLoc)));
+}
+
+/// The entity a decorator of the declaration \p D receives: the template
+/// that \p D is the pattern of, or what \p D declares.
+static Decl *decoratedEntity(Decl *D) {
+  if (auto *RD = dyn_cast<CXXRecordDecl>(D))
+    if (ClassTemplateDecl *CT = RD->getDescribedClassTemplate())
+      return CT;
+  if (auto *FD = dyn_cast<FunctionDecl>(D))
+    if (FunctionTemplateDecl *FT = FD->getDescribedFunctionTemplate())
+      return FT;
+  if (auto *VD = dyn_cast<VarDecl>(D))
+    if (VarTemplateDecl *VT = VD->getDescribedVarTemplate())
+      return VT;
+  if (auto *TD = dyn_cast<TypeAliasDecl>(D))
+    if (TypeAliasTemplateDecl *AT = TD->getDescribedAliasTemplate())
+      return AT;
+  return D;
+}
+
+/// Whether \p RD is std::meta::decorator_result.
+static bool isDecoratorResult(const CXXRecordDecl *RD) {
+  if (!RD || !RD->getIdentifier() || RD->getName() != "decorator_result")
+    return false;
+  const auto *Meta = dyn_cast<NamespaceDecl>(RD->getDeclContext());
+  if (!Meta || !Meta->getIdentifier() || Meta->getName() != "meta")
+    return false;
+  const auto *Std = dyn_cast<NamespaceDecl>(Meta->getParent());
+  return Std && Std->isStdNamespace();
+}
+
+//===----------------------------------------------------------------------===//
+// Decorator macros
+//===----------------------------------------------------------------------===//
+
+/// Whether \p T is exactly std::meta::token_sequence (no cv-qualifiers, no
+/// reference).
+static bool isExactlyTokenSequence(Sema &S, QualType T) {
+  return !T.hasQualifiers() && S.TokenInjection().isTokenSequenceType(T);
+}
+
+/// Whether \p D has the signature of a decorator macro: 'consteval
+/// std::meta::token_sequence (std::meta::token_sequence, std::meta::info)',
+/// not an implicit object member function (GCC cp_decorator_macro_kind).
+static bool isDecoratorMacroFunction(Sema &S, const NamedDecl *D) {
+  D = D->getUnderlyingDecl();
+  if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+    D = FTD->getTemplatedDecl();
+  const auto *FD = dyn_cast<FunctionDecl>(D);
+  if (!FD || !FD->isConsteval())
+    return false;
+  if (const auto *MD = dyn_cast<CXXMethodDecl>(FD);
+      MD && MD->isImplicitObjectMemberFunction())
+    return false;
+  const auto *FPT = FD->getType()->getAs<FunctionProtoType>();
+  return FPT && !FPT->isVariadic() && FPT->getNumParams() == 2 &&
+         isExactlyTokenSequence(S, FPT->getReturnType()) &&
+         isExactlyTokenSequence(S, FPT->getParamType(0)) &&
+         S.Context.hasSameType(FPT->getParamType(1), S.Context.MetaInfoTy);
+}
+
+/// The functions the parsed name \p E denotes.
+static SmallVector<const NamedDecl *, 4> namedFunctions(const Expr *E) {
+  SmallVector<const NamedDecl *, 4> Fns;
+  if (const auto *OE = dyn_cast<OverloadExpr>(E)) {
+    for (const NamedDecl *D : OE->decls())
+      Fns.push_back(D);
+  } else if (const auto *DRE = dyn_cast<DeclRefExpr>(E)) {
+    if (isa<FunctionDecl>(DRE->getDecl()))
+      Fns.push_back(DRE->getDecl());
+  }
+  return Fns;
+}
+
+SemaDecorator::MacroKind SemaDecorator::classifyMacro(Sema &S,
+                                                      const Expr *E) {
+  unsigned Yes = 0, No = 0;
+  for (const NamedDecl *D : namedFunctions(E))
+    ++(isDecoratorMacroFunction(S, D) ? Yes : No);
+  return Yes && No ? MacroKind::Mixed
+         : Yes     ? MacroKind::Macros
+                   : MacroKind::None;
+}
+
+DeclarationName SemaDecorator::calleeName(const Expr *E) {
+  if (const auto *OE = dyn_cast<OverloadExpr>(E))
+    return OE->getName();
+  if (const auto *DRE = dyn_cast<DeclRefExpr>(E))
+    return DRE->getDecl()->getDeclName();
+  return DeclarationName();
+}
+
+const TokenSequence *SemaDecorator::callMacro(Decl *D, Decl *Entity,
+                                              Expr *Callee, Expr *Args,
+                                              SmallVectorImpl<Operation> &Ops) {
+  SourceLocation Loc = Callee->getBeginLoc();
+  SourceRange Site(Loc, Args->getEndLoc());
+  InjectionSource Source;
+  Source.Decorated = D;
+  const TokenSequence *Expansion = nullptr;
+  {
+    // Called where the declaration is written, like a decorator.
+    Sema::ContextRAII Context(S, D->getDeclContext());
+    EnterExpressionEvaluationContext Eval(
+        S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+    Sema::NonSFINAEContext Reported(S);
+    auto *Target = cast<NamedDecl>(Entity);
+    ExprResult Refl = S.Reflection().BuildCXXReflectExpr(
+        Loc, SourceRange(Loc), Target, /*IsReflectionName=*/false,
+        /*IsQualified=*/true);
+    if (Refl.isInvalid())
+      return nullptr;
+    Expr *CallArgs[] = {Args, Refl.get()};
+    ExprResult Call = S.BuildCallExpr(/*Scope=*/nullptr, Callee, Loc, CallArgs,
+                                      Site.getEnd());
+    Expansion = S.TokenInjection().evaluateMacroCall(
+        Call, Args->getType(), calleeName(Callee), Loc, Site,
+        "macro:decorator", Target->getQualifiedNameAsString(), &Source);
+  }
+  SmallVector<sema::PendingInjection, 2> Queued =
+      S.TokenInjection().getEffectJournal().takePendingInjections(Source);
+  if (!Expansion)
+    return nullptr;
+  queuedOperations(D, Queued, Ops);
+  return Expansion;
+}
+
+void SemaDecorator::expandMacros(Decl *D, Decl *Entity, ArrayRef<Expr *> Items,
+                                 unsigned Depth, SmallVectorImpl<Expr *> &Final,
+                                 SmallVectorImpl<Operation> &Ops) {
+  for (unsigned I = 0, N = Items.size(); I != N; ++I) {
+    Expr *E = Items[I];
+    bool IsMacro = I + 1 != N &&
+                   S.TokenInjection().isTokenSequenceType(Items[I + 1]->getType());
+    if (!IsMacro) {
+      Final.push_back(E);
+      continue;
+    }
+    Expr *Args = Items[++I];
+    SourceLocation Loc = E->getBeginLoc();
+    // GCC's limit (an expansion that expands to itself).
+    if (Depth >= 256) {
+      S.Diag(Loc, diag::err_ti_decorator_macro_depth);
+      continue;
+    }
+    const TokenSequence *Seq = callMacro(D, Entity, E, Args, Ops);
+    if (!Seq || Seq->empty())
+      continue;
+    sema::TokenInjectionHandler *H =
+        S.TokenInjection().requireTokenInjectionHandler(Loc);
+    if (!H)
+      return;
+    // Parsed where the parser is (GCC); the expansion is finished before
+    // its macros are expanded, so that nesting does not nest parses.
+    SmallVector<Token, 32> Toks(Seq->tokens());
+    S.getPreprocessor().relocateInjectedTokens(
+        Toks, SourceRange(Loc, Args->getEndLoc()),
+        SrcMgr::ExpansionKind::MacroCall);
+    InjectionContext IC;
+    IC.Loc = Loc;
+    IC.InPlace = true;
+    IC.Context = S.CurContext;
+    IC.Owner = D;
+    InjectedResult R;
+    H->ParseInjected(InjectedPosition::Decorators, Toks, IC, R);
+    expandMacros(D, Entity, R.Exprs, Depth + 1, Final, Ops);
+  }
+}
+
+void SemaDecorator::run(Decl *D, const RunContext &InCtx) {
+  auto *A = D->getAttr<TIDecoratorsAttr>();
+  if (!A)
+    return;
+  RunContext Ctx = InCtx;
+  Decl *Entity = decoratedEntity(D);
+  // The decorator macros are expanded first, in the order written, and what
+  // they queued is applied; then the decorators run, those of an expansion
+  // in place of its macro (GCC cp_decorators_expand_macros).
+  SmallVector<Expr *, 4> Decorators;
+  SmallVector<Operation, 2> MacroOps;
+  expandMacros(D, Entity,
+               ArrayRef<Expr *>(A->decorators_begin(), A->decorators_size()),
+               /*Depth=*/0, Decorators, MacroOps);
+  auto Apply = [&](ArrayRef<Operation> Ops) {
+    for (const Operation &Op : Ops) {
+      if (!apply(D, Entity, Op, Ctx))
+        return false;
+      // An access-specifier among added members stays in effect.
+      if (Op.Kind == AddMembers)
+        Ctx.Access = LastAccess;
+    }
+    return true;
+  };
+  if (!Apply(MacroOps))
+    return;
+  for (Expr *Callable : Decorators) {
+    SmallVector<Operation, 4> Ops;
+    if (!call(D, Entity, Callable, Ops) || !Apply(Ops))
+      return;
+  }
+}
+
+bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable,
+                         SmallVectorImpl<Operation> &Ops) {
+  SourceLocation Loc = Callable->getBeginLoc();
+  InjectionSource Source;
+  Source.Decorated = D;
+  sema::MandatedEvaluation Result;
+  QualType ResultTy;
+  {
+    // The decorator is called where the declaration is written, outside the
+    // entity (whose definition may be in progress).
+    Sema::ContextRAII Context(S, D->getDeclContext());
+    EnterExpressionEvaluationContext Eval(
+        S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+    Sema::NonSFINAEContext Reported(S);
+    ExprResult Refl = S.Reflection().BuildCXXReflectExpr(
+        Loc, SourceRange(Loc), cast<NamedDecl>(Entity),
+        /*IsReflectionName=*/false, /*IsQualified=*/true);
+    if (Refl.isInvalid())
+      return false;
+    Expr *Args[] = {Refl.get()};
+    ExprResult Call = S.BuildCallExpr(/*Scope=*/nullptr, Callable, Loc, Args,
+                                      Loc);
+    if (Call.isInvalid() || Call.get()->containsErrors())
+      return false;
+    ResultTy = Call.get()->getType();
+    if (!isDecoratorResult(ResultTy->getAsCXXRecordDecl())) {
+      S.Diag(Loc, diag::err_ti_decorator_bad_return) << ResultTy;
+      return false;
+    }
+    ExprResult Full = S.ActOnFinishFullExpr(Call.get(), Loc,
+                                            /*DiscardedValue=*/false,
+                                            /*IsConstexpr=*/true);
+    if (Full.isInvalid())
+      return false;
+    sema::MandatedEvaluationOptions Opts;
+    Opts.Source = Source;
+    Result = sema::evaluateMandated(S, Full.get(), ConstantExprKind::Normal,
+                                    Opts);
+  }
+  SmallVector<sema::PendingInjection, 2> Queued =
+      S.TokenInjection().getEffectJournal().takePendingInjections(Source);
+  if (!Result.EffectsKept) {
+    if (!Result.alreadyDiagnosed()) {
+      S.Diag(Loc, diag::err_ti_decorator_not_constant);
+      for (const PartialDiagnosticAt &Note : Result.Notes)
+        S.Diag(Note.first, Note.second);
+    }
+    return false;
+  }
+  if (!readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops))
+    return false;
+  return queuedOperations(D, Queued, Ops);
+}
+
+bool SemaDecorator::queuedOperations(Decl *D,
+                                     ArrayRef<sema::PendingInjection> Queued,
+                                     SmallVectorImpl<Operation> &Ops) {
+  // What the decorator queued with queue_injection, after the operations of
+  // its result: queue_injection(ts) and queue_injection(ns, ts) are
+  // define_outside, queue_injection(c, ts) of its own class add_members.
+  bool OK = true;
+  for (const sema::PendingInjection &P : Queued) {
+    if (P.Seq->empty())
+      continue;
+    Operation Op;
+    Op.Tokens = P.Seq;
+    Op.Site = P.Site.getBegin();
+    if (auto *RD = dyn_cast_or_null<CXXRecordDecl>(P.Target)) {
+      auto *Own = dyn_cast<CXXRecordDecl>(D);
+      if (!Own || Own->getCanonicalDecl() != RD->getCanonicalDecl()) {
+        if (RD->isCompleteDefinition()) {
+          S.Diag(Op.Site, diag::err_ti_inject_into_complete_class) << RD;
+          S.Diag(RD->getLocation(), diag::note_defined_here) << RD;
+        } else {
+          S.Diag(Op.Site, diag::err_ti_inject_into_class) << RD;
+        }
+        OK = false;
+        continue;
+      }
+      Op.Kind = AddMembers;
+    } else {
+      Op.Kind = DefineOutside;
+      if (P.Target)
+        Op.Namespace = Decl::castToDeclContext(P.Target);
+    }
+    Ops.push_back(Op);
+  }
+  return OK;
+}
+
+/// The value of the constant that the reflection \p R designates, if it is
+/// a constant of class type (reflect_constant of a decorator_result).
+static const APValue *constantOf(const ReflectionValue &R) {
+  if (!R.isValue() && !R.isObject())
+    return nullptr;
+  const ReflectedConstant *C = R.castAsConstant();
+  if (R.isValue())
+    return &C->getValue();
+  const APValue &LV = C->getValue();
+  if (!LV.isLValue() || !LV.getLValuePath().empty())
+    return nullptr;
+  if (const auto *VD =
+          LV.getLValueBase().dyn_cast<const ValueDecl *>()) {
+    if (const auto *TPO = dyn_cast<TemplateParamObjectDecl>(VD))
+      return &TPO->getValue();
+    if (const auto *Var = dyn_cast<VarDecl>(VD))
+      return Var->getEvaluatedValue();
+  }
+  return nullptr;
+}
+
+bool SemaDecorator::readResult(const APValue &V, const CXXRecordDecl *RD,
+                               SourceLocation Loc,
+                               SmallVectorImpl<Operation> &Ops) {
+  // The fields, by name (as GCC reads them).
+  int KindF = -1, TokensF = -1, MetafnF = -1, NextF = -1, NsF = -1;
+  unsigned I = 0;
+  for (const FieldDecl *F : RD->fields()) {
+    StringRef N = F->getName();
+    if (N == "kind")
+      KindF = I;
+    else if (N == "tokens")
+      TokensF = I;
+    else if (N == "metafn")
+      MetafnF = I;
+    else if (N == "next")
+      NextF = I;
+    else if (N == "ns")
+      NsF = I;
+    ++I;
+  }
+  auto Malformed = [&] {
+    S.Diag(Loc, diag::err_ti_decorator_result_malformed);
+    return false;
+  };
+  if (KindF < 0)
+    return Malformed();
+  auto Field = [](const APValue &S, int F) -> const APValue * {
+    if (F < 0 || !S.isStruct() || unsigned(F) >= S.getStructNumFields())
+      return nullptr;
+    return &S.getStructField(F);
+  };
+  auto Refl = [&](const APValue &S, int F) -> std::optional<ReflectionValue> {
+    const APValue *X = Field(S, F);
+    if (!X || !X->isReflection() || X->getReflection().isNull())
+      return std::nullopt;
+    return X->getReflection();
+  };
+
+  const APValue *Cur = &V;
+  while (Cur) {
+    const APValue *K = Field(*Cur, KindF);
+    if (!K || !K->isInt())
+      return Malformed();
+    Operation Op;
+    Op.Kind = K->getInt().getSExtValue();
+    Op.Site = Loc;
+    if (auto T = Refl(*Cur, TokensF))
+      if (T->isTokenSequence())
+        Op.Tokens = T->castAsTokenSequence();
+    if (auto M = Refl(*Cur, MetafnF)) {
+      if (M->isDeclaration())
+        Op.Metafn = M->castAsDeclaration();
+      else if (M->isTemplate())
+        Op.Metafn = M->castAsTemplate().getAsTemplateDecl();
+    }
+    if (auto N = Refl(*Cur, NsF)) {
+      if (!N->isNamespace()) {
+        S.Diag(Loc, diag::err_ti_define_outside_not_namespace);
+        return false;
+      }
+      const Decl *NS = N->castAsNamespace();
+      if (const auto *Alias = dyn_cast<NamespaceAliasDecl>(NS))
+        NS = Alias->getNamespace();
+      Op.Namespace = Decl::castToDeclContext(const_cast<Decl *>(NS));
+    }
+    int Kd = Op.Kind;
+    if (Kd < 0 || Kd > 11 || Kd == 1 || Kd == 9 ||
+        ((Kd == AddMembers || Kd == DefineOutside || Kd == Replace) &&
+         !Op.Tokens) ||
+        (Kd >= OnFinalize && Kd <= OnDerived && !Op.Metafn))
+      return Malformed();
+    Ops.push_back(Op);
+    if (Ops.size() > 100000) {
+      S.Diag(Loc, diag::err_ti_decorator_result_too_long);
+      return false;
+    }
+    auto Next = Refl(*Cur, NextF);
+    if (!Next)
+      break;
+    Cur = constantOf(*Next);
+    if (!Cur)
+      return Malformed();
+  }
+  return true;
+}
+
+bool SemaDecorator::apply(Decl *D, Decl *Entity, const Operation &Op,
+                          const RunContext &Ctx) {
+  switch (Op.Kind) {
+  case Keep:
+    return true;
+  case AddMembers: {
+    auto *RD = dyn_cast<CXXRecordDecl>(D);
+    if (!RD || !Ctx.AtClassEnd) {
+      if (RD && RD->isCompleteDefinition())
+        S.Diag(Op.Site, diag::err_ti_add_members_complete) << RD;
+      else
+        S.Diag(Op.Site, diag::err_ti_add_members_not_class);
+      return false;
+    }
+    sema::TokenInjectionHandler *H =
+        S.TokenInjection().requireTokenInjectionHandler(Op.Site);
+    if (!H)
+      return false;
+    if (Op.Tokens->empty())
+      return true;
+    SmallVector<Token, 32> Toks(Op.Tokens->tokens());
+    S.getPreprocessor().relocateInjectedTokens(
+        Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
+    // At the end of the member-specification, as if written before the '}'.
+    InjectionContext IC;
+    IC.Loc = Op.Site;
+    IC.InPlace = true;
+    IC.Context = RD;
+    IC.Owner = RD;
+    IC.OpenClass = S.OpenEntity().getOpenClass(RD);
+    IC.Access = Ctx.Access;
+    InjectedResult R;
+    H->ParseInjected(InjectedPosition::MemberSpecification, Toks, IC, R);
+    LastAccess = R.Access;
+    return true;
+  }
+  case DefineOutside: {
+    DeclContext *NS = Op.Namespace;
+    if (!NS)
+      NS = D->getDeclContext()->getEnclosingNamespaceContext();
+    Waiting.push_back({Op.Tokens, NS, Op.Site});
+    return true;
+  }
+  default:
+    S.Diag(Op.Site, diag::err_ti_decorator_action_unsupported)
+        << actionName(Op.Kind);
+    return false;
+  }
+}
+
+void SemaDecorator::parseOutside(const TokenSequence *Seq, DeclContext *NS,
+                                 SourceLocation Site) {
+  if (Seq->empty())
+    return;
+  sema::TokenInjectionHandler *H =
+      S.TokenInjection().requireTokenInjectionHandler(Site);
+  if (!H)
+    return;
+  SmallVector<Token, 32> Toks(Seq->tokens());
+  S.getPreprocessor().relocateInjectedTokens(Toks, SourceRange(Site),
+                                             SrcMgr::ExpansionKind::Injection);
+  InjectionContext IC;
+  IC.Loc = Site;
+  IC.Context = NS;
+  IC.Owner = Decl::castFromDeclContext(NS);
+  InjectedResult R;
+  H->ParseInjected(InjectedPosition::DeclarationSeq, Toks, IC, R);
+}
+
+void SemaDecorator::flushOutside() {
+  if (Holds)
+    return;
+  // Parsing may queue more (decorated declarations in the tokens), and may
+  // flush again from inside.
+  while (!Waiting.empty()) {
+    Outside O = Waiting.front();
+    Waiting.erase(Waiting.begin());
+    parseOutside(O.Seq, O.Namespace, O.Site);
+  }
+}

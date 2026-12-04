@@ -107,6 +107,12 @@ enum class InjectedPosition {
   MemInitializer,
   /// An expression-list (initializer-clauses, possibly none) at the site.
   ExpressionList,
+  /// The expansion of a decorator macro (T4-DEC): decorators and
+  /// attribute-specifiers, nothing else, parsed in place where the parser
+  /// is when the decorators of InjectionContext::Owner run (GCC). The
+  /// attributes apply to Owner; the decorators are returned in
+  /// InjectedResult::Exprs, as the TIDecorators attribute stores them.
+  Decorators,
 };
 
 /// Where and how injected tokens are parsed: the site (its context, frames,
@@ -131,7 +137,8 @@ struct InjectionContext : InjectionSite {
   /// scope, class and Sema state, which they may change (names they declare
   /// stay visible after them). The site is not rebuilt; Context and Owner
   /// are the parser's current context. DeclarationSeq, MemberSpecification
-  /// (of the class being parsed) and StatementSeq only.
+  /// (of the class being parsed) and StatementSeq only; Decorators is always
+  /// parsed in place.
   bool InPlace = false;
 };
 
@@ -142,7 +149,8 @@ struct InjectedResult {
   /// Expression: the expression; MemInitializer: the initializer (a
   /// ParenListExpr or an InitListExpr). Invalid after an error.
   ExprResult Expr;
-  /// ExpressionList: the expressions, in order.
+  /// ExpressionList: the expressions, in order. Decorators: the decorators,
+  /// in order (a decorator macro is two entries, see TIDecorators).
   SmallVector<clang::Expr *, 4> Exprs;
   /// MemberSpecification: the access in effect after the tokens (an
   /// access-specifier in them changes it).
@@ -190,6 +198,26 @@ public:
   virtual void InjectAtConstevalBlock(const ConstevalBlockDecl *Block,
                                       const TokenSequence *Seq,
                                       SourceRange Site) = 0;
+
+  /// T3-INST: parses the tokens \p Seq, injected at \p Site by the
+  /// instantiation of a consteval block of a template (queued, or with
+  /// immediate_injection during its evaluation), as GCC does at
+  /// instantiation:
+  /// - \p Target a namespace: its declarations; a class: an error (as for a
+  ///   parsed block);
+  /// - otherwise into \p At.Context, the context of the instantiated block:
+  ///   members of the class template specialization being instantiated (its
+  ///   OpenClass; \p Access is the access in effect at the block on entry,
+  ///   and after the tokens on return), or statements of the function being
+  ///   instantiated, appended to \p Stmts.
+  /// The frames of \p At bind the names of the template parameters to their
+  /// arguments and name the locals visible at the block (architecture.md
+  /// 5.2, design A); the tokens are parsed as non-dependent code in Sema's
+  /// current state, the instantiation's.
+  virtual void InjectAtInstantiation(Decl *Target, const TokenSequence *Seq,
+                                     SourceRange Site, const InjectionSite &At,
+                                     AccessSpecifier &Access,
+                                     SmallVectorImpl<Stmt *> &Stmts) = 0;
 
   /// Parse 'Code' as a single expression. Any identifier token whose name is
   /// equal to a key in 'Replacements' will be replaced with the corresponding

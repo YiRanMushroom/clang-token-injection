@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-neg-use.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// P4380R1 §3, project form (macro_expr) — errors at a use: an annotated function called without `!`, `!` selecting an unannotated function, an expansion that is not one expression, an impl that throws
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
+// P4380R1 §3, project form (expression macros) — errors at a use: a macro declaration called without `!`, `!` selecting an unannotated function, an expansion that is not one expression, an impl that throws
 // PROJECT DESIGN (milestones-r1.md M8): "input and output can only be
 // expressions"; the `!` and the annotation on the selected declaration must
 // agree.
@@ -14,14 +14,14 @@
 using seq = std::meta::token_sequence;
 
 consteval auto id_impl(seq, seq args) -> seq { return args; }
-[[=std::meta::macro_expr(^^id_impl)]] decltype(auto) macro_fn(int) = default;
+consteval macro_fn!(int) = id_impl;
 constexpr int plain_fn(int x) { return x; }
 static_assert(macro_fn!(1) == 1);
 
 // --- `!` and annotation must agree. ---
 constexpr int a = macro_fn(1);                  // annotated, no `!`
 constexpr int b = plain_fn!(1);                 // no annotated declaration found: a raw-token invocation of a non-macro
-[[=std::meta::macro_expr(^^id_impl)]] decltype(auto) mixed(int) = default;
+consteval mixed!(int) = id_impl;
 constexpr int mixed(double) { return -1; }
 static_assert(mixed!(1) == 1 and mixed(1.0) == -1);
 constexpr int c = mixed!(1.0);                  // selects mixed(double)
@@ -33,7 +33,7 @@ constexpr auto sz = sizeof(macro_fn(1));
 consteval auto self_impl(seq receiver, seq) -> seq { return receiver; }
 struct S {
   int v;
-  [[=std::meta::macro_expr(^^self_impl)]] friend decltype(auto) self(const S&) = default;
+  friend consteval self!(this const S&) = self_impl;
   constexpr int value() const { return v; }
 };
 constexpr S s{3};
@@ -51,14 +51,14 @@ consteval auto empty_impl(seq, seq) -> seq { return ^^{ }; }
 consteval auto open_impl(seq, seq a) -> seq { return ^^{ (\(a) }; }
 consteval auto tail_impl(seq, seq a) -> seq { return ^^{ \(a) + }; }
 consteval auto type_impl(seq, seq) -> seq { return ^^{ int }; }
-[[=std::meta::macro_expr(^^stmt_impl)]]  decltype(auto) m_stmt(bool) = default;
-[[=std::meta::macro_expr(^^decl_impl)]]  decltype(auto) m_decl(int) = default;
-[[=std::meta::macro_expr(^^semi_impl)]]  decltype(auto) m_semi(int) = default;
-[[=std::meta::macro_expr(^^two_impl)]]   decltype(auto) m_two(int) = default;
-[[=std::meta::macro_expr(^^empty_impl)]] decltype(auto) m_empty(int) = default;
-[[=std::meta::macro_expr(^^open_impl)]]  decltype(auto) m_open(int) = default;
-[[=std::meta::macro_expr(^^tail_impl)]]  decltype(auto) m_tail(int) = default;
-[[=std::meta::macro_expr(^^type_impl)]]  decltype(auto) m_type(int) = default;
+consteval m_stmt!(bool) = stmt_impl;
+consteval m_decl!(int) = decl_impl;
+consteval m_semi!(int) = semi_impl;
+consteval m_two!(int) = two_impl;
+consteval m_empty!(int) = empty_impl;
+consteval m_open!(int) = open_impl;
+consteval m_tail!(int) = tail_impl;
+consteval m_type!(int) = type_impl;
 void g() {
   m_stmt!(true);
   m_decl!(1);
@@ -84,15 +84,15 @@ int v4 = macro_fn!(1, 2);
 // Assumed: accepted for selection, as in a call; the impl gets the tokens.
 struct Agg { int a, b; };
 consteval auto agg_impl(seq, seq args) -> seq { return ^^{ ::Agg \(args) .b }; }
-[[=std::meta::macro_expr(^^agg_impl)]] decltype(auto) second_of(Agg) = default;
+consteval second_of!(Agg) = agg_impl;
 static_assert(second_of!({1, 2}) == 2);
 
 // --- The impl fails. ---
 consteval auto throwing_impl(seq, seq) -> seq { throw "not supported"; }
-[[=std::meta::macro_expr(^^throwing_impl)]] decltype(auto) thrower(int) = default;
+consteval thrower!(int) = throwing_impl;
 int t = thrower!(1);
 
-// TODO(diag): "macro_fn is declared macro_expr; write macro_fn!(...)"; for
+// TODO(diag): "macro_fn is an expression macro; write macro_fn!(...)"; for
 // expansion errors, point into the impl's literal and add a note at the use.
 
 // expected-error-re@-76 {{'decltype{{.}}auto{{.}} macro_fn{{.}}int{{.}}' is an expression macro: write 'macro_fn}}

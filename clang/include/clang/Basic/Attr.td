@@ -993,6 +993,69 @@ def TIConstantValue : InheritableParamAttr {
   let Documentation = [InternalOnly];
 }
 
+// Token injection (T4-DEC): the decorators written on a declaration,
+// '@d1 @d2 ... declaration' (clang/docs/TokenInjection.rst). Implicit, made
+// by the parser for every decorated declaration; its location is the first
+// '@'. Decorators are the callables in the order written; each is called
+// with a reflection of the entity. A decorator macro is two entries: its
+// function and a token sequence literal of its arguments (an entry of type
+// std::meta::token_sequence is never a decorator); it is expanded when the
+// decorators run (SemaDecorator.h). PerSpecialization: written after a
+// template-head or on a member of
+// a templated entity, so they run on each specialization (T4-SPEC), which
+// substitutes them from the pattern's attribute itself: the attribute is not
+// copied by template instantiation (a decorator written before a
+// template-head runs once, on the template). Not inherited: decorators
+// belong to one declaration, not to its redeclarations.
+def TIDecorators : Attr {
+  let Spellings = [];
+  let Args = [VariadicExprArgument<"Decorators">,
+              BoolArgument<"PerSpecialization">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
+// The hiding marker of -ftoken-injection (auto new v = f(v);): a variable or
+// structured binding declared with it hides an earlier variable of the same
+// name, also one of the same scope (Sema::CppLookupName). Created implicitly
+// from the declarator.
+def TIHiding : Attr {
+  // This attribute has no spellings as it is only ever created implicitly.
+  let Spellings = [];
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
+// Token injection (T2-OPER): an expression or operator macro, declared as
+// 'consteval name!(params) = impl;' or 'consteval operator@(params) = impl;'
+// (clang/docs/TokenInjection.rst). Implicit, made from the declaration, which
+// the parser rewrote to 'consteval decltype(auto) name(params);'. Impl is the
+// reflection of the implementation function, a ConstantExpr once it has been
+// checked; null after an error in the declaration (the macro exists, its uses
+// give no further errors). In a template it may be dependent; it is
+// substituted and checked with the declaration. Inherited: a redeclaration of
+// the function is the same macro.
+def TIMacro : InheritableAttr {
+  let Spellings = [];
+  let Args = [ExprArgument<"Impl", /*opt=*/1>, UnsignedArgument<"Form">];
+  let TemplateDependent = 1;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+  let AdditionalMembers = [{
+  /// How the macro is called (DeclSpec::TIMacroForm).
+  enum MacroForm : unsigned {
+    /// obj.name!(args): the first parameter was written with 'this'.
+    ReceiverForm = 1,
+    /// name!(args).
+    PlainForm = 2,
+    /// An operator expression (consteval operator@(params) = impl;).
+    OperatorForm = 3,
+  };
+  MacroForm getMacroForm() const { return MacroForm(getForm()); }
+  }];
+}
+
 def Artificial : InheritableAttr {
   let Spellings = [GCC<"artificial">];
   let Subjects = SubjectList<[InlineFunction]>;

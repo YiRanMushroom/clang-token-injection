@@ -504,6 +504,14 @@ private:
 
   ObjCDeclSpec *ObjCQualifiers;
 
+  /// Token injection (T2-OPER): the declaration is an expression or operator
+  /// macro, 'consteval name!(params) = impl;' or 'consteval
+  /// operator@(params) = impl;', which the parser rewrote to an ordinary
+  /// function declaration: the form (TIMacroAttr::MacroForm; 0 if it is no
+  /// macro) and the reflection of the implementation (null after an error).
+  unsigned TIMacroForm = 0;
+  Expr *TIMacroImpl = nullptr;
+
   static bool isTypeRep(TST T) {
     return T == TST_atomic || T == TST_typename || T == TST_typeofType ||
            T == TST_typeof_unqualType || isTransformTypeTrait(T) ||
@@ -918,6 +926,14 @@ public:
   void ClearConstexprSpec() {
     ConstexprSpecifier = static_cast<unsigned>(ConstexprSpecKind::Unspecified);
     ConstexprLoc = SourceLocation();
+  }
+
+  /// Token injection (T2-OPER): see TIMacroForm.
+  unsigned getTIMacroForm() const { return TIMacroForm; }
+  Expr *getTIMacroImpl() const { return TIMacroImpl; }
+  void setTIMacro(unsigned Form, Expr *Impl) {
+    TIMacroForm = Form;
+    TIMacroImpl = Impl;
   }
 
   AttributePool &getAttributePool() const {
@@ -1892,6 +1908,9 @@ public:
     SourceLocation NameLoc;
     std::optional<ParsedAttributes> Attrs;
     SourceLocation EllipsisLoc;
+    /// The location of the hiding marker \c new before the name
+    /// (-ftoken-injection), if any.
+    SourceLocation HidingLoc;
   };
 
 private:
@@ -2105,6 +2124,10 @@ private:
   /// this declarator as a parameter pack.
   SourceLocation EllipsisLoc;
 
+  /// The location of the hiding marker \c new before the declarator-id
+  /// (-ftoken-injection), if any.
+  SourceLocation HidingLoc;
+
   Expr *PackIndexingExpr;
 
   friend struct DeclaratorChunk;
@@ -2234,6 +2257,7 @@ public:
     ObjCWeakProperty = false;
     CommaLoc = SourceLocation();
     EllipsisLoc = SourceLocation();
+    HidingLoc = SourceLocation();
     PackIndexingExpr = nullptr;
   }
 
@@ -2850,6 +2874,32 @@ public:
   bool hasEllipsis() const { return EllipsisLoc.isValid(); }
   SourceLocation getEllipsisLoc() const { return EllipsisLoc; }
   void setEllipsisLoc(SourceLocation EL) { EllipsisLoc = EL; }
+
+  /// The hiding marker: \c new immediately before the declarator-id
+  /// (-ftoken-injection). Sema checks where it may appear and clears it
+  /// where it may not.
+  bool hasHidingMarker() const { return HidingLoc.isValid(); }
+  SourceLocation getHidingLoc() const { return HidingLoc; }
+  void setHidingLoc(SourceLocation L) { HidingLoc = L; }
+
+  /// Whether this declarator or one of its structured bindings carries the
+  /// hiding marker.
+  bool hasAnyHidingMarker() const {
+    if (HidingLoc.isValid())
+      return true;
+    for (const DecompositionDeclarator::Binding &B : BindingGroup.bindings())
+      if (B.HidingLoc.isValid())
+        return true;
+    return false;
+  }
+
+  /// Drops the hiding markers of this declarator and of its structured
+  /// bindings (after Sema has diagnosed them as misplaced).
+  void dropHidingMarkers() {
+    HidingLoc = SourceLocation();
+    for (unsigned I = 0; I != BindingGroup.NumBindings; ++I)
+      BindingGroup.Bindings[I].HidingLoc = SourceLocation();
+  }
 
   bool hasPackIndexing() const { return PackIndexingExpr != nullptr; }
   Expr *getPackIndexingExpr() const { return PackIndexingExpr; }

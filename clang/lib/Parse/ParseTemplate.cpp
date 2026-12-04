@@ -16,6 +16,7 @@
 #include "clang/Basic/DiagnosticParse.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
+#include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/ParsedTemplate.h"
@@ -196,6 +197,20 @@ Parser::DeclGroupPtrTy Parser::ParseDeclarationAfterTemplate(
   while (MaybeParseCXX11Attributes(DeclAttrs) ||
          MaybeParseGNUAttributes(DeclSpecAttrs))
     ;
+
+  // Decorators after the template-head run on each specialization; after
+  // 'template<>' on the explicit specialization (T4-DEC).
+  std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
+  if (TokenInjection->atDecorator()) {
+    Decorated.emplace(*TokenInjection,
+                      TemplateInfo.Kind == ParsedTemplateKind::Template
+                          ? TokenInjectionParser::DecoratorSite::AfterTemplateHead
+                          : TokenInjectionParser::DecoratorSite::Namespace,
+                      DeclAttrs);
+    while (MaybeParseCXX11Attributes(DeclAttrs) ||
+           MaybeParseGNUAttributes(DeclSpecAttrs))
+      ;
+  }
 
   if (Tok.is(tok::kw_using))
     return ParseUsingDirectiveOrDeclaration(Context, TemplateInfo, DeclEnd,

@@ -9,6 +9,7 @@
  * Token sequences of token injection (P4380R1 plus extensions,
  * clang/docs/TokenInjection.rst), with -ftoken-injection: token_sequence,
  * token, token_kind, punctuator, id, str_lit, tokenize, display_string_of,
+ * source_text_of, native_call, native_result, require_native_library,
  * the token queries, list_builder, and what the compiler calls for a token
  * sequence literal ^^{ ... } (__tokens_literal, __interp and friends).
  *
@@ -55,6 +56,12 @@
 #define __CLANG_META_TOKENS_ITER 1
 #else
 #define __CLANG_META_TOKENS_ITER 0
+#endif
+#if __has_include(<vector>)
+#include <vector>
+#define __CLANG_META_TOKENS_VECTOR 1
+#else
+#define __CLANG_META_TOKENS_VECTOR 0
 #endif
 
 namespace std {
@@ -441,10 +448,108 @@ consteval __token_text display_string_of(token __t) {
   return __token_text(__builtin_ti_token_text(0, __t.__info()));
 }
 
-/// The tokens on several lines, indented per brace level; value tokens
-/// followed by /*value*/. For debugging; the form may change.
+/// The tokens as the dumps print them: on several lines, indented per block,
+/// entity tokens followed by /*entity*/ and value tokens by /*value*/. For
+/// people; the form may change.
 consteval __token_text pretty_string_of(const token_sequence &__s) {
   return __token_text(__builtin_ti_token_text(1, __s.__info()));
+}
+
+/// The text of a sequence as it is written in the source. The sequence has
+/// to be one piece of source text: all of its tokens written in one file, in
+/// order and with nothing left out, none of them made by interpolation, by
+/// tokenize, str_lit or id. Throws std::meta::exception otherwise. An empty
+/// sequence has the text "".
+consteval __token_text source_text_of(const token_sequence &__s) {
+  const char *__p = __builtin_ti_token_text(4, __s.__info());
+  if (!__p)
+    __token_error("the token sequence is not one piece of source text");
+  return __token_text(__p);
+}
+
+//===--------------------------------------------------------------------===//
+// Native metafunctions (-fnative-call, -fnative-macro-lib=, -fnative-macro-
+// path=): run-time code in a shared library that the compiler loads and
+// calls at compile time. The library side is <token_injection_native.h>.
+//===--------------------------------------------------------------------===//
+
+/// What a native function returns: ok and the text of the tokens, or not ok
+/// and a message. The text is NUL-terminated and owned by the library; the
+/// compiler copies it before anything else is called.
+struct native_result {
+  bool ok;
+  const char *text;
+};
+
+/// The tokens of the text that the native function __fn, declared
+/// std::meta::native_result __fn(const char *) and defined in a library given
+/// with -fnative-macro-lib=, returns for source_text_of(__args); __args has
+/// to be one piece of source text. The text is lexed without preprocessing.
+/// If the function returns ok == false, std::meta::exception is thrown with
+/// its text as the message (from() is __fn).
+///
+/// A function declared with the structured interface of
+/// token_injection_native.h, tin_result __fn(const tin_api *, tin_seq,
+/// tin_seq *), gets __args (any tokens, interpolated entities included) as a
+/// handle and asks the compiler through the table of C functions; the
+/// sequence it builds is the result.
+consteval token_sequence native_call(info __fn, token_sequence __args) {
+  if (__builtin_ti_native_query(0, __fn) != 2)
+    (void)source_text_of(__args);
+  return token_sequence(__token_tag(),
+                        __builtin_ti_native(0, __fn, __args.__info()));
+}
+
+/// Load the native macro library __name (a name, not a path: lib__name.so on
+/// ELF, __name.dll on Windows) now, searching the directories of
+/// -fnative-macro-path=, and record the requirement: in a module interface
+/// (or partition, or header unit) and in a PCH it is written to the module
+/// file, and every translation unit that imports it loads the library too,
+/// searching -fnative-macro-path= and the directory of the module file.
+/// Evaluated like native_call (once, not speculatively); meant for a
+/// consteval block.
+consteval void require_native_library(__token_text __name) {
+  (void)__builtin_ti_native(1, __name.data(), __name.size());
+}
+
+//===--------------------------------------------------------------------===//
+// Diagnostics at tokens
+//===--------------------------------------------------------------------===//
+
+/// A diagnostic at the first token of the sequence or token, where it was
+/// written (a token of a ^^{ } literal or of a macro argument), otherwise at
+/// the evaluation. Reported only by a constant evaluation that reports its
+/// diagnostics. error_at makes the program ill-formed and the evaluation goes
+/// on, so that several errors can be reported; warning_at is
+/// -Wmeta-diagnostics.
+consteval void error_at(const token_sequence &__t, __token_text __msg) {
+  (void)__builtin_ti_token_seq(14, __t.__info(), 0, __msg.data(),
+                               __msg.size());
+}
+consteval void warning_at(const token_sequence &__t, __token_text __msg) {
+  (void)__builtin_ti_token_seq(14, __t.__info(), 1, __msg.data(),
+                               __msg.size());
+}
+consteval void note_at(const token_sequence &__t, __token_text __msg) {
+  (void)__builtin_ti_token_seq(14, __t.__info(), 2, __msg.data(),
+                               __msg.size());
+}
+consteval void error_at(token __t, __token_text __msg) {
+  (void)__builtin_ti_token_seq(14, __t.__info(), 0, __msg.data(),
+                               __msg.size());
+}
+consteval void warning_at(token __t, __token_text __msg) {
+  (void)__builtin_ti_token_seq(14, __t.__info(), 1, __msg.data(),
+                               __msg.size());
+}
+consteval void note_at(token __t, __token_text __msg) {
+  (void)__builtin_ti_token_seq(14, __t.__info(), 2, __msg.data(),
+                               __msg.size());
+}
+/// A note at the first token of \p __t whose text is pretty_string_of(__t):
+/// shows a sequence a macro made and where its tokens come from.
+consteval void note_at(const token_sequence &__t) {
+  note_at(__t, pretty_string_of(__t));
 }
 
 //===--------------------------------------------------------------------===//
@@ -640,6 +745,78 @@ public:
   consteval operator token_sequence() const { return __seq_; }
 };
 
+#if __CLANG_META_TOKENS_VECTOR
+/// Options of split_commas.
+struct split_options {
+  /// Also treat < and > as brackets: every < opens one, > closes one and >>
+  /// two; a > with no < open inside the same (), [] or {} is an ordinary
+  /// token, and so are >=, >>= and ->.
+  bool angle_brackets = false;
+};
+
+/// The pieces of \p __s between its top-level commas, without the commas:
+/// none for an empty sequence, an empty last piece after a trailing comma.
+/// (), [] and {} (also as digraphs) nest; a closer that matches nothing does
+/// not go below the top level, and ends every < opened inside it. The splice
+/// delimiters [: :] are not brackets. (Behaviour of the GCC implementation's
+/// split_commas.)
+consteval vector<token_sequence> split_commas(token_sequence __s,
+                                              split_options __o = {}) {
+  vector<token_sequence> __r;
+  if (__s.empty())
+    return __r;
+  __r.emplace_back();
+  int __depth = 0;
+  vector<int> __angles; // the bracket depth of each open <
+  auto __close_angle = [&] {
+    if (__o.angle_brackets && !__angles.empty() && __angles.back() == __depth)
+      __angles.pop_back();
+  };
+  for (token __t : __s) {
+    // The punctuator, or -1 (not a punctuator, or [: :]).
+    long __p = __builtin_ti_token_query(3, __t.__info());
+    if (__p >= 0) {
+      switch (static_cast<punctuator>(__p)) {
+      case punctuator::left_paren:
+      case punctuator::left_square:
+      case punctuator::left_brace:
+        ++__depth;
+        break;
+      case punctuator::right_paren:
+      case punctuator::right_square:
+      case punctuator::right_brace:
+        if (__depth > 0)
+          --__depth;
+        while (!__angles.empty() && __angles.back() > __depth)
+          __angles.pop_back();
+        break;
+      case punctuator::less:
+        if (__o.angle_brackets)
+          __angles.push_back(__depth);
+        break;
+      case punctuator::greater_greater:
+        __close_angle();
+        __close_angle();
+        break;
+      case punctuator::greater:
+        __close_angle();
+        break;
+      case punctuator::comma:
+        if (__depth == 0 && __angles.empty()) {
+          __r.emplace_back();
+          continue;
+        }
+        break;
+      default:
+        break;
+      }
+    }
+    __r.back() += __t;
+  }
+  return __r;
+}
+#endif // __CLANG_META_TOKENS_VECTOR
+
 /// The note "token sequence: " and the text of the token sequence (a
 /// reflection of one) \p __r at the call of __report_tokens.
 consteval void __report_tokens_of(info __r) {
@@ -674,6 +851,7 @@ consteval void __report_tokens(std::meta::info __r) {
 
 #undef __CLANG_META_TOKENS_IL
 #undef __CLANG_META_TOKENS_ITER
+#undef __CLANG_META_TOKENS_VECTOR
 
 #endif // defined(__cpp_impl_token_injection)
 

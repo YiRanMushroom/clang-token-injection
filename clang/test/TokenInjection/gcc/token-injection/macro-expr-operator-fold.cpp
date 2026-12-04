@@ -19,18 +19,18 @@ struct V { int v; };
 
 // a + b  ->  V{ (a).v + (b).v }
 consteval seq add_impl(seq r, seq a) { return ^^{ V{ (\(r)).v + (\(a)).v } }; }
-[[=std::meta::macro_expr(^^add_impl)]] decltype(auto) operator+(V, V) = default;
+consteval operator+(V, V) = add_impl;
 
 // a - b  ->  V{ (a).v * 10 + (b).v }: shows the grouping.
 consteval seq sub_impl(seq r, seq a) { return ^^{ V{ (\(r)).v * 10 + (\(a)).v } }; }
-[[=std::meta::macro_expr(^^sub_impl)]] decltype(auto) operator-(V, V) = default;
+consteval operator-(V, V) = sub_impl;
 
 // An ordinary operator for another type.
 struct W { int v; };
 constexpr W operator+(W a, W b) { return W{ a.v + b.v }; }
 // Mixed: W + V by a macro, the rest ordinary.
 consteval seq wv_impl(seq r, seq a) { return ^^{ W{ (\(r)).v + 1000 * (\(a)).v } }; }
-[[=std::meta::macro_expr(^^wv_impl)]] decltype(auto) operator+(W, V) = default;
+consteval operator+(W, V) = wv_impl;
 
 // a += b as a macro: V& with the sum stored.  Each operand is used once (an
 // operand that is the result of the inner step is evaluated where it is
@@ -38,7 +38,7 @@ consteval seq wv_impl(seq r, seq a) { return ^^{ W{ (\(r)).v + 1000 * (\(a)).v }
 consteval seq addeq_impl(seq r, seq a) {
   return ^^{ [](V& x, V y) -> V& { x.v += y.v; return x; }(\(r), \(a)) };
 }
-[[=std::meta::macro_expr(^^addeq_impl)]] decltype(auto) operator+=(V&, V) = default;
+consteval operator+=(V&, V) = addeq_impl;
 
 template <class... Ts> V right_fold(Ts... ts) { return (ts + ...); }
 template <class... Ts> V left_fold(Ts... ts) { return (... + ts); }

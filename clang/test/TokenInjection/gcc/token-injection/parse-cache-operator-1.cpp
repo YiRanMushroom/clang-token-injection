@@ -40,13 +40,13 @@ consteval seq lazy_impl(seq receiver, seq args) {
 
 struct M {
   int v;
-  [[=std::meta::macro_expr(^^assign_impl)]] friend decltype(auto) operator=(M&, int) = default;
-  [[=std::meta::macro_expr(^^index_impl)]] friend decltype(auto) operator[](M&, int) = default;
+  friend consteval operator=(M&, int) = assign_impl;
+  friend consteval operator[](M&, int) = index_impl;
 };
-[[=std::meta::macro_expr(^^add_impl)]] decltype(auto) operator+(N, N) = default;
-[[=std::meta::macro_expr(^^sub_impl)]] decltype(auto) operator-(N, N) = default;
-[[=std::meta::macro_expr(^^neg_impl)]] decltype(auto) operator-(N) = default;
-[[=std::meta::macro_expr(^^lazy_impl)]] decltype(auto) operator||(N, N) = default;
+consteval operator+(N, N) = add_impl;
+consteval operator-(N, N) = sub_impl;
+consteval operator-(N) = neg_impl;
+consteval operator||(N, N) = lazy_impl;
 
 template <class T, class U>
 int in_template(T m, U n, int k) {

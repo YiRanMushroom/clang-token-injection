@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-operator-unary.C by dg2lit.py
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// P4380R1 §3.4, project form (macro_expr) — macro_expr on unary operator declarations (prefix, postfix, member and non-member)
+// P4380R1 §3.4, project form (operator macros) — an operator macro declaration on unary operator declarations (prefix, postfix, member and non-member)
 // PROJECT DESIGN (milestones-r1.md M8, operator form).
 // Operand passing (user decision 2026-12-01): the operand's tokens are the
 // receiver and args is empty, for a member operator or not, prefix or
@@ -23,15 +23,15 @@ consteval auto not_impl(seq receiver, seq) -> seq { return ^^{ ((\(receiver)).x 
 consteval auto deref_impl(seq receiver, seq) -> seq { return ^^{ ((\(receiver)).x) }; }
 consteval auto count_impl(seq receiver, seq args) -> seq { return ^^{ \(receiver.size() + 10 * args.size()) }; }
 
-[[=std::meta::macro_expr(^^neg_impl)]] decltype(auto) operator-(V) = default;
-[[=std::meta::macro_expr(^^not_impl)]] decltype(auto) operator!(V) = default;
+consteval operator-(V) = neg_impl;
+consteval operator!(V) = not_impl;
 
 struct W {
   int x;
-  [[=std::meta::macro_expr(^^deref_impl)]] friend decltype(auto) operator*(const W&) = default;
-  [[=std::meta::macro_expr(^^count_impl)]] friend decltype(auto) operator~(const W&) = default;
-  [[=std::meta::macro_expr(^^count_impl)]] friend decltype(auto) operator++(W&, int) = default;
-  [[=std::meta::macro_expr(^^count_impl)]] friend decltype(auto) operator++(W&) = default;
+  friend consteval operator*(const W&) = deref_impl;
+  friend consteval operator~(const W&) = count_impl;
+  friend consteval operator++(W&, int) = count_impl;
+  friend consteval operator++(W&) = count_impl;
 };
 
 constexpr V v{3};

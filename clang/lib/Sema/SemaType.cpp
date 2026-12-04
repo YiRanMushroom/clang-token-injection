@@ -40,6 +40,7 @@
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLForwardCompat.h"
@@ -5937,6 +5938,11 @@ static TypeSourceInfo *GetFullTypeForDeclarator(TypeProcessingState &state,
 }
 
 TypeSourceInfo *Sema::GetTypeForDeclarator(Declarator &D) {
+  // -ftoken-injection: the hiding marker 'new' may mark only variables of
+  // block scopes of function bodies.
+  if (D.hasAnyHidingMarker())
+    TokenInjection().checkHidingMarkers(D);
+
   // Determine the type of the declarator. Not all forms of declarator
   // have a type.
 

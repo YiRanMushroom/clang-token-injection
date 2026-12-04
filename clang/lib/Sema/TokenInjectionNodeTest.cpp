@@ -35,6 +35,7 @@
 #include "clang/AST/Expr.h"
 #include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/TokenSequence.h"
+#include "clang/AST/TokenSequenceLexing.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Lex/Preprocessor.h"
@@ -83,7 +84,14 @@ ExprResult clang::checkTokenInjectionNodeTestHook(Sema &S, CallExpr *Call) {
   ArrayRef<Expr *> Args(Call->getArgs() + 2, Call->getNumArgs() - 2);
 
   SmallVector<Token, 16> Toks;
-  lexNativeText(S.PP, Text->getString(), "<generic0 text>", Toks);
+  // Lexed like tokenize (clang/AST/TokenSequenceLexing.h); a stray token is
+  // an error at the call.
+  lexTokenText(Ctx, Text->getString(), "<generic0 text>", Loc, Toks,
+               [&](const StrayToken &Stray) {
+                 S.Diag(Loc, diag::err_ti_stray_token)
+                     << Stray.Unterminated << Stray.Text;
+                 return true;
+               });
 
   if (*Mode == 0) {
     IdentifierInfo *Slot = S.PP.getIdentifierInfo("__interp");

@@ -2,7 +2,7 @@
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
-// P4380R1 §3.4, project form (macro_expr) — macro_expr on a binary operator declaration: short-circuiting `or` / `and` for a user type; the call site writes the operator, no `!`
+// P4380R1 §3.4, project form (operator macros) — an operator macro declaration on a binary operator declaration: short-circuiting `or` / `and` for a user type; the call site writes the operator, no `!`
 // PROJECT DESIGN (milestones-r1.md M8, operator form).  The paper's version
 // is an operator macro, `__macro operator or(...)`.
 // Operand passing (user decision 2026-12-01): like a.f!(b), the left (or only)
@@ -24,8 +24,8 @@ consteval auto and_impl(seq receiver, seq args) -> seq {
   return ^^{ (static_cast<bool>(\(receiver)) ? ::Bool{static_cast<bool>(\(args))} : ::Bool{false}) };
 }
 
-[[=std::meta::macro_expr(^^or_impl)]]  decltype(auto) operator or(Bool, Bool) = default;
-[[=std::meta::macro_expr(^^and_impl)]] decltype(auto) operator and(Bool, Bool) = default;
+consteval operator or(Bool, Bool) = or_impl;
+consteval operator and(Bool, Bool) = and_impl;
 
 int calls = 0;
 Bool touch(bool v) { ++calls; return Bool{v}; }

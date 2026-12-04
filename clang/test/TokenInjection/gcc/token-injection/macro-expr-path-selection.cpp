@@ -4,7 +4,7 @@
 // Project design (milestones-r1.md M8): which kind of macro `name!(...)` and `obj.name!(...)` is.  Decided by name lookup alone (open decision, see IMPLEMENTATION_NOTES.md M8)
 //
 //   name!(...)      lookup of `name` finds functions and one of them is
-//                   annotated macro_expr: expression macro.  Finds anything
+//                   expression macro declaration: expression macro.  Finds anything
 //                   else: raw-token macro (M4).  Finds nothing (unqualified):
 //                   expression macro, argument-dependent lookup may find it.
 //   obj.name!(...)  (user decision 2026-12-01, receiver-member-first.C)
@@ -23,7 +23,7 @@ using seq = std::meta::token_sequence;
 
 consteval auto raw_count(seq, seq args) -> seq { return ^^{ \(args.size()) }; }
 consteval auto id_impl(seq, seq args) -> seq { return args; }
-[[=std::meta::macro_expr(^^id_impl)]] decltype(auto) expr_id(int) = default;
+consteval expr_id!(int) = id_impl;
 
 // A raw-token macro takes anything; an expression macro needs expressions.
 static_assert(raw_count!(int + const 3) == 4);
@@ -33,7 +33,7 @@ constexpr int e1 = expr_id!(int + const 3);
 // an annotated declaration is found, so every `both!` is an expression
 // macro call.
 consteval auto both(seq, seq) -> seq { return ^^{ 100 }; }
-[[=std::meta::macro_expr(^^id_impl)]] decltype(auto) both(int) = default;
+consteval both!(int) = id_impl;
 static_assert(both!(5) == 5);
 constexpr int e2 = both!(int);                  // no fallback to the raw-token function
 constexpr int e3 = both!("text");               // no viable declaration, no fallback
@@ -45,7 +45,7 @@ static_assert(both(^^{ }, ^^{ }) == ^^{ 100 });
 consteval auto late(seq, seq args) -> seq { return ^^{ \(args.size()) }; }
 static_assert(late!(1 + 2) == 3);               // raw: three tokens
 consteval auto late_impl(seq, seq args) -> seq { return ^^{ (\(args)) * 3 }; }
-[[=std::meta::macro_expr(^^late_impl)]] decltype(auto) late(int) = default;
+consteval late!(int) = late_impl;
 static_assert(late!(1 + 2) == 9);               // an annotated `late` is now found
 
 // A raw-token macro in an inner scope hides an annotated declaration.
@@ -60,8 +60,8 @@ consteval auto val(seq receiver, seq) -> seq { return ^^{ ((\(receiver)).v + 100
 consteval auto member_val_impl(seq receiver, seq) -> seq { return ^^{ (\(receiver)).v }; }
 struct S {
   int v;
-  [[=std::meta::macro_expr(^^member_val_impl)]] friend decltype(auto) val(const S&) = default;
-  [[=std::meta::macro_expr(^^member_val_impl)]] friend decltype(auto) only_member(const S&) = default;
+  friend consteval val!(this const S&) = member_val_impl;
+  friend consteval only_member!(this const S&) = member_val_impl;
 };
 struct S2 { int v; };
 constexpr S s{1};
@@ -82,13 +82,13 @@ constexpr int e5 = only_member!();
 consteval auto free_val_impl(seq receiver, seq args) -> seq {
   return ^^{ ((\(receiver)).v + (\(args))) };
 }
-[[=std::meta::macro_expr(^^free_val_impl)]] decltype(auto) plus(const S&, int) = default;
+consteval plus!(this const S&, int) = free_val_impl;
 static_assert(s.plus!(41) == 42);
 constexpr const S* ps = &s;
 consteval auto free_ptr_impl(seq receiver, seq args) -> seq {
   return ^^{ ((\(receiver))->v + (\(args))) };
 }
-[[=std::meta::macro_expr(^^free_ptr_impl)]] decltype(auto) pplus(const S&, int) = default;
+consteval pplus!(this const S&, int) = free_ptr_impl;
 static_assert(ps->pplus!(41) == 42);            // selected with `*ps` as first argument; receiver is `ps`
 constexpr int e6 = s.plus!("x");
 

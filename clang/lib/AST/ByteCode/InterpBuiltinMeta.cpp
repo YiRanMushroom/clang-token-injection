@@ -93,6 +93,34 @@ public:
     return interp::evaluateNested(S, E, Kind, Result);
   }
 
+  QuietOutcome evaluateQuietly(const Expr *E, APValue &Result) override {
+    // The notes of the nested evaluation go to a list of their own; the
+    // escaping exception is read from the note that describes it.
+    SmallVector<PartialDiagnosticAt, 4> Notes;
+    Expr::EvalStatus &Status = S.getEvalStatus();
+    SmallVectorImpl<PartialDiagnosticAt> *Saved = Status.Diag;
+    Status.Diag = &Notes;
+    QuietOutcome O;
+    O.Ok = interp::evaluateNested(S, E, ConstantExprKind::Normal, Result);
+    Status.Diag = Saved;
+    if (O.Ok)
+      return O;
+    for (const PartialDiagnosticAt &N : Notes) {
+      if (N.second.getDiagID() != diag::note_constexpr_uncaught_exception)
+        continue;
+      O.Threw = true;
+      const DiagnosticStorage *St = N.second.getStorage();
+      if (St->NumDiagArgs >= 2 &&
+          St->DiagArgumentsKind[0] == DiagnosticsEngine::ak_qualtype &&
+          QualType::getFromOpaquePtr(
+              reinterpret_cast<void *>(St->DiagArgumentsVal[0]))
+              ->isRecordType())
+        O.What = St->DiagArgumentsStr[1];
+      break;
+    }
+    return O;
+  }
+
   bool readElement(unsigned ArgNo, uint64_t Index, APValue &Result) override {
     const Expr *ArgE = getCall()->getArg(ArgNo);
     QualType ElemTy = ArgE->getType()->getPointeeType();
@@ -318,7 +346,9 @@ static bool throwMetaFailure(InterpState &S, CodePtr OpPC,
   else
     Failure.EmitToString(C.getDiagnostics(), What);
   ReflectionValue From;
-  if (const FunctionDecl *FD = Meta->getCallee()) {
+  if (const ReflectionValue *Given = MetaCtx.getThrownFrom())
+    From = *Given;
+  else if (const FunctionDecl *FD = Meta->getCallee()) {
     if (const FunctionTemplateDecl *FTD = FD->getPrimaryTemplate())
       From = makeDeclReflection(C, FTD);
     else

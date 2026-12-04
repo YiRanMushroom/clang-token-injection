@@ -142,6 +142,8 @@ StmtResult Parser::ParseStatementOrDeclarationAfterAttributes(
   const char *SemiError = nullptr;
   StmtResult Res;
   SourceLocation GNUAttributeLoc;
+  // Decorators '@d declaration' at block scope (T4-DEC).
+  std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
 
   // Cases in this switch statement should fall through if the parser expects
   // the token to end in a semicolon (in which case SemiError should be set),
@@ -151,6 +153,10 @@ Retry:
   if (TokenInjection->trySpliceMacroCall(
           TokenInjectionParser::MacroCallSite::Statement))
     goto Retry;
+  if (!Decorated && TokenInjection->atDecorator()) {
+    Decorated.emplace(*TokenInjection, TokenInjectionParser::DecoratorSite::Block, CXX11Attrs);
+    goto Retry;
+  }
   tok::TokenKind Kind  = Tok.getKind();
   SourceLocation AtLoc;
   switch (Kind) {
@@ -584,7 +590,18 @@ StmtResult Parser::ParseExprStatement(ParsedStmtContext StmtCtx) {
   ExprStatementTokLoc = Tok.getLocation();
 
   // expression[opt] ';'
-  ExprResult Expr(ParseExpression());
+  ExprResult Expr;
+  // A receiver macro call that is the whole statement (T2-RECV).
+  using HookResult = TokenInjectionParser::ExprStmtHookResult;
+  HookResult Hook = HookResult::None;
+  if (getLangOpts().TokenInjection) {
+    StmtResult Restarted;
+    Hook = TokenInjection->onExpressionStatement(StmtCtx, Restarted, Expr);
+    if (Hook == HookResult::Restarted)
+      return Restarted;
+  }
+  if (Hook == HookResult::None)
+    Expr = ParseExpression();
   if (Expr.isInvalid()) {
     // If the expression is invalid, skip ahead to the next semicolon or '}'.
     // Not doing this opens us up to the possibility of infinite loops if
@@ -1182,6 +1199,9 @@ StmtResult Parser::ParseCompoundStatementBody(bool isStmtExpr,
   Sema::FPFeaturesStateRAII SaveFPFeatures(Actions);
 
   InMessageExpressionRAIIObject InMessage(*this, false);
+  // A decorated declaration does not reach into a compound statement inside
+  // it (a function body, a lambda body; T4-DEC).
+  TokenInjectionParser::HideDecorators HideDecorators(*TokenInjection);
   BalancedDelimiterTracker T(*this, tok::l_brace);
   if (T.consumeOpen())
     return StmtError();

@@ -13,14 +13,14 @@ using seq = std::meta::token_sequence;
 // A parenthesized expansion behaves like an expression.
 struct V { int v; };
 consteval seq add_impl(seq r, seq a) { return ^^{ V{(\(r)).v + (\(a)).v} }; }
-[[=std::meta::macro_expr(^^add_impl)]] decltype(auto) operator+(V, V) = default;
+consteval operator+(V, V) = add_impl;
 static_assert((V{1} + V{2}).v == 3);
 static_assert((V{1} + V{2} + V{3} + V{4}).v == 10);
 
 // An unparenthesized one takes part in the surrounding expression.
 struct W { int v; };
 consteval seq sub_impl(seq r, seq a) { return ^^{ \(r).v - \(a).v }; }
-[[=std::meta::macro_expr(^^sub_impl)]] decltype(auto) operator-(W, W) = default;
+consteval operator-(W, W) = sub_impl;
 constexpr W w5{5}, w3{3};
 static_assert(2 * (w5 - w3) == 4);
 static_assert(10 - (w5 - w3) == 8);
@@ -29,17 +29,17 @@ static_assert(w5 - w3 == 2);
 
 // Unary, subscript, postfix, compound assignment.
 consteval seq neg_impl(seq r, seq) { return ^^{ 0 - \(r).v }; }
-[[=std::meta::macro_expr(^^neg_impl)]] decltype(auto) operator-(W) = default;
+consteval operator-(W) = neg_impl;
 static_assert(-w5 * 2 == -10);		// 0 - w5.v * 2
 consteval seq idx_impl(seq r, seq a) { return ^^{ \(r).v * 10 + \(a) }; }
-struct X { int v; [[=std::meta::macro_expr(^^idx_impl)]] friend decltype(auto) operator[](const X&, int) = default; };
+struct X { int v; friend consteval operator[](const X&, int) = idx_impl; };
 constexpr X x4{4};
 static_assert(x4[2] == 42 and x4[2] * 2 == 44);	// x4.v * 10 + 2 * 2
 consteval seq inc_impl(seq r, seq) { return ^^{ \(r).v + 1 }; }
-[[=std::meta::macro_expr(^^inc_impl)]] decltype(auto) operator++(W, int) = default;
+consteval operator++(W, int) = inc_impl;
 static_assert(w5++ * 2 == 7);		// w5.v + 1 * 2
 consteval seq asg_impl(seq r, seq a) { return ^^{ \(r).v = \(a) }; }
-struct Y { int v; [[=std::meta::macro_expr(^^asg_impl)]] friend decltype(auto) operator+=(Y&, int) = default; };
+struct Y { int v; friend consteval operator+=(Y&, int) = asg_impl; };
 constexpr int fy() { Y y{1}; y += 2 + 3; return y.v; }
 static_assert(fy() == 5);
 
@@ -47,8 +47,8 @@ static_assert(fy() == 5);
 struct R { int v; };
 consteval seq mul_impl(seq r, seq a) { return ^^{ (\(r) + \(a)) }; }
 consteval seq radd_impl(seq r, seq a) { return ^^{ ((\(r)).v + (\(a)).v) }; }
-[[=std::meta::macro_expr(^^mul_impl)]] decltype(auto) operator*(R, R) = default;
-[[=std::meta::macro_expr(^^radd_impl)]] decltype(auto) operator+(R, R) = default;
+consteval operator*(R, R) = mul_impl;
+consteval operator+(R, R) = radd_impl;
 static_assert(R{1} * R{2} == 3);
 
 int main() {}
