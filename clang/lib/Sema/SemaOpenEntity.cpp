@@ -729,7 +729,6 @@ void SemaOpenEntity::removeMembers(OpenClass &OC, ArrayRef<Decl *> Members) {
   CXXRecordDecl *RD = OC.getClass();
   assert(getOpenClass(RD) == &OC && !RD->isLambda() &&
          !RD->isDependentContext() && "members are removed from an open class");
-  Sema &S = SemaRef;
   bool KeepAbstract;
   {
     PrefixReadScope Prefix(*this);
@@ -979,10 +978,14 @@ void SemaOpenEntity::checkCompleteClassAddition() {
   if (!Rejected.empty()) {
     // The implicit parts of a rejected member go with it: the field of an
     // anonymous struct or union and its indirect fields, the shadows of a
-    // using-declaration.
+    // using-declaration; and the implicit member functions Sema declared
+    // during the item (a lookup of the constructor name declares the
+    // implicit constructors, a using-declaration the inherited ones): the
+    // record of the lazily declared special members goes back to before the
+    // item (below), so they are declared again when needed.
     for (Decl *D : New)
-      if (D->isImplicit() &&
-          isa<FieldDecl, IndirectFieldDecl, UsingShadowDecl>(D))
+      if (D->isImplicit() && isa<FieldDecl, IndirectFieldDecl, UsingShadowDecl,
+                                 CXXMethodDecl>(D))
         Rejected.push_back(D);
     for (Decl *D : Rejected) {
       D->setInvalidDecl();
