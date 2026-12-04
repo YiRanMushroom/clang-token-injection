@@ -669,9 +669,12 @@ private:
   /// The injected token sequences, in the order they were read; the source
   /// tokens are those of Sema's TokenRecorder.
   SmallVector<InjectedTokens, 0> InjectedLog;
-  /// The entry of InjectedLog and the index in it of each logged token, by
-  /// location.
-  llvm::DenseMap<SourceLocation::UIntTy, std::pair<unsigned, unsigned>>
+  /// The entries of InjectedLog and the index in each of the logged tokens
+  /// with a location, in the order they were logged. A token of an expansion
+  /// that kept its location (an argument of the call) is in the expansion and
+  /// in the layer the call was in.
+  llvm::DenseMap<SourceLocation::UIntTy,
+                 SmallVector<std::pair<unsigned, unsigned>, 1>>
       InjectedTokenIndex;
   ///@}
 
