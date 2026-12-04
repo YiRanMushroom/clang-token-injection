@@ -20,7 +20,7 @@ static_assert(sizeof(D) == 2 * sizeof(int));
 // The open class has its bases; the decorator sees them.
 consteval decorator_result count_bases(info cls) {
   auto n = bases_of(cls, access_context::unchecked()).size();
-  return add_members(^^{ static constexpr int bases = \(n); });
+  return add_members(^^{ static constexpr int bases = \(std::meta::reflect_constant(n)); });
 }
 struct Other {};
 @count_bases struct Two : Base, Other { };

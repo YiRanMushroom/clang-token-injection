@@ -16,11 +16,13 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclFriend.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaOpenEntity.h"
+#include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Lex/Token.h"
 #include "clang/Sema/TokenInjectionHandler.h"
@@ -209,6 +211,107 @@ private:
 };
 
 } // namespace
+
+namespace {
+/// An annotation added by std::meta::annotate.
+class AddedAnnotation final : public JournalEntry {
+public:
+  AddedAnnotation(Decl *D, Attr *A) : D(D), A(A) {}
+  void undo(Sema &) override {
+    AttrVec &Attrs = D->getAttrs();
+    llvm::erase(Attrs, A);
+    if (Attrs.empty())
+      D->dropAttrs();
+  }
+
+private:
+  Decl *D;
+  Attr *A;
+};
+} // namespace
+
+/// Whether the annotations \p A and \p B have the same type and value.
+static bool sameAnnotation(ASTContext &C, const CXX26AnnotationAttr *A,
+                           const CXX26AnnotationAttr *B) {
+  if (!C.hasSameUnqualifiedType(A->getArg()->getType(),
+                                B->getArg()->getType()))
+    return false;
+  llvm::FoldingSetNodeID IA, IB;
+  A->getValue().Profile(IA);
+  B->getValue().Profile(IB);
+  return IA == IB;
+}
+
+bool EffectJournal::annotate(Decl *Entity, ReflectionValue Value,
+                             bool AllowDuplicates, SourceRange Site) {
+  CXX26AnnotationAttr *New =
+      S.Reflection().BuildAnnotationOfConstant(Value, Site.getBegin());
+  if (!New)
+    return false;
+  // An equal annotation on any declaration of the entity, written or added
+  // (GCC: annotations are a set unless duplicates are allowed).
+  if (!AllowDuplicates)
+    for (const Decl *R : Entity->redecls())
+      for (const auto *Old : R->specific_attrs<CXX26AnnotationAttr>())
+        if (sameAnnotation(S.Context, Old, New))
+          return true;
+  // After the annotations it has: on its latest declaration, at the end.
+  Decl *Latest = Entity->getMostRecentDecl();
+  Latest->addAttr(New);
+  record(std::make_unique<AddedAnnotation>(Latest, New));
+  return true;
+}
+
+namespace {
+/// A base appended by std::meta::add_base.
+class AddedBase final : public JournalEntry {
+public:
+  explicit AddedBase(CXXRecordDecl *RD)
+      : RD(RD), Saved(RD->saveDefinitionData()) {}
+  void undo(Sema &S) override {
+    // As for added members: a class completed during the evaluation keeps
+    // its base.
+    if (S.OpenEntity().getOpenClass(RD))
+      S.OpenEntity().removeLastBase(RD, Saved, Overrides);
+  }
+
+  /// The overrides of the base's virtual functions that adding it recorded.
+  SemaOpenEntity::OverridePairs Overrides;
+
+private:
+  CXXRecordDecl *RD;
+  CXXRecordDecl::DefinitionDataSnapshot Saved;
+};
+} // namespace
+
+TokenInjectionSema::AddBaseResult
+EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
+                       bool Virtual, const TokenSequence *Init,
+                       SourceRange Site, unsigned &Index) {
+  sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);
+  if (!OC)
+    return AddBaseResult::NotOpen;
+  // The initializer is parsed in the constructors of the class; in a class
+  // template specialization the names of the template parameters are bound
+  // to the arguments (as for the tokens a consteval block injects).
+  InjectionSite InitSite;
+  if (const InjectionSite *Spec = S.TokenInjection().getInstantiationSite(RD))
+    InitSite = *Spec;
+  InitSite.Context = RD;
+  InitSite.Loc = Site.getBegin();
+  unsigned Before = RD->getNumBases();
+  auto Entry = std::make_unique<AddedBase>(RD);
+  bool OK = S.OpenEntity().appendBase(*OC, Base, Access, Virtual, Init,
+                                      InitSite, Site, Entry->Overrides);
+  // Appended (also when the bases were then found invalid): undone with the
+  // evaluation.
+  if (RD->getNumBases() != Before)
+    record(std::move(Entry));
+  if (!OK)
+    return AddBaseResult::Failed;
+  Index = Before;
+  return AddBaseResult::Added;
+}
 
 bool EffectJournal::testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,
                                    SourceLocation Loc) {

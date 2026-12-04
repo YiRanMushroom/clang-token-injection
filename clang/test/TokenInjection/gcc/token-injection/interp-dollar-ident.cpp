@@ -7,7 +7,7 @@
 
 #include <meta>
 
-constexpr int n = 3;
+constexpr std::meta::info n = std::meta::reflect_constant(3);
 constexpr std::meta::token_sequence seq = ^^{ a b };
 constexpr std::meta::info ty = ^^int;
 constexpr std::meta::operators op = std::meta::operators::op_pipe;
@@ -35,12 +35,12 @@ static_assert(^^{ [&]($seq) } == ^^{ [&](a b) });                // §3.4: `[&](
 static_assert(^^{ return $seq; } == ^^{ return a b; });          // §3.4: `return $body;`
 
 // To interpolate more than an identifier, use braces.
-static_assert(^^{ ${seq.size()} } == ^^{ \(seq.size()) });
+static_assert(^^{ ${std::meta::reflect_constant(seq.size())} } == ^^{ \(std::meta::reflect_constant(seq.size())) });
 static_assert(^^{ ${seq[0]} } == ^^{ a });
 
 // The identifier is the longest one the lexer finds: `$nx` names `nx`, not
 // `n` followed by `x`.
-constexpr int nx = 7;
+constexpr std::meta::info nx = std::meta::reflect_constant(7);
 static_assert(^^{ $nx } == ^^{ \(nx) });
 static_assert(^^{ $n x } == ^^{ \(n) x });
 
@@ -53,9 +53,9 @@ static_assert(^^{ $n$nx$n }.size() == 3);
 // interpolated expression.
 consteval std::meta::token_sequence local(int k) {
   auto name = std::meta::id("v", k);
-  return ^^{ int $name = $k; };
+  return ^^{ int $name = \(std::meta::reflect_constant(k)); };
 }
-static_assert(local(2) == ^^{ int v2 = \(2); });
+static_assert(local(2) == ^^{ int v2 = \(std::meta::reflect_constant(2)); });
 
 constexpr auto bad = ^^{ $no_such_name };   // expected-error {{}}
 
@@ -64,7 +64,7 @@ constexpr auto bad = ^^{ $no_such_name };   // expected-error {{}}
 // an expression.
 namespace ns { constexpr int value = 1; }
 constexpr auto qualified = ^^{ $ns::value };   // expected-error {{}}
-static_assert(^^{ ${ns::value} } == ^^{ \(1) });
+static_assert(^^{ ${std::meta::reflect_constant(ns::value)} } == ^^{ \(std::meta::reflect_constant(1)) });
 
 // `$` followed by a digit — §3.4 suggests `$1` / `$0` as lambda placeholders
 // "if you really like Swift".  `$1` is one identifier token to GCC, so inside

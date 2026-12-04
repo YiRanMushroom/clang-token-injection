@@ -21,7 +21,7 @@
 // DEP: inputs/native-input.txt
 
 //--- diag.c
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 static tin_result ok(void) {
   tin_result R = {1, 0};
@@ -90,7 +90,7 @@ TIN_EXPORT tin_result dep(const tin_api *Api, tin_seq Args, tin_seq *Result) {
 }
 
 //--- main.cpp
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 extern "C" {
 tin_result flag(const tin_api *, tin_seq, tin_seq *);
@@ -141,7 +141,7 @@ const char *E = __builtin_ti_test_native_call_seq(badhandle, "s");
 
 //--- dep.cpp
 // expected-no-diagnostics
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 extern "C" tin_result dep(const tin_api *, tin_seq, tin_seq *);
 static_assert(__builtin_strcmp(__builtin_ti_test_native_call_seq(dep, "d"),

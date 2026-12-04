@@ -336,12 +336,27 @@ set(utility_files
   mm_malloc.h
 )
 
-# The interface of native macro libraries (std::meta::native_call): included
-# by the libraries, which are built for the host by any C or C++ compiler.
+# The interface of native macro libraries (std::meta::native_call) and the
+# rest of the support library gtl: included by the libraries, which are built
+# for the host by any C or C++ compiler. The token_injection_* names forward to
+# their gtl/ headers.
 set(token_injection_files
   token_injection_native.h
   token_injection_native.hpp
   token_injection_wire.hpp
+)
+# An extensionless header comes before a header of the same name with an
+# extension: CMake matches a source named gtl/native to an existing
+# gtl/native.h, so listed the other way round gtl/native is never copied.
+set(gtl_files
+  gtl/hash_map
+  gtl/map
+  gtl/native
+  gtl/native.h
+  gtl/wire
+)
+set(gtl_detail_files
+  gtl/detail/hash
 )
 
 set(files
@@ -391,6 +406,7 @@ set(cxx_meta_files
   cxx/__meta/tokens.h
   cxx/__meta/decorators.h
   cxx/__meta/inject.h
+  cxx/__meta/wire.h
   cxx/__meta/token-reflections.h
 )
 
@@ -515,7 +531,7 @@ endfunction(clang_generate_header)
 
 
 # Copy header files from the source directory to the build directory
-foreach( f ${files} ${cxx_files} ${cxx_meta_files} ${cuda_wrapper_files} ${cuda_wrapper_bits_files}
+foreach( f ${files} ${cxx_files} ${cxx_meta_files} ${gtl_files} ${gtl_detail_files} ${cuda_wrapper_files} ${cuda_wrapper_bits_files}
            ${cuda_wrapper_utility_files} ${ppc_wrapper_files} ${openmp_wrapper_files}
            ${zos_wrapper_files} ${hlsl_files} ${llvm_libc_wrapper_files}
            ${llvm_offload_wrapper_files} ${gpu_hip_wrapper_files})
@@ -661,7 +677,7 @@ add_header_target("openmp-resource-headers" ${openmp_wrapper_files})
 add_header_target("llvm-offload-resource-headers" ${llvm_libc_wrapper_files})
 add_header_target("windows-resource-headers" ${windows_only_files})
 add_header_target("utility-resource-headers" ${utility_files})
-add_header_target("token-injection-resource-headers" ${token_injection_files})
+add_header_target("token-injection-resource-headers" "${token_injection_files};${gtl_files};${gtl_detail_files}")
 
 get_clang_resource_dir(header_install_dir SUBDIR include)
 target_include_directories(clang-resource-headers INTERFACE
@@ -684,6 +700,16 @@ install(
 install(
   FILES ${cxx_meta_files}
   DESTINATION ${header_install_dir}/cxx/__meta
+  COMPONENT clang-resource-headers)
+
+install(
+  FILES ${gtl_files}
+  DESTINATION ${header_install_dir}/gtl
+  COMPONENT clang-resource-headers)
+
+install(
+  FILES ${gtl_detail_files}
+  DESTINATION ${header_install_dir}/gtl/detail
   COMPONENT clang-resource-headers)
 
 install(
@@ -937,6 +963,18 @@ install(
 install(
   FILES ${token_injection_files}
   DESTINATION ${header_install_dir}
+  EXCLUDE_FROM_ALL
+  COMPONENT token-injection-resource-headers)
+
+install(
+  FILES ${gtl_files}
+  DESTINATION ${header_install_dir}/gtl
+  EXCLUDE_FROM_ALL
+  COMPONENT token-injection-resource-headers)
+
+install(
+  FILES ${gtl_detail_files}
+  DESTINATION ${header_install_dir}/gtl/detail
   EXCLUDE_FROM_ALL
   COMPONENT token-injection-resource-headers)
 #############################################################

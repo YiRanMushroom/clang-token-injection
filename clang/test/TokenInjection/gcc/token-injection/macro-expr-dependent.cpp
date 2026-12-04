@@ -59,7 +59,7 @@ static_assert(tag_of(1.0) == 'd');
 
 // The impl still receives the tokens as written in the template (`v`, `t`),
 // not anything substituted; its result is parsed in the instantiation.
-consteval auto ntok_impl(seq, seq args) -> seq { return ^^{ \(args.size()) }; }
+consteval auto ntok_impl(seq, seq args) -> seq { return ^^{ \(std::meta::reflect_constant(args.size())) }; }
 template <class T> consteval ntok!(T&&) = ntok_impl;
 template <class T>
 constexpr int tokens(T v) { return ntok!(v); }

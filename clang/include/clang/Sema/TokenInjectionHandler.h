@@ -130,7 +130,9 @@ struct InjectionContext : InjectionSite {
   /// The access of the first member-declarations (MemberSpecification).
   AccessSpecifier Access = AS_none;
   /// MemberSpecification: the open class Owner, which receives the fields
-  /// and the late-parsed parts of the members (SemaOpenEntity.h).
+  /// and the late-parsed parts of the members (SemaOpenEntity.h). Null for
+  /// members added to the complete class Owner
+  /// (SemaOpenEntity::addMembersToCompleteClass).
   sema::OpenClass *OpenClass = nullptr;
   /// The tokens are parsed where the parser is, as if they followed what it
   /// has just parsed (the drain after a consteval block): in its current

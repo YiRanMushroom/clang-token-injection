@@ -1,7 +1,5 @@
 // Converted from gcc/testsuite/g++.dg/decorators/decorator-macro.C by dg2lit.py
 // REQUIRES: cxx-stdlib-run
-// XFAIL: *
-// clang: needs on_finalize (v1, v2, v3; T4-ADD).
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -Xclang -ftoken-reflections %s -o %t
 // RUN: %t
@@ -29,7 +27,7 @@ consteval seq value_is(seq args, info target) {
 struct Maker {
   int k;
   consteval decorator_result operator()(info p) const {
-    return define_outside(^^{ constexpr int \(id(identifier_of(p), "_value")) = \(k); });
+    return define_outside(^^{ constexpr int \(id(identifier_of(p), "_value")) = \(std::meta::reflect_constant(k)); });
   }
 };
 consteval Maker make(int k) { return Maker{k}; }
@@ -39,7 +37,7 @@ namespace ns {
   template <int N>
   consteval seq add(seq, info target) {
     // target is the entity of the declaration.
-    return ^^{ @(make(\(N) + \(reflect_constant
+    return ^^{ @(make(\(std::meta::reflect_constant(N)) + \(reflect_constant
 				   ((int) identifier_of(target).size())))) };
   }
 }
@@ -51,7 +49,7 @@ consteval seq nested(seq args, info) { return ^^{ @value_is{\(args)} }; }
 struct S {
   int x;
   consteval decorator_result operator()(info p) const {
-    return define_outside(^^{ constexpr int \(id(identifier_of(p), "_value")) = \(x); });
+    return define_outside(^^{ constexpr int \(id(identifier_of(p), "_value")) = \(std::meta::reflect_constant(x)); });
   }
 };
 

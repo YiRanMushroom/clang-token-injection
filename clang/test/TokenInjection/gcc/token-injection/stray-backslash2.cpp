@@ -6,7 +6,7 @@
 
 #include <meta>
 
-constexpr auto t = ^^{ { \(1) } \(2) };
+constexpr auto t = ^^{ { \(std::meta::reflect_constant(1)) } \(std::meta::reflect_constant(2)) };
 // clang: the parser reports the stray '\' (GCC: stray '\' in program).
 constexpr int y = \ 3;		// expected-error {{expected expression}}
 int f () { return \ 4; }	// expected-error {{expected expression}}

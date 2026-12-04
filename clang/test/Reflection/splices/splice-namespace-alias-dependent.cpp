@@ -34,9 +34,9 @@ template <info R> struct Holder {
 };
 static_assert(Holder<^^myns>::get() == 2);
 
-// A reflection of the alias is a reflection of the instantiated alias (GCC
-// gives the reflection of the namespace itself here, unlike for a
-// non-dependent alias: recorded as a divergence).
+// A reflection of the alias is a reflection of the instantiated alias, as for
+// a non-dependent alias (as the GCC fork since 33dd6be13b5,
+// namespace-alias-dependent.C).
 template <info R> consteval info reflect_alias() {
   namespace A = [:R:];
   return ^^A;

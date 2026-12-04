@@ -25,6 +25,7 @@
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
+#include "clang/Sema/Lookup.h"
 #include "clang/Sema/MandatedEvaluation.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaOpenEntity.h"
@@ -198,7 +199,7 @@ const TokenSequence *SemaDecorator::callMacro(Decl *D, Decl *Entity,
       S.TokenInjection().getEffectJournal().takePendingInjections(Source);
   if (!Expansion)
     return nullptr;
-  queuedOperations(D, Queued, Ops);
+  queuedOperations(D, Queued, Mode::Decorator, Ops);
   return Expansion;
 }
 
@@ -244,11 +245,10 @@ void SemaDecorator::expandMacros(Decl *D, Decl *Entity, ArrayRef<Expr *> Items,
   }
 }
 
-void SemaDecorator::run(Decl *D, const RunContext &InCtx) {
+void SemaDecorator::run(Decl *D, RunContext &Ctx) {
   auto *A = D->getAttr<TIDecoratorsAttr>();
   if (!A)
     return;
-  RunContext Ctx = InCtx;
   Decl *Entity = decoratedEntity(D);
   // The decorator macros are expanded first, in the order written, and what
   // they queued is applied; then the decorators run, those of an expansion
@@ -258,26 +258,138 @@ void SemaDecorator::run(Decl *D, const RunContext &InCtx) {
   expandMacros(D, Entity,
                ArrayRef<Expr *>(A->decorators_begin(), A->decorators_size()),
                /*Depth=*/0, Decorators, MacroOps);
+  // What waits for the final entity, from every decorator that ran (also
+  // when a later one fails).
+  SmallVector<Operation, 4> Later;
   auto Apply = [&](ArrayRef<Operation> Ops) {
-    for (const Operation &Op : Ops) {
-      if (!apply(D, Entity, Op, Ctx))
+    for (const Operation &Op : Ops)
+      if (!applyOpen(D, Entity, Op, Mode::Decorator, Ctx, Later))
         return false;
-      // An access-specifier among added members stays in effect.
-      if (Op.Kind == AddMembers)
-        Ctx.Access = LastAccess;
-    }
     return true;
   };
-  if (!Apply(MacroOps))
-    return;
-  for (Expr *Callable : Decorators) {
-    SmallVector<Operation, 4> Ops;
-    if (!call(D, Entity, Callable, Ops) || !Apply(Ops))
-      return;
+  if (Apply(MacroOps)) {
+    for (Expr *Callable : Decorators) {
+      SmallVector<Operation, 4> Ops;
+      if (!call(D, Entity, Callable, Mode::Decorator, Ops) || !Apply(Ops))
+        break;
+    }
   }
+  queueFinal(D, Later, /*AtEnd=*/false);
 }
 
-bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable,
+void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
+  if (Completing.empty() && DerivedHooks.empty())
+    return;
+  RunContext Ctx = InCtx;
+  Ctx.AtClassEnd = true;
+  const CXXRecordDecl *Key = RD->getCanonicalDecl();
+  // The metafunctions get the class itself (GCC passes the type, also for
+  // the pattern of a class template).
+  Decl *Entity = RD;
+  llvm::SmallPtrSet<const Decl *, 4> SeenDerived;
+  SmallVector<Operation, 4> Later;
+  constexpr unsigned MaxRounds = 256;
+  for (unsigned Round = 0;; ++Round) {
+    // A round takes everything attached to the class so far.
+    SmallVector<Hook, 4> Items;
+    llvm::erase_if(Completing, [&](const Hook &H) {
+      if (H.Class->getCanonicalDecl() != Key)
+        return false;
+      Items.push_back(H);
+      return true;
+    });
+    // A metafunction may add a base: collected in every round, each
+    // metafunction once. Not for a template: its bases may depend on its
+    // parameters (its specializations run them, T4-SPEC).
+    if (!DerivedHooks.empty() && !RD->isDependentContext())
+      collectOnDerived(RD, SeenDerived, Items);
+    if (Items.empty())
+      break;
+    if (Round == MaxRounds) {
+      S.Diag(RD->getLocation(), diag::err_ti_work_queue_rounds)
+          << RD << MaxRounds;
+      for (const Hook &H : ArrayRef<Hook>(Items).take_front(3))
+        S.Diag(H.Loc, diag::note_ti_work_queue_again)
+            << cast<NamedDecl>(H.Metafn);
+      break;
+    }
+    for (const Hook &H : Items) {
+      Expr *Callee = nameMetafunction(RD, H.Metafn, H.Loc);
+      SmallVector<Operation, 4> Ops;
+      if (!Callee || !call(RD, Entity, Callee, Mode::Queue, Ops))
+        continue;
+      for (Operation &Op : Ops) {
+        Op.Site = Op.Site.isValid() ? Op.Site : H.Loc;
+        if (!applyOpen(RD, Entity, Op, Mode::Queue, Ctx, Later))
+          break;
+      }
+    }
+  }
+  InCtx.Access = Ctx.Access;
+  queueFinal(RD, Later, /*AtEnd=*/true);
+}
+
+void SemaDecorator::collectOnDerived(const CXXRecordDecl *RD,
+                                     llvm::SmallPtrSetImpl<const Decl *> &Seen,
+                                     SmallVectorImpl<Hook> &Items) {
+  const CXXRecordDecl *Derived = RD;
+  llvm::SmallPtrSet<const CXXRecordDecl *, 8> Visited;
+  auto Walk = [&](auto &Self, const CXXRecordDecl *C) -> void {
+    if (!C->hasDefinition())
+      return;
+    for (const CXXBaseSpecifier &B : C->bases()) {
+      const CXXRecordDecl *Base = B.getType()->getAsCXXRecordDecl();
+      if (!Base || !Visited.insert(Base->getCanonicalDecl()).second)
+        continue;
+      Self(Self, Base);
+      auto It = DerivedHooks.find(Base->getCanonicalDecl());
+      if (It == DerivedHooks.end())
+        if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(Base))
+          It = DerivedHooks.find(Spec->getSpecializedTemplate()
+                                  ->getTemplatedDecl()
+                                  ->getCanonicalDecl());
+      if (It == DerivedHooks.end())
+        continue;
+      for (const auto &[Metafn, Loc] : It->second)
+        if (Seen.insert(Metafn).second)
+          Items.push_back({Derived, Metafn, Loc});
+    }
+  };
+  Walk(Walk, RD);
+}
+
+bool SemaDecorator::attachOnDerived(Decl *Entity, const Decl *Metafn,
+                                    SourceLocation Loc) {
+  if (auto *CT = dyn_cast<ClassTemplateDecl>(Entity))
+    Entity = CT->getTemplatedDecl();
+  auto *RD = dyn_cast<CXXRecordDecl>(Entity);
+  if (!RD) {
+    S.Diag(Loc, diag::err_ti_on_derived_not_class);
+    return false;
+  }
+  DerivedHooks[RD->getCanonicalDecl()].push_back({Metafn, Loc});
+  return true;
+}
+
+Expr *SemaDecorator::nameMetafunction(Decl *D, const Decl *Metafn,
+                                      SourceLocation Loc) {
+  auto *ND = const_cast<NamedDecl *>(cast<NamedDecl>(Metafn));
+  Sema::ContextRAII Context(S, D->getDeclContext());
+  // The name is the callee of the call that call() evaluates as a constant:
+  // naming a consteval metafunction is not an escaping reference of the
+  // enclosing context ([expr.const] immediate-escalating; otherwise "cannot
+  // take address of consteval function" when that context ends).
+  EnterExpressionEvaluationContext Eval(
+      S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+  LookupResult R(S, ND->getDeclName(), Loc, Sema::LookupOrdinaryName);
+  R.addDecl(ND);
+  R.resolveKind();
+  CXXScopeSpec SS;
+  ExprResult E = S.BuildDeclarationNameExpr(SS, R, /*NeedsADL=*/false);
+  return E.isInvalid() ? nullptr : E.get();
+}
+
+bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
                          SmallVectorImpl<Operation> &Ops) {
   SourceLocation Loc = Callable->getBeginLoc();
   InjectionSource Source;
@@ -285,8 +397,8 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable,
   sema::MandatedEvaluation Result;
   QualType ResultTy;
   {
-    // The decorator is called where the declaration is written, outside the
-    // entity (whose definition may be in progress).
+    // Called where the declaration is written, outside the entity (whose
+    // definition may be in progress).
     Sema::ContextRAII Context(S, D->getDeclContext());
     EnterExpressionEvaluationContext Eval(
         S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
@@ -302,8 +414,13 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable,
     if (Call.isInvalid() || Call.get()->containsErrors())
       return false;
     ResultTy = Call.get()->getType();
-    if (!isDecoratorResult(ResultTy->getAsCXXRecordDecl())) {
-      S.Diag(Loc, diag::err_ti_decorator_bad_return) << ResultTy;
+    // A decorator returns a decorator_result; a metafunction a decorator
+    // result runs may also return void.
+    if (!isDecoratorResult(ResultTy->getAsCXXRecordDecl()) &&
+        (M == Mode::Decorator || !ResultTy->isVoidType())) {
+      S.Diag(Loc, M == Mode::Decorator ? diag::err_ti_decorator_bad_return
+                                       : diag::err_ti_metafunction_bad_return)
+          << ResultTy;
       return false;
     }
     ExprResult Full = S.ActOnFinishFullExpr(Call.get(), Loc,
@@ -326,17 +443,29 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable,
     }
     return false;
   }
-  if (!readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops))
+  if (!ResultTy->isVoidType() &&
+      !readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops))
     return false;
-  return queuedOperations(D, Queued, Ops);
+  return queuedOperations(D, Queued, M, Ops);
+}
+
+/// The class that \p D is or is a member of; null for anything else.
+static CXXRecordDecl *classOf(Decl *D) {
+  if (auto *CT = dyn_cast<ClassTemplateDecl>(D))
+    D = CT->getTemplatedDecl();
+  if (auto *RD = dyn_cast<CXXRecordDecl>(D))
+    return RD;
+  return dyn_cast<CXXRecordDecl>(D->getDeclContext());
 }
 
 bool SemaDecorator::queuedOperations(Decl *D,
                                      ArrayRef<sema::PendingInjection> Queued,
-                                     SmallVectorImpl<Operation> &Ops) {
+                                     Mode M, SmallVectorImpl<Operation> &Ops) {
   // What the decorator queued with queue_injection, after the operations of
-  // its result: queue_injection(ts) and queue_injection(ns, ts) are
-  // define_outside, queue_injection(c, ts) of its own class add_members.
+  // its result (GCC cp_injections_to_ops): queue_injection(ts) and
+  // queue_injection(ns, ts) are define_outside, queue_injection(c, ts) of
+  // its own class add_members; from an on_finalize metafunction of a
+  // member, also of the member's class.
   bool OK = true;
   for (const sema::PendingInjection &P : Queued) {
     if (P.Seq->empty())
@@ -345,14 +474,11 @@ bool SemaDecorator::queuedOperations(Decl *D,
     Op.Tokens = P.Seq;
     Op.Site = P.Site.getBegin();
     if (auto *RD = dyn_cast_or_null<CXXRecordDecl>(P.Target)) {
-      auto *Own = dyn_cast<CXXRecordDecl>(D);
+      CXXRecordDecl *Own =
+          M == Mode::Final ? classOf(D) : dyn_cast<CXXRecordDecl>(D);
       if (!Own || Own->getCanonicalDecl() != RD->getCanonicalDecl()) {
-        if (RD->isCompleteDefinition()) {
-          S.Diag(Op.Site, diag::err_ti_inject_into_complete_class) << RD;
-          S.Diag(RD->getLocation(), diag::note_defined_here) << RD;
-        } else {
-          S.Diag(Op.Site, diag::err_ti_inject_into_class) << RD;
-        }
+        // GCC cp_injections_to_ops: complete or not.
+        S.Diag(Op.Site, diag::err_ti_inject_into_class) << RD;
         OK = false;
         continue;
       }
@@ -474,13 +600,22 @@ bool SemaDecorator::readResult(const APValue &V, const CXXRecordDecl *RD,
   return true;
 }
 
-bool SemaDecorator::apply(Decl *D, Decl *Entity, const Operation &Op,
-                          const RunContext &Ctx) {
+bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
+                              Mode M, RunContext &Ctx,
+                              SmallVectorImpl<Operation> &Later) {
+  auto *RD = dyn_cast<CXXRecordDecl>(D);
+  // A class declaration that is not its definition (and is not being
+  // defined): it gets no members, and nothing runs on its definition.
+  bool DeclarationOnly =
+      RD && !RD->isBeingDefined() && !RD->isCompleteDefinition();
   switch (Op.Kind) {
   case Keep:
     return true;
   case AddMembers: {
-    auto *RD = dyn_cast<CXXRecordDecl>(D);
+    if (DeclarationOnly) {
+      S.Diag(Op.Site, diag::err_ti_decorator_declaration_only) << 0 << RD;
+      return false;
+    }
     if (!RD || !Ctx.AtClassEnd) {
       if (RD && RD->isCompleteDefinition())
         S.Diag(Op.Site, diag::err_ti_add_members_complete) << RD;
@@ -507,21 +642,139 @@ bool SemaDecorator::apply(Decl *D, Decl *Entity, const Operation &Op,
     IC.Access = Ctx.Access;
     InjectedResult R;
     H->ParseInjected(InjectedPosition::MemberSpecification, Toks, IC, R);
-    LastAccess = R.Access;
+    // An access-specifier among the added members stays in effect.
+    Ctx.Access = R.Access;
     return true;
   }
-  case DefineOutside: {
-    DeclContext *NS = Op.Namespace;
-    if (!NS)
-      NS = D->getDeclContext()->getEnclosingNamespaceContext();
-    Waiting.push_back({Op.Tokens, NS, Op.Site});
+  case DefineOutside:
+    Later.push_back(Op);
+    return true;
+  case OnFinalize:
+    if (DeclarationOnly) {
+      S.Diag(Op.Site, diag::err_ti_decorator_declaration_only) << 1 << RD;
+      return false;
+    }
+    Later.push_back(Op);
+    return true;
+  case OnClassCompleting: {
+    // The work queue of the class being defined: the class itself, or the
+    // class of a member.
+    CXXRecordDecl *C = RD && RD->isBeingDefined() ? RD : nullptr;
+    if (!C && M == Mode::Decorator)
+      if (auto *Parent = dyn_cast<CXXRecordDecl>(D->getDeclContext());
+          Parent && Parent->isBeingDefined())
+        C = Parent;
+    if (!C) {
+      S.Diag(Op.Site, diag::err_ti_on_class_completing_misplaced);
+      return false;
+    }
+    Completing.push_back({C, Op.Metafn, Op.Site});
     return true;
   }
+  case OnDerived:
+    return attachOnDerived(Entity, Op.Metafn, Op.Site);
+  case Replace:
+  case Discard:
+    if (M == Mode::Queue) {
+      S.Diag(Op.Site, diag::err_ti_decorator_own_result_only)
+          << actionName(Op.Kind);
+      return false;
+    }
+    [[fallthrough]];
   default:
     S.Diag(Op.Site, diag::err_ti_decorator_action_unsupported)
         << actionName(Op.Kind);
     return false;
   }
+}
+
+void SemaDecorator::queueFinal(Decl *D, ArrayRef<Operation> Ops, bool AtEnd) {
+  if (Ops.empty())
+    return;
+  unsigned At = AtEnd || HoldAt.empty() ? Finals.size()
+                                        : std::min<unsigned>(HoldAt.back(),
+                                                             Finals.size());
+  Final F{D, SmallVector<Operation, 2>(Ops.begin(), Ops.end())};
+  Finals.insert(Finals.begin() + At, std::move(F));
+  // What the members of the declarations being parsed queue comes after.
+  for (unsigned &H : HoldAt)
+    if (H > At)
+      ++H;
+}
+
+void SemaDecorator::runFinal(const Final &F) {
+  Decl *D = F.D;
+  if (D->isInvalidDecl())
+    return;
+  Decl *Entity = decoratedEntity(D);
+  // The on_finalize metafunctions first, in order (those they return
+  // after them), then the define_outside of all of them, in order.
+  SmallVector<std::pair<const Decl *, SourceLocation>, 4> Queue;
+  SmallVector<Operation, 2> Outside;
+  for (const Operation &Op : F.Ops) {
+    if (Op.Kind == OnFinalize)
+      Queue.push_back({Op.Metafn, Op.Site});
+    else
+      Outside.push_back(Op);
+  }
+  for (unsigned I = 0; I != Queue.size(); ++I) {
+    auto [Metafn, Loc] = Queue[I];
+    Expr *Callee = nameMetafunction(D, Metafn, Loc);
+    SmallVector<Operation, 4> Ops;
+    if (!Callee || !call(D, Entity, Callee, Mode::Final, Ops))
+      continue;
+    for (Operation &Op : Ops) {
+      switch (Op.Kind) {
+      case Keep:
+        break;
+      case DefineOutside:
+        Outside.push_back(Op);
+        break;
+      case OnFinalize:
+        Queue.push_back({Op.Metafn, Op.Site});
+        break;
+      case OnDerived:
+        attachOnDerived(Entity, Op.Metafn, Op.Site);
+        break;
+      case AddMembers:
+        // Members added to the complete class, the decorated one or the
+        // class of the decorated member, at once.
+        addToCompleteClass(classOf(D), Op);
+        break;
+      default:
+        S.Diag(Op.Site, diag::err_ti_on_finalize_result);
+        break;
+      }
+    }
+  }
+  for (const Operation &Op : Outside) {
+    DeclContext *NS = Op.Namespace;
+    if (!NS)
+      NS = D->getDeclContext()->getEnclosingNamespaceContext();
+    parseOutside(Op.Tokens, NS, Op.Site);
+  }
+}
+
+void SemaDecorator::addToCompleteClass(CXXRecordDecl *RD,
+                                       const Operation &Op) {
+  if (!RD || !RD->isCompleteDefinition()) {
+    S.Diag(Op.Site, diag::err_ti_on_finalize_result);
+    return;
+  }
+  if (!SemaOpenEntity::canAddToCompleteClass(RD)) {
+    S.Diag(Op.Site, diag::err_ti_inject_into_class) << RD;
+    return;
+  }
+  if (Op.Tokens->empty())
+    return;
+  SmallVector<Token, 32> Toks(Op.Tokens->tokens());
+  S.getPreprocessor().relocateInjectedTokens(
+      Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
+  InjectionSite Site;
+  Site.Loc = Op.Site;
+  Site.Context = RD;
+  S.OpenEntity().addMembersToCompleteClass(
+      RD, Toks, Site, RD->isClass() ? AS_private : AS_public);
 }
 
 void SemaDecorator::parseOutside(const TokenSequence *Seq, DeclContext *NS,
@@ -543,14 +796,16 @@ void SemaDecorator::parseOutside(const TokenSequence *Seq, DeclContext *NS,
   H->ParseInjected(InjectedPosition::DeclarationSeq, Toks, IC, R);
 }
 
-void SemaDecorator::flushOutside() {
-  if (Holds)
+void SemaDecorator::flushFinal() {
+  if (!HoldAt.empty() || Flushing)
     return;
-  // Parsing may queue more (decorated declarations in the tokens), and may
-  // flush again from inside.
-  while (!Waiting.empty()) {
-    Outside O = Waiting.front();
-    Waiting.erase(Waiting.begin());
-    parseOutside(O.Seq, O.Namespace, O.Site);
+  // Running may queue more (decorated declarations in the tokens, results
+  // of on_finalize); it runs in this loop.
+  Flushing = true;
+  while (!Finals.empty()) {
+    Final F = std::move(Finals.front());
+    Finals.erase(Finals.begin());
+    runFinal(F);
   }
+  Flushing = false;
 }

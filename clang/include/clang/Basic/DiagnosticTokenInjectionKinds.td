@@ -43,6 +43,44 @@ def note_ti_inject_outside_block : Note<
 def note_ti_inject_bad_target : Note<
   "first argument of 'queue_injection' does not represent a namespace or a "
   "class">;
+// Edits of entities (T4-ADD; __builtin_ti_edit).
+def note_ti_annotate_bad_entity : Note<
+  "first argument of 'annotate' does not represent a class, enumeration, "
+  "variable, function, namespace, enumerator or non-static data member">;
+def note_ti_annotate_bad_value : Note<
+  "second argument of 'annotate' does not represent a value">;
+// define_base / add_base (texts of the GCC implementation).
+def note_ti_define_base_not_type : Note<
+  "first argument of 'define_base' does not represent a type">;
+def note_ti_define_base_bad_access : Note<
+  "invalid access in 'base_options'">;
+def note_ti_base_not_class : Note<
+  "base type %0 fails to be a struct or class type">;
+def note_ti_add_base_not_class : Note<
+  "first argument of 'add_base' does not represent a class">;
+def note_ti_add_base_not_open : Note<
+  "cannot add a base to %0: class is %select{already complete|"
+  "not being defined}1">;
+def note_ti_add_base_union : Note<"cannot add a base to the union %0">;
+def note_ti_add_base_bad_base : Note<
+  "second argument of 'add_base' is neither a type nor a base description">;
+def note_ti_add_base_self : Note<"class %0 cannot be a base of itself">;
+def note_ti_add_base_incomplete : Note<"invalid use of incomplete type %0">;
+def note_ti_add_base_anonymous : Note<
+  "base type %0 is anonymous struct type">;
+def note_ti_add_base_final : Note<
+  "cannot derive from 'final' base %0 in derived type %1">;
+def note_ti_add_base_duplicate : Note<"duplicate base type %0 invalid">;
+def note_ti_add_base_bad_init : Note<
+  "the initializer of a base added by 'add_base' must start with '(' or "
+  "'{'">;
+def err_ti_added_base_init_unused : Error<
+  "%select{implicit default constructor|defaulted default constructor|"
+  "constructor}0 of %1 %select{||inherited from %3 }0does not use the "
+  "initializer of the base %2 added by 'add_base'">;
+def note_ti_added_base_init_fix : Note<
+  "only user-provided constructors use it%select{; declare a user-provided "
+  "default constructor, or a deleted one|}0">;
 def err_ti_inject_into_class : Error<
   "'queue_injection' into the class %0 is allowed only from a decorator of "
   "that class">;
@@ -110,6 +148,12 @@ def err_ti_interp_extra_separator : Error<
   "an interpolation has at most one separator">;
 def err_ti_interp_id_args : Error<
   "'\\id' needs at least one argument, a string first">;
+// An operand that std::meta::__interpolable rejects (GCC 70a151375c7).
+def err_ti_interp_not_interpolable : Error<
+  "'\\( )' takes a token sequence, a token or a reflection, not a value of "
+  "type %0">;
+def note_ti_interp_reflect_constant : Note<
+  "a value is inserted as '\\(std::meta::reflect_constant(v))'">;
 
 // Token sequence builtins (notes of a failed constant evaluation).
 def note_ti_cannot_become_token : Note<"%0 cannot become a token">;
@@ -316,6 +360,39 @@ def err_ti_decorator_action_unsupported : Error<
 def err_ti_decorator_own_result_only : Error<
   "'%0' is only a result of a decorator of the declaration itself, not of a "
   "hook or of a decorator that runs on a specialization">;
+def err_ti_decorator_declaration_only : Error<
+  "%select{members are added to %1 only by the decorators of its definition, "
+  "not by those of a declaration that only declares it|'on_finalize' applies "
+  "to the definition of %1, not to a declaration that only declares it (use "
+  "'on_definition')}0">;
+def err_ti_on_class_completing_misplaced : Error<
+  "'on_class_completing' applies to a decorator of a class definition or of a "
+  "member">;
+def err_ti_on_derived_not_class : Error<"'on_derived' applies to a class">;
+def err_ti_work_queue_rounds : Error<
+  "the work queue of %0 is not empty after %1 rounds">;
+def note_ti_work_queue_again : Note<
+  "%0 was attached again in the last round">;
+def err_ti_on_finalize_result : Error<
+  "a metafunction run by 'on_finalize' may return only 'keep', "
+  "'define_outside', 'on_finalize', 'on_definition', 'on_derived' (for a "
+  "class) and, for a class template, 'on_instantiation'">;
+// Additions to a complete class by its own on_finalize metafunctions (T4-ADD;
+// GCC "Additions to a complete class").
+def err_ti_complete_class_addition : Error<
+  "cannot add %select{a non-static data member|a virtual function|a function "
+  "that overrides a virtual function|a constructor|a destructor|"
+  "a copy assignment operator|a move assignment operator|"
+  "a using-declaration}0 to the complete class %1">;
+def note_ti_complete_class_since : Note<
+  "%0 is complete since %select{its definition|it was instantiated}1">;
+def err_ti_complete_class_hides : Error<
+  "cannot add %q0 to the complete class %1: it would hide %q2 of its base "
+  "%3">;
+def err_ti_complete_class_redeclares : Error<
+  "cannot add %q0 to the complete class %1: %2 is already declared in it">;
+def note_ti_complete_class_new_names : Note<
+  "a complete class gets only names that are new to it and its bases">;
 def err_ti_decorator_macro_mixed : Error<
   "%0 names decorator macros and other functions">;
 def err_ti_decorator_macro_not_macro : Error<

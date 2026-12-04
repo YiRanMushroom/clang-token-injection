@@ -9088,6 +9088,15 @@ void Sema::CheckVariableDeclarationType(VarDecl *NewVD) {
   if (T->isUndeducedType())
     return;
 
+  if (CheckAnonymousRecordUse(NewVD->getLocation(), T,
+                              NewVD->isStaticDataMember()
+                                  ? AnonymousRecordUse::Member
+                                  : AnonymousRecordUse::Variable,
+                              NewVD->getDeclName())) {
+    NewVD->setInvalidDecl();
+    return;
+  }
+
   if (NewVD->hasAttrs())
     CheckAlignasUnderalignment(NewVD);
 
@@ -11164,6 +11173,12 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
       if (CheckMemberSpecialization(NewFD, Previous))
           NewFD->setInvalidDecl();
     }
+
+    // Token injection: a special member or virtual function added to a
+    // complete class is rejected before it is checked as a redeclaration.
+    if (getLangOpts().TokenInjection && !NewFD->isInvalidDecl() &&
+        OpenEntity().rejectCompleteClassFunction(NewFD))
+      NewFD->setInvalidDecl();
 
     // Perform semantic checking on the function declaration.
     if (!NewFD->isInvalidDecl() && NewFD->isMain())
@@ -19876,6 +19891,10 @@ FieldDecl *Sema::CheckFieldDecl(DeclarationName Name, QualType T,
   if (!InvalidDecl && RequireNonAbstractType(Loc, T,
                                              diag::err_abstract_type_in_decl,
                                              AbstractFieldType))
+    InvalidDecl = true;
+
+  if (!InvalidDecl &&
+      CheckAnonymousRecordUse(Loc, T, AnonymousRecordUse::Member, Name))
     InvalidDecl = true;
 
   if (InvalidDecl)

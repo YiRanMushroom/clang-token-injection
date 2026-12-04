@@ -51,7 +51,7 @@ static_assert(conv<char>!(1) == sizeof(int) * 100 + 1);
 
 // A non-type and a template template parameter.
 template <int N>
-consteval auto add_impl(seq, seq args) -> seq { return ^^{ ((\(args)) + \(N)) }; }
+consteval auto add_impl(seq, seq args) -> seq { return ^^{ ((\(args)) + \(std::meta::reflect_constant(N))) }; }
 template <int N>
 consteval add!(int) = add_impl<N>;
 static_assert(add<40>!(2) == 42);

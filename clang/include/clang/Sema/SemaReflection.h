@@ -22,6 +22,7 @@
 namespace clang {
 
 struct ASTTemplateArgumentListInfo;
+class CXX26AnnotationAttr;
 class CXXScopeSpec;
 class Expr;
 class NamedDecl;
@@ -91,6 +92,14 @@ public:
   /// diagnosing if it is not a constant expression.
   bool evaluateSpliceOperand(const SpliceSpecifier *Splice,
                              ReflectionValue &Result);
+  /// Whether the non-dependent splice \p Splice, written without template
+  /// arguments, designates a function, variable or concept template, by a
+  /// tentative evaluation of its operand (no diagnostics, no effects; the
+  /// operand is evaluated again when the splice is built). As GCC does, a '<'
+  /// after such a splice in an expression starts its template argument list
+  /// although no 'template' precedes it (which is then diagnosed as missing,
+  /// a warning in -Wmissing-template-keyword).
+  bool isExpressionTemplateSplice(const SpliceSpecifier *Splice);
 
   /// A splice-expression ('[: r :]', 'template [: r :]<args>').
   /// \p AllowMemberReference: the splice is the operand of '&', so it may
@@ -185,6 +194,14 @@ public:
   /// is the operand of '&'.
   ExprResult ActOnSpliceWrapStress(ExprResult E,
                                    bool IsAddressOfOperand = false);
+
+  /// The annotation [[=v]] whose value is the underlying constant that
+  /// \p Constant (a Value or Object reflection, as reflect_constant makes)
+  /// represents, at \p Loc (P3795R2: the annotations of define_aggregate;
+  /// std::meta::annotate). Null if \p Constant is an object that is not a
+  /// template parameter object.
+  CXX26AnnotationAttr *BuildAnnotationOfConstant(ReflectionValue Constant,
+                                                 SourceLocation Loc);
 
 private:
   /// The diagnostic of the innermost active SpliceProhibitedScope.

@@ -6562,6 +6562,28 @@ public:
 
   void DiagnoseAbstractType(const CXXRecordDecl *RD);
 
+  /// The uses of a type that create or name an object of it, for
+  /// CheckAnonymousRecordUse.
+  enum class AnonymousRecordUse {
+    Variable,
+    Member,
+    Parameter,
+    Temporary,
+    NewObject,
+    Throw,
+    Catch,
+    Base
+  };
+
+  /// C++ [class.union.anon]p1 (CWG3130): each object of an anonymous struct
+  /// or union type is the unnamed object declared with it. Diagnoses \p Use of
+  /// \p T (or an array of it) when it is such a type, which a splice can name,
+  /// and returns true. \p Name is the declared entity, if any; an unnamed
+  /// variable or member is the anonymous object itself and is accepted.
+  bool CheckAnonymousRecordUse(SourceLocation Loc, QualType T,
+                               AnonymousRecordUse Use,
+                               DeclarationName Name = DeclarationName());
+
   //===--------------------------------------------------------------------===//
   // C++ Overloaded Operators [C++ 13.5]
   //

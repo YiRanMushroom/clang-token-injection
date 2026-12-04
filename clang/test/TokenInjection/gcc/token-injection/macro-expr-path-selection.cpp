@@ -21,7 +21,7 @@
 
 using seq = std::meta::token_sequence;
 
-consteval auto raw_count(seq, seq args) -> seq { return ^^{ \(args.size()) }; }
+consteval auto raw_count(seq, seq args) -> seq { return ^^{ \(std::meta::reflect_constant(args.size())) }; }
 consteval auto id_impl(seq, seq args) -> seq { return args; }
 consteval expr_id!(int) = id_impl;
 
@@ -42,7 +42,7 @@ constexpr int e4 = both!(^^{ a }, ^^{ b });     // selects the unannotated funct
 static_assert(both(^^{ }, ^^{ }) == ^^{ 100 });
 
 // Lookup decides per call, at the point of use.
-consteval auto late(seq, seq args) -> seq { return ^^{ \(args.size()) }; }
+consteval auto late(seq, seq args) -> seq { return ^^{ \(std::meta::reflect_constant(args.size())) }; }
 static_assert(late!(1 + 2) == 3);               // raw: three tokens
 consteval auto late_impl(seq, seq args) -> seq { return ^^{ (\(args)) * 3 }; }
 consteval late!(int) = late_impl;

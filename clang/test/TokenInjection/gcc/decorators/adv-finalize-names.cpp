@@ -12,9 +12,10 @@ using namespace std::meta;
 consteval void add_int(info c) { queue_injection(c, ^^{ int f(int) const { return 1; } }); }
 consteval decorator_result fin(info) { return on_finalize(^^add_int); }
 
-// expected-error-re@-3 {{it would hide 'long int T1::f{{.}}long int{{.}} const' of its base 'T1'}}
-// expected-error-re@-4 {{cannot add 'int T3::f{{.}}int{{.}} const' to the complete class 'T3': 'f' is already declared in it}}
-// expected-error-re@-5 {{cannot add 'int Outer::Inner::f{{.}}int{{.}} const'}}
+// clang: a declaration is named without its type.
+// expected-error@-4 {{it would hide 'T1::f' of its base 'T1'}}
+// expected-error@-5 {{cannot add 'T3::f' to the complete class 'T3': 'f' is already declared in it}}
+// expected-error@-6 {{cannot add 'Outer::Inner::f'}}
 struct T1 { long f(long) const { return 2; } };
 @fin struct T2 : T1 { };
 

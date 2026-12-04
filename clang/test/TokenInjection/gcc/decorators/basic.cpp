@@ -23,7 +23,7 @@ consteval decorator_result fixed(info) {
 // declared) and adds a member function.
 consteval decorator_result with_count(info cls) {
   int n = nonstatic_data_members_of(cls, access_context::unchecked()).size();
-  return add_members(^^{ static constexpr int member_count() { return \(n); } });
+  return add_members(^^{ static constexpr int member_count() { return \(std::meta::reflect_constant(n)); } });
 }
 
 @fixed struct Point { };

@@ -39,17 +39,30 @@ static_assert(prints(^^{ 0x1p4 0x1.8p1 .5 5. 1e+2 0.0 }, "1.6e+1 3.0e+0 5.0e-1 5
 static_assert(prints(^^{ 123.456 1e100 2.5e10 }, "1.23456e+2 1.0e+100 2.5e+10"));
 static_assert(prints(^^{ 1.0F 1.5L }, "1.0e+0f 1.5e+0l"));
 
-// User-defined integer literals: the value and the ud-suffix. Kept as
-// written where GCC's form is not the same token: user-defined floating
-// literals (GCC: 1.5e+0l_x), extended floating types (GCC:
-// (_Float16)1.5e+0f), character literals with an encoding prefix (GCC: 98).
-static_assert(prints(^^{ 12_km 0x10_y 1'000_z }, "12_km 16_y 1000_z"));
-static_assert(prints(^^{ 1.5_x 1.5f16 1.5bf16 }, "1.5_x 1.5f16 1.5bf16"));
+// As GCC since 70a151375c7: user-defined literals keep their spelling,
+// extended floating literals print by value with their suffix, character
+// literals keep their encoding prefix.
+static_assert(prints(^^{ 12_km 0x10_y 1'000_z }, "12_km 0x10_y 1'000_z"));
+static_assert(prints(^^{ 1.5_x 1.5f16 1.5bf16 }, "1.5_x 1.5e+0f16 1.5e+0bf16"));
 static_assert(prints(^^{ 'a' u8'b' L'c' "s" }, "'a' u8'b' L'c' \"s\""));
+static_assert(^^{ 1.5f16 } == ^^{ 1.50f16 } && ^^{ 1.5f16 } != ^^{ 1.5bf16 });
 
-// Value tokens: as GCC prints the constants.
-static_assert(prints(^^{ \(1.5) \(0.1) \(1.5f) }, "1.5e+0 1.0000000000000001e-1 1.5e+0f"));
-static_assert(prints(^^{ \(42u) \(42ull) \(-3) \('a') \(true) }, "42 42 -3 'a' true"));
+// Constant reflections: the call that makes them, the constant as GCC prints
+// it.
+static_assert(prints(^^{ \(reflect_constant(1.5)) \(reflect_constant(0.1)) },
+                     "std::meta::reflect_constant(1.5e+0) "
+                     "std::meta::reflect_constant(1.0000000000000001e-1)"));
+static_assert(prints(^^{ \(reflect_constant(1.5f)) \(reflect_constant((_Float16)1.5)) },
+                     "std::meta::reflect_constant(1.5e+0f) "
+                     "std::meta::reflect_constant(1.5e+0f16)"));
+static_assert(prints(^^{ \(reflect_constant(42u)) \(reflect_constant(-3)) \(reflect_constant(true)) },
+                     "std::meta::reflect_constant(42) "
+                     "std::meta::reflect_constant(-3) "
+                     "std::meta::reflect_constant(true)"));
+static_assert(prints(^^{ \(reflect_constant('a')) \(reflect_constant(u8'b')) \(reflect_constant(L'c')) },
+                     "std::meta::reflect_constant('a') "
+                     "std::meta::reflect_constant(u8'b') "
+                     "std::meta::reflect_constant(L'c')"));
 
 // Equality by type and value.
 static_assert(^^{ 0x10 } == ^^{ 16 });

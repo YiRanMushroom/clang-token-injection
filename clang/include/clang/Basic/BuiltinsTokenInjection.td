@@ -57,6 +57,9 @@ class TokenInjectionBuiltin<string name, string prototype,
 //                           the diagnostic msg (a string as pointer and
 //                           length) at the first token of s; the null
 //                           reflection
+//   15 (T, enc)             wire_token: a value token of the wire type T
+//                           whose encoding is enc (std::meta::__wire_encode;
+//                           the token is the call __wire_decode<T>(enc))
 def TITokenSeq : TokenInjectionBuiltin<"token_seq", "std::meta::info(...)",
                                        [NoThrow, CustomTypeChecking]>;
 
@@ -178,6 +181,33 @@ def TITokenReflectionQuery : TokenInjectionBuiltin<"token_reflection_query",
                                                    "long int(...)",
                                                    [NoThrow,
                                                     CustomTypeChecking]>;
+
+//===----------------------------------------------------------------------===//
+// Edits of entities (T4-ADD). std::meta::info __builtin_ti_edit(op, args...),
+// for the <meta> functions of clang/lib/Headers/cxx/__meta/annotations.h.
+// Evaluated in clang/lib/AST/Meta/MetaTokens.cpp (TokenInjectionSema), checked
+// in clang/lib/Sema/SemaMetaTokens.cpp. Allowed where queue_injection is (a
+// consteval block, a decorator, a metafunction a decorator result runs), never
+// in a speculative evaluation. The edit takes effect at the call, so the rest
+// of the evaluation sees it; it is undone if the evaluation fails.
+//    0 (e, v, d)  annotate(e, v, d): adds the annotation whose underlying
+//                 constant v reflects (reflect_constant) to the entity e, as
+//                 if [[=v]] had been written on its latest declaration; if d
+//                 is 0, nothing when an equal annotation is already there.
+//                 Returns the null reflection.
+//    1 (t, a, v)  define_base(t, {a, v}): the base description
+//                 (ReflectionKind::BaseDescription) of the class type t with
+//                 access a (0 public, 1 protected, 2 private), virtual if v is
+//                 not 0. A value: allowed in any constant evaluation.
+//    2 (c, b, s)  add_base(c, b, s): appends the base b (a base description,
+//                 or a class type for a public non-virtual base) to the class
+//                 c, which is being defined, with the default initializer s (a
+//                 token sequence, empty for none) that user-provided
+//                 constructors not naming the base use. Returns the
+//                 BaseSpecifier reflection of the new base.
+//===----------------------------------------------------------------------===//
+def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
+                                   [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
 // Test-only builtins, available with -cc1 -fti-test-hooks. They drive the hook

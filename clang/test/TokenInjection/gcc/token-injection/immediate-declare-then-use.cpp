@@ -71,7 +71,7 @@ namespace Steer {
     std::meta::immediate_injection(^^{ constexpr int width() { return 3; } });
     int n = parameters_of(find(^^Steer, "width")).empty() ? 3 : 0;
     for (int i = 0; i < n; ++i)
-      std::meta::immediate_injection(^^{ constexpr int \(std::meta::id("slot", i)) = \(i); });
+      std::meta::immediate_injection(^^{ constexpr int \(std::meta::id("slot", i)) = \(std::meta::reflect_constant(i)); });
   }
   static_assert(slot0 + slot1 + slot2 == 3);
 }

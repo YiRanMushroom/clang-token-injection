@@ -28,9 +28,9 @@ static_assert(type_tokens<int>().size() == 2);   // one entity token, one identi
 template <class T, int N>
 struct Sized {
   consteval {
-    queue_injection(^^{ static constexpr int size = \(static_cast<int>(sizeof(T))); });
+    queue_injection(^^{ static constexpr int size = \(std::meta::reflect_constant(static_cast<int>(sizeof(T)))); });
     queue_injection(^^{ using type = \(^^T); });
-    queue_injection(^^{ \(^^T) \(std::meta::id("arr", N))[\(N)]; });
+    queue_injection(^^{ \(^^T) \(std::meta::id("arr", N))[\(std::meta::reflect_constant(N))]; });
   }
 };
 static_assert(Sized<char, 3>::size == 1);

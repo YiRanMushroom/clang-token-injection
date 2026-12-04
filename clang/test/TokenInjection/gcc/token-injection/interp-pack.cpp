@@ -12,10 +12,10 @@ using std::meta::token_sequence;
 
 // A pack of values: one value token per element.
 template <int... Is>
-consteval token_sequence values() { return ^^{ f(\(Is...)) }; }
-static_assert(values<1, 2, 3>() == ^^{ f(\(1), \(2), \(3)) });
+consteval token_sequence values() { return ^^{ f(\(std::meta::reflect_constant(Is)...)) }; }
+static_assert(values<1, 2, 3>() == ^^{ f(\(std::meta::reflect_constant(1)), \(std::meta::reflect_constant(2)), \(std::meta::reflect_constant(3))) });
 static_assert(values<1, 2, 3>().size() == 8);
-static_assert(values<7>() == ^^{ f(\(7)) });              // one element: no comma
+static_assert(values<7>() == ^^{ f(\(std::meta::reflect_constant(7))) });              // one element: no comma
 static_assert(values<>() == ^^{ f() });                   // empty pack: nothing
 
 // A pack of reflections: one entity token per element.
@@ -42,8 +42,8 @@ static_assert(names(0, 1, 2) == ^^{ p0, p1, p2 });
 // The pattern is an arbitrary expression containing the pack, as in an
 // ordinary pack expansion.
 template <int... Is>
-consteval token_sequence doubled() { return ^^{ \((Is * 2)...) }; }
-static_assert(doubled<1, 2>() == ^^{ \(2), \(4) });
+consteval token_sequence doubled() { return ^^{ \(std::meta::reflect_constant((Is * 2))...) }; }
+static_assert(doubled<1, 2>() == ^^{ \(std::meta::reflect_constant(2)), \(std::meta::reflect_constant(4)) });
 
 // The pattern may itself be a literal with its own interpolations; those
 // bind to the inner literal (§3.10) and see the pack element.
@@ -55,8 +55,8 @@ static_assert(params<0, 1>() == ^^{ void g(int p0, int p1); });
 
 // Mixed kinds in one pack: each element is dispatched on its own type.
 consteval token_sequence mixed(auto... xs) { return ^^{ { \(xs...) } }; }
-static_assert(mixed(1, ^^int, ^^{ a + b }, std::meta::id("n"))
-              == ^^{ { \(1), \(^^int), a + b, n } });
+static_assert(mixed(std::meta::reflect_constant(1), ^^int, ^^{ a + b }, std::meta::id("n"))
+              == ^^{ { \(std::meta::reflect_constant(1)), \(^^int), a + b, n } });
 
 // The §3.9 shape without the macro: typed macro parameters arrive as a pack
 // of reflections, forwarded as `\(args...)` (project form of §3.10 as well).
@@ -72,5 +72,5 @@ static_assert(outside<int, long>().size() == 2);
 
 // More than one interpolation in a literal can expand the same pack.
 template <int... Is>
-consteval token_sequence twice() { return ^^{ a(\(Is...)) b(\(Is...)) }; }
-static_assert(twice<1, 2>() == ^^{ a(\(1), \(2)) b(\(1), \(2)) });
+consteval token_sequence twice() { return ^^{ a(\(std::meta::reflect_constant(Is)...)) b(\(std::meta::reflect_constant(Is)...)) }; }
+static_assert(twice<1, 2>() == ^^{ a(\(std::meta::reflect_constant(1)), \(std::meta::reflect_constant(2))) b(\(std::meta::reflect_constant(1)), \(std::meta::reflect_constant(2))) });

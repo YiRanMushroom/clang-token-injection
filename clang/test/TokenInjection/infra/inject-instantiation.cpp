@@ -54,7 +54,7 @@ static_assert(Imm<int>::k2 == 2 * sizeof(int));
 // Into a namespace.
 namespace N {}
 template <int I> struct ToNs {
-  consteval { queue_injection(^^N, ^^{ constexpr int \(std::meta::id("v", I)) = \(I) * 10; }); }
+  consteval { queue_injection(^^N, ^^{ constexpr int \(std::meta::id("v", I)) = \(std::meta::reflect_constant(I)) * 10; }); }
 };
 ToNs<4> toNs4;
 static_assert(N::v4 == 40);
@@ -74,7 +74,7 @@ template <int N> constexpr int unrolled(int x) {
   int acc = 0;
   consteval {
     for (int i = 0; i < N; ++i)
-      queue_injection(^^{ acc += x * \(i + 1); });
+      queue_injection(^^{ acc += x * \(std::meta::reflect_constant(i + 1)); });
   }
   return acc;
 }

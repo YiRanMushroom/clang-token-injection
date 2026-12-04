@@ -41,7 +41,7 @@ static_assert(sizeof(Box<int>) == 2 * sizeof(int));
 // Member decorators per specialization; their on_class_completing adds a
 // member to the open specialization.
 consteval decorator_result add_size(info c) {
-  return add_members(^^{ static constexpr int count = \(int (nonstatic_data_members_of (c, access_context::unchecked()).size())); });
+  return add_members(^^{ static constexpr int count = \(std::meta::reflect_constant(int (nonstatic_data_members_of (c, access_context::unchecked()).size()))); });
 }
 consteval decorator_result counted(info) { return on_class_completing(^^add_size); }
 

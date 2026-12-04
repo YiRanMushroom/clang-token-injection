@@ -15,20 +15,20 @@ consteval {
   queue_injection(^^{
     constexpr int pick(int i) {
       switch (i) {
-      case \(1): return 10;
-      case \(2) + 1: return 30;
+      case \(std::meta::reflect_constant(1)): return 10;
+      case \(std::meta::reflect_constant(2)) + 1: return 30;
       default: return 20;
       }
     }
     constexpr int pick_e(E e) {
       switch (e) {
-      case \(E::b): return 5;
+      case \(std::meta::reflect_constant(E::b)): return 5;
       default: return 0;
       }
     }
     constexpr char pick_c(char c) {
       switch (c) {
-      case \('x'): return 1;
+      case \(std::meta::reflect_constant('x')): return 1;
       default: return 0;
       }
     }
@@ -40,7 +40,7 @@ static_assert(pick_c('x') == 1 && pick_c('y') == 0);
 
 // One sequence injected twice: each injection has its own expressions.
 consteval std::meta::token_sequence member(int n) {
-  return ^^{ int m = \(n); int k{\(n + 1)}; double d = \(n * 0.5); };
+  return ^^{ int m = \(std::meta::reflect_constant(n)); int k{\(std::meta::reflect_constant(n + 1))}; double d = \(std::meta::reflect_constant(n * 0.5)); };
 }
 struct S {
   consteval { queue_injection(member(4)); }
@@ -48,6 +48,6 @@ struct S {
 static_assert(S{}.m == 4 && S{}.k == 5 && S{}.d == 2.0);
 struct T {
   int before = 1, m2 = 2;
-  consteval { queue_injection(^^{ int a = \(7), b = \(8) + a; }); }
+  consteval { queue_injection(^^{ int a = \(std::meta::reflect_constant(7)), b = \(std::meta::reflect_constant(8)) + a; }); }
 };
 static_assert(T{}.a == 7 && T{}.b == 15);

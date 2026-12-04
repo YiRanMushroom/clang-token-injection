@@ -29,7 +29,7 @@
 // RUN:   -fnative-macro-path=%t/empty -emit-module-interface %t/m.cppm -o %t/pcm/m2.pcm -verify=iface
 
 //--- tst.c
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 TIN_EXPORT tin_result upper(const char *S) {
   tin_result R = {1, S};
@@ -38,7 +38,7 @@ TIN_EXPORT tin_result upper(const char *S) {
 
 //--- m.cppm
 module;
-#include <token_injection_native.h>
+#include <gtl/native.h>
 export module m;
 static_assert(__builtin_ti_test_native_require("tst") == 1);
 // iface-error@-1 {{native macro library 'tst' ('libtst.so') not found}}

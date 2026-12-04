@@ -1,4 +1,4 @@
-// The C interface of native macro libraries (token_injection_native.h): plain
+// The C interface of native macro libraries (gtl/native.h): plain
 // C99 and C11, the same layout on every host (checked against the GCC
 // implementation's layout checks), and TIN_EXPORT exporting a native
 // function from an ELF shared object and from a Windows DLL.
@@ -20,7 +20,7 @@
 // expected-no-diagnostics
 
 #include <stddef.h>
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 /* C99 has no _Static_assert.  */
 #define CHECK(name, cond) typedef char check_##name[(cond) ? 1 : -1]

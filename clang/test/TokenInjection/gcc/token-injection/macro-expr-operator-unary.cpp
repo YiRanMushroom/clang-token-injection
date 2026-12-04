@@ -21,7 +21,7 @@ consteval auto neg_impl(seq receiver, seq args) -> seq {
 }
 consteval auto not_impl(seq receiver, seq) -> seq { return ^^{ ((\(receiver)).x == 0) }; }
 consteval auto deref_impl(seq receiver, seq) -> seq { return ^^{ ((\(receiver)).x) }; }
-consteval auto count_impl(seq receiver, seq args) -> seq { return ^^{ \(receiver.size() + 10 * args.size()) }; }
+consteval auto count_impl(seq receiver, seq args) -> seq { return ^^{ \(std::meta::reflect_constant(receiver.size() + 10 * args.size())) }; }
 
 consteval operator-(V) = neg_impl;
 consteval operator!(V) = not_impl;

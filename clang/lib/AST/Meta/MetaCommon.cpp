@@ -741,6 +741,8 @@ StringRef meta::describeReflection(ReflectionValue R) {
     return "a function body";
   case ReflectionKind::ClassDefinition:
     return "a class definition";
+  case ReflectionKind::BaseDescription:
+    return "a base description";
   }
   llvm_unreachable("unknown reflection kind");
 }

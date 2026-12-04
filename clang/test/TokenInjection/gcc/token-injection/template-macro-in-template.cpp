@@ -48,7 +48,7 @@ static_assert(std::is_same_v<decltype(Holder<long>::value), long>);
 // specialization: its result cannot differ between specializations.  The
 // name `T` it receives is one identifier token, whatever T is later.
 consteval auto count_tokens(seq, seq t) -> seq {
-    return ^^{ \(t.size()) };
+    return ^^{ \(std::meta::reflect_constant(t.size())) };
 }
 template <class T>
 constexpr auto ntok = count_tokens!(T);

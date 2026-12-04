@@ -38,6 +38,7 @@
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 
 using namespace clang;
@@ -82,11 +83,10 @@ static bool convertCharPointerArg(Sema &S, unsigned BuiltinID,
   return false;
 }
 
-/// The annotation of a member made by define_aggregate whose underlying
-/// constant \p A represents (a value, or a template parameter object), as the
-/// annotation [[=v]] with that value would be (P3795R2).
-static CXX26AnnotationAttr *makeAnnotation(ASTContext &C, ReflectionValue A,
-                                           SourceLocation Loc) {
+CXX26AnnotationAttr *
+SemaReflection::BuildAnnotationOfConstant(ReflectionValue A,
+                                          SourceLocation Loc) {
+  ASTContext &C = getASTContext();
   const ReflectedConstant *K = A.castAsConstant();
   QualType T = K->getType().getUnqualifiedType();
   const APValue *V = &K->getValue();
@@ -371,7 +371,7 @@ CXXRecordDecl *MetaSemaImpl::defineAggregate(
     if (Member)
       for (ReflectionValue A : Info.Annotations)
         if (CXX26AnnotationAttr *Attr =
-                makeAnnotation(S.Context, A, DefinitionLoc))
+                S.Reflection().BuildAnnotationOfConstant(A, DefinitionLoc))
           Member->addAttr(Attr);
   }
 

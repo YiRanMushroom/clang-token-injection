@@ -773,7 +773,16 @@ bool CXXRecordDecl::hasAnyDependentBases() const {
   if (!isDependentContext())
     return false;
 
-  return !forallBases([](const CXXRecordDecl *) { return true; });
+  if (!forallBases([](const CXXRecordDecl *) { return true; }))
+    return true;
+  // Token injection: a member consteval block of a template runs per
+  // specialization and may add bases there (std::meta::add_base), so the
+  // members of the template name their members as members of a dependent
+  // base (GCC: any_dependent_bases_p).
+  return getLangOpts().TokenInjection &&
+         llvm::any_of(decls(), [](const Decl *D) {
+           return isa<ConstevalBlockDecl>(D);
+         });
 }
 
 bool CXXRecordDecl::isTriviallyCopyable() const {

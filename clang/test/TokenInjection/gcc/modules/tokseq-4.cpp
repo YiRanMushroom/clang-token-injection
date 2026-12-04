@@ -30,7 +30,7 @@ consteval int ndata(info c) {
 }
 consteval decorator_result add_z(info) { return add_members(^^{ int z = 3; }); }
 consteval decorator_result inst_fn(info s) {
-  return add_members(^^{ static constexpr int inst = \(ndata(s)); });
+  return add_members(^^{ static constexpr int inst = \(std::meta::reflect_constant(ndata(s))); });
 }
 consteval decorator_result per_inst(info) { return on_instantiation(^^inst_fn); }
 consteval decorator_result mem_fn(info m) {

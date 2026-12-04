@@ -148,6 +148,43 @@ bool SemaReflection::evaluateSpliceOperand(const SpliceSpecifier *Splice,
   return true;
 }
 
+bool SemaReflection::isExpressionTemplateSplice(const SpliceSpecifier *Splice) {
+  if (Splice->isSpecialization())
+    return false;
+  Expr *Operand = Splice->getOperand();
+  if (Operand->isTypeDependent() || Operand->isValueDependent())
+    return false;
+  sema::MandatedEvaluationOptions Opts;
+  Opts.KeepEffects = false;
+  sema::MandatedEvaluation Eval = sema::evaluateMandated(
+      SemaRef, Operand, ConstantExprKind::Normal, Opts);
+  if (!Eval.isConstant() || !Eval.Val.isReflection())
+    return false;
+  ReflectionValue R = Eval.Val.getReflection();
+  return R.isTemplate() &&
+         isa_and_present<FunctionTemplateDecl, VarTemplateDecl, ConceptDecl>(
+             R.castAsTemplate().getAsTemplateDecl());
+}
+
+/// A splice of the template \p TD in an expression without 'template' before
+/// it: as GCC, a warning that the keyword is missing (in
+/// -Wmissing-template-keyword) if it has template arguments or designates a
+/// function template, after which it is the splice with 'template' it would
+/// be valid as; otherwise an error. Returns false after an error.
+static bool checkMissingTemplateKeyword(Sema &S, const SpliceSpecifier *Splice,
+                                        const TemplateDecl *TD) {
+  SourceLocation Loc = Splice->getBeginLoc();
+  if (!Splice->isSpecialization() && !isa<FunctionTemplateDecl>(TD)) {
+    S.Diag(Loc, diag::err_splice_template_requires_kw)
+        << TD << Splice->getSourceRange();
+    return false;
+  }
+  S.Diag(Loc, diag::ext_splice_template_missing_kw)
+      << TD << Splice->getSourceRange()
+      << FixItHint::CreateInsertion(Loc, "template ");
+  return true;
+}
+
 //===----------------------------------------------------------------------===//
 // Splice-expressions
 //===----------------------------------------------------------------------===//
@@ -358,10 +395,9 @@ ExprResult SemaReflection::buildSpliceSemantic(SourceLocation TemplateKWLoc,
       Diag(Loc, diag::err_splice_expr_kind) << kindName(R) << Range;
       return ExprError();
     }
-    if (TemplateKWLoc.isInvalid()) {
-      Diag(Loc, diag::err_splice_template_requires_kw) << TD << Range;
+    if (TemplateKWLoc.isInvalid() &&
+        !checkMissingTemplateKeyword(SemaRef, Splice, TD))
       return ExprError();
-    }
     if (isa<ClassTemplateDecl, TypeAliasTemplateDecl, TemplateTemplateParmDecl,
             BuiltinTemplateDecl>(TD)) {
       Diag(Loc, diag::err_splice_type_template_expr)
@@ -531,11 +567,11 @@ ExprResult SemaReflection::buildMemberSpliceSemantic(
     }
     Member = normalizeSplicedMember(D);
   } else if (R.isTemplate() && R.castAsTemplate().getAsTemplateDecl()) {
-    Member = R.castAsTemplate().getAsTemplateDecl();
-    if (TemplateKWLoc.isInvalid()) {
-      Diag(Loc, diag::err_splice_template_requires_kw) << Member << Range;
+    auto *TD = R.castAsTemplate().getAsTemplateDecl();
+    Member = TD;
+    if (TemplateKWLoc.isInvalid() &&
+        !checkMissingTemplateKeyword(SemaRef, Splice, TD))
       return ExprError();
-    }
   } else {
     Diag(Loc, diag::err_member_splice_not_member)
         << ("a " + kindName(R) + " reflection").str() << Range;

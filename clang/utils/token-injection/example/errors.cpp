@@ -19,6 +19,6 @@ constexpr auto t = std::meta::native_call(^^bad_handle, ^^{ x });
 // Diagnostics where the tokens are written: alpha, beta, gamma.
 constexpr auto t = std::meta::native_call(^^report_second, ^^{ alpha beta gamma });
 #elif CASE == 5
-// A tin::token_error at its token.
+// A gtl::native::token_error at its token.
 constexpr auto t = std::meta::native_call(^^read_text, ^^{ "no-such-file.txt" });
 #endif

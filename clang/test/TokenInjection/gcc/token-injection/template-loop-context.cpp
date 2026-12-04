@@ -22,7 +22,7 @@ template <int N> int pick(int k) {
   switch (k) {
     consteval {
       for (int i = 0; i < N; ++i)
-	queue_injection(^^{ case \(i): return \(i * 10); });
+	queue_injection(^^{ case \(std::meta::reflect_constant(i)): return \(std::meta::reflect_constant(i * 10)); });
       queue_injection(^^{ default: return -1; });
     }
   }

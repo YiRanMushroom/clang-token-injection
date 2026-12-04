@@ -25,9 +25,10 @@ struct V {
       int f () const { return x + 1; }
       // Example 2.
       static inline int counter = 0;
-      // Example 5: an interpolated floating value enters as the bits of
-      // its target representation (Itanium <float>), not as decimal.
-      double k () const { return \(tenth); }
+      // Example 5: an interpolated constant is a splice of its reflection;
+      // the value enters as the bits of its target representation
+      // (Itanium <float>), not as decimal.
+      double k () const { return \(std::meta::reflect_constant(tenth)); }
       // Not a vector: a long double literal (x86 80-bit format).
       long double ld () const { return 1.5L; }
     });
@@ -53,4 +54,4 @@ use (V &v, W &w)
 // dg2lit: was { dg-final { scan-assembler "_ZN1V7counterB19inj81b0559f14bc37b6E:" } }
 // dg2lit: was { dg-final { scan-assembler "_ZNK1V1hB19inj7d9180c260564f81Ebb:" } }
 // dg2lit: was { dg-final { scan-assembler "_ZNK1W1fB19inj2f47f25a6c8ab8c2Ev:" } }
-// dg2lit: was { dg-final { scan-assembler "_ZNK1V1kB19inj77075afb0949d4f4Ev:" } }
+// dg2lit: was { dg-final { scan-assembler "_ZNK1V1kB19injf6ec1b676d17fa39Ev:" } }

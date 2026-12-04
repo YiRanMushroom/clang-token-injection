@@ -33,7 +33,7 @@ consteval int ndata(info c) {
 // decorators returning decorator_result
 export consteval decorator_result add_z(info) { return add_members(^^{ int z = 3; }); }
 export consteval decorator_result count(info c) {
-  return add_members(^^{ static constexpr int n = \(ndata(c)); });
+  return add_members(^^{ static constexpr int n = \(std::meta::reflect_constant(ndata(c))); });
 }
 export consteval decorator_result outside(info e) {
   return define_outside(^^{ constexpr int \(id(identifier_of(e), "_out")) = 11; });
@@ -53,7 +53,7 @@ consteval decorator_result derived_fn(info d) {
 }
 export consteval decorator_result registry_root(info) { return on_derived(^^derived_fn); }
 consteval decorator_result inst_fn(info s) {
-  return add_members(^^{ static constexpr int inst = \(ndata(s)); });
+  return add_members(^^{ static constexpr int inst = \(std::meta::reflect_constant(ndata(s))); });
 }
 export consteval decorator_result per_inst(info) { return on_instantiation(^^inst_fn); }
 consteval decorator_result dropped(info) { return discard(); }
@@ -79,7 +79,7 @@ export @registry_root struct Root { virtual ~Root() = default; };
 export template <class T> struct Box {
   T t;
   consteval {
-    queue_injection(^^{ static constexpr int size = \((int) sizeof(T)); constexpr T twice() const { return t + t; } });
+    queue_injection(^^{ static constexpr int size = \(std::meta::reflect_constant((int) sizeof(T))); constexpr T twice() const { return t + t; } });
   }
 };
 

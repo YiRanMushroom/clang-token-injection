@@ -11,7 +11,7 @@
 #include <meta>
 
 consteval void inject_helpers(std::meta::info t) {
-  queue_injection(^^{ static constexpr int helper() { return \(static_cast<int>(size_of(t))); } });
+  queue_injection(^^{ static constexpr int helper() { return \(std::meta::reflect_constant(static_cast<int>(size_of(t)))); } });
   queue_injection(^^{ template <class U> static constexpr int vt = sizeof(U) + helper(); });
 }
 

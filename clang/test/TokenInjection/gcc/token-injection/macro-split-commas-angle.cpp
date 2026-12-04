@@ -49,7 +49,7 @@ static_assert(split_commas(^^{ m<(1, 2), int>, z }, angle).size() == 2);
 consteval auto count_types(std::meta::token_sequence, std::meta::token_sequence args)
   -> std::meta::token_sequence
 {
-  return ^^{ \(split_commas(args, { .angle_brackets = true }).size()) };
+  return ^^{ \(std::meta::reflect_constant(split_commas(args, { .angle_brackets = true }).size())) };
 }
 template<class, class> struct map;
 template<class> struct vec;

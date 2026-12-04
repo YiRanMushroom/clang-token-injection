@@ -59,8 +59,8 @@ consteval auto log_macro(LogLevel level, std::meta::token_sequence receiver,
     return ^^{
         do {
             auto& logger_ = ::log_target(\(receiver));
-            if (\(level) >= logger_.min_level) {
-                logger_.do_log(\(level), \(args));
+            if (\(std::meta::reflect_constant(level)) >= logger_.min_level) {
+                logger_.do_log(\(std::meta::reflect_constant(level)), \(args));
             }
         } while (false)
     };

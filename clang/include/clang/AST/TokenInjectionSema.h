@@ -32,6 +32,7 @@ class CXXRecordDecl;
 class Decl;
 class Expr;
 class FunctionDecl;
+class Token;
 class TokenInjectionDump;
 class TokenSequence;
 
@@ -42,7 +43,7 @@ enum class NativeInterface {
   None,
   /// The text interface: R fn(const char *).
   Text,
-  /// The structured interface of <token_injection_native.h>:
+  /// The structured interface of <gtl/native.h>:
   /// R fn(const tin_api *, U, U *).
   Structured,
 };
@@ -118,7 +119,18 @@ struct NativeQueryResult {
 /// A value passed to or returned by invoke and invoke_info of the structured
 /// interface (tin_value, NAT-INVOKE).
 struct NativeValue {
-  enum Kind { None, Info, Int, UInt, Double, Bool, String, Array, Access };
+  enum Kind {
+    None,
+    Info,
+    Int,
+    UInt,
+    Double,
+    Bool,
+    String,
+    Array,
+    Access,
+    List
+  };
   Kind K = None;
   /// Info.
   ReflectionValue R;
@@ -133,6 +145,8 @@ struct NativeValue {
   bool IsNull = false;
   /// Array.
   std::vector<ReflectionValue> Infos;
+  /// List (NAT-WIRE): any kinds, lists included; the value of a wire type.
+  std::vector<NativeValue> Elements;
 };
 
 /// The evaluation that runs a std::meta::native_call, answering the
@@ -152,6 +166,20 @@ public:
   virtual bool invoke(const ReflectionValue *Fn, StringRef Name,
                       ArrayRef<NativeValue> Args, NativeValue &Out,
                       std::string &Error) = 0;
+
+  /// token_value of a wire token (NAT-WIRE): reads the wire encoding \p Enc
+  /// (std::meta::__wire_encode, <meta>) into \p Out, a List. False with the
+  /// whole message in \p Error.
+  virtual bool readWireEncoding(ReflectionValue Enc, NativeValue &Out,
+                                std::string &Error) = 0;
+
+  /// seq_append_value: the value token of the type \p Type with the value
+  /// \p V: for a wire type the call std::meta::__wire_decode<T>(encoding)
+  /// (a wire token, evaluated once here so that a mismatch fails now), for an
+  /// arithmetic or enumeration type the constant static_cast<T>(V). False
+  /// with the whole message in \p Error.
+  virtual bool makeValueToken(ReflectionValue Type, const NativeValue &V,
+                              Token &Out, std::string &Error) = 0;
 };
 
 /// Effects requested by the constant evaluator, and services for builtins.
@@ -253,6 +281,43 @@ public:
   /// The expansion log (-fdump-lang-injection), or null when it is off: the
   /// builtins write their records into it.
   virtual TokenInjectionDump *getInjectionDump() { return nullptr; }
+
+  /// \name Edits of entities (T4-ADD)
+  ///@{
+
+  /// annotate: adds the annotation whose underlying constant \p Value (a
+  /// Value or Object reflection) represents to the latest declaration of
+  /// \p Entity, after its annotations, as if [[=v]] had been written there;
+  /// unless \p AllowDuplicates, nothing if a declaration of \p Entity has an
+  /// annotation of the same type and value. \p Site is the call of the
+  /// <meta> function. Undone if the evaluation fails. Returns false, without
+  /// a diagnostic, if \p Value cannot be the value of an annotation (an
+  /// object that is not a template parameter object).
+  virtual bool annotate(Decl *Entity, ReflectionValue Value,
+                        bool AllowDuplicates, SourceRange Site) = 0;
+
+  enum class AddBaseResult {
+    Added,
+    /// The class is not open (being defined, not yet complete): no
+    /// diagnostic.
+    NotOpen,
+    /// Sema diagnosed the base.
+    Failed
+  };
+
+  /// add_base: appends the direct base \p Base (a complete class type that
+  /// is not the class, not final and not yet a direct base: the caller
+  /// checked) with access \p Access to the class \p RD, which is being
+  /// defined, and gives its index in \p Index. \p Init (null or empty for
+  /// none) is the initializer that the user-provided constructors of \p RD
+  /// that do not name the base use. \p Site is the call of the <meta>
+  /// function. Undone if the evaluation fails.
+  virtual AddBaseResult addBase(CXXRecordDecl *RD, QualType Base,
+                                AccessSpecifier Access, bool Virtual,
+                                const TokenSequence *Init, SourceRange Site,
+                                unsigned &Index) = 0;
+
+  ///@}
 
   /// \name Frames of nested evaluations
   ///

@@ -147,6 +147,14 @@ public:
   ExprResult BuildTokenInterpolation(InterpolationKind K, SourceLocation Loc,
                                      MultiExprArg Args);
 
+  /// Checks the argument \p E for a parameter marked __ti_constant_value (an
+  /// operand of an interpolator, passed to a function of <meta>) where the
+  /// call is built, also when an instantiation rebuilds it: the operand must
+  /// satisfy std::meta::__interpolable (a token sequence, a token or a
+  /// reflection), and naming a variable usable in constant expressions there
+  /// is not an odr-use (Sema::CheckConstantValueOperand).
+  ExprResult CheckInterpolationOperand(Expr *E);
+
   /// Builds the literal from the tokens between its braces \p Toks, with one
   /// slot token per interpolation, and the pieces of the interpolations.
   ExprResult ActOnTokenSequenceLiteral(SourceLocation OpLoc,
@@ -434,6 +442,11 @@ public:
   /// The consteval block \p D has been created and is about to be evaluated
   /// (Sema::BuildConstevalBlockDeclaration).
   void noteConstevalBlock(const ConstevalBlockDecl *D);
+
+  /// The site of the class template specialization \p RD if it is being
+  /// instantiated (the innermost instantiation scope): its frame binds the
+  /// names of the template parameters to the arguments. Null otherwise.
+  const InjectionSite *getInstantiationSite(const CXXRecordDecl *RD);
 
   /// immediate_injection of \p Seq at \p Site from the evaluation of
   /// \p Block: if \p Block is being instantiated, parses \p Seq into its

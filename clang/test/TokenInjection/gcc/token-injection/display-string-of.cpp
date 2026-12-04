@@ -55,4 +55,4 @@ static_assert(display_string_of(^^{ popcount(1ull) }) == "popcount(1ull)"sv);   
 // for an integer); the exact text is not tested, and round-tripping through
 // tokenize is not expected to reproduce the token.
 static_assert(display_string_of(^^{ \(^^int) })[0] != '\0');
-static_assert(display_string_of(^^{ \(42) }) == "42"sv);
+static_assert(display_string_of(^^{ \(std::meta::reflect_constant(42)) }) == "std::meta::reflect_constant(42)"sv);

@@ -11,6 +11,12 @@
 
 using namespace std::meta;
 
+// A value token, as the native interface makes one (\( ) takes no plain
+// values since GCC 70a151375c7).
+template <class T> consteval token_sequence vt(T v) {
+  return token_sequence(__token_tag(), __builtin_ti_token_seq(4, v));
+}
+
 consteval bool prints(token_sequence s, const char *text) {
   auto d = display_string_of(s);
   unsigned n = 0;
@@ -43,7 +49,7 @@ static_assert(prints(^^{ x<:y:> }, "x<:y:>"));
 static_assert(prints(^^{ f(<%1, 2%>) }, "f(<% 1, 2 %>)"));
 static_assert(prints(^^{ int a<:2:> = <%1%>; }, "int a<: 2 :> = <% 1 %>;"));
 static_assert(prints(tokenize("(") + tokenize("<:"), "(<:"));
-static_assert(prints(^^{x} + tokenize("<:") + ^^{\(1)} + tokenize(":>"),
+static_assert(prints(^^{x} + tokenize("<:") + vt(1) + tokenize(":>"),
                      "x<:1:>"));
 
 // Two punctuators that would lex as a digraph are kept apart.
@@ -70,9 +76,9 @@ static_assert(prints(^^{a and(b)}, "a and(b)"));
 // '[:' a splice), the text is unspecified: display_string_of is debugging
 // output with no re-lex guarantee (user decision 2026-12-02), so either
 // spelling is accepted.
-static_assert(prints(^^{-} + ^^{\(-1)}, "--1") ||
-              prints(^^{-} + ^^{\(-1)}, "- -1"));
-static_assert(prints(^^{\(1)} + ^^{.x}, "1.x") ||
-              prints(^^{\(1)} + ^^{.x}, "1 .x"));
+static_assert(prints(^^{-} + vt(-1), "--1") ||
+              prints(^^{-} + vt(-1), "- -1"));
+static_assert(prints(vt(1) + ^^{.x}, "1.x") ||
+              prints(vt(1) + ^^{.x}, "1 .x"));
 static_assert(prints(tokenize("[") + tokenize(":"), "[:") ||
               prints(tokenize("[") + tokenize(":"), "[ :"));

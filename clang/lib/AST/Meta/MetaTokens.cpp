@@ -27,6 +27,7 @@
 
 #include "MetaEval.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/MetaSema.h"
 #include "clang/AST/SemaProxy.h"
@@ -416,6 +417,31 @@ static bool evaluateValueToken(MetaContext &Ctx, const MetaArg &Arg,
   return true;
 }
 
+/// 15 (T, enc): wire_token, the value token of the wire type T whose
+/// encoding is enc: the call std::meta::__wire_decode<T>(enc) (NAT-WIRE).
+static bool evaluateWireToken(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                              APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  const APValue &TV = Args[1].getValue(), &EV = Args[2].getValue();
+  if (!TV.isReflection() || !TV.getReflection().isType() ||
+      !EV.isReflection()) {
+    Ctx.failHard(diag::note_ti_cannot_become_token) << Args[1].getType();
+    return false;
+  }
+  QualType T = TV.getReflection().castAsType();
+  std::string Error;
+  Expr *Call = buildWireDecode(Ctx, T, EV.getReflection(), Error);
+  if (!Call) {
+    Ctx.failHard(diag::note_ti_cannot_become_token)
+        << ("the value of the wire type '" +
+            T.getAsString(C.getPrintingPolicy()) + "' (" + Error + ")");
+    return false;
+  }
+  Result = reflect(makeSequence(C, TokenSequence::makeWireToken(
+                                       Call, SourceLocation())));
+  return true;
+}
+
 /// 8 (pieces...): id.
 static bool evaluateIdentifier(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                                APValue &Result) {
@@ -649,6 +675,8 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   }
   case 14:
     return evaluateDiagAt(Ctx, Args, Result);
+  case 15:
+    return evaluateWireToken(Ctx, Args, Result);
   default:
     return failBadOperation(Ctx, Op);
   }
@@ -844,6 +872,239 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
   return true;
 }
 
+/// The declaration that annotate adds to for the entity \p R represents (GCC
+/// cp_annotate_entity): a class or an enumeration (also named through an
+/// alias), a variable, a function, an enumerator, a non-static data member, a
+/// namespace other than the global one; null for anything else.
+static Decl *getAnnotatableEntity(ReflectionValue R) {
+  switch (R.getKind()) {
+  case ReflectionKind::Type:
+    return R.castAsType().getCanonicalType()->getAsTagDecl();
+  case ReflectionKind::Declaration: {
+    const ValueDecl *D = R.castAsDeclaration();
+    if (isa<VarDecl, FunctionDecl, EnumConstantDecl, FieldDecl>(D) &&
+        !isa<ParmVarDecl>(D))
+      return const_cast<ValueDecl *>(D);
+    return nullptr;
+  }
+  case ReflectionKind::Namespace: {
+    const Decl *NS = R.castAsNamespace();
+    if (const auto *Alias = dyn_cast<NamespaceAliasDecl>(NS))
+      NS = Alias->getNamespace();
+    return isa<TranslationUnitDecl>(NS) ? nullptr : const_cast<Decl *>(NS);
+  }
+  default:
+    return nullptr;
+  }
+}
+
+/// The class type that \p T (a type reflection's type) names, with its
+/// typedefs and cv-qualifiers stripped; null for any other type. Unions
+/// included.
+static const CXXRecordDecl *getClassOfType(QualType T) {
+  return T->getAsCXXRecordDecl();
+}
+
+/// define_base(t, {a, v}) (__builtin_ti_edit op 1): a value, allowed in any
+/// constant evaluation (as data_member_spec).
+static bool evaluateDefineBase(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                               APValue &Result) {
+  const APValue &T = Args[1].getValue();
+  if (!T.isReflection() || !T.getReflection().isType()) {
+    Ctx.failHard(diag::note_ti_define_base_not_type);
+    return false;
+  }
+  QualType Type = T.getReflection().castAsType();
+  const CXXRecordDecl *RD = getClassOfType(Type);
+  if (!RD || RD->isUnion()) {
+    Ctx.failHard(diag::note_ti_base_not_class) << Type;
+    return false;
+  }
+  int64_t A = Args[2].getInt().getSExtValue();
+  if (A < 0 || A > 2) {
+    Ctx.failHard(diag::note_ti_define_base_bad_access);
+    return false;
+  }
+  AccessSpecifier Access = A == 0 ? AS_public : A == 1 ? AS_protected
+                                                       : AS_private;
+  Result = APValue(ReflectionValue::makeBaseDescription(
+      ReflectedBaseDescription::get(Ctx.getASTContext(), Type, Access,
+                                    Args[3].getInt().getBoolValue())));
+  return true;
+}
+
+/// add_base(c, b, s) (__builtin_ti_edit op 2), with the checks of the GCC
+/// implementation (cxx_eval_add_base); appending the base is
+/// TokenInjectionSema::addBase.
+static bool evaluateAddBase(MetaContext &Ctx, TokenInjectionSema &TIS,
+                            ArrayRef<MetaArg> Args, APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  const APValue &Cls = Args[1].getValue();
+  const CXXRecordDecl *Class =
+      Cls.isReflection() && Cls.getReflection().isType()
+          ? getClassOfType(Cls.getReflection().castAsType())
+          : nullptr;
+  if (!Class) {
+    Ctx.failHard(diag::note_ti_add_base_not_class);
+    return false;
+  }
+  QualType ClassTy = C.getCanonicalTagType(Class);
+  if (Class->isCompleteDefinition()) {
+    Ctx.failHard(diag::note_ti_add_base_not_open) << ClassTy << 0;
+    Ctx.note(Class->getDefinition()->getLocation(),
+             diag::note_ti_complete_class_since)
+        << ClassTy
+        << (Class->getTemplateSpecializationKind() ==
+            TSK_ImplicitInstantiation);
+    return false;
+  }
+  if (!Class->isBeingDefined()) {
+    Ctx.failHard(diag::note_ti_add_base_not_open) << ClassTy << 1;
+    return false;
+  }
+  if (Class->isUnion()) {
+    Ctx.failHard(diag::note_ti_add_base_union) << ClassTy;
+    return false;
+  }
+  // The base: a description, or a class type for a public non-virtual base.
+  const APValue &B = Args[2].getValue();
+  QualType Base;
+  AccessSpecifier Access = AS_public;
+  bool Virtual = false;
+  if (B.isReflection() && B.getReflection().isBaseDescription()) {
+    const ReflectedBaseDescription *D = B.getReflection().castAsBaseDescription();
+    Base = D->getType();
+    Access = D->getAccess();
+    Virtual = D->isVirtual();
+  } else if (B.isReflection() && B.getReflection().isType()) {
+    Base = B.getReflection().castAsType();
+  } else {
+    Ctx.failHard(diag::note_ti_add_base_bad_base);
+    return false;
+  }
+  Base = C.getCanonicalType(Base).getUnqualifiedType();
+  const CXXRecordDecl *BaseRD = getClassOfType(Base);
+  if (!BaseRD || BaseRD->isUnion()) {
+    Ctx.failHard(diag::note_ti_base_not_class) << Base;
+    return false;
+  }
+  if (BaseRD->getCanonicalDecl() == Class->getCanonicalDecl()) {
+    Ctx.failHard(diag::note_ti_add_base_self) << ClassTy;
+    return false;
+  }
+  // A class template specialization is instantiated.
+  MetaSema *MS = Ctx.requireMetaSema();
+  if (!MS)
+    return false;
+  if (!MS->requireCompleteType(Ctx.getLoc(), Base)) {
+    Ctx.failHard(diag::note_ti_add_base_incomplete) << Base;
+    return false;
+  }
+  BaseRD = BaseRD->getDefinition();
+  if (BaseRD->isAnonymousStructOrUnion()) {
+    Ctx.failHard(diag::note_ti_add_base_anonymous) << Base;
+    return false;
+  }
+  if (BaseRD->hasAttr<FinalAttr>()) {
+    Ctx.failHard(diag::note_ti_add_base_final) << Base << ClassTy;
+    return false;
+  }
+  for (const CXXBaseSpecifier &Old : Class->bases())
+    if (C.hasSameUnqualifiedType(Old.getType(), Base)) {
+      Ctx.failHard(diag::note_ti_add_base_duplicate) << Base;
+      return false;
+    }
+  const TokenSequence *Init;
+  if (!getSequence(Ctx, Args[3], Init))
+    return false;
+  if (!Init->empty() &&
+      !Init->tokens().front().isOneOf(tok::l_paren, tok::l_brace)) {
+    Ctx.failHard(diag::note_ti_add_base_bad_init);
+    return false;
+  }
+  unsigned Index;
+  switch (TIS.addBase(const_cast<CXXRecordDecl *>(Class), Base, Access,
+                      Virtual, Init, Ctx.getMetafunctionCallRange(), Index)) {
+  case TokenInjectionSema::AddBaseResult::Added:
+    break;
+  case TokenInjectionSema::AddBaseResult::NotOpen:
+    Ctx.failHard(diag::note_ti_add_base_not_open) << ClassTy << 1;
+    return false;
+  case TokenInjectionSema::AddBaseResult::Failed:
+    return false;
+  }
+  // The expansion log: what was added, below the call.
+  if (TokenInjectionDump *Dump = TIS.getInjectionDump()) {
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    OS << (Access == AS_private     ? "private "
+           : Access == AS_protected ? "protected "
+                                    : "public ")
+       << (Virtual ? "virtual " : "");
+    PrintingPolicy Policy = C.getPrintingPolicy();
+    Policy.SuppressTagKeyword = true;
+    Base.print(OS, Policy);
+    if (!Init->empty()) {
+      OS << " initialized with ";
+      Init->print(OS, C);
+    }
+    SourceLocation Loc = Ctx.getMetafunctionCallRange().getBegin();
+    Dump->recordText(Dump->levelOf(Loc), "add_base",
+                     TokenInjectionDump::metafunctionName(
+                         Ctx.getCallingFunction()),
+                     TokenInjectionDump::entityName(Class), Loc,
+                     /*Extra=*/"", Text);
+  }
+  Result = APValue(ReflectionValue::makeBaseSpecifier(C, Class, Index));
+  return true;
+}
+
+/// __builtin_ti_edit(op, ...): an edit of an entity, an effect of the
+/// evaluation (BuiltinsTokenInjection.td). 0 (e, v, d): annotate; 1 (t, a,
+/// v): define_base; 2 (c, b, s): add_base.
+static bool evaluateEdit(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                         APValue &Result) {
+  int64_t Op = Args[0].getInt().getSExtValue();
+  if (Op < 0 || Op > 2)
+    return failBadOperation(Ctx, Op);
+  // define_base makes a value: no effect.
+  if (Op == 1)
+    return evaluateDefineBase(Ctx, Args, Result);
+  // As for queue_injection: refused without a note where the evaluation may
+  // not have effects.
+  TokenInjectionSema *TIS = Ctx.getEffectsHost();
+  if (!TIS) {
+    if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
+      return Ctx.failUnsupported();
+    return false;
+  }
+  if (!Ctx.getSemaProxy()->getInjectionSource()) {
+    Ctx.failHard(diag::note_ti_inject_outside_block)
+        << (Op == 0 ? "annotate" : "add_base");
+    return false;
+  }
+  if (Op == 2)
+    return evaluateAddBase(Ctx, *TIS, Args, Result);
+  Decl *Entity = nullptr;
+  if (Args[1].getValue().isReflection())
+    Entity = getAnnotatableEntity(Args[1].getValue().getReflection());
+  if (!Entity) {
+    Ctx.failHard(diag::note_ti_annotate_bad_entity);
+    return false;
+  }
+  const APValue &V = Args[2].getValue();
+  if (!V.isReflection() ||
+      !(V.getReflection().isValue() || V.getReflection().isObject()) ||
+      !TIS->annotate(Entity, V.getReflection(),
+                     Args[3].getInt().getBoolValue(),
+                     Ctx.getMetafunctionCallRange())) {
+    Ctx.failHard(diag::note_ti_annotate_bad_value);
+    return false;
+  }
+  Result = APValue(ReflectionValue());
+  return true;
+}
+
 /// __builtin_ti_macro_query(op): a property of the innermost macro call whose
 /// expansion is being evaluated.
 static bool evaluateMacroQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
@@ -888,6 +1149,8 @@ bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateInject(Ctx, Args);
   case Builtin::BI__builtin_ti_macro_query:
     return evaluateMacroQuery(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_edit:
+    return evaluateEdit(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_native:
   case Builtin::BI__builtin_ti_native_query:
     return evaluateNative(BuiltinID, Ctx, Args, Result);

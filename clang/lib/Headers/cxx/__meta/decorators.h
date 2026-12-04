@@ -139,6 +139,34 @@ consteval token_sequence declaration_tokens_of(info __r) {
 }
 #endif // defined(__cpp_impl_metaclass)
 
+/// add_base (project extension, -ftoken-injection): bases added to an open
+/// class. Evaluated by clang/lib/AST/Meta/MetaTokens.cpp
+/// (__builtin_ti_edit).
+enum class access_kind { public_, protected_, private_ };
+
+struct base_options {
+  access_kind access = access_kind::public_;
+  bool is_virtual = false;
+};
+
+/// A base description (like data_member_spec, a value attached to no
+/// class): the class type __type with the access and virtualness of
+/// __options. Equal descriptions compare equal; add_base takes them.
+consteval info define_base(info __type, base_options __options = {}) {
+  return __builtin_ti_edit(1, __type, static_cast<int>(__options.access),
+                           __options.is_virtual ? 1 : 0);
+}
+
+/// Appends the direct base __base (a base description, or a class type for
+/// a public non-virtual base) to the class __cls, which is being defined.
+/// A non-empty __init (starting with ( or {) initializes the base in the
+/// user-provided constructors of __cls that do not name it. Allowed where
+/// queue_injection is. \return the reflection of the new direct base
+/// relationship (an element of bases_of(__cls)).
+consteval info add_base(info __cls, info __base, token_sequence __init = {}) {
+  return __builtin_ti_edit(2, __cls, __base, __init.__info());
+}
+
 } // namespace meta
 } // namespace std
 

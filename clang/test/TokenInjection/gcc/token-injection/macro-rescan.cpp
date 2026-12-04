@@ -27,7 +27,7 @@ static_assert(deep == 1);
 consteval auto identity(std::meta::token_sequence, std::meta::token_sequence arg) -> std::meta::token_sequence { return arg; }
 static_assert(identity!(identity!(40) + 2) == 42);
 
-consteval auto arg_size(std::meta::token_sequence, std::meta::token_sequence arg) -> std::meta::token_sequence { return ^^{ \(arg.size()) }; }
+consteval auto arg_size(std::meta::token_sequence, std::meta::token_sequence arg) -> std::meta::token_sequence { return ^^{ \(std::meta::reflect_constant(arg.size())) }; }
 static_assert(arg_size!(identity!(40)) == 5);   // identity ! ( 40 )
 
 // A macro may produce an invocation of itself with a different argument.

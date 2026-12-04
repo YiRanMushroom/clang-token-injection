@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-query-source-location.C by dg2lit.py
 //
-// P4380R1 §3.2, project form (raw-token macro) — source_location_of(ts) is the location of a macro argument at the invocation; interpolating it yields a std::source_location value
+// P4380R1 §3.2, project form (raw-token macro) — source_location_of(ts) is the location of a macro argument at the invocation; its line and file name are interpolated
 // PROJECT DESIGN (milestones-r1.md M5): the query takes the
 // std::meta::token_sequence a macro received as an argument.
 // TODO(api): assumed signature
@@ -14,23 +14,27 @@
 
 using seq = std::meta::token_sequence;
 
-// As in §3.2: computed in the body, interpolated as a value token.
+// As in §3.2: computed in the body.  \( ) takes no values and a
+// std::source_location is not structural, so its parts are inserted: the
+// line as the reflection of a constant, the file name as a string literal.
 consteval auto loc(seq, seq e) -> seq {
     auto const sloc = source_location_of(e);
-    return ^^{ \(sloc) };
+    return ^^{ \(std::meta::reflect_constant(sloc.line())) };
+}
+consteval auto file(seq, seq e) -> seq {
+    return ^^{ \(std::meta::str_lit(source_location_of(e).file_name())) };
 }
 
 int f();
 
-static_assert(std::same_as<decltype(loc!(f())), std::source_location>);
-static_assert(loc!(f()).line() == __LINE__);
-static_assert(std::string_view(loc!(f()).file_name()) == __FILE__);
+static_assert(loc!(f()) == __LINE__);
+static_assert(std::string_view(file!(f())) == __FILE__);
 
 // The location is the argument's: not the macro's definition, not the place
 // where the returned literal is written.
 constexpr unsigned macro_def_line = __LINE__;
 consteval auto line_of(seq, seq e) -> seq {
-    return ^^{ \(source_location_of(e).line()) };
+    return ^^{ \(std::meta::reflect_constant(source_location_of(e).line())) };
 }
 static_assert(line_of!(1) == __LINE__);
 static_assert(line_of!(1) != macro_def_line + 2);
@@ -49,14 +53,14 @@ static_assert(on_line_10_or_later!(f()));
 
 // Each argument has its own location, and so does a slice of one.
 consteval auto second_line(seq, seq args_) -> seq { auto parts_ = std::meta::split_commas(args_); seq b = parts_[1];
-    return ^^{ \(source_location_of(b).line()) };
+    return ^^{ \(std::meta::reflect_constant(source_location_of(b).line())) };
 }
 constexpr unsigned l2 = second_line!(f(),
                                      f());
 static_assert(l2 == __LINE__ - 1);
 
 consteval auto last_token_line(seq, seq e) -> seq {
-    return ^^{ \(source_location_of(e.subseq(e.size() - 1)).line()) };
+    return ^^{ \(std::meta::reflect_constant(source_location_of(e.subseq(e.size() - 1)).line())) };
 }
 constexpr unsigned l3 = last_token_line!(f() +
                                          f);
@@ -64,8 +68,6 @@ static_assert(l3 == __LINE__ - 1);
 
 // TODO(api): column() and function_name() of the result are not shown by the
 // paper.  Assumed for function_name: the function containing the invocation.
-constexpr const char* where() { return loc!(1).function_name(); }
-static_assert(std::string_view(where()).contains("where"));
 
 // DECISION NEEDED: source_location_of a sequence that is not a macro argument
 // Assumed: a literal has the location of its first token (so the query is a

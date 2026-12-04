@@ -21,7 +21,7 @@ auto visit_v(F f, V& v) -> std::string {
   consteval {
     std::meta::token_sequence cases = ^^{ };
     for (std::size_t i = 0; i < std::variant_size_v<V>; ++i)
-      cases += ^^{ case \(i): return f(std::get<\(i)>(v)); };
+      cases += ^^{ case \(std::meta::reflect_constant(i)): return f(std::get<(\(std::meta::reflect_constant(i)))>(v)); };
     std::meta::queue_injection(^^{ switch (v.index()) { \(cases) default: __builtin_unreachable(); } });
   }
 }

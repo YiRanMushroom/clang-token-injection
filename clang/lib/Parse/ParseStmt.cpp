@@ -1306,6 +1306,12 @@ StmtResult Parser::ParseCompoundStatementBody(bool isStmtExpr,
       continue;
     }
 
+    // A macro call in a template: the rest of the block waits for the
+    // instantiation (T3-DEPMAC).
+    if (getLangOpts().TokenInjection &&
+        TokenInjection->onBlockStatementStart(Stmts, isStmtExpr))
+      continue;
+
     if (ConsumeNullStmt(Stmts))
       continue;
 

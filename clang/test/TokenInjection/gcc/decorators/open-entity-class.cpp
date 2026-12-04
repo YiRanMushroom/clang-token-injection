@@ -34,7 +34,7 @@ consteval decorator_result add_z(info c) {
 
 // Runs after add_z (decorators apply in the order written): sees z.
 consteval decorator_result count(info c) {
-  return add_members(^^{ static constexpr int n = \(ndata(c)); });
+  return add_members(^^{ static constexpr int n = \(std::meta::reflect_constant(ndata(c))); });
 }
 
 @is_real @add_z @count struct S { int x; int y; };
@@ -50,7 +50,7 @@ struct Outer {
 static_assert(Outer::In::n == 3);
 
 consteval decorator_result count_fn(info c) {
-  return add_members(^^{ int count () const { return \(ndata(c)); } });
+  return add_members(^^{ int count () const { return \(std::meta::reflect_constant(ndata(c))); } });
 }
 
 int main() {

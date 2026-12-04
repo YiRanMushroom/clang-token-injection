@@ -29,7 +29,7 @@
 // DEP-NOT: libtst.so
 
 //--- tst.c
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 static char Buf[256];
 
@@ -49,7 +49,7 @@ TIN_EXPORT tin_result fails(const char *S) {
 }
 
 //--- mangled.cpp
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 extern "C" tin_result upper(const char *);
 
@@ -57,7 +57,7 @@ TIN_EXPORT tin_result mangled_upper(const char *S) { return upper(S); }
 
 //--- main.cpp
 // expected-no-diagnostics
-#include <token_injection_native.h>
+#include <gtl/native.h>
 
 extern "C" tin_result upper(const char *);
 extern "C" tin_result fails(const char *);

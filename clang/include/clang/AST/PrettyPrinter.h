@@ -94,7 +94,8 @@ struct PrintingPolicy {
         UsePreferredNames(true), AlwaysIncludeTypeForTemplateArgument(false),
         CleanUglifiedParameters(false), ResolveDecltype(false),
         EntireContentsOfLargeArray(true), PrettyEnums(true),
-        UseEnumerators(true), UseHLSLTypes(LO.HLSL),
+        UseEnumerators(true), UseEnumeratorsInValues(false),
+        UseHLSLTypes(LO.HLSL),
         SuppressDeclAttributes(false), SuppressLambdaBody(false) {}
 
   /// Adjust this printing policy for cases where it's known that we're
@@ -374,6 +375,13 @@ struct PrintingPolicy {
   /// enumerator name or via cast of an integer.
   LLVM_PREFERRED_TYPE(bool)
   unsigned UseEnumerators : 1;
+
+  /// Whether APValue::printPretty prints an integer of enumeration type as
+  /// APValue::printIntegral does with the type included: the qualified name of
+  /// the matching enumerator, else a cast of the integer. Reflection display
+  /// strings use it (as the GCC fork); diagnostics print the integer.
+  LLVM_PREFERRED_TYPE(bool)
+  unsigned UseEnumeratorsInValues : 1;
 
   /// Whether or not we're printing known HLSL code and should print HLSL
   /// sugared types when possible.

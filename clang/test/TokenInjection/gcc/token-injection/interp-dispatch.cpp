@@ -26,20 +26,18 @@ static_assert (^^{ \(^^::) } != none);
 static_assert (^^{ \(^^::) }.size () == 1);
 static_assert (^^{ \(info{}) } != none);
 
-// Anything else: one token that is the value.  It is not a literal token.
-static_assert (^^{ \(42) } != ^^{ 42 });
-static_assert (^^{ \(42) } == ^^{ \(40 + 2) });
-static_assert (^^{ \(42) } != ^^{ \(42u) });
-static_assert (^^{ \('c') } != ^^{ 'c' });
-static_assert (^^{ \('c') } != ^^{ \(99) });
-static_assert (^^{ \(1.5) } == ^^{ \(1.5) });
-static_assert (^^{ \(1.5) } != ^^{ 1.5 });
+// Anything else is an error (interp-value-bad-type.C); a value is
+// inserted as the reflection of a constant, one entity token.
+using std::meta::reflect_constant;
+static_assert (^^{ \(reflect_constant (42)) } != ^^{ 42 });
+static_assert (^^{ \(reflect_constant (42)) } == ^^{ \(reflect_constant (40 + 2)) });
+static_assert (^^{ \(reflect_constant (42)) } != ^^{ \(reflect_constant (42u)) });
+static_assert (^^{ \(reflect_constant ('c')) } != ^^{ \(reflect_constant (99)) });
 enum E { e0, e1 };
-static_assert (^^{ \(e1) } == ^^{ \(e1) });
-static_assert (^^{ \(e1) } != ^^{ \(1) });
-static_assert (^^{ \(true) } != ^^{ true });	// a value, not the keyword
-static_assert (^^{ \(true) } != ^^{ \(1) });
+static_assert (^^{ \(reflect_constant (e1)) } == ^^{ \(reflect_constant (e1)) });
+static_assert (^^{ \(reflect_constant (e1)) } != ^^{ \(reflect_constant (1)) });
+static_assert (^^{ \(reflect_constant (true)) } != ^^{ true });
 
-// Except a string, which becomes an ordinary string literal token.
-static_assert (^^{ \("a\"b\n") } == ^^{ "a\"b\n" });
-static_assert (^^{ \(std::string_view ("hi")) } == ^^{ "hi" });
+// A string literal token is made with str_lit.
+static_assert (^^{ \(std::meta::str_lit ("a\"b\n")) } == ^^{ "a\"b\n" });
+static_assert (^^{ \(std::meta::str_lit (std::string_view ("hi"))) } == ^^{ "hi" });

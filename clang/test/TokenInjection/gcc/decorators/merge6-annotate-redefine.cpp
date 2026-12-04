@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/merge6-annotate-redefine.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // std::meta::annotate in a decorator (a decorator evaluation) annotates the
 // real entity at once: a function, a class with a chain of decorators (the

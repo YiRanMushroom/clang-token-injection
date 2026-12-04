@@ -24,7 +24,7 @@ consteval auto text(seq, seq e) -> seq {
 
 // The string_view interpolated directly: a value token (§2, dispatch case 4).
 consteval auto text_value(seq, seq e) -> seq {
-    return ^^{ \(source_text_of(e)) };
+    return ^^{ \(std::meta::str_lit(source_text_of(e))) };
 }
 
 int f();

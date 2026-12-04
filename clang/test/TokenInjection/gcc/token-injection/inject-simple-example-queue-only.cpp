@@ -9,7 +9,7 @@
 #include <string_view>
 
 consteval auto f(std::meta::info r, int val, std::string_view name) {
-  return ^^{ constexpr \(r) \(std::meta::id(name)) = \(val); };
+  return ^^{ constexpr \(r) \(std::meta::id(name)) = \(std::meta::reflect_constant(val)); };
 }
 
 constexpr auto r = f(^^int, 42, "x");

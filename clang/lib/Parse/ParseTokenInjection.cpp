@@ -25,6 +25,7 @@
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaOpenEntity.h"
+#include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include <optional>
 
@@ -288,8 +289,9 @@ public:
   void enterScope(unsigned Flags, DeclContext *Entity,
                   const InjectionSite::Frame *F);
 
-  /// Makes \p Toks the parser's input, followed by sentinels.
-  void enterTokens(ArrayRef<Token> Toks);
+  /// Makes \p Toks the parser's input, followed by sentinels; \p Runs: the
+  /// parse cache in them (prepareInjectedTokens()).
+  void enterTokens(ArrayRef<Token> Toks, ArrayRef<ParsedRun> Runs = {});
 
   /// The parser has reached the end of the injected tokens.
   bool atEnd() const {
@@ -588,6 +590,56 @@ static Token makeToken(Preprocessor &PP, tok::TokenKind K,
   return T;
 }
 
+/// The identifier \p Name, spelled and expanded as by makeToken.
+static Token makeIdentifier(Preprocessor &PP, StringRef Name,
+                            SourceLocation Loc) {
+  Token T;
+  T.startToken();
+  T.setKind(tok::identifier);
+  PP.CreateString(Name, T, Loc, Loc);
+  T.setIdentifierInfo(PP.getIdentifierInfo(Name));
+  return T;
+}
+
+/// The tokens a wire token (std::meta::wire_token, NAT-WIRE) of the call
+/// __wire_decode<T>(encoding) is written as where it is injected:
+/// '::std::meta::__wire_decode < \(^^T) > ( e )', with e the encoding as a
+/// splice operand (a constant expression of type std::meta::info). The
+/// parser builds the call where it reads it, in the evaluation context of
+/// that position (inside a consteval function it is not an immediate
+/// invocation of its own), as it builds a call written there.
+static void expandWireToken(Sema &S, Preprocessor &PP, const Token &Tok,
+                            const CallExpr *Call,
+                            SmallVectorImpl<Token> &Out) {
+  SourceLocation Loc = Tok.getLocation();
+  const FunctionDecl *FD = Call->getDirectCallee();
+  const ConstantExpr *Enc = TokenSequence::getWireEncoding(Call);
+  const TemplateArgumentList *Args = FD->getTemplateSpecializationArgs();
+  if (!Enc || !Args || Args->size() != 1 ||
+      Args->get(0).getKind() != TemplateArgument::Type) {
+    Out.push_back(Tok);
+    return;
+  }
+  ASTContext &Ctx = S.Context;
+  Out.push_back(makeToken(PP, tok::coloncolon, Loc));
+  Out.push_back(makeIdentifier(PP, "std", Loc));
+  Out.push_back(makeToken(PP, tok::coloncolon, Loc));
+  Out.push_back(makeIdentifier(PP, "meta", Loc));
+  Out.push_back(makeToken(PP, tok::coloncolon, Loc));
+  Out.push_back(makeIdentifier(PP, FD->getName(), Loc));
+  Out.push_back(makeToken(PP, tok::less, Loc));
+  Out.push_back(TokenSequence::makeBoundToken(
+      Ctx, Ctx.MetaInfoTy,
+      APValue(ReflectionValue::makeType(Args->get(0).getAsType())), Loc));
+  Out.push_back(makeToken(PP, tok::greater, Loc));
+  Out.push_back(makeToken(PP, tok::l_paren, Loc));
+  Token Operand = TokenSequence::makeBoundToken(Ctx, Enc->getType(),
+                                                Enc->getAPValueResult(), Loc);
+  Operand.setFlag(Token::SpliceOperand);
+  Out.push_back(Operand);
+  Out.push_back(makeToken(PP, tok::r_paren, Loc));
+}
+
 /// Whether the tokens from \p I, a '<', are a balanced < ... > followed by
 /// '::'.
 static bool templateArgsThenScope(ArrayRef<Token> Toks, size_t I) {
@@ -630,32 +682,55 @@ static bool templateArgsThenScope(ArrayRef<Token> Toks, size_t I) {
 /// Writes \p In to \p Out as the parser reads it, as GCC does when it
 /// materializes injected tokens (parser.cc, cp_materialize_injection).
 ///
-/// A value token is a fresh expression for its constant (freshBoundToken).
-/// An entity token (an interpolated reflection) designates its entity:
-///  - '[: \(r) :]' and '^^\(r)' are r (the splice operand, the reflection);
-///    '^^\(tmpl)<args>' reflects the template-id;
-///  - a type is a type name (annot_typename), with no 'typename', 'struct',
-///    'class', 'union' or 'enum' before it (those are dropped, except
-///    'typename' before '::' and an elaborated type after 'using'); the class
-///    being defined, in its own member-specification, is its name (so that
-///    '\(cls)(' declares a constructor); before '::' a type is spliced;
-///  - anything else is a splice '[: \(r) :]', after 'template' for a function
-///    template, and for a template followed by '<': after 'template' if the
-///    template arguments are followed by '::', after 'typename' for a class or
-///    alias template or a template template parameter, after 'template'
-///    otherwise (unless the tokens say 'typename' already).
+/// A value token is a fresh expression for its constant (freshBoundToken);
+/// a wire token is the call it stands for, written as tokens
+/// (expandWireToken).
+/// An entity token, the interpolation \(r) of a reflection, is exactly the
+/// splice [: r :] written where it is, with 'typename' or 'template' implied
+/// by what r is, and nothing else depends on the context: '[: \(r) :]' is
+/// '[: [: r :] :]', '^^\(r)' is '^^[: r :]', the class being defined is not
+/// its injected-class-name (a constructor is declared by name,
+/// '\(id(identifier_of(cls)))('), a class-key written before a type is not
+/// dropped (GCC 70a151375c7, IMPLEMENTATION_NOTES "Interpolated reflections
+/// parse as a splice"). It is written as:
+///  - for a type not followed by '::': a type name (annot_typename, i.e.
+///    'typename [: r :]'); a 'typename' written before it is the implied one
+///    and is dropped;
+///  - otherwise '[: r :]', after 'template' for a function template, and for
+///    a template followed by '<': after 'template' if the template arguments
+///    are followed by '::', after 'typename' for a class or alias template or
+///    a template template parameter, after 'template' otherwise (unless the
+///    tokens say 'typename' already).
+/// The reflection put between '[:' and ':]' is marked Token::SpliceOperand: it
+/// is the operand of a splice, not an entity token, so when the same tokens
+/// are materialized again (an entity token put into a nested literal by
+/// '\^(r)' is injected with the outer tokens and again with the inner
+/// literal's) the splice stays '[: r :]' (GCC cp_token::splice_operand_p).
 static void materializeBoundTokens(Sema &S, Preprocessor &PP,
                                    ArrayRef<Token> In,
                                    SmallVectorImpl<Token> &Out) {
   Out.reserve(In.size());
   for (size_t I = 0, N = In.size(); I != N; ++I) {
     const Token &Tok = In[I];
+    if (const CallExpr *Wire = TokenSequence::getWireCall(Tok)) {
+      SmallVector<Token, 12> Call;
+      expandWireToken(S, PP, Tok, Wire, Call);
+      if (Call.size() == 1)
+        Out.push_back(Tok);
+      else
+        materializeBoundTokens(S, PP, Call, Out);
+      continue;
+    }
     if (TokenSequence::isValueToken(Tok)) {
       Out.push_back(freshBoundToken(S, Tok));
       continue;
     }
     if (!TokenSequence::isEntityToken(Tok)) {
       Out.push_back(Tok);
+      continue;
+    }
+    if (Tok.isSpliceOperand()) {
+      Out.push_back(freshBoundToken(S, Tok));
       continue;
     }
 
@@ -668,45 +743,27 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
     TemplateDecl *TD =
         R.isTemplate() ? R.castAsTemplate().getAsTemplateDecl() : nullptr;
 
-    if (Prev == tok::l_splice && Next == tok::r_splice) {
-      Out.push_back(Entity);
-      continue;
-    }
-    if (Prev == tok::caretcaret && !(Next == tok::less && TD)) {
-      Out.pop_back();
-      Out.push_back(Entity);
-      continue;
-    }
-
     if (R.isType() && Next != tok::coloncolon) {
-      QualType T = R.castAsType();
-      if (auto *RD = dyn_cast<CXXRecordDecl>(S.CurContext);
-          RD && RD->getIdentifier() && !T.hasLocalQualifiers() &&
-          T->getAsCXXRecordDecl() &&
-          T->getAsCXXRecordDecl()->getCanonicalDecl() ==
-              RD->getCanonicalDecl()) {
-        Token Name;
-        Name.startToken();
-        Name.setKind(tok::identifier);
-        Name.setLocation(Loc);
-        Name.setIdentifierInfo(RD->getIdentifier());
-        Out.push_back(Name);
-        continue;
-      }
-      if (Prev == tok::kw_typename ||
-          ((Prev == tok::kw_class || Prev == tok::kw_struct ||
-            Prev == tok::kw_union || Prev == tok::kw_enum) &&
-           !(I > 1 && In[I - 2].is(tok::kw_using))))
+      // typename [: r :], built as the parser builds it: a
+      // ReflectionSpliceType with the splice's source information, so that a
+      // type that is not a type name (a pointer, a reference, an array) is
+      // one type specifier like any other.
+      if (Prev == tok::kw_typename)
         Out.pop_back();
-      Token Type;
-      Type.startToken();
-      Type.setKind(tok::annot_typename);
-      Type.setLocation(Loc);
-      Type.setAnnotationEndLoc(Loc);
-      Type.setAnnotationValue(
-          S.CreateParsedType(T, S.Context.getTrivialTypeSourceInfo(T, Loc))
-              .getAsOpaquePtr());
-      Out.push_back(Type);
+      TypeResult Type = TypeError();
+      if (SpliceSpecifier *Splice = S.Reflection().BuildSpliceSpecifier(
+              Loc, static_cast<Expr *>(Entity.getAnnotationValue()), Loc,
+              /*TemplateArgs=*/nullptr))
+        Type = S.Reflection().ActOnReflectionSpliceType(
+            /*TypenameKWLoc=*/SourceLocation(), Splice);
+      Token TypeTok;
+      TypeTok.startToken();
+      TypeTok.setKind(tok::annot_typename);
+      TypeTok.setLocation(Loc);
+      TypeTok.setAnnotationEndLoc(Loc);
+      TypeTok.setAnnotationValue(
+          Type.isUsable() ? Type.get().getAsOpaquePtr() : nullptr);
+      Out.push_back(TypeTok);
       continue;
     }
 
@@ -724,14 +781,44 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
     if (Keyword != tok::unknown)
       Out.push_back(makeToken(PP, Keyword, Loc));
     Out.push_back(makeToken(PP, tok::l_splice, Loc));
+    Entity.setFlag(Token::SpliceOperand);
     Out.push_back(Entity);
     Out.push_back(makeToken(PP, tok::r_splice, Loc));
   }
 }
 
 void TokenInjectionParser::prepareInjectedTokens(
-    SmallVectorImpl<Token> &Toks) {
+    SmallVectorImpl<Token> &Toks, ArrayRef<ParsedRun> Runs) {
+  // The log keeps the tokens: a receiver taken from the expansion is tokens.
   logInjectedTokens(Toks);
+  if (!Runs.empty()) {
+    SmallVector<Token, 32> Marked;
+    unsigned I = 0;
+    for (const ParsedRun &R : Runs) {
+      Marked.append(Toks.begin() + I, Toks.begin() + R.Begin);
+      auto *PO = new (P.Actions.Context) ParsedOperand;
+      // The pieces live as long as the call; the token, in a token cache,
+      // may outlive it.
+      PO->Tokens = ArrayRef<Token>(R.Piece->Tokens).copy(P.Actions.Context);
+      if (R.First) {
+        PO->E = R.Piece->E;
+        PO->Context = P.Actions.CurContext;
+        PO->Unevaluated = P.Actions.isUnevaluatedContext();
+      }
+      Token M;
+      M.startToken();
+      M.setKind(tok::annot_ti_parsed_operand);
+      M.setLocation(Toks[R.Begin].getLocation());
+      M.setAnnotationEndLoc(Toks[R.End - 1].getLocation());
+      M.setAnnotationValue(PO);
+      M.setFlagValue(Token::LeadingSpace,
+                     Toks[R.Begin].hasLeadingSpace());
+      Marked.push_back(M);
+      I = R.End;
+    }
+    Marked.append(Toks.begin() + I, Toks.end());
+    Toks.assign(Marked.begin(), Marked.end());
+  }
   SmallVector<Token, 32> Mat;
   materializeBoundTokens(P.Actions, P.PP, Toks, Mat);
   P.PP.dropInjectedModuleDeclarations(Mat);
@@ -739,11 +826,11 @@ void TokenInjectionParser::prepareInjectedTokens(
 }
 
 void TokenInjectionParser::InjectedParseScope::enterTokens(
-    ArrayRef<Token> Toks) {
+    ArrayRef<Token> Toks, ArrayRef<ParsedRun> Runs) {
   // Two sentinels, so that a parse that consumes one by mistake still stops
   // inside the injected stream.
   SmallVector<Token, 32> Mat(Toks.begin(), Toks.end());
-  TIP.prepareInjectedTokens(Mat);
+  TIP.prepareInjectedTokens(Mat, Runs);
   unsigned N = Mat.size();
   auto Buf = std::make_unique<Token[]>(N + 2);
   std::copy(Mat.begin(), Mat.end(), Buf.get());
@@ -813,7 +900,13 @@ ExprResult TokenInjectionParser::InjectedParseScope::parseParenOrBraceInit(
   T.consumeOpen();
   Parser::ExprVector Exprs;
   bool Empty = AllowEmptyParens && P.Tok.is(tok::r_paren);
-  if ((!Empty && P.ParseExpressionList(Exprs)) || T.consumeClose())
+  // As Parser::ParseMemInitializer: after an error in the list, the rest of
+  // the parentheses goes with it.
+  if (!Empty && P.ParseExpressionList(Exprs)) {
+    T.skipToEnd();
+    return ExprError();
+  }
+  if (T.consumeClose())
     return ExprError();
   return P.Actions.ActOnParenListExpr(T.getOpenLocation(), T.getCloseLocation(),
                                       Exprs);
@@ -963,10 +1056,13 @@ void TokenInjectionParser::parseStatementSeq(InjectedParseScope &IPS,
 void TokenInjectionParser::parseMemberSpecification(
     InjectedParseScope &IPS, ArrayRef<Token> Toks, const InjectionContext &Ctx,
     InjectedResult &Result) {
-  assert(Ctx.OpenClass && Ctx.Owner == Ctx.OpenClass->getClass() &&
-         "members are injected into an open class");
-  sema::OpenClass &OC = *Ctx.OpenClass;
-  CXXRecordDecl *Class = OC.getClass();
+  CXXRecordDecl *Class = cast<CXXRecordDecl>(Ctx.Owner);
+  // Without an OpenClass, members are added to the complete class
+  // (SemaOpenEntity::addMembersToCompleteClass).
+  bool Complete = !Ctx.OpenClass;
+  assert((Complete ? Class == P.Actions.OpenEntity().getCompleteClassAddition()
+                   : Class == Ctx.OpenClass->getClass()) &&
+         "members are injected into an open class or added to a complete one");
   DeclSpec::TST TagType = Class->isUnion()       ? DeclSpec::TST_union
                           : Class->isStruct()    ? DeclSpec::TST_struct
                           : Class->isInterface() ? DeclSpec::TST_interface
@@ -991,6 +1087,9 @@ void TokenInjectionParser::parseMemberSpecification(
       ParsedAttributes AccessAttrs(P.AttrFactory);
       Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
           AS, AccessAttrs, TagType, Class);
+      // Before the next one, which may name what it declared.
+      if (Complete)
+        P.Actions.OpenEntity().checkCompleteClassAddition();
       return bool(G);
     });
     Result.Access = AS;
@@ -1009,6 +1108,33 @@ void TokenInjectionParser::parseMemberSpecification(
     return;
   }
 
+  if (Complete) {
+    // A member-specification of its own, as if the class were reopened
+    // (GCC cp_inject_into_named_class), whose late-parsed parts are parsed
+    // at once, in the order of Parser::ParseCXXMemberSpecification.
+    Sema::ContextRAII SavedContext(P.Actions, Class);
+    EnterExpressionEvaluationContext EvalContext(
+        P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
+    IPS.enterSite(Class, Ctx, /*LocalFrames=*/false);
+    auto *PC = new Parser::ParsingClass(Class, /*TopLevelClass=*/true,
+                                        /*IsInterface=*/false);
+    P.ClassStack.push(PC);
+    Sema::ParsingClassState State = P.Actions.PushParsingClass();
+    IPS.enterTokens(Toks);
+    ParseMembers();
+    P.ParseLexedPragmas(*PC);
+    P.ParseLexedAttributes(*PC);
+    P.ParseLexedMethodDeclarations(*PC);
+    P.Actions.ActOnFinishCXXMemberDecls();
+    P.ParseLexedMemberInitializers(*PC);
+    P.ParseLexedMethodDefs(*PC);
+    P.Actions.PopParsingClass(State);
+    P.ClassStack.pop();
+    P.DeallocateParsedClasses(PC);
+    return;
+  }
+
+  sema::OpenClass &OC = *Ctx.OpenClass;
   // The ParsingClass that collects the late-parsed parts of the members.
   Parser::ParsingClass *PC = nullptr;
   switch (OC.getLatePartsMode()) {
@@ -1301,15 +1427,20 @@ void TokenInjectionParser::parseExpressionList(InjectedParseScope &IPS,
 
 // The arguments and the expansion of an expression macro (T2-OPER,
 // ParseMacroCall.cpp).
-bool TokenInjectionParser::parseInPlace(ArrayRef<Token> Toks,
-                                        SourceLocation Loc, ExprResult *One,
-                                        SmallVectorImpl<Expr *> *List) {
+bool TokenInjectionParser::parseInPlace(
+    ArrayRef<Token> Toks, SourceLocation Loc, ExprResult *One,
+    SmallVectorImpl<Expr *> *List, ArrayRef<ParsedRun> Runs,
+    SmallVectorImpl<SourceLocation> *Starts) {
   InjectedParseScope IPS(*this, P.TemplateParameterDepth, Loc,
                          /*InPlace=*/true);
-  IPS.enterTokens(Toks);
+  IPS.enterTokens(Toks, Runs);
   if (List) {
     Parser::ExprVector Exprs;
-    if (!IPS.atEnd() && P.ParseExpressionList(Exprs))
+    auto NoteStart = [&] {
+      if (Starts)
+        Starts->push_back(P.Tok.getLocation());
+    };
+    if (!IPS.atEnd() && P.ParseExpressionList(Exprs, NoteStart))
       IPS.setFailed();
     if (!IPS.finishUnit(diag::err_ti_unexpected_injected_token))
       return false;

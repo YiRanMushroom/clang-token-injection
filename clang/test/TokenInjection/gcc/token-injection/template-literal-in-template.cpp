@@ -20,7 +20,7 @@ static_assert(plain<int>().size() == 7);
 
 // Template parameters reach the tokens only through interpolation.
 template <class T, int N>
-consteval auto decl() { return ^^{ \(^^T) arr[\(N)]; }; }
+consteval auto decl() { return ^^{ \(^^T) arr[\(std::meta::reflect_constant(N))]; }; }
 static_assert(decl<int, 3>() == decl<int, 3>());
 static_assert(decl<int, 3>() != decl<long, 3>());
 static_assert(decl<int, 3>() != decl<int, 4>());
@@ -41,7 +41,7 @@ static_assert(type_list<int, char>() == ^^{ \(^^int), \(^^char) });
 static_assert(type_list<int, char, long>().size() == 5);
 
 template <class... Ts>
-consteval auto count_tokens() { return ^^{ \(sizeof...(Ts)) }; }
+consteval auto count_tokens() { return ^^{ \(std::meta::reflect_constant(sizeof...(Ts))) }; }
 static_assert(count_tokens<int, int>() == count_tokens<char, long>());
 
 // A literal in a template that is never instantiated is never looked at beyond lexing.
@@ -52,7 +52,7 @@ consteval auto garbage() { return ^^{ ) ] this is not C++ \(T::no_such_member) (
 template <class T>
 struct Maker {
   static consteval auto var(std::string_view name) {
-    return ^^{ inline constexpr \(^^T) \(std::meta::id(name)) = \(static_cast<int>(sizeof(T))); };
+    return ^^{ inline constexpr \(^^T) \(std::meta::id(name)) = \(std::meta::reflect_constant(static_cast<int>(sizeof(T)))); };
   }
 };
 template <class T>

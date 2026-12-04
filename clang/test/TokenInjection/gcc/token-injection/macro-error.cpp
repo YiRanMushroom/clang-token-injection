@@ -33,7 +33,7 @@ consteval auto only_identifiers(std::meta::token_sequence, std::meta::token_sequ
 // Library functions that throw (identifier_of on a non-identifier token,
 // §4.1 "must be an identifier") fail the invocation the same way.
 consteval auto first_name(std::meta::token_sequence, std::meta::token_sequence t) -> std::meta::token_sequence {
-  return ^^{ \(identifier_of(t[0]).size()) };
+  return ^^{ \(std::meta::reflect_constant(identifier_of(t[0]).size())) };
 }
 
 // The success paths.

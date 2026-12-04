@@ -18,21 +18,21 @@ using seq = std::meta::token_sequence;
 consteval seq where_body(seq, seq)
 {
   std::meta::info where = std::meta::macro_expansion_context();
-  return ^^{ \(identifier_of(where)) };
+  return ^^{ \(std::meta::str_lit(identifier_of(where))) };
 }
 
 // Spelling 2: the context is a defaulted third parameter.
 consteval seq where_param(seq, seq,
 			  std::meta::info where = std::meta::macro_expansion_context())
 {
-  return ^^{ \(identifier_of(where)) };
+  return ^^{ \(std::meta::str_lit(identifier_of(where))) };
 }
 
 // Both in one macro: they agree.
 consteval seq where_same(seq, seq,
 			 std::meta::info where = std::meta::macro_expansion_context())
 {
-  return ^^{ \(where == std::meta::macro_expansion_context()) };
+  return ^^{ \(std::meta::reflect_constant(where == std::meta::macro_expansion_context())) };
 }
 
 namespace N {
@@ -57,13 +57,13 @@ namespace N {
 
 // Other defaulted parameters, by-reference parameters, templates, and
 // overloads: ordinary overload resolution with two token_sequence arguments.
-consteval seq with_int(seq, seq args, int k = 40) { return ^^{ (\tokens(args) + \(k)) }; }
+consteval seq with_int(seq, seq args, int k = 40) { return ^^{ (\tokens(args) + \(std::meta::reflect_constant(k))) }; }
 consteval seq by_ref(const seq &, const seq &args) { return args; }
 template<class T> consteval seq tmpl(T, T args) { return args; }
 consteval seq over(int) { return ^^{ 0 }; }
 consteval seq over(seq, seq) { return ^^{ 2 }; }
 consteval seq over(seq, seq, seq) { return ^^{ 3 }; }
-consteval seq variadic(auto... a) { return ^^{ \(sizeof...(a)) }; }
+consteval seq variadic(auto... a) { return ^^{ \(std::meta::reflect_constant(sizeof...(a))) }; }
 
 static_assert(with_int!(2) == 42);
 static_assert(by_ref!(7) == 7);

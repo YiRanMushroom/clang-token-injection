@@ -73,7 +73,7 @@ int main()
             auto t2 = std::meta::tokenize( v, "ull" );
             auto q2 = ^^{ \(fn)(\(t2)) };
 
-            queue_injection( ^^{ test( \(display_string_of(q1)), \(display_string_of(q2)), \(q1), \(q2) ); } );
+            queue_injection( ^^{ test( \(std::meta::str_lit(display_string_of(q1))), \(std::meta::str_lit(display_string_of(q2))), \(q1), \(q2) ); } );
         }
     }
 

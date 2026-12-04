@@ -28,4 +28,4 @@ static_assert(poem.subseq(4, 3) == ^^{ try short break });
 static_assert(poem.subseq(0, 4) + poem.subseq(4) == poem);
 
 // "\(poem.size()) would be the value 16 (note: not an integer literal)".
-static_assert((^^{ \(poem.size()) }).size() == 1);
+static_assert((^^{ \(std::meta::reflect_constant(poem.size())) }).size() == 1);

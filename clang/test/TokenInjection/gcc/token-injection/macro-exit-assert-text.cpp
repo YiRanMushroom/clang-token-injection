@@ -23,10 +23,11 @@ std::string_view last_text;
 std::string_view last_function;
 unsigned last_line = 0;
 
-void assert_fail(char const* text, std::source_location sloc, char const* function) {
+void assert_fail(char const* text, char const* file, unsigned line, char const* function) {
   ++failures;
   last_text = text;
-  last_line = sloc.line();
+  last_line = line;
+  (void) file;
   last_function = function;
 }
 
@@ -46,7 +47,7 @@ consteval auto assert_that(std::meta::token_sequence, std::meta::token_sequence 
   return ^^{
     do {
       if (!static_cast<bool>((\(cond)))) {
-        ::assert_fail(\(text), \(sloc), \(where));
+        ::assert_fail(\(text), \(std::meta::str_lit(sloc.file_name())), \(std::meta::reflect_constant(sloc.line())), \(where));
       }
     } while (false)
   };

@@ -170,6 +170,8 @@ public:
   /// Fails the evaluation with a note even in throw mode: for limits of this
   /// implementation, which are not errors of the program.
   OptionalDiagnostic failHard(unsigned DiagID);
+  /// Adds the note \p DiagID at \p Loc to the failure just reported.
+  OptionalDiagnostic note(SourceLocation Loc, unsigned DiagID);
   /// failHard(note_meta_not_implemented) << this builtin.
   bool failNotImplemented();
   /// failHard(note_meta_unsupported_by_evaluator) << this builtin.
@@ -642,6 +644,12 @@ bool lexTextAtCall(MetaContext &Ctx, StringRef Text, StringRef BufferName,
 /// the TokenInjection group).
 bool evaluateNative(unsigned BuiltinID, MetaContext &Ctx,
                     ArrayRef<MetaArg> Args, APValue &Result);
+
+/// The call std::meta::__wire_decode<T>(Enc) (NAT-WIRE, <meta>), built for
+/// evaluation at the call being evaluated: the expression of a wire token.
+/// Null with the reason in \p Error.
+Expr *buildWireDecode(MetaContext &Ctx, QualType T, ReflectionValue Enc,
+                      std::string &Error);
 
 /// Whether the metafunction builtin \p BuiltinID reports its errors as a
 /// thrown std::meta::exception (P3560): the reflection metafunctions, the

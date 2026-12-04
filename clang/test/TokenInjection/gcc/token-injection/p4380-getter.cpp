@@ -28,13 +28,13 @@ static_assert (make_getter ("x", ^^int) != make_getter ("x", ^^long));
 consteval token_sequence both (token_sequence a, token_sequence b, int n)
 {
   // A token sequence is inserted in place; an integer is one token.
-  return ^^{ \(a) \(b) int \(id("n", n)) = \(n * 2); };
+  return ^^{ \(a) \(b) int \(id("n", n)) = \(std::meta::reflect_constant(n * 2)); };
 }
 static_assert (both (make_getter ("x", ^^int), ^^{ ; }, 3)
 	       == ^^{ auto get_x() const -> \(^^int) const& { return m_x; } ;
-		      int n3 = \(6); });
+		      int n3 = \(std::meta::reflect_constant(6)); });
 
 consteval {
   __report_tokens (make_getter ("x", ^^int)); // expected-note-re {{token sequence: auto get_x() const -> ^^int const& {{[{]}} return m_x; {{[}]}}}}
-  __report_tokens (both (^^{ a }, ^^{ b }, 4)); // expected-note {{token sequence: a b int n4 = 8;}}
+  __report_tokens (both (^^{ a }, ^^{ b }, 4)); // expected-note {{token sequence: a b int n4 = std::meta::reflect_constant(8);}}
 }

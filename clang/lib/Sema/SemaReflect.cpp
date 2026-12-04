@@ -349,11 +349,20 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
   // ([temp.dep.expr]/3: declared with a dependent type), although an overload
   // set does not say so: which specialization it names is known only after
   // instantiation, and only of the instantiated member template. Resolve it
-  // then (TransformCXXReflectExpr rebuilds a dependent operand).
+  // then (TransformCXXReflectExpr rebuilds a dependent operand). Likewise a
+  // template-id with dependent template arguments ('^^f<N>' in a template):
+  // the specialization is chosen per instantiation.
   if (ULE->hasExplicitTemplateArgs() &&
-      llvm::any_of(ULE->decls(), [](const NamedDecl *D) {
-        return D->getUnderlyingDecl()->getDeclContext()->isDependentContext();
-      }))
+      (llvm::any_of(ULE->decls(),
+                    [](const NamedDecl *D) {
+                      return D->getUnderlyingDecl()
+                          ->getDeclContext()
+                          ->isDependentContext();
+                    }) ||
+       llvm::any_of(ULE->template_arguments(),
+                    [](const TemplateArgumentLoc &A) {
+                      return A.getArgument().isDependent();
+                    })))
     return CXXReflectExpr::CreateDependent(getASTContext(), CaretCaretLoc, ULE);
 
   FunctionDecl *FD = nullptr;

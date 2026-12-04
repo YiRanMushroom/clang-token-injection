@@ -566,7 +566,8 @@ Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
         ExprResult BinOp;
         if (TokenInjection->buildOperator(
                 {TokenInjectionParser::OperatorForm::Binary,
-                 OpToken.getLocation(), SourceLocation(), RHSBegin, LHSStart},
+                 OpToken.getLocation(), SourceLocation(), RHSBegin, LHSStart,
+                 LHS.get(), RHS.get()},
                 [&] {
                   return Actions.ActOnBinOp(getCurScope(),
                                             OpToken.getLocation(),
@@ -884,6 +885,11 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     Res = Actions.ActOnCXXNullPtrLiteral(ConsumeToken());
     break;
 
+  case tok::annot_ti_parsed_operand:
+    // An operand of a macro call parsed before the macro ran (T2-OPER-CACHE).
+    Res = TokenInjection->parseParsedOperand();
+    break;
+
   case tok::annot_expr:
   case tok::annot_primary_expr:
   case tok::annot_overload_set:
@@ -1188,7 +1194,8 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
       // An operator macro replaces the expression (T2-OPER-FORM).
       if (TokenInjection->buildOperator(
               {TokenInjectionParser::OperatorForm::Prefix,
-               SavedTok.getLocation(), OperandBegin},
+               SavedTok.getLocation(), OperandBegin, SourceLocation(),
+               std::nullopt, Arg},
               [&] {
                 return Actions.ActOnUnaryOp(
                     getCurScope(), SavedTok.getLocation(), SavedKind, Arg);
@@ -1216,7 +1223,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
       // An operator macro replaces the expression (T2-OPER-FORM).
       if (TokenInjection->buildOperator(
               {TokenInjectionParser::OperatorForm::Prefix, SavedLoc,
-               OperandBegin},
+               OperandBegin, SourceLocation(), std::nullopt, Arg},
               [&] {
                 return Actions.ActOnUnaryOp(getCurScope(), SavedLoc, SavedKind,
                                             Arg);
@@ -1248,7 +1255,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
       // An operator macro replaces the expression (T2-OPER-FORM).
       if (TokenInjection->buildOperator(
               {TokenInjectionParser::OperatorForm::Prefix, SavedLoc,
-               OperandBegin},
+               OperandBegin, SourceLocation(), std::nullopt, Arg},
               [&] {
                 return Actions.ActOnUnaryOp(getCurScope(), SavedLoc, SavedKind,
                                             Arg, isAddressOfOperand);
@@ -1327,6 +1334,14 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
       return ExprError();
     [[fallthrough]];
   case tok::annot_splice:
+    // As GCC, a '<' after a splice of a function, variable or concept
+    // template starts its template argument list also without 'template'
+    // (Sema warns that the keyword is missing).
+    if (NextToken().is(tok::less) &&
+        Actions.Reflection().isExpressionTemplateSplice(
+            getSpliceAnnotation(Tok)) &&
+        ParseSpliceSpecifier(/*TryParseSpecialization=*/true))
+      return ExprError();
     if (NextToken().is(tok::coloncolon)) {
       // '[: r :]::': a qualified-id (or a type, for a functional cast).
       if (TryAnnotateTypeOrScopeToken())
@@ -1932,7 +1947,8 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
           Expr *Base = LHS.get();
           if (TokenInjection->buildOperator(
                   {TokenInjectionParser::OperatorForm::Bracket, Loc,
-                   Base->getBeginLoc(), IndexBegin},
+                   Base->getBeginLoc(), IndexBegin, std::nullopt, Base,
+                   ArgExprs.size() == 1 ? ArgExprs[0] : nullptr},
                   [&] {
                     return Actions.ActOnArraySubscriptExpr(
                         getCurScope(), Base, Loc, ArgExprs, RLoc);
@@ -2057,7 +2073,7 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
         if (OpKind == tok::l_paren &&
             TokenInjection->buildOperator(
                 {TokenInjectionParser::OperatorForm::Bracket, Loc,
-                 Fn->getBeginLoc(), ArgsBegin},
+                 Fn->getBeginLoc(), ArgsBegin, std::nullopt, Fn},
                 [&] {
                   return Actions.ActOnCallExpr(getCurScope(), Fn, Loc,
                                                ArgExprs, RParLoc, ExecConfig);
@@ -2225,7 +2241,8 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
         // (T2-OPER-FORM).
         if (TokenInjection->buildOperator(
                 {TokenInjectionParser::OperatorForm::Postfix,
-                 Tok.getLocation(), Arg->getBeginLoc()},
+                 Tok.getLocation(), Arg->getBeginLoc(), SourceLocation(),
+                 std::nullopt, Arg},
                 [&] {
                   return Actions.ActOnPostfixUnaryOp(
                       getCurScope(), Tok.getLocation(), Tok.getKind(), Arg);

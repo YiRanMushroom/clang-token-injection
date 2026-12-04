@@ -243,6 +243,7 @@ struct QualTypeBoolInfo {
 };
 
 class ReflectedAnnotation;
+class ReflectedBaseDescription;
 class ReflectedBaseSpecifier;
 class ReflectedConstant;
 class ReflectedDataMemberSpec;
@@ -252,6 +253,7 @@ class ReflectedDataMemberSpec;
 class ASTContext : public RefCountedBase<ASTContext> {
   friend class NestedNameSpecifier;
   friend class ReflectedAnnotation;
+  friend class ReflectedBaseDescription;
   friend class ReflectedBaseSpecifier;
   friend class ReflectedConstant;
   friend class ReflectedDataMemberSpec;
@@ -261,6 +263,7 @@ class ASTContext : public RefCountedBase<ASTContext> {
   mutable llvm::FoldingSet<ReflectedBaseSpecifier> ReflectedBaseSpecifiers;
   mutable llvm::FoldingSet<ReflectedAnnotation> ReflectedAnnotations;
   mutable llvm::FoldingSet<ReflectedDataMemberSpec> ReflectedDataMemberSpecs;
+  mutable llvm::FoldingSet<ReflectedBaseDescription> ReflectedBaseDescriptions;
 
   /// The number of types created so far, per type class.
   mutable unsigned NumTypes[Type::TypeLast + 1] = {};
@@ -1298,6 +1301,11 @@ public:
   /// Overridden method.
   void addOverriddenMethod(const CXXMethodDecl *Method,
                            const CXXMethodDecl *Overridden);
+
+  /// Forget that \p Method overrides \p Overridden (an edit of a class
+  /// being defined that is undone: a base added by token injection).
+  void removeOverriddenMethod(const CXXMethodDecl *Method,
+                              const CXXMethodDecl *Overridden);
 
   /// Return C++ or ObjC overridden methods for the given \p Method.
   ///

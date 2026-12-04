@@ -18,7 +18,7 @@ consteval std::meta::token_sequence logged(std::meta::info fn, std::string_view 
   }
   return ^^{
     \(return_type_of(fn)) \(std::meta::id(name))(\(params)) {
-      log_enter(\(identifier_of(fn)));
+      log_enter(\(std::meta::str_lit(identifier_of(fn))));
       struct guard { ~guard() { log_exit(); } } g;
       \(body_tokens_of(function_body_of(fn)))
     }

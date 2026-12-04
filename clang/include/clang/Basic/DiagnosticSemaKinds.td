@@ -8717,6 +8717,9 @@ def err_splice_template_requires_template : Error<
   "designate a function, variable or concept template">;
 def err_splice_template_requires_kw : Error<
   "splice of template %0 in an expression requires the 'template' keyword">;
+def ext_splice_template_missing_kw : ExtWarn<
+  "splice of template %0 in an expression requires the 'template' keyword">,
+  InGroup<DiagGroup<"missing-template-keyword">>;
 def err_splice_type_template_expr : Error<
   "cannot splice %select{class|alias}0 template %1 as an expression">;
 def err_splice_member_reference : Error<
@@ -10475,6 +10478,15 @@ def err_static_data_member_not_allowed_in_local_class : Error<
 def err_base_clause_on_union : Error<"unions cannot have base classes">;
 def err_base_must_be_class : Error<"base specifier must name a class">;
 def err_union_as_base_class : Error<"unions cannot be base classes">;
+def err_anonymous_record_object : Error<
+  "%select{declaration of variable %1|declaration of member %1|"
+  "declaration of parameter %1|declaration of a parameter|temporary object|"
+  "object allocated by 'new'|'throw' operand|'catch' parameter}0 with "
+  "%select{|array of }2anonymous %select{struct|union}3 type %4">;
+def err_anonymous_record_base : Error<
+  "base type %0 is an anonymous %select{struct|union}1">;
+def note_anonymous_record_declared_here : Note<
+  "anonymous %select{struct|union}0 declared here">;
 def err_base_class_has_flexible_array_member : Error<
   "base class %0 has a flexible array member">;
 def err_incomplete_base_class : Error<"base class has incomplete type">;

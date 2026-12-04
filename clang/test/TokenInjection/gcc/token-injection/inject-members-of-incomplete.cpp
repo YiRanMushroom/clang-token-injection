@@ -31,16 +31,16 @@ struct S {
   void f();
   consteval {
     // a and f are visible; `later` is not; S is incomplete here.
-    queue_injection(^^{ static constexpr int seen_first = \(count_named(^^S)); });
-    queue_injection(^^{ static constexpr bool saw_later_first = \(declares(^^S, "later")); });
+    queue_injection(^^{ static constexpr int seen_first = \(std::meta::reflect_constant(count_named(^^S))); });
+    queue_injection(^^{ static constexpr bool saw_later_first = \(std::meta::reflect_constant(declares(^^S, "later"))); });
   }
   int later;
   friend void hidden(S);
   consteval {
     // Members injected by the previous block count as declared.
-    queue_injection(^^{ static constexpr int seen_second = \(count_named(^^S)); });
-    queue_injection(^^{ static constexpr bool saw_later_second = \(declares(^^S, "later")); });
-    queue_injection(^^{ static constexpr bool saw_friend = \(declares(^^S, "hidden")); });
+    queue_injection(^^{ static constexpr int seen_second = \(std::meta::reflect_constant(count_named(^^S))); });
+    queue_injection(^^{ static constexpr bool saw_later_second = \(std::meta::reflect_constant(declares(^^S, "later"))); });
+    queue_injection(^^{ static constexpr bool saw_friend = \(std::meta::reflect_constant(declares(^^S, "hidden"))); });
   }
 };
 

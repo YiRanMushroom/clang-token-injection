@@ -51,7 +51,7 @@ static_assert(split_commas(^^{ a ), b }).size() == 2);
 
 // In a macro: the usual use.
 consteval auto nargs(seq, seq args) -> seq {
-  return ^^{ \(split_commas(args).size()) };
+  return ^^{ \(std::meta::reflect_constant(split_commas(args).size())) };
 }
 static_assert(nargs!() == 0);
 static_assert(nargs!(x) == 1);

@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/open-entity-added-decorated.C by dg2lit.py
 // REQUIRES: cxx-stdlib-run
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators %s -o %t
 // RUN: %t
 // Decorators on the open entity: decorators written on members that
 // add_members adds run when those members are parsed, exactly as for
@@ -28,7 +28,7 @@ consteval decorator_result counter(info c) {
   for (info m : members_of(c, access_context::unchecked()))
     if (!annotations_of_with_type(m, ^^tag).empty())
       ++n;
-  return add_members(^^{ static constexpr int marked = \(n); });
+  return add_members(^^{ static constexpr int marked = \(std::meta::reflect_constant(n)); });
 }
 consteval decorator_result count_later(info) {
   return on_class_completing(^^counter);

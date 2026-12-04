@@ -6,7 +6,7 @@
 #   cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=<llvm-build>/bin/clang++
 #   ninja -C build && ctest --test-dir build
 #
-# token_injection_native.h and token_injection_native.hpp are resource
+# gtl/native.h and gtl/native are resource
 # headers of Clang: no include directory is needed. A C++ standard library
 # other than the default one goes into CMAKE_CXX_FLAGS (and its run-time
 # path into CMAKE_EXE_LINKER_FLAGS); check.sh runs all of this.
@@ -22,7 +22,7 @@ include(NativeMacros)
 
 # The macro library: ordinary run-time code that the compiler loads. It needs
 # neither reflection nor C++26.
-add_library(example_macros MODULE text_macros.cpp structured.cpp)
+add_library(example_macros MODULE text_macros.cpp structured.cpp wire_native.cpp)
 set_target_properties(example_macros PROPERTIES CXX_STANDARD 17)
 
 set(meta_flags -freflection -ftoken-injection)
@@ -66,6 +66,9 @@ add_test(NAME structured_v2 COMMAND ${compile}
   "${CMAKE_CURRENT_SOURCE_DIR}/v2.cpp")
 add_test(NAME structured_v3 COMMAND ${compile}
   "${CMAKE_CURRENT_SOURCE_DIR}/v3.cpp")
+# Wire types (version 3): class values across the boundary as lists.
+add_test(NAME structured_wire COMMAND ${compile}
+  "${CMAKE_CURRENT_SOURCE_DIR}/wire.cpp")
 
 # read_text makes the shader a dependency of main.cpp. Ninja keeps the
 # dependencies of the build in .ninja_deps, so compile once more with -MD.

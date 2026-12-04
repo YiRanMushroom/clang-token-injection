@@ -3848,6 +3848,12 @@ inline bool StartSpeculation(InterpState &S) {
 inline bool StartInit(InterpState &S) {
   const Pointer &Ptr = S.Stk.peek<Pointer>();
   S.InitializingPtrs.push_back(Ptr.view());
+  // The object is under construction from here on, as `this` is from the
+  // start of a constructor (StartThisLifetime1): start its own lifetime, so
+  // that a subobject of an aggregate member initialized from a nested init
+  // list can be constructed (placement new / construct_at check the lifetime
+  // of every enclosing object). FinishInit marks it initialized at the end.
+  Ptr.startLifetime();
   return true;
 }
 

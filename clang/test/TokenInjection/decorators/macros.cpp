@@ -17,7 +17,7 @@ consteval decorator_result same(info) { return keep(); }
 struct Maker {
   int k;
   consteval decorator_result operator()(info p) const {
-    return define_outside(^^{ constexpr int \(id(identifier_of(p), "_value")) = \(k); });
+    return define_outside(^^{ constexpr int \(id(identifier_of(p), "_value")) = \(reflect_constant(k)); });
   }
 };
 consteval Maker make(int k) { return Maker{k}; }
@@ -28,7 +28,7 @@ namespace ns {
   consteval seq twice(seq, info) { return ^^{ @same @same }; }
   template <int N>
   consteval seq add(seq, info target) {
-    return ^^{ @(make(\(N) + \(reflect_constant
+    return ^^{ @(make(\(reflect_constant(N)) + \(reflect_constant
                                    ((int) identifier_of(target).size())))) };
   }
 }
@@ -40,7 +40,7 @@ consteval seq nested(seq args, info) { return ^^{ @value_is{\(args)} }; }
 struct S {
   int x;
   consteval decorator_result operator()(info p) const {
-    return define_outside(^^{ constexpr int \(id(identifier_of(p), "_value")) = \(x); });
+    return define_outside(^^{ constexpr int \(id(identifier_of(p), "_value")) = \(reflect_constant(x)); });
   }
 };
 
@@ -76,6 +76,22 @@ consteval decorator_result r3(info) {
 consteval seq order_m(seq, info) { return ^^{ @r2 }; }
 @r1 @order_m{} @r3 constexpr int ordered() { return 0; }
 static_assert(o3 == 3);
+
+// The same with annotate, which acts at once (T4-ADD).
+struct step { int n; };
+consteval decorator_result s1(info p) {
+  annotate(p, reflect_constant(step{1}));
+  return keep();
+}
+consteval decorator_result s2(info p) {
+  if (annotations_of(p).size() != 1) throw "s1 has not run";
+  annotate(p, reflect_constant(step{2}));
+  return keep();
+}
+consteval seq steps_m(seq, info) { return ^^{ @s2 }; }
+@s1 @steps_m{} constexpr int stepped() { return 0; }
+static_assert(annotations_of(^^stepped).size() == 2
+              && extract<step>(annotations_of(^^stepped)[1]).n == 2);
 
 // What a macro queues with queue_injection is define_outside.
 consteval seq queues(seq, info) {

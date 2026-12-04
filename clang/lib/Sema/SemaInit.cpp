@@ -7973,6 +7973,41 @@ ExprResult Sema::PerformQualificationConversion(Expr *E, QualType Ty,
   return ImpCastExprToType(E, Ty, CK, VK, /*BasePath=*/nullptr, CCK);
 }
 
+/// Whether initializing \p Entity creates an object that no declaration
+/// names (a temporary, a by-value argument or result). Declared objects, their
+/// subobjects, new-expressions and exception objects are checked where they are
+/// declared or created.
+static bool createsUnnamedObject(const InitializedEntity &Entity) {
+  switch (Entity.getKind()) {
+  case InitializedEntity::EK_Temporary:
+  case InitializedEntity::EK_Parameter:
+  case InitializedEntity::EK_Parameter_CF_Audited:
+  case InitializedEntity::EK_TemplateParameter:
+  case InitializedEntity::EK_Result:
+  case InitializedEntity::EK_StmtExprResult:
+  case InitializedEntity::EK_CompoundLiteralInit:
+  case InitializedEntity::EK_LambdaCapture:
+  case InitializedEntity::EK_BlockElement:
+  case InitializedEntity::EK_LambdaToBlockConversionBlockElement:
+  case InitializedEntity::EK_RelatedResult:
+    return true;
+  case InitializedEntity::EK_Variable:
+  case InitializedEntity::EK_Member:
+  case InitializedEntity::EK_ParenAggInitMember:
+  case InitializedEntity::EK_Binding:
+  case InitializedEntity::EK_ArrayElement:
+  case InitializedEntity::EK_VectorElement:
+  case InitializedEntity::EK_MatrixElement:
+  case InitializedEntity::EK_ComplexElement:
+  case InitializedEntity::EK_New:
+  case InitializedEntity::EK_Exception:
+  case InitializedEntity::EK_Base:
+  case InitializedEntity::EK_Delegating:
+    return false;
+  }
+  llvm_unreachable("unknown entity kind");
+}
+
 ExprResult InitializationSequence::Perform(Sema &S,
                                            const InitializedEntity &Entity,
                                            const InitializationKind &Kind,
@@ -8168,7 +8203,10 @@ ExprResult InitializationSequence::Perform(Sema &S,
         Entity.getKind() == InitializedEntity::EK_Delegating)
       return false;
     return S.RequireNonAbstractType(Kind.getLocation(), T,
-                                    diag::err_allocation_of_abstract_type);
+                                    diag::err_allocation_of_abstract_type) ||
+           (createsUnnamedObject(Entity) &&
+            S.CheckAnonymousRecordUse(Kind.getLocation(), T,
+                                      Sema::AnonymousRecordUse::Temporary));
   };
 
   // Walk through the computed steps for the initialization sequence,

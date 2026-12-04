@@ -556,6 +556,15 @@ public:
   void printPretty(raw_ostream &OS, const PrintingPolicy &Policy, QualType Ty,
                    const ASTContext *Ctx = nullptr) const;
 
+  /// Prints the integral constant \p Val of integral or enumeration type
+  /// \p Ty: the qualified name of the matching enumerator (if
+  /// Policy.UseEnumerators), true/false, a character literal, or the number.
+  /// If \p IncludeType, the printed expression has type \p Ty (a suffix or a
+  /// cast, e.g. "(E)7" for an enumeration value without an enumerator).
+  static void printIntegral(raw_ostream &OS, const llvm::APSInt &Val,
+                            QualType Ty, const PrintingPolicy &Policy,
+                            bool IncludeType);
+
   std::string getAsString(const ASTContext &Ctx, QualType Ty) const;
 
   /// Returns the contents of an array of integers (e.g. an evaluated character

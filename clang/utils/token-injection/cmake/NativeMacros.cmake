@@ -12,7 +12,7 @@
 # the compiler's process, so it must be built for the host (the same as the
 # target unless cross-compiling). Its functions have the text interface
 #   std::meta::native_result fn(const char *);
-# or the structured interface of <token_injection_native.h> (a resource
+# or the structured interface of <gtl/native.h> (a resource
 # header of Clang; a library built by another compiler needs Clang's
 # resource include directory, `clang -print-resource-dir`/include). Mark
 # them TIN_EXPORT: an extern "C" function is looked up by its plain name, any

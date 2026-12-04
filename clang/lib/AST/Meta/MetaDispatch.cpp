@@ -128,6 +128,10 @@ OptionalDiagnostic MetaContext::failHard(unsigned DiagID) {
   return S.FFDiag(Call, DiagID);
 }
 
+OptionalDiagnostic MetaContext::note(SourceLocation Loc, unsigned DiagID) {
+  return S.Note(Loc, DiagID);
+}
+
 void MetaContext::reportThrownFailure() {
   assert(Failure && "no recorded failure");
   failHard(Failure->getDiagID());

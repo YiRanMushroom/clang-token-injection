@@ -780,6 +780,91 @@ void APValue::printPretty(raw_ostream &Out, const ASTContext &Ctx,
   printPretty(Out, Ctx.getPrintingPolicy(), Ty, &Ctx);
 }
 
+// Moved from TemplateBase.cpp (printIntegral) so that template arguments,
+// APValue::printPretty and reflection display strings share it.
+void APValue::printIntegral(raw_ostream &Out, const llvm::APSInt &Val,
+                            QualType Ty, const PrintingPolicy &Policy,
+                            bool IncludeType) {
+  const Type *T = Ty.getTypePtr();
+
+  if (Policy.UseEnumerators) {
+    if (const auto *ED = T->getAsEnumDecl()) {
+      for (const EnumConstantDecl *ECD : ED->enumerators()) {
+        // In Sema::CheckTemplateArugment, enum template arguments value are
+        // extended to the size of the integer underlying the enum type.  This
+        // may create a size difference between the enum value and template
+        // argument value, requiring isSameValue here instead of operator==.
+        if (llvm::APSInt::isSameValue(ECD->getInitVal(), Val)) {
+          ECD->printQualifiedName(Out, Policy);
+          return;
+        }
+      }
+    }
+  }
+
+  if (Policy.MSVCFormatting)
+    IncludeType = false;
+
+  if (T->isBooleanType()) {
+    if (!Policy.MSVCFormatting)
+      Out << (Val.getBoolValue() ? "true" : "false");
+    else
+      Out << Val;
+  } else if (T->isCharType()) {
+    if (IncludeType) {
+      if (T->isSpecificBuiltinType(BuiltinType::SChar))
+        Out << "(signed char)";
+      else if (T->isSpecificBuiltinType(BuiltinType::UChar))
+        Out << "(unsigned char)";
+    }
+    CharacterLiteral::print(Val.getZExtValue(), CharacterLiteralKind::Ascii,
+                            Out);
+  } else if (T->isAnyCharacterType() && !Policy.MSVCFormatting) {
+    CharacterLiteralKind Kind;
+    if (T->isWideCharType())
+      Kind = CharacterLiteralKind::Wide;
+    else if (T->isChar8Type())
+      Kind = CharacterLiteralKind::UTF8;
+    else if (T->isChar16Type())
+      Kind = CharacterLiteralKind::UTF16;
+    else if (T->isChar32Type())
+      Kind = CharacterLiteralKind::UTF32;
+    else
+      Kind = CharacterLiteralKind::Ascii;
+    CharacterLiteral::print(Val.getExtValue(), Kind, Out);
+  } else if (IncludeType) {
+    if (const auto *BT = T->getAs<BuiltinType>()) {
+      switch (BT->getKind()) {
+      case BuiltinType::ULongLong:
+        Out << Val << "ULL";
+        break;
+      case BuiltinType::LongLong:
+        Out << Val << "LL";
+        break;
+      case BuiltinType::ULong:
+        Out << Val << "UL";
+        break;
+      case BuiltinType::Long:
+        Out << Val << "L";
+        break;
+      case BuiltinType::UInt:
+        Out << Val << "U";
+        break;
+      case BuiltinType::Int:
+        Out << Val;
+        break;
+      default:
+        Out << "(" << T->getCanonicalTypeInternal().getAsString(Policy) << ")"
+            << Val;
+        break;
+      }
+    } else
+      Out << "(" << T->getCanonicalTypeInternal().getAsString(Policy) << ")"
+          << Val;
+  } else
+    Out << Val;
+}
+
 void APValue::printPretty(raw_ostream &Out, const PrintingPolicy &Policy,
                           QualType Ty, const ASTContext *Ctx) const {
   // There are no objects of type 'void', but values of this type can be
@@ -800,7 +885,9 @@ void APValue::printPretty(raw_ostream &Out, const PrintingPolicy &Policy,
     Out << "<uninitialized>";
     return;
   case APValue::Int:
-    if (Ty->isBooleanType())
+    if (Policy.UseEnumeratorsInValues && Ty->isEnumeralType())
+      printIntegral(Out, getInt(), Ty, Policy, /*IncludeType=*/true);
+    else if (Ty->isBooleanType())
       Out << (getInt().getBoolValue() ? "true" : "false");
     else
       Out << getInt();
@@ -1337,6 +1424,10 @@ LinkageInfo LinkageComputer::getLVForValue(const APValue &V,
       return;
     case ReflectionKind::ClassDefinition:
       MergeLV(getLVForDecl(R.castAsClassDefinition(), computation));
+      return;
+    case ReflectionKind::BaseDescription:
+      // add_base: local to the translation unit, as GCC.
+      MergeLV(LinkageInfo::internal());
       return;
     }
     llvm_unreachable("unknown reflection kind");

@@ -61,7 +61,7 @@ consteval auto vec(std::meta::token_sequence, std::meta::token_sequence args) ->
     return ^^{
         [&] {
             auto res = ::std::vector<::std::remove_cvref_t<decltype((\(items[0])))>>();
-            res.reserve(\(items.size()));
+            res.reserve(\(std::meta::reflect_constant(items.size())));
             \(emplace_back_loop)
             return res;
         }()

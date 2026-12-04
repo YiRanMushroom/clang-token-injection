@@ -1,7 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-macros-only.C by dg2lit.py
-// XFAIL: *
-// clang: needs expression macros consteval name!(params) = impl; (T2-OPER);
-// clang: the raw-token parts are covered by TokenInjection/macros/receiver*.cpp.
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
@@ -44,7 +41,7 @@ struct Plain {
   int count;
 };
 
-namespace Raw_macros { consteval seq m(seq receiver, seq args) { return ^^{ (\(receiver).v + \(args)) }; } } namespace Raw_macros { consteval seq n(seq receiver, seq) { return ^^{ \(receiver.size()) }; } } namespace Raw_macros { consteval seq scaled(seq receiver, seq args, int k = 3) {     return ^^{ (\(receiver).v * \(args) * \(k)) };   } } namespace Raw_macros { consteval seq set(seq receiver, seq args) { return ^^{ \(receiver).v = \(args); }; } } // Raw-token member macros get the object's tokens as the receiver.
+namespace Raw_macros { consteval seq m(seq receiver, seq args) { return ^^{ (\(receiver).v + \(args)) }; } } namespace Raw_macros { consteval seq n(seq receiver, seq) { return ^^{ \(std::meta::reflect_constant(receiver.size())) }; } } namespace Raw_macros { consteval seq scaled(seq receiver, seq args, int k = 3) {     return ^^{ (\(receiver).v * \(args) * \(std::meta::reflect_constant(k))) };   } } namespace Raw_macros { consteval seq set(seq receiver, seq args) { return ^^{ \(receiver).v = \(args); }; } } // Raw-token member macros get the object's tokens as the receiver.
 struct Raw {
   int v;
   friend consteval seq Raw_macros::m(seq receiver, seq args);

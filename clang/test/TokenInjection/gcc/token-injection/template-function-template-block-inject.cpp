@@ -21,7 +21,7 @@ int size_sum() {
   consteval {
     queue_injection(^^{ \(^^T) injected{}; });
     queue_injection(^^{ total += sizeof(injected); });
-    queue_injection(^^{ static_assert(sizeof(injected) == \(sizeof(T))); });
+    queue_injection(^^{ static_assert(sizeof(injected) == \(std::meta::reflect_constant(sizeof(T)))); });
   }
   return total;
 }
@@ -31,7 +31,7 @@ int unrolled(int x) {
   int acc = 0;
   consteval {
     for (int i = 0; i < N; ++i)
-      queue_injection(^^{ acc += x * \(i + 1); });
+      queue_injection(^^{ acc += x * \(std::meta::reflect_constant(i + 1)); });
   }
   return acc;
 }

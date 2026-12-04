@@ -15,7 +15,7 @@ constexpr decltype(auto) visit1(F&& f, V&& v) {
   consteval {
     std::meta::token_sequence cases = ^^{ };
     for (std::size_t i = 0; i < std::variant_size_v<std::remove_cvref_t<V>>; ++i)
-      cases += ^^{ case \(i): return std::forward<F>(f)(std::get<\(i)>(std::forward<V>(v))); };
+      cases += ^^{ case \(std::meta::reflect_constant(i)): return std::forward<F>(f)(std::get<(\(std::meta::reflect_constant(i)))>(std::forward<V>(v))); };
     std::meta::queue_injection(^^{ switch (v.index()) { \(cases) default: std::unreachable(); } });
   }
 }

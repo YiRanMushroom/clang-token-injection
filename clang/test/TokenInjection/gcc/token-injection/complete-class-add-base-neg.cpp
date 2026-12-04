@@ -9,4 +9,4 @@ using namespace std::meta;
 
 struct Base { int b; };
 struct S { int s; };			// expected-note {{'S' is complete since its definition}}
-consteval { add_base (^^S, ^^Base); }	// expected-error {{cannot add a base to 'S': class is already complete}}
+consteval { add_base (^^S, ^^Base); }	// expected-error {{could not evaluate consteval block}} expected-note@*:* {{cannot add a base to 'S': class is already complete}}
