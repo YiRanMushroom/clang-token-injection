@@ -53,6 +53,10 @@ public:
                              SourceRange Site, const InjectionSite &At,
                              AccessSpecifier &Access,
                              SmallVectorImpl<Stmt *> &Stmts) override;
+  ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
+                                             SourceRange Site,
+                                             const InjectionSite &At) override;
+
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
                                SourceLocation InjectionLoc) override;

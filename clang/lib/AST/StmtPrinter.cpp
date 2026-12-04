@@ -2780,8 +2780,14 @@ void StmtPrinter::VisitInjectedTokensStmt(InjectedTokensStmt *Node) {
   OS << NL;
 }
 
+void StmtPrinter::VisitInjectedTokensExpr(InjectedTokensExpr *Node) {
+  // The call as written.
+  Node->getPlaceholder()->getTokens()->print(OS);
+}
+
 // Adapted from brevzin/llvm-project, branch compiler-explorer/barry, commit
 // 954c3daea842, clang/lib/AST/StmtPrinter.cpp:2982-3062 (one line; the
+
 // multi-line layout is not ported).
 void StmtPrinter::VisitCXXTokenSequenceExpr(CXXTokenSequenceExpr *Node) {
   const SourceManager *SM = Context ? &Context->getSourceManager() : nullptr;

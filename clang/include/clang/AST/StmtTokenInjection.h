@@ -13,7 +13,11 @@
 ///
 /// - InjectedTokensStmt, the placeholder left in a template for code that is
 ///   injected when the template is instantiated;
+/// - InjectedTokensExpr, an expression of a template that is parsed from
+///   tokens when the template is instantiated (a macro call that depends on
+///   a template parameter);
 /// - CXXTokenSequenceExpr, a token sequence literal ^^{ ... }.
+
 ///
 /// CXXTokenSequenceExpr is adapted from brevzin/llvm-project, branch
 /// compiler-explorer/barry, commit 954c3daea842,
@@ -49,7 +53,11 @@ enum class InjectedTokensForm : unsigned {
   Members,
   /// Declarations of the enclosing namespace.
   NamespaceDecls,
+  /// One expression, in place of the InjectedTokensExpr that owns the
+  /// placeholder.
+  Expression,
 };
+
 
 /// What kind of name an InjectedTokensBinding makes visible to the injected
 /// tokens.
@@ -172,8 +180,63 @@ public:
 };
 
 //===----------------------------------------------------------------------===//
+// InjectedTokensExpr
+//===----------------------------------------------------------------------===//
+
+/// An expression of a template that waits for its instantiation as tokens:
+/// a macro call that depends on a template parameter outside of a deferred
+/// region (GCC "Macros in templates round 3", rule R1: such a call waits as
+/// one expression). The placeholder (form Expression, fixed tokens: the call
+/// as written) holds the tokens and the names visible at the call;
+/// template instantiation parses the tokens as one expression there and
+/// replaces the node by the result. The node is type- and value-dependent.
+class InjectedTokensExpr final : public Expr {
+  friend class ASTStmtReader;
+  friend class ASTStmtWriter;
+
+  Stmt *Placeholder = nullptr;
+
+  InjectedTokensExpr(QualType Ty, InjectedTokensStmt *Placeholder)
+      : Expr(InjectedTokensExprClass, Ty, VK_PRValue, OK_Ordinary),
+        Placeholder(Placeholder) {
+    setDependence(ExprDependence::TypeValueInstantiation);
+  }
+  explicit InjectedTokensExpr(EmptyShell Empty)
+      : Expr(InjectedTokensExprClass, Empty) {}
+
+public:
+  /// \p Placeholder has the form InjectedTokensForm::Expression.
+  static InjectedTokensExpr *Create(const ASTContext &C,
+                                    InjectedTokensStmt *Placeholder);
+  static InjectedTokensExpr *CreateEmpty(const ASTContext &C);
+
+  InjectedTokensStmt *getPlaceholder() const {
+    return cast<InjectedTokensStmt>(Placeholder);
+  }
+
+  SourceLocation getBeginLoc() const LLVM_READONLY {
+    return getPlaceholder()->getBeginLoc();
+  }
+  SourceLocation getEndLoc() const LLVM_READONLY {
+    return getPlaceholder()->getEndLoc();
+  }
+
+  child_range children() {
+    return child_range(&Placeholder, &Placeholder + 1);
+  }
+  const_child_range children() const {
+    return const_child_range(&Placeholder, &Placeholder + 1);
+  }
+
+  static bool classof(const Stmt *T) {
+    return T->getStmtClass() == InjectedTokensExprClass;
+  }
+};
+
+//===----------------------------------------------------------------------===//
 // CXXTokenSequenceExpr
 //===----------------------------------------------------------------------===//
+
 
 /// A token sequence literal ^^{ tokens }.
 ///

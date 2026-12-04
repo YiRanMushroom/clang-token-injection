@@ -14059,7 +14059,23 @@ TreeTransform<Derived>::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
 
 template <typename Derived>
 ExprResult
+TreeTransform<Derived>::TransformInjectedTokensExpr(InjectedTokensExpr *E) {
+  // Template instantiation parses the tokens
+  // (TemplateInstantiator::TransformInjectedTokensExpr); other
+  // transformations keep the expression, with its placeholder transformed.
+  StmtResult P = getDerived().TransformInjectedTokensStmt(E->getPlaceholder());
+  auto *Placeholder = dyn_cast_or_null<InjectedTokensStmt>(P.get());
+  if (P.isInvalid() || !Placeholder)
+    return ExprError();
+  if (!getDerived().AlwaysRebuild() && Placeholder == E->getPlaceholder())
+    return E;
+  return InjectedTokensExpr::Create(SemaRef.Context, Placeholder);
+}
+
+template <typename Derived>
+ExprResult
 TreeTransform<Derived>::TransformCXXTokenSequenceExpr(CXXTokenSequenceExpr *E) {
+
   // The tokens are kept as written; T1 substitutes what interpolations and
   // names of the template refer to. Only the interpolations are transformed.
   bool Changed = false;

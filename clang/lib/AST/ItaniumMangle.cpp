@@ -5617,6 +5617,7 @@ recurse:
   case Expr::AtomicExprClass:
   case Expr::SourceLocExprClass:
   case Expr::CXXTokenSequenceExprClass:
+  case Expr::InjectedTokensExprClass:
   case Expr::EmbedExprClass:
   case Expr::BuiltinBitCastExprClass: {
     NotPrimaryExpr();

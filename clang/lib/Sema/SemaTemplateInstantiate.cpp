@@ -1587,6 +1587,9 @@ namespace {
     /// context that stays dependent, a placeholder whose names are those
     /// of this instantiation.
     StmtResult TransformInjectedTokensStmt(InjectedTokensStmt *S);
+    /// A waiting expression (T3-DEPMAC): where the instantiation is no
+    /// longer dependent, the expression parsed from its tokens.
+    ExprResult TransformInjectedTokensExpr(InjectedTokensExpr *E);
     /// The names visible at \p S in this instantiation: template parameters
     /// of the substituted levels bound to their arguments, locals
     /// instantiated, and the declarations injected before \p S.
@@ -2220,10 +2223,19 @@ TemplateInstantiator::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
     Generator = G.get();
   }
   return SemaRef.TokenInjection().BuildInjectedTokensStmt(
-      mapInjectionSite(S), Generator, S->getTokens(), Range);
+      mapInjectionSite(S), Generator, S->getTokens(), Range, S->getForm());
+}
+
+ExprResult
+TemplateInstantiator::TransformInjectedTokensExpr(InjectedTokensExpr *E) {
+  if (SemaRef.CurContext->isDependentContext())
+    return inherited::TransformInjectedTokensExpr(E);
+  return SemaRef.TokenInjection().InstantiateInjectedTokensExpr(
+      E, mapInjectionSite(E->getPlaceholder()));
 }
 
 bool TemplateInstantiator::instantiateMissingDeclsToScopeForConcepts(Decl *D) {
+
   if (!(D && (SemaRef.inConstraintSubstitution() ||
               SemaRef.inParameterMappingSubstitution())))
     return false;

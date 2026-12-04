@@ -62,12 +62,31 @@ StringRef InjectedTokensStmt::getFormName(InjectedTokensForm F) {
     return "members";
   case InjectedTokensForm::NamespaceDecls:
     return "namespace";
+  case InjectedTokensForm::Expression:
+    return "expression";
   }
+
   llvm_unreachable("unknown injected tokens form");
+}
+
+//===----------------------------------------------------------------------===//
+// InjectedTokensExpr
+//===----------------------------------------------------------------------===//
+
+InjectedTokensExpr *InjectedTokensExpr::Create(const ASTContext &C,
+                                               InjectedTokensStmt *Placeholder) {
+  assert(Placeholder->getForm() == InjectedTokensForm::Expression &&
+         "the placeholder of an expression");
+  return new (C) InjectedTokensExpr(C.DependentTy, Placeholder);
+}
+
+InjectedTokensExpr *InjectedTokensExpr::CreateEmpty(const ASTContext &C) {
+  return new (C) InjectedTokensExpr(EmptyShell());
 }
 
 StringRef
 InjectedTokensStmt::getBindingKindName(InjectedTokensBindingKind K) {
+
   switch (K) {
   case InjectedTokensBindingKind::TemplateParameter:
     return "template-parameter";

@@ -199,6 +199,7 @@ def CXXMemberSpliceExpr : StmtNode<CXXSpliceBaseExpr>;
 
 // Token injection: token sequence literals ^^{ ... }.
 def CXXTokenSequenceExpr : StmtNode<Expr>;
+def InjectedTokensExpr : StmtNode<Expr>;
 
 // C++26 Expansion statement support expressions
 def CXXExpansionSelectExpr : StmtNode<Expr>;

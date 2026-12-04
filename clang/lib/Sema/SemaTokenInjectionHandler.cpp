@@ -321,7 +321,7 @@ SemaTokenInjection::BuildBoundParameterRef(const NamedDecl *D,
 
 InjectedTokensStmt *SemaTokenInjection::BuildInjectedTokensStmt(
     const InjectionSite &Site, Stmt *Generator, const TokenSequence *Tokens,
-    SourceRange Range) {
+    SourceRange Range, InjectedTokensForm Form) {
   SmallVector<InjectedTokensBinding, 8> Bindings;
   SmallVector<InjectedTokensFrame, 4> Frames;
   for (const InjectionSite::Frame &F : Site.Frames) {
@@ -341,8 +341,28 @@ InjectedTokensStmt *SemaTokenInjection::BuildInjectedTokensStmt(
               : isa<BindingDecl>(D)    ? InjectedTokensBindingKind::StructuredBinding
                                        : InjectedTokensBindingKind::Local});
   }
-  return InjectedTokensStmt::Create(getASTContext(),
-                                    InjectedTokensForm::Statements, Range,
-                                    Site.Context, Generator, Tokens, Bindings,
-                                    Frames);
+  return InjectedTokensStmt::Create(getASTContext(), Form, Range, Site.Context,
+                                    Generator, Tokens, Bindings, Frames);
 }
+
+ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
+    const InjectionSite &Site, const TokenSequence *Tokens,
+    SourceRange Range) {
+  return InjectedTokensExpr::Create(
+      getASTContext(),
+      BuildInjectedTokensStmt(Site, /*Generator=*/nullptr, Tokens, Range,
+                              InjectedTokensForm::Expression));
+}
+
+ExprResult
+SemaTokenInjection::InstantiateInjectedTokensExpr(InjectedTokensExpr *E,
+                                                  const InjectionSite &Site) {
+  sema::TokenInjectionHandler *H =
+      requireTokenInjectionHandler(E->getBeginLoc());
+  if (!H)
+    return ExprError();
+  return H->InjectExpressionAtInstantiation(
+      E->getPlaceholder()->getTokens(),
+      SourceRange(E->getBeginLoc(), E->getEndLoc()), Site);
+}
+

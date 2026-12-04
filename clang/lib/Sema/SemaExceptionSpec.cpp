@@ -1372,6 +1372,7 @@ CanThrowResult Sema::canThrow(const Stmt *S) {
     // Some expressions are always dependent.
   case Expr::CXXDependentScopeMemberExprClass:
   case Expr::CXXUnresolvedConstructExprClass:
+  case Expr::InjectedTokensExprClass:
   case Expr::DependentScopeDeclRefExprClass:
   case Expr::CXXFoldExprClass:
   case Expr::RecoveryExprClass:

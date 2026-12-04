@@ -80,7 +80,8 @@ void TokenInjectionParser::onStatementEnd(Parser::StmtVector &Stmts,
     // placeholder, which records the names visible here.
     PlaceholderBlock = nullptr;
     Placed.push_back(P.Actions.TokenInjection().BuildInjectedTokensStmt(
-        PlaceholderSite, DS, /*Tokens=*/nullptr, DS->getSourceRange()));
+        PlaceholderSite, DS, /*Tokens=*/nullptr, DS->getSourceRange(),
+        InjectedTokensForm::Statements));
   } else {
     DrainedBlock = nullptr;
     Placed.push_back(DS);
@@ -205,7 +206,21 @@ void TokenInjectionParser::InjectAtInstantiation(
   Stmts.append(Result.Stmts.begin(), Result.Stmts.end());
 }
 
+ExprResult TokenInjectionParser::InjectExpressionAtInstantiation(
+    const TokenSequence *Seq, SourceRange Site, const InjectionSite &At) {
+  SmallVector<Token, 32> Toks;
+  if (!beginInjection(/*Target=*/nullptr, Seq, Site, Toks))
+    return ExprError();
+  InjectionContext Ctx(At);
+  Ctx.Loc = Site.getBegin();
+  InjectedResult Result;
+  if (!ParseInjected(InjectedPosition::Expression, Toks, Ctx, Result))
+    return ExprError();
+  return Result.Expr;
+}
+
 void TokenInjectionParser::injectAtBlock(const ConstevalBlockDecl *Block,
+
                                          Decl *Target, const TokenSequence *Seq,
                                          SourceRange Site) {
   SmallVector<Token, 32> Toks;
