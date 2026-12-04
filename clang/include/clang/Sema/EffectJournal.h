@@ -102,6 +102,13 @@ public:
   bool immediateInjection(const ConstevalBlockDecl *Block,
                           const TokenSequence *Seq, SourceRange Site) override;
 
+  void queueAtRuntime(Decl *Namespace, const TokenSequence *Seq,
+                      SourceRange Site, bool AllowDuplicates) override;
+
+  /// What at_runtime queued since the last call and stays, in the order of
+  /// the calls, without the duplicates it refused. They are forgotten.
+  SmallVector<PendingInjection, 2> takeAtRuntime();
+
   /// The token sequences that the evaluation of \p Block queued and that
   /// stay (the evaluation counted as a success), in the order of the calls.
   /// They are forgotten: each is parsed once.
@@ -114,7 +121,7 @@ public:
   }
 
   /// Drops the pending entry \p Serial, if it was not taken (the undo of
-  /// queueInjection).
+  /// queueInjection and queueAtRuntime).
   void dropPendingInjection(uint64_t Serial);
 
   bool annotate(Decl *Entity, ReflectionValue Value, bool AllowDuplicates,
@@ -156,6 +163,11 @@ private:
   std::deque<Frame> Frames;
   llvm::DenseMap<int64_t, uint64_t> Counters;
   SmallVector<PendingInjection, 4> Pending;
+  /// at_runtime entries (Target: the namespace; Source unused), and whether
+  /// each allows duplicates.
+  SmallVector<std::pair<PendingInjection, bool>, 4> AtRuntime;
+  /// The at_runtime sequences taken so far (for the duplicate check).
+  SmallVector<const TokenSequence *, 4> AtRuntimeTaken;
   uint64_t NextSerial = 0;
 };
 

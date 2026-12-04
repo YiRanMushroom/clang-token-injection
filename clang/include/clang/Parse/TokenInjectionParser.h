@@ -266,6 +266,12 @@ public:
   /// After a consteval block \p D has been parsed.
   void onAfterConstevalBlock(Decl *D);
 
+  /// At the end of the translation unit: parses the statements queued by
+  /// std::meta::at_runtime, each in the dynamic initializer of a variable of
+  /// its own, in the order of the calls (also those that queues while they
+  /// are parsed).
+  void emitAtRuntime();
+
   /// A function definition \p FnDecl, before its body is parsed (after its
   /// late-parsed attributes): the decorators of the declaration, if they are
   /// pending, are taken and run on the function (T4-DEC). Before they run,
@@ -781,8 +787,19 @@ private:
   /// namespace, whose declarations the tokens are and have been parsed, or a
   /// class, which has been diagnosed); otherwise \p Toks are the tokens,
   /// relocated to the site.
-  bool beginInjection(Decl *Target, const TokenSequence *Seq,
-                      SourceRange Site, SmallVectorImpl<Token> &Toks);
+  bool beginInjection(
+      Decl *Target, const TokenSequence *Seq, SourceRange Site,
+      SmallVectorImpl<Token> &Toks,
+      SrcMgr::ExpansionKind Kind = SrcMgr::ExpansionKind::Injection);
+
+  /// The variable of one at_runtime entry (emitAtRuntime).
+  void emitAtRuntime(Decl *Namespace, const TokenSequence *Stmts,
+                     SourceRange Site);
+
+  /// The number of variables emitAtRuntime made (their names).
+  unsigned AtRuntimeCount = 0;
+  /// The name of the variable emitAtRuntime is parsing.
+  IdentifierInfo *AtRuntimeVariable = nullptr;
 
   /// The innermost member-declaration of \p RD being parsed, if any.
   MemberAccessScope *findMemberAccess(const CXXRecordDecl *RD) const;

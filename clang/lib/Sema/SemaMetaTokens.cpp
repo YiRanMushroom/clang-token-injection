@@ -122,10 +122,12 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     Shapes.assign({S::Info});
     return true;
   case Builtin::BI__builtin_ti_inject:
-    if (Op < 0 || Op > 2)
+    if (Op < 0 || Op > 3)
       return false;
     if (Op == 1)
       Shapes.assign({S::Info, S::Sequence});
+    else if (Op == 3)
+      Shapes.assign({S::Sequence, S::Integer}); // at_runtime (s, d)
     else
       Shapes.assign({S::Sequence});
     return true;

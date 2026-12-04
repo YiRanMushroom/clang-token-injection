@@ -834,11 +834,21 @@ static Decl *getInjectionTarget(MetaContext &Ctx, const MetaArg &Arg) {
   return nullptr;
 }
 
+/// The namespace whose scope the statements that std::meta::at_runtime
+/// queues from \p Source are parsed in (GCC cxx_eval_at_runtime): the
+/// namespace enclosing the consteval block, or the declaration being
+/// decorated (for a member: its outermost class).
+static Decl *getAtRuntimeNamespace(InjectionSource Source) {
+  const Decl *D = Source.Block ? cast<Decl>(Source.Block) : Source.Decorated;
+  return cast<Decl>(const_cast<DeclContext *>(
+      D->getDeclContext()->getEnclosingNamespaceContext()));
+}
+
 /// 0 (s) and 1 (t, s): queue_injection, an effect of the evaluation of a
-/// consteval block. 2 (s): immediate_injection.
+/// consteval block. 2 (s): immediate_injection. 3 (s, d): at_runtime.
 static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
   int64_t Op = Args[0].getInt().getSExtValue();
-  if (Op < 0 || Op > 2)
+  if (Op < 0 || Op > 3)
     return failBadOperation(Ctx, Op);
   const TokenSequence *Seq;
   if (!getSequence(Ctx, Args[Op == 1 ? 2 : 1], Seq))
@@ -854,9 +864,11 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
       return Ctx.failUnsupported();
     return false;
   }
-  StringRef Name = Op == 2 ? "immediate_injection" : "queue_injection";
-  // queue_injection from a consteval block or a decorator (T4-DEC);
-  // immediate_injection from a consteval block only.
+  StringRef Name = Op == 2   ? "immediate_injection"
+                   : Op == 3 ? "at_runtime"
+                             : "queue_injection";
+  // queue_injection and at_runtime from a consteval block or a decorator
+  // (T4-DEC); immediate_injection from a consteval block only.
   InjectionSource Source = Ctx.getSemaProxy()->getInjectionSource();
   const ConstevalBlockDecl *Block = Source.Block;
   if (Op == 2 ? !Block : !Source) {
@@ -864,6 +876,8 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
     return false;
   }
   SourceRange Site = Ctx.getMetafunctionCallRange();
+  if (Op == 3)
+    Target = getAtRuntimeNamespace(Source);
   // The expansion log: at the call, with the function that made it; what
   // immediate_injection parses follows, one level deeper.
   if (TokenInjectionDump *Dump = TIS->getInjectionDump())
@@ -872,6 +886,11 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
                      Ctx.getCallingFunction()),
                  TokenInjectionDump::entityName(Target), Site.getBegin(),
                  /*Extra=*/"", Seq);
+  if (Op == 3) {
+    TIS->queueAtRuntime(Target, Seq, Site,
+                        /*AllowDuplicates=*/!Args[2].getInt().isZero());
+    return true;
+  }
   if (Op != 2) {
     TIS->queueInjection(Source, Target, Seq, Site);
     return true;
