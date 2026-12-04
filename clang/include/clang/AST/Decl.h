@@ -3571,6 +3571,22 @@ public:
     }
   }
 
+  /// Give this member, declared without one, a default member initializer
+  /// of \p Style that is not parsed yet (std::meta::set_initializer; the
+  /// class is told with CXXRecordDecl::addedInClassInitializer).
+  void addInClassInitializer(InClassInitStyle Style) {
+    assert(!hasInClassInitializer() && !hasCapturedVLAType() &&
+           Style != ICIS_NoInit && "member has an initializer");
+    if (BitField) {
+      Expr *Width = BitWidth;
+      InitAndBitWidth = new (getASTContext())
+          InitAndBitWidthStorage{LazyDeclStmtPtr(), Width};
+    } else {
+      Init = LazyDeclStmtPtr();
+    }
+    StorageKind = (InitStorageKind)Style;
+  }
+
   /// Determine whether this member captures the variable length array
   /// type.
   bool hasCapturedVLAType() const {

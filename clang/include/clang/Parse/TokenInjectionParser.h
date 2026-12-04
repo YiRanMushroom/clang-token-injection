@@ -275,16 +275,33 @@ public:
   /// keeps the one \p Body had). False if none was set.
   bool takeSetBody(const FunctionDecl *FD, CachedTokens &Body);
 
+  /// The initializer std::meta::set_initializer gave to the variable or
+  /// data member \p D, relocated to the call of set_initializer, into
+  /// \p Init (empty: removed). False if none was set.
+  bool takeSetInitializer(const Decl *D, CachedTokens &Init);
+
   /// At the end of the decorated declaration \p D: if it declares a
   /// function without a body to which its decorators gave one (set_body),
-  /// the function is defined with it (a member with the bodies of its class).
-  void defineFromSetBody(Decl *D);
+  /// the function is defined with it (a member with the bodies of its
+  /// class); if it declares a non-static data member without a default
+  /// member initializer to which its decorators gave one (set_initializer),
+  /// the member gets it, parsed with the others at the end of the class.
+  void applyGivenCode(Decl *D);
 
-  /// An init-declarator \p D, before its initializer is parsed (or found
-  /// absent): if \p D is a variable (or the variable of a variable
-  /// template), the pending decorators of the declaration are taken and run
-  /// on it (T4-DEC).
-  void onInitializerStart(Decl *D);
+  /// An init-declarator or the member-declarator of a static data member
+  /// \p D, before its initializer is parsed (or found absent): if \p D is a
+  /// variable (or the variable of a variable template), the pending
+  /// decorators of the declaration are taken and run on it (T4-DEC). Before
+  /// they run, the written initializer is consumed; afterwards the
+  /// initializer to parse (the written one or the one std::meta::
+  /// set_initializer gave, perhaps none) is entered as a token stream ending
+  /// in an eof token for \p D, and true is returned: the caller parses the
+  /// initializer from the current token and then calls onInitializerEnd.
+  bool onInitializerStart(Decl *D);
+
+  /// After the initializer of \p D entered by onInitializerStart: the rest
+  /// of a given initializer is an error; the stream's eof is consumed.
+  void onInitializerEnd(Decl *D);
 
   /// The end of the init-declarator or member-declarator that declared
   /// \p D, before the ',' or ';' after it: if \p D is a function or a

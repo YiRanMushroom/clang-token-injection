@@ -283,27 +283,38 @@ void EffectJournal::removeAnnotation(CXX26AnnotationAttr *A) {
 }
 
 namespace {
-/// A body set by std::meta::set_body.
-class SetFunctionBody final : public JournalEntry {
+/// A body set by std::meta::set_body or an initializer set by
+/// std::meta::set_initializer.
+class GiveCode final : public JournalEntry {
 public:
-  SetFunctionBody(const FunctionDecl *FD, SemaDecorator::SetBody Old)
-      : FD(FD), Old(Old) {}
+  GiveCode(const Decl *D, SemaDecorator::GivenCode Old) : D(D), Old(Old) {}
   void undo(Sema &S) override {
-    S.TokenInjection().decorators().restoreBody(FD, Old);
+    S.TokenInjection().decorators().restoreCode(D, Old);
   }
 
 private:
-  const FunctionDecl *FD;
-  SemaDecorator::SetBody Old;
+  const Decl *D;
+  SemaDecorator::GivenCode Old;
 };
 } // namespace
 
 bool EffectJournal::setBody(const FunctionDecl *FD, const TokenSequence *Body,
                             SourceRange Site) {
-  SemaDecorator::SetBody Old;
+  SemaDecorator::GivenCode Old;
   if (!S.TokenInjection().decorators().setBody(FD, Body, Site.getBegin(), Old))
     return false;
-  record(std::make_unique<SetFunctionBody>(FD, Old));
+  record(std::make_unique<GiveCode>(FD, Old));
+  return true;
+}
+
+bool EffectJournal::setInitializer(const DeclaratorDecl *D,
+                                   const TokenSequence *Init,
+                                   SourceRange Site) {
+  SemaDecorator::GivenCode Old;
+  if (!S.TokenInjection().decorators().setInitializer(D, Init, Site.getBegin(),
+                                                      Old))
+    return false;
+  record(std::make_unique<GiveCode>(D, Old));
   return true;
 }
 

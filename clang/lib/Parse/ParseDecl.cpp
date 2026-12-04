@@ -2616,17 +2616,18 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
   };
 
   enum class InitKind { Uninitialized, Equal, CXXDirect, CXXBraced };
-  InitKind TheInitKind;
-  // If a '==' or '+=' is found, suggest a fixit to '='.
-  if (isTokenEqualOrEqualTypo())
-    TheInitKind = InitKind::Equal;
-  else if (getLangOpts().CPlusPlus && Tok.is(tok::l_paren))
-    TheInitKind = InitKind::CXXDirect;
-  else if (getLangOpts().CPlusPlus11 && Tok.is(tok::l_brace) &&
-           (!CurParsedObjCImpl || !D.isFunctionDeclarator()))
-    TheInitKind = InitKind::CXXBraced;
-  else
-    TheInitKind = InitKind::Uninitialized;
+  auto CurrentInitKind = [&] {
+    // If a '==' or '+=' is found, suggest a fixit to '='.
+    if (isTokenEqualOrEqualTypo())
+      return InitKind::Equal;
+    if (getLangOpts().CPlusPlus && Tok.is(tok::l_paren))
+      return InitKind::CXXDirect;
+    if (getLangOpts().CPlusPlus11 && Tok.is(tok::l_brace) &&
+        (!CurParsedObjCImpl || !D.isFunctionDeclarator()))
+      return InitKind::CXXBraced;
+    return InitKind::Uninitialized;
+  };
+  InitKind TheInitKind = CurrentInitKind();
   if (TheInitKind != InitKind::Uninitialized)
     D.setHasInitializer();
 
@@ -2692,9 +2693,13 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
     }
   }
 
-  // The decorators of a variable run before its initializer (T4-DEC).
-  if (getLangOpts().Decorators)
-    TokenInjection->onInitializerStart(ThisDecl);
+  // The decorators of a variable run before its initializer (T4-DEC); they
+  // may replace it (std::meta::set_initializer): it is then parsed from the
+  // tokens they leave.
+  bool DecoratedInit =
+      getLangOpts().Decorators && TokenInjection->onInitializerStart(ThisDecl);
+  if (DecoratedInit)
+    TheInitKind = CurrentInitKind();
 
   SemaCUDA::CUDATargetContextRAII X(Actions.CUDA(),
                                     SemaCUDA::CTCK_InitGlobalVar, ThisDecl);
@@ -2838,6 +2843,8 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
     break;
   }
   }
+  if (DecoratedInit)
+    TokenInjection->onInitializerEnd(ThisDecl);
 
   Actions.FinalizeDeclaration(ThisDecl);
   return OuterDecl ? OuterDecl : ThisDecl;

@@ -1122,13 +1122,53 @@ static bool evaluateSetBody(MetaContext &Ctx, TokenInjectionSema &TIS,
   return true;
 }
 
+/// set_initializer(v, s) (__builtin_ti_edit op 5).
+static bool evaluateSetInitializer(MetaContext &Ctx, TokenInjectionSema &TIS,
+                                   ArrayRef<MetaArg> Args, APValue &Result) {
+  const APValue &V = Args[1].getValue();
+  const DeclaratorDecl *D = nullptr;
+  if (V.isReflection()) {
+    const ReflectionValue &R = V.getReflection();
+    if (R.isDeclaration())
+      D = dyn_cast<DeclaratorDecl>(R.castAsDeclaration());
+    else if (R.isTemplate()) {
+      if (const auto *VTD = dyn_cast_or_null<VarTemplateDecl>(
+              R.castAsTemplate().getAsTemplateDecl()))
+        D = VTD->getTemplatedDecl();
+    } else if (R.isParameter())
+      D = R.castAsParameter();
+  }
+  if (!D || !isa<VarDecl, FieldDecl>(D)) {
+    Ctx.failHard(diag::note_ti_set_initializer_bad_entity);
+    return false;
+  }
+  const TokenSequence *Init;
+  if (!getSequence(Ctx, Args[2], Init))
+    return false;
+  // A brace-or-equal-initializer for a member declared in its class.
+  bool InClass = isa<FieldDecl>(D) || D->getLexicalDeclContext()->isRecord();
+  if (!Init->empty() &&
+      !Init->tokens().front().isOneOf(tok::equal, tok::l_brace) &&
+      (InClass || Init->tokens().front().isNot(tok::l_paren))) {
+    Ctx.failHard(diag::note_ti_set_initializer_bad_start) << InClass;
+    return false;
+  }
+  if (!TIS.setInitializer(D, Init, Ctx.getMetafunctionCallRange())) {
+    Ctx.failHard(diag::note_ti_self_edit_not_own) << "set_initializer";
+    Ctx.note(D->getLocation(), diag::note_declared_at);
+    return false;
+  }
+  Result = APValue(ReflectionValue());
+  return true;
+}
+
 /// __builtin_ti_edit(op, ...): an edit of an entity, an effect of the
 /// evaluation (BuiltinsTokenInjection.td). 0 (e, v, d): annotate; 1 (t, a,
 /// v): define_base; 2 (c, b, s): add_base; 3 (r): remove.
 static bool evaluateEdit(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                          APValue &Result) {
   int64_t Op = Args[0].getInt().getSExtValue();
-  if (Op < 0 || Op > 4)
+  if (Op < 0 || Op > 5)
     return failBadOperation(Ctx, Op);
   // define_base makes a value: no effect.
   if (Op == 1)
@@ -1146,7 +1186,8 @@ static bool evaluateEdit(MetaContext &Ctx, ArrayRef<MetaArg> Args,
         << (Op == 0   ? "annotate"
             : Op == 2 ? "add_base"
             : Op == 3 ? "remove"
-                      : "set_body");
+            : Op == 4 ? "set_body"
+                      : "set_initializer");
     return false;
   }
   if (Op == 2)
@@ -1155,6 +1196,8 @@ static bool evaluateEdit(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return evaluateRemove(Ctx, *TIS, Args, Result);
   if (Op == 4)
     return evaluateSetBody(Ctx, *TIS, Args, Result);
+  if (Op == 5)
+    return evaluateSetInitializer(Ctx, *TIS, Args, Result);
   Decl *Entity = nullptr;
   if (Args[1].getValue().isReflection())
     Entity = getAnnotatableEntity(Args[1].getValue().getReflection());
