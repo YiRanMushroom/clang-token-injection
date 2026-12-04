@@ -744,7 +744,6 @@ StringRef meta::describeReflection(ReflectionValue R) {
   case ReflectionKind::BaseDescription:
     return "a base description";
   }
-
   llvm_unreachable("unknown reflection kind");
 }
 

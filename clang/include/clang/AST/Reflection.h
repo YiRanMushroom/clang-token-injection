@@ -119,8 +119,8 @@ enum class ReflectionKind : std::uint8_t {
   /// its pattern). Otherwise as FunctionBody.
   ClassDefinition,
 
-  /// A base description (token injection: std::meta::define_base), a value
-  /// not attached to a class, as a DataMemberSpec is. Operand:
+  /// A base description (token injection: std::meta::define_base), like a
+  /// DataMemberSpec a value not attached to any class. Operand:
   /// const ReflectedBaseDescription *. Equal when the type, the access and
   /// the virtualness are; std::meta::add_base takes it, display_string_of
   /// prints it, every other query rejects it (as GCC).
@@ -128,7 +128,6 @@ enum class ReflectionKind : std::uint8_t {
 
   LastKind = BaseDescription
 };
-
 
 /// Returns the name of a reflection kind ("type", "declaration", ...).
 StringRef getReflectionKindName(ReflectionKind Kind);

@@ -784,7 +784,6 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
               ctx, *baseDescType, static_cast<AccessSpecifier>(*baseDescAccess),
               *baseDescVirtual)));
     }
-
     llvm_unreachable("token sequences are serialized by token injection");
   }]>;
 }

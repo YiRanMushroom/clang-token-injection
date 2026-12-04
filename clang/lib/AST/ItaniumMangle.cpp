@@ -1731,7 +1731,6 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     break;
   }
   }
-
   Out << 'E';
 }
 

@@ -473,7 +473,6 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
                                 R.castAsBaseDescription()->getType())) +
            ">";
   }
-
   return Out;
 }
 

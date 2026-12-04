@@ -1427,10 +1427,9 @@ LinkageInfo LinkageComputer::getLVForValue(const APValue &V,
       return;
     case ReflectionKind::BaseDescription:
       // add_base: local to the translation unit, as GCC.
-      LV = LinkageInfo::internal();
+      MergeLV(LinkageInfo::internal());
       return;
     }
-
     llvm_unreachable("unknown reflection kind");
   };
   V.visit([&](const APValue &Value) {

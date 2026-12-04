@@ -707,4 +707,3 @@ ReflectedBaseDescription::get(const ASTContext &Ctx, QualType Type,
   Ctx.ReflectedBaseDescriptions.insert(N, Token);
   return N;
 }
-
