@@ -74,19 +74,11 @@ ExprResult SemaTokenInjection::BuildTokenInterpolation(InterpolationKind K,
                                                        MultiExprArg Args) {
   // An interpolation takes the constant value of its operands, so naming a
   // constexpr local there is not an odr-use: it can be interpolated in a
-  // lambda or consteval block that does not capture it (as in GCC). The
-  // operands of \id(...) are ordinary arguments of std::meta::id.
-  SmallVector<Expr *, 2> Operands;
-  if (K != InterpolationKind::Id) {
-    for (Expr *E : Args) {
-      ExprResult R = SemaRef.CheckConstantValueOperand(E);
-      if (R.isInvalid())
-        return ExprError();
-      Operands.push_back(R.get());
-    }
-    Args = Operands;
-  }
-
+  // lambda or consteval block that does not capture it. The parameters of
+  // the __interp functions carry __attribute__((__ti_constant_value)), which
+  // Sema::GatherArgumentsForCall honours, also when an instantiation rebuilds
+  // the call. The operands of \id(...) are ordinary arguments of
+  // std::meta::id.
   switch (K) {
   case InterpolationKind::Value:
     assert(Args.size() == 1 && "\\(e) has one operand");
