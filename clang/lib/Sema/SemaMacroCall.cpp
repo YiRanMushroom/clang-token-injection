@@ -58,6 +58,8 @@
 #include "clang/AST/DeclFriend.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/Reflection.h"
+#include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Sema/Overload.h"
@@ -793,6 +795,42 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
       : Receiver   ? "macro:receiver"
                    : "macro:raw");
   return {Expansion, /*KeepsReceiver=*/false, IsExpression};
+}
+
+SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnSpliceMacroCall(
+    Scope *Sc, const SpliceSpecifier *Splice, StringRef Spelling,
+    const MacroReceiver *Receiver, ArrayRef<Token> Args, SourceRange Site) {
+  Sema &S = SemaRef;
+  // As for the named calls (ActOnMacroCall): the errors are reported, also
+  // in a tentative parse.
+  Sema::NonSFINAEContext Reported(S);
+  SourceLocation Loc = Splice->getBeginLoc();
+  if (Splice->isDependent()) {
+    Diag(Loc, diag::err_ti_macro_expr_dependent) << Spelling << 1;
+    return {};
+  }
+  ReflectionValue RV;
+  if (!S.Reflection().evaluateSpliceOperand(Splice, RV))
+    return {};
+  const ValueDecl *D = RV.isDeclaration() ? RV.castAsDeclaration() : nullptr;
+  const auto *FD = dyn_cast_or_null<FunctionDecl>(D);
+  if (!FD || Splice->isSpecialization() || !isRawMacroFunction(FD)) {
+    Diag(Loc, diag::err_ti_macro_not_a_macro)
+        << Spelling << Splice->getSourceRange();
+    if (D)
+      Diag(D->getLocation(), diag::note_declared_at);
+    return {};
+  }
+  LookupResult R(S, DeclarationNameInfo(FD->getDeclName(), Loc),
+                 Sema::LookupOrdinaryName);
+  R.addDecl(const_cast<FunctionDecl *>(FD));
+  R.resolveKind();
+  CXXScopeSpec NoSS;
+  return {callMacro(Sc, R, NoSS, FD->getDeclName(), Loc,
+                    /*TemplateArgs=*/nullptr,
+                    Receiver ? Receiver->Tokens : ArrayRef<Token>(),
+                    Receiver && Receiver->IsArrow, Args, Site,
+                    Receiver ? "macro:receiver" : "macro:raw")};
 }
 
 const TokenSequence *SemaTokenInjection::callMacro(

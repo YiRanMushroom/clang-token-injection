@@ -53,6 +53,7 @@ class FunctionDecl;
 class IdentifierInfo;
 class TIMacroAttr;
 class Scope;
+class SpliceSpecifier;
 class Token;
 class TokenInjectionDump;
 struct InjectionSource;
@@ -224,6 +225,19 @@ public:
                                 ArrayRef<Token> Args, bool Bracketless,
                                 SourceRange Site,
                                 MacroArgumentParser ParseArguments);
+
+  /// The call [: M :]!(...) (T2-SPLICEMAC, GCC round 3), with a receiver
+  /// as for ActOnMacroCall, written at \p Site in the scope \p S: the splice
+  /// \p Splice must designate a raw-token macro (the reflection of an
+  /// expression macro is that of its implementation), which is called with
+  /// the token sequences as written; no lookup, no overload resolution.
+  /// \p Spelling is the splice as written, for diagnostics. A splice that
+  /// depends on a template parameter is diagnosed (a call in a templated
+  /// function waits in its deferred region and is not dependent there).
+  MacroExpansion ActOnSpliceMacroCall(Scope *S, const SpliceSpecifier *Splice,
+                                      StringRef Spelling,
+                                      const MacroReceiver *Receiver,
+                                      ArrayRef<Token> Args, SourceRange Site);
 
   /// Whether the unqualified name \p Name at \p NameLoc, followed by
   /// '<' ... '>' '!', can start a macro call with template arguments in the

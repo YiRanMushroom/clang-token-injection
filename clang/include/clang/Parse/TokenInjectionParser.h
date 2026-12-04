@@ -523,7 +523,8 @@ public:
   bool trySpliceMacroCall(MacroCallSite Site) {
     return SpliceSitesActive &&
            P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope,
-                         tok::coloncolon, tok::annot_template_id) &&
+                         tok::coloncolon, tok::annot_template_id,
+                         tok::l_splice, tok::annot_splice) &&
            spliceMacroCall(Site);
   }
 
