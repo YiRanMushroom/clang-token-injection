@@ -301,6 +301,20 @@ static bool isGlobalLValue(const Pointer &Ptr) {
   return ::isGlobalLValue(Ptr.getRootValueDecl(), Ptr.getRootExpr());
 }
 
+/// Whether a constant expression may have a pointer to the immediate function
+/// \p FD as (part of) its value. P4101R1 (user decision 2026-12-04): with the
+/// consteval-only value checks of -freflection, any constant expression may
+/// (`constexpr auto p = f;` for a consteval f makes p an immediate variable;
+/// Sema keeps such values out of run-time code, SemaConstevalOnly.h). In C++26
+/// a template argument may in any case (C<f>: an immediate template parameter
+/// object, as GCC). Otherwise the C++20 rule: it may not.
+static bool permitsImmediateFunctionResult(const InterpState &S,
+                                           ConstantExprKind ConstexprKind) {
+  if (S.getLangOpts().Reflection)
+    return true;
+  return isTemplateArgument(ConstexprKind) && S.getLangOpts().CPlusPlus26;
+}
+
 /// Check if the given function pointer can be returned from an evaluation.
 static bool checkFunctionPtr(InterpState &S, const Pointer &Ptr,
                              QualType PtrType, SourceInfo Info,
@@ -315,10 +329,8 @@ static bool checkFunctionPtr(InterpState &S, const Pointer &Ptr,
   // E.g. ObjC block pointers.
   if (!FD)
     return true;
-  // P4101 (C++26): a template parameter object may be an immediate object
-  // (C<f> for a consteval f); GCC accepts it too.
   if (FD->isImmediateFunction() &&
-      !(isTemplateArgument(ConstexprKind) && S.getLangOpts().CPlusPlus26)) {
+      !permitsImmediateFunctionResult(S, ConstexprKind)) {
     S.FFDiag(Info, diag::note_consteval_address_accessible)
         << !PtrType->isAnyPointerType();
     S.Note(FD->getLocation(), diag::note_declared_at);
@@ -638,7 +650,7 @@ bool EvaluationResult::checkMemberPointer(InterpState &S,
     return true;
 
   if (MD->isImmediateFunction() &&
-      !(isTemplateArgument(ConstexprKind) && S.getLangOpts().CPlusPlus26)) {
+      !permitsImmediateFunctionResult(S, ConstexprKind)) {
     S.FFDiag(Info, diag::note_consteval_address_accessible)
         << /*pointer=*/false;
     S.Note(MD->getLocation(), diag::note_declared_at);
