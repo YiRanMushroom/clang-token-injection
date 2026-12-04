@@ -1370,6 +1370,10 @@ void TokenInjectionParser::parseInitializer(InjectedParseScope &IPS,
                                             bool ReachConsumerWithEnclosing) {
   // Modelled on Parser::ParseDeclarationAfterDeclaratorAndAttributes and
   // Sema::InstantiateVariableInitializer.
+  if (auto *Field = dyn_cast<FieldDecl>(Ctx.Owner)) {
+    parseMemberInitializer(IPS, Toks, Ctx, Field);
+    return;
+  }
   auto *Var = cast<VarDecl>(Ctx.Owner);
   assert(!Var->isLocalVarDeclOrParm() &&
          "the initializer of a local variable: when a feature asks");
@@ -1408,6 +1412,32 @@ void TokenInjectionParser::parseInitializer(InjectedParseScope &IPS,
   IPS.finishUnit(diag::err_ti_unexpected_injected_token);
   if (!ReachConsumerWithEnclosing)
     Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(Var));
+}
+
+void TokenInjectionParser::parseMemberInitializer(InjectedParseScope &IPS,
+                                                  ArrayRef<Token> Toks,
+                                                  const InjectionContext &Ctx,
+                                                  FieldDecl *Field) {
+  // Modelled on Parser::ParseLexedMemberInitializer and
+  // Sema::InstantiateInClassInitializer.
+  Sema &Actions = P.Actions;
+  auto *RD = cast<CXXRecordDecl>(Field->getParent());
+  Sema::ContextRAII SavedContext(Actions, RD);
+  IPS.enterSite(RD, Ctx, /*LocalFrames=*/false);
+  IPS.enterTokens(Toks);
+  Sema::CXXThisScopeRAII ThisScope(Actions, RD, Qualifiers());
+  Actions.ActOnStartCXXInClassMemberInitializer();
+  SourceLocation EqualLoc;
+  ExprResult Init;
+  if (P.Tok.isOneOf(tok::equal, tok::l_brace)) {
+    Init = P.ParseCXXMemberInitializer(Field, /*IsFunction=*/false, EqualLoc);
+  } else {
+    P.Diag(P.Tok, diag::err_expected_either) << tok::equal << tok::l_brace;
+    IPS.skipRest();
+    Init = ExprError();
+  }
+  Actions.ActOnFinishCXXInClassMemberInitializer(Field, EqualLoc, Init);
+  IPS.finishUnit(diag::err_ti_unexpected_injected_token);
 }
 
 void TokenInjectionParser::parseMemInitializer(InjectedParseScope &IPS,

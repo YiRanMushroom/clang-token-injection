@@ -70,6 +70,7 @@
 #include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/SemaPseudoObject.h"
 #include "clang/Sema/SemaReflection.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "llvm/ADT/STLExtras.h"
@@ -6104,8 +6105,11 @@ ExprResult Sema::BuildCXXDefaultInitInternal(SourceLocation Loc,
     // below if it is not parsed yet.
     assert((Pattern || getLangOpts().TokenInjection) &&
            "We must have set the Pattern!");
+    // A decorator of the member may have given it one that the pattern does
+    // not have (T4-SPEC, std::meta::set_initializer).
     if (Pattern &&
-        (!Pattern->hasInClassInitializer() ||
+        ((!Pattern->hasInClassInitializer() &&
+          !Field->hasInClassInitializer()) ||
          InstantiateInClassInitializer(Loc, Field, Pattern,
                                        getTemplateInstantiationArgs(Field))))
       return ExprError();
@@ -19790,6 +19794,12 @@ void Sema::MarkFunctionReferenced(SourceLocation Loc, FunctionDecl *Func,
   assert(Func && "No function?");
 
   Func->setReferenced();
+
+  // Token injection (T4-SPEC): a specialization of a function template
+  // decorated after its template-head runs its decorators at its first use,
+  // before its definition is instantiated.
+  if (getLangOpts().Decorators && Func->isFunctionTemplateSpecialization())
+    TokenInjection().decorators().specializationUsed(Func);
 
   // Recursive functions aren't really used until they're used from some other
   // context.

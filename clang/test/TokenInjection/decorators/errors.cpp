@@ -47,11 +47,16 @@ namespace N { int x; }
 @keeps using N::x; // expected-error {{a using-declaration cannot be decorated}}
 @keeps; // expected-error {{a decorator must be followed by a declaration}}
 
-// Per specialization: not yet.
-template <class T> @keeps struct T1 { }; // expected-error {{decorators after a template-head or in a templated entity are not implemented yet}}
+// Per specialization (T4-SPEC): class templates and members of class
+// templates run on each specialization; a nested class of a class template
+// not yet.
+template <class T> @keeps struct T1 { };
 template <class T> struct T2 {
-  @keeps int m; // expected-error {{decorators after a template-head or in a templated entity are not implemented yet}}
+  @keeps int m;
+  @keeps struct In { }; // expected-error {{decorators after a template-head or in a templated entity are not implemented yet}}
 };
+T1<int> t1;
+T2<int> t2;
 
 // queue_injection into another class.
 struct Other;

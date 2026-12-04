@@ -34,7 +34,13 @@ class Decl;
 class DeclContext;
 class DeclaratorDecl;
 class Expr;
+enum class InjectedPosition;
+class FieldDecl;
+class FunctionDecl;
+class VarDecl;
+class MultiLevelTemplateArgumentList;
 class Sema;
+class TIDecoratorsAttr;
 class TokenSequence;
 namespace sema {
 struct PendingInjection;
@@ -75,7 +81,7 @@ public:
   /// Attaches the TIDecorators attribute (the decorators \p Decorators, in
   /// the order written, the first '@' at \p AtLoc) to the declaration \p D.
   void attach(Decl *D, ArrayRef<Expr *> Decorators, SourceLocation AtLoc,
-              bool PerSpecialization);
+              bool PerSpecialization, bool AfterTemplateHead);
 
   /// Where the entity is when its decorators run.
   struct RunContext {
@@ -90,6 +96,10 @@ public:
     /// declared in its class without 'inline' and without an initializer
     /// (an initializer belongs to its definition outside the class).
     bool InitializerPending = false;
+    /// A class template specialization being instantiated (T4-SPEC):
+    /// add_members parses the tokens as members of the specialization, as
+    /// those of a consteval block of its pattern.
+    bool Instantiating = false;
   };
 
   /// Runs the decorators of the TIDecorators attribute of \p D, in the order
@@ -98,6 +108,61 @@ public:
   /// earlier ones did stays. What waits for the final entity (define_outside,
   /// on_finalize) is queued (flushFinal).
   void run(Decl *D, RunContext &Ctx);
+
+  /// \name Per-specialization decorators (T4-SPEC)
+  /// Decorators written after a template-head, or on a member of a templated
+  /// entity, run on each specialization (GCC IMPLEMENTATION_NOTES "Class
+  /// templates and function templates", "Decorators on members of class
+  /// templates"): the decorators of the pattern are substituted with the
+  /// specialization's template arguments and run on the specialization,
+  /// once, where Clang instantiates it. Code they give it (set_body,
+  /// set_initializer) is parsed as the specialization's, with the names of
+  /// the template parameters bound to its arguments.
+  ///@{
+  /// The decorators of the member \p Member of a class template pattern (a
+  /// member template: of its pattern) that run when a specialization of the
+  /// class is instantiated, on the member's instantiation: those of a member
+  /// that is not itself a template, and of a member template decorated
+  /// before its template-head. Null if there are none.
+  static const TIDecoratorsAttr *atClassInstantiation(const Decl *Member);
+  /// Runs, while the class template specialization (or member class) \p Inst
+  /// of \p Pattern with \p Args is instantiated, after its members and
+  /// before its completion: the decorators of the members \p Members (each
+  /// a member of \p Pattern with atClassInstantiation and its
+  /// instantiation), in the order of declaration; then the decorators of
+  /// \p Pattern; then the work queue of \p Inst.
+  void runAtClassInstantiation(CXXRecordDecl *Inst,
+                               const CXXRecordDecl *Pattern,
+                               ArrayRef<std::pair<Decl *, Decl *>> Members,
+                               const MultiLevelTemplateArgumentList &Args);
+  /// Sema::InstantiateFunctionDefinition: if a decorator gave the
+  /// specialization \p FD a body (set_body), parses it as the definition of
+  /// \p FD and returns true; false if there is none.
+  bool defineSpecializationFromSetBody(FunctionDecl *FD);
+  /// The specialization \p D of a function or variable template (also of a
+  /// member template) is used (Sema::MarkFunctionReferenced, before its
+  /// definition is instantiated; a variable template specialization when it
+  /// is named): runs the decorators written after the template-head of its
+  /// template on it, once (GCC cp_decorated_spec_used). Nothing for an
+  /// explicit specialization, which is an entity of its own.
+  void specializationUsed(Decl *D);
+  /// Sema::InstantiateVariableInitializer, for the variable \p Var (a
+  /// variable template specialization, or a static data member of a class
+  /// template specialization) instantiated from \p Pattern with \p Args: its
+  /// decorators run first if they have not run (a static data member's
+  /// initializer may be instantiated with its declaration, before the
+  /// decorators of the other members); then, if a decorator gave it an
+  /// initializer, that is parsed as \p Var's (none for an empty one) and the
+  /// result is true.
+  bool initializeSpecialization(VarDecl *Var, const VarDecl *Pattern,
+                                const MultiLevelTemplateArgumentList &Args);
+  /// Sema::InstantiateInClassInitializer: if a decorator of the member
+  /// \p Field of a class template specialization gave it a default member
+  /// initializer, parses it as \p Field's (instantiated from \p Pattern with
+  /// \p Args) and returns true.
+  bool initializeFieldSpecialization(FieldDecl *Field, const FieldDecl *Pattern,
+                                     const MultiLevelTemplateArgumentList &Args);
+  ///@}
 
   /// \name The work queue of a class
   /// At the '}' of every class, after its own decorators and before its
@@ -170,6 +235,28 @@ public:
   ///@}
 
 private:
+  /// Runs the decorators \p Items (as in TIDecorators) of the declaration
+  /// \p D on the entity \p Entity: run() for written decorators, and for
+  /// those substituted for a specialization.
+  void runDecorators(Decl *D, Decl *Entity, ArrayRef<Expr *> Items,
+                     RunContext &Ctx);
+  /// The decorators of \p A substituted with \p Args, for the specialization
+  /// \p Spec, into \p Out; false after a diagnostic.
+  bool substitute(const TIDecoratorsAttr *A, Decl *Spec,
+                  const MultiLevelTemplateArgumentList &Args,
+                  SmallVectorImpl<Expr *> &Out);
+  /// Runs the decorators \p A of a pattern, substituted with \p Args, on its
+  /// specialization \p Spec, unless they ran on it already.
+  void runOnSpecialization(const TIDecoratorsAttr *A, Decl *Spec,
+                           const MultiLevelTemplateArgumentList &Args,
+                           RunContext &Ctx);
+  /// Parses the code \p G given to the specialization \p Owner (instantiated
+  /// from \p Pattern with \p Args) at the injected position \p Pos, with
+  /// the names of the template parameters bound.
+  void parseGivenCode(const GivenCode &G, Decl *Owner, const Decl *Pattern,
+                      const MultiLevelTemplateArgumentList &Args,
+                      InjectedPosition Pos);
+
   /// What is called (GCC's modes of cp_metaclass_apply_ops).
   enum class Mode {
     /// A decorator of the declaration, on the open entity.
@@ -289,6 +376,9 @@ private:
   /// the parameter of the canonical declaration of its function (a
   /// parameter has one reflection whatever declaration it came from).
   static const Decl *givenKey(const Decl *D);
+  /// The specializations whose decorators ran (specializationUsed;
+  /// canonical).
+  llvm::SmallPtrSet<const Decl *, 8> SpecializationsRun;
   /// The bodies set by set_body and the initializers set by set_initializer
   /// (by the canonical declaration of the entity).
   llvm::DenseMap<const Decl *, GivenCode> Given;

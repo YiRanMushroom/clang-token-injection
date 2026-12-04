@@ -139,6 +139,12 @@ collectTemplateParameterLists(const Decl *D,
     } else if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
       if (FunctionTemplateDecl *FTD = FD->getDescribedFunctionTemplate())
         Lists.push_back(FTD->getTemplateParameters());
+    } else if (const auto *VPS =
+                   dyn_cast<VarTemplatePartialSpecializationDecl>(D)) {
+      Lists.push_back(VPS->getTemplateParameters());
+    } else if (const auto *VD = dyn_cast<VarDecl>(D)) {
+      if (VarTemplateDecl *VTD = VD->getDescribedVarTemplate())
+        Lists.push_back(VTD->getTemplateParameters());
     }
     if (const auto *TD = dyn_cast<TagDecl>(D))
       llvm::append_range(Lists, TD->getTemplateParameterLists());
@@ -155,9 +161,17 @@ const InjectionSite &SemaTokenInjection::InstantiationScope::getSite() {
   // A class template specialization: one frame with the template
   // parameters of the pattern and of the templates enclosing it, outside the
   // class (GCC: a block scope around the class).
-  Site.emplace();
-  Site->Context = Context;
-  Site->Loc = cast<Decl>(Context)->getLocation();
+  Site.emplace(TI.makeSpecializationSite(Pattern, Context, *TemplateArgs,
+                                         cast<Decl>(Context)->getLocation()));
+  return *Site;
+}
+
+InjectionSite SemaTokenInjection::makeSpecializationSite(
+    const Decl *Pattern, DeclContext *Context,
+    const MultiLevelTemplateArgumentList &Args, SourceLocation Loc) {
+  InjectionSite Site;
+  Site.Context = Context;
+  Site.Loc = Loc;
   InjectionSite::Frame F;
   F.IsTemplateParams = true;
   SmallVector<TemplateParameterList *, 4> Lists;
@@ -166,12 +180,22 @@ const InjectionSite &SemaTokenInjection::InstantiationScope::getSite() {
   for (TemplateParameterList *L : Lists)
     for (NamedDecl *P : *L)
       if (P->getDeclName() && Seen.insert(getDepthAndIndex(P)).second)
-        if (NamedDecl *B = TI.bindTemplateParameter(P, *TemplateArgs,
-                                                    Site->Loc))
+        if (NamedDecl *B = bindTemplateParameter(P, Args, Loc))
           F.Decls.push_back(B);
   if (!F.Decls.empty())
-    Site->Frames.push_back(std::move(F));
-  return *Site;
+    Site.Frames.push_back(std::move(F));
+  return Site;
+}
+
+bool SemaTokenInjection::injectIntoInstantiatedClass(const CXXRecordDecl *RD,
+                                                     const TokenSequence *Seq,
+                                                     SourceRange Site) {
+  for (InstantiationScope *IS = InnermostInstantiation; IS; IS = IS->Prev)
+    if (IS->Context == RD && IS->Pattern) {
+      IS->inject(/*Target=*/nullptr, Seq, Site);
+      return true;
+    }
+  return false;
 }
 
 const InjectionSite *
