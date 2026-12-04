@@ -484,12 +484,14 @@ SemaTokenInjection::reflectMacroName(SourceLocation CaretCaretLoc,
     return std::nullopt;
   // GCC: a name with more than one macro declaration, or a macro declaration
   // and other functions, is ambiguous like an overloaded function name.
-  if (!Found.isSingleResult()) {
+  // (Count the declarations: LookupResult calls a lone function template, a
+  // macro with a template-head or abbreviated parameters, overloaded.)
+  if (!llvm::hasSingleElement(Found)) {
     Diag(Found.getNameLoc(), diag::err_ti_macro_reflect_ambiguous)
         << Found.getLookupName() << Range;
     return ExprError();
   }
-  NamedDecl *D = Found.getFoundDecl()->getUnderlyingDecl();
+  NamedDecl *D = (*Found.begin())->getUnderlyingDecl();
   if (auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
     D = FTD->getTemplatedDecl();
   auto *FD = cast<FunctionDecl>(D);
