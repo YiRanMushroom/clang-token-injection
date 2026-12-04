@@ -307,10 +307,16 @@ public:
   };
 
   /// The fields of the definition data (CXXRecordDeclDefinitionBits.def), as
-  /// the property getters report their reads (CXXRecordReadObserver).
+  /// the property getters report their reads (CXXRecordReadObserver), then
+  /// the lists of the definition data, whose reads are reported with the
+  /// length of the list as the value (getDefinitionListLength).
   enum class DefinitionField : unsigned {
 #define FIELD(Name, Width, Merge) Name,
 #include "CXXRecordDeclDefinitionBits.def"
+    NumBases,
+    NumVBases,
+    NumConversions,
+    NumFriends,
   };
 
 private:
@@ -526,6 +532,21 @@ private:
   void noteDefinitionDataRead(DefinitionField F, unsigned Mask,
                               unsigned Value) const;
 
+  /// The getters of the bases, virtual bases, conversion functions and
+  /// friends report their reads through this, with the length of the list.
+  void noteDefinitionListRead(DefinitionField F) const {
+    if (LLVM_UNLIKELY(data().TrackReads))
+      noteDefinitionListReadSlow(F);
+  }
+  void noteDefinitionListReadSlow(DefinitionField F) const;
+
+public:
+  /// The length of the list \p F of the definition data (NumBases,
+  /// NumVBases, NumConversions, NumFriends), without reporting a read.
+  unsigned getDefinitionListLength(DefinitionField F) const;
+
+private:
+
   /// The template or declaration that this declaration
   /// describes or was instantiated from, respectively.
   ///
@@ -685,7 +706,10 @@ public:
   void setBases(CXXBaseSpecifier const * const *Bases, unsigned NumBases);
 
   /// Retrieves the number of base classes of this class.
-  unsigned getNumBases() const { return data().NumBases; }
+  unsigned getNumBases() const {
+    noteDefinitionListRead(DefinitionField::NumBases);
+    return data().NumBases;
+  }
 
   using base_class_range = llvm::iterator_range<base_class_iterator>;
   using base_class_const_range =
@@ -698,15 +722,24 @@ public:
     return base_class_const_range(bases_begin(), bases_end());
   }
 
-  base_class_iterator bases_begin() { return data().getBases(); }
-  base_class_const_iterator bases_begin() const { return data().getBases(); }
+  base_class_iterator bases_begin() {
+    noteDefinitionListRead(DefinitionField::NumBases);
+    return data().getBases();
+  }
+  base_class_const_iterator bases_begin() const {
+    noteDefinitionListRead(DefinitionField::NumBases);
+    return data().getBases();
+  }
   base_class_iterator bases_end() { return bases_begin() + data().NumBases; }
   base_class_const_iterator bases_end() const {
     return bases_begin() + data().NumBases;
   }
 
   /// Retrieves the number of virtual base classes of this class.
-  unsigned getNumVBases() const { return data().NumVBases; }
+  unsigned getNumVBases() const {
+    noteDefinitionListRead(DefinitionField::NumVBases);
+    return data().NumVBases;
+  }
 
   base_class_range vbases() {
     return base_class_range(vbases_begin(), vbases_end());
@@ -715,8 +748,14 @@ public:
     return base_class_const_range(vbases_begin(), vbases_end());
   }
 
-  base_class_iterator vbases_begin() { return data().getVBases(); }
-  base_class_const_iterator vbases_begin() const { return data().getVBases(); }
+  base_class_iterator vbases_begin() {
+    noteDefinitionListRead(DefinitionField::NumVBases);
+    return data().getVBases();
+  }
+  base_class_const_iterator vbases_begin() const {
+    noteDefinitionListRead(DefinitionField::NumVBases);
+    return data().getVBases();
+  }
   base_class_iterator vbases_end() { return vbases_begin() + data().NumVBases; }
   base_class_const_iterator vbases_end() const {
     return vbases_begin() + data().NumVBases;
@@ -775,6 +814,7 @@ public:
 
   /// Determines whether this record has any friends.
   bool hasFriends() const {
+    noteDefinitionListRead(DefinitionField::NumFriends);
     return data().FirstFriend.isValid();
   }
 
@@ -1218,6 +1258,7 @@ public:
   using conversion_iterator = UnresolvedSetIterator;
 
   conversion_iterator conversion_begin() const {
+    noteDefinitionListRead(DefinitionField::NumConversions);
     return data().Conversions.get(getASTContext()).begin();
   }
 

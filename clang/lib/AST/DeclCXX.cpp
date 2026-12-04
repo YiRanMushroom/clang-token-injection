@@ -202,6 +202,34 @@ void CXXRecordDecl::noteDefinitionDataRead(DefinitionField F, unsigned Mask,
   Observer->definitionDataRead(data().Definition, F, Mask, Value);
 }
 
+void CXXRecordDecl::noteDefinitionListReadSlow(DefinitionField F) const {
+  noteDefinitionDataRead(F, ~0u, getDefinitionListLength(F));
+}
+
+unsigned CXXRecordDecl::getDefinitionListLength(DefinitionField F) const {
+  const struct DefinitionData &D = data();
+  switch (F) {
+  case DefinitionField::NumBases:
+    return D.NumBases;
+  case DefinitionField::NumVBases:
+    return D.NumVBases;
+  case DefinitionField::NumConversions:
+    return D.Conversions.get(getASTContext()).size();
+  case DefinitionField::NumFriends: {
+    unsigned N = 0;
+    ExternalASTSource *Source = getParentASTContext().getExternalSource();
+    for (auto *FD = cast_or_null<FriendDecl>(D.FirstFriend.get(Source)); FD;
+         FD = FD->getNextFriend())
+      ++N;
+    return N;
+  }
+#define FIELD(Name, Width, Merge) case DefinitionField::Name:
+#include "clang/AST/CXXRecordDeclDefinitionBits.def"
+    break;
+  }
+  llvm_unreachable("not a list of the definition data");
+}
+
 CXXRecordReadObserver::~CXXRecordReadObserver() = default;
 
 namespace {
@@ -2145,6 +2173,7 @@ static void CollectVisibleConversions(ASTContext &Context,
 llvm::iterator_range<CXXRecordDecl::conversion_iterator>
 CXXRecordDecl::getVisibleConversionFunctions() const {
   ASTContext &Ctx = getASTContext();
+  noteDefinitionListRead(DefinitionField::NumConversions);
 
   ASTUnresolvedSet *Set;
   if (bases().empty()) {

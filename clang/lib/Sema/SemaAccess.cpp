@@ -21,6 +21,7 @@
 #include "clang/Sema/DelayedDiagnostic.h"
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Lookup.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/ScopeExit.h"
@@ -1133,6 +1134,11 @@ static AccessResult GetFriendKind(Sema &S, const EffectiveContext &EC,
                                   const CXXRecordDecl *Class,
                                   TemplateSpecCandidateSet *FailedTSC) {
   AccessResult OnFailure = AR_inaccessible;
+
+  // Access is checked where the name is used: a friend declared later in a
+  // class being defined does not grant it (CWG401), so this reads the
+  // friends declared so far (read tracking).
+  SemaOpenEntity::PrefixReadScope Prefix(S.OpenEntity());
 
   // Okay, check friends.
   for (FriendDecl *Friend : Class->friends()) {

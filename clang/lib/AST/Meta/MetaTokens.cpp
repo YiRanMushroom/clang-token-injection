@@ -790,6 +790,31 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
   return true;
 }
 
+/// __builtin_ti_macro_query(op): a property of the innermost macro call whose
+/// expansion is being evaluated.
+static bool evaluateMacroQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                               APValue &Result) {
+  int64_t Op = Args[0].getInt().getSExtValue();
+  if (Op != 0)
+    return failBadOperation(Ctx, Op);
+  // As for effects: refused without a note where the evaluation is not
+  // language-mandated (speculation, potential constant expression checks).
+  TokenInjectionSema *TIS = Ctx.getEffectsHost();
+  if (!TIS) {
+    if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
+      return Ctx.failUnsupported();
+    return false;
+  }
+  std::optional<int64_t> V = TIS->macroCallQuery(Op);
+  if (!V) {
+    Ctx.failHard(diag::note_ti_macro_query_outside_call)
+        << "std::meta::macro_receiver_is_arrow";
+    return false;
+  }
+  Result = Ctx.makeInt(*V);
+  return true;
+}
+
 bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
                                       ArrayRef<MetaArg> Args, APValue &Result,
                                       bool &Handled) {
@@ -803,6 +828,8 @@ bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateTokenText(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_inject:
     return evaluateInject(Ctx, Args);
+  case Builtin::BI__builtin_ti_macro_query:
+    return evaluateMacroQuery(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_token_reflection:
   case Builtin::BI__builtin_ti_token_reflection_query:
     return evaluateTokenReflection(BuiltinID, Ctx, Args, Result);

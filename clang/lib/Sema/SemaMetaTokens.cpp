@@ -115,6 +115,12 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       return false;
     Shapes.assign({S::Info});
     return true;
+  // Macro calls (MetaTokens.cpp).
+  case Builtin::BI__builtin_ti_macro_query:
+    if (Op != 0)
+      return false;
+    Shapes.clear();
+    return true;
   default:
     return false;
   }
@@ -143,6 +149,7 @@ bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
   case Builtin::BI__builtin_ti_inject:
   case Builtin::BI__builtin_ti_token_reflection:
   case Builtin::BI__builtin_ti_token_reflection_query:
+  case Builtin::BI__builtin_ti_macro_query:
     break;
   default:
     return false;

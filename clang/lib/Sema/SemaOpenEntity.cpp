@@ -66,12 +66,19 @@ public:
                           unsigned Value) override;
   void begin(const CXXRecordDecl *RD);
   void finish(const CXXRecordDecl *RD);
+  void baseLookup(const CXXRecordDecl *RD, DeclarationName Name);
+
+  /// The number of name lookups searching bases (BaseLookupScope): they
+  /// read the names, not the number of bases.
+  unsigned BaseLookups = 0;
+  /// While nonzero, a name read replaces the earlier reads of the name
+  /// without a report: their reader runs again (SemaOpenEntity::addBase).
+  unsigned Refreshing = 0;
 
 private:
-  static constexpr unsigned NumFields = 0
-#define FIELD(Name, Width, Merge) +1
-#include "clang/AST/CXXRecordDeclDefinitionBits.def"
-      ;
+  /// The bits of the definition data, then its lists.
+  static constexpr unsigned NumFields =
+      static_cast<unsigned>(CXXRecordDecl::DefinitionField::NumFriends) + 1;
   /// The reads of one field since its value last changed: the bits read and
   /// their value, and the member declared last at the first of them.
   struct Read {
@@ -79,12 +86,25 @@ private:
     unsigned Mask = 0;
     const Decl *After = nullptr;
   };
+  /// A name looked up in the bases: what the bases declare with that name
+  /// (sorted), and the member declared last at the lookup.
+  struct NameRead {
+    SmallVector<const NamedDecl *, 2> Found;
+    const Decl *After = nullptr;
+  };
   struct ClassReads {
     Read Fields[NumFields];
+    llvm::DenseMap<DeclarationName, NameRead> Names;
   };
 
+  SmallVector<const NamedDecl *, 2> findInBases(const CXXRecordDecl *RD,
+                                                DeclarationName Name);
   void report(const CXXRecordDecl *RD, unsigned Field, const Read &R,
               unsigned Now, bool AtEnd) const;
+  void reportName(const CXXRecordDecl *RD, DeclarationName Name,
+                  const NameRead &R, ArrayRef<const NamedDecl *> Now,
+                  bool AtEnd) const;
+  void noteAfter(const Decl *After) const;
 
   SemaOpenEntity &OE;
   llvm::DenseMap<const CXXRecordDecl *, std::unique_ptr<ClassReads>> Classes;
@@ -94,16 +114,31 @@ private:
 static const char *const DefinitionFieldNames[] = {
 #define FIELD(Name, Width, Merge) #Name,
 #include "clang/AST/CXXRecordDeclDefinitionBits.def"
+    "NumBases", "NumVBases", "NumConversions", "NumFriends",
 };
+static_assert(std::size(DefinitionFieldNames) ==
+                  static_cast<unsigned>(
+                      CXXRecordDecl::DefinitionField::NumFriends) +
+                      1,
+              "one name per field of the definition data");
 
+/// The current value of \p Field of the definition data of \p RD, whose
+/// bits are \p Data.
 static unsigned
-getDefinitionField(const CXXRecordDecl::DefinitionDataSnapshot &Data,
+getDefinitionField(const CXXRecordDecl *RD,
+                   const CXXRecordDecl::DefinitionDataSnapshot &Data,
                    unsigned Field) {
-  switch (static_cast<CXXRecordDecl::DefinitionField>(Field)) {
+  auto F = static_cast<CXXRecordDecl::DefinitionField>(Field);
+  switch (F) {
 #define FIELD(Name, Width, Merge)                                              \
   case CXXRecordDecl::DefinitionField::Name:                                   \
     return Data.Name;
 #include "clang/AST/CXXRecordDeclDefinitionBits.def"
+  case CXXRecordDecl::DefinitionField::NumBases:
+  case CXXRecordDecl::DefinitionField::NumVBases:
+  case CXXRecordDecl::DefinitionField::NumConversions:
+  case CXXRecordDecl::DefinitionField::NumFriends:
+    return RD->getDefinitionListLength(F);
   }
   llvm_unreachable("not a field of the definition data");
 }
@@ -116,6 +151,9 @@ void OpenReadTracker::definitionDataRead(const CXXRecordDecl *RD,
                                          CXXRecordDecl::DefinitionField F,
                                          unsigned Mask, unsigned Value) {
   if (OE.PrefixReads || !RD->isBeingDefined())
+    return;
+  if (BaseLookups && (F == CXXRecordDecl::DefinitionField::NumBases ||
+                      F == CXXRecordDecl::DefinitionField::NumVBases))
     return;
   auto I = Classes.find(RD);
   if (I == Classes.end())
@@ -140,11 +178,77 @@ void OpenReadTracker::finish(const CXXRecordDecl *RD) {
   CXXRecordDecl::DefinitionDataSnapshot Now = RD->saveDefinitionData();
   for (unsigned Field = 0; Field != NumFields; ++Field) {
     const Read &R = I->second->Fields[Field];
-    unsigned Value = getDefinitionField(Now, Field);
+    unsigned Value = getDefinitionField(RD, Now, Field);
     if ((R.Value ^ Value) & R.Mask)
       report(RD, Field, R, Value, /*AtEnd=*/true);
   }
+  for (const auto &[Name, R] : I->second->Names) {
+    SmallVector<const NamedDecl *, 2> Found = findInBases(RD, Name);
+    if (Found != R.Found)
+      reportName(RD, Name, R, Found, /*AtEnd=*/true);
+  }
   Classes.erase(I);
+}
+
+/// What the bases of \p RD, direct and indirect, declare with the name
+/// \p Name: the answer of a lookup of the name in the bases, as far as an
+/// added base can change it. The injected-class-name of a base is left out:
+/// it names the base, which the name named before it was added.
+SmallVector<const NamedDecl *, 2>
+OpenReadTracker::findInBases(const CXXRecordDecl *RD, DeclarationName Name) {
+  SmallVector<const NamedDecl *, 2> Found;
+  // RD itself is seen: with invalid circular bases (error recovery) it can
+  // be its own indirect base.
+  llvm::SmallPtrSet<const CXXRecordDecl *, 8> Seen{RD};
+  SmallVector<const CXXRecordDecl *, 8> Work{RD};
+  ++BaseLookups;
+  while (!Work.empty()) {
+    const CXXRecordDecl *C = Work.pop_back_val();
+    for (const CXXBaseSpecifier &B : C->bases()) {
+      const CXXRecordDecl *Base = B.getType()->getAsCXXRecordDecl();
+      if (!Base || !(Base = Base->getDefinition()) ||
+          !Seen.insert(Base).second)
+        continue;
+      for (const NamedDecl *D : Base->lookup(Name)) {
+        const auto *Rec = dyn_cast<CXXRecordDecl>(D);
+        if (!(Rec && Rec->isInjectedClassName()))
+          Found.push_back(D);
+      }
+      Work.push_back(Base);
+    }
+  }
+  --BaseLookups;
+  llvm::sort(Found);
+  Found.erase(llvm::unique(Found), Found.end());
+  return Found;
+}
+
+void OpenReadTracker::baseLookup(const CXXRecordDecl *RD,
+                                 DeclarationName Name) {
+  if (OE.PrefixReads || !RD->isBeingDefined())
+    return;
+  auto I = Classes.find(RD);
+  if (I == Classes.end())
+    return;
+  SmallVector<const NamedDecl *, 2> Found = findInBases(RD, Name);
+  auto [It, New] = I->second->Names.try_emplace(Name);
+  NameRead &R = It->second;
+  if (!New && Found == R.Found)
+    return;
+  if (!New && !Refreshing)
+    reportName(RD, Name, R, Found, /*AtEnd=*/false);
+  R.Found = std::move(Found);
+  R.After = nullptr;
+  for (const Decl *D : RD->decls())
+    R.After = D;
+}
+
+void SemaOpenEntity::beginBaseLookup() { ++ReadTracker->BaseLookups; }
+
+void SemaOpenEntity::endBaseLookup(const CXXRecordDecl *RD,
+                                   DeclarationName Name) {
+  --ReadTracker->BaseLookups;
+  ReadTracker->baseLookup(RD->getDefinition(), Name);
 }
 
 void OpenReadTracker::report(const CXXRecordDecl *RD, unsigned Field,
@@ -166,11 +270,44 @@ void OpenReadTracker::report(const CXXRecordDecl *RD, unsigned Field,
                    "was being defined, and is %3 %select{at a later read|at "
                    "the end of its member specification}4"))
       << Property << Class << (R.Value & R.Mask) << (Now & R.Mask) << AtEnd;
-  const auto *Injected = dyn_cast_or_null<CXXRecordDecl>(R.After);
-  if (R.After && !(Injected && Injected->isInjectedClassName()))
-    Diags.Report(R.After->getLocation(),
+  noteAfter(R.After);
+}
+
+void OpenReadTracker::noteAfter(const Decl *After) const {
+  DiagnosticsEngine &Diags = OE.getASTContext().getDiagnostics();
+  const auto *Injected = dyn_cast_or_null<CXXRecordDecl>(After);
+  if (After && !(Injected && Injected->isInjectedClassName()))
+    Diags.Report(After->getLocation(),
                  Diags.getCustomDiagID(DiagnosticsEngine::Note,
                                        "read after this member was declared"));
+}
+
+void OpenReadTracker::reportName(const CXXRecordDecl *RD, DeclarationName Name,
+                                 const NameRead &R,
+                                 ArrayRef<const NamedDecl *> Now,
+                                 bool AtEnd) const {
+  ASTContext &Ctx = OE.getASTContext();
+  DiagnosticsEngine &Diags = Ctx.getDiagnostics();
+  std::string Class;
+  llvm::raw_string_ostream OS(Class);
+  RD->getNameForDiagnostic(OS, Ctx.getPrintingPolicy(), /*Qualified=*/true);
+  Diags.Report(RD->getLocation(),
+               Diags.getCustomDiagID(
+                   DiagnosticsEngine::Error,
+                   "open read: lookup of '%0' in the bases of class '%1' "
+                   "found %2 declarations while the class was being defined, "
+                   "and finds %3 %select{at a later lookup|at the end of its "
+                   "member specification}4"))
+      << Name.getAsString() << Class << unsigned(R.Found.size())
+      << unsigned(Now.size()) << AtEnd;
+  for (const NamedDecl *D : Now)
+    if (!llvm::is_contained(R.Found, D)) {
+      Diags.Report(D->getLocation(),
+                   Diags.getCustomDiagID(DiagnosticsEngine::Note,
+                                         "now also finds this declaration"));
+      break;
+    }
+  noteAfter(R.After);
 }
 
 SemaOpenEntity::SemaOpenEntity(Sema &S) : SemaBase(S) {
@@ -382,15 +519,25 @@ bool SemaOpenEntity::addBase(OpenClass &OC, CXXBaseSpecifier *Base) {
   // keeps the other bases) and calls setBases, whose flags only accumulate;
   // they are recomputed below.
   SmallVector<CXXBaseSpecifier *, 8> All;
-  for (const CXXBaseSpecifier &B : RD->bases())
-    All.push_back(new (getASTContext()) CXXBaseSpecifier(B));
-  All.push_back(Base);
-  bool Invalid = S.AttachBaseSpecifiers(RD, All);
+  bool Invalid;
+  {
+    PrefixReadScope Prefix(*this);
+    for (const CXXBaseSpecifier &B : RD->bases())
+      All.push_back(new (getASTContext()) CXXBaseSpecifier(B));
+    All.push_back(Base);
+    Invalid = S.AttachBaseSpecifiers(RD, All);
+  }
   // Members declared before the base was added may override its virtual
   // functions. AddOverriddenMethods skips the overrides already recorded.
+  // This repeats the readers of the bases among the earlier members: their
+  // reads of the names are replaced.
+  if (ReadTracker)
+    ++ReadTracker->Refreshing;
   for (CXXMethodDecl *MD : RD->methods())
     if (!isa<CXXConstructorDecl>(MD) && !MD->isStatic())
       S.AddOverriddenMethods(RD, MD);
+  if (ReadTracker)
+    --ReadTracker->Refreshing;
   // Also clears IsParsingBaseSpecifiers.
   RD->recomputeDefinitionData(KeepAbstract);
   return !Invalid;

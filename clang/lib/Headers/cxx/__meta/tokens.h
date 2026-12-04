@@ -611,6 +611,12 @@ __interp_comma(const _Ts &...__vs __attribute__((__ti_constant_value))) {
   return __interp_list(punctuator::comma, __vs...);
 }
 
+/// In the expansion of a macro call: whether the call is written with '->'
+/// (obj->name!(...)); false for obj.name!(...) and name!(...).
+consteval bool macro_receiver_is_arrow() {
+  return __builtin_ti_macro_query(0) != 0;
+}
+
 /// Concatenation with a delimiter between the pieces that are not empty.
 class list_builder {
   token_sequence __delim_;
