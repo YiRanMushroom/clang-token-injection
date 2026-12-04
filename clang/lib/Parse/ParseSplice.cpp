@@ -127,8 +127,24 @@ ExprResult Parser::ParseCXXSpliceAsExpr(SourceLocation TemplateKWLoc,
   ConsumeAnnotationToken();
   if (!Splice)
     return ExprError();
-  return Actions.Reflection().ActOnCXXSpliceExpr(TemplateKWLoc, Splice,
-                                                 AllowMemberReference);
+  SpliceCallForm CallForm = Tok.is(tok::l_paren)   ? SpliceCallForm::Parens
+                            : Tok.is(tok::l_brace) ? SpliceCallForm::Braces
+                                                   : SpliceCallForm::None;
+  ExprResult E = Actions.Reflection().ActOnCXXSpliceExpr(
+      TemplateKWLoc, Splice, AllowMemberReference, CallForm);
+  // X5 (-fsplice-ctor-dtor): '[: c :]{args}' is list-initialization by the
+  // constructor c; a brace counts only after a splice known to designate one
+  // (as GCC).
+  if (E.isUsable() && CallForm == SpliceCallForm::Braces &&
+      SemaReflection::getSplicedConstructor(E.get())) {
+    ExprResult List = ParseBraceInitializer();
+    if (List.isInvalid())
+      return ExprError();
+    Expr *ListExpr = List.get();
+    return Actions.Reflection().BuildSplicedConstructorCall(
+        E.get(), ListExpr->getBeginLoc(), ListExpr, ListExpr->getEndLoc());
+  }
+  return E;
 }
 
 ExprResult Parser::ParseCXXMemberSpliceExpr(Expr *Base, SourceLocation OpLoc,
@@ -151,6 +167,7 @@ ExprResult Parser::ParseCXXMemberSpliceExpr(Expr *Base, SourceLocation OpLoc,
   ConsumeAnnotationToken();
   if (!Splice || !Base)
     return ExprError();
-  return Actions.Reflection().ActOnMemberSpliceExpr(Base, OpLoc, IsArrow,
-                                                    TemplateKWLoc, Splice);
+  return Actions.Reflection().ActOnMemberSpliceExpr(
+      Base, OpLoc, IsArrow, TemplateKWLoc, Splice,
+      Tok.is(tok::l_paren) ? SpliceCallForm::Parens : SpliceCallForm::None);
 }

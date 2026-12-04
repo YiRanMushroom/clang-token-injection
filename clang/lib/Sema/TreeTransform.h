@@ -713,6 +713,14 @@ public:
   /// Transforms a C++26 splice-specifier: its operand (in a constant-evaluated
   /// context) and its template arguments. Returns null on error.
   SpliceSpecifier *TransformSpliceSpecifier(SpliceSpecifier *Splice);
+  /// A construction by the constructor a splice designated
+  /// (CXXConstructExpr::isConstructorSpliced): built again with that
+  /// constructor, never by overload resolution among all of them.
+  ExprResult TransformSplicedConstructExpr(CXXConstructExpr *E);
+  /// 'new [: r :](args)', 'new [: r :][n]' whose dependent splice (in the
+  /// position of the type) designates the constructor in \p Splice.
+  ExprResult TransformSplicedConstructorNew(CXXNewExpr *E,
+                                            SpliceSpecifier *Splice);
 
   bool TransformTemplateArguments(const TemplateArgumentLoc *Inputs,
                                   unsigned NumInputs,
@@ -4587,6 +4595,10 @@ ExprResult TreeTransform<Derived>::TransformInitializer(Expr *Init,
   // the initializer is already the right type.
   CXXConstructExpr *Construct = dyn_cast<CXXConstructExpr>(Init);
   if (!NotCopyInit && !(Construct && Construct->isListInitialization()))
+    return getDerived().TransformExpr(Init);
+
+  // A construction by a constructor splice keeps its constructor.
+  if (Construct && Construct->isConstructorSpliced())
     return getDerived().TransformExpr(Init);
 
   // Revert value-initialization back to empty parens.
@@ -14014,7 +14026,8 @@ ExprResult TreeTransform<Derived>::TransformCXXSpliceExpr(CXXSpliceExpr *E) {
   if (!Splice)
     return ExprError();
   return getSema().Reflection().BuildCXXSpliceExpr(
-      E->getTemplateKWLoc(), Splice, E->allowMemberReference());
+      E->getTemplateKWLoc(), Splice, E->allowMemberReference(),
+      E->getCallForm());
 }
 
 template <typename Derived>
@@ -14028,7 +14041,91 @@ ExprResult TreeTransform<Derived>::TransformCXXMemberSpliceExpr(
     return ExprError();
   return getSema().Reflection().BuildMemberSpliceExpr(
       Base.get(), E->getOperatorLoc(), E->isArrow(), E->getTemplateKWLoc(),
-      Splice);
+      Splice, E->getCallForm());
+}
+
+template <typename Derived>
+ExprResult
+TreeTransform<Derived>::TransformSplicedConstructExpr(CXXConstructExpr *E) {
+  QualType T = getDerived().TransformType(E->getType());
+  if (T.isNull())
+    return ExprError();
+  auto *Constructor = cast_or_null<CXXConstructorDecl>(
+      getDerived().TransformDecl(E->getBeginLoc(), E->getConstructor()));
+  if (!Constructor)
+    return ExprError();
+
+  // The arguments as written: a braced list is rebuilt as one.
+  bool ArgumentChanged = false;
+  SmallVector<Expr *, 8> Args;
+  if (E->isStdInitListInitialization()) {
+    ExprResult List = getDerived().TransformInitializer(E->getArg(0), true);
+    if (List.isInvalid())
+      return ExprError();
+    Args.push_back(List.get());
+    ArgumentChanged = true;
+  } else {
+    EnterExpressionEvaluationContext Context(
+        getSema(), EnterExpressionEvaluationContext::InitList,
+        E->isListInitialization());
+    if (getDerived().TransformExprs(E->getArgs(), E->getNumArgs(), true, Args,
+                                    &ArgumentChanged))
+      return ExprError();
+  }
+
+  if (!getDerived().AlwaysRebuild() && T == E->getType() &&
+      Constructor == E->getConstructor() && !ArgumentChanged) {
+    SemaRef.MarkFunctionReferenced(E->getBeginLoc(), Constructor);
+    if (isa<CXXTemporaryObjectExpr>(E))
+      return SemaRef.MaybeBindToTemporary(E);
+    return E;
+  }
+
+  if (E->isListInitialization() && !E->isStdInitListInitialization()) {
+    ExprResult List =
+        getDerived().RebuildInitList(E->getParenOrBraceRange().getBegin(),
+                                     Args, E->getParenOrBraceRange().getEnd(),
+                                     /*IsExplicit=*/true);
+    if (List.isInvalid())
+      return ExprError();
+    Args = {List.get()};
+  }
+  return getSema().Reflection().RebuildSplicedConstruction(E, Constructor,
+                                                           Args);
+}
+
+template <typename Derived>
+ExprResult TreeTransform<Derived>::TransformSplicedConstructorNew(
+    CXXNewExpr *E, SpliceSpecifier *Splice) {
+  ExprResult ArraySize;
+  if (std::optional<Expr *> OldArraySize = E->getArraySize();
+      OldArraySize && *OldArraySize) {
+    ArraySize = getDerived().TransformExpr(*OldArraySize);
+    if (ArraySize.isInvalid())
+      return ExprError();
+  }
+  SmallVector<Expr *, 8> PlacementArgs;
+  if (getDerived().TransformExprs(E->getPlacementArgs(),
+                                  E->getNumPlacementArgs(), true,
+                                  PlacementArgs))
+    return ExprError();
+  ExprResult Init;
+  if (E->getInitializer() &&
+      E->getInitializationStyle() != CXXNewInitializationStyle::None) {
+    Init = getDerived().TransformInitializer(E->getInitializer(), true);
+    if (Init.isInvalid())
+      return ExprError();
+    // A single expression in parentheses comes back as itself.
+    if (Expr *Single = Init.get();
+        Single && !isa<ParenListExpr, InitListExpr>(Single))
+      Init = getDerived().RebuildParenListExpr(
+          E->getDirectInitRange().getBegin(), Single,
+          E->getDirectInitRange().getEnd());
+  }
+  return getSema().Reflection().BuildSplicedConstructorNew(
+      E->getSourceRange(), E->isGlobalNew(), /*FIXME:*/ E->getBeginLoc(),
+      PlacementArgs, /*FIXME:*/ E->getBeginLoc(), Splice, ArraySize.get(),
+      E->isArray(), Init.get());
 }
 
 template <typename Derived>
@@ -15787,6 +15884,20 @@ TreeTransform<Derived>::TransformCXXScalarValueInitExpr(
 template<typename Derived>
 ExprResult
 TreeTransform<Derived>::TransformCXXNewExpr(CXXNewExpr *E) {
+  // X5: a dependent splice in the position of the type may designate a
+  // constructor ('new [: r :](args)', 'new [: r :][n]').
+  if (getSema().getLangOpts().SpliceCtorDtor)
+    if (const auto *RST = dyn_cast<ReflectionSpliceType>(
+            E->getAllocatedType().getTypePtr());
+        RST && !RST->isSugared()) {
+      SpliceSpecifier *Splice =
+          getDerived().TransformSpliceSpecifier(RST->getSplice());
+      if (!Splice)
+        return ExprError();
+      if (getSema().Reflection().designatesConstructor(Splice))
+        return getDerived().TransformSplicedConstructorNew(E, Splice);
+    }
+
   // Transform the type that we're allocating
   TypeSourceInfo *AllocTypeInfo =
       getDerived().TransformTypeWithDeducedTST(E->getAllocatedTypeSourceInfo());
@@ -15816,10 +15927,13 @@ TreeTransform<Derived>::TransformCXXNewExpr(CXXNewExpr *E) {
   // Transform the initializer (if any). Without a written one, the object is
   // default-initialized again (the stored initializer is implicit: a default
   // constructor call, or zero-initialization of a std::meta::info).
+  // An initialization by a constructor splice ('new [: c :][n]') is kept.
   Expr *OldInit = E->getInitializer();
   ExprResult NewInit;
+  auto *SplicedInit = dyn_cast_or_null<CXXConstructExpr>(OldInit);
   if (OldInit &&
-      E->getInitializationStyle() != CXXNewInitializationStyle::None)
+      (E->getInitializationStyle() != CXXNewInitializationStyle::None ||
+       (SplicedInit && SplicedInit->isConstructorSpliced())))
     NewInit = getDerived().TransformInitializer(OldInit, true);
   if (NewInit.isInvalid())
     return ExprError();
@@ -16568,6 +16682,9 @@ ExprResult TreeTransform<Derived>::TransformDependentScopeDeclRefExpr(
 template<typename Derived>
 ExprResult
 TreeTransform<Derived>::TransformCXXConstructExpr(CXXConstructExpr *E) {
+  if (E->isConstructorSpliced())
+    return getDerived().TransformSplicedConstructExpr(E);
+
   // CXXConstructExprs other than for list-initialization and
   // CXXTemporaryObjectExpr are always implicit, so when we have
   // a 1-argument construction we just transform that argument.
@@ -16672,6 +16789,9 @@ template<typename Derived>
 ExprResult
 TreeTransform<Derived>::TransformCXXTemporaryObjectExpr(
                                                     CXXTemporaryObjectExpr *E) {
+  if (E->isConstructorSpliced())
+    return getDerived().TransformSplicedConstructExpr(E);
+
   TypeSourceInfo *T =
       getDerived().TransformTypeWithDeducedTST(E->getTypeSourceInfo());
   if (!T)

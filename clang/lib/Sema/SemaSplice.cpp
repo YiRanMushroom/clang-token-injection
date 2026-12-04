@@ -35,6 +35,7 @@
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
+#include "clang/Sema/Initialization.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/MandatedEvaluation.h"
@@ -283,25 +284,28 @@ static void makeClassScope(Sema &S, const Decl *D, SourceLocation Loc,
 
 ExprResult SemaReflection::ActOnCXXSpliceExpr(SourceLocation TemplateKWLoc,
                                               SpliceSpecifier *Splice,
-                                              bool AllowMemberReference) {
-  return BuildCXXSpliceExpr(TemplateKWLoc, Splice, AllowMemberReference);
+                                              bool AllowMemberReference,
+                                              SpliceCallForm CallForm) {
+  return BuildCXXSpliceExpr(TemplateKWLoc, Splice, AllowMemberReference,
+                            CallForm);
 }
 
 // A non-dependent splice is kept as a transparent node around the expression
 // it designates (splice-node-decision.md, "Refined design").
 ExprResult SemaReflection::BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
                                               SpliceSpecifier *Splice,
-                                              bool AllowMemberReference) {
+                                              bool AllowMemberReference,
+                                              SpliceCallForm CallForm) {
   ASTContext &Ctx = getASTContext();
   if (Splice->isDependent())
     return CXXSpliceExpr::Create(Ctx, TemplateKWLoc, Splice,
-                                 AllowMemberReference);
-  ExprResult Semantic =
-      buildSpliceSemantic(TemplateKWLoc, Splice, AllowMemberReference);
+                                 AllowMemberReference, CallForm);
+  ExprResult Semantic = buildSpliceSemantic(TemplateKWLoc, Splice,
+                                            AllowMemberReference, CallForm);
   if (Semantic.isInvalid())
     return ExprError();
   return CXXSpliceExpr::Create(Ctx, TemplateKWLoc, Splice,
-                               AllowMemberReference, Semantic.get());
+                               AllowMemberReference, CallForm, Semantic.get());
 }
 
 Expr *SemaReflection::RebuildSplice(CXXSpliceBaseExpr *E, Expr *Semantic) {
@@ -311,11 +315,13 @@ Expr *SemaReflection::RebuildSplice(CXXSpliceBaseExpr *E, Expr *Semantic) {
                ? CXXSpliceExpr::CreateSynthetic(Ctx, Semantic)
                : CXXSpliceExpr::Create(Ctx, SE->getTemplateKWLoc(),
                                        SE->getSplice(),
-                                       SE->allowMemberReference(), Semantic);
+                                       SE->allowMemberReference(),
+                                       SE->getCallForm(), Semantic);
   auto *ME = cast<CXXMemberSpliceExpr>(E);
   return CXXMemberSpliceExpr::Create(Ctx, ME->getBase(), ME->getOperatorLoc(),
                                      ME->isArrow(), ME->getTemplateKWLoc(),
-                                     ME->getSplice(), Semantic);
+                                     ME->getSplice(), ME->getCallForm(),
+                                     Semantic);
 }
 
 bool SemaReflection::canWriteSplice() const {
@@ -342,9 +348,24 @@ ExprResult SemaReflection::ActOnSpliceWrapStress(ExprResult E,
   return CXXSpliceExpr::CreateSynthetic(getASTContext(), E.get());
 }
 
+/// The constructor or destructor that \p R designates, or the one a
+/// constructor template designated by \p R declares; null otherwise.
+static CXXMethodDecl *designatedCDtor(ReflectionValue R) {
+  const Decl *D = nullptr;
+  if (R.isDeclaration())
+    D = R.castAsDeclaration();
+  else if (R.isTemplate())
+    if (const TemplateDecl *TD = R.castAsTemplate().getAsTemplateDecl())
+      D = TD->getTemplatedDecl();
+  if (!isa_and_present<CXXConstructorDecl, CXXDestructorDecl>(D))
+    return nullptr;
+  return const_cast<CXXMethodDecl *>(cast<CXXMethodDecl>(D));
+}
+
 ExprResult SemaReflection::buildSpliceSemantic(SourceLocation TemplateKWLoc,
                                                SpliceSpecifier *Splice,
-                                               bool AllowMemberReference) {
+                                               bool AllowMemberReference,
+                                               SpliceCallForm CallForm) {
   ASTContext &Ctx = getASTContext();
   ReflectionValue R;
   if (!evaluateSpliceOperand(Splice, R))
@@ -357,6 +378,47 @@ ExprResult SemaReflection::buildSpliceSemantic(SourceLocation TemplateKWLoc,
     Diag(Loc, diag::err_splice_template_requires_template)
         << Splice->isSpecialization() << Range;
     return ExprError();
+  }
+
+  // X5 (-fsplice-ctor-dtor): a constructor (template) only as the callee of
+  // '[: c :](args)' or '[: c :]{args}'; a destructor only as the member of
+  // 'obj.[: d :]()' (buildMemberSpliceSemantic). The semantic form of a
+  // constructor splice is the lookup of that one declaration, which
+  // BuildSplicedConstructorCall consumes.
+  if (CXXMethodDecl *M = designatedCDtor(R)) {
+    NamedDecl *Designated = M;
+    if (R.isTemplate())
+      Designated = R.castAsTemplate().getAsTemplateDecl();
+    if (!getLangOpts().SpliceCtorDtor) {
+      Diag(Loc, diag::err_splice_cdtor_disabled) << Designated << Range;
+      return ExprError();
+    }
+    if (isa<CXXDestructorDecl>(M)) {
+      Diag(Loc, diag::err_splice_dtor_use) << 0 << Designated << Range;
+      return ExprError();
+    }
+    if (CallForm == SpliceCallForm::None) {
+      Diag(Loc, diag::err_splice_ctor_use)
+          << (AllowMemberReference ? 1 : 0) << Designated << Range;
+      return ExprError();
+    }
+    if (R.isTemplate() && TemplateKWLoc.isInvalid() &&
+        Splice->isSpecialization() &&
+        !checkMissingTemplateKeyword(SemaRef, Splice,
+                                     cast<TemplateDecl>(Designated)))
+      return ExprError();
+    TemplateArgumentListInfo Args(Splice->getLAngleLoc(),
+                                  Splice->getRAngleLoc());
+    for (const TemplateArgumentLoc &Arg : Splice->template_arguments())
+      Args.addArgument(Arg);
+    UnresolvedSet<1> Set;
+    Set.addDecl(Designated, AS_public);
+    return UnresolvedLookupExpr::Create(
+        Ctx, /*NamingClass=*/M->getParent(), NestedNameSpecifierLoc(),
+        TemplateKWLoc, DeclarationNameInfo(M->getDeclName(), Loc),
+        /*RequiresADL=*/false, Splice->isSpecialization() ? &Args : nullptr,
+        Set.begin(), Set.end(), /*KnownDependent=*/false,
+        /*KnownInstantiationDependent=*/false);
   }
 
   switch (R.getKind()) {
@@ -506,34 +568,39 @@ ExprResult SemaReflection::ActOnMemberSpliceExpr(Expr *Base,
                                                  SourceLocation OpLoc,
                                                  bool IsArrow,
                                                  SourceLocation TemplateKWLoc,
-                                                 SpliceSpecifier *Splice) {
+                                                 SpliceSpecifier *Splice,
+                                                 SpliceCallForm CallForm) {
   // '->' on a class without operator->: ActOnStartCXXMemberReference has
   // diagnosed it and recovers as '.'.
   if (IsArrow && !Base->isTypeDependent() && Base->getType()->isRecordType())
     IsArrow = false;
-  return BuildMemberSpliceExpr(Base, OpLoc, IsArrow, TemplateKWLoc, Splice);
+  return BuildMemberSpliceExpr(Base, OpLoc, IsArrow, TemplateKWLoc, Splice,
+                               CallForm);
 }
 
 ExprResult SemaReflection::BuildMemberSpliceExpr(Expr *Base,
                                                  SourceLocation OpLoc,
                                                  bool IsArrow,
                                                  SourceLocation TemplateKWLoc,
-                                                 SpliceSpecifier *Splice) {
+                                                 SpliceSpecifier *Splice,
+                                                 SpliceCallForm CallForm) {
   ASTContext &Ctx = getASTContext();
   if (Base->isTypeDependent() || Splice->isDependent())
     return CXXMemberSpliceExpr::Create(Ctx, Base, OpLoc, IsArrow,
-                                       TemplateKWLoc, Splice);
-  ExprResult Semantic =
-      buildMemberSpliceSemantic(Base, OpLoc, IsArrow, TemplateKWLoc, Splice);
+                                       TemplateKWLoc, Splice, CallForm);
+  ExprResult Semantic = buildMemberSpliceSemantic(Base, OpLoc, IsArrow,
+                                                  TemplateKWLoc, Splice,
+                                                  CallForm);
   if (Semantic.isInvalid())
     return ExprError();
   return CXXMemberSpliceExpr::Create(Ctx, Base, OpLoc, IsArrow, TemplateKWLoc,
-                                     Splice, Semantic.get());
+                                     Splice, CallForm, Semantic.get());
 }
 
 ExprResult SemaReflection::buildMemberSpliceSemantic(
     Expr *Base, SourceLocation OpLoc, bool IsArrow,
-    SourceLocation TemplateKWLoc, SpliceSpecifier *Splice) {
+    SourceLocation TemplateKWLoc, SpliceSpecifier *Splice,
+    SpliceCallForm CallForm) {
   ReflectionValue R;
   if (!evaluateSpliceOperand(Splice, R))
     return ExprError();
@@ -576,6 +643,24 @@ ExprResult SemaReflection::buildMemberSpliceSemantic(
     Diag(Loc, diag::err_member_splice_not_member)
         << ("a " + kindName(R) + " reflection").str() << Range;
     return ExprError();
+  }
+  // X5 (-fsplice-ctor-dtor): only 'obj.[: d :]()' for a destructor d.
+  if (CXXMethodDecl *M = designatedCDtor(R)) {
+    unsigned Error = 0;
+    if (!getLangOpts().SpliceCtorDtor)
+      Error = diag::err_splice_cdtor_disabled;
+    else if (isa<CXXConstructorDecl>(M) || CallForm == SpliceCallForm::None)
+      Error = isa<CXXConstructorDecl>(M) ? diag::err_splice_ctor_use
+                                         : diag::err_splice_dtor_use;
+    if (Error == diag::err_splice_cdtor_disabled) {
+      Diag(Loc, Error) << Member << Range;
+      return ExprError();
+    }
+    if (Error) {
+      Diag(Loc, Error) << (isa<CXXConstructorDecl>(M) ? 2 : 1) << Member
+                       << Range;
+      return ExprError();
+    }
   }
   if (!BaseSpec) {
     MemberRD =
@@ -869,4 +954,213 @@ SemaReflection::BuildSpliceTemplateArgument(SpliceSpecifier *Splice) {
   }
   Diag(Loc, diag::err_splice_template_argument) << Range;
   return TemplateName();
+}
+
+//===----------------------------------------------------------------------===//
+// X5 constructor splices (-fsplice-ctor-dtor)
+//===----------------------------------------------------------------------===//
+
+UnresolvedLookupExpr *SemaReflection::getSplicedConstructor(const Expr *E) {
+  const auto *SE = dyn_cast<CXXSpliceExpr>(E);
+  if (!SE || !SE->isResolved())
+    return nullptr;
+  auto *ULE = dyn_cast<UnresolvedLookupExpr>(SE->getSemanticExpr());
+  if (!ULE || ULE->getNumDecls() != 1)
+    return nullptr;
+  const NamedDecl *D = (*ULE->decls_begin())->getUnderlyingDecl();
+  if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+    D = FTD->getTemplatedDecl();
+  return isa<CXXConstructorDecl>(D) ? ULE : nullptr;
+}
+
+bool SemaReflection::designatesConstructor(const SpliceSpecifier *Splice) {
+  // Template arguments may be dependent ('new [: c :]<T>(args)').
+  Expr *Operand = Splice->getOperand();
+  if (!getLangOpts().SpliceCtorDtor || Operand->isTypeDependent() ||
+      Operand->isValueDependent())
+    return false;
+  sema::MandatedEvaluationOptions Opts;
+  Opts.KeepEffects = false;
+  sema::MandatedEvaluation Eval = sema::evaluateMandated(
+      SemaRef, Operand, ConstantExprKind::Normal, Opts);
+  if (!Eval.isConstant() || !Eval.Val.isReflection())
+    return false;
+  return isa_and_present<CXXConstructorDecl>(
+      designatedCDtor(Eval.Val.getReflection()));
+}
+
+/// The constructor (template) and explicit template arguments of the
+/// resolved constructor splice \p ULE.
+static NamedDecl *splicedConstructor(UnresolvedLookupExpr *ULE,
+                                     TemplateArgumentListInfo &ExplicitArgs) {
+  if (ULE->hasExplicitTemplateArgs())
+    ULE->copyTemplateArgumentsInto(ExplicitArgs);
+  return (*ULE->decls_begin())->getUnderlyingDecl();
+}
+
+static CXXRecordDecl *classOfConstructor(NamedDecl *Ctor) {
+  return cast<CXXConstructorDecl>(Ctor->getAsFunction())->getParent();
+}
+
+ExprResult SemaReflection::BuildSplicedConstructorCall(
+    Expr *Callee, SourceLocation LParenLoc, MultiExprArg Args,
+    SourceLocation RParenLoc) {
+  ASTContext &Ctx = getASTContext();
+  UnresolvedLookupExpr *ULE = getSplicedConstructor(Callee);
+  assert(ULE && "not a constructor splice");
+  // Built again from the call when the arguments are known.
+  if (Expr::hasAnyTypeDependentArguments(Args))
+    return CallExpr::Create(Ctx, Callee, Args, Ctx.DependentTy, VK_PRValue,
+                            RParenLoc, SemaRef.CurFPFeatureOverrides());
+  TemplateArgumentListInfo ExplicitArgs;
+  NamedDecl *Ctor = splicedConstructor(ULE, ExplicitArgs);
+  QualType T = Ctx.getCanonicalTagType(classOfConstructor(Ctor));
+  bool Braces =
+      cast<CXXSpliceExpr>(Callee)->getCallForm() == SpliceCallForm::Braces;
+  return BuildSplicedConstruction(
+      Ctor, ULE->hasExplicitTemplateArgs() ? &ExplicitArgs : nullptr, T,
+      Callee->getBeginLoc(), SourceRange(LParenLoc, RParenLoc), Args, Braces);
+}
+
+// As GCC (build_spliced_ctor_call): direct-initialization of a prvalue by
+// that constructor alone. Overload resolution has the one candidate
+// (deduction for a template), access is not checked, explicit constructors
+// may be used, and '()' value-initializes, so that an implicit or defaulted
+// default constructor zero-initializes first as T() does. A braced list is
+// list-initialization with that constructor (an initializer-list
+// constructor takes the list, any other one its elements, narrowing is
+// ill-formed); an empty list, or a list for an aggregate class, gives its
+// elements as plain arguments. All of it is InitializationSequence with a
+// designated constructor (InitializationKind::withDesignatedConstructor).
+ExprResult SemaReflection::BuildSplicedConstruction(
+    NamedDecl *Ctor, TemplateArgumentListInfo *ExplicitArgs, QualType T,
+    SourceLocation Loc, SourceRange ParenOrBraceRange, MultiExprArg Args,
+    bool ListInit) {
+  ASTContext &Ctx = getASTContext();
+  QualType ClassTy = Ctx.getBaseElementType(T);
+  if (SemaRef.RequireCompleteType(Loc, ClassTy,
+                                  diag::err_incomplete_type) ||
+      SemaRef.RequireNonAbstractType(Loc, ClassTy,
+                                     diag::err_allocation_of_abstract_type))
+    return ExprError();
+  if (ListInit) {
+    auto *ILE = cast<InitListExpr>(Args[0]);
+    if (ILE->getNumInits() == 0 || ClassTy->isAggregateType()) {
+      Args = MultiExprArg(ILE->getInits(), ILE->getNumInits());
+      ParenOrBraceRange = SourceRange(ILE->getLBraceLoc(), ILE->getRBraceLoc());
+      ListInit = false;
+    }
+  }
+  InitializedEntity Entity =
+      T->isArrayType()
+          ? InitializedEntity::InitializeNew(
+                Loc, T, InitializedEntity::NewArrayKind::UnknownLength)
+          : InitializedEntity::InitializeTemporary(
+                Ctx, Ctx.getTrivialTypeSourceInfo(T, Loc));
+  SourceLocation L = ParenOrBraceRange.getBegin(),
+                 R = ParenOrBraceRange.getEnd();
+  InitializationKind Kind =
+      (ListInit       ? InitializationKind::CreateDirectList(Loc, L, R)
+       : Args.empty() ? InitializationKind::CreateValue(Loc, L, R)
+                      : InitializationKind::CreateDirect(Loc, L, R))
+          .withDesignatedConstructor(Ctor, ExplicitArgs);
+  InitializationSequence Seq(SemaRef, Entity, Kind, Args);
+  return Seq.Perform(SemaRef, Entity, Kind, Args);
+}
+
+ExprResult SemaReflection::RebuildSplicedConstruction(CXXConstructExpr *E,
+                                                      CXXConstructorDecl *Ctor,
+                                                      MultiExprArg Args) {
+  return BuildSplicedConstruction(Ctor, /*ExplicitArgs=*/nullptr, E->getType(),
+                                  E->getLocation(), E->getParenOrBraceRange(),
+                                  Args, E->isListInitialization());
+}
+
+// As GCC (build_new_spliced_ctor): 'new [: c :](args)' is 'new C(prvalue)',
+// the prvalue being '[: c :](args)', so the object is initialized in place
+// by that constructor; the allocation function is chosen as for 'new C'.
+// 'new [: c :][n]' initializes every element as '[: c :]()' does, and needs
+// a constructor without parameters (user decision: not one whose parameters
+// all have default arguments).
+ExprResult SemaReflection::BuildSplicedConstructorNew(
+    SourceRange Range, bool UseGlobal, SourceLocation PlacementLParen,
+    MultiExprArg PlacementArgs, SourceLocation PlacementRParen,
+    SpliceSpecifier *Splice, Expr *ArraySize, bool IsArray,
+    Expr *Initializer) {
+  ASTContext &Ctx = getASTContext();
+  // Dependent template arguments: the splice stays in the position of the
+  // type, and instantiation comes back here (TransformCXXNewExpr).
+  if (Splice->isDependent()) {
+    QualType T = Ctx.getReflectionSpliceType(Splice, QualType());
+    TypeLocBuilder TLB;
+    TLB.push<ReflectionSpliceTypeLoc>(T).setTypenameKWLoc(SourceLocation());
+    SourceRange DirectInitRange;
+    if (auto *PLE = dyn_cast_or_null<ParenListExpr>(Initializer))
+      DirectInitRange = SourceRange(PLE->getLParenLoc(), PLE->getRParenLoc());
+    return SemaRef.BuildCXXNew(
+        Range, UseGlobal, PlacementLParen, PlacementArgs, PlacementRParen,
+        SourceRange(), T, TLB.getTypeSourceInfo(Ctx, T),
+        IsArray ? std::optional<Expr *>(ArraySize) : std::nullopt,
+        DirectInitRange, Initializer);
+  }
+  SpliceCallForm Form = isa_and_present<InitListExpr>(Initializer)
+                            ? SpliceCallForm::Braces
+                        : Initializer || IsArray ? SpliceCallForm::Parens
+                                                 : SpliceCallForm::None;
+  // In a new-expression a template argument list after the splice needs no
+  // 'template' (as GCC): the splice is built as if it were written.
+  ExprResult Callee = BuildCXXSpliceExpr(
+      Splice->isSpecialization() ? Splice->getBeginLoc() : SourceLocation(),
+      Splice, /*AllowMemberReference=*/false, Form);
+  if (Callee.isInvalid())
+    return ExprError();
+  UnresolvedLookupExpr *ULE = getSplicedConstructor(Callee.get());
+  assert(ULE && "not a constructor splice");
+  TemplateArgumentListInfo ExplicitArgs;
+  NamedDecl *Ctor = splicedConstructor(ULE, ExplicitArgs);
+  SourceLocation Loc = Splice->getBeginLoc();
+  if (isa<FunctionTemplateDecl>(Ctor) && !ULE->hasExplicitTemplateArgs()) {
+    Diag(Loc, diag::err_splice_ctor_new) << 0 << Ctor << Splice->getSourceRange();
+    return ExprError();
+  }
+  QualType T = Ctx.getCanonicalTagType(classOfConstructor(Ctor));
+  TypeSourceInfo *TSI = Ctx.getTrivialTypeSourceInfo(T, Loc);
+
+  if (IsArray) {
+    if (Initializer || Ctor->getAsFunction()->getNumParams() != 0) {
+      Diag(Loc, diag::err_splice_ctor_new)
+          << (Initializer ? 1 : 2) << Ctor << Splice->getSourceRange();
+      return ExprError();
+    }
+    ExprResult Init = BuildSplicedConstruction(
+        Ctor, nullptr, Ctx.getIncompleteArrayType(T, ArraySizeModifier::Normal, 0),
+        Loc, SourceRange(), {}, /*ListInit=*/false);
+    if (Init.isInvalid())
+      return ExprError();
+    return SemaRef.BuildCXXNew(Range, UseGlobal, PlacementLParen,
+                               PlacementArgs, PlacementRParen, SourceRange(),
+                               T, TSI, std::optional<Expr *>(ArraySize),
+                               SourceRange(), Init.get());
+  }
+
+  SourceRange InitRange;
+  MultiExprArg Args;
+  if (auto *PLE = dyn_cast<ParenListExpr>(Initializer)) {
+    InitRange = SourceRange(PLE->getLParenLoc(), PLE->getRParenLoc());
+    Args = MultiExprArg(PLE->getExprs(), PLE->getNumExprs());
+  } else {
+    auto *ILE = cast<InitListExpr>(Initializer);
+    InitRange = SourceRange(ILE->getLBraceLoc(), ILE->getRBraceLoc());
+    Args = MultiExprArg(&Initializer, 1);
+  }
+  ExprResult Obj = BuildSplicedConstructorCall(Callee.get(), InitRange.getBegin(),
+                                               Args, InitRange.getEnd());
+  if (Obj.isInvalid())
+    return ExprError();
+  Expr *ObjExpr = Obj.get();
+  return SemaRef.BuildCXXNew(
+      Range, UseGlobal, PlacementLParen, PlacementArgs, PlacementRParen,
+      SourceRange(), T, TSI, std::nullopt, InitRange,
+      ParenListExpr::Create(Ctx, InitRange.getBegin(), ObjExpr,
+                            InitRange.getEnd()));
 }

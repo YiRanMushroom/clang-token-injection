@@ -8736,6 +8736,21 @@ def err_member_splice_not_member : Error<
   "splice in a member access must designate a member of a class, not %0">;
 def err_member_splice_not_derived : Error<
   "%0 is not a member of %1 or of one of its base classes">;
+// X5 constructor and destructor splices (-fsplice-ctor-dtor).
+def err_splice_cdtor_disabled : Error<
+  "cannot use constructor or destructor %0 in a splice expression">;
+def err_splice_ctor_use : Error<
+  "%select{splice of constructor %1 must be followed by an argument list|"
+  "cannot take the address of constructor %1|"
+  "cannot use constructor %1 in a class member access}0">;
+def err_splice_dtor_use : Error<
+  "%select{splice of destructor %1 must be the member name of a class member "
+  "access call|splice of destructor %1 must be followed by '()'}0">;
+def err_splice_ctor_new : Error<
+  "%select{splice of constructor template %1 in a new-expression needs "
+  "template arguments|constructor splice in an array new-expression cannot "
+  "have an initializer|constructor splice in an array new-expression must "
+  "name a constructor without parameters}0">;
 def err_base_splice_not_derived : Error<
   "splice designates a direct base class of %0, but %1 is not derived from %0">;
 def err_splice_type_kind : Error<

@@ -1883,6 +1883,8 @@ void TextNodeDumper::VisitCXXConstructExpr(const CXXConstructExpr *Node) {
     OS << " zeroing";
   if (Node->isImmediateEscalating())
     OS << " immediate-escalating";
+  if (Node->isConstructorSpliced())
+    OS << " spliced";
 }
 
 void TextNodeDumper::VisitCXXBindTemporaryExpr(

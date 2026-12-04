@@ -665,6 +665,12 @@ private:
   /// The source locations involved in the initialization.
   SourceLocation Locations[3];
 
+  /// The constructor or constructor template that is the only candidate
+  /// (a splice of a constructor, -fsplice-ctor-dtor), and its explicit
+  /// template arguments; see withDesignatedConstructor.
+  NamedDecl *DesignatedCtor = nullptr;
+  TemplateArgumentListInfo *DesignatedCtorArgs = nullptr;
+
   InitializationKind(InitKind Kind, InitContext Context, SourceLocation Loc1,
                      SourceLocation Loc2, SourceLocation Loc3)
       : Kind(Kind), Context(Context) {
@@ -674,6 +680,27 @@ private:
   }
 
 public:
+  /// This initialization by a constructor of a class uses \p Ctor (a
+  /// constructor or a constructor template, with the explicit template
+  /// arguments \p Args) as the only candidate, with no access check and
+  /// without the elision of a prvalue initializer of the same class: the
+  /// constructor a splice designates ('[: c :](args)', '[: c :]{args}').
+  /// Value-initialization zero-initializes first if \p Ctor is a defaulted
+  /// default constructor.
+  InitializationKind
+  withDesignatedConstructor(NamedDecl *Ctor,
+                            TemplateArgumentListInfo *Args) const {
+    InitializationKind K = *this;
+    K.DesignatedCtor = Ctor;
+    K.DesignatedCtorArgs = Args;
+    return K;
+  }
+  /// The designated constructor (or constructor template), if any.
+  NamedDecl *getDesignatedConstructor() const { return DesignatedCtor; }
+  TemplateArgumentListInfo *getDesignatedConstructorArgs() const {
+    return DesignatedCtorArgs;
+  }
+
   /// Create a direct initialization.
   static InitializationKind CreateDirect(SourceLocation InitLoc,
                                          SourceLocation LParenLoc,
