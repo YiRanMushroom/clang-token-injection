@@ -5,7 +5,7 @@
 // dg- directives are replaced by -verify expectations of Clang's diagnostics,
 // which are on the lines of GCC's.
 // constexpr variables pointing to an immediate function are valid (P4101R1,
-// user decision 2026-12-04; GCC still rejects them, dg-bogus xfail).
+// user decision 2026-12-04; GCC accepts them since 9b278db6e55).
 // expected-no-diagnostics
 
 

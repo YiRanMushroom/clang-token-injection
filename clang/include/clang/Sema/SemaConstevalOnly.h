@@ -15,7 +15,10 @@
 //   consteval-only value: ^^x, a token sequence, the name of an immediate
 //   variable or of a template parameter object with a consteval-only
 //   constituent, or a constant (an evaluated immediate invocation, a
-//   substituted template argument) whose value has one. Outside an immediate
+//   substituted template argument) whose value has one. A constant read of a
+//   subobject whose value has none (`h.n`) is no leaf, and a call through a
+//   consteval-only pointer is an immediate invocation (getConstevalOnlyCallee)
+//   like a direct call. Outside an immediate
 //   function context and not within an immediate invocation, a leaf is
 //   immediate-escalating: it makes the enclosing immediate-escalating function
 //   an immediate function (through Sema::MarkExpressionAsImmediateEscalating,
@@ -40,6 +43,7 @@
 
 namespace clang {
 
+class CallExpr;
 class ConstantExpr;
 class Expr;
 class FunctionDecl;
@@ -60,6 +64,15 @@ bool escalatesInContext(const Sema &S,
 
 /// Whether \p E is a consteval-only leaf (see above).
 bool isConstevalOnlyLeaf(const ASTContext &Ctx, const Expr *E);
+
+/// The immediate function that the call \p Call calls through a consteval-only
+/// value (a pointer or pointer to member function read from an immediate
+/// variable or template parameter object, `b(1)` for `constexpr auto b =
+/// plus1;`), or null. Such a call is an immediate invocation, like a direct
+/// call of that function: a constant one is fine anywhere, and the callee is
+/// then no consteval-only leaf (GCC 9b278db6e55).
+FunctionDecl *getConstevalOnlyCallee(const ASTContext &Ctx,
+                                     const CallExpr *Call);
 
 /// Collects the consteval-only leaves of the full-expression \p FE and
 /// resolves them (escalation or error), or keeps them for the end of the

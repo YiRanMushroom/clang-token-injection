@@ -19173,10 +19173,18 @@ static bool deferImmediateEscalation(Sema &S, Expr *E, FunctionDecl *FD) {
 }
 
 ExprResult Sema::CheckForImmediateInvocation(ExprResult E, FunctionDecl *Decl) {
-  if (isUnevaluatedContext() || !E.isUsable() || !Decl ||
+  if (isUnevaluatedContext() || !E.isUsable() ||
       isAlwaysConstantEvaluatedContext() ||
       isCheckingDefaultArgumentOrInitializer() ||
       RebuildingImmediateInvocation || isImmediateFunctionContext())
+    return E;
+
+  // P4101: a call through a consteval-only pointer to an immediate function
+  // is an immediate invocation of it (SemaConstevalOnly.h).
+  if (!Decl)
+    if (const auto *Call = dyn_cast<CallExpr>(E.get()->IgnoreImplicit()))
+      Decl = getConstevalOnlyCallee(getASTContext(), Call);
+  if (!Decl)
     return E;
 
   if (!Decl->isImmediateFunction()) {
@@ -19264,8 +19272,11 @@ static void EvaluateAndDiagnoseImmediateInvocation(
     if (auto *FunctionalCast = dyn_cast<CXXFunctionalCastExpr>(InnerExpr))
       InnerExpr = FunctionalCast->getSubExpr()->IgnoreImplicit();
     FunctionDecl *FD = nullptr;
-    if (auto *Call = dyn_cast<CallExpr>(InnerExpr))
-      FD = cast<FunctionDecl>(Call->getCalleeDecl());
+    if (auto *Call = dyn_cast<CallExpr>(InnerExpr)) {
+      FD = Call->getDirectCallee();
+      if (!FD)
+        FD = getConstevalOnlyCallee(SemaRef.getASTContext(), Call);
+    }
     else if (auto *Call = dyn_cast<CXXConstructExpr>(InnerExpr))
       FD = Call->getConstructor();
     else if (auto *Cast = dyn_cast<CastExpr>(InnerExpr))
