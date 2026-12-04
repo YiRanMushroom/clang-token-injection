@@ -590,8 +590,9 @@ consteval __token_text symbol_of(punctuator __p) {
   return __token_text(__builtin_ti_token_text(3, static_cast<int>(__p)));
 }
 
-/// Whether __t is an entity token (made by interpolating a reflection, \(r))
-/// or a value token (made by interpolating a constant, \(42)).
+/// Whether __t is an entity token (made by interpolating a reflection, \(r);
+/// interpolating a constant reflection, \(reflect_constant(42)), gives one
+/// too) or a value token (made by the native interface).
 consteval bool is_entity_token(token __t) {
   return __builtin_ti_token_query(4, __t.__info());
 }
@@ -645,23 +646,49 @@ consteval bool __has_info_conversion(info __c) {
   return false;
 }
 
+/// Whether _Up is a class with a conversion function to info (a part of
+/// __interpolable: __has_info_conversion is asked of classes only).
+template <class _Up> consteval bool __interpolable_class() {
+  if constexpr (__is_class(_Up))
+    return __has_info_conversion(^^_Up);
+  else
+    return false;
+}
+
+/// What the interpolator \(v) takes, _Tp deduced as for a forwarding
+/// reference: a token sequence (inserted), one token (token, operators,
+/// punctuator) or a reflection (info, or a class with a conversion function
+/// to info, whatever its access or ambiguity: the conversion is what the
+/// interpolation means, and it gives the usual error). Nothing else: a value
+/// is inserted as \(std::meta::reflect_constant(v)), a string as
+/// \(std::meta::str_lit(s)). The compiler checks the operands of every
+/// interpolator call against this concept where the call is built and again
+/// where a template is instantiated (the parameters marked
+/// __ti_constant_value; SemaTokenInjection::CheckInterpolationOperand), as
+/// the GCC implementation does.
+template <class _Tp>
+concept __interpolable =
+    __is_convertible(_Tp, token_sequence) || __is_convertible(_Tp, info) ||
+    __is_same(__remove_cvref(_Tp), token) ||
+    __is_same(__remove_cvref(_Tp), operators) ||
+    __is_same(__remove_cvref(_Tp), punctuator) ||
+    __interpolable_class<__remove_cvref(_Tp)>();
+
 /// \(v): the operand is passed as written (an lvalue stays non-const), so a
 /// class operand converts to token_sequence or info as static_cast would.
-/// In this order: a token sequence gives its tokens; a reflection one entity
-/// token; a token itself; an operators or punctuator value its token(s); a
-/// class with a conversion function to info that is ambiguous or not
-/// accessible the reflection it converts to (that is, the usual error of the
-/// conversion, as in the GCC implementation); a string one string literal
-/// token; any other value one value token.
+/// In this order: a token sequence gives its tokens; a token itself; an
+/// operators or punctuator value its token(s); a reflection (also through a
+/// conversion function that is ambiguous or not accessible: the usual error
+/// of the conversion, as in the GCC implementation) one entity token, which
+/// is parsed as the splice [: r :] where it is injected. The compiler
+/// rejects every other operand before the call (see __interpolable), so the
+/// last branch is not reached.
 template <class _Tp>
 consteval token_sequence
 __interp(_Tp &&__v __attribute__((__ti_constant_value))) {
   using _Up = __remove_cvref(_Tp);
   if constexpr (__is_convertible(_Tp, token_sequence)) {
     return __v;
-  } else if constexpr (__is_convertible(_Tp, info)) {
-    info __r = __v;
-    return token_sequence(__token_tag(), __builtin_ti_token_seq(5, __r));
   } else if constexpr (__is_same(_Up, token)) {
     return token_sequence(__token_tag(), __v.__info());
   } else if constexpr (__is_same(_Up, operators)) {
@@ -670,16 +697,12 @@ __interp(_Tp &&__v __attribute__((__ti_constant_value))) {
   } else if constexpr (__is_same(_Up, punctuator)) {
     return token_sequence(__token_tag(),
                           __builtin_ti_token_seq(7, static_cast<int>(__v)));
-  } else if constexpr (__is_class(_Up) && __has_info_conversion(^^_Up)) {
+  } else if constexpr (__interpolable<_Tp>) {
     info __r = __v;
     return token_sequence(__token_tag(), __builtin_ti_token_seq(5, __r));
-  } else if constexpr (__token_string_object<_Up> ||
-                       (__is_array(_Up) &&
-                        __token_char<__remove_all_extents(_Up)>) ||
-                       __token_cstring<_Up>) {
-    return token_sequence(__token_tag(), __token_from_pieces<9>(__v));
   } else {
-    return token_sequence(__token_tag(), __builtin_ti_token_seq(4, __v));
+    __token_error("\\( ) takes a token sequence, a token or a reflection; "
+                  "insert a value with \\(std::meta::reflect_constant(v))");
   }
 }
 

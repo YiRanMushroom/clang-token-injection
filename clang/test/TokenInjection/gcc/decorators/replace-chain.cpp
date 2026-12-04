@@ -38,7 +38,7 @@ consteval decorator_result a(info) {
 consteval decorator_result b(info cls) {
   int seen = fields(cls);
   return replace(^^{
-      struct \id(identifier_of(cls)) { int x = \(seen); int y; };
+      struct \id(identifier_of(cls)) { int x = \(std::meta::reflect_constant(seen)); int y; };
       constexpr int after_replacement = 2;
     });
 }

@@ -27,7 +27,7 @@ consteval {
   // A later entry of the queue sees the earlier one once both are injected.
   queue_injection(^^N, ^^{ constexpr int b = a + 1; });
   for (int i = 0; i < 3; ++i)
-    queue_injection(^^N, ^^{ constexpr int \(std::meta::id("v", i)) = b + \(i); });
+    queue_injection(^^N, ^^{ constexpr int \(std::meta::id("v", i)) = b + \(std::meta::reflect_constant(i)); });
   if (count_variables(^^N) != 0) throw "injected before the block finished";
 }
 

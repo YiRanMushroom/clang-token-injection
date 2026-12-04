@@ -116,6 +116,12 @@ def err_ti_interp_extra_separator : Error<
   "an interpolation has at most one separator">;
 def err_ti_interp_id_args : Error<
   "'\\id' needs at least one argument, a string first">;
+// An operand that std::meta::__interpolable rejects (GCC 70a151375c7).
+def err_ti_interp_not_interpolable : Error<
+  "'\\( )' takes a token sequence, a token or a reflection, not a value of "
+  "type %0">;
+def note_ti_interp_reflect_constant : Note<
+  "a value is inserted as '\\(std::meta::reflect_constant(v))'">;
 
 // Token sequence builtins (notes of a failed constant evaluation).
 def note_ti_cannot_become_token : Note<"%0 cannot become a token">;

@@ -31,7 +31,7 @@ struct Holder {
 // A failing decorator stops the decorators of the declaration.
 consteval decorator_result counts(info cls) {
   int n = nonstatic_data_members_of(cls, access_context::unchecked()).size();
-  return add_members(^^{ int seen = \(n); });
+  return add_members(^^{ int seen = \(reflect_constant(n)); });
 }
 @not_a_result @counts struct B4 { }; // expected-error {{a decorator must return}}
 static_assert(sizeof(B4) == 1);

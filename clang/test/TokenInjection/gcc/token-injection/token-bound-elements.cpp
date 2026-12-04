@@ -11,14 +11,17 @@
 using namespace std::meta;
 
 constexpr int k = 7;
-constexpr token_sequence s = ^^{ \(^^int) \(42) \(2.5) name \(^^k) };
+constexpr token_sequence s = ^^{ \(^^int) \(std::meta::reflect_constant(42)) \(std::meta::reflect_constant(2.5)) name \(^^k) };
 
 static_assert (is_entity_token (s[0]) && !is_value_token (s[0]));
 static_assert (entity_of (s[0]) == ^^int);
-static_assert (is_value_token (s[1]) && !is_entity_token (s[1]));
-static_assert (extract<int> (constant_of (s[1])) == 42);
-static_assert (type_of (constant_of (s[1])) == ^^int);
-static_assert (extract<double> (constant_of (s[2])) == 2.5);
+// A constant is interpolated as its reflection: an entity token.
+static_assert (is_entity_token (s[1]) && !is_value_token (s[1]));
+static_assert (entity_of (s[1]) == std::meta::reflect_constant (42));
+static_assert (entity_of (s[2]) == std::meta::reflect_constant (2.5));
+static_assert (extract<double> (entity_of (s[2])) == 2.5);
+// Value tokens come only from wire_token and the native interface (see
+// wire-compile-time.C); none of these is one.
 static_assert (!is_entity_token (s[3]) && !is_value_token (s[3]));
 static_assert (entity_of (s[4]) == ^^k);
 
@@ -36,4 +39,4 @@ throws_constant (token t)
   return false;
 }
 static_assert (throws_entity (s[3]) && throws_constant (s[3]));
-static_assert (throws_entity (s[1]) && throws_constant (s[0]));
+static_assert (throws_constant (s[0]) && throws_constant (s[1]));

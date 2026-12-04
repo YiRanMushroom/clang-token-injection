@@ -12,7 +12,7 @@ using seq = std::meta::token_sequence;
 
 consteval auto size(seq receiver, seq) -> seq { return ^^{ (\(receiver)).size() }; }
 consteval auto plus(seq receiver, seq args) -> seq { return ^^{ ((\(receiver)) + (\(args))) }; }
-consteval auto ntok(seq receiver, seq) -> seq { return ^^{ \(receiver.size()) }; }
+consteval auto ntok(seq receiver, seq) -> seq { return ^^{ \(std::meta::reflect_constant(receiver.size())) }; }
 
 struct Two { constexpr int size() const { return 2; } };
 struct Five { constexpr int size() const { return 5; } };

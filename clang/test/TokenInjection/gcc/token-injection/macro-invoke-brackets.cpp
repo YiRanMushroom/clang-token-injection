@@ -42,7 +42,7 @@ using seq = std::meta::token_sequence;
 
 consteval auto identity(seq, seq arg) -> seq { return arg; }
 consteval auto add(seq, seq args_) -> seq { auto parts_ = my_split_commas(args_); seq a = parts_[0]; seq b = parts_[1]; return ^^{ ((\(a)) + (\(b))) }; }
-consteval auto count(seq, seq arg) -> seq { return ^^{ \(arg.size()) }; }
+consteval auto count(seq, seq arg) -> seq { return ^^{ \(std::meta::reflect_constant(arg.size())) }; }
 
 static_assert(identity!(1 + 2) == 3);
 static_assert(identity![1 + 2] == 3);

@@ -49,7 +49,7 @@ struct M {
 
 // In a template, a value that depends on a template parameter.
 template <int N>
-consteval auto make() -> seq { return ^^{ \(N) }; }
+consteval auto make() -> seq { return ^^{ \(std::meta::reflect_constant(N)) }; }
 template <int N>
 struct T {
   static constexpr auto dep = make<N>();

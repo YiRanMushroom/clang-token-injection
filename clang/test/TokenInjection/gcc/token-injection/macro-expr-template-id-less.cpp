@@ -11,7 +11,7 @@
 using seq = std::meta::token_sequence;
 
 template <int N>
-consteval seq plus_impl(seq, seq args) { return ^^{ (\(args) + \(N)) }; }
+consteval seq plus_impl(seq, seq args) { return ^^{ (\(args) + \(std::meta::reflect_constant(N))) }; }
 template <int N>
 consteval plus!(int) = plus_impl<N>;
 

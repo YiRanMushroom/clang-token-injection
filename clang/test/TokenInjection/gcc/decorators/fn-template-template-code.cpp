@@ -51,7 +51,7 @@ static_assert(tt(Box<int>{5}) == 5);
 template <class T>
 consteval dr with_helper(std::meta::info f) {
   return std::meta::define_outside(^^{
-    constexpr int \(std::meta::id("helper_", sizeof(T)))() { return \(sizeof(T)) * 10; }
+    constexpr int \(std::meta::id("helper_", sizeof(T)))() { return \(std::meta::reflect_constant(sizeof(T))) * 10; }
   });
 }
 template <class T> @with_helper<T> constexpr int hp(T t) { return t.v; }

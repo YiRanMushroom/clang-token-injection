@@ -27,14 +27,14 @@ static_assert(^^{ auto t = ^^{ ${level} }; }.size() == 11);
 // An interpolation written directly in the outer literal is evaluated now.
 consteval std::meta::token_sequence gen(int n) {
   auto name = std::meta::id("v", n);
-  return ^^{ auto $name = ^^{ x }; int k = ${n}; };
+  return ^^{ auto $name = ^^{ x }; int k = ${std::meta::reflect_constant(n)}; };
 }
-static_assert(gen(1) == ^^{ auto v1 = ^^{ x }; int k = \(1); });
+static_assert(gen(1) == ^^{ auto v1 = ^^{ x }; int k = \(std::meta::reflect_constant(1)); });
 
 // A literal inside the expression of ${...} is an ordinary nested
 // expression, evaluated with it.
 static_assert(^^{ x ${^^{ y z }} } == ^^{ x y z });
-constexpr int n = 3;
+constexpr std::meta::info n = std::meta::reflect_constant(3);
 static_assert(^^{ ${^^{ a $n }} } == ^^{ a \(n) });
 static_assert(^^{ ${^^{ ${^^{ deep }} }} } == ^^{ deep });
 
@@ -59,15 +59,15 @@ static_assert(types<>().empty());
 
 template <int... Ns>
 consteval std::meta::token_sequence sum() {
-  return ^^{ ${Ns...; ^^{ + }} };
+  return ^^{ ${std::meta::reflect_constant(Ns)...; ^^{ + }} };
 }
-static_assert(sum<1, 2, 3>() == ^^{ \(1) + \(2) + \(3) });
+static_assert(sum<1, 2, 3>() == ^^{ \(std::meta::reflect_constant(1)) + \(std::meta::reflect_constant(2)) + \(std::meta::reflect_constant(3)) });
 
 template <int... Ns>
 consteval std::meta::token_sequence same_as_backslash() {
-  return ^^{ ${Ns...} ; \(Ns...) };
+  return ^^{ ${std::meta::reflect_constant(Ns)...} ; \(std::meta::reflect_constant(Ns)...) };
 }
-static_assert(same_as_backslash<1, 2>() == ^^{ \(1), \(2) ; \(1), \(2) });
+static_assert(same_as_backslash<1, 2>() == ^^{ \(std::meta::reflect_constant(1)), \(std::meta::reflect_constant(2)) ; \(std::meta::reflect_constant(1)), \(std::meta::reflect_constant(2)) });
 
 template <int... Ns>
 consteval std::meta::token_sequence unbraced() {
@@ -79,6 +79,6 @@ consteval std::meta::token_sequence unbraced() {
 constexpr std::meta::token_sequence sep = ^^{ and };
 template <int... Ns>
 consteval std::meta::token_sequence joined() {
-  return ^^{ ${Ns...; sep} };
+  return ^^{ ${std::meta::reflect_constant(Ns)...; sep} };
 }
-static_assert(joined<1, 2>() == ^^{ \(1) and \(2) });
+static_assert(joined<1, 2>() == ^^{ \(std::meta::reflect_constant(1)) and \(std::meta::reflect_constant(2)) });

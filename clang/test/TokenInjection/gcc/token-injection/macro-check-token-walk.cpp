@@ -80,21 +80,23 @@ unsigned last_line = 0;
 long last_lhs = 0, last_rhs = 0;
 
 template <class T, class U>
-auto check_fail(char const* text, std::source_location sloc, T const& lhs, char const* op, U const& rhs) -> void {
+auto check_fail(char const* text, char const* file, unsigned line, T const& lhs, char const* op, U const& rhs) -> void {
     ++failures;
     ++decomposed;
     last_text = text;
-    last_line = sloc.line();
+    last_line = line;
+    (void) file;
     last_lhs = static_cast<long>(lhs);
     last_op = op;
     last_rhs = static_cast<long>(rhs);
 }
 
 template <class T>
-auto check_fail(char const* text, std::source_location sloc, T const&) -> void {
+auto check_fail(char const* text, char const* file, unsigned line, T const&) -> void {
     ++failures;
     last_text = text;
-    last_line = sloc.line();
+    last_line = line;
+    (void) file;
     last_op = "";
 }
 
@@ -105,6 +107,8 @@ consteval auto check(token_sequence, token_sequence cond) -> token_sequence {
     // query-source-location.C).
     auto const text = std::meta::str_lit(source_text_of(cond));
     auto const sloc = source_location_of(cond);
+    auto const sloc_file = std::meta::str_lit(sloc.file_name());
+    auto const sloc_line = std::meta::reflect_constant(sloc.line());
 
     // The expansion is unhygienic (raw tokens): its locals use names an
     // argument is unlikely to mention.  See raw-args-pitfalls.C.
@@ -118,7 +122,7 @@ consteval auto check(token_sequence, token_sequence cond) -> token_sequence {
                 if (not (static_cast<decltype(check_lhs_)&&>(check_lhs_)
                          \(op)
                          static_cast<decltype(check_rhs_)&&>(check_rhs_))) {
-                    ::check_fail(\(text), \(sloc), check_lhs_, \(op_text), check_rhs_);
+                    ::check_fail(\(text), \(sloc_file), \(sloc_line), check_lhs_, \(std::meta::str_lit(op_text)), check_rhs_);
                 }
             } while (false)
         };
@@ -128,7 +132,7 @@ consteval auto check(token_sequence, token_sequence cond) -> token_sequence {
         do {
             auto&& check_expr_ = (\(cond));
             if (!static_cast<bool>(check_expr_)) {
-                ::check_fail(\(text), \(sloc), check_expr_);
+                ::check_fail(\(text), \(sloc_file), \(sloc_line), check_expr_);
             }
         } while (false)
     };

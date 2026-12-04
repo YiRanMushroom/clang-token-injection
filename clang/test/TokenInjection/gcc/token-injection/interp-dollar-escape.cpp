@@ -7,7 +7,7 @@
 
 #include <meta>
 
-constexpr int n = 3;
+constexpr std::meta::info n = std::meta::reflect_constant(3);
 
 // One identifier token spelled `$n`; nothing is evaluated.
 static_assert(^^{ \$n }.size() == 1);

@@ -30,7 +30,7 @@ consteval decorator_result init7(info v) { set_initializer(v, ^^{ = 7 }); return
 consteval decorator_result numbered(info f) {
   int i = 0;
   for (info p : parameters_of(f))
-    set_initializer(p, ^^{ = 10 + \(i++) });
+    set_initializer(p, ^^{ = 10 + \(std::meta::reflect_constant(i++)) });
   return keep();
 }
 consteval decorator_result widen(info f) {

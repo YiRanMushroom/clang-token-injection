@@ -49,7 +49,7 @@ bool with_local(T a) {
 
 // Other operator forms with dependent operands; the template parameter
 // names in the operand tokens mean the instantiation's arguments.
-consteval auto count_impl(seq receiver, seq args) -> seq { return ^^{ \(receiver.size() + args.size()) }; }
+consteval auto count_impl(seq receiver, seq args) -> seq { return ^^{ \(std::meta::reflect_constant(receiver.size() + args.size())) }; }
 consteval auto get_impl(seq receiver, seq args) -> seq {
   return ^^{ ((\(receiver)).b ? (\(args)) : -1) };
 }

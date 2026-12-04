@@ -33,7 +33,7 @@ consteval {
   std::meta::token_sequence ts = ^^{ constexpr const char* joined3 = "a" };
   ts += ^^{ "b" };
   ts += std::meta::str_lit("c", 1);
-  ts += ^^{ \("d"sv); };
+  ts += ^^{ \(std::meta::str_lit("d"sv)); };
   queue_injection(ts);
 }
 static_assert(joined3 == "abc1d"sv);

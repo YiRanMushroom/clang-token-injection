@@ -10,7 +10,7 @@
 
 using seq = std::meta::token_sequence;
 
-consteval seq nrecv(seq r, seq) { return ^^{ \(r.size()) }; }
+consteval seq nrecv(seq r, seq) { return ^^{ \(std::meta::reflect_constant(r.size())) }; }
 consteval seq same(seq r, seq) { return r; }
 consteval seq none(seq, seq) { return ^^{}; }
 consteval seq get_a(seq, seq) { return ^^{ a }; }

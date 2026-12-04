@@ -11,7 +11,7 @@
 
 using seq = std::meta::token_sequence;
 
-consteval auto count(seq, seq args) -> seq { return ^^{ \(args.size()) }; }
+consteval auto count(seq, seq args) -> seq { return ^^{ \(std::meta::reflect_constant(args.size())) }; }
 consteval auto receiver_empty(seq receiver, seq) -> seq { return receiver.empty() ? ^^{ true } : ^^{ false }; }
 consteval auto same_as_abc(seq, seq args) -> seq { return args == ^^{ a, b, c } ? ^^{ true } : ^^{ false }; }
 

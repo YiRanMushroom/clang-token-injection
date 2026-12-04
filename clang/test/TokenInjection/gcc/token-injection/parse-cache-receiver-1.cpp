@@ -50,7 +50,7 @@ consteval seq size_of(seq receiver, seq) { return ^^{ sizeof(\(receiver)) }; }
 consteval seq text(seq receiver, seq) {
   return ^^{ \(std::meta::str_lit(std::meta::display_string_of(receiver))) };
 }
-consteval seq count(seq receiver, seq) { return ^^{ \(receiver.size()) }; }
+consteval seq count(seq receiver, seq) { return ^^{ \(std::meta::reflect_constant(receiver.size())) }; }
 
 template <class T>
 int in_template(T t, int k) {

@@ -21,7 +21,7 @@ consteval auto recv(seq receiver, seq) -> seq {
 consteval auto recv_is(seq receiver, seq args) -> seq {
   return receiver == args ? ^^{ true } : ^^{ false };
 }
-consteval auto nrecv(seq receiver, seq) -> seq { return ^^{ \(receiver.size()) }; }
+consteval auto nrecv(seq receiver, seq) -> seq { return ^^{ \(std::meta::reflect_constant(receiver.size())) }; }
 
 struct In { int v; };
 struct S { int v; In b; S* self; constexpr const S& me() const { return *this; } };

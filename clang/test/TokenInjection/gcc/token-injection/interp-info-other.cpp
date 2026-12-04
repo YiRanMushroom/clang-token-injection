@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/interp-info-other.C by dg2lit.py
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// Interpolation of class types (user decision 2026-12-02): a class convertible to int only, or to info only explicitly, keeps today's behaviour (not a token); an ambiguous conversion to info is the usual ambiguity error
+// Interpolation of class types (user decision 2026-12-02): a class convertible to int only, or to info only explicitly, is not interpolable (2026-12-04: no value tokens; the error says what \( ) takes); an ambiguous conversion to info is the usual ambiguity error
 
 #include <meta>
 
@@ -19,10 +19,10 @@ struct A { info r; consteval operator info() const { return r; } };
 struct B { info r; consteval operator info() const { return r; } };
 struct AB : A, B { };
 
-// clang: a failed precondition is the error of the constant expression (the
-// initializer of the constexpr variable); the reason is a note.
-consteval token_sequence f1() { return ^^{ \(to_int{9}) }; }  // expected-note@*:* {{'to_int' cannot become a token}}
-consteval token_sequence f2() { return ^^{ \(explicit_handle{^^int}) }; }  // expected-note@*:* {{'explicit_handle' cannot become a token}}
+consteval token_sequence f1() { return ^^{ \(to_int{9}) }; }  // expected-error {{takes a token sequence, a token or a reflection, not a value of type 'to_int'}}
+consteval token_sequence f2() { return ^^{ \(explicit_handle{^^int}) }; }  // expected-error {{takes a token sequence, a token or a reflection, not a value of type 'explicit_handle'}}
+// clang: the ambiguous conversion is diagnosed in <meta> (below), GCC: at the
+// call.
 consteval token_sequence f3() { return ^^{ \(AB{{^^int}, {^^long}}) }; }
 consteval token_sequence f4() { return ^^{ \(static_cast<info>(explicit_handle{^^int})) }; }
 

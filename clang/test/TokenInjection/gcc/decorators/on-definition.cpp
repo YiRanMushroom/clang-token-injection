@@ -37,7 +37,7 @@ int four(int x) { return 4 * x; }
 consteval decorator_result count_fields(info c) {
   return define_outside(^^{
     constexpr int \id("fields_of_", identifier_of(c))
-      = \(nonstatic_data_members_of(c, access_context::unchecked()).size());
+      = \(std::meta::reflect_constant(nonstatic_data_members_of(c, access_context::unchecked()).size()));
   });
 }
 consteval decorator_result on_def_fields(info) { return on_definition(^^count_fields); }

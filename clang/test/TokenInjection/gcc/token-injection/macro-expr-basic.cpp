@@ -48,7 +48,7 @@ static_assert(std::same_as<decltype((id!(g))), int&>);  // value category too
 
 // What the impl receives.
 consteval auto count_impl(seq receiver, seq args) -> seq {
-  return ^^{ \(receiver.size() * 100 + args.size()) };
+  return ^^{ \(std::meta::reflect_constant(receiver.size() * 100 + args.size())) };
 }
 consteval count!(int, int) = count_impl;
 consteval count!() = count_impl;

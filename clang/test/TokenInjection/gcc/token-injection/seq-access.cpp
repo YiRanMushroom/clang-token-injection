@@ -43,8 +43,8 @@ static_assert((^^{ f(a, b) }).size() == 6);
 static_assert((^^{ Ts... }).size() == 2);        // `...` is always a token here
 
 // One interpolation of a non-sequence is exactly one token (§2).
-static_assert((^^{ \(42) }).size() == 1);
-static_assert((^^{ \(-42) }).size() == 1);                 // a value, not `-` `42`
+static_assert((^^{ \(std::meta::reflect_constant(42)) }).size() == 1);
+static_assert((^^{ \(std::meta::reflect_constant(-42)) }).size() == 1);                 // a value, not `-` `42`
 static_assert((^^{ \(^^int) }).size() == 1);
 static_assert((^^{ \(^^std::meta::token_sequence) }).size() == 1);   // not 5 tokens
 static_assert((^^{ \(std::meta::id("p", 0)) }).size() == 1);

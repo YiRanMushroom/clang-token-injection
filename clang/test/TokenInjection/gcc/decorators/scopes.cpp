@@ -13,7 +13,7 @@ consteval auto with_next(std::meta::info cls) -> result {
   int n = nonstatic_data_members_of(cls, std::meta::access_context::unchecked()).size();
   return std::meta::add_members(^^{
     int next() const { return v + 1; }
-    enum { count = \(n) };
+    enum { count = \(std::meta::reflect_constant(n)) };
   });
 }
 

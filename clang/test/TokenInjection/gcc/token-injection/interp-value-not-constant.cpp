@@ -9,4 +9,4 @@
 int n = 3;
 // clang: a failed precondition is the error of the constant expression (the
 // initializer of the constexpr variable); the reason is a note.
-constexpr auto t = ^^{ int x = \(n); };  // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{read of non-const variable 'n'}}
+constexpr auto t = ^^{ int x = \(std::meta::reflect_constant(n)); };  // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{read of non-const variable 'n'}}

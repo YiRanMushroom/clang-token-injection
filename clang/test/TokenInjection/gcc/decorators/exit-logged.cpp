@@ -10,7 +10,7 @@ using namespace std::meta;
 
 consteval decorator_result count_params(info f) {
   return define_outside(^^{
-    constexpr int \(id(identifier_of(f), "_arity")) = \(parameters_of(f).size());
+    constexpr int \(id(identifier_of(f), "_arity")) = \(std::meta::reflect_constant(parameters_of(f).size()));
   });
 }
 

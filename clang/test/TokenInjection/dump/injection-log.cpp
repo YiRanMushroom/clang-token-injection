@@ -38,8 +38,8 @@ consteval seq dbl(seq r, seq) { return ^^{ ((\(r)).v * 2) }; }
 consteval seq twice(seq, seq args) { return ^^{ (\(args)) * 2 }; }
 // An expansion that is another macro call: nested.
 consteval seq answer(seq, seq) { return ^^{ twice!(21) }; }
-// Entity and value tokens are marked.
-consteval seq typed(seq, seq) { return ^^{ \(^^P) q = {\(42)}; }; }
+// Entity tokens are marked, a constant reflection too.
+consteval seq typed(seq, seq) { return ^^{ \(^^P) q = {\(std::meta::reflect_constant(42))}; }; }
 
 int use() {
   P p{4};
@@ -55,7 +55,7 @@ int use() {
 // CHECK-NEXT:  #4 macro:raw twice at {{.*}}:40:45
 // CHECK-NEXT:    | (21) * 2
 // CHECK-NEXT:#5 macro:raw typed at {{.*}}:48:3
-// CHECK-NEXT:  | P /*entity*/ q = {42 /*value*/};
+// CHECK-NEXT:  | P /*entity*/ q = {std::meta::reflect_constant(42) /*entity*/};
 
 // queue_injection from a block and from a helper into a namespace; a macro
 // call in the queued tokens is one level deeper. (In a macro called in a

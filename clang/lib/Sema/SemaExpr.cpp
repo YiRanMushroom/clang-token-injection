@@ -6603,10 +6603,11 @@ bool Sema::GatherArgumentsForCall(SourceLocation CallLoc, FunctionDecl *FDecl,
             << Arg->getType() << ProtoArgType;
       }
 
-      // Only the constant value of the argument is used (token
-      // interpolation): naming a constant variable is not an odr-use.
+      // An operand of a token interpolator: it must be a token sequence, a
+      // token or a reflection, and only its constant value is used (naming
+      // a constant variable is not an odr-use).
       if (Param && Param->hasAttr<TIConstantValueAttr>()) {
-        ExprResult R = CheckConstantValueOperand(Arg);
+        ExprResult R = TokenInjection().CheckInterpolationOperand(Arg);
         if (R.isInvalid())
           return true;
         Arg = R.get();

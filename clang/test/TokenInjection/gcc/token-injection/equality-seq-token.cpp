@@ -55,9 +55,9 @@ static_assert(^^{ a /* c */ b } == ^^{ a b });
 static_assert(^^{ \(^^int) } == ^^{ \(^^int) });
 static_assert(^^{ \(^^int) } != ^^{ \(^^long) });
 static_assert(^^{ \(^^int) } != ^^{ int });           // the type, not the keyword (§2)
-static_assert(^^{ \(16) } == ^^{ \(8 + 8) });
-static_assert(^^{ \(16) } != ^^{ \(16u) });
-static_assert(^^{ \(16) } != ^^{ 16 });               // "not an integer literal" (§2)
+static_assert(^^{ \(std::meta::reflect_constant(16)) } == ^^{ \(std::meta::reflect_constant(8 + 8)) });
+static_assert(^^{ \(std::meta::reflect_constant(16)) } != ^^{ \(std::meta::reflect_constant(16u)) });
+static_assert(^^{ \(std::meta::reflect_constant(16)) } != ^^{ 16 });               // "not an integer literal" (§2)
 
 // token == token — §4.1 declares no comparison between two tokens (every
 // example compares a token with a sequence or goes through token_kind_of /

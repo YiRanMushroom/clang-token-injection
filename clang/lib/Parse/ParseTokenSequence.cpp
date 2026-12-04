@@ -42,6 +42,7 @@
 #include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/SaveAndRestore.h"
 
 using namespace clang;
 
@@ -93,6 +94,10 @@ private:
   ExprResult skipOperand(tok::TokenKind Close);
 
   ExprResult build(InterpolationKind K, SourceLocation Loc, MultiExprArg Args) {
+    // An interpolator of no enclosing literal: its operand is parsed for its
+    // own errors, but nothing is built from it.
+    if (OperandOnly)
+      return ExprError();
     return Actions.TokenInjection().BuildTokenInterpolation(K, Loc, Args);
   }
   ExprResult build(InterpolationKind K, SourceLocation Loc, Expr *E) {
@@ -104,6 +109,8 @@ private:
   SmallVector<Token, 32> Toks;
   SmallVector<Expr *, 4> Pieces;
   bool Invalid = false;
+  /// Parsing the operand of an interpolator whose level is wrong.
+  bool OperandOnly = false;
 };
 
 void TokenInjectionParser::LiteralParser::addSlot(SourceLocation Loc,
@@ -254,7 +261,7 @@ void TokenInjectionParser::LiteralParser::handleBackslash(unsigned Depth) {
     P.Diag(Backslash, diag::err_ti_interp_level) << Level << Depth;
     P.Diag(Backslash, diag::note_ti_interp_level);
     Invalid = true;
-    // Parsed as this literal's, to recover.
+    // The operand is parsed, to recover, and not interpolated.
   }
 
   SourceLocation Loc = Backslash.getLocation();
@@ -264,6 +271,7 @@ void TokenInjectionParser::LiteralParser::handleBackslash(unsigned Depth) {
   if (F != Form::Paren)
     consumeRaw(); // 'tokens' or 'id'
   unsigned Errors = P.Diags.getNumErrors();
+  llvm::SaveAndRestore OnlyParse(OperandOnly, Level > Depth);
   ExprResult Piece = F == Form::Paren    ? parseParenOperand(Loc)
                      : F == Form::Tokens ? parseTokensOperand(Loc)
                                          : parseIdOperand(Loc);

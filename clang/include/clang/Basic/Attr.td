@@ -979,11 +979,13 @@ def CXX26Annotation : InheritableParamAttr {
   let Documentation = [InternalOnly];
 }
 
-// Token injection: the argument for this parameter is used only for its
-// constant value, so naming a variable usable in constant expressions there
-// is not an odr-use (Sema::GatherArgumentsForCall). On the parameters of the
-// functions a token interpolation \(e) lowers to (<meta>), so that the rule
-// applies alike when the call is built and when template instantiation
+// Token injection: the argument for this parameter is an operand of a token
+// interpolator. It must satisfy std::meta::__interpolable, and it is used
+// only for its constant value, so naming a variable usable in constant
+// expressions there is not an odr-use (Sema::GatherArgumentsForCall,
+// SemaTokenInjection::CheckInterpolationOperand). On the parameters of the
+// functions a token interpolation \(e) lowers to (<meta>), so that the rules
+// apply alike when the call is built and when template instantiation
 // rebuilds it.
 def TIConstantValue : InheritableParamAttr {
   let Spellings = [GNU<"__ti_constant_value">];

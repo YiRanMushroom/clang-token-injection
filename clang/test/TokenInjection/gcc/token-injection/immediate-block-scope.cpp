@@ -33,7 +33,7 @@ int unrolled() {
   int sum = 0;
   consteval {
     for (int i = 1; i <= 4; ++i)
-      std::meta::immediate_injection(^^{ sum += \(i); });
+      std::meta::immediate_injection(^^{ sum += \(std::meta::reflect_constant(i)); });
   }
   return sum;
 }
