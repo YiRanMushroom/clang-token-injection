@@ -1,0 +1,128 @@
+//===--- gtl/detail/hash - Hashing for gtl::hash_map ------------*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+// The gtl support library: project-written, shared verbatim with the GCC
+// fork (contrib/token-injection/include/gtl/); everything below this header
+// is identical there.
+//
+//===----------------------------------------------------------------------===//
+
+// gtl/detail/hash: gtl::hash, gtl::hash_code, gtl::hash_combine (used by <gtl/hash_map>).
+//
+// gtl::hash<K>, the default Hash of gtl::hash_map, tries in order:
+//   1. k.hash_code(), when the key has that member (give a class key a constexpr hash_code() const);
+//   2. hash_code(k) found by argument-dependent lookup (a constexpr free function next to the key's class);
+//   3. the built-in gtl::hash_code(k) overloads, for keys that cannot have members; deterministic, never hashing an
+//      address: integral types, enums, std::string / std::string_view (the characters), and (with reflection)
+//      std::meta::info (consteval: __builtin_meta_hash(r) when the compiler has it, else display_string_of(r) plus
+//      a few kind predicates; equal reflections give equal strings, and since keys are compared with == a
+//      collision only costs probing). gtl::hash_combine(seed, h) combines hashes for a user's hash_code().
+
+#pragma once
+
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+#include <type_traits>
+
+#if defined(__cpp_impl_reflection)
+#include <meta>
+#endif
+
+namespace gtl {
+
+    namespace detail {
+        // FNV-1a, 64 bit
+        constexpr std::size_t hash_bytes(std::string_view s) {
+            std::uint64_t h = 14695981039346656037ull;
+            for (char c: s) {
+                h ^= static_cast<unsigned char>(c);
+                h *= 1099511628211ull;
+            }
+            return static_cast<std::size_t>(h);
+        }
+
+        // splitmix64 finalizer: spreads consecutive integers over the table
+        constexpr std::size_t mix(std::uint64_t x) {
+            x ^= x >> 30;
+            x *= 0xbf58476d1ce4e5b9ull;
+            x ^= x >> 27;
+            x *= 0x94d049bb133111ebull;
+            x ^= x >> 31;
+            return static_cast<std::size_t>(x);
+        }
+    }
+
+    // The built-in hashes, deterministic and never hashing an address. Callable directly, e.g. to combine member
+    // hashes in a class's own hash_code(): return gtl::hash_combine(gtl::hash_code(name), gtl::hash_code(id));
+    template<class T>
+        requires(std::is_integral_v<T> || std::is_enum_v<T>)
+    constexpr std::size_t hash_code(T v) {
+        if constexpr (std::is_enum_v<T>)
+            return detail::mix(static_cast<std::uint64_t>(static_cast<std::underlying_type_t<T>>(v)));
+        else
+            return detail::mix(static_cast<std::uint64_t>(v));
+    }
+
+    // std::string and std::string_view (and string literals: the characters, not the address)
+    constexpr std::size_t hash_code(std::string_view s) { return detail::hash_bytes(s); }
+
+#if defined(__cpp_impl_reflection)
+    consteval std::size_t hash_code(std::meta::info r) {
+#if defined(__has_builtin) && __has_builtin(__builtin_meta_hash)
+        return __builtin_meta_hash(r);
+#else
+        // textual identity plus a few kind predicates; equal reflections give equal strings, and a collision
+        // (e.g. two closure types or two unnamed classes with the same spelling) only costs probing
+        std::size_t kinds = std::meta::is_type(r) | std::meta::is_namespace(r) << 1 | std::meta::is_value(r) << 2 |
+                            std::meta::is_object(r) << 3 | std::meta::is_function(r) << 4 |
+                            std::meta::is_variable(r) << 5;
+        return detail::hash_bytes(std::meta::display_string_of(r)) ^ detail::mix(kinds);
+#endif
+    }
+#endif
+
+    // the hash of a pair of values from the hash of the first (seed) and of the second (h); not symmetric
+    constexpr std::size_t hash_combine(std::size_t seed, std::size_t h) {
+        return detail::mix(seed ^ (h + 0x9e3779b97f4a7c15ull + (seed << 6) + (seed >> 2)));
+    }
+
+    namespace hash_lookup {
+        void hash_code() = delete; // so that the unqualified hash_code(k) below finds only ADL candidates
+
+        template<class K>
+        concept member = requires(K const &k) {
+            { k.hash_code() } -> std::convertible_to<std::size_t>;
+        };
+        template<class K>
+        concept adl = requires(K const &k) {
+            { hash_code(k) } -> std::convertible_to<std::size_t>;
+        };
+        template<class K>
+        concept builtin = requires(K const &k) {
+            { gtl::hash_code(k) } -> std::convertible_to<std::size_t>;
+        };
+
+        template<class K>
+        constexpr std::size_t call(K const &k) {
+            if constexpr (member<K>) return static_cast<std::size_t>(k.hash_code());
+            else if constexpr (adl<K>) return static_cast<std::size_t>(hash_code(k));
+            else return gtl::hash_code(k);
+        }
+    }
+
+    // the default Hash: k.hash_code(), else hash_code(k) by ADL, else gtl::hash_code(k)
+    template<class K>
+    struct hash {
+        constexpr std::size_t operator()(K const &k) const
+            requires hash_lookup::member<K> || hash_lookup::adl<K> || hash_lookup::builtin<K>
+        {
+            return hash_lookup::call(k);
+        }
+    };
+
+} // namespace gtl
