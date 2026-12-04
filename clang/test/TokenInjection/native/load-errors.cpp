@@ -1,7 +1,8 @@
 // Native macro libraries: a library that is not found (with and without
 // search directories), names that are not library names, files that cannot be
 // loaded (by path and by name), symbols that are not defined, a native
-// function that fails. Each library name and each file is tried once.
+// function that fails. Each library name and each file is tried once; a
+// function is still looked up after a library failed to load (as GCC).
 
 // REQUIRES: system-linux
 // RUN: rm -rf %t && split-file %s %t && mkdir %t/lib %t/empty
@@ -85,20 +86,24 @@ const char *A = __builtin_ti_test_native_call_text(absent, "x");
 // cmdline-error@-2 {{'__builtin_ti_test_native_call_text': 'absent' (symbol 'absent') is not defined in a library given with '-fnative-macro-lib='}}
 // required-error@-3 {{'__builtin_ti_test_native_call_text': 'absent' (symbol 'absent') is not defined in the native macro libraries required by 'std::meta::require_native_library' or imported modules}}
 // badlib-error-re@-4 {{cannot load native macro library: {{.*}}libbad.so: {{.+}}}}
+// badlib-error@-5 {{'absent' (symbol 'absent') is not defined in a library given with '-fnative-macro-lib='}}
 
 const char *B = __builtin_ti_test_native_call_text(absent_cxx, "x");
 // nolib-error@-1 {{no native macro library is loaded}}
 // cmdline-error@-2 {{'absent_cxx' (symbol '_Z10absent_cxxPKc') is not defined in a library given with '-fnative-macro-lib='}}
 // required-error@-3 {{'absent_cxx' (symbol '_Z10absent_cxxPKc') is not defined in the native macro libraries required}}
+// badlib-error@-4 {{'absent_cxx' (symbol '_Z10absent_cxxPKc') is not defined in a library given with '-fnative-macro-lib='}}
 
 const char *C = __builtin_ti_test_native_call_text(fails, "x");
 // nolib-error@-1 {{no native macro library is loaded}}
 // cmdline-error@-2 {{token injection test hook: the native function failed: it failed}}
 // required-error@-3 {{token injection test hook: the native function failed: it failed}}
+// badlib-error@-4 {{'fails' (symbol 'fails') is not defined in a library given with '-fnative-macro-lib='}}
 const char *D = __builtin_ti_test_native_call_text(fails_silently, "x");
 // nolib-error@-1 {{no native macro library is loaded}}
 // cmdline-error@-2 {{token injection test hook: the native function failed: (no message)}}
 // required-error@-3 {{token injection test hook: the native function failed: (no message)}}
+// badlib-error@-4 {{'fails_silently' (symbol 'fails_silently') is not defined in a library given with '-fnative-macro-lib='}}
 const char *E = __builtin_ti_test_native_call_text("fails", "x");
 // nolib-error@-1 {{token injection test hook: native_call_text expects a function and a string literal}}
 // cmdline-error@-2 {{token injection test hook: native_call_text expects a function and a string literal}}
