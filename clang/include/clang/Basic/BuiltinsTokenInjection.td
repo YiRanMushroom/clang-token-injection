@@ -216,6 +216,16 @@ def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
                                    [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
+// Queries about edits of entities (T4-SELF). long __builtin_ti_edit_query(op,
+// args...), allowed in any constant evaluation; the answer depends on how far
+// the translation unit is parsed.
+//    0 (r)        is_open(r): 1 if the entity r reflects may still be changed
+//                 by its own decorators (SemaDecorator::isOpen), else 0.
+//===----------------------------------------------------------------------===//
+def TIEditQuery : TokenInjectionBuiltin<"edit_query", "long int(...)",
+                                        [NoThrow, CustomTypeChecking]>;
+
+//===----------------------------------------------------------------------===//
 // Test-only builtins, available with -cc1 -fti-test-hooks. They drive the hook
 // layer (Sema-to-Parser parsing, evaluator-requested effects) before the
 // features that use it exist. They are constexpr, not consteval, so that tests

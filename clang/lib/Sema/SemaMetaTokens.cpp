@@ -22,6 +22,7 @@
 #include "clang/AST/TokenRecorder.h"
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 
@@ -109,6 +110,11 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       Shapes.assign({S::Any, S::Integer});
     else
       return false;
+    return true;
+  case Builtin::BI__builtin_ti_edit_query:
+    if (Op != 0)
+      return false;
+    Shapes.assign({S::Info}); // is_open (r)
     return true;
   case Builtin::BI__builtin_ti_native_query:
     if (Op != 0)
@@ -251,6 +257,10 @@ const TokenRecorder *MetaSemaImpl::getTokenRecorder() {
   if (!S.getLangOpts().TokenReflections)
     return nullptr;
   return S.TokenInjection().getTokenRecorder();
+}
+
+bool MetaSemaImpl::isOpenEntity(const Decl *D) {
+  return S.TokenInjection().decorators().isOpen(D);
 }
 
 const TokenRecorder *MetaSemaImpl::getTranslationUnitTokens() {

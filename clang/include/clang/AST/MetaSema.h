@@ -229,6 +229,10 @@ public:
   /// -ftoken-reflections.
   virtual const TokenRecorder *getTokenRecorder() = 0;
 
+  /// std::meta::is_open: whether the entity \p D declares may still be
+  /// changed by its own decorators (SemaDecorator::isOpen).
+  virtual bool isOpenEntity(const Decl *D) = 0;
+
   /// The same buffer for what is not a token reflection: the tokens of the
   /// translation unit after preprocessing, kept under -ftoken-injection
   /// (std::meta::source_text_of of tokens that went through the
