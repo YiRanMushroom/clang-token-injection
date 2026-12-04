@@ -72,15 +72,19 @@ add_test(NAME structured_wire COMMAND ${compile}
   "${CMAKE_CURRENT_SOURCE_DIR}/wire.cpp")
 
 # Native consteval functions (<gtl/native_eval>): native_eval_native.cpp
-# (@native_consteval_implementation, the wire types of geo.hpp) is the library
-# native_eval_lib, built by this compiler; native_eval_cxx17.cpp, in
-# example_macros, is plain C++17 (TIN_WIRE, TIN_CONSTEVAL). The gtl headers
-# are resource headers of Clang, no -I. (The GCC implementation also builds
-# the native code from source, -fnative-source=; Clang does not have that.)
+# (@native_consteval_implementation, the wire types of geo.hpp) is built by
+# the compiler itself from source (-fnative-source=, cached in the build
+# tree), or, in native_eval_prebuilt, as the library native_eval_lib;
+# native_eval_cxx17.cpp, in example_macros, is plain C++17 (TIN_WIRE,
+# TIN_CONSTEVAL). The gtl headers are resource headers of Clang, no -I.
 set(decorator_flags -Xclang -fmetaclass -Xclang -ftoken-reflections)
+add_test(NAME native_eval COMMAND ${compile} ${decorator_flags}
+  "-fnative-source=${CMAKE_CURRENT_SOURCE_DIR}/native_eval_native.cpp"
+  "-fnative-cache=${CMAKE_CURRENT_BINARY_DIR}/native-cache"
+  "${CMAKE_CURRENT_SOURCE_DIR}/native_eval.cpp")
 add_library(native_eval_lib MODULE native_eval_native.cpp)
 target_compile_options(native_eval_lib PRIVATE ${meta_flags} ${decorator_flags})
-add_test(NAME native_eval COMMAND ${compile} ${decorator_flags}
+add_test(NAME native_eval_prebuilt COMMAND ${compile} ${decorator_flags}
   "-fnative-macro-lib=$<TARGET_FILE:native_eval_lib>"
   "${CMAKE_CURRENT_SOURCE_DIR}/native_eval.cpp")
 

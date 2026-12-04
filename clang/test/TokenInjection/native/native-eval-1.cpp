@@ -1,18 +1,16 @@
 // Native consteval functions (<gtl/native_eval>, NAT-EVAL), after the GCC
 // fork's g++.dg/modules/native-eval-1_a.C / _b.C: lib.cpp is the native
-// library, built by this compiler with the native-side decorators; main.cpp
+// library, built by the compiler itself from source (-fnative-source=, as the
+// GCC example native_eval, 8e1be03f763) with the native-side decorators; main.cpp
 // calls it at compile time and checks the three mismatch errors. (Clang: an
 // uncaught std::meta::exception is the error of the constant expression, its
 // message a note.)
 
-// REQUIRES: system-linux, cxx-stdlib-run
+// REQUIRES: system-linux, cxx-stdlib
 // RUN: rm -rf %t && split-file %s %t
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection \
-// RUN:   -Xclang -fmetaclass -Xclang -ftoken-reflections -shared -fPIC \
-// RUN:   -o %t/libnev1.so %t/lib.cpp
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection \
 // RUN:   -Xclang -fmetaclass -Xclang -ftoken-reflections \
-// RUN:   -Xclang -fnative-macro-lib=%t/libnev1.so -fsyntax-only \
+// RUN:   -fnative-source=%t/lib.cpp -fnative-cache=%t/cache -fsyntax-only \
 // RUN:   -Xclang -verify -Xclang -verify-ignore-unexpected=note %t/main.cpp
 
 //--- lib.cpp
@@ -98,4 +96,4 @@ namespace geo
 }
 constexpr double v = geo::volume (geo::point { 1, 1 });
 // expected-error@-1 {{must be initialized by a constant expression}}
-// expected-note-re@*:* {{geo::volume: no native implementation: its entry gtl_consteval__geo__volume is not defined in the libraries given with -fnative-macro-lib= ({{.*}}libnev1.so); define it with @native_consteval_implementation or TIN_CONSTEVAL}}
+// expected-note-re@*:* {{geo::volume: no native implementation: its entry gtl_consteval__geo__volume is not defined in the library built from -fnative-source= ({{.*}}lib.cpp); define it with @native_consteval_implementation or TIN_CONSTEVAL}}
