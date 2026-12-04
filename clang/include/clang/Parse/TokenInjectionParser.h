@@ -374,7 +374,9 @@ private:
 
   /// A raw-token macro call [::] nested-name-specifier_opt name!(...),
   /// name![...] or name!{...} (-fproc-macro, T2-CALL): evaluated through
-  /// SemaTokenInjection::ActOnMacroCall and spliced. At the start of a
+  /// SemaTokenInjection::ActOnMacroCall and spliced; name! without a bracket
+  /// is name!() if the name is a macro's, and a token sequence variable
+  /// name! is replaced by its value (T2-BRACKETLESS). At the start of a
   /// statement, declaration or member-declaration a ';' right after the call
   /// goes with it if the expansion ends with ';'. An erroneous call becomes an
   /// invalid expression where one can stand, and nothing elsewhere.

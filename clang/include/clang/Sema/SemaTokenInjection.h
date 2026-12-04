@@ -38,6 +38,7 @@ class InjectedTokensStmt;
 class MultiLevelTemplateArgumentList;
 class NamedDecl;
 class Stmt;
+class VarDecl;
 class CXXScopeSpec;
 class Expr;
 class IdentifierInfo;
@@ -144,18 +145,58 @@ public:
     bool IsArrow = false;
   };
 
+  /// The expansion of a macro call.
+  struct MacroExpansion {
+    /// The tokens; null after a diagnostic.
+    const TokenSequence *Tokens = nullptr;
+    /// A bracketless obj.name! that names a static token_sequence member of
+    /// the class of the object: the tokens replace name! only; the receiver
+    /// and its '.' or '->' stay in front of them (T2-BRACKETLESS).
+    bool KeepsReceiver = false;
+  };
+
   /// The call \p SS \p Name!(...) written at \p Site in the scope \p S, the
   /// name at \p NameLoc: looks up the macro (with a receiver of class type
   /// and no qualifier, the friend macros of its class and its bases first;
   /// then ordinary lookup, where an unqualified name ignores what is not a
   /// function), calls it with the token sequences of \p Receiver (empty
-  /// without one) and \p Args as written, and evaluates the call. Returns the
-  /// expansion, or null after a diagnostic.
-  const TokenSequence *ActOnMacroCall(Scope *S, CXXScopeSpec &SS,
-                                      IdentifierInfo *Name,
-                                      SourceLocation NameLoc,
-                                      const MacroReceiver *Receiver,
-                                      ArrayRef<Token> Args, SourceRange Site);
+  /// without one) and \p Args as written, and evaluates the call. A
+  /// \p Bracketless call name! has no arguments; with a receiver and no
+  /// macro of that name, a static token_sequence member \p Name of the class
+  /// of the object is the expansion. Its tokens are null after a diagnostic.
+  MacroExpansion ActOnMacroCall(Scope *S, CXXScopeSpec &SS,
+                                IdentifierInfo *Name, SourceLocation NameLoc,
+                                const MacroReceiver *Receiver,
+                                ArrayRef<Token> Args, bool Bracketless,
+                                SourceRange Site);
+
+  /// What the name of a call \p SS \p Name! denotes, by ordinary lookup (GCC
+  /// cp_parser_seq_var_p, cp_parser_bracketless_macro_p). The expression
+  /// macros (T2-OPER) are one more kind here.
+  enum class MacroNameKind {
+    /// Nothing that makes name! without a bracket a call.
+    None,
+    /// A raw-token macro: name! is name!().
+    RawMacro,
+    /// A variable of type std::meta::token_sequence (in a template, also
+    /// one of a dependent type): name! is replaced by its value, also when
+    /// a bracket follows.
+    SequenceVariable,
+  };
+
+  /// Classifies the name \p SS \p Name of a call name! in the scope \p S,
+  /// the name at \p NameLoc; \p Var receives the variable of a
+  /// SequenceVariable. Diagnoses nothing.
+  MacroNameKind classifyMacroName(Scope *S, CXXScopeSpec &SS,
+                                  IdentifierInfo *Name, SourceLocation NameLoc,
+                                  VarDecl *&Var);
+
+  /// The value of the token sequence variable \p Var, named \p SS name! at
+  /// \p Site, the name at \p NameLoc; null after a diagnostic (a value that
+  /// depends on a template parameter, or one that is not constant).
+  const TokenSequence *ActOnSequenceVariable(CXXScopeSpec &SS, VarDecl *Var,
+                                             SourceLocation NameLoc,
+                                             SourceRange Site);
 
   /// Whether the innermost macro call being evaluated is written with '->'
   /// (std::meta::macro_receiver_is_arrow); std::nullopt outside the

@@ -186,6 +186,10 @@ def note_ti_macro_query_outside_call : Note<
   "'%0' not evaluated in the expansion of a macro call">;
 def err_ti_macro_receiver_unavailable : Error<
   "the tokens of the receiver of macro %0 are not available here">;
+// Token sequence variables name! (T2-BRACKETLESS).
+def err_ti_seq_var_dependent : Error<
+  "'%0!': the value of %1 depends on a template parameter; expanding a token "
+  "sequence variable at instantiation is not implemented">;
 
 } // end of CategoryName
 } // end of Component
