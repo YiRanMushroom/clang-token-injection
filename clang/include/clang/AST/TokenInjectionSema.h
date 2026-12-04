@@ -17,6 +17,7 @@
 
 #include "clang/Basic/SourceLocation.h"
 #include <cstdint>
+#include <optional>
 
 namespace clang {
 
@@ -82,6 +83,16 @@ public:
   virtual bool immediateInjection(const ConstevalBlockDecl *Block,
                                   const TokenSequence *Seq,
                                   SourceRange Site) = 0;
+
+  ///@}
+
+  /// \name Raw-token macro calls (T2-CALL, T2-RECV)
+  ///@{
+
+  /// The operation \p Op of __builtin_ti_macro_query on the innermost macro
+  /// call whose expansion is being evaluated (0: whether it is written with
+  /// '->'). std::nullopt outside the evaluation of a macro call.
+  virtual std::optional<int64_t> macroCallQuery(int64_t Op) = 0;
 
   ///@}
 

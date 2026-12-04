@@ -22,7 +22,9 @@
 #include "clang/AST/TokenRecorder.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Sema/TokenInjectionHandler.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 namespace clang {
 
@@ -87,6 +89,45 @@ public:
   /// object expression and receives the result.
   bool onPostfixSuffix(ExprResult &LHS);
 
+  /// What onExpressionStatement() did.
+  enum class ExprStmtHookResult {
+    /// Nothing was consumed: the caller parses the expression statement.
+    None,
+    /// The expression of the statement has been parsed into the hook's
+    /// \p Expr; the caller goes on with what follows it (the ';').
+    Expression,
+    /// The statement was a receiver macro call; its expansion has replaced
+    /// it and has been parsed as a statement into the hook's \p Result,
+    /// which the caller returns.
+    Restarted,
+  };
+
+  /// The start of an expression statement (ParseExprStatement, after the
+  /// statement was classified as one). A receiver macro call obj.name!(...)
+  /// that is the whole statement (GCC: a call outside brackets whose closing
+  /// bracket is not followed by a token that continues an expression) is a
+  /// statement macro: its expansion replaces the statement from its first
+  /// token, receiver included (ParseMacroCall.cpp, T2-RECV).
+  ExprStmtHookResult onExpressionStatement(Parser::ParsedStmtContext StmtCtx,
+                                           StmtResult &Result,
+                                           ExprResult &Expr);
+
+  /// The postfix suffix '.' or '->' after the object \p LHS: if it starts a
+  /// receiver macro call obj.name!(...) (-fproc-macro, T2-RECV), the call is
+  /// evaluated with the tokens of the postfix-expression as its receiver,
+  /// and its expansion replaces the whole postfix-expression so far, from
+  /// the start registered by the innermost PostfixStartScope; that construct
+  /// is then parsed again from the expansion into \p LHS and the result is
+  /// true: the caller returns \p LHS (no further suffix belongs to it). An
+  /// invalid object makes the call erroneous: it is consumed, \p LHS stays
+  /// invalid and the result is true. At the call that
+  /// onExpressionStatement() has chosen as the statement macro, the result
+  /// is true with nothing consumed. Otherwise false, nothing consumed.
+  bool trySpliceReceiverCall(ExprResult &LHS) {
+    return ReceiverSitesActive && P.Tok.isOneOf(tok::period, tok::arrow) &&
+           spliceReceiverCall(LHS);
+  }
+
   /// After a consteval block \p D has been parsed.
   void onAfterConstevalBlock(Decl *D);
 
@@ -141,6 +182,48 @@ public:
     Decl *TagDecl;
   };
 
+  /// Registers that a postfix-expression may start at the current token: in
+  /// ParseCastExpression (after the macro calls at its start are spliced),
+  /// and where a postfix-expression starts inside one without a
+  /// cast-expression of its own (the parenthesized operand of sizeof).
+  /// \p Restart parses the construct again from the current token, after a
+  /// receiver macro call has replaced the tokens from the start
+  /// (trySpliceReceiverCall). Inactive without -fproc-macro.
+  class PostfixStartScope {
+  public:
+    PostfixStartScope(TokenInjectionParser &TIP,
+                      llvm::function_ref<ExprResult()> Restart)
+        : TIP(TIP), Restart(Restart) {
+      if (!TIP.ReceiverSitesActive)
+        return;
+      Prev = TIP.InnermostPostfixStart;
+      Start = TIP.P.Tok.getLocation();
+      Mark = TIP.P.PP.markCurrentToken(TIP.P.Tok);
+      Active = true;
+      TIP.InnermostPostfixStart = this;
+    }
+    ~PostfixStartScope() {
+      if (Active)
+        TIP.InnermostPostfixStart = Prev;
+    }
+    PostfixStartScope(const PostfixStartScope &) = delete;
+    PostfixStartScope &operator=(const PostfixStartScope &) = delete;
+
+  private:
+    friend class TokenInjectionParser;
+    TokenInjectionParser &TIP;
+    llvm::function_ref<ExprResult()> Restart;
+    PostfixStartScope *Prev = nullptr;
+    /// The first token of the postfix-expression.
+    SourceLocation Start;
+    Preprocessor::CurrentTokenMark Mark;
+    bool Active = false;
+    /// The scope starts the leading cast-expression of the expression
+    /// statement being classified by onExpressionStatement(), possibly
+    /// parsed again after a receiver macro call at its start.
+    bool Leading = false;
+  };
+
   /// A token sequence literal: the current token is the '{' after the '^^'
   /// at \p OpLoc (ParseTokenSequence.cpp).
   ExprResult ParseTokenSequenceLiteral(SourceLocation OpLoc);
@@ -189,6 +272,30 @@ private:
 
   /// The parser of one token sequence literal (ParseTokenSequence.cpp).
   class LiteralParser;
+
+  /// The parser of one raw-token macro call, plain or with a receiver, and
+  /// its splice (ParseMacroCall.cpp).
+  class MacroCallParser;
+
+  /// The call that onExpressionStatement() has chosen as the statement macro
+  /// (ParseMacroCall.cpp).
+  struct StatementCall;
+
+  /// Logs \p Toks, injected tokens about to be prepared for the parser, for
+  /// the receiver tokens of macro calls (ParseMacroCall.cpp); called by
+  /// prepareInjectedTokens(). The log entry is the last of InjectedLog.
+  void logInjectedTokens(ArrayRef<Token> Toks);
+
+  /// The receiver tokens of a call whose receiver starts with the token at
+  /// \p Start and ends before the '.' or '->' at \p Op: the tokens as
+  /// written from \p Start; a receiver that starts inside an expansion takes
+  /// the rest of the expansion and goes on after the call that produced it
+  /// (GCC). False if they cannot be found (ParseMacroCall.cpp).
+  bool getReceiverTokens(SourceLocation Start, SourceLocation Op,
+                         SmallVectorImpl<Token> &Out) const;
+
+  /// trySpliceReceiverCall() after its quick test.
+  bool spliceReceiverCall(ExprResult &LHS);
 
   /// Saves and restores the parser state around a nested parse of injected
   /// tokens, rebuilds the Scope chain of the site and enters the tokens
@@ -275,6 +382,10 @@ private:
   void spliceTokens(Preprocessor::CurrentTokenMark Begin,
                     ArrayRef<Token> Expansion);
 
+  static bool receiverSitesActive(const LangOptions &LangOpts) {
+    return LangOpts.ProcMacro;
+  }
+
   static bool spliceSitesActive(const LangOptions &LangOpts) {
     return LangOpts.TokenInjectionTestHooks || LangOpts.TokenSpliceStress ||
            LangOpts.ProcMacro;
@@ -290,6 +401,31 @@ private:
   llvm::DenseSet<SourceLocation> EvaluatedTestCalls;
   /// The starts of the runs replaced by -fti-splice-stress so far.
   llvm::DenseSet<SourceLocation> StressedRuns;
+
+  /// \name Receiver macro calls (T2-RECV)
+  ///@{
+  /// Whether PostfixStartScope and trySpliceReceiverCall() are active.
+  const bool ReceiverSitesActive = receiverSitesActive(P.getLangOpts());
+  /// The innermost registered postfix-expression start, if any.
+  PostfixStartScope *InnermostPostfixStart = nullptr;
+  /// The statement macro call of the innermost expression statement being
+  /// classified by onExpressionStatement(), if any.
+  StatementCall *InnermostStatementCall = nullptr;
+  /// One token sequence that the parser has read (logInjectedTokens()): its
+  /// tokens as given, and, for a macro expansion, the last token of the
+  /// tokens it replaced (the stream goes on after it).
+  struct InjectedTokens {
+    SmallVector<Token, 0> Tokens;
+    SourceLocation ReplacedEnd;
+  };
+  /// The injected token sequences, in the order they were read; the source
+  /// tokens are those of Sema's TokenRecorder.
+  SmallVector<InjectedTokens, 0> InjectedLog;
+  /// The entry of InjectedLog and the index in it of each logged token, by
+  /// location.
+  llvm::DenseMap<SourceLocation::UIntTy, std::pair<unsigned, unsigned>>
+      InjectedTokenIndex;
+  ///@}
 
   /// The innermost member-declaration being parsed, if any.
   MemberAccessScope *InnermostMemberAccess = nullptr;

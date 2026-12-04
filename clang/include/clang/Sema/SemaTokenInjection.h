@@ -21,6 +21,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include <memory>
+#include <optional>
 
 namespace clang {
 class NativeMacroLibraries;
@@ -71,8 +72,9 @@ public:
   /// (SemaTokenInjectionEffects.cpp), created on first use.
   sema::EffectJournal &getEffectJournal();
 
-  /// The tokens of the translation unit for token reflections (recorded from
-  /// the creation of Sema on); null without -ftoken-reflections.
+  /// The tokens of the translation unit for token reflections and for the
+  /// receivers of macro calls (recorded from the creation of Sema on); null
+  /// without -ftoken-reflections and -fproc-macro.
   TokenRecorder *getTokenRecorder() const { return Recorder.get(); }
 
   /// Test hooks: lexes the contents of the string literal \p Arg in place, so
@@ -120,16 +122,37 @@ public:
   /// \name Raw-token macro calls name!(...) (SemaMacroCall.cpp)
   ///@{
 
+  /// The receiver of a call obj.name!(...) or obj->name!(...) (T2-RECV).
+  struct MacroReceiver {
+    /// The tokens of the postfix-expression obj as written.
+    ArrayRef<Token> Tokens;
+    /// The parsed object, for the friend macros of its class; null if it is
+    /// type-dependent.
+    Expr *Object = nullptr;
+    bool IsArrow = false;
+  };
+
   /// The call \p SS \p Name!(...) written at \p Site in the scope \p S, the
-  /// name at \p NameLoc: looks up the macro (ordinary lookup; an unqualified
-  /// name ignores what is not a function), calls it with the token sequences
-  /// \p Receiver and \p Args as written, and evaluates the call. Returns the
+  /// name at \p NameLoc: looks up the macro (with a receiver of class type
+  /// and no qualifier, the friend macros of its class and its bases first;
+  /// then ordinary lookup, where an unqualified name ignores what is not a
+  /// function), calls it with the token sequences of \p Receiver (empty
+  /// without one) and \p Args as written, and evaluates the call. Returns the
   /// expansion, or null after a diagnostic.
   const TokenSequence *ActOnMacroCall(Scope *S, CXXScopeSpec &SS,
                                       IdentifierInfo *Name,
                                       SourceLocation NameLoc,
-                                      ArrayRef<Token> Receiver,
+                                      const MacroReceiver *Receiver,
                                       ArrayRef<Token> Args, SourceRange Site);
+
+  /// Whether the innermost macro call being evaluated is written with '->'
+  /// (std::meta::macro_receiver_is_arrow); std::nullopt outside the
+  /// evaluation of a macro call.
+  std::optional<bool> getMacroReceiverIsArrow() const {
+    if (MacroCallArrows.empty())
+      return std::nullopt;
+    return MacroCallArrows.back();
+  }
   ///@}
 
 private:
@@ -149,6 +172,9 @@ private:
   /// Shared with the token watcher of the preprocessor, which may outlive
   /// Sema.
   std::shared_ptr<TokenRecorder> Recorder;
+  /// For each macro call being evaluated, innermost last: whether it is
+  /// written with '->'.
+  SmallVector<bool, 4> MacroCallArrows;
 };
 
 } // namespace clang

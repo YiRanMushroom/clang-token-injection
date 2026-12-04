@@ -182,6 +182,10 @@ def err_ti_macro_mismatched_bracket : Error<
   "mismatched '%0' in macro argument">;
 def err_ti_macro_depth : Error<
   "macro expansions nested more than %0 deep in the expansion of %1">;
+def note_ti_macro_query_outside_call : Note<
+  "'%0' not evaluated in the expansion of a macro call">;
+def err_ti_macro_receiver_unavailable : Error<
+  "the tokens of the receiver of macro %0 are not available here">;
 
 } // end of CategoryName
 } // end of Component
