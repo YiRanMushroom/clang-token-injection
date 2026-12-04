@@ -23,6 +23,7 @@
 
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
+#include "clang/Lex/Token.h"
 #include "clang/Sema/Ownership.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
@@ -150,6 +151,10 @@ struct InjectionContext : InjectionSite {
   /// substituted statement by statement here, so that a statement sees the
   /// instantiated locals declared before it (T3-DEPMAC).
   llvm::function_ref<void(ArrayRef<Stmt *>)> OnStatement;
+  /// Decorators: the attribute-specifiers among the tokens are not applied
+  /// to Owner but returned in InjectedResult::Attributes (the expansion of
+  /// a decorator macro: they apply after all expansions, GCC).
+  bool DeferAttributes = false;
 };
 
 /// What a parse of injected tokens produced, by position.
@@ -165,6 +170,9 @@ struct InjectedResult {
   /// MemberSpecification: the access in effect after the tokens (an
   /// access-specifier in them changes it).
   AccessSpecifier Access = AS_none;
+  /// Decorators with InjectionContext::DeferAttributes: the tokens of the
+  /// attribute-specifiers, in order.
+  SmallVector<Token, 0> Attributes;
 };
 
 namespace sema {
