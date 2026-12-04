@@ -234,7 +234,7 @@ bool SemaTokenInjection::injectAtInstantiation(const ConstevalBlockDecl *Block,
 NamedDecl *SemaTokenInjection::bindTemplateParameter(
     const NamedDecl *Param, const MultiLevelTemplateArgumentList &Args,
     SourceLocation Loc) {
-  if (isa<TemplateTemplateParmDecl>(Param) || Param->isTemplateParameterPack())
+  if (Param->isTemplateParameterPack())
     return nullptr;
   auto [Depth, Index] = getDepthAndIndex(Param);
   if (Depth >= Args.getNumLevels() || !Args.hasTemplateArgument(Depth, Index))
@@ -254,6 +254,26 @@ NamedDecl *SemaTokenInjection::bindTemplateParameter(
         C.getTrivialTypeSourceInfo(Arg.getAsType(), Loc));
     TD->setImplicit();
     return TD;
+  }
+  if (isa<TemplateTemplateParmDecl>(Param)) {
+    // A template template parameter: its name is a using-declaration of the
+    // argument template (GCC binds the name to the TEMPLATE_DECL itself), so
+    // TT<int> names the specialization of the argument and TT as a template
+    // argument is the argument template.
+    if (Arg.getKind() != TemplateArgument::Template)
+      return nullptr;
+    TemplateDecl *Target = Arg.getAsTemplate().getAsTemplateDecl();
+    if (!Target)
+      return nullptr;
+    auto *Using = UsingDecl::Create(
+        C, DC, Loc, NestedNameSpecifierLoc(),
+        DeclarationNameInfo(Param->getDeclName(), Loc),
+        /*HasTypenameKeyword=*/false);
+    Using->setImplicit();
+    auto *Shadow = UsingShadowDecl::Create(C, DC, Loc, Param->getDeclName(),
+                                           Using, Target);
+    Using->addShadowDecl(Shadow);
+    return Shadow;
   }
   // A non-type parameter: a variable that only carries the name. A reference
   // to it is the argument (BuildBoundParameterRef), a prvalue as a reference

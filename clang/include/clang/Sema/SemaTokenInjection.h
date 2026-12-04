@@ -250,9 +250,10 @@ public:
   /// The name of the template parameter \p Param bound to its argument in
   /// \p Args, for injected tokens parsed at \p Loc: a type alias for a type
   /// parameter, for a non-type parameter a name whose use is the argument
-  /// (BuildBoundParameterRef; it is no object). Null if \p Param is not
-  /// bound: its level is not substituted, it is a pack (as in GCC), or a
-  /// template template parameter.
+  /// (BuildBoundParameterRef; it is no object), for a template template
+  /// parameter a using-declaration of the argument template. Null if
+  /// \p Param is not bound: its level is not substituted or it is a pack (as
+  /// in GCC).
   NamedDecl *bindTemplateParameter(const NamedDecl *Param,
                                    const MultiLevelTemplateArgumentList &Args,
                                    SourceLocation Loc);
