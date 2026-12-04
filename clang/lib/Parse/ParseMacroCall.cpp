@@ -626,21 +626,26 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
   // one expression. It is kept as its tokens as written (an annotated
   // qualifier or splice stands for the pattern's names), parsed again at
   // the instantiation with the names visible here (InjectedTokensExpr).
-  // Not yet: receiver calls (the receiver is parsed already) and calls
+  // A receiver call keeps its receiver as written and the '.' or '->' in
+  // front of the call (the whole postfix-expression is replaced). Not
   // where no expression can stand.
-  SmallVector<Token, 32> Toks;
-  if (ReceiverTokens.empty() && !Unterminated &&
-      Site != MacroCallSite::Declaration &&
+  SmallVector<Token, 32> Toks(ReceiverTokens.begin(), ReceiverTokens.end());
+  Toks.append(ReceiverOps.begin(), ReceiverOps.end());
+  size_t Kept = Toks.size();
+  if (!Unterminated && Site != MacroCallSite::Declaration &&
       Site != MacroCallSite::MemberDeclaration &&
       TIP.getReceiverTokens(CallStart, P.NextToken().getLocation(), Toks) &&
-      !Toks.empty() && Toks.back().getLocation() == P.Tok.getLocation()) {
+      Toks.size() != Kept &&
+      Toks.back().getLocation() == P.Tok.getLocation()) {
+    SourceLocation Start = Toks.front().getLocation();
     InjectionSite At =
         InjectionSite::capture(P.getCurScope(), P.Actions.CurContext,
-                               P.TemplateParameterDepth, CallStart);
+                               P.TemplateParameterDepth, Start);
     return P.Actions.TokenInjection().BuildInjectedTokensExpr(
         At, TokenSequence::create(P.Actions.Context, Toks),
-        SourceRange(CallStart, P.Tok.getLocation()));
+        SourceRange(Start, P.Tok.getLocation()));
   }
+
   P.Diag(NameLoc, diag::err_ti_macro_expr_dependent)
       << diagName() << !IsExpression;
   return ExprError();

@@ -682,7 +682,14 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   // An unqualified name that finds nothing: expression macros found by
   // argument-dependent lookup (GCC: decided by name lookup alone).
   bool ADLOnly = false;
+  // A receiver of a dependent type: the friend macros of its class come
+  // first, so nothing is decided before the instantiation (GCC).
+  if (Receiver && !Receiver->Object) {
+    R.suppressDiagnostics();
+    return MacroExpansion::dependent(/*IsExpression=*/false);
+  }
   if (Receiver && lookupFriendMacros(S, Sc, SS, *Receiver, R, Failed)) {
+
     CallSS = &NoSS;
     FromFriends = true;
   } else if (Failed) {

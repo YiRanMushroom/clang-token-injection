@@ -72,3 +72,18 @@ int e2 = [:^^plain:]!(1);   // expected-error {{'[:^^plain:]' is not a macro}}
 // as one expression (GCC round 3, rule R1; T3-DEPMAC).
 template <std::meta::info F> constexpr int vt = [:F:]!(3);
 static_assert(vt<^^twice> == 6);
+// Receiver calls outside a deferred region: a dependent splice or a receiver
+// of a dependent type waits as well, the receiver kept as written.
+template <class T> constexpr T dobj{6};
+template <std::meta::info F, class T> constexpr int rv1 = dobj<T>.[:F:]!();
+static_assert(rv1<^^getv, S> == 6);
+template <class T> constexpr int rv2 = dobj<T>.getv!();
+static_assert(rv2<S> == 6);
+template <class T> constexpr int rv3 = (&dobj<T>)->getp!();
+static_assert(rv3<S> == 6);
+template <class T> struct DR {
+  T t{8};
+  int d = t.getv!();
+  int e = this->t.[:^^getv:]!();
+};
+static_assert(DR<S>{}.d == 8 && DR<S>{}.e == 8);
