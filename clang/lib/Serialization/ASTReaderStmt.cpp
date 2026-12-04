@@ -642,6 +642,10 @@ void ASTStmtReader::VisitInjectedTokensStmt(InjectedTokensStmt *S) {
   S->Context = cast_or_null<DeclContext>(readDecl());
   S->Generator = Record.readSubStmt();
   S->Tokens = readTokens(Record);
+  // A lookup mark is a point of the translation unit that wrote it: in this
+  // one, only the declarations read from AST files (and implicit ones) are
+  // before it (SemaTokenInjection::isVisibleAtLookupMark).
+  S->LookupMark = Record.readInt() ? 1 : 0;
   for (InjectedTokensFrame &F : S->getTrailingObjects<InjectedTokensFrame>(
            S->NumFrames)) {
     F.NumBindings = Record.readInt();

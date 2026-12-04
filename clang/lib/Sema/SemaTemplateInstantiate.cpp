@@ -2170,6 +2170,7 @@ InjectionSite TemplateInstantiator::mapInjectionSite(InjectedTokensStmt *S,
   InjectionSite Site;
   Site.Context = AsTemplateCode ? S->getContext() : SemaRef.CurContext;
   Site.Loc = Loc;
+  Site.LookupMark = S->getLookupMark();
   auto Map = [&](NamedDecl *D) -> NamedDecl * {
     if (AsTemplateCode) {
       // Templates declared by the tokens (a generic lambda) are nested in

@@ -14157,7 +14157,8 @@ TreeTransform<Derived>::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
   return InjectedTokensStmt::Create(
       SemaRef.Context, S->getForm(),
       SourceRange(S->getBeginLoc(), S->getEndLoc()), S->getContext(),
-      Generator, S->getTokens(), Bindings, S->getFrames());
+      Generator, S->getTokens(), Bindings, S->getFrames(),
+      S->getLookupMark());
 }
 
 template <typename Derived>

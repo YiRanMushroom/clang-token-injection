@@ -14,10 +14,9 @@ template <class T> int f1() { return later!(); }	// expected-error {{macro 'late
 consteval seq later(seq, seq) { return ^^{ 1 }; }	// expected-note {{declared here, after the template}}
 int x1 = f1<int>();
 
-template <class T> int f2() { return id!(h()); }	// expected-error {{'h' was not declared in this scope}}
+// clang: Clang's wording; one error for the undeclared name (GCC adds that
+// no argument depends on a template parameter).
+template <class T> int f2() { return id!(h()); }	// expected-error {{use of undeclared identifier 'h'}}
 int h() { return 2; }
 int x2 = f2<int>();
-// expected-note@-7 {{in token sequence injected here}}
-// expected-note@-4 {{in expansion of macro 'id'}}
-// expected-note@-5 {{in token sequence injected here}}
-// expected-error-re@-6 {{there are no arguments to {{.}}h{{.}} that depend on a template parameter}}
+// expected-note@-9 {{in token sequence injected here}}
