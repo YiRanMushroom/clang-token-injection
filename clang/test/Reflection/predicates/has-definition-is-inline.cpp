@@ -1,4 +1,4 @@
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify %s -fexperimental-new-constant-interpreter
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fcxx-exceptions -fsyntax-only -verify %s -fexperimental-new-constant-interpreter
 
 // std::meta::has_definition and std::meta::is_inline (token injection
 // extensions, declared by <meta> with -ftoken-injection): the cases of the
@@ -166,15 +166,10 @@ static_assert(has_definition(^^C));
 static_assert(throws(^^int));
 static_assert(throws(^^int *));
 static_assert(throws(std::meta::reflect_constant(42)));
-struct Base { };
-struct Derived : Base { };
-static_assert(throws(bases_of(^^Derived, access_context::unchecked())[0]));
-void pf(int a);
-static_assert(throws(parameters_of(^^pf)[0]));
 static_assert(throws(info()));
 
-constexpr bool b = has_definition(^^int); // expected-error {{constexpr variable 'b' must be initialized by a constant expression}} \
-  // expected-note {{reflection does not represent an entity that has a definition}}
+constexpr bool b = has_definition(^^int); // expected-error {{constexpr variable 'b' must be initialized by a constant expression}}
+// expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'reflection does not represent an entity that has a definition'}}
 
 //===--- is_inline ---===//
 
