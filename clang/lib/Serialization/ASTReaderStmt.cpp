@@ -655,7 +655,11 @@ void ASTStmtReader::VisitInjectedTokensStmt(InjectedTokensStmt *S) {
 
 void ASTStmtReader::VisitInjectedTokensExpr(InjectedTokensExpr *E) {
   VisitExpr(E);
-  E->Placeholder = Record.readSubStmt();
+  unsigned NumOperands = Record.readInt();
+  assert(NumOperands == E->NumOperands && "operand count mismatch");
+  Stmt **Children = E->getTrailingObjects();
+  for (unsigned I = 0; I != 1 + NumOperands; ++I)
+    Children[I] = Record.readSubStmt();
 }
 
 void ASTStmtReader::VisitCXXTokenSequenceExpr(CXXTokenSequenceExpr *E) {
@@ -4855,7 +4859,8 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
       break;
 
     case EXPR_INJECTED_TOKENS:
-      S = InjectedTokensExpr::CreateEmpty(Context);
+      S = InjectedTokensExpr::CreateEmpty(
+          Context, Record[ASTStmtReader::NumExprFields]);
       break;
 
     }

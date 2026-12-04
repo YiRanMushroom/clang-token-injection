@@ -579,7 +579,11 @@ void ASTStmtWriter::VisitInjectedTokensStmt(InjectedTokensStmt *S) {
 
 void ASTStmtWriter::VisitInjectedTokensExpr(InjectedTokensExpr *E) {
   VisitExpr(E);
+  // Read by ReadStmtFromStream to allocate the node.
+  Record.push_back(E->getNumOperands());
   Record.AddStmt(E->getPlaceholder());
+  for (Expr *Operand : E->getOperands())
+    Record.AddStmt(Operand);
   Code = serialization::EXPR_INJECTED_TOKENS;
 }
 

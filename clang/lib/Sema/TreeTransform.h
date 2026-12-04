@@ -14067,9 +14067,18 @@ TreeTransform<Derived>::TransformInjectedTokensExpr(InjectedTokensExpr *E) {
   auto *Placeholder = dyn_cast_or_null<InjectedTokensStmt>(P.get());
   if (P.isInvalid() || !Placeholder)
     return ExprError();
-  if (!getDerived().AlwaysRebuild() && Placeholder == E->getPlaceholder())
+  bool Changed = Placeholder != E->getPlaceholder();
+  SmallVector<Expr *, 4> Operands;
+  for (Expr *Operand : E->getOperands()) {
+    ExprResult O = getDerived().TransformExpr(Operand);
+    if (O.isInvalid())
+      return ExprError();
+    Changed |= O.get() != Operand;
+    Operands.push_back(O.get());
+  }
+  if (!getDerived().AlwaysRebuild() && !Changed)
     return E;
-  return InjectedTokensExpr::Create(SemaRef.Context, Placeholder);
+  return InjectedTokensExpr::Create(SemaRef.Context, Placeholder, Operands);
 }
 
 template <typename Derived>

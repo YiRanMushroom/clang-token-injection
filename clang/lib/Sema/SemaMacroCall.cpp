@@ -684,6 +684,23 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   // An unqualified name that finds nothing: expression macros found by
   // argument-dependent lookup (GCC: decided by name lookup alone).
   bool ADLOnly = false;
+  // In template code parsed at an instantiation, what depends on a template
+  // parameter is decided with the known arguments where they decide it
+  // (substituteKnown, T3-DEPMAC); the rest waits as below.
+  MacroReceiver KnownReceiver;
+  if (Receiver && Receiver->Object->isTypeDependent()) {
+    KnownReceiver = *Receiver;
+    KnownReceiver.Object = substituteKnown(Receiver->Object);
+    Receiver = &KnownReceiver;
+  }
+  TemplateArgumentListInfo KnownTemplateArgs;
+  if (TemplateArgs &&
+      llvm::any_of(TemplateArgs->arguments(),
+                   [](const TemplateArgumentLoc &A) {
+                     return A.getArgument().isInstantiationDependent();
+                   }) &&
+      substituteKnown(*TemplateArgs, KnownTemplateArgs))
+    TemplateArgs = &KnownTemplateArgs;
   // A receiver of a dependent type: the friend macros of its class come
   // first, so nothing is decided before the instantiation (GCC).
   if (Receiver && !Receiver->Object) {
@@ -696,7 +713,8 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     FromFriends = true;
   } else if (Failed) {
     return {};
-  } else if (!Receiver && SS.isNotEmpty() && S.isDependentScopeSpecifier(SS)) {
+  } else if (!Receiver && SS.isNotEmpty() && S.isDependentScopeSpecifier(SS) &&
+             !substituteKnown(SS)) {
     // P::name!(...) with a dependent class waits (GCC).
     return MacroExpansion::dependent(/*IsExpression=*/false);
   } else if (!Receiver && SS.isNotEmpty() &&
@@ -836,10 +854,13 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     if (llvm::any_of(ArgExprs, [](const Expr *E) {
           return E->isTypeDependent() || E->containsErrors();
         })) {
-      if (llvm::none_of(ArgExprs,
-                        [](const Expr *E) { return E->containsErrors(); }))
+      if (llvm::any_of(ArgExprs,
+                       [](const Expr *E) { return E->containsErrors(); }))
+        return {};
+      SmallVector<Expr *, 4> Known;
+      if (!substituteKnown(ArgExprs, Known))
         return MacroExpansion::dependent(/*IsExpression=*/true);
-      return {};
+      ArgExprs.assign(Known.begin(), Known.end());
     }
     bool ADL = !FromFriends && SS.isEmpty() &&
                S.getLangOpts().getMacroLookup() !=
@@ -876,7 +897,8 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnSpliceMacroCall(
   // in a tentative parse.
   Sema::NonSFINAEContext Reported(S);
   SourceLocation Loc = Splice->getBeginLoc();
-  if (Splice->isDependent())
+  // Template code parsed at an instantiation: the known splice (T3-DEPMAC).
+  if (Splice->isDependent() && !(Splice = substituteKnown(Splice)))
     return MacroExpansion::dependent(/*IsExpression=*/false);
 
   ReflectionValue RV;

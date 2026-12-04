@@ -1,7 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/template-exit-fwd-in-template.C by dg2lit.py
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// expected-no-diagnostics
 // P4380R1 §3.1, project form (raw-token macro) — M6 exit: `fwd!(x)` used inside templates; the expansion happens at the template definition and yields dependent code
 // PROJECT DESIGN (milestones-r1.md M4/M6): `fwd` is an ordinary consteval
 // function over std::meta::token_sequence (the paper's "untyped" fwd, §3.1).
@@ -90,6 +89,8 @@ static_assert(yields_rvalue(0));
 // (m5/raw-args-pitfalls.C).
 template <class U>
 constexpr int once(U u) { return Probe()(fwd!(++u)) + u; }   // ++u evaluated once: the other copy is in decltype
+// clang: -Wunsequenced (on by default) sees ++u and u unsequenced.
+// expected-warning@-2 {{unsequenced modification and access to 'u'}}
 static_assert(once(0) == 1 + 1);
 
 // §3.1's warning in this form: a macro that writes `T&&` by hand gets
