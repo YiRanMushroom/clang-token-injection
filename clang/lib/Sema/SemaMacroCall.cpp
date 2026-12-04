@@ -465,7 +465,8 @@ bool SemaTokenInjection::diagnoseMacroUse(const NamedDecl *D,
   // parser expands it (T2-OPER-FORM). (Another use while it is built, such as
   // one in an instantiation it causes, is at another location.)
   if (OperatorMacroScope *Scope = InnermostOperatorMacro;
-      Scope && !Scope->Selected && !Rewritten && Loc == Scope->OpLoc &&
+      Scope && !Scope->Selected && !Rewritten &&
+      (Scope->OpLoc.isInvalid() || Loc == Scope->OpLoc) &&
       A->getMacroForm() == TIMacroAttr::OperatorForm) {
     Scope->Selected = const_cast<FunctionDecl *>(FD);
     return true;
@@ -971,14 +972,19 @@ void SemaTokenInjection::addNonMemberOperatorMacros(
     OverloadedOperatorKind Op, SourceLocation OpLoc, ArrayRef<Expr *> Args,
     OverloadCandidateSet &CandidateSet) {
   // Only for an expression the parser builds (the scope of the lookup is the
-  // parser's current scope); elsewhere, such as in an instantiation, a
-  // macro is not expanded (T2-OPER-TMPL).
-  if (!InnermostOperatorMacro || InnermostOperatorMacro->OpLoc != OpLoc)
+  // parser's current scope), and in the substitutions that probe which
+  // operator macro known operands select (a scope for any operator,
+  // T2-OPER-TMPL); elsewhere, such as in an instantiation, a macro is not
+  // expanded.
+  if (!InnermostOperatorMacro || (InnermostOperatorMacro->OpLoc.isValid() &&
+                                  InnermostOperatorMacro->OpLoc != OpLoc))
     return;
   Sema &S = SemaRef;
-  UnresolvedSet<16> Fns;
-  S.LookupOverloadedOperatorName(Op, S.getCurScope(), Fns);
-  S.AddNonMemberOperatorCandidates(Fns, Args, CandidateSet);
+  if (Scope *Sc = S.getCurScope()) {
+    UnresolvedSet<16> Fns;
+    S.LookupOverloadedOperatorName(Op, Sc, Fns);
+    S.AddNonMemberOperatorCandidates(Fns, Args, CandidateSet);
+  }
   S.AddArgumentDependentLookupCandidates(
       S.Context.DeclarationNames.getCXXOperatorName(Op), OpLoc, Args,
       /*ExplicitTemplateArgs=*/nullptr, CandidateSet);

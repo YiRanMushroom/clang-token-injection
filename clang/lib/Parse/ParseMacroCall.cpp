@@ -1795,3 +1795,52 @@ bool TokenInjectionParser::onBlockStatementStart(Parser::StmtVector &Stmts,
       InjectedTokensForm::Statements));
   return true;
 }
+
+void TokenInjectionParser::onBlockStatementEnd(Parser::StmtVector &Stmts,
+                                               unsigned First,
+                                               SourceLocation Begin,
+                                               bool InStmtExpr) {
+  // As for regions: not in template code (its operators are decided at
+  // once, selectKnownOperator) nor in a statement expression.
+  SemaTokenInjection &TI = P.Actions.TokenInjection();
+  if (!P.getLangOpts().ProcMacro || InStmtExpr || Begin.isInvalid() ||
+      Stmts.size() <= First || !inTemplatedFunction(P.Actions) ||
+      TI.isParsingTemplateCode() ||
+      llvm::none_of(llvm::drop_begin(Stmts, First),
+                    [&](Stmt *S) { return TI.hasDependentOperator(S); }))
+    return;
+  // The names visible before the statement: those at its end, except what
+  // a declaration statement declared in the block.
+  InjectionSite Site = InjectionSite::capture(
+      P.getCurScope(), P.Actions.CurContext, P.TemplateParameterDepth, Begin);
+  llvm::SmallPtrSet<const Decl *, 4> Declared;
+  for (Stmt *S : llvm::drop_begin(Stmts, First))
+    if (auto *DS = dyn_cast<DeclStmt>(S))
+      Declared.insert(DS->decl_begin(), DS->decl_end());
+  if (!Declared.empty())
+    for (InjectionSite::Frame &F : Site.Frames)
+      llvm::erase_if(F.Decls,
+                     [&](NamedDecl *D) { return Declared.contains(D); });
+  PendingOperatorMarks.push_back({&Stmts, First, Begin, std::move(Site)});
+}
+
+void TokenInjectionParser::onBlockEnd(Parser::StmtVector &Stmts,
+                                      SourceLocation Close) {
+  // Innermost block last: the marks of this block are at the end.
+  while (!PendingOperatorMarks.empty() &&
+         PendingOperatorMarks.back().Block == &Stmts) {
+    PendingOperatorMark M = PendingOperatorMarks.pop_back_val();
+    SmallVector<Token, 64> Toks;
+    // Without the tokens (the block does not end with a '}'), no mark: an
+    // operator macro selected at the instantiation is an error there.
+    if (!P.Tok.is(tok::r_brace) || !getReceiverTokens(M.Begin, Close, Toks) ||
+        Toks.empty())
+      continue;
+    Stmts.insert(Stmts.begin() + M.Index,
+                 P.Actions.TokenInjection().BuildInjectedTokensStmt(
+                     M.Site, /*Generator=*/nullptr,
+                     TokenSequence::create(P.Actions.Context, Toks),
+                     SourceRange(M.Begin, Toks.back().getLocation()),
+                     InjectedTokensForm::OperatorMark));
+  }
+}

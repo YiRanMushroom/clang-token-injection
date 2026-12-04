@@ -636,12 +636,103 @@ bool SemaTokenInjection::substituteKnown(const TemplateArgumentListInfo &In,
 }
 
 void SemaTokenInjection::selectKnownOperator(Expr *E) {
-  // The substitution rebuilds the operator expression at the same operator
-  // location: an operator macro chosen there is recorded by
-  // diagnoseMacroUse in the innermost OperatorMacroScope (the rebuilt
-  // expression itself is not used).
-  if (InnermostOperatorMacro && !InnermostOperatorMacro->Selected)
-    substituteKnown(E);
+  // The substitution rebuilds the operator expression: an operator macro
+  // chosen for it is recorded by diagnoseMacroUse in the innermost
+  // OperatorMacroScope (the rebuilt expression itself is not used). Its
+  // operands were built before it, where their own operators selected no
+  // macro, so any operator macro selected here is its own. (The rebuilt
+  // expression does not always keep the location of the operator: a[i]
+  // keeps no location of its '['.)
+  OperatorMacroScope *Scope = InnermostOperatorMacro;
+  if (!Scope || Scope->Selected)
+    return;
+  SourceLocation OpLoc = std::exchange(Scope->OpLoc, SourceLocation());
+  substituteKnown(E);
+  Scope->OpLoc = OpLoc;
+}
+
+namespace {
+/// The outermost type-dependent operator expressions of a block-level
+/// statement, outside of nested blocks and lambda bodies (they have marks of
+/// their own); an operator macro can be selected for them at an
+/// instantiation (T2-OPER-TMPL).
+class DependentOperatorFinder
+    : public RecursiveASTVisitor<DependentOperatorFinder> {
+public:
+  explicit DependentOperatorFinder(SmallVectorImpl<Expr *> *Sites)
+      : Sites(Sites) {}
+  bool Found = false;
+
+  bool TraverseStmt(Stmt *S) {
+    if (auto *E = dyn_cast_or_null<Expr>(S); E && isSite(E)) {
+      Found = true;
+      if (Sites)
+        Sites->push_back(E);
+      return Sites != nullptr;
+    }
+    return RecursiveASTVisitor::TraverseStmt(S);
+  }
+  bool TraverseCompoundStmt(CompoundStmt *) { return true; }
+  bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+  bool TraverseStmtExpr(StmtExpr *) { return true; }
+  bool TraverseInjectedTokensStmt(InjectedTokensStmt *) { return true; }
+  bool TraverseInjectedTokensExpr(InjectedTokensExpr *) { return true; }
+
+private:
+  static bool isSite(const Expr *E) {
+    if (!E->isTypeDependent())
+      return false;
+    if (const auto *BO = dyn_cast<BinaryOperator>(E))
+      return BinaryOperator::getOverloadedOperator(BO->getOpcode()) !=
+                 OO_None &&
+             (BO->getLHS()->isTypeDependent() ||
+              BO->getRHS()->isTypeDependent());
+    if (const auto *UO = dyn_cast<UnaryOperator>(E))
+      return UnaryOperator::getOverloadedOperator(UO->getOpcode()) !=
+                 OO_None &&
+             UO->getSubExpr()->isTypeDependent();
+    // a(...) with an object a of a dependent type (not a call of a function
+    // found by name).
+    if (const auto *CE = dyn_cast<CallExpr>(E); CE && !isa<CXXOperatorCallExpr>(E))
+      return CE->getCallee()->isTypeDependent() &&
+             !isa<UnresolvedLookupExpr>(CE->getCallee()->IgnoreParens());
+    return isa<CXXOperatorCallExpr, ArraySubscriptExpr>(E);
+  }
+  SmallVectorImpl<Expr *> *Sites;
+};
+} // namespace
+
+bool SemaTokenInjection::hasDependentOperator(Stmt *S) {
+  if (isa<CompoundStmt>(S))
+    return false;
+  DependentOperatorFinder F(/*Sites=*/nullptr);
+  F.TraverseStmt(S);
+  return F.Found;
+}
+
+bool SemaTokenInjection::selectsOperatorMacro(
+    Stmt *S, const MultiLevelTemplateArgumentList &Args) {
+  if (isa<CompoundStmt>(S))
+    return false;
+  SmallVector<Expr *, 4> Sites;
+  DependentOperatorFinder F(&Sites);
+  F.TraverseStmt(S);
+  Sema &SR = SemaRef;
+  for (Expr *E : Sites) {
+    if (!isKnown(E, /*Expands=*/false, SR.ArgPackSubstIndex,
+                 SR.CurrentInstantiationScope))
+      continue;
+    OperatorMacroScope Scope(*this, /*OpLoc=*/SourceLocation());
+    {
+      EnterExpressionEvaluationContext Unevaluated(
+          SR, Sema::ExpressionEvaluationContext::Unevaluated);
+      Sema::SFINAETrap Trap(SR);
+      (void)SR.SubstExpr(E, Args);
+    }
+    if (Scope.getSelected())
+      return true;
+  }
+  return false;
 }
 
 SpliceSpecifier *
