@@ -382,12 +382,12 @@ InjectedTokensStmt *SemaTokenInjection::BuildInjectedTokensStmt(
 
 ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
     const InjectionSite &Site, const TokenSequence *Tokens, SourceRange Range,
-    ArrayRef<Expr *> Operands) {
+    ArrayRef<Expr *> Operands, const InjectedTokensCall &Call) {
   return InjectedTokensExpr::Create(
       getASTContext(),
       BuildInjectedTokensStmt(Site, /*Generator=*/nullptr, Tokens, Range,
                               InjectedTokensForm::Expression),
-      Operands);
+      Operands, Call);
 }
 
 //===----------------------------------------------------------------------===//

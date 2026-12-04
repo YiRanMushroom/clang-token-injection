@@ -661,6 +661,13 @@ void ASTStmtReader::VisitInjectedTokensExpr(InjectedTokensExpr *E) {
   Stmt **Children = E->getTrailingObjects();
   for (unsigned I = 0; I != 1 + NumOperands; ++I)
     Children[I] = Record.readSubStmt();
+  InjectedTokensCall &Call = E->Call;
+  Call.Name = Record.readIdentifier();
+  Call.Qualifier = Record.readNestedNameSpecifier();
+  Call.HasReceiver = Record.readInt();
+  Call.IsArrow = Record.readInt();
+  if (Record.readInt())
+    Call.RawArgs = readTokens(Record);
 }
 
 void ASTStmtReader::VisitCXXTokenSequenceExpr(CXXTokenSequenceExpr *E) {

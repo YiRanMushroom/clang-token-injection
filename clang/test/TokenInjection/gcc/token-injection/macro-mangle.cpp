@@ -1,9 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-mangle.C by dg2lit.py
-// DG2LIT-MANUAL: dg-final scan-assembler (dump/assembler scan)
-// DG2LIT-MANUAL: dg-final scan-assembler-not (dump/assembler scan)
+// clang: the scan-assembler checks are FileCheck lines on the IR.
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
-// expected-no-diagnostics
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -S -emit-llvm -o - %s | FileCheck %s
 // The mangling of a macro call that waits for the instantiation in a
 // signature depends only on the call as written (KNOWN_ISSUES 209):
 //   u 12__macro_call X <callee> E [Lj <count> E Ly <hash> E <entity>*]
@@ -44,12 +42,12 @@ int use ()
 }
 
 // No tokens.
-// dg2lit: was { dg-final { scan-assembler "_Z1fI1AEDTu12__macro_callXdtfp_4getvELj0ELy14695981039346656037EEET_:" } }
+// CHECK-DAG: define {{.*}}@_Z1fI1AEDTu12__macro_callXdtfp_4getvELj0ELy14695981039346656037EEET_(
 // One token each, different spelling, different hash.
-// dg2lit: was { dg-final { scan-assembler "_Z1gI1AEDTu12__macro_callXdtfp_4pickELj1ELy12638203693230065161EEET_:" } }
-// dg2lit: was { dg-final { scan-assembler "_Z1hI1AEDTu12__macro_callXdtfp_4pickELj1ELy12638202593718436950EEET_:" } }
-// dg2lit: was { dg-final { scan-assembler "_Z1pI1AEDTu12__macro_callXptfp_5pickpELj1ELy12638202593718436950EEEPT_:" } }
+// CHECK-DAG: define {{.*}}@_Z1gI1AEDTu12__macro_callXdtfp_4pickELj1ELy12638203693230065161EEET_(
+// CHECK-DAG: define {{.*}}@_Z1hI1AEDTu12__macro_callXdtfp_4pickELj1ELy12638202593718436950EEET_(
+// CHECK-DAG: define {{.*}}@_Z1pI1AEDTu12__macro_callXptfp_5pickpELj1ELy12638202593718436950EEEPT_(
 // Expression macro: the argument is an expression.
-// dg2lit: was { dg-final { scan-assembler "_Z1kIiEDTu12__macro_callX3incEXfp_EEET_:" } }
-// dg2lit: was { dg-final { scan-assembler "_Z1qIiEDTu12__macro_callXsr2nsE4inc2EXfp_EEET_:" } }
-// dg2lit: was { dg-final { scan-assembler-not "__macro_call\[0-9\]" } }
+// CHECK-DAG: define {{.*}}@_Z1kIiEDTu12__macro_callX3incEXfp_EEET_(
+// CHECK-DAG: define {{.*}}@_Z1qIiEDTu12__macro_callXsr2nsE4inc2EXfp_EEET_(
+// CHECK-NOT: __macro_call{{[0-9]}}

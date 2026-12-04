@@ -585,6 +585,14 @@ void ASTStmtWriter::VisitInjectedTokensExpr(InjectedTokensExpr *E) {
   Record.AddStmt(E->getPlaceholder());
   for (Expr *Operand : E->getOperands())
     Record.AddStmt(Operand);
+  const InjectedTokensCall &Call = E->getCall();
+  Record.AddIdentifierRef(Call.Name);
+  Record.AddNestedNameSpecifier(Call.Qualifier);
+  Record.push_back(Call.HasReceiver);
+  Record.push_back(Call.IsArrow);
+  Record.push_back(Call.RawArgs != nullptr);
+  if (Call.RawArgs)
+    writeTokens(Record, Call.RawArgs);
   Code = serialization::EXPR_INJECTED_TOKENS;
 }
 
