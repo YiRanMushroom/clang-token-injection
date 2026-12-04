@@ -157,11 +157,11 @@ static_assert(eq(__builtin_ti_test_native_call_seq(build, "40 + 2"),
 static_assert(eq(__builtin_ti_test_native_call_seq(errors, "x"), ""));
 
 const char *A = __builtin_ti_test_native_call_seq(misuse, "x");
-// expected-error@-1 {{token injection test hook: the native function failed: seq_size: 2 is not a handle of a token sequence}}
+// expected-error@-1 {{'native_call': 'misuse' used an invalid handle: seq_size: 2 is not a valid token sequence handle}}
 const char *B = __builtin_ti_test_native_call_seq(reflect, "x");
-// expected-error@-1 {{token injection test hook: the native function failed: identifier_of: 7 is not a handle of a reflection}}
-const char *C = __builtin_ti_test_native_call_seq(noresult, "x");
-// expected-error@-1 {{token injection test hook: the native function failed: result: 0 is not a handle of a token sequence}}
+// expected-error@-1 {{'native_call': 'reflect' used an invalid handle: identifier_of: 7 is not a valid reflection handle}}
+// The result handle 0 is the empty sequence (GCC).
+static_assert(eq(__builtin_ti_test_native_call_seq(noresult, "x"), ""));
 const char *D = __builtin_ti_test_native_call_seq(failing, "x");
 // expected-error@-1 {{token injection test hook: the native function failed: no luck}}
 

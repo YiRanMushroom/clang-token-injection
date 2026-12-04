@@ -16,9 +16,12 @@
 #define LLVM_CLANG_AST_TOKENINJECTIONSEMA_H
 
 #include "clang/AST/SemaProxy.h"
+#include "clang/Basic/LLVM.h"
 #include "clang/Basic/SourceLocation.h"
+#include "llvm/ADT/StringRef.h"
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace clang {
 
@@ -26,8 +29,49 @@ class ConstevalBlockDecl;
 class CXXRecordDecl;
 class Decl;
 class Expr;
+class FunctionDecl;
 class TokenInjectionDump;
 class TokenSequence;
+
+/// The interface of a native metafunction (std::meta::native_call), chosen by
+/// its declared signature, as in the GCC implementation.
+enum class NativeInterface {
+  /// Neither signature.
+  None,
+  /// The text interface: R fn(const char *).
+  Text,
+  /// The structured interface of <token_injection_native.h>:
+  /// R fn(const tin_api *, U, U *).
+  Structured,
+};
+
+/// The interface \p FD has. R is std::meta::native_result or a class
+/// tin_result of the global namespace (either for either interface), tin_api
+/// a class of the global namespace, U a 32-bit unsigned integer type and the
+/// first pointer to const. Defined in clang/lib/AST/Meta/MetaNative.cpp.
+NativeInterface getNativeInterface(const FunctionDecl *FD);
+
+/// The outcome of one call of a native metafunction
+/// (TokenInjectionSema::nativeCall).
+struct NativeCallResult {
+  enum Kind {
+    /// An error has been reported at the call (no library, the library
+    /// cannot be loaded, the function is not defined in it, it used an
+    /// invalid handle). The program is ill-formed; the call gives the empty
+    /// sequence.
+    Error,
+    /// The function reported a failure: String is the message, thrown as
+    /// std::meta::exception.
+    Failure,
+    /// The text interface returned String, to be lexed like tokenize.
+    Text,
+    /// The structured interface built Seq.
+    Tokens,
+  };
+  Kind K = Error;
+  std::string String;
+  const TokenSequence *Seq = nullptr;
+};
 
 /// Effects requested by the constant evaluator, and services for builtins.
 ///
@@ -96,6 +140,30 @@ public:
   /// call whose expansion is being evaluated (0: whether it is written with
   /// '->'). std::nullopt outside the evaluation of a macro call.
   virtual std::optional<int64_t> macroCallQuery(int64_t Op) = 0;
+
+  ///@}
+
+  /// \name Native metafunctions (std::meta::native_call, NAT-CALL)
+  ///@{
+
+  /// Whether std::meta::native_call is available: with -fnative-call
+  /// (implied by -fnative-macro-lib= and -fnative-macro-path=), or once a
+  /// native macro library is loaded (an imported module loads them).
+  virtual bool nativeCallsEnabled() = 0;
+
+  /// Calls the native function \p Fn, whose interface is \p I (not None),
+  /// for a call at \p Loc: the text interface with \p Text, the structured
+  /// one with \p Args. Loads the -fnative-macro-lib= libraries the first
+  /// time. Not undone: native code has run.
+  virtual NativeCallResult nativeCall(const FunctionDecl *Fn,
+                                      NativeInterface I,
+                                      const TokenSequence *Args,
+                                      StringRef Text, SourceLocation Loc) = 0;
+
+  /// std::meta::require_native_library: loads the native macro library
+  /// \p Name now and records the requirement for the module file or PCH this
+  /// translation unit writes. False after an error at \p Loc.
+  virtual bool requireNativeLibrary(StringRef Name, SourceLocation Loc) = 0;
 
   ///@}
 

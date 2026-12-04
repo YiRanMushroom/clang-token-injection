@@ -25,6 +25,7 @@
 #include "clang/Lex/PPCallbacks.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/PreprocessorOptions.h"
+#include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaNativeMacro.h"
 #include "clang/Sema/SemaTokenInjection.h"
@@ -175,17 +176,94 @@ void *NativeMacroLibraries::findFunction(ASTContext &Ctx,
                                          const FunctionDecl *FD,
                                          StringRef Caller,
                                          SourceLocation Loc) {
-  if (!loadCommandLineLibraries(Loc))
-    return nullptr;
+  // As GCC: a library that cannot be loaded is an error, and the others are
+  // searched all the same.
+  (void)loadCommandLineLibraries(Loc);
   std::string Sym = symbolName(Ctx, FD);
   if (void *P = lookup(Sym))
     return P;
-  if (Libraries.empty())
+  bool CommandLine = !PP.getLangOpts().NativeMacroLibs.empty();
+  if (Libraries.empty() && !CommandLine)
     PP.Diag(Loc, diag::err_native_no_library) << Caller;
   else
     PP.Diag(Loc, diag::err_native_symbol_not_found)
-        << Caller << FD << Sym << !PP.getLangOpts().NativeMacroLibs.empty();
+        << Caller << FD << Sym << CommandLine;
   return nullptr;
+}
+
+NativeCallResult NativeMacroLibraries::call(ASTContext &Ctx,
+                                            const FunctionDecl *FD,
+                                            NativeInterface I,
+                                            const TokenSequence *Args,
+                                            StringRef Text,
+                                            SourceLocation Loc) {
+  NativeCallResult Out;
+  void *P = findFunction(Ctx, FD, "'native_call'", Loc);
+  if (!P)
+    return Out;
+
+  if (I == NativeInterface::Text) {
+    // std::meta::native_result and tin_result have this layout; called
+    // through the real function type, so that the host compiler applies the
+    // C ABI. The text is copied at once (the library owns it).
+    struct Result {
+      bool Ok;
+      const char *Text;
+    };
+    std::string In = Text.str();
+    Result R = reinterpret_cast<Result (*)(const char *)>(P)(In.c_str());
+    if (!R.Ok) {
+      Out.K = NativeCallResult::Failure;
+      Out.String = R.Text ? R.Text : "the native function reported a failure";
+      return Out;
+    }
+    Out.K = NativeCallResult::Text;
+    Out.String = R.Text ? R.Text : "";
+    return Out;
+  }
+
+  NativeMacroSession Session(PP, Ctx, Loc);
+  const TokenSequence *Result = nullptr;
+  std::string Message;
+  switch (Session.callStructured(P, Args, Result, Message)) {
+  case NativeMacroSession::Outcome::Success:
+    Out.K = NativeCallResult::Tokens;
+    Out.Seq = Result;
+    break;
+  case NativeMacroSession::Outcome::Failure:
+    Out.K = NativeCallResult::Failure;
+    Out.String = std::move(Message);
+    break;
+  case NativeMacroSession::Outcome::InvalidHandle:
+    PP.Diag(Loc, diag::err_native_call_invalid_handle) << FD << Message;
+    break;
+  case NativeMacroSession::Outcome::BadResult:
+    PP.Diag(Loc, diag::err_native_call_bad_result) << FD << Message;
+    break;
+  }
+  return Out;
+}
+
+//===----------------------------------------------------------------------===//
+// TokenInjectionSema: std::meta::native_call and require_native_library.
+//===----------------------------------------------------------------------===//
+
+bool sema::EffectJournal::nativeCallsEnabled() {
+  return S.TokenInjection().nativeLibraries().callsEnabled();
+}
+
+NativeCallResult sema::EffectJournal::nativeCall(const FunctionDecl *Fn,
+                                                 NativeInterface I,
+                                                 const TokenSequence *Args,
+                                                 StringRef Text,
+                                                 SourceLocation Loc) {
+  return S.TokenInjection().nativeLibraries().call(S.Context, Fn, I, Args,
+                                                   Text, Loc);
+}
+
+bool sema::EffectJournal::requireNativeLibrary(StringRef Name,
+                                               SourceLocation Loc) {
+  return S.TokenInjection().nativeLibraries().requireForTU(Name, Loc);
 }
 
 //===----------------------------------------------------------------------===//
@@ -264,10 +342,19 @@ ExprResult SemaTokenInjection::CheckNativeTestBuiltinCall(unsigned BuiltinID,
     NativeMacroSession Session(SemaRef.PP, Ctx, Loc);
     const TokenSequence *Result = nullptr;
     std::string Message;
-    if (!Session.callStructured(P, TokenSequence::create(Ctx, Toks), Result,
-                                Message)) {
+    switch (Session.callStructured(P, TokenSequence::create(Ctx, Toks), Result,
+                                   Message)) {
+    case NativeMacroSession::Outcome::Success:
+      break;
+    case NativeMacroSession::Outcome::Failure:
       Diag(Loc, diag::err_ti_test_hook_failed)
           << ("the native function failed: " + Message);
+      return ExprError();
+    case NativeMacroSession::Outcome::InvalidHandle:
+      Diag(Loc, diag::err_native_call_invalid_handle) << FD << Message;
+      return ExprError();
+    case NativeMacroSession::Outcome::BadResult:
+      Diag(Loc, diag::err_native_call_bad_result) << FD << Message;
       return ExprError();
     }
     llvm::raw_string_ostream OS(Out);

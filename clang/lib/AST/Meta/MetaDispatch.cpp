@@ -180,6 +180,9 @@ bool meta::isMetaBuiltin(const ASTContext &C, unsigned BuiltinID) {
   case Builtin::BI__builtin_ti_token_text:
   case Builtin::BI__builtin_ti_inject:
   case Builtin::BI__builtin_ti_macro_query:
+  // Native metafunctions (MetaNative.cpp).
+  case Builtin::BI__builtin_ti_native:
+  case Builtin::BI__builtin_ti_native_query:
   // Token reflections (MetaTokenReflections.cpp).
   case Builtin::BI__builtin_ti_token_reflection:
   case Builtin::BI__builtin_ti_token_reflection_query:
@@ -194,6 +197,7 @@ bool meta::throwsMetaException(const ASTContext &C, unsigned BuiltinID) {
   switch (BuiltinID) {
   case Builtin::BI__builtin_ti_token_reflection:
   case Builtin::BI__builtin_ti_token_reflection_query:
+  case Builtin::BI__builtin_ti_native:
     return true;
   default:
     return C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);

@@ -9,7 +9,8 @@
 // contrib/token-injection/example); here: selection and signature checks.
 
 #include <meta>
-#include "../../../../contrib/token-injection/include/token_injection_native.h"
+// clang: the header is a resource header of Clang.
+#include <token_injection_native.h>
 
 using std::meta::native_call;
 
@@ -44,7 +45,10 @@ constexpr auto v4 = native_call (^^t4, ^^{ }); // expected-error {{does not have
 constexpr auto v5 = native_call (^^t5, ^^{ }); // expected-error {{does not have the signature}}
 constexpr auto v6 = native_call (^^t6, ^^{ }); // expected-error {{does not have the signature}}
 constexpr auto v7 = native_call (^^t7, ^^{ }); // expected-error {{does not have the signature}}
-constexpr auto v8 = native_call (^^t1, ^^{ a \(x) }); // expected-error {{the token sequence is not one piece of source text}}
+// clang: an uncaught std::meta::exception is the error of the constant
+// expression (the initializer of the constexpr variable); its message is a
+// note.
+constexpr auto v8 = native_call (^^t1, ^^{ a \(x) }); // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{the token sequence is not one piece of source text}}
 
 // The text interface may return tin_result too.
 tin_result w1 (const char *);

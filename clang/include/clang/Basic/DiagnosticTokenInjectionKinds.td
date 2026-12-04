@@ -159,8 +159,8 @@ def note_native_library_searched : Note<"searched: %0">;
 def note_native_library_no_dirs : Note<
   "no directory was searched; use '-fnative-macro-path='">;
 def err_native_library_bad_name : Error<
-  "'%0' is not a native macro library name (a name like 'mymacros', which is "
-  "looked up as '%1')">;
+  "'std::meta::require_native_library': '%0' is not a library name (a name "
+  "like 'mymacros', which is looked up as '%1')">;
 def err_native_no_library : Error<
   "%0: no native macro library is loaded; use '-fnative-macro-lib=' or "
   "'std::meta::require_native_library'">;
@@ -173,6 +173,20 @@ def err_native_library_module_not_found : Error<
   "found">;
 def note_native_library_required_by : Note<
   "the library is required by module '%0'">;
+// std::meta::native_call (NAT-CALL; the texts of the GCC implementation).
+def err_native_call_disabled : Error<
+  "'std::meta::native_call' is only available with '-fnative-call' or "
+  "'-fnative-macro-lib='">;
+def err_native_call_not_function : Error<
+  "'native_call': '%0' is not a function">;
+def err_native_call_signature : Error<
+  "'native_call': '%0' does not have the signature "
+  "'std::meta::native_result(const char*)' or "
+  "'tin_result(const tin_api*, tin_seq, tin_seq*)'">;
+def err_native_call_invalid_handle : Error<
+  "'native_call': %0 used an invalid handle: %1">;
+def err_native_call_bad_result : Error<
+  "'native_call': %0 returned %1, which is not a valid token sequence handle">;
 
 // Raw-token macro calls name!(...) (T2-CALL; the texts of the GCC
 // implementation).

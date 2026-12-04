@@ -8,6 +8,7 @@
 
 #include "clang/AST/TokenSequence.h"
 #include "clang/AST/TokenSequenceLexing.h"
+#include "clang/AST/TokenRecorder.h"
 #include "clang/AST/APValue.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Expr.h"
@@ -18,6 +19,7 @@
 #include "clang/Basic/SourceManager.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Basic/TokenKinds.h"
+#include "clang/Lex/Lexer.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/FoldingSet.h"
@@ -25,6 +27,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Format.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
 #include <algorithm>
 
@@ -145,6 +148,103 @@ std::optional<StrayToken> clang::getStrayToken(const Token &Tok,
   std::string Octal = "\\";
   llvm::raw_string_ostream(Octal) << llvm::format("%o", C);
   return StrayToken{false, Octal};
+}
+
+bool clang::lexTokenText(ASTContext &C, StringRef Text, StringRef BufferName,
+                         SourceLocation IncludeLoc, SmallVectorImpl<Token> &Out,
+                         llvm::function_ref<bool(const StrayToken &)> OnStray) {
+  SourceManager &SM = C.getSourceManager();
+  FileID FID = SM.createFileID(
+      llvm::MemoryBuffer::getMemBufferCopy(Text, BufferName), SrcMgr::C_User,
+      /*LoadedID=*/0, /*LoadedOffset=*/0, IncludeLoc);
+  Lexer L(FID, SM.getBufferOrFake(FID), SM, C.getLangOpts());
+  size_t First = Out.size();
+  while (true) {
+    Token T;
+    L.LexFromRawLexer(T);
+    if (T.is(tok::eof))
+      break;
+    if (T.is(tok::raw_identifier)) {
+      // As Preprocessor::LookUpIdentifierInfo: keywords get their kind.
+      IdentifierInfo &II = C.Idents.get(T.getRawIdentifier());
+      T.setIdentifierInfo(&II);
+      T.setKind(II.getTokenID());
+    } else if (std::optional<StrayToken> Stray = getStrayToken(T, SM)) {
+      if (!OnStray(*Stray))
+        return false;
+      continue;
+    }
+    Out.push_back(T);
+  }
+  if (Out.size() > First)
+    Out[First].clearFlag(Token::LeadingSpace);
+  return true;
+}
+
+//===----------------------------------------------------------------------===//
+// Source text (TokenSequenceLexing.h)
+//===----------------------------------------------------------------------===//
+
+/// The written text of \p Toks (the first case of getSourceText).
+static std::optional<std::string> getWrittenText(const ASTContext &C,
+                                                 ArrayRef<Token> Toks) {
+  const SourceManager &SM = C.getSourceManager();
+  for (const Token &T : Toks)
+    if (T.getLocation().isMacroID())
+      return std::nullopt;
+  auto [FID, Begin] = SM.getDecomposedLoc(Toks.front().getLocation());
+  if (!SM.getFileEntryRefForID(FID))
+    return std::nullopt;
+  bool Invalid = false;
+  StringRef Buf = SM.getBufferData(FID, &Invalid);
+  if (Invalid)
+    return std::nullopt;
+  // Lexed from the first token on, the text has to give these tokens, where
+  // they are: so nothing is left out, nothing comes from elsewhere, and the
+  // order is that of the source.
+  Lexer L(SM.getLocForStartOfFile(FID), C.getLangOpts(), Buf.begin(),
+          Buf.begin() + Begin, Buf.end());
+  unsigned End = Begin;
+  for (const Token &T : Toks) {
+    auto [TokFID, Offset] = SM.getDecomposedLoc(T.getLocation());
+    Token R;
+    L.LexFromRawLexer(R);
+    if (TokFID != FID || R.is(tok::eof) ||
+        SM.getFileOffset(R.getLocation()) != Offset)
+      return std::nullopt;
+    if (Lexer::getSpelling(R, SM, C.getLangOpts()) !=
+        TokenSequence::spelling(T))
+      return std::nullopt;
+    End = Offset + R.getLength();
+  }
+  return Buf.substr(Begin, End - Begin).str();
+}
+
+std::optional<std::string> clang::getSourceText(const ASTContext &C,
+                                                ArrayRef<Token> Toks,
+                                                const TokenRecorder *TU) {
+  if (Toks.empty())
+    return std::string();
+  for (const Token &T : Toks)
+    if (T.isAnnotation() || T.getLocation().isInvalid())
+      return std::nullopt;
+  if (std::optional<std::string> Written = getWrittenText(C, Toks))
+    return Written;
+  if (!TU)
+    return std::nullopt;
+  std::optional<unsigned> First = TU->find(Toks.front().getLocation());
+  ArrayRef<Token> All = TU->tokens();
+  if (!First || *First + Toks.size() > All.size())
+    return std::nullopt;
+  ArrayRef<Token> Run = All.slice(*First, Toks.size());
+  for (size_t I = 0; I != Toks.size(); ++I)
+    if (Run[I].getLocation() != Toks[I].getLocation() ||
+        TokenSequence::spelling(Run[I]) != TokenSequence::spelling(Toks[I]))
+      return std::nullopt;
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  TokenSequence::create(C, Toks)->print(OS, C);
+  return Text;
 }
 
 //===----------------------------------------------------------------------===//

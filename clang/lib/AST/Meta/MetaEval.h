@@ -65,6 +65,7 @@ class NamedDecl;
 class ParmVarDecl;
 class SemaProxy;
 class TemplateArgument;
+class Token;
 class TokenInjectionSema;
 
 namespace interp {
@@ -111,6 +112,9 @@ class MetaContext {
   bool ThrowFailures = false;
   /// The error recorded by fail() when ThrowFailures is set.
   std::optional<PartialDiagnostic> Failure;
+  /// from() of the thrown exception, if not the metafunction the program
+  /// called (failFrom).
+  std::optional<ReflectionValue> FailureFrom;
 
 protected:
   MetaContext(interp::State &S, const CallExpr *Call, unsigned BuiltinID,
@@ -148,6 +152,17 @@ public:
   /// records the first error of the call instead, and the adapter throws it
   /// as a std::meta::exception when the core returns false.
   OptionalDiagnostic fail(unsigned DiagID);
+  /// fail(), but a thrown std::meta::exception has from() \p From instead of
+  /// the metafunction the program called (native_call: the native function,
+  /// as the GCC implementation).
+  OptionalDiagnostic failFrom(unsigned DiagID, ReflectionValue From) {
+    FailureFrom = From;
+    return fail(DiagID);
+  }
+  /// The reflection failFrom() gave, or null.
+  const ReflectionValue *getThrownFrom() const {
+    return FailureFrom ? &*FailureFrom : nullptr;
+  }
   /// Fails the evaluation with a note even in throw mode: for limits of this
   /// implementation, which are not errors of the program.
   OptionalDiagnostic failHard(unsigned DiagID);
@@ -573,9 +588,29 @@ bool annotationConstant(MetaContext &Ctx, ReflectionValue R,
 bool evaluateTokenReflection(unsigned BuiltinID, MetaContext &Ctx,
                              ArrayRef<MetaArg> Args, APValue &Result);
 
+//===----------------------------------------------------------------------===//
+// T1: lexing text into tokens (MetaTokens.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Lexes \p Text as tokenize does (no preprocessing, a buffer of its own
+/// named \p BufferName included at this builtin call) into \p Out. A stray
+/// token is reported at the call and dropped, or fails the evaluation in an
+/// evaluation that does not report. False after such a failure.
+bool lexTextAtCall(MetaContext &Ctx, StringRef Text, StringRef BufferName,
+                   SmallVectorImpl<Token> &Out);
+
+//===----------------------------------------------------------------------===//
+// T5: native metafunctions (MetaNative.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Evaluates __builtin_ti_native or __builtin_ti_native_query (routed from
+/// the TokenInjection group).
+bool evaluateNative(unsigned BuiltinID, MetaContext &Ctx,
+                    ArrayRef<MetaArg> Args, APValue &Result);
+
 /// Whether the metafunction builtin \p BuiltinID reports its errors as a
-/// thrown std::meta::exception (P3560): the reflection metafunctions and the
-/// token reflection queries. The bytecode compiler emits the catch epilog
+/// thrown std::meta::exception (P3560): the reflection metafunctions, the
+/// token reflection queries and native_call. The bytecode compiler emits the catch epilog
 /// after a call of each of them.
 bool throwsMetaException(const ASTContext &C, unsigned BuiltinID);
 

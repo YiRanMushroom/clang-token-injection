@@ -318,7 +318,9 @@ static bool throwMetaFailure(InterpState &S, CodePtr OpPC,
   else
     Failure.EmitToString(C.getDiagnostics(), What);
   ReflectionValue From;
-  if (const FunctionDecl *FD = Meta->getCallee()) {
+  if (const ReflectionValue *Given = MetaCtx.getThrownFrom())
+    From = *Given;
+  else if (const FunctionDecl *FD = Meta->getCallee()) {
     if (const FunctionTemplateDecl *FTD = FD->getPrimaryTemplate())
       From = makeDeclReflection(C, FTD);
     else

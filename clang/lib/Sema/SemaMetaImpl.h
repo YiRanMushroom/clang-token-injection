@@ -110,6 +110,7 @@ public:
 
   // T7: token reflections (SemaMetaTokens.cpp).
   const TokenRecorder *getTokenRecorder() override;
+  const TokenRecorder *getTranslationUnitTokens() override;
   bool substituteIntoSpecialization(QualType T, const CXXRecordDecl *Spec,
                                     bool Expand, SourceLocation Loc,
                                     SmallVectorImpl<QualType> &Out) override;

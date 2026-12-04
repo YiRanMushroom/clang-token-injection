@@ -93,9 +93,23 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     Shapes.assign({S::Sequence});
     return true;
   case Builtin::BI__builtin_ti_token_text:
-    if (Op < 0 || Op > 3)
+    if (Op < 0 || Op > 4)
       return false;
     Shapes.assign({Op == 3 ? S::Integer : S::Sequence});
+    return true;
+  // Native metafunctions (MetaNative.cpp).
+  case Builtin::BI__builtin_ti_native:
+    if (Op == 0) // fn, s
+      Shapes.assign({S::Info, S::Sequence});
+    else if (Op == 1) // the name as pointer and length
+      Shapes.assign({S::Any, S::Integer});
+    else
+      return false;
+    return true;
+  case Builtin::BI__builtin_ti_native_query:
+    if (Op != 0)
+      return false;
+    Shapes.assign({S::Info});
     return true;
   case Builtin::BI__builtin_ti_inject:
     if (Op < 0 || Op > 2)
@@ -154,6 +168,8 @@ bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
   case Builtin::BI__builtin_ti_token_reflection:
   case Builtin::BI__builtin_ti_token_reflection_query:
   case Builtin::BI__builtin_ti_macro_query:
+  case Builtin::BI__builtin_ti_native:
+  case Builtin::BI__builtin_ti_native_query:
     break;
   default:
     return false;
@@ -228,6 +244,10 @@ const TokenRecorder *MetaSemaImpl::getTokenRecorder() {
   // their own option.
   if (!S.getLangOpts().TokenReflections)
     return nullptr;
+  return S.TokenInjection().getTokenRecorder();
+}
+
+const TokenRecorder *MetaSemaImpl::getTranslationUnitTokens() {
   return S.TokenInjection().getTokenRecorder();
 }
 
