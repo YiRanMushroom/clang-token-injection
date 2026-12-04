@@ -77,6 +77,8 @@ int f() {
 // expected-error@47 {{expected ')'}}
 // expected-error-re@58 {{'dep!': the value of '{{.*}}dep' depends on a template parameter; expa}}
 // expected-error-re@59 {{'dep!': the value of '{{.*}}dep' depends on a template parameter; expa}}
+// clang: the erroneous initializer is reported again (FIX-SEQVAR-CASCADE).
+// expected-error@58 {{constexpr variable 'b' must be initialized by a constant expression}}
 // Round 3: `local!` in f waits for the instantiation with the rest of
 // its block, where the value is known (seq-var-in-template.C).
 // clang: until T3-DEPMAC (rest-of-block deferral) it is an error as in a

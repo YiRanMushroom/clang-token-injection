@@ -268,7 +268,7 @@ static const TokenSequence *evaluateSequenceVariable(Sema &S, VarDecl *Var,
   if (Var->getType()->isDependentType() ||
       (Init && (Init->isValueDependent() || Init->isTypeDependent()))) {
     S.Diag(NameLoc, diag::err_ti_seq_var_dependent)
-        << Var->getDeclName() << Var << Site;
+        << Var->getName() << Var << Site;
     return nullptr;
   }
   // As a use that is not an odr-use: a static data member of a class template
