@@ -8,7 +8,7 @@
 
 #include <meta>
 
-using std::size_t;
+using size_t = decltype(sizeof(0));
 
 namespace ns {
 struct S {
