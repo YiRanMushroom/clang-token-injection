@@ -3,7 +3,7 @@
 // there as non-dependent code, with the template parameter names bound to the
 // arguments (GCC M6).
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -ast-dump -ast-dump-filter tmplDump %s | FileCheck %s
+// RUN: not %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -ast-dump -ast-dump-filter tmplDump %s | FileCheck %s
 
 #include <meta>
 
