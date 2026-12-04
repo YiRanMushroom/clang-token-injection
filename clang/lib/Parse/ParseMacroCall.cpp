@@ -28,6 +28,13 @@
 // the decl-specifier-seq (rewriteMacroDeclaration, GCC
 // cp_parser_macro_declaration).
 //
+// Explicit template arguments (T2-TMPLNAME, GCC M8): name<args>!(...), also
+// qualified and as obj.name<args>!(...), where the template argument list is
+// found by counting brackets (GCC cp_macro_name_bang); an unqualified name
+// that names a variable, a parameter, a data member or an enumerator makes
+// a < b > !(c) a comparison, as a < b > (c) is. Sema decides what the call
+// is (SemaTokenInjection::ActOnMacroCall).
+//
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/TokenSequence.h"
@@ -38,6 +45,7 @@
 #include "clang/Basic/SourceManager.h"
 #include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/DeclSpec.h"
+#include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/SemaTokenInjection.h"
 
 using namespace clang;
@@ -127,26 +135,95 @@ static const Token &peekToken(Parser &P, unsigned I) {
   return I == 0 ? P.getCurToken() : P.GetLookAheadToken(I);
 }
 
+namespace {
+/// Where the parts of a macro call name are (macroCallName()), as token
+/// indexes after the parser's current token.
+struct MacroCallShape {
+  /// The identifier or the template-id annotation.
+  unsigned Name;
+  /// The '!'.
+  unsigned Bang;
+  /// name<args>! (or an annotated template-id).
+  bool TemplateArgs;
+};
+} // namespace
+
 /// Whether the tokens from the \p I-th one on are the name of a macro call,
-/// [::] (identifier ::)* identifier ! bracket, the qualifier possibly
-/// annotated already, the bracket optional if \p Bracketless; \p NameIdx
-/// receives the index of the identifier. (No other construct has an
-/// identifier followed by '!'; '!=' is one token.)
-static bool macroCallName(Parser &P, unsigned I, unsigned *NameIdx = nullptr,
-                          bool Bracketless = false) {
+/// [::] (identifier ::)* name ! bracket, the qualifier possibly annotated
+/// already, the bracket optional if \p Bracketless. The name is an
+/// identifier, possibly followed by a template argument list '<' ... '>'
+/// found by counting brackets (GCC cp_macro_name_bang), or a template-id
+/// annotated already. (No other construct has an identifier followed by '!';
+/// '!=' is one token.) If \p CheckTemplate, the name is the first token and
+/// has a template argument list, it is not a call if it names a variable (a
+/// < b > !(c) is a comparison; SemaTokenInjection::canBeMacroTemplateName).
+static std::optional<MacroCallShape> macroCallName(Parser &P, unsigned I,
+                                                   bool Bracketless = false,
+                                                   bool CheckTemplate = false) {
+  unsigned First = I;
   if (peekToken(P, I).isOneOf(tok::annot_cxxscope, tok::coloncolon))
     ++I;
   while (peekToken(P, I).is(tok::identifier) &&
          peekToken(P, I + 1).is(tok::coloncolon))
     I += 2;
-  if (!peekToken(P, I).is(tok::identifier) ||
-      !peekToken(P, I + 1).is(tok::exclaim) ||
+  MacroCallShape Shape{I, I + 1, false};
+  const Token &Name = peekToken(P, I);
+  if (Name.is(tok::annot_template_id)) {
+    // Not an operator-function-id or a literal-operator-id.
+    if (!static_cast<TemplateIdAnnotation *>(Name.getAnnotationValue())->Name)
+      return std::nullopt;
+    Shape.TemplateArgs = true;
+  } else if (Name.isNot(tok::identifier)) {
+    return std::nullopt;
+  } else if (peekToken(P, Shape.Bang).is(tok::less)) {
+    Shape.TemplateArgs = true;
+    int Angles = 0;
+    unsigned Depth = 0;
+    for (;; ++Shape.Bang) {
+      switch (peekToken(P, Shape.Bang).getKind()) {
+      case tok::less:
+        Angles += !Depth;
+        break;
+      case tok::greater:
+        Angles -= !Depth;
+        break;
+      case tok::greatergreater:
+        Angles -= Depth ? 0 : 2;
+        break;
+      case tok::l_paren:
+      case tok::l_square:
+      case tok::l_brace:
+        ++Depth;
+        break;
+      case tok::r_paren:
+      case tok::r_square:
+      case tok::r_brace:
+        if (Depth-- == 0)
+          return std::nullopt;
+        break;
+      case tok::semi:
+      case tok::eof:
+        return std::nullopt;
+      default:
+        break;
+      }
+      if (Angles <= 0)
+        break;
+    }
+    if (Angles < 0)
+      return std::nullopt;
+    ++Shape.Bang;
+  }
+  if (!peekToken(P, Shape.Bang).is(tok::exclaim) ||
       (!Bracketless &&
-       closerOf(peekToken(P, I + 2).getKind()) == tok::unknown))
-    return false;
-  if (NameIdx)
-    *NameIdx = I;
-  return true;
+       closerOf(peekToken(P, Shape.Bang + 1).getKind()) == tok::unknown))
+    return std::nullopt;
+  if (CheckTemplate && I == First && Shape.TemplateArgs &&
+      Name.is(tok::identifier) &&
+      !P.getActions().TokenInjection().canBeMacroTemplateName(
+          P.getCurScope(), Name.getIdentifierInfo(), Name.getLocation()))
+    return std::nullopt;
+  return Shape;
 }
 
 //===----------------------------------------------------------------------===//
@@ -225,7 +302,8 @@ public:
                                         MacroCallSite Site);
 
 private:
-  /// [qualifier] name; the current token becomes the '!'.
+  /// [qualifier] name [template-argument-list]; the current token becomes
+  /// the '!'.
   void parseName();
 
   /// From the '!' after the name: the bracketed arguments, or nothing if no
@@ -240,6 +318,10 @@ private:
   CXXScopeSpec SS;
   IdentifierInfo *Name = nullptr;
   SourceLocation NameLoc;
+  /// The explicit template arguments of name<args>! (T2-TMPLNAME).
+  bool HasTemplateArgs = false;
+  bool TemplateArgsInvalid = false;
+  TemplateArgumentListInfo TemplateArgs;
   SmallVector<Token, 32> Args;
   SourceRange CallRange;
   bool Balanced = true;
@@ -289,8 +371,48 @@ void TokenInjectionParser::MacroCallParser::parseName() {
         P.Tok.getAnnotationValue(), P.Tok.getAnnotationRange(), SS);
     P.ConsumeAnnotationToken();
   }
+  // A template-id that a parse of the qualifier (or an earlier tentative
+  // parse) has annotated.
+  if (P.Tok.is(tok::annot_template_id)) {
+    TemplateIdAnnotation *TemplateId = P.takeTemplateIdAnnotation(P.Tok);
+    Name = const_cast<IdentifierInfo *>(TemplateId->Name);
+    NameLoc = TemplateId->TemplateNameLoc;
+    HasTemplateArgs = true;
+    TemplateArgsInvalid = TemplateId->isInvalid();
+    TemplateArgs.setLAngleLoc(TemplateId->LAngleLoc);
+    TemplateArgs.setRAngleLoc(TemplateId->RAngleLoc);
+    ASTTemplateArgsPtr Parsed(TemplateId->getTemplateArgs(),
+                              TemplateId->NumArgs);
+    P.Actions.translateTemplateArguments(Parsed, TemplateArgs);
+    P.ConsumeAnnotationToken();
+    return;
+  }
+  // The '!' after a template argument list, where an erroneous one resumes.
+  SourceLocation BangLoc;
+  if (P.NextToken().is(tok::less)) {
+    std::optional<MacroCallShape> Shape =
+        macroCallName(P, 0, /*Bracketless=*/true);
+    assert(Shape && Shape->TemplateArgs && "not at name<args>!");
+    BangLoc = peekToken(P, Shape->Bang).getLocation();
+  }
   Name = P.Tok.getIdentifierInfo();
   NameLoc = P.ConsumeToken();
+  if (P.Tok.isNot(tok::less))
+    return;
+  HasTemplateArgs = true;
+  SourceLocation LAngleLoc, RAngleLoc;
+  Parser::TemplateArgList Parsed;
+  if (P.ParseTemplateIdAfterTemplateName(/*ConsumeLastToken=*/true, LAngleLoc,
+                                         Parsed, RAngleLoc)) {
+    TemplateArgsInvalid = true;
+    while (P.Tok.isNot(tok::eof) && P.Tok.getLocation() != BangLoc)
+      P.ConsumeAnyToken();
+    return;
+  }
+  TemplateArgs.setLAngleLoc(LAngleLoc);
+  TemplateArgs.setRAngleLoc(RAngleLoc);
+  ASTTemplateArgsPtr Args(Parsed);
+  P.Actions.translateTemplateArguments(Args, TemplateArgs);
 }
 
 void TokenInjectionParser::MacroCallParser::parseArguments() {
@@ -401,8 +523,9 @@ bool TokenInjectionParser::MacroCallParser::tooDeep() {
 SemaTokenInjection::MacroExpansion
 TokenInjectionParser::MacroCallParser::evaluate(
     const SemaTokenInjection::MacroReceiver *Receiver) {
-  // An invalid qualifier has been diagnosed.
-  if (!Balanced || Unterminated || SS.isInvalid() || tooDeep())
+  // An invalid qualifier or template argument list has been diagnosed.
+  if (!Balanced || Unterminated || SS.isInvalid() || TemplateArgsInvalid ||
+      tooDeep())
     return {};
   auto ParseArguments = [&](SmallVectorImpl<Expr *> &Out) {
     SmallVector<SourceLocation, 4> Starts;
@@ -429,7 +552,8 @@ TokenInjectionParser::MacroCallParser::evaluate(
     return true;
   };
   return P.Actions.TokenInjection().ActOnMacroCall(
-      P.getCurScope(), SS, Name, NameLoc, Receiver, Args, Bracketless,
+      P.getCurScope(), SS, Name, NameLoc,
+      HasTemplateArgs ? &TemplateArgs : nullptr, Receiver, Args, Bracketless,
       CallRange, ParseArguments);
 }
 
@@ -456,16 +580,19 @@ bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
     P.ConsumeToken();
   }
   // A qualifier is looked up as written, not in the class of the object.
-  if (P.Tok.isNot(tok::identifier) || P.NextToken().is(tok::coloncolon)) {
+  auto AtName = [&] {
+    return P.Tok.is(tok::annot_template_id) ||
+           (P.Tok.is(tok::identifier) && P.NextToken().isNot(tok::coloncolon));
+  };
+  if (!AtName()) {
     if (P.Tok.isNot(tok::annot_cxxscope))
       P.TryAnnotateCXXScopeToken();
     // An erroneous qualifier that was not annotated: skip it.
     while (P.Tok.isOneOf(tok::coloncolon, tok::annot_cxxscope,
                          tok::identifier) &&
-           !(P.Tok.is(tok::identifier) && P.NextToken().is(tok::exclaim)) &&
+           !AtName() &&
            !(P.Tok.is(tok::annot_cxxscope) &&
-             P.NextToken().is(tok::identifier) &&
-             P.GetLookAheadToken(2).is(tok::exclaim))) {
+             P.NextToken().isOneOf(tok::identifier, tok::annot_template_id))) {
       SS.SetInvalid(P.Tok.getLocation());
       P.ConsumeAnyToken();
     }
@@ -561,34 +688,39 @@ void TokenInjectionParser::MacroCallParser::splice(
 }
 
 bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
-  // The shape [::] (identifier ::)* identifier ! [bracket], the qualifier
-  // possibly annotated already. The common case costs one lookahead.
+  // The shape [::] (identifier ::)* name ! [bracket], the qualifier possibly
+  // annotated already, the name possibly with template arguments. The common
+  // case costs one lookahead.
   if (P.Tok.is(tok::identifier) &&
-      !P.NextToken().isOneOf(tok::exclaim, tok::coloncolon))
+      !P.NextToken().isOneOf(tok::exclaim, tok::coloncolon, tok::less))
     return false;
-  unsigned NameIdx;
-  if (!macroCallName(P, 0, &NameIdx, /*Bracketless=*/true))
+  std::optional<MacroCallShape> Shape =
+      macroCallName(P, 0, /*Bracketless=*/true, /*CheckTemplate=*/true);
+  if (!Shape)
     return false;
 
-  // The qualifier, by the parser's own nested-name-specifier.
-  if (NameIdx != 0) {
+  // The qualifier, by the parser's own nested-name-specifier (which
+  // annotates a template-id of a template after it).
+  if (Shape->Name != 0) {
     if (P.Tok.isNot(tok::annot_cxxscope) &&
         (P.TryAnnotateCXXScopeToken() || P.Tok.isNot(tok::annot_cxxscope)))
       return false;
-    if (P.NextToken().isNot(tok::identifier) ||
-        P.GetLookAheadToken(2).isNot(tok::exclaim))
+    Shape = macroCallName(P, 0, /*Bracketless=*/true);
+    if (!Shape || Shape->Name != 1)
       return false;
   }
 
   // What the name denotes decides (GCC cp_parser_splice_macro): a token
   // sequence variable is replaced by its value, a bracket after it stays;
-  // name! without a bracket is a call only of a macro.
+  // name! without a bracket is a call only of a macro. name<args>! is a
+  // call (GCC).
   MacroCallParser Call(*this);
-  VarDecl *Var;
-  SemaTokenInjection::MacroNameKind Kind = Call.classifyName(Var);
-  unsigned BangIdx = P.Tok.is(tok::annot_cxxscope) ? 2 : 1;
+  VarDecl *Var = nullptr;
+  SemaTokenInjection::MacroNameKind Kind =
+      Shape->TemplateArgs ? SemaTokenInjection::MacroNameKind::RawMacro
+                          : Call.classifyName(Var);
   if (Kind == SemaTokenInjection::MacroNameKind::None &&
-      closerOf(peekToken(P, BangIdx + 1).getKind()) == tok::unknown)
+      closerOf(peekToken(P, Shape->Bang + 1).getKind()) == tok::unknown)
     return false;
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
   if (Kind == SemaTokenInjection::MacroNameKind::SequenceVariable) {
@@ -683,7 +815,7 @@ bool TokenInjectionParser::getReceiverTokens(
 bool TokenInjectionParser::spliceReceiverCall(ExprResult &LHS) {
   // '.' or '->', template_opt, a macro call name.
   unsigned I = P.GetLookAheadToken(1).is(tok::kw_template) ? 2 : 1;
-  if (!macroCallName(P, I, /*NameIdx=*/nullptr, /*Bracketless=*/true))
+  if (!macroCallName(P, I, /*Bracketless=*/true))
     return false;
   // The postfix-expression must have started where it is registered; a
   // suffix loop of something else (an Objective-C message, the recovery of
@@ -960,7 +1092,7 @@ bool TokenInjectionParser::MacroCallParser::findStatementCall(
     case tok::arrow:
       // GCC: also a call without a bracket (the '!' then ends it).
       if (Depth == 0 &&
-          macroCallName(P, I + 1, /*NameIdx=*/nullptr, /*Bracketless=*/true)) {
+          macroCallName(P, I + 1, /*Bracketless=*/true)) {
         SC.Start = P.Tok.getLocation();
         SC.Dot = T.getLocation();
         return true;
