@@ -25,7 +25,7 @@
 // Changed from the source, following [basic.link] (and the GCC fork): a
 // named namespace and a template declared at namespace scope have external
 // linkage (the source expects no linkage). The global namespace has no name,
-// so no linkage (the GCC fork says external).
+// so no linkage (as the GCC fork since 33dd6be13b5, has_linkage1.C).
 
 module;
 

@@ -4,7 +4,8 @@
 // reflects a direct base class relationship (R2B-BASE). Behaviour as the GCC
 // fork (g++.dg/reflect/splicing-base*.C); an object of a class derived from
 // the base-specifier's class is accepted when that conversion is unambiguous
-// (GCC crashes there). No access check: the splice names the base directly.
+// (as the GCC fork since 33dd6be13b5, splice-base-derived.C). No access check:
+// the splice names the base directly.
 
 using info = decltype(^^int);
 using size_t = __SIZE_TYPE__;
