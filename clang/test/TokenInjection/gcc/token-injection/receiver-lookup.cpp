@@ -103,8 +103,9 @@ static_assert(not_hidden() == 8);
 // clang: Clang's wording; an error in the expansion is reported at the call.
 // expected-error@57 {{invalid operands to binary expression ('const HasMember' and 'int')}}
 // expected-error@72 {{use of undeclared identifier 'half'}}
-// clang: C::name!(...) without a receiver is T2-FRIENDMAC.
-// expected-error@75 {{use of undeclared identifier 'half'}}
+// clang: Clang's wording; an error in the expansion is reported at the call.
+// expected-note@75 {{in expansion of macro 'half'}}
+// expected-error@75 {{expected expression}}
 // expected-note@76 {{in expansion of macro 'half'}}
 // clang: Clang's wording; an error in the expansion is reported at the call.
 // expected-error@76 {{expected expression}}
