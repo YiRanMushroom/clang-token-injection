@@ -2088,10 +2088,38 @@ InjectionSite TemplateInstantiator::mapInjectionSite(InjectedTokensStmt *S) {
         NF.Decls.push_back(D);
     Site.Frames.push_back(std::move(NF));
   }
-  if (!InjectedLocals.empty()) {
+  // What was injected into each enclosing compound statement is a frame of
+  // its own, outside the frames of the scopes nested in that statement: a
+  // local of a nested block shadows it. Instantiated locals keep the
+  // locations of the pattern, so a frame belongs to a nested scope if its
+  // declarations lie within the braces of the statement.
+  SourceManager &SM = SemaRef.getSourceManager();
+  auto IsWithin = [&](const InjectionSite::Frame &F, SourceRange R) {
+    for (NamedDecl *D : F.Decls) {
+      SourceLocation L = D->getLocation();
+      if (L.isInvalid())
+        continue;
+      L = SM.getExpansionLoc(L);
+      return SM.isBeforeInTranslationUnit(R.getBegin(), L) &&
+             SM.isBeforeInTranslationUnit(L, R.getEnd());
+    }
+    return false;
+  };
+  unsigned Pos = 0;
+  for (unsigned B = 0, N = InjectedLocalsBlocks.size(); B != N; ++B) {
+    unsigned Begin = InjectedLocalsBlocks[B].Begin;
+    unsigned End =
+        B + 1 != N ? InjectedLocalsBlocks[B + 1].Begin : InjectedLocals.size();
+    if (Begin == End)
+      continue;
+    while (Pos != Site.Frames.size() &&
+           !IsWithin(Site.Frames[Pos], InjectedLocalsBlocks[B].Range))
+      ++Pos;
     InjectionSite::Frame Injected;
-    Injected.Decls.append(InjectedLocals.begin(), InjectedLocals.end());
-    Site.Frames.push_back(std::move(Injected));
+    Injected.Decls.append(InjectedLocals.begin() + Begin,
+                          InjectedLocals.begin() + End);
+    Site.Frames.insert(Site.Frames.begin() + Pos, std::move(Injected));
+    ++Pos;
   }
   return Site;
 }

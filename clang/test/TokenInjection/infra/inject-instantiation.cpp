@@ -93,6 +93,24 @@ template <class T> constexpr int loops(int n) {
 }
 static_assert(loops<char>(10) == 0 + 2 + 3);
 
+// A local of a nested block shadows what was injected into an enclosing
+// block; what was injected into the nested block shadows the enclosing one.
+template <class T> constexpr int shadow() {
+  consteval { queue_injection(^^{ T x = 1; T y = 10; }); }
+  int r = 0;
+  {
+    T x = 2;
+    consteval { queue_injection(^^{ r += x; }); }
+    {
+      consteval { queue_injection(^^{ T y = 20; }); }
+      consteval { queue_injection(^^{ r += x * y; }); }
+    }
+    consteval { queue_injection(^^{ r += y; }); }
+  }
+  consteval { queue_injection(^^{ return r + x; }); }
+}
+static_assert(shadow<int>() == 2 + 40 + 10 + 1);
+
 // immediate_injection in a function template.
 template <class T> constexpr T imm(T v) {
   consteval { immediate_injection(^^{ T w = v * 3; }); }
