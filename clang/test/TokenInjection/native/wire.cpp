@@ -116,6 +116,7 @@ TIN_EXPORT tin_result values(const tin_api *A, tin_seq Args,
                              tin_seq *Result) {
   tin_seq Out = A->seq_new();
   tin_value V, X;
+  long long XY;
   if (!A->token_value(A->seq_at(Args, 0), &V) || V.kind != TIN_VALUE_INT)
     return fail("token_value 0");
   put("constexpr long long i = ");
@@ -144,10 +145,10 @@ TIN_EXPORT tin_result values(const tin_api *A, tin_seq Args,
   put("; constexpr long long xy = ");
   if (!A->list_at(V.handle, 1, &X) || X.kind != TIN_VALUE_INT)
     return fail("x");
-  putNum(X.v.i * 10);
+  XY = X.v.i * 10;
   if (!A->list_at(V.handle, 2, &X) || X.kind != TIN_VALUE_INT)
     return fail("y");
-  putNum(X.v.i);
+  putNum(XY + X.v.i);
   put(";");
   flush(A, Out);
   *Result = Out;
