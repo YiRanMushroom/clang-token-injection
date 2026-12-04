@@ -1038,6 +1038,11 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
   case Keep:
     return true;
   case AddMembers: {
+    // A class template decorated before its template-head: the members go
+    // into its pattern, where they may name its parameters, so every
+    // specialization has them (GCC exit-template-whole.C).
+    if (auto *CT = dyn_cast<ClassTemplateDecl>(D); CT && !RD)
+      RD = CT->getTemplatedDecl();
     if (DeclarationOnly) {
       S.Diag(Op.Site, diag::err_ti_decorator_declaration_only) << 0 << RD;
       return false;

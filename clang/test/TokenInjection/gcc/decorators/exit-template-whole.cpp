@@ -90,4 +90,4 @@ int main() {
 
 // dg-output of the original test:
 // CHECK: registered identity{{.*}}
-registered Vec
+// CHECK-NEXT: registered Vec
