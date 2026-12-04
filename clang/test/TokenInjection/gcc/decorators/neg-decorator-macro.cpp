@@ -10,11 +10,13 @@
 using seq = std::meta::token_sequence;
 using info = std::meta::info;
 
-consteval seq same(info p) { return declaration_tokens_of(p); }
+// clang: the bodies of same and mixed(info) do not matter here; Clang's
+// <meta> has no declaration_tokens_of yet (T7-DECLTOKENS).
+consteval seq same(info) { return ^^{ }; }
 
 // Decorator macro signatures and other functions in one overload set.
 consteval seq mixed(seq, info) { return ^^{ }; }
-consteval seq mixed(info p) { return declaration_tokens_of(p); }
+consteval seq mixed(info) { return ^^{ }; }
 @mixed{} int x1; // expected-error {{names decorator macros and other functions}}
 
 // ! after a name that is not a decorator macro.
