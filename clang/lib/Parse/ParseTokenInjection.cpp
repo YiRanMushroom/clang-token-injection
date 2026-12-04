@@ -659,6 +659,7 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
 
 void TokenInjectionParser::prepareInjectedTokens(
     SmallVectorImpl<Token> &Toks) {
+  logInjectedTokens(Toks);
   SmallVector<Token, 32> Mat;
   materializeBoundTokens(P.Actions, P.PP, Toks, Mat);
   P.PP.dropInjectedModuleDeclarations(Mat);

@@ -19,10 +19,16 @@
 // local variable, a data member, a type) ignores it and takes the functions
 // of the innermost enclosing namespace that has functions of that name.
 //
+// A receiver call obj.name!(...) (T2-RECV) looks first at the macros that the
+// class of the object (of what it points to, with '->') or one of its bases
+// declares as friends under that name; obj.C::name!(...) at those of C, a
+// base of that class. Under -fmacro-lookup=lexical the object plays no part.
+//
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclFriend.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/TokenSequence.h"
@@ -109,6 +115,83 @@ static bool lookupMacro(Sema &S, Scope *Sc, CXXScopeSpec &SS, LookupResult &R) {
   }
 }
 
+/// The raw-token macros named \p Name that \p RD or one of its bases
+/// declares as friends, added to \p R (GCC cp_macro_friend_macros).
+static void addFriendMacros(Sema &S, SourceLocation Loc, CXXRecordDecl *RD,
+                            DeclarationName Name, LookupResult &R,
+                            llvm::SmallPtrSetImpl<const Decl *> &Seen) {
+  if (!RD || !S.isCompleteType(Loc, S.Context.getCanonicalTagType(RD)))
+    return;
+  RD = RD->getDefinition();
+  if (!RD || !Seen.insert(RD).second)
+    return;
+  for (FriendDecl *F : RD->friends()) {
+    NamedDecl *D = F->getFriendDecl();
+    if (D && D->getDeclName() == Name && isRawMacroFunction(D) &&
+        Seen.insert(D->getCanonicalDecl()).second)
+      R.addDecl(D);
+  }
+  for (const CXXBaseSpecifier &B : RD->bases())
+    addFriendMacros(S, Loc, B.getType()->getAsCXXRecordDecl(), Name, R, Seen);
+}
+
+/// The friend macros of the receiver of a call (see the file comment): true
+/// if there are some (\p R then holds them), false if there are none or
+/// after an error (\p Failed).
+static bool lookupFriendMacros(Sema &S, Scope *Sc, const CXXScopeSpec &SS,
+                               const SemaTokenInjection::MacroReceiver &Recv,
+                               LookupResult &R, bool &Failed) {
+  Failed = false;
+  if (!Recv.Object || S.getLangOpts().getMacroLookup() ==
+                          LangOptions::MacroLookupKind::Lexical)
+    return false;
+  CXXRecordDecl *Qual = nullptr;
+  if (SS.isNotEmpty()) {
+    Qual = dyn_cast_or_null<CXXRecordDecl>(S.computeDeclContext(SS, false));
+    // A namespace qualifier names the macro as written.
+    if (!Qual)
+      return false;
+  }
+  SourceLocation Loc = R.getNameLoc();
+  // The class of the object, through operator-> for '->' (errors there are
+  // the expansion's to report).
+  QualType ObjTy;
+  {
+    Sema::TentativeAnalysisScope Trap(S);
+    ParsedType ObjectType;
+    bool MayBePseudoDestructor = false;
+    ExprResult Base = S.ActOnStartCXXMemberReference(
+        Sc, Recv.Object, Loc, Recv.IsArrow ? tok::arrow : tok::period,
+        ObjectType, MayBePseudoDestructor);
+    if (Base.isInvalid() || !ObjectType)
+      return false;
+    ObjTy = ObjectType.get();
+  }
+  CXXRecordDecl *RD = ObjTy->getAsCXXRecordDecl();
+  if (!RD)
+    return false;
+  if (Qual) {
+    if (RD->getCanonicalDecl() != Qual->getCanonicalDecl() &&
+        !RD->isDerivedFrom(Qual)) {
+      S.Diag(Loc, diag::err_qualified_member_of_unrelated) << Qual << ObjTy;
+      Failed = true;
+      return false;
+    }
+    RD = Qual;
+  }
+  LookupResult F(S, R.getLookupNameInfo(), Sema::LookupOrdinaryName);
+  F.suppressDiagnostics();
+  llvm::SmallPtrSet<const Decl *, 8> Seen;
+  addFriendMacros(S, Loc, RD, R.getLookupName(), F, Seen);
+  if (F.empty())
+    return false;
+  R.clear();
+  for (NamedDecl *D : F)
+    R.addDecl(D);
+  R.resolveKind();
+  return true;
+}
+
 /// The token sequence of a token_sequence value (a class whose first member
 /// is a std::meta::info reflecting the sequence).
 static const TokenSequence *tokenSequenceOf(const APValue &V) {
@@ -132,7 +215,15 @@ const TokenSequence *SemaTokenInjection::ActOnMacroCall(
   Sema::NonSFINAEContext Reported(S);
   LookupResult R(S, DeclarationNameInfo(Name, NameLoc),
                  Sema::LookupOrdinaryName);
-  if (!lookupMacro(S, Sc, SS, R)) {
+  // Friend macros are named without the qualifier that selected them.
+  CXXScopeSpec NoSS;
+  CXXScopeSpec *CallSS = &SS;
+  bool Failed = false;
+  if (Receiver && lookupFriendMacros(S, Sc, SS, *Receiver, R, Failed)) {
+    CallSS = &NoSS;
+  } else if (Failed) {
+    return nullptr;
+  } else if (!lookupMacro(S, Sc, SS, R)) {
     if (R.isAmbiguous())
       return nullptr;
     R.suppressDiagnostics();
@@ -160,9 +251,9 @@ const TokenSequence *SemaTokenInjection::ActOnMacroCall(
   NamedDecl *First = (*R.begin())->getUnderlyingDecl();
   ExprResult Fn =
       First->getDeclContext()->isRecord()
-          ? S.BuildPossibleImplicitMemberExpr(SS, SourceLocation(), R,
+          ? S.BuildPossibleImplicitMemberExpr(*CallSS, SourceLocation(), R,
                                               /*TemplateArgs=*/nullptr, Sc)
-          : S.BuildDeclarationNameExpr(SS, R, /*NeedsADL=*/false);
+          : S.BuildDeclarationNameExpr(*CallSS, R, /*NeedsADL=*/false);
   if (Fn.isInvalid())
     return nullptr;
   Expr *CallArgs[] = {Recv.get(), ArgSeq.get()};

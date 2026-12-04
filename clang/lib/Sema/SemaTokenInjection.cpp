@@ -23,8 +23,9 @@ using namespace clang;
 
 SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {
   // Token reflections record every token the parser receives the first time
-  // (clang/AST/TokenRecorder.h).
-  if (S.getLangOpts().TokenReflections) {
+  // (clang/AST/TokenRecorder.h); so do receiver macro calls, whose receiver
+  // is the tokens as written (ParseMacroCall.cpp).
+  if (S.getLangOpts().TokenReflections || S.getLangOpts().ProcMacro) {
     Recorder = std::make_shared<TokenRecorder>();
     S.getPreprocessor().addTokenWatcher(
         [R = Recorder](const Token &Tok) { R->record(Tok); });
