@@ -810,8 +810,11 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
     return false;
   }
   StringRef Name = Op == 2 ? "immediate_injection" : "queue_injection";
-  const ConstevalBlockDecl *Block = Ctx.getSemaProxy()->getConstevalBlock();
-  if (!Block) {
+  // queue_injection from a consteval block or a decorator (T4-DEC);
+  // immediate_injection from a consteval block only.
+  InjectionSource Source = Ctx.getSemaProxy()->getInjectionSource();
+  const ConstevalBlockDecl *Block = Source.Block;
+  if (Op == 2 ? !Block : !Source) {
     Ctx.failHard(diag::note_ti_inject_outside_block) << Name;
     return false;
   }
@@ -825,7 +828,7 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
                  TokenInjectionDump::entityName(Target), Site.getBegin(),
                  /*Extra=*/"", Seq);
   if (Op != 2) {
-    TIS->queueInjection(Block, Target, Seq, Site);
+    TIS->queueInjection(Source, Target, Seq, Site);
     return true;
   }
   if (!TIS->immediateInjection(Block, Seq, Site)) {

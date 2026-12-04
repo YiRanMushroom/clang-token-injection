@@ -19082,7 +19082,7 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
   if (!E->isTypeDependent() && !E->isValueDependent()) {
     // Metafunctions are told which consteval block is being evaluated.
     sema::MandatedEvaluationOptions Opts;
-    Opts.Block = D;
+    Opts.Source.Block = D;
     sema::MandatedEvaluation Eval = sema::evaluateMandated(
         *this, Call, ConstantExprKind::ConstevalBlock, Opts);
     if (!Eval.isConstant() && !Eval.alreadyDiagnosed()) {

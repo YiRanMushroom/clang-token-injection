@@ -993,6 +993,26 @@ def TIConstantValue : InheritableParamAttr {
   let Documentation = [InternalOnly];
 }
 
+// Token injection (T4-DEC): the decorators written on a declaration,
+// '@d1 @d2 ... declaration' (clang/docs/TokenInjection.rst). Implicit, made
+// by the parser for every decorated declaration; its location is the first
+// '@'. Decorators are the callables in the order written, after the
+// expansion of decorator macros; each is called with a reflection of the
+// entity. PerSpecialization: written after a template-head or on a member of
+// a templated entity, so they run on each specialization (T4-SPEC), which
+// substitutes them from the pattern's attribute itself: the attribute is not
+// copied by template instantiation (a decorator written before a
+// template-head runs once, on the template). Not inherited: decorators
+// belong to one declaration, not to its redeclarations.
+def TIDecorators : Attr {
+  let Spellings = [];
+  let Args = [VariadicExprArgument<"Decorators">,
+              BoolArgument<"PerSpecialization">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
 // The hiding marker of -ftoken-injection (auto new v = f(v);): a variable or
 // structured binding declared with it hides an earlier variable of the same
 // name, also one of the same scope (Sema::CppLookupName). Created implicitly

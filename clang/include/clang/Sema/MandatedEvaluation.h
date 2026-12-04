@@ -24,6 +24,7 @@
 
 #include "clang/AST/APValue.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/SemaProxy.h"
 #include "clang/Basic/PartialDiagnostic.h"
 #include "clang/Sema/ConstexprErroneous.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
@@ -62,8 +63,9 @@ struct MandatedEvaluation {
 };
 
 struct MandatedEvaluationOptions {
-  /// The consteval block being evaluated, if any (told to metafunctions).
-  const ConstevalBlockDecl *Block = nullptr;
+  /// What is being evaluated, if it may queue injections: a consteval block
+  /// or a decorator run (told to metafunctions).
+  InjectionSource Source;
   /// Notes of the MS-compatibility relaxations (converted constant
   /// expressions), if the caller handles them.
   SmallVectorImpl<PartialDiagnosticAt> *ExtendedNotes = nullptr;

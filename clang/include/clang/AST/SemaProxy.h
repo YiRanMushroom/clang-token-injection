@@ -20,9 +20,28 @@
 namespace clang {
 
 class ConstevalBlockDecl;
+class Decl;
 class FunctionDecl;
 class MetaSema;
 class TokenInjectionSema;
+
+/// What an evaluation that may queue injections is (token injection): the
+/// evaluation of a consteval block, or the run of a decorator on the
+/// declaration it decorates (T4). Both null for any other evaluation.
+struct InjectionSource {
+  /// The consteval block (C++26 [dcl.pre]) being evaluated.
+  const ConstevalBlockDecl *Block = nullptr;
+  /// The entity whose decorator is being run.
+  const Decl *Decorated = nullptr;
+
+  explicit operator bool() const { return Block || Decorated; }
+  friend bool operator==(const InjectionSource &A, const InjectionSource &B) {
+    return A.Block == B.Block && A.Decorated == B.Decorated;
+  }
+  friend bool operator!=(const InjectionSource &A, const InjectionSource &B) {
+    return !(A == B);
+  }
+};
 
 /// Classes implementing SemaProxy present a restricted view of the (possibly
 /// mutating) actions and queries defined by language semantics against the
@@ -51,13 +70,16 @@ public:
   /// injection is off.
   virtual TokenInjectionSema *getTokenInjectionSema() { return nullptr; }
 
+  /// What this evaluation is, if it may queue injections (InjectionSource).
+  virtual InjectionSource getInjectionSource() const { return {}; }
+
   /// The consteval block (C++26 [dcl.pre]) whose evaluation this is, or null
   /// if this is the evaluation of anything else. Metafunctions that produce
   /// injected declarations (define_aggregate) require one: a consteval block
   /// is the only plainly constant-evaluated context (P3289), and the block is
   /// where injected declarations are placed.
-  virtual const ConstevalBlockDecl *getConstevalBlock() const {
-    return nullptr;
+  const ConstevalBlockDecl *getConstevalBlock() const {
+    return getInjectionSource().Block;
   }
 };
 

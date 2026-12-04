@@ -199,5 +199,74 @@ def err_ti_hiding_marker_misplaced : Error<
   "new can only mark a variable declared in a block scope of a function "
   "body">;
 
+// Decorators @d declaration (T4-DEC; the texts of the GCC implementation).
+def err_ti_decorator_expected_name : Error<
+  "expected a name or '(' after '@'; a decorator that is another expression "
+  "is written in parentheses, '@(...)'">;
+def err_ti_decorator_grammar : Error<
+  "a decorator is a name, possibly qualified and with template arguments, "
+  "and at most one call of it or one braced-init-list after it; write any "
+  "other expression in parentheses: '@(...)'">;
+def err_ti_decorator_scope_continues : Error<
+  "after '@', '::' continues the qualified name of the decorator, which then "
+  "does not name anything">;
+def note_ti_decorator_parenthesize : Note<
+  "a declaration that begins with '::' follows a parenthesized decorator: "
+  "'@(...) ::...'">;
+def err_ti_attributes_before_decorators : Error<
+  "attributes before decorators are not supported here; write them after "
+  "the decorators">;
+def err_ti_decorator_no_declaration : Error<
+  "a decorator must be followed by a declaration">;
+def err_ti_decorator_no_entity : Error<
+  "%select{a using-declaration cannot be decorated: it introduces a name, it "
+  "does not declare an entity|a using-directive cannot be decorated|"
+  "a using-enum-declaration cannot be decorated: it introduces names, it does "
+  "not declare an entity|an explicit instantiation cannot be decorated; the "
+  "decorators of a template apply to its specializations|"
+  "a static_assert-declaration cannot be decorated}0">;
+def err_ti_decorator_unsupported : Error<
+  "decorators %0 are not implemented yet">;
+def err_ti_decorated_multiple_declarators : Error<
+  "a decorated declaration must declare a single entity; split it into "
+  "separate declarations">;
+def err_ti_decorator_result_undeclared : Error<
+  "'std::meta::decorator_result' has not been declared; include <meta>">;
+def err_ti_decorator_bad_return : Error<
+  "a decorator must return 'std::meta::decorator_result', not %0; use "
+  "'keep()' or 'on_finalize(...)'">;
+def err_ti_metafunction_bad_return : Error<
+  "a metafunction run by a decorator result must return 'void' or "
+  "'std::meta::decorator_result', not %0">;
+def err_ti_decorator_not_constant : Error<
+  "the call of the decorator is not a constant expression">;
+def err_ti_decorator_result_malformed : Error<
+  "malformed 'std::meta::decorator_result'">;
+def err_ti_decorator_result_too_long : Error<
+  "'std::meta::decorator_result' chain too long">;
+def err_ti_define_outside_not_namespace : Error<
+  "'define_outside': not a namespace">;
+def err_ti_add_members_not_class : Error<
+  "'add_members' applies to the definition of a class">;
+def err_ti_add_members_complete : Error<
+  "class %0 is already complete: 'add_members' after its work queue">;
+def err_ti_decorator_action_unsupported : Error<
+  "'%0' in a decorator result is not implemented yet">;
+def err_ti_decorator_own_result_only : Error<
+  "'%0' is only a result of a decorator of the declaration itself, not of a "
+  "hook or of a decorator that runs on a specialization">;
+def err_ti_decorator_macro_mixed : Error<
+  "%0 names decorator macros and other functions">;
+def err_ti_decorator_macro_not_macro : Error<
+  "%0 is not a decorator macro: a 'consteval' function "
+  "'std::meta::token_sequence (std::meta::token_sequence, std::meta::info)'">;
+def err_ti_decorator_macro_depth : Error<
+  "decorator macros nested more than 256 deep">;
+def err_ti_decorator_macro_expansion : Error<
+  "the expansion of a decorator macro may contain only decorators and "
+  "attributes">;
+def err_ti_decorator_macro_not_constant : Error<
+  "the call of the decorator macro %0 is not a constant expression">;
+
 } // end of CategoryName
 } // end of Component
