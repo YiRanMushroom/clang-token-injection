@@ -3648,6 +3648,10 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclarationWithPragmas(
   while (TokenInjection->trySpliceMacroCall(
       TokenInjectionParser::MacroCallSite::MemberDeclaration))
     ;
+  // The expansions left nothing of the member-declaration (an erroneous call
+  // before the end of the class).
+  if (Tok.isOneOf(tok::r_brace, tok::eof))
+    return nullptr;
   TokenInjectionParser::MemberAccessScope InjectionAccess(*TokenInjection, AS,
                                                           TagDecl);
 
