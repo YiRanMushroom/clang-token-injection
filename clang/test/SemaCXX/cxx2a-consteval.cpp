@@ -385,8 +385,8 @@ void test() {
   // expected-error@-2 {{'alloc::to_lvalue_ref' is not a constant expression}}
   // expected-note@-3 {{temporary created here}}
   { int k = A().ret_a().ret_i(); }
-  // expected-error@-1 {{'alloc::A::ret_a' is not a constant expression}}
-  // expected-note@-2 {{heap-allocated object is not a constant expression}}
+  // Only the outermost immediate invocation is checked (C++23 [expr.const],
+  // as GCC): the nested heap allocation is freed by the outer call.
   { int k = by_value_a(A()); }
   { int k = const_a_ref(A()); }
   { int k = const_a_ref(a); }
@@ -667,12 +667,12 @@ static_assert(baz<int>() == sizeof(int));
 namespace issue_55601 {
 template<typename T>
 class Bar {
-  consteval static T x() { return 5; }  // expected-note {{non-constexpr constructor 'derp' cannot be used in a constant expression}}
+  consteval static T x() { return 5; }
  public:
-  Bar() : a(x()) {} // expected-error {{call to consteval function 'issue_55601::Bar<issue_55601::derp>::x' is not a constant expression}}
-                    // expected-error@-1 {{call to consteval function 'issue_55601::derp::operator int' is not a constant expression}}
-                    // expected-note@-2 {{in call to 'x()'}}
-                    // expected-note@-3 {{non-literal type 'issue_55601::derp' cannot be used in a constant expression}}
+  Bar() : a(x()) {} // expected-error {{call to consteval function 'issue_55601::derp::operator int' is not a constant expression}}
+                    // expected-note@-1 {{non-literal type 'issue_55601::derp' cannot be used in a constant expression}}
+                    // x() is nested in the conversion: only the outermost
+                    // immediate invocation is checked (C++23 [expr.const], as GCC).
  private:
   int a;
 };
@@ -681,7 +681,7 @@ Bar<float> g;
 
 struct derp {
   // Can't be used in a constant expression
-  derp(int); // expected-note {{declared here}}
+  derp(int);
   consteval operator int() const { return 5; }
 };
 Bar<derp> a; // expected-note {{in instantiation of member function 'issue_55601::Bar<issue_55601::derp>::Bar' requested here}}
@@ -1126,7 +1126,7 @@ void bar() {
 
 namespace GH64949 {
 struct f {
-  int g; // expected-note 2{{subobject declared here}}
+  int g;
   constexpr ~f() {}
 };
 class h {
@@ -1138,12 +1138,12 @@ public:
 };
 
 void test() { (int)h{nullptr}; }
-// expected-error@-1 {{call to consteval function 'GH64949::h::h' is not a constant expression}}
-// expected-note@-2 {{subobject 'g' is not initialized}}
+// h{nullptr} is nested in the conversion to int: only the outermost immediate
+// invocation is checked (C++23 [expr.const], as GCC), and its value is an int.
 
 int  test2() { return h{nullptr}; }
-// expected-error@-1 {{call to consteval function 'GH64949::h::h' is not a constant expression}}
-// expected-note@-2 {{subobject 'g' is not initialized}}
+// Likewise.
+
 
 
 }
