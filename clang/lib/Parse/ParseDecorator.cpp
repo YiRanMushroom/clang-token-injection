@@ -429,8 +429,9 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
     if (Decl *Pattern = TD->getTemplatedDecl())
       Owner = Pattern;
   SemaDecorator &SD = P.Actions.TokenInjection().decorators();
-  SD.attach(Owner, D.Decorators, D.AtLoc, D.PerSpecialization,
-            D.Site == DecoratorSite::AfterTemplateHead);
+  if (!SD.attach(Owner, D.Decorators, D.AtLoc, D.PerSpecialization,
+                 D.Site == DecoratorSite::AfterTemplateHead))
+    return;
   if (RecordTokens)
     recordDeclarationTokens(D, Owner);
   if (D.PerSpecialization) {
@@ -894,16 +895,18 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
       Decl *Pattern = TagDecl;
       if (auto *CT = dyn_cast<ClassTemplateDecl>(TagDecl))
         Pattern = CT->getTemplatedDecl();
-      SD.attach(Pattern, Took->Decorators, Took->AtLoc,
-                /*PerSpecialization=*/true,
-                Took->Site == DecoratorSite::AfterTemplateHead);
+      if (!SD.attach(Pattern, Took->Decorators, Took->AtLoc,
+                     /*PerSpecialization=*/true,
+                     Took->Site == DecoratorSite::AfterTemplateHead))
+        return;
       if (!perSpecializationImplemented(Took->Site, Took->Context, TagDecl))
         P.Diag(Took->AtLoc, diag::err_ti_decorator_unsupported)
             << "after a template-head or in a templated entity";
       return;
     }
-    SD.attach(TagDecl, Took->Decorators, Took->AtLoc,
-              /*PerSpecialization=*/false, /*AfterTemplateHead=*/false);
+    if (!SD.attach(TagDecl, Took->Decorators, Took->AtLoc,
+                   /*PerSpecialization=*/false, /*AfterTemplateHead=*/false))
+      return;
     SD.run(TagDecl, Ctx);
   }
   if (auto *RD = dyn_cast<CXXRecordDecl>(TagDecl))

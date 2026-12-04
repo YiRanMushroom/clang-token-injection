@@ -21,6 +21,8 @@
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
+#include "clang/Sema/SemaDecorator.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/SemaReflection.h"
 using namespace clang;
 
@@ -186,6 +188,13 @@ Parser::DeclGroupPtrTy Parser::ParseDeclarationAfterTemplate(
   if (Context == DeclaratorContext::Member)
     return ParseCXXClassMemberDeclaration(AS, AccessAttrs, TemplateInfo,
                                           &DiagsFromTParams);
+
+  // The member decorators of a class instantiated by the declaration of an
+  // explicit specialization wait for its end (T4-SPEC-EXPL).
+  std::optional<SemaDecorator::ExplicitSpecializationScope> ExplicitSpec;
+  if (getLangOpts().Decorators &&
+      TemplateInfo.Kind == ParsedTemplateKind::ExplicitSpecialization)
+    ExplicitSpec.emplace(Actions.TokenInjection().decorators());
 
   ParsedAttributes DeclAttrs(AttrFactory);
   ParsedAttributes DeclSpecAttrs(AttrFactory);
