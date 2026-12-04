@@ -1,0 +1,19 @@
+// Value and entity tokens in the expansion of a raw-token macro call are
+// materialized as in injected tokens (TokenInjectionParser::
+// prepareInjectedTokens): an entity token of a type needs no typename, a value
+// token used twice is two expressions.
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
+// expected-no-diagnostics
+#include <meta>
+using seq = std::meta::token_sequence;
+
+consteval seq decl(seq, seq name) {
+  constexpr int v = 1;
+  return ^^{ constexpr \(^^int) \(name) = \(v) + \(v); };
+}
+decl!(x);
+static_assert(x == 2);
+
+struct S { int m; };
+consteval seq size(seq, seq) { return ^^{ sizeof(\(^^S)) }; }
+static_assert(size!() == sizeof(int));
