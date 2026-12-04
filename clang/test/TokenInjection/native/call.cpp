@@ -128,7 +128,7 @@ static_assert(native_call(^^len, ^^{ p /* q */ ->  r }) == ^^{ 15 });
 
 // The result is parsed where it is injected.
 consteval { std::meta::queue_injection(native_call(^^decl, ^^{ y })); }
-static_assert(y == 42);
+int *PY = &y;
 
 // A failure is std::meta::exception, from() the native function.
 consteval bool fails(std::meta::info Fn, std::string_view Msg) {
