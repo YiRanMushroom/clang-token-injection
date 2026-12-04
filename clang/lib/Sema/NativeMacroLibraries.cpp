@@ -26,6 +26,7 @@
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Sema/EffectJournal.h"
+#include "clang/Sema/NativeBuildCache.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaNativeMacro.h"
 #include "clang/Sema/SemaTokenInjection.h"
@@ -40,6 +41,16 @@
 using namespace clang;
 
 NativeMacroLibraries::NativeMacroLibraries(Preprocessor &PP) : PP(PP) {}
+
+NativeMacroLibraries::~NativeMacroLibraries() = default;
+
+NativeBuildCache &NativeMacroLibraries::buildCache() {
+  if (!BuildCache)
+    BuildCache = std::make_unique<NativeBuildCache>(
+        PP.getDiagnostics(),
+        NativeBuildCache::settingsFor(PP.getPreprocessorOpts()));
+  return *BuildCache;
+}
 
 SmallVector<std::string, 2>
 NativeMacroLibraries::hostFileNames(StringRef Name) {
@@ -95,6 +106,15 @@ bool NativeMacroLibraries::loadCommandLineLibraries(SourceLocation Loc) {
   bool Ok = true;
   for (const std::string &Path : PP.getLangOpts().NativeMacroLibs)
     Ok &= load(Path, Loc);
+  // The library of -fnative-source=, built now or found in the cache.
+  const PreprocessorOptions &PPOpts = PP.getPreprocessorOpts();
+  if (!PPOpts.NativeSources.empty()) {
+    SourceLibrary = buildCache().buildSourceLibrary(
+        Loc, PPOpts.NativeSources, llvm::join(PPOpts.NativeSourceOptions, " "));
+    SourceLibraryFailed =
+        SourceLibrary.empty() || !loadBuiltLibrary(SourceLibrary, Loc);
+    Ok &= !SourceLibraryFailed;
+  }
   CommandLine = Ok ? CommandLineState::Loaded : CommandLineState::Failed;
   return Ok;
 }
@@ -177,6 +197,11 @@ static std::string commandLineLibraries(const LangOptions &Opts) {
   return llvm::join(Opts.NativeMacroLibs, ", ");
 }
 
+/// The -fnative-source= files, separated by commas.
+static std::string nativeSources(const PreprocessorOptions &Opts) {
+  return llvm::join(Opts.NativeSources, ", ");
+}
+
 /// The qualified name whose native consteval entry \p Sym is (<gtl/native.h>:
 /// gtl_consteval__ and the parts of the qualified name joined with __), or
 /// "" if it is not one.
@@ -201,16 +226,22 @@ void *NativeMacroLibraries::findFunction(ASTContext &Ctx,
   // As GCC: a library that cannot be loaded is an error, and the others are
   // searched all the same.
   (void)loadCommandLineLibraries(Loc);
+  // A failed build of the -fnative-source= library is reported once, where
+  // it was built (as GCC).
+  if (SourceLibraryFailed)
+    return nullptr;
   std::string Sym = symbolName(Ctx, FD);
   if (void *P = lookup(Sym))
     return P;
   bool CommandLine = !PP.getLangOpts().NativeMacroLibs.empty();
+  bool Source = !SourceLibrary.empty();
   if (Libraries.empty() && !CommandLine)
     PP.Diag(Loc, diag::err_native_no_library) << Caller;
   else
     PP.Diag(Loc, diag::err_native_symbol_not_found)
-        << Caller << FD << Sym << CommandLine
-        << commandLineLibraries(PP.getLangOpts());
+        << Caller << FD << Sym << (Source ? 2 + CommandLine : CommandLine)
+        << commandLineLibraries(PP.getLangOpts())
+        << nativeSources(PP.getPreprocessorOpts());
   return nullptr;
 }
 
@@ -226,20 +257,28 @@ NativeCallResult NativeMacroLibraries::call(ASTContext &Ctx,
   // implementation in the loaded libraries: an exception, reported where the
   // function is called (as GCC).
   (void)loadCommandLineLibraries(Loc);
+  if (SourceLibraryFailed)
+    return Out;
   std::string Sym = symbolName(Ctx, FD);
   std::string QName = constevalEntryName(Sym);
   if (!QName.empty() && !Libraries.empty() && !lookup(Sym)) {
     const LangOptions &Opts = PP.getLangOpts();
+    std::string Where =
+        Opts.NativeMacroLibs.empty()
+            ? std::string("the native macro libraries required by "
+                          "std::meta::require_native_library or imported "
+                          "modules")
+            : "the libraries given with -fnative-macro-lib= (" +
+                  commandLineLibraries(Opts) + ")";
+    if (!SourceLibrary.empty())
+      Where = "the library built from -fnative-source= (" +
+              nativeSources(PP.getPreprocessorOpts()) + ")" +
+              (Opts.NativeMacroLibs.empty() ? std::string()
+                                            : " or " + Where);
     Out.K = NativeCallResult::Failure;
     Out.String =
         QName + ": no native implementation: its entry " + Sym +
-        " is not defined in " +
-        (Opts.NativeMacroLibs.empty()
-             ? std::string("the native macro libraries required by "
-                           "std::meta::require_native_library or imported "
-                           "modules")
-             : "the libraries given with -fnative-macro-lib= (" +
-                   commandLineLibraries(Opts) + ")") +
+        " is not defined in " + Where +
         "; define it with @native_consteval_implementation or TIN_CONSTEVAL";
     return Out;
   }
