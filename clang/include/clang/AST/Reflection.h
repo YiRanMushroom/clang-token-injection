@@ -41,6 +41,7 @@ class CXXRecordDecl;
 class ParmVarDecl;
 struct PrintingPolicy;
 class ReflectedAnnotation;
+class ReflectedBaseDescription;
 class ReflectedBaseSpecifier;
 class ReflectedConstant;
 class ReflectedDataMemberSpec;
@@ -118,8 +119,16 @@ enum class ReflectionKind : std::uint8_t {
   /// its pattern). Otherwise as FunctionBody.
   ClassDefinition,
 
-  LastKind = ClassDefinition
+  /// A base description (token injection: std::meta::define_base), a value
+  /// not attached to a class, as a DataMemberSpec is. Operand:
+  /// const ReflectedBaseDescription *. Equal when the type, the access and
+  /// the virtualness are; std::meta::add_base takes it, display_string_of
+  /// prints it, every other query rejects it (as GCC).
+  BaseDescription,
+
+  LastKind = BaseDescription
 };
+
 
 /// Returns the name of a reflection kind ("type", "declaration", ...).
 StringRef getReflectionKindName(ReflectionKind Kind);
@@ -190,6 +199,8 @@ public:
   /// \p D is a FunctionDecl or a FunctionTemplateDecl.
   static ReflectionValue makeFunctionBody(const Decl *D);
   static ReflectionValue makeClassDefinition(const CXXRecordDecl *RD);
+  static ReflectionValue
+  makeBaseDescription(const ReflectedBaseDescription *B);
   /// @}
 
   /// Do not use this other than to implement serialization and the bytecode
@@ -224,6 +235,9 @@ public:
   bool isClassDefinition() const {
     return Kind == ReflectionKind::ClassDefinition;
   }
+  bool isBaseDescription() const {
+    return Kind == ReflectionKind::BaseDescription;
+  }
 
   /// \name Asserting accessors, one per kind.
   /// @{
@@ -242,6 +256,7 @@ public:
   /// The FunctionDecl or FunctionTemplateDecl whose body this is.
   const Decl *castAsFunctionBody() const;
   const CXXRecordDecl *castAsClassDefinition() const;
+  const ReflectedBaseDescription *castAsBaseDescription() const;
   /// @}
 
   /// The declaration of the reflected entity, or null if it has none
@@ -414,6 +429,40 @@ public:
   void Profile(llvm::FoldingSetNodeID &ID) const { Profile(ID, Info); }
   static void Profile(llvm::FoldingSetNodeID &ID,
                       const DataMemberSpecInfo &Info);
+};
+
+/// The operand of a BaseDescription reflection (std::meta::define_base): a
+/// class type, an access and a virtualness. Uniqued per ASTContext.
+class ReflectedBaseDescription : public llvm::FoldingSetNode {
+  QualType Type;
+  AccessSpecifier Access;
+  bool Virtual;
+
+  ReflectedBaseDescription(QualType Type, AccessSpecifier Access, bool Virtual)
+      : Type(Type), Access(Access), Virtual(Virtual) {}
+
+public:
+  /// Returns the unique node for a base of type \p Type (canonicalized)
+  /// with access \p Access (public, protected or private).
+  static const ReflectedBaseDescription *get(const ASTContext &Ctx,
+                                             QualType Type,
+                                             AccessSpecifier Access,
+                                             bool Virtual);
+
+  /// The canonical type of the base.
+  QualType getType() const { return Type; }
+  AccessSpecifier getAccess() const { return Access; }
+  bool isVirtual() const { return Virtual; }
+
+  void Profile(llvm::FoldingSetNodeID &ID) const {
+    Profile(ID, Type, Access, Virtual);
+  }
+  static void Profile(llvm::FoldingSetNodeID &ID, QualType Type,
+                      AccessSpecifier Access, bool Virtual) {
+    Type.Profile(ID);
+    ID.AddInteger(static_cast<unsigned>(Access));
+    ID.AddBoolean(Virtual);
+  }
 };
 
 /// [expr.reflect] p5, if a reflect-expression R matches the form

@@ -185,6 +185,7 @@ bool meta::gatherAnnotations(MetaContext &Ctx, ReflectionValue R,
   case ReflectionKind::TokenSequence:
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
+  case ReflectionKind::BaseDescription:
     break;
   }
   return failExpectedReflection(Ctx, AnnotatableEntity, R);

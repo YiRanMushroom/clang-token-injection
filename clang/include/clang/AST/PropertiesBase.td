@@ -699,6 +699,20 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
     let Conditional = [{ reflectionKind == ReflectionKind::DataMemberSpec }];
     let Read = [{ memberSpecAnnots }];
   }
+  // A base description (add_base).
+  def : Property<"baseDescType", QualType> {
+    let Conditional = [{ reflectionKind == ReflectionKind::BaseDescription }];
+    let Read = [{ reflection.castAsBaseDescription()->getType() }];
+  }
+  def : Property<"baseDescAccess", UInt32> {
+    let Conditional = [{ reflectionKind == ReflectionKind::BaseDescription }];
+    let Read = [{ static_cast<uint32_t>(
+                    reflection.castAsBaseDescription()->getAccess()) }];
+  }
+  def : Property<"baseDescVirtual", Bool> {
+    let Conditional = [{ reflectionKind == ReflectionKind::BaseDescription }];
+    let Read = [{ reflection.castAsBaseDescription()->isVirtual() }];
+  }
   // An annotation: where it is written (ReflectedAnnotation), so that the
   // reader designates the same annotation, not a copy of its attribute.
   def : Property<"annotationOwner", DeclRef> {
@@ -764,7 +778,13 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
     case ReflectionKind::ClassDefinition:
       return APValue(ReflectionValue::makeClassDefinition(
           cast<CXXRecordDecl>(*reflectionBodyOf)));
+    case ReflectionKind::BaseDescription:
+      return APValue(ReflectionValue::makeBaseDescription(
+          ReflectedBaseDescription::get(
+              ctx, *baseDescType, static_cast<AccessSpecifier>(*baseDescAccess),
+              *baseDescVirtual)));
     }
+
     llvm_unreachable("token sequences are serialized by token injection");
   }]>;
 }

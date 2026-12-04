@@ -1720,7 +1720,18 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     Out << "cd";
     mangleType(getASTContext().getCanonicalTagType(R.castAsClassDefinition()));
     break;
+  case ReflectionKind::BaseDescription: {
+    // A base description has no mangling (GCC: sorry, "mangling a base
+    // description"); it is local to the translation unit.
+    DiagnosticsEngine &Diags = Context.getDiags();
+    Diags.Report(Diags.getCustomDiagID(
+        DiagnosticsEngine::Error,
+        "cannot mangle a reflection of a base description"));
+    Out << "bd";
+    break;
   }
+  }
+
   Out << 'E';
 }
 

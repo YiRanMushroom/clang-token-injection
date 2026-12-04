@@ -186,6 +186,7 @@ static std::optional<NoIdentifier> findIdentifier(const ASTContext &C,
   case ReflectionKind::TokenSequence:
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
+  case ReflectionKind::BaseDescription:
     return NoIdentifier{diag::metafn_cannot_have_name};
   }
   if (Name.empty())
@@ -465,7 +466,14 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
            displayString(C, ReflectionValue::makeType(C.getCanonicalTagType(
                                 R.castAsClassDefinition()))) +
            ">";
+  // add_base, as GCC: <base description of B>.
+  case ReflectionKind::BaseDescription:
+    return "<base description of " +
+           displayString(C, ReflectionValue::makeType(
+                                R.castAsBaseDescription()->getType())) +
+           ">";
   }
+
   return Out;
 }
 
@@ -570,6 +578,7 @@ static bool evaluateSourceLocationOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   case ReflectionKind::TokenSequence:
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
+  case ReflectionKind::BaseDescription:
     break;
   }
   // Without a location (an unnamed type, a value, the null reflection, ...),

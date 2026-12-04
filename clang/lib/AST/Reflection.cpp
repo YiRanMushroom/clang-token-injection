@@ -58,6 +58,8 @@ StringRef clang::getReflectionKindName(ReflectionKind Kind) {
     return "function body";
   case ReflectionKind::ClassDefinition:
     return "class definition";
+  case ReflectionKind::BaseDescription:
+    return "base description";
   }
   llvm_unreachable("unknown reflection kind");
 }
@@ -176,6 +178,12 @@ ReflectionValue::makeClassDefinition(const CXXRecordDecl *RD) {
   return ReflectionValue(ReflectionKind::ClassDefinition, RD);
 }
 
+ReflectionValue
+ReflectionValue::makeBaseDescription(const ReflectedBaseDescription *B) {
+  assert(B && "reflection of a null base description");
+  return ReflectionValue(ReflectionKind::BaseDescription, B);
+}
+
 QualType ReflectionValue::castAsType() const {
   assert(isType() && "not a type reflection");
   return QualType::getFromOpaquePtr(Operand);
@@ -240,6 +248,12 @@ const CXXRecordDecl *ReflectionValue::castAsClassDefinition() const {
   return static_cast<const CXXRecordDecl *>(Operand);
 }
 
+const ReflectedBaseDescription *
+ReflectionValue::castAsBaseDescription() const {
+  assert(isBaseDescription() && "not a base description reflection");
+  return static_cast<const ReflectedBaseDescription *>(Operand);
+}
+
 const Decl *ReflectionValue::getDecl() const {
   switch (Kind) {
   case ReflectionKind::Declaration:
@@ -270,6 +284,7 @@ const Decl *ReflectionValue::getDecl() const {
   // A body or a definition is not the entity it belongs to.
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
+  case ReflectionKind::BaseDescription:
     return nullptr;
   }
   llvm_unreachable("unknown reflection kind");
@@ -372,6 +387,7 @@ bool ReflectionValue::operator==(const ReflectionValue &RHS) const {
   case ReflectionKind::Object:
   case ReflectionKind::BaseSpecifier:
   case ReflectionKind::DataMemberSpec:
+  case ReflectionKind::BaseDescription:
     // Uniqued nodes.
     return false;
   case ReflectionKind::Annotation:
@@ -411,6 +427,7 @@ void ReflectionValue::Profile(llvm::FoldingSetNodeID &ID) const {
   case ReflectionKind::Object:
   case ReflectionKind::BaseSpecifier:
   case ReflectionKind::DataMemberSpec:
+  case ReflectionKind::BaseDescription:
   case ReflectionKind::Annotation:
     ID.AddPointer(Operand);
     return;
@@ -529,6 +546,17 @@ void ReflectionValue::print(llvm::raw_ostream &OS,
     castAsClassDefinition()->printQualifiedName(OS, Policy);
     OS << ')';
     return;
+  case ReflectionKind::BaseDescription: {
+    const ReflectedBaseDescription *B = castAsBaseDescription();
+    OS << "define_base(^^";
+    B->getType().print(OS, Policy);
+    OS << ", {.access=access_kind::"
+       << (B->getAccess() == AS_private     ? "private_"
+           : B->getAccess() == AS_protected ? "protected_"
+                                            : "public_")
+       << ", .is_virtual=" << (B->isVirtual() ? "true" : "false") << "})";
+    return;
+  }
   }
   llvm_unreachable("unknown reflection kind");
 }
@@ -661,3 +689,22 @@ ReflectedDataMemberSpec::get(const ASTContext &Ctx,
   Ctx.ReflectedDataMemberSpecs.insert(N, Token);
   return N;
 }
+
+const ReflectedBaseDescription *
+ReflectedBaseDescription::get(const ASTContext &Ctx, QualType Type,
+                              AccessSpecifier Access, bool Virtual) {
+  assert((Access == AS_public || Access == AS_protected ||
+          Access == AS_private) &&
+         "a base has an access");
+  QualType CanonTy = Ctx.getCanonicalType(Type).getUnqualifiedType();
+  llvm::FoldingSetNodeID ID;
+  Profile(ID, CanonTy, Access, Virtual);
+  llvm::FoldingSetInsertToken Token;
+  if (ReflectedBaseDescription *N =
+          Ctx.ReflectedBaseDescriptions.lookup(ID, Token))
+    return N;
+  auto *N = new (Ctx) ReflectedBaseDescription(CanonTy, Access, Virtual);
+  Ctx.ReflectedBaseDescriptions.insert(N, Token);
+  return N;
+}
+
