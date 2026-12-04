@@ -31,6 +31,27 @@ consteval bool is_annotation(info __r) {
 } // namespace meta
 } // namespace std
 
+#if defined(__cpp_impl_token_injection)
+namespace std {
+namespace meta {
+
+/// Adds the annotation whose value __value reflects (a value or an object,
+/// as reflect_constant makes) to the entity __entity, as if [[=v]] had been
+/// written on its latest declaration: annotations_of lists it after the
+/// annotations the entity has (project extension, -ftoken-injection). Nothing
+/// if an annotation of the same type and value is already there, unless
+/// __allow_duplicates. Allowed where queue_injection is: a consteval block, a
+/// decorator, a metafunction a decorator result runs. Evaluated by
+/// clang/lib/AST/Meta/MetaTokens.cpp (__builtin_ti_edit).
+consteval void annotate(info __entity, info __value,
+                        bool __allow_duplicates = false) {
+  __builtin_ti_edit(0, __entity, __value, __allow_duplicates ? 1 : 0);
+}
+
+} // namespace meta
+} // namespace std
+#endif // defined(__cpp_impl_token_injection)
+
 #if __has_include(<vector>)
 namespace std {
 namespace meta {

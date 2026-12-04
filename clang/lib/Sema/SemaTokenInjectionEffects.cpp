@@ -16,11 +16,13 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclFriend.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaOpenEntity.h"
+#include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Lex/Token.h"
 #include "clang/Sema/TokenInjectionHandler.h"
@@ -209,6 +211,56 @@ private:
 };
 
 } // namespace
+
+namespace {
+/// An annotation added by std::meta::annotate.
+class AddedAnnotation final : public JournalEntry {
+public:
+  AddedAnnotation(Decl *D, Attr *A) : D(D), A(A) {}
+  void undo(Sema &) override {
+    AttrVec &Attrs = D->getAttrs();
+    llvm::erase(Attrs, A);
+    if (Attrs.empty())
+      D->dropAttrs();
+  }
+
+private:
+  Decl *D;
+  Attr *A;
+};
+} // namespace
+
+/// Whether the annotations \p A and \p B have the same type and value.
+static bool sameAnnotation(ASTContext &C, const CXX26AnnotationAttr *A,
+                           const CXX26AnnotationAttr *B) {
+  if (!C.hasSameUnqualifiedType(A->getArg()->getType(),
+                                B->getArg()->getType()))
+    return false;
+  llvm::FoldingSetNodeID IA, IB;
+  A->getValue().Profile(IA);
+  B->getValue().Profile(IB);
+  return IA == IB;
+}
+
+bool EffectJournal::annotate(Decl *Entity, ReflectionValue Value,
+                             bool AllowDuplicates, SourceRange Site) {
+  CXX26AnnotationAttr *New =
+      S.Reflection().BuildAnnotationOfConstant(Value, Site.getBegin());
+  if (!New)
+    return false;
+  // An equal annotation on any declaration of the entity, written or added
+  // (GCC: annotations are a set unless duplicates are allowed).
+  if (!AllowDuplicates)
+    for (const Decl *R : Entity->redecls())
+      for (const auto *Old : R->specific_attrs<CXX26AnnotationAttr>())
+        if (sameAnnotation(S.Context, Old, New))
+          return true;
+  // After the annotations it has: on its latest declaration, at the end.
+  Decl *Latest = Entity->getMostRecentDecl();
+  Latest->addAttr(New);
+  record(std::make_unique<AddedAnnotation>(Latest, New));
+  return true;
+}
 
 bool EffectJournal::testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,
                                    SourceLocation Loc) {

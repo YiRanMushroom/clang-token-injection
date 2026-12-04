@@ -22,6 +22,7 @@
 namespace clang {
 
 struct ASTTemplateArgumentListInfo;
+class CXX26AnnotationAttr;
 class CXXScopeSpec;
 class Expr;
 class NamedDecl;
@@ -185,6 +186,14 @@ public:
   /// is the operand of '&'.
   ExprResult ActOnSpliceWrapStress(ExprResult E,
                                    bool IsAddressOfOperand = false);
+
+  /// The annotation [[=v]] whose value is the underlying constant that
+  /// \p Constant (a Value or Object reflection, as reflect_constant makes)
+  /// represents, at \p Loc (P3795R2: the annotations of define_aggregate;
+  /// std::meta::annotate). Null if \p Constant is an object that is not a
+  /// template parameter object.
+  CXX26AnnotationAttr *BuildAnnotationOfConstant(ReflectionValue Constant,
+                                                 SourceLocation Loc);
 
 private:
   /// The diagnostic of the innermost active SpliceProhibitedScope.

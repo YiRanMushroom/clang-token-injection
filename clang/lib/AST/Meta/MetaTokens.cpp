@@ -844,6 +844,71 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
   return true;
 }
 
+/// The declaration that annotate adds to for the entity \p R represents (GCC
+/// cp_annotate_entity): a class or an enumeration (also named through an
+/// alias), a variable, a function, an enumerator, a non-static data member, a
+/// namespace other than the global one; null for anything else.
+static Decl *getAnnotatableEntity(ReflectionValue R) {
+  switch (R.getKind()) {
+  case ReflectionKind::Type:
+    return R.castAsType().getCanonicalType()->getAsTagDecl();
+  case ReflectionKind::Declaration: {
+    const ValueDecl *D = R.castAsDeclaration();
+    if (isa<VarDecl, FunctionDecl, EnumConstantDecl, FieldDecl>(D) &&
+        !isa<ParmVarDecl>(D))
+      return const_cast<ValueDecl *>(D);
+    return nullptr;
+  }
+  case ReflectionKind::Namespace: {
+    const Decl *NS = R.castAsNamespace();
+    if (const auto *Alias = dyn_cast<NamespaceAliasDecl>(NS))
+      NS = Alias->getNamespace();
+    return isa<TranslationUnitDecl>(NS) ? nullptr : const_cast<Decl *>(NS);
+  }
+  default:
+    return nullptr;
+  }
+}
+
+/// __builtin_ti_edit(op, ...): an edit of an entity, an effect of the
+/// evaluation (BuiltinsTokenInjection.td). 0 (e, v, d): annotate.
+static bool evaluateEdit(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                         APValue &Result) {
+  int64_t Op = Args[0].getInt().getSExtValue();
+  if (Op != 0)
+    return failBadOperation(Ctx, Op);
+  // As for queue_injection: refused without a note where the evaluation may
+  // not have effects.
+  TokenInjectionSema *TIS = Ctx.getEffectsHost();
+  if (!TIS) {
+    if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
+      return Ctx.failUnsupported();
+    return false;
+  }
+  if (!Ctx.getSemaProxy()->getInjectionSource()) {
+    Ctx.failHard(diag::note_ti_inject_outside_block) << "annotate";
+    return false;
+  }
+  Decl *Entity = nullptr;
+  if (Args[1].getValue().isReflection())
+    Entity = getAnnotatableEntity(Args[1].getValue().getReflection());
+  if (!Entity) {
+    Ctx.failHard(diag::note_ti_annotate_bad_entity);
+    return false;
+  }
+  const APValue &V = Args[2].getValue();
+  if (!V.isReflection() ||
+      !(V.getReflection().isValue() || V.getReflection().isObject()) ||
+      !TIS->annotate(Entity, V.getReflection(),
+                     Args[3].getInt().getBoolValue(),
+                     Ctx.getMetafunctionCallRange())) {
+    Ctx.failHard(diag::note_ti_annotate_bad_value);
+    return false;
+  }
+  Result = APValue(ReflectionValue());
+  return true;
+}
+
 /// __builtin_ti_macro_query(op): a property of the innermost macro call whose
 /// expansion is being evaluated.
 static bool evaluateMacroQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
@@ -888,6 +953,8 @@ bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateInject(Ctx, Args);
   case Builtin::BI__builtin_ti_macro_query:
     return evaluateMacroQuery(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_edit:
+    return evaluateEdit(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_native:
   case Builtin::BI__builtin_ti_native_query:
     return evaluateNative(BuiltinID, Ctx, Args, Result);
