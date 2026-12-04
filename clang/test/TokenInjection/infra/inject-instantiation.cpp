@@ -111,6 +111,19 @@ template <class T> constexpr int shadow() {
 }
 static_assert(shadow<int>() == 2 + 40 + 10 + 1);
 
+// A member template injected into a specialization is its own pattern: its
+// parameters are at depth 0 and nothing of the class template is substituted
+// into it (a type-constraint invents a parameter one level below).
+template <class A, class B> concept same = __is_same(A, B);
+template <class I> struct OwnPattern {
+  consteval { queue_injection(^^{
+    template <class T> static consteval bool ok() {
+      return requires { { T() } -> same<T>; } && sizeof(T) == 4;
+    }
+  }); }
+};
+static_assert(OwnPattern<char>::ok<int>());
+
 // immediate_injection in a function template.
 template <class T> constexpr T imm(T v) {
   consteval { immediate_injection(^^{ T w = v * 3; }); }
