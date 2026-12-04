@@ -164,6 +164,16 @@ protected:
   /// name them, as in GCC.
   SmallVector<NamedDecl *, 0> InjectedLocals;
 
+  /// A compound statement being transformed: the source range of the pattern
+  /// statement and the first of InjectedLocals injected into it (the rest up
+  /// to the next block's Begin). Locals of the scopes nested in it shadow
+  /// what was injected into it.
+  struct InjectedLocalsBlock {
+    SourceRange Range;
+    unsigned Begin;
+  };
+  SmallVector<InjectedLocalsBlock, 0> InjectedLocalsBlocks;
+
 public:
   /// Initializes a new tree transformer.
   TreeTransform(Sema &SemaRef) : SemaRef(SemaRef) { }
@@ -8484,9 +8494,13 @@ TreeTransform<Derived>::TransformCompoundStmt(CompoundStmt *S,
   SmallVector<Stmt*, 8> Statements;
   // What is injected into this compound statement is visible to injections
   // later in it, up to its end.
-  unsigned InjectedLocalsInScope = InjectedLocals.size();
-  llvm::scope_exit PopInjectedLocals(
-      [&] { InjectedLocals.truncate(InjectedLocalsInScope); });
+  InjectedLocalsBlocks.push_back(
+      {SourceRange(S->getLBracLoc(), S->getRBracLoc()),
+       unsigned(InjectedLocals.size())});
+  llvm::scope_exit PopInjectedLocals([&] {
+    InjectedLocals.truncate(InjectedLocalsBlocks.back().Begin);
+    InjectedLocalsBlocks.pop_back();
+  });
   for (auto *B : S->body()) {
     if (auto *Placeholder = dyn_cast<InjectedTokensStmt>(B);
         Placeholder &&
