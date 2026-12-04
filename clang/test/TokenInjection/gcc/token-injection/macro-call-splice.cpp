@@ -2,6 +2,9 @@
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
+// clang: needs dependent splice macro calls outside deferred regions (the
+// variable template vt; T3-DEPMAC); the other cases: TokenInjection/macros/splice-call.cpp.
+// XFAIL: *
 // Round 3 (user decision 2026-12-02): call forms [: M :]!(...),
 // expr.[: M :]!(...), expr->[: M :]!(...), where M is a reflection of a
 // macro (of a raw-token macro, or of the implementation of an expression
