@@ -67,8 +67,26 @@ uint32_t NativeMacroSession::addToken(const Token &Tok) {
 }
 
 uint32_t NativeMacroSession::addInfo(ReflectionValue R) {
-  Entries.push_back({Kind::Info, nullptr, Token(), R});
+  for (unsigned I = 0, N = Entries.size(); I != N; ++I)
+    if (Entries[I].K == Kind::Info && Entries[I].Info == R)
+      return I + 1;
+  Entries.push_back({Kind::Info, nullptr, Token(), R, {}});
   return Entries.size();
+}
+
+uint32_t NativeMacroSession::addArray(std::vector<ReflectionValue> Infos) {
+  Entries.push_back({Kind::Array, nullptr, Token(), ReflectionValue(),
+                     std::move(Infos)});
+  return Entries.size();
+}
+
+std::vector<ReflectionValue> *NativeMacroSession::array(uint32_t H,
+                                                        const char *Fn) {
+  if (H == 0 || H > Entries.size() || Entries[H - 1].K != Kind::Array) {
+    failMisuse(Twine(Fn) + ": " + Twine(H) + " is not a valid array handle");
+    return nullptr;
+  }
+  return &Entries[H - 1].Infos;
 }
 
 /// The kind as the GCC implementation names it in "is not a valid <kind>
@@ -81,6 +99,8 @@ static const char *kindName(NativeMacroSession::Kind K) {
     return "token";
   case NativeMacroSession::Kind::Info:
     return "reflection";
+  case NativeMacroSession::Kind::Array:
+    return "array";
   }
   llvm_unreachable("unknown handle kind");
 }
@@ -464,17 +484,181 @@ int32_t dependOnFile(const char *Path) {
   return 1;
 }
 
-// Version 2 and 3 members of later tickets (NAT-INVOKE, NAT-WIRE).
-int32_t invoke(const char *, const tin_value *, uint32_t, tin_value *) {
-  return notYet("invoke");
+// invoke, invoke_info and arrays (NAT-INVOKE): the evaluation of the
+// native_call builds and evaluates the call (NativeReflectionQueries::invoke);
+// a failure is a failure of the callback with the message in last_error.
+bool toNative(NativeMacroSession &Sess, const tin_value &V, NativeValue &Out,
+              const char *Fn) {
+  switch (V.kind) {
+  case TIN_VALUE_INFO: {
+    const ReflectionValue *R = Sess.info(V.handle, Fn);
+    if (!R)
+      return false;
+    Out.K = NativeValue::Info;
+    Out.R = *R;
+    return true;
+  }
+  case TIN_VALUE_INT:
+    Out.K = NativeValue::Int;
+    Out.I = V.v.i;
+    return true;
+  case TIN_VALUE_UINT:
+    Out.K = NativeValue::UInt;
+    Out.U = V.v.u;
+    return true;
+  case TIN_VALUE_DOUBLE:
+    Out.K = NativeValue::Double;
+    Out.D = V.v.d;
+    return true;
+  case TIN_VALUE_BOOL:
+    Out.K = NativeValue::Bool;
+    Out.I = V.v.i != 0;
+    return true;
+  case TIN_VALUE_STRING:
+    Out.K = NativeValue::String;
+    Out.S = V.v.s ? V.v.s : "";
+    return true;
+  case TIN_VALUE_ARRAY: {
+    std::vector<ReflectionValue> *A = Sess.array(V.handle, Fn);
+    if (!A)
+      return false;
+    Out.K = NativeValue::Array;
+    Out.Infos = *A;
+    return true;
+  }
+  case TIN_VALUE_ACCESS:
+    Out.K = NativeValue::Access;
+    Out.I = V.v.i;
+    return true;
+  default:
+    // Lists are NAT-WIRE's.
+    return Sess.failMeta(Twine(Fn) + ": unknown value kind " +
+                         Twine(V.kind));
+  }
 }
-uint32_t arraySize(tin_array) { return notYet("array_size"); }
-tin_info arrayAt(tin_array, uint32_t) { return notYet("array_at"); }
-tin_array arrayNew() { return notYet("array_new"); }
-int32_t arrayAppend(tin_array, tin_info) { return notYet("array_append"); }
-int32_t invokeInfo(tin_info, const tin_value *, uint32_t, tin_value *) {
-  return notYet("invoke_info");
+
+void fromNative(NativeMacroSession &Sess, NativeValue &V, tin_value *Out) {
+  *Out = tin_value();
+  switch (V.K) {
+  case NativeValue::None:
+    Out->kind = TIN_VALUE_NONE;
+    break;
+  case NativeValue::Info:
+    Out->kind = TIN_VALUE_INFO;
+    Out->handle = Sess.addInfo(V.R);
+    break;
+  case NativeValue::Int:
+    Out->kind = TIN_VALUE_INT;
+    Out->v.i = V.I;
+    break;
+  case NativeValue::UInt:
+    Out->kind = TIN_VALUE_UINT;
+    Out->v.u = V.U;
+    break;
+  case NativeValue::Double:
+    Out->kind = TIN_VALUE_DOUBLE;
+    Out->v.d = V.D;
+    break;
+  case NativeValue::Bool:
+    Out->kind = TIN_VALUE_BOOL;
+    Out->v.i = V.I;
+    break;
+  case NativeValue::String:
+    Out->kind = TIN_VALUE_STRING;
+    Out->v.s = V.IsNull ? nullptr : Sess.ownString(V.S);
+    break;
+  case NativeValue::Array: {
+    // The handles of the elements exist when the array is read.
+    for (ReflectionValue R : V.Infos)
+      Sess.addInfo(R);
+    Out->kind = TIN_VALUE_ARRAY;
+    Out->handle = Sess.addArray(std::move(V.Infos));
+    break;
+  }
+  case NativeValue::Access:
+    Out->kind = TIN_VALUE_ACCESS;
+    Out->v.i = V.I;
+    break;
+  }
 }
+
+int32_t invokeCommon(const ReflectionValue *Fn, StringRef Name,
+                     const tin_value *Args, uint32_t NArgs, tin_value *Out,
+                     const char *What) {
+  NativeMacroSession &Sess = session();
+  if (!Out || (NArgs && !Args)) {
+    Sess.failMisuse(Twine(What) + ": a null pointer for the arguments or "
+                                  "the result");
+    return 0;
+  }
+  std::vector<NativeValue> Vals(NArgs);
+  for (uint32_t I = 0; I != NArgs; ++I)
+    if (!toNative(Sess, Args[I], Vals[I], What))
+      return 0;
+  NativeReflectionQueries *Queries = Sess.getQueries();
+  if (!Queries) {
+    Sess.failMeta(Twine(What) + ": no evaluation answers invoke here");
+    return 0;
+  }
+  NativeValue Result;
+  std::string Error;
+  if (!Queries->invoke(Fn, Name, Vals, Result, Error)) {
+    Sess.failMeta(Error);
+    return 0;
+  }
+  fromNative(Sess, Result, Out);
+  return 1;
+}
+
+int32_t invoke(const char *Name, const tin_value *Args, uint32_t NArgs,
+               tin_value *Out) {
+  if (!Name) {
+    session().failMisuse("invoke: the name is a null pointer");
+    return 0;
+  }
+  return invokeCommon(nullptr, Name, Args, NArgs, Out, "invoke");
+}
+
+int32_t invokeInfo(tin_info Fn, const tin_value *Args, uint32_t NArgs,
+                   tin_value *Out) {
+  const ReflectionValue *R = session().info(Fn, "invoke_info");
+  if (!R)
+    return 0;
+  ReflectionValue F = *R;
+  return invokeCommon(&F, "", Args, NArgs, Out, "invoke_info");
+}
+
+uint32_t arraySize(tin_array A) {
+  std::vector<ReflectionValue> *Infos = session().array(A, "array_size");
+  return Infos ? Infos->size() : 0;
+}
+
+tin_info arrayAt(tin_array A, uint32_t I) {
+  NativeMacroSession &Sess = session();
+  std::vector<ReflectionValue> *Infos = Sess.array(A, "array_at");
+  if (!Infos)
+    return 0;
+  if (I >= Infos->size()) {
+    Sess.failMeta("array_at: index out of range");
+    return 0;
+  }
+  ReflectionValue R = (*Infos)[I];
+  return Sess.addInfo(R);
+}
+
+tin_array arrayNew() { return session().addArray({}); }
+
+int32_t arrayAppend(tin_array A, tin_info R) {
+  NativeMacroSession &Sess = session();
+  const ReflectionValue *Info = Sess.info(R, "array_append");
+  std::vector<ReflectionValue> *Infos = Sess.array(A, "array_append");
+  if (!Info || !Infos)
+    return 0;
+  Infos->push_back(*Info);
+  return 1;
+}
+
+// Version 3 members of a later ticket (NAT-WIRE).
 tin_list listNew() { return notYet("list_new"); }
 int32_t listAppend(tin_list, const tin_value *) { return notYet("list_append"); }
 uint32_t listSize(tin_list) { return notYet("list_size"); }

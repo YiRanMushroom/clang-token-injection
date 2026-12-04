@@ -206,6 +206,20 @@ public:
   virtual bool evaluateNested(const Expr *E, ConstantExprKind Kind,
                               APValue &Result);
 
+  /// How evaluateQuietly ended.
+  struct QuietOutcome {
+    bool Ok = false;
+    /// An exception escaped the evaluation.
+    bool Threw = false;
+    /// Its what(), if it is of a class type with one.
+    std::optional<std::string> What;
+  };
+  /// evaluateNested of the constant expression \p E, its notes dropped: a
+  /// failure the caller handles (native invoke). The base implementation
+  /// keeps the notes and knows of no exception; the bytecode adapter
+  /// overrides it.
+  virtual QuietOutcome evaluateQuietly(const Expr *E, APValue &Result);
+
   /// The function that called the function whose body contains this builtin
   /// call (G4: access_context::current() is the scope of its caller), or
   /// null if that function was called by the expression being evaluated

@@ -111,6 +111,11 @@ public:
   // T7: token reflections (SemaMetaTokens.cpp).
   const TokenRecorder *getTokenRecorder() override;
   const TokenRecorder *getTranslationUnitTokens() override;
+
+  // NAT-INVOKE (SemaMetaInvoke.cpp).
+  Expr *buildInvocation(ArrayRef<NamedDecl *> Callees,
+                        ArrayRef<InvokeArgument> Args, SourceLocation Loc,
+                        InvokeFailure &Failure) override;
   bool substituteIntoSpecialization(QualType T, const CXXRecordDecl *Spec,
                                     bool Expand, SourceLocation Loc,
                                     SmallVectorImpl<QualType> &Out) override;

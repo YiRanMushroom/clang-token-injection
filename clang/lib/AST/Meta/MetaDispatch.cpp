@@ -41,6 +41,13 @@ QualType MetaContext::getResultType() const {
   return QueryResultType.isNull() ? Call->getType() : QueryResultType;
 }
 
+MetaContext::QuietOutcome MetaContext::evaluateQuietly(const Expr *E,
+                                                       APValue &Result) {
+  QuietOutcome O;
+  O.Ok = evaluateNested(E, ConstantExprKind::Normal, Result);
+  return O;
+}
+
 namespace {
 /// The context of a query run within another evaluation (runQuery): the same
 /// evaluator state and call, another builtin and result type, failures
@@ -61,6 +68,9 @@ public:
   bool evaluateNested(const Expr *E, ConstantExprKind Kind,
                       APValue &Result) override {
     return Parent.evaluateNested(E, Kind, Result);
+  }
+  QuietOutcome evaluateQuietly(const Expr *E, APValue &Result) override {
+    return Parent.evaluateQuietly(E, Result);
   }
   const FunctionDecl *getCallingFunction() const override {
     return Parent.getCallingFunction();
