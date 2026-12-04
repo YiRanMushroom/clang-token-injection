@@ -114,6 +114,7 @@ public:
   const TokenRecorder *getTokenRecorder() override;
   bool isOpenEntity(const Decl *D) override;
   const TokenSequence *getSetBody(const FunctionDecl *FD) override;
+  const TokenSequence *getSetInitializer(const Decl *D) override;
   const TokenRecorder *getTranslationUnitTokens() override;
 
   // NAT-INVOKE (SemaMetaInvoke.cpp).

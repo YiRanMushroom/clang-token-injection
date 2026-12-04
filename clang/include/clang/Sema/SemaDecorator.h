@@ -85,6 +85,11 @@ public:
     /// after the run, \p Access is the access in effect after them.
     bool AtClassEnd = false;
     AccessSpecifier Access = AS_none;
+    /// A variable whose initializer is still to be parsed: std::meta::
+    /// set_initializer may give it one. False for a static data member
+    /// declared in its class without 'inline' and without an initializer
+    /// (an initializer belongs to its definition outside the class).
+    bool InitializerPending = false;
   };
 
   /// Runs the decorators of the TIDecorators attribute of \p D, in the order
@@ -144,11 +149,13 @@ public:
   /// had before goes to \p Old. False (nothing done) otherwise.
   bool setBody(const FunctionDecl *FD, const TokenSequence *Tokens,
                SourceLocation Site, GivenCode &Old);
-  /// Gives the variable or non-static data member \p D the initializer
-  /// \p Tokens, as setBody does for a function body: it is parsed in place of
-  /// the written one (a variable's decorators run before its initializer, a
-  /// data member's before its default member initializer, which waits for
-  /// the end of the class).
+  /// Gives the variable, non-static data member or function parameter \p D
+  /// the initializer \p Tokens, as setBody does for a function body: it is
+  /// parsed in place of the written one (a variable's decorators run before
+  /// its initializer, a data member's before its default member initializer,
+  /// which waits for the end of the class; the default arguments of a
+  /// function wait for its decorators). A parameter is the function's own
+  /// while the function's decorators run.
   bool setInitializer(const DeclaratorDecl *D, const TokenSequence *Tokens,
                       SourceLocation Site, GivenCode &Old);
   /// The undo of setBody and setInitializer: \p D gets \p Old back (none if
@@ -157,7 +164,8 @@ public:
   /// The body set for \p FD, or null: the parser parses it in place of the
   /// written one, and function_body_of / body_tokens_of give it.
   const GivenCode *getSetBody(const FunctionDecl *FD) const;
-  /// The initializer set for the variable or data member \p D, or null.
+  /// The initializer set for the variable, data member or parameter \p D,
+  /// or null.
   const GivenCode *getSetInitializer(const Decl *D) const;
   ///@}
 
@@ -274,6 +282,13 @@ private:
   /// The declarations whose own decorators are running (canonical), the
   /// innermost last.
   SmallVector<const Decl *, 2> Running;
+  /// Those of them that are variables whose initializer is still to be
+  /// parsed (RunContext::InitializerPending).
+  SmallVector<const Decl *, 2> InitPending;
+  /// The key of \p D in Given: its canonical declaration; for a parameter,
+  /// the parameter of the canonical declaration of its function (a
+  /// parameter has one reflection whatever declaration it came from).
+  static const Decl *givenKey(const Decl *D);
   /// The bodies set by set_body and the initializers set by set_initializer
   /// (by the canonical declaration of the entity).
   llvm::DenseMap<const Decl *, GivenCode> Given;

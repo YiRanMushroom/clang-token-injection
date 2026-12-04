@@ -53,6 +53,7 @@ enum class Expected : unsigned {
   ClassDefinition,
   FunctionBody,
   DecoratedDeclaration,
+  Initialized,
 };
 
 /// The %select of note_ti_tokrefl_not_written.
@@ -222,6 +223,43 @@ public:
     return {};
   }
 
+  /// \p Part preceded by the '=' before it in the recorded tokens, if there
+  /// is one: the '=' of a default argument or default member initializer.
+  ArrayRef<Token> withEqual(ArrayRef<Token> Part) const {
+    if (Part.empty())
+      return Part;
+    ArrayRef<Token> All = Rec->tokens();
+    size_t First = Part.data() - All.data();
+    if (First == 0 || All[First - 1].isNot(tok::equal))
+      return Part;
+    return All.slice(First - 1, Part.size() + 1);
+  }
+
+  /// The initializer of the variable \p VD as written in any declaration of
+  /// it (or of what it is instantiated from); empty if none is recorded.
+  ArrayRef<Token> variableInitializer(const VarDecl *VD) const {
+    const VarDecl *Pattern = VD->getTemplateInstantiationPattern();
+    for (const VarDecl *V : {VD, Pattern}) {
+      if (!V)
+        continue;
+      for (const VarDecl *R : V->redecls())
+        if (std::optional<TokenRecorder::Range> Range =
+                Rec->getPart(TokenRecorder::Part::Initializer, R))
+          return Rec->tokens(*Range);
+    }
+    return {};
+  }
+
+  /// initializer_tokens_of of the variable, data member or parameter \p D as
+  /// written: '= e' with the '=', '{ ... }', '( ... )'.
+  ArrayRef<Token> writtenInitializer(const Decl *D) const {
+    if (const auto *PVD = dyn_cast<ParmVarDecl>(D))
+      return withEqual(defaultArgument(PVD));
+    if (const auto *FD = dyn_cast<FieldDecl>(D))
+      return withEqual(defaultMemberInitializer(FD));
+    return variableInitializer(cast<VarDecl>(D));
+  }
+
   /// The tokens of the default member initializer of \p FD.
   ArrayRef<Token> defaultMemberInitializer(const FieldDecl *FD) const {
     for (; FD; FD = fieldPattern(FD))
@@ -373,6 +411,42 @@ private:
       if (const TokenSequence *B = MS->getSetBody(FD))
         return B->tokens();
     return {};
+  }
+
+  /// The initializer std::meta::set_initializer gave to \p D (an empty
+  /// sequence: removed), or null.
+  const TokenSequence *setInitializerOf(const Decl *D) const {
+    if (MetaSema *MS = Ctx.getMetaSema())
+      return MS->getSetInitializer(D);
+    return nullptr;
+  }
+
+  /// A default argument or default member initializer given by
+  /// set_initializer, without its '=' (as default_argument_of and
+  /// default_initializer_of give it); null if none was given.
+  std::optional<ArrayRef<Token>> setDefaultOf(const Decl *D) const {
+    const TokenSequence *S = setInitializerOf(D);
+    if (!S)
+      return std::nullopt;
+    ArrayRef<Token> T = S->tokens();
+    if (!T.empty() && T.front().is(tok::equal))
+      T = T.drop_front();
+    return T;
+  }
+
+  /// The variable, data member or parameter \p R reflects (the templated
+  /// declaration of a variable template), or null.
+  static const Decl *getInitialized(ReflectionValue R) {
+    const Decl *D = nullptr;
+    if (R.isParameter())
+      D = R.castAsParameter();
+    else if (R.isDeclaration())
+      D = R.castAsDeclaration();
+    else if (R.isTemplate())
+      if (const auto *VTD = dyn_cast_or_null<VarTemplateDecl>(
+              R.castAsTemplate().getAsTemplateDecl()))
+        D = VTD->getTemplatedDecl();
+    return isa_and_nonnull<VarDecl, FieldDecl>(D) ? D : nullptr;
   }
 
   /// The function \p R reflects (the templated declaration of a function
@@ -548,7 +622,8 @@ bool TokenReflections::evaluate(int64_t Op, ArrayRef<MetaArg> Args,
   case 0: { // default_argument_of
     if (!R.isParameter())
       return failKind(Expected::Parameter);
-    ArrayRef<Token> T = defaultArgument(R.castAsParameter());
+    std::optional<ArrayRef<Token>> Set = setDefaultOf(R.castAsParameter());
+    ArrayRef<Token> T = Set ? *Set : defaultArgument(R.castAsParameter());
     if (T.empty())
       return failMissing(Missing::DefaultArgument);
     return makeSequence(T, Result);
@@ -559,7 +634,8 @@ bool TokenReflections::evaluate(int64_t Op, ArrayRef<MetaArg> Args,
                          : nullptr;
     if (!FD)
       return failKind(Expected::NonstaticDataMember);
-    ArrayRef<Token> T = defaultMemberInitializer(FD);
+    std::optional<ArrayRef<Token>> Set = setDefaultOf(FD);
+    ArrayRef<Token> T = Set ? *Set : defaultMemberInitializer(FD);
     if (T.empty())
       return failMissing(Missing::DefaultMemberInitializer);
     return makeSequence(T, Result);
@@ -635,6 +711,14 @@ bool TokenReflections::evaluate(int64_t Op, ArrayRef<MetaArg> Args,
     if (T.empty())
       return failKind(Expected::DecoratedDeclaration);
     return makeSequence(T, Result);
+  }
+  case 10: { // initializer_tokens_of
+    const Decl *D = getInitialized(R);
+    if (!D)
+      return failKind(Expected::Initialized);
+    if (const TokenSequence *S = setInitializerOf(D))
+      return makeSequence(S->tokens(), Result);
+    return makeSequence(writtenInitializer(D), Result);
   }
   default:
     Ctx.failHard(diag::note_ti_bad_token_operation)

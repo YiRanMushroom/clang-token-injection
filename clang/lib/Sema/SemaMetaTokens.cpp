@@ -148,7 +148,7 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     return true;
   // Token reflections (MetaTokenReflections.cpp).
   case Builtin::BI__builtin_ti_token_reflection:
-    if (Op < 0 || Op > 9)
+    if (Op < 0 || Op > 10)
       return false;
     if (Op == 4 || Op == 5) // (b, i)
       Shapes.assign({S::Info, S::Integer});
@@ -271,6 +271,12 @@ const TokenSequence *MetaSemaImpl::getSetBody(const FunctionDecl *FD) {
   const SemaDecorator::GivenCode *B =
       S.TokenInjection().decorators().getSetBody(FD);
   return B ? B->Tokens : nullptr;
+}
+
+const TokenSequence *MetaSemaImpl::getSetInitializer(const Decl *D) {
+  const SemaDecorator::GivenCode *G =
+      S.TokenInjection().decorators().getSetInitializer(D);
+  return G ? G->Tokens : nullptr;
 }
 
 const TokenRecorder *MetaSemaImpl::getTranslationUnitTokens() {

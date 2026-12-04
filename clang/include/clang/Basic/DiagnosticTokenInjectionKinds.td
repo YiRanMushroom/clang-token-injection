@@ -53,8 +53,12 @@ def note_ti_set_initializer_bad_entity : Note<
   "'set_initializer' applies to a variable, a non-static data member or a "
   "function parameter">;
 def note_ti_set_initializer_bad_start : Note<
-  "the initializer given to 'set_initializer' must begin with '='"
-  "%select{, '('|}0 or '{'">;
+  "the %select{initializer|initializer|default argument}0 given to "
+  "'set_initializer' must begin with '='%select{, '(' or '{'| or '{'|}0">;
+def note_ti_set_initializer_not_inline : Note<
+  "%0 is not open: it is declared in its class without 'inline', so an "
+  "initializer belongs to its definition outside the class (decorate that "
+  "one)">;
 def note_ti_self_edit_not_own : Note<
   "'%0' can change only the declaration being decorated, while its "
   "decorators run">;
@@ -197,7 +201,8 @@ def err_ti_bad_token_builtin_call : Error<
 def note_ti_tokrefl_not_kind : Note<
   "reflection does not represent a %select{function parameter|non-static data "
   "member|function|class|class definition|function body|declaration whose "
-  "tokens are recorded (a decorated declaration)}0">;
+  "tokens are recorded (a decorated declaration)|variable, non-static data "
+  "member or function parameter}0">;
 def note_ti_tokrefl_not_written : Note<
   "%select{parameter has no default argument|member has no default member "
   "initializer|function has no body|class has no definition}0 written in this "

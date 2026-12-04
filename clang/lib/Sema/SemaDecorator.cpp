@@ -253,7 +253,13 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx) {
     return;
   Decl *Entity = decoratedEntity(D);
   Running.push_back(D->getCanonicalDecl());
-  llvm::scope_exit PopRunning([&] { Running.pop_back(); });
+  if (Ctx.InitializerPending)
+    InitPending.push_back(D->getCanonicalDecl());
+  llvm::scope_exit PopRunning([&] {
+    Running.pop_back();
+    if (Ctx.InitializerPending)
+      InitPending.pop_back();
+  });
   // The decorator macros are expanded first, in the order written, and what
   // they queued is applied; then the decorators run, those of an expansion
   // in place of its macro (GCC cp_decorators_expand_macros).
@@ -831,8 +837,31 @@ bool SemaDecorator::isOpen(const Decl *D) const {
       return false;
     return InOpenClass || Decorating;
   }
+  if (const auto *PVD = dyn_cast<ParmVarDecl>(D)) {
+    // A default argument can be set while the function's decorators run
+    // (those of a function declared outside a class are parsed afterwards),
+    // and for a member function declared in its class until the class is
+    // complete (they are parsed at its end). Not for a specialization: its
+    // default arguments are those of its template.
+    const auto *FD = dyn_cast<FunctionDecl>(PVD->getDeclContext());
+    if (!FD || PVD->isExplicitObjectParameter() ||
+        FD->isFunctionTemplateSpecialization() ||
+        FD->getTemplateSpecializationKind() != TSK_Undeclared)
+      return false;
+    if (isRunning(FD->getCanonicalDecl()))
+      return true;
+    const auto *Cls = dyn_cast<CXXRecordDecl>(FD->getLexicalDeclContext());
+    return Cls && Cls->isBeingDefined() &&
+           FD->getFriendObjectKind() == Decl::FOK_None;
+  }
   if (const auto *VD = dyn_cast<VarDecl>(D)) {
-    if (isa<ParmVarDecl>(VD) || VD->getAnyInitializer())
+    if (VD->getAnyInitializer())
+      return false;
+    // Declared in its class without 'inline' (and without an initializer):
+    // an initializer belongs to its definition outside the class.
+    if (VD->isStaticDataMember() && VD->getLexicalDeclContext()->isRecord() &&
+        !VD->isInline() &&
+        !llvm::is_contained(InitPending, VD->getCanonicalDecl()))
       return false;
     return InOpenClass || Decorating;
   }
@@ -849,6 +878,17 @@ bool SemaDecorator::isRunning(const Decl *D) const {
       Owner = VTD->getCanonicalDecl();
   }
   return llvm::is_contained(Running, D) || llvm::is_contained(Running, Owner);
+}
+
+const Decl *SemaDecorator::givenKey(const Decl *D) {
+  if (const auto *PVD = dyn_cast<ParmVarDecl>(D))
+    if (const auto *FD = dyn_cast<FunctionDecl>(PVD->getDeclContext())) {
+      const FunctionDecl *Canon = FD->getCanonicalDecl();
+      unsigned I = PVD->getFunctionScopeIndex();
+      if (I < Canon->getNumParams())
+        return Canon->getParamDecl(I);
+    }
+  return D->getCanonicalDecl();
 }
 
 void SemaDecorator::give(const Decl *D, const TokenSequence *Tokens,
@@ -871,18 +911,24 @@ bool SemaDecorator::setBody(const FunctionDecl *FD,
 bool SemaDecorator::setInitializer(const DeclaratorDecl *D,
                                    const TokenSequence *Tokens,
                                    SourceLocation Site, GivenCode &Old) {
-  // Default arguments (parameters) are not supported yet (T4-SELF).
-  if (!isa<VarDecl, FieldDecl>(D) || isa<ParmVarDecl>(D))
+  if (!isa<VarDecl, FieldDecl>(D))
     return false;
-  const Decl *Canon = D->getCanonicalDecl();
-  if (!isRunning(Canon) || !isOpen(D))
+  // A parameter belongs to the declaration of its function.
+  const Decl *Owner = D->getCanonicalDecl();
+  if (isa<ParmVarDecl>(D)) {
+    const auto *FD = dyn_cast<FunctionDecl>(D->getDeclContext());
+    if (!FD)
+      return false;
+    Owner = FD->getCanonicalDecl();
+  }
+  if (!isRunning(Owner) || !isOpen(D))
     return false;
-  give(Canon, Tokens, Site, Old);
+  give(givenKey(D), Tokens, Site, Old);
   return true;
 }
 
 void SemaDecorator::restoreCode(const Decl *D, GivenCode Old) {
-  const Decl *Canon = D->getCanonicalDecl();
+  const Decl *Canon = givenKey(D);
   if (Old.Tokens)
     Given[Canon] = Old;
   else
@@ -897,7 +943,7 @@ SemaDecorator::getSetBody(const FunctionDecl *FD) const {
 
 const SemaDecorator::GivenCode *
 SemaDecorator::getSetInitializer(const Decl *D) const {
-  auto It = Given.find(D->getCanonicalDecl());
+  auto It = Given.find(givenKey(D));
   return It == Given.end() ? nullptr : &It->second;
 }
 
