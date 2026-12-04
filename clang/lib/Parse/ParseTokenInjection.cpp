@@ -135,6 +135,77 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
     injectAtBlock(Block, E.Target, E.Seq, E.Site);
 }
 
+void TokenInjectionParser::emitAtRuntime() {
+  sema::EffectJournal &J = P.Actions.TokenInjection().getEffectJournal();
+  for (SmallVector<sema::PendingInjection, 2> Taken = J.takeAtRuntime();
+       !Taken.empty(); Taken = J.takeAtRuntime())
+    for (const sema::PendingInjection &E : Taken)
+      emitAtRuntime(E.Target, E.Seq, E.Site);
+}
+
+void TokenInjectionParser::emitAtRuntime(Decl *Namespace,
+                                         const TokenSequence *Stmts,
+                                         SourceRange Site) {
+  // As GCC (cp_emit_at_runtime), at the end of the translation unit, in the
+  // namespace of the code that queued them:
+  //   [[maybe_unused]] static const bool __at_runtime.N
+  //     = ([] { STMTS } (), true);
+  // The name cannot be written; the variable is implicit (onInitializerStart),
+  // so members_of leaves it out.
+  std::string Name = ("__at_runtime." + Twine(AtRuntimeCount++)).str();
+  IdentifierInfo *Var = &P.PP.getIdentifierTable().get(Name);
+  SmallVector<Token, 16> Before, After;
+  SmallVector<StringRef, 16> BeforeSpellings, AfterSpellings;
+  auto Add = [&](SmallVectorImpl<Token> &Toks,
+                 SmallVectorImpl<StringRef> &Spellings, tok::TokenKind K,
+                 StringRef Spelling) {
+    Token T;
+    T.startToken();
+    T.setKind(K);
+    if (K == tok::identifier || tok::getKeywordSpelling(K))
+      T.setIdentifierInfo(&P.PP.getIdentifierTable().get(Spelling));
+    Toks.push_back(T);
+    Spellings.push_back(Spelling);
+  };
+  auto B = [&](tok::TokenKind K, StringRef S) {
+    Add(Before, BeforeSpellings, K, S);
+  };
+  auto A = [&](tok::TokenKind K, StringRef S) {
+    Add(After, AfterSpellings, K, S);
+  };
+  B(tok::l_square, "[");
+  B(tok::l_square, "[");
+  B(tok::identifier, "maybe_unused");
+  B(tok::r_square, "]");
+  B(tok::r_square, "]");
+  B(tok::kw_static, "static");
+  B(tok::kw_const, "const");
+  B(tok::kw_bool, "bool");
+  B(tok::identifier, Var->getName());
+  B(tok::equal, "=");
+  B(tok::l_paren, "(");
+  B(tok::l_square, "[");
+  B(tok::r_square, "]");
+  B(tok::l_brace, "{");
+  A(tok::r_brace, "}");
+  A(tok::l_paren, "(");
+  A(tok::r_paren, ")");
+  A(tok::comma, ",");
+  A(tok::kw_true, "true");
+  A(tok::r_paren, ")");
+  A(tok::semi, ";");
+  P.PP.spellTokensInScratch(Before, BeforeSpellings);
+  P.PP.spellTokensInScratch(After, AfterSpellings);
+  SmallVector<Token, 64> Toks(Before.begin(), Before.end());
+  Toks.append(Stmts->tokens().begin(), Stmts->tokens().end());
+  Toks.append(After.begin(), After.end());
+  SmallVector<Token, 64> Relocated;
+  AtRuntimeVariable = Var;
+  beginInjection(Namespace, TokenSequence::create(P.Actions.Context, Toks),
+                 Site, Relocated, SrcMgr::ExpansionKind::AtRuntime);
+  AtRuntimeVariable = nullptr;
+}
+
 void TokenInjectionParser::InjectAtConstevalBlock(
     const ConstevalBlockDecl *Block, const TokenSequence *Seq,
     SourceRange Site) {
@@ -145,15 +216,15 @@ void TokenInjectionParser::InjectAtConstevalBlock(
 bool TokenInjectionParser::beginInjection(Decl *Target,
                                           const TokenSequence *Seq,
                                           SourceRange Site,
-                                          SmallVectorImpl<Token> &Toks) {
+                                          SmallVectorImpl<Token> &Toks,
+                                          SrcMgr::ExpansionKind Kind) {
   if (Seq->empty())
     return false;
   Toks.assign(Seq->tokens().begin(), Seq->tokens().end());
   // The site is the start of the call (a point, as GCC's note): tokens
   // written in its arguments, a literal passed to it, are injected tokens
   // too, not macro call arguments that keep their place.
-  P.PP.relocateInjectedTokens(Toks, SourceRange(Site.getBegin()),
-                              SrcMgr::ExpansionKind::Injection);
+  P.PP.relocateInjectedTokens(Toks, SourceRange(Site.getBegin()), Kind);
   if (!Target)
     return true;
   InjectionContext Ctx;

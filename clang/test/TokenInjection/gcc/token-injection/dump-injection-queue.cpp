@@ -1,6 +1,5 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/dump-injection-queue.C by dg2lit.py
-// XFAIL: *
-// clang: needs at_runtime (T4-RUNTIME); the log itself: TokenInjection/dump/injection-log.cpp.
+// clang: the log itself: TokenInjection/dump/injection-log.cpp.
 // DG2LIT-MANUAL: dg-final scan-lang-dump (dump/assembler scan)
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

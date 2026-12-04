@@ -19,6 +19,7 @@
 #include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclFriend.h"
+#include "clang/AST/TokenSequence.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaDecorator.h"
@@ -146,6 +147,35 @@ EffectJournal::takePendingInjections(InjectionSource Source) {
 void EffectJournal::dropPendingInjection(uint64_t Serial) {
   llvm::erase_if(Pending,
                  [&](const PendingInjection &P) { return P.Serial == Serial; });
+  llvm::erase_if(AtRuntime, [&](const std::pair<PendingInjection, bool> &E) {
+    return E.first.Serial == Serial;
+  });
+}
+
+void EffectJournal::queueAtRuntime(Decl *Namespace, const TokenSequence *Seq,
+                                   SourceRange Site, bool AllowDuplicates) {
+  uint64_t Serial = NextSerial++;
+  AtRuntime.push_back({{InjectionSource(), Namespace, Seq, Site, Serial},
+                       AllowDuplicates});
+  record(std::make_unique<QueuedInjection>(*this, Serial));
+}
+
+SmallVector<PendingInjection, 2> EffectJournal::takeAtRuntime() {
+  // Only what no open evaluation may still undo.
+  SmallVector<PendingInjection, 2> Taken;
+  if (hasOpenFrame())
+    return Taken;
+  for (auto &[E, AllowDuplicates] : AtRuntime) {
+    if (!AllowDuplicates &&
+        llvm::any_of(AtRuntimeTaken, [&](const TokenSequence *Seq) {
+          return Seq->isIdentical(*E.Seq);
+        }))
+      continue;
+    AtRuntimeTaken.push_back(E.Seq);
+    Taken.push_back(E);
+  }
+  AtRuntime.clear();
+  return Taken;
 }
 
 namespace {

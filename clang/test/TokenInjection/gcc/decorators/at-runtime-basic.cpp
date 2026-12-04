@@ -65,4 +65,4 @@ int main() {
 // CHECK-NEXT: registered Alpha
 // CHECK-NEXT: registered Beta
 // CHECK-NEXT: registered Box<int>
-// CHECK-NEXT: registered Box<long int>
+// CHECK-NEXT: registered Box<long{{( int)?}}>

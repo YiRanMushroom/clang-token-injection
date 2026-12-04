@@ -769,6 +769,16 @@ bool TokenInjectionParser::takeSetInitializer(const Decl *D,
 }
 
 bool TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
+  // The variable of an at_runtime entry (emitAtRuntime) is implicit from
+  // its declaration on: members_of leaves it out, also in its statements.
+  if (auto *VD = dyn_cast_or_null<VarDecl>(ThisDecl);
+      VD && AtRuntimeVariable && VD->getIdentifier() == AtRuntimeVariable) {
+    VD->setImplicit();
+    AtRuntimeVariable = nullptr;
+    return false;
+  }
+  if (!P.getLangOpts().Decorators)
+    return false;
   DecoratedDeclaration *D = PendingDecorated;
   if (!D || D->Taken || !ThisDecl)
     return false;

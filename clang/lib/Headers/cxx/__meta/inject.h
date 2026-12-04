@@ -46,6 +46,17 @@ consteval void immediate_injection(token_sequence __seq) {
   __builtin_ti_inject(2, __seq.__info());
 }
 
+/// Queues the statements __stmts to run during the dynamic initialization of
+/// this translation unit, after the variables declared before the end of the
+/// translation unit (project extension). Names in them are looked up in the
+/// namespace enclosing the consteval block, or the decorated declaration (for
+/// a member: its outermost class). With __allow_duplicates false, a sequence
+/// equal to one queued before in the translation unit is not queued again.
+consteval void at_runtime(token_sequence __stmts,
+                          bool __allow_duplicates = true) {
+  __builtin_ti_inject(3, __stmts.__info(), __allow_duplicates ? 1 : 0);
+}
+
 } // namespace meta
 } // namespace std
 

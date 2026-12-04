@@ -242,6 +242,14 @@ public:
                                   const TokenSequence *Seq,
                                   SourceRange Site) = 0;
 
+  /// at_runtime: the statements \p Seq run during dynamic initialization;
+  /// they are parsed at the end of the translation unit in the scope of the
+  /// namespace \p Namespace. Unless \p AllowDuplicates, not if a sequence
+  /// equal to it was queued before. The entry is dropped if the evaluation
+  /// fails.
+  virtual void queueAtRuntime(Decl *Namespace, const TokenSequence *Seq,
+                              SourceRange Site, bool AllowDuplicates) = 0;
+
   ///@}
 
   /// \name Raw-token macro calls (T2-CALL, T2-RECV)
