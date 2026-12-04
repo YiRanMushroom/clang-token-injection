@@ -48,6 +48,12 @@ consteval void annotate(info __entity, info __value,
   __builtin_ti_edit(0, __entity, __value, __allow_duplicates ? 1 : 0);
 }
 
+/// Removes the annotation __r reflects (an element of annotations_of) from
+/// its entity: annotations_of no longer lists it; the other annotations
+/// keep their reflections. Allowed where annotate is. Evaluated by
+/// clang/lib/AST/Meta/MetaTokens.cpp (__builtin_ti_edit).
+consteval void remove(info __r) { __builtin_ti_edit(3, __r); }
+
 } // namespace meta
 } // namespace std
 #endif // defined(__cpp_impl_token_injection)

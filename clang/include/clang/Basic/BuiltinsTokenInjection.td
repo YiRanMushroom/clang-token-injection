@@ -208,6 +208,9 @@ def TITokenReflectionQuery : TokenInjectionBuiltin<"token_reflection_query",
 //                 token sequence, empty for none) that user-provided
 //                 constructors not naming the base use. Returns the
 //                 BaseSpecifier reflection of the new base.
+//    3 (r)        remove(r): r is an annotation; it is no annotation of its
+//                 entity any more (the others keep their identity). Returns
+//                 the null reflection.
 //===----------------------------------------------------------------------===//
 def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
                                    [NoThrow, CustomTypeChecking]>;

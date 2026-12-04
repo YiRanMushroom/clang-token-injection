@@ -972,6 +972,18 @@ def CXX26Annotation : InheritableParamAttr {
   /// The location of the '=' of the annotation: the location of the
   /// attribute.
   SourceLocation getEqLoc() const { return getLocation(); }
+
+  /// Whether std::meta::remove removed it (token injection). A removed
+  /// annotation stays in the attribute list, so that the identity of the
+  /// others (ReflectedAnnotation: the owner and the ordinal) does not change,
+  /// but it is no annotation of the entity any more: annotations_of skips it.
+  bool isRemoved() const { return Removed; }
+  void setRemoved(bool R) { Removed = R; }
+
+private:
+  bool Removed = false;
+
+public:
   }];
   let HasCustomParsing = 1;
   let TemplateDependent = 1;

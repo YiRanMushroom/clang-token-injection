@@ -44,6 +44,8 @@ def note_ti_inject_bad_target : Note<
   "first argument of 'queue_injection' does not represent a namespace or a "
   "class">;
 // Edits of entities (T4-ADD; __builtin_ti_edit).
+def note_ti_remove_bad_reflection : Note<
+  "'remove' needs a reflection of an annotation">;
 def note_ti_annotate_bad_entity : Note<
   "first argument of 'annotate' does not represent a class, enumeration, "
   "variable, function, namespace, enumerator or non-static data member">;

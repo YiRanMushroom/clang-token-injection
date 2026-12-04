@@ -45,7 +45,8 @@ class AnnotationCollector {
   /// \p BaseIndex-th base-specifier).
   void add(const CXX26AnnotationAttr *A, const Decl *Owner, unsigned BaseIndex,
            unsigned Ordinal) {
-    if (A->isInherited() || A->getArg()->isValueDependent())
+    if (A->isInherited() || A->isRemoved() ||
+        A->getArg()->isValueDependent())
       return;
     if (!Filter.isNull() &&
         !C.hasSameUnqualifiedType(A->getArg()->getType(), Filter))

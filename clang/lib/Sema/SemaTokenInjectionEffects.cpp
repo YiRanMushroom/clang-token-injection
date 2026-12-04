@@ -253,13 +253,32 @@ bool EffectJournal::annotate(Decl *Entity, ReflectionValue Value,
   if (!AllowDuplicates)
     for (const Decl *R : Entity->redecls())
       for (const auto *Old : R->specific_attrs<CXX26AnnotationAttr>())
-        if (sameAnnotation(S.Context, Old, New))
+        if (!Old->isRemoved() && sameAnnotation(S.Context, Old, New))
           return true;
   // After the annotations it has: on its latest declaration, at the end.
   Decl *Latest = Entity->getMostRecentDecl();
   Latest->addAttr(New);
   record(std::make_unique<AddedAnnotation>(Latest, New));
   return true;
+}
+
+namespace {
+/// An annotation removed by std::meta::remove.
+class RemovedAnnotation final : public JournalEntry {
+public:
+  explicit RemovedAnnotation(CXX26AnnotationAttr *A) : A(A) {}
+  void undo(Sema &) override { A->setRemoved(false); }
+
+private:
+  CXX26AnnotationAttr *A;
+};
+} // namespace
+
+void EffectJournal::removeAnnotation(CXX26AnnotationAttr *A) {
+  if (A->isRemoved())
+    return;
+  A->setRemoved(true);
+  record(std::make_unique<RemovedAnnotation>(A));
 }
 
 namespace {
