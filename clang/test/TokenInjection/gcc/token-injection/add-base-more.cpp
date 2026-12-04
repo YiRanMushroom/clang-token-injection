@@ -33,8 +33,9 @@ static_assert(std::is_base_of_v<A, Outer>);
 
 // Repeated base: warning at completion as for a written one.
 struct D1 : A { };
-struct R : D1 {		// expected-warning-re {{direct base {{.}}A{{.}} inaccessible in {{.}}R{{.}} due to ambiguity}}
-  consteval { add_base(^^R, ^^A); }
+// clang: reported where add_base was called, in Clang's wording.
+struct R : D1 {
+  consteval { add_base(^^R, ^^A); }	// expected-warning {{direct base 'A' is inaccessible due to ambiguity}}
 };
 
 int f() {
