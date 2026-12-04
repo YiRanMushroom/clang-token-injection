@@ -1,13 +1,16 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-macros-only.C by dg2lit.py
+// XFAIL: *
+// clang: needs expression macros consteval name!(params) = impl; (T2-OPER);
+// clang: the raw-token parts are covered by TokenInjection/macros/receiver*.cpp.
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // obj.name!(...): `!` only matches macros (user decision 2026-12-02).
 // Round 3: the expression macros are declared as consteval name!(params) = impl;
 // (a receiver macro with this before its first parameter); the annotation
-// form [[=std::meta::macro_expr(^^impl)]] is tested by the other macro-expr-* tests.
+// form was removed on 2026-12-04 (macro-expr-annotation-neg.C).
 // (1) The macros among the members of the object's class named `name`:
-//     member functions annotated macro_expr, and static consteval member
+//     expression macros declared by the class (friends), and static consteval member
 //     functions with the raw-token macro shape.  Members that are not
 //     macros are ignored as if absent.
 // (2) Otherwise the enclosing scopes: a raw-token macro found by name, or

@@ -1,6 +1,9 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-macros-only-neg.C by dg2lit.py
+// XFAIL: *
+// clang: needs expression macros consteval name!(params) = impl; (T2-OPER);
+// clang: the raw-token parts are covered by TokenInjection/macros/receiver*.cpp.
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
 // obj.name!(...): errors of the macros-only member rule.
 
 #include <meta>
@@ -14,7 +17,7 @@ consteval seq one_impl(seq, seq) { return ^^{ 1 }; }
 namespace Both_macros { consteval seq m(seq, seq) { return ^^{ 0 }; } }
 struct Both {
   friend consteval seq Both_macros::m(seq, seq);
-  [[=std::meta::macro_expr(^^one_impl)]] friend decltype(auto) m(Both&, int) = default;
+  friend consteval m!(this Both&, int) = one_impl;
 };
 Both b;
 int e1 = b.m!(1);
@@ -23,7 +26,7 @@ int e1 = b.m!(1);
 // call does not match them.
 consteval seq pick(seq, seq) { return ^^{ 5 }; }
 struct Ann {
-  [[=std::meta::macro_expr(^^one_impl)]] friend decltype(auto) pick(Ann&, int) = default;
+  friend consteval pick!(this Ann&, int) = one_impl;
 };
 Ann a;
 int e2 = a.pick!("no");

@@ -23,5 +23,6 @@ int unused1 = [] { return Box{1}; }().ignore!();
 int unused2 = Strict<char>{}.ignore!();
 int unused3 = undeclared_name.ignore!();
 
-// expected-error@-5 {{static assertion failed}}
-// expected-error@-3 {{'undeclared_name' was not declared in this scope}}
+// expected-error@21 {{static assertion failed}}
+// clang: Clang's wording.
+// expected-error@24 {{use of undeclared identifier 'undeclared_name'}}

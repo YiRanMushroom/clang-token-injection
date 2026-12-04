@@ -153,16 +153,15 @@ static bool lookupFriendMacros(Sema &S, Scope *Sc, const CXXScopeSpec &SS,
       return false;
   }
   SourceLocation Loc = R.getNameLoc();
-  // The class of the object, through operator-> for '->' (errors there are
-  // the expansion's to report).
-  QualType ObjTy;
-  {
+  // The class of the object; with '->', of what it points to, through
+  // operator-> (errors there are the expansion's to report).
+  QualType ObjTy = Recv.Object->getType().getNonReferenceType();
+  if (Recv.IsArrow) {
     Sema::TentativeAnalysisScope Trap(S);
     ParsedType ObjectType;
     bool MayBePseudoDestructor = false;
     ExprResult Base = S.ActOnStartCXXMemberReference(
-        Sc, Recv.Object, Loc, Recv.IsArrow ? tok::arrow : tok::period,
-        ObjectType, MayBePseudoDestructor);
+        Sc, Recv.Object, Loc, tok::arrow, ObjectType, MayBePseudoDestructor);
     if (Base.isInvalid() || !ObjectType)
       return false;
     ObjTy = ObjectType.get();
