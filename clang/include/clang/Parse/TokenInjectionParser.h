@@ -179,6 +179,14 @@ public:
   }
 
 private:
+  /// Makes \p Toks, tokens of a token sequence about to be parsed (already
+  /// relocated to the injection site), what the parser reads: each value or
+  /// entity token becomes the tokens that designate it, and module and import
+  /// declarations are diagnosed and dropped. Every path that hands injected
+  /// tokens to the parser calls it (InjectedParseScope::enterTokens, the
+  /// expansion of a macro call) (ParseTokenInjection.cpp).
+  void prepareInjectedTokens(SmallVectorImpl<Token> &Toks);
+
   /// The parser of one token sequence literal (ParseTokenSequence.cpp).
   class LiteralParser;
 

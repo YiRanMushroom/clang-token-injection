@@ -657,13 +657,20 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
   }
 }
 
+void TokenInjectionParser::prepareInjectedTokens(
+    SmallVectorImpl<Token> &Toks) {
+  SmallVector<Token, 32> Mat;
+  materializeBoundTokens(P.Actions, P.PP, Toks, Mat);
+  P.PP.dropInjectedModuleDeclarations(Mat);
+  Toks.assign(Mat.begin(), Mat.end());
+}
+
 void TokenInjectionParser::InjectedParseScope::enterTokens(
     ArrayRef<Token> Toks) {
   // Two sentinels, so that a parse that consumes one by mistake still stops
   // inside the injected stream.
-  SmallVector<Token, 32> Mat;
-  materializeBoundTokens(P.Actions, P.PP, Toks, Mat);
-  P.PP.dropInjectedModuleDeclarations(Mat);
+  SmallVector<Token, 32> Mat(Toks.begin(), Toks.end());
+  TIP.prepareInjectedTokens(Mat);
   unsigned N = Mat.size();
   auto Buf = std::make_unique<Token[]>(N + 2);
   std::copy(Mat.begin(), Mat.end(), Buf.get());
