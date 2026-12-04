@@ -1,6 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-neg-declaration.C by dg2lit.py
 // clang: Clang's wording for the undeclared name and the ordinary declarations
-// clang: without '= impl' (no type, '= default').
+// clang: without '= impl' (no type, '= default'); Clang's -Wunused-value on the
+// clang: comma the expansion (W<int>{}, 3) contains.
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Project form (R6, user decisions 2026-12-02 and 2026-12-04) — errors at the declaration of an expression macro or operator macro: an implementation that is not a consteval function with the macro signature, a missing `= impl`, a body
@@ -52,9 +53,9 @@ consteval operator+(A, A) = not_consteval;	// expected-error {{the implementatio
 consteval operator-(A, A) = one_param;		// expected-error {{the implementation of operator macro 'operator-' is not a 'consteval' function}}
 consteval operator[](this A, int) = with_info;	// expected-error {{the implementation of operator macro 'operator[]' is not a 'consteval' function}}
 consteval operator or(A, A) = T;		// expected-error {{the implementation of operator macro 'operator||' is not a 'consteval' function}}
-consteval operator*(A, A);			// expected-error {{C++ requires a type specifier for all declarations}}
-consteval operator/(A, A) = default;		// expected-error {{C++ requires a type specifier for all declarations}}
-// expected-error@-1 {{only special member functions and comparison operators may be defaulted}}
+consteval operator*(A, A);			// expected-error {{a type specifier is required for all declarations}}
+consteval operator/(A, A) = default;		// expected-error {{a type specifier is required for all declarations}}
+// clang: Clang drops the declaration without a type (no second error for '= default').
 
 // A dependent implementation is checked at the instantiation.
 template <class U> consteval auto tmpl_impl(seq, seq a) -> seq { return ^^{ (\(a)) }; }
@@ -63,7 +64,7 @@ template <class U>
 struct W {
   friend consteval good!(W, int) = tmpl_impl<U>;
 };
-static_assert(good!(W<int>{}, 3) == 3);
+static_assert(good!(W<int>{}, 3) == 3);	// expected-warning {{left operand of comma operator has no effect}}
 
 // Not in a block.
 void f() {

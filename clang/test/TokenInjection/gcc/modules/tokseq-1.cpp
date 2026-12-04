@@ -1,4 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-1_a.C, tokseq-1_b.C by dg2lit.py
+// XFAIL: *
+// clang: operator macro uses are T2-OPER-FORM (and in templates T2-OPER-TMPL).
 // clang: needs raw-token, receiver and operator macros, also in templates, across modules (T2-RECV, T2-OPER, T3-DEPMAC, T6-SEQ).
 // REQUIRES: cxx-stdlib-run
 // RUN: rm -rf %t
