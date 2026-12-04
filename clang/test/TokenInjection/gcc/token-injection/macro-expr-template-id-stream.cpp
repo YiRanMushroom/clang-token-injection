@@ -88,7 +88,7 @@ consteval auto collect_impl(seq receiver, seq args) -> seq {
   return ^^{ std::ranges::to<\(^^C)>(\(receiver.empty() ? args : receiver)) };
 }
 template <template <class...> class C, class R>
-[[=std::meta::macro_expr(^^collect_impl<C>)]] decltype(auto) collect(R&&) = default;
+consteval collect!(this R&&) = collect_impl<C>; template <template <class...> class C, class R> consteval collect_from!(R&&) = collect_impl<C>;
 
 std::string twice(const std::string& s) { return s + s; }
 
@@ -132,8 +132,8 @@ int main() {
 		  .reduce!{ std::string(), (acc, s) => acc + s + "," };
   if (joined != "1,5,10,50,100,") __builtin_abort();
 
-  // The plain form of the expression macro, and other containers.
-  auto r4 = collect<std::list>!(xs);
+  // The plain form (a second name: one parameter list has one form), and other containers.
+  auto r4 = collect_from<std::list>!(xs);
   static_assert(__is_same(decltype(r4), std::list<int>));
   auto& ref = xs;
   auto r5 = ref.collect<std::vector>!{};

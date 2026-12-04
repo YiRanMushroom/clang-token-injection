@@ -2,7 +2,7 @@
 // DG2LIT-MANUAL: dg-final scan-assembler (dump/assembler scan)
 // DG2LIT-MANUAL: dg-final scan-assembler-not (dump/assembler scan)
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
 // expected-no-diagnostics
 // The mangling of a macro call that waits for the instantiation in a
 // signature depends only on the call as written (KNOWN_ISSUES 209):
@@ -19,9 +19,9 @@ consteval seq getv(seq r, seq) { return ^^{ (\(r)).v }; }
 consteval seq pick(seq r, seq a) { return ^^{ (\(r)).\(a) }; }
 consteval seq pickp(seq r, seq a) { return ^^{ (\(r))->\(a) }; }
 consteval auto inc_impl(seq, seq args) -> seq { return ^^{ (\(args)) + 1 }; }
-[[=std::meta::macro_expr(^^inc_impl)]] decltype(auto) inc(int) = default;
+consteval inc!(int) = inc_impl;
 namespace ns {
-  [[=std::meta::macro_expr(^^inc_impl)]] decltype(auto) inc2(int) = default;
+  consteval inc2!(int) = inc_impl;
 }
 
 // Some calls before, so that numbering would differ.

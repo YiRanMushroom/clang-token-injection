@@ -7,7 +7,7 @@
 // so the paper's guarantees for typed parameters are gone.  Each block shows
 // the actual behaviour, names the paper's guarantee, and shows what the macro
 // author does instead.  The paper's forms are in
-// not-planned/paper-macro-forms.C.  The project's `macro_expr` declarations
+// not-planned/paper-macro-forms.C.  The project's expression macro declarations
 // (M8, m8/) add overloading by argument type but give none of these
 // guarantees back: their impl receives raw tokens as well.
 

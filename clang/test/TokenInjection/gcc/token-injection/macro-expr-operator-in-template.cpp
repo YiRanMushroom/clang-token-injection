@@ -2,7 +2,7 @@
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
-// P4380R1 §3.4, project form (macro_expr) — an annotated operator used in a template: with dependent operands the selection and the expansion happen at instantiation
+// P4380R1 §3.4, project form (operator macros) — an operator macro used in a template: with dependent operands the selection and the expansion happen at instantiation
 // PROJECT DESIGN (milestones-r1.md M8): "dependent calls are deferred to
 // instantiation"; the same for the operator form.
 // Operand passing (user decision 2026-12-01): like a.f!(b), the left (or only)
@@ -18,7 +18,7 @@ struct Eager { bool b; };
 consteval auto or_impl(seq receiver, seq args) -> seq {
   return ^^{ ((\(receiver)).b ? ::Lazy{true} : ::Lazy{(\(args)).b}) };
 }
-[[=std::meta::macro_expr(^^or_impl)]] decltype(auto) operator or(Lazy, Lazy) = default;
+consteval operator or(Lazy, Lazy) = or_impl;
 constexpr Eager operator or(Eager a, Eager b) { return {a.b or b.b}; }
 
 int calls = 0;
@@ -55,10 +55,10 @@ consteval auto get_impl(seq receiver, seq args) -> seq {
 }
 struct Ops {
   bool b;
-  [[=std::meta::macro_expr(^^count_impl)]] friend decltype(auto) operator-(const Ops&) = default;
-  [[=std::meta::macro_expr(^^count_impl)]] friend decltype(auto) operator++(const Ops&, int) = default;
-  [[=std::meta::macro_expr(^^get_impl)]]   friend decltype(auto) operator[](const Ops&, int) = default;
-  [[=std::meta::macro_expr(^^count_impl)]] friend decltype(auto) operator+=(const Ops&, int) = default;
+  friend consteval operator-(const Ops&) = count_impl;
+  friend consteval operator++(const Ops&, int) = count_impl;
+  friend consteval operator[](const Ops&, int) = get_impl;
+  friend consteval operator+=(const Ops&, int) = count_impl;
 };
 template <class T, int N>
 struct User {

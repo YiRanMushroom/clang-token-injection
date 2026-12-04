@@ -14,7 +14,7 @@ struct Two { constexpr int size() const { return 2; } };
 
 // A class with an annotated member macro of that name: it wins.
 consteval auto own_impl(seq, seq) -> seq { return ^^{ 7 }; }
-struct Own { [[=std::meta::macro_expr(^^own_impl)]] friend decltype(auto) size(const Own&) = default; };
+struct Own { friend consteval size!(this const Own&) = own_impl; };
 
 template <class T> struct Box {
   T held;

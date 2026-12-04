@@ -12,13 +12,13 @@ consteval auto sz(seq receiver, seq) -> seq { return ^^{ (\(receiver)).size() };
 consteval auto twice_m(seq, seq args) -> seq { return ^^{ ((\(args)) * 2) }; }
 
 consteval auto id_impl(seq, seq args) -> seq { return args; }
-[[=std::meta::macro_expr(^^id_impl)]] decltype(auto) id(int x) = default;
+consteval id!(int x) = id_impl;
 
 consteval auto plus_impl(seq receiver, seq args) -> seq
 { return ^^{ ((\(receiver)).v + (\(args))) }; }
 struct Num {
   int v;
-  [[=std::meta::macro_expr(^^plus_impl)]] friend decltype(auto) plus(Num&, int) = default;
+  friend consteval plus!(this Num&, int) = plus_impl;
 };
 
 struct Two { constexpr int size() const { return 2; } };

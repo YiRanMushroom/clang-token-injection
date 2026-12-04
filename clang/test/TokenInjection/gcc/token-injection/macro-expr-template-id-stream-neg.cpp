@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-template-id-stream-neg.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
 // Project design (milestones-r1.md M7 + M8), example: errors of the stream / arrow-function macros of macro-expr-template-id-stream.C
 //
 // A macro reports a misuse by throwing std::meta::exception: the
@@ -33,7 +33,7 @@ consteval auto collect_impl(seq receiver, seq) -> seq {
   return ^^{ std::ranges::to<\(^^C)>(\(receiver)) };
 }
 template <template <class...> class C, class R>
-[[=std::meta::macro_expr(^^collect_impl<C>)]] decltype(auto) collect(R&&) = default;
+consteval collect!(this R&&) = collect_impl<C>;
 
 void use(std::vector<int> xs) {
 auto e1 = lambda!{ 42 };                                // no `=>`

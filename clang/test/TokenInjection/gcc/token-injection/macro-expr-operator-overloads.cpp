@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-operator-overloads.C by dg2lit.py
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// P4380R1 §3.4, project form (macro_expr) — annotated operators take part in ordinary operator overload resolution: selected by operand type, mixed with unannotated and built-in candidates, found by ADL
+// P4380R1 §3.4, project form (operator macros) — operator macros take part in ordinary operator overload resolution: selected by operand type, mixed with unannotated and built-in candidates, found by ADL
 // PROJECT DESIGN (milestones-r1.md M8, operator form): the expansion happens
 // "when overload resolution selects the annotated declaration".
 // Operand passing (user decision 2026-12-01): like a.f!(b), the left (or only)
@@ -28,9 +28,9 @@ namespace lib {
   }
 
   // Three annotated operators and an ordinary one, by operand type.
-  [[=std::meta::macro_expr(^^add_impl)]]   decltype(auto) operator+(Meters, Meters) = default;
-  [[=std::meta::macro_expr(^^div_impl)]]   decltype(auto) operator/(Meters, Seconds) = default;
-  [[=std::meta::macro_expr(^^scale_impl)]] decltype(auto) operator*(Meters, double) = default;
+  consteval operator+(Meters, Meters) = add_impl;
+  consteval operator/(Meters, Seconds) = div_impl;
+  consteval operator*(Meters, double) = scale_impl;
   constexpr Seconds operator+(Seconds a, Seconds b) { return {a.v + b.v}; }
 }
 
@@ -58,7 +58,7 @@ consteval auto eq_impl(seq receiver, seq args) -> seq {
 template <class T>
 concept quantity = requires (T t) { { t.v } -> std::convertible_to<double>; };
 template <quantity T>
-[[=std::meta::macro_expr(^^eq_impl)]] decltype(auto) operator==(T, T) = default;
+consteval operator==(T, T) = eq_impl;
 static_assert(m == m and s == s);
 // DECISION NEEDED: rewritten candidates (`a != b` from an annotated operator==, reversed operands, `<=>`).
 // Assumed: a rewritten candidate that selects an annotated declaration is an

@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/deferred-region-template.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
 // expected-no-diagnostics
 // PROJECT DESIGN (user decision 2026-12-02): the part of a block of a
 // function template that waits for the instantiation (it starts with a
@@ -82,8 +82,8 @@ consteval seq neg_impl(seq r, seq) { return ^^{ (-(\(r)).v) }; }
 consteval seq plus_impl(seq, seq a) { return ^^{ 40 + 2 }; }
 struct M {
   int v;
-  [[=std::meta::macro_expr(^^neg_impl)]] friend decltype(auto) neg(const M&) = default;
-  [[=std::meta::macro_expr(^^plus_impl)]] friend decltype(auto) operator+(const M&, const M&) = default;
+  friend consteval neg!(this const M&) = neg_impl;
+  friend consteval operator+(const M&, const M&) = plus_impl;
 };
 template <class T> constexpr int e1(T t) {
   auto u = t.same!();
