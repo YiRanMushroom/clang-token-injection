@@ -53,4 +53,5 @@ static_assert(++m == 1);
 // The binary `-` is not declared: only the unary one expands.
 V e1 = v - v;
 
-// expected-error-re@-2 {{no match for 'operator-' in 'v - v' {{.}}operand types are 'const V' and '}}
+// clang: Clang's wording.
+// expected-error@-3 {{invalid operands to binary expression ('const V' and 'const V')}}

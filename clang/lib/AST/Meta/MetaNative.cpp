@@ -490,6 +490,20 @@ class NativeInvoker {
            RD->isInStdNamespace();
   }
 
+  /// std::vector<std::meta::info>: only these vectors are ARRAY results (as
+  /// the GCC implementation); any other is a class like the rest.
+  bool isVectorOfInfo(QualType T) const {
+    const auto *Spec =
+        dyn_cast_if_present<ClassTemplateSpecializationDecl>(
+            T->getAsCXXRecordDecl());
+    if (!Spec || !isStdClass(T, "vector"))
+      return false;
+    const TemplateArgumentList &Args = Spec->getTemplateArgs();
+    return Args.size() != 0 &&
+           Args[0].getKind() == TemplateArgument::Type &&
+           C.hasSameUnqualifiedType(Args[0].getAsType(), C.MetaInfoTy);
+  }
+
   /// A std::source_location result \p E: STRING "file:line:column", read
   /// through file_name(), line() and column() called on its value (the GCC
   /// implementation).
@@ -539,7 +553,7 @@ class NativeInvoker {
       // reflect_object).
       bool Str = isStdClass(U, "basic_string_view") ||
                  isStdClass(U, "basic_string");
-      bool Vec = isStdClass(U, "vector");
+      bool Vec = isVectorOfInfo(U);
       if (Str || Vec) {
         ReflectionValue R;
         if (!reflectResult(Str ? "reflect_constant_string"
@@ -574,7 +588,8 @@ class NativeInvoker {
         }
         return true;
       }
-      if (isStdClass(U, "member_offset") && !E->isGLValue()) {
+      if (isClassNamed(U, "member_offset", /*StdMeta=*/true) &&
+          !E->isGLValue()) {
         APValue V;
         if (!evaluate(E, V))
           return false;

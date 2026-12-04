@@ -102,6 +102,27 @@ TIN_EXPORT tin_result facts(const tin_api *A, tin_seq Args, tin_seq *Result) {
   return ok();
 }
 
+/* substitute (template_of (S<int, 3>), template_arguments_of (S<int, 3>))
+   by name: an ARRAY argument; 1 if it is S<int, 3> again. */
+TIN_EXPORT tin_result resub(const tin_api *A, tin_seq Args, tin_seq *Result) {
+  tin_info Spec = entity(A, Args, 0);
+  tin_value In[2], R;
+  In[0] = info(Spec);
+  if (!A->invoke("template_of", In, 1, &R) || R.kind != TIN_VALUE_INFO)
+    return fail(A->last_error());
+  In[0] = info(R.handle);
+  In[1] = info(Spec);
+  if (!A->invoke("template_arguments_of", &In[1], 1, &R) ||
+      R.kind != TIN_VALUE_ARRAY)
+    return fail(A->last_error());
+  In[1] = R;
+  if (!A->invoke("substitute", In, 2, &R) || R.kind != TIN_VALUE_INFO)
+    return fail(A->last_error());
+  *Result = A->seq_new();
+  number(A, *Result, R.handle == Spec);
+  return ok();
+}
+
 /* The failure of invoke_info, as the call's failure. */
 TIN_EXPORT tin_result nomatch(const tin_api *A, tin_seq Args,
                               tin_seq *Result) {
@@ -160,6 +181,16 @@ TIN_EXPORT tin_result where(const tin_api *A, tin_seq Args, tin_seq *Result) {
   return ok();
 }
 
+/* offset_of (m): a std::meta::member_offset result is INT, in bits. */
+TIN_EXPORT tin_result bits(const tin_api *A, tin_seq Args, tin_seq *Result) {
+  tin_value In = info(entity(A, Args, 0)), R;
+  if (!A->invoke("offset_of", &In, 1, &R) || R.kind != TIN_VALUE_INT)
+    return fail(A->last_error());
+  *Result = A->seq_new();
+  number(A, *Result, (unsigned long long)R.v.i);
+  return ok();
+}
+
 /* invoke_info (first entity, the others as INFO arguments): the failure. */
 TIN_EXPORT tin_result infofail(const tin_api *A, tin_seq Args,
                                tin_seq *Result) {
@@ -184,7 +215,9 @@ tin_result nomatch(const tin_api *, tin_seq, tin_seq *);
 tin_result nolookup(const tin_api *, tin_seq, tin_seq *);
 tin_result current(const tin_api *, tin_seq, tin_seq *);
 tin_result where(const tin_api *, tin_seq, tin_seq *);
+tin_result bits(const tin_api *, tin_seq, tin_seq *);
 tin_result infofail(const tin_api *, tin_seq, tin_seq *);
+tin_result resub(const tin_api *, tin_seq, tin_seq *);
 }
 
 namespace ns {
@@ -236,8 +269,15 @@ static_assert(fails(^^nolookup, "invoke: lookup: ns::nope: 'nope' not found"));
 static_assert(ns::probe() == ^^{ 3 });
 static_assert(native_call(^^current, ^^{ \(^^ns::S) }) == ^^{ 2 });
 
-// std::source_location: "file:line:column" (struct S is at line 17).
-static_assert(native_call(^^where, ^^{ \(^^ns::S) }) == ^^{ main.cpp 17 8 });
+// std::source_location: "file:line:column" (struct S is at line 19).
+static_assert(native_call(^^where, ^^{ \(^^ns::S) }) == ^^{ main.cpp 19 8 });
+
+// An array argument, at namespace scope.
+template <class T, int N> struct Tpl {};
+static_assert(native_call(^^resub, ^^{ \(^^Tpl<int, 3>) }) == ^^{ 1 });
+
+// std::meta::member_offset: the bits (S::b is at byte 8).
+static_assert(native_call(^^bits, ^^{ \(^^ns::S::b) }) == ^^{ 64 });
 
 consteval bool infoFails(std::meta::token_sequence Args, std::string_view Msg) {
   try {

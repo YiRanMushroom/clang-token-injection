@@ -133,6 +133,72 @@ public:
            spliceReceiverCall(LHS);
   }
 
+  /// \name Operator macros (T2-OPER-FORM, ParseMacroCall.cpp)
+  /// An operator expression whose overload resolution selects an operator
+  /// macro is replaced by the expansion of impl(receiver, args): the tokens
+  /// from the first token of the expression to its last are replaced, and
+  /// the parse goes on from the expansion as it would have from those tokens
+  /// (GCC M8 and round 2026-12-02 b: no parentheses are added; a decision
+  /// already made, such as the precedence of the operators around the
+  /// expression, stays).
+  ///@{
+
+  /// The first token of an operand, marked for the splice.
+  struct OperandStart {
+    SourceLocation Loc;
+    Preprocessor::CurrentTokenMark Mark;
+  };
+
+  /// The shapes of operator expressions; where the receiver and args are.
+  enum class OperatorForm {
+    /// @a: receiver = the operand, from OperandBegin to the current token;
+    /// no args. The cast-expression registered by the innermost
+    /// PostfixStartScope starts at the operator and is parsed again.
+    Prefix,
+    /// a@ (postfix ++ and --), the operator being the current token:
+    /// receiver = the postfix-expression from OperandBegin, which is where
+    /// the innermost PostfixStartScope starts; parsed again from there.
+    Postfix,
+    /// a[...] and a(...), OpLoc being the opening bracket and the closing
+    /// one the current token: receiver = the postfix-expression as for
+    /// Postfix; args = the tokens from ArgsBegin to the closing bracket.
+    Bracket,
+    /// a @ b (also @=, = and the comma), the operator at OpLoc: receiver =
+    /// the left operand from *LeftStart; args = the right operand, from
+    /// ArgsBegin to the current token. The expansion is parsed again as a
+    /// cast-expression, and the binary-expression parse goes on after it.
+    Binary,
+  };
+
+  struct OperatorSite {
+    OperatorForm Form;
+    SourceLocation OpLoc;
+    /// Prefix: the first token of the operand. Postfix and Bracket: the
+    /// first token of the operand expression.
+    SourceLocation OperandBegin;
+    /// Bracket and Binary: the first token of args.
+    SourceLocation ArgsBegin;
+    /// Binary: the start of the left operand (leftOperandStart()).
+    std::optional<OperandStart> LeftStart;
+  };
+
+  /// For ParseRHSOfBinaryExpression: the start of the left operand \p LHS,
+  /// the cast-expression parsed last, if it is known (-fproc-macro).
+  std::optional<OperandStart> leftOperandStart(const ExprResult &LHS) const;
+
+  /// Builds the operator expression \p Site with \p Build into \p Result.
+  /// If overload resolution selects an operator macro for it (-fproc-macro),
+  /// the macro is expanded over the expression (OperatorForm), the expansion
+  /// is parsed into \p Result and the result is true: the caller returns
+  /// \p Result as the whole construct (Prefix, Postfix, Bracket) or goes on
+  /// with the binary operators after it (Binary). An erroneous expansion is
+  /// diagnosed: \p Result is invalid, nothing is replaced and the result is
+  /// false, as when no macro is selected.
+  bool buildOperator(const OperatorSite &Site,
+                     llvm::function_ref<ExprResult()> Build,
+                     ExprResult &Result);
+  ///@}
+
   /// After a consteval block \p D has been parsed.
   void onAfterConstevalBlock(Decl *D);
 
@@ -146,6 +212,13 @@ public:
   /// template), the pending decorators of the declaration are taken and run
   /// on it (T4-DEC).
   void onInitializerStart(Decl *D);
+
+  /// The end of the init-declarator or member-declarator that declared
+  /// \p D, before the ',' or ';' after it: if \p D is a function or a
+  /// variable that is not a template, the pending decorators of the
+  /// declaration are taken and run on it, on what has been parsed through
+  /// the declarator, as in GCC (T7-DECLTOKENS).
+  void onInitDeclaratorEnd(Decl *D);
 
   /// The declarator after the comma at \p CommaLoc in a simple-declaration
   /// or member-declaration: an error if the declaration is decorated (a
@@ -229,6 +302,10 @@ public:
     /// The number of errors before the declaration: "must be followed by a
     /// declaration" only if parsing it gave none.
     unsigned ErrorsBefore = 0;
+    /// The index in the TokenRecorder of the first token after the
+    /// decorators, if it is recorded: where the declaration as written
+    /// begins (std::meta::declaration_tokens_of).
+    std::optional<unsigned> FirstToken;
   };
 
   /// Hides the pending decorated declaration while a construct inside it
@@ -319,8 +396,14 @@ public:
       TIP.InnermostPostfixStart = this;
     }
     ~PostfixStartScope() {
-      if (Active)
-        TIP.InnermostPostfixStart = Prev;
+      if (!Active)
+        return;
+      TIP.InnermostPostfixStart = Prev;
+      // The left operand of a binary operator that follows (unless the
+      // tokens from Start have been replaced: the restarted parse registered
+      // its own start).
+      if (!Restarted)
+        TIP.LastCastStart = OperandStart{Start, Mark};
     }
     PostfixStartScope(const PostfixStartScope &) = delete;
     PostfixStartScope &operator=(const PostfixStartScope &) = delete;
@@ -334,6 +417,9 @@ public:
     SourceLocation Start;
     Preprocessor::CurrentTokenMark Mark;
     bool Active = false;
+    /// A macro expansion has replaced the tokens from Start, and the
+    /// construct has been parsed again (Restart).
+    bool Restarted = false;
     /// The scope starts the leading cast-expression of the expression
     /// statement being classified by onExpressionStatement(), possibly
     /// parsed again after a receiver macro call at its start.
@@ -579,6 +665,8 @@ private:
   const bool ReceiverSitesActive = receiverSitesActive(P.getLangOpts());
   /// The innermost registered postfix-expression start, if any.
   PostfixStartScope *InnermostPostfixStart = nullptr;
+  /// The start of the last cast-expression whose parse has ended.
+  std::optional<OperandStart> LastCastStart;
   /// The statement macro call of the innermost expression statement being
   /// classified by onExpressionStatement(), if any.
   StatementCall *InnermostStatementCall = nullptr;
@@ -592,9 +680,12 @@ private:
   /// The injected token sequences, in the order they were read; the source
   /// tokens are those of Sema's TokenRecorder.
   SmallVector<InjectedTokens, 0> InjectedLog;
-  /// The entry of InjectedLog and the index in it of each logged token, by
-  /// location.
-  llvm::DenseMap<SourceLocation::UIntTy, std::pair<unsigned, unsigned>>
+  /// The entries of InjectedLog and the index in each of the logged tokens
+  /// with a location, in the order they were logged. A token of an expansion
+  /// that kept its location (an argument of the call) is in the expansion and
+  /// in the layer the call was in.
+  llvm::DenseMap<SourceLocation::UIntTy,
+                 SmallVector<std::pair<unsigned, unsigned>, 1>>
       InjectedTokenIndex;
   ///@}
 
@@ -617,6 +708,11 @@ private:
                            SmallVectorImpl<Expr *> &Out);
   /// Takes the pending decorators for \p Entity and runs them.
   void takeAndRunDecorators(DecoratedDeclaration &D, Decl *Entity);
+  /// Records the tokens of the decorated declaration \p D parsed so far
+  /// (before the current token) as the declaration of its entity \p Entity
+  /// (TokenRecorder::Part::Declaration).
+  void recordDeclarationTokens(const DecoratedDeclaration &D,
+                               const Decl *Entity);
   /// The entity, if any, that the declaration \p D added to its scope.
   Decl *findDecoratedEntity(const DecoratedDeclaration &D) const;
   ///@}

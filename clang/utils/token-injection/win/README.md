@@ -1,0 +1,65 @@
+# Windows build of the token-injection Clang
+
+`build-win.sh` cross-compiles this Clang on Linux for Windows hosts (x86_64-w64-mingw32, UCRT).
+The result is one zip that runs on Windows 10 or later with nothing else installed: clang, lld,
+the mingw-w64 UCRT headers and import libraries, compiler-rt, libc++/libc++abi/libunwind, and
+Clang's own `<meta>`.
+
+## Prerequisites (Linux, x86_64)
+
+- cmake (3.20 or later), ninja, python3, git, zip, curl, xz
+- a native C++ compiler (clang or gcc) for the build's tablegens
+- about 20 GB of disk
+
+## One command
+
+    clang/utils/token-injection/win/build-win.sh
+
+By default (`RUNTIMES=llvm-mingw`) the script downloads the pinned llvm-mingw release
+(`llvm-mingw-20261202-ucrt-ubuntu-22.04-x86_64`, sha256 checked). Its clang cross-compiles our
+clang and lld, and its `x86_64-w64-mingw32` sysroot (mingw-w64 UCRT, libc++) and compiler-rt go
+into the package next to our clang. On a machine without network access, give a local copy of
+the release with `LLVM_MINGW_TARBALL=<path>`.
+
+Output: `$W/clang-token-injection-<hash>-x86_64-w64-mingw32-ucrt.zip`. Logs are written to
+`$W/logs/<step>.log`. Reruns are incremental.
+
+Environment options: `W=<work dir>` (default `/opt/clang-ti/win`), `J=<jobs>` (default: ninja's),
+`HOST_CC`/`HOST_CXX` or `NATIVE_CC`/`NATIVE_CXX` (the native compiler), `LLVM_MINGW_TARBALL`.
+
+### Fallback: everything from source (`RUNTIMES=self`)
+
+    RUNTIMES=self HOST_CLANG=/path/to/clang clang/utils/token-injection/win/build-win.sh
+
+This builds the target side itself: mingw-w64 v14.0.0 (headers and CRT, UCRT by default; tarball
+downloaded or given with `MINGW_TARBALL=<path>`, sha256 checked), compiler-rt builtins, libunwind,
+libc++abi and libc++, and then our clang and lld. It needs the source tree's compiler-rt, libcxx,
+libcxxabi, libunwind and runtimes directories, and a Clang 21 or later:
+- either `HOST_CLANG=<path to clang>` (e.g. a build of this tree), plus `ld.lld`, `llvm-ar`,
+  `llvm-ranlib`, `llvm-rc`, `llvm-dlltool`, `llvm-objcopy`, `llvm-strip` and `llvm-nm`, found next
+  to that clang, on the PATH, or in an LLVM package such as Ubuntu's `lld-20`/`llvm-20` (their
+  version does not matter),
+- or, without `HOST_CLANG`, any host compiler (`HOST_CC`/`HOST_CXX`): the script first builds
+  its own clang, lld and tools from this tree (stage 1, the slow part), because trunk libc++
+  needs Clang 21 or later.
+
+## The package
+
+Unzip it anywhere and use `bin\clang.exe` / `bin\clang++.exe`. The default target is
+x86_64-w64-mingw32 with compiler-rt, libunwind, libc++ and lld, so no flags are needed to
+compile, link and run:
+
+    clang++ -std=c++26 -freflection -ftoken-injection hello.cpp -o hello.exe
+
+Programs linked against the shared libc++ need `libc++.dll` and `libunwind.dll` (in `bin\` and
+`x86_64-w64-mingw32\bin\`). They are found when `bin\` is on the PATH; `-static` links them in.
+
+`<meta>` is Clang's own header (`lib\clang\<version>\include\cxx`). It works on top of the
+packaged libc++. Native macro libraries are `.dll` files: build them with the same clang
+(`clang++ -shared -o mymacros.dll mymacros.cpp`) and load them with
+`-Xclang -fnative-macro-lib=<path>` or `-Xclang -fnative-macro-path=<dir>`.
+
+`clang\utils\token-injection\win\smoke-win.ps1` runs a small set of the lit tests (listed in
+`smoke-tests.txt`) and a native_call test with a `.dll`, using an unpacked package:
+
+    powershell -File smoke-win.ps1 -Prefix <unpacked package> -Tests <copy of clang\test>

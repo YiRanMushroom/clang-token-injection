@@ -3456,6 +3456,11 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
 
     DeclaratorInfo.complete(ThisDecl);
 
+    // The decorators of a member function or static data member that no
+    // earlier hook took run at the end of its declarator (T7-DECLTOKENS).
+    if (getLangOpts().Decorators)
+      TokenInjection->onInitDeclaratorEnd(ThisDecl);
+
     // If we don't have a comma, it is either the end of the list (a ';')
     // or an error, bail out.
     SourceLocation CommaLoc;

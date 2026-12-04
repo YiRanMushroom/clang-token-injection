@@ -128,6 +128,17 @@ consteval decorator_result discard() {
   return decorator_result{decorator_action::discard, {}, {}, {}};
 }
 
+#if defined(__cpp_impl_metaclass)
+/// The declaration of the decorated entity \p __r as written after its
+/// decorators: while its decorators run, what has been parsed (a class
+/// through its closing brace, a function or variable through its
+/// declarator); afterwards the whole declaration. Throws for an entity that
+/// was not decorated.
+consteval token_sequence declaration_tokens_of(info __r) {
+  return token_sequence(__token_tag(), __builtin_ti_token_reflection(9, __r));
+}
+#endif // defined(__cpp_impl_metaclass)
+
 } // namespace meta
 } // namespace std
 
