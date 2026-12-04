@@ -187,5 +187,11 @@ def note_ti_macro_query_outside_call : Note<
 def err_ti_macro_receiver_unavailable : Error<
   "the tokens of the receiver of macro %0 are not available here">;
 
+// The hiding marker auto new v = f(v); (T2-HIDE; the text of the GCC
+// implementation).
+def err_ti_hiding_marker_misplaced : Error<
+  "new can only mark a variable declared in a block scope of a function "
+  "body">;
+
 } // end of CategoryName
 } // end of Component

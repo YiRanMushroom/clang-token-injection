@@ -1892,6 +1892,9 @@ public:
     SourceLocation NameLoc;
     std::optional<ParsedAttributes> Attrs;
     SourceLocation EllipsisLoc;
+    /// The location of the hiding marker \c new before the name
+    /// (-ftoken-injection), if any.
+    SourceLocation HidingLoc;
   };
 
 private:
@@ -2105,6 +2108,10 @@ private:
   /// this declarator as a parameter pack.
   SourceLocation EllipsisLoc;
 
+  /// The location of the hiding marker \c new before the declarator-id
+  /// (-ftoken-injection), if any.
+  SourceLocation HidingLoc;
+
   Expr *PackIndexingExpr;
 
   friend struct DeclaratorChunk;
@@ -2234,6 +2241,7 @@ public:
     ObjCWeakProperty = false;
     CommaLoc = SourceLocation();
     EllipsisLoc = SourceLocation();
+    HidingLoc = SourceLocation();
     PackIndexingExpr = nullptr;
   }
 
@@ -2850,6 +2858,32 @@ public:
   bool hasEllipsis() const { return EllipsisLoc.isValid(); }
   SourceLocation getEllipsisLoc() const { return EllipsisLoc; }
   void setEllipsisLoc(SourceLocation EL) { EllipsisLoc = EL; }
+
+  /// The hiding marker: \c new immediately before the declarator-id
+  /// (-ftoken-injection). Sema checks where it may appear and clears it
+  /// where it may not.
+  bool hasHidingMarker() const { return HidingLoc.isValid(); }
+  SourceLocation getHidingLoc() const { return HidingLoc; }
+  void setHidingLoc(SourceLocation L) { HidingLoc = L; }
+
+  /// Whether this declarator or one of its structured bindings carries the
+  /// hiding marker.
+  bool hasAnyHidingMarker() const {
+    if (HidingLoc.isValid())
+      return true;
+    for (const DecompositionDeclarator::Binding &B : BindingGroup.bindings())
+      if (B.HidingLoc.isValid())
+        return true;
+    return false;
+  }
+
+  /// Drops the hiding markers of this declarator and of its structured
+  /// bindings (after Sema has diagnosed them as misplaced).
+  void dropHidingMarkers() {
+    HidingLoc = SourceLocation();
+    for (unsigned I = 0; I != BindingGroup.NumBindings; ++I)
+      BindingGroup.Bindings[I].HidingLoc = SourceLocation();
+  }
 
   bool hasPackIndexing() const { return PackIndexingExpr != nullptr; }
   Expr *getPackIndexingExpr() const { return PackIndexingExpr; }

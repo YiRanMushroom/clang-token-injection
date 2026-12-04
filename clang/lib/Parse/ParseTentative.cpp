@@ -954,6 +954,10 @@ Parser::TPResult Parser::TryParseDeclarator(bool mayBeAbstract,
   if (Tok.is(tok::ellipsis))
     ConsumeToken();
 
+  // -ftoken-injection: the hiding marker before the declarator-id.
+  if (mayHaveIdentifier && TokenInjection->atHidingMarker())
+    ConsumeToken();
+
   if ((Tok.isOneOf(tok::identifier, tok::kw_operator) ||
        (Tok.is(tok::annot_cxxscope) && (NextToken().is(tok::identifier) ||
                                         NextToken().is(tok::kw_operator)))) &&
