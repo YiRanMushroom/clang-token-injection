@@ -326,6 +326,32 @@ const ConstantExpr *TokenSequence::getWireEncoding(const CallExpr *Call) {
              : nullptr;
 }
 
+Token TokenSequence::makeElementToken(const ASTContext &C, Expr *E,
+                                      StringRef Text, SourceLocation Loc) {
+  auto *PO = new (C) ParsedOperand;
+  PO->E = E;
+  PO->Element = true;
+  char *Buf = new (C) char[Text.size()];
+  std::copy(Text.begin(), Text.end(), Buf);
+  PO->Text = StringRef(Buf, Text.size());
+  Token Tok;
+  Tok.startToken();
+  Tok.setKind(tok::annot_ti_parsed_operand);
+  Tok.setLocation(Loc);
+  Tok.setAnnotationEndLoc(Loc);
+  Tok.setAnnotationValue(PO);
+  // What a raw-token argument list or a token sequence literal that takes
+  // the token keeps: the token itself.
+  PO->Tokens = ArrayRef<Token>(new (C) Token(Tok), 1);
+  return Tok;
+}
+
+const ParsedOperand *TokenSequence::getParsedOperand(const Token &Tok) {
+  return Tok.is(tok::annot_ti_parsed_operand)
+             ? static_cast<const ParsedOperand *>(Tok.getAnnotationValue())
+             : nullptr;
+}
+
 TokenClass TokenSequence::classify(const Token &Tok) {
   if (Tok.isAnnotation())
     return TokenClass::Annotation;
@@ -992,6 +1018,10 @@ void TokenSequence::print(raw_ostream &OS, const ASTContext &C,
     } else if (T.is(tok::numeric_constant) &&
                printNumericLiteral(TOS, C, spelling(T))) {
       // Printed by type and value.
+    } else if (const ParsedOperand *PO = getParsedOperand(T);
+               PO && PO->Element) {
+      // An element token: its expression (GCC prints the element's tokens).
+      TOS << PO->Text;
     } else if (T.isAnnotation()) {
       TOS << '<' << tok::getTokenName(T.getKind()) << '>';
     } else if (StringRef S = spelling(T);
