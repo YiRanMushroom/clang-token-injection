@@ -1,18 +1,19 @@
 // Converted from gcc/testsuite/g++.dg/decorators/annotate-inject-neg.C by dg2lit.py
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// An on_finalize metafunction of a per-instantiation decorator may only change its own class: injecting into a namespace is an error (without -fdecorator-eager-instantiation); queue_injection (cls, ...) adds only members that do not change the complete class (deferred class completion); injecting into another class is an error
+// An on_finalize metafunction of a per-instantiation decorator may inject into a namespace (user decision of 2026-12-02; timing is the program's responsibility, IFNDR); queue_injection (cls, ...) adds only members that do not change the complete class (deferred class completion); injecting into another class is an error
 
 #include <meta>
 
 using namespace std::meta;
 
 consteval void to_namespace_fin(info cls) {
-  queue_injection(^^{ int injected_global; });  // expected-error {{a decorator that runs per instantiation may only change its own class}}
+  queue_injection(^^{ int injected_global; });
 }
 consteval std::meta::decorator_result to_namespace(std::meta::info) { return std::meta::on_finalize(^^to_namespace_fin); }
 template <class T> @to_namespace struct A { T v; };
 A<int> a;
+int use_injected_global = injected_global;
 
 consteval void member_fin(info cls) {
   queue_injection(cls, ^^{ int extra; });  // expected-error-re {{cannot add a non-static data member to the complete class {{.}}B<int>{{.}}}}

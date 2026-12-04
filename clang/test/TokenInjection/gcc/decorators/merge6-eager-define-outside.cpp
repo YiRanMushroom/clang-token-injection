@@ -1,6 +1,9 @@
 // Converted from gcc/testsuite/g++.dg/decorators/merge6-eager-define-outside.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -Xclang -fdecorator-eager-instantiation -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// clang: runs without -fdecorator-eager-instantiation, which Clang does not have: a
+// per-instantiation decorator may inject outside its class by default (user
+// decision of 2026-12-02, GCC 3394266a553).
 // expected-no-diagnostics
 // With -fdecorator-eager-instantiation, define_outside from a decorator of a
 // specialization (written after the template-head, an on_finalize on it, or
