@@ -157,6 +157,10 @@ static_assert(str_lit(u8"x") == tokenize("\"x\""));
 static_assert(display_string_of(tokenize("f(a, b)")) == "f(a, b)");
 static_assert(display_string_of(tokenize("a+b")) == "a+b");
 static_assert(display_string_of(tokenize("+") + tokenize("+")) == "+ +");
+// The first token of lexed text keeps the whitespace before it (as GCC).
+static_assert(display_string_of(tokenize("x") + tokenize(" = y")) == "x = y");
+static_assert(display_string_of(tokenize("x") + tokenize("= y")) == "x= y");
+static_assert(display_string_of(tokenize(" a  b")) == "a b");
 static_assert(display_string_of(token_sequence() + id("a") + id("b")) == "a b");
 static_assert(display_string_of(vt(42)) == "42");
 static_assert(display_string_of(__interp(reflect_constant(42))) ==

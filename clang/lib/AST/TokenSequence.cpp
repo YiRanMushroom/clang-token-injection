@@ -160,7 +160,6 @@ bool clang::lexTokenText(ASTContext &C, StringRef Text, StringRef BufferName,
       llvm::MemoryBuffer::getMemBufferCopy(Text, BufferName), SrcMgr::C_User,
       /*LoadedID=*/0, /*LoadedOffset=*/0, IncludeLoc);
   Lexer L(FID, SM.getBufferOrFake(FID), SM, C.getLangOpts());
-  size_t First = Out.size();
   while (true) {
     Token T;
     L.LexFromRawLexer(T);
@@ -178,8 +177,8 @@ bool clang::lexTokenText(ASTContext &C, StringRef Text, StringRef BufferName,
     }
     Out.push_back(T);
   }
-  if (Out.size() > First)
-    Out[First].clearFlag(Token::LeadingSpace);
+  // The first token keeps the whitespace written before it (as GCC): text
+  // appended to a sequence, "x" then tokenize(" = y"), displays as x = y.
   return true;
 }
 
