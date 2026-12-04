@@ -169,6 +169,38 @@ static QualType fundamentalType(const ASTContext &C, StringRef Name) {
       .Default(QualType());
 }
 
+/// Evaluates the builtin \p BuiltinID of std::meta on \p R within the
+/// evaluation of native_call (MetaContext::runQuery).
+static bool runMetaQuery(MetaContext &Ctx, unsigned BuiltinID,
+                         QualType ResultType, ReflectionValue R,
+                         APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  auto *E = new (C)
+      OpaqueValueExpr(Ctx.getCall()->getExprLoc(), C.MetaInfoTy, VK_PRValue);
+  MetaArg Arg(E, APValue(R));
+  return Ctx.runQuery(BuiltinID, ResultType, [&](MetaContext &Q) {
+    return meta::evaluate(BuiltinID, Q, Arg, Result);
+  });
+}
+
+/// The text of a string the builtin \p BuiltinID made on \p R
+/// (MetaContext::makeStaticString).
+static bool runMetaStringQuery(MetaContext &Ctx, unsigned BuiltinID,
+                               ReflectionValue R, std::string &Out) {
+  ASTContext &C = Ctx.getASTContext();
+  APValue V;
+  if (!runMetaQuery(Ctx, BuiltinID, C.getPointerType(C.CharTy.withConst()), R,
+                    V) ||
+      !V.isLValue())
+    return false;
+  const auto *SL = dyn_cast_if_present<StringLiteral>(
+      V.getLValueBase().dyn_cast<const Expr *>());
+  if (!SL)
+    return false;
+  Out = SL->getString().str();
+  return true;
+}
+
 namespace {
 /// invoke, invoke_info and lookup, run within the evaluation of native_call.
 class NativeInvoker {
@@ -178,8 +210,46 @@ class NativeInvoker {
   SourceLocation Loc;
   /// The prefix of every message: "invoke: NAME" / "invoke_info: NAME".
   std::string Prefix;
+  /// The callee of invoke_info as the messages name it (invokeName).
+  std::string Shown;
   std::string &Error;
   bool ByName;
+
+  /// display_string_of (R), as the messages of the GCC implementation show a
+  /// reflection.
+  std::string displayString(ReflectionValue R) {
+    std::string S;
+    if (!runMetaStringQuery(Ctx, Builtin::BI__builtin_meta_display_string_of,
+                            R, S)) {
+      llvm::raw_string_ostream OS(S);
+      R.print(OS, C);
+    }
+    return S;
+  }
+
+  /// The callee \p R of invoke_info in messages: the qualified name of a
+  /// function or function template, the display string of anything else
+  /// (the GCC implementation's invoke_name).
+  std::string invokeName(ReflectionValue R) {
+    const NamedDecl *D = nullptr;
+    if (R.isDeclaration())
+      D = dyn_cast<FunctionDecl>(R.castAsDeclaration());
+    else if (R.isTemplate())
+      D = dyn_cast_if_present<FunctionTemplateDecl>(
+          R.castAsTemplate().getAsTemplateDecl());
+    if (!D)
+      return displayString(R);
+    std::string N;
+    llvm::raw_string_ostream OS(N);
+    D->printQualifiedName(OS);
+    return N;
+  }
+
+  /// A constant of type \p T with the value \p V.
+  Expr *constant(QualType T, const APValue &V) {
+    return ConstantExpr::Create(
+        C, new (C) OpaqueValueExpr(Loc, T, VK_PRValue), V);
+  }
 
   bool fail(const Twine &Why) {
     Error = (Prefix + ": " + Why).str();
@@ -258,19 +328,37 @@ class NativeInvoker {
     return lookupPath(Path, Found, Why);
   }
 
-  /// The access context TIN_ACCESS_* \p Which, built as a call of its
-  /// static member function.
+  /// The access context TIN_ACCESS_* \p Which as the GCC implementation
+  /// builds it: the value access_context{scope, null} whose scope is the null
+  /// reflection (unchecked), the global namespace (unprivileged), or the
+  /// scope of access_context::current() in the function that calls
+  /// native_call (current; getCurrentAccessScope).
   Expr *accessContext(int64_t Which) {
-    static const char *const Names[] = {"unchecked", "unprivileged",
-                                        "current"};
     if (Which < 0 || Which > 2)
       return nullptr;
-    SmallVector<NamedDecl *, 2> Found;
-    if (!find(std::string("std::meta::access_context::") + Names[Which],
-              Found))
+    SmallVector<NamedDecl *, 1> Found;
+    if (!find("std::meta::access_context", Found) || Found.size() != 1)
       return nullptr;
-    MetaSema::InvokeFailure F;
-    return MS.buildInvocation(Found, {}, Loc, F);
+    const auto *TD = dyn_cast<TypeDecl>(Found.front()->getUnderlyingDecl());
+    QualType T = TD ? C.getTypeDeclType(TD) : QualType();
+    const CXXRecordDecl *RD = T.isNull() ? nullptr : T->getAsCXXRecordDecl();
+    if (!RD || !(RD = RD->getDefinition()) || RD->getNumBases())
+      return nullptr;
+    SmallVector<const FieldDecl *, 2> Fields(RD->fields().begin(),
+                                             RD->fields().end());
+    if (Fields.size() != 2 || llvm::any_of(Fields, [&](const FieldDecl *F) {
+          return !C.hasSameUnqualifiedType(F->getType(), C.MetaInfoTy);
+        }))
+      return nullptr;
+    ReflectionValue Scope;
+    if (Which == 1)
+      Scope = ReflectionValue::makeNamespace(C.getTranslationUnitDecl());
+    else if (Which == 2 && !getCurrentAccessScope(Ctx, Scope))
+      return nullptr;
+    APValue V(APValue::UninitStruct(), 0, 2);
+    V.getStructField(0) = APValue(Scope);
+    V.getStructField(1) = APValue(ReflectionValue());
+    return constant(T, V);
   }
 
   bool argument(const NativeValue &V, unsigned I, MetaSema::InvokeArgument &A,
@@ -402,6 +490,39 @@ class NativeInvoker {
            RD->isInStdNamespace();
   }
 
+  /// A std::source_location result \p E: STRING "file:line:column", read
+  /// through file_name(), line() and column() called on its value (the GCC
+  /// implementation).
+  bool sourceLocation(Expr *E, NativeValue &Out) {
+    QualType T = E->getType().getUnqualifiedType();
+    APValue V;
+    if (!evaluate(E, V))
+      return false;
+    static const char *const Names[] = {"file_name", "line", "column"};
+    NativeValue Parts[3];
+    for (unsigned I = 0; I != 3; ++I) {
+      SmallVector<NamedDecl *, 2> Found;
+      MetaSema::InvokeArgument Object;
+      Object.E = constant(T, V);
+      MetaSema::InvokeFailure F;
+      Expr *Call =
+          MS.lookupQualified(T->getAsCXXRecordDecl(),
+                             DeclarationName(&C.Idents.get(Names[I])), Found)
+              ? MS.buildInvocation(Found, Object, Loc, F)
+              : nullptr;
+      if (!Call || !result(Call, Parts[I]) ||
+          Parts[I].K != (I ? NativeValue::UInt : NativeValue::String) ||
+          Parts[I].IsNull) {
+        Error.clear();
+        return fail("cannot return the source_location");
+      }
+    }
+    Out.K = NativeValue::String;
+    Out.S = Parts[0].S + ":" + std::to_string(Parts[1].U) + ":" +
+            std::to_string(Parts[2].U);
+    return true;
+  }
+
   bool result(Expr *E, NativeValue &Out) {
     QualType T = E->getType();
     if (T->isVoidType()) {
@@ -466,6 +587,8 @@ class NativeInvoker {
           return true;
         }
       }
+      if (isStdClass(U, "source_location") && !E->isGLValue())
+        return sourceLocation(E, Out);
       Out.K = NativeValue::Info;
       return reflectResult(E->isGLValue() ? "reflect_object"
                                           : "reflect_constant",
@@ -526,24 +649,31 @@ class NativeInvoker {
 
   /// The overload set \p Fn names: a function or a function template.
   bool callees(ReflectionValue Fn, SmallVectorImpl<NamedDecl *> &Out) {
+    // As the GCC implementation (invoke_callee).
+    auto Callable = [&](const FunctionDecl *FD) {
+      if (isa<CXXConstructorDecl, CXXDestructorDecl>(FD))
+        return fail("'" + Shown + "' is a constructor or destructor");
+      if (const auto *MD = dyn_cast<CXXMethodDecl>(FD); MD && !MD->isStatic())
+        return fail("'" + Shown + "' is a non-static member function");
+      return true;
+    };
     if (Fn.isDeclaration()) {
       if (const auto *FD = dyn_cast<FunctionDecl>(Fn.castAsDeclaration())) {
-        const auto *MD = dyn_cast<CXXMethodDecl>(FD);
-        if (MD && (!MD->isStatic() || isa<CXXConstructorDecl>(MD) ||
-                   isa<CXXDestructorDecl>(MD)))
-          return fail("'" + Prefix.substr(Prefix.find(' ') + 1) +
-                      "' is a non-static member function");
+        if (!Callable(FD))
+          return false;
         Out.push_back(const_cast<FunctionDecl *>(FD));
         return true;
       }
     } else if (Fn.isTemplate()) {
       if (auto *FTD = dyn_cast_if_present<FunctionTemplateDecl>(
               Fn.castAsTemplate().getAsTemplateDecl())) {
+        if (!Callable(FTD->getTemplatedDecl()))
+          return false;
         Out.push_back(FTD);
         return true;
       }
     }
-    return false;
+    return fail("'" + Shown + "' is not a function or function template");
   }
 
 public:
@@ -563,17 +693,10 @@ public:
         return fail("not a function of std::meta");
       Prefix = ("invoke: std::meta::" + Name).str();
     } else {
-      std::string N;
-      llvm::raw_string_ostream OS(N);
-      if (const Decl *D = Fn->getDecl(); D && isa<NamedDecl>(D))
-        cast<NamedDecl>(D)->printQualifiedName(OS);
-      else
-        Fn->print(OS, C);
-      Prefix = "invoke_info: " + N;
+      Shown = invokeName(*Fn);
+      Prefix = "invoke_info: " + Shown;
       if (!callees(*Fn, Callees))
-        return Error.empty()
-                   ? fail("'" + N + "' is not a function or function template")
-                   : false;
+        return false;
     }
 
     SmallVector<MetaSema::InvokeArgument, 8> As(Args.size());
@@ -595,9 +718,7 @@ public:
     }
     if (!E) {
       if (F.K == MetaSema::InvokeFailure::NotAValue) {
-        std::string D;
-        llvm::raw_string_ostream OS(D);
-        Args[F.Arg].R.print(OS, C);
+        std::string D = displayString(Args[F.Arg].R);
         return fail("argument " + Twine(F.Arg + 1) + ": '" + D +
                     "' is not a reflection of a value, object, variable or "
                     "enumerator");
@@ -621,16 +742,9 @@ namespace {
 class MetaNativeQueries final : public NativeReflectionQueries {
   MetaContext &Ctx;
 
-  /// Evaluates the builtin \p BuiltinID of std::meta on \p R.
   bool run(unsigned BuiltinID, QualType ResultType, ReflectionValue R,
            APValue &Result) {
-    ASTContext &C = Ctx.getASTContext();
-    auto *E = new (C) OpaqueValueExpr(Ctx.getCall()->getExprLoc(),
-                                      C.MetaInfoTy, VK_PRValue);
-    MetaArg Arg(E, APValue(R));
-    return Ctx.runQuery(BuiltinID, ResultType, [&](MetaContext &Q) {
-      return meta::evaluate(BuiltinID, Q, Arg, Result);
-    });
+    return runMetaQuery(Ctx, BuiltinID, ResultType, R, Result);
   }
 
   bool predicate(unsigned BuiltinID, ReflectionValue R, bool &B) {
@@ -651,19 +765,8 @@ class MetaNativeQueries final : public NativeReflectionQueries {
     return true;
   }
 
-  /// The text of a string the builtin made (MetaContext::makeStaticString).
   bool string(unsigned BuiltinID, ReflectionValue R, std::string &Out) {
-    ASTContext &C = Ctx.getASTContext();
-    APValue V;
-    if (!run(BuiltinID, C.getPointerType(C.CharTy.withConst()), R, V) ||
-        !V.isLValue())
-      return false;
-    const auto *SL = dyn_cast_if_present<StringLiteral>(
-        V.getLValueBase().dyn_cast<const Expr *>());
-    if (!SL)
-      return false;
-    Out = SL->getString().str();
-    return true;
+    return runMetaStringQuery(Ctx, BuiltinID, R, Out);
   }
 
 public:

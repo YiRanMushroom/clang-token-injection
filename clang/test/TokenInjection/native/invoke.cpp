@@ -1,7 +1,9 @@
 // invoke (std::meta functions by name, and lookup) and invoke_info (any
 // constexpr function by reflection) of the structured native interface
 // (NAT-INVOKE): arguments and results as tin_value, arrays, the access
-// contexts, unique reflection handles, and the failure messages.
+// contexts (current () is the function that calls native_call), unique
+// reflection handles, a std::source_location result ("file:line:column"), and
+// the failure messages (reflections shown by their display string).
 
 // REQUIRES: system-linux, cxx-stdlib
 // RUN: rm -rf %t && split-file %s %t
@@ -121,6 +123,54 @@ TIN_EXPORT tin_result nolookup(const tin_api *A, tin_seq Args,
   return fail(A->last_error());
 }
 
+/* nonstatic_data_members_of (S, access_context::current ()). */
+TIN_EXPORT tin_result current(const tin_api *A, tin_seq Args,
+                              tin_seq *Result) {
+  tin_value In[2], R;
+  In[0] = info(entity(A, Args, 0));
+  In[1].kind = TIN_VALUE_ACCESS;
+  In[1].handle = 0;
+  In[1].v.i = TIN_ACCESS_CURRENT;
+  if (!A->invoke("nonstatic_data_members_of", In, 2, &R) ||
+      R.kind != TIN_VALUE_ARRAY)
+    return fail(A->last_error());
+  *Result = A->seq_new();
+  number(A, *Result, A->array_size(R.handle));
+  return ok();
+}
+
+/* source_location_of (S): the file name without its directory, the line and
+   the column, as tokens. */
+TIN_EXPORT tin_result where(const tin_api *A, tin_seq Args, tin_seq *Result) {
+  tin_value In = info(entity(A, Args, 0)), R;
+  char Buf[64];
+  const char *S;
+  unsigned N = 0;
+  if (!A->invoke("source_location_of", &In, 1, &R) ||
+      R.kind != TIN_VALUE_STRING)
+    return fail(A->last_error());
+  for (S = R.v.s; *S; ++S)
+    if (*S == '/')
+      R.v.s = S + 1;
+  for (S = R.v.s; *S && N + 1 < sizeof Buf; ++S)
+    Buf[N++] = *S == ':' ? ' ' : *S;
+  Buf[N] = 0;
+  *Result = A->seq_new();
+  A->seq_append_text(*Result, Buf);
+  return ok();
+}
+
+/* invoke_info (first entity, the others as INFO arguments): the failure. */
+TIN_EXPORT tin_result infofail(const tin_api *A, tin_seq Args,
+                               tin_seq *Result) {
+  uint32_t N = A->seq_size(Args);
+  tin_value In = info(N > 1 ? entity(A, Args, 1) : 0), R;
+  (void)Result;
+  if (A->invoke_info(entity(A, Args, 0), &In, N - 1, &R))
+    return fail("invoke_info succeeded");
+  return fail(A->last_error());
+}
+
 //--- main.cpp
 #include <meta>
 #include <string_view>
@@ -132,6 +182,9 @@ extern "C" {
 tin_result facts(const tin_api *, tin_seq, tin_seq *);
 tin_result nomatch(const tin_api *, tin_seq, tin_seq *);
 tin_result nolookup(const tin_api *, tin_seq, tin_seq *);
+tin_result current(const tin_api *, tin_seq, tin_seq *);
+tin_result where(const tin_api *, tin_seq, tin_seq *);
+tin_result infofail(const tin_api *, tin_seq, tin_seq *);
 }
 
 namespace ns {
@@ -141,8 +194,17 @@ struct S {
 
 private:
   int c;
-  friend consteval void probe();
+  friend consteval std::meta::token_sequence probe();
 };
+
+struct T {
+  int get() const;
+};
+
+// current () in a friend of S: the private member too.
+consteval std::meta::token_sequence probe() {
+  return native_call(^^current, ^^{ \(^^S) });
+}
 } // namespace ns
 
 constexpr long long twice(long long X) { return 2 * X; }
@@ -164,4 +226,30 @@ static_assert(fails(^^nomatch, "invoke_info: twice: no overload matches "
                                "these arguments (deduction or conversion "
                                "failed)"));
 static_assert(fails(^^nolookup, "invoke: lookup: ns::nope: 'nope' not found"));
+
+// access_context::current () is the function that calls native_call; at
+// namespace scope the global namespace.
+static_assert(ns::probe() == ^^{ 3 });
+static_assert(native_call(^^current, ^^{ \(^^ns::S) }) == ^^{ 2 });
+
+// std::source_location: "file:line:column" (struct S is at line 17).
+static_assert(native_call(^^where, ^^{ \(^^ns::S) }) == ^^{ main.cpp 17 8 });
+
+consteval bool infoFails(std::meta::token_sequence Args, std::string_view Msg) {
+  try {
+    (void)native_call(^^infofail, Args);
+  } catch (const std::meta::exception &E) {
+    return E.what() == Msg;
+  }
+  return false;
+}
+static_assert(infoFails(^^{ \(^^int) }, "invoke_info: int: 'int' is not a "
+                                         "function or function template"));
+static_assert(infoFails(^^{ \(^^twice) \(^^int) },
+                        "invoke_info: twice: argument 1: 'int' is not a "
+                        "reflection of a value, object, variable or "
+                        "enumerator"));
+static_assert(infoFails(^^{ \(^^ns::T::get) },
+                        "invoke_info: ns::T::get: 'ns::T::get' is a "
+                        "non-static member function"));
 // expected-no-diagnostics

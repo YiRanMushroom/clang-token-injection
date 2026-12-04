@@ -293,7 +293,10 @@ public:
   /// reflects ([: r :]) if every one has another non-dependent type, and
   /// otherwise (a dependent type, a pack, the ellipsis, candidates that
   /// disagree) the value for a value or object reflection and the reflection
-  /// for any other: the GCC implementation's rule. Null after a failure.
+  /// for any other: the GCC implementation's rule. If a callee is an implicit
+  /// object member function, the first argument (an Expression) is the object
+  /// and the others are the arguments of the call (object.f(args...)).
+  /// Null after a failure.
   virtual Expr *buildInvocation(ArrayRef<NamedDecl *> Callees,
                                 ArrayRef<InvokeArgument> Args,
                                 SourceLocation Loc,

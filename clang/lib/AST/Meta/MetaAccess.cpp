@@ -175,7 +175,7 @@ static bool evaluateIsAccessible(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 }
 
 // Adapted from clang-p2996 current_access_context.
-static bool evaluateAccessContext(MetaContext &Ctx, APValue &Result) {
+bool meta::getCurrentAccessScope(MetaContext &Ctx, ReflectionValue &Scope) {
   const Decl *D = Ctx.getCallingFunction();
   if (!D) {
     MetaSema *Sema = Ctx.requireMetaSema();
@@ -205,7 +205,15 @@ static bool evaluateAccessContext(MetaContext &Ctx, APValue &Result) {
       break;
     DC = MD->getParent()->getParent();
   }
-  Result = APValue(makeDeclReflection(Ctx.getASTContext(), cast<Decl>(DC)));
+  Scope = makeDeclReflection(Ctx.getASTContext(), cast<Decl>(DC));
+  return true;
+}
+
+static bool evaluateAccessContext(MetaContext &Ctx, APValue &Result) {
+  ReflectionValue Scope;
+  if (!getCurrentAccessScope(Ctx, Scope))
+    return false;
+  Result = APValue(Scope);
   return true;
 }
 

@@ -11,7 +11,9 @@
 // by the invoke and invoke_info functions of the structured native interface
 // (clang/lib/AST/Meta/MetaNative.cpp) and meant for the compile-time
 // std::meta::invoke (NAT-INVOKE-CT). The rule for reflection arguments is the
-// GCC implementation's (invoke_build_call).
+// GCC implementation's (invoke_build_call). A member function is called on an
+// object given as the first argument (the native invoke reads a
+// std::source_location result through file_name(), line() and column()).
 //
 //===----------------------------------------------------------------------===//
 
@@ -20,6 +22,7 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
+#include "clang/Sema/Lookup.h"
 #include "clang/Sema/Sema.h"
 
 using namespace clang;
@@ -106,6 +109,21 @@ Expr *MetaSemaImpl::buildInvocation(ArrayRef<NamedDecl *> Callees,
   if (Callees.empty())
     return nullptr;
 
+  // object.f(args...) for implicit object member functions: the first
+  // argument is the object.
+  Expr *Object = nullptr;
+  unsigned Shift = 0;
+  if (llvm::any_of(Callees, [](const NamedDecl *D) {
+        const auto *MD = dyn_cast_if_present<CXXMethodDecl>(candidateFunction(D));
+        return MD && MD->isImplicitObjectMemberFunction();
+      })) {
+    if (Args.empty() || Args[0].K != InvokeArgument::Expression || !Args[0].E)
+      return nullptr;
+    Object = Args[0].E;
+    Args = Args.drop_front();
+    Shift = 1;
+  }
+
   SmallVector<Expr *, 8> ArgExprs;
   for (unsigned I = 0, N = Args.size(); I != N; ++I) {
     const InvokeArgument &A = Args[I];
@@ -125,7 +143,7 @@ Expr *MetaSemaImpl::buildInvocation(ArrayRef<NamedDecl *> Callees,
       }
       Expr *E = reflectedValue(S, A.R, Loc);
       if (!E) {
-        Failure = {InvokeFailure::NotAValue, I};
+        Failure = {InvokeFailure::NotAValue, I + Shift};
         return nullptr;
       }
       ArgExprs.push_back(E);
@@ -153,18 +171,12 @@ Expr *MetaSemaImpl::buildInvocation(ArrayRef<NamedDecl *> Callees,
     }
   }
 
-  // The overload set, as a name in source would find it.
+  // The overload set, as a name in source would find it (after "object."
+  // for member functions).
   const NamedDecl *First = Callees.front()->getUnderlyingDecl();
   auto *NamingClass = const_cast<CXXRecordDecl *>(
       dyn_cast<CXXRecordDecl>(First->getDeclContext()->getRedeclContext()));
-  UnresolvedSet<8> Set;
-  for (NamedDecl *D : Callees)
-    Set.addDecl(D);
   DeclarationNameInfo NameInfo(First->getDeclName(), Loc);
-  auto *Fn = UnresolvedLookupExpr::Create(
-      C, NamingClass, NestedNameSpecifierLoc(), NameInfo,
-      /*RequiresADL=*/false, Set.begin(), Set.end(),
-      /*KnownDependent=*/false, /*KnownInstantiationDependent=*/false);
 
   // As the GCC implementation: overload resolution and conversions as in
   // source, failures quiet; an immediate invocation is not evaluated while
@@ -172,6 +184,30 @@ Expr *MetaSemaImpl::buildInvocation(ArrayRef<NamedDecl *> Callees,
   Sema::SFINAETrap Trap(S);
   EnterExpressionEvaluationContext Immediate(
       S, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
+  Expr *Fn;
+  if (Object) {
+    LookupResult R(S, NameInfo, Sema::LookupMemberName);
+    for (NamedDecl *D : Callees)
+      R.addDecl(D);
+    R.resolveKind();
+    R.setNamingClass(NamingClass);
+    CXXScopeSpec SS;
+    ExprResult Member = S.BuildMemberReferenceExpr(
+        Object, Object->getType(), Loc, /*IsArrow=*/false, SS,
+        /*TemplateKWLoc=*/SourceLocation(), /*FirstQualifierInScope=*/nullptr,
+        R, /*TemplateArgs=*/nullptr, /*S=*/nullptr);
+    if (Member.isInvalid() || Trap.hasErrorOccurred())
+      return nullptr;
+    Fn = Member.get();
+  } else {
+    UnresolvedSet<8> Set;
+    for (NamedDecl *D : Callees)
+      Set.addDecl(D);
+    Fn = UnresolvedLookupExpr::Create(
+        C, NamingClass, NestedNameSpecifierLoc(), NameInfo,
+        /*RequiresADL=*/false, Set.begin(), Set.end(),
+        /*KnownDependent=*/false, /*KnownInstantiationDependent=*/false);
+  }
   ExprResult Call = S.BuildCallExpr(/*Scope=*/nullptr, Fn, Loc, ArgExprs, Loc);
   if (Call.isInvalid() || Trap.hasErrorOccurred())
     return nullptr;
