@@ -142,7 +142,8 @@ static bool lookupMacro(Sema &S, Scope *Sc, CXXScopeSpec &SS, LookupResult &R) {
   if (SS.isNotEmpty() || R.isAmbiguous())
     return foundFunctions(R);
   if (foundFunctions(R)) {
-    // Member functions are ignored unless one is a static raw-token macro.
+    // Member functions are ignored unless one is a static raw-token macro
+    // (which the caller rejects: macros are not members).
     NamedDecl *First = (*R.begin())->getUnderlyingDecl();
     if (!First->getDeclContext()->isRecord() ||
         llvm::any_of(R, isRawMacroFunction) ||
@@ -168,11 +169,14 @@ static bool lookupMacro(Sema &S, Scope *Sc, CXXScopeSpec &SS, LookupResult &R) {
   }
 }
 
-/// The raw-token macros named \p Name that \p RD or one of its bases
-/// declares as friends, added to \p R (GCC cp_macro_friend_macros).
+/// The macros named \p Name that \p RD or one of its bases declares as
+/// friends, added to \p R (GCC cp_macro_friend_macros): the raw-token
+/// macros and the receiver expression macros, or with \p AnyForm the
+/// expression macros of every form.
 static void addFriendMacros(Sema &S, SourceLocation Loc, CXXRecordDecl *RD,
                             DeclarationName Name, LookupResult &R,
-                            llvm::SmallPtrSetImpl<const Decl *> &Seen) {
+                            llvm::SmallPtrSetImpl<const Decl *> &Seen,
+                            bool AnyForm = false) {
   if (!RD || !S.isCompleteType(Loc, S.Context.getCanonicalTagType(RD)))
     return;
   RD = RD->getDefinition();
@@ -183,12 +187,47 @@ static void addFriendMacros(Sema &S, SourceLocation Loc, CXXRecordDecl *RD,
     const TIMacroAttr *A = D ? macroAttr(D) : nullptr;
     if (D && D->getDeclName() == Name &&
         (isRawMacroFunction(D) ||
-         (A && A->getMacroForm() == TIMacroAttr::ReceiverForm)) &&
+         (A && (AnyForm || A->getMacroForm() == TIMacroAttr::ReceiverForm))) &&
         Seen.insert(D->getCanonicalDecl()).second)
       R.addDecl(D);
   }
   for (const CXXBaseSpecifier &B : RD->bases())
-    addFriendMacros(S, Loc, B.getType()->getAsCXXRecordDecl(), Name, R, Seen);
+    addFriendMacros(S, Loc, B.getType()->getAsCXXRecordDecl(), Name, R, Seen,
+                    AnyForm);
+}
+
+/// C::name!(...) for a class C without a receiver (GCC round 3): the macros
+/// that C or one of its bases declares as friends under the name, every
+/// form. False if \p SS names no class; otherwise true, with the macros in
+/// \p R, or \p Failed after a diagnostic (none, or both kinds).
+static bool lookupClassFriendMacros(Sema &S, const CXXScopeSpec &SS,
+                                    LookupResult &R, bool &Failed) {
+  Failed = false;
+  auto *RD = dyn_cast_or_null<CXXRecordDecl>(S.computeDeclContext(SS, false));
+  if (!RD)
+    return false;
+  SourceLocation Loc = R.getNameLoc();
+  LookupResult F(S, R.getLookupNameInfo(), Sema::LookupOrdinaryName);
+  F.suppressDiagnostics();
+  llvm::SmallPtrSet<const Decl *, 8> Seen;
+  addFriendMacros(S, Loc, RD, R.getLookupName(), F, Seen, /*AnyForm=*/true);
+  if (F.empty()) {
+    S.Diag(Loc, diag::err_ti_macro_no_friend_macro)
+        << RD << R.getLookupName();
+    Failed = true;
+    return true;
+  }
+  if (llvm::any_of(F, isRawMacroFunction) &&
+      llvm::any_of(F, isExpressionMacro)) {
+    S.Diag(Loc, diag::err_ti_macro_friend_both) << RD << R.getLookupName();
+    Failed = true;
+    return true;
+  }
+  R.clear();
+  for (NamedDecl *D : F)
+    R.addDecl(D);
+  R.resolveKind();
+  return true;
 }
 
 /// The type of the object of a receiver call; with '->', of what it points
@@ -245,8 +284,15 @@ static bool lookupFriendMacros(Sema &S, Scope *Sc, const CXXScopeSpec &SS,
   F.suppressDiagnostics();
   llvm::SmallPtrSet<const Decl *, 8> Seen;
   addFriendMacros(S, Loc, RD, R.getLookupName(), F, Seen);
-  if (F.empty())
+  if (F.empty()) {
+    // obj.C::name!: the friends of C are meant (GCC).
+    if (Qual) {
+      S.Diag(Loc, diag::err_ti_macro_no_friend_macro)
+          << Qual << R.getLookupName();
+      Failed = true;
+    }
     return false;
+  }
   R.clear();
   for (NamedDecl *D : F)
     R.addDecl(D);
@@ -641,8 +687,29 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     FromFriends = true;
   } else if (Failed) {
     return {};
+  } else if (!Receiver && SS.isNotEmpty() && S.isDependentScopeSpecifier(SS)) {
+    // P::name!(...) with a dependent class: waits in a deferred region
+    // (GCC); elsewhere not implemented (T3-DEPMAC).
+    Diag(NameLoc, diag::err_ti_macro_expr_dependent) << Name << 1;
+    return {};
+  } else if (!Receiver && SS.isNotEmpty() &&
+             lookupClassFriendMacros(S, SS, R, Failed)) {
+    if (Failed)
+      return {};
+    CallSS = &NoSS;
+    FromFriends = true;
   } else {
     bool Found = lookupMacro(S, Sc, SS, R);
+    // Macros are declared at namespace scope; a static member function
+    // written as a raw-token macro is an error (GCC).
+    if (Found && SS.isEmpty() &&
+        (*R.begin())->getUnderlyingDecl()->getDeclContext()->isRecord()) {
+      R.suppressDiagnostics();
+      NamedDecl *M = (*R.begin())->getUnderlyingDecl();
+      Diag(NameLoc, diag::err_ti_macro_member_function) << M;
+      Diag(M->getLocation(), diag::note_ti_macro_member_function);
+      return {};
+    }
     // obj.name! where no raw-token macro is found: a static token_sequence
     // member of the class of the object.
     if (Bracketless && Receiver && SS.isEmpty() && !TemplateArgs &&

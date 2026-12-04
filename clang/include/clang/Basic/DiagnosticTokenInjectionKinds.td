@@ -279,6 +279,17 @@ def note_ti_macro_query_outside_call : Note<
   "'%0' not evaluated in the expansion of a macro call">;
 def err_ti_macro_receiver_unavailable : Error<
   "the tokens of the receiver of macro %0 are not available here">;
+// Macros are not members; a class has friend macros (T2-FRIENDMAC, GCC
+// round 3).
+def err_ti_macro_member_function : Error<
+  "%0 is a member function: macros are declared at namespace scope">;
+def note_ti_macro_member_function : Note<
+  "a class associates a macro with itself by a friend declaration: define "
+  "the macro before the class and declare it 'friend' in the class">;
+def err_ti_macro_no_friend_macro : Error<
+  "%0 has no friend macro named %1">;
+def err_ti_macro_friend_both : Error<
+  "%0 has both a raw-token macro and expression macros named %1 as friends">;
 
 // Expression and operator macros (T2-OPER; the texts of the GCC
 // implementation where it has them). %select{expression|operator}0.
