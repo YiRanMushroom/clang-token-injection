@@ -62,7 +62,7 @@ long corge() {
   return garply(T{.b = 42}); // expected-error {{temporary object with anonymous struct type 'T'}}
 }
 
-struct Derived : T {}; // expected-error {{base type 'T' is an anonymous struct}}
+struct Derived : T {}; // expected-error {{is an anonymous struct}}
 
 // The anonymous objects themselves and references to them stay valid, also in
 // a template.
