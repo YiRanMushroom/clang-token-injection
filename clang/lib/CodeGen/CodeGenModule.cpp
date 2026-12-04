@@ -8104,6 +8104,11 @@ void CodeGenModule::EmitTopLevelDecl(Decl *D) {
   if (auto *FD = dyn_cast<FunctionDecl>(D); FD && FD->isImmediateFunction())
     return;
 
+  // Token injection: an entity replaced by its own decorator
+  // (std::meta::replace) is not emitted.
+  if (const auto *A = D->getAttr<TIDiscardedAttr>(); A && A->getReplaced())
+    return;
+
   switch (D->getKind()) {
   case Decl::CXXConversion:
   case Decl::CXXMethod:

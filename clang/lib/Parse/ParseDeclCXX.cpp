@@ -3396,7 +3396,9 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
     if (getLangOpts().Decorators && HasInClassInit == ICIS_NoInit &&
         isa_and_nonnull<VarDecl>(ThisDecl) &&
         (HasStaticInitializer || DeclaratorInfo.isStaticMember())) {
-      DecoratedInit = TokenInjection->onInitializerStart(ThisDecl);
+      // Members are not replaced yet (T4-REPLACE slice (b)): never Skip.
+      DecoratedInit = TokenInjection->onInitializerStart(ThisDecl) ==
+                      TokenInjectionParser::InitAction::Entered;
       if (DecoratedInit)
         HasStaticInitializer = Tok.isOneOf(tok::equal, tok::l_brace);
     }

@@ -239,7 +239,8 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
 
 TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
     TokenInjectionParser &TIP, DecoratorSite Site, ParsedAttributes &Attrs)
-    : TIP(TIP), Prev(TIP.PendingDecorated), Site(Site) {
+    : TIP(TIP), Prev(TIP.PendingDecorated), Site(Site),
+      Replacing(std::move(TIP.PendingReplacement)) {
   Parser &P = TIP.P;
   AtLoc = P.Tok.getLocation();
   // Decorators after a template-head or in a templated entity run on each
@@ -271,17 +272,23 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
 TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
   Parser &P = TIP.P;
   TIP.PendingDecorated = Prev;
+  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
   if (!Taken) {
     if (Decl *Entity = TIP.findDecoratedEntity(*this))
       TIP.takeAndRunDecorators(*this, Entity);
+    else if (Replacing)
+      SD.checkReplacement(*Replacing, nullptr);
   }
-  if (Taken)
+  bool Replaced = Taken && SD.isReplaced(Taken);
+  if (Taken && !Replaced)
     TIP.applyGivenCode(Taken);
   // From now on declaration_tokens_of gives the whole declaration.
-  if (Taken && !Decorators.empty())
+  if (Taken && !Decorators.empty() && !Replaced)
     TIP.recordDeclarationTokens(*this, Taken);
-  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
   SD.release();
+  // The tokens of a replacement are parsed in place of the declaration.
+  if (Replaced)
+    TIP.parseReplacement(SD.takeReplacement(Taken));
   // What waits for the end of the declaration waits for the outermost class
   // if the declaration is a member.
   if (P.ClassStack.empty())
@@ -433,7 +440,10 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   // do not run.
   llvm::scope_exit DefaultArguments(
       [&] { parseDeferredDefaultArguments(D, Entity); });
-  if (D.Decorators.empty() || Entity->isInvalidDecl())
+  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  if (D.Replacing && !SD.checkReplacement(*D.Replacing, Entity))
+    D.Replacing.reset();
+  if ((D.Decorators.empty() && !D.Replacing) || Entity->isInvalidDecl())
     return;
   // The attribute goes on the declaration itself (the pattern of a
   // template); Sema runs the decorators on the entity it declares.
@@ -441,8 +451,8 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   if (auto *TD = dyn_cast<TemplateDecl>(Owner))
     if (Decl *Pattern = TD->getTemplatedDecl())
       Owner = Pattern;
-  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
-  if (!SD.attach(Owner, D.Decorators, D.AtLoc, D.PerSpecialization,
+  if (!D.Decorators.empty() &&
+      !SD.attach(Owner, D.Decorators, D.AtLoc, D.PerSpecialization,
                  D.Site == DecoratorSite::AfterTemplateHead))
     return;
   if (RecordTokens)
@@ -457,7 +467,33 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   }
   SemaDecorator::RunContext Ctx;
   Ctx.InitializerPending = InitializerPending;
-  SD.run(Owner, Ctx);
+  SD.run(Owner, Ctx, D.Replacing.get());
+}
+
+void TokenInjectionParser::parseReplacement(
+    std::unique_ptr<SemaDecorator::Replacement> R) {
+  if (!R)
+    return;
+  SourceLocation Site = R->Site;
+  SmallVector<Token, 32> Toks(R->Tokens->tokens());
+  P.PP.relocateInjectedTokens(Toks, SourceRange(Site),
+                              SrcMgr::ExpansionKind::Injection);
+  // Where the declaration was, as if the tokens followed it.
+  InjectionContext IC;
+  IC.Loc = Site;
+  IC.InPlace = true;
+  IC.Context = P.Actions.CurContext;
+  IC.Owner = Decl::castFromDeclContext(P.Actions.CurContext);
+  PendingReplacement = std::move(R);
+  InjectedResult Result;
+  // A replacement may be replaced again, up to 256 times in a row.
+  P.Actions.runWithSufficientStackSpace(Site, [&] {
+    ParseInjected(InjectedPosition::DeclarationSeq, Toks, IC, Result);
+  });
+  // No declaration began the tokens.
+  if (std::unique_ptr<SemaDecorator::Replacement> Left =
+          std::move(PendingReplacement))
+    P.Actions.TokenInjection().decorators().checkReplacement(*Left, nullptr);
 }
 
 //===----------------------------------------------------------------------===//
@@ -588,14 +624,14 @@ void TokenInjectionParser::recordDeclarationTokens(
 // Hooks
 //===----------------------------------------------------------------------===//
 
-bool TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl,
-                                               CachedTokens &Body) {
+TokenInjectionParser::BodyAction
+TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl, CachedTokens &Body) {
   DecoratedDeclaration *D = PendingDecorated;
   if (!D || D->Taken || !FnDecl)
-    return false;
-  if (D->Decorators.empty() || FnDecl->isInvalidDecl()) {
+    return BodyAction::Input;
+  if ((D->Decorators.empty() && !D->Replacing) || FnDecl->isInvalidDecl()) {
     takeAndRunDecorators(*D, FnDecl);
-    return false;
+    return BodyAction::Input;
   }
   // The written body, cached as for a member function defined in its class:
   // the decorators read it (function_body_of) and may replace it.
@@ -608,7 +644,7 @@ bool TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl,
     takeAndRunDecorators(*D, FnDecl, /*RecordTokens=*/false);
     Body.clear();
     P.SkipMalformedDecl();
-    return false;
+    return BodyAction::Input;
   }
   P.ConsumeAndStoreUntil(tok::r_brace, Body, /*StopAtSemi=*/false);
   if (Try)
@@ -620,9 +656,14 @@ bool TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl,
   if (FD)
     onTokensOf(TokenRecorder::Part::FunctionBody, FD, First);
   takeAndRunDecorators(*D, FnDecl, /*RecordTokens=*/false);
+  // A replaced function is not defined: its body is not parsed.
+  if (P.Actions.TokenInjection().decorators().isReplaced(FnDecl)) {
+    Body.clear();
+    return BodyAction::Skip;
+  }
   if (FD)
     takeSetBody(FD, Body);
-  return !Body.empty();
+  return Body.empty() ? BodyAction::Input : BodyAction::Cached;
 }
 
 /// The ctor-initializer at the start of the function body \p Body (after a
@@ -768,29 +809,30 @@ bool TokenInjectionParser::takeSetInitializer(const Decl *D,
   return true;
 }
 
-bool TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
+TokenInjectionParser::InitAction
+TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
   // The variable of an at_runtime entry (emitAtRuntime) is implicit from
   // its declaration on: members_of leaves it out, also in its statements.
   if (auto *VD = dyn_cast_or_null<VarDecl>(ThisDecl);
       VD && AtRuntimeVariable && VD->getIdentifier() == AtRuntimeVariable) {
     VD->setImplicit();
     AtRuntimeVariable = nullptr;
-    return false;
+    return InitAction::None;
   }
   if (!P.getLangOpts().Decorators)
-    return false;
+    return InitAction::None;
   DecoratedDeclaration *D = PendingDecorated;
   if (!D || D->Taken || !ThisDecl)
-    return false;
+    return InitAction::None;
   auto *VD = dyn_cast<VarDecl>(ThisDecl);
   if (!VD || isa<ParmVarDecl>(VD))
-    return false;
+    return InitAction::None;
   Decl *Entity = VD;
   if (VarTemplateDecl *VT = VD->getDescribedVarTemplate())
     Entity = VT;
-  if (D->Decorators.empty() || VD->isInvalidDecl()) {
+  if ((D->Decorators.empty() && !D->Replacing) || VD->isInvalidDecl()) {
     takeAndRunDecorators(*D, Entity);
-    return false;
+    return InitAction::None;
   }
   // The declaration as written ends before the initializer, which is
   // cached: the decorators may replace it (std::meta::set_initializer).
@@ -819,8 +861,11 @@ bool TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
   bool Pending = Written || !VD->isStaticDataMember() ||
                  !VD->getLexicalDeclContext()->isRecord() || VD->isInline();
   takeAndRunDecorators(*D, Entity, /*RecordTokens=*/false, Pending);
+  // A replaced variable is not initialized: its initializer is not parsed.
+  if (P.Actions.TokenInjection().decorators().isReplaced(VD))
+    return InitAction::Skip;
   if (!takeSetInitializer(VD, Init) && !Written)
-    return false;
+    return InitAction::None;
   InitializerErrors.push_back(P.Diags.getNumErrors());
   SourceLocation End =
       Init.empty() ? P.Tok.getLocation() : Init.back().getEndLoc();
@@ -832,7 +877,7 @@ bool TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
   P.PP.EnterTokenStream(std::move(Buffer), Init.size(),
                         /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
   P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
-  return true;
+  return InitAction::Entered;
 }
 
 void TokenInjectionParser::onInitializerEnd(Decl *D, SourceLocation InitStart,
@@ -897,6 +942,10 @@ TokenInjectionParser::ClassBody::ClassBody(TokenInjectionParser &TIP,
   if (Saved && !Saved->Taken && TagDecl && !TagDecl->isInvalidDecl()) {
     Saved->Taken = TagDecl;
     Took = Saved;
+    if (Took->Replacing &&
+        !TIP.P.Actions.TokenInjection().decorators().checkReplacement(
+            *Took->Replacing, TagDecl))
+      Took->Replacing.reset();
   }
 }
 
@@ -910,7 +959,7 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
   Ctx.Access = AS;
   // The class's own decorators, then its work queue (on_class_completing,
   // on_derived of its bases), before its completion.
-  if (Took && !Took->Decorators.empty()) {
+  if (Took && (!Took->Decorators.empty() || Took->Replacing)) {
     TIP.recordDeclarationTokens(*Took, TagDecl);
     if (Took->PerSpecialization) {
       // They run on each specialization while it is instantiated, from the
@@ -927,10 +976,15 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
         P.Diag(Took->AtLoc, diag::err_ti_decorator_unsupported) << Why;
       return;
     }
-    if (!SD.attach(TagDecl, Took->Decorators, Took->AtLoc,
+    if (!Took->Decorators.empty() &&
+        !SD.attach(TagDecl, Took->Decorators, Took->AtLoc,
                    /*PerSpecialization=*/false, /*AfterTemplateHead=*/false))
       return;
-    SD.run(TagDecl, Ctx);
+    SD.run(TagDecl, Ctx, Took->Replacing.get());
+    // A replaced class runs no work queue: its hooks went to the
+    // replacement.
+    if (SD.isReplaced(TagDecl))
+      return;
   }
   if (auto *RD = dyn_cast<CXXRecordDecl>(TagDecl))
     SD.runWorkQueue(RD, Ctx);

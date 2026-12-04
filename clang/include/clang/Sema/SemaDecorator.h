@@ -26,6 +26,7 @@
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
+#include <memory>
 
 namespace clang {
 class APValue;
@@ -89,6 +90,56 @@ public:
   bool attach(Decl *D, ArrayRef<Expr *> Decorators, SourceLocation AtLoc,
               bool PerSpecialization, bool AfterTemplateHead);
 
+  /// One operation of a decorator result (decorator_action).
+  struct Operation {
+    int Kind = 0;
+    const TokenSequence *Tokens = nullptr;
+    const Decl *Metafn = nullptr;
+    DeclContext *Namespace = nullptr;
+    /// The call of queue_injection that queued it; the decorator otherwise.
+    SourceLocation Site;
+  };
+
+  /// \name std::meta::replace (T4-REPLACE)
+  /// A decorator of a declaration returns replace(tokens): the entity is
+  /// discarded (SemaOpenEntity::discardEntity), the remaining decorators do
+  /// not run on it, and at the end of the declaration the parser parses the
+  /// tokens in its place (TokenInjectionParser::parseReplacement). Their
+  /// first declaration must declare an entity of the same name and kind;
+  /// it inherits what the decorators that ran queued for the entity and the
+  /// rest of the replacing result, its own decorators run first, then those
+  /// of the original that had not run (GCC IMPLEMENTATION_NOTES "replace";
+  /// milestones-r1 Part 20, Part 29).
+  ///@{
+  struct Replacement {
+    /// The replaced declaration (its entity is discarded).
+    Decl *Old = nullptr;
+    const TokenSequence *Tokens = nullptr;
+    /// The decorator that returned it.
+    SourceLocation Site;
+    /// What the new entity inherits, applied before its decorators run:
+    /// define_outside and on_* operations queued for the old entity, in
+    /// order.
+    SmallVector<Operation, 4> Inherited;
+    /// The decorators of the original that had not run.
+    SmallVector<Expr *, 2> Rest;
+    /// The number of replacements in a row this one ends (1: the first).
+    unsigned Depth = 1;
+  };
+  /// The replacement a decorator of \p D returned, taken from Sema; null if
+  /// there is none.
+  std::unique_ptr<Replacement> takeReplacement(const Decl *D);
+  /// Whether \p D was replaced by its decorators and the replacement is
+  /// still to be parsed.
+  bool isReplaced(const Decl *D) const;
+  /// Whether \p New, the entity of the first declaration of the tokens of
+  /// \p R (null if they have none), is of the name and kind of the replaced
+  /// entity; an error otherwise. On success the annotations of the old
+  /// entity are transferred to \p New (milestones-r1, annotations are kept
+  /// after replacement), skipping equal ones it has.
+  bool checkReplacement(const Replacement &R, Decl *New);
+  ///@}
+
   /// Where the entity is when its decorators run.
   struct RunContext {
     /// A class at the '}' of its member-specification, with the parser
@@ -116,8 +167,11 @@ public:
   /// written, on the entity \p D declares, each result applied before the
   /// next decorator runs. A decorator that fails stops the others; what the
   /// earlier ones did stays. What waits for the final entity (define_outside,
-  /// on_finalize) is queued (flushFinal).
-  void run(Decl *D, RunContext &Ctx);
+  /// on_finalize) is queued (flushFinal). If \p D is the first declaration
+  /// of the tokens of the replacement \p R, what the new entity inherits is
+  /// applied first, and the decorators of \p R that had not run follow its
+  /// own.
+  void run(Decl *D, RunContext &Ctx, Replacement *R = nullptr);
 
   /// \name Per-specialization decorators (T4-SPEC)
   /// Decorators written after a template-head, or on a member of a templated
@@ -317,7 +371,19 @@ private:
   /// \p D on the entity \p Entity: run() for written decorators, and for
   /// those substituted for a specialization.
   void runDecorators(Decl *D, Decl *Entity, ArrayRef<Expr *> Items,
-                     RunContext &Ctx);
+                     RunContext &Ctx, ArrayRef<Operation> Inherited = {});
+  /// The decorator of \p D at \p Site returned the replacement \p Tokens
+  /// with the other operations \p Ops: discards the entity \p Entity and
+  /// records the replacement, with what waits for it, \p Later, and the
+  /// decorators that had not run, \p Rest. False after a diagnostic.
+  bool replace(Decl *D, Decl *Entity, const Operation &Op,
+               ArrayRef<Operation> Ops, RunContext &Ctx,
+               SmallVectorImpl<Operation> &Later, ArrayRef<Expr *> Rest);
+  /// The replacements recorded and not yet taken.
+  SmallVector<std::unique_ptr<Replacement>, 1> Replacements;
+  /// The Depth of the replacement whose first declaration's decorators are
+  /// running; 0 outside.
+  unsigned ReplaceDepth = 0;
   /// The decorators of \p A substituted with \p Args, for the specialization
   /// \p Spec, into \p Out; false after a diagnostic.
   bool substitute(const TIDecoratorsAttr *A, Decl *Spec,
@@ -344,16 +410,6 @@ private:
     /// A metafunction of the work queue of an open class
     /// (on_class_completing, on_derived), on the class.
     Queue,
-  };
-
-  /// One operation of a decorator result (decorator_action).
-  struct Operation {
-    int Kind = 0;
-    const TokenSequence *Tokens = nullptr;
-    const Decl *Metafn = nullptr;
-    DeclContext *Namespace = nullptr;
-    /// The call of queue_injection that queued it; the decorator otherwise.
-    SourceLocation Site;
   };
 
   /// What waits for the final entity of the declaration \p D: its
