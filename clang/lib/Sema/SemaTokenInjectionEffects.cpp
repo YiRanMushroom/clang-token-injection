@@ -262,6 +262,54 @@ bool EffectJournal::annotate(Decl *Entity, ReflectionValue Value,
   return true;
 }
 
+namespace {
+/// A base appended by std::meta::add_base.
+class AddedBase final : public JournalEntry {
+public:
+  explicit AddedBase(CXXRecordDecl *RD)
+      : RD(RD), Saved(RD->saveDefinitionData()) {}
+  void undo(Sema &S) override {
+    // As for added members: a class completed during the evaluation keeps
+    // its base.
+    if (S.OpenEntity().getOpenClass(RD))
+      S.OpenEntity().removeLastBase(RD, Saved);
+  }
+
+private:
+  CXXRecordDecl *RD;
+  CXXRecordDecl::DefinitionDataSnapshot Saved;
+};
+} // namespace
+
+TokenInjectionSema::AddBaseResult
+EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
+                       bool Virtual, const TokenSequence *Init,
+                       SourceRange Site, unsigned &Index) {
+  sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);
+  if (!OC)
+    return AddBaseResult::NotOpen;
+  // The initializer is parsed in the constructors of the class; in a class
+  // template specialization the names of the template parameters are bound
+  // to the arguments (as for the tokens a consteval block injects).
+  InjectionSite InitSite;
+  if (const InjectionSite *Spec = S.TokenInjection().getInstantiationSite(RD))
+    InitSite = *Spec;
+  InitSite.Context = RD;
+  InitSite.Loc = Site.getBegin();
+  unsigned Before = RD->getNumBases();
+  auto Entry = std::make_unique<AddedBase>(RD);
+  bool OK = S.OpenEntity().appendBase(*OC, Base, Access, Virtual, Init,
+                                      InitSite, Site);
+  // Appended (also when the bases were then found invalid): undone with the
+  // evaluation.
+  if (RD->getNumBases() != Before)
+    record(std::move(Entry));
+  if (!OK)
+    return AddBaseResult::Failed;
+  Index = Before;
+  return AddBaseResult::Added;
+}
+
 bool EffectJournal::testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,
                                    SourceLocation Loc) {
   sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);

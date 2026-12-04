@@ -49,6 +49,38 @@ def note_ti_annotate_bad_entity : Note<
   "variable, function, namespace, enumerator or non-static data member">;
 def note_ti_annotate_bad_value : Note<
   "second argument of 'annotate' does not represent a value">;
+// define_base / add_base (texts of the GCC implementation).
+def note_ti_define_base_not_type : Note<
+  "first argument of 'define_base' does not represent a type">;
+def note_ti_define_base_bad_access : Note<
+  "invalid access in 'base_options'">;
+def note_ti_base_not_class : Note<
+  "base type %0 fails to be a struct or class type">;
+def note_ti_add_base_not_class : Note<
+  "first argument of 'add_base' does not represent a class">;
+def note_ti_add_base_not_open : Note<
+  "cannot add a base to %0: class is %select{already complete|"
+  "not being defined}1">;
+def note_ti_add_base_union : Note<"cannot add a base to the union %0">;
+def note_ti_add_base_bad_base : Note<
+  "second argument of 'add_base' is neither a type nor a base description">;
+def note_ti_add_base_self : Note<"class %0 cannot be a base of itself">;
+def note_ti_add_base_incomplete : Note<"invalid use of incomplete type %0">;
+def note_ti_add_base_anonymous : Note<
+  "base type %0 is anonymous struct type">;
+def note_ti_add_base_final : Note<
+  "cannot derive from 'final' base %0 in derived type %1">;
+def note_ti_add_base_duplicate : Note<"duplicate base type %0 invalid">;
+def note_ti_add_base_bad_init : Note<
+  "the initializer of a base added by 'add_base' must start with '(' or "
+  "'{'">;
+def err_ti_added_base_init_unused : Error<
+  "%select{implicit default constructor|defaulted default constructor|"
+  "constructor}0 of %1 %select{||inherited from %3 }0does not use the "
+  "initializer of the base %2 added by 'add_base'">;
+def note_ti_added_base_init_fix : Note<
+  "only user-provided constructors use it%select{; declare a user-provided "
+  "default constructor, or a deleted one|}0">;
 def err_ti_inject_into_class : Error<
   "'queue_injection' into the class %0 is allowed only from a decorator of "
   "that class">;

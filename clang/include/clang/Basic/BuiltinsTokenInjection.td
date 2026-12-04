@@ -195,6 +195,16 @@ def TITokenReflectionQuery : TokenInjectionBuiltin<"token_reflection_query",
 //                 if [[=v]] had been written on its latest declaration; if d
 //                 is 0, nothing when an equal annotation is already there.
 //                 Returns the null reflection.
+//    1 (t, a, v)  define_base(t, {a, v}): the base description
+//                 (ReflectionKind::BaseDescription) of the class type t with
+//                 access a (0 public, 1 protected, 2 private), virtual if v is
+//                 not 0. A value: allowed in any constant evaluation.
+//    2 (c, b, s)  add_base(c, b, s): appends the base b (a base description,
+//                 or a class type for a public non-virtual base) to the class
+//                 c, which is being defined, with the default initializer s (a
+//                 token sequence, empty for none) that user-provided
+//                 constructors not naming the base use. Returns the
+//                 BaseSpecifier reflection of the new base.
 //===----------------------------------------------------------------------===//
 def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
                                    [NoThrow, CustomTypeChecking]>;

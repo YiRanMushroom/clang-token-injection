@@ -124,9 +124,14 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     return true;
   // Edits of entities (MetaTokens.cpp).
   case Builtin::BI__builtin_ti_edit:
-    if (Op != 0)
+    if (Op == 0)
+      Shapes.assign({S::Info, S::Info, S::Integer}); // annotate (e, v, d)
+    else if (Op == 1)
+      Shapes.assign({S::Info, S::Integer, S::Integer}); // define_base (t, a, v)
+    else if (Op == 2)
+      Shapes.assign({S::Info, S::Info, S::Sequence}); // add_base (c, b, s)
+    else
       return false;
-    Shapes.assign({S::Info, S::Info, S::Integer}); // annotate (e, v, d)
     return true;
   // Token reflections (MetaTokenReflections.cpp).
   case Builtin::BI__builtin_ti_token_reflection:

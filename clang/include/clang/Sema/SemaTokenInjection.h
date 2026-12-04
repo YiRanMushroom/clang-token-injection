@@ -443,6 +443,11 @@ public:
   /// (Sema::BuildConstevalBlockDeclaration).
   void noteConstevalBlock(const ConstevalBlockDecl *D);
 
+  /// The site of the class template specialization \p RD if it is being
+  /// instantiated (the innermost instantiation scope): its frame binds the
+  /// names of the template parameters to the arguments. Null otherwise.
+  const InjectionSite *getInstantiationSite(const CXXRecordDecl *RD);
+
   /// immediate_injection of \p Seq at \p Site from the evaluation of
   /// \p Block: if \p Block is being instantiated, parses \p Seq into its
   /// instantiation scope and returns true.

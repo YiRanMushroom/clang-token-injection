@@ -116,6 +116,10 @@ public:
 
   bool annotate(Decl *Entity, ReflectionValue Value, bool AllowDuplicates,
                 SourceRange Site) override;
+  AddBaseResult addBase(CXXRecordDecl *RD, QualType Base,
+                        AccessSpecifier Access, bool Virtual,
+                        const TokenSequence *Init, SourceRange Site,
+                        unsigned &Index) override;
 
   std::optional<int64_t> macroCallQuery(int64_t Op) override;
 

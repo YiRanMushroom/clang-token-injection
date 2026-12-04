@@ -38,6 +38,8 @@
 
 namespace clang {
 class CXXBaseSpecifier;
+class CXXConstructorDecl;
+class CXXCtorInitializer;
 class CXXFieldCollector;
 class CXXRecordDecl;
 class Decl;
@@ -45,6 +47,7 @@ class FieldDecl;
 class FunctionDecl;
 class NamedDecl;
 class Token;
+class TokenSequence;
 struct InjectionSite;
 class SemaOpenEntity;
 
@@ -203,6 +206,28 @@ public:
   /// example a duplicate), after a diagnostic.
   bool addBase(sema::OpenClass &OC, CXXBaseSpecifier *Base);
 
+  /// \name Bases added by std::meta::add_base
+  ///@{
+  /// Appends a direct base of type \p Base with access \p AS to the open
+  /// class (addBase). A non-empty \p Init is the default initializer of the
+  /// base: the user-provided constructors of the class that do not name the
+  /// base initialize it with it, parsed at \p Site (its template-parameter
+  /// frames) in the constructor's scope. Returns false after a diagnostic.
+  bool appendBase(sema::OpenClass &OC, QualType Base, AccessSpecifier AS,
+                  bool Virtual, const TokenSequence *Init,
+                  const InjectionSite &Site, SourceRange Range);
+  /// Undoes the last appendBase to the open class \p RD (an evaluation that
+  /// failed); \p Saved is the definition data before it.
+  void removeLastBase(CXXRecordDecl *RD,
+                      const CXXRecordDecl::DefinitionDataSnapshot &Saved);
+  /// Sema::SetCtorInitializers: if \p Ctor is user-provided and its class has
+  /// bases added with an initializer that \p Written does not name, sets
+  /// \p All to \p Written followed by their initializers and returns true.
+  bool addAddedBaseInitializers(CXXConstructorDecl *Ctor,
+                                ArrayRef<CXXCtorInitializer *> Written,
+                                SmallVectorImpl<CXXCtorInitializer *> &All);
+  ///@}
+
   /// Whether removeMember supports \p ND: an explicit member declaration,
   /// other than a using-declaration or using-shadow declaration and an
   /// anonymous struct or union or one of its members.
@@ -316,6 +341,20 @@ private:
   bool isRemovedMemberSlow(const Decl *D) const;
   void beginBaseLookup();
   void endBaseLookup(const CXXRecordDecl *RD, DeclarationName Name);
+  /// At completion: an implicit or defaulted default constructor, or a
+  /// constructor inherited from another base, would not use the initializer
+  /// of a base added by add_base (GCC cp_check_added_base_inits).
+  void checkAddedBaseInits(const CXXRecordDecl *RD);
+
+  /// A base added by add_base with an initializer.
+  struct AddedBaseInit {
+    QualType Base;
+    const TokenSequence *Init;
+    std::shared_ptr<const InjectionSite> Site;
+    SourceRange Range;
+  };
+  llvm::DenseMap<const CXXRecordDecl *, SmallVector<AddedBaseInit, 1>>
+      AddedBaseInits;
 
   llvm::DenseMap<const CXXRecordDecl *, std::unique_ptr<sema::OpenClass>>
       Open;

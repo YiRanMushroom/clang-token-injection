@@ -296,6 +296,27 @@ public:
   virtual bool annotate(Decl *Entity, ReflectionValue Value,
                         bool AllowDuplicates, SourceRange Site) = 0;
 
+  enum class AddBaseResult {
+    Added,
+    /// The class is not open (being defined, not yet complete): no
+    /// diagnostic.
+    NotOpen,
+    /// Sema diagnosed the base.
+    Failed
+  };
+
+  /// add_base: appends the direct base \p Base (a complete class type that
+  /// is not the class, not final and not yet a direct base: the caller
+  /// checked) with access \p Access to the class \p RD, which is being
+  /// defined, and gives its index in \p Index. \p Init (null or empty for
+  /// none) is the initializer that the user-provided constructors of \p RD
+  /// that do not name the base use. \p Site is the call of the <meta>
+  /// function. Undone if the evaluation fails.
+  virtual AddBaseResult addBase(CXXRecordDecl *RD, QualType Base,
+                                AccessSpecifier Access, bool Virtual,
+                                const TokenSequence *Init, SourceRange Site,
+                                unsigned &Index) = 0;
+
   ///@}
 
   /// \name Frames of nested evaluations
