@@ -120,6 +120,25 @@ public:
     return ClassFinalDump.get();
   }
 
+  /// \name Symbol names of added members (SemaAddedMembers.cpp)
+  ///
+  /// T4-HASH (IMPLEMENTATION_NOTES of the GCC fork, "Symbol names of added
+  /// members"): a member that metaprogramming adds to a class attached to the
+  /// global module keeps its external linkage, but its name carries the ABI
+  /// tag "inj" + 16 hex digits, a hash of the tokens of the added
+  /// member-declaration.
+  ///@{
+
+  /// The member-declaration with the tokens \p Toks as written (the pristine
+  /// injected tokens) was added to \p Class and declared \p Decls: tags
+  /// what carries the content tag.
+  void onAddedMemberDeclaration(CXXRecordDecl *Class, ArrayRef<Decl *> Decls,
+                                ArrayRef<Token> Toks);
+  /// The content tag of the member-declaration \p Toks ("inj" and the FNV-1a
+  /// 64 hash of the canonical spellings of the tokens joined by spaces).
+  std::string computeAddedMemberTag(ArrayRef<Token> Toks);
+  ///@}
+
   /// Test hooks: lexes the contents of the string literal \p Arg in place, so
   /// that the tokens have the locations of their characters in the source.
   /// Diagnoses at \p Loc and returns false if \p Arg is not a string literal

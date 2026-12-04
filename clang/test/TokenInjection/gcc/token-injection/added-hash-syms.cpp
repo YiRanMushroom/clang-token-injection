@@ -1,9 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/added-hash-syms.C by dg2lit.py
-// DG2LIT-MANUAL: dg-do selector "target { c++26 && x86_64-*-linux* }"
-// DG2LIT-MANUAL: dg-final scan-assembler (dump/assembler scan)
+// REQUIRES: target={{x86_64-.*-linux.*}}
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -O0 -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// expected-no-diagnostics
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -O0 -fno-inline -S -o - %s | FileCheck %s
 // Symbol names of added members: what carries the content tag ("inj" and
 // 16 hex digits, an ABI tag) and what does not.  Tagged: non-virtual
 // member functions (also static ones, operators, conversion functions),
@@ -89,3 +87,26 @@ use ()
 // The members are external as before: COMDAT or global, never local.
 // dg2lit: was { dg-final { scan-assembler "\\.weak\[ \t\]+_ZNK1S14added_at_braceB19inj" } }
 // dg2lit: was { dg-final { scan-assembler "\\.globl\[ \t\]+_ZN1S9added_sdmB19inj" } }
+
+// The tags GCC computes for these tokens.
+// CHECK-DAG: _ZNK1S14added_at_braceB19inj95f19ae5f0d1a25eEv:
+// CHECK-DAG: _ZN1S12added_staticB19injf82635bbdf0ef95bEv:
+// CHECK-DAG: _ZNK1S10added_tmplB19inj902165fd4f6aeedbIiEET_S1_:
+// CHECK-DAG: _ZNK1ScvlB19inja54ad55982618724Ev:
+// CHECK-DAG: _ZNK1SeqB19inj383cd524ec8bf7a5Ei:
+// CHECK-DAG: _Z12added_friendB19injef95ae682b5c5fbbRK1S:
+// CHECK-DAG: _Z15declared_friendRK1S:
+// CHECK-DAG: _ZN1S9added_sdmB19inj9a1428e52cfd8da0E:
+// CHECK-DAG: _ZN1S16added_inline_sdmB19inj9d9896d9052b7db5E:
+// CHECK-DAG: _ZNK1S6NestedB19inj2b46abc23a4930d09nested_fnEv:
+// CHECK-DAG: _ZTVN1S6NestedB19inj2b46abc23a4930d0E:
+// CHECK-DAG: _ZTIN1S6NestedB19inj2b46abc23a4930d0E:
+// CHECK-DAG: _Z10use_nestedN1S6NestedB19inj2b46abc23a4930d0E:
+// CHECK-DAG: _Z8use_enumN1S1EB19injd7f0b5301d6c140cE:
+// CHECK-DAG: _ZNK1S11user_taggedB19injdd647547d558bf20B4userEv:
+// CHECK-DAG: _ZNK1S7writtenEv:
+// CHECK-DAG: _ZNK1S13added_virtualEv:
+// CHECK-DAG: _ZNK1S2ovEv:
+// CHECK-DAG: _ZN1SC2Ei:
+// CHECK-DAG: .weak{{[ 	]+}}_ZNK1S14added_at_braceB19inj
+// CHECK-DAG: .globl{{[ 	]+}}_ZN1S9added_sdmB19inj

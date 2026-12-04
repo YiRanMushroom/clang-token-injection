@@ -570,6 +570,21 @@ static NumericLiteral analyzeNumericLiteral(const ASTContext &C,
   return L;
 }
 
+bool TokenSequence::getNumericLiteralValue(const ASTContext &C,
+                                           StringRef Spelling, QualType &Type,
+                                           APValue &Value) {
+  NumericLiteral L = analyzeNumericLiteral(C, Spelling);
+  if (!L.Valid)
+    return false;
+  Type = L.Type;
+  if (L.IsFloat)
+    Value = APValue(*L.Float);
+  else
+    Value = APValue(llvm::APSInt(L.Int.zextOrTrunc(C.getIntWidth(L.Type)),
+                                 L.Type->isUnsignedIntegerType()));
+  return true;
+}
+
 /// The suffix GCC prints for a literal of type \p T.
 static StringRef literalSuffix(const ASTContext &C, QualType T) {
   T = C.getCanonicalType(T);

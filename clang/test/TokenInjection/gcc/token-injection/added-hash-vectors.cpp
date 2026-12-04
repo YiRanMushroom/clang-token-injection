@@ -1,8 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/added-hash-vectors.C by dg2lit.py
-// DG2LIT-MANUAL: dg-final scan-assembler (dump/assembler scan)
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -O0 -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// expected-no-diagnostics
+// REQUIRES: target={{x86_64-.*-linux.*}}
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -O0 -S -o - %s | FileCheck %s
 // Symbol names of added members: the test vectors of the specification in
 // IMPLEMENTATION_NOTES ("Symbol names of added members"), for the Clang
 // port.  The tags depend only on the tokens of each member-declaration:
@@ -55,3 +54,11 @@ use (V &v, W &w)
 // dg2lit: was { dg-final { scan-assembler "_ZNK1V1hB19inj7d9180c260564f81Ebb:" } }
 // dg2lit: was { dg-final { scan-assembler "_ZNK1W1fB19inj2f47f25a6c8ab8c2Ev:" } }
 // dg2lit: was { dg-final { scan-assembler "_ZNK1V1kB19injf6ec1b676d17fa39Ev:" } }
+
+// CHECK-DAG: _ZNK1V1fB19inj2f47f25a6c8ab8c2Ev:
+// CHECK-DAG: _ZN1V7counterB19inj81b0559f14bc37b6E:
+// CHECK-DAG: _ZNK1V1hB19inj7d9180c260564f81Ebb:
+// CHECK-DAG: _ZNK1W1fB19inj2f47f25a6c8ab8c2Ev:
+// CHECK-DAG: _ZNK1V1kB19injf6ec1b676d17fa39Ev:
+// GCC: the long double literal as its x86 80-bit pattern.
+// CHECK-DAG: _ZNK1V2ldB19inj0d9e4e52f3ce7666Ev:

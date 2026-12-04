@@ -515,6 +515,30 @@ public:
     Decl *TagDecl;
   };
 
+  /// One member-declaration of the class \p TagDecl
+  /// (ParseCXXClassMemberDeclarationWithPragmas), for the symbol names of
+  /// added members (T4-HASH, IMPLEMENTATION_NOTES "Symbol names of added
+  /// members"): a member-declaration is added if its first token comes from
+  /// injected tokens (a token sequence, a macro expansion) other than those
+  /// the class is defined in. finish() hands what an added one declared and
+  /// its tokens as written to Sema
+  /// (SemaTokenInjection::onAddedMemberDeclaration).
+  class MemberDeclarationScope {
+  public:
+    MemberDeclarationScope(TokenInjectionParser &TIP, Decl *TagDecl);
+    MemberDeclarationScope(const MemberDeclarationScope &) = delete;
+    MemberDeclarationScope &operator=(const MemberDeclarationScope &) = delete;
+    /// The member-declaration ended, having declared \p G.
+    void finish(DeclGroupRef G);
+
+  private:
+    TokenInjectionParser &TIP;
+    /// The class, if the member-declaration is added.
+    CXXRecordDecl *Class = nullptr;
+    /// Its first token.
+    SourceLocation First;
+  };
+
   /// Registers that a postfix-expression may start at the current token: in
   /// ParseCastExpression (after the macro calls at its start are spliced),
   /// and where a postfix-expression starts inside one without a
@@ -727,6 +751,25 @@ private:
   /// (GCC). False if they cannot be found (ParseMacroCall.cpp).
   bool getReceiverTokens(SourceLocation Start, SourceLocation Op,
                          SmallVectorImpl<Token> &Out) const;
+  /// The tokens as written from the token at \p First to the token at
+  /// \p Last, both included, in the layers getReceiverTokens walks (the
+  /// pristine injected tokens: entity and value tokens as such, before they
+  /// are materialized). False if they cannot be found.
+  bool getWrittenTokens(SourceLocation First, SourceLocation Last,
+                        SmallVectorImpl<Token> &Out) const;
+  /// The walk of getReceiverTokens and getWrittenTokens: from \p Start up to
+  /// \p Stop, which is included if \p Inclusive.
+  bool collectLayerTokens(SourceLocation Start, SourceLocation Stop,
+                          bool Inclusive, SmallVectorImpl<Token> &Out) const;
+  /// \p In with each entity token in the form the parser reads it
+  /// (prepareInjectedTokens): a type name alone (an implied 'typename'
+  /// before it dropped), anything else as '[: r :]' after the keyword it
+  /// implies; the entity token itself is kept. GCC hashes added members in
+  /// this form.
+  void shapeEntityTokens(ArrayRef<Token> In, SmallVectorImpl<Token> &Out);
+  /// The latest entry of InjectedLog with a token at \p Loc, if any: which
+  /// injected token sequence the token comes from.
+  std::optional<unsigned> getInjectedEntry(SourceLocation Loc) const;
   /// The entity token of the logged injected tokens at the location of
   /// \p Tok, a token the parser reads, if there is one: \p Tok is then part
   /// of its materialization (materializeBoundTokens) (ParseMacroCall.cpp).
@@ -872,6 +915,11 @@ private:
   ///@{
   /// Whether PostfixStartScope and trySpliceReceiverCall() are active.
   const bool ReceiverSitesActive = receiverSitesActive(P.getLangOpts());
+  /// Whether InjectedLog is kept: for receivers, and for the content tags
+  /// of added members (MemberDeclarationScope), which hash the pristine
+  /// tokens.
+  const bool LogInjected =
+      ReceiverSitesActive || P.getLangOpts().TokenInjection;
   /// The innermost registered postfix-expression start, if any.
   PostfixStartScope *InnermostPostfixStart = nullptr;
   /// The start of the last cast-expression whose parse has ended.

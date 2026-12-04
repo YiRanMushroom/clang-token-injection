@@ -219,6 +219,12 @@ public:
   /// \p Spelling is not a valid integer or floating literal.
   static std::string getNumericLiteralKey(StringRef Spelling);
 
+  /// The value and type ([lex.icon], [lex.fcon]) of the integer or floating
+  /// literal spelled \p Spelling; false for a user-defined literal, an
+  /// extended floating type or an integer no standard type holds.
+  static bool getNumericLiteralValue(const ASTContext &C, StringRef Spelling,
+                                     QualType &Type, APValue &Value);
+
   /// The spelling of \p Tok without a SourceManager: identifiers and keywords
   /// by their IdentifierInfo, literals by their literal data, punctuators by
   /// their kind (a digraph prints as its primary spelling); empty for an
