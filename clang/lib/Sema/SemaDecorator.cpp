@@ -32,6 +32,7 @@
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/TokenInjectionHandler.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/SaveAndRestore.h"
 
 using namespace clang;
@@ -251,6 +252,8 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx) {
   if (!A)
     return;
   Decl *Entity = decoratedEntity(D);
+  Running.push_back(D->getCanonicalDecl());
+  llvm::scope_exit PopRunning([&] { Running.pop_back(); });
   // The decorator macros are expanded first, in the order written, and what
   // they queued is applied; then the decorators run, those of an expansion
   // in place of its macro (GCC cp_decorators_expand_macros).
@@ -802,6 +805,38 @@ void SemaDecorator::parseOutside(const TokenSequence *Seq, DeclContext *NS,
   IC.Owner = Decl::castFromDeclContext(NS);
   InjectedResult R;
   H->ParseInjected(InjectedPosition::DeclarationSeq, Toks, IC, R);
+}
+
+bool SemaDecorator::isOpen(const Decl *D) const {
+  if (const auto *TD = dyn_cast<TemplateDecl>(D))
+    D = TD->getTemplatedDecl();
+  if (!D)
+    return false;
+  if (const auto *RD = dyn_cast<RecordDecl>(D))
+    return RD->isBeingDefined() && !RD->isCompleteDefinition();
+  bool Decorating = llvm::is_contained(Running, D->getCanonicalDecl());
+  const auto *Parent = dyn_cast<CXXRecordDecl>(D->getDeclContext());
+  bool InOpenClass = Parent && Parent->isBeingDefined();
+  if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
+    if (FD->isDeleted() || FD->isDefaulted() || FD->isImplicit() ||
+        FD->getBuiltinID())
+      return false;
+    for (const FunctionDecl *R : FD->redecls())
+      if (R->doesThisDeclarationHaveABody())
+        return false;
+    return FD->willHaveBody() || InOpenClass || Decorating;
+  }
+  if (const auto *FD = dyn_cast<FieldDecl>(D)) {
+    if (FD->getInClassInitializer())
+      return false;
+    return InOpenClass || Decorating;
+  }
+  if (const auto *VD = dyn_cast<VarDecl>(D)) {
+    if (isa<ParmVarDecl>(VD) || VD->getAnyInitializer())
+      return false;
+    return InOpenClass || Decorating;
+  }
+  return false;
 }
 
 bool SemaDecorator::generatedDepthOk(const TokenSequence *Seq,

@@ -27,6 +27,7 @@
 
 #include "MetaEval.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/MetaSema.h"
@@ -1132,6 +1133,34 @@ static bool evaluateEdit(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   return true;
 }
 
+/// __builtin_ti_edit_query(op, ...): 0 (r): is_open(r).
+static bool evaluateEditQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                              APValue &Result) {
+  int64_t Op = Args[0].getInt().getSExtValue();
+  if (Op != 0)
+    return failBadOperation(Ctx, Op);
+  const APValue &V = Args[1].getValue();
+  const Decl *D = nullptr;
+  if (V.isReflection()) {
+    const ReflectionValue &R = V.getReflection();
+    if (R.isType())
+      D = R.castAsType().getCanonicalType()->getAsCXXRecordDecl();
+    else if (R.isDeclaration())
+      D = R.castAsDeclaration();
+    else if (R.isTemplate())
+      D = R.castAsTemplate().getAsTemplateDecl();
+  }
+  bool Open = false;
+  if (D) {
+    MetaSema *MS = Ctx.requireMetaSema();
+    if (!MS)
+      return false;
+    Open = MS->isOpenEntity(D);
+  }
+  Result = Ctx.makeBool(Open);
+  return true;
+}
+
 /// __builtin_ti_macro_query(op): a property of the innermost macro call whose
 /// expansion is being evaluated.
 static bool evaluateMacroQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
@@ -1178,6 +1207,8 @@ bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateMacroQuery(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_edit:
     return evaluateEdit(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_edit_query:
+    return evaluateEditQuery(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_native:
   case Builtin::BI__builtin_ti_native_query:
     return evaluateNative(BuiltinID, Ctx, Args, Result);

@@ -54,6 +54,12 @@ consteval void annotate(info __entity, info __value,
 /// clang/lib/AST/Meta/MetaTokens.cpp (__builtin_ti_edit).
 consteval void remove(info __r) { __builtin_ti_edit(3, __r); }
 
+/// Whether the entity __r reflects may still be changed by its own
+/// decorators: a class being defined; a function without a body, a variable
+/// or data member without an initializer, while its decorators run or its
+/// class is being defined. Allowed in any constant evaluation.
+consteval bool is_open(info __r) { return __builtin_ti_edit_query(0, __r) != 0; }
+
 } // namespace meta
 } // namespace std
 #endif // defined(__cpp_impl_token_injection)
