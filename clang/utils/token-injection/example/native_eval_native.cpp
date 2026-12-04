@@ -9,9 +9,10 @@
 //
 //===----------------------------------------------------------------------===//
 
-// The native implementations of native_eval.cpp, built by this compiler as
-// the library native_eval_lib: the same qualified names, the wire types of
-// the shared header geo.hpp.
+// The native implementations of native_eval.cpp, built by this compiler
+// (-fnative-source=, which defines TOKEN_INJECTION_RUNTIME, or as the
+// prebuilt library native_eval_lib): the same qualified names, the wire
+// types of the shared header geo.hpp.
 #ifndef TOKEN_INJECTION_RUNTIME
 #define TOKEN_INJECTION_RUNTIME
 #endif

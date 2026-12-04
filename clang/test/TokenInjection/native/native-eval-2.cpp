@@ -1,16 +1,15 @@
 // Wire types that cannot be changed (gtl::wire<T>, gtl::implement_wire<T>!(),
 // std::pair / std::optional), NAT-EVAL, after the GCC fork's
-// g++.dg/modules/native-eval-2.h, _a.C, _b.C: lib.cpp is the native library,
+// g++.dg/modules/native-eval-2.h, _a.C, _b.C: lib.cpp is the native library
+// (built by the compiler itself from source, -fnative-source=),
 // main.cpp calls it at compile time; the types are in native-eval-2.h.
 
-// REQUIRES: system-linux, cxx-stdlib-run
+// REQUIRES: system-linux, cxx-stdlib
 // RUN: rm -rf %t && split-file %s %t
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection \
-// RUN:   -Xclang -fmetaclass -Xclang -ftoken-reflections -fproc-macro -shared -fPIC \
-// RUN:   -o %t/libnev2.so %t/lib.cpp
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection \
 // RUN:   -Xclang -fmetaclass -Xclang -ftoken-reflections -fproc-macro \
-// RUN:   -Xclang -fnative-macro-lib=%t/libnev2.so -fsyntax-only \
+// RUN:   -fnative-source=%t/lib.cpp -fnative-source-options=-fproc-macro \
+// RUN:   -fnative-cache=%t/cache -fsyntax-only \
 // RUN:   -Xclang -verify %t/main.cpp
 
 //--- native-eval-2.h
