@@ -18,6 +18,7 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/StmtTokenInjection.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/SourceManager.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/Sema.h"
@@ -59,6 +60,16 @@ InjectionSite InjectionSite::capture(Scope *S, DeclContext *Context,
       if (auto *ND = dyn_cast<NamedDecl>(D))
         if (ND->getDeclName())
           F.Decls.push_back(ND);
+    // Scope::decls() is unordered: declaration order, so that the bindings
+    // of a placeholder (its dump, its serialization) are deterministic.
+    if (!F.Decls.empty()) {
+      SourceManager &SM = F.Decls.front()->getASTContext().getSourceManager();
+      llvm::stable_sort(F.Decls,
+                        [&](const NamedDecl *A, const NamedDecl *B) -> bool {
+                          return SM.isBeforeInTranslationUnit(
+                              A->getLocation(), B->getLocation());
+                        });
+    }
     if (S->isFunctionScope())
       InsideFunction = false;
     if (!F.Decls.empty() || F.Flags)

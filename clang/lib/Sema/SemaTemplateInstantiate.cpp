@@ -511,8 +511,16 @@ bool isMemberWrittenInInstantiation(const Decl *Member, const Decl *Parent) {
   if (const auto *VTSD = dyn_cast<VarTemplateSpecializationDecl>(Member))
     return !VTSD->getSpecializedTemplate()->getInstantiatedFromMemberTemplate();
   if (const auto *RD = dyn_cast<CXXRecordDecl>(Member)) {
-    if (isa<ClassTemplateSpecializationDecl>(RD))
-      return false;
+    if (const auto *CTSD = dyn_cast<ClassTemplateSpecializationDecl>(RD)) {
+      // A specialization of a member class template: the template, or the
+      // partial specialization it was instantiated from, decides.
+      if (const auto *Partial =
+              dyn_cast<ClassTemplatePartialSpecializationDecl *>(
+                  CTSD->getSpecializedTemplateOrPartial()))
+        return !Partial->getInstantiatedFromMember();
+      return !CTSD->getSpecializedTemplate()
+                  ->getInstantiatedFromMemberTemplate();
+    }
     if (const ClassTemplateDecl *CTD = RD->getDescribedClassTemplate())
       return !CTD->getInstantiatedFromMemberTemplate();
     return !RD->getInstantiatedFromMemberClass();

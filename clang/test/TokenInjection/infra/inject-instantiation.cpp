@@ -180,7 +180,7 @@ template <class T> void tmplDump(T t) {
 }
 // CHECK: FunctionTemplateDecl {{.*}} tmplDump
 // CHECK: InjectedTokensStmt {{.*}} statements
-// CHECK-SAME: template-parameter TemplateTypeParm {{.*}} 'T'
+// CHECK-SAME: template-parameter TemplateTypeParm 0x{{[0-9a-f]+}} 'T'
 // CHECK-SAME: local ParmVar {{.*}} 't'
 // CHECK-SAME: local Var {{.*}} 'local'
 // CHECK-NEXT: DeclStmt
