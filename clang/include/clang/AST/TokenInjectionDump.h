@@ -78,6 +78,11 @@ public:
   void record(unsigned Level, llvm::StringRef Kind, llvm::StringRef Name,
               llvm::StringRef Target, SourceLocation Loc,
               llvm::StringRef Extra, const TokenSequence *Toks);
+  /// Likewise, with the text \p Text (if not empty) in place of tokens, one
+  /// "| " line per line of it (what add_base did, say).
+  void recordText(unsigned Level, llvm::StringRef Kind, llvm::StringRef Name,
+                  llvm::StringRef Target, SourceLocation Loc,
+                  llvm::StringRef Extra, llvm::StringRef Text);
 
   /// The name of the metafunction responsible for an event of a builtin
   /// called by \p Caller (null: from a consteval block itself).
@@ -91,6 +96,12 @@ public:
 private:
   TokenInjectionDump(ASTContext &C, std::unique_ptr<llvm::raw_ostream> Owned,
                      llvm::raw_ostream *OS);
+  /// The first line of a record (record, recordText).
+  void writeHeader(unsigned Level, llvm::StringRef Kind, llvm::StringRef Name,
+                   llvm::StringRef Target, SourceLocation Loc,
+                   llvm::StringRef Extra);
+  /// The lines of \p Text, each as "| " and the line, below a record.
+  void writeLines(unsigned Level, llvm::StringRef Text);
 
   ASTContext &Ctx;
   std::unique_ptr<llvm::raw_ostream> Owned;
