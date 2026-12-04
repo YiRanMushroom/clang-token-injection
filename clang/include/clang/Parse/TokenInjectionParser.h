@@ -426,6 +426,9 @@ public:
     /// it, to find what the declaration added.
     DeclContext *Context = nullptr;
     Decl *LastBefore = nullptr;
+    /// The number of using-directives of the current scope before the
+    /// declaration (at block scope they are not in the context).
+    unsigned UsingDirectivesBefore = 0;
     /// The second declarator was diagnosed.
     bool DiagnosedSecondDeclarator = false;
     /// The number of errors before the declaration: "must be followed by a
