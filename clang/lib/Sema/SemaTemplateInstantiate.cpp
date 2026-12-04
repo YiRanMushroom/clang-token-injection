@@ -4836,6 +4836,11 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
           continue;
 
         MemberSpecializationInfo *MSInfo = Var->getMemberSpecializationInfo();
+        // A member injected while the specialization was instantiated is not
+        // an instantiation of a member of the template: an explicit
+        // instantiation does not name it (GCC, KNOWN_ISSUES 464).
+        if (!MSInfo && getLangOpts().TokenInjection)
+          continue;
         assert(MSInfo && "No member specialization information?");
         if (MSInfo->getTemplateSpecializationKind()
                                                  == TSK_ExplicitSpecialization)
@@ -4879,6 +4884,9 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
         continue;
 
       MemberSpecializationInfo *MSInfo = Record->getMemberSpecializationInfo();
+      // Injected while the specialization was instantiated (above).
+      if (!MSInfo && getLangOpts().TokenInjection)
+        continue;
       assert(MSInfo && "No member specialization information?");
 
       if (MSInfo->getTemplateSpecializationKind()

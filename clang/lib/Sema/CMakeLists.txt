@@ -32,6 +32,7 @@ add_clang_library(clangSema
   Scope.cpp
   ScopeInfo.cpp
   Sema.cpp
+  SemaAddedMembers.cpp
   SemaAMDGPU.cpp
   SemaARM.cpp
   SemaAVR.cpp
