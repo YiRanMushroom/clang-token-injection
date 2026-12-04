@@ -27,7 +27,7 @@
 
 #define PTR sizeof(void *)
 
-CHECK(version, TIN_API_VERSION == 3);
+CHECK(version, TIN_API_VERSION == 4);
 CHECK(handle, sizeof(tin_handle) == 4);
 CHECK(value_list, TIN_VALUE_LIST == 9);
 CHECK(value_access, TIN_VALUE_ACCESS == 8 && TIN_ACCESS_CURRENT == 2);

@@ -172,6 +172,28 @@ std::string NativeMacroLibraries::symbolName(ASTContext &Ctx,
   return S;
 }
 
+/// The -fnative-macro-lib= paths, separated by commas.
+static std::string commandLineLibraries(const LangOptions &Opts) {
+  return llvm::join(Opts.NativeMacroLibs, ", ");
+}
+
+/// The qualified name whose native consteval entry \p Sym is (<gtl/native.h>:
+/// gtl_consteval__ and the parts of the qualified name joined with __), or
+/// "" if it is not one.
+static std::string constevalEntryName(StringRef Sym) {
+  std::string QName;
+  if (!Sym.consume_front("gtl_consteval__"))
+    return QName;
+  for (size_t I = 0; I != Sym.size(); ++I) {
+    if (Sym[I] == '_' && I + 1 != Sym.size() && Sym[I + 1] == '_') {
+      QName += "::";
+      ++I;
+    } else
+      QName += Sym[I];
+  }
+  return QName;
+}
+
 void *NativeMacroLibraries::findFunction(ASTContext &Ctx,
                                          const FunctionDecl *FD,
                                          StringRef Caller,
@@ -187,7 +209,8 @@ void *NativeMacroLibraries::findFunction(ASTContext &Ctx,
     PP.Diag(Loc, diag::err_native_no_library) << Caller;
   else
     PP.Diag(Loc, diag::err_native_symbol_not_found)
-        << Caller << FD << Sym << CommandLine;
+        << Caller << FD << Sym << CommandLine
+        << commandLineLibraries(PP.getLangOpts());
   return nullptr;
 }
 
@@ -199,6 +222,27 @@ NativeCallResult NativeMacroLibraries::call(ASTContext &Ctx,
                                             SourceLocation Loc,
                                             NativeReflectionQueries *Queries) {
   NativeCallResult Out;
+  // A native consteval function (<gtl/native_eval>) without an
+  // implementation in the loaded libraries: an exception, reported where the
+  // function is called (as GCC).
+  (void)loadCommandLineLibraries(Loc);
+  std::string Sym = symbolName(Ctx, FD);
+  std::string QName = constevalEntryName(Sym);
+  if (!QName.empty() && !Libraries.empty() && !lookup(Sym)) {
+    const LangOptions &Opts = PP.getLangOpts();
+    Out.K = NativeCallResult::Failure;
+    Out.String =
+        QName + ": no native implementation: its entry " + Sym +
+        " is not defined in " +
+        (Opts.NativeMacroLibs.empty()
+             ? std::string("the native macro libraries required by "
+                           "std::meta::require_native_library or imported "
+                           "modules")
+             : "the libraries given with -fnative-macro-lib= (" +
+                   commandLineLibraries(Opts) + ")") +
+        "; define it with @native_consteval_implementation or TIN_CONSTEVAL";
+    return Out;
+  }
   void *P = findFunction(Ctx, FD, "'native_call'", Loc);
   if (!P)
     return Out;

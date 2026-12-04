@@ -212,7 +212,7 @@ def err_native_no_library : Error<
 def err_native_symbol_not_found : Error<
   "%0: %1 (symbol '%2') is not defined in %select{the native macro libraries "
   "required by 'std::meta::require_native_library' or imported modules|"
-  "a library given with '-fnative-macro-lib='}3">;
+  "a library given with '-fnative-macro-lib=' (%4)}3">;
 def err_native_library_module_not_found : Error<
   "module '%0' requires the native macro library '%1' ('%2'), which was not "
   "found">;

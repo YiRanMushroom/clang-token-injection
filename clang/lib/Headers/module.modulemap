@@ -386,10 +386,13 @@ module _Builtin_token_injection [system] {
   }
   explicit module cxx {
     textual header "gtl/native"
+    textual header "gtl/native_eval"
     textual header "gtl/wire"
     textual header "gtl/hash_map"
     textual header "gtl/map"
     textual header "gtl/detail/hash"
+    textual header "gtl/detail/native_consteval"
+    textual header "gtl/detail/wire_access"
   }
   explicit module compat {
     textual header "token_injection_native.h"

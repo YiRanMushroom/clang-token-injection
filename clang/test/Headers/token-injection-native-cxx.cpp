@@ -8,15 +8,17 @@
 // the driver and the host's library.
 // REQUIRES: system-linux
 
-// RUN: %clang -fsyntax-only -std=c++17 -Wall -Wextra -pedantic -Werror -DTOKEN_INJECTION_RUNTIME %s
+// C++17: a one-part qualified name, TIN_WIRE((shape), ...), passes no
+// argument for the '...' of a helper macro of <gtl/wire> (allowed from C++20).
+// RUN: %clang -fsyntax-only -std=c++17 -Wall -Wextra -pedantic -Werror -Wno-variadic-macro-arguments-omitted -DTOKEN_INJECTION_RUNTIME %s
 // RUN: %clang -fsyntax-only -std=c++20 -Wall -Wextra -pedantic -Werror -DTOKEN_INJECTION_RUNTIME %s
 // RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Wall -Wextra -Werror %s
 // RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Wall -Wextra -Werror %s -fexperimental-new-constant-interpreter
 
 #include <gtl/wire>
 
-#define WIRE_CHECK_SHAPE 0xc388751577c8fb1cull
-#define WIRE_CHECK_OUTER 0xd702bdc25fa25730ull
+#define WIRE_CHECK_SHAPE 0x21a183ae36a45033ull
+#define WIRE_CHECK_OUTER 0x8e12207285d230b1ull
 
 enum class color : int { red, green };
 
@@ -27,14 +29,14 @@ struct shape {
   color c;
   double w;
   bool b;
-  TIN_WIRE(shape, name, n, v, c, w, b)
+  TIN_WIRE((shape), name, n, v, c, w, b)
 };
 
 struct outer {
   shape s;
   std::vector<shape> all;
   unsigned long long id;
-  TIN_WIRE(outer, s, all, id)
+  TIN_WIRE((outer), s, all, id)
 };
 
 static_assert(gtl::native::wire::check<std::tuple<int>>("x") != 0, "");
@@ -49,7 +51,7 @@ static_assert(!gtl::native::is_wire<int>::value, "");
 struct with_info {
   gtl::native::wire::info type;
   unsigned u;
-  TIN_WIRE(with_info, type, u)
+  TIN_WIRE((with_info), type, u)
 };
 
 // The C table directly.
