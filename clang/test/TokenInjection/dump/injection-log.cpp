@@ -58,8 +58,8 @@ int use() {
 // CHECK-NEXT:  | P /*entity*/ q = {42 /*value*/};
 
 // queue_injection from a block and from a helper into a namespace; a macro
-// call in the queued tokens is one level deeper; what a macro's evaluation
-// queues comes before the macro's record, one level deeper.
+// call in the queued tokens is one level deeper. (In a macro called in a
+// consteval block, queue_injection is an error, as in GCC.)
 consteval seq one(seq, seq) { return ^^{ 1 }; }
 
 namespace target {}
@@ -87,14 +87,4 @@ struct C {
 // CHECK-NEXT:#9 immediate_injection <consteval-block> at {{.*}}:84:5
 // CHECK-NEXT:  | int imm = 3;
 
-consteval seq queuer(seq, seq) {
-  std::meta::queue_injection(^^target, ^^{ int from_macro; });
-  return ^^{};
-}
-consteval {
-  queuer!();
-}
-// CHECK-NEXT:  #10 queue_injection queuer -> target at {{.*}}:91:3
-// CHECK-NEXT:    | int from_macro;
-// CHECK-NEXT:#11 macro:raw queuer at {{.*}}:95:3
 // CHECK-NOT:{{.}}

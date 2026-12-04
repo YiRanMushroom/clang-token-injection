@@ -106,7 +106,9 @@ void TokenInjectionDump::record(unsigned Level, StringRef Kind,
 }
 
 std::string TokenInjectionDump::metafunctionName(const FunctionDecl *Caller) {
-  if (!Caller)
+  // A consteval block is evaluated as the call of a lambda ([dcl.pre]).
+  const auto *MD = dyn_cast_or_null<CXXMethodDecl>(Caller);
+  if (!Caller || (MD && MD->getParent()->isLambdaForConstevalBlock()))
     return "<consteval-block>";
   return Caller->getQualifiedNameAsString();
 }
