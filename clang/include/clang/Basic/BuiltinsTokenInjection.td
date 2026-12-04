@@ -100,6 +100,9 @@ def TITokenText : TokenInjectionBuiltin<"token_text", "char const*(...)",
 //               namespace t (a class t: from a decorator of t only)
 //    2 (s)      immediate_injection(s): s is parsed now, during the
 //               evaluation, where the consteval block is
+//    3 (s, d)   at_runtime(s, d): the statements s run during dynamic
+//               initialization (parsed at the end of the translation unit);
+//               d: 1 if a sequence equal to an earlier one is queued again
 //===----------------------------------------------------------------------===//
 def TIInject : TokenInjectionBuiltin<"inject", "void(...)",
                                      [NoThrow, CustomTypeChecking]>;

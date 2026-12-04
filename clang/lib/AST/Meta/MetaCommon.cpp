@@ -490,6 +490,10 @@ bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
   if (D->isLocalExternDecl())
     return false;
 
+  // A variable the compiler made (the statements of std::meta::at_runtime).
+  if (isa<VarDecl>(D) && D->isImplicit())
+    return false;
+
   if (isa<NamespaceAliasDecl>(D))
     return true;
 

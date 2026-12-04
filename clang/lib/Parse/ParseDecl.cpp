@@ -2698,7 +2698,7 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
   // tokens they leave.
   SourceLocation InitStart = Tok.getLocation();
   bool DecoratedInit =
-      getLangOpts().Decorators && TokenInjection->onInitializerStart(ThisDecl);
+      TokenInjection && TokenInjection->onInitializerStart(ThisDecl);
   if (DecoratedInit)
     TheInitKind = CurrentInitKind();
 

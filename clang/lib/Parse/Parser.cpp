@@ -705,6 +705,9 @@ bool Parser::ParseTopLevelDecl(DeclGroupPtrTy &Result,
       }
     }
 
+    // The statements queued by std::meta::at_runtime.
+    if (TokenInjection)
+      TokenInjection->emitAtRuntime();
     // Late template parsing can begin.
     Actions.SetLateTemplateParser(LateTemplateParserCallback, this);
     Actions.ActOnEndOfTranslationUnit();
