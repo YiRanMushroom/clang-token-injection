@@ -86,6 +86,34 @@ public:
   /// (-fnative-macro-path=, token injection).
   std::vector<std::string> NativeMacroPaths;
 
+  /// Native sources compiled with this compiler into the native library of
+  /// this translation unit, built at the first native call and cached
+  /// (-fnative-source=, token injection; clang/Sema/NativeBuildCache.h).
+  std::vector<std::string> NativeSources;
+
+  /// Options of the native compiles and the link (-fnative-source-options=,
+  /// joined with spaces).
+  std::vector<std::string> NativeSourceOptions;
+
+  /// The native build cache (-fnative-cache=); empty: the default.
+  std::string NativeCacheDir;
+
+  /// At most this many native compiles at once (-fnative-jobs=); 0: the
+  /// number of processors.
+  unsigned NativeJobs = 0;
+
+  /// Report how native sources are built or found (-fnative-source-verbose).
+  bool NativeSourceVerbose = false;
+
+  /// Options of the driver's command line that native compiles and links get
+  /// too (include and library directories, toolchain, sysroot); part of the
+  /// cache keys.
+  std::vector<std::string> NativeSourcePassThrough;
+
+  /// Diagnostic format options of the driver's command line given to native
+  /// compiles; not part of the cache keys.
+  std::vector<std::string> NativeSourceDiagnosticOptions;
+
   /// Perform extra checks when loading PCM files for mutable file systems.
   bool ModulesCheckRelocated = true;
 

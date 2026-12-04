@@ -10,8 +10,12 @@
 /// one compilation loads (token injection): given by path
 /// (-fnative-macro-lib=) or by name (searched in the -fnative-macro-path=
 /// directories, and for a module's requirement in the directory of the module
-/// file too). Each file is loaded once and never unloaded; symbols are looked
-/// up in load order.
+/// file too), and the library built from the -fnative-source= files
+/// (NativeBuildCache). Each file is loaded once and never unloaded or
+/// replaced; symbols are looked up in load order. Several libraries may
+/// depend on each other (a library linked against another that is loaded
+/// already reuses it); a built library has a content-addressed path, so a
+/// changed one is a new file, never a reload.
 ///
 /// Host independence: libraries are opened only through
 /// llvm::sys::DynamicLibrary, always with a path found here (never a bare
@@ -33,10 +37,13 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/DynamicLibrary.h"
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace clang {
+
+class NativeBuildCache;
 
 class ASTContext;
 class FunctionDecl;
@@ -52,6 +59,7 @@ public:
   };
 
   explicit NativeMacroLibraries(Preprocessor &PP);
+  ~NativeMacroLibraries();
 
   /// The file names a library called \p Name has on the host, in the order
   /// they are probed in each directory: lib<name>.so (ELF), lib<name>.dylib
@@ -64,10 +72,25 @@ public:
   /// a name means the same everywhere).
   static bool isValidName(StringRef Name);
 
-  /// Load the -fnative-macro-lib= libraries, in command-line order, the first
-  /// time this is called. Diagnoses at \p Loc. False if any failed to load
-  /// (also on later calls).
+  /// Load the -fnative-macro-lib= libraries, in command-line order, then the
+  /// library built from the -fnative-source= files (found in or added to the
+  /// native build cache), the first time this is called. Diagnoses at \p Loc.
+  /// False if any failed to load or build (also on later calls).
   bool loadCommandLineLibraries(SourceLocation Loc);
+
+  /// Whether building the -fnative-source= library failed (reported once,
+  /// where it was built; native calls then fail without another error).
+  bool sourceLibraryFailed() const { return SourceLibraryFailed; }
+
+  /// The native build cache of this compilation: the one place that finds
+  /// or builds native objects and libraries from source.
+  NativeBuildCache &buildCache();
+
+  /// Load a library built in the native build cache (by its path); once per
+  /// file, never replacing a loaded one. Diagnoses at \p Loc.
+  bool loadBuiltLibrary(StringRef Path, SourceLocation Loc) {
+    return load(Path, Loc);
+  }
 
   /// Find the library \p Name in the -fnative-macro-path= directories, then
   /// in \p ExtraDirs (an empty one is the current directory), and load it;
@@ -104,7 +127,10 @@ public:
 
   /// The symbol of \p FD in a library: the plain name for extern "C" (so that
   /// a library made by another compiler or language can be used), the
-  /// mangled name of the target ABI otherwise.
+  /// mangled name of the target ABI otherwise. The one symbol name of a
+  /// function, also of each specialization of a function template whether it
+  /// is explicitly instantiated in a native source or generated: nothing
+  /// else forms native symbol names.
   static std::string symbolName(ASTContext &Ctx, const FunctionDecl *FD);
 
   /// Load the command-line libraries (each that cannot be loaded is an
@@ -136,6 +162,10 @@ private:
   std::vector<std::string> RequiredByTU;
   enum class CommandLineState { NotLoaded, Loaded, Failed };
   CommandLineState CommandLine = CommandLineState::NotLoaded;
+  /// The library built from -fnative-source= (empty: none).
+  std::string SourceLibrary;
+  bool SourceLibraryFailed = false;
+  std::unique_ptr<NativeBuildCache> BuildCache;
 };
 
 } // namespace clang
