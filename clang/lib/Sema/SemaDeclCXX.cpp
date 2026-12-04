@@ -2311,6 +2311,11 @@ CheckConstexprFunctionStmt(Sema &SemaRef, const FunctionDecl *Dcl, Stmt *S,
     //   - null statements,
     return true;
 
+  case Stmt::InjectedTokensStmtClass:
+    // Token injection (T3-INST): in a template, a consteval block and the
+    // statements it injects at instantiation, which are checked there.
+    return true;
+
   case Stmt::DeclStmtClass: {
     auto *DS = cast<DeclStmt>(S);
 
