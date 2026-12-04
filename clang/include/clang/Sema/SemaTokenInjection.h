@@ -16,6 +16,7 @@
 #define LLVM_CLANG_SEMA_SEMATOKENINJECTION_H
 
 #include "clang/AST/TemplateBase.h"
+#include "clang/Basic/OptionalUnsigned.h"
 #include "clang/Basic/OperatorKinds.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
@@ -47,8 +48,10 @@ class VarDecl;
 class CXXScopeSpec;
 class Decl;
 class Declarator;
+class LocalInstantiationScope;
 class LookupResult;
 class OverloadCandidateSet;
+class TemplateArgumentListInfo;
 class NamedDecl;
 class Expr;
 class FunctionDecl;
@@ -173,8 +176,8 @@ public:
   struct MacroReceiver {
     /// The tokens of the postfix-expression obj as written.
     ArrayRef<Token> Tokens;
-    /// The parsed object, for the friend macros of its class; null if it is
-    /// type-dependent.
+    /// The parsed object, for the friend macros of its class (ActOnMacroCall
+    /// waits if it is type-dependent and not known).
     Expr *Object = nullptr;
     bool IsArrow = false;
   };
@@ -528,15 +531,73 @@ public:
   /// T3-DEPMAC: the expression that waits for the instantiation as the
   /// tokens \p Tokens (a macro call that depends on a template parameter,
   /// as written at \p Range), parsed with the names of \p Site visible.
+  /// \p Operands: the receiver and arguments as parsed (they make it name
+  /// the packs they name).
   ExprResult BuildInjectedTokensExpr(const InjectionSite &Site,
                                      const TokenSequence *Tokens,
-                                     SourceRange Range);
+                                     SourceRange Range,
+                                     ArrayRef<Expr *> Operands = {});
 
-  /// Instantiates the expression \p E in Sema's current context: parses its
-  /// tokens as one expression with the names of \p Site, the instantiated
-  /// site of its placeholder.
-  ExprResult InstantiateInjectedTokensExpr(InjectedTokensExpr *E,
-                                           const InjectionSite &Site);
+  ///@}
+
+  /// \name Template code parsed at an instantiation (T3-DEPMAC,
+  /// SemaTokenInjectionHandler.cpp)
+  /// The tokens of a deferred region (the rest of a block from a statement
+  /// with a macro call) and of a waiting macro call (InjectedTokensExpr) are
+  /// parsed at each instantiation as code of the template, where they stand
+  /// (GCC round 3, "the part of a block that waits is template code"): in
+  /// the context of the pattern, with the names it recorded (function
+  /// parameter packs included) and its template parameters in scope. The
+  /// instantiator then substitutes what was parsed, as any template code:
+  /// a pack expansion in the tokens expands, a discarded branch of
+  /// 'if constexpr' is not instantiated. Macro calls in the tokens are not
+  /// deferred again; one that depends on a template parameter is decided
+  /// with the arguments of the instantiation (substituteKnown), and waits
+  /// for the substitution (an InjectedTokensExpr) where they do not decide
+  /// it (an element of a pack, a local not yet instantiated).
+  ///@{
+
+  /// Parses the tokens of the placeholder \p S (InjectedTokensForm::
+  /// Statements) as statements of the template at \p Site (in the context
+  /// of the pattern, with the names of the pattern); appends them to
+  /// \p Stmts. \p Args: the arguments of the instantiation (Sema's current
+  /// context).
+  void ParseTemplateCodeAtInstantiation(
+      const InjectedTokensStmt *S, const InjectionSite &Site,
+      const MultiLevelTemplateArgumentList &Args,
+      SmallVectorImpl<Stmt *> &Stmts);
+  /// Parses the tokens of \p E as one expression of the template.
+  ExprResult
+  ParseTemplateCodeAtInstantiation(const InjectedTokensExpr *E,
+                                   const InjectionSite &Site,
+                                   const MultiLevelTemplateArgumentList &Args);
+
+  /// Whether template code is being parsed at an instantiation, in Sema's
+  /// current context (no other parse or instantiation has intervened).
+  bool isParsingTemplateCode() const;
+
+  /// The expression \p E of the template code being parsed, substituted
+  /// with the known arguments (unevaluated; errors are not reported). Null
+  /// if no template code is parsed, if \p E names a pack whose element is
+  /// not known or a local that is not instantiated yet, if the substitution
+  /// fails, or if the result is still type-dependent.
+  Expr *substituteKnown(Expr *E);
+  /// The arguments \p Exprs of a call, substituted (a pack expansion among
+  /// them gives one argument per element). False as for substituteKnown.
+  bool substituteKnown(ArrayRef<Expr *> Exprs, SmallVectorImpl<Expr *> &Out);
+  /// The nested-name-specifier \p SS, substituted in place. False (\p SS
+  /// unchanged) if it is not known.
+  bool substituteKnown(CXXScopeSpec &SS);
+  /// The template arguments \p In, substituted into \p Out.
+  bool substituteKnown(const TemplateArgumentListInfo &In,
+                       TemplateArgumentListInfo &Out);
+  /// The splice \p Splice with its operand substituted; null if not known.
+  SpliceSpecifier *substituteKnown(const SpliceSpecifier *Splice);
+  /// Whether \p SS \p II, with \p SS dependent, names a type in the known
+  /// scope: the name is then taken as if 'typename' had been written (GCC
+  /// cp_parser_lookup_name in a region; Sema::getTypeName).
+  bool isKnownTypeName(const CXXScopeSpec &SS, const IdentifierInfo &II,
+                       SourceLocation NameLoc);
 
   ///@}
 
@@ -617,6 +678,32 @@ private:
   std::unique_ptr<TokenInjectionDump> ClassFinalDump;
   /// The innermost instantiation scope (T3-INST).
   InstantiationScope *InnermostInstantiation = nullptr;
+  /// Template code parsed at an instantiation (T3-DEPMAC).
+  struct TemplateCodeParse {
+    const MultiLevelTemplateArgumentList *Args;
+    /// Sema's context while the tokens are parsed (in the pattern) and at
+    /// the instantiation.
+    DeclContext *Pattern;
+    DeclContext *Instantiation;
+    /// The local instantiation scope and the pack element being
+    /// substituted at the instantiation.
+    LocalInstantiationScope *Locals;
+    UnsignedOrNone PackIndex;
+    /// The type of this at the instantiation, if set apart from the
+    /// context (a default member initializer).
+    QualType ThisType;
+    TemplateCodeParse *Prev;
+  };
+  TemplateCodeParse *InnermostTemplateCode = nullptr;
+  /// Parses \p S as template code, as one expression if \p E is not null.
+  ExprResult parseTemplateCode(const InjectedTokensStmt *S,
+                               const InjectedTokensExpr *E,
+                               const InjectionSite &Site,
+                               const MultiLevelTemplateArgumentList &Args,
+                               SmallVectorImpl<Stmt *> &Stmts);
+  /// Runs \p Subst with Sema's state at the instantiation (unevaluated,
+  /// errors trapped); false if it failed or reported an error.
+  bool withKnownArguments(llvm::function_ref<bool()> Subst);
   /// The bindings of non-type template parameters and their arguments.
   llvm::DenseMap<const NamedDecl *, TemplateArgument> BoundParameters;
   /// Marked declarations whose initializer is being parsed, with the scope

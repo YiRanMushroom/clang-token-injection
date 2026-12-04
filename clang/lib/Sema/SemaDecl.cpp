@@ -319,7 +319,10 @@ ParsedType Sema::getTypeName(const IdentifierInfo &II, SourceLocation NameLoc,
         // In C++2a, in several contexts a 'typename' is not required. Also
         // allow this as an extension.
         if (IsImplicitTypename) {
-          if (AllowImplicitTypename == ImplicitTypenameContext::No)
+          // Template code parsed at an instantiation: a name that denotes a
+          // type in the known scope is one (T3-DEPMAC).
+          if (AllowImplicitTypename == ImplicitTypenameContext::No &&
+              !TokenInjection().isKnownTypeName(*SS, II, NameLoc))
             return nullptr;
           SourceLocation QualifiedLoc = SS->getRange().getBegin();
           // FIXME: Defer the diagnostic after we build the type and use it.

@@ -74,14 +74,29 @@ StringRef InjectedTokensStmt::getFormName(InjectedTokensForm F) {
 //===----------------------------------------------------------------------===//
 
 InjectedTokensExpr *InjectedTokensExpr::Create(const ASTContext &C,
-                                               InjectedTokensStmt *Placeholder) {
+                                               InjectedTokensStmt *Placeholder,
+                                               ArrayRef<Expr *> Operands) {
   assert(Placeholder->getForm() == InjectedTokensForm::Expression &&
          "the placeholder of an expression");
-  return new (C) InjectedTokensExpr(C.DependentTy, Placeholder);
+  void *Mem = C.Allocate(totalSizeToAlloc<Stmt *>(1 + Operands.size()),
+                         alignof(InjectedTokensExpr));
+  auto *E = new (Mem) InjectedTokensExpr(C.DependentTy, Operands.size());
+  Stmt **Children = E->getTrailingObjects();
+  Children[0] = Placeholder;
+  ExprDependence D = ExprDependence::TypeValueInstantiation;
+  for (unsigned I = 0; I != Operands.size(); ++I) {
+    Children[1 + I] = Operands[I];
+    D |= Operands[I]->getDependence();
+  }
+  E->setDependence(D);
+  return E;
 }
 
-InjectedTokensExpr *InjectedTokensExpr::CreateEmpty(const ASTContext &C) {
-  return new (C) InjectedTokensExpr(EmptyShell());
+InjectedTokensExpr *InjectedTokensExpr::CreateEmpty(const ASTContext &C,
+                                                    unsigned NumOperands) {
+  void *Mem = C.Allocate(totalSizeToAlloc<Stmt *>(1 + NumOperands),
+                         alignof(InjectedTokensExpr));
+  return new (Mem) InjectedTokensExpr(EmptyShell(), NumOperands);
 }
 
 StringRef

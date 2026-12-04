@@ -190,28 +190,42 @@ public:
 /// as written) holds the tokens and the names visible at the call;
 /// template instantiation parses the tokens as one expression there and
 /// replaces the node by the result. The node is type- and value-dependent.
-class InjectedTokensExpr final : public Expr {
+class InjectedTokensExpr final
+    : public Expr,
+      private llvm::TrailingObjects<InjectedTokensExpr, Stmt *> {
   friend class ASTStmtReader;
   friend class ASTStmtWriter;
+  friend TrailingObjects;
 
-  Stmt *Placeholder = nullptr;
+  /// The trailing objects: the placeholder, then the operands.
+  unsigned NumOperands;
 
-  InjectedTokensExpr(QualType Ty, InjectedTokensStmt *Placeholder)
+  InjectedTokensExpr(QualType Ty, unsigned NumOperands)
       : Expr(InjectedTokensExprClass, Ty, VK_PRValue, OK_Ordinary),
-        Placeholder(Placeholder) {
-    setDependence(ExprDependence::TypeValueInstantiation);
-  }
-  explicit InjectedTokensExpr(EmptyShell Empty)
-      : Expr(InjectedTokensExprClass, Empty) {}
+        NumOperands(NumOperands) {}
+  InjectedTokensExpr(EmptyShell Empty, unsigned NumOperands)
+      : Expr(InjectedTokensExprClass, Empty), NumOperands(NumOperands) {}
 
 public:
   /// \p Placeholder has the form InjectedTokensForm::Expression.
+  /// \p Operands: the operands of the call as parsed in the template (its
+  /// receiver, the arguments of an expression macro). They are not used at
+  /// the instantiation (the tokens are parsed again); they make the
+  /// expression name the packs they name, so that it can be the pattern of
+  /// a pack expansion.
   static InjectedTokensExpr *Create(const ASTContext &C,
-                                    InjectedTokensStmt *Placeholder);
-  static InjectedTokensExpr *CreateEmpty(const ASTContext &C);
+                                    InjectedTokensStmt *Placeholder,
+                                    ArrayRef<Expr *> Operands = {});
+  static InjectedTokensExpr *CreateEmpty(const ASTContext &C,
+                                         unsigned NumOperands);
 
   InjectedTokensStmt *getPlaceholder() const {
-    return cast<InjectedTokensStmt>(Placeholder);
+    return cast<InjectedTokensStmt>(getTrailingObjects()[0]);
+  }
+  unsigned getNumOperands() const { return NumOperands; }
+  ArrayRef<Expr *> getOperands() const {
+    return {reinterpret_cast<Expr *const *>(getTrailingObjects() + 1),
+            NumOperands};
   }
 
   SourceLocation getBeginLoc() const LLVM_READONLY {
@@ -222,10 +236,12 @@ public:
   }
 
   child_range children() {
-    return child_range(&Placeholder, &Placeholder + 1);
+    Stmt **Begin = getTrailingObjects();
+    return child_range(Begin, Begin + 1 + NumOperands);
   }
   const_child_range children() const {
-    return const_child_range(&Placeholder, &Placeholder + 1);
+    Stmt *const *Begin = getTrailingObjects();
+    return const_child_range(Begin, Begin + 1 + NumOperands);
   }
 
   static bool classof(const Stmt *T) {
