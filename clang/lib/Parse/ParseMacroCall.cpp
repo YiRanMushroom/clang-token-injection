@@ -905,7 +905,7 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
 // (receiver included), which is then parsed again from its start.
 
 void TokenInjectionParser::logInjectedTokens(ArrayRef<Token> Toks) {
-  if (!ReceiverSitesActive)
+  if (!LogInjected)
     return;
   unsigned Entry = InjectedLog.size();
   InjectedLog.push_back({SmallVector<Token, 0>(Toks.begin(), Toks.end()), {}});
@@ -917,6 +917,26 @@ void TokenInjectionParser::logInjectedTokens(ArrayRef<Token> Toks) {
 
 bool TokenInjectionParser::getReceiverTokens(
     SourceLocation Start, SourceLocation Op,
+    SmallVectorImpl<Token> &Out) const {
+  return collectLayerTokens(Start, Op, /*Inclusive=*/false, Out);
+}
+
+bool TokenInjectionParser::getWrittenTokens(
+    SourceLocation First, SourceLocation Last,
+    SmallVectorImpl<Token> &Out) const {
+  return collectLayerTokens(First, Last, /*Inclusive=*/true, Out);
+}
+
+std::optional<unsigned>
+TokenInjectionParser::getInjectedEntry(SourceLocation Loc) const {
+  auto It = InjectedTokenIndex.find(Loc.getRawEncoding());
+  if (It == InjectedTokenIndex.end() || It->second.empty())
+    return std::nullopt;
+  return It->second.back().first;
+}
+
+bool TokenInjectionParser::collectLayerTokens(
+    SourceLocation Start, SourceLocation Stop, bool Inclusive,
     SmallVectorImpl<Token> &Out) const {
   const TokenRecorder *Rec = P.Actions.TokenInjection().getTokenRecorder();
   constexpr unsigned Source = ~0u;
@@ -957,8 +977,11 @@ bool TokenInjectionParser::getReceiverTokens(
                                 ? Rec->tokens()
                                 : ArrayRef<Token>(InjectedLog[Entry].Tokens);
     for (; Index < Layer.size(); ++Index) {
-      if (Layer[Index].getLocation() == Op)
+      if (Layer[Index].getLocation() == Stop) {
+        if (Inclusive)
+          Out.push_back(Layer[Index]);
         return true;
+      }
       Out.push_back(Layer[Index]);
     }
     if (Entry == Source)

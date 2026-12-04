@@ -765,6 +765,68 @@ static bool templateArgsThenScope(ArrayRef<Token> Toks, size_t I) {
   return false;
 }
 
+namespace {
+/// How an entity token is written where it is (materializeBoundTokens).
+struct EntityTokenForm {
+  /// As a type name ('typename [: r :]'); a 'typename' written before it is
+  /// the implied one and is dropped.
+  bool AsTypeName = false;
+  /// Otherwise '[: r :]', after this keyword ('template', 'typename') if it
+  /// is not tok::unknown.
+  tok::TokenKind Keyword = tok::unknown;
+};
+} // namespace
+
+/// The form of the entity token In[I] (materializeBoundTokens).
+static EntityTokenForm getEntityTokenForm(ArrayRef<Token> In, size_t I) {
+  EntityTokenForm Form;
+  ReflectionValue R =
+      TokenSequence::getBoundValue(In[I])->getAPValueResult().getReflection();
+  tok::TokenKind Prev = I ? In[I - 1].getKind() : tok::eof;
+  tok::TokenKind Next = I + 1 < In.size() ? In[I + 1].getKind() : tok::eof;
+  TemplateDecl *TD =
+      R.isTemplate() ? R.castAsTemplate().getAsTemplateDecl() : nullptr;
+  if (R.isType() && Next != tok::coloncolon) {
+    Form.AsTypeName = true;
+    return Form;
+  }
+  if (Prev == tok::kw_typename)
+    ; // The tokens say typename already.
+  else if (isa_and_present<FunctionTemplateDecl>(TD))
+    Form.Keyword = tok::kw_template;
+  else if (TD && Next == tok::less)
+    Form.Keyword = !templateArgsThenScope(In, I + 1) &&
+                           isa<ClassTemplateDecl, TypeAliasTemplateDecl,
+                               TemplateTemplateParmDecl>(TD)
+                       ? tok::kw_typename
+                       : tok::kw_template;
+  return Form;
+}
+
+void TokenInjectionParser::shapeEntityTokens(ArrayRef<Token> In,
+                                             SmallVectorImpl<Token> &Out) {
+  for (size_t I = 0, N = In.size(); I != N; ++I) {
+    const Token &Tok = In[I];
+    if (!TokenSequence::isEntityToken(Tok) || Tok.isSpliceOperand()) {
+      Out.push_back(Tok);
+      continue;
+    }
+    EntityTokenForm Form = getEntityTokenForm(In, I);
+    if (Form.AsTypeName) {
+      if (I && In[I - 1].is(tok::kw_typename))
+        Out.pop_back();
+      Out.push_back(Tok);
+      continue;
+    }
+    SourceLocation Loc = Tok.getLocation();
+    if (Form.Keyword != tok::unknown)
+      Out.push_back(makeToken(P.PP, Form.Keyword, Loc));
+    Out.push_back(makeToken(P.PP, tok::l_splice, Loc));
+    Out.push_back(Tok);
+    Out.push_back(makeToken(P.PP, tok::r_splice, Loc));
+  }
+}
+
 /// Writes \p In to \p Out as the parser reads it, as GCC does when it
 /// materializes injected tokens (parser.cc, cp_materialize_injection).
 ///
@@ -822,19 +884,14 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
 
     Token Entity = freshBoundToken(S, Tok);
     SourceLocation Loc = Tok.getLocation();
-    ReflectionValue R =
-        TokenSequence::getBoundValue(Tok)->getAPValueResult().getReflection();
-    tok::TokenKind Prev = I ? In[I - 1].getKind() : tok::eof;
-    tok::TokenKind Next = I + 1 < N ? In[I + 1].getKind() : tok::eof;
-    TemplateDecl *TD =
-        R.isTemplate() ? R.castAsTemplate().getAsTemplateDecl() : nullptr;
+    EntityTokenForm Form = getEntityTokenForm(In, I);
 
-    if (R.isType() && Next != tok::coloncolon) {
+    if (Form.AsTypeName) {
       // typename [: r :], built as the parser builds it: a
       // ReflectionSpliceType with the splice's source information, so that a
       // type that is not a type name (a pointer, a reference, an array) is
       // one type specifier like any other.
-      if (Prev == tok::kw_typename)
+      if (I && In[I - 1].is(tok::kw_typename))
         Out.pop_back();
       TypeResult Type = TypeError();
       if (SpliceSpecifier *Splice = S.Reflection().BuildSpliceSpecifier(
@@ -853,19 +910,8 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
       continue;
     }
 
-    tok::TokenKind Keyword = tok::unknown;
-    if (Prev == tok::kw_typename)
-      ; // The tokens say typename already.
-    else if (isa_and_present<FunctionTemplateDecl>(TD))
-      Keyword = tok::kw_template;
-    else if (TD && Next == tok::less)
-      Keyword = !templateArgsThenScope(In, I + 1) &&
-                        isa<ClassTemplateDecl, TypeAliasTemplateDecl,
-                            TemplateTemplateParmDecl>(TD)
-                    ? tok::kw_typename
-                    : tok::kw_template;
-    if (Keyword != tok::unknown)
-      Out.push_back(makeToken(PP, Keyword, Loc));
+    if (Form.Keyword != tok::unknown)
+      Out.push_back(makeToken(PP, Form.Keyword, Loc));
     Out.push_back(makeToken(PP, tok::l_splice, Loc));
     Entity.setFlag(Token::SpliceOperand);
     Out.push_back(Entity);

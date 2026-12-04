@@ -235,6 +235,12 @@ public:
   /// 'L' 'Dm' <reflection> 'E' (used by __builtin_meta_hash).
   virtual void mangleReflectionTemplateArg(ReflectionValue R,
                                            raw_ostream &) = 0;
+  /// The mangling of the constant \p V of type \p T as a template argument
+  /// (<template-arg>: L <type> <value> E for a scalar, tl ... E for a
+  /// class, L Dm <reflection> E for a reflection), with fresh
+  /// substitutions (the content tags of added members).
+  virtual void mangleTemplateArgValue(QualType T, const APValue &V,
+                                      raw_ostream &) = 0;
 
   // This has to live here, otherwise the CXXNameMangler won't have access to
   // it.

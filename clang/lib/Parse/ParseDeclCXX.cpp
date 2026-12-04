@@ -3779,7 +3779,13 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclarationWithPragmas(
       return nullptr;
     }
     ParsedTemplateInfo TemplateInfo;
-    return ParseCXXClassMemberDeclaration(AS, AccessAttrs, TemplateInfo);
+    // Symbol names of added members (T4-HASH).
+    TokenInjectionParser::MemberDeclarationScope Member(*TokenInjection,
+                                                        TagDecl);
+    DeclGroupPtrTy G =
+        ParseCXXClassMemberDeclaration(AS, AccessAttrs, TemplateInfo);
+    Member.finish(G.get());
+    return G;
   }
 }
 
