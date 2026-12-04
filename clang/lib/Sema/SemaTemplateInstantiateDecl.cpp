@@ -34,6 +34,7 @@
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaSwift.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/TimeProfiler.h"
@@ -2475,6 +2476,11 @@ Decl *TemplateDeclInstantiator::VisitConstevalBlockDecl(ConstevalBlockDecl *D) {
   if (Call.isInvalid())
     return nullptr;
 
+  // Token injection: what the block injects is parsed in the instantiation
+  // (T3-INST).
+  if (SemaRef.getLangOpts().TokenInjection)
+    return SemaRef.TokenInjection().InstantiateConstevalBlock(D->getLocation(),
+                                                              Call.get());
   return SemaRef.BuildConstevalBlockDeclaration(D->getLocation(), Call.get());
 }
 
