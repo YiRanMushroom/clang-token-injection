@@ -30,8 +30,10 @@
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCodeCompletion.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaReflection.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "llvm/Support/TimeProfiler.h"
 #include <optional>
 
@@ -3939,7 +3941,7 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
   // they run at the '}' (T4-DEC).
   std::optional<TokenInjectionParser::ClassBody> DecoratedBody;
   if (TagDecl && getLangOpts().Decorators)
-    DecoratedBody.emplace(*TokenInjection, TagDecl, NonNestedClass);
+    DecoratedBody.emplace(*TokenInjection, TagDecl);
 
   // C++ 11p3: Members of a class defined with the keyword class are private
   // by default. Members of a class defined with the keywords struct or union
@@ -4020,6 +4022,11 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
   // Leave the class scope.
   ParsingDef.Pop();
   ClassScope.Exit();
+
+  // What the decorators of members define outside waits for the outermost
+  // class (T4-DEC).
+  if (NonNestedClass && getLangOpts().Decorators)
+    Actions.TokenInjection().decorators().flushOutside();
 }
 
 void Parser::DiagnoseUnexpectedNamespace(NamedDecl *D) {

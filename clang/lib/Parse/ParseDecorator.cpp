@@ -328,8 +328,8 @@ void TokenInjectionParser::onSecondDeclarator(SourceLocation CommaLoc) {
 }
 
 TokenInjectionParser::ClassBody::ClassBody(TokenInjectionParser &TIP,
-                                           Decl *TagDecl, bool NonNested)
-    : TIP(TIP), TagDecl(TagDecl), NonNested(NonNested),
+                                           Decl *TagDecl)
+    : TIP(TIP), TagDecl(TagDecl),
       Saved(std::exchange(TIP.PendingDecorated, nullptr)) {
   // The class-specifier of a decorated declaration takes its decorators
   // when its member-specification begins; they run at its '}'.
@@ -358,6 +358,4 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
 
 TokenInjectionParser::ClassBody::~ClassBody() {
   TIP.PendingDecorated = Saved;
-  if (NonNested && TIP.P.ClassStack.empty())
-    TIP.P.Actions.TokenInjection().decorators().flushOutside();
 }

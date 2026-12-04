@@ -246,9 +246,9 @@ public:
   /// and hides them for the member-specification.
   class ClassBody {
   public:
-    ClassBody(TokenInjectionParser &TIP, Decl *TagDecl, bool NonNested);
-    /// The end of the class: the define_outside operations that waited for
-    /// the outermost class are parsed.
+    ClassBody(TokenInjectionParser &TIP, Decl *TagDecl);
+    /// Restores the pending decorators of the enclosing declaration. (The
+    /// outermost class parses what waits for it after leaving its scope.)
     ~ClassBody();
     ClassBody(const ClassBody &) = delete;
     ClassBody &operator=(const ClassBody &) = delete;
@@ -260,7 +260,6 @@ public:
   private:
     TokenInjectionParser &TIP;
     Decl *TagDecl;
-    bool NonNested;
     DecoratedDeclaration *Saved;
     /// The decorated declaration whose decorators the class took.
     DecoratedDeclaration *Took = nullptr;
