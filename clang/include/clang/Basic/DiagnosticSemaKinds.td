@@ -8717,6 +8717,9 @@ def err_splice_template_requires_template : Error<
   "designate a function, variable or concept template">;
 def err_splice_template_requires_kw : Error<
   "splice of template %0 in an expression requires the 'template' keyword">;
+def ext_splice_template_missing_kw : ExtWarn<
+  "splice of template %0 in an expression requires the 'template' keyword">,
+  InGroup<DiagGroup<"missing-template-keyword">>;
 def err_splice_type_template_expr : Error<
   "cannot splice %select{class|alias}0 template %1 as an expression">;
 def err_splice_member_reference : Error<
