@@ -91,4 +91,8 @@ tin_result v2_facts(const tin_api *api, tin_seq args, tin_seq *result);
 // facts computed by calling functions given as reflections (v3.cpp).
 tin_result v3_facts(const tin_api *api, tin_seq args, tin_seq *result);
 
+// Wire types: \(std::meta::wire_token(s)) for a geo3::shape s (wire.hpp) ->
+// facts about wire round trips (wire.cpp).
+tin_result wire_facts(const tin_api *api, tin_seq args, tin_seq *result);
+
 #endif // EXAMPLE_MACROS_H

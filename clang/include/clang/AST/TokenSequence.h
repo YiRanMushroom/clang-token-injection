@@ -42,7 +42,9 @@ namespace clang {
 
 class APValue;
 class ASTContext;
+class CallExpr;
 class ConstantExpr;
+class Expr;
 class QualType;
 
 /// The classification of a token by std::meta::token_kind_of; the values are
@@ -73,7 +75,21 @@ public:
   /// The constant of the bound token \p Tok, or null if it is not one.
   static const ConstantExpr *getBoundValue(const Token &Tok);
   static bool isEntityToken(const Token &Tok);
+  /// A bound token of a type other than std::meta::info, or a wire token.
   static bool isValueToken(const Token &Tok);
+
+  /// A wire token (std::meta::wire_token, NAT-WIRE) is a value token of a
+  /// wire type T: an annot_primary_expr token whose annotation value is the
+  /// call std::meta::__wire_decode<T>(encoding) (<meta>, __meta/wire.h),
+  /// the encoding a constant reflection. Where it is injected it is a fresh
+  /// call of the same function (a prvalue of T); native code reads the
+  /// encoding (token_value). \p Call is the call, as Sema built it.
+  static Token makeWireToken(const Expr *Call, SourceLocation Loc);
+  /// The call of the wire token \p Tok, or null if it is not one.
+  static const CallExpr *getWireCall(const Token &Tok);
+  /// The encoding argument of the call of a wire token (a constant of type
+  /// std::meta::info), or null.
+  static const ConstantExpr *getWireEncoding(const CallExpr *Call);
   ///@}
 
   /// The classification of \p Tok (std::meta::token_kind_of): alternative

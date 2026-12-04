@@ -57,6 +57,9 @@ class TokenInjectionBuiltin<string name, string prototype,
 //                           the diagnostic msg (a string as pointer and
 //                           length) at the first token of s; the null
 //                           reflection
+//   15 (T, enc)             wire_token: a value token of the wire type T
+//                           whose encoding is enc (std::meta::__wire_encode;
+//                           the token is the call __wire_decode<T>(enc))
 def TITokenSeq : TokenInjectionBuiltin<"token_seq", "std::meta::info(...)",
                                        [NoThrow, CustomTypeChecking]>;
 

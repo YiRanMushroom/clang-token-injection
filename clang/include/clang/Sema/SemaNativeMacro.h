@@ -81,7 +81,19 @@ public:
   static NativeMacroSession &current();
 
   // The implementation of the callbacks (SemaNativeMacroSession.cpp).
-  enum class Kind : uint8_t { Sequence, Token, Info, Array };
+  enum class Kind : uint8_t { Sequence, Token, Info, Array, List };
+
+  /// An element of a list (TIN_VALUE_LIST, NAT-WIRE): a tin_value as the
+  /// session keeps it, with its handles into this session and a string the
+  /// session owns.
+  struct ListElement {
+    uint32_t Kind = 0;
+    uint32_t Handle = 0;
+    int64_t I = 0;
+    uint64_t U = 0;
+    double D = 0;
+    const char *S = nullptr;
+  };
   uint32_t addSequence(const TokenSequence *Seq);
   uint32_t addToken(const Token &Tok);
   /// The handle of \p R: one per reflection within a call (equal
@@ -89,6 +101,8 @@ public:
   uint32_t addInfo(ReflectionValue R);
   uint32_t addArray(std::vector<ReflectionValue> Infos);
   std::vector<ReflectionValue> *array(uint32_t H, const char *Fn);
+  uint32_t addList(std::vector<ListElement> Elements = {});
+  std::vector<ListElement> *list(uint32_t H, const char *Fn);
   /// The entry behind \p H if it has that kind; null after recording the
   /// misuse in the callback \p Fn. The pointer is valid until the next
   /// handle is made.
@@ -131,6 +145,8 @@ private:
     ReflectionValue Info;
     /// Array.
     std::vector<ReflectionValue> Infos;
+    /// List.
+    std::vector<ListElement> List;
   };
 
   Preprocessor &PP;

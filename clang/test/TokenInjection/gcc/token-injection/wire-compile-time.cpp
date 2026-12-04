@@ -1,5 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/wire-compile-time.C by dg2lit.py
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -I %S/Inputs -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // Wire types at compile time (token_injection_wire.hpp, <meta>):
 // std::meta::__wire_encode / __wire_decode round trip, make_wire generates
@@ -9,7 +10,8 @@
 // The native half is the CTest structured_wire of
 // contrib/token-injection/example.
 
-#include "../../../../contrib/token-injection/include/token_injection_wire.hpp"
+// clang: the support header is a resource header of Clang.
+#include <token_injection_wire.hpp>
 
 struct inner { int a; std::string s; TIN_WIRE (inner, a, s) };
 struct shape

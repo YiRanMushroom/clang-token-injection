@@ -18,6 +18,7 @@
 #include "clang/Sema/SemaNativeMacro.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
+#include "clang/AST/Expr.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/AST/TokenSequenceLexing.h"
 #include "clang/AST/Type.h"
@@ -70,13 +71,13 @@ uint32_t NativeMacroSession::addInfo(ReflectionValue R) {
   for (unsigned I = 0, N = Entries.size(); I != N; ++I)
     if (Entries[I].K == Kind::Info && Entries[I].Info == R)
       return I + 1;
-  Entries.push_back({Kind::Info, nullptr, Token(), R, {}});
+  Entries.push_back({Kind::Info, nullptr, Token(), R, {}, {}});
   return Entries.size();
 }
 
 uint32_t NativeMacroSession::addArray(std::vector<ReflectionValue> Infos) {
   Entries.push_back({Kind::Array, nullptr, Token(), ReflectionValue(),
-                     std::move(Infos)});
+                     std::move(Infos), {}});
   return Entries.size();
 }
 
@@ -87,6 +88,22 @@ std::vector<ReflectionValue> *NativeMacroSession::array(uint32_t H,
     return nullptr;
   }
   return &Entries[H - 1].Infos;
+}
+
+uint32_t NativeMacroSession::addList(std::vector<ListElement> Elements) {
+  Entry E{Kind::List, nullptr, Token(), ReflectionValue(), {}, {}};
+  E.List = std::move(Elements);
+  Entries.push_back(std::move(E));
+  return Entries.size();
+}
+
+std::vector<NativeMacroSession::ListElement> *
+NativeMacroSession::list(uint32_t H, const char *Fn) {
+  if (H == 0 || H > Entries.size() || Entries[H - 1].K != Kind::List) {
+    failMisuse(Twine(Fn) + ": " + Twine(H) + " is not a valid list handle");
+    return nullptr;
+  }
+  return &Entries[H - 1].List;
 }
 
 /// The kind as the GCC implementation names it in "is not a valid <kind>
@@ -101,6 +118,8 @@ static const char *kindName(NativeMacroSession::Kind K) {
     return "reflection";
   case NativeMacroSession::Kind::Array:
     return "array";
+  case NativeMacroSession::Kind::List:
+    return "list";
   }
   llvm_unreachable("unknown handle kind");
 }
@@ -487,6 +506,62 @@ int32_t dependOnFile(const char *Path) {
 // invoke, invoke_info and arrays (NAT-INVOKE): the evaluation of the
 // native_call builds and evaluates the call (NativeReflectionQueries::invoke);
 // a failure is a failure of the callback with the message in last_error.
+tin_value toTin(const NativeMacroSession::ListElement &E) {
+  tin_value V = tin_value();
+  V.kind = E.Kind;
+  V.handle = E.Handle;
+  switch (E.Kind) {
+  case TIN_VALUE_UINT:
+    V.v.u = E.U;
+    break;
+  case TIN_VALUE_DOUBLE:
+    V.v.d = E.D;
+    break;
+  case TIN_VALUE_STRING:
+    V.v.s = E.S;
+    break;
+  default:
+    V.v.i = E.I;
+    break;
+  }
+  return V;
+}
+
+/// Copies \p V into \p Out for a list: a string is copied at once, a handle
+/// must be valid (the GCC implementation's native_value_copy).
+bool copyValue(NativeMacroSession &Sess, const tin_value &V,
+               NativeMacroSession::ListElement &Out, const char *Fn) {
+  Out = NativeMacroSession::ListElement();
+  Out.Kind = V.kind;
+  Out.Handle = V.handle;
+  switch (V.kind) {
+  case TIN_VALUE_STRING:
+    Out.S = V.v.s ? Sess.ownString(V.v.s) : nullptr;
+    return true;
+  case TIN_VALUE_INFO:
+    return Sess.info(V.handle, Fn) != nullptr;
+  case TIN_VALUE_ARRAY:
+    return Sess.array(V.handle, Fn) != nullptr;
+  case TIN_VALUE_LIST:
+    return Sess.list(V.handle, Fn) != nullptr;
+  case TIN_VALUE_UINT:
+    Out.U = V.v.u;
+    return true;
+  case TIN_VALUE_DOUBLE:
+    Out.D = V.v.d;
+    return true;
+  case TIN_VALUE_NONE:
+  case TIN_VALUE_INT:
+  case TIN_VALUE_BOOL:
+  case TIN_VALUE_ACCESS:
+    Out.I = V.v.i;
+    return true;
+  default:
+    return Sess.failMeta(Twine(Fn) + ": unknown value kind " +
+                         Twine(V.kind));
+  }
+}
+
 bool toNative(NativeMacroSession &Sess, const tin_value &V, NativeValue &Out,
               const char *Fn) {
   switch (V.kind) {
@@ -530,8 +605,21 @@ bool toNative(NativeMacroSession &Sess, const tin_value &V, NativeValue &Out,
     Out.K = NativeValue::Access;
     Out.I = V.v.i;
     return true;
+  case TIN_VALUE_LIST: {
+    std::vector<NativeMacroSession::ListElement> *L = Sess.list(V.handle, Fn);
+    if (!L)
+      return false;
+    std::vector<NativeMacroSession::ListElement> Elements = *L;
+    Out.K = NativeValue::List;
+    for (const NativeMacroSession::ListElement &E : Elements) {
+      NativeValue X;
+      if (!toNative(Sess, toTin(E), X, Fn))
+        return false;
+      Out.Elements.push_back(std::move(X));
+    }
+    return true;
+  }
   default:
-    // Lists are NAT-WIRE's.
     return Sess.failMeta(Twine(Fn) + ": unknown value kind " +
                          Twine(V.kind));
   }
@@ -579,6 +667,19 @@ void fromNative(NativeMacroSession &Sess, NativeValue &V, tin_value *Out) {
     Out->kind = TIN_VALUE_ACCESS;
     Out->v.i = V.I;
     break;
+  case NativeValue::List: {
+    std::vector<NativeMacroSession::ListElement> Elements;
+    for (NativeValue &X : V.Elements) {
+      tin_value T;
+      fromNative(Sess, X, &T);
+      NativeMacroSession::ListElement E;
+      copyValue(Sess, T, E, "list");
+      Elements.push_back(E);
+    }
+    Out->kind = TIN_VALUE_LIST;
+    Out->handle = Sess.addList(std::move(Elements));
+    break;
+  }
   }
 }
 
@@ -658,14 +759,124 @@ int32_t arrayAppend(tin_array A, tin_info R) {
   return 1;
 }
 
-// Version 3 members of a later ticket (NAT-WIRE).
-tin_list listNew() { return notYet("list_new"); }
-int32_t listAppend(tin_list, const tin_value *) { return notYet("list_append"); }
-uint32_t listSize(tin_list) { return notYet("list_size"); }
-int32_t listAt(tin_list, uint32_t, tin_value *) { return notYet("list_at"); }
-int32_t tokenValue(tin_token, tin_value *) { return notYet("token_value"); }
-int32_t seqAppendValue(tin_seq, tin_info, const tin_value *) {
-  return notYet("seq_append_value");
+// Lists and value tokens (NAT-WIRE): values of wire types cross as lists;
+// the evaluation of the native_call converts them (NativeReflectionQueries).
+tin_list listNew() { return session().addList(); }
+
+int32_t listAppend(tin_list L, const tin_value *V) {
+  NativeMacroSession &Sess = session();
+  if (!Sess.list(L, "list_append"))
+    return 0;
+  NativeMacroSession::ListElement E;
+  if (!V || !copyValue(Sess, *V, E, "list_append"))
+    return 0;
+  Sess.list(L, "list_append")->push_back(E);
+  return 1;
+}
+
+uint32_t listSize(tin_list L) {
+  std::vector<NativeMacroSession::ListElement> *Elements =
+      session().list(L, "list_size");
+  return Elements ? Elements->size() : 0;
+}
+
+int32_t listAt(tin_list L, uint32_t I, tin_value *Out) {
+  NativeMacroSession &Sess = session();
+  if (Out)
+    *Out = tin_value();
+  std::vector<NativeMacroSession::ListElement> *Elements =
+      Sess.list(L, "list_at");
+  if (!Elements || !Out)
+    return 0;
+  if (I >= Elements->size()) {
+    Sess.failMeta("list_at: index out of range");
+    return 0;
+  }
+  *Out = toTin((*Elements)[I]);
+  return 1;
+}
+
+// The value of a value token: INT, UINT, BOOL, DOUBLE for a scalar (also
+// from the entity token of a constant, \(std::meta::reflect_constant (v))),
+// LIST for a wire token (\(std::meta::wire_token (v))).
+int32_t tokenValue(tin_token T, tin_value *Out) {
+  NativeMacroSession &Sess = session();
+  if (Out)
+    *Out = tin_value();
+  const Token *Tok = Sess.token(T, "token_value");
+  if (!Tok || !Out)
+    return 0;
+  if (const CallExpr *Wire = TokenSequence::getWireCall(*Tok)) {
+    const ConstantExpr *Enc = TokenSequence::getWireEncoding(Wire);
+    NativeReflectionQueries *Queries = Sess.getQueries();
+    NativeValue V;
+    std::string Error = "token_value: cannot read the wire encoding";
+    if (!Enc || !Queries ||
+        !Queries->readWireEncoding(Enc->getAPValueResult().getReflection(), V,
+                                   Error)) {
+      Sess.failMeta(Error);
+      return 0;
+    }
+    fromNative(Sess, V, Out);
+    return 1;
+  }
+  if (const ConstantExpr *CE = TokenSequence::getBoundValue(*Tok)) {
+    APValue V = CE->getAPValueResult();
+    QualType Ty = CE->getType();
+    if (V.isReflection() && V.getReflection().isValue()) {
+      const ReflectedConstant *RC = V.getReflection().castAsConstant();
+      Ty = RC->getType();
+      V = RC->getValue();
+    }
+    if (V.isInt()) {
+      if (Ty->isBooleanType()) {
+        Out->kind = TIN_VALUE_BOOL;
+        Out->v.i = V.getInt().getBoolValue();
+      } else if (V.getInt().isUnsigned()) {
+        Out->kind = TIN_VALUE_UINT;
+        Out->v.u = V.getInt().getZExtValue();
+      } else {
+        Out->kind = TIN_VALUE_INT;
+        Out->v.i = V.getInt().getExtValue();
+      }
+      return 1;
+    }
+    if (V.isFloat()) {
+      bool LosesInfo;
+      llvm::APFloat F = V.getFloat();
+      F.convert(llvm::APFloat::IEEEdouble(),
+                llvm::APFloat::rmNearestTiesToEven, &LosesInfo);
+      Out->kind = TIN_VALUE_DOUBLE;
+      Out->v.d = F.convertToDouble();
+      return 1;
+    }
+  }
+  Sess.failMeta("token_value: not a value token of a scalar or wire type");
+  return 0;
+}
+
+// A value token of the type TYPE with the value V, at the call: a wire type
+// from a LIST (decoded now: a mismatch fails here), an arithmetic or
+// enumeration type from a scalar.
+int32_t seqAppendValue(tin_seq S, tin_info Type, const tin_value *V) {
+  NativeMacroSession &Sess = session();
+  const ReflectionValue *TypeR = Sess.info(Type, "seq_append_value");
+  if (!Sess.sequence(S, "seq_append_value") || !TypeR || !V)
+    return 0;
+  ReflectionValue Ty = *TypeR;
+  NativeValue Val;
+  if (!toNative(Sess, *V, Val, "seq_append_value"))
+    return 0;
+  NativeReflectionQueries *Queries = Sess.getQueries();
+  Token Tok;
+  std::string Error = "seq_append_value: no evaluation answers it here";
+  if (!Queries || !Queries->makeValueToken(Ty, Val, Tok, Error)) {
+    Sess.failMeta(Error);
+    return 0;
+  }
+  Tok.setLocation(Sess.getCallLoc());
+  Tok.setAnnotationEndLoc(Sess.getCallLoc());
+  return append(Sess, S, Tok, "seq_append_value");
 }
 
 const tin_api TheAPI = {
