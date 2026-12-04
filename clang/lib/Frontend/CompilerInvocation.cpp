@@ -632,7 +632,8 @@ static bool FixupInvocation(CompilerInvocation &Invocation,
   // -freflection (as in the GCC implementation).
   if (!LangOpts.NativeMacroLibs.empty() ||
       (LangOpts.CPlusPlus &&
-       !Invocation.getPreprocessorOpts().NativeMacroPaths.empty()))
+       (!Invocation.getPreprocessorOpts().NativeMacroPaths.empty() ||
+        !Invocation.getPreprocessorOpts().NativeSources.empty())))
     LangOpts.NativeCall = true;
   if (LangOpts.ProcMacro || LangOpts.TokenReflections || LangOpts.Decorators ||
       LangOpts.NativeCall || LangOpts.TokenInjectionTestHooks)
@@ -642,7 +643,8 @@ static bool FixupInvocation(CompilerInvocation &Invocation,
       const Arg *A = Args.getLastArg(
           OPT_ftoken_injection, OPT_fproc_macro, OPT_ftoken_reflections,
           OPT_fdecorators, OPT_fnative_call, OPT_fnative_macro_lib_EQ,
-          OPT_fnative_macro_path_EQ, OPT_fsplice_ctor_dtor, OPT_fti_test_hooks);
+          OPT_fnative_macro_path_EQ, OPT_fnative_source_EQ,
+          OPT_fsplice_ctor_dtor, OPT_fti_test_hooks);
       Diags.Report(diag::err_ti_option_requires_cxx26)
           << (A ? A->getAsString(Args) : "-ftoken-injection");
     }

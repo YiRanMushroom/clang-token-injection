@@ -4454,6 +4454,44 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
                     options::OPT_fno_native_call);
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_macro_lib_EQ);
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_macro_path_EQ);
+  Args.AddAllArgs(CmdArgs, options::OPT_fnative_source_EQ);
+  Args.AddAllArgs(CmdArgs, options::OPT_fnative_source_options_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_cache_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_jobs_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_source_verbose);
+  if (Args.hasArg(options::OPT_fnative_source_EQ)) {
+    // The native compiles and links of -fnative-source= run this driver
+    // again: they get the options of this command line that find the same
+    // headers, libraries and toolchain (part of the cache keys), and the
+    // diagnostic format options (not keyed), as the GCC implementation
+    // passes on COLLECT_GCC_OPTIONS.
+    for (const Arg *A :
+         Args.filtered(options::OPT_B, options::OPT_I, options::OPT_isystem,
+                       options::OPT_iquote, options::OPT_L,
+                       options::OPT_nostdinc, options::OPT_nostdincxx,
+                       options::OPT_nostdlibinc, options::OPT_gcc_toolchain,
+                       options::OPT_gcc_install_dir_EQ,
+                       options::OPT__sysroot_EQ, options::OPT_stdlib_EQ)) {
+      ArgStringList Rendered;
+      A->render(Args, Rendered);
+      for (const char *S : Rendered)
+        CmdArgs.push_back(Args.MakeArgString(Twine("-fnative-source-arg=") + S));
+    }
+    for (const Arg *A : Args) {
+      StringRef Spelling = A->getSpelling();
+      if (!Spelling.starts_with("-fdiagnostics-") &&
+          !Spelling.starts_with("-fno-diagnostics-") &&
+          !Spelling.starts_with("-fmessage-length=") &&
+          !A->getOption().matches(options::OPT_fcolor_diagnostics) &&
+          !A->getOption().matches(options::OPT_fno_color_diagnostics))
+        continue;
+      ArgStringList Rendered;
+      A->render(Args, Rendered);
+      for (const char *S : Rendered)
+        CmdArgs.push_back(
+            Args.MakeArgString(Twine("-fnative-source-diag-arg=") + S));
+    }
+  }
 
   if (const Arg *A = Args.getLastArg(options::OPT_fshort_wchar,
                                      options::OPT_fno_short_wchar)) {

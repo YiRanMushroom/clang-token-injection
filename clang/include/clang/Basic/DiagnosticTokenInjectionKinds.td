@@ -212,12 +212,40 @@ def err_native_no_library : Error<
 def err_native_symbol_not_found : Error<
   "%0: %1 (symbol '%2') is not defined in %select{the native macro libraries "
   "required by 'std::meta::require_native_library' or imported modules|"
-  "a library given with '-fnative-macro-lib=' (%4)}3">;
+  "a library given with '-fnative-macro-lib=' (%4)|"
+  "the library built from '-fnative-source=' (%5)|"
+  "the library built from '-fnative-source=' (%5) or a library given with "
+  "'-fnative-macro-lib=' (%4)}3">;
 def err_native_library_module_not_found : Error<
   "module '%0' requires the native macro library '%1' ('%2'), which was not "
   "found">;
 def note_native_library_required_by : Note<
   "the library is required by module '%0'">;
+// Native code built from source (NAT-SOURCE; the texts of the GCC
+// implementation).
+def err_native_source_no_driver : Error<
+  "cannot build the files of '-fnative-source=': the compiler's own "
+  "executable is not known">;
+def err_native_source_read : Error<
+  "cannot read the native source '%0': %1">;
+def err_native_source_run : Error<
+  "cannot run '%0' to %select{compile the native source '%2'|link the native "
+  "library}1: %3">;
+def err_native_source_compile : Error<
+  "the native source '%0' does not compile">;
+def err_native_source_link : Error<
+  "the native library of '-fnative-source=' does not link">;
+def note_native_source_output : Note<
+  "the native %select{compiler|linker}0 said: %1">;
+def err_native_source_store : Error<
+  "cannot store %select{the object of the native source '%1'|the native "
+  "library}0 in '%2': %3">;
+def err_native_source_locked : Error<
+  "the native source '%0' is locked by another compiler">;
+def remark_native_source : Remark<
+  "native %select{source|library}0 '%1': %select{found in the cache|"
+  "compiling: %3|linking|built by another compiler}2">,
+  InGroup<DiagGroup<"native-source">>, DefaultRemark, ShowInSystemHeader;
 // std::meta::native_call (NAT-CALL; the texts of the GCC implementation).
 def err_native_call_disabled : Error<
   "'std::meta::native_call' is only available with '-fnative-call' or "

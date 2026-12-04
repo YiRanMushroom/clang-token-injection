@@ -1,0 +1,679 @@
+//===--- NativeBuildCache.cpp - Native code built from source -------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// This file implements the cache of native objects and libraries built from
+// source (-fnative-source=). The on-disk format (layout, keys, manifest
+// lines, locks) is that of the GCC implementation, so that one cache
+// directory serves both compilers; the code is written from its description,
+// not taken from GCC.
+//
+//===----------------------------------------------------------------------===//
+
+#include "clang/Sema/NativeBuildCache.h"
+#include "clang/Basic/Diagnostic.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/Version.h"
+#include "clang/Lex/PreprocessorOptions.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/IOSandbox.h"
+#include "llvm/Support/MD5.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Path.h"
+#include "llvm/Support/Process.h"
+#include "llvm/Support/Program.h"
+#include "llvm/Support/ThreadPool.h"
+#include "llvm/Support/Threading.h"
+#include "llvm/Support/raw_ostream.h"
+#include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/Triple.h"
+#include <algorithm>
+#include <chrono>
+#include <thread>
+
+using namespace clang;
+
+namespace {
+
+/// md5 of a series of pieces, each followed by a NUL byte, as 32 lowercase
+/// hex digits (the key format of the cache).
+class Hasher {
+  llvm::MD5 Hash;
+
+public:
+  void add(StringRef S) {
+    Hash.update(S);
+    const uint8_t Sep = 0;
+    Hash.update(llvm::ArrayRef<uint8_t>(Sep));
+  }
+  std::string hex() {
+    llvm::MD5::MD5Result R;
+    Hash.final(R);
+    return std::string(R.digest());
+  }
+};
+
+/// A lock or a file of another compiler older than this is left behind by
+/// a compiler that died.
+constexpr std::chrono::seconds StaleAfter(600);
+
+bool isWindowsHost() {
+  return llvm::Triple(llvm::sys::getProcessTriple()).isOSWindows();
+}
+
+const char *librarySuffix() { return isWindowsHost() ? ".dll" : ".so"; }
+
+std::string join(StringRef Dir, StringRef A, StringRef B = "") {
+  SmallString<256> P(Dir);
+  llvm::sys::path::append(P, A, B);
+  return std::string(P);
+}
+
+bool readFile(StringRef Path, std::string &Out) {
+  auto Buf = llvm::MemoryBuffer::getFile(Path, /*IsText=*/false,
+                                         /*RequiresNullTerminator=*/false);
+  if (!Buf)
+    return false;
+  Out = (*Buf)->getBuffer().str();
+  return true;
+}
+
+/// The words of an option string: white space separates, '...' and "..."
+/// group.
+std::vector<std::string> splitOptions(StringRef Options) {
+  std::vector<std::string> Out;
+  std::string Cur;
+  bool Have = false;
+  char Quote = 0;
+  for (char C : Options) {
+    if (Quote) {
+      if (C == Quote)
+        Quote = 0;
+      else
+        Cur += C;
+    } else if (C == '\'' || C == '"') {
+      Quote = C;
+      Have = true;
+    } else if (C == ' ' || C == '\t' || C == '\n') {
+      if (Have)
+        Out.push_back(Cur);
+      Cur.clear();
+      Have = false;
+    } else {
+      Cur += C;
+      Have = true;
+    }
+  }
+  if (Have)
+    Out.push_back(Cur);
+  return Out;
+}
+
+/// An option list in a key: each word followed by '\n'.
+std::string keyText(ArrayRef<std::string> Words) {
+  std::string S;
+  for (const std::string &W : Words)
+    S += W + '\n';
+  return S;
+}
+
+/// The prerequisites of a make-style depfile after the first (the source).
+std::vector<std::string> readDepfile(StringRef Path) {
+  std::vector<std::string> Out;
+  std::string D;
+  if (!readFile(Path, D))
+    return Out;
+  size_t Colon = D.find(": ");
+  if (Colon == std::string::npos)
+    return Out;
+  std::string Cur;
+  bool First = true;
+  auto Flush = [&] {
+    if (!Cur.empty()) {
+      if (!First)
+        Out.push_back(Cur);
+      First = false;
+    }
+    Cur.clear();
+  };
+  for (size_t I = Colon + 2; I < D.size(); ++I) {
+    char C = D[I];
+    char N = I + 1 < D.size() ? D[I + 1] : 0;
+    if (C == '\\' && (N == '\n' || N == '\r')) {
+      // A line continuation.
+      while (I + 1 < D.size() && (D[I + 1] == '\n' || D[I + 1] == '\r'))
+        ++I;
+      Flush();
+    } else if (C == '\\' && (N == ' ' || N == '#')) {
+      Cur += N;
+      ++I;
+    } else if (C == '$' && N == '$') {
+      Cur += '$';
+      ++I;
+    } else if (C == ' ' || C == '\n' || C == '\t' || C == '\r') {
+      Flush();
+    } else {
+      Cur += C;
+    }
+  }
+  Flush();
+  return Out;
+}
+
+/// Take the lock \p Path (created exclusively); one older than ten minutes
+/// is taken over.
+bool tryLock(StringRef Path) {
+  for (int Attempt = 0; Attempt < 2; ++Attempt) {
+    int FD;
+    if (!llvm::sys::fs::openFileForWrite(Path, FD, llvm::sys::fs::CD_CreateNew,
+                                         llvm::sys::fs::OF_None)) {
+      llvm::sys::Process::SafelyCloseFileDescriptor(FD);
+      return true;
+    }
+    llvm::sys::fs::file_status St;
+    if (!llvm::sys::fs::status(Path, St) &&
+        std::chrono::system_clock::now() - St.getLastModificationTime() >
+            StaleAfter)
+      llvm::sys::fs::remove(Path);
+    else
+      return false;
+  }
+  return false;
+}
+
+/// Wait until the lock \p Path is gone (at most ten minutes).
+void waitForLock(StringRef Path) {
+  auto Start = std::chrono::steady_clock::now();
+  while (llvm::sys::fs::exists(Path) &&
+         std::chrono::steady_clock::now() - Start < StaleAfter)
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+}
+
+/// Move \p From to \p To, which may exist already (another compiler built
+/// the same content).
+bool moveIntoPlace(StringRef From, StringRef To) {
+  if (!llvm::sys::fs::rename(From, To))
+    return true;
+  bool There = llvm::sys::fs::exists(To);
+  llvm::sys::fs::remove(From);
+  return There;
+}
+
+/// \p Arg quoted for a response file read with the host's tokenization
+/// (GNU: backslash escapes; Windows: backslashes are literal except before a
+/// quote).
+std::string quoteForResponseFile(StringRef Arg, bool Windows) {
+  std::string Out = "\"";
+  if (!Windows) {
+    for (char C : Arg) {
+      if (C == '"' || C == '\\')
+        Out += '\\';
+      Out += C;
+    }
+  } else {
+    size_t Backslashes = 0;
+    for (char C : Arg) {
+      if (C == '\\') {
+        ++Backslashes;
+        continue;
+      }
+      if (C == '"')
+        Out.append(Backslashes * 2 + 1, '\\');
+      else
+        Out.append(Backslashes, '\\');
+      Backslashes = 0;
+      Out += C;
+    }
+    Out.append(Backslashes * 2, '\\');
+  }
+  return Out + "\"";
+}
+
+/// A native compile or link: run \p Args (Args[0] the driver), its output
+/// and errors in \p OutputFile; a command line too long for the host goes
+/// through the response file \p ResponseFile. Called on worker threads.
+struct JobResult {
+  bool Started = false;
+  bool Ok = false;
+  std::string Error;
+  std::string Output;
+};
+
+JobResult runJob(std::vector<std::string> Args, StringRef OutputFile,
+                 StringRef ResponseFile) {
+  JobResult R;
+  SmallVector<StringRef, 32> Refs(Args.begin(), Args.end());
+  bool UsedResponseFile = false;
+  if (!llvm::sys::commandLineFitsWithinSystemLimits(Args[0], Refs)) {
+    std::error_code EC;
+    llvm::raw_fd_ostream OS(ResponseFile, EC, llvm::sys::fs::OF_None);
+    if (EC) {
+      R.Error = EC.message();
+      return R;
+    }
+    bool Windows = isWindowsHost();
+    for (size_t I = 1; I < Args.size(); ++I)
+      OS << quoteForResponseFile(Args[I], Windows) << '\n';
+    OS.close();
+    std::string At = ("@" + ResponseFile).str();
+    Args.resize(1);
+    Args.push_back(At);
+    Refs = {Args[0], Args[1]};
+    UsedResponseFile = true;
+  }
+  std::optional<StringRef> Redirects[] = {StringRef(""), OutputFile,
+                                          OutputFile};
+  bool ExecFailed = false;
+  int RC = llvm::sys::ExecuteAndWait(Args[0], Refs, std::nullopt, Redirects,
+                                     /*SecondsToWait=*/0, /*MemoryLimit=*/0,
+                                     &R.Error, &ExecFailed);
+  R.Started = !ExecFailed;
+  R.Ok = R.Started && RC == 0;
+  readFile(OutputFile, R.Output);
+  llvm::sys::fs::remove(OutputFile);
+  if (UsedResponseFile)
+    llvm::sys::fs::remove(ResponseFile);
+  while (!R.Output.empty() && llvm::isSpace(R.Output.back()))
+    R.Output.pop_back();
+  return R;
+}
+
+std::string commandText(ArrayRef<std::string> Args) {
+  return llvm::join(Args, " ");
+}
+
+enum VerboseWhat { FoundInCache, Compiling, Linking, BuiltByOther };
+
+} // namespace
+
+NativeBuildCache::NativeBuildCache(DiagnosticsEngine &Diags, Settings Set)
+    : Diags(Diags), S(std::move(Set)) {
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+  // The cache root, absolute (the library is loaded by its path).
+  SmallString<256> R;
+  if (!S.CacheDir.empty()) {
+    R = S.CacheDir;
+  } else {
+    std::optional<std::string> Base;
+    if (isWindowsHost()) {
+      Base = llvm::sys::Process::GetEnv("LOCALAPPDATA");
+    } else {
+      Base = llvm::sys::Process::GetEnv("XDG_CACHE_HOME");
+      if (!Base || Base->empty())
+        if (std::optional<std::string> Home =
+                llvm::sys::Process::GetEnv("HOME"))
+          Base = *Home + "/.cache";
+    }
+    R = Base && !Base->empty() ? *Base : std::string(".");
+    llvm::sys::path::append(R, "gtl-native");
+  }
+  llvm::sys::fs::make_absolute(R);
+  Root = std::string(R);
+
+  // The driver is this compiler's own executable (the -cc1 tool is the
+  // driver binary), never a compiler found on PATH.
+  static int Anchor;
+  Driver = llvm::sys::fs::getMainExecutable("clang", &Anchor);
+
+  // The compiler identity: its version and its binary (path, size, time), so
+  // that a rebuilt compiler does not reuse old objects. The driver and the
+  // compiler are one binary here.
+  Identity = getClangFullVersion();
+  llvm::sys::fs::file_status St;
+  if (!Driver.empty() && !llvm::sys::fs::status(Driver, St))
+    Identity += "|" + Driver + ":" + std::to_string(St.getSize()) + ":" +
+                std::to_string(llvm::sys::toTimeT(St.getLastModificationTime()));
+}
+
+NativeBuildCache::Settings
+NativeBuildCache::settingsFor(const PreprocessorOptions &PPOpts) {
+  Settings Set;
+  Set.CacheDir = PPOpts.NativeCacheDir;
+  Set.PassThrough = PPOpts.NativeSourcePassThrough;
+  Set.DiagnosticOptions = PPOpts.NativeSourceDiagnosticOptions;
+  Set.Jobs = PPOpts.NativeJobs;
+  Set.Verbose = PPOpts.NativeSourceVerbose;
+  return Set;
+}
+
+std::string NativeBuildCache::contentHash(StringRef Path) {
+  auto [It, Inserted] = ContentHashes.try_emplace(Path);
+  if (Inserted) {
+    std::string C;
+    if (readFile(Path, C)) {
+      Hasher H;
+      H.add(C);
+      It->second = H.hex();
+    }
+  }
+  return It->second;
+}
+
+bool NativeBuildCache::lookupObject(StringRef SourceKey, Object &Out) {
+  std::string M;
+  if (!readFile(join(Root, "manifest", SourceKey), M))
+    return false;
+  SmallVector<StringRef, 16> Lines;
+  StringRef(M).split(Lines, '\n', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
+  for (StringRef Line : Lines) {
+    SmallVector<StringRef, 16> F;
+    Line.split(F, '\t');
+    if (F.empty() || F[0].size() != 32 || F.size() % 2 != 1)
+      continue;
+    std::string Path = join(Root, "obj", (F[0] + ".o").str());
+    bool Ok = llvm::sys::fs::exists(Path);
+    for (size_t I = 1; Ok && I + 1 < F.size(); I += 2)
+      Ok = contentHash(F[I]) == F[I + 1];
+    if (!Ok)
+      continue;
+    Out.Key = F[0].str();
+    Out.Path = Path;
+    Out.Headers.clear();
+    Hasher Set;
+    for (size_t I = 1; I + 1 < F.size(); I += 2) {
+      Out.Headers.emplace_back(F[I].str(), F[I + 1].str());
+      Set.add(F[I]);
+      Set.add(F[I + 1]);
+    }
+    Out.HeaderSetHash = Set.hex();
+    return true;
+  }
+  return false;
+}
+
+std::string NativeBuildCache::recordObject(StringRef SourceKey,
+                                           ArrayRef<std::string> Deps,
+                                           Object &Out) {
+  Hasher Key, Set;
+  Key.add(SourceKey);
+  std::string Line;
+  Out.Headers.clear();
+  for (const std::string &D : Deps) {
+    std::string C = contentHash(D);
+    Key.add(D);
+    Key.add(C);
+    Set.add(D);
+    Set.add(C);
+    Line += '\t' + D + '\t' + C;
+    Out.Headers.emplace_back(D, C);
+  }
+  Out.Key = Key.hex();
+  Out.HeaderSetHash = Set.hex();
+  Line = Out.Key + Line + '\n';
+  int FD;
+  if (!llvm::sys::fs::openFileForWrite(join(Root, "manifest", SourceKey), FD,
+                                       llvm::sys::fs::CD_OpenAlways,
+                                       llvm::sys::fs::OF_Append)) {
+    // One unbuffered write: lines of concurrent compilers do not interleave.
+    llvm::raw_fd_ostream OS(FD, /*shouldClose=*/true, /*unbuffered=*/true);
+    OS << Line;
+  }
+  return Out.Key;
+}
+
+std::vector<std::string> NativeBuildCache::baseOptions(bool Link) const {
+  // C++ driver semantics (the C++ standard library is linked), whatever name
+  // this executable was started by.
+  std::vector<std::string> V{"--driver-mode=g++"};
+  llvm::append_range(V, S.PassThrough);
+  bool PIC = !isWindowsHost();
+  if (Link) {
+    V.push_back("-shared");
+    if (PIC)
+      V.push_back("-fPIC");
+    return V;
+  }
+  for (const char *O : {"-std=c++26", "-freflection", "-ftoken-injection",
+                        "-fdecorators", "-ftoken-reflections"})
+    V.push_back(O);
+  if (PIC)
+    V.push_back("-fPIC");
+  V.push_back("-DTOKEN_INJECTION_RUNTIME");
+  return V;
+}
+
+bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
+                               ArrayRef<Source> Sources,
+                               ArrayRef<std::string> Paths,
+                               ArrayRef<std::string> SourceKeys,
+                               ArrayRef<std::string> CompileOptions,
+                               std::vector<Object> &Objects) {
+  if (Which.empty())
+    return true;
+  std::string Tag = "." + std::to_string(llvm::sys::Process::getProcessId());
+  std::vector<std::string> Tmp, Lock, Input;
+  std::vector<std::vector<std::string>> Commands;
+  bool Ok = true;
+  for (size_t I : Which) {
+    Tmp.push_back(join(Root, "tmp", SourceKeys[I] + Tag));
+    Lock.push_back(join(Root, "lock", SourceKeys[I] + ".lock"));
+    Input.push_back(Paths[I]);
+    // Generated text: written to a temporary file and compiled from there.
+    if (Sources[I].Text) {
+      Input.back() = Tmp.back() + ".cpp";
+      std::error_code EC;
+      llvm::raw_fd_ostream OS(Input.back(), EC, llvm::sys::fs::OF_None);
+      if (!EC)
+        OS << *Sources[I].Text;
+    }
+    std::vector<std::string> Args{Driver};
+    llvm::append_range(Args, CompileOptions);
+    llvm::append_range(Args, S.DiagnosticOptions);
+    for (const char *A : {"-c", "-MD", "-MF"})
+      Args.push_back(A);
+    Args.push_back(Tmp.back() + ".d");
+    Args.push_back(Input.back());
+    Args.push_back("-o");
+    Args.push_back(Tmp.back() + ".o");
+    if (S.Verbose)
+      Diags.Report(Loc, diag::remark_native_source)
+          << 0 << Sources[I].Name << Compiling << commandText(Args);
+    Commands.push_back(std::move(Args));
+  }
+
+  std::vector<JobResult> Results(Which.size());
+  {
+    llvm::DefaultThreadPool Pool(llvm::hardware_concurrency(S.Jobs));
+    for (size_t K = 0; K != Which.size(); ++K)
+      Pool.async([&, K] {
+        Results[K] = runJob(Commands[K], Tmp[K] + ".out", Tmp[K] + ".rsp");
+      });
+    Pool.wait();
+  }
+
+  for (size_t K = 0; K != Which.size(); ++K) {
+    size_t I = Which[K];
+    const JobResult &R = Results[K];
+    if (!R.Started) {
+      Diags.Report(Loc, diag::err_native_source_run)
+          << Driver << 0 << Sources[I].Name << R.Error;
+      Ok = false;
+    } else if (!R.Ok) {
+      Diags.Report(Loc, diag::err_native_source_compile) << Sources[I].Name;
+      Diags.Report(Loc, diag::note_native_source_output) << 0 << R.Output;
+      Ok = false;
+    } else {
+      Object O;
+      recordObject(SourceKeys[I], readDepfile(Tmp[K] + ".d"), O);
+      O.Path = join(Root, "obj", O.Key + ".o");
+      if (moveIntoPlace(Tmp[K] + ".o", O.Path)) {
+        Objects[I] = std::move(O);
+      } else {
+        Diags.Report(Loc, diag::err_native_source_store)
+            << 0 << Sources[I].Name << Root << "cannot rename the object";
+        Ok = false;
+      }
+    }
+    llvm::sys::fs::remove(Tmp[K] + ".d");
+    llvm::sys::fs::remove(Tmp[K] + ".o");
+    if (Sources[I].Text)
+      llvm::sys::fs::remove(Input[K]);
+    llvm::sys::fs::remove(Lock[K]);
+  }
+  return Ok;
+}
+
+bool NativeBuildCache::buildObjects(SourceLocation Loc,
+                                    ArrayRef<Source> Sources,
+                                    StringRef Options,
+                                    std::vector<Object> &Objects) {
+  // The cache and the native compiler are outside the compilation's file
+  // system: this bypasses the IO sandbox of -cc1, as loading the library
+  // does.
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+  if (Driver.empty()) {
+    Diags.Report(Loc, diag::err_native_source_no_driver);
+    return false;
+  }
+  for (const char *D : {"manifest", "obj", "lib", "lock", "tmp"})
+    llvm::sys::fs::create_directories(join(Root, D));
+
+  std::vector<std::string> Opts = baseOptions(/*Link=*/false);
+  llvm::append_range(Opts, splitOptions(Options));
+  std::string OptKey = keyText(Opts);
+
+  size_t N = Sources.size();
+  std::vector<std::string> Paths(N), SourceKeys(N);
+  Objects.assign(N, Object());
+  for (size_t I = 0; I != N; ++I) {
+    std::string Content;
+    if (Sources[I].Text) {
+      Content = *Sources[I].Text;
+    } else {
+      SmallString<256> P(Sources[I].Name);
+      llvm::sys::fs::make_absolute(P);
+      Paths[I] = std::string(P);
+      auto Buf = llvm::MemoryBuffer::getFile(Paths[I], /*IsText=*/false,
+                                             /*RequiresNullTerminator=*/false);
+      if (!Buf) {
+        Diags.Report(Loc, diag::err_native_source_read)
+            << Sources[I].Name << Buf.getError().message();
+        return false;
+      }
+      Content = (*Buf)->getBuffer().str();
+    }
+    Hasher H;
+    H.add(Identity);
+    H.add(OptKey);
+    H.add(Content);
+    SourceKeys[I] = H.hex();
+  }
+
+  // Found in the cache, built here, or being built by another compiler.
+  SmallVector<size_t, 8> Mine, Theirs;
+  for (size_t I = 0; I != N; ++I) {
+    if (lookupObject(SourceKeys[I], Objects[I])) {
+      if (S.Verbose)
+        Diags.Report(Loc, diag::remark_native_source)
+            << 0 << Sources[I].Name << FoundInCache << "";
+    } else if (tryLock(join(Root, "lock", SourceKeys[I] + ".lock"))) {
+      Mine.push_back(I);
+    } else {
+      Theirs.push_back(I);
+    }
+  }
+  bool Ok = runJobs(Loc, Mine, Sources, Paths, SourceKeys, Opts, Objects);
+
+  // The builds of other compilers: wait, then take the result, or build it
+  // here if they failed.
+  SmallVector<size_t, 8> Again;
+  for (size_t I : Theirs) {
+    std::string Lock = join(Root, "lock", SourceKeys[I] + ".lock");
+    waitForLock(Lock);
+    if (lookupObject(SourceKeys[I], Objects[I])) {
+      if (S.Verbose)
+        Diags.Report(Loc, diag::remark_native_source)
+            << 0 << Sources[I].Name << BuiltByOther << "";
+    } else if (tryLock(Lock)) {
+      Again.push_back(I);
+    } else {
+      Diags.Report(Loc, diag::err_native_source_locked) << Sources[I].Name;
+      Ok = false;
+    }
+  }
+  Ok &= runJobs(Loc, Again, Sources, Paths, SourceKeys, Opts, Objects);
+  return Ok;
+}
+
+std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
+                                           ArrayRef<Object> Objects,
+                                           StringRef Options) {
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+  if (Driver.empty()) {
+    Diags.Report(Loc, diag::err_native_source_no_driver);
+    return "";
+  }
+  std::vector<std::string> Opts = baseOptions(/*Link=*/true);
+  llvm::append_range(Opts, splitOptions(Options));
+  std::vector<std::string> Sorted;
+  for (const Object &O : Objects)
+    Sorted.push_back(O.Key);
+  llvm::sort(Sorted);
+  Hasher H;
+  H.add(Identity);
+  H.add(keyText(Sorted));
+  H.add(keyText(Opts));
+  std::string Key = H.hex();
+  std::string Lib = join(Root, "lib", Key + librarySuffix());
+  std::string Lock = join(Root, "lock", Key + ".lock");
+  for (int Attempt = 0; Attempt < 2; ++Attempt) {
+    if (llvm::sys::fs::exists(Lib)) {
+      if (S.Verbose)
+        Diags.Report(Loc, diag::remark_native_source)
+            << 1 << Lib << FoundInCache << "";
+      return Lib;
+    }
+    if (tryLock(Lock))
+      break;
+    waitForLock(Lock);
+  }
+
+  std::string Tmp = join(
+      Root, "tmp",
+      Key + "." + std::to_string(llvm::sys::Process::getProcessId()));
+  std::string TmpLib = Tmp + librarySuffix();
+  std::vector<std::string> Args{Driver};
+  llvm::append_range(Args, Opts);
+  for (const Object &O : Objects)
+    Args.push_back(O.Path);
+  Args.push_back("-o");
+  Args.push_back(TmpLib);
+  if (S.Verbose)
+    Diags.Report(Loc, diag::remark_native_source) << 1 << Lib << Linking << "";
+  JobResult R = runJob(Args, Tmp + ".out", Tmp + ".rsp");
+  bool Ok = true;
+  if (!R.Started) {
+    Diags.Report(Loc, diag::err_native_source_run)
+        << Driver << 1 << "" << R.Error;
+    Ok = false;
+  } else if (!R.Ok) {
+    Diags.Report(Loc, diag::err_native_source_link);
+    Diags.Report(Loc, diag::note_native_source_output) << 1 << R.Output;
+    Ok = false;
+  } else if (!moveIntoPlace(TmpLib, Lib)) {
+    Diags.Report(Loc, diag::err_native_source_store)
+        << 1 << "" << Root << "cannot rename the library";
+    Ok = false;
+  }
+  llvm::sys::fs::remove(TmpLib);
+  llvm::sys::fs::remove(Lock);
+  return Ok ? Lib : "";
+}
+
+std::string NativeBuildCache::buildSourceLibrary(SourceLocation Loc,
+                                                 ArrayRef<std::string> Files,
+                                                 StringRef Options) {
+  std::vector<Source> Sources;
+  for (const std::string &F : Files)
+    Sources.push_back({F, std::nullopt});
+  std::vector<Object> Objects;
+  if (!buildObjects(Loc, Sources, Options, Objects))
+    return "";
+  return buildLibrary(Loc, Objects, Options);
+}
