@@ -150,7 +150,10 @@ Expr *MetaSemaImpl::buildInvocation(ArrayRef<NamedDecl *> Callees,
       break;
     }
     case InvokeArgument::ReflectionArray: {
-      // A compound literal info[N]: a range of info.
+      // A prvalue array A{r...} with A = info[N] (a temporary, a range of
+      // info). Not a compound literal: built where Sema's context is a
+      // namespace, that is an object of static storage duration, which a
+      // constant expression cannot read.
       SmallVector<Expr *, 8> Elts;
       for (ReflectionValue R : A.Rs)
         Elts.push_back(
@@ -161,11 +164,13 @@ Expr *MetaSemaImpl::buildInvocation(ArrayRef<NamedDecl *> Callees,
       ExprResult Init = S.ActOnInitList(Loc, Elts, Loc);
       if (Init.isInvalid())
         return nullptr;
-      ExprResult Lit = S.BuildCompoundLiteralExpr(
-          Loc, C.getTrivialTypeSourceInfo(ArrTy, Loc), Loc, Init.get());
-      if (Lit.isInvalid())
+      Expr *InitE = Init.get();
+      ExprResult Arr = S.BuildCXXTypeConstructExpr(
+          C.getTrivialTypeSourceInfo(ArrTy, Loc), Loc, InitE, Loc,
+          /*ListInitialization=*/true);
+      if (Arr.isInvalid())
         return nullptr;
-      ArgExprs.push_back(Lit.get());
+      ArgExprs.push_back(Arr.get());
       break;
     }
     }
