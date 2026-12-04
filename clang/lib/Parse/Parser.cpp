@@ -1430,8 +1430,17 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
   // read the written body and may replace it (std::meta::set_body): it is
   // then parsed from the tokens they leave.
   CachedTokens DecoratedBody;
-  if (getLangOpts().Decorators &&
-      TokenInjection->onFunctionBodyStart(Res, DecoratedBody)) {
+  TokenInjectionParser::BodyAction BodyAction =
+      getLangOpts().Decorators
+          ? TokenInjection->onFunctionBodyStart(Res, DecoratedBody)
+          : TokenInjectionParser::BodyAction::Input;
+  if (BodyAction == TokenInjectionParser::BodyAction::Skip) {
+    // Replaced by a decorator (std::meta::replace): not defined.
+    BodyScope.Exit();
+    Actions.ActOnSkippedFunctionBody(Res);
+    return Actions.ActOnFinishFunctionBody(Res, nullptr, false);
+  }
+  if (BodyAction == TokenInjectionParser::BodyAction::Cached) {
     DecoratedBody.push_back(
         Token::createEof(DecoratedBody.back().getEndLoc(), Res));
     DecoratedBody.push_back(Tok);

@@ -57,6 +57,10 @@ enum DecoratorAction : int {
 
 static const char *actionName(int Kind) {
   switch (Kind) {
+  case AddMembers:
+    return "add_members";
+  case DefineOutside:
+    return "define_outside";
   case OnFinalize:
     return "on_finalize";
   case OnInstantiation:
@@ -382,17 +386,26 @@ void SemaDecorator::expandMacros(Decl *D, Decl *Entity, ArrayRef<Expr *> Items,
   }
 }
 
-void SemaDecorator::run(Decl *D, RunContext &Ctx) {
+void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R) {
   auto *A = D->getAttr<TIDecoratorsAttr>();
-  if (!A)
+  SmallVector<Expr *, 4> Items;
+  if (A)
+    Items.append(A->decorators_begin(), A->decorators_begin() + A->decorators_size());
+  if (!R) {
+    if (A)
+      runDecorators(D, decoratedEntity(D), Items, Ctx);
     return;
-  runDecorators(D, decoratedEntity(D),
-                ArrayRef<Expr *>(A->decorators_begin(), A->decorators_size()),
-                Ctx);
+  }
+  // The first declaration of a replacement: its own decorators, then those
+  // of the original that had not run, after what it inherits.
+  Items.append(R->Rest.begin(), R->Rest.end());
+  llvm::SaveAndRestore Depth(ReplaceDepth, R->Depth);
+  runDecorators(D, decoratedEntity(D), Items, Ctx, R->Inherited);
 }
 
 void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
-                                  ArrayRef<Expr *> Items, RunContext &Ctx) {
+                                  ArrayRef<Expr *> Items, RunContext &Ctx,
+                                  ArrayRef<Operation> Inherited) {
   Running.push_back(D->getCanonicalDecl());
   if (Ctx.InitializerPending)
     InitPending.push_back(D->getCanonicalDecl());
@@ -416,14 +429,186 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
         return false;
     return true;
   };
-  if (Apply(MacroOps)) {
-    for (Expr *Callable : Decorators) {
+  if (Apply(Inherited) && Apply(MacroOps)) {
+    for (unsigned I = 0, N = Decorators.size(); I != N; ++I) {
       SmallVector<Operation, 4> Ops;
-      if (!call(D, Entity, Callable, Mode::Decorator, Ops) || !Apply(Ops))
+      if (!call(D, Entity, Decorators[I], Mode::Decorator, Ops))
+        break;
+      const auto *Rep = llvm::find_if(
+          Ops, [](const Operation &Op) { return Op.Kind == Replace; });
+      if (Rep != Ops.end()) {
+        // What waits for the entity goes to the replacement.
+        if (replace(D, Entity, *Rep, Ops, Ctx, Later,
+                    ArrayRef<Expr *>(Decorators).drop_front(I + 1)))
+          return;
+        break;
+      }
+      if (!Apply(Ops))
         break;
     }
   }
   queueFinal(D, Later, /*AtEnd=*/false, Ctx.Specialization);
+}
+
+bool SemaDecorator::replace(Decl *D, Decl *Entity, const Operation &Op,
+                            ArrayRef<Operation> Ops, RunContext &Ctx,
+                            SmallVectorImpl<Operation> &Later,
+                            ArrayRef<Expr *> Rest) {
+  // The other operations of the result would act on the discarded entity
+  // (milestones-r1 Part 29).
+  for (const Operation &Other : Ops) {
+    if (&Other != &Op && (Other.Kind == AddMembers || Other.Kind == Discard ||
+                          Other.Kind == Replace)) {
+      S.Diag(Other.Site, diag::err_ti_replace_combined)
+          << actionName(Other.Kind);
+      return false;
+    }
+  }
+  auto *Old = cast<NamedDecl>(Entity);
+  // Not yet: a member of a class, a declaration at block scope, a
+  // specialization (T4-REPLACE slices (b) and (c)).
+  if (Ctx.Specialization || Ctx.Instantiating ||
+      !D->getDeclContext()->getRedeclContext()->isFileContext()) {
+    S.Diag(Op.Site, diag::err_ti_decorator_action_unsupported)
+        << actionName(Replace);
+    return false;
+  }
+  // Only at the first declaration: an earlier one could have been used
+  // (milestones-r1 Part 38 (a)).
+  for (Decl *X : {D, Entity}) {
+    for (Decl *Prev = X->getPreviousDecl(); Prev;
+         Prev = Prev->getPreviousDecl()) {
+      if (Prev->isImplicit())
+        continue;
+      S.Diag(Op.Site, diag::err_ti_replace_redeclaration) << Old;
+      S.Diag(Prev->getLocation(), diag::note_ti_replace_earlier) << Old;
+      return false;
+    }
+  }
+  // The injection chain has a limit (milestones-r1 Part 33).
+  constexpr unsigned MaxReplaceDepth = 256;
+  if (ReplaceDepth >= MaxReplaceDepth) {
+    S.Diag(Op.Site, diag::err_ti_replace_recursion) << Old << MaxReplaceDepth;
+    return false;
+  }
+  auto R = std::make_unique<Replacement>();
+  R->Old = D;
+  R->Tokens = Op.Tokens;
+  R->Site = Op.Site;
+  R->Depth = ReplaceDepth + 1;
+  // What the decorators that ran queued for the entity: define_outside and
+  // on_finalize, then the hooks attached to it (on_class_completing of the
+  // class itself, on_derived, on_instantiation); then the rest of this
+  // result.
+  R->Inherited.append(Later.begin(), Later.end());
+  Later.clear();
+  CXXRecordDecl *RD = dyn_cast<CXXRecordDecl>(D);
+  if (auto *CT = dyn_cast<ClassTemplateDecl>(Entity))
+    RD = CT->getTemplatedDecl();
+  if (RD) {
+    const CXXRecordDecl *Key = RD->getCanonicalDecl();
+    llvm::erase_if(Completing, [&](const Hook &H) {
+      if (H.Class->getCanonicalDecl() != Key)
+        return false;
+      Operation Hooked;
+      Hooked.Kind = OnClassCompleting;
+      Hooked.Metafn = H.Metafn;
+      Hooked.Site = H.Loc;
+      R->Inherited.push_back(Hooked);
+      return true;
+    });
+    auto TakeHooks = [&](auto &Map, int Kind) {
+      auto It = Map.find(Key);
+      if (It == Map.end())
+        return;
+      for (auto &[Metafn, Loc] : It->second) {
+        Operation Hooked;
+        Hooked.Kind = Kind;
+        Hooked.Metafn = Metafn;
+        Hooked.Site = Loc;
+        R->Inherited.push_back(Hooked);
+      }
+      Map.erase(It);
+    };
+    TakeHooks(DerivedHooks, OnDerived);
+    TakeHooks(InstantiationHooks, OnInstantiation);
+  }
+  for (const Operation &Other : Ops)
+    if (&Other != &Op && Other.Kind != Keep)
+      R->Inherited.push_back(Other);
+  R->Rest.assign(Rest.begin(), Rest.end());
+  S.OpenEntity().discardEntity(Entity, /*Replaced=*/true, Op.Site);
+  Replacements.push_back(std::move(R));
+  return true;
+}
+
+std::unique_ptr<SemaDecorator::Replacement>
+SemaDecorator::takeReplacement(const Decl *D) {
+  for (auto It = Replacements.begin(); It != Replacements.end(); ++It) {
+    if ((*It)->Old == D || decoratedEntity((*It)->Old) == D) {
+      std::unique_ptr<Replacement> R = std::move(*It);
+      Replacements.erase(It);
+      return R;
+    }
+  }
+  return nullptr;
+}
+
+bool SemaDecorator::isReplaced(const Decl *D) const {
+  return llvm::any_of(Replacements, [&](const std::unique_ptr<Replacement> &R) {
+    return R->Old == D || decoratedEntity(R->Old) == D;
+  });
+}
+
+/// The kind of entity 'replace' must keep (a fixed list, milestones-r1
+/// Part 33): a class or class template, a function or function template (a
+/// member function: static or not), a non-static data member, a variable
+/// or variable template, an alias or alias template; -1 for anything else.
+static int replaceKind(const Decl *D) {
+  if (const auto *TD = dyn_cast<TemplateDecl>(D))
+    D = TD->getTemplatedDecl();
+  if (!D)
+    return -1;
+  if (isa<RecordDecl>(D))
+    return 0;
+  if (const auto *MD = dyn_cast<CXXMethodDecl>(D))
+    return MD->isStatic() ? 1 : 2;
+  if (isa<FunctionDecl>(D))
+    return 1;
+  if (isa<FieldDecl>(D))
+    return 3;
+  if (isa<VarDecl>(D))
+    return 4;
+  if (isa<TypedefNameDecl>(D))
+    return 5;
+  return -1;
+}
+
+bool SemaDecorator::checkReplacement(const Replacement &R, Decl *New) {
+  auto *Old = cast<NamedDecl>(decoratedEntity(R.Old));
+  auto *NewND = dyn_cast_or_null<NamedDecl>(New);
+  if (!NewND || NewND->getDeclName() != Old->getDeclName() ||
+      replaceKind(New) < 0 || replaceKind(New) != replaceKind(Old)) {
+    S.Diag(R.Site, diag::err_ti_replace_kind) << Old;
+    return false;
+  }
+  // The annotations of the old entity go to the new one, without those it
+  // has already (milestones-r1: annotations are kept after replacement).
+  Decl *Holder = New;
+  if (auto *TD = dyn_cast<TemplateDecl>(New))
+    Holder = TD->getTemplatedDecl();
+  for (const auto *A : R.Old->specific_attrs<CXX26AnnotationAttr>()) {
+    if (A->isRemoved())
+      continue;
+    bool Has = false;
+    for (const Decl *Redecl : Holder->redecls())
+      for (const auto *Own : Redecl->specific_attrs<CXX26AnnotationAttr>())
+        Has |= !Own->isRemoved() &&
+               sema::EffectJournal::sameAnnotation(S.Context, Own, A);
+    if (!Has)
+      Holder->getMostRecentDecl()->addAttr(A->clone(S.Context));
+  }
+  return true;
 }
 
 //===----------------------------------------------------------------------===//
@@ -1123,15 +1308,8 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
   }
   case OnDerived:
     return attachOnDerived(Entity, Op.Metafn, Op.Site);
-  case Replace:
-  case Discard:
-    if (M == Mode::Queue) {
-      S.Diag(Op.Site, diag::err_ti_decorator_own_result_only)
-          << actionName(Op.Kind);
-      return false;
-    }
-    [[fallthrough]];
   default:
+    // Replace from a hook of the work queue, and discard (T4-DISCARD).
     S.Diag(Op.Site, diag::err_ti_decorator_action_unsupported)
         << actionName(Op.Kind);
     return false;

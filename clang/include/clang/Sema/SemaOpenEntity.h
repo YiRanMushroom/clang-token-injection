@@ -254,6 +254,17 @@ public:
   /// Then recomputes the class's definition data.
   void removeMembers(sema::OpenClass &OC, ArrayRef<Decl *> Members);
 
+  /// std::meta::replace and std::meta::discard (T4-REPLACE): the entity
+  /// \p D (a template, not its pattern) of a decorated declaration leaves
+  /// its scope. Its name is unbound (the scopes being parsed, the
+  /// IdResolver, the lookup of its context; a member of an open class as
+  /// removeMembers does), it leaves the declarations of its context, and it
+  /// is marked removed, so the parser skips its late-parsed parts (a class
+  /// takes its members along). The functions first declared as friends in
+  /// a class leave the lookup of their namespace. \p Replaced (replace):
+  /// nothing of it is emitted (TIDiscardedAttr), the site being \p Loc.
+  void discardEntity(Decl *D, bool Replaced, SourceLocation Loc);
+
   /// Whether \p D, or a class that contains it, was removed: the parser skips
   /// its late-parsed parts.
   bool isRemovedMember(const Decl *D) const {

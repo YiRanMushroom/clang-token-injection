@@ -22,6 +22,7 @@
 #include "clang/AST/TokenRecorder.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Parse/Parser.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
@@ -277,10 +278,17 @@ public:
   /// pending, are taken and run on the function (T4-DEC). Before they run,
   /// the written body is consumed into \p Body (so that function_body_of
   /// sees it); afterwards \p Body holds the body to parse: the written one,
-  /// or the one std::meta::set_body gave. Returns whether \p Body was filled
-  /// (the caller parses it as a token stream); false leaves the body in the
-  /// input.
-  bool onFunctionBodyStart(Decl *FnDecl, CachedTokens &Body);
+  /// or the one std::meta::set_body gave.
+  enum class BodyAction {
+    /// The body is in the input.
+    Input,
+    /// \p Body was filled: the caller parses it as a token stream.
+    Cached,
+    /// The written body was consumed and is not parsed: the function was
+    /// replaced (std::meta::replace); the caller ends it without a body.
+    Skip,
+  };
+  BodyAction onFunctionBodyStart(Decl *FnDecl, CachedTokens &Body);
 
   /// The body std::meta::set_body gave to \p FD, relocated to the call of
   /// set_body, into \p Body (a constructor body without ctor-initializer
@@ -307,9 +315,13 @@ public:
   /// they run, the written initializer is consumed; afterwards the
   /// initializer to parse (the written one or the one std::meta::
   /// set_initializer gave, perhaps none) is entered as a token stream ending
-  /// in an eof token for \p D, and true is returned: the caller parses the
-  /// initializer from the current token and then calls onInitializerEnd.
-  bool onInitializerStart(Decl *D);
+  /// in an eof token for \p D (Entered): the caller parses the initializer
+  /// from the current token and then calls onInitializerEnd. If a decorator
+  /// replaced the variable (std::meta::replace), the written initializer is
+  /// consumed and not parsed (Skip): the caller neither initializes the
+  /// variable nor default-initializes it.
+  enum class InitAction { None, Entered, Skip };
+  InitAction onInitializerStart(Decl *D);
 
   /// After the initializer (perhaps none) of \p D, which began at
   /// \p InitStart: if onInitializerStart entered it (\p Entered), the rest of
@@ -387,9 +399,12 @@ public:
     AfterTemplateHead, ///< ParseDeclarationAfterTemplate
   };
 
-  /// Whether the current token begins decorators.
+  /// Whether the current token begins decorators, or the first declaration
+  /// of the tokens of a replacement (parseReplacement), which is parsed as a
+  /// decorated declaration also without decorators.
   bool atDecorator() const {
-    return P.Tok.is(tok::at) && P.getLangOpts().Decorators;
+    return (P.Tok.is(tok::at) && P.getLangOpts().Decorators) ||
+           PendingReplacement;
   }
 
   /// One decorated declaration being parsed.
@@ -446,6 +461,10 @@ public:
     /// Those default arguments, cached: each parameter and its tokens.
     SmallVector<std::pair<Decl *, std::unique_ptr<CachedTokens>>, 2>
         DeferredDefaultArgs;
+    /// The replacement whose tokens this declaration begins (T4-REPLACE):
+    /// its entity must be of the name and kind of the replaced one, and
+    /// inherits what waited for that.
+    std::unique_ptr<SemaDecorator::Replacement> Replacing;
   };
 
   /// Hides the pending decorated declaration while a construct inside it
@@ -1001,6 +1020,14 @@ private:
                                const Decl *Entity);
   /// The entity, if any, that the declaration \p D added to its scope.
   Decl *findDecoratedEntity(const DecoratedDeclaration &D) const;
+  /// std::meta::replace (T4-REPLACE): at the end of the decorated
+  /// declaration whose entity was replaced, parses the tokens of \p R in
+  /// its place, as if written after it; their first declaration takes \p R
+  /// (PendingReplacement).
+  void parseReplacement(std::unique_ptr<SemaDecorator::Replacement> R);
+  /// The replacement whose tokens are being parsed until their first
+  /// declaration takes it.
+  std::unique_ptr<SemaDecorator::Replacement> PendingReplacement;
   ///@}
   /// The consteval block at block scope whose queue has just been drained,
   /// and the statements it produced, for onStatementEnd.

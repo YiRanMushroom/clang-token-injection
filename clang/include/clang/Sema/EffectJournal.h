@@ -23,6 +23,7 @@
 #include <memory>
 
 namespace clang {
+class ASTContext;
 class ConstevalBlockDecl;
 class CXX26AnnotationAttr;
 class FunctionDecl;
@@ -127,6 +128,10 @@ public:
   bool annotate(Decl *Entity, ReflectionValue Value, bool AllowDuplicates,
                 SourceRange Site) override;
   void removeAnnotation(CXX26AnnotationAttr *A) override;
+  /// Whether the annotations \p A and \p B have the same type and value (an
+  /// annotation is added once unless duplicates are allowed).
+  static bool sameAnnotation(ASTContext &C, const CXX26AnnotationAttr *A,
+                             const CXX26AnnotationAttr *B);
   bool setBody(const FunctionDecl *FD, const TokenSequence *Body,
                SourceRange Site) override;
   bool setInitializer(const DeclaratorDecl *D, const TokenSequence *Init,
