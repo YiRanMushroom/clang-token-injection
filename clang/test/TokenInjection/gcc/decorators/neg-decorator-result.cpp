@@ -14,9 +14,10 @@ consteval decorator_result bad_then(info) { return add_members(^^{ int z; }); }
 consteval decorator_result run_bad(info) { return on_finalize(^^bad_then); }
 @run_bad int g(); // expected-error {{may return only 'keep', 'define_outside'}}
 
-// Templates: add_members on a function template; define_outside from a
-// decorator of a specialization.
+// Templates: add_members on a function template.  define_outside from a
+// decorator of a specialization is allowed (user decision of 2026-12-02).
 @members template <class T> T ft(T); // expected-error {{'add_members' applies to the definition of a class}}
 consteval decorator_result out(info) { return define_outside(^^{ int o; }); }
-template <class T> @out struct Q { T v; }; // expected-error {{needs '-fdecorator-eager-instantiation'}}
+template <class T> @out struct Q { T v; };
 Q<int> q;
+int use_o = o;
