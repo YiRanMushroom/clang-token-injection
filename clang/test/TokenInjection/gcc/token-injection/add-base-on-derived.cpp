@@ -1,4 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/add-base-on-derived.C by dg2lit.py
+// XFAIL: *
+// clang: needs at_runtime (T4-RUNTIME).
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t

@@ -1033,6 +1033,28 @@ static bool evaluateAddBase(MetaContext &Ctx, TokenInjectionSema &TIS,
   case TokenInjectionSema::AddBaseResult::Failed:
     return false;
   }
+  // The expansion log: what was added, below the call.
+  if (TokenInjectionDump *Dump = TIS.getInjectionDump()) {
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    OS << (Access == AS_private     ? "private "
+           : Access == AS_protected ? "protected "
+                                    : "public ")
+       << (Virtual ? "virtual " : "");
+    PrintingPolicy Policy = C.getPrintingPolicy();
+    Policy.SuppressTagKeyword = true;
+    Base.print(OS, Policy);
+    if (!Init->empty()) {
+      OS << " initialized with ";
+      Init->print(OS, C);
+    }
+    SourceLocation Loc = Ctx.getMetafunctionCallRange().getBegin();
+    Dump->recordText(Dump->levelOf(Loc), "add_base",
+                     TokenInjectionDump::metafunctionName(
+                         Ctx.getCallingFunction()),
+                     TokenInjectionDump::entityName(Class), Loc,
+                     /*Extra=*/"", Text);
+  }
   Result = APValue(ReflectionValue::makeBaseSpecifier(C, Class, Index));
   return true;
 }

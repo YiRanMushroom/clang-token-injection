@@ -202,9 +202,13 @@ public:
   /// Adds \p Base (made by Sema::CheckBaseSpecifier for the class) to the
   /// bases of the open class, which is neither a lambda nor dependent.
   /// Recomputes the definition data, and the functions that the members
-  /// declared so far override. Returns false if the bases are invalid (for
-  /// example a duplicate), after a diagnostic.
-  bool addBase(sema::OpenClass &OC, CXXBaseSpecifier *Base);
+  /// declared so far override; if \p NewOverrides is given, appends to it
+  /// the overrides recorded (method, overridden method). Returns false if the
+  /// bases are invalid (for example a duplicate), after a diagnostic.
+  using OverridePairs =
+      SmallVector<std::pair<const CXXMethodDecl *, const CXXMethodDecl *>, 2>;
+  bool addBase(sema::OpenClass &OC, CXXBaseSpecifier *Base,
+               OverridePairs *NewOverrides = nullptr);
 
   /// \name Bases added by std::meta::add_base
   ///@{
@@ -212,14 +216,20 @@ public:
   /// class (addBase). A non-empty \p Init is the default initializer of the
   /// base: the user-provided constructors of the class that do not name the
   /// base initialize it with it, parsed at \p Site (its template-parameter
-  /// frames) in the constructor's scope. Returns false after a diagnostic.
+  /// frames) in the constructor's scope. \p NewOverrides: as for addBase.
+  /// Returns false after a diagnostic.
   bool appendBase(sema::OpenClass &OC, QualType Base, AccessSpecifier AS,
                   bool Virtual, const TokenSequence *Init,
-                  const InjectionSite &Site, SourceRange Range);
+                  const InjectionSite &Site, SourceRange Range,
+                  OverridePairs &NewOverrides);
   /// Undoes the last appendBase to the open class \p RD (an evaluation that
-  /// failed); \p Saved is the definition data before it.
+  /// failed); \p Saved is the definition data before it, \p Overrides the
+  /// overrides it recorded.
   void removeLastBase(CXXRecordDecl *RD,
-                      const CXXRecordDecl::DefinitionDataSnapshot &Saved);
+                      const CXXRecordDecl::DefinitionDataSnapshot &Saved,
+                      ArrayRef<std::pair<const CXXMethodDecl *,
+                                         const CXXMethodDecl *>>
+                          Overrides);
   /// Sema::SetCtorInitializers: if \p Ctor is user-provided and its class has
   /// bases added with an initializer that \p Written does not name, sets
   /// \p All to \p Written followed by their initializers and returns true.

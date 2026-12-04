@@ -864,7 +864,13 @@ ExprResult TokenInjectionParser::InjectedParseScope::parseParenOrBraceInit(
   T.consumeOpen();
   Parser::ExprVector Exprs;
   bool Empty = AllowEmptyParens && P.Tok.is(tok::r_paren);
-  if ((!Empty && P.ParseExpressionList(Exprs)) || T.consumeClose())
+  // As Parser::ParseMemInitializer: after an error in the list, the rest of
+  // the parentheses goes with it.
+  if (!Empty && P.ParseExpressionList(Exprs)) {
+    T.skipToEnd();
+    return ExprError();
+  }
+  if (T.consumeClose())
     return ExprError();
   return P.Actions.ActOnParenListExpr(T.getOpenLocation(), T.getCloseLocation(),
                                       Exprs);

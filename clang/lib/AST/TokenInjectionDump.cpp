@@ -72,13 +72,12 @@ unsigned TokenInjectionDump::levelOf(SourceLocation Loc) const {
   return Level;
 }
 
-void TokenInjectionDump::record(unsigned Level, StringRef Kind,
-                                StringRef Name, StringRef Target,
-                                SourceLocation Loc, StringRef Extra,
-                                const TokenSequence *Toks) {
-  std::string Indent(2 * Level, ' ');
+void TokenInjectionDump::writeHeader(unsigned Level, StringRef Kind,
+                                     StringRef Name, StringRef Target,
+                                     SourceLocation Loc, StringRef Extra) {
   raw_ostream &Out = *OS;
-  Out << Indent << '#' << ++Records << ' ' << Kind << ' ' << Name;
+  Out << std::string(2 * Level, ' ') << '#' << ++Records << ' ' << Kind << ' '
+      << Name;
   if (!Target.empty())
     Out << " -> " << Target;
   // Where the trigger was written (also inside injected tokens).
@@ -92,17 +91,37 @@ void TokenInjectionDump::record(unsigned Level, StringRef Kind,
   if (!Extra.empty())
     Out << ' ' << Extra;
   Out << '\n';
+}
+
+void TokenInjectionDump::writeLines(unsigned Level, StringRef Text) {
+  std::string Indent(2 * Level, ' ');
+  StringRef Rest = Text.rtrim('\n');
+  while (!Rest.empty()) {
+    auto [Line, Tail] = Rest.split('\n');
+    *OS << Indent << "  | " << Line << '\n';
+    Rest = Tail;
+  }
+}
+
+void TokenInjectionDump::record(unsigned Level, StringRef Kind,
+                                StringRef Name, StringRef Target,
+                                SourceLocation Loc, StringRef Extra,
+                                const TokenSequence *Toks) {
+  writeHeader(Level, Kind, Name, Target, Loc, Extra);
   if (!Toks || Toks->empty())
     return;
   std::string Text;
   llvm::raw_string_ostream TOS(Text);
   Toks->print(TOS, Ctx, TokenSequence::PrintLines | TokenSequence::PrintMarks);
-  StringRef Rest = StringRef(Text).rtrim('\n');
-  while (!Rest.empty()) {
-    auto [Line, Tail] = Rest.split('\n');
-    Out << Indent << "  | " << Line << '\n';
-    Rest = Tail;
-  }
+  writeLines(Level, Text);
+}
+
+void TokenInjectionDump::recordText(unsigned Level, StringRef Kind,
+                                    StringRef Name, StringRef Target,
+                                    SourceLocation Loc, StringRef Extra,
+                                    StringRef Text) {
+  writeHeader(Level, Kind, Name, Target, Loc, Extra);
+  writeLines(Level, Text);
 }
 
 std::string TokenInjectionDump::metafunctionName(const FunctionDecl *Caller) {

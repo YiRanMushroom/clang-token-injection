@@ -510,7 +510,8 @@ static bool hasExplicitAbstract(const CXXRecordDecl *RD) {
          });
 }
 
-bool SemaOpenEntity::addBase(OpenClass &OC, CXXBaseSpecifier *Base) {
+bool SemaOpenEntity::addBase(OpenClass &OC, CXXBaseSpecifier *Base,
+                             OverridePairs *NewOverrides) {
   CXXRecordDecl *RD = OC.getClass();
   assert(!RD->isLambda() && !RD->isDependentContext() &&
          "bases are added to a class that is neither a lambda nor dependent");
@@ -538,9 +539,17 @@ bool SemaOpenEntity::addBase(OpenClass &OC, CXXBaseSpecifier *Base) {
   // reads of the names are replaced.
   if (ReadTracker)
     ++ReadTracker->Refreshing;
-  for (CXXMethodDecl *MD : RD->methods())
-    if (!isa<CXXConstructorDecl>(MD) && !MD->isStatic())
-      S.AddOverriddenMethods(RD, MD);
+  for (CXXMethodDecl *MD : RD->methods()) {
+    if (isa<CXXConstructorDecl>(MD) || MD->isStatic())
+      continue;
+    // The new overrides follow the ones recorded before.
+    unsigned Old = MD->size_overridden_methods();
+    S.AddOverriddenMethods(RD, MD);
+    if (NewOverrides)
+      for (const CXXMethodDecl *O :
+           llvm::drop_begin(MD->overridden_methods(), Old))
+        NewOverrides->push_back({MD->getCanonicalDecl(), O});
+  }
   if (ReadTracker)
     --ReadTracker->Refreshing;
   // Also clears IsParsingBaseSpecifiers.
@@ -551,7 +560,8 @@ bool SemaOpenEntity::addBase(OpenClass &OC, CXXBaseSpecifier *Base) {
 bool SemaOpenEntity::appendBase(OpenClass &OC, QualType Base,
                                 AccessSpecifier AS, bool Virtual,
                                 const TokenSequence *Init,
-                                const InjectionSite &Site, SourceRange Range) {
+                                const InjectionSite &Site, SourceRange Range,
+                                OverridePairs &NewOverrides) {
   CXXRecordDecl *RD = OC.getClass();
   ASTContext &C = getASTContext();
   TypeSourceInfo *TInfo = C.getTrivialTypeSourceInfo(Base, Range.getBegin());
@@ -559,7 +569,7 @@ bool SemaOpenEntity::appendBase(OpenClass &OC, QualType Base,
       RD, Range, Virtual, AS, TInfo, /*EllipsisLoc=*/SourceLocation());
   if (!Spec)
     return false;
-  bool OK = addBase(OC, Spec);
+  bool OK = addBase(OC, Spec, &NewOverrides);
   if (Init && !Init->empty())
     AddedBaseInits[RD->getCanonicalDecl()].push_back(
         {C.getCanonicalType(Base).getUnqualifiedType(), Init,
@@ -568,7 +578,9 @@ bool SemaOpenEntity::appendBase(OpenClass &OC, QualType Base,
 }
 
 void SemaOpenEntity::removeLastBase(
-    CXXRecordDecl *RD, const CXXRecordDecl::DefinitionDataSnapshot &Saved) {
+    CXXRecordDecl *RD, const CXXRecordDecl::DefinitionDataSnapshot &Saved,
+    ArrayRef<std::pair<const CXXMethodDecl *, const CXXMethodDecl *>>
+        Overrides) {
   assert(getOpenClass(RD) && RD->getNumBases() &&
          "a base is removed from an open class that has one");
   ASTContext &C = getASTContext();
@@ -580,6 +592,9 @@ void SemaOpenEntity::removeLastBase(
     Keep.push_back(new (C) CXXBaseSpecifier(B));
   RD->setBases(Keep.data(), Keep.size());
   RD->restoreDefinitionData(Saved);
+  // The members that override a virtual function of the base no longer do.
+  for (auto [MD, Overridden] : Overrides)
+    C.removeOverriddenMethod(MD, Overridden);
   auto I = AddedBaseInits.find(RD->getCanonicalDecl());
   if (I != AddedBaseInits.end() && !I->second.empty() &&
       I->second.back().Base == Last)
