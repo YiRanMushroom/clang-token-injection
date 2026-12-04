@@ -115,6 +115,26 @@ struct NativeQueryResult {
   std::vector<ReflectionValue> Infos;
 };
 
+/// A value passed to or returned by invoke and invoke_info of the structured
+/// interface (tin_value, NAT-INVOKE).
+struct NativeValue {
+  enum Kind { None, Info, Int, UInt, Double, Bool, String, Array, Access };
+  Kind K = None;
+  /// Info.
+  ReflectionValue R;
+  /// Int, Bool (0 or 1), Access (TIN_ACCESS_*).
+  int64_t I = 0;
+  /// UInt.
+  uint64_t U = 0;
+  /// Double.
+  double D = 0;
+  /// String; IsNull for a null pointer result.
+  std::string S;
+  bool IsNull = false;
+  /// Array.
+  std::vector<ReflectionValue> Infos;
+};
+
 /// The evaluation that runs a std::meta::native_call, answering the
 /// reflection questions of the native function while it runs
 /// (clang/lib/AST/Meta/MetaNative.cpp).
@@ -122,6 +142,16 @@ class NativeReflectionQueries {
 public:
   virtual ~NativeReflectionQueries() = default;
   virtual NativeQueryResult query(NativeQuery Q, ReflectionValue R) = 0;
+
+  /// invoke_info (\p Fn, the function to call) or, with a null \p Fn, the
+  /// by-name invoke of std::meta::\p Name (and "lookup"): builds the call
+  /// (MetaSema::buildInvocation), evaluates it as an evaluation nested in
+  /// this one, and converts the result, as the GCC implementation. False with
+  /// the whole message in \p Error ("invoke_info: f: no overload matches
+  /// ...").
+  virtual bool invoke(const ReflectionValue *Fn, StringRef Name,
+                      ArrayRef<NativeValue> Args, NativeValue &Out,
+                      std::string &Error) = 0;
 };
 
 /// Effects requested by the constant evaluator, and services for builtins.

@@ -78,6 +78,7 @@ add_clang_library(clangSema
   SemaMetaDefine.cpp
   SemaMetaDiag.cpp
   SemaMetaMembers.cpp
+  SemaMetaInvoke.cpp
   SemaMetaNames.cpp
   SemaMetaParams.cpp
   SemaMetaPredicates.cpp

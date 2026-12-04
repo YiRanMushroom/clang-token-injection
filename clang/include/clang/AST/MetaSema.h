@@ -28,6 +28,7 @@
 #ifndef LLVM_CLANG_AST_METASEMA_H
 #define LLVM_CLANG_AST_METASEMA_H
 
+#include "clang/AST/Reflection.h"
 #include "clang/AST/TemplateBase.h"
 #include "clang/AST/Type.h"
 #include "clang/Basic/SourceLocation.h"
@@ -245,6 +246,58 @@ public:
                                             const CXXRecordDecl *Spec,
                                             bool Expand, SourceLocation Loc,
                                             SmallVectorImpl<QualType> &Out) = 0;
+
+  //===--------------------------------------------------------------------===//
+  // NAT-INVOKE: calls built from reflections
+  //===--------------------------------------------------------------------===//
+
+  /// One argument of buildInvocation.
+  struct InvokeArgument {
+    enum Kind {
+      /// E: an expression of the program (a constant, a string literal, an
+      /// access context; for the compile-time invoke an object of the
+      /// evaluation).
+      Expression,
+      /// R: the reflection, or the value it reflects (see buildInvocation).
+      Reflection,
+      /// Rs: an array of reflections (a compound literal info[N], a range of
+      /// info).
+      ReflectionArray,
+    };
+    Kind K = Expression;
+    Expr *E = nullptr;
+    ReflectionValue R;
+    ArrayRef<ReflectionValue> Rs;
+  };
+
+  /// Why buildInvocation failed.
+  struct InvokeFailure {
+    enum Kind {
+      /// No candidate is viable (deduction or conversion failed).
+      NoMatch,
+      /// The reflection argument Arg had to be passed as a value, and it is
+      /// not one of a value, object, variable or enumerator.
+      NotAValue,
+    };
+    Kind K = NoMatch;
+    unsigned Arg = 0;
+  };
+
+  /// Builds the call of the overload set \p Callees (functions, static member
+  /// functions, function templates and their specializations) with \p Args
+  /// at \p Loc as written in source: overload resolution, deduction and
+  /// conversions, failures without diagnostics; an immediate invocation is
+  /// not evaluated (the caller evaluates the call). A Reflection argument at
+  /// position I is the reflection if every candidate with a parameter I has
+  /// type std::meta::info there (references and cv removed), the value it
+  /// reflects ([: r :]) if every one has another non-dependent type, and
+  /// otherwise (a dependent type, a pack, the ellipsis, candidates that
+  /// disagree) the value for a value or object reflection and the reflection
+  /// for any other: the GCC implementation's rule. Null after a failure.
+  virtual Expr *buildInvocation(ArrayRef<NamedDecl *> Callees,
+                                ArrayRef<InvokeArgument> Args,
+                                SourceLocation Loc,
+                                InvokeFailure &Failure) = 0;
 };
 
 } // namespace clang

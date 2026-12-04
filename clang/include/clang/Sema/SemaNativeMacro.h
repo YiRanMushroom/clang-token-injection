@@ -81,10 +81,14 @@ public:
   static NativeMacroSession &current();
 
   // The implementation of the callbacks (SemaNativeMacroSession.cpp).
-  enum class Kind : uint8_t { Sequence, Token, Info };
+  enum class Kind : uint8_t { Sequence, Token, Info, Array };
   uint32_t addSequence(const TokenSequence *Seq);
   uint32_t addToken(const Token &Tok);
+  /// The handle of \p R: one per reflection within a call (equal
+  /// reflections get the same handle, as in the GCC implementation).
   uint32_t addInfo(ReflectionValue R);
+  uint32_t addArray(std::vector<ReflectionValue> Infos);
+  std::vector<ReflectionValue> *array(uint32_t H, const char *Fn);
   /// The entry behind \p H if it has that kind; null after recording the
   /// misuse in the callback \p Fn. The pointer is valid until the next
   /// handle is made.
@@ -125,6 +129,8 @@ private:
     Token Tok;
     /// Info.
     ReflectionValue Info;
+    /// Array.
+    std::vector<ReflectionValue> Infos;
   };
 
   Preprocessor &PP;
