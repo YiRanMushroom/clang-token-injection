@@ -677,6 +677,17 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return evaluateDiagAt(Ctx, Args, Result);
   case 15:
     return evaluateWireToken(Ctx, Args, Result);
+  case 16: {
+    // wire_value: the encoding of a wire token, or the null reflection.
+    const Token *Tok;
+    if (!getOneToken(Ctx, Args[1], Tok))
+      return false;
+    const CallExpr *Call = TokenSequence::getWireCall(*Tok);
+    const ConstantExpr *Enc =
+        Call ? TokenSequence::getWireEncoding(Call) : nullptr;
+    Result = Enc ? Enc->getAPValueResult() : APValue(ReflectionValue());
+    return true;
+  }
   default:
     return failBadOperation(Ctx, Op);
   }

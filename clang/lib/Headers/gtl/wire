@@ -19,45 +19,72 @@
 //   constexpr std::tuple<E...> to_wire () const;
 //   static constexpr T from_wire (E...);
 //   static constexpr unsigned long long wire_check;   // 0: unchecked
+//   static constexpr const char *wire_name;           // "ns::T" (optional)
 //
 // where every E is bool, an integer, a floating type, an enumeration,
 // info, std::string or std::string_view, std::vector of such an E, or a
-// wire type.  It crosses the boundary as a TIN_VALUE_LIST: the check value
-// first, then one value per element.  The compiler evaluates to_wire (and
-// from_wire) in the constant evaluator; native code (gtl::native:: in
-// <gtl/native>) runs the natively compiled ones.  A check
-// value that differs (when neither is 0), a wrong number of elements or a
-// wrong kind is an error: gtl::native::exception natively, std::meta::exception at
-// compile time.
+// wire type.  It crosses the boundary as a TIN_VALUE_LIST (format 2, table
+// version 4): the check value, the qualified name (a string, "" without
+// wire_name), then one value per element.  The compiler evaluates to_wire
+// (and from_wire) in the constant evaluator; native code (gtl::native:: in
+// <gtl/native>) runs the natively compiled ones.  A check value that
+// differs (when neither is 0), another qualified name, a wrong number of
+// elements or a wrong kind is an error: gtl::native::exception natively,
+// std::meta::exception at compile time.  A list without the name (format 1,
+// made by the <gtl/wire> of table version 3) is rejected with a message
+// that says so.
+//
+// The check value is a hash of the fully qualified name of the class
+// (namespaces and enclosing classes, no leading ::, inline namespaces left
+// out) and of the kinds of the element types, in order (never 0): only the
+// same entity with the same element types matches.  A type with the same
+// members in another namespace is another entity and is rejected.
 //
 // The same header is compiled by both sides: at compile time (default)
-// gtl::native::wire::info is std::meta::info; with TOKEN_INJECTION_RUNTIME defined
-// (native code, the convention of the support header) it is gtl::native::info.
+// gtl::native::wire::info is std::meta::info; with TOKEN_INJECTION_RUNTIME
+// defined (native code) it is gtl::native::info.
 //
-//   struct shape
-//   {
-//     std::string name; int n; gtl::native::wire::info type; std::vector<int> v;
-//     TIN_WIRE (shape, name, n, type, v)
-//   };
+// Three ways to write the members, all with the same check value:
 //
-// TIN_WIRE (T, members...) writes wire_tuple, wire_name, wire_check (from
-// the names of the members and the kinds of their types, the same value
-// on both sides), to_wire and from_wire (aggregate initialization) in
-// both modes.  At compile time, gtl::native::wire::make_wire (^^T) generates the
-// same members from the reflection of an aggregate (usable in a consteval
-// block inside the class: queue_injection (gtl::native::wire::make_wire (^^T)));
-// its check value equals that of TIN_WIRE with the members in declaration
-// order, so a type declared with make_wire at compile time can talk to
-// native code that declares the same type with TIN_WIRE.  A type shared
-// by both sides through this header uses TIN_WIRE (native code cannot run
-// reflection).
+//   @wire struct shape { ... };              either side built by this
+//                                            compiler, <gtl/native_eval>
+//   struct shape                             native code built by any
+//   {                                        C++17 compiler: the qualified
+//     std::string name; int n;               name as parenthesized parts
+//     TIN_WIRE ((geo, shape), name, n)       (a macro cannot see the
+//   };                                       namespace)
+//
+// A type that cannot be changed (a third-party class, std::pair) gets the
+// same members, as static functions taking the value, from a
+// specialization of the class template gtl::wire<T>
+// (detail/wire_access); T's own members come first.
+// gtl::implement_wire<T>!() (a raw-token macro template; needs
+// -fproc-macro) writes that specialization for an aggregate-like T by
+// structured-binding decomposition, with the check value @wire would give
+// T; at global scope, typically in a header both sides include.  Write
+// gtl::wire<T> by hand for any other mapping (wire_name, to_wire,
+// from_wire; wire_check is computed if absent).  This header specializes
+// it for std::pair, std::tuple, std::array and std::optional (absent or
+// present: a list of no or one element).
+//
+// TIN_WIRE (QN, members...) writes wire_tuple, wire_name, wire_check,
+// to_wire and from_wire (aggregate initialization) for the members named;
+// QN is the qualified name of the class as parenthesized parts, (geo,
+// shape) for geo::shape, (shape) at global scope (up to 8 parts).
+// gtl::native::wire::make_wire (^^T), with this compiler, generates the
+// same members from the reflection of an aggregate, for a consteval block
+// in the class: queue_injection (gtl::native::wire::make_wire (^^T)).
 
 #ifndef TOKEN_INJECTION_WIRE_HPP
 #define TOKEN_INJECTION_WIRE_HPP
 
 #if defined(TOKEN_INJECTION_RUNTIME)
+#define GTL_WIRE_IN_PROGRESS
 #include "native"
 namespace gtl::native::wire { using info = ::gtl::native::info; }
+#if defined(__cpp_impl_token_injection)
+#include <meta>
+#endif
 #else
 #include <meta>
 namespace gtl::native::wire { using info = ::std::meta::info; }
@@ -72,8 +99,10 @@ namespace gtl::native::wire { using info = ::std::meta::info; }
 #define TIN_WIRE_CONSTEXPR constexpr
 #endif
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -81,102 +110,188 @@ namespace gtl::native::wire { using info = ::std::meta::info; }
 #include <utility>
 #include <vector>
 
+#include "detail/wire_access"
+
 namespace gtl::native::wire {
+
+/// The qualified name of the wire type T ("" without wire_name).
+template <class T>
+constexpr const char *
+name_of ()
+{ return access<T>::name (); }
+
+/// Whether a value of T can be a parameter or the result of a native
+/// consteval function (<gtl/native_eval>): an arithmetic type (bool
+/// included) or a wire type.
+template <class T>
+inline constexpr bool is_value_type_v
+  = std::is_arithmetic_v<std::remove_cv_t<std::remove_reference_t<T>>>
+    || is_wire_v<std::remove_cv_t<std::remove_reference_t<T>>>;
 
 namespace detail {
 
-constexpr std::uint64_t
-fnv (std::uint64_t h, char c)
-{ return (h ^ static_cast<unsigned char> (c)) * 1099511628211ull; }
-
-constexpr std::uint64_t
-fnv_number (std::uint64_t h, std::uint64_t n)
-{
-  for (int i = 0; i < 8; ++i)
-    h = fnv (h, static_cast<char> ((n >> (8 * i)) & 0xff));
-  return h;
-}
-
-template <class T> struct is_vector : std::false_type { };
-template <class T, class A>
-struct is_vector<std::vector<T, A>> : std::true_type { };
-
-template <class T, class = void> struct has_check : std::false_type { };
 template <class T>
-struct has_check<T, std::void_t<decltype (T::wire_check)>>
-  : std::true_type { };
-
-template <class> inline constexpr bool always_false = false;
-
-// The kind of the element type T, folded into H.
-template <class T>
-constexpr std::uint64_t
-kind (std::uint64_t h)
-{
-  using U = std::remove_cv_t<T>;
-  if constexpr (std::is_same_v<U, info>)
-    return fnv (h, 'r');
-  else if constexpr (std::is_same_v<U, bool>)
-    return fnv (h, 'b');
-  else if constexpr (std::is_integral_v<U>)
-    return fnv (fnv (h, std::is_signed_v<U> ? 'i' : 'u'),
-                static_cast<char> ('0' + sizeof (U)));
-  else if constexpr (std::is_floating_point_v<U>)
-    return fnv (fnv (h, 'f'), static_cast<char> ('0' + sizeof (U)));
-  else if constexpr (std::is_enum_v<U>)
-    return fnv (fnv (h, 'e'), static_cast<char> ('0' + sizeof (U)));
-  else if constexpr (std::is_same_v<U, std::string>
-                     || std::is_same_v<U, std::string_view>)
-    return fnv (h, 's');
-  else if constexpr (is_vector<U>::value)
-    return kind<typename U::value_type> (fnv (h, 'v'));
-  else if constexpr (has_check<U>::value)
-    return fnv_number (fnv (h, 'w'), U::wire_check);
-  else
-    {
-      static_assert (always_false<U>, "not a wire element type");
-      return h;
-    }
-}
-
-// Fold the next name of the comma-separated list at P into H; the
-// position after it.
 constexpr const char *
-next_name (const char *p, std::uint64_t &h)
+arithmetic_name ()
 {
-  while (*p == ' ' || *p == ',' || *p == '\t' || *p == '\n')
-    ++p;
-  while (*p && *p != ' ' && *p != ',' && *p != '\t' && *p != '\n')
-    h = fnv (h, *p++);
-  return p;
-}
-
-template <class Tuple, std::size_t... I>
-constexpr std::uint64_t
-fold (const char *names, std::index_sequence<I...>)
-{
-  std::uint64_t h = 14695981039346656037ull;
-  const char *p = names;
-  ((p = next_name (p, h), h = fnv (h, ':'),
-    h = kind<std::tuple_element_t<I, Tuple>> (h), h = fnv (h, ';')), ...);
-  return h;
+  if constexpr (std::is_same_v<T, bool>) return "bool";
+  else if constexpr (std::is_same_v<T, char>) return "char";
+  else if constexpr (std::is_same_v<T, signed char>) return "signed char";
+  else if constexpr (std::is_same_v<T, unsigned char>) return "unsigned char";
+  else if constexpr (std::is_same_v<T, short>) return "short";
+  else if constexpr (std::is_same_v<T, unsigned short>) return "unsigned short";
+  else if constexpr (std::is_same_v<T, int>) return "int";
+  else if constexpr (std::is_same_v<T, unsigned>) return "unsigned int";
+  else if constexpr (std::is_same_v<T, long>) return "long";
+  else if constexpr (std::is_same_v<T, unsigned long>) return "unsigned long";
+  else if constexpr (std::is_same_v<T, long long>) return "long long";
+  else if constexpr (std::is_same_v<T, unsigned long long>)
+    return "unsigned long long";
+  else if constexpr (std::is_same_v<T, float>) return "float";
+  else if constexpr (std::is_same_v<T, double>) return "double";
+  else if constexpr (std::is_same_v<T, long double>) return "long double";
+  else return "an arithmetic type";
 }
 
 } // namespace detail
 
-/// The check value of a wire type whose to_wire returns TUPLE, the
-/// elements named by NAMES (comma-separated): a hash of the names and
-/// the kinds of the element types (never 0).
-template <class Tuple>
-constexpr unsigned long long
-check (const char *names)
+/// The name of the parameter or result type T in a signature text.
+template <class T>
+constexpr const char *
+type_name ()
 {
-  std::uint64_t h = detail::fold<Tuple> (
-    names, std::make_index_sequence<std::tuple_size_v<Tuple>> ());
+  using U = std::remove_cv_t<std::remove_reference_t<T>>;
+  if constexpr (std::is_arithmetic_v<U>)
+    return detail::arithmetic_name<U> ();
+  else if constexpr (is_wire_v<U>)
+    return *access<U>::name () ? access<U>::name () : "a wire type";
+  else
+    return "a wire type";
+}
+
+/// The signature check value of a native consteval function R (P...):
+/// a hash of the kinds of R and of every P (references and cv-qualifiers
+/// removed; for a wire type its check value, so its qualified name), never
+/// 0.  Both sides compute it; the call passes it, and the native entry
+/// picks the overload with the same value.
+template <class R, class... P>
+constexpr unsigned long long
+signature_check ()
+{
+  std::uint64_t h = 14695981039346656037ull;
+  h = detail::kind<std::remove_cv_t<std::remove_reference_t<R>>> (h);
+  h = detail::fnv (h, '(');
+  ((h = detail::kind<std::remove_cv_t<std::remove_reference_t<P>>> (h),
+    h = detail::fnv (h, ',')), ...);
+  h = detail::fnv (h, ')');
   return h ? h : 1;
 }
 
-#if !defined(TOKEN_INJECTION_RUNTIME) && defined(__cpp_impl_token_injection)
+/// The signature as text, "double(geo::shape, double)", for messages.
+template <class R, class... P>
+TIN_WIRE_CONSTEXPR std::string
+signature_text ()
+{
+  std::string s = type_name<R> ();
+  s += '(';
+  bool first = true;
+  ((s += first ? "" : ", ", s += type_name<P> (), first = false), ...);
+  s += ')';
+  return s;
+}
+
+/// The template arguments of a specialization of a native consteval
+/// function template: value types (arithmetic or wire types), and
+/// std::integral_constant<T, v> for a non-type argument v.
+template <class... A> struct targs { };
+
+namespace detail {
+
+template <class A> struct targ
+{
+  static constexpr std::uint64_t kind (std::uint64_t h)
+  { return detail::kind<A> (h); }
+  static TIN_WIRE_CONSTEXPR std::string text () { return type_name<A> (); }
+};
+template <class T, T V> struct targ<std::integral_constant<T, V>>
+{
+  static constexpr std::uint64_t kind (std::uint64_t h)
+  {
+    return fnv_number (fnv (detail::kind<T> (h), '='),
+                       static_cast<std::uint64_t> (V));
+  }
+  static TIN_WIRE_CONSTEXPR std::string text ()
+  {
+    if constexpr (std::is_same_v<T, bool>)
+      return V ? "true" : "false";
+    else
+      return std::to_string (V);
+  }
+};
+
+} // namespace detail
+
+/// signature_check, for the specialization with the template arguments
+/// TARGS (a targs<...>) of a function template; the same as
+/// signature_check<R, P...> with no template arguments.
+template <class TArgs, class R, class... P>
+struct template_signature;
+template <class... A, class R, class... P>
+struct template_signature<targs<A...>, R, P...>
+{
+  static constexpr unsigned long long check ()
+  {
+    std::uint64_t h = signature_check<R, P...> ();
+    if constexpr (sizeof... (A) > 0)
+      {
+        h = detail::fnv (h, '<');
+        ((h = detail::targ<A>::kind (h), h = detail::fnv (h, ',')), ...);
+        h = detail::fnv (h, '>');
+      }
+    return h ? h : 1;
+  }
+  /// "double<float, 3>(geo::vec)".
+  static TIN_WIRE_CONSTEXPR std::string text ()
+  {
+    std::string s = signature_text<R, P...> ();
+    if constexpr (sizeof... (A) > 0)
+      {
+        std::string t = "<";
+        bool first = true;
+        ((t += first ? "" : ", ", t += detail::targ<A>::text (),
+          first = false), ...);
+        t += '>';
+        s.insert (s.find ('('), t);
+      }
+    return s;
+  }
+};
+
+#if defined(__cpp_impl_token_injection)
+/// The fully qualified name of the entity R: its enclosing namespaces and
+/// classes joined with "::", without a leading "::"; inline namespaces are
+/// left out.  An entity in an unnamed namespace has no such name: throws.
+consteval std::string
+qualified_name_of (std::meta::info r)
+{
+  namespace m = std::meta;
+  std::string out (m::identifier_of (r));
+  for (m::info p = m::parent_of (r); p != ^^::; p = m::parent_of (p))
+    {
+      if (m::is_namespace (p) && !m::has_identifier (p))
+        throw m::exception (std::string (m::display_string_of (r))
+                            + " is in an unnamed namespace: it has no "
+                              "qualified name to match the other side by",
+                            r);
+      if (m::is_namespace (p) && m::is_inline (p))
+        continue;
+      out = std::string (m::identifier_of (p)) + "::" + out;
+    }
+  return out;
+}
+#endif
+
+#if defined(__cpp_impl_token_injection)
 /// The members TIN_WIRE writes, for the aggregate CLS (all its
 /// non-static data members, in declaration order), as tokens to inject
 /// into the class: queue_injection (gtl::native::wire::make_wire (^^T)) in a
@@ -184,55 +299,243 @@ check (const char *names)
 consteval std::meta::token_sequence
 make_wire (std::meta::info cls)
 {
-  using namespace std::meta;
-  std::string tname (identifier_of (cls));
-  token_sequence types, values;
-  std::string names;
+  namespace m = std::meta;
+  std::string tname (m::identifier_of (cls));
+  std::string qname = qualified_name_of (cls);
+  m::token_sequence types, values;
   bool first = true;
-  for (info m : nonstatic_data_members_of (cls, access_context::unchecked ()))
+  for (m::info mem
+       : m::nonstatic_data_members_of (cls, m::access_context::unchecked ()))
     {
       if (!first)
         {
           types += ^^{ , };
           values += ^^{ , };
-          names += ", ";
         }
       first = false;
-      types += ^^{ \(type_of (m)) };
-      values += ^^{ this->\(m) };
-      names += identifier_of (m);
+      types += ^^{ \(m::type_of (mem)) };
+      values += ^^{ this->\(mem) };
     }
   // Brackets are unbalanced in the pieces: tokenize, not ^^{ }.
-  token_sequence out = tokenize ("using wire_tuple = ::std::tuple<");
+  m::token_sequence out = m::tokenize ("using wire_tuple = ::std::tuple<");
   out += types;
-  out += tokenize (">; static constexpr const char *wire_name = \"", tname,
-                   "\"; static constexpr unsigned long long wire_check = "
-                   "::gtl::native::wire::check<wire_tuple> (\"", names,
-                   "\"); constexpr wire_tuple to_wire () const "
-                   "{ return wire_tuple (");
+  out += m::tokenize (">; static constexpr const char *wire_name = \"",
+                      qname,
+                      "\"; static constexpr unsigned long long wire_check = "
+                      "::gtl::native::wire::check<wire_tuple> (wire_name); "
+                      "constexpr wire_tuple to_wire () const "
+                      "{ return wire_tuple (");
   out += values;
-  out += tokenize ("); } template <class... A> static constexpr ", tname,
-                   " from_wire (A &&...a) { return ", tname,
-                   " { static_cast<A &&> (a)... }; }");
+  out += m::tokenize ("); } template <class... GtlA> static constexpr ",
+                      tname, " from_wire (GtlA &&...gtl_a) { return ", tname,
+                      " { static_cast<GtlA &&> (gtl_a)... }; }");
   return out;
 }
 #endif
 
 } // namespace gtl::native::wire
 
-// TIN_WIRE (T, m1, m2, ...): the members of a wire type for the aggregate
-// T with the non-static data members m1, m2, ... (up to 16), in both
-// modes.  Write it after the members.
-#define TIN_WIRE(T, ...)                                                    \
+// Types that cannot be changed: gtl::wire<T> (detail/wire_access), for
+// std::pair, std::tuple, std::array and std::optional here.  Their check
+// values hash "std::pair" etc. and the element types, so pair<int, double>
+// and pair<double, int> differ.
+
+template <class A, class B>
+struct gtl::wire<std::pair<A, B>>
+{
+  static constexpr const char *wire_name = "std::pair";
+  static constexpr std::tuple<A, B>
+  to_wire (const std::pair<A, B> &p)
+  { return std::tuple<A, B> (p.first, p.second); }
+  template <class X, class Y>
+  static constexpr std::pair<A, B>
+  from_wire (X &&a, Y &&b)
+  { return std::pair<A, B> (static_cast<X &&> (a), static_cast<Y &&> (b)); }
+};
+
+template <class... T>
+struct gtl::wire<std::tuple<T...>>
+{
+  static constexpr const char *wire_name = "std::tuple";
+  static constexpr std::tuple<T...>
+  to_wire (const std::tuple<T...> &t)
+  { return t; }
+  template <class... E>
+  static constexpr std::tuple<T...>
+  from_wire (E &&...e)
+  { return std::tuple<T...> (static_cast<E &&> (e)...); }
+};
+
+template <class T, std::size_t N>
+struct gtl::wire<std::array<T, N>>
+{
+  static constexpr const char *wire_name = "std::array";
+  static constexpr auto
+  to_wire (const std::array<T, N> &a)
+  { return std::tuple_cat (a); }
+  template <class... E>
+  static constexpr std::array<T, N>
+  from_wire (E &&...e)
+  { return std::array<T, N> { { static_cast<E &&> (e)... } }; }
+};
+
+// Absent or present: a list of no or one element.
+template <class T>
+struct gtl::wire<std::optional<T>>
+{
+  static constexpr const char *wire_name = "std::optional";
+  static TIN_WIRE_CONSTEXPR std::tuple<std::vector<T>>
+  to_wire (const std::optional<T> &o)
+  {
+    std::vector<T> v;
+    if (o)
+      v.push_back (*o);
+    return std::tuple<std::vector<T>> (std::move (v));
+  }
+  static TIN_WIRE_CONSTEXPR std::optional<T>
+  from_wire (std::vector<T> v)
+  {
+    if (v.empty ())
+      return std::nullopt;
+    return std::optional<T> (std::move (v[0]));
+  }
+};
+
+#if !defined(TOKEN_INJECTION_RUNTIME) && defined(__cpp_impl_token_injection)
+// At compile time std::meta reaches gtl::wire<T> through
+// std::meta::wire_traits<T> (<meta>), with the check value and the name
+// computed as here.
+template <class T>
+  requires (::gtl::native::wire::detail::ext<T>::value
+            && !::gtl::native::wire::detail::own<T>::value)
+struct std::meta::wire_traits<T>
+{
+  static constexpr auto
+  to_wire (const T &v)
+  { return ::gtl::wire<T>::to_wire (v); }
+  template <class... E>
+  static constexpr T
+  from_wire (E &&...e)
+  { return ::gtl::wire<T>::from_wire (static_cast<E &&> (e)...); }
+  static constexpr unsigned long long wire_check
+    = ::gtl::native::wire::access<T>::check ();
+  static constexpr const char *wire_name
+    = ::gtl::native::wire::access<T>::name ();
+};
+#endif
+
+#if defined(__cpp_impl_token_injection)
+namespace gtl {
+
+/// gtl::implement_wire<T>!(): the specialization gtl::wire<T> for the
+/// class T, which cannot be changed: to_wire decomposes a T like a
+/// structured binding, from_wire is T { e... }, wire_name is the qualified
+/// name of T; the check value is the one @wire would give T.  At global
+/// scope (it specializes gtl::wire), typically in a header that both sides
+/// include.  A T with non-public data members cannot be decomposed outside
+/// the class: specialize gtl::wire<T> by hand.
+template <class T>
+consteval std::meta::token_sequence
+implement_wire (std::meta::token_sequence, std::meta::token_sequence)
+{
+  namespace m = std::meta;
+  m::info t = ^^T;
+  std::string what = "gtl::implement_wire<" + std::string (m::display_string_of (t))
+                     + ">: ";
+  if (!m::is_class_type (t))
+    throw m::exception (what + "not a class type", t);
+  if (::gtl::native::wire::detail::own<T>::value)
+    throw m::exception (what + "the class has its own wire members (@wire, "
+                        "TIN_WIRE)", t);
+  for (m::info mem
+       : m::nonstatic_data_members_of (t, m::access_context::unchecked ()))
+    if (!m::is_public (mem))
+      throw m::exception (what + "the member "
+                          + std::string (m::identifier_of (mem))
+                          + " is not public, so a T cannot be decomposed "
+                            "outside the class; specialize gtl::wire<T> by "
+                            "hand", t);
+  std::string q = ::gtl::native::wire::qualified_name_of (t);
+  return ^^{
+    template <>
+    struct gtl::wire<\(t)>
+    {
+      static constexpr const char *wire_name = \(m::str_lit (q));
+      template <int = 0>
+      static constexpr auto
+      to_wire (const \(t) &gtl_v)
+      {
+        const auto &[...gtl_e] = gtl_v;
+        return ::std::tuple<::std::remove_cvref_t<decltype (gtl_e)>...> (gtl_e...);
+      }
+      template <class... GtlA>
+      static constexpr \(t)
+      from_wire (GtlA &&...gtl_a)
+      { return { static_cast<GtlA &&> (gtl_a)... }; }
+    };
+  };
+}
+
+} // namespace gtl
+#endif
+
+// TIN_WIRE ((ns, T), m1, m2, ...): the members of a wire type for the
+// aggregate ns::T with the non-static data members m1, m2, ... (up to 16),
+// in both modes.  Write it after the members.
+#define TIN_WIRE(QN, ...)                                                   \
   using wire_tuple = ::std::tuple<TIN_WIRE_DECLTYPES (__VA_ARGS__)>;        \
-  static constexpr const char *wire_name = #T;                              \
+  static constexpr const char *wire_name = TIN_QN_STR (QN);                 \
   static constexpr unsigned long long wire_check                            \
-    = ::gtl::native::wire::check<wire_tuple> (#__VA_ARGS__);                \
+    = ::gtl::native::wire::check<wire_tuple> (wire_name);                   \
   TIN_WIRE_CONSTEXPR wire_tuple to_wire () const                            \
   { return wire_tuple (__VA_ARGS__); }                                      \
-  template <class... A>                                                     \
-  static TIN_WIRE_CONSTEXPR T from_wire (A &&...a)                          \
-  { return T { static_cast<A &&> (a)... }; }
+  template <class... GtlA>                                                  \
+  static TIN_WIRE_CONSTEXPR TIN_QN_LAST (QN) from_wire (GtlA &&...gtl_a)    \
+  { return TIN_QN_LAST (QN) { static_cast<GtlA &&> (gtl_a)... }; }
+
+// A qualified name as parenthesized parts, (geo, impl, fast_area), up to 8:
+// TIN_QN_STR gives "geo::impl::fast_area", TIN_QN_LAST fast_area, and
+// TIN_QN_SYM the symbol of a native consteval entry,
+// gtl_consteval__geo__impl__fast_area (see <gtl/native.h>).
+#define TIN_QN_STR(QN) TIN_QN_STR_ QN
+#define TIN_QN_STR_(...) \
+  TIN_WIRE_EXPAND (TIN_WIRE_CAT (TIN_QN_S, TIN_WIRE_COUNT (__VA_ARGS__)) (__VA_ARGS__))
+#define TIN_QN_S1(a) #a
+#define TIN_QN_S2(a, b) #a "::" #b
+#define TIN_QN_S3(a, b, c) #a "::" #b "::" #c
+#define TIN_QN_S4(a, b, c, d) #a "::" #b "::" #c "::" #d
+#define TIN_QN_S5(a, b, c, d, e) #a "::" #b "::" #c "::" #d "::" #e
+#define TIN_QN_S6(a, b, c, d, e, f) #a "::" #b "::" #c "::" #d "::" #e "::" #f
+#define TIN_QN_S7(a, b, c, d, e, f, g) \
+  #a "::" #b "::" #c "::" #d "::" #e "::" #f "::" #g
+#define TIN_QN_S8(a, b, c, d, e, f, g, h) \
+  #a "::" #b "::" #c "::" #d "::" #e "::" #f "::" #g "::" #h
+#define TIN_QN_LAST(QN) TIN_QN_LAST_ QN
+#define TIN_QN_LAST_(...) \
+  TIN_WIRE_EXPAND (TIN_WIRE_CAT (TIN_QN_L, TIN_WIRE_COUNT (__VA_ARGS__)) (__VA_ARGS__))
+#define TIN_QN_L1(a) a
+#define TIN_QN_L2(a, b) b
+#define TIN_QN_L3(a, b, c) c
+#define TIN_QN_L4(a, b, c, d) d
+#define TIN_QN_L5(a, b, c, d, e) e
+#define TIN_QN_L6(a, b, c, d, e, f) f
+#define TIN_QN_L7(a, b, c, d, e, f, g) g
+#define TIN_QN_L8(a, b, c, d, e, f, g, h) h
+#define TIN_QN_SYM(QN) TIN_QN_SYM_ QN
+#define TIN_QN_SYM_(...) \
+  TIN_WIRE_EXPAND (TIN_WIRE_CAT (TIN_QN_Y, TIN_WIRE_COUNT (__VA_ARGS__)) (__VA_ARGS__))
+#define TIN_QN_Y1(a) gtl_consteval__##a
+#define TIN_QN_Y2(a, b) gtl_consteval__##a##__##b
+#define TIN_QN_Y3(a, b, c) gtl_consteval__##a##__##b##__##c
+#define TIN_QN_Y4(a, b, c, d) gtl_consteval__##a##__##b##__##c##__##d
+#define TIN_QN_Y5(a, b, c, d, e) \
+  gtl_consteval__##a##__##b##__##c##__##d##__##e
+#define TIN_QN_Y6(a, b, c, d, e, f) \
+  gtl_consteval__##a##__##b##__##c##__##d##__##e##__##f
+#define TIN_QN_Y7(a, b, c, d, e, f, g) \
+  gtl_consteval__##a##__##b##__##c##__##d##__##e##__##f##__##g
+#define TIN_QN_Y8(a, b, c, d, e, f, g, h) \
+  gtl_consteval__##a##__##b##__##c##__##d##__##e##__##f##__##g##__##h
 
 #define TIN_WIRE_EXPAND(x) x
 #define TIN_WIRE_CAT2(a, b) a##b
@@ -261,5 +564,10 @@ make_wire (std::meta::info cls)
 #define TIN_WIRE_DT_14(a, ...) decltype (a), TIN_WIRE_EXPAND (TIN_WIRE_DT_13 (__VA_ARGS__))
 #define TIN_WIRE_DT_15(a, ...) decltype (a), TIN_WIRE_EXPAND (TIN_WIRE_DT_14 (__VA_ARGS__))
 #define TIN_WIRE_DT_16(a, ...) decltype (a), TIN_WIRE_EXPAND (TIN_WIRE_DT_15 (__VA_ARGS__))
+
+#if defined(TOKEN_INJECTION_RUNTIME)
+#undef GTL_WIRE_IN_PROGRESS
+#include "detail/native_consteval"
+#endif
 
 #endif // TOKEN_INJECTION_WIRE_HPP

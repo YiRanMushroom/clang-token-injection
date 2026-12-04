@@ -22,7 +22,8 @@ include(NativeMacros)
 
 # The macro library: ordinary run-time code that the compiler loads. It needs
 # neither reflection nor C++26.
-add_library(example_macros MODULE text_macros.cpp structured.cpp wire_native.cpp)
+add_library(example_macros MODULE text_macros.cpp structured.cpp wire_native.cpp
+  native_eval_cxx17.cpp)
 set_target_properties(example_macros PROPERTIES CXX_STANDARD 17)
 
 set(meta_flags -freflection -ftoken-injection)
@@ -53,7 +54,7 @@ endfunction()
 expect_error(text_failure 0 "embed_file: cannot open no-such-file.glsl")
 expect_error(structured_not_class 1 "reflection 'int' is not a class type")
 expect_error(structured_version 2
-  "needs version 99 of the structured interface; the compiler provides 3")
+  "needs version 99 of the structured interface; the compiler provides 4")
 expect_error(structured_bad_handle 3
   "seq_at: 12345 is not a valid token sequence handle")
 expect_error(structured_diagnostics 4
@@ -69,6 +70,19 @@ add_test(NAME structured_v3 COMMAND ${compile}
 # Wire types (version 3): class values across the boundary as lists.
 add_test(NAME structured_wire COMMAND ${compile}
   "${CMAKE_CURRENT_SOURCE_DIR}/wire.cpp")
+
+# Native consteval functions (<gtl/native_eval>): native_eval_native.cpp
+# (@native_consteval_implementation, the wire types of geo.hpp) is the library
+# native_eval_lib, built by this compiler; native_eval_cxx17.cpp, in
+# example_macros, is plain C++17 (TIN_WIRE, TIN_CONSTEVAL). The gtl headers
+# are resource headers of Clang, no -I. (The GCC implementation also builds
+# the native code from source, -fnative-source=; Clang does not have that.)
+set(decorator_flags -Xclang -fmetaclass -Xclang -ftoken-reflections)
+add_library(native_eval_lib MODULE native_eval_native.cpp)
+target_compile_options(native_eval_lib PRIVATE ${meta_flags} ${decorator_flags})
+add_test(NAME native_eval COMMAND ${compile} ${decorator_flags}
+  "-fnative-macro-lib=$<TARGET_FILE:native_eval_lib>"
+  "${CMAKE_CURRENT_SOURCE_DIR}/native_eval.cpp")
 
 # read_text makes the shader a dependency of main.cpp. Ninja keeps the
 # dependencies of the build in .ninja_deps, so compile once more with -MD.

@@ -2,18 +2,18 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
-// Wire types at compile time (token_injection_wire.hpp, <meta>):
-// std::meta::__wire_encode / __wire_decode round trip, make_wire generates
-// what TIN_WIRE writes (the same check value), mismatches throw, and
+// Wire types at compile time (<gtl/wire>, <meta>):
+// std::meta::__wire_encode / __wire_decode round trip (wire format 2: the
+// check value, the qualified name, the elements), make_wire generates what
+// TIN_WIRE writes (the same check value), mismatches throw, and
 // \(std::meta::wire_token (v)) is a value token that is the value where it
 // is injected.
 // The native half is the CTest structured_wire of
 // contrib/token-injection/example.
 
-// clang: the support header is a resource header of Clang.
-#include <token_injection_wire.hpp>
+#include <gtl/wire>
 
-struct inner { int a; std::string s; TIN_WIRE (inner, a, s) };
+struct inner { int a; std::string s; TIN_WIRE ((inner), a, s) };
 struct shape
 {
   std::string name;
@@ -24,7 +24,7 @@ struct shape
   std::vector<inner> ins;
   double w;
   bool ok;
-  TIN_WIRE (shape, name, n, type, v, in, ins, w, ok)
+  TIN_WIRE ((shape), name, n, type, v, in, ins, w, ok)
 };
 // Generated from the reflection: the same members, the same check value.
 struct generated
@@ -34,21 +34,24 @@ struct generated
   inner in;
   consteval { std::meta::queue_injection (gtl::native::wire::make_wire (^^generated)); }
 };
-struct written
-{
-  std::string name;
-  int n;
-  inner in;
-  TIN_WIRE (written, name, n, in)
-};
-static_assert (generated::wire_check == written::wire_check);
+// The check value of TIN_WIRE ((generated), name, n, in).
+static_assert (generated::wire_check
+	       == gtl::native::wire::check<std::tuple<std::string, int, inner>> (
+		    "generated"));
 static_assert (std::string_view (generated::wire_name) == "generated");
 static_assert (shape::wire_check != inner::wire_check);
-// Another member name or type: another check value.
-struct other_name { int a; std::string t; TIN_WIRE (other_name, a, t) };
-struct other_type { long a; std::string s; TIN_WIRE (other_type, a, s) };
-static_assert (other_name::wire_check != inner::wire_check
+// Another qualified name or element type: another check value; the member
+// names do not count, a leading :: and white space do not either.
+namespace other_ns { struct inner { int a; std::string s; TIN_WIRE ((other_ns, inner), a, s) }; }
+struct other_type { long a; std::string s; TIN_WIRE ((other_type), a, s) };
+struct other_name { int b; std::string t; TIN_WIRE ((other_name), b, t) };
+static_assert (other_ns::inner::wire_check != inner::wire_check
 	       && other_type::wire_check != inner::wire_check);
+static_assert (gtl::native::wire::check<std::tuple<int, std::string>> ("inner")
+	       == inner::wire_check
+	       && gtl::native::wire::check<std::tuple<int, std::string>> (
+		    ":: inner") == inner::wire_check);
+static_assert (std::string_view (other_ns::inner::wire_name) == "other_ns::inner");
 
 consteval bool
 round_trip ()
@@ -102,13 +105,46 @@ struct unchecked_one
   constexpr std::tuple<int> to_wire () const { return { a }; }
   static constexpr unchecked_one from_wire (int a) { return { a }; }
 };
-static_assert (decode_error<inner> (other_name { 1, "x" }).starts_with (
+static_assert (decode_error<inner> (other_ns::inner { 1, "x" })
+	       == "wire: inner: the other side sent other_ns::inner, a "
+		  "different entity (the qualified names differ)");
+// The same name with other element types.
+struct fake_inner
+{
+  long a;
+  std::string s;
+  static constexpr const char *wire_name = "inner";
+  static constexpr unsigned long long wire_check
+    = gtl::native::wire::check<std::tuple<long, std::string>> ("inner");
+  constexpr std::tuple<long, std::string> to_wire () const { return { a, s }; }
+  static constexpr fake_inner from_wire (long a, std::string s)
+  { return { a, s }; }
+};
+static_assert (decode_error<inner> (fake_inner { 1, "x" }).starts_with (
 		 "wire: inner: check value "));
-static_assert (decode_error<inner> (other_name { 1, "x" }).ends_with (
-		 " (the members differ)"));
+static_assert (decode_error<inner> (fake_inner { 1, "x" }).ends_with (
+		 " (the element types differ)"));
 static_assert (decode_error<unchecked_int> (unchecked_one { 1 })
-	       == "wire: unchecked_int: 3 elements expected (the check value "
-		  "and 2 members), 2 received");
+	       == "wire: unchecked_int: 4 elements expected (the check value, "
+		  "the name and 2 members), 3 received");
+// A list of format 1 (no name after the check value) is rejected.
+consteval std::string
+format1_error ()
+{
+  using namespace std::meta;
+  try
+    {
+      (void) __wire_decode<unchecked_one> (reflect_constant_array (
+	std::vector<info> { reflect_constant (0ull), reflect_constant (1ll) }));
+    }
+  catch (const exception &e) { return e.what (); }
+  return "no error";
+}
+static_assert (format1_error ()
+	       == "wire: unchecked_one: the list has no qualified name after the "
+		  "check value: it was made by an older <gtl/wire> (wire format "
+		  "1, table version 3); rebuild the native library with the "
+		  "current headers");
 static_assert (decode_error<unchecked_int> (unchecked_str { "x", 1 })
 	       == "wire: unchecked_int: element 1: a signed integer expected, "
 		  "a string received");

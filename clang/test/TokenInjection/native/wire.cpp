@@ -134,19 +134,23 @@ TIN_EXPORT tin_result values(const tin_api *A, tin_seq Args,
   if (A->token_value(A->seq_at(Args, 3), &V))
     return fail("token_value 3 succeeded");
   error(A, Out, "notvalue");
-  /* The wire token: the check value, then x and y. */
+  /* The wire token (wire format 2): the check value, the qualified name,
+     then x and y. */
   if (!A->token_value(A->seq_at(Args, 4), &V) || V.kind != TIN_VALUE_LIST ||
-      A->list_size(V.handle) != 3)
+      A->list_size(V.handle) != 4)
     return fail("token_value 4");
   put("constexpr long long checked = ");
   if (!A->list_at(V.handle, 0, &X) || X.kind != TIN_VALUE_UINT)
     return fail("check value");
   putNum(X.v.u != 0);
+  if (!A->list_at(V.handle, 1, &X) || X.kind != TIN_VALUE_STRING ||
+      X.v.s[0] != 'p' || X.v.s[1] != 't' || X.v.s[2])
+    return fail("name");
   put("; constexpr long long xy = ");
-  if (!A->list_at(V.handle, 1, &X) || X.kind != TIN_VALUE_INT)
+  if (!A->list_at(V.handle, 2, &X) || X.kind != TIN_VALUE_INT)
     return fail("x");
   XY = X.v.i * 10;
-  if (!A->list_at(V.handle, 2, &X) || X.kind != TIN_VALUE_INT)
+  if (!A->list_at(V.handle, 3, &X) || X.kind != TIN_VALUE_INT)
     return fail("y");
   putNum(XY + X.v.i);
   put(";");
@@ -163,9 +167,10 @@ TIN_EXPORT tin_result append(const tin_api *A, tin_seq Args,
   tin_info Pt, Long, Void;
   tin_list L = A->list_new(), Bad = A->list_new();
   tin_value Seven = integer(7), Five = integer(5), Six = integer(6),
-            Check = {TIN_VALUE_UINT, 0, {0}}, Lv = {TIN_VALUE_LIST, L, {0}},
-            Bv = {TIN_VALUE_LIST, Bad, {0}};
+            Check = {TIN_VALUE_UINT, 0, {0}}, Name = {TIN_VALUE_STRING, 0, {0}},
+            Lv = {TIN_VALUE_LIST, L, {0}}, Bv = {TIN_VALUE_LIST, Bad, {0}};
   (void)Args;
+  Name.v.s = "pt";
   In[0].kind = TIN_VALUE_STRING;
   In[0].v.s = "pt";
   if (!A->invoke("lookup", In, 1, &R))
@@ -185,8 +190,9 @@ TIN_EXPORT tin_result append(const tin_api *A, tin_seq Args,
     return fail(A->last_error());
   A->seq_append_text(Out, ";");
 
-  /* Unchecked (0), then x and y. */
+  /* Unchecked (0), the qualified name, then x and y. */
   A->list_append(L, &Check);
+  A->list_append(L, &Name);
   A->list_append(L, &Five);
   A->list_append(L, &Six);
   A->seq_append_text(Out, "constexpr pt pv = ");
@@ -203,6 +209,7 @@ TIN_EXPORT tin_result append(const tin_api *A, tin_seq Args,
   /* A check value of 1 does not match. */
   Check.v.u = 1;
   A->list_append(Bad, &Check);
+  A->list_append(Bad, &Name);
   A->list_append(Bad, &Five);
   A->list_append(Bad, &Six);
   if (A->seq_append_value(Scratch, Pt, &Bv))
@@ -231,7 +238,7 @@ tin_result append(const tin_api *, tin_seq, tin_seq *);
 struct pt {
   int x;
   int y;
-  TIN_WIRE(pt, x, y)
+  TIN_WIRE((pt), x, y)
 };
 
 consteval { std::meta::queue_injection(native_call(^^lists, ^^{})); }
@@ -258,7 +265,7 @@ static_assert(sv(notarith) == "seq_append_value: 'void' is neither a wire "
                               "type nor arithmetic");
 static_assert(sv(mismatch).starts_with(
                   "seq_append_value: wire: pt: check value 1 does not match ") &&
-              sv(mismatch).ends_with(" (the members differ)"));
+              sv(mismatch).ends_with(" (the element types differ)"));
 
 constexpr auto e = native_call(^^badlist, ^^{});
 // expected-error@-1 {{'native_call': 'badlist' used an invalid handle: list_size: 12345 is not a valid list handle}}

@@ -18,7 +18,7 @@
 #include <stddef.h>
 #include <gtl/native.h>
 
-static_assert(TIN_API_VERSION == 3, "");
+static_assert(TIN_API_VERSION == 4, "");
 static_assert(TIN_VALUE_LIST == 9, "");
 static_assert(sizeof(tin_handle) == 4, "");
 static_assert(sizeof(tin_value) == 16 && offsetof(tin_value, v) == 8, "");
