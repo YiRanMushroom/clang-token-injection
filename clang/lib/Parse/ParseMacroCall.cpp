@@ -318,6 +318,8 @@ bool TokenInjectionParser::parseMacroArguments(SmallVectorImpl<Token> &Args,
   SmallVector<tok::TokenKind, 16> Closers{closerOf(P.Tok.getKind())};
   assert(Closers.back() != tok::unknown && "at an opening bracket");
   P.ConsumeAnyToken();
+  // The location of the last entity token given back (below).
+  SourceLocation EntityLoc;
   while (true) {
     if (P.Tok.is(tok::eof)) {
       P.Diag(OpenLoc, diag::err_ti_macro_unterminated);
@@ -350,12 +352,33 @@ bool TokenInjectionParser::parseMacroArguments(SmallVectorImpl<Token> &Args,
     if (P.Tok.is(tok::annot_ti_parsed_operand)) {
       ArrayRef<Token> Toks = getParsedOperandTokens(P.Tok);
       Args.append(Toks.begin(), Toks.end());
+    } else if (const Token *Entity = findInjectedEntityToken(P.Tok)) {
+      // An entity token of injected tokens was materialized as the splice
+      // '[: r :]' (or a type name) for the parser, with every token at its
+      // location; the macro receives the entity token, one token (GCC).
+      if (EntityLoc != Entity->getLocation())
+        Args.push_back(*Entity);
+      EntityLoc = Entity->getLocation();
     } else {
       Args.push_back(P.Tok);
     }
     P.ConsumeAnyToken();
   }
   return Balanced;
+}
+
+const Token *
+TokenInjectionParser::findInjectedEntityToken(const Token &Tok) const {
+  if (!Tok.getLocation().isValid())
+    return nullptr;
+  auto It = InjectedTokenIndex.find(Tok.getLocation().getRawEncoding());
+  if (It == InjectedTokenIndex.end() || It->second.empty())
+    return nullptr;
+  const auto &[Entry, Index] = It->second.back();
+  const Token &Logged = InjectedLog[Entry].Tokens[Index];
+  return TokenSequence::isEntityToken(Logged) && !Logged.isSpliceOperand()
+             ? &Logged
+             : nullptr;
 }
 
 bool TokenInjectionParser::MacroCallParser::tooDeep() {

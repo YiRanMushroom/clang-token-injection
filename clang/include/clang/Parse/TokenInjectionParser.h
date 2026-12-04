@@ -640,6 +640,10 @@ private:
   /// (GCC). False if they cannot be found (ParseMacroCall.cpp).
   bool getReceiverTokens(SourceLocation Start, SourceLocation Op,
                          SmallVectorImpl<Token> &Out) const;
+  /// The entity token of the logged injected tokens at the location of
+  /// \p Tok, a token the parser reads, if there is one: \p Tok is then part
+  /// of its materialization (materializeBoundTokens) (ParseMacroCall.cpp).
+  const Token *findInjectedEntityToken(const Token &Tok) const;
 
   /// trySpliceReceiverCall() after its quick test.
   bool spliceReceiverCall(ExprResult &LHS);
