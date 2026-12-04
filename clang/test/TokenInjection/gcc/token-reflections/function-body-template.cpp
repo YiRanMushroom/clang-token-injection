@@ -1,12 +1,13 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s
 // expected-no-diagnostics
-// display_string_of(function_body_of(F)) writes F's signature as GCC's %D does
-// (ticket FIX-DISPLAY-FNBODY-TEMPLATE; expected strings taken from the GCC fork):
-// the uninstantiated declaration (template parameters in the parameters,
-// return type and enclosing class templates), its specifiers, a trailing
-// requires-clause, and the bindings of a specialization in brackets, the
-// function's own first, then the enclosing classes, innermost first.
+// display_string_of(function_body_of(F)) writes F's signature in the shape of
+// GCC's %D (ticket FIX-DISPLAY-FNBODY-TEMPLATE; expected strings are the GCC
+// fork's unless marked "clang: user choice"): specifiers, a trailing
+// requires-clause, a function template as declared, a specialization of one
+// as its template with its own arguments in brackets. A member of a class
+// template specialization is written in the specialization (user's choice;
+// GCC writes the class template and binds its parameters).
 // Display strings are debugging output: where GCC and Clang spell a type or an
 // expression differently (spaces, `short int`), only the shape is checked.
 
@@ -61,7 +62,8 @@ struct S {
 static_assert(shown(^^S::m) == "<function-body of T S::m(T) const>");
 static_assert(shown(^^S::sm) == "<function-body of static T S::sm(T)>");
 
-// Members of class template specializations: the pattern, then the bindings.
+// Members of class template specializations (clang: user choice for all of
+// these; GCC writes X C<X>::plain(X) [with X = int] and the like).
 template <class X> struct C {
   template <class T> T cm(T t, X x) { return t; }
   X plain(X x) { return x; }
@@ -73,20 +75,16 @@ template <class X> struct C {
 };
 template <class T> struct E { template <class U> requires std::is_same_v<U, T> void er(U) {} };
 
-// clang: user choice, differs from GCC (T C<X>::cm(T, X) [with X = int]): a
-// member template of a specialization is written in the specialization.
 static_assert(shown(^^C<int>::cm) == "<function-body of T C<int>::cm(T, int)>");
-static_assert(shown(^^C<int>::plain) == "<function-body of X C<X>::plain(X) [with X = int]>");
-static_assert(shown(^^C<char>::req).starts_with("<function-body of X C<X>::req(X) requires "));
-static_assert(shown(^^C<char>::req).ends_with(" [with X = char]>"));
+static_assert(shown(^^C<int>::plain) == "<function-body of int C<int>::plain(int)>");
+static_assert(shown(^^C<char>::req).starts_with("<function-body of char C<char>::req(char) requires "));
+static_assert(!shown(^^C<char>::req).contains("[with"));
 static_assert(shown(^^C<int>::D<char>::dm)
-              == "<function-body of int C<X>::D<Y>::dm(X, Y) [with Y = char; X = int]>");
-// clang: user choice, differs from GCC (T C<X>::D<Y>::dt(T) [with ...]).
+              == "<function-body of int C<int>::D<char>::dm(int, char)>");
 static_assert(shown(^^C<int>::D<char>::dt)
               == "<function-body of T C<int>::D<char>::dt(T)>");
 static_assert(shown(^^C<int>::D<char>::dt<double>)
-              == "<function-body of T C<X>::D<Y>::dt(T) [with T = double; Y = char; X = int]>");
-// clang: user choice, differs from GCC (void E<T>::er(U) [with T = int]).
+              == "<function-body of T C<int>::D<char>::dt(T) [with T = double]>");
 static_assert(shown(^^E<int>::er) == "<function-body of void E<int>::er(U)>");
 
 // An explicit specialization: the primary template with the bindings, as GCC.
