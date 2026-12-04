@@ -2,7 +2,7 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Round 3: errors of the new call forms.
-// clang: Clang's wording ('[: M :]' is not a macro; undeclared names); the
+// clang: Clang's wording ('[: M :]' is not a macro); the
 // error in the deferred region is at an injected location.
 
 #include <meta>
@@ -15,7 +15,7 @@ struct Lib { friend consteval seq one(seq, seq); };
 
 int a = [:^^S:]!();		// expected-error {{'[:^^S:]' is not a macro}}
 int b = [:^^plain:]!(1);	// expected-error {{'[:^^plain:]' is not a macro}}
-int c = Lib::two!();		// expected-error {{use of undeclared identifier 'two'}}
+int c = Lib::two!();		// expected-error {{'Lib' has no friend macro named 'two'}}
 template <std::meta::info F> int f() { return [:F:]!(); }	// expected-error@*:* {{'[:F:]' is not a macro}}
 int d = f<^^plain>();		// expected-note {{in instantiation of function template specialization}}
 // dg2lit: was { dg-prune-output "a macro is" }

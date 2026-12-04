@@ -1466,6 +1466,24 @@ void TokenInjectionParser::rewriteMacroDeclaration(
           break;
       }
       Last = J;
+    } else if (After.isNot(tok::semi)) {
+      // Something else after the parameters (a cv-qualifier before
+      // '= impl', say): the rest of the declaration goes with it, up to its
+      // ';' (GCC: one error).
+      unsigned J = CloseIdx + 1;
+      Depth = 0;
+      for (;; ++J) {
+        const Token &T = peekToken(P, J);
+        if (T.is(tok::eof) ||
+            (Depth == 0 && T.isOneOf(tok::semi, tok::r_brace, tok::r_paren,
+                                     tok::r_square)))
+          break;
+        if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+          ++Depth;
+        else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
+          --Depth;
+      }
+      Last = J - 1;
     }
     AddSemi = peekToken(P, Last + 1).isNot(tok::semi);
   }
