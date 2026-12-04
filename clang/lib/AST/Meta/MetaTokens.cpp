@@ -1070,13 +1070,27 @@ static bool evaluateAddBase(MetaContext &Ctx, TokenInjectionSema &TIS,
   return true;
 }
 
+/// remove(r) (__builtin_ti_edit op 3) of an annotation.
+static bool evaluateRemove(MetaContext &Ctx, TokenInjectionSema &TIS,
+                           ArrayRef<MetaArg> Args, APValue &Result) {
+  const APValue &R = Args[1].getValue();
+  if (!R.isReflection() || !R.getReflection().isAnnotation()) {
+    Ctx.failHard(diag::note_ti_remove_bad_reflection);
+    return false;
+  }
+  TIS.removeAnnotation(const_cast<CXX26AnnotationAttr *>(
+      cast<CXX26AnnotationAttr>(R.getReflection().castAsAnnotation())));
+  Result = APValue(ReflectionValue());
+  return true;
+}
+
 /// __builtin_ti_edit(op, ...): an edit of an entity, an effect of the
 /// evaluation (BuiltinsTokenInjection.td). 0 (e, v, d): annotate; 1 (t, a,
-/// v): define_base; 2 (c, b, s): add_base.
+/// v): define_base; 2 (c, b, s): add_base; 3 (r): remove.
 static bool evaluateEdit(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                          APValue &Result) {
   int64_t Op = Args[0].getInt().getSExtValue();
-  if (Op < 0 || Op > 2)
+  if (Op < 0 || Op > 3)
     return failBadOperation(Ctx, Op);
   // define_base makes a value: no effect.
   if (Op == 1)
@@ -1091,11 +1105,13 @@ static bool evaluateEdit(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   }
   if (!Ctx.getSemaProxy()->getInjectionSource()) {
     Ctx.failHard(diag::note_ti_inject_outside_block)
-        << (Op == 0 ? "annotate" : "add_base");
+        << (Op == 0 ? "annotate" : Op == 2 ? "add_base" : "remove");
     return false;
   }
   if (Op == 2)
     return evaluateAddBase(Ctx, *TIS, Args, Result);
+  if (Op == 3)
+    return evaluateRemove(Ctx, *TIS, Args, Result);
   Decl *Entity = nullptr;
   if (Args[1].getValue().isReflection())
     Entity = getAnnotatableEntity(Args[1].getValue().getReflection());

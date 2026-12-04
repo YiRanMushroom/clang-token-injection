@@ -966,7 +966,7 @@ void Sema::InstantiateAttrs(const MultiLevelTemplateArgumentList &TemplateArgs,
     }
 
     if (const auto *Cxx26Annotation = dyn_cast<CXX26AnnotationAttr>(TmplAttr)) {
-      if (InstantiateAnnotations)
+      if (InstantiateAnnotations && !Cxx26Annotation->isRemoved())
         instantiateCxx26AnnotationAttr(*this, TemplateArgs, Cxx26Annotation,
                                        New);
       continue;

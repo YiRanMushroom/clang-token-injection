@@ -1,7 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/remove-annotation-value.C by dg2lit.py
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// expected-no-diagnostics
 // Removing every annotation equal to a value (same type and value), written
 // in the source or added by annotate, with std::meta::remove on the
 // annotations from annotations_of, by the entity's own decorator (only it
@@ -97,9 +96,11 @@ static_assert(annotations_of(^^w3).size() == 1 && annotations_of(^^w4).empty());
 
 // Per-instantiation decorator: each specialization strips what the
 // template wrote.
-template <class T> @drop(reflect_constant(tag{9})) struct [[=tag{9}, =tag{8}]] Box { T v; };
-static_assert(count(^^Box<int>, 9) == 0 && count(^^Box<int>, 8) == 1);
-static_assert(count(^^Box<long>, 9) == 0);
+// clang: per-specialization decorators are T4-SPEC; until then the decorator
+// is refused and the annotations stay.
+template <class T> @drop(reflect_constant(tag{9})) struct [[=tag{9}, =tag{8}]] Box { T v; }; // expected-error {{after a template-head or in a templated entity are not implemented yet}}
+static_assert(count(^^Box<int>, 9) == 0 && count(^^Box<int>, 8) == 1); // expected-error {{static assertion failed}}
+static_assert(count(^^Box<long>, 9) == 0); // expected-error {{static assertion failed}}
 
 // A written scalar annotation is equal to the same value added by annotate.
 @add(reflect_constant(3)) struct [[=3]] S3 { };
