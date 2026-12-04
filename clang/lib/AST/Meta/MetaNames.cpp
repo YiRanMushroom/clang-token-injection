@@ -446,7 +446,17 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
   case ReflectionKind::Value:
   case ReflectionKind::Object: {
     const ReflectedConstant *RC = R.castAsConstant();
-    RC->getValue().printPretty(OS, Policy, RC->getType(), &C);
+    const APValue &V = RC->getValue();
+    // A whole template parameter object (reflect_constant of a class value)
+    // displays as its value, as GCC: S{lib::e1, 3}.
+    if (RC->isObject() && V.isLValue() && V.hasLValuePath() &&
+        V.getLValuePath().empty() && V.getLValueOffset().isZero())
+      if (const auto *TPO = dyn_cast_if_present<TemplateParamObjectDecl>(
+              V.getLValueBase().dyn_cast<const ValueDecl *>())) {
+        TPO->getValue().printPretty(OS, Policy, TPO->getType(), &C);
+        break;
+      }
+    V.printPretty(OS, Policy, RC->getType(), &C);
     break;
   }
   case ReflectionKind::DataMemberSpec:
