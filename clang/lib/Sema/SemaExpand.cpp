@@ -325,6 +325,12 @@ Sema::BuildCXXExpansionStmtDecl(DeclContext *Ctx, SourceLocation TemplateKWLoc,
 ExprResult Sema::ActOnCXXExpansionInitList(MultiExprArg SubExprs,
                                            SourceLocation LBraceLoc,
                                            SourceLocation RBraceLoc) {
+  // The elements are never evaluated as part of this list: each expansion
+  // rebuilds the element it selects as the initializer of its own expansion
+  // variable, a full-expression that owns its temporaries. Drop the cleanups
+  // collected while parsing them, so that the list is not wrapped in an
+  // ExprWithCleanups (which would hide it from ActOnCXXExpansionStmtPattern).
+  DiscardCleanupsInEvaluationContext();
   return new (Context) InitListExpr(Context, LBraceLoc, SubExprs, RBraceLoc,
                                     /*IsExplicit=*/true);
 }
