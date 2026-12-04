@@ -500,9 +500,13 @@ consteval token_sequence native_call(info __fn, token_sequence __args) {
                         __builtin_ti_native(0, __fn, __args.__info()));
 }
 
-/// Load the native macro library __name (a name, not a path: lib__name.so on
-/// ELF, __name.dll on Windows) now, searching the directories of
-/// -fnative-macro-path=, and record the requirement: in a module interface
+/// Load the native macro library __name now and record the requirement.
+/// __name is a name (lib__name.so on ELF, __name.dll on Windows), searched in
+/// the directories of -fnative-macro-path=, or a path: an absolute one is used
+/// as given, a relative one (containing '/') is resolved like #include "...",
+/// in the directory of the current file, then in the directories of
+/// -fnative-macro-path= (a path is recorded as the absolute path of the file
+/// found). The requirement is recorded: in a module interface
 /// (or partition, or header unit) and in a PCH it is written to the module
 /// file, and every translation unit that imports it loads the library too,
 /// searching -fnative-macro-path= and the directory of the module file.

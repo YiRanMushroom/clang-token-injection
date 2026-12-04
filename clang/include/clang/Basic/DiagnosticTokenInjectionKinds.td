@@ -222,14 +222,16 @@ def err_ti_splice_token_reflection : Error<
 // Native macro libraries (the texts of the GCC implementation).
 def err_native_library_load : Error<
   "cannot load native macro library: %0">;
+// %2: a library name (%1 = its file name) or a path (REF-I12).
 def err_native_library_not_found : Error<
-  "native macro library '%0' ('%1') not found">;
+  "native macro library '%0'%select{ ('%1')|}2 not found">;
 def note_native_library_searched : Note<"searched: %0">;
 def note_native_library_no_dirs : Note<
   "no directory was searched; use '-fnative-macro-path='">;
 def err_native_library_bad_name : Error<
-  "'std::meta::require_native_library': '%0' is not a library name (a name "
-  "like 'mymacros', which is looked up as '%1')">;
+  "'std::meta::require_native_library': '%0' is not a library name or path (a "
+  "name like 'mymacros', which is looked up as '%1', or a path containing "
+  "'/')">;
 def err_native_no_library : Error<
   "%0: no native macro library is loaded; use '-fnative-macro-lib=' or "
   "'std::meta::require_native_library'">;
@@ -241,8 +243,8 @@ def err_native_symbol_not_found : Error<
   "the library built from '-fnative-source=' (%5) or a library given with "
   "'-fnative-macro-lib=' (%4)}3">;
 def err_native_library_module_not_found : Error<
-  "module '%0' requires the native macro library '%1' ('%2'), which was not "
-  "found">;
+  "module '%0' requires the native macro library '%1'%select{ ('%2')|}3, which "
+  "was not found">;
 def note_native_library_required_by : Note<
   "the library is required by module '%0'">;
 // Native code built from source (NAT-SOURCE; the texts of the GCC
