@@ -635,6 +635,15 @@ bool SemaTokenInjection::substituteKnown(const TemplateArgumentListInfo &In,
   return true;
 }
 
+void SemaTokenInjection::selectKnownOperator(Expr *E) {
+  // The substitution rebuilds the operator expression at the same operator
+  // location: an operator macro chosen there is recorded by
+  // diagnoseMacroUse in the innermost OperatorMacroScope (the rebuilt
+  // expression itself is not used).
+  if (InnermostOperatorMacro && !InnermostOperatorMacro->Selected)
+    substituteKnown(E);
+}
+
 SpliceSpecifier *
 SemaTokenInjection::substituteKnown(const SpliceSpecifier *Splice) {
   if (Splice->isSpecialization())

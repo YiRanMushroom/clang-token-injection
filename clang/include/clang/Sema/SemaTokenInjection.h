@@ -596,6 +596,13 @@ public:
                        TemplateArgumentListInfo &Out);
   /// The splice \p Splice with its operand substituted; null if not known.
   SpliceSpecifier *substituteKnown(const SpliceSpecifier *Splice);
+  /// The type-dependent operator expression \p E of the template code being
+  /// parsed, just built in an OperatorMacroScope at its operator: substituted
+  /// with the known arguments, so that overload resolution at the operator
+  /// selects an operator macro for the operands' known types (it is then
+  /// recorded in the scope and expanded by the parser, as outside of a
+  /// template). Nothing happens if \p E is not known (substituteKnown).
+  void selectKnownOperator(Expr *E);
   /// Whether \p SS \p II, with \p SS dependent, names a type in the known
   /// scope: the name is then taken as if 'typename' had been written (GCC
   /// cp_parser_lookup_name in a region; Sema::getTypeName).
