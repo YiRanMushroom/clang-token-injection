@@ -40,99 +40,6 @@
 
 using namespace clang;
 
-/// Print a template integral argument value.
-///
-/// \param TemplArg the TemplateArgument instance to print.
-///
-/// \param Out the raw_ostream instance to use for printing.
-///
-/// \param Policy the printing policy for EnumConstantDecl printing.
-///
-/// \param IncludeType If set, ensure that the type of the expression printed
-/// matches the type of the template argument.
-static void printIntegral(const TemplateArgument &TemplArg, raw_ostream &Out,
-                          const PrintingPolicy &Policy, bool IncludeType) {
-  const Type *T = TemplArg.getIntegralType().getTypePtr();
-  const llvm::APSInt &Val = TemplArg.getAsIntegral();
-
-  if (Policy.UseEnumerators) {
-    if (const auto *ED = T->getAsEnumDecl()) {
-      for (const EnumConstantDecl *ECD : ED->enumerators()) {
-        // In Sema::CheckTemplateArugment, enum template arguments value are
-        // extended to the size of the integer underlying the enum type.  This
-        // may create a size difference between the enum value and template
-        // argument value, requiring isSameValue here instead of operator==.
-        if (llvm::APSInt::isSameValue(ECD->getInitVal(), Val)) {
-          ECD->printQualifiedName(Out, Policy);
-          return;
-        }
-      }
-    }
-  }
-
-  if (Policy.MSVCFormatting)
-    IncludeType = false;
-
-  if (T->isBooleanType()) {
-    if (!Policy.MSVCFormatting)
-      Out << (Val.getBoolValue() ? "true" : "false");
-    else
-      Out << Val;
-  } else if (T->isCharType()) {
-    if (IncludeType) {
-      if (T->isSpecificBuiltinType(BuiltinType::SChar))
-        Out << "(signed char)";
-      else if (T->isSpecificBuiltinType(BuiltinType::UChar))
-        Out << "(unsigned char)";
-    }
-    CharacterLiteral::print(Val.getZExtValue(), CharacterLiteralKind::Ascii,
-                            Out);
-  } else if (T->isAnyCharacterType() && !Policy.MSVCFormatting) {
-    CharacterLiteralKind Kind;
-    if (T->isWideCharType())
-      Kind = CharacterLiteralKind::Wide;
-    else if (T->isChar8Type())
-      Kind = CharacterLiteralKind::UTF8;
-    else if (T->isChar16Type())
-      Kind = CharacterLiteralKind::UTF16;
-    else if (T->isChar32Type())
-      Kind = CharacterLiteralKind::UTF32;
-    else
-      Kind = CharacterLiteralKind::Ascii;
-    CharacterLiteral::print(Val.getExtValue(), Kind, Out);
-  } else if (IncludeType) {
-    if (const auto *BT = T->getAs<BuiltinType>()) {
-      switch (BT->getKind()) {
-      case BuiltinType::ULongLong:
-        Out << Val << "ULL";
-        break;
-      case BuiltinType::LongLong:
-        Out << Val << "LL";
-        break;
-      case BuiltinType::ULong:
-        Out << Val << "UL";
-        break;
-      case BuiltinType::Long:
-        Out << Val << "L";
-        break;
-      case BuiltinType::UInt:
-        Out << Val << "U";
-        break;
-      case BuiltinType::Int:
-        Out << Val;
-        break;
-      default:
-        Out << "(" << T->getCanonicalTypeInternal().getAsString(Policy) << ")"
-            << Val;
-        break;
-      }
-    } else
-      Out << "(" << T->getCanonicalTypeInternal().getAsString(Policy) << ")"
-          << Val;
-  } else
-    Out << Val;
-}
-
 static unsigned getArrayDepth(QualType type) {
   unsigned count = 0;
   while (const auto *arrayType = type->getAsArrayTypeUnsafe()) {
@@ -586,7 +493,8 @@ void TemplateArgument::print(const PrintingPolicy &Policy, raw_ostream &Out,
     break;
 
   case Integral:
-    printIntegral(*this, Out, Policy, IncludeType);
+    APValue::printIntegral(Out, getAsIntegral(), getIntegralType(), Policy,
+                           IncludeType);
     break;
 
   case Expression: {

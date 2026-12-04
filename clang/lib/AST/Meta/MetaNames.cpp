@@ -381,6 +381,7 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
   Policy.SuppressTagKeyword = true;
   Policy.Bool = true;
   Policy.FullyQualifiedName = true;
+  Policy.UseEnumeratorsInValues = true;
 
   switch (R.getKind()) {
   case ReflectionKind::Null:
