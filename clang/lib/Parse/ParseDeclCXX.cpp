@@ -3392,6 +3392,7 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
     // The decorators of a static data member run before its initializer, as
     // for a variable (T4-DEC); they may replace it (set_initializer).
     bool DecoratedInit = false;
+    SourceLocation InitStart = Tok.getLocation();
     if (getLangOpts().Decorators && HasInClassInit == ICIS_NoInit &&
         isa_and_nonnull<VarDecl>(ThisDecl) &&
         (HasStaticInitializer || DeclaratorInfo.isStaticMember())) {
@@ -3443,8 +3444,8 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
     } else if (ThisDecl && DeclaratorInfo.isStaticMember())
       // No initializer.
       Actions.ActOnUninitializedDecl(ThisDecl);
-    if (DecoratedInit)
-      TokenInjection->onInitializerEnd(ThisDecl);
+    if (TokenInjection && HasInClassInit == ICIS_NoInit)
+      TokenInjection->onInitializerEnd(ThisDecl, InitStart, DecoratedInit);
 
     if (ThisDecl) {
       if (!ThisDecl->isInvalidDecl()) {

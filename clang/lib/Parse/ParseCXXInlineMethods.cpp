@@ -405,6 +405,9 @@ void Parser::ParseLexedMethodDeclaration(LateParsedMethodDeclaration &LM) {
 
   for (unsigned I = 0, N = LM.DefaultArgs.size(); I != N; ++I) {
     auto Param = cast<ParmVarDecl>(LM.DefaultArgs[I].Param);
+    // std::meta::set_initializer may have given, replaced or removed it.
+    if (TokenInjection)
+      TokenInjection->takeSetDefaultArgument(Param, LM.DefaultArgs[I].Toks);
     // Introduce the parameter into scope.
     bool HasUnparsed = Param->hasUnparsedDefaultArg();
     Actions.ActOnDelayedCXXMethodParameter(getCurScope(), Param);
@@ -569,7 +572,10 @@ void Parser::ParseLexedMethodDeclaration(LateParsedMethodDeclaration &LM) {
   InFunctionTemplateScope.Scopes.Exit();
 
   // Finish the delayed C++ method declaration.
+  unsigned Errors = Diags.getNumErrors();
   Actions.ActOnFinishDelayedCXXMethodDeclaration(getCurScope(), LM.Method);
+  if (TokenInjection && Diags.getNumErrors() != Errors)
+    TokenInjection->noteSetDefaultArguments(LM.Method);
 }
 
 void Parser::ParseLexedMethodDefs(ParsingClass &Class) {

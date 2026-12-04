@@ -2823,12 +2823,13 @@ private:
       Declarator &D, ParsedAttributes &attrs,
       SmallVectorImpl<DeclaratorChunk::ParamInfo> &ParamInfo,
       SourceLocation &EllipsisLoc,
-      LateParsedAttrList *LateParamAttrs = nullptr) {
+      LateParsedAttrList *LateParamAttrs = nullptr,
+      bool DeferDefaultArgs = false) {
     return ParseParameterDeclarationClause(
         D.getContext(), attrs, ParamInfo, EllipsisLoc,
         D.getCXXScopeSpec().isSet() &&
             D.isFunctionDeclaratorAFunctionDeclaration(),
-        LateParamAttrs);
+        LateParamAttrs, DeferDefaultArgs);
   }
 
   /// ParseParameterDeclarationClause - Parse a (possibly empty) parameter-list
@@ -2870,7 +2871,8 @@ private:
       DeclaratorContext DeclaratorContext, ParsedAttributes &attrs,
       SmallVectorImpl<DeclaratorChunk::ParamInfo> &ParamInfo,
       SourceLocation &EllipsisLoc, bool IsACXXFunctionDeclaration = false,
-      LateParsedAttrList *LateParamAttrs = nullptr);
+      LateParsedAttrList *LateParamAttrs = nullptr,
+      bool DeferDefaultArgs = false);
 
   /// \verbatim
   /// [C90]   direct-declarator '[' constant-expression[opt] ']'
