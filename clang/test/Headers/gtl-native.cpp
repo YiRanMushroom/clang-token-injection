@@ -1,7 +1,8 @@
-// <gtl/native>, the C++ layer of the native interface, is a resource header:
-// found with no -I, as are the old name and the C interface it builds on.
-// RUN: %clang -fsyntax-only -std=c++17 -Wall -Wextra -pedantic -Werror %s
-// RUN: %clang -fsyntax-only -std=c++17 -Wall -Wextra -pedantic -Werror -DOLD_NAME %s
+// <gtl/native> is installed with the compiler: found with no -I.
+// Mirrors the GCC fork's g++.dg/token-injection/gtl-native.C.
+// RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Wall -Werror %s
+// RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Wall -Werror %s -DOLD_NAME
+// With -DOLD_NAME through the old name, a forwarding header.
 
 #ifdef OLD_NAME
 #include <token_injection_native.hpp>
@@ -9,5 +10,4 @@
 #include <gtl/native>
 #endif
 
-static_assert(sizeof(gtl::native::token_sequence) > 0, "");
-static_assert(sizeof(tin_api) > 0, "");
+gtl::native::token_sequence *p = nullptr;

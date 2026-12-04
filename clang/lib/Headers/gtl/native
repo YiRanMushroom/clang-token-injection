@@ -1,14 +1,18 @@
-//===--- gtl/native - C++ layer of the native interface -------*- C++ -*-===//
+//===--- gtl/native - C++ layer of the native interface ---------*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
+// The gtl support library: project-written, shared verbatim with the GCC
+// fork (contrib/token-injection/include/gtl/); everything below this header
+// is identical there.
+//
 //===----------------------------------------------------------------------===//
 
 // C++ layer for native metafunctions with the structured interface.
 //
-// Built only on gtl/native.h: the boundary to the compiler
+// Built only on <gtl/native.h>: the boundary to the compiler
 // stays the C table and integer handles; nothing here crosses it.  C++17,
 // no dependency on <meta> or on the compiler that builds the library.
 //
@@ -36,7 +40,7 @@
 //
 // Version 3 adds gtl::native::invoke (info fn, args...) (call by reflection),
 // gtl::native::extract<T>, gtl::native::reflect_constant<T>, gtl::native::substitute (t, {...}),
-// and wire types (gtl::native::is_wire; gtl/wire): class values
+// and wire types (gtl::native::is_wire; <gtl/wire>): class values
 // that cross the boundary as lists (invoke arguments and results,
 // gtl::native::value_of<T> (token), gtl::native::append_value).
 //
@@ -47,7 +51,7 @@
 #ifndef TOKEN_INJECTION_NATIVE_HPP
 #define TOKEN_INJECTION_NATIVE_HPP
 
-#include <gtl/native.h>
+#include "native.h"
 
 #include <cstdint>
 #include <initializer_list>
@@ -323,7 +327,7 @@ api3 (const char *what)
 } // namespace detail
 
 /// Version 3: whether T is a wire type (to_wire, from_wire, wire_check;
-/// TIN_WIRE in gtl/wire writes them).  A wire type crosses
+/// TIN_WIRE in <gtl/wire> writes them).  A wire type crosses
 /// the boundary as a TIN_VALUE_LIST: gtl::native::invoke arguments and results,
 /// value_of (token) and append_value.
 template <class T, class = void> struct is_wire : std::false_type { };
@@ -673,7 +677,7 @@ invoke (const char *name, const A &...args)
 /// stand for 42.  R as for the by-name invoke, and void; a result of
 /// another structural type (an enumeration, a class) comes back as the
 /// info of reflect_constant of the value, a reference result as the info
-/// of reflect_object.  See invoke_info in gtl/native.h.
+/// of reflect_object.  See invoke_info in <gtl/native.h>.
 template <class R, class... A>
 R
 invoke (info fn, const A &...args)
@@ -817,9 +821,8 @@ T extract (info r)
     }
 }
 
-/// Version 3: the value of the value token T
-/// (\(std::meta::wire_token (v)) or \(std::meta::reflect_constant (v)) in
-/// the argument of native_call): arithmetic types and bool, or a wire type.
+/// Version 3: the value of the value token T (\(std::meta::wire_token (v)) or \(std::meta::reflect_constant (v)) in the argument of
+/// native_call): arithmetic types and bool, or a wire type.
 template <class T>
 T
 value_of (token t)

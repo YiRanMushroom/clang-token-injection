@@ -1,8 +1,12 @@
-/*===---- gtl/native.h - Native metafunction interface --------------------===
+/*===---- gtl/native.h - Native metafunction interface ----------------------===
  *
  * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
  * See https://llvm.org/LICENSE.txt for license information.
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ * The gtl support library: project-written, shared verbatim with the GCC
+ * fork (contrib/token-injection/include/gtl/); everything below this header
+ * is identical there.
  *
  *===-----------------------------------------------------------------------===
  */
@@ -73,7 +77,7 @@
    template arguments), lookup of fundamental type names ("int"), and
    lists of values (TIN_VALUE_LIST), through which values of class types
    cross the boundary without any layout assumption (wire types, see
-   list_new below and gtl/wire).  */
+   list_new below and <gtl/wire>).  */
 
 #ifndef TOKEN_INJECTION_NATIVE_H
 #define TOKEN_INJECTION_NATIVE_H
@@ -163,7 +167,7 @@ typedef struct tin_result
 } tin_result;
 
 /* token_kind: the values of std::meta::token_kind.  An entity token
-   (an interpolated reflection, \(^^T)), a value token (\(42)) and other
+   (an interpolated reflection, \(^^T)), a value token and other
    bound elements are TIN_TOKEN_ANNOTATION.  */
 enum
 {
@@ -336,7 +340,7 @@ typedef struct tin_api
        constexpr std::tuple<E...> to_wire () const;
        static constexpr T from_wire (E...);
        static constexpr unsigned long long wire_check;
-     (TIN_WIRE in gtl/wire writes them) crosses the
+     (TIN_WIRE in <gtl/wire> writes them) crosses the
      boundary as a list: first the check value (UINT; 0 means unchecked),
      then one value per element of to_wire: bool BOOL, signed integer
      and enumeration INT, unsigned integer UINT, floating DOUBLE,
@@ -347,7 +351,7 @@ typedef struct tin_api
      of elements or a wrong kind is a failure ("wire: S: check value 1
      does not match 2 (the members differ)").  Where they cross: a LIST
      argument of invoke / invoke_info for a parameter of a wire type; a
-     result of a wire type is a LIST; \(v) of a wire type in the
+     result of a wire type is a LIST; std::meta::wire_token (v) in the
      argument of native_call is a value token that token_value reads;
      seq_append_value makes a value token from a LIST.  */
   tin_list (*list_new) (void);

@@ -1,13 +1,17 @@
-//===--- gtl/wire - Wire types of the native interface --------*- C++ -*-===//
+//===--- gtl/wire - Wire types of the native interface ----------*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
+// The gtl support library: project-written, shared verbatim with the GCC
+// fork (contrib/token-injection/include/gtl/); everything below this header
+// is identical there.
+//
 //===----------------------------------------------------------------------===//
 
 // Wire types: values of class types across the boundary of the structured
-// native interface (std::meta::native_call, gtl/native.h),
+// native interface (std::meta::native_call, <gtl/native.h>),
 // without any assumption about their layout.
 //
 // A wire type T has
@@ -21,7 +25,7 @@
 // wire type.  It crosses the boundary as a TIN_VALUE_LIST: the check value
 // first, then one value per element.  The compiler evaluates to_wire (and
 // from_wire) in the constant evaluator; native code (gtl::native:: in
-// gtl/native) runs the natively compiled ones.  A check
+// <gtl/native>) runs the natively compiled ones.  A check
 // value that differs (when neither is 0), a wrong number of elements or a
 // wrong kind is an error: gtl::native::exception natively, std::meta::exception at
 // compile time.
@@ -52,7 +56,7 @@
 #define TOKEN_INJECTION_WIRE_HPP
 
 #if defined(TOKEN_INJECTION_RUNTIME)
-#include <gtl/native>
+#include "native"
 namespace gtl::native::wire { using info = ::gtl::native::info; }
 #else
 #include <meta>
