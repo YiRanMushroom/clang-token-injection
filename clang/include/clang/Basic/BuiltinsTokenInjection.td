@@ -211,6 +211,11 @@ def TITokenReflectionQuery : TokenInjectionBuiltin<"token_reflection_query",
 //    3 (r)        remove(r): r is an annotation; it is no annotation of its
 //                 entity any more (the others keep their identity). Returns
 //                 the null reflection.
+//    4 (f, s)     set_body(f, s): the function f, whose own decorators are
+//                 running and whose body is not parsed, gets the body s
+//                 (beginning with '{', 'try' or ':'), parsed in place of the
+//                 written one (SemaDecorator::setBody). Returns the null
+//                 reflection.
 //===----------------------------------------------------------------------===//
 def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
                                    [NoThrow, CustomTypeChecking]>;

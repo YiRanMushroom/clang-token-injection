@@ -139,6 +139,8 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       Shapes.assign({S::Info, S::Info, S::Sequence}); // add_base (c, b, s)
     else if (Op == 3)
       Shapes.assign({S::Info}); // remove (r)
+    else if (Op == 4)
+      Shapes.assign({S::Info, S::Sequence}); // set_body (f, s)
     else
       return false;
     return true;
@@ -261,6 +263,12 @@ const TokenRecorder *MetaSemaImpl::getTokenRecorder() {
 
 bool MetaSemaImpl::isOpenEntity(const Decl *D) {
   return S.TokenInjection().decorators().isOpen(D);
+}
+
+const TokenSequence *MetaSemaImpl::getSetBody(const FunctionDecl *FD) {
+  const SemaDecorator::SetBody *B =
+      S.TokenInjection().decorators().getSetBody(FD);
+  return B ? B->Tokens : nullptr;
 }
 
 const TokenRecorder *MetaSemaImpl::getTranslationUnitTokens() {

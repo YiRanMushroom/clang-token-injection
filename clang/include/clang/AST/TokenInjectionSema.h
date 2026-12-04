@@ -302,6 +302,14 @@ public:
   /// the evaluation fails.
   virtual void removeAnnotation(CXX26AnnotationAttr *A) = 0;
 
+  /// set_body: the function \p FD gets the body \p Body (it begins with '{',
+  /// 'try' or ':': the caller checked), parsed in place of the written one.
+  /// False, with nothing done, if \p FD is not the open declaration whose
+  /// decorators are running. \p Site is the call of the <meta> function.
+  /// Undone if the evaluation fails.
+  virtual bool setBody(const FunctionDecl *FD, const TokenSequence *Body,
+                       SourceRange Site) = 0;
+
   enum class AddBaseResult {
     Added,
     /// The class is not open (being defined, not yet complete): no
