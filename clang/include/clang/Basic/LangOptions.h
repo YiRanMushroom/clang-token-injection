@@ -578,6 +578,12 @@ public:
   /// Libraries of native metafunctions (-fnative-macro-lib=).
   std::vector<std::string> NativeMacroLibs;
 
+  /// The files of the dumps of token injection: the expansion log
+  /// (-fdump-lang-injection=) and the final class definitions
+  /// (-fdump-lang-class-final=); "stdout" and "stderr" name those streams.
+  std::string TokenInjectionDumpFile;
+  std::string TokenInjectionClassDumpFile;
+
   /// A prefix map for __FILE__, __BASE_FILE__ and __builtin_FILE().
   std::map<std::string, std::string, std::greater<std::string>> MacroPrefixMap;
 

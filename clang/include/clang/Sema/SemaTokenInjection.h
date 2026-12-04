@@ -43,6 +43,7 @@ class Expr;
 class IdentifierInfo;
 class Scope;
 class Token;
+class TokenInjectionDump;
 class TokenSequence;
 class TokenRecorder;
 namespace sema {
@@ -88,6 +89,13 @@ public:
   /// receivers of macro calls (recorded from the creation of Sema on); null
   /// without -ftoken-reflections and -fproc-macro.
   TokenRecorder *getTokenRecorder() const { return Recorder.get(); }
+
+  /// The expansion log (-fdump-lang-injection) and the final class
+  /// definitions (-fdump-lang-class-final); null when the dump is off.
+  TokenInjectionDump *getInjectionDump() const { return InjectionDump.get(); }
+  TokenInjectionDump *getClassFinalDump() const {
+    return ClassFinalDump.get();
+  }
 
   /// Test hooks: lexes the contents of the string literal \p Arg in place, so
   /// that the tokens have the locations of their characters in the source.
@@ -292,6 +300,8 @@ private:
   /// For each macro call being evaluated, innermost last: whether it is
   /// written with '->'.
   SmallVector<bool, 4> MacroCallArrows;
+  std::unique_ptr<TokenInjectionDump> InjectionDump;
+  std::unique_ptr<TokenInjectionDump> ClassFinalDump;
   /// The innermost instantiation scope (T3-INST).
   InstantiationScope *InnermostInstantiation = nullptr;
   /// The bindings of non-type template parameters and their arguments.

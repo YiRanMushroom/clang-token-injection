@@ -7691,6 +7691,30 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
 
   RenderCharacterOptions(Args, AuxTriple ? *AuxTriple : RawTriple, CmdArgs);
 
+  // The dumps: -fdump-lang-<name> writes <output base>.<name> (the output
+  // file without its extension, or the input's stem).
+  for (auto [Plain, Joined, Name] :
+       {std::tuple(options::OPT_fdump_lang_injection,
+                   options::OPT_fdump_lang_injection_EQ, "injection"),
+        std::tuple(options::OPT_fdump_lang_class_final,
+                   options::OPT_fdump_lang_class_final_EQ, "class-final")}) {
+    const Arg *A = Args.getLastArg(Plain, Joined);
+    if (!A)
+      continue;
+    if (A->getOption().matches(Joined)) {
+      A->render(Args, CmdArgs);
+      continue;
+    }
+    SmallString<128> Base;
+    if (Output.isFilename())
+      Base = Output.getFilename();
+    else
+      Base = llvm::sys::path::filename(Input.getBaseInput());
+    llvm::sys::path::replace_extension(Base, Name);
+    CmdArgs.push_back(
+        Args.MakeArgString("-fdump-lang-" + Twine(Name) + "=" + Base));
+  }
+
   // -fuse-cxa-atexit is default.
   if (!Args.hasFlag(
           options::OPT_fuse_cxa_atexit, options::OPT_fno_use_cxa_atexit,

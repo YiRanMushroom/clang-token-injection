@@ -80,6 +80,10 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     case 12:
       Shapes.assign({S::Sequence});
       return true;
+    case 14: // s, kind, message pieces...
+      Shapes.assign({S::Sequence, S::Integer, S::Any});
+      Variadic = true;
+      return true;
     default:
       return false;
     }

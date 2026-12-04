@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/SemaTokenInjection.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TokenRecorder.h"
 #include "clang/Lex/Preprocessor.h"
 #include "SemaMetaImpl.h"
@@ -30,6 +31,14 @@ SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {
     S.getPreprocessor().addTokenWatcher(
         [R = Recorder](const Token &Tok) { R->record(Tok); });
   }
+  // The dumps (clang/AST/TokenInjectionDump.h).
+  const LangOptions &LO = S.getLangOpts();
+  if (LO.TokenInjection && !LO.TokenInjectionDumpFile.empty())
+    InjectionDump = TokenInjectionDump::create(
+        S.getASTContext(), LO.TokenInjectionDumpFile, "injection");
+  if (LO.TokenInjection && !LO.TokenInjectionClassDumpFile.empty())
+    ClassFinalDump = TokenInjectionDump::create(
+        S.getASTContext(), LO.TokenInjectionClassDumpFile, "class-final");
 }
 
 SemaTokenInjection::~SemaTokenInjection() = default;

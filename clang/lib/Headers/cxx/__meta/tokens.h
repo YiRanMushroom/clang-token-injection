@@ -441,10 +441,51 @@ consteval __token_text display_string_of(token __t) {
   return __token_text(__builtin_ti_token_text(0, __t.__info()));
 }
 
-/// The tokens on several lines, indented per brace level; value tokens
-/// followed by /*value*/. For debugging; the form may change.
+/// The tokens as the dumps print them: on several lines, indented per block,
+/// entity tokens followed by /*entity*/ and value tokens by /*value*/. For
+/// people; the form may change.
 consteval __token_text pretty_string_of(const token_sequence &__s) {
   return __token_text(__builtin_ti_token_text(1, __s.__info()));
+}
+
+//===--------------------------------------------------------------------===//
+// Diagnostics at tokens
+//===--------------------------------------------------------------------===//
+
+/// A diagnostic at the first token of the sequence or token, where it was
+/// written (a token of a ^^{ } literal or of a macro argument), otherwise at
+/// the evaluation. Reported only by a constant evaluation that reports its
+/// diagnostics. error_at makes the program ill-formed and the evaluation goes
+/// on, so that several errors can be reported; warning_at is
+/// -Wmeta-diagnostics.
+consteval void error_at(const token_sequence &__t, __token_text __msg) {
+  (void)__builtin_ti_token_seq(14, __t.__info(), 0, __msg.data(),
+                               __msg.size());
+}
+consteval void warning_at(const token_sequence &__t, __token_text __msg) {
+  (void)__builtin_ti_token_seq(14, __t.__info(), 1, __msg.data(),
+                               __msg.size());
+}
+consteval void note_at(const token_sequence &__t, __token_text __msg) {
+  (void)__builtin_ti_token_seq(14, __t.__info(), 2, __msg.data(),
+                               __msg.size());
+}
+consteval void error_at(token __t, __token_text __msg) {
+  (void)__builtin_ti_token_seq(14, __t.__info(), 0, __msg.data(),
+                               __msg.size());
+}
+consteval void warning_at(token __t, __token_text __msg) {
+  (void)__builtin_ti_token_seq(14, __t.__info(), 1, __msg.data(),
+                               __msg.size());
+}
+consteval void note_at(token __t, __token_text __msg) {
+  (void)__builtin_ti_token_seq(14, __t.__info(), 2, __msg.data(),
+                               __msg.size());
+}
+/// A note at the first token of \p __t whose text is pretty_string_of(__t):
+/// shows a sequence a macro made and where its tokens come from.
+consteval void note_at(const token_sequence &__t) {
+  note_at(__t, pretty_string_of(__t));
 }
 
 //===--------------------------------------------------------------------===//

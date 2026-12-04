@@ -31,6 +31,7 @@
 #include "clang/AST/DeclFriend.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticSema.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
@@ -260,8 +261,10 @@ const TokenSequence *SemaTokenInjection::ActOnMacroCall(
       S.BuildCallExpr(Sc, Fn.get(), NameLoc, CallArgs, Site.getEnd());
   if (Call.isInvalid() || Call.get()->containsErrors())
     return nullptr;
+  const FunctionDecl *Macro = nullptr;
   if (const auto *CE = dyn_cast<CallExpr>(Call.get()->IgnoreImplicit())) {
     const FunctionDecl *FD = CE->getDirectCallee();
+    Macro = FD;
     if (FD && !FD->isConsteval()) {
       Diag(NameLoc, diag::err_ti_macro_not_consteval) << FD;
       Diag(FD->getLocation(), diag::note_declared_at);
@@ -285,8 +288,16 @@ const TokenSequence *SemaTokenInjection::ActOnMacroCall(
   // std::meta::macro_receiver_is_arrow() answers for this call while it is
   // evaluated (also in default arguments of the macro).
   MacroCallArrows.push_back(Receiver && Receiver->IsArrow);
+  // The expansion log: what the evaluation does is one level deeper than the
+  // macro's record, which follows it.
+  TokenInjectionDump *Dump = getInjectionDump();
+  unsigned DumpLevel = Dump ? Dump->levelOf(NameLoc) : 0;
+  if (Dump)
+    Dump->pushEvaluation(DumpLevel + 1);
   sema::MandatedEvaluation Result =
       sema::evaluateMandated(S, Conv.get(), ConstantExprKind::Normal, Opts);
+  if (Dump)
+    Dump->popEvaluation();
   MacroCallArrows.pop_back();
   if (!Result.EffectsKept) {
     if (Result.isConstant()) {
@@ -298,5 +309,11 @@ const TokenSequence *SemaTokenInjection::ActOnMacroCall(
     }
     return nullptr;
   }
-  return tokenSequenceOf(Result.Val);
+  const TokenSequence *Expansion = tokenSequenceOf(Result.Val);
+  if (Dump)
+    Dump->record(DumpLevel, Receiver ? "macro:receiver" : "macro:raw",
+                 Macro ? Macro->getQualifiedNameAsString()
+                       : Name->getName().str(),
+                 /*Target=*/"", NameLoc, /*Extra=*/"", Expansion);
+  return Expansion;
 }
