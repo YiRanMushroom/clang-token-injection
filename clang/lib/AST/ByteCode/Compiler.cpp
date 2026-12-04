@@ -2780,14 +2780,20 @@ bool Compiler<Emitter>::visitCallArgs(ArrayRef<const Expr *> Args,
                                           ExplicitMemberFn);
       }
 
-      UnsignedOrNone LocalIndex =
-          allocateLocal(Source, Arg->getType(), ScopeKind::Call);
-      if (!LocalIndex)
+      // The parameter object joins the call scope once its initializer has
+      // been emitted, like a local variable or a temporary: an exception
+      // thrown while it is being initialized must not destroy it (the catch
+      // epilog of a call inside the initializer destroys the locals
+      // registered so far).
+      std::optional<Scope::Local> Local =
+          allocateLocalUnscoped(Source, Arg->getType());
+      if (!Local)
         return false;
+      RegisterLocalScope<Emitter> RLS(this, *Local, ScopeKind::Call);
 
-      if (!this->emitGetPtrLocal(*LocalIndex, Arg))
+      if (!this->emitGetPtrLocal(Local->Offset, Arg))
         return false;
-      InitLinkScope<Emitter> ILS(this, InitLink::Temp(*LocalIndex));
+      InitLinkScope<Emitter> ILS(this, InitLink::Temp(Local->Offset));
       if (!this->visitInitializer(Arg))
         return false;
     }
