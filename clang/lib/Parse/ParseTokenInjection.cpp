@@ -631,19 +631,27 @@ static bool templateArgsThenScope(ArrayRef<Token> Toks, size_t I) {
 /// materializes injected tokens (parser.cc, cp_materialize_injection).
 ///
 /// A value token is a fresh expression for its constant (freshBoundToken).
-/// An entity token (an interpolated reflection) designates its entity:
-///  - '[: \(r) :]' and '^^\(r)' are r (the splice operand, the reflection);
-///    '^^\(tmpl)<args>' reflects the template-id;
-///  - a type is a type name (annot_typename), with no 'typename', 'struct',
-///    'class', 'union' or 'enum' before it (those are dropped, except
-///    'typename' before '::' and an elaborated type after 'using'); the class
-///    being defined, in its own member-specification, is its name (so that
-///    '\(cls)(' declares a constructor); before '::' a type is spliced;
-///  - anything else is a splice '[: \(r) :]', after 'template' for a function
-///    template, and for a template followed by '<': after 'template' if the
-///    template arguments are followed by '::', after 'typename' for a class or
-///    alias template or a template template parameter, after 'template'
-///    otherwise (unless the tokens say 'typename' already).
+/// An entity token, the interpolation \(r) of a reflection, is exactly the
+/// splice [: r :] written where it is, with 'typename' or 'template' implied
+/// by what r is, and nothing else depends on the context: '[: \(r) :]' is
+/// '[: [: r :] :]', '^^\(r)' is '^^[: r :]', the class being defined is not
+/// its injected-class-name (a constructor is declared by name,
+/// '\(id(identifier_of(cls)))('), a class-key written before a type is not
+/// dropped (GCC 70a151375c7, IMPLEMENTATION_NOTES "Interpolated reflections
+/// parse as a splice"). It is written as:
+///  - for a type not followed by '::': a type name (annot_typename, i.e.
+///    'typename [: r :]'); a 'typename' written before it is the implied one
+///    and is dropped;
+///  - otherwise '[: r :]', after 'template' for a function template, and for
+///    a template followed by '<': after 'template' if the template arguments
+///    are followed by '::', after 'typename' for a class or alias template or
+///    a template template parameter, after 'template' otherwise (unless the
+///    tokens say 'typename' already).
+/// The reflection put between '[:' and ':]' is marked Token::SpliceOperand: it
+/// is the operand of a splice, not an entity token, so when the same tokens
+/// are materialized again (an entity token put into a nested literal by
+/// '\^(r)' is injected with the outer tokens and again with the inner
+/// literal's) the splice stays '[: r :]' (GCC cp_token::splice_operand_p).
 static void materializeBoundTokens(Sema &S, Preprocessor &PP,
                                    ArrayRef<Token> In,
                                    SmallVectorImpl<Token> &Out) {
@@ -658,6 +666,10 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
       Out.push_back(Tok);
       continue;
     }
+    if (Tok.isSpliceOperand()) {
+      Out.push_back(freshBoundToken(S, Tok));
+      continue;
+    }
 
     Token Entity = freshBoundToken(S, Tok);
     SourceLocation Loc = Tok.getLocation();
@@ -668,35 +680,10 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
     TemplateDecl *TD =
         R.isTemplate() ? R.castAsTemplate().getAsTemplateDecl() : nullptr;
 
-    if (Prev == tok::l_splice && Next == tok::r_splice) {
-      Out.push_back(Entity);
-      continue;
-    }
-    if (Prev == tok::caretcaret && !(Next == tok::less && TD)) {
-      Out.pop_back();
-      Out.push_back(Entity);
-      continue;
-    }
-
     if (R.isType() && Next != tok::coloncolon) {
+      // typename [: r :], as the type itself.
       QualType T = R.castAsType();
-      if (auto *RD = dyn_cast<CXXRecordDecl>(S.CurContext);
-          RD && RD->getIdentifier() && !T.hasLocalQualifiers() &&
-          T->getAsCXXRecordDecl() &&
-          T->getAsCXXRecordDecl()->getCanonicalDecl() ==
-              RD->getCanonicalDecl()) {
-        Token Name;
-        Name.startToken();
-        Name.setKind(tok::identifier);
-        Name.setLocation(Loc);
-        Name.setIdentifierInfo(RD->getIdentifier());
-        Out.push_back(Name);
-        continue;
-      }
-      if (Prev == tok::kw_typename ||
-          ((Prev == tok::kw_class || Prev == tok::kw_struct ||
-            Prev == tok::kw_union || Prev == tok::kw_enum) &&
-           !(I > 1 && In[I - 2].is(tok::kw_using))))
+      if (Prev == tok::kw_typename)
         Out.pop_back();
       Token Type;
       Type.startToken();
@@ -724,6 +711,7 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
     if (Keyword != tok::unknown)
       Out.push_back(makeToken(PP, Keyword, Loc));
     Out.push_back(makeToken(PP, tok::l_splice, Loc));
+    Entity.setFlag(Token::SpliceOperand);
     Out.push_back(Entity);
     Out.push_back(makeToken(PP, tok::r_splice, Loc));
   }
