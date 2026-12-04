@@ -368,12 +368,19 @@ static void printFunctionSignature(raw_ostream &OS, const Decl *D,
   }
 }
 
+/// The display string of \p R. A reflection prints the same wherever it is
+/// printed (coordinator decision, FIX-DISPLAY-QUALIFIED; GCC): entities and
+/// the types that name them are written with their fully qualified names
+/// (lib::pt, lib::S::m, lib::C<int>::In), not as written at the call site.
+/// A class template specialization is written with its arguments; a
+/// declaration in a function body is written unqualified, as GCC does.
 static std::string displayString(const ASTContext &C, ReflectionValue R) {
   std::string Out;
   llvm::raw_string_ostream OS(Out);
   PrintingPolicy Policy(C.getLangOpts());
   Policy.SuppressTagKeyword = true;
   Policy.Bool = true;
+  Policy.FullyQualifiedName = true;
 
   switch (R.getKind()) {
   case ReflectionKind::Null:
@@ -382,22 +389,25 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
     const Decl *D = R.castAsNamespace();
     if (isa<TranslationUnitDecl>(D))
       return "(global-namespace)";
-    if (const auto *NS = dyn_cast<NamespaceDecl>(D))
-      return NS->isAnonymousNamespace() ? "(anonymous-namespace)"
-                                        : NS->getNameAsString();
-    return cast<NamedDecl>(D)->getNameAsString();
+    if (const auto *NS = dyn_cast<NamespaceDecl>(D);
+        NS && NS->isAnonymousNamespace())
+      return "(anonymous-namespace)";
+    cast<NamedDecl>(D)->printQualifiedName(OS, Policy);
+    break;
   }
   case ReflectionKind::Type: {
     QualType T = R.castAsType();
     if (const auto *RD = T->getAsCXXRecordDecl();
         RD && (RD->isLambda() || RD->isAnonymousStructOrUnion()))
       return "(anonymous type)";
+    const TypeAliasTemplateDecl *ATD = nullptr;
     if (const auto *TT = dyn_cast<TypedefType>(T.getTypePtr()))
       if (const auto *TAD = dyn_cast<TypeAliasDecl>(TT->getDecl()))
-        if (const TypeAliasTemplateDecl *ATD =
-                TAD->getDescribedAliasTemplate())
-          return ATD->getNameAsString();
-    T.print(OS, Policy);
+        ATD = TAD->getDescribedAliasTemplate();
+    if (ATD)
+      ATD->printQualifiedName(OS, Policy);
+    else
+      T.print(OS, Policy);
     break;
   }
   case ReflectionKind::Template: {
@@ -406,7 +416,7 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
       if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(TD);
           FTD && FTD->getTemplatedDecl()->isOverloadedOperator())
         return "operator template";
-      TD->printName(OS, Policy);
+      TD->printQualifiedName(OS, Policy);
     } else {
       TN.print(OS, Policy);
     }
@@ -415,10 +425,13 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
   case ReflectionKind::Declaration: {
     const ValueDecl *D = R.castAsDeclaration();
     if (D->getDeclName().getNameKind() ==
-        DeclarationName::CXXLiteralOperatorName)
-      OS << "operator\"\"" << D->getDeclName().getCXXLiteralIdentifier()->getName();
-    else
-      D->printName(OS, Policy);
+        DeclarationName::CXXLiteralOperatorName) {
+      D->printNestedNameSpecifier(OS, Policy);
+      OS << "operator\"\""
+         << D->getDeclName().getCXXLiteralIdentifier()->getName();
+    } else {
+      D->printQualifiedName(OS, Policy);
+    }
     break;
   }
   case ReflectionKind::Parameter:
