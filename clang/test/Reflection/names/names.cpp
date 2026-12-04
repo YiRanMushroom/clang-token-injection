@@ -135,15 +135,44 @@ static_assert(std::meta::operator_of(^^fn) == std::meta::op_new); // expected-er
 static_assert(display_is(^^int, "int"));
 static_assert(display_is(^^const int, "const int"));
 static_assert(display_is(^^var, "var"));
-static_assert(display_is(^^N::S::m, "m"));
+static_assert(display_is(^^N::S::m, "N::S::m"));
 static_assert(display_is(^^N, "N"));
 static_assert(display_is(^^::, "(global-namespace)"));
 static_assert(display_is(info{}, "(null-reflection)"));
 static_assert(display_is(^^TS, "TS"));
-static_assert(display_is(^^N::S::operator==, "operator=="));
+static_assert(display_is(^^N::S::operator==, "N::S::operator=="));
 static_assert(display_is(^^N::S::operator<, "operator template"));
 static_assert(display_is(^^operator""_ud, "operator\"\"_ud"));
 static_assert(eq(__builtin_meta_u8display_string_of(^^var), u8"var"));
+
+// A reflection prints the same wherever it is printed: fully qualified, not
+// as written at the call site (FIX-DISPLAY-QUALIFIED, as GCC).
+namespace lib {
+struct pt {};
+enum E { e1 };
+enum class F { f1 };
+template <class T> struct C { struct In {}; };
+int v;
+void f(int);
+namespace inner {}
+static_assert(display_is(^^pt, "lib::pt"));
+static_assert(display_is(^^pt *, "lib::pt *"));
+static_assert(display_is(^^E, "lib::E"));
+static_assert(display_is(^^e1, "lib::e1"));
+static_assert(display_is(^^F::f1, "lib::F::f1"));
+static_assert(display_is(^^C, "lib::C"));
+static_assert(display_is(^^C<pt>, "lib::C<lib::pt>"));
+static_assert(display_is(^^C<int>::In, "lib::C<int>::In"));
+static_assert(display_is(^^v, "lib::v"));
+static_assert(display_is(^^f, "lib::f"));
+static_assert(display_is(^^inner, "lib::inner"));
+consteval bool local() {
+  int loc = 0;
+  return display_is(^^loc, "loc");
+}
+static_assert(local());
+} // namespace lib
+static_assert(display_is(^^lib::pt, "lib::pt"));
 
 #ifdef STD
 consteval bool sv_is(std::string_view s, const char *t) {
