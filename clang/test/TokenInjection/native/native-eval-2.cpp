@@ -6,10 +6,10 @@
 // REQUIRES: system-linux, cxx-stdlib-run
 // RUN: rm -rf %t && split-file %s %t
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection \
-// RUN:   -Xclang -fmetaclass -Xclang -ftoken-reflections -shared -fPIC \
+// RUN:   -Xclang -fmetaclass -Xclang -ftoken-reflections -fproc-macro -shared -fPIC \
 // RUN:   -o %t/libnev2.so %t/lib.cpp
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection \
-// RUN:   -Xclang -fmetaclass -Xclang -ftoken-reflections \
+// RUN:   -Xclang -fmetaclass -Xclang -ftoken-reflections -fproc-macro \
 // RUN:   -Xclang -fnative-macro-lib=%t/libnev2.so -fsyntax-only \
 // RUN:   -Xclang -verify %t/main.cpp
 

@@ -68,7 +68,7 @@ TIN_EXPORT tin_result build(const tin_api *Api, tin_seq Args,
       !Api->seq_append_seq(Out, Args) || !Api->seq_append_text(Out, "; }") ||
       !Api->seq_append_seq(Out, Args))
     return fail("append failed");
-  if (Api->version != 3 || Api->size < sizeof(tin_api))
+  if (Api->version != 4 || Api->size < sizeof(tin_api))
     return fail("wrong version");
   *Result = Out;
   return ok();
