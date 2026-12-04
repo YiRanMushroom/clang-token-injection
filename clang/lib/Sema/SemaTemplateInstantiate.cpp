@@ -4130,6 +4130,143 @@ bool Sema::usesPartialOrExplicitSpecialization(
   return false;
 }
 
+namespace {
+/// The outcome of matching a class template specialization against the
+/// partial specializations of its template.
+enum class PartialSpecMatchKind { Primary, Partial, Ambiguous };
+} // namespace
+
+/// Matches the template arguments of \p ClassTemplateSpec against the partial
+/// specializations of its template ([temp.spec.partial.match]), without
+/// recording the choice. Partial: \p Matched starts with the most specialized
+/// match. Ambiguous: \p Matched holds every match. Primary: no match.
+static PartialSpecMatchKind matchPartialSpecializations(
+    Sema &S, SourceLocation PointOfInstantiation,
+    ClassTemplateSpecializationDecl *ClassTemplateSpec,
+    bool PrimaryStrictPackMatch,
+    SmallVectorImpl<PartialSpecMatchResult> &Matched) {
+  ClassTemplateDecl *Template = ClassTemplateSpec->getSpecializedTemplate();
+
+  // C++ [temp.class.spec.match]p1:
+  //   When a class template is used in a context that requires an
+  //   instantiation of the class, it is necessary to determine
+  //   whether the instantiation is to be generated using the primary
+  //   template or one of the partial specializations. This is done by
+  //   matching the template arguments of the class template
+  //   specialization with the template argument lists of the partial
+  //   specializations.
+  typedef PartialSpecMatchResult MatchResult;
+  SmallVector<MatchResult, 4> ExtraMatched;
+  SmallVector<ClassTemplatePartialSpecializationDecl *, 4> PartialSpecs;
+  Template->getPartialSpecializations(PartialSpecs);
+  TemplateSpecCandidateSet FailedCandidates(PointOfInstantiation);
+  for (ClassTemplatePartialSpecializationDecl *Partial : PartialSpecs) {
+    // C++ [temp.spec.partial.member]p2:
+    //   If the primary member template is explicitly specialized for a given
+    //   (implicit) specialization of the enclosing class template, the
+    //   partial specializations of the member template are ignored for this
+    //   specialization of the enclosing class template. If a partial
+    //   specialization of the member template is explicitly specialized for a
+    //   given (implicit) specialization of the enclosing class template, the
+    //   primary member template and its other partial specializations are
+    //   still considered for this specialization of the enclosing class
+    //   template.
+    if (Template->isMemberSpecialization() &&
+        !Partial->isMemberSpecialization())
+      continue;
+
+    TemplateDeductionInfo Info(FailedCandidates.getLocation());
+    if (TemplateDeductionResult Result = S.DeduceTemplateArguments(
+            Partial, ClassTemplateSpec->getTemplateArgs().asArray(), Info);
+        Result != TemplateDeductionResult::Success) {
+      // Store the failed-deduction information for use in diagnostics, later.
+      // TODO: Actually use the failed-deduction info?
+      FailedCandidates.addCandidate().set(
+          DeclAccessPair::make(Template, AS_public), Partial,
+          MakeDeductionFailureInfo(S.Context, Result, Info));
+      (void)Result;
+    } else {
+      auto &List = Info.hasStrictPackMatch() ? ExtraMatched : Matched;
+      List.push_back(MatchResult{Partial, Info.takeCanonical()});
+    }
+  }
+  if (Matched.empty() && PrimaryStrictPackMatch)
+    Matched = std::move(ExtraMatched);
+
+  //   -- If no matches are found, the instantiation is generated
+  //      from the primary template.
+  if (Matched.empty())
+    return PartialSpecMatchKind::Primary;
+
+  //   -- If exactly one matching specialization is found, the
+  //      instantiation is generated from that specialization.
+  if (Matched.size() == 1)
+    return PartialSpecMatchKind::Partial;
+
+  //   -- If more than one matching specialization is found, the
+  //      partial order rules (14.5.4.2) are used to determine
+  //      whether one of the specializations is more specialized
+  //      than the others. If none of the specializations is more
+  //      specialized than all of the other matching
+  //      specializations, then the use of the class template is
+  //      ambiguous and the program is ill-formed.
+  SmallVectorImpl<MatchResult>::iterator Best = Matched.begin();
+  for (SmallVectorImpl<MatchResult>::iterator P = Best + 1,
+                                              PEnd = Matched.end();
+       P != PEnd; ++P) {
+    if (S.getMoreSpecializedPartialSpecialization(
+            P->Partial, Best->Partial, PointOfInstantiation) == P->Partial)
+      Best = P;
+  }
+
+  // Determine if the best partial specialization is more specialized than
+  // the others.
+  for (SmallVectorImpl<MatchResult>::iterator P = Matched.begin(),
+                                              PEnd = Matched.end();
+       P != PEnd; ++P) {
+    if (P != Best &&
+        S.getMoreSpecializedPartialSpecialization(
+            P->Partial, Best->Partial, PointOfInstantiation) != Best->Partial)
+      return PartialSpecMatchKind::Ambiguous;
+  }
+
+  std::swap(*Matched.begin(), *Best);
+  return PartialSpecMatchKind::Partial;
+}
+
+/// The definition a class template specialization whose template or partial
+/// specialization is \p Specialized is instantiated from: the pattern of the
+/// primary template or of the partial specialization, through templates
+/// instantiated from member templates (up to an explicit specialization).
+static CXXRecordDecl *getPatternOfSpecialized(
+    llvm::PointerUnion<ClassTemplateDecl *,
+                       ClassTemplatePartialSpecializationDecl *>
+        Specialized) {
+  if (auto *PartialSpec =
+          dyn_cast<ClassTemplatePartialSpecializationDecl *>(Specialized)) {
+    // Instantiate using the best class template partial specialization.
+    while (PartialSpec->getInstantiatedFromMember()) {
+      // If we've found an explicit specialization of this class template,
+      // stop here and use that as the pattern.
+      if (PartialSpec->isMemberSpecialization())
+        break;
+
+      PartialSpec = PartialSpec->getInstantiatedFromMember();
+    }
+    return PartialSpec;
+  }
+  ClassTemplateDecl *Template = cast<ClassTemplateDecl *>(Specialized);
+  while (Template->getInstantiatedFromMemberTemplate()) {
+    // If we've found an explicit specialization of this class template,
+    // stop here and use that as the pattern.
+    if (Template->isMemberSpecialization())
+      break;
+
+    Template = Template->getInstantiatedFromMemberTemplate();
+  }
+  return Template->getTemplatedDecl();
+}
+
 /// Get the instantiation pattern to use to instantiate the definition of a
 /// given ClassTemplateSpecializationDecl (either the pattern of the primary
 /// template or of a partial specialization).
@@ -4142,155 +4279,62 @@ static ActionResult<CXXRecordDecl *> getPatternForClassTemplateSpecialization(
   if (Inst.isInvalid())
     return {/*Invalid=*/true};
 
+  if (!isa<ClassTemplatePartialSpecializationDecl *>(
+          ClassTemplateSpec->getSpecializedTemplateOrPartial())) {
+    // Find best matching specialization.
+    SmallVector<PartialSpecMatchResult, 4> Matched;
+    switch (matchPartialSpecializations(S, PointOfInstantiation,
+                                        ClassTemplateSpec,
+                                        PrimaryStrictPackMatch, Matched)) {
+    case PartialSpecMatchKind::Primary:
+      break;
+    case PartialSpecMatchKind::Partial:
+      ClassTemplateSpec->setInstantiationOf(Matched.front().Partial,
+                                            Matched.front().Args);
+      break;
+    case PartialSpecMatchKind::Ambiguous:
+      // Partial ordering did not produce a clear winner. Complain.
+      Inst.Clear();
+      NSC.reset();
+      S.Diag(PointOfInstantiation, diag::err_partial_spec_ordering_ambiguous)
+          << ClassTemplateSpec;
+
+      // Print the matching partial specializations.
+      for (const PartialSpecMatchResult &P : Matched)
+        S.Diag(P.Partial->getLocation(), diag::note_partial_spec_match)
+            << S.getTemplateArgumentBindingsText(
+                   P.Partial->getTemplateParameters(), *P.Args);
+
+      return {/*Invalid=*/true};
+    }
+  }
+
+  return getPatternOfSpecialized(
+      ClassTemplateSpec->getSpecializedTemplateOrPartial());
+}
+
+CXXRecordDecl *Sema::findClassTemplateSpecializationPattern(
+    SourceLocation Loc, ClassTemplateSpecializationDecl *ClassTemplateSpec) {
+  if (ClassTemplateSpec->getSpecializationKind() ==
+      TSK_ExplicitSpecialization)
+    return nullptr;
   llvm::PointerUnion<ClassTemplateDecl *,
                      ClassTemplatePartialSpecializationDecl *>
       Specialized = ClassTemplateSpec->getSpecializedTemplateOrPartial();
   if (!isa<ClassTemplatePartialSpecializationDecl *>(Specialized)) {
-    // Find best matching specialization.
-    ClassTemplateDecl *Template = ClassTemplateSpec->getSpecializedTemplate();
-
-    // C++ [temp.class.spec.match]p1:
-    //   When a class template is used in a context that requires an
-    //   instantiation of the class, it is necessary to determine
-    //   whether the instantiation is to be generated using the primary
-    //   template or one of the partial specializations. This is done by
-    //   matching the template arguments of the class template
-    //   specialization with the template argument lists of the partial
-    //   specializations.
-    typedef PartialSpecMatchResult MatchResult;
-    SmallVector<MatchResult, 4> Matched, ExtraMatched;
-    SmallVector<ClassTemplatePartialSpecializationDecl *, 4> PartialSpecs;
-    Template->getPartialSpecializations(PartialSpecs);
-    TemplateSpecCandidateSet FailedCandidates(PointOfInstantiation);
-    for (ClassTemplatePartialSpecializationDecl *Partial : PartialSpecs) {
-      // C++ [temp.spec.partial.member]p2:
-      //   If the primary member template is explicitly specialized for a given
-      //   (implicit) specialization of the enclosing class template, the
-      //   partial specializations of the member template are ignored for this
-      //   specialization of the enclosing class template. If a partial
-      //   specialization of the member template is explicitly specialized for a
-      //   given (implicit) specialization of the enclosing class template, the
-      //   primary member template and its other partial specializations are
-      //   still considered for this specialization of the enclosing class
-      //   template.
-      if (Template->isMemberSpecialization() &&
-          !Partial->isMemberSpecialization())
-        continue;
-
-      TemplateDeductionInfo Info(FailedCandidates.getLocation());
-      if (TemplateDeductionResult Result = S.DeduceTemplateArguments(
-              Partial, ClassTemplateSpec->getTemplateArgs().asArray(), Info);
-          Result != TemplateDeductionResult::Success) {
-        // Store the failed-deduction information for use in diagnostics, later.
-        // TODO: Actually use the failed-deduction info?
-        FailedCandidates.addCandidate().set(
-            DeclAccessPair::make(Template, AS_public), Partial,
-            MakeDeductionFailureInfo(S.Context, Result, Info));
-        (void)Result;
-      } else {
-        auto &List = Info.hasStrictPackMatch() ? ExtraMatched : Matched;
-        List.push_back(MatchResult{Partial, Info.takeCanonical()});
-      }
-    }
-    if (Matched.empty() && PrimaryStrictPackMatch)
-      Matched = std::move(ExtraMatched);
-
-    // If we're dealing with a member template where the template parameters
-    // have been instantiated, this provides the original template parameters
-    // from which the member template's parameters were instantiated.
-
-    if (Matched.size() >= 1) {
-      SmallVectorImpl<MatchResult>::iterator Best = Matched.begin();
-      if (Matched.size() == 1) {
-        //   -- If exactly one matching specialization is found, the
-        //      instantiation is generated from that specialization.
-        // We don't need to do anything for this.
-      } else {
-        //   -- If more than one matching specialization is found, the
-        //      partial order rules (14.5.4.2) are used to determine
-        //      whether one of the specializations is more specialized
-        //      than the others. If none of the specializations is more
-        //      specialized than all of the other matching
-        //      specializations, then the use of the class template is
-        //      ambiguous and the program is ill-formed.
-        for (SmallVectorImpl<MatchResult>::iterator P = Best + 1,
-                                                 PEnd = Matched.end();
-             P != PEnd; ++P) {
-          if (S.getMoreSpecializedPartialSpecialization(
-                  P->Partial, Best->Partial, PointOfInstantiation) ==
-              P->Partial)
-            Best = P;
-        }
-
-        // Determine if the best partial specialization is more specialized than
-        // the others.
-        bool Ambiguous = false;
-        for (SmallVectorImpl<MatchResult>::iterator P = Matched.begin(),
-                                                 PEnd = Matched.end();
-             P != PEnd; ++P) {
-          if (P != Best && S.getMoreSpecializedPartialSpecialization(
-                               P->Partial, Best->Partial,
-                               PointOfInstantiation) != Best->Partial) {
-            Ambiguous = true;
-            break;
-          }
-        }
-
-        if (Ambiguous) {
-          // Partial ordering did not produce a clear winner. Complain.
-          Inst.Clear();
-          NSC.reset();
-          S.Diag(PointOfInstantiation,
-                 diag::err_partial_spec_ordering_ambiguous)
-              << ClassTemplateSpec;
-
-          // Print the matching partial specializations.
-          for (SmallVectorImpl<MatchResult>::iterator P = Matched.begin(),
-                                                   PEnd = Matched.end();
-               P != PEnd; ++P)
-            S.Diag(P->Partial->getLocation(), diag::note_partial_spec_match)
-                << S.getTemplateArgumentBindingsText(
-                       P->Partial->getTemplateParameters(), *P->Args);
-
-          return {/*Invalid=*/true};
-        }
-      }
-
-      ClassTemplateSpec->setInstantiationOf(Best->Partial, Best->Args);
-    } else {
-      //   -- If no matches are found, the instantiation is generated
-      //      from the primary template.
-    }
+    // Choose as instantiation would, but record nothing and diagnose
+    // nothing: an ambiguous match falls back to the primary template.
+    SFINAETrap Trap(*this);
+    InstantiatingTemplate Inst(*this, Loc, ClassTemplateSpec);
+    if (Inst.isInvalid())
+      return nullptr;
+    SmallVector<PartialSpecMatchResult, 4> Matched;
+    if (matchPartialSpecializations(*this, Loc, ClassTemplateSpec,
+                                    ClassTemplateSpec->hasStrictPackMatch(),
+                                    Matched) == PartialSpecMatchKind::Partial)
+      Specialized = Matched.front().Partial;
   }
-
-  CXXRecordDecl *Pattern = nullptr;
-  Specialized = ClassTemplateSpec->getSpecializedTemplateOrPartial();
-  if (auto *PartialSpec =
-          dyn_cast<ClassTemplatePartialSpecializationDecl *>(Specialized)) {
-    // Instantiate using the best class template partial specialization.
-    while (PartialSpec->getInstantiatedFromMember()) {
-      // If we've found an explicit specialization of this class template,
-      // stop here and use that as the pattern.
-      if (PartialSpec->isMemberSpecialization())
-        break;
-
-      PartialSpec = PartialSpec->getInstantiatedFromMember();
-    }
-    Pattern = PartialSpec;
-  } else {
-    ClassTemplateDecl *Template = ClassTemplateSpec->getSpecializedTemplate();
-    while (Template->getInstantiatedFromMemberTemplate()) {
-      // If we've found an explicit specialization of this class template,
-      // stop here and use that as the pattern.
-      if (Template->isMemberSpecialization())
-        break;
-
-      Template = Template->getInstantiatedFromMemberTemplate();
-    }
-    Pattern = Template->getTemplatedDecl();
-  }
-
-  return Pattern;
+  return getPatternOfSpecialized(Specialized);
 }
 
 bool Sema::InstantiateClassTemplateSpecialization(

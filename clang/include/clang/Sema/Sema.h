@@ -14363,6 +14363,14 @@ public:
   bool usesPartialOrExplicitSpecialization(
       SourceLocation Loc, ClassTemplateSpecializationDecl *ClassTemplateSpec);
 
+  /// The definition the class template specialization \p ClassTemplateSpec
+  /// would be instantiated from now (the pattern of the most specialized
+  /// matching partial specialization, else of the primary template), without
+  /// instantiating it, recording the choice or diagnosing an ambiguity (which
+  /// gives the primary template); null for an explicit specialization.
+  CXXRecordDecl *findClassTemplateSpecializationPattern(
+      SourceLocation Loc, ClassTemplateSpecializationDecl *ClassTemplateSpec);
+
   bool InstantiateClassTemplateSpecialization(
       SourceLocation PointOfInstantiation,
       ClassTemplateSpecializationDecl *ClassTemplateSpec,

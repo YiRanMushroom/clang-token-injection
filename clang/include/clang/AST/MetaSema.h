@@ -42,6 +42,7 @@ class APValue;
 class Attr;
 class AttributeCommonInfo;
 class ClassTemplateDecl;
+class ClassTemplateSpecializationDecl;
 class ConceptDecl;
 class CXXBasePath;
 class CXXRecordDecl;
@@ -117,6 +118,14 @@ public:
 
   /// Returns true if the constraints of \p FD are satisfied.
   virtual bool hasSatisfiedConstraints(FunctionDecl *FD) = 0;
+
+  /// The definition the class template specialization \p Spec would be
+  /// instantiated from now (the most specialized matching partial
+  /// specialization, else the primary template), without instantiating it;
+  /// null for an explicit specialization.
+  virtual CXXRecordDecl *
+  findInstantiationPattern(SourceLocation Loc,
+                           ClassTemplateSpecializationDecl *Spec) = 0;
 
   //===--------------------------------------------------------------------===//
   // G4: access

@@ -29,6 +29,12 @@ bool clang::checkMetaPredicatesCall(Sema &S, unsigned BuiltinID, CallExpr *TheCa
 // clang/lib/Sema/SemaReflect.cpp:380-389 (MetaActionsImpl::
 // EnsureInstantiationOfExceptionSpec); ResolveExceptionSpec covers both the
 // uninstantiated and the unevaluated case.
+CXXRecordDecl *
+MetaSemaImpl::findInstantiationPattern(SourceLocation Loc,
+                                       ClassTemplateSpecializationDecl *Spec) {
+  return S.findClassTemplateSpecializationPattern(Loc, Spec);
+}
+
 void MetaSemaImpl::deduceReturnType(SourceLocation Loc, FunctionDecl *FD) {
   if (FD->getReturnType()->isUndeducedType())
     S.DeduceReturnType(FD, Loc, /*Diagnose=*/false);

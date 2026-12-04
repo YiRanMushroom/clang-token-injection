@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-reflections/has-definition.C by dg2lit.py
-// XFAIL: *
-// clang: needs std::meta::has_definition (T4-QUERY).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // std::meta::has_definition: whether a definition of a function is
