@@ -1592,8 +1592,11 @@ namespace {
     ExprResult TransformInjectedTokensExpr(InjectedTokensExpr *E);
     /// The names visible at \p S in this instantiation: template parameters
     /// of the substituted levels bound to their arguments, locals
-    /// instantiated, and the declarations injected before \p S.
-    InjectionSite mapInjectionSite(InjectedTokensStmt *S);
+    /// instantiated, and the declarations injected before \p S. For tokens
+    /// parsed as template code (\p AsTemplateCode, T3-DEPMAC): the context
+    /// and names of the pattern, and the declarations injected before \p S.
+    InjectionSite mapInjectionSite(InjectedTokensStmt *S,
+                                   bool AsTemplateCode = false);
 
     void transformAttrs(Decl *Old, Decl *New) {
       SemaRef.InstantiateAttrs(TemplateArgs, Old, New);
@@ -2095,13 +2098,22 @@ Decl *TemplateInstantiator::TransformDecl(SourceLocation Loc, Decl *D) {
   return SemaRef.FindInstantiatedDecl(Loc, cast<NamedDecl>(D), TemplateArgs);
 }
 
-InjectionSite TemplateInstantiator::mapInjectionSite(InjectedTokensStmt *S) {
+InjectionSite TemplateInstantiator::mapInjectionSite(InjectedTokensStmt *S,
+                                                     bool AsTemplateCode) {
   SemaTokenInjection &TI = SemaRef.TokenInjection();
   SourceLocation Loc = S->getBeginLoc();
   InjectionSite Site;
-  Site.Context = SemaRef.CurContext;
+  Site.Context = AsTemplateCode ? S->getContext() : SemaRef.CurContext;
   Site.Loc = Loc;
   auto Map = [&](NamedDecl *D) -> NamedDecl * {
+    if (AsTemplateCode) {
+      // Templates declared by the tokens (a generic lambda) are nested in
+      // the template parameters in scope.
+      if (D->isTemplateParameter())
+        Site.TemplateDepth =
+            std::max(Site.TemplateDepth, getDepthAndIndex(D).first + 1);
+      return D;
+    }
     if (D->isTemplateParameter()) {
       unsigned Depth = getDepthAndIndex(D).first;
       if (Depth >= TemplateArgs.getNumRetainedOuterLevels() &&
@@ -2181,7 +2193,23 @@ bool TemplateInstantiator::TransformInjectedTokens(
   if (SemaRef.CurContext->isDependentContext())
     return false;
   SmallVector<Stmt *, 8> Parsed;
-  {
+  if (!S->getGenerator() && S->getForm() == InjectedTokensForm::Statements) {
+    // A deferred region (T3-DEPMAC): its tokens are code of the template,
+    // parsed where they stand and substituted like the statements around
+    // them.
+    SmallVector<Stmt *, 8> Pattern;
+    SemaRef.TokenInjection().ParseTemplateCodeAtInstantiation(
+        S, mapInjectionSite(S, /*AsTemplateCode=*/true), TemplateArgs,
+        Pattern);
+    for (Stmt *P : Pattern) {
+      if (auto *Placeholder = dyn_cast<InjectedTokensStmt>(P);
+          Placeholder && TransformInjectedTokens(Placeholder, Parsed))
+        continue;
+      StmtResult R = TransformStmt(P);
+      if (R.isUsable())
+        Parsed.push_back(R.get());
+    }
+  } else {
     SemaTokenInjection::InstantiationScope Scope(
         SemaRef.TokenInjection(), mapInjectionSite(S), Parsed);
     // The consteval block: evaluated as it is instantiated, which parses
@@ -2230,8 +2258,15 @@ ExprResult
 TemplateInstantiator::TransformInjectedTokensExpr(InjectedTokensExpr *E) {
   if (SemaRef.CurContext->isDependentContext())
     return inherited::TransformInjectedTokensExpr(E);
-  return SemaRef.TokenInjection().InstantiateInjectedTokensExpr(
-      E, mapInjectionSite(E->getPlaceholder()));
+  // The call is code of the template, parsed where it stands and
+  // substituted (an element of a pack included, in an expansion).
+  ExprResult Pattern =
+      SemaRef.TokenInjection().ParseTemplateCodeAtInstantiation(
+          E, mapInjectionSite(E->getPlaceholder(), /*AsTemplateCode=*/true),
+          TemplateArgs);
+  if (!Pattern.isUsable())
+    return ExprError();
+  return TransformExpr(Pattern.get());
 }
 
 bool TemplateInstantiator::instantiateMissingDeclsToScopeForConcepts(Decl *D) {

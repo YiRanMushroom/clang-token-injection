@@ -13,16 +13,25 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/ASTLambda.h"
 #include "clang/AST/DeclBase.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
+#include "clang/AST/ExprCXX.h"
+#include "clang/AST/RecursiveASTVisitor.h"
+#include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/StmtTokenInjection.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/SourceManager.h"
+#include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EffectJournal.h"
+#include "clang/Sema/EnterExpressionEvaluationContext.h"
+#include "clang/Sema/Lookup.h"
 #include "clang/Sema/Scope.h"
+#include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaInternal.h"
+#include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TokenInjectionHandler.h"
@@ -346,23 +355,279 @@ InjectedTokensStmt *SemaTokenInjection::BuildInjectedTokensStmt(
 }
 
 ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
-    const InjectionSite &Site, const TokenSequence *Tokens,
-    SourceRange Range) {
+    const InjectionSite &Site, const TokenSequence *Tokens, SourceRange Range,
+    ArrayRef<Expr *> Operands) {
   return InjectedTokensExpr::Create(
       getASTContext(),
       BuildInjectedTokensStmt(Site, /*Generator=*/nullptr, Tokens, Range,
-                              InjectedTokensForm::Expression));
+                              InjectedTokensForm::Expression),
+      Operands);
 }
 
-ExprResult
-SemaTokenInjection::InstantiateInjectedTokensExpr(InjectedTokensExpr *E,
-                                                  const InjectionSite &Site) {
+//===----------------------------------------------------------------------===//
+// Template code parsed at an instantiation (T3-DEPMAC)
+//===----------------------------------------------------------------------===//
+
+ExprResult SemaTokenInjection::parseTemplateCode(
+    const InjectedTokensStmt *S, const InjectedTokensExpr *E,
+    const InjectionSite &Site, const MultiLevelTemplateArgumentList &Args,
+    SmallVectorImpl<Stmt *> &Stmts) {
+  Sema &SR = SemaRef;
   sema::TokenInjectionHandler *H =
-      requireTokenInjectionHandler(E->getBeginLoc());
+      requireTokenInjectionHandler(S->getBeginLoc());
   if (!H)
     return ExprError();
-  return H->InjectExpressionAtInstantiation(
-      E->getPlaceholder()->getTokens(),
-      SourceRange(E->getBeginLoc(), E->getEndLoc()), Site);
+  TemplateCodeParse State{&Args,
+                          Site.Context,
+                          SR.CurContext,
+                          SR.CurrentInstantiationScope,
+                          SR.ArgPackSubstIndex,
+                          SR.CXXThisTypeOverride,
+                          InnermostTemplateCode};
+  InnermostTemplateCode = &State;
+  ExprResult Result;
+  {
+    // The code of the pattern: its context, a function scope of its own
+    // (what the statements record about the function is the pattern's; the
+    // substitution records it for the instantiation; a lambda's is rebuilt
+    // from its call operator), no pack element.
+      sema::FunctionScopeInfo *Outer =
+        SR.FunctionScopes.empty() ? nullptr : SR.getCurFunction();
+    Sema::ContextRAII InPattern(SR, Site.Context);
+    Sema::ArgPackSubstIndexRAII NoElement(SR, std::nullopt);
+    // A default member initializer: 'this' of the pattern class.
+    auto *Class = dyn_cast<CXXRecordDecl>(Site.Context);
+    Sema::CXXThisScopeRAII This(
+        SR, Class,
+        State.ThisType.isNull()
+            ? Qualifiers()
+            : State.ThisType->getPointeeType().getQualifiers(),
+        Class && !State.ThisType.isNull());
+    bool InFunction = Site.Context->isFunctionOrMethod();
+    if (isLambdaCallOperator(Site.Context))
+      SR.RebuildLambdaScopeInfo(cast<CXXMethodDecl>(Site.Context));
+    else if (InFunction)
+      SR.PushFunctionScope();
+    // The switch statements around the tokens: labels parsed in them belong
+    // to a switch statement of their own, which is dropped (the
+    // substitution adds them to the switch statement being instantiated).
+    if (InFunction && Outer)
+      for (const sema::FunctionScopeInfo::SwitchInfo &SI :
+           Outer->SwitchStack) {
+        sema::FunctionScopeInfo::SwitchInfo Own(
+            SwitchStmt::Create(SR.Context, /*Init=*/nullptr, /*Var=*/nullptr,
+                               SI.getPointer()->getCond(), SourceLocation(),
+                               SourceLocation()),
+            Site.Context);
+        Own.setInt(SI.getInt());
+        SR.getCurFunction()->SwitchStack.push_back(Own);
+      }
+    SourceRange Range(S->getBeginLoc(), S->getEndLoc());
+    if (E) {
+      Result = H->InjectExpressionAtInstantiation(S->getTokens(), Range, Site);
+    } else {
+      AccessSpecifier Access = AS_none;
+      H->InjectAtInstantiation(/*Target=*/nullptr, S->getTokens(), Range, Site,
+                               Access, Stmts);
+    }
+    if (InFunction)
+      SR.PopFunctionScopeInfo();
+  }
+  InnermostTemplateCode = State.Prev;
+  return Result;
+}
+
+void SemaTokenInjection::ParseTemplateCodeAtInstantiation(
+    const InjectedTokensStmt *S, const InjectionSite &Site,
+    const MultiLevelTemplateArgumentList &Args,
+    SmallVectorImpl<Stmt *> &Stmts) {
+  parseTemplateCode(S, /*E=*/nullptr, Site, Args, Stmts);
+}
+
+ExprResult SemaTokenInjection::ParseTemplateCodeAtInstantiation(
+    const InjectedTokensExpr *E, const InjectionSite &Site,
+    const MultiLevelTemplateArgumentList &Args) {
+  SmallVector<Stmt *, 1> None;
+  return parseTemplateCode(E->getPlaceholder(), E, Site, Args, None);
+}
+
+bool SemaTokenInjection::isKnownTypeName(const CXXScopeSpec &SS,
+                                         const IdentifierInfo &II,
+                                         SourceLocation NameLoc) {
+  CXXScopeSpec Known(SS);
+  if (!substituteKnown(Known))
+    return false;
+  bool IsType = false;
+  withKnownArguments([&] {
+    DeclContext *DC = SemaRef.computeDeclContext(Known);
+    if (!DC || SemaRef.RequireCompleteDeclContext(Known, DC))
+      return false;
+    LookupResult R(SemaRef, &II, NameLoc, Sema::LookupOrdinaryName);
+    R.suppressDiagnostics();
+    SemaRef.LookupQualifiedName(R, DC);
+    IsType = R.getAsSingle<TypeDecl>();
+    return true;
+  });
+  return IsType;
+}
+
+bool SemaTokenInjection::isParsingTemplateCode() const {
+  const TemplateCodeParse *T = InnermostTemplateCode;
+  return T && SemaRef.CurrentInstantiationScope == T->Locals &&
+         T->Pattern->Encloses(SemaRef.CurContext);
+}
+
+namespace {
+/// Whether template code can be substituted now: the locals of the pattern
+/// it names (variables, local classes and type aliases) are instantiated.
+/// (A local class instantiated on demand before its declaration statement
+/// would be instantiated twice.)
+class KnownChecker : public RecursiveASTVisitor<KnownChecker> {
+public:
+  explicit KnownChecker(LocalInstantiationScope *Locals) : Locals(Locals) {}
+  bool Known = true;
+
+  bool VisitDeclRefExpr(DeclRefExpr *E) {
+    if (isa<VarDecl, BindingDecl>(E->getDecl()))
+      check(E->getDecl());
+    return Known;
+  }
+  bool VisitTagType(TagType *T) {
+    check(T->getDecl());
+    return Known;
+  }
+  bool VisitTypedefType(TypedefType *T) {
+    check(T->getDecl());
+    return Known;
+  }
+
+private:
+  void check(const Decl *D) {
+    const DeclContext *DC = D->getDeclContext();
+    if (DC->isFunctionOrMethod() && DC->isDependentContext() &&
+        !(Locals && Locals->getInstantiationOfIfExists(D)))
+      Known = false;
+  }
+  LocalInstantiationScope *Locals;
+};
+} // namespace
+
+/// Whether \p E can be substituted with what is known: the packs it names
+/// are expanded in it (\p Expands) or their element is known, and the
+/// locals it names are instantiated.
+static bool isKnown(const Expr *E, bool Expands, UnsignedOrNone PackIndex,
+                    LocalInstantiationScope *Locals) {
+  if (!Expands && E->containsUnexpandedParameterPack() && !PackIndex)
+    return false;
+  KnownChecker C(Locals);
+  C.TraverseStmt(const_cast<Expr *>(E));
+  return C.Known;
+}
+
+bool SemaTokenInjection::withKnownArguments(llvm::function_ref<bool()> Subst) {
+  Sema &SR = SemaRef;
+  TemplateCodeParse *T = InnermostTemplateCode;
+  Sema::ContextRAII AtInstantiation(SR, T->Instantiation,
+                                    /*NewThisContext=*/false);
+  QualType SavedThis = std::exchange(SR.CXXThisTypeOverride, T->ThisType);
+  Sema::ArgPackSubstIndexRAII Element(SR, T->PackIndex);
+  EnterExpressionEvaluationContext Unevaluated(
+      SR, Sema::ExpressionEvaluationContext::Unevaluated);
+  Sema::SFINAETrap Trap(SR);
+  bool Done = Subst() && !Trap.hasErrorOccurred();
+  SR.CXXThisTypeOverride = SavedThis;
+  return Done;
+}
+
+Expr *SemaTokenInjection::substituteKnown(Expr *E) {
+  if (!isParsingTemplateCode() ||
+      !isKnown(E, /*Expands=*/false, InnermostTemplateCode->PackIndex,
+               InnermostTemplateCode->Locals))
+    return nullptr;
+  ExprResult R;
+  if (!withKnownArguments([&] {
+        R = SemaRef.SubstExpr(E, *InnermostTemplateCode->Args);
+        return R.isUsable() && !R.get()->isTypeDependent();
+      }))
+    return nullptr;
+  return R.get();
+}
+
+bool SemaTokenInjection::substituteKnown(ArrayRef<Expr *> Exprs,
+                                         SmallVectorImpl<Expr *> &Out) {
+  if (!isParsingTemplateCode())
+    return false;
+  for (const Expr *E : Exprs)
+    if (!isKnown(E, isa<PackExpansionExpr>(E),
+                 InnermostTemplateCode->PackIndex,
+                 InnermostTemplateCode->Locals))
+      return false;
+  SmallVector<Expr *, 4> Result;
+  if (!withKnownArguments([&] {
+        return !SemaRef.SubstExprs(Exprs, /*IsCall=*/true,
+                                   *InnermostTemplateCode->Args, Result) &&
+               llvm::none_of(Result, [](const Expr *E) {
+                 return E->isTypeDependent();
+               });
+      }))
+    return false;
+  Out.assign(Result.begin(), Result.end());
+  return true;
+}
+
+bool SemaTokenInjection::substituteKnown(CXXScopeSpec &SS) {
+  if (!isParsingTemplateCode())
+    return false;
+  KnownChecker C(InnermostTemplateCode->Locals);
+  C.TraverseNestedNameSpecifierLoc(SS.getWithLocInContext(getASTContext()));
+  if (!C.Known)
+    return false;
+  NestedNameSpecifierLoc Result;
+  if (!withKnownArguments([&] {
+        Result = SemaRef.SubstNestedNameSpecifierLoc(
+            SS.getWithLocInContext(getASTContext()),
+            *InnermostTemplateCode->Args);
+        return bool(Result) && !Result.getNestedNameSpecifier().isDependent();
+      }))
+    return false;
+  SS.Adopt(Result);
+  return true;
+}
+
+bool SemaTokenInjection::substituteKnown(const TemplateArgumentListInfo &In,
+                                         TemplateArgumentListInfo &Out) {
+  if (!isParsingTemplateCode())
+    return false;
+  TemplateArgumentListInfo Result(In.getLAngleLoc(), In.getRAngleLoc());
+  if (!withKnownArguments([&] {
+        return !SemaRef.SubstTemplateArguments(
+                   In.arguments(), *InnermostTemplateCode->Args, Result) &&
+               llvm::none_of(Result.arguments(),
+                             [](const TemplateArgumentLoc &A) {
+                               return A.getArgument()
+                                   .isInstantiationDependent();
+                             });
+      }))
+    return false;
+  Out = std::move(Result);
+  return true;
+}
+
+SpliceSpecifier *
+SemaTokenInjection::substituteKnown(const SpliceSpecifier *Splice) {
+  if (Splice->isSpecialization())
+    return nullptr;
+  Expr *Operand = substituteKnown(Splice->getOperand());
+  if (!Operand || Operand->isValueDependent())
+    return nullptr;
+  SpliceSpecifier *Result = nullptr;
+  if (!withKnownArguments([&] {
+        Result = SemaRef.Reflection().BuildSpliceSpecifier(
+            Splice->getLSpliceLoc(), Operand, Splice->getRSpliceLoc(),
+            /*TemplateArgs=*/nullptr);
+        return Result && !Result->isDependent();
+      }))
+    return nullptr;
+  return Result;
 }
 

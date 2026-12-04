@@ -397,6 +397,9 @@ private:
   /// The parse cache: the receiver and the arguments of an expression macro
   /// as parsed before the macro runs.
   ParsedPieces Pieces;
+  /// The receiver and the arguments of an expression macro as parsed: the
+  /// operands of a call that waits (InjectedTokensExpr).
+  SmallVector<Expr *, 4> Operands;
 };
 
 /// The receiver call that onExpressionStatement() (or a declaration site)
@@ -643,7 +646,7 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
                                P.TemplateParameterDepth, Start);
     return P.Actions.TokenInjection().BuildInjectedTokensExpr(
         At, TokenSequence::create(P.Actions.Context, Toks),
-        SourceRange(Start, P.Tok.getLocation()));
+        SourceRange(Start, P.Tok.getLocation()), Operands);
   }
 
   P.Diag(NameLoc, diag::err_ti_macro_expr_dependent)
@@ -666,6 +669,7 @@ TokenInjectionParser::MacroCallParser::evaluate(
     if (!TIP.parseInPlace(Args, NameLoc, /*One=*/nullptr, &Out, /*Runs=*/{},
                           &Starts))
       return false;
+    Operands.append(Out.begin(), Out.end());
     // Each argument with its tokens, up to the ',' before the next one.
     if (Starts.size() != Out.size())
       return true;
@@ -746,10 +750,9 @@ bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
   SemaTokenInjection::MacroReceiver Receiver;
   Receiver.Tokens = ReceiverTokens;
   Receiver.IsArrow = IsArrow;
-  if (!Object.get()->isTypeDependent()) {
-    Receiver.Object = Object.get();
-    noteParsedPiece(Pieces, ReceiverTokens, Object.get());
-  }
+  Receiver.Object = Object.get();
+  Operands.push_back(Object.get());
+  noteParsedPiece(Pieces, ReceiverTokens, Object.get());
   Exp = evaluate(&Receiver);
   return true;
 }
@@ -1120,9 +1123,12 @@ void TokenInjectionParser::noteParsedPiece(ParsedPieces &Pieces,
                                            ArrayRef<Token> Toks, Expr *E) {
   // One token is as cheap to parse again, and may be meant as a name. An
   // expression that cannot stand for its tokens elsewhere: an overload set,
-  // a bound member function, a braced list, a pack expansion, a dependent or
-  // erroneous expression.
-  if (Toks.size() < 2 || !E || E->containsErrors() || E->isTypeDependent() ||
+  // a bound member function, a braced list, a pack expansion, an erroneous
+  // expression. A dependent one is code of the template, which the
+  // expansion of a call decided with the known arguments is (T3-DEPMAC); a
+  // call that depends on a template parameter otherwise waits and uses no
+  // pieces.
+  if (Toks.size() < 2 || !E || E->containsErrors() ||
       E->hasPlaceholderType() ||
       isa<OverloadExpr, InitListExpr, PackExpansionExpr>(E))
     return;
@@ -1760,9 +1766,12 @@ TokenInjectionParser::RegionScan TokenInjectionParser::scanRegionStart() {
 
 bool TokenInjectionParser::onBlockStatementStart(Parser::StmtVector &Stmts,
                                                  bool InStmtExpr) {
+  // Template code parsed at an instantiation is not deferred again: its
+  // macro calls are decided with the known arguments (T3-DEPMAC).
   if (!P.getLangOpts().ProcMacro || InStmtExpr ||
       P.Tok.isOneOf(tok::r_brace, tok::eof) ||
       !inTemplatedFunction(P.Actions) ||
+      P.Actions.TokenInjection().isParsingTemplateCode() ||
       scanRegionStart() != RegionScan::ThisStatement)
     return false;
   SourceLocation Begin = P.Tok.getLocation();
