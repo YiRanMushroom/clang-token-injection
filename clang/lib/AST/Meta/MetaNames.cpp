@@ -12,7 +12,8 @@
 // The names and source locations metafunction builtins (G1), for both
 // constant evaluators ([meta.reflection.names]): identifier_of,
 // u8identifier_of, has_identifier, display_string_of, u8display_string_of,
-// operator_of, source_location_of. symbol_of is <meta> only.
+// operator_of, source_location_of; and the hash extension. symbol_of is
+// <meta> only.
 // Builtins: clang/include/clang/Basic/BuiltinsMetaNames.td.
 //
 // Origins:
@@ -36,6 +37,7 @@
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/Mangle.h"
 #include "clang/AST/PrettyPrinter.h"
 #include "clang/Basic/Builtins.h"
 #include "llvm/Support/raw_ostream.h"
@@ -593,6 +595,52 @@ static bool evaluateSourceLocationOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 }
 
 //===----------------------------------------------------------------------===//
+// hash (__builtin_meta_hash; an extension, spec shared with the GCC fork)
+//===----------------------------------------------------------------------===//
+
+// FNV-1a 64 over the Itanium mangling of the reflection as a template
+// argument, from "Dm" on (the leading 'L' is not hashed; the closing 'E' is).
+// The null reflection hashes to 0. A reflection without a mangling that
+// identifies it (a token sequence: no identity across translation units; an
+// annotation: its number depends on the order of mangling) hashes the
+// mangling of its kind tag alone, "Dm" <tag> "E". A fresh mangling context
+// per call keeps the value independent of earlier manglings.
+static bool evaluateHash(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                         APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  ReflectionValue R = Args[0].getReflection();
+  if (R.isNull()) {
+    Result = Ctx.makeInt(0);
+    return true;
+  }
+  SmallString<128> Mangled;
+  llvm::raw_svector_ostream OS(Mangled);
+  switch (R.getKind()) {
+  case ReflectionKind::TokenSequence:
+    OS << "LDmtsE";
+    break;
+  case ReflectionKind::Annotation:
+    OS << "LDmanE";
+    break;
+  default: {
+    std::unique_ptr<ItaniumMangleContext> MC(
+        ItaniumMangleContext::create(C, C.getDiagnostics()));
+    MC->mangleReflectionTemplateArg(R, OS);
+    break;
+  }
+  }
+  StringRef Bytes = Mangled;
+  Bytes.consume_front("L");
+  uint64_t H = 0xcbf29ce484222325ULL;
+  for (unsigned char Ch : Bytes) {
+    H ^= Ch;
+    H *= 0x100000001b3ULL;
+  }
+  Result = Ctx.makeInt(H);
+  return true;
+}
+
+//===----------------------------------------------------------------------===//
 // Dispatch
 //===----------------------------------------------------------------------===//
 
@@ -615,6 +663,8 @@ bool meta::evaluateMetaNames(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateOperatorOf(Ctx, Args, Result);
   case Builtin::BI__builtin_meta_source_location_of:
     return evaluateSourceLocationOf(Ctx, Args, Result);
+  case Builtin::BI__builtin_meta_hash:
+    return evaluateHash(Ctx, Args, Result);
   default:
     Handled = false;
     return false;

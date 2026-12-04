@@ -147,6 +147,9 @@ public:
 
   void mangleModuleInitializer(const Module *Module, raw_ostream &) override;
 
+  void mangleReflectionTemplateArg(ReflectionValue R,
+                                   raw_ostream &) override;
+
   bool getNextDiscriminator(const NamedDecl *ND, unsigned &disc) {
     // Lambda closure types are already numbered.
     if (isLambda(ND))
@@ -464,6 +467,8 @@ public:
   void mangleModuleNamePrefix(StringRef Name, bool IsPartition = false);
   void mangleVendorQualifier(StringRef Name);
   void mangleVendorType(StringRef Name);
+  /// A reflection as a template argument: 'L' 'Dm' <reflection> 'E'.
+  void mangleReflection(ReflectionValue R);
 
 private:
   bool mangleSubstitution(const NamedDecl *ND);
@@ -587,7 +592,6 @@ private:
   void mangleFloatLiteral(QualType T, const llvm::APFloat &V);
   void mangleFixedPointLiteral();
   void mangleNullPointer(QualType T);
-  void mangleReflection(ReflectionValue R);
   void mangleSplice(const SpliceSpecifier *Splice);
   void mangleReflectionDeclaration(const ValueDecl *D);
   void mangleReflectionTemplate(TemplateName Name);
@@ -8209,6 +8213,12 @@ void ItaniumMangleContextImpl::mangleLambdaSig(const CXXRecordDecl *Lambda,
                                                raw_ostream &Out) {
   CXXNameMangler Mangler(*this, Out);
   Mangler.mangleLambdaSig(Lambda);
+}
+
+void ItaniumMangleContextImpl::mangleReflectionTemplateArg(ReflectionValue R,
+                                                           raw_ostream &Out) {
+  CXXNameMangler Mangler(*this, Out);
+  Mangler.mangleReflection(R);
 }
 
 void ItaniumMangleContextImpl::mangleModuleInitializer(const Module *M,
