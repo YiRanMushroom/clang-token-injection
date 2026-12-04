@@ -55,7 +55,8 @@ std::optional<StrayToken> getStrayToken(const Token &Tok,
 /// seq_append_text of the native interface do): in a buffer of its own named
 /// \p BufferName, included at \p IncludeLoc, so that the tokens have
 /// locations and keep their literal data. Identifiers are looked up
-/// (keywords get their kind); the first token has no leading space. A stray
+/// (keywords get their kind); a token keeps the leading space written before
+/// it, the first one too. A stray
 /// token is passed to \p OnStray and dropped; lexing stops, returning false,
 /// if \p OnStray returns false.
 bool lexTokenText(ASTContext &C, StringRef Text, StringRef BufferName,
