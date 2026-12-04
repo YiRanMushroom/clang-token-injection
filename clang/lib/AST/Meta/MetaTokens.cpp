@@ -1167,10 +1167,18 @@ static bool evaluateSetInitializer(MetaContext &Ctx, TokenInjectionSema &TIS,
     // A static data member declared in its class without 'inline' and
     // without an initializer is not open to any decorator.
     const auto *VD = dyn_cast<VarDecl>(D);
+    // The default arguments of a specialization are those of its template
+    // (T4-SPEC; GCC).
+    const auto *Fn = isa<ParmVarDecl>(D)
+                         ? dyn_cast<FunctionDecl>(D->getDeclContext())
+                         : nullptr;
     if (VD && !isa<ParmVarDecl>(VD) && VD->isStaticDataMember() &&
         VD->getLexicalDeclContext()->isRecord() && !VD->isInline() &&
         !VD->getAnyInitializer())
       Ctx.failHard(diag::note_ti_set_initializer_not_inline) << VD;
+    else if (Fn && (Fn->isFunctionTemplateSpecialization() ||
+                    Fn->getTemplateSpecializationKind() != TSK_Undeclared))
+      Ctx.failHard(diag::note_ti_set_initializer_spec_param) << Fn;
     else
       Ctx.failHard(diag::note_ti_self_edit_not_own) << "set_initializer";
     Ctx.note(D->getLocation(), diag::note_declared_at);

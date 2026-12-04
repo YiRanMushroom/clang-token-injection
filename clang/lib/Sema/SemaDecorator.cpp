@@ -31,6 +31,7 @@
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "clang/Sema/Template.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/SaveAndRestore.h"
@@ -74,10 +75,11 @@ static const char *actionName(int Kind) {
 }
 
 void SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
-                           SourceLocation AtLoc, bool PerSpecialization) {
+                           SourceLocation AtLoc, bool PerSpecialization,
+                           bool AfterTemplateHead) {
   D->addAttr(TIDecoratorsAttr::CreateImplicit(
       S.Context, const_cast<Expr **>(Decorators.data()), Decorators.size(),
-      PerSpecialization, SourceRange(AtLoc)));
+      PerSpecialization, AfterTemplateHead, SourceRange(AtLoc)));
 }
 
 /// The entity a decorator of the declaration \p D receives: the template
@@ -251,7 +253,13 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx) {
   auto *A = D->getAttr<TIDecoratorsAttr>();
   if (!A)
     return;
-  Decl *Entity = decoratedEntity(D);
+  runDecorators(D, decoratedEntity(D),
+                ArrayRef<Expr *>(A->decorators_begin(), A->decorators_size()),
+                Ctx);
+}
+
+void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
+                                  ArrayRef<Expr *> Items, RunContext &Ctx) {
   Running.push_back(D->getCanonicalDecl());
   if (Ctx.InitializerPending)
     InitPending.push_back(D->getCanonicalDecl());
@@ -265,9 +273,7 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx) {
   // in place of its macro (GCC cp_decorators_expand_macros).
   SmallVector<Expr *, 4> Decorators;
   SmallVector<Operation, 2> MacroOps;
-  expandMacros(D, Entity,
-               ArrayRef<Expr *>(A->decorators_begin(), A->decorators_size()),
-               /*Depth=*/0, Decorators, MacroOps);
+  expandMacros(D, Entity, Items, /*Depth=*/0, Decorators, MacroOps);
   // What waits for the final entity, from every decorator that ran (also
   // when a later one fails).
   SmallVector<Operation, 4> Later;
@@ -285,6 +291,230 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx) {
     }
   }
   queueFinal(D, Later, /*AtEnd=*/false);
+}
+
+//===----------------------------------------------------------------------===//
+// Per-specialization decorators (T4-SPEC)
+//===----------------------------------------------------------------------===//
+
+const TIDecoratorsAttr *
+SemaDecorator::atClassInstantiation(const Decl *Member) {
+  const Decl *Owner = Member;
+  if (const auto *TD = dyn_cast<TemplateDecl>(Member))
+    Owner = TD->getTemplatedDecl();
+  const auto *A = Owner ? Owner->getAttr<TIDecoratorsAttr>() : nullptr;
+  // Written after the template-head of a member template: they run on the
+  // specializations of the member template.
+  if (!A || !A->getPerSpecialization() || A->getAfterTemplateHead())
+    return nullptr;
+  return A;
+}
+
+bool SemaDecorator::substitute(const TIDecoratorsAttr *A, Decl *Spec,
+                               const MultiLevelTemplateArgumentList &Args,
+                               SmallVectorImpl<Expr *> &Out) {
+  // Where the decorators are called (call()): the context of the
+  // declaration, in a constant evaluation.
+  Sema::ContextRAII Context(S, Spec->getDeclContext());
+  EnterExpressionEvaluationContext Eval(
+      S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+  LocalInstantiationScope Scope(S, /*CombineWithOuterScope=*/true);
+  Sema::NonSFINAEContext Reported(S);
+  Sema::InstantiatingTemplate Inst(S, A->getLocation(), Spec);
+  if (Inst.isInvalid())
+    return false;
+  for (Expr *E : ArrayRef<Expr *>(A->decorators_begin(),
+                                  A->decorators_size())) {
+    ExprResult R = S.SubstExpr(E, Args);
+    if (R.isInvalid())
+      return false;
+    Out.push_back(R.get());
+  }
+  return true;
+}
+
+void SemaDecorator::runAtClassInstantiation(
+    CXXRecordDecl *Inst, const CXXRecordDecl *Pattern,
+    ArrayRef<std::pair<Decl *, Decl *>> Members,
+    const MultiLevelTemplateArgumentList &Args) {
+  if (Inst->isInvalidDecl())
+    return;
+  RunContext Ctx;
+  Ctx.Instantiating = true;
+  auto RunOn = [&](const TIDecoratorsAttr *A, Decl *Spec) {
+    runOnSpecialization(A, Spec, Args, Ctx);
+  };
+  // The members' decorators, in the order of declaration (GCC
+  // cp_run_template_member_decorators), on the members of the open
+  // specialization.
+  for (auto [Member, NewMember] : Members) {
+    if (!NewMember || NewMember->isInvalidDecl())
+      continue;
+    Decl *Spec = NewMember;
+    if (auto *TD = dyn_cast<TemplateDecl>(Spec))
+      Spec = TD->getTemplatedDecl();
+    if (const TIDecoratorsAttr *A = atClassInstantiation(Member))
+      RunOn(A, Spec);
+  }
+  // Then its own, written after the template-head (GCC
+  // cp_decorated_class_open).
+  if (const auto *A = Pattern->getAttr<TIDecoratorsAttr>();
+      A && A->getPerSpecialization())
+    RunOn(A, Inst);
+  // Then its work queue (also the on_derived metafunctions of its bases),
+  // before its completion.
+  runWorkQueue(Inst, Ctx);
+  // A default member initializer given or removed: the class properties are
+  // computed from the new state at its completion; the initializer is parsed
+  // where it is needed (initializeFieldSpecialization).
+  for (auto [Member, NewMember] : Members) {
+    auto *Field = dyn_cast_or_null<FieldDecl>(NewMember);
+    const GivenCode *G = Field ? getSetInitializer(Field) : nullptr;
+    if (!G || Field->isInvalidDecl())
+      continue;
+    if (G->Tokens->empty()) {
+      if (Field->hasInClassInitializer())
+        Field->removeInClassInitializer();
+    } else if (!Field->hasInClassInitializer()) {
+      Field->addInClassInitializer(G->Tokens->tokens().front().is(tok::equal)
+                                       ? ICIS_CopyInit
+                                       : ICIS_ListInit);
+      Inst->addedInClassInitializer(Field);
+    }
+  }
+}
+
+void SemaDecorator::runOnSpecialization(
+    const TIDecoratorsAttr *A, Decl *Spec,
+    const MultiLevelTemplateArgumentList &Args, RunContext &Ctx) {
+  if (!SpecializationsRun.insert(Spec->getCanonicalDecl()).second)
+    return;
+  SmallVector<Expr *, 4> Decorators;
+  if (!substitute(A, Spec, Args, Decorators))
+    return;
+  // A variable's initializer is instantiated after its decorators.
+  llvm::SaveAndRestore Pending(Ctx.InitializerPending, isa<VarDecl>(Spec));
+  runDecorators(Spec, decoratedEntity(Spec), Decorators, Ctx);
+}
+
+void SemaDecorator::parseGivenCode(const GivenCode &G, Decl *Owner,
+                                   const Decl *Pattern,
+                                   const MultiLevelTemplateArgumentList &Args,
+                                   InjectedPosition P) {
+  sema::TokenInjectionHandler *H =
+      S.TokenInjection().requireTokenInjectionHandler(G.Site);
+  if (!H)
+    return;
+  DeclContext *DC = P == InjectedPosition::FunctionBody
+                        ? Owner->getLexicalDeclContext()
+                        : Owner->getDeclContext();
+  InjectionContext IC(
+      S.TokenInjection().makeSpecializationSite(Pattern, DC, Args, G.Site));
+  IC.Owner = Owner;
+  SmallVector<Token, 32> Toks(G.Tokens->tokens());
+  S.getPreprocessor().relocateInjectedTokens(
+      Toks, SourceRange(G.Site),
+      P == InjectedPosition::FunctionBody
+          ? SrcMgr::ExpansionKind::SetBody
+          : SrcMgr::ExpansionKind::SetInitializer);
+  InjectedResult R;
+  H->ParseInjected(P, Toks, IC, R);
+}
+
+bool SemaDecorator::initializeSpecialization(
+    VarDecl *Var, const VarDecl *Pattern,
+    const MultiLevelTemplateArgumentList &Args) {
+  if (isa<VarTemplateSpecializationDecl>(Var)) {
+    specializationUsed(Var);
+  } else if (Var->isStaticDataMember()) {
+    // The decorators of the member in its class (the first declaration).
+    if (const TIDecoratorsAttr *A =
+            atClassInstantiation(Pattern->getCanonicalDecl())) {
+      RunContext Ctx;
+      Ctx.Instantiating = true;
+      runOnSpecialization(A, Var, Args, Ctx);
+    }
+  }
+  const GivenCode *G = getSetInitializer(Var);
+  if (!G)
+    return false;
+  // A static data member declared in its class without 'inline' and without
+  // an initializer gets it with its definition outside the class.
+  if (Var->isStaticDataMember() && !Var->isInline() && !Var->isOutOfLine() &&
+      !Pattern->getInit())
+    return false;
+  parseGivenCode(*G, Var, Pattern, Args,
+                 InjectedPosition::Initializer);
+  return true;
+}
+
+bool SemaDecorator::initializeFieldSpecialization(
+    FieldDecl *Field, const FieldDecl *Pattern,
+    const MultiLevelTemplateArgumentList &Args) {
+  const GivenCode *G = getSetInitializer(Field);
+  if (!G)
+    return false;
+  if (!G->Tokens->empty())
+    parseGivenCode(*G, Field, Pattern, Args,
+                   InjectedPosition::Initializer);
+  return true;
+}
+
+void SemaDecorator::specializationUsed(Decl *D) {
+  if (D->isInvalidDecl() || D->getDeclContext()->isDependentContext())
+    return;
+  // The pattern that carries the decorators: that of the template (for a
+  // member template of a class template specialization, the member template
+  // of the class template).
+  const Decl *Pattern = nullptr;
+  if (auto *FD = dyn_cast<FunctionDecl>(D)) {
+    if (!FD->isFunctionTemplateSpecialization() || FD->isDependentContext() ||
+        FD->getTemplateSpecializationKind() == TSK_ExplicitSpecialization)
+      return;
+    Pattern = FD->getTemplateInstantiationPattern(/*ForDefinition=*/false);
+  } else if (auto *VS = dyn_cast<VarTemplateSpecializationDecl>(D)) {
+    if (VS->getSpecializationKind() == TSK_ExplicitSpecialization ||
+        isa<VarTemplatePartialSpecializationDecl>(VS))
+      return;
+    Pattern = VS->getTemplateInstantiationPattern();
+  }
+  const auto *A = Pattern ? Pattern->getAttr<TIDecoratorsAttr>() : nullptr;
+  if (!A || !A->getAfterTemplateHead() ||
+      !SpecializationsRun.insert(D->getCanonicalDecl()).second)
+    return;
+  auto *FD = dyn_cast<FunctionDecl>(D);
+  MultiLevelTemplateArgumentList Args =
+      FD ? S.getTemplateInstantiationArgs(
+               FD, FD->getLexicalDeclContext(), /*Final=*/false, std::nullopt,
+               /*RelativeToPrimary=*/false, cast<FunctionDecl>(Pattern))
+         : S.getTemplateInstantiationArgs(cast<NamedDecl>(D));
+  SmallVector<Expr *, 4> Decorators;
+  if (!substitute(A, D, Args, Decorators))
+    return;
+  RunContext Ctx;
+  // A variable's initializer is instantiated after its decorators.
+  Ctx.InitializerPending = isa<VarDecl>(D);
+  runDecorators(D, D, Decorators, Ctx);
+  flushFinal();
+}
+
+bool SemaDecorator::defineSpecializationFromSetBody(FunctionDecl *FD) {
+  const GivenCode *G = getSetBody(FD);
+  if (!G)
+    return false;
+  const FunctionDecl *Pattern = FD->getTemplateInstantiationPattern(
+      /*ForDefinition=*/false);
+  if (!Pattern)
+    return true;
+  // The body of the specialization, with the names of the template
+  // parameters bound to its arguments (GCC: non-dependent, parsed with a
+  // block scope of bindings).
+  MultiLevelTemplateArgumentList Args = S.getTemplateInstantiationArgs(
+      FD, FD->getLexicalDeclContext(), /*Final=*/false, std::nullopt,
+      /*RelativeToPrimary=*/false, Pattern);
+  parseGivenCode(*G, FD, Pattern, Args,
+                 InjectedPosition::FunctionBody);
+  return true;
 }
 
 void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
@@ -626,12 +856,25 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
       S.Diag(Op.Site, diag::err_ti_decorator_declaration_only) << 0 << RD;
       return false;
     }
-    if (!RD || !Ctx.AtClassEnd) {
+    if (!RD || !(Ctx.AtClassEnd || Ctx.Instantiating)) {
       if (RD && RD->isCompleteDefinition())
         S.Diag(Op.Site, diag::err_ti_add_members_complete) << RD;
       else
         S.Diag(Op.Site, diag::err_ti_add_members_not_class);
       return false;
+    }
+    if (Ctx.Instantiating) {
+      // Members of the specialization being instantiated, parsed as those a
+      // consteval block of its pattern injects (the names of the template
+      // parameters bound).
+      if (Op.Tokens->empty())
+        return true;
+      if (!generatedDepthOk(Op.Tokens, Op.Site))
+        return false;
+      llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+      S.TokenInjection().injectIntoInstantiatedClass(RD, Op.Tokens,
+                                                     SourceRange(Op.Site));
+      return true;
     }
     sema::TokenInjectionHandler *H =
         S.TokenInjection().requireTokenInjectionHandler(Op.Site);

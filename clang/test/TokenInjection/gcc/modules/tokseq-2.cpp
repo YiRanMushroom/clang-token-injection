@@ -1,7 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-2_a.C, tokseq-2_b.C by dg2lit.py
-// XFAIL: *
-// clang: operator macros in function templates are T2-OPER-TMPL.
-// clang: needs macros of every kind across modules (T2-CALL, T2-RECV, T2-OPER, T6-SEQ).
 // REQUIRES: cxx-stdlib-run
 // RUN: rm -rf %t
 // RUN: split-file --leading-lines %s %t

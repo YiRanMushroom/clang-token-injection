@@ -382,6 +382,35 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
   return nullptr;
 }
 
+/// Whether the decorators of a declaration at \p Site in \p Context, which
+/// run on each specialization of the entity \p Entity it declares (T4-SPEC),
+/// are implemented: after the template-head of a function or variable
+/// template, or of a class template that is not a member of a templated entity; on a member
+/// of a class template (a data member, a member function, a member template
+/// decorated before its template-head).
+static bool perSpecializationImplemented(
+    const TokenInjectionParser::DecoratorSite Site, const DeclContext *Context,
+    const Decl *Entity) {
+  if (const auto *FD = dyn_cast<FunctionDecl>(Entity))
+    if (const FunctionTemplateDecl *FT = FD->getDescribedFunctionTemplate())
+      Entity = FT;
+  if (const auto *VD = dyn_cast<VarDecl>(Entity))
+    if (const VarTemplateDecl *VT = VD->getDescribedVarTemplate())
+      Entity = VT;
+  if (Site == TokenInjectionParser::DecoratorSite::AfterTemplateHead)
+    return isa<FunctionTemplateDecl, VarTemplateDecl>(Entity) ||
+           (isa<ClassTemplateDecl>(Entity) &&
+            !Entity->getDeclContext()->isDependentContext());
+  const auto *RD = dyn_cast<CXXRecordDecl>(Context);
+  if (!RD || !RD->isDependentContext() || RD->isLambda() ||
+      RD->getParentFunctionOrMethod())
+    return false;
+  if (const auto *FD = dyn_cast<FunctionDecl>(Entity))
+    return FD->getFriendObjectKind() == Decl::FOK_None;
+  return isa<FieldDecl, VarDecl, FunctionTemplateDecl, VarTemplateDecl>(
+      Entity);
+}
+
 void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
                                                 Decl *Entity,
                                                 bool RecordTokens,
@@ -400,14 +429,18 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
     if (Decl *Pattern = TD->getTemplatedDecl())
       Owner = Pattern;
   SemaDecorator &SD = P.Actions.TokenInjection().decorators();
-  SD.attach(Owner, D.Decorators, D.AtLoc, D.PerSpecialization);
-  if (D.PerSpecialization) {
-    P.Diag(D.AtLoc, diag::err_ti_decorator_unsupported)
-        << "after a template-head or in a templated entity";
-    return;
-  }
+  SD.attach(Owner, D.Decorators, D.AtLoc, D.PerSpecialization,
+            D.Site == DecoratorSite::AfterTemplateHead);
   if (RecordTokens)
     recordDeclarationTokens(D, Owner);
+  if (D.PerSpecialization) {
+    // They run on each specialization, where it is instantiated
+    // (SemaDecorator.h, "Per-specialization decorators").
+    if (!perSpecializationImplemented(D.Site, D.Context, Entity))
+      P.Diag(D.AtLoc, diag::err_ti_decorator_unsupported)
+          << "after a template-head or in a templated entity";
+    return;
+  }
   SemaDecorator::RunContext Ctx;
   Ctx.InitializerPending = InitializerPending;
   SD.run(Owner, Ctx);
@@ -854,14 +887,23 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
   // The class's own decorators, then its work queue (on_class_completing,
   // on_derived of its bases), before its completion.
   if (Took && !Took->Decorators.empty()) {
-    SD.attach(TagDecl, Took->Decorators, Took->AtLoc,
-              Took->PerSpecialization);
+    TIP.recordDeclarationTokens(*Took, TagDecl);
     if (Took->PerSpecialization) {
-      P.Diag(Took->AtLoc, diag::err_ti_decorator_unsupported)
-          << "after a template-head or in a templated entity";
+      // They run on each specialization while it is instantiated, from the
+      // pattern (SemaDecorator::runAtClassInstantiation).
+      Decl *Pattern = TagDecl;
+      if (auto *CT = dyn_cast<ClassTemplateDecl>(TagDecl))
+        Pattern = CT->getTemplatedDecl();
+      SD.attach(Pattern, Took->Decorators, Took->AtLoc,
+                /*PerSpecialization=*/true,
+                Took->Site == DecoratorSite::AfterTemplateHead);
+      if (!perSpecializationImplemented(Took->Site, Took->Context, TagDecl))
+        P.Diag(Took->AtLoc, diag::err_ti_decorator_unsupported)
+            << "after a template-head or in a templated entity";
       return;
     }
-    TIP.recordDeclarationTokens(*Took, TagDecl);
+    SD.attach(TagDecl, Took->Decorators, Took->AtLoc,
+              /*PerSpecialization=*/false, /*AfterTemplateHead=*/false);
     SD.run(TagDecl, Ctx);
   }
   if (auto *RD = dyn_cast<CXXRecordDecl>(TagDecl))

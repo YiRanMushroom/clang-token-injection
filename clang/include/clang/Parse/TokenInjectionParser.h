@@ -95,6 +95,17 @@ public:
   /// instantiation with the template arguments known (ParseMacroCall.cpp).
   /// Returns true then; the current token is the '}'.
   bool onBlockStatementStart(Parser::StmtVector &Stmts, bool InStmtExpr);
+  /// After a block-level statement, which began at \p Begin and produced
+  /// \p Stmts from index \p First on (T2-OPER-TMPL, GCC "option 3"): if it
+  /// has a type-dependent operator expression in a templated function, an
+  /// operator mark (InjectedTokensForm::OperatorMark) is put before it when
+  /// the block ends (onBlockEnd), with the tokens from \p Begin to the end of
+  /// the block and the names visible before the statement.
+  void onBlockStatementEnd(Parser::StmtVector &Stmts, unsigned First,
+                           SourceLocation Begin, bool InStmtExpr);
+  /// The end of the block whose statements are \p Stmts, its '}' at
+  /// \p Close: inserts the operator marks of its statements.
+  void onBlockEnd(Parser::StmtVector &Stmts, SourceLocation Close);
 
   /// The start of a namespace-scope declaration (ParseExternalDeclaration).
   bool onDeclarationStart(Parser::DeclGroupPtrTy &Result);
@@ -746,6 +757,11 @@ private:
   void parseFunctionBody(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                          const InjectionContext &Ctx,
                          bool ReachConsumerWithEnclosing);
+  /// InjectedPosition::Initializer for the non-static data member \p Field
+  /// of a class template specialization (T4-SPEC): its default member
+  /// initializer.
+  void parseMemberInitializer(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                              const InjectionContext &Ctx, FieldDecl *Field);
   void parseInitializer(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                         const InjectionContext &Ctx,
                         bool ReachConsumerWithEnclosing);
@@ -862,6 +878,17 @@ private:
   /// The injected token sequences, in the order they were read; the source
   /// tokens are those of Sema's TokenRecorder.
   SmallVector<InjectedTokens, 0> InjectedLog;
+  /// An operator mark whose tokens are known when its block ends
+  /// (onBlockStatementEnd, onBlockEnd): the statements of the block, the
+  /// index of the marked statement there, where it begins and the names
+  /// visible before it. Innermost block last.
+  struct PendingOperatorMark {
+    const Parser::StmtVector *Block;
+    unsigned Index;
+    SourceLocation Begin;
+    InjectionSite Site;
+  };
+  SmallVector<PendingOperatorMark, 4> PendingOperatorMarks;
   /// The entries of InjectedLog and the index in each of the logged tokens
   /// with a location, in the order they were logged. A token of an expansion
   /// that kept its location (an argument of the call) is in the expansion and

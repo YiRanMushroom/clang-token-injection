@@ -60,3 +60,12 @@ template <class T> constexpr int m1(T t) {
   return k + w.v;
 }
 static_assert(m1(HasV{}) == 8);
+
+// An operator mark probes only the branch of an if constexpr that the
+// instantiation keeps: the discarded one is never substituted.
+template <class T> struct NoInst { static_assert(sizeof(T) == 0); static int *f(); };
+template <class T> constexpr int ic(T v) {
+  if constexpr (sizeof(T) < 100) return 1;
+  else return *NoInst<T>::f() + v;
+}
+static_assert(ic(1) == 1);

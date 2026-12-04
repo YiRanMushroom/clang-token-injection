@@ -351,7 +351,9 @@ public:
                         bool Rewritten = false);
 
   /// Active while the parser builds one operator expression, whose operator
-  /// (the opening bracket of a[...] and a(...)) is at OpLoc (T2-OPER-FORM):
+  /// (the opening bracket of a[...] and a(...)) is at OpLoc (T2-OPER-FORM;
+  /// an invalid OpLoc stands for any operator, for the substitutions that
+  /// probe which operator macro the known operands select, T2-OPER-TMPL):
   /// if overload resolution selects an operator macro for it, the expression
   /// is invalid without a diagnostic and the macro is getSelected(); the
   /// parser then expands it (ActOnOperatorMacro). An operator macro selected
@@ -498,6 +500,24 @@ public:
   /// names of the template parameters to the arguments. Null otherwise.
   const InjectionSite *getInstantiationSite(const CXXRecordDecl *RD);
 
+  /// The site of code given to a specialization (T4-SPEC: std::meta::set_body
+  /// and set_initializer by a decorator that runs per specialization), in
+  /// \p Context, at \p Loc: one frame that binds the names of the template
+  /// parameters of \p Pattern and of the templates enclosing it to their
+  /// arguments \p Args, as for the site of a class template specialization.
+  InjectionSite
+  makeSpecializationSite(const Decl *Pattern, DeclContext *Context,
+                         const MultiLevelTemplateArgumentList &Args,
+                         SourceLocation Loc);
+
+  /// T4-SPEC (add_members from a decorator that runs per specialization):
+  /// parses \p Seq, injected at \p Site, as members of the class template
+  /// specialization \p RD if it is being instantiated (its innermost
+  /// instantiation scope), as the tokens a consteval block of its pattern
+  /// injects. False (nothing done) if \p RD is not being instantiated.
+  bool injectIntoInstantiatedClass(const CXXRecordDecl *RD,
+                                   const TokenSequence *Seq, SourceRange Site);
+
   /// immediate_injection of \p Seq at \p Site from the evaluation of
   /// \p Block: if \p Block is being instantiated, parses \p Seq into its
   /// instantiation scope and returns true.
@@ -603,6 +623,19 @@ public:
   /// recorded in the scope and expanded by the parser, as outside of a
   /// template). Nothing happens if \p E is not known (substituteKnown).
   void selectKnownOperator(Expr *E);
+
+  /// Whether the block-level statement \p S of a templated function has a
+  /// type-dependent operator expression (outside of nested blocks and lambda
+  /// bodies), for which an instantiation can select an operator macro: the
+  /// parser then puts an operator mark before it (InjectedTokensForm::
+  /// OperatorMark, T2-OPER-TMPL).
+  bool hasDependentOperator(Stmt *S);
+  /// Whether the instantiation with \p Args selects an operator macro for
+  /// one of the type-dependent operator expressions of the pattern statement
+  /// \p S (as hasDependentOperator) whose operands are known (the locals they
+  /// name are instantiated): probed by substitutions without effect.
+  bool selectsOperatorMacro(Stmt *S,
+                            const MultiLevelTemplateArgumentList &Args);
   /// Whether \p SS \p II, with \p SS dependent, names a type in the known
   /// scope: the name is then taken as if 'typename' had been written (GCC
   /// cp_parser_lookup_name in a region; Sema::getTypeName).

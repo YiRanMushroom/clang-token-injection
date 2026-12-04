@@ -87,3 +87,10 @@ template <class T> struct DR {
   int e = this->t.[:^^getv:]!();
 };
 static_assert(DR<S>{}.d == 8 && DR<S>{}.e == 8);
+
+// A waiting call in the declared type of a function template: the type of
+// the specialization is that of the expansion (its arguments are known,
+// although the type is substituted in the context of the template).
+template <class T> auto fw(T t) -> decltype(t.getv!());
+template <class T> auto fw(T t) -> decltype(t.getv!()) { return t.v; }
+static_assert(__is_same(decltype(fw(S{})), int));

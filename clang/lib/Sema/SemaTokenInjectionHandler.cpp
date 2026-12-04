@@ -139,6 +139,12 @@ collectTemplateParameterLists(const Decl *D,
     } else if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
       if (FunctionTemplateDecl *FTD = FD->getDescribedFunctionTemplate())
         Lists.push_back(FTD->getTemplateParameters());
+    } else if (const auto *VPS =
+                   dyn_cast<VarTemplatePartialSpecializationDecl>(D)) {
+      Lists.push_back(VPS->getTemplateParameters());
+    } else if (const auto *VD = dyn_cast<VarDecl>(D)) {
+      if (VarTemplateDecl *VTD = VD->getDescribedVarTemplate())
+        Lists.push_back(VTD->getTemplateParameters());
     }
     if (const auto *TD = dyn_cast<TagDecl>(D))
       llvm::append_range(Lists, TD->getTemplateParameterLists());
@@ -155,9 +161,17 @@ const InjectionSite &SemaTokenInjection::InstantiationScope::getSite() {
   // A class template specialization: one frame with the template
   // parameters of the pattern and of the templates enclosing it, outside the
   // class (GCC: a block scope around the class).
-  Site.emplace();
-  Site->Context = Context;
-  Site->Loc = cast<Decl>(Context)->getLocation();
+  Site.emplace(TI.makeSpecializationSite(Pattern, Context, *TemplateArgs,
+                                         cast<Decl>(Context)->getLocation()));
+  return *Site;
+}
+
+InjectionSite SemaTokenInjection::makeSpecializationSite(
+    const Decl *Pattern, DeclContext *Context,
+    const MultiLevelTemplateArgumentList &Args, SourceLocation Loc) {
+  InjectionSite Site;
+  Site.Context = Context;
+  Site.Loc = Loc;
   InjectionSite::Frame F;
   F.IsTemplateParams = true;
   SmallVector<TemplateParameterList *, 4> Lists;
@@ -166,12 +180,22 @@ const InjectionSite &SemaTokenInjection::InstantiationScope::getSite() {
   for (TemplateParameterList *L : Lists)
     for (NamedDecl *P : *L)
       if (P->getDeclName() && Seen.insert(getDepthAndIndex(P)).second)
-        if (NamedDecl *B = TI.bindTemplateParameter(P, *TemplateArgs,
-                                                    Site->Loc))
+        if (NamedDecl *B = bindTemplateParameter(P, Args, Loc))
           F.Decls.push_back(B);
   if (!F.Decls.empty())
-    Site->Frames.push_back(std::move(F));
-  return *Site;
+    Site.Frames.push_back(std::move(F));
+  return Site;
+}
+
+bool SemaTokenInjection::injectIntoInstantiatedClass(const CXXRecordDecl *RD,
+                                                     const TokenSequence *Seq,
+                                                     SourceRange Site) {
+  for (InstantiationScope *IS = InnermostInstantiation; IS; IS = IS->Prev)
+    if (IS->Context == RD && IS->Pattern) {
+      IS->inject(/*Target=*/nullptr, Seq, Site);
+      return true;
+    }
+  return false;
 }
 
 const InjectionSite *
@@ -636,12 +660,152 @@ bool SemaTokenInjection::substituteKnown(const TemplateArgumentListInfo &In,
 }
 
 void SemaTokenInjection::selectKnownOperator(Expr *E) {
-  // The substitution rebuilds the operator expression at the same operator
-  // location: an operator macro chosen there is recorded by
-  // diagnoseMacroUse in the innermost OperatorMacroScope (the rebuilt
-  // expression itself is not used).
-  if (InnermostOperatorMacro && !InnermostOperatorMacro->Selected)
-    substituteKnown(E);
+  // The substitution rebuilds the operator expression: an operator macro
+  // chosen for it is recorded by diagnoseMacroUse in the innermost
+  // OperatorMacroScope (the rebuilt expression itself is not used). Its
+  // operands were built before it, where their own operators selected no
+  // macro, so any operator macro selected here is its own. (The rebuilt
+  // expression does not always keep the location of the operator: a[i]
+  // keeps no location of its '['.)
+  OperatorMacroScope *Scope = InnermostOperatorMacro;
+  if (!Scope || Scope->Selected)
+    return;
+  SourceLocation OpLoc = std::exchange(Scope->OpLoc, SourceLocation());
+  substituteKnown(E);
+  Scope->OpLoc = OpLoc;
+}
+
+namespace {
+/// The outermost type-dependent operator expressions of a block-level
+/// statement, outside of nested blocks and lambda bodies (they have marks of
+/// their own); an operator macro can be selected for them at an
+/// instantiation (T2-OPER-TMPL).
+class DependentOperatorFinder
+    : public RecursiveASTVisitor<DependentOperatorFinder> {
+public:
+  /// \p Sites: collect the sites (else only whether there is one) and the
+  /// 'if constexpr' statements in \p ConstexprIfs, whose branches are not
+  /// searched: only the branch that an instantiation keeps is substituted.
+  explicit DependentOperatorFinder(SmallVectorImpl<Expr *> *Sites,
+                                   SmallVectorImpl<IfStmt *> *ConstexprIfs =
+                                       nullptr)
+      : Sites(Sites), ConstexprIfs(ConstexprIfs) {}
+  bool Found = false;
+
+  bool TraverseIfStmt(IfStmt *S) {
+    if (!S->isConstexpr() || !ConstexprIfs)
+      return RecursiveASTVisitor::TraverseIfStmt(S);
+    if (!TraverseStmt(S->getInit()) ||
+        !TraverseStmt(S->getConditionVariableDeclStmt()) ||
+        !TraverseStmt(S->getCond()))
+      return false;
+    ConstexprIfs->push_back(S);
+    return true;
+  }
+  // Satisfied or not as the instantiation decides; never probed.
+  bool TraverseRequiresExpr(RequiresExpr *) { return true; }
+
+  bool TraverseStmt(Stmt *S) {
+    if (auto *E = dyn_cast_or_null<Expr>(S); E && isSite(E)) {
+      Found = true;
+      if (Sites)
+        Sites->push_back(E);
+      return Sites != nullptr;
+    }
+    return RecursiveASTVisitor::TraverseStmt(S);
+  }
+  bool TraverseCompoundStmt(CompoundStmt *) { return true; }
+  bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+  bool TraverseStmtExpr(StmtExpr *) { return true; }
+  bool TraverseInjectedTokensStmt(InjectedTokensStmt *) { return true; }
+  bool TraverseInjectedTokensExpr(InjectedTokensExpr *) { return true; }
+
+private:
+  static bool isSite(const Expr *E) {
+    if (!E->isTypeDependent())
+      return false;
+    if (const auto *BO = dyn_cast<BinaryOperator>(E))
+      return BinaryOperator::getOverloadedOperator(BO->getOpcode()) !=
+                 OO_None &&
+             (BO->getLHS()->isTypeDependent() ||
+              BO->getRHS()->isTypeDependent());
+    if (const auto *UO = dyn_cast<UnaryOperator>(E))
+      return UnaryOperator::getOverloadedOperator(UO->getOpcode()) !=
+                 OO_None &&
+             UO->getSubExpr()->isTypeDependent();
+    // a(...) with a variable a of a dependent type; a call of a function
+    // found by name (qualified or not, a member function included) is not
+    // an operator.
+    if (const auto *CE = dyn_cast<CallExpr>(E);
+        CE && !isa<CXXOperatorCallExpr>(E)) {
+      const auto *Callee =
+          dyn_cast<DeclRefExpr>(CE->getCallee()->IgnoreParenImpCasts());
+      return Callee && Callee->isTypeDependent() &&
+             isa<VarDecl, BindingDecl>(Callee->getDecl());
+    }
+    return isa<CXXOperatorCallExpr, ArraySubscriptExpr>(E);
+  }
+  SmallVectorImpl<Expr *> *Sites;
+  SmallVectorImpl<IfStmt *> *ConstexprIfs;
+};
+} // namespace
+
+bool SemaTokenInjection::hasDependentOperator(Stmt *S) {
+  if (isa<CompoundStmt>(S))
+    return false;
+  DependentOperatorFinder F(/*Sites=*/nullptr);
+  F.TraverseStmt(S);
+  return F.Found;
+}
+
+bool SemaTokenInjection::selectsOperatorMacro(
+    Stmt *S, const MultiLevelTemplateArgumentList &Args) {
+  if (!S || isa<CompoundStmt>(S))
+    return false;
+  SmallVector<Expr *, 4> Sites;
+  SmallVector<IfStmt *, 2> ConstexprIfs;
+  DependentOperatorFinder F(&Sites, &ConstexprIfs);
+  F.TraverseStmt(S);
+  Sema &SR = SemaRef;
+  // The branch of an 'if constexpr' that the instantiation keeps, if its
+  // condition is known; the other one is never substituted.
+  for (IfStmt *If : ConstexprIfs) {
+    if (If->getInit() || If->getConditionVariable() ||
+        !isKnown(If->getCond(), /*Expands=*/false, SR.ArgPackSubstIndex,
+                 SR.CurrentInstantiationScope))
+      continue;
+    ExprResult Cond;
+    {
+      EnterExpressionEvaluationContext ConstantEvaluated(
+          SR, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+      Sema::SFINAETrap Trap(SR);
+      Cond = SR.SubstExpr(If->getCond(), Args);
+      if (Trap.hasErrorOccurred())
+        continue;
+    }
+    bool Value;
+    if (!Cond.isUsable() || Cond.get()->isValueDependent() ||
+        !Cond.get()->EvaluateAsBooleanCondition(Value, SR.Context))
+      continue;
+    if (Value ? selectsOperatorMacro(If->getThen(), Args)
+              : selectsOperatorMacro(If->getElse(), Args))
+      return true;
+  }
+  for (Expr *E : Sites) {
+    if (!isKnown(E, /*Expands=*/false, SR.ArgPackSubstIndex,
+                 SR.CurrentInstantiationScope))
+      continue;
+    OperatorMacroScope Scope(*this, /*OpLoc=*/SourceLocation());
+    {
+      EnterExpressionEvaluationContext Unevaluated(
+          SR, Sema::ExpressionEvaluationContext::Unevaluated);
+      Sema::SFINAETrap Trap(SR);
+      (void)SR.SubstExpr(E, Args);
+    }
+    if (Scope.getSelected())
+      return true;
+  }
+  return false;
 }
 
 SpliceSpecifier *

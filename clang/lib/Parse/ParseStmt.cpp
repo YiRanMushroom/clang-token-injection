@@ -1315,6 +1315,8 @@ StmtResult Parser::ParseCompoundStatementBody(bool isStmtExpr,
     if (ConsumeNullStmt(Stmts))
       continue;
 
+    unsigned FirstOfStmt = Stmts.size();
+    SourceLocation StmtBegin = Tok.getLocation();
     DiagnosticErrorTrap Trap(Diags);
     StmtResult R;
     if (Tok.isNot(tok::kw___extension__)) {
@@ -1364,7 +1366,13 @@ StmtResult Parser::ParseCompoundStatementBody(bool isStmtExpr,
       Stmts.push_back(R.get());
     LastIsError = R.isInvalid() && Trap.hasUnrecoverableErrorOccurred();
     LastIsDropped = R.isInvalid() && !LastIsError;
+    // An operator macro selected at an instantiation (T2-OPER-TMPL).
+    if (getLangOpts().TokenInjection)
+      TokenInjection->onBlockStatementEnd(Stmts, FirstOfStmt, StmtBegin,
+                                          isStmtExpr);
   }
+  if (getLangOpts().TokenInjection)
+    TokenInjection->onBlockEnd(Stmts, Tok.getLocation());
   // StmtExpr needs to do copy initialization for last statement.
   // If last statement is invalid, the last statement in `Stmts` will be
   // incorrect. Then the whole compound statement should also be marked as
