@@ -1201,10 +1201,14 @@ ExprResult TokenInjectionParser::parseParsedOperand() {
   // The expression is used where it means the same: in the same function
   // and kind of context as where it was parsed. Elsewhere (a lambda in the
   // expansion, sizeof, noexcept, a requires-expression), and at a further
-  // place, its tokens are parsed again as one operand.
+  // place, its tokens are parsed again as one operand. An element token
+  // stands for its expression everywhere (it has no other tokens). In
+  // template code parsed at an instantiation (T3-DEPMAC) the expression is
+  // one of the instantiation; the substitution that follows keeps it.
   ExprResult E;
-  if (PO->E && PO->Context == P.Actions.CurContext &&
-      PO->Unevaluated == P.Actions.isUnevaluatedContext())
+  if (PO->Element ||
+      (PO->E && PO->Context == P.Actions.CurContext &&
+       PO->Unevaluated == P.Actions.isUnevaluatedContext()))
     E = PO->E;
   else
     parseInPlace(PO->Tokens, Loc, &E, /*List=*/nullptr);

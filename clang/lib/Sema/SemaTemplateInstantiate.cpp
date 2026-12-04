@@ -1600,6 +1600,69 @@ namespace {
     InjectionSite mapInjectionSite(InjectedTokensStmt *S,
                                    bool AsTemplateCode = false);
 
+    /// \name Operator macros at the substitution (T2-OPER-TMPL-PACK)
+    ///
+    /// An operator expression rebuilt here (its operands were
+    /// type-dependent; a step of an expanded fold expression) that selects
+    /// an operator macro is the macro's expansion, called with element
+    /// tokens of the substituted operands
+    /// (SemaTokenInjection::substituteOperator).
+    ///@{
+    ExprResult RebuildBinaryOperator(SourceLocation OpLoc,
+                                     BinaryOperatorKind Opc, Expr *LHS,
+                                     Expr *RHS,
+                                     bool ForFoldExpression = false) {
+      Expr *Operands[] = {LHS, RHS};
+      return SemaRef.TokenInjection().substituteOperator(OpLoc, Operands, [&] {
+        return inherited::RebuildBinaryOperator(OpLoc, Opc, LHS, RHS,
+                                                ForFoldExpression);
+      });
+    }
+    ExprResult RebuildUnaryOperator(SourceLocation OpLoc,
+                                    UnaryOperatorKind Opc, Expr *SubExpr) {
+      return SemaRef.TokenInjection().substituteOperator(OpLoc, SubExpr, [&] {
+        return inherited::RebuildUnaryOperator(OpLoc, Opc, SubExpr);
+      });
+    }
+    ExprResult RebuildArraySubscriptExpr(Expr *LHS, SourceLocation LBracketLoc,
+                                         Expr *RHS,
+                                         SourceLocation RBracketLoc) {
+      Expr *Operands[] = {LHS, RHS};
+      return SemaRef.TokenInjection().substituteOperator(
+          LBracketLoc, Operands, [&] {
+            return inherited::RebuildArraySubscriptExpr(LHS, LBracketLoc, RHS,
+                                                        RBracketLoc);
+          });
+    }
+    ExprResult RebuildCallExpr(Expr *Callee, SourceLocation LParenLoc,
+                               MultiExprArg Args, SourceLocation RParenLoc,
+                               Expr *ExecConfig = nullptr) {
+      SmallVector<Expr *, 4> Operands{Callee};
+      Operands.append(Args.begin(), Args.end());
+      return SemaRef.TokenInjection().substituteOperator(
+          LParenLoc, Operands, [&] {
+            return inherited::RebuildCallExpr(Callee, LParenLoc, Args,
+                                              RParenLoc, ExecConfig);
+          });
+    }
+    ExprResult RebuildCXXOperatorCallExpr(OverloadedOperatorKind Op,
+                                          SourceLocation OpLoc,
+                                          SourceLocation CalleeLoc,
+                                          bool RequiresADL,
+                                          const UnresolvedSetImpl &Functions,
+                                          Expr *First, Expr *Second) {
+      // x++ and x--: the second operand is the dummy 0.
+      bool PostIncDec = Second && (Op == OO_PlusPlus || Op == OO_MinusMinus);
+      Expr *Operands[] = {First, Second};
+      return SemaRef.TokenInjection().substituteOperator(
+          OpLoc, ArrayRef<Expr *>(Operands, Second && !PostIncDec ? 2 : 1),
+          [&] {
+            return inherited::RebuildCXXOperatorCallExpr(
+                Op, OpLoc, CalleeLoc, RequiresADL, Functions, First, Second);
+          });
+    }
+    ///@}
+
     void transformAttrs(Decl *Old, Decl *New) {
       SemaRef.InstantiateAttrs(TemplateArgs, Old, New);
     }
