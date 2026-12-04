@@ -1,0 +1,58 @@
+// Statement expressions in constant evaluation (T2-STMTEXPR): locals of a
+// statement expression outside a constexpr function, and destructors of its
+// variables (FIX-BC-STMTEXPR-DTOR: the bytecode interpreter did not run them
+// when the last statement is an expression). Results match the GCC fork.
+//
+// RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
+// RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-new-constant-interpreter -fti-splice-stress -fsyntax-only -verify %s
+// expected-no-diagnostics
+
+template<int N> struct I { static constexpr int value = N; };
+struct S { int id; constexpr S(int i) : id(i) {} constexpr ~S() {} };
+
+// Locals of a statement expression evaluated outside a constexpr function.
+void outside() {
+  static_assert(({ int n = 3; n * 2; }) == 6);
+  constexpr int c = ({ int n = 4; n + 1; });
+  static_assert(c == 5);
+  static_assert(I<({ int n = 3; n * 2; })>::value == 6);
+  static_assert(({ S s(2); s.id; }) == 2);
+  static_assert(({ 5; }) == 5);
+}
+constexpr int g() { return ({ int n = 3; n * 2; }); }
+static_assert(g() == 6);
+
+// Destructors of the statement expression variables run after the value is
+// computed, in reverse order, also on a jump out.
+struct D { int *p; constexpr ~D() { ++*p; } };
+constexpr int t1() { int n = 0; int v = ({ D d{&n}; 5; }); return n * 10 + v; }
+static_assert(t1() == 15);
+constexpr int t2() { int n = 0; int v = ({ D d{&n}; D e{&n}; n + 7; }); return n * 10 + v; }
+static_assert(t2() == 27);
+constexpr int t3(bool b) {
+  int n = 0;
+  for (int i = 0; i < 1; ++i) { int v = ({ D d{&n}; if (b) break; 5; }); n += v; }
+  return n;
+}
+static_assert(t3(true) == 1);
+static_assert(t3(false) == 6);
+
+// A class-type result: the temporary of the last expression is destroyed at
+// the end of the statement expression, and the result (a copy, returned by
+// value as in GCC) at the end of the enclosing full-expression: two
+// destructions. The locals do not destroy the result early (x == 1).
+struct R { int x; int *p; constexpr ~R() { *p += 100; } };
+constexpr int t4() {
+  int n = 0;
+  int v = ({ D d{&n}; R{n + 1, &n}; }).x;
+  return n * 10 + v;
+}
+static_assert(t4() == 2011);
+
+// Order: the destructor sees the value already computed.
+constexpr int t5() {
+  int n = 0;
+  int v = ({ D d{&n}; D e{&n}; n; });
+  return v * 10 + n;
+}
+static_assert(t5() == 2);

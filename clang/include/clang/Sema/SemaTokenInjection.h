@@ -39,6 +39,10 @@ class MultiLevelTemplateArgumentList;
 class NamedDecl;
 class Stmt;
 class CXXScopeSpec;
+class Decl;
+class Declarator;
+class LookupResult;
+class NamedDecl;
 class Expr;
 class IdentifierInfo;
 class Scope;
@@ -280,6 +284,43 @@ public:
                                               SourceRange Range);
   ///@}
 
+  /// \name The hiding marker (T2-HIDE, SemaTokenInjection.cpp)
+  /// \c new immediately before a declarator-id (\c auto \c new \c v \c =
+  /// \c f(v);) marks a variable, or one structured binding, of a block scope
+  /// of a function body. The marked declaration may redeclare a visible
+  /// variable of the same name (also one of the same scope) and hides it from
+  /// its point of declaration on; while its initializer is parsed, the name
+  /// still denotes the earlier variable. Both are distinct objects. A marked
+  /// declaration that hides nothing is an ordinary declaration.
+  ///@{
+
+  /// Diagnoses the hiding markers of \p D if \p D does not declare a
+  /// variable of a block scope of a function body, and drops them. Called for
+  /// every declarator (Sema::GetTypeForDeclarator), before any declaration is
+  /// built from it.
+  void checkHidingMarkers(Declarator &D);
+
+  /// Whether a marked declaration whose redeclaration lookup found
+  /// \p Previous (not yet filtered for the scope) hides a visible variable:
+  /// then the new declaration is entered into its scope only when its
+  /// initializer is complete (deferHidingDeclaration).
+  bool hidesVisibleVariable(const LookupResult &Previous) const;
+
+  /// Marks the declaration \p New, whose marker is at \p MarkerLoc, and
+  /// drops the variables of its own scope from \p Previous (filtered for the
+  /// scope), which it hides instead of redeclaring them.
+  void markHidingDeclaration(NamedDecl *New, SourceLocation MarkerLoc,
+                             LookupResult &Previous);
+
+  /// Adds \p New to the current context now and to the scope \p S when its
+  /// initializer is complete (finishHidingDeclaration).
+  void deferHidingDeclaration(NamedDecl *New, Scope *S);
+
+  /// The initializer of \p D is complete (Sema::FinalizeDeclaration): enters
+  /// \p D into its scope if it was deferred.
+  void finishHidingDeclaration(Decl *D);
+  ///@}
+
 private:
   /// The test-only builtins that parse tokens (SemaTokenInjectionTest.cpp).
   ExprResult CheckParseTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
@@ -306,6 +347,9 @@ private:
   InstantiationScope *InnermostInstantiation = nullptr;
   /// The bindings of non-type template parameters and their arguments.
   llvm::DenseMap<const NamedDecl *, TemplateArgument> BoundParameters;
+  /// Marked declarations whose initializer is being parsed, with the scope
+  /// they enter afterwards.
+  llvm::SmallDenseMap<NamedDecl *, Scope *, 4> PendingHiding;
 };
 
 } // namespace clang

@@ -6973,6 +6973,11 @@ void Parser::ParseDirectDeclarator(Declarator &D) {
       // the l_paren token.
     }
 
+    // -ftoken-injection: the hiding marker 'new' before the declarator-id
+    // (Sema checks where it may appear).
+    if (D.getCXXScopeSpec().isEmpty() && TokenInjection->atHidingMarker())
+      D.setHidingLoc(ConsumeToken());
+
     if (Tok.isOneOf(tok::identifier, tok::kw_operator, tok::annot_template_id,
                     tok::tilde)) {
       // We found something that indicates the start of an unqualified-id.
@@ -7270,12 +7275,14 @@ void Parser::ParseDecompositionDeclarator(Declarator &D) {
     DiagnoseAndSkipCXX11Attributes();
 
   // If this doesn't look like a structured binding, maybe it's a misplaced
-  // array declarator.
+  // array declarator. A hiding marker before the first name
+  // (-ftoken-injection) can only start a structured binding.
   if (!(Tok.isOneOf(tok::identifier, tok::ellipsis) &&
         NextToken().isOneOf(tok::comma, tok::r_square, tok::kw_alignas,
                             tok::identifier, tok::l_square, tok::ellipsis)) &&
       !(Tok.is(tok::r_square) &&
-        NextToken().isOneOf(tok::equal, tok::l_brace))) {
+        NextToken().isOneOf(tok::equal, tok::l_brace)) &&
+      !TokenInjection->atHidingMarker()) {
     PA.Revert();
     return ParseMisplacedBracketDeclarator(D);
   }
@@ -7322,6 +7329,12 @@ void Parser::ParseDecompositionDeclarator(Declarator &D) {
       ConsumeToken();
     }
 
+    // -ftoken-injection: the hiding marker before the name, after a pack's
+    // ellipsis.
+    SourceLocation HidingLoc;
+    if (TokenInjection->atHidingMarker())
+      HidingLoc = ConsumeToken();
+
     if (Tok.isNot(tok::identifier)) {
       Diag(Tok, diag::err_expected) << tok::identifier;
       break;
@@ -7345,7 +7358,7 @@ void Parser::ParseDecompositionDeclarator(Declarator &D) {
       MaybeParseCXX11Attributes(Attrs);
     }
 
-    Bindings.push_back({II, Loc, std::move(Attrs), EllipsisLoc});
+    Bindings.push_back({II, Loc, std::move(Attrs), EllipsisLoc, HidingLoc});
   }
 
   if (Tok.isNot(tok::r_square))

@@ -232,6 +232,16 @@ public:
   /// at \p OpLoc (ParseTokenSequence.cpp).
   ExprResult ParseTokenSequenceLiteral(SourceLocation OpLoc);
 
+  /// The hiding marker (T2-HIDE): under -ftoken-injection, 'new' followed
+  /// by an identifier where a declarator-id may follow marks that
+  /// declarator-id. The callers (the declarator parsers and their tentative
+  /// twin) consume it just before the declarator-id; whether a statement is a
+  /// declaration is decided as without the marker.
+  bool atHidingMarker() const {
+    return P.getLangOpts().TokenInjection && P.Tok.is(tok::kw_new) &&
+           P.NextToken().is(tok::identifier);
+  }
+
   /// The grammar positions of the macro-call splice sites. An expansion is
   /// spliced like a C macro everywhere (GCC); the position decides the ';'
   /// rule and what an erroneous call leaves behind.
