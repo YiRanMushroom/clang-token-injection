@@ -296,7 +296,10 @@ const CallExpr *TokenSequence::getWireCall(const Token &Tok) {
   if (!Tok.is(tok::annot_primary_expr) || !Tok.getAnnotationValue())
     return nullptr;
   const Expr *E = static_cast<const Expr *>(Tok.getAnnotationValue());
-  // The temporary of a class with a non-trivial destructor.
+  // The call as MetaSema::buildInvocation makes it: the cleanups and the
+  // temporary of a class with a non-trivial destructor around it.
+  if (const auto *EWC = dyn_cast<ExprWithCleanups>(E))
+    E = EWC->getSubExpr();
   if (const auto *BT = dyn_cast<CXXBindTemporaryExpr>(E))
     E = BT->getSubExpr();
   const auto *Call = dyn_cast<CallExpr>(E);

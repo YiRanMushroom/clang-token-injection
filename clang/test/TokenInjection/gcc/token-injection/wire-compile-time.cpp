@@ -1,5 +1,9 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/wire-compile-time.C by dg2lit.py
 // REQUIRES: cxx-stdlib
+// XFAIL: *
+// (bytecode interpreter: FIX-BC-NESTED-AGG-SSO, nested aggregate init with a
+// std::string member; FIX-BC-THROW-ARG-DTOR, an exception thrown in call
+// arguments destroys unconstructed parameters)
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // Wire types at compile time (token_injection_wire.hpp, <meta>):
