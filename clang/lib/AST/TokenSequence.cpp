@@ -492,7 +492,6 @@ static NumericLiteral analyzeNumericLiteral(const ASTContext &C,
   // u, l, ll, z and their combinations, in either order ([lex.icon]).
   static constexpr StringRef Standard[] = {"",    "u",   "l", "ul", "lu", "ll",
                                            "ull", "llu", "z", "uz", "zu"};
-
   if (!llvm::is_contained(Standard, StringRef(S)) || Suffix.contains("lL") ||
       Suffix.contains("Ll"))
     return L;
@@ -571,7 +570,8 @@ static bool printNumericLiteral(raw_ostream &OS, const ASTContext &C,
 
 /// A constant of type \p T as GCC prints it in a token: a floating value as
 /// a literal with its suffix (1.5e+0, 1.5e+0f16), a character as a character
-/// literal with its encoding prefix ('a', u8'b', L'c'), others as the value.
+/// literal with its encoding prefix ('a', u8'b', L'c'), others as the value
+/// (an enumeration value as its enumerator, also inside a class value).
 static void printConstant(raw_ostream &OS, const ASTContext &C, QualType T,
                           const APValue &V) {
   if (V.isFloat()) {
@@ -580,7 +580,7 @@ static void printConstant(raw_ostream &OS, const ASTContext &C, QualType T,
     return;
   }
   if (V.isInt() && T->isAnyCharacterType()) {
-    const auto *BT = C.getCanonicalType(T)->castAs<BuiltinType>();
+    const auto *BT = T->castAs<BuiltinType>();
     switch (BT->getKind()) {
     case BuiltinType::Char8:
       OS << "u8";
@@ -612,7 +612,9 @@ static void printConstant(raw_ostream &OS, const ASTContext &C, QualType T,
     OS << '\'';
     return;
   }
-  V.printPretty(OS, C, T);
+  PrintingPolicy Policy = C.getPrintingPolicy();
+  Policy.UseEnumeratorsInValues = true;
+  V.printPretty(OS, Policy, T, &C);
 }
 
 static void profileBound(llvm::FoldingSetNodeID &ID, const ConstantExpr *CE) {
