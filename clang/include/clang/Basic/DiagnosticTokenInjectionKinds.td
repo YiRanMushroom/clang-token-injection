@@ -289,8 +289,8 @@ def err_ti_macro_expr_ambiguous : Error<
 def err_ti_macro_expr_bad_arguments : Error<
   "the arguments of expression macro %0 are not expressions">;
 def err_ti_macro_expr_dependent : Error<
-  "the call of expression macro %0 depends on a template parameter; such "
-  "calls are not implemented yet">;
+  "the call of %select{expression|raw-token}1 macro %0 depends on a template "
+  "parameter; such calls are not implemented yet">;
 def err_ti_macro_reflect_ambiguous : Error<
   "%0 has more than one declaration; its reflection is ambiguous">;
 // Token sequence variables name! (T2-BRACKETLESS).

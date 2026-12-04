@@ -43,6 +43,14 @@
 // its expansion is parsed as one expression. A declaration is a candidate
 // only for its own call form (with or without a receiver).
 //
+// Explicit template arguments name<args>!(...) (T2-TMPLNAME, GCC M8 and
+// cp_raw_macro_template_id): the call is an expression macro call whose
+// overload resolution takes the arguments (deduction completes the rest, as
+// for any call), unless the name denotes raw-token macro templates and no
+// expression macros: then it calls the specialization of those templates
+// that the arguments name, every template argument given (template argument
+// deduction does not apply to raw-token macros).
+//
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/ASTContext.h"
@@ -115,6 +123,13 @@ static const TIMacroAttr *macroAttr(const NamedDecl *D) {
 }
 
 static bool isExpressionMacro(const NamedDecl *D) { return macroAttr(D); }
+
+/// Whether \p D is a function template whose specializations are raw-token
+/// macros.
+static bool isRawMacroTemplate(const NamedDecl *D) {
+  const auto *FTD = dyn_cast<FunctionTemplateDecl>(D->getUnderlyingDecl());
+  return FTD && isRawMacroFunction(FTD->getTemplatedDecl());
+}
 
 /// The lookup of the macro name: ordinary lookup, and for an unqualified name
 /// the "macros only" rule. Returns false if nothing usable was found (\p R
@@ -459,10 +474,12 @@ static Expr *receiverArgument(Sema &S, Scope *Sc, SourceLocation Loc,
 /// Selects the expression macro \p Name called with \p Args (after the
 /// object of \p Recv) among the functions \p R found and, if \p ADL, those
 /// argument-dependent lookup finds (GCC cp_macro_expr_select,
-/// cp_macro_filter_form). Returns the selected macro, or null after a
+/// cp_macro_filter_form), with the explicit template arguments
+/// \p TemplateArgs if not null. Returns the selected macro, or null after a
 /// diagnostic.
 static FunctionDecl *
 selectExpressionMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
+                      const TemplateArgumentListInfo *TemplateArgs,
                       const SemaTokenInjection::MacroReceiver *Recv,
                       ArrayRef<Expr *> Args) {
   SourceLocation Loc = R.getNameLoc();
@@ -497,7 +514,9 @@ selectExpressionMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
       Consider(D);
   }
   F.resolveKind();
-  if (F.empty() || !llvm::any_of(F, isExpressionMacro)) {
+  // With template arguments any functions found select (GCC: name<args>!
+  // is always an expression macro call); what they select must be a macro.
+  if (F.empty() || (!TemplateArgs && !llvm::any_of(F, isExpressionMacro))) {
     if (OtherForm)
       S.Diag(Loc, diag::err_ti_macro_expr_other_form)
           << Name.getAsString() << (Want == TIMacroAttr::PlainForm ? 0 : 1);
@@ -507,8 +526,12 @@ selectExpressionMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
   }
 
   OverloadCandidateSet CS(Loc, OverloadCandidateSet::CSK_Normal);
-  S.AddOverloadedCallCandidates(F, /*ExplicitTemplateArgs=*/nullptr, CallArgs,
-                                CS);
+  // (The overload machinery takes the arguments as modifiable.)
+  TemplateArgumentListInfo Explicit;
+  if (TemplateArgs)
+    Explicit = *TemplateArgs;
+  S.AddOverloadedCallCandidates(F, TemplateArgs ? &Explicit : nullptr,
+                                CallArgs, CS);
   OverloadCandidateSet::iterator Best;
   switch (CS.BestViableFunction(S, Loc, Best)) {
   case OR_Success:
@@ -535,6 +558,18 @@ selectExpressionMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
     return nullptr;
   }
   return FD;
+}
+
+bool SemaTokenInjection::canBeMacroTemplateName(Scope *Sc,
+                                                IdentifierInfo *Name,
+                                                SourceLocation NameLoc) {
+  LookupResult R(SemaRef, DeclarationNameInfo(Name, NameLoc),
+                 Sema::LookupOrdinaryName);
+  R.suppressDiagnostics();
+  if (!SemaRef.LookupName(R, Sc) || !R.isSingleResult())
+    return true;
+  NamedDecl *D = R.getFoundDecl()->getUnderlyingDecl();
+  return !isa<ValueDecl>(D) || isa<FunctionDecl, UnresolvedUsingValueDecl>(D);
 }
 
 SemaTokenInjection::MacroNameKind SemaTokenInjection::classifyMacroName(
@@ -579,7 +614,8 @@ const TokenSequence *SemaTokenInjection::ActOnSequenceVariable(
 
 SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name, SourceLocation NameLoc,
-    const MacroReceiver *Receiver, ArrayRef<Token> Args, bool Bracketless,
+    const TemplateArgumentListInfo *TemplateArgs, const MacroReceiver *Receiver,
+    ArrayRef<Token> Args, bool Bracketless,
     SourceRange Site, MacroArgumentParser ParseArguments) {
   Sema &S = SemaRef;
   // The call is evaluated once, by the first parse that reaches it, and its
@@ -607,7 +643,7 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     bool Found = lookupMacro(S, Sc, SS, R);
     // obj.name! where no raw-token macro is found: a static token_sequence
     // member of the class of the object.
-    if (Bracketless && Receiver && SS.isEmpty() &&
+    if (Bracketless && Receiver && SS.isEmpty() && !TemplateArgs &&
         S.getLangOpts().getMacroLookup() !=
             LangOptions::MacroLookupKind::Lexical &&
         !(Found && (llvm::any_of(R, isRawMacroFunction) ||
@@ -637,15 +673,75 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     }
   }
 
+  // name<args>! where the name denotes no template is an error before the
+  // arguments are parsed (GCC: the template-id of a non-template function
+  // is not followed by '(').
+  if (TemplateArgs && !ADLOnly && llvm::none_of(R, [](NamedDecl *D) {
+        return isa<FunctionTemplateDecl>(D->getUnderlyingDecl());
+      })) {
+    R.suppressDiagnostics();
+    Diag(NameLoc, diag::err_non_template_in_template_id)
+        << Name
+        << SourceRange(TemplateArgs->getLAngleLoc(),
+                       TemplateArgs->getRAngleLoc());
+    Diag((*R.begin())->getLocation(),
+         diag::note_non_template_in_template_id_found);
+    return {};
+  }
+
+  // name<args>! of raw-token macro templates: the templates whose template
+  // parameters the arguments give all (defaulted ones and packs may be left
+  // out), called with the arguments (GCC cp_raw_macro_template_id).
+  bool RawTemplate = TemplateArgs && !ADLOnly &&
+                     !llvm::any_of(R, isExpressionMacro) &&
+                     llvm::any_of(R, isRawMacroTemplate);
+  if (RawTemplate) {
+    R.suppressDiagnostics();
+    if (llvm::any_of(TemplateArgs->arguments(),
+                     [](const TemplateArgumentLoc &A) {
+                       return A.getArgument().isInstantiationDependent();
+                     })) {
+      Diag(NameLoc, diag::err_ti_macro_expr_dependent) << Name << 1;
+      return {};
+    }
+    LookupResult Given(S, R.getLookupNameInfo(), Sema::LookupOrdinaryName);
+    Given.suppressDiagnostics();
+    FunctionTemplateDecl *First = nullptr;
+    for (NamedDecl *D : R) {
+      if (!isRawMacroTemplate(D))
+        continue;
+      auto *FTD = cast<FunctionTemplateDecl>(D->getUnderlyingDecl());
+      if (!First)
+        First = FTD;
+      if (TemplateArgs->size() >=
+          FTD->getTemplateParameters()->getMinRequiredArguments())
+        Given.addDecl(D);
+    }
+    if (Given.empty()) {
+      Diag(NameLoc, diag::err_template_arg_list_different_arity)
+          << /*too few*/ 0
+          << (int)S.getTemplateNameKindForDiagnostics(TemplateName(First))
+          << First;
+      Diag(First->getLocation(), diag::note_template_decl_here);
+      return {};
+    }
+    R.clear();
+    for (NamedDecl *D : Given)
+      R.addDecl(D);
+    R.resolveKind();
+  }
+
   // Expression macros: parse the arguments, select a declaration, and call
-  // its implementation instead, as a raw-token macro.
+  // its implementation instead, as a raw-token macro. name<args>! is one
+  // unless it names raw-token macro templates (GCC M8).
   bool IsExpression =
-      ADLOnly || (llvm::any_of(R, isExpressionMacro) &&
-                  !(FromFriends && llvm::any_of(R, isRawMacroFunction)));
+      ADLOnly || (TemplateArgs && !RawTemplate) ||
+      (llvm::any_of(R, isExpressionMacro) &&
+       !(FromFriends && llvm::any_of(R, isRawMacroFunction)));
   if (IsExpression) {
     R.suppressDiagnostics();
     if (Receiver && !Receiver->Object) {
-      Diag(NameLoc, diag::err_ti_macro_expr_dependent) << Name;
+      Diag(NameLoc, diag::err_ti_macro_expr_dependent) << Name << 0;
       return {};
     }
     SmallVector<Expr *, 4> ArgExprs;
@@ -669,14 +765,14 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
         })) {
       if (llvm::none_of(ArgExprs,
                         [](const Expr *E) { return E->containsErrors(); }))
-        Diag(NameLoc, diag::err_ti_macro_expr_dependent) << Name;
+        Diag(NameLoc, diag::err_ti_macro_expr_dependent) << Name << 0;
       return {};
     }
     bool ADL = !FromFriends && SS.isEmpty() &&
                S.getLangOpts().getMacroLookup() !=
                    LangOptions::MacroLookupKind::Lexical;
-    FunctionDecl *Macro =
-        selectExpressionMacro(S, Sc, R, ADL, Receiver, ArgExprs);
+    FunctionDecl *Macro = selectExpressionMacro(S, Sc, R, ADL, TemplateArgs,
+                                                Receiver, ArgExprs);
     if (!Macro)
       return {};
     FunctionDecl *Impl = getMacroImplementation(Macro);
@@ -690,7 +786,7 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   }
 
   const TokenSequence *Expansion = callMacro(
-      Sc, R, *CallSS, Name, NameLoc,
+      Sc, R, *CallSS, Name, NameLoc, RawTemplate ? TemplateArgs : nullptr,
       Receiver ? Receiver->Tokens : ArrayRef<Token>(),
       Receiver && Receiver->IsArrow, Args, Site,
       IsExpression ? "macro:expr"
@@ -701,7 +797,8 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
 
 const TokenSequence *SemaTokenInjection::callMacro(
     Scope *Sc, LookupResult &R, CXXScopeSpec &CallSS, DeclarationName Name,
-    SourceLocation NameLoc, ArrayRef<Token> ReceiverTokens, bool IsArrow,
+    SourceLocation NameLoc, const TemplateArgumentListInfo *TemplateArgs,
+    ArrayRef<Token> ReceiverTokens, bool IsArrow,
     ArrayRef<Token> Args, SourceRange Site, StringRef DumpKind) {
   Sema &S = SemaRef;
   // The call is a constant expression of its own wherever it is written
@@ -721,7 +818,10 @@ const TokenSequence *SemaTokenInjection::callMacro(
   ExprResult Fn =
       First->getDeclContext()->isRecord()
           ? S.BuildPossibleImplicitMemberExpr(CallSS, SourceLocation(), R,
-                                              /*TemplateArgs=*/nullptr, Sc)
+                                              TemplateArgs, Sc)
+      : TemplateArgs
+          ? S.BuildTemplateIdExpr(CallSS, SourceLocation(), R,
+                                  /*RequiresADL=*/false, TemplateArgs)
           : S.BuildDeclarationNameExpr(CallSS, R, /*NeedsADL=*/false);
   if (Fn.isInvalid())
     return nullptr;
@@ -769,7 +869,8 @@ const TokenSequence *SemaTokenInjection::ActOnOperatorMacro(
   R.addDecl(Impl);
   R.resolveKind();
   CXXScopeSpec NoSS;
-  return callMacro(Sc, R, NoSS, Macro->getDeclName(), OpLoc, Receiver,
+  return callMacro(Sc, R, NoSS, Macro->getDeclName(), OpLoc,
+                   /*TemplateArgs=*/nullptr, Receiver,
                    /*IsArrow=*/false, Args, Site, "macro:operator");
 }
 
