@@ -87,6 +87,10 @@ TokenInjectionDump *EffectJournal::getInjectionDump() {
   return S.TokenInjection().getInjectionDump();
 }
 
+TokenInjectionDump *EffectJournal::getClassFinalDump() {
+  return S.TokenInjection().getClassFinalDump();
+}
+
 std::optional<int64_t> EffectJournal::macroCallQuery(int64_t Op) {
   assert(Op == 0 && "unknown macro query");
   std::optional<bool> Arrow = S.TokenInjection().getMacroReceiverIsArrow();

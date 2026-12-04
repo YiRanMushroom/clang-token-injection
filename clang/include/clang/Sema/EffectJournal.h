@@ -151,6 +151,7 @@ public:
                               NativeReflectionQueries &Queries) override;
   bool requireNativeLibrary(StringRef Name, SourceLocation Loc) override;
   TokenInjectionDump *getInjectionDump() override;
+  TokenInjectionDump *getClassFinalDump() override;
 
   uint64_t testCount(int64_t Key) override;
   bool testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,

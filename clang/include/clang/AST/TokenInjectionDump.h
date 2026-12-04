@@ -20,7 +20,11 @@
 ///   tokens are parsed is one level deeper than the event that made them,
 ///   what the evaluation of a macro does one level deeper than the macro's
 ///   record (which follows it, carrying the expansion);
-/// - the final class definitions (-fdump-lang-class-final[=<file>]).
+/// - the final class definitions (-fdump-lang-class-final[=<file>]): every
+///   class that metaprogramming changed, printed when it is complete
+///   (printClass), from the member-declarations the parser recorded
+///   (noteMember) and the edits the builtins noted (noteReplaced,
+///   noteBaseAdded, noteAnnotationsChanged).
 ///
 /// Each file starts with the line ";; -fdump-lang-<name>, format 1". Every
 /// hook tests for the dump object first: with the dumps off nothing runs.
@@ -31,6 +35,7 @@
 #define LLVM_CLANG_AST_TOKENINJECTIONDUMP_H
 
 #include "clang/Basic/SourceLocation.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include <memory>
@@ -43,8 +48,12 @@ class raw_ostream;
 namespace clang {
 
 class ASTContext;
+class CXXRecordDecl;
 class Decl;
+class Expr;
 class FunctionDecl;
+class QualType;
+class Token;
 class TokenSequence;
 
 class TokenInjectionDump {
@@ -93,6 +102,70 @@ public:
 
   ///@}
 
+  /// \name The final class definitions
+  ///@{
+
+  /// Who made an injected token sequence that is parsed, and where (GCC
+  /// injected_buffer::dump_by and site): the macro, the decorator or hook
+  /// whose result or queue_injection added it, the caller of
+  /// queue_injection or immediate_injection; the macro call, the decorator,
+  /// the call of queue_injection.
+  struct Origin {
+    std::string Who;
+    SourceLocation Where;
+  };
+
+  /// What \p Who did at \p Site (a macro call, a call of queue_injection or
+  /// immediate_injection) is parsed from tokens relocated to \p Site; for a
+  /// queue_injection, \p Decorated is the declaration whose decorator or
+  /// hook was running (null: a consteval block).
+  void noteInjectionBy(SourceLocation Site, llvm::StringRef Who,
+                       const Decl *Decorated);
+
+  /// While it lives, the operations of the decorator or hook \p Callable
+  /// that ran on \p Decorated are applied: what they add was added by it at
+  /// \p Loc (GCC parses what a decorator queued at the decorator, too).
+  /// Nothing if \p Dump is null.
+  class OriginScope {
+  public:
+    OriginScope(TokenInjectionDump *Dump, const Decl *Decorated,
+                const Expr *Callable, SourceLocation Loc);
+    ~OriginScope();
+    OriginScope(const OriginScope &) = delete;
+    OriginScope &operator=(const OriginScope &) = delete;
+
+  private:
+    TokenInjectionDump *Dump;
+  };
+
+  /// The origin of injected tokens relocated to \p Site by an expansion of
+  /// kind \p MacroCall (a macro) or not (an injection).
+  Origin originOf(SourceLocation Site, bool MacroCall) const;
+
+  /// The parser read a member-declaration of \p Class that declared
+  /// \p Decls, from the tokens \p Toks (as written, decorators left out);
+  /// \p Added is its origin if metafunctions added it, \p Tag its content
+  /// tag if it has one (SemaAddedMembers.cpp).
+  void noteMember(const CXXRecordDecl *Class, llvm::ArrayRef<Decl *> Decls,
+                  llvm::ArrayRef<Token> Toks, const Origin *Added,
+                  llvm::StringRef Tag);
+  /// set_body (\p Body) or set_initializer gave \p D the tokens \p Toks:
+  /// \p Who at \p Where.
+  void noteReplaced(const Decl *D, bool Body, const TokenSequence *Toks,
+                    llvm::StringRef Who, SourceLocation Where);
+  /// add_base gave \p Class the base \p Base: \p Who at \p Where.
+  void noteBaseAdded(const CXXRecordDecl *Class, const QualType &Base,
+                     llvm::StringRef Who, SourceLocation Where);
+  /// annotate or remove changed the annotations of \p D.
+  void noteAnnotationsChanged(const Decl *D);
+  /// \p Class is complete: its definition, if metaprogramming changed it.
+  void printClass(const CXXRecordDecl *Class);
+
+  /// The name of the decorator or metafunction \p Callable names.
+  static std::string calleeName(const Expr *Callable);
+
+  ///@}
+
 private:
   TokenInjectionDump(ASTContext &C, std::unique_ptr<llvm::raw_ostream> Owned,
                      llvm::raw_ostream *OS);
@@ -110,6 +183,39 @@ private:
   unsigned Records = 0;
   /// The levels of the running evaluations, innermost last.
   llvm::SmallVector<unsigned, 4> Evaluations;
+
+  /// The final class definitions.
+  struct MemberRecord;
+  struct ClassRecord;
+  struct DeclEdits;
+  struct QueuedBy {
+    std::string Who;
+    const Decl *Decorated;
+  };
+  struct ScopeOrigin {
+    Origin O;
+    const Decl *Decorated;
+  };
+  /// The member-declarations of each class being defined, by class.
+  llvm::DenseMap<const CXXRecordDecl *, std::unique_ptr<ClassRecord>>
+      Classes;
+  /// What the builtins did to declarations (canonical, a template by its
+  /// templated declaration).
+  llvm::DenseMap<const Decl *, std::unique_ptr<DeclEdits>> Edits;
+  /// noteInjectionBy, by site.
+  llvm::DenseMap<SourceLocation, QueuedBy> InjectionsBy;
+  /// The OriginScopes, innermost last.
+  llvm::SmallVector<ScopeOrigin, 2> Scopes;
+
+  /// The text of the member \p D, from its record \p R (if any).
+  void printMember(llvm::raw_ostream &Out, const MemberRecord *R,
+                   const Decl *D);
+  /// "<file>:<line>" of \p Loc.
+  std::string where(SourceLocation Loc) const;
+  /// \p D as the key of Edits and of the records.
+  static const Decl *key(const Decl *D);
+  const DeclEdits *editsOf(const Decl *D) const;
+  DeclEdits &edits(const Decl *D);
 };
 
 } // namespace clang

@@ -824,6 +824,8 @@ void TokenInjectionParser::shapeEntityTokens(ArrayRef<Token> In,
     Out.push_back(makeToken(P.PP, tok::l_splice, Loc));
     Out.push_back(Tok);
     Out.push_back(makeToken(P.PP, tok::r_splice, Loc));
+    // Printed as written: '[: r :]' (-fdump-lang-class-final).
+    Out.back().setFlag(Token::LeadingSpace);
   }
 }
 
