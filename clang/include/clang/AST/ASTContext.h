@@ -1302,6 +1302,11 @@ public:
   void addOverriddenMethod(const CXXMethodDecl *Method,
                            const CXXMethodDecl *Overridden);
 
+  /// Forget that \p Method overrides \p Overridden (an edit of a class
+  /// being defined that is undone: a base added by token injection).
+  void removeOverriddenMethod(const CXXMethodDecl *Method,
+                              const CXXMethodDecl *Overridden);
+
   /// Return C++ or ObjC overridden methods for the given \p Method.
   ///
   /// An ObjC method is considered to override any method in the class's

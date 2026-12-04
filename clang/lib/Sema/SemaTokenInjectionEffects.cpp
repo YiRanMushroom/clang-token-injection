@@ -272,8 +272,11 @@ public:
     // As for added members: a class completed during the evaluation keeps
     // its base.
     if (S.OpenEntity().getOpenClass(RD))
-      S.OpenEntity().removeLastBase(RD, Saved);
+      S.OpenEntity().removeLastBase(RD, Saved, Overrides);
   }
+
+  /// The overrides of the base's virtual functions that adding it recorded.
+  SemaOpenEntity::OverridePairs Overrides;
 
 private:
   CXXRecordDecl *RD;
@@ -299,7 +302,7 @@ EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
   unsigned Before = RD->getNumBases();
   auto Entry = std::make_unique<AddedBase>(RD);
   bool OK = S.OpenEntity().appendBase(*OC, Base, Access, Virtual, Init,
-                                      InitSite, Site);
+                                      InitSite, Site, Entry->Overrides);
   // Appended (also when the bases were then found invalid): undone with the
   // evaluation.
   if (RD->getNumBases() != Before)

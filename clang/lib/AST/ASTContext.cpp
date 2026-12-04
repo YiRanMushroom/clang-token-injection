@@ -1686,6 +1686,22 @@ void ASTContext::addOverriddenMethod(const CXXMethodDecl *Method,
   OverriddenMethods[Method].push_back(Overridden);
 }
 
+void ASTContext::removeOverriddenMethod(const CXXMethodDecl *Method,
+                                        const CXXMethodDecl *Overridden) {
+  assert(Method->isCanonicalDecl() && Overridden->isCanonicalDecl());
+  auto Pos = OverriddenMethods.find(Method);
+  if (Pos == OverriddenMethods.end())
+    return;
+  CXXMethodVector &V = Pos->second;
+  for (auto I = V.begin(); I != V.end(); ++I)
+    if (*I == Overridden) {
+      V.erase(I);
+      break;
+    }
+  if (V.empty())
+    OverriddenMethods.erase(Pos);
+}
+
 void ASTContext::getOverriddenMethods(
                       const NamedDecl *D,
                       SmallVectorImpl<const NamedDecl *> &Overridden) const {
