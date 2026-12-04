@@ -176,8 +176,12 @@ public:
     if (auto *If = dyn_cast<IfStmt>(S)) {
       if (If->isConsteval())
         return stmt(If->isNegatedConsteval() ? If->getThen() : If->getElse());
+      // Only the substatement that is not discarded (both of them while the
+      // condition is value-dependent).
       if (If->isConstexpr()) {
         stmt(If->getInit());
+        if (std::optional<Stmt *> Case = If->getNondiscardedCase(Ctx))
+          return stmt(*Case);
         stmt(If->getThen());
         stmt(If->getElse());
         return;
@@ -266,7 +270,10 @@ static void resolveLeaves(Sema &S,
     return SM.isBeforeInTranslationUnit(A->getBeginLoc(), B->getBeginLoc());
   });
 
-  if (escalatesInContext(S, Rec)) {
+  // An expression of a discarded statement is never evaluated: it neither
+  // escalates nor is ill-formed, but a variable declared there is (GCC).
+  bool Discarded = Rec.isDiscardedStatementContext();
+  if (!Discarded && escalatesInContext(S, Rec)) {
     // The reason is found again by noteConstevalOnlyEscalationReason.
     S.MarkExpressionAsImmediateEscalating(Leaves.front());
     return;
@@ -279,6 +286,8 @@ static void resolveLeaves(Sema &S,
     noteLeaf(S, Leaves.front());
     return;
   }
+  if (Discarded)
+    return;
   for (Expr *E : Leaves) {
     S.Diag(E->getExprLoc(),
            diag::err_consteval_only_value_outside_immediate_context)
