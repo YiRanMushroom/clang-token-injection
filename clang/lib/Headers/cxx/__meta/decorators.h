@@ -137,6 +137,15 @@ consteval void set_body(info __f, token_sequence __body) {
   __builtin_ti_edit(4, __f, __body.__info());
 }
 
+/// For the variable or non-static data member __v, whose own decorators are
+/// running and whose initializer is not parsed yet: __init is its
+/// initializer ('= e', a braced-init-list or, for a variable not declared in
+/// a class, '( e )'), parsed where the written one would have been; the empty
+/// sequence removes the written one.
+consteval void set_initializer(info __v, token_sequence __init) {
+  __builtin_ti_edit(5, __v, __init.__info());
+}
+
 #if defined(__cpp_impl_metaclass)
 /// The declaration of the decorated entity \p __r as written after its
 /// decorators: while its decorators run, what has been parsed (a class

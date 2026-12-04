@@ -266,7 +266,7 @@ bool MetaSemaImpl::isOpenEntity(const Decl *D) {
 }
 
 const TokenSequence *MetaSemaImpl::getSetBody(const FunctionDecl *FD) {
-  const SemaDecorator::SetBody *B =
+  const SemaDecorator::GivenCode *B =
       S.TokenInjection().decorators().getSetBody(FD);
   return B ? B->Tokens : nullptr;
 }

@@ -49,6 +49,12 @@ def note_ti_set_body_here : Note<"body given by 'set_body' here">;
 def note_ti_set_body_bad_start : Note<
   "the body given to 'set_body' must begin with '{', 'try' or, for a "
   "constructor, ':'">;
+def note_ti_set_initializer_bad_entity : Note<
+  "'set_initializer' applies to a variable, a non-static data member or a "
+  "function parameter">;
+def note_ti_set_initializer_bad_start : Note<
+  "the initializer given to 'set_initializer' must begin with '='"
+  "%select{, '('|}0 or '{'">;
 def note_ti_self_edit_not_own : Note<
   "'%0' can change only the declaration being decorated, while its "
   "decorators run">;
@@ -110,8 +116,8 @@ def err_ti_injected_module_decl : Error<
 // kind is SrcMgr::ExpansionKind minus one).
 def note_ti_expansion : Note<
   "%select{in expansion of macro '%1'|in token sequence injected here|"
-  "in code queued by at_runtime here|in function body set by set_body here|"
-  "in initializer set by set_initializer here}0">;
+  "in code queued by at_runtime here|in body set here by set_body|"
+  "in initializer set here by set_initializer}0">;
 
 // Source locations of injected tokens.
 def warn_ti_injection_locations_exhausted : Warning<

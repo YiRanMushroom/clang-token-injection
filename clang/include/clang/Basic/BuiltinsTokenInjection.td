@@ -216,6 +216,13 @@ def TITokenReflectionQuery : TokenInjectionBuiltin<"token_reflection_query",
 //                 (beginning with '{', 'try' or ':'), parsed in place of the
 //                 written one (SemaDecorator::setBody). Returns the null
 //                 reflection.
+//    5 (v, s)     set_initializer(v, s): the variable or non-static data
+//                 member v, whose own decorators are running and whose
+//                 initializer is not parsed, gets the initializer s (empty:
+//                 none; else beginning with '=', '{' or, outside a class,
+//                 '('), parsed in place of the written one
+//                 (SemaDecorator::setInitializer). Returns the null
+//                 reflection.
 //===----------------------------------------------------------------------===//
 def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
                                    [NoThrow, CustomTypeChecking]>;
