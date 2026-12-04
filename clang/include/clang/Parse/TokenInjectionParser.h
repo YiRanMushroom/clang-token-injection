@@ -79,6 +79,18 @@ public:
                       Parser::ParsedStmtContext StmtCtx,
                       ArrayRef<LabelDecl *> PrecedingLabels, StmtResult &Res);
 
+  /// The start of a statement directly in a compound statement (the loop of
+  /// ParseCompoundStatementBody; \p InStmtExpr: the body of a statement
+  /// expression). In a block of a templated function, a statement that
+  /// contains a macro call written with '!' (outside of a nested block)
+  /// starts a deferred region (T3-DEPMAC, GCC rule R1 of "Macros in
+  /// templates round 3"): its tokens and those that follow, up to the '}'
+  /// that closes the block, are consumed and become an InjectedTokensStmt
+  /// with these fixed tokens, appended to \p Stmts, which is parsed for each
+  /// instantiation with the template arguments known (ParseMacroCall.cpp).
+  /// Returns true then; the current token is the '}'.
+  bool onBlockStatementStart(Parser::StmtVector &Stmts, bool InStmtExpr);
+
   /// The start of a namespace-scope declaration (ParseExternalDeclaration).
   bool onDeclarationStart(Parser::DeclGroupPtrTy &Result);
 
@@ -628,6 +640,10 @@ private:
   /// (GCC). False if they cannot be found (ParseMacroCall.cpp).
   bool getReceiverTokens(SourceLocation Start, SourceLocation Op,
                          SmallVectorImpl<Token> &Out) const;
+  /// The entity token of the logged injected tokens at the location of
+  /// \p Tok, a token the parser reads, if there is one: \p Tok is then part
+  /// of its materialization (materializeBoundTokens) (ParseMacroCall.cpp).
+  const Token *findInjectedEntityToken(const Token &Tok) const;
 
   /// trySpliceReceiverCall() after its quick test.
   bool spliceReceiverCall(ExprResult &LHS);
@@ -819,6 +835,23 @@ private:
   /// injects at instantiation (T3-INST).
   Decl *PlaceholderBlock = nullptr;
   InjectionSite PlaceholderSite;
+  /// \name Deferred regions (T3-DEPMAC)
+  ///@{
+  /// Where the statement at the current token stands relative to the next
+  /// macro call of its block (scanRegionStart).
+  enum class RegionScan {
+    /// No macro call up to the end of the block.
+    None,
+    /// The statement contains a call outside of a nested block.
+    ThisStatement,
+    /// The next call is in a nested block or in a later statement.
+    Later,
+  };
+  RegionScan scanRegionStart();
+  /// The closing brace of the last block scanned without a macro call: the
+  /// statements before it need no scan.
+  SourceLocation NoMacroCallsUntil;
+  ///@}
 };
 
 } // namespace clang
