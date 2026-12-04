@@ -96,6 +96,10 @@ public:
         0x2000, // This token is at the start of a physical line.
     IsDigraph = 0x4000, // This punctuator was spelled as a digraph
                         // (<: :> <% %> %: %:%:).
+    SpliceOperand = 0x8000, // Token injection: the reflection that
+                            // materializing an entity token put between
+                            // '[:' and ':]'; materialized again (a nested
+                            // literal re-injected), it stays the operand.
   };
 
   tok::TokenKind getKind() const { return Kind; }
@@ -373,6 +377,10 @@ public:
 
   /// Return true if this punctuator was spelled as a digraph.
   bool isDigraph() const { return getFlag(IsDigraph); }
+
+  /// Return true if this is the operand of a splice made from an entity token
+  /// of token injection (it is not an entity token itself).
+  bool isSpliceOperand() const { return getFlag(SpliceOperand); }
 };
 
 /// Information about the conditional stack (\#if directives)
