@@ -300,10 +300,14 @@ static void printBindings(raw_ostream &OS, const TemplateParameterList *Params,
 static void printFunctionSignature(raw_ostream &OS, const Decl *D,
                                    const PrintingPolicy &Policy) {
   // The reflected function (a member of a class template specialization
-  // carries that specialization's bindings) and its pattern.
+  // carries that specialization's bindings) and its pattern. A function
+  // template may be reflected by its templated declaration.
   const FunctionDecl *FD;
   const FunctionDecl *Pattern;
-  if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D)) {
+  const auto *FTD = dyn_cast<FunctionTemplateDecl>(D);
+  if (!FTD)
+    FTD = cast<FunctionDecl>(D)->getDescribedFunctionTemplate();
+  if (FTD) {
     FD = FTD->getTemplatedDecl();
     while (const FunctionTemplateDecl *From =
                FTD->getInstantiatedFromMemberTemplate())
