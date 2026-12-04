@@ -258,8 +258,8 @@ static_assert(fails(^^nolookup, "invoke: lookup: ns::nope: 'nope' not found"));
 static_assert(ns::probe() == ^^{ 3 });
 static_assert(native_call(^^current, ^^{ \(^^ns::S) }) == ^^{ 2 });
 
-// std::source_location: "file:line:column" (struct S is at line 17).
-static_assert(native_call(^^where, ^^{ \(^^ns::S) }) == ^^{ main.cpp 17 8 });
+// std::source_location: "file:line:column" (struct S is at line 18).
+static_assert(native_call(^^where, ^^{ \(^^ns::S) }) == ^^{ main.cpp 18 8 });
 
 // An array argument, at namespace scope.
 template <class T, int N> struct Tpl {};
