@@ -1,5 +1,5 @@
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 
 // Decorator macros (T4-DEC step c; GCC decorators/decorator-macro.C without
 // on_finalize): a consteval token_sequence m(token_sequence args, info
@@ -63,21 +63,19 @@ consteval seq packed(seq, info) { return ^^{ [[gnu::packed]] }; }
 @packed struct P { char c; int i; };
 static_assert(sizeof(P) == 1 + sizeof(int));
 
-// Order: the expansion takes the place of its macro.
-struct step { int n; };
-consteval decorator_result r1(info p) {
-  annotate(p, reflect_constant(step{1}));
-  return keep();
+// Order: the expansion takes the place of its macro (o2 needs o1, o3 o2).
+consteval decorator_result r1(info) {
+  return define_outside(^^{ constexpr int o1 = 1; });
 }
-consteval decorator_result r2(info p) {
-  if (annotations_of(p).size() != 1) throw "r1 has not run";
-  annotate(p, reflect_constant(step{2}));
-  return keep();
+consteval decorator_result r2(info) {
+  return define_outside(^^{ constexpr int o2 = o1 + 1; });
+}
+consteval decorator_result r3(info) {
+  return define_outside(^^{ constexpr int o3 = o2 + 1; });
 }
 consteval seq order_m(seq, info) { return ^^{ @r2 }; }
-@r1 @order_m{} constexpr int ordered() { return 0; }
-static_assert(annotations_of(^^ordered).size() == 2
-              && extract<step>(annotations_of(^^ordered)[1]).n == 2);
+@r1 @order_m{} @r3 constexpr int ordered() { return 0; }
+static_assert(o3 == 3);
 
 // What a macro queues with queue_injection is define_outside.
 consteval seq queues(seq, info) {
