@@ -485,6 +485,70 @@ static bool evaluateTokenize(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   return true;
 }
 
+/// 14 (s, kind, msg...): error_at, warning_at, note_at (kind 0, 1, 2), as the
+/// GCC implementation: the diagnostic at the first token of s where that token
+/// was written in a source file (a token of a ^^{ } literal or of a macro
+/// argument), otherwise (an empty sequence, tokens made by tokenize, id, a
+/// value token) at the evaluation. Reported only by an evaluation that
+/// reports its diagnostics; error_at makes the program ill-formed and the
+/// evaluation goes on, so that several errors can be reported.
+static bool evaluateDiagAt(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                           APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  const TokenSequence *S;
+  if (!getSequence(Ctx, Args[1], S))
+    return false;
+  int64_t Kind = Args[2].getInt().getSExtValue();
+  if (Kind < 0 || Kind > 2)
+    return failBadOperation(Ctx, Args[0].getInt().getSExtValue());
+  std::string Msg;
+  bool FirstIsString;
+  if (!concatPieces(Ctx, Args, 3, Msg, FirstIsString))
+    return false;
+
+  SourceLocation Loc;
+  switch (Ctx.getRecoverableErrorMode(Loc)) {
+  case MetaContext::RecoverableErrorMode::Report:
+    break;
+  case MetaContext::RecoverableErrorMode::Silent:
+    Result = APValue(ReflectionValue());
+    return true;
+  case MetaContext::RecoverableErrorMode::Fail:
+    // An evaluation that does not report: an error ends it (the one that
+    // reports follows), a warning or note is dropped.
+    if (Kind == 0) {
+      Ctx.failHard(diag::note_ti_meta_diag_at) << Msg;
+      return false;
+    }
+    Result = APValue(ReflectionValue());
+    return true;
+  }
+
+  const SourceManager &SM = C.getSourceManager();
+  if (!S->empty()) {
+    SourceLocation TokLoc = S->tokens().front().getLocation();
+    if (TokLoc.isValid() &&
+        SM.getFileEntryRefForID(SM.getFileID(SM.getSpellingLoc(TokLoc))))
+      Loc = TokLoc;
+  }
+  DiagnosticsEngine &Diags = C.getDiagnostics();
+  switch (Kind) {
+  case 0:
+    Diags.Report(Loc, diag::err_ti_meta_diag_at) << Msg;
+    break;
+  case 1:
+    Diags.Report(Loc, diag::warn_ti_meta_diag_at) << Msg;
+    break;
+  default:
+    // A note of its own, not one trailing an ignored diagnostic.
+    Diags.setLastDiagnosticIgnored(false);
+    Diags.Report(Loc, diag::note_ti_meta_diag_at) << Msg;
+    break;
+  }
+  Result = APValue(ReflectionValue());
+  return true;
+}
+
 static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                              APValue &Result) {
   ASTContext &C = Ctx.getASTContext();
@@ -581,6 +645,8 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
           C, CE->getType().getUnqualifiedType(), CE->getAPValueResult()));
     return true;
   }
+  case 14:
+    return evaluateDiagAt(Ctx, Args, Result);
   default:
     return failBadOperation(Ctx, Op);
   }

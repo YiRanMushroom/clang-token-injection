@@ -52,7 +52,11 @@ class TokenInjectionBuiltin<string name, string prototype,
 //   11 (t)                  entity_of: the reflection of an entity token
 //   12 (t)                  constant_of: the value of a value token, as
 //                           reflect_constant gives it
-//   13...                   reserved (native calls, NAT-CALL)
+//   13                      reserved (native calls, NAT-CALL)
+//   14 (s, kind, msg...)    error_at (kind 0), warning_at (1), note_at (2):
+//                           the diagnostic msg (a string as pointer and
+//                           length) at the first token of s; the null
+//                           reflection
 def TITokenSeq : TokenInjectionBuiltin<"token_seq", "std::meta::info(...)",
                                        [NoThrow, CustomTypeChecking]>;
 
