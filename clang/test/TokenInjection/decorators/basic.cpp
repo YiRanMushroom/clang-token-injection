@@ -1,4 +1,6 @@
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fdecorators -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s
+// expected-no-diagnostics
 
 // Decorators '@d declaration' (T4-DEC): d(^^entity) runs on the real entity
 // while it is open and returns a std::meta::decorator_result whose operations
