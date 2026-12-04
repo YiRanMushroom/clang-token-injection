@@ -570,7 +570,8 @@ static bool isKnown(const Expr *E, bool Expands, UnsignedOrNone PackIndex,
   return C.Known;
 }
 
-bool SemaTokenInjection::withKnownArguments(llvm::function_ref<bool()> Subst) {
+bool SemaTokenInjection::withKnownArguments(llvm::function_ref<bool()> Subst,
+                                            bool Evaluated) {
   Sema &SR = SemaRef;
   TemplateCodeParse *T = InnermostTemplateCode;
   Sema::ContextRAII AtInstantiation(SR, T->Instantiation,
@@ -578,7 +579,8 @@ bool SemaTokenInjection::withKnownArguments(llvm::function_ref<bool()> Subst) {
   QualType SavedThis = std::exchange(SR.CXXThisTypeOverride, T->ThisType);
   Sema::ArgPackSubstIndexRAII Element(SR, T->PackIndex);
   EnterExpressionEvaluationContext Unevaluated(
-      SR, Sema::ExpressionEvaluationContext::Unevaluated);
+      SR, Evaluated ? Sema::ExpressionEvaluationContext::PotentiallyEvaluated
+                    : Sema::ExpressionEvaluationContext::Unevaluated);
   Sema::SFINAETrap Trap(SR);
   bool Done = Subst() && !Trap.hasErrorOccurred();
   SR.CXXThisTypeOverride = SavedThis;
@@ -600,7 +602,8 @@ Expr *SemaTokenInjection::substituteKnown(Expr *E) {
 }
 
 bool SemaTokenInjection::substituteKnown(ArrayRef<Expr *> Exprs,
-                                         SmallVectorImpl<Expr *> &Out) {
+                                         SmallVectorImpl<Expr *> &Out,
+                                         bool Evaluated) {
   if (!isParsingTemplateCode())
     return false;
   for (const Expr *E : Exprs)
@@ -615,7 +618,7 @@ bool SemaTokenInjection::substituteKnown(ArrayRef<Expr *> Exprs,
                llvm::none_of(Result, [](const Expr *E) {
                  return E->isTypeDependent();
                });
-      }))
+      }, Evaluated))
     return false;
   Out.assign(Result.begin(), Result.end());
   return true;
@@ -664,13 +667,42 @@ void SemaTokenInjection::selectKnownOperator(Expr *E) {
   // chosen for it is recorded by diagnoseMacroUse in the innermost
   // OperatorMacroScope (the rebuilt expression itself is not used). Its
   // operands were built before it, where their own operators selected no
-  // macro, so any operator macro selected here is its own. (The rebuilt
-  // expression does not always keep the location of the operator: a[i]
-  // keeps no location of its '['.)
+  // macro, unless the substitution expands a pack expansion or a fold in
+  // them: an operator macro that an operand selects then (T2-OPER-TMPL-PACK)
+  // leaves the operator undecided; the substitution of the template code
+  // expands both (substituteOperator). Otherwise any operator macro
+  // selected here is its own. (The rebuilt expression does not always keep
+  // the location of the operator: a[i] keeps no location of its '['.)
   OperatorMacroScope *Scope = InnermostOperatorMacro;
   if (!Scope || Scope->Selected)
     return;
   SourceLocation OpLoc = std::exchange(Scope->OpLoc, SourceLocation());
+  // The operands: the callee and the argument list of a call, the children
+  // of the other operator expressions.
+  auto OperandSelects = [&](ArrayRef<Expr *> Operands) {
+    SmallVector<Expr *, 4> Known;
+    if (llvm::any_of(Operands,
+                     [](const Expr *O) { return O->isTypeDependent(); }))
+      substituteKnown(Operands, Known);
+    return Scope->Selected != nullptr;
+  };
+  SmallVector<Expr *, 4> Operands;
+  if (auto *Call = dyn_cast<CallExpr>(E);
+      Call && !isa<CXXOperatorCallExpr>(E)) {
+    Operands.push_back(Call->getCallee());
+    if (!OperandSelects(Operands))
+      OperandSelects(ArrayRef<Expr *>(Call->getArgs(), Call->getNumArgs()));
+  } else {
+    for (Stmt *Child : E->children())
+      if (auto *Operand = dyn_cast_or_null<Expr>(Child))
+        Operands.push_back(Operand);
+    OperandSelects(Operands);
+  }
+  if (Scope->Selected) {
+    Scope->Selected = nullptr;
+    Scope->OpLoc = OpLoc;
+    return;
+  }
   substituteKnown(E);
   Scope->OpLoc = OpLoc;
 }

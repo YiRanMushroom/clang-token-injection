@@ -20,6 +20,7 @@
 #define LLVM_CLANG_PARSE_TOKENINJECTIONPARSER_H
 
 #include "clang/AST/TokenRecorder.h"
+#include "clang/AST/TokenSequence.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseMap.h"
@@ -245,16 +246,9 @@ public:
   /// tokens are parsed again there as well.
   ///@{
 
-  /// The value of an annot_ti_parsed_operand token.
-  struct ParsedOperand {
-    /// The tokens of the piece as the macro saw them.
-    ArrayRef<Token> Tokens;
-    /// The parsed piece; null: parse the tokens again.
-    Expr *E = nullptr;
-    /// Where it was parsed: the context and whether it was unevaluated.
-    DeclContext *Context = nullptr;
-    bool Unevaluated = false;
-  };
+  /// The value of an annot_ti_parsed_operand token (a piece of the parse
+  /// cache, or an element token: clang/AST/TokenSequence.h).
+  using ParsedOperand = clang::ParsedOperand;
 
   /// The primary-expression of the annot_ti_parsed_operand token that is the
   /// current token (ParseCastExpression) (ParseMacroCall.cpp).

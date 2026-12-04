@@ -390,6 +390,27 @@ public:
                                   SourceLocation OpLoc, ArrayRef<Expr *> Args,
                                   OverloadCandidateSet &CandidateSet);
 
+  /// T2-OPER-TMPL-PACK (GCC: the slot armed in tsubst and fold_expression):
+  /// an operator expression rebuilt by a substitution (TemplateInstantiator:
+  /// an operator of the template whose operands were type-dependent, one
+  /// step of an expanded fold expression), built by \p Build with the
+  /// substituted operands \p Operands (the left or only operand, the callee
+  /// or the object first). If overload resolution selects an operator macro
+  /// for the operator at \p OpLoc, the macro is called with element tokens
+  /// of the operands (receiver: the first; args: the others, separated by
+  /// commas) and its expansion is parsed as one expression where the
+  /// substitution is (names looked up from there): that is the result. In
+  /// an OperatorMacroScope (a probe, or an expression the parser builds)
+  /// nothing changes.
+  ExprResult substituteOperator(SourceLocation OpLoc, ArrayRef<Expr *> Operands,
+                                llvm::function_ref<ExprResult()> Build);
+
+  /// Appends element tokens of \p Exprs, separated by commas, at \p Loc to
+  /// \p Out (TokenSequence::makeElementToken; the text names an element of
+  /// a function parameter pack name#index, as GCC).
+  void makeElementTokens(ArrayRef<Expr *> Exprs, SourceLocation Loc,
+                         SmallVectorImpl<Token> &Out);
+
   /// The operator macro \p Macro, selected for the operator at \p OpLoc in
   /// the scope \p S (OperatorMacroScope), whose operator expression is
   /// written at \p Site: calls its implementation with the token sequences
@@ -607,7 +628,10 @@ public:
   Expr *substituteKnown(Expr *E);
   /// The arguments \p Exprs of a call, substituted (a pack expansion among
   /// them gives one argument per element). False as for substituteKnown.
-  bool substituteKnown(ArrayRef<Expr *> Exprs, SmallVectorImpl<Expr *> &Out);
+  /// \p Evaluated: in a potentially evaluated context, for arguments that
+  /// become operands of the expansion (element tokens).
+  bool substituteKnown(ArrayRef<Expr *> Exprs, SmallVectorImpl<Expr *> &Out,
+                       bool Evaluated = false);
   /// The nested-name-specifier \p SS, substituted in place. False (\p SS
   /// unchanged) if it is not known.
   bool substituteKnown(CXXScopeSpec &SS);
@@ -745,9 +769,11 @@ private:
                     const InjectionSite &Site,
                     const MultiLevelTemplateArgumentList &Args,
                     llvm::function_ref<void(ArrayRef<Stmt *>)> Substitute);
-  /// Runs \p Subst with Sema's state at the instantiation (unevaluated,
-  /// errors trapped); false if it failed or reported an error.
-  bool withKnownArguments(llvm::function_ref<bool()> Subst);
+  /// Runs \p Subst with Sema's state at the instantiation (unevaluated
+  /// unless \p Evaluated, errors trapped); false if it failed or reported an
+  /// error.
+  bool withKnownArguments(llvm::function_ref<bool()> Subst,
+                          bool Evaluated = false);
   /// The bindings of non-type template parameters and their arguments.
   llvm::DenseMap<const NamedDecl *, TemplateArgument> BoundParameters;
   /// Marked declarations whose initializer is being parsed, with the scope

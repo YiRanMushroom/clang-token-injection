@@ -58,6 +58,8 @@
 #include "clang/AST/DeclFriend.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/ExprCXX.h"
+#include "clang/AST/PrettyPrinter.h"
 #include "clang/AST/Reflection.h"
 #include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/TokenInjectionDump.h"
@@ -73,6 +75,7 @@
 #include "clang/Sema/MandatedEvaluation.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "clang/Sema/TokenInjectionHandler.h"
 
 using namespace clang;
 
@@ -828,6 +831,7 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   // Expression macros: parse the arguments, select a declaration, and call
   // its implementation instead, as a raw-token macro. name<args>! is one
   // unless it names raw-token macro templates (GCC M8).
+  SmallVector<Token, 8> ElementArgs;
   bool IsExpression =
       ADLOnly || (TemplateArgs && !RawTemplate) ||
       (llvm::any_of(R, isExpressionMacro) &&
@@ -852,6 +856,12 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     } else if (!ParseArguments(ArgExprs)) {
       return {};
     }
+    // Pack arguments (T2-OPER-TMPL-PACK, GCC "use entities, not text"): in
+    // template code parsed at an instantiation, the macro receives one
+    // element token per substituted argument, pack or not, instead of the
+    // tokens as written; elsewhere the call waits.
+    bool PackArgs = llvm::any_of(
+        ArgExprs, [](const Expr *E) { return isa<PackExpansionExpr>(E); });
     if (llvm::any_of(ArgExprs, [](const Expr *E) {
           return E->isTypeDependent() || E->containsErrors();
         })) {
@@ -859,7 +869,7 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
                        [](const Expr *E) { return E->containsErrors(); }))
         return {};
       SmallVector<Expr *, 4> Known;
-      if (!substituteKnown(ArgExprs, Known))
+      if (!substituteKnown(ArgExprs, Known, /*Evaluated=*/PackArgs))
         return MacroExpansion::dependent(/*IsExpression=*/true);
       ArgExprs.assign(Known.begin(), Known.end());
     }
@@ -878,6 +888,10 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     R.addDecl(Impl);
     R.resolveKind();
     CallSS = &NoSS;
+    if (PackArgs) {
+      makeElementTokens(ArgExprs, NameLoc, ElementArgs);
+      Args = ElementArgs;
+    }
   }
 
   const TokenSequence *Expansion = callMacro(
@@ -1008,6 +1022,103 @@ const TokenSequence *SemaTokenInjection::ActOnOperatorMacro(
   return callMacro(Sc, R, NoSS, Macro->getDeclName(), OpLoc,
                    /*TemplateArgs=*/nullptr, Receiver,
                    /*IsArrow=*/false, Args, Site, "macro:operator");
+}
+
+namespace {
+/// Prints an element of a function parameter pack as GCC names the
+/// instantiated parameters: name#index (display_string_of of an element
+/// token).
+class ElementPrinter : public PrinterHelper {
+public:
+  bool handledStmt(Stmt *S, raw_ostream &OS) override {
+    const auto *DRE = dyn_cast<DeclRefExpr>(S);
+    const auto *PVD =
+        DRE ? dyn_cast<ParmVarDecl>(DRE->getDecl()) : nullptr;
+    const auto *FD =
+        PVD ? dyn_cast<FunctionDecl>(PVD->getDeclContext()) : nullptr;
+    const FunctionDecl *Pattern =
+        FD ? FD->getTemplateInstantiationPattern() : nullptr;
+    if (!Pattern || !PVD->getIdentifier() ||
+        llvm::none_of(Pattern->parameters(), [&](const ParmVarDecl *P) {
+          return P->isParameterPack() &&
+                 P->getIdentifier() == PVD->getIdentifier();
+        }))
+      return false;
+    // The parameters a pack expands to are consecutive and have its name.
+    unsigned I = PVD->getFunctionScopeIndex(), First = I;
+    while (First && First <= FD->getNumParams() &&
+           FD->getParamDecl(First - 1)->getIdentifier() ==
+               PVD->getIdentifier())
+      --First;
+    OS << PVD->getName() << '#' << (I - First);
+    return true;
+  }
+};
+} // namespace
+
+void SemaTokenInjection::makeElementTokens(ArrayRef<Expr *> Exprs,
+                                           SourceLocation Loc,
+                                           SmallVectorImpl<Token> &Out) {
+  ASTContext &C = getASTContext();
+  PrintingPolicy Policy(C.getLangOpts());
+  ElementPrinter Printer;
+  for (unsigned I = 0, N = Exprs.size(); I != N; ++I) {
+    Expr *E = Exprs[I];
+    SourceLocation ELoc = E->getBeginLoc().isValid() ? E->getBeginLoc() : Loc;
+    if (I) {
+      Token Comma;
+      Comma.startToken();
+      Comma.setKind(tok::comma);
+      Comma.setLocation(ELoc);
+      Comma.setLength(1);
+      Out.push_back(Comma);
+    }
+    std::string Text;
+    llvm::raw_string_ostream OS(Text);
+    E->printPretty(OS, &Printer, Policy);
+    Out.push_back(TokenSequence::makeElementToken(C, E, Text, ELoc));
+  }
+}
+
+ExprResult
+SemaTokenInjection::substituteOperator(SourceLocation OpLoc,
+                                       ArrayRef<Expr *> Operands,
+                                       llvm::function_ref<ExprResult()> Build) {
+  Sema &S = SemaRef;
+  // A probe (any operator) or no macros: as without token injection.
+  if (!S.getLangOpts().ProcMacro || OpLoc.isInvalid() || Operands.empty() ||
+      (InnermostOperatorMacro && InnermostOperatorMacro->OpLoc.isInvalid()))
+    return Build();
+  FunctionDecl *Macro;
+  ExprResult Result;
+  {
+    OperatorMacroScope Scope(*this, OpLoc);
+    Result = Build();
+    Macro = Scope.getSelected();
+  }
+  if (!Macro)
+    return Result;
+  SourceRange Site(Operands.front()->getBeginLoc(),
+                   Operands.back()->getEndLoc());
+  if (Site.isInvalid())
+    Site = SourceRange(OpLoc, OpLoc);
+  SmallVector<Token, 1> Receiver;
+  makeElementTokens(Operands.take_front(), OpLoc, Receiver);
+  SmallVector<Token, 4> Args;
+  makeElementTokens(Operands.drop_front(), OpLoc, Args);
+  const TokenSequence *Expansion =
+      ActOnOperatorMacro(/*S=*/nullptr, Macro, Receiver, Args, OpLoc, Site);
+  if (!Expansion)
+    return ExprError();
+  sema::TokenInjectionHandler *H = requireTokenInjectionHandler(OpLoc);
+  if (!H)
+    return ExprError();
+  // One expression where the substitution is, as GCC's late parse without
+  // template parameter bindings.
+  InjectionSite At;
+  At.Context = S.CurContext;
+  At.Loc = OpLoc;
+  return H->InjectExpressionAtInstantiation(Expansion, Site, At);
 }
 
 bool SemaTokenInjection::isTokenSequenceType(QualType T) {

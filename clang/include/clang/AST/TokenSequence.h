@@ -44,8 +44,35 @@ class APValue;
 class ASTContext;
 class CallExpr;
 class ConstantExpr;
+class DeclContext;
 class Expr;
 class QualType;
+
+/// The value of an annot_ti_parsed_operand token: an expression that exists
+/// before the tokens that contain the token are parsed.
+/// - A piece of the parse cache (T2-OPER-CACHE): an operand of a macro call
+///   parsed before the macro ran, at a place in its expansion where its
+///   tokens appear whole (TokenInjectionParser::prepareInjectedTokens).
+/// - An element token (T2-OPER-TMPL-PACK, GCC cp_macro_element_token): an
+///   operand of a macro call made at a substitution (an element of a pack,
+///   an operand of a fold step), which exists only as an expression; the
+///   macro receives it as one token (TokenSequence::makeElementToken).
+struct ParsedOperand {
+  /// The tokens of the piece as the macro saw them; for an element token,
+  /// the token itself.
+  ArrayRef<Token> Tokens;
+  /// The parsed piece; null: parse the tokens again.
+  Expr *E = nullptr;
+  /// Where it was parsed: the context and whether it was unevaluated (a
+  /// piece of the parse cache stands only in the same kind of place).
+  DeclContext *Context = nullptr;
+  bool Unevaluated = false;
+  /// An element token: \c E stands wherever the token is parsed, at every
+  /// occurrence.
+  bool Element = false;
+  /// What display_string_of shows for an element token.
+  StringRef Text;
+};
 
 /// The classification of a token by std::meta::token_kind_of; the values are
 /// those of std::meta::token_kind.
@@ -90,6 +117,22 @@ public:
   /// The encoding argument of the call of a wire token (a constant of type
   /// std::meta::info), or null.
   static const ConstantExpr *getWireEncoding(const CallExpr *Call);
+  ///@}
+
+  /// \name Element tokens
+  ///
+  /// An element token (ParsedOperand::Element) stands for the expression
+  /// \p E, an operand of a macro call made at a substitution. A sequence of
+  /// element tokens is ordinary tokens for size, indexing, split_commas and
+  /// interpolation; source_text_of fails for it (no source text);
+  /// display_string_of shows \p Text. An element used several times is the
+  /// same expression each time (GCC).
+  ///@{
+  static Token makeElementToken(const ASTContext &C, Expr *E, StringRef Text,
+                                SourceLocation Loc);
+  /// The value of the annot_ti_parsed_operand token \p Tok, or null if it is
+  /// not one.
+  static const ParsedOperand *getParsedOperand(const Token &Tok);
   ///@}
 
   /// The classification of \p Tok (std::meta::token_kind_of): alternative
