@@ -9,12 +9,13 @@
 //
 //===----------------------------------------------------------------------===//
 
-// Not part of the program: compiled by the test native_eval with the
-// libraries native_eval_lib (native_eval_native.cpp, built by this compiler
-// with @native_consteval_implementation) and example_macros
-// (native_eval_cxx17.cpp, plain C++17 with TIN_WIRE and TIN_CONSTEVAL). The
-// wire types are in geo.hpp, shared with native_eval_native.cpp. It compiles
-// iff every check holds.
+// Not part of the program: compiled by the tests native_eval (the compiler
+// builds native_eval_native.cpp itself, -fnative-source=) and
+// native_eval_prebuilt (the same code as the library native_eval_lib,
+// -fnative-macro-lib=), both with example_macros (native_eval_cxx17.cpp,
+// plain C++17 with TIN_WIRE and TIN_CONSTEVAL). The wire types are in
+// geo.hpp, shared with native_eval_native.cpp. It compiles iff every check
+// holds.
 #include "geo.hpp"
 
 namespace geo
