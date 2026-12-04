@@ -243,6 +243,20 @@ static const TokenSequence *makeSequence(ASTContext &C, ArrayRef<Token> Toks) {
   return TokenSequence::create(C, Toks);
 }
 
+/// The sequence of the tokens \p Toks that a function of <meta> made (id,
+/// str_lit, the operator and punctuator tokens), located at the call of that
+/// function the program made (P4380R1 section 2.11, as the GCC
+/// implementation): a diagnostic in code made of them points at that call.
+static const TokenSequence *makeSequenceAtCall(MetaContext &Ctx,
+                                               ArrayRef<Token> Toks) {
+  SourceLocation Loc = Ctx.getMetafunctionCallRange().getBegin();
+  SmallVector<Token, 4> Located(Toks);
+  for (Token &T : Located)
+    if (T.getLocation().isInvalid())
+      T.setLocation(Loc);
+  return makeSequence(Ctx.getASTContext(), Located);
+}
+
 static APValue reflect(const TokenSequence *TS) {
   return APValue(ReflectionValue::makeTokenSequence(TS));
 }
@@ -431,7 +445,7 @@ static bool evaluateIdentifier(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     Ctx.failHard(diag::note_ti_invalid_identifier) << Name;
     return false;
   }
-  Result = reflect(makeSequence(C, makeIdentifierToken(*II)));
+  Result = reflect(makeSequenceAtCall(Ctx, makeIdentifierToken(*II)));
   return true;
 }
 
@@ -602,7 +616,7 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     SmallVector<Token, 3> Toks;
     for (unsigned I = 0; I != OT.NumKinds; ++I)
       Toks.push_back(makeToken(C, OT.Kinds[I]));
-    Result = reflect(makeSequence(C, Toks));
+    Result = reflect(makeSequenceAtCall(Ctx, Toks));
     return true;
   }
   case 7: {
@@ -612,7 +626,7 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
           << ("the std::meta::punctuator value " + Twine(V)).str();
       return false;
     }
-    Result = reflect(makeSequence(C, makeToken(C, PunctuatorKinds[V])));
+    Result = reflect(makeSequenceAtCall(Ctx, makeToken(C, PunctuatorKinds[V])));
     return true;
   }
   case 8:
@@ -622,8 +636,8 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     bool FirstIsString;
     if (!concatPieces(Ctx, Args, 1, Str, FirstIsString))
       return false;
-    Result = reflect(makeSequence(
-        C, makeLiteralToken(C, tok::string_literal, quoteString(Str))));
+    Result = reflect(makeSequenceAtCall(
+        Ctx, makeLiteralToken(C, tok::string_literal, quoteString(Str))));
     return true;
   }
   case 10:

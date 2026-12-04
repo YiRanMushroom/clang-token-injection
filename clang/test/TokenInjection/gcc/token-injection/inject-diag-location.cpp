@@ -31,7 +31,7 @@ consteval auto inject_forwarder() -> void {
   auto args = std::meta::list_builder(^^{ , });
   for (int k = 0; k < 1; ) {
     params += ^^{ int \(std::meta::id("p", k)) };
-    auto pN = std::meta::id("q", k++);
+    auto pN = std::meta::id("q", k++);  // expected-note {{expanded from here}}
     args += ^^{ \(pN) };
   }
   queue_injection(^^{                                   // expected-note {{injected here}} expected-error {{use of undeclared identifier 'q0'}}
