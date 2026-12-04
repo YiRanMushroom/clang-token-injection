@@ -34,6 +34,7 @@
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaInternal.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaRISCV.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "clang/Sema/TypoCorrection.h"
@@ -1176,6 +1177,12 @@ static bool LookupDirect(Sema &S, LookupResult &R, const DeclContext *DC) {
           DeclarationName::CXXConversionFunctionName &&
       ContainedDeducedType && ContainedDeducedType->isUndeducedType())
     return Found;
+
+  // In a class being defined, this is a redeclaration lookup: it asks for
+  // the conversion function templates declared so far (read tracking).
+  std::optional<SemaOpenEntity::PrefixReadScope> Prefix;
+  if (!Record->isCompleteDefinition())
+    Prefix.emplace(R.getSema().OpenEntity());
 
   for (CXXRecordDecl::conversion_iterator U = Record->conversion_begin(),
          UEnd = Record->conversion_end(); U != UEnd; ++U) {
@@ -2558,8 +2565,11 @@ bool Sema::LookupQualifiedName(LookupResult &R, DeclContext *LookupCtx,
 
   CXXBasePaths Paths;
   Paths.setOrigin(LookupRec);
-  if (!LookupRec->lookupInBases(BaseCallback, Paths))
-    return false;
+  {
+    SemaOpenEntity::BaseLookupScope TrackRead(OpenEntity(), LookupRec, Name);
+    if (!LookupRec->lookupInBases(BaseCallback, Paths))
+      return false;
+  }
 
   R.setNamingClass(LookupRec);
 

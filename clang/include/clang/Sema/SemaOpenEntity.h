@@ -227,6 +227,35 @@ public:
   private:
     SemaOpenEntity &OE;
   };
+
+  /// Around a search of the bases of \p RD for \p Name (a name lookup in
+  /// Sema::LookupQualifiedName, the overridden methods in
+  /// Sema::AddOverriddenMethods): the search is recorded as a read of the
+  /// name, not of the list of bases. A base added later that declares the
+  /// name changes the answer ([basic.scope.class]): an error at the next
+  /// lookup of the name or at the end. The other readers of the bases
+  /// (overriding, derived-to-base checks, layout) are checked by the number
+  /// of bases.
+  class BaseLookupScope {
+  public:
+    BaseLookupScope(SemaOpenEntity &OE, const CXXRecordDecl *RD,
+                    DeclarationName Name)
+        : OE(OE.ReadTracker ? &OE : nullptr), RD(RD), Name(Name) {
+      if (this->OE)
+        this->OE->beginBaseLookup();
+    }
+    ~BaseLookupScope() {
+      if (OE)
+        OE->endBaseLookup(RD, Name);
+    }
+    BaseLookupScope(const BaseLookupScope &) = delete;
+    BaseLookupScope &operator=(const BaseLookupScope &) = delete;
+
+  private:
+    SemaOpenEntity *OE;
+    const CXXRecordDecl *RD;
+    DeclarationName Name;
+  };
   ///@}
 
 private:
@@ -234,6 +263,8 @@ private:
   void retire(const CXXRecordDecl *RD);
   void markRemovedMember(const Decl *D);
   bool isRemovedMemberSlow(const Decl *D) const;
+  void beginBaseLookup();
+  void endBaseLookup(const CXXRecordDecl *RD, DeclarationName Name);
 
   llvm::DenseMap<const CXXRecordDecl *, std::unique_ptr<sema::OpenClass>>
       Open;

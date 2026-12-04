@@ -55,6 +55,7 @@ FriendDecl *FriendDecl::getNextFriendSlowCase() {
 }
 
 FriendDecl *CXXRecordDecl::getFirstFriend() const {
+  noteDefinitionListRead(DefinitionField::NumFriends);
   ExternalASTSource *Source = getParentASTContext().getExternalSource();
   Decl *First = data().FirstFriend.get(Source);
   return First ? cast<FriendDecl>(First) : nullptr;
