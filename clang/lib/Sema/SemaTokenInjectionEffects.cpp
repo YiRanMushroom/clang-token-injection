@@ -79,6 +79,10 @@ JournalEntry &EffectJournal::getEntry(unsigned Index) {
 
 uint64_t EffectJournal::testCount(int64_t Key) { return ++Counters[Key]; }
 
+TokenInjectionDump *EffectJournal::getInjectionDump() {
+  return S.TokenInjection().getInjectionDump();
+}
+
 std::optional<int64_t> EffectJournal::macroCallQuery(int64_t Op) {
   assert(Op == 0 && "unknown macro query");
   std::optional<bool> Arrow = S.TokenInjection().getMacroReceiverIsArrow();

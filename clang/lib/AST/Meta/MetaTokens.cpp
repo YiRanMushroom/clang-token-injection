@@ -30,6 +30,7 @@
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/SemaProxy.h"
 #include "clang/AST/StmtTokenInjection.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TokenInjectionSema.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/AST/TokenSequenceLexing.h"
@@ -800,11 +801,20 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
     Ctx.failHard(diag::note_ti_inject_outside_block) << Name;
     return false;
   }
+  SourceRange Site = Ctx.getMetafunctionCallRange();
+  // The expansion log: at the call, with the function that made it; what
+  // immediate_injection parses follows, one level deeper.
+  if (TokenInjectionDump *Dump = TIS->getInjectionDump())
+    Dump->record(Dump->levelOf(Site.getBegin()), Name,
+                 TokenInjectionDump::metafunctionName(
+                     Ctx.getCallingFunction()),
+                 TokenInjectionDump::entityName(Target), Site.getBegin(),
+                 /*Extra=*/"", Seq);
   if (Op != 2) {
-    TIS->queueInjection(Block, Target, Seq, Ctx.getMetafunctionCallRange());
+    TIS->queueInjection(Block, Target, Seq, Site);
     return true;
   }
-  if (!TIS->immediateInjection(Block, Seq, Ctx.getMetafunctionCallRange())) {
+  if (!TIS->immediateInjection(Block, Seq, Site)) {
     Ctx.failHard(diag::note_meta_not_implemented)
         << "immediate_injection during template instantiation";
     return false;

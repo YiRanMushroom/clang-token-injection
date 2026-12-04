@@ -4266,7 +4266,27 @@ def fnative_macro_path_EQ : Joined<["-"], "fnative-macro-path=">,
            "std::meta::require_native_library and imported modules name "
            "(implies -fnative-call)">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeMacroPaths">>;
+def fdump_lang_injection_EQ : Joined<["-"], "fdump-lang-injection=">,
+  Group<f_Group>, MetaVarName<"<file>">,
+  HelpText<"Write the expansion log of token injection (macro expansions, "
+           "injections, one record per event) to <file> (stdout, stderr: "
+           "those streams)">,
+  MarshallingInfoString<LangOpts<"TokenInjectionDumpFile">>,
+  ShouldParseIf<cplusplus.KeyPath>;
+def fdump_lang_class_final_EQ : Joined<["-"], "fdump-lang-class-final=">,
+  Group<f_Group>, MetaVarName<"<file>">,
+  HelpText<"Write the final definitions of the classes that metaprogramming "
+           "changed to <file> (stdout, stderr: those streams)">,
+  MarshallingInfoString<LangOpts<"TokenInjectionClassDumpFile">>,
+  ShouldParseIf<cplusplus.KeyPath>;
 } // let Visibility = [ClangOption, CC1Option]
+def fdump_lang_injection : Flag<["-"], "fdump-lang-injection">,
+  Group<f_Group>,
+  HelpText<"Write the expansion log of token injection to <output>.injection">;
+def fdump_lang_class_final : Flag<["-"], "fdump-lang-class-final">,
+  Group<f_Group>,
+  HelpText<"Write the final definitions of the classes that metaprogramming "
+           "changed to <output>.class-final">;
 def fti_test_hooks : Flag<["-"], "fti-test-hooks">,
   Visibility<[CC1Option]>,
   HelpText<"Enable test-only token injection hooks (implies -ftoken-injection)">,
