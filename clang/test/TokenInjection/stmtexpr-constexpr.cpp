@@ -57,3 +57,26 @@ constexpr int t5() {
   return v * 10 + n;
 }
 static_assert(t5() == 2);
+
+// return out of a statement expression (T2-STMTEXPR-RETURN): the operands of
+// the enclosing expressions computed so far are dropped, the variables of the
+// statement expression and of the enclosing blocks are destroyed (as GCC).
+constexpr int r1(int i) { int v = ({ if (i) return -1; 5; }); return v; }
+static_assert(r1(0) == 5 && r1(1) == -1);
+constexpr int r2(int i) {
+  int n = 0;
+  { D d{&n}; int v = ({ D e{&n}; if (i) return n - 10; n + 7; }); n += v; }
+  return n;
+}
+static_assert(r2(0) == 9 && r2(1) == -10);
+constexpr int r3(int i) { for (;;) { int v = ({ if (i > 2) return i; i + 1; }); i = v; } }
+static_assert(r3(0) == 3);
+constexpr int add3(int a, int b, int c) { return a + b + c; }
+constexpr int r4(int i) { int n = 1; n += add3(n, 10, ({ if (i) return 100 + n; 20; })); return n; }
+static_assert(r4(0) == 32 && r4(1) == 101);
+struct P { int a, b; };
+constexpr P r5(int i) { P p = { 1, ({ if (i) return P{ 7, 8 }; 2; }) }; return p; }
+static_assert(r5(0).b == 2 && r5(1).a == 7 && r5(1).b == 8);
+constexpr void r6(int &out, int i) { out = 1 + ({ if (i) return; 41; }); }
+constexpr int r6t(int i) { int o = 0; r6(o, i); return o; }
+static_assert(r6t(0) == 42 && r6t(1) == 0);

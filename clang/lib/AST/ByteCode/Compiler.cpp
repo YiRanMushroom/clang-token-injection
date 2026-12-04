@@ -7448,7 +7448,11 @@ bool Compiler<Emitter>::visitDeclStmt(const DeclStmt *DS,
 
 template <class Emitter>
 bool Compiler<Emitter>::visitReturnStmt(const ReturnStmt *RS) {
-  if (this->InStmtExpr)
+  // Under -ftoken-injection a return may leave a statement expression
+  // (T2-STMTEXPR-RETURN): the operands of the enclosing expressions that are
+  // still on the stack are dropped by Ret/RetVoid, the variables of the
+  // statement expression are destroyed by the cleanups below.
+  if (this->InStmtExpr && !Ctx.getLangOpts().TokenInjection)
     return this->emitUnsupported(RS);
 
   if (const Expr *RE = RS->getRetValue()) {
