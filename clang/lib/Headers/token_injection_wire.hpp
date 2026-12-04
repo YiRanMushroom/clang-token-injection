@@ -223,7 +223,7 @@ make_wire (std::meta::info cls)
   using wire_tuple = ::std::tuple<TIN_WIRE_DECLTYPES (__VA_ARGS__)>;        \
   static constexpr const char *wire_name = #T;                              \
   static constexpr unsigned long long wire_check                            \
-    = ::gtl::native::wire::check<wire_tuple> (#__VA_ARGS__);                        \
+    = ::gtl::native::wire::check<wire_tuple> (#__VA_ARGS__);                \
   TIN_WIRE_CONSTEXPR wire_tuple to_wire () const                            \
   { return wire_tuple (__VA_ARGS__); }                                      \
   template <class... A>                                                     \
