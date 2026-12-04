@@ -73,17 +73,21 @@ template <class X> struct C {
 };
 template <class T> struct E { template <class U> requires std::is_same_v<U, T> void er(U) {} };
 
-static_assert(shown(^^C<int>::cm) == "<function-body of T C<X>::cm(T, X) [with X = int]>");
+// clang: user choice, differs from GCC (T C<X>::cm(T, X) [with X = int]): a
+// member template of a specialization is written in the specialization.
+static_assert(shown(^^C<int>::cm) == "<function-body of T C<int>::cm(T, int)>");
 static_assert(shown(^^C<int>::plain) == "<function-body of X C<X>::plain(X) [with X = int]>");
 static_assert(shown(^^C<char>::req).starts_with("<function-body of X C<X>::req(X) requires "));
 static_assert(shown(^^C<char>::req).ends_with(" [with X = char]>"));
 static_assert(shown(^^C<int>::D<char>::dm)
               == "<function-body of int C<X>::D<Y>::dm(X, Y) [with Y = char; X = int]>");
+// clang: user choice, differs from GCC (T C<X>::D<Y>::dt(T) [with ...]).
 static_assert(shown(^^C<int>::D<char>::dt)
-              == "<function-body of T C<X>::D<Y>::dt(T) [with Y = char; X = int]>");
+              == "<function-body of T C<int>::D<char>::dt(T)>");
 static_assert(shown(^^C<int>::D<char>::dt<double>)
               == "<function-body of T C<X>::D<Y>::dt(T) [with T = double; Y = char; X = int]>");
-static_assert(shown(^^E<int>::er) == "<function-body of void E<T>::er(U) [with T = int]>");
+// clang: user choice, differs from GCC (void E<T>::er(U) [with T = int]).
+static_assert(shown(^^E<int>::er) == "<function-body of void E<int>::er(U)>");
 
 // An explicit specialization: the primary template with the bindings, as GCC.
 template <class T> T sp(T t) { return t; }

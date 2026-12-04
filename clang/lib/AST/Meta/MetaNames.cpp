@@ -300,21 +300,17 @@ static void printBindings(raw_ostream &OS, const TemplateParameterList *Params,
 static void printFunctionSignature(raw_ostream &OS, const Decl *D,
                                    const PrintingPolicy &Policy) {
   // The reflected function (a member of a class template specialization
-  // carries that specialization's bindings) and its pattern. A function
-  // template may be reflected by its templated declaration.
+  // carries that specialization's bindings) and the declaration printed: the
+  // pattern of a function or member function instantiated from one, but a
+  // function template itself as declared, so a member template of a class
+  // template specialization is written in that specialization, C<int>::f
+  // (user's choice; GCC writes C<X>::f [with X = int]).
   const FunctionDecl *FD;
   const FunctionDecl *Pattern;
-  const auto *FTD = dyn_cast<FunctionTemplateDecl>(D);
-  if (!FTD)
-    FTD = cast<FunctionDecl>(D)->getDescribedFunctionTemplate();
-  if (FTD) {
-    FD = FTD->getTemplatedDecl();
-    while (const FunctionTemplateDecl *From =
-               FTD->getInstantiatedFromMemberTemplate())
-      FTD = From;
-    Pattern = FTD->getTemplatedDecl();
-  } else {
-    FD = Pattern = cast<FunctionDecl>(D);
+  if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+    D = FTD->getTemplatedDecl();
+  FD = Pattern = cast<FunctionDecl>(D);
+  if (!FD->getDescribedFunctionTemplate()) {
     while (const FunctionDecl *From = Pattern->getTemplateInstantiationPattern(
                /*ForDefinition=*/false)) {
       if (From == Pattern)
@@ -378,7 +374,9 @@ static void printFunctionSignature(raw_ostream &OS, const Decl *D,
                   *FSI->TemplateArguments, Policy);
   for (const DeclContext *DC = FD->getDeclContext(); DC; DC = DC->getParent()) {
     const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(DC);
-    if (!Spec || Spec->isExplicitSpecialization())
+    // A specialization written with its arguments binds nothing visible.
+    if (!Spec || Spec->isExplicitSpecialization() ||
+        Spec->Encloses(Pattern->getDeclContext()))
       continue;
     auto From = Spec->getSpecializedTemplateOrPartial();
     if (const auto *Partial =
