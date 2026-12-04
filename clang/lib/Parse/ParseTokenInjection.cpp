@@ -1311,22 +1311,37 @@ void TokenInjectionParser::parseDecorators(InjectedParseScope &IPS,
   // the caller expands them) and attribute-specifiers, in any order.
   IPS.enterTokens(Toks);
   ParsedAttributes Attrs(P.AttrFactory);
+  // The position of the token at \p Loc in Toks (the end if none).
+  auto IndexOf = [&](SourceLocation Loc) {
+    for (size_t I = 0, N = Toks.size(); I != N; ++I)
+      if (Toks[I].getLocation() == Loc)
+        return I;
+    return Toks.size();
+  };
   while (!IPS.atEnd()) {
     if (P.Tok.is(tok::at)) {
       if (!parseDecorator(Result.Exprs))
         IPS.setFailed();
       continue;
     }
+    SourceLocation Begin = P.Tok.getLocation();
     if (P.MaybeParseAttributes(Parser::PAKM_CXX11 | Parser::PAKM_GNU |
                                    Parser::PAKM_Declspec,
-                               Attrs))
+                               Attrs)) {
+      if (Ctx.DeferAttributes) {
+        size_t B = IndexOf(Begin);
+        size_t E = IPS.atEnd() ? Toks.size() : IndexOf(P.Tok.getLocation());
+        if (B < E)
+          Result.Attributes.append(Toks.begin() + B, Toks.begin() + E);
+      }
       continue;
+    }
     P.Diag(P.Tok, diag::err_ti_decorator_macro_expansion);
     IPS.skipRest();
   }
   // The attributes apply to the entity as if they were written on its
   // declaration.
-  if (!Attrs.empty() && Ctx.Owner)
+  if (!Attrs.empty() && Ctx.Owner && !Ctx.DeferAttributes)
     P.Actions.ProcessDeclAttributeList(P.getCurScope(), Ctx.Owner, Attrs);
   IPS.finishUnit(diag::err_ti_decorator_macro_expansion);
 }

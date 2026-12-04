@@ -314,8 +314,33 @@ const TokenSequence *SemaDecorator::callMacro(Decl *D, Decl *Entity,
 }
 
 void SemaDecorator::expandMacros(Decl *D, Decl *Entity, ArrayRef<Expr *> Items,
-                                 unsigned Depth, SmallVectorImpl<Expr *> &Final,
+                                 SmallVectorImpl<Expr *> &Final,
                                  SmallVectorImpl<Operation> &Ops) {
+  SmallVector<Token, 16> Attributes;
+  expandMacros(D, Entity, Items, /*Depth=*/0, Final, Ops, Attributes);
+  if (Attributes.empty())
+    return;
+  // The attributes the expansions brought, after all of them, applied to
+  // the entity as if they had been written on its declaration (GCC
+  // cp_decorators_expand_macros).
+  SourceLocation Loc = Attributes.front().getLocation();
+  sema::TokenInjectionHandler *H =
+      S.TokenInjection().requireTokenInjectionHandler(Loc);
+  if (!H)
+    return;
+  InjectionContext IC;
+  IC.Loc = Loc;
+  IC.InPlace = true;
+  IC.Context = S.CurContext;
+  IC.Owner = D;
+  InjectedResult R;
+  H->ParseInjected(InjectedPosition::Decorators, Attributes, IC, R);
+}
+
+void SemaDecorator::expandMacros(Decl *D, Decl *Entity, ArrayRef<Expr *> Items,
+                                 unsigned Depth, SmallVectorImpl<Expr *> &Final,
+                                 SmallVectorImpl<Operation> &Ops,
+                                 SmallVectorImpl<Token> &Attributes) {
   for (unsigned I = 0, N = Items.size(); I != N; ++I) {
     Expr *E = Items[I];
     bool IsMacro = I + 1 != N &&
@@ -349,9 +374,11 @@ void SemaDecorator::expandMacros(Decl *D, Decl *Entity, ArrayRef<Expr *> Items,
     IC.InPlace = true;
     IC.Context = S.CurContext;
     IC.Owner = D;
+    IC.DeferAttributes = true;
     InjectedResult R;
     H->ParseInjected(InjectedPosition::Decorators, Toks, IC, R);
-    expandMacros(D, Entity, R.Exprs, Depth + 1, Final, Ops);
+    Attributes.append(R.Attributes.begin(), R.Attributes.end());
+    expandMacros(D, Entity, R.Exprs, Depth + 1, Final, Ops, Attributes);
   }
 }
 
@@ -379,7 +406,7 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
   // in place of its macro (GCC cp_decorators_expand_macros).
   SmallVector<Expr *, 4> Decorators;
   SmallVector<Operation, 2> MacroOps;
-  expandMacros(D, Entity, Items, /*Depth=*/0, Decorators, MacroOps);
+  expandMacros(D, Entity, Items, Decorators, MacroOps);
   // What waits for the final entity, from every decorator that ran (also
   // when a later one fails).
   SmallVector<Operation, 4> Later;

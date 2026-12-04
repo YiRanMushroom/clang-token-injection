@@ -114,3 +114,15 @@ consteval seq again(seq, info) { return ^^{ @again }; }
 @again int x3; // expected-error {{decorator macros nested more than 256 deep}}
 consteval seq junk(seq, info) { return ^^{ int }; }
 @junk int x4; // expected-error {{may contain only decorators and attributes}}
+
+// The attributes of the expansions apply after all of them (GCC
+// cp_decorators_expand_macros): a later macro does not see the annotation an
+// earlier expansion brought.
+consteval seq ann_one(seq, info) { return ^^{ [[=1]] }; }
+consteval seq ann_count(seq, info t) {
+  return ^^{ [[=\(reflect_constant((int)annotations_of(t).size() + 10))]] };
+}
+@ann_one @ann_count int x5;
+static_assert(annotations_of(^^x5).size() == 2);
+static_assert(extract<int>(annotations_of(^^x5)[0]) == 1);
+static_assert(extract<int>(annotations_of(^^x5)[1]) == 10);
