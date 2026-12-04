@@ -1049,9 +1049,13 @@ bool CheckLocalLoad(InterpState &S, CodePtr OpPC, const Block *B) {
   }
 
   // A non-const local variable while we don't have a parent frame. This must be
-  // a local variable in a statement expression.
+  // a local variable in a statement expression. Under -ftoken-injection
+  // statement expressions are the block expressions of the language: the
+  // lifetime of such a variable begins within the evaluation, so it may be
+  // read as in a constexpr function (T2-STMTEXPR).
   if (S.Current->isBottomFrame() && !BlockDesc->IsConst &&
-      !BlockDesc->IsTemporary && !S.checkingPotentialConstantExpression()) {
+      !BlockDesc->IsTemporary && !S.checkingPotentialConstantExpression() &&
+      !S.getLangOpts().TokenInjection) {
     if (const ValueDecl *VD = BlockDesc->asValueDecl())
       diagnoseNonConstVariable(S, OpPC, VD);
     return false;

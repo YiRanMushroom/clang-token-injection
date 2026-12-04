@@ -5308,8 +5308,10 @@ bool Compiler<Emitter>::VisitStmtExpr(const StmtExpr *E) {
     }
 
     assert(S == Result);
+    // The variables of the block are destroyed after its value has been
+    // computed (FIX-BC-STMTEXPR-DTOR).
     if (const Expr *ResultExpr = dyn_cast<Expr>(S))
-      return this->delegate(ResultExpr);
+      return this->delegate(ResultExpr) && BS.destroyLocals();
     if (!this->visitStmt(S))
       return false;
     return this->emitUnsupported(E);

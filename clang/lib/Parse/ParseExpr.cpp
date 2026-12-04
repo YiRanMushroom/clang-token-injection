@@ -2775,8 +2775,11 @@ Parser::ParseParenExpression(ParenParseOption &ExprType, bool StopIfCastExpr,
   // None of these cases should fall through with an invalid Result
   // unless they've already reported an error.
   if (ExprType >= ParenParseOption::CompoundStmt && Tok.is(tok::l_brace)) {
-    Diag(Tok, OpenLoc.isMacroID() ? diag::ext_gnu_statement_expr_macro
-                                  : diag::ext_gnu_statement_expr);
+    // -ftoken-injection: statement expressions are the block expressions of
+    // the language, not an extension.
+    if (!getLangOpts().TokenInjection)
+      Diag(Tok, OpenLoc.isMacroID() ? diag::ext_gnu_statement_expr_macro
+                                    : diag::ext_gnu_statement_expr);
 
     checkCompoundToken(OpenLoc, tok::l_paren, CompoundToken::StmtExprBegin);
 
