@@ -2758,7 +2758,11 @@ void Sema::DiagnoseImmediateEscalatingReason(FunctionDecl *FD) {
       if (const auto *DR =
               dyn_cast<DeclRefExpr>(E->getCallee()->IgnoreImplicit());
           DR && DR->isImmediateEscalating()) {
-        Diag(E, E->getDirectCallee(), /*IsCall=*/true);
+        // P4101: or a call through a consteval-only pointer.
+        const FunctionDecl *Callee = E->getDirectCallee();
+        if (!Callee)
+          Callee = getConstevalOnlyCallee(SemaRef.getASTContext(), E);
+        Diag(E, Callee, /*IsCall=*/true);
         return false;
       }
 
