@@ -2933,6 +2933,9 @@ CXXBaseSpecifier *Sema::CheckBaseSpecifier(CXXRecordDecl *Class,
       return nullptr;
     }
 
+    if (CheckAnonymousRecordUse(BaseLoc, BaseType, AnonymousRecordUse::Base))
+      return nullptr;
+
     // C++ [class]p3:
     //   If a class is marked final and it appears as a base-type-specifier in
     //   base-clause, the program is ill-formed.
@@ -6237,6 +6240,59 @@ void Sema::DiagnoseAbstractType(const CXXRecordDecl *RD) {
   if (!PureVirtualClassDiagSet)
     PureVirtualClassDiagSet.reset(new RecordDeclSetTy);
   PureVirtualClassDiagSet->insert(RD);
+}
+
+bool Sema::CheckAnonymousRecordUse(SourceLocation Loc, QualType T,
+                                   AnonymousRecordUse Use,
+                                   DeclarationName Name) {
+  if (T.isNull() || T->isDependentType())
+    return false;
+  QualType ElemT = Context.getBaseElementType(T);
+  const auto *RD = ElemT->getAsCXXRecordDecl();
+  if (!RD || !RD->isAnonymousStructOrUnion())
+    return false;
+  // The unnamed variable or member of an anonymous union or struct
+  // declaration is the one object of its type.
+  if ((Use == AnonymousRecordUse::Variable ||
+       Use == AnonymousRecordUse::Member) &&
+      Name.isEmpty())
+    return false;
+
+  if (Use == AnonymousRecordUse::Base) {
+    Diag(Loc, diag::err_anonymous_record_base) << T << RD->isUnion();
+  } else {
+    unsigned Sel;
+    switch (Use) {
+    case AnonymousRecordUse::Variable:
+      Sel = 0;
+      break;
+    case AnonymousRecordUse::Member:
+      Sel = 1;
+      break;
+    case AnonymousRecordUse::Parameter:
+      Sel = Name.isEmpty() ? 3 : 2;
+      break;
+    case AnonymousRecordUse::Temporary:
+      Sel = 4;
+      break;
+    case AnonymousRecordUse::NewObject:
+      Sel = 5;
+      break;
+    case AnonymousRecordUse::Throw:
+      Sel = 6;
+      break;
+    case AnonymousRecordUse::Catch:
+      Sel = 7;
+      break;
+    case AnonymousRecordUse::Base:
+      llvm_unreachable("handled above");
+    }
+    Diag(Loc, diag::err_anonymous_record_object)
+        << Sel << Name << T->isArrayType() << RD->isUnion() << T;
+  }
+  Diag(RD->getLocation(), diag::note_anonymous_record_declared_here)
+      << RD->isUnion();
+  return true;
 }
 
 namespace {
@@ -18328,6 +18384,10 @@ VarDecl *Sema::BuildExceptionDeclaration(Scope *S, TypeSourceInfo *TInfo,
       RequireNonAbstractType(Loc, ExDeclType,
                              diag::err_abstract_type_in_decl,
                              AbstractVariableType))
+    Invalid = true;
+
+  if (!Invalid &&
+      CheckAnonymousRecordUse(Loc, ExDeclType, AnonymousRecordUse::Catch))
     Invalid = true;
 
   // Only the non-fragile NeXT runtime currently supports C++ catches

@@ -1015,6 +1015,10 @@ bool Sema::CheckCXXThrowOperand(SourceLocation ThrowLoc,
     if (RequireNonAbstractType(ThrowLoc, ExceptionObjectTy,
                                diag::err_throw_abstract_type, E))
       return true;
+
+    if (CheckAnonymousRecordUse(ThrowLoc, ExceptionObjectTy,
+                                AnonymousRecordUse::Throw))
+      return true;
   }
 
   // If the exception has class type, we need additional handling.
@@ -2705,6 +2709,9 @@ bool Sema::CheckAllocatedType(QualType AllocType, SourceLocation Loc,
     return true;
   else if (RequireNonAbstractType(Loc, AllocType,
                                   diag::err_allocation_of_abstract_type))
+    return true;
+  else if (CheckAnonymousRecordUse(Loc, AllocType,
+                                   AnonymousRecordUse::NewObject))
     return true;
   else if (AllocType->isVariablyModifiedType())
     return Diag(Loc, diag::err_variably_modified_new_type)
