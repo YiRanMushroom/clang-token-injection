@@ -12,15 +12,17 @@ public:
   consteval { queue_injection(^^{ T pub() const { return priv(); } }); }
 };
 int a1 = Acc<int>().pub();
-int a2 = Acc<int>().priv();	// expected-error {{is private within this context}}
+// clang: Clang's wording of the access error.
+int a2 = Acc<int>().priv();	// expected-error {{is a private member of}}
 
 // Template parameter packs and function parameter packs are not visible by
 // name in injected tokens.
 template <class... Ts> struct Pk {
-  consteval { queue_injection(^^{ static constexpr int n = sizeof...(Ts); }); }	// expected-error {{'Ts' has not been declared}}
+  // clang: Clang's wording; the initializer is then not a constant expression.
+  consteval { queue_injection(^^{ static constexpr int n = sizeof...(Ts); }); }	// expected-error {{'Ts' does not refer to the name of a parameter pack}} expected-error {{constexpr variable 'n' must be initialized by a constant expression}}
   // expected-note@-1 {{in token sequence injected here}}
 };
-int pk = Pk<int, char>::n;	// expected-note {{required from here}}
+int pk = Pk<int, char>::n;	// expected-note {{in instantiation of template class 'Pk<int, char>' requested here}}
 
 template <class... Ts> int fp(Ts... ts) {
   consteval { queue_injection(^^{ return (ts + ...); }); }	// expected-error {{}}
@@ -30,7 +32,8 @@ int fpv = fp(1, 2);
 
 // A break outside a loop stays an error (inside one: template-loop-context.C).
 template <class T> int lp(T n) {
-  if (n) { consteval { queue_injection(^^{ break; }); } }	// expected-error {{break statement not within loop or switch}}
+  // clang: Clang's wording.
+  if (n) { consteval { queue_injection(^^{ break; }); } }	// expected-error {{'break' statement not in loop or switch statement}}
   // expected-note@-1 {{in token sequence injected here}}
   return 0;
 }

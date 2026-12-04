@@ -86,8 +86,13 @@ void TokenInjectionParser::onStatementEnd(Parser::StmtVector &Stmts,
     Placed.append(DrainedStmts.begin(), DrainedStmts.end());
     DrainedStmts.clear();
   }
-  if ((StmtCtx & Parser::ParsedStmtContext::AllowDeclarationsInC) !=
-          Parser::ParsedStmtContext() &&
+  // Directly in a compound statement, the context is Compound: a label,
+  // case or default label and a substatement position all clear
+  // AllowStandaloneOpenMPDirectives (and the statement after a label is
+  // parsed through ParseStatement, whose statement vector is not the
+  // compound statement's).
+  if ((StmtCtx & Parser::ParsedStmtContext::Compound) ==
+          Parser::ParsedStmtContext::Compound &&
       PrecedingLabels.empty()) {
     // In a compound statement: the statements follow the block in it (a
     // block of their own would end the lifetime of their variables).
@@ -95,8 +100,9 @@ void TokenInjectionParser::onStatementEnd(Parser::StmtVector &Stmts,
     Res = StmtEmpty();
     return;
   }
-  // A substatement (or a labeled one): the block and the statements are its
-  // compound statement. Their names were declared in its scope.
+  // A substatement, or the statement of a label, case or default label: the
+  // block and the statements are its compound statement. Their names were
+  // declared in its scope.
   Res = CompoundStmt::Create(P.Actions.Context, Placed, FPOptionsOverride(),
                              DS->getBeginLoc(), DS->getEndLoc());
 }
