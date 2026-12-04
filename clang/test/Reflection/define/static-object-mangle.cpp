@@ -8,10 +8,10 @@
 // was made (GCC fork 1bee0a5a67f: Dm ob instead of Dm vr).
 //
 // The object's own name is Clang's (TA <template-arg>, itanium-cxx-abi #63),
-// as for every reference to a template parameter object. GCC differs there
-// also without reflection: it writes the reference as L_Z <length> _ZTA... E
-// (the symbol as a source name) and keeps the cv of array elements
-// (A3_Kc LS_104E); see recon/clang/gcc-divergences.md.
+// as for every reference to a template parameter object; the GCC fork writes
+// the same L _ZTA... E since 33dd6be13b5 (ABI v22), so the class-object symbol
+// below is GCC's. For the arrays made by reflect_constant_string/array GCC
+// keeps the const of the element type (A3_Kc LS0_104E), Clang does not.
 
 #include <array>
 #include <meta>

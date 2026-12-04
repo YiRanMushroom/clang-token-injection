@@ -9,8 +9,8 @@
 
 // Reflections of type aliases (ta): GCC's form by default,
 //   ta [<prefix>] <source-name> [<template-args>] _ <type>
-// (GCC itself drops the template arguments of an alias template
-// specialization), and the ABI proposal's 'ta <name>' with
+// (the template arguments of an alias template specialization included, as
+// the GCC fork now writes them), and the ABI proposal's 'ta <name>' with
 // -freflection-alias-mangling=abi-proposal.
 
 using info = decltype(^^int);
