@@ -12,12 +12,12 @@
 // stays the C table and integer handles; nothing here crosses it.  C++17,
 // no dependency on <meta> or on the compiler that builds the library.
 //
-//   (a) tin::info, tin::token, tin::token_sequence wrap handles; free
+//   (a) gtl::native::info, gtl::native::token, gtl::native::token_sequence wrap handles; free
 //       functions with the names and semantics of std::meta
 //       (identifier_of, type_of, members_of, is_class_type, ...); building
 //       with  seq += "text"  (lexed, no preprocessing) and  seq += info
 //       (an entity token).
-//   (b) tin::typed: handles whose kind says what they reflect and offers
+//   (b) gtl::native::typed: handles whose kind says what they reflect and offers
 //       only the queries that make sense for it, kinds composed from
 //       abilities, checked narrowing with try_into<K>() (in the style of
 //       metalib).
@@ -27,21 +27,21 @@
 //   extern "C" tin_result my_macro (const tin_api *api, tin_seq args,
 //                                   tin_seq *result)
 //   {
-//     return tin::run (api, args, result, [] (tin::token_sequence in) {
-//       tin::token_sequence out;
+//     return gtl::native::run (api, args, result, [] (gtl::native::token_sequence in) {
+//       gtl::native::token_sequence out;
 //       ...
 //       return out;
 //     });
 //   }
 //
-// Version 3 adds tin::invoke (info fn, args...) (call by reflection),
-// tin::extract<T>, tin::reflect_constant<T>, tin::substitute (t, {...}),
-// and wire types (tin::is_wire; token_injection_wire.hpp): class values
+// Version 3 adds gtl::native::invoke (info fn, args...) (call by reflection),
+// gtl::native::extract<T>, gtl::native::reflect_constant<T>, gtl::native::substitute (t, {...}),
+// and wire types (gtl::native::is_wire; token_injection_wire.hpp): class values
 // that cross the boundary as lists (invoke arguments and results,
-// tin::value_of<T> (token), tin::append_value).
+// gtl::native::value_of<T> (token), gtl::native::append_value).
 //
-// tin::run checks the version of the table, makes the API current for the
-// call, and turns a C++ exception (tin::exception for a failed query) into
+// gtl::native::run checks the version of the table, makes the API current for the
+// call, and turns a C++ exception (gtl::native::exception for a failed query) into
 // { false, message }, which the compiler throws as std::meta::exception.
 
 #ifndef TOKEN_INJECTION_NATIVE_HPP
@@ -60,7 +60,7 @@
 #include <utility>
 #include <vector>
 
-namespace tin {
+namespace gtl::native {
 
 class exception : public std::runtime_error
 {
@@ -324,7 +324,7 @@ api3 (const char *what)
 
 /// Version 3: whether T is a wire type (to_wire, from_wire, wire_check;
 /// TIN_WIRE in token_injection_wire.hpp writes them).  A wire type crosses
-/// the boundary as a TIN_VALUE_LIST: tin::invoke arguments and results,
+/// the boundary as a TIN_VALUE_LIST: gtl::native::invoke arguments and results,
 /// value_of (token) and append_value.
 template <class T, class = void> struct is_wire : std::false_type { };
 template <class T>
@@ -493,7 +493,7 @@ wire_build (const std::vector<tin_value> &xs, const std::string &name,
 
 /// The value of the wire type T that the list V holds: the check value
 /// (unless either is 0), the number of elements and their kinds must
-/// match; otherwise tin::exception.
+/// match; otherwise gtl::native::exception.
 template <class T>
 T
 wire_decode (const tin_value &v)
@@ -646,9 +646,9 @@ from_value (const tin_value &v, const std::string &what)
 /// std::meta::NAME (args...) through the constant evaluator, for any
 /// function of <meta>.  R: info, bool, an integer type, double,
 /// std::string_view or std::vector<info>.  Arguments: info, bool,
-/// integers, double, strings, std::vector<info>, tin::access.  A function
+/// integers, double, strings, std::vector<info>, gtl::native::access.  A function
 /// that takes an access context gets access::unchecked when none is
-/// passed.  Throws tin::exception with the compiler's message on failure.
+/// passed.  Throws gtl::native::exception with the compiler's message on failure.
 template <class R, class... A>
 R
 invoke (const char *name, const A &...args)
@@ -810,7 +810,7 @@ T extract (info r)
   else
     {
       static_assert (std::is_arithmetic_v<T>,
-                     "tin::extract: an arithmetic type, bool or a string");
+                     "gtl::native::extract: an arithmetic type, bool or a string");
       info ex = substitute (lookup ("std::meta::extract"),
                             { reflect_type<T> () });
       return invoke<T> (ex, r);
@@ -869,7 +869,7 @@ inline void depend_on_file (const std::string &path)
 /// The body of a structured native function: checks that the compiler
 /// provides at least version REQUIRED of the table, runs F (token_sequence
 /// -> token_sequence) and stores its result, or reports the message of an
-/// exception as the failure (a tin::token_error is first reported at its
+/// exception as the failure (a gtl::native::token_error is first reported at its
 /// token).  Functions of a newer version check the version themselves.
 template <uint32_t Required = 1, class F>
 tin_result
@@ -934,7 +934,7 @@ public:
   bool has_value () const { return v_.has_value (); }
   explicit operator bool () const { return has_value (); }
   const std::string &error () const { return error_; }
-  /// The value; throws tin::exception with the message otherwise.
+  /// The value; throws gtl::native::exception with the message otherwise.
   const T &unwrap () const
   {
     if (!v_)
@@ -1091,10 +1091,10 @@ struct identifiable
 {
   static bool check (info) { return true; }
   static constexpr std::nullptr_t requirement = nullptr;
-  bool has_identifier () const { return tin::has_identifier (TIN_SELF); }
+  bool has_identifier () const { return gtl::native::has_identifier (TIN_SELF); }
   result<std::string_view> try_get_identifier () const
   {
-    if (!tin::has_identifier (TIN_SELF))
+    if (!gtl::native::has_identifier (TIN_SELF))
       return result<std::string_view>::failure (
         "reflection '" + std::string (display_string_of (TIN_SELF))
         + "' has no identifier");
@@ -1111,7 +1111,7 @@ struct parented
   static constexpr std::nullptr_t requirement = nullptr;
   result<handle> try_get_parent () const
   {
-    tin_info p = tin::detail::api ().parent_of (TIN_SELF.handle ());
+    tin_info p = gtl::native::detail::api ().parent_of (TIN_SELF.handle ());
     if (!p)
       return result<handle>::failure (
         "reflection '" + std::string (display_string_of (TIN_SELF))
@@ -1217,9 +1217,9 @@ struct accessible
 {
   static bool check (info) { return true; }
   static constexpr std::nullptr_t requirement = nullptr;
-  bool is_public () const { return tin::is_public (TIN_SELF); }
-  bool is_protected () const { return tin::is_protected (TIN_SELF); }
-  bool is_private () const { return tin::is_private (TIN_SELF); }
+  bool is_public () const { return gtl::native::is_public (TIN_SELF); }
+  bool is_protected () const { return gtl::native::is_protected (TIN_SELF); }
+  bool is_private () const { return gtl::native::is_private (TIN_SELF); }
 };
 
 #undef TIN_SELF
@@ -1227,6 +1227,6 @@ struct accessible
 
 } // namespace ability
 } // namespace typed
-} // namespace tin
+} // namespace gtl::native
 
 #endif // TOKEN_INJECTION_NATIVE_HPP

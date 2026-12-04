@@ -20,28 +20,28 @@
 // info, std::string or std::string_view, std::vector of such an E, or a
 // wire type.  It crosses the boundary as a TIN_VALUE_LIST: the check value
 // first, then one value per element.  The compiler evaluates to_wire (and
-// from_wire) in the constant evaluator; native code (tin:: in
+// from_wire) in the constant evaluator; native code (gtl::native:: in
 // token_injection_native.hpp) runs the natively compiled ones.  A check
 // value that differs (when neither is 0), a wrong number of elements or a
-// wrong kind is an error: tin::exception natively, std::meta::exception at
+// wrong kind is an error: gtl::native::exception natively, std::meta::exception at
 // compile time.
 //
 // The same header is compiled by both sides: at compile time (default)
-// tin::wire::info is std::meta::info; with TOKEN_INJECTION_RUNTIME defined
-// (native code, the convention of the support header) it is tin::info.
+// gtl::native::wire::info is std::meta::info; with TOKEN_INJECTION_RUNTIME defined
+// (native code, the convention of the support header) it is gtl::native::info.
 //
 //   struct shape
 //   {
-//     std::string name; int n; tin::wire::info type; std::vector<int> v;
+//     std::string name; int n; gtl::native::wire::info type; std::vector<int> v;
 //     TIN_WIRE (shape, name, n, type, v)
 //   };
 //
 // TIN_WIRE (T, members...) writes wire_tuple, wire_name, wire_check (from
 // the names of the members and the kinds of their types, the same value
 // on both sides), to_wire and from_wire (aggregate initialization) in
-// both modes.  At compile time, tin::wire::make_wire (^^T) generates the
+// both modes.  At compile time, gtl::native::wire::make_wire (^^T) generates the
 // same members from the reflection of an aggregate (usable in a consteval
-// block inside the class: queue_injection (tin::wire::make_wire (^^T)));
+// block inside the class: queue_injection (gtl::native::wire::make_wire (^^T)));
 // its check value equals that of TIN_WIRE with the members in declaration
 // order, so a type declared with make_wire at compile time can talk to
 // native code that declares the same type with TIN_WIRE.  A type shared
@@ -53,10 +53,10 @@
 
 #if defined(TOKEN_INJECTION_RUNTIME)
 #include "token_injection_native.hpp"
-namespace tin::wire { using info = ::tin::info; }
+namespace gtl::native::wire { using info = ::gtl::native::info; }
 #else
 #include <meta>
-namespace tin::wire { using info = ::std::meta::info; }
+namespace gtl::native::wire { using info = ::std::meta::info; }
 #endif
 
 // constexpr for to_wire and from_wire, except in native code compiled as
@@ -77,7 +77,7 @@ namespace tin::wire { using info = ::std::meta::info; }
 #include <utility>
 #include <vector>
 
-namespace tin::wire {
+namespace gtl::native::wire {
 
 namespace detail {
 
@@ -175,7 +175,7 @@ check (const char *names)
 #if !defined(TOKEN_INJECTION_RUNTIME) && defined(__cpp_impl_token_injection)
 /// The members TIN_WIRE writes, for the aggregate CLS (all its
 /// non-static data members, in declaration order), as tokens to inject
-/// into the class: queue_injection (tin::wire::make_wire (^^T)) in a
+/// into the class: queue_injection (gtl::native::wire::make_wire (^^T)) in a
 /// consteval block of T.
 consteval std::meta::token_sequence
 make_wire (std::meta::info cls)
@@ -203,7 +203,7 @@ make_wire (std::meta::info cls)
   out += types;
   out += tokenize (">; static constexpr const char *wire_name = \"", tname,
                    "\"; static constexpr unsigned long long wire_check = "
-                   "::tin::wire::check<wire_tuple> (\"", names,
+                   "::gtl::native::wire::check<wire_tuple> (\"", names,
                    "\"); constexpr wire_tuple to_wire () const "
                    "{ return wire_tuple (");
   out += values;
@@ -214,7 +214,7 @@ make_wire (std::meta::info cls)
 }
 #endif
 
-} // namespace tin::wire
+} // namespace gtl::native::wire
 
 // TIN_WIRE (T, m1, m2, ...): the members of a wire type for the aggregate
 // T with the non-static data members m1, m2, ... (up to 16), in both
@@ -223,7 +223,7 @@ make_wire (std::meta::info cls)
   using wire_tuple = ::std::tuple<TIN_WIRE_DECLTYPES (__VA_ARGS__)>;        \
   static constexpr const char *wire_name = #T;                              \
   static constexpr unsigned long long wire_check                            \
-    = ::tin::wire::check<wire_tuple> (#__VA_ARGS__);                        \
+    = ::gtl::native::wire::check<wire_tuple> (#__VA_ARGS__);                        \
   TIN_WIRE_CONSTEXPR wire_tuple to_wire () const                            \
   { return wire_tuple (__VA_ARGS__); }                                      \
   template <class... A>                                                     \

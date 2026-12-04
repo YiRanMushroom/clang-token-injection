@@ -37,17 +37,17 @@ struct outer {
   TIN_WIRE(outer, s, all, id)
 };
 
-static_assert(tin::wire::check<std::tuple<int>>("x") != 0, "");
+static_assert(gtl::native::wire::check<std::tuple<int>>("x") != 0, "");
 static_assert(shape::wire_check == WIRE_CHECK_SHAPE, "");
 static_assert(outer::wire_check == WIRE_CHECK_OUTER, "");
 
 #ifdef TOKEN_INJECTION_RUNTIME
 
-static_assert(tin::is_wire<shape>::value && tin::is_wire<outer>::value, "");
-static_assert(!tin::is_wire<int>::value, "");
+static_assert(gtl::native::is_wire<shape>::value && gtl::native::is_wire<outer>::value, "");
+static_assert(!gtl::native::is_wire<int>::value, "");
 
 struct with_info {
-  tin::wire::info type;
+  gtl::native::wire::info type;
   unsigned u;
   TIN_WIRE(with_info, type, u)
 };
@@ -66,21 +66,21 @@ extern "C" TIN_EXPORT tin_result c_level(const tin_api *api, tin_seq args,
 // Layer (a), version 1 and 2.
 extern "C" TIN_EXPORT tin_result accessors(const tin_api *api, tin_seq args,
                                            tin_seq *result) {
-  return tin::run(api, args, result, [](tin::token_sequence in) {
-    tin::token_sequence out;
-    tin::info cls = in[0].entity();
-    for (tin::info m : tin::nonstatic_data_members_of(cls)) {
-      out += tin::type_of(m);
-      out += std::string(" get_") + std::string(tin::identifier_of(m)) +
-             "() const { return " + std::string(tin::identifier_of(m)) +
+  return gtl::native::run(api, args, result, [](gtl::native::token_sequence in) {
+    gtl::native::token_sequence out;
+    gtl::native::info cls = in[0].entity();
+    for (gtl::native::info m : gtl::native::nonstatic_data_members_of(cls)) {
+      out += gtl::native::type_of(m);
+      out += std::string(" get_") + std::string(gtl::native::identifier_of(m)) +
+             "() const { return " + std::string(gtl::native::identifier_of(m)) +
              "; }";
     }
-    if (tin::is_public(cls) && tin::bases_of(cls).empty())
-      tin::warning_at(in[0], "no bases");
-    for (tin::token t : in)
-      if (t.kind() == tin::token_kind::identifier && t.spelling())
+    if (gtl::native::is_public(cls) && gtl::native::bases_of(cls).empty())
+      gtl::native::warning_at(in[0], "no bases");
+    for (gtl::native::token t : in)
+      if (t.kind() == gtl::native::token_kind::identifier && t.spelling())
         out += t;
-    tin::depend_on_file("input.txt");
+    gtl::native::depend_on_file("input.txt");
     return out;
   });
 }
@@ -88,9 +88,9 @@ extern "C" TIN_EXPORT tin_result accessors(const tin_api *api, tin_seq args,
 // Layer (b), the typed layer.
 extern "C" TIN_EXPORT tin_result typed(const tin_api *api, tin_seq args,
                                        tin_seq *result) {
-  using namespace tin::typed;
-  return tin::run(api, args, result, [](tin::token_sequence in) {
-    tin::token_sequence out;
+  using namespace gtl::native::typed;
+  return gtl::native::run(api, args, result, [](gtl::native::token_sequence in) {
+    gtl::native::token_sequence out;
     class_type c = make<class_type>(in[0].entity());
     for (data_member m : c.get_data_members()) {
       type t = m.get_type();
@@ -98,9 +98,9 @@ extern "C" TIN_EXPORT tin_result typed(const tin_api *api, tin_seq args,
       out += m.get_identifier();
       out += ";";
       if (m.is_private())
-        throw tin::token_error(in[0], "private member");
+        throw gtl::native::token_error(in[0], "private member");
     }
-    tin::typed::result<namespace_> ns =
+    gtl::native::typed::result<namespace_> ns =
         handle(c.get_parent().get_info()).try_into<namespace_>();
     if (!ns)
       out += ns.error();
@@ -111,25 +111,25 @@ extern "C" TIN_EXPORT tin_result typed(const tin_api *api, tin_seq args,
 // Version 3: call by reflection, wire values, value tokens.
 extern "C" TIN_EXPORT tin_result version3(const tin_api *api, tin_seq args,
                                           tin_seq *result) {
-  return tin::run<3>(api, args, result, [](tin::token_sequence in) {
-    tin::token_sequence out;
-    tin::info fn = tin::lookup("geo::make_outer");
-    outer o = tin::invoke<outer>(fn, tin::reflect_constant(3));
-    shape s = tin::value_of<shape>(in[0]);
+  return gtl::native::run<3>(api, args, result, [](gtl::native::token_sequence in) {
+    gtl::native::token_sequence out;
+    gtl::native::info fn = gtl::native::lookup("geo::make_outer");
+    outer o = gtl::native::invoke<outer>(fn, gtl::native::reflect_constant(3));
+    shape s = gtl::native::value_of<shape>(in[0]);
     o.all.push_back(s);
-    with_info wi = tin::invoke<with_info>(tin::lookup("geo::describe"), o);
-    int n = tin::extract<int>(tin::reflect_constant(wi.u + 1u));
-    std::string name = tin::extract<std::string>(tin::lookup("geo::name"));
-    tin::append_value(out, tin::lookup("geo::outer"), o);
-    tin::append_value(out, tin::reflect_type<int>(), n + int(name.size()));
-    tin::invoke<void>(fn);
+    with_info wi = gtl::native::invoke<with_info>(gtl::native::lookup("geo::describe"), o);
+    int n = gtl::native::extract<int>(gtl::native::reflect_constant(wi.u + 1u));
+    std::string name = gtl::native::extract<std::string>(gtl::native::lookup("geo::name"));
+    gtl::native::append_value(out, gtl::native::lookup("geo::outer"), o);
+    gtl::native::append_value(out, gtl::native::reflect_type<int>(), n + int(name.size()));
+    gtl::native::invoke<void>(fn);
     return out;
   });
 }
 
 #else // compile time
 
-static_assert(__is_same(tin::wire::info, std::meta::info), "");
+static_assert(__is_same(gtl::native::wire::info, std::meta::info), "");
 
 consteval bool round_trip() {
   shape s{"square", 4, {1, 2}, color::green, 1.5, true};
