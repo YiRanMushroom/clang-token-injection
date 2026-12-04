@@ -27,6 +27,12 @@ struct Grown {
   static_assert(PARSE(MEMBER_SPECIFICATION, (Grown *)0, "int added = 5;"));
 };
 static_assert(Grown{}.added == 5);
+// Members are added to a complete class (T4-ADD).
+struct Done { int v = 2; };
+static_assert(PARSE(MEMBER_SPECIFICATION, (Done *)0,
+                    "constexpr int get() const { return v + k; } "
+                    "static constexpr int k = 4;"));
+static_assert(Done{}.get() == 6);
 constexpr int stmts() {
   int r = 1;
   PARSE(STATEMENT_SEQ, 0, "r += 1;");

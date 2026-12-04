@@ -951,10 +951,13 @@ void TokenInjectionParser::parseStatementSeq(InjectedParseScope &IPS,
 void TokenInjectionParser::parseMemberSpecification(
     InjectedParseScope &IPS, ArrayRef<Token> Toks, const InjectionContext &Ctx,
     InjectedResult &Result) {
-  assert(Ctx.OpenClass && Ctx.Owner == Ctx.OpenClass->getClass() &&
-         "members are injected into an open class");
-  sema::OpenClass &OC = *Ctx.OpenClass;
-  CXXRecordDecl *Class = OC.getClass();
+  CXXRecordDecl *Class = cast<CXXRecordDecl>(Ctx.Owner);
+  // Without an OpenClass, members are added to the complete class
+  // (SemaOpenEntity::addMembersToCompleteClass).
+  bool Complete = !Ctx.OpenClass;
+  assert((Complete ? Class == P.Actions.OpenEntity().getCompleteClassAddition()
+                   : Class == Ctx.OpenClass->getClass()) &&
+         "members are injected into an open class or added to a complete one");
   DeclSpec::TST TagType = Class->isUnion()       ? DeclSpec::TST_union
                           : Class->isStruct()    ? DeclSpec::TST_struct
                           : Class->isInterface() ? DeclSpec::TST_interface
@@ -979,6 +982,9 @@ void TokenInjectionParser::parseMemberSpecification(
       ParsedAttributes AccessAttrs(P.AttrFactory);
       Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
           AS, AccessAttrs, TagType, Class);
+      // Before the next one, which may name what it declared.
+      if (Complete)
+        P.Actions.OpenEntity().checkCompleteClassAddition();
       return bool(G);
     });
     Result.Access = AS;
@@ -997,6 +1003,33 @@ void TokenInjectionParser::parseMemberSpecification(
     return;
   }
 
+  if (Complete) {
+    // A member-specification of its own, as if the class were reopened
+    // (GCC cp_inject_into_named_class), whose late-parsed parts are parsed
+    // at once, in the order of Parser::ParseCXXMemberSpecification.
+    Sema::ContextRAII SavedContext(P.Actions, Class);
+    EnterExpressionEvaluationContext EvalContext(
+        P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
+    IPS.enterSite(Class, Ctx, /*LocalFrames=*/false);
+    auto *PC = new Parser::ParsingClass(Class, /*TopLevelClass=*/true,
+                                        /*IsInterface=*/false);
+    P.ClassStack.push(PC);
+    Sema::ParsingClassState State = P.Actions.PushParsingClass();
+    IPS.enterTokens(Toks);
+    ParseMembers();
+    P.ParseLexedPragmas(*PC);
+    P.ParseLexedAttributes(*PC);
+    P.ParseLexedMethodDeclarations(*PC);
+    P.Actions.ActOnFinishCXXMemberDecls();
+    P.ParseLexedMemberInitializers(*PC);
+    P.ParseLexedMethodDefs(*PC);
+    P.Actions.PopParsingClass(State);
+    P.ClassStack.pop();
+    P.DeallocateParsedClasses(PC);
+    return;
+  }
+
+  sema::OpenClass &OC = *Ctx.OpenClass;
   // The ParsingClass that collects the late-parsed parts of the members.
   Parser::ParsingClass *PC = nullptr;
   switch (OC.getLatePartsMode()) {

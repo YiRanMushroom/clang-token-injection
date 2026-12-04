@@ -343,11 +343,17 @@ def err_ti_on_finalize_result : Error<
 // GCC "Additions to a complete class").
 def err_ti_complete_class_addition : Error<
   "cannot add %select{a non-static data member|a virtual function|a function "
-  "that overrides a virtual function of a base|a constructor|a destructor|"
-  "a copy or move assignment operator|a using-declaration|a conversion "
-  "function}0 to the complete class %1">;
+  "that overrides a virtual function|a constructor|a destructor|"
+  "a copy assignment operator|a move assignment operator|"
+  "a using-declaration}0 to the complete class %1">;
 def note_ti_complete_class_since : Note<
   "%0 is complete since %select{its definition|it was instantiated}1">;
+def err_ti_complete_class_hides : Error<
+  "cannot add %0 to the complete class %1: it would hide %2 of its base %3">;
+def err_ti_complete_class_redeclares : Error<
+  "cannot add %0 to the complete class %1: %2 is already declared in it">;
+def note_ti_complete_class_new_names : Note<
+  "a complete class gets only names that are new to it and its bases">;
 def err_ti_decorator_macro_mixed : Error<
   "%0 names decorator macros and other functions">;
 def err_ti_decorator_macro_not_macro : Error<

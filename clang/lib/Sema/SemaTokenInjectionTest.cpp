@@ -223,16 +223,20 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
     if (RD)
       RD = RD->getDefinition();
     sema::OpenClass *OC = RD ? SemaRef.OpenEntity().getOpenClass(RD) : nullptr;
-    if (!OC)
+    bool Complete = !OC && RD && SemaOpenEntity::canAddToCompleteClass(RD);
+    if (!OC && !Complete)
       return Fail("the target must be a pointer to a class that is being "
-                  "defined");
+                  "defined, or to a complete class members can be added to");
     // The scopes of the class come from its context, and the class is not a
     // template: no frames.
     InjectionSite ClassSite;
     ClassSite.Context = RD;
     ClassSite.Loc = Loc;
-    return Succeeded(SemaRef.OpenEntity().addMembers(
-        *OC, Toks, ClassSite, RD->isClass() ? AS_private : AS_public));
+    AccessSpecifier AS = RD->isClass() ? AS_private : AS_public;
+    if (Complete)
+      return Succeeded(SemaRef.OpenEntity().addMembersToCompleteClass(
+          RD, Toks, ClassSite, AS));
+    return Succeeded(SemaRef.OpenEntity().addMembers(*OC, Toks, ClassSite, AS));
   }
   case InjectedPosition::DeclarationSeq:
     IC.Owner = Decl::castFromDeclContext(

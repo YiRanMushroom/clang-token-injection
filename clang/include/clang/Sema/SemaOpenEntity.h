@@ -136,7 +136,9 @@ public:
   ///@}
 
   /// Adds the field \p FD, just declared, to the fields of its class
-  /// (ActOnCXXMemberDeclarator, anonymous structs and unions).
+  /// (ActOnCXXMemberDeclarator, anonymous structs and unions). A field
+  /// declared in a complete class that members are being added to is not
+  /// added: checkCompleteClassAddition rejects it.
   void addField(FieldDecl *FD);
 
   /// \name Edits of an open class
@@ -150,6 +152,40 @@ public:
   /// when the tokens had errors.
   bool addMembers(sema::OpenClass &OC, ArrayRef<Token> Toks,
                   const InjectionSite &Site, AccessSpecifier AS);
+
+  /// \name Additions to a complete class
+  /// After its completion, members that change neither its layout nor its
+  /// special members or virtual functions can still be added to a class
+  /// (GCC "Additions to a complete class"; the callers check who may add:
+  /// the on_finalize metafunctions of its own decorators and of the
+  /// decorators of its members).
+  ///@{
+  /// Whether members can be added to the complete class \p RD: a named
+  /// class that is not a closure, an anonymous struct or union, a local
+  /// class, a template or a member of a dependent class.
+  static bool canAddToCompleteClass(const CXXRecordDecl *RD);
+  /// Parses \p Toks as member-declarations added to the complete class \p RD
+  /// (canAddToCompleteClass), starting with access \p AS, at \p Site; their
+  /// late-parsed parts are parsed at once. Members that may not be added
+  /// (checkCompleteClassAddition) are rejected; the definition data of
+  /// \p RD keeps its value from the completion. Returns false when the tokens
+  /// had errors.
+  bool addMembersToCompleteClass(CXXRecordDecl *RD, ArrayRef<Token> Toks,
+                                 const InjectionSite &Site,
+                                 AccessSpecifier AS);
+  /// The complete class that members are being added to, if any.
+  CXXRecordDecl *getCompleteClassAddition() const {
+    return Addition ? Addition->RD : nullptr;
+  }
+  /// Called by the parser after each member-declaration added to the
+  /// complete class: diagnoses and removes the members just declared that
+  /// may not be added (non-static data members, virtual functions and
+  /// overriders, constructors, destructors, copy and move assignment
+  /// operators, using-declarations, and names already declared in the
+  /// class or one of its bases), and restores the definition data of the
+  /// class to its value at completion.
+  void checkCompleteClassAddition();
+  ///@}
 
   /// Adds \p Base (made by Sema::CheckBaseSpecifier for the class) to the
   /// bases of the open class, which is neither a lambda nor dependent.
@@ -262,6 +298,12 @@ private:
   sema::OpenClass &create(CXXRecordDecl *RD, sema::LatePartsMode Mode);
   void retire(const CXXRecordDecl *RD);
   void markRemovedMember(const Decl *D);
+  /// Removes \p D from its class \p RD (lookup, the scopes being parsed,
+  /// the field list of \p OC if any) and marks it removed.
+  void removeFromClass(CXXRecordDecl *RD, sema::OpenClass *OC, Decl *D);
+  /// Whether the member \p D, just declared in the complete class of the
+  /// current addition, may not be added; diagnoses it.
+  bool rejectCompleteClassMember(Decl *D);
   bool isRemovedMemberSlow(const Decl *D) const;
   void beginBaseLookup();
   void endBaseLookup(const CXXRecordDecl *RD, DeclarationName Name);
@@ -269,6 +311,27 @@ private:
   llvm::DenseMap<const CXXRecordDecl *, std::unique_ptr<sema::OpenClass>>
       Open;
   llvm::SmallPtrSet<const Decl *, 4> RemovedMembers;
+
+  /// The addition to a complete class in progress
+  /// (addMembersToCompleteClass).
+  struct CompleteAddition {
+    CXXRecordDecl *RD;
+    /// The last declaration of RD checked (or the last one before the
+    /// addition); null if there was none.
+    Decl *Checked;
+    /// The declarations added so far (and accepted).
+    llvm::SmallPtrSet<const Decl *, 8> Added;
+    /// The declarations of the member-declaration being checked.
+    llvm::SmallPtrSet<const Decl *, 4> Item;
+    /// The definition data of RD at its completion, and before the
+    /// member-declaration being checked.
+    CXXRecordDecl::DefinitionDataSnapshot Then, Before;
+    /// The RecordDecl bits that a member can change, at the start.
+    bool HasObjectMember, HasVolatileMember,
+        HasUninitializedExplicitInitFields;
+    RecordArgPassingKind ArgPassing;
+  };
+  CompleteAddition *Addition = nullptr;
   /// The definition data of each class that was open, saved when it retired.
   llvm::DenseMap<const CXXRecordDecl *, CXXRecordDecl::DefinitionDataSnapshot>
       Frozen;
