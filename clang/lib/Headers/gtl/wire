@@ -544,7 +544,9 @@ implement_wire (std::meta::token_sequence, std::meta::token_sequence)
                      _14, _15, _16, N, ...) N
 #define TIN_WIRE_COUNT(...)                                                 \
   TIN_WIRE_EXPAND (TIN_WIRE_NTH (__VA_ARGS__, 16, 15, 14, 13, 12, 11, 10, 9, \
-                                 8, 7, 6, 5, 4, 3, 2, 1))
+                                 8, 7, 6, 5, 4, 3, 2, 1, 0))
+// (The trailing 0 keeps the ... of TIN_WIRE_NTH from being empty, which
+// -pedantic rejects before C++20.)
 #define TIN_WIRE_DECLTYPES(...)                                             \
   TIN_WIRE_EXPAND (TIN_WIRE_CAT (TIN_WIRE_DT_, TIN_WIRE_COUNT (__VA_ARGS__)) \
                    (__VA_ARGS__))
