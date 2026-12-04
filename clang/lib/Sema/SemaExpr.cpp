@@ -6593,6 +6593,15 @@ bool Sema::GatherArgumentsForCall(SourceLocation CallLoc, FunctionDecl *FDecl,
             << Arg->getType() << ProtoArgType;
       }
 
+      // Only the constant value of the argument is used (token
+      // interpolation): naming a constant variable is not an odr-use.
+      if (Param && Param->hasAttr<TIConstantValueAttr>()) {
+        ExprResult R = CheckConstantValueOperand(Arg);
+        if (R.isInvalid())
+          return true;
+        Arg = R.get();
+      }
+
       ExprResult ArgE = PerformCopyInitialization(
           Entity, SourceLocation(), Arg, IsListInitialization, AllowExplicit);
       if (ArgE.isInvalid())
