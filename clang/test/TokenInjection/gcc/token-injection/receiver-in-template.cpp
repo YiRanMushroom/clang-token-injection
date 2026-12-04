@@ -63,4 +63,11 @@ template <class T>
 constexpr int early(T t) { return t.later!(); }
 consteval auto later(seq receiver, seq) -> seq { return receiver; }
 
-// expected-error@-53 {{request for member 'size' in 't', which is of non-class type 'int'}}
+// clang: a call with a type-dependent receiver is expanded at the definition
+// clang: until T3-DEPMAC (GCC: at the instantiation), so a macro that is
+// clang: not declared yet is an error even without an instantiation.
+// expected-error@54 {{use of undeclared identifier 'no_such_macro'}}
+// expected-error@63 {{use of undeclared identifier 'later'}}
+// clang: Clang's wording; the error in the expansion is reported at the call.
+// expected-error@57 {{member reference base type 'int' is not a structure or union}}
+// expected-error@58 {{constexpr variable 'bad' must be initialized by a constant expression}}

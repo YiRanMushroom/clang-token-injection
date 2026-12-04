@@ -813,6 +813,8 @@ static constexpr MetaExceptionText MetaExceptionTexts[] = {
                 "reflection does not represent a function or function type"),
     forFunction("underlying_type",
                 "reflection does not represent a complete enumeration type"),
+    forFunction("has_definition", "reflection does not represent an entity "
+                                  "that has a definition"),
     // Templates.
     forFunction("template_of", "reflection does not have template arguments"),
     forFunction("template_arguments_of",

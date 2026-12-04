@@ -756,6 +756,15 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
   while (TokenInjection->trySpliceMacroCall(
       TokenInjectionParser::MacroCallSite::CastExpression))
     ;
+  // A receiver macro call obj.name!(...) replaces the postfix-expression
+  // from here and parses it again (T2-RECV).
+  auto RestartPostfix = [&] {
+    return ParseCastExpression(ParseKind, isAddressOfOperand, NotCastExpr,
+                               CorrectionBehavior, isVectorLiteral,
+                               NotPrimaryExpression);
+  };
+  TokenInjectionParser::PostfixStartScope PostfixStart(*TokenInjection,
+                                                       RestartPostfix);
   ExprResult Res;
   tok::TokenKind SavedKind = Tok.getKind();
   auto SavedType = PreferredType;
@@ -2000,6 +2009,9 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
     case tok::period: {
       // postfix-expression: p-e '->' template[opt] id-expression
       // postfix-expression: p-e '.' template[opt] id-expression
+      // A receiver macro call obj.name!(...) (T2-RECV).
+      if (TokenInjection->trySpliceReceiverCall(LHS))
+        return LHS;
       tok::TokenKind OpKind = Tok.getKind();
       SourceLocation OpLoc = ConsumeToken();  // Eat the "." or "->" token.
 
@@ -2234,6 +2246,13 @@ Parser::ParseExprAfterUnaryExprOrTypeTrait(const Token &OpTok,
     ParenParseOption ExprType = ParenParseOption::CastExpr;
     SourceLocation LParenLoc = Tok.getLocation(), RParenLoc;
 
+    // The parenthesized expression starts a postfix-expression that has no
+    // cast-expression of its own (T2-RECV).
+    auto RestartOperand = [&] {
+      return ParseCastExpression(CastParseKind::UnaryExprOnly);
+    };
+    TokenInjectionParser::PostfixStartScope PostfixStart(*TokenInjection,
+                                                         RestartOperand);
     Operand = ParseParenExpression(
         ExprType, /*StopIfCastExr=*/true,
         ParenKnownToBeNonCast ? ParenExprKind::PartOfOperator

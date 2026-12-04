@@ -1,12 +1,12 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-lookup.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
 // P4380R1 §3.10, project form (receiver macro) — in expr.name!(...) the name is found by ordinary name lookup from the point of use, never as a member of the receiver's type
 // PROJECT DESIGN (milestones-r1.md M7, 不做 "raw-token macros looked up by the
 // receiver's type (member macros, ADL)").  The receiver's type plays no part:
 // any macro visible by name can be "dotted" onto any expression, and a type
 // mismatch shows only in the expanded code.  Selecting by type is what
-// `macro_expr` declarations are for (M8, m8/).
+// expression macro declarations are for (M8, m8/).
 
 #include <meta>
 
@@ -92,15 +92,22 @@ constexpr int not_hidden() {
 }
 static_assert(not_hidden() == 8);
 
-// expected-error-re@-67 {{unable to find numeric literal operator 'operator{{..}}twice'}}
-// expected-error@-58 {{macro 'triple' has not been declared}}
-// expected-error@-52 {{macro 'triple' has not been declared}}
-// expected-error-re@-52 {{no matching function for call to 'triple{{.}}const lib::T{{..}}'}}
-// expected-note@-42 {{in expansion of macro 'twice'}}
-// expected-error-re@-85 {{no match for 'operator{{.}}' in 'hm {{.}} 2' {{.}}operand types are 'const HasMemb}}
-// expected-error@-29 {{macro 'half' has not been declared}}
-// expected-note-re@-27 {{in expansion of macro {{.}}half{{.}}}}
-// expected-note@-27 {{in expansion of macro 'half'}}
-// expected-error-re@-40 {{expected primary-expression before '{{.}}' token}}
-// expected-note@-21 {{in expansion of macro 'get_v'}}
-// expected-error@-90 {{request for member 'v' in 'n', which is of non-class type 'const int'}}
+// clang: Clang's wording.
+// expected-error@28 {{invalid suffix 'twice' on floating constant}}
+// clang: Clang's wording (T2-CALL).
+// expected-error@38 {{use of undeclared identifier 'triple'}}
+// expected-error@45 {{use of undeclared identifier 'triple'}}
+// clang: no expression macros yet (T2-OPER): not found.
+// expected-error@46 {{use of undeclared identifier 'triple'}}
+// expected-note@57 {{in expansion of macro 'twice'}}
+// clang: Clang's wording; an error in the expansion is reported at the call.
+// expected-error@57 {{invalid operands to binary expression ('const HasMember' and 'int')}}
+// expected-error@72 {{use of undeclared identifier 'half'}}
+// clang: C::name!(...) without a receiver is T2-FRIENDMAC.
+// expected-error@75 {{use of undeclared identifier 'half'}}
+// expected-note@76 {{in expansion of macro 'half'}}
+// clang: Clang's wording; an error in the expansion is reported at the call.
+// expected-error@76 {{expected expression}}
+// expected-note@84 {{in expansion of macro 'get_v'}}
+// clang: Clang's wording; an error in the expansion is reported at the call.
+// expected-error@84 {{member reference base type 'const int' is not a structure or union}}

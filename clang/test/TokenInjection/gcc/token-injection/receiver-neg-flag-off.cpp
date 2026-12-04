@@ -24,8 +24,11 @@ constexpr int b = p->twice!();
 constexpr int c = x.m!();
 constexpr int d = twice!(x);
 
-// expected-error@-5 {{'const struct S' has no member named 'twice'}}
-// expected-error@-5 {{'const struct S' has no member named 'twice'}}
-// expected-error@-5 {{expected ',' or ';' before '!' token}}
-// expected-error-re@-5 {{invalid conversion from 'std::meta::token_sequence {{....}}std::meta::toke}}
-// expected-error-re@-6 {{conversion from pointer type 'std::meta::token_sequence {{....}}std::meta:}}
+// clang: Clang's wording; without -fproc-macro '!' is the operator.
+// expected-error@22 {{no member named 'twice' in 'S'}}
+// expected-error@22 {{expected ';' after top level declarator}}
+// expected-error@23 {{no member named 'twice' in 'S'}}
+// expected-error@23 {{expected ';' after top level declarator}}
+// expected-error@24 {{expected ';' after top level declarator}}
+// expected-error@25 {{cannot initialize a variable of type 'const int' with an lvalue of type 'auto (std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence'}}
+// expected-error@25 {{expected ';' after top level declarator}}

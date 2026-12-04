@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-arrow.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
 // P4380R1 §3.10, project form (receiver macro) — expr->name!(...): the receiver is the tokens left of the arrow; the macro decides whether to dereference
 // PROJECT DESIGN (milestones-r1.md M7): "with `->` the receiver is still the
 // tokens left of the arrow, and the macro itself decides whether to
@@ -98,10 +98,16 @@ static_assert(!p->outer!());
 // Outside of a macro expansion.
 constexpr bool e5 = std::meta::macro_receiver_is_arrow();
 
-// expected-note@-66 {{in expansion of macro 'v_dot'}}
-// expected-error-re@-70 {{request for member 'v' in 'p', which is of pointer type 'const S{{.}} cons}}
-// expected-note@-62 {{in expansion of macro 'v_arrow'}}
-// expected-error@-66 {{base operand of '->' has non-pointer type 'const S'}}
-// expected-error@-38 {{expected primary-expression before ';' token}}
-// expected-error@-38 {{expected primary-expression before ';' token}}
-// expected-error@-8 {{'macro_receiver_is_arrow' called outside of a macro expansion}}
+// expected-note@35 {{in expansion of macro 'v_dot'}}
+// clang: Clang's wording; an error in the expansion is reported at the call.
+// expected-error@35 {{member reference type 'const S *const' is a pointer; did you mean to use '->'?}}
+// expected-note@41 {{in expansion of macro 'v_arrow'}}
+// clang: Clang's wording; an error in the expansion is reported at the call.
+// expected-error@41 {{member reference type 'const S' is not a pointer; did you mean to use '.'?}}
+// clang: Clang's wording.
+// expected-error@67 {{expected expression}}
+// expected-error@68 {{expected expression}}
+// clang: not a constant expression; the reason is a note.
+// expected-error@99 {{constexpr variable 'e5' must be initialized by a constant expression}}
+// expected-note@*:* {{'std::meta::macro_receiver_is_arrow' not evaluated in the expansion of a macro call}}
+// expected-note@99 {{in call to 'macro_receiver_is_arrow()'}}

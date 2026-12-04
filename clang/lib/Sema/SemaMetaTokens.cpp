@@ -224,6 +224,10 @@ bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
 //===----------------------------------------------------------------------===//
 
 const TokenRecorder *MetaSemaImpl::getTokenRecorder() {
+  // The recorder exists under -fproc-macro too; token reflections need
+  // their own option.
+  if (!S.getLangOpts().TokenReflections)
+    return nullptr;
   return S.TokenInjection().getTokenRecorder();
 }
 
