@@ -19,6 +19,7 @@
 #ifndef LLVM_CLANG_SEMA_SEMADECORATOR_H
 #define LLVM_CLANG_SEMA_SEMADECORATOR_H
 
+#include "clang/AST/DeclarationName.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -32,10 +33,41 @@ class DeclContext;
 class Expr;
 class Sema;
 class TokenSequence;
+namespace sema {
+struct PendingInjection;
+} // namespace sema
 
 class SemaDecorator {
 public:
   explicit SemaDecorator(Sema &S) : S(S) {}
+
+  /// \name Decorator macros
+  /// A decorator macro is a 'consteval' function
+  /// 'std::meta::token_sequence m(std::meta::token_sequence args,
+  /// std::meta::info target)', written '@m(...)', '@m{...}', '@m[...]' or
+  /// '@m' (empty arguments), with or without '!' after the name. It is
+  /// called with the bracketed tokens as written and a reflection of the
+  /// entity when the decorators run; its expansion (decorators and
+  /// attribute-specifiers) takes its place among them and is expanded again
+  /// (GCC IMPLEMENTATION_NOTES "Decorator macros"). In TIDecorators a
+  /// decorator macro is two entries: its function, and a token sequence
+  /// literal of its arguments (an entry of type token_sequence is never an
+  /// ordinary decorator).
+  ///@{
+  enum class MacroKind {
+    /// Not a name of functions, or of no decorator macro.
+    None,
+    /// Every function the name denotes is a decorator macro.
+    Macros,
+    /// Some are, some are not (an error).
+    Mixed,
+  };
+  /// What the parsed name \p E after an '@' denotes (GCC
+  /// cp_decorator_macro_kind).
+  static MacroKind classifyMacro(Sema &S, const Expr *E);
+  /// The name of the function(s) \p E denotes, for diagnostics.
+  static DeclarationName calleeName(const Expr *E);
+  ///@}
 
   /// Attaches the TIDecorators attribute (the decorators \p Decorators, in
   /// the order written, the first '@' at \p AtLoc) to the declaration \p D.
@@ -93,6 +125,25 @@ private:
   /// collects its operations into \p Ops. False after a diagnostic.
   bool call(Decl *D, Decl *Entity, Expr *Callable,
             SmallVectorImpl<Operation> &Ops);
+  /// The operations of what a decorator (or decorator macro) of \p D
+  /// queued with queue_injection, \p Queued, appended to \p Ops: false after
+  /// a diagnostic.
+  bool queuedOperations(Decl *D, ArrayRef<sema::PendingInjection> Queued,
+                        SmallVectorImpl<Operation> &Ops);
+  /// Expands the decorator macros among the decorators \p Items of \p D
+  /// (nested \p Depth expansions deep), in order, on the entity \p Entity:
+  /// appends the other decorators, and those of the expansions in place of
+  /// their macros, to \p Final, and the operations of what the macros
+  /// queued to \p Ops. The attributes of the expansions apply to \p D as
+  /// they are parsed. A macro that fails adds nothing (GCC).
+  void expandMacros(Decl *D, Decl *Entity, ArrayRef<Expr *> Items,
+                    unsigned Depth, SmallVectorImpl<Expr *> &Final,
+                    SmallVectorImpl<Operation> &Ops);
+  /// Calls the decorator macro \p Callee with its arguments \p Args on the
+  /// entity \p Entity of \p D; returns its expansion (null after a
+  /// diagnostic) and appends the operations of what it queued to \p Ops.
+  const TokenSequence *callMacro(Decl *D, Decl *Entity, Expr *Callee,
+                                 Expr *Args, SmallVectorImpl<Operation> &Ops);
   /// Reads the chain of the decorator result \p V (of type \p RD) into
   /// \p Ops.
   bool readResult(const APValue &V, const CXXRecordDecl *RD,

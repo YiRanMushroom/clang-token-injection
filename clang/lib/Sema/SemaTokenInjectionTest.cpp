@@ -292,6 +292,9 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
       return ExprError();
     return BuildTarget(Loc, Result.Exprs, TheCall->getRParenLoc(),
                        /*ListInit=*/false);
+  case InjectedPosition::Decorators:
+    // Not a test position (the positions above ExpressionList are refused).
+    break;
   }
   llvm_unreachable("unknown position");
 }

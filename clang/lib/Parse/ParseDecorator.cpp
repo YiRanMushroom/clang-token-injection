@@ -32,11 +32,13 @@ using namespace clang;
 //===----------------------------------------------------------------------===//
 
 /// Whether the current token can follow a decorator: another decorator, an
-/// attribute-specifier, or the start of a declaration.
+/// attribute-specifier, the start of a declaration, or the end of the
+/// expansion of a decorator macro.
 static bool canFollowDecorator(Parser &P, const Token &Tok,
                                const Token &Next) {
-  if (Tok.isAnnotation() || Tok.isOneOf(tok::identifier, tok::at,
-                                        tok::coloncolon, tok::tilde, tok::semi))
+  if (Tok.isAnnotation() ||
+      Tok.isOneOf(tok::identifier, tok::at, tok::coloncolon, tok::tilde,
+                  tok::semi, tok::eof))
     return true;
   if (Tok.is(tok::l_square))
     return Next.is(tok::l_square);
@@ -64,7 +66,44 @@ static void skipBadDecorator(Parser &P, Token &Tok) {
   }
 }
 
-bool TokenInjectionParser::parseDecorator(DecoratedDeclaration &D) {
+/// The opening bracket of the arguments of a decorator macro, if the
+/// current token is one ('[[' begins an attribute-specifier).
+static bool atDecoratorMacroArguments(Parser &P) {
+  const Token &Tok = P.getCurToken();
+  return Tok.isOneOf(tok::l_paren, tok::l_brace) ||
+         (Tok.is(tok::l_square) && P.NextToken().isNot(tok::l_square));
+}
+
+bool TokenInjectionParser::parseDecoratorMacro(Expr *Callee,
+                                               SourceLocation NameLoc,
+                                               SmallVectorImpl<Expr *> &Out) {
+  if (P.Tok.is(tok::exclaim))
+    P.ConsumeToken();
+  // The arguments are the bracketed tokens as written (none: empty), as for
+  // a macro call name!(...).
+  SmallVector<Token, 32> Args;
+  SourceRange Brackets(NameLoc);
+  if (atDecoratorMacroArguments(P)) {
+    Brackets.setBegin(P.Tok.getLocation());
+    bool Unterminated;
+    bool Balanced = parseMacroArguments(Args, Unterminated);
+    if (Unterminated || !Balanced) {
+      if (!Unterminated)
+        P.ConsumeAnyToken();
+      return false;
+    }
+    Brackets.setEnd(P.ConsumeAnyToken());
+  }
+  ExprResult Lit = P.Actions.TokenInjection().ActOnTokenSequenceLiteral(
+      NameLoc, Brackets, Args, /*Pieces=*/{});
+  if (Lit.isInvalid())
+    return false;
+  Out.push_back(Callee);
+  Out.push_back(Lit.get());
+  return true;
+}
+
+bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
   Token &Tok = P.Tok;
   P.ConsumeToken(); // '@'
   SourceLocation Start = Tok.getLocation();
@@ -110,7 +149,59 @@ bool TokenInjectionParser::parseDecorator(DecoratedDeclaration &D) {
     // parses: '@T{...}', '@ns::T(1)'.
     bool IsType = Tok.is(tok::annot_typename) &&
                   P.NextToken().isOneOf(tok::l_paren, tok::l_brace);
-    E = P.ParseCastExpression(CastParseKind::PrimaryExprOnly);
+    if (!IsType && (Tok.is(tok::identifier) ? P.NextToken().is(tok::exclaim)
+                    : Tok.is(tok::annot_cxxscope) &&
+                        P.NextToken().is(tok::identifier) &&
+                        P.GetLookAheadToken(2).is(tok::exclaim))) {
+      // name!: the name alone, which the primary expression would take for
+      // a macro call name!(...) (GCC: a decorator macro may be written with
+      // '!').
+      CXXScopeSpec SS;
+      if (Tok.is(tok::annot_cxxscope)) {
+        P.Actions.RestoreNestedNameSpecifierAnnotation(
+            Tok.getAnnotationValue(), Tok.getAnnotationRange(), SS);
+        P.ConsumeAnnotationToken();
+      }
+      UnqualifiedId Name;
+      Name.setIdentifier(Tok.getIdentifierInfo(), Tok.getLocation());
+      P.ConsumeToken();
+      E = P.Actions.ActOnIdExpression(P.getCurScope(), SS,
+                                      /*TemplateKWLoc=*/SourceLocation(), Name,
+                                      /*HasTrailingLParen=*/false,
+                                      /*IsAddressOfOperand=*/false);
+    } else {
+      E = P.ParseCastExpression(CastParseKind::PrimaryExprOnly);
+    }
+    // A name that denotes decorator macros (GCC cp_decorator_macro_kind).
+    if (!IsType && E.isUsable()) {
+      switch (SemaDecorator::classifyMacro(P.Actions, E.get())) {
+      case SemaDecorator::MacroKind::Macros:
+        if (!parseDecoratorMacro(E.get(), Start, Out)) {
+          skipBadDecorator(P, Tok);
+          return false;
+        }
+        if (!canFollowDecorator(P, Tok, P.NextToken())) {
+          P.Diag(Start, diag::err_ti_decorator_grammar)
+              << SourceRange(Start, Tok.getLocation());
+          skipBadDecorator(P, Tok);
+          return false;
+        }
+        return true;
+      case SemaDecorator::MacroKind::Mixed:
+        P.Diag(Start, diag::err_ti_decorator_macro_mixed)
+            << SemaDecorator::calleeName(E.get());
+        skipBadDecorator(P, Tok);
+        return false;
+      case SemaDecorator::MacroKind::None:
+        if (Tok.is(tok::exclaim)) {
+          P.Diag(Start, diag::err_ti_decorator_macro_not_macro)
+              << SemaDecorator::calleeName(E.get());
+          skipBadDecorator(P, Tok);
+          return false;
+        }
+        break;
+      }
+    }
     if (!IsType && !E.isInvalid() && Tok.is(tok::l_paren)) {
       BalancedDelimiterTracker T(P, tok::l_paren);
       T.consumeOpen();
@@ -135,7 +226,7 @@ bool TokenInjectionParser::parseDecorator(DecoratedDeclaration &D) {
     skipBadDecorator(P, Tok);
     return false;
   }
-  D.Decorators.push_back(E.get());
+  Out.push_back(E.get());
   return true;
 }
 
@@ -154,7 +245,7 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
                       P.Actions.CurContext->isDependentContext();
   bool Valid = true;
   while (P.Tok.is(tok::at))
-    Valid &= TIP.parseDecorator(*this);
+    Valid &= TIP.parseDecorator(Decorators);
   // A declaration with a decorator that had errors is parsed as if it had
   // none.
   if (!Valid)

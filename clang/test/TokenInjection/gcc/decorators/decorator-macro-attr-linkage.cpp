@@ -4,7 +4,7 @@
 // DG2LIT-MANUAL: dg-final scan-assembler (dump/assembler scan)
 // DG2LIT-MANUAL: dg-final scan-assembler-not (dump/assembler scan)
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -O0 -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -O0 -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // Attributes from decorator macros that matter to the linker: the macro's
 // expansion is applied to the open entity with cplus_decl_attributes when
