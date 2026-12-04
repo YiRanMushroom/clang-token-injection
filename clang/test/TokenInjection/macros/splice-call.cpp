@@ -68,5 +68,7 @@ static_assert(t1);
 int plain(int); // expected-note {{declared here}}
 int e1 = [:^^S:]!();        // expected-error {{'[:^^S:]' is not a macro}}
 int e2 = [:^^plain:]!(1);   // expected-error {{'[:^^plain:]' is not a macro}}
-// A dependent splice outside a deferred region (GCC waits; T3-DEPMAC).
-template <std::meta::info F> constexpr int vt = [:F:]!(3); // expected-error {{the call of raw-token macro '[:F:]' depends on a template parameter}}
+// A dependent splice outside a deferred region waits for the instantiation
+// as one expression (GCC round 3, rule R1; T3-DEPMAC).
+template <std::meta::info F> constexpr int vt = [:F:]!(3);
+static_assert(vt<^^twice> == 6);

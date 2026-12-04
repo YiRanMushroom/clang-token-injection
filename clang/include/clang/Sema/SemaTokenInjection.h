@@ -38,6 +38,8 @@ class CXXRecordDecl;
 class Decl;
 class DeclContext;
 class InjectedTokensStmt;
+class InjectedTokensExpr;
+enum class InjectedTokensForm : unsigned;
 class MultiLevelTemplateArgumentList;
 class NamedDecl;
 class Stmt;
@@ -189,7 +191,21 @@ public:
     /// expression, parsed as a unit in place of the call (the receiver
     /// included).
     bool IsExpression = false;
+    /// No tokens: the call depends on a template parameter and waits for the
+    /// instantiation (T3-DEPMAC; GCC round 3, rule R1); not diagnosed. The
+    /// parser keeps the call as an InjectedTokensExpr where it can, and
+    /// diagnoses it elsewhere. IsExpression tells whether an expression macro
+    /// was found.
+    bool Dependent = false;
+
+    static MacroExpansion dependent(bool IsExpression) {
+      MacroExpansion E;
+      E.IsExpression = IsExpression;
+      E.Dependent = true;
+      return E;
+    }
   };
+
 
   /// Parses the argument tokens of a call as an expression-list (possibly
   /// empty) into its argument; false after an error (diagnosed).
@@ -504,11 +520,24 @@ public:
 
   /// The placeholder for what \p Generator (a consteval block's statement)
   /// or the fixed tokens \p Tokens (may be null) inject at instantiation,
-  /// parsed with the names of \p Site visible.
-  InjectedTokensStmt *BuildInjectedTokensStmt(const InjectionSite &Site,
-                                              Stmt *Generator,
-                                              const TokenSequence *Tokens,
-                                              SourceRange Range);
+  /// parsed with the names of \p Site visible, as \p Form.
+  InjectedTokensStmt *BuildInjectedTokensStmt(
+      const InjectionSite &Site, Stmt *Generator, const TokenSequence *Tokens,
+      SourceRange Range, InjectedTokensForm Form);
+
+  /// T3-DEPMAC: the expression that waits for the instantiation as the
+  /// tokens \p Tokens (a macro call that depends on a template parameter,
+  /// as written at \p Range), parsed with the names of \p Site visible.
+  ExprResult BuildInjectedTokensExpr(const InjectionSite &Site,
+                                     const TokenSequence *Tokens,
+                                     SourceRange Range);
+
+  /// Instantiates the expression \p E in Sema's current context: parses its
+  /// tokens as one expression with the names of \p Site, the instantiated
+  /// site of its placeholder.
+  ExprResult InstantiateInjectedTokensExpr(InjectedTokensExpr *E,
+                                           const InjectionSite &Site);
+
   ///@}
 
   /// \name The hiding marker (T2-HIDE, SemaTokenInjection.cpp)

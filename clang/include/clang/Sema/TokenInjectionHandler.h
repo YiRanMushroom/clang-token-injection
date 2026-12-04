@@ -221,6 +221,15 @@ public:
                                      AccessSpecifier &Access,
                                      SmallVectorImpl<Stmt *> &Stmts) = 0;
 
+  /// T3-DEPMAC: parses the fixed tokens \p Seq of an InjectedTokensExpr,
+  /// written at \p Site, as one expression where the template that contains
+  /// it is being instantiated: in Sema's current context and state, with the
+  /// names of \p At (as for InjectAtInstantiation). Invalid after an error.
+  virtual ExprResult
+  InjectExpressionAtInstantiation(const TokenSequence *Seq, SourceRange Site,
+                                  const InjectionSite &At) = 0;
+
+
   /// Parse 'Code' as a single expression. Any identifier token whose name is
   /// equal to a key in 'Replacements' will be replaced with the corresponding
   /// token in the map before parsing.
