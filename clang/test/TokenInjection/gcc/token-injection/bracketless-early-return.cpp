@@ -1,9 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/bracketless-early-return.C by dg2lit.py
-// XFAIL: *
-// clang: the constant evaluation of a 'return' out of a statement expression
-// clang: is not supported by Clang (either evaluator: "this use of statement
-// clang: expressions is not supported in a constant expression"), whatever
-// clang: the macros expand to; ticket T2-STMTEXPR-RETURN.
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro -Wno-pedantic %s -o %t
 // RUN: %t
