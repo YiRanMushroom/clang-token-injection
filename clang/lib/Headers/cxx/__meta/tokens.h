@@ -9,6 +9,7 @@
  * Token sequences of token injection (P4380R1 plus extensions,
  * clang/docs/TokenInjection.rst), with -ftoken-injection: token_sequence,
  * token, token_kind, punctuator, id, str_lit, tokenize, display_string_of,
+ * source_text_of, native_call, native_result, require_native_library,
  * the token queries, list_builder, and what the compiler calls for a token
  * sequence literal ^^{ ... } (__tokens_literal, __interp and friends).
  *
@@ -452,6 +453,63 @@ consteval __token_text display_string_of(token __t) {
 /// people; the form may change.
 consteval __token_text pretty_string_of(const token_sequence &__s) {
   return __token_text(__builtin_ti_token_text(1, __s.__info()));
+}
+
+/// The text of a sequence as it is written in the source. The sequence has
+/// to be one piece of source text: all of its tokens written in one file, in
+/// order and with nothing left out, none of them made by interpolation, by
+/// tokenize, str_lit or id. Throws std::meta::exception otherwise. An empty
+/// sequence has the text "".
+consteval __token_text source_text_of(const token_sequence &__s) {
+  const char *__p = __builtin_ti_token_text(4, __s.__info());
+  if (!__p)
+    __token_error("the token sequence is not one piece of source text");
+  return __token_text(__p);
+}
+
+//===--------------------------------------------------------------------===//
+// Native metafunctions (-fnative-call, -fnative-macro-lib=, -fnative-macro-
+// path=): run-time code in a shared library that the compiler loads and
+// calls at compile time. The library side is <token_injection_native.h>.
+//===--------------------------------------------------------------------===//
+
+/// What a native function returns: ok and the text of the tokens, or not ok
+/// and a message. The text is NUL-terminated and owned by the library; the
+/// compiler copies it before anything else is called.
+struct native_result {
+  bool ok;
+  const char *text;
+};
+
+/// The tokens of the text that the native function __fn, declared
+/// std::meta::native_result __fn(const char *) and defined in a library given
+/// with -fnative-macro-lib=, returns for source_text_of(__args); __args has
+/// to be one piece of source text. The text is lexed without preprocessing.
+/// If the function returns ok == false, std::meta::exception is thrown with
+/// its text as the message (from() is __fn).
+///
+/// A function declared with the structured interface of
+/// token_injection_native.h, tin_result __fn(const tin_api *, tin_seq,
+/// tin_seq *), gets __args (any tokens, interpolated entities included) as a
+/// handle and asks the compiler through the table of C functions; the
+/// sequence it builds is the result.
+consteval token_sequence native_call(info __fn, token_sequence __args) {
+  if (__builtin_ti_native_query(0, __fn) != 2)
+    (void)source_text_of(__args);
+  return token_sequence(__token_tag(),
+                        __builtin_ti_native(0, __fn, __args.__info()));
+}
+
+/// Load the native macro library __name (a name, not a path: lib__name.so on
+/// ELF, __name.dll on Windows) now, searching the directories of
+/// -fnative-macro-path=, and record the requirement: in a module interface
+/// (or partition, or header unit) and in a PCH it is written to the module
+/// file, and every translation unit that imports it loads the library too,
+/// searching -fnative-macro-path= and the directory of the module file.
+/// Evaluated like native_call (once, not speculatively); meant for a
+/// consteval block.
+consteval void require_native_library(__token_text __name) {
+  (void)__builtin_ti_native(1, __name.data(), __name.size());
 }
 
 //===--------------------------------------------------------------------===//

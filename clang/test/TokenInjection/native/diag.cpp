@@ -137,7 +137,7 @@ const char *D = __builtin_ti_test_native_call_seq(own,
 // expected-error@-3 {{token injection test hook: the native function failed: own message}}
 
 const char *E = __builtin_ti_test_native_call_seq(badhandle, "s");
-// expected-error@-1 {{token injection test hook: the native function failed: error_at: 99 is not a handle of a token}}
+// expected-error@-1 {{'native_call': 'badhandle' used an invalid handle: error_at: 99 is not a valid token handle}}
 
 //--- dep.cpp
 // expected-no-diagnostics

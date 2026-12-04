@@ -19,14 +19,14 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/TokenSequence.h"
+#include "clang/AST/TokenSequenceLexing.h"
 #include "clang/AST/Type.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/SourceManager.h"
-#include "clang/Lex/Lexer.h"
 #include "clang/Lex/PPCallbacks.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/DiagnosticCheckpoint.h"
 #include "llvm/Support/ErrorHandling.h"
-#include "llvm/Support/MemoryBuffer.h"
 #include <cstring>
 
 // The C interface, as native libraries see it (a resource header; it is
@@ -34,90 +34,6 @@
 #include "../Headers/token_injection_native.h"
 
 using namespace clang;
-
-/// The buffer seq_append_text lexes into: its tokens have no place in the
-/// source, so diagnostics at them go to the call.
-static constexpr StringRef NativeTextBuffer = "<native macro text>";
-
-//===----------------------------------------------------------------------===//
-// Signatures and lexing
-//===----------------------------------------------------------------------===//
-
-/// \p DC without linkage specifications and inline namespaces around it.
-static const DeclContext *enclosing(const DeclContext *DC) {
-  while (true) {
-    DC = DC->getRedeclContext();
-    const auto *NS = dyn_cast<NamespaceDecl>(DC);
-    if (!NS || !NS->isInline())
-      return DC;
-    DC = NS->getParent();
-  }
-}
-
-static bool isNamespaceNamed(const DeclContext *DC, StringRef Name,
-                        bool InGlobal) {
-  const auto *NS = dyn_cast<NamespaceDecl>(enclosing(DC));
-  return NS && NS->getIdentifier() && NS->getName() == Name &&
-         (!InGlobal || enclosing(NS->getParent())->isTranslationUnit());
-}
-
-/// A class \p Name at namespace scope: global, or std::meta when \p StdMeta.
-static bool isClassNamed(QualType T, StringRef Name, bool StdMeta) {
-  const auto *RD = T->getAsRecordDecl();
-  if (!RD || !RD->getIdentifier() || RD->getName() != Name)
-    return false;
-  const DeclContext *DC = enclosing(RD->getDeclContext());
-  if (!StdMeta)
-    return DC->isTranslationUnit();
-  return isNamespaceNamed(DC, "meta", /*InGlobal=*/false) &&
-         isNamespaceNamed(cast<NamespaceDecl>(DC)->getParent(), "std",
-                     /*InGlobal=*/true);
-}
-
-static bool isU32(ASTContext &Ctx, QualType T) {
-  return T->isUnsignedIntegerType() && !T->isBooleanType() &&
-         !T->isEnumeralType() && Ctx.getTypeSize(T) == 32;
-}
-
-NativeInterface clang::getNativeInterface(const FunctionDecl *FD) {
-  ASTContext &Ctx = FD->getASTContext();
-  const auto *FPT = FD->getType()->getAs<FunctionProtoType>();
-  if (!FPT || FPT->isVariadic())
-    return NativeInterface::None;
-  QualType Ret = FPT->getReturnType();
-  if (!isClassNamed(Ret, "native_result", /*StdMeta=*/true) &&
-      !isClassNamed(Ret, "tin_result", /*StdMeta=*/false))
-    return NativeInterface::None;
-  ArrayRef<QualType> P = FPT->getParamTypes();
-  if (P.size() == 1 &&
-      Ctx.hasSameType(P[0], Ctx.getPointerType(Ctx.CharTy.withConst())))
-    return NativeInterface::Text;
-  if (P.size() == 3 && P[0]->isPointerType() &&
-      P[0]->getPointeeType().isConstQualified() &&
-      isClassNamed(P[0]->getPointeeType(), "tin_api", /*StdMeta=*/false) &&
-      isU32(Ctx, P[1]) && P[2]->isPointerType() &&
-      !P[2]->getPointeeType().isConstQualified() &&
-      isU32(Ctx, P[2]->getPointeeType()))
-    return NativeInterface::Structured;
-  return NativeInterface::None;
-}
-
-void clang::lexNativeText(Preprocessor &PP, StringRef Text, StringRef Name,
-                          SmallVectorImpl<Token> &Out) {
-  SourceManager &SM = PP.getSourceManager();
-  FileID FID =
-      SM.createFileID(llvm::MemoryBuffer::getMemBufferCopy(Text, Name));
-  Lexer L(FID, SM.getBufferOrFake(FID), SM, PP.getLangOpts());
-  Token Tok;
-  while (true) {
-    L.LexFromRawLexer(Tok);
-    if (Tok.is(tok::eof))
-      break;
-    if (Tok.is(tok::raw_identifier))
-      PP.LookUpIdentifierInfo(Tok);
-    Out.push_back(Tok);
-  }
-}
 
 //===----------------------------------------------------------------------===//
 // The session
@@ -150,14 +66,16 @@ uint32_t NativeMacroSession::addToken(const Token &Tok) {
   return Entries.size();
 }
 
+/// The kind as the GCC implementation names it in "is not a valid <kind>
+/// handle".
 static const char *kindName(NativeMacroSession::Kind K) {
   switch (K) {
   case NativeMacroSession::Kind::Sequence:
-    return "a token sequence";
+    return "token sequence";
   case NativeMacroSession::Kind::Token:
-    return "a token";
+    return "token";
   case NativeMacroSession::Kind::Info:
-    return "a reflection";
+    return "reflection";
   }
   llvm_unreachable("unknown handle kind");
 }
@@ -165,8 +83,8 @@ static const char *kindName(NativeMacroSession::Kind K) {
 const TokenSequence **NativeMacroSession::sequence(uint32_t H,
                                                    const char *Fn) {
   if (H == 0 || H > Entries.size() || Entries[H - 1].K != Kind::Sequence) {
-    failMisuse(Twine(Fn) + ": " + Twine(H) + " is not a handle of " +
-               kindName(Kind::Sequence));
+    failMisuse(Twine(Fn) + ": " + Twine(H) + " is not a valid " +
+               kindName(Kind::Sequence) + " handle");
     return nullptr;
   }
   return &Entries[H - 1].Seq;
@@ -174,8 +92,8 @@ const TokenSequence **NativeMacroSession::sequence(uint32_t H,
 
 const Token *NativeMacroSession::token(uint32_t H, const char *Fn) {
   if (H == 0 || H > Entries.size() || Entries[H - 1].K != Kind::Token) {
-    failMisuse(Twine(Fn) + ": " + Twine(H) + " is not a handle of " +
-               kindName(Kind::Token));
+    failMisuse(Twine(Fn) + ": " + Twine(H) + " is not a valid " +
+               kindName(Kind::Token) + " handle");
     return nullptr;
   }
   return &Entries[H - 1].Tok;
@@ -184,8 +102,8 @@ const Token *NativeMacroSession::token(uint32_t H, const char *Fn) {
 bool NativeMacroSession::info(uint32_t H, const char *Fn) {
   // No reflection crosses the boundary yet (NAT-REFL): every handle given
   // as one is a misuse.
-  return failMisuse(Twine(Fn) + ": " + Twine(H) + " is not a handle of " +
-                    kindName(Kind::Info));
+  return failMisuse(Twine(Fn) + ": " + Twine(H) + " is not a valid " +
+                    kindName(Kind::Info) + " handle");
 }
 
 const char *NativeMacroSession::ownString(StringRef S) {
@@ -213,11 +131,12 @@ bool NativeMacroSession::diagnoseAt(uint32_t T, const char *Msg,
   const Token *Tok = token(T, Fn);
   if (!Tok)
     return false;
+  // As std::meta::error_at: where the token was written in a source file,
+  // otherwise at the call.
   SourceManager &SM = PP.getSourceManager();
   SourceLocation Loc = Tok->getLocation();
   if (Loc.isInvalid() ||
-      SM.getBufferOrFake(SM.getFileID(SM.getSpellingLoc(Loc)))
-              .getBufferIdentifier() == NativeTextBuffer)
+      !SM.getFileEntryRefForID(SM.getFileID(SM.getSpellingLoc(Loc))))
     Loc = CallLoc;
   DiagnosticsEngine &Diags = PP.getDiagnostics();
   unsigned ID;
@@ -236,9 +155,10 @@ bool NativeMacroSession::diagnoseAt(uint32_t T, const char *Msg,
   return true;
 }
 
-bool NativeMacroSession::callStructured(void *Fn, const TokenSequence *Args,
-                                        const TokenSequence *&Result,
-                                        std::string &Message) {
+NativeMacroSession::Outcome
+NativeMacroSession::callStructured(void *Fn, const TokenSequence *Args,
+                                   const TokenSequence *&Result,
+                                   std::string &Message) {
   uint32_t ArgsH = addSequence(Args);
   tin_seq ResultH = 0;
   // The first error reported while the function runs fails the call.
@@ -256,23 +176,26 @@ bool NativeMacroSession::callStructured(void *Fn, const TokenSequence *Args,
   }
   if (Misuse) {
     Message = *Misuse;
-    return false;
+    return Outcome::InvalidHandle;
   }
   if (!R.ok) {
-    Message = R.text ? R.text : "the native function failed";
-    return false;
+    Message = R.text ? R.text : "the native function reported a failure";
+    return Outcome::Failure;
   }
   if (FirstError) {
     Message = *FirstError;
-    return false;
+    return Outcome::Failure;
   }
-  const TokenSequence **P = sequence(ResultH, "result");
-  if (!P) {
-    Message = *Misuse;
-    return false;
+  if (ResultH == 0) {
+    Result = TokenSequence::createEmpty(Ctx);
+    return Outcome::Success;
   }
-  Result = *P;
-  return true;
+  if (ResultH > Entries.size() || Entries[ResultH - 1].K != Kind::Sequence) {
+    Message = std::to_string(ResultH);
+    return Outcome::BadResult;
+  }
+  Result = Entries[ResultH - 1].Seq;
+  return Outcome::Success;
 }
 
 //===----------------------------------------------------------------------===//
@@ -401,8 +324,17 @@ int32_t seqAppendText(tin_seq S, const char *Text) {
     Sess.failMisuse("seq_append_text: the text is a null pointer");
     return 0;
   }
+  // Lexed like tokenize, located at the call; a stray token is an error
+  // there (which fails the call) and is dropped.
   SmallVector<Token, 16> Toks;
-  lexNativeText(Sess.getPreprocessor(), Text, NativeTextBuffer, Toks);
+  ASTContext &C = Sess.getASTContext();
+  SourceLocation Loc = Sess.getCallLoc();
+  lexTokenText(C, Text, "<native macro text>", Loc, Toks,
+               [&](const StrayToken &Stray) {
+                 C.getDiagnostics().Report(Loc, diag::err_ti_stray_token)
+                     << Stray.Unterminated << Stray.Text;
+                 return true;
+               });
   return append(Sess, S, Toks, "seq_append_text");
 }
 

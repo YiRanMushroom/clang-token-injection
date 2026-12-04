@@ -28,6 +28,7 @@
 #include "MetaEval.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/DeclCXX.h"
+#include "clang/AST/MetaSema.h"
 #include "clang/AST/SemaProxy.h"
 #include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/TokenInjectionDump.h"
@@ -449,54 +450,40 @@ static bool evaluateIdentifier(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   return true;
 }
 
+bool meta::lexTextAtCall(MetaContext &Ctx, StringRef Text,
+                         StringRef BufferName, SmallVectorImpl<Token> &Out) {
+  ASTContext &C = Ctx.getASTContext();
+  return lexTokenText(C, Text, BufferName, Ctx.getLoc(), Out,
+                      [&](const StrayToken &Stray) {
+    // As GCC: an error at the call, and the token is dropped.
+    SourceLocation Loc;
+    switch (Ctx.getRecoverableErrorMode(Loc)) {
+    case MetaContext::RecoverableErrorMode::Report:
+      C.getDiagnostics().Report(Loc, diag::err_ti_stray_token)
+          << Stray.Unterminated << Stray.Text;
+      return true;
+    case MetaContext::RecoverableErrorMode::Silent:
+      return true;
+    case MetaContext::RecoverableErrorMode::Fail:
+      Ctx.failHard(diag::note_ti_tokenize_failed)
+          << Text << Stray.Unterminated << Stray.Text;
+      return false;
+    }
+    llvm_unreachable("unknown recoverable error mode");
+  });
+}
+
 /// 10 (pieces...): tokenize, without preprocessing.
 static bool evaluateTokenize(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                              APValue &Result) {
-  ASTContext &C = Ctx.getASTContext();
   std::string Text;
   bool FirstIsString;
   if (!concatPieces(Ctx, Args, 1, Text, FirstIsString))
     return false;
-
-  // The text gets a buffer of its own, included at the call, so that the
-  // tokens have locations and keep their literal data.
-  SourceManager &SM = C.getSourceManager();
-  FileID FID = SM.createFileID(
-      llvm::MemoryBuffer::getMemBufferCopy(Text, "<tokenize>"),
-      SrcMgr::C_User, /*LoadedID=*/0, /*LoadedOffset=*/0, Ctx.getLoc());
-  Lexer L(FID, SM.getBufferOrFake(FID), SM, C.getLangOpts());
   SmallVector<Token, 16> Toks;
-  while (true) {
-    Token T;
-    L.LexFromRawLexer(T);
-    if (T.is(tok::eof))
-      break;
-    if (T.is(tok::raw_identifier)) {
-      // As Preprocessor::LookUpIdentifierInfo: keywords get their kind.
-      IdentifierInfo &II = C.Idents.get(T.getRawIdentifier());
-      T.setIdentifierInfo(&II);
-      T.setKind(II.getTokenID());
-    } else if (std::optional<StrayToken> Stray = getStrayToken(T, SM)) {
-      // As GCC: an error at the call, and the token is dropped.
-      SourceLocation Loc;
-      switch (Ctx.getRecoverableErrorMode(Loc)) {
-      case MetaContext::RecoverableErrorMode::Report:
-        C.getDiagnostics().Report(Loc, diag::err_ti_stray_token)
-            << Stray->Unterminated << Stray->Text;
-        continue;
-      case MetaContext::RecoverableErrorMode::Silent:
-        continue;
-      case MetaContext::RecoverableErrorMode::Fail:
-        Ctx.failHard(diag::note_ti_tokenize_failed)
-            << Text << Stray->Unterminated << Stray->Text;
-        return false;
-      }
-    }
-    Toks.push_back(T);
-  }
-  if (!Toks.empty())
-    Toks.front().clearFlag(Token::LeadingSpace);
-  Result = reflect(makeSequence(C, Toks));
+  if (!lexTextAtCall(Ctx, Text, "<tokenize>", Toks))
+    return false;
+  Result = reflect(makeSequence(Ctx.getASTContext(), Toks));
   return true;
 }
 
@@ -758,6 +745,24 @@ static bool evaluateTokenText(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     Text = tok::getPunctuatorSpelling(PunctuatorKinds[V]);
     break;
   }
+  case 4: {
+    // source_text_of: a null pointer if the sequence is not one piece of
+    // source text (<meta> throws).
+    const TokenSequence *S;
+    if (!getSequence(Ctx, Args[1], S))
+      return false;
+    MetaSema *MS = Ctx.getMetaSema();
+    std::optional<std::string> Source = getSourceText(
+        C, S->tokens(), MS ? MS->getTranslationUnitTokens() : nullptr);
+    if (!Source) {
+      Result = APValue(static_cast<const ValueDecl *>(nullptr),
+                       CharUnits::Zero(), APValue::NoLValuePath(),
+                       /*IsNullPtr=*/true);
+      return true;
+    }
+    Text = std::move(*Source);
+    break;
+  }
   default:
     return failBadOperation(Ctx, Op);
   }
@@ -879,6 +884,9 @@ bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateInject(Ctx, Args);
   case Builtin::BI__builtin_ti_macro_query:
     return evaluateMacroQuery(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_native:
+  case Builtin::BI__builtin_ti_native_query:
+    return evaluateNative(BuiltinID, Ctx, Args, Result);
   case Builtin::BI__builtin_ti_token_reflection:
   case Builtin::BI__builtin_ti_token_reflection_query:
     return evaluateTokenReflection(BuiltinID, Ctx, Args, Result);

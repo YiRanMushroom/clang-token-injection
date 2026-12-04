@@ -48,14 +48,14 @@ int A = __builtin_ti_test_native_require("nosuch");
 int B = __builtin_ti_test_native_require("nosuch");
 
 int C = __builtin_ti_test_native_require("a/b");
-// nodirs-error@-1 {{'a/b' is not a native macro library name (a name like 'mymacros', which is looked up as 'libmymacros.so')}}
-// dirs-error@-2 {{'a/b' is not a native macro library name}}
+// nodirs-error@-1 {{'a/b' is not a library name (a name like 'mymacros', which is looked up as 'libmymacros.so')}}
+// dirs-error@-2 {{'a/b' is not a library name}}
 int D = __builtin_ti_test_native_require("a\\b");
-// nodirs-error@-1 {{'a\b' is not a native macro library name}}
-// dirs-error@-2 {{'a\b' is not a native macro library name}}
+// nodirs-error@-1 {{'a\b' is not a library name}}
+// dirs-error@-2 {{'a\b' is not a library name}}
 int E = __builtin_ti_test_native_require("");
-// nodirs-error@-1 {{'' is not a native macro library name}}
-// dirs-error@-2 {{'' is not a native macro library name}}
+// nodirs-error@-1 {{'' is not a library name}}
+// dirs-error@-2 {{'' is not a library name}}
 int Zero = 0;
 int F = __builtin_ti_test_native_require(Zero);
 // nodirs-error@-1 {{token injection test hook: native_require expects a string literal}}

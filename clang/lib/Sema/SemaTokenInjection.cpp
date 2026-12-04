@@ -28,10 +28,12 @@
 using namespace clang;
 
 SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {
-  // Token reflections record every token the parser receives the first time
-  // (clang/AST/TokenRecorder.h); so do receiver macro calls, whose receiver
-  // is the tokens as written (ParseMacroCall.cpp).
-  if (S.getLangOpts().TokenReflections || S.getLangOpts().ProcMacro) {
+  // Token injection records every token the parser receives the first time
+  // (clang/AST/TokenRecorder.h): for token reflections, for the receivers of
+  // macro calls, which are the tokens as written (ParseMacroCall.cpp), and
+  // for source_text_of of tokens that went through the preprocessor (the
+  // GCC implementation keeps its main token buffer under -ftoken-injection).
+  if (S.getLangOpts().TokenInjection) {
     Recorder = std::make_shared<TokenRecorder>();
     S.getPreprocessor().addTokenWatcher(
         [R = Recorder](const Token &Tok) { R->record(Tok); });
@@ -74,7 +76,9 @@ ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
   case Builtin::BI__builtin_ti_inject:
   case Builtin::BI__builtin_ti_token_reflection:
   case Builtin::BI__builtin_ti_token_reflection_query:
-  case Builtin::BI__builtin_ti_macro_query: {
+  case Builtin::BI__builtin_ti_macro_query:
+  case Builtin::BI__builtin_ti_native:
+  case Builtin::BI__builtin_ti_native_query: {
     // The token sequence builtins (SemaMetaTokens.cpp).
     bool Handled = false;
     if (checkMetaTokenInjectionCall(SemaRef, BuiltinID, TheCall, Handled))

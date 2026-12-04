@@ -25,6 +25,7 @@
 #ifndef LLVM_CLANG_SEMA_NATIVEMACROLIBRARIES_H
 #define LLVM_CLANG_SEMA_NATIVEMACROLIBRARIES_H
 
+#include "clang/AST/TokenInjectionSema.h"
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/SourceLocation.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -40,6 +41,7 @@ namespace clang {
 class ASTContext;
 class FunctionDecl;
 class Preprocessor;
+class TokenSequence;
 
 class NativeMacroLibraries {
 public:
@@ -105,11 +107,20 @@ public:
   /// mangled name of the target ABI otherwise.
   static std::string symbolName(ASTContext &Ctx, const FunctionDecl *FD);
 
-  /// Load the command-line libraries and find \p FD in the loaded libraries;
-  /// null after a diagnostic at \p Loc (no library is loaded, the symbol is
-  /// not defined). \p Caller names what calls, quoted ("'native_call'").
+  /// Load the command-line libraries (each that cannot be loaded is an
+  /// error, once) and find \p FD in the loaded libraries; null after a
+  /// diagnostic at \p Loc (no library is loaded, the symbol is not defined).
+  /// \p Caller names what calls, quoted ("'native_call'").
   void *findFunction(ASTContext &Ctx, const FunctionDecl *FD,
                      StringRef Caller, SourceLocation Loc);
+
+  /// One call of the native function \p FD, of interface \p I, for
+  /// std::meta::native_call at \p Loc (TokenInjectionSema::nativeCall): the
+  /// text interface with \p Text, the structured one with \p Args. Errors
+  /// are reported at \p Loc.
+  NativeCallResult call(ASTContext &Ctx, const FunctionDecl *FD,
+                        NativeInterface I, const TokenSequence *Args,
+                        StringRef Text, SourceLocation Loc);
 
 private:
   /// Open \p Path, once per file (by real path), and add it to the dependency

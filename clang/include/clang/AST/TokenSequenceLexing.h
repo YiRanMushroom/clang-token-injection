@@ -24,12 +24,15 @@
 
 #include "clang/Basic/LLVM.h"
 #include "clang/Lex/Token.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include <optional>
 #include <string>
 
 namespace clang {
 
+class ASTContext;
 class SourceManager;
+class TokenRecorder;
 
 /// A preprocessing token that is not a token of C++, as the diagnostics name
 /// it: err_ti_stray_token << Unterminated << Text.
@@ -46,6 +49,35 @@ struct StrayToken {
 /// gives the text of characters that begin no token.
 std::optional<StrayToken> getStrayToken(const Token &Tok,
                                         const SourceManager &SM);
+
+/// Lexes \p Text into tokens of a sequence, without preprocessing (as
+/// std::meta::tokenize, the text a native function returns and
+/// seq_append_text of the native interface do): in a buffer of its own named
+/// \p BufferName, included at \p IncludeLoc, so that the tokens have
+/// locations and keep their literal data. Identifiers are looked up
+/// (keywords get their kind); the first token has no leading space. A stray
+/// token is passed to \p OnStray and dropped; lexing stops, returning false,
+/// if \p OnStray returns false.
+bool lexTokenText(ASTContext &C, StringRef Text, StringRef BufferName,
+                  SourceLocation IncludeLoc, SmallVectorImpl<Token> &Out,
+                  llvm::function_ref<bool(const StrayToken &)> OnStray);
+
+/// The text of \p Toks (std::meta::source_text_of, and the argument of a
+/// text-interface native_call) if they are one piece of source text, as the
+/// GCC implementation defines it; no bound token (nothing interpolated) is.
+/// An empty sequence is "".
+/// - Written text: all of them written in one source file (not the buffer of
+///   tokenize or of a native result), in order, and the text from the first
+///   to the last lexes (without preprocessing) to exactly these tokens at
+///   these places. The result is that text, whitespace and comments kept.
+/// - Otherwise (a token from a preprocessor macro expansion, a directive or
+///   an empty macro in between): a run of consecutive tokens of the
+///   translation unit after preprocessing, as \p TU recorded them. The result
+///   is the text of the tokens, spaced as display_string_of. Not without
+///   \p TU.
+std::optional<std::string> getSourceText(const ASTContext &C,
+                                         ArrayRef<Token> Toks,
+                                         const TokenRecorder *TU);
 
 } // namespace clang
 

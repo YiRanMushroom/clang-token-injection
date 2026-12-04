@@ -228,6 +228,13 @@ public:
   /// -ftoken-reflections.
   virtual const TokenRecorder *getTokenRecorder() = 0;
 
+  /// The same buffer for what is not a token reflection: the tokens of the
+  /// translation unit after preprocessing, kept under -ftoken-injection
+  /// (std::meta::source_text_of of tokens that went through the
+  /// preprocessor, as the GCC implementation's main token buffer). Null
+  /// without token injection.
+  virtual const TokenRecorder *getTranslationUnitTokens() = 0;
+
   /// Substitutes the template arguments of the class \p Spec (a class
   /// template specialization, or a member class of one) into \p T, a type
   /// written in the definition \p Spec is instantiated from, and appends the

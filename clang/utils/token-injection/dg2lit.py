@@ -50,11 +50,12 @@ IMPLIES = {
     '-ftoken-reflections': ['-ftoken-injection'],
     '-fnative-call': ['-ftoken-injection'],
     '-fnative-macro-lib=': ['-fnative-call'],
+    '-fnative-macro-path=': ['-fnative-call'],
     '-fsplice-ctor-dtor': ['-freflection'],
 }
 # Options kept with the same spelling (Clang defines them with these spellings).
 KEEP_PREFIXES = ['-fproc-macro', '-fmetaclass', '-ftoken-reflections', '-fdecorator-eager-instantiation',
-                 '-fmacro-lookup=', '-fnative-call', '-fnative-macro-lib=', '-fsplice-ctor-dtor']
+                 '-fmacro-lookup=', '-fnative-call', '-fnative-macro-lib=', '-fnative-macro-path=', '-fsplice-ctor-dtor']
 KEEP_WARNINGS = {'-Wno-pedantic', '-Wreturn-type', '-Wno-parentheses'}
 DROP_SILENT = {'-fmodules-ts', '-fmodules', '-fmodule-header'}   # modules are set up by the RUN lines
 DROP_NOTE = {'-fdiagnostics-show-caret': 'caret output is not checked by -verify'}

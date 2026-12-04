@@ -11,6 +11,9 @@ using std::meta::native_call;
 std::meta::native_result f (const char *);
 constexpr auto x = ^^{ x };
 
-constexpr auto t1 = native_call (^^f, ^^{ a \(x) }); // expected-error {{the token sequence is not one piece of source text}}
-constexpr auto t2 = native_call (^^f, ^^{ a } + ^^{ b }); // expected-error {{the token sequence is not one piece of source text}}
-constexpr auto t3 = native_call (^^f, std::meta::tokenize ("a")); // expected-error {{the token sequence is not one piece of source text}}
+// clang: an uncaught std::meta::exception is the error of the constant
+// expression (the initializer of the constexpr variable); its message is a
+// note.
+constexpr auto t1 = native_call (^^f, ^^{ a \(x) }); // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{the token sequence is not one piece of source text}}
+constexpr auto t2 = native_call (^^f, ^^{ a } + ^^{ b }); // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{the token sequence is not one piece of source text}}
+constexpr auto t3 = native_call (^^f, std::meta::tokenize ("a")); // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{the token sequence is not one piece of source text}}

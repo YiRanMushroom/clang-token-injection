@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/native-require-neg.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fnative-macro-path=/nonexistent/tin-a -Xclang -fnative-macro-path=/nonexistent/tin-b -fsyntax-only -Xclang -verify %s
 // std::meta::require_native_library: a library that is not found, a path
 // instead of a name.
 
