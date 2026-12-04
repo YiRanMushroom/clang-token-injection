@@ -18,6 +18,7 @@
 
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/CXXInheritance.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclContextInternals.h"
@@ -787,6 +788,47 @@ void SemaOpenEntity::removeFromClass(CXXRecordDecl *RD, OpenClass *OC,
       unlinkFriend(ND);
     }
   }
+}
+
+void SemaOpenEntity::discardEntity(Decl *D, bool Replaced, SourceLocation Loc) {
+  Sema &S = SemaRef;
+  Decl *Pattern = D;
+  if (auto *TD = dyn_cast<TemplateDecl>(D))
+    Pattern = TD->getTemplatedDecl();
+  // Nothing of a replaced entity is emitted (a variable defined without its
+  // initializer, a class whose member functions were not parsed).
+  for (Decl *X : {D, Pattern})
+    if (X && !X->hasAttr<TIDiscardedAttr>())
+      X->addAttr(TIDiscardedAttr::CreateImplicit(S.Context, Replaced, Loc));
+  // The friend functions first declared in a class go with it: hidden in
+  // their namespace, they would be found by argument-dependent lookup.
+  if (auto *RD = dyn_cast_or_null<CXXRecordDecl>(Pattern))
+    for (Decl *M : RD->decls())
+      if (auto *Friend = dyn_cast<FriendDecl>(M))
+        if (NamedDecl *ND = Friend->getFriendDecl();
+            ND && !ND->getPreviousDecl()) {
+          markRemovedMember(ND);
+          unlinkFriend(ND);
+        }
+  DeclContext *DC = D->getLexicalDeclContext();
+  if (auto *Cls = dyn_cast<CXXRecordDecl>(DC)) {
+    if (OpenClass *OC = getOpenClass(Cls)) {
+      removeMembers(*OC, D);
+      return;
+    }
+  }
+  if (auto *ND = dyn_cast<NamedDecl>(D)) {
+    for (Scope *Sc = S.getCurScope(); Sc; Sc = Sc->getParent()) {
+      if (Sc->isDeclScope(ND)) {
+        Sc->RemoveDecl(ND);
+        S.IdResolver.RemoveDecl(ND);
+        break;
+      }
+    }
+  }
+  if (DC->containsDecl(D))
+    DC->removeDecl(D);
+  markRemovedMember(D);
 }
 
 bool SemaOpenEntity::canAddToCompleteClass(const CXXRecordDecl *RD) {

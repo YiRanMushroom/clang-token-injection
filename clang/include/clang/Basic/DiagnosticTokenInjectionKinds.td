@@ -436,9 +436,16 @@ def err_ti_add_members_complete : Error<
   "class %0 is already complete: 'add_members' after its work queue">;
 def err_ti_decorator_action_unsupported : Error<
   "'%0' in a decorator result is not implemented yet">;
-def err_ti_decorator_own_result_only : Error<
-  "'%0' is only a result of a decorator of the declaration itself, not of a "
-  "hook or of a decorator that runs on a specialization">;
+def err_ti_replace_combined : Error<
+  "'replace' cannot be combined with '%0' in one result">;
+def err_ti_replace_redeclaration : Error<
+  "cannot replace %0: it was declared before this declaration">;
+def note_ti_replace_earlier : Note<"earlier declaration of %0">;
+def err_ti_replace_recursion : Error<
+  "'replace' replaced %0 more than %1 times in a row">;
+def err_ti_replace_kind : Error<
+  "the tokens of 'replace' must begin with a declaration of %0 of the same "
+  "kind">;
 def err_ti_decorator_declaration_only : Error<
   "%select{members are added to %1 only by the decorators of its definition, "
   "not by those of a declaration that only declares it|'on_finalize' applies "

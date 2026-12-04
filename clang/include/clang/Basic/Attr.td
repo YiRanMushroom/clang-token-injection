@@ -1035,6 +1035,18 @@ def TIDecorators : Attr {
   let Documentation = [InternalOnly];
 }
 
+// Token injection (T4-REPLACE): the entity of a decorated declaration was
+// discarded by its own decorator, std::meta::replace (Replaced) or
+// std::meta::discard: its name is unbound. Nothing of a replaced entity is
+// emitted (CodeGenModule::EmitTopLevelDecl). Implicit; its location is the
+// decorator.
+def TIDiscarded : Attr {
+  let Spellings = [];
+  let Args = [BoolArgument<"Replaced">];
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
 // The hiding marker of -ftoken-injection (auto new v = f(v);): a variable or
 // structured binding declared with it hides an earlier variable of the same
 // name, also one of the same scope (Sema::CppLookupName). Created implicitly

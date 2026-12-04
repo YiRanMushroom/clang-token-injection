@@ -261,9 +261,8 @@ private:
 };
 } // namespace
 
-/// Whether the annotations \p A and \p B have the same type and value.
-static bool sameAnnotation(ASTContext &C, const CXX26AnnotationAttr *A,
-                           const CXX26AnnotationAttr *B) {
+bool EffectJournal::sameAnnotation(ASTContext &C, const CXX26AnnotationAttr *A,
+                                   const CXX26AnnotationAttr *B) {
   if (!C.hasSameUnqualifiedType(A->getArg()->getType(),
                                 B->getArg()->getType()))
     return false;

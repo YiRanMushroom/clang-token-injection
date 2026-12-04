@@ -2697,8 +2697,14 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
   // may replace it (std::meta::set_initializer): it is then parsed from the
   // tokens they leave.
   SourceLocation InitStart = Tok.getLocation();
-  bool DecoratedInit =
-      TokenInjection && TokenInjection->onInitializerStart(ThisDecl);
+  TokenInjectionParser::InitAction InitAction =
+      TokenInjection ? TokenInjection->onInitializerStart(ThisDecl)
+                     : TokenInjectionParser::InitAction::None;
+  // Replaced by a decorator (std::meta::replace): neither initialized nor
+  // default-initialized.
+  if (InitAction == TokenInjectionParser::InitAction::Skip)
+    return OuterDecl ? OuterDecl : ThisDecl;
+  bool DecoratedInit = InitAction == TokenInjectionParser::InitAction::Entered;
   if (DecoratedInit)
     TheInitKind = CurrentInitKind();
 
