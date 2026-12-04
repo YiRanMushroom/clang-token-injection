@@ -211,6 +211,10 @@ private:
   /// cp_metaclass_run_thens).
   void runFinal(const Final &F);
   /// Parses \p Seq, injected at \p Site, as declarations of \p NS.
+  /// Parses the tokens of the add_members (or queue_injection into the
+  /// class) \p Op of an on_finalize metafunction as members added to the
+  /// complete class \p RD (SemaOpenEntity::addMembersToCompleteClass).
+  void addToCompleteClass(CXXRecordDecl *RD, const Operation &Op);
   void parseOutside(const TokenSequence *Seq, DeclContext *NS,
                     SourceLocation Site);
 

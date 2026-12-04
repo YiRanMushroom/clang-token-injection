@@ -18,10 +18,12 @@
 
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/CXXInheritance.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclContextInternals.h"
 #include "clang/AST/DeclFriend.h"
 #include "clang/AST/DeclTemplate.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Lex/Token.h"
 #include "clang/Sema/CXXFieldCollector.h"
 #include "clang/Sema/Scope.h"
@@ -30,6 +32,7 @@
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Format.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/raw_ostream.h"
 
 using namespace clang;
@@ -360,7 +363,6 @@ void SemaOpenEntity::retire(const CXXRecordDecl *RD) {
   Frozen[RD] = RD->saveDefinitionData();
 }
 
-#ifndef NDEBUG
 namespace {
 /// The bits of CXXRecordDeclDefinitionBits.def.
 enum class DefinitionBit {
@@ -403,7 +405,6 @@ static bool isUpdatedByLazyImplicitMembers(DefinitionBit B) {
     return false;
   }
 }
-#endif
 
 void SemaOpenEntity::checkFrozenClass(const CXXRecordDecl *RD) const {
 #ifndef NDEBUG
@@ -474,6 +475,8 @@ void SemaOpenEntity::finishInstantiatedClass(OpenClass &OC) {
 }
 
 void SemaOpenEntity::addField(FieldDecl *FD) {
+  if (Addition && Addition->RD == FD->getParent())
+    return;
   OpenClass *OC = getOpenClass(cast<CXXRecordDecl>(FD->getParent()));
   assert(OC && "fields are declared in an open class");
   OC->addField(FD);
@@ -595,36 +598,255 @@ void SemaOpenEntity::removeMembers(OpenClass &OC, ArrayRef<Decl *> Members) {
   for (Decl *D : Members) {
     // An earlier removal (an undo of a nested evaluation) may have removed
     // it already.
-    if (!RD->containsDecl(D))
-      continue;
-    if (auto *ND = dyn_cast<NamedDecl>(D)) {
-      // Unqualified lookup inside the member specification goes through the
-      // class Scope and the IdResolver; qualified lookup goes through the
-      // StoredDeclsMap, which DeclContext::removeDecl updates.
-      for (Scope *Sc = S.getCurScope(); Sc; Sc = Sc->getParent()) {
-        if (Sc->isDeclScope(ND)) {
-          Sc->RemoveDecl(ND);
-          S.IdResolver.RemoveDecl(ND);
-          break;
-        }
-      }
-      S.UnusedPrivateFields.remove(ND);
-    }
-    if (auto *FD = dyn_cast<FieldDecl>(D)) {
-      bool Removed = OC.removeField(FD);
-      assert(Removed && "a field of an open class is in its field list");
-      (void)Removed;
-    }
-    RD->removeDecl(D);
-    markRemovedMember(D);
-    if (auto *Friend = dyn_cast<FriendDecl>(D)) {
-      if (NamedDecl *ND = Friend->getFriendDecl()) {
-        markRemovedMember(ND);
-        unlinkFriend(ND);
-      }
-    }
+    if (RD->containsDecl(D))
+      removeFromClass(RD, &OC, D);
   }
   RD->recomputeDefinitionData(KeepAbstract);
+}
+
+void SemaOpenEntity::removeFromClass(CXXRecordDecl *RD, OpenClass *OC,
+                                     Decl *D) {
+  Sema &S = SemaRef;
+  if (auto *ND = dyn_cast<NamedDecl>(D)) {
+    // Unqualified lookup inside the member specification goes through the
+    // class Scope and the IdResolver; qualified lookup goes through the
+    // StoredDeclsMap, which DeclContext::removeDecl updates.
+    for (Scope *Sc = S.getCurScope(); Sc; Sc = Sc->getParent()) {
+      if (Sc->isDeclScope(ND)) {
+        Sc->RemoveDecl(ND);
+        S.IdResolver.RemoveDecl(ND);
+        break;
+      }
+    }
+    S.UnusedPrivateFields.remove(ND);
+  }
+  if (auto *FD = dyn_cast<FieldDecl>(D); FD && OC) {
+    bool Removed = OC->removeField(FD);
+    assert(Removed && "a field of an open class is in its field list");
+    (void)Removed;
+  }
+  RD->removeDecl(D);
+  markRemovedMember(D);
+  if (auto *Friend = dyn_cast<FriendDecl>(D)) {
+    if (NamedDecl *ND = Friend->getFriendDecl()) {
+      markRemovedMember(ND);
+      unlinkFriend(ND);
+    }
+  }
+}
+
+bool SemaOpenEntity::canAddToCompleteClass(const CXXRecordDecl *RD) {
+  // A class template specialization qualifies if it is not dependent; a
+  // template pattern and the members of a dependent class are dependent
+  // contexts.
+  return RD->isCompleteDefinition() && !RD->isBeingDefined() &&
+         !RD->isLambda() && !RD->isAnonymousStructOrUnion() &&
+         !RD->isDependentContext() && !RD->isLocalClass() &&
+         (RD->getIdentifier() || RD->getTypedefNameForAnonDecl());
+}
+
+bool SemaOpenEntity::addMembersToCompleteClass(CXXRecordDecl *RD,
+                                               ArrayRef<Token> Toks,
+                                               const InjectionSite &Site,
+                                               AccessSpecifier AS) {
+  assert(canAddToCompleteClass(RD) && "members cannot be added to the class");
+  sema::TokenInjectionHandler *Handler =
+      SemaRef.TokenInjection().requireTokenInjectionHandler(Site.Loc);
+  if (!Handler)
+    return false;
+  CompleteAddition A;
+  A.RD = RD;
+  A.Checked = nullptr;
+  for (Decl *D : RD->decls())
+    A.Checked = D;
+  // The class was open with token injection on, so it was frozen at its
+  // completion; otherwise (a class of a module, say) its data now is that.
+  auto F = Frozen.find(RD);
+  A.Then = F != Frozen.end() ? F->second : RD->saveDefinitionData();
+  A.Before = RD->saveDefinitionData();
+  A.HasObjectMember = RD->hasObjectMember();
+  A.HasVolatileMember = RD->hasVolatileMember();
+  A.ArgPassing = RD->getArgPassingRestrictions();
+  A.HasUninitializedExplicitInitFields =
+      RD->hasUninitializedExplicitInitFields();
+  llvm::SaveAndRestore SaveAddition(Addition, &A);
+  // Members are injected into the complete class: a member-specification
+  // of its own (the parser checks each member-declaration with
+  // checkCompleteClassAddition), whose late-parsed parts follow at once.
+  InjectionContext Ctx(Site);
+  Ctx.Owner = RD;
+  Ctx.Access = AS;
+  InjectedResult Result;
+  bool OK = Handler->ParseInjected(InjectedPosition::MemberSpecification,
+                                   Toks, Ctx, Result);
+  // What the late-parsed parts declared (implicit special members) and
+  // what the parser did not check after an error.
+  checkCompleteClassAddition();
+  checkFrozenClass(RD);
+  return OK;
+}
+
+/// The note after an error about something that cannot be added to the
+/// complete class \p RD.
+static void noteCompletion(Sema &S, const CXXRecordDecl *RD) {
+  S.Diag(RD->getLocation(), diag::note_ti_complete_class_since)
+      << RD
+      << (RD->getTemplateSpecializationKind() == TSK_ImplicitInstantiation);
+}
+
+bool SemaOpenEntity::rejectCompleteClassMember(Decl *D) {
+  CXXRecordDecl *RD = Addition->RD;
+  Sema &S = SemaRef;
+  // What would change the layout, the special members or the virtual
+  // functions of the class (the select of err_ti_complete_class_addition).
+  enum {
+    NonStaticDataMember,
+    VirtualFunction,
+    Overrider,
+    Constructor,
+    Destructor,
+    CopyAssignment,
+    MoveAssignment,
+    UsingDeclaration,
+    Allowed
+  } What = Allowed;
+  const auto *Record = dyn_cast<CXXRecordDecl>(D);
+  if (isa<FieldDecl>(D) || (Record && Record->isAnonymousStructOrUnion()))
+    What = NonStaticDataMember;
+  else if (isa<BaseUsingDecl, UsingPackDecl, UnresolvedUsingValueDecl,
+               UnresolvedUsingTypenameDecl>(D))
+    What = UsingDeclaration;
+  else if (const auto *MD =
+               dyn_cast_or_null<CXXMethodDecl>(D->getAsFunction())) {
+    if (isa<CXXConstructorDecl>(MD))
+      What = Constructor;
+    else if (isa<CXXDestructorDecl>(MD))
+      What = Destructor;
+    else if (MD->isCopyAssignmentOperator())
+      What = CopyAssignment;
+    else if (MD->isMoveAssignmentOperator())
+      What = MoveAssignment;
+    else if (MD->isVirtualAsWritten())
+      What = VirtualFunction;
+    else if (MD->size_overridden_methods())
+      What = Overrider;
+  }
+  if (What != Allowed) {
+    S.Diag(D->getLocation(), diag::err_ti_complete_class_addition)
+        << What << RD;
+    noteCompletion(S, RD);
+    return true;
+  }
+
+  // Only names new to the class and its bases: no new overload of a member
+  // and no member that hides one of a base. The members added by this
+  // addition do not count.
+  const auto *ND = dyn_cast<NamedDecl>(D);
+  if (!ND || !ND->getDeclName())
+    return false;
+  DeclarationName Name = ND->getDeclName();
+  auto Counts = [&](const NamedDecl *Old) {
+    return Old != ND && !Old->isImplicit() && !Addition->Added.count(Old) &&
+           !Addition->Item.count(Old);
+  };
+  const NamedDecl *Old = nullptr;
+  for (const NamedDecl *Found : RD->lookup(Name))
+    if (Counts(Found)) {
+      Old = Found;
+      break;
+    }
+  const CXXRecordDecl *Base = nullptr;
+  if (!Old) {
+    CXXBasePaths Paths(/*FindAmbiguities=*/false, /*RecordPaths=*/false,
+                       /*DetectVirtual=*/false);
+    RD->lookupInBases(
+        [&](const CXXBaseSpecifier *Spec, CXXBasePath &) {
+          const CXXRecordDecl *B = Spec->getType()->getAsCXXRecordDecl();
+          if (!B || Old)
+            return false;
+          for (const NamedDecl *Found : B->lookup(Name))
+            if (!Found->isImplicit()) {
+              Old = Found;
+              Base = B;
+              return true;
+            }
+          return false;
+        },
+        Paths);
+  }
+  if (!Old)
+    return false;
+  if (Base)
+    S.Diag(ND->getLocation(), diag::err_ti_complete_class_hides)
+        << ND << RD << Old << Base;
+  else
+    S.Diag(ND->getLocation(), diag::err_ti_complete_class_redeclares)
+        << ND << RD << Name;
+  S.Diag(Old->getLocation(), diag::note_previous_decl) << Old;
+  S.Diag(ND->getLocation(), diag::note_ti_complete_class_new_names);
+  return true;
+}
+
+void SemaOpenEntity::checkCompleteClassAddition() {
+  assert(Addition && "members are being added to a complete class");
+  CompleteAddition &A = *Addition;
+  CXXRecordDecl *RD = A.RD;
+  // The declarations of the member-declaration just parsed.
+  SmallVector<Decl *, 4> New;
+  for (Decl *D = A.Checked ? A.Checked->getNextDeclInContext()
+                           : (RD->decls_empty() ? nullptr
+                                                : *RD->decls_begin());
+       D; D = D->getNextDeclInContext())
+    New.push_back(D);
+  A.Item.clear();
+  A.Item.insert(New.begin(), New.end());
+  SmallVector<Decl *, 4> Rejected;
+  for (Decl *D : New) {
+    // Implicit declarations are checked with what they belong to.
+    if (D->isImplicit())
+      continue;
+    if (rejectCompleteClassMember(D))
+      Rejected.push_back(D);
+  }
+  if (!Rejected.empty()) {
+    // The implicit parts of a rejected member go with it: the field of an
+    // anonymous struct or union and its indirect fields, the shadows of a
+    // using-declaration.
+    for (Decl *D : New)
+      if (D->isImplicit() &&
+          isa<FieldDecl, IndirectFieldDecl, UsingShadowDecl>(D))
+        Rejected.push_back(D);
+    for (Decl *D : Rejected) {
+      D->setInvalidDecl();
+      removeFromClass(RD, /*OC=*/nullptr, D);
+    }
+  }
+  for (Decl *D : New)
+    if (!llvm::is_contained(Rejected, D)) {
+      A.Added.insert(D);
+      A.Checked = D;
+    }
+  A.Item.clear();
+
+  // The definition data keeps its value from the completion, except the
+  // record of the implicit special members declared lazily since: their
+  // value before the rejected members, which may have declared special
+  // members (DeclaredSpecialMembers and the bits that go with it).
+  CXXRecordDecl::DefinitionDataSnapshot Now = RD->saveDefinitionData();
+  const CXXRecordDecl::DefinitionDataSnapshot &Lazy =
+      Rejected.empty() ? Now : A.Before;
+  CXXRecordDecl::DefinitionDataSnapshot Kept = Now;
+#define FIELD(Name, Width, Merge)                                              \
+  Kept.Name = isUpdatedByLazyImplicitMembers(DefinitionBit::Name) ? Lazy.Name  \
+                                                                  : A.Then.Name;
+#include "clang/AST/CXXRecordDeclDefinitionBits.def"
+  RD->restoreDefinitionData(Kept);
+  A.Before = Kept;
+  RD->setHasObjectMember(A.HasObjectMember);
+  RD->setHasVolatileMember(A.HasVolatileMember);
+  RD->setArgPassingRestrictions(A.ArgPassing);
+  RD->setHasUninitializedExplicitInitFields(
+      A.HasUninitializedExplicitInitFields);
 }
 
 void SemaOpenEntity::markRemovedMember(const Decl *D) {

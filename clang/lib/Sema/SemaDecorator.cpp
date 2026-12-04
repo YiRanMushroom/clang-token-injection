@@ -471,12 +471,8 @@ bool SemaDecorator::queuedOperations(Decl *D,
       CXXRecordDecl *Own =
           M == Mode::Final ? classOf(D) : dyn_cast<CXXRecordDecl>(D);
       if (!Own || Own->getCanonicalDecl() != RD->getCanonicalDecl()) {
-        if (RD->isCompleteDefinition()) {
-          S.Diag(Op.Site, diag::err_ti_inject_into_complete_class) << RD;
-          S.Diag(RD->getLocation(), diag::note_defined_here) << RD;
-        } else {
-          S.Diag(Op.Site, diag::err_ti_inject_into_class) << RD;
-        }
+        // GCC cp_injections_to_ops: complete or not.
+        S.Diag(Op.Site, diag::err_ti_inject_into_class) << RD;
         OK = false;
         continue;
       }
@@ -735,9 +731,9 @@ void SemaDecorator::runFinal(const Final &F) {
         attachOnDerived(Entity, Op.Metafn, Op.Site);
         break;
       case AddMembers:
-        // Additions to the complete class: not yet (T4-ADD step 4).
-        S.Diag(Op.Site, diag::err_ti_decorator_action_unsupported)
-            << "add_members after completion";
+        // Members added to the complete class, the decorated one or the
+        // class of the decorated member, at once.
+        addToCompleteClass(classOf(D), Op);
         break;
       default:
         S.Diag(Op.Site, diag::err_ti_on_finalize_result);
@@ -751,6 +747,28 @@ void SemaDecorator::runFinal(const Final &F) {
       NS = D->getDeclContext()->getEnclosingNamespaceContext();
     parseOutside(Op.Tokens, NS, Op.Site);
   }
+}
+
+void SemaDecorator::addToCompleteClass(CXXRecordDecl *RD,
+                                       const Operation &Op) {
+  if (!RD || !RD->isCompleteDefinition()) {
+    S.Diag(Op.Site, diag::err_ti_on_finalize_result);
+    return;
+  }
+  if (!SemaOpenEntity::canAddToCompleteClass(RD)) {
+    S.Diag(Op.Site, diag::err_ti_inject_into_class) << RD;
+    return;
+  }
+  if (Op.Tokens->empty())
+    return;
+  SmallVector<Token, 32> Toks(Op.Tokens->tokens());
+  S.getPreprocessor().relocateInjectedTokens(
+      Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
+  InjectionSite Site;
+  Site.Loc = Op.Site;
+  Site.Context = RD;
+  S.OpenEntity().addMembersToCompleteClass(
+      RD, Toks, Site, RD->isClass() ? AS_private : AS_public);
 }
 
 void SemaDecorator::parseOutside(const TokenSequence *Seq, DeclContext *NS,
