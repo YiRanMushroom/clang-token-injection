@@ -288,8 +288,9 @@ public:
   void enterScope(unsigned Flags, DeclContext *Entity,
                   const InjectionSite::Frame *F);
 
-  /// Makes \p Toks the parser's input, followed by sentinels.
-  void enterTokens(ArrayRef<Token> Toks);
+  /// Makes \p Toks the parser's input, followed by sentinels; \p Runs: the
+  /// parse cache in them (prepareInjectedTokens()).
+  void enterTokens(ArrayRef<Token> Toks, ArrayRef<ParsedRun> Runs = {});
 
   /// The parser has reached the end of the injected tokens.
   bool atEnd() const {
@@ -743,8 +744,37 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
 }
 
 void TokenInjectionParser::prepareInjectedTokens(
-    SmallVectorImpl<Token> &Toks) {
+    SmallVectorImpl<Token> &Toks, ArrayRef<ParsedRun> Runs) {
+  // The log keeps the tokens: a receiver taken from the expansion is tokens.
   logInjectedTokens(Toks);
+  if (!Runs.empty()) {
+    SmallVector<Token, 32> Marked;
+    unsigned I = 0;
+    for (const ParsedRun &R : Runs) {
+      Marked.append(Toks.begin() + I, Toks.begin() + R.Begin);
+      auto *PO = new (P.Actions.Context) ParsedOperand;
+      // The pieces live as long as the call; the token, in a token cache,
+      // may outlive it.
+      PO->Tokens = ArrayRef<Token>(R.Piece->Tokens).copy(P.Actions.Context);
+      if (R.First) {
+        PO->E = R.Piece->E;
+        PO->Context = P.Actions.CurContext;
+        PO->Unevaluated = P.Actions.isUnevaluatedContext();
+      }
+      Token M;
+      M.startToken();
+      M.setKind(tok::annot_ti_parsed_operand);
+      M.setLocation(Toks[R.Begin].getLocation());
+      M.setAnnotationEndLoc(Toks[R.End - 1].getLocation());
+      M.setAnnotationValue(PO);
+      M.setFlagValue(Token::LeadingSpace,
+                     Toks[R.Begin].hasLeadingSpace());
+      Marked.push_back(M);
+      I = R.End;
+    }
+    Marked.append(Toks.begin() + I, Toks.end());
+    Toks.assign(Marked.begin(), Marked.end());
+  }
   SmallVector<Token, 32> Mat;
   materializeBoundTokens(P.Actions, P.PP, Toks, Mat);
   P.PP.dropInjectedModuleDeclarations(Mat);
@@ -752,11 +782,11 @@ void TokenInjectionParser::prepareInjectedTokens(
 }
 
 void TokenInjectionParser::InjectedParseScope::enterTokens(
-    ArrayRef<Token> Toks) {
+    ArrayRef<Token> Toks, ArrayRef<ParsedRun> Runs) {
   // Two sentinels, so that a parse that consumes one by mistake still stops
   // inside the injected stream.
   SmallVector<Token, 32> Mat(Toks.begin(), Toks.end());
-  TIP.prepareInjectedTokens(Mat);
+  TIP.prepareInjectedTokens(Mat, Runs);
   unsigned N = Mat.size();
   auto Buf = std::make_unique<Token[]>(N + 2);
   std::copy(Mat.begin(), Mat.end(), Buf.get());
@@ -1347,15 +1377,20 @@ void TokenInjectionParser::parseExpressionList(InjectedParseScope &IPS,
 
 // The arguments and the expansion of an expression macro (T2-OPER,
 // ParseMacroCall.cpp).
-bool TokenInjectionParser::parseInPlace(ArrayRef<Token> Toks,
-                                        SourceLocation Loc, ExprResult *One,
-                                        SmallVectorImpl<Expr *> *List) {
+bool TokenInjectionParser::parseInPlace(
+    ArrayRef<Token> Toks, SourceLocation Loc, ExprResult *One,
+    SmallVectorImpl<Expr *> *List, ArrayRef<ParsedRun> Runs,
+    SmallVectorImpl<SourceLocation> *Starts) {
   InjectedParseScope IPS(*this, P.TemplateParameterDepth, Loc,
                          /*InPlace=*/true);
-  IPS.enterTokens(Toks);
+  IPS.enterTokens(Toks, Runs);
   if (List) {
     Parser::ExprVector Exprs;
-    if (!IPS.atEnd() && P.ParseExpressionList(Exprs))
+    auto NoteStart = [&] {
+      if (Starts)
+        Starts->push_back(P.Tok.getLocation());
+    };
+    if (!IPS.atEnd() && P.ParseExpressionList(Exprs, NoteStart))
       IPS.setFailed();
     if (!IPS.finishUnit(diag::err_ti_unexpected_injected_token))
       return false;

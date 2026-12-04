@@ -934,6 +934,10 @@ ANNOTATION(embed)
 
 #include "clang/Basic/BuiltinTraits.inc"
 
+// Token injection: an operand of a macro call parsed before the macro ran
+// (the parse cache): a "TokenInjectionParser::ParsedOperand *".
+ANNOTATION(ti_parsed_operand)
+
 #undef PRAGMA_ANNOTATION
 #undef ANNOTATION
 #undef TESTING_KEYWORD

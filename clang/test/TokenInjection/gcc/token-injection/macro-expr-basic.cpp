@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-basic.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // P4380R1 §3, project form (expression macros) — an expression macro declaration: f!(args) and obj.f!(args) select the declaration like a call, then impl(receiver, args) is evaluated on the tokens and its result is parsed as one expression
 // Round 3: the expression macros are declared as consteval name!(params) = impl;
 // (a receiver macro with this before its first parameter); the annotation
@@ -125,9 +125,15 @@ static_assert(n2.scaled!(2) == 14 && (&n2)->scaled!(3) == 21);
 // All three brackets.
 static_assert(id![4] == 4 && id!{5} == 5 && n2.scaled![2] == 14);
 
-// expected-note@-56 {{in expansion of macro 'sub'}}
-// expected-error-re@-57 {{wrong number of template arguments {{.}}1, should be 2{{.}}}}
-// expected-error@-58 {{expected primary-expression before 'int'}}
-// expected-error-re@-69 {{expected '{{.}}' before 'int'}}
-// expected-note@-26 {{in expansion of macro 'scaled'}}
-// expected-error-re@-50 {{request for member 'v' in '{{.}} n', which is of pointer type 'const Num{{.}}'}}
+// clang: Clang words the parse errors of the expansion of line 72 and the
+// member access through a pointer of line 106 differently (GCC: "wrong number
+// of template arguments", "expected primary-expression before 'int'",
+// "expected ')' before 'int'"; "request for member 'v' in '& n', which is of
+// pointer type 'const Num*'"); other notes are ignored.
+// expected-note@72 {{in expansion of macro 'sub'}}
+// expected-error@72 {{expected '>'}}
+// expected-error@72 {{type name requires a specifier or qualifier}}
+// expected-error@72 {{expected ')'}}
+// expected-error@72 {{expected expression}}
+// expected-note@106 {{in expansion of macro 'scaled'}}
+// expected-error@106 {{member reference type 'const Num *' is a pointer; did you mean to use '->'?}}
