@@ -7149,6 +7149,13 @@ ExprResult Sema::BuildCallExpr(Scope *Scope, Expr *Fn, SourceLocation LParenLoc,
       return ExprError();
 
   if (getLangOpts().CPlusPlus) {
+    // X5: '[: c :](args)' constructs with exactly the constructor c. The
+    // splice itself is the callee ('([: c :])(args)' is diagnosed when the
+    // splice is built: no argument list follows it).
+    if (SemaReflection::getSplicedConstructor(Fn))
+      return Reflection().BuildSplicedConstructorCall(Fn, LParenLoc, ArgExprs,
+                                                      RParenLoc);
+
     // If this is a pseudo-destructor expression, build the call immediately.
     if (isa<CXXPseudoDestructorExpr>(Fn)) {
       if (!ArgExprs.empty()) {

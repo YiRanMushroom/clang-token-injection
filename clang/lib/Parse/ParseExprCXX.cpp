@@ -3057,6 +3057,38 @@ Parser::ParseCXXNewExpression(bool UseGlobal, SourceLocation Start) {
   DeclSpec DS(AttrFactory);
   Declarator DeclaratorInfo(DS, ParsedAttributesView::none(),
                             DeclaratorContext::CXXNew);
+
+  // X5 (-fsplice-ctor-dtor): 'new [: c :](args)', 'new [: c :]{args}' and
+  // 'new [: c :][n]' where the splice designates a constructor (as GCC, only
+  // a non-dependent one; a dependent splice is parsed as a type, and
+  // instantiation comes back to the constructor). Otherwise the splice stays
+  // annotated for the new-type-id. Returns true on error.
+  SpliceSpecifier *CtorSplice = nullptr;
+  Expr *CtorArraySize = nullptr;
+  bool CtorIsArray = false;
+  auto ParseConstructorSplice = [&] {
+    if (!getLangOpts().SpliceCtorDtor ||
+        !Tok.isOneOf(tok::l_splice, tok::annot_splice))
+      return false;
+    if (ParseSpliceSpecifier(/*TryParseSpecialization=*/true))
+      return true;
+    SpliceSpecifier *Splice = getSpliceAnnotation(Tok);
+    if (!Splice || !Actions.Reflection().designatesConstructor(Splice))
+      return false;
+    ConsumeAnnotationToken();
+    CtorSplice = Splice;
+    if (Tok.is(tok::l_square)) {
+      BalancedDelimiterTracker T(*this, tok::l_square);
+      T.consumeOpen();
+      ExprResult Size = Tok.is(tok::r_square) ? ExprResult() : ParseExpression();
+      if (Size.isInvalid() || T.consumeClose())
+        return true;
+      CtorIsArray = true;
+      CtorArraySize = Size.get();
+    }
+    return false;
+  };
+
   if (Tok.is(tok::l_paren)) {
     // If it turns out to be a placement, we change the type location.
     BalancedDelimiterTracker T(*this, tok::l_paren);
@@ -3080,7 +3112,13 @@ Parser::ParseCXXNewExpression(bool UseGlobal, SourceLocation Start) {
       PlacementLParen = PlacementRParen = SourceLocation();
     } else {
       // We still need the type.
-      if (Tok.is(tok::l_paren)) {
+      if (ParseConstructorSplice()) {
+        SkipUntil(tok::semi, StopAtSemi | StopBeforeMatch);
+        return ExprError();
+      }
+      if (CtorSplice) {
+        // The constructor splice stands for the type.
+      } else if (Tok.is(tok::l_paren)) {
         BalancedDelimiterTracker T(*this, tok::l_paren);
         T.consumeOpen();
         MaybeParseGNUAttributes(DeclaratorInfo);
@@ -3100,6 +3138,11 @@ Parser::ParseCXXNewExpression(bool UseGlobal, SourceLocation Start) {
         }
       }
     }
+  } else if (ParseConstructorSplice()) {
+    SkipUntil(tok::semi, StopAtSemi | StopBeforeMatch);
+    return ExprError();
+  } else if (CtorSplice) {
+    // The constructor splice stands for the type.
   } else {
     // A new-type-id is a simplified type-id, where essentially the
     // direct-declarator is replaced by a direct-new-declarator.
@@ -3112,7 +3155,7 @@ Parser::ParseCXXNewExpression(bool UseGlobal, SourceLocation Start) {
                               &Parser::ParseDirectNewDeclarator);
     }
   }
-  if (DeclaratorInfo.isInvalidType()) {
+  if (!CtorSplice && DeclaratorInfo.isInvalidType()) {
     SkipUntil(tok::semi, StopAtSemi | StopBeforeMatch);
     return ExprError();
   }
@@ -3127,6 +3170,8 @@ Parser::ParseCXXNewExpression(bool UseGlobal, SourceLocation Start) {
     ConstructorLParen = T.getOpenLocation();
     if (Tok.isNot(tok::r_paren)) {
       auto RunSignatureHelp = [&]() {
+        if (CtorSplice)
+          return QualType();
         ParsedType TypeRep = Actions.ActOnTypeName(DeclaratorInfo).get();
         QualType PreferredType;
         // ActOnTypeName might adjust DeclaratorInfo and return a null type even
@@ -3167,6 +3212,12 @@ Parser::ParseCXXNewExpression(bool UseGlobal, SourceLocation Start) {
   }
   if (Initializer.isInvalid())
     return Initializer;
+
+  if (CtorSplice)
+    return Actions.Reflection().BuildSplicedConstructorNew(
+        SourceRange(Start, PrevTokLocation), UseGlobal, PlacementLParen,
+        PlacementArgs, PlacementRParen, CtorSplice, CtorArraySize,
+        CtorIsArray, Initializer.get());
 
   return Actions.ActOnCXXNew(Start, UseGlobal, PlacementLParen,
                              PlacementArgs, PlacementRParen,

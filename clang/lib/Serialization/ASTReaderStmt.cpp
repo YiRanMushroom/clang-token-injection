@@ -578,6 +578,7 @@ void ASTStmtReader::VisitCXXSpliceBaseExpr(CXXSpliceBaseExpr *E) {
   E->TemplateKWLoc = readSourceLocation();
   E->Splice = Record.readInt() ? readSpliceSpecifier(Record) : nullptr;
   E->Semantic = Record.readInt() ? Record.readSubExpr() : nullptr;
+  E->CallForm = static_cast<SpliceCallForm>(Record.readInt());
 }
 
 void ASTStmtReader::VisitCXXSpliceExpr(CXXSpliceExpr *E) {
@@ -1979,6 +1980,7 @@ void ASTStmtReader::VisitCXXConstructExpr(CXXConstructExpr *E) {
   E->CXXConstructExprBits.ZeroInitialization = Record.readInt();
   E->CXXConstructExprBits.ConstructionKind = Record.readInt();
   E->CXXConstructExprBits.IsImmediateEscalating = Record.readInt();
+  E->CXXConstructExprBits.ConstructorSpliced = Record.readInt();
   E->CXXConstructExprBits.Loc = readSourceLocation();
   E->Constructor = readDeclAs<CXXConstructorDecl>();
   E->ParenOrBraceRange = readSourceRange();

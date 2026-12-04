@@ -15,6 +15,7 @@
 #define LLVM_CLANG_SEMA_SEMAREFLECTION_H
 
 #include "clang/AST/Reflection.h"
+#include "clang/AST/SpliceSpecifier.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBase.h"
@@ -32,6 +33,9 @@ class SpliceSpecifier;
 class TypeLocBuilder;
 class UnqualifiedId;
 class UnresolvedLookupExpr;
+class TemplateArgumentListInfo;
+class CXXConstructExpr;
+class CXXConstructorDecl;
 
 class SemaReflection : public SemaBase {
 public:
@@ -103,26 +107,79 @@ public:
 
   /// A splice-expression ('[: r :]', 'template [: r :]<args>').
   /// \p AllowMemberReference: the splice is the operand of '&', so it may
-  /// designate a non-static member.
+  /// designate a non-static member. \p CallForm: what follows it.
   ExprResult ActOnCXXSpliceExpr(SourceLocation TemplateKWLoc,
                                 SpliceSpecifier *Splice,
-                                bool AllowMemberReference);
+                                bool AllowMemberReference,
+                                SpliceCallForm CallForm);
   /// Builds the expression a splice designates, or a CXXSpliceExpr if the
   /// splice is dependent.
   ExprResult BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
                                 SpliceSpecifier *Splice,
-                                bool AllowMemberReference);
+                                bool AllowMemberReference,
+                                SpliceCallForm CallForm);
 
   /// A class member access whose member is named by a splice
   /// ('obj.[: r :]', 'p->template [: r :]<args>').
   ExprResult ActOnMemberSpliceExpr(Expr *Base, SourceLocation OpLoc,
                                    bool IsArrow, SourceLocation TemplateKWLoc,
-                                   SpliceSpecifier *Splice);
+                                   SpliceSpecifier *Splice,
+                                   SpliceCallForm CallForm);
   /// Builds the member access, or a CXXMemberSpliceExpr if the
   /// object expression or the splice is dependent.
   ExprResult BuildMemberSpliceExpr(Expr *Base, SourceLocation OpLoc,
                                    bool IsArrow, SourceLocation TemplateKWLoc,
-                                   SpliceSpecifier *Splice);
+                                   SpliceSpecifier *Splice,
+                                   SpliceCallForm CallForm);
+
+  // X5 constructor splices (-fsplice-ctor-dtor). A resolved splice of a
+  // constructor or constructor template is a callee: its semantic form is an
+  // UnresolvedLookupExpr of that one declaration (with the explicit template
+  // arguments), which only the call consumes.
+
+  /// The lookup expression of the constructor (template) designated by \p E
+  /// if \p E is a resolved splice of one; null otherwise.
+  static UnresolvedLookupExpr *getSplicedConstructor(const Expr *E);
+  /// Whether the non-dependent splice \p Splice designates a constructor or
+  /// constructor template (a tentative evaluation, as
+  /// isExpressionTemplateSplice). False without -fsplice-ctor-dtor.
+  bool designatesConstructor(const SpliceSpecifier *Splice);
+  /// '[: c :](args)' or, for a callee followed by braces, '[: c :]{args}'
+  /// (\p Args is then the one InitListExpr): a prvalue initialized by
+  /// exactly that constructor. A dependent call while an argument is
+  /// type-dependent.
+  ExprResult BuildSplicedConstructorCall(Expr *Callee,
+                                         SourceLocation LParenLoc,
+                                         MultiExprArg Args,
+                                         SourceLocation RParenLoc);
+  /// The one rule of a constructor splice: the initialization of an object
+  /// of type \p T (the class, or for 'new [: c :][n]' an array of it) by
+  /// \p Ctor with \p ExplicitArgs as the only candidate, from \p Args
+  /// ('()' when empty: value-initialization) or from the braced list
+  /// \p Args[0] if \p ListInit (an empty list, or one for an aggregate,
+  /// gives its elements as arguments). The result is a CXXConstructExpr
+  /// marked isConstructorSpliced.
+  ExprResult BuildSplicedConstruction(NamedDecl *Ctor,
+                                      TemplateArgumentListInfo *ExplicitArgs,
+                                      QualType T, SourceLocation Loc,
+                                      SourceRange ParenOrBraceRange,
+                                      MultiExprArg Args, bool ListInit);
+  /// Rebuilds the marked construction \p E (template instantiation) with
+  /// the constructor \p Ctor and the (unconverted) arguments \p Args.
+  ExprResult RebuildSplicedConstruction(CXXConstructExpr *E,
+                                        CXXConstructorDecl *Ctor,
+                                        MultiExprArg Args);
+  /// 'new [: c :](args)', 'new [: c :]{args}', 'new [: c :][n]' where the
+  /// splice \p Splice designates a constructor: the object (each element) is
+  /// initialized by that constructor. \p Initializer is the ParenListExpr or
+  /// InitListExpr written, or null.
+  ExprResult BuildSplicedConstructorNew(SourceRange Range, bool UseGlobal,
+                                        SourceLocation PlacementLParen,
+                                        MultiExprArg PlacementArgs,
+                                        SourceLocation PlacementRParen,
+                                        SpliceSpecifier *Splice,
+                                        Expr *ArraySize, bool IsArray,
+                                        Expr *Initializer);
 
   /// A type splice ('typename [: r :]', '[: r :]' where only a type can
   /// appear, 'typename [: r :]<args>'): the type with its source
@@ -215,13 +272,15 @@ private:
   /// its CXXSpliceExpr).
   ExprResult buildSpliceSemantic(SourceLocation TemplateKWLoc,
                                  SpliceSpecifier *Splice,
-                                 bool AllowMemberReference);
+                                 bool AllowMemberReference,
+                                 SpliceCallForm CallForm);
   /// The class member access a non-dependent member splice designates (the
   /// semantic form of its CXXMemberSpliceExpr).
   ExprResult buildMemberSpliceSemantic(Expr *Base, SourceLocation OpLoc,
                                        bool IsArrow,
                                        SourceLocation TemplateKWLoc,
-                                       SpliceSpecifier *Splice);
+                                       SpliceSpecifier *Splice,
+                                       SpliceCallForm CallForm);
 
   ExprResult BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
                                  UnresolvedLookupExpr *ULE);

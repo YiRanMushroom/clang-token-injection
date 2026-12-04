@@ -1717,6 +1717,18 @@ public:
     CXXConstructExprBits.IsImmediateEscalating = Set;
   }
 
+  /// Whether the constructor was designated by a splice of a constructor
+  /// ('[: c :](args)', '[: c :]{args}', 'new [: c :][n]',
+  /// -fsplice-ctor-dtor) rather than selected by overload resolution among
+  /// the constructors of the class. Such a construction is rebuilt with the
+  /// same constructor when a template is instantiated.
+  bool isConstructorSpliced() const {
+    return CXXConstructExprBits.ConstructorSpliced;
+  }
+  void setConstructorSpliced(bool Set) {
+    CXXConstructExprBits.ConstructorSpliced = Set;
+  }
+
   /// Returns the WarnUnusedResultAttr that is declared on the callee
   /// or its return type declaration, together with a NamedDecl that
   /// refers to the declaration the attribute is attached to.
@@ -5666,12 +5678,14 @@ protected:
   SpliceSpecifier *Splice = nullptr;
   /// The semantic form; null while the splice is dependent.
   Stmt *Semantic = nullptr;
+  /// What follows the splice (an argument list makes it a callee).
+  SpliceCallForm CallForm = SpliceCallForm::None;
 
   /// A resolved splice designating \p Semantic takes its type, value kind and
   /// object kind; a dependent one (\p Semantic null) is of dependent type.
   CXXSpliceBaseExpr(StmtClass SC, const ASTContext &C,
                     SourceLocation TemplateKWLoc, SpliceSpecifier *Splice,
-                    Expr *Semantic);
+                    SpliceCallForm CallForm, Expr *Semantic);
   CXXSpliceBaseExpr(StmtClass SC, EmptyShell Empty) : Expr(SC, Empty) {}
 
 public:
@@ -5686,6 +5700,9 @@ public:
   /// The location of 'template', if it was written.
   SourceLocation getTemplateKWLoc() const { return TemplateKWLoc; }
   bool hasTemplateKeyword() const { return TemplateKWLoc.isValid(); }
+  /// What follows the splice; see SpliceCallForm.
+  SpliceCallForm getCallForm() const { return CallForm; }
+  bool isCallee() const { return CallForm != SpliceCallForm::None; }
 
   static bool classof(const Stmt *T) {
     return T->getStmtClass() >= firstCXXSpliceBaseExprConstant &&
@@ -5708,7 +5725,7 @@ class CXXSpliceExpr final : public CXXSpliceBaseExpr {
 
   CXXSpliceExpr(const ASTContext &C, SourceLocation TemplateKWLoc,
                 SpliceSpecifier *Splice, bool AllowMemberReference,
-                Expr *Semantic);
+                SpliceCallForm CallForm, Expr *Semantic);
   CXXSpliceExpr(EmptyShell Empty)
       : CXXSpliceBaseExpr(CXXSpliceExprClass, Empty) {}
 
@@ -5717,12 +5734,14 @@ public:
   static CXXSpliceExpr *Create(const ASTContext &C,
                                SourceLocation TemplateKWLoc,
                                SpliceSpecifier *Splice,
-                               bool AllowMemberReference);
+                               bool AllowMemberReference,
+                               SpliceCallForm CallForm);
   /// A resolved splice designating \p Semantic.
   static CXXSpliceExpr *Create(const ASTContext &C,
                                SourceLocation TemplateKWLoc,
                                SpliceSpecifier *Splice,
-                               bool AllowMemberReference, Expr *Semantic);
+                               bool AllowMemberReference,
+                               SpliceCallForm CallForm, Expr *Semantic);
   /// A synthetic wrapper around \p Semantic (-fsplice-wrap-stress).
   static CXXSpliceExpr *CreateSynthetic(const ASTContext &C, Expr *Semantic);
   static CXXSpliceExpr *CreateEmpty(const ASTContext &C);
@@ -5763,7 +5782,8 @@ class CXXMemberSpliceExpr final : public CXXSpliceBaseExpr {
 
   CXXMemberSpliceExpr(const ASTContext &C, Expr *Base, SourceLocation OpLoc,
                       bool IsArrow, SourceLocation TemplateKWLoc,
-                      SpliceSpecifier *Splice, Expr *Semantic);
+                      SpliceSpecifier *Splice, SpliceCallForm CallForm,
+                      Expr *Semantic);
   CXXMemberSpliceExpr(EmptyShell Empty)
       : CXXSpliceBaseExpr(CXXMemberSpliceExprClass, Empty) {}
 
@@ -5772,7 +5792,7 @@ public:
   static CXXMemberSpliceExpr *
   Create(const ASTContext &C, Expr *Base, SourceLocation OpLoc, bool IsArrow,
          SourceLocation TemplateKWLoc, SpliceSpecifier *Splice,
-         Expr *Semantic = nullptr);
+         SpliceCallForm CallForm, Expr *Semantic = nullptr);
   static CXXMemberSpliceExpr *CreateEmpty(const ASTContext &C);
 
   Expr *getBase() const { return cast<Expr>(SubExprs[BASE]); }
