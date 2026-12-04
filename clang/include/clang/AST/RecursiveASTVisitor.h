@@ -3000,6 +3000,7 @@ DEF_TRAVERSE_STMT(CXXMemberSpliceExpr, {
 // are references, not traversed.
 DEF_TRAVERSE_STMT(InjectedTokensStmt, {})
 DEF_TRAVERSE_STMT(CXXTokenSequenceExpr, {})
+DEF_TRAVERSE_STMT(InjectedTokensExpr, {})
 
 // These expressions all might take explicit template arguments.
 // We traverse those if so.  FIXME: implement these.

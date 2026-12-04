@@ -360,11 +360,19 @@ private:
   /// The macro as written, for diagnostics: the name, or the splice.
   std::string diagName() const;
 
+  /// The parsed call depends on a template parameter (\p IsExpression: an
+  /// expression macro was found): the expression that waits for the
+  /// instantiation as the call's tokens, or an error (diagnosed).
+  ExprResult waitingCall(MacroCallSite Site, bool IsExpression);
+
   TokenInjectionParser &TIP;
   Parser &P;
   CXXScopeSpec SS;
   IdentifierInfo *Name = nullptr;
   SourceLocation NameLoc;
+  /// The first token of the call after the receiver: the qualifier, the
+  /// name or the splice.
+  SourceLocation CallStart;
   /// [: M :]!(...) (T2-SPLICEMAC): the splice-specifier; null if it is
   /// erroneous (diagnosed).
   bool IsSplice = false;
@@ -418,6 +426,7 @@ TokenInjectionParser::MacroCallParser::classifyName(VarDecl *&Var) {
 }
 
 void TokenInjectionParser::MacroCallParser::parseName() {
+  CallStart = P.Tok.getLocation();
   // [: M :]: the splice-specifier, by the parser's own; an erroneous one
   // resumes at the '!'.
   if (P.Tok.isOneOf(tok::l_splice, tok::annot_splice)) {
@@ -610,6 +619,33 @@ std::string TokenInjectionParser::MacroCallParser::diagName() const {
   return ("'" + (Text.empty() ? StringRef("[: ... :]") : Text) + "'").str();
 }
 
+ExprResult
+TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
+                                                   bool IsExpression) {
+  // GCC round 3, rule R1: outside of a deferred region, such a call waits as
+  // one expression. It is kept as its tokens as written (an annotated
+  // qualifier or splice stands for the pattern's names), parsed again at
+  // the instantiation with the names visible here (InjectedTokensExpr).
+  // Not yet: receiver calls (the receiver is parsed already) and calls
+  // where no expression can stand.
+  SmallVector<Token, 32> Toks;
+  if (ReceiverTokens.empty() && !Unterminated &&
+      Site != MacroCallSite::Declaration &&
+      Site != MacroCallSite::MemberDeclaration &&
+      TIP.getReceiverTokens(CallStart, P.NextToken().getLocation(), Toks) &&
+      !Toks.empty() && Toks.back().getLocation() == P.Tok.getLocation()) {
+    InjectionSite At =
+        InjectionSite::capture(P.getCurScope(), P.Actions.CurContext,
+                               P.TemplateParameterDepth, CallStart);
+    return P.Actions.TokenInjection().BuildInjectedTokensExpr(
+        At, TokenSequence::create(P.Actions.Context, Toks),
+        SourceRange(CallStart, P.Tok.getLocation()));
+  }
+  P.Diag(NameLoc, diag::err_ti_macro_expr_dependent)
+      << diagName() << !IsExpression;
+  return ExprError();
+}
+
 SemaTokenInjection::MacroExpansion
 TokenInjectionParser::MacroCallParser::evaluate(
     const SemaTokenInjection::MacroReceiver *Receiver) {
@@ -720,6 +756,11 @@ void TokenInjectionParser::MacroCallParser::splice(
                     Site == MacroCallSite::Declaration ||
                     Site == MacroCallSite::MemberDeclaration;
   SmallVector<Token, 32> Expansion;
+  // A call that waits for the instantiation stands where it is written as
+  // one expression, like an erroneous one.
+  ExprResult Value = ExprError();
+  if (Exp.Dependent)
+    Value = waitingCall(Site, Exp.IsExpression);
   if (const TokenSequence *Seq = Exp.Tokens) {
     // obj.name! of a static token_sequence member: the receiver stays as
     // written in front of the member's tokens, and the whole is parsed
@@ -772,7 +813,8 @@ void TokenInjectionParser::MacroCallParser::splice(
     Placeholder.setKind(tok::annot_primary_expr);
     Placeholder.setLocation(NameLoc);
     Placeholder.setAnnotationEndLoc(CallRange.getEnd());
-    Parser::setExprAnnotation(Placeholder, ExprError());
+    Parser::setExprAnnotation(Placeholder, Value);
+
     Expansion.push_back(Placeholder);
   }
   // The end of the file is not part of the call: it follows the expansion.
@@ -1729,6 +1771,7 @@ bool TokenInjectionParser::onBlockStatementStart(Parser::StmtVector &Stmts,
   SourceLocation End = Toks.back().getLastLoc();
   Stmts.push_back(P.Actions.TokenInjection().BuildInjectedTokensStmt(
       Site, /*Generator=*/nullptr,
-      TokenSequence::create(P.Actions.Context, Toks), SourceRange(Begin, End)));
+      TokenSequence::create(P.Actions.Context, Toks), SourceRange(Begin, End),
+      InjectedTokensForm::Statements));
   return true;
 }

@@ -653,7 +653,13 @@ void ASTStmtReader::VisitInjectedTokensStmt(InjectedTokensStmt *S) {
   }
 }
 
+void ASTStmtReader::VisitInjectedTokensExpr(InjectedTokensExpr *E) {
+  VisitExpr(E);
+  E->Placeholder = Record.readSubStmt();
+}
+
 void ASTStmtReader::VisitCXXTokenSequenceExpr(CXXTokenSequenceExpr *E) {
+
   VisitExpr(E);
   unsigned NumInterpolations = Record.readInt();
   assert(NumInterpolations == E->NumInterpolations &&
@@ -4847,6 +4853,11 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
       S = CXXTokenSequenceExpr::CreateEmpty(
           Context, Record[ASTStmtReader::NumExprFields]);
       break;
+
+    case EXPR_INJECTED_TOKENS:
+      S = InjectedTokensExpr::CreateEmpty(Context);
+      break;
+
     }
 
     // We hit a STMT_STOP, so we're done with this expression.

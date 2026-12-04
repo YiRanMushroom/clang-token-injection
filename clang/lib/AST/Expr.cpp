@@ -3766,6 +3766,7 @@ bool Expr::HasSideEffects(const ASTContext &Ctx,
   case DependentScopeDeclRefExprClass:
   case DependentTemplateIdExprClass:
   case CXXUnresolvedConstructExprClass:
+  case InjectedTokensExprClass:
   case CXXDependentScopeMemberExprClass:
   case UnresolvedLookupExprClass:
   case UnresolvedMemberExprClass:

@@ -1982,6 +1982,7 @@ enum StmtCode {
   // Token injection
   STMT_INJECTED_TOKENS, // InjectedTokensStmt
   EXPR_TOKEN_SEQUENCE,  // CXXTokenSequenceExpr
+  EXPR_INJECTED_TOKENS, // InjectedTokensExpr
 
   // CUDA
   EXPR_CUDA_KERNEL_CALL, // CUDAKernelCallExpr

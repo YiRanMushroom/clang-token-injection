@@ -688,10 +688,8 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   } else if (Failed) {
     return {};
   } else if (!Receiver && SS.isNotEmpty() && S.isDependentScopeSpecifier(SS)) {
-    // P::name!(...) with a dependent class: waits in a deferred region
-    // (GCC); elsewhere not implemented (T3-DEPMAC).
-    Diag(NameLoc, diag::err_ti_macro_expr_dependent) << Name << 1;
-    return {};
+    // P::name!(...) with a dependent class waits (GCC).
+    return MacroExpansion::dependent(/*IsExpression=*/false);
   } else if (!Receiver && SS.isNotEmpty() &&
              lookupClassFriendMacros(S, SS, R, Failed)) {
     if (Failed)
@@ -770,8 +768,7 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
                      [](const TemplateArgumentLoc &A) {
                        return A.getArgument().isInstantiationDependent();
                      })) {
-      Diag(NameLoc, diag::err_ti_macro_expr_dependent) << Name << 1;
-      return {};
+      return MacroExpansion::dependent(/*IsExpression=*/false);
     }
     LookupResult Given(S, R.getLookupNameInfo(), Sema::LookupOrdinaryName);
     Given.suppressDiagnostics();
@@ -809,10 +806,8 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
        !(FromFriends && llvm::any_of(R, isRawMacroFunction)));
   if (IsExpression) {
     R.suppressDiagnostics();
-    if (Receiver && !Receiver->Object) {
-      Diag(NameLoc, diag::err_ti_macro_expr_dependent) << Name << 0;
-      return {};
-    }
+    if (Receiver && !Receiver->Object)
+      return MacroExpansion::dependent(/*IsExpression=*/true);
     SmallVector<Expr *, 4> ArgExprs;
     bool Parsed;
     if (ADLOnly) {
@@ -834,7 +829,7 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
         })) {
       if (llvm::none_of(ArgExprs,
                         [](const Expr *E) { return E->containsErrors(); }))
-        Diag(NameLoc, diag::err_ti_macro_expr_dependent) << Name << 0;
+        return MacroExpansion::dependent(/*IsExpression=*/true);
       return {};
     }
     bool ADL = !FromFriends && SS.isEmpty() &&
@@ -872,10 +867,9 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnSpliceMacroCall(
   // in a tentative parse.
   Sema::NonSFINAEContext Reported(S);
   SourceLocation Loc = Splice->getBeginLoc();
-  if (Splice->isDependent()) {
-    Diag(Loc, diag::err_ti_macro_expr_dependent) << Spelling << 1;
-    return {};
-  }
+  if (Splice->isDependent())
+    return MacroExpansion::dependent(/*IsExpression=*/false);
+
   ReflectionValue RV;
   if (!S.Reflection().evaluateSpliceOperand(Splice, RV))
     return {};

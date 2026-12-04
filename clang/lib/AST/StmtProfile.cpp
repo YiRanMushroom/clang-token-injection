@@ -2331,8 +2331,14 @@ void StmtProfiler::VisitInjectedTokensStmt(const InjectedTokensStmt *S) {
   }
 }
 
+void StmtProfiler::VisitInjectedTokensExpr(const InjectedTokensExpr *E) {
+  // The placeholder is the child.
+  VisitExpr(E);
+}
+
 // Adapted from brevzin/llvm-project, branch compiler-explorer/barry, commit
 // 954c3daea842, clang/lib/AST/StmtProfile.cpp:2494-2497. Slot tokens have no
+
 // annotation value, so the profile holds no pointers; the interpolations are
 // profiled as children.
 void StmtProfiler::VisitCXXTokenSequenceExpr(const CXXTokenSequenceExpr *E) {
