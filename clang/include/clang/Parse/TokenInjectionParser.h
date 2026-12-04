@@ -52,7 +52,8 @@ public:
   void InjectAtInstantiation(Decl *Target, const TokenSequence *Seq,
                              SourceRange Site, const InjectionSite &At,
                              AccessSpecifier &Access,
-                             SmallVectorImpl<Stmt *> &Stmts) override;
+                             llvm::function_ref<void(ArrayRef<Stmt *>)>
+                                 OnStatement) override;
   ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
                                              SourceRange Site,
                                              const InjectionSite &At) override;

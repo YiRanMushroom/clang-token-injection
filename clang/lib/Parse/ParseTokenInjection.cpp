@@ -180,7 +180,7 @@ bool TokenInjectionParser::beginInjection(Decl *Target,
 void TokenInjectionParser::InjectAtInstantiation(
     Decl *Target, const TokenSequence *Seq, SourceRange Site,
     const InjectionSite &At, AccessSpecifier &Access,
-    SmallVectorImpl<Stmt *> &Stmts) {
+    llvm::function_ref<void(ArrayRef<Stmt *>)> OnStatement) {
   SmallVector<Token, 32> Toks;
   if (!beginInjection(Target, Seq, Site, Toks))
     return;
@@ -202,8 +202,8 @@ void TokenInjectionParser::InjectAtInstantiation(
   }
   assert(At.Context->isFunctionOrMethod() &&
          "consteval blocks are instantiated in classes and functions");
+  Ctx.OnStatement = OnStatement;
   ParseInjected(InjectedPosition::StatementSeq, Toks, Ctx, Result);
-  Stmts.append(Result.Stmts.begin(), Result.Stmts.end());
 }
 
 ExprResult TokenInjectionParser::InjectExpressionAtInstantiation(
@@ -1063,8 +1063,13 @@ void TokenInjectionParser::parseStatementSeq(InjectedParseScope &IPS,
         Stmts, Parser::ParsedStmtContext::Compound);
     if (R.isUsable())
       Stmts.push_back(R.get());
-    Result.Stmts.append(Stmts.begin(), Stmts.end());
-    return !Stmts.empty();
+    if (Stmts.empty())
+      return false;
+    if (Ctx.OnStatement)
+      Ctx.OnStatement(Stmts);
+    else
+      Result.Stmts.append(Stmts.begin(), Stmts.end());
+    return true;
   });
 }
 

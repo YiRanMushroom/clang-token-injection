@@ -2196,19 +2196,19 @@ bool TemplateInstantiator::TransformInjectedTokens(
   if (!S->getGenerator() && S->getForm() == InjectedTokensForm::Statements) {
     // A deferred region (T3-DEPMAC): its tokens are code of the template,
     // parsed where they stand and substituted like the statements around
-    // them.
-    SmallVector<Stmt *, 8> Pattern;
+    // them, each as soon as it is parsed.
     SemaRef.TokenInjection().ParseTemplateCodeAtInstantiation(
         S, mapInjectionSite(S, /*AsTemplateCode=*/true), TemplateArgs,
-        Pattern);
-    for (Stmt *P : Pattern) {
-      if (auto *Placeholder = dyn_cast<InjectedTokensStmt>(P);
-          Placeholder && TransformInjectedTokens(Placeholder, Parsed))
-        continue;
-      StmtResult R = TransformStmt(P);
-      if (R.isUsable())
-        Parsed.push_back(R.get());
-    }
+        [&](ArrayRef<Stmt *> Pattern) {
+          for (Stmt *P : Pattern) {
+            if (auto *Placeholder = dyn_cast<InjectedTokensStmt>(P);
+                Placeholder && TransformInjectedTokens(Placeholder, Parsed))
+              continue;
+            StmtResult R = TransformStmt(P);
+            if (R.isUsable())
+              Parsed.push_back(R.get());
+          }
+        });
   } else {
     SemaTokenInjection::InstantiationScope Scope(
         SemaRef.TokenInjection(), mapInjectionSite(S), Parsed);

@@ -559,13 +559,16 @@ public:
 
   /// Parses the tokens of the placeholder \p S (InjectedTokensForm::
   /// Statements) as statements of the template at \p Site (in the context
-  /// of the pattern, with the names of the pattern); appends them to
-  /// \p Stmts. \p Args: the arguments of the instantiation (Sema's current
-  /// context).
+  /// of the pattern, with the names of the pattern). \p Substitute is called
+  /// with the pattern statements of each statement as soon as it is parsed,
+  /// in Sema's state at the instantiation, so that it substitutes them
+  /// before the next statement is parsed: macro calls in that statement are
+  /// decided with the instantiated locals declared before it. \p Args: the
+  /// arguments of the instantiation (Sema's current context).
   void ParseTemplateCodeAtInstantiation(
       const InjectedTokensStmt *S, const InjectionSite &Site,
       const MultiLevelTemplateArgumentList &Args,
-      SmallVectorImpl<Stmt *> &Stmts);
+      llvm::function_ref<void(ArrayRef<Stmt *>)> Substitute);
   /// Parses the tokens of \p E as one expression of the template.
   ExprResult
   ParseTemplateCodeAtInstantiation(const InjectedTokensExpr *E,
@@ -695,12 +698,13 @@ private:
     TemplateCodeParse *Prev;
   };
   TemplateCodeParse *InnermostTemplateCode = nullptr;
-  /// Parses \p S as template code, as one expression if \p E is not null.
-  ExprResult parseTemplateCode(const InjectedTokensStmt *S,
-                               const InjectedTokensExpr *E,
-                               const InjectionSite &Site,
-                               const MultiLevelTemplateArgumentList &Args,
-                               SmallVectorImpl<Stmt *> &Stmts);
+  /// Parses \p S as template code, as one expression if \p E is not null,
+  /// else as statements passed to \p Substitute one after the other.
+  ExprResult
+  parseTemplateCode(const InjectedTokensStmt *S, const InjectedTokensExpr *E,
+                    const InjectionSite &Site,
+                    const MultiLevelTemplateArgumentList &Args,
+                    llvm::function_ref<void(ArrayRef<Stmt *>)> Substitute);
   /// Runs \p Subst with Sema's state at the instantiation (unevaluated,
   /// errors trapped); false if it failed or reported an error.
   bool withKnownArguments(llvm::function_ref<bool()> Subst);
