@@ -400,6 +400,8 @@ private:
   /// The receiver and the arguments of an expression macro as parsed: the
   /// operands of a call that waits (InjectedTokensExpr).
   SmallVector<Expr *, 4> Operands;
+  /// Whether the arguments have been parsed (an expression macro).
+  bool ArgsParsed = false;
 };
 
 /// The receiver call that onExpressionStatement() (or a declaration site)
@@ -644,9 +646,20 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
     InjectionSite At =
         InjectionSite::capture(P.getCurScope(), P.Actions.CurContext,
                                P.TemplateParameterDepth, Start);
+    // The call as written, for its mangling (a spliced macro is not
+    // described).
+    InjectedTokensCall Call;
+    if (!IsSplice && !HasTemplateArgs) {
+      Call.Name = Name;
+      Call.Qualifier = SS.getScopeRep();
+      Call.HasReceiver = !ReceiverOps.empty();
+      Call.IsArrow = Call.HasReceiver && ReceiverOps.front().is(tok::arrow);
+      if (!ArgsParsed)
+        Call.RawArgs = TokenSequence::create(P.Actions.Context, Args);
+    }
     return P.Actions.TokenInjection().BuildInjectedTokensExpr(
         At, TokenSequence::create(P.Actions.Context, Toks),
-        SourceRange(Start, P.Tok.getLocation()), Operands);
+        SourceRange(Start, P.Tok.getLocation()), Operands, Call);
   }
 
   P.Diag(NameLoc, diag::err_ti_macro_expr_dependent)
@@ -670,6 +683,7 @@ TokenInjectionParser::MacroCallParser::evaluate(
                           &Starts))
       return false;
     Operands.append(Out.begin(), Out.end());
+    ArgsParsed = true;
     // Each argument with its tokens, up to the ',' before the next one.
     if (Starts.size() != Out.size())
       return true;

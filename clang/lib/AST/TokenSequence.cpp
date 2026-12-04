@@ -982,58 +982,70 @@ void TokenSequence::print(raw_ostream &OS, const ASTContext &C) const {
   print(OS, C, 0);
 }
 
+/// The text of \p T as the GCC implementation prints it (print_token); with
+/// \p Marks, the mark of an entity or value token goes to \p Mark.
+static std::string displayText(const Token &T, const ASTContext &C,
+                               bool Marks, std::string &Mark) {
+  std::string Text;
+  llvm::raw_string_ostream TOS(Text);
+  if (const ConstantExpr *CE = TokenSequence::getBoundValue(T)) {
+    APValue V = CE->getAPValueResult();
+    QualType Ty = CE->getType();
+    if (Marks && (V.isInt() || V.isFloat() || V.isStruct() ||
+                  V.isUnion() || V.isArray()))
+      Mark = " /*value*/";
+    if (V.isReflection() && V.getReflection().isValue()) {
+      // A constant reflection as the call that makes it, so that the text
+      // parses again (GCC 70a151375c7).
+      const ReflectedConstant *RC = V.getReflection().castAsConstant();
+      TOS << "std::meta::reflect_constant(";
+      printConstant(TOS, C, RC->getType(), RC->getValue());
+      TOS << ')';
+      if (Marks)
+        Mark = " /*entity*/";
+    } else if (V.isReflection()) {
+      V.getReflection().print(TOS, C);
+      if (Marks) {
+        // The entity, without the ^^.
+        if (StringRef(Text).starts_with("^^"))
+          Text.erase(0, 2);
+        Mark = " /*entity*/";
+      }
+    } else {
+      printConstant(TOS, C, Ty, V);
+    }
+  } else if (T.is(tok::numeric_constant) &&
+             printNumericLiteral(TOS, C, TokenSequence::spelling(T))) {
+    // Printed by type and value.
+  } else if (const ParsedOperand *PO = TokenSequence::getParsedOperand(T);
+             PO && PO->Element) {
+    // An element token: its expression (GCC prints the element's tokens).
+    TOS << PO->Text;
+  } else if (T.isAnnotation()) {
+    TOS << '<' << tok::getTokenName(T.getKind()) << '>';
+  } else if (StringRef S = TokenSequence::spelling(T);
+             !S.empty() || T.getLocation().isInvalid()) {
+    TOS << S;
+  } else {
+    // A token whose kind does not give its spelling (tok::unknown: the
+    // backslash of an interpolator of an enclosing literal): its text.
+    const SourceManager &SM = C.getSourceManager();
+    TOS << StringRef(SM.getCharacterData(SM.getSpellingLoc(T.getLocation())),
+                     T.getLength());
+  }
+  return Text;
+}
+
+std::string TokenSequence::printToken(const Token &T, const ASTContext &C) {
+  std::string Mark;
+  return displayText(T, C, /*Marks=*/false, Mark);
+}
+
 void TokenSequence::print(raw_ostream &OS, const ASTContext &C,
                           unsigned Flags) const {
   bool Marks = Flags & PrintMarks;
   printTokens(OS, tokens(), /*SpaceAnnotations=*/false, Flags & PrintLines,
               [&](const Token &T, std::string &Mark) {
-    std::string Text;
-    llvm::raw_string_ostream TOS(Text);
-    if (const ConstantExpr *CE = getBoundValue(T)) {
-      APValue V = CE->getAPValueResult();
-      QualType Ty = CE->getType();
-      if (Marks && (V.isInt() || V.isFloat() || V.isStruct() ||
-                    V.isUnion() || V.isArray()))
-        Mark = " /*value*/";
-      if (V.isReflection() && V.getReflection().isValue()) {
-        // A constant reflection as the call that makes it, so that the text
-        // parses again (GCC 70a151375c7).
-        const ReflectedConstant *RC = V.getReflection().castAsConstant();
-        TOS << "std::meta::reflect_constant(";
-        printConstant(TOS, C, RC->getType(), RC->getValue());
-        TOS << ')';
-        if (Marks)
-          Mark = " /*entity*/";
-      } else if (V.isReflection()) {
-        V.getReflection().print(TOS, C);
-        if (Marks) {
-          // The entity, without the ^^.
-          if (StringRef(Text).starts_with("^^"))
-            Text.erase(0, 2);
-          Mark = " /*entity*/";
-        }
-      } else {
-        printConstant(TOS, C, Ty, V);
-      }
-    } else if (T.is(tok::numeric_constant) &&
-               printNumericLiteral(TOS, C, spelling(T))) {
-      // Printed by type and value.
-    } else if (const ParsedOperand *PO = getParsedOperand(T);
-               PO && PO->Element) {
-      // An element token: its expression (GCC prints the element's tokens).
-      TOS << PO->Text;
-    } else if (T.isAnnotation()) {
-      TOS << '<' << tok::getTokenName(T.getKind()) << '>';
-    } else if (StringRef S = spelling(T);
-               !S.empty() || T.getLocation().isInvalid()) {
-      TOS << S;
-    } else {
-      // A token whose kind does not give its spelling (tok::unknown: the
-      // backslash of an interpolator of an enclosing literal): its text.
-      const SourceManager &SM = C.getSourceManager();
-      TOS << StringRef(SM.getCharacterData(SM.getSpellingLoc(T.getLocation())),
-                       T.getLength());
-    }
-    return Text;
-  });
+                return displayText(T, C, Marks, Mark);
+              });
 }

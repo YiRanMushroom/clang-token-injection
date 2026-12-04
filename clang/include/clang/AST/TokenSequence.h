@@ -192,6 +192,9 @@ public:
   /// by spelling.
   void print(raw_ostream &OS, const ASTContext &C) const;
 
+  /// The text of the one token \p T in print(OS, C) (GCC print_token).
+  static std::string printToken(const Token &T, const ASTContext &C);
+
   /// What print(OS, C, Flags) adds to the display_string_of form.
   enum PrintFlags : unsigned {
     /// Line breaks and indentation by blocks, as the GCC implementation's

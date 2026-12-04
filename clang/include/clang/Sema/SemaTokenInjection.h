@@ -40,6 +40,7 @@ class Decl;
 class DeclContext;
 class InjectedTokensStmt;
 class InjectedTokensExpr;
+struct InjectedTokensCall;
 enum class InjectedTokensForm : unsigned;
 class MultiLevelTemplateArgumentList;
 class NamedDecl;
@@ -573,11 +574,12 @@ public:
   /// tokens \p Tokens (a macro call that depends on a template parameter,
   /// as written at \p Range), parsed with the names of \p Site visible.
   /// \p Operands: the receiver and arguments as parsed (they make it name
-  /// the packs they name).
+  /// the packs they name); \p Call: the call as written (its mangling).
   ExprResult BuildInjectedTokensExpr(const InjectionSite &Site,
                                      const TokenSequence *Tokens,
                                      SourceRange Range,
-                                     ArrayRef<Expr *> Operands = {});
+                                     ArrayRef<Expr *> Operands,
+                                     const InjectedTokensCall &Call);
 
   ///@}
 

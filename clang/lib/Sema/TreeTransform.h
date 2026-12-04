@@ -14181,7 +14181,8 @@ TreeTransform<Derived>::TransformInjectedTokensExpr(InjectedTokensExpr *E) {
   }
   if (!getDerived().AlwaysRebuild() && !Changed)
     return E;
-  return InjectedTokensExpr::Create(SemaRef.Context, Placeholder, Operands);
+  return InjectedTokensExpr::Create(SemaRef.Context, Placeholder, Operands,
+                                    E->getCall());
 }
 
 template <typename Derived>
