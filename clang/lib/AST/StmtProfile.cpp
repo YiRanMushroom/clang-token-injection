@@ -2298,6 +2298,7 @@ void StmtProfiler::VisitCXXSpliceBaseExpr(const CXXSpliceBaseExpr *E) {
   }
   VisitExpr(E);
   ID.AddBoolean(E->hasTemplateKeyword());
+  ID.AddInteger(static_cast<unsigned>(E->getCallForm()));
   if (const auto *ME = dyn_cast<CXXMemberSpliceExpr>(E))
     ID.AddBoolean(ME->isArrow());
   else

@@ -511,6 +511,7 @@ void ASTStmtWriter::VisitCXXSpliceBaseExpr(CXXSpliceBaseExpr *E) {
   Record.push_back(E->isResolved());
   if (E->isResolved())
     Record.AddStmt(E->getSemanticExpr());
+  Record.push_back(static_cast<unsigned>(E->getCallForm()));
 }
 
 void ASTStmtWriter::VisitCXXSpliceExpr(CXXSpliceExpr *E) {
@@ -2002,6 +2003,7 @@ void ASTStmtWriter::VisitCXXConstructExpr(CXXConstructExpr *E) {
   Record.push_back(
       llvm::to_underlying(E->getConstructionKind())); // FIXME: stable encoding
   Record.push_back(E->isImmediateEscalating());
+  Record.push_back(E->isConstructorSpliced());
   Record.AddSourceLocation(E->getLocation());
   Record.AddDeclRef(E->getConstructor());
   Record.AddSourceRange(E->getParenOrBraceRange());

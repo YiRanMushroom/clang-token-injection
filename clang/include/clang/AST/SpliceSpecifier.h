@@ -35,6 +35,20 @@ class Expr;
 class Stmt;
 class TemplateArgumentLoc;
 
+/// What follows a splice-expression, or the splice naming the member of a
+/// class member access: nothing of note, or an argument list that makes it
+/// the callee of a call. Under -fsplice-ctor-dtor only a callee may designate
+/// a constructor ('[: c :](args)', '[: c :]{args}') or a destructor
+/// ('obj.[: d :]()'); the form is kept in the node so that a dependent splice
+/// is checked the same way when it is resolved.
+enum class SpliceCallForm : unsigned char {
+  None,
+  /// Followed by '('.
+  Parens,
+  /// Followed by '{' (list-initialization by a constructor).
+  Braces,
+};
+
 /// A C++26 splice-specifier ('[: constant-expression :]'), possibly followed
 /// by a template argument list (a splice-specialization-specifier).
 ///

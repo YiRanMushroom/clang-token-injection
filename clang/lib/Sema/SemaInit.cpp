@@ -4509,14 +4509,28 @@ static OverloadingResult ResolveConstructorOverload(
     DeclContext::lookup_result Ctors, OverloadCandidateSet::iterator &Best,
     bool CopyInitializing, bool AllowExplicit, bool OnlyListConstructors,
     bool IsListInit, bool RequireActualConstructor,
-    bool SecondStepOfCopyInit = false) {
+    bool SecondStepOfCopyInit = false,
+    const InitializationKind *Designating = nullptr) {
   CandidateSet.clear(OverloadCandidateSet::CSK_InitByConstructor);
   CandidateSet.setDestAS(DestType.getQualifiers().getAddressSpace());
+
+  // A designated constructor (a constructor splice) is the only candidate,
+  // found with public access (a splice names it; nothing is looked up).
+  NamedDecl *Designated =
+      Designating ? Designating->getDesignatedConstructor() : nullptr;
+  TemplateArgumentListInfo *ExplicitArgs =
+      Designating ? Designating->getDesignatedConstructorArgs() : nullptr;
+  if (Designated) {
+    Ctors = DeclContext::lookup_result(Designated);
+    RequireActualConstructor = true;
+  }
 
   for (NamedDecl *D : Ctors) {
     auto Info = getConstructorInfo(D);
     if (!Info.Constructor || Info.Constructor->isInvalidDecl())
       continue;
+    if (Designated)
+      Info.FoundDecl = DeclAccessPair::make(D, AS_public);
 
     if (OnlyListConstructors && !S.isInitListConstructor(Info.Constructor))
       continue;
@@ -4539,8 +4553,8 @@ static OverloadingResult ResolveConstructorOverload(
 
     if (Info.ConstructorTmpl)
       S.AddTemplateOverloadCandidate(
-          Info.ConstructorTmpl, Info.FoundDecl,
-          /*ExplicitArgs*/ nullptr, Args, CandidateSet, SuppressUserConversions,
+          Info.ConstructorTmpl, Info.FoundDecl, ExplicitArgs, Args,
+          CandidateSet, SuppressUserConversions,
           /*PartialOverloading=*/false, AllowExplicit);
     else {
       // C++ [over.match.copy]p1:
@@ -4665,7 +4679,8 @@ static void TryConstructorInitialization(Sema &S,
   // ObjC++: Lambda captured by the block in the lambda to block conversion
   // should avoid copy elision.
   if (S.getLangOpts().CPlusPlus17 && !RequireActualConstructor &&
-      UnwrappedArgs.size() == 1 && UnwrappedArgs[0]->isPRValue() &&
+      !Kind.getDesignatedConstructor() && UnwrappedArgs.size() == 1 &&
+      UnwrappedArgs[0]->isPRValue() &&
       S.Context.hasSameUnqualifiedType(UnwrappedArgs[0]->getType(), DestType)) {
     if (ILE && !DestType->isAggregateType()) {
       // CWG2311: T{ prvalue_of_type_T } is not eligible for copy elision
@@ -4733,7 +4748,8 @@ static void TryConstructorInitialization(Sema &S,
       Result = ResolveConstructorOverload(
           S, Kind.getLocation(), Args, CandidateSet, DestType, Ctors, Best,
           CopyInitialization, AllowExplicit,
-          /*OnlyListConstructors=*/true, IsListInit, RequireActualConstructor);
+          /*OnlyListConstructors=*/true, IsListInit, RequireActualConstructor,
+          /*SecondStepOfCopyInit=*/false, &Kind);
 
     if (CopyElisionPossible && Result == OR_No_Viable_Function) {
       // No initializer list candidate
@@ -4764,7 +4780,8 @@ static void TryConstructorInitialization(Sema &S,
     Result = ResolveConstructorOverload(
         S, Kind.getLocation(), UnwrappedArgs, CandidateSet, DestType, Ctors,
         Best, CopyInitialization, AllowExplicit,
-        /*OnlyListConstructors=*/false, IsListInit, RequireActualConstructor);
+        /*OnlyListConstructors=*/false, IsListInit, RequireActualConstructor,
+        /*SecondStepOfCopyInit=*/false, &Kind);
   }
   if (Result) {
     Sequence.SetOverloadFailure(
@@ -5065,6 +5082,16 @@ static void TryListInitialization(Sema &S,
                                   InitializationSequence &Sequence,
                                   bool TreatUnavailableAsInvalid) {
   QualType DestType = Entity.getType();
+
+  // A designated constructor (a constructor splice followed by a non-empty
+  // list, for a class that is not an aggregate): [over.match.list] with that
+  // constructor alone, none of the special cases of list-initialization.
+  if (Kind.getDesignatedConstructor() && DestType->isRecordType()) {
+    Expr *InitListAsExpr = InitList;
+    TryConstructorInitialization(S, Entity, Kind, InitListAsExpr, DestType,
+                                 DestType, Sequence, /*IsListInit=*/true);
+    return;
+  }
 
   if (S.getLangOpts().HLSL && !S.HLSL().transformInitList(Entity, InitList)) {
     Sequence.SetFailed(InitializationSequence::FK_HLSLInitListFlatteningFailed);
@@ -5906,7 +5933,12 @@ static void TryValueInitialization(Sema &S,
     //
     // Note that the C++11 rule is the same as the C++98 rule if there are no
     // defaulted or deleted constructors, so we just use it unconditionally.
-    CXXConstructorDecl *CD = S.LookupDefaultConstructor(ClassDecl);
+    // A designated constructor (a constructor splice called with '()') is
+    // the default constructor here (if it is one).
+    NamedDecl *Designated = Kind.getDesignatedConstructor();
+    CXXConstructorDecl *CD =
+        Designated ? dyn_cast<CXXConstructorDecl>(Designated)
+                   : S.LookupDefaultConstructor(ClassDecl);
     if (!CD || !CD->getCanonicalDecl()->isDefaulted() || CD->isDeleted())
       NeedZeroInitialization = false;
 
@@ -7773,6 +7805,11 @@ PerformConstructorInitialization(Sema &S,
   }
   if (CurInit.isInvalid())
     return ExprError();
+
+  // The constructor a splice designates is kept by template instantiation.
+  if (Kind.getDesignatedConstructor())
+    if (auto *CE = dyn_cast<CXXConstructExpr>(CurInit.get()->IgnoreImplicit()))
+      CE->setConstructorSpliced(true);
 
   // Only check access if all of that succeeded.
   S.CheckConstructorAccess(Loc, Constructor, Step.Function.FoundDecl, Entity);

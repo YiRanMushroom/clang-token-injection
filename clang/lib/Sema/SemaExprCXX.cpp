@@ -2593,9 +2593,17 @@ ExprResult Sema::BuildCXXNew(SourceRange Range, bool UseGlobal,
     return ExprError();
   }
 
+  // 'new [: c :][n]' (X5): the initializer is already the initialization of
+  // each element by the constructor c (SemaReflection::
+  // BuildSplicedConstructorNew).
+  auto *SplicedInit = dyn_cast_or_null<CXXConstructExpr>(Initializer);
+  bool InitializedBySplice = SplicedInit &&
+                             SplicedInit->isConstructorSpliced() &&
+                             InitStyle == CXXNewInitializationStyle::None;
+
   // If we can perform the initialization, and we've not already done so,
   // do it now.
-  if (!AllocType->isDependentType() &&
+  if (!AllocType->isDependentType() && !InitializedBySplice &&
       !Expr::hasAnyTypeDependentArguments(Exprs)) {
     // The type we initialize is the complete type, including the array bound.
     QualType InitType;
