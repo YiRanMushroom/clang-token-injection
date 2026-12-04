@@ -1582,7 +1582,8 @@ namespace {
     /// a function whose instantiation is no longer dependent is replaced by
     /// its generator and the statements parsed from what it injects.
     bool TransformInjectedTokens(InjectedTokensStmt *S,
-                                 SmallVectorImpl<Stmt *> &Out);
+                                 SmallVectorImpl<Stmt *> &Out,
+                                 ArrayRef<Stmt *> &Following);
     /// A placeholder elsewhere: as above, as one compound statement; in a
     /// context that stays dependent, a placeholder whose names are those
     /// of this instantiation.
@@ -2189,26 +2190,45 @@ InjectionSite TemplateInstantiator::mapInjectionSite(InjectedTokensStmt *S,
 }
 
 bool TemplateInstantiator::TransformInjectedTokens(
-    InjectedTokensStmt *S, SmallVectorImpl<Stmt *> &Out) {
+    InjectedTokensStmt *S, SmallVectorImpl<Stmt *> &Out,
+    ArrayRef<Stmt *> &Following) {
   if (SemaRef.CurContext->isDependentContext())
     return false;
   SmallVector<Stmt *, 8> Parsed;
-  if (!S->getGenerator() && S->getForm() == InjectedTokensForm::Statements) {
-    // A deferred region (T3-DEPMAC): its tokens are code of the template,
-    // parsed where they stand and substituted like the statements around
-    // them, each as soon as it is parsed.
+  // The tokens are code of the template, parsed where they stand and
+  // substituted like the statements around them, each as soon as it is
+  // parsed (T3-DEPMAC).
+  auto ParseAsTemplateCode = [&] {
     SemaRef.TokenInjection().ParseTemplateCodeAtInstantiation(
         S, mapInjectionSite(S, /*AsTemplateCode=*/true), TemplateArgs,
         [&](ArrayRef<Stmt *> Pattern) {
           for (Stmt *P : Pattern) {
+            ArrayRef<Stmt *> None;
             if (auto *Placeholder = dyn_cast<InjectedTokensStmt>(P);
-                Placeholder && TransformInjectedTokens(Placeholder, Parsed))
+                Placeholder &&
+                TransformInjectedTokens(Placeholder, Parsed, None))
               continue;
             StmtResult R = TransformStmt(P);
             if (R.isUsable())
               Parsed.push_back(R.get());
           }
         });
+  };
+  if (S->getForm() == InjectedTokensForm::OperatorMark) {
+    // An operator mark (T2-OPER-TMPL, GCC "option 3"): if this
+    // instantiation selects an operator macro for an operator of the next
+    // statement, that statement and the rest of the block are parsed from
+    // their tokens, so that the expansion is spliced as outside of a
+    // template; otherwise the mark stands for nothing.
+    if (Following.empty() || !SemaRef.TokenInjection().selectsOperatorMacro(
+                                 Following.front(), TemplateArgs))
+      return true;
+    Following = {};
+    ParseAsTemplateCode();
+  } else if (!S->getGenerator() &&
+             S->getForm() == InjectedTokensForm::Statements) {
+    // A deferred region.
+    ParseAsTemplateCode();
   } else {
     SemaTokenInjection::InstantiationScope Scope(
         SemaRef.TokenInjection(), mapInjectionSite(S), Parsed);
@@ -2237,7 +2257,8 @@ TemplateInstantiator::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
   SourceRange Range(S->getBeginLoc(), S->getEndLoc());
   if (!SemaRef.CurContext->isDependentContext()) {
     SmallVector<Stmt *, 8> Stmts;
-    TransformInjectedTokens(S, Stmts);
+    ArrayRef<Stmt *> None;
+    TransformInjectedTokens(S, Stmts, None);
     return CompoundStmt::Create(SemaRef.Context, Stmts, FPOptionsOverride(),
                                 Range.getBegin(), Range.getEnd());
   }

@@ -351,7 +351,9 @@ public:
                         bool Rewritten = false);
 
   /// Active while the parser builds one operator expression, whose operator
-  /// (the opening bracket of a[...] and a(...)) is at OpLoc (T2-OPER-FORM):
+  /// (the opening bracket of a[...] and a(...)) is at OpLoc (T2-OPER-FORM;
+  /// an invalid OpLoc stands for any operator, for the substitutions that
+  /// probe which operator macro the known operands select, T2-OPER-TMPL):
   /// if overload resolution selects an operator macro for it, the expression
   /// is invalid without a diagnostic and the macro is getSelected(); the
   /// parser then expands it (ActOnOperatorMacro). An operator macro selected
@@ -603,6 +605,19 @@ public:
   /// recorded in the scope and expanded by the parser, as outside of a
   /// template). Nothing happens if \p E is not known (substituteKnown).
   void selectKnownOperator(Expr *E);
+
+  /// Whether the block-level statement \p S of a templated function has a
+  /// type-dependent operator expression (outside of nested blocks and lambda
+  /// bodies), for which an instantiation can select an operator macro: the
+  /// parser then puts an operator mark before it (InjectedTokensForm::
+  /// OperatorMark, T2-OPER-TMPL).
+  bool hasDependentOperator(Stmt *S);
+  /// Whether the instantiation with \p Args selects an operator macro for
+  /// one of the type-dependent operator expressions of the pattern statement
+  /// \p S (as hasDependentOperator) whose operands are known (the locals they
+  /// name are instantiated): probed by substitutions without effect.
+  bool selectsOperatorMacro(Stmt *S,
+                            const MultiLevelTemplateArgumentList &Args);
   /// Whether \p SS \p II, with \p SS dependent, names a type in the known
   /// scope: the name is then taken as if 'typename' had been written (GCC
   /// cp_parser_lookup_name in a region; Sema::getTypeName).

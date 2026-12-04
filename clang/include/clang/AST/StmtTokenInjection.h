@@ -56,6 +56,14 @@ enum class InjectedTokensForm : unsigned {
   /// One expression, in place of the InjectedTokensExpr that owns the
   /// placeholder.
   Expression,
+  /// An operator mark (T2-OPER-TMPL, GCC "option 3"): put before a
+  /// block-level statement of a templated function that has a type-dependent
+  /// operator expression; the fixed tokens run from that statement to the end
+  /// of the block. An instantiation that selects an operator macro for one of
+  /// the statement's operators parses these tokens as template code (as a
+  /// deferred region) instead of substituting the statements; otherwise the
+  /// mark stands for nothing.
+  OperatorMark,
 };
 
 
