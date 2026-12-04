@@ -22,6 +22,7 @@
 #include "clang/Sema/SemaBase.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include <memory>
@@ -46,7 +47,9 @@ class Declarator;
 class LookupResult;
 class NamedDecl;
 class Expr;
+class FunctionDecl;
 class IdentifierInfo;
+class TIMacroAttr;
 class Scope;
 class Token;
 class TokenInjectionDump;
@@ -170,7 +173,16 @@ public:
     /// the class of the object: the tokens replace name! only; the receiver
     /// and its '.' or '->' stay in front of them (T2-BRACKETLESS).
     bool KeepsReceiver = false;
+    /// The call selected an expression macro (T2-OPER): the tokens are one
+    /// expression, parsed as a unit in place of the call (the receiver
+    /// included).
+    bool IsExpression = false;
   };
+
+  /// Parses the argument tokens of a call as an expression-list (possibly
+  /// empty) into its argument; false after an error (diagnosed).
+  using MacroArgumentParser =
+      llvm::function_ref<bool(SmallVectorImpl<Expr *> &)>;
 
   /// The call \p SS \p Name!(...) written at \p Site in the scope \p S, the
   /// name at \p NameLoc: looks up the macro (with a receiver of class type
@@ -181,11 +193,18 @@ public:
   /// \p Bracketless call name! has no arguments; with a receiver and no
   /// macro of that name, a static token_sequence member \p Name of the class
   /// of the object is the expansion. Its tokens are null after a diagnostic.
+  ///
+  /// If the name denotes expression macros (T2-OPER), \p ParseArguments
+  /// parses the arguments, the declaration is selected by overload
+  /// resolution (with the object as the first argument of a receiver call;
+  /// nothing is converted or evaluated), and its implementation is called
+  /// with the same token sequences; the expansion is then one expression.
   MacroExpansion ActOnMacroCall(Scope *S, CXXScopeSpec &SS,
                                 IdentifierInfo *Name, SourceLocation NameLoc,
                                 const MacroReceiver *Receiver,
                                 ArrayRef<Token> Args, bool Bracketless,
-                                SourceRange Site);
+                                SourceRange Site,
+                                MacroArgumentParser ParseArguments);
 
   /// What the name of a call \p SS \p Name! denotes, by ordinary lookup (GCC
   /// cp_parser_seq_var_p, cp_parser_bracketless_macro_p). The expression
@@ -199,6 +218,8 @@ public:
     /// one of a dependent type): name! is replaced by its value, also when
     /// a bracket follows.
     SequenceVariable,
+    /// Expression macros (among other functions): name! is name!().
+    ExpressionMacro,
   };
 
   /// Classifies the name \p SS \p Name of a call name! in the scope \p S,
@@ -215,6 +236,45 @@ public:
                                              SourceLocation NameLoc,
                                              SourceRange Site);
 
+  ///@}
+
+  /// \name Expression and operator macro declarations (T2-OPER,
+  /// SemaMacroCall.cpp)
+  /// 'consteval name!(params) = impl;' and 'consteval operator@(params) =
+  /// impl;' are rewritten by the parser to 'consteval decltype(auto)
+  /// name(params);' (friend at class scope); the function gets a TIMacroAttr
+  /// with the reflection of impl. The parameters serve overload resolution
+  /// only; the function is never defined, called or odr-used.
+  ///@{
+
+  /// The function \p FD has been declared from a macro declaration of form
+  /// \p Form (TIMacroAttr::MacroForm) whose implementation is \p Impl (null
+  /// after an error): checks the implementation unless it is dependent and
+  /// attaches the attribute (Sema::ActOnFunctionDeclarator).
+  void ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form, Expr *Impl);
+
+  /// Instantiates the macro attribute \p A of a template for \p New
+  /// (Sema::InstantiateAttrs): substitutes and checks the implementation.
+  void instantiateMacroAttr(const MultiLevelTemplateArgumentList &Args,
+                            const TIMacroAttr *A, Decl *New);
+
+  /// The implementation function of the macro \p FD; null if \p FD is no
+  /// macro, or if its implementation is erroneous or dependent.
+  FunctionDecl *getMacroImplementation(const FunctionDecl *FD) const;
+
+  /// A use of \p D at \p Loc other than a macro call (Sema::DiagnoseUseOfDecl):
+  /// diagnoses and returns true if \p D is an expression or operator macro.
+  bool diagnoseMacroUse(const NamedDecl *D, SourceLocation Loc);
+
+  /// The operand \p Found of '^^' at \p CaretCaretLoc: if it names a macro,
+  /// the reflection of its implementation (an error if the name has more
+  /// than one declaration); std::nullopt otherwise.
+  std::optional<ExprResult> reflectMacroName(SourceLocation CaretCaretLoc,
+                                             SourceRange Range,
+                                             const LookupResult &Found);
+  ///@}
+
+  ///@{
   /// Whether the innermost macro call being evaluated is written with '->'
   /// (std::meta::macro_receiver_is_arrow); std::nullopt outside the
   /// evaluation of a macro call.

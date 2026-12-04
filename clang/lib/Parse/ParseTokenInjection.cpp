@@ -1266,6 +1266,31 @@ void TokenInjectionParser::parseExpressionList(InjectedParseScope &IPS,
     Result.Exprs.append(Exprs.begin(), Exprs.end());
 }
 
+// The arguments and the expansion of an expression macro (T2-OPER,
+// ParseMacroCall.cpp).
+bool TokenInjectionParser::parseInPlace(ArrayRef<Token> Toks,
+                                        SourceLocation Loc, ExprResult *One,
+                                        SmallVectorImpl<Expr *> *List) {
+  InjectedParseScope IPS(*this, P.TemplateParameterDepth, Loc,
+                         /*InPlace=*/true);
+  IPS.enterTokens(Toks);
+  if (List) {
+    Parser::ExprVector Exprs;
+    if (!IPS.atEnd() && P.ParseExpressionList(Exprs))
+      IPS.setFailed();
+    if (!IPS.finishUnit(diag::err_ti_unexpected_injected_token))
+      return false;
+    List->append(Exprs.begin(), Exprs.end());
+    return true;
+  }
+  ExprResult E = P.ParseExpression();
+  if (E.isInvalid())
+    IPS.setFailed();
+  bool Succeeded = IPS.finishUnit(diag::err_ti_tokens_after_injected_expression);
+  *One = Succeeded ? E : ExprError();
+  return Succeeded;
+}
+
 /// Adapted from llvm/llvm-project#208877 (Sirraide, head cbdaf27d8dd7),
 /// clang/lib/Parse/Parser.cpp, Parser::TokenInjectionHandlerImpl::
 /// ParseAsExpression: lexing and replacements copied; the parse runs in an
