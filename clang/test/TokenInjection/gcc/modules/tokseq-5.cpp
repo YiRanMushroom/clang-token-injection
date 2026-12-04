@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-5_a.H, tokseq-5_b.C by dg2lit.py
 // XFAIL: *
-// clang: operator macro uses are T2-OPER-FORM (and in templates T2-OPER-TMPL).
+// clang: fails on decorator results on_derived/discard, std::meta::annotate and decorators in templates (w4 area), not on operator macros.
 // clang: needs operator macros and decorators in a header unit (T2-OPER, T4-DEC, T4-ADD, T6-DEC).
 // REQUIRES: cxx-stdlib-run
 // RUN: rm -rf %t

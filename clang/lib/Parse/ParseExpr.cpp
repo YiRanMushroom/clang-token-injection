@@ -326,6 +326,9 @@ Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
     return getBinOpPrecedence(Tok.getKind(), GreaterThanIsOperator,
                               getLangOpts().CPlusPlus11);
   };
+  // Where the left operand starts, for an operator macro (T2-OPER-FORM).
+  std::optional<TokenInjectionParser::OperandStart> LHSStart =
+      TokenInjection->leftOperandStart(LHS);
   prec::Level NextTokPrec = OperatorPrecedence();
   SourceLocation ColonLoc;
 
@@ -478,6 +481,7 @@ Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
     // they only appear on the RHS of assignments later.
     ExprResult RHS;
     bool RHSIsInitList = false;
+    SourceLocation RHSBegin = Tok.getLocation();
     if (getLangOpts().CPlusPlus11 && Tok.is(tok::l_brace)) {
       RHS = ParseBraceInitializer();
       RHSIsInitList = true;
@@ -559,9 +563,24 @@ Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
                          SourceRange(Actions.getExprRange(LHS.get()).getBegin(),
                                      Actions.getExprRange(RHS.get()).getEnd()));
 
-        ExprResult BinOp =
-            Actions.ActOnBinOp(getCurScope(), OpToken.getLocation(),
-                               OpToken.getKind(), LHS.get(), RHS.get());
+        ExprResult BinOp;
+        if (TokenInjection->buildOperator(
+                {TokenInjectionParser::OperatorForm::Binary,
+                 OpToken.getLocation(), SourceLocation(), RHSBegin, LHSStart},
+                [&] {
+                  return Actions.ActOnBinOp(getCurScope(),
+                                            OpToken.getLocation(),
+                                            OpToken.getKind(), LHS.get(),
+                                            RHS.get());
+                },
+                BinOp)) {
+          // An operator macro: its expansion has replaced the expression and
+          // has been parsed again as the left operand of what follows.
+          LHS = BinOp;
+          LHSStart = TokenInjection->leftOperandStart(LHS);
+          NextTokPrec = OperatorPrecedence();
+          continue;
+        }
         if (BinOp.isInvalid())
           BinOp = Actions.CreateRecoveryExpr(LHS.get()->getBeginLoc(),
                                              RHS.get()->getEndLoc(),
@@ -1145,6 +1164,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     //     -- cast-expression
     Token SavedTok = Tok;
     ConsumeToken();
+    SourceLocation OperandBegin = Tok.getLocation();
 
     PreferredType.enterUnary(Actions, Tok.getLocation(), SavedTok.getKind(),
                              SavedTok.getLocation());
@@ -1165,8 +1185,16 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     }
     if (!Res.isInvalid()) {
       Expr *Arg = Res.get();
-      Res = Actions.ActOnUnaryOp(getCurScope(), SavedTok.getLocation(),
-                                 SavedKind, Arg);
+      // An operator macro replaces the expression (T2-OPER-FORM).
+      if (TokenInjection->buildOperator(
+              {TokenInjectionParser::OperatorForm::Prefix,
+               SavedTok.getLocation(), OperandBegin},
+              [&] {
+                return Actions.ActOnUnaryOp(
+                    getCurScope(), SavedTok.getLocation(), SavedKind, Arg);
+              },
+              Res))
+        return Res;
       if (Res.isInvalid())
         Res = Actions.CreateRecoveryExpr(SavedTok.getLocation(),
                                          Arg->getEndLoc(), Arg);
@@ -1178,13 +1206,23 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
       *NotPrimaryExpression = true;
     // Special treatment because of member pointers
     SourceLocation SavedLoc = ConsumeToken();
+    SourceLocation OperandBegin = Tok.getLocation();
     PreferredType.enterUnary(Actions, Tok.getLocation(), tok::amp, SavedLoc);
 
     Res = ParseCastExpression(CastParseKind::AnyCastExpr,
                               /*isAddressOfOperand=*/true);
     if (!Res.isInvalid()) {
       Expr *Arg = Res.get();
-      Res = Actions.ActOnUnaryOp(getCurScope(), SavedLoc, SavedKind, Arg);
+      // An operator macro replaces the expression (T2-OPER-FORM).
+      if (TokenInjection->buildOperator(
+              {TokenInjectionParser::OperatorForm::Prefix, SavedLoc,
+               OperandBegin},
+              [&] {
+                return Actions.ActOnUnaryOp(getCurScope(), SavedLoc, SavedKind,
+                                            Arg);
+              },
+              Res))
+        return Res;
       if (Res.isInvalid())
         Res = Actions.CreateRecoveryExpr(Tok.getLocation(), Arg->getEndLoc(),
                                          Arg);
@@ -1202,12 +1240,21 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     if (NotPrimaryExpression)
       *NotPrimaryExpression = true;
     SourceLocation SavedLoc = ConsumeToken();
+    SourceLocation OperandBegin = Tok.getLocation();
     PreferredType.enterUnary(Actions, Tok.getLocation(), SavedKind, SavedLoc);
     Res = ParseCastExpression(CastParseKind::AnyCastExpr);
     if (!Res.isInvalid()) {
       Expr *Arg = Res.get();
-      Res = Actions.ActOnUnaryOp(getCurScope(), SavedLoc, SavedKind, Arg,
-                                 isAddressOfOperand);
+      // An operator macro replaces the expression (T2-OPER-FORM).
+      if (TokenInjection->buildOperator(
+              {TokenInjectionParser::OperatorForm::Prefix, SavedLoc,
+               OperandBegin},
+              [&] {
+                return Actions.ActOnUnaryOp(getCurScope(), SavedLoc, SavedKind,
+                                            Arg, isAddressOfOperand);
+              },
+              Res))
+        return Res;
       if (Res.isInvalid())
         Res = Actions.CreateRecoveryExpr(SavedLoc, Arg->getEndLoc(), Arg);
     }
@@ -1791,6 +1838,7 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
       BalancedDelimiterTracker T(*this, tok::l_square);
       T.consumeOpen();
       Loc = T.getOpenLocation();
+      SourceLocation IndexBegin = Tok.getLocation();
       ExprResult Length, Stride;
       SourceLocation ColonLocFirst, ColonLocSecond;
       ExprVector ArgExprs;
@@ -1879,8 +1927,18 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
                 RLoc);
           }
         } else {
-          LHS = Actions.ActOnArraySubscriptExpr(getCurScope(), LHS.get(), Loc,
-                                                ArgExprs, RLoc);
+          // An operator macro replaces the expression through the ']'
+          // (T2-OPER-FORM).
+          Expr *Base = LHS.get();
+          if (TokenInjection->buildOperator(
+                  {TokenInjectionParser::OperatorForm::Bracket, Loc,
+                   Base->getBeginLoc(), IndexBegin},
+                  [&] {
+                    return Actions.ActOnArraySubscriptExpr(
+                        getCurScope(), Base, Loc, ArgExprs, RLoc);
+                  },
+                  LHS))
+            return LHS;
         }
       } else {
         LHS = ExprError();
@@ -1940,6 +1998,7 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
         PT.consumeOpen();
         Loc = PT.getOpenLocation();
       }
+      SourceLocation ArgsBegin = Tok.getLocation();
 
       ExprVector ArgExprs;
       auto RunSignatureHelp = [&]() -> QualType {
@@ -1993,8 +2052,21 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
       } else {
         Expr *Fn = LHS.get();
         SourceLocation RParLoc = Tok.getLocation();
-        LHS = Actions.ActOnCallExpr(getCurScope(), Fn, Loc, ArgExprs, RParLoc,
-                                    ExecConfig);
+        // An operator macro operator() replaces the expression through the
+        // ')' (T2-OPER-FORM).
+        if (OpKind == tok::l_paren &&
+            TokenInjection->buildOperator(
+                {TokenInjectionParser::OperatorForm::Bracket, Loc,
+                 Fn->getBeginLoc(), ArgsBegin},
+                [&] {
+                  return Actions.ActOnCallExpr(getCurScope(), Fn, Loc,
+                                               ArgExprs, RParLoc, ExecConfig);
+                },
+                LHS))
+          return LHS;
+        if (OpKind != tok::l_paren)
+          LHS = Actions.ActOnCallExpr(getCurScope(), Fn, Loc, ArgExprs,
+                                      RParLoc, ExecConfig);
         if (LHS.isInvalid()) {
           ArgExprs.insert(ArgExprs.begin(), Fn);
           LHS =
@@ -2149,8 +2221,17 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
     case tok::minusminus:  // postfix-expression: postfix-expression '--'
       if (!LHS.isInvalid()) {
         Expr *Arg = LHS.get();
-        LHS = Actions.ActOnPostfixUnaryOp(getCurScope(), Tok.getLocation(),
-                                          Tok.getKind(), Arg);
+        // An operator macro replaces the expression through the operator
+        // (T2-OPER-FORM).
+        if (TokenInjection->buildOperator(
+                {TokenInjectionParser::OperatorForm::Postfix,
+                 Tok.getLocation(), Arg->getBeginLoc()},
+                [&] {
+                  return Actions.ActOnPostfixUnaryOp(
+                      getCurScope(), Tok.getLocation(), Tok.getKind(), Arg);
+                },
+                LHS))
+          return LHS;
         if (LHS.isInvalid())
           LHS = Actions.CreateRecoveryExpr(Arg->getBeginLoc(),
                                            Tok.getLocation(), Arg);

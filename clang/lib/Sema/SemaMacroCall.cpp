@@ -393,11 +393,20 @@ SemaTokenInjection::getMacroImplementation(const FunctionDecl *FD) const {
 }
 
 bool SemaTokenInjection::diagnoseMacroUse(const NamedDecl *D,
-                                          SourceLocation Loc) {
+                                          SourceLocation Loc, bool Rewritten) {
   const auto *FD = dyn_cast<FunctionDecl>(D);
   const TIMacroAttr *A = FD ? FD->getAttr<TIMacroAttr>() : nullptr;
   if (!A)
     return false;
+  // The operator macro selected for the operator expression being built: the
+  // parser expands it (T2-OPER-FORM). (Another use while it is built, such as
+  // one in an instantiation it causes, is at another location.)
+  if (OperatorMacroScope *Scope = InnermostOperatorMacro;
+      Scope && !Scope->Selected && !Rewritten && Loc == Scope->OpLoc &&
+      A->getMacroForm() == TIMacroAttr::OperatorForm) {
+    Scope->Selected = const_cast<FunctionDecl *>(FD);
+    return true;
+  }
   Diag(Loc, diag::err_ti_macro_expr_use)
       << FD << FD->getNameAsString()
       << (A->getMacroForm() == TIMacroAttr::OperatorForm);
@@ -680,41 +689,88 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     CallSS = &NoSS;
   }
 
+  const TokenSequence *Expansion = callMacro(
+      Sc, R, *CallSS, Name, NameLoc,
+      Receiver ? Receiver->Tokens : ArrayRef<Token>(),
+      Receiver && Receiver->IsArrow, Args, Site,
+      IsExpression ? "macro:expr"
+      : Receiver   ? "macro:receiver"
+                   : "macro:raw");
+  return {Expansion, /*KeepsReceiver=*/false, IsExpression};
+}
+
+const TokenSequence *SemaTokenInjection::callMacro(
+    Scope *Sc, LookupResult &R, CXXScopeSpec &CallSS, DeclarationName Name,
+    SourceLocation NameLoc, ArrayRef<Token> ReceiverTokens, bool IsArrow,
+    ArrayRef<Token> Args, SourceRange Site, StringRef DumpKind) {
+  Sema &S = SemaRef;
   // The call is a constant expression of its own wherever it is written
   // (also in a template: the macro sees tokens, never dependent values).
   EnterExpressionEvaluationContext Eval(
       S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
   SourceLocation Loc = Site.getBegin();
-  ExprResult Recv = ActOnTokenSequenceLiteral(
-      Loc, Site, Receiver ? Receiver->Tokens : ArrayRef<Token>(), {});
+  ExprResult Recv = ActOnTokenSequenceLiteral(Loc, Site, ReceiverTokens, {});
   if (Recv.isInvalid())
-    return {};
+    return nullptr;
   ExprResult ArgSeq = ActOnTokenSequenceLiteral(Loc, Site, Args, {});
   if (ArgSeq.isInvalid())
-    return {};
+    return nullptr;
   QualType SeqTy = Recv.get()->getType();
 
   NamedDecl *First = (*R.begin())->getUnderlyingDecl();
   ExprResult Fn =
       First->getDeclContext()->isRecord()
-          ? S.BuildPossibleImplicitMemberExpr(*CallSS, SourceLocation(), R,
+          ? S.BuildPossibleImplicitMemberExpr(CallSS, SourceLocation(), R,
                                               /*TemplateArgs=*/nullptr, Sc)
-          : S.BuildDeclarationNameExpr(*CallSS, R, /*NeedsADL=*/false);
+          : S.BuildDeclarationNameExpr(CallSS, R, /*NeedsADL=*/false);
   if (Fn.isInvalid())
-    return {};
+    return nullptr;
   Expr *CallArgs[] = {Recv.get(), ArgSeq.get()};
   ExprResult Call =
       S.BuildCallExpr(Sc, Fn.get(), NameLoc, CallArgs, Site.getEnd());
   // std::meta::macro_receiver_is_arrow() answers for this call while it is
   // evaluated (also in default arguments of the macro).
-  MacroCallArrows.push_back(Receiver && Receiver->IsArrow);
+  MacroCallArrows.push_back(IsArrow);
   const TokenSequence *Expansion =
-      evaluateMacroCall(Call, SeqTy, Name, NameLoc, Site,
-                        IsExpression ? "macro:expr"
-                        : Receiver   ? "macro:receiver"
-                                     : "macro:raw");
+      evaluateMacroCall(Call, SeqTy, Name, NameLoc, Site, DumpKind);
   MacroCallArrows.pop_back();
-  return {Expansion, /*KeepsReceiver=*/false, IsExpression};
+  return Expansion;
+}
+
+void SemaTokenInjection::addNonMemberOperatorMacros(
+    OverloadedOperatorKind Op, SourceLocation OpLoc, ArrayRef<Expr *> Args,
+    OverloadCandidateSet &CandidateSet) {
+  // Only for an expression the parser builds (the scope of the lookup is the
+  // parser's current scope); elsewhere, such as in an instantiation, a
+  // macro is not expanded (T2-OPER-TMPL).
+  if (!InnermostOperatorMacro || InnermostOperatorMacro->OpLoc != OpLoc)
+    return;
+  Sema &S = SemaRef;
+  UnresolvedSet<16> Fns;
+  S.LookupOverloadedOperatorName(Op, S.getCurScope(), Fns);
+  S.AddNonMemberOperatorCandidates(Fns, Args, CandidateSet);
+  S.AddArgumentDependentLookupCandidates(
+      S.Context.DeclarationNames.getCXXOperatorName(Op), OpLoc, Args,
+      /*ExplicitTemplateArgs=*/nullptr, CandidateSet);
+}
+
+const TokenSequence *SemaTokenInjection::ActOnOperatorMacro(
+    Scope *Sc, FunctionDecl *Macro, ArrayRef<Token> Receiver,
+    ArrayRef<Token> Args, SourceLocation OpLoc, SourceRange Site) {
+  // As for the other macro calls (ActOnMacroCall): the errors of the
+  // evaluation are reported, also in a tentative parse.
+  Sema::NonSFINAEContext Reported(SemaRef);
+  FunctionDecl *Impl = getMacroImplementation(Macro);
+  // An erroneous implementation has been diagnosed at the declaration.
+  if (!Impl)
+    return nullptr;
+  LookupResult R(SemaRef, DeclarationNameInfo(Impl->getDeclName(), OpLoc),
+                 Sema::LookupOrdinaryName);
+  R.addDecl(Impl);
+  R.resolveKind();
+  CXXScopeSpec NoSS;
+  return callMacro(Sc, R, NoSS, Macro->getDeclName(), OpLoc, Receiver,
+                   /*IsArrow=*/false, Args, Site, "macro:operator");
 }
 
 bool SemaTokenInjection::isTokenSequenceType(QualType T) {

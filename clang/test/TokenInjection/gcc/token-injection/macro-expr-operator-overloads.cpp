@@ -71,6 +71,7 @@ constexpr bool e3 = m != m;
 static_assert(((m + m) / s).v == 6);            // args of `/`: ( m + m ) , s
 static_assert((m + m + m).v == 18);             // args of the outer `+`: m + m , m
 
-// expected-error-re@-23 {{no match for 'operator{{.}}' in 's {{.}} m' {{.}}operand types are 'const lib::Sec}}
-// expected-error-re@-23 {{no match for 'operator{{.}}' in 'm {{.}} m' {{.}}operand types are 'const lib::Met}}
-// expected-error-re@-9 {{expression macro 'decltype{{.}}auto{{.}} operator=={{.}}T, T{{.}} {{.}}with T = lib::Meter}}
+// clang: Clang's wording.
+// expected-error@-24 {{invalid operands to binary expression ('const lib::Seconds' and 'const lib::Meters')}}
+// expected-error@-24 {{invalid operands to binary expression ('const lib::Meters' and 'const lib::Meters')}}
+// expected-error-re@-10 {{'operator=={{.*}}' is an operator macro: it is used by its operator}}
