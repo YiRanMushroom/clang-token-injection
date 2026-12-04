@@ -33,7 +33,9 @@
 //     the draft's definitions (enumerators of unscoped enumerations are
 //     members of the enclosing scope, aliases and templates are members).
 // New: has_c_language_linkage, is_vararg_function (later papers; the fork has
-// has_ellipsis_parameter).
+// has_ellipsis_parameter); has_definition and is_inline (token injection
+// extensions with the GCC fork's behaviour: its IMPLEMENTATION_NOTES.md
+// "has_definition for every entity" and "is_inline", read for behaviour only).
 //
 //===----------------------------------------------------------------------===//
 
@@ -291,9 +293,180 @@ bool hasTemplateArguments(ReflectionValue R) {
   return false;
 }
 
+//===----------------------------------------------------------------------===//
+// has_definition and is_inline
+//
+// Both ask the declarations seen where the call is evaluated. An
+// instantiation that is not instantiated yet is asked through the declaration
+// it would be instantiated from (its pattern), as instantiation would.
+//===----------------------------------------------------------------------===//
+
+/// Whether the function \p FD is defined: it has a body (also one waiting to
+/// be parsed at the end of its class), or is deleted or defaulted.
+bool isFunctionDefined(const FunctionDecl *FD) {
+  if (FD->isDefined())
+    return true;
+  const FunctionDecl *Pattern =
+      FD->getTemplateInstantiationPattern(/*ForDefinition=*/true);
+  return Pattern && Pattern != FD && Pattern->isDefined();
+}
+
+/// Whether the variable \p VD is defined: the declarations seen so far
+/// include a definition ([basic.def]: a non-inline static data member
+/// declared in its class, or an extern declaration without initializer, is
+/// not one).
+bool isVariableDefined(ASTContext &C, const VarDecl *VD) {
+  if (VD->hasDefinition(C) != VarDecl::DeclarationOnly)
+    return true;
+  if (!isTemplateInstantiation(VD->getTemplateSpecializationKind()))
+    return false;
+  const VarDecl *Pattern = VD->getTemplateInstantiationPattern();
+  return Pattern && Pattern != VD &&
+         Pattern->hasDefinition(C) != VarDecl::DeclarationOnly;
+}
+
+/// Whether the class or enumeration \p TD is defined: complete, and not
+/// being defined (consistent with is_complete_type inside the class). Sets
+/// \p Failed if the answer needs Sema and there is none.
+bool isTagDefined(MetaContext &Ctx, const TagDecl *TD, bool &Failed) {
+  if (const TagDecl *Def = TD->getDefinition())
+    return Def->isCompleteDefinition() && !Def->isBeingDefined();
+  const TagDecl *Pattern = nullptr;
+  if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(TD)) {
+    // The partial specialization it would be instantiated from is chosen
+    // now (later partial specializations may change the choice).
+    if (Spec->getSpecializationKind() == TSK_ExplicitSpecialization)
+      return false;
+    MetaSema *Sema = Ctx.requireMetaSema();
+    if (!Sema) {
+      Failed = true;
+      return false;
+    }
+    Pattern = Sema->findInstantiationPattern(
+        Ctx.getLoc(), const_cast<ClassTemplateSpecializationDecl *>(Spec));
+  } else if (const auto *RD = dyn_cast<CXXRecordDecl>(TD)) {
+    Pattern = RD->getTemplateInstantiationPattern();
+  } else if (const auto *ED = dyn_cast<EnumDecl>(TD)) {
+    Pattern = ED->getTemplateInstantiationPattern();
+  }
+  return Pattern && Pattern != TD && isTagDefined(Ctx, Pattern, Failed);
+}
+
+/// has_definition(r): whether the entity \p R represents is defined where
+/// the call is evaluated. Aliases, namespaces, concepts, non-static data
+/// members, enumerators and structured bindings always are; reflections of
+/// anything else that has no definitions (types that are not classes or
+/// enumerations, values, objects, parameters, bases, annotations, ...) are
+/// errors.
+bool evaluateHasDefinition(MetaContext &Ctx, ReflectionValue R,
+                           bool &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  bool Failed = false;
+  switch (R.getKind()) {
+  case ReflectionKind::Declaration: {
+    const ValueDecl *D = R.castAsDeclaration();
+    if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
+      Result = isFunctionDefined(FD);
+      return true;
+    }
+    if (isa<ParmVarDecl>(D))
+      break;
+    if (const auto *VD = dyn_cast<VarDecl>(D)) {
+      Result = isVariableDefined(C, VD);
+      return true;
+    }
+    if (isa<FieldDecl, IndirectFieldDecl, EnumConstantDecl, BindingDecl>(D)) {
+      Result = true;
+      return true;
+    }
+    break;
+  }
+  case ReflectionKind::Type: {
+    QualType T = R.castAsType();
+    if (isAlias(T)) {
+      Result = true;
+      return true;
+    }
+    if (const TagDecl *TD = T->getAsTagDecl()) {
+      Result = isTagDefined(Ctx, TD, Failed);
+      return !Failed;
+    }
+    break;
+  }
+  case ReflectionKind::Template: {
+    const TemplateDecl *TD = getTemplate(R);
+    if (isa_and_present<ConceptDecl, TypeAliasTemplateDecl>(TD)) {
+      Result = true;
+      return true;
+    }
+    if (const auto *CTD = dyn_cast_if_present<ClassTemplateDecl>(TD)) {
+      Result = isTagDefined(Ctx, CTD->getTemplatedDecl(), Failed);
+      return !Failed;
+    }
+    if (const auto *FTD = dyn_cast_if_present<FunctionTemplateDecl>(TD)) {
+      Result = isFunctionDefined(FTD->getTemplatedDecl());
+      return true;
+    }
+    if (const auto *VTD = dyn_cast_if_present<VarTemplateDecl>(TD)) {
+      Result = isVariableDefined(C, VTD->getTemplatedDecl());
+      return true;
+    }
+    break;
+  }
+  case ReflectionKind::Namespace:
+    Result = true;
+    return true;
+  case ReflectionKind::Null:
+  case ReflectionKind::Value:
+  case ReflectionKind::Object:
+  case ReflectionKind::Parameter:
+  case ReflectionKind::BaseSpecifier:
+  case ReflectionKind::DataMemberSpec:
+  case ReflectionKind::Annotation:
+  case ReflectionKind::TokenSequence:
+  case ReflectionKind::FunctionBody:
+  case ReflectionKind::ClassDefinition:
+    break;
+  }
+  return failExpectedReflection(Ctx, "an entity that has a definition", R);
+}
+
+/// is_inline(r): an inline variable (also a constexpr static data member),
+/// an inline function (also one implicitly inline: defined in its class,
+/// constexpr, consteval, deleted) or an inline namespace; a variable or
+/// function template, or an instantiation, by its pattern. False for
+/// anything else.
+bool isInline(ReflectionValue R) {
+  const Decl *D = nullptr;
+  if (R.isDeclaration())
+    D = R.castAsDeclaration();
+  else if (const TemplateDecl *TD = getTemplate(R))
+    D = TD->getTemplatedDecl();
+  else if (R.isNamespace())
+    D = R.castAsNamespace();
+  if (const auto *FD = dyn_cast_if_present<FunctionDecl>(D)) {
+    if (const FunctionDecl *Pattern =
+            FD->getTemplateInstantiationPattern(/*ForDefinition=*/true))
+      FD = Pattern;
+    return llvm::any_of(FD->redecls(), [](const FunctionDecl *Redecl) {
+      return Redecl->isInlined();
+    });
+  }
+  if (const auto *VD = dyn_cast_if_present<VarDecl>(D)) {
+    if (isTemplateInstantiation(VD->getTemplateSpecializationKind()))
+      if (const VarDecl *Pattern = VD->getTemplateInstantiationPattern())
+        VD = Pattern;
+    return llvm::any_of(VD->redecls(),
+                        [](const VarDecl *Redecl) { return Redecl->isInline(); });
+  }
+  if (const auto *ND = dyn_cast_if_present<NamespaceDecl>(D))
+    return ND->isInline();
+  return false;
+}
+
 /// Evaluates the predicate \p BuiltinID on \p R into \p Result. Clears
 /// \p Handled if \p BuiltinID is not a predicate. Returns false if the
-/// evaluation fails (only is_noexcept can).
+/// evaluation fails (is_noexcept and has_definition can).
 bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
                        ReflectionValue R, bool &Result, bool &Handled) {
   const ASTContext &C = Ctx.getASTContext();
@@ -569,6 +742,13 @@ bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
       Result = VD->isExternC();
     else
       Result = false;
+    return true;
+
+  // Token injection extensions.
+  case Builtin::BI__builtin_meta_has_definition:
+    return evaluateHasDefinition(Ctx, R, Result);
+  case Builtin::BI__builtin_meta_is_inline:
+    Result = isInline(R);
     return true;
   default:
     Handled = false;

@@ -160,3 +160,12 @@ def MetaHasCLanguageLinkage : CXXMetaBuiltin<"has_c_language_linkage",
     "bool(std::meta::info)", [NoThrow]>;
 def MetaHasLinkage : CXXMetaBuiltin<"has_linkage",
     "bool(std::meta::info)", [NoThrow]>;
+
+// Project extensions (token injection; the GCC fork's <meta>, which declares
+// them with -ftoken-injection): whether the entity is defined where the call
+// is evaluated (throws for reflections of things that are not entities with
+// definitions), and whether a variable, function or namespace is inline.
+def MetaHasDefinition : CXXMetaBuiltin<"has_definition",
+    "bool(std::meta::info)", [NoThrow]>;
+def MetaIsInline : CXXMetaBuiltin<"is_inline",
+    "bool(std::meta::info)", [NoThrow]>;
