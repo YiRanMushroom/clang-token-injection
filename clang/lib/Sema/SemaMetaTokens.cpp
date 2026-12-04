@@ -131,6 +131,8 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       Shapes.assign({S::Info, S::Integer, S::Integer}); // define_base (t, a, v)
     else if (Op == 2)
       Shapes.assign({S::Info, S::Info, S::Sequence}); // add_base (c, b, s)
+    else if (Op == 3)
+      Shapes.assign({S::Info}); // remove (r)
     else
       return false;
     return true;

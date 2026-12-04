@@ -28,6 +28,7 @@
 namespace clang {
 
 class ConstevalBlockDecl;
+class CXX26AnnotationAttr;
 class CXXRecordDecl;
 class Decl;
 class Expr;
@@ -295,6 +296,11 @@ public:
   /// object that is not a template parameter object).
   virtual bool annotate(Decl *Entity, ReflectionValue Value,
                         bool AllowDuplicates, SourceRange Site) = 0;
+
+  /// remove of an annotation: \p A is no annotation of its entity any more
+  /// (CXX26AnnotationAttr::isRemoved). Nothing if it was removed. Undone if
+  /// the evaluation fails.
+  virtual void removeAnnotation(CXX26AnnotationAttr *A) = 0;
 
   enum class AddBaseResult {
     Added,
