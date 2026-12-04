@@ -70,9 +70,10 @@ static_assert(std::is_same_v<lib::element_of_tuple<1, wide_result<long>>::type, 
 
 // Specializing after the specialization was already instantiated is the
 // usual error, reported in the injected tokens.
+// clang: reported at the injection site, the tokens in an "expanded from here" note.
 static_assert(lib::traits<char>::kind == 0);
-constexpr auto too_late = ^^{ template <> struct traits<char> { }; };   // expected-error {{}}
-consteval { queue_injection(^^lib, too_late); }                         // expected-note {{injected here}}
+constexpr auto too_late = ^^{ template <> struct traits<char> { }; };
+consteval { queue_injection(^^lib, too_late); }                         // expected-error {{explicit specialization of 'lib::traits<char>' after instantiation}} expected-note {{injected here}}
 
 // With the one-argument overload from inside the namespace.
 namespace lib {

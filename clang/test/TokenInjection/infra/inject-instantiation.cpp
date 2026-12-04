@@ -29,7 +29,7 @@ static_assert(__is_same(Box<short, 1>::type, short));
 
 // A non-type parameter is a prvalue, as in the template.
 template <int N> struct NotObject {
-  consteval { queue_injection(^^{ static constexpr const int *p = &N; }); } // expected-error {{cannot take the address of an rvalue of type 'int'}}
+  consteval { queue_injection(^^{ static constexpr const int *p = &N; }); } // expected-error {{cannot take the address of an rvalue of type 'int'}} expected-note {{in token sequence injected here}}
 };
 NotObject<1> notObject; // expected-note {{in instantiation of template class 'NotObject<1>' requested here}}
 
@@ -137,7 +137,7 @@ template <class T> int notVisible() {
 
 // Errors in injected tokens: once per instantiation, with the context.
 template <class T> struct Bad {
-  consteval { queue_injection(^^{ T::nope x; }); } // expected-error 2 {{}}
+  consteval { queue_injection(^^{ T::nope x; }); } // expected-error 2 {{}} expected-note 2 {{in token sequence injected here}}
 };
 Bad<int> bad1; // expected-note {{in instantiation of}}
 Bad<char> bad2; // expected-note {{in instantiation of}}
