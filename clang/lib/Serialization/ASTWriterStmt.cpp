@@ -567,6 +567,7 @@ void ASTStmtWriter::VisitInjectedTokensStmt(InjectedTokensStmt *S) {
   Record.AddDeclRef(cast_or_null<Decl>(S->getContext()));
   Record.AddStmt(S->getGenerator());
   writeTokens(Record, S->getTokens());
+  Record.push_back(S->getLookupMark() != 0);
   for (const InjectedTokensFrame &F : S->getFrames()) {
     Record.push_back(F.NumBindings);
     Record.push_back(F.Flags);

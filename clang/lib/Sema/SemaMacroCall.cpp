@@ -757,6 +757,25 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
       if (R.isAmbiguous())
         return {};
       R.suppressDiagnostics();
+      // Template code that waits looks up names as of the point where it
+      // started to wait (R2): a raw-token macro declared after it is
+      // diagnosed as such (GCC).
+      if (hasActiveLookupMark()) {
+        LookupResult Later(S, R.getLookupNameInfo(), Sema::LookupOrdinaryName);
+        Later.suppressDiagnostics();
+        bool FoundLater;
+        {
+          LookupMarkScope Unlimited(*this, /*Mark=*/0);
+          FoundLater = lookupMacro(S, Sc, SS, Later);
+        }
+        if (FoundLater)
+          if (auto It = llvm::find_if(Later, isRawMacroFunction);
+              It != Later.end()) {
+            Diag(NameLoc, diag::err_ti_macro_after_template) << Name;
+            Diag((*It)->getLocation(), diag::note_ti_macro_after_template);
+            return {};
+          }
+      }
       if (R.empty() && SS.isEmpty() && (Receiver || !Args.empty()) &&
           S.getLangOpts().getMacroLookup() !=
               LangOptions::MacroLookupKind::Lexical) {

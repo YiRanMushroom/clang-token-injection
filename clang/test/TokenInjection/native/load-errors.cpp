@@ -48,11 +48,16 @@ int A = __builtin_ti_test_native_require("nosuch");
 // Tried once: no second diagnostic.
 int B = __builtin_ti_test_native_require("nosuch");
 
+// A path (REF-I12): searched next to this file, then in the search
+// directories; not found.
 int C = __builtin_ti_test_native_require("a/b");
-// nodirs-error@-1 {{'a/b' is not a library name (a name like 'mymacros', which is looked up as 'libmymacros.so')}}
-// dirs-error@-2 {{'a/b' is not a library name}}
+// nodirs-error@-1 {{native macro library 'a/b' not found}}
+// nodirs-note-re@-2 {{searched: {{[^,]*}}}}
+// dirs-error@-3 {{native macro library 'a/b' not found}}
+// dirs-note-re@-4 {{searched: {{.*}}, {{.*}}empty, {{.*}}lib}}
+// '\' is a separator only on Windows: elsewhere not a name.
 int D = __builtin_ti_test_native_require("a\\b");
-// nodirs-error@-1 {{'a\b' is not a library name}}
+// nodirs-error@-1 {{'a\b' is not a library name or path (a name like 'mymacros', which is looked up as 'libmymacros.so', or a path containing '/')}}
 // dirs-error@-2 {{'a\b' is not a library name}}
 int E = __builtin_ti_test_native_require("");
 // nodirs-error@-1 {{'' is not a library name}}

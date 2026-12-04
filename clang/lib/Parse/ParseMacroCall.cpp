@@ -643,9 +643,9 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
       Toks.size() != Kept &&
       Toks.back().getLocation() == P.Tok.getLocation()) {
     SourceLocation Start = Toks.front().getLocation();
-    InjectionSite At =
-        InjectionSite::capture(P.getCurScope(), P.Actions.CurContext,
-                               P.TemplateParameterDepth, Start);
+    InjectionSite At = P.Actions.TokenInjection().captureWaitingSite(
+        P.getCurScope(), P.Actions.CurContext, P.TemplateParameterDepth,
+        Start);
     // The call as written, for its mangling (a spliced macro is not
     // described).
     InjectedTokensCall Call;
@@ -1822,7 +1822,7 @@ bool TokenInjectionParser::onBlockStatementStart(Parser::StmtVector &Stmts,
       scanRegionStart() != RegionScan::ThisStatement)
     return false;
   SourceLocation Begin = P.Tok.getLocation();
-  InjectionSite Site = InjectionSite::capture(
+  InjectionSite Site = P.Actions.TokenInjection().captureWaitingSite(
       P.getCurScope(), P.Actions.CurContext, P.TemplateParameterDepth, Begin);
   CachedTokens Toks;
   P.ConsumeAndStoreUntil(tok::r_brace, Toks, /*StopAtSemi=*/false,
@@ -1852,7 +1852,7 @@ void TokenInjectionParser::onBlockStatementEnd(Parser::StmtVector &Stmts,
     return;
   // The names visible before the statement: those at its end, except what
   // a declaration statement declared in the block.
-  InjectionSite Site = InjectionSite::capture(
+  InjectionSite Site = TI.captureWaitingSite(
       P.getCurScope(), P.Actions.CurContext, P.TemplateParameterDepth, Begin);
   llvm::SmallPtrSet<const Decl *, 4> Declared;
   for (Stmt *S : llvm::drop_begin(Stmts, First))

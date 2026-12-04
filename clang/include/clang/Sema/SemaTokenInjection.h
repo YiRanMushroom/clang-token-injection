@@ -641,6 +641,54 @@ public:
   /// current context (no other parse or instantiation has intervened).
   bool isParsingTemplateCode() const;
 
+  /// \name Lookup in template code that waits (GCC round 3, rule R2)
+  /// Unqualified and namespace-qualified names in tokens of a template that
+  /// wait for the instantiation (a deferred region, a waiting call, the
+  /// rest of a block after an operator mark) are looked up as of the point
+  /// where the tokens start: a namespace-scope declaration made after it
+  /// is not found, nor a using-directive or using-declaration at namespace
+  /// scope after it, nor a hidden friend that a namespace-scope declaration
+  /// after it makes visible. Argument-dependent lookup is not limited.
+  /// The point (a lookup mark) is a position in the ASTContext's
+  /// allocator, which allocates declarations in the order they are made
+  /// (GCC: the decl uid counter).
+  ///@{
+
+  /// The mark of tokens that start to wait here: the active one at this
+  /// level of instantiation, if any (a call that waits inside a region
+  /// parsed at its instantiation takes the region's), else the current
+  /// point.
+  uint64_t getLookupMarkNow();
+  /// The site of tokens of a template that wait for its instantiation:
+  /// InjectionSite::capture with the lookup mark getLookupMarkNow().
+  InjectionSite captureWaitingSite(Scope *S, DeclContext *Context,
+                                   unsigned TemplateDepth, SourceLocation Loc);
+  /// Makes \p Mark (0: none) the active lookup mark for its lifetime. A
+  /// mark applies only at the level of instantiation it was made active at:
+  /// instantiations that the parse causes look up as usual.
+  class LookupMarkScope {
+  public:
+    LookupMarkScope(SemaTokenInjection &TI, uint64_t Mark);
+    ~LookupMarkScope();
+
+  private:
+    SemaTokenInjection &TI;
+    uint64_t SavedMark;
+    unsigned SavedLevel;
+  };
+  /// Whether lookup finds \p D under the active lookup mark: a declaration
+  /// whose (redeclaration) context is a namespace is found if one of its
+  /// declarations that ordinary lookup finds (not a friend or block-scope
+  /// declaration) was made before the mark, or if it is implicit (a
+  /// builtin) or read from an AST file (decided by the import; see the
+  /// tk notes of T3-DEPMAC).
+  bool isVisibleAtLookupMark(const NamedDecl *D) const {
+    return !ActiveLookupMark || isVisibleAtLookupMarkSlow(D);
+  }
+  /// Whether a lookup mark is active at the current level.
+  bool hasActiveLookupMark() const;
+  ///@}
+
   /// The expression \p E of the template code being parsed, substituted
   /// with the known arguments (unevaluated; errors are not reported). Null
   /// if no template code is parsed, if \p E names a pack whose element is
@@ -749,6 +797,11 @@ private:
   /// The innermost operator expression being built by the parser
   /// (T2-OPER-FORM).
   OperatorMacroScope *InnermostOperatorMacro = nullptr;
+  /// The active lookup mark (0: none) and the level of instantiation
+  /// (Sema::CodeSynthesisContexts) it applies at (LookupMarkScope).
+  uint64_t ActiveLookupMark = 0;
+  unsigned LookupMarkLevel = 0;
+  bool isVisibleAtLookupMarkSlow(const NamedDecl *D) const;
 
   /// Calls the macro implementation found in \p R (named with \p CallSS) in
   /// the scope \p Sc with the token sequences \p ReceiverTokens and \p Args

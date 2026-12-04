@@ -72,6 +72,10 @@ public:
   /// a name means the same everywhere).
   static bool isValidName(StringRef Name);
 
+  /// A path rather than a library name: absolute, or containing a directory
+  /// separator of the host ('/'; on Windows also '\').
+  static bool isPath(StringRef Name);
+
   /// Load the -fnative-macro-lib= libraries, in command-line order, then the
   /// library built from the -fnative-source= files (found in or added to the
   /// native build cache), the first time this is called. Diagnoses at \p Loc.
@@ -92,25 +96,31 @@ public:
     return load(Path, Loc);
   }
 
-  /// Find the library \p Name in the -fnative-macro-path= directories, then
-  /// in \p ExtraDirs (an empty one is the current directory), and load it;
-  /// once per name, later calls give the first result. Diagnoses at \p Loc:
-  /// not a library name, not found (with the directories searched), cannot
-  /// be loaded. \p ModuleName names the module that requires the library
-  /// (an imported module file; empty for a requirement of this translation
-  /// unit or of a PCH) for the diagnostics.
+  /// Find the library \p Name and load it. A library name is searched in the
+  /// -fnative-macro-path= directories, then in \p ExtraDirs (an empty one is
+  /// the current directory), once per name: later calls give the first
+  /// result. A path (isPath) names the file itself: an absolute one is used
+  /// as given; a relative one is resolved like #include "...": in the
+  /// directory of the file containing \p Loc, then in the same directories
+  /// as a name (REF-I12). Diagnoses at \p Loc: not a library name, not found
+  /// (with the directories searched), cannot be loaded. \p ModuleName names
+  /// the module that requires the library (an imported module file; empty
+  /// for a requirement of this translation unit or of a PCH) for the
+  /// diagnostics. On success, \p File (if given) receives the absolute path
+  /// of the file found.
   bool requireLibrary(StringRef Name, SourceLocation Loc,
                       ArrayRef<std::string> ExtraDirs = {},
-                      StringRef ModuleName = {});
+                      StringRef ModuleName = {}, std::string *File = nullptr);
 
   /// A requirement of this translation unit (std::meta::require_native_library,
-  /// the test client): requireLibrary(), searching only the
-  /// -fnative-macro-path= directories, and on success record \p Name for the
-  /// module file or PCH this translation unit writes.
+  /// the test client): requireLibrary() without extra directories, and on
+  /// success record it for the module file or PCH this translation unit
+  /// writes: a name as written, a path as the absolute path of the file found
+  /// (an importer must not resolve it against its own location).
   bool requireForTU(StringRef Name, SourceLocation Loc);
 
-  /// The names this translation unit required, in order, each once (not
-  /// those of its imports).
+  /// The names (and absolute paths) this translation unit required, in order,
+  /// each once (not those of its imports).
   ArrayRef<std::string> requiredByTU() const { return RequiredByTU; }
 
   /// The address of \p Symbol in the first loaded library that defines it,

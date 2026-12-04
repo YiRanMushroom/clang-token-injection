@@ -36,6 +36,7 @@
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaRISCV.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "clang/Sema/TypoCorrection.h"
 #include "llvm/ADT/STLExtras.h"
@@ -57,6 +58,16 @@
 
 using namespace clang;
 using namespace sema;
+
+/// Whether \p D, found at namespace scope, is found by the lookups of
+/// template code that waits for its instantiation: as of the point where it
+/// started to wait (token injection, GCC "Macros in templates round 3"
+/// rule R2; SemaTokenInjection::isVisibleAtLookupMark). Applied to the
+/// declarations and the using-directives of namespaces; argument-dependent
+/// lookup is not limited.
+static bool isVisibleAtLookupMark(Sema &S, const NamedDecl *D) {
+  return S.TokenInjection().isVisibleAtLookupMark(D);
+}
 
 namespace {
   class UnqualUsingEntry {
@@ -163,7 +174,8 @@ namespace {
       while (true) {
         for (auto *UD : DC->using_directives()) {
           DeclContext *NS = UD->getNominatedNamespace();
-          if (SemaRef.isVisible(UD) && visited.insert(NS).second) {
+          if (SemaRef.isVisible(UD) && isVisibleAtLookupMark(SemaRef, UD) &&
+              visited.insert(NS).second) {
             addUsingDirective(UD, EffectiveDC);
             queue.push_back(NS);
           }
@@ -1145,7 +1157,7 @@ static bool LookupDirect(Sema &S, LookupResult &R, const DeclContext *DC) {
   // Perform lookup into this declaration context.
   DeclContext::lookup_result DR = DC->lookup(R.getLookupName());
   for (NamedDecl *D : DR) {
-    if ((D = R.getAcceptableDecl(D))) {
+    if ((D = R.getAcceptableDecl(D)) && isVisibleAtLookupMark(S, D)) {
       R.addDecl(D);
       Found = true;
     }
@@ -1520,7 +1532,8 @@ bool Sema::CppLookupName(LookupResult &R, Scope *S) {
     // Check whether the IdResolver has anything in this scope.
     bool Found = false;
     for (; I != IEnd && S->isDeclScope(*I); ++I) {
-      if (NamedDecl *ND = R.getAcceptableDecl(*I)) {
+      NamedDecl *ND = R.getAcceptableDecl(*I);
+      if (ND && isVisibleAtLookupMark(*this, ND)) {
         // We found something.  Look for anything else in our scope
         // with this same name and in an acceptable identifier
         // namespace, so that we can construct an overload set if we
@@ -2392,7 +2405,8 @@ static bool LookupQualifiedNameInUsingDirectives(Sema &S, LookupResult &R,
   // with its using-children.
   for (auto *I : StartDC->using_directives()) {
     NamespaceDecl *ND = I->getNominatedNamespace()->getFirstDecl();
-    if (S.isVisible(I) && Visited.insert(ND).second)
+    if (S.isVisible(I) && isVisibleAtLookupMark(S, I) &&
+        Visited.insert(ND).second)
       Queue.push_back(ND);
   }
 
@@ -2440,7 +2454,8 @@ static bool LookupQualifiedNameInUsingDirectives(Sema &S, LookupResult &R,
 
     for (auto *I : ND->using_directives()) {
       NamespaceDecl *Nom = I->getNominatedNamespace();
-      if (S.isVisible(I) && Visited.insert(Nom).second)
+      if (S.isVisible(I) && isVisibleAtLookupMark(S, I) &&
+          Visited.insert(Nom).second)
         Queue.push_back(Nom);
     }
   }
