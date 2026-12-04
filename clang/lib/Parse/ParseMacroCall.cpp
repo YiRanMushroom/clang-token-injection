@@ -32,6 +32,7 @@
 
 #include "clang/AST/TokenSequence.h"
 #include "clang/AST/Attr.h"
+#include "clang/AST/StmtTokenInjection.h"
 #include "clang/Basic/DiagnosticParse.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/SourceManager.h"
@@ -1285,4 +1286,170 @@ void TokenInjectionParser::rewriteMacroDeclaration(
                   : Receiver ? TIMacroAttr::ReceiverForm
                              : TIMacroAttr::PlainForm;
   DS.setTIMacro(Form, Impl);
+}
+
+//===----------------------------------------------------------------------===//
+// Deferred regions (T3-DEPMAC)
+//===----------------------------------------------------------------------===//
+//
+// GCC "Macros in templates round 3", rule R1: every macro call written with
+// '!' in a block of a templated function waits for the instantiation. The
+// block-level statement that contains the call and everything after it up
+// to the '}' of the innermost enclosing block is a deferred region: kept as
+// tokens (an InjectedTokensStmt with fixed tokens) and parsed for each
+// instantiation, where the template arguments are known and the calls are
+// expanded as outside of a template. The '}' that closes the region is found
+// without expanding anything (rule R5). Code before the region is parsed at
+// the definition as usual.
+//
+// GCC finds the call by probing the statement (a parse that is taken back);
+// here the tokens are scanned: an identifier, '>', '>>' or ':]' followed by
+// '!' can start nothing but a macro call ('!=' is one token, and no postfix
+// '!' exists). A '>' or ':]' with a '!' and a bracket after it that is not a
+// call (a > !(b)) only makes the region start earlier, which is still
+// correct code at the instantiation.
+
+/// Whether the parser is in a block of a templated function: a function
+/// template, a member function of a class template, a lambda or local class
+/// in one of them, a generic lambda. An expansion statement in a function
+/// that is not a template is not a template here (GCC).
+static bool inTemplatedFunction(Sema &S) {
+  DeclContext *DC = S.CurContext;
+  while (DC && !DC->isFunctionOrMethod())
+    DC = DC->getParent();
+  return DC && DC->isDependentContext();
+}
+
+/// Whether the token \p I after the current one is the '!' of a macro call.
+static bool isMacroCallBang(Parser &P, unsigned I) {
+  if (I == 0 || !peekToken(P, I).is(tok::exclaim))
+    return false;
+  switch (peekToken(P, I - 1).getKind()) {
+  case tok::identifier:
+    return true;
+  case tok::greater:
+  case tok::greatergreater:
+  case tok::r_splice:
+    return closerOf(peekToken(P, I + 1).getKind()) != tok::unknown;
+  default:
+    return false;
+  }
+}
+
+TokenInjectionParser::RegionScan TokenInjectionParser::scanRegionStart() {
+  SourceManager &SM = P.PP.getSourceManager();
+  if (NoMacroCallsUntil.isValid() &&
+      SM.isBeforeInTranslationUnit(P.Tok.getLocation(), NoMacroCallsUntil))
+    return RegionScan::None;
+  // The open brackets; for a brace, whether it opens a block (after ')',
+  // 'else', 'do', 'try', a label's ':', or at the start of the statement)
+  // rather than a braced-init-list or a token sequence literal.
+  struct Open {
+    tok::TokenKind Kind;
+    bool Block;
+  };
+  SmallVector<Open, 8> Stack;
+  unsigned Blocks = 0;
+  bool Ended = false;
+  for (unsigned I = 0;; ++I) {
+    const Token &T = peekToken(P, I);
+    // A pragma's handler enters tokens when it is parsed, which it cannot
+    // do with lookahead tokens after it: the scan stops before it (a call
+    // after it is expanded where it is written).
+    if (tok::isPragmaAnnotation(T.getKind()))
+      return RegionScan::Later;
+    switch (T.getKind()) {
+    case tok::eof:
+      return RegionScan::None;
+    case tok::exclaim:
+      if (isMacroCallBang(P, I))
+        return Ended || Blocks ? RegionScan::Later : RegionScan::ThisStatement;
+      break;
+    case tok::caretcaret:
+      // A token sequence literal ^^{ ... }: its tokens are not calls.
+      if (peekToken(P, I + 1).is(tok::l_brace)) {
+        unsigned Depth = 0;
+        for (++I;; ++I) {
+          const Token &L = peekToken(P, I);
+          if (L.is(tok::eof))
+            return RegionScan::None;
+          if (L.is(tok::l_brace))
+            ++Depth;
+          else if (L.is(tok::r_brace) && --Depth == 0)
+            break;
+        }
+      }
+      break;
+    case tok::l_paren:
+    case tok::l_square:
+    case tok::l_splice:
+      Stack.push_back({T.getKind(), false});
+      break;
+    case tok::l_brace: {
+      bool Block =
+          I == 0 || peekToken(P, I - 1).isOneOf(tok::r_paren, tok::kw_else,
+                                                tok::kw_do, tok::kw_try,
+                                                tok::colon);
+      Stack.push_back({tok::l_brace, Block});
+      Blocks += Block;
+      break;
+    }
+    case tok::r_paren:
+    case tok::r_square:
+    case tok::r_splice:
+      if (!Stack.empty() && Stack.back().Kind != tok::l_brace)
+        Stack.pop_back();
+      break;
+    case tok::r_brace: {
+      if (Stack.empty()) {
+        // The end of the block: no call in it from here on.
+        NoMacroCallsUntil = T.getLocation();
+        return RegionScan::None;
+      }
+      while (!Stack.empty() && Stack.back().Kind != tok::l_brace)
+        Stack.pop_back();
+      if (Stack.empty())
+        break;
+      bool Block = Stack.back().Block;
+      Blocks -= Block;
+      Stack.pop_back();
+      // A block statement ends with its '}' unless the statement goes on.
+      if (Stack.empty() && Block &&
+          !peekToken(P, I + 1).isOneOf(tok::kw_else, tok::kw_catch,
+                                       tok::kw_while, tok::semi, tok::comma,
+                                       tok::l_paren, tok::r_paren,
+                                       tok::period, tok::arrow))
+        Ended = true;
+      break;
+    }
+    case tok::semi:
+      if (Stack.empty() && !peekToken(P, I + 1).is(tok::kw_else))
+        Ended = true;
+      break;
+    default:
+      break;
+    }
+  }
+}
+
+bool TokenInjectionParser::onBlockStatementStart(Parser::StmtVector &Stmts,
+                                                 bool InStmtExpr) {
+  if (!P.getLangOpts().ProcMacro || InStmtExpr ||
+      P.Tok.isOneOf(tok::r_brace, tok::eof) ||
+      !inTemplatedFunction(P.Actions) ||
+      scanRegionStart() != RegionScan::ThisStatement)
+    return false;
+  SourceLocation Begin = P.Tok.getLocation();
+  InjectionSite Site = InjectionSite::capture(
+      P.getCurScope(), P.Actions.CurContext, P.TemplateParameterDepth, Begin);
+  CachedTokens Toks;
+  P.ConsumeAndStoreUntil(tok::r_brace, Toks, /*StopAtSemi=*/false,
+                         /*ConsumeFinalToken=*/false);
+  if (Toks.empty())
+    return false;
+  SourceLocation End = Toks.back().getLastLoc();
+  Stmts.push_back(P.Actions.TokenInjection().BuildInjectedTokensStmt(
+      Site, /*Generator=*/nullptr,
+      TokenSequence::create(P.Actions.Context, Toks), SourceRange(Begin, End)));
+  return true;
 }

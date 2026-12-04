@@ -1,13 +1,9 @@
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
-// XFAIL: *
 // expected-no-diagnostics
 
 // Macro calls in templates wait for the instantiation, with the rest of the
-// innermost block (milestones-r1 Part 26; GCC defer-block-*.C): nothing in
-// the deferred region is checked at the definition. Not implemented yet
-// (T3-DEPMAC): until then a call in a template is expanded where the template
-// is defined, so the expansion below is diagnosed although the template is
-// never instantiated.
+// innermost block (milestones-r1 Part 26; GCC defer-block-*.C, T3-DEPMAC):
+// nothing in the deferred region is checked at the definition.
 
 #include <meta>
 
