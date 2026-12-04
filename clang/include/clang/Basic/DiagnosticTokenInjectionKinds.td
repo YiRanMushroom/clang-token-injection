@@ -136,7 +136,8 @@ def err_ti_bad_token_builtin_call : Error<
 // Token reflections (T7-REC; the what() texts of the GCC implementation).
 def note_ti_tokrefl_not_kind : Note<
   "reflection does not represent a %select{function parameter|non-static data "
-  "member|function|class|class definition|function body}0">;
+  "member|function|class|class definition|function body|declaration whose "
+  "tokens are recorded (a decorated declaration)}0">;
 def note_ti_tokrefl_not_written : Note<
   "%select{parameter has no default argument|member has no default member "
   "initializer|function has no body|class has no definition}0 written in this "

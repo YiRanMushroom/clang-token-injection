@@ -161,6 +161,9 @@ def TINativeQuery : TokenInjectionBuiltin<"native_query", "long int(...)",
 //               class r
 //    7 (d)      member_specification_tokens_of: the tokens between the braces
 //    8 (d)      base_clause_tokens_of: the base-clause without the ':'
+//    9 (r)      declaration_tokens_of: the declaration of the decorated
+//               entity r as written after its decorators (-fdecorators;
+//               needs no -ftoken-reflections)
 def TITokenReflection : TokenInjectionBuiltin<"token_reflection",
                                               "std::meta::info(...)",
                                               [NoThrow, CustomTypeChecking]>;

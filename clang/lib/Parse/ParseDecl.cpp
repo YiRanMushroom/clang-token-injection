@@ -2454,6 +2454,11 @@ Parser::DeclGroupPtrTy Parser::ParseDeclGroup(ParsingDeclSpec &DS,
   if (FirstDecl)
     DeclsInGroup.push_back(FirstDecl);
 
+  // The decorators of a function or variable that no earlier hook took run
+  // at the end of its declarator (T7-DECLTOKENS).
+  if (getLangOpts().Decorators)
+    TokenInjection->onInitDeclaratorEnd(FirstDecl);
+
   bool ExpectSemi = Context != DeclaratorContext::ForInit;
 
   // If we don't have a comma, it is either the end of the list (a ';') or an

@@ -55,6 +55,12 @@ public:
     /// from 'try', the ':' of the ctor-initializer or the '{' to the last
     /// '}'.
     FunctionBody,
+    /// The declaration of a decorated entity as written after its decorators
+    /// (std::meta::declaration_tokens_of): while the decorators run, what has
+    /// been parsed; once the declaration ends, all of it. Keyed by the
+    /// canonical declaration of the entity (of the templated declaration of
+    /// a template). Recorded by TokenInjectionParser::DecoratedDeclaration.
+    Declaration,
   };
 
   /// An inclusive range of indices into the buffer.
