@@ -1,4 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/bracketless-basic.C by dg2lit.py
+// XFAIL: *
+// clang: needs expression macros (E::twice!, free_twice!; T2-OPER) and the
+// clang: deferral of dependent receivers in templates (g; T3-DEPMAC). The
+// clang: rest is in clang/test/TokenInjection/macros/bracketless.cpp.
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t

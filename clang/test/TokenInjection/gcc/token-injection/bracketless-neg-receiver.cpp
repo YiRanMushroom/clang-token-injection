@@ -7,4 +7,5 @@
 struct N { int v; static constexpr auto getter = ^^{ v }; };
 static_assert(undeclared_name.getter! == 4);	// expected-error {{'undeclared_name' was not declared}}
 decltype(auto) mk();
-static_assert(mk().getter! == 4);	// expected-error {{before deduction of 'auto'}}
+// clang: Clang's wording.
+static_assert(mk().getter! == 4);	// expected-error {{function 'mk' with deduced return type cannot be used before it is defined}}
