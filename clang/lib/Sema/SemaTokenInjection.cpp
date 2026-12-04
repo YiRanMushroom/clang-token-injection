@@ -34,6 +34,12 @@ SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {
 
 SemaTokenInjection::~SemaTokenInjection() = default;
 
+SemaDecorator &SemaTokenInjection::decorators() {
+  if (!Decorators)
+    Decorators = std::make_unique<SemaDecorator>(SemaRef);
+  return *Decorators;
+}
+
 sema::EffectJournal &SemaTokenInjection::getEffectJournal() {
   if (!Journal)
     Journal = std::make_unique<sema::EffectJournal>(SemaRef);

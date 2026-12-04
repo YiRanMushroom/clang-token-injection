@@ -12,6 +12,7 @@ add_clang_library(clangParse
   ParseCXXInlineMethods.cpp
   ParseDecl.cpp
   ParseDeclCXX.cpp
+  ParseDecorator.cpp
   ParseExpr.cpp
   ParseExprCXX.cpp
   ParseHLSL.cpp

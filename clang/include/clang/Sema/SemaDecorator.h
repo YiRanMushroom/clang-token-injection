@@ -26,6 +26,7 @@
 
 namespace clang {
 class APValue;
+class CXXRecordDecl;
 class Decl;
 class DeclContext;
 class Expr;
@@ -92,9 +93,10 @@ private:
   /// collects its operations into \p Ops. False after a diagnostic.
   bool call(Decl *D, Decl *Entity, Expr *Callable,
             SmallVectorImpl<Operation> &Ops);
-  /// Reads the chain of the decorator result \p V into \p Ops.
-  bool readResult(const APValue &V, SourceLocation Loc,
-                  SmallVectorImpl<Operation> &Ops);
+  /// Reads the chain of the decorator result \p V (of type \p RD) into
+  /// \p Ops.
+  bool readResult(const APValue &V, const CXXRecordDecl *RD,
+                  SourceLocation Loc, SmallVectorImpl<Operation> &Ops);
   /// Applies \p Op of a decorator of \p D, on the entity \p Entity.
   bool apply(Decl *D, Decl *Entity, const Operation &Op,
              const RunContext &Ctx);
@@ -105,6 +107,8 @@ private:
   Sema &S;
   SmallVector<Outside, 4> Waiting;
   unsigned Holds = 0;
+  /// The access in effect after the members that add_members parsed last.
+  AccessSpecifier LastAccess = AS_none;
 };
 
 } // namespace clang

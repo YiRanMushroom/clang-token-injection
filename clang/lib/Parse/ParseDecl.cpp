@@ -2480,6 +2480,10 @@ Parser::DeclGroupPtrTy Parser::ParseDeclGroup(ParsingDeclSpec &DS,
           << TemplateInfo.Kind;
     }
 
+    // A decorated declaration declares a single entity (T4-DEC).
+    if (getLangOpts().Decorators)
+      TokenInjection->onSecondDeclarator(CommaLoc);
+
     // Parse the next declarator.
     D.clear();
     D.setCommaLoc(CommaLoc);
@@ -2682,6 +2686,10 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
     break;
     }
   }
+
+  // The decorators of a variable run before its initializer (T4-DEC).
+  if (getLangOpts().Decorators)
+    TokenInjection->onInitializerStart(ThisDecl);
 
   SemaCUDA::CUDATargetContextRAII X(Actions.CUDA(),
                                     SemaCUDA::CTCK_InitGlobalVar, ThisDecl);
