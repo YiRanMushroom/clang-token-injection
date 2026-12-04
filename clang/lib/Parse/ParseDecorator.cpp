@@ -20,6 +20,7 @@
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
 #include "clang/Parse/TokenInjectionParser.h"
+#include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaTokenInjection.h"
@@ -67,6 +68,10 @@ bool TokenInjectionParser::parseDecorator(DecoratedDeclaration &D) {
   Token &Tok = P.Tok;
   P.ConsumeToken(); // '@'
   SourceLocation Start = Tok.getLocation();
+  // The decorator is called in a constant evaluation (SemaDecorator::call):
+  // it may name an immediate function.
+  EnterExpressionEvaluationContext ConstantEvaluated(
+      P.Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated);
   ExprResult E;
   if (Tok.is(tok::l_paren)) {
     // '@(' expression ')'
@@ -157,6 +162,7 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
   // Attributes may follow the decorators too.
   P.MaybeParseCXX11Attributes(Attrs);
   Context = P.Actions.CurContext;
+  ErrorsBefore = P.Diags.getNumErrors();
   for (Decl *D : Context->noload_decls())
     LastBefore = D;
   TIP.PendingDecorated = this;
@@ -268,7 +274,7 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
     P.Diag(D.AtLoc, diag::err_ti_decorator_unsupported) << Unsupported;
   else if (NoEntity >= 0)
     P.Diag(D.AtLoc, diag::err_ti_decorator_no_entity) << NoEntity;
-  else if (!P.Diags.hasErrorOccurred())
+  else if (P.Diags.getNumErrors() == D.ErrorsBefore)
     P.Diag(D.AtLoc, diag::err_ti_decorator_no_declaration);
   return nullptr;
 }

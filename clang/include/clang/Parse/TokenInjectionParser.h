@@ -226,6 +226,9 @@ public:
     Decl *LastBefore = nullptr;
     /// The second declarator was diagnosed.
     bool DiagnosedSecondDeclarator = false;
+    /// The number of errors before the declaration: "must be followed by a
+    /// declaration" only if parsing it gave none.
+    unsigned ErrorsBefore = 0;
   };
 
   /// Hides the pending decorated declaration while a construct inside it
