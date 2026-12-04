@@ -1,6 +1,4 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-6_a.C, tokseq-6_b.C by dg2lit.py
-// XFAIL: *
-// clang: needs decorators and define_outside across modules (T4-DEC, T6-DEC).
 // REQUIRES: cxx-stdlib-run
 // RUN: rm -rf %t
 // RUN: split-file --leading-lines %s %t
