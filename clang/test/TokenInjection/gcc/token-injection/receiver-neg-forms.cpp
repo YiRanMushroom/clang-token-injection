@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/receiver-neg-forms.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -fsyntax-only -ferror-limit=0 -Xclang -verify %s
 // P4380R1 §3.10, project form (receiver macro) — receiver-form errors: unknown name, not a macro, qualified name, a receiver that does not parse, a macro that needs a receiver invoked without one
 // PROJECT DESIGN (milestones-r1.md M7).
 
@@ -62,25 +62,37 @@ constexpr int q = needs_receiver!();
 static_assert(s . get_v ! () == 1);
 constexpr bool r = s.get_v!=(1);                // `s.get_v != (1)`: no member get_v
 
-// expected-error@-41 {{macro 'undeclared' has not been declared}}
-// expected-error@-41 {{macro 'hidden' has not been declared}}
-// expected-note@-41 {{in expansion of macro 'own'}}
-// expected-error@-42 {{cannot convert 'const S' to 'const int' in initialization}}
-// expected-error@-42 {{macro 'member_fn' has not been declared}}
-// expected-error@-42 {{macro 'v' has not been declared}}
-// expected-error@-40 {{cannot convert 'std::meta::token_sequence' to 'int'}}
-// expected-error@-40 {{'variable' is not a macro}}
-// expected-error@-40 {{'S' is not a macro}}
-// expected-note@-37 {{in expansion of macro 'hidden'}}
-// expected-error@-38 {{cannot convert 'const S' to 'const int' in initialization}}
-// expected-note@-38 {{in expansion of macro 'own'}}
-// expected-error@-39 {{cannot convert 'const S' to 'const int' in initialization}}
-// expected-error-re@-39 {{cannot convert 'S::{{.}}S' from type 'void {{.}}S::{{...}} noexcept {{.}}<uninstantiat}}
-// expected-error-re@-39 {{'const struct S' has no member named 'operator{{.}}'}}
-// expected-error@-35 {{'no_such_object' was not declared in this scope}}
-// expected-error@-35 {{expected primary-expression before 'int'}}
-// expected-error-re@-35 {{expected primary-expression before '{{.}}' token}}
-// expected-note@-32 {{in expansion of macro 'get_v'}}
-// expected-error-re@-73 {{expected primary-expression before '{{.}}' token}}
-// expected-error-re@-27 {{uncaught exception '{{.}}const char{{...}}needs_receiver! must be written obj{{.}}}}
-// expected-error@-23 {{'const struct S' has no member named 'get_v'}}
+// clang: Clang's wording (T2-CALL).
+// expected-error@24 {{use of undeclared identifier 'undeclared'}}
+// expected-error@25 {{use of undeclared identifier 'hidden'}}
+// clang: Clang's wording; a conversion error is reported at the declared
+// clang: name, outside the expansion (no note).
+// expected-error@26 {{no viable conversion from 'const S' to 'const int'}}
+// expected-error@27 {{use of undeclared identifier 'member_fn'}}
+// expected-error@28 {{use of undeclared identifier 'v'}}
+// clang: Clang's wording.
+// expected-error@31 {{too many arguments to function call, expected 1, have 2}}
+// expected-note@20 {{'plain' declared here}}
+// expected-error@32 {{'variable' is not a macro}}
+// expected-error@33 {{'S' is not a macro}}
+// clang: Clang's wording; a conversion error is reported at the declared
+// clang: name, outside the expansion (no note).
+// expected-error@37 {{no viable conversion from 'const S' to 'const int'}}
+// expected-error@38 {{no viable conversion from 'const S' to 'const int'}}
+// clang: Clang's wording; not a macro call, so the parse goes on at '!'.
+// expected-error@39 {{reference to destructor must be called; did you mean to call it with no arguments?}}
+// expected-error@39 {{cannot initialize a variable of type 'const int' with an rvalue of type 'void'}}
+// expected-error@39 {{expected ';' after top level declarator}}
+// expected-error@40 {{no member named 'operator+' in 'S'}}
+// expected-error@40 {{expected ';' after top level declarator}}
+// clang: Clang's wording.
+// expected-error@45 {{use of undeclared identifier 'no_such_object'}}
+// expected-error@46 {{expected '(' for function-style cast or type construction}}
+// expected-error@47 {{expected expression}}
+// expected-note@51 {{in expansion of macro 'get_v'}}
+// clang: Clang's wording; an error in the expansion is reported at the call.
+// expected-error@51 {{expected expression}}
+// clang: not a constant expression; the reason is a note.
+// expected-error@58 {{expansion of macro 'needs_receiver' is not a constant expression}}
+// expected-note@54 {{uncaught exception of type 'const char *'}}
+// expected-error@63 {{no member named 'get_v' in 'S'}}
