@@ -27,6 +27,8 @@
 #include "clang/AST/ExprObjC.h"
 #include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/Mangle.h"
+#include "clang/AST/StmtTokenInjection.h"
+#include "clang/AST/TokenSequence.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/Basic/ABI.h"
 #include "clang/Basic/DiagnosticAST.h"
@@ -5617,7 +5619,6 @@ recurse:
   case Expr::AtomicExprClass:
   case Expr::SourceLocExprClass:
   case Expr::CXXTokenSequenceExprClass:
-  case Expr::InjectedTokensExprClass:
   case Expr::EmbedExprClass:
   case Expr::BuiltinBitCastExprClass: {
     NotPrimaryExpr();
@@ -5628,6 +5629,81 @@ recurse:
           << E->getStmtClassName() << E->getSourceRange();
       return;
     }
+    break;
+  }
+
+  case Expr::InjectedTokensExprClass: {
+    // A macro call that waits for the instantiation (token injection),
+    // mangled by the call as written, as the GCC implementation does
+    // ("Stable mangling of waiting macro calls"):
+    //   u 12__macro_call X <callee> E [<hash>] <arg>* E
+    //   <callee> ::= dt <object> <name> | pt <object> <name> | <name>
+    //            ::= sr ... <name>                (qualified, as written)
+    //   <hash>   ::= Lj <token count> E Ly <FNV-1a 64> E <template-arg>*
+    //   <arg>    ::= X <expression> E
+    // The hash is over the unparsed arguments, each token spelled as
+    // display_string_of spells it, separated by one space; an entity or
+    // value token is byte 1 there and follows the hash as a template
+    // argument.
+    const auto *ITE = cast<InjectedTokensExpr>(E);
+    const InjectedTokensCall &Call = ITE->getCall();
+    ArrayRef<Expr *> Operands = ITE->getOperands();
+    if (!Call.Name || (Call.HasReceiver && Operands.empty())) {
+      if (!NullOut) {
+        DiagnosticsEngine &Diags = Context.getDiags();
+        Diags.Report(E->getExprLoc(),
+                     diag::err_unsupported_itanium_expr_mangling)
+            << E->getStmtClassName() << E->getSourceRange();
+      }
+      return;
+    }
+    NotPrimaryExpr();
+    Out << "u12__macro_callX";
+    if (Call.HasReceiver) {
+      Out << (Call.IsArrow ? "pt" : "dt");
+      mangleExpression(Operands.front());
+      mangleSourceName(Call.Name);
+      Operands = Operands.drop_front();
+    } else {
+      mangleUnresolvedName(Call.Qualifier, DeclarationName(Call.Name),
+                           /*TemplateArgs=*/nullptr, /*NumTemplateArgs=*/0);
+    }
+    Out << 'E';
+    if (const TokenSequence *Raw = Call.RawArgs) {
+      const ASTContext &Ctx = Context.getASTContext();
+      uint64_t Hash = 14695981039346656037ull;
+      auto Add = [&](StringRef Text) {
+        for (unsigned char Ch : Text) {
+          Hash ^= Ch;
+          Hash *= 1099511628211ull;
+        }
+      };
+      SmallVector<const ConstantExpr *, 2> Bound;
+      bool First = true;
+      for (const Token &T : Raw->tokens()) {
+        if (!First)
+          Add(" ");
+        First = false;
+        if (const ConstantExpr *CE = TokenSequence::getBoundValue(T)) {
+          Add("\x01");
+          Bound.push_back(CE);
+        } else {
+          Add(TokenSequence::printToken(T, Ctx));
+        }
+      }
+      Out << "Lj" << Raw->size() << "ELy" << Hash << 'E';
+      for (const ConstantExpr *CE : Bound)
+        mangleTemplateArg(TemplateArgument(Ctx, CE->getType(),
+                                           CE->getAPValueResult(),
+                                           /*IsDefaulted=*/false),
+                          /*NeedExactType=*/true);
+    }
+    for (const Expr *Arg : Operands) {
+      Out << 'X';
+      mangleExpression(Arg);
+      Out << 'E';
+    }
+    Out << 'E';
     break;
   }
 

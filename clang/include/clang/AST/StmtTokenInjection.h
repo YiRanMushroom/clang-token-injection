@@ -191,6 +191,24 @@ public:
 // InjectedTokensExpr
 //===----------------------------------------------------------------------===//
 
+/// The call that an InjectedTokensExpr stands for, as written: what its
+/// mangling and its equivalence need (GCC "Stable mangling of waiting macro
+/// calls").
+struct InjectedTokensCall {
+  /// The name of the macro; null for a call the mangling does not describe
+  /// (a spliced macro).
+  const IdentifierInfo *Name = nullptr;
+  /// The qualifier of the name as written (C::m!, ns::m!).
+  NestedNameSpecifier Qualifier = std::nullopt;
+  /// obj.m!(...) or obj->m!(...): the first operand is the object.
+  bool HasReceiver = false;
+  bool IsArrow = false;
+  /// The arguments as written, if they are not parsed (a raw-token macro, a
+  /// call that waits before its arguments are parsed); null if the operands
+  /// after the object are the parsed arguments of an expression macro.
+  const TokenSequence *RawArgs = nullptr;
+};
+
 /// An expression of a template that waits for its instantiation as tokens:
 /// a macro call that depends on a template parameter outside of a deferred
 /// region (GCC "Macros in templates round 3", rule R1: such a call waits as
@@ -207,6 +225,7 @@ class InjectedTokensExpr final
 
   /// The trailing objects: the placeholder, then the operands.
   unsigned NumOperands;
+  InjectedTokensCall Call;
 
   InjectedTokensExpr(QualType Ty, unsigned NumOperands)
       : Expr(InjectedTokensExprClass, Ty, VK_PRValue, OK_Ordinary),
@@ -221,9 +240,11 @@ public:
   /// the instantiation (the tokens are parsed again); they make the
   /// expression name the packs they name, so that it can be the pattern of
   /// a pack expansion.
+  /// \p Call: the call as written.
   static InjectedTokensExpr *Create(const ASTContext &C,
                                     InjectedTokensStmt *Placeholder,
-                                    ArrayRef<Expr *> Operands = {});
+                                    ArrayRef<Expr *> Operands,
+                                    const InjectedTokensCall &Call);
   static InjectedTokensExpr *CreateEmpty(const ASTContext &C,
                                          unsigned NumOperands);
 
@@ -231,6 +252,7 @@ public:
     return cast<InjectedTokensStmt>(getTrailingObjects()[0]);
   }
   unsigned getNumOperands() const { return NumOperands; }
+  const InjectedTokensCall &getCall() const { return Call; }
   ArrayRef<Expr *> getOperands() const {
     return {reinterpret_cast<Expr *const *>(getTrailingObjects() + 1),
             NumOperands};

@@ -77,12 +77,14 @@ StringRef InjectedTokensStmt::getFormName(InjectedTokensForm F) {
 
 InjectedTokensExpr *InjectedTokensExpr::Create(const ASTContext &C,
                                                InjectedTokensStmt *Placeholder,
-                                               ArrayRef<Expr *> Operands) {
+                                               ArrayRef<Expr *> Operands,
+                                               const InjectedTokensCall &Call) {
   assert(Placeholder->getForm() == InjectedTokensForm::Expression &&
          "the placeholder of an expression");
   void *Mem = C.Allocate(totalSizeToAlloc<Stmt *>(1 + Operands.size()),
                          alignof(InjectedTokensExpr));
   auto *E = new (Mem) InjectedTokensExpr(C.DependentTy, Operands.size());
+  E->Call = Call;
   Stmt **Children = E->getTrailingObjects();
   Children[0] = Placeholder;
   ExprDependence D = ExprDependence::TypeValueInstantiation;
