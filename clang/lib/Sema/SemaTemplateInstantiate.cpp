@@ -29,9 +29,11 @@
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Initialization.h"
+#include "clang/Sema/Scope.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaConcept.h"
 #include "clang/Sema/SemaOpenEntity.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
@@ -1527,6 +1529,20 @@ namespace {
     /// this declaration.
     Decl *TransformDecl(SourceLocation Loc, Decl *D);
 
+    /// Token injection (T3-INST): a placeholder in a compound statement of
+    /// a function whose instantiation is no longer dependent is replaced by
+    /// its generator and the statements parsed from what it injects.
+    bool TransformInjectedTokens(InjectedTokensStmt *S,
+                                 SmallVectorImpl<Stmt *> &Out);
+    /// A placeholder elsewhere: as above, as one compound statement; in a
+    /// context that stays dependent, a placeholder whose names are those
+    /// of this instantiation.
+    StmtResult TransformInjectedTokensStmt(InjectedTokensStmt *S);
+    /// The names visible at \p S in this instantiation: template parameters
+    /// of the substituted levels bound to their arguments, locals
+    /// instantiated, and the declarations injected before \p S.
+    InjectionSite mapInjectionSite(InjectedTokensStmt *S);
+
     void transformAttrs(Decl *Old, Decl *New) {
       SemaRef.InstantiateAttrs(TemplateArgs, Old, New);
     }
@@ -2025,6 +2041,109 @@ Decl *TemplateInstantiator::TransformDecl(SourceLocation Loc, Decl *D) {
   }
 
   return SemaRef.FindInstantiatedDecl(Loc, cast<NamedDecl>(D), TemplateArgs);
+}
+
+InjectionSite TemplateInstantiator::mapInjectionSite(InjectedTokensStmt *S) {
+  SemaTokenInjection &TI = SemaRef.TokenInjection();
+  SourceLocation Loc = S->getBeginLoc();
+  InjectionSite Site;
+  Site.Context = SemaRef.CurContext;
+  Site.Loc = Loc;
+  auto Map = [&](NamedDecl *D) -> NamedDecl * {
+    if (D->isTemplateParameter()) {
+      unsigned Depth = getDepthAndIndex(D).first;
+      if (Depth >= TemplateArgs.getNumRetainedOuterLevels() &&
+          Depth < TemplateArgs.getNumLevels())
+        return TI.bindTemplateParameter(D, TemplateArgs, Loc);
+      // A level that stays (the template parameters of a generic lambda).
+      return cast_or_null<NamedDecl>(TransformDecl(Loc, D));
+    }
+    // A binding made by an earlier instantiation, or a non-local name.
+    DeclContext *DC = D->getDeclContext();
+    if (!DC->isDependentContext())
+      return D;
+    if (SemaRef.CurrentInstantiationScope)
+      if (auto *Found =
+              SemaRef.CurrentInstantiationScope->getInstantiationOfIfExists(D))
+        // A function parameter pack is not visible (as in GCC).
+        return cast_or_null<NamedDecl>(dyn_cast<Decl *>(*Found));
+    // A local that was not instantiated.
+    if (DC->isFunctionOrMethod())
+      return nullptr;
+    return cast_or_null<NamedDecl>(TransformDecl(Loc, D));
+  };
+  ArrayRef<InjectedTokensBinding> Bindings = S->getBindings();
+  unsigned I = 0;
+  for (const InjectedTokensFrame &F : S->getFrames()) {
+    InjectionSite::Frame NF;
+    NF.IsTemplateParams = F.Flags & InjectedTokensFrame::TemplateParams;
+    if (F.Flags & InjectedTokensFrame::Break)
+      NF.Flags |= Scope::BreakScope;
+    if (F.Flags & InjectedTokensFrame::Continue)
+      NF.Flags |= Scope::ContinueScope;
+    if (F.Flags & InjectedTokensFrame::Switch)
+      NF.Flags |= Scope::SwitchScope;
+    for (unsigned E = I + F.NumBindings; I != E; ++I)
+      if (NamedDecl *D = Map(Bindings[I].Decl))
+        NF.Decls.push_back(D);
+    Site.Frames.push_back(std::move(NF));
+  }
+  if (!InjectedLocals.empty()) {
+    InjectionSite::Frame Injected;
+    Injected.Decls.append(InjectedLocals.begin(), InjectedLocals.end());
+    Site.Frames.push_back(std::move(Injected));
+  }
+  return Site;
+}
+
+bool TemplateInstantiator::TransformInjectedTokens(
+    InjectedTokensStmt *S, SmallVectorImpl<Stmt *> &Out) {
+  if (SemaRef.CurContext->isDependentContext())
+    return false;
+  SmallVector<Stmt *, 8> Parsed;
+  {
+    SemaTokenInjection::InstantiationScope Scope(
+        SemaRef.TokenInjection(), mapInjectionSite(S), Parsed);
+    // The consteval block: evaluated as it is instantiated, which parses
+    // what it injects into Parsed.
+    if (Stmt *Generator = S->getGenerator()) {
+      StmtResult G = TransformStmt(Generator);
+      if (G.isUsable())
+        Out.push_back(G.get());
+    }
+    if (!S->getTokens()->empty())
+      Scope.inject(/*Target=*/nullptr, S->getTokens(),
+                   SourceRange(S->getBeginLoc(), S->getEndLoc()));
+  }
+  for (Stmt *P : Parsed)
+    if (auto *DS = dyn_cast<DeclStmt>(P))
+      for (Decl *D : DS->decls())
+        if (auto *ND = dyn_cast<NamedDecl>(D); ND && ND->getDeclName())
+          InjectedLocals.push_back(ND);
+  Out.append(Parsed.begin(), Parsed.end());
+  return true;
+}
+
+StmtResult
+TemplateInstantiator::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
+  SourceRange Range(S->getBeginLoc(), S->getEndLoc());
+  if (!SemaRef.CurContext->isDependentContext()) {
+    SmallVector<Stmt *, 8> Stmts;
+    TransformInjectedTokens(S, Stmts);
+    return CompoundStmt::Create(SemaRef.Context, Stmts, FPOptionsOverride(),
+                                Range.getBegin(), Range.getEnd());
+  }
+  // Still dependent (a generic lambda in the function being instantiated):
+  // the placeholder stays, with the names of this instantiation.
+  Stmt *Generator = S->getGenerator();
+  if (Generator) {
+    StmtResult G = TransformStmt(Generator);
+    if (G.isInvalid())
+      return StmtError();
+    Generator = G.get();
+  }
+  return SemaRef.TokenInjection().BuildInjectedTokensStmt(
+      mapInjectionSite(S), Generator, S->getTokens(), Range);
 }
 
 bool TemplateInstantiator::instantiateMissingDeclsToScopeForConcepts(Decl *D) {
@@ -3803,6 +3922,12 @@ bool Sema::InstantiateClassImpl(
           : nullptr;
   if (getLangOpts().TokenInjectionVerifyOpenReads)
     OpenEntity().beginReadTracking(Instantiation);
+  // Token injection: the consteval blocks of the pattern inject members
+  // (T3-INST).
+  std::optional<SemaTokenInjection::InstantiationScope> InjectionScope;
+  if (getLangOpts().TokenInjection)
+    InjectionScope.emplace(TokenInjection(), Instantiation, Pattern,
+                           TemplateArgs);
   // Delay instantiation of late parsed attributes.
   LateInstantiatedAttrVec LateAttrs;
   Instantiator.enableLateAttributeInstantiation(&LateAttrs);
@@ -3840,6 +3965,8 @@ bool Sema::InstantiateClassImpl(
     }
 
     Decl *NewMember = Instantiator.Visit(Member);
+    if (InjectionScope)
+      InjectionScope->noteInstantiatedMember(Member, NewMember);
     if (NewMember) {
       if (FieldDecl *Field = dyn_cast<FieldDecl>(NewMember)) {
         Fields.push_back(Field);

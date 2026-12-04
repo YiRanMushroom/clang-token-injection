@@ -51,6 +51,7 @@
 #include "clang/Sema/SemaSYCL.h"
 #include "clang/Sema/Template.h"
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/ErrorHandling.h"
 #include <algorithm>
 #include <optional>
@@ -157,6 +158,12 @@ protected:
   /// rather than in the subclass (e.g., lambda closure types).
   llvm::DenseMap<Decl *, Decl *> TransformedLocalDecls;
 
+  /// Token injection (T3-INST): the declarations made by the statements that
+  /// TransformInjectedTokens injected into the compound statements being
+  /// transformed, outermost first; injected tokens parsed later in them can
+  /// name them, as in GCC.
+  SmallVector<NamedDecl *, 0> InjectedLocals;
+
 public:
   /// Initializes a new tree transformer.
   TreeTransform(Sema &SemaRef) : SemaRef(SemaRef) { }
@@ -186,6 +193,17 @@ public:
   /// pack expansion, in order to avoid violating the AST invariant that each
   /// statement node appears at most once in its containing declaration.
   bool AlwaysRebuild() { return static_cast<bool>(SemaRef.ArgPackSubstIndex); }
+
+  /// Token injection (T3-INST): the placeholder \p S is a statement of a
+  /// compound statement. If what replaces it is a sequence of statements
+  /// (the generator and the statements parsed from the tokens), appends
+  /// them to \p Out, records the declarations they make in InjectedLocals
+  /// and returns true. By default, returns false: the placeholder is
+  /// transformed by TransformInjectedTokensStmt.
+  bool TransformInjectedTokens(InjectedTokensStmt *S,
+                               SmallVectorImpl<Stmt *> &Out) {
+    return false;
+  }
 
   /// Whether the transformation is forming an expression or statement that
   /// replaces the original. In this case, we'll reuse mangling numbers from
@@ -8464,7 +8482,18 @@ TreeTransform<Derived>::TransformCompoundStmt(CompoundStmt *S,
   bool SubStmtInvalid = false;
   bool SubStmtChanged = false;
   SmallVector<Stmt*, 8> Statements;
+  // What is injected into this compound statement is visible to injections
+  // later in it, up to its end.
+  unsigned InjectedLocalsInScope = InjectedLocals.size();
+  llvm::scope_exit PopInjectedLocals(
+      [&] { InjectedLocals.truncate(InjectedLocalsInScope); });
   for (auto *B : S->body()) {
+    if (auto *Placeholder = dyn_cast<InjectedTokensStmt>(B);
+        Placeholder &&
+        getDerived().TransformInjectedTokens(Placeholder, Statements)) {
+      SubStmtChanged = true;
+      continue;
+    }
     StmtResult Result = getDerived().TransformStmt(
         B, IsStmtExpr && B == S->body_back() ? StmtDiscardKind::StmtExprResult
                                              : StmtDiscardKind::Discarded);
@@ -13985,10 +14014,10 @@ ExprResult TreeTransform<Derived>::TransformCXXMemberSpliceExpr(
 template <typename Derived>
 StmtResult
 TreeTransform<Derived>::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
-  // FIXME (T3-INST): template instantiation replaces the placeholder by the
-  // statements parsed from the tokens (in TransformCompoundStmt); this keeps
-  // a still-dependent placeholder, with its generator and bindings
-  // transformed.
+  // Template instantiation replaces the placeholder by the statements parsed
+  // from the tokens (TemplateInstantiator::TransformInjectedTokens, called
+  // by TransformCompoundStmt); other transformations keep it, with its
+  // generator and bindings transformed.
   Stmt *Generator = S->getGenerator();
   if (Generator) {
     StmtResult G = getDerived().TransformStmt(Generator);
