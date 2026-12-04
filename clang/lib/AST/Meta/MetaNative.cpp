@@ -459,6 +459,13 @@ class NativeInvoker {
     return true;
   }
 
+  /// The failure for a result of a type whose values cannot be reflected.
+  bool failNotStructural(QualType T) {
+    return fail("the result type '" + T.getAsString(C.getPrintingPolicy()) +
+                "' is not a structural type: its value cannot be reflected "
+                "(use invoke<R> to get it by value)");
+  }
+
   /// Wraps the result \p E with std::meta::NAME (reflect_constant,
   /// reflect_constant_string, reflect_constant_array) and evaluates it.
   bool reflectResult(StringRef Name, Expr *E, ReflectionValue &R) {
@@ -470,12 +477,8 @@ class NativeInvoker {
                   ? MS.buildInvocation(Found, A, Loc, F)
                   : nullptr;
     APValue V;
-    if (!W) {
-      std::string T = E->getType().getAsString(C.getPrintingPolicy());
-      return fail("the result type '" + T +
-                  "' is not a structural type: its value cannot be reflected "
-                  "(use invoke<R> to get it by value)");
-    }
+    if (!W)
+      return failNotStructural(E->getType());
     if (!evaluate(W, V))
       return false;
     if (!V.isReflection())
@@ -604,6 +607,10 @@ class NativeInvoker {
       }
       if (isStdClass(U, "source_location") && !E->isGLValue())
         return sourceLocation(E, Out);
+      // As the GCC implementation: a class that is not structural fails
+      // here, not in reflect_constant.
+      if (!E->isGLValue() && !U->isStructuralType())
+        return failNotStructural(U);
       Out.K = NativeValue::Info;
       return reflectResult(E->isGLValue() ? "reflect_object"
                                           : "reflect_constant",
