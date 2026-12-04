@@ -116,11 +116,12 @@ public:
 
   /// One call of the native function \p FD, of interface \p I, for
   /// std::meta::native_call at \p Loc (TokenInjectionSema::nativeCall): the
-  /// text interface with \p Text, the structured one with \p Args. Errors
-  /// are reported at \p Loc.
+  /// text interface with \p Text, the structured one with \p Args, whose
+  /// reflection questions \p Queries answers. Errors are reported at \p Loc.
   NativeCallResult call(ASTContext &Ctx, const FunctionDecl *FD,
                         NativeInterface I, const TokenSequence *Args,
-                        StringRef Text, SourceLocation Loc);
+                        StringRef Text, SourceLocation Loc,
+                        NativeReflectionQueries *Queries);
 
 private:
   /// Open \p Path, once per file (by real path), and add it to the dependency

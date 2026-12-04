@@ -15,6 +15,7 @@
 #ifndef LLVM_CLANG_AST_TOKENINJECTIONSEMA_H
 #define LLVM_CLANG_AST_TOKENINJECTIONSEMA_H
 
+#include "clang/AST/Reflection.h"
 #include "clang/AST/SemaProxy.h"
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/SourceLocation.h"
@@ -22,6 +23,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace clang {
 
@@ -71,6 +73,55 @@ struct NativeCallResult {
   Kind K = Error;
   std::string String;
   const TokenSequence *Seq = nullptr;
+};
+
+/// A reflection question native code asks during a structured call (the
+/// reflection functions of tin_api, NAT-REFL), answered with the semantics of
+/// the std::meta function of that name; the member queries with unchecked
+/// access.
+enum class NativeQuery {
+  HasIdentifier,
+  IsType,
+  /// A non-union class type (false for what is not a type).
+  IsClassType,
+  IsNamespace,
+  IsFunction,
+  IsVariable,
+  IsNonstaticDataMember,
+  IsClassMember,
+  TypeOf,
+  ParentOf,
+  Dealias,
+  IdentifierOf,
+  DisplayStringOf,
+  MembersOf,
+  NonstaticDataMembersOf,
+};
+
+/// The answer to a NativeQuery.
+struct NativeQueryResult {
+  /// False if the precondition of the std::meta function does not hold:
+  /// Error says why, as the GCC implementation words it ("reflection does
+  /// not have a type"); nothing is thrown or reported.
+  bool Ok = false;
+  std::string Error;
+  /// The predicates.
+  bool Bool = false;
+  /// type_of, parent_of, dealias.
+  ReflectionValue Info;
+  /// identifier_of, display_string_of.
+  std::string String;
+  /// members_of, nonstatic_data_members_of.
+  std::vector<ReflectionValue> Infos;
+};
+
+/// The evaluation that runs a std::meta::native_call, answering the
+/// reflection questions of the native function while it runs
+/// (clang/lib/AST/Meta/MetaNative.cpp).
+class NativeReflectionQueries {
+public:
+  virtual ~NativeReflectionQueries() = default;
+  virtual NativeQueryResult query(NativeQuery Q, ReflectionValue R) = 0;
 };
 
 /// Effects requested by the constant evaluator, and services for builtins.
@@ -153,12 +204,14 @@ public:
 
   /// Calls the native function \p Fn, whose interface is \p I (not None),
   /// for a call at \p Loc: the text interface with \p Text, the structured
-  /// one with \p Args. Loads the -fnative-macro-lib= libraries the first
-  /// time. Not undone: native code has run.
+  /// one with \p Args, whose reflection questions \p Queries answers. Loads
+  /// the -fnative-macro-lib= libraries the first time. Not undone: native
+  /// code has run.
   virtual NativeCallResult nativeCall(const FunctionDecl *Fn,
                                       NativeInterface I,
                                       const TokenSequence *Args,
-                                      StringRef Text, SourceLocation Loc) = 0;
+                                      StringRef Text, SourceLocation Loc,
+                                      NativeReflectionQueries &Queries) = 0;
 
   /// std::meta::require_native_library: loads the native macro library
   /// \p Name now and records the requirement for the module file or PCH this

@@ -37,7 +37,55 @@ std::string MetaContext::getBuiltinName() const {
   return getASTContext().BuiltinInfo.getQuotedName(BuiltinID).str().str();
 }
 
-QualType MetaContext::getResultType() const { return Call->getType(); }
+QualType MetaContext::getResultType() const {
+  return QueryResultType.isNull() ? Call->getType() : QueryResultType;
+}
+
+namespace {
+/// The context of a query run within another evaluation (runQuery): the same
+/// evaluator state and call, another builtin and result type, failures
+/// recorded instead of reported.
+class QueryContext final : public MetaContext {
+  MetaContext &Parent;
+
+public:
+  QueryContext(MetaContext &Parent, interp::State &S, unsigned BuiltinID,
+               QualType ResultType)
+      : MetaContext(S, Parent.getCall(), BuiltinID,
+                    Parent.getEvaluatorKind()),
+        Parent(Parent) {
+    QueryResultType = ResultType;
+    setThrowFailures();
+  }
+
+  bool evaluateNested(const Expr *E, ConstantExprKind Kind,
+                      APValue &Result) override {
+    return Parent.evaluateNested(E, Kind, Result);
+  }
+  const FunctionDecl *getCallingFunction() const override {
+    return Parent.getCallingFunction();
+  }
+  RecoverableErrorMode getRecoverableErrorMode(SourceLocation &Loc) override {
+    return Parent.getRecoverableErrorMode(Loc);
+  }
+  SourceRange getMetafunctionCallRange() const override {
+    return Parent.getMetafunctionCallRange();
+  }
+  TokenInjectionSema *getEffectsHost() const override {
+    return Parent.getEffectsHost();
+  }
+  // A query has no pointer arguments.
+  bool readElement(unsigned, uint64_t, APValue &) override {
+    return failUnsupported();
+  }
+};
+} // namespace
+
+bool MetaContext::runQuery(unsigned QueryBuiltinID, QualType ResultType,
+                           llvm::function_ref<bool(MetaContext &)> F) {
+  QueryContext Q(*this, S, QueryBuiltinID, ResultType);
+  return F(Q);
+}
 
 SourceLocation MetaContext::getLoc() const { return Call->getExprLoc(); }
 

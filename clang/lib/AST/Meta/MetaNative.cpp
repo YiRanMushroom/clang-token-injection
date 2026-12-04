@@ -133,6 +133,169 @@ static std::string declarationText(const FunctionDecl *FD) {
 // native_call and require_native_library
 //===----------------------------------------------------------------------===//
 
+//===----------------------------------------------------------------------===//
+// The reflection questions of a structured call (NAT-REFL)
+//===----------------------------------------------------------------------===//
+
+namespace {
+/// Answers them with the metafunction builtins, run within the evaluation of
+/// native_call (MetaContext::runQuery). The texts of the failures are the
+/// GCC implementation's.
+class MetaNativeQueries final : public NativeReflectionQueries {
+  MetaContext &Ctx;
+
+  /// Evaluates the builtin \p BuiltinID of std::meta on \p R.
+  bool run(unsigned BuiltinID, QualType ResultType, ReflectionValue R,
+           APValue &Result) {
+    ASTContext &C = Ctx.getASTContext();
+    auto *E = new (C) OpaqueValueExpr(Ctx.getCall()->getExprLoc(),
+                                      C.MetaInfoTy, VK_PRValue);
+    MetaArg Arg(E, APValue(R));
+    return Ctx.runQuery(BuiltinID, ResultType, [&](MetaContext &Q) {
+      return meta::evaluate(BuiltinID, Q, Arg, Result);
+    });
+  }
+
+  bool predicate(unsigned BuiltinID, ReflectionValue R, bool &B) {
+    APValue V;
+    if (!run(BuiltinID, Ctx.getASTContext().BoolTy, R, V) || !V.isInt())
+      return false;
+    B = V.getInt().getBoolValue();
+    return true;
+  }
+
+  bool reflection(unsigned BuiltinID, ReflectionValue R,
+                  ReflectionValue &Out) {
+    APValue V;
+    if (!run(BuiltinID, Ctx.getASTContext().MetaInfoTy, R, V) ||
+        !V.isReflection())
+      return false;
+    Out = V.getReflection();
+    return true;
+  }
+
+  /// The text of a string the builtin made (MetaContext::makeStaticString).
+  bool string(unsigned BuiltinID, ReflectionValue R, std::string &Out) {
+    ASTContext &C = Ctx.getASTContext();
+    APValue V;
+    if (!run(BuiltinID, C.getPointerType(C.CharTy.withConst()), R, V) ||
+        !V.isLValue())
+      return false;
+    const auto *SL = dyn_cast_if_present<StringLiteral>(
+        V.getLValueBase().dyn_cast<const Expr *>());
+    if (!SL)
+      return false;
+    Out = SL->getString().str();
+    return true;
+  }
+
+public:
+  explicit MetaNativeQueries(MetaContext &Ctx) : Ctx(Ctx) {}
+
+  NativeQueryResult query(NativeQuery Q, ReflectionValue R) override {
+    NativeQueryResult Out;
+    auto Fail = [&](StringRef Why) {
+      Out.Error = Why.str();
+      return Out;
+    };
+    unsigned Pred = 0;
+    switch (Q) {
+    case NativeQuery::HasIdentifier:
+      Pred = Builtin::BI__builtin_meta_has_identifier;
+      break;
+    case NativeQuery::IsType:
+      Pred = Builtin::BI__builtin_meta_is_type;
+      break;
+    case NativeQuery::IsClassType: {
+      // As the GCC implementation: a type whose type without aliases is a
+      // non-union class.
+      if (!predicate(Builtin::BI__builtin_meta_is_type, R, Out.Bool))
+        return Fail("is_class_type failed");
+      if (Out.Bool) {
+        QualType T = R.castAsType().getCanonicalType();
+        Out.Bool = T->isRecordType() && !T->isUnionType();
+      }
+      Out.Ok = true;
+      return Out;
+    }
+    case NativeQuery::IsNamespace:
+      Pred = Builtin::BI__builtin_meta_is_namespace;
+      break;
+    case NativeQuery::IsFunction:
+      Pred = Builtin::BI__builtin_meta_is_function;
+      break;
+    case NativeQuery::IsVariable:
+      Pred = Builtin::BI__builtin_meta_is_variable;
+      break;
+    case NativeQuery::IsNonstaticDataMember:
+      Pred = Builtin::BI__builtin_meta_is_nonstatic_data_member;
+      break;
+    case NativeQuery::IsClassMember:
+      Pred = Builtin::BI__builtin_meta_is_class_member;
+      break;
+    case NativeQuery::TypeOf:
+      if (!reflection(Builtin::BI__builtin_meta_type_of, R, Out.Info))
+        return Fail("reflection does not have a type");
+      Out.Ok = true;
+      return Out;
+    case NativeQuery::ParentOf: {
+      bool Has = false;
+      if (!predicate(Builtin::BI__builtin_meta_has_parent, R, Has) || !Has)
+        return Fail("reflection does not represent an entity with parent");
+      if (!reflection(Builtin::BI__builtin_meta_parent_of, R, Out.Info))
+        return Fail("parent_of failed");
+      Out.Ok = true;
+      return Out;
+    }
+    case NativeQuery::Dealias:
+      if (!reflection(Builtin::BI__builtin_meta_dealias, R, Out.Info))
+        return Fail("dealias failed");
+      Out.Ok = true;
+      return Out;
+    case NativeQuery::IdentifierOf: {
+      bool Has = false;
+      if (!predicate(Builtin::BI__builtin_meta_has_identifier, R, Has) ||
+          !Has)
+        return Fail("reflection with has_identifier false");
+      if (!string(Builtin::BI__builtin_meta_identifier_of, R, Out.String))
+        return Fail("identifier_of failed");
+      Out.Ok = true;
+      return Out;
+    }
+    case NativeQuery::DisplayStringOf:
+      if (!string(Builtin::BI__builtin_meta_display_string_of, R, Out.String))
+        return Fail("display_string_of failed");
+      Out.Ok = true;
+      return Out;
+    case NativeQuery::MembersOf:
+    case NativeQuery::NonstaticDataMembersOf: {
+      bool All = Q == NativeQuery::MembersOf;
+      SmallVector<ReflectionValue, 16> Members;
+      ASTContext &C = Ctx.getASTContext();
+      // Unchecked access: null scope and designating class.
+      if (!Ctx.runQuery(Builtin::BI__builtin_meta_members_gather,
+                        C.getSizeType(), [&](MetaContext &QC) {
+                          return gatherMembers(
+                              QC, R,
+                              All ? MemberQuery::Members
+                                  : MemberQuery::NonstaticDataMembers,
+                              ReflectionValue(), ReflectionValue(), Members);
+                        }))
+        return Fail(All ? "neither complete class type nor namespace"
+                        : "not a complete class type");
+      Out.Infos.assign(Members.begin(), Members.end());
+      Out.Ok = true;
+      return Out;
+    }
+    }
+    if (!predicate(Pred, R, Out.Bool))
+      return Fail("the query failed");
+    Out.Ok = true;
+    return Out;
+  }
+};
+} // namespace
+
 /// Where an error of the program is reported (the call the program made),
 /// and whether this evaluation reports it (an evaluation that does not report
 /// fails with a note instead).
@@ -214,7 +377,8 @@ static bool evaluateNativeCall(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return recover(Ctx, Result);
   }
 
-  NativeCallResult R = TIS->nativeCall(FD, I, Seq, Text, Loc);
+  MetaNativeQueries Queries(Ctx);
+  NativeCallResult R = TIS->nativeCall(FD, I, Seq, Text, Loc, Queries);
   const TokenSequence *Out = nullptr;
   switch (R.K) {
   case NativeCallResult::Error:
