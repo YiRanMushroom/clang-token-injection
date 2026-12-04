@@ -51,6 +51,11 @@ def err_ti_injection_closes_definition : Error<
   "in which they are injected">;
 def err_ti_injection_unexpected_close_brace : Error<
   "unexpected '}' in injected token sequence">;
+// Tokens produced by metaprogramming cannot change the module structure of the
+// translation unit (T1-MODDECL; GCC cp_reject_module_tokens).
+def err_ti_injected_module_decl : Error<
+  "%select{a module-declaration|an import-declaration}0 cannot come from "
+  "injected tokens%select{|; write the import in the source file}0">;
 // One level of the expansion chain of a diagnostic in injected tokens (the
 // kind is SrcMgr::ExpansionKind minus one).
 def note_ti_expansion : Note<

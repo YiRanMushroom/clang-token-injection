@@ -183,3 +183,78 @@ void Preprocessor::spellTokensInScratch(MutableArrayRef<Token> Toks,
       Tok.setLiteralData(Data + Offsets[I]);
   }
 }
+
+/// The kind of module or import declaration that starts at \p Toks[I], as
+/// GCC recognizes it (cp_reject_module_tokens): a module directive keyword of
+/// the preprocessor anywhere (tokens lexed at the start of a line, e.g. in the
+/// arguments of a macro call), or, at the start of a declaration or statement,
+/// an optional 'export', then 'module' followed by ';', ':' or an identifier,
+/// or 'import' followed by an identifier, '<', ':', a string literal or a
+/// header name. 0: none, 1: module, 2: import. \p At is the token to report.
+static unsigned moduleDeclarationAt(ArrayRef<Token> Toks, size_t I,
+                                    bool AtStart, size_t &At) {
+  size_t K = I;
+  if (Toks[K].is(tok::kw_export) && K + 1 < Toks.size())
+    ++K;
+  At = K;
+  if (Toks[K].isOneOf(tok::kw_module, tok::kw_import) && (AtStart || K == I))
+    return Toks[K].is(tok::kw_module) ? 1 : 2;
+  if (!AtStart || K + 1 >= Toks.size() || Toks[K].isNot(tok::identifier))
+    return 0;
+  const Token &Next = Toks[K + 1];
+  const IdentifierInfo *II = Toks[K].getIdentifierInfo();
+  if (II->isStr("module") &&
+      Next.isOneOf(tok::semi, tok::colon, tok::identifier))
+    return 1;
+  if (II->isStr("import") &&
+      (Next.isOneOf(tok::identifier, tok::less, tok::colon, tok::header_name) ||
+       tok::isStringLiteral(Next.getKind())))
+    return 2;
+  return 0;
+}
+
+bool Preprocessor::dropInjectedModuleDeclarations(
+    SmallVectorImpl<Token> &Toks) {
+  // Tokens produced by metaprogramming come after preprocessing and after
+  // dependency scanning, so they cannot change the module structure of the
+  // translation unit (GCC: owner decision).
+  bool Any = false;
+  unsigned LiteralDepth = 0;
+  bool AtStart = true;
+  size_t Out = 0;
+  for (size_t I = 0, N = Toks.size(); I != N; ++I) {
+    Token T = Toks[I];
+    if (LiteralDepth) {
+      if (T.is(tok::l_brace))
+        ++LiteralDepth;
+      else if (T.is(tok::r_brace))
+        --LiteralDepth;
+      AtStart = false;
+      Toks[Out++] = T;
+      continue;
+    }
+    if (T.is(tok::l_brace) && I && Toks[I - 1].is(tok::caretcaret)) {
+      LiteralDepth = 1;
+      Toks[Out++] = T;
+      continue;
+    }
+    size_t At = I;
+    unsigned Kind = moduleDeclarationAt(Toks, I, AtStart, At);
+    AtStart = T.isOneOf(tok::semi, tok::l_brace, tok::r_brace);
+    if (!Kind) {
+      Toks[Out++] = T;
+      continue;
+    }
+    Any = true;
+    Diag(Toks[At], diag::err_ti_injected_module_decl) << (Kind - 1);
+    // Drop the declaration; its semicolon stays as an empty declaration.
+    while (I != N && Toks[I].isNot(tok::semi))
+      ++I;
+    if (I == N)
+      break;
+    Toks[Out++] = Toks[I];
+    AtStart = true;
+  }
+  Toks.truncate(Out);
+  return Any;
+}

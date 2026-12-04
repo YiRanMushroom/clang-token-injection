@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/modules/tokseq-inject-module-neg.C by dg2lit.py
 // XFAIL: *
-// clang: needs the rejection of module and import declarations in injected tokens (T1-MODDECL).
+// clang: the rejection itself is done (T1-MODDECL, infra/inject-module-decl.cpp); still needs decorators (decorator_result, define_outside, add_members) and injection into class template specializations; Clang reports errors in injected tokens at the injection site, so the expectations of the literal and macro cases need adapting.
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fproc-macro -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Tokens produced by metaprogramming cannot change the module structure of
