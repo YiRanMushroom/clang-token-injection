@@ -996,9 +996,12 @@ def TIConstantValue : InheritableParamAttr {
 // Token injection (T4-DEC): the decorators written on a declaration,
 // '@d1 @d2 ... declaration' (clang/docs/TokenInjection.rst). Implicit, made
 // by the parser for every decorated declaration; its location is the first
-// '@'. Decorators are the callables in the order written, after the
-// expansion of decorator macros; each is called with a reflection of the
-// entity. PerSpecialization: written after a template-head or on a member of
+// '@'. Decorators are the callables in the order written; each is called
+// with a reflection of the entity. A decorator macro is two entries: its
+// function and a token sequence literal of its arguments (an entry of type
+// std::meta::token_sequence is never a decorator); it is expanded when the
+// decorators run (SemaDecorator.h). PerSpecialization: written after a
+// template-head or on a member of
 // a templated entity, so they run on each specialization (T4-SPEC), which
 // substitutes them from the pattern's attribute itself: the attribute is not
 // copied by template instantiation (a decorator written before a

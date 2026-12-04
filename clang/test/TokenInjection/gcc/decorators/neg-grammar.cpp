@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/neg-grammar.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // Decorator grammar: forms that must be parenthesized.
 
 #include <meta>

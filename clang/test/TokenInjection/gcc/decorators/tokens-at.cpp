@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/decorators/tokens-at.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -fproc-macro -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // '@' is a token of token sequence literals and of tokenize, so macros,
 // injections and decorators can produce decorated declarations

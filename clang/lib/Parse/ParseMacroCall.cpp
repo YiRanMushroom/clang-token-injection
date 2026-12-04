@@ -298,11 +298,21 @@ void TokenInjectionParser::MacroCallParser::parseArguments() {
     return;
   }
   P.ConsumeToken(); // '!'
+  Balanced = TIP.parseMacroArguments(Args, Unterminated);
+  // The current token is the closing bracket, or the end of the file.
+  CallRange = SourceRange(NameLoc, Unterminated ? P.PrevTokLocation
+                                                : P.Tok.getLocation());
+}
 
+bool TokenInjectionParser::parseMacroArguments(SmallVectorImpl<Token> &Args,
+                                               bool &Unterminated) {
   // The arguments: every token up to the matching closing bracket; (), []
   // and {} must balance, whatever bracket opened the argument.
+  bool Balanced = true;
+  Unterminated = false;
   SourceLocation OpenLoc = P.Tok.getLocation();
   SmallVector<tok::TokenKind, 16> Closers{closerOf(P.Tok.getKind())};
+  assert(Closers.back() != tok::unknown && "at an opening bracket");
   P.ConsumeAnyToken();
   while (true) {
     if (P.Tok.is(tok::eof)) {
@@ -335,9 +345,7 @@ void TokenInjectionParser::MacroCallParser::parseArguments() {
     Args.push_back(P.Tok);
     P.ConsumeAnyToken();
   }
-  // The current token is the closing bracket, or the end of the file.
-  CallRange = SourceRange(NameLoc, Unterminated ? P.PrevTokLocation
-                                                : P.Tok.getLocation());
+  return Balanced;
 }
 
 bool TokenInjectionParser::MacroCallParser::tooDeep() {

@@ -705,8 +705,29 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   Expr *CallArgs[] = {Recv.get(), ArgSeq.get()};
   ExprResult Call =
       S.BuildCallExpr(Sc, Fn.get(), NameLoc, CallArgs, Site.getEnd());
+  // std::meta::macro_receiver_is_arrow() answers for this call while it is
+  // evaluated (also in default arguments of the macro).
+  MacroCallArrows.push_back(Receiver && Receiver->IsArrow);
+  const TokenSequence *Expansion =
+      evaluateMacroCall(Call, SeqTy, Name, NameLoc, Site,
+                        IsExpression ? "macro:expr"
+                        : Receiver   ? "macro:receiver"
+                                     : "macro:raw");
+  MacroCallArrows.pop_back();
+  return {Expansion, /*KeepsReceiver=*/false, IsExpression};
+}
+
+bool SemaTokenInjection::isTokenSequenceType(QualType T) {
+  return ::isTokenSequenceType(SemaRef, T);
+}
+
+const TokenSequence *SemaTokenInjection::evaluateMacroCall(
+    ExprResult Call, QualType SeqTy, DeclarationName Name,
+    SourceLocation NameLoc, SourceRange Site, StringRef DumpKind,
+    StringRef DumpTarget, const InjectionSource *Source) {
+  Sema &S = SemaRef;
   if (Call.isInvalid() || Call.get()->containsErrors())
-    return {};
+    return nullptr;
   const FunctionDecl *Macro = nullptr;
   if (const auto *CE = dyn_cast<CallExpr>(Call.get()->IgnoreImplicit())) {
     const FunctionDecl *FD = CE->getDirectCallee();
@@ -714,7 +735,7 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     if (FD && !FD->isConsteval()) {
       Diag(NameLoc, diag::err_ti_macro_not_consteval) << FD;
       Diag(FD->getLocation(), diag::note_declared_at);
-      return {};
+      return nullptr;
     }
   }
 
@@ -725,15 +746,14 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     Conv = S.ActOnFinishFullExpr(Conv.get(), NameLoc, /*DiscardedValue=*/false,
                                  /*IsConstexpr=*/true);
   if (Conv.isInvalid())
-    return {};
+    return nullptr;
 
   sema::MandatedEvaluationOptions Opts;
+  if (Source)
+    Opts.Source = *Source;
   Opts.Accept = [](const sema::MandatedEvaluation &E) {
     return E.isConstant() && tokenSequenceOf(E.Val);
   };
-  // std::meta::macro_receiver_is_arrow() answers for this call while it is
-  // evaluated (also in default arguments of the macro).
-  MacroCallArrows.push_back(Receiver && Receiver->IsArrow);
   // The expansion log: what the evaluation does is one level deeper than the
   // macro's record, which follows it.
   TokenInjectionDump *Dump = getInjectionDump();
@@ -744,7 +764,6 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
       sema::evaluateMandated(S, Conv.get(), ConstantExprKind::Normal, Opts);
   if (Dump)
     Dump->popEvaluation();
-  MacroCallArrows.pop_back();
   if (!Result.EffectsKept) {
     if (Result.isConstant()) {
       Diag(NameLoc, diag::err_ti_macro_bad_result) << Name;
@@ -753,16 +772,12 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
       for (const PartialDiagnosticAt &Note : Result.Notes)
         Diag(Note.first, Note.second);
     }
-    return {};
+    return nullptr;
   }
   const TokenSequence *Expansion = tokenSequenceOf(Result.Val);
   if (Dump)
-    Dump->record(DumpLevel,
-                 IsExpression ? "macro:expr"
-                 : Receiver   ? "macro:receiver"
-                              : "macro:raw",
-                 Macro ? Macro->getQualifiedNameAsString()
-                       : Name->getName().str(),
-                 /*Target=*/"", NameLoc, /*Extra=*/"", Expansion);
-  return {Expansion, /*KeepsReceiver=*/false, IsExpression};
+    Dump->record(DumpLevel, DumpKind,
+                 Macro ? Macro->getQualifiedNameAsString() : Name.getAsString(),
+                 DumpTarget, NameLoc, /*Extra=*/"", Expansion);
+  return Expansion;
 }

@@ -53,6 +53,7 @@ class TIMacroAttr;
 class Scope;
 class Token;
 class TokenInjectionDump;
+struct InjectionSource;
 class TokenSequence;
 class TokenRecorder;
 namespace sema {
@@ -235,6 +236,24 @@ public:
   const TokenSequence *ActOnSequenceVariable(CXXScopeSpec &SS, VarDecl *Var,
                                              SourceLocation NameLoc,
                                              SourceRange Site);
+
+  /// Whether \p T is std::meta::token_sequence (cv-qualified or not).
+  bool isTokenSequenceType(QualType T);
+
+  /// The evaluation of a macro call, shared by the macro call forms (raw-token,
+  /// receiver, expression macros) and decorator macros (SemaDecorator):
+  /// \p Call is the built call of the macro named \p Name at \p NameLoc,
+  /// written at \p Site. Its result converts to \p SeqTy (token_sequence) as
+  /// the operand of 'return' would, and is evaluated as a constant expression
+  /// of its own; \p Source is what may queue injections during it (a
+  /// decorator run). Writes the expansion log record \p DumpKind with the
+  /// target \p DumpTarget. Returns the expansion; null after a diagnostic
+  /// (an invalid \p Call has been diagnosed).
+  const TokenSequence *
+  evaluateMacroCall(ExprResult Call, QualType SeqTy, DeclarationName Name,
+                    SourceLocation NameLoc, SourceRange Site,
+                    StringRef DumpKind, StringRef DumpTarget = StringRef(),
+                    const InjectionSource *Source = nullptr);
 
   ///@}
 

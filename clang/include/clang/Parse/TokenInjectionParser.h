@@ -212,8 +212,8 @@ public:
     DecoratorSite Site;
     /// The location of the first '@'.
     SourceLocation AtLoc;
-    /// The decorators (callables), in the order written; null entries for
-    /// decorators that had errors.
+    /// The decorators (callables, and a decorator macro as two entries, see
+    /// TIDecorators), in the order written.
     SmallVector<Expr *, 2> Decorators;
     /// Written after a template-head or in a templated entity: they run on
     /// each specialization (T4-SPEC).
@@ -420,6 +420,15 @@ private:
   /// See onDeclSpecifiersStart() (ParseMacroCall.cpp).
   void rewriteMacroDeclaration(DeclSpec &DS, Parser::DeclSpecContext DSC);
 
+  /// The bracketed arguments of a macro call (also of a decorator macro),
+  /// from the opening bracket, the current token, on: appends the tokens
+  /// up to the matching closing bracket, which becomes the current token,
+  /// to \p Args. (), [] and {} must balance: returns false after a
+  /// mismatched bracket (diagnosed). An argument that is not closed takes
+  /// the rest of the input (diagnosed, \p Unterminated); the end of the
+  /// input is then the current token (ParseMacroCall.cpp).
+  bool parseMacroArguments(SmallVectorImpl<Token> &Args, bool &Unterminated);
+
   /// Parses \p Toks where the parser is (its scope and Sema state), as one
   /// expression into \p One, or as an expression-list (possibly empty) into
   /// \p List if it is not null; the tokens must be used up. Returns false
@@ -479,6 +488,8 @@ private:
                            const InjectionContext &Ctx, InjectedResult &Result);
   void parseExpressionList(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                            const InjectionContext &Ctx, InjectedResult &Result);
+  void parseDecorators(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                       const InjectionContext &Ctx, InjectedResult &Result);
 
   /// Parses \p Seq, injected at \p Site, as what the consteval block
   /// \p Block (which has just been parsed, or is being evaluated) injects:
@@ -594,9 +605,16 @@ private:
   ///@{
   /// The decorated declaration being parsed whose decorators are visible.
   DecoratedDeclaration *PendingDecorated = nullptr;
-  /// Parses one decorator after its '@' into \p D; returns false after an
-  /// error (the decorator is skipped).
-  bool parseDecorator(DecoratedDeclaration &D);
+  /// Parses one decorator, the current token being its '@', and appends it
+  /// to \p Out: one entry, or two for a decorator macro (its function and
+  /// a token sequence literal of its arguments, see TIDecorators). Returns
+  /// false after an error (the decorator is skipped).
+  bool parseDecorator(SmallVectorImpl<Expr *> &Out);
+  /// The rest of a decorator macro whose name \p Callee (the name at
+  /// \p NameLoc) has been parsed: the optional '!' and the bracketed
+  /// arguments (none: empty), appended to \p Out with \p Callee.
+  bool parseDecoratorMacro(Expr *Callee, SourceLocation NameLoc,
+                           SmallVectorImpl<Expr *> &Out);
   /// Takes the pending decorators for \p Entity and runs them.
   void takeAndRunDecorators(DecoratedDeclaration &D, Decl *Entity);
   /// The entity, if any, that the declaration \p D added to its scope.

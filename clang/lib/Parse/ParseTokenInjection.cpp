@@ -871,8 +871,9 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
       reachesConsumerWithEnclosing(Pos, Ctx.Owner);
   assert((!Ctx.InPlace || Pos == InjectedPosition::DeclarationSeq ||
           Pos == InjectedPosition::MemberSpecification ||
-          Pos == InjectedPosition::StatementSeq) &&
-         "only sequences are parsed in place");
+          Pos == InjectedPosition::StatementSeq) ==
+             (Pos != InjectedPosition::Decorators) &&
+         "only sequences are parsed in place; decorators always are");
   InjectedParseScope IPS(*this, Ctx.TemplateDepth, Ctx.Loc, Ctx.InPlace);
   switch (Pos) {
   case InjectedPosition::StatementSeq:
@@ -899,6 +900,9 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   case InjectedPosition::ExpressionList:
     parseExpressionList(IPS, Toks, Ctx, Result);
     break;
+  case InjectedPosition::Decorators:
+    parseDecorators(IPS, Toks, Ctx, Result);
+    break;
   }
   return IPS.succeeded();
 }
@@ -922,6 +926,7 @@ bool TokenInjectionParser::reachesConsumerWithEnclosing(
   case InjectedPosition::Expression:
   case InjectedPosition::MemInitializer:
   case InjectedPosition::ExpressionList:
+  case InjectedPosition::Decorators:
     return false;
   }
   return DC->getRedeclContext()->isFileContext() && isBeingParsed(DC);
@@ -1150,6 +1155,34 @@ void TokenInjectionParser::parseExpression(InjectedParseScope &IPS,
   if (E.isInvalid())
     IPS.setFailed();
   Result.Expr = E;
+}
+
+void TokenInjectionParser::parseDecorators(InjectedParseScope &IPS,
+                                           ArrayRef<Token> Toks,
+                                           const InjectionContext &Ctx,
+                                           InjectedResult &Result) {
+  // GCC cp_decorator_expand: decorators (macros among them stay unexpanded:
+  // the caller expands them) and attribute-specifiers, in any order.
+  IPS.enterTokens(Toks);
+  ParsedAttributes Attrs(P.AttrFactory);
+  while (!IPS.atEnd()) {
+    if (P.Tok.is(tok::at)) {
+      if (!parseDecorator(Result.Exprs))
+        IPS.setFailed();
+      continue;
+    }
+    if (P.MaybeParseAttributes(Parser::PAKM_CXX11 | Parser::PAKM_GNU |
+                                   Parser::PAKM_Declspec,
+                               Attrs))
+      continue;
+    P.Diag(P.Tok, diag::err_ti_decorator_macro_expansion);
+    IPS.skipRest();
+  }
+  // The attributes apply to the entity as if they were written on its
+  // declaration.
+  if (!Attrs.empty() && Ctx.Owner)
+    P.Actions.ProcessDeclAttributeList(P.getCurScope(), Ctx.Owner, Attrs);
+  IPS.finishUnit(diag::err_ti_decorator_macro_expansion);
 }
 
 void TokenInjectionParser::parseFunctionBody(InjectedParseScope &IPS,

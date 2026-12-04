@@ -7,4 +7,5 @@
 
 consteval auto keep(std::meta::info p) -> std::meta::token_sequence { return ^^{ int v; }; }
 
-@keep struct S { };              // expected-error-re {{{{(stray .@.|does not name a type)}}}}
+// clang: Clang's wording for the stray '@'.
+@keep struct S { };              // expected-error {{expected unqualified-id}}

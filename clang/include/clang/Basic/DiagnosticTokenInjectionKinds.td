@@ -311,8 +311,6 @@ def err_ti_decorator_macro_depth : Error<
 def err_ti_decorator_macro_expansion : Error<
   "the expansion of a decorator macro may contain only decorators and "
   "attributes">;
-def err_ti_decorator_macro_not_constant : Error<
-  "the call of the decorator macro %0 is not a constant expression">;
 
 } // end of CategoryName
 } // end of Component

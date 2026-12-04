@@ -107,6 +107,12 @@ enum class InjectedPosition {
   MemInitializer,
   /// An expression-list (initializer-clauses, possibly none) at the site.
   ExpressionList,
+  /// The expansion of a decorator macro (T4-DEC): decorators and
+  /// attribute-specifiers, nothing else, parsed in place where the parser
+  /// is when the decorators of InjectionContext::Owner run (GCC). The
+  /// attributes apply to Owner; the decorators are returned in
+  /// InjectedResult::Exprs, as the TIDecorators attribute stores them.
+  Decorators,
 };
 
 /// Where and how injected tokens are parsed: the site (its context, frames,
@@ -131,7 +137,8 @@ struct InjectionContext : InjectionSite {
   /// scope, class and Sema state, which they may change (names they declare
   /// stay visible after them). The site is not rebuilt; Context and Owner
   /// are the parser's current context. DeclarationSeq, MemberSpecification
-  /// (of the class being parsed) and StatementSeq only.
+  /// (of the class being parsed) and StatementSeq only; Decorators is always
+  /// parsed in place.
   bool InPlace = false;
 };
 
@@ -142,7 +149,8 @@ struct InjectedResult {
   /// Expression: the expression; MemInitializer: the initializer (a
   /// ParenListExpr or an InitListExpr). Invalid after an error.
   ExprResult Expr;
-  /// ExpressionList: the expressions, in order.
+  /// ExpressionList: the expressions, in order. Decorators: the decorators,
+  /// in order (a decorator macro is two entries, see TIDecorators).
   SmallVector<clang::Expr *, 4> Exprs;
   /// MemberSpecification: the access in effect after the tokens (an
   /// access-specifier in them changes it).
