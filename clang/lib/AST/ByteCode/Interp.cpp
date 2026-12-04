@@ -685,14 +685,14 @@ bool CheckConstant(InterpState &S, CodePtr OpPC, const Descriptor *Desc,
     return true;
   }
 
-  if (T->isPointerOrReferenceType()) {
-    if (!T->getPointeeType().isConstant(S.getASTContext()) ||
-        !S.getLangOpts().CPlusPlus11) {
-      diagnoseNonConstVariable(S, OpPC, D, AK);
-      return false;
-    }
+  // In C++11, a variable of reference type is usable in constant expressions
+  // if it is initialized by a constant expression (the classic evaluator
+  // relies on VarDecl::mightBeUsableInConstantExpressions for this). A pointer
+  // is an object like any other: it may only be read if it is itself constant,
+  // whatever its pointee type; reading a mutable `const T *p` would fold a
+  // value that can change at run time.
+  if (T->isReferenceType() && S.getLangOpts().CPlusPlus11)
     return true;
-  }
 
   diagnoseNonConstVariable(S, OpPC, D, AK);
   return false;
