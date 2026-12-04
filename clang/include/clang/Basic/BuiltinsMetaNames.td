@@ -31,3 +31,7 @@ def MetaOperatorOf : CXXMetaBuiltin<"operator_of",
     "size_t(std::meta::info)", [NoThrow]>;
 def MetaSourceLocationOf : CXXMetaBuiltin<"source_location_of",
     "void const*(std::meta::info)", [NoThrow]>;
+// A 64-bit hash of a reflection: FNV-1a over its Itanium mangling as a
+// template argument, from "Dm" on (an extension; spec shared with GCC).
+def MetaHash : CXXMetaBuiltin<"hash",
+    "size_t(std::meta::info)", [NoThrow]>;

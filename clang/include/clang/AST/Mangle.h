@@ -35,6 +35,7 @@ class FunctionDecl;
 struct MethodVFTableLocation;
 class NamedDecl;
 class ObjCMethodDecl;
+class ReflectionValue;
 class StringLiteral;
 struct ThisAdjustment;
 struct ThunkInfo;
@@ -229,6 +230,11 @@ public:
   virtual void mangleDynamicStermFinalizer(const VarDecl *D, raw_ostream &) = 0;
 
   virtual void mangleModuleInitializer(const Module *Module, raw_ostream &) = 0;
+
+  /// The mangling of reflection \p R as a template argument,
+  /// 'L' 'Dm' <reflection> 'E' (used by __builtin_meta_hash).
+  virtual void mangleReflectionTemplateArg(ReflectionValue R,
+                                           raw_ostream &) = 0;
 
   // This has to live here, otherwise the CXXNameMangler won't have access to
   // it.
