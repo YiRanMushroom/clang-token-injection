@@ -263,6 +263,7 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
   ErrorsBefore = P.Diags.getNumErrors();
   for (Decl *D : Context->noload_decls())
     LastBefore = D;
+  UsingDirectivesBefore = llvm::size(P.getCurScope()->using_directives());
   TIP.PendingDecorated = this;
   P.Actions.TokenInjection().decorators().hold();
 }
@@ -302,9 +303,9 @@ static SmallVector<Decl *, 4> declarationsAfter(DeclContext *DC, Decl *After) {
 
 Decl *
 TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
-  // What the declaration added to its scope: a template, a class, an
-  // enumeration, a function, an alias or a variable, in this order of
-  // preference (GCC cp_decorated_new_entity); a namespace (its definition
+  // What the declaration added to its scope: a template (a concept too), a
+  // class, an enumeration, a function, an alias or a variable, in this order
+  // of preference (GCC cp_decorated_new_entity); a namespace (its definition
   // has been parsed). A linkage specification or export declaration stands
   // for what it contains.
   SmallVector<Decl *, 4> New = declarationsAfter(D.Context, D.LastBefore);
@@ -322,9 +323,7 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
   for (Decl *N : New) {
     if (N->isImplicit())
       continue;
-    if (isa<ConceptDecl>(N)) {
-      Unsupported = "on concepts";
-    } else if (isa<TemplateDecl>(N)) {
+    if (isa<TemplateDecl>(N)) {
       if (!Template)
         Template = N;
     } else if (auto *ED = dyn_cast<EnumDecl>(N)) {
@@ -368,6 +367,10 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
       Unsupported = "on friend declarations";
     }
   }
+  // A using-directive at block scope is only in the scope.
+  if (llvm::size(P.getCurScope()->using_directives()) !=
+      D.UsingDirectivesBefore)
+    NoEntity = 1;
   for (Decl *Found : {Template, Class, Enum, Fn, Alias, Var, Namespace})
     if (Found)
       return Found;
