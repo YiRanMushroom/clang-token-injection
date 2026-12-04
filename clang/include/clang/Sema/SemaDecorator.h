@@ -44,6 +44,7 @@ class MultiLevelTemplateArgumentList;
 class Scope;
 class Sema;
 class TIDecoratorsAttr;
+class Token;
 class TokenSequence;
 namespace sema {
 struct PendingInjection;
@@ -392,11 +393,18 @@ private:
   /// (nested \p Depth expansions deep), in order, on the entity \p Entity:
   /// appends the other decorators, and those of the expansions in place of
   /// their macros, to \p Final, and the operations of what the macros
-  /// queued to \p Ops. The attributes of the expansions apply to \p D as
-  /// they are parsed. A macro that fails adds nothing (GCC).
+  /// queued to \p Ops. The attributes of the expansions apply to \p D
+  /// after all expansions, in order (GCC cp_decorators_expand_macros). A
+  /// macro that fails adds nothing (GCC).
+  void expandMacros(Decl *D, Decl *Entity, ArrayRef<Expr *> Items,
+                    SmallVectorImpl<Expr *> &Final,
+                    SmallVectorImpl<Operation> &Ops);
+  /// One level of expandMacros: the tokens of the attribute-specifiers of
+  /// the expansions are appended to \p Attributes.
   void expandMacros(Decl *D, Decl *Entity, ArrayRef<Expr *> Items,
                     unsigned Depth, SmallVectorImpl<Expr *> &Final,
-                    SmallVectorImpl<Operation> &Ops);
+                    SmallVectorImpl<Operation> &Ops,
+                    SmallVectorImpl<Token> &Attributes);
   /// Calls the decorator macro \p Callee with its arguments \p Args on the
   /// entity \p Entity of \p D; returns its expansion (null after a
   /// diagnostic) and appends the operations of what it queued to \p Ops.
