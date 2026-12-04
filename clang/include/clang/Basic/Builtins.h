@@ -485,6 +485,14 @@ public:
     return getInfo(ID).Langs & REFLECTION_LANG;
   }
 
+  /// Returns true if this is a token injection metafunction builtin
+  /// (BuiltinsTokenInjection.td, class TokenInjectionBuiltin): evaluated by
+  /// meta::evaluateMetaTokenInjection, checked by checkMetaTokenInjectionCall.
+  /// The one list of them is the .td.
+  bool isTokenInjectionMetaBuiltin(unsigned ID) const {
+    return getInfo(ID).Langs & TOKEN_INJECTION_LANG;
+  }
+
   /// Returns true if this is a token injection builtin (including the
   /// test-only ones).
   bool isTokenInjectionBuiltin(unsigned ID) const {

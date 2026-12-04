@@ -173,24 +173,8 @@ APValue MetaContext::makeStaticString(StringRef Str, QualType CharTy) const {
 }
 
 bool meta::isMetaBuiltin(const ASTContext &C, unsigned BuiltinID) {
-  // The token sequence builtins of token injection (MetaTokens.cpp).
-  switch (BuiltinID) {
-  case Builtin::BI__builtin_ti_token_seq:
-  case Builtin::BI__builtin_ti_token_query:
-  case Builtin::BI__builtin_ti_token_text:
-  case Builtin::BI__builtin_ti_inject:
-  case Builtin::BI__builtin_ti_macro_query:
-  // Native metafunctions (MetaNative.cpp).
-  case Builtin::BI__builtin_ti_native:
-  case Builtin::BI__builtin_ti_native_query:
-  // Token reflections (MetaTokenReflections.cpp).
-  case Builtin::BI__builtin_ti_token_reflection:
-  case Builtin::BI__builtin_ti_token_reflection_query:
-    return true;
-  default:
-    break;
-  }
-  return C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);
+  return C.BuiltinInfo.isTokenInjectionMetaBuiltin(BuiltinID) ||
+         C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);
 }
 
 bool meta::throwsMetaException(const ASTContext &C, unsigned BuiltinID) {
