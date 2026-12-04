@@ -1,0 +1,68 @@
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -fexperimental-new-constant-interpreter -S -emit-llvm -o /dev/null \
+// RUN:   -Wno-unused-value -Xclang -verify %s
+//
+// Ported from GCC g++.dg/reflect/init1.C (P4101 consteval-only values): the
+// dg- directives are replaced by -verify expectations of Clang's diagnostics,
+// which are on the lines of GCC's.
+// expected-no-diagnostics
+
+
+
+// Test various forms of initialization with reflections.
+
+#include <initializer_list>
+
+using info = decltype(^^int);
+
+struct S { int i; };
+struct X {
+  consteval operator info() { return ^^int; }
+};
+
+struct Y {
+  info i = ^^int;
+};
+
+constexpr Y y;
+
+struct W {
+  consteval W() { }
+  decltype(^^::) i = ^^W::i;
+};
+
+constexpr info r = ^^int;
+constexpr const info *p = &r;
+
+consteval void
+f ()
+{
+  constexpr auto refl = ^^S;
+  auto a1 = refl;
+  auto a2(refl);
+  auto a3 = { refl };
+  auto a4{refl};
+
+  constexpr decltype(refl) arr[] = { refl };
+  constexpr auto ra = arr[0];
+  typename [: ra :] s = { .i = 42 };
+
+  constexpr static auto srefl = ^^S;
+  constexpr static auto *p = &srefl;
+  constexpr auto *const *q = &p;
+  typename [: **q :] s2 = { .i = 42 };
+}
+
+void
+g ()
+{
+  f ();
+}
+
+void
+h ()
+{
+  X x;
+  typename [: x :] i = 42;
+  typename [: X{} :] j = i;
+}
