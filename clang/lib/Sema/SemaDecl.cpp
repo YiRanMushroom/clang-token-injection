@@ -65,6 +65,7 @@
 #include "clang/Sema/SemaRISCV.h"
 #include "clang/Sema/SemaSYCL.h"
 #include "clang/Sema/SemaSwift.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/SemaWasm.h"
 #include "clang/Sema/Template.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -8441,8 +8442,13 @@ NamedDecl *Sema::ActOnVariableDeclarator(
   // host and we must know where the function will be placed.
   CheckAsmLabel(S, D.getAsmLabel(), SC, TInfo, NewVD);
 
+  // -ftoken-injection: a variable declared with the hiding marker hides the
+  // visible variable of its name instead of shadowing or redeclaring it.
+  bool Hiding = D.hasHidingMarker();
+  bool DeferHiding = Hiding && TokenInjection().hidesVisibleVariable(Previous);
+
   // Find the shadowed declaration before filtering for scope.
-  NamedDecl *ShadowedDecl = D.getCXXScopeSpec().isEmpty()
+  NamedDecl *ShadowedDecl = D.getCXXScopeSpec().isEmpty() && !Hiding
                                 ? getShadowedDeclaration(NewVD, Previous)
                                 : nullptr;
 
@@ -8453,6 +8459,8 @@ NamedDecl *Sema::ActOnVariableDeclarator(
                        D.getCXXScopeSpec().isNotEmpty() ||
                        IsMemberSpecialization ||
                        IsVariableTemplateSpecialization);
+  if (Hiding)
+    TokenInjection().markHidingDeclaration(NewVD, D.getHidingLoc(), Previous);
 
   // Check whether the previous declaration is in the same block scope. This
   // affects whether we merge types with it, per C++11 [dcl.array]p3.
@@ -8607,6 +8615,12 @@ NamedDecl *Sema::ActOnVariableDeclarator(
     CompleteMemberSpecialization(NewVD, Previous);
 
   emitReadOnlyPlacementAttrWarning(*this, NewVD);
+
+  // The hidden variable stays visible in the initializer.
+  if (DeferHiding) {
+    AddToScope = false;
+    TokenInjection().deferHidingDeclaration(NewVD, S);
+  }
 
   return NewVD;
 }
@@ -15644,6 +15658,8 @@ void Sema::CheckThreadLocalForLargeAlignment(VarDecl *VD) {
 void Sema::FinalizeDeclaration(Decl *ThisDecl) {
   // Note that we are no longer parsing the initializer for this declaration.
   ParsingInitForAutoVars.erase(ThisDecl);
+  // A declaration with the hiding marker enters its scope now.
+  TokenInjection().finishHidingDeclaration(ThisDecl);
 
   VarDecl *VD = dyn_cast_or_null<VarDecl>(ThisDecl);
   if (!VD)

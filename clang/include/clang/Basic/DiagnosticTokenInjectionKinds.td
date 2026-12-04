@@ -14,6 +14,8 @@
 
 // Warning groups of the component.
 def TokenInjectionLocations : DiagGroup<"token-injection-locations">;
+// std::meta::warning_at, as the GCC implementation.
+def MetaDiagnostics : DiagGroup<"meta-diagnostics">;
 
 let Component = "TokenInjection" in {
 let CategoryName = "Token Injection Issue" in {
@@ -82,6 +84,10 @@ def err_ti_literal_requires_meta : Error<
 // are lexed (TokenSequenceLexing.h).
 def err_ti_stray_token : Error<
   "%select{stray '%1' in program|missing terminating %1 character}0">;
+// std::meta::error_at, warning_at and note_at: the text the program gives.
+def err_ti_meta_diag_at : Error<"%0">;
+def warn_ti_meta_diag_at : Warning<"%0">, InGroup<MetaDiagnostics>;
+def note_ti_meta_diag_at : Note<"%0">;
 def err_ti_interp_outside_literal : Error<
   "interpolation outside a token sequence literal">;
 def err_ti_bad_interpolator : Error<
@@ -186,6 +192,12 @@ def note_ti_macro_query_outside_call : Note<
   "'%0' not evaluated in the expansion of a macro call">;
 def err_ti_macro_receiver_unavailable : Error<
   "the tokens of the receiver of macro %0 are not available here">;
+
+// The hiding marker auto new v = f(v); (T2-HIDE; the text of the GCC
+// implementation).
+def err_ti_hiding_marker_misplaced : Error<
+  "new can only mark a variable declared in a block scope of a function "
+  "body">;
 
 // Decorators @d declaration (T4-DEC; the texts of the GCC implementation).
 def err_ti_decorator_expected_name : Error<

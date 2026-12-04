@@ -79,6 +79,10 @@ JournalEntry &EffectJournal::getEntry(unsigned Index) {
 
 uint64_t EffectJournal::testCount(int64_t Key) { return ++Counters[Key]; }
 
+TokenInjectionDump *EffectJournal::getInjectionDump() {
+  return S.TokenInjection().getInjectionDump();
+}
+
 std::optional<int64_t> EffectJournal::macroCallQuery(int64_t Op) {
   assert(Op == 0 && "unknown macro query");
   std::optional<bool> Arrow = S.TokenInjection().getMacroReceiverIsArrow();
@@ -113,12 +117,14 @@ void EffectJournal::queueInjection(InjectionSource Source, Decl *Target,
 bool EffectJournal::immediateInjection(const ConstevalBlockDecl *Block,
                                        const TokenSequence *Seq,
                                        SourceRange Site) {
-  // The parser waits for the block only outside template instantiation.
   sema::TokenInjectionHandler *H =
       S.TokenInjection().getTokenInjectionHandler();
-  if (!H || S.inTemplateInstantiation())
+  if (!H)
     return false;
-  H->InjectAtConstevalBlock(Block, Seq, Site);
+  // A block instantiated from a template: into its instantiation (T3-INST);
+  // otherwise the parser has just parsed the block and waits for it.
+  if (!S.TokenInjection().injectAtInstantiation(Block, Seq, Site))
+    H->InjectAtConstevalBlock(Block, Seq, Site);
   return true;
 }
 

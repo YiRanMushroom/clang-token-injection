@@ -590,7 +590,18 @@ StmtResult Parser::ParseExprStatement(ParsedStmtContext StmtCtx) {
   ExprStatementTokLoc = Tok.getLocation();
 
   // expression[opt] ';'
-  ExprResult Expr(ParseExpression());
+  ExprResult Expr;
+  // A receiver macro call that is the whole statement (T2-RECV).
+  using HookResult = TokenInjectionParser::ExprStmtHookResult;
+  HookResult Hook = HookResult::None;
+  if (getLangOpts().TokenInjection) {
+    StmtResult Restarted;
+    Hook = TokenInjection->onExpressionStatement(StmtCtx, Restarted, Expr);
+    if (Hook == HookResult::Restarted)
+      return Restarted;
+  }
+  if (Hook == HookResult::None)
+    Expr = ParseExpression();
   if (Expr.isInvalid()) {
     // If the expression is invalid, skip ahead to the next semicolon or '}'.
     // Not doing this opens us up to the possibility of infinite loops if

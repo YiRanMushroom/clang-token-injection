@@ -26,6 +26,7 @@ class ConstevalBlockDecl;
 class CXXRecordDecl;
 class Decl;
 class Expr;
+class TokenInjectionDump;
 class TokenSequence;
 
 /// Effects requested by the constant evaluator, and services for builtins.
@@ -97,6 +98,10 @@ public:
   virtual std::optional<int64_t> macroCallQuery(int64_t Op) = 0;
 
   ///@}
+
+  /// The expansion log (-fdump-lang-injection), or null when it is off: the
+  /// builtins write their records into it.
+  virtual TokenInjectionDump *getInjectionDump() { return nullptr; }
 
   /// \name Frames of nested evaluations
   ///

@@ -59,6 +59,9 @@ public:
   bool ensureInstantiated(Decl *D, SourceRange Range) override;
   void ensureDeclarationOfImplicitMembers(CXXRecordDecl *RD) override;
   bool hasSatisfiedConstraints(FunctionDecl *FD) override;
+  CXXRecordDecl *
+  findInstantiationPattern(SourceLocation Loc,
+                           ClassTemplateSpecializationDecl *Spec) override;
 
   // G4 (SemaMetaAccess.cpp).
   bool isAccessible(NamedDecl *Target, DeclContext *Ctx,

@@ -1013,6 +1013,17 @@ def TIDecorators : Attr {
   let Documentation = [InternalOnly];
 }
 
+// The hiding marker of -ftoken-injection (auto new v = f(v);): a variable or
+// structured binding declared with it hides an earlier variable of the same
+// name, also one of the same scope (Sema::CppLookupName). Created implicitly
+// from the declarator.
+def TIHiding : Attr {
+  // This attribute has no spellings as it is only ever created implicitly.
+  let Spellings = [];
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
 def Artificial : InheritableAttr {
   let Spellings = [GCC<"artificial">];
   let Subjects = SubjectList<[InlineFunction]>;

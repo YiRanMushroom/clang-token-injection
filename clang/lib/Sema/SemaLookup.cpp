@@ -1383,6 +1383,13 @@ bool Sema::CppLookupName(LookupResult &R, Scope *S) {
           SearchNamespaceScope = false;
         }
         R.addDecl(ND);
+        // A variable declared with the hiding marker (-ftoken-injection)
+        // hides the earlier declarations of its name in the same scope.
+        if (ND->hasAttr<TIHidingAttr>()) {
+          for (++I; I != IEnd && S->isDeclScope(*I); ++I)
+            ;
+          break;
+        }
       }
     }
     if (!SearchNamespaceScope) {

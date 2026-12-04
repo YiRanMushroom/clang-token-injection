@@ -133,6 +133,24 @@ public:
   /// by spelling.
   void print(raw_ostream &OS, const ASTContext &C) const;
 
+  /// What print(OS, C, Flags) adds to the display_string_of form.
+  enum PrintFlags : unsigned {
+    /// Line breaks and indentation by blocks, as the GCC implementation's
+    /// pretty_string_of and its dumps: a line ends after ';' (outside
+    /// parentheses, brackets and braced lists), after the '}' of a block
+    /// (unless ';', ',' or ')' follows) and after an access label; a block's
+    /// contents are indented by two spaces. A '{' inside parentheses,
+    /// brackets or a braced list, or after '=', ',', '(', '[' or 'return',
+    /// opens a braced list, which stays on the line; an empty block is '{ }'.
+    PrintLines = 1,
+    /// An entity token as its entity followed by '/*entity*/', a value token
+    /// of an arithmetic, enumeration or class type as its value followed by
+    /// '/*value*/'.
+    PrintMarks = 2,
+  };
+  /// print(OS, C) with the additions \p Flags (a mask of PrintFlags).
+  void print(raw_ostream &OS, const ASTContext &C, unsigned Flags) const;
+
   /// A key identifying the value of the numeric literal spelled \p Spelling
   /// (digit separators, radix, the spelling of the suffix and of the
   /// exponent do not matter; the type the suffix gives does). Empty if

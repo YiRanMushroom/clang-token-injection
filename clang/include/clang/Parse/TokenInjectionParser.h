@@ -49,6 +49,10 @@ public:
   void InjectAtConstevalBlock(const ConstevalBlockDecl *Block,
                               const TokenSequence *Seq,
                               SourceRange Site) override;
+  void InjectAtInstantiation(Decl *Target, const TokenSequence *Seq,
+                             SourceRange Site, const InjectionSite &At,
+                             AccessSpecifier &Access,
+                             SmallVectorImpl<Stmt *> &Stmts) override;
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
                                SourceLocation InjectionLoc) override;
@@ -337,6 +341,16 @@ public:
   /// at \p OpLoc (ParseTokenSequence.cpp).
   ExprResult ParseTokenSequenceLiteral(SourceLocation OpLoc);
 
+  /// The hiding marker (T2-HIDE): under -ftoken-injection, 'new' followed
+  /// by an identifier where a declarator-id may follow marks that
+  /// declarator-id. The callers (the declarator parsers and their tentative
+  /// twin) consume it just before the declarator-id; whether a statement is a
+  /// declaration is decided as without the marker.
+  bool atHidingMarker() const {
+    return P.getLangOpts().TokenInjection && P.Tok.is(tok::kw_new) &&
+           P.NextToken().is(tok::identifier);
+  }
+
   /// The grammar positions of the macro-call splice sites. An expansion is
   /// spliced like a C macro everywhere (GCC); the position decides the ';'
   /// rule and what an erroneous call leaves behind.
@@ -445,6 +459,14 @@ private:
   /// block (T1-INJECT).
   void injectAtBlock(const ConstevalBlockDecl *Block, Decl *Target,
                      const TokenSequence *Seq, SourceRange Site);
+
+  /// The start of every injection of \p Seq at \p Site: returns false if
+  /// there is nothing more to do (\p Seq is empty, or \p Target is a
+  /// namespace, whose declarations the tokens are and have been parsed, or a
+  /// class, which has been diagnosed); otherwise \p Toks are the tokens,
+  /// relocated to the site.
+  bool beginInjection(Decl *Target, const TokenSequence *Seq,
+                      SourceRange Site, SmallVectorImpl<Token> &Toks);
 
   /// The innermost member-declaration of \p RD being parsed, if any.
   MemberAccessScope *findMemberAccess(const CXXRecordDecl *RD) const;
@@ -555,6 +577,12 @@ private:
   /// and the statements it produced, for onStatementEnd.
   Decl *DrainedBlock = nullptr;
   SmallVector<Stmt *, 8> DrainedStmts;
+  /// The consteval block in a function template (a dependent function
+  /// context) that has just been parsed, and the site at it, for
+  /// onStatementEnd: its statement becomes the placeholder of what it
+  /// injects at instantiation (T3-INST).
+  Decl *PlaceholderBlock = nullptr;
+  InjectionSite PlaceholderSite;
 };
 
 } // namespace clang

@@ -80,6 +80,10 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     case 12:
       Shapes.assign({S::Sequence});
       return true;
+    case 14: // s, kind, message pieces...
+      Shapes.assign({S::Sequence, S::Integer, S::Any});
+      Variadic = true;
+      return true;
     default:
       return false;
     }
@@ -220,6 +224,10 @@ bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
 //===----------------------------------------------------------------------===//
 
 const TokenRecorder *MetaSemaImpl::getTokenRecorder() {
+  // The recorder exists under -fproc-macro too; token reflections need
+  // their own option.
+  if (!S.getLangOpts().TokenReflections)
+    return nullptr;
   return S.TokenInjection().getTokenRecorder();
 }
 
