@@ -6,7 +6,6 @@
 // expected-no-diagnostics
 
 #include <meta>
-#include <type_traits>
 
 struct S { int x; };
 template <class T> struct Box { T t; };
@@ -18,13 +17,13 @@ consteval { std::meta::queue_injection(^^{ \(^^S[3]) a1{}; }); }
 consteval { std::meta::queue_injection(^^{ \(^^int(*)(S)) f1 = nullptr; }); }
 consteval { std::meta::queue_injection(^^{ Box<\(^^S*)> b1{}; }); }
 consteval { std::meta::queue_injection(^^{ auto c1 = static_cast<\(^^S*)>(nullptr); }); }
-static_assert(std::is_same_v<decltype(p1), S*>);
-static_assert(std::is_same_v<decltype(p2), int*>);
-static_assert(std::is_same_v<decltype(r1), const S&>);
-static_assert(std::is_same_v<decltype(a1), S[3]>);
-static_assert(std::is_same_v<decltype(f1), int(*)(S)>);
-static_assert(std::is_same_v<decltype(b1), Box<S*>>);
-static_assert(std::is_same_v<decltype(c1), S*>);
+static_assert(__is_same(decltype(p1), S*));
+static_assert(__is_same(decltype(p2), int*));
+static_assert(__is_same(decltype(r1), const S&));
+static_assert(__is_same(decltype(a1), S[3]));
+static_assert(__is_same(decltype(f1), int(*)(S)));
+static_assert(__is_same(decltype(b1), Box<S*>));
+static_assert(__is_same(decltype(c1), S*));
 
 // In a class: a member of a pointer type to the class itself, and a
 // function returning one.
@@ -36,5 +35,5 @@ struct Node {
     });
   }
 };
-static_assert(std::is_same_v<decltype(Node::next), Node*>);
-static_assert(std::is_same_v<decltype(Node{}.self()), Node*>);
+static_assert(__is_same(decltype(Node::next), Node*));
+static_assert(__is_same(decltype(Node{}.self()), Node*));
