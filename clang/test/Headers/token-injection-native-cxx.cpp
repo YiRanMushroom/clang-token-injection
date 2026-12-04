@@ -10,7 +10,7 @@
 
 // C++17: a one-part qualified name, TIN_WIRE((shape), ...), passes no
 // argument for the '...' of a helper macro of <gtl/wire> (allowed from C++20).
-// RUN: %clang -fsyntax-only -std=c++17 -Wall -Wextra -pedantic -Werror -Wno-variadic-macro-arguments-omitted -DTOKEN_INJECTION_RUNTIME %s
+// RUN: %clang -fsyntax-only -std=c++17 -Wall -Wextra -pedantic -Werror -DTOKEN_INJECTION_RUNTIME %s
 // RUN: %clang -fsyntax-only -std=c++20 -Wall -Wextra -pedantic -Werror -DTOKEN_INJECTION_RUNTIME %s
 // RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Wall -Wextra -Werror %s
 // RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Wall -Wextra -Werror %s -fexperimental-new-constant-interpreter
