@@ -165,6 +165,14 @@ const InjectionSite &SemaTokenInjection::InstantiationScope::getSite() {
   return *Site;
 }
 
+const InjectionSite *
+SemaTokenInjection::getInstantiationSite(const CXXRecordDecl *RD) {
+  for (InstantiationScope *IS = InnermostInstantiation; IS; IS = IS->Prev)
+    if (IS->Context == RD)
+      return IS->Pattern ? &IS->getSite() : nullptr;
+  return nullptr;
+}
+
 void SemaTokenInjection::InstantiationScope::inject(Decl *Target,
                                                     const TokenSequence *Seq,
                                                     SourceRange At) {

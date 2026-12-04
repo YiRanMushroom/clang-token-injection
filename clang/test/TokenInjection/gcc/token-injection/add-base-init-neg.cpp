@@ -3,6 +3,7 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // add_base with an initializer: only user-provided constructors use it, so a class with an implicit or defaulted default constructor, or with constructors inherited from another base, is an error at completion (deleted ones are fine); errors in the initializer tokens are reported where a constructor uses them
 
+// clang: Clang's wording for undeclared names.
 #include <meta>
 using namespace std::meta;
 
@@ -40,7 +41,7 @@ struct Inheriting {
 };
 
 struct BadTokens {
-  consteval { add_base(^^BadTokens, ^^B, ^^{ (undeclared_name) }); }	// expected-error {{'undeclared_name' was not declared in this scope}}
+  consteval { add_base(^^BadTokens, ^^B, ^^{ (undeclared_name) }); }	// expected-error {{use of undeclared identifier 'undeclared_name'}}
   BadTokens() { }
 };
 
@@ -52,7 +53,7 @@ struct Trailing {
 // The default initializer names a parameter: fine for a constructor that
 // has one, an error for one that has not.
 struct Param {
-  consteval { add_base(^^Param, ^^B, ^^{ (n) }); }	// expected-error {{'n' was not declared in this scope}}
+  consteval { add_base(^^Param, ^^B, ^^{ (n) }); }	// expected-error {{use of undeclared identifier 'n'}}
   Param(int n) { }
   Param(long) { }
 };

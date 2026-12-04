@@ -170,6 +170,8 @@ public:
   /// Fails the evaluation with a note even in throw mode: for limits of this
   /// implementation, which are not errors of the program.
   OptionalDiagnostic failHard(unsigned DiagID);
+  /// Adds the note \p DiagID at \p Loc to the failure just reported.
+  OptionalDiagnostic note(SourceLocation Loc, unsigned DiagID);
   /// failHard(note_meta_not_implemented) << this builtin.
   bool failNotImplemented();
   /// failHard(note_meta_unsupported_by_evaluator) << this builtin.

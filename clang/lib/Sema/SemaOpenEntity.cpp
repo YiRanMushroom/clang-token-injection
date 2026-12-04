@@ -23,6 +23,7 @@
 #include "clang/AST/DeclContextInternals.h"
 #include "clang/AST/DeclFriend.h"
 #include "clang/AST/DeclTemplate.h"
+#include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Lex/Token.h"
 #include "clang/Sema/CXXFieldCollector.h"
@@ -360,6 +361,7 @@ void SemaOpenEntity::retire(const CXXRecordDecl *RD) {
   assert(Erased && "the class was not open");
   (void)Erased;
   assert(RD->isCompleteDefinition() && "a class retires after its completion");
+  checkAddedBaseInits(RD);
   Frozen[RD] = RD->saveDefinitionData();
 }
 
@@ -544,6 +546,144 @@ bool SemaOpenEntity::addBase(OpenClass &OC, CXXBaseSpecifier *Base) {
   // Also clears IsParsingBaseSpecifiers.
   RD->recomputeDefinitionData(KeepAbstract);
   return !Invalid;
+}
+
+bool SemaOpenEntity::appendBase(OpenClass &OC, QualType Base,
+                                AccessSpecifier AS, bool Virtual,
+                                const TokenSequence *Init,
+                                const InjectionSite &Site, SourceRange Range) {
+  CXXRecordDecl *RD = OC.getClass();
+  ASTContext &C = getASTContext();
+  TypeSourceInfo *TInfo = C.getTrivialTypeSourceInfo(Base, Range.getBegin());
+  CXXBaseSpecifier *Spec = SemaRef.CheckBaseSpecifier(
+      RD, Range, Virtual, AS, TInfo, /*EllipsisLoc=*/SourceLocation());
+  if (!Spec)
+    return false;
+  bool OK = addBase(OC, Spec);
+  if (Init && !Init->empty())
+    AddedBaseInits[RD->getCanonicalDecl()].push_back(
+        {C.getCanonicalType(Base).getUnqualifiedType(), Init,
+         std::make_shared<InjectionSite>(Site), Range});
+  return OK;
+}
+
+void SemaOpenEntity::removeLastBase(
+    CXXRecordDecl *RD, const CXXRecordDecl::DefinitionDataSnapshot &Saved) {
+  assert(getOpenClass(RD) && RD->getNumBases() &&
+         "a base is removed from an open class that has one");
+  ASTContext &C = getASTContext();
+  QualType Last =
+      C.getCanonicalType((RD->bases_end() - 1)->getType()).getUnqualifiedType();
+  SmallVector<CXXBaseSpecifier *, 8> Keep;
+  for (const CXXBaseSpecifier &B :
+       llvm::make_range(RD->bases_begin(), RD->bases_end() - 1))
+    Keep.push_back(new (C) CXXBaseSpecifier(B));
+  RD->setBases(Keep.data(), Keep.size());
+  RD->restoreDefinitionData(Saved);
+  auto I = AddedBaseInits.find(RD->getCanonicalDecl());
+  if (I != AddedBaseInits.end() && !I->second.empty() &&
+      I->second.back().Base == Last)
+    I->second.pop_back();
+}
+
+bool SemaOpenEntity::addAddedBaseInitializers(
+    CXXConstructorDecl *Ctor, ArrayRef<CXXCtorInitializer *> Written,
+    SmallVectorImpl<CXXCtorInitializer *> &All) {
+  if (AddedBaseInits.empty() || !Ctor->isUserProvided())
+    return false;
+  CXXRecordDecl *RD = Ctor->getParent();
+  auto I = AddedBaseInits.find(RD->getCanonicalDecl());
+  if (I == AddedBaseInits.end())
+    return false;
+  Sema &S = SemaRef;
+  ASTContext &C = getASTContext();
+  bool Any = false;
+  for (const AddedBaseInit &A : I->second) {
+    // A constructor that names the base keeps its own initializer.
+    if (llvm::any_of(Written, [&](const CXXCtorInitializer *W) {
+          return W->isBaseInitializer() &&
+                 C.hasSameUnqualifiedType(QualType(W->getBaseClass(), 0),
+                                          A.Base);
+        }))
+      continue;
+    sema::TokenInjectionHandler *H =
+        S.TokenInjection().requireTokenInjectionHandler(A.Range.getBegin());
+    if (!H)
+      return Any;
+    // Parsed in the constructor: its members and parameters (GCC
+    // cp_parse_base_initializer), with the template-parameter frames of the
+    // site where add_base was called.
+    InjectionContext Ctx(*A.Site);
+    Ctx.Context = Ctor;
+    InjectionSite::Frame Params;
+    for (ParmVarDecl *P : Ctor->parameters())
+      if (P->getDeclName())
+        Params.Decls.push_back(P);
+    Ctx.Frames.push_back(std::move(Params));
+    InjectedResult Result;
+    SmallVector<Token, 16> Toks(A.Init->tokens());
+    if (!H->ParseInjected(InjectedPosition::MemInitializer, Toks, Ctx,
+                          Result) ||
+        Result.Expr.isInvalid() || !Result.Expr.get())
+      continue;
+    MemInitResult MI = S.BuildBaseInitializer(
+        A.Base, C.getTrivialTypeSourceInfo(A.Base, A.Range.getBegin()),
+        Result.Expr.get(), RD, /*EllipsisLoc=*/SourceLocation());
+    if (MI.isInvalid())
+      continue;
+    if (!Any)
+      All.assign(Written.begin(), Written.end());
+    Any = true;
+    All.push_back(MI.get());
+  }
+  return Any;
+}
+
+void SemaOpenEntity::checkAddedBaseInits(const CXXRecordDecl *RD) {
+  auto I = AddedBaseInits.find(RD->getCanonicalDecl());
+  if (I == AddedBaseInits.end() || RD->isInvalidDecl())
+    return;
+  Sema &S = SemaRef;
+  ASTContext &C = getASTContext();
+  // Only user-provided constructors use the initializers (GCC
+  // cp_check_added_base_inits): an implicit or defaulted default
+  // constructor, and constructors inherited from another base, would not.
+  enum { ImplicitDefault, DefaultedDefault, Inherited };
+  for (const AddedBaseInit &A : I->second) {
+    auto Report = [&](SourceLocation Loc, unsigned Kind,
+                      QualType From = QualType()) {
+      S.Diag(Loc, diag::err_ti_added_base_init_unused)
+          << Kind << RD << A.Base << (From.isNull() ? A.Base : From);
+      S.Diag(Loc, diag::note_ti_added_base_init_fix) << (Kind == Inherited);
+    };
+    bool ImplicitReported = false;
+    if (RD->needsImplicitDefaultConstructor()) {
+      Report(RD->getLocation(), ImplicitDefault);
+      ImplicitReported = true;
+    }
+    for (const CXXConstructorDecl *Ctor : RD->ctors()) {
+      if (!Ctor->isDefaultConstructor() || Ctor->isDeleted() ||
+          Ctor->isUserProvided())
+        continue;
+      if (Ctor->isImplicit()) {
+        if (!ImplicitReported)
+          Report(RD->getLocation(), ImplicitDefault);
+        ImplicitReported = true;
+      } else {
+        Report(Ctor->getLocation(), DefaultedDefault);
+      }
+    }
+    llvm::SmallPtrSet<const BaseUsingDecl *, 2> Seen;
+    for (const Decl *D : RD->decls())
+      if (const auto *Shadow = dyn_cast<ConstructorUsingShadowDecl>(D)) {
+        const CXXRecordDecl *From = Shadow->getNominatedBaseClass();
+        if (!From || !Seen.insert(Shadow->getIntroducer()).second ||
+            C.hasSameUnqualifiedType(C.getCanonicalTagType(From), A.Base))
+          continue;
+        Report(Shadow->getIntroducer()->getLocation(), Inherited,
+               C.getCanonicalTagType(From));
+      }
+  }
 }
 
 bool SemaOpenEntity::canRemoveMember(const NamedDecl *ND) {

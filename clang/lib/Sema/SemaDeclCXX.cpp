@@ -5638,6 +5638,14 @@ bool Sema::SetCtorInitializers(CXXConstructorDecl *Constructor, bool AnyErrors,
     return false;
   }
 
+  // Token injection: the initializers of the bases added by
+  // std::meta::add_base that a user-provided constructor does not name.
+  SmallVector<CXXCtorInitializer *, 8> WithAddedBases;
+  if (getLangOpts().TokenInjection &&
+      OpenEntity().addAddedBaseInitializers(Constructor, Initializers,
+                                            WithAddedBases))
+    Initializers = WithAddedBases;
+
   BaseAndFieldInfo Info(*this, Constructor, AnyErrors);
 
   // We need to build the initializer AST according to order of construction
