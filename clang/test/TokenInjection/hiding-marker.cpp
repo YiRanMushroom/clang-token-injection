@@ -6,11 +6,13 @@
 //
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -fti-splice-stress -fsyntax-only -verify %s
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -ast-dump %s 2>/dev/null | FileCheck %s --check-prefix=AST
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -emit-pch -o %t.pch %s 2>/dev/null
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -include-pch %t.pch -ast-dump-all /dev/null 2>/dev/null | FileCheck %s --check-prefix=AST
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -DAST -ast-dump %s 2>/dev/null | FileCheck %s --check-prefix=AST
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -DAST -emit-pch -o %t.pch %s 2>/dev/null
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -include-pch %t.pch -ast-dump-all -x c++ /dev/null 2>/dev/null | FileCheck %s --check-prefix=AST
 
-int new g = 1; // expected-error {{'new' can only mark a variable declared in a block scope of a function body}}
+#ifndef AST
+int new g = 1; // expected-error {{new can only mark a variable declared in a block scope of a function body}}
+#endif
 
 // AST: VarDecl {{.*}} c 'int' cinit
 // AST: TIHidingAttr {{.*}} Implicit
@@ -56,6 +58,7 @@ int static_local() {
   return s;
 }
 
+#ifndef AST
 void conflicts(int p) {
   void fn(); // expected-note {{previous definition is here}}
   int new fn = 1; // expected-error {{redefinition of 'fn' as different kind of symbol}}
@@ -65,6 +68,7 @@ void conflicts(int p) {
   int new p = p;
   (void) p;
 }
+#endif
 
 // Inner scope uses after the marked declaration find it; nothing is ambiguous.
 constexpr int lookup_after() {

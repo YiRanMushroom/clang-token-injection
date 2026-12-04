@@ -37,17 +37,18 @@ constexpr int t3(bool b) {
 static_assert(t3(true) == 1);
 static_assert(t3(false) == 6);
 
-// A class-type result: the temporary of the last expression is destroyed at
-// the end of the statement expression, and the result (a copy, returned by
-// value as in GCC) at the end of the enclosing full-expression: two
-// destructions. The locals do not destroy the result early (x == 1).
+// A class-type prvalue result initializes the result object directly (one
+// object, destroyed once at the end of the enclosing full-expression); the
+// locals do not destroy it early (x == 1). GCC agrees at run time (1011), but
+// its constant evaluator destroys the result twice (2011): a GCC bug, see
+// recon/clang/gcc-divergences.md.
 struct R { int x; int *p; constexpr ~R() { *p += 100; } };
 constexpr int t4() {
   int n = 0;
   int v = ({ D d{&n}; R{n + 1, &n}; }).x;
   return n * 10 + v;
 }
-static_assert(t4() == 2011);
+static_assert(t4() == 1011);
 
 // Order: the destructor sees the value already computed.
 constexpr int t5() {
