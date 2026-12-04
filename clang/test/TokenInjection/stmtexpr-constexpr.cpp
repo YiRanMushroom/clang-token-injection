@@ -80,3 +80,24 @@ static_assert(r5(0).b == 2 && r5(1).a == 7 && r5(1).b == 8);
 constexpr void r6(int &out, int i) { out = 1 + ({ if (i) return; 41; }); }
 constexpr int r6t(int i) { int o = 0; r6(o, i); return o; }
 static_assert(r6t(0) == 42 && r6t(1) == 0);
+
+// A return before a temporary of the enclosing full-expression is created:
+// only the temporaries created so far are destroyed, after the return value
+// is computed (the cleanups of a return are those registered when it is
+// reached in evaluation order). Values from the GCC fork.
+struct T { int *p; int x; constexpr ~T() { *p += 100; } constexpr int get() const { return x; } };
+constexpr int add(int a, int b) { return a + b; }
+constexpr int e1(int i) {
+  int n = 0;
+  int v = add(({ if (i) return n; 1; }), T{&n, 2}.get());
+  return n * 10 + v;
+}
+static_assert(e1(0) == 1003 && e1(1) == 0);
+constexpr int e2(int i) {
+  int n = 0;
+  int v = T{&n, 1}.get() + ({ if (i) return n; 1; }) + T{&n, 3}.get();
+  return n * 10 + v;
+}
+static_assert(e2(0) == 2005 && e2(1) == 0);
+constexpr int e2n(int i) { int n = 0; [&] { int v = T{&n, 1}.get() + ({ if (i) return 0; 1; }); (void)v; return 0; }(); return n; }
+static_assert(e2n(0) == 100 && e2n(1) == 100);
