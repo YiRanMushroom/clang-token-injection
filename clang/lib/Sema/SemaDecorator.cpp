@@ -375,6 +375,12 @@ Expr *SemaDecorator::nameMetafunction(Decl *D, const Decl *Metafn,
                                       SourceLocation Loc) {
   auto *ND = const_cast<NamedDecl *>(cast<NamedDecl>(Metafn));
   Sema::ContextRAII Context(S, D->getDeclContext());
+  // The name is the callee of the call that call() evaluates as a constant:
+  // naming a consteval metafunction is not an escaping reference of the
+  // enclosing context ([expr.const] immediate-escalating; otherwise "cannot
+  // take address of consteval function" when that context ends).
+  EnterExpressionEvaluationContext Eval(
+      S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
   LookupResult R(S, ND->getDeclName(), Loc, Sema::LookupOrdinaryName);
   R.addDecl(ND);
   R.resolveKind();
