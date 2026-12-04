@@ -10,9 +10,7 @@
 // constant expression or of the call of the decorator (as in
 // annotate-neg.cpp); Clang words "expected primary-expression" as "expected
 // expression" and "unexpected token in injected token sequence" as
-// "unexpected token in injected tokens". Clang rejects ^^S::S in the class S
-// (a constructor name; FIX-REFL-CTOR-NAME), so the declared-here note of S()
-// is not expected.
+// "unexpected token in injected tokens".
 #include <meta>
 
 using info = std::meta::info;
@@ -55,10 +53,10 @@ consteval decorator_result paren_init(info v) {
 }
 
 struct S {
-  S() = default;
+  S() = default;			// expected-note {{declared here}}
   void del() = delete;			// expected-note {{declared here}}
   @paren_init int m = 0;		// expected-error {{the call of the decorator is not a constant expression}} expected-note@*:* {{must begin with '=' or '{'}}
-  consteval { set_body(^^S::S, ^^{ { } }); }	// expected-error 2 {{qualified reference to 'S' is a constructor name}} expected-error {{could not evaluate consteval block}}
+  consteval { set_body(^^S::S, ^^{ { } }); }	// expected-error {{could not evaluate consteval block}} expected-note@*:* {{'set_body' can change only the declaration being decorated}}
   consteval { set_body(^^del, ^^{ { } }); }	// expected-error {{could not evaluate consteval block}} expected-note@*:* {{'set_body' can change only the declaration being decorated}}
 };
 

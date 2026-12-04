@@ -75,6 +75,11 @@ ExprResult Parser::ParseCXXReflectExpression() {
   // A reflection-name or id-expression: '^^x', '^^ns::f', '^^C', '^^T::m',
   // '^^vt<int>', '^^template X'. Revert and parse a type-id when the operand
   // continues like a type ('^^S*', '^^C<int>').
+  //
+  // The lookup of the operand does not ignore functions, so a nested-name-
+  // specifier nominating a class C followed by the injected-class-name of C
+  // names the constructors of C ([class.qual]/2): '^^S::S' reflects the
+  // constructor, or is an overload set (GCC). Unqualified, '^^S' is the class.
   if (Tok.isOneOf(tok::identifier, tok::kw_operator, tok::kw_template,
                   tok::tilde, tok::annot_template_id)) {
     TentativeParsingAction TPA(*this);
@@ -84,7 +89,7 @@ ExprResult Parser::ParseCXXReflectExpression() {
                             /*ObjectHadErrors=*/false,
                             /*EnteringContext=*/false,
                             /*AllowDestructorName=*/true,
-                            /*AllowConstructorName=*/false,
+                            /*AllowConstructorName=*/SS.isNotEmpty(),
                             /*AllowDeductionGuide=*/false, &TemplateKWLoc,
                             Name)) {
       // A following '*', '&' or '&&' is no type hint: names that denote types
