@@ -92,6 +92,14 @@ public:
   /// diagnosing if it is not a constant expression.
   bool evaluateSpliceOperand(const SpliceSpecifier *Splice,
                              ReflectionValue &Result);
+  /// Whether the non-dependent splice \p Splice, written without template
+  /// arguments, designates a function, variable or concept template, by a
+  /// tentative evaluation of its operand (no diagnostics, no effects; the
+  /// operand is evaluated again when the splice is built). As GCC does, a '<'
+  /// after such a splice in an expression starts its template argument list
+  /// although no 'template' precedes it (which is then diagnosed as missing,
+  /// a warning in -Wmissing-template-keyword).
+  bool isExpressionTemplateSplice(const SpliceSpecifier *Splice);
 
   /// A splice-expression ('[: r :]', 'template [: r :]<args>').
   /// \p AllowMemberReference: the splice is the operand of '&', so it may

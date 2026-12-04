@@ -1334,6 +1334,14 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
       return ExprError();
     [[fallthrough]];
   case tok::annot_splice:
+    // As GCC, a '<' after a splice of a function, variable or concept
+    // template starts its template argument list also without 'template'
+    // (Sema warns that the keyword is missing).
+    if (NextToken().is(tok::less) &&
+        Actions.Reflection().isExpressionTemplateSplice(
+            getSpliceAnnotation(Tok)) &&
+        ParseSpliceSpecifier(/*TryParseSpecialization=*/true))
+      return ExprError();
     if (NextToken().is(tok::coloncolon)) {
       // '[: r :]::': a qualified-id (or a type, for a functional cast).
       if (TryAnnotateTypeOrScopeToken())

@@ -25,6 +25,7 @@
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaOpenEntity.h"
+#include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include <optional>
 
@@ -707,19 +708,26 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
         R.isTemplate() ? R.castAsTemplate().getAsTemplateDecl() : nullptr;
 
     if (R.isType() && Next != tok::coloncolon) {
-      // typename [: r :], as the type itself.
-      QualType T = R.castAsType();
+      // typename [: r :], built as the parser builds it: a
+      // ReflectionSpliceType with the splice's source information, so that a
+      // type that is not a type name (a pointer, a reference, an array) is
+      // one type specifier like any other.
       if (Prev == tok::kw_typename)
         Out.pop_back();
-      Token Type;
-      Type.startToken();
-      Type.setKind(tok::annot_typename);
-      Type.setLocation(Loc);
-      Type.setAnnotationEndLoc(Loc);
-      Type.setAnnotationValue(
-          S.CreateParsedType(T, S.Context.getTrivialTypeSourceInfo(T, Loc))
-              .getAsOpaquePtr());
-      Out.push_back(Type);
+      TypeResult Type = TypeError();
+      if (SpliceSpecifier *Splice = S.Reflection().BuildSpliceSpecifier(
+              Loc, static_cast<Expr *>(Entity.getAnnotationValue()), Loc,
+              /*TemplateArgs=*/nullptr))
+        Type = S.Reflection().ActOnReflectionSpliceType(
+            /*TypenameKWLoc=*/SourceLocation(), Splice);
+      Token TypeTok;
+      TypeTok.startToken();
+      TypeTok.setKind(tok::annot_typename);
+      TypeTok.setLocation(Loc);
+      TypeTok.setAnnotationEndLoc(Loc);
+      TypeTok.setAnnotationValue(
+          Type.isUsable() ? Type.get().getAsOpaquePtr() : nullptr);
+      Out.push_back(TypeTok);
       continue;
     }
 

@@ -140,6 +140,13 @@ ExprResult Parser::ParseCXXMemberSpliceExpr(Expr *Base, SourceLocation OpLoc,
       ParseSpliceSpecifier(/*TryParseSpecialization=*/TemplateKWLoc.isValid()))
     return ExprError();
   assert(Tok.is(tok::annot_splice) && "expected a splice");
+  // As in a splice-expression (ParseCastExpression): a '<' after a splice of
+  // a member function or variable template starts its template arguments.
+  if (TemplateKWLoc.isInvalid() && NextToken().is(tok::less) &&
+      Actions.Reflection().isExpressionTemplateSplice(
+          getSpliceAnnotation(Tok)) &&
+      ParseSpliceSpecifier(/*TryParseSpecialization=*/true))
+    return ExprError();
   SpliceSpecifier *Splice = getSpliceAnnotation(Tok);
   ConsumeAnnotationToken();
   if (!Splice || !Base)
