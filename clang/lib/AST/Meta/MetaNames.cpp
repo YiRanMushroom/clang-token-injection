@@ -289,35 +289,25 @@ static void printBindings(raw_ostream &OS, const TemplateParameterList *Params,
   }
 }
 
-/// The signature of a function or function template \p D in the form GCC's
-/// %D writes it (GCC is the behavioural reference; no GCC code):
-///   [static |virtual ][constexpr |consteval ]R S<X>::f(P...)[ cv][ ref]
-///   [ requires E][ [with T = A; X = B]]
-/// The declaration printed is the uninstantiated pattern, so parameters,
-/// return type and enclosing class templates are written in terms of the
-/// template parameters; the bindings of a specialization follow in brackets,
-/// the function's own first, then the enclosing classes, innermost first.
+/// The signature of a function or function template \p D, in the shape of
+/// GCC's %D (no GCC code):
+///   [static |virtual ][constexpr |consteval ]R S<int>::f(P...)[ cv][ ref]
+///   [ requires E][ [with T = A]]
+/// The function is written as it is in its class: a member of a class
+/// template specialization in that specialization (C<int>::f(int)). A
+/// specialization of a function template is written as its template, with
+/// the template's own arguments in brackets (T f(T) [with T = int]). GCC
+/// writes members of specializations in the class template with all
+/// bindings (X C<X>::f(X) [with X = int]); Clang does not (user's choice).
 static void printFunctionSignature(raw_ostream &OS, const Decl *D,
                                    const PrintingPolicy &Policy) {
-  // The reflected function (a member of a class template specialization
-  // carries that specialization's bindings) and the declaration printed: the
-  // pattern of a function or member function instantiated from one, but a
-  // function template itself as declared, so a member template of a class
-  // template specialization is written in that specialization, C<int>::f
-  // (user's choice; GCC writes C<X>::f [with X = int]).
-  const FunctionDecl *FD;
-  const FunctionDecl *Pattern;
   if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
     D = FTD->getTemplatedDecl();
-  FD = Pattern = cast<FunctionDecl>(D);
-  if (!FD->getDescribedFunctionTemplate()) {
-    while (const FunctionDecl *From = Pattern->getTemplateInstantiationPattern(
-               /*ForDefinition=*/false)) {
-      if (From == Pattern)
-        break;
-      Pattern = From;
-    }
-  }
+  const auto *FD = cast<FunctionDecl>(D);
+  // The declaration printed.
+  const FunctionDecl *Pattern = FD;
+  if (const FunctionTemplateDecl *Primary = FD->getPrimaryTemplate())
+    Pattern = Primary->getTemplatedDecl();
 
   if (const auto *MD = dyn_cast<CXXMethodDecl>(FD)) {
     if (MD->isStatic())
@@ -372,22 +362,6 @@ static void printFunctionSignature(raw_ostream &OS, const Decl *D,
           FD->getTemplateSpecializationInfo())
     printBindings(WOut, FSI->getTemplate()->getTemplateParameters(),
                   *FSI->TemplateArguments, Policy);
-  for (const DeclContext *DC = FD->getDeclContext(); DC; DC = DC->getParent()) {
-    const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(DC);
-    // A specialization written with its arguments binds nothing visible.
-    if (!Spec || Spec->isExplicitSpecialization() ||
-        Spec->Encloses(Pattern->getDeclContext()))
-      continue;
-    auto From = Spec->getSpecializedTemplateOrPartial();
-    if (const auto *Partial =
-            dyn_cast<ClassTemplatePartialSpecializationDecl *>(From))
-      printBindings(WOut, Partial->getTemplateParameters(),
-                    Spec->getTemplateInstantiationArgs(), Policy);
-    else
-      printBindings(WOut,
-                    cast<ClassTemplateDecl *>(From)->getTemplateParameters(),
-                    Spec->getTemplateArgs(), Policy);
-  }
   if (!With.empty()) {
     With.resize(With.size() - 2);
     OS << " [with " << With << ']';
