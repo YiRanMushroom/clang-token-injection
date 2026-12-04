@@ -839,6 +839,38 @@ bool SemaDecorator::isOpen(const Decl *D) const {
   return false;
 }
 
+bool SemaDecorator::setBody(const FunctionDecl *FD,
+                            const TokenSequence *Tokens, SourceLocation Site,
+                            SetBody &Old) {
+  const FunctionDecl *Canon = FD->getCanonicalDecl();
+  const Decl *Owner = Canon;
+  if (const FunctionTemplateDecl *FTD = FD->getDescribedFunctionTemplate())
+    Owner = FTD->getCanonicalDecl();
+  if (!llvm::is_contained(Running, Canon) &&
+      !llvm::is_contained(Running, Owner))
+    return false;
+  if (!isOpen(FD))
+    return false;
+  auto It = Bodies.find(Canon);
+  Old = It == Bodies.end() ? SetBody() : It->second;
+  Bodies[Canon] = SetBody{Tokens, Site};
+  return true;
+}
+
+void SemaDecorator::restoreBody(const FunctionDecl *FD, SetBody Old) {
+  const FunctionDecl *Canon = FD->getCanonicalDecl();
+  if (Old.Tokens)
+    Bodies[Canon] = Old;
+  else
+    Bodies.erase(Canon);
+}
+
+const SemaDecorator::SetBody *
+SemaDecorator::getSetBody(const FunctionDecl *FD) const {
+  auto It = Bodies.find(FD->getCanonicalDecl());
+  return It == Bodies.end() ? nullptr : &It->second;
+}
+
 bool SemaDecorator::generatedDepthOk(const TokenSequence *Seq,
                                      SourceLocation Site) {
   unsigned Max = S.getLangOpts().InjectionDepth;

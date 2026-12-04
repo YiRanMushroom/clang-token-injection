@@ -366,6 +366,15 @@ private:
     return true;
   }
 
+  /// The body std::meta::set_body gave to \p FD (empty for none): it is the
+  /// body of \p FD from then on.
+  ArrayRef<Token> setBodyOf(const FunctionDecl *FD) const {
+    if (MetaSema *MS = Ctx.getMetaSema())
+      if (const TokenSequence *B = MS->getSetBody(FD))
+        return B->tokens();
+    return {};
+  }
+
   /// The function \p R reflects (the templated declaration of a function
   /// template), or null.
   static const FunctionDecl *getFunction(ReflectionValue R) {
@@ -559,7 +568,7 @@ bool TokenReflections::evaluate(int64_t Op, ArrayRef<MetaArg> Args,
     const FunctionDecl *FD = getFunction(R);
     if (!FD)
       return failKind(Expected::Function);
-    if (functionBody(FD).empty())
+    if (setBodyOf(FD).empty() && functionBody(FD).empty())
       return failMissing(Missing::Body);
     Result = APValue(ReflectionValue::makeFunctionBody(FD));
     return true;
@@ -567,7 +576,9 @@ bool TokenReflections::evaluate(int64_t Op, ArrayRef<MetaArg> Args,
   case 3: { // body_tokens_of
     if (!R.isFunctionBody())
       return failKind(Expected::FunctionBody);
-    ArrayRef<Token> FB = functionBody(getBodyFunction(R));
+    ArrayRef<Token> FB = setBodyOf(getBodyFunction(R));
+    if (FB.empty())
+      FB = functionBody(getBodyFunction(R));
     if (FB.empty())
       return failMissing(Missing::Body);
     SmallVector<Token, 64> Toks;

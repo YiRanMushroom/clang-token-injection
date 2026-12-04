@@ -25,6 +25,7 @@
 namespace clang {
 class ConstevalBlockDecl;
 class CXX26AnnotationAttr;
+class FunctionDecl;
 class Decl;
 class Sema;
 class TokenSequence;
@@ -118,6 +119,8 @@ public:
   bool annotate(Decl *Entity, ReflectionValue Value, bool AllowDuplicates,
                 SourceRange Site) override;
   void removeAnnotation(CXX26AnnotationAttr *A) override;
+  bool setBody(const FunctionDecl *FD, const TokenSequence *Body,
+               SourceRange Site) override;
   AddBaseResult addBase(CXXRecordDecl *RD, QualType Base,
                         AccessSpecifier Access, bool Virtual,
                         const TokenSequence *Init, SourceRange Site,

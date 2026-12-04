@@ -17,6 +17,8 @@
 
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
+#include "clang/AST/TokenRecorder.h"
+#include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
 #include "clang/Parse/TokenInjectionParser.h"
@@ -378,7 +380,8 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
 }
 
 void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
-                                                Decl *Entity) {
+                                                Decl *Entity,
+                                                bool RecordTokens) {
   D.Taken = Entity;
   if (D.Decorators.empty() || Entity->isInvalidDecl())
     return;
@@ -395,7 +398,8 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
         << "after a template-head or in a templated entity";
     return;
   }
-  recordDeclarationTokens(D, Owner);
+  if (RecordTokens)
+    recordDeclarationTokens(D, Owner);
   SemaDecorator::RunContext Ctx;
   SD.run(Owner, Ctx);
 }
@@ -428,11 +432,54 @@ void TokenInjectionParser::recordDeclarationTokens(
 // Hooks
 //===----------------------------------------------------------------------===//
 
-void TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl) {
+bool TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl,
+                                               CachedTokens &Body) {
   DecoratedDeclaration *D = PendingDecorated;
   if (!D || D->Taken || !FnDecl)
-    return;
-  takeAndRunDecorators(*D, FnDecl);
+    return false;
+  if (D->Decorators.empty() || FnDecl->isInvalidDecl()) {
+    takeAndRunDecorators(*D, FnDecl);
+    return false;
+  }
+  // The written body, cached as for a member function defined in its class:
+  // the decorators read it (function_body_of) and may replace it.
+  // The declaration as written ends before the body.
+  recordDeclarationTokens(*D, FnDecl);
+  bool Try = P.Tok.is(tok::kw_try);
+  SourceLocation First = P.Tok.getLocation();
+  if (P.ConsumeAndStoreFunctionPrologue(Body)) {
+    // The error is reported; the decorators run, the body is dropped.
+    takeAndRunDecorators(*D, FnDecl, /*RecordTokens=*/false);
+    Body.clear();
+    P.SkipMalformedDecl();
+    return false;
+  }
+  P.ConsumeAndStoreUntil(tok::r_brace, Body, /*StopAtSemi=*/false);
+  if (Try)
+    while (P.Tok.is(tok::kw_catch)) {
+      P.ConsumeAndStoreUntil(tok::l_brace, Body, /*StopAtSemi=*/false);
+      P.ConsumeAndStoreUntil(tok::r_brace, Body, /*StopAtSemi=*/false);
+    }
+  FunctionDecl *FD = FnDecl->getAsFunction();
+  if (FD)
+    onTokensOf(TokenRecorder::Part::FunctionBody, FD, First);
+  takeAndRunDecorators(*D, FnDecl, /*RecordTokens=*/false);
+  if (FD)
+    takeSetBody(FD, Body);
+  return !Body.empty();
+}
+
+bool TokenInjectionParser::takeSetBody(const FunctionDecl *FD,
+                                       CachedTokens &Body) {
+  const SemaDecorator::SetBody *B =
+      P.Actions.TokenInjection().decorators().getSetBody(FD);
+  if (!B)
+    return false;
+  SmallVector<Token, 32> Toks(B->Tokens->tokens());
+  P.PP.relocateInjectedTokens(Toks, SourceRange(B->Site),
+                              SrcMgr::ExpansionKind::Injection);
+  Body.assign(Toks.begin(), Toks.end());
+  return true;
 }
 
 void TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {

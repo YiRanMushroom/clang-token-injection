@@ -113,6 +113,7 @@ public:
   // T7: token reflections (SemaMetaTokens.cpp).
   const TokenRecorder *getTokenRecorder() override;
   bool isOpenEntity(const Decl *D) override;
+  const TokenSequence *getSetBody(const FunctionDecl *FD) override;
   const TokenRecorder *getTranslationUnitTokens() override;
 
   // NAT-INVOKE (SemaMetaInvoke.cpp).
