@@ -552,7 +552,8 @@ void TokenInjectionParser::logInjectedTokens(ArrayRef<Token> Toks) {
   InjectedLog.push_back({SmallVector<Token, 0>(Toks.begin(), Toks.end()), {}});
   for (unsigned I = 0, N = Toks.size(); I != N; ++I)
     if (Toks[I].getLocation().isValid())
-      InjectedTokenIndex[Toks[I].getLocation().getRawEncoding()] = {Entry, I};
+      InjectedTokenIndex[Toks[I].getLocation().getRawEncoding()].push_back(
+          {Entry, I});
 }
 
 bool TokenInjectionParser::getReceiverTokens(
@@ -560,15 +561,22 @@ bool TokenInjectionParser::getReceiverTokens(
     SmallVectorImpl<Token> &Out) const {
   const TokenRecorder *Rec = P.Actions.TokenInjection().getTokenRecorder();
   constexpr unsigned Source = ~0u;
-  // The layer of a token and its index there. A token of an expansion that
-  // kept its location (an argument of the call) is in the expansion: the
-  // parser reads the copy, not the argument it consumed.
-  auto Locate = [&](SourceLocation L, unsigned &Entry, size_t &Index) {
+  // The layer of a token and its index there, in the latest layer before
+  // the entry \p Before. A token of an expansion that kept its location (an
+  // argument of the call) is in the expansion, where the parser reads the
+  // copy, and in the layer the call was in, where the stream goes on after
+  // the expansion.
+  auto Locate = [&](SourceLocation L, unsigned Before, unsigned &Entry,
+                    size_t &Index) {
     auto It = InjectedTokenIndex.find(L.getRawEncoding());
     if (It != InjectedTokenIndex.end()) {
-      Entry = It->second.first;
-      Index = It->second.second;
-      return true;
+      for (const auto &[E, I] : llvm::reverse(It->second)) {
+        if (E < Before) {
+          Entry = E;
+          Index = I;
+          return true;
+        }
+      }
     }
     if (!Rec)
       return false;
@@ -581,7 +589,7 @@ bool TokenInjectionParser::getReceiverTokens(
   };
   unsigned Entry;
   size_t Index;
-  if (!Locate(Start, Entry, Index))
+  if (!Locate(Start, Source, Entry, Index))
     return false;
   // Each step leaves an expansion for the layer it was spliced into.
   for (unsigned Steps = 0, MaxSteps = InjectedLog.size() + 1;
@@ -597,7 +605,7 @@ bool TokenInjectionParser::getReceiverTokens(
     if (Entry == Source)
       return false;
     SourceLocation End = InjectedLog[Entry].ReplacedEnd;
-    if (End.isInvalid() || !Locate(End, Entry, Index))
+    if (End.isInvalid() || !Locate(End, Entry, Entry, Index))
       return false;
     ++Index;
   }
