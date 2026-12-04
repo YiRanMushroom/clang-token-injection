@@ -24,6 +24,7 @@
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/ExprConcepts.h"
 #include "clang/AST/MetaSema.h"
 #include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TokenInjectionSema.h"
@@ -706,19 +707,27 @@ class NativeInvoker {
   // reflect_constant_string for a string. As the GCC implementation.
   //===--------------------------------------------------------------------===//
 
-  /// A class with the members to_wire, from_wire and wire_check.
+  /// A wire type: a class that satisfies std::meta::__wire_type (<meta>),
+  /// through its own members or a specialization of std::meta::wire_traits
+  /// (which <gtl/wire> makes from gtl::wire<T>). The concept is the one
+  /// definition, so that the compiler converts exactly the types that
+  /// __wire_encode and __wire_decode accept.
   bool isWireType(QualType T) {
     T = T.getNonReferenceType().getUnqualifiedType();
-    CXXRecordDecl *RD = T->getAsCXXRecordDecl();
-    if (!RD || !MS.requireCompleteType(Loc, T) || !(RD = RD->getDefinition()))
+    if (!T->getAsCXXRecordDecl() || T->isDependentType())
       return false;
-    for (const char *N : {"to_wire", "from_wire", "wire_check"}) {
-      SmallVector<NamedDecl *, 2> Found;
-      if (!MS.lookupQualified(RD, DeclarationName(&C.Idents.get(N)), Found) ||
-          Found.empty())
-        return false;
-    }
-    return true;
+    SmallVector<NamedDecl *, 1> Found;
+    std::string Why;
+    if (!lookupPath("std::meta::__wire_type", Found, Why))
+      return false;
+    for (NamedDecl *D : Found)
+      if (auto *CD = dyn_cast<ConceptDecl>(D->getUnderlyingDecl())) {
+        TemplateArgument TArgs[] = {TemplateArgument(T)};
+        const auto *CSE = dyn_cast_or_null<ConceptSpecializationExpr>(
+            MS.substitute(CD, TArgs, Loc));
+        return CSE && CSE->isSatisfied();
+      }
+    return false;
   }
 
   /// The type of parameter \p I in every candidate of \p Callees that has

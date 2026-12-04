@@ -54,10 +54,11 @@ constexpr auto v8 = native_call (^^t1, ^^{ a \(x) }); // expected-error {{must b
 tin_result w1 (const char *);
 constexpr auto w = native_call (^^w1, ^^{ }); // expected-error {{no native macro library is loaded}}
 
-// The C header: the layout of std::meta::native_result, version 3 (the
-// members of version 2 where they were, invoke_info appended).
+// The C header: the layout of std::meta::native_result, version 4 (the
+// members of version 2 where they were, invoke_info appended; version 4
+// changes the wire format only).
 static_assert (sizeof (tin_result) == sizeof (std::meta::native_result));
-static_assert (TIN_API_VERSION == 3);
+static_assert (TIN_API_VERSION == 4);
 static_assert (offsetof (tin_api, invoke_info)
 	       == offsetof (tin_api, depend_on_file) + sizeof (void *));
 static_assert (offsetof (tin_api, invoke) == 2 * 4 + 27 * sizeof (void *));

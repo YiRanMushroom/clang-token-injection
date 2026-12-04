@@ -1,0 +1,210 @@
+//===--- gtl/detail/native_consteval - Native consteval entries -*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+// The gtl support library: project-written, shared verbatim with the GCC
+// fork (contrib/token-injection/include/gtl/); everything below this header
+// is identical there.
+//
+//===----------------------------------------------------------------------===//
+
+// gtl/detail/native_consteval: the native entries of consteval functions
+// (TIN_CONSTEVAL, @native_consteval_implementation); part of <gtl/native>.
+
+#ifndef GTL_DETAIL_NATIVE_CONSTEVAL
+#define GTL_DETAIL_NATIVE_CONSTEVAL
+
+#include "../native"
+#include "../wire"
+
+#include <exception>
+#include <string>
+#include <vector>
+
+namespace gtl::native {
+
+// ---------------------------------------------------------------------------
+// Native consteval functions (<gtl/native_eval>, <gtl/native.h>): the entry
+// gtl_consteval__<parts> of a qualified name dispatches on the signature
+// check value to one of its implementations.
+
+namespace detail {
+
+/// One implementation of a native consteval function.
+struct consteval_overload
+{
+  unsigned long long check;     // gtl::native::wire::signature_check<R, P...>
+  std::string (*signature) ();  // its text, for messages
+  void (*call) (const token_sequence &in, token_sequence &out);
+};
+
+template <class T>
+using plain_t = std::remove_cv_t<std::remove_reference_t<T>>;
+
+// The reflection of the type T of a result value token.
+template <class T>
+info
+result_type ()
+{
+  return reflect_value_type<T> ();
+}
+
+template <class R, class... P, std::size_t... I>
+void
+consteval_call (R (*f) (P...), const token_sequence &in, token_sequence &out,
+                std::index_sequence<I...>)
+{
+  R r = f (value_of<plain_t<P>> (in[2 + I])...);
+  append_value (out, result_type<plain_t<R>> (), r);
+}
+
+template <auto F, class TArgs = wire::targs<>> struct consteval_impl;
+template <class R, class... P, R (*F) (P...), class TArgs>
+struct consteval_impl<F, TArgs>
+{
+  using sig = wire::template_signature<TArgs, plain_t<R>, plain_t<P>...>;
+  static_assert (!std::is_void_v<R>,
+                 "a native consteval function returns a value");
+  static_assert ((wire::is_value_type_v<R> && ... && wire::is_value_type_v<P>),
+                 "the parameters and the result of a native consteval "
+                 "function are arithmetic types or wire types");
+  static std::string signature ()
+  { return sig::text (); }
+  static void call (const token_sequence &in, token_sequence &out)
+  {
+    if (in.size () != 2 + sizeof... (P))
+      throw exception ("expected " + std::to_string (sizeof... (P))
+                       + " arguments, received "
+                       + std::to_string (in.size () - 2));
+    consteval_call (F, in, out, std::index_sequence_for<P...> ());
+  }
+  static consteval_overload get ()
+  {
+    return { sig::check (), &signature, &call };
+  }
+};
+
+/// The implementation F (a function, or a pointer to one); TARGS: the
+/// template arguments of F, a specialization of a function template.
+template <auto F, class TArgs = wire::targs<>>
+inline consteval_overload
+consteval_overload_of ()
+{ return consteval_impl<F, TArgs>::get (); }
+
+/// "double(int)" for QNAME geo::f: "double geo::f(int)".
+inline std::string
+consteval_signature (const std::string &qname, const std::string &sig)
+{
+  std::size_t p = sig.find_first_of ("<(");
+  if (p == std::string::npos)
+    return qname + sig;
+  return sig.substr (0, p) + " " + qname + sig.substr (p);
+}
+
+/// The body of an entry: call the overload of QNAME among OS (N of them)
+/// whose signature check value is the one the call passed.
+inline tin_result
+consteval_dispatch (const char *qname, const consteval_overload *os,
+                    std::size_t n, const tin_api *api, tin_seq args,
+                    tin_seq *result)
+{
+  return run<4> (api, args, result, [&] (token_sequence in) {
+    std::string q = qname;
+    if (in.size () < 2)
+      throw exception (q + ": the call passed no signature check value");
+    unsigned long long sig = value_of<unsigned long long> (in[0]);
+    std::string caller (in[1].spelling ().value_or ("\"?\""));
+    if (caller.size () >= 2 && caller.front () == '"')
+      caller = caller.substr (1, caller.size () - 2);
+    token_sequence out;
+    for (std::size_t i = 0; i < n; ++i)
+      if (os[i].check == sig)
+        {
+          try
+            {
+              os[i].call (in, out);
+            }
+          catch (const std::exception &e)
+            {
+              throw exception (q + ": " + e.what ());
+            }
+          return out;
+        }
+    std::string have;
+    for (std::size_t i = 0; i < n; ++i)
+      have += (i ? ", " : "") + consteval_signature (q, os[i].signature ());
+    throw exception (q + ": the native library has no implementation with "
+                     "the signature " + consteval_signature (q, caller)
+                     + "; it has "
+                     + (have.empty () ? std::string ("none") : have));
+  });
+}
+
+/// The implementations of one entry gathered across translation units
+/// (@native_consteval_implementation): Entry is the entry function.
+template <auto Entry>
+struct consteval_registry
+{
+  static std::vector<consteval_overload> &list ()
+  {
+    static std::vector<consteval_overload> v;
+    return v;
+  }
+  static bool add (consteval_overload o)
+  {
+    list ().push_back (o);
+    return true;
+  }
+  static tin_result dispatch (const char *qname, const tin_api *api,
+                              tin_seq args, tin_seq *result)
+  {
+    return consteval_dispatch (qname, list ().data (), list ().size (), api,
+                               args, result);
+  }
+};
+
+/// A specialization F (template arguments TARGS) of a function template
+/// with @native_consteval_implementation: the body of the template
+/// odr-uses done, so each instantiation (an explicit instantiation
+/// definition, typically) registers itself with the entry Entry when the
+/// library is loaded.
+template <auto Entry, auto F, class TArgs>
+struct instantiation_reg
+{
+  static inline const bool done
+    = consteval_registry<Entry>::add (consteval_overload_of<F, TArgs> ());
+};
+
+/// The entry of the implementations Fs... (TIN_CONSTEVAL).
+template <auto... Fs>
+tin_result
+consteval_dispatch_of (const char *qname, const tin_api *api, tin_seq args,
+                       tin_seq *result)
+{
+  static const consteval_overload os[] = { consteval_overload_of<Fs> ()... };
+  return consteval_dispatch (qname, os, sizeof... (Fs), api, args, result);
+}
+
+} // namespace detail
+} // namespace gtl::native
+
+/// TIN_CONSTEVAL ((ns, name), impl...): the native entry of the consteval
+/// function ns::name declared at compile time with @native_consteval, for
+/// native code built by any C++17 compiler.  impl... are ordinary functions
+/// R impl (P...) with arithmetic or wire parameter and result types (the
+/// overloads of ns::name; up to 16): a call goes to the one with its
+/// signature.  The qualified name is written as parenthesized parts, as for
+/// TIN_WIRE.  At namespace scope, once per qualified name in the library.
+#define TIN_CONSTEVAL(QN, ...)                                              \
+  extern "C" TIN_EXPORT tin_result TIN_QN_SYM (QN) (                        \
+    const tin_api *gtl_api, tin_seq gtl_args, tin_seq *gtl_result)          \
+  {                                                                         \
+    return ::gtl::native::detail::consteval_dispatch_of<__VA_ARGS__> (      \
+      TIN_QN_STR (QN), gtl_api, gtl_args, gtl_result);                      \
+  }
+
+
+
+#endif // GTL_DETAIL_NATIVE_CONSTEVAL

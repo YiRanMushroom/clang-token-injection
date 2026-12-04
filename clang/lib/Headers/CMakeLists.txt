@@ -353,10 +353,13 @@ set(gtl_files
   gtl/map
   gtl/native
   gtl/native.h
+  gtl/native_eval
   gtl/wire
 )
 set(gtl_detail_files
   gtl/detail/hash
+  gtl/detail/native_consteval
+  gtl/detail/wire_access
 )
 
 set(files

@@ -78,6 +78,7 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       return true;
     case 11:
     case 12:
+    case 16:
       Shapes.assign({S::Sequence});
       return true;
     case 14: // s, kind, message pieces...

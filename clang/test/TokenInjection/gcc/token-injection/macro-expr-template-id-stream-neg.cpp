@@ -44,11 +44,16 @@ auto e5 = xs.map<int>!{ v => v };                       // template arguments on
 auto ok = xs.map!{ v => v + 1 }.collect<std::list>!{};
 }
 
-// expected-error-re@-8 {{uncaught exception of type 'std::meta::exception'; 'what{{..}}': 'lambda!{{.}}}}
-// expected-note@-8 {{in expansion of macro 'map'}}
-// expected-error-re@-20 {{uncaught exception of type 'std::meta::exception'; 'what{{..}}': 'lambda!{{.}}}}
-// expected-note-re@-21 {{in expansion of macro {{.}}lambda{{.}}}}
-// expected-error-re@-10 {{no matching function for call to 'collect<int>{{.}}std::vector<int>{{..}}'}}
-// expected-error-re@-11 {{type{{.}}value mismatch at argument 1 in template parameter list for 'temp}}
-// expected-error-re@-11 {{no matching function for call to 'collect{{.}}std::vector<int>{{..}}'}}
-// expected-error-re@-11 {{expected '{{.}}' after template-argument-list}}
+// clang: Clang's wording: the failed evaluation is the error, the exception
+// a note (also for the call inside map's expansion, reported at the call of
+// map); one error for collect<int>, the reasons are notes.
+// expected-error@39 {{expansion of macro 'lambda' is not a constant expression}}
+// expected-note@26 2 {{uncaught exception of type 'std::meta::exception': 'lambda!{ params => body }: no '=>' found'}}
+// expected-error@40 {{expansion of macro 'lambda' is not a constant expression}}
+// expected-note@40 {{in expansion of macro 'map'}}
+// expected-error@41 {{no expression macro 'collect' matches the arguments}}
+// expected-note@36 {{candidate template ignored: template argument for template template parameter must be a class template or type alias template for template parameter 'C'}}
+// expected-error@42 {{no expression macro 'collect' matches the arguments}}
+// expected-note@36 {{candidate template ignored: couldn't infer template argument 'C'}}
+// expected-error@43 {{'map' does not name a template but is followed by template arguments}}
+// expected-note@28 {{non-template declaration found by name lookup}}

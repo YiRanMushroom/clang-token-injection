@@ -120,9 +120,9 @@ int e2 = cast_to!(1);                           // T cannot be deduced
 int e3 = add<1, 2>!(1);                         // too many template arguments
 int e4 = nothing<int>!(1);                      // not declared
 
-// expected-error@-20 {{the expression macros named 'minus' are declared with 'this'}}
-// expected-error-re@-6 {{expected '{{.}}' after template-argument-list}}
-// expected-error-re@-6 {{no matching function for call to 'cast_to{{.}}int{{.}}'}}
-// expected-error-re@-6 {{no matching function for call to 'add<1, 2>{{.}}int{{.}}'}}
-// expected-error-re@-7 {{wrong number of template arguments {{.}}2, should be 1{{.}}}}
-// expected-error@-7 {{macro 'nothing' has not been declared}}
+// clang: Clang's wording; one error for add<1, 2>, the reason is a note.
+// expected-error@103 {{'minus!' declares only macros called with a receiver: write 'obj.minus!(...)'}}
+// expected-error@118 {{'raw' does not name a template but is followed by template arguments}}
+// expected-error@119 {{no expression macro 'cast_to' matches the arguments}}
+// expected-error@120 {{no expression macro 'add' matches the arguments}}
+// expected-error@121 {{use of undeclared identifier 'nothing'}}

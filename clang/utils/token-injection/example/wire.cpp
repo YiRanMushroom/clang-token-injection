@@ -50,15 +50,16 @@ constexpr bool contains(sv S, sv Part) { return S.find(Part) != sv::npos; }
 static_assert(contains(e_check_in, "invoke_info: geo3::take_skew: wire: "
                                    "geo3::skew: check value ") &&
               contains(e_check_in, " does not match ") &&
-              contains(e_check_in, "(the members differ)"));
-static_assert(contains(e_check_out, "wire: skew: check value ") &&
-              contains(e_check_out, "(the members differ)"));
+              contains(e_check_in, "(the element types differ)"));
+static_assert(contains(e_check_out, "wire: geo3::skew: check value ") &&
+              contains(e_check_out, "(the element types differ)"));
 static_assert(sv(e_count_in) ==
-              "invoke_info: geo3::take_few: wire: geo3::few: 3 elements "
-              "expected (the check value and 2 members), 2 received");
+              "invoke_info: geo3::take_few: wire: geo3::few: 4 elements "
+              "expected (the check value, the name and 2 members), 3 "
+              "received");
 static_assert(sv(e_count_out) ==
-              "wire: few: 2 elements expected (the check value and 1 "
-              "members), 3 received");
+              "wire: few: 3 elements expected (the check value, the name "
+              "and 1 members), 4 received");
 static_assert(sv(e_kind_in) ==
               "invoke_info: geo3::take_kinded: wire: geo3::kinded: "
               "element 1: a signed integer expected, a string received");
@@ -68,9 +69,9 @@ static_assert(sv(e_kind_out) ==
 static_assert(contains(e_append, "seq_append_value: wire: geo3::skew: "
                                  "check value "));
 static_assert(sv(e_other_type) ==
-              "invoke_info: geo3::count_tags: wire: geo3::shape: 10 "
-              "elements expected (the check value and 9 members), 2 "
-              "received");
+              "invoke_info: geo3::count_tags: wire: geo3::shape: the "
+              "other side sent few, a different entity (the qualified "
+              "names differ)");
 static_assert(sv(e_not_wire) ==
               "invoke_info: geo3::twice: argument 1: a list needs a "
               "parameter of a wire type (with to_wire, from_wire and "

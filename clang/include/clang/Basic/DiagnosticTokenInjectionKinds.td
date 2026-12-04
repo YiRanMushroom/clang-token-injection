@@ -212,7 +212,7 @@ def err_native_no_library : Error<
 def err_native_symbol_not_found : Error<
   "%0: %1 (symbol '%2') is not defined in %select{the native macro libraries "
   "required by 'std::meta::require_native_library' or imported modules|"
-  "a library given with '-fnative-macro-lib='}3">;
+  "a library given with '-fnative-macro-lib=' (%4)}3">;
 def err_native_library_module_not_found : Error<
   "module '%0' requires the native macro library '%1' ('%2'), which was not "
   "found">;
@@ -289,8 +289,8 @@ def err_ti_macro_expr_ambiguous : Error<
 def err_ti_macro_expr_bad_arguments : Error<
   "the arguments of expression macro %0 are not expressions">;
 def err_ti_macro_expr_dependent : Error<
-  "the call of expression macro %0 depends on a template parameter; such "
-  "calls are not implemented yet">;
+  "the call of %select{expression|raw-token}1 macro %0 depends on a template "
+  "parameter; such calls are not implemented yet">;
 def err_ti_macro_reflect_ambiguous : Error<
   "%0 has more than one declaration; its reflection is ambiguous">;
 // Token sequence variables name! (T2-BRACKETLESS).

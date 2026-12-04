@@ -210,12 +210,29 @@ public:
   /// resolution (with the object as the first argument of a receiver call;
   /// nothing is converted or evaluated), and its implementation is called
   /// with the same token sequences; the expansion is then one expression.
+  ///
+  /// \p TemplateArgs (null if none) are the explicit template arguments of
+  /// name<args>!(...) (T2-TMPLNAME, GCC M8): the call is then an expression
+  /// macro call whose overload resolution takes them, or, if the name
+  /// denotes raw-token macro templates and no expression macros, a call of
+  /// the specialization they name (every template argument given; no
+  /// deduction).
   MacroExpansion ActOnMacroCall(Scope *S, CXXScopeSpec &SS,
                                 IdentifierInfo *Name, SourceLocation NameLoc,
+                                const TemplateArgumentListInfo *TemplateArgs,
                                 const MacroReceiver *Receiver,
                                 ArrayRef<Token> Args, bool Bracketless,
                                 SourceRange Site,
                                 MacroArgumentParser ParseArguments);
+
+  /// Whether the unqualified name \p Name at \p NameLoc, followed by
+  /// '<' ... '>' '!', can start a macro call with template arguments in the
+  /// scope \p S (GCC cp_macro_name_bang): not if ordinary lookup finds a
+  /// variable, a parameter, a data member, an enumerator or a non-type
+  /// template parameter, for which a < b > !(c) is (a < b) > (!(c)), as
+  /// a < b > (c) is (a < b) > (c). Diagnoses nothing.
+  bool canBeMacroTemplateName(Scope *S, IdentifierInfo *Name,
+                              SourceLocation NameLoc);
 
   /// What the name of a call \p SS \p Name! denotes, by ordinary lookup (GCC
   /// cp_parser_seq_var_p, cp_parser_bracketless_macro_p). The expression
@@ -544,10 +561,12 @@ private:
   /// Calls the macro implementation found in \p R (named with \p CallSS) in
   /// the scope \p Sc with the token sequences \p ReceiverTokens and \p Args
   /// and evaluates the call (ActOnMacroCall, ActOnOperatorMacro); \p Name at
-  /// \p NameLoc names the macro in diagnostics.
+  /// \p NameLoc names the macro in diagnostics; \p TemplateArgs (null if
+  /// none) are explicit template arguments of the implementation.
   const TokenSequence *callMacro(Scope *Sc, LookupResult &R,
                                  CXXScopeSpec &CallSS, DeclarationName Name,
                                  SourceLocation NameLoc,
+                                 const TemplateArgumentListInfo *TemplateArgs,
                                  ArrayRef<Token> ReceiverTokens, bool IsArrow,
                                  ArrayRef<Token> Args, SourceRange Site,
                                  StringRef DumpKind);

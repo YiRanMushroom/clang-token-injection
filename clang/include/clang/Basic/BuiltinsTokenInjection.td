@@ -60,6 +60,9 @@ class TokenInjectionBuiltin<string name, string prototype,
 //   15 (T, enc)             wire_token: a value token of the wire type T
 //                           whose encoding is enc (std::meta::__wire_encode;
 //                           the token is the call __wire_decode<T>(enc))
+//   16 (t)                  wire_value: the encoding inside the wire token t
+//                           (the argument of its __wire_decode), or the null
+//                           reflection if t is not a wire token
 def TITokenSeq : TokenInjectionBuiltin<"token_seq", "std::meta::info(...)",
                                        [NoThrow, CustomTypeChecking]>;
 

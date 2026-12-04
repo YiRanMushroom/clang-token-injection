@@ -77,7 +77,30 @@
    template arguments), lookup of fundamental type names ("int"), and
    lists of values (TIN_VALUE_LIST), through which values of class types
    cross the boundary without any layout assumption (wire types, see
-   list_new below and <gtl/wire>).  */
+   list_new below and <gtl/wire>).
+
+   Version 4 changes no member of the table: it is the version of the wire
+   format.  A list of a wire type carries the qualified name of the type
+   after the check value (format 2), and the check value hashes that name
+   and the kinds of the elements; the native layer requires version 4 for
+   wire values.
+
+   Native consteval functions (<gtl/native_eval>).  A consteval function
+   declared at compile time with @native_consteval is defined as a call of
+   one native entry per qualified name: the extern "C" structured function
+
+     gtl_consteval__<part1>__<part2>...__<partN>
+
+   for the qualified name part1::part2::...::partN (no leading ::, inline
+   namespaces left out; parts must not begin or end with _ nor contain __,
+   which keeps the encoding one-to-one).  Its argument tokens are the
+   signature check value (an unsigned integer, gtl::native::wire::
+   signature_check<R, P...>), a string literal with the signature text of
+   the caller, then one value token per parameter; its result is one value
+   token of the return type.  The entry picks the overload whose signature
+   check value matches and fails, listing the signatures it has, when none
+   does.  @native_consteval_implementation (native code built by this
+   compiler) and TIN_CONSTEVAL (any C++17 compiler) define the entry.  */
 
 #ifndef TOKEN_INJECTION_NATIVE_H
 #define TOKEN_INJECTION_NATIVE_H
@@ -108,7 +131,7 @@ extern "C" {
 /* The version of the table described here.  A compiler that provides a
    newer version provides every member of the older ones, in the same
    place; new members are only appended.  */
-#define TIN_API_VERSION 3u
+#define TIN_API_VERSION 4u
 
 typedef uint32_t tin_handle;
 typedef tin_handle tin_seq;    /* a token sequence */
