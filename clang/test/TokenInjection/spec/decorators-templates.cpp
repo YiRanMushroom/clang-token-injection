@@ -200,3 +200,20 @@ consteval decorator_result widen(seq decl) {
 consteval decorator_result rep4(info c) { return replace(^^{ @widen @countm struct V4 { }; }); }
 template <class T> @rep4 struct V4 { T v; };
 static_assert(V4<int>::n == 2 && V4<int>{}.b == 5);
+
+// 12.4: a specialization of a variable template is replaced like one of a
+// class template, when it is formed, before anything sees its type.
+consteval decorator_result to_long_var(info v) {
+  return replace(^^{ long \(id(identifier_of(template_of(v)))) = 7; int var_rest; });
+}
+template <class T> @to_long_var T vt = T();
+static_assert(__is_same(decltype(vt<int>), long));
+int vti = vt<int> + var_rest;
+consteval decorator_result arr_var(info v) {
+  return replace(^^{ constexpr int \(id(identifier_of(template_of(v))))[3] = {1, 2, 3}; });
+}
+template <class T> @arr_var T va = T();
+static_assert(va<char>[2] == 3 && sizeof(va<char>) == 3 * sizeof(int));
+consteval decorator_result wrong_var(info) { return replace(^^{ int other_name = 1; }); }
+template <class T> @wrong_var T vw = T();
+int vwi = vw<int>;                                   // expected-error@* {{same kind}}
