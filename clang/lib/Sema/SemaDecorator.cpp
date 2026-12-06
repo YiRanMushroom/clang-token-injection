@@ -274,22 +274,6 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R,
   SmallVector<Operation, 4> Inherited(R->Inherited.begin(),
                                       R->Inherited.end());
   Inherited.append(Before.begin(), Before.end());
-  // The bases the decorators before the replacing one added (spec 11.2).
-  if (!R->Bases.empty()) {
-    CXXRecordDecl *RD = dyn_cast<CXXRecordDecl>(D);
-    if (auto *CT = dyn_cast<ClassTemplateDecl>(D))
-      RD = CT->getTemplatedDecl();
-    if (sema::OpenClass *OC = RD ? S.OpenEntity().getOpenClass(RD) : nullptr)
-      for (const AddedBase &B : R->Bases) {
-        InjectionSite InitSite;
-        InitSite.Context = RD;
-        InitSite.Loc = B.Site.getBegin();
-        SemaOpenEntity::OverridePairs Overrides;
-        if (S.OpenEntity().appendBase(*OC, B.Base, B.Access, B.Virtual,
-                                      B.Init, InitSite, B.Site, Overrides))
-          AddedBases[RD->getCanonicalDecl()].push_back(B);
-      }
-  }
   runDecorators(D, decoratedEntity(D), Items, Ctx, Inherited);
 }
 
@@ -400,8 +384,8 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
     for (const Operation &Op : Ops) {
       if (!applyOpen(D, Entity, Op, Mode::Decorator, Ctx, Later))
         return false;
-      // What the class's own decorators added (spec 11.2, b195062: a
-      // replacement gets it; 13.2: the declaration as it is now).
+      // What the class's own decorators added (spec 13.2: the declaration
+      // as it is now).
       if (Op.Kind == AddMembers && !Op.MemberOf && Op.Tokens &&
           !Op.Tokens->empty())
         AddedMembers[D->getCanonicalDecl()].push_back(Op);
@@ -548,19 +532,12 @@ bool SemaDecorator::replace(Decl *D, Decl *Entity, const Operation &Op,
     TakeHooks(DerivedHooks, OnDerived);
     TakeHooks(InstantiationHooks, OnInstantiation);
   }
-  // Members and bases that the decorators before this one added go over to
-  // the new class (spec 11.2, b195062).
-  if (auto It = AddedMembers.find(D->getCanonicalDecl());
-      It != AddedMembers.end()) {
-    R->Inherited.append(It->second.begin(), It->second.end());
-    AddedMembers.erase(It);
-  }
+  // Members and bases that the decorators before this one added are part of
+  // the declaration that is replaced: the new class has only what the
+  // replacing tokens say (spec 11.2, a0a4684).
+  AddedMembers.erase(D->getCanonicalDecl());
   if (RD)
-    if (auto It = AddedBases.find(RD->getCanonicalDecl());
-        It != AddedBases.end()) {
-      R->Bases = std::move(It->second);
-      AddedBases.erase(It);
-    }
+    AddedBases.erase(RD->getCanonicalDecl());
   for (const Operation &Other : Ops)
     if (&Other != &Op && Other.Kind != Keep)
       R->Inherited.push_back(Other);
@@ -2120,6 +2097,56 @@ void SemaDecorator::declarationTokens(const Decl *D,
         It != AddedMembers.end())
       for (const Operation &Op : It->second)
         Added.append(Op.Tokens->tokens().begin(), Op.Tokens->tokens().end());
+    // The bases they added, after the written ones.
+    if (auto It = AddedBases.find(Tag->getCanonicalDecl());
+        It != AddedBases.end() && !It->second.empty()) {
+      unsigned Depth = 0;
+      size_t Body = Out.size(), Colon = Out.size();
+      for (size_t I = 0; I != Out.size(); ++I) {
+        const Token &T = Out[I];
+        if (T.isOneOf(tok::l_paren, tok::l_square))
+          ++Depth;
+        else if (T.isOneOf(tok::r_paren, tok::r_square) && Depth)
+          --Depth;
+        else if (!Depth && T.is(tok::colon) && Colon == Out.size())
+          Colon = I;
+        else if (!Depth && T.is(tok::l_brace)) {
+          Body = I;
+          break;
+        }
+      }
+      SmallVector<Token, 8> Bases;
+      bool First = Colon >= Body;
+      SourceLocation Loc = Body < Out.size() ? Out[Body].getLocation()
+                                             : Out.back().getLocation();
+      auto Kw = [&](tok::TokenKind K) {
+        Token T;
+        T.startToken();
+        T.setKind(K);
+        T.setLocation(Loc);
+        T.setLength(0);
+        if (const char *Spelling = tok::getKeywordSpelling(K))
+          T.setIdentifierInfo(&S.Context.Idents.get(Spelling));
+        Bases.push_back(T);
+      };
+      for (const AddedBase &B : It->second) {
+        Kw(First ? tok::colon : tok::comma);
+        First = false;
+        if (B.Virtual)
+          Kw(tok::kw_virtual);
+        if (B.Access == AS_public)
+          Kw(tok::kw_public);
+        else if (B.Access == AS_protected)
+          Kw(tok::kw_protected);
+        else if (B.Access == AS_private)
+          Kw(tok::kw_private);
+        Bases.push_back(TokenSequence::makeBoundToken(
+            S.Context, S.Context.MetaInfoTy,
+            APValue(ReflectionValue::makeType(B.Base)), Loc));
+      }
+      Out.insert(Out.begin() + std::min(Body, Out.size()), Bases.begin(),
+                 Bases.end());
+    }
     if (Open > 0) {
       Out.append(Added.begin(), Added.end());
       Punct(tok::r_brace);
