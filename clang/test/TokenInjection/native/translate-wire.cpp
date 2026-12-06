@@ -11,7 +11,7 @@
 // RUN:   --precompile text.cppm -o text.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fPIC -c text.pcm -o text.o
-// RUN: %clang %{cxx-stdlib} -shared text.o -o libtext%pluginext
+// RUN: %clangxx %{cxx-stdlib} -shared text.o -o libtext%pluginext
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fnative-module-file=text.pcm -fnative-macro-lib=./libtext%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp

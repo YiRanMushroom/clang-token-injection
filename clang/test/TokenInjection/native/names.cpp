@@ -8,7 +8,7 @@
 // RUN:   --precompile fast.cppm -o fast.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fPIC -c fast.pcm -o fast.o
-// RUN: %clang %{cxx-stdlib} -shared fast.o -o libfast%pluginext
+// RUN: %clangxx %{cxx-stdlib} -shared fast.o -o libfast%pluginext
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fnative-module-file=fast.pcm -fnative-macro-lib=./libfast%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp

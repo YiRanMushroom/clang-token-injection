@@ -8,7 +8,7 @@
 // RUN:   -DV=1 --precompile m.cppm -o m.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fPIC -c m.pcm -o m.o
-// RUN: %clang %{cxx-stdlib} -shared m.o -o libm%pluginext
+// RUN: %clangxx %{cxx-stdlib} -shared m.o -o libm%pluginext
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify -DV=1 main.cpp
@@ -24,7 +24,7 @@
 // RUN:   -DV=2 --precompile m.cppm -o m.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fPIC -c m.pcm -o m.o
-// RUN: %clang %{cxx-stdlib} -shared m.o -o libm%pluginext
+// RUN: %clangxx %{cxx-stdlib} -shared m.o -o libm%pluginext
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify -DV=2 main.cpp

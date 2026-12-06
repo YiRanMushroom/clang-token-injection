@@ -9,7 +9,7 @@
 // RUN:   --precompile tm.cppm -o tm.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fPIC -c tm.pcm -o tm.o
-// RUN: %clang %{cxx-stdlib} -shared tm.o -o libtm%pluginext
+// RUN: %clangxx %{cxx-stdlib} -shared tm.o -o libtm%pluginext
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fnative-module-file=tm.pcm -fnative-macro-lib=./libtm%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp

@@ -10,9 +10,11 @@
 param(
   [Parameter(Mandatory = $true)][string]$Prefix,
   [Parameter(Mandatory = $true)][string]$Tests,
-  [string]$List = (Join-Path $PSScriptRoot 'smoke-tests.txt')
+  [string]$List
 )
 $ErrorActionPreference = 'Stop'
+# Here, not in param(): Windows PowerShell 5.1 has no $PSScriptRoot there.
+if (-not $List) { $List = Join-Path $PSScriptRoot 'smoke-tests.txt' }
 $bin = Join-Path (Resolve-Path $Prefix) 'bin'
 $Tests = (Resolve-Path $Tests).Path
 $work = Join-Path ([IO.Path]::GetTempPath()) "ti-smoke-$PID"
