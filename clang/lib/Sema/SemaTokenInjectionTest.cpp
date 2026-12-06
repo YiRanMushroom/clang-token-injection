@@ -297,6 +297,7 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
     return BuildTarget(Loc, Result.Exprs, TheCall->getRParenLoc(),
                        /*ListInit=*/false);
   case InjectedPosition::Decorators:
+  case InjectedPosition::ClassHead:
     // Not a test position (the positions above ExpressionList are refused).
     break;
   }

@@ -105,3 +105,15 @@ static_assert(D8::registered);
 consteval decorator_result rep(info c) { return replace(^^{ struct H { }; }); }
 consteval decorator_result d9(info) { return on_finalize(^^rep); }
 @d9 struct H { };                                    // expected-error {{cannot return 'replace'}}
+
+// then from a hook of the work queue: runs next, on the class.
+consteval decorator_result next_hook(info c) { return add_members(^^{ int from_then = 4; }); }
+consteval decorator_result first_hook(info c) { return then(^^next_hook); }
+consteval decorator_result m10(info) { return on_class_completing(^^first_hook); }
+struct A10 { @m10 int x; };
+static_assert(A10{}.from_then == 4);
+
+// replace from a hook: only the entity's own decorator replaces (11.3).
+consteval decorator_result rep_hook(info c) { return replace(^^{ struct A11 { }; }); }
+consteval decorator_result m11(info) { return on_class_completing(^^rep_hook); }
+struct A11 { @m11 int x; };                          // expected-error@* {{'replace' may be returned only by a decorator of the entity itself}}

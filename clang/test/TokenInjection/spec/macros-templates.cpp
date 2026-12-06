@@ -55,3 +55,23 @@ template <class T>
 constexpr int u(T) { return call_pick!(1); }
 constexpr int pick_fn(int) { return 2; }
 static_assert(u(0) == 1);
+
+// Declaration positions in templates (3.7, 2.6).
+namespace declpos {
+using namespace std::meta;
+// A macro call that depends on a template parameter, where a member
+// declaration stands: expanded at each instantiation.
+consteval seq field_of(seq, seq args) { return ^^{ \(args) field = 7; }; }
+consteval field!(...) = field_of;
+template <class T> struct Holder {
+  field!(T);
+};
+static_assert(Holder<long>{}.field == 7);
+static_assert(__is_same(decltype(Holder<char>{}.field), char));
+
+// (consteval { }) where a member declaration stands in a template.
+template <class T> struct Sized {
+  (consteval { queue_injection(^^{ static constexpr int size = \(reflect_constant((int)sizeof(T))); }); })
+};
+static_assert(Sized<double>::size == sizeof(double));
+}

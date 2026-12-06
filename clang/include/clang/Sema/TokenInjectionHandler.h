@@ -120,6 +120,14 @@ enum class InjectedPosition {
   /// attributes apply to Owner; the decorators are returned in
   /// InjectedResult::Exprs, as the TIDecorators attribute stores them.
   Decorators,
+  /// The head of the class InjectionContext::Owner after its decorators and
+  /// before its body, when a replacement gives the class a new definition in
+  /// place (spec 11.1, 12.2): decorators and attribute-specifiers (the
+  /// attributes apply to Owner, the decorators are returned in
+  /// InjectedResult::Exprs), then a base-clause, which gives Owner its
+  /// bases. Names are looked up in InjectionContext::Context, the scope of
+  /// the class, with the frames of the site.
+  ClassHead,
 };
 
 /// Where and how injected tokens are parsed: the site (its context, frames,

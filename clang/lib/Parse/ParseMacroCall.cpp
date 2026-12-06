@@ -746,6 +746,44 @@ void TokenInjectionParser::MacroCallParser::splice(
   // A call that waits for the instantiation stands where it is written as
   // one expression, like an erroneous one.
   ExprResult Value = ExprError();
+  if (Exp.Dependent && (Site == MacroCallSite::Declaration ||
+                        Site == MacroCallSite::MemberDeclaration)) {
+    // Where declarations stand, the call waits for the instantiation as a
+    // consteval block that injects the call as written: it is expanded
+    // there, in place, with the names of the template (3.7).
+    SmallVector<Token, 32> Call;
+    if (!Unterminated &&
+        TIP.getWrittenTokens(CallRange.getBegin(), CallRange.getEnd(), Call) &&
+        !Call.empty()) {
+      ExprResult Lit = P.Actions.TokenInjection().ActOnTokenSequenceLiteral(
+          NameLoc, CallRange, Call, /*Pieces=*/{});
+      if (Lit.isUsable()) {
+        auto Make = [&](tok::TokenKind K, const char *Ident = nullptr) {
+          Token T;
+          T.startToken();
+          T.setKind(K);
+          T.setLocation(NameLoc);
+          if (Ident)
+            T.setIdentifierInfo(P.PP.getIdentifierInfo(Ident));
+          return T;
+        };
+        Token LitTok = Make(tok::annot_primary_expr);
+        LitTok.setAnnotationEndLoc(CallRange.getEnd());
+        Parser::setExprAnnotation(LitTok, Lit);
+        SmallVector<Token, 16> Block = {
+            Make(tok::kw_consteval, "consteval"), Make(tok::l_brace),
+            Make(tok::coloncolon), Make(tok::identifier, "std"),
+            Make(tok::coloncolon), Make(tok::identifier, "meta"),
+            Make(tok::coloncolon), Make(tok::identifier, "queue_injection"),
+            Make(tok::l_paren), LitTok, Make(tok::r_paren), Make(tok::semi),
+            Make(tok::r_brace)};
+        if (KeepCurrent)
+          Block.push_back(P.Tok);
+        TIP.spliceTokens(Begin, Block);
+        return;
+      }
+    }
+  }
   if (Exp.Dependent)
     Value = waitingCall(Site, Exp.IsExpression);
   if (const TokenSequence *Seq = Exp.Tokens) {
@@ -1511,8 +1549,15 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
     SourceRange Range(Start, P.Tok.getLocation());
     ExprResult E = ExprError();
     if (Site == MacroCallSite::Declaration ||
-        Site == MacroCallSite::MemberDeclaration ||
-        Site == MacroCallSite::DeclSpecifier ||
+        Site == MacroCallSite::MemberDeclaration) {
+      // Where declarations stand, the construct is the consteval block it
+      // contains: it runs at each instantiation and its tokens are read
+      // there, in place (2.4, 2.6).
+      SmallVector<Token, 32> Block(Body.begin(), Body.end());
+      spliceTokens(Begin, Block);
+      return true;
+    }
+    if (Site == MacroCallSite::DeclSpecifier ||
         Site == MacroCallSite::DeclSpecifierScan) {
       P.Diag(Start, diag::err_ti_paren_block_dependent);
     } else {

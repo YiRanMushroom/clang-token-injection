@@ -113,3 +113,25 @@ consteval decorator_result keeps(seq decl) {
 }
 consteval decorator_result late_fn(info) { return then(^^keeps); }
 @late_fn int kept(int a) { return a; }
+
+// The end of the declaration: a function with a class-key in its return type,
+// alignas, a base clause with parentheses.
+struct RS { };
+consteval decorator_result want_fn_tokens(seq decl) {
+  if (decl != ^^{ struct RS *rs_fn() { return nullptr; } }) throw 1;
+  return keep();
+}
+@want_fn_tokens struct RS *rs_fn() { return nullptr; }
+int after_rs_fn = 1;
+consteval decorator_result want_aligned(seq decl) {
+  if (decl != ^^{ int aligned_v{1}; }) throw 1;   // alignas is an attribute (13.2)
+  return keep();
+}
+@want_aligned alignas(8) int aligned_v{1};
+int after_aligned = aligned_v;
+consteval decorator_result want_based(seq decl) {
+  if (decl != ^^{ struct Based : decltype(RS()) { int b; }; }) throw 1;
+  return keep();
+}
+@want_based struct Based : decltype(RS()) { int b; };
+int after_based = Based{}.b;
