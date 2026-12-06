@@ -27,7 +27,6 @@ add_clang_library(clangSema
   JumpDiagnostics.cpp
   MultiplexExternalSemaSource.cpp
   NativeBuildCache.cpp
-  NativeMacroLibraries.cpp
   ParsedAttr.cpp
   Scope.cpp
   ScopeInfo.cpp
@@ -80,7 +79,6 @@ add_clang_library(clangSema
   SemaMetaDefine.cpp
   SemaMetaDiag.cpp
   SemaMetaMembers.cpp
-  SemaMetaInvoke.cpp
   SemaMetaNames.cpp
   SemaMetaParams.cpp
   SemaMetaPredicates.cpp
@@ -92,7 +90,6 @@ add_clang_library(clangSema
   SemaMIPS.cpp
   SemaMSP430.cpp
   SemaModule.cpp
-  SemaNativeMacroSession.cpp
   SemaNVPTX.cpp
   SemaObjC.cpp
   SemaObjCProperty.cpp

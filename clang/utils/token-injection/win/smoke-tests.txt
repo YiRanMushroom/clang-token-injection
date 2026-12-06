@@ -30,7 +30,6 @@ TokenInjection/gcc/token-injection/literal-nested-braces.cpp
 TokenInjection/gcc/token-injection/literal-whitespace-introducer.cpp
 TokenInjection/gcc/token-injection/macro-exit-defer.cpp
 TokenInjection/gcc/token-injection/macro-split-commas-angle.cpp
-TokenInjection/gcc/token-injection/native-call-bad-lib.cpp
 TokenInjection/gcc/token-injection/plain-form-macros-only.cpp
 TokenInjection/gcc/token-injection/seq-ctors.cpp
 TokenInjection/gcc/token-injection/token-queries-neg.cpp

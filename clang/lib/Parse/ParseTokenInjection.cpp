@@ -676,56 +676,6 @@ static Token makeToken(Preprocessor &PP, tok::TokenKind K,
   return T;
 }
 
-/// The identifier \p Name, spelled and expanded as by makeToken.
-static Token makeIdentifier(Preprocessor &PP, StringRef Name,
-                            SourceLocation Loc) {
-  Token T;
-  T.startToken();
-  T.setKind(tok::identifier);
-  PP.CreateString(Name, T, Loc, Loc);
-  T.setIdentifierInfo(PP.getIdentifierInfo(Name));
-  return T;
-}
-
-/// The tokens a wire token (std::meta::wire_token, NAT-WIRE) of the call
-/// __wire_decode<T>(encoding) is written as where it is injected:
-/// '::std::meta::__wire_decode < \(^^T) > ( e )', with e the encoding as a
-/// splice operand (a constant expression of type std::meta::info). The
-/// parser builds the call where it reads it, in the evaluation context of
-/// that position (inside a consteval function it is not an immediate
-/// invocation of its own), as it builds a call written there.
-static void expandWireToken(Sema &S, Preprocessor &PP, const Token &Tok,
-                            const CallExpr *Call,
-                            SmallVectorImpl<Token> &Out) {
-  SourceLocation Loc = Tok.getLocation();
-  const FunctionDecl *FD = Call->getDirectCallee();
-  const ConstantExpr *Enc = TokenSequence::getWireEncoding(Call);
-  const TemplateArgumentList *Args = FD->getTemplateSpecializationArgs();
-  if (!Enc || !Args || Args->size() != 1 ||
-      Args->get(0).getKind() != TemplateArgument::Type) {
-    Out.push_back(Tok);
-    return;
-  }
-  ASTContext &Ctx = S.Context;
-  Out.push_back(makeToken(PP, tok::coloncolon, Loc));
-  Out.push_back(makeIdentifier(PP, "std", Loc));
-  Out.push_back(makeToken(PP, tok::coloncolon, Loc));
-  Out.push_back(makeIdentifier(PP, "meta", Loc));
-  Out.push_back(makeToken(PP, tok::coloncolon, Loc));
-  Out.push_back(makeIdentifier(PP, FD->getName(), Loc));
-  Out.push_back(makeToken(PP, tok::less, Loc));
-  Out.push_back(TokenSequence::makeBoundToken(
-      Ctx, Ctx.MetaInfoTy,
-      APValue(ReflectionValue::makeType(Args->get(0).getAsType())), Loc));
-  Out.push_back(makeToken(PP, tok::greater, Loc));
-  Out.push_back(makeToken(PP, tok::l_paren, Loc));
-  Token Operand = TokenSequence::makeBoundToken(Ctx, Enc->getType(),
-                                                Enc->getAPValueResult(), Loc);
-  Operand.setFlag(Token::SpliceOperand);
-  Out.push_back(Operand);
-  Out.push_back(makeToken(PP, tok::r_paren, Loc));
-}
-
 /// Whether the tokens from \p I, a '<', are a balanced < ... > followed by
 /// '::'.
 static bool templateArgsThenScope(ArrayRef<Token> Toks, size_t I) {
@@ -833,8 +783,6 @@ void TokenInjectionParser::shapeEntityTokens(ArrayRef<Token> In,
 /// materializes injected tokens (parser.cc, cp_materialize_injection).
 ///
 /// A value token is a fresh expression for its constant (freshBoundToken);
-/// a wire token is the call it stands for, written as tokens
-/// (expandWireToken).
 /// An entity token, the interpolation \(r) of a reflection, is exactly the
 /// splice [: r :] written where it is, with 'typename' or 'template' implied
 /// by what r is, and nothing else depends on the context: '[: \(r) :]' is
@@ -862,15 +810,6 @@ static void materializeBoundTokens(Sema &S, Preprocessor &PP,
   Out.reserve(In.size());
   for (size_t I = 0, N = In.size(); I != N; ++I) {
     const Token &Tok = In[I];
-    if (const CallExpr *Wire = TokenSequence::getWireCall(Tok)) {
-      SmallVector<Token, 12> Call;
-      expandWireToken(S, PP, Tok, Wire, Call);
-      if (Call.size() == 1)
-        Out.push_back(Tok);
-      else
-        materializeBoundTokens(S, PP, Call, Out);
-      continue;
-    }
     if (TokenSequence::isValueToken(Tok)) {
       Out.push_back(freshBoundToken(S, Tok));
       continue;

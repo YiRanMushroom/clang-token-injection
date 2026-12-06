@@ -19,7 +19,7 @@ repository (`recon/clang/status.md`). The constant evaluator used for all new wo
 (`-fexperimental-new-constant-interpreter`).
 
 Options: `-freflection` (C++26 reflection), `-ftoken-injection`, `-fdecorators` (alias `-fmetaclass`),
-`-freflection-alias-mangling=gcc|abi-proposal`, `-fnative-macro-path=`.
+`-freflection-alias-mangling=gcc|abi-proposal`.
 
 ## Origin of code taken from elsewhere
 
