@@ -491,7 +491,8 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
           << Driver << 0 << Sources[I].Name << R.Error;
       Ok = false;
     } else if (!R.Ok) {
-      Diags.Report(Loc, diag::err_native_source_compile) << Sources[I].Name;
+      if (!Sources[I].OnCompileError || !Sources[I].OnCompileError(R.Output))
+        Diags.Report(Loc, diag::err_native_source_compile) << Sources[I].Name;
       Diags.Report(Loc, diag::note_native_source_output) << 0 << R.Output;
       Ok = false;
     } else {
