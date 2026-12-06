@@ -1283,8 +1283,9 @@ void TokenInjectionParser::parseDeclarationSeq(
     InjectedParseScope &IPS, ArrayRef<Token> Toks, const InjectionContext &Ctx,
     bool ReachConsumerWithEnclosing) {
   DeclContext *NS = Decl::castToDeclContext(Ctx.Owner);
-  // In place, NS may be a linkage specification or export block.
-  assert((Ctx.InPlace ? NS->getRedeclContext() : NS)->isFileContext() &&
+  // NS may be a linkage specification or export block (in place, or the
+  // block a decorated entity stands in: define_outside).
+  assert(NS->getRedeclContext()->isFileContext() &&
          "declarations are injected into a namespace");
   // The parser hands each top-level declaration to the consumer when it ends.
   // If that has not happened yet for the one containing NS, the injected

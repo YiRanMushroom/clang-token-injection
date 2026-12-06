@@ -196,11 +196,37 @@ bool isImplementationDetail(const Decl *D) {
                             D->getASTContext().getSourceManager());
 }
 
+/// Whether a token at \p L came through a token injection expansion (a macro
+/// call name!(...), queue_injection, a decorator result, ...).
+static bool passesTokenInjection(SourceLocation L, const SourceManager &SM) {
+  while (L.isMacroID()) {
+    const SrcMgr::ExpansionInfo &E =
+        SM.getSLocEntry(SM.getFileID(L)).getExpansion();
+    if (E.isTokenInjectionExpansion())
+      return true;
+    L = SM.getImmediateSpellingLoc(L);
+  }
+  return false;
+}
+
 SourceLocation nameLocation(const clang::Decl &D, const SourceManager &SM) {
   auto L = D.getLocation();
   // For `- (void)foo` we want `foo` not the `-`.
   if (const auto *MD = dyn_cast<ObjCMethodDecl>(&D))
     L = MD->getSelectorStartLoc();
+  // A declaration made by token injection: its name is spelled in the tokens
+  // of a macro call (name!(...)), or in a token sequence of the generator.
+  // The first is where the user wrote it; for the second, the place the
+  // injection landed (the macro call, the consteval block, the decorated
+  // declaration) says where the declaration comes from.
+  if (passesTokenInjection(L, SM)) {
+    CharSourceRange Landed = SM.getExpansionRange(L);
+    SourceLocation Spelling = SM.getSpellingLoc(L);
+    if (isSpelledInSource(L, SM) &&
+        SM.isPointWithin(Spelling, Landed.getBegin(), Landed.getEnd()))
+      return Spelling;
+    return Landed.getBegin();
+  }
   if (isSpelledInSource(L, SM))
     return SM.getSpellingLoc(L);
   return SM.getExpansionLoc(L);
