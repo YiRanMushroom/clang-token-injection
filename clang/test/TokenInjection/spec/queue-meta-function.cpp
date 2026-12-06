@@ -3,9 +3,9 @@
 
 // recon/spec/behavior.md 15.3: queue_meta_function(r, ^^fn) applies fn to r
 // when the consteval block ends, r counting as complete.
-// (on_substitution on a template: with chapter 12.3.)
 
 #include <meta>
+#include <unordered_set>
 using namespace std::meta;
 
 namespace third { struct F { int x; }; }                 // complete; not ours to change
@@ -31,6 +31,29 @@ consteval decorator_result tags_k(info) {
 }
 @tags_k int marker;
 static_assert(third::K::tag[0] == 'K');
+
+// A hook for a moment that has passed runs at once (8.1).
+namespace third { struct C { int x; }; }
+consteval void late(info c) { queue_injection(c, ^^{ static constexpr int z = 3; }); }
+consteval decorator_result cc(info) { return on_class_completing(^^late); }
+consteval { queue_meta_function(^^third::C, ^^cc); }
+static_assert(third::C::z == 3);
+
+// On a template: on_substitution runs for each specialization, also for those
+// formed before the call.
+namespace third { template <class T> struct Box { T v; }; }
+consteval void mk_hash(info spec) {
+  queue_injection(^^::, ^^{
+    template <> struct std::hash<\(spec)> {
+      constexpr std::size_t operator()(const \(spec) &b) const { return b.v; }
+    };
+  });
+}
+consteval decorator_result hashable(info) { return on_substitution(^^mk_hash); }
+third::Box<long> early;                                  // formed before anything was attached
+consteval { queue_meta_function(^^third::Box, ^^hashable); }
+static_assert(std::hash<third::Box<long>>{}({4}) == 4);
+static_assert(std::hash<third::Box<int>>{}({5}) == 5);
 
 // Only the "Allowed" column of 15.1.
 namespace third { struct G { int x; }; }

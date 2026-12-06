@@ -33,17 +33,19 @@ static bool readText(MetaContext &Ctx, unsigned PtrArg, ArrayRef<MetaArg> Args,
 /// one gets a name) and parameter types, \p Spec before the return type,
 /// and the body return ::f<P...>(static_cast<T&&>(p)...). Types are spelled
 /// fully qualified.
-static std::string forwarderText(ASTContext &C, const FunctionTemplateDecl *FT,
-                                 StringRef Last, StringRef Spec) {
+/// The template head of \p TPL ("template <...>"; an unnamed parameter
+/// gets a name, types fully qualified) into \p Head, and the arguments that
+/// name its parameters ("T, N, Ts...") into \p Args.
+static void templateHeadText(ASTContext &C, const TemplateParameterList *TPL,
+                             std::string &Head, std::string &Args) {
   PrintingPolicy P(C.getLangOpts());
   P.SuppressUnwrittenScope = true;
   auto Ty = [&](QualType T) {
     return TypeName::getFullyQualifiedName(T, C, P,
                                            /*WithGlobalNsPrefix=*/true);
   };
-  std::string Head = "template <", Args, Params, Fwd;
+  Head = "template <";
   llvm::raw_string_ostream HOS(Head);
-  const TemplateParameterList *TPL = FT->getTemplateParameters();
   for (unsigned I = 0, N = TPL->size(); I != N; ++I) {
     const NamedDecl *ND = TPL->getParam(I);
     std::string Name = ND->getName().empty() ? "__tin_t" + std::to_string(I)
@@ -79,6 +81,18 @@ static std::string forwarderText(ASTContext &C, const FunctionTemplateDecl *FT,
     Args += Name + (Pack ? "..." : "");
   }
   HOS << ">";
+}
+
+static std::string forwarderText(ASTContext &C, const FunctionTemplateDecl *FT,
+                                 StringRef Last, StringRef Spec) {
+  PrintingPolicy P(C.getLangOpts());
+  P.SuppressUnwrittenScope = true;
+  auto Ty = [&](QualType T) {
+    return TypeName::getFullyQualifiedName(T, C, P,
+                                           /*WithGlobalNsPrefix=*/true);
+  };
+  std::string Head, Args, Params, Fwd;
+  templateHeadText(C, FT->getTemplateParameters(), Head, Args);
   const FunctionDecl *FD = FT->getTemplatedDecl();
   unsigned I = 0;
   for (const ParmVarDecl *PD : FD->parameters()) {
@@ -153,6 +167,38 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
         forwarderText(Ctx.getASTContext(), FT, Name,
                       Impl ? "inline" : "consteval"),
         Ctx.getASTContext().CharTy);
+    return true;
+  }
+  if (Op == 6) {
+    // (c, p, n): the declaration of an alias template p[0, n) with the
+    // template parameters of the class template c, naming c (@wire(name) on
+    // a class template, recon/spec/behavior.md 4.2).
+    const APValue &F = Args[1].getValue();
+    const ClassTemplateDecl *CT = nullptr;
+    if (F.isReflection()) {
+      const ReflectionValue &RV = F.getReflection();
+      if (RV.isTemplate())
+        CT = dyn_cast_or_null<ClassTemplateDecl>(
+            RV.castAsTemplate().getAsTemplateDecl());
+      else if (RV.isDeclaration())
+        CT = dyn_cast<ClassTemplateDecl>(RV.castAsDeclaration());
+    }
+    std::string Name;
+    if (!CT || !readText(Ctx, 2, Args, Name)) {
+      Ctx.failHard(diag::note_ti_bad_token_operation)
+          << Ctx.getBuiltinName() << "6: not a class template";
+      return false;
+    }
+    ASTContext &C = Ctx.getASTContext();
+    std::string Head, TArgs, Q;
+    templateHeadText(C, CT->getTemplateParameters(), Head, TArgs);
+    llvm::raw_string_ostream QOS(Q);
+    PrintingPolicy P(C.getLangOpts());
+    P.SuppressUnwrittenScope = true;
+    CT->printQualifiedName(QOS, P);
+    Result = Ctx.makeStaticString(Head + " using " + Name + " = ::" + Q + "<" +
+                                      TArgs + ">;",
+                                  C.CharTy);
     return true;
   }
   if (Op < 0 || Op > 4)
