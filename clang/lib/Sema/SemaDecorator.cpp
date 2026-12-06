@@ -21,6 +21,7 @@
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/Reflection.h"
 #include "clang/AST/TokenInjectionDump.h"
+#include "clang/AST/TokenRecorder.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Lex/Preprocessor.h"
@@ -348,9 +349,14 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
   if (Apply(Inherited)) {
     for (unsigned I = 0, N = Decorators.size(); I != N; ++I) {
       SmallVector<Operation, 4> Ops;
-      if (!call(D, Entity, Decorators[I], Mode::Decorator, Ops))
+      // Only one brought in by then() takes tokens here: the parser ran the
+      // written ones before the declaration was parsed.
+      if (!(takesTokens(Decorators[I])
+                ? callLate(D, Decorators[I], Ops)
+                : call(D, Entity, Decorators[I], Mode::Decorator, Ops)))
         break;
-      // then(^^f): f runs next, on the entity (spec 13.2).
+      // then(^^f): f runs next, on the entity, or on the tokens of the
+      // declaration as they stand if it takes tokens (spec 8.1, 13.2).
       SmallVector<Expr *, 2> Next;
       bool BadThen = false;
       for (auto It = Ops.begin(); It != Ops.end();) {
@@ -358,11 +364,7 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
           ++It;
           continue;
         }
-        if (takesTokens(It->Metafn)) {
-          S.Diag(It->Site, diag::err_ti_then_tokens_late)
-              << cast<NamedDecl>(It->Metafn);
-          BadThen = true;
-        } else if (Expr *E = nameMetafunction(D, It->Metafn, It->Site)) {
+        if (Expr *E = nameMetafunction(D, It->Metafn, It->Site)) {
           Next.push_back(E);
         } else {
           BadThen = true;
@@ -1199,7 +1201,7 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
       DeclarationOnly = false;
     }
     if (DeclarationOnly) {
-      S.Diag(Op.Site, diag::err_ti_decorator_declaration_only) << 0 << RD;
+      S.Diag(Op.Site, diag::err_ti_decorator_declaration_only) << RD;
       return false;
     }
     if (!RD || !(Ctx.AtClassEnd || Ctx.Instantiating ||
@@ -1242,16 +1244,15 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
     IC.Context = RD;
     IC.Owner = RD;
     IC.OpenClass = S.OpenEntity().getOpenClass(RD);
-    IC.Access = Ctx.Access;
-    // From a member's decorator: the access in effect at the member.
+    // From a member's decorator: the access in effect at the member (spec
+    // 2.2). Otherwise each add_members starts from the access of the
+    // class-key, whatever the class body ended with (spec 9.1).
     if (FromMember && D->getAccess() != AS_none)
       IC.Access = D->getAccess();
-    else if (FromMember)
+    else
       IC.Access = RD->isClass() ? AS_private : AS_public;
     InjectedResult R;
     H->ParseInjected(InjectedPosition::MemberSpecification, Toks, IC, R);
-    // An access-specifier among the added members stays in effect.
-    Ctx.Access = R.Access;
     return true;
   }
   case DefineOutside:
@@ -1261,11 +1262,15 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
     return attachOnInstantiation(Entity, Op.Metafn, Op.Site,
                                  Ctx.Specialization);
   case OnFinalize:
-    if (DeclarationOnly) {
-      S.Diag(Op.Site, diag::err_ti_decorator_declaration_only) << 1 << RD;
-      return false;
-    }
-    Later.push_back(Op);
+    // A class declaration that is not its definition: when the class is
+    // defined (spec 9.3).
+    if (DeclarationOnly)
+      attachOnDefinition(Entity, Op, Later);
+    else
+      Later.push_back(Op);
+    return true;
+  case OnDefinition:
+    attachOnDefinition(Entity, Op, Later);
     return true;
   case OnClassCompleting: {
     // The work queue of the class being defined: the class itself, or the
@@ -1308,6 +1313,106 @@ void SemaDecorator::queueFinal(Decl *D, ArrayRef<Operation> Ops, bool AtEnd,
       ++H;
 }
 
+const Decl *SemaDecorator::definitionKey(const Decl *D) {
+  if (const auto *TD = dyn_cast<TemplateDecl>(D))
+    if (const Decl *Pattern = TD->getTemplatedDecl())
+      D = Pattern;
+  return D->getCanonicalDecl();
+}
+
+bool SemaDecorator::hasDefinitionNow(const Decl *D) {
+  if (const auto *TD = dyn_cast<TemplateDecl>(D))
+    if (const Decl *Pattern = TD->getTemplatedDecl())
+      D = Pattern;
+  if (const auto *Tag = dyn_cast<TagDecl>(D))
+    return Tag->isBeingDefined() || Tag->getDefinition();
+  if (const auto *FD = dyn_cast<FunctionDecl>(D))
+    return FD->isDefined() || FD->willHaveBody() ||
+           FD->doesThisDeclarationHaveABody();
+  if (const auto *VD = dyn_cast<VarDecl>(D))
+    return VD->getDefinition();
+  // Aliases, concepts, members without a definition of their own.
+  return true;
+}
+
+void SemaDecorator::attachOnDefinition(Decl *D, const Operation &Op,
+                                       SmallVectorImpl<Operation> &Later) {
+  Operation Fin = Op;
+  Fin.Kind = OnFinalize;
+  if (hasDefinitionNow(D)) {
+    Later.push_back(Fin);
+    return;
+  }
+  AwaitingDefinition[definitionKey(D)].push_back(Fin);
+}
+
+void SemaDecorator::definitionDone(Decl *Def) {
+  if (AwaitingDefinition.empty() || !Def || Def->isInvalidDecl())
+    return;
+  auto It = AwaitingDefinition.find(definitionKey(Def));
+  if (It == AwaitingDefinition.end())
+    return;
+  SmallVector<Operation, 1> Ops = std::move(It->second);
+  AwaitingDefinition.erase(It);
+  queueFinal(Def, Ops, /*AtEnd=*/true);
+}
+
+void SemaDecorator::declarationTokens(const Decl *D,
+                                      SmallVectorImpl<Token> &Out) const {
+  const TokenRecorder *R = S.TokenInjection().getTokenRecorder();
+  if (!R)
+    return;
+  std::optional<TokenRecorder::Range> Range =
+      R->getPart(TokenRecorder::Part::Declaration, definitionKey(D));
+  if (!Range)
+    return;
+  Out.append(R->tokens(*Range).begin(), R->tokens(*Range).end());
+  if (Out.empty())
+    return;
+  SourceLocation Loc = Out.back().getLocation();
+  auto Punct = [&](tok::TokenKind K) {
+    Token T;
+    T.startToken();
+    T.setKind(K);
+    T.setLocation(Loc);
+    T.setLength(0);
+    Out.push_back(T);
+  };
+  // A function defined at its decorators: its body was cached.
+  if (const FunctionDecl *FD = asFunction(D)) {
+    if (std::optional<TokenRecorder::Range> Body =
+            R->getPart(TokenRecorder::Part::FunctionBody, FD);
+        Body && Body->First > Range->Last) {
+      ArrayRef<Token> B = R->tokens(*Body);
+      Out.append(B.begin(), B.end());
+      return;
+    }
+  }
+  // A class at its '}' (which may not be among the tokens yet).
+  const Decl *Pattern = D;
+  if (const auto *TD = dyn_cast<TemplateDecl>(D))
+    Pattern = TD->getTemplatedDecl();
+  if (const auto *Tag = dyn_cast_or_null<TagDecl>(Pattern);
+      Tag && Tag->isBeingDefined()) {
+    int Open = 0;
+    for (const Token &T : Out)
+      Open += T.is(tok::l_brace) - T.is(tok::r_brace);
+    if (Open > 0)
+      Punct(tok::r_brace);
+    Punct(tok::semi);
+    return;
+  }
+  if (Out.back().isNot(tok::semi) && Out.back().isNot(tok::r_brace))
+    Punct(tok::semi);
+}
+
+bool SemaDecorator::callLate(const Decl *D, Expr *Callable,
+                             SmallVectorImpl<Operation> &Ops) {
+  SmallVector<Token, 32> Toks;
+  declarationTokens(D, Toks);
+  return callOnTokens(Callable, Toks, Callable->getBeginLoc(), Ops);
+}
+
 void SemaDecorator::runFinal(const Final &F) {
   Decl *D = F.D;
   if (D->isInvalidDecl())
@@ -1329,7 +1434,9 @@ void SemaDecorator::runFinal(const Final &F) {
     auto [Metafn, Loc] = Queue[I];
     Expr *Callee = nameMetafunction(D, Metafn, Loc);
     SmallVector<Operation, 4> Ops;
-    if (!Callee || !call(D, Entity, Callee, Mode::Final, Ops))
+    if (!Callee || !(takesTokens(Metafn)
+                         ? callLate(D, Callee, Ops)
+                         : call(D, Entity, Callee, Mode::Final, Ops)))
       continue;
     for (Operation &Op : Ops) {
       switch (Op.Kind) {
@@ -1339,16 +1446,18 @@ void SemaDecorator::runFinal(const Final &F) {
         Outside.push_back(Op);
         break;
       case OnFinalize:
+      case Then:
+        // The next metafunction on the final entity (one that takes tokens:
+        // on the tokens of the declaration, spec 13.2).
         Queue.push_back({Op.Metafn, Op.Site});
         break;
-      case Then:
-        // The next metafunction on the final entity.
-        if (takesTokens(Op.Metafn))
-          S.Diag(Op.Site, diag::err_ti_then_tokens_late)
-              << cast<NamedDecl>(Op.Metafn);
-        else
-          Queue.push_back({Op.Metafn, Op.Site});
+      case OnDefinition: {
+        SmallVector<Operation, 1> Now;
+        attachOnDefinition(Entity, Op, Now);
+        for (const Operation &N : Now)
+          Queue.push_back({N.Metafn, N.Site});
         break;
+      }
       case OnDerived:
         attachOnDerived(Entity, Op.Metafn, Op.Site);
         break;
@@ -1480,6 +1589,10 @@ bool SemaDecorator::isOpen(const Decl *D) const {
     return InOpenClass || Decorating;
   }
   return false;
+}
+
+bool SemaDecorator::isDecorating(const Decl *D) const {
+  return D && isRunning(D->getCanonicalDecl());
 }
 
 bool SemaDecorator::isRunning(const Decl *D) const {

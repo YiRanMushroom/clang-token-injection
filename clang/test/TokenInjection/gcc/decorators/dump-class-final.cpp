@@ -105,6 +105,7 @@ struct E {
 // CHECK-NEXT:private:
 // CHECK-NEXT:  int z = [: std::meta::reflect_constant(3) /*entity*/ :];  // added by change at {{.*}}dump-class-final.cpp:53
 // CHECK-NEXT:  using base_t = Base /*entity*/;  // added by change at {{.*}}dump-class-final.cpp:53
+// CHECK-NEXT:public:
 // CHECK-NEXT:  double q;  // added by change at {{.*}}dump-class-final.cpp:53
 // CHECK-NEXT:};
 // CHECK-EMPTY:

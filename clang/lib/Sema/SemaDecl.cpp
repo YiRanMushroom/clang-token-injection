@@ -15276,6 +15276,11 @@ static void discardImmediateInvocationsIn(Sema &S, Expr *Init) {
 void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
   if (var->isInvalidDecl()) return;
 
+  // What waits for the definition of the variable (spec 9.3).
+  if (getLangOpts().Decorators &&
+      var->isThisDeclarationADefinition() != VarDecl::DeclarationOnly)
+    TokenInjection().decorators().definitionDone(var);
+
   CUDA().MaybeAddConstantAttr(var);
 
   if (getLangOpts().OpenCL) {
@@ -17074,6 +17079,10 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
                                     bool RetainFunctionScopeInfo) {
   FunctionScopeInfo *FSI = getCurFunction();
   FunctionDecl *FD = dcl ? dcl->getAsFunction() : nullptr;
+
+  // What waits for the definition of the function (spec 9.3) runs after it.
+  if (getLangOpts().Decorators && FD && !IsInstantiation)
+    TokenInjection().decorators().definitionDone(FD);
 
   if (FSI->UsesFPIntrin && FD && !FD->hasAttr<StrictFPAttr>())
     FD->addAttr(StrictFPAttr::CreateImplicit(Context));
@@ -19583,6 +19592,10 @@ void Sema::ActOnTagFinishDefinition(Scope *S, Decl *TagD,
 
   // Exit this scope of this tag's definition.
   PopDeclContext();
+
+  // What waits for the definition of the class (spec 9.3).
+  if (getLangOpts().Decorators)
+    TokenInjection().decorators().definitionDone(Tag);
 
   if (getCurLexicalContext()->isObjCContainer() &&
       Tag->getDeclContext()->isFileContext())

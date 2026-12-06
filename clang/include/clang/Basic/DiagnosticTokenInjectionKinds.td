@@ -67,6 +67,8 @@ def note_ti_self_edit_not_own : Note<
   "decorators run">;
 def note_ti_remove_bad_reflection : Note<
   "'remove' needs a reflection of an annotation">;
+def note_ti_remove_not_decorator : Note<
+  "only a decorator of %0 may remove its annotations">;
 def note_ti_annotate_bad_entity : Note<
   "first argument of 'annotate' does not represent a class, enumeration, "
   "variable, function, namespace, enumerator or non-static data member">;
@@ -366,9 +368,6 @@ def err_ti_hiding_marker_misplaced : Error<
 def err_ti_decorator_expected_name : Error<
   "expected a name or '(' after '@'; a decorator that is another expression "
   "is written in parentheses, '@(...)'">;
-def err_ti_then_tokens_late : Error<
-  "%0 takes the tokens of the declaration; it cannot run after the "
-  "declaration has been parsed">;
 def err_ti_decorator_after_export : Error<
   "a decorator stands before 'export', not after it">;
 def err_ti_decorator_grammar : Error<
@@ -442,10 +441,8 @@ def err_ti_replace_kind : Error<
   "the tokens of 'replace' must begin with a declaration of %0 of the same "
   "kind">;
 def err_ti_decorator_declaration_only : Error<
-  "%select{members are added to %1 only by the decorators of its definition, "
-  "not by those of a declaration that only declares it|'on_finalize' applies "
-  "to the definition of %1, not to a declaration that only declares it (use "
-  "'on_definition')}0">;
+  "members are added to %0 only by the decorators of its definition, not by "
+  "those of a declaration that only declares it">;
 def err_ti_on_class_completing_misplaced : Error<
   "'on_class_completing' applies to a decorator of a class definition or of a "
   "member">;
