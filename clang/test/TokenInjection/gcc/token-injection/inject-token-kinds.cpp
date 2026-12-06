@@ -59,7 +59,7 @@ consteval {
   queue_injection(^^{
     constexpr std::string_view \(name) = \(std::meta::str_lit("a\"b"sv));
     constexpr int op = 6 \(std::meta::operators::op_star) 7;
-    constexpr int \$dollar = (1 \(punctuator::comma) 2);
+    constexpr int $dollar = (1 \(punctuator::comma) 2);
   });
 }
 static_assert(made_1 == "a\"b"sv && op == 42 && $dollar == 2);

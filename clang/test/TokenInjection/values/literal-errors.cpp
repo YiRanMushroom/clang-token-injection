@@ -9,20 +9,18 @@ using namespace std::meta;
 constexpr info v = reflect_constant(1);
 
 // A backslash starts an interpolator, nothing else.
-constexpr auto b1 = ^^{ \x };        // expected-error {{expected '(', 'tokens(', 'id(' or '$' after '\' in a token sequence literal}}
-constexpr auto b2 = ^^{ a \ };       // expected-error {{expected '(', 'tokens(', 'id(' or '$' after '\' in a token sequence literal}}
-constexpr auto b3 = ^^{ \tokens v }; // expected-error {{expected '(', 'tokens(', 'id(' or '$' after '\' in a token sequence literal}}
-constexpr auto b4 = ^^{ \id };       // expected-error {{expected '(', 'tokens(', 'id(' or '$' after '\' in a token sequence literal}}
+constexpr auto b1 = ^^{ \x };        // expected-error {{expected '(', 'tokens(' or 'id(' after '\' in a token sequence literal}}
+constexpr auto b2 = ^^{ a \ };       // expected-error {{expected '(', 'tokens(' or 'id(' after '\' in a token sequence literal}}
+constexpr auto b3 = ^^{ \tokens v }; // expected-error {{expected '(', 'tokens(' or 'id(' after '\' in a token sequence literal}}
+constexpr auto b4 = ^^{ \id };       // expected-error {{expected '(', 'tokens(' or 'id(' after '\' in a token sequence literal}}
 constexpr auto b5 = ^^{ \id() };     // expected-error {{'\id' needs at least one argument, a string first}}
 
-// '$' needs an identifier or '{' right after it.
-constexpr auto d1 = ^^{ $ };         // expected-error {{expected an identifier after '$'}}
-constexpr auto d2 = ^^{ $ {v} };     // expected-error {{expected an identifier after '$'}}
-constexpr auto d3 = ^^{ $$v };       // expected-error {{expected an identifier after '$'}}
-constexpr auto d4 = ^^{ $1 };        // expected-error {{expected an identifier after '$'}}
-constexpr auto d5 = ^^{ $int };      // expected-error {{expected an identifier after '$'}}
-constexpr auto d6 = ^^{ $nosuch };   // expected-error {{use of undeclared identifier 'nosuch'}}
-constexpr auto d7 = ^^{ ${} };       // expected-error {{expected expression}}
+// '$' is no interpolator (spec 1.3).
+constexpr auto d1 = ^^{ $nosuch ${v} };
+constexpr auto d2 = ^^{ \$v };       // expected-error {{expected '(', 'tokens(' or 'id(' after}}
+
+// One expression.
+constexpr auto c1 = ^^{ \(v, v) };   // expected-error {{parenthesize a comma expression}}
 
 // Levels.
 constexpr auto l1 = ^^{ \^(v) };     // expected-error {{this interpolator belongs to the literal 1 level outward, but only 0 literals enclose the one it is in}}

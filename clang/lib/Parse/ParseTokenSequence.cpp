@@ -56,19 +56,12 @@ public:
 
 private:
   /// The interpolator forms after a backslash (and its carets).
-  enum class Form { None, Paren, Tokens, Id, Dollar };
+  enum class Form { None, Paren, Tokens, Id };
 
   bool isSingleChar(const Token &T, char C) const {
     return T.is(tok::unknown) && T.getLength() == 1 &&
            T.getLocation().isValid() &&
            *P.PP.getSourceManager().getCharacterData(T.getLocation()) == C;
-  }
-  /// '$name', '$' or '$a$b' as an identifier (dollars in identifiers), or a
-  /// lone '$' token (without them).
-  bool isDollarStart(const Token &T) const {
-    if (T.is(tok::identifier))
-      return T.getIdentifierInfo()->getName().starts_with("$");
-    return isSingleChar(T, '$');
   }
 
   /// Consumes the current token without the parser's delimiter counting:
@@ -90,7 +83,6 @@ private:
 
   void addSlot(SourceLocation Loc, bool LeadingSpace, ExprResult Piece);
   void handleBackslash(unsigned Depth);
-  void handleDollar();
   ExprResult parseParenOperand(SourceLocation Loc);
   /// 'e', 'p...' or 'p...; sep', then \p Close.
   ExprResult parseValueOperand(SourceLocation Loc, tok::TokenKind Close);
@@ -100,10 +92,6 @@ private:
   ExprResult skipOperand(tok::TokenKind Close);
 
   ExprResult build(InterpolationKind K, SourceLocation Loc, MultiExprArg Args) {
-    // An interpolator of no enclosing literal: its operand is parsed for its
-    // own errors, but nothing is built from it.
-    if (OperandOnly)
-      return ExprError();
     return Actions.TokenInjection().BuildTokenInterpolation(K, Loc, Args);
   }
   ExprResult build(InterpolationKind K, SourceLocation Loc, Expr *E) {
@@ -115,8 +103,6 @@ private:
   SmallVector<Token, 32> Toks;
   SmallVector<Expr *, 4> Pieces;
   bool Invalid = false;
-  /// Parsing the operand of an interpolator whose level is wrong.
-  bool OperandOnly = false;
 };
 
 void TokenInjectionParser::LiteralParser::addSlot(SourceLocation Loc,
@@ -149,9 +135,14 @@ TokenInjectionParser::LiteralParser::parseParenOperand(SourceLocation Loc) {
 ExprResult
 TokenInjectionParser::LiteralParser::parseValueOperand(SourceLocation Loc,
                                                        tok::TokenKind Close) {
-  ExprResult E = P.ParseExpression();
+  // One expression (spec 1.3): a comma expression is parenthesized.
+  ExprResult E = P.ParseAssignmentExpression();
   if (E.isInvalid())
     return skipOperand(Close);
+  if (P.Tok.is(tok::comma)) {
+    P.Diag(P.Tok, diag::err_ti_interp_comma);
+    return skipOperand(Close);
+  }
   SourceLocation EllipsisLoc;
   if (P.Tok.is(tok::ellipsis)) {
     EllipsisLoc = P.ConsumeToken();
@@ -233,8 +224,6 @@ void TokenInjectionParser::LiteralParser::handleBackslash(unsigned Depth) {
       F = Form::Tokens;
     else if (Next.getIdentifierInfo()->isStr("id"))
       F = Form::Id;
-  } else if (Level == 0 && N == 1 && isDollarStart(Next)) {
-    F = Form::Dollar;
   }
 
   // Not an interpolator. Inside a nested literal, the literal it belongs to
@@ -249,89 +238,33 @@ void TokenInjectionParser::LiteralParser::handleBackslash(unsigned Depth) {
     }
     return;
   }
-  // \$name: the identifier as written.
-  if (F == Form::Dollar) {
-    if (Depth == 0)
-      consumeRaw();
-    else
-      pushRaw();
-    pushRaw();
-    return;
-  }
   // An interpolator of a nested literal: copied as tokens.
   if (Level < Depth) {
     pushRaw();
     return;
   }
-  if (Level > Depth) {
-    P.Diag(Backslash, diag::err_ti_interp_level) << Level << Depth;
-    P.Diag(Backslash, diag::note_ti_interp_level);
-    Invalid = true;
-    // The operand is parsed, to recover, and not interpolated.
-  }
-
   SourceLocation Loc = Backslash.getLocation();
   bool LeadingSpace = Backslash.hasLeadingSpace();
   for (unsigned I = 0; I != N; ++I)
     consumeRaw(); // the backslash and the carets
   if (F != Form::Paren)
     consumeRaw(); // 'tokens' or 'id'
+  if (Level > Depth) {
+    // No literal there: the operand is skipped.
+    P.Diag(Backslash, diag::err_ti_interp_level) << Level << Depth;
+    P.Diag(Backslash, diag::note_ti_interp_level);
+    Invalid = true;
+    P.ConsumeParen();
+    skipOperand(tok::r_paren);
+    return;
+  }
   unsigned Errors = P.Diags.getNumErrors();
-  llvm::SaveAndRestore OnlyParse(OperandOnly, Level > Depth);
   ExprResult Piece = F == Form::Paren    ? parseParenOperand(Loc)
                      : F == Form::Tokens ? parseTokensOperand(Loc)
                                          : parseIdOperand(Loc);
   if (Level != 0 && P.Diags.getNumErrors() != Errors)
     P.Diag(Loc, diag::note_ti_interp_level_lookup);
   addSlot(Loc, LeadingSpace, Piece);
-}
-
-void TokenInjectionParser::LiteralParser::handleDollar() {
-  Token Dollar = P.Tok;
-  SourceLocation Loc = Dollar.getLocation();
-  bool LeadingSpace = Dollar.hasLeadingSpace();
-  StringRef Name = Dollar.is(tok::identifier)
-                       ? Dollar.getIdentifierInfo()->getName()
-                       : StringRef("$");
-  consumeRaw();
-
-  // ${e}
-  if (Name == "$") {
-    if (P.Tok.isNot(tok::l_brace) || P.Tok.hasLeadingSpace()) {
-      P.Diag(Loc, diag::err_ti_dollar_expected_identifier);
-      Invalid = true;
-      return;
-    }
-    P.ConsumeBrace();
-    addSlot(Loc, LeadingSpace, parseValueOperand(Loc, tok::r_brace));
-    return;
-  }
-
-  // $name, or $a$b...: one interpolation per '$'. Clang lexes them as one
-  // identifier.
-  for (size_t Pos = 0; Pos != StringRef::npos;) {
-    size_t End = Name.find('$', Pos + 1);
-    StringRef Part = Name.slice(Pos + 1, End);
-    SourceLocation PartLoc =
-        Loc.isFileID() ? Loc.getLocWithOffset(Pos) : Loc;
-    IdentifierInfo *II =
-        Part.empty() ? nullptr : &P.PP.getIdentifierTable().get(Part);
-    if (!II || isDigit(Part[0]) || II->isKeyword(P.getLangOpts())) {
-      P.Diag(PartLoc, diag::err_ti_dollar_expected_identifier);
-      Invalid = true;
-    } else {
-      UnqualifiedId Id;
-      Id.setIdentifier(II, PartLoc.getLocWithOffset(Loc.isFileID() ? 1 : 0));
-      CXXScopeSpec SS;
-      ExprResult E = Actions.ActOnIdExpression(
-          P.getCurScope(), SS, SourceLocation(), Id, /*IsCall=*/false,
-          /*IsAddressOfOperand=*/false);
-      addSlot(PartLoc, Pos == 0 && LeadingSpace,
-              E.isInvalid() ? ExprError()
-                            : build(InterpolationKind::Value, PartLoc, E.get()));
-    }
-    Pos = End;
-  }
 }
 
 ExprResult TokenInjectionParser::LiteralParser::parse(SourceLocation OpLoc) {
@@ -378,13 +311,6 @@ ExprResult TokenInjectionParser::LiteralParser::parse(SourceLocation OpLoc) {
     }
     if (isSingleChar(P.Tok, '\\')) {
       handleBackslash(Depth);
-      continue;
-    }
-    if (isDollarStart(P.Tok)) {
-      if (Depth == 0)
-        handleDollar();
-      else
-        pushRaw(); // the nested literal's
       continue;
     }
     // A preprocessing token that is no token of C++ ('#', '@', an

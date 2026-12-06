@@ -16,8 +16,7 @@ constexpr auto t1 = ^^{ \(P{1, 2}) };   // expected-error {{takes a token sequen
 constexpr auto t2 = ^^{ \(1.5) };       // expected-error {{not a value of type 'double'}}
 constexpr auto t3 = ^^{ \(nullptr) };   // expected-error {{not a value of type 'std::nullptr_t'}}
 constexpr auto t4 = ^^{ \(k) };         // expected-error {{not a value of type 'const int'}}
-constexpr auto t5 = ^^{ $k };           // expected-error {{not a value of type 'const int'}}
-constexpr auto t6 = ^^{ ${k + 1} };     // expected-error {{not a value of type 'int'}}
+constexpr auto t6 = ^^{ \(k + 1) };     // expected-error {{not a value of type 'int'}}
 constexpr auto t7 = ^^{ \(std::string_view("x")) };  // expected-error {{not a value of type}}
 // clang: one note per error, and the instantiation notes (ignored).
 // expected-note-re@*:* {{a value is inserted as '{{.}}(std::meta::reflect_constant(v))'}}

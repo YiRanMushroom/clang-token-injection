@@ -18,4 +18,4 @@ constexpr auto e = id ("1x");		// expected-error {{must be initialized by a cons
 constexpr auto f = id ("x", -1);	// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{'x-1' is not a valid identifier}}
 constexpr auto g = id ("x", ^^int);	// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{arguments must be strings or integers}}
 constexpr auto h = str_lit (nullptr);	// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{cannot become a token}}
-constexpr auto i = str_lit (L"wide");	// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{only ordinary and UTF-8 strings}}
+constexpr auto i = str_lit (L"wide", u"x");	// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{only of str_lit}}

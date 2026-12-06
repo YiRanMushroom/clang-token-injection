@@ -25,5 +25,5 @@ constexpr const char* p = "hello";
 static_assert(^^{ \id(p) } == ^^{ hello });
 // clang: a failed precondition is the error of the constant expression (the
 // initializer of the constexpr variable); the reason is a note.
-constexpr auto t3 = ^^{ \id(L"hello") };            // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{ordinary and UTF-8}}
+constexpr auto t3 = ^^{ \id(L"hello") };            // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{only of str_lit}}
 static_assert(^^{ \id("a", p) } == ^^{ ahello });
