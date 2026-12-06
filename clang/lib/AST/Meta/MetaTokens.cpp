@@ -851,7 +851,7 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
         TokenInjectionDump::metafunctionName(Ctx.getCallingFunction()),
         Source.Decorated);
   if (Op == 3) {
-    TIS->queueAtRuntime(Target, Seq, Site,
+    TIS->queueAtRuntime(Source, Target, Seq, Site,
                         /*AllowDuplicates=*/!Args[2].getInt().isZero());
     return true;
   }
@@ -1319,6 +1319,10 @@ bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateEditQuery(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_native:
     return evaluateNative(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_module:
+    return evaluateModule(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_module_query:
+    return evaluateModuleQuery(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_native_ref:
     // Replaced when it is checked (SemaNative.cpp).
     return Ctx.failUnsupported();

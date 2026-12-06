@@ -25,6 +25,7 @@
 #include "clang/AST/PrettyPrinter.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/IdentifierTable.h"
+#include "clang/Basic/Module.h"
 
 using namespace clang;
 
@@ -60,6 +61,8 @@ StringRef clang::getReflectionKindName(ReflectionKind Kind) {
     return "class definition";
   case ReflectionKind::BaseDescription:
     return "base description";
+  case ReflectionKind::Module:
+    return "module";
   }
   llvm_unreachable("unknown reflection kind");
 }
@@ -184,6 +187,16 @@ ReflectionValue::makeBaseDescription(const ReflectedBaseDescription *B) {
   return ReflectionValue(ReflectionKind::BaseDescription, B);
 }
 
+ReflectionValue ReflectionValue::makeModule(const Module *M) {
+  assert(M && "reflection of a null module");
+  return ReflectionValue(ReflectionKind::Module, M);
+}
+
+const Module *ReflectionValue::castAsModule() const {
+  assert(isModule() && "not a module reflection");
+  return static_cast<const Module *>(Operand);
+}
+
 QualType ReflectionValue::castAsType() const {
   assert(isType() && "not a type reflection");
   return QualType::getFromOpaquePtr(Operand);
@@ -285,6 +298,7 @@ const Decl *ReflectionValue::getDecl() const {
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Module:
     return nullptr;
   }
   llvm_unreachable("unknown reflection kind");
@@ -390,6 +404,11 @@ bool ReflectionValue::operator==(const ReflectionValue &RHS) const {
   case ReflectionKind::BaseDescription:
     // Uniqued nodes.
     return false;
+  case ReflectionKind::Module:
+    // The same module: an implementation unit has a Module of its own with
+    // the name of the interface.
+    return castAsModule()->getFullModuleName() ==
+           RHS.castAsModule()->getFullModuleName();
   case ReflectionKind::Annotation:
     // Every annotation is distinct.
     return false;
@@ -430,6 +449,9 @@ void ReflectionValue::Profile(llvm::FoldingSetNodeID &ID) const {
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Annotation:
     ID.AddPointer(Operand);
+    return;
+  case ReflectionKind::Module:
+    ID.AddString(castAsModule()->getFullModuleName());
     return;
   case ReflectionKind::TokenSequence:
     // The tokens, as equality compares them (token injection, H1).
@@ -557,6 +579,9 @@ void ReflectionValue::print(llvm::raw_ostream &OS,
        << ", .is_virtual=" << (B->isVirtual() ? "true" : "false") << "})";
     return;
   }
+  case ReflectionKind::Module:
+    OS << "reflect_module!(" << castAsModule()->getFullModuleName() << ')';
+    return;
   }
   llvm_unreachable("unknown reflection kind");
 }

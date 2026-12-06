@@ -7740,8 +7740,12 @@ static bool shouldStoreEvaluatedValue(const ASTContext &Ctx, const APValue &V,
   visitConstevalOnlyConstituents(
       Ctx, V, T, [&](const ConstevalOnlyConstituent &C) {
         IsConstevalOnly = true;
+        // A module reflection is not stored either (its operand is no AST
+        // node; behavior.md 5.2).
         if (C.Kind == ConstevalOnlyKind::Reflection &&
-            C.Value->getReflection().getKind() == ReflectionKind::TokenSequence)
+            (C.Value->getReflection().getKind() ==
+                 ReflectionKind::TokenSequence ||
+             C.Value->getReflection().getKind() == ReflectionKind::Module))
           HasTokenSequence = true;
         return true;
       });

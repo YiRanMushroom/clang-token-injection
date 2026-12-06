@@ -100,8 +100,14 @@ public:
   void queueInjection(InjectionSource Source, Decl *Target,
                       const TokenSequence *Seq, SourceRange Site) override;
 
-  void queueAtRuntime(Decl *Namespace, const TokenSequence *Seq,
-                      SourceRange Site, bool AllowDuplicates) override;
+  void queueAtRuntime(InjectionSource Source, Decl *Namespace,
+                      const TokenSequence *Seq, SourceRange Site,
+                      bool AllowDuplicates) override;
+
+  /// The class \p Replaced is replaced: the at_runtime entries queued by its
+  /// members (their decorators, blocks inside it) are dropped
+  /// (recon/spec/behavior.md 14).
+  void dropAtRuntimeOfMembers(const Decl *Replaced);
 
   /// What at_runtime queued since the last call and stays, in the order of
   /// the calls, without the duplicates it refused. They are forgotten.
@@ -135,6 +141,10 @@ public:
                       SourceRange Site) override;
   bool nativeCall(const FunctionDecl *FD, StringRef In, std::string &Out,
                   SourceLocation Loc) override;
+  const Module *findImportedModule(StringRef Name) override;
+  ModuleExportResult addModuleExport(Decl *D, SourceRange Site) override;
+  ModuleExportResult addModuleReexport(const Module *M,
+                                       SourceRange Site) override;
   bool setInitializer(const DeclaratorDecl *D, const TokenSequence *Init,
                       SourceRange Site) override;
   AddBaseResult addBase(CXXRecordDecl *RD, QualType Base,

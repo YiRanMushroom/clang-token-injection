@@ -157,6 +157,22 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     else
       return false;
     return true;
+  // Modules (MetaModules.cpp).
+  case Builtin::BI__builtin_ti_module:
+    if (Op == 0)
+      Shapes.clear(); // current_module ()
+    else if (Op == 1)
+      Shapes.assign({S::Any, S::Integer}); // reflect_module (p, n)
+    else if (Op == 2)
+      Shapes.assign({S::Info}); // add_module_export (r)
+    else
+      return false;
+    return true;
+  case Builtin::BI__builtin_ti_module_query:
+    if (Op != 0)
+      return false;
+    Shapes.assign({S::Info}); // is_exported (r)
+    return true;
   // Macro calls (MetaTokens.cpp).
   case Builtin::BI__builtin_ti_macro_query:
     if (Op != 0)

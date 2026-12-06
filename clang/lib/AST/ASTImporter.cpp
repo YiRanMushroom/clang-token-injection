@@ -11123,6 +11123,10 @@ ASTNodeImporter::ImportAPValue(const APValue &FromValue) {
                                         B->getAccess(), B->isVirtual())));
       break;
     }
+    case ReflectionKind::Module:
+      // Modules are not owned by an ASTContext.
+      Result = APValue(From);
+      break;
     }
     break;
   }

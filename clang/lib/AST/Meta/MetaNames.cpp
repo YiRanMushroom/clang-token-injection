@@ -40,6 +40,7 @@
 #include "clang/AST/Mangle.h"
 #include "clang/AST/PrettyPrinter.h"
 #include "clang/Basic/Builtins.h"
+#include "clang/Basic/Module.h"
 #include "llvm/Support/raw_ostream.h"
 #include <iterator>
 #include <optional>
@@ -187,6 +188,7 @@ static std::optional<NoIdentifier> findIdentifier(const ASTContext &C,
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Module:
     return NoIdentifier{diag::metafn_cannot_have_name};
   }
   if (Name.empty())
@@ -492,6 +494,9 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
            displayString(C, ReflectionValue::makeType(
                                 R.castAsBaseDescription()->getType())) +
            ">";
+  // A module: its name as written in a module-declaration (a.b, a.b:p).
+  case ReflectionKind::Module:
+    return R.castAsModule()->getFullModuleName();
   }
   return Out;
 }
@@ -598,6 +603,7 @@ static bool evaluateSourceLocationOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Module:
     break;
   }
   // Without a location (an unnamed type, a value, the null reflection, ...),

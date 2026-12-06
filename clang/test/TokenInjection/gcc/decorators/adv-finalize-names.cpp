@@ -1,31 +1,31 @@
 // Converted from gcc/testsuite/g++.dg/decorators/adv-finalize-names.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// Adversarial round 1, rule 3 (reproducers 15, 17b): on_finalize adds only
-// names not declared yet in the class or its bases: no new overload, no
-// member that hides one of a base.
-// dg2lit: was { dg-prune-output "in token sequence injected here" }
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify %s
+// recon/spec/behavior.md 15.1: a name the class already has may be added
+// again by on_finalize, for instance as another overload, or hiding a member
+// of a base.
+// expected-no-diagnostics
 
 #include <meta>
 using namespace std::meta;
 
-consteval void add_int(info c) { queue_injection(c, ^^{ int f(int) const { return 1; } }); }
+consteval void add_int(info c) { queue_injection(c, ^^{ constexpr int f(int) const { return 1; } }); }
 consteval decorator_result fin(info) { return on_finalize(^^add_int); }
 
-// clang: a declaration is named without its type.
-// expected-error@-4 {{it would hide 'T1::f' of its base 'T1'}}
-// expected-error@-5 {{cannot add 'T3::f' to the complete class 'T3': 'f' is already declared in it}}
-// expected-error@-6 {{cannot add 'Outer::Inner::f'}}
-struct T1 { long f(long) const { return 2; } };
+struct T1 { constexpr long f(long) const { return 2; } };
 @fin struct T2 : T1 { };
+static_assert(T2{}.f(1L) == 1);          // the added f hides T1::f
 
-@fin struct T3 { long f(long) const { return 2; } };
+@fin struct T3 { constexpr long f(long) const { return 2; } };
+static_assert(T3{}.f(1) == 1);           // another overload
+static_assert(T3{}.f(1L) == 2);
 
 struct Outer {
-  @fin struct Inner { long f(long) const { return 2; } };
+  @fin struct Inner { constexpr long f(long) const { return 2; } };
 };
+static_assert(Outer::Inner{}.f(1) == 1);
 
-// Two overloads of a new name in one addition: fine.
+// Two overloads of a new name in one addition.
 consteval void add_g(info c) { queue_injection(c, ^^{ constexpr int g(int) const { return 1; } constexpr int g(long) const { return 2; } }); }
 consteval decorator_result fin_g(info) { return on_finalize(^^add_g); }
 @fin_g struct T4 { };

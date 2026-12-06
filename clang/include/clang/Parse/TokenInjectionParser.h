@@ -267,8 +267,8 @@ public:
   /// At the end of the translation unit: parses the statements queued by
   /// std::meta::at_runtime, each in the dynamic initializer of a variable of
   /// its own, in the order of the calls (also those that queues while they
-  /// are parsed).
-  void emitAtRuntime();
+  /// are parsed). Returns whether there were any.
+  bool emitAtRuntime();
 
   /// A function definition \p FnDecl, before its body is parsed (after its
   /// late-parsed attributes): the decorators of the declaration, if they are
