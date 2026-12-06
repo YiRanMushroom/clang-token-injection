@@ -1,0 +1,184 @@
+//===--- MetaModules.cpp - Metafunctions: modules -------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Modules (recon/spec/behavior.md 5.2-5.4): __builtin_ti_module and
+// __builtin_ti_module_query (BuiltinsTokenInjection.td), for the <meta>
+// functions of clang/lib/Headers/cxx/__meta/modules.h. Routed from the
+// TokenInjection group (MetaTokens.cpp).
+//
+//===----------------------------------------------------------------------===//
+
+#include "MetaEval.h"
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/DeclTemplate.h"
+#include "clang/AST/TokenInjectionSema.h"
+#include "clang/AST/TokenSequence.h"
+#include "clang/Basic/TokenKinds.h"
+#include "clang/Basic/DiagnosticMeta.h"
+#include "clang/Basic/Module.h"
+
+using namespace clang;
+using namespace clang::meta;
+
+/// The entity \p R reflects, for is_exported and add_module_export: null
+/// (after an error, which is an exception) for a namespace, a namespace
+/// alias and what is not an entity.
+static const Decl *getExportableEntity(MetaContext &Ctx, ReflectionValue R,
+                                       StringRef Name) {
+  if (R.isNamespace()) {
+    Ctx.fail(diag::note_meta_library_error)
+        << (Name + ": a namespace or namespace alias cannot be asked").str();
+    return nullptr;
+  }
+  const Decl *D = nullptr;
+  if (R.isDeclaration() || R.isTemplate() || R.isType())
+    D = R.getDecl();
+  if (!D) {
+    failExpectedReflection(Ctx, "an entity", R);
+    return nullptr;
+  }
+  return D;
+}
+
+/// Whether \p D is declared with export, or made exported by
+/// add_module_export: a namespace-scope declaration attached to a named
+/// module that is visible to importers. Members, entities of an unnamed
+/// namespace and everything outside named modules are not.
+bool clang::isExportedEntity(const Decl *D) {
+  if (const auto *TD = dyn_cast<TemplateDecl>(D))
+    if (const Decl *Pattern = TD->getTemplatedDecl())
+      D = Pattern;
+  if (!D->getDeclContext()->getRedeclContext()->isFileContext() ||
+      D->isInAnonymousNamespace())
+    return false;
+  for (const Decl *R : D->redecls()) {
+    if (!R->isInNamedModule())
+      continue;
+    switch (R->getModuleOwnershipKind()) {
+    case Decl::ModuleOwnershipKind::Visible:
+    case Decl::ModuleOwnershipKind::VisibleWhenImported:
+      return true;
+    default:
+      break;
+    }
+  }
+  return false;
+}
+
+/// The module name the tokens of \p R spell (identifiers, '.' and ':'),
+/// or false after an error.
+static bool getModuleName(MetaContext &Ctx, ReflectionValue R,
+                          std::string &Name) {
+  if (!R.isTokenSequence()) {
+    failExpectedReflection(Ctx, "a token sequence", R);
+    return false;
+  }
+  for (const Token &T : R.castAsTokenSequence()->tokens()) {
+    if (T.is(tok::identifier) || T.getIdentifierInfo())
+      Name += T.getIdentifierInfo()->getName();
+    else if (T.isOneOf(tok::period, tok::colon))
+      Name += tok::getPunctuatorSpelling(T.getKind());
+    else {
+      Ctx.failHard(diag::note_meta_library_error)
+          << "reflect_module!: the argument is not a module name";
+      return false;
+    }
+  }
+  if (Name.empty()) {
+    Ctx.failHard(diag::note_meta_library_error)
+        << "reflect_module!: the argument is not a module name";
+    return false;
+  }
+  return true;
+}
+
+/// 0 (): current_module. 1 (s): the module named by the tokens s, which must
+/// be imported (reflect_module!). 2 (r): add_module_export.
+bool meta::evaluateModule(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                          APValue &Result) {
+  int64_t Op = Args[0].getInt().getSExtValue();
+  ASTContext &C = Ctx.getASTContext();
+  if (Op == 0) {
+    const Module *M = C.getCurrentNamedModule();
+    Result = APValue(M ? ReflectionValue::makeModule(M) : ReflectionValue());
+    return true;
+  }
+  TokenInjectionSema *TIS = Ctx.getEffectsHost();
+  if (!TIS) {
+    if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
+      return Ctx.failUnsupported();
+    return false;
+  }
+  if (Op == 1) {
+    std::string Name;
+    if (!getModuleName(Ctx, Args[1].getReflection(), Name))
+      return false;
+    const Module *M = TIS->findImportedModule(Name);
+    if (!M) {
+      Ctx.failHard(diag::note_meta_library_error)
+          << ("module " + Name + " is not imported by this translation unit");
+      return false;
+    }
+    Result = APValue(ReflectionValue::makeModule(M));
+    return true;
+  }
+  if (Op == 2 && Args[1].getReflection().isModule()) {
+    // A module: as `export import` (behavior.md 5.3).
+    switch (TIS->addModuleReexport(Args[1].getReflection().castAsModule(),
+                                   Ctx.getMetafunctionCallRange())) {
+    case TokenInjectionSema::ModuleExportResult::Exported:
+      Result = APValue(ReflectionValue());
+      return true;
+    case TokenInjectionSema::ModuleExportResult::NotInterfaceUnit:
+      Ctx.fail(diag::note_meta_library_error)
+          << "add_module_export: this translation unit is not a module "
+             "interface unit";
+      return false;
+    case TokenInjectionSema::ModuleExportResult::NotExportable:
+      Ctx.fail(diag::note_meta_library_error)
+          << "add_module_export: not a module this translation unit imports";
+      return false;
+    }
+  }
+  if (Op == 2) {
+    const Decl *D =
+        getExportableEntity(Ctx, Args[1].getReflection(), "add_module_export");
+    if (!D)
+      return false;
+    switch (TIS->addModuleExport(const_cast<Decl *>(D),
+                                 Ctx.getMetafunctionCallRange())) {
+    case TokenInjectionSema::ModuleExportResult::Exported:
+      Result = APValue(ReflectionValue());
+      return true;
+    case TokenInjectionSema::ModuleExportResult::NotInterfaceUnit:
+      Ctx.fail(diag::note_meta_library_error)
+          << "add_module_export: this translation unit is not a module "
+             "interface unit";
+      return false;
+    case TokenInjectionSema::ModuleExportResult::NotExportable:
+      Ctx.fail(diag::note_meta_library_error)
+          << "add_module_export: not a namespace-scope entity of this module "
+             "that can be exported";
+      return false;
+    }
+  }
+  Ctx.failHard(diag::note_meta_library_error)
+      << "unknown operation of __builtin_ti_module";
+  return false;
+}
+
+/// 0 (r): is_exported.
+bool meta::evaluateModuleQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                               APValue &Result) {
+  const Decl *D =
+      getExportableEntity(Ctx, Args[1].getReflection(), "is_exported");
+  if (!D)
+    return false;
+  Result = Ctx.makeInt(isExportedEntity(D) ? 1 : 0);
+  return true;
+}

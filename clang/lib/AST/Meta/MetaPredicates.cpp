@@ -137,6 +137,7 @@ const Decl *getMemberDecl(ReflectionValue R) {
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Module:
     return nullptr;
   }
   llvm_unreachable("unknown reflection kind");
@@ -180,6 +181,7 @@ const NamedDecl *getLinkageDecl(ReflectionValue R) {
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Module:
     return nullptr;
   }
   llvm_unreachable("unknown reflection kind");
@@ -224,6 +226,7 @@ QualType getTypeForQualifierQuery(ReflectionValue R) {
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Module:
     return QualType();
   }
   llvm_unreachable("unknown reflection kind");
@@ -430,6 +433,7 @@ bool evaluateHasDefinition(MetaContext &Ctx, ReflectionValue R,
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Module:
     break;
   }
   return failExpectedReflection(Ctx, "an entity that has a definition", R);

@@ -1738,6 +1738,13 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     Out << "bd";
     break;
   }
+  case ReflectionKind::Module: {
+    // A module (behavior.md 5.2): 'mo' + the length and the full name
+    // (a.b, a.b:p), a project invention.
+    std::string Name = R.castAsModule()->getFullModuleName();
+    Out << "mo" << Name.size() << Name;
+    break;
+  }
   }
   Out << 'E';
 }

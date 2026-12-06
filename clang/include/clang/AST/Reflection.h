@@ -37,6 +37,7 @@ class CXXBaseSpecifier;
 class CXXRecordDecl;
 class Decl;
 class IdentifierInfo;
+class Module;
 class CXXRecordDecl;
 class ParmVarDecl;
 struct PrintingPolicy;
@@ -126,8 +127,18 @@ enum class ReflectionKind : std::uint8_t {
   /// prints it, every other query rejects it (as GCC).
   BaseDescription,
 
-  LastKind = BaseDescription
+  /// A module (recon/spec/behavior.md 5.2: reflect_module!, current_module).
+  /// Operand: const Module * (a named module or a partition). Equal for the
+  /// same module.
+  Module,
+
+  LastKind = Module
 };
+
+/// Whether \p D is exported from its module (std::meta::is_exported,
+/// recon/spec/behavior.md 5.4): a namespace-scope declaration attached to a
+/// named module and visible to importers (MetaModules.cpp).
+bool isExportedEntity(const Decl *D);
 
 /// Returns the name of a reflection kind ("type", "declaration", ...).
 StringRef getReflectionKindName(ReflectionKind Kind);
@@ -200,6 +211,7 @@ public:
   static ReflectionValue makeClassDefinition(const CXXRecordDecl *RD);
   static ReflectionValue
   makeBaseDescription(const ReflectedBaseDescription *B);
+  static ReflectionValue makeModule(const Module *M);
   /// @}
 
   /// Do not use this other than to implement serialization and the bytecode
@@ -237,6 +249,7 @@ public:
   bool isBaseDescription() const {
     return Kind == ReflectionKind::BaseDescription;
   }
+  bool isModule() const { return Kind == ReflectionKind::Module; }
 
   /// \name Asserting accessors, one per kind.
   /// @{
@@ -256,6 +269,7 @@ public:
   const Decl *castAsFunctionBody() const;
   const CXXRecordDecl *castAsClassDefinition() const;
   const ReflectedBaseDescription *castAsBaseDescription() const;
+  const Module *castAsModule() const;
   /// @}
 
   /// The declaration of the reflected entity, or null if it has none

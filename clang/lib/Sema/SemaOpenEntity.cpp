@@ -962,53 +962,9 @@ bool SemaOpenEntity::rejectCompleteClassMember(Decl *D) {
     return true;
   }
 
-  // Only names new to the class and its bases: no new overload of a member
-  // and no member that hides one of a base. The members added by this
-  // addition do not count.
-  const auto *ND = dyn_cast<NamedDecl>(D);
-  if (!ND || !ND->getDeclName())
-    return false;
-  DeclarationName Name = ND->getDeclName();
-  auto Counts = [&](const NamedDecl *Old) {
-    return Old != ND && !Old->isImplicit() && !Addition->Added.count(Old) &&
-           !Addition->Item.count(Old);
-  };
-  const NamedDecl *Old = nullptr;
-  for (const NamedDecl *Found : RD->lookup(Name))
-    if (Counts(Found)) {
-      Old = Found;
-      break;
-    }
-  const CXXRecordDecl *Base = nullptr;
-  if (!Old) {
-    CXXBasePaths Paths(/*FindAmbiguities=*/false, /*RecordPaths=*/false,
-                       /*DetectVirtual=*/false);
-    RD->lookupInBases(
-        [&](const CXXBaseSpecifier *Spec, CXXBasePath &) {
-          const CXXRecordDecl *B = Spec->getType()->getAsCXXRecordDecl();
-          if (!B || Old)
-            return false;
-          for (const NamedDecl *Found : B->lookup(Name))
-            if (!Found->isImplicit()) {
-              Old = Found;
-              Base = B;
-              return true;
-            }
-          return false;
-        },
-        Paths);
-  }
-  if (!Old)
-    return false;
-  if (Base)
-    S.Diag(ND->getLocation(), diag::err_ti_complete_class_hides)
-        << ND << RD << Old << Base;
-  else
-    S.Diag(ND->getLocation(), diag::err_ti_complete_class_redeclares)
-        << ND << RD << Name;
-  S.Diag(Old->getLocation(), diag::note_previous_decl) << Old;
-  S.Diag(ND->getLocation(), diag::note_ti_complete_class_new_names);
-  return true;
+  // A name the class already has may be added again (another overload, a
+  // member hiding one of a base): recon/spec/behavior.md 15.1.
+  return false;
 }
 
 void SemaOpenEntity::checkCompleteClassAddition() {

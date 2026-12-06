@@ -240,6 +240,48 @@ consteval decorator_result wire_as(info __cls, string_view __name) {
   return {};
 }
 
+// The macros written after '@' (recon/spec/behavior.md 4.2, 4.3, 13.3):
+// @wire, @wire(geo::point), @native_consteval, @native_consteval(geo::area),
+// @native_consteval_implementation(...). Each expands to a decorator object
+// that calls the metafunction with the name argument as a string (empty:
+// none). Macros, because the name may not be declared yet.
+
+/// The text of a name argument: the spellings of its tokens, joined.
+consteval ::std::string __native_name_of(token_sequence __a) {
+  ::std::string __s;
+  for (token __t : __a) {
+    auto __txt = display_string_of(__t);
+    __s.append(__txt.data(), __txt.size());
+  }
+  return __s;
+}
+
+consteval token_sequence __wire_macro(token_sequence, token_sequence __a) {
+  return ^^{ @([](::std::meta::info __c) consteval {
+    return ::std::meta::wire_as(__c, \(str_lit(__native_name_of(__a))));
+  }) };
+}
+consteval wire!(...) = __wire_macro;
+
+consteval token_sequence __native_consteval_macro(token_sequence,
+                                                  token_sequence __a) {
+  return ^^{ @([](::std::meta::info __f) consteval {
+    return ::std::meta::native_consteval_as(
+        __f, \(str_lit(__native_name_of(__a))));
+  }) };
+}
+consteval native_consteval!(...) = __native_consteval_macro;
+
+consteval token_sequence
+__native_consteval_implementation_macro(token_sequence, token_sequence __a) {
+  return ^^{ @([](::std::meta::info __f) consteval {
+    return ::std::meta::native_consteval_implementation_as(
+        __f, \(str_lit(__native_name_of(__a))));
+  }) };
+}
+consteval native_consteval_implementation!(...) =
+    __native_consteval_implementation_macro;
+
 // What leaves wire<T>::to and wire<T>::from on the compiler's side.
 template <class _Tp> consteval wire_data __native_to(const _Tp &__v) {
   static_assert(__wire_crosses<_Tp>,

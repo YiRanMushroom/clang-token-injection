@@ -589,6 +589,16 @@ bool annotationConstant(MetaContext &Ctx, ReflectionValue R,
 bool evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args, APValue &Result);
 
 //===----------------------------------------------------------------------===//
+// Modules, recon/spec/behavior.md 5.2-5.4 (MetaModules.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Evaluates __builtin_ti_module (routed from the TokenInjection group).
+bool evaluateModule(MetaContext &Ctx, ArrayRef<MetaArg> Args, APValue &Result);
+/// Evaluates __builtin_ti_module_query.
+bool evaluateModuleQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                         APValue &Result);
+
+//===----------------------------------------------------------------------===//
 // T7: token reflections (MetaTokenReflections.cpp)
 //===----------------------------------------------------------------------===//
 

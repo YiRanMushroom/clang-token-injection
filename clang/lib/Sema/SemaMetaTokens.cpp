@@ -104,9 +104,11 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     Shapes.assign({S::Info}); // is_open (r)
     return true;
   case Builtin::BI__builtin_ti_inject:
-    if (Op < 0 || Op > 3)
+    if (Op < 0 || Op > 4)
       return false;
-    if (Op == 1)
+    if (Op == 4)
+      Shapes.assign({S::Info, S::Info}); // queue_meta_function (r, f)
+    else if (Op == 1)
       Shapes.assign({S::Info, S::Sequence});
     else if (Op == 3)
       Shapes.assign({S::Sequence, S::Integer}); // at_runtime (s, d)
@@ -156,6 +158,22 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       Shapes.assign({S::Info, S::Any, S::Integer, S::Integer}); // (f, p, n, i)
     else
       return false;
+    return true;
+  // Modules (MetaModules.cpp).
+  case Builtin::BI__builtin_ti_module:
+    if (Op == 0)
+      Shapes.clear(); // current_module ()
+    else if (Op == 1)
+      Shapes.assign({S::Info}); // reflect_module (s)
+    else if (Op == 2)
+      Shapes.assign({S::Info}); // add_module_export (r)
+    else
+      return false;
+    return true;
+  case Builtin::BI__builtin_ti_module_query:
+    if (Op != 0)
+      return false;
+    Shapes.assign({S::Info}); // is_exported (r)
     return true;
   // Macro calls (MetaTokens.cpp).
   case Builtin::BI__builtin_ti_macro_query:

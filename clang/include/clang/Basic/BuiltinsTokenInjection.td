@@ -96,6 +96,8 @@ def TITokenText : TokenInjectionBuiltin<"token_text", "char const*(...)",
 //    3 (s, d)   at_runtime(s, d): the statements s run during dynamic
 //               initialization (parsed at the end of the translation unit);
 //               d: 1 if a sequence equal to an earlier one is queued again
+//    4 (r, f)   queue_meta_function(r, f): f(r) is applied when the block
+//               ends, r counting as complete (recon/spec/behavior.md 15.3)
 //===----------------------------------------------------------------------===//
 def TIInject : TokenInjectionBuiltin<"inject", "void(...)",
                                      [NoThrow, CustomTypeChecking]>;
@@ -230,6 +232,25 @@ def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
 //===----------------------------------------------------------------------===//
 def TINative : TokenInjectionBuiltin<"native", "char const*(...)",
                                      [NoThrow, CustomTypeChecking]>;
+
+//===----------------------------------------------------------------------===//
+// Modules (recon/spec/behavior.md 5.2-5.4), for the <meta> functions of
+// clang/lib/Headers/cxx/__meta/modules.h. Evaluated in
+// clang/lib/AST/Meta/MetaModules.cpp.
+// std::meta::info __builtin_ti_module(op, args...):
+//    0 ()       current_module(): the module of this translation unit (null
+//               outside a module unit)
+//    1 (s)      the module whose name is the tokens s (a.b, a.b:p), which
+//               this translation unit imports (reflect_module!); an error
+//               otherwise
+//    2 (r)      add_module_export(r): an effect; null reflection
+// long __builtin_ti_module_query(op, args...):
+//    0 (r)      is_exported(r)
+//===----------------------------------------------------------------------===//
+def TIModule : TokenInjectionBuiltin<"module", "std::meta::info(...)",
+                                     [NoThrow, CustomTypeChecking]>;
+def TIModuleQuery : TokenInjectionBuiltin<"module_query", "long int(...)",
+                                          [NoThrow, CustomTypeChecking]>;
 
 // void __builtin_ti_native_ref(op, args...): replaced when it is checked
 // (SemaNative.cpp), never evaluated:

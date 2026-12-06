@@ -24,6 +24,7 @@ module _Builtin_meta [system] {
   textual header "__meta/diag.h"
   textual header "__meta/tokens.h"
   textual header "__meta/inject.h"
+  textual header "__meta/modules.h"
   textual header "__meta/native.h"
   textual header "__meta/wire.h"
   textual header "__meta/decorators.h"
