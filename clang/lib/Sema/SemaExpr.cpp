@@ -20303,7 +20303,9 @@ static bool isVariableCapturable(CapturingScopeInfo *CSI, ValueDecl *Var,
   // (e.g. anonymous unions).
   // FIXME: The C++11 rule don't actually state this explicitly, but I'm
   // assuming that's the intent.
-  if (IsLambda && !Var->getDeclName()) {
+  // An unnamed parameter is named only by a splice of its reflection (token
+  // injection, spec 10.4); it is captured like any parameter.
+  if (IsLambda && !Var->getDeclName() && !isa<ParmVarDecl>(Var)) {
     if (Diagnose) {
       S.Diag(Loc, diag::err_lambda_capture_anonymous_var);
       S.Diag(Var->getLocation(), diag::note_declared_at);
