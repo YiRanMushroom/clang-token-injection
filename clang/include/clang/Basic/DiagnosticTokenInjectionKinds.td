@@ -266,8 +266,10 @@ def err_native_load : Error<"cannot load the native library '%0': %1">;
 def err_native_entry : Error<"the native library '%0' has no entry '%1'">;
 def err_native_wire : Error<"%0">;
 def err_native_targ : Error<
-  "native function '%0': a template argument that is not a type or an "
-  "integral value is not implemented yet">;
+  "native function '%0': a template argument of type %1 cannot be sent: "
+  "pointers and references do not cross">;
+def err_native_no_type : Error<
+  "the native code has no template '%0'">;
 def err_native_exception : Error<
   "an exception that cannot cross left the native function '%0'">;
 def note_ti_native_call_failed : Note<

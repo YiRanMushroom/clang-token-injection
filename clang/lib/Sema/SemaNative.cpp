@@ -138,6 +138,44 @@ ExprResult SemaNative::buildBody(CallExpr *Call) {
   if (Callee.isInvalid())
     return ExprError();
   SmallVector<Expr *, 4> Args;
+  // The values of the non-type template parameters, in order (4.3: a value
+  // argument is sent like a function argument).
+  LookupResult VR(S, &S.Context.Idents.get("__native_values"), Loc,
+                  Sema::LookupOrdinaryName);
+  if (!S.LookupQualifiedName(VR, Meta) || VR.empty()) {
+    S.Diag(Loc, diag::err_native_ref_misuse)
+        << "std::meta::__native_values is not declared (include <meta>)";
+    return ExprError();
+  }
+  SmallVector<Expr *, 4> Values;
+  if (FunctionTemplateDecl *FT = FD->getDescribedFunctionTemplate()) {
+    for (NamedDecl *ND : *FT->getTemplateParameters()) {
+      auto *NTTP = dyn_cast<NonTypeTemplateParmDecl>(ND);
+      if (!NTTP)
+        continue;
+      CXXScopeSpec NoSS;
+      ExprResult E = S.BuildDeclarationNameExpr(
+          NoSS, DeclarationNameInfo(NTTP->getDeclName(), Loc), NTTP);
+      if (E.isInvalid())
+        return ExprError();
+      if (NTTP->isParameterPack()) {
+        E = S.ActOnPackExpansion(E.get(), Loc);
+        if (E.isInvalid())
+          return ExprError();
+      }
+      Values.push_back(E.get());
+    }
+  }
+  CXXScopeSpec VSS;
+  ExprResult ValuesFn = S.BuildDeclarationNameExpr(VSS, VR,
+                                                   /*NeedsADL=*/false);
+  if (ValuesFn.isInvalid())
+    return ExprError();
+  ExprResult ValuesCall =
+      S.BuildCallExpr(nullptr, ValuesFn.get(), Loc, Values, Loc);
+  if (ValuesCall.isInvalid())
+    return ExprError();
+  Args.push_back(ValuesCall.get());
   for (ParmVarDecl *P : FD->parameters()) {
     QualType T = P->getType();
     bool Pack = P->isParameterPack();
@@ -288,6 +326,30 @@ std::string SemaNative::printType(QualType T) const {
                                          /*WithGlobalNsPrefix=*/true);
 }
 
+TemplateDecl *SemaNative::lookupTemplate(StringRef Name, SourceLocation Loc) {
+  SmallVector<StringRef, 4> Parts;
+  Name.consume_front("::");
+  Name.split(Parts, "::");
+  DeclContext *DC = S.Context.getTranslationUnitDecl();
+  for (unsigned I = 0, N = Parts.size(); I != N; ++I) {
+    LookupResult R(S, &S.Context.Idents.get(Parts[I]), Loc,
+                   I + 1 == N ? Sema::LookupOrdinaryName
+                              : Sema::LookupNestedNameSpecifierName);
+    S.LookupQualifiedName(R, DC);
+    NamedDecl *ND = R.getAsSingle<NamedDecl>();
+    if (!ND)
+      return nullptr;
+    ND = ND->getUnderlyingDecl();
+    if (I + 1 == N)
+      return dyn_cast<TemplateDecl>(ND);
+    auto *Inner = dyn_cast<DeclContext>(ND);
+    if (!Inner)
+      return nullptr;
+    DC = Inner;
+  }
+  return nullptr;
+}
+
 ExprResult SemaNative::findImplementation(CallExpr *Call,
                                            bool IsSpecialization) {
   SourceLocation Loc = Call->getBeginLoc();
@@ -313,7 +375,17 @@ ExprResult SemaNative::findImplementation(CallExpr *Call,
     QualType T = E->getType();
     const auto *Spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
         T->getAsCXXRecordDecl());
-    if (Spec && Spec->getIdentifier() &&
+    if (const auto *TN = dyn_cast<StringLiteral>(E->IgnoreParenImpCasts())) {
+      // A template, by its qualified name.
+      TemplateDecl *TD = lookupTemplate(TN->getString(), Loc);
+      if (!TD) {
+        S.Diag(Loc, diag::err_native_no_type) << TN->getString();
+        return ExprError();
+      }
+      TArgs.addArgument(TemplateArgumentLoc(
+          S.Context, TemplateArgument(TemplateName(TD)), Loc,
+          NestedNameSpecifierLoc(), Loc));
+    } else if (Spec && Spec->getIdentifier() &&
         Spec->getName() == "type_identity" && Spec->isInStdNamespace()) {
       QualType A = Spec->getTemplateArgs()[0].getAsType();
       TArgs.addArgument(TemplateArgumentLoc(
@@ -511,9 +583,39 @@ SemaNative::EntryFn SemaNative::getEntry(const std::string &Name,
   return Fn;
 }
 
+/// \p S as a string literal (octal escapes: no escape runs into the next
+/// character).
+static std::string quoteBytes(StringRef S) {
+  std::string R = "\"";
+  for (unsigned char C : S) {
+    if (isalnum(C) || C == ' ' || C == '_') {
+      R += char(C);
+      continue;
+    }
+    char Buf[5];
+    snprintf(Buf, sizeof Buf, "\\%03o", C);
+    R += Buf;
+  }
+  return R + "\"";
+}
+
 bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
                       SourceLocation Loc) {
   std::string Name = knownName(FD);
+  // The input: the 8-byte length of the values of the template arguments,
+  // those values, the arguments (std::meta::__native_call).
+  StringRef Values;
+  {
+    uint64_t Len = 0;
+    for (int I = 0; I < 8 && I < (int)In.size(); ++I)
+      Len |= uint64_t((unsigned char)In[I]) << (8 * I);
+    if (In.size() < 8 + Len) {
+      S.Diag(Loc, diag::err_native_ref_misuse) << "malformed native call";
+      return false;
+    }
+    Values = In.substr(8, Len);
+    In = In.substr(8 + Len);
+  }
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
   if (PPOpts.NativeModuleFiles.empty() &&
       S.getLangOpts().NativeMacroLibs.empty()) {
@@ -551,12 +653,23 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
   for (char C : Name)
     if (C != '"' && C != '\\')
       Quoted += C;
-  // Template arguments are passed along, all of them: a type by its name, a
-  // value as a constant of its type.
+  // Template arguments are passed along, all of them: a type or a template
+  // by its name, a value sent like a function argument (rebuilt in the
+  // generated translation unit with wire<T>::from).
   std::string TArgText;
   if (const TemplateArgumentList *TAL = FD->getTemplateSpecializationArgs()) {
     bool Ok = true;
+    unsigned ValueIndex = 0;
+    std::string ValuesLit = quoteBytes(Values);
+    QualType Bad;
+    auto AddValue = [&](QualType T) {
+      TArgText += ", ::std::meta::__native_value<" + printType(T) + ">(" +
+                  ValuesLit + ", " + std::to_string(Values.size()) + ", " +
+                  std::to_string(ValueIndex++) + ")";
+    };
     auto Add = [&](const TemplateArgument &A, auto &Self) -> void {
+      if (!Ok)
+        return;
       switch (A.getKind()) {
       case TemplateArgument::Pack:
         for (const TemplateArgument &E : A.pack_elements())
@@ -566,19 +679,39 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
         TArgText += ", ::std::type_identity<" + printType(A.getAsType()) +
                     ">{}";
         return;
-      case TemplateArgument::Integral: {
-        QualType T = A.getIntegralType();
-        SmallString<32> V;
-        if (T->isBooleanType())
-          V = A.getAsIntegral().getBoolValue() ? "true" : "false";
-        else
-          A.getAsIntegral().toString(V);
-        TArgText += ", static_cast<" + printType(T) + ">(" +
-                    std::string(V) + (T->isUnsignedIntegerType() ? "u" : "") +
-                    ")";
+      case TemplateArgument::Integral:
+        AddValue(A.getIntegralType());
+        return;
+      case TemplateArgument::StructuralValue:
+        AddValue(A.getStructuralValueType());
+        return;
+      case TemplateArgument::Declaration: {
+        // A value of class type is a template parameter object; a pointer
+        // or a reference does not cross.
+        QualType T = A.getParamTypeForDecl();
+        if (isa<TemplateParamObjectDecl>(A.getAsDecl()) &&
+            !T->isReferenceType() && !T->isPointerType()) {
+          AddValue(T.getUnqualifiedType());
+          return;
+        }
+        Bad = T;
+        Ok = false;
+        return;
+      }
+      case TemplateArgument::Template: {
+        PrintingPolicy P(S.Context.getLangOpts());
+        P.SuppressInlineNamespace = llvm::to_underlying(
+            PrintingPolicy::SuppressInlineNamespaceMode::All);
+        P.SuppressUnwrittenScope = true;
+        std::string N;
+        llvm::raw_string_ostream OS(N);
+        A.getAsTemplate().getAsTemplateDecl()->printQualifiedName(OS, P);
+        TArgText += ", \"" + N + "\"";
         return;
       }
       default:
+        // A reference or a pointer (Declaration, NullPtr): they do not cross.
+        Bad = A.getNonTypeTemplateArgumentType();
         Ok = false;
         return;
       }
@@ -586,7 +719,7 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
     for (const TemplateArgument &A : TAL->asArray())
       Add(A, Add);
     if (!Ok) {
-      S.Diag(Loc, diag::err_native_targ) << Name;
+      S.Diag(Loc, diag::err_native_targ) << Name << Bad;
       return false;
     }
   }
