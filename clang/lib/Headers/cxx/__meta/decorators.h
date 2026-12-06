@@ -21,6 +21,8 @@
 #include <__meta/core.h>
 #include <__meta/substitute.h>
 #include <__meta/tokens.h>
+#include <__meta/exception.h>
+#include <__meta/inject.h>
 
 #if defined(__cpp_impl_token_injection)
 
@@ -184,6 +186,42 @@ consteval info define_base(info __type, base_options __options = {}) {
 consteval info add_base(info __cls, info __base, token_sequence __init = {}) {
   return __builtin_ti_edit(2, __cls, __base, __init.__info());
 }
+
+/// std::meta::macro (spec 3.2): a macro used after '@' on a consteval
+/// function that takes two token sequences and returns one; it declares the
+/// macro of the same name implemented by that function. Its argument says
+/// the call forms: none both, 'true' the receiver form, 'false' the plain
+/// one. Each expands to the decorator below that declares those forms.
+consteval decorator_result __declare_macro(info __f, int __form) {
+  token_sequence __decl(__token_tag(),
+                        __builtin_ti_token_reflection(11, __f, __form));
+  // A static member function: the macro is a member of its class.
+  if (__builtin_meta_is_class_member(__f)) {
+    queue_injection(__builtin_meta_parent_of(__f), __decl);
+    return keep();
+  }
+  return define_outside(__decl);
+}
+consteval decorator_result __macro_both(info __f) {
+  return __declare_macro(__f, 0);
+}
+consteval decorator_result __macro_receiver(info __f) {
+  return __declare_macro(__f, 1);
+}
+consteval decorator_result __macro_plain(info __f) {
+  return __declare_macro(__f, 2);
+}
+consteval token_sequence __macro_select(token_sequence, token_sequence __a) {
+  if (__a.empty())
+    return ^^{ @::std::meta::__macro_both };
+  if (__a == ^^{ true })
+    return ^^{ @::std::meta::__macro_receiver };
+  if (__a == ^^{ false })
+    return ^^{ @::std::meta::__macro_plain };
+  throw exception(u8"std::meta::macro takes true, false or nothing",
+                  info{});
+}
+consteval macro!(...) = __macro_select;
 
 } // namespace meta
 } // namespace std

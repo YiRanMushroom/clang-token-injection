@@ -13,6 +13,7 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/PrettyDeclStackTrace.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/AttributeCommonInfo.h"
 #include "clang/Basic/Attributes.h"
 #include "clang/Basic/CharInfo.h"
@@ -434,6 +435,10 @@ Decl *Parser::ParseExportDeclaration() {
       Tok.is(tok::l_brace) ? Tok.getLocation() : SourceLocation());
 
   if (Tok.isNot(tok::l_brace)) {
+    // Decorators stand before 'export' (spec 7.3); they are parsed anyway.
+    if (getLangOpts().Decorators && Tok.is(tok::at))
+      Diag(Tok, diag::err_ti_decorator_after_export)
+          << SourceRange(ExportLoc, ExportLoc);
     // FIXME: Factor out a ParseExternalDeclarationWithAttrs.
     ParsedAttributes DeclAttrs(AttrFactory);
     MaybeParseCXX11Attributes(DeclAttrs);

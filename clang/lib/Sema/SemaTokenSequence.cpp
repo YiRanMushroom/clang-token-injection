@@ -39,6 +39,23 @@ using namespace clang;
 /// What a missing <meta> is reported as.
 static constexpr llvm::StringLiteral MetaTypeName = "std::meta::token_sequence";
 
+NamespaceDecl *SemaTokenInjection::literalMetaNamespace() {
+  Sema &S = SemaRef;
+  NamespaceDecl *Meta = S.lookupStdMetaNamespace();
+  if (Meta || !MacroCallLiterals)
+    return Meta;
+  NamespaceDecl *Std = S.getStdNamespace();
+  if (!Std)
+    return nullptr;
+  LookupResult R(S, &getASTContext().Idents.get("meta"), SourceLocation(),
+                 Sema::LookupNamespaceName);
+  R.setAllowHidden(true);
+  if (!S.LookupQualifiedName(R, Std))
+    return nullptr;
+  R.suppressDiagnostics();
+  return R.getAsSingle<NamespaceDecl>();
+}
+
 ExprResult SemaTokenInjection::buildStdMetaCall(StringRef Name,
                                                 SourceLocation Loc,
                                                 MultiExprArg Args) {
@@ -50,7 +67,8 @@ ExprResult SemaTokenInjection::buildStdMetaCall(StringRef Name,
     return ExprError();
   LookupResult R(S, &getASTContext().Idents.get(Name), Loc,
                  Sema::LookupOrdinaryName);
-  NamespaceDecl *Meta = S.lookupStdMetaNamespace();
+  R.setAllowHidden(MacroCallLiterals);
+  NamespaceDecl *Meta = literalMetaNamespace();
   if (!Meta || !S.LookupQualifiedName(R, Meta) || R.isAmbiguous()) {
     R.suppressDiagnostics();
     Diag(Loc, diag::err_ti_literal_requires_meta) << MetaTypeName;
@@ -160,9 +178,10 @@ ExprResult SemaTokenInjection::ActOnTokenSequenceLiteral(
          "one piece per slot token");
 
   // Without <meta> there is no type for the literal.
-  NamespaceDecl *Meta = S.lookupStdMetaNamespace();
+  NamespaceDecl *Meta = literalMetaNamespace();
   LookupResult Check(S, &C.Idents.get("__tokens_literal"), OpLoc,
                      Sema::LookupOrdinaryName);
+  Check.setAllowHidden(MacroCallLiterals);
   if (!Meta || !S.LookupQualifiedName(Check, Meta)) {
     Check.suppressDiagnostics();
     Diag(OpLoc, diag::err_ti_literal_requires_meta) << MetaTypeName;

@@ -181,6 +181,14 @@ public:
 
   /// Builds the literal from the tokens between its braces \p Toks, with one
   /// slot token per interpolation, and the pieces of the interpolations.
+  /// While a macro call builds its two argument sequences: the library
+  /// declarations the literals need are found also where they are not
+  /// visible (an importer of a module that exports the macro, spec 3.8).
+  bool MacroCallLiterals = false;
+
+  /// std::meta, found also when it is not visible if MacroCallLiterals.
+  NamespaceDecl *literalMetaNamespace();
+
   ExprResult ActOnTokenSequenceLiteral(SourceLocation OpLoc,
                                        SourceRange Braces,
                                        ArrayRef<Token> Toks,

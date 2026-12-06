@@ -16,7 +16,7 @@ struct Obj { int k; };
 
 // One entity per decorated declaration.
 @keeps int a1, a2; // expected-error {{a decorated declaration must declare a single entity; split it into separate declarations}}
-@keeps struct S1 { } s1; // one declarator: fine
+@keeps struct S1 { } s1; // expected-error {{a decorated declaration must declare a single entity}}
 struct Holder {
   @keeps int m1, m2; // expected-error {{a decorated declaration must declare a single entity}}
 };
