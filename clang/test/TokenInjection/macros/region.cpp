@@ -51,7 +51,7 @@ static_assert(sw(1) == 2 && sw(2) == 0);
 // declaration: each statement of the region is substituted as soon as it
 // is parsed, so the local is known to the next one.
 consteval seq same(seq r, seq) { return ^^{ (\(r)) }; } consteval same!(this auto&&, ...) = same;
-consteval seq decl_v(seq r, seq a) { return ^^{ int \tokens(a) = (\(r)).v; }; } consteval decl_v!(this auto&&, ...) = decl_v;
+consteval seq decl_v(seq r, seq a) { return ^^{ int \(a) = (\(r)).v; }; } consteval decl_v!(this auto&&, ...) = decl_v;
 struct HasV { int v = 4; };
 template <class T> constexpr int m1(T t) {
   auto u = t.same!();

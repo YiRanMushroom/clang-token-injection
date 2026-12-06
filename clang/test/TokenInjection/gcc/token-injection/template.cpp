@@ -22,7 +22,7 @@ struct A {
   static constexpr token_sequence plain = ^^{ T::nonexistent<<<>>> typename };
   static consteval token_sequence sized () { return ^^{ char buf [ \(std::meta::reflect_constant(sizeof (T))) ] ; }; }
   template <auto V>
-  static consteval token_sequence val (token_sequence x) { return ^^{ \(std::meta::reflect_constant(V)) \(x) \tokens(x) \id("n", V) }; }
+  static consteval token_sequence val (token_sequence x) { return ^^{ \(std::meta::reflect_constant(V)) \(x) \(x) \(id("n", V)) }; }
 };
 static_assert (A<int>::plain == ^^{ T::nonexistent<<<>>> typename });
 static_assert (A<int>::plain == A<char>::plain);

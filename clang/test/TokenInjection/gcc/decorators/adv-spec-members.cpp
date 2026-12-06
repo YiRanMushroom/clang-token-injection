@@ -12,7 +12,7 @@
 using namespace std::meta;
 
 consteval decorator_result dis(info) { return discard(); }
-consteval decorator_result to_long(info m) { return replace(^^{ long \id(identifier_of(m)); }); }
+consteval decorator_result to_long(info m) { return replace(^^{ long \(id(identifier_of(m))); }); }
 
 template <class T> struct A {
   @dis T m;			// expected-error {{a non-static data member cannot be discarded}}
@@ -27,7 +27,7 @@ template <class T> struct V : VB {
 V<int> v;
 
 consteval decorator_result stash(info m) {
-  return define_outside(^^{ constexpr std::meta::info \id("old_", identifier_of(m)) = \(reflect_constant(m)); });
+  return define_outside(^^{ constexpr std::meta::info \(id("old_", identifier_of(m))) = \(reflect_constant(m)); });
 }
 template <class T> struct R {
   @stash @to_long T x;

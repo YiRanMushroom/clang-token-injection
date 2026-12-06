@@ -9,7 +9,7 @@
 // A wrapper from when a token sequence was an info and had no operator+.
 struct TS {
   std::meta::token_sequence v;
-  consteval TS operator+(TS o) const { return TS{^^{ \tokens(v) \tokens(o.v) }}; }
+  consteval TS operator+(TS o) const { return TS{^^{ \(v) \(o.v) }}; }
 };
 
 #define PLUS_ONE(x) ((x) + 1)
@@ -24,8 +24,8 @@ static_assert((TS{^^{ PLUS_ONE(x }} + TS{^^{ ) }}).v == ^^{ PLUS_ONE(x) });
 // invoked, and joining it to an argument list later does not invoke it either.
 constexpr auto name_only = ^^{ PLUS_ONE };
 constexpr auto arg_list = ^^{ (x) };
-static_assert(^^{ \tokens(name_only) \tokens(arg_list) } != ^^{ PLUS_ONE(x) });
-static_assert(^^{ \tokens(name_only) \tokens(arg_list) } != ^^{ ((x) + 1) });
+static_assert(^^{ \(name_only) \(arg_list) } != ^^{ PLUS_ONE(x) });
+static_assert(^^{ \(name_only) \(arg_list) } != ^^{ ((x) + 1) });
 
 // Object-like macros are replaced too.
 #define FORTY_TWO 42

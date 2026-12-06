@@ -36,10 +36,10 @@ static_assert(^^{ l \(operators::op_pipe) r } == ^^{ l | r });
 static_assert(^^{ \(punctuator::comma) } == ^^{ , });
 static_assert(^^{ \(str_lit("text")) } == ^^{ "text" });
 
-// \tokens(e) and \id(args).
-static_assert(^^{ \tokens(ab) c } == ^^{ a b c });
-static_assert(^^{ \tokens(^^{}) } == ^^{});
-static_assert(^^{ int \id("v", 2) ; } == ^^{ int v2 ; });
+// \(e) and \(id(args)).
+static_assert(^^{ \(ab) c } == ^^{ a b c });
+static_assert(^^{ \(^^{}) } == ^^{});
+static_assert(^^{ int \(id("v", 2)) ; } == ^^{ int v2 ; });
 
 // '$' is no interpolator: $n is one identifier (dollars in identifiers).
 static_assert(^^{ $n }.size() == 1);
@@ -88,10 +88,10 @@ static_assert(decl(1.5) != decl(1));
 // A nested literal is copied as tokens with its interpolators; an
 // interpolator with carets belongs to a literal further out.
 consteval token_sequence gen(int k) {
-  return ^^{ auto t = ^^{ \id("v", k) }; };
+  return ^^{ auto t = ^^{ \(id("v", k)) }; };
 }
 static_assert(gen(1) == gen(2));
-static_assert(gen(1).size() == 14);
+static_assert(gen(1).size() == 16);
 static_assert(^^{ ^^{ \(not_declared) } }.size() == 7);
 consteval token_sequence both(info k) {
   return ^^{ \(k) ^^{ \(k) ^^{ \(k) } } \(k) };
@@ -107,15 +107,15 @@ consteval token_sequence three(info v) {
 }
 static_assert(three(reflect_constant(4)).size() == 10);
 consteval token_sequence spell(token_sequence t) {
-  return ^^{ ^^{ \^tokens(t) + \^id("a", 1) } };
+  return ^^{ ^^{ \^(t) + \^(id("a", 1)) } };
 }
 static_assert(spell(^^{ x }) == ^^{ ^^{ x + a1 } });
 consteval token_sequence inner_dollar() { return ^^{ ^^{ $n ${n} \$n } }; }
 static_assert(inner_dollar().size() == 10);
 
 // A literal in an interpolation is an ordinary nested expression.
-static_assert(^^{ x \tokens(^^{ y z }) } == ^^{ x y z });
-static_assert(^^{ \tokens(^^{ \tokens(^^{ deep }) }) } == ^^{ deep });
+static_assert(^^{ x \(^^{ y z }) } == ^^{ x y z });
+static_assert(^^{ \(^^{ \(^^{ deep }) }) } == ^^{ deep });
 
 // The spacing of an interpolation is that of its interpolator.
 static_assert(display_string_of(^^{ f(\(reflect_constant(1))) }) ==

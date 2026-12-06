@@ -38,7 +38,7 @@ export @hooked template <class T> struct Box { T v; int get () const { return 1;
 
 consteval decorator_result widen (info m) {
   if (template_arguments_of (parent_of (m))[0] == ^^int)
-    return replace (^^{ long long \id(identifier_of (m)); });
+    return replace (^^{ long long \(id(identifier_of (m))); });
   return keep ();
 }
 consteval decorator_result drop (info m) {

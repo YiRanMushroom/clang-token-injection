@@ -15,17 +15,17 @@ static_assert(outer != ^^{ a b });
 
 // A literal used inside an interpolator's expression is an ordinary nested
 // expression and is evaluated with it.
-static_assert(^^{ x \tokens(^^{ y z }) } == ^^{ x y z });
-static_assert(^^{ \tokens(^^{ \tokens(^^{ deep }) }) } == ^^{ deep });
+static_assert(^^{ x \(^^{ y z }) } == ^^{ x y z });
+static_assert(^^{ \(^^{ \(^^{ deep }) }) } == ^^{ deep });
 
 // Interpolator inside the inner literal: not evaluated, not even parsed,
 // by the outer one.
 consteval std::meta::token_sequence gen(int n) {
-  return ^^{ auto t = ^^{ \id("v"sv, n) }; };
+  return ^^{ auto t = ^^{ \(std::meta::id("v"sv, n)) }; };
 }
 static_assert(gen(1) == gen(2));
 static_assert(gen(1) != ^^{ auto t = ^^{ v1 }; });
-static_assert(gen(1).size() == 14);
+static_assert(gen(1).size() == 20);
 static_assert(^^{ ^^{ \(not_declared_anywhere) } }.size() == 7);
 static_assert(^^{ ^^{ \(a) } } == ^^{ ^^{ \(a) } });
 static_assert(^^{ ^^{ \(a) } } != ^^{ ^^{ \(b) } });

@@ -12,9 +12,9 @@ using namespace std::meta;
 
 consteval decorator_result dis(info) { return discard(); }
 consteval decorator_result keep_alias(info c) {
-  return define_outside(^^{ using \id("Old_", identifier_of(c)) = \id(identifier_of(c)); });
+  return define_outside(^^{ using \(id("Old_", identifier_of(c))) = \(id(identifier_of(c))); });
 }
-consteval decorator_result rep(info c) { return replace(^^{ struct \id(identifier_of(c)) { long z; char y; }; }); }
+consteval decorator_result rep(info c) { return replace(^^{ struct \(id(identifier_of(c))) { long z; char y; }; }); }
 
 @dis @keep_alias @rep struct S { int a; };	// keep_alias's define_outside goes to the replacement, runs before the discard
 struct S { char c; };				// allowed: the replacement was discarded
@@ -26,7 +26,7 @@ struct T { char c; };
 static_assert(sizeof(T) == 1);
 
 // A chain: the discard survives two replaces.
-consteval decorator_result rep2(info c) { return replace(^^{ @rep struct \id(identifier_of(c)) { int q; }; }); }
+consteval decorator_result rep2(info c) { return replace(^^{ @rep struct \(id(identifier_of(c))) { int q; }; }); }
 @dis @rep2 struct U { int a; };
 struct U { char c; };
 static_assert(sizeof(U) == 1);

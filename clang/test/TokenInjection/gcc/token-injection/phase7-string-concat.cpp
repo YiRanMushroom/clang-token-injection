@@ -8,7 +8,7 @@
 #include <meta>
 
 consteval auto cat(std::meta::token_sequence t1, std::meta::token_sequence t2) -> std::meta::token_sequence {
-  return ^^{ \tokens(t1) \tokens(t2) };
+  return ^^{ \(t1) \(t2) };
 }
 
 // Unlike the paper, adjacent string literals are still two tokens when

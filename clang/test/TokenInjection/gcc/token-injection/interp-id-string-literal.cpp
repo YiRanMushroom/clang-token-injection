@@ -10,20 +10,20 @@
 #include <string>
 #include <string_view>
 
-static_assert(^^{ \id(std::string_view("hello"), 1) } == ^^{ hello1 });
-static_assert(^^{ \id("hello", 1) } == ^^{ hello1 });
-static_assert(^^{ \id("he", "llo", 1, "x") } == ^^{ hello1x });
+static_assert(^^{ \(std::meta::id(std::string_view("hello"), 1)) } == ^^{ hello1 });
+static_assert(^^{ \(std::meta::id("hello", 1)) } == ^^{ hello1 });
+static_assert(^^{ \(std::meta::id("he", "llo", 1, "x")) } == ^^{ hello1x });
 
 consteval std::meta::token_sequence f() {
   std::string s = "hello";
-  return ^^{ \id(s, s.size()) };
+  return ^^{ \(std::meta::id(s, s.size())) };
 }
 static_assert(f() == ^^{ hello5 });
 
 constexpr const char* p = "hello";
 // A pointer to the start of a string literal is a string too.
-static_assert(^^{ \id(p) } == ^^{ hello });
+static_assert(^^{ \(std::meta::id(p)) } == ^^{ hello });
 // clang: a failed precondition is the error of the constant expression (the
 // initializer of the constexpr variable); the reason is a note.
-constexpr auto t3 = ^^{ \id(L"hello") };            // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{only of str_lit}}
-static_assert(^^{ \id("a", p) } == ^^{ ahello });
+constexpr auto t3 = ^^{ \(std::meta::id(L"hello")) };            // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{only of str_lit}}
+static_assert(^^{ \(std::meta::id("a", p)) } == ^^{ ahello });

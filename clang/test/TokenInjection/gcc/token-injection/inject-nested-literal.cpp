@@ -29,12 +29,12 @@ static_assert(token_kind_of(outer[2]) == std::meta::token_kind::unknown);
 // nm and factor, not name and v.
 consteval std::meta::token_sequence gen(std::string_view name, int v) {
   return ^^{
-    consteval std::meta::token_sequence \id("make_", name)(int n) {
+    consteval std::meta::token_sequence \(std::meta::id("make_", name))(int n) {
       auto nm = std::meta::id(\(std::meta::str_lit(name)));
       int factor = \(std::meta::reflect_constant(v));
       return ^^{ constexpr int \(nm) = \(std::meta::reflect_constant(n)) * \(std::meta::reflect_constant(factor)); };
     }
-    consteval { queue_injection(\id("make_", name)(3)); }
+    consteval { queue_injection(\(std::meta::id("make_", name))(3)); }
   };
 }
 consteval { queue_injection(gen("alpha", 5)); }
@@ -47,7 +47,7 @@ consteval {
     template <class... Ts>
     consteval std::meta::token_sequence pack_sum(Ts... vs) {
       auto plus = ^^{ + };
-      return ^^{ constexpr int \id("sum", sizeof...(vs)) = (\(std::meta::reflect_constant(vs)...; plus)) + f(\(std::meta::reflect_constant(vs)...)) \tokens(plus) 1; };
+      return ^^{ constexpr int \(std::meta::id("sum", sizeof...(vs))) = (\(std::meta::reflect_constant(vs)...; plus)) + f(\(std::meta::reflect_constant(vs)...)) \(plus) 1; };
     }
     consteval std::meta::token_sequence two_parts() {
       auto a = ^^{ constexpr int }, b = ^^{ parts };

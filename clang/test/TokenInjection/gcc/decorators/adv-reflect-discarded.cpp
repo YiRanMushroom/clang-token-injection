@@ -11,7 +11,7 @@ using namespace std::meta;
 
 consteval decorator_result dis(info) { return discard(); }
 consteval decorator_result stash(info c) {
-  return define_outside(^^{ constexpr std::meta::info \id("old_", identifier_of(c)) = \(reflect_constant(c)); });
+  return define_outside(^^{ constexpr std::meta::info \(id("old_", identifier_of(c))) = \(reflect_constant(c)); });
 }
 
 @dis @stash struct R { int a = 3; long b; };

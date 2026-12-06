@@ -16,7 +16,7 @@ int trace = 0;
 
 consteval decorator_result wrap(info f) {
   auto old = body_tokens_of(function_body_of(f));
-  set_body(f, ^^{ { trace += 100; \tokens(old) } });
+  set_body(f, ^^{ { trace += 100; \(old) } });
   return keep();
 }
 

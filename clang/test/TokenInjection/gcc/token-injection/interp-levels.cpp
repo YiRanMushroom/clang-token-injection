@@ -62,7 +62,7 @@ static_assert(two(4).size() == 16);
 
 // The other spellings take a level too.
 consteval seq spell(seq t) {
-  return ^^{ ^^{ \^tokens(t) + \^id("a", 1) } };
+  return ^^{ ^^{ \^(t) + \^(std::meta::id("a", 1)) } };
 }
 static_assert(spell(^^{ x }) == ^^{ ^^{ x + a1 } });
 

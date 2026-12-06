@@ -12,16 +12,16 @@ using namespace std::literals;
 consteval std::meta::token_sequence numbered() {
   std::meta::token_sequence r = ^^{ };
   for (int i = 0; i < 3; ++i)          // `i` is not a constant expression here
-    r = ^^{ \tokens(r) \id("v"sv, i) };
+    r = ^^{ \(r) \(std::meta::id("v"sv, i)) };
   return r;
 }
 static_assert(numbered() == ^^{ v0 v1 v2 });
 
 consteval std::meta::token_sequence twice_evaluated() {
   int n = 0;
-  auto a = ^^{ \id("n"sv, n) };
+  auto a = ^^{ \(std::meta::id("n"sv, n)) };
   ++n;
-  auto b = ^^{ \id("n"sv, n) };
-  return ^^{ \tokens(a) \tokens(b) };
+  auto b = ^^{ \(std::meta::id("n"sv, n)) };
+  return ^^{ \(a) \(b) };
 }
 static_assert(twice_evaluated() == ^^{ n0 n1 });

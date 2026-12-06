@@ -59,7 +59,7 @@ static_assert(Reversed::seen == 1);
 consteval decorator_result with_factory(info cls) {
   return add_members(^^{ int v = 7; })
       .with_next(define_outside(^^{
-        constexpr \(cls) \id("make_", identifier_of(cls))() { return {}; }
+        constexpr \(cls) \(id("make_", identifier_of(cls)))() { return {}; }
       }));
 }
 @with_factory struct Widget { };
@@ -74,7 +74,7 @@ static_assert(target::there == 3);
 
 // Functions: a definition before its body, a declaration after it.
 consteval decorator_result define_it(info f) {
-  return define_outside(^^{ int \id(identifier_of(f))() { return 5; } });
+  return define_outside(^^{ int \(id(identifier_of(f)))() { return 5; } });
 }
 @define_it int declared();
 static_assert(__is_same(decltype(declared), int()));
@@ -84,7 +84,7 @@ consteval decorator_result keep_it(info) { return keep(); }
 
 // Variables: before the initializer.
 consteval decorator_result note_var(info v) {
-  return define_outside(^^{ constexpr bool \id(identifier_of(v), "_seen") = true; });
+  return define_outside(^^{ constexpr bool \(id(identifier_of(v), "_seen")) = true; });
 }
 @note_var constexpr int answer = 42;
 static_assert(answer == 42 && answer_seen);
@@ -105,12 +105,12 @@ namespace ns {
   consteval decorator_result same(info) { return keep(); }
   template <int N>
   consteval decorator_result value(info p) {
-    return define_outside(^^{ constexpr int \id(identifier_of(p), "_v") = \(reflect_constant(N)); });
+    return define_outside(^^{ constexpr int \(id(identifier_of(p), "_v")) = \(reflect_constant(N)); });
   }
   struct Maker {
     int k;
     consteval decorator_result operator()(info p) const {
-      return define_outside(^^{ constexpr int \id(identifier_of(p), "_k") = \(reflect_constant(k)); });
+      return define_outside(^^{ constexpr int \(id(identifier_of(p), "_k")) = \(reflect_constant(k)); });
     }
   };
   consteval Maker make(int k) { return Maker{k}; }
@@ -138,7 +138,7 @@ static_assert(Queued{}.queued == 9 && outside_queued == 10);
 
 // Namespaces and aliases.
 consteval decorator_result name_it(info e) {
-  return define_outside(^^{ constexpr bool \id(identifier_of(e), "_named") = true; });
+  return define_outside(^^{ constexpr bool \(id(identifier_of(e), "_named")) = true; });
 }
 @name_it namespace space {}
 @name_it using alias = int;

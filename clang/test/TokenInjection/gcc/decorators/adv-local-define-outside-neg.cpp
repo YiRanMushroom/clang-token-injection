@@ -9,10 +9,10 @@
 using namespace std::meta;
 
 consteval decorator_result out(info d) {
-  return define_outside(^^{ auto \id(identifier_of(d), "_outside") = [] { return 7; }; });
+  return define_outside(^^{ auto \(id(identifier_of(d), "_outside")) = [] { return 7; }; });
 }
 consteval decorator_result out_fn(info d) {
-  return define_outside(^^{ int \id(identifier_of(d), "_fn")() { return 7; } });	// expected-error {{a function-definition is not allowed here}}
+  return define_outside(^^{ int \(id(identifier_of(d), "_fn"))() { return 7; } });	// expected-error {{a function-definition is not allowed here}}
 }
 
 int f() {
@@ -24,7 +24,7 @@ int g() { return L_outside(); }		// expected-error {{'L_outside' was not declare
 
 // An explicit namespace keeps working.
 consteval decorator_result out_ns(info d) {
-  return define_outside(^^{ int \id(identifier_of(d), "_ns")() { return 9; } }, ^^::);
+  return define_outside(^^{ int \(id(identifier_of(d), "_ns"))() { return 9; } }, ^^::);
 }
 int h() {
   @out_ns struct Q { };

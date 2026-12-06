@@ -17,7 +17,7 @@ consteval std::size_t fields(info c) {
 
 // Replaces the class with { int z = 3; }.
 consteval decorator_result redef(info c) {
-  return replace(^^{ struct \id(identifier_of(c)) { int z = 3; }; });
+  return replace(^^{ struct \(id(identifier_of(c))) { int z = 3; }; });
 }
 consteval decorator_result addm(info) { return add_members(^^{ int y = 4; }); }
 @addm @redef struct X { int x; };	// y added, then all replaced: { z }

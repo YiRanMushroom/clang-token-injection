@@ -57,7 +57,7 @@ namespace N {
 
 // Other defaulted parameters, by-reference parameters, templates, and
 // overloads: ordinary overload resolution with two token_sequence arguments.
-consteval seq with_int(seq, seq args, int k = 40) { return ^^{ (\tokens(args) + \(std::meta::reflect_constant(k))) }; }
+consteval seq with_int(seq, seq args, int k = 40) { return ^^{ (\(args) + \(std::meta::reflect_constant(k))) }; }
 consteval seq by_ref(const seq &, const seq &args) { return args; }
 template<class T> consteval seq tmpl(T, T args) { return args; }
 consteval seq over(int) { return ^^{ 0 }; }

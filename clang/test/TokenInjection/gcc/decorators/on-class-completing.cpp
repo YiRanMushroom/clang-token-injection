@@ -39,7 +39,7 @@ consteval decorator_result add_getters(info cls) {
   for (info m : nonstatic_data_members_of(cls, access_context::unchecked()))
     if (!annotations_of_with_type(m, ^^getter_tag).empty()
 	&& !has_member(cls, std::string("get_") + std::string(identifier_of(m))))
-      ts += ^^{ \(type_of(m)) \id("get_", identifier_of(m))() const { return \id(identifier_of(m)); } };
+      ts += ^^{ \(type_of(m)) \(id("get_", identifier_of(m)))() const { return \(id(identifier_of(m))); } };
   return add_members(ts);
 }
 

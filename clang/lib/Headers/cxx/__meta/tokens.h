@@ -578,8 +578,8 @@ consteval info constant_of(token __t) {
 }
 
 //===--------------------------------------------------------------------===//
-// Interpolation: what the compiler calls for \(e), \tokens(e), \(p...) and
-// \(p...; sep) in a token sequence literal.
+// Interpolation: what the compiler calls for \(e), \(p...) and \(p...; sep)
+// in a token sequence literal.
 //===--------------------------------------------------------------------===//
 
 /// Whether the class \p __c or a base of it declares a conversion function
@@ -694,12 +694,6 @@ template <class _Tp>
 consteval token_sequence
 __interp(_Tp &&__v __attribute__((__ti_constant_value))) {
   return __interp_piece(static_cast<_Tp &&>(__v));
-}
-
-/// \tokens(s), the P3294R2 spelling: exactly one token sequence.
-consteval token_sequence
-__interp_tokens(token_sequence __s __attribute__((__ti_constant_value))) {
-  return __s;
 }
 
 /// \(vs...; sep): the pieces separated by sep (evaluated once).

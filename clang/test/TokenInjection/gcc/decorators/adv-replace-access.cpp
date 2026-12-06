@@ -11,7 +11,7 @@
 using namespace std::meta;
 
 consteval decorator_result to_public(info m) {
-  return replace(^^{ public: int \id(identifier_of(m)); });
+  return replace(^^{ public: int \(id(identifier_of(m))); });
 }
 class C {
   @to_public int a;
@@ -21,7 +21,7 @@ int get_a(C c) { return c.a; }
 int get_b(C c) { return c.b; }	// expected-error {{private within this context}}
 
 consteval decorator_result to_private(info m) {
-  return replace(^^{ int \id(identifier_of(m)); private: int hidden; });
+  return replace(^^{ int \(id(identifier_of(m))); private: int hidden; });
 }
 struct D {
   @to_private int a;

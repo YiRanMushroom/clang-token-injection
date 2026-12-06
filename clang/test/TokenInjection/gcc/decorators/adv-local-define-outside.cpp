@@ -11,9 +11,9 @@
 using namespace std::meta;
 
 consteval decorator_result out(info d) {
-  return define_outside(^^{ auto \id(identifier_of(d), "_outside") = [] { return 7; }; });
+  return define_outside(^^{ auto \(id(identifier_of(d), "_outside")) = [] { return 7; }; });
 }
-consteval void fin(info d) { queue_injection(^^{ int \id(identifier_of(d), "_fin") = 8; }); }
+consteval void fin(info d) { queue_injection(^^{ int \(id(identifier_of(d), "_fin")) = 8; }); }
 consteval decorator_result later(info) { return on_finalize(^^fin); }
 
 int f() {
