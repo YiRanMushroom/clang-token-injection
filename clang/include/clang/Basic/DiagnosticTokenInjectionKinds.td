@@ -303,7 +303,11 @@ def remark_native_calls_not_run : Remark<
   InGroup<DiagGroup<"native-calls">>, DefaultRemark, ShowInSystemHeader;
 def err_native_helper : Error<
   "%select{the native call of '%1' ended the helper process (the native code "
-  "crashed or exited)|the helper process for native calls failed: %1}0">;
+  "crashed or exited)|the helper process for native calls failed: %1|"
+  "the native call of '%1' was stopped: the parse was abandoned}0">;
+def err_native_helper_missing : Error<
+  "-fnative-calls=isolated runs native calls in the helper process '%0', "
+  "which is not there">;
 def note_ti_native_call_failed : Note<
   "the native call of '%0' failed">;
 def note_ti_native_decorate_failed : Note<"%0 failed">;

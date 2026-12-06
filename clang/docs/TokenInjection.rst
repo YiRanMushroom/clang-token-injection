@@ -57,7 +57,12 @@ Options
   that crashes ends the helper, not the compiler: the call is an error and the
   next call starts a new helper, in which the native code's state starts again;
   or not at all (``none``): what depends on a call is left out, and a remark
-  (``-Rnative-calls``) says so once.
+  (``-Rnative-calls``) says so once. Without the helper, ``isolated`` is an
+  error naming the missing file, except in clangd's default mode, which then
+  runs no call, as ``none``. The helper ends when the compiler (or clangd)
+  does, even while native code runs; clangd also has it killed when it
+  abandons a parse. A library the helper cannot load, or a helper that
+  cannot start, gives the same error as loading in the compiler.
 
 ``-fnative-cache-path=<dir>``
   Where the code the compiler generates for native calls is kept (default:

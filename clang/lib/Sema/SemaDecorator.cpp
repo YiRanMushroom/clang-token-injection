@@ -2290,8 +2290,26 @@ void SemaDecorator::runFinal(const Final &F) {
   }
   for (const Operation &Op : Outside) {
     DeclContext *NS = Op.Namespace;
-    if (!NS)
+    if (!NS) {
       NS = D->getDeclContext()->getEnclosingNamespaceContext();
+      // Right after the entity (of the outermost class, for a nested one):
+      // inside the export block or linkage specification it stands in, as
+      // written declarations there would be (spec 9.2).
+      const Decl *Outer = D;
+      while (const auto *RD = dyn_cast<CXXRecordDecl>(
+                 Outer->getLexicalDeclContext()))
+        Outer = RD;
+      // A block with braces only: export or extern written on the
+      // declaration itself does not extend to what follows it.
+      auto *Lex = const_cast<DeclContext *>(Outer->getLexicalDeclContext());
+      bool Block = false;
+      if (const auto *ED = dyn_cast<ExportDecl>(Lex))
+        Block = ED->hasBraces();
+      else if (const auto *LS = dyn_cast<LinkageSpecDecl>(Lex))
+        Block = LS->hasBraces();
+      if (Block && Lex->getRedeclContext()->Equals(NS))
+        NS = Lex;
+    }
     parseOutside(Op.Tokens, NS, Op.Site);
   }
   // discard(): hidden from name lookup, after everything else (spec 11.5).

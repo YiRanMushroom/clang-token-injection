@@ -17,6 +17,8 @@
 #include <windows.h>
 #else
 #include <csignal>
+#include <cstring>
+#include <poll.h>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -27,6 +29,15 @@ extern char **environ;
 using namespace clang;
 namespace nh = clang::native_helper;
 
+static std::function<bool()> &interruptCheck() {
+  static std::function<bool()> Check;
+  return Check;
+}
+
+void NativeHelper::setInterruptCheck(std::function<bool()> Check) {
+  interruptCheck() = std::move(Check);
+}
+
 struct NativeHelper::Process {
 #ifdef _WIN32
   HANDLE Proc = nullptr, In = nullptr, Out = nullptr;
@@ -34,6 +45,8 @@ struct NativeHelper::Process {
   pid_t Pid = -1;
   int In = -1, Out = -1;
 #endif
+  bool Kill = false;
+
   bool writeAll(const std::string &S) {
     const char *Ptr = S.data();
     size_t N = S.size();
@@ -77,8 +90,38 @@ struct NativeHelper::Process {
     }
     return true;
   }
+  /// Waits until the reply can be read (or the helper has ended); false when
+  /// the interrupt check said to stop first. Without a check, at once: the
+  /// read blocks.
+  bool waitForReply() {
+    const std::function<bool()> &Check = interruptCheck();
+    if (!Check)
+      return true;
+#ifdef _WIN32
+    // Anonymous pipes cannot be waited on: peek, sleeping a little longer
+    // each time (at most 50 ms), so that quick calls stay quick.
+    for (DWORD Sleep = 0;; Sleep = Sleep ? (Sleep < 50 ? Sleep * 2 : 50) : 1) {
+      DWORD Avail = 0;
+      if (!PeekNamedPipe(Out, nullptr, 0, nullptr, &Avail, nullptr) || Avail)
+        return true;
+      if (Check())
+        return false;
+      ::Sleep(Sleep);
+    }
+#else
+    for (;;) {
+      pollfd FD{Out, POLLIN, 0};
+      if (::poll(&FD, 1, 100) != 0)
+        return true;
+      if (Check())
+        return false;
+    }
+#endif
+  }
   ~Process() {
 #ifdef _WIN32
+    if (Kill && Proc)
+      TerminateProcess(Proc, 1);
     if (In)
       CloseHandle(In);
     if (Out)
@@ -89,6 +132,8 @@ struct NativeHelper::Process {
       CloseHandle(Proc);
     }
 #else
+    if (Kill && Pid > 0)
+      kill(Pid, SIGKILL);
     if (In >= 0)
       ::close(In);
     if (Pid > 0) {
@@ -115,37 +160,56 @@ NativeHelper::~NativeHelper() {
   stop();
 }
 
-std::string NativeHelper::find() {
+std::string NativeHelper::path() {
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   std::string Exe = llvm::sys::fs::getMainExecutable(
       nullptr, reinterpret_cast<void *>(&NativeHelper::find));
-  if (Exe.empty())
-    return std::string();
   llvm::SmallString<256> Path(llvm::sys::path::parent_path(Exe));
   llvm::sys::path::append(Path, "clang-native-helper");
 #ifdef _WIN32
   Path += ".exe";
 #endif
-  if (!llvm::sys::fs::can_execute(Path))
-    return std::string();
   return std::string(Path);
 }
 
-void NativeHelper::stop() { P.reset(); }
+std::string NativeHelper::find() {
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+  std::string Path = path();
+  if (!llvm::sys::fs::can_execute(Path))
+    return std::string();
+  return Path;
+}
 
-bool NativeHelper::start(std::string &Err) {
+void NativeHelper::stop(bool Kill) {
+  if (P)
+    P->Kill = Kill;
+  P.reset();
+}
+
+bool NativeHelper::start(llvm::StringRef ForLibrary, Failure &F) {
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   auto Proc = std::make_unique<Process>();
+  // Failing to start is failing to load the library it was started for, as
+  // in this process.
+  auto CannotStart = [&](llvm::StringRef Why) {
+    F.Kind = Failure::Load;
+    F.Library = ForLibrary.str();
+    F.Message = ("cannot start the helper process '" + Program + "': " + Why)
+                    .str();
+    return false;
+  };
 #ifdef _WIN32
   SECURITY_ATTRIBUTES SA{sizeof(SA), nullptr, TRUE};
   HANDLE ChildIn = nullptr, ChildOut = nullptr;
   if (!CreatePipe(&ChildIn, &Proc->In, &SA, 0) ||
-      !CreatePipe(&Proc->Out, &ChildOut, &SA, 0)) {
-    Err = "cannot create a pipe";
-    return false;
-  }
+      !CreatePipe(&Proc->Out, &ChildOut, &SA, 0))
+    return CannotStart("cannot create a pipe");
   SetHandleInformation(Proc->In, HANDLE_FLAG_INHERIT, 0);
   SetHandleInformation(Proc->Out, HANDLE_FLAG_INHERIT, 0);
+  // The helper ends when this process does: it waits on this handle.
+  HANDLE Self = nullptr;
+  DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(),
+                  GetCurrentProcess(), &Self, SYNCHRONIZE, TRUE, 0);
   STARTUPINFOW SI{};
   SI.cb = sizeof(SI);
   SI.dwFlags = STARTF_USESTDHANDLES;
@@ -157,27 +221,33 @@ bool NativeHelper::start(std::string &Err) {
   if (!llvm::ConvertUTF8toWide(Program, Wide)) {
     CloseHandle(ChildIn);
     CloseHandle(ChildOut);
-    Err = "bad path";
-    return false;
+    if (Self)
+      CloseHandle(Self);
+    return CannotStart("bad path");
   }
-  std::wstring Cmd = L"\"" + Wide + L"\"";
+  std::wstring Cmd = L"\"" + Wide + L"\" " +
+                     std::to_wstring(reinterpret_cast<uintptr_t>(Self));
   BOOL Ok = CreateProcessW(nullptr, Cmd.data(), nullptr, nullptr, TRUE,
                            CREATE_NO_WINDOW, nullptr, nullptr, &SI, &PI);
   CloseHandle(ChildIn);
   CloseHandle(ChildOut);
-  if (!Ok) {
-    Err = "cannot start " + Program;
-    return false;
-  }
+  if (Self)
+    CloseHandle(Self);
+  if (!Ok)
+    return CannotStart("error " + std::to_string(GetLastError()));
   CloseHandle(PI.hThread);
   Proc->Proc = PI.hProcess;
 #else
-  // One stream socket: the helper's standard input and output.
+  // One stream socket: the helper's standard input and output. Not inherited
+  // by other programs started meanwhile (the helper must see its end).
   int Sock[2];
-  if (socketpair(AF_UNIX, SOCK_STREAM, 0, Sock)) {
-    Err = "cannot create a socket pair";
-    return false;
-  }
+#ifdef SOCK_CLOEXEC
+  int R = socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, Sock);
+#else
+  int R = socketpair(AF_UNIX, SOCK_STREAM, 0, Sock);
+#endif
+  if (R)
+    return CannotStart("cannot create a socket pair");
 #ifdef SO_NOSIGPIPE
   int One = 1;
   setsockopt(Sock[0], SOL_SOCKET, SO_NOSIGPIPE, &One, sizeof One);
@@ -188,15 +258,17 @@ bool NativeHelper::start(std::string &Err) {
   posix_spawn_file_actions_adddup2(&FA, Sock[1], 1);
   posix_spawn_file_actions_addclose(&FA, Sock[0]);
   posix_spawn_file_actions_addclose(&FA, Sock[1]);
-  char *Argv[] = {const_cast<char *>(Program.c_str()), nullptr};
+  // The helper ends when this process does: it watches for another parent.
+  std::string Parent = std::to_string(getpid());
+  char *Argv[] = {const_cast<char *>(Program.c_str()),
+                  const_cast<char *>(Parent.c_str()), nullptr};
   pid_t Pid;
-  int R = posix_spawn(&Pid, Program.c_str(), &FA, nullptr, Argv, environ);
+  R = posix_spawn(&Pid, Program.c_str(), &FA, nullptr, Argv, environ);
   posix_spawn_file_actions_destroy(&FA);
   ::close(Sock[1]);
   if (R) {
     ::close(Sock[0]);
-    Err = "cannot start " + Program;
-    return false;
+    return CannotStart(strerror(R));
   }
   Proc->Pid = Pid;
   Proc->In = Proc->Out = Sock[0];
@@ -210,9 +282,10 @@ bool NativeHelper::start(std::string &Err) {
         !nh::readMessage([&](char *B, size_t N) { return P->readAll(B, N); },
                          K, Reply) ||
         K != nh::Loaded) {
-      Err = "cannot load " + L + " again" +
-            (K == nh::Error ? ": " + Reply : std::string());
-      stop();
+      F.Kind = Failure::Load;
+      F.Library = L;
+      F.Message = K == nh::Error ? Reply : "the helper process ended";
+      stop(true);
       return false;
     }
   }
@@ -220,28 +293,45 @@ bool NativeHelper::start(std::string &Err) {
 }
 
 bool NativeHelper::request(char Kind, const std::string &Payload,
-                           char &ReplyKind, std::string &Reply,
-                           std::string &Err) {
-  if (!P && !start(Err))
+                           llvm::StringRef Library, char &ReplyKind,
+                           std::string &Reply, Failure &F) {
+  if (!P && !start(Library, F))
     return false;
-  if (!P->writeAll(nh::frame(Kind, Payload)) ||
-      !nh::readMessage([&](char *B, size_t N) { return P->readAll(B, N); },
+  if (!P->writeAll(nh::frame(Kind, Payload))) {
+    stop(true);
+    F.Kind = Failure::Other;
+    F.Message = "the helper process ended";
+    return false;
+  }
+  if (!P->waitForReply()) {
+    stop(true);
+    F.Kind = Failure::Interrupted;
+    return false;
+  }
+  if (!nh::readMessage([&](char *B, size_t N) { return P->readAll(B, N); },
                        ReplyKind, Reply)) {
-    stop();
-    Err = "the helper process ended";
+    stop(true);
+    F.Kind = Failure::Other;
+    F.Message = "the helper process ended";
     return false;
   }
   return true;
 }
 
-bool NativeHelper::load(llvm::StringRef Path, uint32_t &Handle,
-                        std::string &Err) {
+bool NativeHelper::load(llvm::StringRef Path, uint32_t &Handle, Failure &F) {
   char K;
   std::string Reply;
-  if (!request(nh::Load, Path.str(), K, Reply, Err))
+  if (!request(nh::Load, Path.str(), Path, K, Reply, F)) {
+    if (F.Kind == Failure::Other) {
+      F.Kind = Failure::Load;
+      F.Library = Path.str();
+    }
     return false;
+  }
   if (K != nh::Loaded) {
-    Err = Reply;
+    F.Kind = Failure::Load;
+    F.Library = Path.str();
+    F.Message = Reply;
     return false;
   }
   Handle = nh::getU32(Reply, 0);
@@ -250,21 +340,23 @@ bool NativeHelper::load(llvm::StringRef Path, uint32_t &Handle,
 }
 
 bool NativeHelper::call(uint32_t Handle, llvm::StringRef In, int &Status,
-                        std::string &Out, std::string &Err, bool &Crashed) {
-  Crashed = false;
+                        std::string &Out, Failure &F) {
   std::string Payload;
   nh::putU32(Payload, Handle);
   Payload += In.str();
   char K;
   std::string Reply;
-  if (!P && !start(Err))
-    return false;
-  if (!request(nh::Call, Payload, K, Reply, Err)) {
-    Crashed = true;
+  llvm::StringRef Library =
+      Handle < Loaded.size() ? llvm::StringRef(Loaded[Handle]) : "";
+  if (!request(nh::Call, Payload, Library, K, Reply, F)) {
+    // Started and asked: it ended during the call.
+    if (F.Kind == Failure::Other)
+      F.Kind = Failure::Crashed;
     return false;
   }
   if (K != nh::Result || Reply.size() < 4) {
-    Err = K == nh::Error ? Reply : "malformed reply";
+    F.Kind = Failure::Other;
+    F.Message = K == nh::Error ? Reply : "malformed reply";
     return false;
   }
   Status = int(nh::getU32(Reply, 0));

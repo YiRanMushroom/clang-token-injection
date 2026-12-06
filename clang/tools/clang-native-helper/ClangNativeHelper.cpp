@@ -19,7 +19,9 @@
 #include "clang/Sema/NativeHelperProtocol.h"
 #include "llvm/Support/DynamicLibrary.h"
 #include <cstdio>
+#include <cstdlib>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -27,6 +29,7 @@
 #include <io.h>
 #include <windows.h>
 #else
+#include <chrono>
 #include <unistd.h>
 #endif
 
@@ -74,9 +77,36 @@ struct Lib {
   EntryFn Call = nullptr;
   FreeFn Free = nullptr;
 };
+/// The helper ends when the program that started it does, even while native
+/// code runs (it may never return). argv[1]: on Windows, a handle of the
+/// parent process, inherited; elsewhere its process ID, which stops being
+/// the parent's when the parent ends.
+void watchParent(const char *Arg) {
+#ifdef _WIN32
+  HANDLE Parent = reinterpret_cast<HANDLE>(
+      static_cast<uintptr_t>(std::strtoull(Arg, nullptr, 10)));
+  if (!Parent)
+    return;
+  std::thread([Parent] {
+    if (WaitForSingleObject(Parent, INFINITE) == WAIT_OBJECT_0)
+      TerminateProcess(GetCurrentProcess(), 1);
+  }).detach();
+#else
+  pid_t Parent = pid_t(std::strtoll(Arg, nullptr, 10));
+  if (Parent <= 0)
+    return;
+  std::thread([Parent] {
+    while (getppid() == Parent)
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    _exit(1);
+  }).detach();
+#endif
+}
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
+  if (argc > 1)
+    watchParent(argv[1]);
 #ifdef _WIN32
   _setmode(0, _O_BINARY);
   _setmode(1, _O_BINARY);

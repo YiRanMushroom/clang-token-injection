@@ -95,6 +95,9 @@ public:
   /// default), "isolated" (in a separate process; tools such as clangd) or
   /// "none".
   std::string NativeCalls = "in-process";
+  /// -fnative-helper-optional (clangd's default mode): "isolated" without
+  /// the helper runs no call, as "none", instead of an error.
+  bool NativeHelperOptional = false;
 
   /// For each module file, as read by the front end: the target triple it
   /// was built for ("" if it cannot be read) and the C runtime its code uses
