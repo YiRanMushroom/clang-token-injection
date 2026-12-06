@@ -32,6 +32,9 @@ namespace geo {
 }
 namespace third { struct vec3 { int a, b, c; }; }
 gtl::implement_wire<third::vec3>!();
+namespace geo {
+  @wire template <class T> struct tagged { T value; int tag; };   // wire<tagged<X>> when formed
+}
 
 //--- geo.cppm
 module;
@@ -79,6 +82,13 @@ consteval geo::shape tri() { return {"tri", {{0, 0}, {4, 0}, {0, 3}}}; }
 static_assert(geo::area(tri()) == 6.0);          // runs the native geo::area
 static_assert(app::px(tri()) == 4.0);            // runs fast::px
 static_assert(geo::sum3({1, 2, 3}) == 6);
+
+// With a name on a template: an alias template, once (4.2).
+namespace app {
+  @wire(geo::tg) template <class T> struct tg_impl { T value; int tag; };
+}
+static_assert(std::is_same_v<geo::tg<int>, app::tg_impl<int>>);
+static_assert(wire<geo::tg<long>>::from(wire<app::tg_impl<long>>::to({5, 7})).value == 5);
 
 //--- errors.cpp
 #include <meta>
