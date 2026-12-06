@@ -117,6 +117,14 @@ public:
   std::string buildLibrary(SourceLocation Loc, ArrayRef<Object> Objects,
                            StringRef Options);
 
+  /// The options that link a library of the native code with the user's
+  /// library \p Lib (-fnative-macro-lib=): its path and a run path on ELF
+  /// hosts; on Windows, where a DLL cannot leave a symbol to be found when
+  /// it is loaded and a DLL is not linked with directly, an import library
+  /// made in the cache from the exports of \p Lib. "" after an error at
+  /// \p Loc.
+  std::string linkOptionsFor(SourceLocation Loc, StringRef Lib);
+
   /// The library of the files \p Sources compiled and linked with
   /// \p Options: its path, or ""
   /// after an error at \p Loc.
@@ -126,6 +134,7 @@ public:
 
 private:
   std::string contentHash(StringRef Path);
+  std::string importLibrary(SourceLocation Loc, StringRef Dll);
   bool lookupObject(StringRef SourceKey, Object &Out);
   std::string recordObject(StringRef SourceKey, ArrayRef<std::string> Deps,
                            Object &Out);

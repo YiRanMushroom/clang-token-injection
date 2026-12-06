@@ -2,15 +2,15 @@
 // along, all of them, the deduced ones too; the native specialization is
 // instantiated in the generated translation unit when it is first needed.
 
-// REQUIRES: system-linux, cxx-stdlib
+// REQUIRES: cxx-stdlib, plugins
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   --precompile num.cppm -o num.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fPIC -c num.pcm -o num.o
-// RUN: %clang %{cxx-stdlib} -shared num.o -o libnum.so
+// RUN: %clang %{cxx-stdlib} -shared num.o -o libnum%pluginext
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
-// RUN:   -fnative-module-file=num.pcm -fnative-macro-lib=./libnum.so \
+// RUN:   -fnative-module-file=num.pcm -fnative-macro-lib=./libnum%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
 
 //--- num.cppm

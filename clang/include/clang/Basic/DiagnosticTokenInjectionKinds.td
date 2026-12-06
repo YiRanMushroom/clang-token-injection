@@ -269,6 +269,8 @@ def err_native_no_signature : Error<
   "the native code has no function '%0' of type '%1'">;
 def note_native_candidate : Note<"it has '%0' of type '%1'">;
 def err_native_load : Error<"cannot load the native library '%0': %1">;
+def err_native_implib : Error<
+  "cannot make an import library for the native library '%0': %1">;
 def err_native_entry : Error<"the native library '%0' has no entry '%1'">;
 def err_native_wire : Error<"%0">;
 def err_native_targ : Error<

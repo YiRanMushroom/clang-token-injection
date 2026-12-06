@@ -5,15 +5,15 @@
 // returned. The library translates std::string_view (std::string) and
 // std::span<T> (std::vector<T>); a native module file may bring its own.
 
-// REQUIRES: system-linux, cxx-stdlib
+// REQUIRES: cxx-stdlib, plugins
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   --precompile text.cppm -o text.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fPIC -c text.pcm -o text.o
-// RUN: %clang %{cxx-stdlib} -shared text.o -o libtext.so
+// RUN: %clang %{cxx-stdlib} -shared text.o -o libtext%pluginext
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
-// RUN:   -fnative-module-file=text.pcm -fnative-macro-lib=./libtext.so \
+// RUN:   -fnative-module-file=text.pcm -fnative-macro-lib=./libtext%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note errors.cpp

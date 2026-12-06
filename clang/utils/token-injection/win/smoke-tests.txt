@@ -34,3 +34,16 @@ TokenInjection/gcc/token-reflections/default-argument.cpp
 TokenInjection/gcc/token-reflections/function-body.cpp
 TokenInjection/gcc/token-reflections/lambdas-and-headers.cpp
 TokenInjection/gcc/token-reflections/member-initializers-delegation-neg.cpp
+# Native calls (recon/spec/behavior.md 4): the generated DLL, the import library made from the
+# user DLL, the module build and the cache.
+TokenInjection/native/call.cpp
+TokenInjection/native/cache.cpp
+TokenInjection/native/template-args.cpp
+TokenInjection/native/templates.cpp
+TokenInjection/native/names.cpp
+TokenInjection/native/wire-as.cpp
+TokenInjection/native/wire-name-targ.cpp
+TokenInjection/native/macros.cpp
+TokenInjection/native/exceptions.cpp
+TokenInjection/native/translate-wire.cpp
+TokenInjection/native/decorate.cpp

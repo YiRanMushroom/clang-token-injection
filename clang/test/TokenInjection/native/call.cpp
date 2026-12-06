@@ -4,20 +4,20 @@
 // -fnative-module-file= and is linked with the libraries of
 // -fnative-macro-lib=. What is generated is kept in -fnative-cache-path=.
 
-// REQUIRES: system-linux, cxx-stdlib
+// REQUIRES: cxx-stdlib, plugins
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   --precompile geo.cppm -o geo.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fPIC -c geo.pcm -o geo.o
-// RUN: %clang %{cxx-stdlib} -shared geo.o -o libgeo.so
+// RUN: %clang %{cxx-stdlib} -shared geo.o -o libgeo%pluginext
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
-// RUN:   -fnative-module-file=geo.pcm -fnative-macro-lib=./libgeo.so \
+// RUN:   -fnative-module-file=geo.pcm -fnative-macro-lib=./libgeo%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
 // The second compilation finds everything in the cache.
 // RUN: ls %t/cache/lib | count 6
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
-// RUN:   -fnative-module-file=geo.pcm -fnative-macro-lib=./libgeo.so \
+// RUN:   -fnative-module-file=geo.pcm -fnative-macro-lib=./libgeo%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
 // RUN: ls %t/cache/lib | count 6
 
