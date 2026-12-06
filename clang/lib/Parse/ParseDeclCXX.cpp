@@ -3670,6 +3670,9 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclarationWithPragmas(
     Decl *TagDecl) {
   ParenBraceBracketBalancer BalancerRAIIObj(*this);
 
+  // Spec 3.7: from a member-declaration with a macro call on, the body of a
+  // class template waits for the instantiation.
+  TokenInjection->waitRestOfClass(AS);
   // Raw-token macro calls where a member-declaration starts.
   while (TokenInjection->trySpliceMacroCall(
       TokenInjectionParser::MacroCallSite::MemberDeclaration))

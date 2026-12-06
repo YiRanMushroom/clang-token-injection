@@ -634,6 +634,20 @@ public:
   /// current context (no other parse or instantiation has intervened).
   bool isParsingTemplateCode() const;
 
+  /// Spec 3.7: a class template whose body waits, from a macro call or a
+  /// '(consteval { })' block on, for its instantiation. Until then it counts
+  /// as having members not known yet, as a class with a dependent base does.
+  void noteWaitingMembers(const CXXRecordDecl *RD) {
+    ClassesWithWaitingMembers.insert(RD->getCanonicalDecl());
+  }
+  /// Whether \p RD may have members that are not known yet: it has a
+  /// dependent base, or a part of its body waits (spec 3.7).
+  bool hasUnknownMembers(const CXXRecordDecl *RD) const {
+    return RD->hasAnyDependentBases() ||
+           (!ClassesWithWaitingMembers.empty() && RD->isDependentContext() &&
+            ClassesWithWaitingMembers.count(RD->getCanonicalDecl()));
+  }
+
   /// \name Lookup in template code that waits (GCC round 3, rule R2)
   /// Unqualified and namespace-qualified names in tokens of a template that
   /// wait for the instantiation (a deferred region, a waiting call, the
@@ -773,6 +787,7 @@ public:
   ///@}
 
 private:
+  llvm::SmallPtrSet<const CXXRecordDecl *, 4> ClassesWithWaitingMembers;
   /// The test-only builtins that parse tokens (SemaTokenInjectionTest.cpp).
   ExprResult CheckParseTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
 

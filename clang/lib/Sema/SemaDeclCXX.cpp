@@ -4648,7 +4648,8 @@ Sema::BuildMemInitializer(Decl *ConstructorD,
         bool NotUnknownSpecialization = false;
         DeclContext *DC = computeDeclContext(SS, false);
         if (CXXRecordDecl *Record = dyn_cast_or_null<CXXRecordDecl>(DC))
-          NotUnknownSpecialization = !Record->hasAnyDependentBases();
+          NotUnknownSpecialization =
+              !TokenInjection().hasUnknownMembers(Record);
 
         if (!NotUnknownSpecialization) {
           // When the scope specifier can refer to a member of an unknown
