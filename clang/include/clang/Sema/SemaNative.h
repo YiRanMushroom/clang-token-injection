@@ -77,6 +77,7 @@ private:
   /// native code has where the call has \p T.
   std::string nativeSpelling(QualType T, SourceLocation Loc);
   bool loadLibraries(SourceLocation Loc);
+  bool nativeTarget(SourceLocation Loc, std::string &Target);
   EntryFn getEntry(const std::string &Name, const std::string &Text,
                    std::function<bool(StringRef)> OnCompileError,
                    SourceLocation Loc);

@@ -154,8 +154,17 @@ public:
   addCopyConstructorForExceptionObject(CXXRecordDecl *RD,
                                        CXXConstructorDecl *CD) override {
     assert(CD != nullptr);
-    assert(RecordToCopyCtor[RD] == nullptr || RecordToCopyCtor[RD] == CD);
+    assert(RecordToCopyCtor[RD] == nullptr ||
+           RecordToCopyCtor[RD]->getCanonicalDecl() == CD->getCanonicalDecl());
     RecordToCopyCtor[RD] = CD;
+  }
+
+  void forEachCopyConstructorForExceptionObject(
+      llvm::function_ref<void(CXXRecordDecl *, CXXConstructorDecl *)> F)
+      override {
+    for (auto &[RD, CD] : RecordToCopyCtor)
+      if (CD)
+        F(RD, CD);
   }
 
   void addTypedefNameForUnnamedTagDecl(TagDecl *TD,
