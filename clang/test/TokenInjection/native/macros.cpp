@@ -54,6 +54,8 @@ export namespace geo {
     return a < 0 ? -a / 2 : a / 2;
   }
   @native_consteval_implementation int sum3(third::vec3 v) { return v.a + v.b + v.c; }
+  using geo::tagged;
+  @native_consteval_implementation int tag_of(tagged<int> t) { return t.tag + t.value; }
 }
 
 export namespace fast {
@@ -69,6 +71,7 @@ using namespace std::meta;
 namespace geo {
   @native_consteval consteval double area(shape);
   @native_consteval consteval int sum3(third::vec3);
+  @native_consteval consteval int tag_of(tagged<int>);
 }
 namespace app {
   @native_consteval(geo::perimeter_x) consteval double px(geo::shape);
@@ -82,6 +85,7 @@ consteval geo::shape tri() { return {"tri", {{0, 0}, {4, 0}, {0, 3}}}; }
 static_assert(geo::area(tri()) == 6.0);          // runs the native geo::area
 static_assert(app::px(tri()) == 4.0);            // runs fast::px
 static_assert(geo::sum3({1, 2, 3}) == 6);
+static_assert(geo::tag_of({40, 2}) == 42);
 
 // With a name on a template: an alias template, once (4.2).
 namespace app {
