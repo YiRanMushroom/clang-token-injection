@@ -610,22 +610,29 @@ void SemaTokenInjection::addNonMemberOperatorMacros(
       /*ExplicitTemplateArgs=*/nullptr, CandidateSet);
 }
 
-/// Whether \p ND is an operator macro declared with one parameter and '...'.
+/// Whether \p ND is an operator macro declared with '...' and the object as
+/// its only parameter: one parameter for a non-member (or a member with an
+/// explicit object parameter), none for a member with an implicit object.
 static bool isRawBracketMacro(const NamedDecl *ND) {
   const FunctionDecl *FD = ND->getUnderlyingDecl()->getAsFunction();
-  return FD && FD->hasAttr<TIMacroAttr>() && FD->isVariadic() &&
-         FD->getNumParams() == 1;
+  if (!FD || !FD->hasAttr<TIMacroAttr>() || !FD->isVariadic())
+    return false;
+  const auto *MD = dyn_cast<CXXMethodDecl>(FD);
+  return FD->getNumParams() ==
+         (MD && MD->isImplicitObjectMemberFunction() ? 0u : 1u);
 }
 
 FunctionDecl *SemaTokenInjection::selectRawBracketMacro(
-    OverloadedOperatorKind Op, SourceLocation OpLoc, Expr *Object) {
+    OverloadedOperatorKind Op, SourceLocation OpLoc, Expr *Object,
+    bool &Ambiguous) {
+  Ambiguous = false;
   Sema &S = SemaRef;
   if (Object->isTypeDependent() || Object->containsErrors())
     return nullptr;
   Expr *Args[] = {Object};
   UnresolvedSet<16> Fns, Raw;
   // As for the other operators: unqualified lookup and argument-dependent
-  // lookup.
+  // lookup for the non-member candidates.
   if (Scope *Sc = S.getCurScope())
     S.LookupOverloadedOperatorName(Op, Sc, Fns);
   DeclarationName Name = getASTContext().DeclarationNames.getCXXOperatorName(Op);
@@ -641,14 +648,41 @@ FunctionDecl *SemaTokenInjection::selectRawBracketMacro(
                  ND->getUnderlyingDecl()->getCanonicalDecl();
         }))
       Raw.addDecl(ND);
-  if (Raw.empty())
-    return nullptr;
   OverloadCandidateSet CS(OpLoc, OverloadCandidateSet::CSK_Operator);
-  S.AddNonMemberOperatorCandidates(Raw, Args, CS);
-  OverloadCandidateSet::iterator Best;
-  if (CS.BestViableFunction(S, OpLoc, Best) != OR_Success)
+  // Member candidates: qualified lookup in the class of the object, as for
+  // operator functions ([over.match.oper]p3); ranked with the non-member
+  // ones (3.6: macros rank as functions).
+  QualType T1 = Object->getType();
+  if (auto *RD = T1->getAsCXXRecordDecl();
+      RD && (S.isCompleteType(OpLoc, T1) || RD->isBeingDefined())) {
+    LookupResult Members(S, Name, OpLoc, Sema::LookupOrdinaryName);
+    S.LookupQualifiedName(Members, RD);
+    Members.suppressDiagnostics();
+    for (auto I = Members.begin(), E = Members.end(); I != E; ++I)
+      if (isRawBracketMacro(*I))
+        S.AddMethodCandidate(I.getPair(), T1, Object->Classify(S.Context),
+                             /*Args=*/{}, CS);
+  }
+  if (!Raw.empty())
+    S.AddNonMemberOperatorCandidates(Raw, Args, CS);
+  if (CS.empty())
     return nullptr;
-  return Best->Function;
+  OverloadCandidateSet::iterator Best;
+  switch (CS.BestViableFunction(S, OpLoc, Best)) {
+  case OR_Success:
+    return Best->Function;
+  case OR_Ambiguous:
+    // 3.4: an ambiguous choice is an error.
+    S.Diag(OpLoc, diag::err_ovl_ambiguous_oper_unary)
+        << getOperatorSpelling(Op) << Object->getType()
+        << Object->getSourceRange();
+    CS.NoteCandidates(S, Args, CS.CompleteCandidates(S, OCD_AmbiguousCandidates,
+                                                     Args, OpLoc));
+    Ambiguous = true;
+    return nullptr;
+  default:
+    return nullptr;
+  }
 }
 
 const TokenSequence *SemaTokenInjection::ActOnOperatorMacro(
