@@ -50,6 +50,15 @@ Options
   native code (may be given several times) and the libraries with its built
   code.
 
+``-fnative-calls=in-process|isolated|none``
+  How native calls are run: in the compiler's process (``in-process``, the
+  default); in a separate process, ``clang-native-helper`` from the
+  compiler's own directory (``isolated``, clangd's default), where native code
+  that crashes ends the helper, not the compiler: the call is an error and the
+  next call starts a new helper, in which the native code's state starts again;
+  or not at all (``none``): what depends on a call is left out, and a remark
+  (``-Rnative-calls``) says so once.
+
 ``-fnative-cache-path=<dir>``
   Where the code the compiler generates for native calls is kept (default:
   ``$XDG_CACHE_HOME/gtl-native``, else ``~/.cache/gtl-native``;
