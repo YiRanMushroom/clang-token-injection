@@ -1047,6 +1047,19 @@ def TIDiscarded : Attr {
   let Documentation = [InternalOnly];
 }
 
+// Token injection (recon/spec/behavior.md 4.3): a function or function
+// template decorated with std::meta::native_consteval_as (Implementation
+// false: a call runs the native function) or
+// std::meta::native_consteval_implementation_as (true: calls from the
+// compiler may run it). Name is the qualified name the function is known
+// under; empty: its own. Implicit, made by the metafunction.
+def TINative : InheritableAttr {
+  let Spellings = [];
+  let Args = [StringArgument<"Name">, BoolArgument<"Implementation">];
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
 // The hiding marker of -ftoken-injection (auto new v = f(v);): a variable or
 // structured binding declared with it hides an earlier variable of the same
 // name, also one of the same scope (Sema::CppLookupName). Created implicitly

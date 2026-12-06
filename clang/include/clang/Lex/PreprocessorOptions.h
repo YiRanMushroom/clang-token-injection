@@ -82,8 +82,15 @@ public:
   std::vector<std::string> MacroIncludes;
 
 
-  /// The native build cache (-fnative-cache=); empty: the default.
+  /// Native compile-time code (token injection): where the generated code is
+  /// kept (-fnative-cache-path=; empty: the default), the module files of the
+  /// native code (-fnative-module-file=), the names of their modules (read by
+  /// the front end from the files, in the same order), and the driver options
+  /// the generated code is compiled with (-fnative-compile-arg=).
   std::string NativeCacheDir;
+  std::vector<std::string> NativeModuleFiles;
+  std::vector<std::string> NativeModuleNames;
+  std::vector<std::string> NativeCompileArgs;
 
 
   /// Perform extra checks when loading PCM files for mutable file systems.

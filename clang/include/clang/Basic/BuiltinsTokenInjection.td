@@ -202,6 +202,48 @@ def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
                                    [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
+// Native compile-time code (recon/spec/behavior.md 4.3), for
+// clang/lib/Headers/cxx/__meta/native.h. char const *__builtin_ti_native(op,
+// args...), evaluated in clang/lib/AST/Meta/MetaNative.cpp (Sema:
+// TokenInjectionSema::nativeDecorate / nativeCall, SemaNative.cpp):
+//    0 (f, p, n)  native_consteval_as(f, name): checks the function or
+//                 function template f and records the name p[0, n) (empty:
+//                 its own) it is known under. Returns null.
+//    1 (f, p, n)  native_consteval_implementation_as(f, name): the same for
+//                 the native side.
+//    2 (p, n)     the call of the native function known under the name of
+//                 the function that called the <meta> function: p[0, n) is
+//                 the serialized list of the arguments; returns the
+//                 serialized result after its 8-byte length (a static
+//                 string).
+//    3 (f)        "" if the declaration f is exported from its module, else
+//                 null.
+//    4 (c, p, n)  wire_as(c, name): records the name p[0, n) the class c is
+//                 known under in native code (empty: its own).
+//===----------------------------------------------------------------------===//
+def TINative : TokenInjectionBuiltin<"native", "char const*(...)",
+                                     [NoThrow, CustomTypeChecking]>;
+
+// void __builtin_ti_native_ref(op, args...): replaced when it is checked
+// (SemaNative.cpp), never evaluated:
+//    0 ()         in the body of a function decorated with
+//                 native_consteval_as: the call
+//                 ::std::meta::__native_call<R>(parameters...) for the
+//                 function's return type R.
+//    1 ("name", (R (*)(P...))0)  in the translation unit generated for
+//                 native code: the native function known under "name" with
+//                 exactly that type.
+//    2 ("name", (R (*)(P...))0, targs...)  the same for the specialization
+//                 of a native function template for the template arguments
+//                 targs, all of them: a type T as std::type_identity<T>{}, a
+//                 value as itself.
+def TINativeRef : LangBuiltin<"TOKEN_INJECTION_LANG"> {
+  let Spellings = ["__builtin_ti_native_ref"];
+  let Prototype = "void(...)";
+  let Attributes = [NoThrow, CustomTypeChecking];
+}
+
+//===----------------------------------------------------------------------===//
 // Queries about edits of entities (T4-SELF). long __builtin_ti_edit_query(op,
 // args...), allowed in any constant evaluation; the answer depends on how far
 // the translation unit is parsed.

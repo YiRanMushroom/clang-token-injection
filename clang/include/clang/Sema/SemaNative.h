@@ -1,0 +1,78 @@
+//===--- SemaNative.h - Native compile-time code ----------------*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Native compile-time code (token injection, recon/spec/behavior.md ch. 4):
+/// the decorators native_consteval_as / native_consteval_implementation_as,
+/// the body of a native_consteval function, and its calls: for each native
+/// function (or specialization) needed, a translation unit is generated that
+/// imports the module files of -fnative-module-file=, compiled and linked
+/// with the libraries of -fnative-macro-lib= in the cache
+/// (NativeBuildCache), loaded, and its entry called with the serialized
+/// arguments (<meta>: __meta/native.h).
+///
+//===----------------------------------------------------------------------===//
+
+#ifndef LLVM_CLANG_SEMA_SEMANATIVE_H
+#define LLVM_CLANG_SEMA_SEMANATIVE_H
+
+#include "clang/AST/Type.h"
+#include "clang/Basic/LLVM.h"
+#include "clang/Basic/SourceLocation.h"
+#include "clang/Sema/Ownership.h"
+#include "llvm/ADT/StringMap.h"
+#include <memory>
+#include <string>
+
+namespace clang {
+
+class CallExpr;
+class Decl;
+class FunctionDecl;
+class NativeBuildCache;
+class Sema;
+
+class SemaNative {
+public:
+  explicit SemaNative(Sema &S);
+  ~SemaNative();
+
+  /// TokenInjectionSema::nativeDecorate.
+  bool decorate(bool Implementation, Decl *D, StringRef Name,
+                SourceRange Site);
+
+  /// TokenInjectionSema::nativeCall.
+  bool call(const FunctionDecl *FD, StringRef In, std::string &Out,
+            SourceLocation Loc);
+
+  /// A call of __builtin_ti_native_ref: what replaces it.
+  ExprResult checkRef(CallExpr *Call);
+
+  /// The qualified name \p FD is known under in native code.
+  static std::string knownName(const FunctionDecl *FD);
+
+private:
+  using EntryFn = int (*)(const char *, unsigned long long, char **,
+                          unsigned long long *);
+
+  ExprResult buildBody(CallExpr *Call);
+  ExprResult findImplementation(CallExpr *Call, bool IsSpecialization);
+  std::string printType(QualType T) const;
+  bool loadLibraries(SourceLocation Loc);
+  EntryFn getEntry(const std::string &Name, const std::string &Text,
+                   SourceLocation Loc);
+
+  Sema &S;
+  std::unique_ptr<NativeBuildCache> Cache;
+  enum class LibState { NotLoaded, Loaded, Failed } Libs = LibState::NotLoaded;
+  /// The entry of each generated translation unit loaded (by its text).
+  llvm::StringMap<EntryFn> Entries;
+};
+
+} // namespace clang
+
+#endif // LLVM_CLANG_SEMA_SEMANATIVE_H

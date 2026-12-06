@@ -173,6 +173,26 @@ public:
 
   ///@}
 
+  /// \name Native compile-time code (recon/spec/behavior.md 4.3)
+  ///@{
+
+  /// std::meta::native_consteval_as (\p Implementation false) or
+  /// native_consteval_implementation_as on \p D (null if the reflection is
+  /// not a function or function template): checks what the decorator
+  /// requires of the declaration and records \p Name (empty: its own) as the
+  /// qualified name it is known under. False after a diagnostic.
+  virtual bool nativeDecorate(bool Implementation, Decl *D, StringRef Name,
+                              SourceRange Site) = 0;
+
+  /// A call of the function \p FD decorated with native_consteval_as: runs
+  /// the native function known under the same name with the same type, with
+  /// the serialized argument list \p In; \p Out gets the serialized result.
+  /// False after a diagnostic at \p Loc (the call being evaluated).
+  virtual bool nativeCall(const FunctionDecl *FD, StringRef In,
+                          std::string &Out, SourceLocation Loc) = 0;
+
+  ///@}
+
   /// \name Frames of nested evaluations
   ///
   /// An evaluation started from inside a running one (a builtin evaluating
