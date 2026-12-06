@@ -279,6 +279,16 @@ static LONG CALLBACK ExceptionHandler(PEXCEPTION_POINTERS ExceptionInfo)
   case DbgPrintExceptionWideC:
   case 0x406D1388:  // set debugger thread name
     return EXCEPTION_CONTINUE_EXECUTION;
+  // A C++ exception is not a crash: it is raised as an SEH exception, which
+  // reaches this handler before the frames that may catch it, for example
+  // code the compiler loads and runs (native compile-time code). Let the
+  // frames see it; one that is not caught still ends in the unhandled
+  // exception filter.
+  case 0x20474343:  // 'GCC ': thrown (libunwind / libgcc, mingw SEH)
+  case 0x21474343:  // 'GCC!': unwinding to a handler
+  case 0x22474343:  // 'GCC"': forced unwind
+  case 0xE06D7363:  // MSVC C++ exception
+    return EXCEPTION_CONTINUE_SEARCH;
   }
 
   // Lookup the current thread local recovery object.
