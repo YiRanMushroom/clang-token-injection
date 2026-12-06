@@ -163,12 +163,16 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
   spliceTokens(Begin, InPlace);
 }
 
-void TokenInjectionParser::emitAtRuntime() {
+bool TokenInjectionParser::emitAtRuntime() {
   sema::EffectJournal &J = P.Actions.TokenInjection().getEffectJournal();
+  bool Any = false;
   for (SmallVector<sema::PendingInjection, 2> Taken = J.takeAtRuntime();
        !Taken.empty(); Taken = J.takeAtRuntime())
-    for (const sema::PendingInjection &E : Taken)
+    for (const sema::PendingInjection &E : Taken) {
       emitAtRuntime(E.Target, E.Seq, E.Site);
+      Any = true;
+    }
+  return Any;
 }
 
 void TokenInjectionParser::emitAtRuntime(Decl *Namespace,

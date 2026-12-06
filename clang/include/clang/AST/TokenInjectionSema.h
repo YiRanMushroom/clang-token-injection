@@ -91,9 +91,18 @@ public:
   /// they are parsed at the end of the translation unit in the scope of the
   /// namespace \p Namespace. Unless \p AllowDuplicates, not if a sequence
   /// equal to it was queued before. The entry is dropped if the evaluation
-  /// fails.
-  virtual void queueAtRuntime(Decl *Namespace, const TokenSequence *Seq,
-                              SourceRange Site, bool AllowDuplicates) = 0;
+  /// fails, and if \p Source (the block or decorated declaration that
+  /// queued it) is a member of a class that is then replaced.
+  /// queue_meta_function (recon/spec/behavior.md 15.3): when the evaluation
+  /// \p Source ends, the metafunction \p Fn is applied to the entity
+  /// declared by \p Entity, which counts as complete. The entry is dropped
+  /// if the evaluation fails.
+  virtual void queueMetaFunction(InjectionSource Source, Decl *Entity,
+                                 const FunctionDecl *Fn, SourceRange Site) = 0;
+
+  virtual void queueAtRuntime(InjectionSource Source, Decl *Namespace,
+                              const TokenSequence *Seq, SourceRange Site,
+                              bool AllowDuplicates) = 0;
 
   ///@}
 
@@ -190,6 +199,30 @@ public:
   /// False after a diagnostic at \p Loc (the call being evaluated).
   virtual bool nativeCall(const FunctionDecl *FD, StringRef In,
                           std::string &Out, SourceLocation Loc) = 0;
+
+  ///@}
+
+  /// \name Modules (recon/spec/behavior.md 5.2, 5.3)
+  ///@{
+
+  /// The named module (or partition) called \p Name (a.b, a.b:p) that this
+  /// translation unit imports, or is; null if there is none.
+  virtual const Module *findImportedModule(StringRef Name) = 0;
+
+  enum class ModuleExportResult { Exported, NotInterfaceUnit, NotExportable };
+
+  /// add_module_export: \p D, an entity of the current module interface,
+  /// is exported from here on, as if declared with export. Nothing more if
+  /// it is exported. Undone if the evaluation fails.
+  virtual ModuleExportResult addModuleExport(Decl *D, SourceRange Site) = 0;
+
+  /// add_module_export of a module: the imported module \p M is exported
+  /// from the current module interface, as `export import M;` does. Nothing
+  /// more if it is exported. NotExportable if this translation unit does not
+  /// import \p M (or \p M is the current module). Undone if the evaluation
+  /// fails.
+  virtual ModuleExportResult addModuleReexport(const Module *M,
+                                               SourceRange Site) = 0;
 
   ///@}
 

@@ -49,6 +49,14 @@ consteval void at_runtime(token_sequence __stmts,
   __builtin_ti_inject(3, __stmts.__info(), __allow_duplicates ? 1 : 0);
 }
 
+/// Applies the metafunction __fn (one info parameter, returns
+/// decorator_result) to the entity __r when the consteval block ends, as if
+/// __r had been decorated with it, __r counting as complete
+/// (recon/spec/behavior.md 15.3).
+consteval void queue_meta_function(info __r, info __fn) {
+  __builtin_ti_inject(4, __r, __fn);
+}
+
 } // namespace meta
 } // namespace std
 

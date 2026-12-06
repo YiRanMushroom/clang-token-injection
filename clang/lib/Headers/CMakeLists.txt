@@ -340,6 +340,7 @@ set(utility_files
 set(gtl_files
   gtl/hash_map
   gtl/map
+  gtl/wire
 )
 set(gtl_detail_files
   gtl/detail/hash
@@ -391,6 +392,7 @@ set(cxx_meta_files
   cxx/__meta/tokens.h
   cxx/__meta/decorators.h
   cxx/__meta/inject.h
+  cxx/__meta/modules.h
   cxx/__meta/native.h
   cxx/__meta/wire.h
   cxx/__meta/token-reflections.h

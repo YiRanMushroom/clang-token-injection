@@ -481,6 +481,8 @@ bool SemaDecorator::replace(Decl *D, Decl *Entity, const Operation &Op,
       R->Inherited.push_back(Other);
   R->Rest.assign(Rest.begin(), Rest.end());
   S.OpenEntity().discardEntity(Entity, /*Replaced=*/true, Op.Site);
+  // What at_runtime queued for its members goes with it (behavior.md 14).
+  S.TokenInjection().getEffectJournal().dropAtRuntimeOfMembers(Entity);
   Replacements.push_back(std::move(R));
   return true;
 }

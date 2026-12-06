@@ -20,6 +20,9 @@
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclFriend.h"
 #include "clang/AST/TokenSequence.h"
+#include "clang/Basic/Module.h"
+#include "clang/Lex/HeaderSearch.h"
+#include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaDecorator.h"
@@ -125,6 +128,18 @@ void EffectJournal::queueInjection(InjectionSource Source, Decl *Target,
 
 SmallVector<PendingInjection, 2>
 EffectJournal::takePendingInjections(InjectionSource Source) {
+  // The evaluation has ended: what queue_meta_function queued for it is
+  // applied now (behavior.md 15.3), in the order of the calls.
+  SmallVector<PendingMetaFunction, 2> Apply;
+  llvm::erase_if(MetaFunctions, [&](const PendingMetaFunction &M) {
+    if (M.Source != Source)
+      return false;
+    Apply.push_back(M);
+    return true;
+  });
+  for (const PendingMetaFunction &M : Apply)
+    S.TokenInjection().decorators().applyMetaFunction(M.Entity, M.Fn,
+                                                      M.Site.getBegin());
   SmallVector<PendingInjection, 2> Taken;
   llvm::erase_if(Pending, [&](const PendingInjection &P) {
     if (P.Source != Source)
@@ -141,14 +156,45 @@ void EffectJournal::dropPendingInjection(uint64_t Serial) {
   llvm::erase_if(AtRuntime, [&](const std::pair<PendingInjection, bool> &E) {
     return E.first.Serial == Serial;
   });
+  llvm::erase_if(MetaFunctions, [&](const PendingMetaFunction &M) {
+    return M.Serial == Serial;
+  });
 }
 
-void EffectJournal::queueAtRuntime(Decl *Namespace, const TokenSequence *Seq,
-                                   SourceRange Site, bool AllowDuplicates) {
+void EffectJournal::queueMetaFunction(InjectionSource Source, Decl *Entity,
+                                      const FunctionDecl *Fn,
+                                      SourceRange Site) {
   uint64_t Serial = NextSerial++;
-  AtRuntime.push_back({{InjectionSource(), Namespace, Seq, Site, Serial},
-                       AllowDuplicates});
+  MetaFunctions.push_back({Source, Entity, Fn, Site, Serial});
   record(std::make_unique<QueuedInjection>(*this, Serial));
+}
+
+void EffectJournal::queueAtRuntime(InjectionSource Source, Decl *Namespace,
+                                   const TokenSequence *Seq, SourceRange Site,
+                                   bool AllowDuplicates) {
+  uint64_t Serial = NextSerial++;
+  AtRuntime.push_back(
+      {{Source, Namespace, Seq, Site, Serial}, AllowDuplicates});
+  record(std::make_unique<QueuedInjection>(*this, Serial));
+}
+
+void EffectJournal::dropAtRuntimeOfMembers(const Decl *Replaced) {
+  const auto *Class = dyn_cast<DeclContext>(Replaced);
+  if (!Class)
+    return;
+  auto IsMember = [&](const Decl *D) {
+    if (!D || D == Replaced)
+      return false;
+    for (const DeclContext *DC = D->getLexicalDeclContext(); DC;
+         DC = DC->getLexicalParent())
+      if (DC == Class)
+        return true;
+    return false;
+  };
+  llvm::erase_if(AtRuntime, [&](const std::pair<PendingInjection, bool> &E) {
+    return IsMember(E.first.Source.Decorated) ||
+           IsMember(E.first.Source.Block);
+  });
 }
 
 SmallVector<PendingInjection, 2> EffectJournal::takeAtRuntime() {
@@ -335,6 +381,96 @@ bool EffectJournal::nativeDecorate(bool Implementation, Decl *D,
 bool EffectJournal::nativeCall(const FunctionDecl *FD, StringRef In,
                                std::string &Out, SourceLocation Loc) {
   return S.TokenInjection().native().call(FD, In, Out, Loc);
+}
+
+const Module *EffectJournal::findImportedModule(StringRef Name) {
+  if (Module *Cur = S.Context.getCurrentNamedModule();
+      Cur && Cur->getFullModuleName() == Name)
+    return Cur;
+  Module *M =
+      S.getPreprocessor().getHeaderSearchInfo().getModuleMap().findModule(Name);
+  if (!M || !M->isNamedModule() || !S.isModuleVisible(M))
+    return nullptr;
+  return M;
+}
+
+namespace {
+/// The module ownership of declarations changed by add_module_export.
+class ExportedEntity final : public JournalEntry {
+public:
+  void undo(Sema &) override {
+    for (auto [D, Kind] : Old) {
+      D->setModuleOwnershipKind(Kind);
+      if (auto *ND = dyn_cast<NamedDecl>(D))
+        ND->invalidateCachedLinkage();
+    }
+  }
+  SmallVector<std::pair<Decl *, Decl::ModuleOwnershipKind>, 4> Old;
+};
+} // namespace
+
+TokenInjectionSema::ModuleExportResult
+EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
+  Module *Cur = S.Context.getCurrentNamedModule();
+  if (!Cur || !Cur->isInterfaceOrPartition())
+    return ModuleExportResult::NotInterfaceUnit;
+  // A namespace-scope entity attached to this module, outside an unnamed
+  // namespace (where export cannot be written either); an entity of another
+  // module is not exportable here even if that module exports it.
+  Module *Owner = D->getOwningModule();
+  if (!Owner || Owner->getTopLevelModule() != Cur->getTopLevelModule() ||
+      Owner->isGlobalModule() || Owner->isPrivateModule() ||
+      D->isFromASTFile() ||
+      !D->getDeclContext()->getRedeclContext()->isFileContext() ||
+      D->isInAnonymousNamespace())
+    return ModuleExportResult::NotExportable;
+  if (isExportedEntity(D))
+    return ModuleExportResult::Exported;
+  auto Entry = std::make_unique<ExportedEntity>();
+  auto Export = [&](Decl *E) {
+    for (Decl *R : E->redecls()) {
+      if (R->isFromASTFile())
+        continue;
+      Entry->Old.push_back({R, R->getModuleOwnershipKind()});
+      R->setModuleOwnershipKind(Decl::ModuleOwnershipKind::VisibleWhenImported);
+      if (auto *ND = dyn_cast<NamedDecl>(R))
+        ND->invalidateCachedLinkage();
+    }
+  };
+  Export(D);
+  if (auto *TD = dyn_cast<TemplateDecl>(D))
+    if (Decl *Pattern = TD->getTemplatedDecl())
+      Export(Pattern);
+  record(std::move(Entry));
+  return ModuleExportResult::Exported;
+}
+
+namespace {
+/// A module exported by add_module_export (export import).
+class ReexportedModule final : public JournalEntry {
+public:
+  explicit ReexportedModule(Module *Cur) : Cur(Cur) {}
+  void undo(Sema &) override { Cur->Exports.pop_back(); }
+
+private:
+  Module *Cur;
+};
+} // namespace
+
+TokenInjectionSema::ModuleExportResult
+EffectJournal::addModuleReexport(const Module *M, SourceRange Site) {
+  Module *Cur = S.Context.getCurrentNamedModule();
+  if (!Cur || !Cur->isInterfaceOrPartition())
+    return ModuleExportResult::NotInterfaceUnit;
+  if (M->getFullModuleName() == Cur->getFullModuleName() ||
+      findImportedModule(M->getFullModuleName()) != M)
+    return ModuleExportResult::NotExportable;
+  for (const Module::ExportDecl &E : Cur->Exports)
+    if (E.first == M)
+      return ModuleExportResult::Exported;
+  Cur->Exports.emplace_back(const_cast<Module *>(M), false);
+  record(std::make_unique<ReexportedModule>(Cur));
+  return ModuleExportResult::Exported;
 }
 
 bool EffectJournal::setInitializer(const DeclaratorDecl *D,
