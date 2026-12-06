@@ -22,7 +22,6 @@
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/EffectJournal.h"
-#include "clang/Sema/NativeMacroLibraries.h"
 #include "clang/Sema/Sema.h"
 
 using namespace clang;
@@ -76,10 +75,6 @@ ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
   if (Handled)
     return TheCall;
   switch (BuiltinID) {
-  case Builtin::BI__builtin_ti_test_native_require:
-  case Builtin::BI__builtin_ti_test_native_call_text:
-  case Builtin::BI__builtin_ti_test_native_call_seq:
-    return CheckNativeTestBuiltinCall(BuiltinID, TheCall);
   case Builtin::BI__builtin_ti_test_parse_stmts:
   case Builtin::BI__builtin_ti_test_parse_members:
   case Builtin::BI__builtin_ti_test_parse_decls:

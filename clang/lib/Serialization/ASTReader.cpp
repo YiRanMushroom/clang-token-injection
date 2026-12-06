@@ -79,13 +79,11 @@
 #include "clang/Lex/Token.h"
 #include "clang/Sema/ObjCMethodList.h"
 #include "clang/Sema/Scope.h"
-#include "clang/Sema/NativeMacroLibraries.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaRISCV.h"
-#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Weak.h"
 #include "clang/Serialization/ASTBitCodes.h"
 #include "clang/Serialization/ASTDeserializationListener.h"
@@ -4710,14 +4708,6 @@ llvm::Error ASTReader::ReadASTBlock(ModuleFile &F,
       // them all.
       for (unsigned i = 0; i < NumRecords; ++i)
         RISCVVecIntrinsicPragma[i] |= Record[i + 1];
-      break;
-    }
-
-    case NATIVE_MACRO_LIBRARIES: {
-      SmallVector<StringRef, 4> Names;
-      Blob.split(Names, '\0', /*MaxSplit=*/-1, /*KeepEmpty=*/false);
-      for (StringRef Name : Names)
-        PendingNativeMacroLibraries.push_back({&F, Name.str()});
       break;
     }
     }
@@ -9494,23 +9484,6 @@ void ASTReader::UpdateSema() {
     SemaObj->RISCV().DeclareRVVBuiltins = RISCVVecIntrinsicPragma[0];
     SemaObj->RISCV().DeclareSiFiveVectorBuiltins = RISCVVecIntrinsicPragma[1];
     SemaObj->RISCV().DeclareAndesVectorBuiltins = RISCVVecIntrinsicPragma[2];
-  }
-
-  // Token injection: load the native macro libraries that the AST files just
-  // read require (direct and indirect imports alike), each searched in the
-  // -fnative-macro-path= directories, then in the directory of the file that
-  // requires it, and diagnosed at its import.
-  if (!PendingNativeMacroLibraries.empty()) {
-    auto Pending = std::move(PendingNativeMacroLibraries);
-    PendingNativeMacroLibraries.clear();
-    NativeMacroLibraries &Libs = SemaObj->TokenInjection().nativeLibraries();
-    for (auto &[F, Name] : Pending) {
-      std::string Dir =
-          llvm::sys::path::parent_path(StringRef(F->FileName)).str();
-      SourceLocation Loc =
-          F->ImportLoc.isValid() ? F->ImportLoc : F->DirectImportLoc;
-      Libs.requireLibrary(Name, Loc, {Dir}, F->ModuleName);
-    }
   }
 
   if (PragmaAlignPackCurrentValue) {

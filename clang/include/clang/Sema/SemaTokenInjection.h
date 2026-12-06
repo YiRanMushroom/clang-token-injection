@@ -31,7 +31,6 @@
 #include <optional>
 
 namespace clang {
-class NativeMacroLibraries;
 class SemaDecorator;
 class CallExpr;
 class ConstevalBlockDecl;
@@ -71,19 +70,12 @@ class TokenInjectionHandler;
 } // namespace sema
 
 class SemaTokenInjection : public SemaBase {
-  /// The test-only builtins of native macro libraries
-  /// (NativeMacroLibraries.cpp).
-  ExprResult CheckNativeTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
-
-  std::unique_ptr<NativeMacroLibraries> NativeLibs;
   std::unique_ptr<SemaDecorator> Decorators;
 
 public:
   SemaTokenInjection(Sema &S);
   ~SemaTokenInjection();
 
-  /// The native macro libraries of this compilation, created on first use.
-  NativeMacroLibraries &nativeLibraries();
 
   /// Decorators (T4-DEC, SemaDecorator.h), created on first use.
   SemaDecorator &decorators();

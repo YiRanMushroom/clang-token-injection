@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// The one place that finds or builds native code from source for
-/// std::meta::native_call (token injection, -fnative-source=): objects and
+/// The one place that finds or builds native code from source (token
+/// injection): objects and
 /// shared libraries in a two-level content-addressed cache shared by every
 /// translation unit and project, and by the GCC implementation (same layout,
 /// keys and locking; contrib/token-injection/NATIVE-CACHE.md of the GCC
@@ -59,8 +59,7 @@ class PreprocessorOptions;
 
 class NativeBuildCache {
 public:
-  /// How native code is built (from -fnative-cache=, -fnative-jobs=,
-  /// -fnative-source-verbose and the options the driver passes on).
+  /// How native code is built (the cache directory from -fnative-cache=).
   struct Settings {
     /// The cache directory; empty: the default ($XDG_CACHE_HOME/gtl-native,
     /// else ~/.cache/gtl-native; %LOCALAPPDATA%\gtl-native on Windows).
@@ -119,7 +118,7 @@ public:
                            StringRef Options);
 
   /// The library of the files \p Sources compiled and linked with
-  /// \p Options (-fnative-source=, -fnative-source-options=): its path, or ""
+  /// \p Options: its path, or ""
   /// after an error at \p Loc.
   std::string buildSourceLibrary(SourceLocation Loc,
                                  ArrayRef<std::string> Sources,

@@ -575,7 +575,8 @@ public:
   /// A list of all -fno-builtin-* function names (e.g., memset).
   std::vector<std::string> NoBuiltinFuncs;
 
-  /// Libraries of native metafunctions (-fnative-macro-lib=).
+  /// The built code of the native modules (-fnative-macro-lib=; no
+  /// behaviour yet: token injection, chapter 4).
   std::vector<std::string> NativeMacroLibs;
 
   /// The files of the dumps of token injection: the expansion log

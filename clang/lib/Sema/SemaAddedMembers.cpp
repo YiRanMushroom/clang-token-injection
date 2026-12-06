@@ -200,7 +200,7 @@ std::string SemaTokenInjection::computeAddedMemberTag(ArrayRef<Token> Toks) {
       continue;
     }
     if (Tok.isAnnotation()) {
-      // A wire token, an element: as printed (not compiler-independent,
+      // An element: as printed (not compiler-independent,
       // KNOWN_ISSUES 461 of the GCC fork).
       llvm::raw_string_ostream OS(Bytes);
       TokenSequence::create(C, Tok)->print(OS, C);

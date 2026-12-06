@@ -55,11 +55,9 @@ Programs linked against the shared libc++ need `libc++.dll` and `libunwind.dll` 
 `x86_64-w64-mingw32\bin\`). They are found when `bin\` is on the PATH; `-static` links them in.
 
 `<meta>` is Clang's own header (`lib\clang\<version>\include\cxx`). It works on top of the
-packaged libc++. Native macro libraries are `.dll` files: build them with the same clang
-(`clang++ -shared -o mymacros.dll mymacros.cpp`) and load them with
-`-Xclang -fnative-macro-lib=<path>` or `-Xclang -fnative-macro-path=<dir>`.
+packaged libc++.
 
 `clang\utils\token-injection\win\smoke-win.ps1` runs a small set of the lit tests (listed in
-`smoke-tests.txt`) and a native_call test with a `.dll`, using an unpacked package:
+`smoke-tests.txt`), using an unpacked package:
 
     powershell -File smoke-win.ps1 -Prefix <unpacked package> -Tests <copy of clang\test>

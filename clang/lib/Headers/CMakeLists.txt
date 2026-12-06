@@ -336,30 +336,13 @@ set(utility_files
   mm_malloc.h
 )
 
-# The interface of native macro libraries (std::meta::native_call) and the
-# rest of the support library gtl: included by the libraries, which are built
-# for the host by any C or C++ compiler. The token_injection_* names forward to
-# their gtl/ headers.
-set(token_injection_files
-  token_injection_native.h
-  token_injection_native.hpp
-  token_injection_wire.hpp
-)
-# An extensionless header comes before a header of the same name with an
-# extension: CMake matches a source named gtl/native to an existing
-# gtl/native.h, so listed the other way round gtl/native is never copied.
+# The support library gtl (headers for token injection programs).
 set(gtl_files
   gtl/hash_map
   gtl/map
-  gtl/native
-  gtl/native.h
-  gtl/native_eval
-  gtl/wire
 )
 set(gtl_detail_files
   gtl/detail/hash
-  gtl/detail/native_consteval
-  gtl/detail/wire_access
 )
 
 set(files
@@ -384,7 +367,6 @@ set(files
   ${webassembly_files}
   ${windows_only_files}
   ${utility_files}
-  ${token_injection_files}
   )
 
 set(cxx_files
@@ -680,7 +662,7 @@ add_header_target("openmp-resource-headers" ${openmp_wrapper_files})
 add_header_target("llvm-offload-resource-headers" ${llvm_libc_wrapper_files})
 add_header_target("windows-resource-headers" ${windows_only_files})
 add_header_target("utility-resource-headers" ${utility_files})
-add_header_target("token-injection-resource-headers" "${token_injection_files};${gtl_files};${gtl_detail_files}")
+add_header_target("token-injection-resource-headers" "${gtl_files};${gtl_detail_files}")
 
 get_clang_resource_dir(header_install_dir SUBDIR include)
 target_include_directories(clang-resource-headers INTERFACE
@@ -962,12 +944,6 @@ install(
   DESTINATION ${header_install_dir}
   EXCLUDE_FROM_ALL
   COMPONENT windows-resource-headers)
-
-install(
-  FILES ${token_injection_files}
-  DESTINATION ${header_install_dir}
-  EXCLUDE_FROM_ALL
-  COMPONENT token-injection-resource-headers)
 
 install(
   FILES ${gtl_files}

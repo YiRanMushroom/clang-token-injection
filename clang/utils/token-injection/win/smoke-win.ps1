@@ -5,9 +5,7 @@
 # Runs the lit tests named in the list file (paths relative to clang/test, one per line, '#'
 # comments) with the packaged compiler. Only the RUN forms of the run and -verify tests are
 # understood: %clang / %clangxx command lines and running the program (%t); a test using any
-# other tool is reported as SKIP. XFAIL tests are expected to fail. It also builds a native
-# macro library as a .dll with the packaged compiler and calls it through std::meta::native_call
-# (TokenInjection/native/call.cpp, split by its //--- markers).
+# other tool is reported as SKIP. XFAIL tests are expected to fail.
 param(
   [Parameter(Mandatory = $true)][string]$Prefix,
   [Parameter(Mandatory = $true)][string]$Tests,
@@ -80,27 +78,6 @@ foreach ($rel in Get-Content $List) {
   $rel = ($rel -replace '#.*$', '').Trim()
   if ($rel) { Add-Result $rel (Test-One $rel) }
 }
-
-# native_call with a .dll built by the packaged compiler.
-function Test-Native {
-  $src = Join-Path $Tests 'TokenInjection\native\call.cpp'
-  $nd = Join-Path $work 'native'; New-Item -ItemType Directory -Force $nd | Out-Null
-  $cur = $null; $parts = @{}
-  foreach ($l in Get-Content $src) {
-    if ($l -match '^//--- (\S+)') { $cur = $Matches[1]; $parts[$cur] = @(); continue }
-    if ($cur) { $parts[$cur] += $l }
-  }
-  foreach ($k in $parts.Keys) { Set-Content -Path (Join-Path $nd $k) -Value $parts[$k] }
-  $dll = Join-Path $nd 'call.dll'
-  $r = Invoke-Cmd "`"$bin\clang++.exe`" -shared -o `"$dll`" `"$nd\lib.cpp`""
-  if ($r.Code -ne 0) { $script:lastOut = $r.Out; return 'FAIL' }
-  $r = Invoke-Cmd ("`"$bin\clang++.exe`" -std=c++26 -freflection -ftoken-injection " +
-    "-Xclang -fnative-macro-lib=`"$dll`" -fsyntax-only -Xclang -verify " +
-    "-Xclang -verify-ignore-unexpected=note `"$nd\main.cpp`"")
-  if ($r.Code -ne 0) { $script:lastOut = $r.Out; return 'FAIL' }
-  return 'PASS'
-}
-Add-Result 'native_call with a .dll (TokenInjection/native/call.cpp)' (Test-Native)
 
 Write-Host "`npassed $pass, failed $fail, xfail $xfail, skipped $skip"
 if ($failed) { Write-Host "failed:"; $failed | ForEach-Object { Write-Host "  $_" } }

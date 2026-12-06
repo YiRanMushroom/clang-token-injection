@@ -15,8 +15,7 @@
 /// the error and warning counts, DiagnosticErrorTrap).
 ///
 /// Users: the effect journal of an evaluation (a parse undone with its
-/// frame), a native call whose error_at diagnostics become its failure
-/// message.
+/// frame).
 ///
 /// Checkpoints nest: what an inner checkpoint releases is held by the outer
 /// one. They must be closed in reverse order of opening.

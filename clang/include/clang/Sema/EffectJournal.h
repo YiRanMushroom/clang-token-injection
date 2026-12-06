@@ -143,13 +143,6 @@ public:
 
   std::optional<int64_t> macroCallQuery(int64_t Op) override;
 
-  // Native metafunctions: NativeMacroLibraries.cpp.
-  bool nativeCallsEnabled() override;
-  NativeCallResult nativeCall(const FunctionDecl *Fn, NativeInterface I,
-                              const TokenSequence *Args, StringRef Text,
-                              SourceLocation Loc,
-                              NativeReflectionQueries &Queries) override;
-  bool requireNativeLibrary(StringRef Name, SourceLocation Loc) override;
   TokenInjectionDump *getInjectionDump() override;
   TokenInjectionDump *getClassFinalDump() override;
 
