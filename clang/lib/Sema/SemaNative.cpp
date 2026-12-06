@@ -155,6 +155,69 @@ ExprResult SemaNative::buildBody(CallExpr *Call) {
   return S.BuildCallExpr(nullptr, Callee.get(), Loc, Args, Loc);
 }
 
+/// The type T of an argument (T *)nullptr.
+static QualType pointeeOfArg(CallExpr *Call) {
+  if (Call->getNumArgs() != 2)
+    return QualType();
+  const auto *PT = Call->getArg(1)->getType()->getAs<PointerType>();
+  return PT ? PT->getPointeeType() : QualType();
+}
+
+ExprResult SemaNative::typeName(CallExpr *Call) {
+  SourceLocation Loc = Call->getBeginLoc();
+  QualType T = pointeeOfArg(Call);
+  if (T.isNull()) {
+    S.Diag(Loc, diag::err_native_ref_misuse) << "expected (T *)nullptr";
+    return ExprError();
+  }
+  std::string N = printType(T);
+  QualType StrTy = S.Context.getStringLiteralArrayType(
+      S.Context.CharTy.withConst(), N.size());
+  return StringLiteral::Create(S.Context, N, StringLiteralKind::Ordinary,
+                               /*Pascal=*/false, StrTy, Loc);
+}
+
+ExprResult SemaNative::crossingTypes(CallExpr *Call) {
+  SourceLocation Loc = Call->getBeginLoc();
+  NamespaceDecl *Meta = getMetaNamespace(S, Loc);
+  auto Find = [&](StringRef Name) -> ClassTemplateDecl * {
+    LookupResult R(S, &S.Context.Idents.get(Name), Loc,
+                   Sema::LookupOrdinaryName);
+    if (!Meta || !S.LookupQualifiedName(R, Meta))
+      return nullptr;
+    return R.getAsSingle<ClassTemplateDecl>();
+  };
+  ClassTemplateDecl *Wire = Find("wire"), *List = Find("__native_types");
+  if (!Wire || !List) {
+    S.Diag(Loc, diag::err_native_ref_misuse)
+        << "std::meta::wire is not declared (include <meta>)";
+    return ExprError();
+  }
+  TemplateArgumentListInfo TArgs(Loc, Loc);
+  llvm::SmallPtrSet<const Type *, 16> Seen;
+  for (ClassTemplateSpecializationDecl *Spec : Wire->specializations()) {
+    if (!Spec->hasDefinition() || Spec->getTemplateArgs().size() != 1 ||
+        Spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
+      continue;
+    QualType T = Spec->getTemplateArgs()[0].getAsType();
+    if (T->isDependentType() || T->isVoidType() || T->isPointerType() ||
+        T->isReferenceType() || T.hasQualifiers() ||
+        !Seen.insert(S.Context.getCanonicalType(T).getTypePtr()).second)
+      continue;
+    TArgs.addArgument(TemplateArgumentLoc(
+        TemplateArgument(T), S.Context.getTrivialTypeSourceInfo(T, Loc)));
+  }
+  QualType ListTy = S.CheckTemplateIdType(
+      ElaboratedTypeKeyword::None, TemplateName(List), Loc, TArgs,
+      /*Scope=*/nullptr, /*ForNestedNameSpecifier=*/false);
+  if (ListTy.isNull())
+    return ExprError();
+  return S.BuildCXXTypeConstructExpr(S.Context.getTrivialTypeSourceInfo(
+                                         ListTy, Loc),
+                                     Loc, {}, Loc,
+                                     /*ListInitialization=*/true);
+}
+
 std::string SemaNative::printType(QualType T) const {
   // Types are spelled by the names they are known under (4.2): a class
   // given a name by wire_as by that name, everything else by its fully
@@ -354,6 +417,10 @@ ExprResult SemaNative::checkRef(CallExpr *Call) {
   // template arguments (none, for an empty pack).
   if (Op == 1 || Op == 2)
     return findImplementation(Call, Op == 2);
+  if (Op == 3)
+    return typeName(Call);
+  if (Op == 4)
+    return crossingTypes(Call);
   S.Diag(Call->getBeginLoc(), diag::err_native_ref_misuse)
       << "operation " + std::to_string(Op.getSExtValue()) + " does not exist";
   return ExprError();
@@ -523,6 +590,12 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
       return false;
     }
   }
+  // The library types that cross (4.2) can be named there.
+  Text += "#include <array>\n#include <deque>\n#include <expected>\n"
+          "#include <forward_list>\n#include <list>\n#include <map>\n"
+          "#include <optional>\n#include <set>\n#include <string>\n"
+          "#include <tuple>\n#include <unordered_map>\n"
+          "#include <unordered_set>\n#include <utility>\n#include <vector>\n";
   Text += "#include <meta>\n" + Imports +
           "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
           "extern \"C\" int __tin_native_entry(const char *__in, unsigned "
@@ -543,6 +616,12 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
   std::free(Buf);
   switch (Status) {
   case 0:
+    // The result: a value ('v'), or an exception that crosses ('x': its
+    // type's name and its value), thrown at the call (__native_call).
+    Out.insert(0, 1, 'v');
+    return true;
+  case 3:
+    Out.insert(0, 1, 'x');
     return true;
   case 1:
     S.Diag(Loc, diag::err_native_wire) << Out;

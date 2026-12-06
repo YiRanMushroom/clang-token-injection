@@ -237,6 +237,10 @@ def TINative : TokenInjectionBuiltin<"native", "char const*(...)",
 //                 of a native function template for the template arguments
 //                 targs, all of them: a type T as std::type_identity<T>{}, a
 //                 value as itself.
+//    3 ((T *)nullptr)  the name T is known under (4.2), a string literal.
+//    4 ((T *)nullptr)  std::meta::__native_types<U...>{}: the types U of the
+//                 complete specializations of std::meta::wire where it is
+//                 instantiated (T only delays it to the instantiation).
 def TINativeRef : LangBuiltin<"TOKEN_INJECTION_LANG"> {
   let Spellings = ["__builtin_ti_native_ref"];
   let Prototype = "void(...)";

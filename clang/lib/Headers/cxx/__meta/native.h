@@ -34,10 +34,15 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <typeinfo>
 #include <utility>
+#if __has_include(<cxxabi.h>)
+#include <cxxabi.h>
+#endif
 
 namespace std {
 namespace meta {
@@ -253,6 +258,34 @@ template <class _Tp> consteval _Tp __native_from(const wire_data &__d) {
   }
 }
 
+/// The types that cross: those of the complete specializations of wire<T>
+/// (__builtin_ti_native_ref(4, ...)), and the arithmetic types and
+/// std::string, which always do.
+template <class... _Ts> struct __native_types {};
+using __native_basic_types =
+    __native_types<bool, char, signed char, unsigned char, wchar_t, char8_t,
+                   char16_t, char32_t, short, unsigned short, int, unsigned,
+                   long, unsigned long, long long, unsigned long long, float,
+                   double, long double, ::std::string>;
+
+/// An exception that crossed: thrown at the call as the type known under the
+/// same name.
+template <class... _Ts, class... _Us>
+consteval void __native_throw(::std::string_view __name, const wire_data &__d,
+                              __native_types<_Ts...>, __native_types<_Us...>) {
+  auto __one = [&]<class _Tp>() {
+    if (::std::string_view(__builtin_ti_native_ref(3, (_Tp *)nullptr)) ==
+        __name)
+      throw __native_from<_Tp>(__d);
+  };
+  (__one.template operator()<_Ts>(), ...);
+  (__one.template operator()<_Us>(), ...);
+  consteval_error_str("native_consteval",
+                      "an exception of type '" + ::std::string(__name) +
+                          "' left the native function: it cannot cross, no "
+                          "type is known under that name here");
+}
+
 /// The body of a function decorated with native_consteval_as.
 template <class _Rp, class... _Pp>
 consteval _Rp __native_call(_Pp... __a) {
@@ -260,7 +293,18 @@ consteval _Rp __native_call(_Pp... __a) {
   wire_data::list({__native_to<_Pp>(__a)...}).__serialize(__in);
   const char *__p = __builtin_ti_native(2, __in.data(), __in.size());
   unsigned long long __n = __wire_get8(__p, __p + 8);
-  wire_data __d = wire_data::__parse(__p, __p + __n);
+  // 'v' and the value, or 'x', the name of the exception's type and its value.
+  const char *__e = __p + __n;
+  char __kind = *__p++;
+  if (__kind == 'x') {
+    unsigned long long __len = __wire_get8(__p, __e);
+    ::std::string_view __name(__p, __len);
+    __p += __len;
+    wire_data __x = wire_data::__parse(__p, __e);
+    __native_throw(__name, __x, __builtin_ti_native_ref(4, (_Rp *)nullptr),
+                   __native_basic_types{});
+  }
+  wire_data __d = wire_data::__parse(__p, __e);
   if constexpr (is_void_v<_Rp>)
     return;
   else
@@ -269,8 +313,9 @@ consteval _Rp __native_call(_Pp... __a) {
 
 // Native side: the generated entry of a native function. The result is a
 // buffer from malloc: the serialized result (0), the message of a
-// std::meta::bad_wire that left wire<T> (1), or nothing for another
-// exception (2).
+// std::meta::bad_wire that left wire<T> (1), nothing for an exception that
+// does not cross (2), or the name of the exception's type and its value for
+// one that does (3).
 struct __native_wire_error {
   ::std::string __what;
 };
@@ -306,6 +351,39 @@ template <class _Tp> wire_data __native_to_rt(const _Tp &__v) {
         __native_type_name<_Tp>::value + ">::to in the native code: " +
         __e.what()};
   }
+}
+
+/// An exception whose type crosses (exactly that type): its type's name and
+/// its value, serialized.
+template <class... _Ts, class... _Us>
+bool __native_catch(const exception_ptr &__e, ::std::string &__res,
+                    __native_types<_Ts...>, __native_types<_Us...>) {
+  bool __done = false;
+  auto __one = [&]<class _Tp>() {
+    if (__done)
+      return;
+    try {
+      ::std::rethrow_exception(__e);
+    } catch (const _Tp &__x) {
+#if __cpp_rtti && __has_include(<cxxabi.h>)
+      // A handler for _Tp catches what derives from it too.
+      const type_info *__t = ::abi::__cxa_current_exception_type();
+      if (__t && *__t != typeid(_Tp))
+        return;
+#endif
+      const char *__name = __builtin_ti_native_ref(3, (_Tp *)nullptr);
+      ::std::string_view __n(__name);
+      __res.clear();
+      __wire_put8(__res, __n.size());
+      __res.append(__n);
+      __native_to_rt<_Tp>(__x).__serialize(__res);
+      __done = true;
+    } catch (...) {
+    }
+  };
+  (__one.template operator()<_Ts>(), ...);
+  (__one.template operator()<_Us>(), ...);
+  return __done;
 }
 
 template <class _Rp, class... _Pp, ::std::size_t... _Is>
@@ -348,11 +426,23 @@ int __native_thunk(_Rp (*__f)(_Pp...), const char *__in,
     __res = __e.__what;
   } catch (...) {
     __status = 2;
-    __res.clear();
+    try {
+      if (__native_catch(::std::current_exception(), __res,
+                         __builtin_ti_native_ref(4, (_Rp *)nullptr),
+                         __native_basic_types{}))
+        __status = 3;
+      else
+        __res.clear();
+    } catch (const __native_wire_error &__e) {
+      __status = 1;
+      __res = __e.__what;
+    } catch (...) {
+      __res.clear();
+    }
   }
   char *__buf = static_cast<char *>(::std::malloc(__res.size() + 1));
   if (!__buf)
-    return 3;
+    return 4;
   ::std::memcpy(__buf, __res.data(), __res.size());
   *__out = __buf;
   *__outn = __res.size();
