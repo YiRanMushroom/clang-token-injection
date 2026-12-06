@@ -19148,6 +19148,9 @@ Decl *Sema::ActOnConstevalBlockDeclaration(SourceLocation ConstevalLoc,
   if (DiagnoseUnexpandedParameterPack(Call, UPPC_ConstevalBlock))
     return nullptr;
 
+  if (getLangOpts().TokenInjection)
+    if (Decl *D = TokenInjection().buildKnownConstevalBlock(ConstevalLoc, Call))
+      return D;
   return BuildConstevalBlockDeclaration(ConstevalLoc, Call);
 }
 
@@ -19167,7 +19170,7 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
   if (getLangOpts().TokenInjection)
     TokenInjection().noteConstevalBlock(D);
 
-  if (!E->isTypeDependent() && !E->isValueDependent()) {
+  if (!E->isTypeDependent() && !E->isValueDependent() && !E->containsErrors()) {
     // Metafunctions are told which consteval block is being evaluated.
     sema::MandatedEvaluationOptions Opts;
     Opts.Source.Block = D;

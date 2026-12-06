@@ -3673,8 +3673,6 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclarationWithPragmas(
   // before the end of the class).
   if (Tok.isOneOf(tok::r_brace, tok::eof))
     return nullptr;
-  TokenInjectionParser::MemberAccessScope InjectionAccess(*TokenInjection, AS,
-                                                          TagDecl);
 
   switch (Tok.getKind()) {
   case tok::kw___if_exists:

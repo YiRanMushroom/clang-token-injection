@@ -100,9 +100,6 @@ public:
   void queueInjection(InjectionSource Source, Decl *Target,
                       const TokenSequence *Seq, SourceRange Site) override;
 
-  bool immediateInjection(const ConstevalBlockDecl *Block,
-                          const TokenSequence *Seq, SourceRange Site) override;
-
   void queueAtRuntime(Decl *Namespace, const TokenSequence *Seq,
                       SourceRange Site, bool AllowDuplicates) override;
 

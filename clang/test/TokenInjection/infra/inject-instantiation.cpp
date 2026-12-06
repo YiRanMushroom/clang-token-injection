@@ -42,10 +42,10 @@ template <class T> struct Outer {
 };
 static_assert(Outer<double>::Inner::k == sizeof(double));
 
-// immediate_injection: the members are there during the evaluation.
+// Two queued injections of one block, in order.
 template <class T> struct Imm {
   consteval {
-    immediate_injection(^^{ static constexpr int k = sizeof(T); });
+    queue_injection(^^{ static constexpr int k = sizeof(T); });
     queue_injection(^^{ static constexpr int k2 = k * 2; });
   }
 };
@@ -101,7 +101,7 @@ template <class T> constexpr int afterCase(int n) {
     case 0:
       consteval { queue_injection(^^{ r += 1; break; }); }
     case 1:
-      consteval { std::meta::immediate_injection(^^{ r += 10; continue; }); }
+      consteval { std::meta::queue_injection(^^{ r += 10; continue; }); }
     default:
       r += 100;
     }
@@ -142,10 +142,10 @@ template <class I> struct OwnPattern {
 };
 static_assert(OwnPattern<char>::ok<int>());
 
-// immediate_injection in a function template.
+// Blocks in a function template, one after the other.
 template <class T> constexpr T imm(T v) {
-  consteval { immediate_injection(^^{ T w = v * 3; }); }
-  consteval { immediate_injection(^^{ return w + 1; }); }
+  consteval { queue_injection(^^{ T w = v * 3; }); }
+  consteval { queue_injection(^^{ return w + 1; }); }
 }
 static_assert(imm(2) == 7);
 

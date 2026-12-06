@@ -454,6 +454,8 @@ namespace clang {
 
     bool diagnoseOverflow();
     bool diagnoseMissingClose();
+    /// Token injection, spec 2.5: the bracket rule for this pair.
+    void checkIntroducedPair();
 
   public:
     BalancedDelimiterTracker(Parser& p, tok::TokenKind k,
@@ -501,6 +503,8 @@ namespace clang {
     bool consumeClose() {
       if (P.Tok.is(Close)) {
         LClose = (P.*Consumer)();
+        if (P.getLangOpts().TokenInjection)
+          checkIntroducedPair();
         return false;
       } else if (P.Tok.is(tok::semi) && P.NextToken().is(Close)) {
         SourceLocation SemiLoc = P.ConsumeToken();

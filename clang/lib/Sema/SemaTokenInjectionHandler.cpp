@@ -274,17 +274,6 @@ void SemaTokenInjection::noteConstevalBlock(const ConstevalBlockDecl *D) {
   }
 }
 
-bool SemaTokenInjection::injectAtInstantiation(const ConstevalBlockDecl *Block,
-                                               const TokenSequence *Seq,
-                                               SourceRange Site) {
-  for (InstantiationScope *IS = InnermostInstantiation; IS; IS = IS->Prev)
-    if (IS->Block == Block) {
-      IS->inject(/*Target=*/nullptr, Seq, Site);
-      return true;
-    }
-  return false;
-}
-
 NamedDecl *SemaTokenInjection::bindTemplateParameter(
     const NamedDecl *Param, const MultiLevelTemplateArgumentList &Args,
     SourceLocation Loc) {
@@ -678,6 +667,25 @@ Expr *SemaTokenInjection::substituteKnown(Expr *E) {
       }))
     return nullptr;
   return R.get();
+}
+
+Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
+                                                   Expr *Call) {
+  if (!isParsingTemplateCode())
+    return nullptr;
+  SmallVector<Expr *, 1> Out;
+  if (!substituteKnown(Call, Out, /*Evaluated=*/true))
+    return nullptr;
+  TemplateCodeParse *T = InnermostTemplateCode;
+  Sema::ContextRAII AtInstantiation(SemaRef, T->Instantiation,
+                                    /*NewThisContext=*/false);
+  QualType SavedThis = std::exchange(SemaRef.CXXThisTypeOverride, T->ThisType);
+  Sema::ArgPackSubstIndexRAII Element(SemaRef, T->PackIndex);
+  EnterExpressionEvaluationContext Evaluated(
+      SemaRef, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+  Decl *D = SemaRef.BuildConstevalBlockDeclaration(Loc, Out.front());
+  SemaRef.CXXThisTypeOverride = SavedThis;
+  return D;
 }
 
 bool SemaTokenInjection::substituteKnown(ArrayRef<Expr *> Exprs,

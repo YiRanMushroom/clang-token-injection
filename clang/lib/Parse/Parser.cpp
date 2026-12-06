@@ -16,6 +16,7 @@
 #include "clang/AST/ASTLambda.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/Basic/DiagnosticParse.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/StackExhaustionHandler.h"
 #include "clang/Basic/TokenKinds.h"
 #include "clang/Lex/ModuleLoader.h"
@@ -2749,6 +2750,37 @@ bool BalancedDelimiterTracker::diagnoseOverflow() {
   P.Diag(P.Tok, diag::note_bracket_depth);
   P.cutOffParsing();
   return true;
+}
+
+/// Whether the token at \p Loc was introduced by a consteval block or a
+/// macro call (token injection): it comes from an expansion of theirs.
+static bool isIntroducedToken(const SourceManager &SM, SourceLocation Loc) {
+  for (; Loc.isMacroID(); Loc = SM.getImmediateMacroCallerLoc(Loc)) {
+    if (SM.isMacroArgExpansion(Loc))
+      continue;
+    if (SM.getSLocEntry(SM.getFileID(Loc)).getExpansion().getKind() !=
+        SrcMgr::ExpansionKind::Macro)
+      return true;
+  }
+  return false;
+}
+
+void BalancedDelimiterTracker::checkIntroducedPair() {
+  // Spec 2.5: a bracket introduced by a consteval block or a macro may only
+  // pair with another introduced bracket; a bracket written in the source
+  // only with one written in the source. (Ill-formed, no diagnostic
+  // required; this is the case the parser sees.)
+  if (LOpen.isInvalid() || LClose.isInvalid())
+    return;
+  const SourceManager &SM = P.getPreprocessor().getSourceManager();
+  bool OpenIntroduced = isIntroducedToken(SM, LOpen);
+  if (OpenIntroduced == isIntroducedToken(SM, LClose))
+    return;
+  P.Diag(LClose, diag::err_ti_bracket_rule)
+      << tok::getPunctuatorSpelling(Close) << tok::getPunctuatorSpelling(Kind)
+      << OpenIntroduced;
+  P.Diag(LOpen, diag::note_ti_bracket_rule_open)
+      << tok::getPunctuatorSpelling(Kind);
 }
 
 bool BalancedDelimiterTracker::expectAndConsume(unsigned DiagID,
