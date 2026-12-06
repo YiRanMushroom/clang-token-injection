@@ -36,7 +36,7 @@ template <class T> int mixed(T n) {
     case 0:
       consteval { queue_injection(^^{ r += 1; break; }); }
     case 1:
-      consteval { std::meta::immediate_injection(^^{ r += 10; continue; }); }
+      consteval { std::meta::queue_injection(^^{ r += 10; continue; }); }
     default:
       r += 100;
     }

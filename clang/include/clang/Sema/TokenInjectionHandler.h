@@ -214,17 +214,8 @@ public:
   /// calls it once, after the specialization's completion.
   virtual void finishInjectedClass(sema::OpenClass &OC) = 0;
 
-  /// immediate_injection (T1-INJECT): parses the tokens \p Seq, injected at
-  /// \p Site, now, as they would be parsed if \p Block had queued them: in
-  /// place where the block is. \p Block is the consteval block that the
-  /// parser has just parsed and Sema is evaluating.
-  virtual void InjectAtConstevalBlock(const ConstevalBlockDecl *Block,
-                                      const TokenSequence *Seq,
-                                      SourceRange Site) = 0;
-
   /// T3-INST: parses the tokens \p Seq, injected at \p Site by the
-  /// instantiation of a consteval block of a template (queued, or with
-  /// immediate_injection during its evaluation), as GCC does at
+  /// instantiation of a consteval block of a template, as GCC does at
   /// instantiation:
   /// - \p Target a namespace: its declarations; a class: an error (as for a
   ///   parsed block);

@@ -10,7 +10,7 @@
 /// format of the GCC implementation (its IMPLEMENTATION_NOTES, "Dumps"):
 ///
 /// - the expansion log (-fdump-lang-injection[=<file>]): one record per event
-///   (a macro expansion, queue_injection, immediate_injection, ...), in the
+///   (a macro expansion, queue_injection, at_runtime, ...), in the
 ///   order of the events,
 ///
 ///     <indent>#<n> <kind> <name>[ -> <target>] at <file>:<line>:<col>[ <extra>]
@@ -108,7 +108,7 @@ public:
   /// Who made an injected token sequence that is parsed, and where (GCC
   /// injected_buffer::dump_by and site): the macro, the decorator or hook
   /// whose result or queue_injection added it, the caller of
-  /// queue_injection or immediate_injection; the macro call, the decorator,
+  /// queue_injection; the macro call, the decorator,
   /// the call of queue_injection.
   struct Origin {
     std::string Who;
@@ -116,7 +116,7 @@ public:
   };
 
   /// What \p Who did at \p Site (a macro call, a call of queue_injection or
-  /// immediate_injection) is parsed from tokens relocated to \p Site; for a
+  /// at_runtime) is parsed from tokens relocated to \p Site; for a
   /// queue_injection, \p Decorated is the declaration whose decorator or
   /// hook was running (null: a consteval block).
   void noteInjectionBy(SourceLocation Site, llvm::StringRef Who,

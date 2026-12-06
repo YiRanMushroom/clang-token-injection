@@ -23,6 +23,7 @@
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaDecorator.h"
+#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
@@ -120,20 +121,6 @@ void EffectJournal::queueInjection(InjectionSource Source, Decl *Target,
   uint64_t Serial = NextSerial++;
   Pending.push_back({Source, Target, Seq, Site, Serial});
   record(std::make_unique<QueuedInjection>(*this, Serial));
-}
-
-bool EffectJournal::immediateInjection(const ConstevalBlockDecl *Block,
-                                       const TokenSequence *Seq,
-                                       SourceRange Site) {
-  sema::TokenInjectionHandler *H =
-      S.TokenInjection().getTokenInjectionHandler();
-  if (!H)
-    return false;
-  // A block instantiated from a template: into its instantiation (T3-INST);
-  // otherwise the parser has just parsed the block and waits for it.
-  if (!S.TokenInjection().injectAtInstantiation(Block, Seq, Site))
-    H->InjectAtConstevalBlock(Block, Seq, Site);
-  return true;
 }
 
 SmallVector<PendingInjection, 2>
@@ -338,6 +325,16 @@ bool EffectJournal::setBody(const FunctionDecl *FD, const TokenSequence *Body,
     return false;
   record(std::make_unique<GiveCode>(FD, Old));
   return true;
+}
+
+bool EffectJournal::nativeDecorate(bool Implementation, Decl *D,
+                                   StringRef Name, SourceRange Site) {
+  return S.TokenInjection().native().decorate(Implementation, D, Name, Site);
+}
+
+bool EffectJournal::nativeCall(const FunctionDecl *FD, StringRef In,
+                               std::string &Out, SourceLocation Loc) {
+  return S.TokenInjection().native().call(FD, In, Out, Loc);
 }
 
 bool EffectJournal::setInitializer(const DeclaratorDecl *D,

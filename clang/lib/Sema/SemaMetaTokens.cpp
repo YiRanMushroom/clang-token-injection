@@ -144,6 +144,17 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       return false;
     Shapes.assign({S::Info});
     return true;
+  // Native compile-time code (MetaNative.cpp).
+  case Builtin::BI__builtin_ti_native:
+    if (Op == 0 || Op == 1 || Op == 4)
+      Shapes.assign({S::Info, S::Any, S::Integer}); // (f, p, n)
+    else if (Op == 2)
+      Shapes.assign({S::Any, S::Integer}); // (p, n)
+    else if (Op == 3)
+      Shapes.assign({S::Info}); // (f)
+    else
+      return false;
+    return true;
   // Macro calls (MetaTokens.cpp).
   case Builtin::BI__builtin_ti_macro_query:
     if (Op != 0)

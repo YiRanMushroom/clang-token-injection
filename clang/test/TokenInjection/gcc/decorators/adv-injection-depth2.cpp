@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/decorators/adv-injection-depth2.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -finjection-depth=3 -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// Adversarial round 1, rule 10: -finjection-depth=N allows N levels.
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fdecorators -fexpansion-depth=3 -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// Adversarial round 1, rule 10: -fexpansion-depth=N allows N levels.
 // dg2lit: was { dg-prune-output "in token sequence injected here" }
 
 #include <meta>

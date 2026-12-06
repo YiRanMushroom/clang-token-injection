@@ -92,8 +92,7 @@ def TITokenText : TokenInjectionBuiltin<"token_text", "char const*(...)",
 //               block, as if it followed the block
 //    1 (t, s)   queue_injection(t, s): likewise, as declarations of the
 //               namespace t (a class t: from a decorator of t only)
-//    2 (s)      immediate_injection(s): s is parsed now, during the
-//               evaluation, where the consteval block is
+//    2          unused (immediate_injection is not part of the design)
 //    3 (s, d)   at_runtime(s, d): the statements s run during dynamic
 //               initialization (parsed at the end of the translation unit);
 //               d: 1 if a sequence equal to an earlier one is queued again
@@ -201,6 +200,52 @@ def TITokenReflectionQuery : TokenInjectionBuiltin<"token_reflection_query",
 //===----------------------------------------------------------------------===//
 def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
                                    [NoThrow, CustomTypeChecking]>;
+
+//===----------------------------------------------------------------------===//
+// Native compile-time code (recon/spec/behavior.md 4.3), for
+// clang/lib/Headers/cxx/__meta/native.h. char const *__builtin_ti_native(op,
+// args...), evaluated in clang/lib/AST/Meta/MetaNative.cpp (Sema:
+// TokenInjectionSema::nativeDecorate / nativeCall, SemaNative.cpp):
+//    0 (f, p, n)  native_consteval_as(f, name): checks the function or
+//                 function template f and records the name p[0, n) (empty:
+//                 its own) it is known under. Returns null.
+//    1 (f, p, n)  native_consteval_implementation_as(f, name): the same for
+//                 the native side.
+//    2 (p, n)     the call of the native function known under the name of
+//                 the function that called the <meta> function: p[0, n) is
+//                 the serialized list of the arguments; returns the
+//                 serialized result after its 8-byte length (a static
+//                 string).
+//    3 (f)        "" if the declaration f is exported from its module, else
+//                 null.
+//    4 (c, p, n)  wire_as(c, name): records the name p[0, n) the class c is
+//                 known under in native code (empty: its own).
+//===----------------------------------------------------------------------===//
+def TINative : TokenInjectionBuiltin<"native", "char const*(...)",
+                                     [NoThrow, CustomTypeChecking]>;
+
+// void __builtin_ti_native_ref(op, args...): replaced when it is checked
+// (SemaNative.cpp), never evaluated:
+//    0 ()         in the body of a function decorated with
+//                 native_consteval_as: the call
+//                 ::std::meta::__native_call<R>(parameters...) for the
+//                 function's return type R.
+//    1 ("name", (R (*)(P...))0)  in the translation unit generated for
+//                 native code: the native function known under "name" with
+//                 exactly that type.
+//    2 ("name", (R (*)(P...))0, targs...)  the same for the specialization
+//                 of a native function template for the template arguments
+//                 targs, all of them: a type T as std::type_identity<T>{}, a
+//                 value as itself.
+//    3 ((T *)nullptr)  the name T is known under (4.2), a string literal.
+//    4 ((T *)nullptr)  std::meta::__native_types<U...>{}: the types U of the
+//                 complete specializations of std::meta::wire where it is
+//                 instantiated (T only delays it to the instantiation).
+def TINativeRef : LangBuiltin<"TOKEN_INJECTION_LANG"> {
+  let Spellings = ["__builtin_ti_native_ref"];
+  let Prototype = "void(...)";
+  let Attributes = [NoThrow, CustomTypeChecking];
+}
 
 //===----------------------------------------------------------------------===//
 // Queries about edits of entities (T4-SELF). long __builtin_ti_edit_query(op,

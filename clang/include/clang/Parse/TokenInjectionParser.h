@@ -48,9 +48,6 @@ public:
                      const InjectionContext &Ctx,
                      InjectedResult &Result) override;
   void finishInjectedClass(sema::OpenClass &OC) override;
-  void InjectAtConstevalBlock(const ConstevalBlockDecl *Block,
-                              const TokenSequence *Seq,
-                              SourceRange Site) override;
   void InjectAtInstantiation(Decl *Target, const TokenSequence *Seq,
                              SourceRange Site, const InjectionSite &At,
                              AccessSpecifier &Access,
@@ -509,31 +506,6 @@ public:
   };
   ///@}
 
-  /// Registers, for one member-declaration of the class \p TagDecl
-  /// (ParseCXXClassMemberDeclarationWithPragmas), the access in effect in the
-  /// member-specification, \p AS: the members a consteval block in the
-  /// declaration injects start with it, and an access-specifier among them
-  /// stays in effect after them, as if written in place.
-  class MemberAccessScope {
-  public:
-    MemberAccessScope(TokenInjectionParser &TIP, AccessSpecifier &AS,
-                      Decl *TagDecl)
-        : TIP(TIP), Prev(TIP.InnermostMemberAccess), AS(AS),
-          TagDecl(TagDecl) {
-      TIP.InnermostMemberAccess = this;
-    }
-    ~MemberAccessScope() { TIP.InnermostMemberAccess = Prev; }
-    MemberAccessScope(const MemberAccessScope &) = delete;
-    MemberAccessScope &operator=(const MemberAccessScope &) = delete;
-
-  private:
-    friend class TokenInjectionParser;
-    TokenInjectionParser &TIP;
-    MemberAccessScope *Prev;
-    AccessSpecifier &AS;
-    Decl *TagDecl;
-  };
-
   /// One member-declaration of the class \p TagDecl
   /// (ParseCXXClassMemberDeclarationWithPragmas), for the symbol names of
   /// added members (T4-HASH, IMPLEMENTATION_NOTES "Symbol names of added
@@ -667,7 +639,7 @@ public:
     return SpliceSitesActive &&
            P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope,
                          tok::coloncolon, tok::annot_template_id,
-                         tok::l_splice, tok::annot_splice) &&
+                         tok::l_splice, tok::annot_splice, tok::l_paren) &&
            spliceMacroCall(Site);
   }
 
@@ -851,13 +823,6 @@ private:
   void parseDecorators(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                        const InjectionContext &Ctx, InjectedResult &Result);
 
-  /// Parses \p Seq, injected at \p Site, as what the consteval block
-  /// \p Block (which has just been parsed, or is being evaluated) injects:
-  /// into the namespace \p Target, or, if it is null, in place after the
-  /// block (T1-INJECT).
-  void injectAtBlock(const ConstevalBlockDecl *Block, Decl *Target,
-                     const TokenSequence *Seq, SourceRange Site);
-
   /// The start of every injection of \p Seq at \p Site: returns false if
   /// there is nothing more to do (\p Seq is empty, or \p Target is a
   /// namespace, whose declarations the tokens are and have been parsed, or a
@@ -877,9 +842,6 @@ private:
   /// The name of the variable emitAtRuntime is parsing.
   IdentifierInfo *AtRuntimeVariable = nullptr;
 
-  /// The innermost member-declaration of \p RD being parsed, if any.
-  MemberAccessScope *findMemberAccess(const CXXRecordDecl *RD) const;
-
   /// A namespace, linkage specification or export block that is \p NS or
   /// lexically contains it is being parsed, so the declarations of \p NS
   /// will reach the ASTConsumer with the top-level declaration containing it.
@@ -894,6 +856,16 @@ private:
 
   /// trySpliceMacroCall() after its quick test.
   bool spliceMacroCall(MacroCallSite Site);
+
+  /// Spec 2.6: '( consteval { ... } )' at the current token. The block runs
+  /// now, and the whole construct, brackets included, is replaced by the
+  /// tokens it queued (ParseMacroCall.cpp). In a template the construct
+  /// waits for the instantiation.
+  bool spliceConstevalBlock(MacroCallSite Site);
+  /// spliceConstevalBlock is parsing the block: onAfterConstevalBlock leaves
+  /// what it queued in ParenBlockTokens.
+  bool InParenBlock = false;
+  SmallVector<Token, 32> ParenBlockTokens;
 
   /// The test hook __ti_test_splice!(tokens) (-fti-test-hooks): a macro that
   /// expands to its argument tokens. A second evaluation of one call, which
@@ -930,7 +902,7 @@ private:
 
   static bool spliceSitesActive(const LangOptions &LangOpts) {
     return LangOpts.TokenInjectionTestHooks || LangOpts.TokenSpliceStress ||
-           LangOpts.ProcMacro;
+           LangOpts.ProcMacro || LangOpts.TokenInjection;
   }
 
   Parser &P;
@@ -997,8 +969,6 @@ private:
       InjectedTokenIndex;
   ///@}
 
-  /// The innermost member-declaration being parsed, if any.
-  MemberAccessScope *InnermostMemberAccess = nullptr;
   /// The innermost MemberDeclarationScope that records, if any.
   MemberDeclarationScope *InnermostMemberDeclaration = nullptr;
 
@@ -1049,10 +1019,6 @@ private:
   /// declaration takes it.
   std::unique_ptr<SemaDecorator::Replacement> PendingReplacement;
   ///@}
-  /// The consteval block at block scope whose queue has just been drained,
-  /// and the statements it produced, for onStatementEnd.
-  Decl *DrainedBlock = nullptr;
-  SmallVector<Stmt *, 8> DrainedStmts;
   /// The consteval block in a function template (a dependent function
   /// context) that has just been parsed, and the site at it, for
   /// onStatementEnd: its statement becomes the placeholder of what it

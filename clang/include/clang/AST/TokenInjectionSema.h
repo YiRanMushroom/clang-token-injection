@@ -87,15 +87,6 @@ public:
   virtual void queueInjection(InjectionSource Source, Decl *Target,
                               const TokenSequence *Seq, SourceRange Site) = 0;
 
-  /// immediate_injection: the tokens \p Seq are parsed now, where the
-  /// consteval block \p Block, whose evaluation this is, was written, as if
-  /// queued. Not undone (as in GCC). Returns false, without a diagnostic, if
-  /// the block is not the one the parser has just parsed (it is evaluated by
-  /// a template instantiation).
-  virtual bool immediateInjection(const ConstevalBlockDecl *Block,
-                                  const TokenSequence *Seq,
-                                  SourceRange Site) = 0;
-
   /// at_runtime: the statements \p Seq run during dynamic initialization;
   /// they are parsed at the end of the translation unit in the scope of the
   /// namespace \p Namespace. Unless \p AllowDuplicates, not if a sequence
@@ -179,6 +170,26 @@ public:
                                 AccessSpecifier Access, bool Virtual,
                                 const TokenSequence *Init, SourceRange Site,
                                 unsigned &Index) = 0;
+
+  ///@}
+
+  /// \name Native compile-time code (recon/spec/behavior.md 4.3)
+  ///@{
+
+  /// std::meta::native_consteval_as (\p Implementation false) or
+  /// native_consteval_implementation_as on \p D (null if the reflection is
+  /// not a function or function template): checks what the decorator
+  /// requires of the declaration and records \p Name (empty: its own) as the
+  /// qualified name it is known under. False after a diagnostic.
+  virtual bool nativeDecorate(bool Implementation, Decl *D, StringRef Name,
+                              SourceRange Site) = 0;
+
+  /// A call of the function \p FD decorated with native_consteval_as: runs
+  /// the native function known under the same name with the same type, with
+  /// the serialized argument list \p In; \p Out gets the serialized result.
+  /// False after a diagnostic at \p Loc (the call being evaluated).
+  virtual bool nativeCall(const FunctionDecl *FD, StringRef In,
+                          std::string &Out, SourceLocation Loc) = 0;
 
   ///@}
 

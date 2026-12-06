@@ -32,6 +32,7 @@
 
 namespace clang {
 class SemaDecorator;
+class SemaNative;
 class CallExpr;
 class ConstevalBlockDecl;
 class CXXRecordDecl;
@@ -71,6 +72,7 @@ class TokenInjectionHandler;
 
 class SemaTokenInjection : public SemaBase {
   std::unique_ptr<SemaDecorator> Decorators;
+  std::unique_ptr<SemaNative> Native;
 
 public:
   SemaTokenInjection(Sema &S);
@@ -79,6 +81,9 @@ public:
 
   /// Decorators (T4-DEC, SemaDecorator.h), created on first use.
   SemaDecorator &decorators();
+
+  /// Native compile-time code (SemaNative.h), created on first use.
+  SemaNative &native();
 
   /// Checks a call of a token injection builtin (including the test-only
   /// ones); called from Sema::CheckBuiltinFunctionCall after the checks of
@@ -552,12 +557,6 @@ public:
   bool injectIntoInstantiatedClass(const CXXRecordDecl *RD,
                                    const TokenSequence *Seq, SourceRange Site);
 
-  /// immediate_injection of \p Seq at \p Site from the evaluation of
-  /// \p Block: if \p Block is being instantiated, parses \p Seq into its
-  /// instantiation scope and returns true.
-  bool injectAtInstantiation(const ConstevalBlockDecl *Block,
-                             const TokenSequence *Seq, SourceRange Site);
-
   /// The name of the template parameter \p Param bound to its argument in
   /// \p Args, for injected tokens parsed at \p Loc: a type alias for a type
   /// parameter, for a non-type parameter a name whose use is the argument
@@ -688,6 +687,11 @@ public:
   /// not known or a local that is not instantiated yet, if the substitution
   /// fails, or if the result is still type-dependent.
   Expr *substituteKnown(Expr *E);
+
+  /// A consteval block in template code parsed at an instantiation: its call
+  /// is substituted with the arguments of the instantiation and the block is
+  /// built and evaluated there. Null if the call is not known yet.
+  Decl *buildKnownConstevalBlock(SourceLocation Loc, Expr *Call);
   /// The arguments \p Exprs of a call, substituted (a pack expansion among
   /// them gives one argument per element). False as for substituteKnown.
   /// \p Evaluated: in a potentially evaluated context, for arguments that

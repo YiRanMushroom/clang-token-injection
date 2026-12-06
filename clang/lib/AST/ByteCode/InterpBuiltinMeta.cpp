@@ -142,6 +142,14 @@ public:
     return Caller->getCallee();
   }
 
+  SourceRange getCallingFunctionCallRange() const override {
+    const InterpFrame *Meta = getMetafunctionFrame(S.Current);
+    const InterpFrame *Caller = Meta ? Meta->Caller : nullptr;
+    if (!Caller || Caller->isBottomFrame())
+      return {};
+    return Caller->getCallRange();
+  }
+
   // As the messages of __builtin_constexpr_diag.
   RecoverableErrorMode getRecoverableErrorMode(SourceLocation &Loc) override {
     switch (getReportMode(S, OpPC, /*AtCaller=*/false, Loc)) {

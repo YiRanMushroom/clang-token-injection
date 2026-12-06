@@ -42,12 +42,12 @@ void h() {
   }
 }
 
-// Each injection must be complete declarations or statements: the next
-// injection does not continue the previous one.
+// The tokens of one block are put into the source in order (spec 2.1): the
+// next injection continues the previous one.
 namespace V {
   consteval {
-    queue_injection(^^{ int w = 1 });			// expected-error {{expected}}
-    // expected-note@-1 {{in token sequence injected here}}
+    queue_injection(^^{ int w = 1 });
     queue_injection(^^{ ; });
   }
+  static_assert(sizeof(w) == sizeof(int));
 }

@@ -500,7 +500,7 @@ private:
   void parseOutside(const TokenSequence *Seq, DeclContext *NS,
                     SourceLocation Site);
   /// Whether the declarations of \p Seq may be generated one level deeper
-  /// than GenDepth (-finjection-depth=); if not, an error at the code that
+  /// than GenDepth (-fexpansion-depth=); if not, an error at the code that
   /// generates them (the first token of \p Seq, else \p Site).
   bool generatedDepthOk(const TokenSequence *Seq, SourceLocation Site);
 
