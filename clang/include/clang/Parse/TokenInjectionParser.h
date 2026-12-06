@@ -981,11 +981,11 @@ private:
   /// a token sequence literal of its arguments, see TIDecorators). Returns
   /// false after an error (the decorator is skipped).
   bool parseDecorator(SmallVectorImpl<Expr *> &Out);
-  /// The rest of a decorator macro whose name \p Callee (the name at
-  /// \p NameLoc) has been parsed: the optional '!' and the bracketed
-  /// arguments (none: empty), appended to \p Out with \p Callee.
-  bool parseDecoratorMacro(Expr *Callee, SourceLocation NameLoc,
-                           SmallVectorImpl<Expr *> &Out);
+  /// Spec 13.3: the macro call after an '@' at the current token, written
+  /// name!(...) or, the '!' left out, name(...), name{...}, name[...] or
+  /// name alone: expanded and spliced in front of the declaration. False if
+  /// the name after the '@' denotes no macro (nothing consumed).
+  bool spliceDecoratorMacro();
   /// Takes the pending decorators for \p Entity and runs them. Unless
   /// \p RecordTokens is false (the caller recorded them), the declaration as
   /// written so far, up to the current token, is recorded first

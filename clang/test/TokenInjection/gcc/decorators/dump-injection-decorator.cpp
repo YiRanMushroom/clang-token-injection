@@ -52,9 +52,10 @@ consteval decorator_result reinit (info m)
   return keep ();
 }
 
-consteval std::meta::token_sequence tagged (std::meta::token_sequence, info)
+@std::meta::macro
+consteval std::meta::token_sequence tagged (std::meta::token_sequence, std::meta::token_sequence)
 {
-  return ^^{ [[maybe_unused]] };
+  return ^^{ };
 }
 
 @change @tagged() struct [[=1]] D : B0 {

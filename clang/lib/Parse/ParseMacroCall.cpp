@@ -167,7 +167,8 @@ struct MacroCallShape {
 /// < b > !(c) is a comparison; SemaTokenInjection::canBeMacroTemplateName).
 static std::optional<MacroCallShape> macroCallName(Parser &P, unsigned I,
                                                    bool Bracketless = false,
-                                                   bool CheckTemplate = false) {
+                                                   bool CheckTemplate = false,
+                                                   bool RequireBang = true) {
   unsigned First = I;
   if (peekToken(P, I).isOneOf(tok::annot_cxxscope, tok::coloncolon))
     ++I;
@@ -222,6 +223,8 @@ static std::optional<MacroCallShape> macroCallName(Parser &P, unsigned I,
       return std::nullopt;
     ++Shape.Bang;
   }
+  if (!RequireBang)
+    return Shape;
   if (!peekToken(P, Shape.Bang).is(tok::exclaim) ||
       (!Bracketless &&
        closerOf(peekToken(P, Shape.Bang + 1).getKind()) == tok::unknown))
@@ -245,6 +248,10 @@ static std::optional<MacroCallShape> macroCallName(Parser &P, unsigned I,
 class TokenInjectionParser::MacroCallParser {
 public:
   explicit MacroCallParser(TokenInjectionParser &TIP) : TIP(TIP), P(TIP.P) {}
+
+  /// The call after an '@' with its '!' left out (spec 13.3): the bracket,
+  /// if any, follows the name directly.
+  void setImplicitBang() { ImplicitBang = true; }
 
   /// What the name of the plain call [qualifier] name! that starts at the
   /// current token denotes (SemaTokenInjection::classifyMacroName); the
@@ -349,6 +356,11 @@ private:
   bool Unterminated = false;
   /// name! without a bracket after it: no arguments.
   bool Bracketless = false;
+  /// See setImplicitBang().
+  bool ImplicitBang = false;
+  /// The current token after the call is not part of it: it follows the
+  /// expansion (a call after '@' without '!' and without a bracket).
+  bool KeepCurrent = false;
   /// The receiver of a receiver call as written, and the '.' or '->' after
   /// it with the 'template' that may follow.
   SmallVector<Token, 16> ReceiverTokens;
@@ -416,7 +428,8 @@ void TokenInjectionParser::MacroCallParser::parseName() {
   SourceLocation BangLoc;
   if (P.NextToken().is(tok::less)) {
     std::optional<MacroCallShape> Shape =
-        macroCallName(P, 0, /*Bracketless=*/true);
+        macroCallName(P, 0, /*Bracketless=*/true, /*CheckTemplate=*/false,
+                      /*RequireBang=*/!ImplicitBang);
     assert(Shape && Shape->TemplateArgs && "not at name<args>!");
     BangLoc = peekToken(P, Shape->Bang).getLocation();
   }
@@ -441,6 +454,20 @@ void TokenInjectionParser::MacroCallParser::parseName() {
 }
 
 void TokenInjectionParser::MacroCallParser::parseArguments() {
+  if (ImplicitBang) {
+    // '[[' begins an attribute-specifier, not the arguments.
+    if (!(P.Tok.isOneOf(tok::l_paren, tok::l_brace) ||
+          (P.Tok.is(tok::l_square) && P.NextToken().isNot(tok::l_square)))) {
+      Bracketless = true;
+      KeepCurrent = true;
+      CallRange = SourceRange(NameLoc, P.PrevTokLocation);
+      return;
+    }
+    Balanced = TIP.parseMacroArguments(Args, Unterminated);
+    CallRange = SourceRange(NameLoc, Unterminated ? P.PrevTokLocation
+                                                  : P.Tok.getLocation());
+    return;
+  }
   // name! without a bracket after it is name!() (GCC); the '!' is the last
   // token of the call.
   if (closerOf(P.NextToken().getKind()) == tok::unknown) {
@@ -786,7 +813,7 @@ void TokenInjectionParser::MacroCallParser::splice(
     Expansion.push_back(Placeholder);
   }
   // The end of the file is not part of the call: it follows the expansion.
-  if (Unterminated)
+  if (Unterminated || KeepCurrent)
     Expansion.push_back(P.Tok);
   TIP.spliceTokens(Begin, Expansion);
 }
@@ -835,6 +862,62 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
   }
   Call.parseFromName();
   Call.splice(Begin, Site, Call.evaluate(/*Receiver=*/nullptr));
+  return true;
+}
+
+bool TokenInjectionParser::spliceDecoratorMacro() {
+  // Written with '!': an ordinary macro call.
+  if (macroCallName(P, 0, /*Bracketless=*/true))
+    return spliceRawMacroCall(MacroCallSite::Declaration);
+  // [::] (identifier ::)* identifier [template-argument-list], then a
+  // bracket or not: a call if the name denotes macros.
+  if (!P.Tok.isOneOf(tok::identifier, tok::coloncolon, tok::annot_cxxscope))
+    return false;
+  // A '::' written with white space before it is diagnosed by the decorator
+  // grammar (parseDecorator).
+  for (unsigned I = P.Tok.is(tok::coloncolon) ? 1 : 0;
+       peekToken(P, I).is(tok::identifier) &&
+       peekToken(P, I + 1).is(tok::coloncolon);
+       I += 2)
+    if (peekToken(P, I + 1).hasLeadingSpace())
+      return false;
+  if (P.Tok.is(tok::coloncolon) ||
+      (P.Tok.is(tok::identifier) && P.NextToken().is(tok::coloncolon))) {
+    if (P.TryAnnotateCXXScopeToken() || P.Tok.isNot(tok::annot_cxxscope))
+      return false;
+  }
+  CXXScopeSpec Qual;
+  Token NameTok = P.Tok;
+  if (P.Tok.is(tok::annot_cxxscope)) {
+    P.Actions.RestoreNestedNameSpecifierAnnotation(
+        P.Tok.getAnnotationValue(), P.Tok.getAnnotationRange(), Qual);
+    NameTok = P.NextToken();
+  }
+  // A name with template arguments that ordinary lookup took for a template
+  // (the implementation may have the macro's name).
+  const IdentifierInfo *NameII = nullptr;
+  SourceLocation NameLoc = NameTok.getLocation();
+  if (NameTok.is(tok::identifier)) {
+    NameII = NameTok.getIdentifierInfo();
+  } else if (NameTok.is(tok::annot_template_id)) {
+    auto *TemplateId =
+        static_cast<TemplateIdAnnotation *>(NameTok.getAnnotationValue());
+    NameII = TemplateId->Name;
+    NameLoc = TemplateId->TemplateNameLoc;
+  }
+  if (!NameII)
+    return false;
+  VarDecl *Var = nullptr;
+  if (P.Actions.TokenInjection().classifyMacroName(
+          P.getCurScope(), Qual, const_cast<IdentifierInfo *>(NameII),
+          NameLoc,
+          Var) != SemaTokenInjection::MacroNameKind::ExpressionMacro)
+    return false;
+  MacroCallParser Call(*this);
+  Call.setImplicitBang();
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  Call.parseFromName();
+  Call.splice(Begin, MacroCallSite::Declaration, Call.evaluate(nullptr));
   return true;
 }
 

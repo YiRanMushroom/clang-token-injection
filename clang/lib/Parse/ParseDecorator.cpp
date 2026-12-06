@@ -69,46 +69,13 @@ static void skipBadDecorator(Parser &P, Token &Tok) {
   }
 }
 
-/// The opening bracket of the arguments of a decorator macro, if the
-/// current token is one ('[[' begins an attribute-specifier).
-static bool atDecoratorMacroArguments(Parser &P) {
-  const Token &Tok = P.getCurToken();
-  return Tok.isOneOf(tok::l_paren, tok::l_brace) ||
-         (Tok.is(tok::l_square) && P.NextToken().isNot(tok::l_square));
-}
-
-bool TokenInjectionParser::parseDecoratorMacro(Expr *Callee,
-                                               SourceLocation NameLoc,
-                                               SmallVectorImpl<Expr *> &Out) {
-  if (P.Tok.is(tok::exclaim))
-    P.ConsumeToken();
-  // The arguments are the bracketed tokens as written (none: empty), as for
-  // a macro call name!(...).
-  SmallVector<Token, 32> Args;
-  SourceRange Brackets(NameLoc);
-  if (atDecoratorMacroArguments(P)) {
-    Brackets.setBegin(P.Tok.getLocation());
-    bool Unterminated;
-    bool Balanced = parseMacroArguments(Args, Unterminated);
-    if (Unterminated || !Balanced) {
-      if (!Unterminated)
-        P.ConsumeAnyToken();
-      return false;
-    }
-    Brackets.setEnd(P.ConsumeAnyToken());
-  }
-  ExprResult Lit = P.Actions.TokenInjection().ActOnTokenSequenceLiteral(
-      NameLoc, Brackets, Args, /*Pieces=*/{});
-  if (Lit.isInvalid())
-    return false;
-  Out.push_back(Callee);
-  Out.push_back(Lit.get());
-  return true;
-}
-
 bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
   Token &Tok = P.Tok;
   P.ConsumeToken(); // '@'
+  // 13.3: a macro of the name after '@' is looked for first; its call is
+  // expanded in front of the declaration and adds no decorator itself.
+  if (spliceDecoratorMacro())
+    return true;
   SourceLocation Start = Tok.getLocation();
   // The decorator is called in a constant evaluation (SemaDecorator::call):
   // it may name an immediate function.
@@ -152,59 +119,7 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
     // parses: '@T{...}', '@ns::T(1)'.
     bool IsType = Tok.is(tok::annot_typename) &&
                   P.NextToken().isOneOf(tok::l_paren, tok::l_brace);
-    if (!IsType && (Tok.is(tok::identifier) ? P.NextToken().is(tok::exclaim)
-                    : Tok.is(tok::annot_cxxscope) &&
-                        P.NextToken().is(tok::identifier) &&
-                        P.GetLookAheadToken(2).is(tok::exclaim))) {
-      // name!: the name alone, which the primary expression would take for
-      // a macro call name!(...) (GCC: a decorator macro may be written with
-      // '!').
-      CXXScopeSpec SS;
-      if (Tok.is(tok::annot_cxxscope)) {
-        P.Actions.RestoreNestedNameSpecifierAnnotation(
-            Tok.getAnnotationValue(), Tok.getAnnotationRange(), SS);
-        P.ConsumeAnnotationToken();
-      }
-      UnqualifiedId Name;
-      Name.setIdentifier(Tok.getIdentifierInfo(), Tok.getLocation());
-      P.ConsumeToken();
-      E = P.Actions.ActOnIdExpression(P.getCurScope(), SS,
-                                      /*TemplateKWLoc=*/SourceLocation(), Name,
-                                      /*HasTrailingLParen=*/false,
-                                      /*IsAddressOfOperand=*/false);
-    } else {
-      E = P.ParseCastExpression(CastParseKind::PrimaryExprOnly);
-    }
-    // A name that denotes decorator macros (GCC cp_decorator_macro_kind).
-    if (!IsType && E.isUsable()) {
-      switch (SemaDecorator::classifyMacro(P.Actions, E.get())) {
-      case SemaDecorator::MacroKind::Macros:
-        if (!parseDecoratorMacro(E.get(), Start, Out)) {
-          skipBadDecorator(P, Tok);
-          return false;
-        }
-        if (!canFollowDecorator(P, Tok, P.NextToken())) {
-          P.Diag(Start, diag::err_ti_decorator_grammar)
-              << SourceRange(Start, Tok.getLocation());
-          skipBadDecorator(P, Tok);
-          return false;
-        }
-        return true;
-      case SemaDecorator::MacroKind::Mixed:
-        P.Diag(Start, diag::err_ti_decorator_macro_mixed)
-            << SemaDecorator::calleeName(E.get());
-        skipBadDecorator(P, Tok);
-        return false;
-      case SemaDecorator::MacroKind::None:
-        if (Tok.is(tok::exclaim)) {
-          P.Diag(Start, diag::err_ti_decorator_macro_not_macro)
-              << SemaDecorator::calleeName(E.get());
-          skipBadDecorator(P, Tok);
-          return false;
-        }
-        break;
-      }
-    }
+    E = P.ParseCastExpression(CastParseKind::PrimaryExprOnly);
     if (!IsType && !E.isInvalid() && Tok.is(tok::l_paren)) {
       BalancedDelimiterTracker T(P, tok::l_paren);
       T.consumeOpen();
@@ -247,9 +162,17 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
   // specialization (T4-SPEC).
   PerSpecialization = Site == DecoratorSite::AfterTemplateHead ||
                       P.Actions.CurContext->isDependentContext();
+  // Decorators and attribute-specifiers in any order (spec 7.3); a macro
+  // after '@' may bring either (13.3).
   bool Valid = true;
-  while (P.Tok.is(tok::at))
-    Valid &= TIP.parseDecorator(Decorators);
+  SourceLocation AfterDecorators;
+  for (;;) {
+    while (P.Tok.is(tok::at))
+      Valid &= TIP.parseDecorator(Decorators);
+    AfterDecorators = P.Tok.getLocation();
+    if (!P.MaybeParseCXX11Attributes(Attrs) || P.Tok.isNot(tok::at))
+      break;
+  }
   // A declaration with a decorator that had errors is parsed as if it had
   // none.
   if (!Valid)
@@ -257,9 +180,9 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
   // The declaration as written begins here, attributes after the decorators
   // included (std::meta::declaration_tokens_of).
   if (const TokenRecorder *R = P.Actions.TokenInjection().getTokenRecorder())
-    FirstToken = R->find(P.Tok.getLocation());
+    FirstToken = R->find(AfterDecorators);
   if (MemberDeclarationScope *M = TIP.InnermostMemberDeclaration)
-    M->decoratorsEnd(AtLoc, P.Tok.getLocation());
+    M->decoratorsEnd(AtLoc, AfterDecorators);
   // Attributes may follow the decorators too.
   P.MaybeParseCXX11Attributes(Attrs);
   Context = P.Actions.CurContext;
@@ -271,6 +194,8 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
   P.Actions.TokenInjection().decorators().hold();
 }
 
+static SmallVector<Decl *, 4> declarationsAfter(DeclContext *DC, Decl *After);
+
 TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
   Parser &P = TIP.P;
   TIP.PendingDecorated = Prev;
@@ -280,6 +205,18 @@ TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
       TIP.takeAndRunDecorators(*this, Entity);
     else if (Replacing)
       SD.checkReplacement(*Replacing, nullptr);
+  }
+  // Spec 7.5: a class or enumeration defined in a decorated declaration
+  // that also declares a variable: it is not clear what is decorated.
+  if (Taken && isa<TagDecl>(Taken) && !Decorators.empty() &&
+      !DiagnosedSecondDeclarator &&
+      llvm::any_of(declarationsAfter(Context, LastBefore), [](Decl *N) {
+        // A declarator written here, not one that a define_outside made.
+        return isa<VarDecl, FieldDecl>(N) && !N->isImplicit() &&
+               N->getLocation().isFileID();
+      })) {
+    P.Diag(AtLoc, diag::err_ti_decorated_multiple_declarators);
+    DiagnosedSecondDeclarator = true;
   }
   bool Replaced = Taken && SD.isReplaced(Taken);
   if (Taken && !Replaced)
@@ -447,6 +384,11 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
     D.Replacing.reset();
   if ((D.Decorators.empty() && !D.Replacing) || Entity->isInvalidDecl())
     return;
+  // A concept has no specializations: decorators after its template-head
+  // run once, on the concept (spec 7.5).
+  bool PerSpecialization = D.PerSpecialization;
+  if (isa<ConceptDecl>(Entity) && !D.Context->isDependentContext())
+    PerSpecialization = false;
   // The attribute goes on the declaration itself (the pattern of a
   // template); Sema runs the decorators on the entity it declares.
   Decl *Owner = Entity;
@@ -454,12 +396,13 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
     if (Decl *Pattern = TD->getTemplatedDecl())
       Owner = Pattern;
   if (!D.Decorators.empty() &&
-      !SD.attach(Owner, D.Decorators, D.AtLoc, D.PerSpecialization,
-                 D.Site == DecoratorSite::AfterTemplateHead))
+      !SD.attach(Owner, D.Decorators, D.AtLoc, PerSpecialization,
+                 PerSpecialization &&
+                     D.Site == DecoratorSite::AfterTemplateHead))
     return;
   if (RecordTokens)
     recordDeclarationTokens(D, Owner);
-  if (D.PerSpecialization) {
+  if (PerSpecialization) {
     // They run on each specialization, where it is instantiated
     // (SemaDecorator.h, "Per-specialization decorators").
     if (const char *Why =

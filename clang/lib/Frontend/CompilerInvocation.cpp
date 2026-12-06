@@ -637,6 +637,10 @@ static bool FixupInvocation(CompilerInvocation &Invocation,
   // alias of -ftoken-injection.
   if (LangOpts.TokenInjection)
     LangOpts.ProcMacro = true;
+  // So are decorators (spec chapters 7-13); -fdecorators is an alias of
+  // -ftoken-injection. In Objective-C '@' keeps its meaning.
+  if (LangOpts.TokenInjection && !LangOpts.ObjC)
+    LangOpts.Decorators = true;
   if (LangOpts.TokenInjection || LangOpts.SpliceCtorDtor) {
     if (!LangOpts.CPlusPlus26) {
       const Arg *A = Args.getLastArg(

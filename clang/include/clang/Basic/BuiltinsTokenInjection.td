@@ -144,6 +144,10 @@ def TIMacroQuery : TokenInjectionBuiltin<"macro_query", "long int(...)",
 //               member or parameter r as written after its declarator ('= e'
 //               with the '=', '{...}', '(...)'), or the one set_initializer
 //               gave; empty when there is none
+//   11 (r, f)   the macro declaration(s) std::meta::macro makes for the
+//               implementation r (spec 3.2): f 0 both forms, 1 the receiver
+//               form, 2 the plain form; 'export' if r is exported, the
+//               template-head of a function template as written
 def TITokenReflection : TokenInjectionBuiltin<"token_reflection",
                                               "std::meta::info(...)",
                                               [NoThrow, CustomTypeChecking]>;

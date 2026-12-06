@@ -132,9 +132,9 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     return true;
   // Token reflections (MetaTokenReflections.cpp).
   case Builtin::BI__builtin_ti_token_reflection:
-    if (Op < 0 || Op > 10)
+    if (Op < 0 || Op > 11)
       return false;
-    if (Op == 4 || Op == 5) // (b, i)
+    if (Op == 4 || Op == 5 || Op == 11) // (b, i), (r, f)
       Shapes.assign({S::Info, S::Integer});
     else
       Shapes.assign({S::Info});
