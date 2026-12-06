@@ -91,18 +91,18 @@ static_assert(order(^^L6, {1, 2, 3, 4}));
 static_assert(sizeof(M6<int>) == sizeof(int));
 static_assert(order(^^L6, {1, 2, 3, 4, 5, 6}));
 
-// Decorator macros: an expansion takes the place of its macro.
+// Macros after @ (spec 13.3): an expansion takes the place of its macro.
 struct L7 { };
-consteval token_sequence two_three(token_sequence, info) {
+@std::meta::macro consteval token_sequence two_three(token_sequence, token_sequence) {
   return ^^{ @mark<^^L7, 2> @mark<^^L7, 3> };
 }
 @mark<^^L7, 1> @two_three @mark<^^L7, 4> int f7();
 static_assert(order(^^L7, {1, 2, 3, 4}));
 struct L7b { };
-consteval token_sequence nested_b(token_sequence, info) {
+@std::meta::macro consteval token_sequence nested_b(token_sequence, token_sequence) {
   return ^^{ @mark<^^L7b, 2> @mark<^^L7b, 3> };
 }
-consteval token_sequence outer_b(token_sequence, info) {
+@std::meta::macro consteval token_sequence outer_b(token_sequence, token_sequence) {
   return ^^{ @mark<^^L7b, 1> @nested_b @mark<^^L7b, 4> };
 }
 @outer_b @mark<^^L7b, 5> int g7();

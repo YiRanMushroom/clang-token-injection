@@ -54,7 +54,11 @@ enum class Expected : unsigned {
   FunctionBody,
   DecoratedDeclaration,
   Initialized,
+  MacroImplementation,
 };
+/// For code outside of this namespace (clang::Expected is visible there).
+constexpr unsigned MacroImplementationKind =
+    static_cast<unsigned>(Expected::MacroImplementation);
 
 /// The %select of note_ti_tokrefl_not_written.
 enum class Missing : unsigned {
@@ -760,9 +764,88 @@ bool TokenReflections::query(int64_t Op, ReflectionValue R, APValue &Result) {
   }
 }
 
+/// Whether \p T is std::meta::token_sequence, cv-qualified or a reference.
+static bool isTokenSequence(QualType T) {
+  const auto *RD = T.getNonReferenceType()->getAsCXXRecordDecl();
+  if (!RD || !RD->getIdentifier() || RD->getName() != "token_sequence")
+    return false;
+  const auto *Meta = dyn_cast<NamespaceDecl>(RD->getDeclContext());
+  return Meta && Meta->getIdentifier() && Meta->getName() == "meta" &&
+         Meta->getParent()->isStdNamespace();
+}
+
+/// 11 (r, f): the macro declarations of std::meta::macro (spec 3.2), made as
+/// text and lexed at the call.
+static bool macroDeclaration(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                             APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  ReflectionValue R = Args[1].getReflection();
+  int64_t Form = Args[2].getInt().getSExtValue();
+  const FunctionDecl *FD = nullptr;
+  const FunctionTemplateDecl *FTD = nullptr;
+  if (R.isDeclaration())
+    FD = dyn_cast<FunctionDecl>(R.castAsDeclaration());
+  else if (R.isTemplate())
+    if ((FTD = dyn_cast_or_null<FunctionTemplateDecl>(
+             R.castAsTemplate().getAsTemplateDecl())))
+      FD = FTD->getTemplatedDecl();
+  auto Fail = [&] {
+    Ctx.fail(diag::note_ti_tokrefl_not_kind)
+        << MacroImplementationKind;
+    return false;
+  };
+  const auto *MD = dyn_cast_or_null<CXXMethodDecl>(FD);
+  if (!FD || !FD->getIdentifier() || !FD->isConsteval() ||
+      FD->getNumParams() != 2 || (MD && !MD->isStatic()) ||
+      !isTokenSequence(FD->getReturnType()) ||
+      !isTokenSequence(FD->getParamDecl(0)->getType()) ||
+      !isTokenSequence(FD->getParamDecl(1)->getType()))
+    return Fail();
+  const Decl *Entity = FTD ? static_cast<const Decl *>(FTD) : FD;
+  std::string Head, Impl = FD->getName().str();
+  if (FTD) {
+    const TemplateParameterList *TPL = FTD->getTemplateParameters();
+    const SourceManager &SM = C.getSourceManager();
+    StringRef Written = Lexer::getSourceText(
+        CharSourceRange::getTokenRange(TPL->getSourceRange()), SM,
+        C.getLangOpts());
+    if (Written.empty())
+      return Fail();
+    Head = Written.str() + " ";
+    Impl += "<";
+    for (unsigned I = 0, N = TPL->size(); I != N; ++I) {
+      const NamedDecl *P = TPL->getParam(I);
+      if (!P->getIdentifier())
+        return Fail();
+      Impl += (I ? ", " : "") + P->getName().str();
+      if (P->isParameterPack())
+        Impl += "...";
+    }
+    Impl += ">";
+  }
+  std::string Prefix = Entity->isInExportDeclContext() ? "export " : "";
+  std::string Text;
+  auto Declare = [&](StringRef Params) {
+    Text += Prefix + Head + "consteval " + FD->getName().str() + "!(" +
+            Params.str() + ") = " + Impl + ";\n";
+  };
+  if (Form == 0 || Form == 2)
+    Declare("...");
+  if (Form == 0 || Form == 1)
+    Declare("this auto&&, ...");
+  SmallVector<Token, 32> Toks;
+  if (!lexTextAtCall(Ctx, Text, "<std::meta::macro>", Toks))
+    return false;
+  Result = APValue(
+      ReflectionValue::makeTokenSequence(TokenSequence::create(C, Toks)));
+  return true;
+}
+
 bool meta::evaluateTokenReflection(unsigned BuiltinID, MetaContext &Ctx,
                                    ArrayRef<MetaArg> Args, APValue &Result) {
   int64_t Op = Args[0].getInt().getSExtValue();
+  if (BuiltinID == Builtin::BI__builtin_ti_token_reflection && Op == 11)
+    return macroDeclaration(Ctx, Args, Result);
   TokenReflections TR(Ctx);
   if (BuiltinID == Builtin::BI__builtin_ti_token_reflection_query) {
     // The predicates need no tokens.

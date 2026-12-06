@@ -25,9 +25,9 @@ consteval decorator_result cls(info p) {
   expect(p, ^^{ struct S : private B0 { int x = 1; } });
   return keep();
 }
-@cls struct S : private B0 { int x = 1; } s_obj;
+@cls struct S : private B0 { int x = 1; };
 static_assert(declaration_tokens_of(^^S) ==
-              ^^{ struct S : private B0 { int x = 1; } s_obj; });
+              ^^{ struct S : private B0 { int x = 1; }; });
 
 // A function definition: through its declarator, before the body.
 consteval decorator_result fn_def(info p) {

@@ -205,7 +205,9 @@ def note_ti_tokrefl_not_kind : Note<
   "reflection does not represent a %select{function parameter|non-static data "
   "member|function|class|class definition|function body|declaration whose "
   "tokens are recorded (a decorated declaration)|variable, non-static data "
-  "member or function parameter}0">;
+  "member or function parameter|consteval function or function template "
+  "that takes two token sequences and returns one and is not a non-static "
+  "member function (the implementation of a macro)}0">;
 def note_ti_tokrefl_not_written : Note<
   "%select{parameter has no default argument|member has no default member "
   "initializer|function has no body|class has no definition}0 written in this "
@@ -365,6 +367,8 @@ def err_ti_hiding_marker_misplaced : Error<
 def err_ti_decorator_expected_name : Error<
   "expected a name or '(' after '@'; a decorator that is another expression "
   "is written in parentheses, '@(...)'">;
+def err_ti_decorator_after_export : Error<
+  "a decorator stands before 'export', not after it">;
 def err_ti_decorator_grammar : Error<
   "a decorator is a name, possibly qualified and with template arguments, "
   "and at most one call of it or one braced-init-list after it; write any "
