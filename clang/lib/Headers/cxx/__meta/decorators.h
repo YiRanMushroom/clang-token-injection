@@ -40,7 +40,8 @@ enum class decorator_action : int {
   on_definition = 7,
   on_derived = 8,
   replace = 10,
-  discard = 11
+  discard = 11,
+  then = 12
 };
 
 /// One operation and the rest of the chain (a reflection of a constant
@@ -122,6 +123,13 @@ consteval decorator_result on_derived(info __metafn) {
 /// declaration is discarded and the tokens are parsed in its place.
 consteval decorator_result replace(token_sequence __ts) {
   return decorator_result{decorator_action::replace, __ts.__info(), {}, {}};
+}
+
+/// The metafunction __metafn runs next (spec 13.2): at once on the tokens of
+/// the declaration if its parameter is a token sequence, otherwise on the
+/// parsed entity, like a decorator written after this one.
+consteval decorator_result then(info __metafn) {
+  return decorator_result{decorator_action::then, {}, __metafn, {}};
 }
 
 /// The decorated entity is processed completely; then its name is unbound

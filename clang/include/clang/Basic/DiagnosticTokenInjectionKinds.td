@@ -367,6 +367,9 @@ def err_ti_hiding_marker_misplaced : Error<
 def err_ti_decorator_expected_name : Error<
   "expected a name or '(' after '@'; a decorator that is another expression "
   "is written in parentheses, '@(...)'">;
+def err_ti_then_tokens_late : Error<
+  "%0 takes the tokens of the declaration; it cannot run after the "
+  "declaration has been parsed">;
 def err_ti_decorator_after_export : Error<
   "a decorator stands before 'export', not after it">;
 def err_ti_decorator_grammar : Error<
