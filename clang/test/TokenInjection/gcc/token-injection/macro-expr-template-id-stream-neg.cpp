@@ -40,7 +40,7 @@ auto e1 = lambda!{ 42 };                                // no `=>`
 auto e2 = xs.map!{ v + 1 };                             // the same, from inside map's expansion
 auto e3 = xs.collect<int>!{};                           // int is not a template
 auto e4 = xs.collect!{};                                // C cannot be deduced
-auto e5 = xs.map<int>!{ v => v };                       // template arguments on a raw-token macro
+auto e5 = xs.map<int>!{ v => v };                       // map!(this auto&&, ...) is a template: int is its receiver type
 auto ok = xs.map!{ v => v + 1 }.collect<std::list>!{};
 }
 
@@ -56,4 +56,4 @@ auto ok = xs.map!{ v => v + 1 }.collect<std::list>!{};
 // expected-error@42 {{no macro 'collect!' accepts the arguments}}
 // expected-note@36 {{candidate template ignored: couldn't infer template argument 'C'}}
 // expected-error@43 {{no macro 'map!' accepts the arguments}}
-// expected-note@28 {{non-template declaration found by name lookup}}
+// expected-note@30 {{candidate function template not viable: no known conversion from 'std::vector<int>' to 'int' for 1st argument}}

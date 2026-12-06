@@ -10,6 +10,7 @@ using seq = std::meta::token_sequence;
 
 // A raw-token macro with the name of an ordinary member function.
 consteval auto size(seq receiver, seq) -> seq { return ^^{ ((\(receiver)).size() * 10) }; }
+consteval size!(this auto&&, ...) = size;
 struct Two { constexpr int size() const { return 2; } };
 
 // A class with an annotated member macro of that name: it wins.

@@ -1722,8 +1722,9 @@ void TokenInjectionParser::rewriteMacroDeclaration(
   }
   const Token &ConstevalTok = Written[I];
   // 3.5: at class scope a macro is a member, named through the class, unless
-  // it is declared a friend.
-  if (DSC == Ctx::DSC_class && !WroteFriend)
+  // it is declared a friend. An operator macro follows the rules of operator
+  // overloading (3.6): at class scope it is an ordinary member operator.
+  if (DSC == Ctx::DSC_class && !WroteFriend && !IsOperator)
     Rewrite.push_back(
         makeRewriteToken(P.PP, tok::kw_static, ConstevalTok.getLocation()));
   Rewrite.append(Written.begin(), Written.begin() + NameIdx);
@@ -1744,11 +1745,15 @@ void TokenInjectionParser::rewriteMacroDeclaration(
     Rewrite.append(Written.begin() + NameIdx + 1,
                    Written.begin() + NameIdx + NameLen);
   }
-  // The parameters, without a 'this' before the first one.
+  // The parameters, without a 'this' before the first one; a member operator
+  // macro keeps it (an explicit object parameter, 3.6).
   unsigned FirstParam = OpenIdx + 1;
-  bool Receiver = Written[FirstParam].is(tok::kw_this);
+  bool MemberOperator = IsOperator && DSC == Ctx::DSC_class && !WroteFriend;
+  bool HasThis = Written[FirstParam].is(tok::kw_this);
+  bool Receiver = !IsOperator && HasThis;
   Rewrite.push_back(Written[OpenIdx]);
-  Rewrite.append(Written.begin() + FirstParam + (Receiver ? 1 : 0),
+  Rewrite.append(Written.begin() + FirstParam +
+                     (HasThis && !MemberOperator ? 1 : 0),
                  Written.begin() + CloseIdx + 1);
   if (AddSemi)
     Rewrite.push_back(
