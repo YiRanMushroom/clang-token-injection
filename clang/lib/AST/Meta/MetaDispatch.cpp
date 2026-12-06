@@ -38,63 +38,7 @@ std::string MetaContext::getBuiltinName() const {
 }
 
 QualType MetaContext::getResultType() const {
-  return QueryResultType.isNull() ? Call->getType() : QueryResultType;
-}
-
-MetaContext::QuietOutcome MetaContext::evaluateQuietly(const Expr *E,
-                                                       APValue &Result) {
-  QuietOutcome O;
-  O.Ok = evaluateNested(E, ConstantExprKind::Normal, Result);
-  return O;
-}
-
-namespace {
-/// The context of a query run within another evaluation (runQuery): the same
-/// evaluator state and call, another builtin and result type, failures
-/// recorded instead of reported.
-class QueryContext final : public MetaContext {
-  MetaContext &Parent;
-
-public:
-  QueryContext(MetaContext &Parent, interp::State &S, unsigned BuiltinID,
-               QualType ResultType)
-      : MetaContext(S, Parent.getCall(), BuiltinID,
-                    Parent.getEvaluatorKind()),
-        Parent(Parent) {
-    QueryResultType = ResultType;
-    setThrowFailures();
-  }
-
-  bool evaluateNested(const Expr *E, ConstantExprKind Kind,
-                      APValue &Result) override {
-    return Parent.evaluateNested(E, Kind, Result);
-  }
-  QuietOutcome evaluateQuietly(const Expr *E, APValue &Result) override {
-    return Parent.evaluateQuietly(E, Result);
-  }
-  const FunctionDecl *getCallingFunction() const override {
-    return Parent.getCallingFunction();
-  }
-  RecoverableErrorMode getRecoverableErrorMode(SourceLocation &Loc) override {
-    return Parent.getRecoverableErrorMode(Loc);
-  }
-  SourceRange getMetafunctionCallRange() const override {
-    return Parent.getMetafunctionCallRange();
-  }
-  TokenInjectionSema *getEffectsHost() const override {
-    return Parent.getEffectsHost();
-  }
-  // A query has no pointer arguments.
-  bool readElement(unsigned, uint64_t, APValue &) override {
-    return failUnsupported();
-  }
-};
-} // namespace
-
-bool MetaContext::runQuery(unsigned QueryBuiltinID, QualType ResultType,
-                           llvm::function_ref<bool(MetaContext &)> F) {
-  QueryContext Q(*this, S, QueryBuiltinID, ResultType);
-  return F(Q);
+  return Call->getType();
 }
 
 SourceLocation MetaContext::getLoc() const { return Call->getExprLoc(); }
@@ -243,7 +187,6 @@ bool meta::throwsMetaException(const ASTContext &C, unsigned BuiltinID) {
   switch (BuiltinID) {
   case Builtin::BI__builtin_ti_token_reflection:
   case Builtin::BI__builtin_ti_token_reflection_query:
-  case Builtin::BI__builtin_ti_native:
     return true;
   default:
     return C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);

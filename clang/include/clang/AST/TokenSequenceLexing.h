@@ -51,8 +51,7 @@ std::optional<StrayToken> getStrayToken(const Token &Tok,
                                         const SourceManager &SM);
 
 /// Lexes \p Text into tokens of a sequence, without preprocessing (as
-/// std::meta::tokenize, the text a native function returns and
-/// seq_append_text of the native interface do): in a buffer of its own named
+/// std::meta::tokenize does): in a buffer of its own named
 /// \p BufferName, included at \p IncludeLoc, so that the tokens have
 /// locations and keep their literal data. Identifiers are looked up
 /// (keywords get their kind); a token keeps the leading space written before
@@ -63,12 +62,11 @@ bool lexTokenText(ASTContext &C, StringRef Text, StringRef BufferName,
                   SourceLocation IncludeLoc, SmallVectorImpl<Token> &Out,
                   llvm::function_ref<bool(const StrayToken &)> OnStray);
 
-/// The text of \p Toks (std::meta::source_text_of, and the argument of a
-/// text-interface native_call) if they are one piece of source text, as the
+/// The text of \p Toks (std::meta::source_text_of) if they are one piece of source text, as the
 /// GCC implementation defines it; no bound token (nothing interpolated) is.
 /// An empty sequence is "".
 /// - Written text: all of them written in one source file (not the buffer of
-///   tokenize or of a native result), in order, and the text from the first
+///   tokenize), in order, and the text from the first
 ///   to the last lexes (without preprocessing) to exactly these tokens at
 ///   these places. The result is that text, whitespace and comments kept.
 /// - Otherwise (a token from a preprocessor macro expansion, a directive or

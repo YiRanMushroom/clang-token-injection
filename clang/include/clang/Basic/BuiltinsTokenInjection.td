@@ -52,17 +52,11 @@ class TokenInjectionBuiltin<string name, string prototype,
 //   11 (t)                  entity_of: the reflection of an entity token
 //   12 (t)                  constant_of: the value of a value token, as
 //                           reflect_constant gives it
-//   13                      unused (native_call is __builtin_ti_native)
+//   13                      unused
 //   14 (s, kind, msg...)    error_at (kind 0), warning_at (1), note_at (2):
 //                           the diagnostic msg (a string as pointer and
 //                           length) at the first token of s; the null
 //                           reflection
-//   15 (T, enc)             wire_token: a value token of the wire type T
-//                           whose encoding is enc (std::meta::__wire_encode;
-//                           the token is the call __wire_decode<T>(enc))
-//   16 (t)                  wire_value: the encoding inside the wire token t
-//                           (the argument of its __wire_decode), or the null
-//                           reflection if t is not a wire token
 def TITokenSeq : TokenInjectionBuiltin<"token_seq", "std::meta::info(...)",
                                        [NoThrow, CustomTypeChecking]>;
 
@@ -119,32 +113,6 @@ def TIInject : TokenInjectionBuiltin<"inject", "void(...)",
 //===----------------------------------------------------------------------===//
 def TIMacroQuery : TokenInjectionBuiltin<"macro_query", "long int(...)",
                                          [NoThrow, CustomTypeChecking]>;
-
-//===----------------------------------------------------------------------===//
-// Native metafunctions (NAT-CALL; the GCC fork's X4), for the <meta> functions
-// native_call and require_native_library of
-// clang/lib/Headers/cxx/__meta/tokens.h. Evaluated in
-// clang/lib/AST/Meta/MetaNative.cpp (through TokenInjectionSema), checked in
-// clang/lib/Sema/SemaMetaTokens.cpp. They run native code, so only the
-// evaluation the language requires runs them (not a speculative one, not the
-// check for a potential constant expression). Errors of the program (the
-// option is off, no library, a wrong signature) are reported at the call; a
-// failure the native function reports is thrown as std::meta::exception
-// with from() the native function.
-//
-// std::meta::info __builtin_ti_native(op, args...):
-//    0 (fn, s)    native_call: the tokens the native function fn makes from
-//                 s (the text interface gets the source text of s)
-//    1 (p, n)     require_native_library(string_view(p, n)): loads the
-//                 library now; the null reflection
-// long __builtin_ti_native_query(op, fn):
-//    0 (fn)       the interface of fn: 0 none (not a function, or neither
-//                 signature), 1 text, 2 structured
-//===----------------------------------------------------------------------===//
-def TINative : TokenInjectionBuiltin<"native", "std::meta::info(...)",
-                                     [NoThrow, CustomTypeChecking]>;
-def TINativeQuery : TokenInjectionBuiltin<"native_query", "long int(...)",
-                                          [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
 // Token reflections (T7-REC, -ftoken-reflections): the tokens of parts of
@@ -260,32 +228,8 @@ class TokenInjectionTestBuiltin<string name, string prototype,
   let Attributes = !listconcat([NoThrow, Constexpr], Attrs);
 }
 
-// Native macro libraries. Both are replaced when they are checked, without
-// evaluation.
 
-// int __builtin_ti_test_native_require("name"): finds the native macro
-// library name in the -fnative-macro-path= directories and loads it, now;
-// replaced by 1.
-def TITestNativeRequire : TokenInjectionTestBuiltin<"native_require",
-                                                    "int(...)",
-                                                    [CustomTypeChecking]>;
 
-// const char *__builtin_ti_test_native_call_text(fn, "argument"): looks fn up
-// in the loaded native macro libraries and calls it with the text interface
-// (std::meta::native_result fn(const char *)), now; replaced by a string
-// literal holding the text it returns.
-def TITestNativeCallText : TokenInjectionTestBuiltin<"native_call_text",
-                                                     "char const*(...)",
-                                                     [CustomTypeChecking]>;
-
-// const char *__builtin_ti_test_native_call_seq(fn, "tokens"): calls the
-// structured native function fn (tin_result fn(const tin_api *, tin_seq,
-// tin_seq *)) with the tokens of the text, now; replaced by a string literal
-// printing the tokens it returns. Declared here so that the native session
-// (NAT-SESSION) needs no new builtin; until then it is diagnosed.
-def TITestNativeCallSeq : TokenInjectionTestBuiltin<"native_call_seq",
-                                                    "char const*(...)",
-                                                    [CustomTypeChecking]>;
 
 // int __builtin_ti_test_count(int key): increments the evaluation counter for
 // key and returns its new value.

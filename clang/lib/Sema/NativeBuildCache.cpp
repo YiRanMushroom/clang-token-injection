@@ -7,7 +7,7 @@
 //===----------------------------------------------------------------------===//
 //
 // This file implements the cache of native objects and libraries built from
-// source (-fnative-source=). The on-disk format (layout, keys, manifest
+// source. The on-disk format (layout, keys, manifest
 // lines, locks) is that of the GCC implementation, so that one cache
 // directory serves both compilers; the code is written from its description,
 // not taken from GCC.
@@ -335,10 +335,6 @@ NativeBuildCache::Settings
 NativeBuildCache::settingsFor(const PreprocessorOptions &PPOpts) {
   Settings Set;
   Set.CacheDir = PPOpts.NativeCacheDir;
-  Set.PassThrough = PPOpts.NativeSourcePassThrough;
-  Set.DiagnosticOptions = PPOpts.NativeSourceDiagnosticOptions;
-  Set.Jobs = PPOpts.NativeJobs;
-  Set.Verbose = PPOpts.NativeSourceVerbose;
   return Set;
 }
 

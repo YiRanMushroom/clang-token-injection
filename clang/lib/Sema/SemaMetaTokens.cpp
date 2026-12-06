@@ -79,15 +79,11 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       return true;
     case 11:
     case 12:
-    case 16:
       Shapes.assign({S::Sequence});
       return true;
     case 14: // s, kind, message pieces...
       Shapes.assign({S::Sequence, S::Integer, S::Any});
       Variadic = true;
-      return true;
-    case 15: // T, encoding
-      Shapes.assign({S::Info, S::Info});
       return true;
     default:
       return false;
@@ -102,24 +98,10 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       return false;
     Shapes.assign({Op == 3 ? S::Integer : S::Sequence});
     return true;
-  // Native metafunctions (MetaNative.cpp).
-  case Builtin::BI__builtin_ti_native:
-    if (Op == 0) // fn, s
-      Shapes.assign({S::Info, S::Sequence});
-    else if (Op == 1) // the name as pointer and length
-      Shapes.assign({S::Any, S::Integer});
-    else
-      return false;
-    return true;
   case Builtin::BI__builtin_ti_edit_query:
     if (Op != 0)
       return false;
     Shapes.assign({S::Info}); // is_open (r)
-    return true;
-  case Builtin::BI__builtin_ti_native_query:
-    if (Op != 0)
-      return false;
-    Shapes.assign({S::Info});
     return true;
   case Builtin::BI__builtin_ti_inject:
     if (Op < 0 || Op > 3)

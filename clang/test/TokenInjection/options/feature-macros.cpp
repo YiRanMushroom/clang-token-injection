@@ -13,8 +13,6 @@
 
 // Every other option implies -ftoken-injection.
 // RUN: %clang_cc1 -std=c++26 -fproc-macro -E -dM %s -o - | FileCheck --check-prefix=TI %s
-// RUN: %clang_cc1 -std=c++26 -fnative-call -E -dM %s -o - | FileCheck --check-prefix=TI %s
-// RUN: %clang_cc1 -std=c++26 -fnative-macro-lib=libfoo.so -E -dM %s -o - | FileCheck --check-prefix=TI %s
 // RUN: %clang_cc1 -std=c++26 -fti-test-hooks -E -dM %s -o - | FileCheck --check-prefix=TI %s
 // RUN: %clang_cc1 -std=c++26 -ftoken-reflections -E -dM %s -o - | FileCheck --check-prefixes=TI,TR %s
 // TR-DAG: #define __cpp_impl_token_reflections 202611L

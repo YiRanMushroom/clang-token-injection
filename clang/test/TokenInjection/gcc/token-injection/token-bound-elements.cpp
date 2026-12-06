@@ -20,8 +20,7 @@ static_assert (is_entity_token (s[1]) && !is_value_token (s[1]));
 static_assert (entity_of (s[1]) == std::meta::reflect_constant (42));
 static_assert (entity_of (s[2]) == std::meta::reflect_constant (2.5));
 static_assert (extract<double> (entity_of (s[2])) == 2.5);
-// Value tokens come only from wire_token and the native interface (see
-// wire-compile-time.C); none of these is one.
+// None of these is a value token.
 static_assert (!is_entity_token (s[3]) && !is_value_token (s[3]));
 static_assert (entity_of (s[4]) == ^^k);
 

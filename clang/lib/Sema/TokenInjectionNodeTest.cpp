@@ -40,7 +40,6 @@
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/Sema.h"
-#include "clang/Sema/SemaNativeMacro.h"
 
 using namespace clang;
 

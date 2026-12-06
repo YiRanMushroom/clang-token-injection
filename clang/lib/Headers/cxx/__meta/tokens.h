@@ -9,9 +9,9 @@
  * Token sequences of token injection (P4380R1 plus extensions,
  * clang/docs/TokenInjection.rst), with -ftoken-injection: token_sequence,
  * token, token_kind, punctuator, id, str_lit, tokenize, display_string_of,
- * source_text_of, native_call, native_result, require_native_library,
- * the token queries, list_builder, and what the compiler calls for a token
- * sequence literal ^^{ ... } (__tokens_literal, __interp and friends).
+ * source_text_of, the token queries, list_builder, and what the compiler
+ * calls for a token sequence literal ^^{ ... } (__tokens_literal, __interp
+ * and friends).
  *
  * The compiler knows a token sequence as a reflection of a kind of its own
  * (ReflectionKind::TokenSequence); token_sequence and token are classes
@@ -468,55 +468,6 @@ consteval __token_text source_text_of(const token_sequence &__s) {
 }
 
 //===--------------------------------------------------------------------===//
-// Native metafunctions (-fnative-call, -fnative-macro-lib=, -fnative-macro-
-// path=): run-time code in a shared library that the compiler loads and
-// calls at compile time. The library side is <gtl/native.h>.
-//===--------------------------------------------------------------------===//
-
-/// What a native function returns: ok and the text of the tokens, or not ok
-/// and a message. The text is NUL-terminated and owned by the library; the
-/// compiler copies it before anything else is called.
-struct native_result {
-  bool ok;
-  const char *text;
-};
-
-/// The tokens of the text that the native function __fn, declared
-/// std::meta::native_result __fn(const char *) and defined in a library given
-/// with -fnative-macro-lib=, returns for source_text_of(__args); __args has
-/// to be one piece of source text. The text is lexed without preprocessing.
-/// If the function returns ok == false, std::meta::exception is thrown with
-/// its text as the message (from() is __fn).
-///
-/// A function declared with the structured interface of
-/// gtl/native.h, tin_result __fn(const tin_api *, tin_seq,
-/// tin_seq *), gets __args (any tokens, interpolated entities included) as a
-/// handle and asks the compiler through the table of C functions; the
-/// sequence it builds is the result.
-consteval token_sequence native_call(info __fn, token_sequence __args) {
-  if (__builtin_ti_native_query(0, __fn) != 2)
-    (void)source_text_of(__args);
-  return token_sequence(__token_tag(),
-                        __builtin_ti_native(0, __fn, __args.__info()));
-}
-
-/// Load the native macro library __name now and record the requirement.
-/// __name is a name (lib__name.so on ELF, __name.dll on Windows), searched in
-/// the directories of -fnative-macro-path=, or a path: an absolute one is used
-/// as given, a relative one (containing '/') is resolved like #include "...",
-/// in the directory of the current file, then in the directories of
-/// -fnative-macro-path= (a path is recorded as the absolute path of the file
-/// found). The requirement is recorded: in a module interface
-/// (or partition, or header unit) and in a PCH it is written to the module
-/// file, and every translation unit that imports it loads the library too,
-/// searching -fnative-macro-path= and the directory of the module file.
-/// Evaluated like native_call (once, not speculatively); meant for a
-/// consteval block.
-consteval void require_native_library(__token_text __name) {
-  (void)__builtin_ti_native(1, __name.data(), __name.size());
-}
-
-//===--------------------------------------------------------------------===//
 // Diagnostics at tokens
 //===--------------------------------------------------------------------===//
 
@@ -596,7 +547,7 @@ consteval __token_text symbol_of(punctuator __p) {
 
 /// Whether __t is an entity token (made by interpolating a reflection, \(r);
 /// interpolating a constant reflection, \(reflect_constant(42)), gives one
-/// too) or a value token (made by the native interface).
+/// too) or a value token.
 consteval bool is_entity_token(token __t) {
   return __builtin_ti_token_query(4, __t.__info());
 }

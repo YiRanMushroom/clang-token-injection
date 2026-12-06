@@ -14,7 +14,7 @@ their injection) with further extensions: raw-token macros ``name!(...)``,
 decorators ``@d`` that edit the declaration they are applied to while it is
 still open, open-entity edits (``std::meta::remove``, ``add_base``,
 ``set_body``, ``set_initializer``), deferred class completion, token
-reflections and native metafunctions.
+reflections.
 
 None of it is part of any C++ standard. Everything is off by default.
 
@@ -45,9 +45,8 @@ Options
   Splicing reflections of constructors and destructors in calls. Implies
   ``-freflection`` only.
 
-``-fnative-call``, ``-fnative-macro-lib=<path>``
-  Native metafunctions (``std::meta::native_call``) and the libraries that
-  provide them. ``-fnative-macro-lib=`` implies ``-fnative-call``.
+Native compile-time code: being reimplemented after recon/spec/behavior.md
+chapter 4.
 
 Every option except ``-fsplice-ctor-dtor`` implies ``-ftoken-injection``. All
 of them require ``-std=c++26`` or later. The spellings and feature-test macros

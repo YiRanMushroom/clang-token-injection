@@ -1058,11 +1058,6 @@ private:
   /// The RISC-V intrinsic pragma(including RVV, SiFive and Andes).
   SmallVector<bool, 3> RISCVVecIntrinsicPragma;
 
-  /// Token injection: the native macro libraries required by the AST files
-  /// read since the last UpdateSema(), with the file that requires each.
-  SmallVector<std::pair<ModuleFile *, std::string>, 2>
-      PendingNativeMacroLibraries;
-
 private:
   struct ImportedSubmodule {
     serialization::SubmoduleID ID;

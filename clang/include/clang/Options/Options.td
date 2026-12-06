@@ -4254,49 +4254,18 @@ defm splice_ctor_dtor : BoolFOption<"splice-ctor-dtor",
   PosFlag<SetTrue, [], [], "Allow reflections of constructors and destructors "
           "to be spliced in calls (implies -freflection)">,
   NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
-defm native_call : BoolFOption<"native-call",
-  LangOpts<"NativeCall">, DefaultFalse,
-  PosFlag<SetTrue, [], [], "Enable experimental std::meta::native_call "
-          "(implies -ftoken-injection)">,
-  NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
 def fnative_macro_lib_EQ : Joined<["-"], "fnative-macro-lib=">, Group<f_Group>,
   MetaVarName<"<path>">,
-  HelpText<"Load a library of native metafunctions for std::meta::native_call "
-           "(implies -fnative-call)">,
+  HelpText<"The built code of the native modules (token injection, "
+           "chapter 4)">,
   MarshallingInfoStringVector<LangOpts<"NativeMacroLibs">>,
   ShouldParseIf<cplusplus.KeyPath>;
-def fnative_macro_path_EQ : Joined<["-"], "fnative-macro-path=">,
-  Group<f_Group>, MetaVarName<"<dir>">,
-  HelpText<"Search <dir> for the native macro libraries that "
-           "std::meta::require_native_library and imported modules name "
-           "(implies -fnative-call)">,
-  MarshallingInfoStringVector<PreprocessorOpts<"NativeMacroPaths">>;
-def fnative_source_EQ : Joined<["-"], "fnative-source=">, Group<f_Group>,
-  MetaVarName<"<file>">,
-  HelpText<"Compile <file> with this compiler into the native library of this "
-           "translation unit (built at the first std::meta::native_call, "
-           "cached; implies -fnative-call)">,
-  MarshallingInfoStringVector<PreprocessorOpts<"NativeSources">>;
-def fnative_source_options_EQ : Joined<["-"], "fnative-source-options=">,
-  Group<f_Group>, MetaVarName<"<options>">,
-  HelpText<"Options for compiling and linking the files of -fnative-source=">,
-  MarshallingInfoStringVector<PreprocessorOpts<"NativeSourceOptions">>;
 def fnative_cache_EQ : Joined<["-"], "fnative-cache=">, Group<f_Group>,
   MetaVarName<"<dir>">,
-  HelpText<"The cache of native objects and libraries built from "
-           "-fnative-source= (default: $XDG_CACHE_HOME/gtl-native, "
+  HelpText<"The cache of native objects and libraries "
+           "(default: $XDG_CACHE_HOME/gtl-native, "
            "~/.cache/gtl-native, %LOCALAPPDATA%\\gtl-native)">,
   MarshallingInfoString<PreprocessorOpts<"NativeCacheDir">>;
-def fnative_jobs_EQ : Joined<["-"], "fnative-jobs=">, Group<f_Group>,
-  MetaVarName<"<n>">,
-  HelpText<"Compile at most <n> files of -fnative-source= at once (default: "
-           "the number of processors)">,
-  MarshallingInfoInt<PreprocessorOpts<"NativeJobs">>;
-def fnative_source_verbose : Flag<["-"], "fnative-source-verbose">,
-  Group<f_Group>,
-  HelpText<"Report how the files of -fnative-source= are built or found in "
-           "the cache">,
-  MarshallingInfoFlag<PreprocessorOpts<"NativeSourceVerbose">>;
 def fdump_lang_injection_EQ : Joined<["-"], "fdump-lang-injection=">,
   Group<f_Group>, MetaVarName<"<file>">,
   HelpText<"Write the expansion log of token injection (macro expansions, "
@@ -4318,18 +4287,6 @@ def fdump_lang_class_final : Flag<["-"], "fdump-lang-class-final">,
   Group<f_Group>,
   HelpText<"Write the final definitions of the classes that metaprogramming "
            "changed to <output>.class-final">;
-// The options of the driver's command line passed on to the native compiles
-// of -fnative-source= (the driver adds them; cc1 only).
-def fnative_source_arg_EQ : Joined<["-"], "fnative-source-arg=">,
-  Visibility<[CC1Option]>,
-  HelpText<"An option of the driver's command line for native compiles and "
-           "links (part of the cache keys)">,
-  MarshallingInfoStringVector<PreprocessorOpts<"NativeSourcePassThrough">>;
-def fnative_source_diag_arg_EQ : Joined<["-"], "fnative-source-diag-arg=">,
-  Visibility<[CC1Option]>,
-  HelpText<"A diagnostic format option of the driver's command line for "
-           "native compiles (not part of the cache keys)">,
-  MarshallingInfoStringVector<PreprocessorOpts<"NativeSourceDiagnosticOptions">>;
 def fti_test_hooks : Flag<["-"], "fti-test-hooks">,
   Visibility<[CC1Option]>,
   HelpText<"Enable test-only token injection hooks (implies -ftoken-injection)">,

@@ -219,38 +219,10 @@ def note_ti_tokrefl_delegation_target : Note<
 def err_ti_splice_token_reflection : Error<
   "cannot splice a reflection of a %select{function body|class definition}0">;
 
-// Native macro libraries (the texts of the GCC implementation).
-def err_native_library_load : Error<
-  "cannot load native macro library: %0">;
-// %2: a library name (%1 = its file name) or a path (REF-I12).
-def err_native_library_not_found : Error<
-  "native macro library '%0'%select{ ('%1')|}2 not found">;
-def note_native_library_searched : Note<"searched: %0">;
-def note_native_library_no_dirs : Note<
-  "no directory was searched; use '-fnative-macro-path='">;
-def err_native_library_bad_name : Error<
-  "'std::meta::require_native_library': '%0' is not a library name or path (a "
-  "name like 'mymacros', which is looked up as '%1', or a path containing "
-  "'/')">;
-def err_native_no_library : Error<
-  "%0: no native macro library is loaded; use '-fnative-macro-lib=' or "
-  "'std::meta::require_native_library'">;
-def err_native_symbol_not_found : Error<
-  "%0: %1 (symbol '%2') is not defined in %select{the native macro libraries "
-  "required by 'std::meta::require_native_library' or imported modules|"
-  "a library given with '-fnative-macro-lib=' (%4)|"
-  "the library built from '-fnative-source=' (%5)|"
-  "the library built from '-fnative-source=' (%5) or a library given with "
-  "'-fnative-macro-lib=' (%4)}3">;
-def err_native_library_module_not_found : Error<
-  "module '%0' requires the native macro library '%1'%select{ ('%2')|}3, which "
-  "was not found">;
-def note_native_library_required_by : Note<
-  "the library is required by module '%0'">;
-// Native code built from source (NAT-SOURCE; the texts of the GCC
+// Native code built from source (NativeBuildCache; the texts of the GCC
 // implementation).
 def err_native_source_no_driver : Error<
-  "cannot build the files of '-fnative-source=': the compiler's own "
+  "cannot build native sources: the compiler's own "
   "executable is not known">;
 def err_native_source_read : Error<
   "cannot read the native source '%0': %1">;
@@ -260,7 +232,7 @@ def err_native_source_run : Error<
 def err_native_source_compile : Error<
   "the native source '%0' does not compile">;
 def err_native_source_link : Error<
-  "the native library of '-fnative-source=' does not link">;
+  "the native library does not link">;
 def note_native_source_output : Note<
   "the native %select{compiler|linker}0 said: %1">;
 def err_native_source_store : Error<
@@ -272,20 +244,6 @@ def remark_native_source : Remark<
   "native %select{source|library}0 '%1': %select{found in the cache|"
   "compiling: %3|linking|built by another compiler}2">,
   InGroup<DiagGroup<"native-source">>, DefaultRemark, ShowInSystemHeader;
-// std::meta::native_call (NAT-CALL; the texts of the GCC implementation).
-def err_native_call_disabled : Error<
-  "'std::meta::native_call' is only available with '-fnative-call' or "
-  "'-fnative-macro-lib='">;
-def err_native_call_not_function : Error<
-  "'native_call': '%0' is not a function">;
-def err_native_call_signature : Error<
-  "'native_call': '%0' does not have the signature "
-  "'std::meta::native_result(const char*)' or "
-  "'tin_result(const tin_api*, tin_seq, tin_seq*)'">;
-def err_native_call_invalid_handle : Error<
-  "'native_call': %0 used an invalid handle: %1">;
-def err_native_call_bad_result : Error<
-  "'native_call': %0 returned %1, which is not a valid token sequence handle">;
 
 // Raw-token macro calls name!(...) (T2-CALL; the texts of the GCC
 // implementation).
