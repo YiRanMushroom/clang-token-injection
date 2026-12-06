@@ -157,7 +157,13 @@ public:
   /// \name Decorators on the tokens of a declaration (spec 13.2)
   ///@{
   /// The kinds of operation the parser acts on itself.
-  enum : int { KeepKind = 0, ReplaceKind = 10, DiscardKind = 11, ThenKind = 12 };
+  enum : int {
+    KeepKind = 0,
+    DefineOutsideKind = 3,
+    ReplaceKind = 10,
+    DiscardKind = 11,
+    ThenKind = 12
+  };
   /// Whether the decorator \p Callable (a name of a function or of an
   /// overload set) takes a token sequence: it runs before the declaration
   /// is parsed.
@@ -473,6 +479,9 @@ private:
     const CXXRecordDecl *Class;
     const Decl *Metafn;
     SourceLocation Loc;
+    /// Attached by the decorator of a member of the class (its work does not
+    /// go over to a replacement of the class, spec 11.2).
+    bool FromMember = false;
   };
 
   /// Calls \p Callable (a decorator, or a metafunction for \p M) on the
@@ -512,6 +521,12 @@ private:
   /// \p AtEnd.
   void queueFinal(Decl *D, ArrayRef<Operation> Ops, bool AtEnd,
                   bool Specialization = false);
+  /// Removes what waits for the final entities of the members of the class
+  /// \p RD (and of their members), spec 11.2.
+  void dropMemberFinals(const CXXRecordDecl *RD);
+  /// Whether discard() may take the entity \p Entity of \p D away (spec 11.5);
+  /// an error at \p Site otherwise.
+  bool checkDiscard(Decl *D, Decl *Entity, SourceLocation Site);
   /// Runs what waits for the final entity of \p F.D (GCC
   /// cp_metaclass_run_thens).
   void runFinal(const Final &F);

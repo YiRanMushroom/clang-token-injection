@@ -237,9 +237,10 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R,
       runDecorators(D, decoratedEntity(D), Items, Ctx, Before);
     return;
   }
-  // The first declaration of a replacement: its own decorators, then those
-  // of the original that had not run, after what it inherits.
-  Items.append(R->Rest.begin(), R->Rest.end());
+  // The first declaration of a replacement: after what it inherits, the
+  // decorators of the original that had not run, then its own (spec 11.2:
+  // @a @b @c D, b replacing D by @x D2, is @c @x D2).
+  Items.insert(Items.begin(), R->Rest.begin(), R->Rest.end());
   llvm::SaveAndRestore Depth(ReplaceDepth, R->Depth);
   SmallVector<Operation, 4> Inherited(R->Inherited.begin(),
                                       R->Inherited.end());
@@ -410,10 +411,8 @@ bool SemaDecorator::replace(Decl *D, Decl *Entity, const Operation &Op,
     }
   }
   auto *Old = cast<NamedDecl>(Entity);
-  // Not yet: a member of a class, a declaration at block scope, a
-  // specialization (T4-REPLACE slices (b) and (c)).
-  if (Ctx.Specialization || Ctx.Instantiating ||
-      !D->getDeclContext()->getRedeclContext()->isFileContext()) {
+  // Not yet: a specialization (T4-REPLACE slice (c)).
+  if (Ctx.Specialization || Ctx.Instantiating) {
     S.Diag(Op.Site, diag::err_ti_decorator_action_unsupported)
         << actionName(Replace);
     return false;
@@ -452,9 +451,14 @@ bool SemaDecorator::replace(Decl *D, Decl *Entity, const Operation &Op,
     RD = CT->getTemplatedDecl();
   if (RD) {
     const CXXRecordDecl *Key = RD->getCanonicalDecl();
+    // What came from the members of the old class goes with them (spec
+    // 11.2).
+    dropMemberFinals(RD);
     llvm::erase_if(Completing, [&](const Hook &H) {
       if (H.Class->getCanonicalDecl() != Key)
         return false;
+      if (H.FromMember)
+        return true;
       Operation Hooked;
       Hooked.Kind = OnClassCompleting;
       Hooked.Metafn = H.Metafn;
@@ -507,10 +511,10 @@ bool SemaDecorator::isReplaced(const Decl *D) const {
   });
 }
 
-/// The kind of entity 'replace' must keep (a fixed list, milestones-r1
-/// Part 33): a class or class template, a function or function template (a
-/// member function: static or not), a non-static data member, a variable
-/// or variable template, an alias or alias template; -1 for anything else.
+/// The kind of entity replace must keep (spec 11.1): a class or class
+/// template, a function or function template, a variable, data member or
+/// variable template (a member may change from static to non-static or
+/// back, spec 11.4), an alias or alias template; -1 for anything else.
 static int replaceKind(const Decl *D) {
   if (const auto *TD = dyn_cast<TemplateDecl>(D))
     D = TD->getTemplatedDecl();
@@ -518,16 +522,12 @@ static int replaceKind(const Decl *D) {
     return -1;
   if (isa<RecordDecl>(D))
     return 0;
-  if (const auto *MD = dyn_cast<CXXMethodDecl>(D))
-    return MD->isStatic() ? 1 : 2;
   if (isa<FunctionDecl>(D))
     return 1;
-  if (isa<FieldDecl>(D))
-    return 3;
-  if (isa<VarDecl>(D))
-    return 4;
+  if (isa<FieldDecl, VarDecl>(D))
+    return 2;
   if (isa<TypedefNameDecl>(D))
-    return 5;
+    return 3;
   return -1;
 }
 
@@ -1284,13 +1284,20 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
       S.Diag(Op.Site, diag::err_ti_on_class_completing_misplaced);
       return false;
     }
-    Completing.push_back({C, Op.Metafn, Op.Site});
+    Completing.push_back({C, Op.Metafn, Op.Site, /*FromMember=*/C != RD});
     return true;
   }
   case OnDerived:
     return attachOnDerived(Entity, Op.Metafn, Op.Site);
+  case Discard:
+    // Spec 11.5: only the entity's own decorator; the entity is processed
+    // completely first, then hidden (runFinal).
+    if (M != Mode::Decorator || !checkDiscard(D, Entity, Op.Site))
+      return false;
+    Later.push_back(Op);
+    return true;
   default:
-    // Replace from a hook of the work queue, and discard (T4-DISCARD).
+    // Replace from a hook of the work queue.
     S.Diag(Op.Site, diag::err_ti_decorator_action_unsupported)
         << actionName(Op.Kind);
     return false;
@@ -1424,9 +1431,12 @@ void SemaDecorator::runFinal(const Final &F) {
   // after them), then the define_outside of all of them, in order.
   SmallVector<std::pair<const Decl *, SourceLocation>, 4> Queue;
   SmallVector<Operation, 2> Outside;
+  std::optional<SourceLocation> Discarded;
   for (const Operation &Op : F.Ops) {
     if (Op.Kind == OnFinalize)
       Queue.push_back({Op.Metafn, Op.Site});
+    else if (Op.Kind == Discard)
+      Discarded = Op.Site;
     else
       Outside.push_back(Op);
   }
@@ -1481,6 +1491,71 @@ void SemaDecorator::runFinal(const Final &F) {
       NS = D->getDeclContext()->getEnclosingNamespaceContext();
     parseOutside(Op.Tokens, NS, Op.Site);
   }
+  // discard(): hidden from name lookup, after everything else (spec 11.5).
+  if (Discarded && !Entity->isInvalidDecl())
+    S.OpenEntity().discardEntity(Entity, /*Replaced=*/false, *Discarded);
+}
+
+void SemaDecorator::dropMemberFinals(const CXXRecordDecl *RD) {
+  auto InClass = [&](const Decl *D) {
+    for (const DeclContext *DC = D->getDeclContext(); DC; DC = DC->getParent())
+      if (const auto *C = dyn_cast<CXXRecordDecl>(DC);
+          C && C->getCanonicalDecl() == RD->getCanonicalDecl())
+        return true;
+    return false;
+  };
+  for (unsigned I = 0; I != Finals.size();) {
+    if (!InClass(Finals[I].D)) {
+      ++I;
+      continue;
+    }
+    Finals.erase(Finals.begin() + I);
+    for (unsigned &H : HoldAt)
+      if (H > I)
+        --H;
+  }
+}
+
+bool SemaDecorator::checkDiscard(Decl *D, Decl *Entity, SourceLocation Site) {
+  // What taking away would change the class or leave a hole (spec 11.5).
+  int Why = -1;
+  const Decl *Pattern = Entity;
+  if (const auto *TD = dyn_cast<TemplateDecl>(Entity))
+    Pattern = TD->getTemplatedDecl();
+  if (isa<FieldDecl>(Pattern))
+    Why = 0;
+  else if (const auto *MD = dyn_cast<CXXMethodDecl>(Pattern); MD && MD->isVirtual())
+    Why = 1;
+  else if (const auto *RD = dyn_cast<RecordDecl>(Pattern);
+           RD && RD->isAnonymousStructOrUnion())
+    Why = 2;
+  else if (isa<NamespaceDecl>(Pattern))
+    Why = 3;
+  else if (isa<ClassTemplateSpecializationDecl>(Pattern) ||
+           (isa<FunctionDecl>(Pattern) &&
+            cast<FunctionDecl>(Pattern)->getTemplateSpecializationKind() !=
+                TSK_Undeclared) ||
+           (isa<VarDecl>(Pattern) &&
+            cast<VarDecl>(Pattern)->getTemplateSpecializationKind() !=
+                TSK_Undeclared))
+    Why = 4;
+  if (Why >= 0) {
+    S.Diag(Site, diag::err_ti_discard_not_allowed) << Why;
+    return false;
+  }
+  // Only at the first declaration, like replace (spec 11.3).
+  for (Decl *X : {D, Entity})
+    for (Decl *Prev = X->getPreviousDecl(); Prev;
+         Prev = Prev->getPreviousDecl()) {
+      if (Prev->isImplicit())
+        continue;
+      S.Diag(Site, diag::err_ti_discard_redeclaration)
+          << cast<NamedDecl>(Entity);
+      S.Diag(Prev->getLocation(), diag::note_ti_replace_earlier)
+          << cast<NamedDecl>(Entity);
+      return false;
+    }
+  return true;
 }
 
 void SemaDecorator::applyMetaFunction(Decl *D, const FunctionDecl *Fn,
