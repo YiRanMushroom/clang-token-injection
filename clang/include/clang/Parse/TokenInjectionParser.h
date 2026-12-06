@@ -657,6 +657,13 @@ public:
   /// production from the new current token. Otherwise the result is false and
   /// nothing has been consumed. Inactive (one test) unless a feature that
   /// splices is enabled, so the sites need no guard.
+  /// Spec 3.7, where a member-declaration of a class template starts: if it
+  /// contains a macro call or a '(consteval { })' block, it and the rest of
+  /// the class body wait for the instantiation, as a consteval block that
+  /// injects their tokens (\p AS: the access in effect). True if so: the
+  /// current token is then the first of that block.
+  bool waitRestOfClass(AccessSpecifier AS);
+
   bool trySpliceMacroCall(MacroCallSite Site) {
     return SpliceSitesActive &&
            P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope,
