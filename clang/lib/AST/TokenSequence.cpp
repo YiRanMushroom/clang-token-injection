@@ -53,6 +53,25 @@ const TokenSequence *TokenSequence::create(const ASTContext &C,
                                            ArrayRef<Token> Toks) {
   if (Toks.empty())
     return createEmpty(C);
+  // A literal token of a macro read from a precompiled preamble or module
+  // has no literal data (ASTReader::ReadToken): give it its spelling, which
+  // equality and printing read.
+  SmallVector<Token, 0> Fixed;
+  for (unsigned I = 0, N = Toks.size(); I != N; ++I) {
+    const Token &T = Toks[I];
+    if (!T.isLiteral() || T.getLiteralData() || T.getLocation().isInvalid())
+      continue;
+    if (Fixed.empty())
+      Fixed.assign(Toks.begin(), Toks.end());
+    const SourceManager &SM = C.getSourceManager();
+    bool Invalid = false;
+    const char *Data =
+        SM.getCharacterData(SM.getSpellingLoc(T.getLocation()), &Invalid);
+    if (!Invalid)
+      Fixed[I].setLiteralData(Data);
+  }
+  if (!Fixed.empty())
+    Toks = Fixed;
   return new (C)
       TokenSequence(makeBuffer(C, Toks, {}, Toks.size()), Toks.size());
 }

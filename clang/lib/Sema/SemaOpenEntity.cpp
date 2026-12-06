@@ -991,7 +991,9 @@ bool SemaOpenEntity::rejectLimitedAdditions(CXXRecordDecl *RD, OpenClass &OC,
     if (D->isImplicit() && isa<FieldDecl, IndirectFieldDecl, UsingShadowDecl>(D))
       Rejected.push_back(D);
   for (Decl *D : Rejected) {
-    D->setInvalidDecl();
+    auto *TD = dyn_cast<TagDecl>(D);
+    if (!TD || !TD->isCompleteDefinition())
+      D->setInvalidDecl();
     removeFromClass(RD, &OC, D);
   }
   return true;
@@ -1031,7 +1033,11 @@ void SemaOpenEntity::checkCompleteClassAddition() {
                                  CXXMethodDecl>(D))
         Rejected.push_back(D);
     for (Decl *D : Rejected) {
-      D->setInvalidDecl();
+      // A complete class (an anonymous union) is not marked invalid: it is
+      // complete; removing it is enough.
+      auto *TD = dyn_cast<TagDecl>(D);
+      if (!TD || !TD->isCompleteDefinition())
+        D->setInvalidDecl();
       removeFromClass(RD, /*OC=*/nullptr, D);
     }
   }

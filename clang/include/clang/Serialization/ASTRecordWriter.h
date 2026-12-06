@@ -24,6 +24,7 @@
 namespace clang {
 
 class OpenACCClause;
+class TokenSequence;
 class TypeLoc;
 
 /// An object for streaming information to a record.
@@ -141,6 +142,10 @@ public:
   void writeSpliceSpecifierRef(const SpliceSpecifier *Splice) {
     AddSpliceSpecifier(Splice);
   }
+
+  /// Emits a token sequence (token injection): each token, bound tokens with
+  /// their type and constant.
+  void writeTokenSequenceRef(const TokenSequence *TS);
 
   void writeAttr(const Attr *A) { AddAttr(A); }
 
