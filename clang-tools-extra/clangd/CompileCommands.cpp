@@ -369,8 +369,13 @@ void CommandMangler::operator()(tooling::CompileCommand &Command,
   // unless asked for (--native-calls).
   if (!NativeCalls.empty() && !HasPrefix("-fnative-calls=") &&
       (HasPrefix("-fnative-macro-lib=") || HasPrefix("-fnative-module-file=")))
+  {
     ToAppend.insert(ToAppend.end(),
                     {"-fnative-calls=" + NativeCalls, "-Rnative-calls"});
+    if (NativeCallsByDefault && NativeCalls == "isolated")
+      ToAppend.insert(ToAppend.end(),
+                      {"-Xclang", "-fnative-helper-optional"});
+  }
 
   // Don't set `-isysroot` if it is already set or if `--sysroot` is set.
   // `--sysroot` is a superset of the `-isysroot` argument.

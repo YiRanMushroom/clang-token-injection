@@ -562,8 +562,10 @@ void ClangdLSPServer::onInitialize(const InitializeParams &Params,
       getSystemIncludeExtractor(llvm::ArrayRef(Opts.QueryDriverGlobs));
   if (Opts.ResourceDir)
     Mangler.ResourceDir = *Opts.ResourceDir;
-  if (Opts.NativeCalls)
+  if (Opts.NativeCalls) {
     Mangler.NativeCalls = *Opts.NativeCalls;
+    Mangler.NativeCallsByDefault = false;
+  }
   CDB.emplace(BaseCDB.get(), Params.initializationOptions.fallbackFlags,
               std::move(Mangler));
 

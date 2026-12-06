@@ -969,7 +969,8 @@ clangd accepts flags on the commandline, and in the CLANGD_FLAGS environment var
   }
   if (!ResourceDir.empty())
     Opts.ResourceDir = ResourceDir;
-  Opts.NativeCalls = NativeCalls;
+  if (NativeCalls.getNumOccurrences())
+    Opts.NativeCalls = NativeCalls;
   Opts.StrongWorkspaceMode = StrongWorkspaceMode;
   Opts.BuildDynamicSymbolIndex = true;
 #if CLANGD_ENABLE_REMOTE
