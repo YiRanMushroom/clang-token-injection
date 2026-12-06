@@ -11,17 +11,12 @@ Reflection/library/p2996-ex-named-tuple.cpp
 Reflection/library/p2996-ex-struct-to-tuple.cpp
 Reflection/library/template-arguments.cpp
 Reflection/predicates/has-definition-stdlib.cpp
-TokenInjection/gcc/decorators/decorator-macro-attr-layout.cpp
-TokenInjection/gcc/decorators/decorator-macro-attr-opt.cpp
 TokenInjection/gcc/decorators/neg-flag-off.cpp
 TokenInjection/gcc/decorators/open-entity-class.cpp
 TokenInjection/gcc/decorators/tokens-at.cpp
 TokenInjection/gcc/token-injection/concat-plus.cpp
-TokenInjection/gcc/token-injection/dollar-paper-forms.cpp
 TokenInjection/gcc/token-injection/equality-basic.cpp
 TokenInjection/gcc/token-injection/flag-implies-reflection.cpp
-TokenInjection/gcc/token-injection/immediate-class-scope.cpp
-TokenInjection/gcc/token-injection/immediate-namespace-scope.cpp
 TokenInjection/gcc/token-injection/inject-info-entity-not-keyword.cpp
 TokenInjection/gcc/token-injection/inject-queue-namespace-scope.cpp
 TokenInjection/gcc/token-injection/interp-id-invalid.cpp
