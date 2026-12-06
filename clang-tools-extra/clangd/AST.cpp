@@ -8,6 +8,7 @@
 
 #include "AST.h"
 
+#include "ParsedAST.h"
 #include "SourceCode.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ASTTypeTraits.h"
@@ -28,6 +29,8 @@
 #include "clang/Basic/SourceManager.h"
 #include "clang/Basic/Specifiers.h"
 #include "clang/Sema/HeuristicResolver.h"
+#include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/UnifiedSymbolResolution/USRGeneration.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseSet.h"
@@ -670,6 +673,32 @@ NamedDecl *getOnlyInstantiation(NamedDecl *TemplatedDecl) {
       return getOnlyInstantiationImpl(VTD);
   }
   return nullptr;
+}
+
+const NamedDecl *calledTokenInjectionMacro(ParsedAST &AST,
+                                           SourceLocation NameLoc) {
+  if (!AST.getASTContext().getLangOpts().TokenInjection)
+    return nullptr;
+  return AST.getSema().TokenInjection().getCalledMacro(NameLoc);
+}
+
+const NamedDecl *tokenInjectionMacroTarget(ParsedAST &AST,
+                                           const NamedDecl *Macro) {
+  const SourceManager &SM = AST.getSourceManager();
+  SourceLocation Loc = nameLocation(*Macro, SM);
+  StringRef Name = Macro->getName();
+  if (Loc.isFileID() && SM.getFileEntryRefForID(SM.getFileID(Loc))) {
+    bool Invalid = false;
+    const char *Text = SM.getCharacterData(Loc, &Invalid);
+    if (!Invalid && Name.ends_with("!") &&
+        StringRef(Text).starts_with(Name.drop_back()))
+      return Macro;
+  }
+  if (const auto *FD = dyn_cast<FunctionDecl>(Macro))
+    if (const FunctionDecl *Impl =
+            AST.getSema().TokenInjection().getMacroImplementation(FD))
+      return Impl;
+  return Macro;
 }
 
 std::vector<const Attr *> getAttributes(const DynTypedNode &N) {

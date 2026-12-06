@@ -506,6 +506,7 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   }
   if (!Macro)
     return {};
+  CalledMacros[NameLoc.getRawEncoding()] = Macro;
   FunctionDecl *Impl = getMacroImplementation(Macro);
   // An erroneous implementation has been diagnosed at the declaration.
   if (!Impl)

@@ -187,6 +187,17 @@ NamedDecl *getOnlyInstantiation(NamedDecl *TemplatedDecl);
 /// Return attributes attached directly to a node.
 std::vector<const Attr *> getAttributes(const DynTypedNode &);
 
+class ParsedAST;
+/// The macro (token injection) that the macro call whose name is the token at
+/// \p NameLoc called, if any.
+const NamedDecl *calledTokenInjectionMacro(ParsedAST &AST,
+                                           SourceLocation NameLoc);
+/// Where go-to-definition takes the name of a call of \p Macro: the macro's
+/// declaration as written, or its implementation if the declaration was not
+/// written (a macro declared by '@std::meta::macro').
+const NamedDecl *tokenInjectionMacroTarget(ParsedAST &AST,
+                                           const NamedDecl *Macro);
+
 /// Gets the nested name specifier necessary for spelling \p ND in \p
 /// DestContext, at \p InsertionPoint. It selects the shortest suffix of \p ND
 /// such that it is visible in \p DestContext.
