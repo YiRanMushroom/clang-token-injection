@@ -437,6 +437,11 @@ def err_ti_replace_redeclaration : Error<
 def note_ti_replace_earlier : Note<"earlier declaration of %0">;
 def err_ti_replace_recursion : Error<
   "'replace' replaced %0 more than %1 times in a row">;
+def err_ti_discard_not_allowed : Error<
+  "'discard' cannot take away %select{a non-static data member|a virtual "
+  "function|an anonymous union|a namespace|a specialization}0">;
+def err_ti_discard_redeclaration : Error<
+  "'discard' applies only at the first declaration of %0">;
 def err_ti_replace_kind : Error<
   "the tokens of 'replace' must begin with a declaration of %0 of the same "
   "kind">;
