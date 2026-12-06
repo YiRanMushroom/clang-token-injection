@@ -256,7 +256,7 @@ public:
   /// What the name of the plain call [qualifier] name! that starts at the
   /// current token denotes (SemaTokenInjection::classifyMacroName); the
   /// qualifier, if any, is an annotation already. Nothing is consumed.
-  SemaTokenInjection::MacroNameKind classifyName(VarDecl *&Var);
+  SemaTokenInjection::MacroNameKind classifyName();
 
   /// Parses the call from its name: [qualifier] name ! bracket arguments,
   /// or [qualifier] name ! without a bracket after it (a call without
@@ -266,13 +266,6 @@ public:
   void parseFromName() {
     parseName();
     parseArguments();
-  }
-
-  /// Parses [qualifier] name ! of a token sequence variable; the current
-  /// token becomes the '!'.
-  void parseVariable() {
-    parseName();
-    CallRange = SourceRange(NameLoc, P.Tok.getLocation());
   }
 
   /// A receiver call: the current token is the '.' or '->' after the
@@ -290,14 +283,8 @@ public:
   SemaTokenInjection::MacroExpansion
   evaluate(const SemaTokenInjection::MacroReceiver *Receiver);
 
-  /// The value of the parsed token sequence variable \p Var
-  /// (SemaTokenInjection::ActOnSequenceVariable); null if it is erroneous.
-  const TokenSequence *evaluateVariable(VarDecl *Var);
-
   /// Replaces the tokens from \p Begin through the call by the expansion
-  /// \p Exp (after the receiver tokens and their '.' or '->' if it keeps
-  /// the receiver), or by what an erroneous call (no tokens) leaves at
-  /// \p Site.
+  /// \p Exp, or by what an erroneous call (no tokens) leaves at \p Site.
   void splice(Preprocessor::CurrentTokenMark Begin, MacroCallSite Site,
               const SemaTokenInjection::MacroExpansion &Exp);
 
@@ -388,7 +375,7 @@ struct TokenInjectionParser::StatementCall {
 };
 
 SemaTokenInjection::MacroNameKind
-TokenInjectionParser::MacroCallParser::classifyName(VarDecl *&Var) {
+TokenInjectionParser::MacroCallParser::classifyName() {
   CXXScopeSpec Qual;
   Token NameTok = P.Tok;
   if (P.Tok.is(tok::annot_cxxscope)) {
@@ -398,7 +385,7 @@ TokenInjectionParser::MacroCallParser::classifyName(VarDecl *&Var) {
   }
   return P.Actions.TokenInjection().classifyMacroName(
       P.getCurScope(), Qual, NameTok.getIdentifierInfo(),
-      NameTok.getLocation(), Var);
+      NameTok.getLocation());
 }
 
 void TokenInjectionParser::MacroCallParser::parseName() {
@@ -698,14 +685,6 @@ TokenInjectionParser::MacroCallParser::evaluate(
       CallRange, ParseArguments);
 }
 
-const TokenSequence *
-TokenInjectionParser::MacroCallParser::evaluateVariable(VarDecl *Var) {
-  if (SS.isInvalid() || tooDeep())
-    return nullptr;
-  return P.Actions.TokenInjection().ActOnSequenceVariable(SS, Var, NameLoc,
-                                                          CallRange);
-}
-
 bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
     SourceLocation Start, ExprResult Object,
     SemaTokenInjection::MacroExpansion &Exp) {
@@ -770,13 +749,6 @@ void TokenInjectionParser::MacroCallParser::splice(
   if (Exp.Dependent)
     Value = waitingCall(Site, Exp.IsExpression);
   if (const TokenSequence *Seq = Exp.Tokens) {
-    // obj.name! of a static token_sequence member: the receiver stays as
-    // written in front of the member's tokens, and the whole is parsed
-    // again from the receiver's start like any other expansion (GCC).
-    if (Exp.KeepsReceiver) {
-      Expansion.append(ReceiverTokens.begin(), ReceiverTokens.end());
-      Expansion.append(ReceiverOps.begin(), ReceiverOps.end());
-    }
     // 3.1: what the implementation queued itself comes first.
     if (Exp.Block) {
       sema::EffectJournal &J =
@@ -841,25 +813,17 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
       return false;
   }
 
-  // What the name denotes decides (GCC cp_parser_splice_macro): a token
-  // sequence variable is replaced by its value, a bracket after it stays;
   // name! without a bracket is a call only of a macro. name<args>! is a
   // call (GCC), and so is [: M :]! (T2-SPLICEMAC).
   MacroCallParser Call(*this);
-  VarDecl *Var = nullptr;
   SemaTokenInjection::MacroNameKind Kind =
       Shape->TemplateArgs
           ? SemaTokenInjection::MacroNameKind::RawMacro
-          : Call.classifyName(Var);
+          : Call.classifyName();
   if (Kind == SemaTokenInjection::MacroNameKind::None &&
       closerOf(peekToken(P, Shape->Bang + 1).getKind()) == tok::unknown)
     return false;
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
-  if (Kind == SemaTokenInjection::MacroNameKind::SequenceVariable) {
-    Call.parseVariable();
-    Call.splice(Begin, Site, {Call.evaluateVariable(Var)});
-    return true;
-  }
   Call.parseFromName();
   Call.splice(Begin, Site, Call.evaluate(/*Receiver=*/nullptr));
   return true;
@@ -907,11 +871,9 @@ bool TokenInjectionParser::spliceDecoratorMacro() {
   }
   if (!NameII)
     return false;
-  VarDecl *Var = nullptr;
   if (P.Actions.TokenInjection().classifyMacroName(
           P.getCurScope(), Qual, const_cast<IdentifierInfo *>(NameII),
-          NameLoc,
-          Var) != SemaTokenInjection::MacroNameKind::ExpressionMacro)
+          NameLoc) != SemaTokenInjection::MacroNameKind::ExpressionMacro)
     return false;
   MacroCallParser Call(*this);
   Call.setImplicitBang();

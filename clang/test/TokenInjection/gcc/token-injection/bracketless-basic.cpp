@@ -4,9 +4,7 @@
 // RUN: %t
 // Bracketless macro calls (user decision 2026-12-02): `expr.name!` and
 // `expr->name!` not followed by `(`, `[` or `{` are `expr.name!()` with
-// empty arguments.  If no macro is found and the class of the object has a
-// static constexpr std::meta::token_sequence member `name`, its tokens
-// replace `name !`.  Plain `name!` for a macro function is `name!()`.
+// empty arguments.  Plain `name!` for a macro function is `name!()`.
 #include <meta>
 using seq = std::meta::token_sequence;
 
@@ -17,8 +15,6 @@ struct S {
   const P* pp;
   int arr[3];
   constexpr int get() const { return v; }
-  static constexpr auto getter = ^^{ get() };
-  static constexpr seq field = ^^{ v };
 };
 consteval seq val(seq r, seq) { return ^^{ (\(r)).v }; } consteval val!(this auto&&, ...) = val;
 consteval seq sub(seq r, seq) { return ^^{ (\(r)).p }; } consteval sub!(this auto&&, ...) = sub;
@@ -45,19 +41,16 @@ static_assert(x.val! != 4);
 static_assert(x.v!= 4);
 static_assert(x.v!=4);
 // `x.name! = y`: a bracketless call followed by an assignment.
-constexpr int f() { S s = x; s.val! = 4; s.field! = s.v + 1; int r = s.val!; return r; }
-static_assert(f() == 5);
+constexpr int f() { S s = x; s.val! = 4; int r = s.val!; return r; }
+static_assert(f() == 4);
 
-// Token-sequence members.
-static_assert(x.getter! == 5);		// x.get()
-static_assert(x.field! == 5 and (&x)->field! == 5);
 
 // Plain form and expression macros.
 static_assert(one! + one!(2) == 3);
 static_assert(E{4}.twice! == 8 and x.free_twice! == 10);
 
 // Dependent receivers are deferred.
-template <class T> constexpr int g(T t) { return t.val! + t.getter! + t.field!; }
-static_assert(g(x) == 15);
+template <class T> constexpr int g(T t) { return t.val! + t.val!; }
+static_assert(g(x) == 10);
 
 int main() {}
