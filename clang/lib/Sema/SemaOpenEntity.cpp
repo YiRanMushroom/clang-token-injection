@@ -967,6 +967,36 @@ bool SemaOpenEntity::rejectCompleteClassMember(Decl *D) {
   return false;
 }
 
+bool SemaOpenEntity::rejectLimitedAdditions(CXXRecordDecl *RD, OpenClass &OC,
+                                            Decl *After) {
+  SmallVector<Decl *, 4> New;
+  for (Decl *D = After ? After->getNextDeclInContext()
+                       : (RD->decls_empty() ? nullptr : *RD->decls_begin());
+       D; D = D->getNextDeclInContext())
+    New.push_back(D);
+  SmallVector<Decl *, 4> Rejected;
+  for (Decl *D : New) {
+    if (D->isImplicit())
+      continue;
+    CompleteClassAdditionKind What = classifyCompleteClassAddition(D);
+    if (What == Allowed)
+      continue;
+    SemaRef.Diag(D->getLocation(), diag::err_ti_limited_class_addition)
+        << What << RD;
+    Rejected.push_back(D);
+  }
+  if (Rejected.empty())
+    return false;
+  for (Decl *D : New)
+    if (D->isImplicit() && isa<FieldDecl, IndirectFieldDecl, UsingShadowDecl>(D))
+      Rejected.push_back(D);
+  for (Decl *D : Rejected) {
+    D->setInvalidDecl();
+    removeFromClass(RD, &OC, D);
+  }
+  return true;
+}
+
 void SemaOpenEntity::checkCompleteClassAddition() {
   assert(Addition && "members are being added to a complete class");
   CompleteAddition &A = *Addition;

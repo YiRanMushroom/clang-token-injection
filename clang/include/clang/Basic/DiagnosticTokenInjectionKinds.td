@@ -482,6 +482,12 @@ def err_ti_complete_class_addition : Error<
   "that overrides a virtual function|a constructor|a destructor|"
   "a copy assignment operator|a move assignment operator|"
   "a using-declaration}0 to the complete class %1">;
+def err_ti_limited_class_addition : Error<
+  "cannot add %select{a non-static data member|a virtual function|a function "
+  "that overrides a virtual function|a constructor|a destructor|"
+  "a copy assignment operator|a move assignment operator|"
+  "a using-declaration}0 to %1 from a metafunction applied with "
+  "'queue_meta_function'">;
 def note_ti_complete_class_since : Note<
   "%0 is complete since %select{its definition|it was instantiated}1">;
 def err_ti_complete_class_hides : Error<
