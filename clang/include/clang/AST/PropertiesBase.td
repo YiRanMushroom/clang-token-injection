@@ -151,6 +151,10 @@ def StmtRef : RefPropertyType<"Stmt"> { let ConstWhenWriting = 1; }
 def SpliceSpecifierRef : RefPropertyType<"SpliceSpecifier"> {
   let ConstWhenWriting = 1;
 }
+// A token sequence (token injection).
+def TokenSequenceRef : RefPropertyType<"TokenSequence"> {
+  let ConstWhenWriting = 1;
+}
   def ExprRef : SubclassPropertyType<"Expr", StmtRef>;
 def TemplateArgument : PropertyType;
 def TemplateArgumentKind : EnumPropertyType<"TemplateArgument::ArgKind">;
@@ -694,6 +698,10 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
     let Conditional = [{ reflectionKind == ReflectionKind::DataMemberSpec }];
     let Read = [{ reflection.castAsDataMemberSpec()->getInfo().NoUniqueAddress }];
   }
+  def : Property<"tokenSequence", TokenSequenceRef> {
+    let Conditional = [{ reflectionKind == ReflectionKind::TokenSequence }];
+    let Read = [{ reflection.castAsTokenSequence() }];
+  }
   // The underlying constants of the annotations (P3795R2), as reflections.
   def : Property<"memberSpecAnnotations", Array<APValue>> {
     let Conditional = [{ reflectionKind == ReflectionKind::DataMemberSpec }];
@@ -771,8 +779,7 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
       return APValue(ReflectionValue::makeAnnotation(ReflectedAnnotation::get(
           ctx, *annotationOwner, *annotationBaseIndex, *annotationOrdinal)));
     case ReflectionKind::TokenSequence:
-      // Extension hook (H1): token injection serializes token sequences.
-      break;
+      return APValue(ReflectionValue::makeTokenSequence(*tokenSequence));
     case ReflectionKind::Module:
       // Not stored (ASTWriter.cpp shouldStoreEvaluatedValue).
       break;
@@ -787,7 +794,7 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
               ctx, *baseDescType, static_cast<AccessSpecifier>(*baseDescAccess),
               *baseDescVirtual)));
     }
-    llvm_unreachable("token sequences and modules are not serialized");
+    llvm_unreachable("modules are not serialized");
   }]>;
 }
 

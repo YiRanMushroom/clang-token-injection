@@ -533,15 +533,18 @@ void ASTStmtWriter::VisitCXXMemberSpliceExpr(CXXMemberSpliceExpr *E) {
 // The tokens of a token injection node. Adapted from brevzin/llvm-project,
 // branch compiler-explorer/barry, commit 954c3daea842,
 // clang/lib/Serialization/ASTWriterStmt.cpp:511-537.
-static void writeTokens(ASTRecordWriter &Record, const TokenSequence *TS) {
+void ASTRecordWriter::writeTokenSequenceRef(const TokenSequence *TS) {
+  ASTRecordWriter &Record = *this;
   ArrayRef<Token> Toks = TS->tokens();
   Record.push_back(Toks.size());
   for (const Token &T : Toks) {
     Record.AddSourceLocation(T.getLocation());
-    // FIXME (T6-SEQ): annotation tokens other than interpolation slots are
-    // not serialized yet; they read as tok::unknown.
-    bool Supported =
-        !T.isAnnotation() || CXXTokenSequenceExpr::isInterpolationSlot(T);
+    // Annotation tokens other than interpolation slots and bound tokens
+    // (element tokens: a parsed operand) are not serialized; they read as
+    // tok::unknown.
+    const ConstantExpr *Bound = TokenSequence::getBoundValue(T);
+    bool Supported = !T.isAnnotation() || Bound ||
+                     CXXTokenSequenceExpr::isInterpolationSlot(T);
     Record.push_back(Supported ? T.getKind() : tok::unknown);
     Record.push_back(T.getFlags());
     if (!Supported) {
@@ -549,12 +552,21 @@ static void writeTokens(ASTRecordWriter &Record, const TokenSequence *TS) {
       Record.AddIdentifierRef(nullptr);
     } else if (T.isAnnotation()) {
       Record.AddSourceLocation(T.getAnnotationEndLoc());
+      Record.push_back(Bound != nullptr);
+      if (Bound) {
+        Record.AddTypeRef(Bound->getType());
+        Record.AddAPValue(Bound->getAPValueResult());
+      }
     } else {
       Record.push_back(T.getLength());
       Record.AddIdentifierRef(T.isLiteral() ? nullptr
                                             : T.getIdentifierInfo());
     }
   }
+}
+
+static void writeTokens(ASTRecordWriter &Record, const TokenSequence *TS) {
+  Record.writeTokenSequenceRef(TS);
 }
 
 void ASTStmtWriter::VisitInjectedTokensStmt(InjectedTokensStmt *S) {

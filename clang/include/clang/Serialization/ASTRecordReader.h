@@ -25,6 +25,7 @@
 
 namespace clang {
 class OpenACCClause;
+class TokenSequence;
 class OMPTraitInfo;
 class OMPChildren;
 
@@ -128,6 +129,9 @@ public:
 
   /// Reads a C++26 splice-specifier (ASTRecordWriter::AddSpliceSpecifier).
   SpliceSpecifier *readSpliceSpecifierRef();
+
+  /// Reads a token sequence (ASTRecordWriter::writeTokenSequenceRef).
+  TokenSequence *readTokenSequenceRef();
 
   /// Reads a sub-statement operand during statement reading.
   Stmt *readSubStmt() { return Reader->ReadSubStmt(); }
