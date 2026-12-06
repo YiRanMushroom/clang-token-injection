@@ -320,9 +320,21 @@ NativeBuildCache::NativeBuildCache(DiagnosticsEngine &Diags, Settings Set)
   Root = std::string(R);
 
   // The driver is this compiler's own executable (the -cc1 tool is the
-  // driver binary), never a compiler found on PATH.
+  // driver binary), never a compiler found on PATH. A tool that is not a
+  // clang driver (clangd) uses the clang next to it.
   static int Anchor;
   Driver = llvm::sys::fs::getMainExecutable("clang", &Anchor);
+  StringRef Stem = llvm::sys::path::stem(Driver);
+  if (!Driver.empty() && !Stem.starts_with_insensitive("clang-cl") &&
+      !(Stem.starts_with_insensitive("clang") &&
+        (Stem.size() == 5 || Stem[5] == '+' || Stem[5] == '-'))) {
+    SmallString<256> Sibling(llvm::sys::path::parent_path(Driver));
+    llvm::sys::path::append(Sibling, "clang");
+#ifdef _WIN32
+    Sibling += ".exe";
+#endif
+    Driver = std::string(Sibling);
+  }
 
   // The compiler identity: its version and its binary (path, size, time), so
   // that a rebuilt compiler does not reuse old objects. The driver and the
