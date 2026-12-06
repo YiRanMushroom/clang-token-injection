@@ -1055,6 +1055,10 @@ private:
   /// OpenMP 'requires' directives read from the AST file.
   SmallVector<GlobalDeclID> OpenMPRequiresDecls;
 
+  /// Pairs of a class and the copy constructor of its exception objects
+  /// (Microsoft C++ ABI), read from the AST file.
+  SmallVector<GlobalDeclID> ExceptionCopyConstructors;
+
   /// The RISC-V intrinsic pragma(including RVV, SiFive and Andes).
   SmallVector<bool, 3> RISCVVecIntrinsicPragma;
 

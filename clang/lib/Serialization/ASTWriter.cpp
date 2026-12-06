@@ -5912,6 +5912,13 @@ void ASTWriter::PrepareWritingSpecialDecls(Sema &SemaRef) {
     for (unsigned I = 0, N = SemaRef.VTableUses.size(); I != N; ++I)
       GetDeclRef(SemaRef.VTableUses[I].first);
 
+  // The copy constructors of exception objects (Microsoft C++ ABI).
+  Context.forEachCopyConstructorForExceptionObject(
+      [&](CXXRecordDecl *RD, CXXConstructorDecl *CD) {
+        GetDeclRef(RD);
+        GetDeclRef(CD);
+      });
+
   // Writing all of the UnusedLocalTypedefNameCandidates in a deterministic
   // order.
   SmallVector<const TypedefNameDecl *, 4> UnusedLocalTypedefs;
@@ -6104,6 +6111,27 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
     AddEmittedDeclRefOrZero(CUDASpecialDeclRefs, CudaGetParamDecl);
     AddEmittedDeclRefOrZero(CUDASpecialDeclRefs, CudaLaunchDecl);
     Stream.EmitRecord(CUDA_SPECIAL_DECL_REFS, CUDASpecialDeclRefs);
+  }
+
+  // Write the copy constructors of exception objects (Microsoft C++ ABI),
+  // in the order of the classes' IDs.
+  {
+    SmallVector<std::pair<uint64_t, std::pair<CXXRecordDecl *,
+                                              CXXConstructorDecl *>>>
+        Pairs;
+    Context.forEachCopyConstructorForExceptionObject(
+        [&](CXXRecordDecl *RD, CXXConstructorDecl *CD) {
+          if (wasDeclEmitted(RD) && wasDeclEmitted(CD))
+            Pairs.push_back({GetDeclRef(RD).getRawValue(), {RD, CD}});
+        });
+    llvm::sort(Pairs, llvm::less_first());
+    RecordData ExceptionCopyCtors;
+    for (auto &[ID, P] : Pairs) {
+      AddDeclRef(P.first, ExceptionCopyCtors);
+      AddDeclRef(P.second, ExceptionCopyCtors);
+    }
+    if (!ExceptionCopyCtors.empty())
+      Stream.EmitRecord(EXCEPTION_COPY_CONSTRUCTORS, ExceptionCopyCtors);
   }
 
   // Write the delegating constructors.

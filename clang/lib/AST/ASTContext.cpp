@@ -14027,6 +14027,11 @@ void ASTContext::addCopyConstructorForExceptionObject(CXXRecordDecl *RD,
       cast<CXXConstructorDecl>(CD->getFirstDecl()));
 }
 
+void ASTContext::forEachCopyConstructorForExceptionObject(
+    llvm::function_ref<void(CXXRecordDecl *, CXXConstructorDecl *)> F) {
+  ABI->forEachCopyConstructorForExceptionObject(F);
+}
+
 void ASTContext::addTypedefNameForUnnamedTagDecl(TagDecl *TD,
                                                  TypedefNameDecl *DD) {
   return ABI->addTypedefNameForUnnamedTagDecl(TD, DD);

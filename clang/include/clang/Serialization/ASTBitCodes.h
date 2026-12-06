@@ -754,6 +754,10 @@ enum ASTRecordTypes {
 
   /// Record code for the OpenMP 'requires' directives seen in the TU.
   OMP_REQUIRES_DECLS = 81,
+
+  /// Record code for the copy constructors of exception objects (Microsoft
+  /// C++ ABI): pairs of a class and its copy constructor.
+  EXCEPTION_COPY_CONSTRUCTORS = 82,
 };
 
 /// Record types used within a source manager block.
