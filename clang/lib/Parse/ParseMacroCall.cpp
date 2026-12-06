@@ -51,6 +51,7 @@
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/ParsedTemplate.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaTokenInjection.h"
 
 using namespace clang;
@@ -291,7 +292,8 @@ public:
   void setDeclarationPart(MacroCallSite Site) {
     DeclarationPart =
         P.TemplateParameterDepth > 0 &&
-        !P.Actions.CurContext->isDependentContext() &&
+        (!P.Actions.CurContext->isDependentContext() ||
+         TIP.InBaseSpecifier) &&
         !P.Actions.TokenInjection().isParsingTemplateCode() &&
         (Site == MacroCallSite::Declaration ||
          Site == MacroCallSite::MemberDeclaration ||
@@ -595,7 +597,7 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
   // expression position; one that forms part of the declaration itself is
   // an error.
   if (P.TemplateParameterDepth > 0 &&
-      !P.Actions.CurContext->isDependentContext() &&
+      (!P.Actions.CurContext->isDependentContext() || TIP.InBaseSpecifier) &&
       !P.Actions.TokenInjection().isParsingTemplateCode() &&
       (Site == MacroCallSite::Declaration ||
        Site == MacroCallSite::MemberDeclaration ||
@@ -1578,7 +1580,7 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
     }
     return true;
   }
-  if (P.Actions.CurContext->isDependentContext() &&
+  if (P.Actions.CurContext->isDependentContext() && !InBaseSpecifier &&
       !P.Actions.TokenInjection().isParsingTemplateCode()) {
     // In a template the block runs at each instantiation (2.4, 2.6): the
     // construct waits, as one expression, for the instantiation, which
@@ -1645,15 +1647,29 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
       P.Diag(P.Tok, diag::err_expected) << tok::r_paren;
       return true;
     }
+    // In a base-specifier the class is not entered yet: the block runs in
+    // the scope around it.
+    DeclContext *DC = P.Actions.CurContext;
+    if (InBaseSpecifier)
+      while (DC->isRecord())
+        DC = DC->getParent();
     InjectionContext Ctx;
     Ctx.Loc = Start;
-    Ctx.Context = P.Actions.CurContext;
-    Ctx.Owner = cast<Decl>(P.Actions.CurContext);
+    Ctx.Context = DC;
+    Ctx.Owner = cast<Decl>(DC);
     InjectedResult Result;
     SmallVector<Token, 32> Toks(Body.begin(), Body.end());
     InParenBlock = true;
     ParenBlockTokens.clear();
-    ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
+    // In a class (a member template), the block is a member of it.
+    if (auto *RD = dyn_cast<CXXRecordDecl>(DC)) {
+      Ctx.OpenClass = P.Actions.OpenEntity().getOpenClass(RD);
+      Ctx.Access = AS_public;
+    }
+    ParseInjected(DC->isRecord()
+                      ? InjectedPosition::MemberSpecification
+                      : InjectedPosition::DeclarationSeq,
+                  Toks, Ctx, Result);
     InParenBlock = false;
     SmallVector<Token, 32> Expansion = std::move(ParenBlockTokens);
     ParenBlockTokens.clear();

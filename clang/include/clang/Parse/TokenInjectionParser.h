@@ -900,6 +900,13 @@ private:
   bool InParenBlock = false;
   SmallVector<Token, 32> ParenBlockTokens;
 
+public:
+  /// The parser is at the class-name of a base-specifier: the class body is
+  /// not entered yet (spec 3.7: a call there forms part of the declaration).
+  bool InBaseSpecifier = false;
+
+private:
+
   /// The test hook __ti_test_splice!(tokens) (-fti-test-hooks): a macro that
   /// expands to its argument tokens. A second evaluation of one call, which
   /// only a splice lost by a backtrack can cause, is an error.

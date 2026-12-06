@@ -458,6 +458,17 @@ public:
   /// Whether \p VS was replaced (spec 12.4): its type is that of the tokens,
   /// not the template's.
   bool isReplacedVarSpecialization(const VarDecl *VS) const;
+  /// The on_instantiation metafunctions, run as decorators after the
+  /// template-head: they may return void.
+  llvm::SmallPtrSet<const Expr *, 4> HookCallees;
+  /// While a metafunction applied with queue_meta_function runs (spec 15.3).
+  unsigned MetaFunctionDepth = 0;
+  /// The classes with bases, at their end (for on_derived attached later).
+  SmallVector<CXXRecordDecl *, 8> ClassesWithBases;
+  /// The on_instantiation metafunctions attached then: they run on the
+  /// complete specialization.
+  llvm::DenseSet<std::pair<const CXXRecordDecl *, const Decl *>>
+      LimitedInstantiationHooks;
 
 private:
   bool replaceSpecialization(Decl *&D, Decl *&Entity, const Operation &Op,

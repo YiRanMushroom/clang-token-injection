@@ -195,8 +195,24 @@ bool SemaDecorator::attachOnInstantiation(Decl *Entity, const Decl *Metafn,
     S.Diag(Loc, diag::err_ti_on_instantiation_misplaced) << 0;
     return false;
   }
-  InstantiationHooks[CT->getTemplatedDecl()->getCanonicalDecl()].push_back(
-      {Metafn, Loc});
+  const CXXRecordDecl *Pattern = CT->getTemplatedDecl()->getCanonicalDecl();
+  InstantiationHooks[Pattern].push_back({Metafn, Loc});
+  // Spec 15.3: attached by a metafunction applied later, it may not change
+  // the layout of a specialization: it runs on the complete one. Those
+  // instantiated before run when this step has finished.
+  if (MetaFunctionDepth) {
+    LimitedInstantiationHooks.insert({Pattern, Metafn});
+    Operation Op;
+    Op.Kind = OnFinalize;
+    Op.Metafn = Metafn;
+    Op.Site = Loc;
+    SmallVector<ClassTemplateSpecializationDecl *, 4> Specs(
+        CT->specializations().begin(), CT->specializations().end());
+    for (ClassTemplateSpecializationDecl *Spec : Specs)
+      if (Spec->getSpecializationKind() != TSK_ExplicitSpecialization &&
+          Spec->isCompleteDefinition() && !Spec->isInvalidDecl())
+        PassedHooks.push_back({Spec, Op});
+  }
   return true;
 }
 
@@ -1169,8 +1185,9 @@ void SemaDecorator::runAtClassInstantiation(
   if (const auto *A = Pattern->getAttr<TIDecoratorsAttr>();
       A && A->getPerSpecialization())
     runOnSpecialization(A, Inst, Args, Ctx);
-  // Then the on_instantiation metafunctions of its template, as members of
-  // its work queue.
+  // Then the on_instantiation metafunctions of its template: the same thing
+  // as decorators written after the template-head (spec 12.2), run after
+  // those.
   if (auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(Inst)) {
     ClassTemplateDecl *CT = CTS->getSpecializedTemplate();
     while (ClassTemplateDecl *From = CT->getInstantiatedFromMemberTemplate())
@@ -1179,22 +1196,31 @@ void SemaDecorator::runAtClassInstantiation(
         CT->getTemplatedDecl()->getCanonicalDecl());
     if (It != InstantiationHooks.end()) {
       auto Hooks = It->second;
-      RunContext QCtx = Ctx;
-      QCtx.AtClassEnd = true;
-      SmallVector<Operation, 4> Later;
+      SmallVector<Expr *, 4> Items;
+      SmallVector<Operation, 2> Limited;
       for (auto [Metafn, Loc] : Hooks) {
-        Expr *Callee = nameMetafunction(Inst, Metafn, Loc);
-        SmallVector<Operation, 4> Ops;
-        if (!Callee || !call(Inst, Inst, Callee, Mode::Queue, Ops))
+        // Attached by a metafunction applied later: on the complete
+        // specialization (spec 15.3).
+        if (LimitedInstantiationHooks.count({It->first, Metafn})) {
+          Operation Op;
+          Op.Kind = OnFinalize;
+          Op.Metafn = Metafn;
+          Op.Site = Loc;
+          Limited.push_back(Op);
           continue;
-        // -fdump-lang-class-final: what the operations add.
-        TokenInjectionDump::OriginScope Origin(
-            S.TokenInjection().getClassFinalDump(), Inst, Callee, Loc);
-        for (const Operation &Op : Ops)
-          if (!applyOpen(Inst, Inst, Op, Mode::Queue, QCtx, Later))
-            break;
+        }
+        if (Expr *Callee = nameMetafunction(Inst, Metafn, Loc)) {
+          // A function run by a result may return void (spec 9).
+          HookCallees.insert(Callee);
+          Items.push_back(Callee);
+        }
       }
-      queueFinal(Inst, Later, /*AtEnd=*/false, /*Specialization=*/true);
+      if (!Items.empty() && !Inst->isInvalidDecl() && !isReplaced(Inst)) {
+        llvm::SaveAndRestore InSpecialization(Ctx.Specialization, true);
+        runDecorators(Inst, Inst, Items, Ctx);
+      }
+      if (!Limited.empty() && !Inst->isInvalidDecl() && !isReplaced(Inst))
+        queueFinal(Inst, Limited, /*AtEnd=*/false, /*Specialization=*/true);
     }
   }
   // Then its work queue (also the on_derived metafunctions of its bases),
@@ -1358,6 +1384,9 @@ bool SemaDecorator::defineSpecializationFromSetBody(FunctionDecl *FD) {
 }
 
 void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
+  // For on_derived attached later (spec 15.3, 8.1).
+  if (RD->getNumBases() && !RD->isDependentContext())
+    ClassesWithBases.push_back(RD);
   if (Completing.empty() && DerivedHooks.empty())
     return;
   RunContext Ctx = InCtx;
@@ -1464,6 +1493,37 @@ bool SemaDecorator::attachOnDerived(Decl *Entity, const Decl *Metafn,
     return false;
   }
   DerivedHooks[RD->getCanonicalDecl()].push_back({Metafn, Loc});
+  // Attached by a metafunction applied later: the classes derived before
+  // have passed that moment; it runs on each of them when this step has
+  // finished (spec 8.1, 15.3).
+  if (MetaFunctionDepth) {
+    Operation Op;
+    Op.Kind = OnFinalize;
+    Op.Metafn = Metafn;
+    Op.Site = Loc;
+    const Decl *Template = RD->getDescribedClassTemplate();
+    if (Template)
+      Template = Template->getCanonicalDecl();
+    const Decl *Key = RD->getCanonicalDecl();
+    for (CXXRecordDecl *C : ClassesWithBases) {
+      if (!C->isCompleteDefinition() || C->isInvalidDecl())
+        continue;
+      bool From = false;
+      C->forallBases([&](const CXXRecordDecl *B) {
+        if (B->getCanonicalDecl() == Key)
+          From = true;
+        else if (const auto *Spec =
+                     dyn_cast<ClassTemplateSpecializationDecl>(B);
+                 Spec && Template &&
+                 Spec->getSpecializedTemplate()->getCanonicalDecl() ==
+                     Template)
+          From = true;
+        return !From;
+      });
+      if (From)
+        PassedHooks.push_back({C, Op});
+    }
+  }
   return true;
 }
 
@@ -1523,7 +1583,8 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
     // A decorator returns a decorator_result; a metafunction a decorator
     // result runs may also return void.
     if (!isDecoratorResult(ResultTy->getAsCXXRecordDecl()) &&
-        (M == Mode::Decorator || !ResultTy->isVoidType())) {
+        ((M == Mode::Decorator && !HookCallees.count(Callable)) ||
+         !ResultTy->isVoidType())) {
       S.Diag(Loc, M == Mode::Decorator ? diag::err_ti_decorator_bad_return
                                        : diag::err_ti_metafunction_bad_return)
           << ResultTy;
@@ -1949,6 +2010,18 @@ void SemaDecorator::declarationTokens(const Decl *D,
       return;
     }
   }
+  // A variable at its decorators: its initializer was cached.
+  const Decl *VarPattern = D;
+  if (const auto *VT = dyn_cast<VarTemplateDecl>(D))
+    VarPattern = VT->getTemplatedDecl();
+  if (const auto *VD = dyn_cast_or_null<VarDecl>(VarPattern)) {
+    if (std::optional<TokenRecorder::Range> Init =
+            R->getPart(TokenRecorder::Part::Initializer, VD);
+        Init && Init->First > Range->Last) {
+      ArrayRef<Token> I = R->tokens(*Init);
+      Out.append(I.begin(), I.end());
+    }
+  }
   // A class at its '}' (which may not be among the tokens yet).
   const Decl *Pattern = D;
   if (const auto *TD = dyn_cast<TemplateDecl>(D))
@@ -2211,6 +2284,7 @@ void SemaDecorator::applyMetaFunction(Decl *D, const FunctionDecl *Fn,
   Op.Metafn = Fn;
   Op.Site = Site;
   Final F{D, {Op}, GenDepth, false};
+  llvm::SaveAndRestore Depth(MetaFunctionDepth, MetaFunctionDepth + 1);
   runFinal(F);
 }
 
