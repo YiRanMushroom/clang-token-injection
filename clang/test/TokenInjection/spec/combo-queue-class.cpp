@@ -159,3 +159,32 @@ consteval decorator_result late15(info) { return then(^^t15); }
 @i1 @late15 @i2 struct C15 { };
 // i1 ran on the old class; its add_members was applied to the old class.
 static_assert(C15::fresh == 1 && C15::i2_at >= 1);
+
+// (16) spec b195062 (11.2): members and bases that the decorators before a
+// replace added go over to the new class.
+consteval decorator_result am16(info) { return add_members(^^{ static constexpr int added = 1; }); }
+consteval decorator_result rep16(info) { return replace(^^{ struct C16 { int r; }; }); }
+@am16 @rep16 struct C16 { };
+static_assert(C16::added == 1 && sizeof(C16) == sizeof(int));
+struct B17 { int b = 17; };
+consteval decorator_result ab17(info c) { add_base(c, ^^B17); return keep(); }
+consteval decorator_result rep17(info) { return replace(^^{ struct C17 { }; }); }
+@ab17 @rep17 struct C17 { };
+static_assert(C17{}.b == 17);
+
+// (17) spec b195062 (13.2): a token decorator brought in late receives the
+// declaration as it is now: with what earlier decorators added, or the
+// replacement.
+consteval decorator_result t18(seq d) {
+  if (d != ^^{ struct C18 { int x; static constexpr int added = 1; }; }) throw 1;
+  return keep();
+}
+consteval decorator_result late18(info) { return then(^^t18); }
+@am16 @late18 struct C18 { int x; };
+consteval decorator_result t19(seq d) {
+  if (d != ^^{ struct C19 { int z; }; }) throw 1;
+  return keep();
+}
+consteval decorator_result late19(info) { return then(^^t19); }
+consteval decorator_result rep19(info) { return replace(^^{ struct C19 { int z; }; }); }
+@rep19 @late19 struct C19 { };

@@ -196,3 +196,14 @@ consteval { queue_meta_function(^^T21, ^^tt21); }
 static_assert(T21<int>::sz == sizeof(int) && __is_same(T21<int>::ptr, int*));
 static_assert(T21<char>::sz == 1 && __is_same(T21<char>::ptr, char*));
 static_assert(sizeof(T21<char>) == 1);
+
+// (22) spec b195062 (15.3): then() of a token decorator from a metafunction
+// applied with queue_meta_function, on a class declared without decorators:
+// the tokens of the declaration as written.
+consteval decorator_result t22(seq d) {
+  if (d != ^^{ struct C22 { int x; /* comment */ }; }) throw 1;
+  return keep();
+}
+consteval decorator_result th22(info) { return then(^^t22); }
+struct C22 { int x; /* comment */ };
+consteval { queue_meta_function(^^C22, ^^th22); }

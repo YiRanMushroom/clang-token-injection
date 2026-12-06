@@ -14,7 +14,8 @@ consteval decorator_result a(info c) {
   return add_members(^^{ static constexpr int a_at = \(reflect_constant(static_data_members_of(c, access_context::unchecked()).size())); }).with_next(then(^^t));
 }
 consteval decorator_result t(seq decl) {
-  if (decl != ^^{ struct S { }; }) throw 1;
+  // The declaration as it is now: with the member a added (b195062).
+  if (decl == ^^{ struct S { }; }) throw 1;
   return add_members(^^{ static constexpr int t_at = 0; });
 }
 consteval decorator_result b(info c) {

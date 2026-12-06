@@ -92,7 +92,17 @@ public:
   /// of the original that had not run (GCC IMPLEMENTATION_NOTES "replace";
   /// milestones-r1 Part 20, Part 29).
   ///@{
+  /// A base added by std::meta::add_base while the class's decorators ran.
+  struct AddedBase {
+    QualType Base;
+    AccessSpecifier Access;
+    bool Virtual;
+    const TokenSequence *Init;
+    SourceRange Site;
+  };
   struct Replacement {
+    /// The bases the decorators before the replacing one added.
+    SmallVector<AddedBase, 1> Bases;
     /// The replaced declaration (its entity is discarded).
     Decl *Old = nullptr;
     const TokenSequence *Tokens = nullptr;
@@ -621,6 +631,22 @@ private:
   /// class) \p Op of an on_finalize metafunction as members added to the
   /// complete class \p RD (SemaOpenEntity::addMembersToCompleteClass).
   void addToCompleteClass(CXXRecordDecl *RD, const Operation &Op);
+  /// What the decorators of a class (its canonical declaration) added to it:
+  /// add_members results and add_base calls (spec 11.2, 13.2).
+  llvm::DenseMap<const Decl *, SmallVector<Operation, 1>> AddedMembers;
+  llvm::DenseMap<const Decl *, SmallVector<AddedBase, 1>> AddedBases;
+  /// The tokens of the first declaration of each replacement.
+  llvm::DenseMap<const Decl *, SmallVector<Token, 16>> ReplacementTokens;
+  /// The tokens of the declaration \p D lexed again from its source range.
+  void lexDeclaration(const Decl *D, SmallVectorImpl<Token> &Out) const;
+
+public:
+  /// std::meta::add_base added a base to the open class \p RD; kept if its
+  /// decorators are running (a replacement gets it, spec 11.2).
+  void noteAddedBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
+                     bool Virtual, const TokenSequence *Init, SourceRange Site);
+
+private:
   /// Template code added to a class template by queue_meta_function (spec
   /// 15.3), parsed into its complete specialization \p Spec.
   void addToSpecialization(ClassTemplateSpecializationDecl *Spec,
