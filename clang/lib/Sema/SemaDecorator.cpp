@@ -925,9 +925,23 @@ bool SemaDecorator::checkReplacement(const Replacement &R, Decl *New) {
 // Per-specialization decorators (T4-SPEC)
 //===----------------------------------------------------------------------===//
 
+/// What the friend declaration \p D declares (spec 7.5): the function, the
+/// function template or the class written with a class-key; \p D itself if
+/// it is no friend declaration.
+static const Decl *friendEntity(const Decl *D) {
+  const auto *FrD = dyn_cast_or_null<FriendDecl>(D);
+  if (!FrD)
+    return D;
+  if (const NamedDecl *F = FrD->getFriendDecl())
+    return F;
+  if (const TypeSourceInfo *TSI = FrD->getFriendType())
+    return TSI->getType()->getAsTagDecl();
+  return nullptr;
+}
+
 const TIDecoratorsAttr *
 SemaDecorator::atClassInstantiation(const Decl *Member) {
-  const Decl *Owner = Member;
+  const Decl *Owner = friendEntity(Member);
   if (const auto *TD = dyn_cast<TemplateDecl>(Member))
     Owner = TD->getTemplatedDecl();
   const auto *A = Owner ? Owner->getAttr<TIDecoratorsAttr>() : nullptr;
@@ -968,7 +982,13 @@ void SemaDecorator::runMemberDecorators(
   for (auto [Member, NewMember] : Members) {
     if (!NewMember || NewMember->isInvalidDecl())
       continue;
-    Decl *Spec = NewMember;
+    // Spec 7.5: a decorated friend of a class template is decorated like a
+    // member: its decorators run with each specialization, also when the
+    // friend is the same entity for all of them (a class).
+    Decl *Key = isa<FriendDecl>(NewMember) ? NewMember : nullptr;
+    Decl *Spec = const_cast<Decl *>(friendEntity(NewMember));
+    if (!Spec || Spec->isInvalidDecl())
+      continue;
     if (auto *TD = dyn_cast<TemplateDecl>(Spec))
       Spec = TD->getTemplatedDecl();
     // A member explicitly specialized by the declaration that instantiated
@@ -983,7 +1003,7 @@ void SemaDecorator::runMemberDecorators(
         continue;
     }
     if (const TIDecoratorsAttr *A = atClassInstantiation(Member))
-      runOnSpecialization(A, Spec, Args, Ctx);
+      runOnSpecialization(A, Spec, Args, Ctx, Key);
   }
 }
 
@@ -1066,8 +1086,8 @@ void SemaDecorator::runAtClassInstantiation(
 
 void SemaDecorator::runOnSpecialization(
     const TIDecoratorsAttr *A, Decl *Spec,
-    const MultiLevelTemplateArgumentList &Args, RunContext &Ctx) {
-  if (!SpecializationsRun.insert(Spec->getCanonicalDecl()).second)
+    const MultiLevelTemplateArgumentList &Args, RunContext &Ctx, Decl *Key) {
+  if (!SpecializationsRun.insert((Key ? Key : Spec)->getCanonicalDecl()).second)
     return;
   SmallVector<Expr *, 4> Decorators;
   if (!substitute(A, Spec, Args, Decorators))

@@ -25,3 +25,22 @@ struct HF {
 };
 static_assert(twice(HF{2}) == 4);
 int sx = saw_x;
+
+// In a class template a decorated friend is a decorated member (chapter 12):
+// it comes into being with each specialization, and the decorator runs for each.
+consteval decorator_result per_spec(info f) {
+  return define_outside(^^{ int \(id("ran_", display_string_of(template_arguments_of(type_of(parameters_of(f)[0]))[0]))); });
+}
+template <class T> struct H { @per_spec friend int get(H) { return 0; } };
+H<int> a;
+H<char> b;
+int r = get(a) + get(b) + ran_int + ran_char;
+
+template <class T> consteval decorator_result fc_tag(info c) { annotate(c, reflect_constant(sizeof(T))); return keep(); }
+struct FC; struct FD;
+template <class T> struct H2 { @fc_tag<T> friend struct FC; };
+H2<int> h2i;
+H2<long> h2l;
+static_assert(annotations_of(^^FC).size() == 2);
+template <class T> struct H3 { @fc_tag<T> friend struct FD; };
+static_assert(annotations_of(^^FD).size() == 0);   // no specialization yet
