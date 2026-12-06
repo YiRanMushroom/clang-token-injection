@@ -167,10 +167,16 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
   bool Valid = true;
   SourceLocation AfterDecorators;
   for (;;) {
-    while (P.Tok.is(tok::at))
-      Valid &= TIP.parseDecorator(Decorators);
-    AfterDecorators = P.Tok.getLocation();
-    if (!P.MaybeParseCXX11Attributes(Attrs) || P.Tok.isNot(tok::at))
+    for (;;) {
+      while (P.Tok.is(tok::at))
+        Valid &= TIP.parseDecorator(Decorators);
+      AfterDecorators = P.Tok.getLocation();
+      if (!P.MaybeParseCXX11Attributes(Attrs) || P.Tok.isNot(tok::at))
+        break;
+    }
+    // Those that take the tokens run now (spec 13.2); what they leave may
+    // begin with decorators again.
+    if (!Valid || !TIP.runTokenDecorators(*this))
       break;
   }
   // A declaration with a decorator that had errors is parsed as if it had
@@ -195,6 +201,170 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
 }
 
 static SmallVector<Decl *, 4> declarationsAfter(DeclContext *DC, Decl *After);
+
+void TokenInjectionParser::collectDeclarationTokens(SmallVectorImpl<Token> &Out) {
+  Token &Tok = P.Tok;
+  auto Take = [&] {
+    Out.push_back(Tok);
+    P.ConsumeAnyToken();
+  };
+  // A bracketed group, from its opening bracket.
+  auto Group = [&] {
+    unsigned Depth = 0;
+    do {
+      if (Tok.is(tok::eof))
+        return;
+      if (Tok.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+        ++Depth;
+      else if (Tok.isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
+        --Depth;
+      Take();
+    } while (Depth);
+  };
+  // template-heads: 'class' in them is not a class-key.
+  while (Tok.is(tok::kw_template) && P.NextToken().is(tok::less)) {
+    Take();
+    unsigned Angle = 0;
+    do {
+      if (Tok.is(tok::eof))
+        return;
+      if (Tok.isOneOf(tok::l_paren, tok::l_square, tok::l_brace)) {
+        Group();
+        continue;
+      }
+      if (Tok.is(tok::less))
+        ++Angle;
+      else if (Tok.is(tok::greater))
+        --Angle;
+      else if (Tok.is(tok::greatergreater))
+        Angle = Angle >= 2 ? Angle - 2 : 0;
+      Take();
+    } while (Angle);
+  }
+  bool ClassLike = false, Namespace = false, SawParen = false, SawEqual = false;
+  for (;;) {
+    switch (Tok.getKind()) {
+    case tok::eof:
+    case tok::r_paren:
+    case tok::r_square:
+    case tok::r_brace:
+      // The end of what encloses the declaration.
+      return;
+    case tok::semi:
+      Take();
+      return;
+    case tok::kw_class:
+    case tok::kw_struct:
+    case tok::kw_union:
+    case tok::kw_enum:
+      ClassLike = true;
+      Take();
+      break;
+    case tok::kw_namespace:
+      Namespace = true;
+      Take();
+      break;
+    case tok::equal:
+      SawEqual = true;
+      Take();
+      break;
+    case tok::l_paren:
+      SawParen = true;
+      Group();
+      break;
+    case tok::l_square:
+      Group();
+      break;
+    case tok::l_brace: {
+      bool Linkage = Out.size() >= 2 &&
+                     Out[Out.size() - 2].is(tok::kw_extern) &&
+                     tok::isStringLiteral(Out.back().getKind());
+      Group();
+      if (Namespace || Linkage)
+        return;
+      if (!ClassLike && SawParen && !SawEqual) {
+        // A function body, and the handlers of a function-try-block.
+        while (Tok.is(tok::kw_catch)) {
+          Take();
+          if (Tok.is(tok::l_paren))
+            Group();
+          if (Tok.is(tok::l_brace))
+            Group();
+        }
+        return;
+      }
+      break;
+    }
+    default:
+      Take();
+      break;
+    }
+  }
+}
+
+bool TokenInjectionParser::runTokenDecorators(DecoratedDeclaration &D) {
+  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  SmallVector<Expr *, 2> Work, Info;
+  for (Expr *E : D.Decorators)
+    (SD.takesTokens(E) ? Work : Info).push_back(E);
+  if (Work.empty())
+    return false;
+  D.Decorators = std::move(Info);
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  SourceLocation First = P.Tok.getLocation();
+  SmallVector<Token, 32> Toks;
+  collectDeclarationTokens(Toks);
+  SourceRange Written(First, P.PrevTokLocation);
+  bool Replaced = false, Discarded = false;
+  for (unsigned I = 0; I != Work.size() && !Discarded; ++I) {
+    SmallVector<SemaDecorator::Operation, 4> Ops;
+    if (!SD.callOnTokens(Work[I], Toks, Work[I]->getBeginLoc(), Ops))
+      break;
+    SmallVector<Expr *, 2> Next;
+    for (const SemaDecorator::Operation &Op : Ops) {
+      switch (Op.Kind) {
+      case SemaDecorator::KeepKind:
+        break;
+      case SemaDecorator::ReplaceKind:
+        Toks.assign(Op.Tokens->tokens().begin(), Op.Tokens->tokens().end());
+        Replaced = true;
+        break;
+      case SemaDecorator::DiscardKind:
+        Discarded = true;
+        break;
+      case SemaDecorator::ThenKind:
+        // At once on the tokens, or on the parsed entity.
+        if (Expr *E = SD.nameMetafunctionIn(P.Actions.CurContext, Op.Metafn,
+                                            Op.Site))
+          (SD.takesTokens(Op.Metafn) ? Next : D.Decorators).push_back(E);
+        break;
+      default:
+        D.PreOps.push_back(Op);
+        break;
+      }
+    }
+    Work.insert(Work.begin() + I + 1, Next.begin(), Next.end());
+  }
+  if (Discarded) {
+    // Nothing is parsed, and nothing runs on it.
+    Toks.clear();
+    D.Decorators.clear();
+    D.PreOps.clear();
+    Token Semi;
+    Semi.startToken();
+    Semi.setKind(tok::semi);
+    Semi.setLocation(First);
+    Semi.setLength(0);
+    Toks.push_back(Semi);
+  } else if (Replaced) {
+    P.PP.relocateInjectedTokens(Toks, Written,
+                                SrcMgr::ExpansionKind::Injection);
+    prepareInjectedTokens(Toks);
+  }
+  Toks.push_back(P.Tok);
+  spliceTokens(Begin, Toks);
+  return true;
+}
 
 TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
   Parser &P = TIP.P;
@@ -320,7 +490,7 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
   for (Decl *Found : {Template, Class, Enum, Fn, Alias, Var, Namespace})
     if (Found)
       return Found;
-  if (D.Decorators.empty())
+  if (D.Decorators.empty() && D.PreOps.empty())
     return nullptr;
   if (Unsupported)
     P.Diag(D.AtLoc, diag::err_ti_decorator_unsupported) << Unsupported;
@@ -382,7 +552,7 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   SemaDecorator &SD = P.Actions.TokenInjection().decorators();
   if (D.Replacing && !SD.checkReplacement(*D.Replacing, Entity))
     D.Replacing.reset();
-  if ((D.Decorators.empty() && !D.Replacing) || Entity->isInvalidDecl())
+  if (!D.hasWork() || Entity->isInvalidDecl())
     return;
   // A concept has no specializations: decorators after its template-head
   // run once, on the concept (spec 7.5).
@@ -405,6 +575,13 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   if (PerSpecialization) {
     // They run on each specialization, where it is instantiated
     // (SemaDecorator.h, "Per-specialization decorators").
+    // Those that ran on the tokens ran once (spec 13.2).
+    if (!D.PreOps.empty()) {
+      SemaDecorator::RunContext Ctx;
+      SD.applyOperations(Owner, Ctx, D.PreOps);
+    }
+    if (D.Decorators.empty())
+      return;
     if (const char *Why =
             perSpecializationUnsupported(D.Site, D.Context, Entity))
       P.Diag(D.AtLoc, diag::err_ti_decorator_unsupported) << Why;
@@ -412,7 +589,7 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   }
   SemaDecorator::RunContext Ctx;
   Ctx.InitializerPending = InitializerPending;
-  SD.run(Owner, Ctx, D.Replacing.get());
+  SD.run(Owner, Ctx, D.Replacing.get(), D.PreOps);
 }
 
 void TokenInjectionParser::parseReplacement(
@@ -574,7 +751,7 @@ TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl, CachedTokens &Body) {
   DecoratedDeclaration *D = PendingDecorated;
   if (!D || D->Taken || !FnDecl)
     return BodyAction::Input;
-  if ((D->Decorators.empty() && !D->Replacing) || FnDecl->isInvalidDecl()) {
+  if (!D->hasWork() || FnDecl->isInvalidDecl()) {
     takeAndRunDecorators(*D, FnDecl);
     return BodyAction::Input;
   }
@@ -778,7 +955,7 @@ TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
   Decl *Entity = VD;
   if (VarTemplateDecl *VT = VD->getDescribedVarTemplate())
     Entity = VT;
-  if ((D->Decorators.empty() && !D->Replacing) || VD->isInvalidDecl()) {
+  if (!D->hasWork() || VD->isInvalidDecl()) {
     takeAndRunDecorators(*D, Entity);
     return InitAction::None;
   }
@@ -907,7 +1084,7 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
   Ctx.Access = AS;
   // The class's own decorators, then its work queue (on_class_completing,
   // on_derived of its bases), before its completion.
-  if (Took && (!Took->Decorators.empty() || Took->Replacing)) {
+  if (Took && Took->hasWork()) {
     TIP.recordDeclarationTokens(*Took, TagDecl);
     if (Took->PerSpecialization) {
       // They run on each specialization while it is instantiated, from the
@@ -915,6 +1092,10 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
       Decl *Pattern = TagDecl;
       if (auto *CT = dyn_cast<ClassTemplateDecl>(TagDecl))
         Pattern = CT->getTemplatedDecl();
+      // Those that ran on the tokens ran once (spec 13.2).
+      SD.applyOperations(Pattern, Ctx, Took->PreOps);
+      if (Took->Decorators.empty())
+        return;
       if (!SD.attach(Pattern, Took->Decorators, Took->AtLoc,
                      /*PerSpecialization=*/true,
                      Took->Site == DecoratorSite::AfterTemplateHead))
@@ -928,7 +1109,7 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
         !SD.attach(TagDecl, Took->Decorators, Took->AtLoc,
                    /*PerSpecialization=*/false, /*AfterTemplateHead=*/false))
       return;
-    SD.run(TagDecl, Ctx, Took->Replacing.get());
+    SD.run(TagDecl, Ctx, Took->Replacing.get(), Took->PreOps);
     // A replaced class runs no work queue: its hooks went to the
     // replacement.
     if (SD.isReplaced(TagDecl))

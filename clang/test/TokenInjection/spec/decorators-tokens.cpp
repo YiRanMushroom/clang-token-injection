@@ -1,0 +1,103 @@
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+
+// Spec 13.2: a decorator with a token sequence parameter runs before the
+// declaration is parsed, on its tokens.
+#include <meta>
+using seq = std::meta::token_sequence;
+using namespace std::meta;
+
+consteval void check(bool b) {
+  if (!b)
+    throw 0;
+}
+
+// The example of 13.2 (with inline: a non-const static data member is
+// initialized in its class only if it is inline).
+consteval decorator_result make_static(seq decl) {
+  return replace(^^{ static \(decl) });
+}
+struct S {
+  @make_static inline int counter = 0; // spec: int counter = 0 (needs inline)
+};
+static_assert(__is_same(decltype(&S::counter), int *));
+
+// The tokens: the declaration itself, without the decorators and attributes.
+consteval decorator_result want_x(seq decl) {
+  check(decl == ^^{ int x = 1; });
+  return keep();
+}
+consteval decorator_result plain(info) { return keep(); }
+@plain @want_x [[maybe_unused]] int x = 1;
+
+// Up to the '}' of a function body; the next declaration is not among them.
+consteval decorator_result want_f(seq decl) {
+  check(decl == ^^{ int f() { return 1; } });
+  return keep();
+}
+@want_f int f() { return 1; }
+int after_f = f();
+
+consteval decorator_result want_class(seq decl) {
+  check(decl == ^^{ struct C { int a; void g() { } }; });
+  return keep();
+}
+@want_class struct C { int a; void g() { } };
+C c{1};
+
+// On a template: with the head before it, without it after.
+consteval decorator_result want_head(seq decl) {
+  check(decl == ^^{ template <class T> struct X { }; });
+  return keep();
+}
+@want_head template <class T> struct X { };
+consteval decorator_result want_nohead(seq decl) {
+  check(decl == ^^{ struct Y { }; });
+  return keep();
+}
+template <class T> @want_nohead struct Y { };
+X<int> xi;
+Y<int> yi;
+
+// discard(): nothing is parsed.
+consteval decorator_result gone(seq) { return discard(); }
+@gone int g1 = 1;
+int g1 = 2;
+
+// then: at once on the tokens, or later on the parsed entity.
+consteval decorator_result strip_final(seq decl) {
+  check(decl == ^^{ struct Player final { }; });
+  return replace(^^{ struct Player { }; });
+}
+consteval decorator_result add_id(info) { return add_members(^^{ int id = 0; }); }
+consteval decorator_result entity(seq) {
+  return then(^^strip_final).with_next(then(^^add_id));
+}
+@entity struct Player final { };
+static_assert(!__is_final(Player));
+static_assert(Player{}.id == 0);
+
+// Several: those on the tokens first, each on what the previous left.
+consteval decorator_result to_long(seq) { return replace(^^{ long z = 3; }); }
+consteval decorator_result want_long(seq decl) {
+  check(decl == ^^{ long z = 3; });
+  return keep();
+}
+@plain @to_long @want_long int z = 3;
+static_assert(__is_same(decltype(z), long));
+
+// Decorators in the replacing tokens are handled as usual.
+consteval decorator_result wrap(seq decl) { return replace(^^{ @add_id \(decl) }); }
+@wrap struct W { };
+static_assert(W{}.id == 0);
+
+// Other results apply to the entity once it has been parsed.
+consteval decorator_result members(seq) { return add_members(^^{ int m = 5; }); }
+@members struct M { };
+static_assert(M{}.m == 5);
+
+// The other direction is ill-formed.
+consteval decorator_result late(info) {
+  return then(^^strip_final);
+}
+@late struct Z { }; // expected-error {{'strip_final' takes the tokens of the declaration; it cannot run after the declaration has been parsed}}

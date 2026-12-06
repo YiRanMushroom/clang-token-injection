@@ -462,6 +462,13 @@ public:
     /// its entity must be of the name and kind of the replaced one, and
     /// inherits what waited for that.
     std::unique_ptr<SemaDecorator::Replacement> Replacing;
+    /// What the decorators that ran on the tokens of the declaration
+    /// returned for the entity (spec 13.2), applied before its decorators.
+    SmallVector<SemaDecorator::Operation, 2> PreOps;
+    /// Whether something runs on the entity.
+    bool hasWork() const {
+      return !Decorators.empty() || Replacing || !PreOps.empty();
+    }
   };
 
   /// Hides the pending decorated declaration while a construct inside it
@@ -986,6 +993,14 @@ private:
   /// name alone: expanded and spliced in front of the declaration. False if
   /// the name after the '@' denotes no macro (nothing consumed).
   bool spliceDecoratorMacro();
+  /// Spec 13.2: runs the decorators of \p D that take a token sequence on
+  /// the tokens of the declaration, which begin at the current token, and
+  /// puts the tokens they leave in its place. False if there are none.
+  bool runTokenDecorators(DecoratedDeclaration &D);
+  /// Consumes the tokens of the declaration that begins at the current
+  /// token into \p Out: up to its ';', or to the '}' that ends a function
+  /// body, a namespace or a linkage specification, pairing brackets.
+  void collectDeclarationTokens(SmallVectorImpl<Token> &Out);
   /// Takes the pending decorators for \p Entity and runs them. Unless
   /// \p RecordTokens is false (the caller recorded them), the declaration as
   /// written so far, up to the current token, is recorded first

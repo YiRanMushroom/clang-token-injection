@@ -147,7 +147,32 @@ public:
   /// of the tokens of the replacement \p R, what the new entity inherits is
   /// applied first, and the decorators of \p R that had not run follow its
   /// own.
-  void run(Decl *D, RunContext &Ctx, Replacement *R = nullptr);
+  void run(Decl *D, RunContext &Ctx, Replacement *R = nullptr,
+           ArrayRef<Operation> Before = {});
+  /// Applies \p Ops, the operations of decorators that ran on the tokens of
+  /// the declaration \p D (spec 13.2), to the entity it declares, without
+  /// running its decorators.
+  void applyOperations(Decl *D, RunContext &Ctx, ArrayRef<Operation> Ops);
+
+  /// \name Decorators on the tokens of a declaration (spec 13.2)
+  ///@{
+  /// The kinds of operation the parser acts on itself.
+  enum : int { KeepKind = 0, ReplaceKind = 10, DiscardKind = 11, ThenKind = 12 };
+  /// Whether the decorator \p Callable (a name of a function or of an
+  /// overload set) takes a token sequence: it runs before the declaration
+  /// is parsed.
+  bool takesTokens(const Expr *Callable) const;
+  /// Whether the metafunction \p Metafn takes a token sequence.
+  bool takesTokens(const Decl *Metafn) const;
+  /// Calls the decorator \p Callable at \p Loc on the tokens \p Toks and
+  /// reads its result into \p Ops. False after a diagnostic.
+  bool callOnTokens(Expr *Callable, ArrayRef<Token> Toks, SourceLocation Loc,
+                    SmallVectorImpl<Operation> &Ops);
+  /// An expression that names \p Metafn at \p Loc in \p DC; null after a
+  /// diagnostic.
+  Expr *nameMetafunctionIn(DeclContext *DC, const Decl *Metafn,
+                           SourceLocation Loc);
+  ///@}
 
   /// \name Per-specialization decorators (T4-SPEC)
   /// Decorators written after a template-head, or on a member of a templated
