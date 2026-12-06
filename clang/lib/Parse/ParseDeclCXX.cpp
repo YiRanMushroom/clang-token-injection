@@ -2532,6 +2532,15 @@ BaseResult Parser::ParseBaseSpecifier(Decl *ClassDecl) {
 
   CheckMisplacedCXX11Attribute(Attributes, StartLoc);
 
+  // A raw-token macro call or a '(consteval { })' block where the class-name
+  // starts (token injection): its tokens stand in its place.
+  {
+    llvm::SaveAndRestore InBase(TokenInjection->InBaseSpecifier, true);
+    while (TokenInjection->trySpliceMacroCall(
+        TokenInjectionParser::MacroCallSite::DeclSpecifier))
+      ;
+  }
+
   // Parse the class-name.
 
   // HACK: MSVC doesn't consider _Atomic to be a keyword and its STL
