@@ -4,8 +4,9 @@
 // (recon/spec/behavior.md 4.3): an exception whose type crosses is thrown at
 // the call; std::runtime_error, which does not cross, is an error of the
 // compiler; an exception thrown and caught inside the native function does not
-// leave it. An MSVC DLL exports only what its .def names: it must export the
-// native functions.
+// leave it. An MSVC DLL exports only what it names: chk.def names the native
+// functions (their Microsoft-mangled names). The RUN lines are of the forms
+// clang/utils/token-injection/win/smoke-win.ps1 understands.
 
 // REQUIRES: system-windows, msvc-native
 // RUN: rm -rf %t && split-file %s %t && cd %t
@@ -13,13 +14,19 @@
 // RUN:   -freflection -ftoken-injection -fdecorators --precompile chk.cppm -o chk.pcm
 // RUN: %clang --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll -std=c++26 \
 // RUN:   -freflection -ftoken-injection -fdecorators -c chk.pcm -o chk.obj
-// RUN: echo EXPORTS > chk.def
-// RUN: llvm-nm --defined-only --extern-only --format=just-symbols chk.obj | grep "@chk@@" >> chk.def
 // RUN: %clang --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll -shared chk.obj \
 // RUN:   -Wl,/def:chk.def -o chk.dll
 // RUN: %clang -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fnative-module-file=chk.pcm -fnative-macro-lib=./chk.dll \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
+
+//--- chk.def
+EXPORTS
+  ?check@chk@@YAHV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@Z
+  ?derived@chk@@YAHH@Z
+  ?fails@chk@@YAHH@Z
+  ?inside@chk@@YAHH@Z
+  ?parse@chk@@YA?AV?$expected@NV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@@std@@V?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@3@@Z
 
 //--- types.hpp
 #include <meta>
