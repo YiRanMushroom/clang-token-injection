@@ -172,13 +172,79 @@ native_consteval_implementation_as(info __f, string_view __name) {
   return {};
 }
 
+/// __decl inside the namespace __ns (empty: the global one), exported if
+/// __exported.
+consteval token_sequence __native_in_namespace(string_view __ns,
+                                               bool __exported,
+                                               token_sequence __decl) {
+  if (!__ns.empty())
+    __decl = ^^{ namespace \(tokenize(__ns)) { \(__decl) } };
+  if (__exported)
+    __decl = ^^{ export \(__decl) };
+  return __decl;
+}
+
+/// wire<__cls> for the class __cls, known natively under __name (empty: its
+/// own name); __alias: __name is also declared as an alias of __cls.
+consteval void __wire_define(info __cls, string_view __name, bool __alias);
+
+consteval ::std::string __native_name_of(token_sequence __a);
+
+/// @wire on a class template: wire<S> for each specialization S when it is
+/// formed (on_substitution, recon/spec/behavior.md 4.2, 12.3). _Name: the
+/// tokens of the name given to @wire (null: none); S is known natively as
+/// that name with S's template arguments.
+template <info _Name> consteval void __wire_specialization(info __spec) {
+  ::std::string __n;
+  if constexpr (_Name != info()) {
+    __n = __native_name_of(token_sequence(__token_tag(), _Name)) + "<";
+    bool __first = true;
+    for (info __a : template_arguments_of(__spec)) {
+      if (!__first)
+        __n += ", ";
+      __first = false;
+      auto __s = display_string_of(__a);
+      __n.append(__s.data(), __s.size());
+    }
+    __n += ">";
+  }
+  __wire_define(__spec, __n, false);
+}
+
 /// The decorator @wire(name) on a class, and gtl::implement_wire<T>!(name)
 /// (recon/spec/behavior.md 4.2): defines wire<__cls> after the class, which
 /// it takes apart like a structured binding (every member public): to gives
 /// the list of wire<E>::to of the elements, from gives T{ wire<E>::from(d[i])
 /// ... }. __name (empty: none) is a qualified name the class is known under,
-/// declared as an alias of it.
+/// declared as an alias of it. On a class template, each specialization when
+/// it is formed; the name declares an alias template, once.
 consteval decorator_result wire_as(info __cls, string_view __name) {
+  if (__name.starts_with("::"))
+    __name.remove_prefix(2);
+  if (is_class_template(__cls)) {
+    info __n = info();
+    if (!__name.empty()) {
+      string_view __ns, __last = __name;
+      if (auto __pos = __name.rfind("::"); __pos != string_view::npos) {
+        __ns = __name.substr(0, __pos);
+        __last = __name.substr(__pos + 2);
+      }
+      bool __exported = __builtin_ti_native(3, __cls) != nullptr;
+      queue_injection(
+          ^^::, __native_in_namespace(
+                    __ns, __exported,
+                    tokenize(string_view(__builtin_ti_native(
+                        6, __cls, __last.data(), __last.size())))));
+      __n = tokenize(__name).__info();
+    }
+    return on_substitution(
+        substitute(^^__wire_specialization, {reflect_constant(__n)}));
+  }
+  __wire_define(__cls, __name, true);
+  return {};
+}
+
+consteval void __wire_define(info __cls, string_view __name, bool __alias) {
   if (!is_type(__cls) || !is_class_type(__cls))
     consteval_error_str("wire", "@wire: not a class");
   token_sequence __to = ^^{}, __from = ^^{};
@@ -220,24 +286,17 @@ consteval decorator_result wire_as(info __cls, string_view __name) {
     };
   };
   bool __exported = __builtin_ti_native(3, __cls) != nullptr;
-  if (__name.starts_with("::"))
-    __name.remove_prefix(2);
   __builtin_ti_native(4, __cls, __name.data(), __name.size());
-  if (!__name.empty()) {
+  if (__alias && !__name.empty()) {
     string_view __ns, __last = __name;
     if (auto __pos = __name.rfind("::"); __pos != string_view::npos) {
       __ns = __name.substr(0, __pos);
       __last = __name.substr(__pos + 2);
     }
-    token_sequence __alias = ^^{ using \(id(__last)) = \(__cls); };
-    if (!__ns.empty())
-      __alias = ^^{ namespace \(tokenize(__ns)) { \(__alias) } };
-    if (__exported)
-      __alias = ^^{ export \(__alias) };
-    __decl = ^^{ \(__decl) \(__alias) };
+    __decl = ^^{ \(__decl) \(__native_in_namespace(
+        __ns, __exported, ^^{ using \(id(__last)) = \(__cls); })) };
   }
   queue_injection(^^::, __decl);
-  return {};
 }
 
 // The macros written after '@' (recon/spec/behavior.md 4.2, 4.3, 13.3):

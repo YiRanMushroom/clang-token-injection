@@ -231,6 +231,8 @@ def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
 //    5 (f, p, n, i) the text of a function template forwarding to the
 //                 function template f under the name p[0, n): inline (i)
 //                 or consteval.
+//    6 (c, p, n)  the text of an alias template p[0, n) with the template
+//                 parameters of the class template c, naming c.
 //===----------------------------------------------------------------------===//
 def TINative : TokenInjectionBuiltin<"native", "char const*(...)",
                                      [NoThrow, CustomTypeChecking]>;
