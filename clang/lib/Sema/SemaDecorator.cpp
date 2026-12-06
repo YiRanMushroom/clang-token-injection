@@ -53,6 +53,7 @@ enum DecoratorAction : int {
   OnDerived = 8,
   Replace = 10,
   Discard = 11,
+  Then = 12,
 };
 } // namespace
 
@@ -76,6 +77,8 @@ static const char *actionName(int Kind) {
     return "replace";
   case Discard:
     return "discard";
+  case Then:
+    return "then";
   }
   return "keep";
 }
@@ -222,21 +225,101 @@ static bool isDecoratorResult(const CXXRecordDecl *RD) {
   return Std && Std->isStdNamespace();
 }
 
-void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R) {
+void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R,
+                        ArrayRef<Operation> Before) {
   auto *A = D->getAttr<TIDecoratorsAttr>();
   SmallVector<Expr *, 4> Items;
   if (A)
     Items.append(A->decorators_begin(), A->decorators_begin() + A->decorators_size());
   if (!R) {
-    if (A)
-      runDecorators(D, decoratedEntity(D), Items, Ctx);
+    if (A || !Before.empty())
+      runDecorators(D, decoratedEntity(D), Items, Ctx, Before);
     return;
   }
   // The first declaration of a replacement: its own decorators, then those
   // of the original that had not run, after what it inherits.
   Items.append(R->Rest.begin(), R->Rest.end());
   llvm::SaveAndRestore Depth(ReplaceDepth, R->Depth);
-  runDecorators(D, decoratedEntity(D), Items, Ctx, R->Inherited);
+  SmallVector<Operation, 4> Inherited(R->Inherited.begin(),
+                                      R->Inherited.end());
+  Inherited.append(Before.begin(), Before.end());
+  runDecorators(D, decoratedEntity(D), Items, Ctx, Inherited);
+}
+
+void SemaDecorator::applyOperations(Decl *D, RunContext &Ctx,
+                                    ArrayRef<Operation> Ops) {
+  if (!Ops.empty())
+    runDecorators(D, decoratedEntity(D), {}, Ctx, Ops);
+}
+
+/// The function \p D is, or the pattern of the function template it is.
+static const FunctionDecl *asFunction(const Decl *D) {
+  if (const auto *FT = dyn_cast_or_null<FunctionTemplateDecl>(D))
+    return FT->getTemplatedDecl();
+  return dyn_cast_or_null<FunctionDecl>(D);
+}
+
+bool SemaDecorator::takesTokens(const Decl *Metafn) const {
+  const FunctionDecl *FD = asFunction(Metafn);
+  if (!FD || FD->getNumParams() != 1)
+    return false;
+  QualType T = FD->getParamDecl(0)->getType().getNonReferenceType();
+  return S.TokenInjection().isTokenSequenceType(T.getUnqualifiedType());
+}
+
+bool SemaDecorator::takesTokens(const Expr *Callable) const {
+  Callable = Callable->IgnoreParenImpCasts();
+  if (const auto *DRE = dyn_cast<DeclRefExpr>(Callable))
+    return takesTokens(DRE->getDecl());
+  if (const auto *ULE = dyn_cast<UnresolvedLookupExpr>(Callable))
+    // An overload set: only if every candidate does.
+    return llvm::all_of(ULE->decls(), [&](const NamedDecl *ND) {
+      return takesTokens(ND->getUnderlyingDecl());
+    });
+  return false;
+}
+
+bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
+                                 SourceLocation Loc,
+                                 SmallVectorImpl<Operation> &Ops) {
+  sema::MandatedEvaluation Result;
+  QualType ResultTy;
+  {
+    EnterExpressionEvaluationContext Eval(
+        S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+    Sema::NonSFINAEContext Reported(S);
+    ExprResult Arg = S.TokenInjection().ActOnTokenSequenceLiteral(
+        Loc, SourceRange(Loc), Toks, {});
+    if (Arg.isInvalid())
+      return false;
+    Expr *Args[] = {Arg.get()};
+    ExprResult Call = S.BuildCallExpr(/*Scope=*/nullptr, Callable, Loc, Args,
+                                      Loc);
+    if (Call.isInvalid() || Call.get()->containsErrors())
+      return false;
+    ResultTy = Call.get()->getType();
+    if (!isDecoratorResult(ResultTy->getAsCXXRecordDecl())) {
+      S.Diag(Loc, diag::err_ti_decorator_bad_return) << ResultTy;
+      return false;
+    }
+    ExprResult Full = S.ActOnFinishFullExpr(Call.get(), Loc,
+                                            /*DiscardedValue=*/false,
+                                            /*IsConstexpr=*/true);
+    if (Full.isInvalid())
+      return false;
+    sema::MandatedEvaluationOptions Opts;
+    Result = sema::evaluateMandated(S, Full.get(), ConstantExprKind::Normal,
+                                    Opts);
+  }
+  if (!Result.EffectsKept) {
+    if (!Result.alreadyDiagnosed()) {
+      S.Diag(Loc, diag::err_ti_decorator_not_constant);
+      for (const PartialDiagnosticAt &Note : Result.Notes)
+        S.Diag(Note.first, Note.second);
+    }
+    return false;
+  }
+  return readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops);
 }
 
 void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
@@ -251,8 +334,8 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
       InitPending.pop_back();
   });
   // Macros after '@' were expanded by the parser before the declaration
-  // (spec 13.3).
-  ArrayRef<Expr *> Decorators = Items;
+  // (spec 13.3). then(^^f) inserts f after the decorator that returned it.
+  SmallVector<Expr *, 4> Decorators(Items.begin(), Items.end());
   // What waits for the final entity, from every decorator that ran (also
   // when a later one fails).
   SmallVector<Operation, 4> Later;
@@ -267,12 +350,35 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
       SmallVector<Operation, 4> Ops;
       if (!call(D, Entity, Decorators[I], Mode::Decorator, Ops))
         break;
+      // then(^^f): f runs next, on the entity (spec 13.2).
+      SmallVector<Expr *, 2> Next;
+      bool BadThen = false;
+      for (auto It = Ops.begin(); It != Ops.end();) {
+        if (It->Kind != Then) {
+          ++It;
+          continue;
+        }
+        if (takesTokens(It->Metafn)) {
+          S.Diag(It->Site, diag::err_ti_then_tokens_late)
+              << cast<NamedDecl>(It->Metafn);
+          BadThen = true;
+        } else if (Expr *E = nameMetafunction(D, It->Metafn, It->Site)) {
+          Next.push_back(E);
+        } else {
+          BadThen = true;
+        }
+        It = Ops.erase(It);
+      }
+      if (BadThen)
+        break;
+      Decorators.insert(Decorators.begin() + I + 1, Next.begin(), Next.end());
+      N = Decorators.size();
       const auto *Rep = llvm::find_if(
           Ops, [](const Operation &Op) { return Op.Kind == Replace; });
       if (Rep != Ops.end()) {
         // What waits for the entity goes to the replacement.
         if (replace(D, Entity, *Rep, Ops, Ctx, Later,
-                    Decorators.drop_front(I + 1)))
+                    ArrayRef<Expr *>(Decorators).drop_front(I + 1)))
           return;
         break;
       }
@@ -827,8 +933,13 @@ bool SemaDecorator::attachOnDerived(Decl *Entity, const Decl *Metafn,
 
 Expr *SemaDecorator::nameMetafunction(Decl *D, const Decl *Metafn,
                                       SourceLocation Loc) {
+  return nameMetafunctionIn(D->getDeclContext(), Metafn, Loc);
+}
+
+Expr *SemaDecorator::nameMetafunctionIn(DeclContext *DC, const Decl *Metafn,
+                                        SourceLocation Loc) {
   auto *ND = const_cast<NamedDecl *>(cast<NamedDecl>(Metafn));
-  Sema::ContextRAII Context(S, D->getDeclContext());
+  Sema::ContextRAII Context(S, DC);
   // The name is the callee of the call that call() evaluates as a constant:
   // naming a consteval metafunction is not an escaping reference of the
   // enclosing context ([expr.const] immediate-escalating; otherwise "cannot
@@ -1042,7 +1153,8 @@ bool SemaDecorator::readResult(const APValue &V, const CXXRecordDecl *RD,
       Op.Namespace = Decl::castToDeclContext(const_cast<Decl *>(NS));
     }
     int Kd = Op.Kind;
-    if (Kd < 0 || Kd > 11 || Kd == 1 || Kd == 9 ||
+    if (Kd < 0 || Kd > 12 || Kd == 1 || Kd == 9 ||
+        (Kd == Then && !Op.Metafn) ||
         ((Kd == AddMembers || Kd == DefineOutside || Kd == Replace) &&
          !Op.Tokens) ||
         (Kd >= OnFinalize && Kd <= OnDerived && !Op.Metafn))
@@ -1226,6 +1338,14 @@ void SemaDecorator::runFinal(const Final &F) {
         break;
       case OnFinalize:
         Queue.push_back({Op.Metafn, Op.Site});
+        break;
+      case Then:
+        // The next metafunction on the final entity.
+        if (takesTokens(Op.Metafn))
+          S.Diag(Op.Site, diag::err_ti_then_tokens_late)
+              << cast<NamedDecl>(Op.Metafn);
+        else
+          Queue.push_back({Op.Metafn, Op.Site});
         break;
       case OnDerived:
         attachOnDerived(Entity, Op.Metafn, Op.Site);
