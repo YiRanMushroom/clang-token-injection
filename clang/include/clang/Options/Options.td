@@ -4263,6 +4263,11 @@ def fnative_calls_EQ : Joined<["-"], "fnative-calls=">, Group<f_Group>,
            "(in-process, the default), in a separate process (isolated; for "
            "tools such as clangd) or not at all (none)">,
   MarshallingInfoString<PreprocessorOpts<"NativeCalls">, [{"in-process"}]>;
+def fnative_helper_optional : Flag<["-"], "fnative-helper-optional">,
+  Visibility<[CC1Option]>,
+  HelpText<"-fnative-calls=isolated: without clang-native-helper, run no "
+           "native call (with a remark) instead of an error">,
+  MarshallingInfoFlag<PreprocessorOpts<"NativeHelperOptional">>;
 def fnative_cache_path_EQ : Joined<["-"], "fnative-cache-path=">,
   Group<f_Group>, MetaVarName<"<dir>">,
   HelpText<"Where the code generated for native compile-time code is kept "

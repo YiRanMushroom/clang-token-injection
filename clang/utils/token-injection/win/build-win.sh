@@ -57,7 +57,7 @@ MINGW_SHA256=6eaf921d9eb987d3820b364ea9775bc19b965ec81490b6fdd716526c28e1995c
 MINGW_URL=https://sourceforge.net/projects/mingw-w64/files/mingw-w64/mingw-w64-release/$MINGW.tar.bz2/download
 
 [ -f "$SRC/llvm/CMakeLists.txt" ] || { echo "not an llvm-project tree: $SRC"; exit 1; }
-DIRS="clang lld"; [ "$RUNTIMES" = self ] && DIRS="$DIRS compiler-rt libcxx libcxxabi libunwind runtimes"
+DIRS="clang clang-tools-extra lld"; [ "$RUNTIMES" = self ] && DIRS="$DIRS compiler-rt libcxx libcxxabi libunwind runtimes"
 for d in $DIRS; do
   [ -d "$SRC/$d" ] || { echo "missing $SRC/$d (sparse checkout? add it)"; exit 1; }
 done
@@ -230,7 +230,7 @@ win() {
     -DCMAKE_EXE_LINKER_FLAGS=-s -DCMAKE_SHARED_LINKER_FLAGS=-s \
     -DLLVM_HOST_TRIPLE=$T -DLLVM_DEFAULT_TARGET_TRIPLE=$T \
     "${NATIVE[@]}" \
-    -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_TARGETS_TO_BUILD=X86 \
+    -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra;lld" -DLLVM_TARGETS_TO_BUILD=X86 \
     -DLLVM_ENABLE_ASSERTIONS=ON -DCLANG_USE_EXPERIMENTAL_CONST_INTERP=ON \
     -DCLANG_DEFAULT_RTLIB=compiler-rt -DCLANG_DEFAULT_UNWINDLIB=libunwind \
     -DCLANG_DEFAULT_CXX_STDLIB=libc++ -DCLANG_DEFAULT_LINKER=lld \
@@ -238,8 +238,9 @@ win() {
     -DLLVM_INCLUDE_DOCS=OFF -DLLVM_INCLUDE_UTILS=OFF -DCLANG_INCLUDE_TESTS=OFF \
     -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF \
     -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_BINDINGS=OFF \
+    -DCLANGD_ENABLE_REMOTE=OFF -DCLANGD_BUILD_XPC=OFF \
     -DCLANG_ENABLE_CIR=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_OBJC_REWRITER=OFF \
-    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-native-helper;clang-resource-headers;lld;llvm-ar;llvm-rc;llvm-dlltool;llvm-objcopy;llvm-nm" \
+    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clangd;clang-native-helper;clang-resource-headers;lld;llvm-ar;llvm-rc;llvm-dlltool;llvm-objcopy;llvm-nm" \
     -DLLVM_PARALLEL_LINK_JOBS=2
   ninja -C $WB "${JOBS[@]}" distribution
 }
