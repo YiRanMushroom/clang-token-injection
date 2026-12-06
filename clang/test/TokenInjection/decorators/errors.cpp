@@ -47,13 +47,12 @@ namespace N { int x; }
 @keeps using N::x; // expected-error {{a using-declaration cannot be decorated}}
 @keeps; // expected-error {{a decorator must be followed by a declaration}}
 
-// Per specialization (T4-SPEC): class templates and members of class
-// templates run on each specialization; a nested class of a class template
-// not yet.
+// Per specialization (spec 12.2, 12.4): class templates, members and nested
+// classes of class templates run on each specialization.
 template <class T> @keeps struct T1 { };
 template <class T> struct T2 {
   @keeps int m;
-  @keeps struct In { }; // expected-error {{decorators on this member of a class template are not implemented yet}}
+  @keeps struct In { };
 };
 T1<int> t1;
 T2<int> t2;

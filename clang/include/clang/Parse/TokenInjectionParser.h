@@ -53,6 +53,8 @@ public:
                              AccessSpecifier &Access,
                              llvm::function_ref<void(ArrayRef<Stmt *>)>
                                  OnStatement) override;
+  size_t replacementDeclarationEnd(ArrayRef<Token> Toks,
+                                   size_t &Begin) override;
   ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
                                              SourceRange Site,
                                              const InjectionSite &At) override;
