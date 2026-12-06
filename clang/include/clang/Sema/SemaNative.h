@@ -70,6 +70,12 @@ private:
   /// The template of the qualified name \p Name, or null.
   TemplateDecl *lookupTemplate(StringRef Name, SourceLocation Loc);
   std::string printType(QualType T) const;
+  /// std::meta::__native_translation<T>::type where the native call is
+  /// formed at \p Loc: what the native code reads a T as (4.2).
+  QualType programTranslation(QualType T, SourceLocation Loc);
+  /// The spelling, in the generated translation unit, of the type the
+  /// native code has where the call has \p T.
+  std::string nativeSpelling(QualType T, SourceLocation Loc);
   bool loadLibraries(SourceLocation Loc);
   EntryFn getEntry(const std::string &Name, const std::string &Text,
                    SourceLocation Loc);

@@ -49,11 +49,16 @@ namespace meta {
 
 template <class _Tp>
 constexpr bool __wire_crosses_v = __wire_crosses<_Tp>;
+template <class _Tp>
+constexpr bool __wire_sendable_v = __wire_sendable<_Tp>;
 
 // The checks both decorators make of the types of a function that is not a
-// template (a template is checked when a specialization is used).
+// template (a template is checked when a specialization is used). A
+// parameter needs only wire<T>::to (the native code may read it as another
+// type, translate_wire, 4.2); a result is read back with wire<T>::from.
 consteval void __native_check_type(info __t, const char *__tag,
-                                   string_view __what) {
+                                   string_view __what, bool __result,
+                                   bool __needs_from) {
   if (is_reference_type(__t))
     consteval_error_str(__tag, ::std::string(__what) + " '" +
                                    ::std::string(display_string_of(__t)) +
@@ -65,7 +70,17 @@ consteval void __native_check_type(info __t, const char *__tag,
     consteval_error_str(__tag, ::std::string(__what) + " '" +
                                    ::std::string(display_string_of(__t)) +
                                    "' is a pointer: pointers do not cross");
-  if (!extract<bool>(substitute(^^__wire_crosses_v, {__u})))
+  bool __sendable = extract<bool>(substitute(^^__wire_sendable_v, {__u}));
+  if (__needs_from && __sendable &&
+      !extract<bool>(substitute(^^__wire_crosses_v, {__u})))
+    consteval_error_str(__tag, ::std::string(__what) + " '" +
+                                   ::std::string(display_string_of(__t)) +
+                                   (__result ? "' cannot be returned"
+                                             : "' cannot be read") +
+                                   ": std::meta::wire<" +
+                                   ::std::string(display_string_of(__u)) +
+                                   "> has no from");
+  if (!__sendable)
     consteval_error_str(__tag, ::std::string(__what) + " '" +
                                    ::std::string(display_string_of(__t)) +
                                    "' does not cross: std::meta::wire<" +
@@ -76,11 +91,15 @@ consteval void __native_check_type(info __t, const char *__tag,
 consteval void __native_check(info __f, const char *__tag) {
   if (!is_function(__f))
     return; // a template, or not a function: the compiler checks
+  // The native code reads the parameters and writes the result; the
+  // program writes the arguments and reads the result.
+  bool __impl = string_view(__tag) == "native_consteval_implementation";
   for (info __p : parameters_of(__f))
-    __native_check_type(type_of(__p), __tag, "the parameter type");
+    __native_check_type(type_of(__p), __tag, "the parameter type", false,
+                        __impl);
   info __r = return_type_of(__f);
   if (__r != ^^void)
-    __native_check_type(__r, __tag, "the return type");
+    __native_check_type(__r, __tag, "the return type", true, !__impl);
 }
 
 // Declares the qualified name __name as another name for the function __f:
@@ -343,7 +362,7 @@ consteval native_consteval_implementation!(...) =
 
 // What leaves wire<T>::to and wire<T>::from on the compiler's side.
 template <class _Tp> consteval wire_data __native_to(const _Tp &__v) {
-  static_assert(__wire_crosses<_Tp>,
+  static_assert(__wire_sendable<_Tp>,
                 "native_consteval: a type of the function does not cross "
                 "(std::meta::wire is not defined for it)");
   try {
@@ -386,9 +405,11 @@ template <class... _Ts, class... _Us>
 consteval void __native_throw(::std::string_view __name, const wire_data &__d,
                               __native_types<_Ts...>, __native_types<_Us...>) {
   auto __one = [&]<class _Tp>() {
-    if (::std::string_view(__builtin_ti_native_ref(3, (_Tp *)nullptr)) ==
-        __name)
-      throw __native_from<_Tp>(__d);
+    // Only a type that is read back as itself can be thrown at the call.
+    if constexpr (__wire_crosses<_Tp>)
+      if (::std::string_view(__builtin_ti_native_ref(3, (_Tp *)nullptr)) ==
+          __name)
+        throw __native_from<_Tp>(__d);
   };
   (__one.template operator()<_Ts>(), ...);
   (__one.template operator()<_Us>(), ...);
@@ -487,6 +508,8 @@ bool __native_catch(const exception_ptr &__e, ::std::string &__res,
                     __native_types<_Ts...>, __native_types<_Us...>) {
   bool __done = false;
   auto __one = [&]<class _Tp>() {
+    // Only a type that is read back as itself is thrown at the call.
+    if constexpr (__wire_crosses<_Tp>) {
     if (__done)
       return;
     try {
@@ -506,6 +529,7 @@ bool __native_catch(const exception_ptr &__e, ::std::string &__res,
       __native_to_rt<_Tp>(__x).__serialize(__res);
       __done = true;
     } catch (...) {
+    }
     }
   };
   (__one.template operator()<_Ts>(), ...);
