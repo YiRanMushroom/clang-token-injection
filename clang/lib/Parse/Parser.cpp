@@ -714,7 +714,8 @@ bool Parser::ParseTopLevelDecl(DeclGroupPtrTy &Result,
     // by those the statements need (recon/spec/behavior.md 14). A PCH is not
     // the end of the translation unit: instantiations wait for the TU that
     // uses it, as without token injection (-fpch-instantiate-templates aside).
-    if (TokenInjection && Actions.TUKind != TU_Prefix) {
+    if (TokenInjection && getLangOpts().TokenInjection &&
+        Actions.TUKind != TU_Prefix) {
       do
         Actions.PerformPendingInstantiations();
       while (TokenInjection->emitAtRuntime());

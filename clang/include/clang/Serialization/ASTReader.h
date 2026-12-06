@@ -1059,6 +1059,10 @@ private:
   /// (Microsoft C++ ABI), read from the AST file.
   SmallVector<GlobalDeclID> ExceptionCopyConstructors;
 
+  /// The TOKEN_REFLECTIONS records read and not yet given to Sema's token
+  /// recorder.
+  SmallVector<std::pair<ModuleFile *, RecordData>, 1> PendingTokenReflections;
+
   /// The RISC-V intrinsic pragma(including RVV, SiFive and Andes).
   SmallVector<bool, 3> RISCVVecIntrinsicPragma;
 
