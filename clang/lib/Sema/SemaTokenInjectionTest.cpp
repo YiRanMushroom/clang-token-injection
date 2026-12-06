@@ -298,6 +298,7 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
                        /*ListInit=*/false);
   case InjectedPosition::Decorators:
   case InjectedPosition::ClassHead:
+  case InjectedPosition::TypeId:
     // Not a test position (the positions above ExpressionList are refused).
     break;
   }

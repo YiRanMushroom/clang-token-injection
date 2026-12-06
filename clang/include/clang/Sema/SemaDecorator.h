@@ -33,6 +33,7 @@ namespace clang {
 class APValue;
 class ClassTemplateDecl;
 class ClassTemplatePartialSpecializationDecl;
+class VarTemplateSpecializationDecl;
 class CXXRecordDecl;
 class Decl;
 class DeclContext;
@@ -444,6 +445,21 @@ private:
   /// member of the class being instantiated (spec 12.4): the member goes,
   /// the first declaration of the tokens is injected in its place, and \p D
   /// and \p Entity become the new member.
+  /// replace on the specialization \p VS of a variable template (spec
+  /// 12.4): its type, specifiers and initializer become those of the
+  /// variable the tokens declare.
+  bool replaceVarSpecialization(VarTemplateSpecializationDecl *VS,
+                                const Operation &Op,
+                                SmallVectorImpl<Operation> &Later);
+  /// The variable template specializations replaced by replace.
+  llvm::SmallPtrSet<const Decl *, 4> ReplacedVarSpecializations;
+
+public:
+  /// Whether \p VS was replaced (spec 12.4): its type is that of the tokens,
+  /// not the template's.
+  bool isReplacedVarSpecialization(const VarDecl *VS) const;
+
+private:
   bool replaceSpecialization(Decl *&D, Decl *&Entity, const Operation &Op,
                              ArrayRef<Operation> Ops, RunContext &Ctx,
                              SmallVectorImpl<Operation> &Later,

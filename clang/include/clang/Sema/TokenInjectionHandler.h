@@ -128,6 +128,10 @@ enum class InjectedPosition {
   /// bases. Names are looked up in InjectionContext::Context, the scope of
   /// the class, with the frames of the site.
   ClassHead,
+  /// A type-id (the type of a variable template specialization that
+  /// 'replace' declares again, spec 12.4). The result is
+  /// InjectedResult::Type.
+  TypeId,
 };
 
 /// Where and how injected tokens are parsed: the site (its context, frames,
@@ -186,6 +190,8 @@ struct InjectedResult {
   /// Decorators with InjectionContext::DeferAttributes: the tokens of the
   /// attribute-specifiers, in order.
   SmallVector<Token, 0> Attributes;
+  /// TypeId: the type; null after an error.
+  TypeSourceInfo *Type = nullptr;
 };
 
 namespace sema {

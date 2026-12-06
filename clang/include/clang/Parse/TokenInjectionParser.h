@@ -851,6 +851,8 @@ private:
                            const InjectionContext &Ctx, InjectedResult &Result);
   void parseDecorators(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                        const InjectionContext &Ctx, InjectedResult &Result);
+  void parseTypeId(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                   const InjectionContext &Ctx, InjectedResult &Result);
   void parseClassHead(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                       const InjectionContext &Ctx, InjectedResult &Result);
 

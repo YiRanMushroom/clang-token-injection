@@ -6611,15 +6611,20 @@ VarTemplateSpecializationDecl *Sema::CompleteVarTemplateSpecializationDecl(
   assert(PatternDecl->isThisDeclarationADefinition() &&
          "don't have a definition to instantiate from");
 
-  // Do substitution on the type of the declaration
-  TypeSourceInfo *TSI =
-      SubstType(PatternDecl->getTypeSourceInfo(), TemplateArgs,
-                PatternDecl->getTypeSpecStartLoc(), PatternDecl->getDeclName());
-  if (!TSI)
-    return nullptr;
+  // Do substitution on the type of the declaration (token injection: not for
+  // a specialization that a decorator replaced, spec 12.4).
+  if (!getLangOpts().Decorators ||
+      !TokenInjection().decorators().isReplacedVarSpecialization(VarSpec)) {
+    TypeSourceInfo *TSI = SubstType(PatternDecl->getTypeSourceInfo(),
+                                    TemplateArgs,
+                                    PatternDecl->getTypeSpecStartLoc(),
+                                    PatternDecl->getDeclName());
+    if (!TSI)
+      return nullptr;
 
-  // Update the type of this variable template specialization.
-  VarSpec->setType(TSI->getType());
+    // Update the type of this variable template specialization.
+    VarSpec->setType(TSI->getType());
+  }
 
   // Convert the declaration into a definition now.
   VarSpec->setCompleteDefinition();

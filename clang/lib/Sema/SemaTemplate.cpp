@@ -4887,6 +4887,10 @@ ExprResult Sema::CheckVarTemplateId(
   if (!Var->getTemplateSpecializationKind())
     Var->setTemplateSpecializationKind(TSK_ImplicitInstantiation,
                                        NameInfo.getLoc());
+  // Token injection (spec 12.4): the decorators after the template-head run
+  // when the specialization is formed, before anything sees its type.
+  if (getLangOpts().Decorators && isa<VarTemplateSpecializationDecl>(Var))
+    TokenInjection().decorators().specializationUsed(Var);
   // A specialization is formed (spec 12.3, on_substitution).
   if (getLangOpts().Decorators &&
       TokenInjection().decorators().hasSubstitutionHooks() &&
