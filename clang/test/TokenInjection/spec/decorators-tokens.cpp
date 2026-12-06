@@ -13,13 +13,12 @@ consteval void check(bool b) {
     throw 0;
 }
 
-// The example of 13.2 (with inline: a non-const static data member is
-// initialized in its class only if it is inline).
+// The example of 13.2.
 consteval decorator_result make_static(seq decl) {
-  return replace(^^{ static \(decl) });
+  return replace(^^{ static inline \(decl) });
 }
 struct S {
-  @make_static inline int counter = 0; // spec: int counter = 0 (needs inline)
+  @make_static int counter = 0;        // parsed: static inline int counter = 0;
 };
 static_assert(__is_same(decltype(&S::counter), int *));
 

@@ -622,6 +622,11 @@ private:
   /// The on_class_completing metafunctions of the classes being defined, in
   /// the order they were attached.
   SmallVector<Hook, 4> Completing;
+  /// Hooks attached for a moment that has passed (spec 8.1): on_class_completing
+  /// for a class that is complete. They run when the step that attached them
+  /// has finished (drainPassed), as on_finalize metafunctions of the class.
+  SmallVector<std::pair<CXXRecordDecl *, Operation>, 2> PassedHooks;
+  void drainPassed();
   /// The on_derived metafunctions of each class (the canonical declaration;
   /// a class template's pattern), in the order they were attached.
   llvm::DenseMap<const CXXRecordDecl *, SmallVector<std::pair<const Decl *, SourceLocation>, 1>>

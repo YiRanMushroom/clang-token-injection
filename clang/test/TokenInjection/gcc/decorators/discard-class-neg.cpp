@@ -37,7 +37,7 @@ int mk = M{}.m;
 // Not from a hook.
 consteval decorator_result late(info) { return discard(); }
 consteval decorator_result queue_late(info) { return on_finalize(^^late); }
-@queue_late struct H { };	// expected-error {{a metafunction run by 'on_finalize' may return only}}
+@queue_late struct H { };	// expected-error {{a metafunction run by 'on_finalize' cannot return}}
 
 // Not on a specialization (it is not a bound name).
 template <class T>

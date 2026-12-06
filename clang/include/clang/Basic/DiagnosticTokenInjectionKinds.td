@@ -465,9 +465,8 @@ def err_ti_work_queue_rounds : Error<
 def note_ti_work_queue_again : Note<
   "%0 was attached again in the last round">;
 def err_ti_on_finalize_result : Error<
-  "a metafunction run by 'on_finalize' may return only 'keep', "
-  "'define_outside', 'on_finalize', 'on_definition', 'on_derived' (for a "
-  "class) and, for a class template, 'on_instantiation'">;
+  "a metafunction run by 'on_finalize' cannot return '%0': the entity is "
+  "settled">;
 // Additions to a complete class by its own on_finalize metafunctions (T4-ADD;
 // GCC "Additions to a complete class").
 def err_ti_complete_class_addition : Error<
