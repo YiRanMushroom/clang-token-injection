@@ -45,8 +45,15 @@ Options
   Splicing reflections of constructors and destructors in calls. Implies
   ``-freflection`` only.
 
-Native compile-time code: being reimplemented after recon/spec/behavior.md
-chapter 4.
+``-fnative-module-file=<file>``, ``-fnative-macro-lib=<path>``
+  Native compile-time code (see below): the compiled module files of the
+  native code (may be given several times) and the libraries with its built
+  code.
+
+``-fnative-cache-path=<dir>``
+  Where the code the compiler generates for native calls is kept (default:
+  ``$XDG_CACHE_HOME/gtl-native``, else ``~/.cache/gtl-native``;
+  ``%LOCALAPPDATA%\gtl-native`` on Windows).
 
 Every option except ``-fsplice-ctor-dtor`` implies ``-ftoken-injection``. All
 of them require ``-std=c++26`` or later. The spellings and feature-test macros
@@ -55,3 +62,64 @@ of them require ``-std=c++26`` or later. The spellings and feature-test macros
 
 ``-fti-test-hooks`` (``-cc1`` only) enables test-only entry points of the hook
 layer used by the tests in ``clang/test/TokenInjection/infra``.
+
+Native compile-time code
+========================
+
+A function declared with ``std::meta::native_consteval_as`` is called in
+constant evaluation and runs as native code inside the compiler. Its
+implementation (``std::meta::native_consteval_implementation_as``) is in a
+module, compiled to a module file (``-fnative-module-file=``) and built into a
+shared library (``-fnative-macro-lib=``). For each native function the
+compiler generates a translation unit that imports the module files and calls
+the function. It builds that unit into a shared library of its own, loads it
+and calls it with the arguments as wire data. The generated unit sees only what
+the modules make visible, so a module exports the types of its native functions'
+signatures, for example with using-declarations. Values cross as wire types
+(``std::meta::wire_as``). An exception crosses only if its type does.
+
+Target of the native code
+-------------------------
+
+The native code is built for the target recorded in its module files, and all
+of them must agree. The program's own target plays no part: the driver passes
+the language options and the header, library and toolchain directories of its
+command line to the native build, but not the target or code-generation
+options. ``-Xclang -fnative-compile-arg=--target=<triple>`` names a target
+explicitly.
+
+On Windows the compiler is a mingw program. Native code built for mingw is a
+mingw DLL with libc++. Native code built for the Microsoft ABI (module files
+compiled with ``--target=x86_64-pc-windows-msvc``) is an MSVC DLL with the
+Microsoft STL, which the compiler loads all the same:
+
+- The native code uses a DLL runtime, release (``/MD``) or debug (``/MDd``),
+  as its module files record. The library must use the same one. The
+  generated DLL and the library pass C++ objects to each other, so they must
+  share one C runtime heap. The static runtime (``/MT``) is therefore an
+  error, and so is a library whose runtime differs from the module files'.
+- An MSVC DLL exports only what it names (``lld-link`` and ``link`` have no
+  "export all"). The library must export the native functions, with
+  ``__declspec(dllexport)`` or a ``.def`` file.
+- The compiler makes an MSVC import library (``.lib``) of the library to link
+  the generated DLL with. Visual Studio's tools and Windows SDK are found as
+  for any compile for the MSVC target.
+
+``clang/test/TokenInjection/native/msvc-abi.cpp`` and the example
+``examples/qt-native-meta`` of the P3294 project (Qt6Core, built with MSVC,
+called at compile time) show it.
+
+The MSVC target
+===============
+
+Programs can also be compiled for the Microsoft ABI with the Microsoft STL
+(``--target=x86_64-pc-windows-msvc``, or ``clang-cl``). Reflections, added
+members and decorators work as on other targets:
+
+- ``std::meta::info`` is mangled as ``U__meta_info@__clang@@``.
+- A reflection template argument is mangled as ``R``, then its Itanium
+  mangling, then ``@``.
+- A member added by token injection carries an extra scope ``[abi:inj<hash>]``.
+
+The Windows package selects the platform runtime libraries for this target
+(``--rtlib=platform``) and links with ``lld-link``.

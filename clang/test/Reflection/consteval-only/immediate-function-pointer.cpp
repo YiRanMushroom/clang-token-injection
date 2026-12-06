@@ -1,6 +1,6 @@
 // RUN: %clang_cc1 -std=c++26 -freflection -fsyntax-only -verify %s \
 // RUN:   -fexperimental-new-constant-interpreter
-// RUN: %clang_cc1 -std=c++26 -freflection -DCODEGEN -emit-llvm -o - %s \
+// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -std=c++26 -freflection -DCODEGEN -emit-llvm -o - %s \
 // RUN:   -fexperimental-new-constant-interpreter | FileCheck %s
 
 // P4101R1 (user decision 2026-12-04): a constexpr variable may point to an

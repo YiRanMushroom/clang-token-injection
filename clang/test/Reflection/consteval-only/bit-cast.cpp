@@ -1,4 +1,4 @@
-// RUN: %clang_cc1 -std=c++26 -freflection -fsyntax-only -verify %s \
+// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -std=c++26 -freflection -fsyntax-only -verify %s \
 // RUN:   -fexperimental-new-constant-interpreter
 
 // P4101: the representation of a reflection is not observable in a constant

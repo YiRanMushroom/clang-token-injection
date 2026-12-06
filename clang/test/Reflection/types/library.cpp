@@ -4,7 +4,7 @@
 // tuple_element, variant_size, variant_alternative), against the stub library
 // in Inputs/subst.
 
-// RUN: %clang_cc1 -std=c++26 -freflection -fsyntax-only -verify -I %S/Inputs/subst -I %S/Inputs %s -fexperimental-new-constant-interpreter
+// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -std=c++26 -freflection -fsyntax-only -verify -I %S/Inputs/subst -I %S/Inputs %s -fexperimental-new-constant-interpreter
 
 #include <meta>
 #include <tuple>

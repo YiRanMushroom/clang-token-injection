@@ -1,4 +1,4 @@
-// RUN: %clang_cc1 -std=c++26 -freflection -fexperimental-new-constant-interpreter -fsyntax-only \
+// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -std=c++26 -freflection -fexperimental-new-constant-interpreter -fsyntax-only \
 // RUN:   -Wno-unused-value -verify %s
 //
 // Ported from GCC g++.dg/reflect/bit_cast2.C (P4101 consteval-only values): the
