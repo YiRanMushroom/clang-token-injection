@@ -137,9 +137,28 @@ static bool readsNonConstevalOnlySubobject(const ASTContext &Ctx,
 
 FunctionDecl *clang::getConstevalOnlyCallee(const ASTContext &Ctx,
                                             const CallExpr *Call) {
-  if (!Ctx.getLangOpts().Reflection || Call->getDirectCallee() ||
-      Call->isValueDependent())
+  if (!Ctx.getLangOpts().Reflection || Call->isValueDependent())
     return nullptr;
+  if (const FunctionDecl *D = Call->getDirectCallee()) {
+    // A template argument that holds an immediate function: F(1) in an
+    // instantiation is a call of it (recon/spec/behavior.md 6).
+    // (IgnoreParenImpCasts would also skip the substitution itself.)
+    if (!D->isImmediateFunction())
+      return nullptr;
+    for (const Expr *E = Call->getCallee();;) {
+      if (isa<SubstNonTypeTemplateParmExpr>(E))
+        return const_cast<FunctionDecl *>(D);
+      if (const auto *PE = dyn_cast<ParenExpr>(E))
+        E = PE->getSubExpr();
+      else if (const auto *BO = dyn_cast<BinaryOperator>(E);
+               BO && BO->isPtrMemOp())
+        E = BO->getRHS();
+      else if (const auto *CE = dyn_cast<ImplicitCastExpr>(E))
+        E = CE->getSubExpr();
+      else
+        return nullptr;
+    }
+  }
   const Expr *Callee = Call->getCallee()->IgnoreParens();
   // A call through a pointer to member function: its value is the operand
   // on the right of .* or ->*.
