@@ -2,16 +2,16 @@
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
-// Macros in templates, round 3 (user decision 2026-12-02): in a deferred
-// region, unqualified and namespace-qualified names are looked up as of the
-// point where the region starts (the template definition); argument-
-// dependent lookup is done at the instantiation.
+// Macros in templates (spec 3.7): in a deferred region, unqualified and
+// namespace-qualified names are looked up as of the point where the region
+// starts (the template definition); argument-dependent lookup is done at the
+// instantiation. t.m! finds the friend macro of P in step 2.
 
 #include <meta>
 using seq = std::meta::token_sequence;
 namespace pm { consteval seq m(seq, seq a) { return ^^{ (\(a)) }; } }
-struct P { friend consteval seq pm::m(seq, seq); };
-consteval seq id(seq, seq a) { return ^^{ (\(a)) }; }
+struct P { friend consteval m!(this auto&&, ...) = pm::m; };
+consteval seq id(seq, seq a) { return ^^{ (\(a)) }; } consteval id!(...) = id;
 
 // A declaration after the template is not seen (it would be a better
 // match).

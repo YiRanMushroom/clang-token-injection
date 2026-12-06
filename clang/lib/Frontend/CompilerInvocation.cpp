@@ -633,6 +633,10 @@ static bool FixupInvocation(CompilerInvocation &Invocation,
   if (LangOpts.ProcMacro || LangOpts.TokenReflections || LangOpts.Decorators ||
       LangOpts.TokenInjectionTestHooks)
     LangOpts.TokenInjection = true;
+  // Macros (spec chapter 3) are part of token injection; -fproc-macro is an
+  // alias of -ftoken-injection.
+  if (LangOpts.TokenInjection)
+    LangOpts.ProcMacro = true;
   if (LangOpts.TokenInjection || LangOpts.SpliceCtorDtor) {
     if (!LangOpts.CPlusPlus26) {
       const Arg *A = Args.getLastArg(

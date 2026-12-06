@@ -114,15 +114,15 @@ constexpr auto dependent_object(const T& t) { return t.template plus<long>!(1) +
 static_assert(dependent_object(s) == 41 + 39);
 
 // Errors.
-consteval auto raw(seq, seq) -> seq { return ^^{ 0 }; }
+consteval auto raw(seq, seq) -> seq { return ^^{ 0 }; } consteval raw!(...) = raw;
 int e1 = raw<int>!();                           // not an expression macro
 int e2 = cast_to!(1);                           // T cannot be deduced
 int e3 = add<1, 2>!(1);                         // too many template arguments
 int e4 = nothing<int>!(1);                      // not declared
 
 // clang: Clang's wording; one error for add<1, 2>, the reason is a note.
-// expected-error@103 {{'minus!' declares only macros called with a receiver: write 'obj.minus!(...)'}}
-// expected-error@118 {{'raw' does not name a template but is followed by template arguments}}
-// expected-error@119 {{no expression macro 'cast_to' matches the arguments}}
-// expected-error@120 {{no expression macro 'add' matches the arguments}}
-// expected-error@121 {{use of undeclared identifier 'nothing'}}
+// expected-error@103 {{'minus!' is declared only for calls with a receiver: write 'obj.minus!(...)'}}
+// expected-error@118 {{no macro 'raw!' accepts the arguments}}
+// expected-error@119 {{no macro 'cast_to!' accepts the arguments}}
+// expected-error@120 {{no macro 'add!' accepts the arguments}}
+// expected-error@121 {{there is no macro 'nothing!'}}

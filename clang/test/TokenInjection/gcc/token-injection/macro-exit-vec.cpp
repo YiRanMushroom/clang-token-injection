@@ -66,7 +66,7 @@ consteval auto vec(std::meta::token_sequence, std::meta::token_sequence args) ->
             return res;
         }()
     };
-}
+} consteval vec!(...) = vec;
 
 int made = 0;
 std::unique_ptr<int> make(int v) { ++made; return std::make_unique<int>(v); }

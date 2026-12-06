@@ -897,7 +897,7 @@ private:
                     ArrayRef<Token> Expansion);
 
   static bool receiverSitesActive(const LangOptions &LangOpts) {
-    return LangOpts.ProcMacro;
+    return LangOpts.ProcMacro || LangOpts.TokenInjection;
   }
 
   static bool spliceSitesActive(const LangOptions &LangOpts) {

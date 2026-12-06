@@ -280,10 +280,6 @@ def err_native_ref_misuse : Error<
 
 // Raw-token macro calls name!(...) (T2-CALL; the texts of the GCC
 // implementation).
-def err_ti_macro_not_a_macro : Error<"%0 is not a macro">;
-def err_ti_macro_after_template : Error<
-  "macro %0 was not declared at the point of definition of the template">;
-def note_ti_macro_after_template : Note<"declared here, after the template">;
 def err_ti_macro_not_consteval : Error<
   "%0 is not a macro: it is not 'consteval'">;
 def err_ti_macro_bad_result : Error<
@@ -303,19 +299,12 @@ def err_ti_bracket_rule : Error<
   "consteval block or a macro}2; a bracket introduced by a consteval block or a "
   "macro may only pair with another introduced bracket">;
 def note_ti_bracket_rule_open : Note<"the '%0' is here">;
-def err_ti_macro_depth : Error<
-  "macro expansions nested more than %0 deep in the expansion of %1">;
 def note_ti_macro_query_outside_call : Note<
   "'%0' not evaluated in the expansion of a macro call">;
 def err_ti_macro_receiver_unavailable : Error<
   "the tokens of the receiver of macro %0 are not available here">;
 // Macros are not members; a class has friend macros (T2-FRIENDMAC, GCC
 // round 3).
-def err_ti_macro_member_function : Error<
-  "%0 is a member function: macros are declared at namespace scope">;
-def note_ti_macro_member_function : Note<
-  "a class associates a macro with itself by a friend declaration: define "
-  "the macro before the class and declare it 'friend' in the class">;
 def err_ti_macro_no_friend_macro : Error<
   "%0 has no friend macro named %1">;
 def err_ti_macro_friend_both : Error<
@@ -339,29 +328,28 @@ def err_ti_macro_decl_bad_impl : Error<
 def err_ti_macro_decl_in_block : Error<
   "an %select{expression|operator}0 macro is declared at namespace or class "
   "scope">;
-def err_ti_macro_decl_lexical : Error<
-  "expression and operator macros are not available with "
-  "'-fmacro-lookup=lexical'">;
 def err_ti_macro_expr_use : Error<
   "%0 is an %select{expression macro: write '%1!(...)'|operator macro: it is "
   "used by its operator}2">;
-def err_ti_macro_expr_selects_function : Error<
-  "'%0!' selects %1, which is not an expression macro">;
 def err_ti_macro_expr_other_form : Error<
-  "%select{'%0!' declares only macros called with a receiver: write "
-  "'obj.%0!(...)'|'%0!' declares only macros called without a receiver: "
-  "write '%0!(...)'}1">;
+  "%select{'%0' is declared only for calls with a receiver: write "
+  "'obj.%0(...)'|'%0' is declared only for calls without a receiver: "
+  "write '%0(...)'}1">;
 def err_ti_macro_expr_no_match : Error<
-  "no expression macro %0 matches the arguments">;
+  "no macro %0 accepts the arguments">;
 def err_ti_macro_expr_ambiguous : Error<
-  "call of expression macro %0 is ambiguous">;
+  "call of macro %0 is ambiguous">;
+def err_ti_macro_undeclared : Error<"there is no macro %0">;
+def err_ti_macro_redeclared : Error<
+  "macro %0 is already declared with the same parameters">;
 def err_ti_macro_expr_bad_arguments : Error<
   "the arguments of expression macro %0 are not expressions">;
 def err_ti_macro_expr_dependent : Error<
   "the call of %select{expression|raw-token}1 macro %0 depends on a template "
   "parameter; such calls are not implemented yet">;
-def err_ti_macro_reflect_ambiguous : Error<
-  "%0 has more than one declaration; its reflection is ambiguous">;
+def err_ti_macro_reflected : Error<"a macro cannot be reflected">;
+def note_ti_macro_of_name : Note<
+  "there is a macro %0, but macros cannot be reflected">;
 // Token sequence variables name! (T2-BRACKETLESS).
 def err_ti_seq_var_dependent : Error<
   "'%0!': the value of %1 depends on a template parameter; expanding a token "

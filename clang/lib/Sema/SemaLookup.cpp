@@ -4804,6 +4804,11 @@ void TypoCorrectionConsumer::addKeywordResult(StringRef Keyword) {
 
 void TypoCorrectionConsumer::addName(StringRef Name, NamedDecl *ND,
                                      NestedNameSpecifier NNS, bool isKeyword) {
+  // A macro declaration is named by the identifier "name!" (token injection,
+  // spec 3.5): an ordinary name never means it, so it is no correction of one.
+  if (Name.ends_with("!") && !Typo->getName().ends_with("!"))
+    return;
+
   // Use a simple length-based heuristic to determine the minimum possible
   // edit distance. If the minimum isn't good enough, bail out early.
   StringRef TypoStr = Typo->getName();

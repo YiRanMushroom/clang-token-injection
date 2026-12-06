@@ -11,9 +11,9 @@
 
 using seq = std::meta::token_sequence;
 
-consteval auto count(seq, seq args) -> seq { return ^^{ \(std::meta::reflect_constant(args.size())) }; }
-consteval auto receiver_empty(seq receiver, seq) -> seq { return receiver.empty() ? ^^{ true } : ^^{ false }; }
-consteval auto same_as_abc(seq, seq args) -> seq { return args == ^^{ a, b, c } ? ^^{ true } : ^^{ false }; }
+consteval auto count(seq, seq args) -> seq { return ^^{ \(std::meta::reflect_constant(args.size())) }; } consteval count!(...) = count;
+consteval auto receiver_empty(seq receiver, seq) -> seq { return receiver.empty() ? ^^{ true } : ^^{ false }; } consteval receiver_empty!(...) = receiver_empty;
+consteval auto same_as_abc(seq, seq args) -> seq { return args == ^^{ a, b, c } ? ^^{ true } : ^^{ false }; } consteval same_as_abc!(...) = same_as_abc;
 
 // Empty contents: an empty sequence, not "no argument".
 static_assert(count!() == 0);
@@ -48,7 +48,7 @@ consteval auto arrow_rhs(seq, seq args) -> seq {
     if (seq{args[i]} == ^^{ = } and seq{args[i + 1]} == ^^{ > })
       return args.subseq(i + 2);
   throw "expected =>";
-}
+} consteval arrow_rhs!(...) = arrow_rhs;
 static_assert(arrow_rhs!(ignored, tokens => 40 + 2) == 42);
 constexpr int no_arrow = arrow_rhs!(1, 2);      // expected-error {{}}
 

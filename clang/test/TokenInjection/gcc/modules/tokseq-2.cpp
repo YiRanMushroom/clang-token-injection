@@ -21,9 +21,9 @@ export using seq = std::meta::token_sequence;
 using namespace std::meta;
 
 // raw-token macro
-export consteval seq sq(seq, seq a) { return ^^{ ((\(a)) * (\(a))) }; }
+export consteval seq sq(seq, seq a) { return ^^{ ((\(a)) * (\(a))) }; } export consteval sq!(...) = sq;
 // receiver macro
-export consteval seq getv(seq r, seq) { return ^^{ \(r).v }; }
+export consteval seq getv(seq r, seq) { return ^^{ \(r).v }; } export consteval getv!(this auto&&, ...) = getv;
 // expression macros: free, friend
 consteval seq twice_impl(seq, seq a) { return ^^{ (\(a)) * 2 }; }
 export consteval twice!(int) = twice_impl;

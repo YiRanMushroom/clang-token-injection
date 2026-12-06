@@ -56,9 +56,9 @@ static_assert(module == 2);
 // a macro call (the preprocessor sees a directive there; rejected when the
 // tokens are injected).
 using seq = std::meta::token_sequence;
-consteval seq imp(seq, seq) { return ^^{ import other; }; }
+consteval seq imp(seq, seq) { return ^^{ import other; }; } consteval imp!(...) = imp;
 imp!();                                                       // expected-error {{an import-declaration cannot}}
-consteval seq ident(seq, seq a) { return a; }
+consteval seq ident(seq, seq a) { return a; } consteval ident!(...) = ident;
 ident!(
 import other;                                               // expected-error {{an import-declaration cannot}}
 )

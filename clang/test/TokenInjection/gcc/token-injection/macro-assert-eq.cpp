@@ -46,13 +46,13 @@ int failures = 0;
 consteval auto assert_eq(std::meta::token_sequence, std::meta::token_sequence args_)
     -> std::meta::token_sequence { auto parts_ = my_split_commas(args_); std::meta::token_sequence a = parts_[0]; std::meta::token_sequence b = parts_[1];
   return ^^{ do { if (!((\(a)) == (\(b)))) ++failures; } while (false) };
-}
+} consteval assert_eq!(...) = assert_eq; consteval assert_eq!(this auto&&, ...) = assert_eq;
 
 // The form given in the milestone discussion, aborting on failure.
 consteval auto assert_eq_abort(std::meta::token_sequence, std::meta::token_sequence args_)
     -> std::meta::token_sequence { auto parts_ = my_split_commas(args_); std::meta::token_sequence a = parts_[0]; std::meta::token_sequence b = parts_[1];
   return ^^{ do { if (!((\(a)) == (\(b)))) __builtin_abort(); } while (false) };
-}
+} consteval assert_eq_abort!(...) = assert_eq_abort;
 
 constexpr int factorial(int n) { return n < 2 ? 1 : n * factorial(n - 1); }
 

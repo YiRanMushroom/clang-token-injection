@@ -19,7 +19,7 @@ consteval auto pick_first (seq, seq args) -> seq
   std::meta::error_at (parts[1], "second argument rejected");
   std::meta::error_at (parts[2], "third argument rejected too");
   return parts[0];
-}
+} consteval pick_first!(...) = pick_first;
 
 constexpr int a = pick_first!(1, bad, worse);
 // expected-error@-1 {{second argument rejected}}
@@ -32,7 +32,7 @@ consteval auto warn_first (seq, seq args) -> seq
   std::meta::warning_at (args[0], "first token warned");
   std::meta::note_at (args, "argument noted");
   return args;
-}
+} consteval warn_first!(...) = warn_first;
 
 constexpr int w = warn_first!(42);
 // expected-warning@-1 {{first token warned}}

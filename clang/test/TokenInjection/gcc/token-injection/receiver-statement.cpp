@@ -13,18 +13,18 @@ using seq = std::meta::token_sequence;
 // Not an expression.
 consteval auto add(seq receiver, seq args) -> seq {
   return ^^{ do { \(receiver) += \(args); } while (false) };
-}
+} consteval add!(this auto&&, ...) = add;
 // A declaration: visible after the call.
 consteval auto bind(seq receiver, seq args) -> seq {
   return ^^{ auto& \(args) = \(receiver); };
-}
-consteval auto get(seq receiver, seq) -> seq { return ^^{ (\(receiver)) }; }
+} consteval bind!(this auto&&, ...) = bind;
+consteval auto get(seq receiver, seq) -> seq { return ^^{ (\(receiver)) }; } consteval get!(this auto&&, ...) = get;
 // `.` or `->`, as written.
 consteval auto add_v(seq receiver, seq args) -> seq {
   if (std::meta::macro_receiver_is_arrow())
     return ^^{ do { (\(receiver))->v += \(args); } while (false) };
   return ^^{ do { (\(receiver)).v += \(args); } while (false) };
-}
+} consteval add_v!(this auto&&, ...) = add_v;
 
 struct In { int v; };
 struct S {

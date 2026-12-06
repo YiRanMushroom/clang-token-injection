@@ -28,7 +28,7 @@ consteval decorator_result outside(info e) {
 consteval { queue_injection(^^{ export int from_qi() { return 2; } }); }
 consteval std::meta::token_sequence mk(std::meta::token_sequence, std::meta::token_sequence) {
   return ^^{ export struct FromMacro { int v = 3; }; };
-}
+} consteval mk!(...) = mk;
 mk!();
 consteval { queue_injection(^^{
 export namespace exns { int g() { return 4; } }

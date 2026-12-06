@@ -22,7 +22,7 @@ consteval auto defer(std::meta::token_sequence, std::meta::token_sequence body) 
     return ^^{
         auto _ = scope_guard([&]{ \(body); });
     };
-}
+} consteval defer!(...) = defer; consteval defer!(this auto&&, ...) = defer;
 
 char trace[16];
 int pos = 0;

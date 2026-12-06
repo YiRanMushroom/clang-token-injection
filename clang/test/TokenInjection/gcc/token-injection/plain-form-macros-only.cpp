@@ -9,7 +9,7 @@
 
 using seq = std::meta::token_sequence;
 
-consteval seq dbl(seq, seq a) { return ^^{ ((\(a)) * 2) }; }
+consteval seq dbl(seq, seq a) { return ^^{ ((\(a)) * 2) }; } consteval dbl!(...) = dbl;
 
 constexpr int r1() { int dbl = 5; return dbl!(dbl); }
 static_assert(r1() == 10);
@@ -34,16 +34,16 @@ namespace inner {
   }
 }
 
-// A function hides as usual: a nearer macro wins, and a nearer function
-// that is not a macro is the error.
+// A nearer macro hides; a function is not a candidate and hides nothing
+// (spec 3.5).
 namespace nearer {
-  consteval seq dbl(seq, seq a) { return ^^{ ((\(a)) * 20) }; }
+  consteval seq dbl(seq, seq a) { return ^^{ ((\(a)) * 20) }; } consteval dbl!(...) = dbl;
   static_assert(dbl!(1) == 20);
 }
 namespace fn {
   int dbl(int);
-  int e = dbl!(1);		// expected-error {{}}
+  static_assert(dbl!(1) == 2);
 }
 
 // With no macro anywhere, the error names what was found.
-constexpr int r3() { int nomacro = 1; return nomacro!(); }	// expected-error {{'nomacro' is not a macro}}
+constexpr int r3() { int nomacro = 1; return nomacro!(); }	// expected-error {{there is no macro 'nomacro!'}}

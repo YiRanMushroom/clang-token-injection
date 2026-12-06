@@ -2,29 +2,26 @@
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
-// Round 3 (user decision 2026-12-02): P::m!(...) with P a template
-// parameter.  Decision (implementation): C::m!(...) for a class C means the
-// macros that C or a base of it declares as friends under the name m, as
-// obj.C::m!(...) does, but without a receiver; an expression macro among
-// them is selected with the arguments only.  A dependent C waits like
-// every macro call in a template.
+// P::m!(...) with P a template parameter (spec 3.5, 3.7): C::m!(...) names
+// the member macros of C (and of its bases). A dependent P is a necessarily
+// dependent call: it waits for the instantiation.
 
 #include <meta>
 using seq = std::meta::token_sequence;
 
 namespace lib_macros {
-  consteval seq one(seq, seq) { return ^^{ 1 }; }
-  consteval seq twice(seq r, seq a) { return ^^{ (\(std::meta::reflect_constant(r.size())) + (\(a)) * 2) }; }
+  consteval seq one(seq, seq) { return ^^{ 1 }; } consteval one!(...) = one;
+  consteval seq twice(seq r, seq a) { return ^^{ (\(std::meta::reflect_constant(r.size())) + (\(a)) * 2) }; } consteval twice!(...) = twice;
 }
 consteval seq sum_impl(seq, seq a) { return ^^{ (\(a) + 1000) }; }
 struct Lib {
-  friend consteval seq lib_macros::one(seq, seq);
-  friend consteval seq lib_macros::twice(seq, seq);
-  friend consteval sum!(int) = sum_impl;
+  consteval one!(...) = lib_macros::one;
+  consteval twice!(...) = lib_macros::twice;
+  consteval sum!(int) = sum_impl;
 };
 struct Derived : Lib { };
 struct Other {
-  friend consteval seq lib_macros::one(seq, seq);
+  consteval one!(...) = lib_macros::one;
 };
 
 // Not dependent.

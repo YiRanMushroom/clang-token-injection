@@ -16,7 +16,7 @@
 using seq = std::meta::token_sequence;
 
 // Ignores its argument entirely.
-consteval auto ignore(seq, seq) -> seq { return ^^{ 1 }; }
+consteval auto ignore(seq, seq) -> seq { return ^^{ 1 }; } consteval ignore!(...) = ignore;
 
 static_assert(ignore!(+ + * / undeclared_name 3 class ->) == 1);
 static_assert(ignore!((nested (parens) are) fine ()) == 1);
@@ -26,7 +26,7 @@ static_assert(ignore!("a ) in a string" ')') == 1);        // ) inside literals 
 // A macro that lets the test observe what it was handed.
 consteval auto is_abc(seq, seq arg) -> seq {
   return arg == ^^{ a b c } ? ^^{ true } : ^^{ false };
-}
+} consteval is_abc!(...) = is_abc;
 static_assert(is_abc!(a b c));
 static_assert(is_abc!( a /* comment */ b
                        c ));
@@ -41,7 +41,7 @@ static_assert(is_abc(^^{ }, ^^{ a b c }) == ^^{ true });
 // Preprocessor macros in the argument are expanded before the function sees
 // it (token sequences operate after preprocessing, §2).
 #define TWO_TOKENS a b
-consteval auto count(seq, seq arg) -> seq { return ^^{ \(std::meta::reflect_constant(arg.size())) }; }
+consteval auto count(seq, seq arg) -> seq { return ^^{ \(std::meta::reflect_constant(arg.size())) }; } consteval count!(...) = count;
 static_assert(count!(TWO_TOKENS c) == 3);
 #define COMMA ,
 static_assert(count!(a COMMA b) == 3);  // the comma is a real token by then; the compiler does not split
@@ -53,5 +53,5 @@ static_assert(count!(no_such_name) == 1);
 consteval auto reversed_minus(seq, seq arg) -> seq {
   // only handles the one shape used below
   return arg == ^^{ 1 from 10 } ? ^^{ 10 - 1 } : ^^{ 0 };
-}
+} consteval reversed_minus!(...) = reversed_minus;
 static_assert(reversed_minus!(1 from 10) == 9);

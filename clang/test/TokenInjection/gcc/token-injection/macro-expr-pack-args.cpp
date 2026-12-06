@@ -60,12 +60,12 @@ template <class... Ts> std::string_view txt(Ts... ts) { return text!(ts...); }
 // A receiver that names a pack is the element, also where the expansion
 // uses it twice.
 struct A { int v; };
-consteval seq dbl(seq r, seq) { return ^^{ (\(r)).v + (\(r)).v }; }
+consteval seq dbl(seq r, seq) { return ^^{ (\(r)).v + (\(r)).v }; } consteval dbl!(this auto&&, ...) = dbl;
 template <class... Ts> int recv(Ts... ts) { return ((ts).dbl!() + ...); }
 
 // In the part of a block that waits for the instantiation (t.same!() with a
 // type-dependent receiver defers the rest of the block).
-consteval seq same(seq r, seq) { return ^^{ (\(r)) }; }
+consteval seq same(seq r, seq) { return ^^{ (\(r)) }; } consteval same!(this auto&&, ...) = same;
 template <class T, class... Ts> int region(T t, Ts... ts) {
   auto u = t.same!();
   return u.v + cnt!(ts...) + sumsq!(ts...);

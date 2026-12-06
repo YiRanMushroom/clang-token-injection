@@ -159,6 +159,9 @@ ExprResult SemaReflection::ActOnCXXReflectExpr(SourceLocation CaretCaretLoc,
       else
         Diag(NameInfo.getLoc(), diag::err_undeclared_var_use)
             << NameInfo.getName();
+      // 3.3: a macro of that name exists, but macros cannot be reflected.
+      if (S.getLangOpts().TokenInjection)
+        S.TokenInjection().noteMacroOfName(S.getCurScope(), SS, NameInfo);
     }
     return ExprError();
   }

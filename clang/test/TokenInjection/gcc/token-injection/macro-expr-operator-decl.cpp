@@ -53,10 +53,6 @@ consteval operator=(M&, int) = asg_impl;
 constexpr int assign() { M m{0}; m = 21; return m.v; }
 static_assert(assign() == 42);
 
-// The reflection of an operator macro is that of its implementation.
-static_assert(^^operator or == ^^or_impl);
-static_assert(^^operator, == ^^comma_impl);
-
 // friend written or not, in a class template, with a dependent implementation.
 template <class T> consteval seq tplus_impl(seq r, seq a) { return ^^{ decltype(\(r)){ (\(r)).v + (\(a)).v } }; }
 template <class T>

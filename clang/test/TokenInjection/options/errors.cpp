@@ -10,5 +10,3 @@
 // RUN: not %clang_cc1 -std=c++26 -x objective-c++ -fdecorators -fsyntax-only %s 2>&1 | FileCheck --check-prefix=OBJC %s
 // OBJC: error: '-fdecorators' is not supported in Objective-C or Objective-C++
 
-// RUN: not %clang_cc1 -std=c++26 -fmacro-lookup=bogus -fsyntax-only %s 2>&1 | FileCheck --check-prefix=LOOKUP %s
-// LOOKUP: error: invalid value 'bogus' in '-fmacro-lookup=bogus'

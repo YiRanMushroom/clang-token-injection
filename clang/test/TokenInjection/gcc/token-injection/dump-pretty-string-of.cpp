@@ -42,6 +42,6 @@ consteval seq show (seq, seq args)
 {
   std::meta::note_at (args);
   return ^^{ 0 };
-}
+} consteval show!(...) = show;
 int q = show!(struct T { int a; });
 // expected-note-re@-1 {{struct T {{[{]}}\n  int a;\n{{[}]}}}}

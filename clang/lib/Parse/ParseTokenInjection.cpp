@@ -927,7 +927,9 @@ void TokenInjectionParser::InjectedParseScope::finishItem(const Token &First,
 bool TokenInjectionParser::InjectedParseScope::finishUnit(
     unsigned TrailingDiagID) {
   if (!atEnd()) {
+    // (Failed also when the diagnostic is suppressed: macro arguments.)
     P.Diag(P.Tok, TrailingDiagID);
+    setFailed();
     skipRest();
   }
   if (succeeded())

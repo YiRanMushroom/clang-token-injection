@@ -11270,6 +11270,15 @@ bool clang::isBetterOverloadCandidate(
   if (HasBetterConversion && !HasWorseConversion)
     return true;
 
+  // Token injection, macros (spec 3.4): when all positions are equal, the
+  // declaration without '...' is better, so that a catch-all never collides
+  // with an exact declaration.
+  if (!HasBetterConversion && !HasWorseConversion && Cand1.Function &&
+      Cand2.Function && Cand1.Function->hasAttr<TIMacroAttr>() &&
+      Cand2.Function->hasAttr<TIMacroAttr>() &&
+      Cand1.Function->isVariadic() != Cand2.Function->isVariadic())
+    return Cand2.Function->isVariadic();
+
   //   -- the context is an initialization by user-defined conversion
   //      (see 8.5, 13.3.1.5) and the standard conversion sequence
   //      from the return type of F1 to the destination type (i.e.,
