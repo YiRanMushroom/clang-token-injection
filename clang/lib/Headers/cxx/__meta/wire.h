@@ -136,7 +136,7 @@ public:
   // Not part of the interface: the compiler's generated code and the
   // library's own specializations use them.
   constexpr __kind __get_kind() const;
-  constexpr void __serialize(::std::string &__out) const;
+  constexpr void __serialize(::std::string &__output) const;
   constexpr static wire_data __parse(const char *&__p, const char *__end);
 
 private:
@@ -312,9 +312,9 @@ template <class _Tp> constexpr _Tp wire_data::as() const {
   }
 }
 
-constexpr void __wire_put8(::std::string &__out, unsigned long long __v) {
+constexpr void __wire_put8(::std::string &__output, unsigned long long __v) {
   for (int __i = 0; __i < 8; ++__i)
-    __out.push_back(static_cast<char>((__v >> (8 * __i)) & 0xff));
+    __output.push_back(static_cast<char>((__v >> (8 * __i)) & 0xff));
 }
 
 constexpr unsigned long long __wire_get8(const char *&__p, const char *__end) {
@@ -329,15 +329,15 @@ constexpr unsigned long long __wire_get8(const char *&__p, const char *__end) {
   return __v;
 }
 
-constexpr void wire_data::__serialize(::std::string &__out) const {
+constexpr void wire_data::__serialize(::std::string &__output) const {
   __kind __k = __get_kind();
-  __out.push_back(static_cast<char>(__k));
+  __output.push_back(static_cast<char>(__k));
   switch (__k) {
   case __kind::__sint:
-    __wire_put8(__out, static_cast<unsigned long long>(__p_->__i));
+    __wire_put8(__output, static_cast<unsigned long long>(__p_->__i));
     break;
   case __kind::__uint:
-    __wire_put8(__out, __p_->__u);
+    __wire_put8(__output, __p_->__u);
     break;
   case __kind::__float: {
     long double __v = __p_->__f;
@@ -345,18 +345,18 @@ constexpr void wire_data::__serialize(::std::string &__out) const {
     double __lo = 0;
     if (__hi == __hi && __hi - __hi == 0) // finite
       __lo = static_cast<double>(__v - static_cast<long double>(__hi));
-    __wire_put8(__out, ::std::bit_cast<unsigned long long>(__hi));
-    __wire_put8(__out, ::std::bit_cast<unsigned long long>(__lo));
+    __wire_put8(__output, ::std::bit_cast<unsigned long long>(__hi));
+    __wire_put8(__output, ::std::bit_cast<unsigned long long>(__lo));
     break;
   }
   case __kind::__str:
-    __wire_put8(__out, __p_->__s.size());
-    __out.append(__p_->__s);
+    __wire_put8(__output, __p_->__s.size());
+    __output.append(__p_->__s);
     break;
   case __kind::__lst:
-    __wire_put8(__out, __p_->__l.size());
+    __wire_put8(__output, __p_->__l.size());
     for (const wire_data &__e : __p_->__l)
-      __e.__serialize(__out);
+      __e.__serialize(__output);
     break;
   }
 }

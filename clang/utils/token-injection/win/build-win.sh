@@ -248,8 +248,15 @@ package() {
   rm -rf $P
   ninja -C $WB install-distribution
   # Links of other drivers become copies in a zip: keep clang, clang++ and ld.lld (what the
-  # mingw driver runs; a link to lld.exe); the others would only add copies of the binaries.
-  (cd $P/bin && rm -f clang-cl.exe clang-cpp.exe clang-dxc.exe lld-link.exe ld64.lld.exe wasm-ld.exe)
+  # mingw driver runs; a link to lld.exe), and clang-cl and lld-link for the MSVC target
+  # (x86_64-pc-windows-msvc, with an installed Visual Studio); the others would only add
+  # copies of the binaries.
+  (cd $P/bin && rm -f clang-cpp.exe clang-dxc.exe ld64.lld.exe wasm-ld.exe)
+  # The MSVC target links with the platform's runtime (the package has no compiler-rt for
+  # it): config files that clang and clang++ (--target=x86_64-pc-windows-msvc) and clang-cl
+  # read.
+  echo "--rtlib=platform" > $P/bin/x86_64-pc-windows-msvc.cfg
+  echo "/clang:--rtlib=platform" > $P/bin/clang-cl.cfg
   cp -aL $SYSROOT $P/$T                                 # headers, import libs, libc++
   local PV; PV=$(ls $P/lib/clang)                       # the packaged clang's version
   mkdir -p $P/lib/clang/$PV/lib/windows                 # compiler-rt (builtins, ...)

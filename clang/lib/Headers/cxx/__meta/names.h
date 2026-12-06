@@ -116,7 +116,7 @@ consteval u8string_view u8display_string_of(info __r) {
 
 #if defined(__cpp_lib_source_location)
 consteval source_location source_location_of(info __r) {
-  return source_location::current(__builtin_meta_source_location_of(__r));
+  return __make_location(__builtin_meta_source_location_of(__r));
 }
 #endif // __cpp_lib_source_location
 
