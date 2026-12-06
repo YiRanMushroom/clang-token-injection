@@ -1222,6 +1222,14 @@ void SemaDecorator::runAtClassInstantiation(
       if (!Limited.empty() && !Inst->isInvalidDecl() && !isReplaced(Inst))
         queueFinal(Inst, Limited, /*AtEnd=*/false, /*Specialization=*/true);
     }
+    // Template code added by queue_meta_function (spec 15.3): on the
+    // complete specialization.
+    auto Add = TemplateAdditions.find(CT->getTemplatedDecl()->getCanonicalDecl());
+    if (Add != TemplateAdditions.end() && !Inst->isInvalidDecl() &&
+        !isReplaced(Inst)) {
+      SmallVector<Operation, 2> Ops(Add->second.begin(), Add->second.end());
+      queueFinal(Inst, Ops, /*AtEnd=*/false, /*Specialization=*/true);
+    }
   }
   // Then its work queue (also the on_derived metafunctions of its bases),
   // before its completion.
@@ -2062,7 +2070,11 @@ void SemaDecorator::runFinal(const Final &F) {
   for (const Operation &Op : F.Ops) {
     if (Op.Kind == OnFinalize)
       Queue.push_back({Op.Metafn, Op.Site});
-    else if (Op.Kind == Discard)
+    else if (Op.Kind == AddMembers && TemplateAdditionTokens.count(Op.Tokens)) {
+      // Template code added by queue_meta_function (spec 15.3).
+      if (auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(D))
+        addToSpecialization(Spec, Op);
+    } else if (Op.Kind == Discard)
       Discarded = Op.Site;
     else
       Outside.push_back(Op);
@@ -2301,6 +2313,58 @@ void SemaDecorator::drainPassed() {
 
 void SemaDecorator::addToCompleteClass(CXXRecordDecl *RD,
                                        const Operation &Op) {
+  // Spec 15.3 (fc6ab33): a metafunction applied with queue_meta_function.
+  if (RD && MetaFunctionDepth) {
+    // On a class template: template code within the "Allowed" column of
+    // 15.1, also for the specializations instantiated before; each gets
+    // the members when it is complete (atClassInstantiation).
+    if (ClassTemplateDecl *CT = RD->getDescribedClassTemplate()) {
+      if (Op.Tokens->empty())
+        return;
+      TemplateAdditions[RD->getCanonicalDecl()].push_back(Op);
+      TemplateAdditionTokens.insert(Op.Tokens);
+      SmallVector<ClassTemplateSpecializationDecl *, 4> Specs(
+          CT->specializations().begin(), CT->specializations().end());
+      for (ClassTemplateSpecializationDecl *Spec : Specs)
+        if (Spec->getSpecializationKind() != TSK_ExplicitSpecialization &&
+            Spec->isCompleteDefinition() && !Spec->isInvalidDecl())
+          addToSpecialization(Spec, Op);
+      return;
+    }
+    // On a class that is still open: applied to it, under the limits of
+    // 15.1.
+    if (RD->isBeingDefined() && !RD->isCompleteDefinition()) {
+      sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);
+      if (OC) {
+        if (Op.Tokens->empty() || !generatedDepthOk(Op.Tokens, Op.Site))
+          return;
+        llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+        Decl *Last = nullptr;
+        for (Decl *D : RD->decls())
+          Last = D;
+        SmallVector<Token, 32> Toks(Op.Tokens->tokens());
+        S.getPreprocessor().relocateInjectedTokens(
+            Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
+        InjectionSite Site;
+        Site.Loc = Op.Site;
+        Site.Context = RD;
+        CXXRecordDecl::DefinitionDataSnapshot Before =
+            RD->saveDefinitionData();
+        S.OpenEntity().addMembers(*OC, Toks, Site,
+                                  RD->isClass() ? AS_private : AS_public);
+        // After an error the class properties are those from before.
+        if (S.OpenEntity().rejectLimitedAdditions(RD, *OC, Last))
+          RD->restoreDefinitionData(Before);
+        return;
+      }
+    }
+  }
+  // Template code added by queue_meta_function, for a specialization.
+  if (auto *Spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(RD);
+      Spec && TemplateAdditionTokens.count(Op.Tokens)) {
+    addToSpecialization(Spec, Op);
+    return;
+  }
   if (!RD || !RD->isCompleteDefinition()) {
     S.Diag(Op.Site, diag::err_ti_add_members_not_class);
     return;
@@ -2320,6 +2384,28 @@ void SemaDecorator::addToCompleteClass(CXXRecordDecl *RD,
   Site.Context = RD;
   S.OpenEntity().addMembersToCompleteClass(
       RD, Toks, Site, RD->isClass() ? AS_private : AS_public);
+}
+
+void SemaDecorator::addToSpecialization(ClassTemplateSpecializationDecl *Spec,
+                                        const Operation &Op) {
+  if (!SemaOpenEntity::canAddToCompleteClass(Spec)) {
+    S.Diag(Op.Site, diag::err_ti_inject_into_class) << Spec;
+    return;
+  }
+  if (!generatedDepthOk(Op.Tokens, Op.Site))
+    return;
+  const CXXRecordDecl *Pattern = Spec->getTemplateInstantiationPattern();
+  if (!Pattern)
+    return;
+  llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+  MultiLevelTemplateArgumentList Args = S.getTemplateInstantiationArgs(Spec);
+  InjectionSite Site = S.TokenInjection().makeSpecializationSite(
+      Pattern, Spec, Args, Op.Site);
+  SmallVector<Token, 32> Toks(Op.Tokens->tokens());
+  S.getPreprocessor().relocateInjectedTokens(
+      Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
+  S.OpenEntity().addMembersToCompleteClass(
+      Spec, Toks, Site, Spec->isClass() ? AS_private : AS_public);
 }
 
 void SemaDecorator::parseOutside(const TokenSequence *Seq, DeclContext *NS,
