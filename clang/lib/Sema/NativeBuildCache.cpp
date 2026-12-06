@@ -431,8 +431,13 @@ std::vector<std::string> NativeBuildCache::baseOptions(bool Link) const {
   llvm::Triple T = nativeTriple(S);
   // The MSVC target: the DLL runtime (/MD), whose heap the compiler shares
   // (the result buffer is allocated in the library and freed here).
-  if (T.isWindowsMSVCEnvironment())
+  // With the platform runtime libraries: the package has no compiler-rt for
+  // it, and a triple with a version (as module files record it) does not
+  // find the configuration file that says so.
+  if (T.isWindowsMSVCEnvironment()) {
     V.push_back("-fms-runtime-lib=dll");
+    V.push_back("--rtlib=platform");
+  }
   bool PIC = !T.isOSWindows();
   if (Link) {
     V.push_back("-shared");
