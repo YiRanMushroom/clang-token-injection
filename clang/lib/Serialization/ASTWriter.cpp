@@ -75,6 +75,8 @@
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaRISCV.h"
+#include "clang/Sema/SemaTokenInjection.h"
+#include "clang/AST/TokenRecorder.h"
 #include "clang/Sema/Weak.h"
 #include "clang/Serialization/ASTBitCodes.h"
 #include "clang/Serialization/ASTReader.h"
@@ -6134,6 +6136,56 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
       Stream.EmitRecord(EXCEPTION_COPY_CONSTRUCTORS, ExceptionCopyCtors);
   }
 
+  // Token reflections (-ftoken-reflections): the tokens recorded in this
+  // translation unit (not those read from other AST files) and the parts of
+  // its declarations, with their ranges in the tokens written.
+  if (Context.getLangOpts().TokenReflections)
+    if (const TokenRecorder *TR = SemaRef.TokenInjection().getTokenRecorder()) {
+      ArrayRef<Token> All = TR->tokens();
+      SmallVector<unsigned, 0> NewIndex(All.size(), ~0u);
+      unsigned N = 0;
+      for (unsigned I = 0; I != All.size(); ++I)
+        if (!TR->isImported(I))
+          NewIndex[I] = N++;
+      RecordData Rec;
+      Rec.reserve(1 + 5 * N);
+      Rec.push_back(N);
+      for (unsigned I = 0; I != All.size(); ++I) {
+        if (NewIndex[I] == ~0u)
+          continue;
+        const Token &T = All[I];
+        Rec.push_back(T.getKind());
+        Rec.push_back(T.getFlags());
+        Rec.push_back(T.getLength());
+        Rec.push_back(getRawSourceLocationEncoding(T.getLocation()));
+        AddIdentifierRef(T.getIdentifierInfo(), Rec);
+      }
+      SmallVector<std::tuple<uint64_t, const Decl *, unsigned,
+                             TokenRecorder::Range>>
+          Parts;
+      TR->forEachPart([&](const Decl *D, TokenRecorder::Part P,
+                          TokenRecorder::Range Rg) {
+        if (D->isFromASTFile() || !wasDeclEmitted(D) ||
+            NewIndex[Rg.First] == ~0u || NewIndex[Rg.Last] == ~0u)
+          return;
+        Parts.push_back({GetDeclRef(D).getRawValue(), D,
+                         static_cast<unsigned>(P), Rg});
+      });
+      // In a deterministic order.
+      llvm::sort(Parts, [](const auto &A, const auto &B) {
+        return std::make_pair(std::get<0>(A), std::get<2>(A)) <
+               std::make_pair(std::get<0>(B), std::get<2>(B));
+      });
+      Rec.push_back(Parts.size());
+      for (const auto &[ID, D, P, Rg] : Parts) {
+        AddDeclRef(D, Rec);
+        Rec.push_back(P);
+        Rec.push_back(NewIndex[Rg.First]);
+        Rec.push_back(NewIndex[Rg.Last]);
+      }
+      Stream.EmitRecord(TOKEN_REFLECTIONS, Rec);
+    }
+
   // Write the delegating constructors.
   RecordData DelegatingCtorDecls;
   if (!isModule)
@@ -6402,6 +6454,17 @@ ASTFileSignature ASTWriter::WriteASTCore(Sema *SemaPtr, StringRef isysroot,
     WriteReferencedSelectorsPool(*SemaPtr);
     WriteLateParsedTemplates(*SemaPtr);
   }
+  // The identifiers of the tokens of token reflections, written later
+  // (WriteSpecialDeclRecords), are in the identifier table.
+  if (SemaPtr && SemaPtr->getLangOpts().TokenReflections)
+    if (const TokenRecorder *TR =
+            SemaPtr->TokenInjection().getTokenRecorder()) {
+      ArrayRef<Token> All = TR->tokens();
+      for (unsigned I = 0; I != All.size(); ++I)
+        if (!TR->isImported(I))
+          if (const IdentifierInfo *II = All[I].getIdentifierInfo())
+            getIdentifierRef(II);
+    }
   WriteIdentifierTable(*PP, SemaPtr ? &SemaPtr->IdResolver : nullptr, isModule);
   if (SemaPtr) {
     WriteFPPragmaOptions(SemaPtr->CurFPFeatureOverrides());

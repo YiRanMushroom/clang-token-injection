@@ -758,6 +758,11 @@ enum ASTRecordTypes {
   /// Record code for the copy constructors of exception objects (Microsoft
   /// C++ ABI): pairs of a class and its copy constructor.
   EXCEPTION_COPY_CONSTRUCTORS = 82,
+
+  /// Record code for token reflections (-ftoken-reflections): the tokens
+  /// recorded while the AST file was built and the token ranges of the parts
+  /// of its declarations (clang/AST/TokenRecorder.h).
+  TOKEN_REFLECTIONS = 83,
 };
 
 /// Record types used within a source manager block.

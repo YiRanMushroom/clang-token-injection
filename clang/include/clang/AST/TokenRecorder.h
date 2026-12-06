@@ -24,11 +24,18 @@
 /// parser records their ranges here when it caches them
 /// (TokenInjectionParser::onTokensOf).
 ///
+/// With -ftoken-reflections an AST file (a PCH, clangd's preamble, a module)
+/// stores the tokens recorded while it was built and the recorded parts
+/// (ASTWriter, record TOKEN_REFLECTIONS). Reading it appends those tokens
+/// (appendImported) and keeps the parts by the global ID of their
+/// declaration, so the declarations are not deserialized for it.
+///
 //===----------------------------------------------------------------------===//
 
 #ifndef LLVM_CLANG_AST_TOKENRECORDER_H
 #define LLVM_CLANG_AST_TOKENRECORDER_H
 
+#include "clang/AST/DeclBase.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Lex/Token.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -97,6 +104,39 @@ public:
     return ArrayRef<Token>(Tokens).slice(R.First, R.Last + 1 - R.First);
   }
 
+  /// Appends the tokens \p Toks of an AST file; returns the index of the
+  /// first. Their ranges are relative to it.
+  unsigned appendImported(ArrayRef<Token> Toks) {
+    unsigned Offset = Tokens.size();
+    for (const Token &Tok : Toks) {
+      if (Tok.getLocation().isValid())
+        Index.try_emplace(Tok.getLocation().getRawEncoding(), Tokens.size());
+      Tokens.push_back(Tok);
+    }
+    Imported.push_back({Offset, static_cast<unsigned>(Tokens.size())});
+    return Offset;
+  }
+
+  /// Whether the token at index \p I comes from an AST file.
+  bool isImported(unsigned I) const {
+    for (const auto &[Begin, End] : Imported)
+      if (I >= Begin && I < End)
+        return true;
+    return false;
+  }
+
+  /// Records the range of the part \p P of the declaration with the global
+  /// ID \p GlobalID, read from an AST file.
+  void setImportedPart(Part P, uint64_t GlobalID, Range R) {
+    ImportedParts[{GlobalID, static_cast<unsigned>(P)}] = R;
+  }
+
+  /// Calls \p F(D, P, R) for each part recorded in this translation unit.
+  template <class Fn> void forEachPart(Fn F) const {
+    for (const auto &[Key, R] : Parts)
+      F(Key.first, static_cast<Part>(Key.second), R);
+  }
+
   /// Records the range of the part \p P of \p D.
   void setPart(Part P, const Decl *D, Range R) {
     Parts[{D, static_cast<unsigned>(P)}] = R;
@@ -106,9 +146,15 @@ public:
   /// its redeclarations), if any.
   std::optional<Range> getPart(Part P, const Decl *D) const {
     auto It = Parts.find({D, static_cast<unsigned>(P)});
-    if (It == Parts.end())
-      return std::nullopt;
-    return It->second;
+    if (It != Parts.end())
+      return It->second;
+    if (D->isFromASTFile()) {
+      auto IIt = ImportedParts.find(
+          {D->getGlobalID().getRawValue(), static_cast<unsigned>(P)});
+      if (IIt != ImportedParts.end())
+        return IIt->second;
+    }
+    return std::nullopt;
   }
 
 private:
@@ -116,6 +162,10 @@ private:
   /// The index of the token that starts at each source location.
   llvm::DenseMap<SourceLocation::UIntTy, unsigned> Index;
   llvm::DenseMap<std::pair<const Decl *, unsigned>, Range> Parts;
+  /// The [begin, end) index ranges of the tokens read from AST files.
+  std::vector<std::pair<unsigned, unsigned>> Imported;
+  /// The parts read from AST files, by the global ID of the declaration.
+  llvm::DenseMap<std::pair<uint64_t, unsigned>, Range> ImportedParts;
 };
 
 } // namespace clang
