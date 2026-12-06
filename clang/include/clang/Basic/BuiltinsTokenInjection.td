@@ -220,6 +220,9 @@ def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
 //                 null.
 //    4 (c, p, n)  wire_as(c, name): records the name p[0, n) the class c is
 //                 known under in native code (empty: its own).
+//    5 (f, p, n, i) the text of a function template forwarding to the
+//                 function template f under the name p[0, n): inline (i)
+//                 or consteval.
 //===----------------------------------------------------------------------===//
 def TINative : TokenInjectionBuiltin<"native", "char const*(...)",
                                      [NoThrow, CustomTypeChecking]>;
