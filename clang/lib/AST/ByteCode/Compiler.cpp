@@ -7156,7 +7156,7 @@ bool Compiler<Emitter>::VisitCallExpr(const CallExpr *E) {
     if (Ctx.ExceptionsEnabled && CalleeTy->isPointerType()) {
       if (const auto *PT =
               CalleeTy->getPointeeType()->getAs<FunctionProtoType>())
-        MayThrow = PT->canThrow();
+        MayThrow = Function::mayThrow(PT);
     }
 
     if (!this->emitCallPtr(ArgSize, E, E))
@@ -8621,7 +8621,8 @@ bool Compiler<Emitter>::visitFunc(const FunctionDecl *F) {
   }
 
   if (Ctx.ExceptionsEnabled) {
-    bool CanThrow = F->getType()->castAs<FunctionProtoType>()->canThrow();
+    bool CanThrow =
+        Function::mayThrow(F->getType()->castAs<FunctionProtoType>());
     if (CanThrow)
       return this->emitAfterRet(SourceInfo{});
   }
@@ -9771,7 +9772,8 @@ bool Compiler<Emitter>::emitFunctionReturn(const FunctionDecl *FD,
                                            OptPrimType ReturnType) {
   bool NeedsAfterRet = false;
   if (Ctx.ExceptionsEnabled)
-    NeedsAfterRet = FD->getType()->castAs<FunctionProtoType>()->canThrow();
+    NeedsAfterRet =
+        Function::mayThrow(FD->getType()->castAs<FunctionProtoType>());
 
   if (!NeedsAfterRet) {
     if (ReturnType)
