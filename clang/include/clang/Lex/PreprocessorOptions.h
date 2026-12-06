@@ -96,6 +96,16 @@ public:
   /// "none".
   std::string NativeCalls = "in-process";
 
+  /// For each module file, as read by the front end: the target triple it
+  /// was built for ("" if it cannot be read) and the C runtime its code uses
+  /// on Windows (-D_DLL, -D_DEBUG in its predefined macros).
+  struct NativeModuleBuild {
+    std::string Triple;
+    bool DLLRuntime = false;
+    bool DebugRuntime = false;
+  };
+  std::vector<NativeModuleBuild> NativeModuleBuilds;
+
 
   /// Perform extra checks when loading PCM files for mutable file systems.
   bool ModulesCheckRelocated = true;

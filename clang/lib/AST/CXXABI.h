@@ -15,6 +15,7 @@
 #define LLVM_CLANG_LIB_AST_CXXABI_H
 
 #include "clang/AST/Type.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 namespace clang {
 
@@ -59,6 +60,10 @@ public:
   /// Retrieves the mapping from class to copy constructor for this C++ ABI.
   virtual const CXXConstructorDecl *
   getCopyConstructorForExceptionObject(CXXRecordDecl *) = 0;
+
+  /// Calls \p F for each entry of the mapping from class to copy constructor.
+  virtual void forEachCopyConstructorForExceptionObject(
+      llvm::function_ref<void(CXXRecordDecl *, CXXConstructorDecl *)> F) = 0;
 
   virtual void addTypedefNameForUnnamedTagDecl(TagDecl *TD,
                                                TypedefNameDecl *DD) = 0;

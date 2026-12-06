@@ -68,6 +68,13 @@ public:
 private:
   using EntryFn = int (*)(const char *, unsigned long long, char **,
                           unsigned long long *);
+  using FreeFn = void (*)(char *);
+  /// A generated entry and the function that frees its result buffer (in
+  /// the C runtime that allocated it, which need not be the compiler's).
+  struct Entry {
+    EntryFn Call = nullptr;
+    FreeFn Free = nullptr;
+  };
 
   ExprResult buildBody(CallExpr *Call);
   /// The name a type is known under, as a string literal.
@@ -86,7 +93,9 @@ private:
   /// native code has where the call has \p T.
   std::string nativeSpelling(QualType T, SourceLocation Loc);
   bool loadLibraries(SourceLocation Loc);
-  EntryFn getEntry(const std::string &Name, const std::string &Text,
+  bool nativeTarget(SourceLocation Loc, std::string &Target,
+                    bool &DebugRuntime);
+  Entry getEntry(const std::string &Name, const std::string &Text,
                    std::function<bool(StringRef)> OnCompileError,
                    SourceLocation Loc);
 
@@ -94,7 +103,7 @@ private:
   std::unique_ptr<NativeBuildCache> Cache;
   enum class LibState { NotLoaded, Loaded, Failed } Libs = LibState::NotLoaded;
   /// The entry of each generated translation unit loaded (by its text).
-  llvm::StringMap<EntryFn> Entries;
+  llvm::StringMap<Entry> Entries;
 };
 
 } // namespace clang

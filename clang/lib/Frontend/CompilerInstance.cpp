@@ -465,11 +465,29 @@ static void InitializeFileRemapping(DiagnosticsEngine &Diags,
 // Preprocessor
 
 namespace {
-/// Reads the name of the module of a module file.
+/// Reads the name of the module of a module file, the target it was built
+/// for and its C runtime macros.
 class ModuleNameReader : public ASTReaderListener {
 public:
   std::string Name;
+  PreprocessorOptions::NativeModuleBuild Build;
   void ReadModuleName(StringRef ModuleName) override { Name = ModuleName; }
+  bool ReadTargetOptions(const TargetOptions &TargetOpts, StringRef, bool,
+                         bool) override {
+    Build.Triple = TargetOpts.Triple;
+    return false;
+  }
+  bool ReadPreprocessorOptions(const PreprocessorOptions &PPOpts, StringRef,
+                               bool, bool, std::string &) override {
+    for (const auto &[Macro, IsUndef] : PPOpts.Macros) {
+      StringRef M = StringRef(Macro).split('=').first;
+      if (M == "_DLL")
+        Build.DLLRuntime = !IsUndef;
+      else if (M == "_DEBUG")
+        Build.DebugRuntime = !IsUndef;
+    }
+    return false;
+  }
 };
 } // namespace
 
@@ -482,14 +500,16 @@ static void readNativeModuleNames(CompilerInstance &CI) {
   if (PPOpts.NativeModuleFiles.size() == PPOpts.NativeModuleNames.size())
     return;
   PPOpts.NativeModuleNames.clear();
+  PPOpts.NativeModuleBuilds.clear();
   for (const std::string &F : PPOpts.NativeModuleFiles) {
     ModuleNameReader R;
     if (ASTReader::readASTFileControlBlock(
             F, CI.getFileManager(), CI.getModuleCache(),
             CI.getPCHContainerReader(), /*FindModuleFileExtensions=*/false, R,
             /*ValidateDiagnosticOptions=*/false))
-      R.Name.clear();
+      R = ModuleNameReader();
     PPOpts.NativeModuleNames.push_back(R.Name);
+    PPOpts.NativeModuleBuilds.push_back(R.Build);
   }
 }
 

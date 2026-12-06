@@ -460,7 +460,7 @@ consteval _Rp __native_call(::std::string __tv, _Pp... __a) {
 }
 
 // Native side: the generated entry of a native function. The result is a
-// buffer from malloc: the serialized result (0), the message of a
+// buffer from malloc, freed by __native_free (the entry's own C runtime): the serialized result (0), the message of a
 // std::meta::bad_wire that left wire<T> (1), nothing for an exception that
 // does not cross (2), or the name of the exception's type and its value for
 // one that does (3).
@@ -501,6 +501,48 @@ template <class _Tp> wire_data __native_to_rt(const _Tp &__v) {
   }
 }
 
+#if __cpp_rtti && defined(_MSVC_STL_VERSION)
+// The record of the exception being handled (vcruntime; no header declares
+// it).
+extern "C" void **__cdecl __current_exception();
+
+/// Native side, with the MSVC runtime: whether the exception being handled
+/// is of type __t exactly. Its throw information lists the types that catch
+/// it, its own type first (x64: addresses relative to the image base).
+inline bool __native_thrown_type_is(const type_info &__t) {
+  struct __record {
+    unsigned long __code, __flags;
+    void *__next, *__address;
+    unsigned long __nparams;
+    unsigned long long __info[15];
+  };
+  struct __throw_info {
+    unsigned __attributes;
+    int __unwind, __forward, __catchable;
+  };
+  struct __catchable_type {
+    unsigned __properties;
+    int __type;
+  };
+  void **__p = __current_exception();
+  const auto *__r = __p ? static_cast<const __record *>(*__p) : nullptr;
+  if (!__r || __r->__code != 0xE06D7363u || __r->__nparams < 4 ||
+      !__r->__info[2])
+    return true; // not a C++ exception: no exact type to compare
+  const char *__base = reinterpret_cast<const char *>(__r->__info[3]);
+  const auto *__ti =
+      reinterpret_cast<const __throw_info *>(__r->__info[2]);
+  const int *__array =
+      reinterpret_cast<const int *>(__base + __ti->__catchable);
+  if (__array[0] < 1)
+    return true;
+  const auto *__ct =
+      reinterpret_cast<const __catchable_type *>(__base + __array[1]);
+  // The type descriptor is the type_info object.
+  return *reinterpret_cast<const type_info *>(__base + __ct->__type) == __t;
+}
+#endif
+
 /// An exception whose type crosses (exactly that type): its type's name and
 /// its value, serialized.
 template <class... _Ts, class... _Us>
@@ -515,8 +557,11 @@ bool __native_catch(const exception_ptr &__e, ::std::string &__res,
     try {
       ::std::rethrow_exception(__e);
     } catch (const _Tp &__x) {
-#if __cpp_rtti && __has_include(<cxxabi.h>)
       // A handler for _Tp catches what derives from it too.
+#if __cpp_rtti && defined(_MSVC_STL_VERSION)
+      if (!__native_thrown_type_is(typeid(_Tp)))
+        return;
+#elif __cpp_rtti && __has_include(<cxxabi.h>)
       const type_info *__t = ::abi::__cxa_current_exception_type();
       if (__t && *__t != typeid(_Tp))
         return;
@@ -610,6 +655,8 @@ int __native_thunk(_Rp (*__f)(_Pp...), const char *__input,
   *__outn = __res.size();
   return __status;
 }
+
+inline void __native_free(char *__p) noexcept { ::std::free(__p); }
 
 } // namespace meta
 } // namespace std

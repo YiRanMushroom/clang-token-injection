@@ -3750,6 +3750,11 @@ public:
   void addCopyConstructorForExceptionObject(CXXRecordDecl *RD,
                                             CXXConstructorDecl *CD);
 
+  /// Calls \p F for each class whose copy constructor for an exception object
+  /// was recorded (with the Microsoft C++ ABI), for an AST file.
+  void forEachCopyConstructorForExceptionObject(
+      llvm::function_ref<void(CXXRecordDecl *, CXXConstructorDecl *)> F);
+
   void addTypedefNameForUnnamedTagDecl(TagDecl *TD, TypedefNameDecl *TND);
 
   TypedefNameDecl *getTypedefNameForUnnamedTagDecl(const TagDecl *TD);

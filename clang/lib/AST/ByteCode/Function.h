@@ -143,10 +143,19 @@ public:
     return getExpr()->getType();
   }
 
+  /// Whether a function of type \p PT may throw. The interpreter has no Sema
+  /// to resolve an exception specification that is still unresolved (as in a
+  /// declaration read from an AST file that was never used there): such a
+  /// function may throw.
+  static bool mayThrow(const FunctionProtoType *PT) {
+    return isUnresolvedExceptionSpec(PT->getExceptionSpecType()) ||
+           PT->canThrow();
+  }
+
   bool canThrow() const {
     if (const FunctionDecl *FD = getDecl()) {
       if (const auto *PT = FD->getType()->getAs<FunctionProtoType>())
-        return PT->canThrow();
+        return mayThrow(PT);
       // FIXME: Is there a situation where we have a FunctionNoProtoType in C++
       // and need to conservatively return true here?
     }

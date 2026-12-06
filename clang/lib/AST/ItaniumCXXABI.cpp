@@ -227,6 +227,10 @@ public:
   void addCopyConstructorForExceptionObject(CXXRecordDecl *RD,
                                             CXXConstructorDecl *CD) override {}
 
+  void forEachCopyConstructorForExceptionObject(
+      llvm::function_ref<void(CXXRecordDecl *, CXXConstructorDecl *)>)
+      override {}
+
   void addTypedefNameForUnnamedTagDecl(TagDecl *TD,
                                        TypedefNameDecl *DD) override {}
 

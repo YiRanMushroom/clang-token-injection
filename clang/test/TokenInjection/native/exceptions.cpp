@@ -60,6 +60,13 @@ export namespace chk {
 }
 @impl int fails(int) { throw std::runtime_error("no"); }
 @impl int derived(int) { throw worse{{"d", 0}}; }
+@impl int inside(int x) {
+  try {
+    throw std::runtime_error("inside");
+  } catch (const std::exception &e) {
+    return x + int(std::string(e.what()).size());
+  }
+}
 } // namespace chk
 
 //--- main.cpp
@@ -75,6 +82,7 @@ namespace chk {
 @nc consteval int code(int);
 @nc consteval int fails(int);
 @nc consteval int derived(int);
+@nc consteval int inside(int);
 } // namespace chk
 
 // The usual way: std::expected.
@@ -101,6 +109,9 @@ consteval int coded(int x) {
 }
 static_assert(coded(4) == 4);
 static_assert(coded(-4) == -40);
+
+// Thrown and caught inside the native function: nothing crosses.
+static_assert(chk::inside(1) == 7);
 
 // Not caught: as for any exception in constant evaluation.
 static_assert(chk::check("long one") == 0); // expected-error {{not an integral constant expression}}

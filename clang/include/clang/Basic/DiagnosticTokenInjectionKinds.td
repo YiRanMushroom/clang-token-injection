@@ -271,6 +271,20 @@ def note_native_candidate : Note<"it has '%0' of type '%1'">;
 def err_native_load : Error<"cannot load the native library '%0': %1">;
 def err_native_no_type_arg : Error<
   "the native code has no type '%0' (a template argument of '%1')">;
+def err_native_targets_differ : Error<
+  "the native module files are built for different targets: '%0' for %1, "
+  "'%2' for %3">;
+def err_native_msvc_runtime : Error<
+  "native code for the MSVC target cannot use the static runtime (/MT): "
+  "%select{the module file|the library}0 '%1' is built for it; the library "
+  "and the entry the compiler generates for a native function are separate "
+  "DLLs that pass C++ objects to each other, and with /MT each has a heap of "
+  "its own (use /MD or /MDd)">;
+def err_native_msvc_runtime_mixed : Error<
+  "%select{the module file|the library}0 '%1' is built for the "
+  "%select{release|debug}2 DLL runtime and the native code for the "
+  "%select{release|debug}3 one: C++ objects that the library and the "
+  "generated entry pass to each other would be freed on another heap">;
 def err_native_implib : Error<
   "cannot make an import library for the native library '%0': %1">;
 def err_native_entry : Error<"the native library '%0' has no entry '%1'">;

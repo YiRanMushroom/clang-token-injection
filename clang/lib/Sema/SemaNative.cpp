@@ -27,6 +27,7 @@
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/Support/DynamicLibrary.h"
+#include "llvm/TargetParser/Host.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/IOSandbox.h"
 #include "llvm/Support/MD5.h"
@@ -573,6 +574,65 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
   return true;
 }
 
+/// The target the native code is built for: one named in
+/// -fnative-compile-arg= (\p Target stays empty: it is passed as given),
+/// else the one the module files were built for (all the same), else the
+/// compiler's own (empty). For the MSVC target, the DLL runtime (/MD or
+/// /MDd) of the module files (all the same) goes to \p DebugRuntime.
+bool SemaNative::nativeTarget(SourceLocation Loc, std::string &Target,
+                              bool &DebugRuntime) {
+  const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
+  const std::vector<std::string> &Args = PPOpts.NativeCompileArgs;
+  std::string Given;
+  for (size_t I = 0; I != Args.size(); ++I) {
+    StringRef A = Args[I];
+    if (A.consume_front("--target=") || A.consume_front("-target="))
+      Given = A.str();
+    else if ((A == "-target" || A == "--target") && I + 1 != Args.size())
+      Given = Args[++I];
+  }
+  std::string FromModules;
+  const auto &Builds = PPOpts.NativeModuleBuilds;
+  for (size_t I = 0; I != Builds.size(); ++I) {
+    if (Builds[I].Triple.empty())
+      continue;
+    if (FromModules.empty()) {
+      FromModules = Builds[I].Triple;
+    } else if (llvm::Triple(FromModules) != llvm::Triple(Builds[I].Triple)) {
+      S.Diag(Loc, diag::err_native_targets_differ)
+          << PPOpts.NativeModuleFiles[0] << FromModules
+          << PPOpts.NativeModuleFiles[I] << Builds[I].Triple;
+      return false;
+    }
+  }
+  if (Given.empty())
+    Target = FromModules;
+  llvm::Triple T(Given.empty() ? Target : Given);
+  if (T.getTriple().empty())
+    T = llvm::Triple(llvm::sys::getDefaultTargetTriple());
+  if (!T.isWindowsMSVCEnvironment())
+    return true;
+  std::optional<bool> Debug;
+  for (size_t I = 0; I != Builds.size(); ++I) {
+    if (Builds[I].Triple.empty())
+      continue;
+    if (!Builds[I].DLLRuntime) {
+      S.Diag(Loc, diag::err_native_msvc_runtime)
+          << 0 << PPOpts.NativeModuleFiles[I];
+      return false;
+    }
+    if (Debug && *Debug != Builds[I].DebugRuntime) {
+      S.Diag(Loc, diag::err_native_msvc_runtime_mixed)
+          << 0 << PPOpts.NativeModuleFiles[I] << Builds[I].DebugRuntime
+          << *Debug;
+      return false;
+    }
+    Debug = Builds[I].DebugRuntime;
+  }
+  DebugRuntime = Debug.value_or(false);
+  return true;
+}
+
 static std::string md5Hex(StringRef Data) {
   llvm::MD5 H;
   H.update(Data);
@@ -581,7 +641,7 @@ static std::string md5Hex(StringRef Data) {
   return std::string(R.digest());
 }
 
-SemaNative::EntryFn SemaNative::getEntry(const std::string &Name,
+SemaNative::Entry SemaNative::getEntry(const std::string &Name,
                                          const std::string &Text,
                                          std::function<bool(StringRef)>
                                              OnCompileError,
@@ -595,6 +655,8 @@ SemaNative::EntryFn SemaNative::getEntry(const std::string &Name,
   if (!Cache) {
     NativeBuildCache::Settings Set = NativeBuildCache::settingsFor(PPOpts);
     Set.PassThrough = PPOpts.NativeCompileArgs;
+    if (!nativeTarget(Loc, Set.Target, Set.DebugRuntime))
+      return {};
     for (size_t I = 0; I != PPOpts.NativeModuleFiles.size(); ++I) {
       SmallString<256> P(PPOpts.NativeModuleFiles[I]);
       llvm::sys::fs::make_absolute(P);
@@ -605,38 +667,41 @@ SemaNative::EntryFn SemaNative::getEntry(const std::string &Name,
     Cache = std::make_unique<NativeBuildCache>(S.getDiagnostics(), Set);
   }
   if (!loadLibraries(Loc))
-    return nullptr;
+    return {};
   std::vector<NativeBuildCache::Object> Objects;
   NativeBuildCache::Source Src{"generated for '" + Name + "'", Text,
                                std::move(OnCompileError)};
   if (!Cache->buildObjects(Loc, Src, "", Objects) || Objects.empty() ||
       Objects[0].Key.empty())
-    return nullptr;
+    return {};
   std::string LinkOptions;
   for (const std::string &L : S.getLangOpts().NativeMacroLibs) {
     std::string O = Cache->linkOptionsFor(Loc, L);
     if (O.empty())
-      return nullptr;
+      return {};
     LinkOptions += O;
   }
   std::string Lib = Cache->buildLibrary(Loc, Objects, LinkOptions);
   if (Lib.empty())
-    return nullptr;
+    return {};
   std::string Err;
   llvm::sys::DynamicLibrary DL =
       llvm::sys::DynamicLibrary::getPermanentLibrary(Lib.c_str(), &Err);
   if (!DL.isValid()) {
     S.Diag(Loc, diag::err_native_load) << Lib << Err;
-    return nullptr;
+    return {};
   }
-  auto Fn = reinterpret_cast<EntryFn>(
+  Entry E;
+  E.Call = reinterpret_cast<EntryFn>(
       DL.getAddressOfSymbol("__tin_native_entry"));
-  if (!Fn) {
-    S.Diag(Loc, diag::err_native_entry) << Lib << "__tin_native_entry";
-    return nullptr;
+  E.Free = reinterpret_cast<FreeFn>(DL.getAddressOfSymbol("__tin_native_free"));
+  if (!E.Call || !E.Free) {
+    S.Diag(Loc, diag::err_native_entry)
+        << Lib << (E.Call ? "__tin_native_free" : "__tin_native_entry");
+    return {};
   }
-  Entries[Text] = Fn;
-  return Fn;
+  Entries[Text] = E;
+  return E;
 }
 
 /// \p S as a string literal (octal escapes: no escape runs into the next
@@ -822,12 +887,15 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
     Text += "using __tin_targ" + std::to_string(I) + " = " +
             TypeArgs[I].Spelling + ";\n";
   Text += std::string("#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
-          "extern \"C\" int __tin_native_entry(const char *__in, unsigned "
-          "long long __n, char **__out, unsigned long long *__outn) {\n"
+          "extern \"C\" int __tin_native_entry(const char *__input, unsigned "
+          "long long __n, char **__output, unsigned long long *__outn) {\n"
           "  return ::std::meta::__native_thunk(__builtin_ti_native_ref(") +
           (FD->getTemplateSpecializationArgs() ? "2" : "1") + ", \"" +
           Quoted + "\", static_cast<" + SigText + ">(nullptr)" +
-          TArgText + "), __in, __n, __out, __outn);\n}\n";
+          TArgText + "), __input, __n, __output, __outn);\n}\n" +
+          "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
+          "extern \"C\" void __tin_native_free(char *__p) "
+          "{ ::std::meta::__native_free(__p); }\n";
 
   // An error on the line of a type argument: the native code has no type
   // of that name.
@@ -848,15 +916,16 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
         << TypeArgs[Line - FirstTypeLine].Shown << Name;
     return true;
   };
-  EntryFn Fn = getEntry(Name, Text, OnCompileError, Loc);
-  if (!Fn)
+  Entry E = getEntry(Name, Text, OnCompileError, Loc);
+  if (!E.Call)
     return false;
   char *Buf = nullptr;
   unsigned long long N = 0;
-  int Status = Fn(In.data(), In.size(), &Buf, &N);
-  if (Buf)
+  int Status = E.Call(In.data(), In.size(), &Buf, &N);
+  if (Buf) {
     Out.assign(Buf, N);
-  std::free(Buf);
+    E.Free(Buf);
+  }
   switch (Status) {
   case 0:
     // The result: a value ('v'), or an exception that crosses ('x': its

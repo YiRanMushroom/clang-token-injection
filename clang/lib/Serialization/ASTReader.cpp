@@ -4519,6 +4519,15 @@ llvm::Error ASTReader::ReadASTBlock(ModuleFile &F,
         OpenMPRequiresDecls.push_back(ReadDeclID(F, Record, I));
       break;
 
+    case EXCEPTION_COPY_CONSTRUCTORS:
+      if (Record.size() % 2 != 0)
+        return llvm::createStringError(
+            std::errc::illegal_byte_sequence,
+            "invalid exception copy constructors record");
+      for (unsigned I = 0, N = Record.size(); I != N; /*in loop*/)
+        ExceptionCopyConstructors.push_back(ReadDeclID(F, Record, I));
+      break;
+
     case OPENCL_EXTENSIONS:
       for (unsigned I = 0, E = Record.size(); I != E; ) {
         auto Name = ReadString(Record, I);
@@ -9449,6 +9458,18 @@ void ASTReader::UpdateSema() {
   for (GlobalDeclID ID : OpenMPRequiresDecls)
     SemaObj->OpenMP().addRequiresDecl(cast<OMPRequiresDecl>(GetDecl(ID)));
   OpenMPRequiresDecls.clear();
+
+  // The copy constructors of exception objects, which code generation puts in
+  // the throw information (Microsoft C++ ABI).
+  for (unsigned I = 0; I + 1 < ExceptionCopyConstructors.size(); I += 2) {
+    auto *RD = cast<CXXRecordDecl>(GetDecl(ExceptionCopyConstructors[I]));
+    auto *CD = cast<CXXConstructorDecl>(GetDecl(ExceptionCopyConstructors[I + 1]));
+    if (CXXRecordDecl *Def = RD->getDefinition())
+      RD = Def;
+    if (!getContext().getCopyConstructorForExceptionObject(RD))
+      getContext().addCopyConstructorForExceptionObject(RD, CD);
+  }
+  ExceptionCopyConstructors.clear();
 
   // Load the offsets of the declarations that Sema references.
   // They will be lazily deserialized when needed.
