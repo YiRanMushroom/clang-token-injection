@@ -583,6 +583,8 @@ static std::string md5Hex(StringRef Data) {
 
 SemaNative::EntryFn SemaNative::getEntry(const std::string &Name,
                                          const std::string &Text,
+                                         std::function<bool(StringRef)>
+                                             OnCompileError,
                                          SourceLocation Loc) {
   auto It = Entries.find(Text);
   if (It != Entries.end())
@@ -605,7 +607,8 @@ SemaNative::EntryFn SemaNative::getEntry(const std::string &Name,
   if (!loadLibraries(Loc))
     return nullptr;
   std::vector<NativeBuildCache::Object> Objects;
-  NativeBuildCache::Source Src{"generated for '" + Name + "'", Text};
+  NativeBuildCache::Source Src{"generated for '" + Name + "'", Text,
+                               std::move(OnCompileError)};
   if (!Cache->buildObjects(Loc, Src, "", Objects) || Objects.empty() ||
       Objects[0].Key.empty())
     return nullptr;
@@ -713,6 +716,13 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
   // by its name, a value sent like a function argument (rebuilt in the
   // generated translation unit with wire<T>::from).
   std::string TArgText;
+  // The type arguments, each named on a line of its own in the generated
+  // translation unit (__tin_targN), so that a type the native code does not
+  // have is reported by its name (4.3, errors at a call).
+  struct TypeArg {
+    std::string Spelling, Shown;
+  };
+  std::vector<TypeArg> TypeArgs;
   if (const TemplateArgumentList *TAL = FD->getTemplateSpecializationArgs()) {
     bool Ok = true;
     unsigned ValueIndex = 0;
@@ -733,8 +743,10 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
         return;
       case TemplateArgument::Type:
         // A type argument is passed as what the native code has for it.
-        TArgText += ", ::std::type_identity<" +
-                    nativeSpelling(A.getAsType(), Loc) + ">{}";
+        TArgText += ", ::std::type_identity<__tin_targ" +
+                    std::to_string(TypeArgs.size()) + ">{}";
+        TypeArgs.push_back(
+            {nativeSpelling(A.getAsType(), Loc), printType(A.getAsType())});
         return;
       case TemplateArgument::Integral:
         AddValue(A.getIntegralType());
@@ -786,16 +798,39 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
           "#include <optional>\n#include <set>\n#include <string>\n"
           "#include <tuple>\n#include <unordered_map>\n"
           "#include <unordered_set>\n#include <utility>\n#include <vector>\n";
-  Text += "#include <meta>\n" + Imports +
-          "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
+  Text += "#include <meta>\n" + Imports;
+  unsigned FirstTypeLine = llvm::count(Text, '\n') + 1;
+  for (size_t I = 0; I != TypeArgs.size(); ++I)
+    Text += "using __tin_targ" + std::to_string(I) + " = " +
+            TypeArgs[I].Spelling + ";\n";
+  Text += std::string("#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
           "extern \"C\" int __tin_native_entry(const char *__in, unsigned "
           "long long __n, char **__out, unsigned long long *__outn) {\n"
-          "  return ::std::meta::__native_thunk(__builtin_ti_native_ref(" +
+          "  return ::std::meta::__native_thunk(__builtin_ti_native_ref(") +
           (FD->getTemplateSpecializationArgs() ? "2" : "1") + ", \"" +
           Quoted + "\", static_cast<" + SigText + ">(nullptr)" +
           TArgText + "), __in, __n, __out, __outn);\n}\n";
 
-  EntryFn Fn = getEntry(Name, Text, Loc);
+  // An error on the line of a type argument: the native code has no type
+  // of that name.
+  auto OnCompileError = [&](StringRef Output) {
+    size_t At = Output.find(": error: ");
+    if (At == StringRef::npos)
+      return false;
+    StringRef Head = Output.substr(0, At);
+    size_t Colon = Head.rfind(':');
+    if (Colon == StringRef::npos)
+      return false;
+    StringRef Pos = Head.take_front(Colon);
+    unsigned Line = 0;
+    if (Pos.substr(Pos.rfind(':') + 1).getAsInteger(10, Line) ||
+        Line < FirstTypeLine || Line >= FirstTypeLine + TypeArgs.size())
+      return false;
+    S.Diag(Loc, diag::err_native_no_type_arg)
+        << TypeArgs[Line - FirstTypeLine].Shown << Name;
+    return true;
+  };
+  EntryFn Fn = getEntry(Name, Text, OnCompileError, Loc);
   if (!Fn)
     return false;
   char *Buf = nullptr;

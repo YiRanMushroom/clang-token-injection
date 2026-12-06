@@ -47,6 +47,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -83,6 +84,9 @@ public:
   struct Source {
     std::string Name;
     std::optional<std::string> Text;
+    /// Given the output of a compile of it that failed: true if it reported
+    /// the error itself (in place of "does not compile").
+    std::function<bool(StringRef Output)> OnCompileError = {};
   };
 
   /// An object in the cache.
