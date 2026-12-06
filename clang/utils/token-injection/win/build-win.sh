@@ -125,7 +125,7 @@ stage1() {
     -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF -DCLANG_INCLUDE_TESTS=OFF \
     -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_BINDINGS=OFF \
     -DCLANG_ENABLE_CIR=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_OBJC_REWRITER=OFF \
-    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;lld;llvm-ar;llvm-rc;llvm-dlltool;llvm-objcopy;llvm-nm" \
+    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-native-helper;clang-resource-headers;lld;llvm-ar;llvm-rc;llvm-dlltool;llvm-objcopy;llvm-nm" \
     -DLLVM_PARALLEL_LINK_JOBS=2
   ninja -C $B/stage1 "${JOBS[@]}" install-distribution llvm-tblgen clang-tblgen llvm-min-tblgen
   cd $S1/bin
@@ -239,7 +239,7 @@ win() {
     -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF \
     -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_BINDINGS=OFF \
     -DCLANG_ENABLE_CIR=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_OBJC_REWRITER=OFF \
-    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;lld;llvm-ar;llvm-rc;llvm-dlltool;llvm-objcopy;llvm-nm" \
+    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-native-helper;clang-resource-headers;lld;llvm-ar;llvm-rc;llvm-dlltool;llvm-objcopy;llvm-nm" \
     -DLLVM_PARALLEL_LINK_JOBS=2
   ninja -C $WB "${JOBS[@]}" distribution
 }

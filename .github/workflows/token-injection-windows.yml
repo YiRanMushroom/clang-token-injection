@@ -6,13 +6,12 @@
 # windows-latest image has Visual Studio (2026 as of 2026-06) with the MSVC
 # tools and a Windows SDK, which Clang finds itself.
 #
-# Triggers: a published release (its asset *-x86_64-w64-mingw32-ucrt.zip), or
-# by hand with the URL of a package zip and the commit or tag of its tests.
+# Run by hand, with the URL of a package zip and the commit or tag of its
+# tests. (The packages are released from generative-cpp, not from this
+# repository; a run there would call this workflow.)
 name: Token injection (Windows)
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       package_url:
@@ -33,23 +32,13 @@ jobs:
       - name: Check out the tests
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.ref }}
+          ref: ${{ inputs.ref }}
           sparse-checkout: |
             clang/test
             clang/utils/token-injection
           sparse-checkout-cone-mode: true
 
-      - name: Get the package (release asset)
-        if: github.event_name == 'release'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "${{ github.event.release.tag_name }}" --repo "${{ github.repository }}" `
-            --pattern '*-x86_64-w64-mingw32-ucrt.zip' --output package.zip
-
-      - name: Get the package (URL)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Get the package
         shell: pwsh
         run: Invoke-WebRequest -Uri "${{ inputs.package_url }}" -OutFile package.zip
 

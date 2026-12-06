@@ -298,9 +298,12 @@ def err_native_exception : Error<
   "an exception that cannot cross left the native function '%0'">;
 def remark_native_calls_not_run : Remark<
   "native calls are not run here (-fnative-calls=%select{none|isolated}0"
-  "%select{|: running them in a separate process is not available yet}0); what depends on "
-  "their results is left out">,
+  "%select{|: the helper process for them, clang-native-helper, is not "
+  "next to this program}0); what depends on their results is left out">,
   InGroup<DiagGroup<"native-calls">>, DefaultRemark, ShowInSystemHeader;
+def err_native_helper : Error<
+  "%select{the native call of '%1' ended the helper process (the native code "
+  "crashed or exited)|the helper process for native calls failed: %1}0">;
 def note_ti_native_call_failed : Note<
   "the native call of '%0' failed">;
 def note_ti_native_decorate_failed : Note<"%0 failed">;

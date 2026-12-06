@@ -26,9 +26,11 @@
 #include "clang/Sema/Ownership.h"
 #include "llvm/ADT/StringMap.h"
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace clang {
+class NativeHelper;
 
 class CallExpr;
 class Decl;
@@ -74,7 +76,12 @@ private:
   struct Entry {
     EntryFn Call = nullptr;
     FreeFn Free = nullptr;
+    /// -fnative-calls=isolated: the library in the helper (Call is null).
+    std::optional<uint32_t> Handle;
+    bool valid() const { return Call || Handle; }
   };
+  /// -fnative-calls=isolated: calls run in clang-native-helper.
+  bool isolated() const;
 
   ExprResult buildBody(CallExpr *Call);
   /// The name a type is known under, as a string literal.
@@ -101,6 +108,7 @@ private:
 
   Sema &S;
   std::unique_ptr<NativeBuildCache> Cache;
+  std::unique_ptr<NativeHelper> Helper;
   enum class LibState { NotLoaded, Loaded, Failed } Libs = LibState::NotLoaded;
   /// The entry of each generated translation unit loaded (by its text).
   llvm::StringMap<Entry> Entries;
