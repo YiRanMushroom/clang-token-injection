@@ -283,6 +283,22 @@ public:
   SemaTokenInjection::MacroExpansion
   evaluate(const SemaTokenInjection::MacroReceiver *Receiver);
 
+  /// Spec 3.7: the call forms part of a template declaration (outside of a
+  /// function body, a class body and an expression): the macro is chosen at
+  /// the definition, an argument that depends on a template parameter being
+  /// plain tokens, which only '...' accepts.
+  bool DeclarationPart = false;
+  void setDeclarationPart(MacroCallSite Site) {
+    DeclarationPart =
+        P.TemplateParameterDepth > 0 &&
+        !P.Actions.CurContext->isDependentContext() &&
+        !P.Actions.TokenInjection().isParsingTemplateCode() &&
+        (Site == MacroCallSite::Declaration ||
+         Site == MacroCallSite::MemberDeclaration ||
+         Site == MacroCallSite::DeclSpecifier ||
+         Site == MacroCallSite::DeclSpecifierScan);
+  }
+
   /// Replaces the tokens from \p Begin through the call by the expansion
   /// \p Exp, or by what an erroneous call (no tokens) leaves at \p Site.
   void splice(Preprocessor::CurrentTokenMark Begin, MacroCallSite Site,
@@ -653,9 +669,19 @@ TokenInjectionParser::MacroCallParser::evaluate(
         return !E || E->containsErrors();
       });
     };
+    // An argument that depends on a template parameter, where the call
+    // forms part of a template declaration: plain tokens.
+    auto Known = [&](Expr *E) -> Expr * {
+      if (!DeclarationPart || !E->isInstantiationDependent())
+        return E;
+      return new (P.Actions.Context) OpaqueValueExpr(
+          E->getBeginLoc(), P.Actions.Context.VoidTy, VK_PRValue);
+    };
     SmallVector<Expr *, 4> Whole;
     if (TIP.parseInPlace(Args, NameLoc, /*One=*/nullptr, &Whole, /*Runs=*/{}) &&
         Clean(Whole)) {
+      for (Expr *&E : Whole)
+        E = Known(E);
       Out.append(Whole.begin(), Whole.end());
       Operands.append(Whole.begin(), Whole.end());
       ArgsParsed = true;
@@ -684,7 +710,7 @@ TokenInjectionParser::MacroCallParser::evaluate(
           TIP.parseInPlace(Piece, NameLoc, /*One=*/nullptr, &One,
                            /*Runs=*/{}) &&
           One.size() == 1 && Clean(One))
-        E = One.front();
+        E = Known(One.front());
       else
         E = new (Ctx) OpaqueValueExpr(Loc, Ctx.VoidTy, VK_PRValue);
       Out.push_back(E);
@@ -878,6 +904,7 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
     return false;
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
   Call.parseFromName();
+  Call.setDeclarationPart(Site);
   Call.splice(Begin, Site, Call.evaluate(/*Receiver=*/nullptr));
   return true;
 }
@@ -932,6 +959,7 @@ bool TokenInjectionParser::spliceDecoratorMacro() {
   Call.setImplicitBang();
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
   Call.parseFromName();
+  Call.setDeclarationPart(MacroCallSite::Declaration);
   Call.splice(Begin, MacroCallSite::Declaration, Call.evaluate(nullptr));
   return true;
 }
