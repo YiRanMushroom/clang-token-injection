@@ -234,8 +234,9 @@ def TINative : TokenInjectionBuiltin<"native", "char const*(...)",
 // std::meta::info __builtin_ti_module(op, args...):
 //    0 ()       current_module(): the module of this translation unit (null
 //               outside a module unit)
-//    1 (p, n)   the module named p[0, n), which this translation unit
-//               imports (reflect_module!); an error otherwise
+//    1 (s)      the module whose name is the tokens s (a.b, a.b:p), which
+//               this translation unit imports (reflect_module!); an error
+//               otherwise
 //    2 (r)      add_module_export(r): an effect; null reflection
 // long __builtin_ti_module_query(op, args...):
 //    0 (r)      is_exported(r)

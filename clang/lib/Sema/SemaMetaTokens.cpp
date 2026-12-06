@@ -162,7 +162,7 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     if (Op == 0)
       Shapes.clear(); // current_module ()
     else if (Op == 1)
-      Shapes.assign({S::Any, S::Integer}); // reflect_module (p, n)
+      Shapes.assign({S::Info}); // reflect_module (s)
     else if (Op == 2)
       Shapes.assign({S::Info}); // add_module_export (r)
     else

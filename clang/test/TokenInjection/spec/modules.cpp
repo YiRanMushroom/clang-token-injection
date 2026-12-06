@@ -3,8 +3,11 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile other.cppm -o other.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile -fmodule-file=other=other.pcm lib.cppm -o lib.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile -fmodule-file=other=other.pcm m.cppm -o m.pcm -Xclang -verify
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -fmodule-file=other=other.pcm -fmodule-file=lib=lib.pcm -fmodule-file=m=m.pcm user.cpp -Xclang -verify
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile -fmodule-file=other=other.pcm rx.cppm -o rx.pcm -Xclang -verify
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -fmodule-file=other=other.pcm -fmodule-file=lib=lib.pcm -fmodule-file=m=m.pcm -fmodule-file=rx=rx.pcm user.cpp -Xclang -verify
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -fmodule-file=other=other.pcm -fmodule-file=rx=rx.pcm user2.cpp -Xclang -verify
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only plain.cpp -Xclang -verify
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile part.cppm -o part.pcm -Xclang -verify
 
 // recon/spec/behavior.md chapter 5: modules.
 
@@ -32,6 +35,24 @@ static_assert(is_exported(^^internal_fn));
 int not_exported();
 
 static_assert(display_string_of(current_module()) == "lib");
+
+//--- rx.cppm
+// 5.3: exporting an imported module; what cannot be exported.
+module;
+#include <meta>
+#include <vector>
+export module rx;
+import other;
+using namespace std::meta;
+consteval { add_module_export(reflect_module!(other)); }   // as if: export import other;
+consteval { add_module_export(reflect_module!(other)); }   // nothing more happens
+namespace { int d(); }
+struct S { void f(); };
+consteval { add_module_export(^^d); }               // expected-error {{uncaught exception}}
+consteval { add_module_export(^^S::f); }            // expected-error {{uncaught exception}}
+consteval { add_module_export(^^std::vector); }     // expected-error {{uncaught exception}}
+consteval { add_module_export(current_module()); }  // expected-error {{uncaught exception}}
+export int rx_fn();
 
 //--- m.cppm
 // 5.4: is_exported.
@@ -85,12 +106,18 @@ int local();
 static_assert(!is_exported(^^local));       // not part of a named module
 
 // 5.2: module reflections.
-constexpr auto r = __reflect_module("m", 1);
-static_assert(r == __reflect_module("m", 1));
-static_assert(r != __reflect_module("lib", 3));
+constexpr auto r = reflect_module!(m);
+static_assert(r == reflect_module!(m));
+static_assert(r != reflect_module!(lib));
 static_assert(display_string_of(r) == "m");
-constexpr auto q = __reflect_module("x.y", 3);  // expected-error {{must be initialized by a constant expression}}
+constexpr auto q = reflect_module!(x.y);        // expected-error {{not imported by this translation unit}}
 static_assert(current_module() == info{});     // outside a module unit: null
+
+//--- user2.cpp
+// other comes through rx's add_module_export.
+// expected-no-diagnostics
+import rx;
+int a1 = rx_fn() + from_other();
 
 //--- plain.cpp
 // 5.3: add_module_export outside a module interface unit.
@@ -99,3 +126,12 @@ using namespace std::meta;
 int f();
 consteval { add_module_export(^^f); }       // expected-error {{uncaught exception}}
 static_assert(!is_exported(^^f));
+
+//--- part.cppm
+// 5.2: a partition is a unit of its own.
+module;
+#include <meta>
+export module lib2:p;
+using namespace std::meta;
+static_assert(display_string_of(current_module()) == "lib2:p");
+constexpr auto n = identifier_of(current_module());   // expected-error {{must be initialized by a constant expression}}

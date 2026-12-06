@@ -17,6 +17,8 @@
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/TokenInjectionSema.h"
+#include "clang/AST/TokenSequence.h"
+#include "clang/Basic/TokenKinds.h"
 #include "clang/Basic/DiagnosticMeta.h"
 #include "clang/Basic/Module.h"
 
@@ -68,8 +70,35 @@ bool clang::isExportedEntity(const Decl *D) {
   return false;
 }
 
-/// 0 (): current_module. 1 (p, n): the module named p[0, n), which must be
-/// imported (reflect_module!). 2 (r): add_module_export.
+/// The module name the tokens of \p R spell (identifiers, '.' and ':'),
+/// or false after an error.
+static bool getModuleName(MetaContext &Ctx, ReflectionValue R,
+                          std::string &Name) {
+  if (!R.isTokenSequence()) {
+    failExpectedReflection(Ctx, "a token sequence", R);
+    return false;
+  }
+  for (const Token &T : R.castAsTokenSequence()->tokens()) {
+    if (T.is(tok::identifier) || T.getIdentifierInfo())
+      Name += T.getIdentifierInfo()->getName();
+    else if (T.isOneOf(tok::period, tok::colon))
+      Name += tok::getPunctuatorSpelling(T.getKind());
+    else {
+      Ctx.failHard(diag::note_meta_library_error)
+          << "reflect_module!: the argument is not a module name";
+      return false;
+    }
+  }
+  if (Name.empty()) {
+    Ctx.failHard(diag::note_meta_library_error)
+        << "reflect_module!: the argument is not a module name";
+    return false;
+  }
+  return true;
+}
+
+/// 0 (): current_module. 1 (s): the module named by the tokens s, which must
+/// be imported (reflect_module!). 2 (r): add_module_export.
 bool meta::evaluateModule(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                           APValue &Result) {
   int64_t Op = Args[0].getInt().getSExtValue();
@@ -87,7 +116,7 @@ bool meta::evaluateModule(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   }
   if (Op == 1) {
     std::string Name;
-    if (!Ctx.readString(1, Args[2].getInt().getZExtValue(), Name))
+    if (!getModuleName(Ctx, Args[1].getReflection(), Name))
       return false;
     const Module *M = TIS->findImportedModule(Name);
     if (!M) {
