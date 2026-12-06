@@ -34,6 +34,7 @@ class APValue;
 class ClassTemplateDecl;
 class ClassTemplatePartialSpecializationDecl;
 class VarTemplateSpecializationDecl;
+class ClassTemplateSpecializationDecl;
 class CXXRecordDecl;
 class Decl;
 class DeclContext;
@@ -620,6 +621,14 @@ private:
   /// class) \p Op of an on_finalize metafunction as members added to the
   /// complete class \p RD (SemaOpenEntity::addMembersToCompleteClass).
   void addToCompleteClass(CXXRecordDecl *RD, const Operation &Op);
+  /// Template code added to a class template by queue_meta_function (spec
+  /// 15.3), parsed into its complete specialization \p Spec.
+  void addToSpecialization(ClassTemplateSpecializationDecl *Spec,
+                           const Operation &Op);
+  /// That template code, for each class template (its pattern, canonical).
+  llvm::DenseMap<const CXXRecordDecl *, SmallVector<Operation, 1>>
+      TemplateAdditions;
+  llvm::SmallPtrSet<const TokenSequence *, 4> TemplateAdditionTokens;
   void parseOutside(const TokenSequence *Seq, DeclContext *NS,
                     SourceLocation Site);
   /// Whether the declarations of \p Seq may be generated one level deeper

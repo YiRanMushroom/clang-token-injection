@@ -197,6 +197,12 @@ public:
   /// makes it invalid, checkCompleteClassAddition removes it. Returns true
   /// if \p FD is rejected.
   bool rejectCompleteClassFunction(FunctionDecl *FD);
+  /// Spec 15.3: members added to the open class \p RD by a metafunction
+  /// applied with queue_meta_function, declared after \p After: those 15.1
+  /// does not allow are diagnosed and removed.
+  /// Returns true if any was rejected.
+  bool rejectLimitedAdditions(CXXRecordDecl *RD, sema::OpenClass &OC,
+                              Decl *After);
   ///@}
 
   /// Adds \p Base (made by Sema::CheckBaseSpecifier for the class) to the

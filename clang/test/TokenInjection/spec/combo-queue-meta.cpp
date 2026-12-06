@@ -172,3 +172,27 @@ struct D19i : D19a { };
 consteval { queue_meta_function(^^B19, ^^root); }
 struct D19b : B19 { };
 static_assert(D19a::registered && D19b::registered && D19i::registered);
+
+// (20) On a class that is still open (spec fc6ab33): applied to it, under the
+// limits of 15.1.
+struct O20 {
+  int a;
+  consteval { queue_meta_function(^^O20, ^^st<20>); }
+  int b = s20;
+};
+static_assert(O20::s20 == 20 && sizeof(O20) == 2 * sizeof(int));
+consteval decorator_result field20(info) { return add_members(^^{ int f; }); }
+struct O21 { consteval { queue_meta_function(^^O21, ^^field20); } }; // expected-error {{cannot add a non-static data member to 'O21' from a metafunction applied with 'queue_meta_function'}}
+static_assert(sizeof(O21) == 1);
+
+// (21) add_members on a class template: template code within the "Allowed"
+// column, also for the specializations instantiated before.
+template <class T> struct T21 { T v; };
+T21<int> t21;
+consteval decorator_result tt21(info) {
+  return add_members(^^{ static constexpr int sz = sizeof(T); using ptr = T*; });
+}
+consteval { queue_meta_function(^^T21, ^^tt21); }
+static_assert(T21<int>::sz == sizeof(int) && __is_same(T21<int>::ptr, int*));
+static_assert(T21<char>::sz == 1 && __is_same(T21<char>::ptr, char*));
+static_assert(sizeof(T21<char>) == 1);
