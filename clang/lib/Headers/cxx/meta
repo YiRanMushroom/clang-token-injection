@@ -40,6 +40,8 @@
 #include <__meta/inject.h>
 // Decorators (-fdecorators).
 #include <__meta/decorators.h>
+// Native compile-time code: wire<T>, wire_data (recon/spec/behavior.md 4.2).
+#include <__meta/wire.h>
 // Token reflections (-ftoken-reflections).
 #include <__meta/token-reflections.h>
 
