@@ -3,15 +3,15 @@
 // call, as the type known under the same name. Otherwise the call is an
 // error, which no handler can catch.
 
-// REQUIRES: system-linux, cxx-stdlib
+// REQUIRES: cxx-stdlib, plugins
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   --precompile chk.cppm -o chk.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fPIC -c chk.pcm -o chk.o
-// RUN: %clang %{cxx-stdlib} -shared chk.o -o libchk.so
+// RUN: %clang %{cxx-stdlib} -shared chk.o -o libchk%pluginext
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
-// RUN:   -fnative-module-file=chk.pcm -fnative-macro-lib=./libchk.so \
+// RUN:   -fnative-module-file=chk.pcm -fnative-macro-lib=./libchk%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
 
 //--- types.hpp

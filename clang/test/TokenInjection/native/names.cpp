@@ -2,15 +2,15 @@
 // qualified name; a name argument says under which name this function is
 // known and declares that name as another name for it, on either side.
 
-// REQUIRES: system-linux, cxx-stdlib
+// REQUIRES: cxx-stdlib, plugins
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   --precompile fast.cppm -o fast.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fPIC -c fast.pcm -o fast.o
-// RUN: %clang %{cxx-stdlib} -shared fast.o -o libfast.so
+// RUN: %clang %{cxx-stdlib} -shared fast.o -o libfast%pluginext
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
-// RUN:   -fnative-module-file=fast.pcm -fnative-macro-lib=./libfast.so \
+// RUN:   -fnative-module-file=fast.pcm -fnative-macro-lib=./libfast%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
 
 //--- fast.cppm

@@ -556,8 +556,14 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
   Libs = LibState::Failed;
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   for (const std::string &L : S.getLangOpts().NativeMacroLibs) {
+    // By its absolute path in the form of the host (the Windows loader
+    // takes only backslashes): a library of the native code that needs it
+    // finds the one loaded here.
+    SmallString<256> P(L);
+    llvm::sys::fs::make_absolute(P);
+    llvm::sys::path::native(P);
     std::string Err;
-    if (llvm::sys::DynamicLibrary::getPermanentLibrary(L.c_str(), &Err)
+    if (llvm::sys::DynamicLibrary::getPermanentLibrary(P.c_str(), &Err)
             .isValid())
       continue;
     S.Diag(Loc, diag::err_native_load) << L << Err;
@@ -605,11 +611,10 @@ SemaNative::EntryFn SemaNative::getEntry(const std::string &Name,
     return nullptr;
   std::string LinkOptions;
   for (const std::string &L : S.getLangOpts().NativeMacroLibs) {
-    SmallString<256> P(L);
-    llvm::sys::fs::make_absolute(P);
-    LinkOptions += " \"" + std::string(P) + "\"";
-    LinkOptions += " \"-Wl,-rpath," +
-                   std::string(llvm::sys::path::parent_path(P)) + "\"";
+    std::string O = Cache->linkOptionsFor(Loc, L);
+    if (O.empty())
+      return nullptr;
+    LinkOptions += O;
   }
   std::string Lib = Cache->buildLibrary(Loc, Objects, LinkOptions);
   if (Lib.empty())
