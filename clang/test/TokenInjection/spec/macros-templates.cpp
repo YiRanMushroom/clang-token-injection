@@ -75,3 +75,12 @@ template <class T> struct Sized {
 };
 static_assert(Sized<double>::size == sizeof(double));
 }
+
+// Neither in a function body nor in a class body: expanded at the definition,
+// the result is ordinary template code.
+consteval seq typ_of(seq, seq args) { return args; }
+consteval typ!(...) = typ_of;
+template <class T> constexpr typ!(T) ft(T t) { return t; }
+template <class T> using TA = typ!(T*);
+template <class T> constexpr (consteval { std::meta::queue_injection(^^{ T }); }) tv = T(3);
+static_assert(ft(2) == 2 && __is_same(TA<int>, int *) && tv<long> == 3);

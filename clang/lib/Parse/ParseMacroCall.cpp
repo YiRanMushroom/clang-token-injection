@@ -1588,6 +1588,35 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
     spliceTokens(Begin, Expansion);
     return true;
   }
+  if (P.TemplateParameterDepth > 0 &&
+      !P.Actions.TokenInjection().isParsingTemplateCode()) {
+    // Spec 3.7: in a template, outside of a function body and a class body
+    // (the declaration of a function, alias or variable template), the block
+    // runs at the definition and its result is ordinary template code. It
+    // runs where the template is declared, without the template parameters
+    // (a use of one is an error).
+    P.ConsumeParen();
+    CachedTokens Body;
+    if (!P.ConsumeAndStoreUntil(tok::r_paren, Body, /*StopAtSemi=*/false,
+                                /*ConsumeFinalToken=*/false)) {
+      P.Diag(P.Tok, diag::err_expected) << tok::r_paren;
+      return true;
+    }
+    InjectionContext Ctx;
+    Ctx.Loc = Start;
+    Ctx.Context = P.Actions.CurContext;
+    Ctx.Owner = cast<Decl>(P.Actions.CurContext);
+    InjectedResult Result;
+    SmallVector<Token, 32> Toks(Body.begin(), Body.end());
+    InParenBlock = true;
+    ParenBlockTokens.clear();
+    ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
+    InParenBlock = false;
+    SmallVector<Token, 32> Expansion = std::move(ParenBlockTokens);
+    ParenBlockTokens.clear();
+    spliceTokens(Begin, Expansion);
+    return true;
+  }
   P.ConsumeParen();
   SourceLocation DeclEnd;
   InParenBlock = true;
