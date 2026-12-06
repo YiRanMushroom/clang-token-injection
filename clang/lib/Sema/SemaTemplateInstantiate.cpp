@@ -4245,6 +4245,9 @@ bool Sema::InstantiateClassImpl(
   if (getLangOpts().Decorators)
     TokenInjection().decorators().runAtClassInstantiation(
         Instantiation, Pattern, DecoratedMembers, TemplateArgs);
+  // Fields of members that a replacement removed (spec 12.2) are no fields.
+  llvm::erase_if(Fields,
+                 [&](Decl *F) { return !Instantiation->containsDecl(F); });
 
   // Finish checking fields.
   ActOnFields(nullptr, Instantiation->getLocation(), Instantiation, Fields,
@@ -4991,7 +4994,10 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
         DeclContext::lookup_result Lookup =
             ClassPattern->lookup(Field->getDeclName());
         FieldDecl *Pattern = Lookup.find_first<FieldDecl>();
-        assert(Pattern);
+        // A member a decorator added to the specialization has no pattern;
+        // its initializer was parsed with it.
+        if (!Pattern)
+          continue;
         InstantiateInClassInitializer(PointOfInstantiation, Field, Pattern,
                                       TemplateArgs);
       }

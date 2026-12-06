@@ -50,12 +50,10 @@ consteval decorator_result queue_late(info) { return on_finalize(^^late); }
 // A member decorator of a class template runs on each specialization
 // while it is instantiated: it may replace the member there (Replace at
 // instantiation; the errors are in inst-replace-neg.C).
-// clang: not implemented yet (T4-REPLACE slice (c)); the case is restored
-// with it.
-// consteval decorator_result rep_member(info m) { return replace(^^{ long \id(identifier_of(m)); }); }
-// template <class T> struct TM { @rep_member int x; };
-// TM<int> tmi;
-// static_assert(__is_same(decltype(tmi.x), long));
+consteval decorator_result rep_member(info m) { return replace(^^{ long \id(identifier_of(m)); }); }
+template <class T> struct TM { @rep_member int x; };
+TM<int> tmi;
+static_assert(__is_same(decltype(tmi.x), long));
 
 // dg2lit: was { dg-prune-output "in 'constexpr' expansion" }
 // dg2lit: was { dg-prune-output "in token sequence injected here" }

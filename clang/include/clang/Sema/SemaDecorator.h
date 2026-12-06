@@ -24,6 +24,7 @@
 #include "clang/Basic/Specifiers.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include <memory>
@@ -44,9 +45,11 @@ class VarDecl;
 class MultiLevelTemplateArgumentList;
 class Scope;
 class Sema;
+class TemplateDecl;
 class TIDecoratorsAttr;
 class Token;
 class TokenSequence;
+class QualType;
 namespace sema {
 struct PendingInjection;
 } // namespace sema
@@ -297,6 +300,22 @@ public:
   /// where what waits for final entities runs.
   void definitionDone(Decl *Def);
 
+  /// \name on_substitution (spec 12.3)
+  ///@{
+  /// Whether a template has on_substitution metafunctions: only then need
+  /// the places where specializations are formed call specializationFormed.
+  bool hasSubstitutionHooks() const { return !SubstitutionHooks.empty(); }
+  /// The specialization \p Key (its canonical declaration; of an alias
+  /// template, its canonical type) of the template \p TD was formed (named,
+  /// or produced by substitution, also only to try something), at \p Loc:
+  /// the on_substitution metafunctions of \p TD that have not run for it run
+  /// now, with a reflection of \p Spec (a function or variable
+  /// specialization) or of the type \p T (class and alias templates). What
+  /// they inject is parsed at once. Nothing while it is dependent.
+  void specializationFormed(TemplateDecl *TD, Decl *Spec, QualType T,
+                            const void *Key, SourceLocation Loc);
+  ///@}
+
   /// std::meta::queue_meta_function(r, ^^fn) (spec 15.3), when the consteval
   /// block ends: calls the metafunction \p Fn on the entity the declaration
   /// \p D declares and applies its result as that of an on_finalize
@@ -384,6 +403,19 @@ private:
   void runMemberDecorators(ArrayRef<std::pair<Decl *, Decl *>> Members,
                            const MultiLevelTemplateArgumentList &Args,
                            RunContext &Ctx, bool SkipExplicit);
+  /// The on_substitution metafunctions of each template (canonical), in the
+  /// order they were attached.
+  llvm::DenseMap<const Decl *,
+                 SmallVector<std::pair<const Decl *, SourceLocation>, 1>>
+      SubstitutionHooks;
+  /// The specializations (keys of specializationFormed) each metafunction
+  /// ran for.
+  llvm::DenseSet<std::pair<const Decl *, const void *>> SubstitutionsRun;
+  /// Attaches the on_substitution metafunction \p Metafn to the template
+  /// \p Entity, and runs it for the specializations formed before; false
+  /// after a diagnostic.
+  bool attachOnSubstitution(Decl *Entity, const Decl *Metafn,
+                            SourceLocation Loc);
   /// The on_instantiation metafunctions of each class template (its
   /// pattern, canonical), in the order they were attached.
   llvm::DenseMap<const CXXRecordDecl *,
@@ -406,6 +438,15 @@ private:
   bool replace(Decl *D, Decl *Entity, const Operation &Op,
                ArrayRef<Operation> Ops, RunContext &Ctx,
                SmallVectorImpl<Operation> &Later, ArrayRef<Expr *> Rest);
+  /// replace for a specialization (spec 12.2): the members of the class
+  /// being instantiated are those of the class in the tokens; the entity
+  /// stays, and the decorators after the replacing one go on with it. For a
+  /// member of the class being instantiated (spec 12.4): the member goes,
+  /// the first declaration of the tokens is injected in its place, and \p D
+  /// and \p Entity become the new member.
+  bool replaceSpecialization(Decl *&D, Decl *&Entity, const Operation &Op,
+                             ArrayRef<Operation> Ops, RunContext &Ctx,
+                             SmallVectorImpl<Operation> &Later);
   /// What waits for the definition of an entity (definitionDone), by
   /// definitionKey: on_finalize operations, in order.
   llvm::DenseMap<const Decl *, SmallVector<Operation, 1>> AwaitingDefinition;
@@ -460,6 +501,8 @@ private:
     /// A metafunction of the work queue of an open class
     /// (on_class_completing, on_derived), on the class.
     Queue,
+    /// A metafunction of on_substitution, on a specialization just formed.
+    Substitution,
   };
 
   /// What waits for the final entity of the declaration \p D: its
@@ -487,9 +530,10 @@ private:
   /// Calls \p Callable (a decorator, or a metafunction for \p M) on the
   /// entity \p Entity, for the declaration \p D, and collects the operations
   /// of its result and of what it queued into \p Ops. False after a
-  /// diagnostic.
+  /// diagnostic. With \p EntityType, the argument is a reflection of that
+  /// type instead.
   bool call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
-            SmallVectorImpl<Operation> &Ops);
+            SmallVectorImpl<Operation> &Ops, const QualType *EntityType = nullptr);
   /// An expression that names the metafunction \p Metafn, at \p Loc, in the
   /// context of \p D; null after a diagnostic.
   Expr *nameMetafunction(Decl *D, const Decl *Metafn, SourceLocation Loc);

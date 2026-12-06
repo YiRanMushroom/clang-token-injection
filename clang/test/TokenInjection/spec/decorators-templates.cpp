@@ -1,0 +1,163 @@
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+
+// Spec 7.4 and chapter 12: decorators and templates.
+#include <meta>
+#include <cstddef>
+using seq = std::meta::token_sequence;
+using namespace std::meta;
+
+consteval decorator_result tag1(info e) { annotate(e, reflect_constant(1)); return keep(); }
+
+// 7.4 / 12.1 Before or after the template-head.
+template <class T> @tag1 T tf(T t) { return t; }
+consteval decorator_result once_tpl(info t) {
+  if (!is_function_template(t)) throw 1;
+  return define_outside(^^{ int tg_once; });
+}
+@once_tpl template <class T> T tg(T t) { return t; }
+int use_tf = tf(1) + tg(2) + tg(3L) + tg_once;
+static_assert(annotations_of(^^tf<int>).size() == 1);
+
+consteval decorator_result d_am(info) { return add_members(^^{ int added = 3; }); }
+@d_am template <class T> struct Box { T v; };
+static_assert(Box<int>{}.added == 3 && Box<char>{}.added == 3);
+template <class T> @d_am struct Box2 { T v; };
+static_assert(Box2<int>{}.added == 3);
+
+consteval decorator_result d_out(info) { return define_outside(^^{ int once_after; }); }
+@d_out template <class T> struct Once { };
+int oa = once_after;
+
+template <int N> consteval decorator_result tag(info e) { annotate(e, reflect_constant(N)); return keep(); }
+template <class T> @tag<sizeof(T)> struct Box3 { };
+static_assert(extract<int>(annotations_of(^^Box3<double>)[0]) == sizeof(double));
+
+// 12.2 Running for each specialization.
+consteval decorator_result hf(info c) {
+  return add_members(^^{ friend std::size_t hash(const \(c)&) { return 0; } });
+}
+template <class T> @hf struct H { };
+H<int> h;
+std::size_t hh = hash(h);
+
+consteval decorator_result out(info c) { return define_outside(^^{ void reg(\(c)*); }); }
+template <class T> @out struct R { };
+R<int> *rp;
+R<int> r;
+void use_reg() { reg(&r); }
+
+static_assert(annotations_of(^^Box3<char>).size() == 1);
+
+consteval decorator_result rep(info c) {
+  return replace(^^{ struct \(id(identifier_of(template_of(c)))) { int replaced = 1; }; });
+}
+template <class T> @rep struct V { T v; };          // #vpat
+V<int> ok;
+static_assert(V<long>{}.replaced == 1);
+static_assert(nonstatic_data_members_of(^^V<int>, access_context::unchecked()).size() == 1);
+V<void> bad;
+// expected-error@#vpat {{incomplete type 'void'}}
+struct VBase { int b; };
+consteval decorator_result rep2(info c) {
+  return replace(^^{ class \(id(identifier_of(template_of(c)))) final { int p = 2; public: constexpr int get() { return p; } }; int v2_rest; });
+}
+template <class T> @rep2 struct V2 : VBase { T v; };
+static_assert(V2<int>{}.get() == 2 && __is_final(V2<int>) && !__is_base_of(VBase, V2<int>));
+int v2r = v2_rest;
+
+// Names in tokens parsed at an instantiation: visible at the template
+// definition, plus ADL.
+consteval decorator_result uses_later(info c) { return add_members(^^{ int f() { return later(); } }); }
+template <class T> @uses_later struct UL { };
+int later();
+int ul = UL<int>{}.f();                              // expected-error@*:* {{undeclared identifier 'later'}}
+
+// on_instantiation from a decorator before the head.
+consteval decorator_result inst_hook(info c) { return add_members(^^{ int per_spec = 9; }); }
+consteval decorator_result oi(info) { return on_instantiation(^^inst_hook); }
+@oi template <class T> struct OI { };
+static_assert(OI<int>{}.per_spec == 9);
+
+// 12.3 on_substitution.
+template <class T> struct Traits { static constexpr bool special = false; };
+consteval void mk_traits(info spec) {
+  queue_injection(^^{ template <> struct Traits<\(spec)> { static constexpr bool special = true; }; });
+}
+consteval decorator_result traited(info) { return on_substitution(^^mk_traits); }
+@traited template <class T> struct SB { T v; };
+SB<long> *sbp;
+static_assert(Traits<SB<long>>::special);
+static_assert(Traits<SB<int>>::special);
+
+template <class T> auto hh2(T t) -> decltype(Traits<SB<T>>::special);
+void hh2(...);
+auto x = hh2(1.0);
+
+consteval void fn_hook(info spec) {
+  queue_injection(^^{ constexpr bool \(id("seen_", display_string_of(template_arguments_of(spec)[0]))) = true; });
+}
+consteval decorator_result fnsub(info) { return on_substitution(^^fn_hook); }
+@fnsub template <class T> T fsub(T t) { return t; }
+int fs = fsub(short(1));
+static_assert(seen_short);
+
+template <class U> struct Uses { SB<U> *p; };
+Uses<char> *up;
+
+// 12.4 Other templates and members of templates.
+template <class T> struct E {
+  @tag1 int m();
+  @tag1 struct In { };
+};
+static_assert(annotations_of(^^E<int>::m).size() == 1);
+static_assert(annotations_of(^^E<int>::In).size() == 1);
+template <class T> int g() {
+  @tag1 struct L { };
+  constexpr int n = annotations_of(^^L).size();
+  return n;
+}
+int gl = g<int>();
+
+consteval decorator_result sb(info f) { set_body(f, ^^{ { return 42; } }); return keep(); }
+template <class T> @sb int fsb(T);
+int fsb1 = fsb(1);
+
+// 12.5 Specializations written by the user.
+template <> @tag1 struct Box2<char> { };
+static_assert(annotations_of(^^Box2<char>).size() == 1);
+template <> int E<char>::m();
+static_assert(annotations_of(^^E<char>::m).size() == 0);
+
+template <class T> @tag1 struct P { };
+template <class T> struct P<T*> { };                 // expected-error {{}}
+template <class T> struct Q { };
+template <class T> @tag1 struct Q<T*> { };           // expected-error {{}}
+@tag1 template <class T> struct Q<T**> { };          // expected-error {{}}
+
+// 12.4 A specialization of a function template is not replaced.
+consteval decorator_result rf(info) { return replace(^^{ int frep(int); }); }
+template <class T> @rf int frep(T) { return 0; }
+int fr = frep(1);                                    // expected-error@* {{cannot be replaced}}
+
+// A local class of a function template: members added for each specialization.
+consteval decorator_result am4(info) { return add_members(^^{ int added = 4; }); }
+template <class T> int gl2() {
+  @am4 struct L { };
+  return L{}.added;
+}
+int gl2i = gl2<int>();
+
+// Members of a class template are replaced for each specialization.
+consteval decorator_result to_long(info m) {
+  return replace(^^{ long \(id(identifier_of(m))) = 7; int extra_member_rest; });
+}
+template <class T> class TM {
+  @to_long T x;
+public:
+  T y;
+  long get() { return x; }
+};
+static_assert(__is_same(decltype(TM<int>{}.y), int));
+int tm_rest = extra_member_rest;
+int tmx = TM<int>{}.x;                               // expected-error {{private member}}

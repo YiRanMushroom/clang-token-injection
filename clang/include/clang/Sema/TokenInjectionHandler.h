@@ -235,6 +235,12 @@ public:
                                      llvm::function_ref<void(ArrayRef<Stmt *>)>
                                          OnStatement) = 0;
 
+  /// Not a parse: the end of the first declaration of the tokens \p Toks of
+  /// a replacement, after the access-specifiers before it (spec 11.1,
+  /// 11.4); \p Begin receives where the declaration begins.
+  virtual size_t replacementDeclarationEnd(ArrayRef<Token> Toks,
+                                           size_t &Begin) = 0;
+
   /// T3-DEPMAC: parses the fixed tokens \p Seq of an InjectedTokensExpr,
   /// written at \p Site, as one expression where the template that contains
   /// it is being instantiated: in Sema's current context and state, with the
