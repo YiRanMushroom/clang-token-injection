@@ -340,6 +340,7 @@ set(utility_files
 set(gtl_files
   gtl/hash_map
   gtl/map
+  gtl/wire
 )
 set(gtl_detail_files
   gtl/detail/hash

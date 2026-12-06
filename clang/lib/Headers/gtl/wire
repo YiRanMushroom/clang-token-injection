@@ -1,0 +1,36 @@
+//===--- gtl/wire - wire<T> for a class that cannot be changed --*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+// gtl/wire: gtl::implement_wire<T>!() and gtl::implement_wire<T>!(name)
+// (recon/spec/behavior.md 4.2), at namespace scope: defines
+// std::meta::wire<T> as @wire on T would, for a class that cannot be
+// changed (every member public). A name argument says under which qualified
+// name T is known, and declares it as an alias of T.
+
+#ifndef GTL_WIRE
+#define GTL_WIRE
+
+#include <meta>
+
+namespace gtl {
+
+template <class _Tp>
+consteval std::meta::token_sequence
+__implement_wire_macro(std::meta::token_sequence,
+                       std::meta::token_sequence __a) {
+  return ^^{ consteval {
+    (void)::std::meta::wire_as(
+        \(^^_Tp), \(std::meta::str_lit(std::meta::__native_name_of(__a))));
+  } };
+}
+template <class _Tp>
+consteval implement_wire!(...) = __implement_wire_macro<_Tp>;
+
+} // namespace gtl
+
+#endif // GTL_WIRE
