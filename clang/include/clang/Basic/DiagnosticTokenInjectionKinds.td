@@ -377,9 +377,6 @@ def err_ti_decorator_scope_continues : Error<
 def note_ti_decorator_parenthesize : Note<
   "a declaration that begins with '::' follows a parenthesized decorator: "
   "'@(...) ::...'">;
-def err_ti_attributes_before_decorators : Error<
-  "attributes before decorators are not supported here; write them after "
-  "the decorators">;
 def err_ti_decorator_no_declaration : Error<
   "a decorator must be followed by a declaration">;
 def err_ti_decorator_no_entity : Error<
@@ -437,6 +434,8 @@ def err_ti_decorator_action_unsupported : Error<
 def err_ti_replace_function_specialization : Error<
   "a specialization of the function template %0 cannot be replaced; a "
   "decorator before the template-head can replace the template">;
+def err_ti_replace_not_own : Error<
+  "'%0' may be returned only by a decorator of the entity itself">;
 def err_ti_replace_combined : Error<
   "'replace' cannot be combined with '%0' in one result">;
 def err_ti_replace_redeclaration : Error<

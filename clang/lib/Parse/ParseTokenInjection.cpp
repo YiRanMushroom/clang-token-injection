@@ -1053,6 +1053,9 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   case InjectedPosition::Decorators:
     parseDecorators(IPS, Toks, Ctx, Result);
     break;
+  case InjectedPosition::ClassHead:
+    parseClassHead(IPS, Toks, Ctx, Result);
+    break;
   }
   return IPS.succeeded();
 }
@@ -1077,6 +1080,7 @@ bool TokenInjectionParser::reachesConsumerWithEnclosing(
   case InjectedPosition::MemInitializer:
   case InjectedPosition::ExpressionList:
   case InjectedPosition::Decorators:
+  case InjectedPosition::ClassHead:
     return false;
   }
   return DC->getRedeclContext()->isFileContext() && isBeingParsed(DC);
@@ -1390,6 +1394,36 @@ void TokenInjectionParser::parseDecorators(InjectedParseScope &IPS,
   if (!Attrs.empty() && Ctx.Owner && !Ctx.DeferAttributes)
     P.Actions.ProcessDeclAttributeList(P.getCurScope(), Ctx.Owner, Attrs);
   IPS.finishUnit(diag::err_ti_decorator_macro_expansion);
+}
+
+void TokenInjectionParser::parseClassHead(InjectedParseScope &IPS,
+                                          ArrayRef<Token> Toks,
+                                          const InjectionContext &Ctx,
+                                          InjectedResult &Result) {
+  auto *Class = cast<CXXRecordDecl>(Ctx.Owner);
+  Sema::ContextRAII SavedContext(P.Actions, Ctx.Context);
+  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/false);
+  EnterExpressionEvaluationContext EvalContext(
+      P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
+  IPS.enterTokens(Toks);
+  ParsedAttributes Attrs(P.AttrFactory);
+  while (!IPS.atEnd()) {
+    if (P.Tok.is(tok::at)) {
+      if (!parseDecorator(Result.Exprs))
+        IPS.setFailed();
+      continue;
+    }
+    if (P.MaybeParseAttributes(Parser::PAKM_CXX11 | Parser::PAKM_GNU |
+                                   Parser::PAKM_Declspec,
+                               Attrs))
+      continue;
+    if (P.Tok.is(tok::colon))
+      P.ParseBaseClause(Class);
+    break;
+  }
+  if (!Attrs.empty())
+    P.Actions.ProcessDeclAttributeList(P.getCurScope(), Class, Attrs);
+  IPS.finishUnit(diag::err_ti_unexpected_injected_token);
 }
 
 void TokenInjectionParser::parseFunctionBody(InjectedParseScope &IPS,
