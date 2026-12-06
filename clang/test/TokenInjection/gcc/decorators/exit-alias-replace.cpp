@@ -14,7 +14,7 @@ using namespace std::meta;
 consteval decorator_result widen(info a) {
   if (dealias(a) != ^^int)
     return keep();
-  return replace(^^{ using \id(identifier_of(a)) = long; });
+  return replace(^^{ using \(id(identifier_of(a))) = long; });
 }
 @widen using Count = int;
 @widen using Ratio = double;

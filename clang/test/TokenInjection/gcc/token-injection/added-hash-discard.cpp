@@ -17,7 +17,7 @@ consteval decorator_result dis (info) { return discard (); }
 consteval decorator_result caller (info f)
 {
   return define_outside (^^{
-    int \id("call_", identifier_of (f)) (const S &s) { return s.\id(identifier_of (f)) (); }
+    int \(id("call_", identifier_of (f))) (const S &s) { return s.\(id(identifier_of (f))) (); }
   });
 }
 

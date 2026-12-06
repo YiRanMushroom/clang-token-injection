@@ -11,7 +11,7 @@ using namespace std::meta;
 
 consteval decorator_result dis(info) { return discard(); }
 consteval decorator_result reader(info v) {
-  return define_outside(^^{ int \id("read_", identifier_of(v))() { return \id(identifier_of(v)); } });
+  return define_outside(^^{ int \(id("read_", identifier_of(v)))() { return \(id(identifier_of(v))); } });
 }
 
 @dis @reader int gv = 1;
@@ -20,7 +20,7 @@ long gv = 2;
 int counter = 0;
 struct Noisy { int v; Noisy(int x) : v(x) { ++counter; } ~Noisy() { --counter; } };
 consteval decorator_result addr(info v) {
-  return define_outside(^^{ Noisy* \id("addr_", identifier_of(v))() { return &\id(identifier_of(v)); } });
+  return define_outside(^^{ Noisy* \(id("addr_", identifier_of(v)))() { return &\(id(identifier_of(v))); } });
 }
 @dis @addr Noisy nv{10};
 

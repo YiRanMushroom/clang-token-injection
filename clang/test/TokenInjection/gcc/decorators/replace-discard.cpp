@@ -35,16 +35,16 @@ static_assert(discard().kind == decorator_action::discard);
 // replace, then discard of the replacement.
 consteval void record(info cls) {
   queue_injection(^^{
-      constexpr int \id(identifier_of(cls), "_fields")
+      constexpr int \(id(identifier_of(cls), "_fields"))
 	= \(reflect_constant((int) nonstatic_data_members_of(cls, access_context::unchecked()).size()));
-      using \id(identifier_of(cls), "_t") = \(cls);
+      using \(id(identifier_of(cls), "_t")) = \(cls);
     });
 }
 consteval decorator_result dis(info) {
   return on_finalize(^^record).with_next(discard());
 }
 consteval decorator_result rep(info cls) {
-  return replace(^^{ struct \id(identifier_of(cls)) { int a, b, c; }; });
+  return replace(^^{ struct \(id(identifier_of(cls))) { int a, b, c; }; });
 }
 @rep @dis struct D { int only; };
 static_assert(D_fields == 3);			// record ran on D'
@@ -56,8 +56,8 @@ static_assert(sizeof(D) == 1);
 struct Impl { long z; };
 consteval decorator_result to_alias(info cls) {
   return replace(^^{
-      @dis struct \id(identifier_of(cls)) { int x; };
-      using \id(identifier_of(cls), "_impl") = Impl;
+      @dis struct \(id(identifier_of(cls))) { int x; };
+      using \(id(identifier_of(cls), "_impl")) = Impl;
     });
 }
 @to_alias struct E { };
@@ -72,7 +72,7 @@ consteval void derived_hook(info cls) {
 }
 consteval decorator_result watch_derived(info) { return on_derived(^^derived_hook); }
 consteval decorator_result rebase(info cls) {
-  return replace(^^{ struct \id(identifier_of(cls)) { virtual ~\id(identifier_of(cls))() = default; }; });
+  return replace(^^{ struct \(id(identifier_of(cls))) { virtual ~\(id(identifier_of(cls)))() = default; }; });
 }
 @watch_derived @rebase struct Base { };
 struct Derived : Base { };
@@ -80,18 +80,18 @@ static_assert(Derived::derived_seen);
 static_assert(std::has_virtual_destructor_v<Base>);
 
 consteval void defined(info fn) {
-  queue_injection(^^{ constexpr bool \id(identifier_of(fn), "_defined") = \(reflect_constant(return_type_of(fn) == ^^long)); });
+  queue_injection(^^{ constexpr bool \(id(identifier_of(fn), "_defined")) = \(reflect_constant(return_type_of(fn) == ^^long)); });
 }
 consteval decorator_result at_definition(info) { return on_definition(^^defined); }
 consteval decorator_result widen(info fn) {
-  return replace(^^{ long \id(identifier_of(fn))(long v) { return v + 1; } });
+  return replace(^^{ long \(id(identifier_of(fn)))(long v) { return v + 1; } });
 }
 @at_definition @widen int inc(int v) { return v + 1; }
 static_assert(inc_defined);
 
 // Friends of the replaced class go with it.
 consteval decorator_result plain(info cls) {
-  return replace(^^{ struct \id(identifier_of(cls)) { int v; }; });
+  return replace(^^{ struct \(id(identifier_of(cls))) { int v; }; });
 }
 @plain struct F {
   int v;

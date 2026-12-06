@@ -13,6 +13,6 @@ static_assert(e1 == e2);
 static_assert(e1 == e3);
 
 constexpr auto a = ^^{ a };
-static_assert(^^{ \tokens(e1) \tokens(a) \tokens(e1) } == a);
-static_assert(^^{ \tokens(e1) } == e1);
+static_assert(^^{ \(e1) \(a) \(e1) } == a);
+static_assert(^^{ \(e1) } == e1);
 static_assert(a != e1);

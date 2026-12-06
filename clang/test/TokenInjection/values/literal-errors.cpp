@@ -9,15 +9,15 @@ using namespace std::meta;
 constexpr info v = reflect_constant(1);
 
 // A backslash starts an interpolator, nothing else.
-constexpr auto b1 = ^^{ \x };        // expected-error {{expected '(', 'tokens(' or 'id(' after '\' in a token sequence literal}}
-constexpr auto b2 = ^^{ a \ };       // expected-error {{expected '(', 'tokens(' or 'id(' after '\' in a token sequence literal}}
-constexpr auto b3 = ^^{ \tokens v }; // expected-error {{expected '(', 'tokens(' or 'id(' after '\' in a token sequence literal}}
-constexpr auto b4 = ^^{ \id };       // expected-error {{expected '(', 'tokens(' or 'id(' after '\' in a token sequence literal}}
-constexpr auto b5 = ^^{ \id() };     // expected-error {{'\id' needs at least one argument, a string first}}
+constexpr auto b1 = ^^{ \x };        // expected-error {{expected '(' after '\' in a token sequence literal}}
+constexpr auto b2 = ^^{ a \ };       // expected-error {{expected '(' after '\' in a token sequence literal}}
+// \tokens(...) and \id(...) are not interpolators: write \(s) and \(id(...)).
+constexpr auto b3 = ^^{ \tokens(^^{ a }) }; // expected-error {{expected '(' after '\' in a token sequence literal}}
+constexpr auto b4 = ^^{ \id("x") };       // expected-error {{expected '(' after '\' in a token sequence literal}}
 
 // '$' is no interpolator (spec 1.3).
 constexpr auto d1 = ^^{ $nosuch ${v} };
-constexpr auto d2 = ^^{ \$v };       // expected-error {{expected '(', 'tokens(' or 'id(' after}}
+constexpr auto d2 = ^^{ \$v };       // expected-error {{expected '(' after '\' in a token sequence literal}}
 
 // One expression.
 constexpr auto c1 = ^^{ \(v, v) };   // expected-error {{parenthesize a comma expression}}

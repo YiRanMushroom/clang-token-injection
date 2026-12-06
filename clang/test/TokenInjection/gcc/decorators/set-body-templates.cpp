@@ -21,7 +21,7 @@ int calls = 0;
 consteval decorator_result counted(info f) {
   if (!is_open(f)) throw "closed";
   auto old = body_tokens_of(function_body_of(f));
-  set_body(f, ^^{ { ++calls; \tokens(old) } });
+  set_body(f, ^^{ { ++calls; \(old) } });
   return keep();
 }
 
@@ -47,7 +47,7 @@ template <class T>
 
 consteval decorator_result plus_one(info f) {
   auto old = body_tokens_of(function_body_of(f));
-  set_body(f, ^^{ { return 1 + [&] \tokens(old) (); } });
+  set_body(f, ^^{ { return 1 + [&] \(old) (); } });
   return keep();
 }
 

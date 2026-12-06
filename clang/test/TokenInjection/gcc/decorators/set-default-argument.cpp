@@ -43,7 +43,7 @@ consteval decorator_result doubled(info f) {
       token_sequence e;
       for (std::size_t i = 1; i < old.size(); ++i)
 	e += token_sequence{old[i]};
-      set_initializer(p, ^^{ = 2 * (\tokens(e)) });
+      set_initializer(p, ^^{ = 2 * (\(e)) });
     }
   return keep();
 }

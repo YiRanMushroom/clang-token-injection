@@ -23,7 +23,7 @@ consteval decorator_result copy(info cls) {
       marked = true;
   if (!marked)
     body += ^^{ static constexpr bool copied = true; };
-  return replace(^^{ struct \id(identifier_of(cls)) { public: \(body) }; });
+  return replace(^^{ struct \(id(identifier_of(cls))) { public: \(body) }; });
 }
 
 @copy struct Outer {

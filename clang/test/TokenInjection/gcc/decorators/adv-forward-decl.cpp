@@ -26,7 +26,7 @@ struct S3 { };
 // Fine: on_definition that does not add members; decorators of the
 // definition after a forward declaration.
 consteval decorator_result count_fields(info c) {
-  return define_outside(^^{ constexpr int \id("fields_of_", identifier_of(c)) = 2; });
+  return define_outside(^^{ constexpr int \(id("fields_of_", identifier_of(c))) = 2; });
 }
 consteval decorator_result on_def(info) { return on_definition(^^count_fields); }
 @on_def struct F;

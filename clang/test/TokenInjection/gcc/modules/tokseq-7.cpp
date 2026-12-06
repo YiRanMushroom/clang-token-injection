@@ -35,7 +35,7 @@ consteval decorator_result numbered(info f) {
 }
 consteval decorator_result widen(info f) {
   token_sequence body = body_tokens_of(function_body_of(f));
-  return replace(^^{ long \id(identifier_of(f)) (long x) \tokens(body) });
+  return replace(^^{ long \(id(identifier_of(f))) (long x) \(body) });
 }
 consteval decorator_result drop(info) { return discard(); }
 

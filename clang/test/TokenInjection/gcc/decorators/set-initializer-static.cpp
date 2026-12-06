@@ -29,7 +29,7 @@ consteval decorator_result doubled(info v) {
   token_sequence e;
   for (std::size_t i = 1; i < old.size(); ++i)
     e += token_sequence{old[i]};
-  set_initializer(v, ^^{ = 2 * (\tokens(e)) });
+  set_initializer(v, ^^{ = 2 * (\(e)) });
   return keep();
 }
 

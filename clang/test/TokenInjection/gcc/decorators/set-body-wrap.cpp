@@ -19,19 +19,19 @@ int order_n = 0;
 
 consteval decorator_result logged(info f) {
   auto old = body_tokens_of(function_body_of(f));
-  set_body(f, ^^{ { ++log_count; \tokens(old) } });
+  set_body(f, ^^{ { ++log_count; \(old) } });
   return keep();
 }
 
 consteval decorator_result mark_a(info f) {
   auto old = body_tokens_of(function_body_of(f));
-  set_body(f, ^^{ { order[order_n++] = 'a'; \tokens(old) } });
+  set_body(f, ^^{ { order[order_n++] = 'a'; \(old) } });
   return keep();
 }
 
 consteval decorator_result mark_b(info f) {
   auto old = body_tokens_of(function_body_of(f));
-  set_body(f, ^^{ { order[order_n++] = 'b'; \tokens(old) } });
+  set_body(f, ^^{ { order[order_n++] = 'b'; \(old) } });
   return keep();
 }
 

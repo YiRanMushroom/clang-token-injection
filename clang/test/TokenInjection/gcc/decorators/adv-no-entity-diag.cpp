@@ -19,12 +19,12 @@ template <class T> struct X { T t; };
 @d static_assert(true);		// expected-error {{a static_assert-declaration cannot be decorated}}
 
 struct Base { int g() { return 2; } };
-consteval decorator_result to_using(info m) { return replace(^^{ using Base::\id(identifier_of(m)); }); }
+consteval decorator_result to_using(info m) { return replace(^^{ using Base::\(id(identifier_of(m))); }); }
 struct S2 : Base { @to_using int g() { return 3; } };	// expected-error {{must begin with a declaration of 'g'}}
 // expected-note@-1 {{they begin with a using-declaration, which does not declare 'g'}}
 
 consteval decorator_result to_friend(info f) {
-  return replace(^^{ friend int \id(identifier_of(f))(struct S1) { return 7; } });
+  return replace(^^{ friend int \(id(identifier_of(f)))(struct S1) { return 7; } });
 }
 struct S1 { @to_friend int f() { return 1; } };	// expected-error {{must begin with a declaration of 'f'}}
 // expected-note@-1 {{they begin with a friend declaration}}

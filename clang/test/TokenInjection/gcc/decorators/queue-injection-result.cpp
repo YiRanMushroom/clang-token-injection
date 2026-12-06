@@ -13,14 +13,14 @@ namespace other { }
 // A decorator of a function: the queued tokens follow the declaration (they
 // may name the function).
 consteval decorator_result twice(info f) {
-  queue_injection(^^{ int call_twice() { return 2 * \id(identifier_of(f))(); } });
+  queue_injection(^^{ int call_twice() { return 2 * \(id(identifier_of(f)))(); } });
   return keep();
 }
 
 // A decorator_result decorator: keep, and the queued tokens (into the
 // enclosing namespace and into another one) follow the declaration.
 consteval decorator_result counted(info v) {
-  queue_injection(^^{ constexpr int \id("counted_", identifier_of(v)) = 1; });
+  queue_injection(^^{ constexpr int \(id("counted_", identifier_of(v))) = 1; });
   queue_injection(^^other, ^^{ constexpr int in_other = 2; });
   return keep();
 }
@@ -39,7 +39,7 @@ consteval decorator_result sees_size(info cls) {
 
 // In a decorator, queue_injection(tokens) is define_outside (spec 9.2).
 consteval decorator_result noted(info target) {
-  queue_injection(^^{ constexpr bool \id("noted_", identifier_of(target)) = true; });
+  queue_injection(^^{ constexpr bool \(id("noted_", identifier_of(target))) = true; });
   return keep();
 }
 

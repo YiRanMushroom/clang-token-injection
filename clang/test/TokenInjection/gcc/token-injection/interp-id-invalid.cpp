@@ -9,10 +9,10 @@
 #include <string_view>
 using namespace std::literals;
 
-constexpr auto t1 = ^^{ \id(""sv) };        // expected-error {{}}
-constexpr auto t2 = ^^{ \id("a b"sv) };     // expected-error {{}}
-constexpr auto t3 = ^^{ \id("1x"sv) };      // expected-error {{}}
-constexpr auto t4 = ^^{ \id("a+b"sv) };     // expected-error {{}}
-constexpr auto t5 = ^^{ \id("x"sv, -1) };   // expected-error {{}}
+constexpr auto t1 = ^^{ \(std::meta::id(""sv)) };        // expected-error {{}}
+constexpr auto t2 = ^^{ \(std::meta::id("a b"sv)) };     // expected-error {{}}
+constexpr auto t3 = ^^{ \(std::meta::id("1x"sv)) };      // expected-error {{}}
+constexpr auto t4 = ^^{ \(std::meta::id("a+b"sv)) };     // expected-error {{}}
+constexpr auto t5 = ^^{ \(std::meta::id("x"sv, -1)) };   // expected-error {{}}
 
-// Not tested here (see INDEX.md, ambiguities): \id("int"sv), \id("__x"sv).
+// Not tested here (see INDEX.md, ambiguities): \(std::meta::id("int"sv)), \(std::meta::id("__x"sv)).

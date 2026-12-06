@@ -8,12 +8,12 @@
 
 constexpr auto t1 = ^^{ c =  };
 constexpr auto t2 = ^^{ a + b; };
-constexpr auto t3 = ^^{ \tokens(t1) \tokens(t2) };
+constexpr auto t3 = ^^{ \(t1) \(t2) };
 static_assert(t3 == ^^{ c = a + b; });
 
 // Concatenation inside a constant evaluation.
 consteval std::meta::token_sequence cat(std::meta::token_sequence x, std::meta::token_sequence y) {
-  return ^^{ \tokens(x) \tokens(y) };
+  return ^^{ \(x) \(y) };
 }
 static_assert(cat(t1, t2) == t3);
 static_assert(cat(cat(^^{ a }, ^^{ b }), ^^{ c }) == cat(^^{ a }, cat(^^{ b }, ^^{ c })));
@@ -21,7 +21,7 @@ static_assert(cat(cat(^^{ a }, ^^{ b }), ^^{ c }) == cat(^^{ a }, cat(^^{ b }, ^
 consteval std::meta::token_sequence repeat(std::meta::token_sequence x, int n) {
   std::meta::token_sequence r = ^^{ };
   for (int i = 0; i < n; ++i)
-    r = ^^{ \tokens(r) \tokens(x) };
+    r = ^^{ \(r) \(x) };
   return r;
 }
 static_assert(repeat(^^{ x , }, 3) == ^^{ x , x , x , });

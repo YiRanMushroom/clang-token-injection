@@ -16,17 +16,17 @@ consteval decorator_result with_count(info cls) {
   token_sequence body;
   int n = 0;
   for (info m : nonstatic_data_members_of(cls, access_context::unchecked())) {
-    body += ^^{ \(type_of(m)) \id(identifier_of(m)) {}; };
+    body += ^^{ \(type_of(m)) \(id(identifier_of(m))) {}; };
     ++n;
   }
-  return replace(^^{ struct \id(identifier_of(cls)) {
-      \tokens(body)
+  return replace(^^{ struct \(id(identifier_of(cls))) {
+      \(body)
       static constexpr int member_count() { return \(std::meta::reflect_constant(n)); }
     }; });
 }
 
 consteval decorator_result empty(info cls) {
-  return replace(^^{ struct \id(identifier_of(cls)) { }; });
+  return replace(^^{ struct \(id(identifier_of(cls))) { }; });
 }
 
 @with_count struct Pair {

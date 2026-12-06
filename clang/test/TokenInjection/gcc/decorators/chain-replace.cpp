@@ -20,8 +20,8 @@ consteval decorator_result add_extra(info) {
 consteval decorator_result constify(info cls) {
   token_sequence ts;
   for (info m : nonstatic_data_members_of(cls, access_context::unchecked()))
-    ts += ^^{ const \(type_of(m)) \id(identifier_of(m)) {}; };
-  return replace(^^{ struct \id(identifier_of(cls)) { \tokens(ts) }; });
+    ts += ^^{ const \(type_of(m)) \(id(identifier_of(m))) {}; };
+  return replace(^^{ struct \(id(identifier_of(cls))) { \(ts) }; });
 }
 // Records how many data members it saw.
 consteval decorator_result count(info cls) {

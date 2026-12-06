@@ -13,11 +13,11 @@ constexpr auto t2 = ^^{ a + b; };
 // TODO(diag): output format and stream are not specified by the paper; the
 // patterns assume a note at the call site containing the token spellings.
 consteval {
-  __report_tokens(^^{ \tokens(t1) \tokens(t2) });   // expected-note {{c = a + b;}}
+  __report_tokens(^^{ \(t1) \(t2) });   // expected-note {{c = a + b;}}
 }
 
 consteval {
-  __report_tokens(^^{ int \id("get_"sv, 1) = \(std::meta::reflect_constant(42)); });   // expected-note {{get_1}}
+  __report_tokens(^^{ int \(std::meta::id("get_"sv, 1)) = \(std::meta::reflect_constant(42)); });   // expected-note {{get_1}}
 }
 
 consteval {

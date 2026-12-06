@@ -154,8 +154,7 @@ def note_ti_meta_diag_at : Note<"%0">;
 def err_ti_interp_outside_literal : Error<
   "interpolation outside a token sequence literal">;
 def err_ti_bad_interpolator : Error<
-  "expected '(', 'tokens(' or 'id(' after '\\' in a token sequence "
-  "literal">;
+  "expected '(' after '\\' in a token sequence literal">;
 def err_ti_interp_comma : Error<
   "an interpolator takes one expression; parenthesize a comma expression">;
 def err_ti_interp_level : Error<
@@ -171,8 +170,6 @@ def err_ti_interp_separator_without_pack : Error<
   "a separator after ';' needs a pack expansion '...' before it">;
 def err_ti_interp_extra_separator : Error<
   "an interpolation has at most one separator">;
-def err_ti_interp_id_args : Error<
-  "'\\id' needs at least one argument, a string first">;
 // An operand that std::meta::__interpolable rejects (GCC 70a151375c7).
 def err_ti_interp_not_interpolable : Error<
   "'\\( )' takes a token sequence, a token or a reflection, not a value of "
