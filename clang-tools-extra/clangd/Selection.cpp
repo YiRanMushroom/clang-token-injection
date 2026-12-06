@@ -815,13 +815,17 @@ private:
         S = AT.getModifiedLoc().getSourceRange();
     }
     // SourceRange often doesn't manage to accurately cover attributes.
-    // Fortunately, attributes are rare.
-    if (llvm::any_of(getAttributes(N),
-                     [](const Attr *A) { return !A->isImplicit(); }))
+    // Fortunately, attributes are rare. The decorators of a declaration
+    // (token injection, '@d declaration') are written before its range, in
+    // an implicit attribute.
+    auto Written = [](const Attr *A) {
+      return !A->isImplicit() || isa<TIDecoratorsAttr>(A);
+    };
+    if (llvm::any_of(getAttributes(N), Written))
       return false;
     // Attributes themselves also often have bad source ranges.
     if (const auto *A = N.get<Attr>()) {
-      if (!A->isImplicit())
+      if (Written(A))
         return false;
     }
     if (!SelChecker.mayHit(S)) {
