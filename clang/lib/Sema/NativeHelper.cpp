@@ -10,6 +10,7 @@
 #include "clang/Sema/NativeHelperProtocol.h"
 #include "llvm/Support/ConvertUTF.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/IOSandbox.h"
 #include "llvm/Support/Path.h"
 
 #ifdef _WIN32
@@ -115,6 +116,7 @@ NativeHelper::~NativeHelper() {
 }
 
 std::string NativeHelper::find() {
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   std::string Exe = llvm::sys::fs::getMainExecutable(
       nullptr, reinterpret_cast<void *>(&NativeHelper::find));
   if (Exe.empty())
@@ -132,6 +134,7 @@ std::string NativeHelper::find() {
 void NativeHelper::stop() { P.reset(); }
 
 bool NativeHelper::start(std::string &Err) {
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   auto Proc = std::make_unique<Process>();
 #ifdef _WIN32
   SECURITY_ATTRIBUTES SA{sizeof(SA), nullptr, TRUE};

@@ -23,6 +23,7 @@
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/NativeBuildCache.h"
+#include "clang/Sema/NativeHelper.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
@@ -564,9 +565,14 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
     llvm::sys::fs::make_absolute(P);
     llvm::sys::path::native(P);
     std::string Err;
-    if (llvm::sys::DynamicLibrary::getPermanentLibrary(P.c_str(), &Err)
-            .isValid())
+    if (isolated()) {
+      uint32_t Handle;
+      if (Helper->load(P, Handle, Err))
+        continue;
+    } else if (llvm::sys::DynamicLibrary::getPermanentLibrary(P.c_str(), &Err)
+                   .isValid()) {
       continue;
+    }
     S.Diag(Loc, diag::err_native_load) << L << Err;
     return false;
   }
@@ -685,6 +691,17 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
   if (Lib.empty())
     return {};
   std::string Err;
+  if (isolated()) {
+    Entry E;
+    uint32_t Handle;
+    if (!Helper->load(Lib, Handle, Err)) {
+      S.Diag(Loc, diag::err_native_load) << Lib << Err;
+      return {};
+    }
+    E.Handle = Handle;
+    Entries[Text] = E;
+    return E;
+  }
   llvm::sys::DynamicLibrary DL =
       llvm::sys::DynamicLibrary::getPermanentLibrary(Lib.c_str(), &Err);
   if (!DL.isValid()) {
@@ -720,6 +737,11 @@ static std::string quoteBytes(StringRef S) {
   return R + "\"";
 }
 
+bool SemaNative::isolated() const {
+  return S.getPreprocessor().getPreprocessorOpts().NativeCalls == "isolated" &&
+         Helper;
+}
+
 void SemaNative::diagnoseNotRun() {
   if (NotRunLoc.isInvalid())
     return;
@@ -730,12 +752,18 @@ void SemaNative::diagnoseNotRun() {
 
 bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
                       SourceLocation Loc) {
-  // -fnative-calls=: not in this process. "isolated" runs the call in a
-  // separate process; until that exists, as "none". The evaluation
-  // fails (note_ti_native_call_failed, by which tools leave out what
-  // depends on it); one information note says why.
+  // -fnative-calls=: "none" runs no call, nor does "isolated" without the
+  // helper (clang-native-helper next to this program). The evaluation fails
+  // (note_ti_native_call_failed, by which tools leave out what depends on
+  // it); one information note says why. "isolated" runs the calls in the
+  // helper.
   StringRef Mode = S.getPreprocessor().getPreprocessorOpts().NativeCalls;
-  if (Mode == "none" || Mode == "isolated") {
+  if (Mode == "isolated" && !Helper) {
+    std::string Program = NativeHelper::find();
+    if (!Program.empty())
+      Helper = std::make_unique<NativeHelper>(Program);
+  }
+  if (Mode == "none" || (Mode == "isolated" && !Helper)) {
     if (NotRunLoc.isInvalid())
       NotRunLoc = Loc;
     return false;
@@ -917,14 +945,27 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
     return true;
   };
   Entry E = getEntry(Name, Text, OnCompileError, Loc);
-  if (!E.Call)
+  if (!E.valid())
     return false;
-  char *Buf = nullptr;
-  unsigned long long N = 0;
-  int Status = E.Call(In.data(), In.size(), &Buf, &N);
-  if (Buf) {
-    Out.assign(Buf, N);
-    E.Free(Buf);
+  int Status = 0;
+  if (E.Handle) {
+    std::string Err;
+    bool Crashed = false;
+    if (!Helper->call(*E.Handle, In, Status, Out, Err, Crashed)) {
+      if (Crashed)
+        S.Diag(Loc, diag::err_native_helper) << 0 << Name;
+      else
+        S.Diag(Loc, diag::err_native_helper) << 1 << Err;
+      return false;
+    }
+  } else {
+    char *Buf = nullptr;
+    unsigned long long N = 0;
+    Status = E.Call(In.data(), In.size(), &Buf, &N);
+    if (Buf) {
+      Out.assign(Buf, N);
+      E.Free(Buf);
+    }
   }
   switch (Status) {
   case 0:
