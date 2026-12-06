@@ -558,8 +558,26 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
       NoEntity = 2;
     } else if (isa<StaticAssertDecl>(N)) {
       NoEntity = 4;
-    } else if (isa<FriendDecl>(N)) {
-      Unsupported = "on friend declarations";
+    } else if (auto *FrD = dyn_cast<FriendDecl>(N)) {
+      // Spec 7.5: the entity the friend declaration declares, the
+      // namespace-scope function or the class; `friend X;` declares nothing.
+      if (NamedDecl *F = FrD->getFriendDecl()) {
+        if (isa<TemplateDecl>(F)) {
+          if (!Template)
+            Template = F;
+        } else if (isa<FunctionDecl>(F)) {
+          if (!Fn)
+            Fn = F;
+        }
+      } else if (TypeSourceInfo *TSI = FrD->getFriendType()) {
+        const auto *TT = TSI->getType()->getAs<TagType>();
+        if (TT && TT->getKeyword() != ElaboratedTypeKeyword::None) {
+          if (!Class)
+            Class = TSI->getType()->getAsTagDecl();
+        } else {
+          NoEntity = 5;
+        }
+      }
     }
   }
   // A using-directive at block scope is only in the scope.

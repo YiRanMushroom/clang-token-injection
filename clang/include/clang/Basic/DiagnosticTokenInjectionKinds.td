@@ -388,7 +388,9 @@ def err_ti_decorator_no_entity : Error<
   "a using-enum-declaration cannot be decorated: it introduces names, it does "
   "not declare an entity|an explicit instantiation cannot be decorated; the "
   "decorators of a template apply to its specializations|"
-  "a static_assert-declaration cannot be decorated}0">;
+  "a static_assert-declaration cannot be decorated|"
+  "a friend declaration without a class-key cannot be decorated: it names a "
+  "type, it declares nothing}0">;
 def err_ti_decorator_unsupported : Error<
   "decorators %0 are not implemented yet">;
 def err_ti_decorated_partial_specialization : Error<
