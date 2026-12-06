@@ -296,6 +296,11 @@ def err_native_no_type : Error<
   "the native code has no template '%0'">;
 def err_native_exception : Error<
   "an exception that cannot cross left the native function '%0'">;
+def remark_native_calls_not_run : Remark<
+  "native calls are not run here (-fnative-calls=%select{none|isolated}0"
+  "%select{|: running them in a separate process is not available yet}0); what depends on "
+  "their results is left out">,
+  InGroup<DiagGroup<"native-calls">>, DefaultRemark, ShowInSystemHeader;
 def note_ti_native_call_failed : Note<
   "the native call of '%0' failed">;
 def note_ti_native_decorate_failed : Note<"%0 failed">;

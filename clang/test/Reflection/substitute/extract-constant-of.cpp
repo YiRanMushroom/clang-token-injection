@@ -12,7 +12,7 @@ private:
   int x = 0;
 };
 constexpr NS ns;
-constexpr NS x = std::meta::extract<NS>(^^ns); // expected-error {{constexpr variable 'x' must be initialized by a constant expression}}
+constexpr NS x = std::meta::extract<NS>(^^ns); // expected-error {{constexpr variable 'x' must be initialized by a constant expression}} expected-note {{in call to 'extract<NS>(}}
 // expected-note@* {{uncaught exception}}
 
 struct P {
@@ -28,3 +28,4 @@ static_assert(std::meta::extract<const int &>(^^i) == 42);
 
 constexpr int arr[] = {1, 2, 3};
 static_assert(std::meta::extract<const int *>(^^arr)[2] == 3);
+// expected-note@*:* 1 {{in call to '__throw_meta_exception(}}

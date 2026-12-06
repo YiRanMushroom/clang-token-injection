@@ -168,7 +168,7 @@ static_assert(throws(^^int *));
 static_assert(throws(std::meta::reflect_constant(42)));
 static_assert(throws(info()));
 
-constexpr bool b = has_definition(^^int); // expected-error {{constexpr variable 'b' must be initialized by a constant expression}}
+constexpr bool b = has_definition(^^int); // expected-error {{constexpr variable 'b' must be initialized by a constant expression}} expected-note {{in call to 'has_definition(}}
 // expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'reflection does not represent an entity that has a definition'}}
 
 //===--- is_inline ---===//
@@ -248,3 +248,4 @@ static_assert(!is_inline(^^int));
 static_assert(!is_inline(^^IS));
 static_assert(!is_inline(std::meta::reflect_constant(1)));
 static_assert(!is_inline(info()));
+// expected-note@*:* 1 {{in call to '__throw_meta_exception(}}

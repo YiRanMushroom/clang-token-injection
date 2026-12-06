@@ -21,6 +21,8 @@
 #include "clang/Basic/TokenKinds.h"
 #include "clang/Edit/EditedSource.h"
 #include "clang/Lex/Lexer.h"
+#include "clang/Lex/Preprocessor.h"
+#include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Lex/Token.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseSet.h"
@@ -618,6 +620,8 @@ void StoreDiags::BeginSourceFile(const LangOptions &Opts,
   LangOpts = Opts;
   if (PP) {
     OrigSrcMgr = &PP->getSourceManager();
+    NativeCallsNotRun =
+        PP->getPreprocessorOpts().NativeCalls != "in-process";
   }
 }
 
@@ -837,13 +841,18 @@ void StoreDiags::HandleDiagnostic(DiagnosticsEngine::Level DiagLevel,
   // A note with no diagnostic before it (token injection reports, such as
   // the output of __report_tokens, are notes of their own) is a diagnostic of
   // its own.
-  if (!isNote(DiagLevel) || !LastDiag) {
+  // So is the remark that native calls are not run (token injection), which
+  // is shown as information.
+  bool OwnDiagnostic = Info.getID() == diag::remark_native_calls_not_run;
+  if (!isNote(DiagLevel) || !LastDiag || OwnDiagnostic) {
     // Handle the new main diagnostic.
     flushLastDiag();
 
     LastDiag = Diag();
 
     FillDiagBase(*LastDiag);
+    if (OwnDiagnostic)
+      LastDiag->Severity = DiagnosticsEngine::Note;
     if (isExcluded(LastDiag->ID))
       LastDiag->Severity = DiagnosticsEngine::Ignored;
     if (DiagCB)
@@ -911,6 +920,11 @@ void StoreDiags::flushLastDiag() {
   });
 
   if (LastDiag->Severity == DiagnosticsEngine::Ignored)
+    return;
+  if (NativeCallsNotRun &&
+      llvm::any_of(LastDiag->Notes, [](const Note &N) {
+        return N.ID == diag::note_ti_native_call_failed;
+      }))
     return;
   // Move errors that occur from headers into main file.
   if (!LastDiag->InsideMainFile && LastDiagLoc && LastDiagOriginallyError) {

@@ -711,8 +711,10 @@ bool Parser::ParseTopLevelDecl(DeclGroupPtrTy &Result,
 
     // The statements queued by std::meta::at_runtime, also by the
     // specializations instantiated at the end of the translation unit, and
-    // by those the statements need (recon/spec/behavior.md 14).
-    if (TokenInjection) {
+    // by those the statements need (recon/spec/behavior.md 14). A PCH is not
+    // the end of the translation unit: instantiations wait for the TU that
+    // uses it, as without token injection (-fpch-instantiate-templates aside).
+    if (TokenInjection && Actions.TUKind != TU_Prefix) {
       do
         Actions.PerformPendingInstantiations();
       while (TokenInjection->emitAtRuntime());

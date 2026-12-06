@@ -136,6 +136,15 @@ opt<Path> ResourceDir{
     Hidden,
 };
 
+opt<std::string> NativeCalls{
+    "native-calls",
+    cat(CompileCommands),
+    desc("How calls of native compile-time code (token injection) are run: "
+         "isolated (in a separate process, the default), in-process (in "
+         "clangd itself) or none"),
+    init("isolated"),
+};
+
 list<std::string> QueryDriverGlobs{
     "query-driver",
     cat(CompileCommands),
@@ -960,6 +969,7 @@ clangd accepts flags on the commandline, and in the CLANGD_FLAGS environment var
   }
   if (!ResourceDir.empty())
     Opts.ResourceDir = ResourceDir;
+  Opts.NativeCalls = NativeCalls;
   Opts.StrongWorkspaceMode = StrongWorkspaceMode;
   Opts.BuildDynamicSymbolIndex = true;
 #if CLANGD_ENABLE_REMOTE

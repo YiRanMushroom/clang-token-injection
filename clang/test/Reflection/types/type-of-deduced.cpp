@@ -27,5 +27,6 @@ static_assert(type_of(^^tf<char>) == ^^char(char));
 
 // Without a definition the function still has no type.
 auto undefined();
-static_assert(!is_type(type_of(^^undefined))); // expected-error {{static assertion expression is not an integral constant expression}}
+static_assert(!is_type(type_of(^^undefined))); // expected-error {{static assertion expression is not an integral constant expression}} expected-note {{in call to 'type_of(}}
 // expected-note@* {{uncaught exception}}
+// expected-note@*:* 1 {{in call to '__throw_meta_exception(}}

@@ -62,6 +62,11 @@ SemaNative &SemaTokenInjection::native() {
   return *Native;
 }
 
+void SemaTokenInjection::diagnoseNativeCallsNotRun() {
+  if (Native)
+    Native->diagnoseNotRun();
+}
+
 sema::EffectJournal &SemaTokenInjection::getEffectJournal() {
   if (!Journal)
     Journal = std::make_unique<sema::EffectJournal>(SemaRef);

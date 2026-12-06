@@ -176,6 +176,8 @@ private:
   std::optional<FullSourceLoc> LastDiagLoc; // Valid only when LastDiag is set.
   bool LastDiagOriginallyError = false;     // Valid only when LastDiag is set.
   SourceManager *OrigSrcMgr = nullptr;
+  // -fnative-calls=none or isolated: calls of native code are not run here.
+  bool NativeCallsNotRun = false;
 
   llvm::DenseSet<std::pair<unsigned, unsigned>> IncludedErrorLocations;
 };

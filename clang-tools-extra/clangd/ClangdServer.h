@@ -161,6 +161,8 @@ public:
     /// CompilerInvocation::GetResourcePath() to obtain the standard resource
     /// directory.
     std::optional<std::string> ResourceDir;
+    /// How calls of native compile-time code are run (--native-calls).
+    std::optional<std::string> NativeCalls;
 
     /// Time to wait after a new file version before computing diagnostics.
     DebouncePolicy UpdateDebounce = DebouncePolicy{

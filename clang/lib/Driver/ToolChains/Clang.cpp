@@ -4453,6 +4453,7 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_macro_lib_EQ);
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_module_file_EQ);
   Args.AddLastArg(CmdArgs, options::OPT_fnative_cache_path_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_EQ);
   if (Args.hasArg(options::OPT_fnative_module_file_EQ,
                   options::OPT_fnative_macro_lib_EQ)) {
     // Native compile-time code (recon/spec/behavior.md 4.1): the generated
