@@ -271,6 +271,14 @@ def note_native_candidate : Note<"it has '%0' of type '%1'">;
 def err_native_load : Error<"cannot load the native library '%0': %1">;
 def err_native_no_type_arg : Error<
   "the native code has no type '%0' (a template argument of '%1')">;
+def err_native_targets_differ : Error<
+  "the native module files are built for different targets: '%0' for %1, "
+  "'%2' for %3">;
+def err_native_msvc_runtime : Error<
+  "native code for the MSVC target must use the release DLL runtime (/MD, "
+  "-fms-runtime-lib=dll): %select{the module file|the library}0 '%1' "
+  "%select{is built for the static runtime (/MT)|is built for the debug "
+  "runtime (/MDd)}2">;
 def err_native_implib : Error<
   "cannot make an import library for the native library '%0': %1">;
 def err_native_entry : Error<"the native library '%0' has no entry '%1'">;
