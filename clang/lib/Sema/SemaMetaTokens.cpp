@@ -89,9 +89,9 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       return false;
     }
   case Builtin::BI__builtin_ti_token_query:
-    if (Op < 0 || Op > 5)
+    if (Op < 0 || Op > 6)
       return false;
-    Shapes.assign({S::Sequence});
+    Shapes.assign({Op == 6 ? S::Integer : S::Sequence});
     return true;
   case Builtin::BI__builtin_ti_token_text:
     if (Op < 0 || Op > 4)

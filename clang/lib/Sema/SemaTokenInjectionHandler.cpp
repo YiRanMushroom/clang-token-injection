@@ -155,6 +155,13 @@ collectTemplateParameterLists(const Decl *D,
   }
 }
 
+/// The position of \p P, allocated by \p C, in the order of allocation
+/// (negative for an object of a slab of its own, which no declaration
+/// needs).
+static int64_t allocationPoint(const ASTContext &C, const void *P) {
+  return C.getAllocator().identifyKnownObject(P);
+}
+
 const InjectionSite &SemaTokenInjection::InstantiationScope::getSite() {
   if (Site)
     return *Site;
@@ -163,6 +170,10 @@ const InjectionSite &SemaTokenInjection::InstantiationScope::getSite() {
   // class (GCC: a block scope around the class).
   Site.emplace(TI.makeSpecializationSite(Pattern, Context, *TemplateArgs,
                                          cast<Decl>(Context)->getLocation()));
+  // Spec 2.4: names are looked up as in any template, from the definition
+  // of the template (argument-dependent lookup is not limited).
+  if (int64_t At = allocationPoint(TI.getASTContext(), Pattern); At >= 0)
+    Site->LookupMark = At + 1;
   return *Site;
 }
 
@@ -384,12 +395,6 @@ ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
 // Lookup in template code that waits (T3-DEPMAC R2)
 //===----------------------------------------------------------------------===//
 
-/// The position of \p P, allocated by \p C, in the order of allocation
-/// (negative for an object of a slab of its own, which no declaration
-/// needs).
-static int64_t allocationPoint(const ASTContext &C, const void *P) {
-  return C.getAllocator().identifyKnownObject(P);
-}
 
 uint64_t SemaTokenInjection::getLookupMarkNow() {
   if (hasActiveLookupMark())

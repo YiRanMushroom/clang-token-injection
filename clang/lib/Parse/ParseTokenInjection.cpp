@@ -124,7 +124,8 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
     // block's statement a placeholder with the names visible here.
     if (DC->isFunctionOrMethod() && !Paren) {
       PlaceholderBlock = Block;
-      PlaceholderSite = InjectionSite::capture(
+      // Names are looked up from here at the instantiation (spec 2.4).
+      PlaceholderSite = P.Actions.TokenInjection().captureWaitingSite(
           P.getCurScope(), DC, P.TemplateParameterDepth, Block->getLocation());
     }
     return;
@@ -280,6 +281,10 @@ void TokenInjectionParser::InjectAtInstantiation(
   SmallVector<Token, 32> Toks;
   if (!beginInjection(Target, Seq, Site, Toks))
     return;
+  // Names are looked up from the definition of the template (spec 2.4).
+  std::optional<SemaTokenInjection::LookupMarkScope> Mark;
+  if (At.LookupMark)
+    Mark.emplace(P.Actions.TokenInjection(), At.LookupMark);
   // Not in place: the parser is somewhere else (or the instantiation runs at
   // the end of the translation unit). The site's frames bind the template
   // parameters and name the locals at the block.
@@ -1235,6 +1240,10 @@ void TokenInjectionParser::finishInjectedClass(sema::OpenClass &OC) {
          OC.getLateParts() && "late parts of an injected specialization");
   auto &L = static_cast<InjectedLateParts &>(*OC.getLateParts());
   CXXRecordDecl *Class = OC.getClass();
+  // As where the members were injected (spec 2.4).
+  std::optional<SemaTokenInjection::LookupMarkScope> Mark;
+  if (L.Site.LookupMark)
+    Mark.emplace(P.Actions.TokenInjection(), L.Site.LookupMark);
   InjectedParseScope IPS(*this, L.Site.TemplateDepth, L.Site.Loc);
   Sema::ContextRAII SavedContext(P.Actions, Class);
   EnterExpressionEvaluationContext EvalContext(

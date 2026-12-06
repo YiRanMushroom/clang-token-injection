@@ -721,6 +721,18 @@ static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     Result = Ctx.makeInt(S->size());
     return true;
   }
+  if (Op == 6) {
+    // current_access (spec 2.3): the access of the block's position.
+    SemaProxy *SP = Ctx.getSemaProxy();
+    const ConstevalBlockDecl *B = SP ? SP->getInjectionSource().Block : nullptr;
+    if (!B || !isa<CXXRecordDecl>(B->getDeclContext())) {
+      Result = Ctx.makeInt(llvm::APSInt::get(-1));
+      return true;
+    }
+    AccessSpecifier AS = B->getAccess();
+    Result = Ctx.makeInt(AS == AS_none ? 0 : static_cast<unsigned>(AS));
+    return true;
+  }
   const Token *Tok;
   if (Op < 0 || Op > 5)
     return failBadOperation(Ctx, Op);
