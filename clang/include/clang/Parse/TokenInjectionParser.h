@@ -844,6 +844,8 @@ private:
                            const InjectionContext &Ctx, InjectedResult &Result);
   void parseDecorators(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                        const InjectionContext &Ctx, InjectedResult &Result);
+  void parseClassHead(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                      const InjectionContext &Ctx, InjectedResult &Result);
 
   /// The start of every injection of \p Seq at \p Site: returns false if
   /// there is nothing more to do (\p Seq is empty, or \p Target is a

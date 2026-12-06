@@ -269,7 +269,11 @@ template <class Cursor> static void scanDeclaration(Cursor &C) {
       C.take();
     } while (Angle);
   }
-  bool ClassLike = false, Namespace = false, SawParen = false, SawEqual = false;
+  // SawParen: a parenthesized group of a declarator (not of an attribute,
+  // alignas, decltype or a base clause), so a '{' after it is a function
+  // body, also with a class-key before it (`struct S *f() { }`).
+  bool ClassLike = false, Namespace = false, SawParen = false, SawEqual = false,
+       BaseClause = false;
   for (;;) {
     switch (Tok().getKind()) {
     case tok::eof:
@@ -296,9 +300,21 @@ template <class Cursor> static void scanDeclaration(Cursor &C) {
       SawEqual = true;
       C.take();
       break;
-    case tok::l_paren:
-      SawParen = true;
+    case tok::l_paren: {
+      const Token *Last = C.taken(0);
+      if (!BaseClause &&
+          !(Last && Last->isOneOf(tok::kw_alignas, tok::kw_decltype,
+                                  tok::kw___attribute, tok::kw___declspec,
+                                  tok::kw_noexcept, tok::kw_explicit,
+                                  tok::kw_requires)))
+        SawParen = true;
       Group();
+      break;
+    }
+    case tok::colon:
+      // The base clause of a class, or the underlying type of an enum.
+      BaseClause |= ClassLike && !SawParen;
+      C.take();
       break;
     case tok::l_square:
       Group();
@@ -310,7 +326,7 @@ template <class Cursor> static void scanDeclaration(Cursor &C) {
       Group();
       if (Namespace || Linkage)
         return;
-      if (!ClassLike && SawParen && !SawEqual) {
+      if (SawParen && !SawEqual) {
         // A function body, and the handlers of a function-try-block.
         while (Tok().is(tok::kw_catch)) {
           C.take();

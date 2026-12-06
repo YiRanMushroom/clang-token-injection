@@ -446,7 +446,20 @@ private:
   /// and \p Entity become the new member.
   bool replaceSpecialization(Decl *&D, Decl *&Entity, const Operation &Op,
                              ArrayRef<Operation> Ops, RunContext &Ctx,
-                             SmallVectorImpl<Operation> &Later);
+                             SmallVectorImpl<Operation> &Later,
+                             SmallVectorImpl<Expr *> &Decorators);
+  /// The class \p RD, being defined (a specialization being instantiated,
+  /// or an explicit specialization), gets the definition of the tokens \p T
+  /// in place: its members and bases go, the head and body of the tokens
+  /// are parsed into it. The decorators in the tokens that take tokens run
+  /// first, on them; the others are appended to \p Decorators.
+  bool replaceClassInPlace(CXXRecordDecl *RD, const Operation &Op,
+                           RunContext &Ctx, SmallVectorImpl<Operation> &Later,
+                           SmallVectorImpl<Expr *> &Decorators,
+                           SmallVectorImpl<Operation> &TokenOps);
+  /// Whether \p Entity is an explicit specialization of a class template
+  /// whose definition is being parsed.
+  static bool isExplicitClassSpecialization(const Decl *Entity);
   /// What waits for the definition of an entity (definitionDone), by
   /// definitionKey: on_finalize operations, in order.
   llvm::DenseMap<const Decl *, SmallVector<Operation, 1>> AwaitingDefinition;

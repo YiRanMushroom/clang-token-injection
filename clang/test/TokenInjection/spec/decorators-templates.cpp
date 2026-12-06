@@ -172,3 +172,31 @@ consteval decorator_result marked(info) { return on_substitution(^^mark_hook); }
 consteval decorator_result want_fn(info f) { if (!is_function(f) || identifier_of(f) != "tag_of") throw 1; return keep(); }
 @want_fn int tag_of(tagged2<int> t);
 static_assert(sizeof(Mark<tagged2<int>>) == sizeof(int));
+
+// 12.5: an explicit specialization is replaced as an ordinary class.
+consteval decorator_result rep_es(info c) {
+  return replace(^^{ template <> struct Box2<short> { int replaced = 1; }; });
+}
+template <> @rep_es struct Box2<short> { int old; void f() { this is not parsed } };
+static_assert(Box2<short>{}.replaced == 1);
+static_assert(nonstatic_data_members_of(^^Box2<short>, access_context::unchecked()).size() == 1);
+
+// The replacing tokens of a specialization: decorators (also those that take
+// tokens), attributes and a base clause.
+struct VB { int b = 5; };
+consteval decorator_result countm(info c) {
+  int n = nonstatic_data_members_of(c, access_context::unchecked()).size();
+  return add_members(^^{ static constexpr int n = \(reflect_constant(n)); });
+}
+consteval decorator_result rep3(info c) {
+  return replace(^^{ @countm struct alignas(16) V3 : VB { int p = 2; }; });
+}
+template <class T> @rep3 struct V3 { T v; };
+static_assert(V3<int>{}.b == 5 && V3<int>{}.p == 2 && V3<int>::n == 1 && alignof(V3<int>) == 16);
+consteval decorator_result widen(seq decl) {
+  if (decl != ^^{ struct V4 { }; }) throw 1;
+  return replace(^^{ struct V4 : VB { int p = 2; int q = 3; }; });
+}
+consteval decorator_result rep4(info c) { return replace(^^{ @widen @countm struct V4 { }; }); }
+template <class T> @rep4 struct V4 { T v; };
+static_assert(V4<int>::n == 2 && V4<int>{}.b == 5);
