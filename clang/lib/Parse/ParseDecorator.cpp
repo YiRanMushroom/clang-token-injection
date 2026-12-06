@@ -368,9 +368,16 @@ static size_t firstDeclarationEnd(ArrayRef<Token> Toks, size_t &Begin) {
 
 bool TokenInjectionParser::runTokenDecorators(DecoratedDeclaration &D) {
   SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  // The queue of spec 8.1: those that take tokens first; each keeps its
+  // place among the decorators as written, and one brought in by then()
+  // takes the place right after the one that brought it in.
   SmallVector<Expr *, 2> Work, Info;
-  for (Expr *E : D.Decorators)
-    (SD.takesTokens(E) ? Work : Info).push_back(E);
+  SmallVector<unsigned, 2> WorkAt, InfoAt;
+  for (unsigned I = 0; I != D.Decorators.size(); ++I) {
+    bool Tokens = SD.takesTokens(D.Decorators[I]);
+    (Tokens ? Work : Info).push_back(D.Decorators[I]);
+    (Tokens ? WorkAt : InfoAt).push_back(I);
+  }
   if (Work.empty())
     return false;
   D.Decorators = std::move(Info);
@@ -399,8 +406,15 @@ bool TokenInjectionParser::runTokenDecorators(DecoratedDeclaration &D) {
       case SemaDecorator::ThenKind:
         // At once on the tokens, or on the parsed entity.
         if (Expr *E = SD.nameMetafunctionIn(P.Actions.CurContext, Op.Metafn,
-                                            Op.Site))
-          (SD.takesTokens(Op.Metafn) ? Next : D.Decorators).push_back(E);
+                                            Op.Site)) {
+          if (SD.takesTokens(Op.Metafn)) {
+            Next.push_back(E);
+          } else {
+            unsigned J = llvm::upper_bound(InfoAt, WorkAt[I]) - InfoAt.begin();
+            D.Decorators.insert(D.Decorators.begin() + J, E);
+            InfoAt.insert(InfoAt.begin() + J, WorkAt[I]);
+          }
+        }
         break;
       default:
         D.PreOps.push_back(Op);
@@ -408,6 +422,7 @@ bool TokenInjectionParser::runTokenDecorators(DecoratedDeclaration &D) {
       }
     }
     Work.insert(Work.begin() + I + 1, Next.begin(), Next.end());
+    WorkAt.insert(WorkAt.begin() + I + 1, Next.size(), WorkAt[I]);
   }
   if (Discarded) {
     // Nothing is parsed, and nothing runs on it.

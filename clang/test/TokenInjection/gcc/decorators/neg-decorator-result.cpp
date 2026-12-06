@@ -12,7 +12,7 @@ consteval decorator_result members(info) { return add_members(^^{ int y; }); }
 
 consteval decorator_result bad_then(info) { return add_members(^^{ int z; }); }
 consteval decorator_result run_bad(info) { return on_finalize(^^bad_then); }
-@run_bad int g(); // expected-error {{may return only 'keep', 'define_outside'}}
+@run_bad int g(); // expected-error {{'add_members' applies to the definition of a class}}
 
 // Templates: add_members on a function template.  define_outside from a
 // decorator of a specialization is allowed (user decision of 2026-12-02).
