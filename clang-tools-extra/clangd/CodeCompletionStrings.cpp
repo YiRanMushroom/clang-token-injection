@@ -123,9 +123,9 @@ std::string getDeclComment(const ASTContext &Ctx, const NamedDecl &Decl) {
     if (!RC)
       return "";
 
-    // Sanity check that the comment does not come from the PCH. We choose to
-    // not write them into PCH, because they are racy and slow to load.
-    assert(!Ctx.getSourceManager().isLoadedSourceLocation(RC->getBeginLoc()));
+    // The preamble PCH holds no comments (they are racy and slow to load),
+    // but a module built by clangd (--experimental-modules-support) keeps
+    // those of its declarations: the comment may come from an AST file.
 
     std::string DeclDoc =
         RC->getFormattedText(Ctx.getSourceManager(), Ctx.getDiagnostics());
@@ -147,9 +147,9 @@ std::string getDeclComment(const ASTContext &Ctx, const NamedDecl &Decl) {
     RC = getCompletionComment(Ctx, &Decl);
     if (!RC)
       return "";
-    // Sanity check that the comment does not come from the PCH. We choose to
-    // not write them into PCH, because they are racy and slow to load.
-    assert(!Ctx.getSourceManager().isLoadedSourceLocation(RC->getBeginLoc()));
+    // The preamble PCH holds no comments (they are racy and slow to load),
+    // but a module built by clangd (--experimental-modules-support) keeps
+    // those of its declarations: the comment may come from an AST file.
     Doc = RC->getFormattedText(Ctx.getSourceManager(), Ctx.getDiagnostics());
     if (!looksLikeDocComment(Doc))
       return "";
