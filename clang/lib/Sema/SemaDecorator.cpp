@@ -399,8 +399,10 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
           Decorators[I]->getBeginLoc());
       if (!Apply(Ops))
         break;
+      drainPassed();
     }
   }
+  drainPassed();
   queueFinal(D, Later, /*AtEnd=*/false, Ctx.Specialization);
 }
 
@@ -1091,6 +1093,7 @@ void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
         if (!applyOpen(RD, Entity, Op, Mode::Queue, Ctx, Later))
           break;
       }
+      drainPassed();
     }
   }
   InCtx.Access = Ctx.Access;
@@ -1490,6 +1493,21 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
           Parent && Parent->isBeingDefined())
         C = Parent;
     if (!C) {
+      // A class declaration only: when the class is defined, by then a
+      // passed moment (spec 8.1).
+      if (DeclarationOnly) {
+        attachOnDefinition(Entity, Op, Later);
+        return true;
+      }
+      // The class is complete: the moment has passed; it runs when this
+      // step has finished (spec 8.1).
+      CXXRecordDecl *Done = RD;
+      if (!Done)
+        Done = dyn_cast<CXXRecordDecl>(D->getDeclContext());
+      if (Done && Done->isCompleteDefinition()) {
+        PassedHooks.push_back({Done, Op});
+        return true;
+      }
       S.Diag(Op.Site, diag::err_ti_on_class_completing_misplaced);
       return false;
     }
@@ -1693,11 +1711,21 @@ void SemaDecorator::runFinal(const Final &F) {
         // class of the decorated member, at once.
         addToCompleteClass(classOf(D), Op);
         break;
+      case OnClassCompleting:
+        // The moment has passed: at once, on the complete class, when this
+        // metafunction's results are applied (spec 8.1, 15.3).
+        if (CXXRecordDecl *C = classOf(D); C && C->isCompleteDefinition())
+          PassedHooks.push_back({C, Op});
+        else
+          S.Diag(Op.Site, diag::err_ti_on_class_completing_misplaced);
+        break;
       default:
-        S.Diag(Op.Site, diag::err_ti_on_finalize_result);
+        S.Diag(Op.Site, diag::err_ti_on_finalize_result)
+            << actionName(Op.Kind);
         break;
       }
     }
+    drainPassed();
   }
   for (const Operation &Op : Outside) {
     DeclContext *NS = Op.Namespace;
@@ -1861,10 +1889,21 @@ void SemaDecorator::applyMetaFunction(Decl *D, const FunctionDecl *Fn,
   runFinal(F);
 }
 
+void SemaDecorator::drainPassed() {
+  while (!PassedHooks.empty()) {
+    auto [C, Op] = PassedHooks.front();
+    PassedHooks.erase(PassedHooks.begin());
+    Operation Run = Op;
+    Run.Kind = OnFinalize;
+    Final F{C, {Run}, GenDepth, false};
+    runFinal(F);
+  }
+}
+
 void SemaDecorator::addToCompleteClass(CXXRecordDecl *RD,
                                        const Operation &Op) {
   if (!RD || !RD->isCompleteDefinition()) {
-    S.Diag(Op.Site, diag::err_ti_on_finalize_result);
+    S.Diag(Op.Site, diag::err_ti_add_members_not_class);
     return;
   }
   if (!SemaOpenEntity::canAddToCompleteClass(RD)) {

@@ -45,7 +45,7 @@ consteval decorator_result fn_again(info fn) { return replace(^^{ long \id(ident
 // Only a decorator's own result: not a hook's.
 consteval decorator_result late(info c) { return replace(^^{ struct \id(identifier_of(c)) { }; }); }
 consteval decorator_result queue_late(info) { return on_finalize(^^late); }
-@queue_late struct H { };	// expected-error {{a metafunction run by 'on_finalize' may return only}}
+@queue_late struct H { };	// expected-error {{a metafunction run by 'on_finalize' cannot return 'replace'}}
 
 // A member decorator of a class template runs on each specialization
 // while it is instantiated: it may replace the member there (Replace at
