@@ -67,27 +67,20 @@ void TokenInjectionParser::onStatementEnd(Parser::StmtVector &Stmts,
                                           Parser::ParsedStmtContext StmtCtx,
                                           ArrayRef<LabelDecl *> PrecedingLabels,
                                           StmtResult &Res) {
-  Decl *Block = DrainedBlock ? DrainedBlock : PlaceholderBlock;
+  Decl *Block = PlaceholderBlock;
   if (!Block)
     return;
   auto *DS = dyn_cast_or_null<DeclStmt>(Res.get());
   if (!DS || !DS->isSingleDecl() || DS->getSingleDecl() != Block)
     return;
+  // In a function template: the block is evaluated, and what it injects
+  // parsed, once per instantiation (T3-INST); its statement becomes the
+  // placeholder, which records the names visible here.
   SmallVector<Stmt *, 8> Placed;
-  if (Block == PlaceholderBlock) {
-    // In a function template: the block is evaluated, and what it injects
-    // parsed, once per instantiation (T3-INST); its statement becomes the
-    // placeholder, which records the names visible here.
-    PlaceholderBlock = nullptr;
-    Placed.push_back(P.Actions.TokenInjection().BuildInjectedTokensStmt(
-        PlaceholderSite, DS, /*Tokens=*/nullptr, DS->getSourceRange(),
-        InjectedTokensForm::Statements));
-  } else {
-    DrainedBlock = nullptr;
-    Placed.push_back(DS);
-    Placed.append(DrainedStmts.begin(), DrainedStmts.end());
-    DrainedStmts.clear();
-  }
+  PlaceholderBlock = nullptr;
+  Placed.push_back(P.Actions.TokenInjection().BuildInjectedTokensStmt(
+      PlaceholderSite, DS, /*Tokens=*/nullptr, DS->getSourceRange(),
+      InjectedTokensForm::Statements));
   // Directly in a compound statement, the context is Compound: a label,
   // case or default label and a substatement position all clear
   // AllowStandaloneOpenMPDirectives (and the statement after a label is
@@ -110,29 +103,64 @@ void TokenInjectionParser::onStatementEnd(Parser::StmtVector &Stmts,
 }
 
 void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
-  // T1-INJECT: parse what the block queued with queue_injection, in the
-  // order of the calls, as if it followed the block.
+  // Spec 2.1: what the block queued with queue_injection is put into the
+  // source at the position of the block, in the order of the calls, and the
+  // parser goes on from it as if it had been written there (it continues
+  // with the tokens after the block). Tokens queued for a namespace are
+  // parsed there now.
   auto *Block = dyn_cast_or_null<ConstevalBlockDecl>(D);
+  bool Paren = std::exchange(InParenBlock, false);
   if (!Block)
     return;
   DeclContext *DC = Block->getDeclContext();
-  if (DC->isDependentContext()) {
+  // Template code parsed at an instantiation (T3-DEPMAC) is in the context
+  // of the pattern, but its names are bound: the block has run.
+  if (DC->isDependentContext() &&
+      !(Paren && P.Actions.TokenInjection().isParsingTemplateCode())) {
     // In a template, the block is evaluated once per instantiation, also if
     // it depends on no template parameter (GCC), and what it injects is
     // parsed there (T3-INST). A member of a class template is found by the
     // instantiation of the class; in a function, onStatementEnd makes the
     // block's statement a placeholder with the names visible here.
-    if (DC->isFunctionOrMethod()) {
+    if (DC->isFunctionOrMethod() && !Paren) {
       PlaceholderBlock = Block;
       PlaceholderSite = InjectionSite::capture(
           P.getCurScope(), DC, P.TemplateParameterDepth, Block->getLocation());
     }
     return;
   }
+  SmallVector<Token, 32> InPlace;
   for (const sema::PendingInjection &E :
        P.Actions.TokenInjection().getEffectJournal().takePendingInjections(
-           Block))
-    injectAtBlock(Block, E.Target, E.Seq, E.Site);
+           Block)) {
+    // 2.2: both forms take effect in the order of the calls. At namespace
+    // scope, tokens queued for the block before an injection into a
+    // namespace are parsed first, as declarations where the block stands.
+    if (E.Target && !InPlace.empty() && !Paren && DC->isFileContext()) {
+      InjectionContext Ctx;
+      Ctx.Loc = Block->getLocation();
+      Ctx.Context = DC;
+      Ctx.Owner = cast<Decl>(DC);
+      InjectedResult Result;
+      ParseInjected(InjectedPosition::DeclarationSeq, InPlace, Ctx, Result);
+      InPlace.clear();
+    }
+    SmallVector<Token, 32> Toks;
+    if (beginInjection(E.Target, E.Seq, E.Site, Toks))
+      InPlace.append(Toks.begin(), Toks.end());
+  }
+  if (InPlace.empty() && !Paren)
+    return;
+  prepareInjectedTokens(InPlace, /*Runs=*/{});
+  if (Paren) {
+    // (consteval { }): the caller replaces the construct.
+    ParenBlockTokens = std::move(InPlace);
+    return;
+  }
+  // In front of the current token, the first token after the block.
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  InPlace.push_back(P.Tok);
+  spliceTokens(Begin, InPlace);
 }
 
 void TokenInjectionParser::emitAtRuntime() {
@@ -204,13 +232,6 @@ void TokenInjectionParser::emitAtRuntime(Decl *Namespace,
   beginInjection(Namespace, TokenSequence::create(P.Actions.Context, Toks),
                  Site, Relocated, SrcMgr::ExpansionKind::AtRuntime);
   AtRuntimeVariable = nullptr;
-}
-
-void TokenInjectionParser::InjectAtConstevalBlock(
-    const ConstevalBlockDecl *Block, const TokenSequence *Seq,
-    SourceRange Site) {
-  // immediate_injection: as a queued sequence, during the evaluation.
-  injectAtBlock(Block, /*Target=*/nullptr, Seq, Site);
 }
 
 bool TokenInjectionParser::beginInjection(Decl *Target,
@@ -290,61 +311,7 @@ ExprResult TokenInjectionParser::InjectExpressionAtInstantiation(
   return Result.Expr;
 }
 
-void TokenInjectionParser::injectAtBlock(const ConstevalBlockDecl *Block,
-
-                                         Decl *Target, const TokenSequence *Seq,
-                                         SourceRange Site) {
-  SmallVector<Token, 32> Toks;
-  if (!beginInjection(Target, Seq, Site, Toks))
-    return;
-  InjectionContext Ctx;
-  Ctx.Loc = Site.getBegin();
-  InjectedResult Result;
-  // As if the tokens followed the block, where the block is.
-  Ctx.InPlace = true;
-  Ctx.Context = const_cast<DeclContext *>(Block->getDeclContext());
-  Ctx.Owner = cast<Decl>(Ctx.Context);
-  if (Ctx.Context->getRedeclContext()->isFileContext()) {
-    ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
-  } else if (auto *RD = dyn_cast<CXXRecordDecl>(Ctx.Context)) {
-    // The members continue the member-specification, with the access in
-    // effect at the block; an access-specifier among them stays in effect.
-    Ctx.OpenClass = P.Actions.OpenEntity().getOpenClass(RD);
-    MemberAccessScope *Access = findMemberAccess(RD);
-    Ctx.Access = Access ? Access->AS : RD->isClass() ? AS_private : AS_public;
-    ParseInjected(InjectedPosition::MemberSpecification, Toks, Ctx, Result);
-    if (Access)
-      Access->AS = Result.Access;
-  } else if (Ctx.Context->isFunctionOrMethod()) {
-    // The statements follow the block in its scope: the names they declare
-    // are visible after them (GCC, inject-contexts.C). onStatementEnd places
-    // them after the block; a consteval block among them has placed what it
-    // injects among them.
-    Decl *SavedBlock = std::exchange(DrainedBlock, nullptr);
-    SmallVector<Stmt *, 8> Saved = std::move(DrainedStmts);
-    DrainedStmts.clear();
-    ParseInjected(InjectedPosition::StatementSeq, Toks, Ctx, Result);
-    assert(!DrainedBlock && "the statements of a drain were not placed");
-    assert((!SavedBlock || SavedBlock == Block) && "one drain at a time");
-    DrainedBlock = const_cast<ConstevalBlockDecl *>(Block);
-    DrainedStmts = std::move(Saved);
-    DrainedStmts.append(Result.Stmts.begin(), Result.Stmts.end());
-  }
-}
-
 bool TokenInjectionParser::onDeferrableClassEnd(Decl *TagDecl) { return false; }
-
-TokenInjectionParser::MemberAccessScope *
-TokenInjectionParser::findMemberAccess(const CXXRecordDecl *RD) const {
-  for (MemberAccessScope *S = InnermostMemberAccess; S; S = S->Prev) {
-    Decl *D = S->TagDecl;
-    if (auto *CTD = dyn_cast_or_null<ClassTemplateDecl>(D))
-      D = CTD->getTemplatedDecl();
-    if (D == RD)
-      return S;
-  }
-  return nullptr;
-}
 
 //===----------------------------------------------------------------------===//
 // Parsing injected tokens

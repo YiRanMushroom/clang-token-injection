@@ -4448,7 +4448,7 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
                     options::OPT_fno_token_reflections);
   Args.addOptInFlag(CmdArgs, options::OPT_fdecorators,
                     options::OPT_fno_decorators);
-  Args.AddLastArg(CmdArgs, options::OPT_finjection_depth_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fexpansion_depth_EQ);
   Args.addOptInFlag(CmdArgs, options::OPT_fsplice_ctor_dtor,
                     options::OPT_fno_splice_ctor_dtor);
   Args.addOptInFlag(CmdArgs, options::OPT_fnative_call,

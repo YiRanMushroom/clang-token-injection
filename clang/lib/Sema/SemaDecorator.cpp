@@ -1580,7 +1580,7 @@ SemaDecorator::getSetInitializer(const Decl *D) const {
 
 bool SemaDecorator::generatedDepthOk(const TokenSequence *Seq,
                                      SourceLocation Site) {
-  unsigned Max = S.getLangOpts().InjectionDepth;
+  unsigned Max = S.getLangOpts().ExpansionDepth;
   if (GenDepth < Max)
     return true;
   SourceLocation Loc = Site;

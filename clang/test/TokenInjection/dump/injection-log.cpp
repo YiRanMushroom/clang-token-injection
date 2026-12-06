@@ -81,10 +81,10 @@ consteval {
 
 struct C {
   consteval {
-    std::meta::immediate_injection(^^{ int imm = 3; });
+    std::meta::queue_injection(^^{ int imm = 3; });
   }
 };
-// CHECK-NEXT:#9 immediate_injection <consteval-block> at {{.*}}:84:5
+// CHECK-NEXT:#9 queue_injection <consteval-block> at {{.*}}:84:5
 // CHECK-NEXT:  | int imm = 3;
 
 // CHECK-NOT:{{.}}

@@ -845,10 +845,11 @@ static Decl *getAtRuntimeNamespace(InjectionSource Source) {
 }
 
 /// 0 (s) and 1 (t, s): queue_injection, an effect of the evaluation of a
-/// consteval block. 2 (s): immediate_injection. 3 (s, d): at_runtime.
+/// consteval block. 3 (s, d): at_runtime. (2 was immediate_injection, which
+/// the design does not have.)
 static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
   int64_t Op = Args[0].getInt().getSExtValue();
-  if (Op < 0 || Op > 3)
+  if (Op < 0 || Op > 3 || Op == 2)
     return failBadOperation(Ctx, Op);
   const TokenSequence *Seq;
   if (!getSequence(Ctx, Args[Op == 1 ? 2 : 1], Seq))
@@ -864,22 +865,17 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
       return Ctx.failUnsupported();
     return false;
   }
-  StringRef Name = Op == 2   ? "immediate_injection"
-                   : Op == 3 ? "at_runtime"
-                             : "queue_injection";
-  // queue_injection and at_runtime from a consteval block or a decorator
-  // (T4-DEC); immediate_injection from a consteval block only.
+  StringRef Name = Op == 3 ? "at_runtime" : "queue_injection";
+  // From a consteval block or a decorator (T4-DEC).
   InjectionSource Source = Ctx.getSemaProxy()->getInjectionSource();
-  const ConstevalBlockDecl *Block = Source.Block;
-  if (Op == 2 ? !Block : !Source) {
+  if (!Source) {
     Ctx.failHard(diag::note_ti_inject_outside_block) << Name;
     return false;
   }
   SourceRange Site = Ctx.getMetafunctionCallRange();
   if (Op == 3)
     Target = getAtRuntimeNamespace(Source);
-  // The expansion log: at the call, with the function that made it; what
-  // immediate_injection parses follows, one level deeper.
+  // The expansion log: at the call, with the function that made it.
   if (TokenInjectionDump *Dump = TIS->getInjectionDump())
     Dump->record(Dump->levelOf(Site.getBegin()), Name,
                  TokenInjectionDump::metafunctionName(
@@ -897,15 +893,7 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
                         /*AllowDuplicates=*/!Args[2].getInt().isZero());
     return true;
   }
-  if (Op != 2) {
-    TIS->queueInjection(Source, Target, Seq, Site);
-    return true;
-  }
-  if (!TIS->immediateInjection(Block, Seq, Site)) {
-    Ctx.failHard(diag::note_meta_not_implemented)
-        << "immediate_injection during template instantiation";
-    return false;
-  }
+  TIS->queueInjection(Source, Target, Seq, Site);
   return true;
 }
 
