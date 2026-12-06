@@ -132,7 +132,7 @@ public:
 
   bool annotate(Decl *Entity, ReflectionValue Value, bool AllowDuplicates,
                 SourceRange Site) override;
-  void removeAnnotation(CXX26AnnotationAttr *A) override;
+  bool removeAnnotation(const Decl *Owner, CXX26AnnotationAttr *A) override;
   /// Whether the annotations \p A and \p B have the same type and value (an
   /// annotation is added once unless duplicates are allowed).
   static bool sameAnnotation(ASTContext &C, const CXX26AnnotationAttr *A,

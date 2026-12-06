@@ -137,10 +137,11 @@ public:
   virtual bool annotate(Decl *Entity, ReflectionValue Value,
                         bool AllowDuplicates, SourceRange Site) = 0;
 
-  /// remove of an annotation: \p A is no annotation of its entity any more
-  /// (CXX26AnnotationAttr::isRemoved). Nothing if it was removed. Undone if
-  /// the evaluation fails.
-  virtual void removeAnnotation(CXX26AnnotationAttr *A) = 0;
+  /// remove of an annotation of \p Owner: \p A is no annotation of its
+  /// entity any more (CXX26AnnotationAttr::isRemoved). Nothing if it was
+  /// removed. Undone if the evaluation fails. False, with nothing done, if
+  /// no decorator of \p Owner is running (spec 10.2).
+  virtual bool removeAnnotation(const Decl *Owner, CXX26AnnotationAttr *A) = 0;
 
   /// set_body: the function \p FD gets the body \p Body (it begins with '{',
   /// 'try' or ':': the caller checked), parsed in place of the written one.

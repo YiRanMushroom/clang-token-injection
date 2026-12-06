@@ -1,5 +1,6 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// expected-no-diagnostics
 
 // Spec 13.2: a decorator with a token sequence parameter runs before the
 // declaration is parsed, on its tokens.
@@ -96,8 +97,20 @@ consteval decorator_result members(seq) { return add_members(^^{ int m = 5; }); 
 @members struct M { };
 static_assert(M{}.m == 5);
 
-// The other direction is ill-formed.
-consteval decorator_result late(info) {
-  return then(^^strip_final);
+// The other direction: from an info decorator, on the tokens of the
+// declaration as they stand; its replace is that of chapter 11.
+consteval decorator_result strip_final2(seq decl) {
+  check(decl == ^^{ struct Player2 final { }; });
+  return replace(^^{ struct Player2 { }; });
 }
-@late struct Z { }; // expected-error {{'strip_final' takes the tokens of the declaration; it cannot run after the declaration has been parsed}}
+consteval decorator_result late(info) {
+  return then(^^strip_final2);
+}
+@late struct Player2 final { };
+static_assert(!__is_final(Player2));
+consteval decorator_result keeps(seq decl) {
+  check(decl == ^^{ int kept(int a) { return a; } });
+  return keep();
+}
+consteval decorator_result late_fn(info) { return then(^^keeps); }
+@late_fn int kept(int a) { return a; }

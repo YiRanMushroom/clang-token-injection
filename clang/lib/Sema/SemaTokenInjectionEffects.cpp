@@ -341,11 +341,15 @@ private:
 };
 } // namespace
 
-void EffectJournal::removeAnnotation(CXX26AnnotationAttr *A) {
+bool EffectJournal::removeAnnotation(const Decl *Owner,
+                                     CXX26AnnotationAttr *A) {
+  if (!S.TokenInjection().decorators().isDecorating(Owner))
+    return false;
   if (A->isRemoved())
-    return;
+    return true;
   A->setRemoved(true);
   record(std::make_unique<RemovedAnnotation>(A));
+  return true;
 }
 
 namespace {

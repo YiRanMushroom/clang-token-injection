@@ -1153,8 +1153,14 @@ static bool evaluateRemove(MetaContext &Ctx, TokenInjectionSema &TIS,
     Ctx.failHard(diag::note_ti_remove_bad_reflection);
     return false;
   }
-  TIS.removeAnnotation(const_cast<CXX26AnnotationAttr *>(
-      cast<CXX26AnnotationAttr>(R.getReflection().castAsAnnotation())));
+  const Decl *Owner = R.getReflection().getAnnotationOperand()->getOwner();
+  if (!TIS.removeAnnotation(
+          Owner, const_cast<CXX26AnnotationAttr *>(cast<CXX26AnnotationAttr>(
+                     R.getReflection().castAsAnnotation())))) {
+    Ctx.failHard(diag::note_ti_remove_not_decorator)
+        << cast<NamedDecl>(Owner);
+    return false;
+  }
   if (TokenInjectionDump *CF = TIS.getClassFinalDump())
     CF->noteAnnotationsChanged(
         R.getReflection().getAnnotationOperand()->getOwner());
