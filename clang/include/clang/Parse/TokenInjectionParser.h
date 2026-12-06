@@ -1046,6 +1046,8 @@ private:
   /// The replacement whose tokens are being parsed until their first
   /// declaration takes it.
   std::unique_ptr<SemaDecorator::Replacement> PendingReplacement;
+  /// Where the first declaration of its tokens begins.
+  SourceLocation PendingReplacementAt;
   ///@}
   /// The consteval block in a function template (a dependent function
   /// context) that has just been parsed, and the site at it, for

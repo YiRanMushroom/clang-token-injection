@@ -7,9 +7,9 @@
 // D and c has not run yet.  The result is the same as if `@c D'' had been
 // written, with the operations a queued (on_finalize, on_class_completing,
 // define_outside, ...) applied to D'.  What a added to D directly
-// (add_members) is in D, which b sees and drops.  Decorators written in the
-// replacement text run first on D' (in written order), then the ones that
-// had not run.  A replacement may declare other things after the replaced
+// (add_members) is in D, which b sees and drops.  The decorators that had
+// not run come first on D', then those written in the replacement text
+// (spec 11.2).  A replacement may declare other things after the replaced
 // entity.
 
 #include <meta>
@@ -60,14 +60,14 @@ static_assert(a_outside == 1 && after_replacement == 2);
 struct E { int x = 2; int y; int from_c = 7; int from_a_queue = 5; };
 static_assert(sizeof(D) == sizeof(E));
 
-// Decorators written in the replacement run first on the new class.
+// Decorators written in the replacement run after those that had not run.
 consteval decorator_result mark(info) { return add_members(^^{ static constexpr int marked = 1; }); }
 consteval decorator_result count_marked(info cls) {
   bool m = false;
   for (info x : members_of(cls, access_context::unchecked()))
     if (has_identifier(x) && identifier_of(x) == "marked")
       m = true;
-  if (!m) throw "count_marked ran before mark";
+  if (m) throw "mark ran before count_marked";
   return keep();
 }
 consteval decorator_result rewrite(info cls) {

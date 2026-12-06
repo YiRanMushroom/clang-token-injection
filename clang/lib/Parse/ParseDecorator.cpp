@@ -154,10 +154,19 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
 
 TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
     TokenInjectionParser &TIP, DecoratorSite Site, ParsedAttributes &Attrs)
-    : TIP(TIP), Prev(TIP.PendingDecorated), Site(Site),
-      Replacing(std::move(TIP.PendingReplacement)) {
+    : TIP(TIP), Prev(TIP.PendingDecorated), Site(Site) {
   Parser &P = TIP.P;
   AtLoc = P.Tok.getLocation();
+  // The first declaration of the tokens of a replacement begins where they
+  // were put (parseReplacement); a declaration elsewhere means they began
+  // with none.
+  if (TIP.PendingReplacement) {
+    if (P.Tok.getLocation() == TIP.PendingReplacementAt)
+      Replacing = std::move(TIP.PendingReplacement);
+    else
+      P.Actions.TokenInjection().decorators().checkReplacement(
+          *std::exchange(TIP.PendingReplacement, nullptr), nullptr);
+  }
   // Decorators after a template-head or in a templated entity run on each
   // specialization (T4-SPEC).
   PerSpecialization = Site == DecoratorSite::AfterTemplateHead ||
@@ -202,48 +211,67 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
 
 static SmallVector<Decl *, 4> declarationsAfter(DeclContext *DC, Decl *After);
 
-void TokenInjectionParser::collectDeclarationTokens(SmallVectorImpl<Token> &Out) {
-  Token &Tok = P.Tok;
-  auto Take = [&] {
-    Out.push_back(Tok);
-    P.ConsumeAnyToken();
-  };
+namespace {
+/// The tokens of an array, from \p I.
+struct ArrayCursor {
+  ArrayRef<Token> Toks;
+  size_t I;
+  size_t Begin;
+  Token Eof;
+  ArrayCursor(ArrayRef<Token> Toks, size_t I) : Toks(Toks), I(I), Begin(I) {
+    Eof.startToken();
+    Eof.setKind(tok::eof);
+  }
+  const Token &tok() const { return I < Toks.size() ? Toks[I] : Eof; }
+  const Token &next() const { return I + 1 < Toks.size() ? Toks[I + 1] : Eof; }
+  void take() { ++I; }
+  const Token *taken(unsigned N) const {
+    return I - Begin > N ? &Toks[I - 1 - N] : nullptr;
+  }
+};
+} // namespace
+
+/// Takes the tokens of one declaration from \p C (spec 13.2): up to its ';'
+/// or to the '}' that ends a function body, a namespace or a linkage
+/// specification, found by pairing brackets; template-heads first.
+template <class Cursor> static void scanDeclaration(Cursor &C) {
+  auto Tok = [&]() -> const Token & { return C.tok(); };
   // A bracketed group, from its opening bracket.
   auto Group = [&] {
     unsigned Depth = 0;
     do {
-      if (Tok.is(tok::eof))
+      if (Tok().is(tok::eof))
         return;
-      if (Tok.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      if (Tok().isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
         ++Depth;
-      else if (Tok.isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
+      else if (Tok().isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
         --Depth;
-      Take();
+      C.take();
     } while (Depth);
   };
   // template-heads: 'class' in them is not a class-key.
-  while (Tok.is(tok::kw_template) && P.NextToken().is(tok::less)) {
-    Take();
+  while (Tok().is(tok::kw_template) && C.next().is(tok::less)) {
+    C.take();
     unsigned Angle = 0;
     do {
-      if (Tok.is(tok::eof))
+      if (Tok().is(tok::eof))
         return;
-      if (Tok.isOneOf(tok::l_paren, tok::l_square, tok::l_brace)) {
+      if (Tok().isOneOf(tok::l_paren, tok::l_square, tok::l_brace)) {
         Group();
         continue;
       }
-      if (Tok.is(tok::less))
+      if (Tok().is(tok::less))
         ++Angle;
-      else if (Tok.is(tok::greater))
+      else if (Tok().is(tok::greater))
         --Angle;
-      else if (Tok.is(tok::greatergreater))
+      else if (Tok().is(tok::greatergreater))
         Angle = Angle >= 2 ? Angle - 2 : 0;
-      Take();
+      C.take();
     } while (Angle);
   }
   bool ClassLike = false, Namespace = false, SawParen = false, SawEqual = false;
   for (;;) {
-    switch (Tok.getKind()) {
+    switch (Tok().getKind()) {
     case tok::eof:
     case tok::r_paren:
     case tok::r_square:
@@ -251,22 +279,22 @@ void TokenInjectionParser::collectDeclarationTokens(SmallVectorImpl<Token> &Out)
       // The end of what encloses the declaration.
       return;
     case tok::semi:
-      Take();
+      C.take();
       return;
     case tok::kw_class:
     case tok::kw_struct:
     case tok::kw_union:
     case tok::kw_enum:
       ClassLike = true;
-      Take();
+      C.take();
       break;
     case tok::kw_namespace:
       Namespace = true;
-      Take();
+      C.take();
       break;
     case tok::equal:
       SawEqual = true;
-      Take();
+      C.take();
       break;
     case tok::l_paren:
       SawParen = true;
@@ -276,19 +304,19 @@ void TokenInjectionParser::collectDeclarationTokens(SmallVectorImpl<Token> &Out)
       Group();
       break;
     case tok::l_brace: {
-      bool Linkage = Out.size() >= 2 &&
-                     Out[Out.size() - 2].is(tok::kw_extern) &&
-                     tok::isStringLiteral(Out.back().getKind());
+      const Token *Last = C.taken(0), *BeforeLast = C.taken(1);
+      bool Linkage = Last && BeforeLast && BeforeLast->is(tok::kw_extern) &&
+                     tok::isStringLiteral(Last->getKind());
       Group();
       if (Namespace || Linkage)
         return;
       if (!ClassLike && SawParen && !SawEqual) {
         // A function body, and the handlers of a function-try-block.
-        while (Tok.is(tok::kw_catch)) {
-          Take();
-          if (Tok.is(tok::l_paren))
+        while (Tok().is(tok::kw_catch)) {
+          C.take();
+          if (Tok().is(tok::l_paren))
             Group();
-          if (Tok.is(tok::l_brace))
+          if (Tok().is(tok::l_brace))
             Group();
         }
         return;
@@ -296,10 +324,46 @@ void TokenInjectionParser::collectDeclarationTokens(SmallVectorImpl<Token> &Out)
       break;
     }
     default:
-      Take();
+      C.take();
       break;
     }
   }
+}
+
+void TokenInjectionParser::collectDeclarationTokens(SmallVectorImpl<Token> &Out) {
+  /// The parser's tokens, taken into \p Out as they are consumed.
+  struct ParserCursor {
+    Parser &P;
+    SmallVectorImpl<Token> &Out;
+    const Token &tok() const { return P.Tok; }
+    const Token &next() const { return P.NextToken(); }
+    void take() {
+      Out.push_back(P.Tok);
+      P.ConsumeAnyToken();
+    }
+    /// The \p N-th token taken, from the last (0: the last); null if there is
+    /// none.
+    const Token *taken(unsigned N) const {
+      return N < Out.size() ? &Out[Out.size() - 1 - N] : nullptr;
+    }
+  };
+  ParserCursor C{P, Out};
+  scanDeclaration(C);
+}
+
+/// The end of the first declaration of the tokens of a replacement \p Toks,
+/// after the access-specifiers before it (spec 11.1, 11.4); \p Begin
+/// receives where the declaration begins.
+static size_t firstDeclarationEnd(ArrayRef<Token> Toks, size_t &Begin) {
+  Begin = 0;
+  while (Begin + 1 < Toks.size() &&
+         Toks[Begin].isOneOf(tok::kw_public, tok::kw_protected,
+                             tok::kw_private) &&
+         Toks[Begin + 1].is(tok::colon))
+    Begin += 2;
+  ArrayCursor C(Toks, Begin);
+  scanDeclaration(C);
+  return C.I;
 }
 
 bool TokenInjectionParser::runTokenDecorators(DecoratedDeclaration &D) {
@@ -596,26 +660,35 @@ void TokenInjectionParser::parseReplacement(
     std::unique_ptr<SemaDecorator::Replacement> R) {
   if (!R)
     return;
-  SourceLocation Site = R->Site;
-  SmallVector<Token, 32> Toks(R->Tokens->tokens());
-  P.PP.relocateInjectedTokens(Toks, SourceRange(Site),
+  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  ArrayRef<Token> All = R->Tokens->tokens();
+  // Spec 11.1: the first declaration takes the place of the replaced one,
+  // parsed like tokens written there (11.4: the access-specifiers before it
+  // stay in effect); the declarations after it land where define_outside
+  // would put them.
+  size_t Begin;
+  size_t End = firstDeclarationEnd(All, Begin);
+  if (End == Begin) {
+    SD.checkReplacement(*R, nullptr);
+    return;
+  }
+  if (End < All.size()) {
+    SemaDecorator::Operation Rest;
+    Rest.Kind = SemaDecorator::DefineOutsideKind;
+    Rest.Tokens = TokenSequence::create(P.Actions.Context, All.drop_front(End));
+    Rest.Site = R->Site;
+    R->Inherited.push_back(Rest);
+  }
+  SmallVector<Token, 32> Toks(All.begin(), All.begin() + End);
+  P.PP.relocateInjectedTokens(Toks, SourceRange(R->Site),
                               SrcMgr::ExpansionKind::Injection);
-  // Where the declaration was, as if the tokens followed it.
-  InjectionContext IC;
-  IC.Loc = Site;
-  IC.InPlace = true;
-  IC.Context = P.Actions.CurContext;
-  IC.Owner = Decl::castFromDeclContext(P.Actions.CurContext);
+  prepareInjectedTokens(Toks);
+  // The declaration that begins at this token takes the replacement.
+  PendingReplacementAt = Toks[Begin].getLocation();
   PendingReplacement = std::move(R);
-  InjectedResult Result;
-  // A replacement may be replaced again, up to 256 times in a row.
-  P.Actions.runWithSufficientStackSpace(Site, [&] {
-    ParseInjected(InjectedPosition::DeclarationSeq, Toks, IC, Result);
-  });
-  // No declaration began the tokens.
-  if (std::unique_ptr<SemaDecorator::Replacement> Left =
-          std::move(PendingReplacement))
-    P.Actions.TokenInjection().decorators().checkReplacement(*Left, nullptr);
+  Preprocessor::CurrentTokenMark Mark = P.PP.markCurrentToken(P.Tok);
+  Toks.push_back(P.Tok);
+  spliceTokens(Mark, Toks);
 }
 
 //===----------------------------------------------------------------------===//
