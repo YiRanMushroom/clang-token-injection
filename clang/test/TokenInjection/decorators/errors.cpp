@@ -25,7 +25,7 @@ struct Holder {
 @not_a_result struct B1 { }; // expected-error {{a decorator must return 'std::meta::decorator_result', not 'int'}}
 @adds int f1(); // expected-error {{'add_members' applies to the definition of a class}}
 @finalizes struct B2 { }; // on_finalize (T4-ADD): fine
-@throws struct B3 { }; // expected-error {{the call of the decorator is not a constant expression}}
+@throws struct B3 { }; // expected-error {{the call of the decorator is not a constant expression}} expected-note {{in call to 'throws(}}
                        // expected-note@14 {{uncaught exception of type 'int'}}
 
 // A failing decorator stops the decorators of the declaration.

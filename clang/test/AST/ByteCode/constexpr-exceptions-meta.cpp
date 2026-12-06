@@ -31,7 +31,7 @@ consteval void __throw_meta_exception(const char8_t *what, size_t len,
 
 // Stands for a metafunction of <meta>: it calls the builtin.
 consteval info checked(info r) {
-  return __builtin_meta_test_info(r); // #builtin
+  return __builtin_meta_test_info(r); // #builtin thrower-note {{in call to '__throw_meta_exception(}}
 }
 
 constexpr bool same(const char8_t *a, const char8_t *b) {
@@ -47,11 +47,11 @@ static_assert(checked(^^int) == ^^int);
 // an immediate invocation of checked would be diagnosed on its own as well.)
 constexpr info via(info r) {
   if consteval {
-    return checked(r); // #via
+    return checked(r); // #via thrower-note {{in call to 'checked(}}
   }
   return r;
 }
-constexpr info r1 = via(^^N); // expected-error {{constexpr variable 'r1' must be initialized by a constant expression}}
+constexpr info r1 = via(^^N); // expected-error {{constexpr variable 'r1' must be initialized by a constant expression}} thrower-note {{in call to 'via(}}
 // thrower-note@#throw {{uncaught exception of type 'std::meta::exception': 'expected a reflection of a type or a declaration, but got a namespace'}}
 // note-note@#builtin {{expected a reflection of a type or a declaration, but got a namespace}}
 // note-note-re@#via {{in call to 'checked({{.*}})'}}
@@ -137,10 +137,10 @@ constexpr int thrower(int k) {
   return 0;
 }
 static_assert(thrower(0) == 0);
-static_assert(thrower(1) == 0); // expected-error {{not an integral constant expression}}
+static_assert(thrower(1) == 0); // expected-error {{not an integral constant expression}} expected-note {{in call to 'thrower(}}
 // expected-note@#throwE {{uncaught exception of type 'E': 'plain what'}}
-static_assert(thrower(2) == 0); // expected-error {{not an integral constant expression}}
+static_assert(thrower(2) == 0); // expected-error {{not an integral constant expression}} expected-note {{in call to 'thrower(}}
 // expected-note@#throwDerived {{uncaught exception of type 'Derived': 'derived'}}
-static_assert(thrower(3) == 0); // expected-error {{not an integral constant expression}}
+static_assert(thrower(3) == 0); // expected-error {{not an integral constant expression}} expected-note {{in call to 'thrower(}}
 // expected-note@#throwNoWhat {{uncaught exception of type 'NoWhat': '&NoWhat{7}'}}
 #endif

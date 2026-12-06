@@ -168,6 +168,15 @@ public:
 
   /// Add a note to a prior diagnostic.
   OptionalDiagnostic Note(SourceLocation Loc, diag::kind DiagId);
+
+  /// The notes of the current call stack ("in call to ..."), as a diagnostic
+  /// given here would have them; none if diagnostics are not collected. For
+  /// a failure reported later from another frame: an exception reported
+  /// where it leaves the evaluation, with the calls through which it was
+  /// thrown.
+  void captureCallStack(SmallVectorImpl<PartialDiagnosticAt> &Out);
+  /// Adds \p Notes to the prior diagnostic, if it is kept.
+  void addNotes(ArrayRef<PartialDiagnosticAt> Notes);
   OptionalDiagnostic Note(SourceInfo Loc, diag::kind DiagId);
 
   /// Directly reports a diagnostic message.
