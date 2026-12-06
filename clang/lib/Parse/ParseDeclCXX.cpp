@@ -3406,15 +3406,21 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
     // The decorators of a static data member run before its initializer, as
     // for a variable (T4-DEC); they may replace it (set_initializer).
     bool DecoratedInit = false;
+    bool ReplacedMember = false;
     SourceLocation InitStart = Tok.getLocation();
     if (getLangOpts().Decorators && HasInClassInit == ICIS_NoInit &&
         isa_and_nonnull<VarDecl>(ThisDecl) &&
         (HasStaticInitializer || DeclaratorInfo.isStaticMember())) {
-      // Members are not replaced yet (T4-REPLACE slice (b)): never Skip.
-      DecoratedInit = TokenInjection->onInitializerStart(ThisDecl) ==
-                      TokenInjectionParser::InitAction::Entered;
+      TokenInjectionParser::InitAction Action =
+          TokenInjection->onInitializerStart(ThisDecl);
+      DecoratedInit = Action == TokenInjectionParser::InitAction::Entered;
       if (DecoratedInit)
         HasStaticInitializer = Tok.isOneOf(tok::equal, tok::l_brace);
+      // Replaced by a decorator (std::meta::replace): its initializer, which
+      // was consumed, is not parsed, and it is not default-initialized.
+      ReplacedMember = Action == TokenInjectionParser::InitAction::Skip;
+      if (ReplacedMember)
+        HasStaticInitializer = false;
     }
 
     // Handle the initializer.
@@ -3457,10 +3463,10 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
                                      EqualLoc.isInvalid());
       if (EnteredInit)
         Actions.ActOnCXXExitDeclInitializer(/*S=*/nullptr, ThisDecl);
-    } else if (ThisDecl && DeclaratorInfo.isStaticMember())
+    } else if (ThisDecl && DeclaratorInfo.isStaticMember() && !ReplacedMember)
       // No initializer.
       Actions.ActOnUninitializedDecl(ThisDecl);
-    if (TokenInjection && HasInClassInit == ICIS_NoInit)
+    if (TokenInjection && HasInClassInit == ICIS_NoInit && !ReplacedMember)
       TokenInjection->onInitializerEnd(ThisDecl, InitStart, DecoratedInit);
 
     if (ThisDecl) {

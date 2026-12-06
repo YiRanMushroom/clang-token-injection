@@ -57,6 +57,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Capacity.h"
@@ -582,6 +583,12 @@ void Preprocessor::LexTokensInString(SmallVectorImpl<Token> &Tokens,
   std::unique_ptr<Lexer> L = Lexer::CreateScratchLexer(Code, Loc, Loc, *this);
   L->LexingInjectedString = true;
   EnterSourceFileWithLexer(std::move(L), /*Dir=*/nullptr);
+  // The tokens of the string are not tokens of the translation unit: the
+  // token watchers (clangd's token buffer, token reflections) do not see
+  // them.
+  auto Watcher = std::move(OnToken);
+  OnToken = nullptr;
+  llvm::scope_exit Restore([&] { OnToken = std::move(Watcher); });
   for (;;) {
     Token Tok;
     Lex(Tok);

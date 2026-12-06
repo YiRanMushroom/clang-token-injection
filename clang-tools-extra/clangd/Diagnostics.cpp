@@ -834,7 +834,10 @@ void StoreDiags::HandleDiagnostic(DiagnosticsEngine::Level DiagLevel,
     return true;
   };
 
-  if (!isNote(DiagLevel)) {
+  // A note with no diagnostic before it (token injection reports, such as
+  // the output of __report_tokens, are notes of their own) is a diagnostic of
+  // its own.
+  if (!isNote(DiagLevel) || !LastDiag) {
     // Handle the new main diagnostic.
     flushLastDiag();
 

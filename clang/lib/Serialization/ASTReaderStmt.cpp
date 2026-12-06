@@ -35,6 +35,7 @@
 #include "clang/AST/StmtOpenMP.h"
 #include "clang/AST/StmtSYCL.h"
 #include "clang/AST/StmtTokenInjection.h"
+#include "clang/AST/TokenSequence.h"
 #include "clang/AST/StmtVisitor.h"
 #include "clang/AST/TemplateBase.h"
 #include "clang/AST/Type.h"
@@ -599,18 +600,30 @@ void ASTStmtReader::VisitCXXMemberSpliceExpr(CXXMemberSpliceExpr *E) {
 // The tokens of a token injection node (see writeTokens in ASTWriterStmt.cpp).
 // Adapted from brevzin/llvm-project, branch compiler-explorer/barry, commit
 // 954c3daea842, clang/lib/Serialization/ASTReaderStmt.cpp:531-563.
-static const TokenSequence *readTokens(ASTRecordReader &Record) {
+TokenSequence *ASTRecordReader::readTokenSequenceRef() {
+  ASTRecordReader &Record = *this;
   ASTContext &Ctx = Record.getContext();
   const SourceManager &SM = Ctx.getSourceManager();
   SmallVector<Token, 16> Toks(Record.readInt());
   for (Token &T : Toks) {
     T.startToken();
-    T.setLocation(Record.readSourceLocation());
+    SourceLocation Loc = Record.readSourceLocation();
+    T.setLocation(Loc);
     T.setKind(static_cast<tok::TokenKind>(Record.readInt()));
     T.setFlag(static_cast<Token::TokenFlags>(Record.readInt()));
     if (T.isAnnotation()) {
-      T.setAnnotationEndLoc(Record.readSourceLocation());
-      T.setAnnotationValue(nullptr);
+      SourceLocation End = Record.readSourceLocation();
+      if (Record.readBool()) {
+        // A bound token: its type and constant.
+        QualType Ty = Record.readQualType();
+        APValue V = Record.readAPValue();
+        Token::TokenFlags Flags = static_cast<Token::TokenFlags>(T.getFlags());
+        T = TokenSequence::makeBoundToken(Ctx, Ty, V, Loc);
+        T.setFlag(Flags);
+      } else {
+        T.setAnnotationValue(nullptr);
+      }
+      T.setAnnotationEndLoc(End);
       continue;
     }
     T.setLength(Record.readInt());
@@ -626,7 +639,11 @@ static const TokenSequence *readTokens(ASTRecordReader &Record) {
       T.setIdentifierInfo(II);
     }
   }
-  return TokenSequence::create(Ctx, Toks);
+  return const_cast<TokenSequence *>(TokenSequence::create(Ctx, Toks));
+}
+
+static const TokenSequence *readTokens(ASTRecordReader &Record) {
+  return Record.readTokenSequenceRef();
 }
 
 void ASTStmtReader::VisitInjectedTokensStmt(InjectedTokensStmt *S) {
