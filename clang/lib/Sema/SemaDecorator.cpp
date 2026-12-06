@@ -261,10 +261,46 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R,
   // @a @b @c D, b replacing D by @x D2, is @c @x D2).
   Items.insert(Items.begin(), R->Rest.begin(), R->Rest.end());
   llvm::SaveAndRestore Depth(ReplaceDepth, R->Depth);
+  // Its tokens, for a token decorator brought in later (spec 13.2).
+  if (sema::TokenInjectionHandler *H =
+          S.TokenInjection().requireTokenInjectionHandler(R->Site)) {
+    ArrayRef<Token> T = R->Tokens->tokens();
+    size_t Begin;
+    size_t End = H->replacementDeclarationEnd(T, Begin);
+    if (End > Begin)
+      ReplacementTokens[definitionKey(D)].assign(T.begin() + Begin,
+                                                 T.begin() + End);
+  }
   SmallVector<Operation, 4> Inherited(R->Inherited.begin(),
                                       R->Inherited.end());
   Inherited.append(Before.begin(), Before.end());
+  // The bases the decorators before the replacing one added (spec 11.2).
+  if (!R->Bases.empty()) {
+    CXXRecordDecl *RD = dyn_cast<CXXRecordDecl>(D);
+    if (auto *CT = dyn_cast<ClassTemplateDecl>(D))
+      RD = CT->getTemplatedDecl();
+    if (sema::OpenClass *OC = RD ? S.OpenEntity().getOpenClass(RD) : nullptr)
+      for (const AddedBase &B : R->Bases) {
+        InjectionSite InitSite;
+        InitSite.Context = RD;
+        InitSite.Loc = B.Site.getBegin();
+        SemaOpenEntity::OverridePairs Overrides;
+        if (S.OpenEntity().appendBase(*OC, B.Base, B.Access, B.Virtual,
+                                      B.Init, InitSite, B.Site, Overrides))
+          AddedBases[RD->getCanonicalDecl()].push_back(B);
+      }
+  }
   runDecorators(D, decoratedEntity(D), Items, Ctx, Inherited);
+}
+
+void SemaDecorator::noteAddedBase(CXXRecordDecl *RD, QualType Base,
+                                  AccessSpecifier Access, bool Virtual,
+                                  const TokenSequence *Init,
+                                  SourceRange Site) {
+  if (!isRunning(RD->getCanonicalDecl()))
+    return;
+  AddedBases[RD->getCanonicalDecl()].push_back(
+      {Base, Access, Virtual, Init, Site});
 }
 
 void SemaDecorator::applyOperations(Decl *D, RunContext &Ctx,
@@ -361,9 +397,15 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
   // when a later one fails).
   SmallVector<Operation, 4> Later;
   auto Apply = [&](ArrayRef<Operation> Ops) {
-    for (const Operation &Op : Ops)
+    for (const Operation &Op : Ops) {
       if (!applyOpen(D, Entity, Op, Mode::Decorator, Ctx, Later))
         return false;
+      // What the class's own decorators added (spec 11.2, b195062: a
+      // replacement gets it; 13.2: the declaration as it is now).
+      if (Op.Kind == AddMembers && !Op.MemberOf && Op.Tokens &&
+          !Op.Tokens->empty())
+        AddedMembers[D->getCanonicalDecl()].push_back(Op);
+    }
     return true;
   };
   if (Apply(Inherited)) {
@@ -506,6 +548,19 @@ bool SemaDecorator::replace(Decl *D, Decl *Entity, const Operation &Op,
     TakeHooks(DerivedHooks, OnDerived);
     TakeHooks(InstantiationHooks, OnInstantiation);
   }
+  // Members and bases that the decorators before this one added go over to
+  // the new class (spec 11.2, b195062).
+  if (auto It = AddedMembers.find(D->getCanonicalDecl());
+      It != AddedMembers.end()) {
+    R->Inherited.append(It->second.begin(), It->second.end());
+    AddedMembers.erase(It);
+  }
+  if (RD)
+    if (auto It = AddedBases.find(RD->getCanonicalDecl());
+        It != AddedBases.end()) {
+      R->Bases = std::move(It->second);
+      AddedBases.erase(It);
+    }
   for (const Operation &Other : Ops)
     if (&Other != &Op && Other.Kind != Keep)
       R->Inherited.push_back(Other);
@@ -1994,9 +2049,28 @@ void SemaDecorator::declarationTokens(const Decl *D,
     return;
   std::optional<TokenRecorder::Range> Range =
       R->getPart(TokenRecorder::Part::Declaration, definitionKey(D));
-  if (!Range)
-    return;
-  Out.append(R->tokens(*Range).begin(), R->tokens(*Range).end());
+  if (Range) {
+    Out.append(R->tokens(*Range).begin(), R->tokens(*Range).end());
+  } else if (auto It = ReplacementTokens.find(definitionKey(D));
+             It != ReplacementTokens.end()) {
+    // The first declaration of a replacement: its tokens.
+    Out.append(It->second.begin(), It->second.end());
+  } else {
+    // A declaration without decorators (a metafunction applied with
+    // queue_meta_function brings in a token decorator): its tokens as
+    // written, lexed again from its source (spec 15.3, b195062).
+    lexDeclaration(D, Out);
+    // The source range of a class ends at its '}'.
+    if (isa<TagDecl, TemplateDecl>(D) && !Out.empty() &&
+        Out.back().isNot(tok::semi)) {
+      Token T;
+      T.startToken();
+      T.setKind(tok::semi);
+      T.setLocation(Out.back().getLocation());
+      T.setLength(0);
+      Out.push_back(T);
+    }
+  }
   if (Out.empty())
     return;
   SourceLocation Loc = Out.back().getLocation();
@@ -2012,7 +2086,7 @@ void SemaDecorator::declarationTokens(const Decl *D,
   if (const FunctionDecl *FD = asFunction(D)) {
     if (std::optional<TokenRecorder::Range> Body =
             R->getPart(TokenRecorder::Part::FunctionBody, FD);
-        Body && Body->First > Range->Last) {
+        Range && Body && Body->First > Range->Last) {
       ArrayRef<Token> B = R->tokens(*Body);
       Out.append(B.begin(), B.end());
       return;
@@ -2025,7 +2099,7 @@ void SemaDecorator::declarationTokens(const Decl *D,
   if (const auto *VD = dyn_cast_or_null<VarDecl>(VarPattern)) {
     if (std::optional<TokenRecorder::Range> Init =
             R->getPart(TokenRecorder::Part::Initializer, VD);
-        Init && Init->First > Range->Last) {
+        Range && Init && Init->First > Range->Last) {
       ArrayRef<Token> I = R->tokens(*Init);
       Out.append(I.begin(), I.end());
     }
@@ -2039,13 +2113,63 @@ void SemaDecorator::declarationTokens(const Decl *D,
     int Open = 0;
     for (const Token &T : Out)
       Open += T.is(tok::l_brace) - T.is(tok::r_brace);
-    if (Open > 0)
+    // The members its decorators added stand at the end of its body (spec
+    // 13.2, b195062: the declaration as it is now).
+    SmallVector<Token, 16> Added;
+    if (auto It = AddedMembers.find(D->getCanonicalDecl());
+        It != AddedMembers.end())
+      for (const Operation &Op : It->second)
+        Added.append(Op.Tokens->tokens().begin(), Op.Tokens->tokens().end());
+    if (Open > 0) {
+      Out.append(Added.begin(), Added.end());
       Punct(tok::r_brace);
-    Punct(tok::semi);
+    } else if (!Added.empty()) {
+      auto Close = std::find_if(Out.rbegin(), Out.rend(), [](const Token &T) {
+        return T.is(tok::r_brace);
+      });
+      if (Close != Out.rend())
+        Out.insert(std::prev(Close.base()), Added.begin(), Added.end());
+    }
+    if (Out.back().isNot(tok::semi))
+      Punct(tok::semi);
     return;
   }
   if (Out.back().isNot(tok::semi) && Out.back().isNot(tok::r_brace))
     Punct(tok::semi);
+}
+
+void SemaDecorator::lexDeclaration(const Decl *D,
+                                   SmallVectorImpl<Token> &Out) const {
+  SourceManager &SM = S.getSourceManager();
+  SourceRange Range = D->getSourceRange();
+  if (Range.isInvalid())
+    return;
+  SourceLocation Begin = SM.getExpansionLoc(Range.getBegin());
+  SourceLocation End = SM.getExpansionLoc(Range.getEnd());
+  auto [FID, Offset] = SM.getDecomposedLoc(Begin);
+  auto [EndFID, EndOffset] = SM.getDecomposedLoc(End);
+  if (FID != EndFID || EndOffset < Offset)
+    return;
+  bool Invalid = false;
+  StringRef Buffer = SM.getBufferData(FID, &Invalid);
+  if (Invalid)
+    return;
+  Lexer L(SM.getLocForStartOfFile(FID), S.getLangOpts(), Buffer.begin(),
+          Buffer.begin() + Offset, Buffer.end());
+  Preprocessor &PP = S.getPreprocessor();
+  Token T;
+  while (!L.LexFromRawLexer(T)) {
+    if (SM.getFileOffset(T.getLocation()) > EndOffset)
+      break;
+    if (T.is(tok::raw_identifier))
+      PP.LookUpIdentifierInfo(T);
+    Out.push_back(T);
+  }
+  if (T.is(tok::eof) || SM.getFileOffset(T.getLocation()) > EndOffset)
+    return;
+  if (T.is(tok::raw_identifier))
+    PP.LookUpIdentifierInfo(T);
+  Out.push_back(T);
 }
 
 bool SemaDecorator::callLate(const Decl *D, Expr *Callable,

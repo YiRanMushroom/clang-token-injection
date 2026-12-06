@@ -535,6 +535,9 @@ EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
     record(std::move(Entry));
   if (!OK)
     return AddBaseResult::Failed;
+  if (S.getLangOpts().Decorators)
+    S.TokenInjection().decorators().noteAddedBase(RD, Base, Access, Virtual,
+                                                  Init, Site);
   Index = Before;
   return AddBaseResult::Added;
 }

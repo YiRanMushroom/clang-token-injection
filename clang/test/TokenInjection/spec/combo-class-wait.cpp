@@ -139,3 +139,12 @@ static_assert(A16<int>{}.id(3L) == 3L);
 template <class T> int use17() { return T::template M<int>::value; }
 struct H17 { template <class U> struct M { typ!(static constexpr int) value = 17; }; };
 int r17 = use17<H17>();
+
+// (18) spec b195062: a member declared in the waiting part cannot be defined
+// outside the class.
+template <class T> struct A18 {
+  static typ!(T) s;
+  typ!(int) f();
+};
+template <class T> typ!(T) A18<T>::s = T(9);         // expected-error {{no member named 's'}}
+template <class T> int A18<T>::f() { return 10; }    // expected-error {{does not match any declaration}}

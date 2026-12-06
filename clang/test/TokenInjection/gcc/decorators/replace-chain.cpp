@@ -7,7 +7,8 @@
 // D and c has not run yet.  The result is the same as if `@c D'' had been
 // written, with the operations a queued (on_finalize, on_class_completing,
 // define_outside, ...) applied to D'.  What a added to D directly
-// (add_members) is in D, which b sees and drops.  The decorators that had
+// (add_members) is in D, which b sees; it goes over to D' as well (spec
+// 11.2, b195062).  The decorators that had
 // not run come first on D', then those written in the replacement text
 // (spec 11.2).  A replacement may declare other things after the replaced
 // entity.
@@ -49,15 +50,16 @@ consteval decorator_result c(info) {
 
 @a @b @c struct D { int only; };
 
-// D' = { x, y } + from_c (c runs at once on D') + from_a_queue (a's queued
-// on_class_completing, in the work queue after the decorators).
-static_assert(fields(^^D) == 4);
+// D' = { x, y } + from_a (carried over) + from_c (c runs at once on D') +
+// from_a_queue (a's queued on_class_completing, in the work queue after the
+// decorators).
+static_assert(fields(^^D) == 5);
 static_assert(D{}.x == 2);			// only, from_a
-static_assert(D_fin == 4);			// a's on_finalize on D'
+static_assert(D_fin == 5);			// a's on_finalize on D'
 static_assert(a_outside == 1 && after_replacement == 2);
 
 // The same as writing `@c D'' with a's operations transferred.
-struct E { int x = 2; int y; int from_c = 7; int from_a_queue = 5; };
+struct E { int x = 2; int y; int from_a; int from_c = 7; int from_a_queue = 5; };
 static_assert(sizeof(D) == sizeof(E));
 
 // Decorators written in the replacement run after those that had not run.
