@@ -10376,6 +10376,13 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
   DeclarationNameInfo NameInfo = GetNameForDeclarator(D);
   DeclarationName Name = NameInfo.getName();
   StorageClass SC = getFunctionStorageClass(*this, D);
+  // Spec 3.5: a macro declared in a class is like a static member function:
+  // its parameters are exactly the ones written, and an object is taken only
+  // by a 'this' parameter.
+  if (D.getDeclSpec().getTIMacroForm() && DC->isRecord() &&
+      !D.getDeclSpec().isFriendSpecified() &&
+      !D.isExplicitObjectMemberFunction())
+    SC = SC_Static;
 
   if (DeclSpec::TSCS TSCS = D.getDeclSpec().getThreadStorageClassSpec())
     Diag(D.getDeclSpec().getThreadStorageClassSpecLoc(),
@@ -10383,9 +10390,10 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
       << DeclSpec::getSpecifierName(TSCS);
 
   if (D.isFirstDeclarationOfMember())
-    adjustMemberFunctionCC(
-        R, !(D.isStaticMember() || D.isExplicitObjectMemberFunction()),
-        D.isCtorOrDtor(), D.getIdentifierLoc());
+    adjustMemberFunctionCC(R,
+                           !(D.isStaticMember() || SC == SC_Static ||
+                             D.isExplicitObjectMemberFunction()),
+                           D.isCtorOrDtor(), D.getIdentifierLoc());
 
   bool isFriend = false;
   FunctionTemplateDecl *FunctionTemplate = nullptr;

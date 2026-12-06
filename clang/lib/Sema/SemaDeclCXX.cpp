@@ -17916,6 +17916,12 @@ bool Sema::CheckOverloadedOperatorDeclaration(FunctionDecl *FnDecl) {
   //   or a reference to an enumeration.
   // Note: Before C++23, a member function could not be static. The only member
   //       function allowed to be static is the call operator function.
+  // Spec 3.6: an operator macro is declared at namespace scope or as a
+  // friend; in a class without 'friend' it is an error.
+  if (isa<CXXMethodDecl>(FnDecl) && FnDecl->hasAttr<TIMacroAttr>())
+    return Diag(FnDecl->getLocation(), diag::err_ti_operator_macro_member)
+           << FnDecl->getDeclName();
+
   if (CXXMethodDecl *MethodDecl = dyn_cast<CXXMethodDecl>(FnDecl)) {
     if (MethodDecl->isStatic()) {
       if (Op == OO_Call || Op == OO_Subscript)
