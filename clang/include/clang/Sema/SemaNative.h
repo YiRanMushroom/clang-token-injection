@@ -35,6 +35,7 @@ class Decl;
 class FunctionDecl;
 class NativeBuildCache;
 class Sema;
+class TemplateDecl;
 
 class SemaNative {
 public:
@@ -66,6 +67,8 @@ private:
   /// the complete specializations of std::meta::wire.
   ExprResult crossingTypes(CallExpr *Call);
   ExprResult findImplementation(CallExpr *Call, bool IsSpecialization);
+  /// The template of the qualified name \p Name, or null.
+  TemplateDecl *lookupTemplate(StringRef Name, SourceLocation Loc);
   std::string printType(QualType T) const;
   bool loadLibraries(SourceLocation Loc);
   EntryFn getEntry(const std::string &Name, const std::string &Text,

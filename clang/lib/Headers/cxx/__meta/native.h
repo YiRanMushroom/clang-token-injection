@@ -99,14 +99,24 @@ consteval void __native_alias(info __f, string_view __name, bool __impl,
     __name.remove_prefix(2);
   if (__name.empty())
     return;
-  if (!is_function(__f))
-    consteval_error_str(__tag, "a name argument on a function template is "
-                               "not implemented yet");
   string_view __ns, __last = __name;
   if (auto __pos = __name.rfind("::"); __pos != string_view::npos) {
     __ns = __name.substr(0, __pos);
     __last = __name.substr(__pos + 2);
   }
+  token_sequence __decl = ^^{};
+  if (!is_function(__f)) {
+    // A function template: a function template of that name with the same
+    // template parameters and parameter types that calls __f.
+    token_sequence __fwd = tokenize(::std::string_view(
+        __builtin_ti_native(5, __f, __last.data(), __last.size(), __impl)));
+#ifdef __cpp_impl_metaclass
+    if (__impl)
+      __decl = ^^{ @(::std::meta::__native_impl_self) \(__fwd) };
+    else
+#endif
+      __decl = __fwd;
+  } else {
   token_sequence __params = ^^{}, __args = ^^{};
   int __i = 0;
   for (info __p : parameters_of(__f)) {
@@ -120,7 +130,7 @@ consteval void __native_alias(info __f, string_view __name, bool __impl,
   }
   // The forwarder of the native side is itself native code; '@' is a token
   // only with decorators, which a decorator calling this has.
-  token_sequence __decl =
+  __decl =
 #ifdef __cpp_impl_metaclass
       __impl ? ^^{ @(::std::meta::__native_impl_self) inline
                    \(return_type_of(__f)) \(id(__last))(\(__params)) {
@@ -129,6 +139,7 @@ consteval void __native_alias(info __f, string_view __name, bool __impl,
 #endif
                ^^{ consteval \(return_type_of(__f)) \(id(__last))(\(__params)) {
                      return \(__f)(\(__args)); } };
+  }
   if (!__ns.empty())
     __decl = ^^{ namespace \(tokenize(__ns)) { \(__decl) } };
   // Exported where __f is.
@@ -286,10 +297,25 @@ consteval void __native_throw(::std::string_view __name, const wire_data &__d,
                           "type is known under that name here");
 }
 
-/// The body of a function decorated with native_consteval_as.
+/// The values of the template arguments of a function template decorated
+/// with native_consteval_as that are not types or templates, in order: they
+/// are sent like function arguments (4.3).
+template <class... _Vp>
+consteval ::std::string __native_values(const _Vp &...__v) {
+  ::std::string __s;
+  if constexpr (sizeof...(_Vp) != 0)
+    wire_data::list({__native_to<_Vp>(__v)...}).__serialize(__s);
+  return __s;
+}
+
+/// The body of a function decorated with native_consteval_as: __tv is
+/// __native_values(...) of the template arguments. The compiler receives the
+/// 8-byte length of __tv, __tv and the serialized list of the arguments.
 template <class _Rp, class... _Pp>
-consteval _Rp __native_call(_Pp... __a) {
+consteval _Rp __native_call(::std::string __tv, _Pp... __a) {
   ::std::string __in;
+  __wire_put8(__in, __tv.size());
+  __in += __tv;
   wire_data::list({__native_to<_Pp>(__a)...}).__serialize(__in);
   const char *__p = __builtin_ti_native(2, __in.data(), __in.size());
   unsigned long long __n = __wire_get8(__p, __p + 8);
@@ -384,6 +410,17 @@ bool __native_catch(const exception_ptr &__e, ::std::string &__res,
   (__one.template operator()<_Ts>(), ...);
   (__one.template operator()<_Us>(), ...);
   return __done;
+}
+
+/// Native side: the value template argument __i of the serialized list
+/// __p[0, __n), rebuilt with wire<_Tp>::from (in the generated translation
+/// unit, a template argument of the native specialization).
+template <class _Tp>
+consteval _Tp __native_value(const char *__p, unsigned long long __n,
+                             ::std::size_t __i) {
+  const char *__q = __p;
+  wire_data __d = wire_data::__parse(__q, __p + __n);
+  return wire<_Tp>::from(__d[__i]);
 }
 
 template <class _Rp, class... _Pp, ::std::size_t... _Is>
