@@ -142,11 +142,22 @@ FunctionDecl *clang::getConstevalOnlyCallee(const ASTContext &Ctx,
   if (const FunctionDecl *D = Call->getDirectCallee()) {
     // A template argument that holds an immediate function: F(1) in an
     // instantiation is a call of it (recon/spec/behavior.md 6).
-    if (D->isImmediateFunction() &&
-        isa<SubstNonTypeTemplateParmExpr>(
-            Call->getCallee()->IgnoreParenImpCasts()))
-      return const_cast<FunctionDecl *>(D);
-    return nullptr;
+    // (IgnoreParenImpCasts would also skip the substitution itself.)
+    if (!D->isImmediateFunction())
+      return nullptr;
+    for (const Expr *E = Call->getCallee();;) {
+      if (isa<SubstNonTypeTemplateParmExpr>(E))
+        return const_cast<FunctionDecl *>(D);
+      if (const auto *PE = dyn_cast<ParenExpr>(E))
+        E = PE->getSubExpr();
+      else if (const auto *BO = dyn_cast<BinaryOperator>(E);
+               BO && BO->isPtrMemOp())
+        E = BO->getRHS();
+      else if (const auto *CE = dyn_cast<ImplicitCastExpr>(E))
+        E = CE->getSubExpr();
+      else
+        return nullptr;
+    }
   }
   const Expr *Callee = Call->getCallee()->IgnoreParens();
   // A call through a pointer to member function: its value is the operand
