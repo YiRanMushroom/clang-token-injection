@@ -14029,7 +14029,9 @@ void ASTContext::addCopyConstructorForExceptionObject(CXXRecordDecl *RD,
 
 void ASTContext::forEachCopyConstructorForExceptionObject(
     llvm::function_ref<void(CXXRecordDecl *, CXXConstructorDecl *)> F) {
-  ABI->forEachCopyConstructorForExceptionObject(F);
+  // There is no C++ ABI object outside C++.
+  if (ABI)
+    ABI->forEachCopyConstructorForExceptionObject(F);
 }
 
 void ASTContext::addTypedefNameForUnnamedTagDecl(TagDecl *TD,
