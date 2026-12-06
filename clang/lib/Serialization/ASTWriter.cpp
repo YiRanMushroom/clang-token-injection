@@ -6165,7 +6165,7 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
           Parts;
       TR->forEachPart([&](const Decl *D, TokenRecorder::Part P,
                           TokenRecorder::Range Rg) {
-        if (D->isFromASTFile() || !wasDeclEmitted(D) ||
+        if (D->isFromASTFile() || !DeclIDs.contains(D) ||
             NewIndex[Rg.First] == ~0u || NewIndex[Rg.Last] == ~0u)
           return;
         Parts.push_back({GetDeclRef(D).getRawValue(), D,
