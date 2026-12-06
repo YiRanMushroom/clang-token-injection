@@ -32,7 +32,7 @@ consteval seq answer (seq, seq) { return ^^{ twice!(21) }; } consteval answer!(.
 // Entity and value tokens.
 consteval seq typed (seq, seq) { return ^^{ \(^^P) q = {\(std::meta::reflect_constant(42))}; }; } consteval typed!(...) = typed;
 
-constexpr seq three = ^^{ 3 };
+consteval seq three_impl (seq, seq) { return ^^{ 3 }; } consteval three!(...) = three_impl;
 
 struct S {
   int x;

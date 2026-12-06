@@ -9,8 +9,8 @@
 #include <meta>
 using seq = std::meta::token_sequence;
 
-// Token-sequence variables.
-constexpr seq two = ^^{ 1 + 1 };
+// A raw-token macro without a bracket.
+consteval seq two_impl(seq, seq) { return ^^{ 1 + 1 }; } consteval two!(...) = two_impl;
 static_assert(two! * 3 == 4);		// 1 + 1 * 3
 static_assert((two!) * 3 == 6);
 

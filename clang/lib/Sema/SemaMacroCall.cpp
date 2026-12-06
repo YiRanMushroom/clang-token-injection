@@ -142,83 +142,6 @@ static bool isTokenSequenceType(Sema &S, QualType T) {
          RD->getDeclContext()->getEnclosingNamespaceContext()->Equals(Meta);
 }
 
-/// Whether \p VD is a variable that name! expands (GCC: VAR_P, so not a
-/// parameter): of type token_sequence, or in a template of a dependent type.
-static bool isSequenceVariable(Sema &S, const VarDecl *VD) {
-  if (isa<ParmVarDecl, ImplicitParamDecl>(VD))
-    return false;
-  QualType T = VD->getType();
-  return T->isDependentType() || isTokenSequenceType(S, T);
-}
-
-/// The type of the object of a receiver call; with '->', of what it points
-/// to, through operator-> (errors there are the expansion's to report). Null
-/// if there is none.
-static QualType receiverObjectType(Sema &S, Scope *Sc, SourceLocation Loc,
-                                   const SemaTokenInjection::MacroReceiver &R) {
-  if (!R.Object)
-    return QualType();
-  if (!R.IsArrow)
-    return R.Object->getType().getNonReferenceType();
-  Sema::TentativeAnalysisScope Trap(S);
-  ParsedType ObjectType;
-  bool MayBePseudoDestructor = false;
-  ExprResult Base = S.ActOnStartCXXMemberReference(
-      Sc, R.Object, Loc, tok::arrow, ObjectType, MayBePseudoDestructor);
-  if (Base.isInvalid() || !ObjectType)
-    return QualType();
-  return ObjectType.get();
-}
-
-/// The static token_sequence data member \p Name of the class of the object
-/// of \p Recv, or null (GCC: lookup_member without access checking).
-static VarDecl *
-sequenceMember(Sema &S, Scope *Sc, DeclarationNameInfo NameInfo,
-               const SemaTokenInjection::MacroReceiver &Recv) {
-  SourceLocation Loc = NameInfo.getLoc();
-  QualType ObjTy = receiverObjectType(S, Sc, Loc, Recv);
-  CXXRecordDecl *RD = ObjTy.isNull() ? nullptr : ObjTy->getAsCXXRecordDecl();
-  if (!RD || !S.isCompleteType(Loc, ObjTy))
-    return nullptr;
-  LookupResult M(S, NameInfo, Sema::LookupMemberName);
-  M.suppressDiagnostics();
-  if (!S.LookupQualifiedName(M, RD))
-    return nullptr;
-  auto *VD = M.getAsSingle<VarDecl>();
-  return VD && VD->isStaticDataMember() && isTokenSequenceType(S, VD->getType())
-             ? VD
-             : nullptr;
-}
-
-/// The value of the token sequence variable \p Var named at \p NameLoc in
-/// \p Site (GCC cp_parser_seq_var: constant evaluation of the variable, no
-/// odr-use).
-static const TokenSequence *evaluateSequenceVariable(Sema &S, VarDecl *Var,
-                                                     SourceLocation NameLoc,
-                                                     SourceRange Site) {
-  const VarDecl *Def = nullptr;
-  const Expr *Init = Var->getAnyInitializer(Def);
-  if (Var->getType()->isDependentType() ||
-      (Init && (Init->isValueDependent() || Init->isTypeDependent()))) {
-    S.Diag(NameLoc, diag::err_ti_seq_var_dependent)
-        << Var->getName() << Var << Site;
-    return nullptr;
-  }
-  // As a use that is not an odr-use: a static data member of a class template
-  // specialization or a variable template specialization is instantiated.
-  S.MarkAnyDeclReferenced(NameLoc, Var, /*MightBeOdrUse=*/false);
-  Init = Var->getAnyInitializer(Def);
-  const APValue *V = nullptr;
-  if (Init && Def->isUsableInConstantExpressions(S.Context))
-    V = Def->evaluateValue();
-  if (const TokenSequence *Seq = V ? tokenSequenceOf(*V) : nullptr)
-    return Seq;
-  S.Diag(NameLoc, diag::err_ti_macro_not_constant) << Var->getDeclName()
-                                                     << Site;
-  S.Diag(Var->getLocation(), diag::note_declared_at);
-  return nullptr;
-}
-
 //===----------------------------------------------------------------------===//
 // Expression and operator macro declarations (T2-OPER)
 //===----------------------------------------------------------------------===//
@@ -466,10 +389,9 @@ bool SemaTokenInjection::canBeMacroTemplateName(Scope *Sc,
 }
 
 SemaTokenInjection::MacroNameKind SemaTokenInjection::classifyMacroName(
-    Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name, SourceLocation NameLoc,
-    VarDecl *&Var) {
+    Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name,
+    SourceLocation NameLoc) {
   Sema &S = SemaRef;
-  Var = nullptr;
   if (SS.isInvalid())
     return MacroNameKind::None;
   LookupResult M(S, DeclarationNameInfo(getMacroIdentifier(Name), NameLoc),
@@ -477,33 +399,7 @@ SemaTokenInjection::MacroNameKind SemaTokenInjection::classifyMacroName(
   M.suppressDiagnostics();
   if (S.LookupParsedName(M, Sc, &SS, /*ObjectType=*/QualType()))
     return MacroNameKind::ExpressionMacro;
-  LookupResult R(S, DeclarationNameInfo(Name, NameLoc),
-                 Sema::LookupOrdinaryName);
-  R.suppressDiagnostics();
-  if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType()) ||
-      R.isAmbiguous())
-    return MacroNameKind::None;
-  if (auto *VD = R.getAsSingle<VarDecl>()) {
-    if (!isSequenceVariable(S, VD))
-      return MacroNameKind::None;
-    Var = VD;
-    return MacroNameKind::SequenceVariable;
-  }
   return MacroNameKind::None;
-}
-
-const TokenSequence *SemaTokenInjection::ActOnSequenceVariable(
-    CXXScopeSpec &SS, VarDecl *Var, SourceLocation NameLoc, SourceRange Site) {
-  // Reported also in a tentative analysis, as for a macro call.
-  Sema::NonSFINAEContext Reported(SemaRef);
-  const TokenSequence *Expansion =
-      evaluateSequenceVariable(SemaRef, Var, NameLoc, Site);
-  // The expansion log (GCC "macro:variable").
-  if (TokenInjectionDump *Dump = getInjectionDump(); Dump && Expansion)
-    Dump->record(Dump->levelOf(NameLoc), "macro:variable",
-                 Var->getQualifiedNameAsString(), /*Target=*/"", NameLoc,
-                 /*Extra=*/"", Expansion);
-  return Expansion;
 }
 
 IdentifierInfo *SemaTokenInjection::getMacroIdentifier(IdentifierInfo *Name) {
@@ -557,14 +453,6 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
       R.isAmbiguous())
     return {};
 
-  // obj.name! where no macro is found: a static token_sequence member of the
-  // class of the object.
-  if (R.empty() && Bracketless && Receiver && SS.isEmpty() && !TemplateArgs) {
-    if (VarDecl *Member = sequenceMember(
-            S, Sc, DeclarationNameInfo(Name, NameLoc), *Receiver))
-      return {evaluateSequenceVariable(S, Member, NameLoc, Site),
-              /*KeepsReceiver=*/true};
-  }
   // Without a qualifier argument-dependent lookup may still find one (3.5).
   if (R.empty() && SS.isNotEmpty()) {
     Diag(NameLoc, diag::err_ti_macro_undeclared) << MacroName;
