@@ -566,6 +566,29 @@ if _cxx_stdlib_dir is not None:
 config.substitutions.append(("%{cxx-stdlib-run}", _cxx_stdlib_run))
 config.substitutions.append(("%{cxx-stdlib}", _cxx_stdlib))
 
+# The MSVC target (token injection, reflection):
+# - "--param clang_cc1_triple=x86_64-pc-windows-msvc" runs the %clang_cc1 tests
+#   for another target: the triple is given first, so a test that names its own
+#   (-triple later on the line) keeps it. Tests through the driver and a C++
+#   standard library are not affected.
+# - "msvc-native": Windows with Visual Studio (the MSVC tools and a Windows
+#   SDK, found by vswhere): native code built for the MSVC target can be
+#   compiled, linked and loaded (TokenInjection/native/msvc-abi.cpp).
+_cc1_triple = lit_config.params.get("clang_cc1_triple")
+if _cc1_triple:
+    config.substitutions = [
+        (pat, rep + " -triple " + _cc1_triple)
+        if isinstance(pat, str) and "clang_cc1" in pat and "analyze" not in pat
+        else (pat, rep)
+        for (pat, rep) in config.substitutions
+    ]
+if platform.system() == "Windows":
+    _vswhere = os.path.join(
+        os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+        "Microsoft Visual Studio", "Installer", "vswhere.exe")
+    if os.path.exists(_vswhere):
+        config.available_features.add("msvc-native")
+
 if lit_config.update_tests:
     import sys
     import os
