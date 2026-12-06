@@ -464,7 +464,37 @@ static void InitializeFileRemapping(DiagnosticsEngine &Diags,
 
 // Preprocessor
 
+namespace {
+/// Reads the name of the module of a module file.
+class ModuleNameReader : public ASTReaderListener {
+public:
+  std::string Name;
+  void ReadModuleName(StringRef ModuleName) override { Name = ModuleName; }
+};
+} // namespace
+
+/// Native compile-time code (token injection, recon/spec/behavior.md 4.1):
+/// the names of the modules of the -fnative-module-file= files, which the
+/// generated translation unit imports ("" for a file that cannot be read;
+/// Sema reports it when native code is first needed).
+static void readNativeModuleNames(CompilerInstance &CI) {
+  PreprocessorOptions &PPOpts = CI.getPreprocessorOpts();
+  if (PPOpts.NativeModuleFiles.size() == PPOpts.NativeModuleNames.size())
+    return;
+  PPOpts.NativeModuleNames.clear();
+  for (const std::string &F : PPOpts.NativeModuleFiles) {
+    ModuleNameReader R;
+    if (ASTReader::readASTFileControlBlock(
+            F, CI.getFileManager(), CI.getModuleCache(),
+            CI.getPCHContainerReader(), /*FindModuleFileExtensions=*/false, R,
+            /*ValidateDiagnosticOptions=*/false))
+      R.Name.clear();
+    PPOpts.NativeModuleNames.push_back(R.Name);
+  }
+}
+
 void CompilerInstance::createPreprocessor(TranslationUnitKind TUKind) {
+  readNativeModuleNames(*this);
   const PreprocessorOptions &PPOpts = getPreprocessorOpts();
 
   // The AST reader holds a reference to the old preprocessor (if any).

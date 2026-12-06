@@ -13,6 +13,7 @@
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/AST/TokenInjectionDump.h"
 #include "clang/Sema/SemaDecorator.h"
+#include "clang/Sema/SemaNative.h"
 #include "clang/AST/TokenRecorder.h"
 #include "clang/Lex/Preprocessor.h"
 #include "SemaMetaImpl.h"
@@ -55,6 +56,12 @@ SemaDecorator &SemaTokenInjection::decorators() {
   return *Decorators;
 }
 
+SemaNative &SemaTokenInjection::native() {
+  if (!Native)
+    Native = std::make_unique<SemaNative>(SemaRef);
+  return *Native;
+}
+
 sema::EffectJournal &SemaTokenInjection::getEffectJournal() {
   if (!Journal)
     Journal = std::make_unique<sema::EffectJournal>(SemaRef);
@@ -68,6 +75,9 @@ ExprResult checkTokenInjectionNodeTestHook(Sema &S, CallExpr *Call);
 
 ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
                                                         CallExpr *TheCall) {
+  // Native compile-time code: replaced (SemaNative.cpp).
+  if (BuiltinID == Builtin::BI__builtin_ti_native_ref)
+    return native().checkRef(TheCall);
   // The metafunction builtins (SemaMetaTokens.cpp).
   bool Handled = false;
   if (checkMetaTokenInjectionCall(SemaRef, BuiltinID, TheCall, Handled))

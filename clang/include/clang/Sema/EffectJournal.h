@@ -134,6 +134,10 @@ public:
                              const CXX26AnnotationAttr *B);
   bool setBody(const FunctionDecl *FD, const TokenSequence *Body,
                SourceRange Site) override;
+  bool nativeDecorate(bool Implementation, Decl *D, StringRef Name,
+                      SourceRange Site) override;
+  bool nativeCall(const FunctionDecl *FD, StringRef In, std::string &Out,
+                  SourceLocation Loc) override;
   bool setInitializer(const DeclaratorDecl *D, const TokenSequence *Init,
                       SourceRange Site) override;
   AddBaseResult addBase(CXXRecordDecl *RD, QualType Base,

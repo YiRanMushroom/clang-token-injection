@@ -23,6 +23,7 @@
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaDecorator.h"
+#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
@@ -338,6 +339,16 @@ bool EffectJournal::setBody(const FunctionDecl *FD, const TokenSequence *Body,
     return false;
   record(std::make_unique<GiveCode>(FD, Old));
   return true;
+}
+
+bool EffectJournal::nativeDecorate(bool Implementation, Decl *D,
+                                   StringRef Name, SourceRange Site) {
+  return S.TokenInjection().native().decorate(Implementation, D, Name, Site);
+}
+
+bool EffectJournal::nativeCall(const FunctionDecl *FD, StringRef In,
+                               std::string &Out, SourceLocation Loc) {
+  return S.TokenInjection().native().call(FD, In, Out, Loc);
 }
 
 bool EffectJournal::setInitializer(const DeclaratorDecl *D,

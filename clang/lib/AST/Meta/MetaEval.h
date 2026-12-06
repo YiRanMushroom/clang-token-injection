@@ -215,6 +215,11 @@ public:
   /// place. The base implementation returns the builtin call.
   virtual SourceRange getMetafunctionCallRange() const;
 
+  /// The call of the function that called the <meta> function (the call the
+  /// program evaluates, for errors of native calls); invalid if unknown. The
+  /// base implementation does not know it.
+  virtual SourceRange getCallingFunctionCallRange() const { return {}; }
+
   /// The services through which this evaluation may request token injection
   /// effects (clang/AST/TokenInjectionSema.h), or null if effects are refused
   /// in it (not language-mandated, a check for a potential constant
@@ -575,6 +580,13 @@ bool gatherAnnotations(MetaContext &Ctx, ReflectionValue R,
 /// annotation are those of this reflection.
 bool annotationConstant(MetaContext &Ctx, ReflectionValue R,
                         ReflectionValue &Result);
+
+//===----------------------------------------------------------------------===//
+// Native compile-time code (MetaNative.cpp)
+//===----------------------------------------------------------------------===//
+
+/// Evaluates __builtin_ti_native (routed from the TokenInjection group).
+bool evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args, APValue &Result);
 
 //===----------------------------------------------------------------------===//
 // T7: token reflections (MetaTokenReflections.cpp)
