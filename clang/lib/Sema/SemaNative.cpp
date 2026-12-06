@@ -655,8 +655,26 @@ static std::string quoteBytes(StringRef S) {
   return R + "\"";
 }
 
+void SemaNative::diagnoseNotRun() {
+  if (NotRunLoc.isInvalid())
+    return;
+  S.Diag(NotRunLoc, diag::remark_native_calls_not_run)
+      << (S.getPreprocessor().getPreprocessorOpts().NativeCalls == "isolated");
+  NotRunLoc = SourceLocation();
+}
+
 bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
                       SourceLocation Loc) {
+  // -fnative-calls=: not in this process. "isolated" runs the call in a
+  // separate process; until that exists, as "none". The evaluation
+  // fails (note_ti_native_call_failed, by which tools leave out what
+  // depends on it); one information note says why.
+  StringRef Mode = S.getPreprocessor().getPreprocessorOpts().NativeCalls;
+  if (Mode == "none" || Mode == "isolated") {
+    if (NotRunLoc.isInvalid())
+      NotRunLoc = Loc;
+    return false;
+  }
   std::string Name = knownName(FD);
   // The input: the 8-byte length of the values of the template arguments,
   // those values, the arguments (std::meta::__native_call).

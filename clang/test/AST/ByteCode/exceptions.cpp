@@ -132,7 +132,7 @@ namespace Uncaught {
     throw 12; // expected-note {{uncaught exception of type 'int': '12'}}
     return 0;
   }
-  static_assert(a() == 13); // expected-error {{not an integral constant expression}}
+  static_assert(a() == 13); // expected-error {{not an integral constant expression}} expected-note {{in call to 'a(}}
 }
 
 namespace NoFrame {
@@ -504,7 +504,7 @@ namespace Inheritance {
     }
     return -1;
   }
-  static_assert(foo5() == -1); // expected-error {{not an integral constant expression}}
+  static_assert(foo5() == -1); // expected-error {{not an integral constant expression}} expected-note {{in call to 'foo5(}}
 
   constexpr int foo6() {
     auto s = Child{};
@@ -676,7 +676,7 @@ namespace Pointer {
     return 1;
   }
 
-  static_assert(pointeeCatch() == 1); // expected-error {{not an integral constant expression}}
+  static_assert(pointeeCatch() == 1); // expected-error {{not an integral constant expression}} expected-note {{in call to 'pointeeCatch(}}
 }
 
 namespace References1 {
@@ -874,23 +874,23 @@ namespace Lifetime {
     return x;
   }
 
-  constexpr auto value1 = convert(create(42)); // expected-error {{must be initialized by a constant expression}}
+  constexpr auto value1 = convert(create(42)); // expected-error {{must be initialized by a constant expression}} expected-note {{in call to 'create(}}
 
 
   struct wrapper {
     int value;
   };
 
-  constexpr auto value2 = wrapper{create(56)}; // expected-error {{must be initialized by a constant expression}}
-  constexpr auto value3 = wrapper(create(32)); // expected-error {{must be initialized by a constant expression}}
-  constexpr auto value4 = (1,2,3,create(4)); // expected-error {{must be initialized by a constant expression}}
+  constexpr auto value2 = wrapper{create(56)}; // expected-error {{must be initialized by a constant expression}} expected-note {{in call to 'create(}}
+  constexpr auto value3 = wrapper(create(32)); // expected-error {{must be initialized by a constant expression}} expected-note {{in call to 'create(}}
+  constexpr auto value4 = (1,2,3,create(4)); // expected-error {{must be initialized by a constant expression}} expected-note {{in call to 'create(}}
 
   constexpr int fnc() {
-    const auto v = create(1);
+    const auto v = create(1); // expected-note {{in call to 'create(}}
     return v;
   }
 
-  constexpr auto value5 = fnc(); // expected-error {{must be initialized by a constant expression}}
+  constexpr auto value5 = fnc(); // expected-error {{must be initialized by a constant expression}} expected-note {{in call to 'fnc(}}
 }
 
 namespace TheWorst {
@@ -949,10 +949,10 @@ namespace Destructors {
   static_assert(test() == 42);
 
   constexpr int test2() {
-    F f;
+    F f; // expected-note {{in call to 'f.~F(}}
     return 1337;
   }
-  static_assert(test2() == 42); // expected-error {{not an integral constant expression}}
+  static_assert(test2() == 42); // expected-error {{not an integral constant expression}} expected-note {{in call to 'test2(}}
 
 
   constexpr int test3() {
@@ -1159,7 +1159,7 @@ namespace Uncaught2 {
     throw E(); // expected-note {{uncaught exception of type 'E': 'SOME EXCEPTION WHADDAYAKNOW'}}
     return 1;
   }
-  static_assert(foo() == 1); // expected-error {{static assertion expression is not an integral constant expression}}
+  static_assert(foo() == 1); // expected-error {{static assertion expression is not an integral constant expression}} expected-note {{in call to 'foo(}}
 
 
 }
@@ -1169,14 +1169,14 @@ namespace UnusualTypes {
     throw (int[]){1,2,3}; // expected-note {{uncaught exception of type 'int *': '&(int[3]){1, 2, 3}[0]'}}
     return 1;
   }
-  static_assert(foo1() == 1); // expected-error {{not an integral constant expression}}
+  static_assert(foo1() == 1); // expected-error {{not an integral constant expression}} expected-note {{in call to 'foo1(}}
 
 
   constexpr int foo2() {
     throw 1i; // expected-note {{uncaught exception of type '_Complex int': '&1i'}}
     return 1;
   }
-  static_assert(foo2() == 1); // expected-error {{not an integral constant expression}}
+  static_assert(foo2() == 1); // expected-error {{not an integral constant expression}} expected-note {{in call to 'foo2(}}
 }
 
 namespace VirtCallOnException {
@@ -1324,7 +1324,7 @@ namespace ReThrow {
       throw;
     }
   }
-  static_assert(test4() == 100); // expected-error {{static assertion expression is not an integral constant expression}}
+  static_assert(test4() == 100); // expected-error {{static assertion expression is not an integral constant expression}} expected-note {{in call to 'test4(}}
 }
 
 namespace PointerInThrownValue {
@@ -1559,7 +1559,7 @@ namespace FunctionPointers {
     }
     return -1;
   }
-  static_assert(foo5() == 0); // expected-error {{not an integral constant expression}}
+  static_assert(foo5() == 0); // expected-error {{not an integral constant expression}} expected-note {{in call to 'foo5(}}
 }
 
 namespace CopCtors {
@@ -1755,7 +1755,7 @@ namespace QualificationConversion {
     }
     return -1;
   }
-  static_assert(foo3() == -1); // expected-error {{not an integral constant expression}}
+  static_assert(foo3() == -1); // expected-error {{not an integral constant expression}} expected-note {{in call to 'foo3(}}
 
 }
 

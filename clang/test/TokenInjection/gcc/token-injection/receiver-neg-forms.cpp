@@ -55,7 +55,7 @@ consteval auto needs_receiver(seq receiver, seq) -> seq {
   return ^^{ (\(receiver)).v };
 } consteval needs_receiver!(...) = needs_receiver; consteval needs_receiver!(this auto&&, ...) = needs_receiver;
 static_assert(s.needs_receiver!() == 1);
-constexpr int q = needs_receiver!();
+constexpr int q = needs_receiver!(); // expected-note {{in call to 'needs_receiver(}}
 
 // Whitespace around `.`, the name and `!` is allowed as in M4
 // (m4/macro-whitespace.C); `!=` is still one token.

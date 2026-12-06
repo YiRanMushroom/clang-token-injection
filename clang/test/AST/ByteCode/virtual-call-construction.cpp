@@ -42,7 +42,7 @@ struct E {
 };
 consteval int thr() { throw E(); } // expected-note {{uncaught exception of type 'E': 'e'}}
 struct T {
-  int t = thr();
+  int t = thr(); // expected-note {{in call to 'thr(}}
 };
 void use() {
   static constexpr auto h = T{}.t; // expected-error {{constexpr variable 'h' must be initialized by a constant expression}}

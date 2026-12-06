@@ -1312,6 +1312,9 @@ void Sema::ActOnEndOfTranslationUnit() {
   if (PP.isCodeCompletionEnabled())
     return;
 
+  if (getLangOpts().TokenInjection)
+    TokenInjection().diagnoseNativeCallsNotRun();
+
   // Complete translation units and modules define vtables and perform implicit
   // instantiations. PCH files do not.
   if (TUKind != TU_Prefix) {

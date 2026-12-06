@@ -37,7 +37,7 @@ void bar() {
   };
 }
 
-constexpr info a = current_function(); // expected-error {{constexpr variable 'a' must be initialized by a constant expression}}
+constexpr info a = current_function(); // expected-error {{constexpr variable 'a' must be initialized by a constant expression}} expected-note {{in call to 'current_function(}}
 // expected-note@__meta/exception.h:* {{uncaught exception of type 'std::meta::exception': 'current scope does not represent a function'}}
 
 struct C {
@@ -53,7 +53,7 @@ void cls() {
   };
 }
 void nocls() {
-  constexpr info c = current_class(); // expected-error {{constexpr variable 'c' must be initialized by a constant expression}}
+  constexpr info c = current_class(); // expected-error {{constexpr variable 'c' must be initialized by a constant expression}} expected-note {{in call to 'current_class(}}
   // expected-note@__meta/exception.h:* {{uncaught exception of type 'std::meta::exception': 'current scope does not represent a class nor a member function'}}
 }
 
@@ -73,3 +73,5 @@ struct S {
 void ctx() {
   consteval { static_assert(access_context::current().scope() == ^^ctx); }
 }
+// expected-note@*:* 2 {{in call to '__throw_meta_exception(}}
+// expected-note@*:* 2 {{in call to '__library_error(}}

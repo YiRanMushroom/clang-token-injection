@@ -91,6 +91,10 @@ public:
   std::vector<std::string> NativeModuleFiles;
   std::vector<std::string> NativeModuleNames;
   std::vector<std::string> NativeCompileArgs;
+  /// How native calls are run (-fnative-calls=): "in-process" (the
+  /// default), "isolated" (in a separate process; tools such as clangd) or
+  /// "none".
+  std::string NativeCalls = "in-process";
 
 
   /// Perform extra checks when loading PCM files for mutable file systems.

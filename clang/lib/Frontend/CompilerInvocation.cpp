@@ -5007,6 +5007,11 @@ static bool ParsePreprocessorArgs(PreprocessorOptions &Opts, ArgList &Args,
 #include "clang/Options/Options.inc"
 #undef PREPROCESSOR_OPTION_WITH_MARSHALLING
 
+  if (Opts.NativeCalls != "in-process" && Opts.NativeCalls != "isolated" &&
+      Opts.NativeCalls != "none")
+    Diags.Report(diag::err_drv_invalid_value)
+        << ("-fnative-calls=" + Opts.NativeCalls) << Opts.NativeCalls;
+
   Opts.PCHWithHdrStop = Args.hasArg(OPT_pch_through_hdrstop_create) ||
                         Args.hasArg(OPT_pch_through_hdrstop_use);
 

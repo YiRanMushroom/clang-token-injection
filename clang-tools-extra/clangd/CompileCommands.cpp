@@ -365,6 +365,12 @@ void CommandMangler::operator()(tooling::CompileCommand &Command,
   std::vector<std::string> ToAppend;
   if (ResourceDir && !HasExact("-resource-dir") && !HasPrefix("-resource-dir="))
     ToAppend.push_back(("-resource-dir=" + *ResourceDir));
+  // Native compile-time code (token injection): not run in this process
+  // unless asked for (--native-calls).
+  if (!NativeCalls.empty() && !HasPrefix("-fnative-calls=") &&
+      (HasPrefix("-fnative-macro-lib=") || HasPrefix("-fnative-module-file=")))
+    ToAppend.insert(ToAppend.end(),
+                    {"-fnative-calls=" + NativeCalls, "-Rnative-calls"});
 
   // Don't set `-isysroot` if it is already set or if `--sysroot` is set.
   // `--sysroot` is a superset of the `-isysroot` argument.

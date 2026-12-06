@@ -400,6 +400,8 @@ bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
   }
   S.FFDiag(S.ThrownValue->Loc, diag::note_constexpr_uncaught_exception)
       << UncaughtType << ValString;
+  // Where it was thrown from: the calls that were active at the throw.
+  S.addNotes(S.ThrownValue->CallStack);
   return false;
 }
 
@@ -2202,12 +2204,15 @@ bool PtrPtrCast(InterpState &S, CodePtr OpPC, bool SrcIsVoidPtr,
 
   // Retain the casted type for opaque pointers.
   if (Ptr.isOpaquePointer()) {
+    // A pointee type without a layout (an incomplete class) cannot be
+    // retained. The address of the declaration itself ((Foo *)&bar) needs no
+    // layout: the pointer keeps the type it had, as the other evaluator keeps
+    // its designator. Any other address is not evaluated.
+    if (Ptr.asOpaquePointer().hasDeclBase() &&
+        !validType(TargetType->getPointeeType()))
+      return Ptr.getByteOffset() == 0 ? true : Invalid(S, OpPC);
     Pointer P = S.Stk.pop<Pointer>();
     const OpaquePointer &OP = P.asOpaquePointer();
-
-    if (OP.hasDeclBase() && !validType(TargetType->getPointeeType()))
-      return Invalid(S, OpPC);
-
     S.Stk.push<Pointer>(OP.withFieldType(TargetType), P.getByteOffset());
   }
 
@@ -2393,6 +2398,8 @@ bool SaveException(InterpState &S, CodePtr OpPC, const Type *Ty,
       Ty, Loc, const_cast<Block *>(Ptr.block()), T);
   S.ThrownValue->Frame = S.Current;
   S.ThrownValue->Unwinding = std::move(Unwinding);
+  if (S.diagnosing())
+    S.captureCallStack(S.ThrownValue->CallStack);
   return true;
 }
 

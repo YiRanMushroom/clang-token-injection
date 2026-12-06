@@ -141,6 +141,22 @@ OptionalDiagnostic State::diag(SourceLocation Loc, diag::kind DiagId,
   return OptionalDiagnostic();
 }
 
+void State::captureCallStack(SmallVectorImpl<PartialDiagnosticAt> &Out) {
+  if (!EvalStatus.Diag || checkingPotentialConstantExpression())
+    return;
+  SmallVector<PartialDiagnosticAt, 8> Captured;
+  EvalStatus.Diag->swap(Captured);
+  addCallStack(Ctx.getDiagnostics().getConstexprBacktraceLimit());
+  EvalStatus.Diag->swap(Captured);
+  Out.append(Captured.begin(), Captured.end());
+}
+
+void State::addNotes(ArrayRef<PartialDiagnosticAt> Notes) {
+  if (!hasActiveDiagnostic())
+    return;
+  EvalStatus.Diag->append(Notes.begin(), Notes.end());
+}
+
 void State::addCallStack(unsigned Limit) {
   // Determine which calls to skip, if any.
   unsigned ActiveCalls = getCallStackDepth() - 1;
