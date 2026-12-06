@@ -1,64 +1,44 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 
-// Spec 3.6: operator macros declared as members are candidates as member
-// operator functions are, also for [] and () with '...'; members and
-// non-members rank together as functions.
+// Spec 3.5, 3.6: no macro has an implicit object; every operand of an
+// operator macro is a written parameter. An operator macro is found by the
+// scopes around the expression and through the operand types, so it is
+// declared at namespace scope or as a friend; in a class without 'friend' it
+// is an error. A non-operator macro in a class is like a static member
+// function.
 #include <meta>
 using seq = std::meta::token_sequence;
 using namespace std::meta;
 
-// The expansions use the object only in sizeof, so they are constant for
-// any object.
-consteval seq idx(seq l, seq r) { return ^^{ (sizeof(\(l)) + 100) }; }
-consteval seq cal(seq l, seq r) { return ^^{ (sizeof(\(l)) + 200) }; }
-consteval seq pl(seq l, seq r) { return ^^{ (sizeof(\(l)) + sizeof(\(r))) }; }
-
-struct W {
-  int v;
-  consteval operator[](...) = idx;
-  consteval operator()(...) = cal;
-  consteval operator+(W) = pl;
-};
-W a{1}, b{2};
-static_assert(a + b == 2 * sizeof(int));
-static_assert(a[from 1 to 3] == 100 + sizeof(int));      // the tokens are not parsed
-static_assert(a(any tokens here) == 200 + sizeof(int));
-
-// Inherited from a base class.
-struct D : W { };
-D d;
-static_assert(d[anything] == 100 + sizeof(int));
-
-// The implicit object parameter of a member is non-const, as for a member
-// function declared without const: not viable for a const object, which
-// takes the non-member.
+consteval seq sub_v(seq l, seq r) { return ^^{ ((\(l)).v - (\(r)).v) }; }
+consteval seq idx_v(seq l, seq) { return ^^{ ((\(l)).v + 100) }; }
+consteval seq call_v(seq l, seq) { return ^^{ ((\(l)).v + 200) }; }
 consteval seq one(seq, seq) { return ^^{ 1 }; }
-consteval seq two(seq, seq) { return ^^{ 2 }; }
-struct M {
-  consteval operator[](...) = one;
-};
-consteval operator[](const M &, ...) = two;
-const M cm{};
-static_assert(cm[x y] == 2);
 
-// Ranked together: for a non-const object the member binds without adding
-// const, so it is better than the non-member taking const M&.
-M m;
-static_assert(m[z] == 1);
-
-// An explicit object parameter.
-consteval seq three(seq, seq) { return ^^{ 3 }; }
-struct E {
-  consteval operator[](this const E &, ...) = three;
+struct V {
+  int v;
+  friend consteval operator-(const V &, const V &) = sub_v;  // found for a - b
+  friend consteval operator[](const V &, ...) = idx_v;       // found for a[...]
+  friend consteval operator()(const V &, ...) = call_v;      // found for a(...)
 };
-constexpr E e;
-static_assert(e[q r s] == 3);
+constexpr V a{7}, b{2};
+static_assert(a - b == 5);
+static_assert(a[from 1 to 3] == 107);      // the tokens are not parsed
+static_assert(a(any tokens here) == 207);
 
-// Ambiguous between a member and a non-member that bind equally.
-struct A {
-  consteval operator[](...) = one;
+// Without 'friend': an error, whatever the parameters.
+struct W {
+  consteval operator*(W) = one;             // expected-error {{operator macro 'operator*' declared in a class must be a friend}}
+  consteval operator+(W, W) = one;          // expected-error {{operator macro 'operator+' declared in a class must be a friend}}
+  consteval operator[](W, ...) = one;       // expected-error {{operator macro 'operator[]' declared in a class must be a friend}}
+  consteval operator[](this const W &, ...) = one; // expected-error {{operator macro 'operator[]' declared in a class must be a friend}}
 };
-consteval operator[](A &, ...) = two;
-A amb;
-int ia = amb[w];          // expected-error {{use of overloaded operator '[]' is ambiguous}}
+
+// A non-operator macro in a class: like a static member function, named
+// through the class; its parameters are exactly the ones written.
+consteval seq twice(seq, seq a) { return ^^{ (2 * (\(a))) }; }
+struct S {
+  consteval make!(int) = twice;
+};
+static_assert(S::make!(21) == 42);
