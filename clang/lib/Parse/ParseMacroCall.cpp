@@ -574,6 +574,21 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
   // A receiver call keeps its receiver as written and the '.' or '->' in
   // front of the call (the whole postfix-expression is replaced). Not
   // where no expression can stand.
+  // Spec 3.7: in a template but neither in a function body nor in a class
+  // body, a call that cannot be expanded at the definition waits only at an
+  // expression position; one that forms part of the declaration itself is
+  // an error.
+  if (P.TemplateParameterDepth > 0 &&
+      !P.Actions.CurContext->isDependentContext() &&
+      !P.Actions.TokenInjection().isParsingTemplateCode() &&
+      (Site == MacroCallSite::Declaration ||
+       Site == MacroCallSite::MemberDeclaration ||
+       Site == MacroCallSite::DeclSpecifier ||
+       Site == MacroCallSite::DeclSpecifierScan)) {
+    P.Diag(NameLoc, diag::err_ti_macro_expr_dependent)
+        << diagName() << !IsExpression;
+    return ExprError();
+  }
   SmallVector<Token, 32> Toks(ReceiverTokens.begin(), ReceiverTokens.end());
   Toks.append(ReceiverOps.begin(), ReceiverOps.end());
   size_t Kept = Toks.size();

@@ -1,6 +1,5 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// expected-no-diagnostics
 
 // Spec 3.7: macros in templates.
 #include <meta>
@@ -84,3 +83,12 @@ template <class T> constexpr typ!(T) ft(T t) { return t; }
 template <class T> using TA = typ!(T*);
 template <class T> constexpr (consteval { std::meta::queue_injection(^^{ T }); }) tv = T(3);
 static_assert(ft(2) == 2 && __is_same(TA<int>, int *) && tv<long> == 3);
+
+// A call that cannot be expanded at the definition: at an expression position
+// it waits, elsewhere in the declaration it is an error.
+consteval seq pick_int(seq, seq) { return ^^{ int }; }
+consteval seq pick_long(seq, seq) { return ^^{ long }; }
+consteval pick!(int) = pick_int;
+consteval pick!(long) = pick_long;
+template <class T> decltype(pick!(T{})) gpick(T);
+template <class T> pick!(T{}) hpick(T);    // expected-error {{choosing the macro needs a type that depends on a template parameter}} expected-error {{expected unqualified-id}}
