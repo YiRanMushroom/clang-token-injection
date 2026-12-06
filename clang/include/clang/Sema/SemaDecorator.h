@@ -101,8 +101,6 @@ public:
     SourceRange Site;
   };
   struct Replacement {
-    /// The bases the decorators before the replacing one added.
-    SmallVector<AddedBase, 1> Bases;
     /// The replaced declaration (its entity is discarded).
     Decl *Old = nullptr;
     const TokenSequence *Tokens = nullptr;

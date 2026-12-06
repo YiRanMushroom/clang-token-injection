@@ -160,19 +160,21 @@ consteval decorator_result late15(info) { return then(^^t15); }
 // i1 ran on the old class; its add_members was applied to the old class.
 static_assert(C15::fresh == 1 && C15::i2_at >= 1);
 
-// (16) spec b195062 (11.2): members and bases that the decorators before a
-// replace added go over to the new class.
+// (16) spec a0a4684 (11.2): members and bases that the decorators before a
+// replace added are part of the declaration that is replaced; the new class
+// has exactly what the replacing tokens say.
 consteval decorator_result am16(info) { return add_members(^^{ static constexpr int added = 1; }); }
 consteval decorator_result rep16(info) { return replace(^^{ struct C16 { int r; }; }); }
 @am16 @rep16 struct C16 { };
-static_assert(C16::added == 1 && sizeof(C16) == sizeof(int));
+static_assert(sizeof(C16) == sizeof(int));
+constexpr int no16 = C16::added;          // expected-error {{no member named 'added'}}
 struct B17 { int b = 17; };
 consteval decorator_result ab17(info c) { add_base(c, ^^B17); return keep(); }
 consteval decorator_result rep17(info) { return replace(^^{ struct C17 { }; }); }
 @ab17 @rep17 struct C17 { };
-static_assert(C17{}.b == 17);
+static_assert(bases_of(^^C17, access_context::unchecked()).size() == 0);
 
-// (17) spec b195062 (13.2): a token decorator brought in late receives the
+// (17) spec b195062/a0a4684 (13.2): a token decorator brought in late receives the
 // declaration as it is now: with what earlier decorators added, or the
 // replacement.
 consteval decorator_result t18(seq d) {
@@ -188,3 +190,10 @@ consteval decorator_result t19(seq d) {
 consteval decorator_result late19(info) { return then(^^t19); }
 consteval decorator_result rep19(info) { return replace(^^{ struct C19 { int z; }; }); }
 @rep19 @late19 struct C19 { };
+
+// (18) The tokens show the bases add_base added; a replace from them keeps
+// the base.
+consteval decorator_result t20(seq d) { return replace(d); }
+consteval decorator_result late20(info) { return then(^^t20); }
+@ab17 @late20 struct C20 { int x; };
+static_assert(C20{}.b == 17 && bases_of(^^C20, access_context::unchecked()).size() == 1);

@@ -20,9 +20,9 @@ consteval decorator_result redef(info c) {
   return replace(^^{ struct \(id(identifier_of(c))) { int z = 3; }; });
 }
 consteval decorator_result addm(info) { return add_members(^^{ int y = 4; }); }
-@addm @redef struct X { int x; };	// y added, then replaced: { z }, y goes over (11.2)
+@addm @redef struct X { int x; };	// y added, then all replaced: { z }
 @redef @addm struct Y { int x; };	// replaced: { z }, then y added
-static_assert(fields(^^X) == 2);
+static_assert(fields(^^X) == 1);
 static_assert(fields(^^Y) == 2);
 
 int main() { X x; Y y; if (x.z != 3 || y.z != 3 || y.y != 4) __builtin_abort (); }
