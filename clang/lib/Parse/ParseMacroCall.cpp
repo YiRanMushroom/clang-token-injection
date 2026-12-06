@@ -1074,9 +1074,10 @@ std::optional<ExprResult> TokenInjectionParser::parseRawBracketOperator(
     Expr *Object) {
   if (!ReceiverSitesActive)
     return std::nullopt;
-  FunctionDecl *Macro =
-      P.Actions.TokenInjection().selectRawBracketMacro(Op, OpLoc, Object);
-  if (!Macro)
+  bool Ambiguous = false;
+  FunctionDecl *Macro = P.Actions.TokenInjection().selectRawBracketMacro(
+      Op, OpLoc, Object, Ambiguous);
+  if (!Macro && !Ambiguous)
     return std::nullopt;
   tok::TokenKind Close = Op == OO_Subscript ? tok::r_square : tok::r_paren;
   CachedTokens Inside;
@@ -1084,6 +1085,11 @@ std::optional<ExprResult> TokenInjectionParser::parseRawBracketOperator(
                          /*ConsumeFinalToken=*/false);
   if (P.Tok.isNot(Close)) {
     P.Diag(P.Tok, diag::err_expected) << Close;
+    return ExprResult(ExprError());
+  }
+  if (Ambiguous) {
+    // Diagnosed; the tokens between the brackets are skipped.
+    P.ConsumeAnyToken();
     return ExprResult(ExprError());
   }
   OperatorSite Site{OperatorForm::Bracket, OpLoc, Object->getBeginLoc(),
