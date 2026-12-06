@@ -460,7 +460,7 @@ consteval _Rp __native_call(::std::string __tv, _Pp... __a) {
 }
 
 // Native side: the generated entry of a native function. The result is a
-// buffer from malloc: the serialized result (0), the message of a
+// buffer from malloc, freed by __native_free (the entry's own C runtime): the serialized result (0), the message of a
 // std::meta::bad_wire that left wire<T> (1), nothing for an exception that
 // does not cross (2), or the name of the exception's type and its value for
 // one that does (3).
@@ -655,6 +655,8 @@ int __native_thunk(_Rp (*__f)(_Pp...), const char *__input,
   *__outn = __res.size();
   return __status;
 }
+
+inline void __native_free(char *__p) noexcept { ::std::free(__p); }
 
 } // namespace meta
 } // namespace std

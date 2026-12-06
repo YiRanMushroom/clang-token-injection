@@ -75,9 +75,11 @@ The program's own target does not matter.
 
 For the Microsoft ABI:
 
-- Native code uses the release DLL runtime (`/MD`, `-fms-runtime-lib=dll`): the compiler
-  shares the C runtime heap (ucrtbase) with it. A module file or a library built for `/MT` or
-  `/MDd` is an error.
+- Native code uses a DLL runtime, release (`/MD`) or debug (`/MDd`, for example with a debug
+  Qt), as its module files are built; the library must use the same one. The compiler generates
+  an entry for each native function in a DLL of its own, which passes C++ objects to the
+  library: the two must share one C runtime heap. So the static runtime (`/MT`) is an error, and
+  so is a library whose runtime differs from the module files'.
 - An MSVC DLL exports only what it declares: `lld-link` and `link` have no "export all".
   The DLL must export the native functions the program calls, with `__declspec(dllexport)` or a
   `.def` file, for example from `llvm-nm --defined-only --extern-only --format=just-symbols`
