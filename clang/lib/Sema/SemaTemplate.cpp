@@ -4058,9 +4058,29 @@ QualType Sema::CheckTemplateIdType(ElaboratedTypeKeyword Keyword,
   // Build the fully-sugared type for this class template
   // specialization, which refers back to the class template
   // specialization we created or found.
-  return Context.getTemplateSpecializationType(
+  QualType Result = Context.getTemplateSpecializationType(
       Keyword, Name, TemplateArgs.arguments(), CTAI.CanonicalConverted,
       CanonType);
+  // A specialization is formed (spec 12.3, on_substitution).
+  if (getLangOpts().Decorators &&
+      TokenInjection().decorators().hasSubstitutionHooks() &&
+      !Result->isInstantiationDependentType()) {
+    if (auto *Spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+            CanonType->getAsCXXRecordDecl()))
+      TokenInjection().decorators().specializationFormed(
+          Template, Spec, Result, Spec->getCanonicalDecl(), TemplateLoc);
+    else if (isa<TypeAliasTemplateDecl>(Template))
+      TokenInjection().decorators().specializationFormed(
+          Template, /*Spec=*/nullptr, Result,
+          Context
+              .getCanonicalTemplateSpecializationType(
+                  ElaboratedTypeKeyword::None,
+                  Context.getCanonicalTemplateName(TemplateName(Template)),
+                  CTAI.CanonicalConverted)
+              .getAsOpaquePtr(),
+          TemplateLoc);
+  }
+  return Result;
 }
 
 void Sema::ActOnUndeclaredTypeTemplateName(Scope *S, TemplateTy &ParsedName,
@@ -4867,6 +4887,12 @@ ExprResult Sema::CheckVarTemplateId(
   if (!Var->getTemplateSpecializationKind())
     Var->setTemplateSpecializationKind(TSK_ImplicitInstantiation,
                                        NameInfo.getLoc());
+  // A specialization is formed (spec 12.3, on_substitution).
+  if (getLangOpts().Decorators &&
+      TokenInjection().decorators().hasSubstitutionHooks() &&
+      Var->getTemplateSpecializationKind() != TSK_ExplicitSpecialization)
+    TokenInjection().decorators().specializationFormed(
+        Template, Var, QualType(), Var->getCanonicalDecl(), NameInfo.getLoc());
 
   // Build an ordinary singleton decl ref.
   return BuildDeclarationNameExpr(SS, NameInfo, Var, FoundD, TemplateArgs);

@@ -565,45 +565,6 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
   return nullptr;
 }
 
-/// Why the decorators of a declaration at \p Site in \p Context, which run
-/// on each specialization of the entity \p Entity it declares (T4-SPEC), are
-/// not implemented (the words after "decorators"), or null if they are:
-/// after the template-head of a function or variable template, or of a
-/// class template that is not a member of a templated entity; on a member
-/// of a class template (a data member, a member function, a member template
-/// decorated before its template-head). Nested classes and member class
-/// templates of a class template, and declarations in a templated function,
-/// are refused as GCC refuses them (neg-forms.C).
-static const char *perSpecializationUnsupported(
-    const TokenInjectionParser::DecoratorSite Site, const DeclContext *Context,
-    const Decl *Entity) {
-  if (const auto *FD = dyn_cast<FunctionDecl>(Entity))
-    if (const FunctionTemplateDecl *FT = FD->getDescribedFunctionTemplate())
-      Entity = FT;
-  if (const auto *VD = dyn_cast<VarDecl>(Entity))
-    if (const VarTemplateDecl *VT = VD->getDescribedVarTemplate())
-      Entity = VT;
-  const auto *RD = dyn_cast<CXXRecordDecl>(Context);
-  bool ClassTemplateMember = RD && RD->isDependentContext() &&
-                             !RD->isLambda() && !RD->getParentFunctionOrMethod();
-  const char *Member = "on this member of a class template";
-  const char *Templated = "in a templated entity";
-  if (Site == TokenInjectionParser::DecoratorSite::AfterTemplateHead) {
-    if (isa<FunctionTemplateDecl, VarTemplateDecl>(Entity) ||
-        (isa<ClassTemplateDecl>(Entity) &&
-         !Entity->getDeclContext()->isDependentContext()))
-      return nullptr;
-    return ClassTemplateMember ? Member : Templated;
-  }
-  if (!ClassTemplateMember)
-    return Templated;
-  if (const auto *FD = dyn_cast<FunctionDecl>(Entity))
-    return FD->getFriendObjectKind() == Decl::FOK_None ? nullptr : Member;
-  if (isa<FieldDecl, VarDecl, FunctionTemplateDecl, VarTemplateDecl>(Entity))
-    return nullptr;
-  return Member;
-}
-
 void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
                                                 Decl *Entity,
                                                 bool RecordTokens,
@@ -644,16 +605,16 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
       SemaDecorator::RunContext Ctx;
       SD.applyOperations(Owner, Ctx, D.PreOps);
     }
-    if (D.Decorators.empty())
-      return;
-    if (const char *Why =
-            perSpecializationUnsupported(D.Site, D.Context, Entity))
-      P.Diag(D.AtLoc, diag::err_ti_decorator_unsupported) << Why;
     return;
   }
   SemaDecorator::RunContext Ctx;
   Ctx.InitializerPending = InitializerPending;
   SD.run(Owner, Ctx, D.Replacing.get(), D.PreOps);
+}
+
+size_t TokenInjectionParser::replacementDeclarationEnd(ArrayRef<Token> Toks,
+                                                      size_t &Begin) {
+  return firstDeclarationEnd(Toks, Begin);
 }
 
 void TokenInjectionParser::parseReplacement(
@@ -1175,9 +1136,6 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
                      /*PerSpecialization=*/true,
                      Took->Site == DecoratorSite::AfterTemplateHead))
         return;
-      if (const char *Why = perSpecializationUnsupported(
-              Took->Site, Took->Context, TagDecl))
-        P.Diag(Took->AtLoc, diag::err_ti_decorator_unsupported) << Why;
       return;
     }
     if (!Took->Decorators.empty() &&

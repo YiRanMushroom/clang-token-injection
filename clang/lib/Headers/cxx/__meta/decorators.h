@@ -39,6 +39,7 @@ enum class decorator_action : int {
   on_class_completing = 6,
   on_definition = 7,
   on_derived = 8,
+  on_substitution = 9,
   replace = 10,
   discard = 11,
   then = 12
@@ -110,6 +111,13 @@ consteval decorator_result on_class_completing(info __metafn) {
 /// The metafunction runs on the final entity when it gets its definition.
 consteval decorator_result on_definition(info __metafn) {
   return decorator_result{decorator_action::on_definition, {}, __metafn, {}};
+}
+
+/// For a template: the metafunction runs with a reflection of each
+/// specialization when it is formed for the first time (named, or produced
+/// by substitution), before and without its instantiation (spec 12.3).
+consteval decorator_result on_substitution(info __metafn) {
+  return decorator_result{decorator_action::on_substitution, {}, __metafn, {}};
 }
 
 /// For a class: every class defined afterwards that has it as a base runs

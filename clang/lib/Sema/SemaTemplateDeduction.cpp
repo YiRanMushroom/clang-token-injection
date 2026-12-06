@@ -40,6 +40,8 @@
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaDecorator.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/APInt.h"
@@ -4065,6 +4067,16 @@ TemplateDeductionResult Sema::FinishTemplateArgumentDeduction(
       SubstDecl(FD, Owner, SubstArgs));
   if (!Specialization || Specialization->isInvalidDecl())
     return TemplateDeductionResult::SubstitutionFailure;
+
+  // A specialization is formed, also only to try it (spec 12.3,
+  // on_substitution).
+  if (getLangOpts().Decorators &&
+      TokenInjection().decorators().hasSubstitutionHooks() &&
+      Specialization->getTemplateSpecializationKind() !=
+          TSK_ExplicitSpecialization)
+    TokenInjection().decorators().specializationFormed(
+        FunctionTemplate, Specialization, QualType(),
+        Specialization->getCanonicalDecl(), Info.getLocation());
 
   assert(isSameDeclaration(Specialization->getPrimaryTemplate(),
                            FunctionTemplate));
