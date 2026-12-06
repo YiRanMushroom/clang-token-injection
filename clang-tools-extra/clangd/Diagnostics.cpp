@@ -756,7 +756,9 @@ void StoreDiags::HandleDiagnostic(DiagnosticsEngine::Level DiagLevel,
       D.Range = *DRange;
     else
       D.Severity = DiagnosticsEngine::Ignored;
-    auto FID = SM.getFileID(Info.getLocation());
+    // The file of the location the range is taken from (diagnosticRange): a
+    // location in a macro expansion has no file of its own.
+    auto FID = SM.getFileID(SM.getFileLoc(Info.getLocation()));
     if (const auto FE = SM.getFileEntryRefForID(FID)) {
       D.File = FE->getName().str();
       D.AbsFile = getCanonicalPath(*FE, SM.getFileManager());
