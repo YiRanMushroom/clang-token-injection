@@ -21,6 +21,8 @@
 #include "clang/Lex/PreprocessorOptions.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Object/COFF.h"
+#include "llvm/Object/COFFImportFile.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/IOSandbox.h"
 #include "llvm/Support/MD5.h"
@@ -314,6 +316,7 @@ NativeBuildCache::NativeBuildCache(DiagnosticsEngine &Diags, Settings Set)
     llvm::sys::path::append(R, "gtl-native");
   }
   llvm::sys::fs::make_absolute(R);
+  llvm::sys::path::native(R);
   Root = std::string(R);
 
   // The driver is this compiler's own executable (the -cc1 tool is the
@@ -657,6 +660,89 @@ std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
   llvm::sys::fs::remove(TmpLib);
   llvm::sys::fs::remove(Lock);
   return Ok ? Lib : "";
+}
+
+std::string NativeBuildCache::importLibrary(SourceLocation Loc,
+                                            StringRef Dll) {
+  // Content-addressed: a rebuilt DLL gets a new import library.
+  std::string Hash = contentHash(Dll);
+  auto Fail = [&](const Twine &Why) {
+    Diags.Report(Loc, diag::err_native_implib) << Dll << Why.str();
+    return std::string();
+  };
+  if (Hash.empty())
+    return Fail("the file cannot be read");
+  llvm::sys::fs::create_directories(join(Root, "implib"));
+  std::string Path = join(Root, "implib", Hash + ".dll.a");
+  if (llvm::sys::fs::exists(Path))
+    return Path;
+
+  auto Bin = llvm::object::createBinary(Dll);
+  if (!Bin)
+    return Fail(llvm::toString(Bin.takeError()));
+  auto *Obj = dyn_cast<llvm::object::COFFObjectFile>(Bin->getBinary());
+  if (!Obj || !Obj->getDOSHeader())
+    return Fail("it is not a DLL");
+  std::vector<llvm::object::COFFShortExport> Exports;
+  for (const llvm::object::ExportDirectoryEntryRef &E :
+       Obj->export_directories()) {
+    StringRef Name;
+    uint32_t RVA = 0;
+    bool Forwarder = false;
+    if (llvm::Error Err = E.getSymbolName(Name))
+      return Fail(llvm::toString(std::move(Err)));
+    if (llvm::Error Err = E.isForwarder(Forwarder))
+      return Fail(llvm::toString(std::move(Err)));
+    if (Name.empty())
+      continue;
+    llvm::object::COFFShortExport X;
+    X.Name = Name.str();
+    // A data export: it is not in a section of code.
+    if (!Forwarder && !E.getExportRVA(RVA)) {
+      X.Data = true;
+      for (const llvm::object::SectionRef &Sec : Obj->sections()) {
+        const llvm::object::coff_section *CS = Obj->getCOFFSection(Sec);
+        if (RVA >= CS->VirtualAddress &&
+            RVA < CS->VirtualAddress + CS->VirtualSize) {
+          X.Data = !(CS->Characteristics & (llvm::COFF::IMAGE_SCN_CNT_CODE |
+                                            llvm::COFF::IMAGE_SCN_MEM_EXECUTE));
+          break;
+        }
+      }
+    }
+    Exports.push_back(std::move(X));
+  }
+  std::string Tmp = join(
+      Root, "tmp",
+      Hash + "." + std::to_string(llvm::sys::Process::getProcessId()) +
+          ".dll.a");
+  llvm::sys::fs::create_directories(join(Root, "tmp"));
+  // The DLL is imported by its file name: the loader takes the one already
+  // loaded (-fnative-macro-lib= libraries are loaded first).
+  if (llvm::Error Err = llvm::object::writeImportLibrary(
+          llvm::sys::path::filename(Dll), Tmp, Exports,
+          static_cast<llvm::COFF::MachineTypes>(Obj->getMachine()),
+          /*MinGW=*/true))
+    return Fail(llvm::toString(std::move(Err)));
+  if (!moveIntoPlace(Tmp, Path)) {
+    llvm::sys::fs::remove(Tmp);
+    return Fail("cannot store it in the cache");
+  }
+  return Path;
+}
+
+std::string NativeBuildCache::linkOptionsFor(SourceLocation Loc,
+                                             StringRef Lib) {
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+  SmallString<256> P(Lib);
+  llvm::sys::fs::make_absolute(P);
+  llvm::sys::path::native(P);
+  if (isWindowsHost()) {
+    std::string Imp = importLibrary(Loc, P);
+    return Imp.empty() ? "" : " \"" + Imp + "\"";
+  }
+  return " \"" + std::string(P) + "\" \"-Wl,-rpath," +
+         std::string(llvm::sys::path::parent_path(P)) + "\"";
 }
 
 std::string NativeBuildCache::buildSourceLibrary(SourceLocation Loc,

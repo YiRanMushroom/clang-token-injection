@@ -3,15 +3,15 @@
 // value is sent like a function argument (its type must cross). A name
 // argument works on function templates on either side.
 
-// REQUIRES: system-linux, cxx-stdlib
+// REQUIRES: cxx-stdlib, plugins
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   --precompile tm.cppm -o tm.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fPIC -c tm.pcm -o tm.o
-// RUN: %clang %{cxx-stdlib} -shared tm.o -o libtm.so
+// RUN: %clang %{cxx-stdlib} -shared tm.o -o libtm%pluginext
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
-// RUN:   -fnative-module-file=tm.pcm -fnative-macro-lib=./libtm.so \
+// RUN:   -fnative-module-file=tm.pcm -fnative-macro-lib=./libtm%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
 
 //--- tm.cppm

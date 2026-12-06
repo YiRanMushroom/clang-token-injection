@@ -57,7 +57,7 @@ Programs linked against the shared libc++ need `libc++.dll` and `libunwind.dll` 
 `<meta>` is Clang's own header (`lib\clang\<version>\include\cxx`). It works on top of the
 packaged libc++.
 
-`clang\utils\token-injection\win\smoke-win.ps1` runs a small set of the lit tests (listed in
+`clang\utils\token-injection\win\smoke-win.ps1` runs a small set of the lit tests (native calls included) (listed in
 `smoke-tests.txt`), using an unpacked package:
 
     powershell -File smoke-win.ps1 -Prefix <unpacked package> -Tests <copy of clang\test>
