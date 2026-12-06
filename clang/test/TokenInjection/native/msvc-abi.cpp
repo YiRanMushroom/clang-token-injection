@@ -112,3 +112,5 @@ static_assert(handled(1) == -1); // expected-error {{not an integral constant ex
 
 static_assert(chk::derived(1) == 0); // expected-error {{not an integral constant expression}} \
   // expected-error {{an exception that cannot cross left the native function 'chk::derived'}}
+
+// expected-note@*:* 0+ {{}}
