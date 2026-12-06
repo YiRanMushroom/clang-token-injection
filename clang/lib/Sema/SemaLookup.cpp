@@ -2561,7 +2561,7 @@ bool Sema::LookupQualifiedName(LookupResult &R, DeclContext *LookupCtx,
   // template instantiation time (at which point all bases will be available)
   // or we have to fail.
   if (!InUnqualifiedLookup && LookupRec->isDependentContext() &&
-      LookupRec->hasAnyDependentBases()) {
+      TokenInjection().hasUnknownMembers(LookupRec)) {
     R.setNotFoundInCurrentInstantiation();
     return false;
   }

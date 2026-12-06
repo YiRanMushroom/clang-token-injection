@@ -346,6 +346,126 @@ template <class Cursor> static void scanDeclaration(Cursor &C) {
   }
 }
 
+bool TokenInjectionParser::waitRestOfClass(AccessSpecifier AS) {
+  if (!SpliceSitesActive || P.Tok.isOneOf(tok::r_brace, tok::eof))
+    return false;
+  auto *RD = dyn_cast<CXXRecordDecl>(P.Actions.CurContext);
+  if (!RD || !RD->isDependentContext() ||
+      P.Actions.TokenInjection().isParsingTemplateCode())
+    return false;
+  /// The member-declaration from the current token on, looked at ahead:
+  /// whether it contains a macro call ('name !', not in a macro declaration
+  /// 'consteval name !') or a '(consteval {' block, outside of token
+  /// sequence literals.
+  struct LookAheadCursor {
+    Parser &P;
+    unsigned N = 0;
+    Token Last[2];
+    unsigned Taken = 0;
+    unsigned InLiteral = 0;
+    bool Found = false;
+    const Token &tok() const { return P.GetLookAheadToken(N); }
+    const Token &next() const { return P.GetLookAheadToken(N + 1); }
+    void take() {
+      Token T = tok();
+      if (InLiteral) {
+        if (T.is(tok::l_brace))
+          ++InLiteral;
+        else if (T.is(tok::r_brace))
+          --InLiteral;
+      } else if (T.is(tok::caretcaret) && next().is(tok::l_brace)) {
+        // '^^{': the '{' opens the literal.
+        InLiteral = 0;
+        Last[1] = Last[0];
+        Last[0] = T;
+        ++Taken;
+        ++N;
+        InLiteral = 1;
+        Token Brace = tok();
+        Last[1] = Last[0];
+        Last[0] = Brace;
+        ++Taken;
+        ++N;
+        return;
+      } else if (T.is(tok::l_paren) && next().is(tok::kw_consteval) &&
+                 P.GetLookAheadToken(N + 2).is(tok::l_brace)) {
+        Found = true;
+      } else if (T.is(tok::identifier) && next().is(tok::exclaim) &&
+                 !(Taken && Last[0].is(tok::kw_consteval))) {
+        Found = true;
+      }
+      Last[1] = Last[0];
+      Last[0] = T;
+      ++Taken;
+      ++N;
+    }
+    const Token *taken(unsigned K) const {
+      return K < Taken && K < 2 ? &Last[K] : nullptr;
+    }
+  };
+  LookAheadCursor C{P};
+  // An access-specifier is not a member-declaration.
+  if (P.Tok.isOneOf(tok::kw_public, tok::kw_protected, tok::kw_private) &&
+      P.NextToken().is(tok::colon))
+    return false;
+  scanDeclaration(C);
+  if (!C.Found)
+    return false;
+  SourceLocation Start = P.Tok.getLocation();
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  SmallVector<Token, 64> Toks;
+  auto Make = [&](tok::TokenKind K, const char *Ident = nullptr) {
+    Token T;
+    T.startToken();
+    T.setKind(K);
+    T.setLocation(Start);
+    if (Ident)
+      T.setIdentifierInfo(P.PP.getIdentifierInfo(Ident));
+    return T;
+  };
+  // The access in effect where the waiting tokens begin.
+  switch (AS) {
+  case AS_public:
+    Toks.push_back(Make(tok::kw_public, "public"));
+    break;
+  case AS_protected:
+    Toks.push_back(Make(tok::kw_protected, "protected"));
+    break;
+  default:
+    Toks.push_back(Make(tok::kw_private, "private"));
+    break;
+  }
+  Toks.push_back(Make(tok::colon));
+  CachedTokens Body;
+  P.ConsumeAndStoreUntil(tok::r_brace, Body, /*StopAtSemi=*/false,
+                         /*ConsumeFinalToken=*/false);
+  Toks.append(Body.begin(), Body.end());
+  SourceLocation End = Body.empty() ? Start : Body.back().getLocation();
+  ExprResult Lit;
+  {
+    // It is an operand in the consteval block.
+    EnterExpressionEvaluationContext Immediate(
+        P.Actions, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
+    Lit = P.Actions.TokenInjection().ActOnTokenSequenceLiteral(
+        Start, SourceRange(Start, End), Toks, /*Pieces=*/{});
+  }
+  if (!Lit.isUsable())
+    return false;
+  P.Actions.TokenInjection().noteWaitingMembers(RD);
+  Token LitTok = Make(tok::annot_primary_expr);
+  LitTok.setAnnotationEndLoc(End);
+  Parser::setExprAnnotation(LitTok, Lit);
+  SmallVector<Token, 16> Block = {
+      Make(tok::kw_consteval, "consteval"), Make(tok::l_brace),
+      Make(tok::coloncolon), Make(tok::identifier, "std"),
+      Make(tok::coloncolon), Make(tok::identifier, "meta"),
+      Make(tok::coloncolon), Make(tok::identifier, "queue_injection"),
+      Make(tok::l_paren), LitTok, Make(tok::r_paren), Make(tok::semi),
+      Make(tok::r_brace), P.Tok};
+  spliceTokens(Begin, Block);
+  return true;
+}
+
 void TokenInjectionParser::collectDeclarationTokens(SmallVectorImpl<Token> &Out) {
   /// The parser's tokens, taken into \p Out as they are consumed.
   struct ParserCursor {
