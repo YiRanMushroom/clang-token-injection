@@ -1854,6 +1854,12 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
       T.consumeOpen();
       Loc = T.getOpenLocation();
       SourceLocation IndexBegin = Tok.getLocation();
+      // Spec 3.6: an operator macro operator[] with '...' takes the tokens.
+      if (TokenInjection && LHS.isUsable())
+        if (std::optional<ExprResult> Raw =
+                TokenInjection->parseRawBracketOperator(OO_Subscript, Loc,
+                                                        IndexBegin, LHS.get()))
+          return *Raw;
       ExprResult Length, Stride;
       SourceLocation ColonLocFirst, ColonLocSecond;
       ExprVector ArgExprs;
@@ -2015,6 +2021,12 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
         Loc = PT.getOpenLocation();
       }
       SourceLocation ArgsBegin = Tok.getLocation();
+      // Spec 3.6: an operator macro operator() with '...' takes the tokens.
+      if (TokenInjection && OpKind == tok::l_paren && LHS.isUsable())
+        if (std::optional<ExprResult> Raw =
+                TokenInjection->parseRawBracketOperator(OO_Call, Loc, ArgsBegin,
+                                                        LHS.get()))
+          return *Raw;
 
       ExprVector ArgExprs;
       auto RunSignatureHelp = [&]() -> QualType {

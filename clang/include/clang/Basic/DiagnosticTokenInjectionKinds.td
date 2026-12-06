@@ -330,6 +330,8 @@ def err_ti_macro_decl_bad_impl : Error<
 def err_ti_macro_decl_in_block : Error<
   "an %select{expression|operator}0 macro is declared at namespace or class "
   "scope">;
+def err_ti_operator_macro_arrow : Error<
+  "an operator macro cannot be %0">;
 def err_ti_macro_expr_use : Error<
   "%0 is an %select{expression macro: write '%1!(...)'|operator macro: it is "
   "used by its operator}2">;

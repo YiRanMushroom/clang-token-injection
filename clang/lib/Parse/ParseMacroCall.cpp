@@ -1107,6 +1107,31 @@ TokenInjectionParser::leftOperandStart(const ExprResult &LHS) const {
   return LastCastStart;
 }
 
+std::optional<ExprResult> TokenInjectionParser::parseRawBracketOperator(
+    OverloadedOperatorKind Op, SourceLocation OpLoc, SourceLocation ArgsBegin,
+    Expr *Object) {
+  if (!ReceiverSitesActive)
+    return std::nullopt;
+  FunctionDecl *Macro =
+      P.Actions.TokenInjection().selectRawBracketMacro(Op, OpLoc, Object);
+  if (!Macro)
+    return std::nullopt;
+  tok::TokenKind Close = Op == OO_Subscript ? tok::r_square : tok::r_paren;
+  CachedTokens Inside;
+  P.ConsumeAndStoreUntil(Close, Inside, /*StopAtSemi=*/false,
+                         /*ConsumeFinalToken=*/false);
+  if (P.Tok.isNot(Close)) {
+    P.Diag(P.Tok, diag::err_expected) << Close;
+    return ExprResult(ExprError());
+  }
+  OperatorSite Site{OperatorForm::Bracket, OpLoc, Object->getBeginLoc(),
+                    ArgsBegin, std::nullopt, Object, nullptr};
+  Site.Selected = Macro;
+  ExprResult Result;
+  buildOperator(Site, [] { return ExprError(); }, Result);
+  return Result;
+}
+
 bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
                                          llvm::function_ref<ExprResult()> Build,
                                          ExprResult &Result) {
@@ -1114,8 +1139,8 @@ bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
     Result = Build();
     return false;
   }
-  FunctionDecl *Macro;
-  {
+  FunctionDecl *Macro = Site.Selected;
+  if (!Macro) {
     SemaTokenInjection::OperatorMacroScope Scope(P.Actions.TokenInjection(),
                                                  Site.OpLoc);
     Result = Build();

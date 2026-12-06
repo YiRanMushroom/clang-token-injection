@@ -211,7 +211,20 @@ public:
     /// are none, or several, as for a call).
     Expr *ReceiverExpr = nullptr;
     Expr *ArgsExpr = nullptr;
+    /// The macro, if it was selected before (selectRawBracketMacro).
+    FunctionDecl *Selected = nullptr;
   };
+
+  /// Spec 3.6, at the opening bracket of a[...] or a(...) (\p Op, at
+  /// \p OpLoc; the tokens between the brackets begin at \p ArgsBegin) after
+  /// the object \p Object: if an operator macro declared with '...'
+  /// accepts the object, the tokens up to the closing bracket are its
+  /// operands as written, and the expansion is the result. std::nullopt
+  /// otherwise (nothing consumed).
+  std::optional<ExprResult> parseRawBracketOperator(OverloadedOperatorKind Op,
+                                                    SourceLocation OpLoc,
+                                                    SourceLocation ArgsBegin,
+                                                    Expr *Object);
 
   /// For ParseRHSOfBinaryExpression: the start of the left operand \p LHS,
   /// the cast-expression parsed last, if it is known (-fproc-macro).
