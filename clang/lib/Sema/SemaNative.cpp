@@ -567,8 +567,14 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
     std::string Err;
     if (isolated()) {
       uint32_t Handle;
-      if (Helper->load(P, Handle, Err))
+      NativeHelper::Failure F;
+      if (Helper->load(P, Handle, F))
         continue;
+      // Named as given, as when loaded in this process.
+      if (F.Kind == NativeHelper::Failure::Load && F.Library == P.str())
+        F.Library = L;
+      diagnoseHelperFailure(F, "", Loc);
+      return false;
     } else if (llvm::sys::DynamicLibrary::getPermanentLibrary(P.c_str(), &Err)
                    .isValid()) {
       continue;
@@ -694,8 +700,9 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
   if (isolated()) {
     Entry E;
     uint32_t Handle;
-    if (!Helper->load(Lib, Handle, Err)) {
-      S.Diag(Loc, diag::err_native_load) << Lib << Err;
+    NativeHelper::Failure F;
+    if (!Helper->load(Lib, Handle, F)) {
+      diagnoseHelperFailure(F, Name, Loc);
       return {};
     }
     E.Handle = Handle;
@@ -737,6 +744,24 @@ static std::string quoteBytes(StringRef S) {
   return R + "\"";
 }
 
+void SemaNative::diagnoseHelperFailure(const NativeHelper::Failure &F,
+                                       StringRef Name, SourceLocation Loc) {
+  switch (F.Kind) {
+  case NativeHelper::Failure::Load:
+    S.Diag(Loc, diag::err_native_load) << F.Library << F.Message;
+    return;
+  case NativeHelper::Failure::Crashed:
+    S.Diag(Loc, diag::err_native_helper) << 0 << Name;
+    return;
+  case NativeHelper::Failure::Interrupted:
+    S.Diag(Loc, diag::err_native_helper) << 2 << Name;
+    return;
+  case NativeHelper::Failure::Other:
+    S.Diag(Loc, diag::err_native_helper) << 1 << F.Message;
+    return;
+  }
+}
+
 bool SemaNative::isolated() const {
   return S.getPreprocessor().getPreprocessorOpts().NativeCalls == "isolated" &&
          Helper;
@@ -753,15 +778,22 @@ void SemaNative::diagnoseNotRun() {
 bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
                       SourceLocation Loc) {
   // -fnative-calls=: "none" runs no call, nor does "isolated" without the
-  // helper (clang-native-helper next to this program). The evaluation fails
-  // (note_ti_native_call_failed, by which tools leave out what depends on
-  // it); one information note says why. "isolated" runs the calls in the
-  // helper.
-  StringRef Mode = S.getPreprocessor().getPreprocessorOpts().NativeCalls;
+  // helper (clang-native-helper next to this program) when that is optional
+  // (clangd's default). The evaluation fails (note_ti_native_call_failed, by
+  // which tools leave out what depends on it); one information note says
+  // why. "isolated" runs the calls in the helper; without it, an error.
+  const PreprocessorOptions &Opts = S.getPreprocessor().getPreprocessorOpts();
+  StringRef Mode = Opts.NativeCalls;
   if (Mode == "isolated" && !Helper) {
     std::string Program = NativeHelper::find();
-    if (!Program.empty())
+    if (!Program.empty()) {
       Helper = std::make_unique<NativeHelper>(Program);
+    } else if (!Opts.NativeHelperOptional) {
+      if (!HelperMissing)
+        S.Diag(Loc, diag::err_native_helper_missing) << NativeHelper::path();
+      HelperMissing = true;
+      return false;
+    }
   }
   if (Mode == "none" || (Mode == "isolated" && !Helper)) {
     if (NotRunLoc.isInvalid())
@@ -800,15 +832,17 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
       S.Diag(Loc, diag::err_native_module_name) << F;
       return false;
     }
-    // The content of the module file is part of the cache key.
-    std::string Hash;
-    {
+    // The content of the module file is part of the cache key: read once
+    // in a translation unit.
+    auto [It, New] = ModuleFileHashes.try_emplace(F);
+    if (New) {
       auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
       if (auto Buf = llvm::MemoryBuffer::getFile(F, /*IsText=*/false,
                                                  /*RequiresNullTerminator=*/
                                                  false))
-        Hash = md5Hex((*Buf)->getBuffer());
+        It->second = md5Hex((*Buf)->getBuffer());
     }
+    const std::string &Hash = It->second;
     Text += "// module file " + F + " " + Hash + "\n";
     Imports += "import " + PPOpts.NativeModuleNames[I] + ";\n";
   }
@@ -949,13 +983,9 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
     return false;
   int Status = 0;
   if (E.Handle) {
-    std::string Err;
-    bool Crashed = false;
-    if (!Helper->call(*E.Handle, In, Status, Out, Err, Crashed)) {
-      if (Crashed)
-        S.Diag(Loc, diag::err_native_helper) << 0 << Name;
-      else
-        S.Diag(Loc, diag::err_native_helper) << 1 << Err;
+    NativeHelper::Failure F;
+    if (!Helper->call(*E.Handle, In, Status, Out, F)) {
+      diagnoseHelperFailure(F, Name, Loc);
       return false;
     }
   } else {

@@ -23,6 +23,7 @@
 #include "clang/AST/Type.h"
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/SourceLocation.h"
+#include "clang/Sema/NativeHelper.h"
 #include "clang/Sema/Ownership.h"
 #include "llvm/ADT/StringMap.h"
 #include <memory>
@@ -30,7 +31,6 @@
 #include <string>
 
 namespace clang {
-class NativeHelper;
 
 class CallExpr;
 class Decl;
@@ -82,6 +82,10 @@ private:
   };
   /// -fnative-calls=isolated: calls run in clang-native-helper.
   bool isolated() const;
+  /// The error for a failed request to the helper (\p Name: the native
+  /// function called).
+  void diagnoseHelperFailure(const NativeHelper::Failure &F, StringRef Name,
+                             SourceLocation Loc);
 
   ExprResult buildBody(CallExpr *Call);
   /// The name a type is known under, as a string literal.
@@ -109,6 +113,10 @@ private:
   Sema &S;
   std::unique_ptr<NativeBuildCache> Cache;
   std::unique_ptr<NativeHelper> Helper;
+  /// The MD5 of each native module file (part of the cache key).
+  llvm::StringMap<std::string> ModuleFileHashes;
+  /// err_native_helper_missing was given (once).
+  bool HelperMissing = false;
   enum class LibState { NotLoaded, Loaded, Failed } Libs = LibState::NotLoaded;
   /// The entry of each generated translation unit loaded (by its text).
   llvm::StringMap<Entry> Entries;
