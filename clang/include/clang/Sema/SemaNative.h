@@ -60,6 +60,11 @@ private:
                           unsigned long long *);
 
   ExprResult buildBody(CallExpr *Call);
+  /// The name a type is known under, as a string literal.
+  ExprResult typeName(CallExpr *Call);
+  /// std::meta::__native_types<T...>{} for the types T that cross: those of
+  /// the complete specializations of std::meta::wire.
+  ExprResult crossingTypes(CallExpr *Call);
   ExprResult findImplementation(CallExpr *Call, bool IsSpecialization);
   std::string printType(QualType T) const;
   bool loadLibraries(SourceLocation Loc);
