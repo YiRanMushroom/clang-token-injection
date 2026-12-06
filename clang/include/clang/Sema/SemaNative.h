@@ -50,6 +50,15 @@ public:
   bool call(const FunctionDecl *FD, StringRef In, std::string &Out,
             SourceLocation Loc);
 
+  /// -fnative-calls=none or isolated: at the end of the translation unit, the
+  /// note that calls are not run, at the first one, if there was one.
+  void diagnoseNotRun();
+
+private:
+  SourceLocation NotRunLoc;
+
+public:
+
   /// A call of __builtin_ti_native_ref: what replaces it.
   ExprResult checkRef(CallExpr *Call);
 

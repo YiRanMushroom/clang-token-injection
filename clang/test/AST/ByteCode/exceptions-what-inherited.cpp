@@ -37,9 +37,9 @@ constexpr int g() {
 }
 
 #ifndef CODEGEN
-static_assert(f() == 0); // expected-error {{not an integral constant expression}}
+static_assert(f() == 0); // expected-error {{not an integral constant expression}} expected-note {{in call to 'f(}}
 // expected-note@#throwf {{uncaught exception of type 'format_error': 'bad format'}}
-static_assert(g() == 0); // expected-error {{not an integral constant expression}}
+static_assert(g() == 0); // expected-error {{not an integral constant expression}} expected-note {{in call to 'g(}}
 // expected-note@#throwg {{uncaught exception of type 'derived_plain': 'plain'}}
 #else
 // CHECK-LABEL: define {{.*}} @_Z3usev(

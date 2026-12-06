@@ -84,6 +84,9 @@ public:
 
   /// Native compile-time code (SemaNative.h), created on first use.
   SemaNative &native();
+  /// At the end of the translation unit: the note that native calls were not
+  /// run (-fnative-calls=none or isolated), if one was not.
+  void diagnoseNativeCallsNotRun();
 
   /// Checks a call of a token injection builtin (including the test-only
   /// ones); called from Sema::CheckBuiltinFunctionCall after the checks of

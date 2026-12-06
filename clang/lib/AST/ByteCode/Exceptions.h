@@ -10,7 +10,9 @@
 #define LLVM_CLANG_AST_INTERP_EXCEPTIONS_H
 
 #include "PrimType.h"
+#include "clang/Basic/PartialDiagnostic.h"
 #include "clang/Basic/SourceLocation.h"
+#include "llvm/ADT/SmallVector.h"
 #include <memory>
 
 namespace clang {
@@ -49,6 +51,9 @@ struct ThrowValue final {
   /// The exception whose unwinding called the code that threw this one. It
   /// becomes the thrown value again when this one has been handled.
   std::unique_ptr<ThrowValue> Unwinding;
+  /// The calls through which it was thrown ("in call to ..." notes), for the
+  /// report of an exception that is not caught.
+  llvm::SmallVector<PartialDiagnosticAt, 0> CallStack;
 
   explicit ThrowValue(const Type *Ty, SourceLocation Loc, Block *B,
                       OptPrimType T)

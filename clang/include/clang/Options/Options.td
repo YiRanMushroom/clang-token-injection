@@ -4257,6 +4257,12 @@ def fnative_module_file_EQ : Joined<["-"], "fnative-module-file=">,
   HelpText<"A compiled module file of the native compile-time code (may be "
            "given several times)">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeModuleFiles">>;
+def fnative_calls_EQ : Joined<["-"], "fnative-calls=">, Group<f_Group>,
+  MetaVarName<"<mode>">, Values<"in-process,isolated,none">,
+  HelpText<"How calls of native compile-time code are run: in this process "
+           "(in-process, the default), in a separate process (isolated; for "
+           "tools such as clangd) or not at all (none)">,
+  MarshallingInfoString<PreprocessorOpts<"NativeCalls">, [{"in-process"}]>;
 def fnative_cache_path_EQ : Joined<["-"], "fnative-cache-path=">,
   Group<f_Group>, MetaVarName<"<dir>">,
   HelpText<"Where the code generated for native compile-time code is kept "

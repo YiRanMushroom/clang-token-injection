@@ -34,6 +34,9 @@ struct CommandMangler {
   std::optional<std::string> ResourceDir;
   // Root for searching for standard library (passed to -isysroot).
   std::optional<std::string> Sysroot;
+  // How calls of native compile-time code (token injection) are run in the
+  // editor: -fnative-calls= for commands that give native code.
+  std::string NativeCalls = "isolated";
   SystemIncludeExtractorFn SystemIncludeExtractor;
 
   // A command-mangler that doesn't know anything about the system.

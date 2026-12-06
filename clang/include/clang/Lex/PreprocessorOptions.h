@@ -91,6 +91,11 @@ public:
   std::vector<std::string> NativeModuleFiles;
   std::vector<std::string> NativeModuleNames;
   std::vector<std::string> NativeCompileArgs;
+  /// How native calls are run (-fnative-calls=): "in-process" (the
+  /// default), "isolated" (in a separate process; tools such as clangd) or
+  /// "none".
+  std::string NativeCalls = "in-process";
+
   /// For each module file, as read by the front end: the target triple it
   /// was built for ("" if it cannot be read) and the C runtime its code uses
   /// on Windows (-D_DLL, -D_DEBUG in its predefined macros).

@@ -1198,18 +1198,36 @@ static bool toRValue(const Context &Ctx, QualType Ty, PtrView Ptr, APValue &R) {
       return false;
     const size_t NumElems = Ptr.getNumElems();
     QualType ElemTy = AT->getElementType();
-    R = APValue(APValue::UninitArray{}, NumElems, NumElems);
-
-    bool Ok = true;
     OptPrimType ElemT = Ctx.classify(ElemTy);
-    for (unsigned I = 0; I != NumElems; ++I) {
-      APValue &Slot = R.getArrayInitializedElt(I);
-      if (ElemT) {
-        TYPE_SWITCH(*ElemT, Slot = Ptr.elem<T>(I).toAPValue(ASTCtx));
-      } else {
-        Ok &= toRValue(Ctx, ElemTy, Ptr.atIndex(I).narrow(), Slot);
-      }
+
+    // Trailing zeros of a primitive array become the array filler, as the
+    // other evaluator gives them (int a[10] = {1} is {1} with a filler).
+    // Character arrays keep every element: their value prints as a string.
+    bool UseFiller = !ElemTy->isAnyCharacterType();
+    auto IsZero = [](const APValue &V) {
+      return (V.isInt() && V.getInt().isZero()) ||
+             (V.isFloat() && V.getFloat().isPosZero());
+    };
+    if (ElemT) {
+      SmallVector<APValue, 8> Elems(NumElems);
+      for (unsigned I = 0; I != NumElems; ++I)
+        TYPE_SWITCH(*ElemT, Elems[I] = Ptr.elem<T>(I).toAPValue(ASTCtx));
+      size_t NumInits = NumElems;
+      while (UseFiller && NumInits != 0 && IsZero(Elems[NumInits - 1]))
+        --NumInits;
+      R = APValue(APValue::UninitArray{}, NumInits, NumElems);
+      for (unsigned I = 0; I != NumInits; ++I)
+        R.getArrayInitializedElt(I) = std::move(Elems[I]);
+      if (R.hasArrayFiller())
+        R.getArrayFiller() = std::move(Elems[NumInits]);
+      return true;
     }
+
+    R = APValue(APValue::UninitArray{}, NumElems, NumElems);
+    bool Ok = true;
+    for (unsigned I = 0; I != NumElems; ++I)
+      Ok &= toRValue(Ctx, ElemTy, Ptr.atIndex(I).narrow(),
+                     R.getArrayInitializedElt(I));
     return Ok;
   }
 

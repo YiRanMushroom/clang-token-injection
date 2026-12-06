@@ -36,8 +36,8 @@ template <template <class...> class C, class R>
 consteval collect!(this R&&) = collect_impl<C>;
 
 void use(std::vector<int> xs) {
-auto e1 = lambda!{ 42 };                                // no `=>`
-auto e2 = xs.map!{ v + 1 };                             // the same, from inside map's expansion
+auto e1 = lambda!{ 42 };                                // no `=>` expected-note {{in call to 'lambda(}}
+auto e2 = xs.map!{ v + 1 };                             // the same, from inside map's expansion expected-note {{in expansion of macro 'map'}} expected-note {{in call to 'lambda(}}
 auto e3 = xs.collect<int>!{};                           // int is not a template
 auto e4 = xs.collect!{};                                // C cannot be deduced
 auto e5 = xs.map<int>!{ v => v };                       // map!(this auto&&, ...) is a template: int is its receiver type
