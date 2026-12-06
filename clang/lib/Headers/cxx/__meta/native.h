@@ -435,11 +435,11 @@ consteval ::std::string __native_values(const _Vp &...__v) {
 /// 8-byte length of __tv, __tv and the serialized list of the arguments.
 template <class _Rp, class... _Pp>
 consteval _Rp __native_call(::std::string __tv, _Pp... __a) {
-  ::std::string __in;
-  __wire_put8(__in, __tv.size());
-  __in += __tv;
-  wire_data::list({__native_to<_Pp>(__a)...}).__serialize(__in);
-  const char *__p = __builtin_ti_native(2, __in.data(), __in.size());
+  ::std::string __input;
+  __wire_put8(__input, __tv.size());
+  __input += __tv;
+  wire_data::list({__native_to<_Pp>(__a)...}).__serialize(__input);
+  const char *__p = __builtin_ti_native(2, __input.data(), __input.size());
   unsigned long long __n = __wire_get8(__p, __p + 8);
   // 'v' and the value, or 'x', the name of the exception's type and its value.
   const char *__e = __p + __n;
@@ -555,16 +555,16 @@ _Rp __native_invoke(_Rp (*__f)(_Pp...), const wire_data &__args,
 }
 
 template <class _Rp, class... _Pp>
-int __native_thunk(_Rp (*__f)(_Pp...), const char *__in,
-                   unsigned long long __n, char **__out,
+int __native_thunk(_Rp (*__f)(_Pp...), const char *__input,
+                   unsigned long long __n, char **__output,
                    unsigned long long *__outn) noexcept {
   ::std::string __res;
   int __status = 0;
   try {
     wire_data __args = [&] {
       try {
-        const char *__p = __in;
-        return wire_data::__parse(__p, __in + __n);
+        const char *__p = __input;
+        return wire_data::__parse(__p, __input + __n);
       } catch (const bad_wire &__e) {
         throw __native_wire_error{__e.what()};
       }
@@ -606,7 +606,7 @@ int __native_thunk(_Rp (*__f)(_Pp...), const char *__in,
   if (!__buf)
     return 4;
   ::std::memcpy(__buf, __res.data(), __res.size());
-  *__out = __buf;
+  *__output = __buf;
   *__outn = __res.size();
   return __status;
 }

@@ -642,10 +642,10 @@ consteval strong_ordering type_order(info __t, info __u) {
 
 namespace __detail {
 
-// __templ substituted with the reflections __pre[0..__npre) followed by those
+// __templ substituted with the reflections __leading[0..__npre) followed by those
 // of the range __rg.
 template <class _Rg>
-consteval info __substitute_after(info __templ, const info *__pre,
+consteval info __substitute_after(info __templ, const info *__leading,
                                   __SIZE_TYPE__ __npre, _Rg &&__rg) {
   __SIZE_TYPE__ __n = __npre;
   for (info __r : __rg) {
@@ -654,7 +654,7 @@ consteval info __substitute_after(info __templ, const info *__pre,
   }
   __info_buffer __b{new info[__n]};
   for (__SIZE_TYPE__ __i = 0; __i != __npre; ++__i)
-    __b.__p[__i] = __pre[__i];
+    __b.__p[__i] = __leading[__i];
   __SIZE_TYPE__ __i = __npre;
   for (info __r : __rg)
     __b.__p[__i++] = __r;
@@ -705,30 +705,30 @@ consteval info unwrap_ref_decay(info __t) {
 
 template <class _Rg = initializer_list<info>>
 consteval bool is_invocable_type(info __t, _Rg &&__args) {
-  info __pre[1] = {__t};
+  info __leading[1] = {__t};
   return extract<bool>(__detail::__substitute_after(
-      ^^::std::is_invocable_v, __pre, 1, __args));
+      ^^::std::is_invocable_v, __leading, 1, __args));
 }
 
 template <class _Rg = initializer_list<info>>
 consteval bool is_invocable_r_type(info __r, info __t, _Rg &&__args) {
-  info __pre[2] = {__r, __t};
+  info __leading[2] = {__r, __t};
   return extract<bool>(__detail::__substitute_after(
-      ^^::std::is_invocable_r_v, __pre, 2, __args));
+      ^^::std::is_invocable_r_v, __leading, 2, __args));
 }
 
 template <class _Rg = initializer_list<info>>
 consteval bool is_nothrow_invocable_type(info __t, _Rg &&__args) {
-  info __pre[1] = {__t};
+  info __leading[1] = {__t};
   return extract<bool>(__detail::__substitute_after(
-      ^^::std::is_nothrow_invocable_v, __pre, 1, __args));
+      ^^::std::is_nothrow_invocable_v, __leading, 1, __args));
 }
 
 template <class _Rg = initializer_list<info>>
 consteval bool is_nothrow_invocable_r_type(info __r, info __t, _Rg &&__args) {
-  info __pre[2] = {__r, __t};
+  info __leading[2] = {__r, __t};
   return extract<bool>(__detail::__substitute_after(
-      ^^::std::is_nothrow_invocable_r_v, __pre, 2, __args));
+      ^^::std::is_nothrow_invocable_r_v, __leading, 2, __args));
 }
 
 template <class _Rg = initializer_list<info>>
@@ -745,9 +745,9 @@ consteval info common_reference(_Rg &&__args) {
 
 template <class _Rg = initializer_list<info>>
 consteval info invoke_result(info __t, _Rg &&__args) {
-  info __pre[1] = {__t};
+  info __leading[1] = {__t};
   return __detail::__type_result(__detail::__substitute_after(
-      ^^::std::invoke_result_t, __pre, 1, __args));
+      ^^::std::invoke_result_t, __leading, 1, __args));
 }
 
 #endif // __CLANG_META_HAS_INITIALIZER_LIST

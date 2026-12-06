@@ -33,6 +33,17 @@ bool clang::checkMetaNamesCall(Sema &S, unsigned BuiltinID, CallExpr *TheCall,
     // std::source_location with source_location::current(ptr). The type is
     // found (and its absence diagnosed) as for __builtin_source_location().
     Handled = true;
+    // With a library whose source_location has no __impl (the MS STL),
+    // <meta> declares std::meta::__location in its place (exception.h).
+    if (NamespaceDecl *Meta = S.lookupStdMetaNamespace())
+      for (NamedDecl *ND :
+           Meta->lookup(&S.Context.Idents.get("__location")))
+        if (auto *RD = dyn_cast<CXXRecordDecl>(ND);
+            RD && RD->isCompleteDefinition()) {
+          TheCall->setType(S.Context.getPointerType(
+              S.Context.getCanonicalTagType(RD).withConst()));
+          return false;
+        }
     ExprResult SL =
         S.ActOnSourceLocExpr(SourceLocIdentKind::SourceLocStruct,
                              TheCall->getBeginLoc(), TheCall->getEndLoc());

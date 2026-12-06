@@ -116,8 +116,7 @@ static void addAbiTag(ASTContext &C, NamedDecl *D, StringRef Tag) {
 std::string SemaTokenInjection::onAddedMemberDeclaration(
     CXXRecordDecl *Class, ArrayRef<Decl *> Decls, ArrayRef<Token> Toks) {
   ASTContext &C = getASTContext();
-  if (Toks.empty() || !C.getTargetInfo().getCXXABI().isItaniumFamily() ||
-      !isTaggedClass(Class))
+  if (Toks.empty() || !isTaggedClass(Class))
     return "";
   SmallVector<NamedDecl *, 4> Targets;
   // The class or enumeration this member-declaration defines, if any.
