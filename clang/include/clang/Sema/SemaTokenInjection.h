@@ -212,10 +212,6 @@ public:
   struct MacroExpansion {
     /// The tokens; null after a diagnostic.
     const TokenSequence *Tokens = nullptr;
-    /// A bracketless obj.name! that names a static token_sequence member of
-    /// the class of the object: the tokens replace name! only; the receiver
-    /// and its '.' or '->' stay in front of them (T2-BRACKETLESS).
-    bool KeepsReceiver = false;
     /// The consteval block the implementation ran in (3.1): what it queued
     /// comes before the tokens.
     const ConstevalBlockDecl *Block = nullptr;
@@ -301,27 +297,14 @@ public:
     None,
     /// A raw-token macro: name! is name!().
     RawMacro,
-    /// A variable of type std::meta::token_sequence (in a template, also
-    /// one of a dependent type): name! is replaced by its value, also when
-    /// a bracket follows.
-    SequenceVariable,
     /// Expression macros (among other functions): name! is name!().
     ExpressionMacro,
   };
 
   /// Classifies the name \p SS \p Name of a call name! in the scope \p S,
-  /// the name at \p NameLoc; \p Var receives the variable of a
-  /// SequenceVariable. Diagnoses nothing.
+  /// the name at \p NameLoc. Diagnoses nothing.
   MacroNameKind classifyMacroName(Scope *S, CXXScopeSpec &SS,
-                                  IdentifierInfo *Name, SourceLocation NameLoc,
-                                  VarDecl *&Var);
-
-  /// The value of the token sequence variable \p Var, named \p SS name! at
-  /// \p Site, the name at \p NameLoc; null after a diagnostic (a value that
-  /// depends on a template parameter, or one that is not constant).
-  const TokenSequence *ActOnSequenceVariable(CXXScopeSpec &SS, VarDecl *Var,
-                                             SourceLocation NameLoc,
-                                             SourceRange Site);
+                                  IdentifierInfo *Name, SourceLocation NameLoc);
 
   /// Whether \p T is std::meta::token_sequence (cv-qualified or not).
   bool isTokenSequenceType(QualType T);

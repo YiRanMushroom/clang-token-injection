@@ -355,10 +355,6 @@ def err_ti_macro_expr_dependent : Error<
 def err_ti_macro_reflected : Error<"a macro cannot be reflected">;
 def note_ti_macro_of_name : Note<
   "there is a macro %0, but macros cannot be reflected">;
-// Token sequence variables name! (T2-BRACKETLESS).
-def err_ti_seq_var_dependent : Error<
-  "'%0!': the value of %1 depends on a template parameter; expanding a token "
-  "sequence variable at instantiation is not implemented">;
 
 // The hiding marker auto new v = f(v); (T2-HIDE; the text of the GCC
 // implementation).
