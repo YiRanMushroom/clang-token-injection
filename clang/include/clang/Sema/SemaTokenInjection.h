@@ -430,9 +430,11 @@ public:
   /// Spec 3.6: the operator macro operator[] or operator() (\p Op) declared
   /// with '...' that the object \p Object selects for the operator at
   /// \p OpLoc, whose operands are the tokens between the brackets; null if
-  /// there is none.
+  /// there is none. If several are equally good, the ambiguity is diagnosed,
+  /// \p Ambiguous is set and null is returned.
   FunctionDecl *selectRawBracketMacro(OverloadedOperatorKind Op,
-                                      SourceLocation OpLoc, Expr *Object);
+                                      SourceLocation OpLoc, Expr *Object,
+                                      bool &Ambiguous);
 
   const TokenSequence *ActOnOperatorMacro(Scope *S, FunctionDecl *Macro,
                                           ArrayRef<Token> Receiver,
