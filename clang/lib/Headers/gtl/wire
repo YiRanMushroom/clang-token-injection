@@ -25,7 +25,7 @@ __implement_wire_macro(std::meta::token_sequence,
                        std::meta::token_sequence __a) {
   return ^^{ consteval {
     (void)::std::meta::wire_as(
-        \(^^_Tp), \(std::meta::str_lit(std::meta::__native_name_of(__a))));
+        ^^\(^^_Tp), \(std::meta::str_lit(std::meta::__native_name_of(__a))));
   } };
 }
 template <class _Tp>

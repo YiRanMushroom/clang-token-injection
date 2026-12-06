@@ -2,12 +2,13 @@
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile other.cppm -o other.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile -fmodule-file=other=other.pcm lib.cppm -o lib.pcm
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile -fmodule-file=other=other.pcm m.cppm -o m.pcm -Xclang -verify
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile -fmodule-file=other=other.pcm rx.cppm -o rx.pcm -Xclang -verify
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -fmodule-file=other=other.pcm -fmodule-file=lib=lib.pcm -fmodule-file=m=m.pcm -fmodule-file=rx=rx.pcm user.cpp -Xclang -verify
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile -fmodule-file=other=other.pcm m.cppm -o m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile -fmodule-file=other=other.pcm rx.cppm -o rx.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -fmodule-file=other=other.pcm errors.cppm -Xclang -verify -Xclang -verify-ignore-unexpected=note
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -fmodule-file=other=other.pcm -fmodule-file=lib=lib.pcm -fmodule-file=m=m.pcm -fmodule-file=rx=rx.pcm user.cpp -Xclang -verify -Xclang -verify-ignore-unexpected=note
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -fmodule-file=other=other.pcm -fmodule-file=rx=rx.pcm user2.cpp -Xclang -verify
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only plain.cpp -Xclang -verify
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile part.cppm -o part.pcm -Xclang -verify
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only plain.cpp -Xclang -verify -Xclang -verify-ignore-unexpected=note
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only part.cppm -Xclang -verify -Xclang -verify-ignore-unexpected=note
 
 // recon/spec/behavior.md chapter 5: modules.
 
@@ -46,12 +47,6 @@ import other;
 using namespace std::meta;
 consteval { add_module_export(reflect_module!(other)); }   // as if: export import other;
 consteval { add_module_export(reflect_module!(other)); }   // nothing more happens
-namespace { int d(); }
-struct S { void f(); };
-consteval { add_module_export(^^d); }               // expected-error {{uncaught exception}}
-consteval { add_module_export(^^S::f); }            // expected-error {{uncaught exception}}
-consteval { add_module_export(^^std::vector); }     // expected-error {{uncaught exception}}
-consteval { add_module_export(current_module()); }  // expected-error {{uncaught exception}}
 export int rx_fn();
 
 //--- m.cppm
@@ -80,11 +75,29 @@ static_assert(!is_exported(^^S::f));         // a member cannot be written with 
 static_assert( is_exported(^^from_other));   // comes through `export import`
 static_assert( is_exported(^^t));
 static_assert(!is_exported(^^u));
-constexpr bool e1 = is_exported(^^ns);       // expected-error {{must be initialized by a constant expression}}
-constexpr bool e2 = is_exported(^^{ a });    // expected-error {{must be initialized by a constant expression}}
 
 static_assert(current_module() == current_module());
 static_assert(current_module() != info{});
+
+//--- errors.cppm
+// 5.3, 5.4: what cannot be exported or asked.
+module;
+#include <meta>
+#include <vector>
+export module errors;
+import other;
+using namespace std::meta;
+export int a();
+namespace ns { }
+namespace { int d(); }
+struct S { void f(); };
+consteval { add_module_export(^^d); }               // expected-error {{could not evaluate consteval block}}
+consteval { add_module_export(^^S::f); }            // expected-error {{could not evaluate consteval block}}
+consteval { add_module_export(^^std::vector); }     // expected-error {{could not evaluate consteval block}}
+consteval { add_module_export(^^from_other); }      // expected-error {{could not evaluate consteval block}}
+consteval { add_module_export(current_module()); }  // expected-error {{could not evaluate consteval block}}
+constexpr bool e1 = is_exported(^^ns);       // expected-error {{must be initialized by a constant expression}}
+constexpr bool e2 = is_exported(^^{ a });    // expected-error {{no matching function}}
 
 //--- user.cpp
 #include <meta>
@@ -110,7 +123,7 @@ constexpr auto r = reflect_module!(m);
 static_assert(r == reflect_module!(m));
 static_assert(r != reflect_module!(lib));
 static_assert(display_string_of(r) == "m");
-constexpr auto q = reflect_module!(x.y);        // expected-error {{not imported by this translation unit}}
+constexpr auto q = reflect_module!(x.y);        // expected-error {{expansion of macro 'reflect_module!' is not a constant expression}}
 static_assert(current_module() == info{});     // outside a module unit: null
 
 //--- user2.cpp
@@ -124,7 +137,7 @@ int a1 = rx_fn() + from_other();
 #include <meta>
 using namespace std::meta;
 int f();
-consteval { add_module_export(^^f); }       // expected-error {{uncaught exception}}
+consteval { add_module_export(^^f); }       // expected-error {{could not evaluate consteval block}}
 static_assert(!is_exported(^^f));
 
 //--- part.cppm

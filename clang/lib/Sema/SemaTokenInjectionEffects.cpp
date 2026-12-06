@@ -128,6 +128,18 @@ void EffectJournal::queueInjection(InjectionSource Source, Decl *Target,
 
 SmallVector<PendingInjection, 2>
 EffectJournal::takePendingInjections(InjectionSource Source) {
+  // The evaluation has ended: what queue_meta_function queued for it is
+  // applied now (behavior.md 15.3), in the order of the calls.
+  SmallVector<PendingMetaFunction, 2> Apply;
+  llvm::erase_if(MetaFunctions, [&](const PendingMetaFunction &M) {
+    if (M.Source != Source)
+      return false;
+    Apply.push_back(M);
+    return true;
+  });
+  for (const PendingMetaFunction &M : Apply)
+    S.TokenInjection().decorators().applyMetaFunction(M.Entity, M.Fn,
+                                                      M.Site.getBegin());
   SmallVector<PendingInjection, 2> Taken;
   llvm::erase_if(Pending, [&](const PendingInjection &P) {
     if (P.Source != Source)
@@ -144,6 +156,17 @@ void EffectJournal::dropPendingInjection(uint64_t Serial) {
   llvm::erase_if(AtRuntime, [&](const std::pair<PendingInjection, bool> &E) {
     return E.first.Serial == Serial;
   });
+  llvm::erase_if(MetaFunctions, [&](const PendingMetaFunction &M) {
+    return M.Serial == Serial;
+  });
+}
+
+void EffectJournal::queueMetaFunction(InjectionSource Source, Decl *Entity,
+                                      const FunctionDecl *Fn,
+                                      SourceRange Site) {
+  uint64_t Serial = NextSerial++;
+  MetaFunctions.push_back({Source, Entity, Fn, Site, Serial});
+  record(std::make_unique<QueuedInjection>(*this, Serial));
 }
 
 void EffectJournal::queueAtRuntime(InjectionSource Source, Decl *Namespace,
@@ -391,16 +414,18 @@ EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
   Module *Cur = S.Context.getCurrentNamedModule();
   if (!Cur || !Cur->isInterfaceOrPartition())
     return ModuleExportResult::NotInterfaceUnit;
-  if (isExportedEntity(D))
-    return ModuleExportResult::Exported;
   // A namespace-scope entity attached to this module, outside an unnamed
-  // namespace (where export cannot be written either).
+  // namespace (where export cannot be written either); an entity of another
+  // module is not exportable here even if that module exports it.
   Module *Owner = D->getOwningModule();
   if (!Owner || Owner->getTopLevelModule() != Cur->getTopLevelModule() ||
+      Owner->isGlobalModule() || Owner->isPrivateModule() ||
       D->isFromASTFile() ||
       !D->getDeclContext()->getRedeclContext()->isFileContext() ||
       D->isInAnonymousNamespace())
     return ModuleExportResult::NotExportable;
+  if (isExportedEntity(D))
+    return ModuleExportResult::Exported;
   auto Entry = std::make_unique<ExportedEntity>();
   auto Export = [&](Decl *E) {
     for (Decl *R : E->redecls()) {
@@ -441,7 +466,7 @@ EffectJournal::addModuleReexport(const Module *M, SourceRange Site) {
       findImportedModule(M->getFullModuleName()) != M)
     return ModuleExportResult::NotExportable;
   for (const Module::ExportDecl &E : Cur->Exports)
-    if (E.getPointer() == M)
+    if (E.first == M)
       return ModuleExportResult::Exported;
   Cur->Exports.emplace_back(const_cast<Module *>(M), false);
   record(std::make_unique<ReexportedModule>(Cur));

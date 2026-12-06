@@ -96,6 +96,8 @@ def TITokenText : TokenInjectionBuiltin<"token_text", "char const*(...)",
 //    3 (s, d)   at_runtime(s, d): the statements s run during dynamic
 //               initialization (parsed at the end of the translation unit);
 //               d: 1 if a sequence equal to an earlier one is queued again
+//    4 (r, f)   queue_meta_function(r, f): f(r) is applied when the block
+//               ends, r counting as complete (recon/spec/behavior.md 15.3)
 //===----------------------------------------------------------------------===//
 def TIInject : TokenInjectionBuiltin<"inject", "void(...)",
                                      [NoThrow, CustomTypeChecking]>;

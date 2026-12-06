@@ -184,13 +184,9 @@ bool meta::isMetaBuiltin(const ASTContext &C, unsigned BuiltinID) {
 }
 
 bool meta::throwsMetaException(const ASTContext &C, unsigned BuiltinID) {
-  switch (BuiltinID) {
-  case Builtin::BI__builtin_ti_token_reflection:
-  case Builtin::BI__builtin_ti_token_reflection_query:
-    return true;
-  default:
-    return C.BuiltinInfo.isReflectionMetafunctionBuiltin(BuiltinID);
-  }
+  // Every metafunction builtin evaluates with setThrowFailures() when
+  // exceptions are enabled, so every one may throw.
+  return isMetaBuiltin(C, BuiltinID);
 }
 
 bool meta::evaluate(unsigned BuiltinID, MetaContext &Ctx,

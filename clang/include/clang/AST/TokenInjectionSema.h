@@ -93,6 +93,13 @@ public:
   /// equal to it was queued before. The entry is dropped if the evaluation
   /// fails, and if \p Source (the block or decorated declaration that
   /// queued it) is a member of a class that is then replaced.
+  /// queue_meta_function (recon/spec/behavior.md 15.3): when the evaluation
+  /// \p Source ends, the metafunction \p Fn is applied to the entity
+  /// declared by \p Entity, which counts as complete. The entry is dropped
+  /// if the evaluation fails.
+  virtual void queueMetaFunction(InjectionSource Source, Decl *Entity,
+                                 const FunctionDecl *Fn, SourceRange Site) = 0;
+
   virtual void queueAtRuntime(InjectionSource Source, Decl *Namespace,
                               const TokenSequence *Seq, SourceRange Site,
                               bool AllowDuplicates) = 0;

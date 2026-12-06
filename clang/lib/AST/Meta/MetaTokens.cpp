@@ -806,11 +806,42 @@ static Decl *getAtRuntimeNamespace(InjectionSource Source) {
       D->getDeclContext()->getEnclosingNamespaceContext()));
 }
 
+/// 4 (r, f): queue_meta_function (behavior.md 15.3): f(r) is applied when
+/// the consteval block (or decorator run) ends.
+static bool evaluateQueueMetaFunction(MetaContext &Ctx,
+                                      ArrayRef<MetaArg> Args) {
+  ReflectionValue R = Args[1].getReflection(), F = Args[2].getReflection();
+  const Decl *Entity = R.getDecl();
+  if (!Entity || R.isNamespace())
+    return failExpectedReflection(Ctx, "an entity that can be decorated", R);
+  const FunctionDecl *Fn = nullptr;
+  if (F.isDeclaration())
+    Fn = dyn_cast<FunctionDecl>(F.castAsDeclaration());
+  if (!Fn)
+    return failExpectedReflection(Ctx, "a function", F);
+  TokenInjectionSema *TIS = Ctx.getEffectsHost();
+  if (!TIS) {
+    if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
+      return Ctx.failUnsupported();
+    return false;
+  }
+  InjectionSource Source = Ctx.getSemaProxy()->getInjectionSource();
+  if (!Source) {
+    Ctx.failHard(diag::note_ti_inject_outside_block) << "queue_meta_function";
+    return false;
+  }
+  TIS->queueMetaFunction(Source, const_cast<Decl *>(Entity), Fn,
+                         Ctx.getMetafunctionCallRange());
+  return true;
+}
+
 /// 0 (s) and 1 (t, s): queue_injection, an effect of the evaluation of a
 /// consteval block. 3 (s, d): at_runtime. (2 was immediate_injection, which
 /// the design does not have.)
 static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
   int64_t Op = Args[0].getInt().getSExtValue();
+  if (Op == 4)
+    return evaluateQueueMetaFunction(Ctx, Args);
   if (Op < 0 || Op > 3 || Op == 2)
     return failBadOperation(Ctx, Op);
   const TokenSequence *Seq;

@@ -37,10 +37,7 @@ consteval decorator_result dok(info) { return on_finalize(^^ok); }
 @dok struct A { int g(char) { return 0; } };
 int use_a() { A a; return A::N{}.h() + a.tm(1) + A::sf() + a.g(1) + a.g('c') + A::e1 + A::T{}; }
 
-// From on_definition and from the decorators of members.
-consteval decorator_result ddef(info) { return on_definition(^^late); }
-@ddef struct G { int x; };
-int use_g() { return G{}.g(); }
+// From the decorators of members. (on_definition, 9.3: with chapter 9.)
 consteval void late_m(info m) { queue_injection(parent_of(m), ^^{ int from_member() { return 6; } }); }
 consteval decorator_result dm(info) { return on_finalize(^^late_m); }
 struct H { @dm int x; };

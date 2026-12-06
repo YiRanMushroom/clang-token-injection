@@ -103,6 +103,8 @@ public:
   void queueAtRuntime(InjectionSource Source, Decl *Namespace,
                       const TokenSequence *Seq, SourceRange Site,
                       bool AllowDuplicates) override;
+  void queueMetaFunction(InjectionSource Source, Decl *Entity,
+                         const FunctionDecl *Fn, SourceRange Site) override;
 
   /// The class \p Replaced is replaced: the at_runtime entries queued by its
   /// members (their decorators, blocks inside it) are dropped
@@ -176,6 +178,16 @@ private:
   /// at_runtime entries (Target: the namespace; Source unused), and whether
   /// each allows duplicates.
   SmallVector<std::pair<PendingInjection, bool>, 4> AtRuntime;
+  /// What queue_meta_function queued, applied when the injections of its
+  /// evaluation are taken (takePendingInjections).
+  struct PendingMetaFunction {
+    InjectionSource Source;
+    Decl *Entity;
+    const FunctionDecl *Fn;
+    SourceRange Site;
+    uint64_t Serial;
+  };
+  SmallVector<PendingMetaFunction, 2> MetaFunctions;
   /// The at_runtime sequences taken so far (for the duplicate check).
   SmallVector<const TokenSequence *, 4> AtRuntimeTaken;
   uint64_t NextSerial = 0;

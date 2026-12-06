@@ -38,7 +38,7 @@ consteval info __reflect_module(token_sequence __name) {
 consteval token_sequence __reflect_module_macro(token_sequence,
                                                 token_sequence __args) {
   info __m = __reflect_module(__args);
-  return ^^{ \(__m) };
+  return ^^{ \(::std::meta::reflect_constant(__m)) };
 }
 consteval reflect_module!(...) = __reflect_module_macro;
 
