@@ -8,7 +8,7 @@
 // RUN:   --precompile num.cppm -o num.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fPIC -c num.pcm -o num.o
-// RUN: %clang %{cxx-stdlib} -shared num.o -o libnum%pluginext
+// RUN: %clangxx %{cxx-stdlib} -shared num.o -o libnum%pluginext
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fnative-module-file=num.pcm -fnative-macro-lib=./libnum%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
@@ -73,7 +73,7 @@ static_assert(num::ident(7) == 7);
 
 // Instantiating the native specialization fails: its errors are those of the
 // call.
-static_assert(num::ident(7L) == 7); // expected-error {{not an integral constant expression}} \
+static_assert(num::ident(7LL) == 7); // expected-error {{not an integral constant expression}} \
   // expected-error {{does not compile}} \
   // expected-note {{only_int}}
 
