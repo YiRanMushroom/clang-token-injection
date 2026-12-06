@@ -161,3 +161,14 @@ public:
 static_assert(__is_same(decltype(TM<int>{}.y), int));
 int tm_rest = extra_member_rest;
 int tmx = TM<int>{}.x;                               // expected-error {{private member}}
+
+// A hook of on_substitution that injects a class while the declarator of a
+// decorated declaration is parsed: the decorator gets its own entity.
+template <class T> struct tagged { T value; int tag; };
+template <class T> struct Mark { };
+consteval void mark_hook(info s) { queue_injection(^^::, ^^{ template <> struct Mark<\(s)> { int marked; }; }); }
+consteval decorator_result marked(info) { return on_substitution(^^mark_hook); }
+@marked template <class T> struct tagged2 { T value; };
+consteval decorator_result want_fn(info f) { if (!is_function(f) || identifier_of(f) != "tag_of") throw 1; return keep(); }
+@want_fn int tag_of(tagged2<int> t);
+static_assert(sizeof(Mark<tagged2<int>>) == sizeof(int));
