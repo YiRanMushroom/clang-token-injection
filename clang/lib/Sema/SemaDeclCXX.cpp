@@ -31,6 +31,7 @@
 #include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/AST/TypeOrdering.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/AttributeCommonInfo.h"
 #include "clang/Basic/PartialDiagnostic.h"
 #include "clang/Basic/Specifiers.h"
@@ -17978,6 +17979,15 @@ bool Sema::CheckOverloadedOperatorDeclaration(FunctionDecl *FnDecl) {
 #include "clang/Basic/OperatorKinds.def"
   };
 
+  // Spec 3.6: not for '->' and '->*'; '...' for '[]' and '()'.
+  bool IsMacro = FnDecl->hasAttr<TIMacroAttr>();
+  if (IsMacro && (Op == OO_Arrow || Op == OO_ArrowStar))
+    return Diag(FnDecl->getLocation(), diag::err_ti_operator_macro_arrow)
+           << FnDecl->getDeclName();
+  bool RawSubscript =
+      IsMacro && Op == OO_Subscript &&
+      FnDecl->getType()->castAs<FunctionProtoType>()->isVariadic();
+
   bool CanBeUnaryOperator = OperatorUses[Op][0];
   bool CanBeBinaryOperator = OperatorUses[Op][1];
   bool MustBeMemberOperator = OperatorUses[Op][2];
@@ -18010,7 +18020,8 @@ bool Sema::CheckOverloadedOperatorDeclaration(FunctionDecl *FnDecl) {
       << FnDecl->getDeclName() << NumParams << ErrorKind;
   }
 
-  if (Op == OO_Subscript && NumParams != 2) {
+  if (Op == OO_Subscript && NumParams != 2 &&
+      !(RawSubscript && NumParams == 1)) {
     Diag(FnDecl->getLocation(), LangOpts.CPlusPlus23
                                     ? diag::ext_subscript_overload
                                     : diag::error_subscript_overload)
@@ -18019,7 +18030,7 @@ bool Sema::CheckOverloadedOperatorDeclaration(FunctionDecl *FnDecl) {
 
   // Overloaded operators other than operator() and operator[] cannot be
   // variadic.
-  if (Op != OO_Call &&
+  if (Op != OO_Call && !RawSubscript &&
       FnDecl->getType()->castAs<FunctionProtoType>()->isVariadic()) {
     return Diag(FnDecl->getLocation(), diag::err_operator_overload_variadic)
            << FnDecl->getDeclName();

@@ -722,6 +722,47 @@ void SemaTokenInjection::addNonMemberOperatorMacros(
       /*ExplicitTemplateArgs=*/nullptr, CandidateSet);
 }
 
+/// Whether \p ND is an operator macro declared with one parameter and '...'.
+static bool isRawBracketMacro(const NamedDecl *ND) {
+  const FunctionDecl *FD = ND->getUnderlyingDecl()->getAsFunction();
+  return FD && FD->hasAttr<TIMacroAttr>() && FD->isVariadic() &&
+         FD->getNumParams() == 1;
+}
+
+FunctionDecl *SemaTokenInjection::selectRawBracketMacro(
+    OverloadedOperatorKind Op, SourceLocation OpLoc, Expr *Object) {
+  Sema &S = SemaRef;
+  if (Object->isTypeDependent() || Object->containsErrors())
+    return nullptr;
+  Expr *Args[] = {Object};
+  UnresolvedSet<16> Fns, Raw;
+  // As for the other operators: unqualified lookup and argument-dependent
+  // lookup.
+  if (Scope *Sc = S.getCurScope())
+    S.LookupOverloadedOperatorName(Op, Sc, Fns);
+  DeclarationName Name = getASTContext().DeclarationNames.getCXXOperatorName(Op);
+  ADLResult ADL;
+  S.ArgumentDependentLookup(Name, OpLoc, Args, ADL);
+  for (NamedDecl *ND : Fns)
+    if (isRawBracketMacro(ND))
+      Raw.addDecl(ND);
+  for (NamedDecl *ND : ADL)
+    if (isRawBracketMacro(ND) &&
+        llvm::none_of(Raw, [&](const NamedDecl *X) {
+          return X->getUnderlyingDecl()->getCanonicalDecl() ==
+                 ND->getUnderlyingDecl()->getCanonicalDecl();
+        }))
+      Raw.addDecl(ND);
+  if (Raw.empty())
+    return nullptr;
+  OverloadCandidateSet CS(OpLoc, OverloadCandidateSet::CSK_Operator);
+  S.AddNonMemberOperatorCandidates(Raw, Args, CS);
+  OverloadCandidateSet::iterator Best;
+  if (CS.BestViableFunction(S, OpLoc, Best) != OR_Success)
+    return nullptr;
+  return Best->Function;
+}
+
 const TokenSequence *SemaTokenInjection::ActOnOperatorMacro(
     Scope *Sc, FunctionDecl *Macro, ArrayRef<Token> Receiver,
     ArrayRef<Token> Args, SourceLocation OpLoc, SourceRange Site) {
