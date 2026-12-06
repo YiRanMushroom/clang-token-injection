@@ -58,6 +58,7 @@ export namespace tq {
 // Known as geo::scale (and declares it).
 @as_scale template <class T, int N> T scale_impl(T v) { return v * N; }
 @impl template <const int &R> int deref() { return R; }
+@impl template <class T> int sz() { return int(sizeof(T)); }
 } // namespace tq
 
 //--- main.cpp
@@ -93,7 +94,17 @@ namespace tq {
 @nc template <int... Ns> consteval int sum();
 @nc template <template <class...> class C> consteval int count(int n);
 @nc template <const int &R> consteval int deref();
+@nc template <class T> consteval int sz();
 } // namespace tq
+
+// A type the native code does not have.
+namespace app {
+struct only_here { int v; };
+} // namespace app
+template <> struct std::meta::wire<app::only_here> {
+  static constexpr wire_data to(const app::only_here &o) { return wire_data(o.v); }
+  static constexpr app::only_here from(const wire_data &d) { return {d.as<int>()}; }
+};
 
 namespace app {
 // Calling app::sc runs tq::scale_impl; geo::scale is declared here too.
@@ -109,6 +120,9 @@ static_assert(tq::count<std::vector>(3) == 3);
 static_assert(tq::count<std::list>(2) == -2);
 static_assert(app::sc<int, 3>(5) == 15);
 static_assert(geo::scale<double, 2>(1.5) == 3.0);
+static_assert(tq::sz<tq::pt>() == 16);
+static_assert(tq::sz<app::only_here>() == 4); // expected-error {{not an integral constant expression}} \
+  // expected-error {{the native code has no type 'app::only_here' (a template argument of 'tq::sz')}}
 
 constexpr int k = 4;
 static_assert(tq::deref<k>() == 4); // expected-error {{not an integral constant expression}} \

@@ -78,6 +78,7 @@ private:
   std::string nativeSpelling(QualType T, SourceLocation Loc);
   bool loadLibraries(SourceLocation Loc);
   EntryFn getEntry(const std::string &Name, const std::string &Text,
+                   std::function<bool(StringRef)> OnCompileError,
                    SourceLocation Loc);
 
   Sema &S;
