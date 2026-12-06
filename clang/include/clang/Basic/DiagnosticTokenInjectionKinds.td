@@ -166,6 +166,10 @@ def note_ti_interp_level : Note<
 def note_ti_interp_level_lookup : Note<
   "if a name is not found, the tokens may have been put into a further token "
   "sequence literal">;
+// Spec 3.6: operator macros are found by lookup around the expression and
+// through the operand types, never in the class of an operand.
+def err_ti_operator_macro_member : Error<
+  "operator macro %0 declared in a class must be a friend">;
 def err_ti_interp_separator_without_pack : Error<
   "a separator after ';' needs a pack expansion '...' before it">;
 def err_ti_interp_extra_separator : Error<

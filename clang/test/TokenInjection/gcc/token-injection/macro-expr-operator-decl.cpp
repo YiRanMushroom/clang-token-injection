@@ -28,11 +28,11 @@ consteval seq cmp_impl(seq r, seq a) { return ^^{ (\(r)).x <=> (\(a)).x }; }
 consteval operator<=>(V, V) = cmp_impl;
 static_assert((V{1} <=> V{2}) < 0);
 
-// `this` on the first parameter: allowed, the left operand is the receiver.
+// In a class an operator macro is a friend (spec 3.6); the left operand is its first parameter.
 struct Tup {
   int a, b;
   static consteval seq at_impl(seq r, seq a) { return ^^{ (\(r)).a * 10 + (\(a)) }; }
-  consteval operator[](this const Tup& t, std::size_t i) = at_impl;
+  friend consteval operator[](const Tup& t, std::size_t i) = at_impl;
 };
 constexpr Tup tp{4, 5};
 static_assert(tp[2] == 42);
@@ -53,14 +53,14 @@ consteval operator=(M&, int) = asg_impl;
 constexpr int assign() { M m{0}; m = 21; return m.v; }
 static_assert(assign() == 42);
 
-// friend written or not, in a class template, with a dependent implementation.
+// As friends in a class template, with a dependent implementation.
 template <class T> consteval seq tplus_impl(seq r, seq a) { return ^^{ decltype(\(r)){ (\(r)).v + (\(a)).v } }; }
 template <class T>
 struct W {
   T v;
   friend consteval operator+(W, W) = tplus_impl<T>;
   static consteval seq times_impl(seq r, seq a) { return ^^{ W{ (\(r)).v * (\(a)).v } }; }
-  consteval operator*(this W a, W b) = times_impl;
+  friend consteval operator*(W a, W b) = times_impl;
 };
 static_assert((W<int>{1} + W<int>{2}).v == 3);
 static_assert((W<int>{3} * W<int>{4}).v == 12);

@@ -610,16 +610,11 @@ void SemaTokenInjection::addNonMemberOperatorMacros(
       /*ExplicitTemplateArgs=*/nullptr, CandidateSet);
 }
 
-/// Whether \p ND is an operator macro declared with '...' and the object as
-/// its only parameter: one parameter for a non-member (or a member with an
-/// explicit object parameter), none for a member with an implicit object.
+/// Whether \p ND is an operator macro declared with one parameter and '...'.
 static bool isRawBracketMacro(const NamedDecl *ND) {
   const FunctionDecl *FD = ND->getUnderlyingDecl()->getAsFunction();
-  if (!FD || !FD->hasAttr<TIMacroAttr>() || !FD->isVariadic())
-    return false;
-  const auto *MD = dyn_cast<CXXMethodDecl>(FD);
-  return FD->getNumParams() ==
-         (MD && MD->isImplicitObjectMemberFunction() ? 0u : 1u);
+  return FD && FD->hasAttr<TIMacroAttr>() && FD->isVariadic() &&
+         FD->getNumParams() == 1;
 }
 
 FunctionDecl *SemaTokenInjection::selectRawBracketMacro(
@@ -631,8 +626,8 @@ FunctionDecl *SemaTokenInjection::selectRawBracketMacro(
     return nullptr;
   Expr *Args[] = {Object};
   UnresolvedSet<16> Fns, Raw;
-  // As for the other operators: unqualified lookup and argument-dependent
-  // lookup for the non-member candidates.
+  // As for the other operators (3.6): unqualified lookup and
+  // argument-dependent lookup, never the class of the object.
   if (Scope *Sc = S.getCurScope())
     S.LookupOverloadedOperatorName(Op, Sc, Fns);
   DeclarationName Name = getASTContext().DeclarationNames.getCXXOperatorName(Op);
@@ -648,25 +643,10 @@ FunctionDecl *SemaTokenInjection::selectRawBracketMacro(
                  ND->getUnderlyingDecl()->getCanonicalDecl();
         }))
       Raw.addDecl(ND);
-  OverloadCandidateSet CS(OpLoc, OverloadCandidateSet::CSK_Operator);
-  // Member candidates: qualified lookup in the class of the object, as for
-  // operator functions ([over.match.oper]p3); ranked with the non-member
-  // ones (3.6: macros rank as functions).
-  QualType T1 = Object->getType();
-  if (auto *RD = T1->getAsCXXRecordDecl();
-      RD && (S.isCompleteType(OpLoc, T1) || RD->isBeingDefined())) {
-    LookupResult Members(S, Name, OpLoc, Sema::LookupOrdinaryName);
-    S.LookupQualifiedName(Members, RD);
-    Members.suppressDiagnostics();
-    for (auto I = Members.begin(), E = Members.end(); I != E; ++I)
-      if (isRawBracketMacro(*I))
-        S.AddMethodCandidate(I.getPair(), T1, Object->Classify(S.Context),
-                             /*Args=*/{}, CS);
-  }
-  if (!Raw.empty())
-    S.AddNonMemberOperatorCandidates(Raw, Args, CS);
-  if (CS.empty())
+  if (Raw.empty())
     return nullptr;
+  OverloadCandidateSet CS(OpLoc, OverloadCandidateSet::CSK_Operator);
+  S.AddNonMemberOperatorCandidates(Raw, Args, CS);
   OverloadCandidateSet::iterator Best;
   switch (CS.BestViableFunction(S, OpLoc, Best)) {
   case OR_Success:
