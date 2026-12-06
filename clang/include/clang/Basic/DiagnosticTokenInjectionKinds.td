@@ -245,6 +245,39 @@ def remark_native_source : Remark<
   "compiling: %3|linking|built by another compiler}2">,
   InGroup<DiagGroup<"native-source">>, DefaultRemark, ShowInSystemHeader;
 
+// Native compile-time code (recon/spec/behavior.md 4.3; SemaNative.cpp).
+def err_native_decorate_kind : Error<
+  "%select{native_consteval|native_consteval_implementation}0: %select{only a "
+  "function or function template at namespace scope can be native; member "
+  "functions are not supported|the function must be consteval|the function "
+  "must not be consteval|the function must be declared without a body|the "
+  "function must have a body|not a function or function template}1">;
+def err_native_no_code : Error<
+  "no native code was given on the command line (-fnative-module-file=, "
+  "-fnative-macro-lib=) for the native function '%0'">;
+def err_native_module_name : Error<
+  "cannot read the module of the module file '%0' (-fnative-module-file=)">;
+def err_native_no_function : Error<
+  "the native code has no function known as '%0'">;
+def err_native_no_signature : Error<
+  "the native code has no function '%0' of type '%1'">;
+def note_native_candidate : Note<"it has '%0' of type '%1'">;
+def err_native_load : Error<"cannot load the native library '%0': %1">;
+def err_native_entry : Error<"the native library '%0' has no entry '%1'">;
+def err_native_wire : Error<"%0">;
+def err_native_targ : Error<
+  "native function '%0': a template argument of type %1 cannot be sent: "
+  "pointers and references do not cross">;
+def err_native_no_type : Error<
+  "the native code has no template '%0'">;
+def err_native_exception : Error<
+  "an exception that cannot cross left the native function '%0'">;
+def note_ti_native_call_failed : Note<
+  "the native call of '%0' failed">;
+def note_ti_native_decorate_failed : Note<"%0 failed">;
+def err_native_ref_misuse : Error<
+  "'__builtin_ti_native_ref': %0">;
+
 // Raw-token macro calls name!(...) (T2-CALL; the texts of the GCC
 // implementation).
 def err_ti_macro_not_consteval : Error<

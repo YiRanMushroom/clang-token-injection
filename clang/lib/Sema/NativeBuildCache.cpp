@@ -425,12 +425,9 @@ std::vector<std::string> NativeBuildCache::baseOptions(bool Link) const {
       V.push_back("-fPIC");
     return V;
   }
-  for (const char *O : {"-std=c++26", "-freflection", "-ftoken-injection",
-                        "-fdecorators", "-ftoken-reflections"})
-    V.push_back(O);
+  // The language options are those of the compilation, in PassThrough.
   if (PIC)
     V.push_back("-fPIC");
-  V.push_back("-DTOKEN_INJECTION_RUNTIME");
   return V;
 }
 

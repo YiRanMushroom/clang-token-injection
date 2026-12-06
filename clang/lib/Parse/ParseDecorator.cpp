@@ -742,9 +742,12 @@ void TokenInjectionParser::applyGivenCode(Decl *D) {
         new Parser::LateParsedMemberInitializer(&P, Field));
     return;
   }
-  auto *FD = dyn_cast_or_null<FunctionDecl>(D);
+  // A function template given its body by a decorator before its head: the
+  // body of the template, instantiated for each specialization.
+  auto *FTD = dyn_cast_or_null<FunctionTemplateDecl>(D);
+  auto *FD = FTD ? FTD->getTemplatedDecl() : dyn_cast_or_null<FunctionDecl>(D);
   if (!FD || FD->isInvalidDecl() || FD->willHaveBody() || FD->isDefined() ||
-      FD->getDescribedFunctionTemplate() ||
+      (!FTD && FD->getDescribedFunctionTemplate()) ||
       !P.Actions.TokenInjection().decorators().getSetBody(FD))
     return;
   // A member declared in its class: parsed with the bodies of the member

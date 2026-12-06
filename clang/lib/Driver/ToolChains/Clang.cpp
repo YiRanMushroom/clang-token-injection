@@ -4451,7 +4451,40 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
   Args.addOptInFlag(CmdArgs, options::OPT_fsplice_ctor_dtor,
                     options::OPT_fno_splice_ctor_dtor);
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_macro_lib_EQ);
-  Args.AddLastArg(CmdArgs, options::OPT_fnative_cache_EQ);
+  Args.AddAllArgs(CmdArgs, options::OPT_fnative_module_file_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_cache_path_EQ);
+  if (Args.hasArg(options::OPT_fnative_module_file_EQ,
+                  options::OPT_fnative_macro_lib_EQ)) {
+    // Native compile-time code (recon/spec/behavior.md 4.1): the generated
+    // code is compiled by this driver again with the language options of
+    // this command line (target and code generation options left out) and
+    // the options that find the same headers, libraries and toolchain.
+    for (const Arg *A : Args.filtered(
+             options::OPT_std_EQ, options::OPT_freflection,
+             options::OPT_fno_reflection, options::OPT_ftoken_injection,
+             options::OPT_fno_token_injection, options::OPT_fproc_macro,
+             options::OPT_fno_proc_macro, options::OPT_ftoken_reflections,
+             options::OPT_fno_token_reflections, options::OPT_fdecorators,
+             options::OPT_fno_decorators, options::OPT_fmacro_lookup_EQ,
+             options::OPT_fexpansion_depth_EQ, options::OPT_fsplice_ctor_dtor,
+             options::OPT_fno_splice_ctor_dtor, options::OPT_fexceptions,
+             options::OPT_fno_exceptions, options::OPT_fcxx_exceptions,
+             options::OPT_fno_cxx_exceptions, options::OPT_frtti,
+             options::OPT_fno_rtti, options::OPT_fchar8__t,
+             options::OPT_fno_char8__t, options::OPT_fsigned_char,
+             options::OPT_funsigned_char, options::OPT_B, options::OPT_I,
+             options::OPT_isystem, options::OPT_iquote, options::OPT_L,
+             options::OPT_nostdinc, options::OPT_nostdincxx,
+             options::OPT_nostdlibinc, options::OPT_gcc_toolchain,
+             options::OPT_gcc_install_dir_EQ, options::OPT__sysroot_EQ,
+             options::OPT_stdlib_EQ)) {
+      ArgStringList Rendered;
+      A->render(Args, Rendered);
+      for (const char *S : Rendered)
+        CmdArgs.push_back(
+            Args.MakeArgString(Twine("-fnative-compile-arg=") + S));
+    }
+  }
 
   if (const Arg *A = Args.getLastArg(options::OPT_fshort_wchar,
                                      options::OPT_fno_short_wchar)) {

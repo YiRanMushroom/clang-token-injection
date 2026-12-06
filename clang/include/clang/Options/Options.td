@@ -4252,12 +4252,26 @@ def fnative_macro_lib_EQ : Joined<["-"], "fnative-macro-lib=">, Group<f_Group>,
            "chapter 4)">,
   MarshallingInfoStringVector<LangOpts<"NativeMacroLibs">>,
   ShouldParseIf<cplusplus.KeyPath>;
-def fnative_cache_EQ : Joined<["-"], "fnative-cache=">, Group<f_Group>,
-  MetaVarName<"<dir>">,
-  HelpText<"The cache of native objects and libraries "
+def fnative_module_file_EQ : Joined<["-"], "fnative-module-file=">,
+  Group<f_Group>, MetaVarName<"<file>">,
+  HelpText<"A compiled module file of the native compile-time code (may be "
+           "given several times)">,
+  MarshallingInfoStringVector<PreprocessorOpts<"NativeModuleFiles">>;
+def fnative_cache_path_EQ : Joined<["-"], "fnative-cache-path=">,
+  Group<f_Group>, MetaVarName<"<dir>">,
+  HelpText<"Where the code generated for native compile-time code is kept "
            "(default: $XDG_CACHE_HOME/gtl-native, "
            "~/.cache/gtl-native, %LOCALAPPDATA%\\gtl-native)">,
   MarshallingInfoString<PreprocessorOpts<"NativeCacheDir">>;
+// The options of the driver's command line that the code generated for
+// native compile-time code is compiled with too (the driver adds them; cc1
+// only): the language options and where headers, libraries and the toolchain
+// are found.
+def fnative_compile_arg_EQ : Joined<["-"], "fnative-compile-arg=">,
+  Visibility<[CC1Option]>,
+  HelpText<"An option of the driver's command line for the generated native "
+           "code">,
+  MarshallingInfoStringVector<PreprocessorOpts<"NativeCompileArgs">>;
 def fdump_lang_injection_EQ : Joined<["-"], "fdump-lang-injection=">,
   Group<f_Group>, MetaVarName<"<file>">,
   HelpText<"Write the expansion log of token injection (macro expansions, "
