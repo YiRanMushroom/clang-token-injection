@@ -21,7 +21,7 @@ constexpr const S* p = &s;
 
 consteval auto recv_is(seq receiver, seq args) -> seq {
   return receiver == args ? ^^{ true } : ^^{ false };
-}
+} consteval recv_is!(this auto&&, ...) = recv_is;
 // Both forms deliver the same tokens.
 static_assert(p->recv_is!(p));
 static_assert(p.recv_is!(p));
@@ -29,13 +29,13 @@ static_assert(s.recv_is!(s));
 static_assert(s->recv_is!(s));                  // not checked against the type: S has no operator->
 
 // A macro written for the dot form only.
-consteval auto v_dot(seq receiver, seq) -> seq { return ^^{ (\(receiver)).v }; }
+consteval auto v_dot(seq receiver, seq) -> seq { return ^^{ (\(receiver)).v }; } consteval v_dot!(this auto&&, ...) = v_dot;
 static_assert(s.v_dot!() == 7);
 static_assert((*p).v_dot!() == 7);
 constexpr int e1 = p->v_dot!();                 // expands to (p).v
 
 // A macro written for the arrow form only.
-consteval auto v_arrow(seq receiver, seq) -> seq { return ^^{ (\(receiver))->v }; }
+consteval auto v_arrow(seq receiver, seq) -> seq { return ^^{ (\(receiver))->v }; } consteval v_arrow!(this auto&&, ...) = v_arrow;
 static_assert(p->v_arrow!() == 7);
 static_assert(p.v_arrow!() == 7);               // same tokens, same expansion
 constexpr int e2 = s.v_arrow!();
@@ -45,7 +45,7 @@ template <class T> constexpr decltype(auto) target(T& t) { return (t); }
 template <class T> constexpr decltype(auto) target(T* t) { return (*t); }
 template <class T> requires requires (T& t) { t.operator->(); }
 constexpr decltype(auto) target(T& t) { return (*t); }
-consteval auto v_any(seq receiver, seq) -> seq { return ^^{ ::target(\(receiver)).v }; }
+consteval auto v_any(seq receiver, seq) -> seq { return ^^{ ::target(\(receiver)).v }; } consteval v_any!(this auto&&, ...) = v_any;
 static_assert(s.v_any!() == 7);
 static_assert(p->v_any!() == 7);
 
@@ -63,7 +63,7 @@ static_assert(n1.next->v_arrow!() == 2);
 static_assert(n1.next->recv_is!(n1.next));
 
 // `.*` and `->*` are not receiver forms.
-consteval auto id(seq receiver, seq) -> seq { return receiver; }
+consteval auto id(seq receiver, seq) -> seq { return receiver; } consteval id!(...) = id;
 constexpr int e3 = s.*id!();
 constexpr int e4 = p->*id!();
 
@@ -71,7 +71,7 @@ constexpr int e4 = p->*id!();
 // written.  Spelling only: the receiver's type is not looked at.
 consteval auto is_arrow(seq, seq) -> seq {
   return std::meta::macro_receiver_is_arrow() ? ^^{ true } : ^^{ false };
-}
+} consteval is_arrow!(...) = is_arrow; consteval is_arrow!(this auto&&, ...) = is_arrow;
 static_assert(p->is_arrow!());
 static_assert(!s.is_arrow!());
 static_assert(!is_arrow!());                    // no receiver
@@ -81,18 +81,18 @@ static_assert(!p.is_arrow!());
 // A macro for both forms that asks.
 consteval auto v_auto(seq receiver, seq) -> seq {
   return std::meta::macro_receiver_is_arrow() ? ^^{ (\(receiver))->v } : ^^{ (\(receiver)).v };
-}
+} consteval v_auto!(this auto&&, ...) = v_auto;
 static_assert(s.v_auto!() == 7 && p->v_auto!() == 7 && n1.next->v_auto!() == 2);
 
 // In a default argument, evaluated at the expansion.
 consteval auto arrow_default(seq, seq, bool arrow = std::meta::macro_receiver_is_arrow()) -> seq {
   return arrow ? ^^{ 1 } : ^^{ 0 };
-}
+} consteval arrow_default!(...) = arrow_default; consteval arrow_default!(this auto&&, ...) = arrow_default;
 static_assert(p->arrow_default!() == 1 && s.arrow_default!() == 0 && arrow_default!() == 0);
 
 // The innermost expansion counts: the call in the expansion is written
 // with a dot.
-consteval auto outer(seq receiver, seq) -> seq { return ^^{ (\(receiver)).is_arrow!() }; }
+consteval auto outer(seq receiver, seq) -> seq { return ^^{ (\(receiver)).is_arrow!() }; } consteval outer!(this auto&&, ...) = outer;
 static_assert(!p->outer!());
 
 // Outside of a macro expansion.

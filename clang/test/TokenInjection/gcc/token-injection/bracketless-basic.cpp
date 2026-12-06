@@ -20,11 +20,11 @@ struct S {
   static constexpr auto getter = ^^{ get() };
   static constexpr seq field = ^^{ v };
 };
-consteval seq val(seq r, seq) { return ^^{ (\(r)).v }; }
-consteval seq sub(seq r, seq) { return ^^{ (\(r)).p }; }
-consteval seq ptr(seq r, seq) { return ^^{ (\(r)).pp }; }
-consteval seq arr(seq r, seq a) { return a.empty() ? ^^{ (\(r)).arr } : ^^{ ((\(r)).arr[\(a)] * 100) }; }
-consteval seq one(seq, seq a) { return a.empty() ? ^^{ 1 } : ^^{ (\(a)) }; }
+consteval seq val(seq r, seq) { return ^^{ (\(r)).v }; } consteval val!(this auto&&, ...) = val;
+consteval seq sub(seq r, seq) { return ^^{ (\(r)).p }; } consteval sub!(this auto&&, ...) = sub;
+consteval seq ptr(seq r, seq) { return ^^{ (\(r)).pp }; } consteval ptr!(this auto&&, ...) = ptr;
+consteval seq arr(seq r, seq a) { return a.empty() ? ^^{ (\(r)).arr } : ^^{ ((\(r)).arr[\(a)] * 100) }; } consteval arr!(this auto&&, ...) = arr;
+consteval seq one(seq, seq a) { return a.empty() ? ^^{ 1 } : ^^{ (\(a)) }; } consteval one!(...) = one;
 consteval seq expr_impl(seq r, seq) { return ^^{ ((\(r)).v * 2) }; }
 struct E { int v; friend consteval twice!(this const E&) = expr_impl; };
 consteval free_twice!(this const S&) = expr_impl;

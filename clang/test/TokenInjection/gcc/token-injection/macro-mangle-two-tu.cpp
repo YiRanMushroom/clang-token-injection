@@ -9,7 +9,7 @@
 // specializations called here.
 #include <meta>
 using seq = std::meta::token_sequence;
-consteval seq other(seq r, seq) { return ^^{ (\(r)).v }; }
+consteval seq other(seq r, seq) { return ^^{ (\(r)).v }; } consteval other!(this auto&&, ...) = other;
 template <class T> auto shift1(T t) -> decltype(t.other!());
 template <class T> auto shift2(T t) -> decltype(t.other!(1 2 3));
 #include "macro-mangle-two-tu.h"

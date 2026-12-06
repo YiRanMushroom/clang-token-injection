@@ -14,7 +14,7 @@
 using seq = std::meta::token_sequence;
 using std::meta::info;
 
-consteval seq one (seq, seq) { return ^^{ 1 }; }
+consteval seq one (seq, seq) { return ^^{ 1 }; } consteval one!(...) = one;
 
 namespace target { }
 

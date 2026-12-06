@@ -16,9 +16,9 @@
 
 using seq = std::meta::token_sequence;
 
-consteval seq getv(seq r, seq) { return ^^{ (\(r)).v }; }
-consteval seq same(seq r, seq) { return ^^{ (\(r)) }; }
-consteval seq decl_k(seq r, seq a) { return ^^{ int \tokens(a) = (\(r)).v; }; }
+consteval seq getv(seq r, seq) { return ^^{ (\(r)).v }; } consteval getv!(this auto&&, ...) = getv;
+consteval seq same(seq r, seq) { return ^^{ (\(r)) }; } consteval same!(this auto&&, ...) = same;
+consteval seq decl_k(seq r, seq a) { return ^^{ int \tokens(a) = (\(r)).v; }; } consteval decl_k!(this auto&&, ...) = decl_k;
 
 struct A { int v = 1; using type = long; static constexpr int n = 7; };
 struct B { };

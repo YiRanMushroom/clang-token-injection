@@ -43,28 +43,28 @@ consteval auto my_split_commas(std::meta::token_sequence r) -> std::vector<std::
 using seq = std::meta::token_sequence;
 
 // The pitfall.
-consteval auto id(seq, seq x) -> seq { return ^^{ \(x) }; }
+consteval auto id(seq, seq x) -> seq { return ^^{ \(x) }; } consteval id!(...) = id;
 static_assert(id!(1 + 2) * 3 == 7);
 static_assert(3 * id!(1 + 2) == 5);
 static_assert(-id!(1 + 2) == 1);
 
 // The parenthesized form.
-consteval auto pid(seq, seq x) -> seq { return ^^{ (\(x)) }; }
+consteval auto pid(seq, seq x) -> seq { return ^^{ (\(x)) }; } consteval pid!(...) = pid;
 static_assert(pid!(1 + 2) * 3 == 9);
 static_assert(3 * pid!(1 + 2) == 9);
 static_assert(-pid!(1 + 2) == -3);
 
 // The same for an expansion that does not come from an argument.
-consteval auto sum(seq, seq) -> seq { return ^^{ 1 + 2 }; }
-consteval auto psum(seq, seq) -> seq { return ^^{ (1 + 2) }; }
+consteval auto sum(seq, seq) -> seq { return ^^{ 1 + 2 }; } consteval sum!(...) = sum;
+consteval auto psum(seq, seq) -> seq { return ^^{ (1 + 2) }; } consteval psum!(...) = psum;
 static_assert(2 * sum!() == 4);
 static_assert(sum!() * 2 == 5);
 static_assert(2 * psum!() == 6);
 
 // Two places need parentheses: around each argument where it is used, and
 // around the whole expansion.
-consteval auto bad_mul(seq, seq args_) -> seq { auto parts_ = my_split_commas(args_); seq a = parts_[0]; seq b = parts_[1]; return ^^{ \(a) * \(b) }; }
-consteval auto mul(seq, seq args_) -> seq { auto parts_ = my_split_commas(args_); seq a = parts_[0]; seq b = parts_[1]; return ^^{ ((\(a)) * (\(b))) }; }
+consteval auto bad_mul(seq, seq args_) -> seq { auto parts_ = my_split_commas(args_); seq a = parts_[0]; seq b = parts_[1]; return ^^{ \(a) * \(b) }; } consteval bad_mul!(...) = bad_mul;
+consteval auto mul(seq, seq args_) -> seq { auto parts_ = my_split_commas(args_); seq a = parts_[0]; seq b = parts_[1]; return ^^{ ((\(a)) * (\(b))) }; } consteval mul!(...) = mul;
 static_assert(bad_mul!(1 + 1, 2 + 2) == 5);
 static_assert(mul!(1 + 1, 2 + 2) == 8);
 static_assert(100 / bad_mul!(5, 2) == 40);
@@ -77,7 +77,7 @@ static_assert(__is_same(decltype(id!(2L)), long));
 
 // No evaluate-once guarantee: an argument interpolated twice is evaluated
 // twice, silently (the paper's §3.3 diagnostic needs expression arguments).
-consteval auto twice(seq, seq x) -> seq { return ^^{ ((\(x)) + (\(x))) }; }
+consteval auto twice(seq, seq x) -> seq { return ^^{ ((\(x)) + (\(x))) }; } consteval twice!(...) = twice;
 constexpr int two_evals() {
   int n = 0;
   auto next = [&] { return ++n; };
@@ -89,6 +89,6 @@ static_assert(two_evals() == 23);
 // A comma at top level of the expansion is whatever a comma is where the
 // call stands: here it separates two arguments.
 constexpr int count(auto... v) { return sizeof...(v); }
-consteval auto pair(seq, seq) -> seq { return ^^{ 1, 2 }; }
+consteval auto pair(seq, seq) -> seq { return ^^{ 1, 2 }; } consteval pair!(...) = pair;
 static_assert(count(pair!()) == 2);
 static_assert(count((pair!())) == 1);

@@ -10,9 +10,9 @@
 
 using seq = std::meta::token_sequence;
 
-consteval seq bad(seq, seq) { return ^^{ undeclared_name; }; }
-consteval seq twice(seq, seq a) { return ^^{ (\(a) + \(a)) }; }
-consteval seq decl(seq, seq a) { return ^^{ int made = \(a); }; }
+consteval seq bad(seq, seq) { return ^^{ undeclared_name; }; } consteval bad!(...) = bad;
+consteval seq twice(seq, seq a) { return ^^{ (\(a) + \(a)) }; } consteval twice!(...) = twice;
+consteval seq decl(seq, seq a) { return ^^{ int made = \(a); }; } consteval decl!(...) = decl;
 
 // Never instantiated: the region gives no diagnostic, the code before it
 // does.
@@ -50,8 +50,8 @@ static_assert(sw(1) == 2 && sw(2) == 0);
 // A macro call on a local declared in the region, whose expansion is a
 // declaration: each statement of the region is substituted as soon as it
 // is parsed, so the local is known to the next one.
-consteval seq same(seq r, seq) { return ^^{ (\(r)) }; }
-consteval seq decl_v(seq r, seq a) { return ^^{ int \tokens(a) = (\(r)).v; }; }
+consteval seq same(seq r, seq) { return ^^{ (\(r)) }; } consteval same!(this auto&&, ...) = same;
+consteval seq decl_v(seq r, seq a) { return ^^{ int \tokens(a) = (\(r)).v; }; } consteval decl_v!(this auto&&, ...) = decl_v;
 struct HasV { int v = 4; };
 template <class T> constexpr int m1(T t) {
   auto u = t.same!();

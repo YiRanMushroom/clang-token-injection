@@ -11,10 +11,10 @@
 
 consteval auto declare(std::meta::token_sequence, std::meta::token_sequence v) -> std::meta::token_sequence {
   return ^^{ int injected = \(v); };
-}
+} consteval declare!(...) = declare;
 consteval auto run(std::meta::token_sequence, std::meta::token_sequence s) -> std::meta::token_sequence {
   return ^^{ \(s); };
-}
+} consteval run!(...) = run;
 
 int f() {
   declare!(20);

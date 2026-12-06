@@ -8,8 +8,8 @@
 // local typedefs and local classes (combination test round 2).
 #include <meta>
 using seq = std::meta::token_sequence;
-consteval seq same(seq r, seq) { return ^^{ (\(r)) }; }
-consteval seq getv(seq r, seq) { return ^^{ (\(r)).v }; }
+consteval seq same(seq r, seq) { return ^^{ (\(r)) }; } consteval same!(this auto&&, ...) = same;
+consteval seq getv(seq r, seq) { return ^^{ (\(r)).v }; } consteval getv!(this auto&&, ...) = getv;
 struct A { int v = 1; };
 struct P2 { int a, b; };
 

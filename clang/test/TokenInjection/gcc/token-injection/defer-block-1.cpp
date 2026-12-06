@@ -10,12 +10,12 @@
 using seq = std::meta::token_sequence;
 
 struct S { int v; using type = long; };
-consteval seq plus(seq r, seq) { return ^^{ \(r).v + }; }
-consteval seq ty(seq r, seq) { return ^^{ decltype(\(r).v) }; }
-consteval seq decl(seq r, seq a) { return ^^{ int \(a) = \(r).v; }; }
-consteval seq ret(seq r, seq) { return ^^{ return \(r).v; }; }
-consteval seq brk(seq r, seq a) { return ^^{ if (\(r).v == \(a)) break; }; }
-consteval seq set(seq r, seq a) { return ^^{ \(r).v = \(a); }; }
+consteval seq plus(seq r, seq) { return ^^{ \(r).v + }; } consteval plus!(this auto&&, ...) = plus;
+consteval seq ty(seq r, seq) { return ^^{ decltype(\(r).v) }; } consteval ty!(this auto&&, ...) = ty;
+consteval seq decl(seq r, seq a) { return ^^{ int \(a) = \(r).v; }; } consteval decl!(this auto&&, ...) = decl;
+consteval seq ret(seq r, seq) { return ^^{ return \(r).v; }; } consteval ret!(this auto&&, ...) = ret;
+consteval seq brk(seq r, seq a) { return ^^{ if (\(r).v == \(a)) break; }; } consteval brk!(this auto&&, ...) = brk;
+consteval seq set(seq r, seq a) { return ^^{ \(r).v = \(a); }; } consteval set!(this auto&&, ...) = set;
 
 // A declaration made by the expansion is visible in the rest of the block.
 template <class T> constexpr int f1(T t) { t.decl!(k); return k; }

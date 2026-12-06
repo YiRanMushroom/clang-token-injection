@@ -10,6 +10,7 @@ using seq = std::meta::token_sequence;
 
 // A raw-token macro with the name of an ordinary member function.
 consteval auto size(seq receiver, seq) -> seq { return ^^{ ((\(receiver)).size() * 10) }; }
+consteval size!(this auto&&, ...) = size;
 struct Two { constexpr int size() const { return 2; } };
 
 // A class with an annotated member macro of that name: it wins.
@@ -29,7 +30,7 @@ static_assert(Box<Two>{}.written() == 20 && Box<Two>{}.injected() == 20);
 static_assert(Box<Own>{}.written() == 7 && Box<Own>{}.injected() == 7);
 
 // Statement position, in a loop.
-consteval auto bump(seq r, seq) -> seq { return ^^{ ++(\(r)).n; }; }
+consteval auto bump(seq r, seq) -> seq { return ^^{ ++(\(r)).n; }; } consteval bump!(this auto&&, ...) = bump;
 struct C { int n = 0; };
 template <class T> int f(T t)
 {

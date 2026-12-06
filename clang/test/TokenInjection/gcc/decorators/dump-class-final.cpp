@@ -48,7 +48,7 @@ consteval decorator_result reinit (info m)
 consteval seq make_getter (seq, seq args)
 {
   return ^^{ int get () const { return \(args); } };
-}
+} consteval make_getter!(...) = make_getter;
 
 @change struct D {
   int x;

@@ -20,12 +20,12 @@ using namespace std::literals;
 // As in §3.2: a string-literal token.
 consteval auto text(seq, seq e) -> seq {
     return ^^{ \(std::meta::str_lit(source_text_of(e))) };
-}
+} consteval text!(...) = text;
 
 // The string_view interpolated directly: a value token (§2, dispatch case 4).
 consteval auto text_value(seq, seq e) -> seq {
     return ^^{ \(std::meta::str_lit(source_text_of(e))) };
-}
+} consteval text_value!(...) = text_value;
 
 int f();
 int g();
@@ -52,7 +52,7 @@ static_assert(sizeof(text!(f())) == sizeof("f()"));
 // Assumed: works when the piece is a contiguous run of the argument's tokens.
 consteval auto second_text(seq, seq args_) -> seq { auto parts_ = std::meta::split_commas(args_); seq b = parts_[1];
     return ^^{ \(std::meta::str_lit(source_text_of(b))) };
-}
+} consteval second_text!(...) = second_text;
 static_assert(second_text!(f(1, 2), g()) == "g()"sv);
 
 // Braces are not stripped; the text is that of what the macro received.
@@ -61,7 +61,7 @@ static_assert(second_text!(x, {std::pair<int>}) == "{std::pair<int>}"sv);
 // The text and the tokens together.
 consteval auto named(seq, seq e) -> seq {
     return ^^{ std::pair{ \(std::meta::str_lit(source_text_of(e))), (\(e)) } };
-}
+} consteval named!(...) = named;
 static_assert(named!(1 + 2).first == "1 + 2"sv);
 static_assert(named!(1 + 2).second == 3);
 
@@ -88,7 +88,7 @@ consteval auto both(seq, seq e) -> seq {
     std::string_view a = source_text_of(e);
     std::string_view b = display_string_of(e);
     return a.empty() == b.empty() ? ^^{ true } : ^^{ false };
-}
+} consteval both!(...) = both;
 static_assert(both!(f() == g()));
 
 // DECISION NEEDED: source_text_of a sequence that is not a macro argument
@@ -99,7 +99,7 @@ static_assert(both!(f() == g()));
 // the call is not a constant expression.
 consteval auto lhs_text(seq, seq e) -> seq {            // text of the first token only
     return ^^{ \(std::meta::str_lit(source_text_of(e.subseq(0, 1)))) };
-}
+} consteval lhs_text!(...) = lhs_text;
 static_assert(lhs_text!(alpha + beta) == "alpha"sv);
 constexpr std::string_view lit_text = source_text_of(^^{ a  +  b });
 static_assert(lit_text == "a  +  b"sv);

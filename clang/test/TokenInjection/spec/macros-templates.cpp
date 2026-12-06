@@ -1,0 +1,57 @@
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// expected-no-diagnostics
+
+// Spec 3.7: macros in templates.
+#include <meta>
+using seq = std::meta::token_sequence;
+
+struct Pt { int v; };
+consteval seq decl_from(seq r, seq name) { return ^^{ int \(name) = (\(r)).v; }; }
+consteval decl_from!(this auto&&, ...) = decl_from;
+
+template <class T>
+constexpr int g(T t) {
+  int before = 1;
+  t.decl_from!(k);
+  return k + before;
+}
+static_assert(g(Pt{4}) == 5);
+
+// Step 1, then step 2.
+consteval seq show_int(seq, seq) { return ^^{ 1 }; }
+consteval show!(int) = show_int;
+template <class T>
+constexpr int dump(T t) { return show!(t); }
+struct Pt2 { int x; };
+consteval seq show_pt2(seq, seq) { return ^^{ 2 }; }
+consteval show!(Pt2) = show_pt2;
+static_assert(dump(1) == 1);
+static_assert(dump(Pt2{2}) == 2);
+
+// Step 1 wins even when step 2 would find something more exact.
+consteval seq note(seq, seq) { return ^^{ 10 }; }
+consteval note!(...) = note;
+template <class T>
+constexpr int k(T t) { return note!(t); }
+consteval seq note_int(seq, seq) { return ^^{ 20 }; }
+consteval note!(int) = note_int;
+static_assert(k(1) == 10);
+
+// A necessarily dependent call: only step 2.
+consteval seq name_impl(seq, seq a) { return ^^{ (\(a)) + 100 }; }
+struct HasName {
+  consteval name!(int) = name_impl;
+};
+template <class T>
+constexpr int nd(int i) { return T::name!(i); }
+static_assert(nd<HasName>(1) == 101);
+
+// Names in the inserted tokens: what was visible at the definition.
+constexpr int pick_fn(long) { return 1; }
+consteval seq call_pick(seq, seq a) { return ^^{ pick_fn(\(a)) }; }
+consteval call_pick!(...) = call_pick;
+template <class T>
+constexpr int u(T) { return call_pick!(1); }
+constexpr int pick_fn(int) { return 2; }
+static_assert(u(0) == 1);

@@ -22,15 +22,15 @@ Box& get() { ++calls; return box; }
 // Pastes the receiver twice: evaluated twice, like a C macro.
 consteval auto square(seq receiver, seq) -> seq {
   return ^^{ ((\(receiver)).v * (\(receiver)).v) };
-}
+} consteval square!(this auto&&, ...) = square;
 // Binds it once.
 consteval auto square_once(seq receiver, seq) -> seq {
   return ^^{ [](auto&& r) { return r.v * r.v; }(\(receiver)) };
-}
+} consteval square_once!(this auto&&, ...) = square_once;
 // Does not use it: never evaluated.
-consteval auto ignore(seq, seq) -> seq { return ^^{ 0 }; }
+consteval auto ignore(seq, seq) -> seq { return ^^{ 0 }; } consteval ignore!(this auto&&, ...) = ignore;
 // Uses it in an unevaluated operand only.
-consteval auto size_of(seq receiver, seq) -> seq { return ^^{ sizeof(\(receiver)) }; }
+consteval auto size_of(seq receiver, seq) -> seq { return ^^{ sizeof(\(receiver)) }; } consteval size_of!(this auto&&, ...) = size_of;
 
 int main() {
   if (get().square!() != 9 || calls != 2) __builtin_abort();

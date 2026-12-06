@@ -12,6 +12,6 @@ consteval operator*(R, R) = rec_impl;
 R rr = R{1} * R{2};
 // clang: reported at the expression in the source, as for raw-token macros
 // (GCC: at the operator in the implementation's literal).
-// expected-error@-3 {{macro expansions nested more than 256 deep}}
+// expected-error@-3 {{macro expansions and injections nested more than 256 deep (use '-fexpansion-depth=' to increase the maximum)}}
 // dg2lit: was { dg-prune-output "in expansion of" }
 // dg2lit: was { dg-prune-output "skipping" }

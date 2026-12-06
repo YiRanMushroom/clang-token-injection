@@ -33,13 +33,13 @@ template <class T> struct task {
 };
 
 // expr.await!  is  (co_await (expr)).
-consteval seq await(seq receiver, seq) { return ^^{ (co_await (\(receiver))) }; }
+consteval seq await(seq receiver, seq) { return ^^{ (co_await (\(receiver))) }; } consteval await!(this auto&&, ...) = await;
 // expr.unwrap_or_co_return!()  gives the value or leaves the coroutine
 // with nullopt.  A macro cannot know whether it is in a coroutine, so
 // there are two: this one and unwrap_or_return (bracketless-early-return.C).
 consteval seq unwrap_or_co_return(seq receiver, seq) {
   return ^^{ ({ auto&& t_ = \(receiver); if (!t_) co_return std::nullopt; *t_; }) };
-}
+} consteval unwrap_or_co_return!(this auto&&, ...) = unwrap_or_co_return;
 
 task<int> half(int i) {
   if (i % 2) co_return std::nullopt;

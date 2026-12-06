@@ -22,18 +22,18 @@ using seq = std::meta::token_sequence;
 // No diagnostic.
 consteval auto twice(seq, seq e) -> seq {
     return ^^{ ((\(e)) + (\(e))) };
-}
+} consteval twice!(...) = twice;
 // The author's fix: bind once.  (Adapted: an immediately-invoked lambda
 // where the paper would use a P2806 do expression.)
 consteval auto twice_once(seq, seq e) -> seq {
     return ^^{ [&] { auto&& v_ = (\(e)); return v_ + v_; }() };
-}
+} consteval twice_once!(...) = twice_once;
 
 // 2. Never interpolated, never evaluated (paper §3.10) still holds, trivially:
 // the tokens are simply dropped.  They are not even parsed.
 consteval auto ignore(seq, seq) -> seq {
     return ^^{ 0 };
-}
+} consteval ignore!(...) = ignore;
 
 // 3. Hygiene.
 // Paper §3.2: typed macros are "partially hygienic": locals of the expansion
@@ -41,7 +41,7 @@ consteval auto ignore(seq, seq) -> seq {
 // Here: they do (the paper says the same of its token_sequence macros, §3.4).
 consteval auto plus_local(seq, seq e) -> seq {
     return ^^{ [&] { int tmp = 100; return tmp + (\(e)); }() };
-}
+} consteval plus_local!(...) = plus_local;
 
 // 4. Precedence.
 // Paper §3: `id!(1 + 2) * 3 == 9` because the interpolated token is the
@@ -50,10 +50,10 @@ consteval auto plus_local(seq, seq e) -> seq {
 // m4/precedence-pitfall.C.)
 consteval auto times3(seq, seq e) -> seq {
     return ^^{ (\(e) * 3) };
-}
+} consteval times3!(...) = times3;
 consteval auto times3_paren(seq, seq e) -> seq {
     return ^^{ ((\(e)) * 3) };
-}
+} consteval times3_paren!(...) = times3_paren;
 static_assert(times3!(1 + 2) == 7);
 static_assert(times3_paren!(1 + 2) == 9);
 
@@ -62,7 +62,7 @@ static_assert(times3_paren!(1 + 2) == 9);
 // Here: the tokens `2L` come back as they went in.
 consteval auto same(seq, seq e) -> seq {
     return ^^{ (\(e)) };
-}
+} consteval same!(...) = same;
 static_assert(__is_same(decltype(same!(2L)), long));
 
 int counter = 0;
