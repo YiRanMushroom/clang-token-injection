@@ -61,6 +61,45 @@ TEST(CommandMangler, Everything) {
                           "foo.cc"));
 }
 
+// Native compile-time code (token injection): clangd's default runs the calls
+// in the helper process, and without the helper does not run them
+// (-fnative-helper-optional); a mode asked for (--native-calls) is used as
+// given, and a command that names a mode keeps it.
+TEST(CommandMangler, NativeCalls) {
+  auto Run = [](CommandMangler &Mangler, std::vector<std::string> Line) {
+    tooling::CompileCommand Cmd;
+    Cmd.CommandLine = std::move(Line);
+    Mangler(Cmd, "foo.cc");
+    return Cmd.CommandLine;
+  };
+  auto Mangler = CommandMangler::forTests();
+  Mangler.ClangPath = testPath("clang");
+  EXPECT_THAT(Run(Mangler, {"clang", "-fnative-macro-lib=libm.so", "foo.cc"}),
+              ElementsAre(testPath("clang"), "-fnative-macro-lib=libm.so",
+                          "-fnative-calls=isolated", "-Rnative-calls",
+                          "-Xclang", "-fnative-helper-optional", "--",
+                          "foo.cc"));
+  // Without native code nothing is added.
+  EXPECT_THAT(Run(Mangler, {"clang", "foo.cc"}),
+              ElementsAre(testPath("clang"), "--", "foo.cc"));
+  // The command names a mode.
+  EXPECT_THAT(Run(Mangler, {"clang", "-fnative-module-file=m.pcm",
+                            "-fnative-calls=in-process", "foo.cc"}),
+              ElementsAre(testPath("clang"), "-fnative-module-file=m.pcm",
+                          "-fnative-calls=in-process", "--", "foo.cc"));
+  // Asked for with --native-calls: the helper is required.
+  Mangler.NativeCallsByDefault = false;
+  EXPECT_THAT(Run(Mangler, {"clang", "-fnative-macro-lib=libm.so", "foo.cc"}),
+              ElementsAre(testPath("clang"), "-fnative-macro-lib=libm.so",
+                          "-fnative-calls=isolated", "-Rnative-calls", "--",
+                          "foo.cc"));
+  Mangler.NativeCalls = "none";
+  EXPECT_THAT(Run(Mangler, {"clang", "-fnative-macro-lib=libm.so", "foo.cc"}),
+              ElementsAre(testPath("clang"), "-fnative-macro-lib=libm.so",
+                          "-fnative-calls=none", "-Rnative-calls", "--",
+                          "foo.cc"));
+}
+
 TEST(CommandMangler, FilenameMismatch) {
   auto Mangler = CommandMangler::forTests();
   Mangler.ClangPath = testPath("clang");

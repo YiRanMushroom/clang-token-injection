@@ -37,6 +37,10 @@ struct CommandMangler {
   // How calls of native compile-time code (token injection) are run in the
   // editor: -fnative-calls= for commands that give native code.
   std::string NativeCalls = "isolated";
+  // NativeCalls is clangd's default, not asked for: without the helper
+  // (clang-native-helper next to clangd) the calls are not run instead of an
+  // error (-fnative-helper-optional).
+  bool NativeCallsByDefault = true;
   SystemIncludeExtractorFn SystemIncludeExtractor;
 
   // A command-mangler that doesn't know anything about the system.

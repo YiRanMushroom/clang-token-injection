@@ -96,6 +96,40 @@
 
 namespace clang {
 namespace clangd {
+namespace {
+/// A build that a newer update supersedes is stopped once it has run this
+/// long: native compile-time code (token injection) that takes long or never
+/// returns does not hold the file. A shorter build finishes; its result is
+/// dropped as before.
+constexpr std::chrono::seconds SupersededBuildLimit(2);
+
+/// Set when the scheduler stops a build (buildStopped). A build started for a
+/// request (the preamble of an update) is stopped with the request: Parent is
+/// the flag of the context it was started from.
+struct BuildStop {
+  std::atomic<bool> Stopped{false};
+  std::shared_ptr<const BuildStop> Parent;
+};
+Key<std::shared_ptr<const BuildStop>> BuildStopKey;
+
+/// A stop flag for a new build in the current context: the context value and
+/// how to stop it.
+std::pair<std::shared_ptr<const BuildStop>, Canceler> newBuildStop() {
+  auto Flag = std::make_shared<BuildStop>();
+  if (const auto *Parent = Context::current().get(BuildStopKey))
+    Flag->Parent = *Parent;
+  return {Flag, [Flag] { Flag->Stopped.store(true); }};
+}
+} // namespace
+
+bool buildStopped() {
+  const auto *Flag = Context::current().get(BuildStopKey);
+  for (const BuildStop *F = Flag ? Flag->get() : nullptr; F;
+       F = F->Parent.get())
+    if (F->Stopped.load())
+      return true;
+  return false;
+}
 using std::chrono::steady_clock;
 
 namespace {
@@ -453,6 +487,10 @@ public:
     }
     {
       std::unique_lock<std::mutex> Lock(Mutex);
+      // A build running for long is superseded by this request: stop it.
+      if (CancelBuild &&
+          std::chrono::steady_clock::now() - BuildStart > SupersededBuildLimit)
+        CancelBuild();
       // If NextReq was requested with WantDiagnostics::Yes we cannot just drop
       // that on the floor. Block until we start building it. This won't
       // dead-lock as we are blocking the caller thread, while builds continue
@@ -509,8 +547,19 @@ public:
         // Preamble tasks are always scheduled by ASTWorker tasks, and we
         // reuse the context/config that was created at that level.
 
+        // The build can be stopped (stop(), or superseded after a while):
+        // native compile-time code checks for it (NativeHelper).
+        auto [Flag, Cancel] = newBuildStop();
+        {
+          std::lock_guard<std::mutex> Lock(Mutex);
+          CancelBuild = std::move(Cancel);
+          BuildStart = std::chrono::steady_clock::now();
+        }
+        WithContextValue Stoppable(BuildStopKey, std::move(Flag));
         // Build the preamble and let the waiters know about it.
         build(std::move(*CurrentReq));
+        std::lock_guard<std::mutex> Lock(Mutex);
+        CancelBuild = nullptr;
       }
       // Releasing the throttle before destroying the request assists testing.
       Throttle.reset();
@@ -540,6 +589,8 @@ public:
       std::lock_guard<std::mutex> Lock(Mutex);
       Done = true;
       NextReq.reset();
+      if (CancelBuild)
+        CancelBuild();
     }
     // Let the worker thread know that it should stop.
     ReqCV.notify_all();
@@ -574,11 +625,16 @@ private:
   bool Done = false;                  /* GUARDED_BY(Mutex) */
   std::optional<Request> NextReq;     /* GUARDED_BY(Mutex) */
   std::optional<Request> CurrentReq;  /* GUARDED_BY(Mutex) */
+  /// Stops the build in progress, if any, and when it started.
+  Canceler CancelBuild;                          /* GUARDED_BY(Mutex) */
+  std::chrono::steady_clock::time_point BuildStart; /* GUARDED_BY(Mutex) */
   // Signaled whenever a thread populates NextReq or worker thread builds a
   // Preamble.
   mutable std::condition_variable ReqCV; /* GUARDED_BY(Mutex) */
   // Accessed only by preamble thread.
   std::shared_ptr<const PreambleData> LatestBuild;
+  // LatestBuild was stopped: it is published, but not reused.
+  bool LatestBuildStopped = false;
 
   const Path FileName;
   ParsingCallbacks &Callbacks;
@@ -740,6 +796,9 @@ private:
   bool Done;                              /* GUARDED_BY(Mutex) */
   std::deque<Request> Requests;           /* GUARDED_BY(Mutex) */
   std::optional<Request> CurrentRequest;  /* GUARDED_BY(Mutex) */
+  /// Stops the request in progress (its AST build), and when it started.
+  Canceler CancelCurrent;                            /* GUARDED_BY(Mutex) */
+  std::chrono::steady_clock::time_point CurrentStart; /* GUARDED_BY(Mutex) */
   /// Signalled whenever a new request has been scheduled or processing of a
   /// request has completed.
   mutable std::condition_variable RequestsCV;
@@ -1064,7 +1123,7 @@ void PreambleThread::build(Request Req) {
       Callbacks.onPreamblePublished(FileName);
   });
 
-  if (!LatestBuild || Inputs.ForceRebuild) {
+  if (!LatestBuild || Inputs.ForceRebuild || LatestBuildStopped) {
     vlog("Building first preamble for {0} version {1}", FileName,
          Inputs.Version);
   } else if (isPreambleCompatible(*LatestBuild, Inputs, FileName, *Req.CI)) {
@@ -1093,6 +1152,7 @@ void PreambleThread::build(Request Req) {
                                 std::move(PI));
       },
       &Stats);
+  LatestBuildStopped = buildStopped();
   if (!LatestBuild)
     return;
   reportPreambleBuild(Stats, IsFirstPreamble);
@@ -1229,6 +1289,10 @@ void ASTWorker::generateDiagnostics(
       Status.Details.ReuseAST = false;
       Status.Details.BuildFailed = !NewAST;
     });
+    // Stopped (superseded or the file closed): its diagnostics would say so;
+    // the next build reports the file.
+    if (buildStopped())
+      return;
     AST = NewAST ? std::make_unique<ParsedAST>(std::move(*NewAST)) : nullptr;
   } else {
     log("Skipping rebuild of the AST for {0}, inputs are the same.", FileName);
@@ -1309,6 +1373,8 @@ void ASTWorker::stop() {
     std::lock_guard<std::mutex> Lock(Mutex);
     assert(!Done && "stop() called twice");
     Done = true;
+    if (CancelCurrent)
+      CancelCurrent();
   }
   PreamblePeer.stop();
   // We are no longer going to build any preambles, let the waiters know that.
@@ -1340,6 +1406,10 @@ void ASTWorker::startTask(llvm::StringRef Name,
   {
     std::lock_guard<std::mutex> Lock(Mutex);
     assert(!Done && "running a task after stop()");
+    // A request running for long is superseded by this update: stop it.
+    if (Update && Update->ContentChanged && CancelCurrent &&
+        steady_clock::now() - CurrentStart > SupersededBuildLimit)
+      CancelCurrent();
     // Cancel any requests invalidated by this request.
     if (Update && Update->ContentChanged) {
       for (auto &R : llvm::reverse(Requests)) {
@@ -1454,6 +1524,15 @@ void ASTWorker::run() {
         Lock.lock();
       }
       WithContext Guard(std::move(CurrentRequest->Ctx));
+      // The request can be stopped (stop(), or superseded after a while):
+      // native compile-time code checks for it (NativeHelper).
+      auto [Flag, Cancel] = newBuildStop();
+      {
+        std::lock_guard<std::mutex> Lock(Mutex);
+        CancelCurrent = std::move(Cancel);
+        CurrentStart = steady_clock::now();
+      }
+      WithContextValue Stoppable(BuildStopKey, std::move(Flag));
       Status.update([&](TUStatus &Status) {
         Status.ASTActivity.K = ASTAction::RunningAction;
         Status.ASTActivity.Name = CurrentRequest->Name;
@@ -1464,6 +1543,7 @@ void ASTWorker::run() {
     bool IsEmpty = false;
     {
       std::lock_guard<std::mutex> Lock(Mutex);
+      CancelCurrent = nullptr;
       CurrentRequest.reset();
       IsEmpty = Requests.empty() && PreambleRequests.empty();
     }
