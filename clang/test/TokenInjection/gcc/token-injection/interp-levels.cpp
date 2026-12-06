@@ -66,10 +66,9 @@ consteval seq spell(seq t) {
 }
 static_assert(spell(^^{ x }) == ^^{ ^^{ x + a1 } });
 
-// $name and ${e} are always the innermost literal's.
-constexpr int n = 3;
-consteval seq inner_dollar() { return ^^{ ^^{ $n ${n} \$n } }; }
-static_assert(inner_dollar().size() == 10);
+// '$' is no interpolator: copied as it is.
+consteval seq inner_dollar() { return ^^{ ^^{ $n ${n} } }; }
+static_assert(inner_dollar().size() == 8);
 
 // A level in the literal where it is written directly counts from there.
 consteval seq direct(int v) {

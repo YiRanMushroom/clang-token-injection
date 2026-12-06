@@ -17,7 +17,8 @@ constexpr auto f = id("x", -1);     // expected-error {{}} expected-note@*:* {{'
 constexpr auto g = id("and");       // expected-error {{}} expected-note@*:* {{'and' is not a valid identifier}}
 constexpr auto h = id("x", ^^int);  // expected-error {{}} expected-note@*:* {{arguments must be strings or integers}}
 constexpr auto i = str_lit(nullptr);   // expected-error {{}} expected-note@*:* {{cannot become a token}}
-constexpr auto j = str_lit(L"wide");   // expected-error {{}} expected-note@*:* {{only ordinary and UTF-8 strings}}
+constexpr auto j = str_lit(L"wide", U"x");   // expected-error {{}} expected-note@*:* {{only of str_lit}}
+constexpr auto j2 = id(L"wide");          // expected-error {{}} expected-note@*:* {{only of str_lit}}
 
 // The value token builtin itself (\( ) takes no plain values since GCC
 // 70a151375c7: the operands of __interp are checked first).

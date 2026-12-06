@@ -43,6 +43,7 @@
 #include "clang/Basic/IdentifierTable.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Lex/Lexer.h"
+#include "llvm/Support/ConvertUTF.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -315,10 +316,14 @@ static bool getOneToken(MetaContext &Ctx, const MetaArg &Arg,
 /// \p Out. <meta> passes a string as a pointer to its first character (char
 /// or char8_t) followed by its length, and anything else as it is: integers
 /// are written in decimal; other values are errors. Sets \p FirstIsString
-/// if the first piece is a string.
+/// if the first piece is a string. With \p StrKind (str_lit), wide, UTF-16
+/// and UTF-32 strings are pieces too, written in UTF-8, and \p StrKind is
+/// the kind of string literal they make (spec 1.3: str_lit(L"..."); one
+/// kind of them).
 static bool concatPieces(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                          unsigned First, std::string &Out,
-                         bool &FirstIsString) {
+                         bool &FirstIsString,
+                         tok::TokenKind *StrKind = nullptr) {
   FirstIsString = false;
   for (unsigned I = First; I < Args.size(); ++I) {
     QualType T = Args[I].getType();
@@ -327,8 +332,49 @@ static bool concatPieces(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       QualType CharTy = T->getPointeeType().getUnqualifiedType();
       if (CharTy->isWideCharType() || CharTy->isChar16Type() ||
           CharTy->isChar32Type()) {
-        Ctx.failHard(diag::note_ti_bad_string_kind);
-        return false;
+        tok::TokenKind K = CharTy->isWideCharType() ? tok::wide_string_literal
+                           : CharTy->isChar16Type() ? tok::utf16_string_literal
+                                                    : tok::utf32_string_literal;
+        if (!StrKind ||
+            (*StrKind != tok::string_literal && *StrKind != K)) {
+          Ctx.failHard(diag::note_ti_bad_string_kind);
+          return false;
+        }
+        if (I + 1 == Args.size() || !Args[I + 1].getType()->isIntegerType())
+          return failBadOperation(Ctx, Args[0].getInt().getSExtValue());
+        if (Args[I].getValue().isNullPointer()) {
+          Ctx.failHard(diag::note_ti_cannot_become_token) << T;
+          return false;
+        }
+        *StrKind = K;
+        uint64_t Count = Args[I + 1].getInt().getZExtValue();
+        uint32_t High = 0;
+        for (uint64_t J = 0; J != Count; ++J) {
+          APValue Elem;
+          if (!Ctx.readElement(I, J, Elem))
+            return false;
+          uint32_t U = Elem.getInt().getZExtValue();
+          // A surrogate pair of UTF-16.
+          if (K == tok::utf16_string_literal && U >= 0xD800 && U <= 0xDBFF) {
+            High = U;
+            continue;
+          }
+          if (High && U >= 0xDC00 && U <= 0xDFFF)
+            U = 0x10000 + ((High - 0xD800) << 10) + (U - 0xDC00);
+          High = 0;
+          char Buf[UNI_MAX_UTF8_BYTES_PER_CODE_POINT];
+          char *End = Buf;
+          if (!llvm::ConvertCodePointToUTF8(U, End)) {
+            Ctx.failHard(diag::note_ti_bad_string_kind);
+            return false;
+          }
+          Out.append(Buf, End);
+        }
+        IsString = true;
+        ++I;
+        if (IsFirst)
+          FirstIsString = true;
+        continue;
       }
       if (!CharTy->isCharType() && !CharTy->isChar8Type()) {
         Ctx.failHard(diag::note_ti_bad_piece);
@@ -623,10 +669,15 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   case 9: {
     std::string Str;
     bool FirstIsString;
-    if (!concatPieces(Ctx, Args, 1, Str, FirstIsString))
+    tok::TokenKind Kind = tok::string_literal;
+    if (!concatPieces(Ctx, Args, 1, Str, FirstIsString, &Kind))
       return false;
+    StringRef Prefix = Kind == tok::wide_string_literal    ? "L"
+                       : Kind == tok::utf16_string_literal ? "u"
+                       : Kind == tok::utf32_string_literal ? "U"
+                                                           : "";
     Result = reflect(makeSequenceAtCall(
-        Ctx, makeLiteralToken(C, tok::string_literal, quoteString(Str))));
+        Ctx, makeLiteralToken(C, Kind, (Prefix + quoteString(Str)).str())));
     return true;
   }
   case 10:

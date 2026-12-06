@@ -24,7 +24,6 @@ void values() {
     if (^^{ \(i) } != ^^{ \(^^int) }) throw 0;
     if (^^{ \(s) } != ^^{ "ab" }) throw 0;
     if (^^{ \(ts) c } != ^^{ a b c }) throw 0;
-    if (^^{ $ts } != ^^{ a b }) throw 0;
     if (^^{ \tokens(ts) } != ^^{ a b }) throw 0;
     if (^^{ \(lit) } != tokenize(4, "u")) throw 0;
     if (^^{ \((n)) \(true ? n : n) } !=
