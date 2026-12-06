@@ -144,8 +144,22 @@ class MicrosoftMangleContextImpl : public MicrosoftMangleContext {
   llvm::DenseMap<GlobalDecl, unsigned> SEHFilterIds;
   llvm::DenseMap<GlobalDecl, unsigned> SEHFinallyIds;
   SmallString<16> AnonymousNamespaceHash;
+  /// Mangles reflections (see mangleReflection); one for the translation
+  /// unit, so that what it numbers (annotations, local entities) is
+  /// numbered once.
+  std::unique_ptr<ItaniumMangleContext> ReflectionMangler;
 
 public:
+  /// A reflection as a template argument value. The Microsoft ABI has no
+  /// encoding for reflections; ours is the Itanium one (L Dm <reflection> E),
+  /// which is complete and contains no '@'.
+  void mangleReflection(ReflectionValue R, raw_ostream &Out) {
+    if (!ReflectionMangler)
+      ReflectionMangler.reset(
+          ItaniumMangleContext::create(getASTContext(), getDiags()));
+    ReflectionMangler->mangleReflectionTemplateArg(R, Out);
+  }
+
   MicrosoftMangleContextImpl(ASTContext &Context, DiagnosticsEngine &Diags,
                              bool IsAux = false);
   bool shouldMangleCXXName(const NamedDecl *D) override;
@@ -422,6 +436,7 @@ private:
     mangleUnqualifiedName(GD, cast<NamedDecl>(GD.getDecl())->getDeclName());
   }
   void mangleUnqualifiedName(GlobalDecl GD, DeclarationName Name);
+  void mangleAddedMemberTag(const NamedDecl *ND);
   void mangleOperatorName(OverloadedOperatorKind OO, SourceLocation Loc);
   void mangleCXXDtorType(CXXDtorType T);
   void mangleQualifiers(Qualifiers Quals, bool IsMember);
@@ -962,6 +977,7 @@ void MicrosoftCXXNameMangler::mangleName(GlobalDecl GD) {
 
   // Always start with the unqualified name.
   mangleUnqualifiedName(GD);
+  mangleAddedMemberTag(cast<NamedDecl>(GD.getDecl()));
 
   mangleNestedName(GD);
 
@@ -1464,6 +1480,7 @@ void MicrosoftCXXNameMangler::mangleNestedName(GlobalDecl GD) {
         break;
       } else {
         mangleUnqualifiedName(ND);
+        mangleAddedMemberTag(ND);
         // Lambdas in default arguments conceptually belong to the function the
         // parameter corresponds to.
         if (const auto *LDADC = getLambdaDefaultArgumentDeclContext(ND)) {
@@ -1630,6 +1647,21 @@ void MicrosoftCXXNameMangler::mangleOperatorName(OverloadedOperatorKind OO,
   case NUM_OVERLOADED_OPERATORS:
     llvm_unreachable("Not an overloaded operator");
   }
+}
+
+/// The content tag of a member added to a class (behavior.md 15.2: the names
+/// of added members carry a hash of the added tokens), as a scope of its own
+/// right after the name: 'f@[abi:inj<hash>]@C@@' is C::[abi:inj<hash>]::f.
+/// The tag is the "inj" ABI tag Sema gives added members
+/// (SemaAddedMembers.cpp); other ABI tags are not part of Microsoft names.
+void MicrosoftCXXNameMangler::mangleAddedMemberTag(const NamedDecl *ND) {
+  const auto *A = ND ? ND->getAttr<AbiTagAttr>() : nullptr;
+  if (!A)
+    return;
+  for (StringRef Tag : A->tags())
+    if (Tag.size() == 19 && Tag.starts_with("inj") &&
+        llvm::all_of(Tag.drop_front(3), llvm::isHexDigit))
+      mangleSourceName(("[abi:" + Tag + "]").str());
 }
 
 void MicrosoftCXXNameMangler::mangleSourceName(StringRef Name) {
@@ -2169,10 +2201,15 @@ void MicrosoftCXXNameMangler::mangleTemplateArgValue(QualType T,
     return;
   }
 
-  case APValue::Reflection: {
-    Error("template argument (value type: reflection)");
+  case APValue::Reflection:
+    // <constant-value> ::= R <reflection> @  (ours: the Itanium mangling of
+    // the reflection, see MicrosoftMangleContextImpl::mangleReflection)
+    if (WithScalarType)
+      mangleType(T, SourceRange(), QMM_Escape);
+    Out << 'R';
+    Context.mangleReflection(V.getReflection(), Out);
+    Out << '@';
     return;
-  }
   }
 }
 
@@ -2828,6 +2865,11 @@ void MicrosoftCXXNameMangler::mangleType(const BuiltinType *T, Qualifiers,
 
   case BuiltinType::Float16:
     mangleArtificialTagType(TagTypeKind::Struct, "_Float16", {"__clang"});
+    break;
+
+  case BuiltinType::MetaInfo:
+    // std::meta::info, as Clang mangles its other own builtin types.
+    mangleArtificialTagType(TagTypeKind::Struct, "__meta_info", {"__clang"});
     break;
 
   case BuiltinType::Half:

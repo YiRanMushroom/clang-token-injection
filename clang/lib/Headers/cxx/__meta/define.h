@@ -104,12 +104,12 @@ struct data_member_options {
 
     template <class _Tp>
       requires constructible_from<u8string, _Tp>
-    consteval __name_type(_Tp &&__in)
-        : __is_u8_(true), __u8_(static_cast<_Tp &&>(__in)) {}
+    consteval __name_type(_Tp &&__input)
+        : __is_u8_(true), __u8_(static_cast<_Tp &&>(__input)) {}
     template <class _Tp>
       requires constructible_from<string, _Tp>
-    consteval __name_type(_Tp &&__in)
-        : __is_u8_(false), __s_(static_cast<_Tp &&>(__in)) {}
+    consteval __name_type(_Tp &&__input)
+        : __is_u8_(false), __s_(static_cast<_Tp &&>(__input)) {}
 
     consteval const char8_t *__u8_data() const { return __u8_.data(); }
     consteval const char *__data() const { return __s_.data(); }
@@ -122,8 +122,8 @@ struct data_member_options {
     const char *__s_ = nullptr;
 
     constexpr __name_type() = default;
-    consteval __name_type(const char8_t *__in) : __is_u8_(true), __u8_(__in) {}
-    consteval __name_type(const char *__in) : __s_(__in) {}
+    consteval __name_type(const char8_t *__input) : __is_u8_(true), __u8_(__input) {}
+    consteval __name_type(const char *__input) : __s_(__input) {}
 
     consteval const char8_t *__u8_data() const { return __u8_; }
     consteval const char *__data() const { return __s_; }

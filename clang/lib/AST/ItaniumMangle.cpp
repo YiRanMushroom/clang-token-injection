@@ -7474,6 +7474,12 @@ void CXXNameMangler::mangleValueInTemplateArg(QualType T, const APValue &V,
   }
 
   case APValue::LValue: {
+    // A std::nullptr_t value (reflect_constant(nullptr)): the nullptr literal,
+    // L Dn E, as GCC.
+    if (T->isNullPtrType()) {
+      Out << "LDnE";
+      break;
+    }
     // Proposed in https://github.com/itanium-cxx-abi/cxx-abi/issues/47.
     assert((T->isPointerOrReferenceType()) &&
            "unexpected type for LValue template arg");

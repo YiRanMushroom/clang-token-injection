@@ -51,6 +51,34 @@
 namespace std {
 namespace meta {
 
+#if defined(__cpp_lib_source_location)
+// What the compiler gives for a source location (__builtin_source_location(),
+// the thrower below, source_location_of) and the source_location made of it.
+#ifdef _MSVC_STL_VERSION
+// The MS STL's source_location has no __impl and is made with
+// current(line, column, file, function). The compiler fills this structure
+// in its place (found by name: SemaMetaNames.cpp; the thrower's parameter).
+struct __location {
+  const char *_M_file_name;
+  const char *_M_function_name;
+  unsigned _M_line;
+  unsigned _M_column;
+};
+using __location_ptr = const __location *;
+consteval source_location __make_location(__location_ptr __p) {
+  return __p ? source_location::current(__p->_M_line, __p->_M_column,
+                                        __p->_M_file_name,
+                                        __p->_M_function_name)
+             : source_location();
+}
+#else
+using __location_ptr = decltype(__builtin_source_location());
+consteval source_location __make_location(__location_ptr __p) {
+  return source_location::current(__p);
+}
+#endif
+#endif
+
 #if __has_feature(cxx_exceptions)
 // The thrower of metafunction errors: the constant evaluator calls it with the
 // text of the error, a reflection of the metafunction that failed (the one
@@ -60,8 +88,7 @@ namespace meta {
 #if __CLANG_META_EXCEPTION_STD
 consteval void __throw_meta_exception(const char8_t *__what,
                                       __SIZE_TYPE__ __len, info __from,
-                                      decltype(__builtin_source_location())
-                                          __where);
+                                      __location_ptr __where);
 #else
 consteval void __throw_meta_exception(const char8_t *__what,
                                       __SIZE_TYPE__ __len, info __from);
@@ -123,7 +150,7 @@ class exception
 #if __CLANG_META_EXCEPTION_STD
   friend consteval void
   __throw_meta_exception(const char8_t *, __SIZE_TYPE__, info,
-                         decltype(__builtin_source_location()));
+                         __location_ptr);
 #else
   friend consteval void __throw_meta_exception(const char8_t *, __SIZE_TYPE__,
                                                info);
@@ -255,10 +282,9 @@ public:
 #if __CLANG_META_EXCEPTION_STD
 consteval void __throw_meta_exception(const char8_t *__what,
                                       __SIZE_TYPE__ __len, info __from,
-                                      decltype(__builtin_source_location())
-                                          __where) {
+                                      __location_ptr __where) {
   throw std::meta::exception(exception::__text{__what, __len}, __from,
-                             source_location::current(__where));
+                             __make_location(__where));
 }
 #else
 consteval void __throw_meta_exception(const char8_t *__what,

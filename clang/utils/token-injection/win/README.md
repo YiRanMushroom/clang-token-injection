@@ -57,6 +57,20 @@ Programs linked against the shared libc++ need `libc++.dll` and `libunwind.dll` 
 `<meta>` is Clang's own header (`lib\clang\<version>\include\cxx`). It works on top of the
 packaged libc++.
 
+### The MSVC target
+
+With Visual Studio (the MSVC tools and a Windows SDK) installed, the package also compiles for
+the Microsoft ABI with the Microsoft STL: `clang++ --target=x86_64-pc-windows-msvc ...` or
+`clang-cl ...`. Clang finds Visual Studio itself (or uses the environment of a Developer
+Command Prompt); the Microsoft STL and the SDK are not part of the package. Linking uses
+`lld-link` and the platform's runtime libraries (`bin\x86_64-pc-windows-msvc.cfg` and
+`bin\clang-cl.cfg` select `--rtlib=platform`).
+
+Native code (`@native_consteval_implementation`, `-fnative-module-file`) runs inside the
+compiler, which is a mingw program: by default it is built for the compiler's own target
+(x86_64-w64-mingw32, libc++), also when the program targets MSVC, and the library it is in
+is a mingw DLL.
+
 `clang\utils\token-injection\win\smoke-win.ps1` runs a small set of the lit tests (native calls included) (listed in
 `smoke-tests.txt`), using an unpacked package:
 
