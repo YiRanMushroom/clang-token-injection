@@ -416,12 +416,24 @@ std::string NativeBuildCache::recordObject(StringRef SourceKey,
   return Out.Key;
 }
 
+llvm::Triple NativeBuildCache::nativeTriple(const Settings &S) {
+  return llvm::Triple(S.Target.empty() ? llvm::sys::getDefaultTargetTriple()
+                                       : S.Target);
+}
+
 std::vector<std::string> NativeBuildCache::baseOptions(bool Link) const {
   // C++ driver semantics (the C++ standard library is linked), whatever name
   // this executable was started by.
   std::vector<std::string> V{"--driver-mode=g++"};
+  if (!S.Target.empty())
+    V.push_back("--target=" + S.Target);
   llvm::append_range(V, S.PassThrough);
-  bool PIC = !isWindowsHost();
+  llvm::Triple T = nativeTriple(S);
+  // The MSVC target: the DLL runtime (/MD), whose heap the compiler shares
+  // (the result buffer is allocated in the library and freed here).
+  if (T.isWindowsMSVCEnvironment())
+    V.push_back("-fms-runtime-lib=dll");
+  bool PIC = !T.isOSWindows();
   if (Link) {
     V.push_back("-shared");
     if (PIC)
@@ -674,7 +686,10 @@ std::string NativeBuildCache::importLibrary(SourceLocation Loc,
   if (Hash.empty())
     return Fail("the file cannot be read");
   llvm::sys::fs::create_directories(join(Root, "implib"));
-  std::string Path = join(Root, "implib", Hash + ".dll.a");
+  // For the MSVC target an import library of its form (.lib), else of the
+  // mingw form.
+  bool MSVC = nativeTriple(S).isWindowsMSVCEnvironment();
+  std::string Path = join(Root, "implib", Hash + (MSVC ? ".lib" : ".dll.a"));
   if (llvm::sys::fs::exists(Path))
     return Path;
 
@@ -684,6 +699,24 @@ std::string NativeBuildCache::importLibrary(SourceLocation Loc,
   auto *Obj = dyn_cast<llvm::object::COFFObjectFile>(Bin->getBinary());
   if (!Obj || !Obj->getDOSHeader())
     return Fail("it is not a DLL");
+  // Code for the MSVC target uses the DLL runtime (/MD): the library
+  // imports vcruntime140.dll (the release runtime).
+  if (MSVC) {
+    bool Release = false, Debug = false;
+    for (const llvm::object::ImportDirectoryEntryRef &I :
+         Obj->import_directories()) {
+      StringRef Name;
+      if (I.getName(Name))
+        continue;
+      Release |= Name.equals_insensitive("vcruntime140.dll");
+      Debug |= Name.starts_with_insensitive("vcruntime140d");
+    }
+    if (!Release) {
+      Diags.Report(Loc, diag::err_native_msvc_runtime)
+          << 1 << Dll << (Debug ? 1 : 0);
+      return std::string();
+    }
+  }
   std::vector<llvm::object::COFFShortExport> Exports;
   for (const llvm::object::ExportDirectoryEntryRef &E :
        Obj->export_directories()) {
@@ -716,14 +749,14 @@ std::string NativeBuildCache::importLibrary(SourceLocation Loc,
   std::string Tmp = join(
       Root, "tmp",
       Hash + "." + std::to_string(llvm::sys::Process::getProcessId()) +
-          ".dll.a");
+          (MSVC ? ".lib" : ".dll.a"));
   llvm::sys::fs::create_directories(join(Root, "tmp"));
   // The DLL is imported by its file name: the loader takes the one already
   // loaded (-fnative-macro-lib= libraries are loaded first).
   if (llvm::Error Err = llvm::object::writeImportLibrary(
           llvm::sys::path::filename(Dll), Tmp, Exports,
           static_cast<llvm::COFF::MachineTypes>(Obj->getMachine()),
-          /*MinGW=*/true))
+          /*MinGW=*/!MSVC))
     return Fail(llvm::toString(std::move(Err)));
   if (!moveIntoPlace(Tmp, Path)) {
     llvm::sys::fs::remove(Tmp);
@@ -738,7 +771,7 @@ std::string NativeBuildCache::linkOptionsFor(SourceLocation Loc,
   SmallString<256> P(Lib);
   llvm::sys::fs::make_absolute(P);
   llvm::sys::path::native(P);
-  if (isWindowsHost()) {
+  if (nativeTriple(S).isOSWindows()) {
     std::string Imp = importLibrary(Loc, P);
     return Imp.empty() ? "" : " \"" + Imp + "\"";
   }

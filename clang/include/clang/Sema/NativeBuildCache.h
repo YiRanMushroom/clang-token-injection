@@ -47,6 +47,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/TargetParser/Triple.h"
 #include <functional>
 #include <optional>
 #include <string>
@@ -61,6 +62,10 @@ class PreprocessorOptions;
 class NativeBuildCache {
 public:
   /// How native code is built (the cache directory from -fnative-cache=).
+  struct Settings;
+  /// The target the native code is built for (Settings::Target, else the
+  /// compiler's own).
+  static llvm::Triple nativeTriple(const Settings &S);
   struct Settings {
     /// The cache directory; empty: the default ($XDG_CACHE_HOME/gtl-native,
     /// else ~/.cache/gtl-native; %LOCALAPPDATA%\gtl-native on Windows).
@@ -69,6 +74,9 @@ public:
     /// and link gets too and that are part of the keys (include and library
     /// directories, toolchain, sysroot).
     std::vector<std::string> PassThrough;
+    /// The target the native code is built for; empty: the compiler's own.
+    /// Given as --target= unless PassThrough names one itself.
+    std::string Target;
     /// Diagnostic format options: given to the native compiler so that its
     /// diagnostics, shown in ours, look the same; not part of any key.
     std::vector<std::string> DiagnosticOptions;
