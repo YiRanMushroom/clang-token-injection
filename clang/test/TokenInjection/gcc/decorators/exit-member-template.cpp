@@ -25,7 +25,7 @@ consteval decorator_result logged(info f) {
   auto old = body_tokens_of(function_body_of(f));
   set_body(f, ^^{ {
     std::printf("call %s with %s\n", \(str_lit(name_of(f))), \(str_lit(ty)));
-    \tokens(old)
+    \(old)
   } });
   return keep();
 }

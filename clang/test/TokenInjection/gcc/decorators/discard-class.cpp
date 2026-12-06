@@ -27,14 +27,14 @@ int registered = 0;
 
 consteval void member_fin(info m) {
   // Runs (member on_finalize) before the class's name is unbound.
-  queue_injection(^^{ constexpr int \id("seen_", identifier_of(m)) = 1; });
+  queue_injection(^^{ constexpr int \(id("seen_", identifier_of(m))) = 1; });
 }
 consteval decorator_result watched(info) { return on_finalize(^^member_fin); }
 consteval void class_fin(info cls) {
   queue_injection(^^{
-      constexpr int \id(identifier_of(cls), "_size") = \(reflect_constant((int) size_of(cls)));
+      constexpr int \(id(identifier_of(cls), "_size")) = \(reflect_constant((int) size_of(cls)));
       // Refers to the class through an entity token: still valid.
-      using \id(identifier_of(cls), "_type") = \(cls);
+      using \(id(identifier_of(cls), "_type")) = \(cls);
     });
 }
 consteval decorator_result spec(info) {
@@ -55,7 +55,7 @@ Config_type cfg;	// the entity still exists
 // The name declared again by the same result: an alias.
 struct Impl { int z = 3; };
 consteval decorator_result as_alias(info c) {
-  return define_outside(^^{ using \id(identifier_of(c)) = Impl; }).with_next(discard());
+  return define_outside(^^{ using \(id(identifier_of(c))) = Impl; }).with_next(discard());
 }
 @as_alias struct S { int q; };
 static_assert(sizeof(S) == sizeof(int) && S{}.z == 3);

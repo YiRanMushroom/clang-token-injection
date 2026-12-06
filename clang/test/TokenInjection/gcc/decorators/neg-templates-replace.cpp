@@ -13,7 +13,7 @@ using namespace std::meta;
 
 struct no_match { };
 consteval decorator_result unusable(info f) {
-  return replace(^^{ void \id(identifier_of(f))(no_match); });
+  return replace(^^{ void \(id(identifier_of(f)))(no_match); });
 }
 
 // The only candidate left does not take an int.
@@ -23,7 +23,7 @@ int a = only(1);                                // expected-error {{could not co
 // Address of a specialization of a replacement with another type.
 consteval decorator_result by_ref(info f) {
   return replace(^^{
-    template <class T> T \id(identifier_of(f))(const T& x) { return x; }
+    template <class T> T \(id(identifier_of(f)))(const T& x) { return x; }
   });
 }
 @by_ref template <class T> T ident(T x) { return x; }
@@ -33,7 +33,7 @@ template long ident<long>(long);                // expected-error {{does not mat
 
 // A variable template replaced by a function: another kind.
 consteval decorator_result to_function(info v) {
-  return replace(^^{ int \id(identifier_of(v))(); });
+  return replace(^^{ int \(id(identifier_of(v)))(); });
 }
 @to_function template <class T> constexpr T value = T();	// expected-error {{the tokens of 'replace' must begin with a declaration of 'value' of the same kind}}
 

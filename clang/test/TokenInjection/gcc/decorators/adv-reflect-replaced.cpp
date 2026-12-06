@@ -10,10 +10,10 @@
 using namespace std::meta;
 
 consteval decorator_result rep(info c) {
-  return replace(^^{ struct \id(identifier_of(c)) { long a, b; }; });
+  return replace(^^{ struct \(id(identifier_of(c))) { long a, b; }; });
 }
 consteval decorator_result stash(info c) {
-  return define_outside(^^{ constexpr std::meta::info \id("old_", identifier_of(c)) = \(reflect_constant(c)); });
+  return define_outside(^^{ constexpr std::meta::info \(id("old_", identifier_of(c))) = \(reflect_constant(c)); });
 }
 @stash @rep struct R { int a; };	// stash runs on the old R; its define_outside goes to the new one
 

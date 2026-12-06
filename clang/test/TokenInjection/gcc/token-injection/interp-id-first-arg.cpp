@@ -7,8 +7,8 @@
 #include <string_view>
 using namespace std::literals;
 
-constexpr auto t1 = ^^{ \id(1, "x"sv) };     // expected-error {{}}
-constexpr auto t2 = ^^{ \id(1) };            // expected-error {{}}
-constexpr auto t3 = ^^{ \id() };             // expected-error {{}}
-constexpr auto t4 = ^^{ \id("x"sv, 1.5) };   // expected-error {{}}
-constexpr auto t5 = ^^{ \id("x"sv, ^^int) }; // expected-error {{}}
+constexpr auto t1 = ^^{ \(std::meta::id(1, "x"sv)) };     // expected-error {{}}
+constexpr auto t2 = ^^{ \(std::meta::id(1)) };            // expected-error {{}}
+constexpr auto t3 = ^^{ \(std::meta::id()) };             // expected-error {{}}
+constexpr auto t4 = ^^{ \(std::meta::id("x"sv, 1.5)) };   // expected-error {{}}
+constexpr auto t5 = ^^{ \(std::meta::id("x"sv, ^^int)) }; // expected-error {{}}

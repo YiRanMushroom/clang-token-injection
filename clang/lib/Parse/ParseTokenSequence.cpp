@@ -15,8 +15,6 @@
 //   \(e)  ${e}  $name    the value of e (__interp)
 //   \(p...)              the elements of a pack, separated by commas
 //   \(p...; sep)         ... separated by sep
-//   \tokens(e)           a token sequence (P3294R2 spelling)
-//   \id(args)            the identifier std::meta::id(args)
 //   \$name               the identifier '$name' (not an interpolation)
 //
 // A literal written inside the literal is copied as tokens with its
@@ -56,7 +54,6 @@ public:
 
 private:
   /// The interpolator forms after a backslash (and its carets).
-  enum class Form { None, Paren, Tokens, Id };
 
   bool isSingleChar(const Token &T, char C) const {
     return T.is(tok::unknown) && T.getLength() == 1 &&
@@ -86,8 +83,6 @@ private:
   ExprResult parseParenOperand(SourceLocation Loc);
   /// 'e', 'p...' or 'p...; sep', then \p Close.
   ExprResult parseValueOperand(SourceLocation Loc, tok::TokenKind Close);
-  ExprResult parseTokensOperand(SourceLocation Loc);
-  ExprResult parseIdOperand(SourceLocation Loc);
   /// Skips to the closing \p Close of an operand after an error.
   ExprResult skipOperand(tok::TokenKind Close);
 
@@ -177,30 +172,6 @@ TokenInjectionParser::LiteralParser::parseValueOperand(SourceLocation Loc,
                Loc, E.get());
 }
 
-ExprResult
-TokenInjectionParser::LiteralParser::parseTokensOperand(SourceLocation Loc) {
-  P.ConsumeParen();
-  // Exactly one token sequence: '\tokens(a, b)' is an error.
-  ExprResult E = P.ParseAssignmentExpression();
-  if (E.isInvalid() || P.ExpectAndConsume(tok::r_paren))
-    return skipOperand(tok::r_paren);
-  return build(InterpolationKind::Tokens, Loc, E.get());
-}
-
-ExprResult
-TokenInjectionParser::LiteralParser::parseIdOperand(SourceLocation Loc) {
-  P.ConsumeParen();
-  if (P.Tok.is(tok::r_paren)) {
-    P.Diag(Loc, diag::err_ti_interp_id_args);
-    P.ConsumeParen();
-    return ExprError();
-  }
-  SmallVector<Expr *, 4> Args;
-  if (P.ParseExpressionList(Args) || P.ExpectAndConsume(tok::r_paren))
-    return skipOperand(tok::r_paren);
-  return build(InterpolationKind::Id, Loc, Args);
-}
-
 void TokenInjectionParser::LiteralParser::handleBackslash(unsigned Depth) {
   Token Backslash = P.Tok;
   // The carets after the backslash: the level.
@@ -214,21 +185,12 @@ void TokenInjectionParser::LiteralParser::handleBackslash(unsigned Depth) {
     else
       break;
   }
-  Token Next = P.GetLookAheadToken(N);
-  Form F = Form::None;
-  if (Next.is(tok::l_paren)) {
-    F = Form::Paren;
-  } else if (Next.is(tok::identifier) &&
-             P.GetLookAheadToken(N + 1).is(tok::l_paren)) {
-    if (Next.getIdentifierInfo()->isStr("tokens"))
-      F = Form::Tokens;
-    else if (Next.getIdentifierInfo()->isStr("id"))
-      F = Form::Id;
-  }
+  // The only interpolator is \( ) (with its carets).
+  bool IsInterpolator = P.GetLookAheadToken(N).is(tok::l_paren);
 
   // Not an interpolator. Inside a nested literal, the literal it belongs to
   // diagnoses it when it is parsed.
-  if (F == Form::None) {
+  if (!IsInterpolator) {
     if (Depth == 0) {
       P.Diag(Backslash, diag::err_ti_bad_interpolator);
       Invalid = true;
@@ -247,8 +209,6 @@ void TokenInjectionParser::LiteralParser::handleBackslash(unsigned Depth) {
   bool LeadingSpace = Backslash.hasLeadingSpace();
   for (unsigned I = 0; I != N; ++I)
     consumeRaw(); // the backslash and the carets
-  if (F != Form::Paren)
-    consumeRaw(); // 'tokens' or 'id'
   if (Level > Depth) {
     // No literal there: the operand is skipped.
     P.Diag(Backslash, diag::err_ti_interp_level) << Level << Depth;
@@ -259,9 +219,7 @@ void TokenInjectionParser::LiteralParser::handleBackslash(unsigned Depth) {
     return;
   }
   unsigned Errors = P.Diags.getNumErrors();
-  ExprResult Piece = F == Form::Paren    ? parseParenOperand(Loc)
-                     : F == Form::Tokens ? parseTokensOperand(Loc)
-                                         : parseIdOperand(Loc);
+  ExprResult Piece = parseParenOperand(Loc);
   if (Level != 0 && P.Diags.getNumErrors() != Errors)
     P.Diag(Loc, diag::note_ti_interp_level_lookup);
   addSlot(Loc, LeadingSpace, Piece);

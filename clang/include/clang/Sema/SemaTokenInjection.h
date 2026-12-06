@@ -161,10 +161,6 @@ public:
     /// \\(p...; sep): __interp_list(sep, p...); the arguments are the
     /// separator and the pack expansion.
     List,
-    /// \\tokens(e): __interp_tokens(e).
-    Tokens,
-    /// \\id(args): __interp(std::meta::id(args)).
-    Id,
   };
 
   /// Builds the piece of one interpolation written at \p Loc.

@@ -24,7 +24,7 @@ void values() {
     if (^^{ \(i) } != ^^{ \(^^int) }) throw 0;
     if (^^{ \(s) } != ^^{ "ab" }) throw 0;
     if (^^{ \(ts) c } != ^^{ a b c }) throw 0;
-    if (^^{ \tokens(ts) } != ^^{ a b }) throw 0;
+    if (^^{ \(ts) } != ^^{ a b }) throw 0;
     if (^^{ \(lit) } != tokenize(4, "u")) throw 0;
     if (^^{ \((n)) \(true ? n : n) } !=
         ^^{ \(reflect_constant(3)) \(reflect_constant(3)) })
@@ -41,7 +41,7 @@ template <class T> void dependent_type() {
   constexpr auto ts = ^^{ a b };
   consteval {
     if (^^{ \(n) \(ts) } != ^^{ \(reflect_constant(3)) a b }) throw 0;
-    if (^^{ \tokens(ts) } != ^^{ a b }) throw 0;
+    if (^^{ \(ts) } != ^^{ a b }) throw 0;
   }
   (void)[] { return ^^{ \(n) \(ts) }; };
 }
@@ -69,10 +69,10 @@ template <int... Is> void pack_separator() {
 }
 template void pack_separator<1, 2>();
 
-// Still an odr-use: the arguments of \id(...) are ordinary arguments of
+// Still an odr-use: the arguments of \(id(...)) are ordinary arguments of
 // std::meta::id (as in GCC).
 void id_arguments() {
   constexpr std::string_view sv = "v"; // expected-note {{declared here}}
-  consteval { auto q = ^^{ \id(sv, 1) }; } // expected-error {{cannot capture variable 'sv' in consteval block}} \
+  consteval { auto q = ^^{ \(id(sv, 1)) }; } // expected-error {{cannot capture variable 'sv' in consteval block}} \
                                            // expected-note {{consteval block begins here}}
 }

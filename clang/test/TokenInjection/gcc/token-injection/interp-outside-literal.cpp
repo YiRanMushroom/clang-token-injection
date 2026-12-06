@@ -7,4 +7,4 @@
 
 constexpr int x = 1;
 constexpr int y = \(x);                           // expected-error {{}}
-constexpr std::meta::info z = \tokens(^^{ a });   // expected-error {{}}
+constexpr std::meta::info z = \(^^{ a });   // expected-error {{}}

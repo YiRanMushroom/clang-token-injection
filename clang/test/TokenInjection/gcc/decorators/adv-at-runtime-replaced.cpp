@@ -18,7 +18,7 @@ consteval decorator_result creg(info) {
   at_runtime(^^{ ++class_runs; });
   return keep();
 }
-consteval decorator_result rep(info c) { return replace(^^{ struct \id(identifier_of(c)) { char only; }; }); }
+consteval decorator_result rep(info c) { return replace(^^{ struct \(id(identifier_of(c))) { char only; }; }); }
 
 @creg @rep struct R {
   @reg int a;

@@ -14,7 +14,7 @@ int calls;
 consteval decorator_result make_traced(info f) {
   token_sequence body = body_tokens_of(function_body_of(f));
   return define_outside(^^{
-    inline int \id("traced_", identifier_of(f))(int x) {
+    inline int \(id("traced_", identifier_of(f)))(int x) {
       ++calls;
       auto inner = [&]() -> int \(body);
       return inner() + 100;
@@ -36,7 +36,7 @@ int four(int x) { return 4 * x; }
 // A class declared first.
 consteval decorator_result count_fields(info c) {
   return define_outside(^^{
-    constexpr int \id("fields_of_", identifier_of(c))
+    constexpr int \(id("fields_of_", identifier_of(c)))
       = \(std::meta::reflect_constant(nonstatic_data_members_of(c, access_context::unchecked()).size()));
   });
 }

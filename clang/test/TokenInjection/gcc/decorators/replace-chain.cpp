@@ -23,7 +23,7 @@ consteval std::size_t fields(info c) {
 
 // a: queues work for the class and adds a member to D.
 consteval void a_fin(info cls) {
-  queue_injection(^^{ constexpr int \id(identifier_of(cls), "_fin") = \(reflect_constant((int) fields(cls))); });
+  queue_injection(^^{ constexpr int \(id(identifier_of(cls), "_fin")) = \(reflect_constant((int) fields(cls))); });
 }
 consteval void a_completing(info cls) {
   queue_injection(cls, ^^{ int from_a_queue = 5; });
@@ -38,7 +38,7 @@ consteval decorator_result a(info) {
 consteval decorator_result b(info cls) {
   int seen = fields(cls);
   return replace(^^{
-      struct \id(identifier_of(cls)) { int x = \(std::meta::reflect_constant(seen)); int y; };
+      struct \(id(identifier_of(cls))) { int x = \(std::meta::reflect_constant(seen)); int y; };
       constexpr int after_replacement = 2;
     });
 }
@@ -71,7 +71,7 @@ consteval decorator_result count_marked(info cls) {
   return keep();
 }
 consteval decorator_result rewrite(info cls) {
-  return replace(^^{ @mark struct \id(identifier_of(cls)) { }; });
+  return replace(^^{ @mark struct \(id(identifier_of(cls))) { }; });
 }
 @rewrite @count_marked struct F { int z; };
 static_assert(F::marked == 1);
@@ -79,21 +79,21 @@ static_assert(F::marked == 1);
 // Replacing twice: the second replace comes from a decorator that had not
 // run when the first replaced.
 consteval decorator_result to_long(info cls) {
-  return replace(^^{ struct \id(identifier_of(cls)) { long v; }; });
+  return replace(^^{ struct \(id(identifier_of(cls))) { long v; }; });
 }
 consteval decorator_result to_int(info cls) {
-  return replace(^^{ struct \id(identifier_of(cls)) { int v; }; });
+  return replace(^^{ struct \(id(identifier_of(cls))) { int v; }; });
 }
 @to_int @to_long struct G { char v; };
 static_assert(sizeof(G) == sizeof(long));
 
 // A function: a's on_finalize goes to the new function.
 consteval void f_fin(info f) {
-  queue_injection(^^{ constexpr bool \id(identifier_of(f), "_seen_long") = \(reflect_constant(return_type_of(f) == ^^long)); });
+  queue_injection(^^{ constexpr bool \(id(identifier_of(f), "_seen_long")) = \(reflect_constant(return_type_of(f) == ^^long)); });
 }
 consteval decorator_result f_a(info) { return on_finalize(^^f_fin); }
 consteval decorator_result f_b(info f) {
-  return replace(^^{ long \id(identifier_of(f))(long v) { return v * 2; } });
+  return replace(^^{ long \(id(identifier_of(f)))(long v) { return v * 2; } });
 }
 @f_a @f_b int twice(int v) { return v + v; }
 static_assert(twice_seen_long);

@@ -12,7 +12,7 @@ using namespace std::meta;
 
 consteval decorator_result widen(info m) {
   if (template_arguments_of(parent_of(m))[0] == ^^int)
-    return replace(^^{ long long \id(identifier_of(m)); });
+    return replace(^^{ long long \(id(identifier_of(m))); });
   return keep();
 }
 consteval decorator_result drop_for_char(info m) {

@@ -142,8 +142,7 @@ ExprResult SemaTokenInjection::BuildTokenInterpolation(InterpolationKind K,
   // and again when an instantiation rebuilds it, so an operand that is no
   // token sequence, token or reflection is an error in both, and naming a
   // constexpr local there is not an odr-use (it can be interpolated in a
-  // lambda or consteval block that does not capture it). The operands of
-  // \id(...) are ordinary arguments of std::meta::id.
+  // lambda or consteval block that does not capture it).
   switch (K) {
   case InterpolationKind::Value:
     assert(Args.size() == 1 && "\\(e) has one operand");
@@ -154,16 +153,6 @@ ExprResult SemaTokenInjection::BuildTokenInterpolation(InterpolationKind K,
   case InterpolationKind::List:
     assert(Args.size() == 2 && "\\(p...; sep) has two operands");
     return buildStdMetaCall("__interp_list", Loc, Args);
-  case InterpolationKind::Tokens:
-    assert(Args.size() == 1 && "\\tokens(e) has one operand");
-    return buildStdMetaCall("__interp_tokens", Loc, Args);
-  case InterpolationKind::Id: {
-    ExprResult Id = buildStdMetaCall("id", Loc, Args);
-    if (Id.isInvalid())
-      return ExprError();
-    Expr *IdArg = Id.get();
-    return buildStdMetaCall("__interp", Loc, IdArg);
-  }
   }
   llvm_unreachable("unknown interpolation kind");
 }

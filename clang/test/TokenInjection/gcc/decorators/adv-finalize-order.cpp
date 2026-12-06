@@ -11,7 +11,7 @@ using namespace std::meta;
 consteval void add_g(info c) { queue_injection(c, ^^{ constexpr int g() const { return 7; } }); }
 consteval decorator_result fin(info) { return on_finalize(^^add_g); }
 consteval decorator_result use(info c) {
-  return define_outside(^^{ constexpr int \id(identifier_of(c), "_g") = \(c){}.g(); });
+  return define_outside(^^{ constexpr int \(id(identifier_of(c), "_g")) = \(c){}.g(); });
 }
 @use @fin struct T { };
 @fin @use struct U { };

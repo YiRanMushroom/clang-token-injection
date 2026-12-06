@@ -34,7 +34,7 @@ export import other9;
 using namespace std::meta;
 consteval decorator_result widen(info f) {
   token_sequence body = body_tokens_of(function_body_of(f));
-  return replace(^^{ long \id(identifier_of(f)) (long x) \tokens(body) });
+  return replace(^^{ long \(id(identifier_of(f))) (long x) \(body) });
 }
 export @widen int twice(int x) { return 2 * x; }
 

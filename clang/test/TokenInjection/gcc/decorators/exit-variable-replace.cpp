@@ -27,7 +27,7 @@ struct entry {
 consteval decorator_result registered(info v) {
   auto name = identifier_of(v);
   return define_outside(^^{
-    inline entry \id("reg_", name){\(str_lit(name)), &\id(name)};
+    inline entry \(id("reg_", name)){\(str_lit(name)), &\(id(name))};
   });
 }
 
@@ -42,8 +42,8 @@ consteval decorator_result widened(info v) {
   if (type_of(v) != ^^int) throw "not an int";
   // A static data member is replaced by a member declaration.
   if (is_static_member(v))
-    return replace(^^{ static long \id(identifier_of(v)); });
-  return replace(^^{ long \id(identifier_of(v)) = 1L << 40; });
+    return replace(^^{ static long \(id(identifier_of(v))); });
+  return replace(^^{ long \(id(identifier_of(v))) = 1L << 40; });
 }
 @widened int big = 0;
 static_assert(sizeof(big) == sizeof(long));
@@ -54,7 +54,7 @@ static_assert(sizeof(ns::nsv) == sizeof(long));
 
 // A variable template (decorator before the template-head).
 consteval decorator_result to_long(info t) {
-  return replace(^^{ template <class T> constexpr long \id(identifier_of(t)) = sizeof(T) * 100; });
+  return replace(^^{ template <class T> constexpr long \(id(identifier_of(t))) = sizeof(T) * 100; });
 }
 @to_long template <class T> constexpr int vt = 1;
 static_assert(vt<int> == 400);

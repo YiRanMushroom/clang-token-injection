@@ -13,7 +13,7 @@ using namespace std::meta;
 
 consteval decorator_result dis(info) { return discard(); }
 consteval decorator_result caller(info f) {
-  return define_outside(^^{ int \id("call_", identifier_of(f))() { return \id(identifier_of(f))(); } });
+  return define_outside(^^{ int \(id("call_", identifier_of(f)))() { return \(id(identifier_of(f)))(); } });
 }
 
 // inline: once two definitions in one comdat group (ICE).

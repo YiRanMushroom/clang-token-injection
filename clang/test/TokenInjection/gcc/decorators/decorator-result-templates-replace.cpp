@@ -17,7 +17,7 @@ consteval decorator_result checked(info t) {
                                                          access_context::unchecked()).size())); });
 }
 consteval decorator_result redef_then(info t) {
-  return replace(^^{ template <class T> struct \id(identifier_of(t)) { T a, b; }; })
+  return replace(^^{ template <class T> struct \(id(identifier_of(t))) { T a, b; }; })
 	   .with_next(on_finalize(^^checked));
 }
 @redef_then template <class T> struct R { T only; };

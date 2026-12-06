@@ -49,7 +49,7 @@ consteval decorator_result h_again(info) { return on_instantiation(^^again); }
 L<int> l;
 
 // A member: the tokens must declare a member of the same name and kind.
-consteval decorator_result rep_kind(info m) { return replace(^^{ int \id(identifier_of(m)) () { return 0; } }); }
+consteval decorator_result rep_kind(info m) { return replace(^^{ int \(id(identifier_of(m))) () { return 0; } }); }
 template <class T> struct TM { @rep_kind int x; };	// expected-error {{the tokens of 'replace' must begin with a declaration of 'x' of the same kind}}
 TM<int> tmi;
 

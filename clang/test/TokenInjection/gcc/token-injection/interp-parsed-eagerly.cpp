@@ -15,7 +15,7 @@ consteval std::meta::token_sequence bad1() {
 }
 
 consteval std::meta::token_sequence bad2() {
-  return ^^{ \tokens(also_undeclared) };             // expected-error {{}}
+  return ^^{ \(also_undeclared) };             // expected-error {{}}
 }
 
 consteval std::meta::token_sequence bad3() {

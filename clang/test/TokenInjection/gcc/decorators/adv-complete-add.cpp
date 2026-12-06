@@ -16,9 +16,9 @@ struct B { virtual int v() { return 0; } virtual ~B() = default; };
   consteval void name##_m(info c) { queue_injection(c, ^^{ __VA_ARGS__ }); } \
   consteval decorator_result name(info) { return on_finalize(^^name##_m); }
 
-ADD(a_ctor, \id(identifier_of(c))(int) { })	// expected-error-re {{cannot add a constructor to the complete class {{.}}C1{{.}}}}
-ADD(a_dtor, ~\id(identifier_of(c))() { })	// expected-error {{cannot add a destructor}}
-ADD(a_copy, \id(identifier_of(c))& operator=(const \id(identifier_of(c))&) { return *this; })	// expected-error {{cannot add a copy assignment operator}}
+ADD(a_ctor, \(id(identifier_of(c)))(int) { })	// expected-error-re {{cannot add a constructor to the complete class {{.}}C1{{.}}}}
+ADD(a_dtor, ~\(id(identifier_of(c)))() { })	// expected-error {{cannot add a destructor}}
+ADD(a_copy, \(id(identifier_of(c)))& operator=(const \(id(identifier_of(c)))&) { return *this; })	// expected-error {{cannot add a copy assignment operator}}
 ADD(a_virt, virtual int w() { return 1; })	// expected-error {{cannot add a virtual function}}
 ADD(a_over, int v() { return 1; })	// expected-error {{overrides a virtual function}}
 ADD(a_field, int field;)	// expected-error {{cannot add a non-static data member}}

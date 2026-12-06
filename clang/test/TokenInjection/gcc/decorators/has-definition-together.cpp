@@ -14,7 +14,7 @@ using info = std::meta::info;
 using namespace std::meta;
 
 consteval decorator_result widen(info m) {
-  return replace(^^{ static long \id(identifier_of(m)); });	// expected-note {{previous declaration as 'long int S::y'}}
+  return replace(^^{ static long \(id(identifier_of(m))); });	// expected-note {{previous declaration as 'long int S::y'}}
 }
 
 // Without the check: the definition outside the class conflicts.
@@ -28,7 +28,7 @@ consteval decorator_result widen_checked(info m) {
   if (!has_definition(m))
     throw "widen: the declaration and the definition must be together "
 	  "(declare the member 'static inline')";
-  return replace(^^{ static inline long \id(identifier_of(m)) = 3; });
+  return replace(^^{ static inline long \(id(identifier_of(m))) = 3; });
 }
 
 struct T {

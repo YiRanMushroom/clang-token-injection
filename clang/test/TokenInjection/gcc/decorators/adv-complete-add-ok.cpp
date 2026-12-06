@@ -20,7 +20,7 @@ consteval void add_all(info c) {
       using Alias = long;
       template <class T> T tmpl(T t) const { return t; }
       static int sfn() { return 6; }
-      \id(identifier_of(c))& operator=(int) { return *this; }
+      \(id(identifier_of(c)))& operator=(int) { return *this; }
     });
 }
 consteval decorator_result fin(info) { return on_finalize(^^add_all); }

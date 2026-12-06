@@ -178,7 +178,7 @@ static_assert(display_string_of(token_sequence()) == "");
 static_assert(tokenize(display_string_of(tokenize("x->*y += 1.5e3f"))) ==
               tokenize("x->*y += 1.5e3f"));
 
-// The pieces of a literal: \(p...), \(p...; sep), \tokens(s).
+// The pieces of a literal: \(p...), \(p...; sep), \(s).
 static_assert(__interp_comma(^^int, ^^long) ==
               __interp(^^int) + tokenize(",") + __interp(^^long));
 static_assert(__interp_comma().empty());
@@ -187,7 +187,6 @@ static_assert(__interp_list(punctuator::semicolon, ab, ab) ==
               tokenize("a + b ; a + b"));
 static_assert(__interp_list(tokenize("||"), id("x"), id("y")) ==
               tokenize("x || y"));
-static_assert(__interp_tokens(ab) == ab);
 static_assert(__tokens_literal(__builtin_ti_token_seq(0, ab)) == ab);
 
 // list_builder: the delimiter only between pieces that are not empty.
