@@ -284,6 +284,13 @@ public:
   void flushFinal();
   ///@}
 
+  /// The definition \p Def of an entity was completed (a class at its '}',
+  /// a function with its body, a variable defined): what waited for the
+  /// definition of the entity (on_definition; on_finalize of a class
+  /// declaration that is not its definition, spec 9.3) is queued, to run
+  /// where what waits for final entities runs.
+  void definitionDone(Decl *Def);
+
   /// std::meta::queue_meta_function(r, ^^fn) (spec 15.3), when the consteval
   /// block ends: calls the metafunction \p Fn on the entity the declaration
   /// \p D declares and applies its result as that of an on_finalize
@@ -292,6 +299,10 @@ public:
   /// template on_instantiation is attached. \p Site is the call of
   /// queue_meta_function.
   void applyMetaFunction(Decl *D, const FunctionDecl *Fn, SourceLocation Site);
+
+  /// Whether a decorator of the entity \p D declares is running (spec 10.2:
+  /// only it may remove an annotation of the entity).
+  bool isDecorating(const Decl *D) const;
 
   /// std::meta::is_open: whether the entity \p D declares (a template: its
   /// pattern) may still be changed by its own decorators: a class being
@@ -389,6 +400,29 @@ private:
   bool replace(Decl *D, Decl *Entity, const Operation &Op,
                ArrayRef<Operation> Ops, RunContext &Ctx,
                SmallVectorImpl<Operation> &Later, ArrayRef<Expr *> Rest);
+  /// What waits for the definition of an entity (definitionDone), by
+  /// definitionKey: on_finalize operations, in order.
+  llvm::DenseMap<const Decl *, SmallVector<Operation, 1>> AwaitingDefinition;
+  /// The key of \p D in AwaitingDefinition: the canonical declaration (of the
+  /// templated declaration of a template).
+  static const Decl *definitionKey(const Decl *D);
+  /// Whether the entity \p D declares has a definition, or is being defined.
+  static bool hasDefinitionNow(const Decl *D);
+  /// The metafunction \p Op.Metafn of an on_definition (or on_finalize) of
+  /// the entity of \p D runs when the entity is defined: at once (with what
+  /// waits for the final entity, \p Later) if it is, else when it gets its
+  /// definition.
+  void attachOnDefinition(Decl *D, const Operation &Op,
+                          SmallVectorImpl<Operation> &Later);
+  /// The tokens of the declaration \p D as they stand (spec 13.2): as
+  /// written after its decorators, what has been parsed of it, completed
+  /// (a class being defined gets its '}' and ';'); empty if none were
+  /// recorded.
+  void declarationTokens(const Decl *D, SmallVectorImpl<Token> &Out) const;
+  /// Calls the metafunction \p Callable, which takes a token sequence and
+  /// was brought in by then() after \p D was parsed, on the tokens of \p D
+  /// as they stand.
+  bool callLate(const Decl *D, Expr *Callable, SmallVectorImpl<Operation> &Ops);
   /// The replacements recorded and not yet taken.
   SmallVector<std::unique_ptr<Replacement>, 1> Replacements;
   /// The Depth of the replacement whose first declaration's decorators are

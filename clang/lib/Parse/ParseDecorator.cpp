@@ -1075,7 +1075,9 @@ TokenInjectionParser::ClassBody::ClassBody(TokenInjectionParser &TIP,
 }
 
 void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
-  if (TagDecl->isInvalidDecl())
+  // A class with an erroneous member still runs its decorators (spec 9.1:
+  // the bodies after an erroneous member see what add_members added).
+  if (!TagDecl || (TagDecl->isInvalidDecl() && !isa<CXXRecordDecl>(TagDecl)))
     return;
   Parser &P = TIP.P;
   SemaDecorator &SD = P.Actions.TokenInjection().decorators();

@@ -28,6 +28,9 @@
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCodeCompletion.h"
+#include "clang/Sema/SemaDecorator.h"
+#include "clang/Sema/SemaTokenInjection.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/STLForwardCompat.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/TimeProfiler.h"
@@ -757,6 +760,13 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
                                  ParsingDeclSpec *DS) {
   DestroyTemplateIdAnnotationsRAIIObj CleanupRAII(*this);
   ParenBraceBracketBalancer BalancerRAIIObj(*this);
+  // After the declaration: what waits for final entities, also for one
+  // defined here without decorators (spec 9.3, on_definition); this
+  // flushes what waits.
+  llvm::scope_exit FlushDecorators([&] {
+    if (getLangOpts().Decorators && ClassStack.empty())
+      Actions.TokenInjection().decorators().flushFinal();
+  });
 
   if (PP.isCodeCompletionReached()) {
     cutOffParsing();

@@ -30,7 +30,13 @@ void TokenInjectionParser::onTokensOf(TokenRecorder::Part Part, Decl *D,
   // and unlike the last token of the part it is never the second half of a
   // split '>>'.
   std::optional<unsigned> Begin = R->find(First);
-  std::optional<unsigned> End = R->find(P.Tok.getLocation());
+  std::optional<unsigned> End;
+  if (P.Tok.isNot(tok::eof))
+    End = R->find(P.Tok.getLocation());
+  // At the end of a token stream: after the last token consumed.
+  if (!End)
+    if (std::optional<unsigned> Last = R->find(P.PrevTokLocation))
+      End = *Last + 1;
   if (!Begin || !End || *End <= *Begin)
     return;
   R->setPart(Part, D, {*Begin, *End - 1});
