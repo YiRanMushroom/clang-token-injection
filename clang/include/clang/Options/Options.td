@@ -4220,17 +4220,9 @@ defm token_injection : BoolFOption<"token-injection",
   NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
 defm proc_macro : BoolFOption<"proc-macro",
   LangOpts<"ProcMacro">, DefaultFalse,
-  PosFlag<SetTrue, [], [], "Enable experimental raw-token macro calls "
-          "name!(...) (implies -ftoken-injection)">,
+  PosFlag<SetTrue, [], [], "Enable macros name!(...) (the same as "
+          "-ftoken-injection)">,
   NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
-def fmacro_lookup_EQ : Joined<["-"], "fmacro-lookup=">, Group<f_Group>,
-  HelpText<"Which macro a call name!(...) names: full (friend macros of the "
-           "class of the receiver, expression macros) or lexical (only what "
-           "ordinary lookup of the name finds)">,
-  Values<"full,lexical">, NormalizedValuesScope<"LangOptions::MacroLookupKind">,
-  NormalizedValues<["Full", "Lexical"]>,
-  MarshallingInfoEnum<LangOpts<"MacroLookup">, "Full">,
-  ShouldParseIf<cplusplus.KeyPath>;
 defm token_reflections : BoolFOption<"token-reflections",
   LangOpts<"TokenReflections">, DefaultFalse,
   PosFlag<SetTrue, [], [], "Enable experimental token reflections "

@@ -12,14 +12,14 @@ using seq = std::meta::token_sequence;
 
 // Raw-token macro templates, the arguments as constants.
 template <class T>
-consteval seq size_of(seq, seq) { return ^^{ sizeof(\(^^T)) }; } // #size_of
+consteval seq size_of(seq, seq) { return ^^{ sizeof(\(^^T)) }; } template <class T> consteval size_of!(...) = size_of<T>; // #size_of
 static_assert(size_of<long long>!() == sizeof(long long));
 static_assert(size_of<char>! == 1);                    // without a bracket
 
 template <int N, int M = 10>
 consteval seq add(seq, seq args) { // #add
   return ^^{ ((\(args)) + \(std::meta::reflect_constant(N + M))) };
-}
+} template <int N, int M = 10> consteval add!(...) = add<N, M>; // expected-note {{couldn't infer template argument 'N'}}
 static_assert(add<1>!(2) == 13);                       // M defaulted
 static_assert(add<1, 0>![2] == 3);
 
@@ -29,7 +29,7 @@ namespace lib {
 template <class T>
 consteval seq declare_zero(seq, seq) {
   return ^^{ static constexpr \(^^T) zero{}; };
-}
+} template <class T> consteval declare_zero!(...) = declare_zero<T>;
 }
 lib::declare_zero<int>!();
 static_assert(zero == 0);
@@ -54,10 +54,10 @@ constexpr bool cmp(int p, bool c) { return (p < 1 > !(c)) && (e < 1 > !(c)); }
 static_assert(cmp(0, true) && !cmp(0, false));
 
 // Errors.
-int e1 = size_of!();          // expected-error {{no matching function}}
+int e1 = size_of!();          // expected-error {{no macro 'size_of!' accepts the arguments}}
                               // expected-note@#size_of {{candidate template ignored}}
-int e2 = add<>!(1);           // expected-error {{too few template arguments for function template 'add'}}
-                              // expected-note@#add {{template is declared here}}
-consteval seq raw(seq, seq) { return ^^{ 0 }; } // expected-note {{non-template declaration found by name lookup}}
-int e3 = raw<int>!();         // expected-error {{'raw' does not name a template but is followed by template arguments}}
-int e4 = nothing<int>!(1);    // expected-error {{use of undeclared identifier 'nothing'}}
+int e2 = add<>!(1);           // expected-error {{no macro 'add!' accepts the arguments}}
+
+consteval seq raw(seq, seq) { return ^^{ 0 }; } consteval raw!(...) = raw;
+int e3 = raw<int>!();         // expected-error {{no macro 'raw!' accepts the arguments}}
+int e4 = nothing<int>!(1);    // expected-error {{there is no macro 'nothing!'}}

@@ -17,11 +17,11 @@ using namespace std::literals;
 // What the macro received, as text.
 consteval auto recv(seq receiver, seq) -> seq {
   return ^^{ \(std::meta::str_lit(display_string_of(receiver))) };
-}
+} consteval recv!(this auto&&, ...) = recv;
 consteval auto recv_is(seq receiver, seq args) -> seq {
   return receiver == args ? ^^{ true } : ^^{ false };
-}
-consteval auto nrecv(seq receiver, seq) -> seq { return ^^{ \(std::meta::reflect_constant(receiver.size())) }; }
+} consteval recv_is!(this auto&&, ...) = recv_is;
+consteval auto nrecv(seq receiver, seq) -> seq { return ^^{ \(std::meta::reflect_constant(receiver.size())) }; } consteval nrecv!(...) = nrecv; consteval nrecv!(this auto&&, ...) = nrecv;
 
 struct In { int v; };
 struct S { int v; In b; S* self; constexpr const S& me() const { return *this; } };
@@ -44,7 +44,7 @@ static_assert(arr[i + 1].b.recv_is!(arr[i + 1].b));
 
 // Operators of lower precedence to the left are not part of the receiver:
 // `a + b.f!()` has receiver `b`.
-consteval auto value(seq receiver, seq) -> seq { return ^^{ (\(receiver)).v }; }
+consteval auto value(seq receiver, seq) -> seq { return ^^{ (\(receiver)).v }; } consteval value!(this auto&&, ...) = value;
 static_assert(1 + a.value!() == 2);                     // 1 + (a.v)
 static_assert(-a.value!() == -1);                       // -(a.v)
 static_assert(10 * arr[1].value!() == 30);
@@ -66,12 +66,12 @@ static_assert(a.b.nrecv!() == 3);
 // expansions are spliced (2026-12-02), the receiver tokens of the second
 // invocation are the expansion of the first.
 // (Not named `self`: S has a member of that name, and a member comes first.)
-consteval auto same(seq receiver, seq) -> seq { return receiver; }
+consteval auto same(seq receiver, seq) -> seq { return receiver; } consteval same!(this auto&&, ...) = same;
 static_assert(a.same!().value!() == 1);
 static_assert(a.same!().nrecv!() == 1);                 // a
 
 // All three bracket forms, and args next to a receiver.
-consteval auto plus(seq receiver, seq args) -> seq { return ^^{ ((\(receiver)).v + (\(args))) }; }
+consteval auto plus(seq receiver, seq args) -> seq { return ^^{ ((\(receiver)).v + (\(args))) }; } consteval plus!(this auto&&, ...) = plus;
 static_assert(a.plus!(10) == 11);
 static_assert(a.plus![10] == 11);
 static_assert(a.plus!{10} == 11);
@@ -80,7 +80,7 @@ static_assert(p->b.plus!(1 + 1) == 4);
 // Statement and declaration positions work as in M4.
 consteval auto declare_copy(seq receiver, seq args) -> seq {
   return ^^{ constexpr auto \(args) = \(receiver); };
-}
+} consteval declare_copy!(this auto&&, ...) = declare_copy;
 a.b.declare_copy!(copy_of_b);
 static_assert(copy_of_b.v == 2);
 

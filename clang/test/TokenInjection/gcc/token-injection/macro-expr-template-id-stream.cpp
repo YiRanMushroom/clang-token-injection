@@ -60,27 +60,27 @@ consteval auto lambda(seq, seq args) -> seq {
   if (not body.empty() and is(body.front(), left_brace))
     return ^^{ [&](\(decls)) -> decltype(auto) \(body) };
   return ^^{ [&](\(decls)) -> decltype(auto) { return (\(body)); } };
-}
+} consteval lambda!(...) = lambda; consteval lambda!(this auto&&, ...) = lambda;
 
 consteval auto stream(seq receiver, seq) -> seq {
   return ^^{ (\(receiver) | std::views::all) };
-}
+} consteval stream!(this auto&&, ...) = stream;
 consteval auto map(seq receiver, seq args) -> seq {
   return ^^{ (\(receiver) | std::views::transform(lambda!{ \(args) })) };
-}
+} consteval map!(this auto&&, ...) = map;
 consteval auto filter(seq receiver, seq args) -> seq {
   return ^^{ (\(receiver) | std::views::filter(lambda!{ \(args) })) };
-}
+} consteval filter!(this auto&&, ...) = filter;
 // A callable expression, used as it is.
 consteval auto map_fn(seq receiver, seq args) -> seq {
   return ^^{ (\(receiver) | std::views::transform(\(args))) };
-}
+} consteval map_fn!(this auto&&, ...) = map_fn;
 // reduce!{ init, (acc, v) => acc + v }
 consteval auto reduce(seq receiver, seq args) -> seq {
   seq init = std::meta::split_commas(args)[0];
   seq fn = args.subseq(init.size() + 1);
   return ^^{ std::ranges::fold_left(\(receiver), \(init), lambda!{ \(fn) }) };
-}
+} consteval reduce!(...) = reduce; consteval reduce!(this auto&&, ...) = reduce;
 
 template <template <class...> class C>
 consteval auto collect_impl(seq receiver, seq args) -> seq {

@@ -8,10 +8,10 @@
 
 using seq = std::meta::token_sequence;
 
-consteval auto get_v(seq receiver, seq) -> seq { return ^^{ (\(receiver)).v }; }
-namespace lib { consteval auto hidden(seq receiver, seq) -> seq { return receiver; } }
+consteval auto get_v(seq receiver, seq) -> seq { return ^^{ (\(receiver)).v }; } consteval get_v!(...) = get_v; consteval get_v!(this auto&&, ...) = get_v;
+namespace lib { consteval auto hidden(seq receiver, seq) -> seq { return receiver; } consteval hidden!(...) = hidden; consteval hidden!(this auto&&, ...) = hidden; }
 
-namespace S_macros { consteval auto own(seq receiver, seq) -> seq { return receiver; } } struct S {
+namespace S_macros { consteval auto own(seq receiver, seq) -> seq { return receiver; } consteval own!(...) = own; consteval own!(this auto&&, ...) = own; } struct S {
   int v;
   int member_fn() const;
   friend consteval auto S_macros::own(seq receiver, seq) -> seq;
@@ -41,7 +41,7 @@ constexpr int l = s.operator+!();
 
 // The receiver must parse as an expression (the compiler parses it to find
 // its extent), even if the macro would not use it.
-consteval auto ignore(seq, seq) -> seq { return ^^{ 0 }; }
+consteval auto ignore(seq, seq) -> seq { return ^^{ 0 }; } consteval ignore!(this auto&&, ...) = ignore;
 constexpr int m = no_such_object.ignore!();
 constexpr int n = int.ignore!();                // a type is not a postfix-expression
 constexpr int o = (1 +).ignore!();
@@ -53,7 +53,7 @@ constexpr int p = get_v!();
 consteval auto needs_receiver(seq receiver, seq) -> seq {
   if (receiver.empty()) throw "needs_receiver! must be written obj.needs_receiver!()";
   return ^^{ (\(receiver)).v };
-}
+} consteval needs_receiver!(...) = needs_receiver; consteval needs_receiver!(this auto&&, ...) = needs_receiver;
 static_assert(s.needs_receiver!() == 1);
 constexpr int q = needs_receiver!();
 
@@ -63,22 +63,21 @@ static_assert(s . get_v ! () == 1);
 constexpr bool r = s.get_v!=(1);                // `s.get_v != (1)`: no member get_v
 
 // clang: Clang's wording (T2-CALL).
-// expected-error@24 {{use of undeclared identifier 'undeclared'}}
-// expected-error@25 {{use of undeclared identifier 'hidden'}}
+// expected-error@24 {{there is no macro 'undeclared!'}}
+// expected-error@25 {{there is no macro 'hidden!'}}
 // clang: Clang's wording; a conversion error is reported at the declared
 // clang: name, outside the expansion (no note).
-// expected-error@26 {{no viable conversion from 'const S' to 'const int'}}
-// expected-error@27 {{use of undeclared identifier 'member_fn'}}
-// expected-error@28 {{use of undeclared identifier 'v'}}
+// expected-error@26 {{there is no macro 'own!'}}
+// expected-error@27 {{there is no macro 'member_fn!'}}
+// expected-error@28 {{there is no macro 'v!'}}
 // clang: Clang's wording.
-// expected-error@31 {{too many arguments to function call, expected 1, have 2}}
-// expected-note@20 {{'plain' declared here}}
-// expected-error@32 {{'variable' is not a macro}}
-// expected-error@33 {{'S' is not a macro}}
+// expected-error@31 {{there is no macro 'plain!'}}
+// expected-error@32 {{there is no macro 'variable!'}}
+// expected-error@33 {{there is no macro 'S!'}}
 // clang: Clang's wording; a conversion error is reported at the declared
 // clang: name, outside the expansion (no note).
 // expected-error@37 {{no viable conversion from 'const S' to 'const int'}}
-// expected-error@38 {{no viable conversion from 'const S' to 'const int'}}
+// expected-error@38 {{there is no macro 'own!'}}
 // clang: Clang's wording; not a macro call, so the parse goes on at '!'.
 // expected-error@39 {{reference to destructor must be called; did you mean to call it with no arguments?}}
 // expected-error@39 {{cannot initialize a variable of type 'const int' with an rvalue of type 'void'}}
@@ -93,6 +92,6 @@ constexpr bool r = s.get_v!=(1);                // `s.get_v != (1)`: no member g
 // clang: Clang's wording; an error in the expansion is reported at the call.
 // expected-error@51 {{expected expression}}
 // clang: not a constant expression; the reason is a note.
-// expected-error@58 {{expansion of macro 'needs_receiver' is not a constant expression}}
+// expected-error@58 {{expansion of macro 'needs_receiver!' is not a constant expression}}
 // expected-note@54 {{uncaught exception of type 'const char *'}}
 // expected-error@63 {{no member named 'get_v' in 'S'}}

@@ -13,9 +13,9 @@
 #include <meta>
 using seq = std::meta::token_sequence;
 struct A { int v = 3; int w = 4; };
-consteval seq getv(seq r, seq) { return ^^{ (\(r)).v }; }
-consteval seq pick(seq r, seq a) { return ^^{ (\(r)).\(a) }; }
-consteval seq pickp(seq r, seq a) { return ^^{ (\(r))->\(a) }; }
+consteval seq getv(seq r, seq) { return ^^{ (\(r)).v }; } consteval getv!(this auto&&, ...) = getv;
+consteval seq pick(seq r, seq a) { return ^^{ (\(r)).\(a) }; } consteval pick!(this auto&&, ...) = pick;
+consteval seq pickp(seq r, seq a) { return ^^{ (\(r))->\(a) }; } consteval pickp!(this auto&&, ...) = pickp;
 consteval auto inc_impl(seq, seq args) -> seq { return ^^{ (\(args)) + 1 }; }
 consteval inc!(int) = inc_impl;
 namespace ns {

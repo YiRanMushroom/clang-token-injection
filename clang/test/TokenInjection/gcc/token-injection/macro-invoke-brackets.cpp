@@ -40,9 +40,9 @@ consteval auto my_split_commas(std::meta::token_sequence r) -> std::vector<std::
 
 using seq = std::meta::token_sequence;
 
-consteval auto identity(seq, seq arg) -> seq { return arg; }
-consteval auto add(seq, seq args_) -> seq { auto parts_ = my_split_commas(args_); seq a = parts_[0]; seq b = parts_[1]; return ^^{ ((\(a)) + (\(b))) }; }
-consteval auto count(seq, seq arg) -> seq { return ^^{ \(std::meta::reflect_constant(arg.size())) }; }
+consteval auto identity(seq, seq arg) -> seq { return arg; } consteval identity!(...) = identity;
+consteval auto add(seq, seq args_) -> seq { auto parts_ = my_split_commas(args_); seq a = parts_[0]; seq b = parts_[1]; return ^^{ ((\(a)) + (\(b))) }; } consteval add!(...) = add;
+consteval auto count(seq, seq arg) -> seq { return ^^{ \(std::meta::reflect_constant(arg.size())) }; } consteval count!(...) = count;
 
 static_assert(identity!(1 + 2) == 3);
 static_assert(identity![1 + 2] == 3);
@@ -87,7 +87,7 @@ constexpr int e4 = identity!(1];  // expected-error 2 {{}}
 // expected-error@* {{expected ';' after top level declarator}}
 
 // All three kinds work in statement and declaration position too.
-consteval auto decl(seq, seq d) -> seq { return ^^{ constexpr \(d); }; }
+consteval auto decl(seq, seq d) -> seq { return ^^{ constexpr \(d); }; } consteval decl!(...) = decl;
 decl!(int p = 1);
 decl![int q = 2];
 decl!{int r = 3};

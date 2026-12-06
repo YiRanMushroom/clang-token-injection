@@ -13589,6 +13589,36 @@ Decl *Sema::ActOnUsingDeclaration(Scope *S, AccessSpecifier AS,
     }
   }
 
+  // Token injection (spec 3.5): 'using N::name;' also brings in the macros
+  // name!, which are declared as "name!"; a name that has only macros
+  // brings in only them.
+  bool OnlyMacros = false;
+  if (getLangOpts().TokenInjection && TargetName.getAsIdentifierInfo() &&
+      !SS.isInvalid() && !isDependentScopeSpecifier(SS) &&
+      !EllipsisLoc.isValid())
+    if (DeclContext *DC = computeDeclContext(SS)) {
+      DeclarationNameInfo MacroNameInfo(
+          TokenInjection().getMacroIdentifier(
+              TargetName.getAsIdentifierInfo()),
+          TargetNameInfo.getLoc());
+      LookupResult Macros(*this, MacroNameInfo, LookupOrdinaryName);
+      Macros.suppressDiagnostics();
+      if (LookupQualifiedName(Macros, DC) && !Macros.empty()) {
+        LookupResult Plain(*this, TargetNameInfo, LookupOrdinaryName);
+        Plain.suppressDiagnostics();
+        OnlyMacros = !LookupQualifiedName(Plain, DC) || Plain.empty();
+        if (NamedDecl *MUD = BuildUsingDeclaration(
+                S, AS, UsingLoc, /*HasTypenameKeyword=*/false,
+                SourceLocation(), SS, MacroNameInfo, SourceLocation(),
+                AttrList, /*IsInstantiation*/ false, /*IsUsingIfExists=*/false);
+            MUD) {
+          PushOnScopeChains(MUD, S, /*AddToContext*/ false);
+          if (OnlyMacros)
+            return MUD;
+        }
+      }
+    }
+
   NamedDecl *UD =
       BuildUsingDeclaration(S, AS, UsingLoc, TypenameLoc.isValid(), TypenameLoc,
                             SS, TargetNameInfo, EllipsisLoc, AttrList,

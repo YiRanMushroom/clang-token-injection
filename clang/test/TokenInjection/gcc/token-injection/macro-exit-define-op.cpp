@@ -40,7 +40,7 @@ consteval auto my_split_commas(std::meta::token_sequence r) -> std::vector<std::
 
 consteval auto fwd(std::meta::token_sequence, std::meta::token_sequence toks) -> std::meta::token_sequence {
     return ^^{ static_cast<decltype(\(toks))&&>(\(toks)) };
-}
+} consteval fwd!(...) = fwd;
 
 consteval auto define_op(std::meta::token_sequence, std::meta::token_sequence args_) -> std::meta::token_sequence { auto parts_ = my_split_commas(args_); std::meta::token_sequence name = parts_[0]; std::meta::token_sequence pattern = parts_[1];
     // id op id
@@ -68,7 +68,7 @@ consteval auto define_op(std::meta::token_sequence, std::meta::token_sequence ar
             }
         };
     };
-}
+} consteval define_op!(...) = define_op; consteval define_op!(this auto&&, ...) = define_op;
 
 // None of the arguments is a valid expression here: `x` and `y` are not
 // declared, `left_shift` neither.

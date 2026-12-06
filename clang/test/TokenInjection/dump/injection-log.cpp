@@ -18,7 +18,7 @@ using std::meta::info;
 namespace ns {
 consteval seq make_getter(seq, seq args) {
   return ^^{ int get() const { if (true) { return \(args); } return 0; } };
-}
+} consteval make_getter!(...) = make_getter;
 } // namespace ns
 
 struct S {
@@ -34,12 +34,12 @@ struct S {
 // CHECK-NEXT:  | }
 
 struct P { int v; };
-consteval seq dbl(seq r, seq) { return ^^{ ((\(r)).v * 2) }; }
-consteval seq twice(seq, seq args) { return ^^{ (\(args)) * 2 }; }
+consteval seq dbl(seq r, seq) { return ^^{ ((\(r)).v * 2) }; } consteval dbl!(this auto&&, ...) = dbl;
+consteval seq twice(seq, seq args) { return ^^{ (\(args)) * 2 }; } consteval twice!(...) = twice;
 // An expansion that is another macro call: nested.
-consteval seq answer(seq, seq) { return ^^{ twice!(21) }; }
+consteval seq answer(seq, seq) { return ^^{ twice!(21) }; } consteval answer!(...) = answer;
 // Entity tokens are marked, a constant reflection too.
-consteval seq typed(seq, seq) { return ^^{ \(^^P) q = {\(std::meta::reflect_constant(42))}; }; }
+consteval seq typed(seq, seq) { return ^^{ \(^^P) q = {\(std::meta::reflect_constant(42))}; }; } consteval typed!(...) = typed;
 
 int use() {
   P p{4};
@@ -60,7 +60,7 @@ int use() {
 // queue_injection from a block and from a helper into a namespace; a macro
 // call in the queued tokens is one level deeper. (In a macro called in a
 // consteval block, queue_injection is an error, as in GCC.)
-consteval seq one(seq, seq) { return ^^{ 1 }; }
+consteval seq one(seq, seq) { return ^^{ 1 }; } consteval one!(...) = one;
 
 namespace target {}
 

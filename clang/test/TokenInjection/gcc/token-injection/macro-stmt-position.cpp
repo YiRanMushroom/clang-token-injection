@@ -19,12 +19,12 @@
 
 using seq = std::meta::token_sequence;
 
-consteval auto stmt(seq, seq body) -> seq { return ^^{ \(body); }; }
-consteval auto bare(seq, seq body) -> seq { return ^^{ \(body) }; }
-consteval auto block(seq, seq body) -> seq { return ^^{ { \(body) } }; }
+consteval auto stmt(seq, seq body) -> seq { return ^^{ \(body); }; } consteval stmt!(...) = stmt;
+consteval auto bare(seq, seq body) -> seq { return ^^{ \(body) }; } consteval bare!(...) = bare; consteval bare!(this auto&&, ...) = bare;
+consteval auto block(seq, seq body) -> seq { return ^^{ { \(body) } }; } consteval block!(...) = block;
 consteval auto repeat3(seq, seq body) -> seq {
   return ^^{ for (int i_ = 0; i_ < 3; ++i_) { \(body) } };
-}
+} consteval repeat3!(...) = repeat3;
 
 int main() {
   stmt!(int n = 1);           // expands to a declaration; (a)

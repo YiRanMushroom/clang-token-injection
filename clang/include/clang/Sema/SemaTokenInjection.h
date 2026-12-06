@@ -203,6 +203,9 @@ public:
     /// the class of the object: the tokens replace name! only; the receiver
     /// and its '.' or '->' stay in front of them (T2-BRACKETLESS).
     bool KeepsReceiver = false;
+    /// The consteval block the implementation ran in (3.1): what it queued
+    /// comes before the tokens.
+    const ConstevalBlockDecl *Block = nullptr;
     /// The call selected an expression macro (T2-OPER): the tokens are one
     /// expression, parsed as a unit in place of the call (the receiver
     /// included).
@@ -258,18 +261,15 @@ public:
                                 SourceRange Site,
                                 MacroArgumentParser ParseArguments);
 
-  /// The call [: M :]!(...) (T2-SPLICEMAC, GCC round 3), with a receiver
-  /// as for ActOnMacroCall, written at \p Site in the scope \p S: the splice
-  /// \p Splice must designate a raw-token macro (the reflection of an
-  /// expression macro is that of its implementation), which is called with
-  /// the token sequences as written; no lookup, no overload resolution.
-  /// \p Spelling is the splice as written, for diagnostics. A splice that
-  /// depends on a template parameter is diagnosed (a call in a templated
-  /// function waits in its deferred region and is not dependent there).
-  MacroExpansion ActOnSpliceMacroCall(Scope *S, const SpliceSpecifier *Splice,
-                                      StringRef Spelling,
-                                      const MacroReceiver *Receiver,
-                                      ArrayRef<Token> Args, SourceRange Site);
+  /// The identifier "name!" under which the macros called name! are
+  /// declared (3.5: no other lookup finds them).
+  IdentifierInfo *getMacroIdentifier(IdentifierInfo *Name);
+
+  /// After "undeclared" for the operand \p SS \p NameInfo of '^^' in the
+  /// scope \p S: notes the macro name! if there is one (3.3, macros cannot be
+  /// reflected).
+  void noteMacroOfName(Scope *S, CXXScopeSpec &SS,
+                       const DeclarationNameInfo &NameInfo);
 
   /// Whether the unqualified name \p Name at \p NameLoc, followed by
   /// '<' ... '>' '!', can start a macro call with template arguments in the
@@ -344,6 +344,11 @@ public:
   /// after an error): checks the implementation unless it is dependent and
   /// attaches the attribute (Sema::ActOnFunctionDeclarator).
   void ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form, Expr *Impl);
+
+  /// The macro declaration \p FD has been checked as a redeclaration
+  /// (Sema::ActOnFunctionDeclarator): one with the same name and parameters
+  /// as an earlier one is an error (3.4).
+  void checkMacroRedeclaration(FunctionDecl *FD);
 
   /// Instantiates the macro attribute \p A of a template for \p New
   /// (Sema::InstantiateAttrs): substitutes and checks the implementation.
@@ -806,7 +811,8 @@ private:
                                  const TemplateArgumentListInfo *TemplateArgs,
                                  ArrayRef<Token> ReceiverTokens, bool IsArrow,
                                  ArrayRef<Token> Args, SourceRange Site,
-                                 StringRef DumpKind);
+                                 StringRef DumpKind,
+                                 const ConstevalBlockDecl **Block = nullptr);
   std::unique_ptr<TokenInjectionDump> InjectionDump;
   std::unique_ptr<TokenInjectionDump> ClassFinalDump;
   /// The innermost instantiation scope (T3-INST).

@@ -16,21 +16,21 @@ namespace ns {
   consteval seq make_getter (seq, seq args)
   {
     return ^^{ int get () const { if (true) { return \(args); } return 0; } };
-  }
+  } consteval make_getter!(...) = make_getter;
 }
 
 struct P { int v; };
-consteval seq dbl (seq r, seq) { return ^^{ ((\(r)).v * 2) }; }
+consteval seq dbl (seq r, seq) { return ^^{ ((\(r)).v * 2) }; } consteval dbl!(this auto&&, ...) = dbl;
 consteval seq plus_impl (seq r, seq a) { return ^^{ (\(r)).v + (\(a)).v }; }
 consteval operator+(P, P) = plus_impl;
 consteval seq twice_impl (seq, seq args) { return ^^{ (\(args)) * 2 }; }
 consteval twice!(int) = twice_impl;
 
 // An expansion that is another macro call: nested.
-consteval seq answer (seq, seq) { return ^^{ twice!(21) }; }
+consteval seq answer (seq, seq) { return ^^{ twice!(21) }; } consteval answer!(...) = answer;
 
 // Entity and value tokens.
-consteval seq typed (seq, seq) { return ^^{ \(^^P) q = {\(std::meta::reflect_constant(42))}; }; }
+consteval seq typed (seq, seq) { return ^^{ \(^^P) q = {\(std::meta::reflect_constant(42))}; }; } consteval typed!(...) = typed;
 
 constexpr seq three = ^^{ 3 };
 

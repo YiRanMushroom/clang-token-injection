@@ -9,8 +9,8 @@
 
 #include <meta>
 
-consteval auto five(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 5 }; }
-consteval auto decl(std::meta::token_sequence, std::meta::token_sequence d) -> std::meta::token_sequence { return ^^{ static constexpr \(d); }; }
+consteval auto five(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 5 }; } consteval five!(...) = five;
+consteval auto decl(std::meta::token_sequence, std::meta::token_sequence d) -> std::meta::token_sequence { return ^^{ static constexpr \(d); }; } consteval decl!(...) = decl;
 
 struct S {
   consteval {
@@ -23,6 +23,6 @@ static_assert(S::v == 5 && S::w == 6);
 // The function is looked up when the injected tokens are parsed, not where the
 // literal is written.
 consteval auto uses_late() { return ^^{ constexpr int z = late!(); }; }
-consteval auto late(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 9 }; }
+consteval auto late(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 9 }; } consteval late!(...) = late;
 consteval { queue_injection(uses_late()); }
 static_assert(z == 9);

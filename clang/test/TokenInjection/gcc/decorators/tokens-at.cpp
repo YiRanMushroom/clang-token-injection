@@ -24,7 +24,7 @@ static_assert(S1{}.deco == 7);
 consteval { std::meta::queue_injection(std::meta::tokenize("@with_deco struct S2 {};")); }
 static_assert(S2{}.deco == 7);
 // From a macro.
-consteval seq decorated(seq, seq name) { return ^^{ @with_deco struct \(name) {}; }; }
+consteval seq decorated(seq, seq name) { return ^^{ @with_deco struct \(name) {}; }; } consteval decorated!(...) = decorated;
 decorated!(S3)
 static_assert(S3{}.deco == 7);
 // From a decorator: a decorated member it adds, a decorated declaration it

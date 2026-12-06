@@ -11,9 +11,9 @@
 using seq = std::meta::token_sequence;
 struct A { int v = 3; };
 A a;
-consteval seq getv(seq r, seq) { return ^^{ (\(r)).v }; }
-consteval seq name_a(seq, seq) { return ^^{ a }; }
-consteval seq sum(seq, seq) { return ^^{ a.v + 1 }; }
+consteval seq getv(seq r, seq) { return ^^{ (\(r)).v }; } consteval getv!(this auto&&, ...) = getv;
+consteval seq name_a(seq, seq) { return ^^{ a }; } consteval name_a!(...) = name_a;
+consteval seq sum(seq, seq) { return ^^{ a.v + 1 }; } consteval sum!(...) = sum;
 constexpr auto acc = ^^{ a.v };
 
 static_assert(std::is_same_v<decltype((a).v), int>);

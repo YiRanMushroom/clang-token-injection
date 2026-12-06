@@ -62,7 +62,7 @@ static_assert((A{1} % (2 * 3)) == 45);          // A { 1 } | ( 2 * 3 )
 static_assert((a % 1 + 2 * 3) == 17);            // precedence as written: (a % 1) + (2 * 3)
 
 // Operands are other macro calls or expansions.
-consteval auto two(seq, seq) -> seq { return ^^{ 2 }; }
+consteval auto two(seq, seq) -> seq { return ^^{ 2 }; } consteval two!(...) = two;
 static_assert((a % two!()) == 14);              // a | two ! ( )
 
 // In a default member initializer and a default argument.

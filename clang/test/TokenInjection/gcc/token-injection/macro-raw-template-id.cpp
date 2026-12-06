@@ -22,22 +22,22 @@ namespace lib
     if (!std::meta::is_class_type (^^T))
       throw std::meta::exception ("not a class", ^^T);
     return ^^{ constexpr std::size_t \(args) = sizeof (\(^^T)); };
-  }
+  } template <class T> consteval declare_size!(...) = declare_size<T>; template <class T> consteval declare_size!(this auto&&, ...) = declare_size<T>;
 
   template <int N>
   consteval seq
   times (seq, seq args)
-  { return ^^{ (\(args)) * \(std::meta::reflect_constant (N)) }; }
+  { return ^^{ (\(args)) * \(std::meta::reflect_constant (N)) }; } template <int N> consteval times!(...) = times<N>;
 
   template <class T, class U>
   consteval seq
   two (seq, seq)
-  { return ^^{ 0 }; }
+  { return ^^{ 0 }; } template <class T, class U> consteval two!(...) = two<T, U>;
 
   template <class T, class U = int>
   consteval seq
   defaulted (seq, seq)
-  { return ^^{ sizeof (\(^^T)) + sizeof (\(^^U)) }; }
+  { return ^^{ sizeof (\(^^T)) + sizeof (\(^^U)) }; } template <class T, class U = int> consteval defaulted!(...) = defaulted<T, U>;
 }
 
 struct point { int x, y; };
@@ -66,7 +66,7 @@ static_assert (!g);
 // Errors.
 // clang: Clang's wording; the reasons (template argument mismatch, the
 // uncaught exception) are notes.
-lib::declare_size<42>!(bad1);          // expected-error {{no matching function}}
-lib::declare_size<int>!(bad2);         // expected-error {{expansion of macro 'declare_size' is not a constant expression}}
-int bad3 = lib::two<int>!();           // expected-error {{too few template arguments for function template 'two'}}
+lib::declare_size<42>!(bad1);          // expected-error {{no macro 'declare_size!' accepts the arguments}}
+lib::declare_size<int>!(bad2);         // expected-error {{expansion of macro 'declare_size!' is not a constant expression}}
+int bad3 = lib::two<int>!();           // expected-error {{no macro 'two!' accepts the arguments}}
 // dg2lit: was { dg-prune-output "uncaught exception" }

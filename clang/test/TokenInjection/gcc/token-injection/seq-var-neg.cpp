@@ -26,7 +26,7 @@ int ok1 = empty! 5;                             // 5
 // Only variables of type token_sequence.
 constexpr int number = 1;
 int e5 = number!;
-consteval auto fn(seq, seq) -> seq { return ^^{ 1 }; }
+consteval auto fn(seq, seq) -> seq { return ^^{ 1 }; } consteval fn!(...) = fn;
 int e6 = fn!;                                   // fn!()
 int e7 = nothing!;
 

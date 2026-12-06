@@ -10,10 +10,10 @@ using seq = std::meta::token_sequence;
 consteval seq decl(seq, seq name) {
   constexpr int v = 1;
   return ^^{ constexpr \(^^int) \(name) = \(std::meta::reflect_constant(v)) + \(std::meta::reflect_constant(v)); };
-}
+} consteval decl!(...) = decl;
 decl!(x);
 static_assert(x == 2);
 
 struct S { int m; };
-consteval seq size(seq, seq) { return ^^{ sizeof(\(^^S)) }; }
+consteval seq size(seq, seq) { return ^^{ sizeof(\(^^S)) }; } consteval size!(...) = size;
 static_assert(size!() == sizeof(int));

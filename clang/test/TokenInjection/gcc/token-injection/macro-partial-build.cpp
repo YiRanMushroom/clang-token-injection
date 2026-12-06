@@ -56,7 +56,7 @@ consteval auto call_with(std::meta::token_sequence, std::meta::token_sequence ar
   // now finally here's our close paren
   tok += ^^{ ) };
   return tok;
-}
+} consteval call_with!(...) = call_with;
 
 constexpr int x = 10, y = 20;
 static_assert(call_with!("x={} y={}", (x, y + 1)) == 9 + 10 + 21);

@@ -11,9 +11,9 @@ using seq = std::meta::token_sequence;
 // expr.unwrap_or_return!()  gives the value or returns nullopt early.
 consteval seq unwrap_or_return(seq receiver, seq) {
   return ^^{ ({ auto&& t_ = \(receiver); if (!t_) return std::nullopt; *t_; }) };
-}
+} consteval unwrap_or_return!(this auto&&, ...) = unwrap_or_return;
 // expr.checked!  is  check(expr).
-consteval seq checked(seq receiver, seq) { return ^^{ (check(\(receiver))) }; }
+consteval seq checked(seq receiver, seq) { return ^^{ (check(\(receiver))) }; } consteval checked!(this auto&&, ...) = checked;
 
 constexpr std::optional<int> check(int i) { if (i % 2) return std::nullopt; return i; }
 constexpr std::optional<int> half(int i) { if (i % 2) return std::nullopt; return i / 2; }

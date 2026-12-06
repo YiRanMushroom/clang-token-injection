@@ -51,7 +51,7 @@ template <class... Ts> V assign(V acc, Ts... ts) { (acc += ... += ts); return ac
 template <class... Ts> V one(Ts... ts) { return (ts + ...); }
 
 // In the part of a block that waits for the instantiation.
-consteval seq same(seq r, seq) { return ^^{ (\(r)) }; }
+consteval seq same(seq r, seq) { return ^^{ (\(r)) }; } consteval same!(this auto&&, ...) = same;
 template <class T, class... Ts> V region(T t, Ts... ts) {
   auto u = t.same!();
   return (u + ... + ts);

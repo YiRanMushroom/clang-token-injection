@@ -4443,7 +4443,6 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
                     options::OPT_fno_token_injection);
   Args.addOptInFlag(CmdArgs, options::OPT_fproc_macro,
                     options::OPT_fno_proc_macro);
-  Args.AddLastArg(CmdArgs, options::OPT_fmacro_lookup_EQ);
   Args.addOptInFlag(CmdArgs, options::OPT_ftoken_reflections,
                     options::OPT_fno_token_reflections);
   Args.addOptInFlag(CmdArgs, options::OPT_fdecorators,

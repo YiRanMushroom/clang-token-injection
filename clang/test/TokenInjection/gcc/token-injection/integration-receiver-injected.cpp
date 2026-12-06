@@ -29,7 +29,7 @@ static_assert(Box<Two>{}.written() == 20 && Box<Two>{}.injected() == 20);
 static_assert(Box<Own>{}.written() == 7 && Box<Own>{}.injected() == 7);
 
 // Statement position, in a loop.
-consteval auto bump(seq r, seq) -> seq { return ^^{ ++(\(r)).n; }; }
+consteval auto bump(seq r, seq) -> seq { return ^^{ ++(\(r)).n; }; } consteval bump!(this auto&&, ...) = bump;
 struct C { int n = 0; };
 template <class T> int f(T t)
 {
