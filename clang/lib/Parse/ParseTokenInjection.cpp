@@ -1056,6 +1056,9 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   case InjectedPosition::ClassHead:
     parseClassHead(IPS, Toks, Ctx, Result);
     break;
+  case InjectedPosition::TypeId:
+    parseTypeId(IPS, Toks, Ctx, Result);
+    break;
   }
   return IPS.succeeded();
 }
@@ -1081,6 +1084,7 @@ bool TokenInjectionParser::reachesConsumerWithEnclosing(
   case InjectedPosition::ExpressionList:
   case InjectedPosition::Decorators:
   case InjectedPosition::ClassHead:
+  case InjectedPosition::TypeId:
     return false;
   }
   return DC->getRedeclContext()->isFileContext() && isBeingParsed(DC);
@@ -1424,6 +1428,29 @@ void TokenInjectionParser::parseClassHead(InjectedParseScope &IPS,
   if (!Attrs.empty())
     P.Actions.ProcessDeclAttributeList(P.getCurScope(), Class, Attrs);
   IPS.finishUnit(diag::err_ti_unexpected_injected_token);
+}
+
+void TokenInjectionParser::parseTypeId(InjectedParseScope &IPS,
+                                       ArrayRef<Token> Toks,
+                                       const InjectionContext &Ctx,
+                                       InjectedResult &Result) {
+  Sema::ContextRAII SavedContext(P.Actions, Ctx.Context);
+  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/false);
+  IPS.enterTokens(Toks);
+  TypeResult T = P.ParseTypeName();
+  if (!IPS.finishUnit(diag::err_ti_unexpected_injected_token) ||
+      T.isInvalid()) {
+    IPS.setFailed();
+    return;
+  }
+  TypeSourceInfo *TSI = nullptr;
+  QualType Ty = Sema::GetTypeFromParser(T.get(), &TSI);
+  if (Ty.isNull()) {
+    IPS.setFailed();
+    return;
+  }
+  Result.Type =
+      TSI ? TSI : P.Actions.Context.getTrivialTypeSourceInfo(Ty, Toks[0].getLocation());
 }
 
 void TokenInjectionParser::parseFunctionBody(InjectedParseScope &IPS,
