@@ -1252,6 +1252,16 @@ void SemaDecorator::runFinal(const Final &F) {
   }
 }
 
+void SemaDecorator::applyMetaFunction(Decl *D, const FunctionDecl *Fn,
+                                      SourceLocation Site) {
+  Operation Op;
+  Op.Kind = OnFinalize;
+  Op.Metafn = Fn;
+  Op.Site = Site;
+  Final F{D, {Op}, GenDepth, false};
+  runFinal(F);
+}
+
 void SemaDecorator::addToCompleteClass(CXXRecordDecl *RD,
                                        const Operation &Op) {
   if (!RD || !RD->isCompleteDefinition()) {

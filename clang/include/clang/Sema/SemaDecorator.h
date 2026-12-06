@@ -259,6 +259,15 @@ public:
   void flushFinal();
   ///@}
 
+  /// std::meta::queue_meta_function(r, ^^fn) (spec 15.3), when the consteval
+  /// block ends: calls the metafunction \p Fn on the entity the declaration
+  /// \p D declares and applies its result as that of an on_finalize
+  /// function: the entity counts as complete (add_members only what 15.1
+  /// allows; replace, discard and on_class_completing are errors), and on a
+  /// template on_instantiation is attached. \p Site is the call of
+  /// queue_meta_function.
+  void applyMetaFunction(Decl *D, const FunctionDecl *Fn, SourceLocation Site);
+
   /// std::meta::is_open: whether the entity \p D declares (a template: its
   /// pattern) may still be changed by its own decorators: a class being
   /// defined; a function without a body, a variable or data member without
