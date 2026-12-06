@@ -152,10 +152,10 @@ def note_ti_meta_diag_at : Note<"%0">;
 def err_ti_interp_outside_literal : Error<
   "interpolation outside a token sequence literal">;
 def err_ti_bad_interpolator : Error<
-  "expected '(', 'tokens(', 'id(' or '$' after '\\' in a token sequence "
+  "expected '(', 'tokens(' or 'id(' after '\\' in a token sequence "
   "literal">;
-def err_ti_dollar_expected_identifier : Error<
-  "expected an identifier after '$'">;
+def err_ti_interp_comma : Error<
+  "an interpolator takes one expression; parenthesize a comma expression">;
 def err_ti_interp_level : Error<
   "this interpolator belongs to the literal %0 %plural{1:level|:levels}0 "
   "outward, but only %1 %plural{1:literal encloses|:literals enclose}1 the "
@@ -185,7 +185,8 @@ def note_ti_first_piece_not_string : Note<
   "the first argument must be a string">;
 def note_ti_bad_piece : Note<"arguments must be strings or integers">;
 def note_ti_bad_string_kind : Note<
-  "only ordinary and UTF-8 strings can become tokens">;
+  "wide, UTF-16 and UTF-32 strings can be pieces only of str_lit, all of "
+  "one kind">;
 def note_ti_tokenize_failed : Note<
   "cannot tokenize '%0': %select{stray '%2' in program|"
   "missing terminating %2 character}1">;

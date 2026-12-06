@@ -370,17 +370,25 @@ template <class _Tp>
 inline constexpr bool __token_char =
     __is_same(__remove_cv(_Tp), char) || __is_same(__remove_cv(_Tp), char8_t);
 
+// Also wide, UTF-16 and UTF-32 strings: the builtin accepts them for
+// str_lit only.
+template <class _Tp>
+inline constexpr bool __token_any_char =
+    __token_char<_Tp> || __is_same(__remove_cv(_Tp), wchar_t) ||
+    __is_same(__remove_cv(_Tp), char16_t) ||
+    __is_same(__remove_cv(_Tp), char32_t);
+
 template <class _Tp>
 inline constexpr bool __token_cstring =
     (__is_pointer(__decay(_Tp)) && !__is_class(_Tp) &&
-     __token_char<__remove_pointer(__decay(_Tp))>);
+     __token_any_char<__remove_pointer(__decay(_Tp))>);
 
 template <class _Tp>
 inline constexpr bool __token_string_object =
     __is_class(_Tp) && requires(const _Tp &__s) {
       __s.size();
       requires __is_pointer(decltype(__s.data())) &&
-                   __token_char<__remove_pointer(decltype(__s.data()))>;
+                   __token_any_char<__remove_pointer(decltype(__s.data()))>;
     };
 
 template <int _Op, unsigned _Raw, class... _As>

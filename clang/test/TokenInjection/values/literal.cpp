@@ -22,22 +22,12 @@ static_assert(^^{ "a" "b" }.size() == 2);
 constexpr token_sequence ab = ^^{ a b };
 static_assert(ab[1] == id("b"));
 
-// \(e) and its spellings ${e} and $name. A value is interpolated as the
+// \(e). A value is interpolated as the
 // reflection of a constant (GCC 70a151375c7): \( ) takes no plain values.
 constexpr info n = reflect_constant(3);
 constexpr info nx = reflect_constant(7);
 static_assert(^^{ x \(n) } != ^^{ x 3 }); // an entity token is bound
 static_assert(^^{ x \(n) } == ^^{ x \(reflect_constant(3)) });
-static_assert(^^{ x \(n) } == ^^{ x ${n} });
-static_assert(^^{ x \(n) } == ^^{ x $n });
-static_assert(^^{ $nx } == ^^{ \(reflect_constant(7)) });
-static_assert(^^{ $n x } == ^^{ \(reflect_constant(3)) x });
-static_assert(^^{ $n$nx$n }.size() == 3);
-static_assert(^^{ $n$nx } == ^^{ \(reflect_constant(3)) \(reflect_constant(7)) });
-static_assert(^^{ ${reflect_constant(ab.size())} } ==
-              ^^{ \(reflect_constant(2uz)) });
-static_assert(^^{ [ $ab ] } == ^^{ [ a b ] });
-static_assert(^^{ \(ab) . size ( ) } == ^^{ $ab.size() });
 static_assert(is_entity_token(^^{ \(n) }[0]));
 static_assert(!is_value_token(^^{ \(n) }[0]));
 static_assert(is_entity_token(^^{ \(^^int) }[0]));
@@ -51,12 +41,12 @@ static_assert(^^{ \tokens(ab) c } == ^^{ a b c });
 static_assert(^^{ \tokens(^^{}) } == ^^{});
 static_assert(^^{ int \id("v", 2) ; } == ^^{ int v2 ; });
 
-// \$name is the identifier '$name'; \$ alone is '$'.
-static_assert(^^{ \$n }.size() == 1);
-static_assert(identifier_of(^^{ \$n }[0]) == "$n");
-static_assert(identifier_of(^^{ \$a$b }[0]) == "$a$b");
-static_assert(^^{ \$n } == ^^{ \(id("$n")) });
-static_assert(^^{ \$ }.size() == 1);
+// '$' is no interpolator: $n is one identifier (dollars in identifiers).
+static_assert(^^{ $n }.size() == 1);
+static_assert(identifier_of(^^{ $n }[0]) == "$n");
+static_assert(identifier_of(^^{ $a$b }[0]) == "$a$b");
+static_assert(^^{ $n } == ^^{ \(id("$n")) });
+static_assert(^^{ $ }.size() == 1);
 static_assert(^^{ a$b }.size() == 1);
 
 // Packs: \(p...) separated by commas, \(p...; sep) by sep.
@@ -83,7 +73,7 @@ static_assert(ops<4, 5>() ==
 // Evaluated on every evaluation, with the values of that evaluation.
 consteval token_sequence local(int k) {
   auto name = id("v", k);
-  return ^^{ int $name = ${reflect_constant(k)}; };
+  return ^^{ int \(name) = \(reflect_constant(k)); };
 }
 static_assert(local(2) == ^^{ int v2 = \(reflect_constant(2)); });
 static_assert(local(2) != local(3));
