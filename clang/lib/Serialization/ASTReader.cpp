@@ -84,6 +84,8 @@
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaRISCV.h"
+#include "clang/Sema/SemaTokenInjection.h"
+#include "clang/AST/TokenRecorder.h"
 #include "clang/Sema/Weak.h"
 #include "clang/Serialization/ASTBitCodes.h"
 #include "clang/Serialization/ASTDeserializationListener.h"
@@ -4517,6 +4519,10 @@ llvm::Error ASTReader::ReadASTBlock(ModuleFile &F,
     case OMP_REQUIRES_DECLS:
       for (unsigned I = 0, N = Record.size(); I != N; /*in loop*/)
         OpenMPRequiresDecls.push_back(ReadDeclID(F, Record, I));
+      break;
+
+    case TOKEN_REFLECTIONS:
+      PendingTokenReflections.push_back({&F, Record});
       break;
 
     case EXCEPTION_COPY_CONSTRUCTORS:
@@ -9470,6 +9476,44 @@ void ASTReader::UpdateSema() {
       getContext().addCopyConstructorForExceptionObject(RD, CD);
   }
   ExceptionCopyConstructors.clear();
+
+  // Token reflections: the tokens and parts of the AST files, for the token
+  // recorder of this translation unit (when it has -ftoken-reflections).
+  TokenRecorder *TR = SemaObj->getLangOpts().TokenReflections
+                          ? SemaObj->TokenInjection().getTokenRecorder()
+                          : nullptr;
+  for (auto &[MF, Rec] : PendingTokenReflections) {
+    if (!TR)
+      break;
+    unsigned Idx = 0;
+    unsigned N = Rec[Idx++];
+    std::vector<Token> Toks;
+    Toks.reserve(N);
+    for (unsigned I = 0; I != N; ++I) {
+      Token T;
+      T.startToken();
+      T.setKind(static_cast<tok::TokenKind>(Rec[Idx++]));
+      unsigned Flags = Rec[Idx++];
+      for (unsigned Bit = 0; Bit != 16; ++Bit)
+        if (Flags & (1u << Bit))
+          T.setFlag(static_cast<Token::TokenFlags>(1u << Bit));
+      T.setLength(Rec[Idx++]);
+      T.setLocation(ReadSourceLocation(*MF, Rec[Idx++]));
+      if (IdentifierInfo *II = readIdentifier(*MF, Rec, Idx))
+        T.setIdentifierInfo(II);
+      Toks.push_back(T);
+    }
+    unsigned Offset = TR->appendImported(Toks);
+    unsigned NP = Rec[Idx++];
+    for (unsigned I = 0; I != NP; ++I) {
+      GlobalDeclID ID = ReadDeclID(*MF, Rec, Idx);
+      auto P = static_cast<TokenRecorder::Part>(Rec[Idx++]);
+      unsigned First = Rec[Idx++] + Offset;
+      unsigned Last = Rec[Idx++] + Offset;
+      TR->setImportedPart(P, ID.getRawValue(), {First, Last});
+    }
+  }
+  PendingTokenReflections.clear();
 
   // Load the offsets of the declarations that Sema references.
   // They will be lazily deserialized when needed.

@@ -26,10 +26,10 @@ namespace cwg705 { // cwg705: 2.7
   }
 } // namespace cwg705
 
-namespace cwg712 { // cwg712: partial
+namespace cwg712 { // cwg712: 24
   void use(int);
   void f() {
-    const int a = 0; // #cwg712-f-a
+    const int a = 0;
     struct X {
       void g(bool cond) {
         use(a);
@@ -37,20 +37,10 @@ namespace cwg712 { // cwg712: partial
         use(cond ? a : a);
 
         (void)a;
-        // expected-error@-1 {{reference to local variable 'a' declared in enclosing function 'cwg712::f'}} FIXME
-        //   expected-note@#cwg712-f-a {{'a' declared here}}
         (void)(a);
-        // expected-error@-1 {{reference to local variable 'a' declared in enclosing function 'cwg712::f'}} FIXME
-        //   expected-note@#cwg712-f-a {{'a' declared here}}
-        (void)(cond ? a : a); // #cwg712-ternary
-        // expected-error@#cwg712-ternary {{reference to local variable 'a' declared in enclosing function 'cwg712::f'}} FIXME
-        //   expected-note@#cwg712-f-a {{'a' declared here}}
-        // expected-error@#cwg712-ternary {{reference to local variable 'a' declared in enclosing function 'cwg712::f'}} FIXME
-        //   expected-note@#cwg712-f-a {{'a' declared here}}
+        (void)(cond ? a : a);
         (void)(cond, a);
-        // expected-error@-1 {{reference to local variable 'a' declared in enclosing function 'cwg712::f'}} FIXME
-        //   expected-note@#cwg712-f-a {{'a' declared here}}
-        // expected-warning@-3 {{left operand of comma operator has no effect}}
+        // expected-warning@-1 {{left operand of comma operator has no effect}}
 
         use((cond, a));
         // expected-warning@-1 {{left operand of comma operator has no effect}}
@@ -61,18 +51,14 @@ namespace cwg712 { // cwg712: partial
 #if __cplusplus >= 201103L
   void g() {
     struct A { int n; };
-    constexpr A a = {0};  // #cwg712-g-a
+    constexpr A a = {0};
     struct X {
       void g(bool cond) {
         use(a.n);
         use(a.*&A::n);
 
         (void)a.n;
-        // since-cxx11-error@-1 {{reference to local variable 'a' declared in enclosing function 'cwg712::g'}} FIXME
-        //   since-cxx11-note@#cwg712-g-a {{'a' declared here}}
         (void)(a.*&A::n);
-        // since-cxx11-error@-1 {{reference to local variable 'a' declared in enclosing function 'cwg712::g'}} FIXME
-        //   since-cxx11-note@#cwg712-g-a {{'a' declared here}}
       }
     };
   }
