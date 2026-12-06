@@ -497,7 +497,8 @@ private:
   /// specialization \p Spec, unless they ran on it already.
   void runOnSpecialization(const TIDecoratorsAttr *A, Decl *Spec,
                            const MultiLevelTemplateArgumentList &Args,
-                           RunContext &Ctx);
+                           RunContext &Ctx,
+                           Decl *Key = nullptr);
   /// Parses the code \p G given to the specialization \p Owner (instantiated
   /// from \p Pattern with \p Args) at the injected position \p Pos, with
   /// the names of the template parameters bound.
