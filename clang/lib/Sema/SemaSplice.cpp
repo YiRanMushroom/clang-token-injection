@@ -500,6 +500,29 @@ ExprResult SemaReflection::buildSpliceSemantic(SourceLocation TemplateKWLoc,
         /*KnownInstantiationDependent=*/false);
   }
 
+  case ReflectionKind::Parameter: {
+    // Spec 10.4: in a body of the parameter's function (any of its
+    // declarations; also inside a lambda there), the splice names the
+    // parameter at the same position of the definition, also an unnamed one.
+    const ParmVarDecl *P = R.castAsParameter();
+    const auto *Fn = dyn_cast<FunctionDecl>(P->getDeclContext());
+    for (DeclContext *DC = SemaRef.CurContext; Fn && DC;
+         DC = DC->getParent()) {
+      auto *Cur = dyn_cast<FunctionDecl>(DC);
+      if (!Cur || Cur->getCanonicalDecl() != Fn->getCanonicalDecl())
+        continue;
+      unsigned Index = P->getFunctionScopeIndex();
+      if (Index >= Cur->getNumParams())
+        break;
+      ParmVarDecl *Param = Cur->getParamDecl(Index);
+      DeclarationNameInfo NameInfo(Param->getDeclName(), Loc);
+      CXXScopeSpec SS;
+      return SemaRef.BuildDeclarationNameExpr(SS, NameInfo, Param);
+    }
+    Diag(Loc, diag::err_splice_expr_kind) << kindName(R) << Range;
+    return ExprError();
+  }
+
   case ReflectionKind::Value:
   case ReflectionKind::Object: {
     // A value is spliced as a prvalue, an object as an lvalue designating it.
