@@ -918,6 +918,25 @@ std::vector<LocatedSymbol> locateSymbolAt(ParsedAST &AST, Position Pos,
             locateModuleReferent(*TouchedIdentifier, AST, MainFilePath))
       return {*std::move(Module)};
 
+  // The name of a macro call (token injection, 'name!(...)'): the call
+  // leaves no node in the AST; Sema keeps the macro it called.
+  if (TouchedIdentifier)
+    if (const NamedDecl *Called = calledTokenInjectionMacro(
+            AST, TouchedIdentifier->location())) {
+      const NamedDecl *Macro = tokenInjectionMacroTarget(AST, Called);
+      LocatedSymbol Sym;
+      Sym.Name = printName(AST.getASTContext(), *Macro);
+      Sym.ID = getSymbolID(Macro);
+      if (auto Loc = makeLocation(AST.getASTContext(),
+                                  nameLocation(*Macro, SM), MainFilePath)) {
+        Sym.PreferredDeclaration = *Loc;
+        if (const NamedDecl *Def = getDefinition(Macro))
+          Sym.Definition = makeLocation(AST.getASTContext(),
+                                        nameLocation(*Def, SM), MainFilePath);
+        return {std::move(Sym)};
+      }
+    }
+
   ASTNodeKind NodeKind;
   auto ASTResults = locateASTReferent(*CurLoc, TouchedIdentifier, AST,
                                       MainFilePath, Index, NodeKind);

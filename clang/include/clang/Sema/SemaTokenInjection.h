@@ -270,6 +270,13 @@ public:
   /// declared (3.5: no other lookup finds them).
   IdentifierInfo *getMacroIdentifier(IdentifierInfo *Name);
 
+  /// The macro that the call whose name is at \p NameLoc called, if any (for
+  /// tools: clangd's hover and go-to-definition on the name of a macro call,
+  /// which leaves no node in the AST).
+  const FunctionDecl *getCalledMacro(SourceLocation NameLoc) const {
+    return CalledMacros.lookup(NameLoc.getRawEncoding());
+  }
+
   /// After "undeclared" for the operand \p SS \p NameInfo of '^^' in the
   /// scope \p S: notes the macro name! if there is one (3.3, macros cannot be
   /// reflected).
@@ -788,6 +795,8 @@ public:
 
 private:
   llvm::SmallPtrSet<const CXXRecordDecl *, 4> ClassesWithWaitingMembers;
+  /// getCalledMacro: the macro of each call, by the location of its name.
+  llvm::DenseMap<SourceLocation::UIntTy, const FunctionDecl *> CalledMacros;
   /// The test-only builtins that parse tokens (SemaTokenInjectionTest.cpp).
   ExprResult CheckParseTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
 

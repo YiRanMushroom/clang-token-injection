@@ -3060,7 +3060,9 @@ bool Compiler<Emitter>::VisitMemberExpr(const MemberExpr *E) {
         return this->emitLoadPopPtr(E);
       return true;
     }
-    return false;
+    // Not a global yet: a variable read from an AST file whose value the file
+    // holds is created when it is first named (visitVarDecl), as for X::v.
+    return this->visitDeclRef(VD, E);
   }
 
   if (!isa<FieldDecl>(Member)) {

@@ -1358,6 +1358,12 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
     if (Tok.kind() == tok::identifier) {
       // Prefer the identifier token as a fallback highlighting range.
       HighlightRange = Tok.range(SM).toCharRange(SM);
+      if (const NamedDecl *Macro =
+              calledTokenInjectionMacro(AST, Tok.location())) {
+        HoverCountMetric.record(1, "ti-macro");
+        HI = getHoverContents(Macro, PP, Index, TB);
+        break;
+      }
       if (auto M = locateMacroAt(Tok, AST.getPreprocessor())) {
         HoverCountMetric.record(1, "macro");
         HI = getHoverContents(*M, Tok, AST);
