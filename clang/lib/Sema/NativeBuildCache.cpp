@@ -429,13 +429,14 @@ std::vector<std::string> NativeBuildCache::baseOptions(bool Link) const {
     V.push_back("--target=" + S.Target);
   llvm::append_range(V, S.PassThrough);
   llvm::Triple T = nativeTriple(S);
-  // The MSVC target: the DLL runtime (/MD), whose heap the compiler shares
-  // (the result buffer is allocated in the library and freed here).
+  // The MSVC target: the DLL runtime of the module files (/MD or /MDd), so
+  // that the generated entry and the library share one heap.
   // With the platform runtime libraries: the package has no compiler-rt for
   // it, and a triple with a version (as module files record it) does not
   // find the configuration file that says so.
   if (T.isWindowsMSVCEnvironment()) {
-    V.push_back("-fms-runtime-lib=dll");
+    V.push_back(S.DebugRuntime ? "-fms-runtime-lib=dll_dbg"
+                               : "-fms-runtime-lib=dll");
     V.push_back("--rtlib=platform");
   }
   bool PIC = !T.isOSWindows();
@@ -704,8 +705,9 @@ std::string NativeBuildCache::importLibrary(SourceLocation Loc,
   auto *Obj = dyn_cast<llvm::object::COFFObjectFile>(Bin->getBinary());
   if (!Obj || !Obj->getDOSHeader())
     return Fail("it is not a DLL");
-  // Code for the MSVC target uses the DLL runtime (/MD): the library
-  // imports vcruntime140.dll (the release runtime).
+  // Code for the MSVC target uses a DLL runtime, the same as the native
+  // code: the library imports vcruntime140.dll (/MD) or vcruntime140d.dll
+  // (/MDd).
   if (MSVC) {
     bool Release = false, Debug = false;
     for (const llvm::object::ImportDirectoryEntryRef &I :
@@ -716,9 +718,13 @@ std::string NativeBuildCache::importLibrary(SourceLocation Loc,
       Release |= Name.equals_insensitive("vcruntime140.dll");
       Debug |= Name.starts_with_insensitive("vcruntime140d");
     }
-    if (!Release) {
-      Diags.Report(Loc, diag::err_native_msvc_runtime)
-          << 1 << Dll << (Debug ? 1 : 0);
+    if (!Release && !Debug) {
+      Diags.Report(Loc, diag::err_native_msvc_runtime) << 1 << Dll;
+      return std::string();
+    }
+    if (Debug != S.DebugRuntime) {
+      Diags.Report(Loc, diag::err_native_msvc_runtime_mixed)
+          << 1 << Dll << Debug << S.DebugRuntime;
       return std::string();
     }
   }

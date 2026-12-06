@@ -77,6 +77,9 @@ public:
     /// The target the native code is built for; empty: the compiler's own.
     /// Given as --target= unless PassThrough names one itself.
     std::string Target;
+    /// For the MSVC target: the debug DLL runtime (/MDd), else the release
+    /// one (/MD), as the module files are built.
+    bool DebugRuntime = false;
     /// Diagnostic format options: given to the native compiler so that its
     /// diagnostics, shown in ours, look the same; not part of any key.
     std::vector<std::string> DiagnosticOptions;
