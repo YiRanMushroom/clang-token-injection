@@ -9,7 +9,7 @@
 // RUN:   --precompile chk.cppm -o chk.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fPIC -c chk.pcm -o chk.o
-// RUN: %clang %{cxx-stdlib} -shared chk.o -o libchk%pluginext
+// RUN: %clangxx %{cxx-stdlib} -shared chk.o -o libchk%pluginext
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fnative-module-file=chk.pcm -fnative-macro-lib=./libchk%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
