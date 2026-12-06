@@ -1,4 +1,4 @@
-/*===---- __meta/wire.h - <meta>: wire types (token injection) -------------===
+/*===---- __meta/wire.h - <meta>: values crossing to native code -----------===
  *
  * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
  * See https://llvm.org/LICENSE.txt for license information.
@@ -6,65 +6,44 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * Wire types (gtl/wire and the structured native interface,
- * gtl/native.h), with -ftoken-injection and a standard library:
- * std::meta::wire_token, std::meta::wire_value, std::meta::wire_traits and
- * the encoding the compiler converts to and from TIN_VALUE_LIST
- * (__wire_encode, __wire_decode). The behaviour (encoding,
- * kinds, messages) is that of the GCC implementation's <meta>; written for
- * Clang, not copied.
+ * Native compile-time code (recon/spec/behavior.md 4.2): std::meta::wire<T>
+ * says how a value of type T is copied between the compiler and native code;
+ * what goes over is always a std::meta::wire_data (one arithmetic value, one
+ * string, or a list of wire_data). wire_data is an ordinary type, used at
+ * compile time by the compiler and at run time by the native code, which is
+ * compiled by this compiler with this header.
  *
- * A wire type T has
- *   constexpr std::tuple<E...> to_wire() const;
- *   static constexpr T from_wire(E...);
- *   static constexpr unsigned long long wire_check;   // 0: unchecked
- *   static constexpr const char *wire_name;           // optional: "ns::T"
- * where every E is a wire element: bool, an integer, a floating type, an
- * enumeration, info, std::string or std::string_view, a std::vector of a
- * wire element, or a wire type. A type that cannot be changed is a wire type
- * through a specialization of std::meta::wire_traits<T> with the same
- * members as static functions (to_wire(const T &)); <gtl/wire> makes one for
- * every gtl::wire<T>. T's own members come first.
- *
- * The encoding of a value is a reflection:
- *   - a wire type value, a non-empty vector: an array object of info
- *     (reflect_constant_array): for a wire type (wire format 2, native
- *     interface version 4) the check value, the qualified name (wire_name
- *     without a leading "::", or ""), then one encoded element per element
- *     of to_wire;
- *   - an empty vector: the null reflection;
- *   - bool, a signed integer or enumeration, an unsigned integer, a floating
- *     value, a reflection: reflect_constant of the value as bool, long long,
- *     unsigned long long, double, info;
- *   - a string: reflect_constant_string.
- * The compiler reads and builds encodings for native code
- * (clang/lib/AST/Meta/MetaNative.cpp), and std::meta::wire_token makes a
- * value token that is the call __wire_decode<T>(encoding) where it is
- * injected (__builtin_ti_token_seq 15, clang/lib/AST/Meta/MetaTokens.cpp);
- * std::meta::wire_value reads the encoding back (__builtin_ti_token_seq 16).
+ * Between the two sides a wire_data travels as bytes (__wire_serialize /
+ * __wire_parse below; the format is private to this header and the code the
+ * compiler generates):
+ *   'i' signed integer      8 bytes, little endian, two's complement
+ *   'u' unsigned integer    8 bytes
+ *   'f' floating value      two doubles hi, lo (8 bytes each, value hi + lo)
+ *   's' string              8-byte length, then the bytes
+ *   'l' list                8-byte count, then the elements
  */
 
 #ifndef __CLANG_META_WIRE_H
 #define __CLANG_META_WIRE_H
 
 #include <__meta/core.h>
-#include <__meta/define.h>
 #include <__meta/exception.h>
 #include <__meta/names.h>
 #include <__meta/predicates.h>
 #include <__meta/substitute.h>
-#include <__meta/tokens.h>
 #include <__meta/types.h>
 
-#if defined(__cpp_impl_token_injection) && __has_include(<string>) &&          \
-    __has_include(<tuple>) && __has_include(<vector>) &&                       \
-    __has_include(<ranges>) && __has_include(<array>) &&                       \
-    __has_include(<span>)
+#if __has_include(<string>) && __has_include(<vector>) &&                      \
+    __has_include(<span>) && __has_include(<limits>)
 
+#include <bit>
 #include <concepts>
+#include <cstddef>
+#include <initializer_list>
+#include <limits>
+#include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -72,283 +51,556 @@
 namespace std {
 namespace meta {
 
-/// The wire members of a type that cannot be changed (see above).
-template <class _Tp> struct wire_traits {};
+/// A wrong use of a wire_data, or a value that cannot be represented.
+class bad_wire
+#if __CLANG_META_EXCEPTION_BASE
+    : public ::std::exception
+#endif
+{
+  ::std::string __what_;
 
-template <class _Tp>
-concept __wire_own = requires(const _Tp &__t) {
-  __t.to_wire();
-  { _Tp::wire_check } -> convertible_to<unsigned long long>;
+public:
+  constexpr explicit bad_wire(::std::string __w) : __what_(::std::move(__w)) {}
+  constexpr const char *what() const noexcept
+#if __CLANG_META_EXCEPTION_BASE
+      override
+#endif
+  {
+    return __what_.c_str();
+  }
 };
 
 template <class _Tp>
-concept __wire_type = __wire_own<_Tp> || requires(const _Tp &__t) {
-  wire_traits<_Tp>::to_wire(__t);
-  { wire_traits<_Tp>::wire_check } -> convertible_to<unsigned long long>;
+concept __wire_arithmetic =
+    is_arithmetic_v<_Tp> && same_as<_Tp, remove_cv_t<_Tp>>;
+
+class wire_data {
+public:
+  enum class __kind : unsigned char {
+    __sint = 'i',
+    __uint = 'u',
+    __float = 'f',
+    __str = 's',
+    __lst = 'l'
+  };
+
+private:
+  struct __node;
+  __node *__p_ = nullptr;
+
+  constexpr explicit wire_data(__node *__p) : __p_(__p) {}
+  constexpr static __node *__copy(const __node *__p);
+
+  [[noreturn]] constexpr static void __fail(const char *__what) {
+    throw bad_wire(__what);
+  }
+
+public:
+  /// One arithmetic value.
+  template <__wire_arithmetic _Tp> constexpr wire_data(_Tp __v);
+  /// One string.
+  constexpr wire_data(::std::string_view __s);
+  /// A list.
+  constexpr static wire_data list(::std::span<const wire_data> __l);
+  constexpr static wire_data list(initializer_list<wire_data> __l) {
+    return list(::std::span<const wire_data>(__l.begin(), __l.size()));
+  }
+
+  constexpr wire_data(const wire_data &__o) : __p_(__copy(__o.__p_)) {}
+  constexpr wire_data(wire_data &&__o) noexcept
+      : __p_(::std::exchange(__o.__p_, nullptr)) {}
+  constexpr wire_data &operator=(const wire_data &__o) {
+    if (this != &__o) {
+      __node *__n = __copy(__o.__p_);
+      __destroy();
+      __p_ = __n;
+    }
+    return *this;
+  }
+  constexpr wire_data &operator=(wire_data &&__o) noexcept {
+    if (this != &__o) {
+      __destroy();
+      __p_ = ::std::exchange(__o.__p_, nullptr);
+    }
+    return *this;
+  }
+  constexpr ~wire_data() { __destroy(); }
+
+  /// The value as _Tp (arithmetic, exactly representable; or std::string).
+  template <class _Tp> constexpr _Tp as() const;
+  /// The length of the list.
+  constexpr ::std::size_t size() const;
+  /// An element of the list.
+  constexpr wire_data operator[](::std::size_t __i) const;
+
+  // Not part of the interface: the compiler's generated code and the
+  // library's own specializations use them.
+  constexpr __kind __get_kind() const;
+  constexpr void __serialize(::std::string &__out) const;
+  constexpr static wire_data __parse(const char *&__p, const char *__end);
+
+private:
+  constexpr void __destroy();
 };
 
-/// Where the wire members of _Tp are: _Tp or wire_traits<_Tp>.
+struct wire_data::__node {
+  __kind __k;
+  long long __i = 0;
+  unsigned long long __u = 0;
+  long double __f = 0;
+  ::std::string __s;
+  ::std::vector<wire_data> __l;
+};
+
+constexpr wire_data::__node *wire_data::__copy(const __node *__p) {
+  return __p ? new __node(*__p) : nullptr;
+}
+
+constexpr void wire_data::__destroy() {
+  delete __p_;
+  __p_ = nullptr;
+}
+
+template <__wire_arithmetic _Tp>
+constexpr wire_data::wire_data(_Tp __v) : __p_(new __node{}) {
+  if constexpr (is_floating_point_v<_Tp>) {
+    __p_->__k = __kind::__float;
+    __p_->__f = static_cast<long double>(__v);
+  } else if constexpr (is_same_v<_Tp, bool> || is_unsigned_v<_Tp>) {
+    __p_->__k = __kind::__uint;
+    __p_->__u = static_cast<unsigned long long>(__v);
+  } else {
+    __p_->__k = __kind::__sint;
+    __p_->__i = static_cast<long long>(__v);
+  }
+}
+
+constexpr wire_data::wire_data(::std::string_view __s) : __p_(new __node{}) {
+  __p_->__k = __kind::__str;
+  __p_->__s.assign(__s.data(), __s.size());
+}
+
+constexpr wire_data wire_data::list(::std::span<const wire_data> __l) {
+  __node *__n = new __node{};
+  __n->__k = __kind::__lst;
+  __n->__l.assign(__l.begin(), __l.end());
+  return wire_data(__n);
+}
+
+constexpr wire_data::__kind wire_data::__get_kind() const {
+  if (!__p_)
+    __fail("std::meta::wire_data: use of a moved-from value");
+  return __p_->__k;
+}
+
+constexpr ::std::size_t wire_data::size() const {
+  if (__get_kind() != __kind::__lst)
+    __fail("std::meta::wire_data::size: not a list");
+  return __p_->__l.size();
+}
+
+constexpr wire_data wire_data::operator[](::std::size_t __i) const {
+  if (__get_kind() != __kind::__lst)
+    __fail("std::meta::wire_data::operator[]: not a list");
+  if (__i >= __p_->__l.size())
+    __fail("std::meta::wire_data::operator[]: index out of range");
+  return __p_->__l[__i];
+}
+
+// Whether the integer __v is a value of the integral type _Tp.
+template <class _Tp, class _Up> constexpr bool __wire_in_range(_Up __v) {
+  using _L = numeric_limits<_Tp>;
+  if constexpr (is_signed_v<_Up>) {
+    if (__v < 0)
+      return is_signed_v<_Tp> &&
+             static_cast<long long>(__v) >= static_cast<long long>(_L::min());
+    return static_cast<unsigned long long>(__v) <=
+           static_cast<unsigned long long>(_L::max());
+  } else {
+    return __v <= static_cast<unsigned long long>(_L::max());
+  }
+}
+
+// 2^__n as a long double (exact).
+constexpr long double __wire_pow2(int __n) {
+  long double __r = 1;
+  for (int __i = 0; __i < __n; ++__i)
+    __r *= 2;
+  return __r;
+}
+
+template <class _Tp> constexpr _Tp wire_data::as() const {
+  if constexpr (is_same_v<_Tp, ::std::string>) {
+    if (__get_kind() != __kind::__str)
+      __fail("std::meta::wire_data::as<std::string>: not a string");
+    return __p_->__s;
+  } else {
+    static_assert(__wire_arithmetic<_Tp>,
+                  "std::meta::wire_data::as<T>: T must be an arithmetic type "
+                  "or std::string");
+    constexpr const char *__no =
+        "std::meta::wire_data::as<T>: the value cannot be represented "
+        "exactly in T";
+    switch (__get_kind()) {
+    case __kind::__lst:
+      __fail("std::meta::wire_data::as<T>: a list is not a value");
+    case __kind::__str:
+      __fail("std::meta::wire_data::as<T>: a string is not an arithmetic "
+             "value");
+    case __kind::__sint: {
+      long long __v = __p_->__i;
+      if constexpr (is_same_v<_Tp, bool>) {
+        if (__v != 0 && __v != 1)
+          __fail(__no);
+        return __v == 1;
+      } else if constexpr (is_integral_v<_Tp>) {
+        if (!__wire_in_range<_Tp>(__v))
+          __fail(__no);
+        return static_cast<_Tp>(__v);
+      } else {
+        _Tp __t = static_cast<_Tp>(__v);
+        // 2^63 cannot be converted back; no long long equals it.
+        if (static_cast<long double>(__t) >= __wire_pow2(63) ||
+            static_cast<long long>(__t) != __v)
+          __fail(__no);
+        return __t;
+      }
+    }
+    case __kind::__uint: {
+      unsigned long long __v = __p_->__u;
+      if constexpr (is_same_v<_Tp, bool>) {
+        if (__v > 1)
+          __fail(__no);
+        return __v == 1;
+      } else if constexpr (is_integral_v<_Tp>) {
+        if (!__wire_in_range<_Tp>(__v))
+          __fail(__no);
+        return static_cast<_Tp>(__v);
+      } else {
+        _Tp __t = static_cast<_Tp>(__v);
+        if (static_cast<long double>(__t) >= __wire_pow2(64) ||
+            static_cast<unsigned long long>(__t) != __v)
+          __fail(__no);
+        return __t;
+      }
+    }
+    case __kind::__float: {
+      long double __v = __p_->__f;
+      if constexpr (is_floating_point_v<_Tp>) {
+        _Tp __t = static_cast<_Tp>(__v);
+        if (__v == __v && static_cast<long double>(__t) != __v)
+          __fail(__no);
+        return __t;
+      } else {
+        // An integral value in the range of _Tp (bool: 0 or 1).
+        constexpr int __bits = is_same_v<_Tp, bool>
+                                   ? 1
+                                   : numeric_limits<_Tp>::digits;
+        long double __lo =
+            is_signed_v<_Tp> ? -__wire_pow2(__bits) : 0.0L;
+        long double __hi = __wire_pow2(__bits);
+        if (!(__v >= __lo && __v < __hi))
+          __fail(__no);
+        _Tp __t = static_cast<_Tp>(__v);
+        if (static_cast<long double>(__t) != __v)
+          __fail(__no);
+        return __t;
+      }
+    }
+    }
+    __fail(__no);
+  }
+}
+
+constexpr void __wire_put8(::std::string &__out, unsigned long long __v) {
+  for (int __i = 0; __i < 8; ++__i)
+    __out.push_back(static_cast<char>((__v >> (8 * __i)) & 0xff));
+}
+
+constexpr unsigned long long __wire_get8(const char *&__p, const char *__end) {
+  if (__end - __p < 8)
+    throw bad_wire("std::meta::wire_data: truncated data");
+  unsigned long long __v = 0;
+  for (int __i = 0; __i < 8; ++__i)
+    __v |= static_cast<unsigned long long>(
+               static_cast<unsigned char>(__p[__i]))
+           << (8 * __i);
+  __p += 8;
+  return __v;
+}
+
+constexpr void wire_data::__serialize(::std::string &__out) const {
+  __kind __k = __get_kind();
+  __out.push_back(static_cast<char>(__k));
+  switch (__k) {
+  case __kind::__sint:
+    __wire_put8(__out, static_cast<unsigned long long>(__p_->__i));
+    break;
+  case __kind::__uint:
+    __wire_put8(__out, __p_->__u);
+    break;
+  case __kind::__float: {
+    long double __v = __p_->__f;
+    double __hi = static_cast<double>(__v);
+    double __lo = 0;
+    if (__hi == __hi && __hi - __hi == 0) // finite
+      __lo = static_cast<double>(__v - static_cast<long double>(__hi));
+    __wire_put8(__out, ::std::bit_cast<unsigned long long>(__hi));
+    __wire_put8(__out, ::std::bit_cast<unsigned long long>(__lo));
+    break;
+  }
+  case __kind::__str:
+    __wire_put8(__out, __p_->__s.size());
+    __out.append(__p_->__s);
+    break;
+  case __kind::__lst:
+    __wire_put8(__out, __p_->__l.size());
+    for (const wire_data &__e : __p_->__l)
+      __e.__serialize(__out);
+    break;
+  }
+}
+
+constexpr wire_data wire_data::__parse(const char *&__p, const char *__end) {
+  if (__p == __end)
+    __fail("std::meta::wire_data: truncated data");
+  __node *__n = new __node{};
+  wire_data __r(__n);
+  __n->__k = static_cast<__kind>(*__p++);
+  switch (__n->__k) {
+  case __kind::__sint:
+    __n->__i = static_cast<long long>(__wire_get8(__p, __end));
+    break;
+  case __kind::__uint:
+    __n->__u = __wire_get8(__p, __end);
+    break;
+  case __kind::__float: {
+    double __hi = ::std::bit_cast<double>(__wire_get8(__p, __end));
+    double __lo = ::std::bit_cast<double>(__wire_get8(__p, __end));
+    __n->__f = static_cast<long double>(__hi) + static_cast<long double>(__lo);
+    break;
+  }
+  case __kind::__str: {
+    unsigned long long __len = __wire_get8(__p, __end);
+    if (static_cast<unsigned long long>(__end - __p) < __len)
+      __fail("std::meta::wire_data: truncated data");
+    __n->__s.assign(__p, __len);
+    __p += __len;
+    break;
+  }
+  case __kind::__lst: {
+    unsigned long long __len = __wire_get8(__p, __end);
+    for (unsigned long long __i = 0; __i < __len; ++__i)
+      __n->__l.push_back(__parse(__p, __end));
+    break;
+  }
+  default:
+    __fail("std::meta::wire_data: malformed data");
+  }
+  return __r;
+}
+
+/// How a value of type _Tp is copied across; not defined: _Tp cannot cross.
+template <class _Tp> struct wire;
+
+/// Whether _Tp crosses: wire<_Tp> is defined and has to and from.
 template <class _Tp>
-using __wire_holder = conditional_t<__wire_own<_Tp>, _Tp, wire_traits<_Tp>>;
+concept __wire_crosses = requires(const _Tp &__t, const wire_data &__d) {
+  { wire<_Tp>::to(__t) } -> same_as<wire_data>;
+  { wire<_Tp>::from(__d) } -> same_as<_Tp>;
+};
 
-/// The elements of the wire type value __v (to_wire).
-template <class _Tp> constexpr auto __wire_to(const _Tp &__v) {
-  if constexpr (__wire_own<_Tp>)
-    return __v.to_wire();
-  else
-    return wire_traits<_Tp>::to_wire(__v);
+// Whether _Tp is a specialization of the class template std::NAME (inline
+// and implementation namespaces such as std::__cxx11 skipped).
+template <class _Tp> consteval bool __wire_is_std(string_view __name) {
+  info __t = dealias(^^_Tp);
+  if (!has_template_arguments(__t))
+    return false;
+  info __tmpl = template_of(__t);
+  if (!has_identifier(__tmpl) || identifier_of(__tmpl) != __name)
+    return false;
+  info __p = parent_of(__tmpl);
+  while (is_namespace(__p) && has_identifier(__p) &&
+         identifier_of(__p).starts_with("__"))
+    __p = parent_of(__p);
+  return __p == ^^::std;
 }
 
-/// The qualified name of the wire type _Tp as it is sent: wire_name without
-/// a leading "::", or "" when _Tp has none.
-template <class _Tp> consteval string __wire_name() {
-  if constexpr (requires { __wire_holder<_Tp>::wire_name; }) {
-    string_view __n = __wire_holder<_Tp>::wire_name;
-    while (!__n.empty() && (__n[0] == ':' || __n[0] == ' '))
-      __n.remove_prefix(1);
-    return string(__n);
-  } else
-    return "";
-}
+template <class _Tp>
+concept __wire_object = same_as<_Tp, remove_cvref_t<_Tp>>;
 
-template <class _Tp> inline constexpr bool __is_wire_vector = false;
-template <class _Tp, class _Ap>
-inline constexpr bool __is_wire_vector<vector<_Tp, _Ap>> = true;
-
-template <__wire_type _Tp> consteval info __wire_encode(const _Tp &__v);
-
-/// The encoding of one wire element.
-template <class _Ep> consteval info __wire_encode_element(const _Ep &__e) {
-  if constexpr (is_same_v<_Ep, info> || is_same_v<_Ep, bool>)
-    return meta::reflect_constant(__e);
-  else if constexpr (is_integral_v<_Ep>) {
-    if constexpr (is_signed_v<_Ep>)
-      return meta::reflect_constant(static_cast<long long>(__e));
-    else
-      return meta::reflect_constant(static_cast<unsigned long long>(__e));
-  } else if constexpr (is_enum_v<_Ep>)
-    return meta::reflect_constant(static_cast<long long>(__e));
-  else if constexpr (is_floating_point_v<_Ep>)
-    return meta::reflect_constant(static_cast<double>(__e));
-  else if constexpr (is_same_v<_Ep, string> || is_same_v<_Ep, string_view>)
-    return meta::reflect_constant_string(string_view(__e));
-  else if constexpr (__is_wire_vector<_Ep>) {
-    if (__e.empty())
-      return info();
-    vector<info> __elems;
-    for (const auto &__x : __e)
-      __elems.push_back(meta::__wire_encode_element(__x));
-    return meta::reflect_constant_array(__elems);
-  } else {
-    static_assert(__wire_type<_Ep>, "not a wire element type");
-    return meta::__wire_encode(__e);
+// The arithmetic types.
+template <__wire_arithmetic _Tp> struct wire<_Tp> {
+  static constexpr wire_data to(const _Tp &__v) { return wire_data(__v); }
+  static constexpr _Tp from(const wire_data &__d) {
+    return __d.template as<_Tp>();
   }
-}
+};
 
-/// The encoding of the wire type value __v (a list, format 2): the check
-/// value, the qualified name, then the encoded elements of to_wire.
-template <__wire_type _Tp> consteval info __wire_encode(const _Tp &__v) {
-  vector<info> __elems{meta::reflect_constant(
-      static_cast<unsigned long long>(__wire_holder<_Tp>::wire_check))};
-  __elems.push_back(meta::reflect_constant_string(meta::__wire_name<_Tp>()));
-  std::apply(
-      [&__elems](const auto &...__e) {
-        (__elems.push_back(meta::__wire_encode_element(__e)), ...);
-      },
-      meta::__wire_to(__v));
-  return meta::reflect_constant_array(__elems);
-}
-
-/// What the encoding __r is, as the messages name it.
-consteval string __wire_kind(info __r) {
-  if (__r == info())
-    return "an empty list";
-  info __t = meta::dealias(meta::remove_cv(meta::type_of(__r)));
-  if (meta::is_value(__r)) {
-    if (__t == meta::dealias(^^info))
-      return "a reflection";
-    if (__t == ^^bool)
-      return "a bool";
-    if (__t == ^^long long)
-      return "a signed integer";
-    if (__t == ^^unsigned long long)
-      return "an unsigned integer";
-    if (__t == ^^double)
-      return "a floating-point number";
-  } else if ((meta::is_object(__r) || meta::is_variable(__r)) &&
-             meta::is_array_type(__t)) {
-    info __e = meta::dealias(meta::remove_cv(meta::remove_extent(__t)));
-    if (__e == ^^char)
-      return "a string";
-    if (__e == meta::dealias(^^info))
-      return "a list";
+// The enumeration types, as the value of the underlying type.
+template <class _Tp>
+  requires is_enum_v<_Tp> && __wire_object<_Tp>
+struct wire<_Tp> {
+  using __u = underlying_type_t<_Tp>;
+  static constexpr wire_data to(const _Tp &__v) {
+    return wire_data(static_cast<__u>(__v));
   }
-  return "an unknown kind";
-}
-
-template <__wire_type _Tp> consteval _Tp __wire_decode(info __r);
-
-/// Throws unless the encoding __r is __kind.
-consteval void __wire_expect(info __r, const char *__kind,
-                             const string &__where, info __type) {
-  string __got = meta::__wire_kind(__r);
-  if (__got != __kind)
-    throw meta::exception(__where + ": " + __kind + " expected, " + __got +
-                              " received",
-                          __type);
-}
-
-/// The wire element of type _Ep that __r encodes; __where begins the
-/// messages.
-template <class _Ep>
-consteval _Ep __wire_decode_element(info __r, const string &__where) {
-  if constexpr (is_same_v<_Ep, info>) {
-    meta::__wire_expect(__r, "a reflection", __where, ^^_Ep);
-    return meta::extract<info>(__r);
-  } else if constexpr (is_same_v<_Ep, bool>) {
-    meta::__wire_expect(__r, "a bool", __where, ^^_Ep);
-    return meta::extract<bool>(__r);
-  } else if constexpr ((is_integral_v<_Ep> && is_signed_v<_Ep>) ||
-                       is_enum_v<_Ep>) {
-    meta::__wire_expect(__r, "a signed integer", __where, ^^_Ep);
-    return static_cast<_Ep>(meta::extract<long long>(__r));
-  } else if constexpr (is_integral_v<_Ep>) {
-    meta::__wire_expect(__r, "an unsigned integer", __where, ^^_Ep);
-    return static_cast<_Ep>(meta::extract<unsigned long long>(__r));
-  } else if constexpr (is_floating_point_v<_Ep>) {
-    meta::__wire_expect(__r, "a floating-point number", __where, ^^_Ep);
-    return static_cast<_Ep>(meta::extract<double>(__r));
-  } else if constexpr (is_same_v<_Ep, string> || is_same_v<_Ep, string_view>) {
-    meta::__wire_expect(__r, "a string", __where, ^^_Ep);
-    return _Ep(meta::extract<const char *>(__r));
-  } else if constexpr (__is_wire_vector<_Ep>) {
-    _Ep __out;
-    if (__r == info())
-      return __out;
-    meta::__wire_expect(__r, "a list", __where, ^^_Ep);
-    __SIZE_TYPE__ __n = meta::extent(meta::type_of(__r));
-    const info *__p = meta::extract<const info *>(__r);
-    for (__SIZE_TYPE__ __i = 0; __i != __n; ++__i)
-      __out.push_back(
-          meta::__wire_decode_element<typename _Ep::value_type>(
-              __p[__i], __where + "[" + std::to_string(__i) + "]"));
-    return __out;
-  } else {
-    static_assert(__wire_type<_Ep>, "not a wire element type");
-    meta::__wire_expect(__r, "a list", __where, ^^_Ep);
-    return meta::__wire_decode<_Ep>(__r);
+  static constexpr _Tp from(const wire_data &__d) {
+    return static_cast<_Tp>(__d.template as<__u>());
   }
+};
+
+template <> struct wire<::std::string> {
+  static constexpr wire_data to(const ::std::string &__s) {
+    return wire_data(::std::string_view(__s));
+  }
+  static constexpr ::std::string from(const wire_data &__d) {
+    return __d.template as<::std::string>();
+  }
+};
+
+// Every element of a list, rebuilt.
+template <class _Tp>
+constexpr void __wire_check_size(const wire_data &__d, ::std::size_t __n) {
+  if (__d.size() != __n)
+    throw bad_wire(::std::string("std::meta::wire<") +
+                   ::std::string(display_string_of(^^_Tp)) +
+                   ">::from: a list of the wrong length");
 }
 
-/// The value of the wire type _Tp that the list __r encodes (format 2: the
-/// check value, the qualified name, the elements). The check values (unless
-/// either is 0), the qualified names (unless either is empty), the number of
-/// elements and their kinds must match; otherwise std::meta::exception.
-template <__wire_type _Tp> consteval _Tp __wire_decode(info __r) {
-  using _Tuple =
-      remove_cvref_t<decltype(meta::__wire_to(declval<const _Tp &>()))>;
-  constexpr __SIZE_TYPE__ _Np = tuple_size_v<_Tuple>;
-  string __ours_name = meta::__wire_name<_Tp>();
-  string __name =
-      "wire: " + (__ours_name.empty()
-                      ? string(meta::display_string_of(^^_Tp))
-                      : __ours_name);
-  meta::__wire_expect(__r, "a list", __name, ^^_Tp);
-  __SIZE_TYPE__ __n = meta::extent(meta::type_of(__r));
-  const info *__p = meta::extract<const info *>(__r);
-  if (__n >= 1 && meta::__wire_kind(__p[0]) != "an unsigned integer")
-    throw meta::exception(__name + ": the check value expected first, " +
-                              meta::__wire_kind(__p[0]) + " received",
-                          ^^_Tp);
-  if (__n < 2 || meta::__wire_kind(__p[1]) != "a string")
-    throw meta::exception(
-        __name + ": the list has no qualified name after the check value: "
-                 "it was made by an older <gtl/wire> (wire format 1, table "
-                 "version 3); rebuild the native library with the current "
-                 "headers",
-        ^^_Tp);
-  string __theirs_name = meta::extract<const char *>(__p[1]);
-  unsigned long long __theirs = meta::extract<unsigned long long>(__p[0]);
-  unsigned long long __ours = __wire_holder<_Tp>::wire_check;
-  if (!__theirs_name.empty() && !__ours_name.empty() &&
-      __theirs_name != __ours_name)
-    throw meta::exception(__name + ": the other side sent " + __theirs_name +
-                              ", a different entity (the qualified names "
-                              "differ)",
-                          ^^_Tp);
-  if (__theirs && __ours && __theirs != __ours)
-    throw meta::exception(__name + ": check value " +
-                              std::to_string(__theirs) + " does not match " +
-                              std::to_string(__ours) +
-                              " (the element types differ)",
-                          ^^_Tp);
-  if (__n != _Np + 2)
-    throw meta::exception(__name + ": " + std::to_string(_Np + 2) +
-                              " elements expected (the check value, the "
-                              "name and " +
-                              std::to_string(_Np) + " members), " +
-                              std::to_string(__n) + " received",
-                          ^^_Tp);
-  return [&]<__SIZE_TYPE__... _Is>(index_sequence<_Is...>) {
-    return __wire_holder<_Tp>::from_wire(
-        meta::__wire_decode_element<tuple_element_t<_Is, _Tuple>>(
-            __p[_Is + 2], __name + ": element " + std::to_string(_Is + 1))...);
-  }(make_index_sequence<_Np>());
+// std::pair and std::tuple: a list of the elements.
+template <class _Tp>
+  requires __wire_object<_Tp> &&
+           (__wire_is_std<_Tp>("pair") || __wire_is_std<_Tp>("tuple"))
+struct wire<_Tp> {
+  static constexpr bool __ok = []<::std::size_t... _Is>(
+                                   index_sequence<_Is...>) {
+    return (__wire_crosses<tuple_element_t<_Is, _Tp>> && ...);
+  }(make_index_sequence<tuple_size_v<_Tp>>());
+
+  static constexpr wire_data to(const _Tp &__v)
+    requires __ok
+  {
+    return [&]<::std::size_t... _Is>(index_sequence<_Is...>) {
+      ::std::vector<wire_data> __l;
+      (__l.push_back(wire<tuple_element_t<_Is, _Tp>>::to(get<_Is>(__v))), ...);
+      return wire_data::list(__l);
+    }(make_index_sequence<tuple_size_v<_Tp>>());
+  }
+  static constexpr _Tp from(const wire_data &__d)
+    requires __ok
+  {
+    __wire_check_size<_Tp>(__d, tuple_size_v<_Tp>);
+    return [&]<::std::size_t... _Is>(index_sequence<_Is...>) {
+      return _Tp(wire<tuple_element_t<_Is, _Tp>>::from(__d[_Is])...);
+    }(make_index_sequence<tuple_size_v<_Tp>>());
+  }
+};
+
+// std::optional: a list of no element or one.
+template <class _Tp>
+  requires __wire_object<_Tp> && (__wire_is_std<_Tp>("optional")) &&
+           __wire_crosses<typename _Tp::value_type>
+struct wire<_Tp> {
+  using __e = typename _Tp::value_type;
+  static constexpr wire_data to(const _Tp &__v) {
+    if (!__v)
+      return wire_data::list({});
+    wire_data __x = wire<__e>::to(*__v);
+    return wire_data::list(::std::span<const wire_data>(&__x, 1));
+  }
+  static constexpr _Tp from(const wire_data &__d) {
+    if (__d.size() == 0)
+      return _Tp();
+    __wire_check_size<_Tp>(__d, 1);
+    return _Tp(wire<__e>::from(__d[0]));
+  }
+};
+
+// std::expected<T, E>: the list {true, value} or {false, error}.
+template <class _Tp>
+  requires __wire_object<_Tp> && (__wire_is_std<_Tp>("expected")) &&
+           __wire_crosses<typename _Tp::value_type> &&
+           __wire_crosses<typename _Tp::error_type>
+struct wire<_Tp> {
+  using __v = typename _Tp::value_type;
+  using __e = typename _Tp::error_type;
+  static constexpr wire_data to(const _Tp &__x) {
+    wire_data __l[] = {wire_data(__x.has_value()),
+                       __x.has_value() ? wire<__v>::to(*__x)
+                                       : wire<__e>::to(__x.error())};
+    return wire_data::list(__l);
+  }
+  static constexpr _Tp from(const wire_data &__d) {
+    __wire_check_size<_Tp>(__d, 2);
+    if (__d[0].template as<bool>())
+      return _Tp(wire<__v>::from(__d[1]));
+    return _Tp(typename _Tp::unexpected_type(wire<__e>::from(__d[1])));
+  }
+};
+
+// std::array: a list of exactly N elements.
+template <class _Tp>
+  requires __wire_object<_Tp> && (__wire_is_std<_Tp>("array")) &&
+           __wire_crosses<typename _Tp::value_type>
+struct wire<_Tp> {
+  using __e = typename _Tp::value_type;
+  static constexpr ::std::size_t __n = tuple_size_v<_Tp>;
+  static constexpr wire_data to(const _Tp &__v) {
+    ::std::vector<wire_data> __l;
+    for (const __e &__x : __v)
+      __l.push_back(wire<__e>::to(__x));
+    return wire_data::list(__l);
+  }
+  static constexpr _Tp from(const wire_data &__d) {
+    __wire_check_size<_Tp>(__d, __n);
+    return [&]<::std::size_t... _Is>(index_sequence<_Is...>) {
+      return _Tp{wire<__e>::from(__d[_Is])...};
+    }(make_index_sequence<__n>());
+  }
+};
+
+// The other standard containers: a list of the elements (for a map, each
+// element is the list {key, value}).
+template <class _Tp>
+consteval bool __wire_is_std_container() {
+  for (string_view __n :
+       {"vector", "deque", "list", "forward_list", "set", "multiset",
+        "unordered_set", "unordered_multiset", "map", "multimap",
+        "unordered_map", "unordered_multimap"})
+    if (__wire_is_std<_Tp>(__n))
+      return true;
+  return false;
 }
 
-/// A value token for the value __v of a wire type: injected, it is a
-/// prvalue of _Tp equal to __v (the call __wire_decode<_Tp>(encoding),
-/// evaluated where it is injected); native code reads it with token_value.
-template <__wire_type _Tp> consteval token wire_token(const _Tp &__v) {
-  return token(__token_tag(),
-               __builtin_ti_token_seq(15, ^^_Tp, meta::__wire_encode(__v)));
-}
+template <class _Tp> struct __wire_element {
+  using type = typename _Tp::value_type;
+};
+template <class _Tp>
+  requires requires { typename _Tp::mapped_type; }
+struct __wire_element<_Tp> {
+  using type =
+      pair<typename _Tp::key_type, typename _Tp::mapped_type>;
+};
 
-/// The value of type _Tp that the value token __t holds: the inverse of
-/// wire_token for a wire type _Tp (the list is decoded as by __wire_decode:
-/// another qualified name, check value, element count or kind throws), and
-/// for an arithmetic _Tp the value of a value token (or of the entity token
-/// of a constant, \(reflect_constant(v))) of exactly that type. Anything
-/// else throws std::meta::exception.
-template <class _Tp> consteval _Tp wire_value(token __t) {
-  string __want =
-      "std::meta::wire_value<" + string(meta::display_string_of(^^_Tp)) + ">: ";
-  if constexpr (__wire_type<_Tp>) {
-    if (!meta::is_value_token(__t))
-      throw meta::exception(__want + "'" +
-                                string(meta::display_string_of(__t)) +
-                                "' is not a value token",
-                            ^^_Tp);
-    info __enc = __builtin_ti_token_seq(16, __t.__info());
-    if (__enc == info())
-      throw meta::exception(__want + "the value token does not hold a value "
-                                     "of a wire type",
-                            ^^_Tp);
-    return meta::__wire_decode<_Tp>(__enc);
-  } else if constexpr (is_arithmetic_v<_Tp>) {
-    info __c;
-    if (meta::is_value_token(__t) &&
-        __builtin_ti_token_seq(16, __t.__info()) == info())
-      __c = meta::constant_of(__t);
-    else if (meta::is_entity_token(__t) && meta::is_value(meta::entity_of(__t)))
-      __c = meta::entity_of(__t);
-    else
-      throw meta::exception(__want + "'" +
-                                string(meta::display_string_of(__t)) +
-                                "' is not a value token",
-                            ^^_Tp);
-    if (meta::dealias(meta::remove_cv(meta::type_of(__c))) != ^^_Tp)
-      throw meta::exception(
-          __want + "a value of type " + string(meta::display_string_of(^^_Tp)) +
-              " expected, a value of type " +
-              string(meta::display_string_of(meta::type_of(__c))) +
-              " received",
-          ^^_Tp);
-    return meta::extract<_Tp>(__c);
-  } else
-    static_assert(false, "std::meta::wire_value: the type must be a wire "
-                         "type or an arithmetic type");
-}
+template <class _Tp>
+  requires __wire_object<_Tp> && (__wire_is_std_container<_Tp>()) &&
+           __wire_crosses<typename __wire_element<_Tp>::type>
+struct wire<_Tp> {
+  using __e = typename __wire_element<_Tp>::type;
+  static constexpr wire_data to(const _Tp &__v) {
+    ::std::vector<wire_data> __l;
+    for (const auto &__x : __v)
+      __l.push_back(wire<__e>::to(__e(__x)));
+    return wire_data::list(__l);
+  }
+  static constexpr _Tp from(const wire_data &__d) {
+    ::std::vector<__e> __l;
+    for (::std::size_t __i = 0, __n = __d.size(); __i != __n; ++__i)
+      __l.push_back(wire<__e>::from(__d[__i]));
+    return _Tp(__l.begin(), __l.end());
+  }
+};
 
 } // namespace meta
 } // namespace std
