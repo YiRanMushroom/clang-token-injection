@@ -19,9 +19,9 @@ consteval seq def_adder(seq, seq args) {
   return ^^{
     consteval seq \(name)(seq, seq x) {
       return ^^{ ((\(x)) + \^(k)) };
-    }
+    } consteval \(name)!(...) = \(name);
   };
-}
+} consteval def_adder!(...) = def_adder;
 def_adder!(add5, 5)
 def_adder!(add9, 4 + 5)
 static_assert(add5!(1) == 6);
@@ -38,11 +38,11 @@ consteval seq def_maker(seq, seq args) {
       return ^^{
 	consteval seq \(p[0])(seq, seq x) {
 	  return ^^{ ((\(x)) + \^(p[1]) + \^^(base)) };
-	}
+	} consteval \(p[0])!(...) = \(p[0]);
       };
-    }
+    } consteval \(maker)!(...) = \(maker);
   };
-}
+} consteval def_maker!(...) = def_maker;
 def_maker!(make_adder, 100)
 make_adder!(add7, 7)
 make_adder!(add8, 8)

@@ -35,7 +35,7 @@ consteval auto λ(std::meta::token_sequence, std::meta::token_sequence body) -> 
     }
 
     return ^^{ [&](\(params)) -> decltype(auto) { return \(body); } };
-}
+} consteval λ!(...) = λ;
 
 struct Point {
     int x;

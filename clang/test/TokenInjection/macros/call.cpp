@@ -9,9 +9,9 @@
 
 using seq = std::meta::token_sequence;
 
-consteval seq id(seq, seq a) { return a; }
-consteval seq stmt(seq, seq b) { return ^^{ \(b); }; }
-consteval seq paren(seq, seq a) { return ^^{ (\(a)) }; }
+consteval seq id(seq, seq a) { return a; } consteval id!(...) = id;
+consteval seq stmt(seq, seq b) { return ^^{ \(b); }; } consteval stmt!(...) = stmt; consteval stmt!(this auto&&, ...) = stmt;
+consteval seq paren(seq, seq a) { return ^^{ (\(a)) }; } consteval paren!(...) = paren;
 
 // Expression position: spliced, not one expression.
 static_assert(id!(1 + 2) * 3 == 7);
@@ -24,8 +24,8 @@ static_assert(id!([] { return (7); }()) == 7);
 
 // Qualified names.
 namespace ns {
-consteval seq two(seq, seq) { return ^^{ 2 }; }
-namespace in { consteval seq three(seq, seq) { return ^^{ 3 }; } }
+consteval seq two(seq, seq) { return ^^{ 2 }; } consteval two!(...) = two;
+namespace in { consteval seq three(seq, seq) { return ^^{ 3 }; } consteval three!(...) = three; }
 } // namespace ns
 static_assert(ns::two!() + ::ns::in::three!() == 5);
 
@@ -46,11 +46,12 @@ static_assert(S{}.x + S{}.y + S{}.z == 15);
 constexpr int f() {
   stmt!(int n = 1);
   stmt!(n += 1);
-  // One statement under if/else: the ';' after the call goes with it.
+  // One statement under if/else: the expansion brings its own ';' (the
+  // tokens are read as written, spec 3.1).
   if (n == 2)
-    stmt!(n = 3);
+    stmt!(n = 3)
   else
-    stmt!(n = 4);
+    stmt!(n = 4)
   id!(int) k = n;                  // a decl-specifier
   for (id!(int) i = 0; i < 2; ++i) // a for-init declaration
     k += id!(i);
@@ -59,27 +60,27 @@ constexpr int f() {
 static_assert(f() == 4);
 
 // "! matches macros only": a variable or a type of that name is ignored.
-consteval seq twice(seq, seq a) { return ^^{ ((\(a)) * 2) }; }
+consteval seq twice(seq, seq a) { return ^^{ ((\(a)) * 2) }; } consteval twice!(...) = twice;
 constexpr int r1() { int twice = 5; return twice!(twice); }
 static_assert(r1() == 10);
 constexpr int r2() { struct twice {}; return twice!(4); }
 static_assert(r2() == 8);
 
 // Rescan: calls in an expansion are expanded in turn.
-consteval seq nest(seq, seq a) { return ^^{ id!(\(a)) + 1 }; }
+consteval seq nest(seq, seq a) { return ^^{ id!(\(a)) + 1 }; } consteval nest!(...) = nest;
 static_assert(nest!(nest!(1)) == 3);
 
 // Errors.
 int variable;
-int plain(int); // expected-note {{declared here}}
-constexpr auto not_consteval(seq, seq x) -> seq { return x; } // expected-note {{declared here}}
-consteval seq fails(seq, seq) { int z = 0; return ^^{ \(std::meta::reflect_constant(1 / z)) }; } // expected-note {{division by zero}}
+int plain(int);
+constexpr auto not_consteval(seq, seq x) -> seq { return x; }
+consteval seq fails(seq, seq) { int z = 0; return ^^{ \(std::meta::reflect_constant(1 / z)) }; } consteval fails!(...) = fails; // expected-note {{division by zero}}
 
-int e1 = variable!(1);      // expected-error {{'variable' is not a macro}}
-int e2 = undeclared!(1);    // expected-error {{use of undeclared identifier 'undeclared'}}
-int e3 = not_consteval!(1); // expected-error {{'not_consteval' is not a macro: it is not 'consteval'}}
-int e5 = plain!(1);         // expected-error {{too many arguments to function call}}
-int e6 = fails!(1);         // expected-error {{expansion of macro 'fails' is not a constant expression}} expected-note {{in call to}}
+int e1 = variable!(1);      // expected-error {{there is no macro 'variable!'}}
+int e2 = undeclared!(1);    // expected-error {{there is no macro 'undeclared!'}}
+int e3 = not_consteval!(1); // expected-error {{there is no macro 'not_consteval!'}}
+int e5 = plain!(1);         // expected-error {{there is no macro 'plain!'}}
+int e6 = fails!(1);         // expected-error {{expansion of macro 'fails!' is not a constant expression}} expected-note {{in call to}}
 int e7 = id!( ( ] ) );      // expected-error {{mismatched ']' in macro argument}}
 int e8 = nowhere::id!(1);   // expected-error {{use of undeclared identifier 'nowhere'}}
 
@@ -95,16 +96,16 @@ consteval seq count(seq, seq a) {
   for (auto t : a)
     ++n;
   return ^^{ \(std::meta::reflect_constant(n)) };
-}
-consteval seq value_arg(seq, seq) { int v = 5; return ^^{ id!( \(std::meta::reflect_constant(v)) + 1 ) }; }
-consteval seq count_value(seq, seq) { int v = 5; return ^^{ count!( \(std::meta::reflect_constant(v)) + 1 ) }; }
-consteval seq entity_arg(seq, seq) { return ^^{ id!( typename \(^^int) ) }; }
+} consteval count!(...) = count;
+consteval seq value_arg(seq, seq) { int v = 5; return ^^{ id!( \(std::meta::reflect_constant(v)) + 1 ) }; } consteval value_arg!(...) = value_arg;
+consteval seq count_value(seq, seq) { int v = 5; return ^^{ count!( \(std::meta::reflect_constant(v)) + 1 ) }; } consteval count_value!(...) = count_value;
+consteval seq entity_arg(seq, seq) { return ^^{ id!( typename \(^^int) ) }; } consteval entity_arg!(...) = entity_arg;
 static_assert(value_arg!() == 6);
 static_assert(count_value!() == 3);
 entity_arg!() from_entity = 3;
 static_assert(__is_same(decltype(from_entity), int));
 
 // A macro that expands to itself stops at the depth limit.
-consteval seq self(seq, seq) { return ^^{ self!() }; }
-int e9 = self!(); // expected-error {{macro expansions nested more than 256 deep in the expansion of 'self'}} \
+consteval seq self(seq, seq) { return ^^{ self!() }; } consteval self!(...) = self;
+int e9 = self!(); // expected-error {{macro expansions and injections nested more than 256 deep (use '-fexpansion-depth=' to increase the maximum)}} \
                   // expected-note-re 256 {{in expansion of macro 'self'{{.*}}}}

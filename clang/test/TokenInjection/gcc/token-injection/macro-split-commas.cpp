@@ -52,7 +52,7 @@ static_assert(split_commas(^^{ a ), b }).size() == 2);
 // In a macro: the usual use.
 consteval auto nargs(seq, seq args) -> seq {
   return ^^{ \(std::meta::reflect_constant(split_commas(args).size())) };
-}
+} consteval nargs!(...) = nargs;
 static_assert(nargs!() == 0);
 static_assert(nargs!(x) == 1);
 static_assert(nargs!(x, y, z) == 3);
@@ -62,7 +62,7 @@ consteval auto second(seq, seq args) -> seq {
   auto parts = split_commas(args);
   if (parts.size() != 2) throw "second! takes exactly two arguments";
   return parts[1];
-}
+} consteval second!(...) = second;
 static_assert(second!(1, 2 + 3) == 5);
 constexpr int too_many = second!(1, 2, 3);      // expected-error {{}}  the macro's own arity check
 constexpr int too_few = second!(1);             // expected-error {{}}
@@ -71,7 +71,7 @@ constexpr int too_few = second!(1);             // expected-error {{}}
 // location of its tokens (query-source-text.C).
 consteval auto second_text(seq, seq args) -> seq {
   return ^^{ \(std::meta::str_lit(source_text_of(split_commas(args)[1]))) };
-}
+} consteval second_text!(...) = second_text;
 static_assert(std::string_view(second_text!(a, b + c)) == "b + c");
 
 // Alternative tokens and digraphs for brackets count as the brackets they are.

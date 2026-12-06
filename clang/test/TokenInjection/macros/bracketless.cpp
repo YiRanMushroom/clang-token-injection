@@ -20,13 +20,13 @@ struct S {
   static constexpr seq field = ^^{ v };
   static constexpr int not_seq = 3;
 };
-consteval seq val(seq r, seq) { return ^^{ (\(r)).v }; }
-consteval seq sub(seq r, seq) { return ^^{ (\(r)).p }; }
-consteval seq ptr(seq r, seq) { return ^^{ (\(r)).pp }; }
-consteval seq arr(seq r, seq a) { return a.empty() ? ^^{ (\(r)).arr } : ^^{ ((\(r)).arr[\(a)] * 100) }; }
-consteval seq one(seq, seq a) { return a.empty() ? ^^{ 1 } : ^^{ (\(a)) }; }
+consteval seq val(seq r, seq) { return ^^{ (\(r)).v }; } consteval val!(this auto&&, ...) = val;
+consteval seq sub(seq r, seq) { return ^^{ (\(r)).p }; } consteval sub!(this auto&&, ...) = sub;
+consteval seq ptr(seq r, seq) { return ^^{ (\(r)).pp }; } consteval ptr!(this auto&&, ...) = ptr;
+consteval seq arr(seq r, seq a) { return a.empty() ? ^^{ (\(r)).arr } : ^^{ ((\(r)).arr[\(a)] * 100) }; } consteval arr!(this auto&&, ...) = arr;
+consteval seq one(seq, seq a) { return a.empty() ? ^^{ 1 } : ^^{ (\(a)) }; } consteval one!(...) = one;
 namespace ns {
-consteval seq three(seq, seq) { return ^^{ 3 }; }
+consteval seq three(seq, seq) { return ^^{ 3 }; } consteval three!(...) = three;
 }
 
 constexpr P p0{9};
@@ -48,7 +48,7 @@ static_assert(f() == 5);
 // object replaces name!, the object stays.
 static_assert(x.getter! == 5);                  // x.get()
 static_assert(x.field! == 5 and (&x)->field! == 5);
-static_assert(x.not_seq! == 3);                 // expected-error {{use of undeclared identifier 'not_seq'}}
+static_assert(x.not_seq! == 3);                 // expected-error {{there is no macro 'not_seq!'}}
 // A macro found by name comes first.
 struct W { int v; static constexpr seq val = ^^{ v + 100 }; };
 static_assert(W{1}.val! == 1);
@@ -67,5 +67,5 @@ consteval int not_constant() {
 }
 // A variable that expands to itself stops at the depth limit.
 constexpr auto again = ^^{ again! };
-int forever = again!; // expected-error {{macro expansions nested more than 256 deep in the expansion of 'again'}} \
+int forever = again!; // expected-error {{macro expansions and injections nested more than 256 deep (use '-fexpansion-depth=' to increase the maximum)}} \
                       // expected-note-re 256 {{in expansion of macro 'again'{{.*}}}}

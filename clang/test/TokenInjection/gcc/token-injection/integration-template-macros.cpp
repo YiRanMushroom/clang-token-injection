@@ -8,8 +8,8 @@
 
 using seq = std::meta::token_sequence;
 
-consteval auto sz(seq receiver, seq) -> seq { return ^^{ (\(receiver)).size() }; }
-consteval auto twice_m(seq, seq args) -> seq { return ^^{ ((\(args)) * 2) }; }
+consteval auto sz(seq receiver, seq) -> seq { return ^^{ (\(receiver)).size() }; } consteval sz!(this auto&&, ...) = sz;
+consteval auto twice_m(seq, seq args) -> seq { return ^^{ ((\(args)) * 2) }; } consteval twice_m!(...) = twice_m;
 
 consteval auto id_impl(seq, seq args) -> seq { return args; }
 consteval id!(int x) = id_impl;

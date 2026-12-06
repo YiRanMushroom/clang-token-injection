@@ -10,8 +10,8 @@ using seq = std::meta::token_sequence;
 
 // clang: Clang's wording; the error is reported at the call, the tokens of
 // the macro in the notes.
-consteval seq bad1(seq, seq) { return ^^{ undeclared_1 }; }
-consteval seq bad2(seq, seq) { return ^^{ undeclared_2 }; }
+consteval seq bad1(seq, seq) { return ^^{ undeclared_1 }; } consteval bad1!(...) = bad1;
+consteval seq bad2(seq, seq) { return ^^{ undeclared_2 }; } consteval bad2!(...) = bad2;
 
 template <class T> int never() { return bad1!(); }
 template <class T> int once() { return bad1!(); }	// expected-error {{use of undeclared identifier 'undeclared_1'}} expected-note {{in expansion of macro 'bad1'}}

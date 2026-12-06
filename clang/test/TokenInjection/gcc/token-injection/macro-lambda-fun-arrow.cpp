@@ -45,7 +45,7 @@ consteval auto fun(std::meta::token_sequence, std::meta::token_sequence tokens) 
             return \(body);
         }
     };
-}
+} consteval fun!(...) = fun;
 
 struct Point { int x; int y; };
 

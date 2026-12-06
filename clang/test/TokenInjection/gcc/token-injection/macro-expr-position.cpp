@@ -9,8 +9,8 @@
 
 #include <meta>
 
-consteval auto three(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 1 + 2 }; }
-consteval auto pass(std::meta::token_sequence, std::meta::token_sequence e) -> std::meta::token_sequence { return e; }
+consteval auto three(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 1 + 2 }; } consteval three!(...) = three;
+consteval auto pass(std::meta::token_sequence, std::meta::token_sequence e) -> std::meta::token_sequence { return e; } consteval pass!(...) = pass;
 
 constexpr int a = three!();
 static_assert(a == 3);

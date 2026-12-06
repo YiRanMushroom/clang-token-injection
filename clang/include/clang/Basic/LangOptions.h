@@ -341,14 +341,6 @@ public:
     ExtendTo64
   };
 
-  /// Which macro a raw-token macro call name!(...) names (-fmacro-lookup=).
-  enum class MacroLookupKind {
-    /// Friend macros of the class of the receiver and expression macros.
-    Full,
-    /// Only the macros that ordinary lookup of the name finds.
-    Lexical,
-  };
-
   /// The Itanium mangling of a reflection of a type alias
   /// (-freflection-alias-mangling=).
   enum class ReflectionAliasManglingKind {

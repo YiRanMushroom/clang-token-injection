@@ -50,7 +50,7 @@ consteval auto count_types(std::meta::token_sequence, std::meta::token_sequence 
   -> std::meta::token_sequence
 {
   return ^^{ \(std::meta::reflect_constant(split_commas(args, { .angle_brackets = true }).size())) };
-}
+} consteval count_types!(...) = count_types;
 template<class, class> struct map;
 template<class> struct vec;
 static_assert(count_types!(map<int, vec<long>>, vec<vec<int>>, int) == 3);

@@ -11,7 +11,7 @@
 #include <string_view>
 using seq = std::meta::token_sequence;
 using namespace std::literals;
-consteval seq text(seq, seq a) { return ^^{ std::string_view(\(std::meta::str_lit(source_text_of(a)))) }; }
+consteval seq text(seq, seq a) { return ^^{ std::string_view(\(std::meta::str_lit(source_text_of(a)))) }; } consteval text!(...) = text;
 
 constexpr std::string_view t1 = text!(x
 #if 0
@@ -30,7 +30,7 @@ static_assert(std::meta::source_text_of(^^{ a EMPTY b }) == "a b"sv);
 // Without anything from the preprocessor: the text as written.
 static_assert(std::meta::source_text_of(^^{ a  /* c */  b }) == "a  /* c */  b"sv);
 // Tokens that went through an expansion are still that piece.
-consteval seq outer(seq, seq a) { return ^^{ text!(\(a)) }; }
+consteval seq outer(seq, seq a) { return ^^{ text!(\(a)) }; } consteval outer!(...) = outer;
 #define MAX 100
 static_assert(outer!(MAX + 1) == "100 + 1"sv);
 static_assert(outer!(p  +  q) == "p  +  q"sv);

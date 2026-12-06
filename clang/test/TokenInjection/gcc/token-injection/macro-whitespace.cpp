@@ -12,7 +12,7 @@
 
 #include <meta>
 
-consteval auto identity(std::meta::token_sequence, std::meta::token_sequence arg) -> std::meta::token_sequence { return arg; }
+consteval auto identity(std::meta::token_sequence, std::meta::token_sequence arg) -> std::meta::token_sequence { return arg; } consteval identity!(...) = identity;
 
 static_assert(identity!(1) == 1);
 static_assert(identity !(2) == 2);

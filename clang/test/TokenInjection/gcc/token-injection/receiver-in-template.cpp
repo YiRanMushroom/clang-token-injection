@@ -10,9 +10,9 @@
 
 using seq = std::meta::token_sequence;
 
-consteval auto size(seq receiver, seq) -> seq { return ^^{ (\(receiver)).size() }; }
-consteval auto plus(seq receiver, seq args) -> seq { return ^^{ ((\(receiver)) + (\(args))) }; }
-consteval auto ntok(seq receiver, seq) -> seq { return ^^{ \(std::meta::reflect_constant(receiver.size())) }; }
+consteval auto size(seq receiver, seq) -> seq { return ^^{ (\(receiver)).size() }; } consteval size!(this auto&&, ...) = size;
+consteval auto plus(seq receiver, seq args) -> seq { return ^^{ ((\(receiver)) + (\(args))) }; } consteval plus!(this auto&&, ...) = plus;
+consteval auto ntok(seq receiver, seq) -> seq { return ^^{ \(std::meta::reflect_constant(receiver.size())) }; } consteval ntok!(this auto&&, ...) = ntok;
 
 struct Two { constexpr int size() const { return 2; } };
 struct Five { constexpr int size() const { return 5; } };
@@ -61,7 +61,7 @@ constexpr int bad = needs_size(0);
 // an unqualified name in hand-written code); ADL does not apply to it.
 template <class T>
 constexpr int early(T t) { return t.later!(); }
-consteval auto later(seq receiver, seq) -> seq { return receiver; }
+consteval auto later(seq receiver, seq) -> seq { return receiver; } consteval later!(this auto&&, ...) = later;
 
 // clang: Clang's wording; the error in the expansion is reported at the call.
 // expected-error@57 {{member reference base type 'int' is not a structure or union}}

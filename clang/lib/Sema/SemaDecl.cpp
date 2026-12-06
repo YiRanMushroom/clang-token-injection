@@ -11205,6 +11205,9 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
             Previous.getResultKind() != LookupResultKind::FoundOverloaded) &&
            "previous declaration set still overloaded");
 
+    if (!NewFD->isInvalidDecl() && NewFD->hasAttr<TIMacroAttr>())
+      TokenInjection().checkMacroRedeclaration(NewFD);
+
     NamedDecl *PrincipalDecl = (FunctionTemplate
                                 ? cast<NamedDecl>(FunctionTemplate)
                                 : NewFD);

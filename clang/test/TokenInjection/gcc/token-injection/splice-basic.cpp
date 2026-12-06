@@ -15,18 +15,18 @@ static_assert(two! * 3 == 4);		// 1 + 1 * 3
 static_assert((two!) * 3 == 6);
 
 struct S { int v; };
-consteval seq plus(seq r, seq) { return ^^{ \(r).v + }; }
-consteval seq ty(seq r, seq) { return ^^{ decltype(\(r).v) }; }
-consteval seq neg(seq r, seq) { return ^^{ - \(r).v }; }
-consteval seq set(seq r, seq a) { return ^^{ \(r).v = \(a); }; }
-consteval seq add(seq, seq a) { return ^^{ \(a) + \(a) }; }
-consteval seq radd(seq r, seq a) { return ^^{ \(r) + \(a) }; }
-consteval seq brk(seq r, seq a) { return ^^{ if (\(r).v == \(a)) break; }; }
-consteval seq decl(seq r, seq a) { return ^^{ int \(a) = \(r).v; }; }
-consteval seq intty(seq, seq) { return ^^{ int }; }
-consteval seq empty(seq, seq) { return ^^{ }; }
-consteval seq open(seq, seq a) { return ^^{ ( \(a) + }; }
-consteval seq close(seq, seq a) { return ^^{ \(a) ) }; }
+consteval seq plus(seq r, seq) { return ^^{ \(r).v + }; } consteval plus!(this auto&&, ...) = plus;
+consteval seq ty(seq r, seq) { return ^^{ decltype(\(r).v) }; } consteval ty!(this auto&&, ...) = ty;
+consteval seq neg(seq r, seq) { return ^^{ - \(r).v }; } consteval neg!(this auto&&, ...) = neg;
+consteval seq set(seq r, seq a) { return ^^{ \(r).v = \(a); }; } consteval set!(this auto&&, ...) = set;
+consteval seq add(seq, seq a) { return ^^{ \(a) + \(a) }; } consteval add!(...) = add;
+consteval seq radd(seq r, seq a) { return ^^{ \(r) + \(a) }; } consteval radd!(this auto&&, ...) = radd;
+consteval seq brk(seq r, seq a) { return ^^{ if (\(r).v == \(a)) break; }; } consteval brk!(this auto&&, ...) = brk;
+consteval seq decl(seq r, seq a) { return ^^{ int \(a) = \(r).v; }; } consteval decl!(this auto&&, ...) = decl;
+consteval seq intty(seq, seq) { return ^^{ int }; } consteval intty!(...) = intty;
+consteval seq empty(seq, seq) { return ^^{ }; } consteval empty!(...) = empty;
+consteval seq open(seq, seq a) { return ^^{ ( \(a) + }; } consteval open!(...) = open;
+consteval seq close(seq, seq a) { return ^^{ \(a) ) }; } consteval close!(...) = close;
 
 // Partial expressions.
 constexpr int f1(S s) { return s.plus!() 1; }

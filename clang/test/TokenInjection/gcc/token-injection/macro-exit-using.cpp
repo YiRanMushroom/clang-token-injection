@@ -93,7 +93,7 @@ consteval auto using_(std::meta::token_sequence, std::meta::token_sequence names
         using_detail::expand(item, ^^{}, out);
     }
     return out;
-}
+} consteval using_!(...) = using_; consteval using_!(this auto&&, ...) = using_;
 
 // The paper's uses.
 using_!(std::chrono::{nanoseconds, time_point, system_clock});

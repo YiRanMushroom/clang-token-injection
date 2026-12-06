@@ -7,7 +7,7 @@
 
 using seq = std::meta::token_sequence;
 struct Box { int v; };
-consteval auto ignore(seq, seq) -> seq { return ^^{ 0 }; }
+consteval auto ignore(seq, seq) -> seq { return ^^{ 0 }; } consteval ignore!(this auto&&, ...) = ignore;
 
 // Side effects of the compiler's own parse of the receiver (decided as
 // drafted).

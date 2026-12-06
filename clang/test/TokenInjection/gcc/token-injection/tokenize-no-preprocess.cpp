@@ -9,7 +9,7 @@
 using seq = std::meta::token_sequence;
 #define MAX 100
 #define LIMIT 1
-consteval seq mk(seq, seq) { return std::meta::tokenize("LIMIT"); }
+consteval seq mk(seq, seq) { return std::meta::tokenize("LIMIT"); } consteval mk!(...) = mk;
 constexpr int first = LIMIT;
 #undef LIMIT
 #define LIMIT 2
@@ -20,7 +20,7 @@ constexpr int LIMIT = 7, MAX = 40;
 static_assert(first == 1 and second == 2);
 // The identifier LIMIT, looked up as an ordinary name; not 1, 2 or 3.
 static_assert(mk!() == 7);
-consteval seq mx(seq, seq) { return std::meta::tokenize("MAX + 1"); }
+consteval seq mx(seq, seq) { return std::meta::tokenize("MAX + 1"); } consteval mx!(...) = mx;
 static_assert(mx!() == 41);
 #define MAX 100
 #define LIMIT 3
@@ -32,12 +32,12 @@ static_assert(std::meta::tokenize("__LINE__")[0] == std::meta::id("__LINE__"));
 
 // Our own macros: outer first, the result is scanned again where it is
 // spliced.
-consteval seq inner(seq, seq a) { return ^^{ (\(a) + 1) }; }
-consteval seq outer(seq, seq) { return std::meta::tokenize("inner!(41)"); }
+consteval seq inner(seq, seq a) { return ^^{ (\(a) + 1) }; } consteval inner!(...) = inner;
+consteval seq outer(seq, seq) { return std::meta::tokenize("inner!(41)"); } consteval outer!(...) = outer;
 static_assert(outer!() == 42);
 
 // Lines and comments.
-consteval seq lines(seq, seq) { return std::meta::tokenize("1 +\n 2 // c\n + 3 /* d */\n"); }
+consteval seq lines(seq, seq) { return std::meta::tokenize("1 +\n 2 // c\n + 3 /* d */\n"); } consteval lines!(...) = lines;
 static_assert(lines!() == 6);
 static_assert(std::meta::tokenize("a\nb").size() == 2);
 

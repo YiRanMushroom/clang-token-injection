@@ -6,7 +6,7 @@
 // (combination test round 2), in a template with a dependent receiver too.
 #include <meta>
 using seq = std::meta::token_sequence;
-consteval seq type_of_m(seq r, seq) { return ^^{ decltype(\(r))::type }; }
+consteval seq type_of_m(seq r, seq) { return ^^{ decltype(\(r))::type }; } consteval type_of_m!(this auto&&, ...) = type_of_m;
 struct HT { using type = long; };
 constexpr HT ht{};
 using X0 = ht.type_of_m!();

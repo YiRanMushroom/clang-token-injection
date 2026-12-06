@@ -31,7 +31,7 @@ void log_ratio(Logger& l, double d) { l.lines.push_back(d > 1 ? "ratio:big" : "r
 
 // impls: the macro signature of M4.  `args` is everything between the
 // brackets, unsplit; `receiver` is the tokens left of the dot, or empty.
-// `log.debug!(x)` and `p->debug!(x)`: the object, from the receiver tokens.
+// `log.debug!(x)` and `(*p).debug!(x)`: the object, from the receiver tokens.
 consteval auto object(seq receiver) -> seq {
   return std::meta::macro_receiver_is_arrow() ? ^^{ *(\(receiver)) } : receiver;
 }
@@ -105,7 +105,7 @@ int main() {
   log.debug!(std::string_view("sv"));
   log.debug!(7L + 1);
   Logger* p = &log;
-  p->debug!(0.5);                               // selected with `*p`; the receiver tokens are `p`
+  (*p).debug!(0.5);                             // spec 3.3: the receiver is `(*p)`; `p->` would give a Logger*
   if (log.lines != std::vector<std::string>{"text:sv", "number:8", "ratio:small"}) __builtin_abort();
 
   // The argument is parsed once to select and its TOKENS are then pasted by

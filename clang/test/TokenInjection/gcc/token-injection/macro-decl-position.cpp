@@ -16,7 +16,7 @@
 // constant!(T name = init) -> constexpr T name = init;
 consteval auto constant(std::meta::token_sequence, std::meta::token_sequence decl) -> std::meta::token_sequence {
   return ^^{ constexpr \(decl); };
-}
+} consteval constant!(...) = constant;
 
 constant!(int k = 3);
 static_assert(k == 3);               // visible to everything parsed afterwards
@@ -26,7 +26,7 @@ namespace N {
 
   consteval auto twice_fn(std::meta::token_sequence, std::meta::token_sequence name) -> std::meta::token_sequence {
     return ^^{ constexpr int \(name)(int v) { return 2 * v; } };
-  }
+  } consteval twice_fn!(...) = twice_fn;
   twice_fn!(twice);
 }
 static_assert(N::k == 4 && std::is_same_v<decltype(N::k), const long>);
@@ -35,10 +35,10 @@ static_assert(N::twice(N::k) == 8);
 // Class scope: member declarations.
 consteval auto member(std::meta::token_sequence, std::meta::token_sequence decl) -> std::meta::token_sequence {
   return ^^{ \(decl); };
-}
+} consteval member!(...) = member;
 consteval auto getter(std::meta::token_sequence, std::meta::token_sequence name) -> std::meta::token_sequence {
   return ^^{ constexpr int get() const { return \(name); } };
-}
+} consteval getter!(...) = getter;
 
 struct S {
   int before;
@@ -58,6 +58,6 @@ consteval auto make_struct(std::meta::token_sequence, std::meta::token_sequence 
     struct \(name) { int x; };
     constexpr \(name) default_made{7};
   };
-}
+} consteval make_struct!(...) = make_struct;
 make_struct!(Made);
 static_assert(sizeof(Made) == sizeof(int) && default_made.x == 7);

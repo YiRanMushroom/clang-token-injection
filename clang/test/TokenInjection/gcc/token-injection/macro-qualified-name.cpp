@@ -11,13 +11,13 @@
 
 #include <meta>
 
-consteval auto one(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 1 }; }
+consteval auto one(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 1 }; } consteval one!(...) = one;
 
 namespace lib {
-  consteval auto one(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 11 }; }
-  consteval auto twice(std::meta::token_sequence, std::meta::token_sequence e) -> std::meta::token_sequence { return ^^{ ((\(e)) * 2) }; }
-  namespace inner { consteval auto two(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 2 }; } }
-  inline namespace v1 { consteval auto three(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 3 }; } }
+  consteval auto one(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 11 }; } consteval one!(...) = one;
+  consteval auto twice(std::meta::token_sequence, std::meta::token_sequence e) -> std::meta::token_sequence { return ^^{ ((\(e)) * 2) }; } consteval twice!(...) = twice;
+  namespace inner { consteval auto two(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 2 }; } consteval two!(...) = two; }
+  inline namespace v1 { consteval auto three(std::meta::token_sequence, std::meta::token_sequence) -> std::meta::token_sequence { return ^^{ 3 }; } consteval three!(...) = three; }
 }
 namespace alias = lib::inner;
 
@@ -32,7 +32,7 @@ static_assert(lib::twice!(20 + 1) == 42);
 // All three bracket kinds, and statement / declaration position.
 static_assert(lib::twice![4] == 8);
 static_assert(lib::twice!{4} == 8);
-namespace lib { consteval auto decl(std::meta::token_sequence, std::meta::token_sequence d) -> std::meta::token_sequence { return ^^{ constexpr \(d); }; } }
+namespace lib { consteval auto decl(std::meta::token_sequence, std::meta::token_sequence d) -> std::meta::token_sequence { return ^^{ constexpr \(d); }; } consteval decl!(...) = decl; }
 lib::decl!(int q = 5);
 static_assert(q == 5);
 constexpr int f() {

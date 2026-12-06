@@ -549,8 +549,6 @@ ENUM_LANGOPT(ReflectionAliasMangling, ReflectionAliasManglingKind, 1,
 // TokenInjection implies Reflection.
 LANGOPT(TokenInjection  , 1, 0, NotCompatible, "token sequences and token injection")
 LANGOPT(ProcMacro       , 1, 0, NotCompatible, "raw-token macro calls name!(...)")
-ENUM_LANGOPT(MacroLookup, MacroLookupKind, 1, MacroLookupKind::Full, NotCompatible,
-             "which macro a call name!(...) names")
 LANGOPT(TokenReflections, 1, 0, NotCompatible, "token reflections")
 LANGOPT(Decorators      , 1, 0, NotCompatible, "decorators @d on declarations")
 LANGOPT(ExpansionDepth  , 32, 256, Benign,
