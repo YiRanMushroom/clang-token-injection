@@ -67,6 +67,8 @@ def TITokenSeq : TokenInjectionBuiltin<"token_seq", "std::meta::info(...)",
 //    3 the std::meta::punctuator value of the token, or -1
 //    4 whether the token is an entity token
 //    5 whether the token is a value token
+//    6 (0) the access in effect where the consteval block being evaluated
+//          stands, as std::meta::access_kind; -1 outside a class body
 def TITokenQuery : TokenInjectionBuiltin<"token_query", "long int(...)",
                                          [NoThrow, CustomTypeChecking]>;
 

@@ -172,6 +172,27 @@ consteval token_sequence declaration_tokens_of(info __r) {
 /// (__builtin_ti_edit).
 enum class access_kind { public_, protected_, private_ };
 
+/// The access in effect where the consteval block being evaluated stands in
+/// a class body (spec 2.3). Throws outside a class body.
+consteval access_kind current_access() {
+  long __a = __builtin_ti_token_query(6, 0);
+  if (__a < 0)
+    __library_error("current_access: the consteval block is not in a class body");
+  return static_cast<access_kind>(__a);
+}
+
+/// The tokens 'public:', 'protected:' or 'private:'.
+consteval token_sequence access_specifier(access_kind __k) {
+  switch (__k) {
+  case access_kind::public_:
+    return ^^{ public: };
+  case access_kind::protected_:
+    return ^^{ protected: };
+  default:
+    return ^^{ private: };
+  }
+}
+
 struct base_options {
   access_kind access = access_kind::public_;
   bool is_virtual = false;
