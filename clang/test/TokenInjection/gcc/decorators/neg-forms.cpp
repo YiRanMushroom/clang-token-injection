@@ -79,8 +79,7 @@ void block() {
 
 // Unnamed and qualified classes: the decorators run on the class being
 // defined.
-@one_int struct { int w; } anonymous;
-static_assert(sizeof(anonymous) == 2 * sizeof(int));
+@one_int struct { int w; } anonymous; // expected-error {{a decorated declaration must declare a single entity}}
 struct Outer { struct Nested; };
 @one_int struct Outer::Nested { };
 static_assert(sizeof(Outer::Nested) == sizeof(int));

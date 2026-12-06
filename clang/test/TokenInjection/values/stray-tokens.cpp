@@ -14,10 +14,10 @@ constexpr auto t1 = ^^{ a # b };          // expected-error {{stray '#' in progr
 constexpr auto t2 = ^^{ a %: b };         // expected-error {{stray '%:' in program}}
 constexpr auto t3 = ^^{ a ## b %:%: c };  // expected-error {{stray '##' in program}} expected-error {{stray '%:%:' in program}}
 constexpr auto t4 = ^^{ ^^{ # } };        // expected-error {{stray '#' in program}}
-constexpr auto t5 = ^^{ a ` b @ c };      // expected-error {{stray '`' in program}} expected-error {{stray '@' in program}}
+constexpr auto t5 = ^^{ a ` b @ c };      // expected-error {{stray '`' in program}}
 static_assert(t1 == ^^{ a b });
 static_assert(t3 == ^^{ a b c });
-static_assert(t5 == ^^{ a b c });
+static_assert(t5 == ^^{ a b @ c });       // '@' is a token (decorators, spec 13.3)
 
 // An unterminated literal takes the rest of the line (the lexer warns too).
 // expected-warning@+2 {{missing terminating ' character}}
@@ -35,13 +35,13 @@ constexpr auto k1 = tokenize("#define X 1\n x");  // expected-error {{stray '#' 
 constexpr auto k2 = tokenize("a %: b");           // expected-error {{stray '%:' in program}}
 constexpr auto k3 = tokenize("a ## b %:%: c");    // expected-error {{stray '##' in program}} expected-error {{stray '%:%:' in program}}
 constexpr auto k4 = tokenize("a ", "#", " b");    // expected-error {{stray '#' in program}}
-constexpr auto k5 = tokenize("a \\ b @ c");       // expected-error {{stray '\' in program}} expected-error {{stray '@' in program}}
+constexpr auto k5 = tokenize("a \\ b @ c");       // expected-error {{stray '\' in program}}
 constexpr auto k6 = tokenize("a \x01 b");         // expected-error {{stray '\1' in program}}
 constexpr auto k7 = tokenize("x 'y");             // expected-error {{missing terminating ' character}}
 constexpr auto k8 = tokenize("x \"y");            // expected-error {{missing terminating " character}}
 static_assert(k1 == ^^{ define X 1 x });
 static_assert(k3 == ^^{ a b c });
-static_assert(k5 == ^^{ a b c });
+static_assert(k5 == ^^{ a b @ c });
 static_assert(k7 == ^^{ x });
 
 // In a function: at the call of tokenize, when the function is evaluated.

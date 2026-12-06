@@ -27,9 +27,9 @@ constexpr bool same(const char* a, const char* b) {
 }
 
 struct B0 { };
-@record struct S : private B0 { int x = 1; } s_obj;
+@record struct S : private B0 { int x = 1; };
 static_assert(same(S_now, "struct S : private B0 { int x = 1; }"));
-static_assert(same(S_text, "struct S : private B0 { int x = 1; } s_obj;"));
+static_assert(same(S_text, "struct S : private B0 { int x = 1; };"));
 
 @record int f(int a, int b = 2) { return a + b; }
 static_assert(same(f_now, "int f(int a, int b = 2)"));

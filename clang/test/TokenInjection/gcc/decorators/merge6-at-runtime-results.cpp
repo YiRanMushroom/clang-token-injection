@@ -25,7 +25,7 @@ namespace lib {
   consteval decorator_result reg_then(info) { return on_finalize(^^reg_void); }
   consteval decorator_result reg_inst(info) { return on_instantiation(^^reg_void); }
   consteval decorator_result same(info) { return keep(); }
-  consteval token_sequence reg_macro(token_sequence, info) {
+  @std::meta::macro consteval token_sequence reg_macro(token_sequence, token_sequence) {
     at_runtime(^^{ reg(); });
     return ^^{ @lib::same };
   }

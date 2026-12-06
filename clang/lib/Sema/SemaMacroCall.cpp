@@ -76,6 +76,7 @@
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/TokenInjectionHandler.h"
+#include "llvm/Support/SaveAndRestore.h"
 
 using namespace clang;
 
@@ -654,12 +655,16 @@ const TokenSequence *SemaTokenInjection::callMacro(
   EnterExpressionEvaluationContext Eval(
       S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
   SourceLocation Loc = Site.getBegin();
-  ExprResult Recv = ActOnTokenSequenceLiteral(Loc, Site, ReceiverTokens, {});
-  if (Recv.isInvalid())
-    return nullptr;
-  ExprResult ArgSeq = ActOnTokenSequenceLiteral(Loc, Site, Args, {});
-  if (ArgSeq.isInvalid())
-    return nullptr;
+  ExprResult Recv, ArgSeq;
+  {
+    llvm::SaveAndRestore Hidden(MacroCallLiterals, true);
+    Recv = ActOnTokenSequenceLiteral(Loc, Site, ReceiverTokens, {});
+    if (Recv.isInvalid())
+      return nullptr;
+    ArgSeq = ActOnTokenSequenceLiteral(Loc, Site, Args, {});
+    if (ArgSeq.isInvalid())
+      return nullptr;
+  }
   QualType SeqTy = Recv.get()->getType();
 
   NamedDecl *First = (*R.begin())->getUnderlyingDecl();

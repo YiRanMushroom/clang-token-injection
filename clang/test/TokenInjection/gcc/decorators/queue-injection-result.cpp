@@ -37,17 +37,17 @@ consteval decorator_result sees_size(info cls) {
   return keep();
 }
 
-// A decorator macro.
-consteval token_sequence noted(token_sequence, info target) {
+// In a decorator, queue_injection(tokens) is define_outside (spec 9.2).
+consteval decorator_result noted(info target) {
   queue_injection(^^{ constexpr bool \id("noted_", identifier_of(target)) = true; });
-  return ^^{ };
+  return keep();
 }
 
 namespace lib {
   @twice int f() { return 21; }
   @counted int v = 7;
   @with_size @sees_size struct S { int a; };
-  @noted!() int w;
+  @noted int w;
 }
 
 static_assert(lib::S::size == 3);
