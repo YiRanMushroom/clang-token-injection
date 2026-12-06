@@ -326,6 +326,54 @@ std::string SemaNative::printType(QualType T) const {
                                          /*WithGlobalNsPrefix=*/true);
 }
 
+QualType SemaNative::programTranslation(QualType T, SourceLocation Loc) {
+  // std::meta::__native_translation<T>::type, instantiated here: the
+  // translate_wire<T> visible where the native call is formed (4.2).
+  NamespaceDecl *Meta = getMetaNamespace(S, Loc);
+  LookupResult R(S, &S.Context.Idents.get("__native_translation"), Loc,
+                 Sema::LookupOrdinaryName);
+  if (!Meta || !S.LookupQualifiedName(R, Meta))
+    return T;
+  auto *CT = R.getAsSingle<ClassTemplateDecl>();
+  if (!CT)
+    return T;
+  TemplateArgumentListInfo TArgs(Loc, Loc);
+  TArgs.addArgument(TemplateArgumentLoc(
+      TemplateArgument(T), S.Context.getTrivialTypeSourceInfo(T, Loc)));
+  QualType Inst = S.CheckTemplateIdType(ElaboratedTypeKeyword::None,
+                                        TemplateName(CT), Loc, TArgs,
+                                        /*Scope=*/nullptr,
+                                        /*ForNestedNameSpecifier=*/false);
+  if (Inst.isNull() || !S.isCompleteType(Loc, Inst))
+    return T;
+  auto *RD = Inst->getAsCXXRecordDecl();
+  if (!RD)
+    return T;
+  LookupResult TR(S, &S.Context.Idents.get("type"), Loc,
+                  Sema::LookupOrdinaryName);
+  if (!S.LookupQualifiedName(TR, RD))
+    return T;
+  auto *TND = TR.getAsSingle<TypedefNameDecl>();
+  return TND ? TND->getUnderlyingType() : T;
+}
+
+std::string SemaNative::nativeSpelling(QualType T, SourceLocation Loc) {
+  // What the native code has where the call has T (4.2): T itself, or the
+  // type translate_wire<T> names. The generated translation unit decides
+  // with std::meta::__native_param_t, which also sees the translations the
+  // native module files export and checks that they agree with the
+  // program's; a T the native code may not know (not a standard type, not
+  // from a module) is spelled as the program's translation only.
+  QualType U = programTranslation(T, Loc);
+  if (!S.Context.hasSameType(U, T)) {
+    const TagDecl *TD = T->getAsTagDecl();
+    if (TD && !TD->isInStdNamespace() && !TD->isInNamedModule())
+      return printType(U);
+  }
+  return "::std::meta::__native_param_t<" + printType(T) + ", " +
+         printType(U) + ">";
+}
+
 TemplateDecl *SemaNative::lookupTemplate(StringRef Name, SourceLocation Loc) {
   SmallVector<StringRef, 4> Parts;
   Name.consume_front("::");
@@ -645,10 +693,13 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
     Text += "// module file " + F + " " + Hash + "\n";
     Imports += "import " + PPOpts.NativeModuleNames[I] + ";\n";
   }
-  FunctionProtoType::ExtProtoInfo EPI;
+  // The type the native function is matched with: each parameter as the
+  // native code has it (translate_wire, 4.2); the result as it is.
   const auto *Proto = FD->getType()->castAs<FunctionProtoType>();
-  QualType Sig = S.Context.getPointerType(S.Context.getFunctionType(
-      Proto->getReturnType(), Proto->getParamTypes(), EPI));
+  std::string SigText = printType(Proto->getReturnType()) + " (*)(";
+  for (unsigned I = 0, N = Proto->getNumParams(); I != N; ++I)
+    SigText += (I ? ", " : "") + nativeSpelling(Proto->getParamType(I), Loc);
+  SigText += ")";
   std::string Quoted;
   for (char C : Name)
     if (C != '"' && C != '\\')
@@ -676,8 +727,9 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
           Self(E, Self);
         return;
       case TemplateArgument::Type:
-        TArgText += ", ::std::type_identity<" + printType(A.getAsType()) +
-                    ">{}";
+        // A type argument is passed as what the native code has for it.
+        TArgText += ", ::std::type_identity<" +
+                    nativeSpelling(A.getAsType(), Loc) + ">{}";
         return;
       case TemplateArgument::Integral:
         AddValue(A.getIntegralType());
@@ -735,7 +787,7 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
           "long long __n, char **__out, unsigned long long *__outn) {\n"
           "  return ::std::meta::__native_thunk(__builtin_ti_native_ref(" +
           (FD->getTemplateSpecializationArgs() ? "2" : "1") + ", \"" +
-          Quoted + "\", static_cast<" + printType(Sig) + ">(nullptr)" +
+          Quoted + "\", static_cast<" + SigText + ">(nullptr)" +
           TArgText + "), __in, __n, __out, __outn);\n}\n";
 
   EntryFn Fn = getEntry(Name, Text, Loc);

@@ -410,6 +410,50 @@ concept __wire_crosses = requires(const _Tp &__t, const wire_data &__d) {
   { wire<_Tp>::from(__d) } -> same_as<_Tp>;
 };
 
+/// Whether a _Tp can be sent: wire<_Tp> has to (from is not needed when the
+/// native code reads it as another type, translate_wire).
+template <class _Tp>
+concept __wire_sendable = requires(const _Tp &__t) {
+  { wire<_Tp>::to(__t) } -> same_as<wire_data>;
+};
+
+/// The type the native code reads a _Tp as, for a _Tp that can be written
+/// (wire<_Tp>::to) but not read back as itself (recon/spec/behavior.md 4.2);
+/// not defined: _Tp is not translated.
+template <class _Tp> struct translate_wire;
+
+template <class _Tp>
+concept __wire_translated = requires { typename translate_wire<_Tp>::type; };
+
+/// What the native code has for _Tp, as seen here: _Tp if it crosses, else
+/// translate_wire<_Tp>::type if there is one, else _Tp (which then cannot
+/// cross). The compiler spells the native call with it.
+template <class _Tp> struct __native_translation {
+  using type = _Tp;
+};
+template <class _Tp>
+  requires(!__wire_crosses<_Tp> && __wire_translated<_Tp>)
+struct __native_translation<_Tp> {
+  using type = typename translate_wire<_Tp>::type;
+};
+
+/// Native side: the type for _Tp, which the program translated to _Up
+/// (_Up == _Tp: it did not). A translation visible here (from a native
+/// module file) must agree with the program's.
+template <class _Tp, class _Up> consteval auto __native_param_f() {
+  if constexpr (!is_same_v<_Tp, _Up>) {
+    if constexpr (__wire_translated<_Tp>)
+      static_assert(is_same_v<typename translate_wire<_Tp>::type, _Up>,
+                    "two different std::meta::translate_wire<T> for the same "
+                    "T: the program and a native module file disagree");
+    return type_identity<_Up>{};
+  } else {
+    return type_identity<typename __native_translation<_Tp>::type>{};
+  }
+}
+template <class _Tp, class _Up>
+using __native_param_t = typename decltype(__native_param_f<_Tp, _Up>())::type;
+
 // Whether _Tp is a specialization of the class template std::NAME (inline
 // and implementation namespaces such as std::__cxx11 skipped).
 template <class _Tp> consteval bool __wire_is_std(string_view __name) {
@@ -457,6 +501,32 @@ template <> struct wire<::std::string> {
   static constexpr ::std::string from(const wire_data &__d) {
     return __d.template as<::std::string>();
   }
+};
+
+// The views (4.2): written as what they show, read in the native code as
+// std::string and std::vector; never read back as themselves.
+template <> struct wire<::std::string_view> {
+  static constexpr wire_data to(const ::std::string_view &__s) {
+    return wire_data(__s);
+  }
+};
+template <> struct translate_wire<::std::string_view> {
+  using type = ::std::string;
+};
+
+template <class _Tp, ::std::size_t _Ext>
+  requires __wire_sendable<remove_cv_t<_Tp>>
+struct wire<::std::span<_Tp, _Ext>> {
+  static constexpr wire_data to(const ::std::span<_Tp, _Ext> &__v) {
+    ::std::vector<wire_data> __l;
+    for (const auto &__x : __v)
+      __l.push_back(wire<remove_cv_t<_Tp>>::to(__x));
+    return wire_data::list(__l);
+  }
+};
+template <class _Tp, ::std::size_t _Ext>
+struct translate_wire<::std::span<_Tp, _Ext>> {
+  using type = ::std::vector<remove_cv_t<_Tp>>;
 };
 
 // Every element of a list, rebuilt.
