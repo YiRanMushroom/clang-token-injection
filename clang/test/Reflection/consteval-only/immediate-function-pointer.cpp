@@ -56,14 +56,19 @@ int r9() { return hn.fp != nullptr; } // expected-error {{consteval-only value o
 // CHECK-NOT: @b =
 // CHECK-NOT: @pm =
 // CHECK-NOT: @h =
-// CHECK-NOT: plus1
+// CHECK-NOT: @_Z5plus1i
 // CHECK: @ok = global i32 6
 // CHECK: @m = global i32 2
-// CHECK-NOT: plus1
+// CHECK-NOT: @_Z5plus1i
 // CHECK-LABEL: define {{.*}} @_Z2r1v(
 // CHECK: ret i32 6
 // CHECK-LABEL: define {{.*}} @_Z2r7v(
 // CHECK: ret i32 7
+// F(10) in call<b> is an immediate invocation of plus1 (behavior.md 6), so
+// call<b> is an ordinary function returning 11; nothing calls plus1.
 // CHECK-LABEL: define {{.*}} @_Z2r8v(
-// CHECK: ret i32 32
-// CHECK-NOT: plus1
+// CHECK: call noundef i32 @_Z4callITnDaXadL_Z5plus1iEEEiv()
+// CHECK-LABEL: define {{.*}} @_Z4callITnDaXadL_Z5plus1iEEEiv()
+// CHECK-NEXT: entry:
+// CHECK-NEXT: ret i32 11
+// CHECK-NOT: @_Z5plus1i
