@@ -209,16 +209,29 @@ public:
   /// that is not itself a template, and of a member template decorated
   /// before its template-head. Null if there are none.
   static const TIDecoratorsAttr *atClassInstantiation(const Decl *Member);
+  /// While a class template specialization (or member class) is
+  /// instantiated with \p Args: runs the decorators of its member
+  /// \p NewMember, the instantiation of \p Member (a member with
+  /// atClassInstantiation), at once, before the members after it are
+  /// instantiated, as a member's decorators run as the member is parsed
+  /// (spec 8.3): a consteval block after it sees what they did. Returns
+  /// false, running nothing, when the members' decorators wait for the end of
+  /// the declaration of an explicit specialization (runAtClassInstantiation
+  /// then defers them).
+  bool runMemberAtClassInstantiation(Decl *Member, Decl *NewMember,
+                                     const MultiLevelTemplateArgumentList &Args);
   /// Runs, while the class template specialization (or member class) \p Inst
   /// of \p Pattern with \p Args is instantiated, after its members and
   /// before its completion: the decorators of the members \p Members (each
   /// a member of \p Pattern with atClassInstantiation and its
-  /// instantiation), in the order of declaration; then the decorators of
+  /// instantiation), in the order of declaration, unless \p MembersRun says
+  /// that runMemberAtClassInstantiation ran them; then the decorators of
   /// \p Pattern; then the work queue of \p Inst.
   void runAtClassInstantiation(CXXRecordDecl *Inst,
                                const CXXRecordDecl *Pattern,
                                ArrayRef<std::pair<Decl *, Decl *>> Members,
-                               const MultiLevelTemplateArgumentList &Args);
+                               const MultiLevelTemplateArgumentList &Args,
+                               bool MembersRun);
   /// Sema::InstantiateFunctionDefinition: if a decorator gave the
   /// specialization \p FD a body (set_body), parses it as the definition of
   /// \p FD and returns true; false if there is none.

@@ -2198,6 +2198,12 @@ void TokenInjectionParser::onBlockStatementEnd(Parser::StmtVector &Stmts,
 
 void TokenInjectionParser::onBlockEnd(Parser::StmtVector &Stmts,
                                       SourceLocation Close) {
+  // The mark holds for the rest of the block it was found in, and no longer:
+  // the order of locations says nothing about the tokens parsed later (the
+  // members a decorator injected, whose bodies are parsed after those written
+  // in the class).
+  if (NoMacroCallsUntil == Close)
+    NoMacroCallsUntil = SourceLocation();
   // Innermost block last: the marks of this block are at the end.
   while (!PendingOperatorMarks.empty() &&
          PendingOperatorMarks.back().Block == &Stmts) {
