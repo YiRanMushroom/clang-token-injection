@@ -11973,6 +11973,47 @@ public:
   /// \return \c true if an error was produced.
   bool RequireStructuralType(QualType T, SourceLocation Loc);
 
+  /// std::meta::structural_interface (recon/spec/behavior.md chapter 16;
+  /// SemaStructuralInterface.cpp).
+  struct StructuralInterfaceInfo {
+    CXXRecordDecl *Spec = nullptr;
+    /// The return type of to_structural.
+    QualType R;
+    bool HasDisplay = false;
+    /// The specialization has both functions and they fit.
+    bool Valid = false;
+  };
+  llvm::DenseMap<const Type *, StructuralInterfaceInfo> StructuralInterfaces;
+  llvm::SmallPtrSet<const CXXRecordDecl *, 4> StructuralInProgress;
+
+  /// The structural_interface of \p T if it is defined (diagnosing it once
+  /// at \p Loc if it is not usable), or null.
+  const StructuralInterfaceInfo *lookupStructuralInterface(QualType T,
+                                                           SourceLocation Loc);
+  /// Whether \p T is structural by chapter 16: by the standard rule with
+  /// members and bases structural in either way, or by its interface.
+  bool isStructuralTypeExt(QualType T, SourceLocation Loc);
+  /// Whether a template argument value of type \p T may need its interface
+  /// or one of its subobjects' (a class or array type that is not
+  /// structural by the standard rule).
+  bool usesStructuralInterface(QualType T);
+
+  using StructuralEvaluator = llvm::function_ref<bool(const Expr *, APValue &)>;
+  /// An error of the value: 0 no usable interface, 1 the round trip fails
+  /// (\p A is r, \p B the result), 2 the display gives no string.
+  using StructuralError =
+      llvm::function_ref<void(unsigned, QualType, StringRef, StringRef)>;
+  /// Forms the value \p V of type \p T into what a template argument holds:
+  /// each value of a type structural only by its interface becomes
+  /// from_structural(to_structural(v)). \p Eval evaluates the calls (and
+  /// reports their failures). Returns false after an error.
+  bool formStructuralValue(QualType T, APValue &V, SourceLocation Loc,
+                           StructuralEvaluator Eval, StructuralError Err);
+  /// formStructuralValue for a template argument, with diagnostics at \p Loc,
+  /// and the check of the result as a template argument value.
+  bool formStructuralTemplateArgument(QualType T, APValue &V,
+                                      SourceLocation Loc);
+
   /// Check that the type of a non-type template parameter is
   /// well-formed.
   ///

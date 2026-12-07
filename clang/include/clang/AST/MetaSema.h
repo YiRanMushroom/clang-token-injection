@@ -90,6 +90,20 @@ public:
   /// false (without diagnosing) if the type cannot be completed.
   virtual bool requireCompleteType(SourceLocation Loc, QualType T) = 0;
 
+  /// Whether \p T is structural, also by a std::meta::structural_interface
+  /// (recon/spec/behavior.md chapter 16).
+  virtual bool isStructuralType(SourceLocation Loc, QualType T) = 0;
+
+  /// Forms the value \p V of type \p T into what a template argument holds
+  /// (chapter 16): \p Eval evaluates each call of an interface (reporting
+  /// its own failure); \p Err reports an error of the value (as
+  /// Sema::StructuralError). Returns false after an error.
+  virtual bool formStructuralValue(
+      SourceLocation Loc, QualType T, APValue &V,
+      llvm::function_ref<bool(const Expr *, APValue &)> Eval,
+      llvm::function_ref<void(unsigned, QualType, StringRef, StringRef)>
+          Err) = 0;
+
   /// Emits \p PD at \p Loc as a diagnostic of the program (not as a note of
   /// the evaluation).
   virtual void diagnoseAt(SourceLocation Loc, const PartialDiagnostic &PD) = 0;

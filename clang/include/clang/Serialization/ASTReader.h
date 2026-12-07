@@ -1063,6 +1063,11 @@ private:
   /// recorder.
   SmallVector<std::pair<ModuleFile *, RecordData>, 1> PendingTokenReflections;
 
+  /// The STRUCTURAL_INTERFACE_VALUES records read and not yet given to the
+  /// ASTContext.
+  SmallVector<std::pair<ModuleFile *, RecordData>, 1>
+      PendingStructuralInterfaceValues;
+
   /// The RISC-V intrinsic pragma(including RVV, SiFive and Andes).
   SmallVector<bool, 3> RISCVVecIntrinsicPragma;
 

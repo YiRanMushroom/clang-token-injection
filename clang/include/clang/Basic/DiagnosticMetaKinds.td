@@ -119,6 +119,11 @@ def metafn_extract_structured_binding : Note<
 // Reflection of expression results.
 def metafn_value_not_structural_type : Note<
   "values of non-structural type %0 cannot be represented as reflections">;
+def metafn_structural_interface_value : Note<
+  "%select{%1 has no usable 'std::meta::structural_interface'|"
+  "for a value of type %1, to_structural(from_structural(%2)) is %3, not %2|"
+  "the 'display' of the 'std::meta::structural_interface' of %1 does not "
+  "give a string}0">;
 def metafn_result_not_representable : Note<
   "provided %select{value|object}0 cannot be represented by a reflection">;
 

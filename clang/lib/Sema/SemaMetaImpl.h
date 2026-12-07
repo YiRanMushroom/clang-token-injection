@@ -50,6 +50,12 @@ public:
   bool lookupQualified(DeclContext *DC, DeclarationName Name,
                        SmallVectorImpl<NamedDecl *> &Results) override;
   bool requireCompleteType(SourceLocation Loc, QualType T) override;
+  bool isStructuralType(SourceLocation Loc, QualType T) override;
+  bool formStructuralValue(
+      SourceLocation Loc, QualType T, APValue &V,
+      llvm::function_ref<bool(const Expr *, APValue &)> Eval,
+      llvm::function_ref<void(unsigned, QualType, StringRef, StringRef)> Err)
+      override;
   void diagnoseAt(SourceLocation Loc, const PartialDiagnostic &PD) override;
 
   // G2 (SemaMetaPredicates.cpp).

@@ -6002,6 +6002,34 @@ void ASTWriter::PrepareWritingSpecialDecls(Sema &SemaRef) {
       GetDeclRef(RD);
   else
     PendingEmittingVTables.clear();
+
+  // What values of types structural by their interface stand for (chapter
+  // 16), for printing them. A value whose lvalue refers to an expression
+  // cannot be written here (no statements in this record); it is not a
+  // template argument value anyway.
+  {
+    auto HasExprBase = [](const APValue &V) {
+      bool Found = false;
+      V.visit([&](const APValue &E) {
+        if (E.isLValue() && E.getLValueBase().dyn_cast<const Expr *>())
+          Found = true;
+        return !Found;
+      });
+      return Found;
+    };
+    ASTRecordWriter W(Context, *this, StructuralInterfaceRecord);
+    for (const ASTContext::StructuralInterfaceValue &E :
+         Context.getStructuralInterfaceValues()) {
+      if (E.FromASTFile || HasExprBase(E.Value) || HasExprBase(E.Structural))
+        continue;
+      W.AddTypeRef(E.Type);
+      W.AddAPValue(E.Value);
+      W.AddTypeRef(E.StructuralType);
+      W.AddAPValue(E.Structural);
+      W.push_back(E.HasDisplay);
+      W.AddString(E.Display);
+    }
+  }
 }
 
 void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
@@ -6481,6 +6509,9 @@ ASTFileSignature ASTWriter::WriteASTCore(Sema *SemaPtr, StringRef isysroot,
 
   if (SemaPtr)
     WriteSpecialDeclRecords(*SemaPtr);
+
+  if (!StructuralInterfaceRecord.empty())
+    Stream.EmitRecord(STRUCTURAL_INTERFACE_VALUES, StructuralInterfaceRecord);
 
   // Write the record containing weak undeclared identifiers.
   if (!WeakUndeclaredIdentifiers.empty())

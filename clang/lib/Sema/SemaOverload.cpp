@@ -6789,7 +6789,11 @@ Sema::EvaluateConvertedConstantExpression(Expr *E, QualType T, APValue &Value,
   assert(CCE != CCEKind::TempArgStrict && "unnexpected CCE Kind");
 
   ConstantExprKind Kind;
-  if (CCE == CCEKind::TemplateArg && T->isRecordType())
+  // A value of a type structural by its std::meta::structural_interface
+  // (chapter 16) is checked as a template argument once it is formed.
+  if (CCE == CCEKind::TemplateArg && usesStructuralInterface(T))
+    Kind = ConstantExprKind::Normal;
+  else if (CCE == CCEKind::TemplateArg && T->isRecordType())
     Kind = ConstantExprKind::ClassTemplateArgument;
   else if (CCE == CCEKind::TemplateArg)
     Kind = ConstantExprKind::NonClassTemplateArgument;
