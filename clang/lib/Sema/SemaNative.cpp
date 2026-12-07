@@ -27,6 +27,7 @@
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
+#include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/Support/DynamicLibrary.h"
 #include "llvm/TargetParser/Host.h"
 #include "llvm/Support/FileSystem.h"
@@ -561,8 +562,7 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
     // By its absolute path in the form of the host (the Windows loader
     // takes only backslashes): a library of the native code that needs it
     // finds the one loaded here.
-    SmallString<256> P(L);
-    llvm::sys::fs::make_absolute(P);
+    SmallString<256> P(absolutePath(L));
     llvm::sys::path::native(P);
     std::string Err;
     if (isolated()) {
@@ -670,12 +670,12 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
     if (!nativeTarget(Loc, Set.Target, Set.DebugRuntime))
       return {};
     for (size_t I = 0; I != PPOpts.NativeModuleFiles.size(); ++I) {
-      SmallString<256> P(PPOpts.NativeModuleFiles[I]);
-      llvm::sys::fs::make_absolute(P);
+      std::string P = absolutePath(PPOpts.NativeModuleFiles[I]);
       Set.PassThrough.push_back("-fmodule-file=" +
                                 PPOpts.NativeModuleNames[I] + "=" +
                                 std::string(P));
     }
+    Set.WorkingDir = workingDir();
     Cache = std::make_unique<NativeBuildCache>(S.getDiagnostics(), Set);
   }
   if (!loadLibraries(Loc))
@@ -742,6 +742,29 @@ static std::string quoteBytes(StringRef S) {
     R += Buf;
   }
   return R + "\"";
+}
+
+std::string SemaNative::workingDir() const {
+  FileManager &FM = S.getSourceManager().getFileManager();
+  SmallString<256> Dir(FM.getFileSystemOpts().WorkingDir);
+  if (Dir.empty()) {
+    if (llvm::ErrorOr<std::string> CWD =
+            FM.getVirtualFileSystem().getCurrentWorkingDirectory())
+      Dir = *CWD;
+  }
+  if (!Dir.empty())
+    llvm::sys::fs::make_absolute(Dir);
+  return std::string(Dir);
+}
+
+std::string SemaNative::absolutePath(StringRef Path) const {
+  SmallString<256> P(Path);
+  std::string Dir = workingDir();
+  if (Dir.empty())
+    llvm::sys::fs::make_absolute(P);
+  else
+    llvm::sys::path::make_absolute(Dir, P);
+  return std::string(P);
 }
 
 void SemaNative::diagnoseHelperFailure(const NativeHelper::Failure &F,
@@ -837,7 +860,8 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
     auto [It, New] = ModuleFileHashes.try_emplace(F);
     if (New) {
       auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
-      if (auto Buf = llvm::MemoryBuffer::getFile(F, /*IsText=*/false,
+      if (auto Buf = llvm::MemoryBuffer::getFile(absolutePath(F),
+                                                 /*IsText=*/false,
                                                  /*RequiresNullTerminator=*/
                                                  false))
         It->second = md5Hex((*Buf)->getBuffer());
