@@ -315,7 +315,7 @@ NativeBuildCache::NativeBuildCache(DiagnosticsEngine &Diags, Settings Set)
     R = Base && !Base->empty() ? *Base : std::string(".");
     llvm::sys::path::append(R, "gtl-native");
   }
-  llvm::sys::fs::make_absolute(R);
+  makeAbsolute(R);
   llvm::sys::path::native(R);
   Root = std::string(R);
 
@@ -344,6 +344,13 @@ NativeBuildCache::NativeBuildCache(DiagnosticsEngine &Diags, Settings Set)
   if (!Driver.empty() && !llvm::sys::fs::status(Driver, St))
     Identity += "|" + Driver + ":" + std::to_string(St.getSize()) + ":" +
                 std::to_string(llvm::sys::toTimeT(St.getLastModificationTime()));
+}
+
+void NativeBuildCache::makeAbsolute(SmallVectorImpl<char> &P) const {
+  if (S.WorkingDir.empty())
+    llvm::sys::fs::make_absolute(P);
+  else
+    llvm::sys::path::make_absolute(S.WorkingDir, P);
 }
 
 NativeBuildCache::Settings
@@ -574,7 +581,7 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
       Content = *Sources[I].Text;
     } else {
       SmallString<256> P(Sources[I].Name);
-      llvm::sys::fs::make_absolute(P);
+      makeAbsolute(P);
       Paths[I] = std::string(P);
       auto Buf = llvm::MemoryBuffer::getFile(Paths[I], /*IsText=*/false,
                                              /*RequiresNullTerminator=*/false);
@@ -792,7 +799,7 @@ std::string NativeBuildCache::linkOptionsFor(SourceLocation Loc,
                                              StringRef Lib) {
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   SmallString<256> P(Lib);
-  llvm::sys::fs::make_absolute(P);
+  makeAbsolute(P);
   llvm::sys::path::native(P);
   if (nativeTriple(S).isOSWindows()) {
     std::string Imp = importLibrary(Loc, P);
