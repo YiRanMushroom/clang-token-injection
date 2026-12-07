@@ -460,6 +460,13 @@ public:
   // get_next_enumerator_decl_of.
   bool enumerators() {
     auto *ED = dyn_cast_or_null<EnumDecl>(getReflectedTag(R));
+    if (ED && !ED->getDefinition()) {
+      MetaSema *Sema = Ctx.requireMetaSema();
+      if (!Sema)
+        return false;
+      Sema->requireCompleteType(Ctx.getLoc(),
+                                Ctx.getASTContext().getCanonicalTagType(ED));
+    }
     if (ED)
       ED = ED->getDefinition();
     if (!ED)

@@ -85,8 +85,9 @@ public:
                                SmallVectorImpl<NamedDecl *> &Results) = 0;
 
   /// Requires \p T to be complete at \p Loc, instantiating it if it is a
-  /// class template specialization. Returns false (without diagnosing) if the
-  /// type cannot be completed.
+  /// class template specialization; for a member enumeration of one, its
+  /// definition is instantiated even if its underlying type is fixed. Returns
+  /// false (without diagnosing) if the type cannot be completed.
   virtual bool requireCompleteType(SourceLocation Loc, QualType T) = 0;
 
   /// Emits \p PD at \p Loc as a diagnostic of the program (not as a note of

@@ -22,6 +22,7 @@
 #include "clang/AST/Expr.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/Template.h"
 
 using namespace clang;
 
@@ -71,6 +72,15 @@ bool MetaSemaImpl::lookupQualified(DeclContext *DC, DeclarationName Name,
 }
 
 bool MetaSemaImpl::requireCompleteType(SourceLocation Loc, QualType T) {
+  // A member enumeration of a class template specialization whose underlying
+  // type is fixed is complete without its definition; its definition (with
+  // its enumerators) is instantiated when it is needed ([temp.inst]).
+  if (auto *ED = T->getAsEnumDecl(); ED && !ED->getDefinition())
+    if (EnumDecl *Pattern = ED->getInstantiatedFromMemberEnum())
+      if (ED->getMemberSpecializationInfo()->getTemplateSpecializationKind() !=
+          TSK_ExplicitSpecialization)
+        S.InstantiateEnum(Loc, ED, Pattern, S.getTemplateInstantiationArgs(ED),
+                          TSK_ImplicitInstantiation);
   return S.isCompleteType(Loc, T);
 }
 
