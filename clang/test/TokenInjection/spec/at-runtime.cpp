@@ -47,9 +47,10 @@ namespace app {
 void lib::hook() { std::puts("lib::hook"); }
 
 int counted();
-void f() {
+int f() {
   static int counter = 0;
   consteval { at_runtime(^^{ ++\(^^counter); }); }      // a reflection needs no lookup
+  return counter;
 }
 
 // Templates: once for each specialization that runs the call.
@@ -69,8 +70,8 @@ consteval decorator_result rep(info c) { return replace(^^{ struct \(id(identifi
 int main() {
   for (auto &s : registry())
     std::printf("%s\n", s.c_str());
-  std::printf("n1=%d n2=%d n3=%d n4=%d hooked=%d members=%d\n", n1, n2, n3, n4,
-              app::hooked, members);
+  std::printf("n1=%d n2=%d n3=%d n4=%d hooked=%d members=%d counter=%d\n", n1, n2,
+              n3, n4, app::hooked, members, f());
 }
 // The order of the entries is not specified; sorted by FileCheck-DAG.
 // CHECK-DAG: Widget
@@ -78,5 +79,5 @@ int main() {
 // CHECK-DAG: Box<int>
 // CHECK-DAG: Box<long>
 // CHECK-NOT: lib::hook
-// CHECK: n1=1 n2=2 n3=1 n4=1 hooked=1 members=0
+// CHECK: n1=1 n2=2 n3=1 n4=1 hooked=1 members=0 counter=1
 #endif

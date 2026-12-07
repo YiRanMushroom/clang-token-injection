@@ -98,6 +98,9 @@ consteval { add_module_export(^^from_other); }      // expected-error {{could no
 consteval { add_module_export(current_module()); }  // expected-error {{could not evaluate consteval block}}
 constexpr bool e1 = is_exported(^^ns);       // expected-error {{must be initialized by a constant expression}}
 constexpr bool e2 = is_exported(^^{ a });    // expected-error {{no matching function}}
+// expected-note@*:* 4{{uncaught exception of type 'std::meta::exception': 'add_module_export: not a namespace-scope entity of this module}}
+// expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'add_module_export: not a module this translation unit imports'}}
+// expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'is_exported: a namespace or namespace alias cannot be asked'}}
 
 //--- user.cpp
 #include <meta>
@@ -138,6 +141,7 @@ int a1 = rx_fn() + from_other();
 using namespace std::meta;
 int f();
 consteval { add_module_export(^^f); }       // expected-error {{could not evaluate consteval block}}
+// expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'add_module_export: this translation unit is not a module interface unit}}
 static_assert(!is_exported(^^f));
 
 //--- part.cppm
@@ -148,3 +152,4 @@ export module lib2:p;
 using namespace std::meta;
 static_assert(display_string_of(current_module()) == "lib2:p");
 constexpr auto n = identifier_of(current_module());   // expected-error {{must be initialized by a constant expression}}
+// expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'reflection with has_identifier false'}}

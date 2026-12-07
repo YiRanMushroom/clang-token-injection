@@ -121,6 +121,8 @@ constexpr auto d1 = std::meta::display_string_of(std::meta::template_arguments_o
 static_assert(d1 == "Celsius-int{215}");
 constexpr auto d4 = std::meta::display_string_of(std::meta::template_arguments_of(dealias(^^T4))[0]);
 static_assert(d4 == "21.5C");
+// A type named as written keeps its argument as written (as X<1 + 1>).
+static_assert(std::meta::display_string_of(^^Dial<Shown(215)>) == "Dial<Shown(215)>");
 
 //--- use-module.cpp
 // Without <meta>: the interfaces go with the types.
