@@ -152,14 +152,7 @@ public:
   ModuleDependencyScanner(
       std::shared_ptr<const clang::tooling::CompilationDatabase> CDB,
       const ThreadsafeFS &TFS)
-      : CDB(CDB), Service([&TFS] {
-          dependencies::DependencyScanningServiceOptions Opts;
-          Opts.MakeVFS = [&] { return TFS.view(std::nullopt); };
-          Opts.Mode = dependencies::ScanningMode::CanonicalPreprocessing;
-          Opts.EmitWarnings = false;
-          Opts.ReportAbsolutePaths = false;
-          return Opts;
-        }()) {}
+      : CDB(CDB), TFS(TFS) {}
 
   /// The scanned modules dependency information for a specific source file.
   struct ModuleDependencyInfo {
@@ -202,9 +195,13 @@ private:
   // Whether the scanner has scanned the project globally.
   bool GlobalScanned = false;
 
-  clang::dependencies::DependencyScanningService Service;
-
-  // TODO: Add a scanning cache.
+  // Each scan has a service of its own: the scanning service caches what it
+  // has read for its lifetime, and the files change while clangd runs. The
+  // directives scan reads only the preprocessor directives and the module and
+  // import declarations of each file, which is all a scan needs; a full
+  // preprocessing of every file (all of Qt for a Qt source file) made each
+  // preamble build of a file without modules seconds slower.
+  const ThreadsafeFS &TFS;
 
   // Map module name to source file path.
   llvm::StringMap<std::string> ModuleNameToSource;
@@ -219,6 +216,12 @@ ModuleDependencyScanner::scan(PathRef FilePath,
 
   using namespace clang::tooling;
 
+  dependencies::DependencyScanningServiceOptions Opts;
+  Opts.MakeVFS = [&] { return TFS.view(std::nullopt); };
+  Opts.Mode = dependencies::ScanningMode::DependencyDirectivesScan;
+  Opts.EmitWarnings = false;
+  Opts.ReportAbsolutePaths = false;
+  dependencies::DependencyScanningService Service(std::move(Opts));
   DependencyScanningTool ScanningTool(Service);
 
   std::string S;

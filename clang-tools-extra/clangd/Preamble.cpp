@@ -694,8 +694,12 @@ buildPreamble(PathRef FileName, CompilerInvocation CI,
                                                              *Inputs.TFS);
       PrerequisiteModuleTimer.stopTimer();
 
-      log("Built prerequisite modules for file {0} in {1} seconds", FileName,
-          PrerequisiteModuleTimer.getTime());
+      // Modules support is on by default; a file that imports nothing says
+      // nothing about it.
+      if (Result->RequiredModules &&
+          !Result->RequiredModules->getRequiredModuleNames().empty())
+        log("Built prerequisite modules for file {0} in {1} seconds", FileName,
+            PrerequisiteModuleTimer.getTime());
     }
 
     Result->Macros = CapturedInfo.takeMacros();

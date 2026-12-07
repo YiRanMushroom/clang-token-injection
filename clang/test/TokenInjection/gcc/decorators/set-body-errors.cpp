@@ -27,11 +27,11 @@ consteval { set_body(^^int, ^^{ { } }); }	// expected-error {{could not evaluate
 consteval { set_initializer(^^done, ^^{ = 1 }); }	// expected-error {{could not evaluate consteval block}} expected-note@*:* {{'set_initializer' applies to a variable, a non-static data member or a function parameter}}
 
 consteval decorator_result bad_tokens(info f) {
-  set_body(f, ^^{ { return 1 +; } });	// expected-error {{expected expression}}
-  // expected-note@-1 {{body set here}}
+  set_body(f, ^^{ { return 1 +; } });
+  // Errors in the given code are reported at the declaration it goes to.
   return keep();
 }
-@bad_tokens int g() { return 0; }
+@bad_tokens int g() { return 0; }	// expected-error {{expected expression}} expected-note {{body set here}}
 
 consteval decorator_result not_a_body(info f) {
   set_body(f, ^^{ return 1; });
@@ -40,12 +40,11 @@ consteval decorator_result not_a_body(info f) {
 @not_a_body int h() { return 0; }	// expected-error {{the call of the decorator is not a constant expression}} expected-note@*:* {{must begin with '{', 'try'}}
 
 consteval decorator_result bad_init(info v) {
-  set_initializer(v, ^^{ = ; });	// expected-error {{expected expression}}
-  // expected-error@-1 {{unexpected token in injected tokens}}
-  // expected-note@-2 {{initializer set here}}
+  set_initializer(v, ^^{ = ; });
+  // Errors in the given code are reported at the declaration it goes to.
   return keep();
 }
-@bad_init int bi = 1;
+@bad_init int bi = 1;	// expected-error {{expected expression}} expected-error {{unexpected token in injected tokens}} expected-note {{initializer set here}}
 
 consteval decorator_result paren_init(info v) {
   set_initializer(v, ^^{ (1) });

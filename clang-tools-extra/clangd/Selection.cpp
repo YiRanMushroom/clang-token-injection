@@ -823,6 +823,13 @@ private:
     };
     if (llvm::any_of(getAttributes(N), Written))
       return false;
+    // '@d export declaration': the decorators are also before the range of
+    // the export declaration.
+    if (const auto *ED = N.get<ExportDecl>())
+      if (llvm::any_of(ED->decls(), [](const Decl *D) {
+            return D->hasAttr<TIDecoratorsAttr>();
+          }))
+        return false;
     // Attributes themselves also often have bad source ranges.
     if (const auto *A = N.get<Attr>()) {
       if (Written(A))

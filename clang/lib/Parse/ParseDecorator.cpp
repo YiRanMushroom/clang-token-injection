@@ -1099,7 +1099,14 @@ bool TokenInjectionParser::takeSetBody(const FunctionDecl *FD,
   if (!B)
     return false;
   SmallVector<Token, 32> Toks(B->Tokens->tokens());
-  P.PP.relocateInjectedTokens(Toks, SourceRange(B->Site),
+  // The body is at the declaration: where the body it replaces begins, or at
+  // the end of a declaration without one. (The call of set_body, in the
+  // decorator, is elsewhere: the declaration's range would end before it
+  // begins.)
+  SourceLocation At = !Body.empty() && Body.front().getLocation().isValid()
+                          ? Body.front().getLocation()
+                          : FD->getEndLoc();
+  P.PP.relocateInjectedTokens(Toks, SourceRange(At.isValid() ? At : B->Site),
                               SrcMgr::ExpansionKind::SetBody);
   // Value and entity tokens become what designates them, as for every
   // injection.
@@ -1130,7 +1137,11 @@ bool TokenInjectionParser::takeSetInitializer(const Decl *D,
   if (!G)
     return false;
   SmallVector<Token, 32> Toks(G->Tokens->tokens());
-  P.PP.relocateInjectedTokens(Toks, SourceRange(G->Site),
+  // At the declaration, as for set_body.
+  SourceLocation At = !Init.empty() && Init.front().getLocation().isValid()
+                          ? Init.front().getLocation()
+                          : D->getEndLoc();
+  P.PP.relocateInjectedTokens(Toks, SourceRange(At.isValid() ? At : G->Site),
                               SrcMgr::ExpansionKind::SetInitializer);
   // Value and entity tokens become what designates them, as for every
   // injection.
