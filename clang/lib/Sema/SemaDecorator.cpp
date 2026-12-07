@@ -1199,10 +1199,23 @@ void SemaDecorator::runMemberDecorators(
   }
 }
 
+bool SemaDecorator::runMemberAtClassInstantiation(
+    Decl *Member, Decl *NewMember,
+    const MultiLevelTemplateArgumentList &Args) {
+  if (defersMemberDecorators())
+    return false;
+  RunContext Ctx;
+  Ctx.Instantiating = true;
+  Ctx.Specialization = true;
+  std::pair<Decl *, Decl *> One(Member, NewMember);
+  runMemberDecorators(One, Args, Ctx, /*SkipExplicit=*/false);
+  return true;
+}
+
 void SemaDecorator::runAtClassInstantiation(
     CXXRecordDecl *Inst, const CXXRecordDecl *Pattern,
     ArrayRef<std::pair<Decl *, Decl *>> Members,
-    const MultiLevelTemplateArgumentList &Args) {
+    const MultiLevelTemplateArgumentList &Args, bool MembersRun) {
   if (Inst->isInvalidDecl())
     return;
   RunContext Ctx;
@@ -1213,7 +1226,9 @@ void SemaDecorator::runAtClassInstantiation(
   // specialization; for a class instantiated by the declaration of an
   // explicit specialization outside a function body and a class
   // definition, at the end of that declaration (ExplicitSpecializationScope).
-  if (defersMemberDecorators()) {
+  if (MembersRun) {
+    // Run as each member was instantiated (runMemberAtClassInstantiation).
+  } else if (defersMemberDecorators()) {
     DeferredMembers &M = ExplicitSpecializations.back().Deferred.emplace_back();
     M.Inst = Inst;
     M.Members.assign(Members.begin(), Members.end());

@@ -1088,8 +1088,9 @@ private:
     Later,
   };
   RegionScan scanRegionStart();
-  /// The closing brace of the last block scanned without a macro call: the
-  /// statements before it need no scan.
+  /// The closing brace of the block being parsed, when the scan reached it
+  /// without a macro call: its statements before it need no scan. Cleared
+  /// at the end of that block (onBlockEnd).
   SourceLocation NoMacroCallsUntil;
   ///@}
 };
