@@ -228,6 +228,17 @@ Position sourceLocToPosition(const SourceManager &SM, SourceLocation Loc) {
   return P;
 }
 
+bool isTokenInjected(SourceLocation Loc, const SourceManager &SM) {
+  while (Loc.isMacroID()) {
+    if (SM.getSLocEntry(SM.getFileID(Loc))
+            .getExpansion()
+            .isTokenInjectionExpansion())
+      return true;
+    Loc = SM.getImmediateSpellingLoc(Loc);
+  }
+  return false;
+}
+
 bool isSpelledInSource(SourceLocation Loc, const SourceManager &SM) {
   if (Loc.isFileID())
     return true;

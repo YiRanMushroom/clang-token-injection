@@ -40,7 +40,20 @@ void BackgroundQueue::work(std::function<void()> OnIdle) {
     if (Task->ThreadPri != llvm::ThreadPriority::Default &&
         !PreventStarvation.load())
       llvm::set_thread_priority(Task->ThreadPri);
-    Task->Run();
+    {
+      // Stopped with the queue (stop()): native compile-time code that never
+      // returns does not keep clangd from exiting.
+      auto [RunCtx, Stop] = stoppableBuild();
+      std::list<Canceler>::iterator Running;
+      {
+        std::lock_guard<std::mutex> Lock(Mu);
+        Running = RunningStops.insert(RunningStops.end(), std::move(Stop));
+      }
+      WithContext Stoppable(std::move(RunCtx));
+      Task->Run();
+      std::lock_guard<std::mutex> Lock(Mu);
+      RunningStops.erase(Running);
+    }
     if (Task->ThreadPri != llvm::ThreadPriority::Default)
       llvm::set_thread_priority(llvm::ThreadPriority::Default);
 
@@ -69,6 +82,8 @@ void BackgroundQueue::stop() {
   {
     std::lock_guard<std::mutex> QueueLock(Mu);
     ShouldStop = true;
+    for (const Canceler &Stop : RunningStops)
+      Stop();
   }
   CV.notify_all();
 }

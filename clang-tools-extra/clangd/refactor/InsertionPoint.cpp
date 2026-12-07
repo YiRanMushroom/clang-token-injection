@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "refactor/InsertionPoint.h"
+#include "SourceCode.h"
 #include "support/Logger.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/DeclCXX.h"
@@ -26,8 +27,28 @@ std::optional<const Decl *> insertionDecl(const DeclContext &DC,
                                           const Anchor &A) {
   bool LastMatched = false;
   bool ReturnNext = false;
+  const SourceManager &SM = DC.getParentASTContext().getSourceManager();
+  // The braces of a class as file offsets: a member that does not stand
+  // between them (token injection made it, possibly from tokens a macro
+  // produced) is not written there, and nothing can be inserted next to it.
+  std::optional<std::pair<FileIDAndOffset, FileIDAndOffset>> Braces;
+  if (const auto *RD = llvm::dyn_cast<TagDecl>(&DC))
+    if (RD->getBraceRange().isValid())
+      Braces.emplace(SM.getDecomposedLoc(SM.getFileLoc(RD->getBraceRange().getBegin())),
+                     SM.getDecomposedLoc(SM.getFileLoc(RD->getBraceRange().getEnd())));
+  auto WrittenInside = [&](SourceLocation L) {
+    if (!Braces)
+      return true;
+    FileIDAndOffset X = SM.getDecomposedLoc(SM.getFileLoc(L));
+    return X.first == Braces->first.first && X.first == Braces->second.first &&
+           Braces->first.second < X.second && X.second < Braces->second.second;
+  };
   for (const auto *D : DC.decls()) {
     if (D->isImplicit())
+      continue;
+    if (isTokenInjected(D->getLocation(), SM) ||
+        isTokenInjected(D->getBeginLoc(), SM) ||
+        !WrittenInside(D->getBeginLoc()))
       continue;
     if (ReturnNext)
       return D;

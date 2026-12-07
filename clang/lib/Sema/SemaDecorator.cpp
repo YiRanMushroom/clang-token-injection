@@ -392,6 +392,9 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
     }
     return true;
   };
+  // In-place replacements of a specialization in a row: the replacement's
+  // decorators continue this loop (milestones-r1 Part 33: the limit).
+  unsigned InPlace = ReplaceDepth;
   if (Apply(Inherited)) {
     for (unsigned I = 0, N = Decorators.size(); I != N; ++I) {
       SmallVector<Operation, 4> Ops;
@@ -426,6 +429,11 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
       if (Rep != Ops.end() &&
           (Ctx.Instantiating || Ctx.Specialization ||
            isExplicitClassSpecialization(Entity))) {
+        if (++InPlace >= 256) {
+          S.Diag(Rep->Site, diag::err_ti_replace_recursion)
+              << cast<NamedDecl>(Entity) << 256;
+          break;
+        }
         if (!replaceSpecialization(D, Entity, *Rep, Ops, Ctx, Later,
                                    Decorators))
           break;
