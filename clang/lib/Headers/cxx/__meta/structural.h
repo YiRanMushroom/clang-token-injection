@@ -116,11 +116,11 @@ struct structural_interface<basic_string_view<_CharT, _Traits>> {
     return basic_string_view<_CharT, _Traits>(__r.__data, __r.__size);
   }
   static consteval string display(basic_string_view<_CharT, _Traits> __s) {
-    string __out = "\"";
+    string __res = "\"";
     for (_CharT __c : __s)
-      __structural::__append_char(__out, __c);
-    __out += '"';
-    return __out;
+      __structural::__append_char(__res, __c);
+    __res += '"';
+    return __res;
   }
 };
 
@@ -137,14 +137,14 @@ struct structural_interface<span<const _Tp, _Ext>> {
     return span<const _Tp, _Ext>(__r.__data, __r.__size);
   }
   static consteval string display(span<const _Tp, _Ext> __s) {
-    string __out = "{";
+    string __res = "{";
     for (__SIZE_TYPE__ __i = 0; __i != __s.size(); ++__i) {
       if (__i)
-        __out += ", ";
-      __out += __structural::__display_value(__s[__i]);
+        __res += ", ";
+      __res += __structural::__display_value(__s[__i]);
     }
-    __out += '}';
-    return __out;
+    __res += '}';
+    return __res;
   }
 };
 
@@ -164,14 +164,14 @@ struct structural_interface<tuple<_Ts...>> {
     }(index_sequence_for<_Ts...>());
   }
   static consteval string display(const tuple<_Ts...> &__t) {
-    string __out = "{";
+    string __res = "{";
     [&]<__SIZE_TYPE__... _Is>(index_sequence<_Is...>) {
-      ((__out += (_Is ? ", " : ""),
-        __out += __structural::__display_value(std::get<_Is>(__t))),
+      ((__res += (_Is ? ", " : ""),
+        __res += __structural::__display_value(std::get<_Is>(__t))),
        ...);
     }(index_sequence_for<_Ts...>());
-    __out += '}';
-    return __out;
+    __res += '}';
+    return __res;
   }
 };
 
@@ -185,16 +185,16 @@ template <> struct structural_interface<access_context> {
     return access_context(__r.__scope, __r.__designating_class);
   }
   static consteval string display(const access_context &__c) {
-    string __out = "access_context{";
+    string __res = "access_context{";
     if (__c.scope() != info()) {
-      __out += meta::display_string_of(__c.scope());
+      __res += meta::display_string_of(__c.scope());
       if (__c.designating_class() != info()) {
-        __out += ", ";
-        __out += meta::display_string_of(__c.designating_class());
+        __res += ", ";
+        __res += meta::display_string_of(__c.designating_class());
       }
     }
-    __out += '}';
-    return __out;
+    __res += '}';
+    return __res;
   }
 };
 
