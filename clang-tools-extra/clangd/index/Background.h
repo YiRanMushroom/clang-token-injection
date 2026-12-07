@@ -15,6 +15,7 @@
 #include "index/FileIndex.h"
 #include "index/Index.h"
 #include "index/Serialization.h"
+#include "support/Cancellation.h"
 #include "support/Context.h"
 #include "support/MemoryTree.h"
 #include "support/Path.h"
@@ -26,6 +27,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <list>
 #include <mutex>
 #include <optional>
 #include <queue>
@@ -122,6 +124,8 @@ private:
   Stats Stat;
   std::condition_variable CV;
   bool ShouldStop = false;
+  // Stops the builds of the running tasks (stop()).
+  std::list<Canceler> RunningStops;
   std::vector<Task> Queue; // max-heap
   llvm::StringMap<unsigned> Boosts;
   std::function<void(Stats)> OnProgress;

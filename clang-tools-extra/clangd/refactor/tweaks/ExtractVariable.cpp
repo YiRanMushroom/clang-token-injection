@@ -305,7 +305,10 @@ struct ParsedBinaryOperator {
     if (const CXXOperatorCallExpr *Op =
             llvm::dyn_cast_or_null<CXXOperatorCallExpr>(
                 N.ASTNode.get<Expr>())) {
-      if (!Op->isInfixBinaryOp())
+      // A postfix ++ or -- has two arguments too (the int), but is no binary
+      // operator.
+      if (!Op->isInfixBinaryOp() || Op->getOperator() == OO_PlusPlus ||
+          Op->getOperator() == OO_MinusMinus)
         return false;
 
       Kind = BinaryOperator::getOverloadedOpcode(Op->getOperator());

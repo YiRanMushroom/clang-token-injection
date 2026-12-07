@@ -643,6 +643,18 @@ public:
     if (!Source || Source->isDeleted() || Source->isOutOfLine())
       return false;
 
+    // Text that token injection produced has no spelling to move.
+    const auto &SM = Sel.AST->getSourceManager();
+    if (isTokenInjected(Source->getLocation(), SM) ||
+        isTokenInjected(Source->getSourceRange().getBegin(), SM) ||
+        isTokenInjected(Source->getSourceRange().getEnd(), SM))
+      return false;
+    for (const ParmVarDecl *PVD : Source->parameters())
+      if (PVD->hasDefaultArg() &&
+          (isTokenInjected(PVD->getDefaultArgRange().getBegin(), SM) ||
+           isTokenInjected(PVD->getDefaultArgRange().getEnd(), SM)))
+        return false;
+
     // Bail out if a definition exists somewhere else.
     if (!Source->hasBody() && !Source->isExplicitlyDefaulted()) {
       // Check AST first.
