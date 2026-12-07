@@ -1096,6 +1096,9 @@ void APValue::printPretty(raw_ostream &Out, const PrintingPolicy &Policy,
     return;
   }
   case APValue::Struct: {
+    // A value of a type structural by its interface (chapter 16).
+    if (Ctx && Ctx->printStructuralInterfaceValue(Out, Policy, Ty, *this))
+      return;
     Out << '{';
     llvm::ListSeparator Comma;
     const auto *RD = Ty->castAsRecordDecl();

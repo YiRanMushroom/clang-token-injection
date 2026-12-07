@@ -141,3 +141,70 @@ members and decorators work as on other targets:
 
 The Windows package selects the platform runtime libraries for this target
 (``--rtlib=platform``) and links with ``lld-link``.
+
+Template arguments of types that are not structural
+===================================================
+
+With ``-freflection`` (no ``-ftoken-injection`` needed, no warning), a class
+that is not structural can be a template argument type through a
+specialization of ``std::meta::structural_interface`` (``<meta>``) with two
+static functions: ``to_structural`` gives a value of a structural type ``R``,
+``from_structural`` gives the class's value back. An optional third,
+``display``, gives the text the compiler prints for the argument. A class is
+also structural when its members and bases are structural in either way.
+
+- The template is specialized on ``r = to_structural(v)``. The parameter is a
+  constant object whose value is ``from_structural(r)``.
+- ``to_structural(from_structural(r))`` must equal ``r``: this is checked for
+  each argument.
+- ``reflect_constant``, a deduced ``auto`` parameter, annotations and
+  ``is_structural_type`` behave the same way.
+- The library specializes it for ``basic_string_view`` and
+  ``span<const T>`` (by their contents, in static storage), ``tuple`` and
+  ``access_context``.
+
+Template arguments and template parameter objects hold the value
+``from_structural(r)``, and are mangled by it. Two arguments are the same
+exactly when their ``r`` are: ``from_structural`` depends only on ``r``, and
+the round trip is checked. What the argument stands for (``r`` and the text of
+``display``) is kept for printing, also in PCH and module files. Without
+``display``, the argument prints as ``Celsius-int{215}``: the type, a ``-``,
+the type ``R``, then ``r``.
+
+Template arguments of types that are not structural
+===================================================
+
+With ``-freflection`` (``-ftoken-injection`` is not needed, and there is no
+warning), a class that is not structural can be the type of a template
+argument through a specialization of ``std::meta::structural_interface``
+(``<meta>``) with two static functions:
+
+- ``to_structural`` gives a value of a structural type ``R``;
+- ``from_structural`` gives the class's value back.
+
+An optional third function, ``display``, gives the text the compiler prints for
+the argument. A class is also structural when its members and bases are
+structural in either way.
+
+- The template is specialized on ``r = to_structural(v)``. The parameter is a
+  constant object whose value is ``from_structural(r)``.
+- ``to_structural(from_structural(r))`` must equal ``r``. This is checked for
+  each argument.
+- ``reflect_constant``, a deduced ``auto`` parameter, annotations and
+  ``is_structural_type`` follow the same rules.
+- The library specializes it for:
+
+  - ``basic_string_view`` and ``span<const T>``, by their contents, which are
+    put in static storage;
+  - ``tuple``;
+  - ``access_context``.
+
+Template arguments and template parameter objects hold the value
+``from_structural(r)`` and are mangled by it. Two arguments are the same
+exactly when their ``r`` are the same: ``from_structural`` depends only on
+``r``, and the round trip is checked.
+
+What the argument stands for (``r`` and the text of ``display``) is kept for
+printing, also in PCH and module files. Without ``display``, the argument is
+printed as, for example, ``Celsius-int{215}``: the type, a ``-``, the type
+``R``, then ``r``.

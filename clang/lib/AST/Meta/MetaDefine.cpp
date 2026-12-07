@@ -386,7 +386,9 @@ static bool evaluateReflectConstantArray(MetaContext &Ctx,
     return failExpectedReflection(Ctx, "a type", TypeR);
   QualType T = desugarType(TypeR.castAsType(), /*UnwrapAliases=*/true,
                            /*DropCV=*/true, /*DropRefs=*/false);
-  if (!T->isStructuralType()) {
+  // The elements are reflect_constant results: formed already (chapter 16).
+  MetaSema *MS = T->isStructuralType() ? nullptr : Ctx.getMetaSema();
+  if (!T->isStructuralType() && (!MS || !MS->isStructuralType(Ctx.getLoc(), T))) {
     Ctx.fail(diag::metafn_value_not_structural_type) << T;
     return false;
   }

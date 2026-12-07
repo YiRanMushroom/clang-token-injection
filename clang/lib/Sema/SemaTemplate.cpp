@@ -1375,7 +1375,8 @@ bool Sema::RequireStructuralType(QualType T, SourceLocation Loc) {
   if (RequireCompleteType(Loc, T, diag::err_template_nontype_parm_incomplete))
     return true;
 
-  if (T->isStructuralType())
+  // Chapter 16: also by a std::meta::structural_interface.
+  if (isStructuralTypeExt(T, Loc))
     return false;
 
   // Structural types are required to be object types or lvalue references.
@@ -1437,7 +1438,7 @@ bool Sema::RequireStructuralType(QualType T, SourceLocation Loc) {
 
     for (const FieldDecl *FD : RD->fields()) {
       QualType T = Context.getBaseElementType(FD->getType());
-      if (!T->isStructuralType()) {
+      if (!isStructuralTypeExt(T, Loc)) {
         SubLoc = FD->getLocation();
         SubType = T;
         Kind = 0;
@@ -1448,7 +1449,7 @@ bool Sema::RequireStructuralType(QualType T, SourceLocation Loc) {
     if (Kind == -1) {
       for (const auto &BaseSpec : RD->bases()) {
         QualType T = BaseSpec.getType();
-        if (!T->isStructuralType()) {
+        if (!isStructuralTypeExt(T, Loc)) {
           SubLoc = BaseSpec.getBaseTypeLoc();
           SubType = T;
           Kind = 1;
@@ -7476,6 +7477,13 @@ ExprResult Sema::CheckTemplateArgument(NamedDecl *Param, QualType ParamType,
     if (ArgResult.isInvalid())
       return ExprError();
     setDeductionArg(ArgResult.get());
+
+    // Chapter 16: values of types structural by their interface.
+    if (usesStructuralInterface(ParamType) &&
+        !formStructuralTemplateArgument(ParamType, Value, StartLoc)) {
+      NoteTemplateParameterLocation(*Param);
+      return ExprError();
+    }
 
     if (Value.isLValue()) {
       APValue::LValueBase Base = Value.getLValueBase();

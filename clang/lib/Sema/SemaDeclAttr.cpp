@@ -7061,15 +7061,18 @@ CXX26AnnotationAttr *clang::buildCXX26AnnotationAttr(
   SmallVector<PartialDiagnosticAt, 4> Notes;
   Result.Diag = &Notes;
 
-  // Argument to annotation must be of structural type.
-  if (!CE->getType()->isStructuralType()) {
+  // Argument to annotation must be of structural type (also by a
+  // std::meta::structural_interface, chapter 16).
+  if (!S.isStructuralTypeExt(CE->getType(), CE->getBeginLoc())) {
     S.Diag(CE->getBeginLoc(), diag::err_attribute_argument_type)
         << "C++26 annotation" << /*value or structural type*/ 5
         << CE->getSourceRange();
     return nullptr;
   }
   // Argument to annotation must be usable as template argument.
-  ConstantExprKind CEKind = (CE->getType()->isClassType()
+  bool ByInterface = S.usesStructuralInterface(CE->getType());
+  ConstantExprKind CEKind = (ByInterface ? ConstantExprKind::Normal
+                             : CE->getType()->isClassType()
                                  ? ConstantExprKind::ClassTemplateArgument
                                  : ConstantExprKind::NonClassTemplateArgument);
   if (!CE->EvaluateAsConstantExpr(Result, S.Context, CEKind)) {
@@ -7079,6 +7082,9 @@ CXX26AnnotationAttr *clang::buildCXX26AnnotationAttr(
       S.Diag(P.first, P.second);
     return nullptr;
   }
+  if (ByInterface && !S.formStructuralTemplateArgument(
+                         CE->getType(), Result.Val, CE->getBeginLoc()))
+    return nullptr;
   // The argument keeps the underlying constant as its result
   // (CXX26AnnotationAttr::getValue).
   if (auto *Wrapped = dyn_cast<ConstantExpr>(CE))

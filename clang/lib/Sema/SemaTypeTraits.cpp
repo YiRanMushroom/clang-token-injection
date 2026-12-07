@@ -1091,8 +1091,9 @@ static bool EvaluateUnaryTypeTrait(Sema &Self, TypeTrait UTT,
   case UTT_IsTriviallyEqualityComparable:
     return isTriviallyEqualityComparableType(Self, T, KeyLoc);
   case UTT_IsStructural:
-    // The same answer as std::meta::is_structural_type (MetaTypes.cpp).
-    return T->isStructuralType();
+    // The same answer as std::meta::is_structural_type (MetaTypes.cpp),
+    // structural_interface included (chapter 16).
+    return Self.isStructuralTypeExt(T, KeyLoc);
   case UTT_IsImplicitLifetime: {
     DiagnoseVLAInCXXTypeTrait(Self, TInfo,
                               tok::kw___builtin_is_implicit_lifetime);

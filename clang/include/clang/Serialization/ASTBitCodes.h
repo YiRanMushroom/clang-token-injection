@@ -763,6 +763,11 @@ enum ASTRecordTypes {
   /// recorded while the AST file was built and the token ranges of the parts
   /// of its declarations (clang/AST/TokenRecorder.h).
   TOKEN_REFLECTIONS = 83,
+
+  /// Record code for what values of types structural by their
+  /// std::meta::structural_interface stand for (r and the display; chapter
+  /// 16 of recon/spec/behavior.md): for printing them.
+  STRUCTURAL_INTERFACE_VALUES = 84,
 };
 
 /// Record types used within a source manager block.

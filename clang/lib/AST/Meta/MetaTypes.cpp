@@ -228,7 +228,8 @@ bool evaluateOwnTrait(MetaContext &Ctx, OwnTrait Own, QualType T, bool &Value) {
       return false;
     // A class template specialization is instantiated if it can be; an
     // incomplete class is not structural.
-    Value = Sema->requireCompleteType(Ctx.getLoc(), T) && T->isStructuralType();
+    Value = Sema->requireCompleteType(Ctx.getLoc(), T) &&
+            Sema->isStructuralType(Ctx.getLoc(), T);
     return true;
   }
   case OwnTrait::None:

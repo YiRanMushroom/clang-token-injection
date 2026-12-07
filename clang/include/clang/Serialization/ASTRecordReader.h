@@ -44,6 +44,12 @@ class ASTRecordReader
 
 public:
   /// Construct an ASTRecordReader that uses the default encoding scheme.
+  /// Reads from \p R, a record already read.
+  void setRecord(const RecordDataImpl &R) {
+    Record.assign(R.begin(), R.end());
+    Idx = 0;
+  }
+
   ASTRecordReader(ASTReader &Reader, ModuleFile &F)
     : DataStreamBasicReader(Reader.getContext()), Reader(&Reader), F(&F) {}
 

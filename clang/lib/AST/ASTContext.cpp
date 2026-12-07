@@ -14146,6 +14146,63 @@ ASTContext::getTemplateParamObjectDecl(QualType T, const APValue &V) const {
   return New;
 }
 
+static std::string structuralInterfaceKey(QualType T, const APValue &V) {
+  llvm::FoldingSetNodeID ID;
+  ID.AddPointer(T.getCanonicalType().getUnqualifiedType().getAsOpaquePtr());
+  V.Profile(ID);
+  llvm::BumpPtrAllocator A;
+  llvm::FoldingSetNodeIDRef Ref = ID.Intern(A);
+  return std::string(reinterpret_cast<const char *>(Ref.data()),
+                     Ref.size() * sizeof(unsigned));
+}
+
+void ASTContext::addStructuralInterfaceValue(StructuralInterfaceValue Info) {
+  Info.Type = Info.Type.getCanonicalType().getUnqualifiedType();
+  auto [It, Inserted] = StructuralInterfaceIndex.try_emplace(
+      structuralInterfaceKey(Info.Type, Info.Value),
+      StructuralInterfaceValues.size());
+  if (Inserted)
+    StructuralInterfaceValues.push_back(std::move(Info));
+}
+
+const ASTContext::StructuralInterfaceValue *
+ASTContext::getStructuralInterfaceValue(QualType T, const APValue &V) const {
+  if (StructuralInterfaceValues.empty())
+    return nullptr;
+  auto It = StructuralInterfaceIndex.find(structuralInterfaceKey(T, V));
+  if (It == StructuralInterfaceIndex.end())
+    return nullptr;
+  return &StructuralInterfaceValues[It->second];
+}
+
+bool ASTContext::printStructuralInterfaceValue(raw_ostream &OS,
+                                               const struct PrintingPolicy &Policy,
+                                               QualType T,
+                                               const APValue &V) const {
+  if (!T->isRecordType())
+    return false;
+  const StructuralInterfaceValue *Info = getStructuralInterfaceValue(T, V);
+  if (!Info)
+    return false;
+  if (Info->HasDisplay) {
+    OS << Info->Display;
+    return true;
+  }
+  // The type, a '-', the type R and r as a value of R is printed (in braces
+  // if it is not already).
+  T.getUnqualifiedType().print(OS, Policy);
+  OS << '-';
+  Info->StructuralType.getUnqualifiedType().print(OS, Policy);
+  SmallString<64> Text;
+  llvm::raw_svector_ostream TOS(Text);
+  Info->Structural.printPretty(TOS, Policy, Info->StructuralType, this);
+  if (Text.starts_with("{"))
+    OS << Text;
+  else
+    OS << '{' << Text << '}';
+  return true;
+}
+
 bool ASTContext::AtomicUsesUnsupportedLibcall(const AtomicExpr *E) const {
   const llvm::Triple &T = getTargetInfo().getTriple();
   if (!T.isOSDarwin())

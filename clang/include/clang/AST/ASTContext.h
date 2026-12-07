@@ -422,6 +422,28 @@ class ASTContext : public RefCountedBase<ASTContext> {
   /// Mapping from APValues to the corresponding TemplateParamObjects.
   mutable llvm::FoldingSet<TemplateParamObjectDecl> TemplateParamObjectDecls;
 
+public:
+  /// What is recorded for a value of a type that is structural only by its
+  /// std::meta::structural_interface (recon/spec/behavior.md chapter 16): the
+  /// structural value r it stands for (of type R, the return type of
+  /// to_structural) and the text of the optional display. The value itself,
+  /// from_structural(r), is what template arguments and template parameter
+  /// objects hold.
+  struct StructuralInterfaceValue {
+    QualType Type;     // T, canonical and unqualified
+    APValue Value;     // from_structural(r)
+    QualType StructuralType; // R
+    APValue Structural;      // r
+    bool HasDisplay = false;
+    std::string Display;
+    /// Read from an AST file (not written again).
+    bool FromASTFile = false;
+  };
+
+private:
+  llvm::StringMap<unsigned> StructuralInterfaceIndex;
+  std::vector<StructuralInterfaceValue> StructuralInterfaceValues;
+
   /// A cache mapping a string value to a StringLiteral object with the same
   /// value.
   ///
@@ -3833,6 +3855,27 @@ public:
   /// value.
   TemplateParamObjectDecl *getTemplateParamObjectDecl(QualType T,
                                                       const APValue &V) const;
+
+  /// Records \p Info for its value (chapter 16); the first record of a value
+  /// is kept.
+  void addStructuralInterfaceValue(StructuralInterfaceValue Info);
+
+  /// What was recorded for the value \p V of type \p T, or null if \p T is
+  /// not structural by its interface or \p V was not formed here.
+  const StructuralInterfaceValue *
+  getStructuralInterfaceValue(QualType T, const APValue &V) const;
+
+  ArrayRef<StructuralInterfaceValue> getStructuralInterfaceValues() const {
+    return StructuralInterfaceValues;
+  }
+
+  /// Prints the value \p V of type \p T as chapter 16 says if \p T is
+  /// structural by its interface: by its display, else as
+  /// "T-R{r}". Returns false (printing nothing) otherwise.
+  bool printStructuralInterfaceValue(raw_ostream &OS,
+                                     const struct PrintingPolicy &Policy,
+                                     QualType T,
+                                     const APValue &V) const;
 
   /// Parses the target attributes passed in, and returns only the ones that are
   /// valid feature names.

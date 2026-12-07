@@ -1675,6 +1675,9 @@ void TemplateParamObjectDecl::printAsExpr(llvm::raw_ostream &OS) const {
 
 void TemplateParamObjectDecl::printAsExpr(llvm::raw_ostream &OS,
                                           const PrintingPolicy &Policy) const {
+  if (getASTContext().printStructuralInterfaceValue(OS, Policy, getType(),
+                                                    getValue()))
+    return;
   getType().getUnqualifiedType().print(OS, Policy);
   printAsInit(OS, Policy);
 }

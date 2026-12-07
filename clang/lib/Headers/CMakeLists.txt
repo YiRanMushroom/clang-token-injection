@@ -386,6 +386,7 @@ set(cxx_meta_files
   cxx/__meta/scope.h
   cxx/__meta/substitute.h
   cxx/__meta/define.h
+  cxx/__meta/structural.h
   cxx/__meta/params.h
   cxx/__meta/annotations.h
   cxx/__meta/diag.h
