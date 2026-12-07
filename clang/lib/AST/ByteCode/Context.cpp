@@ -55,7 +55,7 @@ bool Context::isPotentialConstantExpr(const EvalSettings &Settings,
   if (!Func->isValid())
     return false;
 
-  ++EvalID;
+  EvalIDScope EvalScope(*this);
   // And run it.
   return Run(Settings, Func);
 }
@@ -63,7 +63,7 @@ bool Context::isPotentialConstantExpr(const EvalSettings &Settings,
 void Context::isPotentialConstantExprUnevaluated(const EvalSettings &Settings,
                                                  const Expr *E,
                                                  const FunctionDecl *FD) {
-  ++EvalID;
+  EvalIDScope EvalScope(*this);
   size_t StackSizeBefore = Stk.size();
   Compiler<EvalEmitter> C(*this, *P, Settings, Stk, FrameAlloc);
 
@@ -75,7 +75,7 @@ void Context::isPotentialConstantExprUnevaluated(const EvalSettings &Settings,
 
 bool Context::evaluateAsRValue(const EvalSettings &Settings, const Expr *E,
                                APValue &Result) {
-  ++EvalID;
+  EvalIDScope EvalScope(*this);
   bool Recursing = !Stk.empty();
   size_t StackSizeBefore = Stk.size();
   Compiler<EvalEmitter> C(*this, *P, Settings, Stk, FrameAlloc);
@@ -105,7 +105,7 @@ bool Context::evaluateAsRValue(const EvalSettings &Settings, const Expr *E,
 
 bool Context::evaluate(const EvalSettings &Settings, const Expr *E,
                        APValue &Result) {
-  ++EvalID;
+  EvalIDScope EvalScope(*this);
   bool Recursing = !Stk.empty();
   size_t StackSizeBefore = Stk.size();
   Compiler<EvalEmitter> C(*this, *P, Settings, Stk, FrameAlloc);
@@ -137,7 +137,7 @@ bool Context::evaluate(const EvalSettings &Settings, const Expr *E,
 bool Context::evaluateAsInitializer(const EvalSettings &Settings,
                                     const VarDecl *VD, const Expr *Init,
                                     APValue &Result) {
-  ++EvalID;
+  EvalIDScope EvalScope(*this);
   bool Recursing = !Stk.empty();
   size_t StackSizeBefore = Stk.size();
   Compiler<EvalEmitter> C(*this, *P, Settings, Stk, FrameAlloc);

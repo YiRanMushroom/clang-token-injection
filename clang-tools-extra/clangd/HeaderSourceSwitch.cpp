@@ -83,6 +83,10 @@ std::optional<Path> getCorrespondingHeaderOrSource(PathRef OriginalFile,
   }
   llvm::StringMap<int> Candidates; // Target path => score.
   auto AwardTarget = [&](const char *TargetURI) {
+    // A symbol declared and never defined (a Qt signal) has no definition
+    // location: nothing to award.
+    if (!TargetURI || !*TargetURI)
+      return;
     if (auto TargetPath = URI::resolve(TargetURI, OriginalFile)) {
       if (!pathEqual(*TargetPath, OriginalFile)) // exclude the original file.
         ++Candidates[*TargetPath];

@@ -1,0 +1,45 @@
+# A header with a decorated class opened as the main file: the decorators come
+# from the preamble, so the place where set_body and add_members were called
+# (the site of the injected tokens) is in the preamble. Injected tokens are put
+# in the main file; inlay hints and the features at each token run without
+# a crash.
+#
+# RUN: rm -rf %t && split-file %s %t
+# RUN: clangd -enable-config=0 -log=verbose --compile-commands-dir=%t -check=%t/counter.h 2>&1 \
+# RUN:   | FileCheck -strict-whitespace %s
+
+# CHECK: Built preamble
+# CHECK: Building inlay hints
+# CHECK: Testing features at each token
+# CHECK-NOT: Failed to resolve URI
+# CHECK: All checks completed, 0 errors
+
+#--- compile_flags.txt
+-xc++-header
+-std=c++26
+-freflection
+-ftoken-injection
+-fdecorators
+
+#--- dec.hpp
+#include <meta>
+consteval std::meta::decorator_result sb(std::meta::info f) {
+  std::meta::set_body(f, ^^{ { return 42; } });
+  return std::meta::keep();
+}
+consteval std::meta::decorator_result add(std::meta::info) {
+  return std::meta::add_members(^^{ public: @::sb int added(); int field = 1; });
+}
+
+#--- counter.h
+#pragma once
+#include "dec.hpp"
+@add struct A {
+  @sb int m();
+  int declared_only();
+  int n = 2;
+};
+inline int use() { A a; return a.m() + a.added() + a.field + a.n; }
+
+#--- counter.cpp
+#include "counter.h"

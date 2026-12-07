@@ -217,6 +217,11 @@ private:
   std::unique_ptr<Program> P;
   /// ID identifying an evaluation.
   unsigned EvalID = 0;
+  /// The last evaluation ID handed out. IDs are never reused: an evaluation
+  /// started inside another one (an initializer of a variable read from an
+  /// AST file, evaluated when first used) gets a new ID, and the outer one
+  /// gets its own back when the inner one ends.
+  unsigned LastEvalID = 0;
   /// Cached widths (in bits) of common types, for a faster classify().
   unsigned ShortWidth;
   unsigned IntWidth;
@@ -226,7 +231,9 @@ private:
 
 class EvalIDScope {
 public:
-  EvalIDScope(Context &Ctx) : Ctx(Ctx), OldID(Ctx.EvalID) { ++Ctx.EvalID; }
+  EvalIDScope(Context &Ctx) : Ctx(Ctx), OldID(Ctx.EvalID) {
+    Ctx.EvalID = ++Ctx.LastEvalID;
+  }
   ~EvalIDScope() { Ctx.EvalID = OldID; }
   EvalIDScope(const EvalIDScope &) = delete;
   EvalIDScope &operator=(const EvalIDScope &) = delete;

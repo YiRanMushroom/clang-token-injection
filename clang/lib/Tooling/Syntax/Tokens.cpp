@@ -385,10 +385,13 @@ llvm::ArrayRef<syntax::Token> TokenBuffer::spelledTokens(FileID FID) const {
 const syntax::Token *
 TokenBuffer::spelledTokenContaining(SourceLocation Loc) const {
   assert(Loc.isFileID());
+  // A location after the last token of its file (the end of the file, where
+  // injected tokens with no place of their own are put) is in no token.
+  llvm::ArrayRef<syntax::Token> Toks =
+      spelledTokens(SourceMgr->getFileID(Loc));
   const auto *Tok = llvm::partition_point(
-      spelledTokens(SourceMgr->getFileID(Loc)),
-      [&](const syntax::Token &Tok) { return Tok.endLocation() <= Loc; });
-  if (!Tok || Loc < Tok->location())
+      Toks, [&](const syntax::Token &Tok) { return Tok.endLocation() <= Loc; });
+  if (Tok == Toks.end() || Loc < Tok->location())
     return nullptr;
   return Tok;
 }
