@@ -1351,6 +1351,9 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
   CharSourceRange HighlightRange =
       TokensTouchingCursor.back().range(SM).toCharRange(SM);
   std::optional<HoverInfo> HI;
+  // A token injection macro's definition is shown as written: clang-format
+  // does not know macro names (it would split twice!).
+  bool DefinitionAsWritten = false;
   // Macros and deducedtype only works on identifiers and auto/decltype keywords
   // respectively. Therefore they are only trggered on whichever works for them,
   // similar to SelectionTree::create().
@@ -1362,6 +1365,12 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
               calledTokenInjectionMacro(AST, Tok.location())) {
         HoverCountMetric.record(1, "ti-macro");
         HI = getHoverContents(Macro, PP, Index, TB);
+        // A macro declaration is parsed as a function returning
+        // decltype(auto) named name!: show it as written, without the type.
+        HI->ReturnType.reset();
+        HI->Type.reset();
+        HI->Definition = tokenInjectionMacroDefinition(AST, Macro);
+        DefinitionAsWritten = true;
         break;
       }
       if (auto M = locateMacroAt(Tok, AST.getPreprocessor())) {
@@ -1434,7 +1443,7 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
     return std::nullopt;
 
   // Reformat Definition
-  if (!HI->Definition.empty()) {
+  if (!HI->Definition.empty() && !DefinitionAsWritten) {
     auto Replacements = format::reformat(
         Style, HI->Definition, tooling::Range(0, HI->Definition.size()));
     if (auto Formatted =

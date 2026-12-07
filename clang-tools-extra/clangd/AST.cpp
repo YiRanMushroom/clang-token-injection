@@ -25,6 +25,7 @@
 #include "clang/AST/TemplateBase.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/Basic/Builtins.h"
+#include "clang/Basic/CharInfo.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Basic/Specifiers.h"
@@ -718,6 +719,53 @@ const NamedDecl *tokenInjectionMacroTarget(ParsedAST &AST,
             AST.getSema().TokenInjection().getMacroImplementation(FD))
       return Impl;
   return Macro;
+}
+
+std::string tokenInjectionMacroDefinition(ParsedAST &AST,
+                                          const NamedDecl *Macro) {
+  const SourceManager &SM = AST.getSourceManager();
+  SourceLocation Begin = SM.getSpellingLoc(Macro->getBeginLoc());
+  SourceLocation End = SM.getSpellingLoc(Macro->getEndLoc());
+  std::string Result;
+  bool Invalid = false;
+  if (Begin.isValid() && End.isValid() &&
+      SM.getFileID(Begin) == SM.getFileID(End) &&
+      SM.getFileOffset(Begin) <= SM.getFileOffset(End)) {
+    StringRef Buffer = SM.getBufferData(SM.getFileID(Begin), &Invalid);
+    unsigned From = SM.getFileOffset(Begin), To = SM.getFileOffset(End);
+    // The declaration runs to its ';' (the range may stop before it).
+    size_t Semi = Invalid ? StringRef::npos : Buffer.find(';', To);
+    if (Semi != StringRef::npos) {
+      // One space for each run of white space.
+      for (char C : Buffer.slice(From, Semi)) {
+        if (isWhitespace(C)) {
+          if (!Result.empty() && Result.back() != ' ')
+            Result += ' ';
+        } else {
+          Result += C;
+        }
+      }
+      while (!Result.empty() && Result.back() == ' ')
+        Result.pop_back();
+      // An exported macro: export is not part of the declaration.
+      if (StringRef(Result).starts_with("export "))
+        Result.erase(0, 7);
+    }
+  }
+  if (Result.empty())
+    Result = "consteval " + Macro->getNameAsString() + "(...)";
+  return Result;
+}
+
+bool isInTokenInjectionMacroCall(const SourceManager &SM, SourceLocation Loc) {
+  while (Loc.isMacroID()) {
+    const SrcMgr::ExpansionInfo &E =
+        SM.getSLocEntry(SM.getFileID(Loc)).getExpansion();
+    if (E.getKind() == SrcMgr::ExpansionKind::MacroCall)
+      return true;
+    Loc = E.getExpansionLocStart();
+  }
+  return false;
 }
 
 std::vector<const Attr *> getAttributes(const DynTypedNode &N) {

@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
+#include "AST.h"
 #include "ParsedAST.h"
 #include "Protocol.h"
 #include "Selection.h"
@@ -171,7 +172,18 @@ bool SwapBinaryOperands::prepare(const Selection &Inputs) {
       Op = nullptr;
     }
   }
-  return Op != nullptr;
+  if (!Op)
+    return false;
+  // An operand that is (or ends in) a token injection macro call, or an
+  // operator from one: swapping the text would edit across the call.
+  const SourceManager &SM = Inputs.AST->getSourceManager();
+  for (SourceLocation L :
+       {Op->getLHS()->getBeginLoc(), Op->getLHS()->getEndLoc(),
+        Op->getOperatorLoc(), Op->getRHS()->getBeginLoc(),
+        Op->getRHS()->getEndLoc()})
+    if (isInTokenInjectionMacroCall(SM, L))
+      return false;
+  return true;
 }
 
 Expected<Tweak::Effect> SwapBinaryOperands::apply(const Selection &Inputs) {

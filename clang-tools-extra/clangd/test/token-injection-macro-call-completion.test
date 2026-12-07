@@ -1,0 +1,34 @@
+# Completion and signature help in the arguments of a token injection macro
+# call: the arguments are parsed as expressions where the call is. The macro's
+# own parameters offer no signature help.
+#
+# RUN: clangd -compile_args_from=lsp -lit-test < %s | FileCheck %s
+# UNSUPPORTED: system-windows
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{},"trace":"off"}}
+---
+{"jsonrpc":"2.0","method":"workspace/didChangeConfiguration","params":{"settings":{"compilationDatabaseChanges":{"/clangd-test/main.cpp": {"workingDirectory":"/clangd-test", "compilationCommand": ["clang", "-std=c++26", "-freflection", "-ftoken-injection", "-c", "main.cpp"]}}}}}
+---
+{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"test:///main.cpp","languageId":"cpp","version":1,"text":"#include <meta>\nconsteval std::meta::token_sequence twice_impl(std::meta::token_sequence, std::meta::token_sequence a) { return ^^{ ((\\(a)) * 2) }; }\nconsteval twice!(...) = twice_impl;\nstruct P { int field; int get(long) const; };\nint f(P p) {\n  return twice!(p.get(p.));\n}\n"}}}
+---
+{"jsonrpc":"2.0","id":1,"method":"textDocument/signatureHelp","params":{"textDocument":{"uri":"test:///main.cpp"},"position":{"line":5,"character":22}}}
+#      CHECK:  "id": 1,
+#      CHECK:        "label": "get(long) -> int",
+---
+{"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":"test:///main.cpp"},"position":{"line":5,"character":24}}}
+#      CHECK:  "id": 2,
+#      CHECK:        "detail": "int",
+# CHECK-NEXT:        "filterText": "field",
+#      CHECK:        "kind": 5,
+# CHECK-NEXT:        "label": " field",
+---
+{"jsonrpc":"2.0","id":3,"method":"textDocument/signatureHelp","params":{"textDocument":{"uri":"test:///main.cpp"},"position":{"line":5,"character":16}}}
+#      CHECK:  "id": 3,
+# CHECK-NEXT:  "jsonrpc": "2.0",
+# CHECK-NEXT:  "result": {
+# CHECK-NEXT:    "activeParameter": 0,
+# CHECK-NEXT:    "activeSignature": 0,
+# CHECK-NEXT:    "signatures": []
+---
+{"jsonrpc":"2.0","id":4,"method":"shutdown"}
+---
+{"jsonrpc":"2.0","method":"exit"}
