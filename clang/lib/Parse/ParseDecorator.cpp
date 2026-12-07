@@ -649,7 +649,6 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
   }
   Decl *Template = nullptr, *Class = nullptr, *Enum = nullptr, *Fn = nullptr,
        *Alias = nullptr, *Var = nullptr, *Namespace = nullptr;
-  const char *Unsupported = nullptr;
   int NoEntity = -1;
   for (Decl *N : New) {
     if (N->isImplicit())
@@ -725,9 +724,7 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
       return Found;
   if (D.Decorators.empty() && D.PreOps.empty())
     return nullptr;
-  if (Unsupported)
-    P.Diag(D.AtLoc, diag::err_ti_decorator_unsupported) << Unsupported;
-  else if (NoEntity >= 0)
+  if (NoEntity >= 0)
     P.Diag(D.AtLoc, diag::err_ti_decorator_no_entity) << NoEntity;
   else if (P.Diags.getNumErrors() == D.ErrorsBefore)
     P.Diag(D.AtLoc, diag::err_ti_decorator_no_declaration);

@@ -3952,6 +3952,20 @@ QualType Sema::CheckTemplateIdType(ElaboratedTypeKeyword Keyword,
 
       return QualType();
     }
+    // Spec 12.4: the decorators written after the template-head run when a
+    // specialization is first formed, and may replace it.
+    if (getLangOpts().Decorators &&
+        Pattern->hasAttr<TIDecoratorsAttr>() &&
+        !CanonType->isInstantiationDependentType() &&
+        !TemplateSpecializationType::anyDependentTemplateArguments(
+            TemplateArgs, CTAI.CanonicalConverted)) {
+      QualType Sugared = Context.getTemplateSpecializationType(
+          Keyword, Name, TemplateArgs.arguments(), CTAI.CanonicalConverted,
+          CanonType);
+      CanonType = TokenInjection().decorators().aliasSpecializationFormed(
+          AliasTemplate, CTAI.CanonicalConverted, Sugared, CanonType,
+          TemplateLoc);
+    }
   } else if (auto *BTD = dyn_cast<BuiltinTemplateDecl>(Template)) {
     CanonType = checkBuiltinTemplateIdType(
         *this, Keyword, BTD, CTAI.SugaredConverted, TemplateLoc, TemplateArgs);
