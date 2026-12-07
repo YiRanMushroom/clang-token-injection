@@ -15,6 +15,10 @@ namespace meta {
 
 using info = decltype(^^int);
 
+// Not defined; specialized per type whose values can be template arguments
+// through it (recon/spec/behavior.md chapter 16; <__meta/structural.h>).
+template <class _Tp> struct structural_interface;
+
 } // namespace meta
 } // namespace std
 

@@ -19,6 +19,7 @@ module _Builtin_meta [system] {
   textual header "__meta/types.h"
   textual header "__meta/substitute.h"
   textual header "__meta/define.h"
+  textual header "__meta/structural.h"
   textual header "__meta/params.h"
   textual header "__meta/annotations.h"
   textual header "__meta/diag.h"

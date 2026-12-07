@@ -322,13 +322,28 @@ static bool isPointerExtractable(const ASTContext &C, QualType U, QualType T) {
 // reflect_constant, reflect_object, reflect_function
 //===----------------------------------------------------------------------===//
 
-bool meta::reflectConstant(MetaContext &Ctx, QualType T, const APValue &V,
+bool meta::reflectConstant(MetaContext &Ctx, QualType T, const APValue &Val,
                            ReflectionValue &Result) {
   ASTContext &C = Ctx.getASTContext();
   T = T.getUnqualifiedType();
+  APValue V = Val;
   if (!T->isStructuralType()) {
-    Ctx.fail(diag::metafn_value_not_structural_type) << T;
-    return false;
+    // Chapter 16: structural by a std::meta::structural_interface; the value
+    // is formed as for a template argument.
+    MetaSema *MS = Ctx.getMetaSema();
+    if (!MS || !MS->isStructuralType(Ctx.getLoc(), T)) {
+      Ctx.fail(diag::metafn_value_not_structural_type) << T;
+      return false;
+    }
+    auto Eval = [&](const Expr *E, APValue &Out) {
+      return Ctx.evaluateNested(E, ConstantExprKind::Normal, Out);
+    };
+    auto Err = [&](unsigned Which, QualType Ty, StringRef A, StringRef B) {
+      Ctx.fail(diag::metafn_structural_interface_value) << Which << Ty << A
+                                                         << B;
+    };
+    if (!MS->formStructuralValue(Ctx.getLoc(), T, V, Eval, Err))
+      return false;
   }
   if (!isTemplateArgumentValue(V)) {
     Ctx.fail(diag::metafn_result_not_representable) << 0;

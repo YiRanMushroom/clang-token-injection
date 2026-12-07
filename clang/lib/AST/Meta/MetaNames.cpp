@@ -461,6 +461,9 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
         // printPretty writes only the braces of a class value; GCC names
         // the class first.
         QualType T = TPO->getType().getUnqualifiedType();
+        // A value of a type structural by its interface (chapter 16).
+        if (C.printStructuralInterfaceValue(OS, Policy, T, TPO->getValue()))
+          break;
         if (T->isRecordType())
           T.print(OS, Policy);
         TPO->getValue().printPretty(OS, Policy, T, &C);

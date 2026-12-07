@@ -5679,6 +5679,22 @@ def err_template_nontype_parm_rvalue_ref : Error<
   "non-type template parameter has rvalue reference type %0">;
 def err_template_nontype_parm_not_structural : Error<
   "type %0 of non-type template parameter is not a structural type">;
+def err_structural_interface_bad : Error<
+  "%0 %select{has no static function 'to_structural' that can be called with "
+  "a value of type %2|has no static function 'from_structural' that can be "
+  "called with a value of type %3|has a 'from_structural' that returns %3, "
+  "not %2}1">;
+def err_structural_interface_value : Error<
+  "%select{%1 has no usable 'std::meta::structural_interface'|"
+  "for a template argument of type %1, to_structural(from_structural(%2)) is "
+  "%3, not %2|the 'display' of the 'std::meta::structural_interface' of %1 "
+  "does not give a string}0">;
+def err_structural_interface_not_constant : Error<
+  "a call of 'std::meta::structural_interface' for this template argument is "
+  "not a constant expression">;
+def err_structural_interface_not_template_argument : Error<
+  "the value of type %0 formed by its 'std::meta::structural_interface' "
+  "cannot be a template argument">;
 def note_not_structural_non_public : Note<
   "%0 is not a structural type because it has a "
   "%select{non-static data member|base class}1 that is not public">;

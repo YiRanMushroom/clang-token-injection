@@ -30,6 +30,8 @@ class access_context {
   consteval access_context(info __scope, info __designating_class) noexcept
       : __scope_(__scope), __designating_class_(__designating_class) {}
 
+  friend struct structural_interface<access_context>;
+
 public:
   access_context() = delete;
 

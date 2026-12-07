@@ -4521,6 +4521,10 @@ llvm::Error ASTReader::ReadASTBlock(ModuleFile &F,
         OpenMPRequiresDecls.push_back(ReadDeclID(F, Record, I));
       break;
 
+    case STRUCTURAL_INTERFACE_VALUES:
+      PendingStructuralInterfaceValues.push_back({&F, Record});
+      break;
+
     case TOKEN_REFLECTIONS:
       PendingTokenReflections.push_back({&F, Record});
       break;
@@ -9514,6 +9518,25 @@ void ASTReader::UpdateSema() {
     }
   }
   PendingTokenReflections.clear();
+
+  // What values of types structural by their interface stand for.
+  auto Pending = std::move(PendingStructuralInterfaceValues);
+  PendingStructuralInterfaceValues.clear();
+  for (auto &[MF, Rec] : Pending) {
+    ASTRecordReader R(*this, *MF);
+    R.setRecord(Rec);
+    while (R.getIdx() < R.size()) {
+      ASTContext::StructuralInterfaceValue Info;
+      Info.Type = R.readQualType();
+      Info.Value = R.readAPValue();
+      Info.StructuralType = R.readQualType();
+      Info.Structural = R.readAPValue();
+      Info.HasDisplay = R.readInt();
+      Info.Display = R.readString();
+      Info.FromASTFile = true;
+      getContext().addStructuralInterfaceValue(std::move(Info));
+    }
+  }
 
   // Load the offsets of the declarations that Sema references.
   // They will be lazily deserialized when needed.

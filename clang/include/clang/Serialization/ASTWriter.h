@@ -632,6 +632,10 @@ private:
                             bool IsModule);
   void WriteDeclAndTypes(ASTContext &Context);
   void PrepareWritingSpecialDecls(Sema &SemaRef);
+
+  /// The STRUCTURAL_INTERFACE_VALUES record, prepared before the
+  /// declarations and types are written.
+  RecordData StructuralInterfaceRecord;
   void WriteSpecialDeclRecords(Sema &SemaRef);
   void WriteSpecializationsUpdates(bool IsPartial);
   void WriteDeclUpdatesBlocks(ASTContext &Context,

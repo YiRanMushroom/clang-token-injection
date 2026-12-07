@@ -33,6 +33,8 @@
                                 // define_static_array uses the traits)
 #include <__meta/define.h>      // [meta.reflection.define.aggregate], [meta.define.static] (P3491)
 #include <__meta/scope.h>       // [meta.reflection.scope] (P3795)
+// Template arguments of types that are not structural (structural_interface).
+#include <__meta/structural.h>
 // Extensions: compile-time diagnostics and token sequences (P4380, -ftoken-injection).
 #include <__meta/diag.h>
 // Token injection (-ftoken-injection).
