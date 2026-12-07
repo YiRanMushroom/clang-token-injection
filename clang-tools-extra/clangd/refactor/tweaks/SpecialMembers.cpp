@@ -6,6 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 #include "ParsedAST.h"
+#include "SourceCode.h"
 #include "refactor/InsertionPoint.h"
 #include "refactor/Tweak.h"
 #include "clang/AST/DeclCXX.h"
@@ -101,6 +102,12 @@ public:
     if (auto *N = Inputs.ASTSelection.commonAncestor())
       Class = const_cast<CXXRecordDecl *>(N->ASTNode.get<CXXRecordDecl>());
     if (!Class || !Class->isThisDeclarationADefinition() || Class->isUnion())
+      return false;
+    // A class body made by token injection (a decorator replaced the class,
+    // a macro call declared it): the members could not be written into it.
+    const SourceManager &SM = Inputs.AST->getSourceManager();
+    if (isTokenInjected(Class->getBraceRange().getEnd(), SM) ||
+        isTokenInjected(Class->getLocation(), SM))
       return false;
 
     // Tweak is only available if some members are missing.

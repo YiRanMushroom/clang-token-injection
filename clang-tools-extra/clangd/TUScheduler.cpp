@@ -102,34 +102,8 @@ namespace {
 /// returns does not hold the file. A shorter build finishes; its result is
 /// dropped as before.
 constexpr std::chrono::seconds SupersededBuildLimit(2);
-
-/// Set when the scheduler stops a build (buildStopped). A build started for a
-/// request (the preamble of an update) is stopped with the request: Parent is
-/// the flag of the context it was started from.
-struct BuildStop {
-  std::atomic<bool> Stopped{false};
-  std::shared_ptr<const BuildStop> Parent;
-};
-Key<std::shared_ptr<const BuildStop>> BuildStopKey;
-
-/// A stop flag for a new build in the current context: the context value and
-/// how to stop it.
-std::pair<std::shared_ptr<const BuildStop>, Canceler> newBuildStop() {
-  auto Flag = std::make_shared<BuildStop>();
-  if (const auto *Parent = Context::current().get(BuildStopKey))
-    Flag->Parent = *Parent;
-  return {Flag, [Flag] { Flag->Stopped.store(true); }};
-}
 } // namespace
 
-bool buildStopped() {
-  const auto *Flag = Context::current().get(BuildStopKey);
-  for (const BuildStop *F = Flag ? Flag->get() : nullptr; F;
-       F = F->Parent.get())
-    if (F->Stopped.load())
-      return true;
-  return false;
-}
 using std::chrono::steady_clock;
 
 namespace {
@@ -549,13 +523,13 @@ public:
 
         // The build can be stopped (stop(), or superseded after a while):
         // native compile-time code checks for it (NativeHelper).
-        auto [Flag, Cancel] = newBuildStop();
+        auto [BuildCtx, Stop] = stoppableBuild();
         {
           std::lock_guard<std::mutex> Lock(Mutex);
-          CancelBuild = std::move(Cancel);
+          CancelBuild = std::move(Stop);
           BuildStart = std::chrono::steady_clock::now();
         }
-        WithContextValue Stoppable(BuildStopKey, std::move(Flag));
+        WithContext Stoppable(std::move(BuildCtx));
         // Build the preamble and let the waiters know about it.
         build(std::move(*CurrentReq));
         std::lock_guard<std::mutex> Lock(Mutex);
@@ -1526,13 +1500,13 @@ void ASTWorker::run() {
       WithContext Guard(std::move(CurrentRequest->Ctx));
       // The request can be stopped (stop(), or superseded after a while):
       // native compile-time code checks for it (NativeHelper).
-      auto [Flag, Cancel] = newBuildStop();
+      auto [RunCtx, Stop] = stoppableBuild();
       {
         std::lock_guard<std::mutex> Lock(Mutex);
-        CancelCurrent = std::move(Cancel);
+        CancelCurrent = std::move(Stop);
         CurrentStart = steady_clock::now();
       }
-      WithContextValue Stoppable(BuildStopKey, std::move(Flag));
+      WithContext Stoppable(std::move(RunCtx));
       Status.update([&](TUStatus &Status) {
         Status.ASTActivity.K = ASTAction::RunningAction;
         Status.ASTActivity.Name = CurrentRequest->Name;

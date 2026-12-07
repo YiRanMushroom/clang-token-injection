@@ -68,6 +68,17 @@ Tweak::Selection::Selection(const SymbolIndex *Index, ParsedAST &AST,
   Cursor = SM.getComposedLoc(SM.getMainFileID(), RangeBegin);
 }
 
+// The selection is in tokens that token injection produced: they have no
+// text of their own in a file, so there is nothing a tweak could edit.
+static bool selectsInjectedTokens(const Tweak::Selection &S) {
+  const SelectionTree::Node *N = S.ASTSelection.commonAncestor();
+  if (!N)
+    return false;
+  SourceRange R = N->ASTNode.getSourceRange();
+  const SourceManager &SM = S.AST->getSourceManager();
+  return isTokenInjected(R.getBegin(), SM) || isTokenInjected(R.getEnd(), SM);
+}
+
 std::vector<std::unique_ptr<Tweak>>
 prepareTweaks(const Tweak::Selection &S,
               llvm::function_ref<bool(const Tweak &)> Filter,
@@ -75,6 +86,8 @@ prepareTweaks(const Tweak::Selection &S,
   validateRegistry();
 
   std::vector<std::unique_ptr<Tweak>> Available;
+  if (selectsInjectedTokens(S))
+    return Available;
   for (auto &T : getAllTweaks(Modules)) {
     if (!Filter(*T) || !T->prepare(S))
       continue;
@@ -93,7 +106,7 @@ prepareTweak(StringRef ID, const Tweak::Selection &S,
   for (auto &T : getAllTweaks(Modules)) {
     if (T->id() != ID)
       continue;
-    if (!T->prepare(S))
+    if (selectsInjectedTokens(S) || !T->prepare(S))
       return error("failed to prepare() tweak {0}", ID);
     return std::move(T);
   }

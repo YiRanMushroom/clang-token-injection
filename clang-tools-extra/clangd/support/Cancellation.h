@@ -82,6 +82,19 @@ std::pair<Context, Canceler> cancelableTask(int Reason = 1);
 /// This isn't free (context lookup) - don't call it in a tight loop.
 int isCancelled(const Context &Ctx = Context::current());
 
+/// A build (of a file: AST, preamble, index) that its owner can stop: when the
+/// file is closed, a newer update supersedes it, or the index shuts down.
+/// Native compile-time code (token injection) checks buildStopped() and ends.
+/// The returned Context defines the scope of the build; a build started inside
+/// another (a preamble for an update) is stopped with it. Unlike
+/// cancelableTask, this is not cancellation by the client: a cancelled request
+/// whose result is still needed goes on.
+std::pair<Context, Canceler> stoppableBuild();
+
+/// Whether the build of the current context, or one it was started in, was
+/// stopped.
+bool buildStopped(const Context &Ctx = Context::current());
+
 /// Conventional error when no result is returned due to cancellation.
 class CancelledError : public llvm::ErrorInfo<CancelledError> {
 public:

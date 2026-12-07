@@ -111,6 +111,13 @@ TEST_F(ExtractVariableTest, Test) {
   )cpp";
   EXPECT_UNAVAILABLE(NoCrashCases);
 
+  // A postfix ++ has two arguments but is no binary operator.
+  const char *PostfixIncrement = R"cpp(
+    struct C { int operator++(int); };
+    int f(C c) { return [[c++]] + 1; }
+  )cpp";
+  EXPECT_AVAILABLE(PostfixIncrement);
+
   const char *UnavailableCases = R"cpp(
     int xyz(int a = [[1]]) {
       struct T {

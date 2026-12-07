@@ -32,6 +32,30 @@ std::pair<Context, Canceler> cancelableTask(int Reason) {
   };
 }
 
+namespace {
+struct BuildStop {
+  std::shared_ptr<std::atomic<bool>> Stopped;
+  const BuildStop *Parent;
+};
+Key<BuildStop> BuildStopKey;
+} // namespace
+
+std::pair<Context, Canceler> stoppableBuild() {
+  BuildStop State;
+  State.Stopped = std::make_shared<std::atomic<bool>>(false);
+  State.Parent = Context::current().get(BuildStopKey);
+  return {Context::current().derive(BuildStopKey, State),
+          [Flag(State.Stopped)] { Flag->store(true); }};
+}
+
+bool buildStopped(const Context &Ctx) {
+  for (const BuildStop *State = Ctx.get(BuildStopKey); State;
+       State = State->Parent)
+    if (State->Stopped->load())
+      return true;
+  return false;
+}
+
 int isCancelled(const Context &Ctx) {
   for (const CancelState *State = Ctx.get(StateKey); State != nullptr;
        State = State->Parent)

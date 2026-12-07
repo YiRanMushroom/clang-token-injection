@@ -210,12 +210,6 @@ public:
 /// and scheduling tasks.
 /// Callbacks are run on a threadpool and it's appropriate to do slow work in
 /// them. Each task has a name, used for tracing (should be UpperCamelCase).
-/// Whether the build running in the current context was stopped by the
-/// scheduler: its file was closed, or a newer update superseded it after a
-/// while. Native compile-time code (token injection) checks it to stop; a
-/// stopped build is not published. Cancellation by the client is not this.
-bool buildStopped();
-
 class TUScheduler {
 public:
   struct Options {

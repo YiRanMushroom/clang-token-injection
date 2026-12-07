@@ -98,6 +98,11 @@ SourceLocation includeHashLoc(FileID IncludedFile, const SourceManager &SM);
 ///     `-DName=foo`, the spelling location will be "<command line>".
 bool isSpelledInSource(SourceLocation Loc, const SourceManager &SM);
 
+/// Whether a token at \p Loc came through a token injection expansion (a
+/// macro call name!(...), queue_injection, a decorator result, ...): the code
+/// there is not written where it stands, edits cannot go into it.
+bool isTokenInjected(SourceLocation Loc, const SourceManager &SM);
+
 /// Turns a token range into a half-open range and checks its correctness.
 /// The resulting range will have only valid source location on both sides, both
 /// of which are file locations.
