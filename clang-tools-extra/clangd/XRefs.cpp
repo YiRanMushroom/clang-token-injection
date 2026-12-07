@@ -389,6 +389,10 @@ std::vector<LocatedSymbol> findImplementors(llvm::DenseSet<SymbolID> IDs,
       Results.emplace_back();
       Results.back().Name = Object.Name.str();
       Results.back().PreferredDeclaration = *DeclLoc;
+      // An override declared here and defined elsewhere (or nowhere) has no
+      // definition in the index.
+      if (!Object.Definition)
+        return;
       auto DefLoc = indexToLSPLocation(Object.Definition, MainFilePath);
       if (!DefLoc) {
         elog("Failed to convert location: {0}", DefLoc.takeError());
