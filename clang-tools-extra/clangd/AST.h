@@ -197,6 +197,14 @@ const NamedDecl *calledTokenInjectionMacro(ParsedAST &AST,
 /// written (a macro declared by '@std::meta::macro').
 const NamedDecl *tokenInjectionMacroTarget(ParsedAST &AST,
                                            const NamedDecl *Macro);
+/// The declaration of \p Macro as written (also for one declared by
+/// '@std::meta::macro'), such as `consteval twice!(...) = twice_impl`.
+std::string tokenInjectionMacroDefinition(ParsedAST &AST,
+                                          const NamedDecl *Macro);
+/// Whether \p Loc is in the expansion of a token injection macro call
+/// `name!(...)` (not in one of its arguments, whose tokens keep their place).
+/// Text edits there would change the call, not the code the location is in.
+bool isInTokenInjectionMacroCall(const SourceManager &SM, SourceLocation Loc);
 
 /// Gets the nested name specifier necessary for spelling \p ND in \p
 /// DestContext, at \p InsertionPoint. It selects the shortest suffix of \p ND

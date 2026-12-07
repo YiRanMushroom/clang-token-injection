@@ -500,6 +500,18 @@ bool TokenInjectionParser::parseMacroArguments(SmallVectorImpl<Token> &Args,
   // The location of the last entity token given back (below).
   SourceLocation EntityLoc;
   while (true) {
+    if (P.Tok.is(tok::code_completion)) {
+      // Code completion in the arguments (the lexer stops there): they are
+      // parsed as expressions where the call is, so that completion and
+      // signature help see the code as written. The macro's own parameters
+      // offer no signature help.
+      Args.push_back(P.Tok);
+      SmallVector<Expr *, 4> Ignored;
+      parseInPlace(Args, OpenLoc, /*One=*/nullptr, &Ignored, /*Runs=*/{});
+      P.cutOffParsing();
+      Unterminated = true;
+      return false;
+    }
     if (P.Tok.is(tok::eof)) {
       P.Diag(OpenLoc, diag::err_ti_macro_unterminated);
       Unterminated = true;

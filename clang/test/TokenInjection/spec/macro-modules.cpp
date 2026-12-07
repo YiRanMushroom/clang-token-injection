@@ -27,6 +27,16 @@ export consteval seq twice(seq, seq args) { return ^^{ (\(args)) * 2 }; }
 @std::meta::macro
 consteval seq not_exported(seq, seq) { return ^^{ 0 }; }
 
+// In an export region the macro declarations are exported by the region.
+export namespace N {
+@std::meta::macro
+consteval seq thrice(seq, seq args) { return ^^{ (\(args)) * 3 }; }
+}
+export {
+@std::meta::macro
+consteval seq four(seq, seq args) { return ^^{ (\(args)) * 4 }; }
+}
+
 consteval decorator_result same(info) { return keep(); }
 @same export int m1();
 // expected-no-diagnostics
@@ -43,6 +53,7 @@ import m;
 #include <vector>
 static_assert(show!(1) == 2);
 static_assert(twice!(3) == 6);
+static_assert(N::thrice!(3) == 9 && four!(3) == 12);
 std::vector<int> v{7};
 int f = first!(v);
 int h = hidden!(1);        // expected-error {{there is no macro 'hidden!'}}

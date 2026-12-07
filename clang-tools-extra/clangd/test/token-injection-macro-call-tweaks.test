@@ -1,0 +1,32 @@
+# SwapBinaryOperands is not offered where an operand is a token injection
+# macro call or the operator comes from one (the text edit would cross the
+# call); inside an argument, whose tokens keep their place, it is.
+#
+# RUN: rm -rf %t && split-file %s %t
+# RUN: clangd -enable-config=0 -log=verbose --compile-commands-dir=%t -check=%t/calls.cpp \
+# RUN:   -check-lines=5-6 2>&1 | FileCheck -check-prefix=CALL %s
+# RUN: clangd -enable-config=0 -log=verbose --compile-commands-dir=%t -check=%t/calls.cpp \
+# RUN:   -check-lines=7 2>&1 | FileCheck -check-prefix=ARG %s
+
+# CALL: Testing features at each token
+# CALL-NOT: SwapBinaryOperands
+# CALL: All checks completed, 0 errors
+
+# ARG: Testing features at each token
+# ARG: tweak: SwapBinaryOperands
+# ARG-NOT: FAIL
+# ARG: All checks completed, 0 errors
+
+#--- compile_flags.txt
+-std=c++26
+-freflection
+-ftoken-injection
+
+#--- calls.cpp
+#include <meta>
+consteval std::meta::token_sequence twice_impl(std::meta::token_sequence, std::meta::token_sequence a) { return ^^{ ((\(a)) * 2) }; }
+consteval twice!(...) = twice_impl;
+int y = 4;
+int a = twice!(1) + y + twice!(2);
+int b = y - twice!(y);
+int c = twice!(y + 1);
