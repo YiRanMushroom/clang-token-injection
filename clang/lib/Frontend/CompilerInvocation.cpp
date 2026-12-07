@@ -5254,7 +5254,12 @@ bool CompilerInvocation::CreateFromArgsImpl(
       Res.getFrontendOpts().ProgramAction ==
           frontend::GenerateModuleInterface) {
     Res.getHeaderSearchOpts().ModulesSkipDiagnosticOptions = true;
-    Res.getHeaderSearchOpts().ModulesSkipHeaderSearchPaths = true;
+    // Token injection: the header search paths stay in the module file. A
+    // translation unit that imports it as native code (-fnative-module-file=,
+    // recon/spec/behavior.md 4.1) is compiled for the machine that compiles,
+    // whatever the program's target, and finds its headers where the module
+    // found them (they are in the unhashed control block, not checked on
+    // import).
   }
   ParseAPINotesArgs(Res.getAPINotesOpts(), Args, Diags);
 

@@ -4283,6 +4283,14 @@ def fnative_compile_arg_EQ : Joined<["-"], "fnative-compile-arg=">,
   HelpText<"An option of the driver's command line for the generated native "
            "code">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeCompileArgs">>;
+// The options of the driver's command line that find libraries and the
+// toolchain (cc1 only): the native code gets them only when it is built for
+// the program's target.
+def fnative_program_arg_EQ : Joined<["-"], "fnative-program-arg=">,
+  Visibility<[CC1Option]>,
+  HelpText<"A library or toolchain option of the driver's command line, for "
+           "native code built for the program's target">,
+  MarshallingInfoStringVector<PreprocessorOpts<"NativeProgramArgs">>;
 def fdump_lang_injection_EQ : Joined<["-"], "fdump-lang-injection=">,
   Group<f_Group>, MetaVarName<"<file>">,
   HelpText<"Write the expansion log of token injection (macro expansions, "

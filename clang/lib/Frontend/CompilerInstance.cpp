@@ -488,6 +488,58 @@ public:
     }
     return false;
   }
+  bool ReadHeaderSearchOptions(const HeaderSearchOptions &HSOpts, StringRef,
+                               StringRef, bool) override {
+    Build.Libcxx = HSOpts.UseLibcxx;
+    if (!HSOpts.Sysroot.empty() && HSOpts.Sysroot != "/")
+      Build.HeaderOptions.emplace_back("-isysroot", HSOpts.Sysroot);
+    return false;
+  }
+  // The include entries in cc1 form, in order (ObjC ones are of no use).
+  bool ReadHeaderSearchPaths(const HeaderSearchOptions &HSOpts,
+                             bool) override {
+    for (const HeaderSearchOptions::Entry &E : HSOpts.UserEntries) {
+      const char *Opt;
+      switch (E.Group) {
+      case frontend::Angled:
+        Opt = E.IsFramework ? "-F" : "-I";
+        break;
+      case frontend::Quoted:
+        Opt = "-iquote";
+        break;
+      case frontend::After:
+        Opt = "-idirafter";
+        break;
+      case frontend::System:
+        Opt = E.IsFramework
+                  ? (E.IgnoreSysRoot ? "-iframework" : "-iframeworkwithsysroot")
+                  : (E.IgnoreSysRoot ? "-isystem" : "-iwithsysroot");
+        break;
+      case frontend::ExternCSystem:
+        Opt = "-internal-externc-isystem";
+        break;
+      case frontend::CSystem:
+        Opt = "-c-isystem";
+        break;
+      case frontend::CXXSystem:
+        Opt = "-cxx-isystem";
+        break;
+      default:
+        continue;
+      }
+      Build.HeaderOptions.emplace_back(Opt, E.Path);
+    }
+    for (const HeaderSearchOptions::SystemHeaderPrefix &P :
+         HSOpts.SystemHeaderPrefixes)
+      Build.HeaderOptions.emplace_back(
+          (P.IsSystemHeader ? "--system-header-prefix="
+                            : "--no-system-header-prefix=") +
+              P.Prefix,
+          "");
+    for (const std::string &V : HSOpts.VFSOverlayFiles)
+      Build.HeaderOptions.emplace_back("-ivfsoverlay", V);
+    return false;
+  }
 };
 } // namespace
 
