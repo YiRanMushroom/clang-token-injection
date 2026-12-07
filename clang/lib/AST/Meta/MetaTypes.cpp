@@ -426,6 +426,7 @@ bool evaluateIsEnumerableType(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                   /*DropRefs=*/false);
   bool Value = false;
   if (const auto *ED = T->getAsEnumDecl()) {
+    Sema->requireCompleteType(Ctx.getLoc(), T);
     const EnumDecl *Def = ED->getDefinition();
     Value = Def && !Def->isBeingDefined();
   } else if (const auto *RD = T->getAsRecordDecl()) {
