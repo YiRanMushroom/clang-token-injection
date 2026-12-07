@@ -582,13 +582,18 @@ void Preprocessor::LexTokensInString(SmallVectorImpl<Token> &Tokens,
                                      StringRef Code, SourceLocation Loc) {
   std::unique_ptr<Lexer> L = Lexer::CreateScratchLexer(Code, Loc, Loc, *this);
   L->LexingInjectedString = true;
-  EnterSourceFileWithLexer(std::move(L), /*Dir=*/nullptr);
   // The tokens of the string are not tokens of the translation unit: the
   // token watchers (clangd's token buffer, token reflections) do not see
-  // them.
+  // them, and the callbacks see no file entered (it is left as the end of a
+  // macro, which tells them nothing).
   auto Watcher = std::move(OnToken);
   OnToken = nullptr;
-  llvm::scope_exit Restore([&] { OnToken = std::move(Watcher); });
+  std::unique_ptr<PPCallbacks> SavedCallbacks = std::move(Callbacks);
+  llvm::scope_exit Restore([&] {
+    OnToken = std::move(Watcher);
+    Callbacks = std::move(SavedCallbacks);
+  });
+  EnterSourceFileWithLexer(std::move(L), /*Dir=*/nullptr);
   for (;;) {
     Token Tok;
     Lex(Tok);
