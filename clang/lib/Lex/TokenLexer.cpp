@@ -743,7 +743,10 @@ bool TokenLexer::Lex(Token &Tok) {
       PP.HandlePoisonedIdentifier(Tok);
     }
 
-    if (!DisableMacroExpansion && II->isHandleIdentifierCase())
+    // Under std::meta::preprocess any identifier may name one of its
+    // macros (Preprocessor::expandWithMacroSource).
+    if (!DisableMacroExpansion &&
+        (II->isHandleIdentifierCase() || PP.getActiveMacroSource()))
       return PP.HandleIdentifier(Tok);
   }
 
@@ -794,6 +797,19 @@ bool TokenLexer::pasteTokens(Token &LHSTok, ArrayRef<Token> TokenStream,
 
     // Get the RHS token.
     const Token &RHS = TokenStream[CurIdx];
+
+    // A constant interpolated into the tokens of std::meta::preprocess (an
+    // annotation token) is no preprocessing token: no paste forms a valid
+    // one with it.
+    if (PreprocessMacroSource *Src = PP.getActiveMacroSource();
+        Src && (LHSTok.isAnnotation() || RHS.isAnnotation())) {
+      auto Spell = [&](const Token &T) {
+        return T.isAnnotation() ? Src->getAnnotationSpelling(T)
+                                : PP.getSpelling(T);
+      };
+      PP.Diag(PasteOpLoc, diag::err_pp_bad_paste) << Spell(LHSTok) + Spell(RHS);
+      return true;
+    }
 
     // Allocate space for the result token.  This is guaranteed to be enough for
     // the two tokens.

@@ -1615,6 +1615,14 @@ void Preprocessor::ExpandBuiltinMacro(Token &Tok) {
     // end of the expansion history.
     Loc = SourceMgr.getExpansionRange(Loc).getEnd();
     PresumedLoc PLoc = SourceMgr.getPresumedLoc(Loc);
+    // std::meta::preprocess: the line of its place.
+    std::string PlaceFile;
+    unsigned PlaceLine = 1;
+    if (ActiveMacroSource) {
+      ActiveMacroSource->getPlace(PlaceFile, PlaceLine);
+      PLoc = PresumedLoc(PlaceFile.c_str(), FileID(), PlaceLine, 1,
+                         SourceLocation());
+    }
 
     // __LINE__ expands to a simple numeric value.
     OS << (PLoc.isValid()? PLoc.getLine() : 1);
@@ -1624,6 +1632,14 @@ void Preprocessor::ExpandBuiltinMacro(Token &Tok) {
     // C99 6.10.8: "__FILE__: The presumed name of the current source file (a
     // character string literal)". This can be affected by #line.
     PresumedLoc PLoc = SourceMgr.getPresumedLoc(Tok.getLocation());
+    // std::meta::preprocess: the file of its place.
+    std::string PlaceFile;
+    unsigned PlaceLine = 1;
+    if (ActiveMacroSource && II != Ident__BASE_FILE__) {
+      ActiveMacroSource->getPlace(PlaceFile, PlaceLine);
+      PLoc = PresumedLoc(PlaceFile.c_str(), FileID(), PlaceLine, 1,
+                         SourceLocation());
+    }
 
     // __BASE_FILE__ is a GNU extension that returns the top of the presumed
     // #include stack instead of the current file.
@@ -1747,7 +1763,11 @@ void Preprocessor::ExpandBuiltinMacro(Token &Tok) {
       // translation anyway.
       CounterValue = MaxPosValue;
     }
-    OS << CounterValue++;
+    // std::meta::preprocess: the counter of its translation unit.
+    if (ActiveMacroSource)
+      OS << ActiveMacroSource->takeCounter();
+    else
+      OS << CounterValue++;
     Tok.setKind(tok::numeric_constant);
   } else if (II == Ident__has_feature) {
     EvaluateFeatureLikeBuiltinMacro(OS, Tok, II, *this, false,

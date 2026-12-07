@@ -276,3 +276,165 @@ bool Preprocessor::dropInjectedModuleDeclarations(
   Toks.truncate(Out);
   return Any;
 }
+
+//===----------------------------------------------------------------------===//
+// std::meta::preprocess (recon/spec/behavior.md 3.9)
+//===----------------------------------------------------------------------===//
+
+PreprocessMacroSource::~PreprocessMacroSource() = default;
+
+void Preprocessor::expandWithMacroSource(ArrayRef<Token> Toks,
+                                         PreprocessMacroSource &Source,
+                                         DiagnosticsEngine &TempDiags,
+                                         SmallVectorImpl<Token> &Out) {
+  // The tokens go on the lexer stack above whatever is being lexed (the
+  // caching layer of tentative parsing is left and entered again), followed
+  // by an end of file that stops the expansion: a function-like macro whose
+  // call is not closed reads it and reports the error.
+  bool WasCaching = InCachingLexMode();
+  if (WasCaching)
+    ExitCachingLexMode();
+  // Nothing of this is a token of the translation unit: no watcher, no
+  // callback, no import or module state (the nested level keeps Lex from
+  // updating it), no diagnostic of the program.
+  auto Watcher = std::move(OnToken);
+  OnToken = nullptr;
+  std::unique_ptr<PPCallbacks> SavedCallbacks = std::move(Callbacks);
+  DiagnosticsEngine *SavedDiags = Diags;
+  Diags = &TempDiags;
+  PreprocessMacroSource *SavedSource = ActiveMacroSource;
+  ActiveMacroSource = &Source;
+  Token SavedExport = LastExportKeyword;
+  bool SavedDisable = DisableMacroExpansion;
+  DisableMacroExpansion = false;
+  ++LexLevel;
+
+  size_t Depth = IncludeMacroStack.size();
+  auto Buf = std::make_unique<Token[]>(Toks.size() + 1);
+  std::copy(Toks.begin(), Toks.end(), Buf.get());
+  Token &End = Buf[Toks.size()];
+  End.startToken();
+  End.setKind(tok::eof);
+  End.setLocation(Toks.empty() ? SourceLocation() : Toks.back().getLocation());
+  EnterTokenStream(std::move(Buf), Toks.size() + 1,
+                   /*DisableMacroExpansion=*/false, /*IsReinject=*/false);
+  for (;;) {
+    Token Tok;
+    Lex(Tok);
+    if (Tok.is(tok::eof))
+      break;
+    Out.push_back(Tok);
+  }
+  while (IncludeMacroStack.size() > Depth)
+    RemoveTopOfLexerStack();
+
+  --LexLevel;
+  DisableMacroExpansion = SavedDisable;
+  LastExportKeyword = SavedExport;
+  ActiveMacroSource = SavedSource;
+  Diags = SavedDiags;
+  Callbacks = std::move(SavedCallbacks);
+  OnToken = std::move(Watcher);
+  if (WasCaching)
+    EnterCachingLexModeUnchecked();
+}
+
+bool Preprocessor::runInjectedPragmas(SmallVectorImpl<Token> &Toks) {
+  auto IsPragma = [&](const Token &T) {
+    return !T.isAnnotation() && isPragmaOperator(T.getIdentifierInfo());
+  };
+  if (llvm::none_of(Toks, IsPragma))
+    return false;
+  // A diagnostic pragma takes effect from its location on (the diagnostic
+  // state is kept by position in each file and expansion). Relocated tokens
+  // spelled in several buffers are in several expansions, all at the same
+  // position of the site, which would not order a pragma with the tokens
+  // after it. So the relocated tokens are spelled again, in order, in one
+  // scratch buffer and relocated once more: one expansion, in which each
+  // token comes after the ones before it.
+  SourceManager &SM = getSourceManager();
+  std::optional<SourceRange> Site;
+  SrcMgr::ExpansionKind Kind = SrcMgr::ExpansionKind::Macro;
+  SmallVector<Token, 32> Respell;
+  SmallVector<std::string, 32> Spellings;
+  SmallVector<unsigned, 32> Index;
+  for (unsigned I = 0, N = Toks.size(); I != N; ++I) {
+    SourceLocation L = Toks[I].getLocation();
+    if (Toks[I].isAnnotation() || !L.isMacroID())
+      continue;
+    const SrcMgr::ExpansionInfo &E = SM.getSLocEntry(SM.getFileID(L)).getExpansion();
+    if (!E.isTokenInjectionExpansion())
+      continue;
+    SourceRange R(E.getExpansionLocStart(), E.getExpansionLocEnd());
+    if (!Site) {
+      Site = R;
+      Kind = E.getKind();
+    } else if (*Site != R) {
+      continue;
+    }
+    Index.push_back(I);
+    Respell.push_back(Toks[I]);
+    Spellings.push_back(getSpelling(Toks[I]));
+  }
+  if (Site && !Respell.empty()) {
+    SmallVector<StringRef, 32> Refs(Spellings.begin(), Spellings.end());
+    spellTokensInScratch(Respell, Refs);
+    relocateInjectedTokens(Respell, *Site, Kind);
+    for (unsigned K = 0, N = Index.size(); K != N; ++K)
+      Toks[Index[K]] = Respell[K];
+  }
+  // The operator is handled as the preprocessor handles it in a source file:
+  // the tokens after it go on the lexer stack (the caching layer of tentative
+  // parsing is left and entered again), followed by an end of file that
+  // marks their end; the handler reads its parenthesized operand from them
+  // and leaves in its token what follows the pragma. The other tokens are
+  // not looked at (macro expansion is disabled for the stream).
+  bool WasCaching = InCachingLexMode();
+  if (WasCaching)
+    ExitCachingLexMode();
+  Token SavedExport = LastExportKeyword;
+  ++LexLevel;
+  size_t Depth = IncludeMacroStack.size();
+
+  SmallVector<Token, 32> Out;
+  size_t I = 0, N = Toks.size();
+  while (I != N && !IsPragma(Toks[I]))
+    Out.push_back(Toks[I++]);
+  if (I != N) {
+    auto Buf = std::make_unique<Token[]>(N - I);
+    std::copy(Toks.begin() + I + 1, Toks.end(), Buf.get());
+    Token &End = Buf[N - I - 1];
+    End.startToken();
+    End.setKind(tok::eof);
+    End.setLocation(Toks.back().getEndLoc());
+    End.setEofData(this);
+    EnterTokenStream(std::move(Buf), N - I, /*DisableMacroExpansion=*/true,
+                     /*IsReinject=*/true);
+    Token Tok = Toks[I];
+    for (;;) {
+      if (IsPragma(Tok)) {
+        bool Saved = InInjectedPragma;
+        InInjectedPragma = true;
+        // Leaves in Tok the first token after the pragma.
+        if (Tok.getIdentifierInfo() == Ident_Pragma)
+          Handle_Pragma(Tok);
+        else
+          HandleMicrosoft__pragma(Tok);
+        InInjectedPragma = Saved;
+        continue;
+      }
+      if (Tok.is(tok::eof) && Tok.getEofData() == this)
+        break;
+      Out.push_back(Tok);
+      Lex(Tok);
+    }
+  }
+  while (IncludeMacroStack.size() > Depth)
+    RemoveTopOfLexerStack();
+  --LexLevel;
+  LastExportKeyword = SavedExport;
+  if (WasCaching)
+    EnterCachingLexModeUnchecked();
+  Toks.assign(Out.begin(), Out.end());
+  return true;
+}

@@ -187,6 +187,7 @@ bool meta::gatherAnnotations(MetaContext &Ctx, ReflectionValue R,
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
     break;
   }

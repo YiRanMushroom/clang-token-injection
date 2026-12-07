@@ -172,6 +172,26 @@ public:
   }
 };
 
+/// What macro replacement uses in place of the preprocessor's own macros
+/// while Preprocessor::expandWithMacroSource runs (recon/spec/behavior.md
+/// 3.9, std::meta::preprocess). Implemented by Sema.
+class PreprocessMacroSource {
+public:
+  virtual ~PreprocessMacroSource();
+  /// The macro \p II names, or none. Not asked for the macros whose value
+  /// the preprocessor computes.
+  virtual MacroDefinition lookupMacro(const IdentifierInfo *II) = 0;
+  /// Whether __LINE__, __FILE__ and __FILE_NAME__ are replaced, and the
+  /// presumed file name and line they give (those of the place).
+  virtual bool getPlace(std::string &File, unsigned &Line) = 0;
+  /// Whether __COUNTER__ is replaced, and its next value (which advances).
+  virtual bool hasCounter() = 0;
+  virtual unsigned takeCounter() = 0;
+  /// The spelling '#' gives an annotation token (a constant interpolated
+  /// into the tokens).
+  virtual std::string getAnnotationSpelling(const Token &Tok) = 0;
+};
+
 /// Engages in a tight little dance with the lexer to efficiently
 /// preprocess tokens.
 ///
@@ -183,6 +203,11 @@ class Preprocessor {
   friend class VariadicMacroScopeGuard;
 
   llvm::unique_function<void(const clang::Token &)> OnToken;
+  /// The macros of std::meta::preprocess while expandWithMacroSource runs.
+  PreprocessMacroSource *ActiveMacroSource = nullptr;
+  /// A _Pragma operator of injected tokens is being carried out
+  /// (runInjectedPragmas).
+  bool InInjectedPragma = false;
   /// Functor for getting the dependency preprocessor directives of a file.
   ///
   /// These are directives derived from a special form of lexing where the
@@ -1929,6 +1954,34 @@ public:
   /// that expands to 'Code' at location 'Loc'.
   void LexTokensInString(SmallVectorImpl<Token> &Tokens, StringRef Code,
                          SourceLocation Loc);
+
+  /// recon/spec/behavior.md 3.9 (std::meta::preprocess): appends to \p Out
+  /// the tokens \p Toks after macro replacement, as for tokens of a source
+  /// file, with the macros \p Source gives instead of the preprocessor's
+  /// own. Only replacement happens (no directive, no _Pragma); the
+  /// preprocessor's state does not change, the token watchers and callbacks
+  /// see nothing, and diagnostics go to \p TempDiags.
+  void expandWithMacroSource(ArrayRef<Token> Toks,
+                             PreprocessMacroSource &Source,
+                             DiagnosticsEngine &TempDiags,
+                             SmallVectorImpl<Token> &Out);
+  PreprocessMacroSource *getActiveMacroSource() const {
+    return ActiveMacroSource;
+  }
+
+  /// Whether \p II is _Pragma, or __pragma under Microsoft extensions.
+  bool isPragmaOperator(const IdentifierInfo *II) const {
+    return II == Ident_Pragma || (Ident__pragma && II == Ident__pragma);
+  }
+
+  /// Token injection: injected tokens are not preprocessed again, but a
+  /// pragma operator among them (_Pragma, __pragma) acts where they are
+  /// injected, as a #pragma written there (recon/spec/behavior.md 3.9). Carries
+  /// out the pragma operators of \p Toks and replaces each by what its pragma
+  /// gives (nothing, or the annotation tokens of a pragma the parser handles).
+  /// A pragma that would change the macros is an error. Returns whether
+  /// \p Toks had a pragma operator.
+  bool runInjectedPragmas(SmallVectorImpl<Token> &Toks);
 
   /// Lex all tokens for this preprocessor until (and excluding) end of file.
   void LexTokensUntilEOF(std::vector<Token> *Tokens = nullptr);

@@ -1423,6 +1423,12 @@ bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateModule(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_module_query:
     return evaluateModuleQuery(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_preprocessor:
+    return evaluatePreprocessor(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_preprocessor_query:
+    return evaluatePreprocessorQuery(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_preprocessor_text:
+    return evaluatePreprocessorText(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_native_ref:
     // Replaced when it is checked (SemaNative.cpp).
     return Ctx.failUnsupported();

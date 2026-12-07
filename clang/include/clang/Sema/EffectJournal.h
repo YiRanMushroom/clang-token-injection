@@ -156,6 +156,14 @@ public:
 
   std::optional<int64_t> macroCallQuery(int64_t Op) override;
 
+  SourceLocation getPreprocessorPoint(SourceLocation EvalLoc) override;
+  unsigned getPreprocessorCounter() override;
+  const TokenSequence *preprocess(const ReflectedPreprocessorPart *Defs,
+                                  const ReflectedPreprocessorPart *TU,
+                                  const ReflectedPreprocessorPart *Place,
+                                  const TokenSequence *In, SourceLocation Loc,
+                                  std::string &Error) override;
+
   TokenInjectionDump *getInjectionDump() override;
   TokenInjectionDump *getClassFinalDump() override;
 

@@ -256,6 +256,31 @@ def TIModule : TokenInjectionBuiltin<"module", "std::meta::info(...)",
 def TIModuleQuery : TokenInjectionBuiltin<"module_query", "long int(...)",
                                           [NoThrow, CustomTypeChecking]>;
 
+// Preprocessor macros from code (recon/spec/behavior.md 3.9), for the <meta>
+// functions of clang/lib/Headers/cxx/__meta/preprocessor.h. Evaluated in
+// clang/lib/AST/Meta/MetaPreprocessor.cpp.
+// std::meta::info __builtin_ti_preprocessor(op, args...):
+//    0 ()                current_preprocessor_context()
+//    1 (c)               macro_definitions_of(c)
+//    2 (c)               translation_unit_of(c)
+//    3 (c)               evaluation_place_of(c)
+//    4 (d, tu, pl, s)    preprocess(d, tu, pl, s): a token sequence
+// long __builtin_ti_preprocessor_query(op, args...):
+//    0 (d)               the number of macros of d
+//    1 (d, s, n)         the macro named by the string s of length n: -1
+//                        none, 0 object-like, 1 function-like
+// const char *__builtin_ti_preprocessor_text(op, args...):
+//    0 (d, i)            the name of the i-th macro of d
+//    1 (d, i)            its replacement list
+def TIPreprocessor : TokenInjectionBuiltin<"preprocessor", "std::meta::info(...)",
+                                           [NoThrow, CustomTypeChecking]>;
+def TIPreprocessorQuery : TokenInjectionBuiltin<"preprocessor_query",
+                                                "long int(...)",
+                                                [NoThrow, CustomTypeChecking]>;
+def TIPreprocessorText : TokenInjectionBuiltin<"preprocessor_text",
+                                               "char const*(...)",
+                                               [NoThrow, CustomTypeChecking]>;
+
 // void __builtin_ti_native_ref(op, args...): replaced when it is checked
 // (SemaNative.cpp), never evaluated:
 //    0 ()         in the body of a function decorated with

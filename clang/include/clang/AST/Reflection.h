@@ -46,6 +46,7 @@ class ReflectedBaseDescription;
 class ReflectedBaseSpecifier;
 class ReflectedConstant;
 class ReflectedDataMemberSpec;
+class ReflectedPreprocessorPart;
 class TokenSequence;
 class ValueDecl;
 
@@ -132,7 +133,13 @@ enum class ReflectionKind : std::uint8_t {
   /// same module.
   Module,
 
-  LastKind = Module
+  /// A preprocessor context or one of its parts: its macro definitions, its
+  /// translation unit, its evaluation place (recon/spec/behavior.md 3.9).
+  /// Operand: const ReflectedPreprocessorPart *
+  /// (clang/AST/ReflectionPreprocessor.h). Equal for the same node only.
+  Preprocessor,
+
+  LastKind = Preprocessor
 };
 
 /// Whether \p D is exported from its module (std::meta::is_exported,
@@ -212,6 +219,8 @@ public:
   static ReflectionValue
   makeBaseDescription(const ReflectedBaseDescription *B);
   static ReflectionValue makeModule(const Module *M);
+  static ReflectionValue
+  makePreprocessor(const ReflectedPreprocessorPart *P);
   /// @}
 
   /// Do not use this other than to implement serialization and the bytecode
@@ -250,6 +259,7 @@ public:
     return Kind == ReflectionKind::BaseDescription;
   }
   bool isModule() const { return Kind == ReflectionKind::Module; }
+  bool isPreprocessor() const { return Kind == ReflectionKind::Preprocessor; }
 
   /// \name Asserting accessors, one per kind.
   /// @{
@@ -270,6 +280,7 @@ public:
   const CXXRecordDecl *castAsClassDefinition() const;
   const ReflectedBaseDescription *castAsBaseDescription() const;
   const Module *castAsModule() const;
+  const ReflectedPreprocessorPart *castAsPreprocessor() const;
   /// @}
 
   /// The declaration of the reflected entity, or null if it has none

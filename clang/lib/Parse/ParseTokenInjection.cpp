@@ -871,6 +871,7 @@ void TokenInjectionParser::prepareInjectedTokens(
   SmallVector<Token, 32> Mat;
   materializeBoundTokens(P.Actions, P.PP, Toks, Mat);
   P.PP.dropInjectedModuleDeclarations(Mat);
+  P.PP.runInjectedPragmas(Mat);
   Toks.assign(Mat.begin(), Mat.end());
 }
 

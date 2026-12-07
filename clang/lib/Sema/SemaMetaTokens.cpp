@@ -177,6 +177,30 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       return false;
     Shapes.assign({S::Info}); // is_exported (r)
     return true;
+  // Preprocessor macros from code (MetaPreprocessor.cpp).
+  case Builtin::BI__builtin_ti_preprocessor:
+    if (Op == 0)
+      Shapes.clear(); // current_preprocessor_context ()
+    else if (Op >= 1 && Op <= 3)
+      Shapes.assign({S::Info}); // (c)
+    else if (Op == 4)
+      Shapes.assign({S::Info, S::Info, S::Info, S::Info}); // (d, tu, pl, s)
+    else
+      return false;
+    return true;
+  case Builtin::BI__builtin_ti_preprocessor_query:
+    if (Op == 0)
+      Shapes.assign({S::Info}); // (d)
+    else if (Op == 1)
+      Shapes.assign({S::Info, S::Any, S::Integer}); // (d, s, n)
+    else
+      return false;
+    return true;
+  case Builtin::BI__builtin_ti_preprocessor_text:
+    if (Op != 0 && Op != 1)
+      return false;
+    Shapes.assign({S::Info, S::Integer}); // (d, i)
+    return true;
   // Macro calls (MetaTokens.cpp).
   case Builtin::BI__builtin_ti_macro_query:
     if (Op != 0)

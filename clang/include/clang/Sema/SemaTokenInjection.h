@@ -31,6 +31,9 @@
 #include <optional>
 
 namespace clang {
+
+class PreprocessorMacros;
+class ReflectedPreprocessorPart;
 class SemaDecorator;
 class SemaNative;
 class CallExpr;
@@ -464,6 +467,18 @@ public:
   /// Whether the innermost macro call being evaluated is written with '->'
   /// (std::meta::macro_receiver_is_arrow); std::nullopt outside the
   /// evaluation of a macro call.
+  /// \name Preprocessor macros from code (recon/spec/behavior.md 3.9,
+  /// SemaPreprocessorMacros.cpp); see TokenInjectionSema.
+  ///@{
+  SourceLocation getPreprocessorPoint(SourceLocation EvalLoc);
+  unsigned getPreprocessorCounter();
+  const TokenSequence *preprocess(const ReflectedPreprocessorPart *Defs,
+                                  const ReflectedPreprocessorPart *TU,
+                                  const ReflectedPreprocessorPart *Place,
+                                  const TokenSequence *In, SourceLocation Loc,
+                                  std::string &Error);
+  ///@}
+
   std::optional<bool> getMacroReceiverIsArrow() const {
     if (MacroCallArrows.empty())
       return std::nullopt;
@@ -813,6 +828,9 @@ private:
 
   sema::TokenInjectionHandler *Handler = nullptr;
   std::unique_ptr<sema::EffectJournal> Journal;
+  /// The macro definitions of preprocessor contexts (spec 3.9).
+  std::unique_ptr<PreprocessorMacros> PPMacros;
+  PreprocessorMacros &preprocessorMacros();
   /// Shared with the token watcher of the preprocessor, which may outlive
   /// Sema.
   std::shared_ptr<TokenRecorder> Recorder;

@@ -105,6 +105,7 @@ add_clang_library(clangSema
   SemaOpenMP.cpp
   SemaOverload.cpp
   SemaPPC.cpp
+  SemaPreprocessorMacros.cpp
   SemaProxy.cpp
   SemaPseudoObject.cpp
   SemaRISCV.cpp

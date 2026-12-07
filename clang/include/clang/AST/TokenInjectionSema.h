@@ -27,6 +27,8 @@
 
 namespace clang {
 
+class ReflectedPreprocessorPart;
+
 class ConstevalBlockDecl;
 class CXX26AnnotationAttr;
 class CXXRecordDecl;
@@ -225,6 +227,28 @@ public:
   virtual ModuleExportResult addModuleReexport(const Module *M,
                                                SourceRange Site) = 0;
 
+  ///@}
+
+  /// \name Preprocessor macros from code (recon/spec/behavior.md 3.9)
+  ///@{
+
+  /// The point of current_preprocessor_context() (an expansion location):
+  /// in a template instantiation its point of instantiation, otherwise
+  /// \p EvalLoc, where the evaluated expression is.
+  virtual SourceLocation getPreprocessorPoint(SourceLocation EvalLoc) = 0;
+
+  /// The value __COUNTER__ has now.
+  virtual unsigned getPreprocessorCounter() = 0;
+
+  /// preprocess: the tokens \p In after macro replacement with the macros
+  /// \p Defs, __LINE__ and __FILE__ from \p Place, __COUNTER__ from \p TU
+  /// (each null for none). Null, with \p Error set, if the preprocessor
+  /// reports an error. \p Loc is the call of the <meta> function.
+  virtual const TokenSequence *
+  preprocess(const ReflectedPreprocessorPart *Defs,
+             const ReflectedPreprocessorPart *TU,
+             const ReflectedPreprocessorPart *Place, const TokenSequence *In,
+             SourceLocation Loc, std::string &Error) = 0;
   ///@}
 
   /// \name Frames of nested evaluations

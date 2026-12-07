@@ -623,7 +623,10 @@ FunctionDecl *SemaTokenInjection::selectRawBracketMacro(
     bool &Ambiguous) {
   Ambiguous = false;
   Sema &S = SemaRef;
-  if (Object->isTypeDependent() || Object->containsErrors())
+  // A placeholder (an unresolved overload set, a builtin function named
+  // in parentheses) has no type whose associated classes could be looked in.
+  if (Object->isTypeDependent() || Object->containsErrors() ||
+      Object->getType().isNull() || Object->hasPlaceholderType())
     return nullptr;
   Expr *Args[] = {Object};
   UnresolvedSet<16> Fns, Raw;

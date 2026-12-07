@@ -17,6 +17,7 @@
 #include "clang/AST/DeclObjC.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/ExprOpenMP.h"
+#include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/StmtVisitor.h"
 #include "clang/AST/TypeBase.h"
 #include "clang/Serialization/ASTReader.h"
@@ -562,6 +563,33 @@ void ASTRecordWriter::writeTokenSequenceRef(const TokenSequence *TS) {
       Record.AddIdentifierRef(T.isLiteral() ? nullptr
                                             : T.getIdentifierInfo());
     }
+  }
+}
+
+void ASTRecordWriter::writePreprocessorPartRef(
+    const ReflectedPreprocessorPart *P) {
+  push_back(P->getPart());
+  AddSourceLocation(P->getPoint());
+  // Where the counter stands: when a live context was taken, or the next
+  // value of one read.
+  push_back(P->isLive() ? P->getCounter() : P->getNextCounter());
+  // The place as __FILE__ and __LINE__ give it where it was taken: in the
+  // reader the file of the point has another (absolute) name.
+  if (P->getPart() == ReflectedPreprocessorPart::Context ||
+      P->getPart() == ReflectedPreprocessorPart::EvaluationPlace) {
+    auto [File, Line] = P->getPlace(getASTContext());
+    AddString(File);
+    push_back(Line);
+  }
+  if (P->getPart() != ReflectedPreprocessorPart::Context &&
+      P->getPart() != ReflectedPreprocessorPart::MacroDefinitions)
+    return;
+  ArrayRef<ReflectedPreprocessorPart::Definition> Defs =
+      P->getDefinitions(getASTContext());
+  push_back(Defs.size());
+  for (const ReflectedPreprocessorPart::Definition &D : Defs) {
+    AddString(D.Name);
+    AddString(D.Replacement);
   }
 }
 

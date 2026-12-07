@@ -155,6 +155,10 @@ def SpliceSpecifierRef : RefPropertyType<"SpliceSpecifier"> {
 def TokenSequenceRef : RefPropertyType<"TokenSequence"> {
   let ConstWhenWriting = 1;
 }
+// A preprocessor context or part (recon/spec/behavior.md 3.9).
+def PreprocessorPartRef : RefPropertyType<"ReflectedPreprocessorPart"> {
+  let ConstWhenWriting = 1;
+}
   def ExprRef : SubclassPropertyType<"Expr", StmtRef>;
 def TemplateArgument : PropertyType;
 def TemplateArgumentKind : EnumPropertyType<"TemplateArgument::ArgKind">;
@@ -702,6 +706,11 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
     let Conditional = [{ reflectionKind == ReflectionKind::TokenSequence }];
     let Read = [{ reflection.castAsTokenSequence() }];
   }
+  // A preprocessor context or part, its macro definitions as text.
+  def : Property<"preprocessorPart", PreprocessorPartRef> {
+    let Conditional = [{ reflectionKind == ReflectionKind::Preprocessor }];
+    let Read = [{ reflection.castAsPreprocessor() }];
+  }
   // The underlying constants of the annotations (P3795R2), as reflections.
   def : Property<"memberSpecAnnotations", Array<APValue>> {
     let Conditional = [{ reflectionKind == ReflectionKind::DataMemberSpec }];
@@ -783,6 +792,8 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
     case ReflectionKind::Module:
       // Not stored (ASTWriter.cpp shouldStoreEvaluatedValue).
       break;
+    case ReflectionKind::Preprocessor:
+      return APValue(ReflectionValue::makePreprocessor(*preprocessorPart));
     case ReflectionKind::FunctionBody:
       return APValue(ReflectionValue::makeFunctionBody(*reflectionBodyOf));
     case ReflectionKind::ClassDefinition:

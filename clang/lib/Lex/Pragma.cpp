@@ -14,6 +14,7 @@
 #include "clang/Lex/Pragma.h"
 #include "clang/Basic/CLWarnings.h"
 #include "clang/Basic/Diagnostic.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/IdentifierTable.h"
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/LangOptions.h"
@@ -462,6 +463,12 @@ void Preprocessor::HandlePragmaPoison() {
     // by saying we're skipping contents, so we need to do this manually.
     IdentifierInfo *II = LookUpIdentifierInfo(Tok);
 
+    // Injected tokens change no macro (recon/spec/behavior.md 3.9).
+    if (InInjectedPragma) {
+      Diag(Tok, diag::err_ti_injected_pragma_changes_macros) << "poison";
+      continue;
+    }
+
     // Already poisoned.
     if (II->isPoisoned()) continue;
 
@@ -635,6 +642,12 @@ void Preprocessor::HandlePragmaPushMacro(Token &PushMacroTok) {
   // Parse the pragma directive and get the macro IdentifierInfo*.
   IdentifierInfo *IdentInfo = ParsePragmaPushOrPopMacro(PushMacroTok);
   if (!IdentInfo) return;
+  // Injected tokens change no macro (recon/spec/behavior.md 3.9).
+  if (InInjectedPragma) {
+    Diag(PushMacroTok, diag::err_ti_injected_pragma_changes_macros)
+        << "push_macro";
+    return;
+  }
 
   // Get the MacroInfo associated with IdentInfo.
   MacroInfo *MI = getMacroInfo(IdentInfo);
@@ -660,6 +673,11 @@ void Preprocessor::HandlePragmaPopMacro(Token &PopMacroTok) {
   // Parse the pragma directive and get the macro IdentifierInfo*.
   IdentifierInfo *IdentInfo = ParsePragmaPushOrPopMacro(PopMacroTok);
   if (!IdentInfo) return;
+  if (InInjectedPragma) {
+    Diag(PopMacroTok, diag::err_ti_injected_pragma_changes_macros)
+        << "pop_macro";
+    return;
+  }
 
   // Find the vector<MacroInfo*> associated with the macro.
   llvm::DenseMap<IdentifierInfo *, std::vector<MacroInfo *>>::iterator iter =
