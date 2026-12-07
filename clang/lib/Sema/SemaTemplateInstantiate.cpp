@@ -4161,6 +4161,7 @@ bool Sema::InstantiateClassImpl(
   // Token injection (T4-SPEC): the members whose decorators run on each
   // specialization, with their instantiations.
   SmallVector<std::pair<Decl *, Decl *>, 2> DecoratedMembers;
+  bool DecoratedMembersRun = false;
   for (auto *Member : Pattern->decls()) {
     // Don't instantiate members not belonging in this semantic context.
     // e.g. for:
@@ -4195,8 +4196,9 @@ bool Sema::InstantiateClassImpl(
     Decl *NewMember = Instantiator.Visit(Member);
     if (InjectionScope)
       InjectionScope->noteInstantiatedMember(Member, NewMember);
-    if (getLangOpts().Decorators &&
-        SemaDecorator::atClassInstantiation(Member))
+    bool Decorated = getLangOpts().Decorators &&
+                     SemaDecorator::atClassInstantiation(Member);
+    if (Decorated)
       DecoratedMembers.emplace_back(Member, NewMember);
     if (NewMember) {
       if (FieldDecl *Field = dyn_cast<FieldDecl>(NewMember)) {
@@ -4237,6 +4239,14 @@ bool Sema::InstantiateClassImpl(
       // declaration invalid.
       // For now, we expect to skip some members that we can't yet handle.
     }
+
+    // Token injection (T4-SPEC): the member's decorators run now, the member
+    // being in the class (and a field in its field list), before the members
+    // after it are instantiated (spec 8.3).
+    if (Decorated && !Instantiation->isInvalidDecl() &&
+        TokenInjection().decorators().runMemberAtClassInstantiation(
+            Member, NewMember, TemplateArgs))
+      DecoratedMembersRun = true;
   }
 
   // Token injection (T4-SPEC): on the open specialization, the decorators of
@@ -4244,7 +4254,8 @@ bool Sema::InstantiateClassImpl(
   // queue.
   if (getLangOpts().Decorators)
     TokenInjection().decorators().runAtClassInstantiation(
-        Instantiation, Pattern, DecoratedMembers, TemplateArgs);
+        Instantiation, Pattern, DecoratedMembers, TemplateArgs,
+        DecoratedMembersRun);
   // Fields of members that a replacement removed (spec 12.2) are no fields.
   llvm::erase_if(Fields,
                  [&](Decl *F) { return !Instantiation->containsDecl(F); });
