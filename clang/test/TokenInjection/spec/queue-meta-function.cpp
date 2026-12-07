@@ -62,7 +62,38 @@ consteval { queue_meta_function(^^third::G, ^^grow); }   // expected-error {{can
 
 consteval decorator_result rep(info) { return replace(^^{ struct G { }; }); }
 namespace third { struct H { }; }
-consteval { queue_meta_function(^^third::H, ^^rep); }    // expected-error {{}}
+consteval { queue_meta_function(^^third::H, ^^rep); }    // expected-error {{a metafunction applied with 'queue_meta_function' cannot return 'replace': the entity is settled}}
 
 // Not in a consteval block: no effects allowed.
 constexpr int bad = (queue_meta_function(^^third::F, ^^with_tag), 0);   // expected-error {{must be initialized by a constant expression}}
+
+// A token decorator brought in with `then` receives the tokens of the
+// declaration as it is now (13.2).
+namespace third { struct T1 { int x; }; }
+consteval decorator_result see(token_sequence d) {
+  token_sequence v = d == ^^{ struct T1 { int x; }; } ? ^^{ 1 } : ^^{ 0 };
+  return add_members(^^{ static constexpr int seen = \(v); });
+}
+consteval decorator_result th(info) { return then(^^see); }
+consteval { queue_meta_function(^^third::T1, ^^th); }
+static_assert(third::T1::seen == 1);
+
+// Also when the class is still open: applied, under the same limit.
+struct O {
+  consteval { queue_meta_function(^^O, ^^with_tag); }    // O::tag
+  consteval { queue_meta_function(^^O, ^^grow); }        // expected-error {{cannot add a non-static data member to 'O' from a metafunction applied with 'queue_meta_function'}}
+};
+static_assert(O::tag[0] == 'O');
+
+// add_members on a class template: template code, also for the
+// specializations instantiated before the call.
+consteval decorator_result st(info) { return add_members(^^{ static constexpr int s = 1; }); }
+template <class T> struct T2 { };
+T2<int> t2;                                              // instantiated before
+consteval { queue_meta_function(^^T2, ^^st); }
+static_assert(T2<long>::s == 1 && T2<int>::s == 1);
+
+// discard is an error, as replace.
+consteval decorator_result dis(info) { return discard(); }
+namespace third { struct D { }; }
+consteval { queue_meta_function(^^third::D, ^^dis); }    // expected-error {{a metafunction applied with 'queue_meta_function' cannot return 'discard': the entity is settled}}

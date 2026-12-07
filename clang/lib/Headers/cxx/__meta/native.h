@@ -360,7 +360,8 @@ __native_consteval_implementation_macro(token_sequence, token_sequence __a) {
 consteval native_consteval_implementation!(...) =
     __native_consteval_implementation_macro;
 
-// What leaves wire<T>::to and wire<T>::from on the compiler's side.
+// What leaves wire<T>::to and wire<T>::from on the compiler's side: a
+// bad_wire that names the type.
 template <class _Tp> consteval wire_data __native_to(const _Tp &__v) {
   static_assert(__wire_sendable<_Tp>,
                 "native_consteval: a type of the function does not cross "
@@ -368,10 +369,11 @@ template <class _Tp> consteval wire_data __native_to(const _Tp &__v) {
   try {
     return wire<_Tp>::to(__v);
   } catch (const bad_wire &__e) {
-    consteval_error_str("native_consteval",
-                        "std::meta::bad_wire left std::meta::wire<" +
-                            ::std::string(display_string_of(^^_Tp)) +
-                            ">::to: " + __e.what());
+    // An exception of the evaluation like any other (4.3): reported at
+    // the call, naming the type whose wire threw.
+    throw bad_wire("std::meta::bad_wire left std::meta::wire<" +
+                   ::std::string(display_string_of(^^_Tp)) + ">::to: " +
+                   __e.what());
   }
 }
 
@@ -382,10 +384,11 @@ template <class _Tp> consteval _Tp __native_from(const wire_data &__d) {
   try {
     return wire<_Tp>::from(__d);
   } catch (const bad_wire &__e) {
-    consteval_error_str("native_consteval",
-                        "std::meta::bad_wire left std::meta::wire<" +
-                            ::std::string(display_string_of(^^_Tp)) +
-                            ">::from: " + __e.what());
+    // An exception of the evaluation like any other (4.3): reported at
+    // the call, naming the type whose wire threw.
+    throw bad_wire("std::meta::bad_wire left std::meta::wire<" +
+                   ::std::string(display_string_of(^^_Tp)) + ">::from: " +
+                   __e.what());
   }
 }
 

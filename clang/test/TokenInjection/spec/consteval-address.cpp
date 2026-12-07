@@ -27,6 +27,7 @@ template <auto M>
 int callm() { return (O{}.*M)(); }
 int v3 = callm<pm>();                // 7
 
+// CHECK: @m = {{.*}}global i32 2,
 // CHECK-LABEL: define {{.*}} @_Z4callITnDaXadL_Z5plus1iEEEiv()
 // CHECK: ret i32 2
 // CHECK-LABEL: define {{.*}} @_Z5call2IXadL_Z5plus1iEEEiv()
