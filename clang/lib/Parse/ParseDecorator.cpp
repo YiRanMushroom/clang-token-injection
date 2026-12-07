@@ -1074,8 +1074,10 @@ void TokenInjectionParser::applyGivenCode(Decl *D) {
       !P.Actions.TokenInjection().decorators().getSetBody(FD))
     return;
   // A member declared in its class: parsed with the bodies of the member
-  // functions defined there, at the end of the outermost class.
+  // functions defined there, at the end of the outermost class. Defined in
+  // its class, it is inline, as with a written body ([dcl.inline]).
   if (!P.ClassStack.empty() && FD->getDeclContext() == P.Actions.CurContext) {
+    FD->setImplicitlyInline();
     auto *LM = new Parser::LexedMethod(&P, FD);
     takeSetBody(FD, LM->Toks);
     P.getCurrentClass().LateParsedDeclarations.push_back(LM);
