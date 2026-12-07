@@ -1,0 +1,47 @@
+# Spec 3.9 in clangd: the macros come from the preamble. A context taken in
+# the main file finds them in the preamble's macro history; a context taken
+# in the header is a value of the preamble (its macro definitions are written
+# into it); a forwarding macro of the header gives the main file's place.
+#
+# RUN: rm -rf %t && split-file %s %t
+# RUN: clangd -enable-config=0 -log=verbose --compile-commands-dir=%t -check=%t/main.cpp 2>&1 \
+# RUN:   | FileCheck -strict-whitespace %s
+
+# CHECK: Built preamble
+# CHECK-NOT: static assertion failed
+# CHECK: All checks completed, 0 errors
+
+#--- compile_flags.txt
+-std=c++26
+-freflection
+-ftoken-injection
+
+#--- lib.h
+#pragma once
+#include <meta>
+#include <string_view>
+#define SQUARE(x) ((x) * (x))
+#define STR(x) STR_(x)
+#define STR_(x) #x
+#define WHERE __FILE__ ":" STR(__LINE__)
+constexpr auto lib = std::meta::current_preprocessor_context();
+#undef SQUARE
+
+@std::meta::macro
+consteval std::meta::token_sequence where(std::meta::token_sequence,
+                                          std::meta::token_sequence) {
+  auto user = std::meta::current_preprocessor_context();
+  return preprocess(macro_definitions_of(lib), translation_unit_of(user),
+                    evaluation_place_of(user), std::meta::tokenize("WHERE"));
+}
+
+#--- main.cpp
+#include "lib.h"
+#define CUBE(x) ((x) * (x) * (x))
+constexpr auto here = std::meta::current_preprocessor_context();
+static_assert(preprocess(macro_definitions_of(here), {}, {}, std::meta::tokenize("STR(a) CUBE(2) SQUARE(2)")) ==
+              std::meta::tokenize("\"a\" ((2) * (2) * (2)) SQUARE(2)"));
+static_assert(preprocess(macro_definitions_of(lib), {}, {}, std::meta::tokenize("SQUARE(3) CUBE(3)")) ==
+              std::meta::tokenize("((3) * (3)) CUBE(3)"));
+constexpr std::string_view w = where!();
+static_assert(w.ends_with("main.cpp:8"));

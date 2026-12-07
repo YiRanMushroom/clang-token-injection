@@ -11127,6 +11127,10 @@ ASTNodeImporter::ImportAPValue(const APValue &FromValue) {
       // Modules are not owned by an ASTContext.
       Result = APValue(From);
       break;
+    case ReflectionKind::Preprocessor:
+      // Of the translation unit of the source context: kept as it is.
+      Result = APValue(From);
+      break;
     }
     break;
   }

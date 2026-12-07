@@ -247,6 +247,7 @@ class ReflectedBaseDescription;
 class ReflectedBaseSpecifier;
 class ReflectedConstant;
 class ReflectedDataMemberSpec;
+class PreprocessorDefinitionsSource;
 
 /// Holds long-lived AST nodes (such as types and decls) that can be
 /// referred to throughout the semantic analysis of a file.
@@ -264,6 +265,23 @@ class ASTContext : public RefCountedBase<ASTContext> {
   mutable llvm::FoldingSet<ReflectedAnnotation> ReflectedAnnotations;
   mutable llvm::FoldingSet<ReflectedDataMemberSpec> ReflectedDataMemberSpecs;
   mutable llvm::FoldingSet<ReflectedBaseDescription> ReflectedBaseDescriptions;
+  /// recon/spec/behavior.md 3.9: the macro definitions of preprocessor
+  /// contexts (set by Sema), and the numbers of preprocessor parts.
+  PreprocessorDefinitionsSource *PPDefinitionsSource = nullptr;
+  mutable unsigned NextPreprocessorPartSerial = 0;
+
+public:
+  PreprocessorDefinitionsSource *getPreprocessorDefinitionsSource() const {
+    return PPDefinitionsSource;
+  }
+  void setPreprocessorDefinitionsSource(PreprocessorDefinitionsSource *S) {
+    PPDefinitionsSource = S;
+  }
+  unsigned takePreprocessorPartSerial() const {
+    return NextPreprocessorPartSerial++;
+  }
+
+private:
 
   /// The number of types created so far, per type class.
   mutable unsigned NumTypes[Type::TypeLast + 1] = {};

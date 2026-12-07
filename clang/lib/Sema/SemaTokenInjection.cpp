@@ -22,6 +22,7 @@
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/Lookup.h"
+#include "PreprocessorMacros.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Sema.h"
 

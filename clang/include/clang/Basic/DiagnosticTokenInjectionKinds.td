@@ -27,6 +27,9 @@ def err_ti_option_not_in_objc : Error<
   "'%0' is not supported in Objective-C or Objective-C++">;
 
 // Parsing injected tokens.
+def err_ti_injected_pragma_changes_macros : Error<
+  "'#pragma %0' cannot be injected: it would change the preprocessor's "
+  "macros">;
 def err_ti_no_parser : Error<
   "cannot parse injected tokens here: no parser is available">;
 def err_ti_inject_into_enclosing_class : Error<

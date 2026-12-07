@@ -215,6 +215,12 @@ public:
   /// place. The base implementation returns the builtin call.
   virtual SourceRange getMetafunctionCallRange() const;
 
+  /// Where the expression being evaluated is (recon/spec/behavior.md 3.9,
+  /// the point of current_preprocessor_context): the call of the outermost
+  /// function it calls, or this builtin call. The base implementation
+  /// gives the beginning of getMetafunctionCallRange().
+  virtual SourceLocation getEvaluationLoc() const;
+
   /// The call of the function that called the <meta> function (the call the
   /// program evaluates, for errors of native calls); invalid if unknown. The
   /// base implementation does not know it.
@@ -591,6 +597,15 @@ bool evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args, APValue &Result);
 //===----------------------------------------------------------------------===//
 // Modules, recon/spec/behavior.md 5.2-5.4 (MetaModules.cpp)
 //===----------------------------------------------------------------------===//
+
+/// Evaluate __builtin_ti_preprocessor, __builtin_ti_preprocessor_query and
+/// __builtin_ti_preprocessor_text (MetaPreprocessor.cpp).
+bool evaluatePreprocessor(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                          APValue &Result);
+bool evaluatePreprocessorQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                               APValue &Result);
+bool evaluatePreprocessorText(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                              APValue &Result);
 
 /// Evaluates __builtin_ti_module (routed from the TokenInjection group).
 bool evaluateModule(MetaContext &Ctx, ArrayRef<MetaArg> Args, APValue &Result);

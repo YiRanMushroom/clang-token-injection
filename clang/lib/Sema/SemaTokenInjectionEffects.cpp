@@ -95,6 +95,21 @@ TokenInjectionDump *EffectJournal::getClassFinalDump() {
   return S.TokenInjection().getClassFinalDump();
 }
 
+SourceLocation EffectJournal::getPreprocessorPoint(SourceLocation EvalLoc) {
+  return S.TokenInjection().getPreprocessorPoint(EvalLoc);
+}
+
+unsigned EffectJournal::getPreprocessorCounter() {
+  return S.TokenInjection().getPreprocessorCounter();
+}
+
+const TokenSequence *EffectJournal::preprocess(
+    const ReflectedPreprocessorPart *Defs, const ReflectedPreprocessorPart *TU,
+    const ReflectedPreprocessorPart *Place, const TokenSequence *In,
+    SourceLocation Loc, std::string &Error) {
+  return S.TokenInjection().preprocess(Defs, TU, Place, In, Loc, Error);
+}
+
 std::optional<int64_t> EffectJournal::macroCallQuery(int64_t Op) {
   assert(Op == 0 && "unknown macro query");
   std::optional<bool> Arrow = S.TokenInjection().getMacroReceiverIsArrow();

@@ -174,6 +174,17 @@ public:
     return getCall()->getSourceRange();
   }
 
+  // recon/spec/behavior.md 3.9: the call the evaluated expression makes.
+  SourceLocation getEvaluationLoc() const override {
+    const InterpFrame *Outer = nullptr;
+    for (const InterpFrame *F = S.Current; F && !F->isBottomFrame();
+         F = F->Caller)
+      Outer = F;
+    if (Outer && Outer->getCallRange().isValid())
+      return Outer->getCallRange().getBegin();
+    return getCall()->getBeginLoc();
+  }
+
   TokenInjectionSema *getEffectsHost() const override {
     return interp::getEffectsHost(S);
   }

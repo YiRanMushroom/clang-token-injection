@@ -32,6 +32,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "MetaEval.h"
+#include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
@@ -189,6 +190,7 @@ static std::optional<NoIdentifier> findIdentifier(const ASTContext &C,
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Module:
+  case ReflectionKind::Preprocessor:
     return NoIdentifier{diag::metafn_cannot_have_name};
   }
   if (Name.empty())
@@ -497,6 +499,11 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
   // A module: its name as written in a module-declaration (a.b, a.b:p).
   case ReflectionKind::Module:
     return R.castAsModule()->getFullModuleName();
+  // A preprocessor context or part: what it is.
+  case ReflectionKind::Preprocessor:
+    return ReflectedPreprocessorPart::getPartName(
+               R.castAsPreprocessor()->getPart())
+        .str();
   }
   return Out;
 }
@@ -604,6 +611,7 @@ static bool evaluateSourceLocationOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Module:
+  case ReflectionKind::Preprocessor:
     break;
   }
   // Without a location (an unnamed type, a value, the null reflection, ...),

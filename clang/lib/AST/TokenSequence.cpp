@@ -175,6 +175,11 @@ bool clang::lexTokenText(ASTContext &C, StringRef Text, StringRef BufferName,
                          SourceLocation IncludeLoc, SmallVectorImpl<Token> &Out,
                          llvm::function_ref<bool(const StrayToken &)> OnStray) {
   SourceManager &SM = C.getSourceManager();
+  // An include location in an AST file (code of a module evaluated here)
+  // cannot be written to an AST file of this translation unit: the buffer is
+  // included at the start of the main file instead.
+  if (IncludeLoc.isValid() && SM.isLoadedSourceLocation(SM.getFileLoc(IncludeLoc)))
+    IncludeLoc = SM.getLocForStartOfFile(SM.getMainFileID());
   FileID FID = SM.createFileID(
       llvm::MemoryBuffer::getMemBufferCopy(Text, BufferName), SrcMgr::C_User,
       /*LoadedID=*/0, /*LoadedOffset=*/0, IncludeLoc);

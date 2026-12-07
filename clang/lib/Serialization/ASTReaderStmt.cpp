@@ -35,6 +35,7 @@
 #include "clang/AST/StmtOpenMP.h"
 #include "clang/AST/StmtSYCL.h"
 #include "clang/AST/StmtTokenInjection.h"
+#include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/AST/StmtVisitor.h"
 #include "clang/AST/TemplateBase.h"
@@ -640,6 +641,33 @@ TokenSequence *ASTRecordReader::readTokenSequenceRef() {
     }
   }
   return const_cast<TokenSequence *>(TokenSequence::create(Ctx, Toks));
+}
+
+ReflectedPreprocessorPart *ASTRecordReader::readPreprocessorPartRef() {
+  auto Part = static_cast<ReflectedPreprocessorPart::PartKind>(readInt());
+  SourceLocation Point = readSourceLocation();
+  unsigned Counter = readInt();
+  std::string PlaceFile;
+  unsigned PlaceLine = 0;
+  if (Part == ReflectedPreprocessorPart::Context ||
+      Part == ReflectedPreprocessorPart::EvaluationPlace) {
+    PlaceFile = readString();
+    PlaceLine = readInt();
+  }
+  SmallVector<std::string, 0> Strings;
+  SmallVector<ReflectedPreprocessorPart::Definition, 0> Defs;
+  if (Part == ReflectedPreprocessorPart::Context ||
+      Part == ReflectedPreprocessorPart::MacroDefinitions) {
+    unsigned N = readInt();
+    Strings.reserve(2 * N);
+    for (unsigned I = 0; I != 2 * N; ++I)
+      Strings.push_back(readString());
+    for (unsigned I = 0; I != N; ++I)
+      Defs.push_back({Strings[2 * I], Strings[2 * I + 1]});
+  }
+  return const_cast<ReflectedPreprocessorPart *>(
+      ReflectedPreprocessorPart::createRead(getContext(), Part, Point, Counter,
+                                            Defs, PlaceFile, PlaceLine));
 }
 
 static const TokenSequence *readTokens(ASTRecordReader &Record) {

@@ -942,6 +942,34 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
       II.setIsPoisoned(CurrentIsPoisoned);
   }
 
+  // recon/spec/behavior.md 3.9: while std::meta::preprocess runs, macros
+  // are replaced with its macros, and nothing else is done.
+  if (ActiveMacroSource) {
+    MacroDefinition MD;
+    bool Place = &II == Ident__LINE__ || &II == Ident__FILE__ ||
+                 &II == Ident__FILE_NAME__;
+    std::string PlaceFile;
+    unsigned PlaceLine;
+    if (&II == Ident_Pragma || (Ident__pragma && &II == Ident__pragma) ||
+        (Place && !ActiveMacroSource->getPlace(PlaceFile, PlaceLine)) ||
+        (&II == Ident__COUNTER__ && !ActiveMacroSource->hasCounter()))
+      return true;
+    MacroDefinition Own = getMacroDefinition(&II);
+    MD = Own && Own.getMacroInfo()->isBuiltinMacro()
+             ? Own
+             : ActiveMacroSource->lookupMacro(&II);
+    if (!MD)
+      return true;
+    const MacroInfo *MI = MD.getMacroInfo();
+    if (!Identifier.isExpandDisabled() && MI->isEnabled()) {
+      if (!MI->isFunctionLike() || isNextPPTokenOneOf(tok::l_paren))
+        return HandleMacroExpandedIdentifier(Identifier, MD);
+    } else {
+      Identifier.setFlag(Token::DisableExpand);
+    }
+    return true;
+  }
+
   // If this identifier was poisoned, and if it was not produced from a macro
   // expansion, emit an error.
   if (II.isPoisoned() && CurPPLexer) {

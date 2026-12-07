@@ -133,6 +133,10 @@ public:
   /// Reads a token sequence (ASTRecordWriter::writeTokenSequenceRef).
   TokenSequence *readTokenSequenceRef();
 
+  /// Reads a preprocessor context or part
+  /// (ASTRecordWriter::writePreprocessorPartRef).
+  ReflectedPreprocessorPart *readPreprocessorPartRef();
+
   /// Reads a sub-statement operand during statement reading.
   Stmt *readSubStmt() { return Reader->ReadSubStmt(); }
 
