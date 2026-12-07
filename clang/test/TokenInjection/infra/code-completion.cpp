@@ -54,7 +54,7 @@ consteval std::meta::decorator_result swap_out(std::meta::info) {
   return std::meta::replace(^^{ struct Orig { int repl_member; int repl_fn(int gamma); }; });
 }
 consteval std::meta::decorator_result add_two(std::meta::info) {
-  return std::meta::add_members(^^{ int added_a = 1; int added_fn(int delta) { return delta; } });
+  return std::meta::add_members(^^{ int added_a = 1; int added_fn(int delta) { return delta; } int added_def(int e = 4) { return e; } });
 }
 
 mkfn!(made_by_macro)
@@ -85,3 +85,16 @@ void blk() {
   begin_decl!(k2) 5;
   k2 = 1;
 }
+
+// The default argument of an injected member, and of a member written by a
+// preprocessor macro, is shown although it is not one piece of a file.
+#define MAKE_DEF int macro_def(int m = 7) { return m; }
+struct ByDefine { MAKE_DEF };
+void defaults(Added *pa, ByDefine *pb) {
+  pa->added_def( );
+  pb->macro_def( );
+}
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -Xclang -code-completion-at=%s:72:34 %s 2>/dev/null | FileCheck --check-prefix=DEFARG %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -Xclang -code-completion-at=%s:95:7 %s 2>/dev/null | FileCheck --check-prefix=DEFMACRO %s
+// DEFARG: COMPLETION: added_def : [#int#]added_def({#<#int e = 4#>#})
+// DEFMACRO: COMPLETION: macro_def : [#int#]macro_def({#<#int m = 7#>#})

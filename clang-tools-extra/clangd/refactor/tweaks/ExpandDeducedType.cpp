@@ -127,6 +127,18 @@ bool ExpandDeducedType::prepare(const Selection &Inputs) {
     }
   }
 
+  // The type must be written: a declaration rewritten by the parser (a
+  // token injection macro declaration is `decltype(auto) name(...)` with
+  // those tokens at the name) has its type at a token that is not `auto`
+  // or `decltype`.
+  if (Range.isValid() && Range.getBegin().isFileID()) {
+    const syntax::Token *Spelled =
+        Inputs.AST->getTokens().spelledTokenContaining(Range.getBegin());
+    if (!Spelled || !(Spelled->kind() == tok::kw_auto ||
+                      Spelled->kind() == tok::kw_decltype))
+      Range = SourceRange();
+  }
+
   return Range.isValid();
 }
 

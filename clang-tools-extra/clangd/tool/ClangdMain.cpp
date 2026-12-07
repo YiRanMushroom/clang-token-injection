@@ -535,12 +535,15 @@ opt<ClangdServer::SkipPreambleBuildPolicy> SkipPreambleBuild{
     desc("Skip building the preamble"),
     Hidden,
     values(clEnumValN(ClangdServer::SkipPreambleBuildPolicy::Never, "never",
-                      "never skip"),
+                      "never skip (default)"),
            clEnumValN(ClangdServer::SkipPreambleBuildPolicy::Modules, "modules",
-                      "only if module use is encountered (default)"),
+                      "only if module use is encountered"),
            clEnumValN(ClangdServer::SkipPreambleBuildPolicy::Always, "always",
                       "always skip")),
-    init(ClangdServer::Options().SkipPreambleBuild),
+    // With modules support on by default, a file that imports modules keeps
+    // its preamble: without one, every edit parses all its #includes again
+    // (Qt: 5.7 s instead of 0.5 s an edit on Windows).
+    init(ClangdServer::SkipPreambleBuildPolicy::Never),
 };
 
 #if defined(__GLIBC__) && CLANGD_MALLOC_TRIM
@@ -584,8 +587,9 @@ opt<std::string> ProjectRoot{
 opt<bool> ExperimentalModulesSupport{
     "experimental-modules-support",
     cat(Features),
-    desc("Experimental support for standard c++ modules"),
-    init(false),
+    desc("Support for standard C++ modules (on by default; "
+         "--experimental-modules-support=false turns it off)"),
+    init(true),
 };
 
 /// Supports a test URI scheme with relaxed constraints for lit tests.

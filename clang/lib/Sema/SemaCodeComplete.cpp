@@ -3316,6 +3316,19 @@ static std::string GetDefaultValueString(const ParmVarDecl *Param,
     return "";
   StringRef srcText =
       Lexer::getSourceText(CharSrcRange, SM, LangOpts, &Invalid);
+  // A default argument written by a macro or injected by token injection is
+  // not one piece of a file: print the expression.
+  if ((Invalid || srcText.empty()) && SrcRange.getBegin().isMacroID() &&
+      Param->hasDefaultArg() && !Param->hasUnparsedDefaultArg() &&
+      !Param->hasUninstantiatedDefaultArg()) {
+    if (const Expr *Default = Param->getDefaultArg()) {
+      std::string Printed;
+      llvm::raw_string_ostream OS(Printed);
+      Default->printPretty(OS, nullptr, PrintingPolicy(LangOpts));
+      if (!Printed.empty())
+        return " = " + Printed;
+    }
+  }
   if (Invalid)
     return "";
 

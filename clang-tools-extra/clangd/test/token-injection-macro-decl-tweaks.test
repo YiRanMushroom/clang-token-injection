@@ -1,0 +1,25 @@
+# A macro declaration `consteval twice!(...) = impl;` is parsed as
+# `decltype(auto) twice(...)` with those tokens at the name: no tweak offers to
+# replace a deduced type there (none is written), and every tweak offered
+# applies.
+#
+# RUN: rm -rf %t && split-file %s %t
+# RUN: clangd -enable-config=0 -log=verbose --compile-commands-dir=%t -check=%t/macro.cpp 2>&1 \
+# RUN:   | FileCheck -strict-whitespace %s
+
+# CHECK: Testing features at each token
+# CHECK-NOT: ExpandDeducedType
+# CHECK: All checks completed, 0 errors
+
+#--- compile_flags.txt
+-std=c++26
+-freflection
+-ftoken-injection
+
+#--- macro.cpp
+#include <meta>
+consteval std::meta::token_sequence twice_impl(std::meta::token_sequence,
+                                               std::meta::token_sequence a) {
+  return ^^{ ((\(a)) * 2) };
+}
+consteval twice!(...) = twice_impl;
