@@ -31,8 +31,8 @@ consteval decorator_result drop(info v) {
 }
 
 consteval decorator_result bad_expr(info v) {
-  set_initializer(v, ^^{ = ) });	// expected-error {{expected expression}}
-  // expected-note@-1 {{initializer set here}}
+  set_initializer(v, ^^{ = ) });
+  // Errors in the given code are reported at the declaration it goes to.
   return keep();
 }
 
@@ -41,7 +41,7 @@ consteval decorator_result bad_expr(info v) {
 struct St {
   @paren static const int a = 1;	// expected-error {{the call of the decorator is not a constant expression}} expected-note@*:* {{the initializer given to 'set_initializer' must begin with '=' or '{'}}
   @drop static constexpr int b = 2;	// expected-error {{constexpr variable 'b' must be initialized by a constant expression}}
-  @bad_expr static const int c = 3;
+  @bad_expr static const int c = 3;	// expected-error {{expected expression}} expected-note {{initializer set here}}
   static const int d = 4;	// expected-note {{declared here}}
   consteval {	// expected-error {{could not evaluate consteval block}}
     set_initializer(^^d, ^^{ = 5 });	// expected-note@*:* {{'set_initializer' can change only the declaration being decorated}}
@@ -98,8 +98,8 @@ consteval decorator_result set_second(info f) {
   return keep();
 }
 consteval decorator_result bad_arg(info f) {
-  set_initializer(parameters_of(f)[0], ^^{ = ] });	// expected-error {{expected expression}}
-  // expected-note@-1 {{initializer set here}}
+  set_initializer(parameters_of(f)[0], ^^{ = ] });
+  // Errors in the given code are reported at the declaration it goes to.
   return keep();
 }
 consteval decorator_result spec_arg(info f) {
@@ -113,7 +113,7 @@ int f3(int a, int b = 2);
 @set_second int f3(int a, int b);	// expected-error {{redefinition of default argument}}
 int f4(int a = 1);
 @keep_it int f4(int a = 1);	// expected-error {{redefinition of default argument}}
-@bad_arg void f5(int a);
+@bad_arg void f5(int a);	// expected-error {{expected expression}} expected-note {{initializer set here}}
 void f6(int a);	// expected-note {{declared here}}
 consteval {	// expected-error {{could not evaluate consteval block}}
   set_initializer(parameters_of(^^f6)[0], ^^{ = 1 });	// expected-note@*:* {{'set_initializer' can change only the declaration being decorated}}

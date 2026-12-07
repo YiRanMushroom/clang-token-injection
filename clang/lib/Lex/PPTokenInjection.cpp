@@ -73,7 +73,11 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
   }
 
   // Tokens written inside the site (the arguments of a macro call) stay where
-  // they are, as Revzin's invocation check does.
+  // they are, as Revzin's invocation check does. Not those of a body or an
+  // initializer given by set_body or set_initializer: their site is the
+  // declaration they go to.
+  bool GivenCode = Kind == SrcMgr::ExpansionKind::SetBody ||
+                   Kind == SrcMgr::ExpansionKind::SetInitializer;
   FileIDAndOffset SiteBegin = SM.getDecomposedLoc(SM.getFileLoc(Begin));
   FileIDAndOffset SiteEnd = SM.getDecomposedLoc(SM.getFileLoc(End));
   auto InSite = [&](FileID FID, unsigned Off) {
@@ -92,7 +96,7 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
     if (Loc.isInvalid() || Loc.isMacroID())
       continue;
     auto [FID, Off] = SM.getDecomposedLoc(Loc);
-    if (InSite(FID, Off))
+    if (!GivenCode && InSite(FID, Off))
       continue;
     // The token's extent in its spelling buffer; an annotation (which has no
     // length) spans to its end location when that is in the same buffer.

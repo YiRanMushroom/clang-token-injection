@@ -1,0 +1,36 @@
+# Locations around decorators: a decorator written before 'export' ('@d export
+# struct A') is before the range of the export declaration, and hover and
+# go-to on its name still find the decorator; the body set_body gives a
+# declaration is at that declaration (not at the set_body call in the
+# decorator, before it), so hover on the declared name finds the function.
+#
+# RUN: rm -rf %t && split-file %s %t
+# RUN: clangd -enable-config=0 -log=verbose --compile-commands-dir=%t -check=%t/m.cppm 2>&1 \
+# RUN:   | FileCheck -strict-whitespace %s
+
+# CHECK: Testing features at each token
+# CHECK: 4:1 dec
+# CHECK-NEXT: definition: 1
+# CHECK-NEXT: hover: true
+# CHECK: 9:10 withbody
+# CHECK-NEXT: definition: 1
+# CHECK-NEXT: hover: true
+# CHECK: All checks completed, 0 errors
+
+#--- compile_flags.txt
+-std=c++26
+-freflection
+-ftoken-injection
+-fdecorators
+
+#--- m.cppm
+module;
+#include <meta>
+export module m;
+consteval std::meta::decorator_result dec(std::meta::info) { return std::meta::keep(); }
+@dec export struct A {};
+consteval std::meta::decorator_result body(std::meta::info f) {
+  std::meta::set_body(f, ^^{ { return 1; } });
+  return std::meta::keep();
+}
+@body int withbody(int);

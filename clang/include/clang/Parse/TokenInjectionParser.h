@@ -302,13 +302,13 @@ public:
   };
   BodyAction onFunctionBodyStart(Decl *FnDecl, CachedTokens &Body);
 
-  /// The body std::meta::set_body gave to \p FD, relocated to the call of
-  /// set_body, into \p Body (a constructor body without ctor-initializer
+  /// The body std::meta::set_body gave to \p FD, relocated to the
+  /// declaration (where \p Body begins, or its end), into \p Body (a constructor body without ctor-initializer
   /// keeps the one \p Body had). False if none was set.
   bool takeSetBody(const FunctionDecl *FD, CachedTokens &Body);
 
   /// The initializer std::meta::set_initializer gave to the variable or
-  /// data member \p D, relocated to the call of set_initializer, into
+  /// data member \p D, relocated to the declaration, into
   /// \p Init (empty: removed). False if none was set.
   bool takeSetInitializer(const Decl *D, CachedTokens &Init);
 
