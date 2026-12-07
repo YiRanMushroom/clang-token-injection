@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/SemaNative.h"
+#include "clang/Basic/TargetInfo.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
@@ -591,7 +592,9 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
 /// else the one the module files were built for (all the same), else the
 /// compiler's own (empty). For the MSVC target, the DLL runtime (/MD or
 /// /MDd) of the module files (all the same) goes to \p DebugRuntime.
-bool SemaNative::nativeTarget(SourceLocation Loc, std::string &Target,
+/// The target itself goes to \p Triple.
+bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
+                              std::string &Target,
                               bool &DebugRuntime) {
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
   const std::vector<std::string> &Args = PPOpts.NativeCompileArgs;
@@ -622,6 +625,7 @@ bool SemaNative::nativeTarget(SourceLocation Loc, std::string &Target,
   llvm::Triple T(Given.empty() ? Target : Given);
   if (T.getTriple().empty())
     T = llvm::Triple(llvm::sys::getDefaultTargetTriple());
+  Triple = T;
   if (!T.isWindowsMSVCEnvironment())
     return true;
   std::optional<bool> Debug;
@@ -667,8 +671,39 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
   if (!Cache) {
     NativeBuildCache::Settings Set = NativeBuildCache::settingsFor(PPOpts);
     Set.PassThrough = PPOpts.NativeCompileArgs;
-    if (!nativeTarget(Loc, Set.Target, Set.DebugRuntime))
+    llvm::Triple Native;
+    if (!nativeTarget(Loc, Native, Set.Target, Set.DebugRuntime))
       return {};
+    // The program's options for libraries and the toolchain, when the native
+    // code is built for the program's target (4.1: it is built for the
+    // host, whatever the program is compiled for).
+    const llvm::Triple &Program = S.Context.getTargetInfo().getTriple();
+    if (Native.getArch() == Program.getArch() &&
+        Native.getOS() == Program.getOS() &&
+        Native.getEnvironment() == Program.getEnvironment())
+      llvm::append_range(Set.PassThrough, PPOpts.NativeProgramArgs);
+    // Headers are found where the module files found theirs.
+    std::vector<std::pair<std::string, std::string>> Headers;
+    bool Libcxx = false;
+    for (const auto &B : PPOpts.NativeModuleBuilds) {
+      Libcxx |= B.Libcxx;
+      for (const auto &H : B.HeaderOptions)
+        if (!llvm::is_contained(Headers, H))
+          Headers.push_back(H);
+    }
+    if (!Headers.empty()) {
+      Set.CompileOptions.push_back("-nostdinc");
+      for (const auto &[Opt, Value] : Headers) {
+        Set.CompileOptions.push_back("-Xclang");
+        Set.CompileOptions.push_back(Opt);
+        if (!Value.empty()) {
+          Set.CompileOptions.push_back("-Xclang");
+          Set.CompileOptions.push_back(Value);
+        }
+      }
+    }
+    if (Libcxx)
+      Set.PassThrough.push_back("-stdlib=libc++");
     for (size_t I = 0; I != PPOpts.NativeModuleFiles.size(); ++I) {
       std::string P = absolutePath(PPOpts.NativeModuleFiles[I]);
       Set.PassThrough.push_back("-fmodule-file=" +

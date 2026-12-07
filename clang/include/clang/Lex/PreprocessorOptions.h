@@ -91,6 +91,10 @@ public:
   std::vector<std::string> NativeModuleFiles;
   std::vector<std::string> NativeModuleNames;
   std::vector<std::string> NativeCompileArgs;
+  /// The driver options of the program's command line that find libraries
+  /// and the toolchain (-fnative-program-arg=): the native code gets them
+  /// only when it is built for the program's target.
+  std::vector<std::string> NativeProgramArgs;
   /// How native calls are run (-fnative-calls=): "in-process" (the
   /// default), "isolated" (in a separate process; tools such as clangd) or
   /// "none".
@@ -101,11 +105,16 @@ public:
 
   /// For each module file, as read by the front end: the target triple it
   /// was built for ("" if it cannot be read) and the C runtime its code uses
-  /// on Windows (-D_DLL, -D_DEBUG in its predefined macros).
+  /// on Windows (-D_DLL, -D_DEBUG in its predefined macros); where it found
+  /// headers, as cc1 options with their value ("" for none: its include
+  /// entries, system header prefixes, overlays and sysroot), and whether it
+  /// used libc++.
   struct NativeModuleBuild {
     std::string Triple;
     bool DLLRuntime = false;
     bool DebugRuntime = false;
+    std::vector<std::pair<std::string, std::string>> HeaderOptions;
+    bool Libcxx = false;
   };
   std::vector<NativeModuleBuild> NativeModuleBuilds;
 

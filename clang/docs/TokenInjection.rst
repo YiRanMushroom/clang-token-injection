@@ -97,9 +97,13 @@ Target of the native code
 
 The native code is built for the target recorded in its module files, and all
 of them must agree. The program's own target plays no part: the driver passes
-the language options and the header, library and toolchain directories of its
-command line to the native build, but not the target or code-generation
-options. ``-Xclang -fnative-compile-arg=--target=<triple>`` names a target
+the language options of its command line to the native build, but not the
+target or code-generation options. The native build finds headers where the
+module files found theirs (a module interface records its header search
+paths, sysroot and C++ library). The program's library and toolchain options
+(``-L``, ``-B``, ``--gcc-toolchain``, ``--gcc-install-dir``, ``--sysroot``,
+``-stdlib``) are passed only when the native code is built for the program's
+target. ``-Xclang -fnative-compile-arg=--target=<triple>`` names a target
 explicitly.
 
 On Windows the compiler is a mingw program. Native code built for mingw is a

@@ -466,6 +466,7 @@ std::vector<std::string> NativeBuildCache::baseOptions(bool Link) const {
     return V;
   }
   // The language options are those of the compilation, in PassThrough.
+  llvm::append_range(V, S.CompileOptions);
   if (PIC)
     V.push_back("-fPIC");
   return V;

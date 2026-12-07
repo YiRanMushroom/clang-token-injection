@@ -74,6 +74,9 @@ public:
     /// and link gets too and that are part of the keys (include and library
     /// directories, toolchain, sysroot).
     std::vector<std::string> PassThrough;
+    /// Options that only compiles get (where headers are found); part of
+    /// the keys.
+    std::vector<std::string> CompileOptions;
     /// The target the native code is built for; empty: the compiler's own.
     /// Given as --target= unless PassThrough names one itself.
     std::string Target;

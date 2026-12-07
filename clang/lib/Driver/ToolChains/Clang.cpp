@@ -4458,8 +4458,10 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
                   options::OPT_fnative_macro_lib_EQ)) {
     // Native compile-time code (recon/spec/behavior.md 4.1): the generated
     // code is compiled by this driver again with the language options of
-    // this command line (target and code generation options left out) and
-    // the options that find the same headers, libraries and toolchain.
+    // this command line (target and code generation options left out). Its
+    // headers are found where the native module files found theirs (the
+    // front end reads that from them); the options that find libraries and
+    // the toolchain apply when it is built for this command line's target.
     for (const Arg *A : Args.filtered(
              options::OPT_std_EQ, options::OPT_freflection,
              options::OPT_fno_reflection, options::OPT_ftoken_injection,
@@ -4473,17 +4475,22 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
              options::OPT_fno_cxx_exceptions, options::OPT_frtti,
              options::OPT_fno_rtti, options::OPT_fchar8__t,
              options::OPT_fno_char8__t, options::OPT_fsigned_char,
-             options::OPT_funsigned_char, options::OPT_B, options::OPT_I,
-             options::OPT_isystem, options::OPT_iquote, options::OPT_L,
-             options::OPT_nostdinc, options::OPT_nostdincxx,
-             options::OPT_nostdlibinc, options::OPT_gcc_toolchain,
+             options::OPT_funsigned_char)) {
+      ArgStringList Rendered;
+      A->render(Args, Rendered);
+      for (const char *S : Rendered)
+        CmdArgs.push_back(
+            Args.MakeArgString(Twine("-fnative-compile-arg=") + S));
+    }
+    for (const Arg *A : Args.filtered(
+             options::OPT_B, options::OPT_L, options::OPT_gcc_toolchain,
              options::OPT_gcc_install_dir_EQ, options::OPT__sysroot_EQ,
              options::OPT_stdlib_EQ)) {
       ArgStringList Rendered;
       A->render(Args, Rendered);
       for (const char *S : Rendered)
         CmdArgs.push_back(
-            Args.MakeArgString(Twine("-fnative-compile-arg=") + S));
+            Args.MakeArgString(Twine("-fnative-program-arg=") + S));
     }
   }
 
