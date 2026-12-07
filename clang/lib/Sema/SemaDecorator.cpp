@@ -2305,7 +2305,7 @@ void SemaDecorator::runFinal(const Final &F) {
         break;
       default:
         S.Diag(Op.Site, diag::err_ti_on_finalize_result)
-            << actionName(Op.Kind);
+            << actionName(Op.Kind) << (MetaFunctionDepth != 0);
         break;
       }
     }
