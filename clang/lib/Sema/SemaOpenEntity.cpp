@@ -726,6 +726,18 @@ void SemaOpenEntity::removeMember(OpenClass &OC, NamedDecl *ND) {
 /// remove it from that namespace's lookup table, putting back the
 /// declaration it replaced there. (It stays in a redeclaration chain it
 /// joined.)
+FriendDecl *SemaOpenEntity::friendDeclarationOf(const CXXRecordDecl *Cls,
+                                               const Decl *D) {
+  const Decl *Tpl = nullptr;
+  if (const auto *FD = dyn_cast<FunctionDecl>(D))
+    Tpl = FD->getDescribedFunctionTemplate();
+  for (Decl *M : Cls->decls())
+    if (auto *FrD = dyn_cast<FriendDecl>(M))
+      if (NamedDecl *F = FrD->getFriendDecl(); F && (F == D || F == Tpl))
+        return FrD;
+  return nullptr;
+}
+
 static void unlinkFriend(NamedDecl *ND) {
   DeclContext *DC =
       ND->getDeclContext()->getRedeclContext()->getPrimaryContext();
@@ -812,8 +824,19 @@ void SemaOpenEntity::discardEntity(Decl *D, bool Replaced, SourceLocation Loc) {
         }
   DeclContext *DC = D->getLexicalDeclContext();
   if (auto *Cls = dyn_cast<CXXRecordDecl>(DC)) {
+    // A friend function is a member of the class only through its friend
+    // declaration (spec 7.5); removing that one takes the function out of
+    // its namespace too.
+    Decl *Member = D;
+    if (D->getFriendObjectKind() != Decl::FOK_None)
+      if (FriendDecl *FrD = friendDeclarationOf(Cls, D))
+        Member = FrD;
     if (OpenClass *OC = getOpenClass(Cls)) {
-      removeMembers(*OC, D);
+      removeMembers(*OC, Member);
+      return;
+    }
+    if (Member != D && Cls->containsDecl(Member)) {
+      removeFromClass(Cls, nullptr, Member);
       return;
     }
   }

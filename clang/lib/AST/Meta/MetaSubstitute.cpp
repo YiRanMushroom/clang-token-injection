@@ -41,6 +41,7 @@
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/ExprCXX.h"
 #include "clang/AST/ExprConcepts.h"
 #include "clang/AST/MetaSema.h"
 #include "clang/Basic/Builtins.h"
@@ -231,6 +232,17 @@ static bool readValue(MetaContext &Ctx, Expr *GL, APValue &Result) {
                  dyn_cast_if_present<TemplateParamObjectDecl>(Base)) {
     V = &TPO->getValue();
     T = TPO->getType();
+  } else if (const auto *MTE = dyn_cast_if_present<MaterializeTemporaryExpr>(
+                 LV.getLValueBase().dyn_cast<const Expr *>())) {
+    // A temporary whose lifetime a variable extends ([expr.const]): its
+    // value is kept with the temporary.
+    if (MTE->getStorageDuration() != SD_Static ||
+        !MTE->isUsableInConstantExpressions(C)) {
+      Ctx.fail(diag::note_constexpr_access_static_temporary) << 0; // read of
+      return false;
+    }
+    V = MTE->getOrCreateValue(/*MayCreate=*/false);
+    T = MTE->getType();
   }
   if (V)
     V = walkLValuePath(C, T, V, LV);
@@ -452,8 +464,23 @@ static bool extract(MetaContext &Ctx, QualType T, ReflectionValue R,
       if (const auto *FD = dyn_cast<FieldDecl>(D); FD && FD->isBitField())
         return CannotExtract(2);
       const auto *Cls = cast<CXXRecordDecl>(D->getDeclContext());
-      if (Cls->isAnonymousStructOrUnion())
-        return Ctx.failNotImplemented();
+      // A member of an anonymous union or struct is a member of the class
+      // around it ([class.union.anon]): the pointer is to a member of that
+      // class, through its indirect field.
+      const ValueDecl *Member = cast<ValueDecl>(D);
+      if (Cls->isAnonymousStructOrUnion()) {
+        while (Cls->isAnonymousStructOrUnion() &&
+               isa<CXXRecordDecl>(Cls->getParent()))
+          Cls = cast<CXXRecordDecl>(Cls->getParent());
+        const IndirectFieldDecl *Indirect = nullptr;
+        for (const NamedDecl *ND : Cls->lookup(cast<NamedDecl>(D)->getDeclName()))
+          if (const auto *IFD = dyn_cast<IndirectFieldDecl>(ND);
+              IFD && IFD->getAnonField() == D)
+            Indirect = IFD;
+        if (!Indirect || Cls->isAnonymousStructOrUnion())
+          return CannotExtract(2);
+        Member = Indirect;
+      }
       QualType MPT =
           C.getMemberPointerType(D->getType(), /*Qualifier=*/std::nullopt, Cls);
       if (!C.hasSameType(MPT, T)) {
@@ -461,7 +488,7 @@ static bool extract(MetaContext &Ctx, QualType T, ReflectionValue R,
             << T << describeReflection(R) << MPT;
         return false;
       }
-      Result = APValue(D, /*IsDerivedMember=*/false,
+      Result = APValue(Member, /*IsDerivedMember=*/false,
                        ArrayRef<const CXXRecordDecl *>());
       return true;
     }

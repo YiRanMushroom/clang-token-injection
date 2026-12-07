@@ -101,3 +101,31 @@ static_assert(__is_same(decltype(kpick(1)), char));
 template <class T> pick!(1L) kpick2(T);
 static_assert(__is_same(decltype(kpick2(1)), long));
 template <class T> T::make!() kmake(T);   // expected-error {{cannot be expanded here}} expected-error {{expected unqualified-id}}
+
+// A necessarily dependent call in a variable template's initializer.
+consteval seq twice_of(seq, seq a) { return ^^{ (\(a)) * 2 }; }
+struct HasTwice { consteval twice!(...) = twice_of; };
+template <class T> constexpr int vt = T::twice!(5);
+static_assert(vt<HasTwice> == 10);
+
+// The other necessarily dependent forms, and a member macro of the current
+// instantiation.
+template <class T> struct NDBase { consteval name!(int) = name_impl; };
+consteval seq m_impl(seq, seq a) { return ^^{ (\(a)) + 1 }; }
+template <class T>
+struct NDBox : NDBase<T> {
+  consteval m!(...) = m_impl;
+  static constexpr int f(T t) {
+    return decltype(t)::name!(1) + NDBase<T>::name!(2) + NDBox::m!(3);
+  }
+};
+static_assert(NDBox<HasName>::f(HasName{}) == 101 + 102 + 4);
+
+// Operators in a template: the macro visible at the definition, else the
+// built-in meaning.
+struct OpW { int v; };
+consteval seq add_opw(seq l, seq r) { return ^^{ OpW{ (\(l)).v + (\(r)).v + 1000 } }; }
+consteval operator+(OpW, OpW) = add_opw;
+template <class T> constexpr T sum(T a, T b) { return a + b; }
+static_assert(sum(OpW{1}, OpW{2}).v == 1003);
+static_assert(sum(1, 2) == 3);

@@ -178,3 +178,16 @@ int no_make = make!(1); // expected-error {{there is no macro 'make!'}}
 
 // A macro cannot be reflected.
 constexpr auto r_twice = ^^twice; // expected-error {{use of undeclared identifier 'twice'}}
+
+// 3.1: a call inside an annotation.
+[[= dual_count!(1)]] int annotated;
+static_assert(extract<int>(annotations_of(^^annotated)[0]) == 6);
+
+// 3.3: the receiver is the expression before '.' or '->', as written.
+consteval seq receiver_is(seq r, seq a) { return r == a ? ^^{ true } : ^^{ false }; }
+consteval receiver_is!(this auto&&, ...) = receiver_is;
+struct Named { std::string name; };
+Named make();
+std::string *p;
+static_assert(make().name.receiver_is!(make().name));
+static_assert(p->receiver_is!(p));

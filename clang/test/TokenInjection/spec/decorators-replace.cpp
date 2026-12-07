@@ -120,3 +120,39 @@ consteval decorator_result rep(info c) {
 }
 @dis @rep struct DR { };
 struct DR { };
+
+// 11.2: members a decorator before the replacing one added are in the
+// declaration that is replaced: constify copies them, rep_q1 drops them.
+consteval decorator_result am_extra(info) { return add_members(^^{ int extra {}; }); }
+consteval decorator_result rep_q1(info) { return replace(^^{ struct Q1 { }; }); }
+consteval decorator_result constify(info c) {
+  seq body;
+  for (info m : nonstatic_data_members_of(c, access_context::unchecked()))
+    body = body + ^^{ const \(type_of(m)) \(id(identifier_of(m))) {}; };
+  return replace(^^{ struct \(id(identifier_of(c))) { \(body) }; });
+}
+@am_extra @constify struct CA { int v; };
+static_assert(nonstatic_data_members_of(^^CA, access_context::unchecked()).size() == 2);
+static_assert(__is_same(decltype(CA::v), const int) && __is_same(decltype(CA::extra), const int));
+@am_extra @rep_q1 struct Q1 { };
+static_assert(nonstatic_data_members_of(^^Q1, access_context::unchecked()).size() == 0);
+
+// 11.1: an enumeration replaced by an enumeration, a concept by a concept,
+// a friend function by a friend function.
+consteval decorator_result re(info) { return replace(^^{ enum class E { x, y }; }); }
+@re enum class E { a };
+static_assert(enumerators_of(^^E).size() == 2);
+struct HasE { @re enum class E { a }; };
+static_assert(enumerators_of(^^HasE::E).size() == 2);
+template <class T> struct TE { @re enum class E { a }; };
+static_assert(enumerators_of(^^TE<int>::E).size() == 2);
+consteval decorator_result rc(info) { return replace(^^{ template <class T> concept K = false; }); }
+@rc template <class T> concept K = true;
+static_assert(!K<int>);
+consteval decorator_result rf(info f) {
+  return replace(^^{ friend constexpr int get(\(type_of(parameters_of(f)[0]))) { return 1; } });
+}
+struct HF { @rf friend constexpr int get(HF) { return 0; } };
+static_assert(get(HF{}) == 1);
+template <class T> struct HT { @rf friend constexpr int get(HT) { return 0; } };
+static_assert(get(HT<int>{}) == 1 && get(HT<char>{}) == 1);

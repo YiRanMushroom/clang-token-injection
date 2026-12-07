@@ -50,6 +50,7 @@ class Token;
 class TokenSequence;
 struct InjectionSite;
 class SemaOpenEntity;
+class FriendDecl;
 
 namespace sema {
 class OpenReadTracker;
@@ -270,6 +271,11 @@ public:
   /// a class leave the lookup of their namespace. \p Replaced (replace):
   /// nothing of it is emitted (TIDiscardedAttr), the site being \p Loc.
   void discardEntity(Decl *D, bool Replaced, SourceLocation Loc);
+
+  /// The friend declaration in \p Cls that declares the function (or the
+  /// function template of the function) \p D; null if there is none.
+  static FriendDecl *friendDeclarationOf(const CXXRecordDecl *Cls,
+                                         const Decl *D);
 
   /// Whether \p D, or a class that contains it, was removed: the parser skips
   /// its late-parsed parts.
