@@ -2950,6 +2950,13 @@ InitListChecker::CheckDesignatedInitializer(const InitializedEntity &Entity,
     }
 
     FieldDecl *KnownField = D->getFieldDecl();
+    // A designator resolved for another class is looked up again by name in
+    // this one: class template argument deduction for an aggregate in a
+    // template is done again at its instantiation, on the class template's
+    // pattern, with designators that were resolved to the fields of the
+    // specialization deduced at the definition.
+    if (KnownField && !declaresSameEntity(KnownField->getParent(), RD))
+      KnownField = nullptr;
     if (!KnownField) {
       const IdentifierInfo *FieldName = D->getFieldName();
       ValueDecl *VD = SemaRef.tryLookupUnambiguousFieldDecl(RD, FieldName);
