@@ -137,6 +137,7 @@ const Decl *getMemberDecl(ReflectionValue R) {
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
     return nullptr;
   }
@@ -181,6 +182,7 @@ const NamedDecl *getLinkageDecl(ReflectionValue R) {
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
     return nullptr;
   }
@@ -226,6 +228,7 @@ QualType getTypeForQualifierQuery(ReflectionValue R) {
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
     return QualType();
   }
@@ -433,6 +436,7 @@ bool evaluateHasDefinition(MetaContext &Ctx, ReflectionValue R,
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
     break;
   }

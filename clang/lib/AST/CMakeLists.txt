@@ -114,6 +114,7 @@ add_clang_library(clangAST
   Meta/MetaMembers.cpp
   Meta/MetaNames.cpp
   Meta/MetaModules.cpp
+  Meta/MetaPreprocessor.cpp
   Meta/MetaNative.cpp
   Meta/MetaParams.cpp
   Meta/MetaPredicates.cpp

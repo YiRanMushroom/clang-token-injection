@@ -27,6 +27,7 @@
 #include "clang/AST/ExprObjC.h"
 #include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/Mangle.h"
+#include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/AST/TypeLoc.h"
@@ -1743,6 +1744,12 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     // (a.b, a.b:p), a project invention.
     std::string Name = R.castAsModule()->getFullModuleName();
     Out << "mo" << Name.size() << Name;
+    break;
+  }
+  case ReflectionKind::Preprocessor: {
+    // A preprocessor context or part (behavior.md 3.9): 'pp' + its number,
+    // a project invention (it has internal linkage).
+    Out << "pp" << R.castAsPreprocessor()->getSerial() << '_';
     break;
   }
   }

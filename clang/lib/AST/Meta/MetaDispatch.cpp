@@ -128,6 +128,10 @@ SourceRange MetaContext::getMetafunctionCallRange() const {
   return Call->getSourceRange();
 }
 
+SourceLocation MetaContext::getEvaluationLoc() const {
+  return getMetafunctionCallRange().getBegin();
+}
+
 // T1-INJECT: effects are bytecode only.
 TokenInjectionSema *MetaContext::getEffectsHost() const { return nullptr; }
 

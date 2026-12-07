@@ -1,0 +1,71 @@
+//===--- gtl/preprocessor - Preprocessor macros as macros -------*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+// gtl/preprocessor: gtl::import_macro(definitions, "PP_NAME", "new_name")
+// (recon/spec/behavior.md 3.9) gives the tokens that declare the macro
+// new_name! (3.8), which forwards to std::meta::preprocess: the macros from
+// the definitions given (where the library saw the header), the translation
+// unit and the place from the call of new_name!. The result is what PP_NAME
+// would give written at that call. Object-like, function-like and variadic
+// preprocessor macros; with exported, new_name! is exported from the module.
+//
+//   module;
+//   #include <legacy.h>
+//   export module legacy;
+//   constexpr auto defs = macro_definitions_of(std::meta::current_preprocessor_context());
+//   consteval { queue_injection(gtl::import_macro(defs, "DECLARE_HANDLE", "declare_handle", true)); }
+
+#ifndef GTL_PREPROCESSOR
+#define GTL_PREPROCESSOR
+
+#include <meta>
+#include <string_view>
+
+namespace gtl {
+
+/// A call of a macro made by import_macro: the preprocessor macro __name of
+/// __defs followed by (__args) for a function-like macro, or by the argument
+/// tokens as they are for an object-like one, preprocessed with the
+/// translation unit and the place of the context __user.
+consteval std::meta::token_sequence
+__import_macro_call(std::meta::info __defs, std::meta::info __user,
+                    std::string_view __name, bool __function_like,
+                    std::meta::token_sequence __args) {
+  std::meta::token_sequence __t = std::meta::tokenize(__name);
+  __t = __function_like ? __t + ^^{ (\(__args)) } : __t + __args;
+  return std::meta::preprocess(__defs, std::meta::translation_unit_of(__user),
+                               std::meta::evaluation_place_of(__user), __t);
+}
+
+/// The tokens declaring __new_name! (inject them at namespace scope), which
+/// forwards to the preprocessor macro __pp_name of the macro definitions
+/// __defs. Throws if __defs has no macro __pp_name.
+consteval std::meta::token_sequence import_macro(std::meta::info __defs,
+                                                 std::string_view __pp_name,
+                                                 std::string_view __new_name,
+                                                 bool __exported = false) {
+  long __kind = __builtin_ti_preprocessor_query(1, __defs, __pp_name.data(),
+                                                __pp_name.size());
+  if (__kind < 0)
+    std::meta::__token_error(
+        "gtl::import_macro: the macro definitions have no such macro");
+  return std::meta::tokenize(
+             "consteval ::std::meta::token_sequence __gtl_import_", __new_name,
+             "(::std::meta::token_sequence, ::std::meta::token_sequence __a) "
+             "{ return ::gtl::__import_macro_call(") +
+         ^^{ \(::std::meta::reflect_constant(__defs)) } +
+         std::meta::tokenize(
+             ", ::std::meta::current_preprocessor_context(), \"", __pp_name,
+             "\", ", __kind == 1 ? "true" : "false", ", __a); } ",
+             __exported ? "export " : "", "consteval ", __new_name,
+             "!(...) = __gtl_import_", __new_name, ";");
+}
+
+} // namespace gtl
+
+#endif // GTL_PREPROCESSOR

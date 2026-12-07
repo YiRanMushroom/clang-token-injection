@@ -1,0 +1,56 @@
+# Spec 3.9 in clangd: the macros come from a module. The library module keeps
+# the macro definitions of a header of its global module fragment and exports
+# a macro that forwards to preprocess; clangd builds the module file (which
+# carries the definitions) and the importer uses the macro without the header.
+#
+# UNSUPPORTED: system-windows
+#
+# RUN: rm -rf %t && split-file %s %t
+# RUN: sed -e "s|DIR|%/t|g" -e "s|CLANG_CC|%clang|g" %t/compile_commands.json.tmpl > %t/compile_commands.json
+# RUN: clangd -enable-config=0 -log=verbose --compile-commands-dir=%t -check=%t/use.cpp 2>&1 \
+# RUN:   | FileCheck -strict-whitespace %s
+
+# CHECK-NOT: static assertion failed
+# CHECK: All checks completed, 0 errors
+
+#--- legacy.h
+#define DECLARE_HANDLE(T) struct T##_handle { T *p; const char *n = #T; };
+
+#--- legacy.cppm
+module;
+#include <meta>
+#include "legacy.h"
+export module legacy;
+export constexpr auto legacy_macros =
+    macro_definitions_of(std::meta::current_preprocessor_context());
+@std::meta::macro
+export consteval std::meta::token_sequence
+declare_handle(std::meta::token_sequence, std::meta::token_sequence args) {
+  auto user = std::meta::current_preprocessor_context();
+  return std::meta::preprocess(legacy_macros, translation_unit_of(user),
+                               evaluation_place_of(user),
+                               std::meta::tokenize("DECLARE_HANDLE") + ^^{ (\(args)) });
+}
+
+#--- use.cpp
+#include <meta>
+#include <string_view>
+import legacy;
+struct Window;
+declare_handle!(Window)
+static_assert(std::string_view(Window_handle{}.n) == "Window");
+static_assert(preprocess(legacy_macros, {}, {}, std::meta::tokenize("DECLARE_HANDLE(X)")).size() > 3);
+
+#--- compile_commands.json.tmpl
+[
+  {
+    "directory": "DIR",
+    "command": "CLANG_CC -std=c++26 -freflection -ftoken-injection -c DIR/use.cpp -o DIR/use.o",
+    "file": "DIR/use.cpp"
+  },
+  {
+    "directory": "DIR",
+    "command": "CLANG_CC -std=c++26 -freflection -ftoken-injection --precompile DIR/legacy.cppm -o DIR/legacy.pcm",
+    "file": "DIR/legacy.cppm"
+  }
+]

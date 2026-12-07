@@ -34,6 +34,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "MetaEval.h"
+#include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclCXX.h"
@@ -749,6 +750,18 @@ StringRef meta::describeReflection(ReflectionValue R) {
     return "a base description";
   case ReflectionKind::Module:
     return "a module";
+  case ReflectionKind::Preprocessor:
+    switch (R.castAsPreprocessor()->getPart()) {
+    case ReflectedPreprocessorPart::Context:
+      return "a preprocessor context";
+    case ReflectedPreprocessorPart::MacroDefinitions:
+      return "macro definitions";
+    case ReflectedPreprocessorPart::TranslationUnit:
+      return "a translation unit";
+    case ReflectedPreprocessorPart::EvaluationPlace:
+      return "an evaluation place";
+    }
+    llvm_unreachable("unknown preprocessor part");
   }
   llvm_unreachable("unknown reflection kind");
 }

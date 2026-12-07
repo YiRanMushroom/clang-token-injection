@@ -560,6 +560,7 @@ bool getSizeOf(MetaContext &Ctx, ReflectionValue R, bool AllowBitField,
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
     return failProperty(Ctx, PropSize, R);
   }
@@ -651,6 +652,7 @@ bool evaluateAlignmentOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
     return failProperty(Ctx, PropAlignment, R);
   }

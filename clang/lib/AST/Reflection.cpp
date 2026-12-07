@@ -23,9 +23,11 @@
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/PrettyPrinter.h"
+#include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/IdentifierTable.h"
 #include "clang/Basic/Module.h"
+#include "clang/Basic/SourceManager.h"
 
 using namespace clang;
 
@@ -63,6 +65,8 @@ StringRef clang::getReflectionKindName(ReflectionKind Kind) {
     return "base description";
   case ReflectionKind::Module:
     return "module";
+  case ReflectionKind::Preprocessor:
+    return "preprocessor context";
   }
   llvm_unreachable("unknown reflection kind");
 }
@@ -197,6 +201,17 @@ const Module *ReflectionValue::castAsModule() const {
   return static_cast<const Module *>(Operand);
 }
 
+ReflectionValue
+ReflectionValue::makePreprocessor(const ReflectedPreprocessorPart *P) {
+  assert(P && "reflection of a null preprocessor part");
+  return ReflectionValue(ReflectionKind::Preprocessor, P);
+}
+
+const ReflectedPreprocessorPart *ReflectionValue::castAsPreprocessor() const {
+  assert(isPreprocessor() && "not a preprocessor reflection");
+  return static_cast<const ReflectedPreprocessorPart *>(Operand);
+}
+
 QualType ReflectionValue::castAsType() const {
   assert(isType() && "not a type reflection");
   return QualType::getFromOpaquePtr(Operand);
@@ -299,6 +314,7 @@ const Decl *ReflectionValue::getDecl() const {
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Module:
+  case ReflectionKind::Preprocessor:
     return nullptr;
   }
   llvm_unreachable("unknown reflection kind");
@@ -402,6 +418,7 @@ bool ReflectionValue::operator==(const ReflectionValue &RHS) const {
   case ReflectionKind::BaseSpecifier:
   case ReflectionKind::DataMemberSpec:
   case ReflectionKind::BaseDescription:
+  case ReflectionKind::Preprocessor:
     // Uniqued nodes.
     return false;
   case ReflectionKind::Module:
@@ -448,6 +465,7 @@ void ReflectionValue::Profile(llvm::FoldingSetNodeID &ID) const {
   case ReflectionKind::DataMemberSpec:
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Annotation:
+  case ReflectionKind::Preprocessor:
     ID.AddPointer(Operand);
     return;
   case ReflectionKind::Module:
@@ -581,6 +599,10 @@ void ReflectionValue::print(llvm::raw_ostream &OS,
   }
   case ReflectionKind::Module:
     OS << "reflect_module!(" << castAsModule()->getFullModuleName() << ')';
+    return;
+  case ReflectionKind::Preprocessor:
+    OS << '<' << ReflectedPreprocessorPart::getPartName(castAsPreprocessor()->getPart())
+       << '>';
     return;
   }
   llvm_unreachable("unknown reflection kind");
@@ -731,4 +753,96 @@ ReflectedBaseDescription::get(const ASTContext &Ctx, QualType Type,
   auto *N = new (Ctx) ReflectedBaseDescription(CanonTy, Access, Virtual);
   Ctx.ReflectedBaseDescriptions.insert(N, Token);
   return N;
+}
+
+//===----------------------------------------------------------------------===//
+// Preprocessor contexts (recon/spec/behavior.md 3.9)
+//===----------------------------------------------------------------------===//
+
+PreprocessorDefinitionsSource::~PreprocessorDefinitionsSource() = default;
+
+const ReflectedPreprocessorPart *
+ReflectedPreprocessorPart::createLive(const ASTContext &C, PartKind Part,
+                                      SourceLocation Point, unsigned Counter) {
+  return new (C) ReflectedPreprocessorPart(Part, /*Live=*/true, Point, Counter,
+                                           {}, C.takePreprocessorPartSerial());
+}
+
+const ReflectedPreprocessorPart *ReflectedPreprocessorPart::createRead(
+    const ASTContext &C, PartKind Part, SourceLocation Point, unsigned Counter,
+    ArrayRef<Definition> Defs, StringRef PlaceFile, unsigned PlaceLine) {
+  Definition *Copy = Defs.empty() ? nullptr : new (C) Definition[Defs.size()];
+  for (unsigned I = 0, N = Defs.size(); I != N; ++I)
+    Copy[I] = {Defs[I].Name.copy(C), Defs[I].Replacement.copy(C)};
+  auto *P = new (C) ReflectedPreprocessorPart(
+      Part, /*Live=*/false, Point, Counter,
+      ArrayRef<Definition>(Copy, Defs.size()), C.takePreprocessorPartSerial());
+  P->PlaceFile = PlaceFile.copy(C);
+  P->PlaceLine = PlaceLine;
+  return P;
+}
+
+std::pair<StringRef, unsigned>
+ReflectedPreprocessorPart::getPlace(const ASTContext &C) const {
+  assert((Part == Context || Part == EvaluationPlace) && "a place");
+  if (!Live)
+    return {PlaceFile, PlaceLine};
+  const SourceManager &SM = C.getSourceManager();
+  PresumedLoc P = SM.getPresumedLoc(SM.getExpansionLoc(Point));
+  if (P.isInvalid())
+    return {StringRef(), 1};
+  return {P.getFilename(), P.getLine()};
+}
+
+const ReflectedPreprocessorPart *
+ReflectedPreprocessorPart::getPartOf(const ASTContext &C,
+                                     PartKind Kind) const {
+  assert(Part == Context && Kind != Context && "a part of a context");
+  const ReflectedPreprocessorPart *&Slot = Parts[Kind - 1];
+  if (Slot)
+    return Slot;
+  if (Live)
+    Slot = createLive(C, Kind, Point, Counter);
+  else {
+    auto *P = new (C) ReflectedPreprocessorPart(
+        Kind, /*Live=*/false, Point, Counter,
+        Kind == MacroDefinitions ? Defs : ArrayRef<Definition>(),
+        C.takePreprocessorPartSerial());
+    P->PlaceFile = PlaceFile;
+    P->PlaceLine = PlaceLine;
+    Slot = P;
+  }
+  return Slot;
+}
+
+ArrayRef<ReflectedPreprocessorPart::Definition>
+ReflectedPreprocessorPart::getDefinitions(const ASTContext &C) const {
+  assert((Part == Context || Part == MacroDefinitions) &&
+         "only a context has macro definitions");
+  if (!Live)
+    return Defs;
+  if (LiveDefs)
+    return *LiveDefs;
+  SmallVector<Definition, 0> Found;
+  if (PreprocessorDefinitionsSource *Source =
+          C.getPreprocessorDefinitionsSource())
+    Source->getDefinitionsAt(Point, Found);
+  Definition *Copy = Found.empty() ? nullptr : new (C) Definition[Found.size()];
+  std::copy(Found.begin(), Found.end(), Copy);
+  LiveDefs = ArrayRef<Definition>(Copy, Found.size());
+  return *LiveDefs;
+}
+
+StringRef ReflectedPreprocessorPart::getPartName(PartKind Kind) {
+  switch (Kind) {
+  case Context:
+    return "preprocessor context";
+  case MacroDefinitions:
+    return "macro definitions";
+  case TranslationUnit:
+    return "translation unit";
+  case EvaluationPlace:
+    return "evaluation place";
+  }
+  llvm_unreachable("unknown preprocessor part");
 }

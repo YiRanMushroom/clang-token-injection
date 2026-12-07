@@ -148,7 +148,8 @@ bool MacroArgs::ArgNeedsPreexpansion(const Token *ArgTok,
   // known to not be macros, pre-expansion won't modify it.
   for (; ArgTok->isNot(tok::eof); ++ArgTok)
     if (IdentifierInfo *II = ArgTok->getIdentifierInfo())
-      if (II->hasMacroDefinition())
+      // Under std::meta::preprocess any identifier may name a macro.
+      if (II->hasMacroDefinition() || PP.getActiveMacroSource())
         // Return true even though the macro could be a function-like macro
         // without a following '(' token, or could be disabled, or not visible.
         return true;
@@ -239,6 +240,10 @@ Token MacroArgs::StringifyArgument(const Token *ArgToks,
         std::string Str = Lexer::Stringify(TokStr);
         Result.append(Str.begin(), Str.end());
       }
+    } else if (Tok.isAnnotation()) {
+      // A constant interpolated into the tokens of std::meta::preprocess.
+      if (PreprocessMacroSource *Src = PP.getActiveMacroSource())
+        Result += Src->getAnnotationSpelling(Tok);
     } else if (Tok.is(tok::code_completion)) {
       PP.CodeCompleteNaturalLanguage();
     } else {

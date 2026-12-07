@@ -213,11 +213,11 @@ template <class _Tp, class _Up> constexpr bool __wire_in_range(_Up __v) {
   if constexpr (is_signed_v<_Up>) {
     if (__v < 0)
       return is_signed_v<_Tp> &&
-             static_cast<long long>(__v) >= static_cast<long long>(_L::min());
+             static_cast<long long>(__v) >= static_cast<long long>((_L::min)());
     return static_cast<unsigned long long>(__v) <=
-           static_cast<unsigned long long>(_L::max());
+           static_cast<unsigned long long>((_L::max)());
   } else {
-    return __v <= static_cast<unsigned long long>(_L::max());
+    return __v <= static_cast<unsigned long long>((_L::max)());
   }
 }
 
