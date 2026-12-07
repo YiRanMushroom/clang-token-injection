@@ -52,3 +52,11 @@ template <class T> struct Never {
   this is not C++
 };
 
+
+// A member declared in the waiting part cannot be defined outside the class.
+template <class T> struct OutOfClass {
+  int a;
+  static typ!(T) x;
+  int f();
+};
+template <class T> int OutOfClass<T>::f() { return 1; }   // expected-error {{}}

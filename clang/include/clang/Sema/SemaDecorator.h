@@ -32,6 +32,7 @@
 namespace clang {
 class APValue;
 class ClassTemplateDecl;
+class TypeAliasTemplateDecl;
 class ClassTemplatePartialSpecializationDecl;
 class VarTemplateSpecializationDecl;
 class ClassTemplateSpecializationDecl;
@@ -337,6 +338,17 @@ public:
   /// they inject is parsed at once. Nothing while it is dependent.
   void specializationFormed(TemplateDecl *TD, Decl *Spec, QualType T,
                             const void *Key, SourceLocation Loc);
+
+  /// The specialization \p Sugared of the alias template \p TD, which names
+  /// \p Aliased, was formed for the first time (spec 12.4: decorated as a
+  /// variable template): its decorators written after the template-head run
+  /// now, with a reflection of \p Sugared. Returns what the specialization
+  /// names: \p Aliased, or the type of the alias a decorator replaced it
+  /// with (the same for every later use).
+  QualType aliasSpecializationFormed(TypeAliasTemplateDecl *TD,
+                                     ArrayRef<TemplateArgument> Converted,
+                                     QualType Sugared, QualType Aliased,
+                                     SourceLocation Loc);
   ///@}
 
   /// std::meta::queue_meta_function(r, ^^fn) (spec 15.3), when the consteval
@@ -434,6 +446,9 @@ private:
   /// The specializations (keys of specializationFormed) each metafunction
   /// ran for.
   llvm::DenseSet<std::pair<const Decl *, const void *>> SubstitutionsRun;
+  /// The alias template specializations whose decorators ran, by canonical
+  /// type: what each names when a decorator replaced it, else null.
+  llvm::DenseMap<const void *, QualType> AliasSpecializations;
   /// Attaches the on_substitution metafunction \p Metafn to the template
   /// \p Entity, and runs it for the specializations formed before; false
   /// after a diagnostic.
@@ -470,6 +485,9 @@ private:
   /// replace on the specialization \p VS of a variable template (spec
   /// 12.4): its type, specifiers and initializer become those of the
   /// variable the tokens declare.
+  QualType replaceAliasSpecialization(TypeAliasTemplateDecl *TD,
+                                      const MultiLevelTemplateArgumentList &Args,
+                                      const Operation &Op);
   bool replaceVarSpecialization(VarTemplateSpecializationDecl *VS,
                                 const Operation &Op,
                                 SmallVectorImpl<Operation> &Later);

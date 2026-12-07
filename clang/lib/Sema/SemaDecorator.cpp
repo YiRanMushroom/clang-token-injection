@@ -737,6 +737,13 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
   };
   // A member of the class being instantiated.
   auto *Class = dyn_cast<CXXRecordDecl>(Entity->getDeclContext());
+  // A friend function (spec 7.5): a member of its class through the friend
+  // declaration.
+  FriendDecl *AsFriend = nullptr;
+  if (Entity->getFriendObjectKind() != Decl::FOK_None)
+    if (auto *LC = dyn_cast<CXXRecordDecl>(Entity->getLexicalDeclContext()))
+      if ((AsFriend = SemaOpenEntity::friendDeclarationOf(LC, Entity)))
+        Class = LC;
   if (Ctx.Instantiating && Class && Class != Entity &&
       Class->isBeingDefined() && !(RD && RD->isBeingDefined())) {
     sema::TokenInjectionHandler *H =
@@ -753,6 +760,8 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
     Decl *InClass = Entity;
     if (TemplateDecl *TD = Entity->getDescribedTemplate())
       InClass = TD;
+    if (AsFriend)
+      InClass = AsFriend;
     if (!Class->containsDecl(InClass))
       return Gap();
     // What waits for it from its own members goes with it.
@@ -776,9 +785,17 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
           Class, TokenSequence::create(S.Context, Toks), SourceRange(Op.Site));
     }
     Decl *New = nullptr;
-    for (NamedDecl *ND : Class->lookup(Old->getDeclName()))
-      if (ND != InClass && Class->containsDecl(ND))
-        New = ND;
+    if (AsFriend) {
+      for (Decl *M : Class->decls())
+        if (auto *FrD = dyn_cast<FriendDecl>(M))
+          if (NamedDecl *F = FrD->getFriendDecl();
+              FrD != AsFriend && F && F->getDeclName() == Old->getDeclName())
+            New = F;
+    } else {
+      for (NamedDecl *ND : Class->lookup(Old->getDeclName()))
+        if (ND != InClass && Class->containsDecl(ND))
+          New = ND;
+    }
     Replacement R;
     R.Old = Entity;
     R.Site = Op.Site;
@@ -1071,12 +1088,16 @@ bool SemaDecorator::isReplaced(const Decl *D) const {
 /// variable template (a member may change from static to non-static or
 /// back, spec 11.4), an alias or alias template; -1 for anything else.
 static int replaceKind(const Decl *D) {
+  if (isa<ConceptDecl>(D))
+    return 5;
   if (const auto *TD = dyn_cast<TemplateDecl>(D))
     D = TD->getTemplatedDecl();
   if (!D)
     return -1;
   if (isa<RecordDecl>(D))
     return 0;
+  if (isa<EnumDecl>(D))
+    return 4;
   if (isa<FunctionDecl>(D))
     return 1;
   if (isa<FieldDecl, VarDecl>(D))
@@ -2417,6 +2438,115 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
       parseOutside(Op.Tokens, NS, Op.Site.isValid() ? Op.Site : Loc);
     }
   }
+}
+
+QualType SemaDecorator::aliasSpecializationFormed(
+    TypeAliasTemplateDecl *TD, ArrayRef<TemplateArgument> Converted,
+    QualType Sugared, QualType Aliased, SourceLocation Loc) {
+  TypeAliasDecl *Pattern = TD->getTemplatedDecl();
+  const auto *A = Pattern->getAttr<TIDecoratorsAttr>();
+  if (!A || !A->getAfterTemplateHead())
+    return Aliased;
+  const void *Key =
+      S.Context
+          .getCanonicalTemplateSpecializationType(
+              ElaboratedTypeKeyword::None,
+              S.Context.getCanonicalTemplateName(TemplateName(TD)), Converted)
+          .getAsOpaquePtr();
+  auto [It, First] = AliasSpecializations.try_emplace(Key, QualType());
+  if (!First)
+    return It->second.isNull() ? Aliased : It->second;
+  MultiLevelTemplateArgumentList Args(TD, Converted, /*Final=*/false);
+  SmallVector<Expr *, 4> Decorators;
+  if (!substitute(A, Pattern, Args, Decorators))
+    return Aliased;
+  QualType Result = Aliased;
+  for (Expr *E : Decorators) {
+    SmallVector<Operation, 4> Ops;
+    if (!call(TD, nullptr, E, Mode::Decorator, Ops, &Sugared))
+      continue;
+    for (const Operation &Op : Ops) {
+      switch (Op.Kind) {
+      case Keep:
+        continue;
+      case DefineOutside: {
+        DeclContext *NS = Op.Namespace;
+        if (!NS)
+          NS = TD->getDeclContext()->getEnclosingNamespaceContext();
+        parseOutside(Op.Tokens, NS, Op.Site.isValid() ? Op.Site : Loc);
+        continue;
+      }
+      case Replace:
+        if (QualType New = replaceAliasSpecialization(TD, Args, Op);
+            !New.isNull()) {
+          Result = New;
+          It = AliasSpecializations.find(Key);
+          It->second = New;
+        }
+        continue;
+      default:
+        S.Diag(Op.Site.isValid() ? Op.Site : Loc,
+               diag::err_ti_alias_specialization_result)
+            << TD << actionName(Op.Kind);
+        continue;
+      }
+    }
+  }
+  flushFinal();
+  return Result;
+}
+
+QualType SemaDecorator::replaceAliasSpecialization(
+    TypeAliasTemplateDecl *TD, const MultiLevelTemplateArgumentList &Args,
+    const Operation &Op) {
+  sema::TokenInjectionHandler *H =
+      S.TokenInjection().requireTokenInjectionHandler(Op.Site);
+  if (!H || !generatedDepthOk(Op.Tokens, Op.Site))
+    return QualType();
+  // The tokens begin with `using name = type-id ;` (11.4: an alias of the
+  // same name); what follows lands where define_outside would put it.
+  ArrayRef<Token> T = Op.Tokens->tokens();
+  auto IsKeyword = [](const Token &Tok, tok::TokenKind K) {
+    return Tok.is(K) || (Tok.is(tok::identifier) && Tok.getIdentifierInfo() &&
+                         Tok.getIdentifierInfo()->getTokenID() == K);
+  };
+  auto BadKind = [&] {
+    S.Diag(Op.Site, diag::err_ti_replace_kind) << TD;
+    return QualType();
+  };
+  if (T.size() < 4 || !IsKeyword(T[0], tok::kw_using) ||
+      !T[1].is(tok::identifier) ||
+      T[1].getIdentifierInfo() != TD->getIdentifier() || !T[2].is(tok::equal))
+    return BadKind();
+  size_t End = 3;
+  unsigned Depth = 0;
+  for (; End != T.size(); ++End) {
+    if (!Depth && T[End].is(tok::semi))
+      break;
+    if (T[End].isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      ++Depth;
+    else if (T[End].isOneOf(tok::r_paren, tok::r_square, tok::r_brace) &&
+             Depth)
+      --Depth;
+  }
+  if (End == 3)
+    return BadKind();
+  SmallVector<Token, 16> Type(T.begin() + 3, T.begin() + End);
+  InjectionContext IC(S.TokenInjection().makeSpecializationSite(
+      TD->getTemplatedDecl(), TD->getDeclContext(), Args, Op.Site));
+  S.getPreprocessor().relocateInjectedTokens(Type, SourceRange(Op.Site),
+                                             SrcMgr::ExpansionKind::Injection);
+  InjectedResult R;
+  {
+    llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+    if (!H->ParseInjected(InjectedPosition::TypeId, Type, IC, R) || !R.Type)
+      return QualType();
+  }
+  if (End + 1 < T.size())
+    parseOutside(TokenSequence::create(S.Context, T.drop_front(End + 1)),
+                 TD->getDeclContext()->getEnclosingNamespaceContext(),
+                 Op.Site);
+  return R.Type->getType();
 }
 
 void SemaDecorator::dropMemberFinals(const CXXRecordDecl *RD) {

@@ -117,3 +117,6 @@ static_assert(split_commas(^^{ }).size() == 0 && split_commas(^^{ a,,b }).size()
 static_assert(source_text_of(^^{ a  +  b }) == "a  +  b");
 constexpr auto bad_text = source_text_of(^^{ a } + ^^{ b });       // expected-error {{}}
 static_assert(display_string_of(^^{ a + b }).size() > 0);
+
+// 1.2: a token sequence in a function that is not an immediate function.
+void use_seq() { auto t = ^^{ a }; }         // expected-error {{}}

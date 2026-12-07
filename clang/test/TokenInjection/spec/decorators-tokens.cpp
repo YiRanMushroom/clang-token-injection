@@ -135,3 +135,14 @@ consteval decorator_result want_based(seq decl) {
 }
 @want_based struct Based : decltype(RS()) { int b; };
 int after_based = Based{}.b;
+
+// An info decorator brings in a token decorator: it receives the declaration
+// with the members the decorators before it added.
+consteval decorator_result am(info) { return add_members(^^{ static constexpr int added = 1; }); }
+consteval decorator_result see(seq d) {
+  check(d == ^^{ struct Q2 { static constexpr int added = 1; }; });
+  return keep();
+}
+consteval decorator_result late3(info) { return then(^^see); }
+@am @late3 struct Q2 { };
+static_assert(Q2::added == 1);
