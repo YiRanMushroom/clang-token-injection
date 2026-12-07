@@ -38,6 +38,7 @@
 #include "clang/Basic/Stack.h"
 #include "clang/Format/Format.h"
 #include "clang/Lex/Preprocessor.h"
+#include "clang/Sema/NativeHelper.h"
 #include "clang/Tooling/CompilationDatabase.h"
 #include "clang/Tooling/Core/Replacement.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -230,6 +231,13 @@ ClangdServer::ClangdServer(const GlobalCompilationDatabase &CDB,
                                           : TUScheduler::NoInvalidation),
       DirtyFS(std::make_unique<DraftStoreFS>(TFS, DraftMgr)),
       ContextProvider(Opts.ContextProvider) {
+  // Native compile-time code (token injection) running in the helper process
+  // stops when TUScheduler stops the build it serves: when its file is
+  // closed, or when a newer update supersedes it after a while.
+  static std::once_flag InterruptCheckSet;
+  std::call_once(InterruptCheckSet, [] {
+    NativeHelper::setInterruptCheck([] { return buildStopped(); });
+  });
   if (Opts.AsyncThreadsCount != 0)
     IndexTasks.emplace();
   // Pass a callback into `WorkScheduler` to extract symbols from a newly

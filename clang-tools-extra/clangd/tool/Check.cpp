@@ -181,8 +181,10 @@ public:
         getSystemIncludeExtractor(llvm::ArrayRef(Opts.QueryDriverGlobs));
     if (Opts.ResourceDir)
       Mangler.ResourceDir = *Opts.ResourceDir;
-    if (Opts.NativeCalls)
+    if (Opts.NativeCalls) {
       Mangler.NativeCalls = *Opts.NativeCalls;
+      Mangler.NativeCallsByDefault = false;
+    }
 
     CDB = std::make_unique<OverlayCDB>(
         BaseCDB.get(), std::vector<std::string>{}, std::move(Mangler),
