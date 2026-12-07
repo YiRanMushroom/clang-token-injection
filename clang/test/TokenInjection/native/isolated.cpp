@@ -14,6 +14,14 @@
 // RUN:   -fnative-calls=isolated -fnative-module-file=st.pcm \
 // RUN:   -fnative-macro-lib=./libst%pluginext -fnative-cache-path=%t/cache \
 // RUN:   -fsyntax-only -Xclang -verify main.cpp
+// Relative native paths are taken from the compilation working directory
+// (-working-directory=, as clangd sets it for each command), not from the
+// directory the compiler runs in:
+// RUN: cd %S && %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection \
+// RUN:   -fdecorators -fnative-calls=isolated -working-directory=%t -fnative-module-file=st.pcm \
+// RUN:   -fnative-macro-lib=./libst%pluginext -fnative-cache-path=cache2 \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: test -d %t/cache2
 
 //--- st.cppm
 module;

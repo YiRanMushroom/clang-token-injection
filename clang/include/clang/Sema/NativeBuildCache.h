@@ -87,6 +87,10 @@ public:
     unsigned Jobs = 0;
     /// Report cache hits and builds as remarks.
     bool Verbose = false;
+    /// The working directory of the compilation (its file system's, as
+    /// clangd sets it for each command): relative paths are taken from it,
+    /// not from this process's; empty: this process's.
+    std::string WorkingDir;
   };
 
   /// One native translation unit to build: a file, or (seam for generated
@@ -162,6 +166,8 @@ private:
 
   DiagnosticsEngine &Diags;
   Settings S;
+  /// \p P made absolute against Settings::WorkingDir.
+  void makeAbsolute(SmallVectorImpl<char> &P) const;
   std::string Root;
   std::string Driver;
   std::string Identity;
