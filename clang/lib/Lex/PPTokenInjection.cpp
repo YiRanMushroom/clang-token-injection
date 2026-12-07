@@ -57,6 +57,20 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
   SourceLocation End = Site.getEnd().isValid() ? Site.getEnd() : Begin;
   if (Begin.isInvalid() || Toks.empty())
     return;
+  // A site in an AST file (the set_body call of a decorator, a consteval
+  // block of a template, from a PCH, a preamble or a module) cannot be the
+  // expansion location of the entries made here: from them, the way up to the
+  // main file would stop at that site, and their tokens could not be ordered
+  // with those of the main file (isBeforeInTranslationUnit). The tokens land
+  // where the parse is.
+  if (SM.isLoadedSourceLocation(Begin) || SM.isLoadedSourceLocation(End)) {
+    PreprocessorLexer *L = getCurrentFileLexer();
+    Begin = L ? L->getSourceLocation()
+              : SM.getLocForEndOfFile(SM.getMainFileID());
+    End = Begin;
+    if (Begin.isInvalid())
+      return;
+  }
 
   // Tokens written inside the site (the arguments of a macro call) stay where
   // they are, as Revzin's invocation check does.
