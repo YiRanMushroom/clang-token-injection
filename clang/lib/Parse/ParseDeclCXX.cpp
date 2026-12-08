@@ -1110,9 +1110,11 @@ Decl *Parser::ParseConstevalBlockDeclaration(SourceLocation &DeclEnd,
   if (Lambda.isInvalid())
     return nullptr;
 
-  ExprResult Call =
-      Actions.ActOnCallExpr(getCurScope(), Lambda.get(), ConstevalLoc,
-                            /*ArgExprs=*/MultiExprArg(), ConstevalLoc);
+  // The call ends where the body ends, so that the block's source range
+  // covers its body (tools such as clangd find nothing in it otherwise).
+  ExprResult Call = Actions.ActOnCallExpr(
+      getCurScope(), Lambda.get(), ConstevalLoc,
+      /*ArgExprs=*/MultiExprArg(), Lambda.get()->getEndLoc());
 
   Call = Actions.ActOnConstantExpression(Call);
   if (Call.isInvalid())
