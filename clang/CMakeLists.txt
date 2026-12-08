@@ -508,6 +508,22 @@ if (NOT LLVM_INSTALL_TOOLCHAIN_ONLY)
   endif()
 endif()
 
+# CMake support for native compile-time code (add_native_library,
+# target_native_libraries; clang/utils/token-injection/cmake). Installed as
+# <prefix>/lib/cmake/token-injection/NativeLibrary.cmake, also in a toolchain-only
+# install: projects that use this compiler include it from there.
+add_custom_target(token-injection-cmake
+  DEPENDS utils/token-injection/cmake/NativeLibrary.cmake)
+set_target_properties(token-injection-cmake PROPERTIES FOLDER "Clang/Misc")
+install(FILES utils/token-injection/cmake/NativeLibrary.cmake
+        DESTINATION "${CMAKE_INSTALL_PACKAGEDIR}/token-injection"
+        COMPONENT token-injection-cmake)
+if(NOT LLVM_ENABLE_IDE)
+  add_llvm_install_targets(install-token-injection-cmake
+                           DEPENDS token-injection-cmake
+                           COMPONENT token-injection-cmake)
+endif()
+
 option(CLANG_BUILD_TOOLS
   "Build the Clang tools. If OFF, just generate build targets." ON)
 
