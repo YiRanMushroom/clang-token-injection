@@ -230,13 +230,13 @@ constexpr void __shortest(_Tp __v, std::string &__digits, int &__k) {
 template <class _Tp> constexpr std::string __floating(_Tp __v) {
   if (__builtin_isnan(__v))
     return __builtin_signbit(__v) ? "-nan" : "nan";
-  std::string __out = __builtin_signbit(__v) ? "-" : "";
+  std::string __sign = __builtin_signbit(__v) ? "-" : "";
   if (__builtin_signbit(__v))
     __v = -__v;
   if (__builtin_isinf(__v))
-    return __out + "inf";
+    return __sign + "inf";
   if (__v == 0)
-    return __out + "0";
+    return __sign + "0";
   std::string __d;
   int __k = 0;
   __shortest(__v, __d, __k);
@@ -262,7 +262,7 @@ template <class _Tp> constexpr std::string __floating(_Tp __v) {
   if (__xd.size() < 2)
     __xd.insert(__xd.begin(), '0');
   __sci += __xd;
-  return __out + (__sci.size() < __fixed.size() ? __sci : __fixed);
+  return __sign + (__sci.size() < __fixed.size() ? __sci : __fixed);
 }
 
 template <class _Tp> constexpr std::string __integer(_Tp __v) {
