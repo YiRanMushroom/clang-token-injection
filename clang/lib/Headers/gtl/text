@@ -1,0 +1,324 @@
+//===--- gtl/text - constexpr text helpers for library authors -*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+// gtl/text (recon/spec/behavior.md 17.3): constexpr text, where
+// std::to_string and std::format are not.
+//
+//   gtl::to_string(v)   an integer in decimal; a floating value in the
+//                       shortest form that reads back the same (as
+//                       std::to_chars without a format: fixed or scientific,
+//                       whichever is shorter, fixed on a tie; "inf", "nan")
+//   gtl::cat(a...)      strings, string views, character pointers,
+//                       characters and arithmetic values, joined
+
+#ifndef GTL_TEXT
+#define GTL_TEXT
+
+#include <concepts>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <vector>
+
+namespace gtl {
+
+namespace __text {
+
+/// A non-negative integer of any size: 32-bit limbs, least significant first.
+struct __big {
+  std::vector<std::uint32_t> __l;
+
+  constexpr __big() = default;
+  constexpr explicit __big(unsigned __int128 __v) {
+    while (__v) {
+      __l.push_back(std::uint32_t(__v));
+      __v >>= 32;
+    }
+  }
+  constexpr void __trim() {
+    while (!__l.empty() && __l.back() == 0)
+      __l.pop_back();
+  }
+  constexpr void __mul(std::uint32_t __m) {
+    std::uint64_t __c = 0;
+    for (std::uint32_t &__x : __l) {
+      std::uint64_t __p = std::uint64_t(__x) * __m + __c;
+      __x = std::uint32_t(__p);
+      __c = __p >> 32;
+    }
+    if (__c)
+      __l.push_back(std::uint32_t(__c));
+  }
+  constexpr void __shl(unsigned __n) {
+    if (__l.empty())
+      return;
+    __l.insert(__l.begin(), __n / 32, 0u);
+    unsigned __b = __n % 32;
+    if (!__b)
+      return;
+    std::uint32_t __c = 0;
+    for (std::uint32_t &__x : __l) {
+      std::uint32_t __nc = __x >> (32 - __b);
+      __x = (__x << __b) | __c;
+      __c = __nc;
+    }
+    if (__c)
+      __l.push_back(__c);
+  }
+  constexpr void __add(const __big &__o) {
+    if (__l.size() < __o.__l.size())
+      __l.resize(__o.__l.size(), 0u);
+    std::uint64_t __c = 0;
+    for (std::size_t __i = 0; __i != __l.size(); ++__i) {
+      std::uint64_t __s = std::uint64_t(__l[__i]) + __c +
+                          (__i < __o.__l.size() ? __o.__l[__i] : 0u);
+      __l[__i] = std::uint32_t(__s);
+      __c = __s >> 32;
+    }
+    if (__c)
+      __l.push_back(std::uint32_t(__c));
+  }
+  /// *this -= __o; *this >= __o.
+  constexpr void __sub(const __big &__o) {
+    std::int64_t __b = 0;
+    for (std::size_t __i = 0; __i != __l.size(); ++__i) {
+      std::int64_t __d = std::int64_t(__l[__i]) - __b -
+                         (__i < __o.__l.size() ? __o.__l[__i] : 0u);
+      __b = __d < 0;
+      __l[__i] = std::uint32_t(__d + (__b ? (std::int64_t(1) << 32) : 0));
+    }
+    __trim();
+  }
+  friend constexpr int __cmp(const __big &__a, const __big &__b) {
+    if (__a.__l.size() != __b.__l.size())
+      return __a.__l.size() < __b.__l.size() ? -1 : 1;
+    for (std::size_t __i = __a.__l.size(); __i-- > 0;)
+      if (__a.__l[__i] != __b.__l[__i])
+        return __a.__l[__i] < __b.__l[__i] ? -1 : 1;
+    return 0;
+  }
+  friend constexpr __big __sum(__big __a, const __big &__b) {
+    __a.__add(__b);
+    return __a;
+  }
+};
+
+/// The shortest decimal digits of the positive finite value __v and the
+/// position of the decimal point: __v reads back from 0.__digits * 10^__k.
+template <class _Tp>
+constexpr void __shortest(_Tp __v, std::string &__digits, int &__k) {
+  using __lim = std::numeric_limits<_Tp>;
+  constexpr int __p = __lim::digits;
+  // The least exponent of the significand as an integer: subnormals have it.
+  constexpr int __emin = __lim::min_exponent - __p;
+  // __v = __f * 2^__e, __f an integer of at most __p bits, exactly (scaling
+  // by 2 is exact).
+  int __e = 0;
+  _Tp __x = __v;
+  _Tp __top = _Tp(1);
+  for (int __i = 1; __i < __p; ++__i)
+    __top *= 2; // 2^(p-1)
+  while (__x >= __top * 2) {
+    __x /= 2;
+    ++__e;
+  }
+  while (__x < __top && __e > __emin) {
+    __x *= 2;
+    --__e;
+  }
+  unsigned __int128 __f = 0;
+  {
+    // __x is an integer below 2^p: its bits, from the top.
+    _Tp __bit = __top;
+    for (int __i = __p - 1; __i >= 0; --__i, __bit /= 2)
+      if (__x >= __bit) {
+        __x -= __bit;
+        __f |= (unsigned __int128)1 << __i;
+      }
+  }
+  bool __even = !(__f & 1);
+  bool __lower_closer = __f == ((unsigned __int128)1 << (__p - 1)) &&
+                        __e > __emin; // the gap below is half the gap above
+  // v = r / s; the halfway points to the neighbors are (r - m-)/s and
+  // (r + m+)/s.
+  __big __r(__f), __s(1), __mp(1), __mm(1);
+  __r.__shl(__lower_closer ? 2 : 1);
+  __s.__shl(__lower_closer ? 2 : 1);
+  if (__lower_closer)
+    __mp.__shl(1);
+  if (__e >= 0) {
+    __r.__shl(unsigned(__e));
+    __mp.__shl(unsigned(__e));
+    __mm.__shl(unsigned(__e));
+  } else {
+    __s.__shl(unsigned(-__e));
+  }
+  // Scale by 10^-k so that 0.1 <= (r + m+)/s < 1 (<= 1 when even).
+  // Estimate k from the binary exponent, then correct it.
+  int __bits = 0;
+  for (unsigned __int128 __t = __f; __t; __t >>= 1)
+    ++__bits;
+  long __est = ((long)(__e + __bits) * 30103L) / 100000L; // log10(2)
+  __k = int(__est);
+  for (long __i = 0; __i < __est; ++__i)
+    __s.__mul(10);
+  for (long __i = __est; __i < 0; ++__i) {
+    __r.__mul(10);
+    __mp.__mul(10);
+    __mm.__mul(10);
+  }
+  auto __too_big = [&] {
+    int __c = __cmp(__sum(__r, __mp), __s);
+    return __even ? __c >= 0 : __c > 0;
+  };
+  while (__too_big()) {
+    __s.__mul(10);
+    ++__k;
+  }
+  while (true) {
+    __big __t = __sum(__r, __mp);
+    __t.__mul(10);
+    int __c = __cmp(__t, __s);
+    if (__even ? __c >= 0 : __c > 0)
+      break;
+    __r.__mul(10);
+    __mp.__mul(10);
+    __mm.__mul(10);
+    --__k;
+  }
+  // The digits: each step takes the next one; stop as soon as the digits so
+  // far, rounded down or up, are within the halfway points.
+  __digits.clear();
+  while (true) {
+    __r.__mul(10);
+    __mp.__mul(10);
+    __mm.__mul(10);
+    int __d = 0;
+    while (__cmp(__r, __s) >= 0) {
+      __r.__sub(__s);
+      ++__d;
+    }
+    int __lo = __cmp(__r, __mm);
+    int __hi = __cmp(__sum(__r, __mp), __s);
+    bool __low = __even ? __lo <= 0 : __lo < 0;
+    bool __high = __even ? __hi >= 0 : __hi > 0;
+    if (!__low && !__high) {
+      __digits += char('0' + __d);
+      continue;
+    }
+    if (__low && __high) {
+      __big __twice = __r;
+      __twice.__shl(1);
+      int __c = __cmp(__twice, __s);
+      if (__c > 0 || (__c == 0 && (__d & 1)))
+        ++__d;
+    } else if (__high) {
+      ++__d;
+    }
+    __digits += char('0' + __d);
+    break;
+  }
+}
+
+template <class _Tp> constexpr std::string __floating(_Tp __v) {
+  if (__builtin_isnan(__v))
+    return __builtin_signbit(__v) ? "-nan" : "nan";
+  std::string __sign = __builtin_signbit(__v) ? "-" : "";
+  if (__builtin_signbit(__v))
+    __v = -__v;
+  if (__builtin_isinf(__v))
+    return __sign + "inf";
+  if (__v == 0)
+    return __sign + "0";
+  std::string __d;
+  int __k = 0;
+  __shortest(__v, __d, __k);
+  int __n = int(__d.size());
+  std::string __fixed;
+  if (__k <= 0)
+    __fixed = "0." + std::string(std::size_t(-__k), '0') + __d;
+  else if (__k < __n)
+    __fixed = __d.substr(0, std::size_t(__k)) + "." + __d.substr(std::size_t(__k));
+  else
+    __fixed = __d + std::string(std::size_t(__k - __n), '0');
+  int __x = __k - 1;
+  std::string __sci = __d.substr(0, 1);
+  if (__n > 1)
+    __sci += "." + __d.substr(1);
+  __sci += __x < 0 ? "e-" : "e+";
+  int __ax = __x < 0 ? -__x : __x;
+  std::string __xd;
+  do {
+    __xd.insert(__xd.begin(), char('0' + __ax % 10));
+    __ax /= 10;
+  } while (__ax);
+  if (__xd.size() < 2)
+    __xd.insert(__xd.begin(), '0');
+  __sci += __xd;
+  return __sign + (__sci.size() < __fixed.size() ? __sci : __fixed);
+}
+
+template <class _Tp> constexpr std::string __integer(_Tp __v) {
+  using _Up = std::make_unsigned_t<_Tp>;
+  bool __neg = false;
+  _Up __u = _Up(__v);
+  if constexpr (std::is_signed_v<_Tp>)
+    if (__v < 0) {
+      __neg = true;
+      __u = _Up(0) - __u;
+    }
+  std::string __s;
+  do {
+    __s.insert(__s.begin(), char('0' + __u % 10));
+    __u /= 10;
+  } while (__u);
+  if (__neg)
+    __s.insert(__s.begin(), '-');
+  return __s;
+}
+
+} // namespace __text
+
+template <class _Tp>
+  requires std::is_arithmetic_v<_Tp>
+constexpr std::string to_string(_Tp __v) {
+  if constexpr (std::is_floating_point_v<_Tp>)
+    return __text::__floating(__v);
+  else if constexpr (std::is_same_v<_Tp, bool>)
+    return __v ? "1" : "0"; // as std::to_string
+  else
+    return __text::__integer(__v);
+}
+
+namespace __text {
+template <class _Tp> constexpr void __append(std::string &__s, const _Tp &__a) {
+  using _Dp = std::remove_cvref_t<_Tp>;
+  if constexpr (std::is_same_v<_Dp, char>)
+    __s += __a;
+  else if constexpr (std::is_convertible_v<const _Tp &, std::string_view>)
+    __s += std::string_view(__a);
+  else if constexpr (std::is_arithmetic_v<_Dp>)
+    __s += gtl::to_string(__a);
+  else
+    static_assert(std::is_arithmetic_v<_Dp>,
+                  "gtl::cat: a string, string view, character pointer, "
+                  "character or arithmetic value");
+}
+} // namespace __text
+
+template <class... _Args> constexpr std::string cat(const _Args &...__args) {
+  std::string __s;
+  (__text::__append(__s, __args), ...);
+  return __s;
+}
+
+} // namespace gtl
+
+#endif // GTL_TEXT

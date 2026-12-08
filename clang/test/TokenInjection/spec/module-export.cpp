@@ -8,6 +8,8 @@
 // exports its enumerators with it (found unqualified, as with export written
 // on the enum) and of a namespace; an enumerator and a name with internal
 // linkage (an anonymous namespace's) cannot be exported; is_exported of an enumerator is false.
+// Exporting an entity in namespaces exports them too, as export written on it
+// does: qualified lookup reaches it.
 
 //--- lib.cppm
 module;
@@ -20,6 +22,8 @@ namespace tools { export int tool(); }
 consteval { add_module_export(^^color); }
 consteval { add_module_export(^^mode); }
 consteval { add_module_export(^^tools); }
+namespace outer::inner { int deep(); }
+consteval { add_module_export(^^outer::inner::deep); }
 static_assert(is_exported(^^color));
 static_assert(!is_exported(^^red));
 static_assert(!is_exported(^^mode::on));
@@ -31,6 +35,7 @@ color c = green;
 int g = red;
 mode m = mode::off;
 int t = tools::tool();
+int d = outer::inner::deep();
 
 //--- errors.cppm
 module;
