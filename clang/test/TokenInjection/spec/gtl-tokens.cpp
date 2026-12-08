@@ -12,7 +12,16 @@ static_assert(gtl::split_top_level(t, ",")[0] == ^^{ f(a, b) });
 static_assert(gtl::split_top_level(t, ",")[1] == ^^{ [c, d] });
 static_assert(gtl::split_top_level(t, ",")[2] == ^^{ e => g });
 static_assert(gtl::find_top_level(t, "=>") == 14);
-static_assert(gtl::find_top_level(^^{ (a => b) }, "=>") == ^^{ (a => b) }.size());
+static_assert(gtl::find_top_level(^^{ (a => b) }, "=>") == 6);
+// A spelling of several tokens matches them in a row; the result is the index
+// of the first.
+static_assert(gtl::find_top_level(^^{ a = b => c }, "=>") == 3);
+static_assert(gtl::find_top_level(^^{ a = > b }, "=>") == 1);
+static_assert(gtl::find_top_level(^^{ a = b > c }, "=>") == 5);
+static_assert(gtl::split_top_level(^^{ a => b => (c => d) }, "=>").size() == 3);
+static_assert(gtl::split_top_level(^^{ a => b => (c => d) }, "=>")[1] == ^^{ b });
+static_assert(gtl::split_top_level(^^{ a => b => (c => d) }, "=>")[2] == ^^{ (c => d) });
+static_assert(gtl::split_top_level(^^{ a => }, "=>").size() == 2);
 static_assert(gtl::split_top_level(^^{}, ",").empty());
 static_assert(gtl::split_top_level(^^{ a, }, ",").size() == 2);
 static_assert(gtl::split_top_level(^^{ a, }, ",")[1].empty());
@@ -23,6 +32,7 @@ static_assert(gtl::find_top_level(^^{ { x ; } ; }, ";") == 4);
 static_assert(gtl::spelling_of(^^{ 3.5 }[0]) == "3.5");
 static_assert(gtl::spelling_of(^^{ 0x10 }[0]) == "0x10");
 static_assert(gtl::spelling_of(^^{ "a\n" }[0]) == "\"a\\n\"");
+static_assert(gtl::spelling_of(^^{ "a\n" }[0]) == R"("a\n")");
 static_assert(gtl::spelling_of(^^{ 1'000ull }[0]) == "1'000ull");
 static_assert(gtl::spelling_of(tokenize("1.50f")[0]) == "1.50f");
 static_assert(gtl::spelling_of(^^{ <: :> }[0]) == "<:");
@@ -84,6 +94,19 @@ consteval bool walk() {
   return c.at_end() && !c.is("d") && c.until_top_level(",").empty();
 }
 static_assert(walk());
+
+consteval bool walk_multi() {
+  gtl::token_cursor c(^^{ k => v :: w });
+  if (!c.is("=>", 1) || c.is("=>") || !c.is("=> v ::", 1) || c.is("=> v :", 1))
+    return false;
+  (void)c.next();
+  if (c.accept("= <") || !c.accept("=>") || gtl::spelling_of(c.peek()) != "v")
+    return false;
+  if (c.until_top_level("::") != ^^{ v } || !c.expect("::", "x"))
+    return false;
+  return !c.is("w w") && c.accept("w") && c.at_end();
+}
+static_assert(walk_multi());
 
 consteval token_sequence bad_impl(token_sequence args) {
   gtl::token_cursor c(args);

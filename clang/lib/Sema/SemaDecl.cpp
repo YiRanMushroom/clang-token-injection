@@ -8553,6 +8553,9 @@ NamedDecl *Sema::ActOnVariableDeclarator(
 
   if (IsMemberSpecialization) {
     if (NewTemplate && NewVD->getPreviousDecl()) {
+      if (CheckMemberTemplateSpecializedAfterUse(
+              NewTemplate->getPreviousDecl(), D.getIdentifierLoc()))
+        NewVD->setInvalidDecl();
       NewTemplate->setMemberSpecialization();
     } else if (IsPartialSpecialization) {
       cast<VarTemplatePartialSpecializationDecl>(NewVD)
@@ -12742,6 +12745,9 @@ bool Sema::CheckFunctionDeclaration(Scope *S, FunctionDecl *NewFD,
       // template, mark it as a member specialization.
       if (IsMemberSpecialization &&
           NewTemplateDecl->getInstantiatedFromMemberTemplate()) {
+        if (CheckMemberTemplateSpecializedAfterUse(OldTemplateDecl,
+                                                   NewFD->getLocation()))
+          NewFD->setInvalidDecl();
         NewTemplateDecl->setMemberSpecialization();
         assert(OldTemplateDecl->isMemberSpecialization());
         // Explicit specializations of a member template do not inherit deleted

@@ -4,7 +4,8 @@
 // __builtin_constexpr_diag (P2758, R12) and std::constexpr_print_str,
 // constexpr_warning_str, consteval_error_str of the resource <meta>, with no
 // standard library and with a minimal one (STD). Kind 0 = print (note),
-// 1 = warning, 2 = error; | 16 = at the caller's call. Two forms: GCC's
+// 1 = warning, 2 = error that ends the evaluation, 3 = error that returns;
+// | 16 = at the caller's call. Two forms: GCC's
 // (kind, tag, msg) with string literals or objects with data() and size(),
 // and (kind, tag, tag_len, msg, msg_len).
 //
@@ -82,7 +83,7 @@ constexpr bool bad_tag() {
 static_assert(bad_tag()); // expected-error {{static assertion expression is not an integral constant expression}} \
                           // expected-note {{in call to 'bad_tag()'}}
 constexpr bool bad_kind() {
-  __builtin_constexpr_diag(3, "", "x"); // expected-note {{kind of a constexpr message must be 0, 1, 2, 16, 17 or 18, not 3}}
+  __builtin_constexpr_diag(4, "", "x"); // expected-note {{kind of a constexpr message must be 0, 1, 2, 3, 16, 17, 18 or 19, not 4}}
   return true;
 }
 static_assert(bad_kind()); // expected-error {{static assertion expression is not an integral constant expression}} \
@@ -134,3 +135,19 @@ constexpr bool lib() {
   return true;
 }
 static_assert(lib());
+
+// constexpr_error_str reports and returns: every error of a loop is reported,
+// and so is what follows them.
+constexpr bool all_errors() {
+  const char *bad[] = {"line 1", "line 3"};
+  for (const char *b : bad)
+    std::constexpr_error_str("schema", b); // expected-error {{constexpr message with tag 'schema': line 1}} \
+                                           // expected-error {{constexpr message with tag 'schema': line 3}}
+  std::constexpr_print_str("after the errors"); // expected-note {{constexpr message: after the errors}}
+  return true;
+}
+static_assert(all_errors());
+consteval {
+  std::constexpr_error_str("blk", "one"); // expected-error {{constexpr message with tag 'blk': one}}
+  std::constexpr_error_str("blk", "two"); // expected-error {{constexpr message with tag 'blk': two}}
+}

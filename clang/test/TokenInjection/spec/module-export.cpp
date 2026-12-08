@@ -40,6 +40,6 @@ using namespace std::meta;
 static int hidden();
 namespace { int limit = 3; }
 enum flag { up, down };
-consteval { add_module_export(^^hidden); } // expected-error {{could not evaluate consteval block}}
-consteval { add_module_export(^^limit); }  // expected-error {{could not evaluate consteval block}}
-consteval { add_module_export(^^up); }     // expected-error {{could not evaluate consteval block}}
+consteval { add_module_export(^^hidden); } // expected-error {{add_module_export: not a namespace-scope entity of this module that can be exported}}
+consteval { add_module_export(^^limit); }  // expected-error {{add_module_export: not a namespace-scope entity of this module that can be exported}}
+consteval { add_module_export(^^up); }     // expected-error {{add_module_export: not a namespace-scope entity of this module that can be exported}}
