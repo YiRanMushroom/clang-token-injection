@@ -6,7 +6,7 @@
 // on_finalize of the class's own decorator may add member functions (also
 // templates and static ones), static data members, nested types, aliases,
 // enumerators and friends; the layout does not change and later uses see
-// the new members.
+// the new members. (Not assignment operators: spec 15.1.)
 
 #include <meta>
 
@@ -30,7 +30,6 @@ consteval void add_all (std::meta::info a)
     template <class T> T as () const { return T (v) + 1; }
     static int sf () { return 11; }
     int operator() (int x) const { return v * x; }
-    A &operator= (int x) { v = x; return *this; }
     friend int peek (const A &a) { return a.v + 100; }
   });
 }
@@ -60,8 +59,7 @@ main ()
     __builtin_abort ();
   if (a0.as<long> () != 4 || A::sf () != 11 || a0 (5) != 15)
     __builtin_abort ();
-  A b { 1 };
-  b = 8;
+  A b { 8 };
   if (b.v != 8 || peek (b) != 108)
     __builtin_abort ();
 }

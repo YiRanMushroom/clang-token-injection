@@ -90,7 +90,8 @@ static const char *actionName(int Kind) {
 bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
                            SourceLocation AtLoc, bool PerSpecialization,
                            bool AfterTemplateHead) {
-  if (isa<ClassTemplatePartialSpecializationDecl>(D)) {
+  if (isa<ClassTemplatePartialSpecializationDecl,
+          VarTemplatePartialSpecializationDecl>(D)) {
     S.Diag(AtLoc, diag::err_ti_decorated_partial_specialization);
     return false;
   }
@@ -98,9 +99,15 @@ bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
       S.Context, const_cast<Expr **>(Decorators.data()), Decorators.size(),
       PerSpecialization, AfterTemplateHead, SourceRange(AtLoc));
   D->addAttr(A);
-  // A class template decorated (before its template-head: the template;
-  // after it: its pattern) after partial specializations of it were
-  // declared.
+  diagnosePartialSpecializationsOf(D, A);
+  return true;
+}
+
+void SemaDecorator::diagnosePartialSpecializationsOf(
+    Decl *D, const TIDecoratorsAttr *A) {
+  // A class or variable template decorated (before its template-head: the
+  // template; after it: its pattern) after partial specializations of it
+  // were declared.
   auto *CT = dyn_cast<ClassTemplateDecl>(D);
   if (auto *RD = dyn_cast<CXXRecordDecl>(D))
     CT = RD->getDescribedClassTemplate();
@@ -108,9 +115,17 @@ bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
     SmallVector<ClassTemplatePartialSpecializationDecl *, 4> Partials;
     CT->getPartialSpecializations(Partials);
     for (ClassTemplatePartialSpecializationDecl *P : Partials)
-      diagnosePartialSpecialization(P, A);
+      diagnosePartialSpecialization(P, CT, A);
   }
-  return true;
+  auto *VT = dyn_cast<VarTemplateDecl>(D);
+  if (auto *VD = dyn_cast<VarDecl>(D))
+    VT = VD->getDescribedVarTemplate();
+  if (VT) {
+    SmallVector<VarTemplatePartialSpecializationDecl *, 4> Partials;
+    VT->getPartialSpecializations(Partials);
+    for (VarTemplatePartialSpecializationDecl *P : Partials)
+      diagnosePartialSpecialization(P, VT, A);
+  }
 }
 
 //===----------------------------------------------------------------------===//
@@ -118,32 +133,43 @@ bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
 //===----------------------------------------------------------------------===//
 
 const TIDecoratorsAttr *
-SemaDecorator::templateDecoration(const ClassTemplateDecl *CT) {
-  for (const RedeclarableTemplateDecl *R : CT->redecls()) {
+SemaDecorator::templateDecoration(const RedeclarableTemplateDecl *T) {
+  for (const RedeclarableTemplateDecl *R : T->redecls()) {
     if (const auto *A = R->getAttr<TIDecoratorsAttr>())
       return A;
-    for (const TagDecl *P :
-         cast<ClassTemplateDecl>(R)->getTemplatedDecl()->redecls())
-      if (const auto *A = P->getAttr<TIDecoratorsAttr>())
-        return A;
+    if (const auto *CT = dyn_cast<ClassTemplateDecl>(R)) {
+      for (const TagDecl *P : CT->getTemplatedDecl()->redecls())
+        if (const auto *A = P->getAttr<TIDecoratorsAttr>())
+          return A;
+    } else if (const auto *VT = dyn_cast<VarTemplateDecl>(R)) {
+      for (const VarDecl *P : VT->getTemplatedDecl()->redecls())
+        if (const auto *A = P->getAttr<TIDecoratorsAttr>())
+          return A;
+    }
   }
   return nullptr;
 }
 
 void SemaDecorator::diagnosePartialSpecialization(
-    ClassTemplatePartialSpecializationDecl *P, const TIDecoratorsAttr *A) {
+    NamedDecl *P, NamedDecl *T, const TIDecoratorsAttr *A) {
   if (!DiagnosedPartials.insert(P->getCanonicalDecl()).second)
     return;
   S.Diag(P->getLocation(), diag::err_ti_partial_specialization_of_decorated);
-  S.Diag(A->getLocation(), diag::note_ti_template_decorated)
-      << P->getSpecializedTemplate();
+  S.Diag(A->getLocation(), diag::note_ti_template_decorated) << T;
 }
 
 void SemaDecorator::checkPartialSpecialization(
     ClassTemplatePartialSpecializationDecl *P) {
   if (const TIDecoratorsAttr *A =
           templateDecoration(P->getSpecializedTemplate()))
-    diagnosePartialSpecialization(P, A);
+    diagnosePartialSpecialization(P, P->getSpecializedTemplate(), A);
+}
+
+void SemaDecorator::checkPartialSpecialization(
+    VarTemplatePartialSpecializationDecl *P) {
+  if (const TIDecoratorsAttr *A =
+          templateDecoration(P->getSpecializedTemplate()))
+    diagnosePartialSpecialization(P, P->getSpecializedTemplate(), A);
 }
 
 SemaDecorator::ExplicitSpecializationScope::ExplicitSpecializationScope(
@@ -302,22 +328,67 @@ static const FunctionDecl *asFunction(const Decl *D) {
 
 bool SemaDecorator::takesTokens(const Decl *Metafn) const {
   const FunctionDecl *FD = asFunction(Metafn);
-  if (!FD || FD->getNumParams() != 1)
+  if (!FD || FD->getNumNonObjectParams() != 1)
     return false;
-  QualType T = FD->getParamDecl(0)->getType().getNonReferenceType();
+  QualType T = FD->getNonObjectParameter(0)->getType().getNonReferenceType();
   return S.TokenInjection().isTokenSequenceType(T.getUnqualifiedType());
 }
 
-bool SemaDecorator::takesTokens(const Expr *Callable) const {
+SmallVector<const Decl *, 4>
+SemaDecorator::candidatesOf(const Expr *Callable) const {
+  SmallVector<const Decl *, 4> Out;
   Callable = Callable->IgnoreParenImpCasts();
-  if (const auto *DRE = dyn_cast<DeclRefExpr>(Callable))
-    return takesTokens(DRE->getDecl());
-  if (const auto *ULE = dyn_cast<UnresolvedLookupExpr>(Callable))
-    // An overload set: only if every candidate does.
-    return llvm::all_of(ULE->decls(), [&](const NamedDecl *ND) {
-      return takesTokens(ND->getUnderlyingDecl());
-    });
-  return false;
+  if (const auto *DRE = dyn_cast<DeclRefExpr>(Callable)) {
+    if (isa<FunctionDecl, FunctionTemplateDecl>(DRE->getDecl())) {
+      Out.push_back(DRE->getDecl());
+      return Out;
+    }
+  }
+  if (const auto *ULE = dyn_cast<UnresolvedLookupExpr>(Callable)) {
+    for (const NamedDecl *ND : ULE->decls())
+      Out.push_back(ND->getUnderlyingDecl());
+    return Out;
+  }
+  // Spec 7.1/7.2: an object is called through its operator().
+  QualType T = Callable->getType().getNonReferenceType();
+  auto *RD = T->getAsCXXRecordDecl();
+  if (!RD || !RD->hasDefinition() || T->isDependentType())
+    return Out;
+  LookupResult R(S,
+                 S.Context.DeclarationNames.getCXXOperatorName(OO_Call),
+                 Callable->getExprLoc(), Sema::LookupOrdinaryName);
+  S.LookupQualifiedName(R, RD);
+  if (R.isAmbiguous())
+    return Out;
+  for (const NamedDecl *ND : R)
+    Out.push_back(ND->getUnderlyingDecl());
+  return Out;
+}
+
+bool SemaDecorator::takesTokens(const Expr *Callable) const {
+  // The parameter type decides the kind (spec 7.1); an overload set of
+  // both kinds is an error (hasBothKinds).
+  SmallVector<const Decl *, 4> C = candidatesOf(Callable);
+  return !C.empty() &&
+         llvm::all_of(C, [&](const Decl *D) { return takesTokens(D); });
+}
+
+bool SemaDecorator::hasBothKinds(const Expr *Callable) const {
+  bool Tokens = false, Info = false;
+  for (const Decl *D : candidatesOf(Callable)) {
+    if (takesTokens(D)) {
+      Tokens = true;
+      continue;
+    }
+    const FunctionDecl *FD = asFunction(D);
+    if (FD && FD->getNumNonObjectParams() == 1 &&
+        FD->getNonObjectParameter(0)
+            ->getType()
+            .getNonReferenceType()
+            ->isMetaInfoType())
+      Info = true;
+  }
+  return Tokens && Info;
 }
 
 bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
@@ -353,7 +424,8 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
                                     Opts);
   }
   if (!Result.EffectsKept) {
-    if (!Result.alreadyDiagnosed()) {
+    if (!Result.alreadyDiagnosed() &&
+        !S.TokenInjection().diagnoseEscapedMetaException(Result.Notes, Loc)) {
       S.Diag(Loc, diag::err_ti_decorator_not_constant);
       for (const PartialDiagnosticAt &Note : Result.Notes)
         S.Diag(Note.first, Note.second);
@@ -708,6 +780,11 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
     S.Diag(Op.Site, diag::err_ti_replace_function_specialization) << Old;
     return false;
   }
+  // An enumerator of a specialization (spec 7.5, 12.4): the tokens are
+  // enumerators, declared in its place, as in a definition that is not a
+  // template (ParseEnumBody); the enumerators after them follow.
+  if (auto *EC = dyn_cast<EnumConstantDecl>(Entity); EC && Ctx.Instantiating)
+    return replaceEnumerator(EC, D, Entity, Op, Ops, Ctx, Later);
   auto *RD = dyn_cast<CXXRecordDecl>(Entity);
   auto Gap = [&] {
     S.Diag(Op.Site, diag::err_ti_decorator_action_unsupported)
@@ -840,6 +917,45 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
   for (const Operation &Other : TokenOps)
     if (!applyOpen(D, Entity, Other, Mode::Decorator, Ctx, Later))
       return false;
+  for (const Operation &Other : Ops)
+    if (&Other != &Op && Other.Kind != Keep &&
+        !applyOpen(D, Entity, Other, Mode::Decorator, Ctx, Later))
+      return false;
+  return true;
+}
+
+bool SemaDecorator::replaceEnumerator(EnumConstantDecl *EC, Decl *&D,
+                                     Decl *&Entity, const Operation &Op,
+                                     ArrayRef<Operation> Ops, RunContext &Ctx,
+                                     SmallVectorImpl<Operation> &Later) {
+  auto *Enum = cast<EnumDecl>(EC->getDeclContext());
+  sema::TokenInjectionHandler *H =
+      S.TokenInjection().requireTokenInjectionHandler(Op.Site);
+  if (!H || !generatedDepthOk(Op.Tokens, Op.Site))
+    return false;
+  // Names are looked up as in the members of the specialization.
+  InjectionContext EnumCtx;
+  if (auto *Class = dyn_cast<CXXRecordDecl>(Enum->getDeclContext()))
+    if (const InjectionSite *IS = S.TokenInjection().getInstantiationSite(Class))
+      EnumCtx = InjectionContext(*IS);
+  EnumCtx.Loc = Op.Site;
+  EnumCtx.Context = Enum;
+  EnumCtx.Owner = Enum;
+  Enum->removeDecl(EC);
+  SmallVector<Token, 16> Toks(Op.Tokens->tokens());
+  S.getPreprocessor().relocateInjectedTokens(
+      Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
+  InjectedResult IR;
+  {
+    llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+    H->ParseInjected(InjectedPosition::Enumerators, Toks, EnumCtx, IR);
+  }
+  Replacement R;
+  R.Old = Entity;
+  R.Site = Op.Site;
+  if (!checkReplacement(R, IR.Decls.empty() ? nullptr : IR.Decls.front()))
+    return false;
+  Entity = D = IR.Decls.front();
   for (const Operation &Other : Ops)
     if (&Other != &Op && Other.Kind != Keep &&
         !applyOpen(D, Entity, Other, Mode::Decorator, Ctx, Later))
@@ -1104,6 +1220,8 @@ static int replaceKind(const Decl *D) {
     return 2;
   if (isa<TypedefNameDecl>(D))
     return 3;
+  if (isa<EnumConstantDecl>(D))
+    return 6;
   return -1;
 }
 
@@ -1202,17 +1320,30 @@ void SemaDecorator::runMemberDecorators(
     Decl *Spec = const_cast<Decl *>(friendEntity(NewMember));
     if (!Spec || Spec->isInvalidDecl())
       continue;
-    if (auto *TD = dyn_cast<TemplateDecl>(Spec))
+    // Spec 12.4: a member class is decorated on its definition, when that
+    // is instantiated (runAtClassInstantiation on the member class), not on
+    // the declaration the class instantiation makes.
+    if (!Key && isa<CXXRecordDecl>(Spec) && !isa<TemplateDecl>(NewMember))
+      continue;
+    bool MemberTemplateSpecialized = false;
+    if (auto *TD = dyn_cast<TemplateDecl>(Spec)) {
+      if (auto *CTD = dyn_cast<ClassTemplateDecl>(TD))
+        MemberTemplateSpecialized = CTD->isMemberSpecialization();
+      else if (auto *FTD = dyn_cast<FunctionTemplateDecl>(TD))
+        MemberTemplateSpecialized = FTD->isMemberSpecialization();
+      else if (auto *VTD = dyn_cast<VarTemplateDecl>(TD))
+        MemberTemplateSpecialized = VTD->isMemberSpecialization();
       Spec = TD->getTemplatedDecl();
+    }
     // A member explicitly specialized by the declaration that instantiated
-    // the class is an entity of its own.
+    // the class is an entity of its own (spec 12.5).
     if (SkipExplicit) {
       TemplateSpecializationKind TSK = TSK_Undeclared;
       if (auto *FD = dyn_cast<FunctionDecl>(Spec))
         TSK = FD->getTemplateSpecializationKind();
       else if (auto *VD = dyn_cast<VarDecl>(Spec))
         TSK = VD->getTemplateSpecializationKind();
-      if (TSK == TSK_ExplicitSpecialization)
+      if (TSK == TSK_ExplicitSpecialization || MemberTemplateSpecialized)
         continue;
     }
     if (const TIDecoratorsAttr *A = atClassInstantiation(Member))
@@ -1687,7 +1818,9 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
   SmallVector<sema::PendingInjection, 2> Queued =
       S.TokenInjection().getEffectJournal().takePendingInjections(Source);
   if (!Result.EffectsKept) {
-    if (!Result.alreadyDiagnosed()) {
+    if (!Result.alreadyDiagnosed() &&
+        !S.TokenInjection().diagnoseEscapedMetaException(
+            Result.Notes, Entity ? Entity->getLocation() : D->getLocation())) {
       S.Diag(Loc, diag::err_ti_decorator_not_constant);
       for (const PartialDiagnosticAt &Note : Result.Notes)
         S.Diag(Note.first, Note.second);
@@ -2357,8 +2490,15 @@ void SemaDecorator::runFinal(const Final &F) {
     parseOutside(Op.Tokens, NS, Op.Site);
   }
   // discard(): hidden from name lookup, after everything else (spec 11.5).
-  if (Discarded && !Entity->isInvalidDecl())
-    S.OpenEntity().discardEntity(Entity, /*Replaced=*/false, *Discarded);
+  // A class is known to be an anonymous union only after its declaration,
+  // when its decorators have run (checkDiscard did not see it).
+  if (Discarded && !Entity->isInvalidDecl()) {
+    if (const auto *RD = dyn_cast<RecordDecl>(Entity);
+        RD && RD->isAnonymousStructOrUnion())
+      S.Diag(*Discarded, diag::err_ti_discard_not_allowed) << 2;
+    else
+      S.OpenEntity().discardEntity(Entity, /*Replaced=*/false, *Discarded);
+  }
 }
 
 bool SemaDecorator::attachOnSubstitution(Decl *Entity, const Decl *Metafn,

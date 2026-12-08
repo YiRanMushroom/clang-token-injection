@@ -147,13 +147,12 @@ bool meta::evaluatePreprocessorQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     int64_t Kind = -1;
     if (Defs)
       for (const Part::Definition &D : Defs->getDefinitions(Ctx.getASTContext())) {
+        // The name only: a function-like macro is listed with its
+        // parameters ("SQ(x)"), which are not part of its name.
         StringRef N = D.Name;
-        if (N == Name) {
-          Kind = 0;
-          break;
-        }
-        if (N.size() > Name.size() && N.starts_with(Name) && N[Name.size()] == '(') {
-          Kind = 1;
+        size_t Paren = N.find('(');
+        if (N.take_front(Paren) == Name) {
+          Kind = Paren == StringRef::npos ? 0 : 1;
           break;
         }
       }

@@ -6298,8 +6298,12 @@ public:
                                      Expr *AssertExpr, Expr *AssertMessageExpr,
                                      SourceLocation RParenLoc, bool Failed);
 
-  Decl *ActOnConstevalBlockDeclaration(SourceLocation ConstevalLoc, Expr *Call);
-  Decl *BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc, Expr *Call);
+  Decl *ActOnConstevalBlockDeclaration(SourceLocation ConstevalLoc, Expr *Call,
+                                       AccessSpecifier AS = AS_none);
+  /// \p AS: the access of a block in a class, set before it is evaluated
+  /// (std::meta::current_access).
+  Decl *BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc, Expr *Call,
+                                       AccessSpecifier AS = AS_none);
 
   /// Try to print more useful information about a failed static_assert
   /// with expression \E

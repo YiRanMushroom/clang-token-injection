@@ -52,7 +52,10 @@ class TokenInjectionBuiltin<string name, string prototype,
 //   11 (t)                  entity_of: the reflection of an entity token
 //   12 (t)                  constant_of: the value of a value token, as
 //                           reflect_constant gives it
-//   13                      unused
+//   13 (t)                  gtl::literal_value: the value of the literal
+//                           token t (integer, floating, character, true,
+//                           false; or a value token), as reflect_constant
+//                           gives it
 //   14 (s, kind, msg...)    error_at (kind 0), warning_at (1), note_at (2):
 //                           the diagnostic msg (a string as pointer and
 //                           length) at the first token of s; the null
@@ -69,6 +72,8 @@ def TITokenSeq : TokenInjectionBuiltin<"token_seq", "std::meta::info(...)",
 //    5 whether the token is a value token
 //    6 (0) the access in effect where the consteval block being evaluated
 //          stands, as std::meta::access_kind; -1 outside a class body
+//    7 the length of the value of the ordinary or UTF-8 string literal
+//      token, or -1
 def TITokenQuery : TokenInjectionBuiltin<"token_query", "long int(...)",
                                          [NoThrow, CustomTypeChecking]>;
 
@@ -81,6 +86,10 @@ def TITokenQuery : TokenInjectionBuiltin<"token_query", "long int(...)",
 //    4 (s)   source_text_of: the text of s as written, if s is one piece of
 //            source text (TokenSequenceLexing.h, getSourceText), else a null
 //            pointer
+//    5 (t)   gtl::spelling_of: the spelling of the token t as written (an
+//            entity or value token as op 0 prints it)
+//    6 (t)   the value of the ordinary or UTF-8 string literal token t
+//            (length: query 7), else a null pointer
 def TITokenText : TokenInjectionBuiltin<"token_text", "char const*(...)",
                                         [NoThrow, CustomTypeChecking]>;
 

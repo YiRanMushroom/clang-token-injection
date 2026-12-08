@@ -302,6 +302,13 @@ public:
   };
   BodyAction onFunctionBodyStart(Decl *FnDecl, CachedTokens &Body);
 
+  /// The function \p FnDecl is defined as deleted or defaulted: that is its
+  /// body, so the pending decorators run now, before it takes effect (spec
+  /// 8.2). Returns true if they gave the function a body (std::meta::
+  /// set_body) or replaced it: then '= delete' or '= default' is not
+  /// applied.
+  bool onDeletedOrDefaulted(Decl *FnDecl);
+
   /// The body std::meta::set_body gave to \p FD, relocated to the
   /// declaration (where \p Body begins, or its end), into \p Body (a constructor body without ctor-initializer
   /// keeps the one \p Body had). False if none was set.
@@ -378,6 +385,11 @@ public:
   /// decorated declaration declares a single entity; T4-DEC).
   void onSecondDeclarator(SourceLocation CommaLoc);
 
+  /// An explicit instantiation begins: an error if the declaration is
+  /// decorated, whatever it instantiates (spec 7.5); its decorators are
+  /// dropped.
+  void onExplicitInstantiation();
+
   /// The '}' of the class \p TagDecl. Returns true when the class's
   /// completion is deferred (the class becomes pending).
   bool onDeferrableClassEnd(Decl *TagDecl);
@@ -409,29 +421,45 @@ public:
     Member,            ///< ParseCXXClassMemberDeclaration
     Block,             ///< ParseStatementOrDeclarationAfterAttributes
     AfterTemplateHead, ///< ParseDeclarationAfterTemplate
+    Enumerator,        ///< ParseEnumBody (spec 7.5)
   };
 
   /// Whether the current token begins decorators, or the first declaration
   /// of the tokens of a replacement (parseReplacement), which is parsed as a
   /// decorated declaration also without decorators.
-  bool atDecorator() const {
+  bool atDecorator() {
     return (P.Tok.is(tok::at) && P.getLangOpts().Decorators) ||
-           PendingReplacement;
+           PendingReplacement || attributesThenDecorator();
   }
+
+  /// Whether GNU or Microsoft attribute-specifiers ('__attribute__((...))',
+  /// '__declspec(...)') begin at the current token and a decorator follows
+  /// them: decorators and attributes mix in any order (spec 7.3).
+  bool attributesThenDecorator();
+
+  /// Whether the tokens of a replacement wait to be parsed, put before the
+  /// current token by the declaration just decorated (parseReplacement).
+  bool hasPendingReplacement() const { return PendingReplacement != nullptr; }
 
   /// One decorated declaration being parsed.
   class DecoratedDeclaration {
   public:
     /// Parses the decorators at the current '@' and the attribute-specifiers
     /// after them, which join \p Attrs (attributes may be written before or
-    /// after the decorators).
+    /// after the decorators). \p Before are attributes the caller parsed
+    /// before them, into another list (GNU attributes).
     DecoratedDeclaration(TokenInjectionParser &TIP, DecoratorSite Site,
-                         ParsedAttributes &Attrs);
+                         ParsedAttributes &Attrs,
+                         const ParsedAttributes *Before = nullptr);
     /// The end of the declaration: runs the decorators if no hook took them,
     /// on the entity the declaration added to its scope.
     ~DecoratedDeclaration();
     DecoratedDeclaration(const DecoratedDeclaration &) = delete;
     DecoratedDeclaration &operator=(const DecoratedDeclaration &) = delete;
+    /// Whether something runs on the entity.
+    bool hasWork() const {
+      return !Decorators.empty() || Replacing || !PreOps.empty();
+    }
 
   private:
     friend class TokenInjectionParser;
@@ -480,10 +508,6 @@ public:
     /// What the decorators that ran on the tokens of the declaration
     /// returned for the entity (spec 13.2), applied before its decorators.
     SmallVector<SemaDecorator::Operation, 2> PreOps;
-    /// Whether something runs on the entity.
-    bool hasWork() const {
-      return !Decorators.empty() || Replacing || !PreOps.empty();
-    }
   };
 
   /// Hides the pending decorated declaration while a construct inside it
@@ -855,6 +879,12 @@ private:
                    const InjectionContext &Ctx, InjectedResult &Result);
   void parseClassHead(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                       const InjectionContext &Ctx, InjectedResult &Result);
+  void parseEnumerators(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                        const InjectionContext &Ctx, InjectedResult &Result);
+
+  /// Exports the namespaces from \p Target outward that an injected
+  /// exported declaration made exported (M1).
+  void exportInjectedNamespaces(DeclContext *Target);
 
   /// The start of every injection of \p Seq at \p Site: returns false if
   /// there is nothing more to do (\p Seq is empty, or \p Target is a

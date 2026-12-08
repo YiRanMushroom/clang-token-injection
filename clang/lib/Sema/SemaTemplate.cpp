@@ -4579,6 +4579,11 @@ DeclResult Sema::ActOnVarTemplateSpecialization(
     Specialization = Partial;
 
     CheckTemplatePartialSpecialization(Partial);
+
+    // Token injection (T4-SPEC-EXPL): a decorated variable template cannot
+    // be partially specialized (spec 12.5).
+    if (getLangOpts().Decorators)
+      TokenInjection().decorators().checkPartialSpecialization(Partial);
   } else {
     // Create a new class template specialization declaration node for
     // this explicit specialization or friend declaration.

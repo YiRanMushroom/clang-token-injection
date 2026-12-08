@@ -52,13 +52,12 @@ static_assert(inits(ctor(^^S, ^^void, 0))[2].second == ^^{ (1) });
 static_assert(inits(ctor(^^S, ^^void, 0))[3].first == ^^S::b);
 static_assert(inits(ctor(^^S, ^^void, 0))[3].second == ^^{ {2} });
 
-// A delegating constructor: the constructor that the delegation selects.
+// A delegating constructor: what is initialized is the class itself.
 static_assert(inits(ctor(^^S, ^^int, 1)).size() == 1);
-static_assert(inits(ctor(^^S, ^^int, 1))[0].first == ctor(^^S, ^^void, 0));
-static_assert(inits(ctor(^^S, ^^int, 1))[0].first != ^^S);
-static_assert(is_constructor(inits(ctor(^^S, ^^int, 1))[0].first));
+static_assert(inits(ctor(^^S, ^^int, 1))[0].first == ^^S);
+static_assert(is_type(inits(ctor(^^S, ^^int, 1))[0].first));
 static_assert(inits(ctor(^^S, ^^int, 1))[0].second == ^^{ () });
-static_assert(inits(ctor(^^S, ^^char, 1))[0].first == ctor(^^S, ^^int, 2));
+static_assert(inits(ctor(^^S, ^^char, 1))[0].first == ^^S);
 static_assert(inits(ctor(^^S, ^^char, 1))[0].second == ^^{ (c, 1) });
 
 static_assert(inits(ctor(^^S, ^^int, 2))[0].second == ^^{ {x} });
@@ -156,17 +155,23 @@ static_assert(inits(ctor(^^Wrapper<char*>, ^^void, 0)).size() == 2);
 static_assert(inits(ctor(^^Wrapper<char*>, ^^void, 0))[0].first == ^^TBase<char>);
 static_assert(inits(ctor(^^Wrapper<char*>, ^^void, 0))[0].second == ^^{ (T()) });
 static_assert(inits(ctor(^^Wrapper<char*>, ^^void, 0))[1].first == ^^Base);
-// A delegation in a class template: the target constructor of the
-// specialization.  The delegating constructor's definition is instantiated
-// by the query if it has not been yet.
-static_assert(inits(ctor(^^Box<long>, ^^int, 1))[0].first == ctor(^^Box<long>, ^^void, 0));
+// A delegation in a class template: the class of the constructor asked.
+static_assert(inits(ctor(^^Box<long>, ^^int, 1))[0].first == ^^Box<long>);
 static_assert(inits(ctor(^^Box<long>, ^^int, 1))[0].second == ^^{ () });
 constexpr Box<short> used(1);
-static_assert(inits(ctor(^^Box<short>, ^^int, 1))[0].first == ctor(^^Box<short>, ^^void, 0));
-static_assert(inits(ctor(^^Box<short>, ^^int, 1))[0].first != ctor(^^Box<long>, ^^void, 0));
+static_assert(inits(ctor(^^Box<short>, ^^int, 1))[0].first == ^^Box<short>);
+static_assert(inits(ctor(^^Box<short>, ^^int, 1))[0].first != ^^Box<long>);
+// Nothing is instantiated: Bad<S>(S) does not exist.
+template <class T>
+struct Bad {
+  Bad(T*) {}
+  Bad() : Bad(T()) {}
+};
+struct BadArg {};
+static_assert(inits(ctor(^^Bad<BadArg>, ^^void, 0)).size() == 1);
+static_assert(inits(ctor(^^Bad<BadArg>, ^^void, 0))[0].first == ^^Bad<BadArg>);
 
-// A constructor template asked as a template is a pattern: the target is
-// known only for a specialization of it.
+// A constructor template, asked as a template or as a specialization.
 struct Del {
   int d;
   constexpr Del() : d(0) {}
@@ -179,15 +184,7 @@ consteval std::meta::info ctor_template_n(std::meta::info cls, std::size_t n) {
     if (is_constructor_template(m) && --n == 0) return m;      // the n-th, in declaration order
   throw "no constructor template";
 }
-consteval bool target_unknown(std::meta::info c) {
-  try { (void)member_initializers_of(function_body_of(c)); return false; }
-  catch (const std::meta::exception&) { return true; }
-}
-static_assert(target_unknown(ctor_template_n(^^Del, 1)));
-static_assert(target_unknown(ctor_template_n(^^Del, 2)));
-static_assert(!target_unknown(substitute(ctor_template_n(^^Del, 1), {^^long})));
-static_assert(inits(substitute(ctor_template_n(^^Del, 1), {^^long}))[0].first == ctor(^^Del, ^^void, 0));
-static_assert(inits(substitute(ctor_template_n(^^Del, 2), {^^int}))[0].first == ctor(^^Del, ^^int, 2));
-// clang: an escaping exception is the error of the constant expression (the
-// initializer of the constexpr variable); the uncaught exception is a note.
-constexpr auto pattern = member_initializers_of(function_body_of(ctor_template_n(^^Del, 1)));  // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{known only at instantiation}}
+static_assert(inits(ctor_template_n(^^Del, 1))[0].first == ^^Del);
+static_assert(inits(ctor_template_n(^^Del, 2))[0].second == ^^{ (u, u) });
+static_assert(inits(substitute(ctor_template_n(^^Del, 1), {^^long}))[0].first == ^^Del);
+static_assert(inits(substitute(ctor_template_n(^^Del, 2), {^^int}))[0].first == ^^Del);

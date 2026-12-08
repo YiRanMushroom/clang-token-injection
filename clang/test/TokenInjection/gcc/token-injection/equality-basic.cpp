@@ -25,7 +25,8 @@ static_assert(^^{ 12_km } != ^^{ 12_m });
 static_assert(^^{ 12_km } != ^^{ 13_km });
 static_assert(^^{ "a" } != ^^{ 'a' });
 static_assert(^^{ >> } != ^^{ > > });      // one token versus two
-// Alternative tokens and digraphs compare by spelling.
-static_assert(^^{ and } != ^^{ && });
+// clang: an alternative token or digraph equals the token it stands for
+// (review ruling R1; GCC compares by spelling).
+static_assert(^^{ and } == ^^{ && });
 static_assert(^^{ and } == ^^{ and });
-static_assert(^^{ <: } != ^^{ [ });
+static_assert(^^{ <: } == ^^{ [ });

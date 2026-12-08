@@ -202,6 +202,8 @@ def note_ti_expected_one_token : Note<
   "expected exactly one token, but got %0">;
 def note_ti_bad_token_operation : Note<
   "%0: %1 is not a valid operation">;
+def note_ti_not_literal_token : Note<
+  "the token is not an integer, floating, character or boolean literal">;
 def note_ti_not_entity_token : Note<
   "the token is not %select{an entity|a value}0 token">;
 def err_ti_bad_token_builtin_call : Error<
@@ -222,9 +224,6 @@ def note_ti_tokrefl_not_written : Note<
 def note_ti_tokrefl_body_not_parsed : Note<
   "the body of '%0' is not parsed at this point; member function bodies are "
   "parsed at the end of the class">;
-def note_ti_tokrefl_delegation_target : Note<
-  "the target of a delegating constructor of a class template is known only "
-  "at instantiation">;
 def err_ti_splice_token_reflection : Error<
   "cannot splice a reflection of a %select{function body|class definition}0">;
 
@@ -416,6 +415,9 @@ def err_ti_decorator_scope_continues : Error<
 def note_ti_decorator_parenthesize : Note<
   "a declaration that begins with '::' follows a parenthesized decorator: "
   "'@(...) ::...'">;
+def err_ti_decorator_both_kinds : Error<
+  "the decorator names functions of both kinds, one taking an 'info' and "
+  "one taking a token sequence">;
 def err_ti_decorator_no_declaration : Error<
   "a decorator must be followed by a declaration">;
 def err_ti_decorator_no_entity : Error<
@@ -426,7 +428,7 @@ def err_ti_decorator_no_entity : Error<
   "decorators of a template apply to its specializations|"
   "a static_assert-declaration cannot be decorated|"
   "a friend declaration without a class-key cannot be decorated: it names a "
-  "type, it declares nothing}0">;
+  "type, it declares nothing|a deduction guide cannot be decorated}0">;
 def err_ti_decorated_partial_specialization : Error<
   "a partial specialization cannot be decorated">;
 def err_ti_partial_specialization_of_decorated : Error<
@@ -454,6 +456,14 @@ def err_ti_decorator_bad_return : Error<
 def err_ti_metafunction_bad_return : Error<
   "a metafunction run by a decorator result must return 'void' or "
   "'std::meta::decorator_result', not %0">;
+// M9: a std::meta::exception that escapes a consteval block or a decorator
+// call. The note is what the evaluation reports, at the throw (%2, not
+// shown: the raw location of the declaration of the entity the exception
+// carries, or 0); the caller turns it into the error there, with the message
+// as its text.
+def note_ti_uncaught_meta_exception : Note<
+  "uncaught exception of type %0: '%1'">;
+def err_ti_meta_exception_escaped : Error<"%0">;
 def err_ti_decorator_not_constant : Error<
   "the call of the decorator is not a constant expression">;
 def err_ti_decorator_result_malformed : Error<
@@ -511,12 +521,13 @@ def err_ti_complete_class_addition : Error<
   "cannot add %select{a non-static data member|a virtual function|a function "
   "that overrides a virtual function|a constructor|a destructor|"
   "a copy assignment operator|a move assignment operator|"
-  "a using-declaration}0 to the complete class %1">;
+  "a using-declaration|an assignment operator}0 to the complete class %1">;
 def err_ti_limited_class_addition : Error<
   "cannot add %select{a non-static data member|a virtual function|a function "
   "that overrides a virtual function|a constructor|a destructor|"
   "a copy assignment operator|a move assignment operator|"
-  "a using-declaration}0 to %1 from a metafunction applied with "
+  "a using-declaration|an assignment operator}0 to %1 from a metafunction "
+  "applied with "
   "'queue_meta_function'">;
 def note_ti_complete_class_since : Note<
   "%0 is complete since %select{its definition|it was instantiated}1">;

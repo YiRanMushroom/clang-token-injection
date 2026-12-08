@@ -34,10 +34,13 @@ class APValue;
 class ClassTemplateDecl;
 class TypeAliasTemplateDecl;
 class ClassTemplatePartialSpecializationDecl;
+class VarTemplatePartialSpecializationDecl;
+class RedeclarableTemplateDecl;
 class VarTemplateSpecializationDecl;
 class ClassTemplateSpecializationDecl;
 class CXXRecordDecl;
 class Decl;
+class EnumConstantDecl;
 class DeclContext;
 class DeclaratorDecl;
 class Expr;
@@ -184,6 +187,18 @@ public:
   bool takesTokens(const Expr *Callable) const;
   /// Whether the metafunction \p Metafn takes a token sequence.
   bool takesTokens(const Decl *Metafn) const;
+  /// Whether the candidates of the decorator \p Callable (the overloads of
+  /// its name, or the operator() of its object) include both kinds, one
+  /// taking an info and one taking a token sequence (spec 7.1: an error).
+  bool hasBothKinds(const Expr *Callable) const;
+
+private:
+  /// The functions the decorator \p Callable may call: the overloads it
+  /// names, or the operator() of the object it is; empty if it is none of
+  /// these.
+  SmallVector<const Decl *, 4> candidatesOf(const Expr *Callable) const;
+
+public:
   /// Calls the decorator \p Callable at \p Loc on the tokens \p Toks and
   /// reads its result into \p Ops. False after a diagnostic.
   bool callOnTokens(Expr *Callable, ArrayRef<Token> Toks, SourceLocation Loc,
@@ -287,6 +302,7 @@ public:
   /// The partial specialization \p P was declared: an error if its template
   /// is decorated.
   void checkPartialSpecialization(ClassTemplatePartialSpecializationDecl *P);
+  void checkPartialSpecialization(VarTemplatePartialSpecializationDecl *P);
   ///@}
 
   /// \name The work queue of a class
@@ -407,14 +423,18 @@ public:
   ///@}
 
 private:
-  /// The decoration of the class template \p CT (decorators before or after
-  /// its template-head): the TIDecorators attribute of a declaration of its
-  /// pattern, or null.
-  static const TIDecoratorsAttr *templateDecoration(const ClassTemplateDecl *CT);
-  /// The error at the partial specialization \p P of the template decorated
-  /// by \p A, once for each partial specialization.
-  void diagnosePartialSpecialization(ClassTemplatePartialSpecializationDecl *P,
+  /// The decoration of the class or variable template \p T (decorators
+  /// before or after its template-head): the TIDecorators attribute of a
+  /// declaration of it or of its pattern, or null.
+  static const TIDecoratorsAttr *
+  templateDecoration(const RedeclarableTemplateDecl *T);
+  /// The error at the partial specialization \p P of the template \p T
+  /// decorated by \p A, once for each partial specialization.
+  void diagnosePartialSpecialization(NamedDecl *P, NamedDecl *T,
                                      const TIDecoratorsAttr *A);
+  /// The error at the partial specializations of the class or variable
+  /// template that \p D declares, now decorated by \p A.
+  void diagnosePartialSpecializationsOf(Decl *D, const TIDecoratorsAttr *A);
   /// The partial specializations diagnosed.
   llvm::SmallPtrSet<const Decl *, 4> DiagnosedPartials;
   /// The member decorators of a class instantiated in the declaration of an
@@ -520,6 +540,12 @@ private:
   /// in place: its members and bases go, the head and body of the tokens
   /// are parsed into it. The decorators in the tokens that take tokens run
   /// first, on them; the others are appended to \p Decorators.
+  /// replace on the enumerator \p EC of an enumeration being instantiated:
+  /// \p EC is removed and the enumerators of the tokens declared in its
+  /// place (InjectedPosition::Enumerators).
+  bool replaceEnumerator(EnumConstantDecl *EC, Decl *&D, Decl *&Entity,
+                         const Operation &Op, ArrayRef<Operation> Ops,
+                         RunContext &Ctx, SmallVectorImpl<Operation> &Later);
   bool replaceClassInPlace(CXXRecordDecl *RD, const Operation &Op,
                            RunContext &Ctx, SmallVectorImpl<Operation> &Later,
                            SmallVectorImpl<Expr *> &Decorators,

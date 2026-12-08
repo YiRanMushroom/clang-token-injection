@@ -810,9 +810,10 @@ void TokenInjectionParser::MacroCallParser::splice(
     if (!Unterminated &&
         TIP.getWrittenTokens(CallRange.getBegin(), CallRange.getEnd(), Call) &&
         !Call.empty()) {
-      ExprResult Lit = P.Actions.TokenInjection().ActOnTokenSequenceLiteral(
-          NameLoc, CallRange, Call, /*Pieces=*/{});
-      if (Lit.isUsable()) {
+      ExprResult Queue =
+          P.Actions.TokenInjection().BuildWaitingInjection(
+              NameLoc, CallRange, Call);
+      if (Queue.isUsable()) {
         auto Make = [&](tok::TokenKind K, const char *Ident = nullptr) {
           Token T;
           T.startToken();
@@ -822,16 +823,12 @@ void TokenInjectionParser::MacroCallParser::splice(
             T.setIdentifierInfo(P.PP.getIdentifierInfo(Ident));
           return T;
         };
-        Token LitTok = Make(tok::annot_primary_expr);
-        LitTok.setAnnotationEndLoc(CallRange.getEnd());
-        Parser::setExprAnnotation(LitTok, Lit);
-        SmallVector<Token, 16> Block = {
-            Make(tok::kw_consteval, "consteval"), Make(tok::l_brace),
-            Make(tok::coloncolon), Make(tok::identifier, "std"),
-            Make(tok::coloncolon), Make(tok::identifier, "meta"),
-            Make(tok::coloncolon), Make(tok::identifier, "queue_injection"),
-            Make(tok::l_paren), LitTok, Make(tok::r_paren), Make(tok::semi),
-            Make(tok::r_brace)};
+        Token QueueTok = Make(tok::annot_primary_expr);
+        QueueTok.setAnnotationEndLoc(CallRange.getEnd());
+        Parser::setExprAnnotation(QueueTok, Queue);
+        SmallVector<Token, 8> Block = {Make(tok::kw_consteval, "consteval"),
+                                       Make(tok::l_brace), QueueTok,
+                                       Make(tok::semi), Make(tok::r_brace)};
         if (KeepCurrent)
           Block.push_back(P.Tok);
         TIP.spliceTokens(Begin, Block);
@@ -1932,12 +1929,12 @@ void TokenInjectionParser::rewriteMacroDeclaration(
     P.ConsumeAnyToken();
   }
 
-  // The rewrite: '^^ impl ;' (the ';' marked by the location of '='), then
-  // the declaration.
+  // The rewrite: 'impl ;' (the ';' marked by the location of '='), then
+  // the declaration. The implementation is a name (spec 3.1), resolved as
+  // one (SemaTokenInjection::ActOnMacroDeclaration).
   SmallVector<Token, 32> Rewrite;
   bool ParseImpl = HasEq && !Erroneous;
   if (ParseImpl) {
-    Rewrite.push_back(makeRewriteToken(P.PP, tok::caretcaret, EqLoc));
     Rewrite.append(Written.begin() + CloseIdx + 2, Written.begin() + ImplEnd);
     Rewrite.push_back(makeRewriteToken(P.PP, tok::semi, EqLoc));
   }
@@ -1983,7 +1980,24 @@ void TokenInjectionParser::rewriteMacroDeclaration(
 
   Expr *Impl = nullptr;
   if (ParseImpl) {
-    ExprResult E = P.ParseCastExpression(CastParseKind::UnaryExprOnly);
+    // The implementation is named, not called here: a consteval function
+    // named outside an immediate invocation is no escaping reference.
+    EnterExpressionEvaluationContext Named(
+        P.Actions, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
+    // A type is no function (not the start of a functional cast).
+    if (P.Tok.isOneOf(tok::identifier, tok::coloncolon))
+      P.TryAnnotateTypeOrScopeToken();
+    bool NamesType = P.Tok.is(tok::annot_typename);
+    if (NamesType)
+      // Named as Sema names the macro declaration (name!).
+      P.Diag(P.Tok, diag::err_ti_macro_decl_bad_impl)
+          << IsOperator
+          << (IsOperator ? Display : Display.substr(0, Display.size() - 1) + "!'");
+    ExprResult E = NamesType
+                       ? ExprError()
+                       : P.ParseCastExpression(CastParseKind::UnaryExprOnly);
+    if (NamesType)
+      P.ConsumeAnnotationToken();
     if (!(P.Tok.is(tok::semi) && P.Tok.getLocation() == EqLoc)) {
       if (E.isUsable())
         P.Diag(P.Tok, diag::err_ti_macro_decl_after_impl) << IsOperator

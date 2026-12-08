@@ -41,7 +41,7 @@ static bool canFollowDecorator(Parser &P, const Token &Tok,
                                const Token &Next) {
   if (Tok.isAnnotation() ||
       Tok.isOneOf(tok::identifier, tok::at, tok::coloncolon, tok::tilde,
-                  tok::semi, tok::eof))
+                  tok::semi, tok::eof, tok::kw___declspec, tok::kw___attribute))
     return true;
   if (Tok.is(tok::l_square))
     return Next.is(tok::l_square);
@@ -66,6 +66,31 @@ static void skipBadDecorator(Parser &P, Token &Tok) {
       if (II->isKeyword(P.getLangOpts()))
         return;
     P.ConsumeAnyToken();
+  }
+}
+
+bool TokenInjectionParser::attributesThenDecorator() {
+  if (!P.getLangOpts().Decorators ||
+      !P.Tok.isOneOf(tok::kw___attribute, tok::kw___declspec))
+    return false;
+  // kw ( ... ) repeated, the parentheses balanced, then '@'.
+  unsigned N = 0;
+  while (true) {
+    const Token &T = N ? P.GetLookAheadToken(N) : P.Tok;
+    if (!T.isOneOf(tok::kw___attribute, tok::kw___declspec))
+      return T.is(tok::at);
+    if (P.GetLookAheadToken(N + 1).isNot(tok::l_paren))
+      return false;
+    N += 2;
+    for (unsigned Depth = 1; Depth; ++N) {
+      const Token &U = P.GetLookAheadToken(N);
+      if (U.is(tok::eof))
+        return false;
+      if (U.is(tok::l_paren))
+        ++Depth;
+      else if (U.is(tok::r_paren))
+        --Depth;
+    }
   }
 }
 
@@ -138,6 +163,14 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
     skipBadDecorator(P, Tok);
     return false;
   }
+  // Spec 7.1: the kind of a decorator is that of its parameter; a name of
+  // both kinds is an error.
+  if (P.Actions.TokenInjection().decorators().hasBothKinds(E.get())) {
+    P.Diag(Start, diag::err_ti_decorator_both_kinds)
+        << E.get()->getSourceRange();
+    skipBadDecorator(P, Tok);
+    return false;
+  }
   if (!canFollowDecorator(P, Tok, P.NextToken())) {
     P.Diag(Start, diag::err_ti_decorator_grammar)
         << SourceRange(Start, Tok.getLocation());
@@ -153,15 +186,19 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
 //===----------------------------------------------------------------------===//
 
 TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
-    TokenInjectionParser &TIP, DecoratorSite Site, ParsedAttributes &Attrs)
+    TokenInjectionParser &TIP, DecoratorSite Site, ParsedAttributes &Attrs,
+    const ParsedAttributes *Before)
     : TIP(TIP), Prev(TIP.PendingDecorated), Site(Site) {
   Parser &P = TIP.P;
   AtLoc = P.Tok.getLocation();
   // The first declaration of the tokens of a replacement begins where they
   // were put (parseReplacement); a declaration elsewhere means they began
-  // with none.
+  // with none. Attributes it begins with may have been parsed already
+  // (spec 11.1: they belong to the declaration).
   if (TIP.PendingReplacement) {
-    if (P.Tok.getLocation() == TIP.PendingReplacementAt)
+    SourceLocation At = TIP.PendingReplacementAt;
+    if (P.Tok.getLocation() == At || Attrs.Range.getBegin() == At ||
+        (Before && Before->Range.getBegin() == At))
       Replacing = std::move(TIP.PendingReplacement);
     else
       P.Actions.TokenInjection().decorators().checkReplacement(
@@ -176,12 +213,34 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
   bool Valid = true;
   SourceLocation AfterDecorators;
   for (;;) {
+    // GNU and Microsoft attribute-specifiers before a decorator belong to
+    // the decl-specifier-seq: their tokens are held while the decorators are
+    // parsed and put back in front of the declaration.
+    CachedTokens Held;
     for (;;) {
       while (P.Tok.is(tok::at))
         Valid &= TIP.parseDecorator(Decorators);
       AfterDecorators = P.Tok.getLocation();
-      if (!P.MaybeParseCXX11Attributes(Attrs) || P.Tok.isNot(tok::at))
+      bool Parsed = P.MaybeParseCXX11Attributes(Attrs);
+      if (TIP.attributesThenDecorator()) {
+        while (P.Tok.isOneOf(tok::kw___attribute, tok::kw___declspec)) {
+          Held.push_back(P.Tok);
+          P.ConsumeToken();
+          Held.push_back(P.Tok);
+          P.ConsumeParen();
+          P.ConsumeAndStoreUntil(tok::r_paren, Held, /*StopAtSemi=*/false,
+                                 /*ConsumeFinalToken=*/true);
+        }
+        Parsed = true;
+      }
+      if (!Parsed || P.Tok.isNot(tok::at))
         break;
+    }
+    if (!Held.empty()) {
+      AfterDecorators = Held.front().getLocation();
+      Preprocessor::CurrentTokenMark Mark = P.PP.markCurrentToken(P.Tok);
+      Held.push_back(P.Tok);
+      TIP.spliceTokens(Mark, Held);
     }
     // Those that take the tokens run now (spec 13.2); what they leave may
     // begin with decorators again.
@@ -196,7 +255,8 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
   // included (std::meta::declaration_tokens_of).
   if (const TokenRecorder *R = P.Actions.TokenInjection().getTokenRecorder())
     FirstToken = R->find(AfterDecorators);
-  if (MemberDeclarationScope *M = TIP.InnermostMemberDeclaration)
+  if (MemberDeclarationScope *M = TIP.InnermostMemberDeclaration;
+      M && Site != DecoratorSite::Enumerator)
     M->decoratorsEnd(AtLoc, AfterDecorators);
   // Attributes may follow the decorators too.
   P.MaybeParseCXX11Attributes(Attrs);
@@ -272,8 +332,10 @@ template <class Cursor> static void scanDeclaration(Cursor &C) {
   // SawParen: a parenthesized group of a declarator (not of an attribute,
   // alignas, decltype or a base clause), so a '{' after it is a function
   // body, also with a class-key before it (`struct S *f() { }`).
+  // MemInit: the ctor-initializer of a constructor, where a '{' after a
+  // name is the braced initializer of a member or base, not the body.
   bool ClassLike = false, Namespace = false, SawParen = false, SawEqual = false,
-       BaseClause = false;
+       BaseClause = false, MemInit = false;
   for (;;) {
     switch (Tok().getKind()) {
     case tok::eof:
@@ -312,8 +374,10 @@ template <class Cursor> static void scanDeclaration(Cursor &C) {
       break;
     }
     case tok::colon:
-      // The base clause of a class, or the underlying type of an enum.
+      // The base clause of a class, or the underlying type of an enum; after
+      // the parameters of a function, its ctor-initializer.
       BaseClause |= ClassLike && !SawParen;
+      MemInit |= SawParen && !SawEqual && !BaseClause;
       C.take();
       break;
     case tok::l_square:
@@ -323,6 +387,11 @@ template <class Cursor> static void scanDeclaration(Cursor &C) {
       const Token *Last = C.taken(0), *BeforeLast = C.taken(1);
       bool Linkage = Last && BeforeLast && BeforeLast->is(tok::kw_extern) &&
                      tok::isStringLiteral(Last->getKind());
+      if (MemInit && Last &&
+          Last->isOneOf(tok::identifier, tok::greater, tok::greatergreater)) {
+        Group();
+        break;
+      }
       Group();
       if (Namespace || Linkage)
         return;
@@ -441,27 +510,17 @@ bool TokenInjectionParser::waitRestOfClass(AccessSpecifier AS) {
                          /*ConsumeFinalToken=*/false);
   Toks.append(Body.begin(), Body.end());
   SourceLocation End = Body.empty() ? Start : Body.back().getLocation();
-  ExprResult Lit;
-  {
-    // It is an operand in the consteval block.
-    EnterExpressionEvaluationContext Immediate(
-        P.Actions, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
-    Lit = P.Actions.TokenInjection().ActOnTokenSequenceLiteral(
-        Start, SourceRange(Start, End), Toks, /*Pieces=*/{});
-  }
-  if (!Lit.isUsable())
+  ExprResult Queue = P.Actions.TokenInjection().BuildWaitingInjection(
+      Start, SourceRange(Start, End), Toks);
+  if (!Queue.isUsable())
     return false;
   P.Actions.TokenInjection().noteWaitingMembers(RD);
-  Token LitTok = Make(tok::annot_primary_expr);
-  LitTok.setAnnotationEndLoc(End);
-  Parser::setExprAnnotation(LitTok, Lit);
-  SmallVector<Token, 16> Block = {
-      Make(tok::kw_consteval, "consteval"), Make(tok::l_brace),
-      Make(tok::coloncolon), Make(tok::identifier, "std"),
-      Make(tok::coloncolon), Make(tok::identifier, "meta"),
-      Make(tok::coloncolon), Make(tok::identifier, "queue_injection"),
-      Make(tok::l_paren), LitTok, Make(tok::r_paren), Make(tok::semi),
-      Make(tok::r_brace), P.Tok};
+  Token QueueTok = Make(tok::annot_primary_expr);
+  QueueTok.setAnnotationEndLoc(End);
+  Parser::setExprAnnotation(QueueTok, Queue);
+  SmallVector<Token, 8> Block = {Make(tok::kw_consteval, "consteval"),
+                                 Make(tok::l_brace), QueueTok, Make(tok::semi),
+                                 Make(tok::r_brace), P.Tok};
   spliceTokens(Begin, Block);
   return true;
 }
@@ -593,15 +652,24 @@ TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
   }
   // Spec 7.5: a class or enumeration defined in a decorated declaration
   // that also declares a variable: it is not clear what is decorated.
-  if (Taken && isa<TagDecl>(Taken) && !Decorators.empty() &&
-      !DiagnosedSecondDeclarator &&
-      llvm::any_of(declarationsAfter(Context, LastBefore), [](Decl *N) {
-        // A declarator written here, not one that a define_outside made.
-        return isa<VarDecl, FieldDecl>(N) && !N->isImplicit() &&
-               N->getLocation().isFileID();
-      })) {
-    P.Diag(AtLoc, diag::err_ti_decorated_multiple_declarators);
-    DiagnosedSecondDeclarator = true;
+  // Whichever of them took the decorators.
+  if (Taken && !Decorators.empty() && !DiagnosedSecondDeclarator) {
+    // Written here, not made by a define_outside.
+    auto Written = [](Decl *N) {
+      return !N->isImplicit() && N->getLocation().isFileID();
+    };
+    SmallVector<Decl *, 4> After = declarationsAfter(Context, LastBefore);
+    bool Defines =
+        isa<TagDecl>(Taken) || llvm::any_of(After, [&](Decl *N) {
+          auto *TD = dyn_cast<TagDecl>(N);
+          return TD && Written(N) && TD->isThisDeclarationADefinition();
+        });
+    if (Defines && llvm::any_of(After, [&](Decl *N) {
+          return isa<VarDecl, FieldDecl, TypedefNameDecl>(N) && Written(N);
+        })) {
+      P.Diag(AtLoc, diag::err_ti_decorated_multiple_declarators);
+      DiagnosedSecondDeclarator = true;
+    }
   }
   bool Replaced = Taken && SD.isReplaced(Taken);
   if (Taken && !Replaced)
@@ -639,11 +707,21 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
   // of preference (GCC cp_decorated_new_entity); a namespace (its definition
   // has been parsed). A linkage specification or export declaration stands
   // for what it contains.
+  bool HasWork = !D.Decorators.empty() || !D.PreOps.empty();
   SmallVector<Decl *, 4> New = declarationsAfter(D.Context, D.LastBefore);
   for (unsigned I = 0; I != New.size(); ++I) {
     if (isa<LinkageSpecDecl, ExportDecl>(New[I])) {
       SmallVector<Decl *, 4> Inner =
           declarationsAfter(cast<DeclContext>(New[I]), nullptr);
+      // Spec 7.3: one declaration, one declarator; a braced block of
+      // several declarations is not one.
+      if (HasWork && !D.DiagnosedSecondDeclarator &&
+          llvm::count_if(Inner, [](Decl *N) {
+            return !N->isImplicit() && N->getLocation().isFileID();
+          }) > 1) {
+        P.Diag(D.AtLoc, diag::err_ti_decorated_multiple_declarators);
+        return nullptr;
+      }
       New.append(Inner.begin(), Inner.end());
     }
   }
@@ -653,7 +731,13 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
   for (Decl *N : New) {
     if (N->isImplicit())
       continue;
-    if (isa<TemplateDecl>(N)) {
+    // Spec 7.5: a deduction guide is not in the list.
+    if (isa<CXXDeductionGuideDecl>(N) ||
+        (isa<FunctionTemplateDecl>(N) &&
+         isa<CXXDeductionGuideDecl>(
+             cast<FunctionTemplateDecl>(N)->getTemplatedDecl()))) {
+      NoEntity = 6;
+    } else if (isa<TemplateDecl>(N)) {
       if (!Template)
         Template = N;
     } else if (auto *ED = dyn_cast<EnumDecl>(N)) {
@@ -679,7 +763,7 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
     } else if (isa<TypedefNameDecl>(N)) {
       if (!Alias)
         Alias = N;
-    } else if (isa<VarDecl, FieldDecl>(N)) {
+    } else if (isa<VarDecl, FieldDecl, EnumConstantDecl>(N)) {
       if (!Var)
         Var = N;
     } else if (isa<NamespaceDecl, NamespaceAliasDecl>(N)) {
@@ -988,6 +1072,30 @@ TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl, CachedTokens &Body) {
   return Body.empty() ? BodyAction::Input : BodyAction::Cached;
 }
 
+bool TokenInjectionParser::onDeletedOrDefaulted(Decl *FnDecl) {
+  DecoratedDeclaration *D = PendingDecorated;
+  if (!D || D->Taken || !FnDecl)
+    return false;
+  // A member declared so is marked deleted or defaulted with its
+  // declaration; while its decorators run it is not yet.
+  FunctionDecl *FD = FnDecl->getAsFunction();
+  bool Deleted = FD && FD->isDeletedAsWritten();
+  bool Defaulted = FD && FD->isDefaulted();
+  if (FD) {
+    FD->setDeletedAsWritten(false);
+    FD->setDefaulted(false);
+  }
+  takeAndRunDecorators(*D, FnDecl);
+  const SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  if (SD.isReplaced(FnDecl) || (FD && SD.getSetBody(FD)))
+    return true;
+  if (FD) {
+    FD->setDeletedAsWritten(Deleted);
+    FD->setDefaulted(Defaulted);
+  }
+  return false;
+}
+
 /// The ctor-initializer at the start of the function body \p Body (after a
 /// 'try'): the range [Begin, End) from its ':' to the '{' of the
 /// compound-statement; empty if there is none. Each mem-initializer is an id
@@ -1252,7 +1360,8 @@ void TokenInjectionParser::onInitDeclaratorEnd(Decl *D) {
   // friend declaration is diagnosed there.
   if (auto *FD = dyn_cast<FunctionDecl>(D)) {
     if (FD->getDescribedFunctionTemplate() ||
-        FD->getFriendObjectKind() != Decl::FOK_None)
+        FD->getFriendObjectKind() != Decl::FOK_None ||
+        isa<CXXDeductionGuideDecl>(FD))
       return;
   } else if (auto *VD = dyn_cast<VarDecl>(D)) {
     if (isa<ParmVarDecl>(VD) || VD->getDescribedVarTemplate())
@@ -1261,6 +1370,15 @@ void TokenInjectionParser::onInitDeclaratorEnd(Decl *D) {
     return;
   }
   takeAndRunDecorators(*DD, D);
+}
+
+void TokenInjectionParser::onExplicitInstantiation() {
+  DecoratedDeclaration *D = PendingDecorated;
+  if (!D || D->Taken || (D->Decorators.empty() && D->PreOps.empty()))
+    return;
+  P.Diag(D->AtLoc, diag::err_ti_decorator_no_entity) << 3;
+  D->Decorators.clear();
+  D->PreOps.clear();
 }
 
 void TokenInjectionParser::onSecondDeclarator(SourceLocation CommaLoc) {

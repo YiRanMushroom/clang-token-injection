@@ -20,7 +20,6 @@ consteval void add_all(info c) {
       using Alias = long;
       template <class T> T tmpl(T t) const { return t; }
       static int sfn() { return 6; }
-      \(id(identifier_of(c)))& operator=(int) { return *this; }
     });
 }
 consteval decorator_result fin(info) { return on_finalize(^^add_all); }
@@ -33,7 +32,6 @@ static_assert(std::is_same_v<T::Alias, long>);
 int main() {
   T t;
   int i = t;
-  t = 3;
   if (i != 7 || t.plain() != 1 || T::counter != 2 || T::sc != 3
       || T::Nested{}.n != 4 || T::red != 5 || t.tmpl(8) != 8 || T::sfn() != 6)
     __builtin_abort ();

@@ -39,8 +39,8 @@ int tiLiteral() { return __builtin_ti_test_generic0(0, "a + __interp", 42); }
 
 // PRINT: template <int N> void tiNodes(int k) {
 // PRINT: if (i) break; int x = N + a;
-// PRINT: (void)^^{ int y = $N + 1; };
-// PRINT: return ^^{ a + ${ 42 } };
+// PRINT: (void)^^{ int y = \(N) + 1; };
+// PRINT: return ^^{ a + \(42) };
 
 #elif defined(ERRORS)
 

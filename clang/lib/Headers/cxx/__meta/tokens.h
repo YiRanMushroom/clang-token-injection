@@ -314,11 +314,14 @@ public:
     return (*this)[size() - 1];
   }
 
-  /// The tokens [__pos, __pos + __n), __n clamped to the end.
+  /// The tokens [__pos, __pos + __n); npos: to the end. A range that does
+  /// not lie in the sequence is an error (an exception).
   consteval token_sequence subseq(size_type __pos,
                                   size_type __n = npos) const {
     if (__pos > size())
       __token_error("token_sequence::subseq position out of range");
+    if (__n != npos && __n > size() - __pos)
+      __token_error("token_sequence::subseq range out of range");
     return token_sequence(__token_tag(),
                           __builtin_ti_token_seq(3, __r_, __pos, __n));
   }

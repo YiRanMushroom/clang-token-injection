@@ -961,6 +961,10 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
     if (!MD)
       return true;
     const MacroInfo *MI = MD.getMacroInfo();
+    // Not while the arguments of a macro are collected: they are expanded
+    // later, and not at all where '#' or '##' use them (as in the source).
+    if (DisableMacroExpansion)
+      return true;
     if (!Identifier.isExpandDisabled() && MI->isEnabled()) {
       if (!MI->isFunctionLike() || isNextPPTokenOneOf(tok::l_paren))
         return HandleMacroExpandedIdentifier(Identifier, MD);

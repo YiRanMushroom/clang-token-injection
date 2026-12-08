@@ -370,6 +370,10 @@ Decl *Parser::ParseLinkage(ParsingDeclSpec &DS, DeclaratorContext Context) {
 
   BalancedDelimiterTracker T(*this, tok::l_brace);
   T.consumeOpen();
+  // The declarations in the braces are not the decorated declaration; the
+  // linkage specification stands for the one it contains, at its end
+  // (T4-DEC).
+  TokenInjectionParser::HideDecorators HideDecorators(*TokenInjection);
 
   unsigned NestedModules = 0;
   while (true) {
@@ -1081,7 +1085,8 @@ Decl *Parser::ParseStaticAssertDeclaration(SourceLocation &DeclEnd) {
                                               T.getCloseLocation());
 }
 
-Decl *Parser::ParseConstevalBlockDeclaration(SourceLocation &DeclEnd) {
+Decl *Parser::ParseConstevalBlockDeclaration(SourceLocation &DeclEnd,
+                                             AccessSpecifier AS) {
   assert(Tok.is(tok::kw_consteval) && NextToken().is(tok::l_brace) &&
          "not a consteval block declaration");
 
@@ -1114,7 +1119,8 @@ Decl *Parser::ParseConstevalBlockDeclaration(SourceLocation &DeclEnd) {
     return nullptr;
 
   DeclEnd = Tok.getLocation();
-  Decl *D = Actions.ActOnConstevalBlockDeclaration(ConstevalLoc, Call.get());
+  Decl *D = Actions.ActOnConstevalBlockDeclaration(ConstevalLoc, Call.get(),
+                                                   AS);
   // Token injection: what the evaluation queued is parsed after the block,
   // outside its constant-evaluated context.
   ConstantEvaluated.reset();
@@ -2893,6 +2899,13 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
                         Attrs);
   };
   StartDecorators(DecoratorAttrs);
+  // A member that a decorator taking its tokens discarded (spec 13.2): what
+  // is left is the ';' put in its place.
+  if (Decorated && !Decorated->hasWork() && Tok.is(tok::semi) &&
+      Tok.getLength() == 0) {
+    ConsumeToken();
+    return nullptr;
+  }
   if (Tok.is(tok::at)) {
     if (getLangOpts().ObjC && NextToken().isObjCAtKeyword(tok::objc_defs))
       Diag(Tok, diag::err_at_defs_cxx);
@@ -2979,7 +2992,7 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
       Tok.is(tok::kw_consteval) && NextToken().is(tok::l_brace)) {
     SourceLocation DeclEnd;
     return DeclGroupPtrTy::make(
-        DeclGroupRef(ParseConstevalBlockDeclaration(DeclEnd)));
+        DeclGroupRef(ParseConstevalBlockDeclaration(DeclEnd, AS)));
   }
 
   if (Tok.is(tok::kw_template)) {

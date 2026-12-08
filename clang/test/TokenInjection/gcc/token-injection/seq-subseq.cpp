@@ -47,9 +47,9 @@ static_assert((s.subseq(2, 1) + s.subseq(2, 1)).size() == 2);
 
 // DECIDED (see IMPLEMENTATION_NOTES.md): subseq out of range — §4.1 gives the signature only.
 // Implemented, following std::basic_string::substr: a count that runs past
-// the end is clamped; pos > size() makes the evaluation fail.
+// clang: the end is not clamped (R5); pos > size() makes the evaluation fail.
 template <auto F>
 constexpr bool is_constant = requires { typename std::integral_constant<int, (F(), 0)>; };
-static_assert(s.subseq(4, 100) == ^^{ + c });
+static_assert(!is_constant<[] { return s.subseq(4, 100).empty(); }>);   // clang: R5, the end is not clamped either
 static_assert(is_constant<[] { return (^^{ a b }).subseq(2).empty(); }>);
 static_assert(!is_constant<[] { return (^^{ a b }).subseq(3).empty(); }>);

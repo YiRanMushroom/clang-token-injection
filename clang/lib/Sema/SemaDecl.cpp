@@ -19571,8 +19571,10 @@ void Sema::ActOnTagFinishDefinition(Scope *S, Decl *TagD,
   }
 
   if (auto *RD = dyn_cast<CXXRecordDecl>(Tag)) {
-    if (getLangOpts().TokenInjection)
+    if (getLangOpts().TokenInjection) {
       OpenEntity().endParsedClass(RD);
+      TokenInjection().noteTemplatedClassEnd(RD);
+    }
     FieldCollector->FinishClass();
     if (RD->hasAttr<SYCLSpecialClassAttr>()) {
       auto *Def = RD->getDefinition();

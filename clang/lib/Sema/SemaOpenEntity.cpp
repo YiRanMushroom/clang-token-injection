@@ -421,6 +421,13 @@ void SemaOpenEntity::checkFrozenClass(const CXXRecordDecl *RD) const {
   // it retires.
   if (RD->getDefinition() != RD)
     return;
+  // A definition from a module merged into it (the same class defined in a
+  // header and in an imported module) merges the definition data, also of
+  // two definitions that differ (an ODR violation, such as a header seen
+  // with other macros: M6); that is no change by token injection.
+  if (RD->isFromASTFile() ||
+      !getASTContext().getModulesWithMergedDefinition(RD).empty())
+    return;
   const CXXRecordDecl::DefinitionDataSnapshot &Then = I->second;
   CXXRecordDecl::DefinitionDataSnapshot Now = RD->saveDefinitionData();
   bool Changed = false;
@@ -926,6 +933,7 @@ enum CompleteClassAdditionKind {
   CopyAssignment,
   MoveAssignment,
   UsingDeclaration,
+  AssignmentOperator,
   Allowed
 };
 } // namespace
@@ -949,6 +957,9 @@ static CompleteClassAdditionKind classifyCompleteClassAddition(const Decl *D) {
       What = CopyAssignment;
     else if (MD->isMoveAssignmentOperator())
       What = MoveAssignment;
+    else if (MD->getOverloadedOperator() == OO_Equal)
+      // Spec 15.1: any assignment operator, not only copy and move.
+      What = AssignmentOperator;
     else if (MD->isVirtualAsWritten())
       What = VirtualFunction;
     else if (MD->size_overridden_methods())

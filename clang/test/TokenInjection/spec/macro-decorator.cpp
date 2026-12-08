@@ -37,8 +37,8 @@ struct M {
 };
 static_assert(M::m!(1) == 7);
 
-@std::meta::macro                    // expected-error {{the call of the decorator is not a constant expression}}
-consteval int notimpl(int);
+@std::meta::macro
+consteval int notimpl(int);          // expected-error {{reflection does not represent a consteval function or function template that takes two token sequences and returns one}}
 
 // 3.3: a template, decorated before its template-head.
 @std::meta::macro
