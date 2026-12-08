@@ -1475,11 +1475,17 @@ bool Preprocessor::noteVersionWord(Token &Result) {
       !Result.getLocation().isFileID() ||
       !isVersionWord(Result.getIdentifierInfo()))
     return false;
-  bool AtLineStart = Result.isAtPhysicalStartOfLine();
-  if (AtLineStart || (LastExportKeyword.is(tok::kw_export) &&
-                      LastExportKeyword.isAtPhysicalStartOfLine()))
+  // A run starts at the start of a line or right after an `export` that
+  // starts one; a word right after another word continues it (the export
+  // keyword stays recorded across the run, so it is checked last).
+  if (Result.isAtPhysicalStartOfLine())
     PendingVersionWords = {};
-  else if (LastVersionWord.isNot(tok::identifier))
+  else if (LastVersionWord.is(tok::identifier))
+    ;
+  else if (LastExportKeyword.is(tok::kw_export) &&
+           LastExportKeyword.isAtPhysicalStartOfLine())
+    PendingVersionWords = {};
+  else
     return false;
   if (Result.getIdentifierInfo()->isStr("native"))
     PendingVersionWords.Native = true;
