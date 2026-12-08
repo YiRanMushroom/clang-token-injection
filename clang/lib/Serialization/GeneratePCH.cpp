@@ -118,6 +118,11 @@ Module *CXX20ModulesGenerator::getEmittingModule(ASTContext &Ctx) {
 }
 
 void CXX20ModulesGenerator::HandleTranslationUnit(ASTContext &Ctx) {
+  // A unit of the version this build does not compile is empty: nothing is
+  // generated for it (recon/spec/behavior.md 4.5).
+  if (getPreprocessor().isUnitOutsideBuild())
+    return;
+
   PCHGenerator::HandleTranslationUnit(Ctx);
 
   if (!isComplete())
