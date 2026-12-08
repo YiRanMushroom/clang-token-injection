@@ -1,17 +1,19 @@
 # An example of native compile-time code (recon/spec/behavior.md 4.1):
-# the module geo is native code; app calls geo::area at compile time.
+# native/ is the native project (geo, which uses mathlib); app calls
+# geo::perimeter at compile time.
 #
 #   cmake -G Ninja -DCMAKE_CXX_COMPILER=<this clang++> -S . -B build
 #   cmake --build build && ./build/app
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.28)
 project(native_example CXX)
 
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../cmake")
+# From an installed compiler: include(<prefix>/lib/cmake/token-injection/NativeLibrary.cmake).
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/token-injection")
 include(NativeLibrary)
 
-add_native_library(geo FILES geo.cppm)
+add_native_project(native_code SOURCE_DIR native)
 
 add_executable(app main.cpp)
 target_compile_options(app PRIVATE -std=c++26 -freflection -ftoken-injection
                                    -fdecorators)
-target_native_libraries(app PRIVATE geo)
+target_native_libraries(app PRIVATE native_code::geo)

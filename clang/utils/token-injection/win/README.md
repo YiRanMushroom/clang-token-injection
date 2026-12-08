@@ -88,26 +88,47 @@ For the Microsoft ABI:
 
 ### CMake: native code
 
-`lib\cmake\token-injection\NativeLibrary.cmake` declares native code and the targets compiled
-with it (`add_native_library`, `target_native_libraries`). It precompiles the module interface
-units and builds the shared library with the project's compiler, for the machine that compiles.
-Include it from the compiler's own directory:
+The native code is a CMake project of its own, configured and built for the machine that
+compiles (here: mingw, also when the program targets `x86_64-pc-windows-msvc`). Inside it,
+`find_package(TokenInjectionNative REQUIRED)` provides `native_library(t)`, which marks the
+shared library `t` (modules in `FILE_SET CXX_MODULES`) as native code:
 
-    cmake_minimum_required(VERSION 3.20)
+    # native/CMakeLists.txt
+    cmake_minimum_required(VERSION 3.28)
+    project(geo_native CXX)
+    find_package(TokenInjectionNative REQUIRED)
+
+    add_library(mathlib SHARED)
+    target_sources(mathlib PUBLIC FILE_SET CXX_MODULES FILES mathlib.cppm)
+    add_library(geo SHARED)
+    target_sources(geo PUBLIC FILE_SET CXX_MODULES FILES geo.cppm)   # imports mathlib
+    target_link_libraries(geo PRIVATE mathlib)
+    native_library(geo)
+
+The program's project includes `lib\cmake\token-injection\NativeLibrary.cmake` from the
+compiler's own directory; `add_native_project` builds the native project (at every build; it
+finds `TokenInjectionNative` by itself) and `target_native_libraries` compiles a target with a
+native library and the libraries it uses:
+
+    # CMakeLists.txt
+    cmake_minimum_required(VERSION 3.28)
     project(app CXX)
     get_filename_component(TI_CLANG_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
     include(${TI_CLANG_BIN}/../lib/cmake/token-injection/NativeLibrary.cmake)
 
-    add_native_library(geo FILES geo.cppm)      # the module geo is native code
-
+    add_native_project(native_code SOURCE_DIR native)
     add_executable(app main.cpp)
     target_compile_options(app PRIVATE -std=c++26 -freflection -ftoken-injection -fdecorators)
-    target_native_libraries(app PRIVATE geo)    # app calls geo's functions at compile time
+    target_native_libraries(app PRIVATE native_code::geo)
 
-and configure with `cmake -G Ninja -DCMAKE_CXX_COMPILER=<package>/bin/clang++.exe ...`.
-`target_native_compile_options(geo ...)` adds options to the native compiles; the properties
-`NATIVE_INCLUDE_DIRECTORIES`, `NATIVE_COMPILE_DEFINITIONS` and `NATIVE_LINK_LIBRARIES` of `geo`
-are used too. A complete example is `clang/utils/token-injection/example` in the source tree.
+Configure with `cmake -G Ninja -DCMAKE_CXX_COMPILER=<package>/bin/clang++.exe ...` (CMake 3.28
+or later; for the MSVC target add `-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc`). The
+native project gets the same compiler, `CMAKE_CXX_FLAGS` and the build type, but not the target.
+It is installed into `<build>/native_code`: for each native library `t`, its DLLs and module
+files and `t.rsp`, the `-fnative-module-file=`/`-fnative-macro-lib=` options that
+`target_native_libraries` passes as `@<build>/native_code/t.rsp` (clangd reads it from
+`compile_commands.json` too). A change in the native project recompiles the targets that use it.
+A complete example is `clang/utils/token-injection/example` in the source tree.
 
 `clang\utils\token-injection\win\smoke-win.ps1` builds that example with the package and runs a small set of the lit tests (native calls included) (listed in
 `smoke-tests.txt`), using an unpacked package:
