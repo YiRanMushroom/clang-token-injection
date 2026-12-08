@@ -29,7 +29,6 @@
 #include <gtl/tokens>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace gtl {
 namespace __native_eval_detail {

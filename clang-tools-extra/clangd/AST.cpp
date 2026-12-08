@@ -24,7 +24,9 @@
 #include "clang/AST/Stmt.h"
 #include "clang/AST/TemplateBase.h"
 #include "clang/AST/TypeLoc.h"
+#include "clang/AST/StmtTokenInjection.h"
 #include "clang/Basic/Builtins.h"
+#include "clang/Lex/Lexer.h"
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
@@ -1234,6 +1236,27 @@ getForwardedConstructors(const FunctionDecl *FD,
   auto Inserted =
       Cache.try_emplace(FD, searchConstructorsInForwardingFunction(FD));
   return Inserted.first->getSecond();
+}
+
+bool isUnwrittenCall(const CallExpr &E, const ASTContext &Ctx) {
+  if (!Ctx.getLangOpts().TokenInjection)
+    return false;
+  const auto *DRE = dyn_cast<DeclRefExpr>(E.getCallee()->IgnoreImplicit());
+  if (!DRE)
+    return false;
+  const IdentifierInfo *II = DRE->getDecl()->getIdentifier();
+  if (!II)
+    return false;
+  const SourceManager &SM = Ctx.getSourceManager();
+  SourceLocation L = SM.getSpellingLoc(DRE->getLocation());
+  return L.isValid() &&
+         Lexer::getSourceText(CharSourceRange::getTokenRange(L), SM,
+                              Ctx.getLangOpts()) != II->getName();
+}
+
+bool isTokenSequenceLiteralCall(const CallExpr &E) {
+  return E.getNumArgs() >= 2 && isa<CXXTokenSequenceExpr>(E.getArg(1)) &&
+         E.getBuiltinCallee() == Builtin::BI__builtin_ti_token_seq;
 }
 
 } // namespace clangd

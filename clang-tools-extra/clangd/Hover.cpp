@@ -1101,6 +1101,9 @@ void maybeAddCalleeArgInfo(const SelectionTree::Node *N, HoverInfo &HI,
 
   if (const auto *CE = OuterNode.Parent->ASTNode.get<CallExpr>()) {
     FD = CE->getDirectCallee();
+    // An operand of an interpolation \( ) is not passed to anything written.
+    if (FD && isUnwrittenCall(*CE, FD->getASTContext()))
+      return;
     Args = {CE->getArgs(), CE->getNumArgs()};
   } else if (const auto *CE =
                  OuterNode.Parent->ASTNode.get<CXXConstructExpr>()) {
