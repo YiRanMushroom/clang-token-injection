@@ -91,10 +91,23 @@ public:
   std::vector<std::string> NativeModuleFiles;
   std::vector<std::string> NativeModuleNames;
   std::vector<std::string> NativeCompileArgs;
-  /// The driver options of the program's command line that find libraries
-  /// and the toolchain (-fnative-program-arg=): the native code gets them
-  /// only when it is built for the program's target.
+  /// The other driver options of the program's command line (target, code
+  /// generation, libraries, toolchain; -fnative-program-arg=): native builds
+  /// get them only when they are for the program's target (4.5).
   std::vector<std::string> NativeProgramArgs;
+  /// The preprocessor options of the program's command line (-D, -U,
+  /// include directories; -fnative-preprocessor-arg=): the modules the
+  /// compiler builds natively get them whatever their target (4.5).
+  std::vector<std::string> NativePreprocessorArgs;
+  /// The target of native builds (-fnative-target=); empty: the program's
+  /// target if it runs on the machine that compiles, else that machine's.
+  std::string NativeTarget;
+  /// -Xnative arguments (-fnative-extra-arg=): last on every native compile
+  /// and link.
+  std::vector<std::string> NativeExtraArgs;
+  /// Files listing the module sources of the program, one per line
+  /// (-fnative-module-sources=): `native import` builds from them (4.5).
+  std::vector<std::string> NativeModuleSources;
   /// How native calls are run (-fnative-calls=): "isolated" (the default:
   /// in a separate process, clang-native-helper), "in-process" or "none".
   std::string NativeCalls = "isolated";

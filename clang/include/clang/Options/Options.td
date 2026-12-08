@@ -4283,14 +4283,37 @@ def fnative_compile_arg_EQ : Joined<["-"], "fnative-compile-arg=">,
   HelpText<"An option of the driver's command line for the generated native "
            "code">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeCompileArgs">>;
-// The options of the driver's command line that find libraries and the
-// toolchain (cc1 only): the native code gets them only when it is built for
-// the program's target.
+// The other options of the driver's command line (cc1 only): the native code
+// gets them only when it is built for the program's target.
 def fnative_program_arg_EQ : Joined<["-"], "fnative-program-arg=">,
   Visibility<[CC1Option]>,
-  HelpText<"A library or toolchain option of the driver's command line, for "
-           "native code built for the program's target">,
+  HelpText<"An option of the driver's command line, for native code built "
+           "for the program's target">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeProgramArgs">>;
+// The preprocessor options of the driver's command line (cc1 only): the
+// modules the compiler builds natively get them whatever their target.
+def fnative_preprocessor_arg_EQ : Joined<["-"], "fnative-preprocessor-arg=">,
+  Visibility<[CC1Option]>,
+  HelpText<"A preprocessor option of the driver's command line, for the "
+           "modules built natively">,
+  MarshallingInfoStringVector<PreprocessorOpts<"NativePreprocessorArgs">>;
+def fnative_target_EQ : Joined<["-"], "fnative-target=">, Group<f_Group>,
+  MetaVarName<"<triple>">,
+  HelpText<"The target of native builds (default: the program's target if it "
+           "runs on this machine, else this machine's)">,
+  MarshallingInfoString<PreprocessorOpts<"NativeTarget">>;
+def fnative_module_sources_EQ : Joined<["-"], "fnative-module-sources=">,
+  Group<f_Group>, MetaVarName<"<file>">,
+  HelpText<"A file listing the module sources of the program, one per line: "
+           "'native import' builds the native versions from them">,
+  MarshallingInfoStringVector<PreprocessorOpts<"NativeModuleSources">>;
+def Xnative : Separate<["-"], "Xnative">, Visibility<[ClangOption]>,
+  MetaVarName<"<arg>">,
+  HelpText<"Pass <arg> to native builds (compiling and linking)">;
+def fnative_extra_arg_EQ : Joined<["-"], "fnative-extra-arg=">,
+  Visibility<[CC1Option]>,
+  HelpText<"An -Xnative argument: last on every native compile and link">,
+  MarshallingInfoStringVector<PreprocessorOpts<"NativeExtraArgs">>;
 def fdump_lang_injection_EQ : Joined<["-"], "fdump-lang-injection=">,
   Group<f_Group>, MetaVarName<"<file>">,
   HelpText<"Write the expansion log of token injection (macro expansions, "
