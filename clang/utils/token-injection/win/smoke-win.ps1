@@ -1,6 +1,11 @@
 # Smoke test of an unpacked Windows package (see build-win.sh) on Windows.
 #
 #   smoke-win.ps1 -Prefix <unpacked package> -Tests <copy of clang/test> [-List <file>]
+#                 [-Example <dir>]
+#
+# First builds the CMake example of native code (default: ../example next to this script, if it
+# is there) with the package's lib/cmake/token-injection/NativeLibrary.cmake, cmake and ninja,
+# and checks that it prints 12.
 #
 # Runs the lit tests named in the list file (paths relative to clang/test, one per line, '#'
 # comments) with the packaged compiler. Only these RUN forms are understood, joined with '&&':
@@ -10,11 +15,13 @@
 param(
   [Parameter(Mandatory = $true)][string]$Prefix,
   [Parameter(Mandatory = $true)][string]$Tests,
-  [string]$List
+  [string]$List,
+  [string]$Example
 )
 $ErrorActionPreference = 'Stop'
 # Here, not in param(): Windows PowerShell 5.1 has no $PSScriptRoot there.
 if (-not $List) { $List = Join-Path $PSScriptRoot 'smoke-tests.txt' }
+if (-not $Example) { $Example = Join-Path $PSScriptRoot '..\example' }
 $bin = Join-Path (Resolve-Path $Prefix) 'bin'
 $Tests = (Resolve-Path $Tests).Path
 $work = Join-Path ([IO.Path]::GetTempPath()) "ti-smoke-$PID"
@@ -128,6 +135,25 @@ function Add-Result([string]$rel, [string]$res) {
              Write-Host ($script:lastOut -split "`n" | Select-Object -First 30 | Out-String) }
   }
   Write-Host "$res`t$rel"
+}
+
+# The CMake example, with the installed NativeLibrary.cmake (it comes first in CMAKE_MODULE_PATH).
+if (Test-Path (Join-Path $Example 'CMakeLists.txt')) {
+  $cm = Join-Path (Resolve-Path $Prefix) 'lib\cmake\token-injection'
+  $b = Join-Path $work 'example'
+  $script:lastOut = ''
+  if (-not (Test-Path (Join-Path $cm 'NativeLibrary.cmake'))) {
+    $script:lastOut = "missing $cm\NativeLibrary.cmake"
+  } else {
+    $cxx = (Join-Path $bin 'clang++.exe') -replace '\\', '/'
+    $r = Invoke-Cmd "cmake -G Ninja -DCMAKE_CXX_COMPILER=`"$cxx`" -DCMAKE_MODULE_PATH=`"$($cm -replace '\\', '/')`" -S `"$Example`" -B `"$b`" && cmake --build `"$b`"" $work
+    if ($r.Code -ne 0) { $script:lastOut = $r.Out }
+    else {
+      $r = Invoke-Cmd "`"$b\app.exe`"" $work
+      if ($r.Code -ne 0 -or $r.Out.Trim() -ne '12') { $script:lastOut = "app.exe printed '$($r.Out)', expected 12" }
+    }
+  }
+  Add-Result 'cmake example (NativeLibrary.cmake)' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
 }
 
 foreach ($rel in Get-Content $List) {

@@ -86,7 +86,30 @@ For the Microsoft ABI:
   filtered to the native functions' namespace (see `clang\test\TokenInjection\native\msvc-abi.cpp`).
 - The library is linked with an MSVC import library (`.lib`).
 
-`clang\utils\token-injection\win\smoke-win.ps1` runs a small set of the lit tests (native calls included) (listed in
+### CMake: native code
+
+`lib\cmake\token-injection\NativeLibrary.cmake` declares native code and the targets compiled
+with it (`add_native_library`, `target_native_libraries`). It precompiles the module interface
+units and builds the shared library with the project's compiler, for the machine that compiles.
+Include it from the compiler's own directory:
+
+    cmake_minimum_required(VERSION 3.20)
+    project(app CXX)
+    get_filename_component(TI_CLANG_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    include(${TI_CLANG_BIN}/../lib/cmake/token-injection/NativeLibrary.cmake)
+
+    add_native_library(geo FILES geo.cppm)      # the module geo is native code
+
+    add_executable(app main.cpp)
+    target_compile_options(app PRIVATE -std=c++26 -freflection -ftoken-injection -fdecorators)
+    target_native_libraries(app PRIVATE geo)    # app calls geo's functions at compile time
+
+and configure with `cmake -G Ninja -DCMAKE_CXX_COMPILER=<package>/bin/clang++.exe ...`.
+`target_native_compile_options(geo ...)` adds options to the native compiles; the properties
+`NATIVE_INCLUDE_DIRECTORIES`, `NATIVE_COMPILE_DEFINITIONS` and `NATIVE_LINK_LIBRARIES` of `geo`
+are used too. A complete example is `clang/utils/token-injection/example` in the source tree.
+
+`clang\utils\token-injection\win\smoke-win.ps1` builds that example with the package and runs a small set of the lit tests (native calls included) (listed in
 `smoke-tests.txt`), using an unpacked package:
 
     powershell -File smoke-win.ps1 -Prefix <unpacked package> -Tests <copy of clang\test>
