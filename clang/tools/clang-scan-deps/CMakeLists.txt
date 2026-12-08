@@ -12,6 +12,7 @@ add_public_tablegen_target(ScanDepsOptsTableGen)
 
 add_clang_tool(clang-scan-deps
   ClangScanDeps.cpp
+  GcppVersions.cpp
 
   DEPENDS
   ScanDepsOptsTableGen

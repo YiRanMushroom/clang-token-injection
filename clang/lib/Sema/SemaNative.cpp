@@ -30,7 +30,9 @@
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/VirtualFileSystem.h"
+#include "llvm/Support/ConvertUTF.h"
 #include "llvm/Support/DynamicLibrary.h"
+#include "llvm/Support/Process.h"
 #include "llvm/TargetParser/Host.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/IOSandbox.h"
@@ -638,19 +640,149 @@ ExprResult SemaNative::checkRef(CallExpr *Call) {
 // Calls
 //===----------------------------------------------------------------------===//
 
+/// The DLLs a PE image imports (empty if \p Image is not one).
+static std::vector<std::string> peImports(StringRef Image) {
+  std::vector<std::string> Names;
+  auto U16 = [&](size_t O) -> uint32_t {
+    return O + 2 <= Image.size()
+               ? uint32_t(uint8_t(Image[O])) | uint32_t(uint8_t(Image[O + 1])) << 8
+               : 0;
+  };
+  auto U32 = [&](size_t O) -> uint32_t {
+    return O + 4 <= Image.size() ? U16(O) | U16(O + 2) << 16 : 0;
+  };
+  if (Image.size() < 0x40 || !Image.starts_with("MZ"))
+    return Names;
+  size_t PE = U32(0x3c);
+  if (Image.substr(PE, 4) != StringRef("PE\0\0", 4))
+    return Names;
+  size_t COFF = PE + 4;
+  unsigned NumSections = U16(COFF + 2);
+  size_t Opt = COFF + 20;
+  size_t OptSize = U16(COFF + 16);
+  bool PE32Plus = U16(Opt) == 0x20b;
+  size_t DataDirs = Opt + (PE32Plus ? 112 : 96);
+  uint32_t ImportRVA = U32(DataDirs + 8);
+  size_t Sections = Opt + OptSize;
+  auto ToOffset = [&](uint32_t RVA) -> size_t {
+    for (unsigned I = 0; I != NumSections; ++I) {
+      size_t S = Sections + I * 40;
+      uint32_t VSize = U32(S + 8), VAddr = U32(S + 12), RawPtr = U32(S + 20),
+               RawSize = U32(S + 16);
+      if (RVA >= VAddr && RVA < VAddr + std::max(VSize, RawSize))
+        return RVA - VAddr + RawPtr;
+    }
+    return 0;
+  };
+  if (!ImportRVA)
+    return Names;
+  for (size_t D = ToOffset(ImportRVA); D && D + 20 <= Image.size(); D += 20) {
+    uint32_t NameRVA = U32(D + 12);
+    if (!NameRVA)
+      break;
+    size_t N = ToOffset(NameRVA);
+    if (!N || N >= Image.size())
+      break;
+    Names.push_back(Image.substr(N).take_until([](char C) { return !C; }).str());
+  }
+  return Names;
+}
+
+/// The library \p Lib needs that could not be loaded, to name it when \p Lib
+/// fails to load (recon/spec/behavior.md 4.1): from the loader's message on
+/// ELF systems, from the DLLs a PE image imports that are found neither in
+/// \p Dirs, next to \p Lib, in the system directory nor on the PATH, else "".
+static std::string missingDependency(StringRef Lib, StringRef LoadError,
+                                     const std::vector<std::string> &Dirs) {
+  auto Buf = llvm::MemoryBuffer::getFile(Lib, /*IsText=*/false,
+                                         /*RequiresNullTerminator=*/false);
+  if (!Buf)
+    return "";
+  StringRef Image = (*Buf)->getBuffer();
+  if (!Image.starts_with("MZ")) {
+    // glibc: "<needed>: cannot open shared object file: ...".
+    StringRef Needed = LoadError.split(": cannot open").first;
+    if (Needed != LoadError && llvm::sys::path::filename(Needed) !=
+                                   llvm::sys::path::filename(Lib))
+      return Needed.str();
+    return "";
+  }
+  std::vector<std::string> Search(Dirs.begin(), Dirs.end());
+  Search.push_back(std::string(llvm::sys::path::parent_path(Lib)));
+  if (std::optional<std::string> Root = llvm::sys::Process::GetEnv("SystemRoot"))
+    Search.push_back(*Root + "\\System32");
+  if (std::optional<std::string> Path = llvm::sys::Process::GetEnv("PATH")) {
+    SmallVector<StringRef, 16> Parts;
+    StringRef(*Path).split(Parts, ';', -1, false);
+    for (StringRef P : Parts)
+      Search.push_back(P.str());
+  }
+  for (const std::string &Dll : peImports(Image)) {
+    StringRef D(Dll);
+    // API sets are resolved by the loader itself.
+    if (D.starts_with_insensitive("api-ms-") || D.starts_with_insensitive("ext-ms-"))
+      continue;
+    bool Found = false;
+    for (const std::string &Dir : Search) {
+      SmallString<256> P(Dir);
+      llvm::sys::path::append(P, D);
+      if (llvm::sys::fs::exists(P)) {
+        Found = true;
+        break;
+      }
+    }
+    if (!Found)
+      return Dll;
+  }
+  return "";
+}
+
+/// The directories of -fnative-library-dir= in the loader's search: on
+/// Windows on the PATH of this process (and so of the native helper); ELF
+/// libraries find theirs by their run paths.
+static void addLibraryDirs(const std::vector<std::string> &Dirs) {
+#ifdef _WIN32
+  if (Dirs.empty())
+    return;
+  std::string Path = llvm::sys::Process::GetEnv("PATH").value_or("");
+  std::string Add;
+  for (const std::string &D : Dirs) {
+    SmallString<256> P(D);
+    llvm::sys::path::native(P);
+    Add += std::string(P) + ";";
+  }
+  if (StringRef(Path).starts_with(Add))
+    return;
+  std::wstring W;
+  if (llvm::ConvertUTF8toWide(Add + Path, W))
+    _wputenv_s(L"PATH", W.c_str());
+#else
+  (void)Dirs;
+#endif
+}
+
+void SemaNative::diagnoseLoadFailure(SourceLocation Loc, StringRef Lib,
+                                     StringRef Err) {
+  const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
+  std::string Needed = missingDependency(absolutePath(Lib), Err,
+                                         PPOpts.NativeLibraryDirs);
+  if (Needed.empty())
+    S.Diag(Loc, diag::err_native_load) << Lib << Err;
+  else
+    S.Diag(Loc, diag::err_native_load_needed) << Needed << Lib << Err;
+}
+
 bool SemaNative::loadLibraries(SourceLocation Loc) {
   if (Libs != LibState::NotLoaded)
     return Libs == LibState::Loaded;
   Libs = LibState::Failed;
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+  addLibraryDirs(S.getPreprocessor().getPreprocessorOpts().NativeLibraryDirs);
   // What is loaded is a copy of each library in the cache (loadCopy), by
   // its absolute path in the form of the host (the Windows loader takes
   // only backslashes): a library of the native code that needs it finds
   // the one loaded here.
-  // The libraries given, then those built from the program's modules (4.5),
-  // which may need them.
   std::vector<std::string> Given = S.getLangOpts().NativeMacroLibs;
-  llvm::append_range(Given, BuiltLibs);
   std::vector<std::string> Copies;
   for (const std::string &L : Given) {
     SmallString<256> P(absolutePath(L));
@@ -670,8 +802,10 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
       if (Helper->load(Copies[I], Handle, F))
         continue;
       // Named as given, as when loaded in this process.
-      if (F.Kind == NativeHelper::Failure::Load && F.Library == Copies[I])
-        F.Library = Given[I];
+      if (F.Kind == NativeHelper::Failure::Load && F.Library == Copies[I]) {
+        diagnoseLoadFailure(Loc, Given[I], F.Message);
+        return false;
+      }
       diagnoseHelperFailure(F, "", Loc);
       return false;
     }
@@ -698,7 +832,7 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
             unload(Set);
             LL.Sets.erase(Key);
           }
-          S.Diag(Loc, diag::err_native_load) << Given[I] << Err;
+          diagnoseLoadFailure(Loc, Given[I], Err);
           return false;
         }
         Set.Libs.push_back(DL);
@@ -854,21 +988,10 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
                                 PPOpts.NativeModuleNames[I] + "=" +
                                 std::string(P));
     }
-    // The modules built natively (4.5): with the options they were built
-    // with. The generated unit is a program build: it finds the native
-    // versions as `native import` does there (-fnative-import-file=), the
-    // target versions as files of its own build.
-    if (!BuiltModules.empty())
-      llvm::append_range(Set.PassThrough, PPOpts.NativePreprocessorArgs);
-    for (const BuiltModule &B : BuiltModules) {
-      if (B.Native) {
-        Set.PassThrough.push_back("-Xclang");
-        Set.PassThrough.push_back("-fnative-import-file=" + B.Name + "=" +
-                                  B.File);
-      } else {
-        Set.PassThrough.push_back("-fmodule-file=" + B.Name + "=" + B.File);
-      }
-    }
+    // The generated unit is native code: the module files are native
+    // versions (4.5), which it imports as the version of its own build.
+    Set.CompileOptions.push_back("-Xclang");
+    Set.CompileOptions.push_back("-fgcpp-native-build");
     Cache = std::make_unique<NativeBuildCache>(S.getDiagnostics(), Set);
   }
   if (!loadLibraries(Loc))
@@ -1039,7 +1162,7 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
   }
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
   if (PPOpts.NativeModuleFiles.empty() &&
-      S.getLangOpts().NativeMacroLibs.empty() && BuiltModules.empty()) {
+      S.getLangOpts().NativeMacroLibs.empty()) {
     S.Diag(Loc, diag::err_native_no_code) << Name;
     return false;
   }
@@ -1068,15 +1191,15 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
     const std::string &Hash = It->second;
     Text += "// module file " + F + " " + Hash + "\n";
     // A partition is not imported: its primary interface brings in what it
-    // exports, and the file is still given (-fmodule-file=a:p=...).
+    // exports, and the file is still given (-fmodule-file=a:p=...). A native
+    // version is imported with `native import`, an ordinary module compiled
+    // for the native machine with `import` (4.5).
     if (!StringRef(PPOpts.NativeModuleNames[I]).contains(':'))
-      Imports += "import " + PPOpts.NativeModuleNames[I] + ";\n";
-  }
-  // The modules built natively (4.5); their files are content-addressed.
-  for (const BuiltModule &B : BuiltModules) {
-    Text += "// module file " + B.File + "\n";
-    if (B.Native && !StringRef(B.Name).contains(':'))
-      Imports += "native import " + B.Name + ";\n";
+      Imports += (I < PPOpts.NativeModuleBuilds.size() &&
+                          PPOpts.NativeModuleBuilds[I].NativeVersion
+                      ? "native import "
+                      : "import ") +
+                 PPOpts.NativeModuleNames[I] + ";\n";
   }
   // The type the native function is matched with: each parameter as the
   // native code has it (translate_wire, 4.2); the result too (only

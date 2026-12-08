@@ -473,6 +473,11 @@ public:
   std::string Name;
   PreprocessorOptions::NativeModuleBuild Build;
   void ReadModuleName(StringRef ModuleName) override { Name = ModuleName; }
+  bool ReadLanguageOptions(const LangOptions &LangOpts, StringRef, bool,
+                           bool) override {
+    Build.NativeVersion = LangOpts.GcppNativeBuild;
+    return false;
+  }
   bool ReadTargetOptions(const TargetOptions &TargetOpts, StringRef, bool,
                          bool) override {
     Build.Triple = TargetOpts.Triple;

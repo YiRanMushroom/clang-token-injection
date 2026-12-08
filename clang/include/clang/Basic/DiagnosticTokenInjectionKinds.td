@@ -271,21 +271,9 @@ def err_native_no_signature : Error<
   "the native code has no function '%0' of type '%1'">;
 def note_native_candidate : Note<"it has '%0' of type '%1'">;
 def err_native_load : Error<"cannot load the native library '%0': %1">;
+def err_native_load_needed : Error<
+  "cannot load '%0', which the native library '%1' needs: %2">;
 
-// Modules of the program built natively (recon/spec/behavior.md 4.5;
-// SemaNativeModules.cpp).
-def err_native_import_no_module : Error<
-  "'native import %0': '%0' is not a module of the program%select{|; it is a "
-  "module of a native library given to the compiler: call its functions "
-  "through '@std::meta::native_consteval'|; the module sources of the "
-  "program are not known (-fnative-module-sources=, which the gcpp CMake "
-  "package gives)}1">;
-def err_native_import_version : Error<
-  "'native import %0': module '%0' has no native version; it has only a "
-  "target version">;
-def err_native_module_sources : Error<
-  "cannot read the module sources of the program '%0' "
-  "(-fnative-module-sources=): %1">;
 def err_native_no_type_arg : Error<
   "the native code has no type '%0' (a template argument of '%1')">;
 def err_native_targets_differ : Error<

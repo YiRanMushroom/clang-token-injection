@@ -4482,7 +4482,13 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
   Args.AddLastArg(CmdArgs, options::OPT_fnative_cache_path_EQ);
   Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_EQ);
   Args.AddLastArg(CmdArgs, options::OPT_fnative_target_EQ);
-  Args.AddAllArgs(CmdArgs, options::OPT_fnative_module_sources_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fgcpp_native_twin);
+  Args.AddLastArg(CmdArgs, options::OPT_fgcpp_scan_sources_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fgcpp_bmi_dir_EQ);
+  Args.AddAllArgs(CmdArgs, options::OPT_fnative_library_dir_EQ);
+  // Consumed by the driver (Driver::expandGcppModuleMap).
+  Args.ClaimAllArgs(options::OPT_fgcpp_module_map_EQ);
+  Args.ClaimAllArgs(options::OPT_fgcpp_module_map_entry_EQ);
   // Any program may `native import` its own modules (4.5) once the language
   // extensions are on.
   if (!Args.hasArg(options::OPT_fnative_module_file_EQ,
@@ -4553,7 +4559,8 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
         O.matches(options::OPT_R_Group))
       continue;
     StringRef Name = O.getPrefixedName();
-    if (Name.starts_with("-fnative-") || Name.starts_with("-fmodule-file") ||
+    if (Name.starts_with("-fnative-") || Name.starts_with("-fgcpp-") ||
+        Name.starts_with("-fmodule-file") ||
         Name.starts_with("-fmodule-output") ||
         Name.starts_with("-fprebuilt-module-path") ||
         Name.starts_with("-fdump-"))

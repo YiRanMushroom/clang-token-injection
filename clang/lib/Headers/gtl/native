@@ -1,0 +1,206 @@
+//===--- gtl/native - Native functions written once -------------*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+// gtl/native (recon/spec/behavior.md 4.5): @gtl::native_eval, written with
+// std::meta::is_native_module() and the decorators of 4.3.
+//
+//   export native target module text;
+//   @gtl::native_eval export std::string read_upper(std::string path) { ... }
+//
+// It writes the declarations the function needs in both versions (the sql
+// pattern of 4.5 in one decorator):
+//   - in the native version, the function as written, marked
+//     @std::meta::native_consteval_implementation;
+//   - in the target version, a consteval function of the same name and type,
+//     declared @std::meta::native_consteval: its calls run the native one.
+// Importers get whichever version they import: the program calls the
+// function at compile time only; native code that native-imports the module
+// gets the ordinary function.
+
+#ifndef GTL_NATIVE
+#define GTL_NATIVE
+
+#include <meta>
+#include <gtl/tokens>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace gtl {
+namespace __native_eval_detail {
+
+[[noreturn]] consteval void __fail(std::string_view __msg) {
+  std::consteval_error_str("gtl-native_eval", __msg);
+}
+
+/// The index after the bracket group that opens at __i.
+consteval std::size_t __skip_group(const std::meta::token_sequence &__s,
+                                   std::size_t __i) {
+  int __depth = 0;
+  for (std::size_t __n = __s.size(); __i < __n; ++__i) {
+    __depth += __bracket_step(__s[__i]);
+    if (__depth <= 0)
+      return __i + 1;
+  }
+  return __i;
+}
+
+/// The index after the template argument or parameter list whose '<' is at
+/// __i: '<' and '>' counted outside brackets, '>>' as two.
+consteval std::size_t __skip_angles(const std::meta::token_sequence &__s,
+                                    std::size_t __i) {
+  int __angles = 0;
+  for (std::size_t __n = __s.size(); __i < __n;) {
+    if (__bracket_step(__s[__i]) > 0) {
+      __i = __skip_group(__s, __i);
+      continue;
+    }
+    std::string __p = spelling_of(__s[__i]);
+    if (__p == "<")
+      ++__angles;
+    else if (__p == ">")
+      --__angles;
+    else if (__p == ">>")
+      __angles -= 2;
+    ++__i;
+    if (__angles <= 0)
+      return __i;
+  }
+  return __i;
+}
+
+consteval bool __is(const std::meta::token_sequence &__s, std::size_t __i,
+                    std::string_view __p) {
+  return __i < __s.size() && spelling_of(__s[__i]) == __p;
+}
+
+/// The index after the primary expression of a requires-clause at __i: a
+/// parenthesized expression, a requires-expression, or a name with template
+/// arguments (or a literal).
+consteval std::size_t __skip_primary(const std::meta::token_sequence &__s,
+                                     std::size_t __i) {
+  if (__is(__s, __i, "("))
+    return __skip_group(__s, __i);
+  if (__is(__s, __i, "requires")) {
+    ++__i;
+    if (__is(__s, __i, "("))
+      __i = __skip_group(__s, __i);
+    return __is(__s, __i, "{") ? __skip_group(__s, __i) : __i;
+  }
+  if (__is(__s, __i, "::"))
+    ++__i;
+  ++__i;
+  for (;;) {
+    if (__is(__s, __i, "<"))
+      __i = __skip_angles(__s, __i);
+    if (!__is(__s, __i, "::"))
+      return __i;
+    ++__i;
+    if (__is(__s, __i, "template"))
+      ++__i;
+    ++__i;
+  }
+}
+
+/// The index where the decl-specifiers of the function declaration __s
+/// begin: after its template-heads and their requires-clauses.
+consteval std::size_t __specifiers_begin(const std::meta::token_sequence &__s) {
+  std::size_t __i = 0;
+  while (__is(__s, __i, "template")) {
+    ++__i;
+    if (__is(__s, __i, "<"))
+      __i = __skip_angles(__s, __i);
+    if (__is(__s, __i, "requires")) {
+      ++__i;
+      for (;;) {
+        __i = __skip_primary(__s, __i);
+        if (__is(__s, __i, "&&") || __is(__s, __i, "||") ||
+            __is(__s, __i, "and") || __is(__s, __i, "or")) {
+          ++__i;
+          continue;
+        }
+        break;
+      }
+    }
+  }
+  return __i;
+}
+
+/// The index where the body of the function definition __s begins (its
+/// last top-level '{', or 'try'); __s.size() if it has none.
+consteval std::size_t __body_begin(const std::meta::token_sequence &__s) {
+  std::size_t __body = __s.size();
+  int __depth = 0;
+  for (std::size_t __i = 0, __n = __s.size(); __i < __n; ++__i) {
+    if (__depth == 0) {
+      std::string __p = spelling_of(__s[__i]);
+      if (__p == "try")
+        return __i;
+      if (__p == "{")
+        __body = __i;
+    }
+    __depth += __bracket_step(__s[__i]);
+    if (__depth < 0)
+      __depth = 0;
+  }
+  return __body;
+}
+
+/// On the consteval declaration that replaced the function in the target
+/// version: its calls run the native version's function of the same name.
+consteval std::meta::decorator_result __native_call(std::meta::info __f) {
+  return std::meta::native_consteval_as(__f, "");
+}
+
+/// The target version: __decl, the tokens of the decorated definition, is
+/// replaced by a consteval declaration of the same name and type (the head as
+/// written, with consteval in place of constexpr, without the body), declared
+/// @native_consteval.
+consteval std::meta::decorator_result
+__target_version(std::meta::token_sequence __decl) {
+  std::size_t __body = __body_begin(__decl);
+  if (__body == __decl.size())
+    __fail("the function is not defined here: it needs its body");
+  std::size_t __specs = __specifiers_begin(__decl);
+  if (__specs > __body)
+    __specs = 0;
+  std::meta::token_sequence __head = __decl.subseq(0, __specs);
+  __head = ^^{ \(__head) consteval };
+  std::size_t __from = __specs;
+  int __depth = 0;
+  for (std::size_t __i = __specs; __i < __body; ++__i) {
+    if (__depth == 0 && spelling_of(__decl[__i]) == "constexpr") {
+      __head = ^^{ \(__head) \(__decl.subseq(__from, __i - __from)) };
+      __from = __i + 1;
+    }
+    __depth += __bracket_step(__decl[__i]);
+    if (__depth < 0)
+      __depth = 0;
+  }
+  __head = ^^{ \(__head) \(__decl.subseq(__from, __body - __from)) };
+  return std::meta::replace(^^{ \(__head); })
+      .with_next(std::meta::then(^^__native_call));
+}
+
+} // namespace __native_eval_detail
+
+/// The decorator @gtl::native_eval: on a function or function template at
+/// namespace scope, defined there, in a module with both versions.
+consteval std::meta::decorator_result native_eval(std::meta::info __f) {
+  if (!std::meta::is_namespace(std::meta::parent_of(__f)))
+    __native_eval_detail::__fail(
+        "only a function or function template at namespace scope can be "
+        "evaluated natively");
+  if (std::meta::is_native_module())
+    return std::meta::native_consteval_implementation_as(__f, "");
+  return std::meta::then(^^__native_eval_detail::__target_version);
+}
+
+} // namespace gtl
+
+#endif // GTL_NATIVE
