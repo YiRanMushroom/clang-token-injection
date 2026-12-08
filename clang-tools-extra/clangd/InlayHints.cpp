@@ -462,6 +462,12 @@ public:
         isa<UserDefinedLiteral>(E))
       return true;
 
+    // Token injection: the calls that a token sequence literal ^^{ } or an
+    // interpolation \( ) stands for are not written; their callee is at the
+    // ^^ or the backslash, not at its name.
+    if (isUnwrittenCall(*E, AST))
+      return true;
+
     auto CalleeDecls = Resolver->resolveCalleeOfCallExpr(E);
     if (CalleeDecls.size() != 1)
       return true;

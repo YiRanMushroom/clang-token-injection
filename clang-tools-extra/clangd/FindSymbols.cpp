@@ -711,6 +711,10 @@ private:
     // Skip symbols which do not originate from the main file.
     if (!isInsideMainFile(D->getLocation(), AST.getSourceManager()))
       return;
+    // A declaration its decorator replaced or discarded is not a symbol
+    // (ParsedAST traverses it for its decorators and body).
+    if (D->hasAttr<TIDiscardedAttr>())
+      return;
 
     if (auto *Templ = llvm::dyn_cast<TemplateDecl>(D)) {
       // TemplatedDecl might be null, e.g. concepts.
@@ -784,8 +788,13 @@ private:
       }
       // The macro body is being substituted for a macro expansion, whose
       // first token is the name of the macro.
-      SourceLocation MacroName =
-          SM.getSLocEntry(MacroBody).getExpansion().getExpansionLocStart();
+      const SrcMgr::ExpansionInfo &Expansion =
+          SM.getSLocEntry(MacroBody).getExpansion();
+      // Injected tokens (a decorator's replacement, a token sequence) are
+      // not a macro call.
+      if (Expansion.isTokenInjectionExpansion())
+        continue;
+      SourceLocation MacroName = Expansion.getExpansionLocStart();
       // Only include the macro expansion in the outline if it was written
       // directly in the main file, rather than expanded from another macro.
       if (!MacroName.isValid() || !MacroName.isFileID())

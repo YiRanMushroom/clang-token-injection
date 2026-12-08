@@ -816,6 +816,7 @@ void SemaOpenEntity::discardEntity(Decl *D, bool Replaced, SourceLocation Loc) {
     Pattern = TD->getTemplatedDecl();
   // Nothing of a replaced entity is emitted (a variable defined without its
   // initializer, a class whose member functions were not parsed).
+  DiscardedEntities.push_back(D);
   for (Decl *X : {D, Pattern})
     if (X && !X->hasAttr<TIDiscardedAttr>())
       X->addAttr(TIDiscardedAttr::CreateImplicit(S.Context, Replaced, Loc));

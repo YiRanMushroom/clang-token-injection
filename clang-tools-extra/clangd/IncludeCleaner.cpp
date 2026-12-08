@@ -21,6 +21,7 @@
 #include "support/Path.h"
 #include "support/Trace.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/SourceLocation.h"
@@ -495,6 +496,13 @@ computeIncludeCleanerFindings(ParsedAST &AST, bool AnalyzeAngledIncludes) {
            MapInfo::getHashValue(RHS.Symbol);
   });
   MissingIncludes.erase(llvm::unique(MissingIncludes), MissingIncludes.end());
+  // Token injection: a declaration a decorator replaced or discarded may
+  // have been dropped before its body (or members) was parsed. What that
+  // code uses is unknown, so no include is reported unused.
+  if (llvm::any_of(AST.getLocalTopLevelDecls(), [](const Decl *D) {
+        return D->hasAttr<TIDiscardedAttr>();
+      }))
+    return {{}, std::move(MissingIncludes)};
   std::vector<const Inclusion *> UnusedIncludes =
       getUnused(AST, Used, AnalyzeAngledIncludes);
   return {std::move(UnusedIncludes), std::move(MissingIncludes)};

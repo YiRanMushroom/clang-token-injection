@@ -272,6 +272,11 @@ public:
   /// nothing of it is emitted (TIDiscardedAttr), the site being \p Loc.
   void discardEntity(Decl *D, bool Replaced, SourceLocation Loc);
 
+  /// The declarations discardEntity took out of their contexts, in order.
+  /// Tools show them as written: clangd traverses them with the declarations
+  /// of the main file (the decorators, the body a replacement dropped).
+  ArrayRef<Decl *> discardedEntities() const { return DiscardedEntities; }
+
   /// The friend declaration in \p Cls that declares the function (or the
   /// function template of the function) \p D; null if there is none.
   static FriendDecl *friendDeclarationOf(const CXXRecordDecl *Cls,
@@ -423,6 +428,8 @@ private:
   /// The number of live PrefixReadScopes.
   unsigned PrefixReads = 0;
   friend class sema::OpenReadTracker;
+
+  SmallVector<Decl *, 0> DiscardedEntities;
 };
 
 } // namespace clang

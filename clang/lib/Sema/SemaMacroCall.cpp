@@ -614,7 +614,7 @@ ExprResult SemaTokenInjection::BuildWaitingInjection(SourceLocation Loc,
   if (!Lit.isUsable())
     return ExprError();
   Expr *Arg = Lit.get();
-  return buildStdMetaCall("queue_injection", Loc, Arg);
+  return buildStdMetaCall("queue_injection", Loc, Arg, Range.getEnd());
 }
 
 const TokenSequence *SemaTokenInjection::callMacro(

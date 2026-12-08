@@ -17,6 +17,7 @@
 #include "index/Symbol.h"
 #include "index/SymbolID.h"
 #include "clang/AST/Decl.h"
+#include "clang/AST/Expr.h"
 #include "clang/AST/DeclObjC.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/Basic/SourceLocation.h"
@@ -300,6 +301,15 @@ using ForwardingToConstructorCache =
 ArrayRef<const CXXConstructorDecl *>
 getForwardedConstructors(const FunctionDecl *FD,
                          ForwardingToConstructorCache &Cache);
+
+/// Token injection: whether \p E is a call the compiler wrote for a token
+/// sequence literal ^^{ } or an interpolation \( ): its callee is at the ^^
+/// or the backslash, not at its name.
+bool isUnwrittenCall(const CallExpr &E, const ASTContext &Ctx);
+
+/// Token injection: whether \p E is the call __builtin_ti_token_seq(0, raw,
+/// pieces...) that a token sequence literal ^^{ } stands for.
+bool isTokenSequenceLiteralCall(const CallExpr &E);
 
 } // namespace clangd
 } // namespace clang

@@ -850,8 +850,10 @@ private:
   ExprResult CheckClassMutationTestBuiltinCall(CallExpr *TheCall);
 
   /// A call of std::meta::\p Name at \p Loc; diagnoses a missing <meta>.
+  /// The call ends at \p End (its closing parenthesis; \p Loc if invalid).
   ExprResult buildStdMetaCall(StringRef Name, SourceLocation Loc,
-                              MultiExprArg Args);
+                              MultiExprArg Args,
+                              SourceLocation End = SourceLocation());
 
   sema::TokenInjectionHandler *Handler = nullptr;
   std::unique_ptr<sema::EffectJournal> Journal;
