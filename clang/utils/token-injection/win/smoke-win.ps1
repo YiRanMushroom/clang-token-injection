@@ -4,9 +4,9 @@
 #                 [-Example <dir>]
 #
 # First builds the CMake example of native code (default: ../example next to this script, if it
-# is there: a program and its native project) with the package's lib/cmake/gcpp, cmake and
-# ninja, and checks that it prints 12: with the program and the native code (preset default) for
-# x86_64-pc-windows-msvc when Visual Studio is installed, and with both for mingw (preset mingw).
+# is there: a program whose module geo has a native version) with the package's lib/cmake/gcpp,
+# cmake and ninja, and checks that it prints 12: for x86_64-pc-windows-msvc when Visual Studio is
+# installed, and for mingw (the native builds are made for the same target).
 # Then builds a program that does `import std;` with CMAKE_CXX_MODULE_STD for mingw
 # (not x86_64-pc-windows-msvc: CMake's import std for Clang supports libc++ only).
 #
@@ -140,8 +140,7 @@ function Add-Result([string]$rel, [string]$res) {
   Write-Host "$res`t$rel"
 }
 
-# The CMake example, with the installed gcpp package (CMAKE_PREFIX_PATH; the native project gets
-# it as gcpp_DIR). Its native preset finds clang++ on the PATH: this package's bin.
+# The CMake example, with the installed gcpp package (CMAKE_PREFIX_PATH).
 function Test-Example([string]$name, [string]$extra) {
   $pfx = (Resolve-Path $Prefix).Path
   $b = Join-Path $work $name
@@ -154,13 +153,16 @@ function Test-Example([string]$name, [string]$extra) {
   return ''
 }
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+# Which CMake the CMake tests use (their behaviour changes with CMake releases).
+$cmakeVersion = (Invoke-Cmd 'cmake --version' $work).Out -split "`n" | Select-Object -First 1
+Write-Host "using $cmakeVersion"
 if (Test-Path (Join-Path $Example 'CMakeLists.txt')) {
   if ((Test-Path $vswhere) -and (& $vswhere -products * -prerelease -latest -property installationPath)) {
-    $script:lastOut = Test-Example 'example-msvc' '-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc -DNATIVE_PRESET=default'
-    Add-Result 'cmake example: program and native code for x86_64-pc-windows-msvc (preset default)' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
+    $script:lastOut = Test-Example 'example-msvc' '-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc'
+    Add-Result 'cmake example: program and native code for x86_64-pc-windows-msvc' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
   }
-  $script:lastOut = Test-Example 'example-mingw' '-DNATIVE_PRESET=mingw'
-  Add-Result 'cmake example: program and native code for mingw (preset mingw)' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
+  $script:lastOut = Test-Example 'example-mingw' ''
+  Add-Result 'cmake example: program and native code for mingw' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
 }
 
 # `import std;` with CMake (CMAKE_CXX_MODULE_STD), for mingw: the package's libc++.modules.json
