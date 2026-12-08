@@ -20,6 +20,14 @@
 // RUN: %{cc} %{native} --precompile both.cppm -o both.n.pcm -DNATIVE=1
 // RUN: %{cc} --precompile both.cppm -o both.t.pcm -DNATIVE=0
 // RUN: %{cc} --precompile tgt.cppm -o tgt.t.pcm
+// The words in either order mean both versions.
+// RUN: %{cc} %{native} --precompile both2.cppm -o both2.n.pcm
+// RUN: %{cc} --precompile both2.cppm -o both2.t.pcm
+// Precompiling a unit in the build that skips it generates nothing.
+// RUN: %{cc} %{native} --precompile tgt.cppm -o tgt.n.pcm
+// RUN: test ! -e tgt.n.pcm
+// RUN: %{cc} --precompile sql.cppm -o sql.t.pcm
+// RUN: test ! -e sql.t.pcm
 
 // native import / import pick the version; `export native import`
 // re-exports the native version.
@@ -28,7 +36,7 @@
 // version from -fmodule-file=. One translation unit may import both.
 // RUN: %{cc} -fsyntax-only user.cpp -Xclang -verify %{nmf}sql=sql.n.pcm -fmodule-file=both=both.t.pcm
 // RUN: %{cc} -fsyntax-only user-native.cpp -Xclang -verify %{nmf}both=both.n.pcm
-// RUN: %{cc} -fsyntax-only user-both.cpp -Xclang -verify %{nmf}both=both.n.pcm -fmodule-file=both=both.t.pcm
+// RUN: %{cc} -fsyntax-only user-both.cpp -Xclang -verify %{nmf}both=both.n.pcm -fmodule-file=both=both.t.pcm %{nmf}both2=both2.n.pcm -fmodule-file=both2=both2.t.pcm
 // RUN: %{cc} %{native} -fsyntax-only native-unit.cppm -Xclang -verify -fmodule-file=both=both.n.pcm -fmodule-file=tgt=tgt.t.pcm
 // RUN: %{cc} -Xclang -ast-dump -fsyntax-only reexport.cppm %{nmf}sql=sql.n.pcm -fmodule-file=tgt=tgt.t.pcm | FileCheck reexport.cppm
 // RUN: %{cc} --precompile reexport.cppm -o reexport.pcm %{nmf}sql=sql.n.pcm -fmodule-file=tgt=tgt.t.pcm
@@ -84,6 +92,10 @@ static_assert(!NATIVE);
 export target module tgt;
 export int g() { return 4; }
 
+//--- both2.cppm
+export native target module both2;
+export int h() { return 5; }
+
 //--- user.cpp
 native import sql;
 import both;
@@ -94,7 +106,9 @@ int y = sizeof(&only_native);   // expected-error {{use of undeclared identifier
 // expected-no-diagnostics
 import both;
 native import both;
-int x = f() + only_native();
+import both2;
+native import both2;
+int x = f() + only_native() + h();
 
 //--- native-unit.cppm
 // expected-no-diagnostics
