@@ -823,7 +823,12 @@ static bool macroDeclaration(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     }
     Impl += ">";
   }
-  std::string Prefix = Entity->isInExportDeclContext() ? "export " : "";
+  // The declarations are injected where the decorated one ends. Inside an
+  // export region (export { } or an exported namespace) they are exported
+  // by it and must not say export again; after a single exported
+  // declaration they need their own.
+  const auto *ED = dyn_cast<ExportDecl>(Entity->getLexicalDeclContext());
+  std::string Prefix = ED && !ED->hasBraces() ? "export " : "";
   std::string Text;
   auto Declare = [&](StringRef Params) {
     Text += Prefix + Head + "consteval " + FD->getName().str() + "!(" +
