@@ -1191,9 +1191,15 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
     const std::string &Hash = It->second;
     Text += "// module file " + F + " " + Hash + "\n";
     // A partition is not imported: its primary interface brings in what it
-    // exports, and the file is still given (-fmodule-file=a:p=...).
+    // exports, and the file is still given (-fmodule-file=a:p=...). A native
+    // version is imported with `native import`, an ordinary module compiled
+    // for the native machine with `import` (4.5).
     if (!StringRef(PPOpts.NativeModuleNames[I]).contains(':'))
-      Imports += "import " + PPOpts.NativeModuleNames[I] + ";\n";
+      Imports += (I < PPOpts.NativeModuleBuilds.size() &&
+                          PPOpts.NativeModuleBuilds[I].NativeVersion
+                      ? "native import "
+                      : "import ") +
+                 PPOpts.NativeModuleNames[I] + ";\n";
   }
   // The type the native function is matched with: each parameter as the
   // native code has it (translate_wire, 4.2); the result too (only

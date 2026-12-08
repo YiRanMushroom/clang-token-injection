@@ -134,6 +134,10 @@ public:
     bool DebugRuntime = false;
     std::vector<std::pair<std::string, std::string>> HeaderOptions;
     bool Libcxx = false;
+    /// The file is of a native version (compiled with -fgcpp-native-build,
+    /// recon/spec/behavior.md 4.5): native code imports it with
+    /// `native import`, else with `import`.
+    bool NativeVersion = false;
   };
   std::vector<NativeModuleBuild> NativeModuleBuilds;
 

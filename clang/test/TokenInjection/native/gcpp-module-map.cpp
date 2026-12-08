@@ -11,8 +11,8 @@
 // RUN:   -fgcpp-module-map=a.modmap -c a.cppm -o a.o 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=PROG
 // PROG: "-cc1"
-// PROG-SAME: "-fmodule-output=bmi/m.pcm"
 // PROG-SAME: "-fmodule-file=dep=bmi/dep.pcm"
+// PROG-SAME: "-fmodule-output=bmi/m.pcm"
 // PROG-SAME: "-fnative-import-file=dep=bmi/dep@native.pcm"
 // PROG-NOT: "-fgcpp-native-build"
 // PROG: "-fgcpp-module-map=a.modmap"
@@ -24,10 +24,10 @@
 // RUN:   -fgcpp-module-map=a.modmap -fgcpp-module-map-entry=m@native.for-target \
 // RUN:   -c a.cppm -o a.o 2>&1 | FileCheck %s --check-prefix=EXTRA
 // EXTRA: "-cc1"
+// EXTRA-SAME: "-fmodule-file=dep=bmi/dep@native.pcm"
 // EXTRA-SAME: "-fmodule-output=bmi/m@native.for-target.pcm"
 // EXTRA-SAME: "-fgcpp-native-build"
 // EXTRA-SAME: "-ftarget-import-file=dep=bmi/dep.pcm"
-// EXTRA-SAME: "-fmodule-file=dep=bmi/dep@native.pcm"
 // EXTRA-NOT: "-r" "-nostdlib"
 
 // RUN: not %clang -### --target=x86_64-linux-gnu -std=c++26 \
@@ -54,14 +54,14 @@
 // EMPTY-SAME: "b.o.gcpp-empty.cpp"
 // EMPTY-NOT: "b.cpp"
 
-// A native implementation unit: its path is a stamp the driver writes.
+// An implementation unit of the native version: no module file; the
+// version is named by the scanner only.
 // RUN: %clang -### --target=x86_64-linux-gnu -std=c++26 -fgcpp-native-twin \
 // RUN:   -fgcpp-module-map=c.modmap -c c.cpp -o c.o 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=IMPL
-// RUN: test -f bmi/m@native.impl.0123456789ab.stamp
 // IMPL: "-cc1"
-// IMPL-SAME: "-fgcpp-native-build"
 // IMPL-SAME: "-fmodule-file=m=bmi/m@native.pcm"
+// IMPL-SAME: "-fgcpp-native-build"
 // IMPL-NOT: "-fmodule-output=
 
 //--- a.cppm
@@ -84,7 +84,6 @@ $root .
 module m;
 //--- c.modmap
 $root .
-m@native.impl.0123456789ab bmi/m@native.impl.0123456789ab.stamp
 m@native bmi/m@native.pcm
 //--- c.o.gcpp-provides
-P m@native.impl.0123456789ab
+P m@native.impl

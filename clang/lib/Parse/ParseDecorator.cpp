@@ -1235,10 +1235,15 @@ void TokenInjectionParser::applyGivenCode(Decl *D) {
     FD->setWillHaveBody(true);
     return;
   }
-  // Otherwise at once, after the declaration.
+  // Otherwise at once, after the declaration, in its lexical context (an
+  // export declaration ends before the decorators run, 7.3).
   Parser::LexedMethod LM(&P, FD);
   takeSetBody(FD, LM.Toks);
   P.Actions.CheckForFunctionRedefinition(FD);
+  std::optional<Sema::ContextRAII> InExport;
+  if (DeclContext *LDC = (FTD ? (Decl *)FTD : FD)->getLexicalDeclContext();
+      LDC != P.Actions.CurContext && isa<ExportDecl>(LDC))
+    InExport.emplace(P.Actions, LDC, /*NewThisContext=*/false);
   P.ParseLexedMethodDef(LM);
 }
 

@@ -53,7 +53,7 @@ static_assert(txt::shout("abc") == "ABC!");
 static_assert(txt::twice(21) == 42);
 static_assert(txt::twice(1.5) == 3.0);
 std::string at_run_time() {
-  return txt::shout("x"); // expected-error {{call to consteval function 'txt::shout' is not a constant expression}}
+  return txt::shout("x"); // expected-error {{call to consteval function 'txt::shout' is not a constant expression}} expected-note {{pointer to subobject of temporary is not a constant expression}} expected-note {{temporary created here}}
 }
 
 //--- gen.cppm

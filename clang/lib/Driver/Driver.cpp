@@ -1557,11 +1557,11 @@ namespace {
 /// `m@native` the native version for the native target,
 /// `m@native.for-target` the native version for the program's target,
 /// `m@target.for-native` the target version for the native target, and
-/// `m@native.impl.<n>` a native implementation unit (no module file; its
-/// path is a stamp the compile writes).
+/// `m.impl`, `m@native.impl`, ... a version of an implementation unit (no
+/// module file; named by <object>.gcpp-provides only).
 struct GcppMapEntry {
   std::string Name, Base, Path;
-  bool Native = false, Stamp = false;
+  bool Native = false, Impl = false;
 };
 
 GcppMapEntry makeGcppMapEntry(StringRef Name, StringRef Path) {
@@ -1572,7 +1572,9 @@ GcppMapEntry makeGcppMapEntry(StringRef Name, StringRef Path) {
   E.Base = Name.substr(0, At).str();
   StringRef Suffix = At == StringRef::npos ? "" : Name.substr(At + 1);
   E.Native = Suffix.starts_with("native");
-  E.Stamp = Suffix.contains(".impl.");
+  E.Impl = Name.ends_with(".impl");
+  if (E.Impl && At == StringRef::npos)
+    E.Base = Name.drop_back(5).str();
   return E;
 }
 
@@ -1651,6 +1653,14 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
     Args.AddJoinedArg(nullptr,
                       Opts.getOption(options::OPT_fnative_module_file_EQ),
                       Args.MakeArgString(F));
+  // An implementation unit's version is not in the map.
+  if (Provided)
+    for (const auto &P : *Provided)
+      if (makeGcppMapEntry(P.getKey(), "").Impl &&
+          llvm::none_of(Lines, [&](const GcppMapEntry &E) {
+            return E.Name == P.getKey();
+          }))
+        Lines.push_back(makeGcppMapEntry(P.getKey(), ""));
   std::vector<const GcppMapEntry *> Provides, Requires;
   for (const GcppMapEntry &E : Lines)
     (Provided && Provided->contains(E.Name) ? Provides : Requires)
@@ -1688,10 +1698,7 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
     // program's build the target version, in the native build the native
     // version.
     for (const GcppMapEntry *E : Provides)
-      if (!Main && !E->Stamp && E->Native == Twin)
-        Main = E;
-    for (const GcppMapEntry *E : Provides)
-      if (!Main && !E->Stamp)
+      if (!Main && E->Native == Twin)
         Main = E;
     if (!Main)
       Main = Provides.front();
@@ -1716,11 +1723,7 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
                         Args.MakeArgString(V));
   };
   if (Main) {
-    if (Main->Stamp) {
-      std::error_code EC;
-      llvm::sys::fs::create_directories(llvm::sys::path::parent_path(Main->Path));
-      llvm::raw_fd_ostream(Main->Path, EC);
-    } else {
+    if (!Main->Impl) {
       llvm::sys::fs::create_directories(llvm::sys::path::parent_path(Main->Path));
       Args.AddJoinedArg(nullptr, Opts.getOption(options::OPT_fmodule_output_EQ),
                         Args.MakeArgString(Main->Path));
@@ -1748,7 +1751,7 @@ static void addGcppExtraVersionJobs(Compilation &C,
     return;
   const Driver &D = C.getDriver();
   (void)D;
-  const Command &Last = **std::prev(C.getJobs().end());
+  const Command &Last = *C.getJobs().getJobs().back();
   const ArgList &In = C.getInputArgs();
   const char *Clang = D.getDriverProgramPath();
   ArgStringList Merge;

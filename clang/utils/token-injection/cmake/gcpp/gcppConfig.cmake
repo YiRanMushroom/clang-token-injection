@@ -50,7 +50,8 @@ unset(_gcpp_nt)
 if(NOT TARGET gcpp::gcpp)
   add_library(gcpp::gcpp INTERFACE IMPORTED GLOBAL)
   set_target_properties(gcpp::gcpp PROPERTIES
-    INTERFACE_COMPILE_OPTIONS "${GCPP_COMPILE_OPTIONS}")
+    INTERFACE_COMPILE_OPTIONS "${GCPP_COMPILE_OPTIONS}"
+    INTERFACE_COMPILE_FEATURES cxx_std_26)
 endif()
 
 # target_native_<kind>(<target> <PRIVATE|PUBLIC|INTERFACE> <item>... ...):
@@ -195,6 +196,7 @@ function(_gcpp_make_twins)
   set_property(GLOBAL PROPERTY GCPP_TWINS_MADE 1)
   _gcpp_targets_in("${CMAKE_SOURCE_DIR}" all)
   set(users)
+  set(carriers)
   foreach(t IN LISTS all)
     get_target_property(type ${t} TYPE)
     if(NOT type MATCHES "^(EXECUTABLE|STATIC_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|OBJECT_LIBRARY|INTERFACE_LIBRARY)$")
@@ -203,8 +205,23 @@ function(_gcpp_make_twins)
     _gcpp_uses(${t} uses)
     if(uses)
       list(APPEND users ${t})
+    else()
+      # A target that does not use gcpp but has native usage requirements
+      # (target_native_*) gets an INTERFACE twin that carries them.
+      foreach(kind LINK_LIBRARIES LINK_OPTIONS COMPILE_OPTIONS
+                   COMPILE_DEFINITIONS INCLUDE_DIRECTORIES)
+        get_target_property(v ${t} GCPP_NATIVE_INTERFACE_${kind})
+        if(v AND NOT t IN_LIST carriers)
+          list(APPEND carriers ${t})
+        endif()
+      endforeach()
     endif()
   endforeach()
+  foreach(t IN LISTS carriers)
+    add_library(${t}.gcpp-native INTERFACE)
+    _gcpp_apply_requirements(${t} ${t}.gcpp-native INTERFACE_LIBRARY)
+  endforeach()
+  set(twinned ${users} ${carriers})
 
   foreach(t IN LISTS users)
     set(twin "${t}.gcpp-native")
@@ -262,18 +279,18 @@ function(_gcpp_make_twins)
   endforeach()
 
   # The twins link the twins of what their targets link.
-  foreach(t IN LISTS users)
+  foreach(t IN LISTS twinned)
     set(twin "${t}.gcpp-native")
     get_target_property(type ${t} TYPE)
     set(props INTERFACE_LINK_LIBRARIES)
-    if(NOT type STREQUAL "INTERFACE_LIBRARY")
+    if(NOT type STREQUAL "INTERFACE_LIBRARY" AND t IN_LIST users)
       list(APPEND props LINK_LIBRARIES)
     endif()
     foreach(p IN LISTS props)
       get_target_property(v ${t} ${p})
       foreach(i IN LISTS v)
         _gcpp_real_target("${i}" r)
-        if(r AND r IN_LIST users)
+        if(r AND r IN_LIST twinned)
           set_property(TARGET ${twin} APPEND PROPERTY ${p} "${r}.gcpp-native")
         endif()
       endforeach()
@@ -292,6 +309,17 @@ function(_gcpp_make_twins)
     set(order "")
     _gcpp_twin_closure(${twin} order)
     add_dependencies(${t} ${twin})
+    # The compiles of <t> load the native libraries: with Ninja, a target
+    # dependency orders only the link, so a file of <t>'s own, made after the
+    # libraries, orders the compiles.
+    if(order)
+      set(stamp "${CMAKE_BINARY_DIR}/gcpp/stamps/${t}.native-built")
+      add_custom_command(OUTPUT "${stamp}"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
+        DEPENDS ${order}
+        COMMENT "")
+      target_sources(${t} PRIVATE "${stamp}")
+    endif()
     foreach(l IN LISTS order)
       target_compile_options(${t} PRIVATE "-fnative-macro-lib=$<TARGET_FILE:${l}>")
     endforeach()

@@ -22,8 +22,9 @@
 // compiled in the versions someone needs: the target version for the
 // program's target always (as any unit), the others when imported. An
 // implementation unit has no module file; a version of it other than the
-// ordinary one is provided under <module>@<version>.impl.<hash> with a stamp
-// file, so that the build compiles it.
+// ordinary one is named <module><suffix>.impl in <object>.gcpp-provides
+// only: CMake takes a unit that provides a module for an interface (it must
+// be in a CXX_MODULES file set), so the build system is not told.
 //
 //===----------------------------------------------------------------------===//
 
@@ -457,21 +458,13 @@ bool gcpp::rewriteRuleForVersions(DependencyScanningTool &Tool,
     if (!IsNeeded(Ver))
       continue;
     StringRef Suf = suffix(Ver, F);
-    if (Own.K == Unit::Interface || Own.K == Unit::Partition ||
-        (Own.K == Unit::Implementation && !Suf.empty())) {
+    if (Own.K == Unit::Implementation)
+      ProvidedNames.push_back(Own.Module + Suf.str() + ".impl");
+    if (Own.K == Unit::Interface || Own.K == Unit::Partition) {
       P1689ModuleInfo P;
       P.ModuleName = Own.Module + Suf.str();
-      std::string File = pathName(P.ModuleName) + ".pcm";
-      if (Own.K == Unit::Implementation) {
-        llvm::MD5 H;
-        H.update(Own.Source);
-        llvm::MD5::MD5Result R;
-        H.final(R);
-        P.ModuleName += ".impl." + R.digest().str().substr(0, 12).str();
-        File = pathName(P.ModuleName) + ".stamp";
-      }
       SmallString<256> Path(*BMIDir);
-      llvm::sys::path::append(Path, File);
+      llvm::sys::path::append(Path, pathName(P.ModuleName) + ".pcm");
       P.CompiledModulePath = std::string(Path);
       P.SourcePath = Own.Source;
       P.IsStdCXXModuleInterface = Own.K == Unit::Interface;
