@@ -340,7 +340,10 @@ set(utility_files
 set(gtl_files
   gtl/hash_map
   gtl/map
+  gtl/native
   gtl/preprocessor
+  gtl/reflect
+  gtl/text
   gtl/tokens
   gtl/wire
 )

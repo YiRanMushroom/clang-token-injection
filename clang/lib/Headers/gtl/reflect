@@ -1,0 +1,59 @@
+//===--- gtl/reflect - reflection helpers for library authors -*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+// gtl/reflect (recon/spec/behavior.md 17.2): ordinary consteval helpers
+// written with std::meta.
+//
+//   gtl::fields_of(cls)                 the non-static data members, any
+//                                       access, in declaration order, as a
+//                                       std::span<const info> of static storage
+//   gtl::is_specialization_of(t, tmpl)  t (aliases, cv, references removed)
+//                                       is a specialization of tmpl
+//   gtl::annotation_of<Tag>(r)          the last annotation of type Tag on r
+//   gtl::decl_name(r)                   the name that redeclares r in tokens
+
+#ifndef GTL_REFLECT
+#define GTL_REFLECT
+
+#include <meta>
+#include <optional>
+#include <span>
+#include <string_view>
+
+namespace gtl {
+
+consteval std::span<const std::meta::info> fields_of(std::meta::info __cls) {
+  return std::define_static_array(std::meta::nonstatic_data_members_of(
+      __cls, std::meta::access_context::unchecked()));
+}
+
+consteval bool is_specialization_of(std::meta::info __t,
+                                    std::meta::info __tmpl) {
+  if (std::meta::is_type(__t))
+    __t = std::meta::dealias(std::meta::remove_cvref(std::meta::dealias(__t)));
+  return std::meta::has_template_arguments(__t) &&
+         std::meta::template_of(__t) == std::meta::dealias(__tmpl);
+}
+
+template <class _Tag>
+consteval std::optional<_Tag> annotation_of(std::meta::info __r) {
+  auto __all = std::meta::annotations_of_with_type(__r, ^^_Tag);
+  if (__all.empty())
+    return std::nullopt;
+  return std::meta::extract<_Tag>(__all.back());
+}
+
+consteval std::string_view decl_name(std::meta::info __r) {
+  if (std::meta::has_template_arguments(__r))
+    __r = std::meta::template_of(__r);
+  return std::meta::identifier_of(__r);
+}
+
+} // namespace gtl
+
+#endif // GTL_REFLECT

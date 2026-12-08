@@ -4547,8 +4547,10 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
         O.matches(options::OPT_driver_mode) ||
         O.matches(options::OPT_include_pch) || O.matches(options::OPT_Xnative) ||
         // Options of this compiler's own front end (-Xclang -verify) and of
-        // this driver run.
-        O.matches(options::OPT_Xclang) || O.matches(options::OPT__HASH_HASH_HASH))
+        // this driver run; remarks are about this compilation and change no
+        // output (nor the cache keys of the native builds).
+        O.matches(options::OPT_Xclang) || O.matches(options::OPT__HASH_HASH_HASH) ||
+        O.matches(options::OPT_R_Group))
       continue;
     StringRef Name = O.getPrefixedName();
     if (Name.starts_with("-fnative-") || Name.starts_with("-fmodule-file") ||

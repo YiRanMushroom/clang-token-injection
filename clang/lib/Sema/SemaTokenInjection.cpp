@@ -16,6 +16,7 @@
 #include "clang/Sema/SemaNative.h"
 #include "clang/AST/TokenRecorder.h"
 #include "clang/Lex/Preprocessor.h"
+#include "clang/Lex/PreprocessorOptions.h"
 #include "SemaMetaImpl.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/Basic/Builtins.h"
@@ -47,9 +48,21 @@ SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {
   if (LO.TokenInjection && !LO.TokenInjectionClassDumpFile.empty())
     ClassFinalDump = TokenInjectionDump::create(
         S.getASTContext(), LO.TokenInjectionClassDumpFile, "class-final");
+  // `native import m;` in the program's build (recon/spec/behavior.md 4.5):
+  // the native version of the program's module m is built from the module
+  // sources of the program. Without them, -fnative-import-file= gives the
+  // module files.
+  Preprocessor &PP = S.getPreprocessor();
+  if (!LO.GcppNativeBuild &&
+      !PP.getPreprocessorOpts().NativeModuleSources.empty())
+    PP.NativeModuleFileProvider = [this](StringRef Name, SourceLocation Loc) {
+      return native().nativeModuleFile(Name, Loc);
+    };
 }
 
-SemaTokenInjection::~SemaTokenInjection() = default;
+SemaTokenInjection::~SemaTokenInjection() {
+  SemaRef.getPreprocessor().NativeModuleFileProvider = nullptr;
+}
 
 SemaDecorator &SemaTokenInjection::decorators() {
   if (!Decorators)
