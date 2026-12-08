@@ -5,8 +5,8 @@
 #
 # First builds the CMake example of native code (default: ../example next to this script, if it
 # is there: a program and its native project) with the package's lib/cmake files, cmake and
-# ninja, and checks that it prints 12; again for x86_64-pc-windows-msvc when Visual Studio is
-# installed (the native code stays mingw).
+# ninja, and checks that it prints 12; again with the program and the native code (preset msvc)
+# for x86_64-pc-windows-msvc when Visual Studio is installed.
 #
 # Runs the lit tests named in the list file (paths relative to clang/test, one per line, '#'
 # comments) with the packaged compiler. Only these RUN forms are understood, joined with '&&':
@@ -156,8 +156,8 @@ if (Test-Path (Join-Path $Example 'CMakeLists.txt')) {
   Add-Result 'cmake example (native project)' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
   $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
   if ((Test-Path $vswhere) -and (& $vswhere -products * -prerelease -latest -property installationPath)) {
-    $script:lastOut = Test-Example 'example-msvc' '-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc'
-    Add-Result 'cmake example (native project), program for x86_64-pc-windows-msvc' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
+    $script:lastOut = Test-Example 'example-msvc' '-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc -DNATIVE_PRESET=msvc'
+    Add-Result 'cmake example (native project), program and native code for x86_64-pc-windows-msvc' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
   }
 }
 

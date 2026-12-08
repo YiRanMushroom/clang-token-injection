@@ -11,7 +11,9 @@ project(native_example CXX)
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/token-injection")
 include(NativeLibrary)
 
-add_native_project(native_code SOURCE_DIR native)
+# The native project is configured by its preset (native/CMakePresets.json).
+set(NATIVE_PRESET default CACHE STRING "configure preset of native/")
+add_native_project(native_code SOURCE_DIR native PRESET ${NATIVE_PRESET})
 
 add_executable(app main.cpp)
 target_compile_options(app PRIVATE -std=c++26 -freflection -ftoken-injection

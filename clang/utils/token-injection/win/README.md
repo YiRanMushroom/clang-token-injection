@@ -88,8 +88,7 @@ For the Microsoft ABI:
 
 ### CMake: native code
 
-The native code is a CMake project of its own, configured and built for the machine that
-compiles (here: mingw, also when the program targets `x86_64-pc-windows-msvc`). Inside it,
+The native code is a CMake project of its own. Inside it,
 `find_package(TokenInjectionNative REQUIRED)` provides `native_library(t)`, which marks the
 shared library `t` (modules in `FILE_SET CXX_MODULES`) as native code:
 
@@ -105,10 +104,26 @@ shared library `t` (modules in `FILE_SET CXX_MODULES`) as native code:
     target_link_libraries(geo PRIVATE mathlib)
     native_library(geo)
 
+How the native project is built (generator, compiler, target, toolchain file, flags) is said
+only by its own `native/CMakePresets.json`, as for any CMake project. Native code may be built
+for any target that runs on the machine that compiles: the default target of this package
+(mingw), or the Microsoft ABI, to use MSVC-built libraries such as Qt's MSVC binaries:
+
+    {
+      "version": 6,
+      "configurePresets": [
+        { "name": "default", "generator": "Ninja",
+          "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++", "CMAKE_BUILD_TYPE": "Release" } },
+        { "name": "msvc", "inherits": "default",
+          "cacheVariables": { "CMAKE_CXX_COMPILER_TARGET": "x86_64-pc-windows-msvc" } }
+      ]
+    }
+
 The program's project includes `lib\cmake\token-injection\NativeLibrary.cmake` from the
-compiler's own directory; `add_native_project` builds the native project (at every build; it
-finds `TokenInjectionNative` by itself) and `target_native_libraries` compiles a target with a
-native library and the libraries it uses:
+compiler's own directory. `add_native_project(name SOURCE_DIR dir [PRESET p])` configures the
+native project as `cmake --preset p` in `dir` would (`p` is `default` if not given) and builds it
+at every build; `target_native_libraries` compiles a target with a native library and the
+libraries it uses:
 
     # CMakeLists.txt
     cmake_minimum_required(VERSION 3.28)
@@ -116,19 +131,21 @@ native library and the libraries it uses:
     get_filename_component(TI_CLANG_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
     include(${TI_CLANG_BIN}/../lib/cmake/token-injection/NativeLibrary.cmake)
 
-    add_native_project(native_code SOURCE_DIR native)
+    add_native_project(native_code SOURCE_DIR native)            # or PRESET msvc
     add_executable(app main.cpp)
     target_compile_options(app PRIVATE -std=c++26 -freflection -ftoken-injection -fdecorators)
     target_native_libraries(app PRIVATE native_code::geo)
 
-Configure with `cmake -G Ninja -DCMAKE_CXX_COMPILER=<package>/bin/clang++.exe ...` (CMake 3.28
-or later; for the MSVC target add `-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc`). The
-native project gets the same compiler, `CMAKE_CXX_FLAGS` and the build type, but not the target.
-It is installed into `<build>/native_code`: for each native library `t`, its DLLs and module
-files and `t.rsp`, the `-fnative-module-file=`/`-fnative-macro-lib=` options that
-`target_native_libraries` passes as `@<build>/native_code/t.rsp` (clangd reads it from
-`compile_commands.json` too). A change in the native project recompiles the targets that use it.
-A complete example is `clang/utils/token-injection/example` in the source tree.
+The program's own target is independent of the native project's. `add_native_project` passes
+only the build directory, the install location and where `TokenInjectionNative` is; configured
+by hand (`cmake --preset default` in `native/`), `find_package` finds it when the package's
+`bin\` is on the PATH. The native project is installed into `<build>/native_code`: for each
+native library `t`, its DLLs and module files and `t.rsp`, the
+`-fnative-module-file=`/`-fnative-macro-lib=` options that `target_native_libraries` passes as
+`@<build>/native_code/t.rsp` (clangd reads it from `compile_commands.json` too). A change in
+the native project recompiles the targets that use it. For the Microsoft ABI, the shared
+libraries export all their symbols (`WINDOWS_EXPORT_ALL_SYMBOLS`). A complete example is
+`clang/utils/token-injection/example` in the source tree.
 
 `clang\utils\token-injection\win\smoke-win.ps1` builds that example with the package and runs a small set of the lit tests (native calls included) (listed in
 `smoke-tests.txt`), using an unpacked package:

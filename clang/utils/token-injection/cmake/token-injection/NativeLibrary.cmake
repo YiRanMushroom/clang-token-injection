@@ -1,21 +1,21 @@
 # CMake support for native compile-time code in the program's project
 # (recon/spec/behavior.md 4.1, "Build systems").
 #
-#   add_native_project(<name> SOURCE_DIR <dir>)
+#   add_native_project(<name> SOURCE_DIR <dir> [PRESET <preset>])
 #     Configures and builds the native project in <dir> (a CMake project of
-#     its own) for the machine that compiles, with this compiler, whatever the
-#     program is compiled for. Inside it, find_package(TokenInjectionNative)
-#     provides native_library(). It is built at every build of the program
-#     (its own build tool decides what is out of date).
+#     its own) as `cmake --preset <preset>` there would (default: the preset
+#     "default" of <dir>/CMakePresets.json or CMakeUserPresets.json). The
+#     preset alone says how the native code is built: generator, compiler,
+#     target, toolchain file, flags. This project passes only where the build
+#     goes, where its output is installed, and TokenInjectionNative_DIR (for
+#     find_package(TokenInjectionNative), which provides native_library()).
+#     The native project is built at every build of the program (its own
+#     build tool decides what is out of date).
 #
 #   target_native_libraries(<target> <PRIVATE|PUBLIC|INTERFACE> <name>::<t>...)
 #     <target> is compiled with the native library <t> of the native project
 #     <name> (and the libraries <t> uses) as its native code: the native
 #     project is built first, and a change in it recompiles <target>.
-#
-# The native project gets CMAKE_CXX_COMPILER, CMAKE_CXX_FLAGS (a standard
-# library, say) and the build type, not CMAKE_CXX_COMPILER_TARGET or a
-# toolchain file: the native code has the ABI of the compiler itself.
 
 include_guard(GLOBAL)
 include(ExternalProject)
@@ -23,32 +23,72 @@ include(ExternalProject)
 set(_TI_NATIVE_CONFIG_DIR "${CMAKE_CURRENT_LIST_DIR}/../TokenInjectionNative")
 get_filename_component(_TI_NATIVE_CONFIG_DIR "${_TI_NATIVE_CONFIG_DIR}" ABSOLUTE)
 
+# Whether <src>'s preset files define the configure preset <preset>; files that
+# include others are left to cmake itself.
+function(_ti_native_check_preset name src preset)
+  set(files)
+  foreach(f CMakePresets.json CMakeUserPresets.json)
+    if(NOT EXISTS "${src}/${f}")
+      continue()
+    endif()
+    list(APPEND files "${src}/${f}")
+    file(READ "${src}/${f}" json)
+    string(JSON inc ERROR_VARIABLE err GET "${json}" include)
+    if(NOT err)
+      return()
+    endif()
+    string(JSON n ERROR_VARIABLE err LENGTH "${json}" configurePresets)
+    if(err)
+      continue()
+    endif()
+    math(EXPR last "${n} - 1")
+    foreach(i RANGE ${last})
+      string(JSON pn GET "${json}" configurePresets ${i} name)
+      if(pn STREQUAL preset)
+        return()
+      endif()
+    endforeach()
+  endforeach()
+  if(NOT files)
+    message(FATAL_ERROR "add_native_project(${name}): ${src}/CMakePresets.json "
+      "does not exist; it must define the configure preset \"${preset}\"")
+  endif()
+  message(FATAL_ERROR "add_native_project(${name}): no configure preset "
+    "\"${preset}\" in ${src}/CMakePresets.json or CMakeUserPresets.json")
+endfunction()
+
 function(add_native_project name)
-  cmake_parse_arguments(ARG "" "SOURCE_DIR" "CMAKE_ARGS" ${ARGN})
+  cmake_parse_arguments(ARG "" "SOURCE_DIR;PRESET" "" ${ARGN})
   if(NOT ARG_SOURCE_DIR)
     message(FATAL_ERROR "add_native_project(${name}): no SOURCE_DIR")
   endif()
-  get_filename_component(src "${ARG_SOURCE_DIR}" ABSOLUTE)
-  set(out "${CMAKE_CURRENT_BINARY_DIR}/${name}")
-  set(type "${CMAKE_BUILD_TYPE}")
-  if(NOT type)
-    set(type Release)
+  if(NOT ARG_PRESET)
+    set(ARG_PRESET default)
   endif()
+  get_filename_component(src "${ARG_SOURCE_DIR}" ABSOLUTE)
+  _ti_native_check_preset(${name} "${src}" "${ARG_PRESET}")
+  set(out "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+  set(bin "${out}/build")
   ExternalProject_Add(${name}
     SOURCE_DIR "${src}"
-    BINARY_DIR "${out}/build"
+    BINARY_DIR "${bin}"
     INSTALL_DIR "${out}"
     PREFIX "${out}/ep"
-    CMAKE_ARGS
-      "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
-      "-DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS}"
-      "-DCMAKE_BUILD_TYPE=${type}"
-      "-DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>"
+    CONFIGURE_COMMAND "${CMAKE_COMMAND}" -S "${src}" -B "${bin}"
+      --preset "${ARG_PRESET}"
+      "-DCMAKE_INSTALL_PREFIX=${out}"
       "-DTokenInjectionNative_DIR=${_TI_NATIVE_CONFIG_DIR}"
-      ${ARG_CMAKE_ARGS}
+    BUILD_COMMAND "${CMAKE_COMMAND}" --build "${bin}"
+    INSTALL_COMMAND "${CMAKE_COMMAND}" --install "${bin}" --prefix "${out}"
     BUILD_ALWAYS TRUE
     INSTALL_BYPRODUCTS "${out}/native.stamp"
     USES_TERMINAL_BUILD TRUE)
+  # A changed preset configures again.
+  foreach(f CMakePresets.json CMakeUserPresets.json)
+    if(EXISTS "${src}/${f}")
+      ExternalProject_Add_StepDependencies(${name} configure "${src}/${f}")
+    endif()
+  endforeach()
   set_target_properties(${name} PROPERTIES TI_NATIVE_PROJECT_DIR "${out}")
 endfunction()
 
