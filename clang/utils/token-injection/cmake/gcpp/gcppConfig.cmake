@@ -22,6 +22,13 @@
 # twin of a library is a shared library, loaded by the compiler when T is
 # compiled; the twin of an INTERFACE library is an INTERFACE library, so
 # native usage requirements propagate as any usage requirements do.
+#
+# A target whose GCPP_NATIVE_TARGET is set has a native target of its own: one
+# build tree has one toolchain, so the twins are built by a sub-build of the
+# same project for that target (ExternalProject, gcpp/host-<target>,
+# GCPP_NATIVE_ONLY=ON, the same compiler with CMAKE_CXX_COMPILER_TARGET; more
+# arguments in GCPP_NATIVE_CMAKE_ARGS). The sub-build builds only the twins and
+# writes, for each target, the options that load them (a response file).
 
 include_guard(GLOBAL)
 
@@ -40,13 +47,21 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_MODULE_MAP_FORMAT gcc)
 set(CMAKE_CXX_MODULE_MAP_FLAG "-fgcpp-module-map=<MODULE_MAP_FILE>")
 
+set(_gcpp_main "${CMAKE_BINARY_DIR}")
+if(GCPP_NATIVE_ONLY AND GCPP_MAIN_BINARY_DIR)
+  # The sub-build of the native target: it reads the main build's compile
+  # commands and shares its module files.
+  set(_gcpp_main "${GCPP_MAIN_BINARY_DIR}")
+endif()
+set_property(GLOBAL PROPERTY GCPP_PACKAGE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 set(GCPP_COMPILE_OPTIONS -std=c++26 -freflection -ftoken-injection -fdecorators)
 set(_gcpp_nt "$<TARGET_PROPERTY:GCPP_NATIVE_TARGET>")
 list(APPEND GCPP_COMPILE_OPTIONS
   "$<$<BOOL:${_gcpp_nt}>:-fnative-target=${_gcpp_nt}>"
-  "-fgcpp-scan-sources=${CMAKE_BINARY_DIR}/compile_commands.json"
-  "-fgcpp-bmi-dir=${CMAKE_BINARY_DIR}/gcpp/bmi")
+  "-fgcpp-scan-sources=${_gcpp_main}/compile_commands.json"
+  "-fgcpp-bmi-dir=${_gcpp_main}/gcpp/bmi")
 unset(_gcpp_nt)
+unset(_gcpp_main)
 if(NOT TARGET gcpp::gcpp)
   add_library(gcpp::gcpp INTERFACE IMPORTED GLOBAL)
   set_target_properties(gcpp::gcpp PROPERTIES
@@ -217,6 +232,14 @@ function(_gcpp_make_twins)
       endforeach()
     endif()
   endforeach()
+  if(GCPP_NATIVE_ONLY)
+    foreach(t IN LISTS all)
+      get_target_property(imported ${t} IMPORTED)
+      if(NOT imported)
+        set_property(TARGET ${t} PROPERTY EXCLUDE_FROM_ALL ON)
+      endif()
+    endforeach()
+  endif()
   foreach(t IN LISTS carriers)
     add_library(${t}.gcpp-native INTERFACE)
     _gcpp_apply_requirements(${t} ${t}.gcpp-native INTERFACE_LIBRARY)
@@ -255,7 +278,7 @@ function(_gcpp_make_twins)
       # <t>'s options, its usage requirements included (not the native code
       # <t> loads: that is this twin), then the native build's own.
       set_property(TARGET ${twin} PROPERTY COMPILE_OPTIONS
-        "$<LIST:FILTER,$<TARGET_PROPERTY:${t},COMPILE_OPTIONS>,EXCLUDE,^-fnative-(macro-lib|library-dir)=>"
+        "$<LIST:FILTER,$<TARGET_PROPERTY:${t},COMPILE_OPTIONS>,EXCLUDE,^(-fnative-(macro-lib|library-dir)=|@)>"
         -fgcpp-native-twin)
       set_property(TARGET ${twin} PROPERTY COMPILE_DEFINITIONS
         "$<TARGET_PROPERTY:${t},COMPILE_DEFINITIONS>")
@@ -308,6 +331,31 @@ function(_gcpp_make_twins)
     set(twin "${t}.gcpp-native")
     set(order "")
     _gcpp_twin_closure(${twin} order)
+    get_target_property(nt ${t} GCPP_NATIVE_TARGET)
+    if(GCPP_NATIVE_ONLY)
+      # The sub-build: the options that load <t>'s twins, for the main build.
+      set(args "")
+      foreach(l IN LISTS order)
+        string(APPEND args "\"-fnative-macro-lib=$<TARGET_FILE:${l}>\"\n")
+      endforeach()
+      string(APPEND args
+        "$<$<BOOL:$<TARGET_RUNTIME_DLL_DIRS:${twin}>>:\"-fnative-library-dir=$<JOIN:$<TARGET_RUNTIME_DLL_DIRS:${twin}>,\"\n\"-fnative-library-dir=>\"\n>")
+      file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/gcpp/load/$<CONFIG>/${t}.rsp"
+        CONTENT "${args}")
+      continue()
+    elseif(nt)
+      # A native target of its own: the twins are built by its sub-build.
+      set_property(TARGET ${twin} PROPERTY EXCLUDE_FROM_ALL ON)
+      _gcpp_host_build("${nt}" ep dir)
+      set(stamp "${CMAKE_BINARY_DIR}/gcpp/stamps/${t}.native-built")
+      add_custom_command(OUTPUT "${stamp}"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${stamp}"
+        DEPENDS ${ep}
+        COMMENT "")
+      target_sources(${t} PRIVATE "${stamp}")
+      target_compile_options(${t} PRIVATE "@${dir}/gcpp/load/$<CONFIG>/${t}.rsp")
+      continue()
+    endif()
     add_dependencies(${t} ${twin})
     # The compiles of <t> load the native libraries: with Ninja, a target
     # dependency orders only the link, so a file of <t>'s own, made after the
@@ -326,6 +374,40 @@ function(_gcpp_make_twins)
     target_compile_options(${t} PRIVATE
       "$<$<BOOL:$<TARGET_RUNTIME_DLL_DIRS:${twin}>>:-fnative-library-dir=$<JOIN:$<TARGET_RUNTIME_DLL_DIRS:${twin}>,$<SEMICOLON>-fnative-library-dir=>>")
   endforeach()
+endfunction()
+
+# The sub-build of the main build for the native target <nt>: <ep> its
+# target, <dir> its binary directory.
+function(_gcpp_host_build nt ep_out dir_out)
+  string(MAKE_C_IDENTIFIER "${nt}" id)
+  set(ep "gcpp_native_${id}")
+  set(dir "${CMAKE_BINARY_DIR}/gcpp/host-${id}")
+  if(NOT TARGET ${ep})
+    include(ExternalProject)
+    get_property(pkg GLOBAL PROPERTY GCPP_PACKAGE_DIR)
+    set(args
+      -DGCPP_NATIVE_ONLY=ON
+      "-DGCPP_MAIN_BINARY_DIR=${CMAKE_BINARY_DIR}"
+      "-Dgcpp_DIR=${pkg}"
+      "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+      "-DCMAKE_CXX_COMPILER_TARGET=${nt}"
+      "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}")
+    get_property(langs GLOBAL PROPERTY ENABLED_LANGUAGES)
+    if("C" IN_LIST langs)
+      list(APPEND args "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+                       "-DCMAKE_C_COMPILER_TARGET=${nt}")
+    endif()
+    ExternalProject_Add(${ep}
+      SOURCE_DIR "${CMAKE_SOURCE_DIR}"
+      BINARY_DIR "${dir}"
+      CMAKE_GENERATOR "${CMAKE_GENERATOR}"
+      CMAKE_ARGS ${args} ${GCPP_NATIVE_CMAKE_ARGS}
+      BUILD_ALWAYS ON
+      INSTALL_COMMAND ""
+      USES_TERMINAL_BUILD ON)
+  endif()
+  set(${ep_out} "${ep}" PARENT_SCOPE)
+  set(${dir_out} "${dir}" PARENT_SCOPE)
 endfunction()
 
 # The shared twins <twin> needs, itself last (a library after those it needs).
