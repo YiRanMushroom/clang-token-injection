@@ -154,7 +154,9 @@ Retry:
           TokenInjectionParser::MacroCallSite::Statement))
     goto Retry;
   if (!Decorated && TokenInjection->atDecorator()) {
-    Decorated.emplace(*TokenInjection, TokenInjectionParser::DecoratorSite::Block, CXX11Attrs);
+    Decorated.emplace(*TokenInjection,
+                      TokenInjectionParser::DecoratorSite::Block, CXX11Attrs,
+                      &GNUAttrs);
     goto Retry;
   }
   tok::TokenKind Kind  = Tok.getKind();

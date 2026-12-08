@@ -42,7 +42,9 @@
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/IdentifierTable.h"
 #include "clang/Basic/SourceManager.h"
+#include "clang/Basic/TargetInfo.h"
 #include "clang/Lex/Lexer.h"
+#include "clang/Lex/LiteralSupport.h"
 #include "llvm/Support/ConvertUTF.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringExtras.h"
@@ -490,8 +492,9 @@ static bool evaluateIdentifier(MetaContext &Ctx, ArrayRef<MetaArg> Args,
              II->isCPlusPlusOperatorKeyword() ||
              II->getTokenID() != tok::identifier))
     Valid = false;
+  // An error of the program (a keyword is not an identifier): an exception.
   if (!Valid) {
-    Ctx.failHard(diag::note_ti_invalid_identifier) << Name;
+    Ctx.fail(diag::note_ti_invalid_identifier) << Name;
     return false;
   }
   Result = reflect(makeSequenceAtCall(Ctx, makeIdentifierToken(*II)));
@@ -599,6 +602,9 @@ static bool evaluateDiagAt(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   return true;
 }
 
+static bool literalTokenValue(MetaContext &Ctx, const Token &T,
+                              APValue &Result);
+
 static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                              APValue &Result) {
   ASTContext &C = Ctx.getASTContext();
@@ -700,11 +706,200 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
           C, CE->getType().getUnqualifiedType(), CE->getAPValueResult()));
     return true;
   }
+  case 13: {
+    const Token *Tok;
+    if (!getOneToken(Ctx, Args[1], Tok))
+      return false;
+    return literalTokenValue(Ctx, *Tok, Result);
+  }
   case 14:
     return evaluateDiagAt(Ctx, Args, Result);
   default:
     return failBadOperation(Ctx, Op);
   }
+}
+
+
+//===----------------------------------------------------------------------===//
+// Values of literal tokens (gtl::literal_value, spec 17.1)
+//===----------------------------------------------------------------------===//
+
+/// The code units of the string literal spelled \p Spelling, of kind \p Kind
+/// (a string literal token kind), in \p Out, and their width in bytes in
+/// \p Width; false if it does not parse.
+static bool parseStringLiteral(const ASTContext &C, tok::TokenKind Kind,
+                               StringRef Spelling, std::string &Out,
+                               unsigned &Width) {
+  Token T;
+  T.startToken();
+  T.setKind(Kind);
+  T.setLiteralData(Spelling.data());
+  T.setLength(Spelling.size());
+  StringLiteralParser P(T, C.getSourceManager(), C.getLangOpts(),
+                        C.getTargetInfo());
+  if (P.hadError)
+    return false;
+  Out = P.GetString().str();
+  switch (Kind) {
+  case tok::wide_string_literal:
+    Width = C.getTargetInfo().getWCharWidth() / 8;
+    break;
+  case tok::utf16_string_literal:
+    Width = 2;
+    break;
+  case tok::utf32_string_literal:
+    Width = 4;
+    break;
+  default:
+    Width = 1;
+    break;
+  }
+  return true;
+}
+
+/// The value of an ordinary or UTF-8 string literal token (unescaped);
+/// nothing for any other token.
+static std::optional<std::string> stringLiteralValue(const ASTContext &C,
+                                                     const Token &T) {
+  if (TokenSequence::getBoundValue(T) || T.isAnnotation() ||
+      !T.isOneOf(tok::string_literal, tok::utf8_string_literal))
+    return std::nullopt;
+  std::string Out;
+  unsigned Width;
+  if (!parseStringLiteral(C, T.getKind(), TokenSequence::spelling(T), Out,
+                          Width) ||
+      Width != 1)
+    return std::nullopt;
+  return Out;
+}
+
+/// The value and type of a character literal token: its text as a string
+/// literal of the same encoding, one code unit (an ordinary literal of
+/// several characters: an int, as Clang evaluates it).
+static bool charLiteralValue(const ASTContext &C, const Token &T, QualType &Ty,
+                             APValue &V) {
+  tok::TokenKind StrKind;
+  switch (T.getKind()) {
+  case tok::char_constant:
+    StrKind = tok::string_literal;
+    Ty = C.CharTy;
+    break;
+  case tok::wide_char_constant:
+    StrKind = tok::wide_string_literal;
+    Ty = C.WCharTy;
+    break;
+  case tok::utf8_char_constant:
+    StrKind = tok::utf8_string_literal;
+    Ty = C.getLangOpts().Char8 ? C.Char8Ty : C.CharTy;
+    break;
+  case tok::utf16_char_constant:
+    StrKind = tok::utf16_string_literal;
+    Ty = C.Char16Ty;
+    break;
+  case tok::utf32_char_constant:
+    StrKind = tok::utf32_string_literal;
+    Ty = C.Char32Ty;
+    break;
+  default:
+    return false;
+  }
+  StringRef S = TokenSequence::spelling(T);
+  size_t Open = S.find('\'');
+  if (Open == StringRef::npos || S.size() < Open + 2 || S.back() != '\'')
+    return false;
+  // The body between the quotes, with a '"' escaped for the string literal.
+  std::string Str = (S.substr(0, Open) + "\"").str();
+  StringRef Body = S.substr(Open + 1, S.size() - Open - 2);
+  for (size_t I = 0; I < Body.size(); ++I) {
+    if (Body[I] == '\\' && I + 1 < Body.size()) {
+      Str += Body[I];
+      Str += Body[++I];
+    } else if (Body[I] == '"') {
+      Str += "\\\"";
+    } else {
+      Str += Body[I];
+    }
+  }
+  Str += '"';
+  std::string Units;
+  unsigned Width;
+  if (!parseStringLiteral(C, StrKind, Str, Units, Width) || Units.empty())
+    return false;
+  size_t N = Units.size() / Width;
+  auto Unit = [&](size_t I) {
+    uint32_t U = 0;
+    if (Width == 1)
+      U = static_cast<unsigned char>(Units[I]);
+    else if (Width == 2) {
+      uint16_t H;
+      std::memcpy(&H, Units.data() + 2 * I, 2);
+      U = H;
+    } else {
+      std::memcpy(&U, Units.data() + 4 * I, 4);
+    }
+    return U;
+  };
+  uint64_t Value;
+  if (N == 1) {
+    Value = Unit(0);
+  } else if (T.is(tok::char_constant)) {
+    Ty = C.IntTy;
+    Value = 0;
+    for (size_t I = 0; I != N; ++I)
+      Value = (Value << 8) | Unit(I);
+  } else {
+    return false;
+  }
+  unsigned Bits = C.getIntWidth(Ty);
+  bool Unsigned = Ty->isUnsignedIntegerOrEnumerationType() ||
+                  !Ty->isSignedIntegerType();
+  V = APValue(llvm::APSInt(llvm::APInt(Bits, Value, /*isSigned=*/false,
+                                       /*implicitTrunc=*/true),
+                           Unsigned));
+  return true;
+}
+
+/// literal_value: the value of the literal token \p T (an integer,
+/// floating or character literal, true or false; a value token; or an
+/// interpolated value reflection), as
+/// reflect_constant gives it. Fails (an exception) for another token.
+static bool literalTokenValue(MetaContext &Ctx, const Token &T,
+                              APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  if (const ConstantExpr *CE = TokenSequence::getBoundValue(T)) {
+    if (!CE->getType()->isMetaInfoType()) {
+      Result = APValue(ReflectionValue::makeValue(
+          C, CE->getType().getUnqualifiedType(), CE->getAPValueResult()));
+      return true;
+    }
+    // An interpolated value reflection (reflect_constant(v)) is its value.
+    const APValue &RV = CE->getAPValueResult();
+    if (RV.isReflection() && RV.getReflection().isValue()) {
+      Result = RV;
+      return true;
+    }
+  } else if (!T.isAnnotation()) {
+    QualType Ty;
+    APValue V;
+    bool Found = false;
+    if (T.is(tok::numeric_constant))
+      Found = TokenSequence::getNumericLiteralValue(
+          C, TokenSequence::spelling(T), Ty, V);
+    else if (T.isOneOf(tok::kw_true, tok::kw_false)) {
+      Ty = C.BoolTy;
+      V = APValue(llvm::APSInt(llvm::APInt(1, T.is(tok::kw_true)),
+                               /*isUnsigned=*/true));
+      Found = true;
+    } else {
+      Found = charLiteralValue(C, T, Ty, V);
+    }
+    if (Found) {
+      Result = APValue(ReflectionValue::makeValue(C, Ty, V));
+      return true;
+    }
+  }
+  Ctx.fail(diag::note_ti_not_literal_token);
+  return false;
 }
 
 //===----------------------------------------------------------------------===//
@@ -734,7 +929,7 @@ static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return true;
   }
   const Token *Tok;
-  if (Op < 0 || Op > 5)
+  if (Op < 0 || Op > 7)
     return failBadOperation(Ctx, Op);
   if (!getOneToken(Ctx, Args[1], Tok))
     return false;
@@ -754,6 +949,15 @@ static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   case 4:
     Result = Ctx.makeBool(TokenSequence::isEntityToken(*Tok));
     return true;
+  case 7: {
+    // The length of the value of an ordinary or UTF-8 string literal; -1
+    // for another token.
+    std::optional<std::string> S =
+        stringLiteralValue(Ctx.getASTContext(), *Tok);
+    Result = Ctx.makeInt(
+        llvm::APSInt::get(S ? static_cast<int64_t>(S->size()) : -1));
+    return true;
+  }
   default:
     Result = Ctx.makeBool(TokenSequence::isValueToken(*Tok));
     return true;
@@ -826,6 +1030,39 @@ static bool evaluateTokenText(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       return true;
     }
     Text = std::move(*Source);
+    break;
+  }
+  case 5: {
+    // gtl::spelling_of: the spelling of one token as written; a token with
+    // no spelling of its own (an entity or value token) as
+    // display_string_of prints it. Never fails for one token.
+    const Token *Tok;
+    if (!getOneToken(Ctx, Args[1], Tok))
+      return false;
+    if (!TokenSequence::getBoundValue(*Tok) && !Tok->isAnnotation()) {
+      if (StringRef S = TokenSequence::spelling(*Tok); !S.empty()) {
+        Text = S.str();
+        break;
+      }
+    }
+    llvm::raw_string_ostream OS(Text);
+    TokenSequence::create(C, ArrayRef<Token>(*Tok))->print(OS, C);
+    break;
+  }
+  case 6: {
+    // The value of an ordinary or UTF-8 string literal token (the length:
+    // query 7); a null pointer for another token.
+    const Token *Tok;
+    if (!getOneToken(Ctx, Args[1], Tok))
+      return false;
+    std::optional<std::string> S = stringLiteralValue(C, *Tok);
+    if (!S) {
+      Result = APValue(static_cast<const ValueDecl *>(nullptr),
+                       CharUnits::Zero(), APValue::NoLValuePath(),
+                       /*IsNullPtr=*/true);
+      return true;
+    }
+    Text = std::move(*S);
     break;
   }
   default:

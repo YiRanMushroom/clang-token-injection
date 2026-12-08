@@ -32,7 +32,9 @@
 #include "clang/Sema/SemaCodeCompletion.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaReflection.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/StringSwitch.h"
@@ -5685,6 +5687,20 @@ void Parser::ParseEnumBody(SourceLocation StartLoc, Decl *EnumDecl,
 
   // Parse the enumerator-list.
   while (Tok.isNot(tok::r_brace)) {
+    // Decorators '@d enumerator' (spec 7.5): they run when the enumerator
+    // has been declared; the tokens of a replacement are enumerators, parsed
+    // in its place.
+    std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
+    if (getLangOpts().CPlusPlus && TokenInjection->atDecorator()) {
+      ParsedAttributes DecoratorAttrs(AttrFactory);
+      Decorated.emplace(*TokenInjection,
+                        TokenInjectionParser::DecoratorSite::Enumerator,
+                        DecoratorAttrs);
+      if (!DecoratorAttrs.empty())
+        Diag(DecoratorAttrs.Range.getBegin(),
+             diag::err_attributes_not_allowed)
+            << DecoratorAttrs.Range;
+    }
     // Parse enumerator. If failed, try skipping till the start of the next
     // enumerator definition.
     if (Tok.isNot(tok::identifier)) {
@@ -5726,7 +5742,19 @@ void Parser::ParseEnumBody(SourceLocation StartLoc, Decl *EnumDecl,
     EnumAvailabilityDiags.back().done();
 
     EnumConstantDecls.push_back(EnumConstDecl);
+    Decl *BeforeDecorated = LastEnumConstDecl;
     LastEnumConstDecl = EnumConstDecl;
+
+    if (Decorated) {
+      Decorated.reset();
+      // Replaced: the replacing enumerators follow, in its place.
+      if (EnumConstDecl && TokenInjection->hasPendingReplacement()) {
+        EnumConstantDecls.pop_back();
+        EnumAvailabilityDiags.pop_back();
+        LastEnumConstDecl = BeforeDecorated;
+        continue;
+      }
+    }
 
     if (Tok.is(tok::identifier)) {
       // We're missing a comma between enumerators.

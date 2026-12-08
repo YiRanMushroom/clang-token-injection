@@ -30,12 +30,12 @@ consteval bool prints(token_sequence s, const char *text) {
   return true;
 }
 
-// Equality: a digraph equals itself, not its primary spelling.
-static_assert(^^{ <: :> } != ^^{ [ ] });
-static_assert(^^{ <% %> } != ^^{ { } });
+// Equality: a digraph equals the token it stands for (R1).
+static_assert(^^{ <: :> } == ^^{ [ ] });
+static_assert(^^{ <% %> } == ^^{ { } });
 static_assert(^^{ <: :> } == ^^{ <::> });
 static_assert(^^{ a<:1:> } == tokenize("a <: 1 :>"));
-static_assert(tokenize("[") != tokenize("<:"));
+static_assert(tokenize("[") == tokenize("<:"));
 
 // The punctuator is the primary one.
 static_assert(punctuator_of((^^{ <: :> })[0]) == punctuator::left_square);

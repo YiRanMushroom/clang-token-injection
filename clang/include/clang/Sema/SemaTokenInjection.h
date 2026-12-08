@@ -192,6 +192,15 @@ public:
   /// visible (an importer of a module that exports the macro, spec 3.8).
   bool MacroCallLiterals = false;
 
+  /// The statement of a consteval block that injects code waiting for the
+  /// instantiation (a macro call where declarations stand, 3.7; the rest of
+  /// a class template after a member macro call):
+  /// std::meta::queue_injection(^^{ Toks }). Built as a macro call builds
+  /// its literals: <meta> need not be visible (an importer of a module that
+  /// exports the macro).
+  ExprResult BuildWaitingInjection(SourceLocation Loc, SourceRange Range,
+                                   ArrayRef<Token> Toks);
+
   /// std::meta, found also when it is not visible if MacroCallLiterals.
   NamespaceDecl *literalMetaNamespace();
 
@@ -558,7 +567,8 @@ public:
   /// at \p Loc (TemplateDeclInstantiator::VisitConstevalBlockDecl): builds
   /// and evaluates it, then parses what it queued, in the innermost
   /// instantiation scope of Sema's current context.
-  Decl *InstantiateConstevalBlock(SourceLocation Loc, Expr *Call);
+  Decl *InstantiateConstevalBlock(SourceLocation Loc, Expr *Call,
+                                  AccessSpecifier AS = AS_none);
 
   /// The consteval block \p D has been created and is about to be evaluated
   /// (Sema::BuildConstevalBlockDeclaration).
@@ -699,9 +709,20 @@ public:
   /// InjectionSite::capture with the lookup mark getLookupMarkNow().
   InjectionSite captureWaitingSite(Scope *S, DeclContext *Context,
                                    unsigned TemplateDepth, SourceLocation Loc);
+  /// Records the end of the definition of the templated class \p RD: code
+  /// parsed at the instantiation of a class template sees the names
+  /// declared by the whole definition of the template (spec 2.4).
+  void noteTemplatedClassEnd(const CXXRecordDecl *RD);
+  /// If \p Notes (of an evaluation that failed) say that a
+  /// std::meta::exception escaped, reports its message as the error, at the
+  /// declaration of the entity the exception carries or else at
+  /// \p Fallback, followed by the other notes; false otherwise (M9).
+  bool diagnoseEscapedMetaException(ArrayRef<PartialDiagnosticAt> Notes,
+                                    SourceLocation Fallback);
   /// Makes \p Mark (0: none) the active lookup mark for its lifetime. A
   /// mark applies only at the level of instantiation it was made active at:
-  /// instantiations that the parse causes look up as usual.
+  /// instantiations that the parse causes look up as usual. Declarations
+  /// made during its lifetime (by the code parsed under it) are found.
   class LookupMarkScope {
   public:
     LookupMarkScope(SemaTokenInjection &TI, uint64_t Mark);
@@ -711,6 +732,7 @@ public:
     SemaTokenInjection &TI;
     uint64_t SavedMark;
     unsigned SavedLevel;
+    int64_t SavedStart;
   };
   /// Whether lookup finds \p D under the active lookup mark: a declaration
   /// whose (redeclaration) context is a namespace is found if one of its
@@ -735,7 +757,8 @@ public:
   /// A consteval block in template code parsed at an instantiation: its call
   /// is substituted with the arguments of the instantiation and the block is
   /// built and evaluated there. Null if the call is not known yet.
-  Decl *buildKnownConstevalBlock(SourceLocation Loc, Expr *Call);
+  Decl *buildKnownConstevalBlock(SourceLocation Loc, Expr *Call,
+                                 AccessSpecifier AS = AS_none);
   /// The arguments \p Exprs of a call, substituted (a pack expansion among
   /// them gives one argument per element). False as for substituteKnown.
   /// \p Evaluated: in a potentially evaluated context, for arguments that
@@ -848,6 +871,13 @@ private:
   /// (Sema::CodeSynthesisContexts) it applies at (LookupMarkScope).
   uint64_t ActiveLookupMark = 0;
   unsigned LookupMarkLevel = 0;
+  /// The allocation point at which the active lookup mark was made active
+  /// (negative: unknown): what is allocated from there on was declared by
+  /// the code parsed under the mark, and is found.
+  int64_t LookupMarkStart = -1;
+  /// The lookup mark at the end of the definition of each templated class
+  /// of this translation unit (noteTemplatedClassEnd).
+  llvm::DenseMap<const Decl *, uint64_t> TemplatedClassEnds;
   bool isVisibleAtLookupMarkSlow(const NamedDecl *D) const;
 
   /// Calls the macro implementation found in \p R (named with \p CallSS) in

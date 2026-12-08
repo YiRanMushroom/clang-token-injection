@@ -7,7 +7,9 @@
 
 using namespace std::meta;
 
-consteval token_sequence replace(info) { return ^^{ void g(); }; }
+// clang: not named replace, which with std::meta::replace would name
+// decorators of both kinds (spec 7.1).
+consteval token_sequence replace_fn(info) { return ^^{ void g(); }; }
 consteval decorator_result adds(info) { return add_members(^^{ void g(); }); }
 consteval void to_namespace_fin(info) {
   queue_injection(^^{ int injected_global; });
@@ -15,7 +17,7 @@ consteval void to_namespace_fin(info) {
 consteval std::meta::decorator_result to_namespace(std::meta::info) { return std::meta::on_finalize(^^to_namespace_fin); }
 
 template <class T> struct A {
-  @replace void f();                    // expected-error {{a decorator must return 'std::meta::decorator_result'}}
+  @replace_fn void f();                    // expected-error {{a decorator must return 'std::meta::decorator_result'}}
   @adds template <class U> void h(U);   // expected-error {{'add_members' applies to the definition of a class}}
   @to_namespace void k();
 };

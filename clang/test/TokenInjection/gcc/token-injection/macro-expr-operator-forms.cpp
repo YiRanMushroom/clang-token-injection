@@ -87,8 +87,9 @@ struct C {
 };
 constexpr C c{};
 static_assert(c(1) == 11);
-bool e3 = c != c;                               // rewritten from operator==
+// clang: spec 3.6, never rewritten to use the operator== macro: c != c means
+// what it means without macros.
+bool e3 = c != c;                               // expected-error {{invalid operands to binary expression}} expected-warning {{self-comparison always evaluates to false}}
 
 // clang: Clang's wording.
-// expected-error@-10 {{'operator%' is an operator macro: it is used by its operator}}
-// expected-error@-4 {{'operator==' is an operator macro: it is used by its operator}}
+// expected-error@-12 {{'operator%' is an operator macro: it is used by its operator}}

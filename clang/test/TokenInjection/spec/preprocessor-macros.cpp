@@ -162,7 +162,7 @@ consteval { queue_injection(tokenize("int loud_v = old_f();")); } // expected-wa
 // gtl::import_macro in the same translation unit.
 consteval { queue_injection(gtl::import_macro(defs2, "LOG", "log")); }
 consteval { queue_injection(gtl::import_macro(defs2, "TWO", "two")); }
-consteval { queue_injection(gtl::import_macro(defs2, "NO_SUCH", "nope")); } // expected-error {{could not evaluate consteval block}}
+consteval { queue_injection(gtl::import_macro(defs2, "NO_SUCH", "nope")); } // expected-error {{gtl::import_macro: the macro definitions have no such macro}}
 constexpr int log_sum(const char *, int a, int b) { return a + b; }
 static_assert(log!("%d %d", 1, 2) == 3);
 static_assert(two!() == 2);

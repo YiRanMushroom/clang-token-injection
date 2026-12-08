@@ -132,6 +132,12 @@ enum class InjectedPosition {
   /// 'replace' declares again, spec 12.4). The result is
   /// InjectedResult::Type.
   TypeId,
+  /// An enumerator-list (its enumerators separated by commas, a trailing
+  /// comma allowed), appended to the enumeration InjectionContext::Owner,
+  /// which is being defined: the enumerator of a specialization that
+  /// 'replace' declares again (spec 7.5, 12.4). The enumerators are
+  /// returned in InjectedResult::Decls.
+  Enumerators,
 };
 
 /// Where and how injected tokens are parsed: the site (its context, frames,
@@ -192,6 +198,8 @@ struct InjectedResult {
   SmallVector<Token, 0> Attributes;
   /// TypeId: the type; null after an error.
   TypeSourceInfo *Type = nullptr;
+  /// Enumerators: the enumerators declared, in order.
+  SmallVector<Decl *, 2> Decls;
 };
 
 namespace sema {

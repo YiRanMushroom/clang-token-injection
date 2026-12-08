@@ -210,14 +210,33 @@ bool clang::lexTokenText(ASTContext &C, StringRef Text, StringRef BufferName,
 // Source text (TokenSequenceLexing.h)
 //===----------------------------------------------------------------------===//
 
+/// Where the token at \p L was written: through token injections (the
+/// tokens of a region parsed at an instantiation, a macro call's
+/// arguments), not through a preprocessor macro expansion (invalid).
+static SourceLocation writtenLocation(const SourceManager &SM,
+                                      SourceLocation L) {
+  while (L.isMacroID()) {
+    const SrcMgr::ExpansionInfo &E =
+        SM.getSLocEntry(SM.getFileID(L)).getExpansion();
+    if (E.getKind() == SrcMgr::ExpansionKind::Macro)
+      return SourceLocation();
+    L = SM.getImmediateSpellingLoc(L);
+  }
+  return L;
+}
+
 /// The written text of \p Toks (the first case of getSourceText).
 static std::optional<std::string> getWrittenText(const ASTContext &C,
                                                  ArrayRef<Token> Toks) {
   const SourceManager &SM = C.getSourceManager();
-  for (const Token &T : Toks)
-    if (T.getLocation().isMacroID())
+  SmallVector<SourceLocation, 16> Locs;
+  for (const Token &T : Toks) {
+    SourceLocation L = writtenLocation(SM, T.getLocation());
+    if (L.isInvalid())
       return std::nullopt;
-  auto [FID, Begin] = SM.getDecomposedLoc(Toks.front().getLocation());
+    Locs.push_back(L);
+  }
+  auto [FID, Begin] = SM.getDecomposedLoc(Locs.front());
   if (!SM.getFileEntryRefForID(FID))
     return std::nullopt;
   bool Invalid = false;
@@ -230,8 +249,9 @@ static std::optional<std::string> getWrittenText(const ASTContext &C,
   Lexer L(SM.getLocForStartOfFile(FID), C.getLangOpts(), Buf.begin(),
           Buf.begin() + Begin, Buf.end());
   unsigned End = Begin;
-  for (const Token &T : Toks) {
-    auto [TokFID, Offset] = SM.getDecomposedLoc(T.getLocation());
+  for (size_t I = 0; I != Toks.size(); ++I) {
+    const Token &T = Toks[I];
+    auto [TokFID, Offset] = SM.getDecomposedLoc(Locs[I]);
     Token R;
     L.LexFromRawLexer(R);
     if (TokFID != FID || R.is(tok::eof) ||
@@ -615,24 +635,6 @@ static void printFloatLikeGCC(raw_ostream &OS, const llvm::APFloat &F) {
   OS << Str;
 }
 
-/// Prints the integer or floating literal token spelled \p Spelling as GCC
-/// does (by type and value: 0x10 as 16, 1.5f16 as 1.5e+0f16); false for a
-/// user-defined literal, which keeps its spelling (as in GCC since
-/// 70a151375c7), and for a literal of no standard type: then the spelling is
-/// the text.
-static bool printNumericLiteral(raw_ostream &OS, const ASTContext &C,
-                                StringRef Spelling) {
-  NumericLiteral L = analyzeNumericLiteral(C, Spelling);
-  if (!L.Valid)
-    return false;
-  if (L.IsFloat)
-    printFloatLikeGCC(OS, *L.Float);
-  else
-    OS << llvm::toString(L.Int, 10, /*Signed=*/false);
-  OS << literalSuffix(C, L.Type);
-  return true;
-}
-
 /// A constant of type \p T as GCC prints it in a token: a floating value as
 /// a literal with its suffix (1.5e+0, 1.5e+0f16), a character as a character
 /// literal with its encoding prefix ('a', u8'b', L'c'), others as the value
@@ -692,6 +694,9 @@ static void profileBound(llvm::FoldingSetNodeID &ID, const ConstantExpr *CE) {
 /// standard type its type and value, another one (user-defined, extended
 /// floating type) the key of its spelling, others their spelling.
 static std::string tokenKey(const ASTContext &C, const Token &T) {
+  // An alternative token (`<%`, `and`) is the token it stands for.
+  if (const char *P = tok::getPunctuatorSpelling(T.getKind()))
+    return ("p" + StringRef(P)).str();
   StringRef S = TokenSequence::spelling(T);
   if (T.is(tok::numeric_constant)) {
     NumericLiteral L = analyzeNumericLiteral(C, S);
@@ -726,7 +731,8 @@ bool TokenSequence::tokensEqual(const ASTContext &C, const Token &A,
     }
     return A.getAnnotationValue() == B.getAnnotationValue();
   }
-  if (spelling(A) == spelling(B))
+  // The same punctuator, also when one is spelled as an alternative token.
+  if (tok::getPunctuatorSpelling(A.getKind()) || spelling(A) == spelling(B))
     return true;
   return A.is(tok::numeric_constant) && tokenKey(C, A) == tokenKey(C, B);
 }
@@ -1009,9 +1015,6 @@ static std::string displayText(const Token &T, const ASTContext &C,
     } else {
       printConstant(TOS, C, Ty, V);
     }
-  } else if (T.is(tok::numeric_constant) &&
-             printNumericLiteral(TOS, C, TokenSequence::spelling(T))) {
-    // Printed by type and value.
   } else if (const ParsedOperand *PO = TokenSequence::getParsedOperand(T);
              PO && PO->Element) {
     // An element token: its expression (GCC prints the element's tokens).

@@ -172,7 +172,23 @@ const InjectionSite &SemaTokenInjection::InstantiationScope::getSite() {
                                          cast<Decl>(Context)->getLocation()));
   // Spec 2.4: names are looked up as in any template, from the definition
   // of the template (argument-dependent lookup is not limited).
-  if (int64_t At = allocationPoint(TI.getASTContext(), Pattern); At >= 0)
+  // The definition of the outermost templated class enclosing the pattern
+  // (a member class of a class template sees the whole enclosing
+  // definition). A pattern read from an AST file has no end recorded: its
+  // own position.
+  uint64_t End = 0;
+  for (const Decl *D = Pattern;;) {
+    if (auto It = TI.TemplatedClassEnds.find(D);
+        It != TI.TemplatedClassEnds.end())
+      End = std::max(End, It->second);
+    const auto *Parent = dyn_cast<CXXRecordDecl>(D->getDeclContext());
+    if (!Parent)
+      break;
+    D = Parent;
+  }
+  if (End)
+    Site->LookupMark = End;
+  else if (int64_t At = allocationPoint(TI.getASTContext(), Pattern); At >= 0)
     Site->LookupMark = At + 1;
   return *Site;
 }
@@ -263,12 +279,13 @@ void SemaTokenInjection::InstantiationScope::noteInstantiatedMember(
 }
 
 Decl *SemaTokenInjection::InstantiateConstevalBlock(SourceLocation Loc,
-                                                    Expr *Call) {
+                                                    Expr *Call,
+                                                    AccessSpecifier AS) {
   InstantiationScope *IS = InnermostInstantiation;
   if (!IS || IS->Context != SemaRef.CurContext)
-    return SemaRef.BuildConstevalBlockDeclaration(Loc, Call);
+    return SemaRef.BuildConstevalBlockDeclaration(Loc, Call, AS);
   IS->AwaitingBlock = true;
-  Decl *D = SemaRef.BuildConstevalBlockDeclaration(Loc, Call);
+  Decl *D = SemaRef.BuildConstevalBlockDeclaration(Loc, Call, AS);
   IS->AwaitingBlock = false;
   if (D && D == IS->Block)
     for (const sema::PendingInjection &E :
@@ -406,6 +423,42 @@ uint64_t SemaTokenInjection::getLookupMarkNow() {
   return allocationPoint(C, C.Allocate(1, alignof(Decl))) + 1;
 }
 
+bool SemaTokenInjection::diagnoseEscapedMetaException(
+    ArrayRef<PartialDiagnosticAt> Notes, SourceLocation Fallback) {
+  const auto *It = llvm::find_if(Notes, [](const PartialDiagnosticAt &N) {
+    return N.second.getDiagID() == diag::note_ti_uncaught_meta_exception;
+  });
+  if (It == Notes.end())
+    return false;
+  const DiagnosticStorage *St = It->second.getStorage();
+  if (St->NumDiagArgs < 3 ||
+      St->DiagArgumentsKind[1] != DiagnosticsEngine::ak_std_string)
+    return false;
+  // The entity the exception carries; one declared in a system header (the
+  // library function that threw, such as std::meta::__token_error) says
+  // nothing about the code being compiled: the fallback.
+  SourceManager &SM = SemaRef.getSourceManager();
+  SourceLocation From = SourceLocation::getFromRawEncoding(
+      static_cast<SourceLocation::UIntTy>(St->DiagArgumentsVal[2]));
+  bool HasFrom =
+      From.isValid() && !SM.isInSystemHeader(SM.getExpansionLoc(From));
+  SemaRef.Diag(HasFrom ? From : Fallback,
+               diag::err_ti_meta_exception_escaped)
+      << St->DiagArgumentsStr[1];
+  for (const PartialDiagnosticAt &N : Notes)
+    if (&N != It)
+      SemaRef.Diag(N.first, N.second);
+  return true;
+}
+
+void SemaTokenInjection::noteTemplatedClassEnd(const CXXRecordDecl *RD) {
+  if (!RD->isDependentContext())
+    return;
+  ASTContext &C = getASTContext();
+  if (int64_t At = allocationPoint(C, C.Allocate(1, alignof(Decl))); At >= 0)
+    TemplatedClassEnds[RD] = At + 1;
+}
+
 InjectionSite SemaTokenInjection::captureWaitingSite(Scope *S,
                                                      DeclContext *Context,
                                                      unsigned TemplateDepth,
@@ -418,14 +471,19 @@ InjectionSite SemaTokenInjection::captureWaitingSite(Scope *S,
 SemaTokenInjection::LookupMarkScope::LookupMarkScope(SemaTokenInjection &TI,
                                                      uint64_t Mark)
     : TI(TI), SavedMark(TI.ActiveLookupMark),
-      SavedLevel(TI.LookupMarkLevel) {
+      SavedLevel(TI.LookupMarkLevel), SavedStart(TI.LookupMarkStart) {
   TI.ActiveLookupMark = Mark;
   TI.LookupMarkLevel = TI.SemaRef.CodeSynthesisContexts.size();
+  if (Mark) {
+    ASTContext &C = TI.getASTContext();
+    TI.LookupMarkStart = allocationPoint(C, C.Allocate(1, alignof(Decl)));
+  }
 }
 
 SemaTokenInjection::LookupMarkScope::~LookupMarkScope() {
   TI.ActiveLookupMark = SavedMark;
   TI.LookupMarkLevel = SavedLevel;
+  TI.LookupMarkStart = SavedStart;
 }
 
 bool SemaTokenInjection::hasActiveLookupMark() const {
@@ -454,7 +512,11 @@ bool SemaTokenInjection::isVisibleAtLookupMarkSlow(const NamedDecl *D) const {
     // to ordinary lookup.
     if (R->getFriendObjectKind() != Decl::FOK_None || R->isLocalExternDecl())
       continue;
-    if (allocationPoint(C, R) < Mark)
+    // Before the mark; or made by the code parsed under it (a class
+    // declared by an elaborated-type-specifier of a member parsed at the
+    // instantiation).
+    int64_t At = allocationPoint(C, R);
+    if (At < Mark || (LookupMarkStart >= 0 && At >= LookupMarkStart))
       return true;
   }
   return false;
@@ -675,7 +737,8 @@ Expr *SemaTokenInjection::substituteKnown(Expr *E) {
 }
 
 Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
-                                                   Expr *Call) {
+                                                   Expr *Call,
+                                                   AccessSpecifier AS) {
   if (!isParsingTemplateCode())
     return nullptr;
   SmallVector<Expr *, 1> Out;
@@ -688,7 +751,7 @@ Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
   Sema::ArgPackSubstIndexRAII Element(SemaRef, T->PackIndex);
   EnterExpressionEvaluationContext Evaluated(
       SemaRef, Sema::ExpressionEvaluationContext::ConstantEvaluated);
-  Decl *D = SemaRef.BuildConstevalBlockDeclaration(Loc, Out.front());
+  Decl *D = SemaRef.BuildConstevalBlockDeclaration(Loc, Out.front(), AS);
   SemaRef.CXXThisTypeOverride = SavedThis;
   return D;
 }

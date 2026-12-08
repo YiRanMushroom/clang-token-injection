@@ -170,7 +170,15 @@ bool TokenInjectionParser::emitAtRuntime() {
   for (SmallVector<sema::PendingInjection, 2> Taken = J.takeAtRuntime();
        !Taken.empty(); Taken = J.takeAtRuntime())
     for (const sema::PendingInjection &E : Taken) {
-      emitAtRuntime(E.Target, E.Seq, E.Site);
+      // The note of the code points at what queued it in the user's code:
+      // the decorated declaration, or the consteval block (also the one of
+      // a macro call), not the call of at_runtime in the metafunction.
+      SourceRange Site = E.Site;
+      if (E.Source.Decorated && E.Source.Decorated->getLocation().isValid())
+        Site = E.Source.Decorated->getLocation();
+      else if (E.Source.Block && E.Source.Block->getLocation().isValid())
+        Site = E.Source.Block->getLocation();
+      emitAtRuntime(E.Target, E.Seq, Site);
       Any = true;
     }
   return Any;
@@ -271,7 +279,34 @@ bool TokenInjectionParser::beginInjection(Decl *Target,
   Ctx.Owner = Target;
   InjectedResult Result;
   ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
+  exportInjectedNamespaces(Ctx.Context);
   return false;
+}
+
+void TokenInjectionParser::exportInjectedNamespaces(DeclContext *Target) {
+  // A namespace that contains an exported declaration is exported
+  // ([module.interface]). Sema exports it when its definition ends; one that
+  // tokens were injected into from outside has no end there (M1): it is
+  // exported now, unless its definition is still open where the parser is.
+  Sema &S = P.Actions;
+  for (DeclContext *DC = Target; DC && DC->isNamespace();
+       DC = DC->getParent()) {
+    auto *NS = cast<NamespaceDecl>(DC);
+    if (!S.DeferredExportedNamespaces.count(NS))
+      continue;
+    NamespaceDecl *Open = nullptr;
+    for (DeclContext *C = S.CurContext; C && !Open; C = C->getLexicalParent())
+      if (auto *CN = dyn_cast<NamespaceDecl>(C);
+          CN && CN->getFirstDecl() == NS->getFirstDecl())
+        Open = CN;
+    if (Open) {
+      // Exported when that definition ends.
+      S.DeferredExportedNamespaces.insert(Open);
+      continue;
+    }
+    S.DeferredExportedNamespaces.erase(NS);
+    NS->setModuleOwnershipKind(Decl::ModuleOwnershipKind::VisibleWhenImported);
+  }
 }
 
 void TokenInjectionParser::InjectAtInstantiation(
@@ -604,6 +639,8 @@ void TokenInjectionParser::InjectedParseScope::enterSite(
     unsigned Flags = Scope::DeclScope;
     if (isa<RecordDecl>(DC))
       Flags |= Scope::ClassScope;
+    else if (isa<EnumDecl>(DC))
+      Flags |= Scope::EnumScope;
     else if (DC == Innermost && DC->isFunctionOrMethod())
       Flags |= Scope::FnScope | Scope::CompoundStmtScope;
     enterScope(Flags, DC, nullptr);
@@ -1060,6 +1097,9 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   case InjectedPosition::TypeId:
     parseTypeId(IPS, Toks, Ctx, Result);
     break;
+  case InjectedPosition::Enumerators:
+    parseEnumerators(IPS, Toks, Ctx, Result);
+    break;
   }
   return IPS.succeeded();
 }
@@ -1086,6 +1126,7 @@ bool TokenInjectionParser::reachesConsumerWithEnclosing(
   case InjectedPosition::Decorators:
   case InjectedPosition::ClassHead:
   case InjectedPosition::TypeId:
+  case InjectedPosition::Enumerators:
     return false;
   }
   return DC->getRedeclContext()->isFileContext() && isBeingParsed(DC);
@@ -1429,6 +1470,61 @@ void TokenInjectionParser::parseClassHead(InjectedParseScope &IPS,
   }
   if (!Attrs.empty())
     P.Actions.ProcessDeclAttributeList(P.getCurScope(), Class, Attrs);
+  IPS.finishUnit(diag::err_ti_unexpected_injected_token);
+}
+
+void TokenInjectionParser::parseEnumerators(InjectedParseScope &IPS,
+                                            ArrayRef<Token> Toks,
+                                            const InjectionContext &Ctx,
+                                            InjectedResult &Result) {
+  // As TemplateDeclInstantiator::InstantiateEnumDefinition declares the
+  // enumerators of a specialization, after those it has declared so far.
+  auto *Enum = cast<EnumDecl>(Ctx.Owner);
+  Sema::ContextRAII SavedContext(P.Actions, Enum);
+  IPS.enterSite(Enum, Ctx, /*LocalFrames=*/false);
+  IPS.enterTokens(Toks);
+  EnumConstantDecl *Last = nullptr;
+  for (Decl *M : Enum->decls())
+    if (auto *EC = dyn_cast<EnumConstantDecl>(M))
+      Last = EC;
+  while (!IPS.atEnd()) {
+    if (P.Tok.isNot(tok::identifier)) {
+      P.Diag(P.Tok, diag::err_expected) << tok::identifier;
+      IPS.setFailed();
+      IPS.skipRest();
+      break;
+    }
+    IdentifierInfo *Id = P.Tok.getIdentifierInfo();
+    SourceLocation IdLoc = P.ConsumeToken();
+    ParsedAttributes Attrs(P.AttrFactory);
+    P.MaybeParseAttributes(Parser::PAKM_CXX11 | Parser::PAKM_GNU, Attrs);
+    ExprResult Value;
+    if (P.TryConsumeToken(tok::equal)) {
+      EnterExpressionEvaluationContext ConstantEvaluated(
+          P.Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+      Value = P.ParseConstantExpressionInExprEvalContext();
+      if (Value.isInvalid()) {
+        IPS.setFailed();
+        IPS.skipRest();
+        break;
+      }
+    }
+    EnumConstantDecl *EC =
+        P.Actions.CheckEnumConstant(Enum, Last, IdLoc, Id, Value.get());
+    if (!EC) {
+      IPS.setFailed();
+      IPS.skipRest();
+      break;
+    }
+    if (!Attrs.empty())
+      P.Actions.ProcessDeclAttributeList(P.getCurScope(), EC, Attrs);
+    EC->setAccess(Enum->getAccess());
+    Enum->addDecl(EC);
+    Result.Decls.push_back(EC);
+    Last = EC;
+    if (!P.TryConsumeToken(tok::comma))
+      break;
+  }
   IPS.finishUnit(diag::err_ti_unexpected_injected_token);
 }
 
