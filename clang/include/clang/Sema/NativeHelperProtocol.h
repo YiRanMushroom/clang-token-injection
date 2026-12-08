@@ -19,6 +19,11 @@
 //                    (freed in the helper by __tin_native_free)
 //   'Q'              quit
 //
+// During a call, native code may ask the compiler (std::meta::native, 4.4):
+// the helper sends 'A' with the query and waits for 'V' with the 4-byte
+// status and the answer. While it waits it serves requests ('L', 'C'): the
+// compiler may run another native call while answering.
+//
 // Header-only and free of LLVM: the helper and the compiler both use it.
 //
 //===----------------------------------------------------------------------===//
@@ -39,6 +44,8 @@ enum : char {
   Loaded = 'K',
   Error = 'E',
   Result = 'R',
+  Ask = 'A',
+  Answer = 'V',
 };
 
 inline void putU32(std::string &S, uint32_t V) {

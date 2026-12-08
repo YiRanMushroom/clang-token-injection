@@ -244,6 +244,18 @@ def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
 //                 or consteval.
 //    6 (c, p, n)  the text of an alias template p[0, n) with the template
 //                 parameters of the class template c, naming c.
+//    7 (p, n)     std::meta::native (4.4): the encoded answer p[0, n) to the
+//                 query being answered (std::meta::__native_answer).
+//    8 (r)        a handle for the reflection r in the native call whose
+//                 query is being answered: 8 bytes, little-endian.
+//    9 (r)        the same for the next native call (its arguments).
+//   10 (r, p, n)  why std::meta::lookup(r, p[0, n)) fails (4.4); null if
+//                 it does not.
+//   11 (p, n)     depends_on(p[0, n)): the file goes to the dependency
+//                 output; a relative path is relative to the directory of
+//                 the file of the call.
+//   12 (p, n, l, c, mp, mn) error_in_file(p[0, n), l, c, mp[0, mn)).
+//   13 (r, mp, mn) error_at(r, mp[0, mn)): an error at the declaration r.
 //===----------------------------------------------------------------------===//
 def TINative : TokenInjectionBuiltin<"native", "char const*(...)",
                                      [NoThrow, CustomTypeChecking]>;
@@ -254,6 +266,12 @@ def TINative : TokenInjectionBuiltin<"native", "char const*(...)",
 //              p[0, n) (std::meta::__builtin_ti_native_ref 3 spells it so):
 //              the type an exception that crossed is thrown as (4.3). The
 //              null reflection if there is none.
+//    1 (h)     the reflection the handle h of a running native call, or of
+//              the one that ended last, stands for (4.4).
+//    2 ()      where the std::meta::native::exception that left the last
+//              native call points (the null reflection if nowhere).
+//    3 (r, p, n) std::meta::lookup(r, p[0, n)) (4.4); the null
+//              reflection if nothing is found or the lookup fails.
 def TINativeType : TokenInjectionBuiltin<"native_type", "std::meta::info(...)",
                                          [NoThrow, CustomTypeChecking]>;
 

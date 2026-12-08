@@ -406,6 +406,28 @@ QualType EffectJournal::nativeTypeNamed(StringRef Name) {
   return S.TokenInjection().native().typeNamed(Name);
 }
 
+void EffectJournal::nativeAnswer(StringRef Bytes) {
+  S.TokenInjection().native().setAnswer(Bytes);
+}
+
+uint64_t EffectJournal::nativeHandle(const APValue &Reflection,
+                                     bool ForNextCall) {
+  return S.TokenInjection().native().handleFor(Reflection, ForNextCall);
+}
+
+bool EffectJournal::nativeReflection(uint64_t Handle, APValue &Reflection) {
+  return S.TokenInjection().native().reflectionFor(Handle, Reflection);
+}
+
+bool EffectJournal::nativeLookup(const APValue &Scope, StringRef Name,
+                                 APValue &Result, std::string &Error) {
+  return S.TokenInjection().native().lookup(Scope, Name, Result, Error);
+}
+
+void EffectJournal::nativeDependsOn(StringRef Path) {
+  S.TokenInjection().native().dependsOn(Path);
+}
+
 const Module *EffectJournal::findImportedModule(StringRef Name) {
   if (Module *Cur = S.Context.getCurrentNamedModule();
       Cur && Cur->getFullModuleName() == Name)

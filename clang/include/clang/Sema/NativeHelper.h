@@ -64,8 +64,11 @@ public:
   /// Loads \p Path in the helper; its handle, or false with \p F.
   bool load(llvm::StringRef Path, uint32_t &Handle, Failure &F);
   /// Calls the entry of the library \p Handle; false with \p F.
+  /// Answers a query of native code during a call (std::meta::native): the
+  /// status and the answer.
+  using AskFn = std::function<int(llvm::StringRef Query, std::string &Answer)>;
   bool call(uint32_t Handle, llvm::StringRef In, int &Status, std::string &Out,
-            Failure &F);
+            Failure &F, const AskFn &Ask = AskFn());
 
 private:
   struct Process;

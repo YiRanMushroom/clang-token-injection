@@ -340,7 +340,7 @@ bool NativeHelper::load(llvm::StringRef Path, uint32_t &Handle, Failure &F) {
 }
 
 bool NativeHelper::call(uint32_t Handle, llvm::StringRef In, int &Status,
-                        std::string &Out, Failure &F) {
+                        std::string &Out, Failure &F, const AskFn &Ask) {
   std::string Payload;
   nh::putU32(Payload, Handle);
   Payload += In.str();
@@ -353,6 +353,27 @@ bool NativeHelper::call(uint32_t Handle, llvm::StringRef In, int &Status,
     if (F.Kind == Failure::Other)
       F.Kind = Failure::Crashed;
     return false;
+  }
+  // Queries of the native code, answered until the result comes.
+  while (K == nh::Ask) {
+    std::string Answer;
+    int AskStatus = 1;
+    if (Ask)
+      AskStatus = Ask(Reply, Answer);
+    else
+      Answer = "std::meta::native: the compiler answers no query here";
+    std::string A;
+    nh::putU32(A, uint32_t(AskStatus));
+    A += Answer;
+    if (!P) {
+      F.Kind = Failure::Crashed;
+      return false;
+    }
+    if (!request(nh::Answer, A, Library, K, Reply, F)) {
+      if (F.Kind == Failure::Other)
+        F.Kind = Failure::Crashed;
+      return false;
+    }
   }
   if (K != nh::Result || Reply.size() < 4) {
     F.Kind = Failure::Other;
