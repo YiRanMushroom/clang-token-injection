@@ -437,23 +437,6 @@ struct __native_translation<_Tp> {
   using type = typename translate_wire<_Tp>::type;
 };
 
-/// Native side: the type for _Tp, which the program translated to _Up
-/// (_Up == _Tp: it did not). A translation visible here (from a native
-/// module file) must agree with the program's.
-template <class _Tp, class _Up> consteval auto __native_param_f() {
-  if constexpr (!is_same_v<_Tp, _Up>) {
-    if constexpr (__wire_translated<_Tp>)
-      static_assert(is_same_v<typename translate_wire<_Tp>::type, _Up>,
-                    "two different std::meta::translate_wire<T> for the same "
-                    "T: the program and a native module file disagree");
-    return type_identity<_Up>{};
-  } else {
-    return type_identity<typename __native_translation<_Tp>::type>{};
-  }
-}
-template <class _Tp, class _Up>
-using __native_param_t = typename decltype(__native_param_f<_Tp, _Up>())::type;
-
 // Whether _Tp is a specialization of the class template std::NAME (inline
 // and implementation namespaces such as std::__cxx11 skipped).
 template <class _Tp> consteval bool __wire_is_std(string_view __name) {

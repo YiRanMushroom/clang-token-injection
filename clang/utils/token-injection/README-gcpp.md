@@ -124,6 +124,11 @@ options that `target_native_libraries` passes as `@<build>/native_code/t.rsp` (c
 from `compile_commands.json` too). A change in the native project recompiles the targets that
 use it.
 
+Native calls run in a separate process, `clang-native-helper` next to the compiler
+(`-fnative-calls=isolated`, the default, for the compiler and clangd alike): native code that
+crashes ends that process, not the compiler. `-fnative-calls=in-process` runs them in the
+compiler itself; `-fnative-calls=none` runs none.
+
 The compiler and clangd load a copy of each native library, made in the native cache
 (`%LOCALAPPDATA%\gtl-native\load` on Windows, `~/.cache/gtl-native/load` elsewhere) and named
 by the hash of its content: the build can rewrite the libraries while clangd runs, and a

@@ -95,10 +95,9 @@ public:
   /// and the toolchain (-fnative-program-arg=): the native code gets them
   /// only when it is built for the program's target.
   std::vector<std::string> NativeProgramArgs;
-  /// How native calls are run (-fnative-calls=): "in-process" (the
-  /// default), "isolated" (in a separate process; tools such as clangd) or
-  /// "none".
-  std::string NativeCalls = "in-process";
+  /// How native calls are run (-fnative-calls=): "isolated" (the default:
+  /// in a separate process, clang-native-helper), "in-process" or "none".
+  std::string NativeCalls = "isolated";
   /// -fnative-helper-optional (clangd's default mode): "isolated" without
   /// the helper runs no call, as "none", instead of an error.
   bool NativeHelperOptional = false;

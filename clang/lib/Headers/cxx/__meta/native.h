@@ -61,24 +61,21 @@ constexpr bool __wire_translated_v = __wire_translated<_Tp>;
 consteval void __native_check_type(info __t, const char *__tag,
                                    string_view __what, bool __result,
                                    bool __needs_from) {
-  if (is_reference_type(__t))
-    consteval_error_str(__tag, ::std::string(__what) + " '" +
-                                   ::std::string(display_string_of(__t)) +
-                                   "' is a reference; every parameter is "
-                                   "passed by value and the result is "
-                                   "returned by value");
-  info __u = remove_cv(__t);
-  // A pointer crosses only as an argument, through translate_wire (4.2): the
-  // native code has the translated type, never the pointer.
-  if (is_pointer_type(__u)) {
+  // A reference or a pointer crosses only as an argument, through
+  // translate_wire (4.2): its value is sent, and the native code has the
+  // translated type, never the reference or the pointer.
+  bool __ref = is_reference_type(__t);
+  info __u = __ref ? __t : remove_cv(__t);
+  if (__ref || is_pointer_type(__u)) {
     ::std::string __head = ::std::string(__what) + " '" +
                            ::std::string(display_string_of(__t)) +
-                           "' is a pointer: ";
+                           (__ref ? "' is a reference: " : "' is a pointer: ");
     if (__result)
-      consteval_error_str(__tag, __head + "a pointer cannot be returned");
+      consteval_error_str(__tag, __head + (__ref ? "a reference" : "a pointer") +
+                                     " cannot be returned");
     if (__needs_from)
       consteval_error_str(__tag, __head + "the native function has the type "
-                                          "the program's pointer is read as "
+                                          "the program's argument is read as "
                                           "(std::meta::translate_wire<" +
                                           ::std::string(display_string_of(__u)) +
                                           ">::type)");
@@ -382,9 +379,11 @@ consteval native_consteval_implementation!(...) =
 // What leaves wire<T>::to and wire<T>::from on the compiler's side: a
 // bad_wire that names the type.
 template <class _Tp> consteval wire_data __native_to(const _Tp &__v) {
-  static_assert(!is_pointer_v<_Tp> || __wire_translated<_Tp>,
-                "native_consteval: a pointer crosses only through "
-                "std::meta::translate_wire, which is not defined for it");
+  static_assert((!is_pointer_v<_Tp> && !is_reference_v<_Tp>) ||
+                    __wire_translated<_Tp>,
+                "native_consteval: a pointer or a reference crosses only "
+                "through std::meta::translate_wire, which is not defined for "
+                "it");
   static_assert(__wire_sendable<_Tp>,
                 "native_consteval: a type of the function does not cross "
                 "(std::meta::wire is not defined for it)");
@@ -464,11 +463,16 @@ template <class _Rp, class... _Pp>
 consteval _Rp __native_call_impl(::std::string __tv, _Pp... __a);
 template <class _Rp, class... _Pp>
 consteval _Rp __native_call(::std::string __tv, _Pp... __a) {
-  // A pointer is never returned (4.2): one error, and no native call.
-  if constexpr (is_pointer_v<_Rp>) {
-    static_assert(!is_pointer_v<_Rp>,
-                  "native_consteval: a pointer cannot be returned");
-    return nullptr;
+  // A pointer or a reference is never returned (4.2): one error, and no
+  // native call.
+  if constexpr (is_pointer_v<_Rp> || is_reference_v<_Rp>) {
+    static_assert(!is_pointer_v<_Rp> && !is_reference_v<_Rp>,
+                  "native_consteval: a pointer or a reference cannot be "
+                  "returned");
+    if constexpr (is_pointer_v<_Rp>)
+      return nullptr;
+    else
+      return *static_cast<remove_reference_t<_Rp> *>(nullptr);
   } else {
     return __native_call_impl<_Rp>(static_cast<::std::string &&>(__tv),
                                    __a...);
