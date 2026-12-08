@@ -20,6 +20,7 @@
 #include "llvm/Support/DynamicLibrary.h"
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -27,6 +28,7 @@
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#include <process.h>
 #include <windows.h>
 #else
 #include <chrono>
@@ -102,6 +104,112 @@ void watchParent(const char *Arg) {
   }).detach();
 #endif
 }
+std::vector<Lib> Libs;
+
+/// Serves requests until 'Q' or the end of input (true: 'Q'), or, with
+/// \p Answer, until the answer 'V' to a query (true: one came).
+bool serve(std::string *Answer, int *AnswerStatus) {
+  char Kind;
+  std::string In;
+  while (readMessage(readAll, Kind, In)) {
+    if (Kind == Quit)
+      std::exit(0);
+    if (Kind == clang::native_helper::Answer) {
+      if (!Answer)
+        return false;
+      *AnswerStatus = int(getU32(In, 0));
+      *Answer = In.size() > 4 ? In.substr(4) : std::string();
+      return true;
+    }
+    if (Kind == Load) {
+      std::string Err;
+      llvm::sys::DynamicLibrary DL =
+          llvm::sys::DynamicLibrary::getPermanentLibrary(In.c_str(), &Err);
+      if (!DL.isValid()) {
+        if (!writeAll(frame(Error, Err)))
+          return false;
+        continue;
+      }
+      Lib L;
+      L.Call = reinterpret_cast<EntryFn>(
+          DL.getAddressOfSymbol("__tin_native_entry"));
+      L.Free =
+          reinterpret_cast<FreeFn>(DL.getAddressOfSymbol("__tin_native_free"));
+      std::string Out;
+      putU32(Out, uint32_t(Libs.size()));
+      Libs.push_back(L);
+      if (!writeAll(frame(Loaded, Out)))
+        return false;
+      continue;
+    }
+    if (Kind == Call && In.size() >= 4) {
+      uint32_t H = getU32(In, 0);
+      std::string Out;
+      if (H >= Libs.size() || !Libs[H].Call || !Libs[H].Free) {
+        if (!writeAll(frame(Error, "no native entry in that library")))
+          return false;
+        continue;
+      }
+      char *Buf = nullptr;
+      unsigned long long N = 0;
+      std::string Arg = In.substr(4);
+      int Status = Libs[H].Call(Arg.data(), Arg.size(), &Buf, &N);
+      putU32(Out, uint32_t(Status));
+      if (Buf) {
+        Out.append(Buf, size_t(N));
+        Libs[H].Free(Buf);
+      }
+      fflush(stdout);
+      if (!writeAll(frame(Result, Out)))
+        return false;
+      continue;
+    }
+    if (!writeAll(frame(Error, "malformed request")))
+      return false;
+  }
+  return false;
+}
+
+/// std::meta::native (4.4): a query of native code goes to the compiler,
+/// which answers it ('A', then 'V').
+int hostQuery(const char *Q, unsigned long long N, char **Out,
+              unsigned long long *OutN) {
+  std::string Answer;
+  int Status = 1;
+  fflush(stdout);
+  if (!writeAll(frame(clang::native_helper::Ask, std::string(Q, N))) ||
+      !serve(&Answer, &Status))
+    std::exit(1);
+  char *Buf = static_cast<char *>(std::malloc(Answer.size() + 1));
+  if (!Buf)
+    return 1;
+  std::memcpy(Buf, Answer.data(), Answer.size());
+  *Out = Buf;
+  *OutN = Answer.size();
+  return Status;
+}
+void hostFree(char *P) { std::free(P); }
+using HostFn = int (*)(const char *, unsigned long long, char **,
+                       unsigned long long *);
+using HostFreeFn = void (*)(char *);
+void getHost(HostFn *F, HostFreeFn *Free) {
+  *F = hostQuery;
+  *Free = hostFree;
+}
+
+/// GCPP_NATIVE_HOST: "<process id>:<address of getHost>" (native_query.h).
+void setHostVariable() {
+  char Buf[64];
+#ifdef _WIN32
+  snprintf(Buf, sizeof Buf, "%d:%llx", _getpid(),
+           (unsigned long long)(uintptr_t)&getHost);
+  _putenv_s("GCPP_NATIVE_HOST", Buf);
+#else
+  snprintf(Buf, sizeof Buf, "%d:%llx", int(getpid()),
+           (unsigned long long)(uintptr_t)&getHost);
+  setenv("GCPP_NATIVE_HOST", Buf, 1);
+#endif
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -121,56 +229,7 @@ int main(int argc, char **argv) {
   ProtoOut = dup(1);
   dup2(2, 1);
 #endif
-  std::vector<Lib> Libs;
-  char Kind;
-  std::string In;
-  while (readMessage(readAll, Kind, In)) {
-    if (Kind == Quit)
-      return 0;
-    if (Kind == Load) {
-      std::string Err;
-      llvm::sys::DynamicLibrary DL =
-          llvm::sys::DynamicLibrary::getPermanentLibrary(In.c_str(), &Err);
-      if (!DL.isValid()) {
-        if (!writeAll(frame(Error, Err)))
-          return 1;
-        continue;
-      }
-      Lib L;
-      L.Call = reinterpret_cast<EntryFn>(
-          DL.getAddressOfSymbol("__tin_native_entry"));
-      L.Free =
-          reinterpret_cast<FreeFn>(DL.getAddressOfSymbol("__tin_native_free"));
-      std::string Out;
-      putU32(Out, uint32_t(Libs.size()));
-      Libs.push_back(L);
-      if (!writeAll(frame(Loaded, Out)))
-        return 1;
-      continue;
-    }
-    if (Kind == Call && In.size() >= 4) {
-      uint32_t H = getU32(In, 0);
-      std::string Out;
-      if (H >= Libs.size() || !Libs[H].Call || !Libs[H].Free) {
-        if (!writeAll(frame(Error, "no native entry in that library")))
-          return 1;
-        continue;
-      }
-      char *Buf = nullptr;
-      unsigned long long N = 0;
-      int Status = Libs[H].Call(In.data() + 4, In.size() - 4, &Buf, &N);
-      putU32(Out, uint32_t(Status));
-      if (Buf) {
-        Out.append(Buf, size_t(N));
-        Libs[H].Free(Buf);
-      }
-      fflush(stdout);
-      if (!writeAll(frame(Result, Out)))
-        return 1;
-      continue;
-    }
-    if (!writeAll(frame(Error, "malformed request")))
-      return 1;
-  }
+  setHostVariable();
+  serve(nullptr, nullptr);
   return 0;
 }

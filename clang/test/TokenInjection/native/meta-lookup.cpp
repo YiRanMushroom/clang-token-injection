@@ -1,0 +1,57 @@
+// recon/spec/behavior.md 4.4: lookup, depends_on, error_in_file and
+// error_at(info) in std::meta.
+
+// REQUIRES: cxx-stdlib
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection \
+// RUN:   -fsyntax-only -Xclang -verify -MD -MF main.d main.cpp
+// RUN: FileCheck %s --check-prefix=DEP < main.d
+// DEP: schema.db
+// DEP: data{{[/\]}}extra.txt
+
+//--- schema.db
+table row {
+  id int
+  name strng
+}
+//--- data/extra.txt
+x
+//--- main.cpp
+#include <meta>
+#include <vector>
+
+namespace app {
+struct Config {};
+namespace inner { int value; }
+consteval {
+  static_assert(std::meta::lookup(^^app, "Config") == ^^Config);
+  static_assert(std::meta::lookup(^^inner, "Config") == ^^Config); // enclosing
+}
+} // namespace app
+
+static_assert(std::meta::lookup(^^::, "Nope") == std::meta::info{});
+static_assert(std::meta::lookup(^^::, "app::inner::value") == ^^app::inner::value);
+static_assert(std::meta::lookup(^^::, "::app::Config") == ^^app::Config);
+static_assert(std::meta::lookup(^^::, "std::vector") == ^^std::vector);
+static_assert(std::meta::lookup(^^::, "app::Nope") == std::meta::info{});
+
+void f(int);
+void f(double);
+consteval bool overloaded() {
+  try { (void)std::meta::lookup(^^::, "f"); } catch (std::meta::exception &) { return true; }
+  return false;
+}
+static_assert(overloaded());
+
+consteval {
+  std::meta::depends_on("schema.db");
+  std::meta::depends_on("data/extra.txt");
+}
+
+consteval {
+  std::meta::error_in_file("schema.db", 3, 8, "unknown type 'strng'");
+}
+// expected-error@schema.db:3 {{unknown type 'strng'}}
+
+struct Bad {}; // expected-error {{Bad is bad}}
+consteval { std::meta::error_at(^^Bad, "Bad is bad"); }

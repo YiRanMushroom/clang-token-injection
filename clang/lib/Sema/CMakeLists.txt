@@ -94,6 +94,7 @@ add_clang_library(clangSema
   SemaMSP430.cpp
   SemaModule.cpp
   SemaNative.cpp
+  SemaNativeQuery.cpp
   SemaNVPTX.cpp
   SemaObjC.cpp
   SemaObjCProperty.cpp
