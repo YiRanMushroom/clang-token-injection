@@ -1,7 +1,7 @@
 // Converted from gcc/testsuite/g++.dg/decorators/member-template-neg.C by dg2lit.py
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// Decorators on members of class templates: a decorator must return std::meta::decorator_result, and add_members applies to a class definition, not to a member (also before the template-head of a member template); a decorator on a member runs per instantiation and its on_finalize may inject into a namespace
+// Decorators on members of class templates: a decorator must return std::meta::decorator_result, and add_members applies to a class definition, not to a member (also before the template-head of a member template, on each of its specializations); a decorator on a member runs per instantiation and its on_finalize may inject into a namespace
 
 #include <meta>
 
@@ -23,3 +23,5 @@ template <class T> struct A {
 };
 A<int> a;
 int use_injected_global = injected_global;
+// Spec 12.5: the decorators of a member template run on its specializations.
+void use_h() { a.h(1); }

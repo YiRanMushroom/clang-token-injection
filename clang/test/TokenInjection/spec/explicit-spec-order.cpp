@@ -1,4 +1,4 @@
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -verify %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fdecorators -fcxx-exceptions -fsyntax-only -verify %s
 
 // Spec 12.5: an explicit specialization must come before the first use that
 // would have instantiated it implicitly; after such a use it is an error.
@@ -42,3 +42,27 @@ template <> template <class U> struct F<long>::MT { };
 // An explicit specialization of one specialization does not count as a use.
 template <> template <> struct F<short>::MT<int> { };
 template <> template <class U> struct F<short>::MT { };
+
+// Members run their decorators when the class is instantiated (12.4); a member
+// template runs them on each of its specializations when that is formed, also
+// those written before its template-head.
+consteval decorator_result boom(info) { throw 1; }
+template <class T> struct G {
+  @boom static int s;                         // expected-error {{the call of the decorator is not a constant expression}} expected-note@49 {{uncaught exception}} expected-note {{in call to}}
+  @boom template <class U> struct MT { };     // expected-error {{the call of the decorator is not a constant expression}} expected-note@49 {{uncaught exception}} expected-note {{in call to}}
+  @boom template <class U> static int ft(U) { return 0; }
+};
+G<char> g;                                    // expected-note {{in instantiation of template class}}
+template <class T> struct H { @boom template <class U> struct MT { }; @boom template <class U> static int ft(U) { return 0; } };
+H<char> h;                                    // OK: no specialization of MT or ft formed yet
+template <> template <class U> struct H<char>::MT { };       // OK: boom never runs for H<char>::MT
+template <> template <class U> int H<char>::ft(U) { return 1; }
+H<char>::MT<int> hm;
+int hf = H<char>::ft(0);
+G<char>::MT<int> gm;                          // expected-note {{in instantiation of template class}}
+
+consteval decorator_result count(info r) {
+  return add_members(^^{ static constexpr bool counted = true; });
+}
+template <class T> struct K { @count template <class U> struct MT { }; };
+static_assert(K<int>::MT<long>::counted);
