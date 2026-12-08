@@ -337,6 +337,35 @@ class ModuleConstructorTag {
 /// Describes a module or submodule.
 ///
 /// Aligned to 8 bytes to allow for llvm::PointerIntPair<Module *, 3>.
+/// The versions words of a module declaration or import
+/// (recon/spec/behavior.md 4.5): `native`, `target`, both, or neither (which
+/// means target).
+struct ModuleVersionWords {
+  bool Native = false;
+  bool Target = false;
+
+  bool any() const { return Native || Target; }
+  bool hasNative() const { return Native; }
+  bool hasTarget() const { return Target || !Native; }
+  /// Whether a unit with these words is compiled in the native build
+  /// (\p NativeBuild) or in the program's build.
+  bool isInBuild(bool NativeBuild) const {
+    return NativeBuild ? hasNative() : hasTarget();
+  }
+  /// Whether every version these words name is one of \p Other's.
+  bool isSubsetOf(ModuleVersionWords Other) const {
+    return (!hasNative() || Other.hasNative()) &&
+           (!hasTarget() || Other.hasTarget());
+  }
+  bool operator==(const ModuleVersionWords &O) const {
+    return hasNative() == O.hasNative() && hasTarget() == O.hasTarget();
+  }
+  /// 0: target, 1: native, 2: native and target (for %select in diagnostics).
+  unsigned getSelectIndex() const {
+    return hasNative() ? (hasTarget() ? 2 : 1) : 0;
+  }
+};
+
 class alignas(8) Module {
 public:
   /// The name of this module.
@@ -641,6 +670,21 @@ public:
   LLVM_PREFERRED_TYPE(bool)
   unsigned NamedModuleHasInit : 1;
 
+  /// The version words of a C++20 named module's declaration
+  /// (recon/spec/behavior.md 4.5): `native` and `target`. Neither means
+  /// target only.
+  LLVM_PREFERRED_TYPE(bool)
+  unsigned NativeWord : 1;
+  LLVM_PREFERRED_TYPE(bool)
+  unsigned TargetWord : 1;
+
+  /// Whether this is the native version of the module: it was compiled in
+  /// the native build (recon/spec/behavior.md 4.5). A translation unit can
+  /// import both versions of a module; they are two modules of one name,
+  /// told apart by this bit (ModuleMap::findModuleVersion).
+  LLVM_PREFERRED_TYPE(bool)
+  unsigned BuiltNative : 1;
+
   /// Describes the visibility of the various names within a
   /// particular module.
   enum NameVisibilityKind {
@@ -903,6 +947,20 @@ public:
   }
 
   bool isNamedModuleInterfaceHasInit() const { return NamedModuleHasInit; }
+
+  /// The versions this named module has (recon/spec/behavior.md 4.5).
+  ModuleVersionWords getVersionWords() const {
+    return {static_cast<bool>(NativeWord), static_cast<bool>(TargetWord)};
+  }
+  void setVersionWords(ModuleVersionWords W) {
+    NativeWord = W.Native;
+    TargetWord = W.Target;
+  }
+  /// Whether this module has the version compiled in the native build
+  /// (\p NativeBuild) or in the program's build.
+  bool isInBuild(bool NativeBuild) const {
+    return getVersionWords().isInBuild(NativeBuild);
+  }
 
   /// Get the primary module interface name from a partition.
   StringRef getPrimaryModuleInterfaceName() const {

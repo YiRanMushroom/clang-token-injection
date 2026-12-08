@@ -3545,6 +3545,7 @@ ASTReader::ReadControlBlock(ModuleFile &F,
 
       bool IsImportingStdCXXModule = Record[Idx++];
       bool IsCXX20ModuleOrPrebuiltHeaderUnit = Record[Idx++];
+      bool ImportedNative = Record[Idx++];
 
       off_t StoredSize = 0;
       time_t StoredModTime = 0;
@@ -3560,11 +3561,24 @@ ASTReader::ReadControlBlock(ModuleFile &F,
       // explicit name to file mappings. Also, we will still verify the
       // size/signature making sure it is essentially the same file but
       // perhaps in a different location.
-      if (ImportedKind == MK_PrebuiltModule || ImportedKind == MK_ExplicitModule)
+      // The version of a module that this build does not compile
+      // (recon/spec/behavior.md 4.5) has files of its own.
+      bool OtherVersion = IsImportingStdCXXModule &&
+                          ImportedNative != PP.getLangOpts().GcppNativeBuild;
+      bool Diagnosed = false;
+      if (OtherVersion) {
+        std::string File = PP.getModuleFileOfVersion(
+            ImportedName, ImportedNative, SourceLocation(), Diagnosed);
+        if (!File.empty())
+          ImportedFile = ModuleFileName::makeExplicit(std::move(File));
+      } else if (ImportedKind == MK_PrebuiltModule ||
+                 ImportedKind == MK_ExplicitModule)
         ImportedFile = PP.getHeaderSearchInfo().getPrebuiltModuleFileName(
             ImportedName, /*FileMapOnly*/ !IsImportingStdCXXModule);
 
       if (IsCXX20ModuleOrPrebuiltHeaderUnit && ImportedFile.empty()) {
+        if (Diagnosed)
+          return Missing;
         Diag(diag::err_failed_to_find_module_file) << ImportedName;
         return Missing;
       }
@@ -4753,15 +4767,18 @@ void ASTReader::ReadModuleOffsetMap(ModuleFile &F) const {
     // start fixing this with prebuilt, explicit and implicit modules and see
     // how it goes...
     using namespace llvm::support;
-    ModuleKind Kind = static_cast<ModuleKind>(
-        endian::readNext<uint8_t, llvm::endianness::little>(Data));
+    uint8_t KindByte =
+        endian::readNext<uint8_t, llvm::endianness::little>(Data);
+    // The high bit: the native version (recon/spec/behavior.md 4.5).
+    bool Native = KindByte & 0x80;
+    ModuleKind Kind = static_cast<ModuleKind>(KindByte & 0x7f);
     uint16_t Len = endian::readNext<uint16_t, llvm::endianness::little>(Data);
     StringRef Name = StringRef((const char*)Data, Len);
     Data += Len;
     ModuleFile *OM =
         (Kind == MK_PrebuiltModule || Kind == MK_ExplicitModule ||
                  Kind == MK_ImplicitModule
-             ? ModuleMgr.lookupByModuleName(Name)
+             ? ModuleMgr.lookupByModuleName(Name, Native)
              : ModuleMgr.lookupByFileName(ModuleFileName::makeExplicit(Name)));
     if (!OM)
       OM = ModuleMgr.lookupByFileName(ModuleFileName::makeInMemory(Name));
@@ -6357,6 +6374,7 @@ bool ASTReader::readASTFileControlBlock(
 
       ++Idx; // Standard C++ module
       bool IsCXX20ModuleOrPrebuiltHeaderUnit = Record[Idx++];
+      ++Idx; // Native version
 
       // For C++20 Modules (including explicitly mapped header units),
       // we don't record the path to imported modules in the BMI files.
@@ -6569,6 +6587,9 @@ Module *ASTReader::getSubmodule(uint32_t GlobalID) {
       bool ConfigMacrosExhaustive = Record[Idx++];
       bool ModuleMapIsPrivate = Record[Idx++];
       bool NamedModuleHasInit = Record[Idx++];
+      bool NativeWord = Record[Idx++];
+      bool TargetWord = Record[Idx++];
+      bool BuiltNative = Record[Idx++];
 
       Module *ParentModule = nullptr;
       if (Parent) {
@@ -6577,8 +6598,19 @@ Module *ASTReader::getSubmodule(uint32_t GlobalID) {
           return nullptr;
       }
 
-      CurrentModule = std::invoke(CreateModule, &ModMap, Name, ParentModule,
-                                  IsFramework, IsExplicit);
+      {
+        // The version of a module that this build does not compile is kept
+        // apart from this build's version of the same name
+        // (recon/spec/behavior.md 4.5).
+        bool Named = Kind == Module::ModuleInterfaceUnit ||
+                     Kind == Module::ModulePartitionInterface ||
+                     Kind == Module::ModulePartitionImplementation;
+        ModuleMap::OtherVersionScope Other(
+            ModMap, Named && !ParentModule &&
+                        BuiltNative != PP.getLangOpts().GcppNativeBuild);
+        CurrentModule = std::invoke(CreateModule, &ModMap, Name, ParentModule,
+                                    IsFramework, IsExplicit);
+      }
 
       if (!ParentModule) {
         if ([[maybe_unused]] const ModuleFileKey *CurFileKey =
@@ -6629,6 +6661,11 @@ Module *ASTReader::getSubmodule(uint32_t GlobalID) {
       CurrentModule->ConfigMacrosExhaustive = ConfigMacrosExhaustive;
       CurrentModule->ModuleMapIsPrivate = ModuleMapIsPrivate;
       CurrentModule->NamedModuleHasInit = NamedModuleHasInit;
+      CurrentModule->NativeWord = NativeWord;
+      CurrentModule->TargetWord = TargetWord;
+      CurrentModule->BuiltNative = BuiltNative;
+      if (!ParentModule)
+        F.BuiltNative = BuiltNative;
 
       if (!ParentModule && !F.BaseDirectory.empty()) {
         if (auto Dir = FileMgr.getOptionalDirectoryRef(F.BaseDirectory))

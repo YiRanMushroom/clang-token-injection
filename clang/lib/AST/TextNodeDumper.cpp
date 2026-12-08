@@ -2701,6 +2701,8 @@ void TextNodeDumper::VisitCapturedDecl(const CapturedDecl *D) {
 
 void TextNodeDumper::VisitImportDecl(const ImportDecl *D) {
   OS << ' ' << D->getImportedModule()->getFullModuleName();
+  if (D->isNativeImport())
+    OS << " native";
 
   for (Decl *InitD :
        D->getASTContext().getModuleInitializers(D->getImportedModule()))

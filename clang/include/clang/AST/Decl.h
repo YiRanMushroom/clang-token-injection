@@ -5289,6 +5289,10 @@ class ImportDecl final : public Decl,
   /// end of the import declaration.
   llvm::PointerIntPair<ImportDecl *, 1, bool> NextLocalImportAndComplete;
 
+  /// Whether the import was written `native import` (recon/spec/behavior.md
+  /// 4.5): it imports the native version of the module.
+  bool NativeImport = false;
+
   ImportDecl(DeclContext *DC, SourceLocation StartLoc, Module *Imported,
              ArrayRef<SourceLocation> IdentifierLocs);
 
@@ -5329,6 +5333,11 @@ public:
 
   /// Retrieve the module that was imported by the import declaration.
   Module *getImportedModule() const { return ImportedModule; }
+
+  /// Whether this is a `native import` (also `export native import`): it
+  /// imports, or re-exports, the native version of the module.
+  bool isNativeImport() const { return NativeImport; }
+  void setNativeImport(bool V = true) { NativeImport = V; }
 
   /// Retrieves the locations of each of the identifiers that make up
   /// the complete module name in the import declaration.

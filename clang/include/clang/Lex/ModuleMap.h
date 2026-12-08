@@ -96,8 +96,14 @@ class ModuleMap {
   /// (Relationship is set up if/when we create an enclosing module.)
   llvm::SmallVector<Module *, 8> PendingSubmodules;
 
-  /// The top-level modules that are known.
+  /// The top-level modules that are known. The version of a module that
+  /// this build does not compile (recon/spec/behavior.md 4.5) is under
+  /// getOtherVersionKey of its name.
   llvm::StringMap<Module *> Modules;
+
+  /// While set, top-level modules are found and created under the key of
+  /// the other version (OtherVersionScope).
+  bool InOtherVersion = false;
 
   /// Module loading cache that includes submodules, indexed by IdentifierInfo.
   /// nullptr is stored for modules that are known to fail to load.
@@ -520,6 +526,30 @@ public:
   ///
   /// \returns The named module, if loaded; otherwise, returns null.
   Module *findModule(StringRef Name) const;
+
+  /// Native modules (recon/spec/behavior.md 4.5): the native version
+  /// (\p Native) or the target version of the named module \p Name, if
+  /// loaded. This build's version is the one findModule finds.
+  Module *findModuleVersion(StringRef Name, bool Native) const;
+
+  /// The key in Modules of the version of \p Name that this build does not
+  /// compile.
+  std::string getOtherVersionKey(StringRef Name) const;
+
+  /// Within its lifetime, top-level modules are found and created as the
+  /// version that this build does not compile (when \p Active): the module
+  /// reader uses it for modules of a module file of that version.
+  class OtherVersionScope {
+    ModuleMap &Map;
+    bool Saved;
+
+  public:
+    OtherVersionScope(ModuleMap &Map, bool Active)
+        : Map(Map), Saved(Map.InOtherVersion) {
+      Map.InOtherVersion = Active;
+    }
+    ~OtherVersionScope() { Map.InOtherVersion = Saved; }
+  };
 
   Module *findOrLoadModule(StringRef Name);
 

@@ -549,5 +549,32 @@ def err_ti_decorator_macro_expansion : Error<
   "the expansion of a decorator macro may contain only decorators and "
   "attributes">;
 
+// Native modules (recon/spec/behavior.md 4.5). %select index: 0 target,
+// 1 native, 2 native and target.
+def err_ti_version_word_twice : Error<"%0 is written twice">;
+def err_ti_no_module_file_of_version : Error<
+  "no module file of the %select{target|native}1 version of module '%0'">;
+def err_ti_module_file_not_of_version : Error<
+  "module file '%2' does not have the %select{target|native}1 version of "
+  "module '%0'">;
+def err_ti_module_version_missing : Error<
+  "module '%0' has no %select{target|native}1 version; it has only the "
+  "%select{native|target}1 version">;
+def err_ti_unit_version_not_in_module : Error<
+  "this unit of module '%0' is in the "
+  "%select{target version|native version|native and target versions}1, but "
+  "module '%0' has %select{only the target version|only the native version|"
+  "both versions}2">;
+def err_ti_partition_version_not_in_module : Error<
+  "partition '%0' is in the "
+  "%select{target version|native version|native and target versions}1, but "
+  "module '%2' has %select{only the target version|only the native version|"
+  "both versions}3">;
+def err_ti_global_module_fragment_version_words : Error<
+  "the global module fragment is introduced for the "
+  "%select{target version|native version|native and target versions}0, but "
+  "the module declaration names the "
+  "%select{target version|native version|native and target versions}1">;
+
 } // end of CategoryName
 } // end of Component

@@ -4312,6 +4312,17 @@ def fdump_lang_class_final : Flag<["-"], "fdump-lang-class-final">,
   Group<f_Group>,
   HelpText<"Write the final definitions of the classes that metaprogramming "
            "changed to <output>.class-final">;
+def fnative_import_file_EQ : Joined<["-"], "fnative-import-file=">,
+  Visibility<[CC1Option]>, MetaVarName<"<name>=<file>">,
+  HelpText<"The module file of the native version of module <name>, for "
+           "'native import'">;
+def fgcpp_native_build : Flag<["-"], "fgcpp-native-build">,
+  Visibility<[CC1Option]>,
+  HelpText<"Compile the native version of the program's modules: units "
+           "declared native are compiled, the others are empty, "
+           "__GCPP_NATIVE__ is defined">,
+  MarshallingInfoFlag<LangOpts<"GcppNativeBuild">>,
+  ShouldParseIf<cplusplus.KeyPath>;
 def fti_test_hooks : Flag<["-"], "fti-test-hooks">,
   Visibility<[CC1Option]>,
   HelpText<"Enable test-only token injection hooks (implies -ftoken-injection)">,

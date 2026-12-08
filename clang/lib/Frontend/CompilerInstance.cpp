@@ -15,6 +15,7 @@
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticFrontend.h"
 #include "clang/Basic/DiagnosticOptions.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/FileManager.h"
 #include "clang/Basic/LangStandard.h"
 #include "clang/Basic/SourceManager.h"
@@ -2010,6 +2011,16 @@ bool CompilerInstance::loadModuleFile(
   }
 }
 
+bool CompilerInstance::readModuleFile(SourceLocation ImportLoc,
+                                      StringRef FileName) {
+  if (!getASTReader())
+    createASTReader();
+  return getASTReader()->ReadAST(ModuleFileName::makeExplicit(FileName),
+                                 serialization::MK_PrebuiltModule, ImportLoc,
+                                 /*ClientLoadCapabilities=*/0) ==
+         ASTReader::Success;
+}
+
 namespace {
 enum ModuleSource {
   MS_ModuleNotFound,
@@ -2135,6 +2146,20 @@ ModuleLoadResult CompilerInstance::findOrCompileModuleAndReadAST(
         *M->getASTFileKey() ==
             getASTReader()->getModuleManager().makeKey(ModuleFilename))
       return M;
+
+    // The file has the other version of the module (recon/spec/behavior.md
+    // 4.5): the native version in the program's build, or the reverse.
+    bool NativeBuild = getLangOpts().GcppNativeBuild;
+    if (Module *Other = PP->getHeaderSearchInfo().getModuleMap()
+                            .findModuleVersion(ModuleName, !NativeBuild);
+        Other && Other->getASTFileKey() &&
+        *Other->getASTFileKey() ==
+            getASTReader()->getModuleManager().makeKey(ModuleFilename)) {
+      getDiagnostics().Report(ModuleNameLoc,
+                              diag::err_ti_module_version_missing)
+          << ModuleName << NativeBuild;
+      return ModuleLoadResult();
+    }
 
     getDiagnostics().Report(ModuleNameLoc, diag::err_module_prebuilt)
         << ModuleName;

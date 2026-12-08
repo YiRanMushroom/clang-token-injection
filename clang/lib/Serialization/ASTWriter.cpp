@@ -1631,6 +1631,7 @@ void ASTWriter::WriteControlBlock(Preprocessor &PP, StringRef isysroot) {
     Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Fixed, 1)); // Standard C++ mod
     Abbrev->Add(
         BitCodeAbbrevOp(BitCodeAbbrevOp::Fixed, 1));       // C++20/prebuilt HU
+    Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Fixed, 1)); // Native version
     Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::VBR, 6)); // File size
     Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::VBR, 6)); // File timestamp
     Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::VBR, 6)); // File name raw kind
@@ -1666,6 +1667,9 @@ void ASTWriter::WriteControlBlock(Preprocessor &PP, StringRef isysroot) {
       bool IsCXX20ModuleOrPrebuiltHeaderUnit =
           M.StandardCXXModule || IsPrebuiltHeaderUnit;
       Record.push_back(IsCXX20ModuleOrPrebuiltHeaderUnit);
+      // Which version of the module (recon/spec/behavior.md 4.5): its file is
+      // found by name among the files of that version.
+      Record.push_back(M.BuiltNative);
 
       if (IsCXX20ModuleOrPrebuiltHeaderUnit) {
         Record.push_back(0);
@@ -3089,6 +3093,9 @@ void ASTWriter::WriteSubmodules(Module *WritingModule, ASTContext *Context) {
   Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Fixed, 1)); // ConfigMacrosExh...
   Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Fixed, 1)); // ModuleMapIsPriv...
   Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Fixed, 1)); // NamedModuleHasN...
+  Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Fixed, 1)); // NativeWord
+  Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Fixed, 1)); // TargetWord
+  Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Fixed, 1)); // BuiltNative
   Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Blob)); // Name
   unsigned DefinitionAbbrev = Stream.EmitAbbrev(std::move(Abbrev));
 
@@ -3224,7 +3231,10 @@ void ASTWriter::WriteSubmodules(Module *WritingModule, ASTContext *Context) {
                                          Mod->InferExportWildcard,
                                          Mod->ConfigMacrosExhaustive,
                                          Mod->ModuleMapIsPrivate,
-                                         Mod->NamedModuleHasInit};
+                                         Mod->NamedModuleHasInit,
+                                         Mod->NativeWord,
+                                         Mod->TargetWord,
+                                         Mod->BuiltNative};
       Stream.EmitRecordWithBlob(DefinitionAbbrev, Record, Mod->Name);
     }
 
@@ -6436,7 +6446,10 @@ ASTFileSignature ASTWriter::WriteASTCore(Sema *SemaPtr, StringRef isysroot,
         using namespace llvm::support;
 
         endian::Writer LE(Out, llvm::endianness::little);
-        LE.write<uint8_t>(static_cast<uint8_t>(M.Kind));
+        // The high bit: the module file is of the native version of its
+        // module (recon/spec/behavior.md 4.5), for the lookup by name.
+        LE.write<uint8_t>(static_cast<uint8_t>(M.Kind) |
+                          (M.BuiltNative ? 0x80 : 0));
         // FIXME: Storing a PCH's name (M.FileName) as a string does not handle
         // relocatable files. We probably should call
         // `PreparePathForOutput(M.FileName)` to properly support relocatable

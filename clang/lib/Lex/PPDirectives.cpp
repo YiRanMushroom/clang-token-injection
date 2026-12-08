@@ -4197,6 +4197,11 @@ void Preprocessor::HandleCXXImportDirective(Token ImportTok) {
   assert(getLangOpts().CPlusPlusModules && ImportTok.is(tok::kw_import));
   llvm::SaveAndRestore<bool> SaveImportingCXXModules(
       this->ImportingCXXNamedModules, true);
+  // `native import m;` imports the native version of m, `import m;` the
+  // target version (recon/spec/behavior.md 4.5). Only an import of the
+  // version this build compiles is a dependency of this build's scan.
+  bool NativeImport = LastVersionWord.is(tok::identifier);
+  bool ImportOfThisBuild = NativeImport == getLangOpts().GcppNativeBuild;
 
   Token Tok;
   if (LexHeaderName(Tok)) {
@@ -4233,7 +4238,7 @@ void Preprocessor::HandleCXXImportDirective(Token ImportTok) {
     std::string FlatName;
     bool IsValid =
         (IsPartition && ModuleDeclState.isNamedModule()) || !IsPartition;
-    if (Callbacks && IsValid) {
+    if (Callbacks && IsValid && ImportOfThisBuild) {
       if (IsPartition && ModuleDeclState.isNamedModule()) {
         FlatName += ModuleDeclState.getPrimaryName();
         FlatName += ":";
@@ -4336,6 +4341,9 @@ void Preprocessor::HandleCXXImportDirective(Token ImportTok) {
 void Preprocessor::HandleCXXModuleDirective(Token ModuleTok) {
   assert(getLangOpts().CPlusPlusModules && ModuleTok.is(tok::kw_module));
   SourceLocation StartLoc = ModuleTok.getLocation();
+  ModuleVersionWords Words;
+  if (LastVersionWord.is(tok::identifier))
+    Words = PendingVersionWords;
 
   Token Tok;
   SourceLocation UseLoc = ModuleTok.getLocation();
@@ -4425,6 +4433,23 @@ void Preprocessor::HandleCXXModuleDirective(Token ModuleTok) {
   if (CurPPLexer->getConditionalStackDepth() != 0) {
     Diag(StartLoc, diag::err_pp_cond_span_module_decl)
         << SourceRange(StartLoc, End);
+  }
+
+  // The first module directive of the unit decides which builds compile it
+  // (recon/spec/behavior.md 4.5): in the other build the unit is empty, so
+  // nothing after the directive is preprocessed (a native unit includes
+  // headers that exist only where the compiler runs). The directive itself
+  // reaches the parser, which leaves the unit empty.
+  if (!SeenUnitModuleDirective && !IsSynthesizedGMF &&
+      IncludeMacroStack.empty() && CurLexer) {
+    SeenUnitModuleDirective = true;
+    if (getLangOpts().TokenInjection &&
+        !Words.isInBuild(getLangOpts().GcppNativeBuild)) {
+      UnitOutsideBuild = true;
+      CurLexer->cutOffLexing();
+      EnterModuleSuffixTokenStream(DirToks);
+      return;
+    }
   }
 
   // For the global-module-fragment introducer (`module;`), enter any implicit

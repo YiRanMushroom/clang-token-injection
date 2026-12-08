@@ -270,6 +270,7 @@ def TINativeType : TokenInjectionBuiltin<"native_type", "std::meta::info(...)",
 //    2 (r)      add_module_export(r): an effect; null reflection
 // long __builtin_ti_module_query(op, args...):
 //    0 (r)      is_exported(r)
+//    1 ()       is_native_module(): whether this is the native build (4.5)
 //===----------------------------------------------------------------------===//
 def TIModule : TokenInjectionBuiltin<"module", "std::meta::info(...)",
                                      [NoThrow, CustomTypeChecking]>;

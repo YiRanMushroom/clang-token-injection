@@ -419,6 +419,23 @@ private:
   /// Whether the last token we lexed was an 'export' keyword.
   Token LastExportKeyword;
 
+  /// The last version word (`native`, `target`; recon/spec/behavior.md 4.5)
+  /// of a run that starts a line, alone or after an `export` that starts it,
+  /// and the words of the run. A `module` (or `import` after `native`) right
+  /// after the run starts a directive.
+  Token LastVersionWord;
+  ModuleVersionWords PendingVersionWords;
+
+  /// Whether the first module directive of the main file was seen, and
+  /// whether its version words leave this unit out of this build (the native
+  /// build or the program's): the unit is then empty after the directive.
+  bool SeenUnitModuleDirective = false;
+  bool UnitOutsideBuild = false;
+
+  /// Records \p Result as a version word if it is one in a place where it
+  /// can introduce a module or import directive. Returns whether it did.
+  bool noteVersionWord(Token &Result);
+
   /// The nesting depth of token sequence literals ^^{ ... } at the last
   /// token lexed from a file (noteLexedToken), and whether that token was
   /// '^^'. Inside a literal, 'module' and 'import' at the start of a line are
@@ -2774,6 +2791,36 @@ public:
 
   /// If we are preprocessing a named module.
   bool isInNamedModule() const { return ModuleDeclState.isNamedModule(); }
+
+  /// Whether this unit's module declaration names versions that do not
+  /// include the one of this build (recon/spec/behavior.md 4.5): everything
+  /// after the first module directive is then left out.
+  bool isUnitOutsideBuild() const { return UnitOutsideBuild; }
+
+  /// The native module builder (recon/spec/behavior.md 4.5): the module file
+  /// of the native version of the named module \p Name, built if needed;
+  /// empty after it has diagnosed. Used in the program's build for
+  /// `native import` and for native modules that module files import.
+  /// Without it, -fnative-import-file= gives the files.
+  llvm::unique_function<std::string(StringRef Name, SourceLocation Loc)>
+      NativeModuleFileProvider;
+
+  /// The module file of the native (\p Native) or target version of the
+  /// named module \p Name, for the version this build does not compile: from
+  /// NativeModuleFileProvider or -fnative-import-file= for the native
+  /// version, from -fmodule-file= for the target version. Empty if there is
+  /// none; \p Diagnosed says whether the provider has diagnosed that.
+  std::string getModuleFileOfVersion(StringRef Name, bool Native,
+                                     SourceLocation Loc, bool &Diagnosed);
+
+  /// Whether \p II is a version word, `native` or `target`, which can come
+  /// before `module` (and `native` before `import`) when token injection is
+  /// on.
+  bool isVersionWord(const IdentifierInfo *II) const {
+    return II && getLangOpts().TokenInjection &&
+           getLangOpts().CPlusPlusModules &&
+           (II->isStr("native") || II->isStr("target"));
+  }
 
   /// If we are proprocessing a named interface unit.
   /// Note that a module implementation partition is not considered as an

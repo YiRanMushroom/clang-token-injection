@@ -648,6 +648,29 @@ bool Parser::ParseTopLevelDecl(DeclGroupPtrTy &Result,
       goto module_decl;
     case tok::kw_import:
       goto import_decl;
+    case tok::identifier:
+      // export native module m;  export native import m;
+      switch (getModuleKeywordAfterVersionWords(1)) {
+      case tok::kw_module:
+        goto module_decl;
+      case tok::kw_import:
+        goto import_decl;
+      default:
+        break;
+      }
+      break;
+    default:
+      break;
+    }
+    break;
+
+  case tok::identifier:
+    // native module m;  native import m;  native module;
+    switch (getModuleKeywordAfterVersionWords(0)) {
+    case tok::kw_module:
+      goto module_decl;
+    case tok::kw_import:
+      goto import_decl;
     default:
       break;
     }
@@ -2491,6 +2514,33 @@ void Parser::ParseMicrosoftIfExistsExternalDeclaration() {
   Braces.consumeClose();
 }
 
+tok::TokenKind Parser::getModuleKeywordAfterVersionWords(unsigned N) {
+  unsigned I = N;
+  while (true) {
+    const Token &T = GetLookAheadToken(I);
+    if (T.is(tok::identifier) && PP.isVersionWord(T.getIdentifierInfo())) {
+      ++I;
+      continue;
+    }
+    if (I != N && T.isOneOf(tok::kw_module, tok::kw_import))
+      return T.getKind();
+    return tok::unknown;
+  }
+}
+
+ModuleVersionWords Parser::ParseModuleVersionWords() {
+  ModuleVersionWords Words;
+  while (Tok.is(tok::identifier) && PP.isVersionWord(Tok.getIdentifierInfo())) {
+    bool &Word = Tok.getIdentifierInfo()->isStr("native") ? Words.Native
+                                                         : Words.Target;
+    if (Word)
+      Diag(Tok, diag::err_ti_version_word_twice) << Tok.getIdentifierInfo();
+    Word = true;
+    ConsumeToken();
+  }
+  return Words;
+}
+
 Parser::DeclGroupPtrTy
 Parser::ParseModuleDecl(Sema::ModuleImportState &ImportState) {
   Token Introducer = Tok;
@@ -2499,6 +2549,8 @@ Parser::ParseModuleDecl(Sema::ModuleImportState &ImportState) {
   Sema::ModuleDeclKind MDK = TryConsumeToken(tok::kw_export)
                                  ? Sema::ModuleDeclKind::Interface
                                  : Sema::ModuleDeclKind::Implementation;
+  // native module m;  native target module m;  (recon/spec/behavior.md 4.5)
+  ModuleVersionWords Words = ParseModuleVersionWords();
 
   assert(Tok.is(tok::kw_module) && "not a module declaration");
 
@@ -2511,6 +2563,10 @@ Parser::ParseModuleDecl(Sema::ModuleImportState &ImportState) {
   // Parse a global-module-fragment, if present.
   if (getLangOpts().CPlusPlusModules && Tok.is(tok::semi)) {
     SourceLocation SemiLoc = ConsumeToken();
+    // A unit outside this build is empty (recon/spec/behavior.md 4.5): the
+    // preprocessor stopped after this line.
+    if (PP.isUnitOutsideBuild())
+      return nullptr;
     if (ImportState != Sema::ModuleImportState::FirstDecl ||
         Introducer.hasSeenNoTrivialPPDirective()) {
       Diag(StartLoc, diag::err_global_module_introducer_not_at_start)
@@ -2522,7 +2578,7 @@ Parser::ParseModuleDecl(Sema::ModuleImportState &ImportState) {
         << /*global*/0 << FixItHint::CreateRemoval(StartLoc);
     }
     ImportState = Sema::ModuleImportState::GlobalFragment;
-    return Actions.ActOnGlobalModuleFragmentDecl(ModuleLoc);
+    return Actions.ActOnGlobalModuleFragmentDecl(ModuleLoc, Words);
   }
 
   // Parse a private-module-fragment, if present.
@@ -2579,9 +2635,15 @@ Parser::ParseModuleDecl(Sema::ModuleImportState &ImportState) {
                            tok::getKeywordSpelling(tok::kw_module)))
     SkipUntil(tok::semi);
 
+  // A unit outside this build is empty (recon/spec/behavior.md 4.5): the
+  // preprocessor stopped after this declaration.
+  if (PP.isUnitOutsideBuild())
+    return nullptr;
+
   return Actions.ActOnModuleDecl(StartLoc, ModuleLoc, MDK, Path, Partition,
                                  ImportState,
-                                 Introducer.hasSeenNoTrivialPPDirective());
+                                 Introducer.hasSeenNoTrivialPPDirective(),
+                                 Words);
 }
 
 Decl *Parser::ParseModuleImport(SourceLocation AtLoc,
@@ -2590,6 +2652,10 @@ Decl *Parser::ParseModuleImport(SourceLocation AtLoc,
 
   SourceLocation ExportLoc;
   TryConsumeToken(tok::kw_export, ExportLoc);
+  // native import m;  (recon/spec/behavior.md 4.5)
+  bool NativeImport = false;
+  if (AtLoc.isInvalid())
+    NativeImport = ParseModuleVersionWords().Native;
 
   assert((AtLoc.isInvalid() ? Tok.is(tok::kw_import)
                             : Tok.isObjCAtKeyword(tok::objc_import)) &&
@@ -2718,7 +2784,7 @@ Decl *Parser::ParseModuleImport(SourceLocation AtLoc,
         Actions.ActOnModuleImport(StartLoc, ExportLoc, ImportLoc, HeaderUnit);
   else if (!Path.empty())
     Import = Actions.ActOnModuleImport(StartLoc, ExportLoc, ImportLoc, Path,
-                                       IsPartition);
+                                       IsPartition, NativeImport);
   if (Import.isInvalid())
     return nullptr;
 
