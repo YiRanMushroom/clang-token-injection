@@ -1192,9 +1192,12 @@ bool ASTContext::isInSameModule(const Module *M1, const Module *M2) const {
     if (Iter != SameModuleLookupSet.end())
       return Iter->second;
 
+    // The native version of a module is another module (spec 4.5).
+    std::string Key = M->getPrimaryModuleInterfaceName().str();
+    if (M->isNativeVersion())
+      Key += "\x01native";
     const Module *RepresentativeModule =
-        PrimaryModuleNameMap.try_emplace(M->getPrimaryModuleInterfaceName(), M)
-            .first->second;
+        PrimaryModuleNameMap.try_emplace(Key, M).first->second;
     SameModuleLookupSet[M] = RepresentativeModule;
     return RepresentativeModule;
   };

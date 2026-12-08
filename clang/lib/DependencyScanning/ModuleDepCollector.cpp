@@ -585,7 +585,10 @@ public:
                     const Module *Imported) override {
     auto &PP = MDC.ScanInstance.getPreprocessor();
     if (PP.getLangOpts().CPlusPlusModules && PP.isImportingCXXNamedModules()) {
-      MDC.addRequiredStdCXXModule(Path[0].getIdentifierInfo()->getName());
+      // A native import names the other version of the module; the scan plans
+      // which version each import needs (recon/spec/behavior.md 4.5).
+      MDC.addRequiredStdCXXModule(Path[0].getIdentifierInfo()->getName(),
+                                  PP.isNativeImportDirective());
       return;
     }
 

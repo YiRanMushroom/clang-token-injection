@@ -1572,7 +1572,7 @@ GcppMapEntry makeGcppMapEntry(StringRef Name, StringRef Path) {
   E.Base = Name.substr(0, At).str();
   StringRef Suffix = At == StringRef::npos ? "" : Name.substr(At + 1);
   E.Native = Suffix.starts_with("native");
-  E.Stamp = Suffix.starts_with("native.impl.");
+  E.Stamp = Suffix.contains(".impl.");
   return E;
 }
 
