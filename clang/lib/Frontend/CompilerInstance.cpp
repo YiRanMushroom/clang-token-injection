@@ -555,15 +555,25 @@ public:
 /// Sema reports it when native code is first needed).
 static void readNativeModuleNames(CompilerInstance &CI) {
   PreprocessorOptions &PPOpts = CI.getPreprocessorOpts();
-  if (PPOpts.NativeModuleFiles.size() == PPOpts.NativeModuleNames.size())
-    return;
+  // Read for each compile, also with an invocation used again (clangd):
+  // a file may have been rebuilt since.
   PPOpts.NativeModuleNames.clear();
   PPOpts.NativeModuleBuilds.clear();
+  // The files as they are on disk now (the native compiler reads them
+  // there): not through the compiler's file system, which may know an older
+  // size of a file rebuilt since (clangd's preamble status cache), nor its
+  // module cache.
+  FileManager DiskFiles(CI.getFileSystemOpts(), llvm::vfs::getRealFileSystem());
+  std::shared_ptr<ModuleCache> NoModules = createCrossProcessModuleCache();
   for (const std::string &F : PPOpts.NativeModuleFiles) {
     ModuleNameReader R;
+    // Relative to the compile's directory, which clangd gives its file
+    // system only.
+    SmallString<256> Abs(F);
+    CI.getFileManager().getVirtualFileSystem().makeAbsolute(Abs);
     if (ASTReader::readASTFileControlBlock(
-            F, CI.getFileManager(), CI.getModuleCache(),
-            CI.getPCHContainerReader(), /*FindModuleFileExtensions=*/false, R,
+            Abs, DiskFiles, *NoModules, CI.getPCHContainerReader(),
+            /*FindModuleFileExtensions=*/false, R,
             /*ValidateDiagnosticOptions=*/false))
       R = ModuleNameReader();
     PPOpts.NativeModuleNames.push_back(R.Name);
