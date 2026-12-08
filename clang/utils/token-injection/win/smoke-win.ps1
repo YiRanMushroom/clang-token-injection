@@ -4,8 +4,9 @@
 #                 [-Example <dir>]
 #
 # First builds the CMake example of native code (default: ../example next to this script, if it
-# is there) with the package's lib/cmake/token-injection/NativeLibrary.cmake, cmake and ninja,
-# and checks that it prints 12.
+# is there: a program and its native project) with the package's lib/cmake/gcpp, cmake and
+# ninja, and checks that it prints 12: with the program and the native code (preset default) for
+# x86_64-pc-windows-msvc when Visual Studio is installed, and with both for mingw (preset mingw).
 #
 # Runs the lit tests named in the list file (paths relative to clang/test, one per line, '#'
 # comments) with the packaged compiler. Only these RUN forms are understood, joined with '&&':
@@ -137,23 +138,27 @@ function Add-Result([string]$rel, [string]$res) {
   Write-Host "$res`t$rel"
 }
 
-# The CMake example, with the installed NativeLibrary.cmake (it comes first in CMAKE_MODULE_PATH).
+# The CMake example, with the installed gcpp package (CMAKE_PREFIX_PATH; the native project gets
+# it as gcpp_DIR). Its native preset finds clang++ on the PATH: this package's bin.
+function Test-Example([string]$name, [string]$extra) {
+  $pfx = (Resolve-Path $Prefix).Path
+  $b = Join-Path $work $name
+  if (-not (Test-Path (Join-Path $pfx 'lib\cmake\gcpp\gcppConfig.cmake'))) { return "missing $pfx\lib\cmake\gcpp\gcppConfig.cmake" }
+  $cxx = (Join-Path $bin 'clang++.exe') -replace '\\', '/'
+  $r = Invoke-Cmd "cmake -G Ninja -DCMAKE_CXX_COMPILER=`"$cxx`" -DCMAKE_PREFIX_PATH=`"$($pfx -replace '\\', '/')`" $extra -S `"$Example`" -B `"$b`" && cmake --build `"$b`"" $work
+  if ($r.Code -ne 0) { return $r.Out }
+  $r = Invoke-Cmd "`"$b\app.exe`"" $work
+  if ($r.Code -ne 0 -or $r.Out.Trim() -ne '12') { return "app.exe printed '$($r.Out)', expected 12" }
+  return ''
+}
 if (Test-Path (Join-Path $Example 'CMakeLists.txt')) {
-  $cm = Join-Path (Resolve-Path $Prefix) 'lib\cmake\token-injection'
-  $b = Join-Path $work 'example'
-  $script:lastOut = ''
-  if (-not (Test-Path (Join-Path $cm 'NativeLibrary.cmake'))) {
-    $script:lastOut = "missing $cm\NativeLibrary.cmake"
-  } else {
-    $cxx = (Join-Path $bin 'clang++.exe') -replace '\\', '/'
-    $r = Invoke-Cmd "cmake -G Ninja -DCMAKE_CXX_COMPILER=`"$cxx`" -DCMAKE_MODULE_PATH=`"$($cm -replace '\\', '/')`" -S `"$Example`" -B `"$b`" && cmake --build `"$b`"" $work
-    if ($r.Code -ne 0) { $script:lastOut = $r.Out }
-    else {
-      $r = Invoke-Cmd "`"$b\app.exe`"" $work
-      if ($r.Code -ne 0 -or $r.Out.Trim() -ne '12') { $script:lastOut = "app.exe printed '$($r.Out)', expected 12" }
-    }
+  $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+  if ((Test-Path $vswhere) -and (& $vswhere -products * -prerelease -latest -property installationPath)) {
+    $script:lastOut = Test-Example 'example-msvc' '-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc -DNATIVE_PRESET=default'
+    Add-Result 'cmake example: program and native code for x86_64-pc-windows-msvc (preset default)' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
   }
-  Add-Result 'cmake example (NativeLibrary.cmake)' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
+  $script:lastOut = Test-Example 'example-mingw' '-DNATIVE_PRESET=mingw'
+  Add-Result 'cmake example: program and native code for mingw (preset mingw)' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
 }
 
 foreach ($rel in Get-Content $List) {

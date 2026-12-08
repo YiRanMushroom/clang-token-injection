@@ -1,4 +1,4 @@
-# Windows build of the token-injection Clang
+# Building the Windows package of gcpp (Generative C++) Clang
 
 `build-win.sh` cross-compiles this Clang on Linux for Windows hosts (x86_64-w64-mingw32, UCRT).
 The result is one zip that runs on Windows 10 or later with nothing else installed: clang, lld,
@@ -21,7 +21,8 @@ clang and lld, and its `x86_64-w64-mingw32` sysroot (mingw-w64 UCRT, libc++) and
 into the package next to our clang. On a machine without network access, give a local copy of
 the release with `LLVM_MINGW_TARBALL=<path>`.
 
-Output: `$W/clang-token-injection-<hash>-x86_64-w64-mingw32-ucrt.zip`. Logs are written to
+Output: `$W/gcpp-clang-win64-ucrt.zip` (top directory `gcpp-clang-win64-ucrt`; `VERSION`
+names the commit). Logs are written to
 `$W/logs/<step>.log`. Reruns are incremental.
 
 Environment options: `W=<work dir>` (default `/opt/clang-ti/win`), `J=<jobs>` (default: ninja's),
@@ -45,71 +46,11 @@ libcxxabi, libunwind and runtimes directories, and a Clang 21 or later:
 
 ## The package
 
-Unzip it anywhere and use `bin\clang.exe` / `bin\clang++.exe`. The default target is
-x86_64-w64-mingw32 with compiler-rt, libunwind, libc++ and lld, so no flags are needed to
-compile, link and run:
+How to use the package is `README-gcpp.md` (in the package; `clang/utils/token-injection/README-gcpp.md`
+in the source tree).
 
-    clang++ -std=c++26 -freflection -ftoken-injection hello.cpp -o hello.exe
-
-Programs linked against the shared libc++ need `libc++.dll` and `libunwind.dll` (in `bin\` and
-`x86_64-w64-mingw32\bin\`). They are found when `bin\` is on the PATH; `-static` links them in.
-
-`<meta>` is Clang's own header (`lib\clang\<version>\include\cxx`). It works on top of the
-packaged libc++.
-
-### The MSVC target
-
-With Visual Studio (the MSVC tools and a Windows SDK) installed, the package also compiles for
-the Microsoft ABI with the Microsoft STL: `clang++ --target=x86_64-pc-windows-msvc ...` or
-`clang-cl ...`. Clang finds Visual Studio itself (or uses the environment of a Developer
-Command Prompt); the Microsoft STL and the SDK are not part of the package. Linking uses
-`lld-link` and the platform's runtime libraries (`bin\x86_64-pc-windows-msvc.cfg` and
-`bin\clang-cl.cfg` select `--rtlib=platform`).
-
-Native code (`@native_consteval_implementation`, `-fnative-module-file`) runs inside the
-compiler, which is a mingw program. It is built for the target recorded in its native module
-files (all of them must agree), unless `-fnative-compile-arg=--target=...` names one. A module
-compiled with `--target=x86_64-pc-windows-msvc` therefore gives native code for the Microsoft
-ABI with the Microsoft STL, in an MSVC DLL; a module compiled for mingw, mingw native code.
-The program's own target does not matter.
-
-For the Microsoft ABI:
-
-- Native code uses a DLL runtime, release (`/MD`) or debug (`/MDd`, for example with a debug
-  Qt), as its module files are built; the library must use the same one. The compiler generates
-  an entry for each native function in a DLL of its own, which passes C++ objects to the
-  library: the two must share one C runtime heap. So the static runtime (`/MT`) is an error, and
-  so is a library whose runtime differs from the module files'.
-- An MSVC DLL exports only what it declares: `lld-link` and `link` have no "export all".
-  The DLL must export the native functions the program calls, with `__declspec(dllexport)` or a
-  `.def` file, for example from `llvm-nm --defined-only --extern-only --format=just-symbols`
-  filtered to the native functions' namespace (see `clang\test\TokenInjection\native\msvc-abi.cpp`).
-- The library is linked with an MSVC import library (`.lib`).
-
-### CMake: native code
-
-`lib\cmake\token-injection\NativeLibrary.cmake` declares native code and the targets compiled
-with it (`add_native_library`, `target_native_libraries`). It precompiles the module interface
-units and builds the shared library with the project's compiler, for the machine that compiles.
-Include it from the compiler's own directory:
-
-    cmake_minimum_required(VERSION 3.20)
-    project(app CXX)
-    get_filename_component(TI_CLANG_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
-    include(${TI_CLANG_BIN}/../lib/cmake/token-injection/NativeLibrary.cmake)
-
-    add_native_library(geo FILES geo.cppm)      # the module geo is native code
-
-    add_executable(app main.cpp)
-    target_compile_options(app PRIVATE -std=c++26 -freflection -ftoken-injection -fdecorators)
-    target_native_libraries(app PRIVATE geo)    # app calls geo's functions at compile time
-
-and configure with `cmake -G Ninja -DCMAKE_CXX_COMPILER=<package>/bin/clang++.exe ...`.
-`target_native_compile_options(geo ...)` adds options to the native compiles; the properties
-`NATIVE_INCLUDE_DIRECTORIES`, `NATIVE_COMPILE_DEFINITIONS` and `NATIVE_LINK_LIBRARIES` of `geo`
-are used too. A complete example is `clang/utils/token-injection/example` in the source tree.
-
-`clang\utils\token-injection\win\smoke-win.ps1` builds that example with the package and runs a small set of the lit tests (native calls included) (listed in
+`clang\utils\token-injection\win\smoke-win.ps1` builds the CMake example
+(`clang\utils\token-injection\example`) with the package and runs a small set of the lit tests, native calls included (listed in
 `smoke-tests.txt`), using an unpacked package:
 
     powershell -File smoke-win.ps1 -Prefix <unpacked package> -Tests <copy of clang\test>

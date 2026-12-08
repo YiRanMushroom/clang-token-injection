@@ -38,7 +38,8 @@
 #             (lib/clang/<v>/include/cxx) and works on top of any standard library.
 #   win       LLVM + clang + lld cross-compiled for the Windows host.
 #   package   installed into the package prefix, the sysroot and the builtins copied next to it;
-#             $W/clang-token-injection-<hash>-x86_64-w64-mingw32-ucrt.zip
+#             $W/gcpp-clang-win64-ucrt.zip (top directory gcpp-clang-win64-ucrt; VERSION says
+#             which commit)
 # Reruns are incremental: the CMake builds reuse their build directories; mingw-w64 is built once.
 set -euo pipefail
 
@@ -73,9 +74,9 @@ SHA=$(git -C "$SRC" rev-parse --short=12 HEAD)
 S=$W/src B=$W/build L=$W/logs
 TC=$W/toolchain              # target toolchain: wrappers, tool links, sysroot, resource dir
 SYSROOT=$TC/$T               # mingw-w64 + libc++ for the target
-PFX=clang-token-injection-win64-ucrt
+PFX=gcpp-clang-win64-ucrt
 P=$W/$PFX                    # final package prefix (recreated on every run)
-ZIP=$W/clang-token-injection-$SHA-$T-ucrt.zip
+ZIP=$W/$PFX.zip
 mkdir -p "$S" "$B" "$L" "$TC"
 T0=$(date +%s)
 
@@ -240,7 +241,7 @@ win() {
     -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_BINDINGS=OFF \
     -DCLANGD_ENABLE_REMOTE=OFF -DCLANGD_BUILD_XPC=OFF \
     -DCLANG_ENABLE_CIR=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_OBJC_REWRITER=OFF \
-    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clangd;clang-scan-deps;clang-native-helper;clang-resource-headers;token-injection-cmake;lld;llvm-ar;llvm-rc;llvm-dlltool;llvm-objcopy;llvm-nm" \
+    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clangd;clang-scan-deps;clang-native-helper;clang-resource-headers;gcpp-package;lld;llvm-ar;llvm-rc;llvm-dlltool;llvm-objcopy;llvm-nm" \
     -DLLVM_PARALLEL_LINK_JOBS=2
   ninja -C $WB "${JOBS[@]}" distribution
 }
@@ -263,7 +264,6 @@ package() {
   mkdir -p $P/lib/clang/$PV/lib/windows                 # compiler-rt (builtins, ...)
   cp -a $RTLIB/windows/*x86_64* $P/lib/clang/$PV/lib/windows/
   cp $SYSROOT/bin/libc++.dll $SYSROOT/bin/libunwind.dll $P/bin/   # for clang.exe itself
-  cp "$HERE/README.md" $P/README-token-injection.md
   echo "$SHA $(git -C "$SRC" log -1 --format=%cI)" > $P/VERSION
   rm -f $ZIP
   cd $W && zip -qr $ZIP $PFX                            # symlinks are stored as copies

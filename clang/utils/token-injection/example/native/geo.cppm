@@ -2,9 +2,9 @@
 // compiles. Its functions run inside the compiler.
 module;
 #include <meta>
-#include <cmath>
 #include <vector>
 export module geo;
+import mathlib;
 
 consteval std::meta::decorator_result impl(std::meta::info f) {
   return std::meta::native_consteval_implementation_as(f, "");
@@ -16,7 +16,7 @@ export namespace geo {
   double s = 0;
   for (size_t i = 0, n = xy.size() / 2; i != n; ++i) {
     size_t j = (i + 1) % n;
-    s += std::hypot(xy[2 * j] - xy[2 * i], xy[2 * j + 1] - xy[2 * i + 1]);
+    s += mathlib::distance(xy[2 * i], xy[2 * i + 1], xy[2 * j], xy[2 * j + 1]);
   }
   return s;
 }
