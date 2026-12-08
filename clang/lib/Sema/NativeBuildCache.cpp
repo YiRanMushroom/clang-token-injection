@@ -392,6 +392,8 @@ bool NativeBuildCache::lookupObject(StringRef SourceKey, Object &Out) {
       continue;
     Out.Key = F[0].str();
     Out.Path = Path;
+    std::string Pcm = join(Root, "obj", (F[0] + ".pcm").str());
+    Out.ModuleFile = llvm::sys::fs::exists(Pcm) ? Pcm : "";
     Out.Headers.clear();
     Hasher Set;
     for (size_t I = 1; I + 1 < F.size(); I += 2) {
@@ -502,6 +504,12 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
     for (const char *A : {"-c", "-MD", "-MF"})
       Args.push_back(A);
     Args.push_back(Tmp.back() + ".d");
+    if (Sources[I].ModuleInterface)
+      Args.push_back("-fmodule-output=" + Tmp.back() + ".pcm");
+    if (!Sources[I].Language.empty()) {
+      Args.push_back("-x");
+      Args.push_back(Sources[I].Language);
+    }
     Args.push_back(Input.back());
     Args.push_back("-o");
     Args.push_back(Tmp.back() + ".o");
@@ -537,7 +545,14 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
       Object O;
       recordObject(SourceKeys[I], readDepfile(Tmp[K] + ".d"), O);
       O.Path = join(Root, "obj", O.Key + ".o");
-      if (moveIntoPlace(Tmp[K] + ".o", O.Path)) {
+      // The module file first: an object in place means both are.
+      if (Sources[I].ModuleInterface) {
+        O.ModuleFile = join(Root, "obj", O.Key + ".pcm");
+        if (!moveIntoPlace(Tmp[K] + ".pcm", O.ModuleFile))
+          O.ModuleFile.clear();
+      }
+      if ((!Sources[I].ModuleInterface || !O.ModuleFile.empty()) &&
+          moveIntoPlace(Tmp[K] + ".o", O.Path)) {
         Objects[I] = std::move(O);
       } else {
         Diags.Report(Loc, diag::err_native_source_store)
@@ -547,6 +562,7 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
     }
     llvm::sys::fs::remove(Tmp[K] + ".d");
     llvm::sys::fs::remove(Tmp[K] + ".o");
+    llvm::sys::fs::remove(Tmp[K] + ".pcm");
     if (Sources[I].Text)
       llvm::sys::fs::remove(Input[K]);
     llvm::sys::fs::remove(Lock[K]);
@@ -571,6 +587,8 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
 
   std::vector<std::string> Opts = baseOptions(/*Link=*/false);
   llvm::append_range(Opts, splitOptions(Options));
+  // -Xnative arguments come last: they add or override anything (4.5).
+  llvm::append_range(Opts, S.Extra);
   std::string OptKey = keyText(Opts);
 
   size_t N = Sources.size();
@@ -596,6 +614,9 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
     Hasher H;
     H.add(Identity);
     H.add(OptKey);
+    // How it is compiled, when not as its name says (a module interface).
+    if (!Sources[I].Language.empty() || Sources[I].ModuleInterface)
+      H.add(Sources[I].Language + (Sources[I].ModuleInterface ? "+pcm" : ""));
     H.add(Content);
     SourceKeys[I] = H.hex();
   }
@@ -646,6 +667,8 @@ std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
   }
   std::vector<std::string> Opts = baseOptions(/*Link=*/true);
   llvm::append_range(Opts, splitOptions(Options));
+  // -Xnative arguments come last: they add or override anything (4.5).
+  llvm::append_range(Opts, S.Extra);
   std::vector<std::string> Sorted;
   for (const Object &O : Objects)
     Sorted.push_back(O.Key);

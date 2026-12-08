@@ -18,6 +18,8 @@
 ///                                  header and its content hash (tab
 ///                                  separated)
 ///   <cache>/obj/<object key>.o     objects
+///   <cache>/obj/<object key>.pcm   the module files of module interface
+///                                  units (built with their objects)
 ///   <cache>/lib/<library key>.so   libraries (.dll on Windows)
 ///   <cache>/lock/<key>.lock        a build in progress (created exclusively;
 ///                                  older than ten minutes: taken over)
@@ -83,6 +85,8 @@ public:
     /// For the MSVC target: the debug DLL runtime (/MDd), else the release
     /// one (/MD), as the module files are built.
     bool DebugRuntime = false;
+    /// -Xnative arguments: last on every compile and link; part of the keys.
+    std::vector<std::string> Extra;
     /// Diagnostic format options: given to the native compiler so that its
     /// diagnostics, shown in ours, look the same; not part of any key.
     std::vector<std::string> DiagnosticOptions;
@@ -105,12 +109,19 @@ public:
     /// Given the output of a compile of it that failed: true if it reported
     /// the error itself (in place of "does not compile").
     std::function<bool(StringRef Output)> OnCompileError = {};
+    /// The language it is compiled as (-x), if not the one of its name.
+    std::string Language = {};
+    /// A module interface unit: its module file is built and kept too
+    /// (Object::ModuleFile).
+    bool ModuleInterface = false;
   };
 
   /// An object in the cache.
   struct Object {
     std::string Key;
     std::string Path;
+    /// For a module interface unit: its module file, next to the object.
+    std::string ModuleFile;
     /// The headers it included, each with its content hash (from the depfile
     /// of its compile, or the manifest line of a cache hit).
     std::vector<std::pair<std::string, std::string>> Headers;
