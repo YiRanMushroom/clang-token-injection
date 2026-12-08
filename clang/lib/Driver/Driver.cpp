@@ -1603,7 +1603,15 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
     return;
   MapArg->claim();
   const OptTable &Opts = D.getOpts();
-  auto Buf = llvm::MemoryBuffer::getFile(MapArg->getValue());
+  // Through the driver's file system: relative paths are relative to the
+  // compile's directory, which clangd sets there only.
+  llvm::vfs::FileSystem &FS = D.getVFS();
+  auto OnDisk = [&](StringRef Path) {
+    SmallString<256> Abs(Path);
+    FS.makeAbsolute(Abs);
+    return Abs;
+  };
+  auto Buf = FS.getBufferForFile(MapArg->getValue());
   if (!Buf) {
     D.Diag(diag::err_drv_gcpp_module_map_unreadable) << MapArg->getValue();
     return;
@@ -1635,7 +1643,7 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
   std::optional<llvm::StringSet<>> Provided;
   std::vector<std::string> NativeModuleFiles;
   if (!Out.Object.empty()) {
-    if (auto P = llvm::MemoryBuffer::getFile(Out.Object + ".gcpp-provides")) {
+    if (auto P = FS.getBufferForFile(Out.Object + ".gcpp-provides")) {
       Provided.emplace();
       SmallVector<StringRef, 4> Entries;
       (*P)->getBuffer().split(Entries, '\n', -1, false);
@@ -1671,9 +1679,9 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
       // No version of this unit is needed natively: compile it empty.
       // Written once: it is a dependency of the object.
       SmallString<256> Empty(Out.Object + ".gcpp-empty.cpp");
-      if (!llvm::sys::fs::exists(Empty)) {
+      if (!FS.exists(Empty)) {
         std::error_code EC;
-        llvm::raw_fd_ostream(Empty, EC);
+        llvm::raw_fd_ostream(OnDisk(Empty), EC);
       }
       Args.eraseArg(options::OPT_INPUT);
       Arg *In = new Arg(Opts.getOption(options::OPT_INPUT), Empty,
@@ -1727,7 +1735,8 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
   };
   if (Main) {
     if (!Main->Impl) {
-      llvm::sys::fs::create_directories(llvm::sys::path::parent_path(Main->Path));
+      llvm::sys::fs::create_directories(
+          llvm::sys::path::parent_path(OnDisk(Main->Path)));
       Args.AddJoinedArg(nullptr, Opts.getOption(options::OPT_fmodule_output_EQ),
                         Args.MakeArgString(Main->Path));
     }
