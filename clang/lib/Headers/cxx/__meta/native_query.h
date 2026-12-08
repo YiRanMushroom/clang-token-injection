@@ -311,14 +311,14 @@ inline wire_data __ask(const wire_data &__query) {
   if (!__host && !__find_host(__host, __host_free))
     throw exception("std::meta::native: not called from the compiler (no "
                     "native call is running)");
-  ::std::string __in;
-  __query.__serialize(__in);
-  char *__out = nullptr;
+  ::std::string __qin;
+  __query.__serialize(__qin);
+  char *__qout = nullptr;
   unsigned long long __n = 0;
-  int __status = __host(__in.data(), __in.size(), &__out, &__n);
-  ::std::string __res(__out ? __out : "", __out ? __n : 0);
-  if (__out)
-    __host_free(__out);
+  int __status = __host(__qin.data(), __qin.size(), &__qout, &__n);
+  ::std::string __res(__qout ? __qout : "", __qout ? __n : 0);
+  if (__qout)
+    __host_free(__qout);
   if (__status != 0)
     throw exception(__res);
   const char *__p = __res.data();
