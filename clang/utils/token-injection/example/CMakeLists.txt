@@ -2,20 +2,25 @@
 # native/ is the native project (geo, which uses mathlib); app calls
 # geo::perimeter at compile time.
 #
-#   cmake -G Ninja -DCMAKE_CXX_COMPILER=<this clang++> -S . -B build
+#   cmake -G Ninja -DCMAKE_CXX_COMPILER=<package>/bin/clang++ -S . -B build
 #   cmake --build build && ./build/app
+#
+# gcpp is found with the package's bin directory on the PATH, or with
+# -DCMAKE_PREFIX_PATH=<package>. On Windows the native code is built for the
+# Microsoft ABI (preset default; -DNATIVE_PRESET=mingw for the mingw target),
+# on Linux with the preset linux.
 cmake_minimum_required(VERSION 3.28)
 project(native_example CXX)
+find_package(gcpp REQUIRED)
 
-# From an installed compiler: include(<prefix>/lib/cmake/token-injection/NativeLibrary.cmake).
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/token-injection")
-include(NativeLibrary)
-
-# The native project is configured by its preset (native/CMakePresets.json).
-set(NATIVE_PRESET default CACHE STRING "configure preset of native/")
+if(CMAKE_HOST_WIN32)
+  set(preset default)
+else()
+  set(preset linux)
+endif()
+set(NATIVE_PRESET ${preset} CACHE STRING "configure preset of native/")
 add_native_project(native_code SOURCE_DIR native PRESET ${NATIVE_PRESET})
 
 add_executable(app main.cpp)
-target_compile_options(app PRIVATE -std=c++26 -freflection -ftoken-injection
-                                   -fdecorators)
+target_link_libraries(app PRIVATE gcpp::gcpp)
 target_native_libraries(app PRIVATE native_code::geo)
