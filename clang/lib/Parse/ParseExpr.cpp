@@ -1376,7 +1376,14 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     if (Tok.isNot(tok::identifier))
       return ExprError(Diag(Tok, diag::err_expected) << tok::identifier);
 
-    if (getCurScope()->getFnParent() == nullptr)
+    // The label is one of the function whose body this is. Not in an
+    // exception specification parsed after its class is complete (its
+    // function scope declares nothing), nor in a default argument or
+    // initializer of a member of a local class (the context is the class).
+    const Scope *FnParent = getCurScope()->getFnParent();
+    if (!FnParent || !(FnParent->getFlags() & Scope::DeclScope) ||
+        !Actions.CurContext->getEnclosingNonExpansionStatementContext()
+             ->isFunctionOrMethod())
       return ExprError(Diag(Tok, diag::err_address_of_label_outside_fn));
 
     Diag(AmpAmpLoc, diag::ext_gnu_address_of_label);
