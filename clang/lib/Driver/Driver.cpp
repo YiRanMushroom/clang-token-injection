@@ -1669,9 +1669,12 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
   if (Provides.empty()) {
     if (Twin && Provided) {
       // No version of this unit is needed natively: compile it empty.
+      // Written once: it is a dependency of the object.
       SmallString<256> Empty(Out.Object + ".gcpp-empty.cpp");
-      std::error_code EC;
-      llvm::raw_fd_ostream(Empty, EC);
+      if (!llvm::sys::fs::exists(Empty)) {
+        std::error_code EC;
+        llvm::raw_fd_ostream(Empty, EC);
+      }
       Args.eraseArg(options::OPT_INPUT);
       Arg *In = new Arg(Opts.getOption(options::OPT_INPUT), Empty,
                         Args.getBaseArgs().MakeIndex(Empty),
