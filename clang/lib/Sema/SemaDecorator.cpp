@@ -403,6 +403,10 @@ bool SemaDecorator::hasBothKinds(const Expr *Callable) const {
 bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
                                  SourceLocation Loc,
                                  SmallVectorImpl<Operation> &Ops) {
+  // queue_injection in it means define_outside (spec 9.2), applied once the
+  // declaration has been parsed, like the other results (spec 13.2).
+  InjectionSource Source;
+  Source.TokenDecoratorPlace = S.CurContext;
   sema::MandatedEvaluation Result;
   QualType ResultTy;
   {
@@ -429,9 +433,12 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
     if (Full.isInvalid())
       return false;
     sema::MandatedEvaluationOptions Opts;
+    Opts.Source = Source;
     Result = sema::evaluateMandated(S, Full.get(), ConstantExprKind::Normal,
                                     Opts);
   }
+  SmallVector<sema::PendingInjection, 2> Queued =
+      S.TokenInjection().getEffectJournal().takePendingInjections(Source);
   if (!Result.EffectsKept) {
     if (!Result.alreadyDiagnosed() &&
         !S.TokenInjection().diagnoseEscapedMetaException(Result.Notes, Loc)) {
@@ -441,7 +448,8 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
     }
     return false;
   }
-  return readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops);
+  return readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops) &&
+         queuedOperations(/*D=*/nullptr, Queued, Mode::Decorator, Ops);
 }
 
 void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
@@ -1881,12 +1889,17 @@ bool SemaDecorator::queuedOperations(Decl *D,
     Op.Tokens = P.Seq;
     Op.Site = P.Site.getBegin();
     if (auto *RD = dyn_cast_or_null<CXXRecordDecl>(P.Target)) {
+      // A decorator taking tokens (no D yet) decorates a member of the class
+      // being parsed, if any.
       CXXRecordDecl *Own =
-          M == Mode::Final ? classOf(D) : dyn_cast<CXXRecordDecl>(D);
+          !D ? nullptr
+          : M == Mode::Final ? classOf(D)
+                             : dyn_cast<CXXRecordDecl>(D);
       // Spec 2.2: a decorator of a member may inject into the member's
       // class while it is open.
-      if (M == Mode::Decorator && !isa<CXXRecordDecl>(D))
-        if (CXXRecordDecl *Parent = classOf(D);
+      if (M == Mode::Decorator && (!D || !isa<CXXRecordDecl>(D)))
+        if (CXXRecordDecl *Parent =
+                D ? classOf(D) : dyn_cast<CXXRecordDecl>(S.CurContext);
             Parent && Parent->getCanonicalDecl() == RD->getCanonicalDecl()) {
           Own = Parent;
           Op.MemberOf = Parent;

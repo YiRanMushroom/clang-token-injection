@@ -1100,10 +1100,16 @@ static Decl *getInjectionTarget(MetaContext &Ctx, const MetaArg &Arg) {
 /// queues from \p Source are parsed in (GCC cxx_eval_at_runtime): the
 /// namespace enclosing the consteval block, or the declaration being
 /// decorated (for a member: its outermost class).
+const DeclContext *InjectionSource::getPlace() const {
+  if (TokenDecoratorPlace)
+    return TokenDecoratorPlace;
+  const Decl *D = Block ? cast<Decl>(Block) : Decorated;
+  return D->getDeclContext();
+}
+
 static Decl *getAtRuntimeNamespace(InjectionSource Source) {
-  const Decl *D = Source.Block ? cast<Decl>(Source.Block) : Source.Decorated;
   return cast<Decl>(const_cast<DeclContext *>(
-      D->getDeclContext()->getEnclosingNamespaceContext()));
+      Source.getPlace()->getEnclosingNamespaceContext()));
 }
 
 /// 4 (r, f): queue_meta_function (behavior.md 15.3): f(r) is applied when

@@ -146,3 +146,34 @@ consteval decorator_result see(seq d) {
 consteval decorator_result late3(info) { return then(^^see); }
 @am @late3 struct Q2 { };
 static_assert(Q2::added == 1);
+
+// Spec 9.2: in a decorator, also one that takes tokens, queue_injection(ts)
+// means define_outside(ts) and queue_injection(ns, ts) define_outside(ts, ns);
+// they apply once the declaration has been parsed. queue_injection(c, ts)
+// from a decorator of a member adds to its open class (2.2).
+namespace qns { }
+consteval decorator_result tq(seq) {
+  queue_injection(^^{ constexpr int tq_after = 1; });
+  queue_injection(^^qns, ^^{ constexpr int tq_ns = 2; });
+  return keep();
+}
+consteval decorator_result tqb(seq) {
+  queue_injection(^^{ constexpr int tqb_after = 4; });
+  return keep();
+}
+consteval decorator_result tqn(info) { return then(^^tqb); }
+@tq int tq1;
+static_assert(tq_after == 1 && qns::tq_ns == 2);
+namespace tqs {
+  @tqn int tq2;           // brought in by an info decorator (13.2)
+  static_assert(tqb_after == 4);
+}
+struct TQC;
+consteval decorator_result tqm(seq) {
+  queue_injection(^^TQC, ^^{ int tq_member = 3; });
+  return keep();
+}
+struct TQC {
+  @tqm int m;
+};
+static_assert(TQC{}.tq_member == 3);

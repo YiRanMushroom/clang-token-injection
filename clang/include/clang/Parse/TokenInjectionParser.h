@@ -429,7 +429,10 @@ public:
   /// decorated declaration also without decorators.
   bool atDecorator() {
     return (P.Tok.is(tok::at) && P.getLangOpts().Decorators) ||
-           PendingReplacement || attributesThenDecorator();
+           (PendingReplacement &&
+            !llvm::is_contained(PendingReplacementPrefix,
+                                P.Tok.getLocation())) ||
+           attributesThenDecorator();
   }
 
   /// Whether GNU or Microsoft attribute-specifiers ('__attribute__((...))',
@@ -493,6 +496,10 @@ public:
     /// decorators, if it is recorded: where the declaration as written
     /// begins (std::meta::declaration_tokens_of).
     std::optional<unsigned> FirstToken;
+    /// `export` and `extern "string"` without braces written before the
+    /// declaration (spec 7.3): not part of it; a replacement is parsed
+    /// inside them.
+    SmallVector<Token, 3> Prefix;
     /// The first function declarator of the declaration has been seen
     /// (defersDefaultArguments), and its default arguments wait for the
     /// decorators.
@@ -1064,6 +1071,9 @@ private:
   /// token into \p Out: up to its ';', or to the '}' that ends a function
   /// body, a namespace or a linkage specification, pairing brackets.
   void collectDeclarationTokens(SmallVectorImpl<Token> &Out);
+  /// The number of tokens from the current one that are `export` or
+  /// `extern "string"` not followed by '{' (DecoratedDeclaration::Prefix).
+  unsigned linkagePrefixLength();
   /// Takes the pending decorators for \p Entity and runs them. Unless
   /// \p RecordTokens is false (the caller recorded them), the declaration as
   /// written so far, up to the current token, is recorded first
@@ -1092,12 +1102,16 @@ private:
   /// declaration whose entity was replaced, parses the tokens of \p R in
   /// its place, as if written after it; their first declaration takes \p R
   /// (PendingReplacement).
-  void parseReplacement(std::unique_ptr<SemaDecorator::Replacement> R);
+  /// \p Prefix (DecoratedDeclaration::Prefix) is put back before them.
+  void parseReplacement(std::unique_ptr<SemaDecorator::Replacement> R,
+                        ArrayRef<Token> Prefix = {});
   /// The replacement whose tokens are being parsed until their first
   /// declaration takes it.
   std::unique_ptr<SemaDecorator::Replacement> PendingReplacement;
   /// Where the first declaration of its tokens begins.
   SourceLocation PendingReplacementAt;
+  /// The prefix put back before it: a declaration does not begin there.
+  SmallVector<SourceLocation, 3> PendingReplacementPrefix;
   ///@}
   /// The consteval block in a function template (a dependent function
   /// context) that has just been parsed, and the site at it, for
