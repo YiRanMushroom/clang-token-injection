@@ -492,6 +492,21 @@ EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
     }
   };
   Export(D);
+  // As with a written export, the namespaces around the entity are exported
+  // too, so that lookup reaches it: their definitions in this module.
+  for (DeclContext *DC = D->getDeclContext()->getRedeclContext();
+       auto *NS = dyn_cast<NamespaceDecl>(DC);
+       DC = NS->getParent()->getRedeclContext())
+    for (NamespaceDecl *R : NS->redecls()) {
+      Module *M = R->getOwningModule();
+      if (R->isFromASTFile() || !M ||
+          M->getTopLevelModule() != Cur->getTopLevelModule() ||
+          R->getModuleOwnershipKind() ==
+              Decl::ModuleOwnershipKind::VisibleWhenImported)
+        continue;
+      Entry->Old.push_back({R, R->getModuleOwnershipKind()});
+      R->setModuleOwnershipKind(Decl::ModuleOwnershipKind::VisibleWhenImported);
+    }
   if (auto *TD = dyn_cast<TemplateDecl>(D))
     if (Decl *Pattern = TD->getTemplatedDecl())
       Export(Pattern);

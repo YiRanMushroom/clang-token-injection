@@ -184,9 +184,14 @@ private:
   std::optional<std::vector<ModuleUnit>> Units;
   bool scanModuleSources(SourceLocation Loc);
   std::unique_ptr<NativeBuildCache> ModuleCache;
-  /// Built natively for this compilation: each module (name, module file),
-  /// imported by the generated code too, and the libraries.
-  std::vector<std::pair<std::string, std::string>> BuiltModules;
+  /// Built natively for this compilation: each module (name, module file,
+  /// whether it is the native version), the native ones imported by the
+  /// generated code too, and the libraries.
+  struct BuiltModule {
+    std::string Name, File;
+    bool Native;
+  };
+  std::vector<BuiltModule> BuiltModules;
   std::vector<std::string> BuiltLibs;
   std::vector<NativeBuildCache::Object> BuiltObjects;
   llvm::StringMap<std::string> NativeModuleFileOf;

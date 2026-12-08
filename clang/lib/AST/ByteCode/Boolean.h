@@ -19,6 +19,8 @@
 namespace clang {
 namespace interp {
 
+template <bool Signed> class IntegralAP;
+
 /// Wrapper around boolean types.
 class Boolean final {
 private:
@@ -101,6 +103,12 @@ public:
   template <unsigned SrcBits, bool SrcSign>
   static std::enable_if_t<SrcBits != 0, Boolean>
   from(Integral<SrcBits, SrcSign> Value) {
+    return Boolean(!Value.isZero());
+  }
+
+  /// An arbitrary-precision integral (__int128, _BitInt): true unless zero,
+  /// not its lowest bit (the generic from() truncates to bool).
+  template <bool SrcSign> static Boolean from(IntegralAP<SrcSign> Value) {
     return Boolean(!Value.isZero());
   }
 

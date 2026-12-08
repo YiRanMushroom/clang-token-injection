@@ -855,11 +855,20 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
                                 std::string(P));
     }
     // The modules built natively (4.5): with the options they were built
-    // with.
+    // with. The generated unit is a program build: it finds the native
+    // versions as `native import` does there (-fnative-import-file=), the
+    // target versions as files of its own build.
     if (!BuiltModules.empty())
       llvm::append_range(Set.PassThrough, PPOpts.NativePreprocessorArgs);
-    for (const auto &[Mod, File] : BuiltModules)
-      Set.PassThrough.push_back("-fmodule-file=" + Mod + "=" + File);
+    for (const BuiltModule &B : BuiltModules) {
+      if (B.Native) {
+        Set.PassThrough.push_back("-Xclang");
+        Set.PassThrough.push_back("-fnative-import-file=" + B.Name + "=" +
+                                  B.File);
+      } else {
+        Set.PassThrough.push_back("-fmodule-file=" + B.Name + "=" + B.File);
+      }
+    }
     Cache = std::make_unique<NativeBuildCache>(S.getDiagnostics(), Set);
   }
   if (!loadLibraries(Loc))
@@ -1064,10 +1073,10 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
       Imports += "import " + PPOpts.NativeModuleNames[I] + ";\n";
   }
   // The modules built natively (4.5); their files are content-addressed.
-  for (const auto &[Mod, File] : BuiltModules) {
-    Text += "// module file " + File + "\n";
-    if (!StringRef(Mod).contains(':'))
-      Imports += "import " + Mod + ";\n";
+  for (const BuiltModule &B : BuiltModules) {
+    Text += "// module file " + B.File + "\n";
+    if (B.Native && !StringRef(B.Name).contains(':'))
+      Imports += "native import " + B.Name + ";\n";
   }
   // The type the native function is matched with: each parameter as the
   // native code has it (translate_wire, 4.2); the result too (only

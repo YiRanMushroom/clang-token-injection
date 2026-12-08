@@ -203,6 +203,8 @@ std::string SemaNative::nativeModuleFile(StringRef Name, SourceLocation Loc) {
     return Known->getValue();
   if (!scanModuleSources(Loc))
     return "";
+  // The builds read and write the cache and run the native compiler.
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
 
   // The interface unit of each version of each module and partition.
@@ -273,6 +275,15 @@ std::string SemaNative::nativeModuleFile(StringRef Name, SourceLocation Loc) {
           D.insert(Deps[*Dep].begin(), Deps[*Dep].end());
         }
     }
+    // What the implementation units of the module import is built first too
+    // (not a dependency of the interface).
+    if (!StringRef(N.first).contains(':'))
+      for (const ModuleUnit &U : *Units)
+        if (!U.Interface && U.Module == N.first &&
+            (N.second ? U.Native : U.Target))
+          for (const auto &[Imported, NativeImport] : U.Imports)
+            if (auto Dep = Resolve(U, Imported, NativeImport, N.second))
+              Visit(*Dep);
     Visiting.erase(N);
     Done.insert(N);
     Order.push_back(N);
@@ -318,7 +329,7 @@ std::string SemaNative::nativeModuleFile(StringRef Name, SourceLocation Loc) {
     }
     Files[N] = O.ModuleFile;
     Objects.push_back(O);
-    BuiltModules.emplace_back(N.first, O.ModuleFile);
+    BuiltModules.push_back({N.first, O.ModuleFile, N.second});
     if (N.second)
       NativeModuleFileOf[N.first] = O.ModuleFile;
   }
