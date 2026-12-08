@@ -95,6 +95,15 @@ bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
     S.Diag(AtLoc, diag::err_ti_decorated_partial_specialization);
     return false;
   }
+  // Spec 12.5: the decorators of a member template of a templated class,
+  // also those written before its template-head, run on each of its
+  // specializations, not on the member template when the class is
+  // instantiated; an explicit specialization of the member template written
+  // before one is formed never runs them.
+  if (PerSpecialization && !AfterTemplateHead && D->getDescribedTemplate() &&
+      D->getDeclContext()->isRecord() &&
+      D->getDeclContext()->isDependentContext())
+    AfterTemplateHead = true;
   auto *A = TIDecoratorsAttr::CreateImplicit(
       S.Context, const_cast<Expr **>(Decorators.data()), Decorators.size(),
       PerSpecialization, AfterTemplateHead, SourceRange(AtLoc));
@@ -1540,6 +1549,17 @@ bool SemaDecorator::initializeFieldSpecialization(
   return true;
 }
 
+/// Whether the member template \p T (or one it was instantiated from) was
+/// explicitly specialized for its class (template <> template <...> X<A>::M):
+/// its specializations come from that declaration, which runs only its own
+/// decorators (spec 12.5).
+static bool isExplicitMemberTemplate(RedeclarableTemplateDecl *T) {
+  for (; T; T = T->getInstantiatedFromMemberTemplate())
+    if (T->isMemberSpecialization())
+      return true;
+  return false;
+}
+
 void SemaDecorator::specializationUsed(Decl *D) {
   if (D->isInvalidDecl() || D->getDeclContext()->isDependentContext())
     return;
@@ -1551,10 +1571,13 @@ void SemaDecorator::specializationUsed(Decl *D) {
     if (!FD->isFunctionTemplateSpecialization() || FD->isDependentContext() ||
         FD->getTemplateSpecializationKind() == TSK_ExplicitSpecialization)
       return;
+    if (isExplicitMemberTemplate(FD->getPrimaryTemplate()))
+      return;
     Pattern = FD->getTemplateInstantiationPattern(/*ForDefinition=*/false);
   } else if (auto *VS = dyn_cast<VarTemplateSpecializationDecl>(D)) {
     if (VS->getSpecializationKind() == TSK_ExplicitSpecialization ||
-        isa<VarTemplatePartialSpecializationDecl>(VS))
+        isa<VarTemplatePartialSpecializationDecl>(VS) ||
+        isExplicitMemberTemplate(VS->getSpecializedTemplate()))
       return;
     Pattern = VS->getTemplateInstantiationPattern();
   }
