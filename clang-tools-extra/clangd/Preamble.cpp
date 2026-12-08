@@ -41,6 +41,7 @@
 #include "clang/Lex/PPCallbacks.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/PreprocessorOptions.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Serialization/ASTReader.h"
 #include "clang/Tooling/CompilationDatabase.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -110,6 +111,7 @@ public:
   std::optional<CapturedASTCtx> takeLife() { return std::move(CapturedCtx); }
 
   bool isMainFileIncludeGuarded() const { return IsMainFileIncludeGuarded; }
+  bool usesNativeCode() const { return UsesNativeCode; }
 
   void AfterExecute(CompilerInstance &CI) override {
     // As part of the Preamble compilation, ASTConsumer
@@ -122,6 +124,8 @@ public:
       CI.getASTReader()->StartTranslationUnit(nullptr);
     }
     CI.getASTContext().setASTMutationListener(nullptr);
+    UsesNativeCode = CI.hasSema() && CI.getLangOpts().TokenInjection &&
+                     CI.getSema().TokenInjection().usedNativeCode();
     CapturedCtx.emplace(CI);
 
     const SourceManager &SM = CI.getSourceManager();
@@ -203,6 +207,7 @@ private:
   MainFileMacros Macros;
   std::vector<PragmaMark> Marks;
   bool IsMainFileIncludeGuarded = false;
+  bool UsesNativeCode = false;
   const clang::LangOptions *LangOpts = nullptr;
   const SourceManager *SourceMgr = nullptr;
   const Preprocessor *PP = nullptr;
@@ -706,6 +711,7 @@ buildPreamble(PathRef FileName, CompilerInvocation CI,
     Result->Marks = CapturedInfo.takeMarks();
     Result->StatCache = std::move(StatCache);
     Result->MainIsIncludeGuarded = CapturedInfo.isMainFileIncludeGuarded();
+    Result->UsesNativeCode = CapturedInfo.usesNativeCode();
     // Move the options instead of copying them. The invocation doesn't need
     // them anymore.
     Result->TargetOpts =

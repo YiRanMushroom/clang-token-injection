@@ -216,7 +216,9 @@ def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
 // TokenInjectionSema::nativeDecorate / nativeCall, SemaNative.cpp):
 //    0 (f, p, n)  native_consteval_as(f, name): checks the function or
 //                 function template f and records the name p[0, n) (empty:
-//                 its own) it is known under. Returns null.
+//                 its own) it is known under. Returns the name recorded:
+//                 empty for f's own qualified name, which is the same as no
+//                 name.
 //    1 (f, p, n)  native_consteval_implementation_as(f, name): the same for
 //                 the native side.
 //    2 (p, n)     the call of the native function known under the name of

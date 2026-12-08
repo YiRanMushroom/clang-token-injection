@@ -17,6 +17,8 @@
 #include "InlayHints.h"
 #include "ParsedAST.h"
 #include "Preamble.h"
+#include "NativeWatcher.h"
+#include "clang/Lex/PreprocessorOptions.h"
 #include "Protocol.h"
 #include "SemanticHighlighting.h"
 #include "SemanticSelection.h"
@@ -66,15 +68,43 @@ namespace {
 static constexpr trace::Metric TweakAvailable(
     "tweak_available", trace::Metric::Counter, "tweak_id");
 
+// The native libraries and module files an AST that ran native code depends
+// on (absolute); none if it ran none.
+std::vector<std::string> nativeDependencies(ParsedAST &AST) {
+  std::vector<std::string> Deps;
+  if (!AST.usesNativeCode())
+    return Deps;
+  std::string Dir;
+  if (auto CWD = AST.getSourceManager()
+                     .getFileManager()
+                     .getVirtualFileSystem()
+                     .getCurrentWorkingDirectory())
+    Dir = *CWD;
+  auto Add = [&](llvm::StringRef P) {
+    llvm::SmallString<256> A(P);
+    if (!Dir.empty())
+      llvm::sys::path::make_absolute(Dir, A);
+    llvm::sys::path::remove_dots(A, /*remove_dot_dot=*/true);
+    Deps.push_back(std::string(A));
+  };
+  for (const std::string &L : AST.getLangOpts().NativeMacroLibs)
+    Add(L);
+  for (const std::string &M :
+       AST.getPreprocessor().getPreprocessorOpts().NativeModuleFiles)
+    Add(M);
+  return Deps;
+}
+
 // Update the FileIndex with new ASTs and plumb the diagnostics responses.
 struct UpdateIndexCallbacks : public ParsingCallbacks {
   UpdateIndexCallbacks(FileIndex *FIndex,
                        ClangdServer::Callbacks *ServerCallbacks,
                        const ThreadsafeFS &TFS, AsyncTaskRunner *Tasks,
-                       bool CollectInactiveRegions)
+                       bool CollectInactiveRegions, NativeWatcher *NativeDeps)
       : FIndex(FIndex), ServerCallbacks(ServerCallbacks), TFS(TFS),
         Stdlib{std::make_shared<StdLibSet>()}, Tasks(Tasks),
-        CollectInactiveRegions(CollectInactiveRegions) {}
+        CollectInactiveRegions(CollectInactiveRegions),
+        NativeDeps(NativeDeps) {}
 
   void onPreambleAST(
       PathRef Path, llvm::StringRef Version, CapturedASTCtx ASTCtx,
@@ -136,6 +166,8 @@ struct UpdateIndexCallbacks : public ParsingCallbacks {
   void onMainAST(PathRef Path, ParsedAST &AST, PublishFn Publish) override {
     if (FIndex)
       FIndex->updateMain(Path, AST);
+    if (NativeDeps)
+      NativeDeps->observe(Path, nativeDependencies(AST));
 
     if (ServerCallbacks)
       Publish([&]() {
@@ -172,6 +204,7 @@ private:
   std::shared_ptr<StdLibSet> Stdlib;
   AsyncTaskRunner *Tasks;
   bool CollectInactiveRegions;
+  NativeWatcher *NativeDeps;
 };
 
 class DraftStoreFS : public ThreadsafeFS {
@@ -243,11 +276,17 @@ ClangdServer::ClangdServer(const GlobalCompilationDatabase &CDB,
   // Pass a callback into `WorkScheduler` to extract symbols from a newly
   // parsed file and rebuild the file index synchronously each time an AST
   // is parsed.
+  // Called on the watcher's thread: TUScheduler::rebuild may be.
+  NativeDeps = std::make_unique<NativeWatcher>(
+      [this](std::vector<std::string> Files) {
+        for (const std::string &F : Files)
+          WorkScheduler->rebuild(F);
+      });
   WorkScheduler.emplace(CDB, TUScheduler::Options(Opts),
                         std::make_unique<UpdateIndexCallbacks>(
                             DynamicIdx.get(), Callbacks, TFS,
                             IndexTasks ? &*IndexTasks : nullptr,
-                            PublishInactiveRegions));
+                            PublishInactiveRegions, NativeDeps.get()));
   // Adds an index to the stack, at higher priority than existing indexes.
   auto AddIndex = [&](SymbolIndex *Idx) {
     if (this->Index != nullptr) {
@@ -293,6 +332,8 @@ ClangdServer::~ClangdServer() {
   // Destroying TUScheduler first shuts down request threads that might
   // otherwise access members concurrently.
   // (Nobody can be using TUScheduler because we're on the main thread).
+  // The native watcher stops first: it calls TUScheduler from its thread.
+  NativeDeps->stop();
   WorkScheduler.reset();
   // Now requests have stopped, we can shut down feature modules.
   if (FeatureModules) {
@@ -429,6 +470,7 @@ ClangdServer::createConfiguredContextProvider(const config::Provider *Provider,
 
 void ClangdServer::removeDocument(PathRef File) {
   DraftMgr.removeDraft(File);
+  NativeDeps->forget(File);
   WorkScheduler->remove(File);
 }
 

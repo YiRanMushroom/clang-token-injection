@@ -253,6 +253,23 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   std::string Name;
   if (!readText(Ctx, 2, Args, Name))
     return false;
+  // A leading '::' names the global namespace: the same name without it.
+  if (StringRef(Name).starts_with("::"))
+    Name.erase(0, 2);
+  // A function's own qualified name is the same as no name (4.3): nothing
+  // more is declared.
+  if (Op != 4 && D && D->getAsFunction()) {
+    StringRef Given = Name;
+    PrintingPolicy P(Ctx.getASTContext().getLangOpts());
+    P.SuppressInlineNamespace =
+        llvm::to_underlying(PrintingPolicy::SuppressInlineNamespaceMode::All);
+    P.SuppressUnwrittenScope = true;
+    std::string Own;
+    llvm::raw_string_ostream OS(Own);
+    D->getAsFunction()->printQualifiedName(OS, P);
+    if (Given == Own)
+      Name.clear();
+  }
   if (!TIS->nativeDecorate(/*Implementation=*/Op == 1, D, Name,
                            Ctx.getMetafunctionCallRange())) {
     Ctx.failHard(diag::note_ti_native_decorate_failed)
@@ -261,6 +278,6 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                       : "native_consteval_as");
     return false;
   }
-  Result = Ctx.makeStaticString("", Ctx.getASTContext().CharTy);
+  Result = Ctx.makeStaticString(Name, Ctx.getASTContext().CharTy);
   return true;
 }

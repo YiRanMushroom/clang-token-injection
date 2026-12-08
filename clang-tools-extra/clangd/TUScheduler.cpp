@@ -657,6 +657,8 @@ public:
   ASTWorker(const ASTWorker &other) = delete;
   ASTWorker &operator=(const ASTWorker &other) = delete;
   void update(ParseInputs Inputs, WantDiagnostics, bool ContentChanged);
+  /// TUScheduler::rebuild.
+  void rebuild();
   void
   runWithAST(llvm::StringRef Name,
              llvm::unique_function<void(llvm::Expected<InputsAndAST>)> Action,
@@ -891,6 +893,18 @@ ASTWorker::~ASTWorker() {
   assert(Requests.empty() && !CurrentRequest &&
          "unprocessed requests when destroying ASTWorker");
 #endif
+}
+
+void ASTWorker::rebuild() {
+  ParseInputs Inputs;
+  {
+    std::lock_guard<std::mutex> Lock(Mutex);
+    Inputs = FileInputs;
+  }
+  if (!Inputs.TFS)
+    return;
+  Inputs.ForceRebuild = true;
+  update(std::move(Inputs), WantDiagnostics::Auto, /*ContentChanged=*/false);
 }
 
 void ASTWorker::update(ParseInputs Inputs, WantDiagnostics WantDiags,
@@ -1726,6 +1740,7 @@ bool TUScheduler::blockUntilIdle(Deadline D) const {
 
 bool TUScheduler::update(PathRef File, ParseInputs Inputs,
                          WantDiagnostics WantDiags) {
+  std::unique_lock<std::mutex> FilesLock(FilesMutex);
   std::unique_ptr<FileData> &FD = Files[File];
   bool NewFile = FD == nullptr;
   bool ContentChanged = false;
@@ -1749,7 +1764,15 @@ bool TUScheduler::update(PathRef File, ParseInputs Inputs,
   return NewFile;
 }
 
+void TUScheduler::rebuild(PathRef File) {
+  std::lock_guard<std::mutex> Lock(FilesMutex);
+  auto It = Files.find(File);
+  if (It != Files.end())
+    It->second->Worker->rebuild();
+}
+
 void TUScheduler::remove(PathRef File) {
+  std::unique_lock<std::mutex> FilesLock(FilesMutex);
   bool Removed = Files.erase(File);
   if (!Removed)
     elog("Trying to remove file from TUScheduler that is not tracked: {0}",

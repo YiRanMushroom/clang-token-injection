@@ -260,6 +260,12 @@ package() {
   echo "--rtlib=platform" > $P/bin/x86_64-pc-windows-msvc.cfg
   echo "/clang:--rtlib=platform" > $P/bin/clang-cl.cfg
   cp -aL $SYSROOT $P/$T                                 # headers, import libs, libc++
+  # The std module sources that $T/lib/libc++.modules.json names (../../share/libc++/v1):
+  # `import std;` (CMake's CMAKE_CXX_MODULE_STD). Built by RUNTIMES=self, they are in the
+  # sysroot already.
+  if [ -d "$(dirname $SYSROOT)/share/libc++/v1" ]; then
+    mkdir -p $P/share; rm -rf $P/share/libc++; cp -aL "$(dirname $SYSROOT)/share/libc++" $P/share/
+  fi
   local PV; PV=$(ls $P/lib/clang)                       # the packaged clang's version
   mkdir -p $P/lib/clang/$PV/lib/windows                 # compiler-rt (builtins, ...)
   cp -a $RTLIB/windows/*x86_64* $P/lib/clang/$PV/lib/windows/

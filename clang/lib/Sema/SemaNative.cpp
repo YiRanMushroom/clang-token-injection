@@ -37,11 +37,58 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include <cstdlib>
+#include <map>
+#include <mutex>
 
 using namespace clang;
 
 SemaNative::SemaNative(Sema &S) : S(S) {}
-SemaNative::~SemaNative() = default;
+SemaNative::~SemaNative() { release(); }
+
+namespace {
+/// The libraries loaded in this process (-fnative-calls=in-process), by the
+/// set of copies (NativeBuildCache::loadCopy): the user's libraries in load
+/// order and the generated ones linked with them. A library that needs
+/// another names it by its file name, which finds the one loaded first: two
+/// sets of the same names are not loaded at once while it can be helped. A
+/// set no compilation holds is unloaded when another is loaded.
+struct LoadedLibrarySet {
+  std::vector<llvm::sys::DynamicLibrary> Libs, Generated;
+  unsigned Holders = 0;
+};
+struct LoadedLibraries {
+  std::mutex M;
+  std::map<std::string, LoadedLibrarySet> Sets;
+};
+LoadedLibraries &loadedLibraries() {
+  static LoadedLibraries L;
+  return L;
+}
+void unload(LoadedLibrarySet &Set) {
+  for (auto &DL : llvm::reverse(Set.Generated))
+    llvm::sys::DynamicLibrary::closeLibrary(DL);
+  for (auto &DL : llvm::reverse(Set.Libs))
+    llvm::sys::DynamicLibrary::closeLibrary(DL);
+  Set.Generated.clear();
+  Set.Libs.clear();
+}
+} // namespace
+
+void SemaNative::release() {
+  Entries.clear();
+  Helper.reset();
+  if (Libs == LibState::Loaded)
+    Libs = LibState::NotLoaded;
+  LoadedLibs.clear();
+  if (HeldLibs) {
+    LoadedLibraries &L = loadedLibraries();
+    std::lock_guard<std::mutex> Lock(L.M);
+    auto It = L.Sets.find(*HeldLibs);
+    if (It != L.Sets.end() && It->second.Holders)
+      --It->second.Holders;
+    HeldLibs.reset();
+  }
+}
 
 //===----------------------------------------------------------------------===//
 // The decorators
@@ -559,30 +606,68 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
     return Libs == LibState::Loaded;
   Libs = LibState::Failed;
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
-  for (const std::string &L : S.getLangOpts().NativeMacroLibs) {
-    // By its absolute path in the form of the host (the Windows loader
-    // takes only backslashes): a library of the native code that needs it
-    // finds the one loaded here.
+  // What is loaded is a copy of each library in the cache (loadCopy), by
+  // its absolute path in the form of the host (the Windows loader takes
+  // only backslashes): a library of the native code that needs it finds
+  // the one loaded here.
+  const std::vector<std::string> &Given = S.getLangOpts().NativeMacroLibs;
+  std::vector<std::string> Copies;
+  for (const std::string &L : Given) {
     SmallString<256> P(absolutePath(L));
     llvm::sys::path::native(P);
     std::string Err;
-    if (isolated()) {
+    std::string Copy = Cache->loadCopy(P, Err);
+    if (Copy.empty()) {
+      S.Diag(Loc, diag::err_native_load) << L << Err;
+      return false;
+    }
+    Copies.push_back(Copy);
+  }
+  if (isolated()) {
+    for (size_t I = 0; I != Copies.size(); ++I) {
       uint32_t Handle;
       NativeHelper::Failure F;
-      if (Helper->load(P, Handle, F))
+      if (Helper->load(Copies[I], Handle, F))
         continue;
       // Named as given, as when loaded in this process.
-      if (F.Kind == NativeHelper::Failure::Load && F.Library == P.str())
-        F.Library = L;
+      if (F.Kind == NativeHelper::Failure::Load && F.Library == Copies[I])
+        F.Library = Given[I];
       diagnoseHelperFailure(F, "", Loc);
       return false;
-    } else if (llvm::sys::DynamicLibrary::getPermanentLibrary(P.c_str(), &Err)
-                   .isValid()) {
-      continue;
     }
-    S.Diag(Loc, diag::err_native_load) << L << Err;
-    return false;
+  } else {
+    std::string Key = llvm::join(Copies, "\n");
+    LoadedLibraries &LL = loadedLibraries();
+    std::lock_guard<std::mutex> Lock(LL.M);
+    for (auto It = LL.Sets.begin(); It != LL.Sets.end();) {
+      if (It->first != Key && !It->second.Holders) {
+        unload(It->second);
+        It = LL.Sets.erase(It);
+      } else {
+        ++It;
+      }
+    }
+    LoadedLibrarySet &Set = LL.Sets[Key];
+    if (Set.Libs.size() != Copies.size()) {
+      for (size_t I = Set.Libs.size(); I != Copies.size(); ++I) {
+        std::string Err;
+        llvm::sys::DynamicLibrary DL =
+            llvm::sys::DynamicLibrary::getLibrary(Copies[I].c_str(), &Err);
+        if (!DL.isValid()) {
+          if (!Set.Holders) {
+            unload(Set);
+            LL.Sets.erase(Key);
+          }
+          S.Diag(Loc, diag::err_native_load) << Given[I] << Err;
+          return false;
+        }
+        Set.Libs.push_back(DL);
+      }
+    }
+    ++Set.Holders;
+    HeldLibs = Key;
   }
+  LoadedLibs = std::move(Copies);
   Libs = LibState::Loaded;
   return true;
 }
@@ -662,6 +747,7 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
                                          std::function<bool(StringRef)>
                                              OnCompileError,
                                          SourceLocation Loc) {
+  UsedNative = true;
   auto It = Entries.find(Text);
   if (It != Entries.end())
     return It->second;
@@ -722,7 +808,7 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
       Objects[0].Key.empty())
     return {};
   std::string LinkOptions;
-  for (const std::string &L : S.getLangOpts().NativeMacroLibs) {
+  for (const std::string &L : LoadedLibs) {
     std::string O = Cache->linkOptionsFor(Loc, L);
     if (O.empty())
       return {};
@@ -745,10 +831,16 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
     return E;
   }
   llvm::sys::DynamicLibrary DL =
-      llvm::sys::DynamicLibrary::getPermanentLibrary(Lib.c_str(), &Err);
+      llvm::sys::DynamicLibrary::getLibrary(Lib.c_str(), &Err);
   if (!DL.isValid()) {
     S.Diag(Loc, diag::err_native_load) << Lib << Err;
     return {};
+  }
+  {
+    // Unloaded with the user's libraries it is linked with.
+    LoadedLibraries &LL = loadedLibraries();
+    std::lock_guard<std::mutex> Lock(LL.M);
+    LL.Sets[*HeldLibs].Generated.push_back(DL);
   }
   Entry E;
   E.Call = reinterpret_cast<EntryFn>(
