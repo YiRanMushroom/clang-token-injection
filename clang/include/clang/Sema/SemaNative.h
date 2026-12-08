@@ -72,12 +72,9 @@ public:
   /// Native code was to be run (a call reached the libraries).
   bool usedNativeCode() const { return UsedNative; }
 
-  /// The module file of the native version of the program's module \p Name
-  /// (`native import`, recon/spec/behavior.md 4.5): built natively, with the
-  /// modules it needs, from the module sources of the program
-  /// (-fnative-module-sources=), unless the cache has it; its library is
-  /// loaded with the native libraries given. "" after an error at \p Loc.
-  std::string nativeModuleFile(StringRef Name, SourceLocation Loc);
+  /// Diagnoses that the native library \p Lib did not load (\p Err: the
+  /// loader's message), naming the library it needs that failed if known.
+  void diagnoseLoadFailure(SourceLocation Loc, StringRef Lib, StringRef Err);
 
   /// \name std::meta::native (4.4), SemaNativeQuery.cpp
   ///@{
@@ -167,35 +164,6 @@ private:
   /// the target, the language options, the program's other options when
   /// built for its target, -Xnative arguments.
   bool nativeSettings(SourceLocation Loc, NativeBuildCache::Settings &Set);
-
-  /// \name Modules of the program built natively (4.5), SemaNativeModules.cpp
-  ///@{
-  /// A module unit of the program's sources, as its first lines say.
-  struct ModuleUnit {
-    std::string Path;
-    /// "m" or "m:p".
-    std::string Module;
-    bool Interface = false;
-    /// The versions it is part of (neither written: target).
-    bool Native = false, Target = false;
-    /// What it imports: the module ("m", "m:p") and whether `native import`.
-    std::vector<std::pair<std::string, bool>> Imports;
-  };
-  std::optional<std::vector<ModuleUnit>> Units;
-  bool scanModuleSources(SourceLocation Loc);
-  std::unique_ptr<NativeBuildCache> ModuleCache;
-  /// Built natively for this compilation: each module (name, module file,
-  /// whether it is the native version), the native ones imported by the
-  /// generated code too, and the libraries.
-  struct BuiltModule {
-    std::string Name, File;
-    bool Native;
-  };
-  std::vector<BuiltModule> BuiltModules;
-  std::vector<std::string> BuiltLibs;
-  std::vector<NativeBuildCache::Object> BuiltObjects;
-  llvm::StringMap<std::string> NativeModuleFileOf;
-  ///@}
 
   /// \name std::meta::native (4.4)
   ///@{

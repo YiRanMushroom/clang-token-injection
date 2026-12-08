@@ -66,6 +66,16 @@ struct P1689ModuleInfo {
   /// If this module is a standard c++ interface unit.
   bool IsStdCXXModuleInterface = true;
 
+  /// Optional. Where the compiled module file goes (recon/spec/behavior.md
+  /// 4.5: the versions of a module).
+  std::string CompiledModulePath;
+
+  /// A required module: whether it is imported with `native import` (4.5),
+  /// and whether it is the module of the implementation unit being scanned
+  /// (imported implicitly).
+  bool NativeImport = false;
+  bool ImplementationOf = false;
+
   enum class ModuleType {
     NamedCXXModule
     // To be supported

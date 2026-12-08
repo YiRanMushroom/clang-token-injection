@@ -3,48 +3,107 @@
 #   gcpp::gcpp                an INTERFACE target with the options of the
 #                             language extensions; link it to every target
 #                             that uses them
-#   add_native_project(), target_native_libraries()   in the program's project
-#                             (gcppNativeProject.cmake)
-#   native_library()          in a native project (gcppNativeLibrary.cmake)
+#   target_native_link_libraries(), target_native_link_options(),
+#   target_native_compile_options(), target_native_compile_definitions(),
+#   target_native_include_directories()
+#                             usage requirements of the native build only
+#                             (recon/spec/behavior.md 4.1)
 #
 # It is found as <package>/lib/cmake/gcpp: with the package's bin directory on
 # the PATH, CMAKE_PREFIX_PATH=<package> or gcpp_DIR=<package>/lib/cmake/gcpp.
+#
+# Native code is the native versions of the program's modules (4.5). Each
+# target T that uses gcpp gets a twin, T.gcpp-native, made at the end of the
+# configuration: the native build of T. It has T's sources and options and is
+# compiled for the native target; the dependency scanner tells each of its
+# compiles which versions are needed (a unit nobody needs natively is compiled
+# empty). It links what target_native_link_libraries names and the twins of
+# the targets T links; T's other link libraries are not native code. The
+# twin of a library is a shared library, loaded by the compiler when T is
+# compiled; the twin of an INTERFACE library is an INTERFACE library, so
+# native usage requirements propagate as any usage requirements do.
 
 include_guard(GLOBAL)
 
-# Options of the native builds (recon/spec/behavior.md 4.5), per target:
-#   GCPP_NATIVE_TARGET    -fnative-target=<value>
-#   GCPP_NATIVE_OPTIONS   a list; each item becomes -Xnative <item>
-# Both are initialized from the variables of the same name when a target is
-# created, so a toolchain file can set them.
+# The target of native builds (-fnative-target=), per target, initialized from
+# the variable of the same name, so a toolchain file can set it.
 define_property(TARGET PROPERTY GCPP_NATIVE_TARGET
   INITIALIZE_FROM_VARIABLE GCPP_NATIVE_TARGET
   BRIEF_DOCS "The target of native builds (-fnative-target=)")
-define_property(TARGET PROPERTY GCPP_NATIVE_OPTIONS
-  INITIALIZE_FROM_VARIABLE GCPP_NATIVE_OPTIONS
-  BRIEF_DOCS "Arguments of native builds (-Xnative <item> each)")
+
+# The scanner reads the compile commands of every source of the project to
+# know which versions each unit is needed in (-fgcpp-scan-sources).
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+# A unit's one compile command produces every version the scanner gives it,
+# so its module map lists several modules: CMake's gcc format can say that
+# (its clang format cannot).
+set(CMAKE_CXX_MODULE_MAP_FORMAT gcc)
+set(CMAKE_CXX_MODULE_MAP_FLAG "-fgcpp-module-map=<MODULE_MAP_FILE>")
 
 set(GCPP_COMPILE_OPTIONS -std=c++26 -freflection -ftoken-injection -fdecorators)
 set(_gcpp_nt "$<TARGET_PROPERTY:GCPP_NATIVE_TARGET>")
-set(_gcpp_no "$<TARGET_PROPERTY:GCPP_NATIVE_OPTIONS>")
-# SHELL: keeps each "-Xnative <item>" pair whole (no de-duplication of the
-# repeated -Xnative); the item is quoted, so it may contain spaces.
 list(APPEND GCPP_COMPILE_OPTIONS
   "$<$<BOOL:${_gcpp_nt}>:-fnative-target=${_gcpp_nt}>"
-  "$<$<BOOL:${_gcpp_no}>:SHELL:-Xnative \"$<JOIN:${_gcpp_no},\"$<SEMICOLON>SHELL:-Xnative \">\">")
+  "-fgcpp-scan-sources=${CMAKE_BINARY_DIR}/compile_commands.json"
+  "-fgcpp-bmi-dir=${CMAKE_BINARY_DIR}/gcpp/bmi")
 unset(_gcpp_nt)
-unset(_gcpp_no)
 if(NOT TARGET gcpp::gcpp)
   add_library(gcpp::gcpp INTERFACE IMPORTED GLOBAL)
   set_target_properties(gcpp::gcpp PROPERTIES
     INTERFACE_COMPILE_OPTIONS "${GCPP_COMPILE_OPTIONS}")
 endif()
 
-# The module sources of the program (recon/spec/behavior.md 4.5): `native
-# import m;` builds the native version of m from them. At the end of the
-# configuration, each target that links gcpp::gcpp gets
-# -fnative-module-sources=<a file listing the module sources of it and of the
-# targets it links>.
+# target_native_<kind>(<target> <PRIVATE|PUBLIC|INTERFACE> <item>... ...):
+# recorded on <target>, applied to its twin with the same visibility.
+function(_gcpp_native_requirement cmd kind t)
+  if(NOT TARGET ${t})
+    message(FATAL_ERROR "${cmd}(${t}): no such target")
+  endif()
+  set(vis "")
+  foreach(a IN LISTS ARGN)
+    if(a MATCHES "^(PRIVATE|PUBLIC|INTERFACE)$")
+      set(vis ${a})
+      continue()
+    endif()
+    if(vis STREQUAL "")
+      message(FATAL_ERROR
+        "${cmd}(${t}): PRIVATE, PUBLIC or INTERFACE must come before ${a}")
+    endif()
+    if(vis MATCHES "^(PRIVATE|PUBLIC)$")
+      set_property(TARGET ${t} APPEND PROPERTY GCPP_NATIVE_${kind} "${a}")
+    endif()
+    if(vis MATCHES "^(PUBLIC|INTERFACE)$")
+      set_property(TARGET ${t} APPEND PROPERTY GCPP_NATIVE_INTERFACE_${kind} "${a}")
+    endif()
+  endforeach()
+endfunction()
+
+function(target_native_link_libraries t)
+  _gcpp_native_requirement(target_native_link_libraries LINK_LIBRARIES ${t} ${ARGN})
+endfunction()
+function(target_native_link_options t)
+  _gcpp_native_requirement(target_native_link_options LINK_OPTIONS ${t} ${ARGN})
+endfunction()
+function(target_native_compile_options t)
+  _gcpp_native_requirement(target_native_compile_options COMPILE_OPTIONS ${t} ${ARGN})
+endfunction()
+function(target_native_compile_definitions t)
+  _gcpp_native_requirement(target_native_compile_definitions COMPILE_DEFINITIONS ${t} ${ARGN})
+endfunction()
+function(target_native_include_directories t)
+  set(args)
+  get_target_property(src ${t} SOURCE_DIR)
+  foreach(a IN LISTS ARGN)
+    if(NOT a MATCHES "^(PRIVATE|PUBLIC|INTERFACE)$" AND NOT a MATCHES "^\\$<"
+       AND NOT IS_ABSOLUTE "${a}")
+      set(a "${src}/${a}")
+    endif()
+    list(APPEND args "${a}")
+  endforeach()
+  _gcpp_native_requirement(target_native_include_directories INCLUDE_DIRECTORIES
+    ${t} ${args})
+endfunction()
+
 function(_gcpp_targets_in dir out)
   get_property(t DIRECTORY "${dir}" PROPERTY BUILDSYSTEM_TARGETS)
   get_property(subdirs DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
@@ -55,69 +114,210 @@ function(_gcpp_targets_in dir out)
   set(${out} "${t}" PARENT_SCOPE)
 endfunction()
 
-function(_gcpp_linked_targets tgt out)
-  set(seen "${tgt}")
-  set(todo "${tgt}")
+# The link items of <t> (both link properties), aliases resolved.
+function(_gcpp_link_items t out)
+  set(items)
+  get_target_property(type ${t} TYPE)
+  set(props INTERFACE_LINK_LIBRARIES)
+  if(NOT type STREQUAL "INTERFACE_LIBRARY")
+    list(APPEND props LINK_LIBRARIES)
+  endif()
+  foreach(p IN LISTS props)
+    get_target_property(v ${t} ${p})
+    if(v)
+      list(APPEND items ${v})
+    endif()
+  endforeach()
+  set(${out} "${items}" PARENT_SCOPE)
+endfunction()
+
+function(_gcpp_real_target name out)
+  set(r "")
+  if(TARGET "${name}")
+    get_target_property(a "${name}" ALIASED_TARGET)
+    if(a)
+      set(r "${a}")
+    else()
+      set(r "${name}")
+    endif()
+  endif()
+  set(${out} "${r}" PARENT_SCOPE)
+endfunction()
+
+# Whether <t> uses gcpp: it links gcpp::gcpp, directly or through targets of
+# this project it links.
+function(_gcpp_uses t out)
+  set(seen "")
+  set(todo "${t}")
   while(todo)
     list(POP_FRONT todo cur)
-    get_target_property(type ${cur} TYPE)
-    set(libs "")
-    if(NOT type STREQUAL "INTERFACE_LIBRARY")
-      get_target_property(l ${cur} LINK_LIBRARIES)
-      if(l)
-        list(APPEND libs ${l})
+    _gcpp_link_items(${cur} items)
+    foreach(i IN LISTS items)
+      if(i STREQUAL "gcpp::gcpp")
+        set(${out} TRUE PARENT_SCOPE)
+        return()
       endif()
-    endif()
-    get_target_property(l ${cur} INTERFACE_LINK_LIBRARIES)
-    if(l)
-      list(APPEND libs ${l})
-    endif()
-    foreach(lib IN LISTS libs)
-      if(TARGET "${lib}" AND NOT lib IN_LIST seen)
-        get_target_property(imported "${lib}" IMPORTED)
+      _gcpp_real_target("${i}" r)
+      if(r AND NOT r IN_LIST seen)
+        get_target_property(imported ${r} IMPORTED)
         if(NOT imported)
-          list(APPEND seen "${lib}")
-          list(APPEND todo "${lib}")
+          list(APPEND seen ${r})
+          list(APPEND todo ${r})
         endif()
       endif()
     endforeach()
   endwhile()
-  set(${out} "${seen}" PARENT_SCOPE)
+  set(${out} FALSE PARENT_SCOPE)
 endfunction()
 
-function(_gcpp_module_sources)
-  _gcpp_targets_in("${CMAKE_SOURCE_DIR}" targets)
-  foreach(t IN LISTS targets)
-    get_target_property(type ${t} TYPE)
-    if(NOT type MATCHES "^(EXECUTABLE|STATIC_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|OBJECT_LIBRARY)$")
-      continue()
+# Copies the native requirements recorded on <t> to <twin>.
+function(_gcpp_apply_requirements t twin type)
+  foreach(kind LINK_LIBRARIES LINK_OPTIONS COMPILE_OPTIONS COMPILE_DEFINITIONS
+               INCLUDE_DIRECTORIES)
+    get_target_property(v ${t} GCPP_NATIVE_INTERFACE_${kind})
+    if(v)
+      set_property(TARGET ${twin} APPEND PROPERTY INTERFACE_${kind} "${v}")
     endif()
-    get_target_property(libs ${t} LINK_LIBRARIES)
-    if(NOT libs OR NOT "gcpp::gcpp" IN_LIST libs)
-      continue()
-    endif()
-    _gcpp_linked_targets(${t} owners)
-    set(content "")
-    foreach(o IN LISTS owners)
-      get_target_property(sets ${o} CXX_MODULE_SETS)
-      if(NOT sets)
-        continue()
+    if(NOT type STREQUAL "INTERFACE_LIBRARY")
+      get_target_property(v ${t} GCPP_NATIVE_${kind})
+      if(v)
+        set_property(TARGET ${twin} APPEND PROPERTY ${kind} "${v}")
       endif()
-      foreach(set IN LISTS sets)
-        string(APPEND content "$<JOIN:$<PATH:ABSOLUTE_PATH,NORMALIZE,$<TARGET_PROPERTY:${o},CXX_MODULE_SET_${set}>,$<TARGET_PROPERTY:${o},SOURCE_DIR>>,
->
-")
-      endforeach()
-    endforeach()
-    if(content STREQUAL "")
-      continue()
     endif()
-    set(file "${CMAKE_BINARY_DIR}/gcpp/${t}-$<CONFIG>.module-sources")
-    file(GENERATE OUTPUT "${file}" CONTENT "${content}")
-    target_compile_options(${t} PRIVATE "-fnative-module-sources=${file}")
   endforeach()
 endfunction()
-cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _gcpp_module_sources)
 
-include("${CMAKE_CURRENT_LIST_DIR}/gcppNativeProject.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/gcppNativeLibrary.cmake")
+function(_gcpp_make_twins)
+  get_property(done GLOBAL PROPERTY GCPP_TWINS_MADE)
+  if(done)
+    return()
+  endif()
+  set_property(GLOBAL PROPERTY GCPP_TWINS_MADE 1)
+  _gcpp_targets_in("${CMAKE_SOURCE_DIR}" all)
+  set(users)
+  foreach(t IN LISTS all)
+    get_target_property(type ${t} TYPE)
+    if(NOT type MATCHES "^(EXECUTABLE|STATIC_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|OBJECT_LIBRARY|INTERFACE_LIBRARY)$")
+      continue()
+    endif()
+    _gcpp_uses(${t} uses)
+    if(uses)
+      list(APPEND users ${t})
+    endif()
+  endforeach()
+
+  foreach(t IN LISTS users)
+    set(twin "${t}.gcpp-native")
+    get_target_property(type ${t} TYPE)
+    get_target_property(src ${t} SOURCE_DIR)
+    if(type STREQUAL "INTERFACE_LIBRARY")
+      add_library(${twin} INTERFACE)
+    else()
+      add_library(${twin} SHARED)
+      # The sources of <t>: plain sources and module file sets.
+      get_target_property(sources ${t} SOURCES)
+      set(abs)
+      foreach(s IN LISTS sources)
+        if(NOT s MATCHES "^\\$<" AND NOT IS_ABSOLUTE "${s}")
+          set(s "${src}/${s}")
+        endif()
+        list(APPEND abs "${s}")
+      endforeach()
+      if(abs)
+        target_sources(${twin} PRIVATE ${abs})
+      endif()
+      get_target_property(sets ${t} CXX_MODULE_SETS)
+      if(sets)
+        foreach(set IN LISTS sets)
+          get_target_property(files ${t} CXX_MODULE_SET_${set})
+          get_target_property(dirs ${t} CXX_MODULE_DIRS_${set})
+          target_sources(${twin} PRIVATE FILE_SET ${set} TYPE CXX_MODULES
+            BASE_DIRS ${dirs} FILES ${files})
+        endforeach()
+      endif()
+      # <t>'s options, its usage requirements included (not the native code
+      # <t> loads: that is this twin), then the native build's own.
+      set_property(TARGET ${twin} PROPERTY COMPILE_OPTIONS
+        "$<LIST:FILTER,$<TARGET_PROPERTY:${t},COMPILE_OPTIONS>,EXCLUDE,^-fnative-(macro-lib|library-dir)=>"
+        -fgcpp-native-twin)
+      set_property(TARGET ${twin} PROPERTY COMPILE_DEFINITIONS
+        "$<TARGET_PROPERTY:${t},COMPILE_DEFINITIONS>")
+      set_property(TARGET ${twin} PROPERTY INCLUDE_DIRECTORIES
+        "$<TARGET_PROPERTY:${t},INCLUDE_DIRECTORIES>")
+      get_target_property(nt ${t} GCPP_NATIVE_TARGET)
+      if(nt)
+        set_property(TARGET ${twin} PROPERTY GCPP_NATIVE_TARGET "${nt}")
+      endif()
+      set_target_properties(${twin} PROPERTIES
+        CXX_SCAN_FOR_MODULES ON
+        CXX_EXTENSIONS OFF
+        POSITION_INDEPENDENT_CODE ON
+        WINDOWS_EXPORT_ALL_SYMBOLS ON
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/gcpp/native"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/gcpp/native"
+        ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/gcpp/native")
+      target_compile_features(${twin} PRIVATE cxx_std_26)
+    endif()
+    _gcpp_apply_requirements(${t} ${twin} ${type})
+  endforeach()
+
+  # The twins link the twins of what their targets link.
+  foreach(t IN LISTS users)
+    set(twin "${t}.gcpp-native")
+    get_target_property(type ${t} TYPE)
+    set(props INTERFACE_LINK_LIBRARIES)
+    if(NOT type STREQUAL "INTERFACE_LIBRARY")
+      list(APPEND props LINK_LIBRARIES)
+    endif()
+    foreach(p IN LISTS props)
+      get_target_property(v ${t} ${p})
+      foreach(i IN LISTS v)
+        _gcpp_real_target("${i}" r)
+        if(r AND r IN_LIST users)
+          set_property(TARGET ${twin} APPEND PROPERTY ${p} "${r}.gcpp-native")
+        endif()
+      endforeach()
+    endforeach()
+  endforeach()
+
+  # A target that compiles program code loads its twin and the twins its twin
+  # links (dependencies first); other libraries they need are found by the
+  # system loader (-fnative-library-dir= on Windows).
+  foreach(t IN LISTS users)
+    get_target_property(type ${t} TYPE)
+    if(type STREQUAL "INTERFACE_LIBRARY")
+      continue()
+    endif()
+    set(twin "${t}.gcpp-native")
+    set(order "")
+    _gcpp_twin_closure(${twin} order)
+    add_dependencies(${t} ${twin})
+    foreach(l IN LISTS order)
+      target_compile_options(${t} PRIVATE "-fnative-macro-lib=$<TARGET_FILE:${l}>")
+    endforeach()
+    target_compile_options(${t} PRIVATE
+      "$<$<BOOL:$<TARGET_RUNTIME_DLL_DIRS:${twin}>>:-fnative-library-dir=$<JOIN:$<TARGET_RUNTIME_DLL_DIRS:${twin}>,$<SEMICOLON>-fnative-library-dir=>>")
+  endforeach()
+endfunction()
+
+# The shared twins <twin> needs, itself last (a library after those it needs).
+function(_gcpp_twin_closure twin out)
+  set(order "${${out}}")
+  if("${twin}" IN_LIST order)
+    return()
+  endif()
+  foreach(p LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+    get_target_property(v ${twin} ${p})
+    foreach(i IN LISTS v)
+      if(i MATCHES "\\.gcpp-native$" AND TARGET ${i})
+        _gcpp_twin_closure(${i} order)
+      endif()
+    endforeach()
+  endforeach()
+  get_target_property(type ${twin} TYPE)
+  if(type STREQUAL "SHARED_LIBRARY" AND NOT "${twin}" IN_LIST order)
+    list(APPEND order ${twin})
+  endif()
+  set(${out} "${order}" PARENT_SCOPE)
+endfunction()
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _gcpp_make_twins)

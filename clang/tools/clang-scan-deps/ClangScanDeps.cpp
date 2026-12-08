@@ -6,6 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "GcppVersions.h"
 #include "clang/DependencyScanning/DependencyScanningService.h"
 #include "clang/DependencyScanning/DependencyScanningWorker.h"
 #include "clang/Driver/Compilation.h"
@@ -662,7 +663,16 @@ public:
     for (const P1689Rule &R : Rules) {
       Object O{{"primary-output", R.PrimaryOutput}};
 
-      if (R.Provides) {
+      if (!R.VersionProvides.empty()) {
+        Array Provides;
+        for (const P1689ModuleInfo &P : R.VersionProvides)
+          Provides.push_back(
+              Object{{"logical-name", P.ModuleName},
+                     {"compiled-module-path", P.CompiledModulePath},
+                     {"source-path", P.SourcePath},
+                     {"is-interface", P.IsStdCXXModuleInterface}});
+        O.insert({"provides", std::move(Provides)});
+      } else if (R.Provides) {
         Array Provides;
         Object Provided{{"logical-name", R.Provides->ModuleName},
                         {"source-path", R.Provides->SourcePath},
@@ -1052,6 +1062,15 @@ int clang_scan_deps_main(int argc, char **argv, const llvm::ToolContext &) {
         auto MaybeRule = WorkerTool.getP1689ModuleDependencyFile(
             *Input, CWD, MakeformatOutput, MakeformatOutputPath, DiagConsumer);
         handleDiagnostics(Filename, S, Errs);
+        if (MaybeRule) {
+          std::string VersionErrs;
+          llvm::raw_string_ostream VOS(VersionErrs);
+          if (!gcpp::rewriteRuleForVersions(WorkerTool, *Input, CWD,
+                                            *MaybeRule, VOS)) {
+            handleDiagnostics(Filename, VersionErrs, Errs);
+            HadErrors = true;
+          }
+        }
         if (MaybeRule)
           PD.addRules(*MaybeRule);
         else

@@ -593,16 +593,21 @@ public:
   }
 };
 
-void ModuleDepCollector::addRequiredStdCXXModule(StringRef ModuleName) {
+void ModuleDepCollector::addRequiredStdCXXModule(StringRef ModuleName,
+                                                 bool NativeImport,
+                                                 bool ImplementationOf) {
   if (llvm::any_of(RequiredStdCXXModules,
-                   [ModuleName](const P1689ModuleInfo &RequiredModule) {
-                     return RequiredModule.ModuleName == ModuleName;
+                   [&](const P1689ModuleInfo &RequiredModule) {
+                     return RequiredModule.ModuleName == ModuleName &&
+                            RequiredModule.NativeImport == NativeImport;
                    }))
     return;
 
   P1689ModuleInfo RequiredModule;
   RequiredModule.ModuleName = ModuleName.str();
   RequiredModule.Type = P1689ModuleInfo::ModuleType::NamedCXXModule;
+  RequiredModule.NativeImport = NativeImport;
+  RequiredModule.ImplementationOf = ImplementationOf;
   RequiredStdCXXModules.push_back(std::move(RequiredModule));
 }
 
@@ -646,7 +651,9 @@ void ModuleDepCollector::run(DependencyConsumer &Consumer) {
     // Put the module as required instead. Since the implementation
     // unit will import the primary module implicitly.
     if (PP.isInImplementationUnit())
-      MDC.addRequiredStdCXXModule(ProvidedModule.ModuleName);
+      MDC.addRequiredStdCXXModule(ProvidedModule.ModuleName,
+                                  /*NativeImport=*/false,
+                                  /*ImplementationOf=*/true);
     else
       MDC.ProvidedStdCXXModule = ProvidedModule;
   }

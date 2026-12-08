@@ -105,9 +105,16 @@ public:
   /// -Xnative arguments (-fnative-extra-arg=): last on every native compile
   /// and link.
   std::vector<std::string> NativeExtraArgs;
-  /// Files listing the module sources of the program, one per line
-  /// (-fnative-module-sources=): `native import` builds from them (4.5).
-  std::vector<std::string> NativeModuleSources;
+  /// The build of native versions (4.5, "Building"): this compile belongs to
+  /// the native build of its target (-fgcpp-native-twin); the compile
+  /// commands the scanner reads (-fgcpp-scan-sources=); where the compiled
+  /// module files of the versions are (-fgcpp-bmi-dir=).
+  bool GcppNativeTwin = false;
+  std::string GcppScanSources;
+  std::string GcppBMIDir;
+  /// Directories searched for the shared libraries native code depends on
+  /// (-fnative-library-dir=).
+  std::vector<std::string> NativeLibraryDirs;
   /// How native calls are run (-fnative-calls=): "isolated" (the default:
   /// in a separate process, clang-native-helper), "in-process" or "none".
   std::string NativeCalls = "isolated";

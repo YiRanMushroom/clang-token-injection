@@ -1,0 +1,72 @@
+// recon/spec/behavior.md 4.5: @gtl::native_eval (<gtl/native>) on a function
+// of a module with both versions writes both declarations: in the native
+// version the function as written, marked native_consteval_implementation;
+// in the target version a consteval function of the same name and type,
+// declared native_consteval, whose calls run the native one.
+
+// REQUIRES: cxx-stdlib, plugins
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// The native version, built into a native library.
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build --precompile upper.cppm -o upper-native.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fPIC -c upper-native.pcm -o upper-native.o
+// RUN: %clangxx %{cxx-stdlib} -shared upper-native.o -o libupper%pluginext
+// The target version.
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   --precompile upper.cppm -o upper.pcm
+// The program: the calls run natively.
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fmodule-file=upper=upper.pcm -fnative-module-file=upper-native.pcm \
+// RUN:   -fnative-macro-lib=./libupper%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// Native code that native-imports the module gets the ordinary functions.
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build -fmodule-file=upper=upper-native.pcm \
+// RUN:   -fsyntax-only -Xclang -verify gen.cppm
+// Only at namespace scope.
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fsyntax-only -Xclang -verify member.cpp
+
+//--- upper.cppm
+native target module;
+#include <meta>
+#include <string>
+#include <gtl/native>
+export target native module upper;
+namespace txt {
+@gtl::native_eval export std::string shout(std::string s) {
+  for (char &c : s)
+    if (c >= 'a' && c <= 'z')
+      c -= 'a' - 'A';
+  return s + "!";
+}
+@gtl::native_eval export template <class T>
+requires (sizeof(T) >= 4)
+constexpr T twice(T v) { return v + v; }
+}
+
+//--- main.cpp
+#include <string>
+import upper;
+static_assert(txt::shout("abc") == "ABC!");
+static_assert(txt::twice(21) == 42);
+static_assert(txt::twice(1.5) == 3.0);
+std::string at_run_time() {
+  return txt::shout("x"); // expected-error {{call to consteval function 'txt::shout' is not a constant expression}}
+}
+
+//--- gen.cppm
+// expected-no-diagnostics
+module;
+#include <string>
+export native module gen;
+native import upper;
+std::string g() { return txt::shout("x"); }
+int h(int v) { return txt::twice(v); }
+
+//--- member.cpp
+#include <gtl/native>
+struct S {
+  @gtl::native_eval int f() { return 1; } // expected-error {{only a function or function template at namespace scope can be evaluated natively}}
+};

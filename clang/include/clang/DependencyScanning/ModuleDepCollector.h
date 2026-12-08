@@ -154,7 +154,11 @@ private:
   PPCallbacks *CollectorPPPtr = nullptr;
 
   void handleImport(const Module *Imported);
-  void addRequiredStdCXXModule(StringRef ModuleName);
+  /// \p NativeImport: imported with `native import`; \p ImplementationOf:
+  /// the module of the implementation unit being scanned
+  /// (recon/spec/behavior.md 4.5).
+  void addRequiredStdCXXModule(StringRef ModuleName, bool NativeImport = false,
+                               bool ImplementationOf = false);
 
   /// Returns the ID or nothing if the dependency is spurious and is ignored.
   std::optional<ModuleID> handleTopLevelModule(serialization::ModuleFile *MF);

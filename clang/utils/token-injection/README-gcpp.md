@@ -38,25 +38,21 @@ the installed GCC), as for any Clang; `--gcc-toolchain=<dir>` chooses another GC
 
 ## Native code
 
-Native code (`@native_consteval_implementation`, `-fnative-module-file`, `-fnative-macro-lib`)
-runs inside the compiler. It is built for the target recorded in its native module files (all of
-them must agree), unless `-fnative-compile-arg=--target=...` names one; it may be any target
-that runs on the machine that compiles. On Windows, a module compiled with
-`--target=x86_64-pc-windows-msvc` gives native code for the Microsoft ABI with the Microsoft STL,
-in an MSVC DLL, which can use MSVC-built C++ libraries (Qt's MSVC binaries, say); a module
-compiled for mingw, mingw native code. The program's own target does not matter.
+Native code is the native version of the program's modules (`export native target module m;`,
+`__GCPP_NATIVE__` inside it): it runs inside the compiler. The build compiles each version a
+module needs, as the dependency scanner reports (recon/spec/behavior.md 4.5); run directly on
+files, the compiler is given the native module files (`-fnative-module-file=`) and the native
+libraries (`-fnative-macro-lib=`). Code built by other compilers is used from a native module:
+declare it (`extern "C"`) and link it.
 
 For the Microsoft ABI:
 
-- Native code uses a DLL runtime, release (`/MD`) or debug (`/MDd`, for example with a debug
-  Qt), as its module files are built; the library must use the same one. The compiler generates
-  an entry for each native function in a DLL of its own, which passes C++ objects to the
-  library: the two must share one C runtime heap. So the static runtime (`/MT`) is an error, and
-  so is a library whose runtime differs from the module files'.
-- An MSVC DLL exports only what it declares: `lld-link` and `link` have no "export all".
-  The DLL must export the native functions the program calls (the CMake support below does it
-  with `WINDOWS_EXPORT_ALL_SYMBOLS`; by hand, `__declspec(dllexport)` or a `.def` file).
-- The library is linked with an MSVC import library (`.lib`).
+- Native code uses a DLL runtime, release (`/MD`) or debug (`/MDd`), as its module files are
+  built; the libraries it uses must use the same one. The compiler generates an entry for each
+  native function in a DLL of its own, which passes C++ objects to the native library: the two
+  must share one C runtime heap. So the static runtime (`/MT`) is an error.
+- An MSVC DLL exports only what it declares; the CMake package exports everything from the
+  native libraries it builds (`WINDOWS_EXPORT_ALL_SYMBOLS`).
 
 ## CMake: the gcpp package
 
@@ -66,68 +62,37 @@ directory is on the PATH, or with `-DCMAKE_PREFIX_PATH=<package>` (or
 
 - `gcpp::gcpp`, an interface target with `-std=c++26 -freflection -ftoken-injection
   -fdecorators`: link it to every target that uses the extensions;
-- `add_native_project` and `target_native_libraries`, for the program's project;
-- `native_library`, for a native project.
+- `target_native_link_libraries`, `target_native_link_options`, `target_native_compile_options`,
+  `target_native_compile_definitions` and `target_native_include_directories`
+  (`PRIVATE|PUBLIC|INTERFACE`): usage requirements of the native build only;
+- the target property `GCPP_NATIVE_TARGET` (from the variable of the same name): the target of
+  native builds.
 
-The native code is a CMake project of its own. Its native libraries are shared libraries whose
-modules are given in `FILE_SET CXX_MODULES`; `native_library(t)` marks `t` as native code:
+Every target that uses gcpp gets a native build, the target `<t>.gcpp-native` (a shared library;
+an INTERFACE library for an INTERFACE target), made at the end of the configuration. It has the
+target's sources and options; the scanner tells each of its compiles which native versions are
+needed, and a unit nobody needs natively is compiled empty. It links what the `target_native_*`
+commands name and the native builds of the targets `t` links; the target's other link libraries
+are not native code. The compiles of `t` load it. So an INTERFACE library can configure the
+native builds of everything that links it:
 
-    # native/CMakeLists.txt
-    cmake_minimum_required(VERSION 3.28)
-    project(geo_native CXX)
-    find_package(gcpp REQUIRED)
-
-    add_library(mathlib SHARED)
-    target_sources(mathlib PUBLIC FILE_SET CXX_MODULES FILES mathlib.cppm)
-    add_library(geo SHARED)
-    target_sources(geo PUBLIC FILE_SET CXX_MODULES FILES geo.cppm)   # imports mathlib
-    target_link_libraries(geo PRIVATE mathlib)
-    native_library(geo)
-
-How the native project is built (generator, compiler, target, toolchain file, flags) is said
-only by its own `native/CMakePresets.json`, as for any CMake project, for example:
-
-    {
-      "version": 6,
-      "configurePresets": [
-        { "name": "base", "hidden": true, "generator": "Ninja",
-          "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++", "CMAKE_BUILD_TYPE": "Release" } },
-        { "name": "default", "inherits": "base",
-          "cacheVariables": { "CMAKE_CXX_COMPILER_TARGET": "x86_64-pc-windows-msvc" } },
-        { "name": "mingw", "inherits": "base" }
-      ]
-    }
-
-The program's project builds it with `add_native_project(name SOURCE_DIR dir [PRESET p])`, which
-configures `dir` as `cmake --preset p` there would (`p` is `default` if not given) and builds it
-at every build; `target_native_libraries` compiles a target with a native library and the
-libraries it uses:
-
-    # CMakeLists.txt
     cmake_minimum_required(VERSION 3.28)
     project(app CXX)
     find_package(gcpp REQUIRED)
 
-    add_native_project(native_code SOURCE_DIR native)            # or PRESET mingw
-    add_executable(app main.cpp)
-    target_link_libraries(app PRIVATE gcpp::gcpp)
-    target_native_libraries(app PRIVATE native_code::geo)
+    add_library(native_cfg INTERFACE)
+    target_native_compile_definitions(native_cfg INTERFACE SQLITE_THREADSAFE=1)
+    target_native_link_libraries(native_cfg INTERFACE SQLite::SQLite3)
 
-The program's own target is independent of the native project's. `add_native_project` passes
-only the build directory, the install location and `gcpp_DIR`. Configured by hand
-(`cmake --preset default` in `native/`), the native project finds gcpp as above: the package's
-`bin` on the PATH or `CMAKE_PREFIX_PATH=<package>`.
+    add_executable(app src/main.cpp)
+    target_sources(app PRIVATE FILE_SET CXX_MODULES FILES src/sql.cppm src/sql_impl.cpp)
+    target_link_libraries(app PRIVATE gcpp::gcpp native_cfg)
 
-The native project is installed into `<build>/native_code`: for each native library `t`, its
-shared libraries and module files and `t.rsp`, the `-fnative-module-file=`/`-fnative-macro-lib=`
-options that `target_native_libraries` passes as `@<build>/native_code/t.rsp` (clangd reads it
-from `compile_commands.json` too). A change in the native project recompiles the targets that
-use it.
-
-With `CMAKE_EXPORT_COMPILE_COMMANDS` on in the program, the native project's compile commands
-(it is configured with `CMAKE_EXPORT_COMPILE_COMMANDS=ON` in its environment) are merged into
-`<build>/compile_commands.json` after each native build: clangd then knows the native sources
-too.
+The package turns on `CMAKE_EXPORT_COMPILE_COMMANDS` (the scanner reads the commands of the whole
+project to know which versions each unit is needed in) and uses CMake's gcc module-map format
+(one compile may produce several versions of a unit). In `compile_commands.json` the native
+builds' entries are those of `<t>.gcpp-native`; clangd takes a file's first entry, the target
+version's.
 
 Native calls run in a separate process, `clang-native-helper` next to the compiler
 (`-fnative-calls=isolated`, the default, for the compiler and clangd alike): native code that
@@ -137,10 +102,9 @@ compiler itself; `-fnative-calls=none` runs none.
 The compiler and clangd load a copy of each native library, made in the native cache
 (`%LOCALAPPDATA%\gtl-native\load` on Windows, `~/.cache/gtl-native/load` elsewhere) and named
 by the hash of its content: the build can rewrite the libraries while clangd runs, and a
-rebuilt library is loaded as a new copy. clangd watches the native libraries and module files
-of the open files that ran native code and checks those files again when one changes, as it
-does when a header changes.
+rebuilt library is loaded as a new copy. The shared libraries a native library needs are found
+by its run paths, on Windows in the directories the package passes (`-fnative-library-dir=`);
+a library that does not load is named in the error with the library that needs it.
 
-CMake 3.28 or later is needed. A complete example is
-`clang/utils/token-injection/example` in the source tree (its `native/CMakePresets.json` also has
-a preset for Linux).
+CMake 3.28 or later is needed. A
+complete example is `clang/utils/token-injection/example` in the source tree.
