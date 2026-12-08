@@ -12345,6 +12345,14 @@ public:
   ///
   /// \returns true if there was an error that should prevent the introduction
   /// of the new declaration into the AST, false otherwise.
+  /// An explicit specialization of the member template \p Prev of a class
+  /// template specialization (template <> template <...> ... X<A>::M) must
+  /// come before any of M's specializations is instantiated, which would have
+  /// used it (C++ [temp.expl.spec]p7; diagnosed by this fork, recon/spec 12.5).
+  /// \returns true after diagnosing such a specialization.
+  bool CheckMemberTemplateSpecializedAfterUse(RedeclarableTemplateDecl *Prev,
+                                              SourceLocation NewLoc);
+
   bool CheckSpecializationInstantiationRedecl(
       SourceLocation NewLoc,
       TemplateSpecializationKind ActOnExplicitInstantiationNewTSK,

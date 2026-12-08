@@ -1407,7 +1407,23 @@ void StmtPrinter::VisitEmbedExpr(EmbedExpr *Node) {
   OS << NL;
 }
 
+/// Whether \p E is a constant with nothing written behind it: the value of
+/// an interpolated token (token injection), an OpaqueValueExpr without a
+/// source expression under a ConstantExpr holding the value.
+static bool isUnwrittenConstant(const Expr *E) {
+  const auto *CE = dyn_cast_or_null<ConstantExpr>(E);
+  if (!CE || !CE->hasAPValueResult())
+    return false;
+  const auto *OVE = dyn_cast<OpaqueValueExpr>(CE->getSubExpr());
+  return OVE && !OVE->getSourceExpr();
+}
+
 void StmtPrinter::VisitConstantExpr(ConstantExpr *Node) {
+  // A value with no expression behind it is printed as the value.
+  if (isUnwrittenConstant(Node)) {
+    Node->getAPValueResult().printPretty(OS, Policy, Node->getType(), Context);
+    return;
+  }
   PrintExpr(Node->getSubExpr());
 }
 
@@ -2802,7 +2818,11 @@ static void printSplice(raw_ostream &OS, const SpliceSpecifier *S,
 }
 
 void StmtPrinter::VisitCXXSpliceExpr(CXXSpliceExpr *S) {
-  if (S->isSynthetic()) {
+  // A splice that no one wrote, made for an interpolated value or entity
+  // token (\(reflect_constant(v)), \(^^x)), is printed as what it designates.
+  if (S->isSynthetic() ||
+      (S->getSemanticExpr() && !S->getSplice()->isSpecialization() &&
+       isUnwrittenConstant(S->getSplice()->getOperand()))) {
     PrintExpr(S->getSemanticExpr());
     return;
   }

@@ -2276,6 +2276,9 @@ DeclResult Sema::CheckClassTemplate(
   if (IsMemberSpecialization) {
     assert(PrevClassTemplate &&
            "Member specialization without a primary template?");
+    if (TUK != TagUseKind::Friend &&
+        CheckMemberTemplateSpecializedAfterUse(PrevClassTemplate, NameLoc))
+      Invalid = true;
     NewTemplate->setMemberSpecialization();
   }
 
@@ -9533,6 +9536,35 @@ DiagLocForExplicitInstantiation(NamedDecl *D,
   assert(PrevDiagLoc.isValid() &&
          "Explicit instantiation without point of instantiation?");
   return PrevDiagLoc;
+}
+
+bool Sema::CheckMemberTemplateSpecializedAfterUse(
+    RedeclarableTemplateDecl *Prev, SourceLocation NewLoc) {
+  // A member template specialized before keeps its own specializations.
+  if (!Prev || Prev->isMemberSpecialization() ||
+      !Prev->getInstantiatedFromMemberTemplate())
+    return false;
+  auto Check = [&](auto Specializations) {
+    for (auto *Spec : Specializations) {
+      TemplateSpecializationKind TSK = Spec->getTemplateSpecializationKind();
+      SourceLocation POI = Spec->getPointOfInstantiation();
+      if (TSK == TSK_ExplicitSpecialization || TSK == TSK_Undeclared ||
+          POI.isInvalid())
+        continue;
+      Diag(NewLoc, diag::err_specialization_after_instantiation) << Prev;
+      Diag(POI, diag::note_instantiation_required_here)
+          << (TSK != TSK_ImplicitInstantiation);
+      return true;
+    }
+    return false;
+  };
+  if (auto *CTD = dyn_cast<ClassTemplateDecl>(Prev))
+    return Check(CTD->specializations());
+  if (auto *FTD = dyn_cast<FunctionTemplateDecl>(Prev))
+    return Check(FTD->specializations());
+  if (auto *VTD = dyn_cast<VarTemplateDecl>(Prev))
+    return Check(VTD->specializations());
+  return false;
 }
 
 bool

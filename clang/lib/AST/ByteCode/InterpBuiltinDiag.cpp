@@ -225,8 +225,10 @@ bool clang::interp::interp__builtin_constexpr_diag(InterpState &S,
   if (S.ConstexprErroneous)
     return false;
 
-  // kind: 0 print, 1 warning, 2 error; | 16: at the caller's call.
-  if (Negative || Kind > 18 || (Kind & 15) > 2 || (Kind & ~uint64_t(31)) != 0) {
+  // kind: 0 print, 1 warning, 2 error that ends the evaluation
+  // (consteval_error_str), 3 error that returns (constexpr_error_str);
+  // | 16: at the caller's call.
+  if (Negative || Kind > 19 || (Kind & 15) > 3 || (Kind & ~uint64_t(31)) != 0) {
     S.FFDiag(Call, diag::note_constexpr_diag_bad_kind)
         << (Negative ? -1 : static_cast<int>(std::min<uint64_t>(Kind, 1000)));
     return false;
@@ -240,13 +242,14 @@ bool clang::interp::interp__builtin_constexpr_diag(InterpState &S,
   Kind &= 15;
 
   // Only an evaluation that requires a constant expression reports; an error
-  // ends the evaluation regardless.
+  // fails an evaluation that does not report, so that the evaluation that
+  // reports takes place.
   SourceLocation Loc;
   switch (getReportMode(S, OpPC, AtCaller, Loc)) {
   case ReportMode::Silent:
     return true;
   case ReportMode::NotReporting:
-    return Kind != 2;
+    return Kind < 2;
   case ReportMode::Report:
     break;
   }
@@ -273,6 +276,9 @@ bool clang::interp::interp__builtin_constexpr_diag(InterpState &S,
       Diags.Report(Loc, diag::err_constexpr_message_tag) << Tag << Msg;
     else
       Diags.Report(Loc, diag::err_constexpr_message) << Msg;
+    // The error makes the program ill-formed; kind 3 goes on.
+    if (Kind == 3)
+      return true;
     S.ConstexprErroneous = true;
     S.FFDiag(Call, diag::note_constexpr_erroneous);
     return false;
