@@ -1457,15 +1457,19 @@ std::string Preprocessor::getModuleFileOfVersion(StringRef Name, bool Native,
                                                  SourceLocation Loc,
                                                  bool &Diagnosed) {
   Diagnosed = false;
-  if (Native && NativeModuleFileProvider) {
-    std::string File = NativeModuleFileProvider(Name, Loc);
+  if (ModuleFileOfVersionProvider) {
+    std::string File = ModuleFileOfVersionProvider(Name, Native, Loc);
     Diagnosed = File.empty();
     return File;
   }
   const HeaderSearchOptions &Opts = getHeaderSearchInfo().getHeaderSearchOpts();
-  const auto &Files = Native ? Opts.NativeImportFiles : Opts.PrebuiltModuleFiles;
-  if (auto It = Files.find(Name); It != Files.end())
-    return It->second;
+  const decltype(Opts.PrebuiltModuleFiles) *Lists[] = {
+      Native ? &Opts.NativeImportFiles : &Opts.TargetImportFiles,
+      Native ? nullptr : &Opts.PrebuiltModuleFiles};
+  for (const auto *Files : Lists)
+    if (Files)
+      if (auto It = Files->find(Name); It != Files->end())
+        return It->second;
   return std::string();
 }
 

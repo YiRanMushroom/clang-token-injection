@@ -13887,6 +13887,9 @@ UnsignedOrNone clang::getPrimaryModuleHash(const Module *M) {
   if (M->isGlobalModule())
     return std::nullopt;
 
-  StringRef PrimaryModuleName = M->getPrimaryModuleInterfaceName();
+  // The native version of a module is another module (spec 4.5).
+  std::string PrimaryModuleName = M->getPrimaryModuleInterfaceName().str();
+  if (M->isNativeVersion())
+    PrimaryModuleName += "\x01native";
   return getStableHashForModuleName(PrimaryModuleName);
 }

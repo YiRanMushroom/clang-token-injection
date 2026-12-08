@@ -633,19 +633,20 @@ DeclResult Sema::ActOnModuleImport(SourceLocation StartLoc,
   // (for an implementation, the module interface is imported implicitly,
   //  but that's handled in the module decl code).
 
+  // The version of a module that this build does not compile
+  // (recon/spec/behavior.md 4.5): `native import m;` in the program's build,
+  // `import m;` in the native build, compiled for this build's target. The
+  // two versions are unrelated modules: one may import the other.
+  bool OtherVersion = getLangOpts().CPlusPlusModules &&
+                      getLangOpts().TokenInjection && !IsPartition &&
+                      NativeImport != getLangOpts().GcppNativeBuild;
+
   if (getLangOpts().CPlusPlusModules && isCurrentModulePurview() &&
-      getCurrentModule()->Name == ModuleName) {
+      !OtherVersion && getCurrentModule()->Name == ModuleName) {
     Diag(ImportLoc, diag::err_module_self_import_cxx20)
         << ModuleName << currentModuleIsImplementation();
     return true;
   }
-
-  // The version of a module that this build does not compile
-  // (recon/spec/behavior.md 4.5): `native import m;` in the program's build,
-  // `import m;` in the native build.
-  bool OtherVersion = getLangOpts().CPlusPlusModules &&
-                      getLangOpts().TokenInjection && !IsPartition &&
-                      NativeImport != getLangOpts().GcppNativeBuild;
   if (getLangOpts().TokenInjection && !OtherVersion && !IsPartition &&
       getLangOpts().CPlusPlusModules) {
     ModuleMap &Map = PP.getHeaderSearchInfo().getModuleMap();

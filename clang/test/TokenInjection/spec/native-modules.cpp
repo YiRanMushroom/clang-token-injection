@@ -3,6 +3,7 @@
 // DEFINE: %{cc} = %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection
 // DEFINE: %{native} = -Xclang -fgcpp-native-build
 // DEFINE: %{nmf} = -Xclang -fnative-import-file=
+// DEFINE: %{tif} = -Xclang -ftarget-import-file=
 
 // recon/spec/behavior.md 4.5: native and target modules, native import,
 // __GCPP_NATIVE__ and is_native_module().
@@ -29,14 +30,18 @@
 // RUN: %{cc} --precompile sql.cppm -o sql.t.pcm
 // RUN: test ! -e sql.t.pcm
 
-// native import / import pick the version; `export native import`
-// re-exports the native version.
-// In the program's build the native version comes from the native module
-// builder, here from -fnative-import-file=; in the native build the target
-// version from -fmodule-file=. One translation unit may import both.
+// import / native import pick the version, the importer the target it is
+// compiled for (four cases). The two versions are unrelated modules: a unit
+// may import both, and what they declare follows the usual rules. The other
+// version comes from the module builder, here from -fnative-import-file= in
+// the program's build and -fmodule-file= or -ftarget-import-file= (where
+// the native version of the same module is given with -fmodule-file=) in
+// the native build. `export native import` re-exports the native version.
 // RUN: %{cc} -fsyntax-only user.cpp -Xclang -verify %{nmf}sql=sql.n.pcm -fmodule-file=both=both.t.pcm
-// RUN: %{cc} -fsyntax-only user-native.cpp -Xclang -verify %{nmf}both=both.n.pcm
-// RUN: %{cc} -fsyntax-only user-both.cpp -Xclang -verify %{nmf}both=both.n.pcm -fmodule-file=both=both.t.pcm %{nmf}both2=both2.n.pcm -fmodule-file=both2=both2.t.pcm
+// RUN: %{cc} %{native} -fsyntax-only user-native.cpp -Xclang -verify -fmodule-file=both=both.n.pcm
+// RUN: %{cc} -fsyntax-only user-both.cpp -Xclang -verify -Xclang -verify-ignore-unexpected=note %{nmf}both2=both2.n.pcm -fmodule-file=both2=both2.t.pcm
+// RUN: %{cc} %{native} -fsyntax-only user-both.cpp -Xclang -verify -Xclang -verify-ignore-unexpected=note -fmodule-file=both2=both2.n.pcm %{tif}both2=both2.t.pcm
+// RUN: %{cc} %{native} -fsyntax-only both2-impl.cpp -Xclang -verify -fmodule-file=both2=both2.n.pcm %{tif}both2=both2.t.pcm
 // RUN: %{cc} %{native} -fsyntax-only native-unit.cppm -Xclang -verify -fmodule-file=both=both.n.pcm -fmodule-file=tgt=tgt.t.pcm
 // RUN: %{cc} -Xclang -ast-dump -fsyntax-only reexport.cppm %{nmf}sql=sql.n.pcm -fmodule-file=tgt=tgt.t.pcm | FileCheck reexport.cppm
 // RUN: %{cc} --precompile reexport.cppm -o reexport.pcm %{nmf}sql=sql.n.pcm -fmodule-file=tgt=tgt.t.pcm
@@ -44,6 +49,7 @@
 
 // Errors.
 // RUN: %{cc} -fsyntax-only import-errors.cpp -Xclang -verify %{nmf}sql=sql.n.pcm %{nmf}tgt=tgt.t.pcm
+// RUN: %{cc} %{native} -fsyntax-only native-import-errors.cpp -Xclang -verify -fmodule-file=tgt=tgt.t.pcm
 // RUN: %{cc} -fsyntax-only wrong-file.cpp -Xclang -verify -fmodule-file=sql=sql.n.pcm
 // RUN: %{cc} %{native} -fsyntax-only impl.cpp -Xclang -verify -fmodule-file=tgt=tgt.t.pcm
 // RUN: %{cc} -fsyntax-only impl2.cpp -Xclang -verify -fmodule-file=tgt=tgt.t.pcm
@@ -51,6 +57,11 @@
 // RUN: %{cc} %{native} -fsyntax-only twice.cppm -Xclang -verify
 // RUN: %{cc} --precompile part.cppm -o part.pcm
 // RUN: %{cc} -fsyntax-only primary.cppm -Xclang -verify -fmodule-file=pm:part=part.pcm
+
+// A module file records its case, version and target; an import checks both.
+// RUN: %{cc} %{native} --target=aarch64-linux-gnu --precompile both2.cppm -o both2.n.arm.pcm
+// RUN: not %{cc} --target=x86_64-linux-gnu -fsyntax-only native-user.cpp %{nmf}both2=both2.n.arm.pcm 2>&1 | FileCheck case.txt
+// RUN: not %{cc} %{native} --target=x86_64-linux-gnu -fsyntax-only native-user.cpp -fmodule-file=both2=both2.n.arm.pcm 2>&1 | FileCheck case.txt
 
 // Dependency scanning: in the program's build a native unit is empty and
 // provides nothing; in the native build it provides its module.
@@ -103,12 +114,18 @@ int x = columns() + f();
 int y = sizeof(&only_native);   // expected-error {{use of undeclared identifier 'only_native'}}
 
 //--- user-both.cpp
-// expected-no-diagnostics
-import both;
-native import both;
+// Both versions of a module are different modules, and both declare h:
+// ill-formed by the ordinary rules.
+// expected-error@both2.cppm:2 {{declaration 'h' attached to named module 'both2' cannot be attached to other modules}}
 import both2;
 native import both2;
-int x = f() + only_native() + h();
+int x = h();
+
+//--- both2-impl.cpp
+// expected-no-diagnostics
+// Native both2 may import target both2: another module (not a self-import).
+native module both2;
+import both2;
 
 //--- native-unit.cppm
 // expected-no-diagnostics
@@ -141,6 +158,9 @@ native import sql;
 import sql;          // expected-error {{module 'sql' has no target version; it has only the native version}}
 native import tgt;   // expected-error {{module 'tgt' has no native version; it has only the target version}}
 
+//--- native-import-errors.cpp
+native import tgt;   // expected-error {{module 'tgt' has no native version; it has only the target version}}
+
 //--- wrong-file.cpp
 import sql;          // expected-error {{module 'sql' has no target version; it has only the native version}}
 
@@ -164,6 +184,13 @@ export int p();
 //--- primary.cppm
 export module pm;
 export import :part;   // expected-error {{partition 'pm:part' is in the native and target versions, but module 'pm' has only the target version}}
+
+//--- native-user.cpp
+native import both2;
+int x = h();
+
+//--- case.txt
+// CHECK: error: precompiled file 'both2.n.arm.pcm' was compiled for the target 'aarch64-unknown-linux-gnu' but the current translation unit is being compiled for target 'x86_64-unknown-linux-gnu'
 
 //--- scan.txt
 // TARGET-NOT: "provides"

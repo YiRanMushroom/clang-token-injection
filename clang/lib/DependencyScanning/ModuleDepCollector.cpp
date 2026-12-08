@@ -585,6 +585,10 @@ public:
                     const Module *Imported) override {
     auto &PP = MDC.ScanInstance.getPreprocessor();
     if (PP.getLangOpts().CPlusPlusModules && PP.isImportingCXXNamedModules()) {
+      // Only imports of the version this build compiles, for now; the other
+      // versions are planned by the scan (recon/spec/behavior.md 4.5).
+      if (PP.isNativeImportDirective() != PP.getLangOpts().GcppNativeBuild)
+        return;
       MDC.addRequiredStdCXXModule(Path[0].getIdentifierInfo()->getName());
       return;
     }
