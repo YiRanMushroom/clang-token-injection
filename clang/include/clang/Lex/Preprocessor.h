@@ -425,6 +425,8 @@ private:
   /// after the run starts a directive.
   Token LastVersionWord;
   ModuleVersionWords PendingVersionWords;
+  /// isNativeImportDirective.
+  bool InNativeImportDirective = false;
 
   /// Whether the first module directive of the main file was seen, and
   /// whether its version words leave this unit out of this build (the native
@@ -2797,19 +2799,26 @@ public:
   /// after the first module directive is then left out.
   bool isUnitOutsideBuild() const { return UnitOutsideBuild; }
 
-  /// The native module builder (recon/spec/behavior.md 4.5): the module file
-  /// of the native version of the named module \p Name, built if needed;
-  /// empty after it has diagnosed. Used in the program's build for
-  /// `native import` and for native modules that module files import.
-  /// Without it, -fnative-import-file= gives the files.
-  llvm::unique_function<std::string(StringRef Name, SourceLocation Loc)>
-      NativeModuleFileProvider;
+  /// Whether the import directive being reported to the callbacks
+  /// (PPCallbacks::moduleImport) is `native import`
+  /// (recon/spec/behavior.md 4.5).
+  bool isNativeImportDirective() const { return InNativeImportDirective; }
+
+  /// The module file given for the native (\p Native) or target version of
+  /// the named module \p Name, the version this build does not compile,
+  /// compiled for this build's target (`native import m;` in the program's
+  /// build, `import m;` in the native build; recon/spec/behavior.md 4.5).
+  /// It only looks files up; the compiler never builds modules itself.
+  /// Empty after it has diagnosed. Without it, -fnative-import-file= or
+  /// -ftarget-import-file= (then -fmodule-file=) give the files.
+  llvm::unique_function<std::string(StringRef Name, bool Native,
+                                    SourceLocation Loc)>
+      ModuleFileOfVersionProvider;
 
   /// The module file of the native (\p Native) or target version of the
-  /// named module \p Name, for the version this build does not compile: from
-  /// NativeModuleFileProvider or -fnative-import-file= for the native
-  /// version, from -fmodule-file= for the target version. Empty if there is
-  /// none; \p Diagnosed says whether the provider has diagnosed that.
+  /// named module \p Name, for the version this build does not compile
+  /// (ModuleFileOfVersionProvider). Empty if there is none; \p Diagnosed
+  /// says whether the provider has diagnosed that.
   std::string getModuleFileOfVersion(StringRef Name, bool Native,
                                      SourceLocation Loc, bool &Diagnosed);
 

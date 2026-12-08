@@ -4198,10 +4198,9 @@ void Preprocessor::HandleCXXImportDirective(Token ImportTok) {
   llvm::SaveAndRestore<bool> SaveImportingCXXModules(
       this->ImportingCXXNamedModules, true);
   // `native import m;` imports the native version of m, `import m;` the
-  // target version (recon/spec/behavior.md 4.5). Only an import of the
-  // version this build compiles is a dependency of this build's scan.
+  // target version (recon/spec/behavior.md 4.5); the callbacks see every
+  // import, with its version (isNativeImportDirective).
   bool NativeImport = LastVersionWord.is(tok::identifier);
-  bool ImportOfThisBuild = NativeImport == getLangOpts().GcppNativeBuild;
 
   Token Tok;
   if (LexHeaderName(Tok)) {
@@ -4238,7 +4237,7 @@ void Preprocessor::HandleCXXImportDirective(Token ImportTok) {
     std::string FlatName;
     bool IsValid =
         (IsPartition && ModuleDeclState.isNamedModule()) || !IsPartition;
-    if (Callbacks && IsValid && ImportOfThisBuild) {
+    if (Callbacks && IsValid) {
       if (IsPartition && ModuleDeclState.isNamedModule()) {
         FlatName += ModuleDeclState.getPrimaryName();
         FlatName += ":";
@@ -4250,6 +4249,8 @@ void Preprocessor::HandleCXXImportDirective(Token ImportTok) {
 
       // We don't/shouldn't load the standard c++20 modules when preprocessing.
       // so the imported module is nullptr.
+      llvm::SaveAndRestore<bool> SaveNative(InNativeImportDirective,
+                                            NativeImport);
       Callbacks->moduleImport(ImportTok.getLocation(),
                               ModuleIdPath(FlatNameLoc),
                               /*Imported=*/nullptr);
