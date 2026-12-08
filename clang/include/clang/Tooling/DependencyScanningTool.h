@@ -26,6 +26,9 @@ struct P1689Rule {
   std::string PrimaryOutput;
   std::optional<dependencies::P1689ModuleInfo> Provides;
   std::vector<dependencies::P1689ModuleInfo> Requires;
+  /// The versions of the unit this compile produces, each a provided module
+  /// of its own (recon/spec/behavior.md 4.5); replaces Provides when set.
+  std::vector<dependencies::P1689ModuleInfo> VersionProvides;
 };
 
 /// The high-level implementation of the dependency discovery tool that runs on

@@ -4302,11 +4302,6 @@ def fnative_target_EQ : Joined<["-"], "fnative-target=">, Group<f_Group>,
   HelpText<"The target of native builds (default: the program's target if it "
            "runs on this machine, else this machine's)">,
   MarshallingInfoString<PreprocessorOpts<"NativeTarget">>;
-def fnative_module_sources_EQ : Joined<["-"], "fnative-module-sources=">,
-  Group<f_Group>, MetaVarName<"<file>">,
-  HelpText<"A file listing the module sources of the program, one per line: "
-           "'native import' builds the native versions from them">,
-  MarshallingInfoStringVector<PreprocessorOpts<"NativeModuleSources">>;
 def Xnative : Separate<["-"], "Xnative">, Visibility<[ClangOption]>,
   MetaVarName<"<arg>">,
   HelpText<"Pass <arg> to native builds (compiling and linking)">;
@@ -4314,6 +4309,28 @@ def fnative_extra_arg_EQ : Joined<["-"], "fnative-extra-arg=">,
   Visibility<[CC1Option]>,
   HelpText<"An -Xnative argument: last on every native compile and link">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeExtraArgs">>;
+// The build of native versions (recon/spec/behavior.md 4.5, "Building"; the
+// gcpp CMake package passes these).
+def fgcpp_native_twin : Flag<["-"], "fgcpp-native-twin">, Group<f_Group>,
+  HelpText<"This compile belongs to the native build of its target: the "
+           "dependency scanner gives it native-target versions only">,
+  MarshallingInfoFlag<PreprocessorOpts<"GcppNativeTwin">>;
+def fgcpp_scan_sources_EQ : Joined<["-"], "fgcpp-scan-sources=">,
+  Group<f_Group>, MetaVarName<"<file>">,
+  HelpText<"A compile_commands.json: the dependency scanner reads the "
+           "commands in it that carry this option, to know which versions "
+           "of each unit are needed">,
+  MarshallingInfoString<PreprocessorOpts<"GcppScanSources">>;
+def fgcpp_bmi_dir_EQ : Joined<["-"], "fgcpp-bmi-dir=">, Group<f_Group>,
+  MetaVarName<"<dir>">,
+  HelpText<"Where the compiled module files of the versions are "
+           "(<dir>/<module>@<version>.pcm)">,
+  MarshallingInfoString<PreprocessorOpts<"GcppBMIDir">>;
+def fnative_library_dir_EQ : Joined<["-"], "fnative-library-dir=">,
+  Group<f_Group>, MetaVarName<"<dir>">,
+  HelpText<"A directory searched for the shared libraries native code "
+           "depends on when it is loaded">,
+  MarshallingInfoStringVector<PreprocessorOpts<"NativeLibraryDirs">>;
 def fdump_lang_injection_EQ : Joined<["-"], "fdump-lang-injection=">,
   Group<f_Group>, MetaVarName<"<file>">,
   HelpText<"Write the expansion log of token injection (macro expansions, "
@@ -4343,6 +4360,14 @@ def ftarget_import_file_EQ : Joined<["-"], "ftarget-import-file=">,
   Visibility<[CC1Option]>, MetaVarName<"<name>=<file>">,
   HelpText<"In the native build, the module file of the target version of "
            "module <name>, for 'import' in native code">;
+def fgcpp_module_map_EQ : Joined<["-"], "fgcpp-module-map=">,
+  Group<f_Group>, Visibility<[ClangOption]>, MetaVarName<"<file>">,
+  HelpText<"A module map in CMake's gcc format: one compile of each version "
+           "the map provides, with the module files it requires">;
+def fgcpp_module_map_entry_EQ : Joined<["-"], "fgcpp-module-map-entry=">,
+  Group<f_Group>, Visibility<[ClangOption]>, MetaVarName<"<module>">,
+  HelpText<"With -fgcpp-module-map=: compile only the version <module> of "
+           "the map (the driver runs itself so for each extra version)">;
 def fgcpp_native_build : Flag<["-"], "fgcpp-native-build">,
   Visibility<[CC1Option]>,
   HelpText<"Compile the native version of the program's modules: units "
