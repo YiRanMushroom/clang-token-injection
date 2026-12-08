@@ -305,6 +305,7 @@ void Preprocessor::expandWithMacroSource(ArrayRef<Token> Toks,
   PreprocessMacroSource *SavedSource = ActiveMacroSource;
   ActiveMacroSource = &Source;
   Token SavedExport = LastExportKeyword;
+  Token SavedVersionWord = LastVersionWord;
   bool SavedDisable = DisableMacroExpansion;
   DisableMacroExpansion = false;
   ++LexLevel;
@@ -331,6 +332,7 @@ void Preprocessor::expandWithMacroSource(ArrayRef<Token> Toks,
   --LexLevel;
   DisableMacroExpansion = SavedDisable;
   LastExportKeyword = SavedExport;
+  LastVersionWord = SavedVersionWord;
   ActiveMacroSource = SavedSource;
   Diags = SavedDiags;
   Callbacks = std::move(SavedCallbacks);
@@ -393,6 +395,7 @@ bool Preprocessor::runInjectedPragmas(SmallVectorImpl<Token> &Toks) {
   if (WasCaching)
     ExitCachingLexMode();
   Token SavedExport = LastExportKeyword;
+  Token SavedVersionWord = LastVersionWord;
   ++LexLevel;
   size_t Depth = IncludeMacroStack.size();
 
@@ -433,6 +436,7 @@ bool Preprocessor::runInjectedPragmas(SmallVectorImpl<Token> &Toks) {
     RemoveTopOfLexerStack();
   --LexLevel;
   LastExportKeyword = SavedExport;
+  LastVersionWord = SavedVersionWord;
   if (WasCaching)
     EnterCachingLexModeUnchecked();
   Toks.assign(Out.begin(), Out.end());

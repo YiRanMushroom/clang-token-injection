@@ -116,6 +116,11 @@ public:
   /// The mapping of module names to prebuilt module files.
   std::map<std::string, std::string, std::less<>> PrebuiltModuleFiles;
 
+  /// The module files of native versions of modules, for `native import`
+  /// in the program's build (recon/spec/behavior.md 4.5), when no native
+  /// module builder provides them (Sema::NativeModuleFileProvider); cc1 -fnative-import-file=.
+  std::map<std::string, std::string, std::less<>> NativeImportFiles;
+
   /// The directories used to load prebuilt module files.
   std::vector<std::string> PrebuiltModulePaths;
 

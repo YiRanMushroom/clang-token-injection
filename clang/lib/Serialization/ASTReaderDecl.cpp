@@ -2430,6 +2430,7 @@ void ASTDeclReader::VisitCXXConversionDecl(CXXConversionDecl *D) {
 void ASTDeclReader::VisitImportDecl(ImportDecl *D) {
   VisitDecl(D);
   D->ImportedModule = readModule();
+  D->NativeImport = Record.readInt();
   D->setImportComplete(Record.readInt());
   auto *StoredLocs = D->getTrailingObjects();
   for (unsigned I = 0, N = Record.back(); I != N; ++I)

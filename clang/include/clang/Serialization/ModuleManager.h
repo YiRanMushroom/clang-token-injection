@@ -232,7 +232,9 @@ public:
   ModuleFile &operator[](unsigned Index) const { return *Chain[Index]; }
 
   /// Returns the module associated with the given module name.
-  ModuleFile *lookupByModuleName(StringRef ModName) const;
+  /// \p Native: the native version of the module (recon/spec/behavior.md
+  /// 4.5); the target version otherwise.
+  ModuleFile *lookupByModuleName(StringRef ModName, bool Native = false) const;
 
   /// Returns the module associated with the given module file name.
   ModuleFile *lookupByFileName(ModuleFileName FileName) const;

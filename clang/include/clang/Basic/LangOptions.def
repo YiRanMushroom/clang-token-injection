@@ -558,6 +558,10 @@ LANGOPT(TokenInjectionTestHooks, 1, 0, NotCompatible, "test-only token injection
 LANGOPT(SpliceWrapStress, 1, 0, Benign, "test-only: wrap names in synthetic splice nodes")
 LANGOPT(TokenInjectionVerifyOpenReads, 1, 0, Benign, "test-only: report stale reads of properties of open classes")
 LANGOPT(TokenSpliceStress, 1, 0, Benign, "test-only: splice every identifier at a macro-call site by itself")
+// The native build of the program's modules (recon/spec/behavior.md 4.5):
+// units are compiled for their native version, __GCPP_NATIVE__ is defined.
+// Benign: a target compilation imports native BMIs with `native import`.
+LANGOPT(GcppNativeBuild, 1, 0, Benign, "native build of native modules")
 
 LANGOPT(StablePointerSubtraction, 1, 0, NotCompatible, "Make unaligned pointer subtraction stable")
 

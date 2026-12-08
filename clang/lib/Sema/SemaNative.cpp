@@ -647,7 +647,10 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
   // its absolute path in the form of the host (the Windows loader takes
   // only backslashes): a library of the native code that needs it finds
   // the one loaded here.
-  const std::vector<std::string> &Given = S.getLangOpts().NativeMacroLibs;
+  // The libraries given, then those built from the program's modules (4.5),
+  // which may need them.
+  std::vector<std::string> Given = S.getLangOpts().NativeMacroLibs;
+  llvm::append_range(Given, BuiltLibs);
   std::vector<std::string> Copies;
   for (const std::string &L : Given) {
     SmallString<256> P(absolutePath(L));
@@ -720,8 +723,8 @@ bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
                               bool &DebugRuntime) {
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
   const std::vector<std::string> &Args = PPOpts.NativeCompileArgs;
-  std::string Given;
-  for (size_t I = 0; I != Args.size(); ++I) {
+  std::string Given = PPOpts.NativeTarget;
+  for (size_t I = 0; Given.empty() && I != Args.size(); ++I) {
     StringRef A = Args[I];
     if (A.consume_front("--target=") || A.consume_front("-target="))
       Given = A.str();
@@ -744,6 +747,14 @@ bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
   }
   if (Given.empty())
     Target = FromModules;
+  // Else the program's target if it runs on this machine (4.5), else this
+  // machine's (the compiler's default).
+  if (Given.empty() && Target.empty()) {
+    const llvm::Triple &Program = S.Context.getTargetInfo().getTriple();
+    llvm::Triple Host(llvm::sys::getProcessTriple());
+    if (Program.getArch() == Host.getArch() && Program.getOS() == Host.getOS())
+      Target = Program.str();
+  }
   llvm::Triple T(Given.empty() ? Target : Given);
   if (T.getTriple().empty())
     T = llvm::Triple(llvm::sys::getDefaultTargetTriple());
@@ -779,6 +790,26 @@ static std::string md5Hex(StringRef Data) {
   return std::string(R.digest());
 }
 
+bool SemaNative::nativeSettings(SourceLocation Loc,
+                                NativeBuildCache::Settings &Set) {
+  const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
+  Set = NativeBuildCache::settingsFor(PPOpts);
+  Set.PassThrough = PPOpts.NativeCompileArgs;
+  Set.Extra = PPOpts.NativeExtraArgs;
+  llvm::Triple Native;
+  if (!nativeTarget(Loc, Native, Set.Target, Set.DebugRuntime))
+    return false;
+  // The program's other options (target, code generation, libraries,
+  // toolchain) when the native code is built for the program's target (4.5).
+  const llvm::Triple &Program = S.Context.getTargetInfo().getTriple();
+  if (Native.getArch() == Program.getArch() &&
+      Native.getOS() == Program.getOS() &&
+      Native.getEnvironment() == Program.getEnvironment())
+    llvm::append_range(Set.PassThrough, PPOpts.NativeProgramArgs);
+  Set.WorkingDir = workingDir();
+  return true;
+}
+
 SemaNative::Entry SemaNative::getEntry(const std::string &Name,
                                          const std::string &Text,
                                          std::function<bool(StringRef)>
@@ -792,19 +823,9 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
   if (!Cache) {
-    NativeBuildCache::Settings Set = NativeBuildCache::settingsFor(PPOpts);
-    Set.PassThrough = PPOpts.NativeCompileArgs;
-    llvm::Triple Native;
-    if (!nativeTarget(Loc, Native, Set.Target, Set.DebugRuntime))
+    NativeBuildCache::Settings Set;
+    if (!nativeSettings(Loc, Set))
       return {};
-    // The program's options for libraries and the toolchain, when the native
-    // code is built for the program's target (4.1: it is built for the
-    // host, whatever the program is compiled for).
-    const llvm::Triple &Program = S.Context.getTargetInfo().getTriple();
-    if (Native.getArch() == Program.getArch() &&
-        Native.getOS() == Program.getOS() &&
-        Native.getEnvironment() == Program.getEnvironment())
-      llvm::append_range(Set.PassThrough, PPOpts.NativeProgramArgs);
     // Headers are found where the module files found theirs.
     std::vector<std::pair<std::string, std::string>> Headers;
     bool Libcxx = false;
@@ -833,7 +854,12 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
                                 PPOpts.NativeModuleNames[I] + "=" +
                                 std::string(P));
     }
-    Set.WorkingDir = workingDir();
+    // The modules built natively (4.5): with the options they were built
+    // with.
+    if (!BuiltModules.empty())
+      llvm::append_range(Set.PassThrough, PPOpts.NativePreprocessorArgs);
+    for (const auto &[Mod, File] : BuiltModules)
+      Set.PassThrough.push_back("-fmodule-file=" + Mod + "=" + File);
     Cache = std::make_unique<NativeBuildCache>(S.getDiagnostics(), Set);
   }
   if (!loadLibraries(Loc))
@@ -1004,7 +1030,7 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
   }
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
   if (PPOpts.NativeModuleFiles.empty() &&
-      S.getLangOpts().NativeMacroLibs.empty()) {
+      S.getLangOpts().NativeMacroLibs.empty() && BuiltModules.empty()) {
     S.Diag(Loc, diag::err_native_no_code) << Name;
     return false;
   }
@@ -1036,6 +1062,12 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
     // exports, and the file is still given (-fmodule-file=a:p=...).
     if (!StringRef(PPOpts.NativeModuleNames[I]).contains(':'))
       Imports += "import " + PPOpts.NativeModuleNames[I] + ";\n";
+  }
+  // The modules built natively (4.5); their files are content-addressed.
+  for (const auto &[Mod, File] : BuiltModules) {
+    Text += "// module file " + File + "\n";
+    if (!StringRef(Mod).contains(':'))
+      Imports += "import " + Mod + ";\n";
   }
   // The type the native function is matched with: each parameter as the
   // native code has it (translate_wire, 4.2); the result too (only

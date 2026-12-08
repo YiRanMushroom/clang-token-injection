@@ -10281,12 +10281,15 @@ public:
                                  SourceLocation ModuleLoc, ModuleDeclKind MDK,
                                  ModuleIdPath Path, ModuleIdPath Partition,
                                  ModuleImportState &ImportState,
-                                 bool SeenNoTrivialPPDirective);
+                                 bool SeenNoTrivialPPDirective,
+                                 ModuleVersionWords Words = {});
 
   /// The parser has processed a global-module-fragment declaration that begins
   /// the definition of the global module fragment of the current module unit.
   /// \param ModuleLoc The location of the 'module' keyword.
-  DeclGroupPtrTy ActOnGlobalModuleFragmentDecl(SourceLocation ModuleLoc);
+  /// \param Words The version words before 'module' (native module;).
+  DeclGroupPtrTy ActOnGlobalModuleFragmentDecl(SourceLocation ModuleLoc,
+                                               ModuleVersionWords Words = {});
 
   /// The parser has processed a private-module-fragment declaration that begins
   /// the definition of the private module fragment of the current module unit.
@@ -10303,10 +10306,13 @@ public:
   /// \param ImportLoc The location of the 'import' keyword.
   /// \param Path The module toplevel name as an access path.
   /// \param IsPartition If the name is for a partition.
+  /// \param NativeImport If it was written `native import`: it imports the
+  ///        native version of the module (recon/spec/behavior.md 4.5).
   DeclResult ActOnModuleImport(SourceLocation StartLoc,
                                SourceLocation ExportLoc,
                                SourceLocation ImportLoc, ModuleIdPath Path,
-                               bool IsPartition = false);
+                               bool IsPartition = false,
+                               bool NativeImport = false);
   DeclResult ActOnModuleImport(SourceLocation StartLoc,
                                SourceLocation ExportLoc,
                                SourceLocation ImportLoc, Module *M,
@@ -10360,6 +10366,16 @@ private:
   /// The explicit Global Module Fragment, as specified in C++
   /// [module.global.frag].
   clang::Module *TheGlobalModuleFragment = nullptr;
+
+  /// The version words of the global module fragment's introducer
+  /// (recon/spec/behavior.md 4.5).
+  ModuleVersionWords GlobalModuleFragmentWords;
+
+  /// Loads the version of the named module \p Name that this build does not
+  /// compile: the native version (\p Native) in the program's build, the
+  /// target version in the native build.
+  Module *loadOtherModuleVersion(SourceLocation Loc, StringRef Name,
+                                 bool Native);
 
   /// The implicit global module fragments of the current translation unit.
   ///

@@ -1424,6 +1424,9 @@ void Sema::ActOnEndOfTranslationUnit() {
          diag::err_module_declaration_missing_after_global_module_introducer);
   } else if (getLangOpts().getCompilingModule() ==
                  LangOptions::CMK_ModuleInterface &&
+             // A unit outside this build is empty (recon/spec/behavior.md
+             // 4.5).
+             !PP.isUnitOutsideBuild() &&
              // We can't use ModuleScopes here since ModuleScopes is always
              // empty if we're compiling the BMI.
              !getASTContext().getCurrentNamedModule()) {

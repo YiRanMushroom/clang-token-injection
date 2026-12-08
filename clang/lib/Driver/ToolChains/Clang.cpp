@@ -4450,50 +4450,6 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
   Args.AddLastArg(CmdArgs, options::OPT_fexpansion_depth_EQ);
   Args.addOptInFlag(CmdArgs, options::OPT_fsplice_ctor_dtor,
                     options::OPT_fno_splice_ctor_dtor);
-  Args.AddAllArgs(CmdArgs, options::OPT_fnative_macro_lib_EQ);
-  Args.AddAllArgs(CmdArgs, options::OPT_fnative_module_file_EQ);
-  Args.AddLastArg(CmdArgs, options::OPT_fnative_cache_path_EQ);
-  Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_EQ);
-  if (Args.hasArg(options::OPT_fnative_module_file_EQ,
-                  options::OPT_fnative_macro_lib_EQ)) {
-    // Native compile-time code (recon/spec/behavior.md 4.1): the generated
-    // code is compiled by this driver again with the language options of
-    // this command line (target and code generation options left out). Its
-    // headers are found where the native module files found theirs (the
-    // front end reads that from them); the options that find libraries and
-    // the toolchain apply when it is built for this command line's target.
-    for (const Arg *A : Args.filtered(
-             options::OPT_std_EQ, options::OPT_freflection,
-             options::OPT_fno_reflection, options::OPT_ftoken_injection,
-             options::OPT_fno_token_injection, options::OPT_fproc_macro,
-             options::OPT_fno_proc_macro, options::OPT_ftoken_reflections,
-             options::OPT_fno_token_reflections, options::OPT_fdecorators,
-             options::OPT_fno_decorators,
-             options::OPT_fexpansion_depth_EQ, options::OPT_fsplice_ctor_dtor,
-             options::OPT_fno_splice_ctor_dtor, options::OPT_fexceptions,
-             options::OPT_fno_exceptions, options::OPT_fcxx_exceptions,
-             options::OPT_fno_cxx_exceptions, options::OPT_frtti,
-             options::OPT_fno_rtti, options::OPT_fchar8__t,
-             options::OPT_fno_char8__t, options::OPT_fsigned_char,
-             options::OPT_funsigned_char)) {
-      ArgStringList Rendered;
-      A->render(Args, Rendered);
-      for (const char *S : Rendered)
-        CmdArgs.push_back(
-            Args.MakeArgString(Twine("-fnative-compile-arg=") + S));
-    }
-    for (const Arg *A : Args.filtered(
-             options::OPT_B, options::OPT_L, options::OPT_gcc_toolchain,
-             options::OPT_gcc_install_dir_EQ, options::OPT__sysroot_EQ,
-             options::OPT_stdlib_EQ)) {
-      ArgStringList Rendered;
-      A->render(Args, Rendered);
-      for (const char *S : Rendered)
-        CmdArgs.push_back(
-            Args.MakeArgString(Twine("-fnative-program-arg=") + S));
-    }
-  }
-
   if (const Arg *A = Args.getLastArg(options::OPT_fshort_wchar,
                                      options::OPT_fno_short_wchar)) {
     if (A->getOption().matches(options::OPT_fshort_wchar)) {
@@ -4510,6 +4466,98 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
     }
   } else if (T.isOSzOS())
     CmdArgs.push_back("-fno-signed-wchar");
+}
+
+/// Native builds (recon/spec/behavior.md 4.1, 4.5): the code generated for
+/// native calls and the modules the compiler builds natively are compiled by
+/// this driver again. The language options of this command line go to every
+/// native build; its preprocessor options to the modules built natively;
+/// every other option (target, code generation, libraries, toolchain) only
+/// when the native build is for this command line's target (the front end
+/// decides); -Xnative arguments last.
+static void RenderNativeOptions(const Driver &D, const ArgList &Args,
+                                ArgStringList &CmdArgs) {
+  Args.AddAllArgs(CmdArgs, options::OPT_fnative_macro_lib_EQ);
+  Args.AddAllArgs(CmdArgs, options::OPT_fnative_module_file_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_cache_path_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_target_EQ);
+  Args.AddAllArgs(CmdArgs, options::OPT_fnative_module_sources_EQ);
+  // Any program may `native import` its own modules (4.5) once the language
+  // extensions are on.
+  if (!Args.hasArg(options::OPT_fnative_module_file_EQ,
+                   options::OPT_fnative_macro_lib_EQ,
+                   options::OPT_ftoken_injection, options::OPT_freflection,
+                   options::OPT_Xnative))
+    return;
+  for (const Arg *A : Args.filtered(options::OPT_Xnative)) {
+    A->claim();
+    CmdArgs.push_back(
+        Args.MakeArgString(Twine("-fnative-extra-arg=") + A->getValue()));
+  }
+  auto Render = [&](const Arg *A, const char *As) {
+    ArgStringList Rendered;
+    A->render(Args, Rendered);
+    for (const char *S : Rendered)
+      CmdArgs.push_back(Args.MakeArgString(Twine(As) + S));
+  };
+  llvm::SmallPtrSet<const Arg *, 16> Done;
+  for (const Arg *A : Args.filtered(
+           options::OPT_std_EQ, options::OPT_freflection,
+           options::OPT_fno_reflection, options::OPT_ftoken_injection,
+           options::OPT_fno_token_injection, options::OPT_fproc_macro,
+           options::OPT_fno_proc_macro, options::OPT_ftoken_reflections,
+           options::OPT_fno_token_reflections, options::OPT_fdecorators,
+           options::OPT_fno_decorators, options::OPT_fexpansion_depth_EQ,
+           options::OPT_fsplice_ctor_dtor, options::OPT_fno_splice_ctor_dtor,
+           options::OPT_fexceptions, options::OPT_fno_exceptions,
+           options::OPT_fcxx_exceptions, options::OPT_fno_cxx_exceptions,
+           options::OPT_frtti, options::OPT_fno_rtti, options::OPT_fchar8__t,
+           options::OPT_fno_char8__t, options::OPT_fsigned_char,
+           options::OPT_funsigned_char)) {
+    Render(A, "-fnative-compile-arg=");
+    Done.insert(A);
+  }
+  for (const Arg *A : Args.filtered(options::OPT_D, options::OPT_U,
+                                    options::OPT_I_Group,
+                                    options::OPT_clang_i_Group)) {
+    if (A->getOption().matches(options::OPT_isysroot) ||
+        A->getOption().matches(options::OPT_include_pch))
+      continue;
+    Render(A, "-fnative-preprocessor-arg=");
+    Done.insert(A);
+  }
+  // A cl-mode command line is not one for the g++-mode native builds.
+  if (D.IsCLMode())
+    return;
+  for (const Arg *A : Args) {
+    if (Done.count(A))
+      continue;
+    const Option &O = A->getOption();
+    if (O.getKind() == Option::InputClass ||
+        O.getKind() == Option::UnknownClass ||
+        O.matches(options::OPT_M_Group) || O.matches(options::OPT_o) ||
+        O.matches(options::OPT_c) || O.matches(options::OPT_S) ||
+        O.matches(options::OPT_E) || O.matches(options::OPT_fsyntax_only) ||
+        O.matches(options::OPT__precompile) ||
+        O.matches(options::OPT__precompile_reduced_bmi) ||
+        O.matches(options::OPT_x) || O.matches(options::OPT__serialize_diags) ||
+        O.matches(options::OPT_target) ||
+        O.matches(options::OPT_target_legacy_spelling) ||
+        O.matches(options::OPT_driver_mode) ||
+        O.matches(options::OPT_include_pch) || O.matches(options::OPT_Xnative) ||
+        // Options of this compiler's own front end (-Xclang -verify) and of
+        // this driver run.
+        O.matches(options::OPT_Xclang) || O.matches(options::OPT__HASH_HASH_HASH))
+      continue;
+    StringRef Name = O.getPrefixedName();
+    if (Name.starts_with("-fnative-") || Name.starts_with("-fmodule-file") ||
+        Name.starts_with("-fmodule-output") ||
+        Name.starts_with("-fprebuilt-module-path") ||
+        Name.starts_with("-fdump-"))
+      continue;
+    Render(A, "-fnative-program-arg=");
+  }
 }
 
 static void RenderObjCOptions(const ToolChain &TC, const Driver &D,
@@ -7729,6 +7777,7 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
     CmdArgs.push_back("-fshort-enums");
 
   RenderCharacterOptions(Args, AuxTriple ? *AuxTriple : RawTriple, CmdArgs);
+  RenderNativeOptions(D, Args, CmdArgs);
 
   // The dumps: -fdump-lang-<name> writes <output base>.<name> (the output
   // file without its extension, or the input's stem).

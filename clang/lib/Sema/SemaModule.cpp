@@ -14,6 +14,7 @@
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTMutationListener.h"
 #include "clang/AST/DynamicRecursiveASTVisitor.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Lex/HeaderSearch.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/ParsedAttr.h"
@@ -150,7 +151,9 @@ makeTransitiveImportsVisible(ASTContext &Ctx, VisibleModuleSet &VisibleModules,
 }
 
 Sema::DeclGroupPtrTy
-Sema::ActOnGlobalModuleFragmentDecl(SourceLocation ModuleLoc) {
+Sema::ActOnGlobalModuleFragmentDecl(SourceLocation ModuleLoc,
+                                    ModuleVersionWords Words) {
+  GlobalModuleFragmentWords = Words;
   // We start in the global module;
   Module *GlobalModule =
       PushGlobalModuleFragment(ModuleLoc);
@@ -249,12 +252,18 @@ Sema::DeclGroupPtrTy
 Sema::ActOnModuleDecl(SourceLocation StartLoc, SourceLocation ModuleLoc,
                       ModuleDeclKind MDK, ModuleIdPath Path,
                       ModuleIdPath Partition, ModuleImportState &ImportState,
-                      bool SeenNoTrivialPPDirective) {
+                      bool SeenNoTrivialPPDirective, ModuleVersionWords Words) {
   assert(getLangOpts().CPlusPlusModules &&
          "should only have module decl in standard C++ modules");
 
   bool IsFirstDecl = ImportState == ModuleImportState::FirstDecl;
   bool SeenGMF = ImportState == ModuleImportState::GlobalFragment;
+  // The global module fragment is introduced with the words of the module
+  // declaration (recon/spec/behavior.md 4.5).
+  if (SeenGMF && !(GlobalModuleFragmentWords == Words))
+    Diag(StartLoc, diag::err_ti_global_module_fragment_version_words)
+        << GlobalModuleFragmentWords.getSelectIndex()
+        << Words.getSelectIndex();
   // If any of the steps here fail, we count that as invalidating C++20
   // module state;
   ImportState = ModuleImportState::NotACXX20Module;
@@ -403,6 +412,7 @@ Sema::ActOnModuleDecl(SourceLocation StartLoc, SourceLocation ModuleLoc,
     if (MDK == ModuleDeclKind::PartitionInterface)
       Mod->Kind = Module::ModulePartitionInterface;
     assert(Mod && "module creation should not fail");
+    Mod->setVersionWords(Words);
     break;
   }
 
@@ -432,12 +442,23 @@ Sema::ActOnModuleDecl(SourceLocation StartLoc, SourceLocation ModuleLoc,
     }
 
     if (!Interface) {
-      Diag(ModuleLoc, diag::err_module_not_defined) << ModuleName;
+      // The module has only the other version (recon/spec/behavior.md 4.5):
+      // the loader said so.
+      if (!PP.getHeaderSearchInfo().getModuleMap().findModuleVersion(
+              ModuleName, !getLangOpts().GcppNativeBuild))
+        Diag(ModuleLoc, diag::err_module_not_defined) << ModuleName;
       // Create an empty module interface unit for error recovery.
       Mod = Map.createModuleForInterfaceUnit(ModuleLoc, ModuleName);
     } else {
       Mod = Map.createModuleForImplementationUnit(ModuleLoc, ModuleName);
+      // A unit of a version its module does not have
+      // (recon/spec/behavior.md 4.5).
+      if (!Words.isSubsetOf(Interface->getVersionWords()))
+        Diag(ModuleLoc, diag::err_ti_unit_version_not_in_module)
+            << ModuleName << Words.getSelectIndex()
+            << Interface->getVersionWords().getSelectIndex();
     }
+    Mod->setVersionWords(Words);
   } break;
 
   case ModuleDeclKind::PartitionImplementation:
@@ -445,6 +466,7 @@ Sema::ActOnModuleDecl(SourceLocation StartLoc, SourceLocation ModuleLoc,
     // unit.
     Mod = Map.createModuleForInterfaceUnit(ModuleLoc, ModuleName);
     Mod->Kind = Module::ModulePartitionImplementation;
+    Mod->setVersionWords(Words);
     break;
   }
 
@@ -456,6 +478,9 @@ Sema::ActOnModuleDecl(SourceLocation StartLoc, SourceLocation ModuleLoc,
     // We're done with the global module fragment now.
     ActOnEndOfTranslationUnitFragment(TUFragmentKind::Global);
   }
+
+  // The version this build compiles (recon/spec/behavior.md 4.5).
+  Mod->BuiltNative = getLangOpts().GcppNativeBuild;
 
   // Switch from the global module fragment (if any) to the named module.
   ModuleScopes.back().BeginLoc = StartLoc;
@@ -573,7 +598,7 @@ Sema::ActOnPrivateModuleFragmentDecl(SourceLocation ModuleLoc,
 DeclResult Sema::ActOnModuleImport(SourceLocation StartLoc,
                                    SourceLocation ExportLoc,
                                    SourceLocation ImportLoc, ModuleIdPath Path,
-                                   bool IsPartition) {
+                                   bool IsPartition, bool NativeImport) {
   assert((!IsPartition || getLangOpts().CPlusPlusModules) &&
          "partition seen in non-C++20 code?");
 
@@ -615,8 +640,29 @@ DeclResult Sema::ActOnModuleImport(SourceLocation StartLoc,
     return true;
   }
 
-  Module *Mod = getModuleLoader().loadModule(
-      ImportLoc, Path, Module::AllVisible, /*IsInclusionDirective=*/false);
+  // The version of a module that this build does not compile
+  // (recon/spec/behavior.md 4.5): `native import m;` in the program's build,
+  // `import m;` in the native build.
+  bool OtherVersion = getLangOpts().CPlusPlusModules &&
+                      getLangOpts().TokenInjection && !IsPartition &&
+                      NativeImport != getLangOpts().GcppNativeBuild;
+  if (getLangOpts().TokenInjection && !OtherVersion && !IsPartition &&
+      getLangOpts().CPlusPlusModules) {
+    ModuleMap &Map = PP.getHeaderSearchInfo().getModuleMap();
+    if (!Map.findModuleVersion(ModuleName, NativeImport) &&
+        Map.findModuleVersion(ModuleName, !NativeImport) &&
+        PP.getHeaderSearchInfo().getPrebuiltModuleFileName(ModuleName).empty()) {
+      Diag(ImportLoc, diag::err_ti_module_version_missing)
+          << ModuleName << NativeImport;
+      return true;
+    }
+  }
+  Module *Mod = nullptr;
+  if (OtherVersion)
+    Mod = loadOtherModuleVersion(ImportLoc, ModuleName, NativeImport);
+  else
+    Mod = getModuleLoader().loadModule(ImportLoc, Path, Module::AllVisible,
+                                       /*IsInclusionDirective=*/false);
   if (!Mod)
     return true;
 
@@ -627,7 +673,60 @@ DeclResult Sema::ActOnModuleImport(SourceLocation StartLoc,
     return true;
   }
 
-  return ActOnModuleImport(StartLoc, ExportLoc, ImportLoc, Mod, Path);
+  // Versions (recon/spec/behavior.md 4.5). `import m;` needs the target
+  // version of m, `native import m;` the native version. A partition is in
+  // the version of the unit that imports it; the primary interface checks
+  // that its partitions' versions are versions of the module.
+  if (getLangOpts().CPlusPlusModules && Mod->isNamedModule()) {
+    ModuleVersionWords Has = Mod->getVersionWords();
+    if (!IsPartition && (NativeImport ? !Has.hasNative() : !Has.hasTarget())) {
+      Diag(ImportLoc, diag::err_ti_module_version_missing)
+          << ModuleName << NativeImport;
+      return true;
+    }
+    Module *Cur = getCurrentModule();
+    if (IsPartition && Cur && Cur->Kind == Module::ModuleInterfaceUnit &&
+        !Has.isSubsetOf(Cur->getVersionWords()))
+      Diag(ImportLoc, diag::err_ti_partition_version_not_in_module)
+          << ModuleName << Has.getSelectIndex() << Cur->Name
+          << Cur->getVersionWords().getSelectIndex();
+  }
+
+  DeclResult Import = ActOnModuleImport(StartLoc, ExportLoc, ImportLoc, Mod,
+                                        Path);
+  if (NativeImport && Import.isUsable())
+    cast<ImportDecl>(Import.get())->setNativeImport();
+  return Import;
+}
+
+Module *Sema::loadOtherModuleVersion(SourceLocation Loc, StringRef Name,
+                                     bool Native) {
+  ModuleMap &Map = PP.getHeaderSearchInfo().getModuleMap();
+  if (Module *M = Map.findModuleVersion(Name, Native))
+    return M;
+  bool Diagnosed;
+  std::string File = PP.getModuleFileOfVersion(Name, Native, Loc, Diagnosed);
+  if (Diagnosed)
+    return nullptr;
+  if (File.empty()) {
+    Diag(Loc, diag::err_ti_no_module_file_of_version) << Name << Native;
+    return nullptr;
+  }
+  if (!getModuleLoader().readModuleFile(Loc, File))
+    return nullptr; // Diagnosed.
+  Module *M = Map.findModuleVersion(Name, Native);
+  if (!M) {
+    // The file has this build's version: one that lacks the version asked
+    // for says which it has.
+    Module *Home = Map.findModuleVersion(Name, !Native);
+    if (Home && (Native ? !Home->getVersionWords().hasNative()
+                        : !Home->getVersionWords().hasTarget()))
+      Diag(Loc, diag::err_ti_module_version_missing) << Name << Native;
+    else
+      Diag(Loc, diag::err_ti_module_file_not_of_version)
+          << Name << Native << File;
+  }
+  return M;
 }
 
 /// Determine whether \p D is lexically within an export-declaration.

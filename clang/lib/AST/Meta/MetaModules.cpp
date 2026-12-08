@@ -183,6 +183,12 @@ bool meta::evaluateModule(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 /// 0 (r): is_exported.
 bool meta::evaluateModuleQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                                APValue &Result) {
+  // is_native_module (recon/spec/behavior.md 4.5): whether this is the
+  // native build.
+  if (Args[0].getInt().getSExtValue() == 1) {
+    Result = Ctx.makeInt(Ctx.getLangOpts().GcppNativeBuild ? 1 : 0);
+    return true;
+  }
   const Decl *D =
       getExportableEntity(Ctx, Args[1].getReflection(), "is_exported");
   if (!D)

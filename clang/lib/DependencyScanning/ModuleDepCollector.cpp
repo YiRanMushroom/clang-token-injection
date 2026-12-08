@@ -636,7 +636,8 @@ void ModuleDepCollector::run(DependencyConsumer &Consumer) {
                                  ->getName());
 
   auto &PP = MDC.ScanInstance.getPreprocessor();
-  if (PP.isInNamedModule()) {
+  // A unit outside this build is empty (recon/spec/behavior.md 4.5).
+  if (PP.isInNamedModule() && !PP.isUnitOutsideBuild()) {
     P1689ModuleInfo ProvidedModule;
     ProvidedModule.ModuleName = PP.getNamedModuleName();
     ProvidedModule.Type = P1689ModuleInfo::ModuleType::NamedCXXModule;

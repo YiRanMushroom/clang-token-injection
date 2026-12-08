@@ -153,6 +153,9 @@ private:
   [[nodiscard]] bool lexPPLine(const char *&First, const char *const End);
   [[nodiscard]] bool lexAt(const char *&First, const char *const End);
   [[nodiscard]] bool lexModule(const char *&First, const char *const End);
+  /// The number of version words (`native`, `target`) before `module` or
+  /// `import` in the last directive lexModule read.
+  unsigned LastModuleVersionWords = 0;
   [[nodiscard]] bool lexPragma(const char *&First, const char *const End);
   [[nodiscard]] bool lex_Pragma(const char *&First, const char *const End);
   [[nodiscard]] bool lexEndif(const char *&First, const char *const End);
@@ -732,12 +735,27 @@ bool Scanner::lexModule(const char *&First, const char *const End) {
     Id = *NextId;
   }
 
+  // Version words before `module`, and `native` before `import`
+  // (recon/spec/behavior.md 4.5). They stay tokens of the directive: the
+  // preprocessor decides from them, with the language options of the scan.
+  bool NativeWord = false, TargetWord = false;
+  LastModuleVersionWords = 0;
+  while (Id == "native" || Id == "target") {
+    (Id == "native" ? NativeWord : TargetWord) = true;
+    ++LastModuleVersionWords;
+    std::optional<StringRef> NextId = tryLexIdentifierOrSkipLine(First, End);
+    if (!NextId)
+      return false;
+    Id = *NextId;
+  }
+
   StringRef Module =
       ScanningPreprocessedModuleFile ? "__preprocessed_module" : "module";
   StringRef Import =
       ScanningPreprocessedModuleFile ? "__preprocessed_import" : "import";
 
-  if (Id != Module && Id != Import) {
+  if ((Id != Module && Id != Import) ||
+      (Id == Import && TargetWord)) {
     skipLine(First, End);
     return false;
   }
@@ -914,6 +932,8 @@ static bool isStartOfRelevantLine(char First) {
   case 'i':
   case 'e':
   case 'm':
+  case 'n': // native module, native import
+  case 't': // target module
   case '_':
     return true;
   }
@@ -975,7 +995,8 @@ bool Scanner::lexPPLine(const char *&First, const char *const End) {
     return lexAt(First, End);
 
   // Handle module directives for C++20 modules.
-  if (*First == 'i' || *First == 'e' || *First == 'm' || IsPreprocessedModule)
+  if (*First == 'i' || *First == 'e' || *First == 'm' || *First == 'n' ||
+      *First == 't' || IsPreprocessedModule)
     return lexModule(First, End);
 
   // Lex '#'.
@@ -1164,7 +1185,8 @@ scanFirstCXX20ModuleDirective(StringRef Source) {
 
   // Check if the next token can even be a module directive before creating a
   // full lexer.
-  if (!(*First == 'i' || *First == 'e' || *First == 'm'))
+  if (!(*First == 'i' || *First == 'e' || *First == 'm' || *First == 'n' ||
+        *First == 't'))
     return CXX20ModuleDirectiveKind::None;
 
   llvm::SmallVector<dependency_directives_scan::Token> Tokens;
@@ -1177,8 +1199,8 @@ scanFirstCXX20ModuleDirective(StringRef Source) {
   const DirectiveWithTokens &Directive = S.DirsWithToks.front();
   switch (Directive.Kind) {
   case dependency_directives_scan::cxx_module_decl:
-    assert(Directive.NumTokens >= 2);
-    return Tokens[1].is(tok::semi)
+    assert(Directive.NumTokens >= 2 + S.LastModuleVersionWords);
+    return Tokens[1 + S.LastModuleVersionWords].is(tok::semi)
                ? CXX20ModuleDirectiveKind::GlobalModuleFragment
                : CXX20ModuleDirectiveKind::NamedModuleDeclaration;
   case dependency_directives_scan::cxx_export_module_decl:

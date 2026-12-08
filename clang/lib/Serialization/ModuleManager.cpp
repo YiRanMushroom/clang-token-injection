@@ -62,8 +62,14 @@ ModuleManager::makeKey(const ModuleFileName &Name) const {
   return std::nullopt;
 }
 
-ModuleFile *ModuleManager::lookupByModuleName(StringRef Name) const {
-  if (const Module *Mod = HeaderSearchInfo.getModuleMap().findModule(Name))
+ModuleFile *ModuleManager::lookupByModuleName(StringRef Name,
+                                              bool Native) const {
+  const ModuleMap &Map = HeaderSearchInfo.getModuleMap();
+  const Module *Mod = Map.findModuleVersion(Name, Native);
+  // Only named modules have versions (recon/spec/behavior.md 4.5).
+  if (!Mod && !Native)
+    Mod = Map.findModule(Name);
+  if (Mod)
     if (const ModuleFileName *FileName = Mod->getASTFileName())
       return lookupByFileName(*FileName);
 
