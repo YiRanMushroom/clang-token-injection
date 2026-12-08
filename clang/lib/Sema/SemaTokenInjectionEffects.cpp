@@ -402,6 +402,10 @@ bool EffectJournal::nativeCall(const FunctionDecl *FD, StringRef In,
   return S.TokenInjection().native().call(FD, In, Out, Loc);
 }
 
+QualType EffectJournal::nativeTypeNamed(StringRef Name) {
+  return S.TokenInjection().native().typeNamed(Name);
+}
+
 const Module *EffectJournal::findImportedModule(StringRef Name) {
   if (Module *Cur = S.Context.getCurrentNamedModule();
       Cur && Cur->getFullModuleName() == Name)
@@ -443,6 +447,15 @@ EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
       !D->getDeclContext()->getRedeclContext()->isFileContext() ||
       D->isInAnonymousNamespace())
     return ModuleExportResult::NotExportable;
+  // export cannot be written on an enumerator (an unscoped enum's is in the
+  // enclosing namespace's scope, but declared by the enum), nor on a name
+  // with internal linkage.
+  if (isa<EnumConstantDecl>(D))
+    return ModuleExportResult::NotExportable;
+  if (const auto *ND = dyn_cast<NamedDecl>(D);
+      ND && !isa<NamespaceDecl>(ND) &&
+      ND->getFormalLinkage() == Linkage::Internal)
+    return ModuleExportResult::NotExportable;
   if (isExportedEntity(D))
     return ModuleExportResult::Exported;
   auto Entry = std::make_unique<ExportedEntity>();
@@ -460,6 +473,12 @@ EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
   if (auto *TD = dyn_cast<TemplateDecl>(D))
     if (Decl *Pattern = TD->getTemplatedDecl())
       Export(Pattern);
+  // The enumerators of an unscoped enum are found unqualified as if export
+  // had been written on the enum.
+  if (auto *ED = dyn_cast<EnumDecl>(D); ED && !ED->isScoped())
+    if (EnumDecl *Def = ED->getDefinition())
+      for (EnumConstantDecl *E : Def->enumerators())
+        Export(E);
   record(std::move(Entry));
   return ModuleExportResult::Exported;
 }

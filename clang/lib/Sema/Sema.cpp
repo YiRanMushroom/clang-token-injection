@@ -76,6 +76,7 @@
 #include "clang/Sema/TypoCorrection.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/Support/TimeProfiler.h"
@@ -1314,6 +1315,12 @@ void Sema::ActOnEndOfTranslationUnit() {
 
   if (getLangOpts().TokenInjection)
     TokenInjection().diagnoseNativeCallsNotRun();
+  // Native code is not held past the translation unit (a long-lived
+  // process, clangd, keeps the AST).
+  llvm::scope_exit ReleaseNative([&] {
+    if (getLangOpts().TokenInjection)
+      TokenInjection().releaseNativeCode();
+  });
 
   // Complete translation units and modules define vtables and perform implicit
   // instantiations. PCH files do not.

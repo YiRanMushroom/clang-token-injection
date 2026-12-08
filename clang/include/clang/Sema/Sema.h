@@ -11982,14 +11982,25 @@ public:
     bool HasDisplay = false;
     /// The specialization has both functions and they fit.
     bool Valid = false;
+    /// Why not (err_structural_interface_bad's %1 and %3; -1: Valid, or not
+    /// diagnosable), reported where a type must be structural.
+    int Bad = -1;
+    QualType BadType;
+    QualType SpecType;
   };
   llvm::DenseMap<const Type *, StructuralInterfaceInfo> StructuralInterfaces;
+  /// The objects template arguments formed by an interface are copies of
+  /// (initialized by from_structural(r)), by name (a type and r).
+  llvm::StringMap<VarDecl *> StructuralObjects;
   llvm::SmallPtrSet<const CXXRecordDecl *, 4> StructuralInProgress;
 
-  /// The structural_interface of \p T if it is defined (diagnosing it once
-  /// at \p Loc if it is not usable), or null.
+  /// The structural_interface of \p T if it is defined, or null. Diagnoses
+  /// nothing: a question such as is_structural_type answers no.
   const StructuralInterfaceInfo *lookupStructuralInterface(QualType T,
                                                            SourceLocation Loc);
+  /// Where \p T must be structural: why its structural_interface, if it has
+  /// one, cannot be used.
+  void diagnoseStructuralInterface(QualType T, SourceLocation Loc);
   /// Whether \p T is structural by chapter 16: by the standard rule with
   /// members and bases structural in either way, or by its interface.
   bool isStructuralTypeExt(QualType T, SourceLocation Loc);

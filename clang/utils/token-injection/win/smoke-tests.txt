@@ -41,6 +41,8 @@ TokenInjection/native/cache.cpp
 TokenInjection/native/template-args.cpp
 TokenInjection/native/templates.cpp
 TokenInjection/native/names.cpp
+TokenInjection/native/own-name.cpp
+TokenInjection/native/pointer-arg.cpp
 TokenInjection/native/wire-as.cpp
 TokenInjection/native/wire-name-targ.cpp
 TokenInjection/native/macros.cpp

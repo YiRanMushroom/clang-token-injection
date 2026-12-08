@@ -37,11 +37,58 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include <cstdlib>
+#include <map>
+#include <mutex>
 
 using namespace clang;
 
 SemaNative::SemaNative(Sema &S) : S(S) {}
-SemaNative::~SemaNative() = default;
+SemaNative::~SemaNative() { release(); }
+
+namespace {
+/// The libraries loaded in this process (-fnative-calls=in-process), by the
+/// set of copies (NativeBuildCache::loadCopy): the user's libraries in load
+/// order and the generated ones linked with them. A library that needs
+/// another names it by its file name, which finds the one loaded first: two
+/// sets of the same names are not loaded at once while it can be helped. A
+/// set no compilation holds is unloaded when another is loaded.
+struct LoadedLibrarySet {
+  std::vector<llvm::sys::DynamicLibrary> Libs, Generated;
+  unsigned Holders = 0;
+};
+struct LoadedLibraries {
+  std::mutex M;
+  std::map<std::string, LoadedLibrarySet> Sets;
+};
+LoadedLibraries &loadedLibraries() {
+  static LoadedLibraries L;
+  return L;
+}
+void unload(LoadedLibrarySet &Set) {
+  for (auto &DL : llvm::reverse(Set.Generated))
+    llvm::sys::DynamicLibrary::closeLibrary(DL);
+  for (auto &DL : llvm::reverse(Set.Libs))
+    llvm::sys::DynamicLibrary::closeLibrary(DL);
+  Set.Generated.clear();
+  Set.Libs.clear();
+}
+} // namespace
+
+void SemaNative::release() {
+  Entries.clear();
+  Helper.reset();
+  if (Libs == LibState::Loaded)
+    Libs = LibState::NotLoaded;
+  LoadedLibs.clear();
+  if (HeldLibs) {
+    LoadedLibraries &L = loadedLibraries();
+    std::lock_guard<std::mutex> Lock(L.M);
+    auto It = L.Sets.find(*HeldLibs);
+    if (It != L.Sets.end() && It->second.Holders)
+      --It->second.Holders;
+    HeldLibs.reset();
+  }
+}
 
 //===----------------------------------------------------------------------===//
 // The decorators
@@ -136,6 +183,15 @@ ExprResult SemaNative::buildBody(CallExpr *Call) {
   TemplateArgumentListInfo TArgs(Loc, Loc);
   TArgs.addArgument(TemplateArgumentLoc(
       TemplateArgument(RetTy), S.Context.getTrivialTypeSourceInfo(RetTy, Loc)));
+  // The parameter types as declared, up to a pack (deduced): a reference
+  // stays a reference, sent with wire<R> (4.2).
+  for (QualType PT :
+       FD->getType()->castAs<FunctionProtoType>()->getParamTypes()) {
+    if (isa<PackExpansionType>(PT))
+      break;
+    TArgs.addArgument(TemplateArgumentLoc(
+        TemplateArgument(PT), S.Context.getTrivialTypeSourceInfo(PT, Loc)));
+  }
   CXXScopeSpec SS;
   ExprResult Callee = S.BuildTemplateIdExpr(SS, SourceLocation(), R,
                                             /*RequiresADL=*/false, &TArgs);
@@ -363,19 +419,29 @@ QualType SemaNative::programTranslation(QualType T, SourceLocation Loc) {
 
 std::string SemaNative::nativeSpelling(QualType T, SourceLocation Loc) {
   // What the native code has where the call has T (4.2): T itself, or the
-  // type translate_wire<T> names. The generated translation unit decides
-  // with std::meta::__native_param_t, which also sees the translations the
-  // native module files export and checks that they agree with the
-  // program's; a T the native code may not know (not a standard type, not
-  // from a module) is spelled as the program's translation only.
-  QualType U = programTranslation(T, Loc);
-  if (!S.Context.hasSameType(U, T)) {
-    const TagDecl *TD = T->getAsTagDecl();
-    if (TD && !TD->isInStdNamespace() && !TD->isInNamedModule())
-      return printType(U);
-  }
-  return "::std::meta::__native_param_t<" + printType(T) + ", " +
-         printType(U) + ">";
+  // type translate_wire<T> names where the call is formed. translate_wire is
+  // the compiler's only: the native code does not see it.
+  return printType(programTranslation(T, Loc));
+}
+
+QualType SemaNative::typeNamed(StringRef Name) {
+  // Parsed as a type at global scope, quietly; it is the type known under
+  // Name only if it is spelled back the same (a class given a name by
+  // wire_as has an alias of that name).
+  if (!S.ParseTypeFromStringCallback || Name.empty())
+    return QualType();
+  DiagnosticsEngine &D = S.getDiagnostics();
+  bool Suppressed = D.getSuppressAllDiagnostics();
+  D.setSuppressAllDiagnostics(true);
+  TypeResult R =
+      S.ParseTypeFromStringCallback(Name, "<native type>", SourceLocation());
+  D.setSuppressAllDiagnostics(Suppressed);
+  if (R.isInvalid() || !R.get())
+    return QualType();
+  QualType T = Sema::GetTypeFromParser(R.get());
+  if (T.isNull() || printType(T) != Name)
+    return QualType();
+  return T;
 }
 
 TemplateDecl *SemaNative::lookupTemplate(StringRef Name, SourceLocation Loc) {
@@ -497,7 +563,24 @@ ExprResult SemaNative::findImplementation(CallExpr *Call,
       // The specialization for exactly these template arguments.
       FunctionDecl *Spec = nullptr;
       sema::TemplateDeductionInfo Info(Loc);
+      // The arguments come flattened. A pack followed by other template
+      // parameters would take them all: give the arguments up to the end of
+      // that pack; the parameters after it are deduced from the type (or
+      // have defaults), as where the program calls it.
       TemplateArgumentListInfo Explicit = TArgs;
+      TemplateParameterList *TPL =
+          FD->getDescribedFunctionTemplate()->getTemplateParameters();
+      for (unsigned I = 0, N = TPL->size(); I + 1 < N; ++I) {
+        if (!TPL->getParam(I)->isTemplateParameterPack())
+          continue;
+        unsigned After = N - 1 - I;
+        if (TArgs.size() >= I + After) {
+          Explicit = TemplateArgumentListInfo(Loc, Loc);
+          for (unsigned J = 0, E = TArgs.size() - After; J != E; ++J)
+            Explicit.addArgument(TArgs[J]);
+        }
+        break;
+      }
       if (S.DeduceTemplateArguments(FD->getDescribedFunctionTemplate(),
                                     &Explicit, Want, Spec, Info,
                                     /*IsAddressOfFunction=*/true) !=
@@ -559,30 +642,68 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
     return Libs == LibState::Loaded;
   Libs = LibState::Failed;
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
-  for (const std::string &L : S.getLangOpts().NativeMacroLibs) {
-    // By its absolute path in the form of the host (the Windows loader
-    // takes only backslashes): a library of the native code that needs it
-    // finds the one loaded here.
+  // What is loaded is a copy of each library in the cache (loadCopy), by
+  // its absolute path in the form of the host (the Windows loader takes
+  // only backslashes): a library of the native code that needs it finds
+  // the one loaded here.
+  const std::vector<std::string> &Given = S.getLangOpts().NativeMacroLibs;
+  std::vector<std::string> Copies;
+  for (const std::string &L : Given) {
     SmallString<256> P(absolutePath(L));
     llvm::sys::path::native(P);
     std::string Err;
-    if (isolated()) {
+    std::string Copy = Cache->loadCopy(P, Err);
+    if (Copy.empty()) {
+      S.Diag(Loc, diag::err_native_load) << L << Err;
+      return false;
+    }
+    Copies.push_back(Copy);
+  }
+  if (isolated()) {
+    for (size_t I = 0; I != Copies.size(); ++I) {
       uint32_t Handle;
       NativeHelper::Failure F;
-      if (Helper->load(P, Handle, F))
+      if (Helper->load(Copies[I], Handle, F))
         continue;
       // Named as given, as when loaded in this process.
-      if (F.Kind == NativeHelper::Failure::Load && F.Library == P.str())
-        F.Library = L;
+      if (F.Kind == NativeHelper::Failure::Load && F.Library == Copies[I])
+        F.Library = Given[I];
       diagnoseHelperFailure(F, "", Loc);
       return false;
-    } else if (llvm::sys::DynamicLibrary::getPermanentLibrary(P.c_str(), &Err)
-                   .isValid()) {
-      continue;
     }
-    S.Diag(Loc, diag::err_native_load) << L << Err;
-    return false;
+  } else {
+    std::string Key = llvm::join(Copies, "\n");
+    LoadedLibraries &LL = loadedLibraries();
+    std::lock_guard<std::mutex> Lock(LL.M);
+    for (auto It = LL.Sets.begin(); It != LL.Sets.end();) {
+      if (It->first != Key && !It->second.Holders) {
+        unload(It->second);
+        It = LL.Sets.erase(It);
+      } else {
+        ++It;
+      }
+    }
+    LoadedLibrarySet &Set = LL.Sets[Key];
+    if (Set.Libs.size() != Copies.size()) {
+      for (size_t I = Set.Libs.size(); I != Copies.size(); ++I) {
+        std::string Err;
+        llvm::sys::DynamicLibrary DL =
+            llvm::sys::DynamicLibrary::getLibrary(Copies[I].c_str(), &Err);
+        if (!DL.isValid()) {
+          if (!Set.Holders) {
+            unload(Set);
+            LL.Sets.erase(Key);
+          }
+          S.Diag(Loc, diag::err_native_load) << Given[I] << Err;
+          return false;
+        }
+        Set.Libs.push_back(DL);
+      }
+    }
+    ++Set.Holders;
+    HeldLibs = Key;
   }
+  LoadedLibs = std::move(Copies);
   Libs = LibState::Loaded;
   return true;
 }
@@ -662,6 +783,7 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
                                          std::function<bool(StringRef)>
                                              OnCompileError,
                                          SourceLocation Loc) {
+  UsedNative = true;
   auto It = Entries.find(Text);
   if (It != Entries.end())
     return It->second;
@@ -722,7 +844,7 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
       Objects[0].Key.empty())
     return {};
   std::string LinkOptions;
-  for (const std::string &L : S.getLangOpts().NativeMacroLibs) {
+  for (const std::string &L : LoadedLibs) {
     std::string O = Cache->linkOptionsFor(Loc, L);
     if (O.empty())
       return {};
@@ -745,10 +867,16 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
     return E;
   }
   llvm::sys::DynamicLibrary DL =
-      llvm::sys::DynamicLibrary::getPermanentLibrary(Lib.c_str(), &Err);
+      llvm::sys::DynamicLibrary::getLibrary(Lib.c_str(), &Err);
   if (!DL.isValid()) {
     S.Diag(Loc, diag::err_native_load) << Lib << Err;
     return {};
+  }
+  {
+    // Unloaded with the user's libraries it is linked with.
+    LoadedLibraries &LL = loadedLibraries();
+    std::lock_guard<std::mutex> Lock(LL.M);
+    LL.Sets[*HeldLibs].Generated.push_back(DL);
   }
   Entry E;
   E.Call = reinterpret_cast<EntryFn>(
@@ -903,7 +1031,10 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
     }
     const std::string &Hash = It->second;
     Text += "// module file " + F + " " + Hash + "\n";
-    Imports += "import " + PPOpts.NativeModuleNames[I] + ";\n";
+    // A partition is not imported: its primary interface brings in what it
+    // exports, and the file is still given (-fmodule-file=a:p=...).
+    if (!StringRef(PPOpts.NativeModuleNames[I]).contains(':'))
+      Imports += "import " + PPOpts.NativeModuleNames[I] + ";\n";
   }
   // The type the native function is matched with: each parameter as the
   // native code has it (translate_wire, 4.2); the result as it is.
@@ -996,80 +1127,110 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
       return false;
     }
   }
-  // The library types that cross (4.2) can be named there.
-  Text += "#include <array>\n#include <deque>\n#include <expected>\n"
-          "#include <forward_list>\n#include <list>\n#include <map>\n"
-          "#include <optional>\n#include <set>\n#include <string>\n"
-          "#include <tuple>\n#include <unordered_map>\n"
-          "#include <unordered_set>\n#include <utility>\n#include <vector>\n";
-  Text += "#include <meta>\n" + Imports;
-  unsigned FirstTypeLine = llvm::count(Text, '\n') + 1;
-  for (size_t I = 0; I != TypeArgs.size(); ++I)
-    Text += "using __tin_targ" + std::to_string(I) + " = " +
-            TypeArgs[I].Spelling + ";\n";
-  Text += std::string("#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
-          "extern \"C\" int __tin_native_entry(const char *__input, unsigned "
-          "long long __n, char **__output, unsigned long long *__outn) {\n"
-          "  return ::std::meta::__native_thunk(__builtin_ti_native_ref(") +
-          (FD->getTemplateSpecializationArgs() ? "2" : "1") + ", \"" +
-          Quoted + "\", static_cast<" + SigText + ">(nullptr)" +
-          TArgText + "), __input, __n, __output, __outn);\n}\n" +
-          "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
-          "extern \"C\" void __tin_native_free(char *__p) "
-          "{ ::std::meta::__native_free(__p); }\n";
+  // Run again (Thrown) when an exception of a type not named yet left it.
+  const std::string BaseText = Text;
+  std::vector<std::string> Thrown;
+  for (;;) {
+    Text = BaseText;
+    // The library types that cross (4.2) can be named there.
+    Text += "#include <array>\n#include <deque>\n#include <expected>\n"
+            "#include <forward_list>\n#include <list>\n#include <map>\n"
+            "#include <optional>\n#include <set>\n#include <string>\n"
+            "#include <tuple>\n#include <unordered_map>\n"
+            "#include <unordered_set>\n#include <utility>\n#include <vector>\n";
+    Text += "#include <meta>\n" + Imports;
+    unsigned FirstTypeLine = llvm::count(Text, '\n') + 1;
+    for (size_t I = 0; I != TypeArgs.size(); ++I)
+      Text += "using __tin_targ" + std::to_string(I) + " = " +
+              TypeArgs[I].Spelling + ";\n";
+    // The types of exceptions an earlier run threw, by the runtime's spelling
+    // (4.3: an exception crosses if its type does).
+    unsigned FirstThrownLine = llvm::count(Text, '\n') + 1;
+    std::string ThrownList;
+    for (size_t I = 0; I != Thrown.size(); ++I) {
+      Text += "using __tin_thrown" + std::to_string(I) + " = " + Thrown[I] +
+              ";\n";
+      ThrownList += (I ? ", __tin_thrown" : "__tin_thrown") + std::to_string(I);
+    }
+    Text += std::string("#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
+            "extern \"C\" int __tin_native_entry(const char *__input, unsigned "
+            "long long __n, char **__output, unsigned long long *__outn) {\n"
+            "  return ::std::meta::__native_thunk<::std::meta::__native_types<") +
+            ThrownList + ">>(__builtin_ti_native_ref(" +
+            (FD->getTemplateSpecializationArgs() ? "2" : "1") + ", \"" +
+            Quoted + "\", static_cast<" + SigText + ">(nullptr)" +
+            TArgText + "), __input, __n, __output, __outn);\n}\n" +
+            "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
+            "extern \"C\" void __tin_native_free(char *__p) "
+            "{ ::std::meta::__native_free(__p); }\n";
 
-  // An error on the line of a type argument: the native code has no type
-  // of that name.
-  auto OnCompileError = [&](StringRef Output) {
-    size_t At = Output.find(": error: ");
-    if (At == StringRef::npos)
+    // An error on the line of a type argument: the native code has no type
+    // of that name.
+    auto OnCompileError = [&](StringRef Output) {
+      size_t At = Output.find(": error: ");
+      if (At == StringRef::npos)
+        return false;
+      StringRef Head = Output.substr(0, At);
+      size_t Colon = Head.rfind(':');
+      if (Colon == StringRef::npos)
+        return false;
+      StringRef Pos = Head.take_front(Colon);
+      unsigned Line = 0;
+      if (Pos.substr(Pos.rfind(':') + 1).getAsInteger(10, Line))
+        return false;
+      // A thrown type the native code cannot name does not cross.
+      if (Line >= FirstThrownLine && Line < FirstThrownLine + Thrown.size()) {
+        S.Diag(Loc, diag::err_native_exception) << Name;
+        return true;
+      }
+      if (Line < FirstTypeLine || Line >= FirstTypeLine + TypeArgs.size())
+        return false;
+      S.Diag(Loc, diag::err_native_no_type_arg)
+          << TypeArgs[Line - FirstTypeLine].Shown << Name;
+      return true;
+    };
+    Entry E = getEntry(Name, Text, OnCompileError, Loc);
+    if (!E.valid())
       return false;
-    StringRef Head = Output.substr(0, At);
-    size_t Colon = Head.rfind(':');
-    if (Colon == StringRef::npos)
+    int Status = 0;
+    if (E.Handle) {
+      NativeHelper::Failure F;
+      if (!Helper->call(*E.Handle, In, Status, Out, F)) {
+        diagnoseHelperFailure(F, Name, Loc);
+        return false;
+      }
+    } else {
+      char *Buf = nullptr;
+      unsigned long long N = 0;
+      Status = E.Call(In.data(), In.size(), &Buf, &N);
+      if (Buf) {
+        Out.assign(Buf, N);
+        E.Free(Buf);
+      }
+    }
+    // An exception whose type was not known to cross: the call runs again
+    // with that type named, once for each type.
+    if (Status == 2 && !Out.empty() && Thrown.size() < 16 &&
+        !llvm::is_contained(Thrown, Out)) {
+      Thrown.push_back(Out);
+      Out.clear();
+      continue;
+    }
+    switch (Status) {
+    case 0:
+      // The result: a value ('v'), or an exception that crosses ('x': its
+      // type's name and its value), thrown at the call (__native_call).
+      Out.insert(0, 1, 'v');
+      return true;
+    case 3:
+      Out.insert(0, 1, 'x');
+      return true;
+    case 1:
+      S.Diag(Loc, diag::err_native_wire) << Out;
       return false;
-    StringRef Pos = Head.take_front(Colon);
-    unsigned Line = 0;
-    if (Pos.substr(Pos.rfind(':') + 1).getAsInteger(10, Line) ||
-        Line < FirstTypeLine || Line >= FirstTypeLine + TypeArgs.size())
-      return false;
-    S.Diag(Loc, diag::err_native_no_type_arg)
-        << TypeArgs[Line - FirstTypeLine].Shown << Name;
-    return true;
-  };
-  Entry E = getEntry(Name, Text, OnCompileError, Loc);
-  if (!E.valid())
-    return false;
-  int Status = 0;
-  if (E.Handle) {
-    NativeHelper::Failure F;
-    if (!Helper->call(*E.Handle, In, Status, Out, F)) {
-      diagnoseHelperFailure(F, Name, Loc);
+    default:
+      S.Diag(Loc, diag::err_native_exception) << Name;
       return false;
     }
-  } else {
-    char *Buf = nullptr;
-    unsigned long long N = 0;
-    Status = E.Call(In.data(), In.size(), &Buf, &N);
-    if (Buf) {
-      Out.assign(Buf, N);
-      E.Free(Buf);
-    }
-  }
-  switch (Status) {
-  case 0:
-    // The result: a value ('v'), or an exception that crosses ('x': its
-    // type's name and its value), thrown at the call (__native_call).
-    Out.insert(0, 1, 'v');
-    return true;
-  case 3:
-    Out.insert(0, 1, 'x');
-    return true;
-  case 1:
-    S.Diag(Loc, diag::err_native_wire) << Out;
-    return false;
-  default:
-    S.Diag(Loc, diag::err_native_exception) << Name;
-    return false;
   }
 }

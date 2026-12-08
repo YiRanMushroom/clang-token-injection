@@ -216,7 +216,9 @@ def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
 // TokenInjectionSema::nativeDecorate / nativeCall, SemaNative.cpp):
 //    0 (f, p, n)  native_consteval_as(f, name): checks the function or
 //                 function template f and records the name p[0, n) (empty:
-//                 its own) it is known under. Returns null.
+//                 its own) it is known under. Returns the name recorded:
+//                 empty for f's own qualified name, which is the same as no
+//                 name.
 //    1 (f, p, n)  native_consteval_implementation_as(f, name): the same for
 //                 the native side.
 //    2 (p, n)     the call of the native function known under the name of
@@ -236,6 +238,15 @@ def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
 //===----------------------------------------------------------------------===//
 def TINative : TokenInjectionBuiltin<"native", "char const*(...)",
                                      [NoThrow, CustomTypeChecking]>;
+
+// std::meta::info __builtin_ti_native_type(op, args...), evaluated in
+// MetaNative.cpp (Sema: SemaNative::typeNamed):
+//    0 (p, n)  the type of the program known in native code under the name
+//              p[0, n) (std::meta::__builtin_ti_native_ref 3 spells it so):
+//              the type an exception that crossed is thrown as (4.3). The
+//              null reflection if there is none.
+def TINativeType : TokenInjectionBuiltin<"native_type", "std::meta::info(...)",
+                                         [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
 // Modules (recon/spec/behavior.md 5.2-5.4), for the <meta> functions of

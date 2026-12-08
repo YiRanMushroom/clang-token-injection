@@ -203,6 +203,10 @@ public:
   virtual bool nativeCall(const FunctionDecl *FD, StringRef In,
                           std::string &Out, SourceLocation Loc) = 0;
 
+  /// The type of this program known in native code under \p Name (spelled
+  /// as the native code spells its own types, 4.2); null if there is none.
+  virtual QualType nativeTypeNamed(StringRef Name) = 0;
+
   ///@}
 
   /// \name Modules (recon/spec/behavior.md 5.2, 5.3)

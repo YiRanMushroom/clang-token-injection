@@ -810,6 +810,83 @@ std::string NativeBuildCache::linkOptionsFor(SourceLocation Loc,
          std::string(llvm::sys::path::parent_path(P)) + "\"";
 }
 
+/// \p Dir / \p Name (join adds a separator for an empty last part).
+static std::string child(StringRef Dir, StringRef Name) {
+  SmallString<256> P(Dir);
+  llvm::sys::path::append(P, Name);
+  return std::string(P);
+}
+
+std::string NativeBuildCache::loadCopy(StringRef Lib, std::string &Err) {
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+  // The copy is made from the bytes hashed: a library being rewritten is
+  // never copied under the hash of other content.
+  // Read, not mapped: a mapped file cannot be rewritten on Windows.
+  auto Buf = llvm::MemoryBuffer::getFile(Lib, /*IsText=*/false,
+                                         /*RequiresNullTerminator=*/false,
+                                         /*IsVolatile=*/true);
+  if (!Buf) {
+    Err = "the file cannot be read";
+    return "";
+  }
+  StringRef C = (*Buf)->getBuffer();
+  Hasher H;
+  H.add(C);
+  std::string Hash = H.hex();
+  std::string Dir = join(Root, "load", Hash);
+  std::string Name = std::string(llvm::sys::path::filename(Lib));
+  std::string Copy = child(Dir, Name);
+  if (!llvm::sys::fs::exists(Copy)) {
+    // Written in a directory of its own, which is then renamed into place
+    // (another compiler may make the same one).
+    std::string Tmp = join(
+        Root, "tmp",
+        Hash + "." + std::to_string(llvm::sys::Process::getProcessId()) +
+            ".load");
+    std::error_code EC = llvm::sys::fs::create_directories(Tmp);
+    if (!EC)
+      EC = llvm::sys::fs::create_directories(child(Root, "load"));
+    if (!EC) {
+      llvm::raw_fd_ostream OS(child(Tmp, Name), EC, llvm::sys::fs::OF_None);
+      if (!EC) {
+        OS << C;
+        OS.close();
+        EC = OS.error();
+      }
+    }
+    if (EC || llvm::sys::fs::rename(Tmp, Dir)) {
+      llvm::sys::fs::remove_directories(Tmp, /*IgnoreErrors=*/true);
+      if (!llvm::sys::fs::exists(Copy)) {
+        Err = "it cannot be copied into the cache " + Root +
+              (EC ? ": " + EC.message() : "");
+        return "";
+      }
+    }
+    sweepLoadCopies(Hash);
+  }
+  // When it was last used: copies used recently are kept.
+  std::error_code EC;
+  llvm::raw_fd_ostream Used(child(Dir, "used"), EC, llvm::sys::fs::OF_None);
+  return Copy;
+}
+
+void NativeBuildCache::sweepLoadCopies(StringRef Keep) {
+  std::error_code EC;
+  std::string Load = child(Root, "load");
+  auto Now = std::chrono::system_clock::now();
+  for (llvm::sys::fs::directory_iterator It(Load, EC), End; !EC && It != End;
+       It.increment(EC)) {
+    StringRef Name = llvm::sys::path::filename(It->path());
+    if (Name == Keep)
+      continue;
+    llvm::sys::fs::file_status St;
+    if (!llvm::sys::fs::status(child(It->path(), "used"), St) &&
+        Now - St.getLastModificationTime() < StaleAfter)
+      continue;
+    llvm::sys::fs::remove_directories(It->path(), /*IgnoreErrors=*/true);
+  }
+}
+
 std::string NativeBuildCache::buildSourceLibrary(SourceLocation Loc,
                                                  ArrayRef<std::string> Files,
                                                  StringRef Options) {

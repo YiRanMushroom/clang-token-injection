@@ -36,10 +36,11 @@ struct std::meta::structural_interface<std::string> {
   static constexpr std::string_view to_structural(const std::string &s) { return s; }
   static constexpr std::string      from_structural(std::string_view r) { return std::string(r); }
 };
-template <std::string S> struct G {};
-G<"hi"> g;        // expected-error {{non-type template argument is not a constant expression}} \
-                  // expected-note {{pointer to subobject of temporary}} expected-note {{temporary created here}}
-G<"a string longer than the small buffer"> g2; // expected-error {{non-type template argument is not a constant expression}} \
+template <std::string S> struct G {}; // expected-note 2 {{template parameter is declared here}}
+G<"hi"> g;        // expected-error {{the value of type 'std::string' (aka 'basic_string<char>') formed by its 'std::meta::structural_interface' cannot be a template argument}}
+// expected-note@*:* {{read of member '_M_allocated_capacity'}} expected-note@*:* {{in call to 'this->_M_dispose()'}}
+// expected-note@-2 {{in call to}}
+G<"a string longer than the small buffer"> g2; // expected-error {{a call of 'std::meta::structural_interface' for this template argument is not a constant expression}} \
                   // expected-note {{pointer to heap-allocated object}}
 // expected-note@*:* {{heap allocation performed here}}
 
