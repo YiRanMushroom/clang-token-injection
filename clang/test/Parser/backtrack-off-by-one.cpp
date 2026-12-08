@@ -11,16 +11,14 @@
 
 template <typename T> class A {};
 
+// The annotation of A<int> made during that tentative parse survives the
+// backtrack (token injection keeps the current token inside the backtrack
+// window), so A<int> is read as one type in every language mode. (Upstream
+// restores 'A' but resumes after the annotation, losing '<int>', before
+// C++17.)
 // expected-error@+1 {{expected '{' after base class list}}
 template <typename T> class B : T // not ',' or '{'
-#if __cplusplus < 201103L
-// expected-error@+8 {{expected ';' after top level declarator}}
-#endif
-#if __cplusplus <= 201402L
-// expected-error@+5 {{a type specifier is required for all declarations}}
-#else
-// expected-error@+3 {{expected unqualified-id}}
-#endif
+// expected-error@+2 {{expected unqualified-id}}
 // expected-error@+1 {{expected ';' after class}}
 A<int> {
 };
