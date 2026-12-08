@@ -112,7 +112,7 @@ static_assert(!__wire_crosses<int *>);
 static_assert(!__wire_crosses<const int>);
 static_assert(!__wire_crosses<int &>);
 static_assert(!__wire_crosses<std::string_view>);
-static_assert(!__wire_crosses<info>);
+static_assert(__wire_crosses<info>); // a handle of the native call (4.4)
 static_assert(!__wire_crosses<std::vector<no_wire>>);
 static_assert(!__wire_crosses<std::vector<int *>>);
 

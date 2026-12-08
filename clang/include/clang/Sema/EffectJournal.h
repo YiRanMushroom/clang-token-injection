@@ -144,6 +144,12 @@ public:
   bool nativeCall(const FunctionDecl *FD, StringRef In, std::string &Out,
                   SourceLocation Loc) override;
   QualType nativeTypeNamed(StringRef Name) override;
+  void nativeAnswer(StringRef Bytes) override;
+  uint64_t nativeHandle(const APValue &Reflection, bool ForNextCall) override;
+  bool nativeReflection(uint64_t Handle, APValue &Reflection) override;
+  bool nativeLookup(const APValue &Scope, StringRef Name, APValue &Result,
+                    std::string &Error) override;
+  void nativeDependsOn(StringRef Path) override;
   const Module *findImportedModule(StringRef Name) override;
   ModuleExportResult addModuleExport(Decl *D, SourceRange Site) override;
   ModuleExportResult addModuleReexport(const Module *M,

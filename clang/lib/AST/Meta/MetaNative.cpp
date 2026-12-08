@@ -14,10 +14,14 @@
 
 #include "MetaEval.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/QualTypeNames.h"
 #include "clang/AST/TokenInjectionSema.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/FileManager.h"
+#include "clang/Basic/SourceManager.h"
+#include "llvm/Support/Path.h"
 
 using namespace clang;
 using namespace clang::meta;
@@ -26,6 +30,67 @@ static bool readText(MetaContext &Ctx, unsigned PtrArg, ArrayRef<MetaArg> Args,
                      std::string &Text) {
   uint64_t N = Args[PtrArg + 1].getInt().getZExtValue();
   return N == 0 || Ctx.readString(PtrArg, N, Text);
+}
+
+/// \p Path made absolute: a relative path is relative to the directory of
+/// the source file of the call the program made (4.4).
+static std::string pathAtCall(MetaContext &Ctx, StringRef Path) {
+  SourceManager &SM = Ctx.getASTContext().getSourceManager();
+  SmallString<256> P(Path);
+  if (!llvm::sys::path::is_absolute(P)) {
+    SourceLocation L = SM.getFileLoc(Ctx.getMetafunctionCallRange().getBegin());
+    if (L.isValid())
+      if (OptionalFileEntryRef F = SM.getFileEntryRefForID(SM.getFileID(L))) {
+        SmallString<256> Dir(F->getDir().getName());
+        llvm::sys::path::append(Dir, P);
+        P = Dir;
+      }
+    SM.getFileManager().makeAbsolutePath(P);
+  }
+  llvm::sys::path::remove_dots(P, /*remove_dot_dot=*/true);
+  return std::string(P.str());
+}
+
+/// error_in_file and error_at(info) (4.4): like error_at on tokens, an error
+/// at \p At (the call the program made if invalid) in an evaluation that
+/// reports; the program is ill-formed and the evaluation goes on.
+static bool reportErrorAt(MetaContext &Ctx, SourceLocation At, StringRef Msg,
+                          APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  SourceLocation Loc;
+  switch (Ctx.getRecoverableErrorMode(Loc)) {
+  case MetaContext::RecoverableErrorMode::Report:
+    break;
+  case MetaContext::RecoverableErrorMode::Silent:
+    Result = Ctx.makeStaticString("", C.CharTy);
+    return true;
+  case MetaContext::RecoverableErrorMode::Fail:
+    Ctx.failHard(diag::note_ti_meta_diag_at) << Msg;
+    return false;
+  }
+  if (At.isValid())
+    Loc = At;
+  C.getDiagnostics().Report(Loc, diag::err_ti_meta_diag_at) << Msg;
+  Result = Ctx.makeStaticString("", C.CharTy);
+  return true;
+}
+
+/// Where the entity \p R reflects is declared; invalid if nowhere.
+static SourceLocation declarationLoc(const ReflectionValue &R) {
+  const Decl *D = nullptr;
+  if (R.isType())
+    D = findTypeDecl(R.castAsType());
+  else if (R.isDeclaration())
+    D = R.castAsDeclaration();
+  else if (R.isTemplate())
+    D = R.castAsTemplate().getAsTemplateDecl();
+  else if (R.isNamespace())
+    D = R.castAsNamespace();
+  else if (R.isParameter())
+    D = R.castAsParameter();
+  else if (R.isAnnotation())
+    return R.castAsAnnotation()->getLocation();
+  return D ? D->getLocation() : SourceLocation();
 }
 
 /// The text of a function template that forwards to the function template
@@ -127,6 +192,35 @@ bool meta::evaluateNativeType(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       return Ctx.failUnsupported();
     return false;
   }
+  int64_t Op = Args[0].getInt().getSExtValue();
+  if (Op == 1 || Op == 2) {
+    // Op 1 (h): the reflection the handle h of a native call stands for
+    // (4.4); op 2 (): where the native::exception that left the last native
+    // call points.
+    uint64_t H = Op == 1 ? Args[1].getInt().getZExtValue() : ~uint64_t(0);
+    if (!TIS->nativeReflection(H, Result)) {
+      if (Op == 2) {
+        Result = APValue(ReflectionValue());
+        return true;
+      }
+      Ctx.failHard(diag::note_ti_bad_token_operation)
+          << Ctx.getBuiltinName()
+          << "a std::meta::native::info of a native call that has ended";
+      return false;
+    }
+    return true;
+  }
+  if (Op == 3) {
+    // Op 3 (r, p, n): std::meta::lookup(r, p[0, n)) (4.4); the null
+    // reflection if nothing is found or the lookup fails (op 10 of
+    // __builtin_ti_native gives the failure).
+    std::string Name, Error;
+    if (!readText(Ctx, 2, Args, Name))
+      return false;
+    if (!TIS->nativeLookup(Args[1].getValue(), Name, Result, Error))
+      Result = APValue(ReflectionValue());
+    return true;
+  }
   std::string Name;
   if (!readText(Ctx, 1, Args, Name))
     return false;
@@ -217,6 +311,101 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                                       TArgs + ">;",
                                   C.CharTy);
     return true;
+  }
+  if (Op == 7 || Op == 8 || Op == 9) {
+    // std::meta::native (4.4). 7 (p, n): the encoded answer p[0, n) to the
+    // query being answered. 8 (r) / 9 (r): a handle for the reflection r, of
+    // the native call being answered / of the next native call; 8 bytes.
+    TokenInjectionSema *TIS = Ctx.getEffectsHost();
+    if (!TIS) {
+      if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
+        return Ctx.failUnsupported();
+      return false;
+    }
+    if (Op == 7) {
+      std::string Bytes;
+      if (!readText(Ctx, 1, Args, Bytes))
+        return false;
+      TIS->nativeAnswer(Bytes);
+      Result = Ctx.makeStaticString("", Ctx.getASTContext().CharTy);
+      return true;
+    }
+    const APValue &R = Args[1].getValue();
+    if (!R.isReflection()) {
+      Ctx.failHard(diag::note_ti_bad_token_operation)
+          << Ctx.getBuiltinName() << "not a reflection";
+      return false;
+    }
+    uint64_t H = TIS->nativeHandle(R, Op == 9);
+    std::string B;
+    for (int I = 0; I < 8; ++I)
+      B.push_back(static_cast<char>((H >> (8 * I)) & 0xff));
+    Result = Ctx.makeStaticString(B, Ctx.getASTContext().CharTy);
+    return true;
+  }
+  if (Op >= 10 && Op <= 13) {
+    // 4.4, in std::meta and std::meta::native. 10 (r, p, n): why
+    // lookup(r, p[0, n)) fails, null if it does not. 11 (p, n):
+    // depends_on(p[0, n)). 12 (p, n, line, column, mp, mn):
+    // error_in_file(p[0, n), line, column, mp[0, mn]). 13 (r, mp, mn):
+    // error_at(r, mp[0, mn]).
+    ASTContext &C = Ctx.getASTContext();
+    TokenInjectionSema *TIS = Ctx.getEffectsHost();
+    if (!TIS) {
+      if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
+        return Ctx.failUnsupported();
+      return false;
+    }
+    if (Op == 10) {
+      std::string Name, Error;
+      APValue R;
+      if (!readText(Ctx, 2, Args, Name))
+        return false;
+      if (TIS->nativeLookup(Args[1].getValue(), Name, R, Error)) {
+        Result = APValue(APValue::LValueBase(), CharUnits::Zero(),
+                         APValue::NoLValuePath(), /*IsNullPtr=*/true);
+        return true;
+      }
+      Result = Ctx.makeStaticString(Error, C.CharTy);
+      return true;
+    }
+    if (Op == 11) {
+      std::string Path;
+      if (!readText(Ctx, 1, Args, Path))
+        return false;
+      TIS->nativeDependsOn(pathAtCall(Ctx, Path));
+      Result = Ctx.makeStaticString("", C.CharTy);
+      return true;
+    }
+    if (Op == 12) {
+      std::string Path, Msg;
+      if (!readText(Ctx, 1, Args, Path) || !readText(Ctx, 5, Args, Msg))
+        return false;
+      int64_t Line = Args[3].getInt().getSExtValue();
+      int64_t Col = Args[4].getInt().getSExtValue();
+      Path = pathAtCall(Ctx, Path);
+      SourceManager &SM = C.getSourceManager();
+      SourceLocation At;
+      if (Line > 0)
+        if (OptionalFileEntryRef F =
+                SM.getFileManager().getOptionalFileRef(Path)) {
+          FileID FID = SM.getOrCreateFileID(*F, SrcMgr::C_User);
+          At = SM.translateLineCol(FID, unsigned(Line),
+                                   unsigned(Col > 0 ? Col : 1));
+        }
+      if (At.isInvalid())
+        // A file the compiler cannot open: the place in the message.
+        Msg = Path + ":" + std::to_string(Line) + ":" + std::to_string(Col) +
+              ": " + Msg;
+      return reportErrorAt(Ctx, At, Msg, Result);
+    }
+    std::string Msg;
+    if (!readText(Ctx, 2, Args, Msg))
+      return false;
+    const APValue &R = Args[1].getValue();
+    return reportErrorAt(
+        Ctx, R.isReflection() ? declarationLoc(R.getReflection()) : SourceLocation(),
+        Msg, Result);
   }
   if (Op < 0 || Op > 4)
   {

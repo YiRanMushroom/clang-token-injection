@@ -398,6 +398,8 @@ set(cxx_meta_files
   cxx/__meta/modules.h
   cxx/__meta/preprocessor.h
   cxx/__meta/native.h
+  cxx/__meta/native_query.h
+  cxx/__meta/native_queries.def
   cxx/__meta/wire.h
   cxx/__meta/token-reflections.h
 )

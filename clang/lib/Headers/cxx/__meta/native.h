@@ -33,6 +33,7 @@
     __has_include(<cstdlib>)
 
 #include <cstdlib>
+#include <compare>
 #include <cstring>
 #include <exception>
 #include <string>
@@ -603,6 +604,11 @@ consteval _Rp __native_call_impl(::std::string __tv, _Pp... __a) {
   // 'v' and the value, or 'x', the name of the exception's type and its value.
   const char *__e = __p + __n;
   char __kind = *__p++;
+  if (__kind == 'n') {
+    // A std::meta::native::exception left the native function (4.4).
+    ::std::string __m(__p, static_cast<::std::size_t>(__e - __p));
+    throw exception(__m.c_str(), __builtin_ti_native_type(2));
+  }
   if (__kind == 'x') {
     unsigned long long __len = __wire_get8(__p, __e);
     ::std::string_view __name(__p, __len);
@@ -623,6 +629,36 @@ consteval _Rp __native_call_impl(::std::string __tv, _Pp... __a) {
 // std::meta::bad_wire that left wire<T> (1), the name of the type of an
 // exception that does not cross, as the runtime spells it (2), or the name of the exception's type and its value for
 // one that does (3).
+namespace native {
+/// A reflection in native code (4.4), valid only during the native call in
+/// which it was obtained; info{} is the null reflection. The rest of
+/// std::meta::native: native_query.h.
+class info {
+  unsigned long long __h_ = 0;
+
+public:
+  constexpr info() noexcept = default;
+  constexpr explicit info(unsigned long long __h, int) noexcept : __h_(__h) {}
+  constexpr unsigned long long __handle() const noexcept { return __h_; }
+  friend constexpr bool operator==(info, info) noexcept = default;
+  friend constexpr auto operator<=>(info, info) noexcept = default;
+};
+
+/// Thrown by a query that fails, and by native code: leaving a native
+/// function, it is thrown at the call as a std::meta::exception with this
+/// message, at where().
+class exception : public ::std::exception {
+  ::std::string __what_;
+  info __where_;
+
+public:
+  explicit exception(::std::string __what, info __where = info())
+      : __what_(static_cast<::std::string &&>(__what)), __where_(__where) {}
+  const char *what() const noexcept override { return __what_.c_str(); }
+  info where() const noexcept { return __where_; }
+};
+} // namespace native
+
 struct __native_wire_error {
   ::std::string __what;
 };
@@ -780,8 +816,9 @@ bool __native_catch(const exception_ptr &__e, ::std::string &__res,
                     __native_types<_Vs...>) {
   bool __done = false;
   auto __one = [&]<class _Tp>() {
-    // Only a type that is read back as itself is thrown at the call.
-    if constexpr (__wire_crosses<_Tp>) {
+    // Only a type that is read back as itself is thrown at the call (a
+    // reflection is not thrown: its handle is valid only during the call).
+    if constexpr (__wire_crosses<_Tp> && !is_same_v<_Tp, info>) {
     if (__done)
       return;
     try {
@@ -864,6 +901,12 @@ int __native_thunk(_Rp (*__f)(_Pp...), const char *__input,
   } catch (const __native_wire_error &__e) {
     __status = 1;
     __res = __e.__what;
+  } catch (const native::exception &__e) {
+    // At the call: a std::meta::exception with the message, at where().
+    __status = 5;
+    __res.clear();
+    __wire_put8(__res, __e.where().__handle());
+    __res += __e.what();
   } catch (...) {
     __status = 2;
     try {

@@ -28,6 +28,7 @@
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/Support/DynamicLibrary.h"
 #include "llvm/TargetParser/Host.h"
@@ -1037,9 +1038,10 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
       Imports += "import " + PPOpts.NativeModuleNames[I] + ";\n";
   }
   // The type the native function is matched with: each parameter as the
-  // native code has it (translate_wire, 4.2); the result as it is.
+  // native code has it (translate_wire, 4.2); the result too (only
+  // std::meta::info has another type there, native::info, 4.4).
   const auto *Proto = FD->getType()->castAs<FunctionProtoType>();
-  std::string SigText = printType(Proto->getReturnType()) + " (*)(";
+  std::string SigText = nativeSpelling(Proto->getReturnType(), Loc) + " (*)(";
   for (unsigned I = 0, N = Proto->getNumParams(); I != N; ++I)
     SigText += (I ? ", " : "") + nativeSpelling(Proto->getParamType(I), Loc);
   SigText += ")";
@@ -1130,6 +1132,12 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
   // Run again (Thrown) when an exception of a type not named yet left it.
   const std::string BaseText = Text;
   std::vector<std::string> Thrown;
+  // The reflections native code obtains during the call (4.4): the handles
+  // of the arguments were made while they were sent.
+  beginCallFrame();
+  Frames.back().Loc = Loc;
+  LastWhere = APValue();
+  llvm::scope_exit EndFrame([&] { endCallFrame(); });
   for (;;) {
     Text = BaseText;
     // The library types that cross (4.2) can be named there.
@@ -1195,14 +1203,20 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
     int Status = 0;
     if (E.Handle) {
       NativeHelper::Failure F;
-      if (!Helper->call(*E.Handle, In, Status, Out, F)) {
+      auto Ask = [&](StringRef Query, std::string &Answer) {
+        return answerQuery(Query, Answer);
+      };
+      if (!Helper->call(*E.Handle, In, Status, Out, F, Ask)) {
         diagnoseHelperFailure(F, Name, Loc);
         return false;
       }
     } else {
       char *Buf = nullptr;
       unsigned long long N = 0;
+      installInProcessHost();
+      SemaNative *Prev = exchangeActive(this);
       Status = E.Call(In.data(), In.size(), &Buf, &N);
+      exchangeActive(Prev);
       if (Buf) {
         Out.assign(Buf, N);
         E.Free(Buf);
@@ -1225,6 +1239,17 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
     case 3:
       Out.insert(0, 1, 'x');
       return true;
+    case 5: {
+      // A std::meta::native::exception (4.4): the 8-byte handle of where()
+      // and the message; thrown at the call as a std::meta::exception ('n').
+      uint64_t H = 0;
+      for (int I = 0; I < 8 && I < (int)Out.size(); ++I)
+        H |= uint64_t((unsigned char)Out[I]) << (8 * I);
+      if (const APValue *W = H ? reflectionOf(H) : nullptr)
+        LastWhere = *W;
+      Out = "n" + (Out.size() > 8 ? Out.substr(8) : std::string());
+      return true;
+    }
     case 1:
       S.Diag(Loc, diag::err_native_wire) << Out;
       return false;

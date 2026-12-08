@@ -159,13 +159,29 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       Shapes.assign({S::Info, S::Any, S::Integer, S::Integer}); // (f, p, n, i)
     else if (Op == 6)
       Shapes.assign({S::Info, S::Any, S::Integer}); // (c, p, n)
+    else if (Op == 7 || Op == 11)
+      Shapes.assign({S::Any, S::Integer}); // (p, n)
+    else if (Op == 8 || Op == 9)
+      Shapes.assign({S::Info}); // (r)
+    else if (Op == 10 || Op == 13)
+      Shapes.assign({S::Info, S::Any, S::Integer}); // (r, p, n)
+    else if (Op == 12) // (p, n, line, column, mp, mn)
+      Shapes.assign(
+          {S::Any, S::Integer, S::Integer, S::Integer, S::Any, S::Integer});
     else
       return false;
     return true;
   case Builtin::BI__builtin_ti_native_type:
-    if (Op != 0)
+    if (Op == 0)
+      Shapes.assign({S::Any, S::Integer}); // (p, n)
+    else if (Op == 1)
+      Shapes.assign({S::Integer}); // (h)
+    else if (Op == 2)
+      Shapes.clear(); // ()
+    else if (Op == 3)
+      Shapes.assign({S::Info, S::Any, S::Integer}); // (r, p, n)
+    else
       return false;
-    Shapes.assign({S::Any, S::Integer}); // (p, n)
     return true;
   // Modules (MetaModules.cpp).
   case Builtin::BI__builtin_ti_module:

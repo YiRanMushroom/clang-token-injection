@@ -20,11 +20,13 @@
 #ifndef LLVM_CLANG_SEMA_SEMANATIVE_H
 #define LLVM_CLANG_SEMA_SEMANATIVE_H
 
+#include "clang/AST/APValue.h"
 #include "clang/AST/Type.h"
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Sema/NativeHelper.h"
 #include "clang/Sema/Ownership.h"
+#include "llvm/ADT/FoldingSet.h"
 #include "llvm/ADT/StringMap.h"
 #include <memory>
 #include <optional>
@@ -68,6 +70,25 @@ public:
 
   /// Native code was to be run (a call reached the libraries).
   bool usedNativeCode() const { return UsedNative; }
+
+  /// \name std::meta::native (4.4), SemaNativeQuery.cpp
+  ///@{
+  /// Answers the query \p In (a serialized wire_data list) of the running
+  /// native call: \p Out gets the encoded answer. The status: 0, or not 0
+  /// when there is no answer at all (\p Out: the message).
+  int answerQuery(StringRef In, std::string &Out);
+  /// TokenInjectionSema::nativeAnswer.
+  void setAnswer(StringRef Bytes);
+  /// TokenInjectionSema::nativeHandle.
+  uint64_t handleFor(const APValue &Reflection, bool ForNextCall);
+  /// TokenInjectionSema::nativeReflection.
+  bool reflectionFor(uint64_t Handle, APValue &Reflection);
+  /// TokenInjectionSema::nativeLookup.
+  bool lookup(const APValue &Scope, StringRef Name, APValue &Result,
+              std::string &Error);
+  /// TokenInjectionSema::nativeDependsOn.
+  void dependsOn(StringRef Path);
+  ///@}
 
 private:
   SourceLocation NotRunLoc;
@@ -134,6 +155,38 @@ private:
   Entry getEntry(const std::string &Name, const std::string &Text,
                    std::function<bool(StringRef)> OnCompileError,
                    SourceLocation Loc);
+
+  /// \name std::meta::native (4.4)
+  ///@{
+  /// The reflections of one native call, by handle.
+  struct QueryFrame {
+    QueryFrame() {}
+    uint32_t Generation = 0;
+    std::vector<APValue> Handles;
+    std::vector<llvm::FoldingSetNodeID> Keys;
+    /// The answer of the query being answered.
+    std::string Answer;
+    /// The place of the native call.
+    SourceLocation Loc;
+    uint64_t add(const APValue &R);
+  };
+  /// The running native calls, innermost last.
+  std::vector<QueryFrame> Frames;
+  /// The handles of the arguments of the next native call.
+  std::optional<QueryFrame> Pending;
+  /// The native call that ended last (its result is read after it ended).
+  std::optional<QueryFrame> Ended;
+  uint32_t NextGeneration = 1;
+  /// Where the native::exception that left the last call points.
+  APValue LastWhere;
+  const APValue *reflectionOf(uint64_t Handle) const;
+  void beginCallFrame();
+  void endCallFrame();
+  /// In-process calls: GCPP_NATIVE_HOST names this process's host.
+  static void installInProcessHost();
+  /// The SemaNative answering this thread's queries; returns the previous.
+  static SemaNative *exchangeActive(SemaNative *N);
+  ///@}
 
   Sema &S;
   std::unique_ptr<NativeBuildCache> Cache;
