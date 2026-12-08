@@ -439,6 +439,23 @@ bool gcpp::rewriteRuleForVersions(DependencyScanningTool &Tool,
       N = Planner(Units).plan();
     }
   }
+  // Modules that are not the program's own have no versions: the standard
+  // library modules (std and std.*, names reserved to it) and modules no unit
+  // of the project provides (another project's, or a module CMake makes for
+  // `import std`). Their units and imports keep their names.
+  auto Unversioned = [&](StringRef Base) {
+    if (Base == "std" || Base.starts_with("std."))
+      return true;
+    if (!N)
+      return false;
+    for (const Unit &U : Units)
+      if (U.K != Unit::None && U.Base == Base)
+        return false;
+    return true;
+  };
+  if (Own.K != Unit::None && Unversioned(Own.Base))
+    return true;
+
   auto IsNeeded = [&](Version Ver) {
     if (!Own.has(Ver))
       return false;
@@ -476,6 +493,10 @@ bool gcpp::rewriteRuleForVersions(DependencyScanningTool &Tool,
       Required.insert(Own.Base + Suf.str());
     for (const Import &I : Own.V[Ver].Imports) {
       StringRef Base = StringRef(I.Name).split(':').first;
+      if (Unversioned(Base)) {
+        Required.insert(I.Name);
+        continue;
+      }
       Version IV = StringRef(I.Name).contains(':') && Base == Own.Base
                        ? Ver
                        : (I.Native ? NativeVersion : TargetVersion);
