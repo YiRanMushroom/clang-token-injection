@@ -240,7 +240,7 @@ win() {
     -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_BINDINGS=OFF \
     -DCLANGD_ENABLE_REMOTE=OFF -DCLANGD_BUILD_XPC=OFF \
     -DCLANG_ENABLE_CIR=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_OBJC_REWRITER=OFF \
-    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clangd;clang-scan-deps;clang-native-helper;clang-resource-headers;lld;llvm-ar;llvm-rc;llvm-dlltool;llvm-objcopy;llvm-nm" \
+    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clangd;clang-scan-deps;clang-native-helper;clang-resource-headers;token-injection-cmake;lld;llvm-ar;llvm-rc;llvm-dlltool;llvm-objcopy;llvm-nm" \
     -DLLVM_PARALLEL_LINK_JOBS=2
   ninja -C $WB "${JOBS[@]}" distribution
 }
