@@ -329,6 +329,94 @@ constexpr unsigned long long __wire_get8(const char *&__p, const char *__end) {
   return __v;
 }
 
+// A long double crosses exactly: a class byte (0 finite, 1 infinity, 2 NaN;
+// 0x80 when the sign is set), then for a finite value an exponent and the
+// significand as an integer of up to 128 bits: v = (hi * 2^64 + lo) * 2^e.
+// Every step below multiplies or divides by a power of two and is exact.
+constexpr void __wire_put_float(::std::string &__output, long double __v) {
+  unsigned char __c = __builtin_signbit(__v) ? 0x80 : 0;
+  if (__builtin_isnan(__v)) {
+    __output.push_back(static_cast<char>(__c | 2));
+    return;
+  }
+  if (__builtin_isinf(__v)) {
+    __output.push_back(static_cast<char>(__c | 1));
+    return;
+  }
+  __output.push_back(static_cast<char>(__c));
+  long double __a = __c ? -__v : __v;
+  long long __e = 0;
+  unsigned long long __hi = 0, __lo = 0;
+  if (__a != 0) {
+    constexpr int __d = numeric_limits<long double>::digits;
+    const long double __p64 = __wire_pow2(64);
+    const long double __top = __wire_pow2(__d);
+    const long double __bottom = __wire_pow2(__d - 1);
+    while (__a >= __top * __p64) {
+      __a /= __p64;
+      __e += 64;
+    }
+    while (__a >= __top) {
+      __a /= 2;
+      ++__e;
+    }
+    while (__a * __p64 < __bottom) {
+      __a *= __p64;
+      __e -= 64;
+    }
+    while (__a < __bottom) {
+      __a *= 2;
+      --__e;
+    }
+    // __a is now an integer below 2^digits.
+    long double __h = static_cast<long double>(
+        static_cast<unsigned long long>(__a / __p64));
+    __hi = static_cast<unsigned long long>(__h);
+    __lo = static_cast<unsigned long long>(__a - __h * __p64);
+  }
+  __wire_put8(__output, static_cast<unsigned long long>(__e));
+  __wire_put8(__output, __hi);
+  __wire_put8(__output, __lo);
+}
+
+constexpr long double __wire_get_float(const char *&__p, const char *__end) {
+  if (__p == __end)
+    throw bad_wire("std::meta::wire_data: truncated data");
+  unsigned char __c = static_cast<unsigned char>(*__p++);
+  bool __neg = __c & 0x80;
+  long double __a;
+  switch (__c & 0x7f) {
+  case 1:
+    __a = numeric_limits<long double>::infinity();
+    break;
+  case 2:
+    __a = numeric_limits<long double>::quiet_NaN();
+    break;
+  case 0: {
+    long long __e = static_cast<long long>(__wire_get8(__p, __end));
+    unsigned long long __hi = __wire_get8(__p, __end);
+    unsigned long long __lo = __wire_get8(__p, __end);
+    if (__e > 20000 || __e < -20000)
+      throw bad_wire("std::meta::wire_data: malformed data");
+    const long double __p64 = __wire_pow2(64);
+    __a = static_cast<long double>(__hi) * __p64 +
+          static_cast<long double>(__lo);
+    for (; __e >= 64; __e -= 64)
+      __a *= __p64;
+    for (; __e > 0; --__e)
+      __a *= 2;
+    for (; __e <= -64; __e += 64)
+      __a /= __p64;
+    for (; __e < 0; ++__e)
+      __a /= 2;
+    break;
+  }
+  default:
+    throw bad_wire("std::meta::wire_data: malformed data");
+  }
+  return __neg ? -__a : __a;
+}
+
 constexpr void wire_data::__serialize(::std::string &__output) const {
   __kind __k = __get_kind();
   __output.push_back(static_cast<char>(__k));
@@ -339,16 +427,9 @@ constexpr void wire_data::__serialize(::std::string &__output) const {
   case __kind::__uint:
     __wire_put8(__output, __p_->__u);
     break;
-  case __kind::__float: {
-    long double __v = __p_->__f;
-    double __hi = static_cast<double>(__v);
-    double __lo = 0;
-    if (__hi == __hi && __hi - __hi == 0) // finite
-      __lo = static_cast<double>(__v - static_cast<long double>(__hi));
-    __wire_put8(__output, ::std::bit_cast<unsigned long long>(__hi));
-    __wire_put8(__output, ::std::bit_cast<unsigned long long>(__lo));
+  case __kind::__float:
+    __wire_put_float(__output, __p_->__f);
     break;
-  }
   case __kind::__str:
     __wire_put8(__output, __p_->__s.size());
     __output.append(__p_->__s);
@@ -374,12 +455,9 @@ constexpr wire_data wire_data::__parse(const char *&__p, const char *__end) {
   case __kind::__uint:
     __n->__u = __wire_get8(__p, __end);
     break;
-  case __kind::__float: {
-    double __hi = ::std::bit_cast<double>(__wire_get8(__p, __end));
-    double __lo = ::std::bit_cast<double>(__wire_get8(__p, __end));
-    __n->__f = static_cast<long double>(__hi) + static_cast<long double>(__lo);
+  case __kind::__float:
+    __n->__f = __wire_get_float(__p, __end);
     break;
-  }
   case __kind::__str: {
     unsigned long long __len = __wire_get8(__p, __end);
     if (static_cast<unsigned long long>(__end - __p) < __len)

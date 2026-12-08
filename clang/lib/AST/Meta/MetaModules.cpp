@@ -29,7 +29,12 @@ using namespace clang::meta;
 /// (after an error, which is an exception) for a namespace, a namespace
 /// alias and what is not an entity.
 static const Decl *getExportableEntity(MetaContext &Ctx, ReflectionValue R,
-                                       StringRef Name) {
+                                       StringRef Name,
+                                       bool AllowNamespace = false) {
+  // add_module_export of a namespace: as if export were written on it.
+  if (AllowNamespace && R.isNamespace())
+    if (const auto *NS = dyn_cast_if_present<NamespaceDecl>(R.getDecl()))
+      return NS;
   if (R.isNamespace()) {
     Ctx.fail(diag::note_meta_library_error)
         << (Name + ": a namespace or namespace alias cannot be asked").str();
@@ -53,7 +58,9 @@ bool clang::isExportedEntity(const Decl *D) {
   if (const auto *TD = dyn_cast<TemplateDecl>(D))
     if (const Decl *Pattern = TD->getTemplatedDecl())
       D = Pattern;
-  if (!D->getDeclContext()->getRedeclContext()->isFileContext() ||
+  // An enumerator is not a declaration export can be written on.
+  if (isa<EnumConstantDecl>(D) ||
+      !D->getDeclContext()->getRedeclContext()->isFileContext() ||
       D->isInAnonymousNamespace())
     return false;
   for (const Decl *R : D->redecls()) {
@@ -147,7 +154,8 @@ bool meta::evaluateModule(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   }
   if (Op == 2) {
     const Decl *D =
-        getExportableEntity(Ctx, Args[1].getReflection(), "add_module_export");
+        getExportableEntity(Ctx, Args[1].getReflection(), "add_module_export",
+                            /*AllowNamespace=*/true);
     if (!D)
       return false;
     switch (TIS->addModuleExport(const_cast<Decl *>(D),

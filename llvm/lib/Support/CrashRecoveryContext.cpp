@@ -290,6 +290,14 @@ static LONG CALLBACK ExceptionHandler(PEXCEPTION_POINTERS ExceptionInfo)
   case 0xE06D7363:  // MSVC C++ exception
     return EXCEPTION_CONTINUE_SEARCH;
   }
+  // Only an exception of error severity (0xC..., and 0xE... from
+  // sys::Process::Exit) is a crash. Others, such as RPC_S_SERVER_UNAVAILABLE
+  // (0x6BA), are raised by system functions that handle them themselves;
+  // this handler sees them first. One that is not handled still ends in the
+  // unhandled exception filter.
+  if ((ExceptionInfo->ExceptionRecord->ExceptionCode & 0xC0000000) !=
+      0xC0000000)
+    return EXCEPTION_CONTINUE_SEARCH;
 
   // Lookup the current thread local recovery object.
   const CrashRecoveryContextImpl *CRCI = CurrentContext;
