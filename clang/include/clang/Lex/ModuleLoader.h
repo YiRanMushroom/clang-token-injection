@@ -125,6 +125,15 @@ public:
                                       Module::NameVisibilityKind Visibility,
                                       bool IsInclusionDirective) = 0;
 
+  /// Reads the module file \p FileName, as for an import at \p ImportLoc,
+  /// without looking up a module: the caller finds the module it wants in the
+  /// module map. Used for the version of a module that the build does not
+  /// compile (recon/spec/behavior.md 4.5). Returns whether the file was read;
+  /// it has diagnosed otherwise.
+  virtual bool readModuleFile(SourceLocation ImportLoc, StringRef FileName) {
+    return false;
+  }
+
   /// Attempt to create the given module from the specified source buffer.
   /// Does not load the module or make any submodule visible; for that, use
   /// loadModule and makeModuleVisible.

@@ -936,7 +936,23 @@ bool ModuleMap::isHeaderUnavailableInModule(
   return false;
 }
 
+std::string ModuleMap::getOtherVersionKey(StringRef Name) const {
+  // A key no module name has: the version, then a byte that cannot be in a
+  // name.
+  return (Twine(LangOpts.GcppNativeBuild ? "target" : "native") + "\x01" +
+          Name)
+      .str();
+}
+
+Module *ModuleMap::findModuleVersion(StringRef Name, bool Native) const {
+  if (Native == static_cast<bool>(LangOpts.GcppNativeBuild))
+    return Modules.lookup(Name);
+  return Modules.lookup(getOtherVersionKey(Name));
+}
+
 Module *ModuleMap::findModule(StringRef Name) const {
+  if (InOtherVersion)
+    return Modules.lookup(getOtherVersionKey(Name));
   llvm::StringMap<Module *>::const_iterator Known = Modules.find(Name);
   if (Known != Modules.end())
     return Known->getValue();
@@ -999,7 +1015,11 @@ Module *ModuleMap::createModule(StringRef Name, Module *Parent,
   Module *Result = new (ModulesAlloc.Allocate())
       Module(ModuleConstructorTag{}, Name, SourceLocation(), Parent,
              IsFramework, IsExplicit, NumCreatedModules++);
-  if (!Parent) {
+  if (!Parent && InOtherVersion) {
+    // The other version of a module (recon/spec/behavior.md 4.5).
+    Modules[getOtherVersionKey(Name)] = Result;
+    ModuleScopeIDs[Result] = CurrentModuleScopeID;
+  } else if (!Parent) {
     if (LangOpts.CurrentModule == Name)
       SourceModule = Result;
     Modules[Name] = Result;

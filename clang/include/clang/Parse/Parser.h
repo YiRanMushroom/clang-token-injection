@@ -1148,6 +1148,16 @@ private:
   /// \endverbatim
   DeclGroupPtrTy ParseModuleDecl(Sema::ModuleImportState &ImportState);
 
+  /// Native modules (recon/spec/behavior.md 4.5): if the tokens from the
+  /// \p N th lookahead token on are version words (`native`, `target`)
+  /// followed by `module` or `import`, the kind of that keyword; otherwise
+  /// tok::unknown. The preprocessor made the keyword a module or import
+  /// keyword only after words that started the line.
+  tok::TokenKind getModuleKeywordAfterVersionWords(unsigned N);
+
+  /// Consumes the version words before `module` or `import`.
+  ModuleVersionWords ParseModuleVersionWords();
+
   /// Parse a module import declaration. This is essentially the same for
   /// Objective-C and C++20 except for the leading '@' (in ObjC) and the
   /// trailing optional attributes (in C++).

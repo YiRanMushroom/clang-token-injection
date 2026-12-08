@@ -787,6 +787,9 @@ static void InitializeCPlusPlusFeatureTestMacros(const LangOptions &LangOpts,
     Builder.defineMacro("__cpp_impl_token_reflections", "202611L");
   if (LangOpts.Decorators)
     Builder.defineMacro("__cpp_impl_metaclass", "202612L");
+  // The native build of a module (recon/spec/behavior.md 4.5).
+  if (LangOpts.GcppNativeBuild)
+    Builder.defineMacro("__GCPP_NATIVE__");
 
   if (LangOpts.Char8)
     Builder.defineMacro("__cpp_char8_t", "202207L");

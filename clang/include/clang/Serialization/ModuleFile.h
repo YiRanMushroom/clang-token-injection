@@ -213,6 +213,10 @@ public:
   /// Whether this module file is a standard C++ module.
   bool StandardCXXModule = false;
 
+  /// Whether this module file is of the native version of its module
+  /// (recon/spec/behavior.md 4.5): it was compiled in the native build.
+  bool BuiltNative = false;
+
   /// Whether timestamps are included in this module file.
   bool HasTimestamps = false;
 

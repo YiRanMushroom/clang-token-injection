@@ -985,6 +985,8 @@ public:
                               Module::NameVisibilityKind Visibility,
                               bool IsInclusionDirective) override;
 
+  bool readModuleFile(SourceLocation ImportLoc, StringRef FileName) override;
+
   void createModuleFromSource(SourceLocation ImportLoc, StringRef ModuleName,
                               StringRef Source) override;
 

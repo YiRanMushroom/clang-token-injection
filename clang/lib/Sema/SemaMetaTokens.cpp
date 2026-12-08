@@ -195,9 +195,12 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       return false;
     return true;
   case Builtin::BI__builtin_ti_module_query:
-    if (Op != 0)
+    if (Op == 0)
+      Shapes.assign({S::Info}); // is_exported (r)
+    else if (Op == 1)
+      Shapes.clear(); // is_native_module ()
+    else
       return false;
-    Shapes.assign({S::Info}); // is_exported (r)
     return true;
   // Preprocessor macros from code (MetaPreprocessor.cpp).
   case Builtin::BI__builtin_ti_preprocessor:

@@ -38,6 +38,7 @@
 #include "clang/Lex/DependencyDirectivesScanner.h"
 #include "clang/Lex/ExternalPreprocessorSource.h"
 #include "clang/Lex/HeaderSearch.h"
+#include "clang/Lex/HeaderSearchOptions.h"
 #include "clang/Lex/LexDiagnostic.h"
 #include "clang/Lex/Lexer.h"
 #include "clang/Lex/LiteralSupport.h"
@@ -125,6 +126,7 @@ Preprocessor::Preprocessor(const PreprocessorOptions &PPOpts,
   ReadMacrosFromExternalSource = false;
 
   LastExportKeyword.startToken();
+  LastVersionWord.startToken();
 
   BuiltinInfo = std::make_unique<Builtin::Context>();
 
@@ -1058,13 +1060,18 @@ void Preprocessor::Lex(Token &Result) {
     Result.setIdentifierInfo(nullptr);
   }
 
+  // A version word that may introduce a module or import directive is not a
+  // token of the import sequence or module declaration state machines below:
+  // the `module` or `import` after it is.
+  bool IsVersionWord = noteVersionWord(Result);
+
   // Update StdCXXImportSeqState to track our position within a C++20 import-seq
   // if this token is being produced as a result of phase 4 of translation.
   // Update TrackGMFState to decide if we are currently in a Global Module
   // Fragment. GMF state updates should precede StdCXXImportSeq ones, since GMF state
   // depends on the prevailing StdCXXImportSeq state in two cases.
   if (getLangOpts().CPlusPlusModules && LexLevel == 1 &&
-      !Result.getFlag(Token::IsReinjected)) {
+      !Result.getFlag(Token::IsReinjected) && !IsVersionWord) {
     switch (Result.getKind()) {
     case tok::l_paren: case tok::l_square: case tok::l_brace:
       StdCXXImportSeqState.handleOpenBracket();
@@ -1146,8 +1153,10 @@ void Preprocessor::Lex(Token &Result) {
     CheckPointCounter = 0;
   }
 
-  if (Result.isNot(tok::kw_export))
+  if (Result.isNot(tok::kw_export) && !IsVersionWord)
     LastExportKeyword.startToken();
+  if (!IsVersionWord)
+    LastVersionWord.startToken();
 
   --LexLevel;
 
@@ -1444,6 +1453,45 @@ bool Preprocessor::HandleModuleName(StringRef DirType, SourceLocation UseLoc,
 ///     - <, ", or : (but not ::) pp tokens for 'import', or
 ///     - ; for 'module'
 /// Otherwise the token is treated as an identifier.
+std::string Preprocessor::getModuleFileOfVersion(StringRef Name, bool Native,
+                                                 SourceLocation Loc,
+                                                 bool &Diagnosed) {
+  Diagnosed = false;
+  if (Native && NativeModuleFileProvider) {
+    std::string File = NativeModuleFileProvider(Name, Loc);
+    Diagnosed = File.empty();
+    return File;
+  }
+  const HeaderSearchOptions &Opts = getHeaderSearchInfo().getHeaderSearchOpts();
+  const auto &Files = Native ? Opts.NativeImportFiles : Opts.PrebuiltModuleFiles;
+  if (auto It = Files.find(Name); It != Files.end())
+    return It->second;
+  return std::string();
+}
+
+bool Preprocessor::noteVersionWord(Token &Result) {
+  if (LexLevel != 1 || Result.isNot(tok::identifier) ||
+      Result.getFlag(Token::IsReinjected) || TokenSequenceLiteralDepth ||
+      !Result.getLocation().isFileID() ||
+      !isVersionWord(Result.getIdentifierInfo()))
+    return false;
+  bool AtLineStart = Result.isAtPhysicalStartOfLine();
+  if (AtLineStart || (LastExportKeyword.is(tok::kw_export) &&
+                      LastExportKeyword.isAtPhysicalStartOfLine()))
+    PendingVersionWords = {};
+  else if (LastVersionWord.isNot(tok::identifier))
+    return false;
+  if (Result.getIdentifierInfo()->isStr("native"))
+    PendingVersionWords.Native = true;
+  else
+    PendingVersionWords.Target = true;
+  LastVersionWord = Result;
+  // The parser reads this flag on the first token of a module declaration.
+  if (hasSeenNoTrivialPPDirective())
+    Result.setFlag(Token::HasSeenNoTrivialPPDirective);
+  return true;
+}
+
 bool Preprocessor::HandleModuleContextualKeyword(Token &Result) {
   if (!getLangOpts().CPlusPlusModules || !Result.isModuleContextualKeyword() ||
       TokenSequenceLiteralDepth)
@@ -1463,7 +1511,17 @@ bool Preprocessor::HandleModuleContextualKeyword(Token &Result) {
        II->isStr(tok::getKeywordSpelling(tok::kw_module))))
     return false;
 
-  if (LastExportKeyword.is(tok::kw_export)) {
+  if (LastVersionWord.is(tok::identifier)) {
+    // native module m;  export native target module m;  native import m;
+    // (recon/spec/behavior.md 4.5): the words started the line, alone or
+    // after an `export` that started it.
+    if (Result.isAtPhysicalStartOfLine())
+      return false;
+    // Only `native` comes before `import`.
+    if (II->isImportKeyword() &&
+        (PendingVersionWords.Target || !PendingVersionWords.Native))
+      return false;
+  } else if (LastExportKeyword.is(tok::kw_export)) {
     // The export keyword was not at the start of line, it's not a
     // directive-introducing token.
     if (!LastExportKeyword.isAtPhysicalStartOfLine())

@@ -632,6 +632,7 @@ llvm::Error GlobalModuleIndexBuilder::loadModuleFile(FileEntryRef File) {
 
       ++Idx; // Standard C++ module
       bool IsCXX20ModuleOrPrebuiltHeaderUnit = Record[Idx++];
+      ++Idx; // Native version
 
       // Skip C++20 modules and prebuilt header units.
       if (IsCXX20ModuleOrPrebuiltHeaderUnit)
