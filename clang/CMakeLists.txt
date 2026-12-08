@@ -515,6 +515,7 @@ add_custom_target(gcpp-package
   DEPENDS utils/token-injection/cmake/gcpp/gcppConfig.cmake
           utils/token-injection/cmake/gcpp/gcppNativeProject.cmake
           utils/token-injection/cmake/gcpp/gcppNativeLibrary.cmake
+          utils/token-injection/cmake/gcpp/gcppMergeCompileCommands.cmake
           utils/token-injection/README-gcpp.md)
 set_target_properties(gcpp-package PROPERTIES FOLDER "Clang/Misc")
 install(DIRECTORY utils/token-injection/cmake/gcpp
