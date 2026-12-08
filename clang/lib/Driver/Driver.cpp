@@ -1677,11 +1677,20 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
   if (Provides.empty()) {
     if (Twin && Provided) {
       // No version of this unit is needed natively: compile it empty.
-      // Written once: it is a dependency of the object.
+      // Written once, with the time of the source it stands for: it is a
+      // dependency of the object, and Ninja takes a file made while the
+      // compile runs for a change made after it.
       SmallString<256> Empty(Out.Object + ".gcpp-empty.cpp");
       if (!FS.exists(Empty)) {
-        std::error_code EC;
-        llvm::raw_fd_ostream(OnDisk(Empty), EC);
+        int FD;
+        if (!llvm::sys::fs::openFileForWrite(OnDisk(Empty), FD)) {
+          llvm::sys::TimePoint<> Time;
+          if (Arg *In = Args.getLastArg(options::OPT_INPUT))
+            if (auto St = FS.status(In->getValue()))
+              Time = St->getLastModificationTime();
+          llvm::sys::fs::setLastAccessAndModificationTime(FD, Time);
+          llvm::sys::Process::SafelyCloseFileDescriptor(FD);
+        }
       }
       Args.eraseArg(options::OPT_INPUT);
       Arg *In = new Arg(Opts.getOption(options::OPT_INPUT), Empty,
