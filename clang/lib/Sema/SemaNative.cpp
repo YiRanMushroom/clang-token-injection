@@ -879,7 +879,9 @@ bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
       return false;
     }
   }
-  if (Given.empty())
+  if (!PPOpts.NativeTarget.empty())
+    Target = PPOpts.NativeTarget; // -fnative-target= is not a compile arg
+  else if (Given.empty())
     Target = FromModules;
   // Else the program's target if it runs on this machine (4.5), else this
   // machine's (the compiler's default).
