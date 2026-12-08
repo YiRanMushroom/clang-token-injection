@@ -785,7 +785,9 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
   // takes them or ends.
   std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
   if (TokenInjection->atDecorator())
-    Decorated.emplace(*TokenInjection, TokenInjectionParser::DecoratorSite::Namespace, Attrs);
+    Decorated.emplace(*TokenInjection,
+                      TokenInjectionParser::DecoratorSite::Namespace, Attrs,
+                      &DeclSpecAttrs);
 
   Decl *SingleDecl = nullptr;
   switch (Tok.getKind()) {
@@ -1424,6 +1426,44 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
   D.getMutableDeclSpec().abort();
 
   if (BodyKind != Sema::FnBodyKind::Other) {
+    // '= delete' and '= default' are the body: the decorators run before it
+    // (T4-DEC); a body they give, or a replacement, takes its place.
+    if (getLangOpts().Decorators && TokenInjection->onDeletedOrDefaulted(Res)) {
+      FunctionDecl *FD = Res ? Res->getAsFunction() : nullptr;
+      CachedTokens Given;
+      if (!FD || Actions.TokenInjection().decorators().isReplaced(Res) ||
+          !TokenInjection->takeSetBody(FD, Given) || Given.empty()) {
+        BodyScope.Exit();
+        Actions.ActOnSkippedFunctionBody(Res);
+        return Actions.ActOnFinishFunctionBody(Res, nullptr, false);
+      }
+      // What ActOnStartOfFunctionDef leaves out for a deleted function.
+      if (BodyKind == Sema::FnBodyKind::Delete) {
+        QualType RT = FD->getReturnType();
+        if (!RT->isDependentType() && !RT->isVoidType() &&
+            !FD->isInvalidDecl() &&
+            (Actions.RequireCompleteType(FD->getLocation(), RT,
+                                         diag::err_func_def_incomplete_result) ||
+             Actions.RequireNonAbstractType(FD->getLocation(), RT,
+                                            diag::err_abstract_type_in_decl,
+                                            Sema::AbstractReturnType)))
+          FD->setInvalidDecl();
+        Actions.CheckParmsForFunctionDef(FD->parameters(),
+                                         /*CheckParameterNames=*/true);
+      }
+      Given.push_back(Token::createEof(Given.back().getEndLoc(), Res));
+      Given.push_back(Tok);
+      PP.EnterTokenStream(Given, true, /*IsReinject=*/true);
+      ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+      Decl *Result = Res;
+      if (Tok.isOneOf(tok::l_brace, tok::colon, tok::kw_try))
+        Result = ParseFunctionBody(Res, BodyScope);
+      while (Tok.isNot(tok::eof))
+        ConsumeAnyToken();
+      if (Tok.getEofData() == Res)
+        ConsumeAnyToken();
+      return Result;
+    }
     Actions.SetFunctionBodyKind(Res, KWLoc, BodyKind, DeletedMessage,
                                 getCurScope());
     Stmt *GeneratedBody = Res ? Res->getBody() : nullptr;

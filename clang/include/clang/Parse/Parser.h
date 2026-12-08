@@ -4795,7 +4795,8 @@ private:
   ///       consteval-block-declaration:
   //          consteval compound-statement
   /// \endverbatim
-  Decl *ParseConstevalBlockDeclaration(SourceLocation &DeclEnd);
+  Decl *ParseConstevalBlockDeclaration(SourceLocation &DeclEnd,
+                                       AccessSpecifier AS = AS_none);
 
   /// Whether the current token can begin a lambda specifier sequence.
   bool isLambdaSpecifier();

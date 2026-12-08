@@ -23,6 +23,7 @@
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/SemaProxy.h"
 #include "clang/Basic/DiagnosticSema.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/TargetInfo.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
@@ -378,6 +379,84 @@ static std::optional<std::string> callWhat(InterpState &S, CodePtr OpPC) {
   return Result;
 }
 
+/// std::meta::exception, if \p T is it or a class derived from it.
+static const CXXRecordDecl *metaExceptionBase(QualType T) {
+  const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
+  if (!RD || !RD->hasDefinition())
+    return nullptr;
+  auto IsMeta = [](const CXXRecordDecl *C) {
+    if (!C->getIdentifier() || C->getName() != "exception")
+      return false;
+    const auto *NS = dyn_cast<NamespaceDecl>(C->getDeclContext());
+    if (!NS || !NS->getIdentifier() || NS->getName() != "meta")
+      return false;
+    const auto *Std = dyn_cast<NamespaceDecl>(NS->getDeclContext());
+    return Std && Std->isStdNamespace();
+  };
+  if (IsMeta(RD))
+    return RD->getDefinition();
+  const CXXRecordDecl *Found = nullptr;
+  RD->forallBases([&](const CXXRecordDecl *B) {
+    if (IsMeta(B))
+      Found = B;
+    return true;
+  });
+  return Found ? Found->getDefinition() : nullptr;
+}
+
+/// The declaration of the entity that the thrown std::meta::exception
+/// (\p Meta its std::meta::exception class) carries; invalid if none.
+static SourceLocation metaExceptionFrom(InterpState &S,
+                                        const CXXRecordDecl *Meta) {
+  const FieldDecl *FromField = nullptr;
+  for (const FieldDecl *FD : Meta->fields())
+    if (FD->getIdentifier() && FD->getName() == "__from_")
+      FromField = FD;
+  const Record *R = S.getContext().getRecord(Meta);
+  const Record::Field *F = R && FromField ? R->getField(FromField) : nullptr;
+  if (!F || !F->Desc->isPrimitive() || F->Desc->getPrimType() != PT_Reflect)
+    return SourceLocation();
+  const auto *RD = QualType(S.ThrownValue->Ty, 0)->getAsCXXRecordDecl();
+  Pointer This(S.ThrownValue->B);
+  if (RD->getCanonicalDecl() != Meta->getCanonicalDecl()) {
+    CXXBasePaths Paths(/*FindAmbiguities=*/true, /*RecordPaths=*/true,
+                       /*DetectVirtual=*/true);
+    if (!RD->isDerivedFrom(Meta, Paths) ||
+        Paths.isAmbiguous(S.getASTContext().getCanonicalTagType(Meta)) ||
+        Paths.getDetectedVirtual())
+      return SourceLocation();
+    This = This.atField(S.getContext().collectBaseOffset(Meta, RD));
+  }
+  Pointer FromPtr = This.atField(F->Offset);
+  if (!FromPtr.isLive() || !FromPtr.isInitialized())
+    return SourceLocation();
+  ReflectionValue V = FromPtr.deref<Reflect>().getValue();
+  const Decl *D = nullptr;
+  switch (V.getKind()) {
+  case ReflectionKind::Declaration:
+    D = V.castAsDeclaration();
+    break;
+  case ReflectionKind::Template:
+    D = V.castAsTemplate().getAsTemplateDecl();
+    break;
+  case ReflectionKind::Namespace:
+    D = V.castAsNamespace();
+    break;
+  case ReflectionKind::Parameter:
+    D = V.castAsParameter();
+    break;
+  case ReflectionKind::Type:
+    if (const TagDecl *TD = V.castAsType()->getAsTagDecl())
+      D = TD;
+    else if (const auto *TT = V.castAsType()->getAs<TypedefType>())
+      D = TT->getDecl();
+    break;
+  default:
+    break;
+  }
+  return D ? D->getLocation() : SourceLocation();
+}
+
 bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
   assert(S.ThrownValue);
   QualType UncaughtType = QualType(S.ThrownValue->Ty, 0);
@@ -390,6 +469,12 @@ bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
     // No description.
   } else if (std::optional<std::string> What = callWhat(S, OpPC)) {
     ValString = std::move(*What);
+  } else if (std::optional<std::string> Text;
+             S.ThrownValue->T == PT_Ptr && UncaughtType->isPointerType() &&
+             UncaughtType->getPointeeType()->isCharType() &&
+             (Text = readCString(S.ThrownValue->B->deref<Pointer>()))) {
+    // A thrown string (throw "text") is described by its text.
+    ValString = std::move(*Text);
   } else if (S.ThrownValue->T) {
     TYPE_SWITCH(*S.ThrownValue->T, {
       ValString =
@@ -398,8 +483,18 @@ bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
   } else {
     ValString = Pointer(S.ThrownValue->B).toDiagnosticString(S.getASTContext());
   }
-  S.FFDiag(S.ThrownValue->Loc, diag::note_constexpr_uncaught_exception)
-      << UncaughtType << ValString;
+  // A std::meta::exception: its own note, at the throw, carrying the
+  // declaration of the entity it carries (from()) if any; a consteval block
+  // or a decorator call reports it as the error, there.
+  if (const CXXRecordDecl *Meta = metaExceptionBase(UncaughtType);
+      Meta && S.diagnosing()) {
+    SourceLocation From = metaExceptionFrom(S, Meta);
+    S.FFDiag(S.ThrownValue->Loc, diag::note_ti_uncaught_meta_exception)
+        << UncaughtType << ValString << From.getRawEncoding();
+  } else {
+    S.FFDiag(S.ThrownValue->Loc, diag::note_constexpr_uncaught_exception)
+        << UncaughtType << ValString;
+  }
   // Where it was thrown from: the calls that were active at the throw.
   S.addNotes(S.ThrownValue->CallStack);
   return false;

@@ -79,6 +79,7 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       return true;
     case 11:
     case 12:
+    case 13:
       Shapes.assign({S::Sequence});
       return true;
     case 14: // s, kind, message pieces...
@@ -89,12 +90,12 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       return false;
     }
   case Builtin::BI__builtin_ti_token_query:
-    if (Op < 0 || Op > 6)
+    if (Op < 0 || Op > 7)
       return false;
     Shapes.assign({Op == 6 ? S::Integer : S::Sequence});
     return true;
   case Builtin::BI__builtin_ti_token_text:
-    if (Op < 0 || Op > 4)
+    if (Op < 0 || Op > 6)
       return false;
     Shapes.assign({Op == 3 ? S::Integer : S::Sequence});
     return true;

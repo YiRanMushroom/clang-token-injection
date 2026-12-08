@@ -95,6 +95,23 @@ NamedDecl *Parser::ParseCXXInlineMethodDef(
 
   D.complete(FnD);
 
+  // '= delete' and '= default' are the body: the decorators run before it
+  // (T4-DEC); a body they give, or a replacement, takes its place.
+  if (Tok.is(tok::equal) && FnD && getLangOpts().Decorators &&
+      TokenInjection->onDeletedOrDefaulted(FnD)) {
+    ConsumeToken();
+    if (TryConsumeToken(tok::kw_delete)) {
+      if (Tok.is(tok::l_paren)) {
+        ConsumeParen();
+        SkipUntil(tok::r_paren);
+      }
+    } else {
+      TryConsumeToken(tok::kw_default);
+    }
+    ExpectAndConsume(tok::semi);
+    return FnD;
+  }
+
   if (TryConsumeToken(tok::equal)) {
     if (!FnD) {
       SkipUntil(tok::semi);

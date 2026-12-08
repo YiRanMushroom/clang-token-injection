@@ -131,15 +131,24 @@ static const TokenSequence *tokenSequenceOf(const APValue &V) {
   return R->getReflection().castAsTokenSequence();
 }
 
-/// Whether \p T is std::meta::token_sequence (cv-qualified or not).
-static bool isTokenSequenceType(Sema &S, QualType T) {
+/// Whether \p T is std::meta::token_sequence (cv-qualified or not). By its
+/// names, not by lookup: a translation unit that imports a module whose
+/// interface includes <meta> need not see std::meta itself (M3).
+static bool isTokenSequenceType(Sema &, QualType T) {
   const auto *RD = T->getAsCXXRecordDecl();
   if (!RD || !RD->getIdentifier() ||
       !RD->getIdentifier()->isStr("token_sequence"))
     return false;
-  NamespaceDecl *Meta = S.lookupStdMetaNamespace();
-  return Meta &&
-         RD->getDeclContext()->getEnclosingNamespaceContext()->Equals(Meta);
+  const DeclContext *DC = RD->getDeclContext();
+  while (DC->isInlineNamespace())
+    DC = DC->getParent();
+  const auto *Meta = dyn_cast<NamespaceDecl>(DC);
+  if (!Meta || !Meta->getIdentifier() || !Meta->getIdentifier()->isStr("meta"))
+    return false;
+  DC = Meta->getParent();
+  while (DC->isInlineNamespace())
+    DC = DC->getParent();
+  return DC->isStdNamespace();
 }
 
 //===----------------------------------------------------------------------===//
@@ -153,7 +162,32 @@ static const FunctionDecl *reflectedFunction(const APValue &V) {
   return dyn_cast<FunctionDecl>(V.getReflection().castAsDeclaration());
 }
 
-/// Checks the implementation \p Impl (a reflection) of the macro \p Macro
+/// The function the implementation \p Impl of a macro names (`= impl`,
+/// spec 3.1): resolved as a name, through using-declarations too; of an
+/// overload set, the one callable as a raw-token macro (two token sequences).
+static const FunctionDecl *namedImplementation(Sema &S, Expr *Impl) {
+  Expr *E = Impl->IgnoreParens();
+  if (auto *DRE = dyn_cast<DeclRefExpr>(E))
+    return dyn_cast<FunctionDecl>(DRE->getDecl());
+  if (auto *ME = dyn_cast<MemberExpr>(E))
+    return dyn_cast<FunctionDecl>(ME->getMemberDecl());
+  auto *OE = dyn_cast<OverloadExpr>(E);
+  if (!OE)
+    return nullptr;
+  if (OE->hasExplicitTemplateArgs())
+    return S.ResolveSingleFunctionTemplateSpecialization(OE);
+  const FunctionDecl *Found = nullptr;
+  for (NamedDecl *D : OE->decls()) {
+    if (!isRawMacroFunction(D))
+      continue;
+    if (Found)
+      return nullptr;
+    Found = cast<FunctionDecl>(D->getUnderlyingDecl());
+  }
+  return Found;
+}
+
+/// Checks the implementation \p Impl (a name, or a reflection) of the macro \p Macro
 /// of form \p Form (GCC handle_macro_attribute): a dependent one is kept as
 /// it is; otherwise it must designate a 'consteval' function callable as a
 /// raw-token macro. Returns it as a ConstantExpr, or null after a
@@ -167,8 +201,13 @@ static Expr *checkMacroImplementation(Sema &S, const FunctionDecl *Macro,
     return Impl;
   Expr::EvalResult R;
   const FunctionDecl *FD = nullptr;
-  if (Impl->EvaluateAsConstantExpr(R, S.Context))
+  if (!Impl->getType()->isMetaInfoType()) {
+    FD = namedImplementation(S, Impl);
+    if (FD)
+      R.Val = APValue(ReflectionValue::makeDeclaration(FD));
+  } else if (Impl->EvaluateAsConstantExpr(R, S.Context)) {
     FD = reflectedFunction(R.Val);
+  }
   if (!FD || !isRawMacroFunction(FD)) {
     S.Diag(Impl->getExprLoc(), diag::err_ti_macro_decl_bad_impl)
         << (Form == TIMacroAttr::OperatorForm) << Macro
@@ -406,6 +445,32 @@ IdentifierInfo *SemaTokenInjection::getMacroIdentifier(IdentifierInfo *Name) {
   return &getASTContext().Idents.get((Name->getName() + "!").str());
 }
 
+/// A member macro is named like a static member function: access control
+/// applies to the declaration that \p R found for \p Macro (R2).
+static void checkMacroAccess(Sema &S, LookupResult &R, FunctionDecl *Macro,
+                             SourceLocation Loc) {
+  CXXRecordDecl *NamingClass = R.getNamingClass();
+  if (!NamingClass || !S.getLangOpts().AccessControl)
+    return;
+  const Decl *Want = Macro->getPrimaryTemplate()
+                         ? static_cast<const Decl *>(Macro->getPrimaryTemplate())
+                         : Macro;
+  for (auto I = R.begin(), E = R.end(); I != E; ++I)
+    if ((*I)->getUnderlyingDecl()->getCanonicalDecl() ==
+        Want->getCanonicalDecl()) {
+      // The macro chosen, as a member named in an expression (CheckMemberAccess
+      // is the silent check of typo correction).
+      LookupResult One(S, DeclarationNameInfo(R.getLookupName(), Loc),
+                       R.getLookupKind());
+      One.setNamingClass(NamingClass);
+      One.addDecl(I.getDecl(), I.getAccess());
+      One.resolveKind();
+      S.CheckLookupAccess(One);
+      One.suppressDiagnostics();
+      return;
+    }
+}
+
 SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name, SourceLocation NameLoc,
     const TemplateArgumentListInfo *TemplateArgs, const MacroReceiver *Receiver,
@@ -499,10 +564,16 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
         return {};
       Macro = selectMacro(S, Sc, Again, /*ADL=*/SS.isEmpty(), TemplateArgs,
                           Receiver, ArgExprs);
+      if (Macro)
+        checkMacroAccess(S, Again, Macro, NameLoc);
+    } else {
+      checkMacroAccess(S, R, Macro, NameLoc);
     }
   } else {
     Macro = selectMacro(S, Sc, R, /*ADL=*/SS.isEmpty(), TemplateArgs, Receiver,
                         ArgExprs);
+    if (Macro)
+      checkMacroAccess(S, R, Macro, NameLoc);
   }
   if (!Macro)
     return {};
@@ -530,6 +601,20 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   MacroExpansion Result{Expansion};
   Result.Block = Block;
   return Result;
+}
+
+ExprResult SemaTokenInjection::BuildWaitingInjection(SourceLocation Loc,
+                                                     SourceRange Range,
+                                                     ArrayRef<Token> Toks) {
+  llvm::SaveAndRestore Hidden(MacroCallLiterals, true);
+  // Operands in the body of the block, not here: no immediate invocation.
+  EnterExpressionEvaluationContext InBlock(
+      SemaRef, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
+  ExprResult Lit = ActOnTokenSequenceLiteral(Loc, Range, Toks, /*Pieces=*/{});
+  if (!Lit.isUsable())
+    return ExprError();
+  Expr *Arg = Lit.get();
+  return buildStdMetaCall("queue_injection", Loc, Arg);
 }
 
 const TokenSequence *SemaTokenInjection::callMacro(

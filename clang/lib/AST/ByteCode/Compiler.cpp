@@ -8327,10 +8327,33 @@ bool Compiler<Emitter>::compileConstructorBody(const CXXConstructorDecl *Ctor,
       }
       assert(NestedField);
 
+      // The objects of the chain (an anonymous union or struct) are under
+      // construction while the member is initialized: start their lifetime
+      // now, as a constructor does for `this`, so that the member's own
+      // constructor may construct its subobjects (construct_at checks the
+      // lifetime of every enclosing object).
+      unsigned ChainLinks = 0;
+      {
+        unsigned LinkOffset = 0;
+        for (const NamedDecl *ND : IFD->chain().drop_back()) {
+          const auto *FD = cast<FieldDecl>(ND);
+          const Record *FieldRecord =
+              this->P.getOrCreateRecord(FD->getParent());
+          LinkOffset += FieldRecord->getField(FD)->Offset;
+          if (!this->emitGetPtrThisField(LinkOffset, InitExpr) ||
+              !this->emitStartInit(InitExpr) || !this->emitPopPtr(InitExpr))
+            return false;
+          ++ChainLinks;
+        }
+      }
+
       InitStackScope<Emitter> ISS(this, isa<CXXDefaultInitExpr>(InitExpr));
       if (!emitFieldInitializer(NestedField, NestedFieldOffset, InitExpr,
                                 IsUnion))
         return false;
+      for (unsigned I = 0; I != ChainLinks; ++I)
+        if (!this->emitEndInit(InitExpr))
+          return false;
 
       // Mark all chain links as initialized.
       unsigned InitFieldOffset = 0;

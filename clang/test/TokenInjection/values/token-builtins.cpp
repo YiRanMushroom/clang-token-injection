@@ -37,14 +37,19 @@ static_assert(ab != tokenize("b + a"));
 static_assert(tokenize("0x10") == tokenize("16"));
 static_assert(tokenize("1") != tokenize("1u"));
 static_assert(tokenize("1.0") != tokenize("1.0f"));
-static_assert(tokenize("and") != tokenize("&&"));
+static_assert(tokenize("and") == tokenize("&&"));   // R1
 static_assert(tokenize("x", 1) == id("x1"));
 
 // subseq clamps its count.
 static_assert(ab.subseq(1) == tokenize("+ b"));
 static_assert(ab.subseq(1, 1) == tokenize("+"));
 static_assert(ab.subseq(3).empty());
-static_assert(ab.subseq(0, 100) == ab);
+static_assert(ab.subseq(0, 3) == ab);
+consteval bool subseq_past_end_throws() {   // R5: the end is not clamped
+  try { (void)ab.subseq(0, 100); } catch (const std::meta::exception &) { return true; }
+  return false;
+}
+static_assert(subseq_past_end_throws());
 
 // Concatenation, never pasting.
 static_assert(ab + ab == tokenize("a + b a + b"));

@@ -6298,8 +6298,12 @@ public:
                                      Expr *AssertExpr, Expr *AssertMessageExpr,
                                      SourceLocation RParenLoc, bool Failed);
 
-  Decl *ActOnConstevalBlockDeclaration(SourceLocation ConstevalLoc, Expr *Call);
-  Decl *BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc, Expr *Call);
+  Decl *ActOnConstevalBlockDeclaration(SourceLocation ConstevalLoc, Expr *Call,
+                                       AccessSpecifier AS = AS_none);
+  /// \p AS: the access of a block in a class, set before it is evaluated
+  /// (std::meta::current_access).
+  Decl *BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc, Expr *Call,
+                                       AccessSpecifier AS = AS_none);
 
   /// Try to print more useful information about a failed static_assert
   /// with expression \E
@@ -12341,6 +12345,14 @@ public:
   ///
   /// \returns true if there was an error that should prevent the introduction
   /// of the new declaration into the AST, false otherwise.
+  /// An explicit specialization of the member template \p Prev of a class
+  /// template specialization (template <> template <...> ... X<A>::M) must
+  /// come before any of M's specializations is instantiated, which would have
+  /// used it (C++ [temp.expl.spec]p7; diagnosed by this fork, recon/spec 12.5).
+  /// \returns true after diagnosing such a specialization.
+  bool CheckMemberTemplateSpecializedAfterUse(RedeclarableTemplateDecl *Prev,
+                                              SourceLocation NewLoc);
+
   bool CheckSpecializationInstantiationRedecl(
       SourceLocation NewLoc,
       TemplateSpecializationKind ActOnExplicitInstantiationNewTSK,

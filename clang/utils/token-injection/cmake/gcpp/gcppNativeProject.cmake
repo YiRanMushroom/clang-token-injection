@@ -9,7 +9,12 @@
 #     target, toolchain file, flags. This project passes only where the build
 #     goes, where its output is installed, and gcpp_DIR (for find_package(gcpp)
 #     there). The native project is built at every build of the program (its
-#     own build tool decides what is out of date).
+#     own build tool decides what is out of date). The native project is
+#     configured with CMAKE_EXPORT_COMPILE_COMMANDS=ON in its environment (a
+#     default its preset may override); when this project exports compile
+#     commands, the native project's are merged into
+#     ${CMAKE_BINARY_DIR}/compile_commands.json after each native build, so
+#     that clangd finds both in one file.
 #
 #   target_native_libraries(<target> <PRIVATE|PUBLIC|INTERFACE> <name>::<t>...)
 #     <target> is compiled with the native library <t> of the native project
@@ -72,7 +77,8 @@ function(add_native_project name)
     BINARY_DIR "${bin}"
     INSTALL_DIR "${out}"
     PREFIX "${out}/ep"
-    CONFIGURE_COMMAND "${CMAKE_COMMAND}" -S "${src}" -B "${bin}"
+    CONFIGURE_COMMAND "${CMAKE_COMMAND}" -E env CMAKE_EXPORT_COMPILE_COMMANDS=ON
+      "${CMAKE_COMMAND}" -S "${src}" -B "${bin}"
       --preset "${ARG_PRESET}"
       "-DCMAKE_INSTALL_PREFIX=${out}"
       "-Dgcpp_DIR=${_GCPP_DIR}"
@@ -81,6 +87,16 @@ function(add_native_project name)
     BUILD_ALWAYS TRUE
     INSTALL_BYPRODUCTS "${out}/native.stamp"
     USES_TERMINAL_BUILD TRUE)
+  if(CMAKE_EXPORT_COMPILE_COMMANDS)
+    ExternalProject_Add_Step(${name} merge_compile_commands
+      COMMAND "${CMAKE_COMMAND}"
+        "-DOUTER=${CMAKE_BINARY_DIR}/compile_commands.json"
+        "-DINNER=${bin}/compile_commands.json"
+        "-DSTATE=${out}/merged-compile-commands.txt"
+        -P "${_GCPP_DIR}/gcppMergeCompileCommands.cmake"
+      DEPENDEES install
+      ALWAYS TRUE)
+  endif()
   # A changed preset configures again.
   foreach(f CMakePresets.json CMakeUserPresets.json)
     if(EXISTS "${src}/${f}")

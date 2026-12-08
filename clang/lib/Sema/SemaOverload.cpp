@@ -1377,6 +1377,33 @@ template <typename AttrT> static bool hasExplicitAttr(const FunctionDecl *D) {
   return false;
 }
 
+/// Token injection (spec 3.6): an operator macro is tried before the
+/// operator functions and the built-in operators. If one of the macros is
+/// viable, only the macros take part; otherwise none does. A macro is never
+/// a rewritten candidate.
+static void preferOperatorMacros(Sema &S, OverloadCandidateSet &CS) {
+  if (!S.getLangOpts().TokenInjection)
+    return;
+  auto IsMacro = [](const OverloadCandidate &C) {
+    return C.Function && C.Function->hasAttr<TIMacroAttr>();
+  };
+  bool Any = false, Viable = false;
+  for (const OverloadCandidate &C : CS) {
+    if (!IsMacro(C))
+      continue;
+    Any = true;
+    Viable |= C.Viable && !C.RewriteKind;
+  }
+  if (!Any)
+    return;
+  for (OverloadCandidate &C : CS) {
+    if (!C.Viable || (IsMacro(C) ? Viable && !C.RewriteKind : !Viable))
+      continue;
+    C.Viable = false;
+    C.FailureKind = ovl_non_default_multiversion_function;
+  }
+}
+
 static bool IsOverloadOrOverrideImpl(Sema &SemaRef, FunctionDecl *New,
                                      FunctionDecl *Old,
                                      bool UseMemberUsingDeclRules,
@@ -1385,6 +1412,11 @@ static bool IsOverloadOrOverrideImpl(Sema &SemaRef, FunctionDecl *New,
   // C++ [basic.start.main]p2: This function shall not be overloaded.
   if (New->isMain())
     return false;
+
+  // Token injection (spec 3.6): an operator macro and an operator function
+  // with the same parameters coexist.
+  if (New->hasAttr<TIMacroAttr>() != Old->hasAttr<TIMacroAttr>())
+    return true;
 
   // MSVCRT user defined entry points cannot be overloaded.
   if (New->isMSVCRTEntryPoint())
@@ -15474,6 +15506,7 @@ Sema::CreateOverloadedUnaryOp(SourceLocation OpLoc, UnaryOperatorKind Opc,
 
   // Perform overload resolution.
   OverloadCandidateSet::iterator Best;
+  preferOperatorMacros(*this, CandidateSet);
   switch (CandidateSet.BestViableFunction(*this, OpLoc, Best)) {
   case OR_Success: {
     // We found a built-in operator or an overloaded operator.
@@ -15782,6 +15815,7 @@ ExprResult Sema::CreateOverloadedBinOp(SourceLocation OpLoc,
 
   // Perform overload resolution.
   OverloadCandidateSet::iterator Best;
+  preferOperatorMacros(*this, CandidateSet);
   switch (CandidateSet.BestViableFunction(*this, OpLoc, Best)) {
     case OR_Success: {
       // We found a built-in operator or an overloaded operator.
@@ -16365,6 +16399,7 @@ ExprResult Sema::CreateOverloadedArraySubscriptExpr(SourceLocation LLoc,
 
   // Perform overload resolution.
   OverloadCandidateSet::iterator Best;
+  preferOperatorMacros(*this, CandidateSet);
   switch (CandidateSet.BestViableFunction(*this, LLoc, Best)) {
     case OR_Success: {
       // We found a built-in operator or an overloaded operator.
@@ -16959,6 +16994,7 @@ Sema::BuildCallToObjectOfClassType(Scope *S, Expr *Obj,
 
   // Perform overload resolution.
   OverloadCandidateSet::iterator Best;
+  preferOperatorMacros(*this, CandidateSet);
   switch (CandidateSet.BestViableFunction(*this, Object.get()->getBeginLoc(),
                                           Best)) {
   case OR_Success:
@@ -17167,6 +17203,7 @@ ExprResult Sema::BuildOverloadedArrowExpr(Scope *S, Expr *Base,
 
   // Perform overload resolution.
   OverloadCandidateSet::iterator Best;
+  preferOperatorMacros(*this, CandidateSet);
   switch (CandidateSet.BestViableFunction(*this, OpLoc, Best)) {
   case OR_Success:
     // Overload resolution succeeded; we'll build the call below.

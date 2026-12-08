@@ -190,10 +190,17 @@ Parser::DeclGroupPtrTy Parser::ParseDeclarationAfterTemplate(
                                           &DiagsFromTParams);
 
   // The member decorators of a class instantiated by the declaration of an
-  // explicit specialization wait for its end (T4-SPEC-EXPL).
+  // explicit specialization wait for its end (T4-SPEC-EXPL); also of one
+  // that declares a member template of a specialization
+  // (`template <> template <class U> struct E<char>::MT`).
   std::optional<SemaDecorator::ExplicitSpecializationScope> ExplicitSpec;
   if (getLangOpts().Decorators &&
-      TemplateInfo.Kind == ParsedTemplateKind::ExplicitSpecialization)
+      (TemplateInfo.Kind == ParsedTemplateKind::ExplicitSpecialization ||
+       (TemplateInfo.TemplateParams &&
+        llvm::any_of(*TemplateInfo.TemplateParams,
+                     [](const TemplateParameterList *L) {
+                       return L->size() == 0;
+                     }))))
     ExplicitSpec.emplace(Actions.TokenInjection().decorators());
 
   ParsedAttributes DeclAttrs(AttrFactory);
@@ -215,7 +222,7 @@ Parser::DeclGroupPtrTy Parser::ParseDeclarationAfterTemplate(
                       TemplateInfo.Kind == ParsedTemplateKind::Template
                           ? TokenInjectionParser::DecoratorSite::AfterTemplateHead
                           : TokenInjectionParser::DecoratorSite::Namespace,
-                      DeclAttrs);
+                      DeclAttrs, &DeclSpecAttrs);
     while (MaybeParseCXX11Attributes(DeclAttrs) ||
            MaybeParseGNUAttributes(DeclSpecAttrs))
       ;
@@ -1498,6 +1505,7 @@ Parser::DeclGroupPtrTy Parser::ParseExplicitInstantiation(
   // This isn't really required here.
   ParsingDeclRAIIObject
     ParsingTemplateParams(*this, ParsingDeclRAIIObject::NoParent);
+  TokenInjection->onExplicitInstantiation();
   ParsedTemplateInfo TemplateInfo(ExternLoc, TemplateLoc);
   return ParseDeclarationAfterTemplate(
       Context, TemplateInfo, ParsingTemplateParams, DeclEnd, AccessAttrs, AS);

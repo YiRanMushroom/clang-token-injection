@@ -2,7 +2,13 @@
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
 // RUN: %t | FileCheck %s
-// A void decorator before the template-head of a member template of a class template runs once per instantiation of the class, on the member template of that specialization (M<int>::handler, a template); here it records the template on its class with annotate (parent_of), and the recorded reflection is spliced and substituted; the same on a plain class
+// A decorator before the template-head of a member template of a plain class
+// runs once, on the member template; here it records the template on its
+// class with annotate (parent_of), and the recorded reflection is spliced.
+// clang: spec 12.5 (main ruling 2026-12-08): in a class template, the
+// decorators of a member template run on each of its specializations when it
+// is formed, not on M<int>::handler when M<int> is instantiated; here each
+// one counts itself at program start.
 
 #include <meta>
 #include <cstdio>
@@ -33,11 +39,17 @@ consteval entry entry_of(info cls) {
 struct target_a { static constexpr int value = 10; };
 struct target_b { static constexpr int value = 20; };
 
+int runs = 0;
+consteval decorator_result count(info spec) {
+  at_runtime(^^{ ++runs; });
+  return keep();
+}
+
 template <class T>
 class M {
 public:
   T base;
-  @record{ 1 } template <info target> int handler() const {
+  @count template <info target> int handler() const {
     return base + [: target :]::value;
   }
 };
@@ -50,25 +62,21 @@ public:
   }
 };
 
-constexpr entry e_int = entry_of(^^M<int>);
-static_assert(is_template(e_int.handler) && e_int.id == 1);
-static_assert(parent_of(e_int.handler) == ^^M<int>);
-static_assert(entry_of(^^M<long>).handler != e_int.handler);   // per instantiation
 constexpr entry e_plain = entry_of(^^Plain);
 static_assert(is_template(e_plain.handler) && e_plain.id == 2);
 
 int main() {
   M<int> m{ 5 };
-  int a = m.template [: e_int.handler :]<^^target_a>();
-  constexpr info spec = substitute(e_int.handler, { reflect_constant(^^target_b) });
-  int b = m.[: spec :]();
+  int a = m.template handler<^^target_a>();
+  constexpr info spec = substitute(^^M<int>::handler, { reflect_constant(^^target_b) });
+  int b = m.[: spec :]() + 0 * m.template handler<^^target_a>();
   Plain p;
   int c = p.template [: e_plain.handler :]<^^target_b>();
-  std::printf("%d %d %d\n", a, b, c);
-  if (a != 15 || b != 25 || c != 23)
+  std::printf("%d %d %d %d\n", a, b, c, runs);
+  if (a != 15 || b != 25 || c != 23 || runs != 2)
     __builtin_abort();
 }
 // dg2lit: dg-output, see the CHECK lines at the end
 
 // dg-output of the original test:
-// CHECK: 15 25 23
+// CHECK: 15 25 23 2

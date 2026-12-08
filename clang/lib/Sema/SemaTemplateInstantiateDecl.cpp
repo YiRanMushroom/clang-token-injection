@@ -2485,9 +2485,10 @@ Decl *TemplateDeclInstantiator::VisitConstevalBlockDecl(ConstevalBlockDecl *D) {
   // Token injection: what the block injects is parsed in the instantiation
   // (T3-INST).
   if (SemaRef.getLangOpts().TokenInjection)
-    return SemaRef.TokenInjection().InstantiateConstevalBlock(D->getLocation(),
-                                                              Call.get());
-  return SemaRef.BuildConstevalBlockDeclaration(D->getLocation(), Call.get());
+    return SemaRef.TokenInjection().InstantiateConstevalBlock(
+        D->getLocation(), Call.get(), D->getAccess());
+  return SemaRef.BuildConstevalBlockDeclaration(D->getLocation(), Call.get(),
+                                                D->getAccess());
 }
 
 Decl *TemplateDeclInstantiator::VisitEnumDecl(EnumDecl *D) {
@@ -2643,6 +2644,32 @@ void TemplateDeclInstantiator::InstantiateEnumDefinition(
       Enum->addDecl(EnumConst);
       Enumerators.push_back(EnumConst);
       LastEnumConst = EnumConst;
+
+      // Token injection (spec 7.5, 12.4): a decorated enumerator is
+      // decorated for each specialization it belongs to.
+      if (SemaRef.getLangOpts().Decorators &&
+          SemaDecorator::atClassInstantiation(EC)) {
+        SemaRef.TokenInjection().decorators().runMemberAtClassInstantiation(
+            EC, EnumConst, TemplateArgs);
+        // Replaced: the enumerators of the replacement took its place.
+        if (!Enum->containsDecl(EnumConst)) {
+          Enumerators.pop_back();
+          LastEnumConst = nullptr;
+          for (Decl *M : Enum->decls())
+            if (auto *New = dyn_cast<EnumConstantDecl>(M)) {
+              if (!llvm::is_contained(Enumerators, New))
+                Enumerators.push_back(New);
+              LastEnumConst = New;
+            }
+          if (Pattern->getDeclContext()->isFunctionOrMethod() &&
+              !Enum->isScoped())
+            for (Decl *M : Enum->decls())
+              if (auto *New = dyn_cast<EnumConstantDecl>(M);
+                  New && New->getDeclName() == EC->getDeclName())
+                SemaRef.CurrentInstantiationScope->InstantiatedLocal(EC, New);
+          continue;
+        }
+      }
 
       if (Pattern->getDeclContext()->isFunctionOrMethod() &&
           !Enum->isScoped()) {

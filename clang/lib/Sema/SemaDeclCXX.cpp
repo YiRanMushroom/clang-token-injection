@@ -19190,20 +19190,21 @@ bool Sema::CheckDependentFriend(SourceLocation Loc,
 }
 
 Decl *Sema::ActOnConstevalBlockDeclaration(SourceLocation ConstevalLoc,
-                                           Expr *Call) {
+                                           Expr *Call, AccessSpecifier AS) {
   DiagCompat(ConstevalLoc, diag_compat::consteval_block);
 
   if (DiagnoseUnexpandedParameterPack(Call, UPPC_ConstevalBlock))
     return nullptr;
 
   if (getLangOpts().TokenInjection)
-    if (Decl *D = TokenInjection().buildKnownConstevalBlock(ConstevalLoc, Call))
+    if (Decl *D =
+            TokenInjection().buildKnownConstevalBlock(ConstevalLoc, Call, AS))
       return D;
-  return BuildConstevalBlockDeclaration(ConstevalLoc, Call);
+  return BuildConstevalBlockDeclaration(ConstevalLoc, Call, AS);
 }
 
 Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
-                                           Expr *Call) {
+                                           Expr *Call, AccessSpecifier AS) {
   ExprResult FullExpr = ActOnFinishFullExpr(Call, ConstevalLoc,
                                             /*DiscardedValue=*/false,
                                             /*IsConstexpr=*/true);
@@ -19212,6 +19213,8 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
 
   Expr *E = FullExpr.get();
   auto *D = ConstevalBlockDecl::Create(Context, CurContext, ConstevalLoc, Call);
+  if (AS != AS_none && isa<CXXRecordDecl>(CurContext))
+    D->setAccess(AS);
   CurContext->addDecl(D);
   // The instantiation of a template that is waiting for this block parses
   // what its evaluation injects (T3-INST).
@@ -19224,7 +19227,9 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
     Opts.Source.Block = D;
     sema::MandatedEvaluation Eval = sema::evaluateMandated(
         *this, Call, ConstantExprKind::ConstevalBlock, Opts);
-    if (!Eval.isConstant() && !Eval.alreadyDiagnosed()) {
+    if (!Eval.isConstant() && !Eval.alreadyDiagnosed() &&
+        !TokenInjection().diagnoseEscapedMetaException(Eval.Notes,
+                                                       ConstevalLoc)) {
       Diag(ConstevalLoc, diag::err_consteval_block_eval_failed);
       for (PartialDiagnosticAt PD : Eval.Notes)
         Diag(PD.first, PD.second);

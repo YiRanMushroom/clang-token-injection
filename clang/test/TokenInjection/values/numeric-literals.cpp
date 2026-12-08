@@ -1,6 +1,6 @@
-// Numeric literal tokens: equality by type and value, and display_string_of
-// as the GCC implementation prints them (T1-NUMLIT). The expected texts are
-// GCC's, except where GCC's text would not lex as the same token.
+// Numeric literal tokens: equality by type and value; display_string_of
+// keeps the spelling of a written literal and prints a constant value as GCC
+// does (T1-NUMLIT).
 //
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -triple x86_64-unknown-linux-gnu -fsyntax-only -verify %s
 // expected-no-diagnostics
@@ -22,28 +22,13 @@ consteval bool prints(token_sequence s, const char *text) {
   return true;
 }
 
-// Integers: the value in decimal and the suffix of the literal's type.
-static_assert(prints(^^{ 0x10 }, "16"));
-static_assert(prints(^^{ 0b101 07 00 0x0 }, "5 7 0 0"));
-static_assert(prints(^^{ 1'000 }, "1000"));
-static_assert(prints(^^{ 42ULL 42Ul 42LLU 1lu }, "42ull 42ul 42ull 1ul"));
-static_assert(prints(^^{ 42uz 42z }, "42ul 42l"));
-static_assert(prints(^^{ 1L 1ll 1LL }, "1l 1ll 1ll"));
-static_assert(prints(^^{ 100000000000 }, "100000000000l"));
-static_assert(prints(^^{ 0x7fffffff 0xffffffff 0x1ffffffff }, "2147483647 4294967295u 8589934591l"));
-static_assert(prints(^^{ 18446744073709551615u }, "18446744073709551615ul"));
-
-// Floating: max_digits10 significant digits, trailing zeros dropped.
-static_assert(prints(^^{ 0.1 1.50 1e3 }, "1.0000000000000001e-1 1.5e+0 1.0e+3"));
-static_assert(prints(^^{ 0x1p4 0x1.8p1 .5 5. 1e+2 0.0 }, "1.6e+1 3.0e+0 5.0e-1 5.0e+0 1.0e+2 0.0"));
-static_assert(prints(^^{ 123.456 1e100 2.5e10 }, "1.23456e+2 1.0e+100 2.5e+10"));
-static_assert(prints(^^{ 1.0F 1.5L }, "1.0e+0f 1.5e+0l"));
-
-// As GCC since 70a151375c7: user-defined literals keep their spelling,
-// extended floating literals print by value with their suffix, character
-// literals keep their encoding prefix.
-static_assert(prints(^^{ 12_km 0x10_y 1'000_z }, "12_km 0x10_y 1'000_z"));
-static_assert(prints(^^{ 1.5_x 1.5f16 1.5bf16 }, "1.5_x 1.5e+0f16 1.5e+0bf16"));
+// Written literals keep their spelling.
+static_assert(prints(^^{ 0x10 }, "0x10"));
+static_assert(prints(^^{ 0b101 07 00 0x0 }, "0b101 07 00 0x0"));
+static_assert(prints(^^{ 1'000 42ULL 42uz 100000000000 }, "1'000 42ULL 42uz 100000000000"));
+static_assert(prints(^^{ 3.5 0.1 1.50 1e3 }, "3.5 0.1 1.50 1e3"));
+static_assert(prints(^^{ 0x1p4 0x1.8p1 .5 5. 1e+2 0.0 }, "0x1p4 0x1.8p1 .5 5. 1e+2 0.0"));
+static_assert(prints(^^{ 1.0F 1.5L 12_km 1.5_x 1.5f16 1.5bf16 }, "1.0F 1.5L 12_km 1.5_x 1.5f16 1.5bf16"));
 static_assert(prints(^^{ 'a' u8'b' L'c' "s" }, "'a' u8'b' L'c' \"s\""));
 static_assert(^^{ 1.5f16 } == ^^{ 1.50f16 } && ^^{ 1.5f16 } != ^^{ 1.5bf16 });
 

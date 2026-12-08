@@ -124,6 +124,9 @@ namespace {
     void PrintRawIfStmt(IfStmt *If);
     void PrintRawCXXCatchStmt(CXXCatchStmt *Catch);
     void PrintCallArgs(CallExpr *E);
+    bool PrintTokenSequenceLiteral(CallExpr *Call);
+    void PrintTokens(const TokenSequence *Toks,
+                     llvm::function_ref<void(unsigned)> PrintSlot);
     void PrintRawSEHExceptHandler(SEHExceptStmt *S);
     void PrintRawSEHFinallyStmt(SEHFinallyStmt *S);
     void PrintOMPExecutableDirective(OMPExecutableDirective *S,
@@ -1404,7 +1407,23 @@ void StmtPrinter::VisitEmbedExpr(EmbedExpr *Node) {
   OS << NL;
 }
 
+/// Whether \p E is a constant with nothing written behind it: the value of
+/// an interpolated token (token injection), an OpaqueValueExpr without a
+/// source expression under a ConstantExpr holding the value.
+static bool isUnwrittenConstant(const Expr *E) {
+  const auto *CE = dyn_cast_or_null<ConstantExpr>(E);
+  if (!CE || !CE->hasAPValueResult())
+    return false;
+  const auto *OVE = dyn_cast<OpaqueValueExpr>(CE->getSubExpr());
+  return OVE && !OVE->getSourceExpr();
+}
+
 void StmtPrinter::VisitConstantExpr(ConstantExpr *Node) {
+  // A value with no expression behind it is printed as the value.
+  if (isUnwrittenConstant(Node)) {
+    Node->getAPValueResult().printPretty(OS, Policy, Node->getType(), Context);
+    return;
+  }
   PrintExpr(Node->getSubExpr());
 }
 
@@ -1875,7 +1894,53 @@ void StmtPrinter::PrintCallArgs(CallExpr *Call) {
   }
 }
 
+/// A token sequence literal as written: ^^{ ... } with \( ) for its
+/// interpolations, not the calls it means
+/// (std::meta::__tokens_literal(__builtin_ti_token_seq(0, raw, pieces...))).
+bool StmtPrinter::PrintTokenSequenceLiteral(CallExpr *Call) {
+  const auto *Fn = Call->getDirectCallee();
+  if (!Fn || Call->getNumArgs() != 1 || !Fn->getIdentifier() ||
+      Fn->getName() != "__tokens_literal")
+    return false;
+  const auto *Seq = dyn_cast<CallExpr>(Call->getArg(0)->IgnoreImplicit());
+  if (!Seq || Seq->getBuiltinCallee() != Builtin::BI__builtin_ti_token_seq ||
+      Seq->getNumArgs() < 2)
+    return false;
+  const auto *Raw =
+      dyn_cast<CXXTokenSequenceExpr>(Seq->getArg(1)->IgnoreImplicit());
+  if (!Raw)
+    return false;
+  PrintTokens(Raw->getTokens(), [&](unsigned I) {
+    // A piece is std::meta::__interp(e), __interp_comma(p) (\(p...)) or
+    // __interp_list(p, sep) (\(p...; sep)).
+    Expr *Piece = I + 2 < Seq->getNumArgs()
+                      ? const_cast<Expr *>(Seq->getArg(I + 2))
+                      : nullptr;
+    const auto *PC =
+        dyn_cast_or_null<CallExpr>(Piece ? Piece->IgnoreImplicit() : nullptr);
+    const FunctionDecl *PF = PC ? PC->getDirectCallee() : nullptr;
+    StringRef Kind =
+        PF && PF->getIdentifier() ? PF->getName() : StringRef();
+    OS << "\\(";
+    if (Kind.starts_with("__interp") && PC->getNumArgs() >= 1) {
+      PrintExpr(const_cast<Expr *>(PC->getArg(0)));
+      if (Kind == "__interp_comma" || Kind == "__interp_list")
+        OS << "...";
+      if (Kind == "__interp_list" && PC->getNumArgs() == 2) {
+        OS << "; ";
+        PrintExpr(const_cast<Expr *>(PC->getArg(1)));
+      }
+    } else if (Piece) {
+      PrintExpr(Piece);
+    }
+    OS << ")";
+  });
+  return true;
+}
+
 void StmtPrinter::VisitCallExpr(CallExpr *Call) {
+  if (PrintTokenSequenceLiteral(Call))
+    return;
   PrintExpr(Call->getCallee());
   OS << "(";
   PrintCallArgs(Call);
@@ -2753,7 +2818,11 @@ static void printSplice(raw_ostream &OS, const SpliceSpecifier *S,
 }
 
 void StmtPrinter::VisitCXXSpliceExpr(CXXSpliceExpr *S) {
-  if (S->isSynthetic()) {
+  // A splice that no one wrote, made for an interpolated value or entity
+  // token (\(reflect_constant(v)), \(^^x)), is printed as what it designates.
+  if (S->isSynthetic() ||
+      (S->getSemanticExpr() && !S->getSplice()->isSpecialization() &&
+       isUnwrittenConstant(S->getSplice()->getOperand()))) {
     PrintExpr(S->getSemanticExpr());
     return;
   }
@@ -2789,30 +2858,20 @@ void StmtPrinter::VisitInjectedTokensExpr(InjectedTokensExpr *Node) {
 // 954c3daea842, clang/lib/AST/StmtPrinter.cpp:2982-3062 (one line; the
 
 // multi-line layout is not ported).
-void StmtPrinter::VisitCXXTokenSequenceExpr(CXXTokenSequenceExpr *Node) {
+void StmtPrinter::PrintTokens(const TokenSequence *Toks,
+                              llvm::function_ref<void(unsigned)> PrintSlot) {
   const SourceManager *SM = Context ? &Context->getSourceManager() : nullptr;
   OS << "^^{";
   unsigned NextInterpolation = 0;
   bool First = true;
-  for (const Token &T : Node->getTokens()->tokens()) {
+  for (const Token &T : Toks->tokens()) {
     if (First || T.hasLeadingSpace())
       OS << ' ';
     First = false;
     if (CXXTokenSequenceExpr::isInterpolationSlot(T)) {
-      Expr *E = NextInterpolation < Node->getNumInterpolations()
-                    ? Node->getInterpolation(NextInterpolation++)
-                    : nullptr;
-      auto *DRE = dyn_cast_or_null<DeclRefExpr>(E ? E->IgnoreImplicit() : E);
-      if (DRE && !DRE->hasQualifier() && DRE->getDecl()->getIdentifier()) {
-        OS << '$' << DRE->getDecl()->getName();
-      } else {
-        OS << "${ ";
-        if (E)
-          PrintExpr(E);
-        OS << " }";
-      }
+      PrintSlot(NextInterpolation++);
     } else if (T.isAnnotation()) {
-      OS << "${ ... }";
+      OS << "\\( ... )";
     } else if (T.isLiteral() && T.getLiteralData()) {
       OS << StringRef(T.getLiteralData(), T.getLength());
     } else if (T.isLiteral() && SM && T.getLocation().isValid()) {
@@ -2822,6 +2881,15 @@ void StmtPrinter::VisitCXXTokenSequenceExpr(CXXTokenSequenceExpr *Node) {
     }
   }
   OS << " }";
+}
+
+void StmtPrinter::VisitCXXTokenSequenceExpr(CXXTokenSequenceExpr *Node) {
+  PrintTokens(Node->getTokens(), [&](unsigned I) {
+    OS << "\\(";
+    if (I < Node->getNumInterpolations())
+      PrintExpr(Node->getInterpolation(I));
+    OS << ")";
+  });
 }
 
 void StmtPrinter::VisitDependentTemplateIdExpr(DependentTemplateIdExpr *Node) {

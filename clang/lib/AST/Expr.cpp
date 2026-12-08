@@ -198,8 +198,11 @@ bool Expr::isKnownToHaveBooleanValue(bool Semantic) const {
   if (isa<ObjCBoolLiteralExpr>(E))
     return true;
 
+  // (An opaque value of a constant has no source expression: a spliced
+  // value, ConstantExpr over an OpaqueValueExpr.)
   if (const auto *OVE = dyn_cast<OpaqueValueExpr>(E))
-    return OVE->getSourceExpr()->isKnownToHaveBooleanValue(Semantic);
+    if (const Expr *Source = OVE->getSourceExpr())
+      return Source->isKnownToHaveBooleanValue(Semantic);
 
   if (const FieldDecl *FD = E->getSourceBitField())
     if (!Semantic && FD->getType()->isUnsignedIntegerType() &&

@@ -44,7 +44,7 @@ static_assert(std::meta::str_lit("a", "b") == ^^{ "ab" });
 // position never matters.
 static_assert(^^{ 1 } != ^^{ 1u });
 static_assert(^^{ 0x10 } == ^^{ 16 });
-static_assert(^^{ and } != ^^{ && });
+static_assert(^^{ and } == ^^{ && });   // clang: R1, the token it stands for
 static_assert(^^{ a   +   b } == ^^{ a+b });
 static_assert(^^{ a /* c */ b } == ^^{ a b });
 

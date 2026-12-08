@@ -53,7 +53,7 @@ consteval bool ctors() {
 static_assert(ctors());
 consteval { (void) function_body_of(^^S::in); }
 // Defaulted and deleted functions have a definition but no body.
-consteval { (void) function_body_of(^^f3); }	// expected-error {{could not evaluate consteval block}} expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'function has no body written in this translation unit'}}
+consteval { (void) function_body_of(^^f3); }	// expected-error {{function has no body written in this translation unit}}
 
 int v;
 static_assert(has_definition(^^v));

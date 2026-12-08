@@ -341,6 +341,7 @@ set(gtl_files
   gtl/hash_map
   gtl/map
   gtl/preprocessor
+  gtl/tokens
   gtl/wire
 )
 set(gtl_detail_files

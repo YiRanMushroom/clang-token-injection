@@ -537,31 +537,8 @@ bool TokenReflections::memberInitializers(const FunctionDecl *FD,
     E.Tokens.append(Toks.begin(), Toks.end());
 
     if (isDelegation(C, I, cast<CXXConstructorDecl>(Def)->getParent())) {
-      // The target constructor, known once the definition of a
-      // specialization is instantiated; not for a pattern.
-      if (Ctor->isDependentContext()) {
-        Ctx.fail(diag::note_ti_tokrefl_delegation_target);
-        return false;
-      }
-      if (Ctor->getTemplateInstantiationPattern(/*ForDefinition=*/true) &&
-          !Ctor->hasBody())
-        if (SemaProxy *SP = Ctx.getSemaProxy())
-          SP->instantiateFunctionDefinition(
-              Ctx.getLoc(), const_cast<CXXConstructorDecl *>(Ctor));
-      const CXXConstructorDecl *Target = nullptr;
-      const FunctionDecl *CtorDef = nullptr;
-      if (Ctor->isDefined(CtorDef))
-        for (const CXXCtorInitializer *DI :
-             cast<CXXConstructorDecl>(CtorDef)->inits())
-          if (DI->isDelegatingInitializer())
-            if (const auto *CE = dyn_cast_or_null<CXXConstructExpr>(
-                    DI->getInit()->IgnoreImplicit()))
-              Target = CE->getConstructor();
-      if (!Target) {
-        Ctx.fail(diag::note_ti_tokrefl_delegation_target);
-        return false;
-      }
-      E.What = makeDeclReflection(C, Target);
+      // A delegating initializer initializes the class itself.
+      E.What = ReflectionValue::makeType(C.getCanonicalTagType(Cls));
       Out.push_back(std::move(E));
       continue;
     }

@@ -9,9 +9,10 @@ using namespace std::meta;
 
 constexpr bool b1 = (at_runtime(^^{ }), true);  // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{'at_runtime' not evaluated from 'consteval' block}}
 
-// clang: the error is at the call, with a note at the tokens.
-consteval {
-  at_runtime(^^{ // expected-error {{use of undeclared identifier 'undeclared_thing'}} expected-note {{in code queued by at_runtime here}}
+// clang: the error is at the consteval block that queued the code (M8),
+// with a note at the tokens.
+consteval { // expected-error {{use of undeclared identifier 'undeclared_thing'}} expected-note {{in code queued by at_runtime here}}
+  at_runtime(^^{
     undeclared_thing ();
   });
 }
