@@ -96,6 +96,8 @@ function(_ti_native_finish)
         list(APPEND libs "$<TARGET_FILE:${d}>")
       else()
         list(APPEND installed ${d})
+        # For the MSVC target: a DLL exports only what it declares.
+        set_property(TARGET ${d} PROPERTY WINDOWS_EXPORT_ALL_SYMBOLS ON)
         list(APPEND libs "\${prefix}/${t}/$<TARGET_FILE_NAME:${d}>")
       endif()
     endforeach()
