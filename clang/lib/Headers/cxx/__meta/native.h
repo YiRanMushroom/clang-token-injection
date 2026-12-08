@@ -209,17 +209,6 @@ consteval decorator_result native_consteval_as(info __f,
   return {};
 }
 
-/// native_consteval_as, except that __name is not declared: __f runs the
-/// native function found under __name, which is declared elsewhere (in the
-/// same module, for gtl::native_eval in <gtl/native>).
-consteval decorator_result __native_consteval_known_as(info __f,
-                                                       string_view __name) {
-  __builtin_ti_native(0, __f, __name.data(), __name.size());
-  __native_check(__f, "native_consteval");
-  set_body(__f, ^^{ { return __builtin_ti_native_ref(0); } });
-  return {};
-}
-
 /// The decorator @native_consteval_implementation(name): __f, a function or
 /// function template at namespace scope with a body, can be called from the
 /// compiler as the native function known under __name (empty: under __f's
