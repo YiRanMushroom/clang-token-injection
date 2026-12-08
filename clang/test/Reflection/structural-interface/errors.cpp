@@ -37,12 +37,13 @@ struct std::meta::structural_interface<std::string> {
   static constexpr std::string      from_structural(std::string_view r) { return std::string(r); }
 };
 template <std::string S> struct G {}; // expected-note 2 {{template parameter is declared here}}
-G<"hi"> g;        // expected-error {{the value of type 'std::string' (aka 'basic_string<char>') formed by its 'std::meta::structural_interface' cannot be a template argument}}
-// expected-note@*:* {{read of member '_M_allocated_capacity'}} expected-note@*:* {{in call to 'this->_M_dispose()'}}
-// expected-note@-2 {{in call to}}
-G<"a string longer than the small buffer"> g2; // expected-error {{a call of 'std::meta::structural_interface' for this template argument is not a constant expression}} \
-                  // expected-note {{pointer to heap-allocated object}}
-// expected-note@*:* {{heap allocation performed here}}
+// Whatever the value (a short string fits the small buffer): the parameter
+// object exists at run time.
+G<"hi"> g;        // expected-error {{'std::basic_string<char>' cannot be a template argument: the template parameter object exists at run time and may own memory allocated at compile time ('std::basic_string<char>' is or contains a 'std::basic_string' or 'std::vector')}}
+G<"a string longer than the small buffer"> g2; // expected-error {{'std::basic_string<char>' cannot be a template argument: the template parameter object exists at run time and may own memory allocated at compile time ('std::basic_string<char>' is or contains a 'std::basic_string' or 'std::vector')}}
+struct HasString { std::string s; };   // structural by the rule through std::string's interface
+template <HasString H> struct HS {};   // expected-note {{template parameter is declared here}}
+HS<HasString{"x"}> hs;  // expected-error {{'std::basic_string<char>' cannot be a template argument: the template parameter object exists at run time and may own memory allocated at compile time ('std::basic_string<char>' is or contains a 'std::basic_string' or 'std::vector')}}
 
 // A specialization without both functions, or whose functions do not fit:
 // an error where the type is first used as a template argument.

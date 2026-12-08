@@ -123,7 +123,10 @@ def metafn_structural_interface_value : Note<
   "%select{%1 has no usable 'std::meta::structural_interface'|"
   "for a value of type %1, to_structural(from_structural(%2)) is %3, not %2|"
   "the 'display' of the 'std::meta::structural_interface' of %1 does not "
-  "give a string}0">;
+  "give a string|a value of type %1 cannot be a template argument: the "
+  "template parameter object exists at run time and may own memory "
+  "allocated at compile time (%1 is or contains a 'std::basic_string' or "
+  "'std::vector')}0">;
 def metafn_result_not_representable : Note<
   "provided %select{value|object}0 cannot be represented by a reflection">;
 
