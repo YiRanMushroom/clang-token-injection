@@ -251,6 +251,22 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
   // none.
   if (!Valid)
     Decorators.clear();
+  // Spec 7.3: `export` and `extern "C"` without braces stay where they were
+  // written; the declaration begins after them. Those that take the tokens
+  // took them aside (runTokenDecorators); they are put back.
+  if (Prefix.empty()) {
+    unsigned N = TIP.linkagePrefixLength();
+    for (unsigned I = 0; I != N; ++I)
+      Prefix.push_back(I ? P.GetLookAheadToken(I) : P.Tok);
+    if (N)
+      AfterDecorators = P.GetLookAheadToken(N).getLocation();
+  } else {
+    AfterDecorators = P.Tok.getLocation();
+    Preprocessor::CurrentTokenMark Mark = P.PP.markCurrentToken(P.Tok);
+    SmallVector<Token, 4> Back(Prefix.begin(), Prefix.end());
+    Back.push_back(P.Tok);
+    TIP.spliceTokens(Mark, Back);
+  }
   // The declaration as written begins here, attributes after the decorators
   // included (std::meta::declaration_tokens_of).
   if (const TokenRecorder *R = P.Actions.TokenInjection().getTokenRecorder())
@@ -546,6 +562,23 @@ void TokenInjectionParser::collectDeclarationTokens(SmallVectorImpl<Token> &Out)
   scanDeclaration(C);
 }
 
+unsigned TokenInjectionParser::linkagePrefixLength() {
+  unsigned N = 0;
+  auto At = [&](unsigned I) -> const Token & {
+    return I ? P.GetLookAheadToken(I) : P.Tok;
+  };
+  for (;;) {
+    if (At(N).is(tok::kw_export) && At(N + 1).isNot(tok::l_brace))
+      N += 1;
+    else if (At(N).is(tok::kw_extern) &&
+             tok::isStringLiteral(At(N + 1).getKind()) &&
+             At(N + 2).isNot(tok::l_brace))
+      N += 2;
+    else
+      return N;
+  }
+}
+
 /// The end of the first declaration of the tokens of a replacement \p Toks,
 /// after the access-specifiers before it (spec 11.1, 11.4); \p Begin
 /// receives where the declaration begins.
@@ -576,6 +609,12 @@ bool TokenInjectionParser::runTokenDecorators(DecoratedDeclaration &D) {
   if (Work.empty())
     return false;
   D.Decorators = std::move(Info);
+  // Not part of the declaration (spec 7.3): aside until the decorators
+  // have been parsed (DecoratedDeclaration).
+  for (unsigned I = 0, N = linkagePrefixLength(); I != N; ++I) {
+    D.Prefix.push_back(P.Tok);
+    P.ConsumeAnyToken();
+  }
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
   SourceLocation First = P.Tok.getLocation();
   SmallVector<Token, 32> Toks;
@@ -680,7 +719,7 @@ TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
   SD.release();
   // The tokens of a replacement are parsed in place of the declaration.
   if (Replaced)
-    TIP.parseReplacement(SD.takeReplacement(Taken));
+    TIP.parseReplacement(SD.takeReplacement(Taken), Prefix);
   // What waits for the end of the declaration waits for the outermost class
   // if the declaration is a member.
   if (P.ClassStack.empty())
@@ -868,7 +907,7 @@ size_t TokenInjectionParser::replacementDeclarationEnd(ArrayRef<Token> Toks,
 }
 
 void TokenInjectionParser::parseReplacement(
-    std::unique_ptr<SemaDecorator::Replacement> R) {
+    std::unique_ptr<SemaDecorator::Replacement> R, ArrayRef<Token> Prefix) {
   if (!R)
     return;
   SemaDecorator &SD = P.Actions.TokenInjection().decorators();
@@ -890,10 +929,16 @@ void TokenInjectionParser::parseReplacement(
     Rest.Site = R->Site;
     R->Inherited.push_back(Rest);
   }
+  // Inside the export or linkage specification it was written in (7.3).
   SmallVector<Token, 32> Toks(All.begin(), All.begin() + End);
+  Toks.insert(Toks.begin() + Begin, Prefix.begin(), Prefix.end());
   P.PP.relocateInjectedTokens(Toks, SourceRange(R->Site),
                               SrcMgr::ExpansionKind::Injection);
   prepareInjectedTokens(Toks);
+  PendingReplacementPrefix.clear();
+  for (unsigned I = 0; I != Prefix.size(); ++I)
+    PendingReplacementPrefix.push_back(Toks[Begin + I].getLocation());
+  Begin += Prefix.size();
   // The declaration that begins at this token takes the replacement.
   PendingReplacementAt = Toks[Begin].getLocation();
   PendingReplacement = std::move(R);
