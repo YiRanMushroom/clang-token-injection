@@ -13,6 +13,7 @@
 // parameter object.
 
 #include <meta>
+#include <string>
 #include <string_view>
 
 class SelfRef {
@@ -97,3 +98,36 @@ template <std::size_t N> struct std::meta::structural_interface<fixed_string<N>>
 };
 template <fixed_string S> struct Name { static constexpr std::size_t len = S.view().size(); };
 static_assert(Name<"abc">::len == 3);
+
+// A template argument converted to a view into a temporary: the conversion
+// and to_structural are one evaluation; only r is checked. Also when R is
+// itself structural by its interface.
+template <std::string_view S> struct SV { static constexpr auto n = S.size(); };
+static_assert(SV<std::string("a string much longer than any small buffer")>::n == 42);
+static_assert(std::is_same_v<SV<std::string("abc")>, SV<"abc">>);
+
+class ViewName {
+  std::string_view v_;
+public:
+  constexpr ViewName(std::string_view v) : v_(v) {}
+  constexpr std::string_view v() const { return v_; }
+};
+template <> struct std::meta::structural_interface<ViewName> {
+  static constexpr std::string_view to_structural(const ViewName &n) { return n.v(); }
+  static constexpr ViewName from_structural(std::string_view r) { return ViewName(r); }
+};
+class Outer {
+  std::string_view v_;
+public:
+  constexpr Outer(std::string_view v) : v_(v) {}
+  constexpr std::string_view v() const { return v_; }
+};
+template <> struct std::meta::structural_interface<Outer> {
+  static constexpr ViewName to_structural(const Outer &o) { return ViewName(o.v()); }
+  static constexpr Outer from_structural(ViewName r) { return Outer(r.v()); }
+};
+template <Outer O> struct OT { static constexpr auto n = O.v().size(); };
+static_assert(OT<Outer(std::string("a string much longer than any small buffer"))>::n == 42);
+static_assert(std::is_same_v<OT<Outer(std::string("abc"))>, OT<Outer("abc")>>);
+template <ViewName N> struct VT { static constexpr auto n = N.v().size(); };
+static_assert(VT<ViewName(std::string("abc"))>::n == 3);

@@ -36,6 +36,7 @@
 #include "clang/Sema/MandatedEvaluation.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Sema.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 
 #include <utility>
@@ -389,6 +390,130 @@ static Expr *refTo(Sema &S, VarDecl *VD, SourceLocation Loc) {
 /// formStructuralTemplateArgumentFrom), taken by the next formStructuralValue.
 static thread_local Expr *GivenArgumentObject = nullptr;
 
+/// Whether \p T is or contains (as a base, member or array element) a
+/// std::basic_string or std::vector: types whose objects own memory, which a
+/// template parameter object (an object at run time) may not hold if it was
+/// allocated at compile time.
+static bool ownsLibraryMemory(ASTContext &C, QualType T,
+                              llvm::SmallPtrSetImpl<const CXXRecordDecl *> &Seen) {
+  T = C.getBaseElementType(T);
+  const auto *RD = T->getAsCXXRecordDecl();
+  if (!RD || !RD->hasDefinition())
+    return false;
+  RD = RD->getDefinition();
+  if (!Seen.insert(RD).second)
+    return false;
+  if (RD->isInStdNamespace() && RD->getIdentifier() &&
+      (RD->getName() == "basic_string" || RD->getName() == "vector"))
+    return true;
+  for (const CXXBaseSpecifier &B : RD->bases())
+    if (ownsLibraryMemory(C, B.getType(), Seen))
+      return true;
+  for (const FieldDecl *FD : RD->fields())
+    if (!FD->getType()->isReferenceType() &&
+        ownsLibraryMemory(C, FD->getType(), Seen))
+      return true;
+  return false;
+}
+
+static bool ownsLibraryMemory(ASTContext &C, QualType T) {
+  llvm::SmallPtrSet<const CXXRecordDecl *, 8> Seen;
+  return ownsLibraryMemory(C, T, Seen);
+}
+
+/// Whether a value of \p T (canonical, unqualified) is formed by T's own
+/// interface: a class that is not structural by the rule.
+static bool formedByInterface(Sema &S, QualType T, SourceLocation Loc) {
+  if (T->isStructuralType())
+    return false;
+  const auto *RD = T->getAsCXXRecordDecl();
+  return RD && RD->hasDefinition() &&
+         !isStructuralByRule(S, RD->getDefinition(), Loc);
+}
+
+/// The rest of forming a value of \p T once r (\p R, formed) is known: the
+/// parameter object from_structural(r), the round trip, the recorded display.
+/// \p V receives the parameter object's value.
+static bool finishStructuralValue(Sema &S,
+                                  const Sema::StructuralInterfaceInfo *SI,
+                                  QualType T, const APValue &R,
+                                  SourceLocation Loc,
+                                  Sema::StructuralEvaluator Eval,
+                                  Sema::StructuralError Err, APValue &V) {
+  ASTContext &Context = S.Context;
+  // The parameter object: initialized by from_structural(r) itself, so that
+  // what it points into is its own (a constructor may store this). The
+  // object is a constexpr variable, one for each type and r, whose value is
+  // the template argument's.
+  APValue Obj;
+  VarDecl *Object = nullptr;
+  if (!structuralObject(S, SI, T, R, Loc, Eval, Obj, Object))
+    return false;
+  // to_structural(from_structural(r)) must be r.
+  APValue Back;
+  Expr *BackE =
+      buildInterfaceCall(S, SI->Spec, "to_structural", refTo(S, Object, Loc), Loc);
+  if (!BackE || !Eval(BackE, Back) ||
+      !S.formStructuralValue(SI->R, Back, Loc, Eval, Err))
+    return false;
+  if (!isSameValue(SI->R, R, Back)) {
+    Err(1, T, R.getAsString(Context, SI->R), Back.getAsString(Context, SI->R));
+    return false;
+  }
+
+  if (!Context.getStructuralInterfaceValue(T, Obj)) {
+    ASTContext::StructuralInterfaceValue Info;
+    Info.Type = T;
+    Info.Value = Obj;
+    Info.StructuralType = SI->R;
+    Info.Structural = R;
+    if (SI->HasDisplay) {
+      // display(obj), as a string in static storage.
+      Expr *D = buildInterfaceCall(S, SI->Spec, "display",
+                                   refTo(S, Object, Loc), Loc);
+      // Anything convertible to std::string_view (a const char *, say).
+      if (D && !D->getType()->isRecordType())
+        D = convertToStringView(S, D, Loc);
+      Expr *Str = nullptr;
+      if (D) {
+        LookupResult LR(S, &Context.Idents.get("define_static_string"), Loc,
+                        Sema::LookupOrdinaryName);
+        LR.setAllowHidden(true);
+        if (NamespaceDecl *Std = S.getStdNamespace())
+          S.LookupQualifiedName(LR, Std);
+        if (!LR.empty()) {
+          LR.suppressDiagnostics();
+          EnterExpressionEvaluationContext Immediate(
+              S, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
+          Sema::SFINAETrap Trap(S);
+          CXXScopeSpec SS;
+          ExprResult Fn = S.BuildDeclarationNameExpr(SS, LR, false);
+          if (!Fn.isInvalid()) {
+            ExprResult C = S.BuildCallExpr(nullptr, Fn.get(), Loc, D, Loc);
+            if (!C.isInvalid() && !Trap.hasErrorOccurred())
+              Str = C.get();
+          }
+        }
+      }
+      APValue P;
+      if (!Str) {
+        Err(2, T, "", "");
+        return false;
+      }
+      if (!Eval(Str, P))
+        return false;
+      if (!readStaticString(P, Info.Display)) {
+        Err(2, T, "", "");
+        return false;
+      }
+      Info.HasDisplay = true;
+    }
+    Context.addStructuralInterfaceValue(std::move(Info));
+  }
+  V = std::move(Obj);
+  return true;
+}
+
 bool Sema::formStructuralValue(QualType T, APValue &V, SourceLocation Loc,
                                StructuralEvaluator Eval,
                                StructuralError Err) {
@@ -447,11 +572,12 @@ bool Sema::formStructuralValue(QualType T, APValue &V, SourceLocation Loc,
     Err(0, T, "", "");
     return false;
   }
-  auto Call = [&](StringRef Name, Expr *Arg, APValue &Out) {
-    Expr *E = Arg ? buildInterfaceCall(*this, SI->Spec, Name, Arg, Loc)
-                  : nullptr;
-    return E && Eval(E, Out);
-  };
+  // The parameter object exists at run time: it may not own memory
+  // allocated at compile time, whatever the value (a short string, say).
+  if (ownsLibraryMemory(Context, T)) {
+    Err(3, T, "", "");
+    return false;
+  }
 
   // r = to_structural(v), formed in its turn; v is an object while r is
   // formed (r may point into it).
@@ -459,114 +585,82 @@ bool Sema::formStructuralValue(QualType T, APValue &V, SourceLocation Loc,
   Expr *ArgObj = GivenObj;
   if (!ArgObj)
     ArgObj = argumentObject(*this, T, makeConstant(*this, T, V, Loc), Loc);
-  if (!Call("to_structural", ArgObj, R) ||
-      !formStructuralValue(SI->R, R, Loc, Eval, Err))
+  Expr *To = ArgObj ? buildInterfaceCall(*this, SI->Spec, "to_structural",
+                                         ArgObj, Loc)
+                    : nullptr;
+  if (!To || !Eval(To, R) || !formStructuralValue(SI->R, R, Loc, Eval, Err))
     return false;
-  // The parameter object: initialized by from_structural(r) itself, so that
-  // what it points into is its own (a constructor may store this). The
-  // object is a constexpr variable, one for each type and r, whose value is
-  // the template argument's.
-  APValue Obj;
-  VarDecl *Object = nullptr;
-  if (!structuralObject(*this, SI, T, R, Loc, Eval, Obj, Object))
-    return false;
-  // to_structural(from_structural(r)) must be r.
-  APValue Back;
-  if (!Call("to_structural", refTo(*this, Object, Loc), Back) ||
-      !formStructuralValue(SI->R, Back, Loc, Eval, Err))
-    return false;
-  if (!isSameValue(SI->R, R, Back)) {
-    Err(1, T, R.getAsString(Context, SI->R), Back.getAsString(Context, SI->R));
-    return false;
-  }
-
-  if (!Context.getStructuralInterfaceValue(T, Obj)) {
-    ASTContext::StructuralInterfaceValue Info;
-    Info.Type = T;
-    Info.Value = Obj;
-    Info.StructuralType = SI->R;
-    Info.Structural = R;
-    if (SI->HasDisplay) {
-      // display(obj), as a string in static storage.
-      Expr *D = buildInterfaceCall(*this, SI->Spec, "display",
-                                   makeConstant(*this, T, Obj, Loc), Loc);
-      // Anything convertible to std::string_view (a const char *, say).
-      if (D && !D->getType()->isRecordType())
-        D = convertToStringView(*this, D, Loc);
-      Expr *Str = nullptr;
-      if (D) {
-        LookupResult LR(*this, &Context.Idents.get("define_static_string"),
-                        Loc, LookupOrdinaryName);
-        LR.setAllowHidden(true);
-        if (NamespaceDecl *Std = getStdNamespace())
-          LookupQualifiedName(LR, Std);
-        if (!LR.empty()) {
-          LR.suppressDiagnostics();
-          EnterExpressionEvaluationContext Immediate(
-              *this, ExpressionEvaluationContext::ImmediateFunctionContext);
-          SFINAETrap Trap(*this);
-          CXXScopeSpec SS;
-          ExprResult Fn = BuildDeclarationNameExpr(SS, LR, false);
-          if (!Fn.isInvalid()) {
-            ExprResult C = BuildCallExpr(nullptr, Fn.get(), Loc, D, Loc);
-            if (!C.isInvalid() && !Trap.hasErrorOccurred())
-              Str = C.get();
-          }
-        }
-      }
-      APValue P;
-      if (!Str) {
-        Err(2, T, "", "");
-        return false;
-      }
-      if (!Eval(Str, P))
-        return false;
-      if (!readStaticString(P, Info.Display)) {
-        Err(2, T, "", "");
-        return false;
-      }
-      Info.HasDisplay = true;
-    }
-    Context.addStructuralInterfaceValue(std::move(Info));
-  }
-  V = std::move(Obj);
-  return true;
+  return finishStructuralValue(*this, SI, T, R, Loc, Eval, Err, V);
 }
 
-bool Sema::formStructuralTemplateArgument(QualType T, APValue &V,
-                                          SourceLocation Loc) {
+namespace {
+/// A level of a template argument whose r is computed in the same evaluation
+/// as the argument itself (see formStructuralTemplateArgumentFrom).
+struct ChainLevel {
+  QualType T;
+  const Sema::StructuralInterfaceInfo *SI;
+};
+} // namespace
+
+/// Forms the template argument value \p V of type \p T. With \p Chain, \p V
+/// is r of the innermost level instead, a value of type \p Inner evaluated
+/// into \p ArgObj; the levels are then finished from the innermost out.
+static bool formTemplateArgument(Sema &S, QualType T, APValue &V,
+                                 SourceLocation Loc, Expr *ArgObj,
+                                 QualType Inner, ArrayRef<ChainLevel> Chain) {
   auto Eval = [&](const Expr *E, APValue &Out) {
     sema::MandatedEvaluation R =
-        sema::evaluateMandated(*this, E, ConstantExprKind::Normal);
+        sema::evaluateMandated(S, E, ConstantExprKind::Normal);
     if (R.isConstant()) {
       Out = std::move(R.Val);
       return true;
     }
     if (R.alreadyDiagnosed())
       return false;
-    Diag(Loc, diag::err_structural_interface_not_constant);
+    S.Diag(Loc, diag::err_structural_interface_not_constant);
     for (const PartialDiagnosticAt &N : R.Notes)
-      Diag(N.first, N.second);
+      S.Diag(N.first, N.second);
     return false;
   };
   auto Err = [&](unsigned Which, QualType Ty, StringRef A, StringRef B) {
-    Diag(Loc, diag::err_structural_interface_value) << Which << Ty << A << B;
+    S.Diag(Loc, diag::err_structural_interface_value) << Which << Ty << A << B;
   };
-  if (!formStructuralValue(T, V, Loc, Eval, Err))
+  GivenArgumentObject = ArgObj;
+  bool Ok =
+      S.formStructuralValue(Chain.empty() ? T : Inner, V, Loc, Eval, Err);
+  GivenArgumentObject = nullptr;
+  if (!Ok)
     return false;
-  // The value is a template argument: the usual rules apply to it now.
-  Expr *E = new (Context)
-      ParenExpr(Loc, Loc, makeConstant(*this, T, V, Loc));
+  for (const ChainLevel &L : llvm::reverse(Chain)) {
+    APValue Obj;
+    if (!finishStructuralValue(S, L.SI, L.T, V, Loc, Eval, Err, Obj))
+      return false;
+    V = std::move(Obj);
+  }
+  // The value is a template argument: the usual rules apply to it now. A
+  // parameter object formed by an interface is a constexpr variable and was
+  // checked as one; a class with a destructor is not checked again through a
+  // copy, whose destructor would see the copy's address, not the object's.
+  QualType CT = S.Context.getCanonicalType(T).getUnqualifiedType();
+  if (formedByInterface(S, CT, Loc) &&
+      !CT->getAsCXXRecordDecl()->getDefinition()->hasTrivialDestructor())
+    return true;
+  Expr *E = new (S.Context) ParenExpr(Loc, Loc, makeConstant(S, T, V, Loc));
   sema::MandatedEvaluation R = sema::evaluateMandated(
-      *this, E,
+      S, E,
       T->isRecordType() ? ConstantExprKind::ClassTemplateArgument
                         : ConstantExprKind::NonClassTemplateArgument);
   if (R.isConstant())
     return true;
-  Diag(Loc, diag::err_structural_interface_not_template_argument) << T;
+  S.Diag(Loc, diag::err_structural_interface_not_template_argument) << T;
   for (const PartialDiagnosticAt &N : R.Notes)
-    Diag(N.first, N.second);
+    S.Diag(N.first, N.second);
   return false;
+}
+
+bool Sema::formStructuralTemplateArgument(QualType T, APValue &V,
+                                          SourceLocation Loc) {
+  return formTemplateArgument(*this, T, V, Loc, nullptr, QualType(), {});
 }
 
 bool MetaSemaImpl::isStructuralType(SourceLocation Loc, QualType T) {
@@ -585,18 +679,62 @@ bool MetaSemaImpl::formStructuralValue(
 bool clang::formStructuralTemplateArgumentFrom(Sema &S, QualType T, Expr *Arg,
                                                APValue &Value,
                                                SourceLocation Loc) {
-  // The argument initializes an object, as a variable's initializer does:
-  // what it points into is that object's own until r is formed.
+  // r = to_structural(v) is computed in the same evaluation as the argument
+  // v itself: v may refer to temporaries of the argument (a std::string_view
+  // converted from a std::string), which end with that evaluation; only r is
+  // checked. When R is structural by its interface in its turn, the same is
+  // done with r. A reference R stops the chain (r refers into v).
+  SmallVector<ChainLevel, 2> Chain;
+  QualType Ty = S.Context.getCanonicalType(T).getUnqualifiedType();
+  // The temporaries of the argument end with the whole chain, not with the
+  // argument's own full-expression.
+  Expr *E = Arg;
+  ExprWithCleanups *Cleanups = nullptr;
+  for (;;) {
+    if (auto *CE = dyn_cast<ConstantExpr>(E))
+      E = CE->getSubExpr();
+    else if (auto *EWC = dyn_cast<ExprWithCleanups>(E)) {
+      Cleanups = EWC;
+      E = EWC->getSubExpr();
+    } else
+      break;
+  }
+  Expr *Unwrapped = E;
+  while (formedByInterface(S, Ty, Loc)) {
+    const Sema::StructuralInterfaceInfo *SI = S.lookupStructuralInterface(Ty, Loc);
+    if (!SI || !SI->Valid)
+      break; // formStructuralValue diagnoses it
+    // Whatever the value: the parameter object exists at run time.
+    if (ownsLibraryMemory(S.Context, Ty)) {
+      S.Diag(Loc, diag::err_structural_interface_value) << 3 << Ty << "" << "";
+      return false;
+    }
+    if (SI->R->isReferenceType())
+      break;
+    Expr *To = buildInterfaceCall(S, SI->Spec, "to_structural", E, Loc);
+    if (!To)
+      break;
+    Chain.push_back({Ty, SI});
+    E = To;
+    Ty = S.Context.getCanonicalType(SI->R).getUnqualifiedType();
+  }
+  if (E == Unwrapped)
+    E = Arg;
+  else
+    E = ExprWithCleanups::Create(
+        S.Context, E, Cleanups ? Cleanups->cleanupsHaveSideEffects() : true,
+        Cleanups ? Cleanups->getObjects()
+                 : ArrayRef<ExprWithCleanups::CleanupObject>());
+  // The argument (or the innermost r) initializes an object, as a variable's
+  // initializer does: what it points into is that object's own until it is
+  // formed.
   SmallVector<PartialDiagnosticAt, 4> Notes;
-  Expr *Obj = argumentObject(S, T, Arg, Loc, &Value, &Notes);
+  Expr *Obj = argumentObject(S, Ty, E, Loc, &Value, &Notes);
   if (!Obj) {
     S.Diag(Arg->getExprLoc(), diag::err_structural_interface_not_constant);
     for (const PartialDiagnosticAt &N : Notes)
       S.Diag(N.first, N.second);
     return false;
   }
-  GivenArgumentObject = Obj;
-  bool Ok = S.formStructuralTemplateArgument(T, Value, Loc);
-  GivenArgumentObject = nullptr;
-  return Ok;
+  return formTemplateArgument(S, T, Value, Loc, Obj, Ty, Chain);
 }

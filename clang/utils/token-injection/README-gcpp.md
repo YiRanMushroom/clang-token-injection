@@ -124,6 +124,11 @@ options that `target_native_libraries` passes as `@<build>/native_code/t.rsp` (c
 from `compile_commands.json` too). A change in the native project recompiles the targets that
 use it.
 
+With `CMAKE_EXPORT_COMPILE_COMMANDS` on in the program, the native project's compile commands
+(it is configured with `CMAKE_EXPORT_COMPILE_COMMANDS=ON` in its environment) are merged into
+`<build>/compile_commands.json` after each native build: clangd then knows the native sources
+too.
+
 Native calls run in a separate process, `clang-native-helper` next to the compiler
 (`-fnative-calls=isolated`, the default, for the compiler and clangd alike): native code that
 crashes ends that process, not the compiler. `-fnative-calls=in-process` runs them in the
