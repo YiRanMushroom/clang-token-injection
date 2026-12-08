@@ -62,6 +62,7 @@
 #include "llvm/Support/Threading.h"
 #include "llvm/Support/TimeProfiler.h"
 #include "llvm/Support/Timer.h"
+#include "llvm/Support/IOSandbox.h"
 #include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/Support/VirtualOutputBackends.h"
 #include "llvm/Support/VirtualOutputError.h"
@@ -559,6 +560,9 @@ static void readNativeModuleNames(CompilerInstance &CI) {
   // a file may have been rebuilt since.
   PPOpts.NativeModuleNames.clear();
   PPOpts.NativeModuleBuilds.clear();
+  if (PPOpts.NativeModuleFiles.empty())
+    return;
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   // The files as they are on disk now (the native compiler reads them
   // there): not through the compiler's file system, which may know an older
   // size of a file rebuilt since (clangd's preamble status cache), nor its
