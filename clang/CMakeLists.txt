@@ -508,21 +508,25 @@ if (NOT LLVM_INSTALL_TOOLCHAIN_ONLY)
   endif()
 endif()
 
-# CMake support for native compile-time code (clang/utils/token-injection/cmake),
-# also in a toolchain-only install: <prefix>/lib/cmake/token-injection/NativeLibrary.cmake
-# (add_native_project, target_native_libraries; the program's project includes it)
-# and <prefix>/lib/cmake/TokenInjectionNative (find_package in the native project).
-add_custom_target(token-injection-cmake
-  DEPENDS utils/token-injection/cmake/token-injection/NativeLibrary.cmake
-          utils/token-injection/cmake/TokenInjectionNative/TokenInjectionNativeConfig.cmake)
-set_target_properties(token-injection-cmake PROPERTIES FOLDER "Clang/Misc")
-install(DIRECTORY utils/token-injection/cmake/
+# gcpp (Generative C++): the CMake package <prefix>/lib/cmake/gcpp (find_package(gcpp):
+# gcpp::gcpp, add_native_project, target_native_libraries, native_library) and
+# <prefix>/README-gcpp.md, also in a toolchain-only install.
+add_custom_target(gcpp-package
+  DEPENDS utils/token-injection/cmake/gcpp/gcppConfig.cmake
+          utils/token-injection/cmake/gcpp/gcppNativeProject.cmake
+          utils/token-injection/cmake/gcpp/gcppNativeLibrary.cmake
+          utils/token-injection/README-gcpp.md)
+set_target_properties(gcpp-package PROPERTIES FOLDER "Clang/Misc")
+install(DIRECTORY utils/token-injection/cmake/gcpp
         DESTINATION "${CMAKE_INSTALL_PACKAGEDIR}"
-        COMPONENT token-injection-cmake)
+        COMPONENT gcpp-package)
+install(FILES utils/token-injection/README-gcpp.md
+        DESTINATION .
+        COMPONENT gcpp-package)
 if(NOT LLVM_ENABLE_IDE)
-  add_llvm_install_targets(install-token-injection-cmake
-                           DEPENDS token-injection-cmake
-                           COMPONENT token-injection-cmake)
+  add_llvm_install_targets(install-gcpp-package
+                           DEPENDS gcpp-package
+                           COMPONENT gcpp-package)
 endif()
 
 option(CLANG_BUILD_TOOLS
