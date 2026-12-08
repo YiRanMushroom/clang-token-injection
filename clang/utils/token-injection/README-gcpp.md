@@ -122,6 +122,15 @@ The native project is installed into `<build>/native_code`: for each native libr
 shared libraries and module files and `t.rsp`, the `-fnative-module-file=`/`-fnative-macro-lib=`
 options that `target_native_libraries` passes as `@<build>/native_code/t.rsp` (clangd reads it
 from `compile_commands.json` too). A change in the native project recompiles the targets that
-use it. CMake 3.28 or later is needed. A complete example is
+use it.
+
+The compiler and clangd load a copy of each native library, made in the native cache
+(`%LOCALAPPDATA%\gtl-native\load` on Windows, `~/.cache/gtl-native/load` elsewhere) and named
+by the hash of its content: the build can rewrite the libraries while clangd runs, and a
+rebuilt library is loaded as a new copy. clangd watches the native libraries and module files
+of the open files that ran native code and checks those files again when one changes, as it
+does when a header changes.
+
+CMake 3.28 or later is needed. A complete example is
 `clang/utils/token-injection/example` in the source tree (its `native/CMakePresets.json` also has
 a preset for Linux).

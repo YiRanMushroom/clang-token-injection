@@ -46,6 +46,7 @@
 #include "clang/Lex/PreprocessingRecord.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/HeuristicResolver.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Serialization/ASTWriter.h"
 #include "clang/Tooling/CompilationDatabase.h"
 #include "clang/Tooling/Syntax/Tokens.h"
@@ -496,6 +497,10 @@ ParsedAST::build(llvm::StringRef Filename, const ParseInputs &Inputs,
   if (llvm::Error Err = Action->Execute())
     log("Execute() failed when building AST for {0}: {1}", MainInput.getFile(),
         toString(std::move(Err)));
+  bool UsesNativeCode =
+      (Preamble && Preamble->UsesNativeCode) ||
+      (Clang->hasSema() && Clang->getLangOpts().TokenInjection &&
+       Clang->getSema().TokenInjection().usedNativeCode());
 
   // Disable the macro collector for the remainder of this function, e.g.
   // clang-tidy checkers.
@@ -538,6 +543,7 @@ ParsedAST::build(llvm::StringRef Filename, const ParseInputs &Inputs,
                    std::move(Clang), std::move(Action), std::move(Tokens),
                    std::move(Macros), std::move(Marks), std::move(ParsedDecls),
                    std::move(Diags), std::move(Includes), std::move(PI));
+  Result.UsesNativeCode = UsesNativeCode;
   llvm::move(getIncludeCleanerDiags(Result, Inputs.Contents, *Inputs.TFS),
              std::back_inserter(Result.Diags));
   return std::move(Result);

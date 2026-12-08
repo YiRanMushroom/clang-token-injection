@@ -56,8 +56,25 @@ public:
   /// note that calls are not run, at the first one, if there was one.
   void diagnoseNotRun();
 
+  /// At the end of the translation unit (and when destroyed): the native
+  /// code is no longer held. The helper ends; in this process, the libraries
+  /// are released, and unloaded when another compilation needs other
+  /// content of them. A later call loads them again, from what the files
+  /// hold then.
+  void release();
+
+  /// Native code was to be run (a call reached the libraries).
+  bool usedNativeCode() const { return UsedNative; }
+
 private:
   SourceLocation NotRunLoc;
+  bool UsedNative = false;
+  /// The copies loaded (NativeBuildCache::loadCopy), in the order of
+  /// -fnative-macro-lib=.
+  std::vector<std::string> LoadedLibs;
+  /// In this process: the set of copies held (the key of a process-wide
+  /// table of loaded libraries), while held.
+  std::optional<std::string> HeldLibs;
 
 public:
 

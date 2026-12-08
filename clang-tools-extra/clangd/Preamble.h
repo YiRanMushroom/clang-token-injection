@@ -128,6 +128,8 @@ struct PreambleData {
   // Whether there was a (possibly-incomplete) include-guard on the main file.
   // We need to propagate this information "by hand" to subsequent parses.
   bool MainIsIncludeGuarded = false;
+  // Native compile-time code was run while building it.
+  bool UsesNativeCode = false;
 };
 
 using PreambleParsedCallback =

@@ -7,6 +7,8 @@
 # is there: a program and its native project) with the package's lib/cmake/gcpp, cmake and
 # ninja, and checks that it prints 12: with the program and the native code (preset default) for
 # x86_64-pc-windows-msvc when Visual Studio is installed, and with both for mingw (preset mingw).
+# Then builds a program that does `import std;` with CMAKE_CXX_MODULE_STD for mingw
+# (not x86_64-pc-windows-msvc: CMake's import std for Clang supports libc++ only).
 #
 # Runs the lit tests named in the list file (paths relative to clang/test, one per line, '#'
 # comments) with the packaged compiler. Only these RUN forms are understood, joined with '&&':
@@ -151,14 +153,58 @@ function Test-Example([string]$name, [string]$extra) {
   if ($r.Code -ne 0 -or $r.Out.Trim() -ne '12') { return "app.exe printed '$($r.Out)', expected 12" }
   return ''
 }
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (Test-Path (Join-Path $Example 'CMakeLists.txt')) {
-  $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
   if ((Test-Path $vswhere) -and (& $vswhere -products * -prerelease -latest -property installationPath)) {
     $script:lastOut = Test-Example 'example-msvc' '-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc -DNATIVE_PRESET=default'
     Add-Result 'cmake example: program and native code for x86_64-pc-windows-msvc (preset default)' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
   }
   $script:lastOut = Test-Example 'example-mingw' '-DNATIVE_PRESET=mingw'
   Add-Result 'cmake example: program and native code for mingw (preset mingw)' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
+}
+
+# `import std;` with CMake (CMAKE_CXX_MODULE_STD), for mingw: the package's libc++.modules.json
+# and the std module sources it names. The experimental gate of CMake's import std support
+# changes with CMake releases: each known value is tried. Needs CMake 3.30 or later, else SKIP.
+$stdGates = @('0e5b6991-d74f-4b3d-a41c-cf096e0b2508', 'd0edc3af-4c50-42ea-a356-e2862fe7a444',
+              '451f2fe2-a8a2-47c3-bc32-94786d8fc91b')
+function Test-ImportStd([string]$name, [string]$extra) {
+  $src = Join-Path $work "$name-src"
+  New-Item -ItemType Directory -Force $src | Out-Null
+  [IO.File]::WriteAllText((Join-Path $src 'CMakeLists.txt'), @"
+cmake_minimum_required(VERSION 3.30)
+set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "`${GATE}")
+project(import_std LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_MODULE_STD ON)
+add_executable(hello main.cpp)
+"@)
+  [IO.File]::WriteAllText((Join-Path $src 'main.cpp'), "import std;`nint main() { std::println(`"hello {}`", std::vector{1, 2, 3}.size()); }`n")
+  $cxx = (Join-Path $bin 'clang++.exe') -replace '\\', '/'
+  $last = ''
+  foreach ($g in $stdGates) {
+    $b = Join-Path $work "$name-$($g.Substring(0, 8))"
+    $r = Invoke-Cmd "cmake -G Ninja -DCMAKE_CXX_COMPILER=`"$cxx`" -DGATE=$g $extra -S `"$src`" -B `"$b`"" $work
+    if ($r.Code -ne 0) { $last = $r.Out; continue }
+    $r = Invoke-Cmd "cmake --build `"$b`"" $work
+    if ($r.Code -ne 0) { return @('FAIL', $r.Out) }
+    $r = Invoke-Cmd "`"$b\hello.exe`"" $work
+    if ($r.Code -ne 0 -or $r.Out.Trim() -ne 'hello 3') { return @('FAIL', "hello.exe printed '$($r.Out)', expected 'hello 3'") }
+    return @('PASS', '')
+  }
+  return @('NOCONFIG', $last)
+}
+$cmakeVersion = [version]((& cmake --version | Select-Object -First 1) -replace '^cmake version (\d+\.\d+\.\d+).*$', '$1')
+if ($cmakeVersion -ge [version]'3.30') {
+  $res = Test-ImportStd 'std-mingw' ''
+  $script:lastOut = $res[1]
+  Add-Result 'cmake import std (CMAKE_CXX_MODULE_STD) for mingw' $(if ($res[0] -eq 'PASS') { 'PASS' } else { 'FAIL' })
+  # x86_64-pc-windows-msvc: CMake's import std for Clang supports libc++ only, not MSVC's std
+  # modules (and CMake 3.31 detects the standard library without the target, so it would take
+  # the mingw libc++ modules for it).
+  Add-Result 'cmake import std for x86_64-pc-windows-msvc (CMake supports only libc++ with Clang)' 'SKIP'
+} else {
+  Add-Result "cmake import std (CMake $cmakeVersion; needs 3.30)" 'SKIP'
 }
 
 foreach ($rel in Get-Content $List) {

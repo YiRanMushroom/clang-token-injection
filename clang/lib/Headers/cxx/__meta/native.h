@@ -51,6 +51,8 @@ template <class _Tp>
 constexpr bool __wire_crosses_v = __wire_crosses<_Tp>;
 template <class _Tp>
 constexpr bool __wire_sendable_v = __wire_sendable<_Tp>;
+template <class _Tp>
+constexpr bool __wire_translated_v = __wire_translated<_Tp>;
 
 // The checks both decorators make of the types of a function that is not a
 // template (a template is checked when a specialization is used). A
@@ -66,10 +68,26 @@ consteval void __native_check_type(info __t, const char *__tag,
                                    "passed by value and the result is "
                                    "returned by value");
   info __u = remove_cv(__t);
-  if (is_pointer_type(__u))
-    consteval_error_str(__tag, ::std::string(__what) + " '" +
-                                   ::std::string(display_string_of(__t)) +
-                                   "' is a pointer: pointers do not cross");
+  // A pointer crosses only as an argument, through translate_wire (4.2): the
+  // native code has the translated type, never the pointer.
+  if (is_pointer_type(__u)) {
+    ::std::string __head = ::std::string(__what) + " '" +
+                           ::std::string(display_string_of(__t)) +
+                           "' is a pointer: ";
+    if (__result)
+      consteval_error_str(__tag, __head + "a pointer cannot be returned");
+    if (__needs_from)
+      consteval_error_str(__tag, __head + "the native function has the type "
+                                          "the program's pointer is read as "
+                                          "(std::meta::translate_wire<" +
+                                          ::std::string(display_string_of(__u)) +
+                                          ">::type)");
+    if (!extract<bool>(substitute(^^__wire_translated_v, {__u})))
+      consteval_error_str(__tag, __head + "it crosses only through "
+                                          "std::meta::translate_wire<" +
+                                          ::std::string(display_string_of(__u)) +
+                                          ">, which is not defined");
+  }
   bool __sendable = extract<bool>(substitute(^^__wire_sendable_v, {__u}));
   if (__needs_from && __sendable &&
       !extract<bool>(substitute(^^__wire_crosses_v, {__u})))
@@ -172,7 +190,8 @@ consteval void __native_alias(info __f, string_view __name, bool __impl,
 /// native function known under __name (empty: under __f's own name).
 consteval decorator_result native_consteval_as(info __f,
                                                string_view __name) {
-  __builtin_ti_native(0, __f, __name.data(), __name.size());
+  // Empty for __f's own qualified name: nothing more is declared.
+  __name = __builtin_ti_native(0, __f, __name.data(), __name.size());
   __native_check(__f, "native_consteval");
   set_body(__f, ^^{ { return __builtin_ti_native_ref(0); } });
   __native_alias(__f, __name, false, "native_consteval");
@@ -185,7 +204,7 @@ consteval decorator_result native_consteval_as(info __f,
 /// own name).
 consteval decorator_result
 native_consteval_implementation_as(info __f, string_view __name) {
-  __builtin_ti_native(1, __f, __name.data(), __name.size());
+  __name = __builtin_ti_native(1, __f, __name.data(), __name.size());
   __native_check(__f, "native_consteval_implementation");
   __native_alias(__f, __name, true, "native_consteval_implementation");
   return {};
@@ -363,6 +382,9 @@ consteval native_consteval_implementation!(...) =
 // What leaves wire<T>::to and wire<T>::from on the compiler's side: a
 // bad_wire that names the type.
 template <class _Tp> consteval wire_data __native_to(const _Tp &__v) {
+  static_assert(!is_pointer_v<_Tp> || __wire_translated<_Tp>,
+                "native_consteval: a pointer crosses only through "
+                "std::meta::translate_wire, which is not defined for it");
   static_assert(__wire_sendable<_Tp>,
                 "native_consteval: a type of the function does not cross "
                 "(std::meta::wire is not defined for it)");
@@ -378,6 +400,8 @@ template <class _Tp> consteval wire_data __native_to(const _Tp &__v) {
 }
 
 template <class _Tp> consteval _Tp __native_from(const wire_data &__d) {
+  static_assert(!is_pointer_v<_Tp>,
+                "native_consteval: a pointer cannot be returned");
   static_assert(__wire_crosses<_Tp>,
                 "native_consteval: a type of the function does not cross "
                 "(std::meta::wire is not defined for it)");
@@ -437,7 +461,21 @@ consteval ::std::string __native_values(const _Vp &...__v) {
 /// __native_values(...) of the template arguments. The compiler receives the
 /// 8-byte length of __tv, __tv and the serialized list of the arguments.
 template <class _Rp, class... _Pp>
+consteval _Rp __native_call_impl(::std::string __tv, _Pp... __a);
+template <class _Rp, class... _Pp>
 consteval _Rp __native_call(::std::string __tv, _Pp... __a) {
+  // A pointer is never returned (4.2): one error, and no native call.
+  if constexpr (is_pointer_v<_Rp>) {
+    static_assert(!is_pointer_v<_Rp>,
+                  "native_consteval: a pointer cannot be returned");
+    return nullptr;
+  } else {
+    return __native_call_impl<_Rp>(static_cast<::std::string &&>(__tv),
+                                   __a...);
+  }
+}
+template <class _Rp, class... _Pp>
+consteval _Rp __native_call_impl(::std::string __tv, _Pp... __a) {
   ::std::string __input;
   __wire_put8(__input, __tv.size());
   __input += __tv;

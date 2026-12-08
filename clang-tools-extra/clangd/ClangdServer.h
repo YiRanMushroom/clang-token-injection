@@ -43,6 +43,7 @@
 
 namespace clang {
 namespace clangd {
+class NativeWatcher;
 /// Manages a collection of source files and derived data (ASTs, indexes),
 /// and provides language-aware features such as code completion.
 ///
@@ -526,6 +527,8 @@ private:
   std::optional<std::string> WorkspaceRoot;
   std::optional<AsyncTaskRunner> IndexTasks; // for stdlib indexing.
   std::optional<TUScheduler> WorkScheduler;
+  // Rebuilds open files whose native code changed (NativeWatcher.h).
+  std::unique_ptr<NativeWatcher> NativeDeps;
   // Invalidation policy used for actions that we assume are "transient".
   TUScheduler::ASTActionInvalidation Transient;
 

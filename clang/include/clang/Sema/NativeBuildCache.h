@@ -147,6 +147,15 @@ public:
   /// \p Loc.
   std::string linkOptionsFor(SourceLocation Loc, StringRef Lib);
 
+  /// The copy of the user's library \p Lib (-fnative-macro-lib=) that is
+  /// loaded: in a directory of the cache named by the hash of its content,
+  /// under its own file name (a library that needs it names it so). No
+  /// process holds the file the build writes, and a rebuilt library is a new
+  /// file, never one already loaded. Copies no process has used for a while
+  /// are removed when a new one is made (on Windows, one that is loaded
+  /// cannot be). "" after an error, with the reason in \p Err.
+  std::string loadCopy(StringRef Lib, std::string &Err);
+
   /// The library of the files \p Sources compiled and linked with
   /// \p Options: its path, or ""
   /// after an error at \p Loc.
@@ -157,6 +166,8 @@ public:
 private:
   std::string contentHash(StringRef Path);
   std::string importLibrary(SourceLocation Loc, StringRef Dll);
+  /// Removes the copies of loadCopy() not used for a while, but \p Keep.
+  void sweepLoadCopies(StringRef Keep);
   bool lookupObject(StringRef SourceKey, Object &Out);
   std::string recordObject(StringRef SourceKey, ArrayRef<std::string> Deps,
                            Object &Out);

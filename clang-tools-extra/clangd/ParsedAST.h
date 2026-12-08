@@ -124,6 +124,10 @@ public:
     return Resolver.get();
   }
 
+  /// Native compile-time code was run for it (here or in its preamble): it
+  /// depends on the native libraries and module files of its command.
+  bool usesNativeCode() const { return UsesNativeCode; }
+
   /// Cache for constructors called through forwarding, e.g. make_unique
   llvm::DenseMap<const FunctionDecl *,
                  SmallVector<const CXXConstructorDecl *, 1>>
@@ -168,6 +172,7 @@ private:
   IncludeStructure Includes;
   include_cleaner::PragmaIncludes PI;
   std::unique_ptr<HeuristicResolver> Resolver;
+  bool UsesNativeCode = false;
 };
 
 } // namespace clangd
