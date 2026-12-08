@@ -23,12 +23,18 @@
 
 // CHECK:      "primary-output": "[[PREFIX]]/geo.o",
 // CHECK-NEXT: "provides": [
-// CHECK-NEXT:   {
-// CHECK-NEXT:     "compiled-module-path": "[[PREFIX]]/bmi/geo.pcm",
-// CHECK-NEXT:     "is-interface": true,
-// CHECK-NEXT:     "logical-name": "geo",
-// CHECK-NEXT:     "source-path": "[[PREFIX]]/geo.cppm"
-// CHECK-NEXT:   }
+// CHECK-NEXT: {
+// CHECK-NEXT: "compiled-module-path": "[[PREFIX]]/bmi/geo.pcm",
+// CHECK-NEXT: "is-interface": true,
+// CHECK-NEXT: "logical-name": "geo",
+// CHECK-NEXT: "source-path": "[[PREFIX]]/geo.cppm"
+// CHECK-NEXT: }
+// CHECK-NEXT: ],
+// CHECK-NEXT: "requires": [
+// CHECK-NEXT: {
+// CHECK-NEXT: "logical-name": "std",
+// CHECK-NEXT: "source-path": "[[PREFIX]]/stdm.cppm"
+// CHECK-NEXT: }
 // CHECK-NEXT: ]
 // CHECK-NEXT: },
 // The native implementation unit is not in the target version.
@@ -38,34 +44,59 @@
 // CHECK-NEXT: {
 // CHECK-NEXT: "primary-output": "[[PREFIX]]/main.o",
 // CHECK-NEXT: "requires": [
-// CHECK-NEXT:   {
-// CHECK-NEXT:     "logical-name": "geo"
-// CHECK-NEXT:   }
+// CHECK-NEXT: {
+// CHECK-NEXT: "logical-name": "geo"
+// CHECK-NEXT: }
+// CHECK-NEXT: ]
+// CHECK-NEXT: },
+// A standard library module has no versions: its name is kept in both builds.
+// CHECK-NEXT: {
+// CHECK-NEXT: "primary-output": "[[PREFIX]]/stdm.o",
+// CHECK-NEXT: "provides": [
+// CHECK-NEXT: {
+// CHECK-NEXT: "is-interface": true,
+// CHECK-NEXT: "logical-name": "std",
+// CHECK-NEXT: "source-path": "[[PREFIX]]/stdm.cppm"
+// CHECK-NEXT: }
 // CHECK-NEXT: ]
 // CHECK-NEXT: },
 // The native build: the native version, compiled for the native target.
 // CHECK-NEXT: {
 // CHECK-NEXT: "primary-output": "[[PREFIX]]/twin/geo.o",
 // CHECK-NEXT: "provides": [
-// CHECK-NEXT:   {
-// CHECK-NEXT:     "compiled-module-path": "[[PREFIX]]/bmi/geo@native.pcm",
-// CHECK-NEXT:     "is-interface": true,
-// CHECK-NEXT:     "logical-name": "geo@native",
-// CHECK-NEXT:     "source-path": "[[PREFIX]]/geo.cppm"
-// CHECK-NEXT:   }
+// CHECK-NEXT: {
+// CHECK-NEXT: "compiled-module-path": "[[PREFIX]]/bmi/geo@native.pcm",
+// CHECK-NEXT: "is-interface": true,
+// CHECK-NEXT: "logical-name": "geo@native",
+// CHECK-NEXT: "source-path": "[[PREFIX]]/geo.cppm"
+// CHECK-NEXT: }
+// CHECK-NEXT: ],
+// CHECK-NEXT: "requires": [
+// CHECK-NEXT: {
+// CHECK-NEXT: "logical-name": "std",
+// CHECK-NEXT: "source-path": "[[PREFIX]]/stdm.cppm"
+// CHECK-NEXT: }
 // CHECK-NEXT: ]
 // CHECK-NEXT: },
 // CHECK-NEXT: {
 // CHECK-NEXT: "primary-output": "[[PREFIX]]/twin/impl.o",
 // CHECK-NEXT: "requires": [
-// CHECK-NEXT:   {
-// CHECK-NEXT:     "logical-name": "geo@native"
-// CHECK-NEXT:   }
+// CHECK-NEXT: {
+// CHECK-NEXT: "logical-name": "geo@native"
+// CHECK-NEXT: }
 // CHECK-NEXT: ]
 // CHECK-NEXT: },
 // No version of main.cpp is needed natively.
 // CHECK-NEXT: {
 // CHECK-NEXT: "primary-output": "[[PREFIX]]/twin/main.o"
+// CHECK-NEXT: },
+// CHECK-NEXT: {
+// CHECK-NEXT: "primary-output": "[[PREFIX]]/twin/stdm.o",
+// CHECK-NEXT: "provides": [
+// CHECK-NEXT: {
+// CHECK-NEXT: "is-interface": true,
+// CHECK-NEXT: "logical-name": "std",
+// CHECK-NEXT: "source-path": "[[PREFIX]]/stdm.cppm"
 // CHECK-NEXT: }
 
 // MAIN-SIDE: N [[PREFIX]]/bmi/geo@native.pcm
@@ -76,7 +107,10 @@
 
 //--- geo.cppm
 export native target module geo;
+import std;
 export int area();
+//--- stdm.cppm
+export module std;
 //--- impl.cpp
 native module geo;
 int helper() { return 1; }
@@ -91,6 +125,10 @@ int main() { return area(); }
   "command": "CLANG -std=c++26 -freflection -ftoken-injection -fdecorators -fgcpp-scan-sources=DIR/compile_commands.json -fgcpp-bmi-dir=DIR/bmi -c DIR/impl.cpp -o DIR/impl.o" },
 { "directory": "DIR", "file": "DIR/main.cpp", "output": "DIR/main.o",
   "command": "CLANG -std=c++26 -freflection -ftoken-injection -fdecorators -fgcpp-scan-sources=DIR/compile_commands.json -fgcpp-bmi-dir=DIR/bmi -c DIR/main.cpp -o DIR/main.o" },
+{ "directory": "DIR", "file": "DIR/stdm.cppm", "output": "DIR/stdm.o",
+  "command": "CLANG -std=c++26 -freflection -ftoken-injection -fdecorators -fgcpp-scan-sources=DIR/compile_commands.json -fgcpp-bmi-dir=DIR/bmi -x c++-module -c DIR/stdm.cppm -o DIR/stdm.o" },
+{ "directory": "DIR", "file": "DIR/stdm.cppm", "output": "DIR/twin/stdm.o",
+  "command": "CLANG -std=c++26 -freflection -ftoken-injection -fdecorators -fgcpp-native-twin -fgcpp-scan-sources=DIR/compile_commands.json -fgcpp-bmi-dir=DIR/bmi -x c++-module -c DIR/stdm.cppm -o DIR/twin/stdm.o" },
 { "directory": "DIR", "file": "DIR/geo.cppm", "output": "DIR/twin/geo.o",
   "command": "CLANG -std=c++26 -freflection -ftoken-injection -fdecorators -fgcpp-native-twin -fgcpp-scan-sources=DIR/compile_commands.json -fgcpp-bmi-dir=DIR/bmi -x c++-module -c DIR/geo.cppm -o DIR/twin/geo.o" },
 { "directory": "DIR", "file": "DIR/impl.cpp", "output": "DIR/twin/impl.o",
