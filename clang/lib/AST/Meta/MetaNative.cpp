@@ -118,6 +118,23 @@ static std::string forwarderText(ASTContext &C, const FunctionTemplateDecl *FT,
          Fwd + "); }";
 }
 
+bool meta::evaluateNativeType(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                              APValue &Result) {
+  // Op 0 (p, n): the type of the program known natively under p[0, n).
+  TokenInjectionSema *TIS = Ctx.getEffectsHost();
+  if (!TIS) {
+    if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
+      return Ctx.failUnsupported();
+    return false;
+  }
+  std::string Name;
+  if (!readText(Ctx, 1, Args, Name))
+    return false;
+  QualType T = TIS->nativeTypeNamed(Name);
+  Result = APValue(T.isNull() ? ReflectionValue() : ReflectionValue::makeType(T));
+  return true;
+}
+
 bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                           APValue &Result) {
   int64_t Op = Args[0].getInt().getSExtValue();

@@ -1419,6 +1419,8 @@ bool meta::evaluateMetaTokenInjection(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateEditQuery(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_native:
     return evaluateNative(Ctx, Args, Result);
+  case Builtin::BI__builtin_ti_native_type:
+    return evaluateNativeType(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_module:
     return evaluateModule(Ctx, Args, Result);
   case Builtin::BI__builtin_ti_module_query:

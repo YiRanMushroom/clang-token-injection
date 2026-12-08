@@ -161,6 +161,11 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     else
       return false;
     return true;
+  case Builtin::BI__builtin_ti_native_type:
+    if (Op != 0)
+      return false;
+    Shapes.assign({S::Any, S::Integer}); // (p, n)
+    return true;
   // Modules (MetaModules.cpp).
   case Builtin::BI__builtin_ti_module:
     if (Op == 0)

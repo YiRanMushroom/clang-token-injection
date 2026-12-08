@@ -117,6 +117,12 @@ static const Expr *subobjectRoot(const Expr *E) {
       E = ASE->getBase();
       continue;
     }
+    // A template parameter of class type names its template parameter
+    // object: X.f for template <S X> (recon/spec/behavior.md 6).
+    if (const auto *SNT = dyn_cast<SubstNonTypeTemplateParmExpr>(E)) {
+      E = SNT->getReplacement();
+      continue;
+    }
     return E;
   }
 }

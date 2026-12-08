@@ -8,6 +8,7 @@
 //  This file implements semantic analysis for C++ templates.
 //===----------------------------------------------------------------------===//
 
+#include "SemaStructuralInterface.h"
 #include "TreeTransform.h"
 #include "clang/AST/ASTConcept.h"
 #include "clang/AST/ASTConsumer.h"
@@ -1375,9 +1376,11 @@ bool Sema::RequireStructuralType(QualType T, SourceLocation Loc) {
   if (RequireCompleteType(Loc, T, diag::err_template_nontype_parm_incomplete))
     return true;
 
-  // Chapter 16: also by a std::meta::structural_interface.
+  // Chapter 16: also by a std::meta::structural_interface (why one cannot
+  // be used is said first).
   if (isStructuralTypeExt(T, Loc))
     return false;
+  diagnoseStructuralInterface(T, Loc);
 
   // Structural types are required to be object types or lvalue references.
   if (T->isRValueReferenceType()) {
@@ -7272,6 +7275,10 @@ ExprResult Sema::CheckTemplateArgument(NamedDecl *Param, QualType ParamType,
                                        TemplateArgument &CanonicalConverted,
                                        bool StrictCheck,
                                        CheckTemplateArgumentKind CTAK) {
+  // The parameter's type was diagnosed (its type is the int put in its
+  // place): nothing more to say of a value of class type for it.
+  if (Param->isInvalidDecl() && Arg->getType()->isRecordType())
+    return ExprError();
   SourceLocation StartLoc = Arg->getBeginLoc();
   auto *ArgPE = dyn_cast<PackExpansionExpr>(Arg);
   Expr *DeductionArg = ArgPE ? ArgPE->getPattern() : Arg;
@@ -7484,19 +7491,23 @@ ExprResult Sema::CheckTemplateArgument(NamedDecl *Param, QualType ParamType,
       return Arg;
     }
 
-    APValue PreNarrowingValue;
-    ArgResult = EvaluateConvertedConstantExpression(
-        ArgResult.get(), ParamType, Value, CCEKind::TemplateArg, /*RequireInt=*/
-        false, PreNarrowingValue);
-    if (ArgResult.isInvalid())
-      return ExprError();
-    setDeductionArg(ArgResult.get());
-
-    // Chapter 16: values of types structural by their interface.
-    if (usesStructuralInterface(ParamType) &&
-        !formStructuralTemplateArgument(ParamType, Value, StartLoc)) {
-      NoteTemplateParameterLocation(*Param);
-      return ExprError();
+    // Chapter 16: a value of a type structural by its interface is formed
+    // from the object the argument initializes.
+    if (usesStructuralInterface(ParamType)) {
+      setDeductionArg(ArgResult.get());
+      if (!formStructuralTemplateArgumentFrom(*this, ParamType, ArgResult.get(),
+                                              Value, StartLoc)) {
+        NoteTemplateParameterLocation(*Param);
+        return ExprError();
+      }
+    } else {
+      APValue PreNarrowingValue;
+      ArgResult = EvaluateConvertedConstantExpression(
+          ArgResult.get(), ParamType, Value, CCEKind::TemplateArg,
+          /*RequireInt=*/false, PreNarrowingValue);
+      if (ArgResult.isInvalid())
+        return ExprError();
+      setDeductionArg(ArgResult.get());
     }
 
     if (Value.isLValue()) {

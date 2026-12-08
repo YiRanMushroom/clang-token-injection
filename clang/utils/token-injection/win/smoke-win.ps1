@@ -135,7 +135,7 @@ function Add-Result([string]$rel, [string]$res) {
   switch ($res) {
     'PASS' { $script:pass++ } 'SKIP' { $script:skip++ } 'XFAIL' { $script:xfail++ }
     'FAIL' { $script:fail++; $script:failed += $rel
-             Write-Host ($script:lastOut -split "`n" | Select-Object -First 30 | Out-String) }
+             Write-Host ($script:lastOut -split "`n" | Select-Object -Last 40 | Out-String) }
   }
   Write-Host "$res`t$rel"
 }

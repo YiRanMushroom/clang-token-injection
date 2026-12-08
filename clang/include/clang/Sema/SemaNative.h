@@ -52,6 +52,9 @@ public:
   bool call(const FunctionDecl *FD, StringRef In, std::string &Out,
             SourceLocation Loc);
 
+  /// TokenInjectionSema::nativeTypeNamed.
+  QualType typeNamed(StringRef Name);
+
   /// -fnative-calls=none or isolated: at the end of the translation unit, the
   /// note that calls are not run, at the first one, if there was one.
   void diagnoseNotRun();

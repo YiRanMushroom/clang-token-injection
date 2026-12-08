@@ -12,7 +12,9 @@
 # (gcppNativeProject.cmake), which installs it into its own build
 # directory: for each native library <t>,
 #   <prefix>/<t>/        the shared libraries of <t> and of those it uses
-#   <prefix>/<t>/bmi/    the module files of <t> and of those it uses
+#   <prefix>/<t>/bmi/    the module files of <t> and of the module
+#                        libraries it uses (a static one is linked into <t>
+#                        whole)
 #   <prefix>/<t>.rsp     the -fnative-module-file= and -fnative-macro-lib=
 #                        options for a compile that uses <t>
 #   <prefix>/native.stamp  changes whenever any of that changes
@@ -86,6 +88,17 @@ function(_gcpp_native_finish)
         target_link_libraries(${d} PRIVATE gcpp::gcpp)
         target_compile_features(${d} PUBLIC cxx_std_26)
         set_property(TARGET ${d} PROPERTY CXX_EXTENSIONS OFF)
+      endif()
+      if(type STREQUAL "STATIC_LIBRARY" AND modules AND NOT imported)
+        # A static module library: its module files are installed like the
+        # others', and all of its code is linked into <t>, since the compiler
+        # may call any of its native functions, used by <t> or not.
+        set_property(TARGET ${d} PROPERTY POSITION_INDEPENDENT_CODE ON)
+        if(NOT d STREQUAL t)
+          target_sources(${t} PRIVATE $<TARGET_OBJECTS:${d}>)
+        endif()
+        list(APPEND installed ${d})
+        continue()
       endif()
       if(NOT type STREQUAL "SHARED_LIBRARY")
         continue()
