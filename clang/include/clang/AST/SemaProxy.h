@@ -21,22 +21,32 @@ namespace clang {
 
 class ConstevalBlockDecl;
 class Decl;
+class DeclContext;
 class FunctionDecl;
 class MetaSema;
 class TokenInjectionSema;
 
 /// What an evaluation that may queue injections is (token injection): the
-/// evaluation of a consteval block, or the run of a decorator on the
-/// declaration it decorates (T4). Both null for any other evaluation.
+/// evaluation of a consteval block, the run of a decorator on the
+/// declaration it decorates (T4), or the run of a decorator that takes the
+/// tokens of a declaration not parsed yet (spec 13.2). All null for any
+/// other evaluation.
 struct InjectionSource {
   /// The consteval block (C++26 [dcl.pre]) being evaluated.
   const ConstevalBlockDecl *Block = nullptr;
   /// The entity whose decorator is being run.
   const Decl *Decorated = nullptr;
+  /// For a decorator taking tokens: the scope its declaration is written in.
+  const DeclContext *TokenDecoratorPlace = nullptr;
 
-  explicit operator bool() const { return Block || Decorated; }
+  explicit operator bool() const {
+    return Block || Decorated || TokenDecoratorPlace;
+  }
+  /// The scope the evaluation stands in.
+  const DeclContext *getPlace() const;
   friend bool operator==(const InjectionSource &A, const InjectionSource &B) {
-    return A.Block == B.Block && A.Decorated == B.Decorated;
+    return A.Block == B.Block && A.Decorated == B.Decorated &&
+           A.TokenDecoratorPlace == B.TokenDecoratorPlace;
   }
   friend bool operator!=(const InjectionSource &A, const InjectionSource &B) {
     return !(A == B);
