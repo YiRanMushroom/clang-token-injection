@@ -4337,8 +4337,12 @@ def fdump_lang_class_final : Flag<["-"], "fdump-lang-class-final">,
            "changed to <output>.class-final">;
 def fnative_import_file_EQ : Joined<["-"], "fnative-import-file=">,
   Visibility<[CC1Option]>, MetaVarName<"<name>=<file>">,
-  HelpText<"The module file of the native version of module <name>, for "
-           "'native import'">;
+  HelpText<"In the program's build, the module file of the native version "
+           "of module <name>, for 'native import'">;
+def ftarget_import_file_EQ : Joined<["-"], "ftarget-import-file=">,
+  Visibility<[CC1Option]>, MetaVarName<"<name>=<file>">,
+  HelpText<"In the native build, the module file of the target version of "
+           "module <name>, for 'import' in native code">;
 def fgcpp_native_build : Flag<["-"], "fgcpp-native-build">,
   Visibility<[CC1Option]>,
   HelpText<"Compile the native version of the program's modules: units "

@@ -962,6 +962,11 @@ public:
     return getVersionWords().isInBuild(NativeBuild);
   }
 
+  /// Whether this module is the native version of a module of the program
+  /// (recon/spec/behavior.md 4.5). The native and the target version of a
+  /// module are unrelated modules sharing a name.
+  bool isNativeVersion() const { return getTopLevelModule()->BuiltNative; }
+
   /// Get the primary module interface name from a partition.
   StringRef getPrimaryModuleInterfaceName() const {
     // Technically, global module fragment belongs to global module. And global
