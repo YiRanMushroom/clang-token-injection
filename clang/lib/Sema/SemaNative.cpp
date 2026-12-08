@@ -183,6 +183,15 @@ ExprResult SemaNative::buildBody(CallExpr *Call) {
   TemplateArgumentListInfo TArgs(Loc, Loc);
   TArgs.addArgument(TemplateArgumentLoc(
       TemplateArgument(RetTy), S.Context.getTrivialTypeSourceInfo(RetTy, Loc)));
+  // The parameter types as declared, up to a pack (deduced): a reference
+  // stays a reference, sent with wire<R> (4.2).
+  for (QualType PT :
+       FD->getType()->castAs<FunctionProtoType>()->getParamTypes()) {
+    if (isa<PackExpansionType>(PT))
+      break;
+    TArgs.addArgument(TemplateArgumentLoc(
+        TemplateArgument(PT), S.Context.getTrivialTypeSourceInfo(PT, Loc)));
+  }
   CXXScopeSpec SS;
   ExprResult Callee = S.BuildTemplateIdExpr(SS, SourceLocation(), R,
                                             /*RequiresADL=*/false, &TArgs);
@@ -410,19 +419,9 @@ QualType SemaNative::programTranslation(QualType T, SourceLocation Loc) {
 
 std::string SemaNative::nativeSpelling(QualType T, SourceLocation Loc) {
   // What the native code has where the call has T (4.2): T itself, or the
-  // type translate_wire<T> names. The generated translation unit decides
-  // with std::meta::__native_param_t, which also sees the translations the
-  // native module files export and checks that they agree with the
-  // program's; a T the native code may not know (not a standard type, not
-  // from a module) is spelled as the program's translation only.
-  QualType U = programTranslation(T, Loc);
-  if (!S.Context.hasSameType(U, T)) {
-    const TagDecl *TD = T->getAsTagDecl();
-    if (TD && !TD->isInStdNamespace() && !TD->isInNamedModule())
-      return printType(U);
-  }
-  return "::std::meta::__native_param_t<" + printType(T) + ", " +
-         printType(U) + ">";
+  // type translate_wire<T> names where the call is formed. translate_wire is
+  // the compiler's only: the native code does not see it.
+  return printType(programTranslation(T, Loc));
 }
 
 TemplateDecl *SemaNative::lookupTemplate(StringRef Name, SourceLocation Loc) {

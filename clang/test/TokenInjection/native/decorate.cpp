@@ -57,5 +57,5 @@ consteval int defined(int) { return 0; } // expected-error {{redefinition}}
 @nci double impl_decl(shape);            // expected-error {{the call of the decorator is not a constant expression}} expected-error@20 {{native_consteval_implementation: the function must have a body}}
 @nci consteval int impl_ce(int x) { return x; } // expected-error {{the call of the decorator is not a constant expression}} expected-error@20 {{native_consteval_implementation: the function must not be consteval}}
 @nci int impl_ref(int &x) { return x; } // expected-error@20 {{the parameter type 'int &' is a reference}}
-@nci int impl_ptr(int *x) { return *x; } // expected-error@20 {{the parameter type 'int *' is a pointer: the native function has the type the program's pointer is read as (std::meta::translate_wire<int *>::type)}}
+@nci int impl_ptr(int *x) { return *x; } // expected-error@20 {{the parameter type 'int *' is a pointer: the native function has the type the program's argument is read as (std::meta::translate_wire<int *>::type)}}
 @nci int *impl_rptr(int x) { return nullptr; } // expected-error@20 {{the return type 'int *' is a pointer: a pointer cannot be returned}}

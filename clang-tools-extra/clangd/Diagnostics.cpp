@@ -21,6 +21,7 @@
 #include "clang/Basic/TokenKinds.h"
 #include "clang/Edit/EditedSource.h"
 #include "clang/Lex/Lexer.h"
+#include "clang/Sema/NativeHelper.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Lex/Token.h"
@@ -620,8 +621,12 @@ void StoreDiags::BeginSourceFile(const LangOptions &Opts,
   LangOpts = Opts;
   if (PP) {
     OrigSrcMgr = &PP->getSourceManager();
+    // "none", or "isolated" without the helper (clangd's default is then
+    // to run none).
+    StringRef Mode = PP->getPreprocessorOpts().NativeCalls;
     NativeCallsNotRun =
-        PP->getPreprocessorOpts().NativeCalls != "in-process";
+        Mode == "none" ||
+        (Mode == "isolated" && clang::NativeHelper::find().empty());
   }
 }
 

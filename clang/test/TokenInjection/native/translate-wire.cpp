@@ -3,7 +3,8 @@
 // translate_wire<T>::type: as a parameter, in the function's type when it is
 // matched by name, and as a template type argument. Such a type cannot be
 // returned. The library translates std::string_view (std::string) and
-// std::span<T> (std::vector<T>); a native module file may bring its own.
+// std::span<T> (std::vector<T>). translate_wire is the compiler's only: the
+// native code does not need it (lib::word's is in the program alone).
 
 // REQUIRES: cxx-stdlib, plugins
 // RUN: rm -rf %t && split-file %s %t && cd %t
@@ -43,11 +44,6 @@ consteval std::meta::decorator_result impl(std::meta::info f) {
   return std::meta::native_consteval_implementation_as(f, "");
 }
 
-// Only the native side translates lib::word (a module file brings it).
-template <> struct std::meta::translate_wire<lib::word> {
-  using type = std::string;
-};
-
 export namespace lib { using lib::word; }
 
 export namespace text {
@@ -73,6 +69,11 @@ consteval decorator_result impl(info f) {
   return native_consteval_implementation_as(f, "");
 }
 
+// The program translates lib::word; the native code has std::string.
+template <> struct std::meta::translate_wire<lib::word> {
+  using type = std::string;
+};
+
 namespace text {
   @nc consteval int count(std::string_view s);
   @nc consteval int total(std::span<const int> v);
@@ -85,7 +86,7 @@ constexpr int xs[] = {1, 2, 3, 4};
 static_assert(text::total(xs) == 10);
 static_assert(text::text_size(std::string_view("ab")) == 2);   // text_size<std::string> natively
 static_assert(text::text_size(std::string("abcd")) == 4);
-static_assert(text::word_len(lib::word{"hello", 5}) == 50);    // translated by the module file
+static_assert(text::word_len(lib::word{"hello", 5}) == 50);    // translated by the program
 
 //--- errors.cpp
 #include <meta>
