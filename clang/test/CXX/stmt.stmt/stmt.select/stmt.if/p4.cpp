@@ -90,10 +90,10 @@ constexpr int g(int i) {
 }
 static_assert(g(10) == 10);
 
-constexpr int h(int i) { // expected-note {{declared here}}
+// gcpp (spec 6a): a constexpr function escalates: h is immediate.
+constexpr int h(int i) {
   if !consteval {
-    return f(i); // expected-error {{call to consteval function 'f' is not a constant expression}}\
-                     // expected-note  {{cannot be used in a constant expression}}
+    return f(i);
   }
   return 0;
 }
