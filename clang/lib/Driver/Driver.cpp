@@ -1578,6 +1578,11 @@ GcppMapEntry makeGcppMapEntry(StringRef Name, StringRef Path) {
   return E;
 }
 
+/// The bitcode of the extra version \p I of the unit whose object is \p Obj.
+static std::string gcppExtraBitcode(StringRef Obj, size_t I) {
+  return (Obj + ".gcpp" + Twine(I + 1) + ".bc").str();
+}
+
 /// What -fgcpp-module-map= did: the extra versions to compile (each by a run
 /// of this driver with -fgcpp-module-map-entry=) and the object the main
 /// compile writes.
@@ -1596,7 +1601,6 @@ struct GcppModuleMapExpansion {
 /// In the native build of a target (-fgcpp-native-twin), a unit that no
 /// version is needed of is compiled empty.
 static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
-                                const llvm::Triple &Triple,
                                 GcppModuleMapExpansion &Out) {
   Arg *MapArg = Args.getLastArg(options::OPT_fgcpp_module_map_EQ);
   if (!MapArg)
@@ -1639,6 +1643,19 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
 
   Arg *OArg = Args.getLastArg(options::OPT_o);
   Out.Object = OArg ? OArg->getValue() : "";
+  // A run for an extra version writes <object>.gcpp<n>.bc
+  // (gcppExtraBitcode): the unit is still <object>'s.
+  if (Args.hasArg(options::OPT_fgcpp_module_map_entry_EQ)) {
+    StringRef O = Out.Object;
+    if (O.consume_back(".bc")) {
+      StringRef N = O.substr(O.rfind(".gcpp") == StringRef::npos
+                                 ? O.size()
+                                 : O.rfind(".gcpp"));
+      if (N.consume_front(".gcpp") && !N.empty() &&
+          llvm::all_of(N, llvm::isDigit))
+        Out.Object = O.drop_back(N.size() + 5).str();
+    }
+  }
   bool Twin = Args.hasArg(options::OPT_fgcpp_native_twin);
   std::optional<llvm::StringSet<>> Provided;
   std::vector<std::string> NativeModuleFiles;
@@ -1725,13 +1742,6 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
     for (const GcppMapEntry *E : Provides)
       if (E != Main)
         Out.Extra.push_back(E->Name);
-    // The objects of the versions become one (a relocatable link).
-    if (!Out.Extra.empty() && !Triple.isOSBinFormatELF()) {
-      D.Diag(diag::err_drv_gcpp_versions_not_merged)
-          << (Main->Name + ", " + llvm::join(Out.Extra, ", "))
-          << Triple.str();
-      Out.Extra.clear();
-    }
   }
 
   // A version of the native build or a native version for the program's
@@ -1742,6 +1752,12 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
     Args.AddSeparateArg(nullptr, Opts.getOption(options::OPT_Xclang),
                         Args.MakeArgString(V));
   };
+  // The other versions are compiled first, to bitcode (addGcppExtraVersionJobs),
+  // and linked into this compile: one object for every target.
+  for (size_t I = 0; I != Out.Extra.size(); ++I) {
+    AddXclang("-mlink-bitcode-file");
+    AddXclang(gcppExtraBitcode(Out.Object, I));
+  }
   if (Main) {
     if (!Main->Impl) {
       llvm::sys::fs::create_directories(
@@ -1764,25 +1780,18 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
 }
 
 /// The compiles of the extra versions of a unit (expandGcppModuleMap): each a
-/// run of this driver on the same command line for one version, with an
-/// object of its own, then the objects merged into the unit's object.
+/// run of this driver on the same command line for one version, to bitcode,
+/// before the compile of the main version, which links them in.
 static void addGcppExtraVersionJobs(Compilation &C,
                                     const GcppModuleMapExpansion &X) {
   if (X.Extra.empty() || C.getJobs().empty())
     return;
   const Driver &D = C.getDriver();
-  (void)D;
-  const Command &Last = *C.getJobs().getJobs().back();
+  JobList::list_type Jobs = C.getJobs().takeJobs();
+  const Command &Main = *Jobs.front();
   const ArgList &In = C.getInputArgs();
   const char *Clang = D.getDriverProgramPath();
-  ArgStringList Merge;
-  Merge.append({"-r", "-nostdlib", "-fuse-ld=lld"});
-  Merge.push_back(C.getArgs().MakeArgString(
-      "--target=" + C.getDefaultToolChain().getTripleString()));
-  Merge.append({"-o", C.getArgs().MakeArgString(X.Object),
-                C.getArgs().MakeArgString(X.Object)});
   for (size_t I = 0; I != X.Extra.size(); ++I) {
-    std::string Obj = X.Object + ".gcpp" + std::to_string(I + 1) + ".o";
     ArgStringList Run;
     for (const Arg *A : In) {
       const Option &O = A->getOption();
@@ -1794,15 +1803,14 @@ static void addGcppExtraVersionJobs(Compilation &C,
     }
     Run.push_back(
         C.getArgs().MakeArgString("-fgcpp-module-map-entry=" + X.Extra[I]));
-    Run.append({"-o", C.getArgs().MakeArgString(Obj)});
+    Run.append({"-emit-llvm", "-o",
+                C.getArgs().MakeArgString(gcppExtraBitcode(X.Object, I))});
     C.addCommand(std::make_unique<Command>(
-        Last.getSource(), Last.getCreator(), ResponseFileSupport::AtFileUTF8(),
-        Clang, Run, Last.getInputInfos()));
-    Merge.push_back(C.getArgs().MakeArgString(Obj));
+        Main.getSource(), Main.getCreator(), ResponseFileSupport::AtFileUTF8(),
+        Clang, Run, Main.getInputInfos()));
   }
-  C.addCommand(std::make_unique<Command>(
-      Last.getSource(), Last.getCreator(), ResponseFileSupport::AtFileUTF8(),
-      Clang, Merge, Last.getInputInfos()));
+  for (std::unique_ptr<Command> &J : Jobs)
+    C.addCommand(std::move(J));
 }
 
 Compilation *Driver::BuildCompilation(ArrayRef<const char *> ArgList) {
@@ -2084,7 +2092,7 @@ Compilation *Driver::BuildCompilation(ArrayRef<const char *> ArgList) {
   // Perform the default argument translations.
   DerivedArgList *TranslatedArgs = TranslateInputArgs(*UArgs, TC.getTriple());
   GcppModuleMapExpansion GcppMap;
-  expandGcppModuleMap(*this, *TranslatedArgs, TC.getTriple(), GcppMap);
+  expandGcppModuleMap(*this, *TranslatedArgs, GcppMap);
 
   // Check if the environment version is valid except wasm case.
   llvm::Triple Triple = TC.getTriple();
