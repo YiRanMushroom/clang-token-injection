@@ -3918,7 +3918,8 @@ bool Compiler<Emitter>::VisitCXXThrowExpr(const CXXThrowExpr *E) {
   }
 
   if (!SubExpr)
-    return this->emitReThrow(E);
+    return this->emitReThrow(E) && this->emitExceptionExitCleanup(E) &&
+           this->emitThrow(E);
 
   QualType ExceptionType = SubExpr->getType();
   OptPrimType ExceptionT = classify(SubExpr);
@@ -3942,26 +3943,10 @@ bool Compiler<Emitter>::VisitCXXThrowExpr(const CXXThrowExpr *E) {
       return false;
   }
 
-  // We're about to override the exception object, so call dtors for it now.
-  if (!this->emitDestroyException(E))
-    return false;
-
   if (!this->emitSaveException(ExceptionType.getTypePtr(), ExceptionT, E))
     return false;
 
-  // Clean up all local variable scopes until we find the closest Try scope.
-  // If we find a Catch scope, abort.
-  // NOTE: This code is also in emitCallCatchEpilog().
-  for (VariableScope<Emitter> *C = this->VarScope; C; C = C->getParent()) {
-    if (C->is(ScopeKind::Catch))
-      break;
-    if (!C->destroyLocals())
-      return false;
-    if (C->is(ScopeKind::Try))
-      break;
-  }
-
-  return this->emitThrow(E);
+  return this->emitExceptionExitCleanup(E) && this->emitThrow(E);
 }
 
 template <class Emitter>
@@ -4038,7 +4023,8 @@ bool Compiler<Emitter>::emitCatchHandlers(const CXXTryStmt *S,
     // function-try-blocks in constructors and restructors implicitly rethrow at
     // the end of their catch handlers.
     if (IsFunctionTryBlock) {
-      if (!this->emitReThrow(S))
+      if (!this->emitReThrow(S) || !this->emitExceptionExitCleanup(S) ||
+          !this->emitThrow(S))
         return false;
     }
 
@@ -9823,6 +9809,23 @@ bool Compiler<Emitter>::call(const Function *Func, SourceInfo Loc) {
   return true;
 }
 
+/// An exception leaves the code being emitted: the locals of every scope up
+/// to the nearest enclosing try block are destroyed, and each catch handler
+/// on the way is left (its locals, then LeaveHandler; its DestroyException
+/// does nothing, the exception in flight not being caught).
+template <class Emitter>
+bool Compiler<Emitter>::emitExceptionExitCleanup(SourceInfo Loc) {
+  for (VariableScope<Emitter> *C = this->VarScope; C; C = C->getParent()) {
+    if (!C->destroyLocals())
+      return false;
+    if (C->is(ScopeKind::Catch) && !this->emitLeaveHandler(Loc))
+      return false;
+    if (C->is(ScopeKind::Try))
+      break;
+  }
+  return true;
+}
+
 template <class Emitter>
 bool Compiler<Emitter>::emitCallCatchEpilog(SourceInfo Loc,
                                             bool DestroyScopes) {
@@ -9833,16 +9836,8 @@ bool Compiler<Emitter>::emitCallCatchEpilog(SourceInfo Loc,
   if (!this->jumpFalse(SkipLabel, Loc))
     return false;
 
-  if (DestroyScopes) {
-    for (VariableScope<Emitter> *C = this->VarScope; C; C = C->getParent()) {
-      if (C->is(ScopeKind::Catch))
-        break;
-      if (!C->destroyLocals())
-        return false;
-      if (C->is(ScopeKind::Try))
-        break;
-    }
-  }
+  if (DestroyScopes && !this->emitExceptionExitCleanup(Loc))
+    return false;
 
   if (!this->emitCatch(Loc))
     return false;
