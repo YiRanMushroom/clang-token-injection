@@ -15,6 +15,7 @@
 // RUN: FileCheck %s --check-prefix=TWIN-GEO-SIDE < %t/twin/geo.o.gcpp-provides
 // RUN: FileCheck %s --check-prefix=TWIN-IMPL-SIDE < %t/twin/impl.o.gcpp-provides
 // RUN: FileCheck %s --check-prefix=TWIN-MAIN-SIDE --allow-empty < %t/twin/main.o.gcpp-provides
+// RUN: FileCheck %s --check-prefix=TWIN-PLAIN-SIDE < %t/twin/plain.o.gcpp-provides
 
 // A second run is served by the scan cache.
 // RUN: clang-scan-deps -format=p1689 \
@@ -46,6 +47,20 @@
 // CHECK-NEXT: "requires": [
 // CHECK-NEXT: {
 // CHECK-NEXT: "logical-name": "geo"
+// CHECK-NEXT: },
+// CHECK-NEXT: {
+// CHECK-NEXT: "logical-name": "plain"
+// CHECK-NEXT: }
+// CHECK-NEXT: ]
+// CHECK-NEXT: },
+// CHECK-NEXT: {
+// CHECK-NEXT: "primary-output": "[[PREFIX]]/plain.o",
+// CHECK-NEXT: "provides": [
+// CHECK-NEXT: {
+// CHECK-NEXT: "compiled-module-path": "[[PREFIX]]/bmi/plain.pcm",
+// CHECK-NEXT: "is-interface": true,
+// CHECK-NEXT: "logical-name": "plain",
+// CHECK-NEXT: "source-path": "[[PREFIX]]/plain.cppm"
 // CHECK-NEXT: }
 // CHECK-NEXT: ]
 // CHECK-NEXT: },
@@ -90,6 +105,19 @@
 // CHECK-NEXT: {
 // CHECK-NEXT: "primary-output": "[[PREFIX]]/twin/main.o"
 // CHECK-NEXT: },
+// Nor of the target-only module plain: as a unit of a CXX_MODULES file set,
+// it provides a module nothing imports (compiled empty).
+// CHECK-NEXT: {
+// CHECK-NEXT: "primary-output": "[[PREFIX]]/twin/plain.o",
+// CHECK-NEXT: "provides": [
+// CHECK-NEXT: {
+// CHECK-NEXT: "compiled-module-path": "[[PREFIX]]/bmi/plain@none.for-native.pcm",
+// CHECK-NEXT: "is-interface": true,
+// CHECK-NEXT: "logical-name": "plain@none.for-native",
+// CHECK-NEXT: "source-path": "[[PREFIX]]/plain.cppm"
+// CHECK-NEXT: }
+// CHECK-NEXT: ]
+// CHECK-NEXT: },
 // CHECK-NEXT: {
 // CHECK-NEXT: "primary-output": "[[PREFIX]]/twin/stdm.o",
 // CHECK-NEXT: "provides": [
@@ -104,6 +132,7 @@
 // TWIN-GEO-SIDE: P geo@native
 // TWIN-IMPL-SIDE: P geo@native.impl{{$}}
 // TWIN-MAIN-SIDE-NOT: P
+// TWIN-PLAIN-SIDE: P plain@none.for-native{{$}}
 
 //--- geo.cppm
 export native target module geo;
@@ -116,7 +145,11 @@ native module geo;
 int helper() { return 1; }
 //--- main.cpp
 import geo;
-int main() { return area(); }
+import plain;
+int main() { return area() + one(); }
+//--- plain.cppm
+export module plain;
+export int one() { return 1; }
 //--- cdb.json.in
 [
 { "directory": "DIR", "file": "DIR/geo.cppm", "output": "DIR/geo.o",
@@ -125,6 +158,8 @@ int main() { return area(); }
   "command": "CLANG -std=c++26 -freflection -ftoken-injection -fdecorators -fgcpp-scan-sources=DIR/compile_commands.json -fgcpp-bmi-dir=DIR/bmi -c DIR/impl.cpp -o DIR/impl.o" },
 { "directory": "DIR", "file": "DIR/main.cpp", "output": "DIR/main.o",
   "command": "CLANG -std=c++26 -freflection -ftoken-injection -fdecorators -fgcpp-scan-sources=DIR/compile_commands.json -fgcpp-bmi-dir=DIR/bmi -c DIR/main.cpp -o DIR/main.o" },
+{ "directory": "DIR", "file": "DIR/plain.cppm", "output": "DIR/plain.o",
+  "command": "CLANG -std=c++26 -freflection -ftoken-injection -fdecorators -fgcpp-scan-sources=DIR/compile_commands.json -fgcpp-bmi-dir=DIR/bmi -x c++-module -c DIR/plain.cppm -o DIR/plain.o" },
 { "directory": "DIR", "file": "DIR/stdm.cppm", "output": "DIR/stdm.o",
   "command": "CLANG -std=c++26 -freflection -ftoken-injection -fdecorators -fgcpp-scan-sources=DIR/compile_commands.json -fgcpp-bmi-dir=DIR/bmi -x c++-module -c DIR/stdm.cppm -o DIR/stdm.o" },
 { "directory": "DIR", "file": "DIR/stdm.cppm", "output": "DIR/twin/stdm.o",
@@ -134,5 +169,7 @@ int main() { return area(); }
 { "directory": "DIR", "file": "DIR/impl.cpp", "output": "DIR/twin/impl.o",
   "command": "CLANG -std=c++26 -freflection -ftoken-injection -fdecorators -fgcpp-native-twin -fgcpp-scan-sources=DIR/compile_commands.json -fgcpp-bmi-dir=DIR/bmi -c DIR/impl.cpp -o DIR/twin/impl.o" },
 { "directory": "DIR", "file": "DIR/main.cpp", "output": "DIR/twin/main.o",
-  "command": "CLANG -std=c++26 -freflection -ftoken-injection -fdecorators -fgcpp-native-twin -fgcpp-scan-sources=DIR/compile_commands.json -fgcpp-bmi-dir=DIR/bmi -c DIR/main.cpp -o DIR/twin/main.o" }
+  "command": "CLANG -std=c++26 -freflection -ftoken-injection -fdecorators -fgcpp-native-twin -fgcpp-scan-sources=DIR/compile_commands.json -fgcpp-bmi-dir=DIR/bmi -c DIR/main.cpp -o DIR/twin/main.o" },
+{ "directory": "DIR", "file": "DIR/plain.cppm", "output": "DIR/twin/plain.o",
+  "command": "CLANG -std=c++26 -freflection -ftoken-injection -fdecorators -fgcpp-native-twin -fgcpp-scan-sources=DIR/compile_commands.json -fgcpp-bmi-dir=DIR/bmi -x c++-module -c DIR/plain.cppm -o DIR/twin/plain.o" }
 ]

@@ -4,6 +4,7 @@
 import geo;
 import units;
 import rec;
+import tally;
 
 constexpr int p = geo::perimeter(2, 4);
 static_assert(p == 12);
@@ -23,5 +24,7 @@ int main() {
     return 1;
   if (Size{2, 4}.get_w() != 2 || Size{2, 4}.get_h() != 4)
     return 2;
+  if (tally(2, 4) != 6)
+    return 3;
   std::printf("%d\n", p);
 }
