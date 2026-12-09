@@ -383,7 +383,6 @@ function(_gcpp_host_build nt ep_out dir_out)
   set(ep "gcpp_native_${id}")
   set(dir "${CMAKE_BINARY_DIR}/gcpp/host-${id}")
   if(NOT TARGET ${ep})
-    include(ExternalProject)
     get_property(pkg GLOBAL PROPERTY GCPP_PACKAGE_DIR)
     set(args
       -DGCPP_NATIVE_ONLY=ON
@@ -397,14 +396,33 @@ function(_gcpp_host_build nt ep_out dir_out)
       list(APPEND args "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
                        "-DCMAKE_C_COMPILER_TARGET=${nt}")
     endif()
-    ExternalProject_Add(${ep}
-      SOURCE_DIR "${CMAKE_SOURCE_DIR}"
-      BINARY_DIR "${dir}"
-      CMAKE_GENERATOR "${CMAKE_GENERATOR}"
-      CMAKE_ARGS ${args} ${GCPP_NATIVE_CMAKE_ARGS}
-      BUILD_ALWAYS ON
-      INSTALL_COMMAND ""
-      USES_TERMINAL_BUILD ON)
+    if(CMAKE_GENERATOR MATCHES "Ninja")
+      # Run only when a file the sub-build depends on changed: the script
+      # lists them in a depfile, so a build with no change does nothing.
+      set(stamp "${dir}/gcpp-host.stamp")
+      set(all ${args} ${GCPP_NATIVE_CMAKE_ARGS})
+      string(REPLACE ";" "$<SEMICOLON>" all "${all}")
+      add_custom_command(OUTPUT "${stamp}"
+        COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${CMAKE_SOURCE_DIR}" "-DBINARY=${dir}"
+                "-DGENERATOR=${CMAKE_GENERATOR}" "-DMAKE=${CMAKE_MAKE_PROGRAM}"
+                "-DCONFIG=$<CONFIG>" "-DARGS=${all}" "-DSTAMP=${stamp}"
+                "-DDEPFILE=${dir}/gcpp-host.d" -P "${pkg}/gcppHostBuild.cmake"
+        DEPFILE "${dir}/gcpp-host.d"
+        USES_TERMINAL
+        VERBATIM
+        COMMENT "Building the native code for ${nt}")
+      add_custom_target(${ep} DEPENDS "${stamp}")
+    else()
+      include(ExternalProject)
+      ExternalProject_Add(${ep}
+        SOURCE_DIR "${CMAKE_SOURCE_DIR}"
+        BINARY_DIR "${dir}"
+        CMAKE_GENERATOR "${CMAKE_GENERATOR}"
+        CMAKE_ARGS ${args} ${GCPP_NATIVE_CMAKE_ARGS}
+        BUILD_ALWAYS ON
+        INSTALL_COMMAND ""
+        USES_TERMINAL_BUILD ON)
+    endif()
   endif()
   set(${ep_out} "${ep}" PARENT_SCOPE)
   set(${dir_out} "${dir}" PARENT_SCOPE)
