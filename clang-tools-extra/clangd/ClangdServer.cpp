@@ -18,6 +18,7 @@
 #include "ParsedAST.h"
 #include "Preamble.h"
 #include "NativeWatcher.h"
+#include "TokenSequenceCompletion.h"
 #include "clang/Lex/PreprocessorOptions.h"
 #include "Protocol.h"
 #include "SemanticHighlighting.h"
@@ -100,11 +101,12 @@ struct UpdateIndexCallbacks : public ParsingCallbacks {
   UpdateIndexCallbacks(FileIndex *FIndex,
                        ClangdServer::Callbacks *ServerCallbacks,
                        const ThreadsafeFS &TFS, AsyncTaskRunner *Tasks,
-                       bool CollectInactiveRegions, NativeWatcher *NativeDeps)
+                       bool CollectInactiveRegions, NativeWatcher *NativeDeps,
+                       TokenSequenceInjectionStore *TokenSequences)
       : FIndex(FIndex), ServerCallbacks(ServerCallbacks), TFS(TFS),
         Stdlib{std::make_shared<StdLibSet>()}, Tasks(Tasks),
         CollectInactiveRegions(CollectInactiveRegions),
-        NativeDeps(NativeDeps) {}
+        NativeDeps(NativeDeps), TokenSequences(TokenSequences) {}
 
   void onPreambleAST(
       PathRef Path, llvm::StringRef Version, CapturedASTCtx ASTCtx,
@@ -168,6 +170,8 @@ struct UpdateIndexCallbacks : public ParsingCallbacks {
       FIndex->updateMain(Path, AST);
     if (NativeDeps)
       NativeDeps->observe(Path, nativeDependencies(AST));
+    if (TokenSequences)
+      TokenSequences->update(Path, collectTokenSequenceInjections(AST));
 
     if (ServerCallbacks)
       Publish([&]() {
@@ -205,6 +209,7 @@ private:
   AsyncTaskRunner *Tasks;
   bool CollectInactiveRegions;
   NativeWatcher *NativeDeps;
+  TokenSequenceInjectionStore *TokenSequences;
 };
 
 class DraftStoreFS : public ThreadsafeFS {
@@ -282,11 +287,13 @@ ClangdServer::ClangdServer(const GlobalCompilationDatabase &CDB,
         for (const std::string &F : Files)
           WorkScheduler->rebuild(F);
       });
+  TokenSequences = std::make_unique<TokenSequenceInjectionStore>();
   WorkScheduler.emplace(CDB, TUScheduler::Options(Opts),
                         std::make_unique<UpdateIndexCallbacks>(
                             DynamicIdx.get(), Callbacks, TFS,
                             IndexTasks ? &*IndexTasks : nullptr,
-                            PublishInactiveRegions, NativeDeps.get()));
+                            PublishInactiveRegions, NativeDeps.get(),
+                            TokenSequences.get()));
   // Adds an index to the stack, at higher priority than existing indexes.
   auto AddIndex = [&](SymbolIndex *Idx) {
     if (this->Index != nullptr) {
@@ -520,7 +527,8 @@ void ClangdServer::codeComplete(PathRef File, Position Pos,
     // both the old and the new version in case only one of them matches.
     CodeCompleteResult Result = clangd::codeComplete(
         File, Pos, IP->Preamble, ParseInput, CodeCompleteOpts,
-        SpecFuzzyFind ? &*SpecFuzzyFind : nullptr);
+        SpecFuzzyFind ? &*SpecFuzzyFind : nullptr,
+        TokenSequences->get(File).get());
     // We don't want `codeComplete` to wait for the async call if it doesn't use
     // the result (e.g. non-index completion, speculation fails), so that `CB`
     // is called as soon as results are available.

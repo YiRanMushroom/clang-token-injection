@@ -437,6 +437,59 @@ std::string NativeBuildCache::recordObject(StringRef SourceKey,
   return Out.Key;
 }
 
+/// The module files \p Options give (-fmodule-file=[<name>=]<file>): inputs
+/// of a compile that its depfile does not list.
+static std::vector<std::string> moduleFilesOf(ArrayRef<std::string> Options) {
+  std::vector<std::string> Out;
+  for (StringRef O : Options)
+    if (O.consume_front("-fmodule-file="))
+      Out.push_back(O.rsplit('=').second.empty() ? O.str()
+                                                 : O.rsplit('=').second.str());
+  return Out;
+}
+
+void NativeBuildCache::recordFailure(StringRef SourceKey,
+                                     ArrayRef<std::string> Deps,
+                                     StringRef Output) {
+  // The inputs, each a tab and its path, a tab and its content hash; then
+  // the output.
+  std::string Text;
+  for (const std::string &D : Deps)
+    Text += '\t' + D + '\t' + contentHash(D);
+  Text += '\n';
+  Text += Output;
+  std::string Tmp =
+      join(Root, "tmp",
+           SourceKey.str() + ".failed." +
+               std::to_string(llvm::sys::Process::getProcessId()));
+  {
+    std::error_code EC;
+    llvm::raw_fd_ostream OS(Tmp, EC, llvm::sys::fs::OF_None);
+    if (EC)
+      return;
+    OS << Text;
+  }
+  if (!moveIntoPlace(Tmp, join(Root, "failed", SourceKey)))
+    llvm::sys::fs::remove(Tmp);
+}
+
+bool NativeBuildCache::lookupFailure(StringRef SourceKey, std::string &Output) {
+  std::string F;
+  if (!readFile(join(Root, "failed", SourceKey), F))
+    return false;
+  auto [Deps, Rest] = StringRef(F).split('\n');
+  SmallVector<StringRef, 16> D;
+  if (!Deps.empty())
+    Deps.drop_front().split(D, '\t', /*MaxSplit=*/-1, /*KeepEmpty=*/true);
+  if (D.size() % 2)
+    return false;
+  for (size_t I = 0; I != D.size(); I += 2)
+    if (contentHash(D[I]) != D[I + 1])
+      return false;
+  Output = Rest.str();
+  return true;
+}
+
 llvm::Triple NativeBuildCache::nativeTriple(const Settings &S) {
   return llvm::Triple(S.Target.empty() ? llvm::sys::getDefaultTargetTriple()
                                        : S.Target);
@@ -472,6 +525,14 @@ std::vector<std::string> NativeBuildCache::baseOptions(bool Link) const {
   if (PIC)
     V.push_back("-fPIC");
   return V;
+}
+
+void NativeBuildCache::reportCompileError(SourceLocation Loc,
+                                          const Source &Src,
+                                          StringRef Output) {
+  if (!Src.OnCompileError || !Src.OnCompileError(Output))
+    Diags.Report(Loc, diag::err_native_source_compile) << Src.Name;
+  Diags.Report(Loc, diag::note_native_source_output) << 0 << Output;
 }
 
 bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
@@ -537,9 +598,12 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
           << Driver << 0 << Sources[I].Name << R.Error;
       Ok = false;
     } else if (!R.Ok) {
-      if (!Sources[I].OnCompileError || !Sources[I].OnCompileError(R.Output))
-        Diags.Report(Loc, diag::err_native_source_compile) << Sources[I].Name;
-      Diags.Report(Loc, diag::note_native_source_output) << 0 << R.Output;
+      // Kept as an object is: a compile that failed fails again until its
+      // source, its options or one of its inputs changes.
+      std::vector<std::string> Deps = readDepfile(Tmp[K] + ".d");
+      llvm::append_range(Deps, moduleFilesOf(CompileOptions));
+      recordFailure(SourceKeys[I], Deps, R.Output);
+      reportCompileError(Loc, Sources[I], R.Output);
       Ok = false;
     } else {
       Object O;
@@ -582,7 +646,7 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
     Diags.Report(Loc, diag::err_native_source_no_driver);
     return false;
   }
-  for (const char *D : {"manifest", "obj", "lib", "lock", "tmp"})
+  for (const char *D : {"manifest", "obj", "lib", "lock", "tmp", "failed"})
     llvm::sys::fs::create_directories(join(Root, D));
 
   std::vector<std::string> Opts = baseOptions(/*Link=*/false);
@@ -623,18 +687,27 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
 
   // Found in the cache, built here, or being built by another compiler.
   SmallVector<size_t, 8> Mine, Theirs;
+  bool Failed = false;
   for (size_t I = 0; I != N; ++I) {
+    std::string Output;
     if (lookupObject(SourceKeys[I], Objects[I])) {
       if (S.Verbose)
         Diags.Report(Loc, diag::remark_native_source)
             << 0 << Sources[I].Name << FoundInCache << "";
+    } else if (lookupFailure(SourceKeys[I], Output)) {
+      if (S.Verbose)
+        Diags.Report(Loc, diag::remark_native_source)
+            << 0 << Sources[I].Name << FoundInCache << "";
+      reportCompileError(Loc, Sources[I], Output);
+      Failed = true;
     } else if (tryLock(join(Root, "lock", SourceKeys[I] + ".lock"))) {
       Mine.push_back(I);
     } else {
       Theirs.push_back(I);
     }
   }
-  bool Ok = runJobs(Loc, Mine, Sources, Paths, SourceKeys, Opts, Objects);
+  bool Ok = !Failed;
+  Ok &= runJobs(Loc, Mine, Sources, Paths, SourceKeys, Opts, Objects);
 
   // The builds of other compilers: wait, then take the result, or build it
   // here if they failed.

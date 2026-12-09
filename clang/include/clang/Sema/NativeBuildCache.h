@@ -180,6 +180,13 @@ private:
   /// Removes the copies of loadCopy() not used for a while, but \p Keep.
   void sweepLoadCopies(StringRef Keep);
   bool lookupObject(StringRef SourceKey, Object &Out);
+  /// A compile of \p SourceKey that failed, while its inputs \p Deps are
+  /// unchanged: its output.
+  void recordFailure(StringRef SourceKey, ArrayRef<std::string> Deps,
+                     StringRef Output);
+  bool lookupFailure(StringRef SourceKey, std::string &Output);
+  void reportCompileError(SourceLocation Loc, const Source &Src,
+                          StringRef Output);
   std::string recordObject(StringRef SourceKey, ArrayRef<std::string> Deps,
                            Object &Out);
   std::vector<std::string> baseOptions(bool Link) const;

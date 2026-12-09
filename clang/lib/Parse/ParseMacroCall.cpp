@@ -58,6 +58,9 @@ using namespace clang;
 
 void TokenInjectionParser::spliceTokens(Preprocessor::CurrentTokenMark Begin,
                                         ArrayRef<Token> Expansion) {
+  // For editors: completion in a literal whose tokens are read here
+  // (spec 18).
+  P.PP.recordTokenSequenceInjection(Begin.getLocation(), Expansion);
   P.PP.SpliceTokens(Begin, Expansion);
   P.ConsumeAnyToken();
 }

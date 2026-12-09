@@ -181,9 +181,12 @@ uint64_t SemaNative::QueryFrame::add(const APValue &R) {
     return 0;
   llvm::FoldingSetNodeID ID;
   R.Profile(ID);
-  for (size_t I = 0; I != Handles.size(); ++I)
-    if (Keys[I] == ID)
-      return (uint64_t(Generation) << 32) | uint64_t(I + 1);
+  // Equal token sequences are not the same tokens: their tokens have origins
+  // of their own (an argument's token, a fresh one), so each gets a handle.
+  if (!R.isReflection() || !R.getReflection().isTokenSequence())
+    for (size_t I = 0; I != Handles.size(); ++I)
+      if (Keys[I] == ID)
+        return (uint64_t(Generation) << 32) | uint64_t(I + 1);
   Handles.push_back(R);
   Keys.push_back(ID);
   return (uint64_t(Generation) << 32) | uint64_t(Handles.size());

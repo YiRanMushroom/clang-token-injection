@@ -92,10 +92,7 @@ template <> struct __token_ops<std::meta::native::token_sequence> {
     return std::meta::native::__result_text(
         std::meta::native::__query("__token_punct_chars", __t));
   }
-  static bool is_joint(token __t) {
-    return std::meta::native::__result_bool(
-        std::meta::native::__query("is_joint", __t));
-  }
+  static bool is_joint(token __t) { return std::meta::native::is_joint(__t); }
   static sequence tokenize(std::string_view __s) {
     return std::meta::native::tokenize(__s);
   }

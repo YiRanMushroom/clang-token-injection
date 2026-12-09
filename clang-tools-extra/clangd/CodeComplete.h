@@ -38,6 +38,7 @@ namespace clang {
 class NamedDecl;
 namespace clangd {
 struct PreambleData;
+struct TokenSequenceInjections;
 struct CodeCompletion;
 
 struct CodeCompleteOptions {
@@ -300,11 +301,13 @@ struct SpeculativeFuzzyFind {
 /// the speculative result is used by code completion (e.g. speculation failed),
 /// the speculative result is not consumed, and `SpecFuzzyFind` is only
 /// destroyed when the async request finishes.
-CodeCompleteResult codeComplete(PathRef FileName, Position Pos,
-                                const PreambleData *Preamble,
-                                const ParseInputs &ParseInput,
-                                CodeCompleteOptions Opts,
-                                SpeculativeFuzzyFind *SpecFuzzyFind = nullptr);
+/// In a token sequence literal whose injection \p TokenSequences recorded,
+/// completes at the injection point (TokenSequenceCompletion.h).
+CodeCompleteResult
+codeComplete(PathRef FileName, Position Pos, const PreambleData *Preamble,
+             const ParseInputs &ParseInput, CodeCompleteOptions Opts,
+             SpeculativeFuzzyFind *SpecFuzzyFind = nullptr,
+             const TokenSequenceInjections *TokenSequences = nullptr);
 
 /// Get signature help at a specified \p Pos in \p FileName.
 SignatureHelp signatureHelp(PathRef FileName, Position Pos,

@@ -64,6 +64,15 @@ export namespace gen {
 @impl info constant(int v) { return reflect_constant(v); }
 @impl info array(std::vector<int> v) { return reflect_constant_array(v); }
 @impl info text(std::string s) { return reflect_constant_string(s); }
+// 3.3a: a declared type before deduction is a placeholder.
+@impl std::string placeholders(info a, info d, info i) {
+  std::string out;
+  for (info f : {a, d, i})
+    out += is_placeholder(return_type_of(f))
+               ? (is_decltype_auto(return_type_of(f)) ? "D" : "P")
+               : "-";
+  return out;
+}
 } // namespace gen
 
 //--- main.cpp
@@ -92,6 +101,8 @@ namespace gen {
 @nc consteval std::meta::info constant(int);
 @nc consteval std::meta::info array(std::vector<int>);
 @nc consteval std::meta::info text(std::string);
+@nc consteval std::string placeholders(std::meta::info, std::meta::info,
+                                       std::meta::info);
 } // namespace gen
 
 int compute(int x, int y = 10) { int r = x * y; return r + 1; }
@@ -137,3 +148,7 @@ static_assert(gen::symbols() == "+-,");
 static_assert(gen::constant(42) == std::meta::reflect_constant(42));
 static_assert(gen::array(std::vector<int>{1, 2}) == std::meta::reflect_constant_array(std::vector<int>{1, 2}));
 static_assert(gen::text("hi") == std::meta::reflect_constant_string("hi"));
+auto undeduced();
+decltype(auto) undeduced_d();
+int plain_int();
+static_assert(gen::placeholders(^^undeduced, ^^undeduced_d, ^^plain_int) == "PD-");
