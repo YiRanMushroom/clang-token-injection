@@ -228,6 +228,13 @@ class Preprocessor {
   SourceLocation::UIntTy InjectionLocationLimit = 3u << 29; // 1.5 GiB
   /// Whether the limit was reached (and diagnosed).
   bool InjectionLocationsExhausted = false;
+  /// Token sequence literals and injection points, for editors.
+  bool RecordTokenSequences = false;
+  std::vector<SourceRange> TokenSequenceLiterals;
+public:
+  struct TokenSequenceInjection;
+private:
+  std::vector<TokenSequenceInjection> TokenSequenceInjections;
   HeaderSearch      &HeaderInfo;
   ModuleLoader      &TheModuleLoader;
   TextEncoding TE;
@@ -1888,6 +1895,11 @@ public:
     friend class Preprocessor;
     CachedTokensTy::size_type CacheIndex = 0;
     size_t BacktrackDepth = 0;
+    SourceLocation Loc;
+
+  public:
+    /// The location of the marked token.
+    SourceLocation getLocation() const { return Loc; }
   };
 
   /// Marks the parser's current token \p Current, for SpliceTokens().
@@ -2503,6 +2515,34 @@ public:
   /// reinjected.
   void EnterInjectedTokenStream(ArrayRef<Token> Toks, SourceRange Site,
                                 SrcMgr::ExpansionKind Kind);
+
+  /// For editors (recon/spec/behavior.md 18): the token sequence literals of
+  /// a parse and the places their tokens were injected in place. Recorded
+  /// only after setRecordTokenSequences(true) (clangd's full parse).
+  struct TokenSequenceInjection {
+    /// Where the injected tokens are read: the first token they replace.
+    SourceLocation Point;
+    /// The spelling locations of the injected tokens (the tokens of the
+    /// literals they come from).
+    SmallVector<SourceLocation, 4> Spellings;
+  };
+  void setRecordTokenSequences(bool Record) { RecordTokenSequences = Record; }
+  bool isRecordingTokenSequences() const { return RecordTokenSequences; }
+  /// The braces of a token sequence literal ^^{ ... }.
+  void recordTokenSequenceLiteral(SourceRange Braces) {
+    if (RecordTokenSequences)
+      TokenSequenceLiterals.push_back(Braces);
+  }
+  /// Tokens \p Toks are injected in place at \p Point: records the spelling
+  /// locations of those that come from an injection (ExpansionKind::Injection).
+  void recordTokenSequenceInjection(SourceLocation Point,
+                                    ArrayRef<Token> Toks);
+  ArrayRef<SourceRange> getTokenSequenceLiterals() const {
+    return TokenSequenceLiterals;
+  }
+  ArrayRef<TokenSequenceInjection> getTokenSequenceInjections() const {
+    return TokenSequenceInjections;
+  }
 
   /// Spells the synthesized tokens \p Toks consecutively into the scratch
   /// buffer, one call for all of them, and sets their locations, lengths and

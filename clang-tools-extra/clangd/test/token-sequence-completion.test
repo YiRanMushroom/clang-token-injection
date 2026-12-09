@@ -1,0 +1,36 @@
+# Code completion in a token sequence literal (recon/spec/behavior.md 18): names
+# of the place where the last full parse injected the literal's tokens, else of
+# the scope where the literal is written; an interpolation is an expression of
+# that scope.
+#
+# RUN: clangd -compile_args_from=lsp -lit-test < %s | FileCheck %s
+# UNSUPPORTED: system-windows
+{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"processId": 123, "rootPath": "clangd", "capabilities": {}, "trace": "off"}}
+---
+{"jsonrpc": "2.0", "method": "workspace/didChangeConfiguration", "params": {"settings": {"compilationDatabaseChanges": {"/clangd-test/main.cpp": {"workingDirectory": "/clangd-test", "compilationCommand": ["clang", "-std=c++26", "-freflection", "-ftoken-injection", "-c", "main.cpp"]}}}}}
+---
+{"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "test:///main.cpp", "languageId": "cpp", "version": 1, "text": "#include <meta>\nnamespace app { int port = 8080; }\nconsteval std::meta::token_sequence make() { return ^^{ int copy = app::po; }; }\nconsteval std::meta::token_sequence body() { return ^^{ int area() { return heig; } }; }\nstruct T { int height; consteval { std::meta::queue_injection(body()); } };\nstruct S { int width; consteval { std::meta::queue_injection(^^{ int area() { return wid; } }); } };\nconstexpr int max_users = 3;\nconsteval std::meta::token_sequence count() { return ^^{ int k = \\(max_u); }; }\n"}}}
+---
+# No injection recorded: the scope where the literal is written.
+{"jsonrpc": "2.0", "id": 1, "method": "textDocument/completion", "params": {"textDocument": {"uri": "test:///main.cpp"}, "position": {"line": 2, "character": 74}}}
+#      CHECK:  "id": 1,
+#      CHECK:        "label": " port",
+---
+# Injected into T by the block (the literal is in body()): as if in T.
+{"jsonrpc": "2.0", "id": 2, "method": "textDocument/completion", "params": {"textDocument": {"uri": "test:///main.cpp"}, "position": {"line": 3, "character": 80}}}
+#      CHECK:  "id": 2,
+#      CHECK:        "label": " height",
+---
+# Written and injected in S.
+{"jsonrpc": "2.0", "id": 3, "method": "textDocument/completion", "params": {"textDocument": {"uri": "test:///main.cpp"}, "position": {"line": 5, "character": 88}}}
+#      CHECK:  "id": 3,
+#      CHECK:        "label": " width",
+---
+# An interpolation is an expression where the literal is written.
+{"jsonrpc": "2.0", "id": 4, "method": "textDocument/completion", "params": {"textDocument": {"uri": "test:///main.cpp"}, "position": {"line": 7, "character": 72}}}
+#      CHECK:  "id": 4,
+#      CHECK:        "label": " max_users",
+---
+{"jsonrpc": "2.0", "id": 9, "method": "shutdown"}
+---
+{"jsonrpc": "2.0", "method": "exit"}

@@ -116,9 +116,10 @@ void Preprocessor::EnableBacktrackAtCurrentToken(const Token &Current,
 }
 
 Preprocessor::CurrentTokenMark
-Preprocessor::markCurrentToken([[maybe_unused]] const Token &Current) const {
+Preprocessor::markCurrentToken(const Token &Current) const {
   CurrentTokenMark Mark;
   Mark.BacktrackDepth = BacktrackPositions.size();
+  Mark.Loc = Current.getLocation();
   if (isBacktrackEnabled()) {
     assert(CachedLexPos != 0 &&
            isSameStreamToken(CachedTokens[CachedLexPos - 1], Current) &&

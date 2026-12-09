@@ -114,6 +114,7 @@ add_clang_library(clangDaemon STATIC
   SymbolDocumentation.cpp
   SystemIncludeExtractor.cpp
   TidyProvider.cpp
+  TokenSequenceCompletion.cpp
   TUScheduler.cpp
   URI.cpp
   XRefs.cpp
