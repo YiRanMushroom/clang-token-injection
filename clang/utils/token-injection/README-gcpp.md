@@ -69,7 +69,8 @@ directory is on the PATH, or with `-DCMAKE_PREFIX_PATH=<package>` (or
   native builds. When it is set, the native builds are made by a sub-build of the same project
   for that target (`<build>/gcpp/host-<target>`: the same compiler with
   `CMAKE_CXX_COMPILER_TARGET`, `GCPP_NATIVE_ONLY=ON`; more CMake arguments for it in the list
-  `GCPP_NATIVE_CMAKE_ARGS`), which the main build builds first.
+  `GCPP_NATIVE_CMAKE_ARGS`), which the main build builds first. With Ninja the main build
+  runs the sub-build only when a file it depends on changed (a source, a header, a CMake file).
 
 Every target that uses gcpp gets a native build, the target `<t>.gcpp-native` (a shared library;
 an INTERFACE library for an INTERFACE target), made at the end of the configuration. It has the
