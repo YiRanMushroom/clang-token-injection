@@ -363,6 +363,9 @@ public:
   /// Reads one attribute from the current stream position, advancing Idx.
   Attr *readAttr();
 
+  /// Reads the data of a preferred_name attribute (after its length).
+  Attr *readPreferredNameAttr(const AttributeCommonInfo &Info);
+
   /// Reads attributes from the current stream position, advancing Idx.
   void readAttributes(AttrVec &Attrs);
 

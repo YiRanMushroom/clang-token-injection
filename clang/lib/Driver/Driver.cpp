@@ -1562,6 +1562,10 @@ namespace {
 struct GcppMapEntry {
   std::string Name, Base, Path;
   bool Native = false, Impl = false;
+  /// <m>@none.for-native: what a unit of which no version is needed in the
+  /// native build provides (CMake requires a module of each unit of a
+  /// CXX_MODULES file set).
+  bool None = false;
 };
 
 GcppMapEntry makeGcppMapEntry(StringRef Name, StringRef Path) {
@@ -1573,6 +1577,7 @@ GcppMapEntry makeGcppMapEntry(StringRef Name, StringRef Path) {
   StringRef Suffix = At == StringRef::npos ? "" : Name.substr(At + 1);
   E.Native = Suffix.starts_with("native");
   E.Impl = Name.ends_with(".impl");
+  E.None = Suffix.starts_with("none.");
   if (E.Impl && At == StringRef::npos)
     E.Base = Name.drop_back(5).str();
   return E;
@@ -1691,6 +1696,19 @@ static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
     (Provided && Provided->contains(E.Name) ? Provides : Requires)
         .push_back(&E);
 
+  if (Twin && Provided && !Provides.empty() &&
+      llvm::all_of(Provides, [](const GcppMapEntry *E) { return E->None; })) {
+    // The module file CMake expects: empty, nothing imports it. Written by
+    // each compile, so that it is not older than the object.
+    for (const GcppMapEntry *E : Provides) {
+      SmallString<256> Path = OnDisk(E->Path);
+      llvm::sys::fs::create_directories(llvm::sys::path::parent_path(Path));
+      int FD;
+      if (!llvm::sys::fs::openFileForWrite(Path, FD))
+        llvm::sys::Process::SafelyCloseFileDescriptor(FD);
+    }
+    Provides.clear();
+  }
   if (Provides.empty()) {
     if (Twin && Provided) {
       // No version of this unit is needed natively: compile it empty.

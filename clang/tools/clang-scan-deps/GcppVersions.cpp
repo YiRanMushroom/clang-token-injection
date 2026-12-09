@@ -26,6 +26,12 @@
 // only: CMake takes a unit that provides a module for an interface (it must
 // be in a CXX_MODULES file set), so the build system is not told.
 //
+// The other way round, CMake requires each unit of a CXX_MODULES file set to
+// provide a module. In the native build, an interface unit of which no
+// version is needed (a target-only module of a library) provides
+// <module>@none.for-native, which nothing imports: the driver compiles the
+// unit empty and writes an empty file for it.
+//
 //===----------------------------------------------------------------------===//
 
 #include "GcppVersions.h"
@@ -502,6 +508,18 @@ bool gcpp::rewriteRuleForVersions(DependencyScanningTool &Tool,
                        : (I.Native ? NativeVersion : TargetVersion);
       Required.insert(I.Name + suffix(IV, F).str());
     }
+  }
+  if (F == ForNative && Rule.VersionProvides.empty() &&
+      (Own.K == Unit::Interface || Own.K == Unit::Partition)) {
+    P1689ModuleInfo P;
+    P.ModuleName = Own.Module + "@none.for-native";
+    SmallString<256> Path(*BMIDir);
+    llvm::sys::path::append(Path, pathName(P.ModuleName) + ".pcm");
+    P.CompiledModulePath = std::string(Path);
+    P.SourcePath = Own.Source;
+    P.IsStdCXXModuleInterface = Own.K == Unit::Interface;
+    ProvidedNames.push_back(P.ModuleName);
+    Rule.VersionProvides.push_back(std::move(P));
   }
   for (const auto &R : Required) {
     P1689ModuleInfo M;

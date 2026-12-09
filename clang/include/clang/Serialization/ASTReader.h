@@ -1254,6 +1254,29 @@ private:
   /// of redeclarations.
   SmallVector<std::pair<Decl *, uint64_t>, 16> PendingDeclChains;
 
+public:
+  /// A preferred_name attribute of a declaration being read, read once the
+  /// declaration chains are merged. Read with the declaration, its typedef
+  /// would load the specialization it names while the template is not yet
+  /// merged with its redeclarations in other AST files (a PCH and a module),
+  /// which leaves two unmerged specializations
+  /// (https://github.com/llvm/llvm-project/issues/56490).
+  struct PendingPreferredNameAttr {
+    PendingPreferredNameAttr(ModuleFile *F, const AttributeCommonInfo &Info,
+                             SmallVector<uint64_t, 8> Data)
+        : F(F), Info(Info), Data(std::move(Data)) {}
+    Decl *D = nullptr;
+    ModuleFile *F;
+    AttributeCommonInfo Info;
+    SmallVector<uint64_t, 8> Data;
+  };
+  SmallVector<PendingPreferredNameAttr, 4> PendingPreferredNameAttrs;
+  /// Whether the attributes being read are a declaration's own (VisitDecl),
+  /// whose preferred_name is deferred.
+  bool DeferPreferredNameAttrs = false;
+
+private:
+
   /// The list of canonical declarations whose redeclaration chains
   /// need to be marked as incomplete once we're done deserializing things.
   SmallVector<Decl *, 16> PendingIncompleteDeclChains;

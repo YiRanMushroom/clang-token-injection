@@ -4,7 +4,7 @@
 # ordinary shared library mathc. units has both versions too, and the program
 # links both: main.cpp imports its target version, side.cpp its native version.
 # rec's native version uses geo's (native import), which the library geo
-# gives to app's native build.
+# gives to app's native build. tally is a plain module of geo (target only).
 #
 #   cmake -G Ninja -DCMAKE_CXX_COMPILER=<package>/bin/clang++ -S . -B build
 #   cmake --build build && ./build/app
@@ -25,7 +25,7 @@ target_native_compile_definitions(native_cfg INTERFACE GEO_UNIT=1)
 target_native_link_libraries(native_cfg INTERFACE mathc)
 
 add_library(geo STATIC)
-target_sources(geo PUBLIC FILE_SET CXX_MODULES FILES geo.cppm)
+target_sources(geo PUBLIC FILE_SET CXX_MODULES FILES geo.cppm tally.cppm)
 target_sources(geo PRIVATE geo_impl.cpp)
 target_link_libraries(geo PUBLIC gcpp::gcpp native_cfg)
 
