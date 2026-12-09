@@ -14,6 +14,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "SemaMetaImpl.h"
+#include "clang/AST/ASTLambda.h"
 #include "clang/AST/Expr.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Sema/Sema.h"
@@ -36,8 +37,19 @@ MetaSemaImpl::findInstantiationPattern(SourceLocation Loc,
 }
 
 void MetaSemaImpl::deduceReturnType(SourceLocation Loc, FunctionDecl *FD) {
-  if (FD->getReturnType()->isUndeducedType())
-    S.DeduceReturnType(FD, Loc, /*Diagnose=*/false);
+  if (!FD->getReturnType()->isUndeducedType())
+    return;
+  // A function being defined (the evaluation is in its body) is deduced at
+  // its first return, not here (recon/spec/behavior.md 3.3a).
+  const FunctionDecl *Callee = FD;
+  if (isLambdaConversionOperator(FD))
+    Callee = cast<CXXMethodDecl>(FD)->getParent()->getLambdaCallOperator();
+  for (DeclContext *DC = S.CurContext; DC; DC = DC->getParent())
+    if (const auto *Enclosing = dyn_cast<FunctionDecl>(DC))
+      if (Enclosing->getCanonicalDecl() == Callee->getCanonicalDecl() ||
+          Enclosing->getCanonicalDecl() == FD->getCanonicalDecl())
+        return;
+  S.DeduceReturnType(FD, Loc, /*Diagnose=*/false);
 }
 
 void MetaSemaImpl::ensureInstantiationOfExceptionSpec(SourceLocation Loc,

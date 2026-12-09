@@ -464,13 +464,22 @@ bool meta::declarationHasType(MetaContext &Ctx, const ValueDecl *VD) {
     return false;
   // A placeholder return type is deduced from the definition, instantiated if
   // needed, as a use of the function would ([dcl.spec.auto.general]/12; the
-  // GCC fork does the same, type_of3). Without a definition the declaration
-  // has no type.
+  // GCC fork does the same, type_of3). Not deduced yet (no definition, or
+  // inside it before its first return), the type is the declared one, with
+  // its placeholder (recon/spec/behavior.md 3.3a); so for a variable in its
+  // own initializer.
   if (const auto *FD = dyn_cast<FunctionDecl>(VD);
       FD && FD->getReturnType()->isUndeducedType())
     if (MetaSema *Sema = Ctx.getMetaSema())
       Sema->deduceReturnType(Ctx.getLoc(), const_cast<FunctionDecl *>(FD));
-  return !VD->getType()->isUndeducedType();
+  return true;
+}
+
+const DeducedType *meta::getPlaceholderType(QualType T) {
+  if (T.isNull())
+    return nullptr;
+  const auto *DT = dyn_cast<DeducedType>(T.getCanonicalType().getTypePtr());
+  return DT && !DT->isDeduced() ? DT : nullptr;
 }
 
 // Adapted from clang-p2996 isReflectableDecl (no entity proxies:
