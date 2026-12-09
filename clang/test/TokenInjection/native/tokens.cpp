@@ -80,6 +80,13 @@ export namespace gen {
   return display_string_of(entity_of(t));
 }
 // error_at on a token reports at that token in the program.
+// A reflection among tokenize's pieces is one token, the one \(r) inserts
+// (1.3); the strings around it are lexed on their own.
+@impl token_sequence call_of(info r) { return tokenize("f(", r, ") + 1"); }
+@impl bool call_entity(info r) {
+  token_sequence s = tokenize("f(", r, ") + 1");
+  return s.size() == 6 && is_entity_token(s[2]) && entity_of(s[2]) == r;
+}
 @impl int check_fields(token_sequence fields) {
   for (auto f : split_commas(fields))
     if (source_text_of(f) == "bad")
@@ -144,6 +151,8 @@ namespace gen {
 @nc consteval std::meta::token_sequence built();
 @nc consteval std::string entity(std::meta::token_sequence);
 @nc consteval int check_fields(std::meta::token_sequence);
+@nc consteval std::meta::token_sequence call_of(std::meta::info);
+@nc consteval bool call_entity(std::meta::info);
 @nc consteval std::string keep(std::meta::token_sequence);
 @nc consteval std::string gtl_helpers(std::meta::token_sequence);
 @nc consteval int cursor_error(std::meta::token_sequence);
@@ -162,6 +171,10 @@ static_assert(gen::built() == ^^{ int v = 4; "text" });
 struct Row {};
 static_assert(gen::entity(^^{ \(^^Row) }) == "Row");
 static_assert(gen::entity(^^{ Row }) == "not an entity");
+constexpr int n = 0;
+static_assert(gen::call_of(^^n) == ^^{ f(\(^^n)) + 1 });
+static_assert(gen::call_of(^^Row) != ^^{ f(Row) + 1 });
+static_assert(gen::call_entity(^^Row));
 
 constexpr int checked = gen::check_fields(^^{ x, bad, y }); // expected-error {{no field named bad}}
 
