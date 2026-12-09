@@ -59,6 +59,14 @@ public:
   /// TokenInjectionSema::nativeTypeNamed.
   QualType typeNamed(StringRef Name);
 
+  /// The declarations of <meta> that the native calls of functions declared
+  /// here use, in a translation unit that declares a native_consteval
+  /// function (none otherwise): the functions of std::meta, which the native
+  /// code's queries may call (native_query.h). A named module's file keeps
+  /// them (also a reduced BMI, where nothing exported names them), so that an
+  /// importer that does not include <meta> can make the calls.
+  void libraryDecls(SmallVectorImpl<const NamedDecl *> &Decls);
+
   /// -fnative-calls=none or isolated: at the end of the translation unit, the
   /// note that calls are not run, at the first one, if there was one.
   void diagnoseNotRun();
@@ -97,6 +105,9 @@ public:
   ///@}
 
 private:
+  /// A native_consteval function (not an implementation) was declared here.
+  bool DeclaresNativeCalls = false;
+
   SourceLocation NotRunLoc;
   bool UsedNative = false;
   /// The copies loaded (NativeBuildCache::loadCopy), in the order of

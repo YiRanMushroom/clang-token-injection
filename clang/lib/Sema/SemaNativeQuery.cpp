@@ -38,6 +38,7 @@
 #include "clang/Sema/MandatedEvaluation.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaNative.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/SemaProxy.h"
 #include "llvm/ADT/FoldingSet.h"
 #include "llvm/ADT/StringExtras.h"
@@ -358,7 +359,8 @@ int SemaNative::answerQuery(StringRef In, std::string &Out) {
   }
   ASTContext &C = S.Context;
   SourceLocation Loc = Frames.back().Loc;
-  NamespaceDecl *Meta = S.lookupStdMetaNamespace();
+  // Also where <meta> is not visible: a macro call needs no <meta>.
+  NamespaceDecl *Meta = S.TokenInjection().literalMetaNamespace();
   if (!Meta) {
     Out = failure("std::meta::native: <meta> is not included where the "
                   "native function is called");
