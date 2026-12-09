@@ -1123,7 +1123,7 @@ void SemaNative::diagnoseNotRun() {
 }
 
 bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
-                      SourceLocation Loc) {
+                      SourceLocation Loc, InjectionSource Source) {
   // -fnative-calls=: "none" runs no call, nor does "isolated" without the
   // helper (clang-native-helper next to this program) when that is optional
   // (clangd's default). The evaluation fails (note_ti_native_call_failed, by
@@ -1302,6 +1302,7 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
   // of the arguments were made while they were sent.
   beginCallFrame();
   Frames.back().Loc = Loc;
+  Frames.back().Source = Source;
   LastWhere = APValue();
   llvm::scope_exit EndFrame([&] { endCallFrame(); });
   for (;;) {

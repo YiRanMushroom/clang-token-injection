@@ -190,6 +190,10 @@ consteval access_kind current_access() {
 }
 
 /// The tokens 'public:', 'protected:' or 'private:'.
+// A template, so that in native code std::meta::native::access_specifier
+// (found along with this one by argument-dependent lookup on the
+// enumeration) is chosen (4.4).
+template <class = void>
 consteval token_sequence access_specifier(access_kind __k) {
   switch (__k) {
   case access_kind::public_:

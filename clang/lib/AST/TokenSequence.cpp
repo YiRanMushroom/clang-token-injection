@@ -49,8 +49,20 @@ const TokenSequence *TokenSequence::createEmpty(const ASTContext &C) {
   return new (C) TokenSequence(nullptr, 0);
 }
 
+bool TokenSequence::followsDirectly(const ASTContext &C, const Token &A,
+                                    const Token &B) {
+  if (A.isAnnotation() || B.isAnnotation() || A.getLocation().isInvalid() ||
+      B.getLocation().isInvalid())
+    return false;
+  const SourceManager &SM = C.getSourceManager();
+  auto [FA, OA] = SM.getDecomposedLoc(SM.getSpellingLoc(A.getLocation()));
+  auto [FB, OB] = SM.getDecomposedLoc(SM.getSpellingLoc(B.getLocation()));
+  return FA == FB && OA + A.getLength() == OB;
+}
+
 const TokenSequence *TokenSequence::create(const ASTContext &C,
-                                           ArrayRef<Token> Toks) {
+                                           ArrayRef<Token> Toks,
+                                           bool MarkJoints) {
   if (Toks.empty())
     return createEmpty(C);
   // A literal token of a macro read from a precompiled preamble or module
@@ -72,8 +84,12 @@ const TokenSequence *TokenSequence::create(const ASTContext &C,
   }
   if (!Fixed.empty())
     Toks = Fixed;
-  return new (C)
-      TokenSequence(makeBuffer(C, Toks, {}, Toks.size()), Toks.size());
+  Buffer *B = makeBuffer(C, Toks, {}, Toks.size());
+  if (MarkJoints)
+    for (unsigned I = 0, N = Toks.size(); I + 1 < N; ++I)
+      B->Data[I].setFlagValue(Token::JointWithNext,
+                              followsDirectly(C, B->Data[I], B->Data[I + 1]));
+  return new (C) TokenSequence(B, Toks.size());
 }
 
 // The append-in-place buffer with prefix views is adapted (design only; the
@@ -95,11 +111,15 @@ const TokenSequence *TokenSequence::concat(const ASTContext &C,
     // prefix, so it does not overlap what is written.
     ArrayRef<Token> R = RHS->tokens();
     std::copy(R.begin(), R.end(), B->Data + B->Used);
+    // The last token of LHS has no next token in LHS: not joint there either.
+    B->Data[LHS->Size - 1].clearFlag(Token::JointWithNext);
     B->Used = N;
     return new (C) TokenSequence(B, N);
   }
-  return new (C) TokenSequence(
-      makeBuffer(C, LHS->tokens(), RHS->tokens(), std::max(2 * N, 16u)), N);
+  Buffer *NewB =
+      makeBuffer(C, LHS->tokens(), RHS->tokens(), std::max(2 * N, 16u));
+  NewB->Data[LHS->Size - 1].clearFlag(Token::JointWithNext);
+  return new (C) TokenSequence(NewB, N);
 }
 
 /// The digraph spelling of the punctuator kind \p K, or null if it has none.

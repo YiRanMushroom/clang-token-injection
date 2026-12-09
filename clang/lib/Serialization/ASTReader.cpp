@@ -10953,7 +10953,8 @@ void ASTReader::finishPendingActions() {
          !PendingDeducedVarTypes.empty() || !PendingDeclChains.empty() ||
          !PendingMacroIDs.empty() || !PendingDeclContextInfos.empty() ||
          !PendingUpdateRecords.empty() ||
-         !PendingObjCExtensionIvarRedeclarations.empty()) {
+         !PendingObjCExtensionIvarRedeclarations.empty() ||
+         !PendingPreferredNameAttrs.empty()) {
     // If any identifiers with corresponding top-level declarations have
     // been loaded, load those declarations now.
     using TopLevelDeclsMap =
@@ -11053,6 +11054,16 @@ void ASTReader::finishPendingActions() {
       auto Update = PendingUpdateRecords.pop_back_val();
       ReadingKindTracker ReadingKind(Read_Decl, *this);
       loadDeclUpdateRecords(Update);
+    }
+
+    // The preferred_name attributes of the declarations read, now that their
+    // chains are merged.
+    while (!PendingPreferredNameAttrs.empty()) {
+      PendingPreferredNameAttr P = PendingPreferredNameAttrs.pop_back_val();
+      ASTRecordReader R(*this, *P.F);
+      R.setRecord(P.Data);
+      Attr *A = R.readPreferredNameAttr(P.Info);
+      P.D->addAttr(A);
     }
 
     while (!PendingObjCExtensionIvarRedeclarations.empty()) {

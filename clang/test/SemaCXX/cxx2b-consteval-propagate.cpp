@@ -288,10 +288,8 @@ ImmediateEscalating c4(NonConst);
 
 struct NonEscalating {
     int y;
-    int x = f(this->y); // expected-error {{call to consteval function 'UserDefinedConstructors::f' is not a constant expression}} \
-                        // expected-note  {{declared here}} \
-                        // expected-note  {{use of 'this' pointer is only allowed within the evaluation of a call to a 'constexpr' member function}}
-    constexpr NonEscalating(int yy) : y(yy) {} // expected-note {{in the default initializer of 'x'}}
+    int x = f(this->y);
+    constexpr NonEscalating(int yy) : y(yy) {} // gcpp (spec 6a): a constexpr function escalates: immediate
 };
 NonEscalating s = {1};
 
@@ -350,19 +348,20 @@ struct S {
 
 namespace GH66324 {
 
-consteval int allocate();  // expected-note  2{{declared here}}
+consteval int allocate();  // expected-note  {{declared here}}
 
+// gcpp (spec 6a): a constexpr function escalates: the constructor of the class
+// template is immediate-escalating as written too, so allocate() is diagnosed
+// only where vector<void> is constructed.
 struct _Vector_base {
-  int b =  allocate(); // expected-note 2{{undefined function 'allocate' cannot be used in a constant expression}} \
-  // expected-error {{call to consteval function 'GH66324::allocate' is not a constant expression}} \
-  // expected-note  {{declared here}}
+  int b =  allocate(); // expected-note {{undefined function 'allocate' cannot be used in a constant expression}}
 };
 
 template <typename>
 struct vector : _Vector_base {
   constexpr vector()
   // expected-note@-1 {{'vector' is an immediate constructor because its body contains a call to a consteval function 'allocate' and that call is not a constant expression}}
-  : _Vector_base{} {} // expected-note {{in the default initializer of 'b'}}
+  : _Vector_base{} {}
 };
 
 vector<void> v{};

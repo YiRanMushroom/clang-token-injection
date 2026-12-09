@@ -5467,7 +5467,20 @@ void ASTRecordWriter::AddAttr(const Attr *A) {
   Record.push_back(A->getAttributeSpellingListIndexRaw());
   Record.push_back(A->isRegularKeywordAttribute());
 
+  // A preferred_name attribute names a typedef of a specialization of the
+  // template it is on. Its data is preceded by its length, so that a reader
+  // can read it once the declaration is merged (ASTReader::
+  // PendingPreferredNameAttrs).
+  size_t LengthIndex = 0;
+  if (isa<PreferredNameAttr>(A)) {
+    LengthIndex = Record.size();
+    Record.push_back(0);
+  }
+
 #include "clang/Serialization/AttrPCHWrite.inc"
+
+  if (isa<PreferredNameAttr>(A))
+    Record[LengthIndex] = Record.size() - LengthIndex - 1;
 }
 
 /// Emit the list of attributes to the specified record.

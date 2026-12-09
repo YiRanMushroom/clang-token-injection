@@ -412,6 +412,7 @@ inline bool GetPtrExceptionValue(InterpState &S) {
 }
 
 bool DestroyException(InterpState &S, CodePtr OpPC);
+bool LeaveHandler(InterpState &S, CodePtr OpPC);
 
 //===----------------------------------------------------------------------===//
 // Add, Sub, Mul

@@ -887,6 +887,9 @@ void ASTDeclWriter::VisitFunctionDecl(FunctionDecl *D) {
   FunctionDeclBits.addBit(D->usesSEHTry());
   FunctionDeclBits.addBit(D->isDestroyingOperatorDelete());
   FunctionDeclBits.addBit(D->isTypeAwareOperatorNewOrDelete());
+  // Whether an immediate-escalating function escalated: an importer needs it
+  // to treat the function as immediate (recon/spec/behavior.md 6a).
+  FunctionDeclBits.addBit(D->BodyContainsImmediateEscalatingExpressions());
   Record.push_back(FunctionDeclBits);
 
   Record.AddSourceLocation(D->getEndLoc());
@@ -2521,13 +2524,15 @@ getFunctionDeclAbbrev(serialization::DeclCode Code) {
   Abv->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Fixed, 11)); // IDNS
   Abv->Add(BitCodeAbbrevOp(
       BitCodeAbbrevOp::Fixed,
-      28)); // Packed Function Bits: StorageClass, Inline, InlineSpecified,
+      30)); // Packed Function Bits: StorageClass, Inline, InlineSpecified,
             // VirtualAsWritten, Pure, HasInheritedProto, HasWrittenProto,
             // Deleted, Trivial, TrivialForCall, Defaulted, ExplicitlyDefaulted,
             // IsIneligibleOrNotSelected, ImplicitReturnZero, Constexpr,
             // UsesSEHTry, SkippedBody, MultiVersion, LateParsed,
             // FriendConstraintRefersToEnclosingTemplate, Linkage,
-            // ShouldSkipCheckingODR
+            // ShouldSkipCheckingODR, InstantiatedFromMemberTemplate,
+            // DestroyingOperatorDelete, TypeAwareOperatorNewOrDelete,
+            // BodyContainsImmediateEscalatingExpression
   Abv->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::VBR, 6));    // LocEnd
   Abv->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Fixed, 32)); // ODRHash
   // This Array slurps the rest of the record. Fortunately we want to encode

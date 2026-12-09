@@ -92,9 +92,16 @@ consteval const _CharT *__symbol_of(operators __op) {
   return __operator_symbols<_CharT>::__s[__i];
 }
 
-consteval string_view symbol_of(operators __op) {
+// A template, so that in native code std::meta::native::symbol_of (found
+// along with this one by argument-dependent lookup on the enumeration) is
+// chosen (4.4).
+template <class = void> consteval string_view symbol_of(operators __op) {
   return string_view(__symbol_of<char>(__op));
 }
+// A template, so that in native code std::meta::native::u8symbol_of (found
+// along with this one by argument-dependent lookup on the enumeration) is
+// chosen (4.4).
+template <class = void>
 consteval u8string_view u8symbol_of(operators __op) {
   return u8string_view(__symbol_of<char8_t>(__op));
 }

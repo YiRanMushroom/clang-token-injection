@@ -472,17 +472,18 @@ std::optional<bool> Context::evaluateWithSubstitution(
     return std::nullopt;
   }
 
-  assert(Stk.empty());
+  // An evaluation may be running: a definition instantiated while a constant
+  // expression is evaluated (std::meta::substitute, a native query) checks
+  // the enable_if and diagnose_if conditions of the calls in it. So the stack
+  // is restored to what that evaluation left, not emptied.
+  size_t StackSizeBefore = Stk.size();
   Compiler<EvalEmitter> C(*this, *P, Settings, Stk, FrameAlloc);
   std::optional<bool> Result =
       C.interpretWithSubstitutions(Callee, Args, This, Condition);
 
-  // This is somewhat of a special case here. We don't allow
-  // evaluateWithSubstitution to recurse (see the Stk.empty() assertion above),
-  // BUT we allow the args to fail evaluation, which means they can leave some
-  // garbage on the stack. So we always clear() here, not only if the evaluation
-  // failed.
-  Stk.clear();
+  // The args may fail evaluation, which means they can leave some garbage on
+  // the stack. So we always clear it here, not only if the evaluation failed.
+  Stk.clearTo(StackSizeBefore);
   if (!Result) {
     C.cleanup();
     return std::nullopt;

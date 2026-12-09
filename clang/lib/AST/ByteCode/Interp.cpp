@@ -1731,24 +1731,30 @@ static bool RunDestructors(InterpState &S, CodePtr OpPC, const Block *B) {
   return runRecordDestructor(S, OpPC, Pointer(const_cast<Block *>(B)), Desc);
 }
 
+static bool destroyExceptionObject(InterpState &S, CodePtr OpPC,
+                                   ThrowValue &TV);
+
 bool DestroyException(InterpState &S, CodePtr OpPC) {
-  // Emitted at the end of a handler, possibly more than once on a path; the
-  // exception it handles is caught. One that is not is an exception whose
-  // unwinding called this code (made current again below).
+  // Emitted where a handler ends normally; the exception it handles is caught.
+  // Where an exception leaves the handler, the one in flight is not caught,
+  // and LeaveHandler does the work.
   if (!S.ThrownValue || !S.ThrownValue->Caught)
     return true;
 
-  if (S.ThrownValue->B->isInitialized()) {
-    if (!RunDestructors(S, OpPC, S.ThrownValue->B))
-      return false;
-    S.ThrownValue->B->invokeDtor();
+  if (S.ThrownValue->Holders > 1) {
+    --S.ThrownValue->Holders;
+    return true;
   }
+  if (!destroyExceptionObject(S, OpPC, *S.ThrownValue))
+    return false;
 
   // Handled during the unwinding of another exception: that one continues.
-  if (S.ThrownValue->Unwinding) {
-    std::unique_ptr<ThrowValue> Outer = std::move(S.ThrownValue->Unwinding);
-    S.ThrownValue = std::move(Outer);
-  }
+  // Otherwise the exception being handled before this one was thrown is the
+  // current one again.
+  std::unique_ptr<ThrowValue> Outer = S.ThrownValue->Unwinding
+                                          ? std::move(S.ThrownValue->Unwinding)
+                                          : std::move(S.ThrownValue->Handled);
+  S.ThrownValue = std::move(Outer);
   return true;
 }
 
@@ -2426,6 +2432,7 @@ static bool catchException(InterpState &S, CodePtr OpPC) {
     // entry.
     S.PC = CurrFunction->getCodeBegin() + CatchEntry->Target;
     S.ThrownValue->Caught = true;
+    ++S.ThrownValue->Holders;
     return true;
   }
 
@@ -2434,6 +2441,7 @@ static bool catchException(InterpState &S, CodePtr OpPC) {
 
   S.ThrownValue->CastOffset = BaseOffset;
   S.ThrownValue->Caught = true;
+  ++S.ThrownValue->Holders;
   // Jump to the catch handler in this function.
   S.PC = CurrFunction->getCodeBegin() + CatchEntry->Target;
 
@@ -2448,19 +2456,54 @@ bool Throw(InterpState &S, CodePtr OpPC) {
   return catchException(S, OpPC);
 }
 
+/// The start of `throw;`: the exception being handled is thrown again. The
+/// handlers it leaves are left (LeaveHandler, still holding it), then Throw.
 bool ReThrow(InterpState &S, CodePtr OpPC) {
   assert(S.getContext().ExceptionsEnabled);
 
-  if (!S.ThrownValue || !S.ThrownValue->B->isInitialized()) {
+  if (!S.ThrownValue || !S.ThrownValue->Caught ||
+      !S.ThrownValue->B->isInitialized()) {
     S.FFDiag(S.Current->getSource(OpPC),
              diag::note_constexpr_no_active_exception);
     return false;
   }
 
-  assert(S.ThrownValue);
   S.ThrownValue->Caught = false;
   S.ThrownValue->CastOffset = 0;
-  return catchException(S, OpPC);
+  return true;
+}
+
+/// Destroys the object of \p TV, an exception no handler holds any more.
+static bool destroyExceptionObject(InterpState &S, CodePtr OpPC,
+                                   ThrowValue &TV) {
+  if (!TV.B->isInitialized())
+    return true;
+  if (!RunDestructors(S, OpPC, TV.B))
+    return false;
+  TV.B->invokeDtor();
+  return true;
+}
+
+/// The exception in flight leaves a catch handler. The handler holds the
+/// exception it rethrew, if that is the one in flight, else the innermost
+/// exception being handled when the one in flight was thrown; that one is
+/// destroyed when no handler holds it any more.
+bool LeaveHandler(InterpState &S, CodePtr OpPC) {
+  ThrowValue *X = S.ThrownValue.get();
+  assert(X && !X->Caught);
+  if (X->Holders) {
+    --X->Holders;
+    return true;
+  }
+  ThrowValue *H = X->Handled.get();
+  assert(H && H->Holders);
+  if (!H || --H->Holders)
+    return true;
+  if (!destroyExceptionObject(S, OpPC, *H))
+    return false;
+  std::unique_ptr<ThrowValue> Outer = std::move(H->Handled);
+  X->Handled = std::move(Outer);
+  return true;
 }
 
 bool SaveException(InterpState &S, CodePtr OpPC, const Type *Ty,
@@ -2472,12 +2515,12 @@ bool SaveException(InterpState &S, CodePtr OpPC, const Type *Ty,
   assert(Ptr.block()->getEvalID() == S.EvalID);
   assert(Ptr.block()->isInitialized());
 
-  // If we already have a thrown exception, it must be caught already,
-  // in which case we simply override it below, or propagating through another
-  // frame: then this code runs in a call made while that frame unwinds (a
-  // destructor), and the new exception is set on top of it.
-  // Otherwise, we need to diagnose.
-  std::unique_ptr<ThrowValue> Unwinding;
+  // If we already have a thrown exception, it is being handled: it stays
+  // alive under the new one (Handled) until its handlers are left. Or it is
+  // propagating through another frame: then this code runs in a call made
+  // while that frame unwinds (a destructor), and the new exception is set on
+  // top of it. Otherwise, we need to diagnose.
+  std::unique_ptr<ThrowValue> Unwinding, Handled;
   if (S.ThrownValue && !S.ThrownValue->Caught) {
     if (!S.ThrownValue->Active || S.ThrownValue->Frame == S.Current) {
       S.FFDiag(S.Current->getSource(OpPC),
@@ -2486,6 +2529,8 @@ bool SaveException(InterpState &S, CodePtr OpPC, const Type *Ty,
       return false;
     }
     Unwinding = std::move(S.ThrownValue);
+  } else if (S.ThrownValue) {
+    Handled = std::move(S.ThrownValue);
   }
 
   SourceLocation Loc = S.Current->getLocation(OpPC);
@@ -2493,6 +2538,7 @@ bool SaveException(InterpState &S, CodePtr OpPC, const Type *Ty,
       Ty, Loc, const_cast<Block *>(Ptr.block()), T);
   S.ThrownValue->Frame = S.Current;
   S.ThrownValue->Unwinding = std::move(Unwinding);
+  S.ThrownValue->Handled = std::move(Handled);
   if (S.diagnosing())
     S.captureCallStack(S.ThrownValue->CallStack);
   return true;

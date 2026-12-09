@@ -3413,7 +3413,12 @@ bool FunctionDecl::isImmediateEscalating() const {
   if (TK != TK_NonTemplate && TK != TK_DependentNonTemplate &&
       isConstexprSpecified())
     return true;
-  return false;
+  // gcpp (recon/spec/behavior.md 6a): also every other function the user
+  // declared constexpr; one whose body needs it is an immediate function.
+  // Not the functions the compiler declares (a lambda's conversion to a
+  // function pointer): those of a consteval lambda give a pointer that must
+  // not reach run time.
+  return isConstexprSpecified() && !isImplicit();
 }
 
 bool FunctionDecl::isImmediateFunction() const {

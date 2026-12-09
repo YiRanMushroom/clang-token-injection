@@ -37,7 +37,7 @@ ok3 (info i)
 constexpr info
 bad1 ()
 {
-  return ^^int; // expected-error {{consteval-only value outside an immediate function context}}
+  return ^^int; // gcpp (spec 6a): a constexpr function escalates: bad1 is immediate
 }
 
 info

@@ -623,7 +623,13 @@ void ASTDeclReader::VisitDecl(Decl *D) {
 
   if (HasAttrs) {
     AttrVec Attrs;
+    size_t Deferred = Reader.PendingPreferredNameAttrs.size();
+    bool WasDeferring = Reader.DeferPreferredNameAttrs;
+    Reader.DeferPreferredNameAttrs = true;
     Record.readAttributes(Attrs);
+    Reader.DeferPreferredNameAttrs = WasDeferring;
+    for (size_t I = Deferred; I != Reader.PendingPreferredNameAttrs.size(); ++I)
+      Reader.PendingPreferredNameAttrs[I].D = D;
     // Avoid calling setAttrs() directly because it uses Decl::getASTContext()
     // internally which is unsafe during derialization.
     D->setAttrsImpl(Attrs, Reader.getContext());
@@ -1080,6 +1086,8 @@ void ASTDeclReader::VisitFunctionDecl(FunctionDecl *FD) {
   FD->setUsesSEHTry(FunctionDeclBits.getNextBit());
   FD->setIsDestroyingOperatorDelete(FunctionDeclBits.getNextBit());
   FD->setIsTypeAwareOperatorNewOrDelete(FunctionDeclBits.getNextBit());
+  FD->setBodyContainsImmediateEscalatingExpressions(
+      FunctionDeclBits.getNextBit());
 
   FD->EndRangeLoc = readSourceLocation();
   if (FD->isExplicitlyDefaulted())
@@ -3313,9 +3321,34 @@ Attr *ASTRecordReader::readAttr() {
                            {AttributeCommonInfo::Syntax(Syntax), SpellingIndex,
                             IsAlignas, IsRegularKeywordAttribute});
 
+  if (Kind == attr::PreferredName) {
+    unsigned Length = Record.readInt();
+    if (Reader->DeferPreferredNameAttrs) {
+      SmallVector<uint64_t, 8> Data;
+      for (unsigned I = 0; I != Length; ++I)
+        Data.push_back(Record.readInt());
+      Reader->PendingPreferredNameAttrs.emplace_back(F, Info, std::move(Data));
+      return nullptr;
+    }
+  }
+
 #include "clang/Serialization/AttrPCHRead.inc"
 
   assert(New && "Unable to decode attribute?");
+  return New;
+}
+
+/// Reads a preferred_name attribute deferred by readAttr.
+Attr *ASTRecordReader::readPreferredNameAttr(const AttributeCommonInfo &Info) {
+  bool IsInherited = readInt();
+  bool IsImplicit = readInt();
+  bool IsPackExpansion = readInt();
+  TypeSourceInfo *TypedefType = readTypeSourceInfo();
+  auto *New = new (getContext())
+      PreferredNameAttr(getContext(), Info, TypedefType);
+  New->setInherited(IsInherited);
+  New->setImplicit(IsImplicit);
+  New->setPackExpansion(IsPackExpansion);
   return New;
 }
 
