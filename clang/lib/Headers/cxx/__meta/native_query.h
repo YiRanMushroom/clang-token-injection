@@ -352,6 +352,21 @@ consteval int __token_bracket_step(token __t) {
   }
 }
 
+/// The characters by which gtl matches the punctuator token __t (17.1): its
+/// primary spelling, so a digraph as the punctuator it is (<: as [); empty
+/// for any other token and for an alternative token spelled with letters
+/// (`and`), which is matched as a whole.
+consteval __token_text __token_punct_chars(token __t) {
+  long __p = __builtin_ti_token_query(3, __t.__info());
+  if (__p < 0)
+    return __token_text("");
+  __token_text __w = __token_spelling(__t);
+  if (__w.empty() || (__w[0] >= 'a' && __w[0] <= 'z') ||
+      (__w[0] >= 'A' && __w[0] <= 'Z') || __w[0] == '_')
+    return __token_text("");
+  return symbol_of(static_cast<punctuator>(__p));
+}
+
 /// Whether the integral value __v fits the integral type _Tp.
 template <class _Tp, class _Up> consteval bool __fits_integral(_Up __v) {
   if constexpr (::std::is_same_v<_Tp, bool>) {

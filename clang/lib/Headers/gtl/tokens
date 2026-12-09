@@ -7,9 +7,15 @@
 //===----------------------------------------------------------------------===//
 
 // gtl/tokens (recon/spec/behavior.md 17.1): what every library that parses
-// tokens writes again. Brackets are (), [] and {}; "top level" is bracket
-// depth 0 of the sequence given. A spelling such as "=>" may be several
-// tokens: it matches the tokens whose spellings are those of its tokens.
+// tokens writes again. Brackets are (), [] and {} (never < and >: only the
+// parser of the code knows which < opens template arguments); "top level"
+// is bracket depth 0 of the sequence given. A spelling such as "=>" may be
+// several tokens: it matches the tokens whose spellings are those of its
+// tokens. Punctuators match by their characters, not by how they were
+// lexed: a spelling may match the first part of a compound punctuator (">"
+// the first > of >>), and several punctuator tokens in a row that are joint
+// (std::meta::is_joint: ">>" matches > > written together, not > >). A
+// digraph has the characters of its punctuator (<: those of [).
 //
 //   gtl::find_top_level(s, ",")       index of the first top-level match, or
 //                                     s.size()
@@ -49,6 +55,11 @@ template <> struct __token_ops<std::meta::token_sequence> {
   static consteval int bracket_step(token __t) {
     return std::meta::__token_bracket_step(__t);
   }
+  static consteval std::string punct_chars(token __t) {
+    return std::string(std::meta::__token_punct_chars(__t).data(),
+                       std::meta::__token_punct_chars(__t).size());
+  }
+  static consteval bool is_joint(token __t) { return std::meta::is_joint(__t); }
   static consteval sequence tokenize(std::string_view __s) {
     return std::meta::tokenize(__s);
   }
@@ -77,6 +88,14 @@ template <> struct __token_ops<std::meta::native::token_sequence> {
         std::meta::native::__query("__token_bracket_step", __t)[1]
             .template as<long long>());
   }
+  static std::string punct_chars(token __t) {
+    return std::meta::native::__result_text(
+        std::meta::native::__query("__token_punct_chars", __t));
+  }
+  static bool is_joint(token __t) {
+    return std::meta::native::__result_bool(
+        std::meta::native::__query("is_joint", __t));
+  }
   static sequence tokenize(std::string_view __s) {
     return std::meta::native::tokenize(__s);
   }
@@ -101,44 +120,147 @@ inline std::string spelling_of(std::meta::native::token __t) {
   return __token_ops<std::meta::native::token_sequence>::spelling(__t);
 }
 
-/// The spellings of the tokens of __spelling.
+/// A piece of a spelling to look for: a token that is not a punctuator,
+/// matched by its spelling; or punctuator characters, those of punctuator
+/// tokens of the spelling written together.
+struct __pattern_piece {
+  bool __punct;
+  std::string __text;
+};
+
+/// The pieces of __spelling.
 template <class _Ops>
-constexpr std::vector<std::string> __spellings(std::string_view __spelling) {
-  std::vector<std::string> __r;
-  for (auto __t : _Ops::tokenize(__spelling))
-    __r.push_back(_Ops::spelling(__t));
+constexpr std::vector<__pattern_piece> __pattern(std::string_view __spelling) {
+  std::vector<__pattern_piece> __r;
+  bool __joined = false;
+  for (auto __t : _Ops::tokenize(__spelling)) {
+    std::string __chars = _Ops::punct_chars(__t);
+    if (__chars.empty())
+      __r.push_back({false, _Ops::spelling(__t)});
+    else if (__joined)
+      __r.back().__text += __chars;
+    else
+      __r.push_back({true, __chars});
+    __joined = !__chars.empty() && _Ops::is_joint(__t);
+  }
   return __r;
 }
 
-/// Whether the tokens of __s from __pos on start with the spellings __pat.
+/// A place in a sequence: before the token __i, or inside the punctuator
+/// token __i after its first __off characters (a match ended there).
+struct __token_place {
+  std::size_t __i = 0;
+  std::size_t __off = 0;
+};
+
+/// Where a match of __pat in __s that starts at __at ends; __ok is false if
+/// there is none there.
 template <class _Ops>
-constexpr bool __matches_at(const typename _Ops::sequence &__s,
-                            std::size_t __pos,
-                            const std::vector<std::string> &__pat) {
-  if (__pat.empty() || __pos + __pat.size() > __s.size())
-    return false;
-  for (std::size_t __j = 0; __j != __pat.size(); ++__j)
-    if (_Ops::spelling(__s[__pos + __j]) != __pat[__j])
-      return false;
-  return true;
+constexpr __token_place __match_at(const typename _Ops::sequence &__s,
+                                   __token_place __at,
+                                   const std::vector<__pattern_piece> &__pat,
+                                   bool &__ok) {
+  __ok = false;
+  if (__pat.empty())
+    return __at;
+  std::size_t __n = __s.size();
+  for (std::size_t __k = 0; __k != __pat.size(); ++__k) {
+    const __pattern_piece &__piece = __pat[__k];
+    if (!__piece.__punct) {
+      if (__at.__off != 0 || __at.__i >= __n ||
+          _Ops::spelling(__s[__at.__i]) != __piece.__text)
+        return __at;
+      ++__at.__i;
+      continue;
+    }
+    // Punctuator characters: through the punctuator tokens from here on,
+    // to the next only from a joint one; they may end inside a token, if
+    // that ends the match.
+    std::size_t __done = 0;
+    while (__done != __piece.__text.size()) {
+      if (__at.__i >= __n)
+        return __at;
+      std::string __chars = _Ops::punct_chars(__s[__at.__i]);
+      if (__chars.size() <= __at.__off)
+        return __at;
+      std::string_view __rest = std::string_view(__chars).substr(__at.__off);
+      std::string_view __want =
+          std::string_view(__piece.__text).substr(__done);
+      std::size_t __m = __rest.size() < __want.size() ? __rest.size()
+                                                      : __want.size();
+      if (__rest.substr(0, __m) != __want.substr(0, __m))
+        return __at;
+      __done += __m;
+      if (__m < __rest.size()) {
+        // The match ends inside this token.
+        if (__k + 1 != __pat.size())
+          return __at;
+        __at.__off += __m;
+        break;
+      }
+      bool __joint = _Ops::is_joint(__s[__at.__i]);
+      ++__at.__i;
+      __at.__off = 0;
+      if (__done != __piece.__text.size() && !__joint)
+        return __at;
+    }
+  }
+  __ok = true;
+  return __at;
 }
 
-/// The index of the first top-level match of __pat in __s at or after
-/// __from; __s.size() if there is none. A closing bracket that matches
-/// nothing does not go below the top level.
+/// The first top-level match of __pat in __s at or after __from: where it
+/// starts and where it ends; it starts at __s.size() if there is none. A
+/// closing bracket that matches nothing does not go below the top level.
 template <class _Ops>
-constexpr std::size_t __find_top_level(const typename _Ops::sequence &__s,
-                                       const std::vector<std::string> &__pat,
-                                       std::size_t __from) {
+constexpr __token_place
+__find_top_level(const typename _Ops::sequence &__s,
+                 const std::vector<__pattern_piece> &__pat, __token_place __from,
+                 __token_place &__end) {
   int __depth = 0;
-  for (std::size_t __i = __from, __n = __s.size(); __i < __n; ++__i) {
-    if (__depth == 0 && __matches_at<_Ops>(__s, __i, __pat))
-      return __i;
-    __depth += _Ops::bracket_step(__s[__i]);
-    if (__depth < 0)
-      __depth = 0;
+  __token_place __at = __from;
+  for (std::size_t __n = __s.size(); __at.__i < __n;) {
+    bool __ok;
+    if (__depth == 0) {
+      __end = __match_at<_Ops>(__s, __at, __pat, __ok);
+      if (__ok)
+        return __at;
+    }
+    // The rest of a punctuator a match ended in is no bracket.
+    if (__at.__off == 0) {
+      __depth += _Ops::bracket_step(__s[__at.__i]);
+      if (__depth < 0)
+        __depth = 0;
+    }
+    ++__at.__i;
+    __at.__off = 0;
   }
-  return __s.size();
+  __end = {__s.size(), 0};
+  return {__s.size(), 0};
+}
+
+/// The tokens of __s from __from to __to; a token cut by one of them gives
+/// the part of it on this side, as a token of its characters.
+template <class _Ops>
+constexpr typename _Ops::sequence
+__tokens_between(const typename _Ops::sequence &__s, __token_place __from,
+                 __token_place __to) {
+  if (__from.__off == 0 && __to.__off == 0)
+    return __s.subseq(__from.__i, __to.__i - __from.__i);
+  if (__from.__i == __to.__i)
+    return _Ops::tokenize(_Ops::punct_chars(__s[__from.__i])
+                              .substr(__from.__off, __to.__off - __from.__off));
+  typename _Ops::sequence __r;
+  std::size_t __first = __from.__i;
+  if (__from.__off != 0) {
+    __r += _Ops::tokenize(_Ops::punct_chars(__s[__from.__i]).substr(__from.__off));
+    ++__first;
+  }
+  __r += __s.subseq(__first, __to.__i - __first);
+  if (__to.__off != 0)
+    __r += _Ops::tokenize(
+        _Ops::punct_chars(__s[__to.__i]).substr(0, __to.__off));
+  return __r;
 }
 
 template <class _Ops>
@@ -148,28 +270,33 @@ __split_top_level(const typename _Ops::sequence &__s,
   std::vector<typename _Ops::sequence> __r;
   if (__s.empty())
     return __r;
-  std::vector<std::string> __pat = __spellings<_Ops>(__spelling);
-  std::size_t __begin = 0;
+  std::vector<__pattern_piece> __pat = __pattern<_Ops>(__spelling);
+  __token_place __begin;
   for (;;) {
-    std::size_t __at = __find_top_level<_Ops>(__s, __pat, __begin);
-    __r.push_back(__s.subseq(__begin, __at - __begin));
-    if (__at == __s.size())
+    __token_place __end;
+    __token_place __at = __find_top_level<_Ops>(__s, __pat, __begin, __end);
+    __r.push_back(__tokens_between<_Ops>(__s, __begin, __at));
+    if (__at.__i == __s.size())
       return __r;
-    __begin = __at + __pat.size();
+    __begin = __end;
   }
 }
 
-/// The index of the first top-level match of __spelling in __s (of its first
-/// token); __s.size() when there is none.
+/// The index of the first top-level match of __spelling in __s (of the token
+/// it starts in); __s.size() when there is none.
 consteval std::size_t find_top_level(const std::meta::token_sequence &__s,
                                      std::string_view __spelling) {
   using _Ops = __token_ops<std::meta::token_sequence>;
-  return __find_top_level<_Ops>(__s, __spellings<_Ops>(__spelling), 0);
+  __token_place __end;
+  return __find_top_level<_Ops>(__s, __pattern<_Ops>(__spelling), {}, __end)
+      .__i;
 }
 inline std::size_t find_top_level(const std::meta::native::token_sequence &__s,
                                   std::string_view __spelling) {
   using _Ops = __token_ops<std::meta::native::token_sequence>;
-  return __find_top_level<_Ops>(__s, __spellings<_Ops>(__spelling), 0);
+  __token_place __end;
+  return __find_top_level<_Ops>(__s, __pattern<_Ops>(__spelling), {}, __end)
+      .__i;
 }
 
 /// The pieces of __s between its top-level matches of __spelling, without
@@ -204,47 +331,62 @@ template <class _Tp> _Tp literal_value(std::meta::native::token __t) {
 /// A cursor over a token sequence for a hand-written parser. error_here
 /// reports at the current token (as error_at) and evaluation goes on, so the
 /// parser can still return placeholder tokens. token_cursor c(s) takes
-/// std::meta's or native's sequences.
+/// std::meta's or native's sequences. Accepting part of a compound
+/// punctuator moves into it: accept(">") at >> leaves > current, as the
+/// parser closes V<V<int>>.
 template <class _Seq = std::meta::token_sequence> struct token_cursor {
   using _Ops = __token_ops<_Seq>;
   using token = typename _Ops::token;
   _Seq __s_;
   std::size_t __i_ = 0;
+  /// Inside the punctuator token __i_: the characters already accepted.
+  std::size_t __off_ = 0;
 
   constexpr explicit token_cursor(_Seq __s) : __s_(__s) {}
 
   constexpr bool at_end() const { return __i_ >= __s_.size(); }
 
   /// The token __ahead tokens after the current one; past the end, the end
-  /// of an empty token_sequence, for which is() is false.
+  /// of an empty token_sequence, for which is() is false. Inside a
+  /// punctuator, the current token is the rest of it.
   constexpr token peek(std::size_t __ahead = 0) const {
-    if (__i_ + __ahead < __s_.size())
-      return __s_[__i_ + __ahead];
-    return _Ops::past_end();
+    if (__i_ + __ahead >= __s_.size())
+      return _Ops::past_end();
+    if (__ahead == 0 && __off_ != 0)
+      return _Ops::tokenize(_Ops::punct_chars(__s_[__i_]).substr(__off_))[0];
+    return __s_[__i_ + __ahead];
   }
 
   /// The current token, and moves past it (not past the end).
   constexpr token next() {
     token __t = peek();
-    if (!at_end())
+    if (!at_end()) {
       ++__i_;
+      __off_ = 0;
+    }
     return __t;
   }
 
   /// Whether the tokens __ahead tokens after the current one are spelled
-  /// __spelling (one token or several, such as "=>").
+  /// __spelling (one token or several, such as "=>"; punctuators by their
+  /// characters).
   constexpr bool is(std::string_view __spelling,
                     std::size_t __ahead = 0) const {
-    return __matches_at<_Ops>(__s_, __i_ + __ahead,
-                              __spellings<_Ops>(__spelling));
+    bool __ok;
+    __match_at<_Ops>(__s_, __place(__ahead), __pattern<_Ops>(__spelling), __ok);
+    return __ok;
   }
 
-  /// Moves past __spelling if is(__spelling).
+  /// Moves past __spelling if is(__spelling); past part of a compound
+  /// punctuator, into it.
   constexpr bool accept(std::string_view __spelling) {
-    std::vector<std::string> __pat = __spellings<_Ops>(__spelling);
-    if (!__matches_at<_Ops>(__s_, __i_, __pat))
+    bool __ok;
+    __token_place __end = __match_at<_Ops>(__s_, __place(0),
+                                           __pattern<_Ops>(__spelling), __ok);
+    if (!__ok)
       return false;
-    __i_ += __pat.size();
+    __i_ = __end.__i;
+    __off_ = __end.__off;
     return true;
   }
 
@@ -259,11 +401,20 @@ template <class _Seq = std::meta::token_sequence> struct token_cursor {
   /// The tokens up to the next top-level __spelling (or to the end), which
   /// stays the current token.
   constexpr _Seq until_top_level(std::string_view __spelling) {
-    std::size_t __from = __i_ < __s_.size() ? __i_ : __s_.size();
-    std::size_t __at =
-        __find_top_level<_Ops>(__s_, __spellings<_Ops>(__spelling), __from);
-    __i_ = __at;
-    return __s_.subseq(__from, __at - __from);
+    __token_place __from =
+        __i_ < __s_.size() ? __place(0) : __token_place{__s_.size(), 0};
+    __token_place __end;
+    __token_place __at = __find_top_level<_Ops>(
+        __s_, __pattern<_Ops>(__spelling), __from, __end);
+    __i_ = __at.__i;
+    __off_ = __at.__off;
+    return __tokens_between<_Ops>(__s_, __from, __at);
+  }
+
+  /// Where the token __ahead tokens after the current one starts.
+  constexpr __token_place __place(std::size_t __ahead) const {
+    return __ahead == 0 ? __token_place{__i_, __off_}
+                        : __token_place{__i_ + __ahead, 0};
   }
 
   /// The error __msg at the current token (past the end: at the last token).

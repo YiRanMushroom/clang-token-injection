@@ -16,7 +16,7 @@ static_assert(gtl::find_top_level(^^{ (a => b) }, "=>") == 6);
 // A spelling of several tokens matches them in a row; the result is the index
 // of the first.
 static_assert(gtl::find_top_level(^^{ a = b => c }, "=>") == 3);
-static_assert(gtl::find_top_level(^^{ a = > b }, "=>") == 1);
+static_assert(gtl::find_top_level(^^{ a = > b }, "=>") == 4); // = > not joint
 static_assert(gtl::find_top_level(^^{ a = b > c }, "=>") == 5);
 static_assert(gtl::split_top_level(^^{ a => b => (c => d) }, "=>").size() == 3);
 static_assert(gtl::split_top_level(^^{ a => b => (c => d) }, "=>")[1] == ^^{ b });
@@ -97,7 +97,7 @@ static_assert(walk());
 
 consteval bool walk_multi() {
   gtl::token_cursor c(^^{ k => v :: w });
-  if (!c.is("=>", 1) || c.is("=>") || !c.is("=> v ::", 1) || c.is("=> v :", 1))
+  if (!c.is("=>", 1) || c.is("=>") || !c.is("=> v ::", 1) || !c.is("=> v :", 1) || c.is("=> v : :", 1))
     return false;
   (void)c.next();
   if (c.accept("= <") || !c.accept("=>") || gtl::spelling_of(c.peek()) != "v")

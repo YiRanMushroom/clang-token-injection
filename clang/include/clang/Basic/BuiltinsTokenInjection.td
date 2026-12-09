@@ -74,6 +74,8 @@ def TITokenSeq : TokenInjectionBuiltin<"token_seq", "std::meta::info(...)",
 //          stands, as std::meta::access_kind; -1 outside a class body
 //    7 the length of the value of the ordinary or UTF-8 string literal
 //      token, or -1
+//    8 whether the token is joint: the next token of its sequence follows it
+//      directly (std::meta::is_joint)
 def TITokenQuery : TokenInjectionBuiltin<"token_query", "long int(...)",
                                          [NoThrow, CustomTypeChecking]>;
 

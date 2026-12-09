@@ -245,8 +245,9 @@ static std::string quoteString(StringRef Str) {
   return Out;
 }
 
-static const TokenSequence *makeSequence(ASTContext &C, ArrayRef<Token> Toks) {
-  return TokenSequence::create(C, Toks);
+static const TokenSequence *makeSequence(ASTContext &C, ArrayRef<Token> Toks,
+                                         bool MarkJoints = true) {
+  return TokenSequence::create(C, Toks, MarkJoints);
 }
 
 /// The sequence of the tokens \p Toks that a function of <meta> made (id,
@@ -419,10 +420,14 @@ static bool evaluateSubstitute(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return false;
   SmallVector<Token, 32> Out;
   Out.reserve(Raw->size());
+  // For each token of Out: 0 if written in the literal, else the number of
+  // the interpolation it comes from.
+  SmallVector<unsigned, 32> From;
   unsigned Next = 2;
   for (const Token &Slot : Raw->tokens()) {
     if (!CXXTokenSequenceExpr::isInterpolationSlot(Slot)) {
       Out.push_back(Slot);
+      From.push_back(0);
       continue;
     }
     if (Next == Args.size())
@@ -432,6 +437,7 @@ static bool evaluateSubstitute(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       return false;
     size_t Begin = Out.size();
     Out.append(Piece->tokens().begin(), Piece->tokens().end());
+    From.resize(Out.size(), Next - 2);
     for (size_t I = Begin; I != Out.size(); ++I) {
       Token &T = Out[I];
       if (T.getLocation().isInvalid()) {
@@ -445,7 +451,20 @@ static bool evaluateSubstitute(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   }
   if (Next != Args.size())
     return failBadOperation(Ctx, 0);
-  Result = reflect(makeSequence(Ctx.getASTContext(), Out));
+  // is_joint: tokens written in the literal as in the source; those of one
+  // interpolated sequence as they were in it; never across an interpolation.
+  ASTContext &C = Ctx.getASTContext();
+  for (size_t I = 0, N = Out.size(); I != N; ++I) {
+    bool Joint;
+    if (I + 1 == N || From[I] != From[I + 1])
+      Joint = false;
+    else if (From[I] == 0)
+      Joint = TokenSequence::followsDirectly(C, Out[I], Out[I + 1]);
+    else
+      continue;
+    Out[I].setFlagValue(Token::JointWithNext, Joint);
+  }
+  Result = reflect(makeSequence(C, Out, /*MarkJoints=*/false));
   return true;
 }
 
@@ -631,7 +650,9 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     if (Pos > S->size())
       return failBadOperation(Ctx, Op);
     N = std::min<uint64_t>(N, S->size() - Pos);
-    Result = reflect(makeSequence(C, S->tokens().slice(Pos, N)));
+    // A slice, a token among them, keeps whether each token is joint.
+    Result = reflect(
+        makeSequence(C, S->tokens().slice(Pos, N), /*MarkJoints=*/false));
     return true;
   }
   case 4:
@@ -929,7 +950,7 @@ static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return true;
   }
   const Token *Tok;
-  if (Op < 0 || Op > 7)
+  if (Op < 0 || Op > 8)
     return failBadOperation(Ctx, Op);
   if (!getOneToken(Ctx, Args[1], Tok))
     return false;
@@ -948,6 +969,9 @@ static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   }
   case 4:
     Result = Ctx.makeBool(TokenSequence::isEntityToken(*Tok));
+    return true;
+  case 8:
+    Result = Ctx.makeBool(Tok->isJointWithNext());
     return true;
   case 7: {
     // The length of the value of an ordinary or UTF-8 string literal; -1
