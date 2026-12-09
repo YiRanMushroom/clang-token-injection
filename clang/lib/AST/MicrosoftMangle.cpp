@@ -1387,8 +1387,26 @@ void MicrosoftCXXNameMangler::mangleUnqualifiedName(GlobalDecl GD,
 
 // <postfix> ::= <unqualified-name> [<postfix>]
 //           ::= <substitution> [<postfix>]
+/// recon/spec/behavior.md 4.5: the native and the target version of a module
+/// are distinct modules with distinct entities, and one program can contain
+/// both, compiled for the same target. The Microsoft ABI mangles no module, so
+/// the target version mangles as today; a name attached to the native version
+/// (Module::isNativeVersion, recorded in its module file, so importers agree)
+/// gets one more scope, outermost, the reserved identifier __native: g of
+/// 'export native target module m;' is ?g@@3HA in the target version and
+/// ?g@__native@@3HA in the native one (undname: __native::g), n::f is
+/// ?f@n@__native@@..., and the class names, dynamic initializers and guards
+/// that contain such a name carry it too.
+static bool isNativeVersionName(const NamedDecl *ND) {
+  if (!ND->isExternallyVisible())
+    return false;
+  const Module *M = ND->getOwningModuleForLinkage();
+  return M && M->isNativeVersion();
+}
+
 void MicrosoftCXXNameMangler::mangleNestedName(GlobalDecl GD) {
   const NamedDecl *ND = cast<NamedDecl>(GD.getDecl());
+  const bool NativeVersion = isNativeVersionName(ND);
 
   if (const auto *ID = dyn_cast<IndirectFieldDecl>(ND))
     for (unsigned I = 1, IE = ID->getChainingSize(); I < IE; ++I)
@@ -1491,6 +1509,10 @@ void MicrosoftCXXNameMangler::mangleNestedName(GlobalDecl GD) {
     }
     DC = DC->getParent();
   }
+  // The scope chain reached the translation unit (a local name is in the
+  // name of its function, which carries the scope itself).
+  if (NativeVersion && DC->isTranslationUnit())
+    mangleSourceName("__native");
 }
 
 void MicrosoftCXXNameMangler::mangleCXXDtorType(CXXDtorType T) {
