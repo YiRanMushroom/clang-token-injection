@@ -80,6 +80,8 @@ class ItaniumMangleContextImpl : public ItaniumMangleContext {
   llvm::DenseMap<DiscriminatorKeyTy, unsigned> Discriminator;
   llvm::DenseMap<const NamedDecl*, unsigned> Uniquifier;
   llvm::DenseMap<const Attr *, unsigned> AnnotationNumbers;
+  /// The names of native-version modules as their entities mangle them.
+  llvm::DenseMap<const Module *, StringRef> NativeVersionNames;
   const DiscriminatorOverrideTy DiscriminatorOverride = nullptr;
   NamespaceDecl *StdNamespace = nullptr;
 
@@ -149,6 +151,29 @@ public:
   void mangleLambdaSig(const CXXRecordDecl *Lambda, raw_ostream &) override;
 
   void mangleModuleInitializer(const Module *Module, raw_ostream &) override;
+
+  /// The primary module name that the entities of \p M mangle.
+  ///
+  /// recon/spec/behavior.md 4.5: the native and the target version of a
+  /// module are distinct modules with distinct entities, and one program can
+  /// contain both, compiled for the same target. The target version mangles
+  /// as any module. The native version (Module::isNativeVersion, recorded in
+  /// its module file, so importers agree) mangles as if its primary name had
+  /// one more component, the reserved identifier __native: g of
+  /// 'export native target module m;' is _ZW1m1g in the target version and
+  /// _ZW1mW8__native1g in the native one, its initializer _ZGIW1m and
+  /// _ZGIW1mW8__native (a partition follows: _ZGIW1mW8__nativeWP1p). It is
+  /// an ordinary <module-name> (demangled g@m.__native) with ordinary
+  /// substitutions, and no module name can spell it.
+  StringRef linkageModuleName(const Module *M) {
+    StringRef Name = M->getPrimaryModuleInterfaceName();
+    if (!M->isNativeVersion())
+      return Name;
+    StringRef &Native = NativeVersionNames[M];
+    if (Native.empty())
+      Native = getASTContext().backupStr((Name + ".__native").str());
+    return Native;
+  }
 
   void mangleReflectionTemplateArg(ReflectionValue R,
                                    raw_ostream &) override;
@@ -1144,7 +1169,7 @@ void CXXNameMangler::mangleNameWithAbiTags(
 void CXXNameMangler::mangleModuleName(const NamedDecl *ND) {
   if (ND->isExternallyVisible())
     if (Module *M = ND->getOwningModuleForLinkage())
-      mangleModuleNamePrefix(M->getPrimaryModuleInterfaceName());
+      mangleModuleNamePrefix(Context.linkageModuleName(M));
 }
 
 // <module-name> ::= <module-subname>
@@ -8346,7 +8371,7 @@ void ItaniumMangleContextImpl::mangleModuleInitializer(const Module *M,
   // <special-name> ::= GI <module-name>  # module initializer function
   CXXNameMangler Mangler(*this, Out);
   Mangler.getStream() << "_ZGI";
-  Mangler.mangleModuleNamePrefix(M->getPrimaryModuleInterfaceName());
+  Mangler.mangleModuleNamePrefix(linkageModuleName(M));
   if (M->isModulePartition()) {
     // The partition needs including, as partitions can have them too.
     auto Partition = M->Name.find(':');
