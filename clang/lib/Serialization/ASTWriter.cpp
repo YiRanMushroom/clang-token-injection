@@ -5928,6 +5928,7 @@ void ASTWriter::PrepareWritingSpecialDecls(Sema &SemaRef) {
   if (isWritingStdCXXNamedModules() && Context.getLangOpts().TokenInjection) {
     SmallVector<const NamedDecl *, 8> LibraryDecls;
     SemaRef.TokenInjection().literalLibraryDecls(LibraryDecls);
+    SemaRef.TokenInjection().nativeLibraryDecls(LibraryDecls);
     for (const NamedDecl *D : LibraryDecls)
       if (!D->isFromASTFile())
         GetDeclRef(D);

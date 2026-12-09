@@ -11,6 +11,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/SemaNative.h"
+#include "clang/Sema/SemaTokenInjection.h"
+#include "clang/AST/DeclLookups.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
@@ -130,6 +132,8 @@ bool SemaNative::decorate(bool Implementation, Decl *D, StringRef Name,
     return Fail(NoBody);
   FD->addAttr(
       TINativeAttr::CreateImplicit(S.Context, Name, Implementation, Site));
+  if (!Implementation)
+    DeclaresNativeCalls = true;
   return true;
 }
 
@@ -154,15 +158,23 @@ std::string SemaNative::knownName(const FunctionDecl *FD) {
 // __builtin_ti_native_ref
 //===----------------------------------------------------------------------===//
 
-/// The namespace std::meta, or null.
-static NamespaceDecl *getMetaNamespace(Sema &S, SourceLocation Loc) {
-  NamespaceDecl *Std = S.getStdNamespace();
-  if (!Std)
-    return nullptr;
-  LookupResult R(S, &S.Context.Idents.get("meta"), Loc,
-                 Sema::LookupNamespaceName);
-  S.LookupQualifiedName(R, Std);
-  return R.getAsSingle<NamespaceDecl>();
+/// The namespace std::meta, or null: also where it is not visible, since a
+/// call may be formed where <meta> was not included (a macro call in an
+/// importer of the module that declares the macro).
+static NamespaceDecl *getMetaNamespace(Sema &S, SourceLocation) {
+  return S.TokenInjection().literalMetaNamespace();
+}
+
+void SemaNative::libraryDecls(SmallVectorImpl<const NamedDecl *> &Decls) {
+  if (!DeclaresNativeCalls)
+    return;
+  NamespaceDecl *Meta = getMetaNamespace(S, SourceLocation());
+  if (!Meta)
+    return;
+  for (auto Lookup : Meta->getPrimaryContext()->lookups())
+    for (NamedDecl *ND : Lookup)
+      if (isa<FunctionDecl, FunctionTemplateDecl>(ND))
+        Decls.push_back(ND);
 }
 
 ExprResult SemaNative::buildBody(CallExpr *Call) {
@@ -177,6 +189,7 @@ ExprResult SemaNative::buildBody(CallExpr *Call) {
   NamespaceDecl *Meta = getMetaNamespace(S, Loc);
   LookupResult R(S, &S.Context.Idents.get("__native_call"), Loc,
                  Sema::LookupOrdinaryName);
+  R.setAllowHidden(true);
   if (!Meta || !S.LookupQualifiedName(R, Meta) || R.empty()) {
     S.Diag(Loc, diag::err_native_ref_misuse)
         << "std::meta::__native_call is not declared (include <meta>)";
@@ -205,6 +218,7 @@ ExprResult SemaNative::buildBody(CallExpr *Call) {
   // argument is sent like a function argument).
   LookupResult VR(S, &S.Context.Idents.get("__native_values"), Loc,
                   Sema::LookupOrdinaryName);
+  VR.setAllowHidden(true);
   if (!S.LookupQualifiedName(VR, Meta) || VR.empty()) {
     S.Diag(Loc, diag::err_native_ref_misuse)
         << "std::meta::__native_values is not declared (include <meta>)";
@@ -284,8 +298,10 @@ ExprResult SemaNative::crossingTypes(CallExpr *Call) {
   auto Find = [&](StringRef Name) -> ClassTemplateDecl * {
     LookupResult R(S, &S.Context.Idents.get(Name), Loc,
                    Sema::LookupOrdinaryName);
+    R.setAllowHidden(true);
     if (!Meta || !S.LookupQualifiedName(R, Meta))
       return nullptr;
+    R.suppressDiagnostics();
     return R.getAsSingle<ClassTemplateDecl>();
   };
   ClassTemplateDecl *Wire = Find("wire"), *List = Find("__native_types");
@@ -395,6 +411,7 @@ QualType SemaNative::programTranslation(QualType T, SourceLocation Loc) {
   NamespaceDecl *Meta = getMetaNamespace(S, Loc);
   LookupResult R(S, &S.Context.Idents.get("__native_translation"), Loc,
                  Sema::LookupOrdinaryName);
+  R.setAllowHidden(true);
   if (!Meta || !S.LookupQualifiedName(R, Meta))
     return T;
   auto *CT = R.getAsSingle<ClassTemplateDecl>();
