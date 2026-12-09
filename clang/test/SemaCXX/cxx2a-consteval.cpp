@@ -235,11 +235,8 @@ int t1 = f(g_i);
 // expected-note@-2 {{read of non-const variable}}
 int t3 = f(c_i);
 
-constexpr int f_c(int i) {
-// expected-note@-1 {{declared here}}
+constexpr int f_c(int i) { // gcpp (spec 6a): a constexpr function escalates: f_c is immediate
   int t = f(i);
-// expected-error@-1 {{is not a constant expression}}
-// expected-note@-2 {{function parameter}}
   return f(0);
 }
 

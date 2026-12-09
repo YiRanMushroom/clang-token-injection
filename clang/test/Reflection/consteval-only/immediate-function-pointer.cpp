@@ -45,10 +45,9 @@ auto r3 = h; // expected-error {{'r3' is initialized with a consteval-only value
 int (*r4)(int) = get(); // expected-error {{'r4' is initialized with a consteval-only value but is not declared constexpr}} expected-note {{a pointer to the immediate function 'plus1' is a consteval-only value}}
 void r5() { auto p = pm; (void)p; } // expected-error {{'p' is initialized with a consteval-only value but is not declared constexpr}}
                                     // expected-note@#pm {{'pm' is an immediate variable}}
-// A constexpr function that is not a template is not immediate-escalating:
-// a call through b that is not a constant expression is ill-formed.
-constexpr int r6(int i) { return b(i); } // expected-error {{call to consteval function 'plus1' is not a constant expression}}
-                                         // expected-note@-1 {{function parameter 'i' with unknown value cannot be used in a constant expression}} expected-note@-1 {{declared here}}
+// gcpp (spec 6a): a constexpr function escalates: a call through b that is not a constant
+// expression makes r6 immediate.
+constexpr int r6(int i) { return b(i); }
 int r9() { return hn.fp != nullptr; } // expected-error {{consteval-only value outside an immediate function context}}
                                       // expected-note@#hn {{'hn' is an immediate variable}}
 #endif

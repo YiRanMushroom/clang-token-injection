@@ -21,8 +21,7 @@ consteval void in_consteval() {
 }
 
 constexpr void in_constexpr() {
-  const info &ref = r; // expected-error {{'ref' is initialized with a consteval-only value but is not declared constexpr}} \
-                       // expected-note {{a reference to the immediate object 'r' is a consteval-only value}}
+  const info &ref = r; // gcpp (spec 6a): a constexpr function escalates: in_constexpr is immediate
 }
 
 auto in_lambda = [] { const info &ref = r; return ref; };
