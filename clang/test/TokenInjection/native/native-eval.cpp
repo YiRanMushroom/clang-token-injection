@@ -2,7 +2,9 @@
 // of a module with both versions writes both declarations: in the native
 // version the function as written, marked native_consteval_implementation;
 // in the target version a consteval function of the same name and type,
-// declared native_consteval, whose calls run the native one.
+// declared native_consteval, whose calls run the native one. export need
+// not be written: the native version is always exported, the target version
+// unless native_eval({.export_from_target = false}) says otherwise.
 
 // REQUIRES: cxx-stdlib, plugins
 // RUN: rm -rf %t && split-file %s %t && cd %t
@@ -44,6 +46,19 @@ namespace txt {
 @gtl::native_eval export template <class T>
 requires (sizeof(T) >= 4)
 constexpr T twice(T v) { return v + v; }
+// Exported from both versions without export.
+@gtl::native_eval std::string quiet(std::string s) { return "(" + s + ")"; }
+// A helper of the module's own code: exported natively only.
+@gtl::native_eval({.export_from_target = false})
+std::string join_impl(std::string sep, auto... parts) {
+  std::string r;
+  ((r += (r.empty() ? "" : sep) + std::to_string(parts)), ...);
+  return r;
+}
+export template <class... Args>
+consteval std::string join(const char *sep, const Args &...args) {
+  return join_impl(std::string(sep), args...);
+}
 }
 
 //--- main.cpp
@@ -52,6 +67,9 @@ import upper;
 static_assert(txt::shout("abc") == "ABC!");
 static_assert(txt::twice(21) == 42);
 static_assert(txt::twice(1.5) == 3.0);
+static_assert(txt::quiet("q") == "(q)");
+static_assert(txt::join(", ", 1, 2, 3) == "1, 2, 3");
+static_assert(txt::join_impl(std::string("-"), 1) == "1"); // expected-error {{declaration of 'join_impl' must be imported from module 'upper' before it is required}} expected-note@upper.cppm:* {{declaration here is not visible}} expected-note@upper.cppm:* {{in token sequence injected here}}
 std::string at_run_time() {
   return txt::shout("x"); // expected-error {{call to consteval function 'txt::shout' is not a constant expression}} expected-note {{pointer to subobject of temporary is not a constant expression}} expected-note {{temporary created here}}
 }
@@ -64,6 +82,7 @@ export native module gen;
 native import upper;
 std::string g() { return txt::shout("x"); }
 int h(int v) { return txt::twice(v); }
+std::string q() { return txt::quiet("x") + txt::join_impl(std::string(","), 1, 2); }
 
 //--- member.cpp
 #include <gtl/native>

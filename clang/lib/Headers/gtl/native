@@ -10,14 +10,28 @@
 // std::meta::is_native_module() and the decorators of 4.3.
 //
 //   export native target module text;
-//   @gtl::native_eval export std::string read_upper(std::string path) { ... }
+//   @gtl::native_eval std::string read_upper(std::string path) { ... }
+//   @gtl::native_eval({.export_from_target = false})
+//   std::string helper(std::string s, auto... args) { ... }
 //
 // It writes the declarations the function needs in both versions (the sql
 // pattern of 4.5 in one decorator):
 //   - in the native version, the function as written, marked
-//     @std::meta::native_consteval_implementation;
+//     @std::meta::native_consteval_implementation, and always exported: the
+//     compiler uses it;
 //   - in the target version, a consteval function of the same name and type,
-//     declared @std::meta::native_consteval: its calls run the native one.
+//     declared @std::meta::native_consteval: its calls run the native one. It
+//     is exported unless native_eval_options::export_from_target is false (a
+//     helper only the module's own code calls).
+// @gtl::native_only and @gtl::target_only keep a declaration in one version
+// only; in the other it is as if it were not written (nothing of it is
+// parsed, so it may name what exists only in its own version):
+//   @gtl::native_only export std::string read_file(std::string path) { ... }
+//   @gtl::target_only consteval int table_size() { return 16; }
+//
+// export need not be written: native_eval decides it. A written export is
+// accepted; it stays outside the decorated declaration (7.3), so the target
+// version is then exported in any case.
 // Importers get whichever version they import: the program calls the
 // function at compile time only; native code that native-imports the module
 // gets the ordinary function.
@@ -152,14 +166,19 @@ consteval std::size_t __body_begin(const std::meta::token_sequence &__s) {
 
 /// On the consteval declaration that replaced the function in the target
 /// version: its calls run the native version's function of the same name.
+/// Exported if _Export.
+template <bool _Export>
 consteval std::meta::decorator_result __native_call(std::meta::info __f) {
+  if (_Export && !std::meta::is_exported(__f))
+    std::meta::add_module_export(__f);
   return std::meta::native_consteval_as(__f, "");
 }
 
 /// The target version: __decl, the tokens of the decorated definition, is
 /// replaced by a consteval declaration of the same name and type (the head as
 /// written, with consteval in place of constexpr, without the body), declared
-/// @native_consteval.
+/// @native_consteval (exported if _Export).
+template <bool _Export>
 consteval std::meta::decorator_result
 __target_version(std::meta::token_sequence __decl) {
   std::size_t __body = __body_begin(__decl);
@@ -183,21 +202,72 @@ __target_version(std::meta::token_sequence __decl) {
   }
   __head = ^^{ \(__head) \(__decl.subseq(__from, __body - __from)) };
   return std::meta::replace(^^{ \(__head); })
-      .with_next(std::meta::then(^^__native_call));
+      .with_next(std::meta::then(^^__native_call<_Export>));
 }
 
 } // namespace __native_eval_detail
 
+/// The options of @gtl::native_eval(options).
+struct native_eval_options {
+  /// Whether the target version exports the function (the native version
+  /// always does).
+  bool export_from_target = true;
+};
+
+namespace __native_eval_detail {
+/// The decorator native_eval(options) makes.
+struct __decorator {
+  native_eval_options __options;
+
+  consteval std::meta::decorator_result operator()(std::meta::info __f) const {
+    if (!std::meta::is_namespace(std::meta::parent_of(__f)))
+      __fail("only a function or function template at namespace scope can be "
+             "evaluated natively");
+    if (std::meta::is_native_module()) {
+      if (!std::meta::is_exported(__f))
+        std::meta::add_module_export(__f);
+      return std::meta::native_consteval_implementation_as(__f, "");
+    }
+    return std::meta::then(__options.export_from_target
+                               ? ^^__target_version<true>
+                               : ^^__target_version<false>);
+  }
+};
+} // namespace __native_eval_detail
+
+/// The decorator @gtl::native_only: the declaration is kept where
+/// std::meta::is_native_module() is true (the native version of a module,
+/// native code), and dropped elsewhere. It takes the tokens of the declaration
+/// (13.2), so a dropped declaration is never parsed: lookup does not find it,
+/// and its body, initializer and members may use names the other version
+/// lacks. Any declaration, in a module or not; a written export goes with the
+/// kept declaration.
+consteval std::meta::decorator_result
+native_only(std::meta::token_sequence) {
+  return std::meta::is_native_module() ? std::meta::keep()
+                                       : std::meta::discard();
+}
+
+/// The decorator @gtl::target_only: the declaration is kept where
+/// std::meta::is_native_module() is false (the target version of a module,
+/// the program), and dropped in native code, as @gtl::native_only drops it.
+consteval std::meta::decorator_result
+target_only(std::meta::token_sequence) {
+  return std::meta::is_native_module() ? std::meta::discard()
+                                       : std::meta::keep();
+}
+
 /// The decorator @gtl::native_eval: on a function or function template at
 /// namespace scope, defined there, in a module with both versions.
 consteval std::meta::decorator_result native_eval(std::meta::info __f) {
-  if (!std::meta::is_namespace(std::meta::parent_of(__f)))
-    __native_eval_detail::__fail(
-        "only a function or function template at namespace scope can be "
-        "evaluated natively");
-  if (std::meta::is_native_module())
-    return std::meta::native_consteval_implementation_as(__f, "");
-  return std::meta::then(^^__native_eval_detail::__target_version);
+  return __native_eval_detail::__decorator{}(__f);
+}
+
+/// @gtl::native_eval(options), e.g. @gtl::native_eval({.export_from_target =
+/// false}): the decorator with these options.
+consteval __native_eval_detail::__decorator
+native_eval(native_eval_options __options) {
+  return {__options};
 }
 
 } // namespace gtl
