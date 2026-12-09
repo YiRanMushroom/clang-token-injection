@@ -193,6 +193,20 @@ consteval bool is_enumerable_type(info __r) {
   return __builtin_meta_is_enumerable_type(__r);
 }
 
+// Placeholder types (recon/spec/behavior.md 3.3a).
+
+/// \return \c true if \p __r represents a placeholder type, cv ignored
+/// (auto, decltype(auto), a constrained auto); auto& and auto* are a
+/// reference and a pointer to one.
+consteval bool is_placeholder(info __r) {
+  return __builtin_meta_is_placeholder(__r);
+}
+
+/// \return \c true if \p __r represents decltype(auto).
+consteval bool is_decltype_auto(info __r) {
+  return __builtin_meta_is_decltype_auto(__r);
+}
+
 // [meta.reflection.layout], reflection layout queries.
 
 struct member_offset {

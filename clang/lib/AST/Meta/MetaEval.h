@@ -393,6 +393,11 @@ bool isReflectableDecl(MetaSema &Sema, Decl *D);
 /// (type_of, return_type_of).
 bool declarationHasType(MetaContext &Ctx, const ValueDecl *VD);
 
+/// The placeholder type \p T is, cv ignored (auto, decltype(auto), a
+/// constrained auto, a deduced class type not deduced yet); null if \p T is
+/// none (also auto& and auto*, a reference and a pointer to one).
+const DeducedType *getPlaceholderType(QualType T);
+
 /// The first declaration, starting at \p D (if \p Inclusive) or after it,
 /// that member iteration visits in \p D's semantic context, or null at the
 /// end. Descends into linkage specifications and walks the blocks of a

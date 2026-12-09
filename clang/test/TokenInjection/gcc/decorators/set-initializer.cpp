@@ -45,9 +45,8 @@ consteval decorator_result none(info v) {
 }
 
 consteval decorator_result as_long(info v) {
-  bool threw = false;
-  try { (void) type_of(v); } catch (std::meta::exception &) { threw = true; }
-  if (!threw) throw "auto deduced too early";
+  // Not deduced yet: the declared type, auto (recon/spec/behavior.md 3.3a).
+  if (!is_placeholder(type_of(v))) throw "auto deduced too early";
   if (!same(initializer_tokens_of(v), ^^{ = 1 })) throw "tokens";
   set_initializer(v, ^^{ = 5L });
   return keep();

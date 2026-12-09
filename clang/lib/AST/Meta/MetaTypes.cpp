@@ -239,6 +239,47 @@ bool evaluateOwnTrait(MetaContext &Ctx, OwnTrait Own, QualType T, bool &Value) {
 }
 
 /// __builtin_meta_type_trait(kind, types, count).
+/// Whether the trait \p Entry asks about the type itself (its properties,
+/// what it can be constructed or converted from), so that a placeholder type
+/// has no answer (recon/spec/behavior.md 3.3a); the categories, cv and
+/// is_same_type are answered for a placeholder as for any type.
+bool needsConcreteType(const TraitEntry &Entry) {
+  if (Entry.Own != OwnTrait::None)
+    return Entry.Own == OwnTrait::IsStructural;
+  switch (Entry.Kind) {
+  case UTT_IsTriviallyCopyable:
+  case UTT_IsStandardLayout:
+  case UTT_IsEmpty:
+  case UTT_IsPolymorphic:
+  case UTT_IsAbstract:
+  case UTT_IsFinal:
+  case UTT_IsAggregate:
+  case TT_IsConstructible:
+  case TT_IsTriviallyConstructible:
+  case TT_IsNothrowConstructible:
+  case BTT_IsAssignable:
+  case BTT_IsTriviallyAssignable:
+  case BTT_IsNothrowAssignable:
+  case UTT_IsDestructible:
+  case UTT_IsTriviallyDestructible:
+  case UTT_IsNothrowDestructible:
+  case UTT_IsImplicitLifetime:
+  case UTT_HasVirtualDestructor:
+  case UTT_HasUniqueObjectRepresentations:
+  case BTT_ReferenceConstructsFromTemporary:
+  case BTT_ReferenceConvertsFromTemporary:
+  case BTT_IsBaseOf:
+  case BTT_IsVirtualBaseOf:
+  case BTT_IsConvertible:
+  case BTT_IsNothrowConvertible:
+  case BTT_IsLayoutCompatible:
+  case BTT_IsPointerInterconvertibleBaseOf:
+    return true;
+  default:
+    return false;
+  }
+}
+
 bool evaluateTypeTrait(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                        APValue &Result) {
   uint64_t Kind = Args[0].getInt().getZExtValue();
@@ -262,6 +303,10 @@ bool evaluateTypeTrait(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       return false;
     Types.push_back(T);
   }
+  if (needsConcreteType(Entry))
+    for (QualType T : Types)
+      if (getPlaceholderType(T.getNonReferenceType()))
+        return failNotApplicable(Ctx, Entry.Name, Types);
 
   bool Value = false;
   if (Entry.Own != OwnTrait::None) {
@@ -404,7 +449,26 @@ bool evaluateIsCompleteType(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   // instantiated (clang-p2996).
   T = desugarType(T, /*UnwrapAliases=*/true, /*DropCV=*/false,
                   /*DropRefs=*/false);
-  Result = Ctx.makeBool(Sema->requireCompleteType(Ctx.getLoc(), T));
+  // A placeholder type (3.3a) is not complete.
+  Result = Ctx.makeBool(!getPlaceholderType(T) &&
+                        Sema->requireCompleteType(Ctx.getLoc(), T));
+  return true;
+}
+
+/// __builtin_meta_is_placeholder(r), __builtin_meta_is_decltype_auto(r):
+/// whether r is a placeholder type, cv ignored; whether it is
+/// decltype(auto) (recon/spec/behavior.md 3.3a). False if r is not a type.
+bool evaluateIsPlaceholder(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                           APValue &Result, bool DecltypeAuto) {
+  ReflectionValue R = Args[0].getReflection();
+  const DeducedType *DT = R.isType() ? getPlaceholderType(R.castAsType())
+                                     : nullptr;
+  bool Value = DT != nullptr;
+  if (DecltypeAuto) {
+    const auto *AT = dyn_cast_or_null<AutoType>(DT);
+    Value = AT && AT->isDecltypeAuto();
+  }
+  Result = Ctx.makeBool(Value);
   return true;
 }
 
@@ -459,6 +523,11 @@ bool getCompleteObjectType(MetaContext &Ctx, QualType T, PropertyIndex Prop,
   if (T->isFunctionType()) {
     Ctx.fail(diag::metafn_cannot_query_property)
         << static_cast<int>(Prop) << "a function type";
+    return false;
+  }
+  if (getPlaceholderType(T)) {
+    Ctx.fail(diag::metafn_cannot_query_property)
+        << static_cast<int>(Prop) << "a placeholder type";
     return false;
   }
   MetaSema *Sema = Ctx.requireMetaSema();
@@ -733,6 +802,10 @@ bool meta::evaluateMetaTypes(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateIsCompleteType(Ctx, Args, Result);
   case Builtin::BI__builtin_meta_is_enumerable_type:
     return evaluateIsEnumerableType(Ctx, Args, Result);
+  case Builtin::BI__builtin_meta_is_placeholder:
+    return evaluateIsPlaceholder(Ctx, Args, Result, /*DecltypeAuto=*/false);
+  case Builtin::BI__builtin_meta_is_decltype_auto:
+    return evaluateIsPlaceholder(Ctx, Args, Result, /*DecltypeAuto=*/true);
   case Builtin::BI__builtin_meta_offset_of:
     return evaluateOffsetOf(Ctx, Args, Result, /*Bits=*/false);
   case Builtin::BI__builtin_meta_bit_offset_of:
