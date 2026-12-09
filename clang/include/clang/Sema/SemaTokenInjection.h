@@ -185,25 +185,29 @@ public:
   /// is not an odr-use (Sema::CheckConstantValueOperand).
   ExprResult CheckInterpolationOperand(Expr *E);
 
-  /// Builds the literal from the tokens between its braces \p Toks, with one
-  /// slot token per interpolation, and the pieces of the interpolations.
-  /// While a macro call builds its two argument sequences: the library
-  /// declarations the literals need are found also where they are not
-  /// visible (an importer of a module that exports the macro, spec 3.8).
-  bool MacroCallLiterals = false;
-
   /// The statement of a consteval block that injects code waiting for the
   /// instantiation (a macro call where declarations stand, 3.7; the rest of
   /// a class template after a member macro call):
-  /// std::meta::queue_injection(^^{ Toks }). Built as a macro call builds
-  /// its literals: <meta> need not be visible (an importer of a module that
-  /// exports the macro).
+  /// std::meta::queue_injection(^^{ Toks }).
   ExprResult BuildWaitingInjection(SourceLocation Loc, SourceRange Range,
                                    ArrayRef<Token> Toks);
 
-  /// std::meta, found also when it is not visible if MacroCallLiterals.
+  /// std::meta, for what literals, interpolations and macro calls need of
+  /// <meta> (the literal's type, __interp, __interpolable, queue_injection):
+  /// found also where it is not visible, as the type of ^^ needs no <meta>.
+  /// A program need not include <meta> to write a literal or call a macro
+  /// when a module it imports (its global module fragment) or a header it
+  /// includes declares it.
   NamespaceDecl *literalMetaNamespace();
 
+  /// The declarations of <meta> the compiler calls for literals,
+  /// interpolations and macro calls. A named module's file keeps them
+  /// (also a reduced BMI, where nothing exported names them), so that an
+  /// importer that does not include <meta> can call the module's macros.
+  void literalLibraryDecls(SmallVectorImpl<const NamedDecl *> &Decls);
+
+  /// Builds the literal from the tokens between its braces \p Toks, with one
+  /// slot token per interpolation, and the pieces of the interpolations.
   ExprResult ActOnTokenSequenceLiteral(SourceLocation OpLoc,
                                        SourceRange Braces,
                                        ArrayRef<Token> Toks,

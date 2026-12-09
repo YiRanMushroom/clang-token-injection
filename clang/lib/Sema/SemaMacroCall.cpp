@@ -606,7 +606,6 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
 ExprResult SemaTokenInjection::BuildWaitingInjection(SourceLocation Loc,
                                                      SourceRange Range,
                                                      ArrayRef<Token> Toks) {
-  llvm::SaveAndRestore Hidden(MacroCallLiterals, true);
   // Operands in the body of the block, not here: no immediate invocation.
   EnterExpressionEvaluationContext InBlock(
       SemaRef, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
@@ -630,15 +629,12 @@ const TokenSequence *SemaTokenInjection::callMacro(
       S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
   SourceLocation Loc = Site.getBegin();
   ExprResult Recv, ArgSeq;
-  {
-    llvm::SaveAndRestore Hidden(MacroCallLiterals, true);
-    Recv = ActOnTokenSequenceLiteral(Loc, Site, ReceiverTokens, {});
-    if (Recv.isInvalid())
-      return nullptr;
-    ArgSeq = ActOnTokenSequenceLiteral(Loc, Site, Args, {});
-    if (ArgSeq.isInvalid())
-      return nullptr;
-  }
+  Recv = ActOnTokenSequenceLiteral(Loc, Site, ReceiverTokens, {});
+  if (Recv.isInvalid())
+    return nullptr;
+  ArgSeq = ActOnTokenSequenceLiteral(Loc, Site, Args, {});
+  if (ArgSeq.isInvalid())
+    return nullptr;
   QualType SeqTy = Recv.get()->getType();
 
   NamedDecl *First = (*R.begin())->getUnderlyingDecl();

@@ -5922,6 +5922,17 @@ void ASTWriter::PrepareWritingSpecialDecls(Sema &SemaRef) {
     GetDeclRef(D);
   }
 
+  // What an importer's literals and macro calls call of <meta>, which the
+  // module's global module fragment may declare though nothing exported
+  // names it.
+  if (isWritingStdCXXNamedModules() && Context.getLangOpts().TokenInjection) {
+    SmallVector<const NamedDecl *, 8> LibraryDecls;
+    SemaRef.TokenInjection().literalLibraryDecls(LibraryDecls);
+    for (const NamedDecl *D : LibraryDecls)
+      if (!D->isFromASTFile())
+        GetDeclRef(D);
+  }
+
   if (GeneratingReducedBMI)
     return;
 
