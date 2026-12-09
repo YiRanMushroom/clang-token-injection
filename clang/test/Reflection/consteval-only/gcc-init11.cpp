@@ -12,7 +12,7 @@ using info = decltype(^^void);
 
 struct A {
   info i;
-  constexpr A() : i{^^void} {} // expected-error {{consteval-only value outside an immediate function context}}
+  constexpr A() : i{^^void} {} // gcpp (spec 6a): a constexpr function escalates: A() is immediate
 };
 
 struct B {

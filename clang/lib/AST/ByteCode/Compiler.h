@@ -502,6 +502,7 @@ private:
   bool call(const Function *Func, SourceInfo Loc);
   // Exception stuff.
   bool emitCallCatchEpilog(SourceInfo Loc, bool DestroyScopes = true);
+  bool emitExceptionExitCleanup(SourceInfo Loc);
   bool emitCatchHandlers(const CXXTryStmt *S, unsigned TryBlockStart,
                          unsigned TryBlockEnd, bool IsFunctionTryBlock = false);
 

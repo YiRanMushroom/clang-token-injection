@@ -104,8 +104,8 @@ void calls_lam() {
   lam(); // expected-error {{consteval-only value outside an immediate function context}} expected-note {{a reflection is a consteval-only value}}
 }
 
-// A constexpr function that is not a template specialization does not escalate.
-constexpr info h1() { return ^^int; } // expected-error {{consteval-only value outside an immediate function context}}
+// gcpp (spec 6a): a constexpr function escalates too when it is not a template specialization.
+constexpr info h1() { return ^^int; }
 
 // A function template specialization that is not constexpr does not escalate.
 template <info R> void tp() { f(R); } // expected-error {{consteval-only value outside an immediate function context}} expected-note {{a reflection is a consteval-only value}}

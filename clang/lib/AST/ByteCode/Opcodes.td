@@ -260,6 +260,7 @@ def AllocException : SuccessOpcode {
 def ThrowTrap : SuccessOpcode;
 
 def DestroyException : Opcode;
+def LeaveHandler : Opcode;
 def Catch: Opcode;
 
 def HasException : SuccessOpcode;

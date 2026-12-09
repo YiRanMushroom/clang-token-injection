@@ -31,7 +31,7 @@ static_assert(seq{}.empty() && ^^{ }.size() == 0);
 static_assert(^^{ a b c }.subseq(1, 1) == ^^{ b });
 constexpr auto t5 = ^^{ a }[5];            // expected-error {{}}
 int use_at_runtime() { auto t = ^^{ a }; return 0; } // expected-error {{}}
-constexpr seq fnot() { return ^^{ a }; }   // expected-error {{}}
+constexpr seq fnot() { return ^^{ a }; }   // OK (6a): fnot is consteval
 
 // 1.3
 consteval seq wrap(seq body) { return ^^{ { \(body) } }; }

@@ -51,6 +51,15 @@ struct ThrowValue final {
   /// The exception whose unwinding called the code that threw this one. It
   /// becomes the thrown value again when this one has been handled.
   std::unique_ptr<ThrowValue> Unwinding;
+  /// The catch handlers that hold this exception: one from the catch until
+  /// the handler is left. `throw;` passes the exception on still held by the
+  /// handler it is rethrown from, until it leaves that handler.
+  unsigned Holders = 0;
+  /// The exceptions being handled when this one was thrown, innermost first
+  /// ([except.handle]: the currently handled exceptions). Each is destroyed
+  /// when the last handler holding it is left, normally (DestroyException) or
+  /// by this exception (LeaveHandler).
+  std::unique_ptr<ThrowValue> Handled;
   /// The calls through which it was thrown ("in call to ..." notes), for the
   /// report of an exception that is not caught.
   llvm::SmallVector<PartialDiagnosticAt, 0> CallStack;

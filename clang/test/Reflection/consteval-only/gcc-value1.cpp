@@ -61,8 +61,8 @@ struct N {
 };
 
 struct N2 {
-  info i = ^^int; // expected-error {{consteval-only value outside an immediate function context}}
-  constexpr N2() {}     // not immediate-escalating
+  info i = ^^int;
+  constexpr N2() {}     // gcpp (spec 6a): a constexpr function escalates: immediate
   constexpr N2(info x) : i(x) {}
 };
 constexpr N2 cn2a;
@@ -121,7 +121,7 @@ auto normal() -> void {
   S d;
 }
 
-constexpr auto r = ^^int; // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}} // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}} // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}} // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}} // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}} // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}} // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}} // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}} // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}} // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}} // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}} // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}} // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}} // expected-note {{'r' is an immediate variable: its value has a consteval-only constituent}}
+constexpr auto r = ^^int; // expected-note 11{{'r' is an immediate variable: its value has a consteval-only constituent}}
 auto e1 = ^^int; // expected-error {{'e1' is initialized with a consteval-only value but is not declared constexpr}} // expected-note {{a reflection is a consteval-only value}}
 auto en = info{};
 
@@ -533,20 +533,21 @@ ceg (bool b)
   id (^^int);
 }
 
+// gcpp (spec 6a): a constexpr function escalates: cg is immediate.
 constexpr void
 cg (bool b)
 {
-  int e3 = (^^int, 42); // expected-error {{'e3' is initialized with a consteval-only value but is not declared constexpr}}
-  int e4 = (r, 42); // expected-error {{'e4' is initialized with a consteval-only value but is not declared constexpr}}
-  int e5 = (r, fn()); // expected-error {{'e5' is initialized with a consteval-only value but is not declared constexpr}}
+  int e3 = (^^int, 42);
+  int e4 = (r, 42);
+  int e5 = (r, fn());
   static int e6 = (^^int, 42);
   static int e7 = (r, 42);
-  static int e8 = (r, fn()); // expected-error {{'e8' is initialized with a consteval-only value but is not declared constexpr}}
+  static int e8 = (r, fn());
 
-  info rn = b ? info{} : ^^int; // expected-error {{'rn' is initialized with a consteval-only value but is not declared constexpr}}
-  info ri = b ? ^^int : info{}; // expected-error {{'ri' is initialized with a consteval-only value but is not declared constexpr}}
+  info rn = b ? info{} : ^^int;
+  info ri = b ? ^^int : info{};
 
   constexpr auto lr1 = getr ();
   auto lr2 = getnr ();
-  auto lr3 = getr (); // expected-error {{'lr3' is initialized with a consteval-only value but is not declared constexpr}} // expected-note {{a reflection is a consteval-only value}}
+  auto lr3 = getr ();
 }
