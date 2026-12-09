@@ -398,8 +398,9 @@ bool EffectJournal::nativeDecorate(bool Implementation, Decl *D,
 }
 
 bool EffectJournal::nativeCall(const FunctionDecl *FD, StringRef In,
-                               std::string &Out, SourceLocation Loc) {
-  return S.TokenInjection().native().call(FD, In, Out, Loc);
+                               std::string &Out, SourceLocation Loc,
+                               InjectionSource Source) {
+  return S.TokenInjection().native().call(FD, In, Out, Loc, Source);
 }
 
 QualType EffectJournal::nativeTypeNamed(StringRef Name) {

@@ -552,7 +552,10 @@ consteval __token_text identifier_of(token __t) {
 }
 
 /// The primary spelling of a punctuator.
-consteval __token_text symbol_of(punctuator __p) {
+// A template, so that in native code std::meta::native::symbol_of (found
+// along with this one by argument-dependent lookup on the enumeration) is
+// chosen (4.4).
+template <class = void> consteval __token_text symbol_of(punctuator __p) {
   return __token_text(__builtin_ti_token_text(3, static_cast<int>(__p)));
 }
 

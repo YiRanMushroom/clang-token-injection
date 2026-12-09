@@ -10,9 +10,22 @@ int twice_sum(int a, int b); // geo_impl.cpp
 @std::meta::native_consteval_implementation export int perimeter(int w, int h) {
   return twice_sum(w, h) * GEO_UNIT;
 }
+// Tokens in, tokens out (4.4): a getter for each field, which the caller
+// injects.
+@std::meta::native_consteval_implementation export std::meta::native::token_sequence
+getters(std::meta::native::token_sequence fields) {
+  using namespace std::meta::native;
+  token_sequence out;
+  for (auto f : split_commas(fields))
+    out = out + tokenize("auto get_" + source_text_of(f) + "() const { return ") +
+          f + tokenize("; }");
+  return out;
+}
 } // namespace geo
 #else
 namespace geo {
 @std::meta::native_consteval export consteval int perimeter(int w, int h);
+@std::meta::native_consteval export consteval std::meta::token_sequence
+getters(std::meta::token_sequence fields);
 } // namespace geo
 #endif
