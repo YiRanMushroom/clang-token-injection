@@ -1675,7 +1675,17 @@ void ASTWriter::WriteControlBlock(Preprocessor &PP, StringRef isysroot) {
         Record.push_back(0);
         Record.push_back(0);
         Record.push_back(0);
-        Record.push_back(0);
+        // With versions (recon/spec/behavior.md 4.5), the file the module was
+        // read from: the importers of this module are given only the modules
+        // they import themselves (CMake's gcc-format module map, clangd), and
+        // find the others here.
+        if (PP.getLangOpts().TokenInjection && M.StandardCXXModule) {
+          SmallString<256> Path(M.FileName.str());
+          PP.getFileManager().makeAbsolutePath(Path);
+          AddStringBlob(Path, Record, Blob);
+        } else {
+          Record.push_back(0);
+        }
       } else {
         // If we have calculated signature, there is no need to store
         // the size or timestamp.

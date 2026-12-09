@@ -272,4 +272,7 @@ __TIN_NATIVE_QUERY(evaluation_place_of, info)
 __TIN_NATIVE_QUERY(preprocess, tokens)
 __TIN_NATIVE_QUERY(is_native_module, bool)
 __TIN_NATIVE_QUERY(is_open, bool)
+// 3.3a placeholder types.
+__TIN_NATIVE_QUERY(is_placeholder, bool)
+__TIN_NATIVE_QUERY(is_decltype_auto, bool)
 __TIN_NATIVE_QUERY(reflect_constant_string, info)

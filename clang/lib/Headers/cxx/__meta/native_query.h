@@ -907,6 +907,11 @@ inline bool is_entity_token(const token &__t) {
 inline bool is_value_token(const token &__t) {
   return __result_bool(__query("is_value_token", __t));
 }
+/// Whether __t and the token after it were written with no space between
+/// them (1.5).
+inline bool is_joint(const token &__t) {
+  return __result_bool(__query("is_joint", __t));
+}
 /// The entity an entity token holds.
 inline info entity_of(const token &__t) {
   return __result_info(__query("entity_of", __t));

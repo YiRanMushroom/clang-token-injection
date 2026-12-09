@@ -3576,6 +3576,15 @@ ASTReader::ReadControlBlock(ModuleFile &F,
         ImportedFile = PP.getHeaderSearchInfo().getPrebuiltModuleFileName(
             ImportedName, /*FileMapOnly*/ !IsImportingStdCXXModule);
 
+      // The file the module that imports it read it from (ASTWriter): a
+      // compile is given only the modules it imports itself.
+      if (IsCXX20ModuleOrPrebuiltHeaderUnit) {
+        unsigned PathIdx = Idx + 3;
+        StringRef StoredPath = ReadStringBlob(Record, PathIdx, Blob);
+        if (ImportedFile.empty() && !Diagnosed && !StoredPath.empty())
+          ImportedFile = ModuleFileName::makeExplicit(StoredPath);
+      }
+
       if (IsCXX20ModuleOrPrebuiltHeaderUnit && ImportedFile.empty()) {
         if (Diagnosed)
           return Missing;

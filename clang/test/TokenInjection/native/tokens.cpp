@@ -87,6 +87,13 @@ export namespace gen {
   token_sequence s = tokenize("f(", r, ") + 1");
   return s.size() == 6 && is_entity_token(s[2]) && entity_of(s[2]) == r;
 }
+// is_joint (1.5): a>>b written together, > > apart (>> is one token).
+@impl std::string joints(token_sequence s) {
+  std::string out;
+  for (token t : s)
+    out += is_joint(t) ? "j" : "-";
+  return out;
+}
 @impl int check_fields(token_sequence fields) {
   for (auto f : split_commas(fields))
     if (source_text_of(f) == "bad")
@@ -151,6 +158,7 @@ namespace gen {
 @nc consteval std::meta::token_sequence built();
 @nc consteval std::string entity(std::meta::token_sequence);
 @nc consteval int check_fields(std::meta::token_sequence);
+@nc consteval std::string joints(std::meta::token_sequence);
 @nc consteval std::meta::token_sequence call_of(std::meta::info);
 @nc consteval bool call_entity(std::meta::info);
 @nc consteval std::string keep(std::meta::token_sequence);
@@ -175,6 +183,7 @@ constexpr int n = 0;
 static_assert(gen::call_of(^^n) == ^^{ f(\(^^n)) + 1 });
 static_assert(gen::call_of(^^Row) != ^^{ f(Row) + 1 });
 static_assert(gen::call_entity(^^Row));
+static_assert(gen::joints(^^{ a>>b > > c }) == "jj----");
 
 constexpr int checked = gen::check_fields(^^{ x, bad, y }); // expected-error {{no field named bad}}
 
