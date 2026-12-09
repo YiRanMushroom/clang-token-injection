@@ -39,10 +39,27 @@ using namespace clang;
 /// What a missing <meta> is reported as.
 static constexpr llvm::StringLiteral MetaTypeName = "std::meta::token_sequence";
 
+void SemaTokenInjection::literalLibraryDecls(
+    SmallVectorImpl<const NamedDecl *> &Decls) {
+  NamespaceDecl *Meta = literalMetaNamespace();
+  if (!Meta)
+    return;
+  for (StringRef Name :
+       {"token_sequence", "__tokens_literal", "__interp", "__interp_comma",
+        "__interp_list", "__interpolable", "queue_injection"}) {
+    LookupResult R(SemaRef, &getASTContext().Idents.get(Name),
+                   SourceLocation(), Sema::LookupOrdinaryName);
+    R.setAllowHidden(true);
+    SemaRef.LookupQualifiedName(R, Meta);
+    llvm::append_range(Decls, R);
+    R.suppressDiagnostics();
+  }
+}
+
 NamespaceDecl *SemaTokenInjection::literalMetaNamespace() {
   Sema &S = SemaRef;
   NamespaceDecl *Meta = S.lookupStdMetaNamespace();
-  if (Meta || !MacroCallLiterals)
+  if (Meta)
     return Meta;
   NamespaceDecl *Std = S.getStdNamespace();
   if (!Std)
@@ -68,7 +85,7 @@ ExprResult SemaTokenInjection::buildStdMetaCall(StringRef Name,
     return ExprError();
   LookupResult R(S, &getASTContext().Idents.get(Name), Loc,
                  Sema::LookupOrdinaryName);
-  R.setAllowHidden(MacroCallLiterals);
+  R.setAllowHidden(true);
   NamespaceDecl *Meta = literalMetaNamespace();
   if (!Meta || !S.LookupQualifiedName(R, Meta) || R.isAmbiguous()) {
     R.suppressDiagnostics();
@@ -105,7 +122,8 @@ ExprResult SemaTokenInjection::CheckInterpolationOperand(Expr *E) {
   // the type a forwarding reference deduces for the operand.
   LookupResult R(S, &C.Idents.get("__interpolable"), Loc,
                  Sema::LookupOrdinaryName);
-  NamespaceDecl *Meta = S.lookupStdMetaNamespace();
+  R.setAllowHidden(true);
+  NamespaceDecl *Meta = literalMetaNamespace();
   ConceptDecl *Concept = nullptr;
   if (Meta && S.LookupQualifiedName(R, Meta))
     Concept = R.getAsSingle<ConceptDecl>();
@@ -178,7 +196,7 @@ ExprResult SemaTokenInjection::ActOnTokenSequenceLiteral(
   NamespaceDecl *Meta = literalMetaNamespace();
   LookupResult Check(S, &C.Idents.get("__tokens_literal"), OpLoc,
                      Sema::LookupOrdinaryName);
-  Check.setAllowHidden(MacroCallLiterals);
+  Check.setAllowHidden(true);
   if (!Meta || !S.LookupQualifiedName(Check, Meta)) {
     Check.suppressDiagnostics();
     Diag(OpLoc, diag::err_ti_literal_requires_meta) << MetaTypeName;
