@@ -1033,6 +1033,10 @@ std::optional<HoverInfo> getHoverContents(const Attr *A, ParsedAST &AST) {
 void addLayoutInfo(const NamedDecl &ND, HoverInfo &HI) {
   if (ND.isInvalidDecl())
     return;
+  // Token injection: a declaration its decorator replaced or discarded (a
+  // field no longer among the fields of its class) has no layout.
+  if (ND.hasAttr<TIDiscardedAttr>())
+    return;
 
   const auto &Ctx = ND.getASTContext();
   if (auto *RD = llvm::dyn_cast<RecordDecl>(&ND)) {
