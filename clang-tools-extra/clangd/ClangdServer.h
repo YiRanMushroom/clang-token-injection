@@ -44,6 +44,7 @@
 namespace clang {
 namespace clangd {
 class NativeWatcher;
+class TokenSequenceInjectionStore;
 /// Manages a collection of source files and derived data (ASTs, indexes),
 /// and provides language-aware features such as code completion.
 ///
@@ -529,6 +530,9 @@ private:
   std::optional<TUScheduler> WorkScheduler;
   // Rebuilds open files whose native code changed (NativeWatcher.h).
   std::unique_ptr<NativeWatcher> NativeDeps;
+  // Where the last full parse of each file injected its token sequence
+  // literals, for completion in them (TokenSequenceCompletion.h).
+  std::unique_ptr<TokenSequenceInjectionStore> TokenSequences;
   // Invalidation policy used for actions that we assume are "transient".
   TUScheduler::ASTActionInvalidation Transient;
 

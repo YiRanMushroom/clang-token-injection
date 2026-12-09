@@ -162,6 +162,29 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
   }
 }
 
+void Preprocessor::recordTokenSequenceInjection(SourceLocation Point,
+                                                ArrayRef<Token> Toks) {
+  if (!RecordTokenSequences || Point.isInvalid())
+    return;
+  SourceManager &SM = getSourceManager();
+  TokenSequenceInjection Rec;
+  Rec.Point = Point;
+  for (const Token &Tok : Toks) {
+    SourceLocation Loc = Tok.getLocation();
+    if (!Loc.isMacroID())
+      continue;
+    const SrcMgr::SLocEntry &E = SM.getSLocEntry(SM.getFileID(Loc));
+    if (!E.isExpansion() ||
+        E.getExpansion().getKind() != SrcMgr::ExpansionKind::Injection)
+      continue;
+    SourceLocation Spelling = SM.getSpellingLoc(Loc);
+    if (Rec.Spellings.empty() || Rec.Spellings.back() != Spelling)
+      Rec.Spellings.push_back(Spelling);
+  }
+  if (!Rec.Spellings.empty())
+    TokenSequenceInjections.push_back(std::move(Rec));
+}
+
 void Preprocessor::EnterInjectedTokenStream(ArrayRef<Token> Toks,
                                             SourceRange Site,
                                             SrcMgr::ExpansionKind Kind) {

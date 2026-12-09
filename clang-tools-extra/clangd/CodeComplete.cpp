@@ -18,6 +18,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "CodeComplete.h"
+#include "TokenSequenceCompletion.h"
 #include "AST.h"
 #include "CodeCompletionStrings.h"
 #include "Compiler.h"
@@ -2351,16 +2352,29 @@ maybeFunctionArgumentCommentStart(llvm::StringRef Content) {
   return std::nullopt;
 }
 
-CodeCompleteResult codeComplete(PathRef FileName, Position Pos,
-                                const PreambleData *Preamble,
-                                const ParseInputs &ParseInput,
-                                CodeCompleteOptions Opts,
-                                SpeculativeFuzzyFind *SpecFuzzyFind) {
+CodeCompleteResult
+codeComplete(PathRef FileName, Position Pos, const PreambleData *Preamble,
+             const ParseInputs &ParseInput, CodeCompleteOptions Opts,
+             SpeculativeFuzzyFind *SpecFuzzyFind,
+             const TokenSequenceInjections *TokenSequences) {
   auto Offset = positionToOffset(ParseInput.Contents, Pos);
   if (!Offset) {
     elog("Code completion position was invalid {0}", Offset.takeError());
     return CodeCompleteResult();
   }
+  if (TokenSequences && Preamble)
+    if (auto Spliced =
+            spliceAtInjection(ParseInput.Contents, *Offset, *TokenSequences)) {
+      ParseInputs AtInjection = ParseInput;
+      AtInjection.Contents = std::move(Spliced->Contents);
+      Position InjectionPos =
+          offsetToPosition(AtInjection.Contents, Spliced->Offset);
+      CodeCompleteResult Result =
+          codeComplete(FileName, InjectionPos, Preamble, AtInjection, Opts,
+                       SpecFuzzyFind);
+      mapSplicedCompletion(Result, ParseInput.Contents, *Offset);
+      return Result;
+    }
 
   auto Content = llvm::StringRef(ParseInput.Contents).take_front(*Offset);
   if (auto OffsetBeforeComment = maybeFunctionArgumentCommentStart(Content)) {

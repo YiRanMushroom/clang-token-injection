@@ -477,6 +477,8 @@ ParsedAST::build(llvm::StringRef Filename, const ParseInputs &Inputs,
     Marks = Patch->marks();
   }
   auto &PP = Clang->getPreprocessor();
+  // For completion in token sequence literals (TokenSequenceCompletion.h).
+  PP.setRecordTokenSequences(true);
   auto MacroCollector = std::make_unique<CollectMainFileMacros>(PP, Macros);
   auto *MacroCollectorPtr = MacroCollector.get(); // so we can call doneParse()
   PP.addPPCallbacks(std::move(MacroCollector));

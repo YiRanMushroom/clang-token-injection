@@ -79,6 +79,7 @@ private:
   }
 
   void addSlot(SourceLocation Loc, bool LeadingSpace, ExprResult Piece);
+  void codeComplete();
   void handleBackslash(unsigned Depth);
   ExprResult parseParenOperand(SourceLocation Loc);
   /// 'e', 'p...' or 'p...; sep', then \p Close.
@@ -111,6 +112,38 @@ void TokenInjectionParser::LiteralParser::addSlot(SourceLocation Loc,
   Slot.setFlagValue(Token::LeadingSpace, LeadingSpace);
   Toks.push_back(Slot);
   Pieces.push_back(Piece.get());
+}
+
+/// Code completion in the tokens of a literal (spec 18): names of the scope
+/// where the literal is written. The name being written is completed as an
+/// expression: the identifiers, '::' and member accesses right before the
+/// cursor are parsed again in front of the completion token. (clangd
+/// completes a literal whose injection a full parse recorded at the place of
+/// the injection instead.)
+void TokenInjectionParser::LiteralParser::codeComplete() {
+  size_t Start = Toks.size();
+  while (Start != 0) {
+    const Token &T = Toks[Start - 1];
+    if (!T.isOneOf(tok::identifier, tok::coloncolon, tok::period, tok::arrow,
+                   tok::kw_this, tok::kw_template))
+      break;
+    --Start;
+  }
+  // A member access needs the object before it.
+  while (Start != Toks.size() && Toks[Start].isOneOf(tok::period, tok::arrow))
+    ++Start;
+  if (Start == Toks.size()) {
+    P.cutOffParsing();
+    Actions.CodeCompletion().CodeCompleteOrdinaryName(
+        P.getCurScope(), SemaCodeCompletion::PCC_Statement);
+    return;
+  }
+  SmallVector<Token, 8> Name(Toks.begin() + Start, Toks.end());
+  Name.push_back(P.Tok); // the completion token
+  P.PP.EnterTokenStream(Name, /*DisableMacroExpansion=*/true,
+                        /*IsReinject=*/true);
+  consumeRaw();
+  (void)P.ParseExpression();
 }
 
 ExprResult TokenInjectionParser::LiteralParser::skipOperand(
@@ -241,6 +274,10 @@ ExprResult TokenInjectionParser::LiteralParser::parse(SourceLocation OpLoc) {
   SmallVector<unsigned, 4> Braces{0};
   while (true) {
     unsigned Depth = Braces.size() - 1;
+    if (P.Tok.is(tok::code_completion)) {
+      codeComplete();
+      return ExprError();
+    }
     if (P.Tok.is(tok::eof)) {
       P.Diag(LBraceLoc, diag::err_ti_literal_unclosed);
       return ExprError();
@@ -283,6 +320,7 @@ ExprResult TokenInjectionParser::LiteralParser::parse(SourceLocation OpLoc) {
     pushRaw();
   }
   SourceLocation RBraceLoc = P.ConsumeBrace();
+  P.PP.recordTokenSequenceLiteral(SourceRange(LBraceLoc, RBraceLoc));
   if (Invalid)
     return ExprError();
   return Actions.TokenInjection().ActOnTokenSequenceLiteral(
