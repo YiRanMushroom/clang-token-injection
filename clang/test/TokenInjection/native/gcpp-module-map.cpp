@@ -5,19 +5,20 @@
 
 // RUN: rm -rf %t && split-file %s %t && cd %t
 
-// Program build: the target version is the main compile; the native version
-// for the target is an extra run, then a relocatable link.
+// Program build: the native version for the target is compiled first, to
+// bitcode, by a run of the driver; the compile of the target version links it
+// in (one object, on every target).
 // RUN: %clang -### --target=x86_64-linux-gnu -std=c++26 \
 // RUN:   -fgcpp-module-map=a.modmap -c a.cppm -o a.o 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=PROG
+// PROG: "-fgcpp-module-map=a.modmap"
+// PROG-SAME: "-fgcpp-module-map-entry=m@native.for-target" "-emit-llvm" "-o" "a.o.gcpp1.bc"
 // PROG: "-cc1"
 // PROG-SAME: "-fmodule-file=dep=bmi/dep.pcm"
 // PROG-SAME: "-fmodule-output=bmi/m.pcm"
+// PROG-SAME: "-mlink-bitcode-file" "a.o.gcpp1.bc"
 // PROG-SAME: "-fnative-import-file=dep=bmi/dep@native.pcm"
 // PROG-NOT: "-fgcpp-native-build"
-// PROG: "-fgcpp-module-map=a.modmap"
-// PROG-SAME: "-fgcpp-module-map-entry=m@native.for-target" "-o" "a.o.gcpp1.o"
-// PROG: "-r" "-nostdlib" "-fuse-ld=lld" "--target=x86_64-unknown-linux-gnu" "-o" "a.o" "a.o" "a.o.gcpp1.o"
 
 // The extra run compiles the native version for the target as native code.
 // RUN: %clang -### --target=x86_64-linux-gnu -std=c++26 \
@@ -28,7 +29,7 @@
 // EXTRA-SAME: "-fmodule-output=bmi/m@native.for-target.pcm"
 // EXTRA-SAME: "-fgcpp-native-build"
 // EXTRA-SAME: "-ftarget-import-file=dep=bmi/dep.pcm"
-// EXTRA-NOT: "-r" "-nostdlib"
+// EXTRA-NOT: "-mlink-bitcode-file"
 
 // RUN: not %clang -### --target=x86_64-linux-gnu -std=c++26 \
 // RUN:   -fgcpp-module-map=a.modmap -fgcpp-module-map-entry=nope \
@@ -40,11 +41,13 @@
 // RUN:   | FileCheck %s --check-prefix=UNREAD
 // UNREAD: error: cannot read the module map 'missing.modmap'
 
-// Not yet on targets whose objects the driver does not merge.
-// RUN: not %clang -### --target=x86_64-pc-windows-msvc -std=c++26 \
+// The same on Windows.
+// RUN: %clang -### --target=x86_64-pc-windows-msvc -std=c++26 \
 // RUN:   -fgcpp-module-map=a.modmap -c a.cppm -o a.o 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=WIN
-// WIN: error: compiling one unit in several versions in one build (m, m@native.for-target) is not implemented for target 'x86_64-pc-windows-msvc' yet
+// WIN: "-fgcpp-module-map-entry=m@native.for-target" "-emit-llvm" "-o" "a.o.gcpp1.bc"
+// WIN: "-cc1" "-triple" "x86_64-pc-windows-msvc
+// WIN-SAME: "-mlink-bitcode-file" "a.o.gcpp1.bc"
 
 // Native build of a target: a unit no version is needed of is compiled empty.
 // RUN: %clang -### --target=x86_64-linux-gnu -std=c++26 -fgcpp-native-twin \
