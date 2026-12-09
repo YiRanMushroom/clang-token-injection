@@ -142,7 +142,7 @@ public:
   bool nativeDecorate(bool Implementation, Decl *D, StringRef Name,
                       SourceRange Site) override;
   bool nativeCall(const FunctionDecl *FD, StringRef In, std::string &Out,
-                  SourceLocation Loc) override;
+                  SourceLocation Loc, InjectionSource Source) override;
   QualType nativeTypeNamed(StringRef Name) override;
   void nativeAnswer(StringRef Bytes) override;
   uint64_t nativeHandle(const APValue &Reflection, bool ForNextCall) override;

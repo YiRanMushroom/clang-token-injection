@@ -266,15 +266,32 @@ function(_gcpp_make_twins)
       if(abs)
         target_sources(${twin} PRIVATE ${abs})
       endif()
+      # Each module file set with its visibility: the native version of a
+      # PUBLIC module is imported by the native builds of the targets that
+      # link <t> (their twins link this one).
       get_target_property(sets ${t} CXX_MODULE_SETS)
-      if(sets)
-        foreach(set IN LISTS sets)
-          get_target_property(files ${t} CXX_MODULE_SET_${set})
-          get_target_property(dirs ${t} CXX_MODULE_DIRS_${set})
-          target_sources(${twin} PRIVATE FILE_SET ${set} TYPE CXX_MODULES
-            BASE_DIRS ${dirs} FILES ${files})
-        endforeach()
+      get_target_property(isets ${t} INTERFACE_CXX_MODULE_SETS)
+      if(NOT sets)
+        set(sets "")
       endif()
+      if(NOT isets)
+        set(isets "")
+      endif()
+      set(all_sets ${sets} ${isets})
+      list(REMOVE_DUPLICATES all_sets)
+      foreach(set IN LISTS all_sets)
+        if(set IN_LIST sets AND set IN_LIST isets)
+          set(vis PUBLIC)
+        elseif(set IN_LIST sets)
+          set(vis PRIVATE)
+        else()
+          set(vis INTERFACE)
+        endif()
+        get_target_property(files ${t} CXX_MODULE_SET_${set})
+        get_target_property(dirs ${t} CXX_MODULE_DIRS_${set})
+        target_sources(${twin} ${vis} FILE_SET ${set} TYPE CXX_MODULES
+          BASE_DIRS ${dirs} FILES ${files})
+      endforeach()
       # <t>'s options, its usage requirements included (not the native code
       # <t> loads: that is this twin), then the native build's own.
       set_property(TARGET ${twin} PROPERTY COMPILE_OPTIONS

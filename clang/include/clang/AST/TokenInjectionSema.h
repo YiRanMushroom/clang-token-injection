@@ -200,8 +200,11 @@ public:
   /// the native function known under the same name with the same type, with
   /// the serialized argument list \p In; \p Out gets the serialized result.
   /// False after a diagnostic at \p Loc (the call being evaluated).
+  /// \p Source: what the evaluation making the call evaluates, which the
+  /// queries of the native code see (current_access, 4.4).
   virtual bool nativeCall(const FunctionDecl *FD, StringRef In,
-                          std::string &Out, SourceLocation Loc) = 0;
+                          std::string &Out, SourceLocation Loc,
+                          InjectionSource Source) = 0;
 
   /// The type of this program known in native code under \p Name (spelled
   /// as the native code spells its own types, 4.2); null if there is none.

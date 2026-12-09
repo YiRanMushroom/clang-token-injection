@@ -1,0 +1,174 @@
+// recon/spec/behavior.md 4.4: std::meta::native::token_sequence and token,
+// the native counterparts of chapter 1. They cross as handles valid during
+// the call (wire<token_sequence> both ways), keep their locations, and have
+// the read-only operations of std::meta's token types.
+
+// REQUIRES: cxx-stdlib, plugins
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   --precompile gen.cppm -o gen.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fPIC -c gen.pcm -o gen.o
+// RUN: %clangxx %{cxx-stdlib} -shared gen.o -o libgen%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fnative-calls=in-process -fnative-module-file=gen.pcm \
+// RUN:   -fnative-macro-lib=./libgen%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fnative-calls=isolated -fnative-module-file=gen.pcm \
+// RUN:   -fnative-macro-lib=./libgen%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+
+//--- gen.cppm
+module;
+#include <gtl/tokens>
+#include <meta>
+#include <string>
+#include <vector>
+export module gen;
+
+consteval std::meta::decorator_result impl(std::meta::info f) {
+  return std::meta::native_consteval_implementation_as(f, "");
+}
+
+using namespace std::meta::native;
+
+export namespace gen {
+// The example of 4.4: tokens in, tokens out, injected by the caller.
+@impl token_sequence getters(token_sequence fields) {
+  token_sequence out;
+  for (auto f : split_commas(fields))
+    out = out + tokenize("auto get_" + source_text_of(f) + "() const { return ") +
+          f + tokenize("; }");
+  return out;
+}
+// Read-only operations.
+@impl std::string describe(token_sequence s) {
+  std::string out = std::to_string(s.size()) + ":";
+  for (token t : s) {
+    switch (token_kind_of(t)) {
+    case token_kind::identifier:
+      out += "id(" + identifier_of(t) + ")";
+      break;
+    case token_kind::punctuator:
+      out += "p(" + symbol_of(punctuator_of(t)) + ")";
+      break;
+    default:
+      out += "other(" + display_string_of(t) + ")";
+    }
+  }
+  return out;
+}
+@impl bool operations(token_sequence s) {
+  return s.subseq(1, 1) == tokenize("+") && s[0] == s.front() &&
+         s.back() == id("b") && !s.empty() && token_sequence{}.empty() &&
+         (s.end() - s.begin()) == 3 && s == tokenize("a + b") &&
+         !(s == tokenize("a + c")) && token_sequence(id("x", 1)) == tokenize("x1") &&
+         split_commas(tokenize("A<b, c>")).size() == 2 &&
+         split_commas(tokenize("A<b, c>"), {.angle_brackets = true}).size() == 1;
+}
+@impl token_sequence built() {
+  token_sequence s = tokenize("int v = ", 4, ";");
+  s += str_lit("text");
+  return s;
+}
+// A token holding an entity gives it as a native::info.
+@impl std::string entity(token_sequence s) {
+  token t = s[0];
+  if (!is_entity_token(t))
+    return "not an entity";
+  return display_string_of(entity_of(t));
+}
+// error_at on a token reports at that token in the program.
+@impl int check_fields(token_sequence fields) {
+  for (auto f : split_commas(fields))
+    if (source_text_of(f) == "bad")
+      error_at(f, "no field named bad");
+  return 0;
+}
+// <gtl/tokens> on native tokens (17.1).
+@impl std::string gtl_helpers(token_sequence s) {
+  std::string out = std::to_string(gtl::split_top_level(s, ",").size()) + "," +
+                    std::to_string(gtl::find_top_level(s, "=>"));
+  token hex = tokenize("0x10")[0];
+  out += "," + gtl::spelling_of(hex) + "," + std::to_string(gtl::literal_value<int>(hex));
+  out += "," + gtl::literal_value<std::string>(tokenize("\"a\\n\"")[0]);
+  gtl::token_cursor c(s);
+  c.next();
+  out += c.accept("(") ? ",accepted" : ",not accepted";
+  out += "," + gtl::spelling_of(c.peek());
+  try {
+    (void)gtl::literal_value<char>(tokenize("300")[0]);
+  } catch (const exception &e) {
+    out += std::string_view(e.what()).find("does not fit the type") != std::string_view::npos
+               ? std::string(",does not fit")
+               : std::string(",") + e.what();
+  }
+  return out;
+}
+@impl int cursor_error(token_sequence s) {
+  gtl::token_cursor c(s);
+  c.expect("(", "expected (");
+  return 0;
+}
+// A sequence kept past its call throws native::exception when used.
+@impl std::string keep(token_sequence s) {
+  static token_sequence saved;
+  static bool has = false;
+  if (!has) {
+    saved = s;
+    has = true;
+    return "kept";
+  }
+  try {
+    return std::to_string(saved.size());
+  } catch (const exception &e) {
+    return e.what();
+  }
+}
+} // namespace gen
+
+//--- main.cpp
+#include <concepts>
+#include <meta>
+#include <string>
+
+consteval std::meta::decorator_result nc(std::meta::info f) {
+  return std::meta::native_consteval_as(f, "");
+}
+
+namespace gen {
+@nc consteval std::meta::token_sequence getters(std::meta::token_sequence);
+@nc consteval std::string describe(std::meta::token_sequence);
+@nc consteval bool operations(std::meta::token_sequence);
+@nc consteval std::meta::token_sequence built();
+@nc consteval std::string entity(std::meta::token_sequence);
+@nc consteval int check_fields(std::meta::token_sequence);
+@nc consteval std::string keep(std::meta::token_sequence);
+@nc consteval std::string gtl_helpers(std::meta::token_sequence);
+@nc consteval int cursor_error(std::meta::token_sequence);
+} // namespace gen
+
+struct P {
+  int x, y;
+  consteval { std::meta::queue_injection(gen::getters(^^{ x, y })); }
+};
+static_assert(requires(const P p) { { p.get_x() } -> std::same_as<int>; p.get_y(); });
+
+static_assert(gen::describe(^^{ f(a) }) == "4:id(f)p(()id(a)p())");
+static_assert(gen::operations(^^{ a + b }));
+static_assert(gen::built() == ^^{ int v = 4; "text" });
+
+struct Row {};
+static_assert(gen::entity(^^{ \(^^Row) }) == "Row");
+static_assert(gen::entity(^^{ Row }) == "not an entity");
+
+constexpr int checked = gen::check_fields(^^{ x, bad, y }); // expected-error {{no field named bad}}
+
+static_assert(gen::gtl_helpers(^^{ f(a, b), [c, d], e => g }) ==
+              "3,14,0x10,16,a\n,accepted,a,does not fit");
+constexpr int cursor = gen::cursor_error(^^{ x }); // expected-error {{expected (}}
+
+static_assert(gen::keep(^^{ a b }) == "kept");
+static_assert(gen::keep(^^{ c }) ==
+              "std::meta::native: a std::meta::native::token_sequence used after the native call that obtained it ended");

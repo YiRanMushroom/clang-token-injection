@@ -21,6 +21,7 @@
 #define LLVM_CLANG_SEMA_SEMANATIVE_H
 
 #include "clang/AST/APValue.h"
+#include "clang/AST/SemaProxy.h"
 #include "clang/AST/Type.h"
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/SourceLocation.h"
@@ -53,7 +54,7 @@ public:
 
   /// TokenInjectionSema::nativeCall.
   bool call(const FunctionDecl *FD, StringRef In, std::string &Out,
-            SourceLocation Loc);
+            SourceLocation Loc, InjectionSource Source = {});
 
   /// TokenInjectionSema::nativeTypeNamed.
   QualType typeNamed(StringRef Name);
@@ -177,6 +178,9 @@ private:
     std::string Answer;
     /// The place of the native call.
     SourceLocation Loc;
+    /// What the evaluation that made the call evaluates (a consteval block,
+    /// a decorator run): the queries are evaluated as part of it.
+    InjectionSource Source;
     uint64_t add(const APValue &R);
   };
   /// The running native calls, innermost last.

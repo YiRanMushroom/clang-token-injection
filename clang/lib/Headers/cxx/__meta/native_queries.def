@@ -11,7 +11,8 @@
  * of the same name, called by the compiler at the place of the native call
  * with the arguments given (native_query.h). Result kinds: info, bool, size,
  * text (std::string), infos (std::vector<info>), access, offset
- * (member_offset), location (source_location), operator, ordering, void.
+ * (member_offset), location (source_location), operator, ordering, void,
+ * tokens (native::token_sequence).
  * Not here: functions that change the program, and those that take or give
  * values of other types (extract, reflect_constant, ...).
  */
@@ -249,3 +250,26 @@ __TIN_NATIVE_QUERY(lookup, info)
 __TIN_NATIVE_QUERY(depends_on, void)
 __TIN_NATIVE_QUERY(error_in_file, void)
 __TIN_NATIVE_QUERY(error_at, void)
+// 1.6 token reflections (with -ftoken-reflections, as in std::meta).
+#if defined(__cpp_impl_token_reflections)
+__TIN_NATIVE_QUERY(default_argument_of, tokens)
+__TIN_NATIVE_QUERY(default_initializer_of, tokens)
+__TIN_NATIVE_QUERY(initializer_tokens_of, tokens)
+__TIN_NATIVE_QUERY(function_body_of, info)
+__TIN_NATIVE_QUERY(is_function_body, bool)
+__TIN_NATIVE_QUERY(body_tokens_of, tokens)
+__TIN_NATIVE_QUERY(class_definition_of, info)
+__TIN_NATIVE_QUERY(is_class_definition, bool)
+__TIN_NATIVE_QUERY(member_specification_tokens_of, tokens)
+__TIN_NATIVE_QUERY(base_clause_tokens_of, tokens)
+#endif
+// Declarations as tokens, 3.9 preprocessor contexts, 4.5, annotations.
+__TIN_NATIVE_QUERY(declaration_tokens_of, tokens)
+__TIN_NATIVE_QUERY(current_preprocessor_context, info)
+__TIN_NATIVE_QUERY(macro_definitions_of, info)
+__TIN_NATIVE_QUERY(translation_unit_of, info)
+__TIN_NATIVE_QUERY(evaluation_place_of, info)
+__TIN_NATIVE_QUERY(preprocess, tokens)
+__TIN_NATIVE_QUERY(is_native_module, bool)
+__TIN_NATIVE_QUERY(is_open, bool)
+__TIN_NATIVE_QUERY(reflect_constant_string, info)

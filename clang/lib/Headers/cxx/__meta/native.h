@@ -817,8 +817,10 @@ bool __native_catch(const exception_ptr &__e, ::std::string &__res,
   bool __done = false;
   auto __one = [&]<class _Tp>() {
     // Only a type that is read back as itself is thrown at the call (a
-    // reflection is not thrown: its handle is valid only during the call).
-    if constexpr (__wire_crosses<_Tp> && !is_same_v<_Tp, info>) {
+    // reflection or a token sequence is not thrown: its handle is valid only
+    // during the call).
+    if constexpr (__wire_crosses<_Tp> && !is_same_v<_Tp, info> &&
+                  !is_same_v<_Tp, token_sequence>) {
     if (__done)
       return;
     try {
