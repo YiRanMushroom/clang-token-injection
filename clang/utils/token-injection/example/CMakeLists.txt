@@ -25,7 +25,7 @@ target_native_compile_definitions(native_cfg INTERFACE GEO_UNIT=1)
 target_native_link_libraries(native_cfg INTERFACE mathc)
 
 add_library(geo STATIC)
-target_sources(geo PUBLIC FILE_SET CXX_MODULES FILES geo.cppm tally.cppm)
+target_sources(geo PUBLIC FILE_SET CXX_MODULES FILES geo.cppm tally.cppm geohelp.cppm)
 target_sources(geo PRIVATE geo_impl.cpp)
 target_link_libraries(geo PUBLIC gcpp::gcpp native_cfg)
 

@@ -4,11 +4,13 @@ native target module;
 #include <meta>
 export native target module geo;
 
+native import geohelp;
+
 #ifdef __GCPP_NATIVE__
 namespace geo {
 int twice_sum(int a, int b); // geo_impl.cpp
 @std::meta::native_consteval_implementation export int perimeter(int w, int h) {
-  return twice_sum(w, h) * GEO_UNIT;
+  return twice_sum(w, h) * GEO_UNIT * unit();
 }
 // Tokens in, tokens out (4.4): a getter for each field, which the caller
 // injects.
