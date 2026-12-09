@@ -449,8 +449,14 @@ public:
       if (auto *ND = dyn_cast<NamedDecl>(D))
         ND->invalidateCachedLinkage();
     }
+    for (const NamespaceDecl *NS : Deferred)
+      DeferredSet->erase(NS);
   }
   SmallVector<std::pair<Decl *, Decl::ModuleOwnershipKind>, 4> Old;
+  /// The open namespace definitions this export made exported when they end,
+  /// in Sema::DeferredExportedNamespaces (DeferredSet).
+  SmallVector<const NamespaceDecl *, 2> Deferred;
+  llvm::SmallPtrSetImpl<const NamespaceDecl *> *DeferredSet = nullptr;
 };
 } // namespace
 
@@ -493,7 +499,16 @@ EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
   };
   Export(D);
   // As with a written export, the namespaces around the entity are exported
-  // too, so that lookup reaches it: their definitions in this module.
+  // too, so that lookup reaches it: their definitions in this module. A
+  // definition still open is exported where it ends (as for a written
+  // export, Sema::ActOnStartExportDecl's DeferredExportedNamespaces): exported
+  // now, it would export every declaration that follows in it.
+  auto IsOpen = [&](const NamespaceDecl *R) {
+    for (const DeclContext *C = S.CurContext; C; C = C->getLexicalParent())
+      if (C == R)
+        return true;
+    return false;
+  };
   for (DeclContext *DC = D->getDeclContext()->getRedeclContext();
        auto *NS = dyn_cast<NamespaceDecl>(DC);
        DC = NS->getParent()->getRedeclContext())
@@ -504,6 +519,13 @@ EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
           R->getModuleOwnershipKind() ==
               Decl::ModuleOwnershipKind::VisibleWhenImported)
         continue;
+      if (IsOpen(R)) {
+        if (S.DeferredExportedNamespaces.insert(R).second) {
+          Entry->Deferred.push_back(R);
+          Entry->DeferredSet = &S.DeferredExportedNamespaces;
+        }
+        continue;
+      }
       Entry->Old.push_back({R, R->getModuleOwnershipKind()});
       R->setModuleOwnershipKind(Decl::ModuleOwnershipKind::VisibleWhenImported);
     }
