@@ -1,7 +1,8 @@
 # An example of native code (recon/spec/behavior.md 4.5): geo is a module with
 # a target version and a native version. app calls geo::perimeter at compile
 # time; the call runs geo's native version inside the compiler, which uses the
-# ordinary shared library mathc.
+# ordinary shared library mathc. units has both versions too, and the program
+# links both: main.cpp imports its target version, side.cpp its native version.
 #
 #   cmake -G Ninja -DCMAKE_CXX_COMPILER=<package>/bin/clang++ -S . -B build
 #   cmake --build build && ./build/app
@@ -26,5 +27,6 @@ target_sources(geo PUBLIC FILE_SET CXX_MODULES FILES geo.cppm)
 target_sources(geo PRIVATE geo_impl.cpp)
 target_link_libraries(geo PUBLIC gcpp::gcpp native_cfg)
 
-add_executable(app main.cpp)
+add_executable(app main.cpp side.cpp)
+target_sources(app PRIVATE FILE_SET CXX_MODULES FILES units.cppm)
 target_link_libraries(app PRIVATE geo)
