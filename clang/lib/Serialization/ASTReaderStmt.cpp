@@ -640,7 +640,8 @@ TokenSequence *ASTRecordReader::readTokenSequenceRef() {
       T.setIdentifierInfo(II);
     }
   }
-  return const_cast<TokenSequence *>(TokenSequence::create(Ctx, Toks));
+  return const_cast<TokenSequence *>(
+      TokenSequence::create(Ctx, Toks, /*MarkJoints=*/false));
 }
 
 ReflectedPreprocessorPart *ASTRecordReader::readPreprocessorPartRef() {

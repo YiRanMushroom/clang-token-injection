@@ -133,13 +133,24 @@ public:
   /// is equal to any other).
   static const TokenSequence *createEmpty(const ASTContext &C);
 
-  /// A sequence holding a copy of \p Toks.
+  /// A sequence holding a copy of \p Toks. With \p MarkJoints, a token
+  /// followed in the sequence by one written directly after it (same text,
+  /// nothing between) is marked joint (Token::JointWithNext, is_joint); the
+  /// flag of the last token is kept. Without, all flags are kept: the tokens
+  /// come from sequences (a slice, the pieces of a literal) or an AST file.
   static const TokenSequence *create(const ASTContext &C,
-                                     ArrayRef<Token> Toks);
+                                     ArrayRef<Token> Toks,
+                                     bool MarkJoints = true);
+
+  /// Whether \p B is written directly after \p A: in the same text, with no
+  /// whitespace or comment between (neither is an annotation token).
+  static bool followsDirectly(const ASTContext &C, const Token &A,
+                              const Token &B);
 
   /// The tokens of \p LHS followed by those of \p RHS. Amortized O(size of
   /// RHS) when LHS is the latest sequence built on its buffer; returns one
-  /// of the operands when the other is empty.
+  /// of the operands when the other is empty. The last token of LHS is not
+  /// joint with the first of RHS.
   static const TokenSequence *concat(const ASTContext &C,
                                      const TokenSequence *LHS,
                                      const TokenSequence *RHS);

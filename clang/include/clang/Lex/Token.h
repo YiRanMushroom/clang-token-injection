@@ -67,7 +67,8 @@ class Token {
   tok::TokenKind Kind;
 
   /// Flags - Bits we track about this token, members of the TokenFlags enum.
-  unsigned short Flags;
+  /// (32 bits: Token stays 24 bytes, the field takes the padding after Kind.)
+  unsigned Flags;
 
 public:
   // Various flags set per token:
@@ -96,6 +97,9 @@ public:
         0x2000, // This token is at the start of a physical line.
     IsDigraph = 0x4000, // This punctuator was spelled as a digraph
                         // (<: :> <% %> %: %:%:).
+    JointWithNext = 0x10000, // Token injection: in its token sequence, the
+                             // next token follows this one with no whitespace
+                             // or comment between (std::meta::is_joint).
     SpliceOperand = 0x8000, // Token injection: the reflection that
                             // materializing an entity token put between
                             // '[:' and ':]'; materialized again (a nested
@@ -381,6 +385,10 @@ public:
   /// Return true if this is the operand of a splice made from an entity token
   /// of token injection (it is not an entity token itself).
   bool isSpliceOperand() const { return getFlag(SpliceOperand); }
+
+  /// Return true if, in its token sequence of token injection, the next token
+  /// directly follows this one (std::meta::is_joint).
+  bool isJointWithNext() const { return getFlag(JointWithNext); }
 };
 
 /// Information about the conditional stack (\#if directives)

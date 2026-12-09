@@ -90,7 +90,7 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       return false;
     }
   case Builtin::BI__builtin_ti_token_query:
-    if (Op < 0 || Op > 7)
+    if (Op < 0 || Op > 8)
       return false;
     Shapes.assign({Op == 6 ? S::Integer : S::Sequence});
     return true;

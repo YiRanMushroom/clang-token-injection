@@ -8,7 +8,7 @@
  *
  * Token sequences of token injection (P4380R1 plus extensions,
  * clang/docs/TokenInjection.rst), with -ftoken-injection: token_sequence,
- * token, token_kind, punctuator, id, str_lit, tokenize, display_string_of,
+ * token, token_kind, punctuator, id, str_lit, tokenize, is_joint, display_string_of,
  * source_text_of, the token queries, list_builder, and what the compiler
  * calls for a token sequence literal ^^{ ... } (__tokens_literal, __interp
  * and friends).
@@ -604,6 +604,15 @@ consteval bool is_entity_token(token __t) {
 }
 consteval bool is_value_token(token __t) {
   return __builtin_ti_token_query(5, __t.__info());
+}
+
+/// Whether __t is directly followed by the next token of the sequence it was
+/// taken from, with no whitespace or comment between: what tells `>` `>`
+/// written together from `> >` (a `>>` is one token). From the source for
+/// tokens written there, from the string for tokenize; false across a `+`
+/// join and around an interpolated token.
+consteval bool is_joint(token __t) {
+  return __builtin_ti_token_query(8, __t.__info());
 }
 
 /// The reflection behind an entity token.
