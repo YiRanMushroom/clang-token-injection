@@ -439,10 +439,47 @@ template <class... _Ts> consteval token str_lit(const _Ts &...__pieces) {
   return token(__token_tag(), __token_from_pieces<9>(__pieces...));
 }
 
+template <class _Tp, _Tp... _Is> struct __token_index_seq {};
+
+/// tokenize's text pieces [_Begin, _End): one text, lexed once.
+template <__SIZE_TYPE__ _Begin, __SIZE_TYPE__ _End, class... _Ts>
+consteval token_sequence __tokenize_text(const _Ts &...__pieces) {
+  if constexpr (_Begin == _End)
+    return token_sequence();
+  else
+    return []<__SIZE_TYPE__... _Is>(
+               __token_index_seq<__SIZE_TYPE__, _Is...>, const _Ts &...__p) {
+      return token_sequence(__token_tag(),
+                            __token_from_pieces<10>(__p...[_Begin + _Is]...));
+    }(__make_integer_seq<__token_index_seq, __SIZE_TYPE__, _End - _Begin>(),
+           __pieces...);
+}
+
+/// tokenize from piece _Index on; the text pieces since _Begin are not lexed
+/// yet. A reflection piece ends them: they are lexed, the reflection becomes
+/// the token \(r) inserts, and the pieces after it start a new text.
+template <__SIZE_TYPE__ _Begin, __SIZE_TYPE__ _Index, class... _Ts>
+consteval token_sequence __tokenize_from(const _Ts &...__pieces) {
+  if constexpr (_Index == sizeof...(_Ts))
+    return __tokenize_text<_Begin, _Index>(__pieces...);
+  else if constexpr (__is_same(__remove_cvref(_Ts...[_Index]), info))
+    return __tokenize_text<_Begin, _Index>(__pieces...) +
+           token_sequence(__token_tag(),
+                          __builtin_ti_token_seq(5, __pieces...[_Index])) +
+           __tokenize_from<_Index + 1, _Index + 1>(__pieces...);
+  else
+    return __tokenize_from<_Begin, _Index + 1>(__pieces...);
+}
+
 /// The tokens of the pieces concatenated, lexed once, without preprocessing.
+/// A piece may be a reflection: it becomes one token, the one \(r) inserts,
+/// standing between the tokens of the text around it and never joining them.
 template <class... _Ts>
 consteval token_sequence tokenize(const _Ts &...__pieces) {
-  return token_sequence(__token_tag(), __token_from_pieces<10>(__pieces...));
+  if constexpr ((__is_same(__remove_cvref(_Ts), info) || ...))
+    return __tokenize_from<0, 0>(__pieces...);
+  else
+    return token_sequence(__token_tag(), __token_from_pieces<10>(__pieces...));
 }
 
 //===--------------------------------------------------------------------===//
