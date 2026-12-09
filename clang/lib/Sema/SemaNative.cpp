@@ -421,6 +421,20 @@ QualType SemaNative::programTranslation(QualType T, SourceLocation Loc) {
 }
 
 std::string SemaNative::nativeSpelling(QualType T, SourceLocation Loc) {
+  // The reflection types have their native counterparts by the language
+  // (4.4), whatever the translation unit of the call included: a macro call
+  // needs no <meta> where it is written.
+  QualType C = T.getCanonicalType();
+  if (!C.hasQualifiers()) {
+    if (C->isMetaInfoType())
+      return "::std::meta::native::info";
+    if (const auto *RD = C->getAsCXXRecordDecl())
+      if (RD->getIdentifier() && RD->getName() == "token_sequence")
+        if (const auto *NS = dyn_cast<NamespaceDecl>(RD->getDeclContext()))
+          if (NS->getIdentifier() && NS->getName() == "meta" &&
+              NS->getParent()->isStdNamespace())
+            return "::std::meta::native::token_sequence";
+  }
   // What the native code has where the call has T (4.2): T itself, or the
   // type translate_wire<T> names where the call is formed. translate_wire is
   // the compiler's only: the native code does not see it.
