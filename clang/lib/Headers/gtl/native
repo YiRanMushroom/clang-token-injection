@@ -23,6 +23,12 @@
 //     declared @std::meta::native_consteval: its calls run the native one. It
 //     is exported unless native_eval_options::export_from_target is false (a
 //     helper only the module's own code calls).
+// @gtl::native_only and @gtl::target_only keep a declaration in one version
+// only; in the other it is as if it were not written (nothing of it is
+// parsed, so it may name what exists only in its own version):
+//   @gtl::native_only export std::string read_file(std::string path) { ... }
+//   @gtl::target_only consteval int table_size() { return 16; }
+//
 // export need not be written: native_eval decides it. A written export is
 // accepted; it stays outside the decorated declaration (7.3), so the target
 // version is then exported in any case.
@@ -228,6 +234,28 @@ struct __decorator {
   }
 };
 } // namespace __native_eval_detail
+
+/// The decorator @gtl::native_only: the declaration is kept where
+/// std::meta::is_native_module() is true (the native version of a module,
+/// native code), and dropped elsewhere. It takes the tokens of the declaration
+/// (13.2), so a dropped declaration is never parsed: lookup does not find it,
+/// and its body, initializer and members may use names the other version
+/// lacks. Any declaration, in a module or not; a written export goes with the
+/// kept declaration.
+consteval std::meta::decorator_result
+native_only(std::meta::token_sequence) {
+  return std::meta::is_native_module() ? std::meta::keep()
+                                       : std::meta::discard();
+}
+
+/// The decorator @gtl::target_only: the declaration is kept where
+/// std::meta::is_native_module() is false (the target version of a module,
+/// the program), and dropped in native code, as @gtl::native_only drops it.
+consteval std::meta::decorator_result
+target_only(std::meta::token_sequence) {
+  return std::meta::is_native_module() ? std::meta::discard()
+                                       : std::meta::keep();
+}
 
 /// The decorator @gtl::native_eval: on a function or function template at
 /// namespace scope, defined there, in a module with both versions.
