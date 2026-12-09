@@ -1033,6 +1033,10 @@ std::optional<HoverInfo> getHoverContents(const Attr *A, ParsedAST &AST) {
 void addLayoutInfo(const NamedDecl &ND, HoverInfo &HI) {
   if (ND.isInvalidDecl())
     return;
+  // Token injection: a declaration its decorator replaced or discarded (a
+  // field no longer among the fields of its class) has no layout.
+  if (ND.hasAttr<TIDiscardedAttr>())
+    return;
 
   const auto &Ctx = ND.getASTContext();
   if (auto *RD = llvm::dyn_cast<RecordDecl>(&ND)) {
@@ -1101,6 +1105,9 @@ void maybeAddCalleeArgInfo(const SelectionTree::Node *N, HoverInfo &HI,
 
   if (const auto *CE = OuterNode.Parent->ASTNode.get<CallExpr>()) {
     FD = CE->getDirectCallee();
+    // An operand of an interpolation \( ) is not passed to anything written.
+    if (FD && isUnwrittenCall(*CE, FD->getASTContext()))
+      return;
     Args = {CE->getArgs(), CE->getNumArgs()};
   } else if (const auto *CE =
                  OuterNode.Parent->ASTNode.get<CXXConstructExpr>()) {

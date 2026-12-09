@@ -58,7 +58,8 @@ NamespaceDecl *SemaTokenInjection::literalMetaNamespace() {
 
 ExprResult SemaTokenInjection::buildStdMetaCall(StringRef Name,
                                                 SourceLocation Loc,
-                                                MultiExprArg Args) {
+                                                MultiExprArg Args,
+                                                SourceLocation End) {
   Sema &S = SemaRef;
   // An operand with errors has been diagnosed. Build no reference to the
   // consteval function: one that ends up in no call is diagnosed as taking
@@ -79,7 +80,8 @@ ExprResult SemaTokenInjection::buildStdMetaCall(StringRef Name,
   if (Fn.isInvalid())
     return ExprError();
   ExprResult Call =
-      S.BuildCallExpr(/*Scope=*/nullptr, Fn.get(), Loc, Args, Loc);
+      S.BuildCallExpr(/*Scope=*/nullptr, Fn.get(), Loc, Args,
+                      End.isValid() ? End : Loc);
   if (Call.isInvalid() || Call.get()->containsErrors()) {
     // The call has been diagnosed; the reference is not an escaping one.
     if (auto *DRE = dyn_cast<DeclRefExpr>(Fn.get()->IgnoreImplicit()))
@@ -143,16 +145,22 @@ ExprResult SemaTokenInjection::BuildTokenInterpolation(InterpolationKind K,
   // token sequence, token or reflection is an error in both, and naming a
   // constexpr local there is not an odr-use (it can be interpolated in a
   // lambda or consteval block that does not capture it).
+  // The call spans the interpolation up to its operands (tools select an
+  // operand through it).
+  SourceLocation End;
+  for (Expr *E : Args)
+    if (E && E->getEndLoc().isValid())
+      End = E->getEndLoc();
   switch (K) {
   case InterpolationKind::Value:
     assert(Args.size() == 1 && "\\(e) has one operand");
-    return buildStdMetaCall("__interp", Loc, Args);
+    return buildStdMetaCall("__interp", Loc, Args, End);
   case InterpolationKind::Comma:
     assert(Args.size() == 1 && "\\(p...) has one operand");
-    return buildStdMetaCall("__interp_comma", Loc, Args);
+    return buildStdMetaCall("__interp_comma", Loc, Args, End);
   case InterpolationKind::List:
     assert(Args.size() == 2 && "\\(p...; sep) has two operands");
-    return buildStdMetaCall("__interp_list", Loc, Args);
+    return buildStdMetaCall("__interp_list", Loc, Args, End);
   }
   llvm_unreachable("unknown interpolation kind");
 }
@@ -198,12 +206,14 @@ ExprResult SemaTokenInjection::ActOnTokenSequenceLiteral(
   Args.push_back(Raw);
   Args.append(Pieces.begin(), Pieces.end());
   ExprResult Seq =
-      S.BuildCallExpr(/*Scope=*/nullptr, Fn.get(), OpLoc, Args, OpLoc);
+      S.BuildCallExpr(/*Scope=*/nullptr, Fn.get(), OpLoc, Args,
+                      Braces.getEnd());
   if (Seq.isInvalid() || Seq.get()->containsErrors()) {
     if (auto *DRE = dyn_cast<DeclRefExpr>(Fn.get()->IgnoreImplicit()))
       S.ExprEvalContexts.back().ReferenceToConsteval.erase(DRE);
     return ExprError();
   }
   Expr *SeqArg = Seq.get();
-  return buildStdMetaCall("__tokens_literal", OpLoc, SeqArg);
+  return buildStdMetaCall("__tokens_literal", OpLoc, SeqArg,
+                          Braces.getEnd());
 }

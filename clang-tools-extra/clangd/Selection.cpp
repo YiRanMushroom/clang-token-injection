@@ -18,6 +18,7 @@
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/PrettyPrinter.h"
 #include "clang/AST/RecursiveASTVisitor.h"
+#include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/Basic/OperatorKinds.h"
 #include "clang/Basic/SourceLocation.h"
@@ -679,6 +680,21 @@ public:
   }
   bool TraverseOffsetOfNode(const OffsetOfNode *N) {
     return traverseNode(N, [&] { return Base::TraverseOffsetOfNode(N); });
+  }
+  // Token injection: the call a token sequence literal ^^{ ... } stands for
+  // has the raw tokens of the literal as an argument before the operands of
+  // its interpolations. The raw tokens span the literal, so they are
+  // traversed last: an operand claims its own tokens first.
+  bool TraverseCallExpr(CallExpr *X, DataRecursionQueue *Queue = nullptr) {
+    if (!isTokenSequenceLiteralCall(*X))
+      return Base::TraverseCallExpr(X, Queue);
+    for (Stmt *C : X->children())
+      if (!isa<CXXTokenSequenceExpr>(C) && !TraverseStmt(C))
+        return false;
+    for (Stmt *C : X->children())
+      if (isa<CXXTokenSequenceExpr>(C) && !TraverseStmt(C))
+        return false;
+    return true;
   }
   // Stmt is the same, but this form allows the data recursion optimization.
   bool dataTraverseStmtPre(Stmt *X) {

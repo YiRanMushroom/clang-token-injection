@@ -24,6 +24,7 @@
 #include "support/Path.h"
 #include "support/Trace.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclGroup.h"
 #include "clang/AST/ExternalASTSource.h"
@@ -46,6 +47,7 @@
 #include "clang/Lex/PreprocessingRecord.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/HeuristicResolver.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Serialization/ASTWriter.h"
 #include "clang/Tooling/CompilationDatabase.h"
@@ -513,6 +515,34 @@ ParsedAST::build(llvm::StringRef Filename, const ParseInputs &Inputs,
   // Makes SelectionTree build much faster.
   Tokens.indexExpandedTokens();
   std::vector<Decl *> ParsedDecls = Action->takeTopLevelDecls();
+  // Token injection: a declaration of the main file that a decorator
+  // replaced or discarded left its context, but it is written there: its
+  // decorators and its body are traversed with the other declarations.
+  if (Clang->hasSema() && Clang->getLangOpts().TokenInjection) {
+    const SourceManager &SM = Clang->getSourceManager();
+    llvm::DenseSet<const Decl *> Seen(ParsedDecls.begin(), ParsedDecls.end());
+    bool Added = false;
+    for (Decl *D : Clang->getSema().OpenEntity().discardedEntities()) {
+      if (!isInsideMainFile(D->getLocation(), SM) || !Seen.insert(D).second)
+        continue;
+      if (const auto *ND = dyn_cast<NamedDecl>(D))
+        if (isImplicitTemplateInstantiation(ND))
+          continue;
+      ParsedDecls.push_back(D);
+      Added = true;
+    }
+    // Each comes before the first declaration that contains or follows it:
+    // SelectionTree gives a token to the first node that claims it, and the
+    // context it was written in (a namespace) claims all of its range.
+    auto Key = [&](const Decl *D) {
+      return SM.getExpansionLoc(D->hasAttr<TIDiscardedAttr>() ? D->getBeginLoc()
+                                                             : D->getEndLoc());
+    };
+    if (Added)
+      llvm::stable_sort(ParsedDecls, [&](const Decl *A, const Decl *B) {
+        return SM.isBeforeInTranslationUnit(Key(A), Key(B));
+      });
+  }
   // AST traversals should exclude the preamble, to avoid performance cliffs.
   Clang->getASTContext().setTraversalScope(ParsedDecls);
   for (const auto &L : ASTListeners)

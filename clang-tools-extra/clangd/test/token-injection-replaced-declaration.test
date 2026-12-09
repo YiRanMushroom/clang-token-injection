@@ -1,0 +1,46 @@
+# A declaration that its decorator replaced is not in its namespace, but it is
+# written there: hover and go-to on the decorator name find the decorator
+# function, the outline shows only the replacement, and an include used only
+# in the dropped body is not reported unused. Inside a token sequence literal
+# an interpolated expression is selectable (hover and go-to), and the calls the
+# literal stands for get no parameter hints.
+#
+# RUN: rm -rf %t && split-file %s %t
+# RUN: clangd -enable-config=0 -log=verbose --compile-commands-dir=%t -check=%t/m.cpp 2>&1 \
+# RUN:   | FileCheck -strict-whitespace %s
+
+# CHECK-NOT: not used directly
+# CHECK: Testing features at each token
+# CHECK: 9:1 dec
+# CHECK-NEXT: definition: 1
+# CHECK-NEXT: hover: true
+# CHECK: 12:12 s
+# CHECK-NEXT: definition: 1
+# CHECK-NEXT: hover: true
+# CHECK: All checks completed, 0 errors
+
+#--- compile_flags.txt
+-std=c++26
+-freflection
+-ftoken-injection
+-fdecorators
+
+#--- a.h
+struct A {};
+
+#--- m.cpp
+#include <meta>
+#include "a.h"
+consteval std::meta::decorator_result drop(std::meta::token_sequence) {
+  return std::meta::replace(^^{ int f(); });
+}
+consteval std::meta::decorator_result dec(std::meta::info) {
+  return std::meta::then(^^drop);
+}
+namespace n {
+@dec int f() { A a; return 0; }
+}
+consteval std::meta::token_sequence g(std::meta::token_sequence s) {
+  s = ^^{ \(s) int };
+  return s;
+}
