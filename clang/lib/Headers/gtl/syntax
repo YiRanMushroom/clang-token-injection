@@ -72,9 +72,9 @@ consteval token_sequence __group(const token_sequence &__s, std::size_t &__i,
                 ? "gtl::conditional_compile: expected '(' and a condition"
                 : "gtl::conditional_compile: expected '{' and a block");
   std::size_t __end = __closing(__s, __i);
-  token_sequence __in = __s.subseq(__i + 1, __end - __i - 1);
+  token_sequence __contents = __s.subseq(__i + 1, __end - __i - 1);
   __i = __end + 1;
-  return __in;
+  return __contents;
 }
 
 /// What a taken branch runs: queues the tokens __block (a reflection of
