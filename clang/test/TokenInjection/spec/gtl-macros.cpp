@@ -40,6 +40,7 @@ extern GLboolean __GLEW_VERSION_1_1;
 #define NEGATE(x) (-(x))
 #define MAKE_VERSION(major, minor) (major * 10000 + minor)
 #define SIZE_OF(x) sizeof(x)
+#define IS_CONST(x) __builtin_constant_p(x)
 #define ID(x) (x)
 #define CALL1(f, x) f(x)
 // evaluated at each use
@@ -68,7 +69,7 @@ consteval bool mine(std::string_view n, std::string_view) {
                              "GL_VERSION_STRING", "glClear", "GLEW_GET_VAR", "GLEW_GET_FUN",
                              "GLEW_VERSION_1_1", "TWICE_PLUS", "MAX_OF", "PICK", "AND_THEN", "FIRST_OR",
                              "CAT", "STR", "LOG", "CHECK", "SQUARE", "NEGATE", "NOW", "HERE", "taken",
-                             "MAKE_VERSION", "SIZE_OF", "ID", "CALL1"})
+                             "MAKE_VERSION", "SIZE_OF", "ID", "CALL1", "IS_CONST"})
     if (n == m)
       return true;
   return false;
@@ -87,7 +88,7 @@ consteval {
   auto r = gtl::import_c_macros(defs, [](std::string_view n, std::string_view v) { return mine(n, v); },
                                 [](std::string_view n) { return "m_" + std::string(n); });
   using enum gtl::macro_form;
-  if (r.size() != 29)
+  if (r.size() != 30)
     throw "count";
   // The order of preprocessor_definitions.
   std::size_t i = 0;
@@ -101,7 +102,7 @@ consteval {
   if (form_of(r, "GLchar") != type) throw "GLchar";
   for (std::string_view m : {"GLEW_GET_FUN", "GLEW_GET_VAR", "TWICE_PLUS", "NEGATE", "ID", "MAKE_VERSION", "CALL1"})
     if (form_of(r, m) != function) throw m;
-  for (std::string_view m : {"GLAPI", "APIENTRY", "APIENTRYP", "SIZE_OF", "PICK", "MAX_OF", "AND_THEN", "FIRST_OR", "CAT", "STR",
+  for (std::string_view m : {"GLAPI", "APIENTRY", "APIENTRYP", "SIZE_OF", "IS_CONST", "PICK", "MAX_OF", "AND_THEN", "FIRST_OR", "CAT", "STR",
                              "LOG", "CHECK", "SQUARE", "NOW", "HERE", "taken"})
     if (form_of(r, m) != macro) throw m;
 }

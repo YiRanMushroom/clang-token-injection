@@ -97,7 +97,8 @@ template <class _Tp> struct __result_of_body<_Tp &&> { using type = _Tp; };
 /// appears exactly once, not next to # or ##, not in the second or third
 /// operand of ?:, not to the right of && or ||, and not in an operand that is
 /// not evaluated (sizeof, alignof, decltype, noexcept, typeid, typeof,
-/// requires). An operator or such a keyword applies to its parenthesis depth
+/// requires, or an extension such as __builtin_constant_p). An operator or
+/// such a keyword applies to its parenthesis depth
 /// and deeper. Precedence is not checked (user ruling).
 consteval bool __evaluated_once(std::string_view __r,
                                 const std::vector<std::string> &__ps) {
@@ -140,7 +141,8 @@ consteval bool __evaluated_once(std::string_view __r,
                        __is_any(__prev, {"sizeof", "alignof", "_Alignof",
                                          "__alignof__", "decltype", "noexcept",
                                          "typeid", "requires", "typeof",
-                                         "typeof_unqual", "__typeof__"}));
+                                         "typeof_unqual", "__typeof__",
+                                         "__builtin_constant_p"}));
     } else if (__is_any(__s, {")", "]", "}", ":>", "%>"})) {
       if (__skip.size() > 1)
         __skip.pop_back();
