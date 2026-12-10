@@ -1404,6 +1404,10 @@ public:
   /// Get the initializations to perform when importing a module, if any.
   ArrayRef<Decl*> getModuleInitializers(Module *M);
 
+  /// Removes \p D from the initializers of \p M (token injection: a
+  /// declaration taken out again). Returns false if it is not one of them.
+  bool removeModuleInitializer(Module *M, Decl *D);
+
   /// Set the (C++20) module we are building.
   void setCurrentNamedModule(Module *M);
 
