@@ -260,6 +260,65 @@ consteval bool __declared(std::string_view __name) {
       std::meta::tokenize("using ", __name, " = decltype([] {});"));
 }
 
+/// The identifiers of the preprocessed replacement of the macro __head
+/// (function-like: called with its parameter names, which are left out),
+/// but those after '::', '.' or '->', added to __found.
+consteval void __used_names(std::meta::info __defs, std::string_view __head,
+                            std::vector<std::string> &__found) {
+  std::size_t __lp = __head.find('(');
+  std::string __call(__head.substr(0, __lp));
+  std::vector<std::string> __ps;
+  if (__lp != std::string_view::npos) {
+    __ps = __parameters(__head);
+    if (!__ps.empty() && __ps.back().ends_with("..."))
+      __ps.pop_back(); // no variadic arguments
+    __call += "(";
+    for (std::size_t __i = 0; __i != __ps.size(); ++__i)
+      __call += (__i ? ", " : "") + __ps[__i];
+    __call += ")";
+  }
+  std::meta::token_sequence __v;
+  try {
+    __v = std::meta::preprocess(__defs, {}, {}, std::meta::tokenize(__call));
+  } catch (...) {
+    return;
+  }
+  std::string_view __prev;
+  for (std::size_t __i = 0; __i != __v.size(); ++__i) {
+    std::string_view __t = std::meta::display_string_of(__v[__i]);
+    if (std::meta::token_kind_of(__v[__i]) ==
+            std::meta::token_kind::identifier &&
+        __prev != "::" && __prev != "." && __prev != "->") {
+      bool __param = false;
+      for (const std::string &__p : __ps)
+        __param = __param || __p == __t;
+      if (!__param)
+        __found.push_back(std::string(__t));
+    }
+    __prev = __t;
+  }
+}
+
+/// export using ::name; for each of __names (sorted, unique) that names an
+/// entity of the global namespace that is not exported (spec 17.4).
+consteval void __export_used(const std::vector<std::string> &__names,
+                             std::vector<std::meta::token_sequence> &__decls) {
+  for (const std::string &__n : __names) {
+    std::meta::info __r;
+    bool __overloaded = false;
+    try {
+      __r = std::meta::lookup(^^::, __n);
+    } catch (...) {
+      __overloaded = true; // an overload set
+    }
+    if (!__overloaded &&
+        (__r == std::meta::info() || std::meta::is_namespace(__r) ||
+         std::meta::is_exported(__r) || std::meta::has_internal_linkage(__r)))
+      continue;
+    __decls.push_back(std::meta::tokenize("export using ::", __n, ";"));
+  }
+}
+
 } // namespace __macros
 
 /// Declares an entity for each macro of __defs that __select(name,
@@ -274,8 +333,11 @@ consteval bool __declared(std::string_view __name) {
 /// or a function (function-like), all in one try_queue_injection, each after
 /// the ones accepted before it; then the variables that failed as type
 /// aliases; what is left is a macro. The declarations are queued in that
-/// order (the default queues them in the order of the macros). A name taken
-/// already, or by an earlier macro, is declared only as name!.
+/// order (the default queues them in the order of the macros). In both, a
+/// name taken already, or by an earlier macro, is declared only as name!.
+/// With __options.exported, the names the macros' results use that are
+/// declared in the global namespace and not exported are exported too
+/// (export using ::name;), so that the results work for the importer.
 template <class _Select = select_all, class _Rename = keep_name>
 consteval std::vector<imported_macro>
 import_c_macros(std::meta::info __defs, _Select __select = {},
@@ -298,6 +360,7 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
   std::vector<__classify_item> __items;
   bool __exported = __options.exported;
   const char *__export = __exported ? "export " : "";
+  std::vector<std::string> __used; // with __exported
   for (auto [__head, __repl] : std::meta::preprocessor_definitions(__defs)) {
     std::size_t __lp = __head.find('(');
     std::string_view __macro = __head.substr(0, __lp);
@@ -305,9 +368,26 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
       continue;
     std::string __name(__rename(__macro));
     imported_macro __im{std::string(__macro), __name, macro_form::macro};
+    if (__exported)
+      __macros::__used_names(__defs, __head, __used);
+    // Two macros renamed to the same name: the second only as name!. A name
+    // declared already (checked before anything is queued: after, each check
+    // would parse everything queued again) also gives only name!.
+    bool __taken = false;
+    if constexpr (!std::is_same_v<_Rename, keep_name>)
+      for (const std::string &__n : __declared_here)
+        __taken = __taken || __n == __name;
+    __declared_here.push_back(__name);
+    bool __free = !__taken && !__macros::__declared(__name);
     token_sequence __decl;
     if (!__options.classify) {
       // The default: a literal is a constant; anything else a macro.
+      if (!__free) {
+        __decls.push_back(
+            gtl::import_macro(__defs, __macro, __name, __exported));
+        __result.push_back(__im);
+        continue;
+      }
       if (__lp == std::string_view::npos) {
         token_sequence __v =
             std::meta::preprocess(__defs, {}, {}, tokenize(__macro));
@@ -324,14 +404,7 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
       __result.push_back(__im);
       continue;
     }
-    // Two macros renamed to the same name: the second only as name!.
-    bool __taken = false;
-    if constexpr (!std::is_same_v<_Rename, keep_name>)
-      for (const std::string &__n : __declared_here)
-        __taken = __taken || __n == __name;
-    __declared_here.push_back(__name);
-    __classify_item __c{__result.size(), {}, {}, {},
-                        !__taken && !__macros::__declared(__name)};
+    __classify_item __c{__result.size(), {}, {}, {}, __free};
     __result.push_back(__im);
     if (!__c.free) {
       // Declared already: only name! (below).
@@ -423,6 +496,11 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
                      : gtl::import_macro(__defs, __im.macro, __im.name,
                                          __exported));
       }
+  }
+  if (__exported) {
+    std::sort(__used.begin(), __used.end());
+    __used.erase(std::unique(__used.begin(), __used.end()), __used.end());
+    __macros::__export_used(__used, __decls);
   }
   for (const token_sequence &__d : __decls)
     std::meta::queue_injection(__d);
