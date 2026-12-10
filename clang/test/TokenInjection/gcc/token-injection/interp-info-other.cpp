@@ -31,4 +31,4 @@ constexpr token_sequence r2 = f2(); // expected-error {{must be initialized by a
 constexpr token_sequence r3 = f3(); // expected-error {{must be initialized by a constant expression}}
 static_assert(f4() == ^^{ \(^^int) });
 
-// expected-error@*:* {{conversion from 'AB' to 'info' (aka 'std::meta::info') is ambiguous}}
+// expected-error@*:* {{conversion from 'AB' to 'std::meta::info' is ambiguous}}

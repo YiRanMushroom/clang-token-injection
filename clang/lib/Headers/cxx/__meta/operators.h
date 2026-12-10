@@ -14,6 +14,10 @@
 #ifndef __CLANG_META_OPERATORS_H
 #define __CLANG_META_OPERATORS_H
 
+// A system header also where the compiler includes it by its path (not
+// through the include path): diagnostics name the program's line.
+#pragma GCC system_header
+
 namespace std {
 namespace meta {
 

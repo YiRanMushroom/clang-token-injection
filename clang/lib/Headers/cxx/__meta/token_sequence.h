@@ -26,6 +26,10 @@
 #ifndef __CLANG_META_TOKEN_SEQUENCE_H
 #define __CLANG_META_TOKEN_SEQUENCE_H
 
+// A system header also where the compiler includes it by its path (not
+// through the include path): diagnostics name the program's line.
+#pragma GCC system_header
+
 #if defined(__cpp_impl_token_injection)
 
 // Found next to this header, without the include path: the compiler
@@ -78,6 +82,14 @@ public:
   friend consteval bool operator==(token __a, token __b) {
     return __a.__r_ == __b.__r_;
   }
+};
+
+/// A range whose begin() and end() are const token *: what an
+/// initializer_list<token> is (the header cannot name it).
+template <class _Rg>
+inline constexpr bool __ti_token_list = requires(const _Rg &__l) {
+  requires __is_same(decltype(__l.begin()), const token *);
+  requires __is_same(decltype(__l.end()), const token *);
 };
 
 /// The type of ^^{ ... }.
@@ -192,9 +204,18 @@ public:
     ((*this += __ts), ...);
   }
 
+  /// The tokens of an initializer_list<token>, implicitly.
+  template <class _Il>
+    requires __ti_token_list<_Il>
+  consteval token_sequence(_Il __il) : token_sequence() {
+    for (token __t : __il)
+      *this += __t;
+  }
+
   /// The tokens of a range of tokens.
   template <class _Rg>
     requires(!__is_same(__remove_cvref(_Rg), token_sequence) &&
+             !__ti_token_list<__remove_cvref(_Rg)> &&
              requires(_Rg &__r) {
                __r.begin() != __r.end();
                requires __is_same(__remove_cvref(decltype(*__r.begin())),
@@ -353,6 +374,15 @@ concept __interpolable =
 /// below call this one, not each other: their parameters are the checked
 /// ones (__ti_constant_value), and the operands are checked once, where the
 /// program interpolates them, not again inside <meta>.
+/// A class operand converted to a reflection, as `info r = v;` would: the
+/// type is a template parameter so that a diagnostic names it
+/// std::meta::info.
+template <class _Info, class _Tp>
+consteval _Info __interp_reflection(_Tp &__v) {
+  _Info __r = __v;
+  return __r;
+}
+
 template <class _Tp> consteval token_sequence __interp_piece(_Tp &&__v) {
   using _Up = __remove_cvref(_Tp);
   if constexpr (__is_convertible(_Tp, token_sequence)) {
@@ -366,7 +396,7 @@ template <class _Tp> consteval token_sequence __interp_piece(_Tp &&__v) {
     return token_sequence(__token_tag(),
                           __builtin_ti_token_seq(7, static_cast<int>(__v)));
   } else if constexpr (__interpolable<_Tp>) {
-    __ti_info __r = __v;
+    __ti_info __r = __interp_reflection<__ti_info>(__v);
     return token_sequence(__token_tag(), __builtin_ti_token_seq(5, __r));
   } else {
     __token_error("\\( ) takes a token sequence, a token or a reflection; "
