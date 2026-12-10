@@ -192,6 +192,22 @@ inline void check(int v) { d_CHECK(v > 0); }
 }
 static_assert(d::d_MAX_OF(1, 2) == 2);
 
+// The default, too: a name declared already gives only name!.
+namespace e {
+constexpr int e_GL_TRIANGLES = 0;
+int e_SQUARE;
+consteval {
+  for (auto &i : gtl::import_c_macros(defs, [](std::string_view n, std::string_view) {
+                                        return n == "GL_TRIANGLES" || n == "SQUARE" || n == "GL_NEG";
+                                      },
+                                      [](std::string_view n) { return "e_" + std::string(n); }))
+    if ((i.form == gtl::macro_form::macro) != (i.macro != "GL_NEG"))
+      throw i.macro;
+}
+static_assert(e_GL_TRIANGLES!() == 4 && e_GL_TRIANGLES == 0);
+static_assert(e_SQUARE!(3) == 9 && e_GL_NEG == -1);
+}
+
 // expected-no-diagnostics
 
 //--- gl.cppm
@@ -232,7 +248,8 @@ module;
 #include "c.h"
 #include <gtl/macros>
 export module cgl;
-export using ::glad_glClear;
+// glClear expands to glad_glClear, which import_c_macros exports; glBegin is
+// no macro.
 export using ::glBegin;
 
 constexpr auto cgl_macros = std::meta::macro_definitions_of(std::meta::current_preprocessor_context());
