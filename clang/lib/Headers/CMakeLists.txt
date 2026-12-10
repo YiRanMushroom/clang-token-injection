@@ -339,6 +339,7 @@ set(utility_files
 # The support library gtl (headers for token injection programs).
 set(gtl_files
   gtl/hash_map
+  gtl/macros
   gtl/map
   gtl/native
   gtl/preprocessor
