@@ -18,6 +18,7 @@
 
 #include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclContextInternals.h"
 #include "clang/AST/DeclFriend.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/Module.h"
@@ -31,6 +32,7 @@
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Lex/Token.h"
+#include "clang/Sema/Scope.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 
 using namespace clang;
@@ -238,9 +240,10 @@ namespace {
 /// after it.
 class AddedMembers final : public JournalEntry {
 public:
-  explicit AddedMembers(CXXRecordDecl *RD)
+  explicit AddedMembers(CXXRecordDecl *RD, sema::OpenClass *OC)
       : RD(RD), Saved(RD->saveDefinitionData()), LastBefore(lastDecl(RD)),
-        WasInvalid(RD->isInvalidDecl()), SavedAccess(RD->getAccess()) {}
+        WasInvalid(RD->isInvalidDecl()), SavedAccess(RD->getAccess()),
+        FieldsBefore(OC->getFields()) {}
 
   /// Records the declarations the parse added.
   void collectAdded() {
@@ -262,6 +265,10 @@ public:
       return;
     SmallVector<Decl *, 4> Members(llvm::reverse(Added));
     S.OpenEntity().removeMembers(*OC, Members);
+    // A field that redeclares a member is laid out but is no member.
+    for (FieldDecl *FD : OC->getFields())
+      if (!llvm::is_contained(FieldsBefore, FD) && !RD->containsDecl(FD))
+        OC->dropField(FD);
     // Declarations that the evaluation still refers to must not be used.
     for (Decl *D : Members) {
       D->setInvalidDecl();
@@ -290,6 +297,7 @@ private:
   Decl *LastBefore;
   bool WasInvalid;
   AccessSpecifier SavedAccess;
+  SmallVector<FieldDecl *, 8> FieldsBefore;
   SmallVector<Decl *, 4> Added;
 };
 
@@ -636,6 +644,136 @@ EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
   return AddBaseResult::Added;
 }
 
+namespace {
+/// The declarations an is_well_formed parse added to a namespace or a
+/// function (spec 2.7), taken out again: from the scopes, the identifier
+/// chains and the lookup tables, and marked as discarded so that nothing of
+/// them is emitted. A declaration they redeclared is found again.
+class AddedDecls final : public JournalEntry {
+public:
+  AddedDecls(DeclContext *DC, SourceLocation Loc)
+      : DC(DC), Loc(Loc), LastBefore(lastDecl(DC)) {}
+
+  void collectAdded() {
+    bool After = !LastBefore;
+    for (Decl *D : DC->decls()) {
+      if (After)
+        Added.push_back(D);
+      else if (D == LastBefore)
+        After = true;
+    }
+  }
+
+  void undo(Sema &S) override {
+    for (Decl *D : llvm::reverse(Added))
+      remove(S, D);
+  }
+
+private:
+  static Decl *lastDecl(DeclContext *DC) {
+    Decl *Last = nullptr;
+    for (Decl *D : DC->decls())
+      Last = D;
+    return Last;
+  }
+
+  void remove(Sema &S, Decl *D) {
+    // The declarations of a namespace defined again are found through its
+    // first definition; those of a linkage specification or export block,
+    // through the enclosing context.
+    if ((isa<NamespaceDecl>(D) && !cast<NamespaceDecl>(D)->isFirstDecl()) ||
+        isa<LinkageSpecDecl, ExportDecl>(D)) {
+      SmallVector<Decl *, 8> Inner(cast<DeclContext>(D)->decls());
+      for (Decl *X : llvm::reverse(Inner))
+        remove(S, X);
+    }
+    auto *ND = dyn_cast<NamedDecl>(D);
+    auto *Prev = ND ? dyn_cast_or_null<NamedDecl>(D->getPreviousDecl())
+                    : nullptr;
+    if (ND)
+      for (Scope *Sc = S.getCurScope(); Sc; Sc = Sc->getParent()) {
+        if (!Sc->isDeclScope(ND))
+          continue;
+        Sc->RemoveDecl(ND);
+        S.IdResolver.RemoveDecl(ND);
+        // It replaced the declaration it redeclares in the scope.
+        if (Prev && !Sc->isDeclScope(Prev)) {
+          Sc->AddDecl(Prev);
+          S.IdResolver.AddDecl(Prev);
+        }
+        break;
+      }
+    DeclContext *Lexical = D->getLexicalDeclContext();
+    if (Lexical->containsDecl(D))
+      Lexical->removeDecl(D);
+    if (Prev && Prev->getDeclName()) {
+      DeclContext *Sem =
+          Prev->getDeclContext()->getRedeclContext()->getPrimaryContext();
+      StoredDeclsMap *Map = Sem->getLookupPtr();
+      auto Pos = Map ? Map->find(Prev->getDeclName()) : StoredDeclsMap::iterator();
+      if (Map && Pos != Map->end())
+        Pos->second.addOrReplaceDecl(Prev);
+      else if (Map)
+        Sem->makeDeclVisibleInContext(Prev);
+    }
+    // (A complete class cannot be made invalid.)
+    if (!isa<TagDecl>(D))
+      D->setInvalidDecl();
+    if (!D->hasAttr<TIDiscardedAttr>())
+      D->addAttr(TIDiscardedAttr::CreateImplicit(S.Context,
+                                                 /*Replaced=*/false, Loc));
+  }
+
+  DeclContext *DC;
+  SourceLocation Loc;
+  Decl *LastBefore;
+  SmallVector<Decl *, 4> Added;
+};
+} // namespace
+
+std::optional<bool> EffectJournal::isWellFormed(InjectionSource Source,
+                                                const TokenSequence *Seq,
+                                                SourceRange Site) {
+  TokenInjectionHandler *H = S.TokenInjection().getTokenInjectionHandler();
+  if (!H || !hasOpenFrame())
+    return std::nullopt;
+  // Where queue_injection(Seq) would put the tokens: after a consteval
+  // block, in its scope; from a decorator, in the namespace of the decorated
+  // entity (define_outside).
+  auto *Place = const_cast<DeclContext *>(Source.getPlace());
+  if (!Source.Block)
+    Place = Place->getEnclosingNamespaceContext();
+  // After what this evaluation queued for that place so far.
+  SmallVector<PendingInjection, 4> Before;
+  for (const PendingInjection &P : Pending)
+    if (P.Source == Source &&
+        (!P.Target || Decl::castToDeclContext(P.Target)->getPrimaryContext() ==
+                          Place->getPrimaryContext()))
+      Before.push_back(P);
+
+  // Everything the parse does is undone: entries recorded from here on
+  // (nested evaluations join this frame) and what it declared.
+  Frame &F = Frames.back();
+  size_t Mark = F.Entries.size();
+  auto *RD = dyn_cast<CXXRecordDecl>(Place);
+  sema::OpenClass *OC = RD ? S.OpenEntity().getOpenClass(RD) : nullptr;
+  bool Members = OC;
+  unsigned Index =
+      Members ? record(std::make_unique<AddedMembers>(RD, OC))
+              : record(std::make_unique<AddedDecls>(Place, Site.getBegin()));
+  bool OK = H->IsWellFormed(Source, Place, Before, Seq, Site);
+  if (Members)
+    static_cast<AddedMembers &>(*F.Entries[Index]).collectAdded();
+  else
+    static_cast<AddedDecls &>(*F.Entries[Index]).collectAdded();
+  while (F.Entries.size() > Mark) {
+    std::unique_ptr<JournalEntry> E = std::move(F.Entries.back());
+    F.Entries.pop_back();
+    E->undo(S);
+  }
+  return OK;
+}
+
 bool EffectJournal::testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,
                                    SourceLocation Loc) {
   sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);
@@ -648,7 +786,7 @@ bool EffectJournal::testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,
   InjectionSite Site;
   Site.Context = RD;
   Site.Loc = Loc;
-  unsigned Index = record(std::make_unique<AddedMembers>(RD));
+  unsigned Index = record(std::make_unique<AddedMembers>(RD, OC));
   bool OK = S.OpenEntity().addMembers(
       *OC, Toks, Site, RD->isClass() ? AS_private : AS_public);
   static_cast<AddedMembers &>(getEntry(Index)).collectAdded();

@@ -44,6 +44,14 @@ consteval void queue_meta_function(info __r, info __fn) {
   __builtin_ti_inject(4, __r, __fn);
 }
 
+/// Whether queue_injection(tokens), called here instead, would leave the
+/// program well-formed up to the last of the tokens (recon/spec/
+/// behavior.md 2.7). Nothing of the check stays, except the template
+/// instantiations it causes.
+consteval bool is_well_formed(token_sequence __tokens) {
+  return __builtin_ti_token_query(9, __tokens.__info()) != 0;
+}
+
 } // namespace meta
 } // namespace std
 

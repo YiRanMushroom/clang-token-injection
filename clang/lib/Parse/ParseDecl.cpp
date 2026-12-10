@@ -2847,6 +2847,12 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
     break;
   }
   case InitKind::Uninitialized: {
+    // is_well_formed (spec 2.7): at the cut-off, an initializer may still
+    // follow; the declaration is not finished.
+    if (TokenInjection && TokenInjection->atCutOffToken()) {
+      cutOffParsing();
+      break;
+    }
     InitializerScopeRAII InitScope(*this, D, ThisDecl);
     Actions.ActOnUninitializedDecl(ThisDecl);
     break;

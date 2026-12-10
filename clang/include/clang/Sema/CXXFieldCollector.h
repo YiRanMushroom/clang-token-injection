@@ -68,6 +68,13 @@ public:
     ++FieldCount[Segment];
   }
 
+  /// The fields of the class of segment \p Segment (token injection).
+  ArrayRef<FieldDecl *> getFields(unsigned Segment) const {
+    size_t End = getSegmentEnd(Segment);
+    return ArrayRef<FieldDecl *>(Fields).slice(End - FieldCount[Segment],
+                                               FieldCount[Segment]);
+  }
+
   /// Removes \p D from the fields of the class of segment \p Segment (token
   /// injection). Returns false if it is not one of them.
   bool Remove(FieldDecl *D, unsigned Segment) {

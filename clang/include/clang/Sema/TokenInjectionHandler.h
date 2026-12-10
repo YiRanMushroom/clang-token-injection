@@ -202,7 +202,11 @@ struct InjectedResult {
   SmallVector<Decl *, 2> Decls;
 };
 
+struct InjectionSource;
+
 namespace sema {
+
+struct PendingInjection;
 
 /// Implemented by the parser (TokenInjectionParser), which registers itself
 /// with SemaTokenInjection for its lifetime.
@@ -270,6 +274,18 @@ public:
   virtual ExprResult
   InjectExpressionAtInstantiation(const TokenSequence *Seq, SourceRange Site,
                                   const InjectionSite &At) = 0;
+
+  /// is_well_formed (spec 2.7): parses the tokens of \p Before, then those
+  /// of \p Seq, where the evaluation of \p Source puts what it queues
+  /// (\p Place: its namespace, class or function), followed by a cut-off
+  /// token (code completion's), and returns whether no error was diagnosed
+  /// before the parser reached the cut-off. Diagnostics are withheld,
+  /// except errors inside template instantiations, which are reported.
+  /// The caller undoes what the parse declared (EffectJournal).
+  virtual bool IsWellFormed(const clang::InjectionSource &Source,
+                            DeclContext *Place,
+                            ArrayRef<PendingInjection> Before,
+                            const TokenSequence *Seq, SourceRange Site) = 0;
 
 
   /// Parse 'Code' as a single expression. Any identifier token whose name is

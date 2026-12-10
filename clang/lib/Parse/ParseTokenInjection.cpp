@@ -21,9 +21,11 @@
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
 #include "clang/Parse/TokenInjectionParser.h"
+#include "clang/Sema/CodeCompleteConsumer.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Scope.h"
+#include "clang/Sema/SemaCodeCompletion.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
@@ -390,9 +392,13 @@ public:
   /// parse cache in them (prepareInjectedTokens()).
   void enterTokens(ArrayRef<Token> Toks, ArrayRef<ParsedRun> Runs = {});
 
-  /// The parser has reached the end of the injected tokens.
+  /// The parser has reached the end of the injected tokens (or, for
+  /// is_well_formed, cut off parsing at its cut-off token: an eof without
+  /// data).
   bool atEnd() const {
-    return P.Tok.is(tok::eof) && P.Tok.getEofData() == this;
+    return P.Tok.is(tok::eof) &&
+           (P.Tok.getEofData() == this ||
+            (TIP.CutOffParse == this && !P.Tok.getEofData()));
   }
 
   /// A '}' that matches nothing in the tokens tries to close what they are
@@ -918,10 +924,21 @@ void TokenInjectionParser::InjectedParseScope::enterTokens(
   // inside the injected stream.
   SmallVector<Token, 32> Mat(Toks.begin(), Toks.end());
   TIP.prepareInjectedTokens(Mat, Runs);
+  // is_well_formed: the tokens end with a cut-off token, code completion's:
+  // the parser stops where it is when it reaches it (cutOffParsing), and
+  // what the tokens after it could still change is not diagnosed. It has no
+  // data (the preprocessor would take it for an identifier); the eof
+  // cutOffParsing() makes of it ends this parse (atEnd).
+  bool CutOff = std::exchange(TIP.PendingCutOff, false);
   unsigned N = Mat.size();
-  auto Buf = std::make_unique<Token[]>(N + 2);
+  auto Buf = std::make_unique<Token[]>(N + 2 + CutOff);
   std::copy(Mat.begin(), Mat.end(), Buf.get());
   SourceLocation EndLoc = N ? Mat.back().getEndLoc() : Loc;
+  if (CutOff) {
+    Buf[N] = Token::create(tok::code_completion, EndLoc);
+    TIP.CutOffParse = this;
+    ++N;
+  }
   Buf[N] = Token::createEof(EndLoc, this);
   Buf[N + 1] = Buf[N];
 
@@ -1350,7 +1367,7 @@ void TokenInjectionParser::parseDeclarationSeq(
       ;
     Parser::DeclGroupPtrTy G =
         P.ParseExternalDeclaration(DeclAttrs, DeclSpecAttrs);
-    if (G && !ReachConsumerWithEnclosing)
+    if (G && !ReachConsumerWithEnclosing && !CheckingWellFormed)
       P.Actions.getASTConsumer().HandleTopLevelDecl(G.get());
     return bool(G);
   });
@@ -1697,6 +1714,172 @@ void TokenInjectionParser::parseExpressionList(InjectedParseScope &IPS,
 
 // The arguments and the expansion of an expression macro (T2-OPER,
 // ParseMacroCall.cpp).
+namespace {
+/// The diagnostics of an is_well_formed parse (spec 2.7), which are withheld:
+/// an error counts if the parser had not passed the cut-off token when it was
+/// reported. An error inside a template instantiation that the parse caused
+/// is an error of the program (as in a requires-expression): it is kept, with
+/// its notes, and reported after the parse.
+class WellFormedDiagnostics final : public DiagnosticConsumer {
+public:
+  WellFormedDiagnostics(const TokenInjectionParser &TIP, Sema &S)
+      : TIP(TIP), S(S), Depth(S.CodeSynthesisContexts.size()) {}
+
+  /// An error that counts was reported.
+  bool Error = false;
+  /// The errors inside instantiations, with their notes.
+  std::vector<StoredDiagnostic> Hard;
+
+  void HandleDiagnostic(DiagnosticsEngine::Level Level,
+                        const Diagnostic &Info) override {
+    DiagnosticConsumer::HandleDiagnostic(Level, Info);
+    if (Level == DiagnosticsEngine::Note) {
+      if (LastHard)
+        Hard.emplace_back(Level, Info);
+      return;
+    }
+    LastHard = false;
+    if (Level < DiagnosticsEngine::Error)
+      return;
+    if (S.CodeSynthesisContexts.size() > Depth) {
+      LastHard = true;
+      Hard.emplace_back(Level, Info);
+      return;
+    }
+    if (TIP.pastCutOff())
+      return;
+    // A name not declared, right before the cut-off: it may still become the
+    // name of a function found by argument-dependent lookup (`f` + `(x)`).
+    unsigned ID = Info.getID();
+    if (TIP.atCutOffToken() && (ID == diag::err_undeclared_var_use ||
+                                ID == diag::err_undeclared_var_use_suggest))
+      return;
+    Error = true;
+  }
+
+private:
+  const TokenInjectionParser &TIP;
+  Sema &S;
+  size_t Depth;
+  bool LastHard = false;
+};
+
+/// The code completion consumer while an is_well_formed parse reaches its
+/// cut-off token: the parser asks Sema to complete there, and nothing is
+/// wanted (no globals, macros or external declarations are collected).
+class NullCompletion final : public CodeCompleteConsumer {
+public:
+  NullCompletion()
+      : CodeCompleteConsumer(options()),
+        Info(std::make_shared<GlobalCodeCompletionAllocator>()) {}
+  CodeCompletionAllocator &getAllocator() override {
+    return Info.getAllocator();
+  }
+  CodeCompletionTUInfo &getCodeCompletionTUInfo() override { return Info; }
+
+private:
+  static CodeCompleteOptions options() {
+    CodeCompleteOptions O;
+    O.IncludeGlobals = false;
+    O.IncludeMacros = false;
+    O.LoadExternal = false;
+    return O;
+  }
+  CodeCompletionTUInfo Info;
+};
+} // namespace
+
+bool TokenInjectionParser::atCutOffToken() const {
+  return CutOffParse && InnermostParse == CutOffParse &&
+         P.Tok.is(tok::code_completion);
+}
+
+bool TokenInjectionParser::pastCutOff() const {
+  return CutOffParse && InnermostParse == CutOffParse && CutOffParse->atEnd();
+}
+
+bool TokenInjectionParser::IsWellFormed(const InjectionSource &Source,
+                                        DeclContext *Place,
+                                        ArrayRef<sema::PendingInjection> Before,
+                                        const TokenSequence *Seq,
+                                        SourceRange Site) {
+  Sema &S = P.Actions;
+  // What the evaluation queued for this place so far, then the tokens.
+  SmallVector<Token, 64> Toks;
+  auto Add = [&](const TokenSequence *TS, SourceRange At) {
+    SmallVector<Token, 32> T;
+    if (beginInjection(/*Target=*/nullptr, TS, At, T))
+      Toks.append(T.begin(), T.end());
+  };
+  for (const sema::PendingInjection &E : Before)
+    Add(E.Seq, E.Site);
+  Add(Seq, Site);
+
+  // A consteval block's tokens follow it where the parser is; elsewhere (a
+  // decorator, a block of a template instantiation) the site is rebuilt.
+  bool InPlace = false;
+  if (Source.Block && S.CurContext == Place)
+    for (Scope *Sc = P.getCurScope(); Sc && !InPlace; Sc = Sc->getParent())
+      InPlace = Sc->getEntity() == Place;
+
+  WellFormedDiagnostics Diagnostics(*this, S);
+  DiagnosticsEngine &Diags = P.Diags;
+  DiagnosticConsumer *Prev = Diags.getClient();
+  std::unique_ptr<DiagnosticConsumer> PrevOwner = Diags.takeClient();
+  DiagnosticsEngine::ErrorState Saved = Diags.getErrorState();
+  Diags.setClient(&Diagnostics, /*ShouldOwnClient=*/false);
+  bool SavedChecking = std::exchange(CheckingWellFormed, true);
+  const InjectedParseScope *SavedCutOff = std::exchange(CutOffParse, nullptr);
+  PendingCutOff = true;
+  NullCompletion Completion;
+  CodeCompleteConsumer *SavedCompleter =
+      std::exchange(S.CodeCompletion().CodeCompleter, &Completion);
+  // A construct the cut-off leaves open (a class, namespace or function body)
+  // is not finished: its context and function scope are left behind.
+  DeclContext *SavedContext = S.CurContext;
+  size_t SavedFunctionScopes = S.FunctionScopes.size();
+
+  InjectionContext Ctx;
+  Ctx.Loc = Site.getBegin();
+  Ctx.Context = Place;
+  Ctx.Owner = cast<Decl>(Place);
+  Ctx.InPlace = InPlace;
+  Ctx.TemplateDepth = InPlace ? P.TemplateParameterDepth : 0;
+  if (auto *RD = dyn_cast<CXXRecordDecl>(Place)) {
+    // Members of the class being defined, at the access of the block.
+    if (sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD)) {
+      InjectionSite At;
+      At.Context = RD;
+      At.Loc = Ctx.Loc;
+      AccessSpecifier AS = Source.Block ? Source.Block->getAccess() : AS_none;
+      if (AS == AS_none)
+        AS = RD->isClass() ? AS_private : AS_public;
+      S.OpenEntity().addMembers(*OC, Toks, At, AS);
+    }
+  } else {
+    InjectedResult Result;
+    ParseInjected(Place->isFunctionOrMethod() ? InjectedPosition::StatementSeq
+                                              : InjectedPosition::DeclarationSeq,
+                  Toks, Ctx, Result);
+  }
+
+  PendingCutOff = false;
+  S.CodeCompletion().CodeCompleter = SavedCompleter;
+  while (S.FunctionScopes.size() > SavedFunctionScopes)
+    S.PopFunctionScopeInfo();
+  S.CurContext = SavedContext;
+  CutOffParse = SavedCutOff;
+  CheckingWellFormed = SavedChecking;
+  if (PrevOwner)
+    Diags.setClient(PrevOwner.release(), /*ShouldOwnClient=*/true);
+  else
+    Diags.setClient(Prev, /*ShouldOwnClient=*/false);
+  Diags.setErrorState(Saved);
+  for (const StoredDiagnostic &D : Diagnostics.Hard)
+    Diags.Report(D);
+  return !Diagnostics.Error;
+}
+
 bool TokenInjectionParser::parseInPlace(
     ArrayRef<Token> Toks, SourceLocation Loc, ExprResult *One,
     SmallVectorImpl<Expr *> *List, ArrayRef<ParsedRun> Runs,
