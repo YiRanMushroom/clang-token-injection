@@ -71,16 +71,16 @@ consteval std::string_view __trim(std::string_view __s) {
 /// The parameters of the function-like macro head "M(a, b)", as written.
 consteval std::vector<std::string> __parameters(std::string_view __head) {
   std::vector<std::string> __ps;
-  std::string_view __in = __head.substr(__head.find('(') + 1);
-  __in = __in.substr(0, __in.rfind(')'));
-  if (__trim(__in).empty())
+  std::string_view __rest = __head.substr(__head.find('(') + 1);
+  __rest = __rest.substr(0, __rest.rfind(')'));
+  if (__trim(__rest).empty())
     return __ps;
   while (true) {
-    std::size_t __c = __in.find(',');
-    __ps.emplace_back(__trim(__in.substr(0, __c)));
+    std::size_t __c = __rest.find(',');
+    __ps.emplace_back(__trim(__rest.substr(0, __c)));
     if (__c == std::string_view::npos)
       break;
-    __in.remove_prefix(__c + 1);
+    __rest.remove_prefix(__c + 1);
   }
   return __ps;
 }
@@ -110,7 +110,7 @@ consteval bool __evaluated_once(std::string_view __r,
         ++__j;
       }
     }
-    __t.push_back(__r.substr(__i, std::min(__j, __r.size()) - __i));
+    __t.push_back(__r.substr(__i, (std::min)(__j, __r.size()) - __i));
     __i = __j;
   }
   std::vector<int> __count(__ps.size(), 0);
@@ -174,7 +174,7 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
   using std::meta::is_well_formed;
   using std::meta::token_sequence;
   using std::meta::tokenize;
-  std::vector<imported_macro> __out;
+  std::vector<imported_macro> __result;
   std::vector<token_sequence> __decls;
   std::vector<std::string> __declared_here; // ordinary names queued
   const char *__export = __exported ? "export " : "";
@@ -241,11 +241,11 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
     else
       __declared_here.push_back(__name);
     __decls.push_back(__decl);
-    __out.push_back(__im);
+    __result.push_back(__im);
   }
   for (const token_sequence &__d : __decls)
     std::meta::queue_injection(__d);
-  return __out;
+  return __result;
 }
 
 } // namespace gtl
