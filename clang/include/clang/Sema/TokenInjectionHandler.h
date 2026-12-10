@@ -275,17 +275,29 @@ public:
   InjectExpressionAtInstantiation(const TokenSequence *Seq, SourceRange Site,
                                   const InjectionSite &At) = 0;
 
-  /// is_well_formed (spec 2.7): parses the tokens of \p Before, then those
-  /// of \p Seq, where the evaluation of \p Source puts what it queues
+  /// The result of a well-formedness trial: whether no error was diagnosed
+  /// before the parser reached the cut-off; whether the parse stopped inside
+  /// a construct (a class, a function, a declaration) instead of between two
+  /// declarations or statements, so that tokens after it would continue it.
+  struct WellFormedTrial {
+    bool OK;
+    bool Open;
+  };
+
+  /// is_well_formed and try_queue_injection (spec 2.7, 2.8): between
+  /// BeginWellFormedTrials and EndWellFormedTrials, diagnostics are withheld
+  /// (errors inside template instantiations are reported at the end), and
+  /// each RunWellFormedTrial parses the tokens of \p Before, then those of
+  /// \p Seq (if any), where the evaluation of \p Source puts what it queues
   /// (\p Place: its namespace, class or function), followed by a cut-off
-  /// token (code completion's), and returns whether no error was diagnosed
-  /// before the parser reached the cut-off. Diagnostics are withheld,
-  /// except errors inside template instantiations, which are reported.
-  /// The caller undoes what the parse declared (EffectJournal).
-  virtual bool IsWellFormed(const clang::InjectionSource &Source,
-                            DeclContext *Place,
-                            ArrayRef<PendingInjection> Before,
-                            const TokenSequence *Seq, SourceRange Site) = 0;
+  /// token (code completion's). The caller keeps or undoes what a trial
+  /// declared (EffectJournal). Sessions nest.
+  virtual void BeginWellFormedTrials(const clang::InjectionSource &Source,
+                                     DeclContext *Place, SourceRange Site) = 0;
+  virtual WellFormedTrial RunWellFormedTrial(ArrayRef<PendingInjection> Before,
+                                             const TokenSequence *Seq,
+                                             SourceRange Site) = 0;
+  virtual void EndWellFormedTrials() = 0;
 
 
   /// Parse 'Code' as a single expression. Any identifier token whose name is

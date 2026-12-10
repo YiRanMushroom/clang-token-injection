@@ -35,10 +35,12 @@ using namespace clang;
 
 TokenInjectionParser::TokenInjectionParser(Parser &P) : P(P) {
   P.getActions().TokenInjection().setTokenInjectionHandler(this);
+  P.getPreprocessor().setTIPlainMacroHandler(this);
 }
 
 TokenInjectionParser::~TokenInjectionParser() {
   P.getActions().TokenInjection().setTokenInjectionHandler(nullptr);
+  P.getPreprocessor().setTIPlainMacroHandler(nullptr);
 }
 
 //===----------------------------------------------------------------------===//
@@ -428,6 +430,13 @@ public:
     while (!atEnd()) {
       if (skipStrayCloseBrace())
         break;
+      // A well-formedness trial ends between two items: what follows the
+      // tokens starts a new one.
+      if (TIP.CutOffParse == this && P.Tok.is(tok::code_completion)) {
+        TIP.CutOffAtBoundary = true;
+        P.cutOffParsing();
+        break;
+      }
       Token First = P.Tok;
       unsigned ErrorsBefore = getNumErrors();
       finishItem(First, ErrorsBefore, ParseItem());
@@ -1798,86 +1807,129 @@ bool TokenInjectionParser::pastCutOff() const {
   return CutOffParse && InnermostParse == CutOffParse && CutOffParse->atEnd();
 }
 
-bool TokenInjectionParser::IsWellFormed(const InjectionSource &Source,
-                                        DeclContext *Place,
-                                        ArrayRef<sema::PendingInjection> Before,
-                                        const TokenSequence *Seq,
-                                        SourceRange Site) {
+/// A session of well-formedness trials: what BeginWellFormedTrials saved.
+struct TokenInjectionParser::TrialSession {
+  TrialSession(TokenInjectionParser &TIP, Sema &S) : Diagnostics(TIP, S) {}
+  DeclContext *Place = nullptr;
+  bool InPlace = false;
+  AccessSpecifier Access = AS_none;
+  WellFormedDiagnostics Diagnostics;
+  NullCompletion Completion;
+  DiagnosticConsumer *PrevClient = nullptr;
+  std::unique_ptr<DiagnosticConsumer> PrevOwner;
+  DiagnosticsEngine::ErrorState Errors;
+  bool SavedChecking = false;
+  const InjectedParseScope *SavedCutOff = nullptr;
+  bool SavedAtBoundary = false;
+  CodeCompleteConsumer *SavedCompleter = nullptr;
+  DeclContext *SavedContext = nullptr;
+  size_t SavedFunctionScopes = 0;
+};
+
+void TokenInjectionParser::BeginWellFormedTrials(const InjectionSource &Source,
+                                                 DeclContext *Place,
+                                                 SourceRange Site) {
   Sema &S = P.Actions;
+  auto T = std::make_unique<TrialSession>(*this, S);
+  T->Place = Place;
+  // A consteval block's tokens follow it where the parser is; elsewhere (a
+  // decorator, a block of a template instantiation) the site is rebuilt.
+  if (Source.Block && S.CurContext == Place)
+    for (Scope *Sc = P.getCurScope(); Sc && !T->InPlace; Sc = Sc->getParent())
+      T->InPlace = Sc->getEntity() == Place;
+  if (auto *RD = dyn_cast<CXXRecordDecl>(Place)) {
+    T->Access = Source.Block ? Source.Block->getAccess() : AS_none;
+    if (T->Access == AS_none)
+      T->Access = RD->isClass() ? AS_private : AS_public;
+  }
+  DiagnosticsEngine &Diags = P.Diags;
+  T->PrevClient = Diags.getClient();
+  T->PrevOwner = Diags.takeClient();
+  T->Errors = Diags.getErrorState();
+  Diags.setClient(&T->Diagnostics, /*ShouldOwnClient=*/false);
+  T->SavedChecking = std::exchange(CheckingWellFormed, true);
+  T->SavedCutOff = CutOffParse;
+  T->SavedAtBoundary = CutOffAtBoundary;
+  T->SavedCompleter =
+      std::exchange(S.CodeCompletion().CodeCompleter, &T->Completion);
+  // A construct the cut-off leaves open (a class, namespace or function body)
+  // is not finished: its context and function scope are left behind.
+  T->SavedContext = S.CurContext;
+  T->SavedFunctionScopes = S.FunctionScopes.size();
+  TrialSessions.push_back(std::move(T));
+}
+
+sema::TokenInjectionHandler::WellFormedTrial
+TokenInjectionParser::RunWellFormedTrial(
+    ArrayRef<sema::PendingInjection> Before, const TokenSequence *Seq,
+    SourceRange Site) {
+  Sema &S = P.Actions;
+  TrialSession &T = *TrialSessions.back();
   // What the evaluation queued for this place so far, then the tokens.
   SmallVector<Token, 64> Toks;
   auto Add = [&](const TokenSequence *TS, SourceRange At) {
-    SmallVector<Token, 32> T;
-    if (beginInjection(/*Target=*/nullptr, TS, At, T))
-      Toks.append(T.begin(), T.end());
+    SmallVector<Token, 32> V;
+    if (beginInjection(/*Target=*/nullptr, TS, At, V))
+      Toks.append(V.begin(), V.end());
   };
   for (const sema::PendingInjection &E : Before)
     Add(E.Seq, E.Site);
-  Add(Seq, Site);
+  if (Seq)
+    Add(Seq, Site);
 
-  // A consteval block's tokens follow it where the parser is; elsewhere (a
-  // decorator, a block of a template instantiation) the site is rebuilt.
-  bool InPlace = false;
-  if (Source.Block && S.CurContext == Place)
-    for (Scope *Sc = P.getCurScope(); Sc && !InPlace; Sc = Sc->getParent())
-      InPlace = Sc->getEntity() == Place;
-
-  WellFormedDiagnostics Diagnostics(*this, S);
-  DiagnosticsEngine &Diags = P.Diags;
-  DiagnosticConsumer *Prev = Diags.getClient();
-  std::unique_ptr<DiagnosticConsumer> PrevOwner = Diags.takeClient();
-  DiagnosticsEngine::ErrorState Saved = Diags.getErrorState();
-  Diags.setClient(&Diagnostics, /*ShouldOwnClient=*/false);
-  bool SavedChecking = std::exchange(CheckingWellFormed, true);
-  const InjectedParseScope *SavedCutOff = std::exchange(CutOffParse, nullptr);
+  // Each trial starts from the error state of the session's start (the
+  // errors of earlier trials would count toward the error limit).
+  P.Diags.setErrorState(T.Errors);
+  T.Diagnostics.Error = false;
+  CutOffParse = nullptr;
+  CutOffAtBoundary = false;
   PendingCutOff = true;
-  NullCompletion Completion;
-  CodeCompleteConsumer *SavedCompleter =
-      std::exchange(S.CodeCompletion().CodeCompleter, &Completion);
-  // A construct the cut-off leaves open (a class, namespace or function body)
-  // is not finished: its context and function scope are left behind.
-  DeclContext *SavedContext = S.CurContext;
-  size_t SavedFunctionScopes = S.FunctionScopes.size();
-
   InjectionContext Ctx;
   Ctx.Loc = Site.getBegin();
-  Ctx.Context = Place;
-  Ctx.Owner = cast<Decl>(Place);
-  Ctx.InPlace = InPlace;
-  Ctx.TemplateDepth = InPlace ? P.TemplateParameterDepth : 0;
-  if (auto *RD = dyn_cast<CXXRecordDecl>(Place)) {
+  Ctx.Context = T.Place;
+  Ctx.Owner = cast<Decl>(T.Place);
+  Ctx.InPlace = T.InPlace;
+  Ctx.TemplateDepth = T.InPlace ? P.TemplateParameterDepth : 0;
+  if (auto *RD = dyn_cast<CXXRecordDecl>(T.Place)) {
     // Members of the class being defined, at the access of the block.
     if (sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD)) {
       InjectionSite At;
       At.Context = RD;
       At.Loc = Ctx.Loc;
-      AccessSpecifier AS = Source.Block ? Source.Block->getAccess() : AS_none;
-      if (AS == AS_none)
-        AS = RD->isClass() ? AS_private : AS_public;
-      S.OpenEntity().addMembers(*OC, Toks, At, AS);
+      S.OpenEntity().addMembers(*OC, Toks, At, T.Access);
     }
   } else {
     InjectedResult Result;
-    ParseInjected(Place->isFunctionOrMethod() ? InjectedPosition::StatementSeq
-                                              : InjectedPosition::DeclarationSeq,
+    ParseInjected(T.Place->isFunctionOrMethod()
+                      ? InjectedPosition::StatementSeq
+                      : InjectedPosition::DeclarationSeq,
                   Toks, Ctx, Result);
   }
-
   PendingCutOff = false;
-  S.CodeCompletion().CodeCompleter = SavedCompleter;
-  while (S.FunctionScopes.size() > SavedFunctionScopes)
+  bool Open = !CutOffAtBoundary || S.CurContext != T.SavedContext ||
+              S.FunctionScopes.size() != T.SavedFunctionScopes;
+  while (S.FunctionScopes.size() > T.SavedFunctionScopes)
     S.PopFunctionScopeInfo();
-  S.CurContext = SavedContext;
-  CutOffParse = SavedCutOff;
-  CheckingWellFormed = SavedChecking;
-  if (PrevOwner)
-    Diags.setClient(PrevOwner.release(), /*ShouldOwnClient=*/true);
+  S.CurContext = T.SavedContext;
+  return {!T.Diagnostics.Error, Open};
+}
+
+void TokenInjectionParser::EndWellFormedTrials() {
+  Sema &S = P.Actions;
+  std::unique_ptr<TrialSession> T = std::move(TrialSessions.back());
+  TrialSessions.pop_back();
+  S.CodeCompletion().CodeCompleter = T->SavedCompleter;
+  CutOffParse = T->SavedCutOff;
+  CutOffAtBoundary = T->SavedAtBoundary;
+  CheckingWellFormed = T->SavedChecking;
+  DiagnosticsEngine &Diags = P.Diags;
+  if (T->PrevOwner)
+    Diags.setClient(T->PrevOwner.release(), /*ShouldOwnClient=*/true);
   else
-    Diags.setClient(Prev, /*ShouldOwnClient=*/false);
-  Diags.setErrorState(Saved);
-  for (const StoredDiagnostic &D : Diagnostics.Hard)
+    Diags.setClient(T->PrevClient, /*ShouldOwnClient=*/false);
+  Diags.setErrorState(T->Errors);
+  for (const StoredDiagnostic &D : T->Diagnostics.Hard)
     Diags.Report(D);
-  return !Diagnostics.Error;
 }
 
 bool TokenInjectionParser::parseInPlace(

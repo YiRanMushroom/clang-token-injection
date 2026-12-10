@@ -785,47 +785,138 @@ private:
 };
 } // namespace
 
+DeclContext *
+EffectJournal::injectionPlace(InjectionSource Source,
+                              SmallVectorImpl<PendingInjection> &Before) {
+  // Where queue_injection would put tokens: after a consteval block, in its
+  // scope; from a decorator, in the namespace of the decorated entity
+  // (define_outside).
+  auto *Place = const_cast<DeclContext *>(Source.getPlace());
+  if (!Source.Block)
+    Place = Place->getEnclosingNamespaceContext();
+  for (const PendingInjection &P : Pending)
+    if (P.Source == Source &&
+        (!P.Target || Decl::castToDeclContext(P.Target)->getPrimaryContext() ==
+                          Place->getPrimaryContext()))
+      Before.push_back(P);
+  return Place;
+}
+
+unsigned EffectJournal::recordAddedAt(DeclContext *Place, SourceLocation Loc) {
+  auto *RD = dyn_cast<CXXRecordDecl>(Place);
+  if (sema::OpenClass *OC = RD ? S.OpenEntity().getOpenClass(RD) : nullptr)
+    return record(std::make_unique<AddedMembers>(RD, OC));
+  return record(std::make_unique<AddedDecls>(Place, Loc));
+}
+
+void EffectJournal::collectAddedAt(DeclContext *Place, unsigned Index) {
+  JournalEntry &E = *Frames.back().Entries[Index];
+  auto *RD = dyn_cast<CXXRecordDecl>(Place);
+  if (RD && S.OpenEntity().getOpenClass(RD))
+    static_cast<AddedMembers &>(E).collectAdded();
+  else
+    static_cast<AddedDecls &>(E).collectAdded();
+}
+
+void EffectJournal::undoTo(size_t Mark) {
+  Frame &F = Frames.back();
+  while (F.Entries.size() > Mark) {
+    std::unique_ptr<JournalEntry> E = std::move(F.Entries.back());
+    F.Entries.pop_back();
+    E->undo(S);
+  }
+}
+
 std::optional<bool> EffectJournal::isWellFormed(InjectionSource Source,
                                                 const TokenSequence *Seq,
                                                 SourceRange Site) {
   TokenInjectionHandler *H = S.TokenInjection().getTokenInjectionHandler();
   if (!H || !hasOpenFrame())
     return std::nullopt;
-  // Where queue_injection(Seq) would put the tokens: after a consteval
-  // block, in its scope; from a decorator, in the namespace of the decorated
-  // entity (define_outside).
-  auto *Place = const_cast<DeclContext *>(Source.getPlace());
-  if (!Source.Block)
-    Place = Place->getEnclosingNamespaceContext();
-  // After what this evaluation queued for that place so far.
   SmallVector<PendingInjection, 4> Before;
-  for (const PendingInjection &P : Pending)
-    if (P.Source == Source &&
-        (!P.Target || Decl::castToDeclContext(P.Target)->getPrimaryContext() ==
-                          Place->getPrimaryContext()))
-      Before.push_back(P);
-
+  DeclContext *Place = injectionPlace(Source, Before);
   // Everything the parse does is undone: entries recorded from here on
   // (nested evaluations join this frame) and what it declared.
-  Frame &F = Frames.back();
-  size_t Mark = F.Entries.size();
-  auto *RD = dyn_cast<CXXRecordDecl>(Place);
-  sema::OpenClass *OC = RD ? S.OpenEntity().getOpenClass(RD) : nullptr;
-  bool Members = OC;
-  unsigned Index =
-      Members ? record(std::make_unique<AddedMembers>(RD, OC))
-              : record(std::make_unique<AddedDecls>(Place, Site.getBegin()));
-  bool OK = H->IsWellFormed(Source, Place, Before, Seq, Site);
-  if (Members)
-    static_cast<AddedMembers &>(*F.Entries[Index]).collectAdded();
-  else
-    static_cast<AddedDecls &>(*F.Entries[Index]).collectAdded();
-  while (F.Entries.size() > Mark) {
-    std::unique_ptr<JournalEntry> E = std::move(F.Entries.back());
-    F.Entries.pop_back();
-    E->undo(S);
-  }
+  size_t Mark = Frames.back().Entries.size();
+  H->BeginWellFormedTrials(Source, Place, Site);
+  unsigned Index = recordAddedAt(Place, Site.getBegin());
+  bool OK = H->RunWellFormedTrial(Before, Seq, Site).OK;
+  collectAddedAt(Place, Index);
+  undoTo(Mark);
+  H->EndWellFormedTrials();
   return OK;
+}
+
+bool EffectJournal::beginTryQueue(InjectionSource Source, SourceRange Site) {
+  TokenInjectionHandler *H = S.TokenInjection().getTokenInjectionHandler();
+  if (!H || !hasOpenFrame())
+    return false;
+  SmallVector<PendingInjection, 4> Before;
+  DeclContext *Place = injectionPlace(Source, Before);
+  TryQueueSession T{Source, Place, Frames.back().Entries.size(),
+                    /*Fast=*/true, /*BeforeBad=*/false, {}};
+  H->BeginWellFormedTrials(Source, Place, Site);
+  // What was queued before: parsed once, kept as context.
+  if (!Before.empty()) {
+    unsigned Index = recordAddedAt(Place, Site.getBegin());
+    TokenInjectionHandler::WellFormedTrial R =
+        H->RunWellFormedTrial(Before, nullptr, Site);
+    collectAddedAt(Place, Index);
+    T.BeforeBad = !R.OK;
+    if (R.Open) {
+      undoTo(T.Outer);
+      H->EndWellFormedTrials();
+      T.Fast = false;
+    }
+  }
+  TryQueues.push_back(std::move(T));
+  return true;
+}
+
+void EffectJournal::finishFastSession(TryQueueSession &T) {
+  undoTo(T.Outer);
+  S.TokenInjection().getTokenInjectionHandler()->EndWellFormedTrials();
+  T.Fast = false;
+  for (auto &[Seq, Site] : T.Accepted)
+    queueInjection(T.Source, /*Target=*/nullptr, Seq, Site);
+  T.Accepted.clear();
+}
+
+std::optional<bool> EffectJournal::tryQueueItem(InjectionSource Source,
+                                                const TokenSequence *Seq,
+                                                SourceRange Site) {
+  if (TryQueues.empty() || !(TryQueues.back().Source == Source))
+    return std::nullopt;
+  TryQueueSession &T = TryQueues.back();
+  if (T.BeforeBad)
+    return false;
+  if (!T.Fast) {
+    std::optional<bool> OK = isWellFormed(Source, Seq, Site);
+    if (OK && *OK)
+      queueInjection(Source, /*Target=*/nullptr, Seq, Site);
+    return OK;
+  }
+  TokenInjectionHandler *H = S.TokenInjection().getTokenInjectionHandler();
+  size_t Mark = Frames.back().Entries.size();
+  unsigned Index = recordAddedAt(T.Place, Site.getBegin());
+  TokenInjectionHandler::WellFormedTrial R = H->RunWellFormedTrial({}, Seq, Site);
+  collectAddedAt(T.Place, Index);
+  if (!R.OK) {
+    undoTo(Mark);
+    return false;
+  }
+  T.Accepted.push_back({Seq, Site});
+  if (R.Open)
+    finishFastSession(T);
+  return true;
+}
+
+void EffectJournal::endTryQueue() {
+  if (TryQueues.empty())
+    return;
+  if (TryQueues.back().Fast)
+    finishFastSession(TryQueues.back());
+  TryQueues.pop_back();
 }
 
 bool EffectJournal::testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,

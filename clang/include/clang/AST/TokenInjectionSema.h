@@ -127,6 +127,21 @@ public:
     return std::nullopt;
   }
 
+  /// try_queue_injection (spec 2.8): between beginTryQueue and endTryQueue,
+  /// tryQueueItem checks each item as isWellFormed does, with the items
+  /// accepted before it in front of it, and queues it if it is well-formed.
+  /// Sessions nest (an item's parse may evaluate a block that opens one).
+  /// beginTryQueue returns false where there is no parser to ask.
+  virtual bool beginTryQueue(InjectionSource Source, SourceRange Site) {
+    return false;
+  }
+  virtual std::optional<bool> tryQueueItem(InjectionSource Source,
+                                           const TokenSequence *Seq,
+                                           SourceRange Site) {
+    return std::nullopt;
+  }
+  virtual void endTryQueue() {}
+
   ///@}
 
   /// The expansion log (-fdump-lang-injection), or null when it is off: the

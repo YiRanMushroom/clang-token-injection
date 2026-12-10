@@ -217,7 +217,12 @@ class alignas(IdentifierInfoAlignment) IdentifierInfo {
   LLVM_PREFERRED_TYPE(bool)
   unsigned IsKeywordInCpp : 1;
 
-  // 21 bits left in a 64-bit word.
+  // Token injection (recon/spec/behavior.md 3.10): a macro declared without
+  // '!' has this name, so ordinary lookup may find one where it is lexed.
+  LLVM_PREFERRED_TYPE(bool)
+  unsigned IsTIPlainMacro : 1;
+
+  // 20 bits left in a 64-bit word.
 
   // Managed by the language front-end.
   void *FETokenInfo = nullptr;
@@ -235,7 +240,7 @@ class alignas(IdentifierInfoAlignment) IdentifierInfo {
         RevertedTokenID(false), OutOfDate(false), IsModulesImport(false),
         IsModulesDecl(false), IsMangledOpenMPVariantName(false),
         IsDeprecatedMacro(false), IsRestrictExpansion(false), IsFinal(false),
-        IsKeywordInCpp(false) {}
+        IsKeywordInCpp(false), IsTIPlainMacro(false) {}
 
 public:
   IdentifierInfo(const IdentifierInfo &) = delete;
@@ -302,6 +307,19 @@ public:
   }
 
   bool isDeprecatedMacro() const { return IsDeprecatedMacro; }
+
+  /// Spec 3.10: whether a macro declared without '!' has this name (the
+  /// preprocessor then asks the parser at each use: Preprocessor::
+  /// expandTIPlainMacro).
+  bool isTIPlainMacro() const { return IsTIPlainMacro; }
+  void setIsTIPlainMacro() {
+    if (IsTIPlainMacro)
+      return;
+    IsTIPlainMacro = true;
+    NeedsHandleIdentifier = true;
+    if (isFromAST())
+      setChangedSinceDeserialization();
+  }
 
   void setIsDeprecatedMacro(bool Val) {
     if (IsDeprecatedMacro == Val)
@@ -608,7 +626,8 @@ private:
   void RecomputeNeedsHandleIdentifier() {
     NeedsHandleIdentifier = isPoisoned() || hasMacroDefinition() ||
                             isExtensionToken() || isFutureCompatKeyword() ||
-                            isOutOfDate() || isImportKeyword();
+                            isOutOfDate() || isImportKeyword() ||
+                            isTIPlainMacro();
   }
 };
 

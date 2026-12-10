@@ -57,4 +57,29 @@ consteval bool is_well_formed(token_sequence __tokens) {
 
 #endif // defined(__cpp_impl_token_injection)
 
+#if __has_include(<vector>)
+#include <vector>
+#if defined(__cpp_impl_token_injection)
+namespace std {
+namespace meta {
+
+/// Queues each of the items that is well-formed, in order, each checked as
+/// is_well_formed checks it with the items accepted before it in front of
+/// it (recon/spec/behavior.md 2.8): true for the items queued.
+consteval vector<bool> try_queue_injection(vector<token_sequence> __items) {
+  vector<bool> __queued;
+  __queued.reserve(__items.size());
+  token_sequence __none;
+  __builtin_ti_token_query(10, __none.__info());
+  for (const token_sequence &__item : __items)
+    __queued.push_back(__builtin_ti_token_query(11, __item.__info()) != 0);
+  __builtin_ti_token_query(12, __none.__info());
+  return __queued;
+}
+
+} // namespace meta
+} // namespace std
+#endif // defined(__cpp_impl_token_injection)
+#endif // __has_include(<vector>)
+
 #endif // __CLANG_META_INJECT_H

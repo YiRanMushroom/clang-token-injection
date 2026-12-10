@@ -748,6 +748,11 @@ bool TokenLexer::Lex(Token &Tok) {
     if (!DisableMacroExpansion &&
         (II->isHandleIdentifierCase() || PP.getActiveMacroSource()))
       return PP.HandleIdentifier(Tok);
+    // recon/spec/behavior.md 3.10: in injected tokens (no preprocessor
+    // macros), a macro declared without '!' is still called.
+    if (DisableMacroExpansion && II->isTIPlainMacro() &&
+        !PP.getActiveMacroSource() && PP.expandTIPlainMacro(Tok))
+      return false;
   }
 
   // Otherwise, return a normal token.

@@ -367,6 +367,14 @@ def err_ti_macro_decl_bad_impl : Error<
   "the implementation of %select{expression|operator}0 macro %1 is not a "
   "'consteval' function callable as a macro (std::meta::token_sequence "
   "receiver, std::meta::token_sequence args)">;
+def err_ti_plain_macro_params : Error<
+  "a macro declared without '!' takes the parameter list '(...)'">;
+def err_ti_plain_macro_late : Error<
+  "%0 is a macro declared without '!', found only at the instantiation (a "
+  "name that can be such a macro is decided where the template is defined)">;
+def err_ti_plain_macro_conflict : Error<
+  "%0 is declared already in this scope; a macro declared without '!' cannot "
+  "share its name">;
 def err_ti_macro_decl_in_block : Error<
   "an %select{expression|operator}0 macro is declared at namespace or class "
   "scope">;
