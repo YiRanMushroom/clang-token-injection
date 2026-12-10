@@ -34,20 +34,15 @@
 
 #include <__meta/core.h>
 #include <__meta/exception.h>
-#include <__meta/members.h>    // __has_info_conversion
+#include <__meta/members.h>
 #include <__meta/names.h>
-#include <__meta/params.h>     // __has_info_conversion
-#include <__meta/predicates.h> // __has_info_conversion
-#include <__meta/types.h>      // __has_info_conversion
+#include <__meta/params.h>
+#include <__meta/predicates.h>
+#include <__meta/types.h>
+#include <__meta/token_sequence.h>
 
 #if defined(__cpp_impl_token_injection)
 
-#if __has_include(<initializer_list>)
-#include <initializer_list>
-#define __CLANG_META_TOKENS_IL 1
-#else
-#define __CLANG_META_TOKENS_IL 0
-#endif
 #if __has_include(<string_view>)
 #include <string_view>
 #endif
@@ -76,23 +71,7 @@ enum class token_kind {
   unknown
 };
 
-// The order is an interface with clang/lib/AST/Meta/MetaTokens.cpp
-// (PunctuatorKinds).
-enum class punctuator {
-  left_brace, right_brace, left_square, right_square, left_paren,
-  right_paren, semicolon, colon, ellipsis, question, colon_colon, period,
-  period_star, arrow, arrow_star, tilde, exclaim, plus, minus, star, slash,
-  percent, caret, caret_caret, amp, pipe, equal, plus_equal, minus_equal,
-  star_equal, slash_equal, percent_equal, caret_equal, amp_equal, pipe_equal,
-  equal_equal, exclaim_equal, less, greater, less_equal, greater_equal,
-  spaceship, amp_amp, pipe_pipe, less_less, greater_greater, less_less_equal,
-  greater_greater_equal, plus_plus, minus_minus, comma, hash, hash_hash
-};
 
-class token;
-class token_sequence;
-
-struct __token_tag {};
 
 template <class _CharT>
 constexpr __SIZE_TYPE__ __token_strlen(const _CharT *__s) {
@@ -102,10 +81,6 @@ constexpr __SIZE_TYPE__ __token_strlen(const _CharT *__s) {
   return __n;
 }
 
-// A precondition of a token function is violated.
-[[noreturn]] consteval void __token_error(const char *__what) {
-  __library_error(__what);
-}
 
 #if defined(__cpp_lib_string_view)
 using __token_text = string_view;
@@ -138,230 +113,6 @@ public:
 };
 #endif
 
-/// One token. P4380R1 leaves its type unspecified.
-class token {
-  info __r_;
-
-public:
-  consteval token(__token_tag, info __r) : __r_(__r) {}
-
-  consteval info __info() const { return __r_; }
-
-  friend consteval bool operator==(token __a, token __b) {
-    return __a.__r_ == __b.__r_;
-  }
-};
-
-/// The type of ^^{ ... }.
-class token_sequence {
-  info __r_;
-
-public:
-  using value_type = token;
-  using size_type = __SIZE_TYPE__;
-  using difference_type = __PTRDIFF_TYPE__;
-
-  static constexpr size_type npos = static_cast<size_type>(-1);
-
-  /// A random access iterator whose elements are tokens, returned by value.
-  class iterator {
-    info __s_;
-    difference_type __i_ = 0;
-
-  public:
-#if __CLANG_META_TOKENS_ITER
-    using iterator_concept = random_access_iterator_tag;
-    using iterator_category = random_access_iterator_tag;
-#endif
-    using value_type = token;
-    using difference_type = token_sequence::difference_type;
-    using reference = token;
-    using pointer = void;
-
-    consteval iterator() : __s_(__builtin_ti_token_seq(1)) {}
-    // constexpr: libstdc++ calls begin() from a function that is neither
-    // constexpr nor consteval (ranges::__cust_access::__begin, for
-    // return type deduction).
-    constexpr iterator(__token_tag, info __s, difference_type __i)
-        : __s_(__s), __i_(__i) {}
-
-    consteval token operator*() const {
-      if (__i_ < 0 || __i_ >= __builtin_ti_token_query(0, __s_))
-        __token_error("token_sequence iterator out of range");
-      return token(__token_tag(), __builtin_ti_token_seq(3, __s_, __i_, 1));
-    }
-    consteval token operator[](difference_type __n) const {
-      return *(*this + __n);
-    }
-
-    consteval iterator &operator++() {
-      ++__i_;
-      return *this;
-    }
-    consteval iterator operator++(int) {
-      iterator __t = *this;
-      ++__i_;
-      return __t;
-    }
-    consteval iterator &operator--() {
-      --__i_;
-      return *this;
-    }
-    consteval iterator operator--(int) {
-      iterator __t = *this;
-      --__i_;
-      return __t;
-    }
-    consteval iterator &operator+=(difference_type __n) {
-      __i_ += __n;
-      return *this;
-    }
-    consteval iterator &operator-=(difference_type __n) {
-      __i_ -= __n;
-      return *this;
-    }
-    friend consteval iterator operator+(iterator __it, difference_type __n) {
-      return __it += __n;
-    }
-    friend consteval iterator operator+(difference_type __n, iterator __it) {
-      return __it += __n;
-    }
-    friend consteval iterator operator-(iterator __it, difference_type __n) {
-      return __it -= __n;
-    }
-    friend consteval difference_type operator-(iterator __a, iterator __b) {
-      return __a.__i_ - __b.__i_;
-    }
-    friend consteval bool operator==(iterator __a, iterator __b) {
-      return __a.__i_ == __b.__i_;
-    }
-    // No <=>: it needs <compare>, which may be missing.
-    friend consteval bool operator<(iterator __a, iterator __b) {
-      return __a.__i_ < __b.__i_;
-    }
-    friend consteval bool operator>(iterator __a, iterator __b) {
-      return __a.__i_ > __b.__i_;
-    }
-    friend consteval bool operator<=(iterator __a, iterator __b) {
-      return __a.__i_ <= __b.__i_;
-    }
-    friend consteval bool operator>=(iterator __a, iterator __b) {
-      return __a.__i_ >= __b.__i_;
-    }
-  };
-  using const_iterator = iterator;
-
-  /// The empty sequence, as ^^{}.
-  consteval token_sequence() : __r_(__builtin_ti_token_seq(1)) {}
-  consteval token_sequence(__token_tag, info __r) : __r_(__r) {}
-
-#if __CLANG_META_TOKENS_IL
-  consteval token_sequence(initializer_list<token> __il) : token_sequence() {
-    for (token __t : __il)
-      *this += __t;
-  }
-#else
-  /// Without <initializer_list>: token_sequence{t1, t2, ...}.
-  consteval explicit token_sequence(token __t) : token_sequence() {
-    *this += __t;
-  }
-  template <class... _Ts>
-    requires(__is_same(_Ts, token) && ...)
-  consteval token_sequence(token __a, token __b, _Ts... __ts)
-      : token_sequence() {
-    *this += __a;
-    *this += __b;
-    ((*this += __ts), ...);
-  }
-#endif
-
-  /// The tokens of a range of tokens.
-  template <class _Rg>
-    requires(!__is_same(__remove_cvref(_Rg), token_sequence) &&
-             requires(_Rg &__r) {
-               __r.begin() != __r.end();
-               requires __is_same(__remove_cvref(decltype(*__r.begin())),
-                                  token);
-             })
-  consteval explicit token_sequence(_Rg &&__rg) : token_sequence() {
-    for (token __t : __rg)
-      *this += __t;
-  }
-
-  consteval info __info() const { return __r_; }
-
-  consteval size_type size() const {
-    return static_cast<size_type>(__builtin_ti_token_query(0, __r_));
-  }
-  consteval bool empty() const { return size() == 0; }
-
-  constexpr iterator begin() const { return iterator(__token_tag(), __r_, 0); }
-  consteval iterator end() const {
-    return iterator(__token_tag(), __r_, static_cast<difference_type>(size()));
-  }
-
-  /// The element __i; throws if there is none (P4380R1 states no
-  /// precondition).
-  consteval token operator[](size_type __i) const {
-    if (__i >= size())
-      __token_error("token_sequence index out of range");
-    return token(__token_tag(), __builtin_ti_token_seq(3, __r_, __i, 1));
-  }
-  consteval token front() const { return (*this)[0]; }
-  consteval token back() const {
-    if (empty())
-      __token_error("token_sequence index out of range");
-    return (*this)[size() - 1];
-  }
-
-  /// The tokens [__pos, __pos + __n); npos: to the end. A range that does
-  /// not lie in the sequence is an error (an exception).
-  consteval token_sequence subseq(size_type __pos,
-                                  size_type __n = npos) const {
-    if (__pos > size())
-      __token_error("token_sequence::subseq position out of range");
-    if (__n != npos && __n > size() - __pos)
-      __token_error("token_sequence::subseq range out of range");
-    return token_sequence(__token_tag(),
-                          __builtin_ti_token_seq(3, __r_, __pos, __n));
-  }
-
-  // Concatenation never pastes tokens together.
-  consteval token_sequence &operator+=(const token_sequence &__o) {
-    __r_ = __builtin_ti_token_seq(2, __r_, __o.__r_);
-    return *this;
-  }
-  consteval token_sequence &operator+=(token __t) {
-    __r_ = __builtin_ti_token_seq(2, __r_, __t.__info());
-    return *this;
-  }
-  consteval token_sequence operator+(const token_sequence &__o) const {
-    return token_sequence(__token_tag(),
-                          __builtin_ti_token_seq(2, __r_, __o.__r_));
-  }
-  consteval token_sequence operator+(token __t) const {
-    return token_sequence(__token_tag(),
-                          __builtin_ti_token_seq(2, __r_, __t.__info()));
-  }
-  friend consteval token_sequence operator+(token __t,
-                                            const token_sequence &__s) {
-    return token_sequence(__token_tag(),
-                          __builtin_ti_token_seq(2, __t.__info(), __s.__r_));
-  }
-
-  /// The same tokens in the same order (TokenSequence::isIdentical).
-  consteval bool operator==(const token_sequence &__o) const {
-    return __r_ == __o.__r_;
-  }
-  /// A sequence of exactly that one token.
-  consteval bool operator==(token __t) const { return __r_ == __t.__info(); }
-};
-
-/// What the compiler calls for a token sequence literal: ^^{ ... } is
-/// __tokens_literal(__builtin_ti_token_seq(0, raw, __interp(e)...)).
-consteval token_sequence __tokens_literal(info __r) {
-  return token_sequence(__token_tag(), __r);
-}
 
 //===--------------------------------------------------------------------===//
 // Pieces of id, str_lit and tokenize: strings and integers. A string is
@@ -427,6 +178,24 @@ template <int _Op, class... _Ts>
 consteval info __token_from_pieces(const _Ts &...__pieces) {
   return __token_pieces_next<_Op, sizeof...(_Ts)>(__pieces...);
 }
+
+#if __CLANG_META_TOKENS_ITER
+} // namespace meta
+
+/// The token_sequence iterator is a random access iterator. The class is built
+/// in (<__meta/token_sequence.h>, included before any header), so its
+/// standard tags are given here, where <iterator> is there.
+template <> struct iterator_traits<meta::token_sequence::iterator> {
+  using iterator_concept = random_access_iterator_tag;
+  using iterator_category = random_access_iterator_tag;
+  using value_type = meta::token;
+  using difference_type = meta::token_sequence::difference_type;
+  using pointer = void;
+  using reference = meta::token;
+};
+
+namespace meta {
+#endif
 
 /// One identifier token: the pieces (strings and integers, a string first)
 /// concatenated, integers in decimal. Not a keyword.
@@ -629,139 +398,6 @@ consteval info constant_of(token __t) {
   return __builtin_ti_token_seq(12, __t.__info());
 }
 
-//===--------------------------------------------------------------------===//
-// Interpolation: what the compiler calls for \(e), \(p...) and \(p...; sep)
-// in a token sequence literal.
-//===--------------------------------------------------------------------===//
-
-/// Whether the class \p __c or a base of it declares a conversion function
-/// to info that is not explicit, whatever its access (as in the GCC
-/// implementation's <meta>).
-consteval bool __has_info_conversion(info __c) {
-  // Query 0: the members, 1: the direct bases (clang::meta::MemberQuery);
-  // null scopes: unchecked access.
-  for (unsigned __query = 0; __query != 2; ++__query) {
-    __SIZE_TYPE__ __n =
-        __builtin_meta_members_gather(nullptr, 0, __c, __query, info(), info());
-    if (__n == 0)
-      continue;
-    info *__v = new info[__n];
-    (void)__builtin_meta_members_gather(__v, __n, __c, __query, info(), info());
-    bool __found = false;
-    for (__SIZE_TYPE__ __i = 0; __i != __n && !__found; ++__i)
-      __found = __query == 0 ? is_conversion_function(__v[__i]) &&
-                                   !is_explicit(__v[__i]) &&
-                                   dealias(remove_cvref(return_type_of(
-                                       __v[__i]))) == dealias(^^info)
-                             : __has_info_conversion(type_of(__v[__i]));
-    delete[] __v;
-    if (__found)
-      return true;
-  }
-  return false;
-}
-
-/// Whether _Up is a class with a conversion function to info (a part of
-/// __interpolable: __has_info_conversion is asked of classes only).
-template <class _Up> consteval bool __interpolable_class() {
-  if constexpr (__is_class(_Up))
-    return __has_info_conversion(^^_Up);
-  else
-    return false;
-}
-
-/// What the interpolator \(v) takes, _Tp deduced as for a forwarding
-/// reference: a token sequence (inserted), one token (token, operators,
-/// punctuator) or a reflection (info, or a class with a conversion function
-/// to info, whatever its access or ambiguity: the conversion is what the
-/// interpolation means, and it gives the usual error). Nothing else: a value
-/// is inserted as \(std::meta::reflect_constant(v)), a string as
-/// \(std::meta::str_lit(s)). The compiler checks the operands of every
-/// interpolator call against this concept where the call is built and again
-/// where a template is instantiated (the parameters marked
-/// __ti_constant_value; SemaTokenInjection::CheckInterpolationOperand), as
-/// the GCC implementation does.
-template <class _Tp>
-concept __interpolable =
-    __is_convertible(_Tp, token_sequence) || __is_convertible(_Tp, info) ||
-    __is_same(__remove_cvref(_Tp), token) ||
-    __is_same(__remove_cvref(_Tp), operators) ||
-    __is_same(__remove_cvref(_Tp), punctuator) ||
-    __interpolable_class<__remove_cvref(_Tp)>();
-
-/// The tokens of one interpolated operand, passed as written (an lvalue
-/// stays non-const), so a class operand converts to token_sequence or info
-/// as static_cast would. In this order: a token sequence gives its tokens; a
-/// token itself; an operators or punctuator value its token(s); a reflection
-/// (also through a conversion function that is ambiguous or not accessible:
-/// the usual error of the conversion, as in the GCC implementation) one
-/// entity token, which is parsed as the splice [: r :] where it is injected.
-/// The compiler rejects every other operand at the call of an interpolator
-/// (see __interpolable), so the last branch is not reached. The functions
-/// below call this one, not each other: their parameters are the checked
-/// ones (__ti_constant_value), and the operands are checked once, where the
-/// program interpolates them, not again inside <meta>.
-template <class _Tp> consteval token_sequence __interp_piece(_Tp &&__v) {
-  using _Up = __remove_cvref(_Tp);
-  if constexpr (__is_convertible(_Tp, token_sequence)) {
-    return __v;
-  } else if constexpr (__is_same(_Up, token)) {
-    return token_sequence(__token_tag(), __v.__info());
-  } else if constexpr (__is_same(_Up, operators)) {
-    return token_sequence(__token_tag(),
-                          __builtin_ti_token_seq(6, static_cast<int>(__v)));
-  } else if constexpr (__is_same(_Up, punctuator)) {
-    return token_sequence(__token_tag(),
-                          __builtin_ti_token_seq(7, static_cast<int>(__v)));
-  } else if constexpr (__interpolable<_Tp>) {
-    info __r = __v;
-    return token_sequence(__token_tag(), __builtin_ti_token_seq(5, __r));
-  } else {
-    __token_error("\\( ) takes a token sequence, a token or a reflection; "
-                  "insert a value with \\(std::meta::reflect_constant(v))");
-  }
-}
-
-/// The pieces separated by sep (evaluated once).
-template <class _Sep, class... _Ts>
-consteval token_sequence __interp_join(const _Sep &__sep,
-                                       const _Ts &...__vs) {
-  token_sequence __r;
-  if constexpr (sizeof...(_Ts) != 0) {
-    token_sequence __s = __interp_piece(__sep);
-    bool __first = true;
-    auto __add = [&](token_sequence __piece) {
-      if (!__first)
-        __r += __s;
-      __first = false;
-      __r += __piece;
-    };
-    (__add(__interp_piece(__vs)), ...);
-  }
-  return __r;
-}
-
-/// \(v), ${v}, $v.
-template <class _Tp>
-consteval token_sequence
-__interp(_Tp &&__v __attribute__((__ti_constant_value))) {
-  return __interp_piece(static_cast<_Tp &&>(__v));
-}
-
-/// \(vs...; sep): the pieces separated by sep (evaluated once).
-template <class _Sep, class... _Ts>
-consteval token_sequence
-__interp_list(const _Sep &__sep __attribute__((__ti_constant_value)),
-              const _Ts &...__vs __attribute__((__ti_constant_value))) {
-  return __interp_join(__sep, __vs...);
-}
-
-/// \(vs...): the pieces separated by commas.
-template <class... _Ts>
-consteval token_sequence
-__interp_comma(const _Ts &...__vs __attribute__((__ti_constant_value))) {
-  return __interp_join(punctuator::comma, __vs...);
-}
 
 /// In the expansion of a macro call: whether the call is written with '->'
 /// (obj->name!(...)); false for obj.name!(...) and name!(...).
@@ -896,7 +532,6 @@ consteval void __report_tokens(std::meta::info __r) {
   std::meta::__report_tokens_of(__r);
 }
 
-#undef __CLANG_META_TOKENS_IL
 #undef __CLANG_META_TOKENS_ITER
 #undef __CLANG_META_TOKENS_VECTOR
 

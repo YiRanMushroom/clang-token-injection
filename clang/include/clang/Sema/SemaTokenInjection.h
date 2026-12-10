@@ -190,16 +190,15 @@ public:
   /// The statement of a consteval block that injects code waiting for the
   /// instantiation (a macro call where declarations stand, 3.7; the rest of
   /// a class template after a member macro call):
-  /// std::meta::queue_injection(^^{ Toks }).
+  /// std::meta::__queue_injection(^^{ Toks }).
   ExprResult BuildWaitingInjection(SourceLocation Loc, SourceRange Range,
                                    ArrayRef<Token> Toks);
 
   /// std::meta, for what literals, interpolations and macro calls need of
-  /// <meta> (the literal's type, __interp, __interpolable, queue_injection):
-  /// found also where it is not visible, as the type of ^^ needs no <meta>.
-  /// A program need not include <meta> to write a literal or call a macro
-  /// when a module it imports (its global module fragment) or a header it
-  /// includes declares it.
+  /// <meta> (the literal's type, __interp, __interpolable,
+  /// __queue_injection; <__meta/token_sequence.h>, which the compiler
+  /// includes in every translation unit): found also where it is not
+  /// visible (an importer of a module whose global module fragment has it).
   NamespaceDecl *literalMetaNamespace();
 
   /// The declarations of <meta> the compiler calls for literals,

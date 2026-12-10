@@ -384,6 +384,7 @@ set(cxx_meta_files
   cxx/__meta/core.h
   cxx/__meta/exception.h
   cxx/__meta/names.h
+  cxx/__meta/operators.h
   cxx/__meta/predicates.h
   cxx/__meta/members.h
   cxx/__meta/access.h
@@ -396,6 +397,7 @@ set(cxx_meta_files
   cxx/__meta/annotations.h
   cxx/__meta/diag.h
   cxx/__meta/tokens.h
+  cxx/__meta/token_sequence.h
   cxx/__meta/decorators.h
   cxx/__meta/inject.h
   cxx/__meta/modules.h
