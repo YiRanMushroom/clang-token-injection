@@ -7,7 +7,8 @@
 //===----------------------------------------------------------------------===//
 //
 // import gtl.macros; gives what #include <gtl/macros> gives: the declarations
-// of the header and the gtl headers it includes, macros included, exported. Its
+// of the header and the gtl headers it includes, macros included, exported,
+// and std::meta::macro_definitions_of and current_preprocessor_context. Its
 // standard headers are included first, in the global module fragment, so that
 // the include in the purview adds only the gtl declarations; extern "C++" keeps
 // them in the global module, so that other gtl modules exporting the same
@@ -34,3 +35,10 @@ export extern "C++" {
 #include <gtl/macros>
 }
 #pragma clang diagnostic pop
+
+// The queries import_c_macros takes its definitions from (3.9), so that
+// import std; import gtl.macros; is enough (recon/spec/behavior.md 17.4).
+export namespace std::meta {
+using std::meta::current_preprocessor_context;
+using std::meta::macro_definitions_of;
+}

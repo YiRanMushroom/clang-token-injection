@@ -5,6 +5,8 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -fmodule-file=gl=gl.pcm use.cpp
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile -Xclang -verify cgl.cppm -o cgl.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -fmodule-file=cgl=cgl.pcm c-style.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile -Xclang -verify nsgl.cppm -o nsgl.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -fmodule-file=nsgl=nsgl.pcm ns-use.cpp
 
 // Spec 17.4: gtl::import_c_macros declares a constant for each selected macro
 // that gives a literal, and otherwise a macro called without '!' (3.10) that
@@ -267,4 +269,31 @@ void draw() {
   glClear(GL_COLOR_BUFFER_BIT);
   glBegin(GL_TRIANGLES);
 }
+// expected-no-diagnostics
+
+//--- nsgl.cppm
+// In a namespace: glClear(m) reads as ::gl::glad_glClear(m), declared there by
+// export using.
+module;
+#include <meta>
+#include <string>
+#include "c.h"
+#include <gtl/macros>
+export module nsgl;
+
+constexpr auto nsgl_macros = std::meta::macro_definitions_of(std::meta::current_preprocessor_context());
+namespace gl {
+consteval {
+  gtl::import_c_macros(nsgl_macros, [](std::string_view n, std::string_view) { return n == "glClear" || n == "GLEW_VERSION_1_1"; },
+                       {}, {.exported = true});
+}
+}
+// expected-no-diagnostics
+
+//--- ns-use.cpp
+import nsgl;
+void clear() { gl::glClear(0x4000); }
+static_assert(sizeof(gl::GLEW_VERSION_1_1) == 1);
+using namespace gl;
+void clear2() { glClear(1); }
 // expected-no-diagnostics
