@@ -29,46 +29,8 @@
 namespace std {
 namespace meta {
 
-/// The operations of a decorator result.
-enum class decorator_action : int {
-  keep = 0,
-  add_members = 2,
-  define_outside = 3,
-  on_finalize = 4,
-  on_instantiation = 5,
-  on_class_completing = 6,
-  on_definition = 7,
-  on_derived = 8,
-  on_substitution = 9,
-  replace = 10,
-  discard = 11,
-  then = 12
-};
 
-/// One operation and the rest of the chain (a reflection of a constant
-/// decorator_result, null at the end). Structural, so that the chain can be
-/// made with reflect_constant. Decorators run on the entity while it is open
-/// and every operation takes effect at once.
-struct decorator_result {
-  decorator_action kind = decorator_action::keep;
-  info tokens = {}; // add_members, define_outside, replace
-  info metafn = {}; // on_finalize, on_instantiation, ...
-  info next = {};
-  info ns = {}; // define_outside: the namespace, or null
 
-  /// This result with __r (and its chain) at the end of its chain.
-  consteval decorator_result with_next(decorator_result __r) const {
-    decorator_result __c = *this;
-    __c.next = __c.next == info{}
-                   ? reflect_constant(__r)
-                   : reflect_constant(
-                         extract<decorator_result>(__c.next).with_next(__r));
-    return __c;
-  }
-};
-
-/// Nothing more to do.
-consteval decorator_result keep() { return decorator_result{}; }
 
 /// For a class being defined: the tokens are parsed at once as member
 /// declarations at the end of its member-specification, so the next
@@ -78,14 +40,6 @@ consteval decorator_result add_members(token_sequence __ts) {
                           {}};
 }
 
-/// The tokens are injected after the declaration, into the namespace __ns
-/// or, if it is null, into the namespace that encloses the declaration (the
-/// outermost class).
-consteval decorator_result define_outside(token_sequence __ts,
-                                          info __ns = {}) {
-  return decorator_result{decorator_action::define_outside, __ts.__info(),
-                          {}, {}, __ns};
-}
 
 /// The metafunction runs on the entity once it is final: after the
 /// declaration (for a member: when the outermost enclosing class is
@@ -228,41 +182,6 @@ consteval info add_base(info __cls, info __base, token_sequence __init = {}) {
   return __builtin_ti_edit(2, __cls, __base, __init.__info());
 }
 
-/// std::meta::macro (spec 3.2): a macro used after '@' on a consteval
-/// function that takes two token sequences and returns one; it declares the
-/// macro of the same name implemented by that function. Its argument says
-/// the call forms: none both, 'true' the receiver form, 'false' the plain
-/// one. Each expands to the decorator below that declares those forms.
-consteval decorator_result __declare_macro(info __f, int __form) {
-  token_sequence __decl(__token_tag(),
-                        __builtin_ti_token_reflection(11, __f, __form));
-  // A static member function: the macro is a member of its class.
-  if (__builtin_meta_is_class_member(__f)) {
-    queue_injection(__builtin_meta_parent_of(__f), __decl);
-    return keep();
-  }
-  return define_outside(__decl);
-}
-consteval decorator_result __macro_both(info __f) {
-  return __declare_macro(__f, 0);
-}
-consteval decorator_result __macro_receiver(info __f) {
-  return __declare_macro(__f, 1);
-}
-consteval decorator_result __macro_plain(info __f) {
-  return __declare_macro(__f, 2);
-}
-consteval token_sequence __macro_select(token_sequence, token_sequence __a) {
-  if (__a.empty())
-    return ^^{ @::std::meta::__macro_both };
-  if (__a == ^^{ true })
-    return ^^{ @::std::meta::__macro_receiver };
-  if (__a == ^^{ false })
-    return ^^{ @::std::meta::__macro_plain };
-  throw exception(u8"std::meta::macro takes true, false or nothing",
-                  info{});
-}
-consteval macro!(...) = __macro_select;
 
 } // namespace meta
 } // namespace std

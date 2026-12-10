@@ -259,8 +259,11 @@ Sema::ActOnModuleDecl(SourceLocation StartLoc, SourceLocation ModuleLoc,
   bool IsFirstDecl = ImportState == ModuleImportState::FirstDecl;
   bool SeenGMF = ImportState == ModuleImportState::GlobalFragment;
   // The global module fragment is introduced with the words of the module
-  // declaration (recon/spec/behavior.md 4.5).
-  if (SeenGMF && !(GlobalModuleFragmentWords == Words))
+  // declaration (recon/spec/behavior.md 4.5); one the preprocessor
+  // introduced for the implicit inputs (-include, the built-in token
+  // sequence type) has those of the declaration.
+  if (SeenGMF && !(GlobalModuleFragmentWords == Words) &&
+      !PP.hasSynthesizedGMF())
     Diag(StartLoc, diag::err_ti_global_module_fragment_version_words)
         << GlobalModuleFragmentWords.getSelectIndex()
         << Words.getSelectIndex();

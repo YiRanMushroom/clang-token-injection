@@ -1688,6 +1688,17 @@ void clang::InitializePreprocessor(Preprocessor &PP,
       AddImplicitIncludePCH(ImplicitBuilder, PP, PCHContainerRdr,
                             InitOpts.ImplicitPCHInclude);
 
+    // The built-in token sequence type (recon/spec/behavior.md 1.2): its
+    // header, where the compiler's headers are on the include path (also
+    // after a precompiled header that has it: its include guard). Not for
+    // preprocessed input, which has it already.
+    if (LangOpts.TokenInjection && LangOpts.Reflection &&
+        !FEOpts.DashX.isPreprocessed())
+      ImplicitBuilder.append(
+          "#if __has_include(<__meta/token_sequence.h>)\n"
+          "#include <__meta/token_sequence.h>\n"
+          "#endif");
+
     // Process -include directives.
     for (unsigned i = 0, e = InitOpts.Includes.size(); i != e; ++i)
       AddImplicitInclude(ImplicitBuilder, InitOpts.Includes[i]);

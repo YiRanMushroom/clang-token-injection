@@ -1435,6 +1435,9 @@ public:
 
   /// Returns the FileID for the preprocessor predefines.
   FileID getPredefinesFileID() const { return PredefinesFileID; }
+  /// Whether the global module fragment of the main file is the one the
+  /// preprocessor introduced for the implicit inputs (none was written).
+  bool hasSynthesizedGMF() const { return HasSynthesizedGMF; }
 
   /// \{
   /// Accessors for preprocessor callbacks.
