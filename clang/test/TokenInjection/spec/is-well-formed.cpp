@@ -57,6 +57,30 @@ consteval {
   });
 }
 
+// A withdrawn redeclaration leaves the chain: a later redeclaration follows
+// the declaration before it, not the withdrawn one's default argument.
+constexpr int wd(int a) { return a; }
+consteval {
+  if (!is_well_formed(^^{ constexpr int wd(int a = 1); }))
+    throw "wd";
+}
+constexpr int wd(int a = 2);
+static_assert(wd() == 2);
+template <class T> struct WT;
+consteval {
+  if (!is_well_formed(^^{ template <class T = int> struct WT; }))
+    throw "WT";
+}
+template <class T = long> struct WT { using type = T; };
+static_assert(sizeof(WT<>::type) == sizeof(long));
+extern int wv;
+consteval {
+  if (!is_well_formed(^^{ extern int wv; }))
+    throw "wv";
+}
+int wv = 3;
+int wv_use() { return wv; }
+
 // A declarator at the cut-off: an initializer or a parameter list may follow.
 struct Abs { virtual void f() = 0; };
 consteval {

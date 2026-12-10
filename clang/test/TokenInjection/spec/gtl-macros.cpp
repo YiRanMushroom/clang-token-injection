@@ -1,0 +1,179 @@
+// REQUIRES: cxx-stdlib
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify forms.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile -Xclang -verify gl.cppm -o gl.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -fmodule-file=gl=gl.pcm use.cpp
+
+// Spec 17.4: gtl::import_c_macros declares a constant, a reference, a type
+// alias or a function for each selected macro where one is equivalent to it,
+// otherwise a macro that forwards to the preprocessor.
+
+//--- c.h
+// glad's patterns
+#define GLAPI extern
+#define APIENTRY
+#define APIENTRYP APIENTRY *
+#define GLchar char
+#define GL_TRIANGLES 0x0004
+#define GL_INVALID_INDEX 0xFFFFFFFFu
+#define GL_VERSION_STRING "4.6"
+typedef void (APIENTRYP PFNGLCLEARPROC)(unsigned mask);
+GLAPI PFNGLCLEARPROC glad_glClear;
+#define glClear glad_glClear
+// GLEW's patterns
+typedef unsigned char GLboolean;
+#define GLEW_GET_VAR(x) (*(const GLboolean*)&x)
+#define GLEW_GET_FUN(x) x
+extern GLboolean __GLEW_VERSION_1_1;
+#define GLEW_VERSION_1_1 GLEW_GET_VAR(__GLEW_VERSION_1_1)
+// once or more
+#define TWICE_PLUS(a, b) ((a) + (b))
+#define MAX_OF(a, b) ((a) > (b) ? (a) : (b))
+#define PICK(c, a) ((c) ? (a) : 0)
+#define AND_THEN(a, b) ((a) && (b))
+#define FIRST_OR(a, b) ((a) ? 1 : (b))
+#define CAT(a, b) a##b
+#define STR(a) #a
+#define LOG(fmt, ...) f(fmt __VA_OPT__(,) __VA_ARGS__)
+#define CHECK(x) do { if (!(x)) return; } while (0)
+#define SQUARE(x) ((x) * (x))
+#define NEGATE(x) (-(x))
+// evaluated at each use
+long now_count();
+#define NOW now_count()
+#define HERE __LINE__
+// a name declared where the block stands
+#define taken 1
+
+//--- forms.cpp
+#include <meta>
+#include <string>
+#include "c.h"
+constexpr auto defs = std::meta::macro_definitions_of(std::meta::current_preprocessor_context());
+#include <gtl/macros>
+#include <type_traits>
+#undef taken
+namespace c { int m_taken = 7; }
+
+PFNGLCLEARPROC glad_glClear = nullptr;
+GLboolean __GLEW_VERSION_1_1 = 0;
+long now_count() { static long n; return ++n; }
+
+consteval bool mine(std::string_view n, std::string_view) {
+  for (std::string_view m : {"GLAPI", "APIENTRY", "APIENTRYP", "GLchar", "GL_TRIANGLES", "GL_INVALID_INDEX",
+                             "GL_VERSION_STRING", "glClear", "GLEW_GET_VAR", "GLEW_GET_FUN",
+                             "GLEW_VERSION_1_1", "TWICE_PLUS", "MAX_OF", "PICK", "AND_THEN", "FIRST_OR",
+                             "CAT", "STR", "LOG", "CHECK", "SQUARE", "NEGATE", "NOW", "HERE", "taken"})
+    if (n == m)
+      return true;
+  return false;
+}
+
+consteval gtl::macro_form form_of(const std::vector<gtl::imported_macro> &r, std::string_view m) {
+  for (auto &i : r)
+    if (i.macro == m)
+      return i.form;
+  throw "not imported";
+}
+
+namespace c {
+consteval {
+  // Prefixed: the header's macros are still defined here.
+  auto r = gtl::import_c_macros(defs, [](std::string_view n, std::string_view v) { return mine(n, v); },
+                                [](std::string_view n) { return "m_" + std::string(n); });
+  using enum gtl::macro_form;
+  if (r.size() != 25)
+    throw "count";
+  // The order of preprocessor_definitions.
+  std::size_t i = 0;
+  for (auto [n, v] : std::meta::preprocessor_definitions(defs))
+    if (mine(n.substr(0, n.find('(')), v) && r[i++].macro != n.substr(0, n.find('(')))
+      throw "order";
+  for (std::string_view m : {"GL_TRIANGLES", "GL_INVALID_INDEX"})
+    if (form_of(r, m) != constant) throw m;
+  for (std::string_view m : {"GL_VERSION_STRING", "glClear", "GLEW_VERSION_1_1"})
+    if (form_of(r, m) != reference) throw m;
+  if (form_of(r, "GLchar") != type) throw "GLchar";
+  for (std::string_view m : {"GLEW_GET_VAR", "GLEW_GET_FUN", "TWICE_PLUS", "NEGATE"})
+    if (form_of(r, m) != function) throw m;
+  for (std::string_view m : {"GLAPI", "APIENTRY", "APIENTRYP", "PICK", "MAX_OF", "AND_THEN", "FIRST_OR", "CAT", "STR",
+                             "LOG", "CHECK", "SQUARE", "NOW", "HERE", "taken"})
+    if (form_of(r, m) != macro) throw m;
+}
+}
+
+// constant
+static_assert(c::m_GL_TRIANGLES == 4);
+static_assert(std::is_same_v<decltype(c::m_GL_TRIANGLES), const int>);
+static_assert(c::m_GL_INVALID_INDEX == 0xFFFFFFFFu);
+// reference: a string literal; glad's pointer, called through its current value
+static_assert(std::is_same_v<decltype(c::m_GL_VERSION_STRING), const char (&)[4]>);
+static_assert(&c::m_glClear == &glad_glClear);
+static_assert(&c::m_GLEW_VERSION_1_1 == &__GLEW_VERSION_1_1);
+void clear_with(PFNGLCLEARPROC p) { glad_glClear = p; c::m_glClear(1); }
+// type
+static_assert(std::is_same_v<c::m_GLchar, char>);
+// function: each argument evaluated once
+static_assert(c::m_TWICE_PLUS(2, 3) == 5);
+static_assert(c::m_PICK!(true, 9) == 9 && c::m_PICK!(false, 9) == 0);
+static_assert(c::m_NEGATE(4) == -4);
+static_assert(&c::m_GLEW_GET_FUN(__GLEW_VERSION_1_1) == &__GLEW_VERSION_1_1);
+// macro: the preprocessor's own result at each call
+static_assert(c::m_MAX_OF!(2, 7) == 7);
+static_assert(c::m_SQUARE!(3) == 9);
+static_assert(c::m_CAT!(GL_, TRIANGLES) == 4);
+static_assert(std::string_view(c::m_STR!(a + b)) == "a + b");
+c::m_GLAPI!() int declared_extern;
+int at_each_use() { return c::m_NOW!() + c::m_NOW!(); }
+static_assert(c::m_HERE!() == __LINE__);
+static_assert(c::m_taken!() == 1);
+int still_taken() { return c::m_taken; }
+
+// A second import makes only macros: every name is declared.
+namespace c {
+consteval {
+  for (auto &i : gtl::import_c_macros(defs, [](std::string_view n, std::string_view) { return n == "GL_TRIANGLES"; },
+                                      [](std::string_view n) { return "m_" + std::string(n); }))
+    if (i.form != gtl::macro_form::macro) throw "redeclared";
+}
+}
+// Renamed into another namespace, where the names are free.
+namespace d {
+consteval {
+  auto r = gtl::import_c_macros(defs, [](std::string_view n, std::string_view) { return n.starts_with("GL_"); },
+                                [](std::string_view n) { return std::string(n.substr(3)); });
+  if (r.size() != 3 || r[0].name.starts_with("GL_")) throw "renamed";
+}
+}
+static_assert(d::TRIANGLES == 4 && d::INVALID_INDEX == 0xFFFFFFFFu && d::VERSION_STRING[0] == '4');
+
+// expected-no-diagnostics
+
+//--- gl.cppm
+module;
+#include <meta>
+#include <string>
+#include "c.h"
+#include <gtl/macros>
+export module gl;
+
+constexpr auto gl_macros = std::meta::macro_definitions_of(std::meta::current_preprocessor_context());
+namespace gl {
+  consteval {
+    gtl::import_c_macros(gl_macros,
+                         [](std::string_view n, std::string_view) { return n.starts_with("GL_") || n == "STR"; },
+                         [](std::string_view n) { return std::string(n.starts_with("GL_") ? n.substr(3) : n); },
+                         true);
+  }
+}
+// expected-no-diagnostics
+
+//--- use.cpp
+import gl;
+static_assert(gl::TRIANGLES == 0x0004);
+static_assert(gl::VERSION_STRING[0] == '4');
+static_assert(gl::STR!(x)[0] == 'x');
+#ifdef GL_TRIANGLES
+#error the header's macros are not imported
+#endif
+// expected-no-diagnostics

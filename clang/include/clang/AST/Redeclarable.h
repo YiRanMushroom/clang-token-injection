@@ -195,6 +195,19 @@ public:
       : RedeclLink(LatestDeclLink(Ctx)),
         First(static_cast<decl_type *>(this)) {}
 
+  /// Token injection (a parse undone, spec 2.7): takes this declaration,
+  /// the most recent of its chain, out of the chain. The one before it is
+  /// the most recent again; this one is a chain of its own. Does nothing for
+  /// a first declaration or one that is not the most recent.
+  void unlinkFromRedeclChain(const ASTContext &Ctx) {
+    auto *Self = static_cast<decl_type *>(this);
+    if (RedeclLink.isFirst() || First->getNextRedeclaration() != Self)
+      return;
+    First->RedeclLink.setLatest(getNextRedeclaration());
+    RedeclLink = LatestDeclLink(Ctx);
+    First = Self;
+  }
+
   /// Return the previous declaration of this declaration or NULL if this
   /// is the first declaration.
   decl_type *getPreviousDecl() {
