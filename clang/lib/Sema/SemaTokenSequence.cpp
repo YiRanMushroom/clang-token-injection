@@ -46,7 +46,7 @@ void SemaTokenInjection::literalLibraryDecls(
     return;
   for (StringRef Name :
        {"token_sequence", "__tokens_literal", "__interp", "__interp_comma",
-        "__interp_list", "__interpolable", "queue_injection"}) {
+        "__interp_list", "__interpolable", "__queue_injection"}) {
     LookupResult R(SemaRef, &getASTContext().Idents.get(Name),
                    SourceLocation(), Sema::LookupOrdinaryName);
     R.setAllowHidden(true);

@@ -1418,8 +1418,13 @@ void Sema::ActOnEndOfTranslationUnit() {
   }
 
   // A global-module-fragment is only permitted within a module unit.
-  if (!ModuleScopes.empty() && ModuleScopes.back().Module->Kind ==
-                                   Module::ExplicitGlobalModuleFragment) {
+  // A unit outside this build is empty (recon/spec/behavior.md 4.5); the
+  // fragment the preprocessor introduced for the implicit inputs ends
+  // with it.
+  if (!ModuleScopes.empty() &&
+      ModuleScopes.back().Module->Kind ==
+          Module::ExplicitGlobalModuleFragment &&
+      !PP.isUnitOutsideBuild()) {
     Diag(ModuleScopes.back().BeginLoc,
          diag::err_module_declaration_missing_after_global_module_introducer);
   } else if (getLangOpts().getCompilingModule() ==
