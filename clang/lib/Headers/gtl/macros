@@ -28,6 +28,7 @@
 #include <gtl/tokens>
 #include <meta>
 #include <algorithm>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -85,11 +86,20 @@ consteval std::vector<std::string> __parameters(std::string_view __head) {
   return __ps;
 }
 
-/// Whether the replacement list __r evaluates each parameter of __ps once,
-/// as a function does with its arguments (spec 17.4): each appears exactly
-/// once, not next to # or ##, not in the second or third operand of ?: and
-/// not to the right of && or ||. Parenthesized: an operator taints what
-/// follows it at its depth and deeper, until a ')' closes that depth.
+/// The result type of a function made from a macro: what the body gives,
+/// but a value where it gives an rvalue reference (an argument passed as an
+/// rvalue, which the function's parameter binds and which ends with it).
+template <class _Tp> struct __result_of_body { using type = _Tp; };
+template <class _Tp> struct __result_of_body<_Tp &&> { using type = _Tp; };
+
+/// Whether a function evaluates its arguments as the replacement list __r of
+/// a macro with the parameters __ps does (spec 17.4): each parameter appears
+/// exactly once, as a whole operand (between "(", "[", "{" or "," or the
+/// start, and ")", "]", "}" or "," or the end: any argument parses as one
+/// operand there, as it does in a function), not in the second or third
+/// operand of ?:, not to the right of && or ||, and not in an operand that
+/// is not evaluated (sizeof, alignof, decltype, noexcept, typeid, requires).
+/// An operator or such a keyword applies to its parenthesis depth and deeper.
 consteval bool __evaluated_once(std::string_view __r,
                                 const std::vector<std::string> &__ps) {
   // The tokens of a replacement list are separated by single spaces (3.9);
@@ -113,28 +123,38 @@ consteval bool __evaluated_once(std::string_view __r,
     __t.push_back(__r.substr(__i, (std::min)(__j, __r.size()) - __i));
     __i = __j;
   }
+  auto __is_any = [](std::string_view __s,
+                     std::initializer_list<std::string_view> __set) {
+    for (std::string_view __x : __set)
+      if (__s == __x)
+        return true;
+    return false;
+  };
   std::vector<int> __count(__ps.size(), 0);
-  std::vector<bool> __taint{false}; // per parenthesis depth
+  std::vector<bool> __skip{false}; // per parenthesis depth
   for (std::size_t __i = 0, __n = __t.size(); __i != __n; ++__i) {
     std::string_view __s = __t[__i];
     std::string_view __prev = __i ? __t[__i - 1] : std::string_view();
     std::string_view __next = __i + 1 != __n ? __t[__i + 1] : std::string_view();
-    if (__s == "(" || __s == "[" || __s == "{" || __s == "<:" || __s == "<%") {
-      __taint.push_back(__taint.back());
-    } else if (__s == ")" || __s == "]" || __s == "}" || __s == ":>" ||
-               __s == "%>") {
-      if (__taint.size() > 1)
-        __taint.pop_back();
-    } else if (__s == "?" || __s == "&&" || __s == "||" || __s == "and" ||
-               __s == "or") {
-      __taint.back() = true;
+    if (__is_any(__s, {"(", "[", "{", "<:", "<%"})) {
+      __skip.push_back(__skip.back() ||
+                       __is_any(__prev, {"sizeof", "alignof", "_Alignof",
+                                         "__alignof__", "decltype", "noexcept",
+                                         "typeid", "requires", "typeof",
+                                         "typeof_unqual", "__typeof__",
+                                         "__builtin_constant_p"}));
+    } else if (__is_any(__s, {")", "]", "}", ":>", "%>"})) {
+      if (__skip.size() > 1)
+        __skip.pop_back();
+    } else if (__is_any(__s, {"?", "&&", "||", "and", "or"})) {
+      __skip.back() = true;
     } else {
       for (std::size_t __p = 0; __p != __ps.size(); ++__p) {
         if (__s != __ps[__p])
           continue;
-        if (__taint.back() || __prev == "#" || __prev == "##" ||
-            __next == "##" || __prev == "%:" || __prev == "%:%:" ||
-            __next == "%:%:")
+        if (__skip.back() ||
+            !__is_any(__prev, {"", "(", "[", "{", ",", "<:", "<%"}) ||
+            !__is_any(__next, {"", ")", "]", "}", ",", ":>", "%>"}))
           return false;
         ++__count[__p];
       }
@@ -217,19 +237,24 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
       std::vector<std::string> __ps = __macros::__parameters(__head);
       bool __variadic = !__ps.empty() && __ps.back().ends_with("...");
       if (!__variadic && __macros::__evaluated_once(__repl, __ps)) {
+        // Each argument as it was passed: an lvalue stays one, as in the
+        // macro; an rvalue argument gives a value, not a reference to the
+        // parameter.
         std::string __call(__macro), __params;
         __call += "(";
         for (std::size_t __i = 0; __i != __ps.size(); ++__i) {
-          __call += (__i ? ", " : "") + __ps[__i];
+          __call += std::string(__i ? ", " : "") + "static_cast<decltype(" +
+                    __ps[__i] + ")&&>(" + __ps[__i] + ")";
           __params += (__i ? ", auto&& " : "auto&& ") + __ps[__i];
         }
         __call += ")";
         token_sequence __b =
             std::meta::preprocess(__defs, {}, {}, tokenize(__call));
-        token_sequence __fn = tokenize(__export, "constexpr decltype(auto) ",
-                                       __name, "(", __params,
-                                       ") { return ") +
-                              __b + tokenize("; }");
+        token_sequence __fn =
+            tokenize(__export, "constexpr auto ", __name, "(", __params,
+                     ") -> typename ::gtl::__macros::__result_of_body<"
+                     "decltype((") +
+            __b + tokenize("))>::type { return ") + __b + tokenize("; }");
         if (is_well_formed(__fn)) {
           __im.form = macro_form::function;
           __decl = __fn;
