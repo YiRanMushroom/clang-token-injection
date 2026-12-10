@@ -38,6 +38,10 @@ extern GLboolean __GLEW_VERSION_1_1;
 #define CHECK(x) do { if (!(x)) return; } while (0)
 #define SQUARE(x) ((x) * (x))
 #define NEGATE(x) (-(x))
+#define MAKE_VERSION(major, minor) (major * 10000 + minor)
+#define SIZE_OF(x) sizeof(x)
+#define ID(x) (x)
+#define CALL1(f, x) f(x)
 // evaluated at each use
 long now_count();
 #define NOW now_count()
@@ -63,7 +67,8 @@ consteval bool mine(std::string_view n, std::string_view) {
   for (std::string_view m : {"GLAPI", "APIENTRY", "APIENTRYP", "GLchar", "GL_TRIANGLES", "GL_INVALID_INDEX",
                              "GL_VERSION_STRING", "glClear", "GLEW_GET_VAR", "GLEW_GET_FUN",
                              "GLEW_VERSION_1_1", "TWICE_PLUS", "MAX_OF", "PICK", "AND_THEN", "FIRST_OR",
-                             "CAT", "STR", "LOG", "CHECK", "SQUARE", "NEGATE", "NOW", "HERE", "taken"})
+                             "CAT", "STR", "LOG", "CHECK", "SQUARE", "NEGATE", "NOW", "HERE", "taken",
+                             "MAKE_VERSION", "SIZE_OF", "ID", "CALL1"})
     if (n == m)
       return true;
   return false;
@@ -82,7 +87,7 @@ consteval {
   auto r = gtl::import_c_macros(defs, [](std::string_view n, std::string_view v) { return mine(n, v); },
                                 [](std::string_view n) { return "m_" + std::string(n); });
   using enum gtl::macro_form;
-  if (r.size() != 25)
+  if (r.size() != 29)
     throw "count";
   // The order of preprocessor_definitions.
   std::size_t i = 0;
@@ -94,9 +99,9 @@ consteval {
   for (std::string_view m : {"GL_VERSION_STRING", "glClear", "GLEW_VERSION_1_1"})
     if (form_of(r, m) != reference) throw m;
   if (form_of(r, "GLchar") != type) throw "GLchar";
-  for (std::string_view m : {"GLEW_GET_VAR", "GLEW_GET_FUN", "TWICE_PLUS", "NEGATE"})
+  for (std::string_view m : {"GLEW_GET_FUN", "TWICE_PLUS", "NEGATE", "ID"})
     if (form_of(r, m) != function) throw m;
-  for (std::string_view m : {"GLAPI", "APIENTRY", "APIENTRYP", "PICK", "MAX_OF", "AND_THEN", "FIRST_OR", "CAT", "STR",
+  for (std::string_view m : {"GLAPI", "APIENTRY", "APIENTRYP", "GLEW_GET_VAR", "MAKE_VERSION", "SIZE_OF", "CALL1", "PICK", "MAX_OF", "AND_THEN", "FIRST_OR", "CAT", "STR",
                              "LOG", "CHECK", "SQUARE", "NOW", "HERE", "taken"})
     if (form_of(r, m) != macro) throw m;
 }
@@ -118,6 +123,16 @@ static_assert(c::m_TWICE_PLUS(2, 3) == 5);
 static_assert(c::m_PICK!(true, 9) == 9 && c::m_PICK!(false, 9) == 0);
 static_assert(c::m_NEGATE(4) == -4);
 static_assert(&c::m_GLEW_GET_FUN(__GLEW_VERSION_1_1) == &__GLEW_VERSION_1_1);
+// an lvalue argument gives an lvalue, as in the macro; an rvalue one a value
+static_assert(&c::m_ID(__GLEW_VERSION_1_1) == &__GLEW_VERSION_1_1);
+static_assert(std::is_same_v<decltype(c::m_ID(1 + 2)), int>);
+static_assert(c::m_ID(1 + 2) == 3);
+constexpr int twice(int v) { return 2 * v; }
+static_assert(c::m_CALL1!(twice, 1 + 2) == 6);   // f is no whole operand: f = p ? g : h
+// a parameter that is no whole operand, or one not evaluated: the macro
+static_assert(c::m_MAKE_VERSION!(1 + 1, 2) == 10003);
+static_assert(c::m_SIZE_OF!(int) == sizeof(int));
+static_assert(&c::m_GLEW_GET_VAR!(__GLEW_VERSION_1_1) == &__GLEW_VERSION_1_1);
 // macro: the preprocessor's own result at each call
 static_assert(c::m_MAX_OF!(2, 7) == 7);
 static_assert(c::m_SQUARE!(3) == 9);
