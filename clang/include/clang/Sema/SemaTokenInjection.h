@@ -87,6 +87,8 @@ public:
 
   /// Native compile-time code (SemaNative.h), created on first use.
   SemaNative &native();
+  /// SemaNative::libraryDecls, if native code was used here.
+  void nativeLibraryDecls(SmallVectorImpl<const NamedDecl *> &Decls);
   /// At the end of the translation unit: the note that native calls were not
   /// run (-fnative-calls=none or isolated), if one was not.
   void diagnoseNativeCallsNotRun();

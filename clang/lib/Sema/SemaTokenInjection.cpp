@@ -63,6 +63,12 @@ SemaNative &SemaTokenInjection::native() {
   return *Native;
 }
 
+void SemaTokenInjection::nativeLibraryDecls(
+    SmallVectorImpl<const NamedDecl *> &Decls) {
+  if (Native)
+    Native->libraryDecls(Decls);
+}
+
 void SemaTokenInjection::diagnoseNativeCallsNotRun() {
   if (Native)
     Native->diagnoseNotRun();
