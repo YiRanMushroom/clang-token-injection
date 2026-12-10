@@ -24,19 +24,6 @@
 namespace std {
 namespace meta {
 
-/// Queues the token sequence __seq for injection after the enclosing
-/// consteval block, in the context of that block: the tokens are parsed as
-/// if they followed the block. Allowed only in the evaluation of a consteval
-/// block.
-consteval void queue_injection(token_sequence __seq) {
-  __builtin_ti_inject(0, __seq.__info());
-}
-
-/// Likewise, as declarations of the namespace __ns (from a decorator of a
-/// class: of the class __ns).
-consteval void queue_injection(info __ns, token_sequence __seq) {
-  __builtin_ti_inject(1, __ns, __seq.__info());
-}
 
 /// Queues the statements __stmts to run during the dynamic initialization of
 /// this translation unit, after the variables declared before the end of the

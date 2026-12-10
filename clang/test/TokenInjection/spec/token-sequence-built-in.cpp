@@ -6,6 +6,7 @@
 // RUN: rm -rf %t
 // RUN: split-file %s %t
 // RUN: %clang -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify %t/no-include.cpp
+// RUN: %clang -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -Xclang -verify %t/implicit.cpp
 // RUN: %clang -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify %t/errors.cpp
 // Preprocessed output has the type's declarations already.
 // RUN: %clang -std=c++26 -freflection -ftoken-injection -E %t/no-include.cpp -o %t/no-include.ii
@@ -60,6 +61,25 @@ consteval seq member(seq, seq n) { return ^^{ int \(n) = 1; }; }
 consteval member!(...) = member;
 template <class T> struct S { member!(v); };
 static_assert(S<int>{}.v == 1);
+
+//--- implicit.cpp
+// expected-no-diagnostics
+// queue_injection (both overloads) and std::meta::macro are implicitly
+// declared, like the global operator new (spec 1.2).
+// no #include, no import
+consteval { std::meta::queue_injection(^^{ int a = 1; }); }       // OK
+@std::meta::macro
+consteval std::meta::token_sequence twice(std::meta::token_sequence, std::meta::token_sequence args) {
+  return ^^{ (\(args)) * 2 };
+}
+int b = twice!(a);                                                // OK: 2
+
+namespace N {}
+consteval { std::meta::queue_injection(^^N, ^^{ constexpr int c = 3; }); }
+static_assert(N::c == 3);
+using std::meta::queue_injection;
+consteval { queue_injection(^^{ constexpr int d = 4; }); }
+static_assert(d == 4);
 
 //--- errors.cpp
 using seq = std::meta::token_sequence;

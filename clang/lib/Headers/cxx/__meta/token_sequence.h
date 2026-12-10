@@ -10,7 +10,8 @@
  * (recon/spec/behavior.md 1.2): the compiler includes this header in every
  * translation unit with -ftoken-injection (clang/lib/Frontend/
  * InitPreprocessor.cpp), so a literal ^^{ ... }, an interpolation, a macro
- * call and the type with its own operations need no #include <meta>. Only
+ * call and the type with its own operations need no #include <meta>; nor do
+ * queue_injection and std::meta::macro, which are implicitly declared. Only
  * what they need is here, on builtins: the classes token and token_sequence,
  * the enumerations punctuator and operators (tokens to interpolate), and
  * what the compiler calls (__tokens_literal, __interp and friends,
@@ -419,6 +420,113 @@ consteval token_sequence
 __interp_comma(const _Ts &...__vs __attribute__((__ti_constant_value))) {
   return __interp_join(punctuator::comma, __vs...);
 }
+
+// Implicitly declared, like the global operator new (spec 1.2): both
+// overloads of queue_injection and the macro std::meta::macro; <meta>
+// has the same entities.
+
+/// Queues the token sequence __seq for injection after the enclosing
+/// consteval block, in the context of that block: the tokens are parsed as
+/// if they followed the block. Allowed only in the evaluation of a consteval
+/// block.
+consteval void queue_injection(token_sequence __seq) {
+  __builtin_ti_inject(0, __seq.__info());
+}
+
+/// Likewise, as declarations of the namespace __ns (from a decorator of a
+/// class: of the class __ns).
+consteval void queue_injection(info __ns, token_sequence __seq) {
+  __builtin_ti_inject(1, __ns, __seq.__info());
+}
+
+/// The operations of a decorator result.
+enum class decorator_action : int {
+  keep = 0,
+  add_members = 2,
+  define_outside = 3,
+  on_finalize = 4,
+  on_instantiation = 5,
+  on_class_completing = 6,
+  on_definition = 7,
+  on_derived = 8,
+  on_substitution = 9,
+  replace = 10,
+  discard = 11,
+  then = 12
+};
+
+/// One operation and the rest of the chain (a reflection of a constant
+/// decorator_result, null at the end). Structural, so that the chain can be
+/// made with reflect_constant. Decorators run on the entity while it is open
+/// and every operation takes effect at once.
+struct decorator_result {
+  decorator_action kind = decorator_action::keep;
+  info tokens = {}; // add_members, define_outside, replace
+  info metafn = {}; // on_finalize, on_instantiation, ...
+  info next = {};
+  info ns = {}; // define_outside: the namespace, or null
+
+  /// This result with __r (and its chain) at the end of its chain.
+  consteval decorator_result with_next(decorator_result __r) const {
+    decorator_result __c = *this;
+    // reflect_constant and extract (<meta>), on their builtins.
+    __c.next =
+        __c.next == info{}
+            ? __builtin_meta_reflect_constant(__r)
+            : __builtin_meta_reflect_constant(
+                  __builtin_meta_extract(
+                      static_cast<decorator_result (*)()>(nullptr), __c.next)
+                      .with_next(__r));
+    return __c;
+  }
+};
+
+/// Nothing more to do.
+consteval decorator_result keep() { return decorator_result{}; }
+
+/// The tokens are injected after the declaration, into the namespace __ns
+/// or, if it is null, into the namespace that encloses the declaration (the
+/// outermost class).
+consteval decorator_result define_outside(token_sequence __ts,
+                                          info __ns = {}) {
+  return decorator_result{decorator_action::define_outside, __ts.__info(),
+                          {}, {}, __ns};
+}
+
+/// std::meta::macro (spec 3.2): a macro used after '@' on a consteval
+/// function that takes two token sequences and returns one; it declares the
+/// macro of the same name implemented by that function. Its argument says
+/// the call forms: none both, 'true' the receiver form, 'false' the plain
+/// one. Each expands to the decorator below that declares those forms.
+consteval decorator_result __declare_macro(info __f, int __form) {
+  token_sequence __decl(__token_tag(),
+                        __builtin_ti_token_reflection(11, __f, __form));
+  // A static member function: the macro is a member of its class.
+  if (__builtin_meta_is_class_member(__f)) {
+    queue_injection(__builtin_meta_parent_of(__f), __decl);
+    return keep();
+  }
+  return define_outside(__decl);
+}
+consteval decorator_result __macro_both(info __f) {
+  return __declare_macro(__f, 0);
+}
+consteval decorator_result __macro_receiver(info __f) {
+  return __declare_macro(__f, 1);
+}
+consteval decorator_result __macro_plain(info __f) {
+  return __declare_macro(__f, 2);
+}
+consteval token_sequence __macro_select(token_sequence, token_sequence __a) {
+  if (__a.empty())
+    return ^^{ @::std::meta::__macro_both };
+  if (__a == ^^{ true })
+    return ^^{ @::std::meta::__macro_receiver };
+  if (__a == ^^{ false })
+    return ^^{ @::std::meta::__macro_plain };
+  __token_error("std::meta::macro takes true, false or nothing");
+}
+consteval macro!(...) = __macro_select;
 
 /// What the compiler calls for code waiting for an instantiation (a macro
 /// call where declarations stand); std::meta::queue_injection in <meta>.
