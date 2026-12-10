@@ -1126,6 +1126,18 @@ void ASTContext::PerModuleInitializers::resolve(ASTContext &Ctx) {
          "GetExternalDecl for lazy module initializer added more inits");
 }
 
+bool ASTContext::removeModuleInitializer(Module *M, Decl *D) {
+  auto It = ModuleInitializers.find(M);
+  if (It == ModuleInitializers.end())
+    return false;
+  auto &Inits = It->second->Initializers;
+  auto Pos = llvm::find(Inits, D);
+  if (Pos == Inits.end())
+    return false;
+  Inits.erase(Pos);
+  return true;
+}
+
 void ASTContext::addModuleInitializer(Module *M, Decl *D) {
   // One special case: if we add a module initializer that imports another
   // module, and that module's only initializer is an ImportDecl, simplify.

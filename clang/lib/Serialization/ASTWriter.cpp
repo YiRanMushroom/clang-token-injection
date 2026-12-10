@@ -2454,6 +2454,16 @@ static void emitBlob(llvm::BitstreamWriter &Stream, StringRef Blob,
 void ASTWriter::WriteSourceManagerBlock(SourceManager &SourceMgr) {
   RecordData Record;
 
+  // Constant evaluation while the declarations were written can have made
+  // entries since computeNonAffectingInputFiles (token injection: an
+  // initializer evaluated again that lexes text, std::meta::tokenize). They
+  // are no input files: affecting, like every entry by default.
+  if (unsigned N = SourceMgr.local_sloc_entry_size();
+      IsSLocAffecting.size() < N) {
+    IsSLocAffecting.resize(N, true);
+    IsSLocFileEntryAffecting.resize(N, true);
+  }
+
   // Enter the source manager block.
   Stream.EnterSubblock(SOURCE_MANAGER_BLOCK_ID, 4);
   const uint64_t SourceManagerBlockOffset = Stream.GetCurrentBitNo();

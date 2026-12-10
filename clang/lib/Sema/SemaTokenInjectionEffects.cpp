@@ -665,16 +665,69 @@ public:
   }
 
   void undo(Sema &S) override {
+    // Collected first: taking a declaration out of an export block or a
+    // linkage specification empties it.
+    llvm::SmallPtrSet<const Decl *, 16> Gone;
+    SmallVector<Decl *, 16> Work(Added.begin(), Added.end());
+    while (!Work.empty()) {
+      Decl *D = Work.pop_back_val();
+      if (!Gone.insert(D).second)
+        continue;
+      if (auto *DC = dyn_cast<DeclContext>(D))
+        Work.append(DC->decls_begin(), DC->decls_end());
+    }
     for (Decl *D : llvm::reverse(Added))
       remove(S, D);
+    forget(S, Gone);
   }
 
 private:
+  /// Takes the declarations out of the lists that Sema keeps for the end of
+  /// the translation unit and for the module: no unused-declaration warning,
+  /// no module initializer for them.
+  void forget(Sema &S, const llvm::SmallPtrSetImpl<const Decl *> &Gone) {
+    auto &Unused = S.UnusedFileScopedDecls;
+    SmallVector<const DeclaratorDecl *, 8> Keep;
+    for (auto I = Unused.begin(nullptr, /*LocalOnly=*/true), E = Unused.end();
+         I != E; ++I)
+      if (!Gone.count(*I))
+        Keep.push_back(*I);
+    Unused.erase(Unused.begin(nullptr, /*LocalOnly=*/true), Unused.end());
+    for (const DeclaratorDecl *D : Keep)
+      Unused.push_back(D);
+    for (const Decl *D : Gone)
+      if (Module *M = D->getOwningModule())
+        S.Context.removeModuleInitializer(M, const_cast<Decl *>(D));
+  }
+
   static Decl *lastDecl(DeclContext *DC) {
     Decl *Last = nullptr;
     for (Decl *D : DC->decls())
       Last = D;
     return Last;
+  }
+
+  /// A redeclaration taken out leaves its chain: a later redeclaration
+  /// follows the one before it (its default arguments, its type).
+  static void unlink(ASTContext &C, Decl *D) {
+    if (auto *TD = dyn_cast<RedeclarableTemplateDecl>(D)) {
+      TD->unlinkFromRedeclChain(C);
+      if (NamedDecl *Pattern = TD->getTemplatedDecl())
+        unlink(C, Pattern);
+    } else if (auto *FD = dyn_cast<FunctionDecl>(D))
+      FD->unlinkFromRedeclChain(C);
+    else if (auto *VD = dyn_cast<VarDecl>(D))
+      VD->unlinkFromRedeclChain(C);
+    else if (auto *Tag = dyn_cast<TagDecl>(D))
+      Tag->unlinkFromRedeclChain(C);
+    else if (auto *TND = dyn_cast<TypedefNameDecl>(D))
+      TND->unlinkFromRedeclChain(C);
+    else if (auto *NS = dyn_cast<NamespaceDecl>(D))
+      NS->unlinkFromRedeclChain(C);
+    else if (auto *NA = dyn_cast<NamespaceAliasDecl>(D))
+      NA->unlinkFromRedeclChain(C);
+    else if (auto *US = dyn_cast<UsingShadowDecl>(D))
+      US->unlinkFromRedeclChain(C);
   }
 
   void remove(Sema &S, Decl *D) {
@@ -716,6 +769,7 @@ private:
       else if (Map)
         Sem->makeDeclVisibleInContext(Prev);
     }
+    unlink(S.Context, D);
     // (A complete class cannot be made invalid.)
     if (!isa<TagDecl>(D))
       D->setInvalidDecl();
