@@ -62,6 +62,8 @@
 namespace std {
 namespace meta {
 
+using punctuator = __punctuator;
+
 enum class token_kind {
   identifier,
   keyword,
