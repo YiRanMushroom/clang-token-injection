@@ -28,6 +28,47 @@
 
 namespace gtl {
 
+/// Spec 17.4: the result __r of a macro that import_c_macros imported with
+/// exported, its identifiers that __q names written qualified. __q is the
+/// prefix (::N::), '|', then the names, each between spaces; identifiers
+/// after '::', '.' or '->' stay.
+consteval std::meta::token_sequence __qualify_result(std::meta::token_sequence __r,
+                                                     const char *__q) {
+  if (!__q || !*__q)
+    return __r;
+  std::string_view __all(__q);
+  std::size_t __bar = __all.find('|');
+  std::string_view __prefix = __all.substr(0, __bar);
+  std::string_view __names = __all.substr(__bar + 1);
+  std::meta::token_sequence __res;
+  std::string_view __prev;
+  for (std::meta::token __t : __r) {
+    std::string_view __s = std::meta::display_string_of(__t);
+    bool __found = false;
+    if (std::meta::token_kind_of(__t) == std::meta::token_kind::identifier &&
+        __prev != "::" && __prev != "." && __prev != "->")
+      for (std::size_t __at = __names.find(__s);
+           !__found && __at != std::string_view::npos;
+           __at = __names.find(__s, __at + 1))
+        __found = __names[__at - 1] == ' ' && __names[__at + __s.size()] == ' ';
+    if (__found)
+      __res += std::meta::tokenize(__prefix, __s);
+    else
+      __res += __t;
+    __prev = __s;
+  }
+  return __res;
+}
+
+/// The tokens ", [: q :]" passing __q (see __qualify_result) to a generated
+/// call, or nothing if it is empty.
+consteval std::meta::token_sequence __qualify_arg(std::meta::info __q) {
+  if (__q == std::meta::info())
+    return {};
+  return std::meta::tokenize(", [:") + ^^{ \(::std::meta::reflect_constant(__q)) } +
+         std::meta::tokenize(":]");
+}
+
 /// A call of a macro made by import_macro: the preprocessor macro __name of
 /// __defs followed by (__args) for a function-like macro, or by the argument
 /// tokens as they are for an object-like one, preprocessed with the
@@ -35,20 +76,25 @@ namespace gtl {
 consteval std::meta::token_sequence
 __import_macro_call(std::meta::info __defs, std::meta::info __user,
                     std::string_view __name, bool __function_like,
-                    std::meta::token_sequence __args) {
+                    std::meta::token_sequence __args,
+                    const char *__qualify = nullptr) {
   std::meta::token_sequence __t = std::meta::tokenize(__name);
   __t = __function_like ? __t + ^^{ (\(__args)) } : __t + __args;
-  return std::meta::preprocess(__defs, std::meta::translation_unit_of(__user),
-                               std::meta::evaluation_place_of(__user), __t);
+  return __qualify_result(
+      std::meta::preprocess(__defs, std::meta::translation_unit_of(__user),
+                            std::meta::evaluation_place_of(__user), __t),
+      __qualify);
 }
 
 /// The tokens declaring __new_name! (inject them at namespace scope), which
 /// forwards to the preprocessor macro __pp_name of the macro definitions
-/// __defs. Throws if __defs has no macro __pp_name.
+/// __defs. Throws if __defs has no macro __pp_name. (__qualify: see
+/// __qualify_result, a reflection of a string; import_c_macros passes it.)
 consteval std::meta::token_sequence import_macro(std::meta::info __defs,
                                                  std::string_view __pp_name,
                                                  std::string_view __new_name,
-                                                 bool __exported = false) {
+                                                 bool __exported = false,
+                                                 std::meta::info __qualify = {}) {
   long __kind = __builtin_ti_preprocessor_query(1, __defs, __pp_name.data(),
                                                 __pp_name.size());
   if (__kind < 0)
@@ -61,9 +107,11 @@ consteval std::meta::token_sequence import_macro(std::meta::info __defs,
          ^^{ \(::std::meta::reflect_constant(__defs)) } +
          std::meta::tokenize(
              ", ::std::meta::current_preprocessor_context(), \"", __pp_name,
-             "\", ", __kind == 1 ? "true" : "false", ", __a); } ",
-             __exported ? "export " : "", "consteval ", __new_name,
-             "!(...) = __gtl_import_", __new_name, ";");
+             "\", ", __kind == 1 ? "true" : "false", ", __a") +
+         __qualify_arg(__qualify) +
+         std::meta::tokenize("); } ", __exported ? "export " : "", "consteval ",
+                             __new_name, "!(...) = __gtl_import_", __new_name,
+                             ";");
 }
 
 } // namespace gtl
