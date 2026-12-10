@@ -31,7 +31,8 @@
 
 namespace clang {
 
-class TokenInjectionParser final : public sema::TokenInjectionHandler {
+class TokenInjectionParser final : public sema::TokenInjectionHandler,
+                                   public TIPlainMacroHandler {
 public:
   /// Registers this object as Sema's token injection handler.
   explicit TokenInjectionParser(Parser &P);
@@ -62,11 +63,14 @@ public:
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
                                SourceLocation InjectionLoc) override;
-  bool IsWellFormed(const InjectionSource &Source, DeclContext *Place,
-                    ArrayRef<sema::PendingInjection> Before,
-                    const TokenSequence *Seq, SourceRange Site) override;
+  void BeginWellFormedTrials(const InjectionSource &Source,
+                             DeclContext *Place, SourceRange Site) override;
+  WellFormedTrial RunWellFormedTrial(ArrayRef<sema::PendingInjection> Before,
+                                     const TokenSequence *Seq,
+                                     SourceRange Site) override;
+  void EndWellFormedTrials() override;
 
-  /// During IsWellFormed: the parser has passed the cut-off token (it
+  /// During a trial: the parser has passed the cut-off token (it
   /// acted on it, or consumed it).
   bool pastCutOff() const;
   /// During IsWellFormed: the current token is the cut-off token (the parser
@@ -727,6 +731,10 @@ public:
       rewriteMacroDeclaration(DS, DSC);
   }
 
+  /// Spec 3.10: an unqualified use of a macro declared without '!', where
+  /// the preprocessor lexes its name (ParseMacroCall.cpp).
+  bool expandPlainMacro(Token &Name, bool HasArgs) override;
+
 private:
   /// A piece of the parse cache: tokens of a macro call parsed as \p E.
   struct ParsedPiece {
@@ -1003,6 +1011,27 @@ private:
   const InjectedParseScope *CutOffParse = nullptr;
   /// IsWellFormed is parsing: declarations do not reach the consumer.
   bool CheckingWellFormed = false;
+  /// A trial's parse reached its cut-off token where the next declaration,
+  /// member or statement would start (InjectedParseScope::parseItems).
+  bool CutOffAtBoundary = false;
+  /// The open sessions of well-formedness trials, innermost last.
+  struct TrialSession;
+  SmallVector<std::unique_ptr<TrialSession>, 1> TrialSessions;
+
+  /// Spec 3.10 (ParseMacroCall.cpp): a qualified call of a macro declared
+  /// without '!' at a splice site.
+  bool splicePlainMacroCall(MacroCallSite Site);
+  /// The tokens the call of \p Macro named by \p Name with \p Args gives
+  /// (what it queued, then its result; its own name not expanded again);
+  /// false after an error.
+  bool expandPlainCall(FunctionDecl *Macro, const Token &Name,
+                       ArrayRef<Token> Args, SourceRange Site,
+                       SmallVectorImpl<Token> &Out);
+  /// Expands the uses of macros declared without '!' in tokens that are
+  /// spliced into the stream (which the preprocessor does not see again).
+  void expandPlainMacrosIn(SmallVectorImpl<Token> &Toks);
+  /// expandPlainMacro is reading arguments: nothing is expanded.
+  bool CollectingPlainArgs = false;
 
   /// Whether trySpliceMacroCall() can splice.
   const bool SpliceSitesActive = spliceSitesActive(P.getLangOpts());

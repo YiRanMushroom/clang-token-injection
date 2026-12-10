@@ -79,6 +79,9 @@ def TITokenSeq : TokenInjectionBuiltin<"token_seq", "std::meta::info(...)",
 //    9 (s) is_well_formed: 1 if s, queued now with queue_injection, would
 //      leave the program well-formed up to its last token (behavior.md
 //      2.7); only where queue_injection may be called
+//   10 (s ignored) try_queue_injection (2.8): opens a session; 11 (s): checks
+//      s as 9 does, after the items accepted in the session, and queues it if
+//      it is well-formed: 1 if so; 12 (s ignored): ends the session
 def TITokenQuery : TokenInjectionBuiltin<"token_query", "long int(...)",
                                          [NoThrow, CustomTypeChecking]>;
 

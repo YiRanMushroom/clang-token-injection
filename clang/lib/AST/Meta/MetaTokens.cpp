@@ -949,6 +949,48 @@ static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     Result = Ctx.makeInt(AS == AS_none ? 0 : static_cast<unsigned>(AS));
     return true;
   }
+  if (Op == 10 || Op == 11 || Op == 12) {
+    // try_queue_injection (spec 2.8): where queue_injection may be called.
+    const TokenSequence *Seq = nullptr;
+    if (Op == 11 && !getSequence(Ctx, Args[1], Seq))
+      return false;
+    TokenInjectionSema *TIS = Ctx.getEffectsHost();
+    if (!TIS) {
+      if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
+        return Ctx.failUnsupported();
+      return false;
+    }
+    InjectionSource Source = Ctx.getSemaProxy()->getInjectionSource();
+    if (!Source) {
+      Ctx.failHard(diag::note_ti_inject_outside_block)
+          << "try_queue_injection";
+      return false;
+    }
+    SourceRange Site = Ctx.getMetafunctionCallRange();
+    if (Op == 10) {
+      if (!TIS->beginTryQueue(Source, Site))
+        return Ctx.failUnsupported();
+      Result = Ctx.makeInt(llvm::APSInt::get(1));
+      return true;
+    }
+    if (Op == 12) {
+      TIS->endTryQueue();
+      Result = Ctx.makeInt(llvm::APSInt::get(1));
+      return true;
+    }
+    std::optional<bool> OK = TIS->tryQueueItem(Source, Seq, Site);
+    if (!OK)
+      return Ctx.failUnsupported();
+    if (*OK)
+      if (TokenInjectionDump *Dump = TIS->getInjectionDump())
+        Dump->record(Dump->levelOf(Site.getBegin()), "try_queue_injection",
+                     TokenInjectionDump::metafunctionName(
+                         Ctx.getCallingFunction()),
+                     TokenInjectionDump::entityName(nullptr), Site.getBegin(),
+                     /*Extra=*/"", Seq);
+    Result = Ctx.makeInt(llvm::APSInt::get(*OK ? 1 : 0));
+    return true;
+  }
   if (Op == 9) {
     // is_well_formed (spec 2.7): where queue_injection may be called.
     const TokenSequence *Seq;

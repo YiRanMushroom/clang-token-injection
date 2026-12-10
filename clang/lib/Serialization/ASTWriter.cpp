@@ -4006,7 +4006,7 @@ bool IsInterestingIdentifier(const IdentifierInfo *II, uint64_t MacroOffset,
       (II->hasMacroDefinition() &&
        II->hasFETokenInfoChangedSinceDeserialization()) ||
       II->isPoisoned() || (!IsModule && IsInteresting) ||
-      II->hasRevertedTokenIDToIdentifier() ||
+      II->hasRevertedTokenIDToIdentifier() || II->isTIPlainMacro() ||
       (NeedDecls && II->getFETokenInfo()))
     return true;
 
@@ -4119,6 +4119,7 @@ public:
     bool HasMacroDefinition =
         (MacroOffset != 0) || (II->hasMacroDefinition() &&
                                II->hasFETokenInfoChangedSinceDeserialization());
+    Bits = (Bits << 1) | unsigned(II->isTIPlainMacro());
     Bits = (Bits << 1) | unsigned(HasMacroDefinition);
     Bits = (Bits << 1) | unsigned(II->isExtensionToken());
     Bits = (Bits << 1) | unsigned(II->isPoisoned());

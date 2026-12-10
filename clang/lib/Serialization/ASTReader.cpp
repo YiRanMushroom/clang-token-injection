@@ -1211,6 +1211,7 @@ static bool isInterestingIdentifier(ASTReader &Reader, const IdentifierInfo &II,
       II.getObjCKeywordID() != tok::ObjCKeywordKind::objc_not_keyword;
   return II.hadMacroDefinition() || II.isPoisoned() ||
          (!IsModule && IsInteresting) || II.hasRevertedTokenIDToIdentifier() ||
+         II.isTIPlainMacro() ||
          (!(IsModule && Reader.getPreprocessor().getLangOpts().CPlusPlus) &&
           II.getFETokenInfo());
 }
@@ -1278,8 +1279,11 @@ IdentifierInfo *ASTIdentifierLookupTrait::ReadData(const internal_key_type& k,
   bool Poisoned = readBit(Bits);
   bool ExtensionToken = readBit(Bits);
   bool HasMacroDefinition = readBit(Bits);
+  bool TIPlainMacro = readBit(Bits);
 
   assert(Bits == 0 && "Extra bits in the identifier?");
+  if (TIPlainMacro)
+    II->setIsTIPlainMacro();
   DataLen -= sizeof(uint16_t) * 2;
 
   // Set or check the various bits in the IdentifierInfo structure.

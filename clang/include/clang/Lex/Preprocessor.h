@@ -192,6 +192,18 @@ public:
   virtual std::string getAnnotationSpelling(const Token &Tok) = 0;
 };
 
+/// Token injection (recon/spec/behavior.md 3.10): expands a use of a macro
+/// declared without '!' where its name is lexed (the parser, which knows the
+/// scope, implements it).
+class TIPlainMacroHandler {
+public:
+  virtual ~TIPlainMacroHandler() = default;
+  /// \p Name is an identifier that names such macros (isTIPlainMacro); a
+  /// '(' follows it if \p HasArgs. Returns true if it was a call: the
+  /// handler has read the arguments and entered the expansion.
+  virtual bool expandPlainMacro(Token &Name, bool HasArgs) = 0;
+};
+
 /// Engages in a tight little dance with the lexer to efficiently
 /// preprocess tokens.
 ///
@@ -205,6 +217,10 @@ class Preprocessor {
   llvm::unique_function<void(const clang::Token &)> OnToken;
   /// The macros of std::meta::preprocess while expandWithMacroSource runs.
   PreprocessMacroSource *ActiveMacroSource = nullptr;
+  /// Spec 3.10: the parser, which expands macros declared without '!'.
+  TIPlainMacroHandler *TIPlainMacros = nullptr;
+  /// The kind of the last token Lex returned.
+  tok::TokenKind LastLexedKind = tok::unknown;
   /// A _Pragma operator of injected tokens is being carried out
   /// (runInjectedPragmas).
   bool InInjectedPragma = false;
@@ -2002,6 +2018,14 @@ public:
   PreprocessMacroSource *getActiveMacroSource() const {
     return ActiveMacroSource;
   }
+
+  void setTIPlainMacroHandler(TIPlainMacroHandler *H) { TIPlainMacros = H; }
+  /// Spec 3.10: \p Tok, an identifier that names macros declared without
+  /// '!', is a call of one unless it follows '.', '->' or '::' (a qualified
+  /// name is the parser's), precedes '!' (the ! form), is not to be expanded
+  /// again, or is read by a directive or as an argument of a preprocessor
+  /// macro. Returns true if the handler expanded it.
+  bool expandTIPlainMacro(Token &Tok);
 
   /// Whether \p II is _Pragma, or __pragma under Microsoft extensions.
   bool isPragmaOperator(const IdentifierInfo *II) const {

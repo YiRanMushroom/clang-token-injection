@@ -344,6 +344,7 @@ set(gtl_files
   gtl/native
   gtl/preprocessor
   gtl/reflect
+  gtl/syntax
   gtl/text
   gtl/tokens
   gtl/wire
