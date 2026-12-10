@@ -949,6 +949,29 @@ static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     Result = Ctx.makeInt(AS == AS_none ? 0 : static_cast<unsigned>(AS));
     return true;
   }
+  if (Op == 9) {
+    // is_well_formed (spec 2.7): where queue_injection may be called.
+    const TokenSequence *Seq;
+    if (!getSequence(Ctx, Args[1], Seq))
+      return false;
+    TokenInjectionSema *TIS = Ctx.getEffectsHost();
+    if (!TIS) {
+      if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
+        return Ctx.failUnsupported();
+      return false;
+    }
+    InjectionSource Source = Ctx.getSemaProxy()->getInjectionSource();
+    if (!Source) {
+      Ctx.failHard(diag::note_ti_inject_outside_block) << "is_well_formed";
+      return false;
+    }
+    std::optional<bool> OK =
+        TIS->isWellFormed(Source, Seq, Ctx.getMetafunctionCallRange());
+    if (!OK)
+      return Ctx.failUnsupported();
+    Result = Ctx.makeInt(llvm::APSInt::get(*OK ? 1 : 0));
+    return true;
+  }
   const Token *Tok;
   if (Op < 0 || Op > 8)
     return failBadOperation(Ctx, Op);

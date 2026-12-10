@@ -163,6 +163,13 @@ public:
 
   std::optional<int64_t> macroCallQuery(int64_t Op) override;
 
+  /// Asks the parser (TokenInjectionHandler::IsWellFormed), then undoes
+  /// what the parse did: the declarations it added (an entry recorded
+  /// before the parse) and the effects of the evaluations it caused.
+  std::optional<bool> isWellFormed(InjectionSource Source,
+                                   const TokenSequence *Seq,
+                                   SourceRange Site) override;
+
   SourceLocation getPreprocessorPoint(SourceLocation EvalLoc) override;
   unsigned getPreprocessorCounter() override;
   const TokenSequence *preprocess(const ReflectedPreprocessorPart *Defs,

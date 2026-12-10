@@ -62,6 +62,16 @@ public:
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
                                SourceLocation InjectionLoc) override;
+  bool IsWellFormed(const InjectionSource &Source, DeclContext *Place,
+                    ArrayRef<sema::PendingInjection> Before,
+                    const TokenSequence *Seq, SourceRange Site) override;
+
+  /// During IsWellFormed: the parser has passed the cut-off token (it
+  /// acted on it, or consumed it).
+  bool pastCutOff() const;
+  /// During IsWellFormed: the current token is the cut-off token (the parser
+  /// has not acted on it yet).
+  bool atCutOffToken() const;
   ///@}
 
   /// \name Hook entry points
@@ -985,6 +995,14 @@ private:
   Parser &P;
   /// The innermost nested parse of injected tokens, if any.
   InjectedParseScope *InnermostParse = nullptr;
+  /// IsWellFormed: the next nested parse ends its tokens with a cut-off
+  /// token (InjectedParseScope::enterTokens), and sets CutOffParse.
+  bool PendingCutOff = false;
+  /// IsWellFormed: the parse whose tokens end with the cut-off token; the
+  /// eof that cutOffParsing() makes of it carries this parse as its data.
+  const InjectedParseScope *CutOffParse = nullptr;
+  /// IsWellFormed is parsing: declarations do not reach the consumer.
+  bool CheckingWellFormed = false;
 
   /// Whether trySpliceMacroCall() can splice.
   const bool SpliceSitesActive = spliceSitesActive(P.getLangOpts());

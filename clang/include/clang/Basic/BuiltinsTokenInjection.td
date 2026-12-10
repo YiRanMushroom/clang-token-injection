@@ -76,6 +76,9 @@ def TITokenSeq : TokenInjectionBuiltin<"token_seq", "std::meta::info(...)",
 //      token, or -1
 //    8 whether the token is joint: the next token of its sequence follows it
 //      directly (std::meta::is_joint)
+//    9 (s) is_well_formed: 1 if s, queued now with queue_injection, would
+//      leave the program well-formed up to its last token (behavior.md
+//      2.7); only where queue_injection may be called
 def TITokenQuery : TokenInjectionBuiltin<"token_query", "long int(...)",
                                          [NoThrow, CustomTypeChecking]>;
 

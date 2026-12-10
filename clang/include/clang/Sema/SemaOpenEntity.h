@@ -85,6 +85,12 @@ public:
   LateParts *getLateParts() const { return Late.get(); }
   void setLateParts(std::unique_ptr<LateParts> L) { Late = std::move(L); }
 
+  /// The fields that ActOnFields will lay out, so far. They include a field
+  /// that is not a member: one that redeclares a member (invalid).
+  SmallVector<FieldDecl *, 8> getFields() const;
+  /// Takes \p FD out of them (an undo of a parse that added it).
+  void dropField(FieldDecl *FD) { removeField(FD); }
+
 private:
   friend class ::clang::SemaOpenEntity;
   OpenClass(CXXRecordDecl *RD, LatePartsMode Mode) : RD(RD), Mode(Mode) {}
