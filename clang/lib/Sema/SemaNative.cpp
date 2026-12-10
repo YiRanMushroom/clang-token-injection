@@ -874,6 +874,10 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
   }
   LoadedLibs = std::move(Copies);
   Libs = LibState::Loaded;
+  // The compile depends on the libraries it calls: a rebuilt library reruns
+  // it (written to -MD as depends_on writes a file).
+  for (const std::string &L : Given)
+    dependsOn(absolutePath(L));
   return true;
 }
 

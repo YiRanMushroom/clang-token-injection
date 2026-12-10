@@ -6,13 +6,12 @@
 
 // RUN: %clang -### -c -std=c++26 -freflection -O2 -g -DX=1 -Iinc -UY \
 // RUN:   -fnative-target=x86_64-w64-windows-gnu -Xnative -lsqlite3 \
-// RUN:   -Xnative -L/opt/sqlite/lib -fgcpp-native-twin -fgcpp-bmi-dir=bmi \
-// RUN:   -fgcpp-scan-sources=cc.json -fnative-library-dir=dlls \
+// RUN:   -Xnative -L/opt/sqlite/lib -fnative-library-dir=dlls \
 // RUN:   %s -o %t.o 2>&1 | FileCheck %s
 
 // CHECK: "-cc1"
 // CHECK-SAME: "-fnative-target=x86_64-w64-windows-gnu"
-// CHECK-SAME: "-fgcpp-native-twin" "-fgcpp-scan-sources=cc.json" "-fgcpp-bmi-dir=bmi" "-fnative-library-dir=dlls"
+// CHECK-SAME: "-fnative-library-dir=dlls"
 // CHECK-SAME: "-fnative-extra-arg=-lsqlite3" "-fnative-extra-arg=-L/opt/sqlite/lib"
 // CHECK-SAME: "-fnative-compile-arg=-std=c++26"
 // CHECK-SAME: "-fnative-preprocessor-arg=-D" "-fnative-preprocessor-arg=X=1"
