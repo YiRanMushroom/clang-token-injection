@@ -29,6 +29,22 @@
 namespace std {
 namespace meta {
 
+// <__meta/token_sequence.h> has them under reserved names (std::meta::macro
+// needs them in every translation unit).
+using decorator_action = __decorator_action;
+using decorator_result = __decorator_result;
+
+/// Nothing more to do.
+consteval decorator_result keep() { return __keep(); }
+
+/// The tokens are injected after the declaration, into the namespace __ns
+/// or, if it is null, into the namespace that encloses the declaration (the
+/// outermost class).
+consteval decorator_result define_outside(token_sequence __ts,
+                                          info __ns = {}) {
+  return __define_outside(__ts, __ns);
+}
+
 
 
 

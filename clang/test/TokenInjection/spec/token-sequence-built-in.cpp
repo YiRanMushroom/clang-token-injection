@@ -8,6 +8,8 @@
 // RUN: %clang -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify %t/no-include.cpp
 // RUN: %clang -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -Xclang -verify %t/implicit.cpp
 // RUN: %clang -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify %t/errors.cpp
+// No include path is needed (the compiler loads the header from its resource directory).
+// RUN: %clang -nostdinc -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -Xclang -verify %t/implicit.cpp
 // Preprocessed output has the type's declarations already.
 // RUN: %clang -std=c++26 -freflection -ftoken-injection -E %t/no-include.cpp -o %t/no-include.ii
 // RUN: %clang -std=c++26 -freflection -ftoken-injection -fsyntax-only %t/no-include.ii
@@ -43,13 +45,11 @@ consteval int count(seq s) {
 }
 static_assert(count(^^{ y x y }) == 2);
 
-// Interpolation: a sequence, a token, a punctuator, an operator.
+// Interpolation: a sequence, a token.
 consteval seq twice(seq e) { return ^^{ (\(e)) * 2 }; }
 static_assert(twice(^^{ 3 }) == ^^{ (3) * 2 });
-consteval seq parts() {
-  return ^^{ \(tk) \(std::meta::punctuator::plus) \(std::meta::operators::op_minus) };
-}
-static_assert(parts() == ^^{ y + - });
+consteval seq parts() { return ^^{ \(tk) + }; }
+static_assert(parts() == ^^{ y + });
 
 // Macro calls.
 consteval seq dbl(seq, seq a) { return ^^{ ((\(a)) * 2) }; }
@@ -84,6 +84,11 @@ static_assert(d == 4);
 //--- errors.cpp
 using seq = std::meta::token_sequence;
 int main() { auto t = ^^{ a }; }                   // expected-error {{'t' is initialized with a consteval-only value but is not declared constexpr}} expected-note {{a reflection is a consteval-only value}}
+// Nothing else is declared: these come from their headers.
+std::initializer_list<int> il;                     // expected-error {{no template named 'initializer_list' in namespace 'std'}}
+std::meta::info i;                                 // expected-error {{no type named 'info' in namespace 'std::meta'}}
+std::meta::punctuator p;                           // expected-error {{no type named 'punctuator' in namespace 'std::meta'}} expected-note@*:* {{declared here}}
+std::meta::decorator_result r;                     // expected-error {{no type named 'decorator_result' in namespace 'std::meta'}} expected-note@*:* {{declared here}}
 constexpr auto t = ^^{ a }[5];                     // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{token_sequence index out of range}} expected-note@*:* 2 {{in call to}}
 
 //--- with-meta.cpp
@@ -99,4 +104,11 @@ consteval auto n() {
 }
 static_assert(n() == 3);
 static_assert(std::meta::tokenize("a + b") == ^^{ a + b });
+consteval std::meta::token_sequence ops() {
+  return ^^{ \(std::meta::punctuator::plus) \(std::meta::operators::op_minus) };
+}
+static_assert(ops() == ^^{ + - });
+static_assert(__is_same(std::meta::decorator_result, decltype(std::meta::keep())));
+constexpr std::meta::token_sequence il = {^^{ a }[0], ^^{ b }[0]};   // OK: tokens in braces
+static_assert(il == ^^{ a b });
 constexpr auto t = ^^{ a }[5]; // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'token_sequence index out of range'}} expected-note@*:* 3 {{in call to}}

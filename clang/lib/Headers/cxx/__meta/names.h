@@ -39,6 +39,8 @@
 namespace std {
 namespace meta {
 
+using operators = __operators;
+
 using enum operators;
 
 consteval operators operator_of(info __r) {
