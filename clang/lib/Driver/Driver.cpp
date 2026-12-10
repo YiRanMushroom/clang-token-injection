@@ -7,6 +7,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Driver/Driver.h"
+#include "clang/Basic/GcppPlan.h"
+#include "llvm/Support/JSON.h"
 #include "ClangCLArgs.h"
 #include "ToolChains/AIX.h"
 #include "ToolChains/AMDGPU.h"
@@ -1550,285 +1552,188 @@ bool Driver::loadDefaultConfigFiles(llvm::cl::ExpansionContext &ExpCtx) {
   return false;
 }
 
-namespace {
-/// A module of a gcpp module map (recon/spec/behavior.md 4.5, "Building"):
-/// the dependency scanner names each version of a module by a suffix of its
-/// logical name: `m` the target version for the program's target,
-/// `m@native` the native version for the native target,
-/// `m@native.for-target` the native version for the program's target,
-/// `m@target.for-native` the target version for the native target, and
-/// `m.impl`, `m@native.impl`, ... a version of an implementation unit (no
-/// module file; named by <object>.gcpp-provides only).
-struct GcppMapEntry {
-  std::string Name, Base, Path;
-  bool Native = false, Impl = false;
-  /// <m>@none.for-native: what a unit of which no version is needed in the
-  /// native build provides (CMake requires a module of each unit of a
-  /// CXX_MODULES file set).
-  bool None = false;
-};
-
-GcppMapEntry makeGcppMapEntry(StringRef Name, StringRef Path) {
-  GcppMapEntry E;
-  E.Name = Name.str();
-  E.Path = Path.str();
-  size_t At = Name.find('@');
-  E.Base = Name.substr(0, At).str();
-  StringRef Suffix = At == StringRef::npos ? "" : Name.substr(At + 1);
-  E.Native = Suffix.starts_with("native");
-  E.Impl = Name.ends_with(".impl");
-  E.None = Suffix.starts_with("none.");
-  if (E.Impl && At == StringRef::npos)
-    E.Base = Name.drop_back(5).str();
-  return E;
-}
-
-/// The bitcode of the extra version \p I of the unit whose object is \p Obj.
-static std::string gcppExtraBitcode(StringRef Obj, size_t I) {
-  return (Obj + ".gcpp" + Twine(I + 1) + ".bc").str();
-}
-
-/// What -fgcpp-module-map= did: the extra versions to compile (each by a run
-/// of this driver with -fgcpp-module-map-entry=) and the object the main
-/// compile writes.
-struct GcppModuleMapExpansion {
-  std::vector<std::string> Extra;
-  std::string Object;
-};
-} // namespace
-
-/// Turns -fgcpp-module-map= into the options of one compile: of the version
-/// -fgcpp-module-map-entry= names, else of the main version of this unit (the
-/// others go into \p Out.Extra). The map is CMake's gcc format, which lists
-/// the provided and the required modules alike; which are provided is said
-/// by <object>.gcpp-provides, written by the dependency scanner (no such file:
-/// the unit was not scanned, and the map only gives the required modules).
-/// In the native build of a target (-fgcpp-native-twin), a unit that no
-/// version is needed of is compiled empty.
-static void expandGcppModuleMap(const Driver &D, DerivedArgList &Args,
-                                GcppModuleMapExpansion &Out) {
-  Arg *MapArg = Args.getLastArg(options::OPT_fgcpp_module_map_EQ);
-  if (!MapArg)
-    return;
-  MapArg->claim();
-  const OptTable &Opts = D.getOpts();
-  // Through the driver's file system: relative paths are relative to the
-  // compile's directory, which clangd sets there only.
-  llvm::vfs::FileSystem &FS = D.getVFS();
-  auto OnDisk = [&](StringRef Path) {
-    SmallString<256> Abs(Path);
-    FS.makeAbsolute(Abs);
-    return Abs;
-  };
-  auto Buf = FS.getBufferForFile(MapArg->getValue());
-  if (!Buf) {
-    D.Diag(diag::err_drv_gcpp_module_map_unreadable) << MapArg->getValue();
-    return;
-  }
-  std::string Root;
-  std::vector<GcppMapEntry> Lines;
-  SmallVector<StringRef, 16> Text;
-  (*Buf)->getBuffer().split(Text, '\n', -1, false);
-  for (StringRef L : Text) {
-    L = L.trim();
-    if (L.empty())
-      continue;
-    auto [Name, Path] = L.split(' ');
-    if (Name == "$root") {
-      Root = Path.str();
-      continue;
-    }
-    SmallString<256> P(Path);
-    if (!Root.empty() && Root != "." && llvm::sys::path::is_relative(P)) {
-      P = Root;
-      llvm::sys::path::append(P, Path);
-    }
-    Lines.push_back(makeGcppMapEntry(Name, P));
-  }
-
-  Arg *OArg = Args.getLastArg(options::OPT_o);
-  Out.Object = OArg ? OArg->getValue() : "";
-  // A run for an extra version writes <object>.gcpp<n>.bc
-  // (gcppExtraBitcode): the unit is still <object>'s.
-  if (Args.hasArg(options::OPT_fgcpp_module_map_entry_EQ)) {
-    StringRef O = Out.Object;
-    if (O.consume_back(".bc")) {
-      StringRef N = O.substr(O.rfind(".gcpp") == StringRef::npos
-                                 ? O.size()
-                                 : O.rfind(".gcpp"));
-      if (N.consume_front(".gcpp") && !N.empty() &&
-          llvm::all_of(N, llvm::isDigit))
-        Out.Object = O.drop_back(N.size() + 5).str();
-    }
-  }
-  bool Twin = Args.hasArg(options::OPT_fgcpp_native_twin);
-  std::optional<llvm::StringSet<>> Provided;
-  std::vector<std::string> NativeModuleFiles;
-  if (!Out.Object.empty()) {
-    if (auto P = FS.getBufferForFile(Out.Object + ".gcpp-provides")) {
-      Provided.emplace();
-      SmallVector<StringRef, 4> Entries;
-      (*P)->getBuffer().split(Entries, '\n', -1, false);
-      for (StringRef E : Entries) {
-        E = E.trim();
-        if (E.consume_front("P "))
-          Provided->insert(E);
-        else if (E.consume_front("N "))
-          NativeModuleFiles.push_back(E.str());
+/// Spec 4.6: -fmodule-version= and -fnative-machine. Every compile is one
+/// version of one unit for one machine; these flags say which on an otherwise
+/// unchanged command line. -fmodule-version=native compiles the native
+/// version. -fnative-machine compiles for the native target (-fnative-target=,
+/// else the program's target if it runs on this machine, else this compiler's
+/// default) with the native options of 4.5: when the native target differs
+/// from the program's, without the target and code-generation options; -fPIC
+/// where the system has it; the -Xnative arguments last. Such a compile loads
+/// no native libraries.
+static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
+                                       StringRef DefaultTriple) {
+  SmallVector<std::string, 8> Extra;
+  // Spec 4.6, -fgcpp-plan=: this compile's entry in the plan says whether it
+  // is needed; an empty compile provides the unit's name and nothing else.
+  if (Arg *P = Args.getLastArg(options::OPT_fgcpp_plan_EQ)) {
+    const Arg *V = Args.getLastArg(options::OPT_fmodule_version_EQ);
+    bool NV = V && StringRef(V->getValue()) == "native";
+    bool NM = Args.hasArg(options::OPT_fnative_machine);
+    SmallString<256> CWD;
+    llvm::sys::fs::current_path(CWD);
+    for (const Arg *In : Args.filtered(options::OPT_INPUT)) {
+      std::string File = gcpp::planFile(In->getValue(), CWD);
+      SmallString<256> Entry(P->getValue());
+      if (llvm::sys::path::is_relative(Entry)) {
+        Entry = CWD;
+        llvm::sys::path::append(Entry, P->getValue());
       }
-    }
-  }
-  // The native versions this unit's calls may run (the scanner lists them).
-  for (const std::string &F : NativeModuleFiles)
-    Args.AddJoinedArg(nullptr,
-                      Opts.getOption(options::OPT_fnative_module_file_EQ),
-                      Args.MakeArgString(F));
-  // An implementation unit's version is not in the map.
-  if (Provided)
-    for (const auto &P : *Provided)
-      if (makeGcppMapEntry(P.getKey(), "").Impl &&
-          llvm::none_of(Lines, [&](const GcppMapEntry &E) {
-            return E.Name == P.getKey();
-          }))
-        Lines.push_back(makeGcppMapEntry(P.getKey(), ""));
-  std::vector<const GcppMapEntry *> Provides, Requires;
-  for (const GcppMapEntry &E : Lines)
-    (Provided && Provided->contains(E.Name) ? Provides : Requires)
-        .push_back(&E);
-
-  if (Twin && Provided && !Provides.empty() &&
-      llvm::all_of(Provides, [](const GcppMapEntry *E) { return E->None; })) {
-    // The module file CMake expects: empty, nothing imports it. Written by
-    // each compile, so that it is not older than the object.
-    for (const GcppMapEntry *E : Provides) {
-      SmallString<256> Path = OnDisk(E->Path);
-      llvm::sys::fs::create_directories(llvm::sys::path::parent_path(Path));
-      int FD;
-      if (!llvm::sys::fs::openFileForWrite(Path, FD))
-        llvm::sys::Process::SafelyCloseFileDescriptor(FD);
-    }
-    Provides.clear();
-  }
-  if (Provides.empty()) {
-    if (Twin && Provided) {
-      // No version of this unit is needed natively: compile it empty.
-      // Written once, with the time of the source it stands for: it is a
-      // dependency of the object, and Ninja takes a file made while the
-      // compile runs for a change made after it.
-      SmallString<256> Empty(Out.Object + ".gcpp-empty.cpp");
-      if (!FS.exists(Empty)) {
-        int FD;
-        if (!llvm::sys::fs::openFileForWrite(OnDisk(Empty), FD)) {
-          llvm::sys::TimePoint<> Time;
-          if (Arg *In = Args.getLastArg(options::OPT_INPUT))
-            if (auto St = FS.status(In->getValue()))
-              Time = St->getLastModificationTime();
-          llvm::sys::fs::setLastAccessAndModificationTime(FD, Time);
-          llvm::sys::Process::SafelyCloseFileDescriptor(FD);
-        }
-      }
-      Args.eraseArg(options::OPT_INPUT);
-      Arg *In = new Arg(Opts.getOption(options::OPT_INPUT), Empty,
-                        Args.getBaseArgs().MakeIndex(Empty),
-                        Args.MakeArgString(Empty));
-      Args.AddSynthesizedArg(In);
-      Args.append(In);
-      In->claim();
-      return;
-    }
-  }
-
-  // The version this run compiles.
-  const GcppMapEntry *Main = nullptr;
-  if (Arg *EntryArg = Args.getLastArg(options::OPT_fgcpp_module_map_entry_EQ)) {
-    for (const GcppMapEntry *E : Provides)
-      if (E->Name == EntryArg->getValue())
-        Main = E;
-    if (!Main) {
-      D.Diag(diag::err_drv_gcpp_module_map_entry) << EntryArg->getValue();
-      return;
-    }
-  } else if (!Provides.empty()) {
-    // The object of the main version is the object of the unit: in the
-    // program's build the target version, in the native build the native
-    // version.
-    for (const GcppMapEntry *E : Provides)
-      if (!Main && E->Native == Twin)
-        Main = E;
-    if (!Main)
-      Main = Provides.front();
-    for (const GcppMapEntry *E : Provides)
-      if (E != Main)
-        Out.Extra.push_back(E->Name);
-  }
-
-  // A version of the native build or a native version for the program's
-  // target is compiled as native code; a target unit of the program's build
-  // when nothing says otherwise.
-  bool Native = Main ? Main->Native : false;
-  auto AddXclang = [&](const Twine &V) {
-    Args.AddSeparateArg(nullptr, Opts.getOption(options::OPT_Xclang),
-                        Args.MakeArgString(V));
-  };
-  // The other versions are compiled first, to bitcode (addGcppExtraVersionJobs),
-  // and linked into this compile: one object for every target.
-  for (size_t I = 0; I != Out.Extra.size(); ++I) {
-    AddXclang("-mlink-bitcode-file");
-    AddXclang(gcppExtraBitcode(Out.Object, I));
-  }
-  if (Main) {
-    if (!Main->Impl) {
-      llvm::sys::fs::create_directories(
-          llvm::sys::path::parent_path(OnDisk(Main->Path)));
-      Args.AddJoinedArg(nullptr, Opts.getOption(options::OPT_fmodule_output_EQ),
-                        Args.MakeArgString(Main->Path));
-    }
-    if (Native)
-      AddXclang("-fgcpp-native-build");
-  }
-  for (const GcppMapEntry *E : Requires) {
-    std::string V = E->Base + "=" + E->Path;
-    if (E->Native == Native)
-      Args.AddJoinedArg(nullptr, Opts.getOption(options::OPT_fmodule_file),
-                        Args.MakeArgString(V));
-    else
-      AddXclang((E->Native ? "-fnative-import-file=" : "-ftarget-import-file=") +
-                V);
-  }
-}
-
-/// The compiles of the extra versions of a unit (expandGcppModuleMap): each a
-/// run of this driver on the same command line for one version, to bitcode,
-/// before the compile of the main version, which links them in.
-static void addGcppExtraVersionJobs(Compilation &C,
-                                    const GcppModuleMapExpansion &X) {
-  if (X.Extra.empty() || C.getJobs().empty())
-    return;
-  const Driver &D = C.getDriver();
-  JobList::list_type Jobs = C.getJobs().takeJobs();
-  const Command &Main = *Jobs.front();
-  const ArgList &In = C.getInputArgs();
-  const char *Clang = D.getDriverProgramPath();
-  for (size_t I = 0; I != X.Extra.size(); ++I) {
-    ArgStringList Run;
-    for (const Arg *A : In) {
-      const Option &O = A->getOption();
-      if (O.matches(options::OPT_o) ||
-          O.matches(options::OPT_fgcpp_module_map_entry_EQ) ||
-          O.matches(options::OPT_M_Group))
+      llvm::sys::path::append(Entry, gcpp::planKey(File, NV, NM) + ".json");
+      auto Buf = llvm::MemoryBuffer::getFile(Entry);
+      llvm::Expected<llvm::json::Value> J =
+          Buf ? llvm::json::parse((*Buf)->getBuffer())
+              : llvm::Expected<llvm::json::Value>(nullptr);
+      const llvm::json::Object *O = J ? J->getAsObject() : nullptr;
+      if (!J)
+        llvm::consumeError(J.takeError());
+      if (!O) {
+        D.Diag(diag::err_drv_gcpp_plan_entry) << Entry << File;
         continue;
-      A->render(In, Run);
+      }
+      // The entry is an input of the compile: in its dependency file.
+      Extra.push_back("-Xclang");
+      Extra.push_back(("-fdepfile-entry=" + Entry).str());
+      if (O->getBoolean("needed").value_or(true))
+        continue;
+      Extra.push_back("-Xclang");
+      Extra.push_back("-fgcpp-plan-empty");
+      if (StringRef Suffix = gcpp::nameSuffix(NV, NM); !Suffix.empty()) {
+        Extra.push_back("-Xclang");
+        Extra.push_back(("-fgcpp-plan-empty-suffix=" + Suffix).str());
+      }
     }
-    Run.push_back(
-        C.getArgs().MakeArgString("-fgcpp-module-map-entry=" + X.Extra[I]));
-    Run.append({"-emit-llvm", "-o",
-                C.getArgs().MakeArgString(gcppExtraBitcode(X.Object, I))});
-    C.addCommand(std::make_unique<Command>(
-        Main.getSource(), Main.getCreator(), ResponseFileSupport::AtFileUTF8(),
-        Clang, Run, Main.getInputInfos()));
+    Args.eraseArg(options::OPT_fgcpp_plan_EQ);
   }
-  for (std::unique_ptr<Command> &J : Jobs)
-    C.addCommand(std::move(J));
+  // Spec 4.6: a module file named by its logical name (the build system's
+  // module map: -fmodule-file=m@native=<file>) is a module file of the
+  // version the suffix names; one of the other version is given to the
+  // compile as such.
+  {
+    const Arg *V = Args.getLastArg(options::OPT_fmodule_version_EQ);
+    bool NV = V && StringRef(V->getValue()) == "native";
+    bool NM = Args.hasArg(options::OPT_fnative_machine);
+    SmallVector<Arg *, 4> Versioned;
+    for (Arg *A : Args.filtered(options::OPT_fmodule_file)) {
+      auto [Name, Path] = StringRef(A->getValue()).split('=');
+      if (Path.empty() || !Name.contains('@'))
+        continue;
+      StringRef Module;
+      bool MV, MM;
+      if (!gcpp::parseName(Name, Module, MV, MM) || MM != NM)
+        continue;
+      Versioned.push_back(A);
+      if (MV == NV) {
+        Extra.push_back(("-fmodule-file=" + Module + "=" + Path).str());
+      } else {
+        Extra.push_back("-Xclang");
+        Extra.push_back(((MV ? "-fnative-import-file=" : "-ftarget-import-file=") +
+                         Module + "=" + Path)
+                            .str());
+      }
+    }
+    if (!Versioned.empty()) {
+      SmallVector<Arg *, 8> Keep;
+      for (Arg *A : Args.filtered(options::OPT_fmodule_file))
+        if (!llvm::is_contained(Versioned, A))
+          Keep.push_back(A);
+      Args.eraseArg(options::OPT_fmodule_file);
+      for (Arg *A : Keep)
+        Args.append(A);
+    }
+  }
+  // Spec 4.6, -fnative-module-dir=: the native interface compiles write their
+  // module files there; the other compiles use them all.
+  if (Arg *Dir = Args.getLastArg(options::OPT_fnative_module_dir_EQ)) {
+    const Arg *V = Args.getLastArg(options::OPT_fmodule_version_EQ);
+    bool NV = V && StringRef(V->getValue()) == "native";
+    bool NM = Args.hasArg(options::OPT_fnative_machine);
+    SmallString<256> Path(Dir->getValue());
+    llvm::sys::fs::make_absolute(Path);
+    if (NV && NM) {
+      Extra.push_back("-Xclang");
+      Extra.push_back(("-fgcpp-native-module-copy=" + Path).str());
+    } else if (!NM) {
+      std::vector<std::string> Files;
+      std::error_code EC;
+      for (llvm::sys::fs::directory_iterator It(Path, EC), End;
+           !EC && It != End; It.increment(EC))
+        if (StringRef(It->path()).ends_with(".pcm"))
+          Files.push_back(It->path());
+      llvm::sort(Files);
+      for (const std::string &F : Files)
+        Extra.push_back("-fnative-module-file=" + F);
+    }
+    Args.eraseArg(options::OPT_fnative_module_dir_EQ);
+  }
+  if (Arg *V = Args.getLastArg(options::OPT_fmodule_version_EQ)) {
+    StringRef Val = V->getValue();
+    if (Val == "native") {
+      Extra.push_back("-Xclang");
+      Extra.push_back("-fgcpp-native-build");
+    } else if (Val != "target") {
+      D.Diag(diag::err_drv_invalid_value) << V->getAsString(Args) << Val;
+    }
+    Args.eraseArg(options::OPT_fmodule_version_EQ);
+  }
+  if (Args.hasArg(options::OPT_fnative_machine)) {
+    llvm::Triple Program = computeTargetTriple(D, DefaultTriple, Args);
+    llvm::Triple Host(llvm::sys::getProcessTriple());
+    std::string NT;
+    if (Arg *A = Args.getLastArg(options::OPT_fnative_target_EQ))
+      NT = A->getValue();
+    else if (Program.getArch() == Host.getArch() &&
+             Program.getOS() == Host.getOS())
+      NT = Program.str();
+    else
+      NT = DefaultTriple.str();
+    llvm::Triple Native(llvm::Triple::normalize(NT));
+    bool Same = Native.getArch() == Program.getArch() &&
+                Native.getOS() == Program.getOS() &&
+                Native.getEnvironment() == Program.getEnvironment();
+    if (!Same) {
+      for (unsigned O :
+           {unsigned(options::OPT_target),
+            unsigned(options::OPT_target_legacy_spelling),
+            unsigned(options::OPT__sysroot_EQ),
+            unsigned(options::OPT__sysroot),
+            unsigned(options::OPT_isysroot),
+            unsigned(options::OPT_gcc_toolchain),
+            unsigned(options::OPT_m_Group),
+            unsigned(options::OPT_O_Group),
+            unsigned(options::OPT_fms_runtime_lib_EQ),
+            unsigned(options::OPT_fuse_ld_EQ),
+            unsigned(options::OPT_static),
+            unsigned(options::OPT_static_libstdcxx),
+            unsigned(options::OPT_static_libgcc)})
+        Args.eraseArg(O);
+      Extra.push_back("--target=" + Native.str());
+      // Native code is loaded into the compiler: the DLL runtime.
+      if (Native.isWindowsMSVCEnvironment())
+        Extra.push_back("-fms-runtime-lib=dll");
+    }
+    if (!Native.isOSWindows() && !Args.hasArg(options::OPT_fPIC))
+      Extra.push_back("-fPIC");
+    for (unsigned O : {unsigned(options::OPT_fnative_machine),
+                           unsigned(options::OPT_fnative_target_EQ),
+                           unsigned(options::OPT_fnative_macro_lib_EQ),
+                           unsigned(options::OPT_fnative_module_file_EQ),
+                           unsigned(options::OPT_fnative_library_dir_EQ)})
+      Args.eraseArg(O);
+    for (const Arg *A : Args.filtered(options::OPT_Xnative))
+      Extra.push_back(A->getValue());
+    Args.eraseArg(options::OPT_Xnative);
+  }
+  if (Extra.empty())
+    return;
+  SmallVector<const char *, 8> Strs;
+  for (const std::string &E : Extra)
+    Strs.push_back(Args.MakeArgString(E));
+  bool ContainsError = false;
+  InputArgList More =
+      D.ParseArgStrings(Strs, /*UseDriverMode=*/false, ContainsError);
+  for (Arg *A : More)
+    appendOneArg(Args, A);
 }
 
 Compilation *Driver::BuildCompilation(ArrayRef<const char *> ArgList) {
@@ -1935,6 +1840,9 @@ Compilation *Driver::BuildCompilation(ArrayRef<const char *> ArgList) {
 
   // FIXME: TargetTriple is used by the target-prefixed calls to as/ld
   // and getToolChain is const.
+  // Before anything reads the target or the sysroot.
+  applyGcppVersionAndMachine(*this, Args, TargetTriple);
+
   if (IsCLMode()) {
     // clang-cl targets MSVC-style Win32.
     llvm::Triple T(TargetTriple);
@@ -2109,8 +2017,6 @@ Compilation *Driver::BuildCompilation(ArrayRef<const char *> ArgList) {
 
   // Perform the default argument translations.
   DerivedArgList *TranslatedArgs = TranslateInputArgs(*UArgs, TC.getTriple());
-  GcppModuleMapExpansion GcppMap;
-  expandGcppModuleMap(*this, *TranslatedArgs, GcppMap);
 
   // Check if the environment version is valid except wasm case.
   llvm::Triple Triple = TC.getTriple();
@@ -2244,7 +2150,6 @@ Compilation *Driver::BuildCompilation(ArrayRef<const char *> ArgList) {
   }
 
   BuildJobs(*C);
-  addGcppExtraVersionJobs(*C, GcppMap);
 
   if (UseModulesDriver)
     modules::runModulesDriver(*C, ModulesManifest.Modules);

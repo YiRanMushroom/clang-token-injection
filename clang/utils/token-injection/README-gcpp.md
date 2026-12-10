@@ -62,23 +62,42 @@ directory is on the PATH, or with `-DCMAKE_PREFIX_PATH=<package>` (or
 
 - `gcpp::gcpp`, an interface target with `-std=c++26 -freflection -ftoken-injection
   -fdecorators`: link it to every target that uses the extensions;
+- `gcpp::gtl`, the gtl headers as named modules: a target that links it can write
+  `import gtl.syntax;` (`gtl.tokens`, `gtl.reflect`, `gtl.text`, `gtl.macros`, `gtl.syntax`, and
+  `gtl` for all of them). As for `import std;`, the package ships their sources
+  (`<package>/share/gtl/*.cppm`) and CMake compiles them in your build with your options. It links
+  `gcpp::gcpp`;
 - `target_native_link_libraries`, `target_native_link_options`, `target_native_compile_options`,
   `target_native_compile_definitions` and `target_native_include_directories`
-  (`PRIVATE|PUBLIC|INTERFACE`): usage requirements of the native build only;
+  (`PRIVATE|PUBLIC|INTERFACE`): usage requirements of the native code only;
 - the target property `GCPP_NATIVE_TARGET` (from the variable of the same name): the target of
-  native builds. When it is set, the native builds are made by a sub-build of the same project
-  for that target (`<build>/gcpp/host-<target>`: the same compiler with
-  `CMAKE_CXX_COMPILER_TARGET`, `GCPP_NATIVE_ONLY=ON`; more CMake arguments for it in the list
-  `GCPP_NATIVE_CMAKE_ARGS`), which the main build builds first. With Ninja the main build
-  runs the sub-build only when a file it depends on changed (a source, a header, a CMake file).
+  native code (`-fnative-target=`).
 
-Every target that uses gcpp gets a native build, the target `<t>.gcpp-native` (a shared library;
-an INTERFACE library for an INTERFACE target), made at the end of the configuration. It has the
-target's sources and options; the scanner tells each of its compiles which native versions are
-needed, and a unit nobody needs natively is compiled empty. It links what the `target_native_*`
-commands name and the native builds of the targets `t` links; the target's other link libraries
-are not native code. The compiles of `t` load it. So an INTERFACE library can configure the
-native builds of everything that links it:
+A gcpp project is built with a Ninja generator (Ninja or Ninja Multi-Config): CMake builds C++
+modules with Clang only there. Another generator is a configuration error.
+
+The build uses the compiler's interface for build systems (recon/spec/behavior.md 4.6). Each
+unit has four compiles: the target version for the program (the ordinary compile), the native
+version for the native machine (`-fmodule-version=native -fnative-machine`), the target version
+for the native machine (`-fnative-machine`, when native code imports it) and the native version
+for the program (`-fmodule-version=native`, when a program unit writes `native import`). One
+plan step, `clang-scan-deps -format=gcpp-plan` on `compile_commands.json`, says which of them
+are needed; the others are empty compiles (`-fgcpp-plan=`) that cost about as much as a scan.
+A change in the plan reruns exactly the compiles whose plan entries changed.
+
+For every target `t` that uses gcpp the package makes, at the end of the configuration:
+
+- `t.gcpp-native`, the native library: a shared library with `t`'s sources compiled as the
+  native version for the native machine. It links what the `target_native_*` commands name, the
+  native libraries of the targets `t` links, and `t.gcpp-for-native`;
+- `t.gcpp-for-native`, an object library: `t`'s sources for the native machine;
+- `t.gcpp-native-for-program`, an object library: the native version for the program, linked
+  into `t`.
+
+`t`'s compiles load its native library and those of its dependencies, after they are built,
+and use the native module files in `<build>/gcpp/native-modules`. A compile that calls native
+code depends on the libraries it loads: a change in native code reruns it. An INTERFACE library
+can configure the native code of everything that links it:
 
     cmake_minimum_required(VERSION 3.28)
     project(app CXX)
@@ -92,11 +111,18 @@ native builds of everything that links it:
     target_sources(app PRIVATE FILE_SET CXX_MODULES FILES src/sql.cppm src/sql_impl.cpp)
     target_link_libraries(app PRIVATE gcpp::gcpp native_cfg)
 
-The package turns on `CMAKE_EXPORT_COMPILE_COMMANDS` (the scanner reads the commands of the whole
-project to know which versions each unit is needed in) and uses CMake's gcc module-map format
-(one compile may produce several versions of a unit). In `compile_commands.json` the native
-builds' entries are those of `<t>.gcpp-native`; clangd takes a file's first entry, the target
-version's.
+Modules of imported targets (`gcpp::gtl` among them) are compiled for the native machine too,
+when native code imports them.
+
+A cross build needs no second toolchain: the native-machine compiles drop the program's target,
+sysroot and code-generation options and compile for this machine (or for `GCPP_NATIVE_TARGET`).
+In a cross build the package links each native library with the compiler (`-fnative-machine
+-shared`) instead of CMake's rules for the program's platform, and compiles again for the native
+machine every target of the project named in the native link requirements. Imported libraries
+named there must be built for the native machine.
+
+The package turns on `CMAKE_EXPORT_COMPILE_COMMANDS`: the plan step reads the program's ordinary
+compiles there, and clangd uses them.
 
 Native calls run in a separate process, `clang-native-helper` next to the compiler
 (`-fnative-calls=isolated`, the default, for the compiler and clangd alike): native code that

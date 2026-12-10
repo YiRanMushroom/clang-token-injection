@@ -669,6 +669,16 @@ void Preprocessor::EnterMainSourceFile() {
       if (FirstPPTok)
         FirstPPTokenLoc = FirstPPTok->getLocation();
     }
+    // A unit the plan does not need is empty (recon/spec/behavior.md 4.6): a
+    // module unit stops after its first module directive (PPDirectives.cpp),
+    // any other unit here.
+    if (PPOpts.GcppPlanEmpty && CurLexer) {
+      std::optional<StringRef> In =
+          getSourceManager().getBufferDataOrNone(MainFileID);
+      if (!In ||
+          scanInputForCXX20ModuleUnit(*In) == ModuleUnitKind::NotModuleUnit)
+        CurLexer->cutOffLexing();
+    }
   }
 
   // Preserve the historical placement in the predefines buffer for ordinary
