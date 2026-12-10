@@ -99,9 +99,9 @@ consteval {
   for (std::string_view m : {"GL_VERSION_STRING", "glClear", "GLEW_VERSION_1_1"})
     if (form_of(r, m) != reference) throw m;
   if (form_of(r, "GLchar") != type) throw "GLchar";
-  for (std::string_view m : {"GLEW_GET_FUN", "TWICE_PLUS", "NEGATE", "ID"})
+  for (std::string_view m : {"GLEW_GET_FUN", "GLEW_GET_VAR", "TWICE_PLUS", "NEGATE", "ID", "MAKE_VERSION", "CALL1"})
     if (form_of(r, m) != function) throw m;
-  for (std::string_view m : {"GLAPI", "APIENTRY", "APIENTRYP", "GLEW_GET_VAR", "MAKE_VERSION", "SIZE_OF", "CALL1", "PICK", "MAX_OF", "AND_THEN", "FIRST_OR", "CAT", "STR",
+  for (std::string_view m : {"GLAPI", "APIENTRY", "APIENTRYP", "SIZE_OF", "PICK", "MAX_OF", "AND_THEN", "FIRST_OR", "CAT", "STR",
                              "LOG", "CHECK", "SQUARE", "NOW", "HERE", "taken"})
     if (form_of(r, m) != macro) throw m;
 }
@@ -128,11 +128,12 @@ static_assert(&c::m_ID(__GLEW_VERSION_1_1) == &__GLEW_VERSION_1_1);
 static_assert(std::is_same_v<decltype(c::m_ID(1 + 2)), int>);
 static_assert(c::m_ID(1 + 2) == 3);
 constexpr int twice(int v) { return 2 * v; }
-static_assert(c::m_CALL1!(twice, 1 + 2) == 6);   // f is no whole operand: f = p ? g : h
-// a parameter that is no whole operand, or one not evaluated: the macro
-static_assert(c::m_MAKE_VERSION!(1 + 1, 2) == 10003);
+static_assert(c::m_CALL1(twice, 1 + 2) == 6);
+static_assert(&c::m_GLEW_GET_VAR(__GLEW_VERSION_1_1) == &__GLEW_VERSION_1_1);
+// precedence is not checked: the function takes 1 + 1 as one value (the macro gives 10003)
+static_assert(c::m_MAKE_VERSION(1 + 1, 2) == 20002);
+// a parameter that is not evaluated: the macro
 static_assert(c::m_SIZE_OF!(int) == sizeof(int));
-static_assert(&c::m_GLEW_GET_VAR!(__GLEW_VERSION_1_1) == &__GLEW_VERSION_1_1);
 // macro: the preprocessor's own result at each call
 static_assert(c::m_MAX_OF!(2, 7) == 7);
 static_assert(c::m_SQUARE!(3) == 9);

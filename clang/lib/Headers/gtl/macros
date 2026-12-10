@@ -92,14 +92,13 @@ consteval std::vector<std::string> __parameters(std::string_view __head) {
 template <class _Tp> struct __result_of_body { using type = _Tp; };
 template <class _Tp> struct __result_of_body<_Tp &&> { using type = _Tp; };
 
-/// Whether a function evaluates its arguments as the replacement list __r of
-/// a macro with the parameters __ps does (spec 17.4): each parameter appears
-/// exactly once, as a whole operand (between "(", "[", "{" or "," or the
-/// start, and ")", "]", "}" or "," or the end: any argument parses as one
-/// operand there, as it does in a function), not in the second or third
-/// operand of ?:, not to the right of && or ||, and not in an operand that
-/// is not evaluated (sizeof, alignof, decltype, noexcept, typeid, requires).
-/// An operator or such a keyword applies to its parenthesis depth and deeper.
+/// Whether the replacement list __r of a macro with the parameters __ps
+/// evaluates each parameter once, as a function does (spec 17.4): each
+/// appears exactly once, not next to # or ##, not in the second or third
+/// operand of ?:, not to the right of && or ||, and not in an operand that is
+/// not evaluated (sizeof, alignof, decltype, noexcept, typeid, typeof,
+/// requires). An operator or such a keyword applies to its parenthesis depth
+/// and deeper. Precedence is not checked (user ruling).
 consteval bool __evaluated_once(std::string_view __r,
                                 const std::vector<std::string> &__ps) {
   // The tokens of a replacement list are separated by single spaces (3.9);
@@ -141,8 +140,7 @@ consteval bool __evaluated_once(std::string_view __r,
                        __is_any(__prev, {"sizeof", "alignof", "_Alignof",
                                          "__alignof__", "decltype", "noexcept",
                                          "typeid", "requires", "typeof",
-                                         "typeof_unqual", "__typeof__",
-                                         "__builtin_constant_p"}));
+                                         "typeof_unqual", "__typeof__"}));
     } else if (__is_any(__s, {")", "]", "}", ":>", "%>"})) {
       if (__skip.size() > 1)
         __skip.pop_back();
@@ -152,9 +150,8 @@ consteval bool __evaluated_once(std::string_view __r,
       for (std::size_t __p = 0; __p != __ps.size(); ++__p) {
         if (__s != __ps[__p])
           continue;
-        if (__skip.back() ||
-            !__is_any(__prev, {"", "(", "[", "{", ",", "<:", "<%"}) ||
-            !__is_any(__next, {"", ")", "]", "}", ",", ":>", "%>"}))
+        if (__skip.back() || __is_any(__prev, {"#", "##", "%:", "%:%:"}) ||
+            __is_any(__next, {"##", "%:%:"}))
           return false;
         ++__count[__p];
       }
