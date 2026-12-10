@@ -49,6 +49,19 @@ void OpenClass::addField(FieldDecl *FD) {
     Collector->Add(FD, Segment);
 }
 
+SmallVector<FieldDecl *, 8> OpenClass::getFields() const {
+  SmallVector<FieldDecl *, 8> Out;
+  if (InstantiatedFields) {
+    for (Decl *D : *InstantiatedFields)
+      if (auto *FD = dyn_cast<FieldDecl>(D))
+        Out.push_back(FD);
+    return Out;
+  }
+  ArrayRef<FieldDecl *> F = Collector->getFields(Segment);
+  Out.append(F.begin(), F.end());
+  return Out;
+}
+
 bool OpenClass::removeField(FieldDecl *FD) {
   if (!InstantiatedFields)
     return Collector->Remove(FD, Segment);

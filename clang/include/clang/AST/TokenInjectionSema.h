@@ -116,6 +116,17 @@ public:
   /// '->'). std::nullopt outside the evaluation of a macro call.
   virtual std::optional<int64_t> macroCallQuery(int64_t Op) = 0;
 
+  /// is_well_formed (recon/spec/behavior.md 2.7): whether \p Seq, put
+  /// where queue_injection(Seq) called now by the evaluation of \p Source
+  /// would put it (after what that evaluation queued so far), leaves the
+  /// program well-formed up to its last token. Nothing of the check stays
+  /// but the instantiations it causes. std::nullopt: no parser to ask.
+  virtual std::optional<bool> isWellFormed(InjectionSource Source,
+                                           const TokenSequence *Seq,
+                                           SourceRange Site) {
+    return std::nullopt;
+  }
+
   ///@}
 
   /// The expansion log (-fdump-lang-injection), or null when it is off: the
