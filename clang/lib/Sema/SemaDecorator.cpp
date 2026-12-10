@@ -269,9 +269,10 @@ static Decl *decoratedEntity(Decl *D) {
   return D;
 }
 
-/// Whether \p RD is std::meta::decorator_result.
+/// Whether \p RD is std::meta::decorator_result (declared as
+/// __decorator_result, <__meta/token_sequence.h>).
 static bool isDecoratorResult(const CXXRecordDecl *RD) {
-  if (!RD || !RD->getIdentifier() || RD->getName() != "decorator_result")
+  if (!RD || !RD->getIdentifier() || RD->getName() != "__decorator_result")
     return false;
   const auto *Meta = dyn_cast<NamespaceDecl>(RD->getDeclContext());
   if (!Meta || !Meta->getIdentifier() || Meta->getName() != "meta")

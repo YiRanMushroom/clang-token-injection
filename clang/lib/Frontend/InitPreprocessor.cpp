@@ -21,11 +21,13 @@
 #include "clang/Frontend/FrontendOptions.h"
 #include "clang/Frontend/Utils.h"
 #include "clang/Lex/HeaderSearch.h"
+#include "clang/Lex/HeaderSearchOptions.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Serialization/ASTReader.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/IR/DerivedTypes.h"
+#include "llvm/Support/Path.h"
 using namespace clang;
 
 static bool MacroBodyEndsInBackslash(StringRef MacroBody) {
@@ -1689,15 +1691,19 @@ void clang::InitializePreprocessor(Preprocessor &PP,
                             InitOpts.ImplicitPCHInclude);
 
     // The built-in token sequence type (recon/spec/behavior.md 1.2): its
-    // header, where the compiler's headers are on the include path (also
-    // after a precompiled header that has it: its include guard). Not for
-    // preprocessed input, which has it already.
+    // header, by its path in the resource directory, so that no include
+    // path is needed (-nostdinc too); after a precompiled header that has
+    // it (its include guard). Not for preprocessed input, which has it.
     if (LangOpts.TokenInjection && LangOpts.Reflection &&
-        !FEOpts.DashX.isPreprocessed())
-      ImplicitBuilder.append(
-          "#if __has_include(<__meta/token_sequence.h>)\n"
-          "#include <__meta/token_sequence.h>\n"
-          "#endif");
+        !FEOpts.DashX.isPreprocessed()) {
+      SmallString<256> Path(
+          PP.getHeaderSearchInfo().getHeaderSearchOpts().ResourceDir);
+      llvm::sys::path::append(Path, "include", "cxx", "__meta",
+                              "token_sequence.h");
+      llvm::sys::path::native(Path, llvm::sys::path::Style::posix);
+      if (PP.getFileManager().getOptionalFileRef(Path))
+        AddImplicitInclude(ImplicitBuilder, Path);
+    }
 
     // Process -include directives.
     for (unsigned i = 0, e = InitOpts.Includes.size(); i != e; ++i)

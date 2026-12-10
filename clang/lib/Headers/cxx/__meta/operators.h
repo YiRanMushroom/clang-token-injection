@@ -6,8 +6,9 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * std::meta::operators, for <meta> and for the built-in token sequence
- * type (<__meta/token_sequence.h>: an operator is a token to interpolate).
+ * std::meta::operators under a reserved name, for <meta> (<__meta/names.h>
+ * names it operators) and for the built-in token sequence type
+ * (<__meta/token_sequence.h>: an operator is a token to interpolate).
  */
 
 #ifndef __CLANG_META_OPERATORS_H
@@ -18,7 +19,7 @@ namespace meta {
 
 // The enumerators are in the order of OperatorIndices in
 // clang/lib/AST/Meta/MetaNames.cpp.
-enum class operators {
+enum class __operators {
   op_new = 1, op_delete, op_array_new, op_array_delete, op_co_await,
   op_parentheses, op_square_brackets, op_arrow, op_arrow_star, op_tilde,
   op_exclamation, op_plus, op_minus, op_star, op_slash, op_percent, op_caret,

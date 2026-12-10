@@ -11,7 +11,11 @@
  * translation unit with -ftoken-injection (clang/lib/Frontend/
  * InitPreprocessor.cpp), so a literal ^^{ ... }, an interpolation, a macro
  * call and the type with its own operations need no #include <meta>; nor do
- * queue_injection and std::meta::macro, which are implicitly declared. Only
+ * queue_injection and std::meta::macro, which are implicitly declared. It
+ * declares no other name a program may use: what else it needs has a
+ * reserved name here and its public name in <meta> (punctuator,
+ * operators, decorator_result, decorator_action, keep, define_outside).
+ * Only
  * what they need is here, on builtins: the classes token and token_sequence,
  * the enumerations punctuator and operators (tokens to interpolate), and
  * what the compiler calls (__tokens_literal, __interp and friends,
@@ -24,22 +28,19 @@
 
 #if defined(__cpp_impl_token_injection)
 
-#include <__meta/core.h>
-#include <__meta/operators.h>
-
-#if __has_include(<initializer_list>)
-#include <initializer_list>
-#define __CLANG_META_TOKEN_SEQUENCE_IL 1
-#else
-#define __CLANG_META_TOKEN_SEQUENCE_IL 0
-#endif
+// Found next to this header, without the include path: the compiler
+// includes it also under -nostdinc.
+#include "operators.h"
 
 namespace std {
 namespace meta {
 
+// std::meta::info is <meta>'s; the type itself is built in.
+using __ti_info = decltype(^^int);
+
 // The order is an interface with clang/lib/AST/Meta/MetaTokens.cpp
 // (PunctuatorKinds).
-enum class punctuator {
+enum class __punctuator {
   left_brace, right_brace, left_square, right_square, left_paren,
   right_paren, semicolon, colon, ellipsis, question, colon_colon, period,
   period_star, arrow, arrow_star, tilde, exclaim, plus, minus, star, slash,
@@ -67,12 +68,12 @@ struct __token_tag {};
 
 /// One token. P4380R1 leaves its type unspecified.
 class token {
-  info __r_;
+  __ti_info __r_;
 
 public:
-  consteval token(__token_tag, info __r) : __r_(__r) {}
+  consteval token(__token_tag, __ti_info __r) : __r_(__r) {}
 
-  consteval info __info() const { return __r_; }
+  consteval __ti_info __info() const { return __r_; }
 
   friend consteval bool operator==(token __a, token __b) {
     return __a.__r_ == __b.__r_;
@@ -81,7 +82,7 @@ public:
 
 /// The type of ^^{ ... }.
 class token_sequence {
-  info __r_;
+  __ti_info __r_;
 
 public:
   using value_type = token;
@@ -92,7 +93,7 @@ public:
 
   /// A random access iterator whose elements are tokens, returned by value.
   class iterator {
-    info __s_;
+    __ti_info __s_;
     difference_type __i_ = 0;
 
   public:
@@ -105,7 +106,7 @@ public:
     // constexpr: libstdc++ calls begin() from a function that is neither
     // constexpr nor consteval (ranges::__cust_access::__begin, for
     // return type deduction).
-    constexpr iterator(__token_tag, info __s, difference_type __i)
+    constexpr iterator(__token_tag, __ti_info __s, difference_type __i)
         : __s_(__s), __i_(__i) {}
 
     consteval token operator*() const {
@@ -176,15 +177,9 @@ public:
 
   /// The empty sequence, as ^^{}.
   consteval token_sequence() : __r_(__builtin_ti_token_seq(1)) {}
-  consteval token_sequence(__token_tag, info __r) : __r_(__r) {}
+  consteval token_sequence(__token_tag, __ti_info __r) : __r_(__r) {}
 
-#if __CLANG_META_TOKEN_SEQUENCE_IL
-  consteval token_sequence(initializer_list<token> __il) : token_sequence() {
-    for (token __t : __il)
-      *this += __t;
-  }
-#else
-  /// Without <initializer_list>: token_sequence{t1, t2, ...}.
+  /// token_sequence{t1, t2, ...} (the header has no initializer_list).
   consteval explicit token_sequence(token __t) : token_sequence() {
     *this += __t;
   }
@@ -196,7 +191,6 @@ public:
     *this += __b;
     ((*this += __ts), ...);
   }
-#endif
 
   /// The tokens of a range of tokens.
   template <class _Rg>
@@ -211,7 +205,7 @@ public:
       *this += __t;
   }
 
-  consteval info __info() const { return __r_; }
+  consteval __ti_info __info() const { return __r_; }
 
   consteval size_type size() const {
     return static_cast<size_type>(__builtin_ti_token_query(0, __r_));
@@ -282,7 +276,7 @@ public:
 
 /// What the compiler calls for a token sequence literal: ^^{ ... } is
 /// __tokens_literal(__builtin_ti_token_seq(0, raw, __interp(e)...)).
-consteval token_sequence __tokens_literal(info __r) {
+consteval token_sequence __tokens_literal(__ti_info __r) {
   return token_sequence(__token_tag(), __r);
 }
 
@@ -294,23 +288,23 @@ consteval token_sequence __tokens_literal(info __r) {
 /// Whether the class \p __c or a base of it declares a conversion function
 /// to info that is not explicit, whatever its access (as in the GCC
 /// implementation's <meta>).
-consteval bool __has_info_conversion(info __c) {
+consteval bool __has_info_conversion(__ti_info __c) {
   // Query 0: the members, 1: the direct bases (clang::meta::MemberQuery);
   // null scopes: unchecked access.
   for (unsigned __query = 0; __query != 2; ++__query) {
     __SIZE_TYPE__ __n =
-        __builtin_meta_members_gather(nullptr, 0, __c, __query, info(), info());
+        __builtin_meta_members_gather(nullptr, 0, __c, __query, __ti_info(), __ti_info());
     if (__n == 0)
       continue;
-    info *__v = new info[__n];
-    (void)__builtin_meta_members_gather(__v, __n, __c, __query, info(), info());
+    __ti_info *__v = new __ti_info[__n];
+    (void)__builtin_meta_members_gather(__v, __n, __c, __query, __ti_info(), __ti_info());
     bool __found = false;
     for (__SIZE_TYPE__ __i = 0; __i != __n && !__found; ++__i)
       __found = __query == 0 ? __builtin_meta_is_conversion_function(__v[__i]) &&
                                    !__builtin_meta_is_explicit(__v[__i]) &&
                                    __builtin_meta_dealias(__builtin_meta_type_transform(
                                    15 /* remove_cvref, <__meta/types.h> */,
-                                   __builtin_meta_return_type_of(__v[__i]))) == __builtin_meta_dealias(^^info)
+                                   __builtin_meta_return_type_of(__v[__i]))) == __builtin_meta_dealias(^^__ti_info)
                              : __has_info_conversion(__builtin_meta_type_of(__v[__i]));
     delete[] __v;
     if (__found)
@@ -341,10 +335,10 @@ template <class _Up> consteval bool __interpolable_class() {
 /// the GCC implementation does.
 template <class _Tp>
 concept __interpolable =
-    __is_convertible(_Tp, token_sequence) || __is_convertible(_Tp, info) ||
+    __is_convertible(_Tp, token_sequence) || __is_convertible(_Tp, __ti_info) ||
     __is_same(__remove_cvref(_Tp), token) ||
-    __is_same(__remove_cvref(_Tp), operators) ||
-    __is_same(__remove_cvref(_Tp), punctuator) ||
+    __is_same(__remove_cvref(_Tp), __operators) ||
+    __is_same(__remove_cvref(_Tp), __punctuator) ||
     __interpolable_class<__remove_cvref(_Tp)>();
 
 /// The tokens of one interpolated operand, passed as written (an lvalue
@@ -365,14 +359,14 @@ template <class _Tp> consteval token_sequence __interp_piece(_Tp &&__v) {
     return __v;
   } else if constexpr (__is_same(_Up, token)) {
     return token_sequence(__token_tag(), __v.__info());
-  } else if constexpr (__is_same(_Up, operators)) {
+  } else if constexpr (__is_same(_Up, __operators)) {
     return token_sequence(__token_tag(),
                           __builtin_ti_token_seq(6, static_cast<int>(__v)));
-  } else if constexpr (__is_same(_Up, punctuator)) {
+  } else if constexpr (__is_same(_Up, __punctuator)) {
     return token_sequence(__token_tag(),
                           __builtin_ti_token_seq(7, static_cast<int>(__v)));
   } else if constexpr (__interpolable<_Tp>) {
-    info __r = __v;
+    __ti_info __r = __v;
     return token_sequence(__token_tag(), __builtin_ti_token_seq(5, __r));
   } else {
     __token_error("\\( ) takes a token sequence, a token or a reflection; "
@@ -418,7 +412,7 @@ __interp_list(const _Sep &__sep __attribute__((__ti_constant_value)),
 template <class... _Ts>
 consteval token_sequence
 __interp_comma(const _Ts &...__vs __attribute__((__ti_constant_value))) {
-  return __interp_join(punctuator::comma, __vs...);
+  return __interp_join(__punctuator::comma, __vs...);
 }
 
 // Implicitly declared, like the global operator new (spec 1.2): both
@@ -435,12 +429,12 @@ consteval void queue_injection(token_sequence __seq) {
 
 /// Likewise, as declarations of the namespace __ns (from a decorator of a
 /// class: of the class __ns).
-consteval void queue_injection(info __ns, token_sequence __seq) {
+consteval void queue_injection(__ti_info __ns, token_sequence __seq) {
   __builtin_ti_inject(1, __ns, __seq.__info());
 }
 
 /// The operations of a decorator result.
-enum class decorator_action : int {
+enum class __decorator_action : int {
   keep = 0,
   add_members = 2,
   define_outside = 3,
@@ -459,37 +453,37 @@ enum class decorator_action : int {
 /// decorator_result, null at the end). Structural, so that the chain can be
 /// made with reflect_constant. Decorators run on the entity while it is open
 /// and every operation takes effect at once.
-struct decorator_result {
-  decorator_action kind = decorator_action::keep;
-  info tokens = {}; // add_members, define_outside, replace
-  info metafn = {}; // on_finalize, on_instantiation, ...
-  info next = {};
-  info ns = {}; // define_outside: the namespace, or null
+struct __decorator_result {
+  __decorator_action kind = __decorator_action::keep;
+  __ti_info tokens = {}; // add_members, define_outside, replace
+  __ti_info metafn = {}; // on_finalize, on_instantiation, ...
+  __ti_info next = {};
+  __ti_info ns = {}; // define_outside: the namespace, or null
 
   /// This result with __r (and its chain) at the end of its chain.
-  consteval decorator_result with_next(decorator_result __r) const {
-    decorator_result __c = *this;
+  consteval __decorator_result with_next(__decorator_result __r) const {
+    __decorator_result __c = *this;
     // reflect_constant and extract (<meta>), on their builtins.
     __c.next =
-        __c.next == info{}
+        __c.next == __ti_info{}
             ? __builtin_meta_reflect_constant(__r)
             : __builtin_meta_reflect_constant(
                   __builtin_meta_extract(
-                      static_cast<decorator_result (*)()>(nullptr), __c.next)
+                      static_cast<__decorator_result (*)()>(nullptr), __c.next)
                       .with_next(__r));
     return __c;
   }
 };
 
 /// Nothing more to do.
-consteval decorator_result keep() { return decorator_result{}; }
+consteval __decorator_result __keep() { return __decorator_result{}; }
 
 /// The tokens are injected after the declaration, into the namespace __ns
 /// or, if it is null, into the namespace that encloses the declaration (the
 /// outermost class).
-consteval decorator_result define_outside(token_sequence __ts,
-                                          info __ns = {}) {
-  return decorator_result{decorator_action::define_outside, __ts.__info(),
+consteval __decorator_result __define_outside(token_sequence __ts,
+                                          __ti_info __ns = {}) {
+  return __decorator_result{__decorator_action::define_outside, __ts.__info(),
                           {}, {}, __ns};
 }
 
@@ -498,23 +492,23 @@ consteval decorator_result define_outside(token_sequence __ts,
 /// macro of the same name implemented by that function. Its argument says
 /// the call forms: none both, 'true' the receiver form, 'false' the plain
 /// one. Each expands to the decorator below that declares those forms.
-consteval decorator_result __declare_macro(info __f, int __form) {
+consteval __decorator_result __declare_macro(__ti_info __f, int __form) {
   token_sequence __decl(__token_tag(),
                         __builtin_ti_token_reflection(11, __f, __form));
   // A static member function: the macro is a member of its class.
   if (__builtin_meta_is_class_member(__f)) {
     queue_injection(__builtin_meta_parent_of(__f), __decl);
-    return keep();
+    return __keep();
   }
-  return define_outside(__decl);
+  return __define_outside(__decl);
 }
-consteval decorator_result __macro_both(info __f) {
+consteval __decorator_result __macro_both(__ti_info __f) {
   return __declare_macro(__f, 0);
 }
-consteval decorator_result __macro_receiver(info __f) {
+consteval __decorator_result __macro_receiver(__ti_info __f) {
   return __declare_macro(__f, 1);
 }
-consteval decorator_result __macro_plain(info __f) {
+consteval __decorator_result __macro_plain(__ti_info __f) {
   return __declare_macro(__f, 2);
 }
 consteval token_sequence __macro_select(token_sequence, token_sequence __a) {
@@ -536,8 +530,6 @@ consteval void __queue_injection(token_sequence __seq) {
 
 } // namespace meta
 } // namespace std
-
-#undef __CLANG_META_TOKEN_SEQUENCE_IL
 
 #endif // defined(__cpp_impl_token_injection)
 
