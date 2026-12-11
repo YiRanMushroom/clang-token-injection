@@ -2534,9 +2534,10 @@ bool Parser::ParseUnqualifiedIdOperator(CXXScopeSpec &SS, bool EnteringContext,
   unsigned SymbolIdx = 0;
   SourceLocation SymbolLocations[3];
   OverloadedOperatorKind Op = OO_None;
-  // -ftoken-injection (spec 16c): operator return_void.
-  if (getLangOpts().TokenInjection && Tok.is(tok::identifier) &&
-      Tok.getIdentifierInfo()->isStr("return_void")) {
+  // -ftoken-injection (spec 16c): operator return void.
+  if (getLangOpts().TokenInjection && Tok.is(tok::kw_return) &&
+      NextToken().is(tok::kw_void)) {
+    SymbolLocations[SymbolIdx++] = ConsumeToken();
     SymbolLocations[SymbolIdx++] = ConsumeToken();
     Op = OO_ReturnVoid;
   } else switch (Tok.getKind()) {

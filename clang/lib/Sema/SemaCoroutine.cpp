@@ -1073,7 +1073,7 @@ StmtResult Sema::BuildCoreturnStmt(SourceLocation Loc, Expr *E,
 
   VarDecl *Promise = FSI->CoroutinePromise;
   // Spec 16c: with no return_void, 'co_return;' is
-  // 'co_return V::operator return_void();', V the type of return_value's
+  // 'co_return V::operator return void();', V the type of return_value's
   // parameter.
   if (!E && getLangOpts().TokenInjection && !Promise->getType()->isDependentType())
     if (auto *RD = Promise->getType()->getAsCXXRecordDecl()) {
@@ -1774,8 +1774,8 @@ bool CoroutineStmtBuilder::makeNewAndDeleteExpr() {
 
 /// Spec 16c: the type V (cv and references removed) of the parameter of the
 /// promise's return_value, a single non-template function, when the promise
-/// has no return_void and V has operator return_void; else null. Silent: also
-/// null if the call T::operator return_void() would be an error.
+/// has no return_void and V has operator return void; else null. Silent: also
+/// null if the call T::operator return void() would be an error.
 static QualType coreturnVoidValueType(Sema &S, CXXRecordDecl *Promise,
                                       SourceLocation Loc, bool Silent) {
   ASTContext &Ctx = S.Context;

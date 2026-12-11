@@ -3,11 +3,11 @@
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -triple x86_64-linux-gnu -emit-llvm -o - %s -DCODEGEN | FileCheck %s
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -triple x86_64-pc-windows-msvc -emit-llvm -o - %s -DCODEGEN | FileCheck %s --check-prefix=MS
 
-// Spec 16c: operator return_void, the value of a function that returns none.
+// Spec 16c: operator return void, the value of a function that returns none.
 
 struct Status {
   int code;
-  static constexpr Status operator return_void() { return {7}; }
+  static constexpr Status operator return void() { return {7}; }
 };
 
 #ifdef CODEGEN
@@ -79,20 +79,20 @@ Status &ref() { return; } // expected-error {{non-void function 'ref' should ret
 // = default gives T().
 struct D {
   int v = 5;
-  static constexpr D operator return_void() = default;
+  static constexpr D operator return void() = default;
 };
 constexpr D dd() {}
 static_assert(dd().v == 5);
 
 struct ND {
   ND(int);
-  static ND operator return_void() = default; // expected-error {{no matching constructor for initialization of 'ND'}}
+  static ND operator return void() = default; // expected-error {{no matching constructor for initialization of 'ND'}}
 };
 ND nd() {}
 
 // = delete: every use is an error; an end that cannot be reached is fine.
 struct Del {
-  static Del operator return_void() = delete;
+  static Del operator return void() = delete;
 };
 Del del1(bool b) {
   if (b)
@@ -104,35 +104,35 @@ Del del3() {
   }
 }
 Del del4() { throw 1; }
-Del del5() { return Del::operator return_void(); } // expected-error {{attempt to use a deleted function}}
+Del del5() { return Del::operator return void(); } // expected-error {{attempt to use a deleted function}}
 
 // Access is checked at the use.
 class Priv {
-  static Priv operator return_void() { return {}; }
+  static Priv operator return void() { return {}; }
   friend Priv fr();
 };
-Priv priv() { return; } // expected-error {{'operator return_void' is a private member of 'Priv'}}
+Priv priv() { return; } // expected-error {{'operator return void' is a private member of 'Priv'}}
 Priv fr() { return; }
 
 // Found by lookup in T; a base's counts only if it returns T.
 struct Base {
-  static Base operator return_void() { return {}; }
+  static Base operator return void() { return {}; }
 };
 struct Derived : Base {};
 Derived der() { return; } // expected-error {{non-void function 'der' should return a value}}
 struct Derived2 : Base {
-  using Base::operator return_void;
+  using Base::operator return void;
 };
 
 // Declaration errors.
 struct E1 {
-  E1 operator return_void(); // expected-error {{'operator return_void' must be a static member function}}
-  static E1 operator return_void(int); // expected-error {{'operator return_void' must have no parameters}}
+  E1 operator return void(); // expected-error {{'operator return void' must be a static member function}}
+  static E1 operator return void(int); // expected-error {{'operator return void' must have no parameters}}
 };
 struct E2 {
-  static int operator return_void(); // expected-error {{'operator return_void' must return 'E2', its class}}
+  static int operator return void(); // expected-error {{'operator return void' must return 'E2', its class}}
 };
-E2 operator return_void(); // expected-error {{'operator return_void' must be a static member function}}
+E2 operator return void(); // expected-error {{'operator return void' must be a static member function}}
 
 // Templates.
 template <class T> constexpr T tf(bool b) {
@@ -142,7 +142,7 @@ template <class T> constexpr T tf(bool b) {
 static_assert(tf<Status>(false).code == 7);
 template <class T> struct TS {
   int v;
-  static constexpr TS operator return_void() { return {sizeof(T)}; }
+  static constexpr TS operator return void() { return {sizeof(T)}; }
 };
 constexpr TS<int> tsf() {}
 static_assert(tsf().v == sizeof(int));
@@ -179,10 +179,10 @@ template <class T> constexpr T tif(bool b) { return ({ if (b) { T{3} } }); }
 static_assert(tif<Status>(true).code == 3 && tif<Status>(false).code == 7);
 
 // Reflection.
-static_assert(std::meta::operator_of(^^Status::operator return_void) ==
+static_assert(std::meta::operator_of(^^Status::operator return void) ==
               std::meta::operators::op_return_void);
 static_assert(std::meta::symbol_of(std::meta::operators::op_return_void) ==
-              "return_void");
+              "return void");
 
 // Coroutines.
 struct Task {
@@ -227,4 +227,20 @@ Task3 no_op() {
   co_return; // expected-error {{no member named 'return_void' in 'Task3::promise_type'}}
 }
 
+// 'operator return_void' (an identifier) keeps its standard meaning: a
+// conversion function to a type named return_void.
+namespace conv {
+struct return_void { int v = 9; };
+struct C {
+  constexpr operator return_void() const { return {}; }
+};
+constexpr return_void r = C{};
+static_assert(r.v == 9 && C{}.operator return_void().v == 9);
+struct S {
+  int v;
+  static constexpr S operator return void() { return {4}; }
+};
+constexpr S s() {}
+static_assert(s().v == 4 && S::operator return void().v == 4);
+} // namespace conv
 #endif

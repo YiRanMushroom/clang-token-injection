@@ -3657,7 +3657,7 @@ static void AddTypedNameChunk(ASTContext &Context, const PrintingPolicy &Policy,
       OperatorName = "operator new";
       break;
     case OO_ReturnVoid:
-      OperatorName = "operator return_void";
+      OperatorName = "operator return void";
       break;
     case OO_Delete:
       OperatorName = "operator delete";

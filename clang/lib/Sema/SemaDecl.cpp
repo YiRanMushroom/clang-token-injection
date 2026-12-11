@@ -17195,7 +17195,7 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
 
       // Spec 16c: 'return;' waiting for the deduced type is given its value
       // first, so that it does not deduce void when another return deduces
-      // a type with operator return_void.
+      // a type with operator return void.
       if (getLangOpts().TokenInjection && !FD->isDependentContext())
         TokenInjection().finishVoidReturns(FD, FSI->VoidReturnsToDeduce);
       if (getLangOpts().CPlusPlus14) {
@@ -17237,7 +17237,7 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
         }
       }
 
-      // Spec 16c: falling off the end returns T::operator return_void().
+      // Spec 16c: falling off the end returns T::operator return void().
       if (getLangOpts().TokenInjection && Body)
         Body = TokenInjection().returnVoidAtEnd(
             FD, Body, FSI->isCoroutine(), FSI->hasUnrecoverableErrorOccurred());

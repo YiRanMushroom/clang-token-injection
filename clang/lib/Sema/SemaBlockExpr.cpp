@@ -19,14 +19,14 @@
 //    branches statement expressions (its init-statement and condition
 //    variable around it): the type is that of ?: by construction;
 //  - an if without an else whose then-branch has a value of a type T with
-//    operator return_void (16c) is c ? then : T::operator return_void();
+//    operator return void (16c) is c ? then : T::operator return void();
 //  - a switch in which a case group ends with a value is a
 //    chain of ?: on the value of the condition, held in a variable. Each arm
 //    is a run of groups: those that fall through, up to one that ends with a
 //    value (or the last group, which ends with a jump). A run of several
 //    groups is one statement expression that goes to the group entered, so
 //    declarations and jumps over them work as in the switch. Without a
-//    default, the value when no label matches is T::operator return_void()
+//    default, the value when no label matches is T::operator return void()
 //    if the arms' type T has it (16c); else every enumerator must have a
 //    label, and that value is undefined.
 //
@@ -88,7 +88,7 @@ private:
   bool endsSwitch(Group &Last);
   /// Whether the switch's value is \p Gr's group test: null after an error.
   Expr *groupTest(Group &Gr, llvm::function_ref<Expr *()> Ref);
-  /// T::operator return_void() for a missing else or default (16c), the
+  /// T::operator return void() for a missing else or default (16c), the
   /// value type \p T; else the error that the part is missing (\p Sw a
   /// switch, else an if at \p Loc). Null after an error.
   Expr *missingPart(QualType T, SourceLocation Loc, SwitchStmt *Sw,
@@ -112,7 +112,7 @@ bool BlockValue::has(Stmt *St) {
   if (auto *C = dyn_cast<CompoundStmt>(St))
     return !C->body_empty() && has(C->body_back());
   if (auto *If = dyn_cast<IfStmt>(St))
-    // Without an else, the missing value is operator return_void's (or an
+    // Without an else, the missing value is operator return void's (or an
     // error, given when the then-branch's type is known).
     return !If->isConsteval() && has(If->getThen()) &&
            (!If->getElse() || has(If->getElse()));
@@ -124,7 +124,7 @@ bool BlockValue::has(Stmt *St) {
     for (Group &Gr : G)
       Any |= has(Gr.Stmts.back());
     // Without a default (and every enumerator labeled), the missing value
-    // is operator return_void's (or an error, given when the arms' type is
+    // is operator return void's (or an error, given when the arms' type is
     // known).
     return Any && endsSwitch(G.back());
   }
@@ -593,7 +593,7 @@ Expr *BlockValue::groupTest(Group &Gr, llvm::function_ref<Expr *()> Ref) {
 Expr *BlockValue::missingPart(QualType T, SourceLocation Loc, SwitchStmt *Sw,
                               ArrayRef<Group> G) {
   if (!T.isNull() && T->isDependentType() && !T->isReferenceType()) {
-    // T::operator return_void(), looked up when T is known.
+    // T::operator return void(), looked up when T is known.
     ASTContext &Ctx = S.Context;
     CXXScopeSpec SS;
     SS.Make(Ctx, Ctx.getTrivialTypeSourceInfo(T, Loc)->getTypeLoc(), Loc);

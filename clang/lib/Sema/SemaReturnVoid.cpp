@@ -1,4 +1,4 @@
-//===--- SemaReturnVoid.cpp - operator return_void ------------------------===//
+//===--- SemaReturnVoid.cpp - operator return void ------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,9 +6,9 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// recon/spec/behavior.md 16c: 'static T operator return_void();' in class T
+// recon/spec/behavior.md 16c: 'static T operator return void();' in class T
 // is the value of a function returning T that returns none: falling off the
-// end and 'return;' mean 'return T::operator return_void();'. The same call
+// end and 'return;' mean 'return T::operator return void();'. The same call
 // is the missing arm of a valued if or switch (16a) and the value of a
 // coroutine's 'co_return;' when the promise has only return_value
 // (SemaBlockExpr.cpp, SemaCoroutine.cpp).
@@ -54,7 +54,7 @@ ExprResult SemaTokenInjection::buildReturnVoidCall(QualType T,
   CXXMethodDecl *MD = findReturnVoidOperator(T, Loc);
   if (!MD)
     return ExprEmpty();
-  // Access is checked here, at the use, as for T::operator return_void.
+  // Access is checked here, at the use, as for T::operator return void.
   if (getLangOpts().AccessControl) {
     LookupResult R(SemaRef, MD->getDeclName(), Loc, Sema::LookupOrdinaryName);
     SemaRef.LookupQualifiedName(R, T->getAsCXXRecordDecl());

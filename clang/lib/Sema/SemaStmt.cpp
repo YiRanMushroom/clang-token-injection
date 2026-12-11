@@ -3778,7 +3778,7 @@ StmtResult Sema::ActOnCapScopeReturnStmt(SourceLocation ReturnLoc,
   bool HasDeducedReturnType =
       CurLambda && hasDeducedReturnType(CurLambda->CallOperator);
 
-  // Spec 16c: 'return;' is 'return T::operator return_void();'. While T is
+  // Spec 16c: 'return;' is 'return T::operator return void();'. While T is
   // to be deduced it waits for the end of the body.
   if (!RetValExp && CurLambda && getLangOpts().TokenInjection &&
       !ExprEvalContexts.back().isDiscardedStatementContext()) {
@@ -4261,7 +4261,7 @@ StmtResult Sema::BuildReturnStmt(SourceLocation ReturnLoc, Expr *RetValExp,
     }
   }
 
-  // Spec 16c: 'return;' is 'return T::operator return_void();'. While T is
+  // Spec 16c: 'return;' is 'return T::operator return void();'. While T is
   // to be deduced it waits for the end of the body.
   if (!RetValExp && getLangOpts().TokenInjection && FD &&
       !ExprEvalContexts.back().isDiscardedStatementContext()) {
