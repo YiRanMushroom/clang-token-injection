@@ -76,6 +76,11 @@ struct P1689ModuleInfo {
   bool NativeImport = false;
   bool ImplementationOf = false;
 
+  /// The unit being scanned is empty in this compile (4.5: of the version
+  /// it is not; 4.6: a compile the plan does not need), yet it provides its
+  /// name (or, for an implementation unit, names its module).
+  bool OutsideBuild = false;
+
   enum class ModuleType {
     NamedCXXModule
     // To be supported

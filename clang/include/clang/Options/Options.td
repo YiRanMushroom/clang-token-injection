@@ -4309,23 +4309,6 @@ def fnative_extra_arg_EQ : Joined<["-"], "fnative-extra-arg=">,
   Visibility<[CC1Option]>,
   HelpText<"An -Xnative argument: last on every native compile and link">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeExtraArgs">>;
-// The build of native versions (recon/spec/behavior.md 4.5, "Building"; the
-// gcpp CMake package passes these).
-def fgcpp_native_twin : Flag<["-"], "fgcpp-native-twin">, Group<f_Group>,
-  HelpText<"This compile belongs to the native build of its target: the "
-           "dependency scanner gives it native-target versions only">,
-  MarshallingInfoFlag<PreprocessorOpts<"GcppNativeTwin">>;
-def fgcpp_scan_sources_EQ : Joined<["-"], "fgcpp-scan-sources=">,
-  Group<f_Group>, MetaVarName<"<file>">,
-  HelpText<"A compile_commands.json: the dependency scanner reads the "
-           "commands in it that carry this option, to know which versions "
-           "of each unit are needed">,
-  MarshallingInfoString<PreprocessorOpts<"GcppScanSources">>;
-def fgcpp_bmi_dir_EQ : Joined<["-"], "fgcpp-bmi-dir=">, Group<f_Group>,
-  MetaVarName<"<dir>">,
-  HelpText<"Where the compiled module files of the versions are "
-           "(<dir>/<module>@<version>.pcm)">,
-  MarshallingInfoString<PreprocessorOpts<"GcppBMIDir">>;
 def fnative_library_dir_EQ : Joined<["-"], "fnative-library-dir=">,
   Group<f_Group>, MetaVarName<"<dir>">,
   HelpText<"A directory searched for the shared libraries native code "
@@ -4360,14 +4343,39 @@ def ftarget_import_file_EQ : Joined<["-"], "ftarget-import-file=">,
   Visibility<[CC1Option]>, MetaVarName<"<name>=<file>">,
   HelpText<"In the native build, the module file of the target version of "
            "module <name>, for 'import' in native code">;
-def fgcpp_module_map_EQ : Joined<["-"], "fgcpp-module-map=">,
-  Group<f_Group>, Visibility<[ClangOption]>, MetaVarName<"<file>">,
-  HelpText<"A module map in CMake's gcc format: one compile of each version "
-           "the map provides, with the module files it requires">;
-def fgcpp_module_map_entry_EQ : Joined<["-"], "fgcpp-module-map-entry=">,
-  Group<f_Group>, Visibility<[ClangOption]>, MetaVarName<"<module>">,
-  HelpText<"With -fgcpp-module-map=: compile only the version <module> of "
-           "the map (the driver runs itself so for each extra version)">;
+// Spec 4.6: which version of a unit a compile is for, and for which machine.
+def fmodule_version_EQ : Joined<["-"], "fmodule-version=">,
+  Group<f_Group>, Visibility<[ClangOption]>, MetaVarName<"<version>">,
+  Values<"target,native">,
+  HelpText<"Compile the target (default) or the native version of the unit">;
+def fnative_machine : Flag<["-"], "fnative-machine">,
+  Group<f_Group>, Visibility<[ClangOption]>,
+  HelpText<"Compile (or link) for the native machine with the native options: "
+           "-fnative-target, without the program's target and code-generation "
+           "options when the targets differ, -Xnative arguments last">;
+def fgcpp_plan_EQ : Joined<["-"], "fgcpp-plan=">,
+  Group<f_Group>, Visibility<[ClangOption]>, MetaVarName<"<dir>">,
+  HelpText<"Read this compile's entry in the plan directory <dir> (written by "
+           "clang-scan-deps -format=gcpp-plan); if the plan does not need the "
+           "compile, it is empty">;
+def fnative_module_dir_EQ : Joined<["-"], "fnative-module-dir=">,
+  Group<f_Group>, Visibility<[ClangOption]>, MetaVarName<"<dir>">,
+  HelpText<"On a native-version compile for the native machine: also write "
+           "the module file to <dir>/<logical name>.pcm. On other compiles: "
+           "use every module file in <dir> as -fnative-module-file">;
+def fgcpp_native_module_copy_EQ : Joined<["-"], "fgcpp-native-module-copy=">,
+  Visibility<[CC1Option]>, MetaVarName<"<dir>">,
+  HelpText<"Also write the module file to <dir>/<logical name>.pcm (spec 4.6)">,
+  MarshallingInfoString<PreprocessorOpts<"GcppNativeModuleCopy">>;
+def fgcpp_plan_empty : Flag<["-"], "fgcpp-plan-empty">,
+  Visibility<[CC1Option]>,
+  HelpText<"The plan does not need this compile: the unit is empty (spec 4.6)">,
+  MarshallingInfoFlag<PreprocessorOpts<"GcppPlanEmpty">>;
+def fgcpp_plan_empty_suffix_EQ : Joined<["-"], "fgcpp-plan-empty-suffix=">,
+  Visibility<[CC1Option]>, MetaVarName<"<suffix>">,
+  HelpText<"With -fgcpp-plan-empty: the suffix of the logical name the empty "
+           "unit provides (@native, @for-native, @native-for-program)">,
+  MarshallingInfoString<PreprocessorOpts<"GcppPlanEmptySuffix">>;
 def fgcpp_native_build : Flag<["-"], "fgcpp-native-build">,
   Visibility<[CC1Option]>,
   HelpText<"Compile the native version of the program's modules: units "

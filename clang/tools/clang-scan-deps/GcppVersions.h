@@ -6,9 +6,9 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The dependency scanner's part of building the versions of the program's
-// modules (recon/spec/behavior.md 4.5, "Building"): which versions of a unit
-// a compile produces, and which it needs.
+// The dependency scanner's part of building gcpp programs
+// (recon/spec/behavior.md 4.6): the logical names of a compile's version
+// and machine, and the plan step.
 //
 //===----------------------------------------------------------------------===//
 
@@ -20,19 +20,24 @@
 namespace clang {
 namespace gcpp {
 
-/// Rewrites \p Rule, the P1689 rule of \p Command, for the versions of the
-/// program's modules when the command uses them (-fgcpp-bmi-dir=): each
-/// version of the unit this compile produces is a provided module of its own
-/// (logical name <module>@<version>, compiled module file in the bmi
-/// directory), the modules each version imports are required, and
-/// <object>.gcpp-provides lists the provided ones for the driver. Which
-/// versions are needed is worked out from every compile command of the
-/// project (-fgcpp-scan-sources=); without them, every version the unit
-/// declares is produced. Returns false on errors (diagnosed to \p Errs).
-bool rewriteRuleForVersions(tooling::DependencyScanningTool &Tool,
-                            const tooling::CompileCommand &Command,
-                            llvm::StringRef CWD, tooling::P1689Rule &Rule,
-                            llvm::raw_ostream &Errs);
+/// Renames the P1689 rule \p Rule of \p Command for its version and machine
+/// (-fmodule-version=, -fnative-machine) and applies its plan entry
+/// (-fgcpp-plan=): a compile the plan does not need provides its name and
+/// requires nothing. \p PlanEntry is set to the plan entry read, an input of
+/// the scan. Returns false on errors (diagnosed to \p Errs).
+bool rewriteRule(const tooling::CompileCommand &Command, llvm::StringRef CWD,
+                 tooling::P1689Rule &Rule, std::string &PlanEntry,
+                 llvm::raw_ostream &Errs);
+
+/// The plan step (-format=gcpp-plan): reads the compilation database
+/// \p DatabasePath and writes \p OutputPath (plan.json), one entry file per
+/// compile in \p PlanDir, the dependency file \p DepFile (if given), and
+/// removes stale files from \p NativeModuleDir (if given). Every file is
+/// written only when its content changed. Returns false on errors.
+bool writePlan(tooling::DependencyScanningTool &Tool,
+               llvm::StringRef DatabasePath, llvm::StringRef OutputPath,
+               llvm::StringRef PlanDir, llvm::StringRef DepFile,
+               llvm::StringRef NativeModuleDir, llvm::raw_ostream &Errs);
 
 } // namespace gcpp
 } // namespace clang

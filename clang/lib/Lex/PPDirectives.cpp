@@ -4319,6 +4319,49 @@ void Preprocessor::HandleCXXImportDirective(Token ImportTok) {
   EnterModuleSuffixTokenStream(DirToks);
 }
 
+/// The module declaration of a unit, read line by line from its source
+/// without preprocessing (recon/spec/behavior.md 4.5, 4.6: a unit outside
+/// the build stops after its first module directive, yet it provides its
+/// name): `[export] [native|target]... module <name>[:<partition>];`, not
+/// `module;`. Comments before it on its line are not handled.
+static Preprocessor::OutsideModuleDecl readOutsideModuleDecl(StringRef Text) {
+  Preprocessor::OutsideModuleDecl D;
+  while (!Text.empty()) {
+    auto [Line, Rest] = Text.split('\n');
+    Text = Rest;
+    StringRef L = Line.trim();
+    bool Exported = L.consume_front("export");
+    if (Exported && (L.empty() || !isWhitespace(L.front())))
+      continue;
+    L = L.ltrim();
+    for (;;) {
+      if (L.starts_with("native") && L.size() > 6 && isWhitespace(L[6]))
+        L = L.drop_front(6).ltrim();
+      else if (L.starts_with("target") && L.size() > 6 && isWhitespace(L[6]))
+        L = L.drop_front(6).ltrim();
+      else
+        break;
+    }
+    if (!L.consume_front("module") || L.empty() || !isWhitespace(L.front()))
+      continue;
+    L = L.ltrim();
+    size_t Semi = L.find(';');
+    if (Semi == StringRef::npos)
+      continue;
+    std::string Name;
+    for (char C : L.take_front(Semi))
+      if (!isWhitespace(C))
+        Name += C;
+    if (Name.empty())
+      continue;
+    D.Name = Name;
+    D.Exported = Exported;
+    D.Partition = StringRef(Name).contains(':');
+    return D;
+  }
+  return D;
+}
+
 /// HandleCXXModuleDirective - Handle C++ module declaration directives.
 ///
 /// pp-module:
@@ -4444,9 +4487,14 @@ void Preprocessor::HandleCXXModuleDirective(Token ModuleTok) {
   if (!SeenUnitModuleDirective && !IsSynthesizedGMF &&
       IncludeMacroStack.empty() && CurLexer) {
     SeenUnitModuleDirective = true;
-    if (getLangOpts().TokenInjection &&
-        !Words.isInBuild(getLangOpts().GcppNativeBuild)) {
+    // So is a unit whose compile the plan does not need (4.6).
+    if ((getLangOpts().TokenInjection &&
+         !Words.isInBuild(getLangOpts().GcppNativeBuild)) ||
+        getPreprocessorOpts().GcppPlanEmpty) {
       UnitOutsideBuild = true;
+      UnitOutsideBuildWords = Words;
+      UnitOutsideBuildDecl = readOutsideModuleDecl(
+          getSourceManager().getBufferData(getSourceManager().getMainFileID()));
       CurLexer->cutOffLexing();
       EnterModuleSuffixTokenStream(DirToks);
       return;

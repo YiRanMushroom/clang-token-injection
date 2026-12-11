@@ -84,6 +84,9 @@ enum class ScanningOutputFormat {
   /// This outputs the dependency graph for standard c++ modules in P1689R5
   /// format.
   P1689,
+
+  /// The plan of a gcpp build (recon/spec/behavior.md 4.6).
+  GcppPlan,
 };
 
 static std::string OutputFileName = "-";
@@ -96,6 +99,9 @@ static bool CacheNegativeStats;
 static std::vector<std::string> InvalidatedPaths;
 static unsigned NumThreads = 0;
 static std::string CompilationDB;
+static std::string GcppPlanDir;
+static std::string GcppDepFile;
+static std::string GcppNativeModuleDir;
 static std::optional<std::string> ModuleNames;
 static std::vector<std::string> ModuleDepTargets;
 static std::string TranslationUnitFile;
@@ -158,6 +164,7 @@ static void ParseArgs(int argc, char **argv) {
         llvm::StringSwitch<std::optional<ScanningOutputFormat>>(A->getValue())
             .Case("make", ScanningOutputFormat::Make)
             .Case("p1689", ScanningOutputFormat::P1689)
+            .Case("gcpp-plan", ScanningOutputFormat::GcppPlan)
             .Case("experimental-full", ScanningOutputFormat::Full)
             .Default(std::nullopt);
     if (!FormatType) {
@@ -229,6 +236,13 @@ static void ParseArgs(int argc, char **argv) {
 
   if (const llvm::opt::Arg *A = Args.getLastArg(OPT_compilation_database_EQ))
     CompilationDB = A->getValue();
+
+  if (const llvm::opt::Arg *A = Args.getLastArg(OPT_gcpp_plan_dir_EQ))
+    GcppPlanDir = A->getValue();
+  if (const llvm::opt::Arg *A = Args.getLastArg(OPT_MF))
+    GcppDepFile = A->getValue();
+  if (const llvm::opt::Arg *A = Args.getLastArg(OPT_native_module_dir_EQ))
+    GcppNativeModuleDir = A->getValue();
 
   if (const llvm::opt::Arg *A = Args.getLastArg(OPT_module_names_EQ))
     ModuleNames = A->getValue();
@@ -979,7 +993,8 @@ int clang_scan_deps_main(int argc, char **argv, const llvm::ToolContext &) {
     if (OutputFileName == "-")
       return llvm::outs();
 
-    if (OutputFileName == "/dev/null")
+    // The plan step writes its outputs itself, only when they change.
+    if (OutputFileName == "/dev/null" || Format == ScanningOutputFormat::GcppPlan)
       return llvm::nulls();
 
     std::error_code EC;
@@ -1065,10 +1080,23 @@ int clang_scan_deps_main(int argc, char **argv, const llvm::ToolContext &) {
         if (MaybeRule) {
           std::string VersionErrs;
           llvm::raw_string_ostream VOS(VersionErrs);
-          if (!gcpp::rewriteRuleForVersions(WorkerTool, *Input, CWD,
-                                            *MaybeRule, VOS)) {
+          std::string PlanEntry;
+          if (!gcpp::rewriteRule(*Input, CWD, *MaybeRule, PlanEntry, VOS)) {
             handleDiagnostics(Filename, VersionErrs, Errs);
             HadErrors = true;
+          }
+          // The plan entry is an input of the scan (recon/spec/behavior.md
+          // 4.6): a change in it reruns the scan.
+          if (!PlanEntry.empty() && !MakeformatOutput.empty()) {
+            while (!MakeformatOutput.empty() && MakeformatOutput.back() == '\n')
+              MakeformatOutput.pop_back();
+            MakeformatOutput += " \\\n  ";
+            for (char C : PlanEntry) {
+              if (C == ' ' || C == '#')
+                MakeformatOutput += '\\';
+              MakeformatOutput += C;
+            }
+            MakeformatOutput += "\n";
           }
         }
         if (MaybeRule)
@@ -1188,7 +1216,8 @@ int clang_scan_deps_main(int argc, char **argv, const llvm::ToolContext &) {
   // The scanner currently ignores `#pragma clang diagnostic ...` and emits
   // unexpected diagnostics. Work around this for now by disabling warnings
   // entirely, at least for P1689 where people hit this most often.
-  Opts.EmitWarnings = Format != ScanningOutputFormat::P1689;
+  Opts.EmitWarnings = Format != ScanningOutputFormat::P1689 &&
+                      Format != ScanningOutputFormat::GcppPlan;
   // Within P1689 format, we don't want all the paths to be absolute path
   // since it may violate the traditional make style dependencies info.
   Opts.ReportAbsolutePaths = Format != ScanningOutputFormat::P1689;
@@ -1209,6 +1238,12 @@ int clang_scan_deps_main(int argc, char **argv, const llvm::ToolContext &) {
 
     for (StringRef Path : InvalidatedPaths)
       Service.addInvalidatedPath(Path);
+
+    if (Format == ScanningOutputFormat::GcppPlan) {
+      DependencyScanningTool Tool(Service);
+      return !gcpp::writePlan(Tool, CompilationDB, OutputFileName, GcppPlanDir,
+                              GcppDepFile, GcppNativeModuleDir, llvm::errs());
+    }
 
     if (Inputs.size() == 1) {
       ScanningTask(Service);

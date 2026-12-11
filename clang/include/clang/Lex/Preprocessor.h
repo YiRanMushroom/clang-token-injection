@@ -458,7 +458,22 @@ private:
   /// whether its version words leave this unit out of this build (the native
   /// build or the program's): the unit is then empty after the directive.
   bool SeenUnitModuleDirective = false;
+
+public:
+  /// The module declaration of a unit outside the build, read from the
+  /// source without preprocessing it: the module name (with its partition),
+  /// whether it is exported, whether it names a partition. Empty name: none
+  /// was found.
+  struct OutsideModuleDecl {
+    std::string Name;
+    bool Exported = false;
+    bool Partition = false;
+  };
+
+private:
   bool UnitOutsideBuild = false;
+  ModuleVersionWords UnitOutsideBuildWords;
+  OutsideModuleDecl UnitOutsideBuildDecl;
 
   /// Records \p Result as a version word if it is one in a place where it
   /// can introduce a module or import directive. Returns whether it did.
@@ -2884,6 +2899,15 @@ public:
   /// include the one of this build (recon/spec/behavior.md 4.5): everything
   /// after the first module directive is then left out.
   bool isUnitOutsideBuild() const { return UnitOutsideBuild; }
+  /// The versions the module of a unit outside the build has (its first
+  /// module directive's words).
+  ModuleVersionWords getUnitOutsideBuildWords() const {
+    return UnitOutsideBuildWords;
+  }
+  /// The module declaration of a unit outside the build (OutsideModuleDecl).
+  const OutsideModuleDecl &getUnitOutsideBuildDecl() const {
+    return UnitOutsideBuildDecl;
+  }
 
   /// Whether the import directive being reported to the callbacks
   /// (PPCallbacks::moduleImport) is `native import`

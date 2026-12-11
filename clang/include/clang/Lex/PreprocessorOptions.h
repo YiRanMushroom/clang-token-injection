@@ -89,6 +89,16 @@ public:
   /// the generated code is compiled with (-fnative-compile-arg=).
   std::string NativeCacheDir;
   std::vector<std::string> NativeModuleFiles;
+
+  /// The plan does not need this compile (recon/spec/behavior.md 4.6,
+  /// -fgcpp-plan-empty): the unit is empty.
+  bool GcppPlanEmpty = false;
+  /// Where a native-version compile for the native machine also writes its
+  /// module file (-fgcpp-native-module-copy=, from -fnative-module-dir=).
+  std::string GcppNativeModuleCopy;
+  /// The suffix of the logical name an empty unit provides
+  /// (-fgcpp-plan-empty-suffix=).
+  std::string GcppPlanEmptySuffix;
   std::vector<std::string> NativeModuleNames;
   std::vector<std::string> NativeCompileArgs;
   /// The other driver options of the program's command line (target, code
@@ -105,13 +115,6 @@ public:
   /// -Xnative arguments (-fnative-extra-arg=): last on every native compile
   /// and link.
   std::vector<std::string> NativeExtraArgs;
-  /// The build of native versions (4.5, "Building"): this compile belongs to
-  /// the native build of its target (-fgcpp-native-twin); the compile
-  /// commands the scanner reads (-fgcpp-scan-sources=); where the compiled
-  /// module files of the versions are (-fgcpp-bmi-dir=).
-  bool GcppNativeTwin = false;
-  std::string GcppScanSources;
-  std::string GcppBMIDir;
   /// Directories searched for the shared libraries native code depends on
   /// (-fnative-library-dir=).
   std::vector<std::string> NativeLibraryDirs;

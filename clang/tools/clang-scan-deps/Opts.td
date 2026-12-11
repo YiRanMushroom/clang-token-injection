@@ -17,6 +17,12 @@ defm mode : Eq<"mode", "The preprocessing mode used to compute the dependencies"
 
 defm format : Eq<"format", "The output format for the dependencies">;
 
+defm gcpp_plan_dir : Eq<"gcpp-plan-dir",
+    "With -format=gcpp-plan: the directory of the per-compile plan entries">;
+defm native_module_dir : Eq<"native-module-dir",
+    "With -format=gcpp-plan: remove module files no needed compile provides from this directory">;
+def MF : Arg<"MF", "With -format=gcpp-plan: the dependency file of the plan step">;
+
 defm module_files_dir : Eq<"module-files-dir",
     "The build directory for modules. Defaults to the value of '-fmodules-cache-path=' from command lines for implicit modules">;
 

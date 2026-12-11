@@ -659,6 +659,23 @@ void ModuleDepCollector::run(DependencyConsumer &Consumer) {
                                   /*ImplementationOf=*/true);
     else
       MDC.ProvidedStdCXXModule = ProvidedModule;
+  } else if (PP.isUnitOutsideBuild() &&
+             !PP.getUnitOutsideBuildDecl().Name.empty()) {
+    // An empty unit (4.5, 4.6) still provides its name: its compile writes a
+    // module file that says which versions the module has.
+    const Preprocessor::OutsideModuleDecl &D = PP.getUnitOutsideBuildDecl();
+    if (!D.Exported && !D.Partition) {
+      MDC.addRequiredStdCXXModule(D.Name, /*NativeImport=*/false,
+                                  /*ImplementationOf=*/true);
+      MDC.RequiredStdCXXModules.back().OutsideBuild = true;
+    } else {
+      P1689ModuleInfo ProvidedModule;
+      ProvidedModule.ModuleName = D.Name;
+      ProvidedModule.Type = P1689ModuleInfo::ModuleType::NamedCXXModule;
+      ProvidedModule.IsStdCXXModuleInterface = D.Exported && !D.Partition;
+      ProvidedModule.OutsideBuild = true;
+      MDC.ProvidedStdCXXModule = ProvidedModule;
+    }
   }
 
   if (!MDC.ScanInstance.getPreprocessorOpts().ImplicitPCHInclude.empty())

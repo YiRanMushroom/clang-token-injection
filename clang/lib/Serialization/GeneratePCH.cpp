@@ -16,6 +16,9 @@
 #include "clang/Lex/HeaderSearch.h"
 #include "clang/Lex/HeaderSearchOptions.h"
 #include "clang/Lex/Preprocessor.h"
+#include "clang/Lex/PreprocessorOptions.h"
+#include "clang/Basic/GcppPlan.h"
+#include "llvm/Support/FileSystem.h"
 #include "clang/Sema/SemaConsumer.h"
 #include "clang/Serialization/ASTWriter.h"
 #include "llvm/Bitstream/BitstreamWriter.h"
@@ -120,8 +123,32 @@ Module *CXX20ModulesGenerator::getEmittingModule(ASTContext &Ctx) {
 void CXX20ModulesGenerator::HandleTranslationUnit(ASTContext &Ctx) {
   // A unit of the version this build does not compile is empty: nothing is
   // generated for it (recon/spec/behavior.md 4.5).
-  if (getPreprocessor().isUnitOutsideBuild())
+  if (getPreprocessor().isUnitOutsideBuild()) {
+    // An empty unit (4.5: of the version this compile is not; 4.6: one the
+    // plan does not need) writes a marker: the module, the versions it has,
+    // and for 4.6 the logical name it provides. Importing it is an error
+    // (ASTReader).
+    const Preprocessor &PP = getPreprocessor();
+    const Preprocessor::OutsideModuleDecl &D = PP.getUnitOutsideBuildDecl();
+    if (D.Name.empty() || (!D.Exported && !D.Partition))
+      return;
+    std::error_code EC;
+    llvm::raw_fd_ostream OS(getOutputFile(), EC);
+    if (EC) {
+      getDiagnostics().Report(diag::err_fe_unable_to_open_output)
+          << getOutputFile() << EC.message() << "\n";
+      return;
+    }
+    ModuleVersionWords W = PP.getUnitOutsideBuildWords();
+    OS << "gcpp empty module\nmodule " << D.Name << "\nversions "
+       << (W.hasNative() ? (W.hasTarget() ? "native target" : "native")
+                         : "target")
+       << "\n";
+    if (PP.getPreprocessorOpts().GcppPlanEmpty)
+      OS << "provides " << D.Name
+         << PP.getPreprocessorOpts().GcppPlanEmptySuffix << "\n";
     return;
+  }
 
   PCHGenerator::HandleTranslationUnit(Ctx);
 
@@ -138,6 +165,24 @@ void CXX20ModulesGenerator::HandleTranslationUnit(ASTContext &Ctx) {
 
   *OS << getBufferPtr()->Data;
   OS->flush();
+
+  // The copy in the native module directory (recon/spec/behavior.md 4.6).
+  const std::string &Dir =
+      getPreprocessor().getPreprocessorOpts().GcppNativeModuleCopy;
+  if (Dir.empty())
+    return;
+  SmallString<256> Copy(Dir);
+  llvm::sys::path::append(
+      Copy, gcpp::nativeModuleFileName(getEmittingModule(Ctx)->Name +
+                                       gcpp::nameSuffix(true, true).str()));
+  llvm::sys::fs::create_directories(Dir);
+  llvm::raw_fd_ostream CopyOS(Copy, EC);
+  if (EC) {
+    getDiagnostics().Report(diag::err_fe_unable_to_open_output)
+        << Copy << EC.message() << "\n";
+    return;
+  }
+  CopyOS << getBufferPtr()->Data;
 }
 
 void CXX20ModulesGenerator::anchor() {}

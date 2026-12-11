@@ -24,11 +24,18 @@
 // The words in either order mean both versions.
 // RUN: %{cc} %{native} --precompile both2.cppm -o both2.n.pcm
 // RUN: %{cc} --precompile both2.cppm -o both2.t.pcm
-// Precompiling a unit in the build that skips it generates nothing.
+// Precompiling a unit in the build that skips it writes the module file of an
+// empty compile (4.6), which names the module's versions.
 // RUN: %{cc} %{native} --precompile tgt.cppm -o tgt.n.pcm
-// RUN: test ! -e tgt.n.pcm
+// RUN: FileCheck %s --check-prefix=EMPTY-TGT < tgt.n.pcm
 // RUN: %{cc} --precompile sql.cppm -o sql.t.pcm
-// RUN: test ! -e sql.t.pcm
+// RUN: FileCheck %s --check-prefix=EMPTY-SQL < sql.t.pcm
+// EMPTY-TGT:      gcpp empty module
+// EMPTY-TGT-NEXT: module tgt
+// EMPTY-TGT-NEXT: versions target
+// EMPTY-SQL:      gcpp empty module
+// EMPTY-SQL-NEXT: module sql
+// EMPTY-SQL-NEXT: versions native
 
 // import / native import pick the version, the importer the target it is
 // compiled for (four cases). The two versions are unrelated modules: a unit
@@ -193,6 +200,9 @@ int x = h();
 // CHECK: error: precompiled file 'both2.n.arm.pcm' was compiled for the target 'aarch64-unknown-linux-gnu' but the current translation unit is being compiled for target 'x86_64-unknown-linux-gnu'
 
 //--- scan.txt
-// TARGET-NOT: "provides"
+// The build that skips the unit: its name, nothing required (4.5).
+// TARGET: "provides"
+// TARGET: "logical-name": "sql"
+// TARGET-NOT: "requires"
 // NATIVE: "provides"
 // NATIVE: "logical-name": "sql"
