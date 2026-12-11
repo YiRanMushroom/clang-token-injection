@@ -214,7 +214,8 @@ consteval info __reflect_constant_array_of(const info *__vals,
     __has_include(<array>) && __has_include(<span>)
 } // namespace meta
 } // namespace std
-#include <__meta/std_parts.h>
+#include <array>
+#include <ranges>
 #include <span>
 #include <vector>
 namespace std {
