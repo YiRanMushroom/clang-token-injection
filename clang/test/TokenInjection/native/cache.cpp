@@ -21,6 +21,15 @@
 // RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify -DV=1 main.cpp
 // RUN: ls %t/cache/lib | count 2
+// Options that change only what the compilation reports are not given to the
+// native builds: with them it is the same, everything from the cache.
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify -DV=1 main.cpp \
+// RUN:   -ftime-trace=%t/trace.json -fconsteval-profile -fno-color-diagnostics \
+// RUN:   -Wno-unused-value -ferror-limit=5
+// RUN: ls %t/cache/lib | count 2
+// RUN: ls %t/cache/obj/*.pch | count 1
 // The module changes (a template body, which the generated code instantiates,
 // and a function body, which is in the library): both are seen.
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
