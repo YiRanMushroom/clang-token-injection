@@ -17929,7 +17929,7 @@ bool Sema::CheckOverloadedOperatorDeclaration(FunctionDecl *FnDecl) {
   if (Op == OO_New || Op == OO_Array_New)
     return CheckOperatorNewDeclaration(*this, FnDecl);
 
-  // Spec 16c: static T operator return_void(); in class T.
+  // Spec 16c: static T operator return void(); in class T.
   if (Op == OO_ReturnVoid) {
     auto *MD = dyn_cast<CXXMethodDecl>(FnDecl);
     if (!MD || !MD->isStatic())
@@ -19971,7 +19971,7 @@ void Sema::SetDeclDefaulted(Decl *Dcl, SourceLocation DefaultLoc, Scope *S) {
     DefaultableKinds = diag::DefaultableFunctionKinds::Cxx20;
 
   auto *FD = dyn_cast<FunctionDecl>(Dcl);
-  // Spec 16c: a defaulted 'operator return_void' returns T(); its body is
+  // Spec 16c: a defaulted 'operator return void' returns T(); its body is
   // made when it is used.
   if (FD && FD->getOverloadedOperator() == OO_ReturnVoid) {
     FD->setDefaulted();

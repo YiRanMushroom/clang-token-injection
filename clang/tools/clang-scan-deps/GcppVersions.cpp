@@ -848,20 +848,35 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   llvm::Triple NativeTriple(llvm::sys::getProcessTriple());
   std::vector<std::string> RuntimePath;
   if (!Cmds.empty()) {
-    std::vector<std::string> F = targetFlags(Cmds.front());
-    std::vector<std::string> P = F, N = F;
-    P.push_back("-print-effective-triple");
-    N.push_back("-fnative-machine");
-    N.push_back("-print-effective-triple");
-    std::optional<std::string> PT = driverQuery(Cmds.front().CommandLine[0], P);
-    std::optional<std::string> NT = driverQuery(Cmds.front().CommandLine[0], N);
-    if (!PT || !NT) {
-      Errs << "cannot run '" << Cmds.front().CommandLine[0]
-           << " -print-effective-triple'\n";
-      return false;
+    // Each distinct set of target options is asked: compiles of targets
+    // that do not use gcpp may lack -fnative-target= (GCPP_NATIVE_TARGET).
+    // The first set whose triple changes with -fnative-machine decides,
+    // else the first.
+    std::vector<std::string> F;
+    std::set<std::vector<std::string>> Asked;
+    for (const CompileCommand &Cmd : Cmds) {
+      std::vector<std::string> G = targetFlags(Cmd);
+      if (!Asked.insert(G).second)
+        continue;
+      std::vector<std::string> P = G, N = G;
+      P.push_back("-print-effective-triple");
+      N.push_back("-fnative-machine");
+      N.push_back("-print-effective-triple");
+      std::optional<std::string> PT = driverQuery(Cmd.CommandLine[0], P);
+      std::optional<std::string> NT = driverQuery(Cmd.CommandLine[0], N);
+      if (!PT || !NT) {
+        Errs << "cannot run '" << Cmd.CommandLine[0]
+             << " -print-effective-triple'\n";
+        return false;
+      }
+      if (Asked.size() == 1 || *PT != *NT) {
+        F = G;
+        Cross = *PT != *NT;
+        NativeTriple = llvm::Triple(*NT);
+      }
+      if (*PT != *NT)
+        break;
     }
-    Cross = *PT != *NT;
-    NativeTriple = llvm::Triple(*NT);
     bool LibCxx = llvm::is_contained(F, "-stdlib=libc++");
     std::string Lib =
         NativeTriple.isOSDarwin()
@@ -1080,7 +1095,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
 
   // The load arguments of each target, and its native library.
   std::vector<std::string> LibFile(Targets.size()), LibLinkInput(Targets.size()),
-      CopyFile(Targets.size());
+      CopyFile(Targets.size()), CopyLinkInput(Targets.size());
   std::vector<std::vector<std::string>> LibObjects(Targets.size()),
       CopyObjects(Targets.size()), LibModules(Targets.size());
   for (size_t I = 0; I != Cmds.size(); ++I) {
@@ -1114,16 +1129,45 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
                  : (Windows ? In("native/" + N + ".native.dll")
                             : In("native/lib" + N + ".native" +
                                  (NativeTriple.isOSDarwin() ? ".dylib" : ".so")));
+      // What links it: on Windows a DLL's import library.
+      CopyLinkInput[T] = (!Static && Windows)
+                             ? In("native/" + N + ".native.lib")
+                             : CopyFile[T];
     }
   }
+  // Windows has no run paths: the compiler is told where the DLLs a native
+  // library needs are (4.4, -fnative-library-dir=): <dir>/native, and the
+  // directories of the other libraries its native link names (a DLL is
+  // looked for next to its import library).
+  auto DllDirs = [&](size_t X, std::vector<std::string> &Dirs) {
+    if (!Windows)
+      return;
+    appendUnique(Dirs, In("native"));
+    for (const TargetDesc::Item &I : Targets[X].NativeLink) {
+      std::string F;
+      if (!I.Target.empty()) {
+        const TargetDesc &R = Targets[TargetIndex[I.Target]];
+        if (!Cross && R.File)
+          F = *R.File;
+      } else if (!StringRef(I.Str).starts_with("-")) {
+        F = I.Str;
+      }
+      StringRef Dir = llvm::sys::path::parent_path(F);
+      if (!Dir.empty())
+        appendUnique(Dirs, Dir.str());
+    }
+  };
   auto LoadOf = [&](size_t T) {
     std::vector<std::string> L;
+    std::vector<std::string> Dirs;
     std::vector<size_t> Queue{T};
     std::set<size_t> Seen{T};
     for (size_t Q = 0; Q != Queue.size(); ++Q) {
       size_t X = Queue[Q];
-      if (!LibFile[X].empty())
+      if (!LibFile[X].empty()) {
         L.push_back("-fnative-macro-lib=" + LibFile[X]);
+        DllDirs(X, Dirs);
+      }
       for (const std::string &Ln : Targets[X].Links)
         if (Seen.insert(TargetIndex[Ln]).second)
           Queue.push_back(TargetIndex[Ln]);
@@ -1131,14 +1175,15 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     if (L.empty())
       return L;
     L.push_back("-fnative-module-dir=" + In("native-modules"));
-    if (Windows)
-      L.push_back("-fnative-library-dir=" + In("native"));
+    for (const std::string &D : Dirs)
+      L.push_back("-fnative-library-dir=" + D);
     return L;
   };
   // The native libraries (and their module files) that the native-machine
   // compiles of target T load: those of its links (Order, rule 4).
   auto NativeLoads = [&](size_t T, std::vector<std::string> &Libs,
-                         std::vector<std::string> &Modules) {
+                         std::vector<std::string> &Modules,
+                         std::vector<std::string> &Dirs) {
     std::vector<size_t> Queue;
     std::set<size_t> Seen{T};
     for (const std::string &Ln : Targets[T].Links)
@@ -1150,6 +1195,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         appendUnique(Libs, LibFile[X]);
         for (const std::string &M : LibModules[X])
           appendUnique(Modules, M);
+        DllDirs(X, Dirs);
       }
       for (const std::string &Ln : Targets[X].Links)
         if (Seen.insert(TargetIndex[Ln]).second)
@@ -1160,8 +1206,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   // The commands of the needed native-machine compiles.
   for (size_t I = 0; I != Cmds.size(); ++I) {
     size_t T = TargetOf[I];
-    std::vector<std::string> Libs, Modules;
-    NativeLoads(T, Libs, Modules);
+    std::vector<std::string> Libs, Modules, Dirs;
+    NativeLoads(T, Libs, Modules, Dirs);
     for (size_t V = 0; V != 3; ++V) {
       PlannedCompile &P = Plan[3 * I + V];
       if (V == 0) {
@@ -1210,8 +1256,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       }
       for (const std::string &M : Modules)
         C.push_back("-fnative-module-file=" + M);
-      if (Windows && !Libs.empty())
-        C.push_back("-fnative-library-dir=" + In("native"));
+      for (const std::string &D : Dirs)
+        C.push_back("-fnative-library-dir=" + D);
       P.A.Depfile = P.A.Outputs[0] + ".d";
       C.push_back("-MD");
       C.push_back("-MF");
@@ -1250,6 +1296,17 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
 
   // The links: per target, its native copy, then its native library.
   std::vector<PlannedLink> Links;
+  // A DLL exports only what it declares: native libraries and copies export
+  // every definition, so the compiler's generated entries (and what links a
+  // copy) reach their functions (4.4). The MSVC link writes the import
+  // library next to the DLL (<name>.native.lib); the mingw one is asked to.
+  auto WindowsDll = [&](std::vector<std::string> &C, const std::string &Imp) {
+    if (!Windows)
+      return;
+    C.push_back("-Wl,-export-all-symbols");
+    if (!NativeTriple.isWindowsMSVCEnvironment())
+      C.push_back("-Wl,--out-implib," + Imp);
+  };
   // Run paths: <dir>/native, and the directories of the other shared
   // libraries linked, so the loader finds them when the compiler loads the
   // library (4.4: the build system passes their locations).
@@ -1275,8 +1332,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
                       std::set<size_t> &Seen) {
         if (!Seen.insert(T).second)
           return;
-        if (!CopyFile[T].empty())
-          Out.push_back(CopyFile[T]);
+        if (!CopyLinkInput[T].empty())
+          Out.push_back(CopyLinkInput[T]);
         if (Targets[T].Kind == "shared")
           return;
         for (const std::string &Ln : Targets[T].Links)
@@ -1336,10 +1393,13 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         FilesOf(Items, L.A.Inputs);
         C.insert(C.end(), Items.begin(), Items.end());
         Rpath(C, Items);
+        WindowsDll(C, CopyLinkInput[T]);
       }
       C.push_back("-o");
       C.push_back(CopyFile[T]);
       L.A.Outputs.push_back(CopyFile[T]);
+      if (CopyLinkInput[T] != CopyFile[T])
+        L.A.Outputs.push_back(CopyLinkInput[T]);
       L.A.Command = std::move(C);
       Links.push_back(std::move(L));
     }
@@ -1382,15 +1442,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       for (const std::string &O : D.NativeLinkOptions)
         C.push_back(O);
       Rpath(C, Items);
-      if (Windows) {
-        // A DLL exports only what it declares: the native library exports
-        // every definition, so the compiler's generated entries reach its
-        // functions (4.4). The MSVC link writes the import library next to
-        // the DLL (<name>.native.lib); the mingw one is asked to.
-        C.push_back("-Wl,-export-all-symbols");
-        if (!NativeTriple.isWindowsMSVCEnvironment())
-          C.push_back("-Wl,--out-implib," + LibLinkInput[T]);
-      }
+      WindowsDll(C, LibLinkInput[T]);
       C.push_back("-o");
       C.push_back(LibFile[T]);
       L.A.Outputs.push_back(LibFile[T]);

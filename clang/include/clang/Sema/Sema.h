@@ -6416,7 +6416,7 @@ public:
   /// operator function (C++2d [over.inc.default]p3).
   void DefineDefaultedPostfixOperator(SourceLocation Loc, FunctionDecl *FD,
                                       PostfixOperatorKind Kind);
-  /// Synthesize the body of a defaulted 'operator return_void' (spec 16c):
+  /// Synthesize the body of a defaulted 'operator return void' (spec 16c):
   /// return T();
   void DefineDefaultedReturnVoid(SourceLocation Loc, FunctionDecl *FD);
 
