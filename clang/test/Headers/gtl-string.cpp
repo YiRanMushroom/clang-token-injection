@@ -78,13 +78,15 @@ static_assert(gtl::cat(gtl::string("f"), 1, '_', "x", std::string_view("y")) == 
 static_assert(std::is_same_v<decltype(gtl::cat("a", 1)), std::string>);
 
 #ifndef CLASSIC // Token sequences are evaluated by the bytecode interpreter only.
-// In token sequences: a piece of id/str_lit/tokenize, and \(s) gives its tokens.
+// A piece of id, str_lit and tokenize; like every string not interpolable.
 consteval bool tokens() {
   gtl::string n = "value";
-  std::meta::token_sequence t = ^^{ int \(n) = 1; };
   std::meta::token_sequence u = std::meta::tokenize("int ", n, " = 1;");
+  std::meta::token_sequence t = ^^{ int value = 1; };
   return std::meta::display_string_of(t) == std::meta::display_string_of(u) &&
-         std::meta::id(n, 2).is("value2");
+         std::meta::id(n, 2).is("value2") &&
+         std::meta::str_lit(n).is("\"value\"");
 }
 static_assert(tokens());
+static_assert(!std::is_convertible_v<gtl::string, std::meta::token_sequence>);
 #endif
