@@ -60,7 +60,7 @@ template <> struct __operator_symbols<char> {
       "->*", "~", "!", "+", "-", "*", "/", "%", "^", "&", "|", "=", "+=",
       "-=", "*=", "/=", "%=", "^=", "&=", "|=", "==", "!=", "<", ">", "<=",
       ">=", "<=>", "&&", "||", "<<", ">>", "<<=", ">>=", "++", "--", ",",
-      "return_void"};
+      "return void"};
 };
 template <> struct __operator_symbols<char8_t> {
   static constexpr const char8_t *__s[] = {
@@ -69,7 +69,7 @@ template <> struct __operator_symbols<char8_t> {
       u8"%", u8"^", u8"&", u8"|", u8"=", u8"+=", u8"-=", u8"*=", u8"/=",
       u8"%=", u8"^=", u8"&=", u8"|=", u8"==", u8"!=", u8"<", u8">", u8"<=",
       u8">=", u8"<=>", u8"&&", u8"||", u8"<<", u8">>", u8"<<=", u8">>=",
-      u8"++", u8"--", u8",", u8"return_void"};
+      u8"++", u8"--", u8",", u8"return void"};
 };
 
 // Throws std::meta::exception (P3560R2) if __op is not an enumerator.

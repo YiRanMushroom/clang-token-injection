@@ -46,9 +46,9 @@ def err_ti_value_part_missing : Error<
   "%select{an 'if' with a value needs an 'else'|"
   "a 'switch' with a value needs a 'default' label}0">;
 def err_ti_return_void_decl : Error<
-  "%select{'operator return_void' must be a static member function|"
-  "'operator return_void' must have no parameters|"
-  "'operator return_void' must return %1, its class}0">;
+  "%select{'operator return void' must be a static member function|"
+  "'operator return void' must have no parameters|"
+  "'operator return void' must return %1, its class}0">;
 def err_ti_value_switch_enum_missing : Error<
   "a 'switch' with a value on %0 needs a 'default' label or labels for every "
   "enumerator; missing: %1">;

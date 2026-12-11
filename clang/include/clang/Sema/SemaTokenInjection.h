@@ -88,10 +88,10 @@ public:
                                  llvm::SmallPtrSetImpl<Stmt *> &Tails,
                                  bool &HasResult);
 
-  /// Spec 16c: 'operator return_void' of the class type \p T (cv ignored,
+  /// Spec 16c: 'operator return void' of the class type \p T (cv ignored,
   /// not a reference), found by lookup in T and returning T; else null.
   CXXMethodDecl *findReturnVoidOperator(QualType T, SourceLocation Loc);
-  /// Spec 16c: the call T::operator return_void(), its access and deletion
+  /// Spec 16c: the call T::operator return void(), its access and deletion
   /// checked as for any call; ExprEmpty() when T has no such operator.
   ExprResult buildReturnVoidCall(QualType T, SourceLocation Loc);
   /// Spec 16c, at the end of the body of \p FD (not dependent): gives the
@@ -99,7 +99,7 @@ public:
   /// or has them deduce void as usual.
   void finishVoidReturns(FunctionDecl *FD,
                          SmallVectorImpl<ReturnStmt *> &VoidReturns);
-  /// Spec 16c: returns T::operator return_void() at the closing brace of
+  /// Spec 16c: returns T::operator return void() at the closing brace of
   /// \p FD if its end can be reached. Returns the body.
   Stmt *returnVoidAtEnd(FunctionDecl *FD, Stmt *Body, bool IsCoroutine,
                         bool HadErrors);
