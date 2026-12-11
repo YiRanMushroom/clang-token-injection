@@ -4899,8 +4899,11 @@ Sema::BuildDelegatingInitializer(TypeSourceInfo *TInfo, Expr *Init,
   ExprResult DelegationInit = InitSeq.Perform(*this, DelegationEntity, Kind,
                                               Args, nullptr);
   if (!DelegationInit.isInvalid()) {
+    // A call of a consteval constructor is an immediate invocation, already
+    // wrapped in a ConstantExpr when its arguments are value-dependent.
     assert((DelegationInit.get()->containsErrors() ||
-            cast<CXXConstructExpr>(DelegationInit.get())->getConstructor()) &&
+            cast<CXXConstructExpr>(DelegationInit.get()->IgnoreImplicit())
+                ->getConstructor()) &&
            "Delegating constructor with no target?");
 
     // C++11 [class.base.init]p7:
