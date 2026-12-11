@@ -3392,9 +3392,11 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
     }
 
     case STMT_CASE:
+      // After the fields of VisitSwitchCase: its ID, after-tail flag and two
+      // locations.
       S = CaseStmt::CreateEmpty(
           Context,
-          /*CaseStmtIsGNURange*/ Record[ASTStmtReader::NumStmtFields + 3]);
+          /*CaseStmtIsGNURange*/ Record[ASTStmtReader::NumStmtFields + 4]);
       break;
 
     case STMT_DEFAULT:
