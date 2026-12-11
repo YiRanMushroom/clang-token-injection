@@ -175,6 +175,7 @@ clang_target_link_libraries(clangDaemon
   clangFrontend
   clangIndex
   clangLex
+  clangNativeBuild
   clangSema
   clangSerialization
   clangTooling

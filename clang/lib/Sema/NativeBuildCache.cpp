@@ -15,6 +15,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/NativeBuildCache.h"
+#include "clang/Sema/NativeUnitBuilder.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/Version.h"
@@ -29,7 +30,6 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Process.h"
-#include "llvm/Support/Program.h"
 #include "llvm/Support/ThreadPool.h"
 #include "llvm/Support/Threading.h"
 #include "llvm/Support/TimeProfiler.h"
@@ -41,6 +41,10 @@
 #include <thread>
 
 using namespace clang;
+
+LLVM_INSTANTIATE_REGISTRY_EX(CLANG_ABI_EXPORT, NativeUnitBuilderRegistry)
+
+NativeUnitBuilder::~NativeUnitBuilder() = default;
 
 namespace {
 
@@ -212,90 +216,14 @@ bool moveIntoPlace(StringRef From, StringRef To) {
   return There;
 }
 
-/// \p Arg quoted for a response file read with the host's tokenization
-/// (GNU: backslash escapes; Windows: backslashes are literal except before a
-/// quote).
-std::string quoteForResponseFile(StringRef Arg, bool Windows) {
-  std::string Out = "\"";
-  if (!Windows) {
-    for (char C : Arg) {
-      if (C == '"' || C == '\\')
-        Out += '\\';
-      Out += C;
-    }
-  } else {
-    size_t Backslashes = 0;
-    for (char C : Arg) {
-      if (C == '\\') {
-        ++Backslashes;
-        continue;
-      }
-      if (C == '"')
-        Out.append(Backslashes * 2 + 1, '\\');
-      else
-        Out.append(Backslashes, '\\');
-      Backslashes = 0;
-      Out += C;
-    }
-    Out.append(Backslashes * 2, '\\');
-  }
-  return Out + "\"";
-}
-
-/// A native compile or link: run \p Args (Args[0] the driver), its output
-/// and errors in \p OutputFile; a command line too long for the host goes
-/// through the response file \p ResponseFile. Called on worker threads.
-struct JobResult {
-  bool Started = false;
-  bool Ok = false;
-  std::string Error;
-  std::string Output;
-};
-
-JobResult runJob(std::vector<std::string> Args, StringRef OutputFile,
-                 StringRef ResponseFile) {
-  JobResult R;
-  SmallVector<StringRef, 32> Refs(Args.begin(), Args.end());
-  bool UsedResponseFile = false;
-  if (!llvm::sys::commandLineFitsWithinSystemLimits(Args[0], Refs)) {
-    std::error_code EC;
-    llvm::raw_fd_ostream OS(ResponseFile, EC, llvm::sys::fs::OF_None);
-    if (EC) {
-      R.Error = EC.message();
-      return R;
-    }
-    bool Windows = isWindowsHost();
-    for (size_t I = 1; I < Args.size(); ++I)
-      OS << quoteForResponseFile(Args[I], Windows) << '\n';
-    OS.close();
-    std::string At = ("@" + ResponseFile).str();
-    Args.resize(1);
-    Args.push_back(At);
-    Refs = {Args[0], Args[1]};
-    UsedResponseFile = true;
-  }
-  std::optional<StringRef> Redirects[] = {StringRef(""), OutputFile,
-                                          OutputFile};
-  bool ExecFailed = false;
-  int RC = llvm::sys::ExecuteAndWait(Args[0], Refs, std::nullopt, Redirects,
-                                     /*SecondsToWait=*/0, /*MemoryLimit=*/0,
-                                     &R.Error, &ExecFailed);
-  R.Started = !ExecFailed;
-  R.Ok = R.Started && RC == 0;
-  readFile(OutputFile, R.Output);
-  llvm::sys::fs::remove(OutputFile);
-  if (UsedResponseFile)
-    llvm::sys::fs::remove(ResponseFile);
-  while (!R.Output.empty() && llvm::isSpace(R.Output.back()))
-    R.Output.pop_back();
-  return R;
-}
-
 std::string commandText(ArrayRef<std::string> Args) {
   return llvm::join(Args, " ");
 }
 
 enum VerboseWhat { FoundInCache, Compiling, Linking, BuiltByOther };
+
+constexpr const char *NoBuilder =
+    "this program does not include the native builder (clangNativeBuild)";
 
 } // namespace
 
@@ -349,6 +277,10 @@ NativeBuildCache::NativeBuildCache(DiagnosticsEngine &Diags, Settings Set)
   if (!Driver.empty() && !llvm::sys::fs::status(Driver, St))
     Identity += "|" + Driver + ":" + std::to_string(St.getSize()) + ":" +
                 std::to_string(llvm::sys::toTimeT(St.getLastModificationTime()));
+
+  auto Builders = NativeUnitBuilderRegistry::entries();
+  if (Builders.begin() != Builders.end())
+    Builder = Builders.begin()->instantiate();
 }
 
 NativeBuildCache::~NativeBuildCache() { finishPrepare(); }
@@ -602,19 +534,20 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
     Commands.push_back(std::move(Args));
   }
 
-  std::vector<JobResult> Results(Which.size());
+  std::vector<NativeUnitBuilder::Result> Results(Which.size());
   {
     llvm::DefaultThreadPool Pool(llvm::hardware_concurrency(S.Jobs));
     for (size_t K = 0; K != Which.size(); ++K)
       Pool.async([&, K] {
-        Results[K] = runJob(Commands[K], Tmp[K] + ".out", Tmp[K] + ".rsp");
+        Results[K] = Builder->run(Driver, ArrayRef(Commands[K]).drop_front(),
+                                  Tmp[K] + ".out");
       });
     Pool.wait();
   }
 
   for (size_t K = 0; K != Which.size(); ++K) {
     size_t I = Which[K];
-    const JobResult &R = Results[K];
+    const NativeUnitBuilder::Result &R = Results[K];
     if (R.Started && !R.Ok && Retry && I < Pch.size() && !Pch[I].empty()) {
       // Compiled again without the precompiled header, which reports and
       // records the result.
@@ -670,6 +603,11 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   if (Driver.empty()) {
     Diags.Report(Loc, diag::err_native_source_no_driver);
+    return false;
+  }
+  if (!Builder) {
+    Diags.Report(Loc, diag::err_native_source_run)
+        << Driver << 0 << Sources.front().Name << NoBuilder;
     return false;
   }
   for (const char *D : {"manifest", "obj", "lib", "lock", "tmp", "failed"})
@@ -802,7 +740,7 @@ bool NativeBuildCache::buildPrelude(StringRef Prelude,
                                     ArrayRef<std::string> Opts, Object &Out) {
   llvm::TimeTraceScope Trace("NativePrelude");
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
-  if (Driver.empty())
+  if (Driver.empty() || !Builder)
     return false;
   for (const char *D : {"manifest", "obj", "lock", "tmp", "failed"})
     llvm::sys::fs::create_directories(join(Root, D));
@@ -849,7 +787,8 @@ bool NativeBuildCache::buildPrelude(StringRef Prelude,
     Args.push_back(Header);
     Args.push_back("-o");
     Args.push_back(Tmp + ".pch");
-    JobResult R = runJob(Args, Tmp + ".out", Tmp + ".rsp");
+    NativeUnitBuilder::Result R =
+        Builder->run(Driver, ArrayRef(Args).drop_front(), Tmp + ".out");
     std::vector<std::string> Deps = readDepfile(Tmp + ".d");
     if (R.Ok) {
       recordObject(Key, Deps, Out);
@@ -867,7 +806,7 @@ bool NativeBuildCache::buildPrelude(StringRef Prelude,
 }
 
 void NativeBuildCache::prepare(StringRef Prelude) {
-  if (Preparing.joinable() || Driver.empty())
+  if (Preparing.joinable() || Driver.empty() || !Builder)
     return;
   // Its own cache object: the content hashes it computes are taken over when
   // it is joined.
@@ -890,87 +829,8 @@ void NativeBuildCache::finishPrepare() {
   Preparer.reset();
 }
 
-/// The words of the command lines of `clang -###` output (each word in
-/// double quotes, backslash escapes), one vector per line.
-static std::vector<std::vector<std::string>> parseCommands(StringRef Out) {
-  std::vector<std::vector<std::string>> Lines;
-  for (StringRef Line : llvm::split(Out, '\n')) {
-    Line = Line.trim();
-    if (!Line.starts_with("\""))
-      continue;
-    std::vector<std::string> Words;
-    std::string Cur;
-    bool In = false;
-    for (size_t I = 0; I < Line.size(); ++I) {
-      char C = Line[I];
-      if (!In) {
-        if (C == '"') {
-          In = true;
-          Cur.clear();
-        }
-      } else if (C == '\\' && I + 1 < Line.size()) {
-        Cur += Line[++I];
-      } else if (C == '"') {
-        In = false;
-        Words.push_back(Cur);
-      } else {
-        Cur += C;
-      }
-    }
-    Lines.push_back(std::move(Words));
-  }
-  return Lines;
-}
-
 bool NativeBuildCache::minimalLinks() const {
   return nativeTriple(S).isOSBinFormatELF() && !isWindowsHost();
-}
-
-bool NativeBuildCache::minimalLinkCommand(ArrayRef<std::string> Opts,
-                                          StringRef Object, StringRef Output,
-                                          LinkCommand &Out) {
-  if (MinimalLink) {
-    Out = *MinimalLink;
-    return !Out.Args.empty();
-  }
-  MinimalLink = LinkCommand{{}, 0, 0};
-  std::vector<std::string> Args{Driver};
-  llvm::append_range(Args, Opts);
-  Args.push_back(Object.str());
-  Args.push_back("-o");
-  Args.push_back(Output.str());
-  Args.push_back("-###");
-  std::string Tmp =
-      join(Root, "tmp",
-           "link." + std::to_string(llvm::sys::Process::getProcessId()));
-  JobResult R = runJob(Args, Tmp + ".out", Tmp + ".rsp");
-  if (!R.Ok)
-    return false;
-  // The last command is the link; library directories are not searched.
-  std::vector<std::vector<std::string>> Lines = parseCommands(R.Output);
-  if (Lines.empty())
-    return false;
-  LinkCommand C{{}, 0, 0};
-  bool HaveObject = false, HaveOutput = false;
-  for (const std::string &W : Lines.back()) {
-    if (StringRef(W).starts_with("-L"))
-      continue;
-    if (W == Object && !HaveObject) {
-      C.ObjectsAt = C.Args.size();
-      HaveObject = true;
-      continue;
-    }
-    if (W == Output && !HaveOutput) {
-      C.OutputAt = C.Args.size();
-      HaveOutput = true;
-    }
-    C.Args.push_back(W);
-  }
-  if (!HaveObject || !HaveOutput || C.OutputAt >= C.ObjectsAt)
-    return false;
-  *MinimalLink = C;
-  Out = C;
-  return true;
 }
 
 std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
@@ -980,6 +840,11 @@ std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   if (Driver.empty()) {
     Diags.Report(Loc, diag::err_native_source_no_driver);
+    return "";
+  }
+  if (!Builder) {
+    Diags.Report(Loc, diag::err_native_source_run)
+        << Driver << 1 << "" << NoBuilder;
     return "";
   }
   Minimal &= minimalLinks();
@@ -1023,19 +888,10 @@ std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
     Args.push_back(O.Path);
   Args.push_back("-o");
   Args.push_back(TmpLib);
-  LinkCommand C{{}, 0, 0};
-  if (Minimal && minimalLinkCommand(Opts, Objects[0].Path, TmpLib, C)) {
-    // The linker itself, with these objects and this output.
-    Args = C.Args;
-    Args[C.OutputAt] = TmpLib;
-    std::vector<std::string> Paths;
-    for (const Object &O : Objects)
-      Paths.push_back(O.Path);
-    Args.insert(Args.begin() + C.ObjectsAt, Paths.begin(), Paths.end());
-  }
   if (S.Verbose)
     Diags.Report(Loc, diag::remark_native_source) << 1 << Lib << Linking << "";
-  JobResult R = runJob(Args, Tmp + ".out", Tmp + ".rsp");
+  NativeUnitBuilder::Result R =
+      Builder->run(Driver, ArrayRef(Args).drop_front(), Tmp + ".out");
   bool Ok = true;
   if (!R.Started) {
     Diags.Report(Loc, diag::err_native_source_run)

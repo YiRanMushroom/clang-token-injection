@@ -61,6 +61,7 @@
 namespace clang {
 
 class DiagnosticsEngine;
+class NativeUnitBuilder;
 class PreprocessorOptions;
 
 class NativeBuildCache {
@@ -221,19 +222,10 @@ private:
   std::string recordObject(StringRef SourceKey, ArrayRef<std::string> Deps,
                            Object &Out);
   std::vector<std::string> baseOptions(bool Link) const;
-  /// The linker command of a minimal link (buildLibrary), with the objects
-  /// at ObjectsAt and the output at OutputAt; empty if the driver gave none.
-  struct LinkCommand {
-    std::vector<std::string> Args;
-    size_t ObjectsAt, OutputAt;
-  };
-  std::optional<LinkCommand> MinimalLink;
 public:
   /// Libraries of generated units are linked minimally (buildLibrary).
   bool minimalLinks() const;
 private:
-  bool minimalLinkCommand(ArrayRef<std::string> Opts, StringRef Object,
-                          StringRef Output, LinkCommand &Out);
   /// Compiles the sources \p Which. \p Pch: per source, the precompiled
   /// header it is compiled with (none if empty); a source that does not
   /// compile with one is reported in \p Retry instead (not recorded).
@@ -251,6 +243,9 @@ private:
   void makeAbsolute(SmallVectorImpl<char> &P) const;
   std::string Root;
   std::string Driver;
+  /// Runs the builds (NativeUnitBuilderRegistry); none in a program that
+  /// does not link clangNativeBuild.
+  std::shared_ptr<NativeUnitBuilder> Builder;
   std::string Identity;
   /// The content hashes of files, computed once per compilation ("" for a
   /// file that cannot be read).
