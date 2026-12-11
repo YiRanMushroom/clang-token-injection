@@ -87,7 +87,6 @@ add_clang_library(clangSema
   SemaMetaPredicates.cpp
   SemaMetaStrings.cpp
   SemaMetaSubstitute.cpp
-  SemaMetaVectors.cpp
   SemaMetaTest.cpp
   SemaMetaTokens.cpp
   SemaMetaTypes.cpp

@@ -122,7 +122,6 @@ add_clang_library(clangAST
   Meta/MetaPredicates.cpp
   Meta/MetaStrings.cpp
   Meta/MetaSubstitute.cpp
-  Meta/MetaVectors.cpp
   Meta/MetaTest.cpp
   Meta/MetaTokenReflections.cpp
   Meta/MetaTokens.cpp
