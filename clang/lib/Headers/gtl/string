@@ -14,9 +14,10 @@
 // container code. A string_view of it stays valid also after the string
 // changes (the old text is kept).
 //
-// It converts to std::string_view and std::string; it is a piece of id,
-// str_lit and tokenize (data() and size()); interpolated into a token
-// sequence, \(s), it gives the tokens of its text, as tokenize(s) does.
+// It converts to std::string_view and std::string and is a piece of id,
+// str_lit and tokenize (data() and size()). Like every string it is a value,
+// not tokens (spec 1.3): \(s) is an error; tokenize(s) gives its tokens and
+// str_lit(s) a string literal.
 // gtl::identifier_of(r) is identifier_of(r) as a gtl::string; gtl::cat with a
 // gtl::string argument returns a gtl::string.
 
@@ -179,11 +180,6 @@ public:
     return std::string_view(__p_, __n_);
   }
   consteval operator std::string() const { return std::string(__p_, __n_); }
-#if defined(__cpp_impl_token_injection)
-  consteval operator std::meta::token_sequence() const {
-    return std::meta::tokenize(std::string_view(__p_, __n_));
-  }
-#endif
 
   // Changes: each makes a new text.
   consteval string &append(std::string_view __s) {

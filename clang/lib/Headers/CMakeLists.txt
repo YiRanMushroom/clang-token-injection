@@ -348,6 +348,7 @@ set(gtl_files
   gtl/syntax
   gtl/text
   gtl/tokens
+  gtl/vector
   gtl/wire
 )
 set(gtl_detail_files
@@ -364,6 +365,7 @@ set(gtl_module_files
   gtl.syntax.cppm
   gtl.text.cppm
   gtl.tokens.cppm
+  gtl.vector.cppm
 )
 
 set(files

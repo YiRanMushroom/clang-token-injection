@@ -19,6 +19,7 @@
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Basic/GcppPlan.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/IOSandbox.h"
 #include "clang/Sema/SemaConsumer.h"
 #include "clang/Serialization/ASTWriter.h"
 #include "llvm/Bitstream/BitstreamWriter.h"
@@ -172,14 +173,17 @@ void CXX20ModulesGenerator::HandleTranslationUnit(ASTContext &Ctx) {
   llvm::sys::path::append(
       Copy, gcpp::nativeModuleFileName(getEmittingModule(Ctx)->Name +
                                        gcpp::nameSuffix(true, true).str()));
+  // Written to a temporary file, then renamed: other compiles read the
+  // directory while this one writes.
+  // A compiler output, like the module files the module cache writes.
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   llvm::sys::fs::create_directories(Dir);
-  llvm::raw_fd_ostream CopyOS(Copy, EC);
-  if (EC) {
+  if (llvm::Error E = llvm::writeToOutput(Copy, [&](llvm::raw_ostream &CopyOS) {
+        CopyOS << getBufferPtr()->Data;
+        return llvm::Error::success();
+      }))
     getDiagnostics().Report(diag::err_fe_unable_to_open_output)
-        << Copy << EC.message() << "\n";
-    return;
-  }
-  CopyOS << getBufferPtr()->Data;
+        << Copy << llvm::toString(std::move(E)) << "\n";
 }
 
 void CXX20ModulesGenerator::anchor() {}

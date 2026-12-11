@@ -13,6 +13,9 @@
 // RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify -DV=1 main.cpp
 // RUN: ls %t/cache/lib | count 2
+// The headers every generated unit includes first are precompiled once, for
+// both units.
+// RUN: ls %t/cache/obj/*.pch | count 1
 // The same compilation again: everything comes from the cache.
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
@@ -28,6 +31,8 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify -DV=2 main.cpp
+// The precompiled header does not depend on the module: the same one is used.
+// RUN: ls %t/cache/obj/*.pch | count 1
 
 //--- m.cppm
 module;

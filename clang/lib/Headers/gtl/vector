@@ -1,0 +1,288 @@
+//===--- gtl/vector - a vector of reflections the compiler keeps -*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+// gtl/vector (recon/spec/behavior.md 17.6): gtl::vector<T> is std::vector<T>
+// for every T except std::meta::info. gtl::vector<std::meta::info> has
+// std::vector's interface for constant evaluation over an array the compiler
+// made (never changed) and a length: every operation that makes a vector is
+// one builtin step (clang/include/clang/Basic/BuiltinsMetaVectors.td), not
+// interpreted container code; reading an element is a plain load.
+// gtl::members_of, bases_of, static_data_members_of,
+// nonstatic_data_members_of, enumerators_of, parameters_of,
+// template_arguments_of and annotations_of return it, filled by the compiler.
+
+#ifndef GTL_VECTOR
+#define GTL_VECTOR
+
+#include <cstddef>
+#include <initializer_list>
+#include <iterator>
+#include <meta>
+#include <ranges>
+#include <type_traits>
+#include <vector>
+
+namespace gtl {
+
+namespace __vec {
+template <class _Tp> struct __select {
+  using type = std::vector<_Tp>;
+};
+
+[[noreturn]] consteval void __error(const char *__what) {
+  std::size_t __n = 0;
+  while (__what[__n])
+    ++__n;
+  (void)__builtin_meta_library_error(__what, __n);
+  __builtin_unreachable();
+}
+
+/// gtl::vector<std::meta::info>.
+class __info_vector {
+  using info = std::meta::info;
+
+  const info *__p_ = nullptr;
+  std::size_t __n_ = 0;
+
+  struct __tag {};
+  consteval __info_vector(__tag, const info *__p, std::size_t __n)
+      : __p_(__p), __n_(__n) {}
+  static consteval __info_vector __adopt(const info *__p) {
+    return __info_vector(__tag(), __p, __builtin_meta_vector_size(__p));
+  }
+
+  consteval __info_vector __splice(std::size_t __pos, std::size_t __count,
+                                   const info *__b, std::size_t __bn) const {
+    if (__pos > __n_)
+      __error("gtl::vector: position out of range");
+    if (__count > __n_ - __pos)
+      __count = __n_ - __pos;
+    return __info_vector(
+        __tag(),
+        __builtin_meta_vector_op(0, __p_, __n_, __b, __bn, __pos, __count),
+        __n_ - __count + __bn);
+  }
+  static consteval __info_vector __fill(std::size_t __n, info __v) {
+    return __info_vector(
+        __tag(), __builtin_meta_vector_op(2, nullptr, 0, &__v, 1, 0, __n),
+        __n);
+  }
+
+  friend consteval __info_vector __gather(info, unsigned, info, info);
+
+public:
+  using value_type = info;
+  using size_type = std::size_t;
+  using difference_type = std::ptrdiff_t;
+  using const_iterator = const info *;
+  using iterator = const info *;
+  using const_reference = info;
+
+  /// What the non-const operator[] gives: it reads as the element and
+  /// assigns by replacing it.
+  class reference {
+    __info_vector *__v_;
+    size_type __i_;
+
+  public:
+    consteval reference(__info_vector *__v, size_type __i)
+        : __v_(__v), __i_(__i) {}
+    consteval operator info() const { return __v_->__p_[__i_]; }
+    consteval reference &operator=(info __r) {
+      *__v_ = __v_->__splice(__i_, 1, &__r, 1);
+      return *this;
+    }
+    consteval reference &operator=(const reference &__o) {
+      return *this = info(__o);
+    }
+  };
+
+  consteval __info_vector() = default;
+  consteval __info_vector(const __info_vector &) = default;
+  consteval __info_vector(__info_vector &&) = default;
+  consteval __info_vector &operator=(const __info_vector &) = default;
+  consteval __info_vector &operator=(__info_vector &&) = default;
+
+  consteval __info_vector(std::initializer_list<info> __l)
+      : __info_vector(__info_vector().__splice(0, 0, __l.begin(), __l.size())) {}
+  consteval __info_vector(const std::vector<info> &__v)
+      : __info_vector(__info_vector().__splice(0, 0, __v.data(), __v.size())) {}
+  consteval explicit __info_vector(size_type __n, info __v = info())
+      : __info_vector(__fill(__n, __v)) {}
+  template <std::ranges::input_range _Rg>
+    requires std::convertible_to<std::ranges::range_reference_t<_Rg>, info> &&
+             (!std::is_same_v<std::remove_cvref_t<_Rg>, std::vector<info>>) &&
+             (!std::is_same_v<std::remove_cvref_t<_Rg>, __info_vector>)
+  consteval explicit __info_vector(_Rg &&__r) {
+    std::vector<info> __t;
+    for (auto &&__e : __r)
+      __t.push_back(__e);
+    *this = __info_vector(__t);
+  }
+
+  consteval operator std::vector<info>() const {
+    return std::vector<info>(__p_, __p_ + __n_);
+  }
+
+  // Size. The readers are constexpr: libstdc++ calls begin(), end(), size()
+  // and data() from functions that are neither constexpr nor consteval
+  // (std::ranges, for return type deduction).
+  constexpr size_type size() const { return __n_; }
+  constexpr bool empty() const { return __n_ == 0; }
+  constexpr size_type capacity() const { return __n_; }
+  constexpr size_type max_size() const { return size_type(-1) / sizeof(info); }
+  consteval void reserve(size_type) {}
+  consteval void shrink_to_fit() {}
+
+  // Elements.
+  constexpr const info *data() const { return __p_; }
+  constexpr info operator[](size_type __i) const { return __p_[__i]; }
+  consteval reference operator[](size_type __i) { return reference(this, __i); }
+  consteval info at(size_type __i) const {
+    if (__i >= __n_)
+      __error("gtl::vector::at: position out of range");
+    return __p_[__i];
+  }
+  constexpr info front() const { return __p_[0]; }
+  constexpr info back() const { return __p_[__n_ - 1]; }
+  constexpr const info *begin() const { return __p_; }
+  constexpr const info *end() const { return __p_ + __n_; }
+  constexpr const info *cbegin() const { return __p_; }
+  constexpr const info *cend() const { return __p_ + __n_; }
+
+  // Changes: each makes a new vector.
+  consteval void push_back(info __r) { *this = __splice(__n_, 0, &__r, 1); }
+  template <class... _Args> consteval info emplace_back(_Args &&...__args) {
+    info __r(static_cast<_Args &&>(__args)...);
+    push_back(__r);
+    return __r;
+  }
+  consteval void pop_back() {
+    if (__n_ == 0)
+      __error("gtl::vector::pop_back: empty vector");
+    *this = __splice(__n_ - 1, 1, nullptr, 0);
+  }
+  consteval const info *insert(const info *__pos, info __r) {
+    size_type __i = size_type(__pos - __p_);
+    *this = __splice(__i, 0, &__r, 1);
+    return __p_ + __i;
+  }
+  consteval const info *insert(const info *__pos, size_type __n, info __r) {
+    size_type __i = size_type(__pos - __p_);
+    __info_vector __f = __fill(__n, __r);
+    *this = __splice(__i, 0, __f.__p_, __f.__n_);
+    return __p_ + __i;
+  }
+  consteval const info *insert(const info *__pos,
+                               std::initializer_list<info> __l) {
+    size_type __i = size_type(__pos - __p_);
+    *this = __splice(__i, 0, __l.begin(), __l.size());
+    return __p_ + __i;
+  }
+  template <std::input_iterator _It>
+  consteval const info *insert(const info *__pos, _It __first, _It __last) {
+    size_type __i = size_type(__pos - __p_);
+    std::vector<info> __t(__first, __last);
+    *this = __splice(__i, 0, __t.data(), __t.size());
+    return __p_ + __i;
+  }
+  consteval const info *erase(const info *__pos) {
+    size_type __i = size_type(__pos - __p_);
+    *this = __splice(__i, 1, nullptr, 0);
+    return __p_ + __i;
+  }
+  consteval const info *erase(const info *__first, const info *__last) {
+    size_type __i = size_type(__first - __p_);
+    *this = __splice(__i, size_type(__last - __first), nullptr, 0);
+    return __p_ + __i;
+  }
+  consteval void clear() { *this = __info_vector(); }
+  consteval void resize(size_type __n, info __v = info()) {
+    if (__n <= __n_)
+      *this = __splice(__n, __n_ - __n, nullptr, 0);
+    else {
+      __info_vector __f = __fill(__n - __n_, __v);
+      *this = __splice(__n_, 0, __f.__p_, __f.__n_);
+    }
+  }
+  consteval void swap(__info_vector &__o) {
+    __info_vector __t = *this;
+    *this = __o;
+    __o = __t;
+  }
+
+  friend consteval bool operator==(const __info_vector &__a,
+                                   const __info_vector &__b) {
+    if (__a.__n_ != __b.__n_)
+      return false;
+    if (__a.__p_ == __b.__p_)
+      return true; // The same array (the compiler shares equal ones).
+    for (size_type __i = 0; __i != __a.__n_; ++__i)
+      if (__a.__p_[__i] != __b.__p_[__i])
+        return false;
+    return true;
+  }
+  friend consteval bool operator==(const __info_vector &__a,
+                                   const std::vector<info> &__b) {
+    if (__a.__n_ != __b.size())
+      return false;
+    for (size_type __i = 0; __i != __a.__n_; ++__i)
+      if (__a.__p_[__i] != __b[__i])
+        return false;
+    return true;
+  }
+};
+
+consteval __info_vector __gather(std::meta::info __r, unsigned __q,
+                                 std::meta::info __scope,
+                                 std::meta::info __designating) {
+  return __info_vector::__adopt(
+      __builtin_meta_vector_gather(__r, __q, __scope, __designating));
+}
+} // namespace __vec
+
+template <> struct __vec::__select<std::meta::info> {
+  using type = __vec::__info_vector;
+};
+
+template <class _Tp> using vector = typename __vec::__select<_Tp>::type;
+
+// The std::meta queries that return vector<info>, as gtl::vector<info>
+// (query numbers: clang::meta::MemberQuery).
+consteval vector<std::meta::info> members_of(std::meta::info __r,
+                                             std::meta::access_context __c) {
+  return __vec::__gather(__r, 0, __c.scope(), __c.designating_class());
+}
+consteval vector<std::meta::info> bases_of(std::meta::info __r,
+                                           std::meta::access_context __c) {
+  return __vec::__gather(__r, 1, __c.scope(), __c.designating_class());
+}
+consteval vector<std::meta::info>
+static_data_members_of(std::meta::info __r, std::meta::access_context __c) {
+  return __vec::__gather(__r, 2, __c.scope(), __c.designating_class());
+}
+consteval vector<std::meta::info>
+nonstatic_data_members_of(std::meta::info __r, std::meta::access_context __c) {
+  return __vec::__gather(__r, 3, __c.scope(), __c.designating_class());
+}
+consteval vector<std::meta::info> enumerators_of(std::meta::info __r) {
+  return __vec::__gather(__r, 5, {}, {});
+}
+consteval vector<std::meta::info> template_arguments_of(std::meta::info __r) {
+  return __vec::__gather(__r, 6, {}, {});
+}
+consteval vector<std::meta::info> parameters_of(std::meta::info __r) {
+  return __vec::__gather(__r, 7, {}, {});
+}
+consteval vector<std::meta::info> annotations_of(std::meta::info __r) {
+  return __vec::__gather(__r, 8, {}, {});
+}
+
+} // namespace gtl
+
+#endif // GTL_VECTOR

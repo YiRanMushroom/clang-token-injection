@@ -59,6 +59,7 @@
 // CHECK-NEXT:       "requires": [],
 // CHECK-NEXT:       "command": [{{.*}}"-fnative-machine", {{.*}}"-c", "[[PREFIX]]/util.cppm", "-o", "[[PREFIX]]/util.fn.o", "-fmodule-output=[[PREFIX]]/util.fn.pcm", "-MD", "-MF", "[[PREFIX]]/util.fn.o.d"],
 // CHECK-NEXT:       "inputs": ["[[PREFIX]]/util.cppm"],
+// CHECK-NEXT:       "order": [],
 // CHECK-NEXT:       "outputs": ["[[PREFIX]]/util.fn.o", "[[PREFIX]]/util.fn.pcm"],
 // CHECK-NEXT:       "depfile": "[[PREFIX]]/util.fn.o.d"
 // CHECK-NEXT:     },
@@ -80,6 +81,7 @@
 // CHECK-NEXT:       "requires": ["util@for-native"],
 // CHECK-NEXT:       "command": [{{.*}}"-fmodule-version=native", "-fnative-machine", {{.*}}"-o", "[[PREFIX]]/cfg.n.o", "-fmodule-output=[[PREFIX]]/cfg.n.pcm", "-fnative-module-dir=[[PREFIX]]/g/native-modules", "-fmodule-file=util@for-native=[[PREFIX]]/util.fn.pcm", "-MD", "-MF", "[[PREFIX]]/cfg.n.o.d"],
 // CHECK-NEXT:       "inputs": ["[[PREFIX]]/cfg.cppm", "[[PREFIX]]/util.fn.pcm"],
+// CHECK-NEXT:       "order": [],
 // CHECK-NEXT:       "outputs": ["[[PREFIX]]/cfg.n.o", "[[PREFIX]]/cfg.n.pcm"],
 // CHECK-NEXT:       "depfile": "[[PREFIX]]/cfg.n.o.d"
 // CHECK-NEXT:     },

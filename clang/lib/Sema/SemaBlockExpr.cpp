@@ -20,19 +20,31 @@
 //    variable around it): the type is that of ?: by construction;
 //  - an if without an else whose then-branch has a value of a type T with
 //    operator return void (16c) is c ? then : T::operator return void();
+//  - if constexpr is the branch not discarded; if consteval is
+//    f ? then : else, f a flag that an if consteval statement sets, so the
+//    branch is chosen as that statement chooses it;
 //  - a switch in which a case group ends with a value is a
 //    chain of ?: on the value of the condition, held in a variable. Each arm
 //    is a run of groups: those that fall through, up to one that ends with a
 //    value (or the last group, which ends with a jump). A run of several
-//    groups is one statement expression that goes to the group entered, so
-//    declarations and jumps over them work as in the switch. Without a
-//    default, the value when no label matches is T::operator return void()
-//    if the arms' type T has it (16c); else every enumerator must have a
-//    label, and that value is undefined.
+//    groups is one statement expression that goes to the group entered.
+//    Declarations of the groups that need no initialization go ahead of the
+//    runs, as they are in the scope of the whole switch; entering past one
+//    that is initialized is the switch's error. Without a default, the
+//    value when no label matches is T::operator return void() if the arms'
+//    type T has it (16c); else every enumerator must have a label, and that
+//    value is undefined.
 //
 // A return, break or continue tail is a void statement expression that ends
 // with it; ?: takes it as a throw operand (clang/AST/BlockExprValue.h).
 // Tails that give no value are reported by the parser (';' is missing).
+//
+// In a dependent context the value is not built: the if or switch stays as
+// written, its tails marked in the AST (CompoundStmt::endsWithTail,
+// SwitchCase::isAfterTail), the block expression of dependent type. Each
+// instantiation transforms the tails as values and builds the value from
+// its own statements (TreeTransform::TransformStmtExpr), so a discarded
+// branch is not instantiated and the types are known.
 //
 //===----------------------------------------------------------------------===//
 
@@ -52,11 +64,15 @@ namespace {
 
 class BlockValue {
 public:
-  BlockValue(Sema &S, Scope *Sc, llvm::SmallPtrSetImpl<Stmt *> &Tails)
-      : S(S), Sc(Sc), Tails(Tails) {}
+  BlockValue(Sema &S, Scope *Sc, unsigned Depth,
+             llvm::SmallPtrSetImpl<Stmt *> &Tails)
+      : S(S), Sc(Sc), Depth(Depth), Tails(Tails) {}
 
   /// Whether \p St, written last in a block, gives it a value.
   bool has(Stmt *St);
+  /// \p St gives a value (has(St)), built at instantiation: marks the tails
+  /// it is made of in the AST and removes them from Tails.
+  void mark(Stmt *St);
   /// The value of \p St (has(St)): null after an error. TailOut tells
   /// whether it is a tail as written (a full expression already).
   Expr *build(Stmt *St, bool &IsTail);
@@ -96,9 +112,13 @@ private:
   /// The type of the ?: of the arms that are not jumps; null if none.
   QualType armsType(ArrayRef<std::pair<Expr *, Expr *>> Arms,
                     SourceLocation Loc, bool &Invalid);
+  /// Whether the evaluation is constant, as if consteval decides it:
+  /// ({ bool f = false; if consteval { f = true; } f }). Null after an error.
+  Expr *constevalFlag(SourceLocation Loc);
 
   Sema &S;
   Scope *Sc;
+  unsigned Depth; // of the statement expressions made
   llvm::SmallPtrSetImpl<Stmt *> &Tails;
 };
 
@@ -111,11 +131,15 @@ bool BlockValue::has(Stmt *St) {
     return true;
   if (auto *C = dyn_cast<CompoundStmt>(St))
     return !C->body_empty() && has(C->body_back());
-  if (auto *If = dyn_cast<IfStmt>(St))
+  if (auto *If = dyn_cast<IfStmt>(St)) {
+    // if constexpr: the branch kept (at an instantiation the other is an
+    // empty block); none (false, no else): void, no value (user ruling).
+    if (std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context))
+      return *Taken && has(*Taken);
     // Without an else, the missing value is operator return void's (or an
     // error, given when the then-branch's type is known).
-    return !If->isConsteval() && has(If->getThen()) &&
-           (!If->getElse() || has(If->getElse()));
+    return has(If->getThen()) && (!If->getElse() || has(If->getElse()));
+  }
   if (auto *Sw = dyn_cast<SwitchStmt>(St)) {
     SmallVector<Group, 4> G;
     if (groups(Sw, G) != Split::OK)
@@ -129,6 +153,46 @@ bool BlockValue::has(Stmt *St) {
     return Any && endsSwitch(G.back());
   }
   return false;
+}
+
+void BlockValue::mark(Stmt *St) {
+  // A tail: its block or label is marked by the caller.
+  if (Tails.erase(St))
+    return;
+  if (auto *C = dyn_cast<CompoundStmt>(St)) {
+    Stmt *Last = C->body_back();
+    C->setEndsWithTail(Tails.count(Last));
+    mark(Last);
+    return;
+  }
+  if (auto *If = dyn_cast<IfStmt>(St)) {
+    std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context);
+    Stmt *Kept = Taken ? *Taken : nullptr;
+    for (Stmt *B : {If->getThen(), If->getElse()}) {
+      if (!B)
+        continue;
+      if (Kept && B != Kept)
+        consume(B); // discarded, as build() does
+      else if (has(B))
+        mark(B);
+    }
+    return;
+  }
+  auto *Sw = cast<SwitchStmt>(St);
+  SmallVector<Group, 4> G;
+  groups(Sw, G);
+  for (unsigned I = 0; I != G.size(); ++I) {
+    Stmt *Last = G[I].Stmts.back();
+    if (!has(Last))
+      continue;
+    if (Tails.count(Last)) {
+      if (I + 1 != G.size())
+        G[I + 1].Labels.front()->setAfterTail();
+      else
+        cast<CompoundStmt>(Sw->getBody())->setEndsWithTail();
+    }
+    mark(Last);
+  }
 }
 
 /// A statement that leaves without a value: return, continue, a throw.
@@ -204,20 +268,6 @@ static bool isVacuousInit(VarDecl *V) {
   return false;
 }
 
-/// A use in \p St of a variable in \p Vars.
-static const DeclRefExpr *findUse(Stmt *St,
-                                  const llvm::SmallPtrSetImpl<VarDecl *> &Vars) {
-  if (!St)
-    return nullptr;
-  if (auto *DRE = dyn_cast<DeclRefExpr>(St))
-    if (auto *VD = dyn_cast<VarDecl>(DRE->getDecl()); VD && Vars.count(VD))
-      return DRE;
-  for (Stmt *Child : St->children())
-    if (const DeclRefExpr *U = findUse(Child, Vars))
-      return U;
-  return nullptr;
-}
-
 /// Whether \p St contains a case label of the switch it is in, or a break
 /// that leaves it (not those of nested switches and loops, or of other
 /// functions).
@@ -290,7 +340,7 @@ Expr *BlockValue::wrap(ArrayRef<Stmt *> Before, Expr *Value, SourceLocation L,
   S.ActOnStartStmtExpr();
   CompoundStmt *C =
       CompoundStmt::Create(S.Context, B, FPOptionsOverride(), L, R);
-  ExprResult E = S.ActOnStmtExpr(Sc, L, C, R, /*HasResult=*/Value != nullptr);
+  ExprResult E = S.BuildStmtExpr(L, C, R, Depth, /*HasResult=*/Value != nullptr);
   return E.isUsable() ? E.get() : nullptr;
 }
 
@@ -337,14 +387,7 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
     Expr *V;
     bool Unused;
     std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context);
-    if (Taken && !*Taken) {
-      // if constexpr, false, without an else: the then-branch gives the
-      // type.
-      Expr *T = build(If->getThen(), Unused);
-      V = T ? missingPart(T->getType(), If->getIfLoc(), nullptr, {}) : nullptr;
-      if (!V)
-        return nullptr;
-    } else if (Taken) {
+    if (Taken) {
       // if constexpr: the branch taken; the other is discarded.
       if (Stmt *Other = *Taken == If->getThen() ? If->getElse() : If->getThen())
         consume(Other);
@@ -366,8 +409,18 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
                     : missingPart(T->getType(), If->getIfLoc(), nullptr, {});
       if (!E)
         return nullptr;
+      Expr *Cond = If->getCond();
+      if (If->isConsteval()) {
+        // if consteval: the then-branch in a constant evaluation; if
+        // !consteval: the else-branch.
+        Cond = constevalFlag(If->getIfLoc());
+        if (!Cond)
+          return nullptr;
+        if (If->isNegatedConsteval())
+          std::swap(T, E);
+      }
       ExprResult R = S.ActOnConditionalOp(If->getIfLoc(), If->getElseLoc(),
-                                          If->getCond(), T, E);
+                                          Cond, T, E);
       if (R.isInvalid())
         return nullptr;
       V = R.get();
@@ -410,25 +463,51 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
       Runs.push_back({B, I + 1});
       B = I + 1;
     }
-  // A run is entered at its group, not from the run before it: a variable
-  // declared in an earlier run is not there.
-  llvm::SmallPtrSet<VarDecl *, 4> Earlier;
-  for (auto [B, E] : Runs) {
-    for (unsigned I = B; I != E && !Earlier.empty(); ++I)
-      for (Stmt *X : G[I].Stmts)
-        if (const DeclRefExpr *U = findUse(X, Earlier)) {
-          S.Diag(U->getLocation(), diag::err_ti_value_switch_later_use)
-              << U->getDecl();
+  // The declarations of the groups are in the scope of the whole switch, so
+  // later groups and runs may use them. Those that need no initialization
+  // go ahead of the runs; one that is initialized (or variably modified)
+  // and followed by a label is the switch's error, entering past it. Static
+  // and thread-local variables stay where they are written.
+  SmallVector<Stmt *, 4> Hoisted;
+  llvm::SmallPtrSet<Stmt *, 4> IsHoisted;
+  for (unsigned I = 0; I != G.size(); ++I)
+    for (Stmt *X : G[I].Stmts) {
+      auto *D = dyn_cast<DeclStmt>(X);
+      if (!D)
+        continue;
+      bool Hoist = true;
+      for (Decl *Dc : D->decls()) {
+        auto *V = dyn_cast<VarDecl>(Dc);
+        if (!V)
+          continue;
+        if (!V->hasLocalStorage()) {
+          Hoist = false;
+          continue;
+        }
+        bool VM = V->getType()->isVariablyModifiedType();
+        if (!VM && (!V->hasInit() || isVacuousInit(V)))
+          continue;
+        Hoist = false;
+        if (I + 1 != G.size()) {
+          // The next group's label enters past it.
+          S.Diag(G[I + 1].Labels.front()->getBeginLoc(),
+                 diag::err_switch_into_protected_scope);
+          S.Diag(V->getLocation(), VM ? diag::note_protected_by_vla
+                                      : diag::note_protected_by_variable_init);
           consume(Sw);
           return nullptr;
         }
-    for (unsigned I = B; I != E; ++I)
-      for (Stmt *X : G[I].Stmts)
-        if (auto *D = dyn_cast<DeclStmt>(X))
-          for (Decl *Dc : D->decls())
-            if (auto *V = dyn_cast<VarDecl>(Dc))
-              Earlier.insert(V);
-  }
+      }
+      if (Hoist) {
+        Hoisted.push_back(D);
+        IsHoisted.insert(D);
+      }
+    }
+  // The statements of group I that stay in its run.
+  auto Kept = [&](unsigned I) {
+    return llvm::make_filter_range(
+        G[I].Stmts, [&](Stmt *X) { return !IsHoisted.count(X); });
+  };
 
   Expr *Default = nullptr;
   SmallVector<std::pair<Expr *, Expr *>, 4> Arms; // (test, value)
@@ -444,8 +523,8 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
     if (E - B > 1) {
       // int entry = test(B) ? 0 : test(B+1) ? 1 : ... : Entry - B;
       // the statements of group B+k are run when entry <= k. Declarations
-      // are not guarded, so later groups see them; entering past one that
-      // is initialized is the switch's error.
+      // left in it (static variables) are not guarded, so later groups see
+      // them.
       QualType IntTy = Ctx.IntTy;
       auto Lit = [&](unsigned N) -> Expr * {
         return IntegerLiteral::Create(
@@ -472,19 +551,8 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
         return nullptr;
       Body.push_back(new (Ctx) DeclStmt(DeclGroupRef(EV), Loc, Loc));
       for (unsigned I = B; I + 1 < E; ++I)
-        for (Stmt *X : G[I].Stmts) {
-          if (auto *D = dyn_cast<DeclStmt>(X)) {
-            for (Decl *Dc : D->decls())
-              if (auto *V = dyn_cast<VarDecl>(Dc);
-                  V && V->hasLocalStorage() && V->hasInit() &&
-                  !isVacuousInit(V)) {
-                // The next group's label enters past it.
-                S.Diag(G[I + 1].Labels.front()->getBeginLoc(),
-                       diag::err_switch_into_protected_scope);
-                S.Diag(V->getLocation(), diag::note_protected_by_variable_init);
-                consume(Sw);
-                return nullptr;
-              }
+        for (Stmt *X : Kept(I)) {
+          if (isa<DeclStmt>(X)) {
             Body.push_back(X);
             continue;
           }
@@ -500,9 +568,9 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
           Body.push_back(IfStmt::Create(Ctx, XL, IfStatementKind::Ordinary,
                                         nullptr, nullptr, F.get(), XL, XL, X));
         }
-      Body.append(G[E - 1].Stmts.begin(), G[E - 1].Stmts.end());
+      llvm::append_range(Body, Kept(E - 1));
     } else {
-      Body.append(G[B].Stmts.begin(), G[B].Stmts.end());
+      llvm::append_range(Body, Kept(B));
     }
     SourceLocation L = G[B].Labels.front()->getBeginLoc(),
                    RL = G[E - 1].Stmts.back()->getEndLoc();
@@ -550,12 +618,13 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
   ExprResult F = S.ActOnFinishFullExpr(V, false);
   if (F.isInvalid())
     return nullptr;
-  SmallVector<Stmt *, 3> Before;
+  SmallVector<Stmt *, 8> Before;
   if (Sw->getInit())
     Before.push_back(Sw->getInit());
   if (DeclStmt *CV = Sw->getConditionVariableDeclStmt())
     Before.push_back(CV);
   Before.push_back(DS);
+  llvm::append_range(Before, Hoisted);
   return wrap(Before, F.get(), Sw->getBeginLoc(), Sw->getEndLoc());
 }
 
@@ -592,18 +661,6 @@ Expr *BlockValue::groupTest(Group &Gr, llvm::function_ref<Expr *()> Ref) {
 
 Expr *BlockValue::missingPart(QualType T, SourceLocation Loc, SwitchStmt *Sw,
                               ArrayRef<Group> G) {
-  if (!T.isNull() && T->isDependentType() && !T->isReferenceType()) {
-    // T::operator return void(), looked up when T is known.
-    ASTContext &Ctx = S.Context;
-    CXXScopeSpec SS;
-    SS.Make(Ctx, Ctx.getTrivialTypeSourceInfo(T, Loc)->getTypeLoc(), Loc);
-    DeclarationNameInfo Name(
-        Ctx.DeclarationNames.getCXXOperatorName(OO_ReturnVoid), Loc);
-    Expr *Callee = DependentScopeDeclRefExpr::Create(
-        Ctx, SS.getWithLocInContext(Ctx), SourceLocation(), Name, nullptr);
-    ExprResult C = S.BuildCallExpr(nullptr, Callee, Loc, {}, Loc);
-    return C.isUsable() ? C.get() : nullptr;
-  }
   ExprResult R = S.TokenInjection().buildReturnVoidCall(T, Loc);
   if (R.isInvalid())
     return nullptr;
@@ -664,8 +721,14 @@ bool BlockValue::diagnose(Stmt *St) {
     return !C->body_empty() && diagnose(C->body_back());
   }
   if (auto *If = dyn_cast<IfStmt>(St)) {
-    if (If->isConsteval())
+    if (std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context)) {
+      if (*Taken)
+        return diagnose(*Taken);
+      // False without an else: void; the discarded branch's tails are not
+      // missing a ';'.
+      consume(If->getThen());
       return false;
+    }
     bool T = has(If->getThen());
     if (!If->getElse())
       return false; // has(If) unless the then-branch has no value
@@ -700,26 +763,76 @@ bool BlockValue::diagnose(Stmt *St) {
   return true;
 }
 
-StmtResult SemaTokenInjection::BuildBlockExprValue(
-    Scope *Sc, CompoundStmt *Body, llvm::SmallPtrSetImpl<Stmt *> &Tails,
-    bool &HasResult) {
+Expr *BlockValue::constevalFlag(SourceLocation Loc) {
+  ASTContext &Ctx = S.Context;
+  QualType B = Ctx.BoolTy;
+  VarDecl *VD = VarDecl::Create(Ctx, S.CurContext, Loc, Loc, nullptr, B,
+                                Ctx.getTrivialTypeSourceInfo(B, Loc), SC_None);
+  VD->setImplicit();
+  S.AddInitializerToDecl(VD, S.ActOnCXXBoolLiteral(Loc, tok::kw_false).get(),
+                         /*DirectInit=*/false);
+  if (VD->isInvalidDecl())
+    return nullptr;
+  auto Ref = [&]() -> Expr * {
+    return S.BuildDeclRefExpr(VD, B, VK_LValue, Loc);
+  };
+  ExprResult Set = S.BuildBinOp(Sc, Loc, BO_Assign, Ref(),
+                                S.ActOnCXXBoolLiteral(Loc, tok::kw_true).get());
+  if (Set.isUsable())
+    Set = S.ActOnFinishFullExpr(Set.get(), /*DiscardedValue=*/true);
+  ExprResult Value = S.ActOnStmtExprResult(Ref());
+  if (Value.isUsable())
+    Value = S.ActOnFinishFullExpr(Value.get(), /*DiscardedValue=*/false);
+  if (!Set.isUsable() || !Value.isUsable())
+    return nullptr;
+  Stmt *Then = CompoundStmt::Create(Ctx, Set.get(), FPOptionsOverride(), Loc,
+                                    Loc);
+  Stmt *If =
+      IfStmt::Create(Ctx, Loc, IfStatementKind::ConstevalNonNegated, nullptr,
+                     nullptr, nullptr, Loc, Loc, Then);
+  Stmt *Before[] = {new (Ctx) DeclStmt(DeclGroupRef(VD), Loc, Loc), If};
+  return wrap(Before, Value.get(), Loc, Loc);
+}
+
+ExprResult SemaTokenInjection::BuildBlockExpr(
+    Scope *Sc, unsigned TemplateDepth, SourceLocation LParenLoc,
+    CompoundStmt *Body, SourceLocation RParenLoc,
+    llvm::SmallPtrSetImpl<Stmt *> &Tails, bool HasResult) {
+  Sema &S = SemaRef;
+  auto Plain = [&](CompoundStmt *C, bool HasValue) {
+    return S.BuildStmtExpr(LParenLoc, C, RParenLoc, TemplateDepth, HasValue);
+  };
   if (Body->body_empty() || Tails.empty())
-    return Body;
-  BlockValue V(SemaRef, Sc, Tails);
+    return Plain(Body, HasResult);
+  BlockValue V(S, Sc, TemplateDepth, Tails);
   Stmt *Last = Body->body_back();
   if (!V.has(Last)) {
     // An if or switch missing a part: no value, and no error about it.
-    if (V.diagnose(Last))
-      return StmtError();
-    return Body;
+    if (V.diagnose(Last)) {
+      S.ActOnStmtExprError();
+      return ExprError();
+    }
+    return Plain(Body, HasResult);
+  }
+  if (S.CurContext->isDependentContext()) {
+    // Built by each instantiation (TreeTransform::TransformStmtExpr).
+    V.mark(Body);
+    if (S.hasAnyUnrecoverableErrorsInThisFunction())
+      S.DiscardCleanupsInEvaluationContext();
+    S.PopExpressionEvaluationContext();
+    ASTContext &Ctx = getASTContext();
+    return new (Ctx)
+        StmtExpr(Body, Ctx.DependentTy, LParenLoc, RParenLoc, TemplateDepth);
   }
   SmallVector<Stmt *, 8> B;
-  if (!V.lastWithValue(Body->body(), B))
-    return StmtError();
-  HasResult = true;
-  return CompoundStmt::Create(getASTContext(), B,
-                              Body->hasStoredFPFeatures()
-                                  ? Body->getStoredFPFeatures()
-                                  : FPOptionsOverride(),
-                              Body->getLBracLoc(), Body->getRBracLoc());
+  if (!V.lastWithValue(Body->body(), B)) {
+    S.ActOnStmtExprError();
+    return ExprError();
+  }
+  return Plain(CompoundStmt::Create(getASTContext(), B,
+                                    Body->hasStoredFPFeatures()
+                                        ? Body->getStoredFPFeatures()
+                                        : FPOptionsOverride(),
+                                    Body->getLBracLoc(), Body->getRBracLoc()),
+               /*HasValue=*/true);
 }

@@ -17,6 +17,7 @@
 #include "TypeLocBuilder.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclObjC.h"
+#include "clang/AST/BlockExprValue.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
@@ -49,6 +50,7 @@
 #include "clang/Sema/SemaPseudoObject.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaSYCL.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/ScopeExit.h"
@@ -173,6 +175,14 @@ protected:
     unsigned Begin;
   };
   SmallVector<InjectedLocalsBlock, 0> InjectedLocalsBlocks;
+
+  /// Spec 16a: the tails of the block expressions being transformed whose
+  /// values are built here (collectBlockTails), innermost last: Old, those
+  /// not transformed yet; New, what they became.
+  struct BlockExprTails {
+    llvm::SmallPtrSet<Stmt *, 8> Old, New;
+  };
+  SmallVector<BlockExprTails *, 2> BlockTails;
 
 public:
   /// Initializes a new tree transformer.
@@ -4493,6 +4503,15 @@ template <typename Derived>
 StmtResult TreeTransform<Derived>::TransformStmt(Stmt *S, StmtDiscardKind SDK) {
   if (!S)
     return S;
+
+  // Spec 16a: a tail of a block expression is transformed as a value.
+  if (!BlockTails.empty() && BlockTails.back()->Old.erase(S)) {
+    StmtResult R = getDerived().TransformStmt(
+        S, isa<Expr>(S) ? StmtDiscardKind::StmtExprResult : SDK);
+    if (R.isUsable())
+      BlockTails.back()->New.insert(R.get());
+    return R;
+  }
 
   switch (S->getStmtClass()) {
   case Stmt::NoStmtClass: break;
@@ -15352,9 +15371,19 @@ TreeTransform<Derived>::TransformAddrLabelExpr(AddrLabelExpr *E) {
 template<typename Derived>
 ExprResult
 TreeTransform<Derived>::TransformStmtExpr(StmtExpr *E) {
+  // Spec 16a: a block expression whose value is built from the transformed
+  // statements.
+  BlockExprTails Tails;
+  if (SemaRef.getLangOpts().TokenInjection)
+    collectBlockTails(E->getSubStmt(), Tails.Old);
+  bool BlockValue = !Tails.Old.empty();
   SemaRef.ActOnStartStmtExpr();
+  if (BlockValue)
+    BlockTails.push_back(&Tails);
   StmtResult SubStmt
     = getDerived().TransformCompoundStmt(E->getSubStmt(), true);
+  if (BlockValue)
+    BlockTails.pop_back();
   if (SubStmt.isInvalid()) {
     SemaRef.ActOnStmtExprError();
     return ExprError();
@@ -15362,6 +15391,12 @@ TreeTransform<Derived>::TransformStmtExpr(StmtExpr *E) {
 
   unsigned OldDepth = E->getTemplateDepth();
   unsigned NewDepth = getDerived().TransformTemplateDepth(OldDepth);
+
+  if (BlockValue)
+    return SemaRef.TokenInjection().BuildBlockExpr(
+        /*S=*/nullptr, NewDepth, E->getLParenLoc(),
+        cast<CompoundStmt>(SubStmt.get()), E->getRParenLoc(), Tails.New,
+        /*HasResult=*/true);
 
   if (!getDerived().AlwaysRebuild() && OldDepth == NewDepth &&
       SubStmt.get() == E->getSubStmt()) {
