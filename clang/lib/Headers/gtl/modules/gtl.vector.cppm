@@ -2,12 +2,7 @@
 // (recon/spec/behavior.md 17.6).
 
 module;
-#include <cstddef>
-#include <initializer_list>
-#include <iterator>
 #include <meta>
-#include <ranges>
-#include <type_traits>
 #include <vector>
 
 export module gtl.vector;
