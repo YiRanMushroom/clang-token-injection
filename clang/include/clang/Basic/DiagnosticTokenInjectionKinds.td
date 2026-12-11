@@ -581,6 +581,9 @@ def err_ti_no_module_file_of_version : Error<
 def err_ti_module_file_not_of_version : Error<
   "module file '%2' does not have the %select{target|native}1 version of "
   "module '%0'">;
+def err_ti_no_native_import : Error<
+  "there is no 'native import': a module's native version is seen only by "
+  "the compiler; 'import' gives its target version">;
 def err_ti_module_file_empty : Error<
   "module file '%0' is empty: the plan needs no compile of '%1'; module '%2' "
   "has %select{only the target version|only the native version|both "

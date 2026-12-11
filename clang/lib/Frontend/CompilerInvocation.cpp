@@ -3438,9 +3438,6 @@ static void GenerateHeaderSearchArgs(const HeaderSearchOptions &Opts,
   for (const auto &File : Opts.PrebuiltModuleFiles)
     GenerateArg(Consumer, OPT_fmodule_file, File.first + "=" + File.second);
 
-  for (const auto &File : Opts.NativeImportFiles)
-    GenerateArg(Consumer, OPT_fnative_import_file_EQ,
-                File.first + "=" + File.second);
   for (const auto &File : Opts.TargetImportFiles)
     GenerateArg(Consumer, OPT_ftarget_import_file_EQ,
                 File.first + "=" + File.second);
@@ -3568,11 +3565,6 @@ static bool ParseHeaderSearchArgs(HeaderSearchOptions &Opts, ArgList &Args,
       Opts.PrebuiltModuleFiles.insert_or_assign(
           std::string(Split.first), std::string(Split.second));
     }
-  }
-  for (const auto *A : Args.filtered(OPT_fnative_import_file_EQ)) {
-    auto Split = StringRef(A->getValue()).split('=');
-    Opts.NativeImportFiles.insert_or_assign(std::string(Split.first),
-                                            std::string(Split.second));
   }
   for (const auto *A : Args.filtered(OPT_ftarget_import_file_EQ)) {
     auto Split = StringRef(A->getValue()).split('=');

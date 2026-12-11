@@ -99,9 +99,8 @@ static bool CacheNegativeStats;
 static std::vector<std::string> InvalidatedPaths;
 static unsigned NumThreads = 0;
 static std::string CompilationDB;
-static std::string GcppPlanDir;
-static std::string GcppDepFile;
-static std::string GcppNativeModuleDir;
+static std::string GcppTargets;
+static std::string GcppDir;
 static std::optional<std::string> ModuleNames;
 static std::vector<std::string> ModuleDepTargets;
 static std::string TranslationUnitFile;
@@ -237,12 +236,10 @@ static void ParseArgs(int argc, char **argv) {
   if (const llvm::opt::Arg *A = Args.getLastArg(OPT_compilation_database_EQ))
     CompilationDB = A->getValue();
 
-  if (const llvm::opt::Arg *A = Args.getLastArg(OPT_gcpp_plan_dir_EQ))
-    GcppPlanDir = A->getValue();
-  if (const llvm::opt::Arg *A = Args.getLastArg(OPT_MF))
-    GcppDepFile = A->getValue();
-  if (const llvm::opt::Arg *A = Args.getLastArg(OPT_native_module_dir_EQ))
-    GcppNativeModuleDir = A->getValue();
+  if (const llvm::opt::Arg *A = Args.getLastArg(OPT_gcpp_targets_EQ))
+    GcppTargets = A->getValue();
+  if (const llvm::opt::Arg *A = Args.getLastArg(OPT_gcpp_dir_EQ))
+    GcppDir = A->getValue();
 
   if (const llvm::opt::Arg *A = Args.getLastArg(OPT_module_names_EQ))
     ModuleNames = A->getValue();
@@ -1080,23 +1077,9 @@ int clang_scan_deps_main(int argc, char **argv, const llvm::ToolContext &) {
         if (MaybeRule) {
           std::string VersionErrs;
           llvm::raw_string_ostream VOS(VersionErrs);
-          std::string PlanEntry;
-          if (!gcpp::rewriteRule(*Input, CWD, *MaybeRule, PlanEntry, VOS)) {
+          if (!gcpp::rewriteRule(*Input, CWD, *MaybeRule, VOS)) {
             handleDiagnostics(Filename, VersionErrs, Errs);
             HadErrors = true;
-          }
-          // The plan entry is an input of the scan (recon/spec/behavior.md
-          // 4.6): a change in it reruns the scan.
-          if (!PlanEntry.empty() && !MakeformatOutput.empty()) {
-            while (!MakeformatOutput.empty() && MakeformatOutput.back() == '\n')
-              MakeformatOutput.pop_back();
-            MakeformatOutput += " \\\n  ";
-            for (char C : PlanEntry) {
-              if (C == ' ' || C == '#')
-                MakeformatOutput += '\\';
-              MakeformatOutput += C;
-            }
-            MakeformatOutput += "\n";
           }
         }
         if (MaybeRule)
@@ -1241,8 +1224,8 @@ int clang_scan_deps_main(int argc, char **argv, const llvm::ToolContext &) {
 
     if (Format == ScanningOutputFormat::GcppPlan) {
       DependencyScanningTool Tool(Service);
-      return !gcpp::writePlan(Tool, CompilationDB, OutputFileName, GcppPlanDir,
-                              GcppDepFile, GcppNativeModuleDir, llvm::errs());
+      return !gcpp::writePlan(Tool, CompilationDB, GcppTargets, GcppDir,
+                              llvm::errs());
     }
 
     if (Inputs.size() == 1) {

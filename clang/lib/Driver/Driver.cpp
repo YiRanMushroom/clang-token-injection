@@ -1559,52 +1559,12 @@ bool Driver::loadDefaultConfigFiles(llvm::cl::ExpansionContext &ExpCtx) {
 /// else the program's target if it runs on this machine, else this compiler's
 /// default) with the native options of 4.5: when the native target differs
 /// from the program's, without the target and code-generation options; -fPIC
-/// where the system has it; the -Xnative arguments last. Such a compile loads
-/// no native libraries.
+/// where the system has it; the -Xnative arguments last. Such a compile keeps
+/// the native libraries it is given (the native libraries of its target's
+/// links).
 static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
                                        StringRef DefaultTriple) {
   SmallVector<std::string, 8> Extra;
-  // Spec 4.6, -fgcpp-plan=: this compile's entry in the plan says whether it
-  // is needed; an empty compile provides the unit's name and nothing else.
-  if (Arg *P = Args.getLastArg(options::OPT_fgcpp_plan_EQ)) {
-    const Arg *V = Args.getLastArg(options::OPT_fmodule_version_EQ);
-    bool NV = V && StringRef(V->getValue()) == "native";
-    bool NM = Args.hasArg(options::OPT_fnative_machine);
-    SmallString<256> CWD;
-    llvm::sys::fs::current_path(CWD);
-    for (const Arg *In : Args.filtered(options::OPT_INPUT)) {
-      std::string File = gcpp::planFile(In->getValue(), CWD);
-      SmallString<256> Entry(P->getValue());
-      if (llvm::sys::path::is_relative(Entry)) {
-        Entry = CWD;
-        llvm::sys::path::append(Entry, P->getValue());
-      }
-      llvm::sys::path::append(Entry, gcpp::planKey(File, NV, NM) + ".json");
-      auto Buf = llvm::MemoryBuffer::getFile(Entry);
-      llvm::Expected<llvm::json::Value> J =
-          Buf ? llvm::json::parse((*Buf)->getBuffer())
-              : llvm::Expected<llvm::json::Value>(nullptr);
-      const llvm::json::Object *O = J ? J->getAsObject() : nullptr;
-      if (!J)
-        llvm::consumeError(J.takeError());
-      if (!O) {
-        D.Diag(diag::err_drv_gcpp_plan_entry) << Entry << File;
-        continue;
-      }
-      // The entry is an input of the compile: in its dependency file.
-      Extra.push_back("-Xclang");
-      Extra.push_back(("-fdepfile-entry=" + Entry).str());
-      if (O->getBoolean("needed").value_or(true))
-        continue;
-      Extra.push_back("-Xclang");
-      Extra.push_back("-fgcpp-plan-empty");
-      if (StringRef Suffix = gcpp::nameSuffix(NV, NM); !Suffix.empty()) {
-        Extra.push_back("-Xclang");
-        Extra.push_back(("-fgcpp-plan-empty-suffix=" + Suffix).str());
-      }
-    }
-    Args.eraseArg(options::OPT_fgcpp_plan_EQ);
-  }
   // Spec 4.6: a module file named by its logical name (the build system's
   // module map: -fmodule-file=m@native=<file>) is a module file of the
   // version the suffix names; one of the other version is given to the
@@ -1625,11 +1585,10 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
       Versioned.push_back(A);
       if (MV == NV) {
         Extra.push_back(("-fmodule-file=" + Module + "=" + Path).str());
-      } else {
+      } else if (NV) {
+        // The target version, imported by native code.
         Extra.push_back("-Xclang");
-        Extra.push_back(((MV ? "-fnative-import-file=" : "-ftarget-import-file=") +
-                         Module + "=" + Path)
-                            .str());
+        Extra.push_back(("-ftarget-import-file=" + Module + "=" + Path).str());
       }
     }
     if (!Versioned.empty()) {
@@ -1714,11 +1673,11 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
     }
     if (!Native.isOSWindows() && !Args.hasArg(options::OPT_fPIC))
       Extra.push_back("-fPIC");
+    // A compile for the native machine keeps the native libraries it is
+    // given: native code may call @native_consteval functions of the
+    // targets it links in constant evaluation (4.6).
     for (unsigned O : {unsigned(options::OPT_fnative_machine),
-                           unsigned(options::OPT_fnative_target_EQ),
-                           unsigned(options::OPT_fnative_macro_lib_EQ),
-                           unsigned(options::OPT_fnative_module_file_EQ),
-                           unsigned(options::OPT_fnative_library_dir_EQ)})
+                       unsigned(options::OPT_fnative_target_EQ)})
       Args.eraseArg(O);
     for (const Arg *A : Args.filtered(options::OPT_Xnative))
       Extra.push_back(A->getValue());

@@ -90,15 +90,9 @@ public:
   std::string NativeCacheDir;
   std::vector<std::string> NativeModuleFiles;
 
-  /// The plan does not need this compile (recon/spec/behavior.md 4.6,
-  /// -fgcpp-plan-empty): the unit is empty.
-  bool GcppPlanEmpty = false;
   /// Where a native-version compile for the native machine also writes its
   /// module file (-fgcpp-native-module-copy=, from -fnative-module-dir=).
   std::string GcppNativeModuleCopy;
-  /// The suffix of the logical name an empty unit provides
-  /// (-fgcpp-plan-empty-suffix=).
-  std::string GcppPlanEmptySuffix;
   std::vector<std::string> NativeModuleNames;
   std::vector<std::string> NativeCompileArgs;
   /// The other driver options of the program's command line (target, code
@@ -124,6 +118,10 @@ public:
   /// -fnative-helper-optional (clangd's default mode): "isolated" without
   /// the helper runs no call, as "none", instead of an error.
   bool NativeHelperOptional = false;
+  /// -fgcpp-generated-native-unit: a unit the compiler generates to call
+  /// native code; it may import native versions (`native import`), which
+  /// written code never can (4.5).
+  bool GcppGeneratedNativeUnit = false;
 
   /// For each module file, as read by the front end: the target triple it
   /// was built for ("" if it cannot be read) and the C runtime its code uses

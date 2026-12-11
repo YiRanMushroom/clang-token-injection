@@ -23,9 +23,16 @@
 // RUN:   -fnative-macro-lib=./libupper%pluginext -fnative-cache-path=%t/cache \
 // RUN:   -fsyntax-only -Xclang -verify main.cpp
 // Native code that native-imports the module gets the ordinary functions.
+// A native unit of upper: the ordinary functions.
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -Xclang -fgcpp-native-build -fmodule-file=upper=upper-native.pcm \
-// RUN:   -fsyntax-only -Xclang -verify gen.cppm
+// RUN:   -fsyntax-only -Xclang -verify upper-impl.cpp
+// Native code of another module: upper's target version, compiled for the
+// native machine; the calls run natively, loading upper's native library.
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build -Xclang -ftarget-import-file=upper=upper.pcm \
+// RUN:   -fnative-module-file=upper-native.pcm -fnative-macro-lib=./libupper%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify gen.cppm
 // Only at namespace scope.
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fsyntax-only -Xclang -verify member.cpp
@@ -74,15 +81,24 @@ std::string at_run_time() {
   return txt::shout("x"); // expected-error {{call to consteval function 'txt::shout' is not a constant expression}} expected-note {{pointer to subobject of temporary is not a constant expression}} expected-note {{temporary created here}}
 }
 
-//--- gen.cppm
+//--- upper-impl.cpp
 // expected-no-diagnostics
-module;
+native module;
 #include <string>
-export native module gen;
-native import upper;
+native module upper;
 std::string g() { return txt::shout("x"); }
 int h(int v) { return txt::twice(v); }
 std::string q() { return txt::quiet("x") + txt::join_impl(std::string(","), 1, 2); }
+
+//--- gen.cppm
+native module;
+#include <string>
+export native module gen;
+import upper;
+static_assert(txt::shout("q") == "Q!");
+std::string g() {
+  return txt::shout("x"); // expected-error {{call to consteval function 'txt::shout' is not a constant expression}} expected-note {{pointer to subobject of temporary is not a constant expression}} expected-note {{temporary created here}}
+}
 
 //--- member.cpp
 #include <gtl/native>

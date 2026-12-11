@@ -4,9 +4,8 @@ native target module;
 #include <meta>
 export native target module geo;
 
-native import geohelp;
-
 #ifdef __GCPP_NATIVE__
+import geohelp; // compiled for the native machine
 namespace geo {
 int twice_sum(int a, int b); // geo_impl.cpp
 @std::meta::native_consteval_implementation export int perimeter(int w, int h) {
