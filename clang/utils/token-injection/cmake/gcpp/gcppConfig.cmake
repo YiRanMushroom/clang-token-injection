@@ -652,6 +652,13 @@ function(_gcpp_setup)
   _gcpp_runtime_env(env)
   foreach(t IN LISTS users)
     add_dependencies(${t} gcpp-native)
+    # The file exists from configure on (empty until the plan step writes
+    # it): other compiles may copy the target's options and run before the
+    # plan step, such as the scan of CMake 4.5's synthesized std module
+    # targets (@cmake_cxx_std@synth_N).
+    if(NOT EXISTS "${dir}/load/${t}.rsp")
+      file(WRITE "${dir}/load/${t}.rsp" "")
+    endif()
     target_compile_options(${t} PRIVATE "@${dir}/load/${t}.rsp")
     # A change in what the target loads reruns its compiles.
     _gcpp_sources(${t} files sets)
