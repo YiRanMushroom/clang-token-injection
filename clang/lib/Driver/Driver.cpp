@@ -1602,17 +1602,20 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
     }
   }
   // Spec 4.6, -fnative-module-dir=: the native interface compiles write their
-  // module files there; the other compiles use them all.
+  // module files there; the compiles for the program, and those that load
+  // native libraries, use them all.
   if (Arg *Dir = Args.getLastArg(options::OPT_fnative_module_dir_EQ)) {
     const Arg *V = Args.getLastArg(options::OPT_fmodule_version_EQ);
     bool NV = V && StringRef(V->getValue()) == "native";
     bool NM = Args.hasArg(options::OPT_fnative_machine);
+    bool Loads = Args.hasArg(options::OPT_fnative_macro_lib_EQ);
     SmallString<256> Path(Dir->getValue());
     llvm::sys::fs::make_absolute(Path);
     if (NV && NM) {
       Extra.push_back("-Xclang");
       Extra.push_back(("-fgcpp-native-module-copy=" + Path).str());
-    } else if (!NM) {
+    }
+    if (!NM || Loads) {
       std::vector<std::string> Files;
       std::error_code EC;
       for (llvm::sys::fs::directory_iterator It(Path, EC), End;

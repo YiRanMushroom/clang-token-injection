@@ -89,5 +89,15 @@
 // RUN:   %s -o %t/x.o 2>&1 | FileCheck %s --check-prefix=NONE
 // NONE-NOT: -fnative-module-file
 // NONE-NOT: -fgcpp-native-module-copy
+// A compile for the native machine that loads native libraries uses them too;
+// a native interface compile that loads also copies its own.
+// RUN: %clang -### -c -std=c++26 -fnative-machine -fnative-macro-lib=libg.so \
+// RUN:   -fnative-module-dir=%t/nm %s -o %t/x.o 2>&1 | FileCheck %s --check-prefix=USE -DDIR=%/t
+// RUN: %clang -### -c -std=c++26 -fmodule-version=native -fnative-machine \
+// RUN:   -fnative-macro-lib=libg.so -fnative-module-dir=%t/nm %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=USE -DDIR=%/t
+// RUN: %clang -### -c -std=c++26 -fmodule-version=native -fnative-machine \
+// RUN:   -fnative-macro-lib=libg.so -fnative-module-dir=%t/nm %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=COPY -DDIR=%/t
 
 int x;

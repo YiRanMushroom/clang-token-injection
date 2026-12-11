@@ -1134,7 +1134,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   std::vector<std::string> LibFile(Targets.size()), LibLinkInput(Targets.size()),
       CopyFile(Targets.size()), CopyLinkInput(Targets.size());
   std::vector<std::vector<std::string>> LibObjects(Targets.size()),
-      CopyObjects(Targets.size()), LibModules(Targets.size());
+      CopyObjects(Targets.size());
   for (size_t I = 0; I != Cmds.size(); ++I) {
     size_t T = TargetOf[I];
     for (size_t V = 1; V != 3; ++V) {
@@ -1145,8 +1145,6 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         CopyObjects[T].push_back(P.A.Outputs.front());
       else
         LibObjects[T].push_back(P.A.Outputs.front());
-      if (V == 1 && P.A.Outputs.size() > 1)
-        LibModules[T].push_back(P.A.Outputs[1]);
     }
   }
   for (size_t T = 0; T != Targets.size(); ++T) {
@@ -1221,10 +1219,9 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       L.push_back("-fnative-library-dir=" + D);
     return L;
   };
-  // The native libraries (and their module files) that the native-machine
-  // compiles of target T load: those of its links (Order, rule 4).
+  // The native libraries that the native-machine compiles of target T load:
+  // those of its links (Order, rule 4).
   auto NativeLoads = [&](size_t T, std::vector<std::string> &Libs,
-                         std::vector<std::string> &Modules,
                          std::vector<std::string> &Dirs) {
     std::vector<size_t> Queue;
     std::set<size_t> Seen{T};
@@ -1235,8 +1232,6 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       size_t X = Queue[Q];
       if (!LibFile[X].empty()) {
         appendUnique(Libs, LibFile[X]);
-        for (const std::string &M : LibModules[X])
-          appendUnique(Modules, M);
         DllDirs(X, Dirs);
       }
       for (const std::string &Ln : Targets[X].Links)
@@ -1248,8 +1243,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   // The commands of the needed native-machine compiles.
   for (size_t I = 0; I != Cmds.size(); ++I) {
     size_t T = TargetOf[I];
-    std::vector<std::string> Libs, Modules, Dirs;
-    NativeLoads(T, Libs, Modules, Dirs);
+    std::vector<std::string> Libs, Dirs;
+    NativeLoads(T, Libs, Dirs);
     for (size_t V = 0; V != 3; ++V) {
       PlannedCompile &P = Plan[3 * I + V];
       if (V == 0) {
@@ -1277,11 +1272,15 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         C.push_back(A);
       C.push_back("-o");
       C.push_back(P.A.Outputs[0]);
+      // The module dir, once: a native interface compile copies its module
+      // file there, a compile that loads native libraries uses those in it.
+      bool ModuleDir = !Libs.empty();
       if (P.A.Outputs.size() > 1) {
         C.push_back("-fmodule-output=" + P.A.Outputs[1]);
-        if (P.V->NV)
-          C.push_back("-fnative-module-dir=" + In("native-modules"));
+        ModuleDir |= P.V->NV;
       }
+      if (ModuleDir)
+        C.push_back("-fnative-module-dir=" + In("native-modules"));
       P.A.Inputs.push_back(P.File);
       for (const std::string &R : P.Requires) {
         std::string MF = ModuleFileOf.lookup(R);
@@ -1298,8 +1297,6 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         C.push_back("-fnative-macro-lib=" + L);
         P.A.Order->push_back(L);
       }
-      for (const std::string &M : Modules)
-        C.push_back("-fnative-module-file=" + M);
       for (const std::string &D : Dirs)
         C.push_back("-fnative-library-dir=" + D);
       P.A.Depfile = P.A.Outputs[0] + ".d";
