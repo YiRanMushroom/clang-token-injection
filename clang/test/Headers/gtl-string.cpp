@@ -1,0 +1,90 @@
+// <gtl/string> (recon/spec/behavior.md 17.6): a string the compiler keeps.
+// RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Xclang -ftoken-injection -Wall -Werror %s
+// RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Xclang -ftoken-injection -Wall -Werror %s -fno-experimental-new-constant-interpreter -DCLASSIC
+
+#include <gtl/string>
+
+consteval bool construct() {
+  gtl::string e;
+  gtl::string a = "abc";
+  gtl::string b(std::string_view("xyz"));
+  gtl::string c(std::string("q"));
+  gtl::string d(3, 'z');
+  return e.empty() && e.size() == 0 && a == "abc" && b == "xyz" && c == "q" &&
+         d == "zzz" && a.size() == 3 && a[1] == 'b' && a.front() == 'a' &&
+         a.back() == 'c' && a.at(2) == 'c' && a.c_str()[3] == '\0';
+}
+static_assert(construct());
+
+consteval bool change() {
+  gtl::string s = "ab";
+  s += "cd";
+  s += 'e';
+  s.push_back('f');
+  s.append(2, 'g');
+  if (s != "abcdefgg") return false;
+  s.insert(0, "<");
+  s.insert(s.size(), ">");
+  if (s != "<abcdefgg>") return false;
+  s.erase(1, 2);
+  if (s != "<cdefgg>") return false;
+  s.replace(1, 2, "XY");
+  if (s != "<XYefgg>") return false;
+  s[0] = '[';
+  s.pop_back();
+  if (s != "[XYefgg") return false;
+  s.resize(3);
+  if (s != "[XY") return false;
+  s.resize(5, '.');
+  if (s != "[XY..") return false;
+  s.clear();
+  return s.empty();
+}
+static_assert(change());
+
+consteval bool query() {
+  gtl::string s = "one two one";
+  return s.find("one") == 0 && s.find("one", 1) == 8 && s.rfind("one") == 8 &&
+         s.rfind("one", 7) == 0 && s.find('t') == 4 && s.rfind('o') == 8 &&
+         s.find("zz") == gtl::string::npos && s.substr(4, 3) == "two" &&
+         s.substr(8) == "one" && s.starts_with("one") && s.ends_with("one") &&
+         s.contains("two") && !s.contains("three") && s.starts_with('o') &&
+         s.compare("one") > 0;
+}
+static_assert(query());
+
+consteval bool compare_and_cat() {
+  gtl::string a = "a", b = "b";
+  return a < b && b > "a" && "a" == a && (a + b) == "ab" && (a + "c") == "ac" &&
+         ("c" + a) == "ca" && (a + 'x') == "ax" && ('x' + a) == "xa";
+}
+static_assert(compare_and_cat());
+
+// Conversions: string_view (still valid after the string changes), std::string.
+consteval bool convert() {
+  gtl::string s = "hello";
+  std::string_view v = s;
+  std::string t = s;
+  s += " world";
+  return v == "hello" && t == "hello" && std::string_view(s) == "hello world";
+}
+static_assert(convert());
+
+// identifier_of and gtl::cat.
+struct Point { int x; };
+static_assert(gtl::identifier_of(^^Point) == "Point");
+static_assert(std::is_same_v<decltype(gtl::cat(gtl::string("a"), 1, 'c')), gtl::string>);
+static_assert(gtl::cat(gtl::string("f"), 1, '_', "x", std::string_view("y")) == "f1_xy");
+static_assert(std::is_same_v<decltype(gtl::cat("a", 1)), std::string>);
+
+#ifndef CLASSIC // Token sequences are evaluated by the bytecode interpreter only.
+// In token sequences: a piece of id/str_lit/tokenize, and \(s) gives its tokens.
+consteval bool tokens() {
+  gtl::string n = "value";
+  std::meta::token_sequence t = ^^{ int \(n) = 1; };
+  std::meta::token_sequence u = std::meta::tokenize("int ", n, " = 1;");
+  return std::meta::display_string_of(t) == std::meta::display_string_of(u) &&
+         std::meta::id(n, 2).is("value2");
+}
+static_assert(tokens());
+#endif
