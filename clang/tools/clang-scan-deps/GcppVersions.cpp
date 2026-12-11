@@ -642,6 +642,9 @@ bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
 /// A compile, an imported module's compile or a link of the plan.
 struct Action {
   std::vector<std::string> Command, Inputs, Outputs;
+  /// The native libraries a second or third compile may load (4.6 `order`):
+  /// built before it; only those its depfile lists rerun it.
+  std::optional<std::vector<std::string>> Order;
   std::string Depfile;
 };
 
@@ -696,6 +699,8 @@ public:
   void action(const Action &A) {
     field("command", A.Command);
     field("inputs", A.Inputs);
+    if (A.Order)
+      field("order", *A.Order);
     field("outputs", A.Outputs);
     if (!A.Depfile.empty())
       field("depfile", A.Depfile);
@@ -1288,9 +1293,10 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         C.push_back("-fmodule-file=" + R + "=" + MF);
         P.A.Inputs.push_back(MF);
       }
+      P.A.Order.emplace();
       for (const std::string &L : Libs) {
         C.push_back("-fnative-macro-lib=" + L);
-        P.A.Inputs.push_back(L);
+        P.A.Order->push_back(L);
       }
       for (const std::string &M : Modules)
         C.push_back("-fnative-module-file=" + M);
