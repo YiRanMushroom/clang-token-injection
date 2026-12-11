@@ -18810,6 +18810,7 @@ Sema::VerifyIntegerConstantExpression(Expr *E, llvm::APSInt *Result,
   // extension where the caller allows it.
   sema::MandatedEvaluationOptions Opts;
   Opts.ExtendedNotes = &MSWarning;
+  Opts.Loc = E->getBeginLoc();
   Opts.Accept = [&](const sema::MandatedEvaluation &R) {
     return IsFolded(R) &&
            ((getLangOpts().CPlusPlus11 && R.Notes.empty()) ||

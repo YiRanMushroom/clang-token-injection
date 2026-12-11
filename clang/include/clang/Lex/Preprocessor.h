@@ -1304,6 +1304,11 @@ private:
   /// lookahead. They are "lexed" by the CachingLex() method.
   CachedTokensTy CachedTokens;
 
+  /// watchCachedToken: the locations watched, innermost last.
+  SmallVector<std::pair<SourceLocation, llvm::unique_function<void()>>, 0>
+      CachedTokenWatches;
+  void fireCachedTokenWatches(SourceLocation Loc);
+
   /// The position of the cached token that CachingLex() should
   /// "lex" next.
   ///
@@ -1951,6 +1956,14 @@ public:
   /// Expansion instead of the replaced tokens. The tokens of \p Expansion are
   /// not macro-expanded.
   void SpliceTokens(CurrentTokenMark Begin, ArrayRef<Token> Expansion);
+
+  /// Calls \p F once, when the cached token at \p Loc is lexed (the last
+  /// token of an expansion that SpliceTokens put into the stream: everything
+  /// before it has been read). Watches nest: the one added last is checked
+  /// first.
+  void watchCachedToken(SourceLocation Loc, llvm::unique_function<void()> F) {
+    CachedTokenWatches.emplace_back(Loc, std::move(F));
+  }
 
 private:
   std::pair<CachedTokensTy::size_type, bool> LastBacktrackPos();

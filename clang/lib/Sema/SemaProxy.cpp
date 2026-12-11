@@ -15,7 +15,10 @@
 #include "clang/Sema/SemaProxy.h"
 #include "SemaMetaImpl.h"
 #include "clang/Sema/MandatedEvaluation.h"
+#include "clang/AST/ConstevalProfiler.h"
 #include "clang/AST/Decl.h"
+#include "clang/AST/DeclCXX.h"
+#include "clang/AST/ExprCXX.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaTokenInjection.h"
@@ -47,10 +50,65 @@ MetaSema *EvalProxy::getMetaSema() {
   return Meta.get();
 }
 
-MandatedEvaluation evaluateMandated(
+/// -fconsteval-profile: what the evaluation is (recon/spec/behavior.md 19).
+static std::string profiledWhat(Sema &S, const MandatedEvaluationOptions &Opts,
+                                const Expr *E,
+                                std::optional<ConstantExprKind> Kind) {
+  if (Opts.Source.Block)
+    return "consteval block";
+  if (Opts.Source.Decorated || Opts.Source.TokenDecoratorPlace) {
+    std::string What = "decorator";
+    if (const auto *ND = dyn_cast_or_null<NamedDecl>(Opts.Source.Decorated)) {
+      llvm::raw_string_ostream OS(What);
+      OS << " of ";
+      ND->getNameForDiagnostic(OS, S.getPrintingPolicy(), /*Qualified=*/true);
+    }
+    return What;
+  }
+  if (Kind == ConstantExprKind::ImmediateInvocation) {
+    std::string What = "consteval call";
+    const Expr *Call = E;
+    if (const auto *CE = dyn_cast_or_null<ConstantExpr>(Call))
+      Call = CE->getSubExpr();
+    const FunctionDecl *Callee = nullptr;
+    if (Call) {
+      Call = Call->IgnoreImplicit();
+      if (const auto *C = dyn_cast<CallExpr>(Call))
+        Callee = C->getDirectCallee();
+      else if (const auto *C = dyn_cast<CXXConstructExpr>(Call))
+        Callee = C->getConstructor();
+    }
+    if (Callee) {
+      llvm::raw_string_ostream OS(What);
+      OS << " ";
+      Callee->getNameForDiagnostic(OS, S.getPrintingPolicy(),
+                                   /*Qualified=*/true);
+    }
+    return What;
+  }
+  if (Kind == ConstantExprKind::ClassTemplateArgument ||
+      Kind == ConstantExprKind::NonClassTemplateArgument)
+    return "template argument";
+  return "constant expression";
+}
+
+static MandatedEvaluation evaluateMandatedImpl(
     Sema &S,
     llvm::function_ref<bool(Expr::EvalResult &, SemaProxy &)> Evaluate,
-    const MandatedEvaluationOptions &Opts) {
+    const MandatedEvaluationOptions &Opts, const Expr *E,
+    std::optional<ConstantExprKind> Kind) {
+  SourceLocation Loc = Opts.Loc;
+  if (Loc.isInvalid()) {
+    if (Opts.Source.Block)
+      Loc = Opts.Source.Block->getLocation();
+    else if (E)
+      Loc = E->getBeginLoc();
+    else if (Opts.Source.Decorated)
+      Loc = Opts.Source.Decorated->getLocation();
+  }
+  ConstevalProfiler::EvaluationScope Profile(
+      S.getASTContext(), [&] { return profiledWhat(S, Opts, E, Kind); }, Loc,
+      /*MayInject=*/bool(Opts.Source));
   MandatedEvaluation R;
   Expr::EvalResult Eval;
   Eval.Diag = &R.Notes;
@@ -67,16 +125,23 @@ MandatedEvaluation evaluateMandated(
   return R;
 }
 
+MandatedEvaluation evaluateMandated(
+    Sema &S,
+    llvm::function_ref<bool(Expr::EvalResult &, SemaProxy &)> Evaluate,
+    const MandatedEvaluationOptions &Opts) {
+  return evaluateMandatedImpl(S, Evaluate, Opts, /*E=*/nullptr, std::nullopt);
+}
+
 MandatedEvaluation evaluateMandated(Sema &S, const Expr *E,
                                     ConstantExprKind Kind,
                                     const MandatedEvaluationOptions &Opts) {
-  return evaluateMandated(
+  return evaluateMandatedImpl(
       S,
       [&](Expr::EvalResult &Eval, SemaProxy &SProxy) {
         return E->EvaluateAsMandatedConstantExpr(Eval, S.getASTContext(),
                                                  SProxy, Kind);
       },
-      Opts);
+      Opts, E, Kind);
 }
 
 void EvalProxy::instantiateFunctionDefinition(

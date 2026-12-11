@@ -433,6 +433,8 @@ void ClangOpcodesEmitter::EmitEval(raw_ostream &OS, StringRef N,
               }
               OS << "SourceInfo L) {\n";
               OS << "  if (!isActive()) return true;\n";
+              // -fconsteval-profile: one step (an instruction).
+              OS << "  if (S.Profiler) S.Profiler->countStep();\n";
               OS << "  CurrentSource = L;\n";
 
               if (N == "EndSpeculation") {

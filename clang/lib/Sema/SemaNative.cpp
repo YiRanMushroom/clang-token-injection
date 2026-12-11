@@ -16,6 +16,7 @@
 #include "clang/Basic/TargetInfo.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
+#include "clang/AST/ConstevalProfiler.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
@@ -1469,9 +1470,15 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
           << TypeArgs[Line - FirstTypeLine].Shown << Name;
       return true;
     };
+    std::optional<ConstevalProfiler::NativeScope> Load;
+    Load.emplace(S.getASTContext(), ConstevalProfiler::EntryKind::NativeLoad,
+                 FD);
     Entry E = getEntry(Name, Text, OnCompileError, Loc);
+    Load.reset();
     if (!E.valid())
       return false;
+    ConstevalProfiler::NativeScope Profile(
+        S.getASTContext(), ConstevalProfiler::EntryKind::Native, FD);
     int Status = 0;
     if (E.Handle) {
       NativeHelper::Failure F;

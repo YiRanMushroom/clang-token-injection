@@ -53,6 +53,7 @@
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "clang/AST/ConstevalProfiler.h"
 
 using namespace clang;
 
@@ -72,6 +73,15 @@ void TokenInjectionParser::spliceTokens(Preprocessor::CurrentTokenMark Begin,
   // (spec 18).
   P.PP.recordTokenSequenceInjection(Begin.getLocation(), Expansion);
   P.PP.SpliceTokens(Begin, Expansion);
+  // -fconsteval-profile: the tokens are parsed once the parser reads the
+  // last one; until then, what the evaluation that injected them parses.
+  if (ConstevalProfiler *Prof =
+          ConstevalProfiler::get(P.getActions().getASTContext());
+      Prof && !Expansion.empty()) {
+    unsigned Parse = Prof->beginSplicedParse();
+    P.PP.watchCachedToken(Expansion.back().getLocation(),
+                          [Prof, Parse] { Prof->endSplicedParse(Parse); });
+  }
   P.ConsumeAnyToken();
 }
 

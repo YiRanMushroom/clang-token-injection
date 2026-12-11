@@ -561,6 +561,16 @@ public:
   /// Path which stores the output files for -ftime-trace
   std::string TimeTracePath;
 
+  /// -fconsteval-profile: profile constant evaluation
+  /// (recon/spec/behavior.md 19).
+  bool ConstevalProfile = false;
+
+  /// -fconsteval-profile=: the report's file (also turns it on).
+  std::string ConstevalProfilePath;
+
+  /// -fconsteval-profile-limit=: lines per table of the report (0: all).
+  unsigned ConstevalProfileLimit = 100;
+
   /// Output Path for module output file.
   std::string ModuleOutputPath;
 

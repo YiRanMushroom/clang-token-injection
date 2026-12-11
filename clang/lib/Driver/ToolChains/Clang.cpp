@@ -7538,6 +7538,10 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
   Args.AddLastArg(CmdArgs, options::OPT_malign_double);
   Args.AddLastArg(CmdArgs, options::OPT_fno_temp_file);
 
+  Args.AddLastArg(CmdArgs, options::OPT_fconsteval_profile,
+                  options::OPT_fconsteval_profile_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fconsteval_profile_limit_EQ);
+
   if (const char *Name = C.getTimeTraceFile(&JA)) {
     CmdArgs.push_back(Args.MakeArgString("-ftime-trace=" + Twine(Name)));
     Args.AddLastArg(CmdArgs, options::OPT_ftime_trace_granularity_EQ);
