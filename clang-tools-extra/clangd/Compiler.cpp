@@ -12,8 +12,13 @@
 #include "clang/Driver/CreateInvocationFromArgs.h"
 #include "clang/Frontend/CompilerInvocation.h"
 #include "clang/Lex/PreprocessorOptions.h"
+#include "clang/Sema/NativeUnitBuilder.h"
 #include "clang/Serialization/PCHContainerOperations.h"
 #include "llvm/ADT/StringRef.h"
+
+// Native compile-time code is built by clangNativeBuild (NativeUnitBuilder.h).
+[[maybe_unused]] static int ClangNativeBuildAnchorDest =
+    clang::ClangNativeBuildAnchorSource;
 
 namespace clang {
 namespace clangd {
