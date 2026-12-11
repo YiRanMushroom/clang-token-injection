@@ -747,10 +747,21 @@ TokenInjectionParser::MacroCallParser::evaluate(
     ArgsParsed = true;
     return true;
   };
-  return P.Actions.TokenInjection().ActOnMacroCall(
-      P.getCurScope(), SS, Name, NameLoc,
-      HasTemplateArgs ? &TemplateArgs : nullptr, Receiver, Args, Bracketless,
-      CallRange, ParseArguments);
+  // 2.9: the tokens after the call are its input; what queue_resume_at
+  // removes is not read again.
+  TIP.beginInput(KeepCurrent ? InputMode::AtCurrent : InputMode::AfterCurrent);
+  SemaTokenInjection::MacroExpansion Exp =
+      P.Actions.TokenInjection().ActOnMacroCall(
+          P.getCurScope(), SS, Name, NameLoc,
+          HasTemplateArgs ? &TemplateArgs : nullptr, Receiver, Args,
+          Bracketless, CallRange, ParseArguments);
+  auto [Skip, Input] = TIP.endInput(Exp.Block);
+  if (Skip && KeepCurrent)
+    P.Diag(NameLoc, diag::err_ti_resume_keep_current);
+  else if (Skip)
+    P.PP.eraseUnreadCachedTokens(Skip);
+  TIP.expandPeekedPlainMacros(Input, KeepCurrent ? 0 : Skip);
+  return Exp;
 }
 
 bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
@@ -1569,13 +1580,16 @@ bool TokenInjectionParser::expandPlainCall(FunctionDecl *Macro,
                                            const Token &Name,
                                            ArrayRef<Token> Args,
                                            SourceRange Site,
-                                           SmallVectorImpl<Token> &Out) {
+                                           SmallVectorImpl<Token> &Out,
+                                           const ConstevalBlockDecl **BlockOut) {
   Sema &S = P.Actions;
   const ConstevalBlockDecl *Block = nullptr;
   const TokenSequence *Seq = S.TokenInjection().expandPlainMacro(
       P.getCurScope(), Macro, Name.getLocation(), Args, Site, &Block);
   if (!Seq)
     return false;
+  if (BlockOut)
+    *BlockOut = Block;
   // 3.1: what the implementation queued itself comes first.
   if (Block) {
     sema::EffectJournal &J = S.TokenInjection().getEffectJournal();
@@ -1634,9 +1648,27 @@ bool TokenInjectionParser::expandPlainMacro(Token &Name, bool HasArgs) {
       End = Args.back().getLocation();
   }
   SmallVector<Token, 32> Expansion;
+  // 2.9: the tokens after the call are read from the preprocessor into the
+  // session and put back after the evaluation, but for those
+  // queue_resume_at removes.
+  beginInput(InputMode::Lexer);
+  const ConstevalBlockDecl *Block = nullptr;
   if (!After)
     expandPlainCall(Macro, Name, Args, SourceRange(Name.getLocation(), End),
-                    Expansion);
+                    Expansion, &Block);
+  auto [Skip, Input] = endInput(Block);
+  SmallVector<Token, 8> Rest(Input.Read.begin() +
+                                 std::min<size_t>(Skip, Input.Read.size()),
+                             Input.Read.end());
+  // The end of the file is lexed again.
+  if (!Rest.empty() && Rest.back().is(tok::eof))
+    Rest.pop_back();
+  if (!Rest.empty()) {
+    auto Buf = std::make_unique<Token[]>(Rest.size());
+    std::copy(Rest.begin(), Rest.end(), Buf.get());
+    P.PP.EnterTokenStream(std::move(Buf), Rest.size(),
+                          /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+  }
   if (After)
     Expansion.push_back(*After);
   if (!Expansion.empty()) {
@@ -1697,6 +1729,157 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
   }
 }
 
+//===----------------------------------------------------------------------===//
+// The tokens after a block or a macro call (recon/spec/behavior.md 2.9)
+//===----------------------------------------------------------------------===//
+//
+// A session lasts while a consteval block or a macro call is evaluated. Its
+// tokens are read on demand: by the parser's lookahead (cached by the
+// preprocessor, so that the parser reads them again afterwards) or, for a
+// macro without '!' expanded as it is lexed, from the preprocessor into the
+// session (put back after the evaluation). They are preprocessed, but macros
+// without '!' are not expanded while they are read; those that stay are
+// expanded when the session ends. queue_resume_at removes the first tokens
+// of the session where the queued tokens are put in.
+
+void TokenInjectionParser::beginInput(InputMode Mode) {
+  InputSession S;
+  S.Id = NextInputSession++;
+  S.Mode = Mode;
+  S.Current = P.Tok.getLocation();
+  InputSessions.push_back(std::move(S));
+}
+
+unsigned TokenInjectionParser::inputSession(const InjectionSource &Source) {
+  if (InputSessions.empty())
+    return 0;
+  InputSession &S = InputSessions.back();
+  if (!S.Bound) {
+    S.Source = Source;
+    S.Bound = true;
+  }
+  return S.Source == Source ? S.Id : 0;
+}
+
+bool TokenInjectionParser::fillInput(InputSession &S, unsigned Offset) {
+  while (!S.End && S.Read.size() <= Offset) {
+    unsigned I = S.Read.size();
+    Token T;
+    if (S.Mode == InputMode::Lexer) {
+      bool Was = P.PP.suspendTIPlainMacros(true);
+      P.PP.Lex(T);
+      P.PP.suspendTIPlainMacros(Was);
+    } else {
+      // The parser reads something else now (a well-formedness trial): the
+      // tokens read before stay readable.
+      if (P.Tok.getLocation() != S.Current)
+        return false;
+      unsigned Ahead = S.Mode == InputMode::AtCurrent ? I : I + 1;
+      bool Was = P.PP.suspendTIPlainMacros(true);
+      T = peekToken(P, Ahead);
+      P.PP.suspendTIPlainMacros(Was);
+    }
+    S.Read.push_back(T);
+    if (T.is(tok::eof))
+      S.End = I;
+    else if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      ++S.Depth;
+    else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace)) {
+      if (S.Depth == 0)
+        S.End = I;
+      else
+        --S.Depth;
+    }
+  }
+  return true;
+}
+
+TokenInjectionSema::InputRead
+TokenInjectionParser::inputToken(unsigned Session, unsigned Offset,
+                                 Token &Tok) {
+  for (InputSession &S : InputSessions) {
+    if (S.Id != Session)
+      continue;
+    if (!fillInput(S, Offset) && Offset >= S.Read.size())
+      return TokenInjectionSema::InputRead::Gone;
+    if (S.End && Offset >= *S.End)
+      return TokenInjectionSema::InputRead::End;
+    Tok = S.Read[Offset];
+    return TokenInjectionSema::InputRead::Token;
+  }
+  return TokenInjectionSema::InputRead::Gone;
+}
+
+unsigned TokenInjectionParser::takeInputSkip(const ConstevalBlockDecl *Block) {
+  if (!Block || InputSessions.empty())
+    return 0;
+  auto R = P.Actions.TokenInjection().getEffectJournal().takeResume(Block);
+  if (!R || R->first != InputSessions.back().Id)
+    return 0;
+  return InputSessions.back().Skipped = R->second;
+}
+
+std::pair<unsigned, TokenInjectionParser::InputSession>
+TokenInjectionParser::endInput(const ConstevalBlockDecl *Block) {
+  unsigned Skip = takeInputSkip(Block);
+  InputSession S = InputSessions.pop_back_val();
+  Skip = std::max(Skip, S.Skipped);
+  return {Skip, std::move(S)};
+}
+
+void TokenInjectionParser::expandPeekedPlainMacros(const InputSession &S,
+                                                   unsigned Skip) {
+  if (S.Mode == InputMode::Lexer)
+    return;
+  auto IsCandidate = [](const Token &T) {
+    return T.is(tok::identifier) && !T.isExpandDisabled() &&
+           T.getIdentifierInfo()->isTIPlainMacro();
+  };
+  // The parser's current token was lexed before the session.
+  unsigned First = std::max(Skip, S.Mode == InputMode::AtCurrent ? 1u : 0u);
+  bool Any = false;
+  for (unsigned I = First, N = S.Read.size(); I < N; ++I)
+    Any = Any || IsCandidate(S.Read[I]);
+  if (!Any)
+    return;
+  // The tokens not read yet, after the current token (which tells whether
+  // the first follows '.', '->' or '::'), and enough after them to hold the
+  // bracketed arguments of the last use.
+  SmallVector<Token, 32> Toks;
+  Toks.push_back(P.Tok);
+  Toks.back().setFlag(Token::DisableExpand);
+  ArrayRef<Token> Unread = P.PP.getUnreadCachedTokens();
+  Toks.append(Unread.begin(), Unread.end());
+  bool Was = P.PP.suspendTIPlainMacros(true);
+  for (bool More = true; More;) {
+    More = false;
+    for (unsigned I = 1; I < Toks.size() && !More; ++I) {
+      if (!IsCandidate(Toks[I]))
+        continue;
+      if (I + 1 == Toks.size()) {
+        More = Toks[I].isNot(tok::eof);
+        break;
+      }
+      if (Toks[I + 1].isNot(tok::l_paren))
+        continue;
+      unsigned Depth = 0, E = I + 1;
+      for (; E < Toks.size(); ++E) {
+        if (Toks[E].isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+          ++Depth;
+        else if (Toks[E].isOneOf(tok::r_paren, tok::r_square, tok::r_brace) &&
+                 --Depth == 0)
+          break;
+      }
+      More = E == Toks.size() && Toks.back().isNot(tok::eof);
+    }
+    if (More)
+      Toks.push_back(P.GetLookAheadToken(Toks.size()));
+  }
+  P.PP.suspendTIPlainMacros(Was);
+  expandPlainMacrosIn(Toks);
+  P.PP.replaceUnreadCachedTokens(ArrayRef<Token>(Toks).drop_front());
+}
+
 bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
   // [::] (identifier ::)* name, the qualifier possibly annotated already,
   // name naming macros declared without '!'.
@@ -1750,12 +1933,20 @@ bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
     }
   }
   SmallVector<Token, 32> Expansion;
+  // 2.9: the tokens after the call; what queue_resume_at removes is
+  // replaced with the call.
+  beginInput(KeepCurrent ? InputMode::AtCurrent : InputMode::AfterCurrent);
+  const ConstevalBlockDecl *Block = nullptr;
   if (!Unterminated)
     expandPlainCall(Macro, Name, Args, SourceRange(Name.getLocation(), End),
-                    Expansion);
+                    Expansion, &Block);
+  auto [Skip, Input] = endInput(Block);
+  for (unsigned I = 0; I != Skip; ++I)
+    P.ConsumeAnyToken();
   if (KeepCurrent || Unterminated)
     Expansion.push_back(P.Tok);
   spliceTokens(Begin, Expansion);
+  expandPeekedPlainMacros(Input, Skip);
   return true;
 }
 

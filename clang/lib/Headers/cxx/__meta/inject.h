@@ -52,6 +52,31 @@ consteval bool is_well_formed(token_sequence __tokens) {
   return __builtin_ti_token_query(9, __tokens.__info()) != 0;
 }
 
+/// The tokens after the consteval block or macro call being evaluated
+/// (recon/spec/behavior.md 2.9). A place is an info, usable only while the
+/// block or call is evaluated; places only go forward.
+
+/// The place right after the consteval block being evaluated, or, in a
+/// macro's implementation, right after the macro call.
+consteval info current_input() { return __builtin_ti_token_seq(15); }
+/// The token at the place __p; at the end of the input (the closing bracket
+/// around the call, or the end of the file), an empty token.
+consteval token token_at(info __p) {
+  return token(__token_tag(), __builtin_ti_token_seq(16, __p));
+}
+/// The place after the token at __p.
+consteval info next_input(info __p) { return __builtin_ti_token_seq(17, __p); }
+/// At an opening bracket: the place after its closing one.
+consteval info skip_group(info __p) { return __builtin_ti_token_seq(18, __p); }
+/// The tokens of [__from, __to).
+consteval token_sequence tokens_between(info __from, info __to) {
+  return token_sequence(__token_tag(), __builtin_ti_token_seq(19, __from, __to));
+}
+/// Queued like queue_injection: when the queued tokens are put in, the
+/// tokens from current_input() up to __p are removed (they must have paired
+/// brackets). The last call counts.
+consteval void queue_resume_at(info __p) { __builtin_ti_inject(5, __p); }
+
 } // namespace meta
 } // namespace std
 

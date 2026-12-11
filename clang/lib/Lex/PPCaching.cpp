@@ -356,3 +356,40 @@ void Preprocessor::ReplacePreviousCachedToken(ArrayRef<Token> NewToks) {
   CachedTokens.erase(CachedTokens.begin() + CachedLexPos - 1 + NewToks.size());
   CachedLexPos += NewToks.size() - 1;
 }
+
+/// The tail of a copy of \p CopySize cached tokens that holds the \p Unread
+/// cached tokens not read yet, if it holds them all (they were lexed while
+/// the copy was being made).
+static bool unreadTail(size_t CopySize, size_t Unread, size_t &Begin) {
+  if (CopySize < Unread)
+    return false;
+  Begin = CopySize - Unread;
+  return true;
+}
+
+void Preprocessor::eraseUnreadCachedTokens(size_t N) {
+  size_t Unread = CachedTokens.size() - CachedLexPos;
+  N = std::min(N, Unread);
+  for (auto &[Copy, Pos] : UnannotatedBacktrackTokens) {
+    size_t Begin;
+    if (unreadTail(Copy.size(), Unread, Begin))
+      Copy.erase(Copy.begin() + Begin, Copy.begin() + Begin + N);
+  }
+  CachedTokens.erase(CachedTokens.begin() + CachedLexPos,
+                     CachedTokens.begin() + CachedLexPos + N);
+}
+
+void Preprocessor::replaceUnreadCachedTokens(ArrayRef<Token> Toks) {
+  size_t Unread = CachedTokens.size() - CachedLexPos;
+  for (auto &[Copy, Pos] : UnannotatedBacktrackTokens) {
+    size_t Begin;
+    if (unreadTail(Copy.size(), Unread, Begin)) {
+      Copy.erase(Copy.begin() + Begin, Copy.end());
+      Copy.append(Toks.begin(), Toks.end());
+    }
+  }
+  CachedTokens.erase(CachedTokens.begin() + CachedLexPos, CachedTokens.end());
+  CachedTokens.append(Toks.begin(), Toks.end());
+  if (!Toks.empty() && !InCachingLexMode())
+    EnterCachingLexMode();
+}

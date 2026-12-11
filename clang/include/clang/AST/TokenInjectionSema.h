@@ -142,6 +142,32 @@ public:
   }
   virtual void endTryQueue() {}
 
+  /// The tokens after a consteval block or a macro call (spec 2.9). A place
+  /// is an input session and a number of tokens into it.
+  enum class InputRead { Token, End, Gone };
+  /// The place right after what \p Source evaluates: offset 0 of its input
+  /// session (an empty input where there is none, e.g. at an
+  /// instantiation).
+  virtual const ReflectedPreprocessorPart *
+  currentInput(InjectionSource Source) {
+    return nullptr;
+  }
+  /// The place \p Offset tokens into the session \p Session (uniqued).
+  virtual const ReflectedPreprocessorPart *inputPlace(unsigned Session,
+                                                     unsigned Offset) {
+    return nullptr;
+  }
+  /// The token at \p Offset of the session \p Session: Token, the end of
+  /// the input, or Gone (the session is over or cannot be read here).
+  virtual InputRead inputToken(unsigned Session, unsigned Offset, Token &Tok) {
+    return InputRead::Gone;
+  }
+  /// queue_resume_at: what \p Source queued is put after the first \p
+  /// Offset tokens of its session \p Session, which are removed; the last
+  /// call counts.
+  virtual void queueResumeAt(InjectionSource Source, unsigned Session,
+                             unsigned Offset, SourceRange Site) {}
+
   ///@}
 
   /// The expansion log (-fdump-lang-injection), or null when it is off: the

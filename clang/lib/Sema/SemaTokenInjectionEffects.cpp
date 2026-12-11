@@ -25,6 +25,8 @@
 #include "clang/Lex/HeaderSearch.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/EffectJournal.h"
+#include "clang/AST/ReflectionPreprocessor.h"
+#include "clang/Lex/Token.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaNative.h"
@@ -165,6 +167,63 @@ EffectJournal::takePendingInjections(InjectionSource Source) {
     return true;
   });
   return Taken;
+}
+
+const ReflectedPreprocessorPart *
+EffectJournal::inputPlace(unsigned Session, unsigned Offset) {
+  const ReflectedPreprocessorPart *&P = InputPlaces[{Session, Offset}];
+  if (!P) {
+    Token Tok;
+    SourceLocation Loc;
+    if (Session && inputToken(Session, Offset, Tok) == InputRead::Token)
+      Loc = Tok.getLocation();
+    P = ReflectedPreprocessorPart::createInputPlace(S.Context, Session, Offset,
+                                                    Loc);
+  }
+  return P;
+}
+
+const ReflectedPreprocessorPart *
+EffectJournal::currentInput(InjectionSource Source) {
+  TokenInjectionHandler *H = S.TokenInjection().getTokenInjectionHandler();
+  return inputPlace(H ? H->inputSession(Source) : 0, 0);
+}
+
+TokenInjectionSema::InputRead
+EffectJournal::inputToken(unsigned Session, unsigned Offset, Token &Tok) {
+  if (!Session)
+    return InputRead::End;
+  TokenInjectionHandler *H = S.TokenInjection().getTokenInjectionHandler();
+  return H ? H->inputToken(Session, Offset, Tok) : InputRead::Gone;
+}
+
+void EffectJournal::queueResumeAt(InjectionSource Source, unsigned Session,
+                                  unsigned Offset, SourceRange Site) {
+  uint64_t Serial = NextSerial++;
+  Resumes.push_back({Source, Session, Offset, Serial});
+  struct Undo final : JournalEntry {
+    EffectJournal &J;
+    uint64_t Serial;
+    Undo(EffectJournal &J, uint64_t Serial) : J(J), Serial(Serial) {}
+    void undo(Sema &) override {
+      llvm::erase_if(J.Resumes, [&](const PendingResume &R) {
+        return R.Serial == Serial;
+      });
+    }
+  };
+  record(std::make_unique<Undo>(*this, Serial));
+}
+
+std::optional<std::pair<unsigned, unsigned>>
+EffectJournal::takeResume(const ConstevalBlockDecl *Block) {
+  std::optional<std::pair<unsigned, unsigned>> Last;
+  llvm::erase_if(Resumes, [&](const PendingResume &R) {
+    if (R.Source.Block != Block)
+      return false;
+    Last = {R.Session, R.Offset};
+    return true;
+  });
+  return Last;
 }
 
 void EffectJournal::dropPendingInjection(uint64_t Serial) {
