@@ -1156,14 +1156,14 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       bool Static = Targets[T].Kind != "shared";
       bool MSVC = NativeTriple.isWindowsMSVCEnvironment();
       CopyFile[T] =
-          Static ? (MSVC ? In("native/" + N + ".native.lib")
-                         : In("native/lib" + N + ".native.a"))
-                 : (Windows ? In("native/" + N + ".native.dll")
-                            : In("native/lib" + N + ".native" +
+          Static ? (MSVC ? In("native/" + N + ".native-copy.lib")
+                         : In("native/lib" + N + ".native-copy.a"))
+                 : (Windows ? In("native/" + N + ".native-copy.dll")
+                            : In("native/lib" + N + ".native-copy" +
                                  (NativeTriple.isOSDarwin() ? ".dylib" : ".so")));
       // What links it: on Windows a DLL's import library.
       CopyLinkInput[T] = (!Static && Windows)
-                             ? In("native/" + N + ".native.lib")
+                             ? In("native/" + N + ".native-copy.lib")
                              : CopyFile[T];
     }
   }
@@ -1181,6 +1181,11 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         const TargetDesc &R = Targets[TargetIndex[I.Target]];
         if (!Cross && R.File)
           F = *R.File;
+      } else if (StringRef(I.Str).starts_with("-L") && I.Str.size() > 2) {
+        // A library whose DLL is not next to its import library gives that
+        // directory in native-link itself.
+        appendUnique(Dirs, I.Str.substr(2));
+        continue;
       } else if (!StringRef(I.Str).starts_with("-")) {
         F = I.Str;
       }
