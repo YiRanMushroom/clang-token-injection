@@ -120,7 +120,7 @@ public:
   /// compile (recon/spec/behavior.md 4.5), when no module builder provides
   /// them (Preprocessor::ModuleFileOfVersionProvider): target versions for
   /// `import` in the native build (cc1 -ftarget-import-file=, else
-  /// -fmodule-file=). There is no `native import` (4.5).
+  /// -fmodule-file=). `native import` is only in native code (4.5).
   std::map<std::string, std::string, std::less<>> TargetImportFiles;
 
   /// The directories used to load prebuilt module files.
