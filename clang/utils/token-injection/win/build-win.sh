@@ -18,6 +18,8 @@
 #                     its directory, else from the PATH, else from the newest /usr/lib/llvm-*/bin.
 #          HOST_CC/HOST_CXX   compiler for stage 1 (default clang/clang++ if found, else cc/c++)
 #          LLVM_MINGW_TARBALL=<path>   local copy of the llvm-mingw release (else it is downloaded)
+#          ASSERTIONS=ON|OFF   LLVM_ENABLE_ASSERTIONS of the packaged clang (default ON); its
+#                     `clang --version` says which (Build config: +assertions)
 #          NATIVE_CC/NATIVE_CXX   compiler for the native tablegens of the cross build
 #                     (RUNTIMES=llvm-mingw; default HOST_CC/HOST_CXX)
 #          RUNTIMES=self only:
@@ -232,7 +234,7 @@ win() {
     -DLLVM_HOST_TRIPLE=$T -DLLVM_DEFAULT_TARGET_TRIPLE=$T \
     "${NATIVE[@]}" \
     -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra;lld" -DLLVM_TARGETS_TO_BUILD=X86 \
-    -DLLVM_ENABLE_ASSERTIONS=ON -DCLANG_USE_EXPERIMENTAL_CONST_INTERP=ON \
+    -DLLVM_ENABLE_ASSERTIONS=${ASSERTIONS:-ON} -DCLANG_USE_EXPERIMENTAL_CONST_INTERP=ON \
     -DCLANG_DEFAULT_RTLIB=compiler-rt -DCLANG_DEFAULT_UNWINDLIB=libunwind \
     -DCLANG_DEFAULT_CXX_STDLIB=libc++ -DCLANG_DEFAULT_LINKER=lld \
     -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF \
