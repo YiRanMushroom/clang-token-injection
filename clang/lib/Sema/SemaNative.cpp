@@ -293,7 +293,7 @@ ExprResult SemaNative::typeName(CallExpr *Call) {
                                /*Pascal=*/false, StrTy, Loc);
 }
 
-ExprResult SemaNative::crossingTypes(CallExpr *Call) {
+ExprResult SemaNative::crossingTypes(CallExpr *Call, unsigned Which) {
   SourceLocation Loc = Call->getBeginLoc();
   NamespaceDecl *Meta = getMetaNamespace(S, Loc);
   auto Find = [&](StringRef Name) -> ClassTemplateDecl * {
@@ -318,13 +318,22 @@ ExprResult SemaNative::crossingTypes(CallExpr *Call) {
         Spec->getTemplateArgs()[0].getKind() != TemplateArgument::Type)
       continue;
     QualType T = Spec->getTemplateArgs()[0].getAsType();
+    const Type *CT = S.Context.getCanonicalType(T).getTypePtr();
     if (T->isDependentType() || T->isVoidType() || T->isPointerType() ||
-        T->isReferenceType() || T.hasQualifiers() ||
-        !Seen.insert(S.Context.getCanonicalType(T).getTypePtr()).second)
+        T->isReferenceType() || T.hasQualifiers() || !Seen.insert(CT).second)
+      continue;
+    if (Which == 3) {
+      CrossingSnapshot.insert(CT);
+      continue;
+    }
+    if (Which && CrossingSnapshot.contains(CT) != (Which == 2))
       continue;
     TArgs.addArgument(TemplateArgumentLoc(
         TemplateArgument(T), S.Context.getTrivialTypeSourceInfo(T, Loc)));
   }
+  if (Which == 3)
+    return IntegerLiteral::Create(S.Context, llvm::APInt(32, 0),
+                                  S.Context.IntTy, Loc);
   QualType ListTy = S.CheckTemplateIdType(
       ElaboratedTypeKeyword::None, TemplateName(List), Loc, TArgs,
       /*Scope=*/nullptr, /*ForNestedNameSpecifier=*/false);
@@ -661,8 +670,19 @@ ExprResult SemaNative::checkRef(CallExpr *Call) {
     return findImplementation(Call, Op == 2);
   if (Op == 3)
     return typeName(Call);
-  if (Op == 4)
-    return crossingTypes(Call);
+  // 4: the crossing types; with a third argument 1 those that are not in
+  // the snapshot, 2 those in it. 5: take the snapshot (an int 0).
+  if (Op == 4 && Call->getNumArgs() <= 3) {
+    llvm::APSInt Which(32);
+    if (Call->getNumArgs() == 3 && S.BuiltinConstantArg(Call, 2, Which))
+      return ExprError();
+    if (Which.getZExtValue() <= 2)
+      return crossingTypes(Call, Which.getZExtValue());
+  }
+  if (Op == 5 && Call->getNumArgs() == 1) {
+    CrossingSnapshot.clear();
+    return crossingTypes(Call, 3);
+  }
   S.Diag(Call->getBeginLoc(), diag::err_native_ref_misuse)
       << "operation " + std::to_string(Op.getSExtValue()) + " does not exist";
   return ExprError();
@@ -1044,6 +1064,11 @@ static const char NativeUnitPrelude[] =
     "#include <unordered_set>\n#include <utility>\n#include <vector>\n"
     "#include <meta>\n";
 
+/// After the imports of a generated unit: the crossing types every unit
+/// with these imports has (crossingTypes).
+static const char CrossingSnapshotLine[] =
+    "static_assert(__builtin_ti_native_ref(5) == 0);\n";
+
 void SemaNative::prepare() {
   // The precompiled header of what every generated unit includes is built
   // while the translation unit is parsed, if it is not in the cache yet.
@@ -1057,6 +1082,7 @@ void SemaNative::prepare() {
 
 SemaNative::Entry SemaNative::getEntry(const std::string &Name,
                                          const std::string &Text,
+                                         const std::string &SharedText,
                                          std::function<bool(StringRef)>
                                              OnCompileError,
                                          SourceLocation Loc) {
@@ -1074,6 +1100,9 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
   NativeBuildCache::Source Src{"generated for '" + Name + "'", Text,
                                std::move(OnCompileError)};
   Src.Prelude = NativeUnitPrelude;
+  NativeBuildCache::Source Shared{"generated for '" + Name + "'", SharedText,
+                                  nullptr};
+  Shared.Prelude = NativeUnitPrelude;
   // The module files the text names (call()).
   std::string ModuleOptions;
   for (StringRef Line : llvm::split(StringRef(Text), '\n')) {
@@ -1081,9 +1110,9 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
       continue;
     ModuleOptions += "'-fmodule-file=" + Line.rsplit(' ').first.str() + "' ";
   }
-  if (!Cache->buildObjects(Loc, Src, ModuleOptions, Objects) ||
-      Objects.empty() ||
-      Objects[0].Key.empty())
+  NativeBuildCache::Source Sources[] = {std::move(Src), std::move(Shared)};
+  if (!Cache->buildObjects(Loc, Sources, ModuleOptions, Objects) ||
+      Objects.size() != 2 || Objects[0].Key.empty() || Objects[1].Key.empty())
     return {};
   // On ELF hosts a minimal link: the libraries it needs are loaded already
   // (loadLibraries), and its undefined symbols are theirs.
@@ -1407,6 +1436,16 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
   }
   // Run again (Thrown) when an exception of a type not named yet left it.
   const std::string BaseText = Text;
+  // The catch of the exceptions of the types every unit with these imports
+  // has (the snapshot): compiled once for them, linked into each unit.
+  const std::string SharedText =
+      BaseText + NativeUnitPrelude + Imports + CrossingSnapshotLine +
+      "bool ::std::meta::__native_shared_catch(const ::std::exception_ptr "
+      "&__e, ::std::string &__res) {\n"
+      "  return ::std::meta::__native_catch(__e, __res, "
+      "__builtin_ti_native_ref(4, (int *)nullptr, 2), "
+      "::std::meta::__native_basic_types{}, "
+      "::std::meta::__native_types<>{});\n}\n";
   std::vector<std::string> Thrown;
   // The reflections native code obtains during the call (4.4): the handles
   // of the arguments were made while they were sent.
@@ -1418,7 +1457,7 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
   for (;;) {
     Text = BaseText;
     // The library types that cross (4.2) can be named there.
-    Text += NativeUnitPrelude + Imports;
+    Text += NativeUnitPrelude + Imports + CrossingSnapshotLine;
     unsigned FirstTypeLine = llvm::count(Text, '\n') + 1;
     for (size_t I = 0; I != TypeArgs.size(); ++I)
       Text += "using __tin_targ" + std::to_string(I) + " = " +
@@ -1469,7 +1508,7 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
           << TypeArgs[Line - FirstTypeLine].Shown << Name;
       return true;
     };
-    Entry E = getEntry(Name, Text, OnCompileError, Loc);
+    Entry E = getEntry(Name, Text, SharedText, OnCompileError, Loc);
     if (!E.valid())
       return false;
     int Status = 0;
