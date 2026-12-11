@@ -1352,6 +1352,10 @@ private:
     /// CachedTokens - The sequence of tokens that comprises the initializer,
     /// including any leading '='.
     CachedTokens Toks;
+
+    /// The token after the initializer as written (',' or ';'), the end of
+    /// its input for token injection (2.9); tok::unknown if none.
+    Token After = [] { Token T; T.startToken(); return T; }();
   };
 
   /// LateParsedDeclarationsContainer - During parsing of a top (non-nested)
