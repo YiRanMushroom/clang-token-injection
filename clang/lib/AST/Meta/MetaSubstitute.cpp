@@ -199,6 +199,9 @@ static const APValue *walkLValuePath(ASTContext &C, QualType T,
   return V;
 }
 
+static bool readObjectValue(MetaContext &Ctx, const APValue &LV,
+                            APValue &Result);
+
 /// Reads the value of the object the glvalue \p GL designates, as an
 /// evaluation nested in the running one.
 static bool readValue(MetaContext &Ctx, Expr *GL, APValue &Result) {
@@ -216,6 +219,16 @@ static bool readValue(MetaContext &Ctx, Expr *GL, APValue &Result) {
   APValue LV;
   if (!Ctx.evaluateNested(GL, ConstantExprKind::Normal, LV))
     return false;
+  return readObjectValue(Ctx, LV, Result);
+}
+
+/// Reads the value of the object the lvalue \p LV designates from the value
+/// its complete object holds: a variable usable in constant expressions, a
+/// template parameter object or a lifetime-extended temporary. Nothing is
+/// evaluated.
+static bool readObjectValue(MetaContext &Ctx, const APValue &LV,
+                            APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
   if (!LV.isLValue())
     return Ctx.failNotImplemented();
   const ValueDecl *Base = LV.getLValueBase().dyn_cast<const ValueDecl *>();
@@ -513,6 +526,30 @@ static bool extract(MetaContext &Ctx, QualType T, ReflectionValue R,
   if (R.isValue()) {
     U = R.castAsConstant()->getType();
     V = R.castAsConstant()->getValue();
+  } else if ((R.isObject() || isa_and_present<VarDecl>(D)) &&
+             Ctx.getEvaluatorKind() == EvaluatorKind::Direct &&
+             (R.isObject() ? R.castAsConstant()->getType()
+                           : D->getType().getNonReferenceType())
+                 ->isRecordType()) {
+    // From native code (spec 4.4): the value the object already holds, of
+    // any class type that crosses (std::optional, std::string, ...), not
+    // formed into a constant by reflect_constant.
+    APValue LV;
+    if (R.isObject()) {
+      LV = R.castAsConstant()->getValue();
+      U = R.castAsConstant()->getType();
+    } else {
+      const auto *VD = cast<VarDecl>(D);
+      ensureInstantiated(Ctx, VD);
+      if (!VD->isUsableInConstantExpressions(C))
+        return CannotExtract(0);
+      if (!objectOfVariable(Ctx, R, VD, LV))
+        return false;
+      U = VD->getType().getNonReferenceType();
+    }
+    if (!C.hasSameType(T.getUnqualifiedType(), U.getUnqualifiedType()))
+      return Mismatch(1, U, /*AsRef=*/false);
+    return readObjectValue(Ctx, LV, Result);
   } else if (R.isObject() || isa_and_present<VarDecl>(D)) {
     // extract-value<T>(constant_of(r)) ([meta.reflection.extract]): the value
     // must be one reflect_constant can represent (a structural type; an array
