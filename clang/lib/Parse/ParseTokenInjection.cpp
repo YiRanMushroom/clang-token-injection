@@ -154,7 +154,9 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
     if (beginInjection(E.Target, E.Seq, E.Site, Toks))
       InPlace.append(Toks.begin(), Toks.end());
   }
-  if (InPlace.empty() && !Paren)
+  // 2.9: the tokens queue_resume_at removes from the block's input.
+  unsigned Skip = Paren ? 0 : takeInputSkip(Block);
+  if (InPlace.empty() && !Paren && !Skip)
     return;
   prepareInjectedTokens(InPlace, /*Runs=*/{});
   if (Paren) {
@@ -162,8 +164,11 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
     ParenBlockTokens = std::move(InPlace);
     return;
   }
-  // In front of the current token, the first token after the block.
+  // In front of the current token, the first token after the block (or the
+  // first after those removed).
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  for (unsigned I = 0; I != Skip; ++I)
+    P.ConsumeAnyToken();
   InPlace.push_back(P.Tok);
   spliceTokens(Begin, InPlace);
 }

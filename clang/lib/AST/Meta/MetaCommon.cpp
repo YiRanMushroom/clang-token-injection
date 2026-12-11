@@ -769,6 +769,8 @@ StringRef meta::describeReflection(ReflectionValue R) {
       return "a translation unit";
     case ReflectedPreprocessorPart::EvaluationPlace:
       return "an evaluation place";
+    case ReflectedPreprocessorPart::InputPlace:
+      return "an input place";
     }
     llvm_unreachable("unknown preprocessor part");
   }

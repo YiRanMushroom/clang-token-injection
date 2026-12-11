@@ -56,6 +56,14 @@ class TokenInjectionBuiltin<string name, string prototype,
 //                           token t (integer, floating, character, true,
 //                           false; or a value token), as reflect_constant
 //                           gives it
+//   15 ()                   current_input (spec 2.9): the place after the
+//                           consteval block or macro call being evaluated
+//   16 (p)                  token_at: the token at the place p (a sequence
+//                           of one token, empty at the end)
+//   17 (p)                  next_input: the place after the token at p
+//   18 (p)                  skip_group: at an opening bracket, the place
+//                           after its closing one
+//   19 (p, q)               tokens_between: the tokens of [p, q)
 //   14 (s, kind, msg...)    error_at (kind 0), warning_at (1), note_at (2):
 //                           the diagnostic msg (a string as pointer and
 //                           length) at the first token of s; the null
@@ -117,6 +125,9 @@ def TITokenText : TokenInjectionBuiltin<"token_text", "char const*(...)",
 //               d: 1 if a sequence equal to an earlier one is queued again
 //    4 (r, f)   queue_meta_function(r, f): f(r) is applied when the block
 //               ends, r counting as complete (recon/spec/behavior.md 15.3)
+//    5 (p)      queue_resume_at(p): the tokens from current_input() to the
+//               place p are removed when the queued tokens are put in
+//               (spec 2.9)
 //===----------------------------------------------------------------------===//
 def TIInject : TokenInjectionBuiltin<"inject", "void(...)",
                                      [NoThrow, CustomTypeChecking]>;

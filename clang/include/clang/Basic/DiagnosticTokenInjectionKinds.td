@@ -41,6 +41,19 @@ def err_ti_unexpected_injected_token : Error<
   "unexpected token in injected tokens">;
 
 // Injection (T1-INJECT; texts of the GCC implementation).
+def err_ti_resume_keep_current : Error<
+  "queue_resume_at cannot yet remove the token after a call written after "
+  "'@' without brackets">;
+def note_ti_input : Note<
+  "%select{the argument is not a place of the input (current_input)|"
+  "the place is no longer readable: the compiler has read past it|"
+  "the place is at the end of the input|"
+  "skip_group: the token at the place is not an opening bracket|"
+  "tokens_between: the second place is before the first|"
+  "queue_resume_at: the place is not in the input of this evaluation|"
+  "queue_resume_at: the tokens to remove do not have paired brackets|"
+  "queue_resume_at: the token after a call written without brackets after "
+  "'@' cannot be removed yet}0">;
 def note_ti_inject_outside_block : Note<
   "'%0' not evaluated from 'consteval' block">;
 def note_ti_inject_bad_target : Note<

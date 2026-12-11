@@ -69,6 +69,9 @@ public:
                                      const TokenSequence *Seq,
                                      SourceRange Site) override;
   void EndWellFormedTrials() override;
+  unsigned inputSession(const InjectionSource &Source) override;
+  TokenInjectionSema::InputRead inputToken(unsigned Session, unsigned Offset,
+                                           Token &Tok) override;
 
   /// During a trial: the parser has passed the cut-off token (it
   /// acted on it, or consumed it).
@@ -1026,12 +1029,56 @@ private:
   /// false after an error.
   bool expandPlainCall(FunctionDecl *Macro, const Token &Name,
                        ArrayRef<Token> Args, SourceRange Site,
-                       SmallVectorImpl<Token> &Out);
+                       SmallVectorImpl<Token> &Out,
+                       const ConstevalBlockDecl **BlockOut = nullptr);
   /// Expands the uses of macros declared without '!' in tokens that are
   /// spliced into the stream (which the preprocessor does not see again).
   void expandPlainMacrosIn(SmallVectorImpl<Token> &Toks);
   /// expandPlainMacro is reading arguments: nothing is expanded.
   bool CollectingPlainArgs = false;
+
+public:
+  /// Spec 2.9 (ParseMacroCall.cpp): the tokens after a consteval block or a
+  /// macro call while it is evaluated. AtCurrent: the parser's current token
+  /// is the first of them (after a block); AfterCurrent: the token after it
+  /// (the current token ends the call); Lexer: the preprocessor's next token
+  /// (a macro without '!', expanded as it is lexed).
+  enum class InputMode { AtCurrent, AfterCurrent, Lexer };
+  struct InputSession {
+    unsigned Id;
+    InputMode Mode;
+    /// Parser modes: the parser's current token when it opened.
+    SourceLocation Current;
+    /// The evaluation it belongs to: the first that asks for it.
+    InjectionSource Source;
+    bool Bound = false;
+    /// The tokens read so far; the end's (a closing bracket or the end of
+    /// the file) is the last once End is set.
+    SmallVector<Token, 8> Read;
+    std::optional<unsigned> End;
+    unsigned Depth = 0;
+    /// What queue_resume_at removed, once taken (takeInputSkip).
+    unsigned Skipped = 0;
+  };
+  /// Opens a session for the evaluation that follows.
+  void beginInput(InputMode Mode);
+  /// Closes the innermost session: the number of its tokens that
+  /// queue_resume_at of \p Block (the block evaluated, null if none) asks
+  /// to remove, and the session.
+  std::pair<unsigned, InputSession> endInput(const ConstevalBlockDecl *Block);
+  /// After a parser session: expands the uses of macros without '!' among
+  /// its tokens that stay (they were read ahead without expansion).
+  void expandPeekedPlainMacros(const InputSession &S, unsigned Skip);
+  /// The number of tokens queue_resume_at of \p Block asks to remove from
+  /// the innermost session, now (onAfterConstevalBlock).
+  unsigned takeInputSkip(const ConstevalBlockDecl *Block);
+
+private:
+  SmallVector<InputSession, 2> InputSessions;
+  unsigned NextInputSession = 1;
+  /// Reads the session's tokens up to \p Offset; false if they cannot be
+  /// read (the parser has moved).
+  bool fillInput(InputSession &S, unsigned Offset);
 
   /// Whether trySpliceMacroCall() can splice.
   const bool SpliceSitesActive = spliceSitesActive(P.getLangOpts());

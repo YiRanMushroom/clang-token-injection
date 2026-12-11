@@ -121,6 +121,14 @@ UnsignedOrNone Program::createGlobal(const ValueDecl *VD, const Expr *Init,
     if (RedeclBlock != NewGlobal) {
       RedeclBlock->movePointersTo(NewGlobal);
       RedeclBlock->invokeDtor();
+      // Every index that holds the old block holds the new one now.
+      // Declarations merged from several modules can share one block through
+      // different indices (one of them not among these redeclarations yet
+      // when it was given the block); otherwise one of them would keep the
+      // destroyed block (FIX-R13-STORED-VALUES-MULTIMOD).
+      for (Block *&G : Globals)
+        if (G == RedeclBlock)
+          G = NewGlobal;
     }
 
     Globals[Iter->second] = NewGlobal;

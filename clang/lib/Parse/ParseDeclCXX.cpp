@@ -1110,6 +1110,23 @@ Decl *Parser::ParseConstevalBlockDeclaration(SourceLocation &DeclEnd,
   if (Lambda.isInvalid())
     return nullptr;
 
+  // Token injection: the tokens after the block are its input (spec 2.9),
+  // read while it is evaluated; the session ends after onAfterConstevalBlock
+  // has removed what queue_resume_at asked for.
+  struct InputGuard {
+    TokenInjectionParser *TIP = nullptr;
+    ~InputGuard() {
+      if (!TIP)
+        return;
+      auto [Skip, Input] = TIP->endInput(nullptr);
+      TIP->expandPeekedPlainMacros(Input, Skip);
+    }
+  } EndInput;
+  if (getLangOpts().TokenInjection) {
+    TokenInjection->beginInput(TokenInjectionParser::InputMode::AtCurrent);
+    EndInput.TIP = TokenInjection.get();
+  }
+
   // The call ends where the body ends, so that the block's source range
   // covers its body (tools such as clangd find nothing in it otherwise).
   ExprResult Call = Actions.ActOnCallExpr(

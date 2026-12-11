@@ -248,6 +248,12 @@ void SemaTokenInjection::checkMacroRedeclaration(FunctionDecl *FD) {
   const FunctionDecl *Prev = FD->getPreviousDecl();
   if (!Prev || FD->isFunctionTemplateSpecialization())
     return;
+  // The same declaration of a header read again after an import whose global
+  // module fragment has it (import gtl; then #include <meta>): one entity of
+  // the global module, merged as other declarations are.
+  if (Prev->isFromASTFile() && !Prev->isInNamedModule() &&
+      !FD->isInNamedModule())
+    return;
   Diag(FD->getLocation(), diag::err_ti_macro_redeclared) << FD->getDeclName();
   Diag(Prev->getLocation(), diag::note_previous_declaration);
   FD->setInvalidDecl();

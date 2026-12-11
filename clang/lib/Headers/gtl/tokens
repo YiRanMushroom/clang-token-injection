@@ -428,6 +428,29 @@ token_cursor(std::meta::token_sequence) -> token_cursor<std::meta::token_sequenc
 token_cursor(std::meta::native::token_sequence)
     -> token_cursor<std::meta::native::token_sequence>;
 
+/// What gtl::take_block() takes: the tokens inside the braces, and whether
+/// there was a block.
+struct taken_block {
+  std::meta::token_sequence body;
+  bool found;
+};
+
+/// The block written right after the current macro call or consteval block
+/// (spec 2.9), as Kotlin's trailing lambda: with a '{' next, the tokens
+/// inside it, and queue_resume_at after its '}' (the block is not read again
+/// after the expansion); otherwise {{}, false}, nothing skipped.
+consteval taken_block take_block() {
+  using namespace std::meta;
+  info __p = current_input();
+  if (!token_at(__p).is("{"))
+    return {token_sequence(), false};
+  info __end = skip_group(__p);
+  token_sequence __contents = tokens_between(next_input(__p), __end);
+  queue_resume_at(__end);
+  // Without the closing brace.
+  return {__contents.subseq(0, __contents.size() ? __contents.size() - 1 : 0), true};
+}
+
 } // namespace gtl
 
 #endif // GTL_TOKENS
