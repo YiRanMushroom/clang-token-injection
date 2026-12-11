@@ -896,6 +896,14 @@ _Rp __native_invoke(_Rp (*__f)(_Pp...), const __lazy_t<_Rp, wire_data> &__args,
   return __f(__native_from_rt<_Pp>(__args[_Is])...);
 }
 
+/// In a generated unit: __native_catch of the crossing types every unit
+/// with the same imports has and of the basic types, compiled once for them
+/// (one object linked into each unit's library, and local to it).
+#ifndef _WIN32
+__attribute__((__visibility__("hidden")))
+#endif
+bool __native_shared_catch(const exception_ptr &__e, ::std::string &__res);
+
 /// _Thrown: the types of exceptions the native function threw in an earlier
 /// run of this call, named by the compiler (__native_types<...>).
 template <class _Thrown, class _Rp, class... _Pp>
@@ -940,9 +948,12 @@ int __native_thunk(_Rp (*__f)(_Pp...), const char *__input,
   } catch (...) {
     __status = 2;
     try {
-      if (__native_catch(::std::current_exception(), __res,
-                         __builtin_ti_native_ref(4, (_Rp *)nullptr),
-                         __native_basic_types{}, _Thrown{}))
+      // The crossing types of this unit only are caught here.
+      exception_ptr __e = ::std::current_exception();
+      if (__native_shared_catch(__e, __res) ||
+          __native_catch(__e, __res,
+                         __builtin_ti_native_ref(4, (_Rp *)nullptr, 1),
+                         __native_types<>{}, _Thrown{}))
         __status = 3;
       else
         __res = __native_thrown_type_name();

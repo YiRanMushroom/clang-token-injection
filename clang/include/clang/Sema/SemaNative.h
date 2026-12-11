@@ -162,8 +162,13 @@ private:
   /// The name a type is known under, as a string literal.
   ExprResult typeName(CallExpr *Call);
   /// std::meta::__native_types<T...>{} for the types T that cross: those of
-  /// the complete specializations of std::meta::wire.
-  ExprResult crossingTypes(CallExpr *Call);
+  /// the complete specializations of std::meta::wire. \p Which: 0 all of
+  /// them; 1 those not in CrossingSnapshot; 2 those in it.
+  ExprResult crossingTypes(CallExpr *Call, unsigned Which);
+  /// The crossing types at __builtin_ti_native_ref(5), which a generated
+  /// unit has right after its imports: the shared catch object of a set of
+  /// imports catches them (Which 2), the unit the others (Which 1).
+  llvm::SmallPtrSet<const Type *, 16> CrossingSnapshot;
   ExprResult findImplementation(CallExpr *Call, bool IsSpecialization);
   /// The template of the qualified name \p Name, or null.
   TemplateDecl *lookupTemplate(StringRef Name, SourceLocation Loc);
@@ -179,7 +184,10 @@ private:
   bool nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
                     std::string &Target, bool &DebugRuntime,
                     bool Quiet = false);
+  /// \p SharedText: the shared catch unit of \p Text's imports, linked with
+  /// it.
   Entry getEntry(const std::string &Name, const std::string &Text,
+                   const std::string &SharedText,
                    std::function<bool(StringRef)> OnCompileError,
                    SourceLocation Loc);
   /// The settings every native build of this compilation shares: the cache,
