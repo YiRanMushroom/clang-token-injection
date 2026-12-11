@@ -112,9 +112,10 @@ public:
   /// Directories searched for the shared libraries native code depends on
   /// (-fnative-library-dir=).
   std::vector<std::string> NativeLibraryDirs;
-  /// How native calls are run (-fnative-calls=): "isolated" (the default:
-  /// in a separate process, clang-native-helper), "in-process" or "none".
-  std::string NativeCalls = "isolated";
+  /// How native calls are run (-fnative-calls=): "in-process" (the
+  /// compiler's default), "isolated" (in a separate process,
+  /// clang-native-helper; clangd's default) or "none" (spec 4.4).
+  std::string NativeCalls = "in-process";
   /// -fnative-helper-optional (clangd's default mode): "isolated" without
   /// the helper runs no call, as "none", instead of an error.
   bool NativeHelperOptional = false;

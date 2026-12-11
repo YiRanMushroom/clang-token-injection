@@ -254,6 +254,16 @@ void Preprocessor::Backtrack() {
   recomputeCurLexerKind();
 }
 
+void Preprocessor::fireCachedTokenWatches(SourceLocation Loc) {
+  while (!CachedTokenWatches.empty() &&
+         CachedTokenWatches.back().first == Loc) {
+    llvm::unique_function<void()> F =
+        std::move(CachedTokenWatches.back().second);
+    CachedTokenWatches.pop_back();
+    F();
+  }
+}
+
 void Preprocessor::CachingLex(Token &Result) {
   if (!InCachingLexMode())
     return;
@@ -265,6 +275,8 @@ void Preprocessor::CachingLex(Token &Result) {
   if (CachedLexPos < CachedTokens.size()) {
     Result = CachedTokens[CachedLexPos++];
     Result.setFlag(Token::IsReinjected);
+    if (LLVM_UNLIKELY(!CachedTokenWatches.empty()))
+      fireCachedTokenWatches(Result.getLocation());
     return;
   }
 

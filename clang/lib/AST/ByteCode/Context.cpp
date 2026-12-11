@@ -21,6 +21,7 @@
 #include "PrimType.h"
 #include "Program.h"
 #include "clang/AST/ASTLambda.h"
+#include "clang/AST/ConstevalProfiler.h"
 #include "clang/AST/Expr.h"
 #include "clang/Basic/TargetInfo.h"
 
@@ -41,6 +42,16 @@ Context::Context(ASTContext &Ctx) : Ctx(Ctx), P(new Program(*this)) {
 
 Context::~Context() = default;
 
+/// -fconsteval-profile: what an evaluation the compiler starts on its own is.
+static std::string profiledFolding() { return "folding"; }
+static std::string profiledDecl(StringRef What, const NamedDecl *D) {
+  std::string S = (What + " ").str();
+  llvm::raw_string_ostream OS(S);
+  D->getNameForDiagnostic(OS, D->getASTContext().getPrintingPolicy(),
+                          /*Qualified=*/true);
+  return S;
+}
+
 bool Context::isPotentialConstantExpr(const EvalSettings &Settings,
                                       const FunctionDecl *FD) {
   // Get a function handle.
@@ -56,6 +67,9 @@ bool Context::isPotentialConstantExpr(const EvalSettings &Settings,
     return false;
 
   EvalIDScope EvalScope(*this);
+  ConstevalProfiler::OwnEvaluationScope Profile(
+      Profiler, [&] { return profiledDecl("constexpr check of", FD); },
+      FD->getLocation());
   // And run it.
   return Run(Settings, Func);
 }
@@ -64,6 +78,9 @@ void Context::isPotentialConstantExprUnevaluated(const EvalSettings &Settings,
                                                  const Expr *E,
                                                  const FunctionDecl *FD) {
   EvalIDScope EvalScope(*this);
+  ConstevalProfiler::OwnEvaluationScope Profile(
+      Profiler, [&] { return profiledDecl("constexpr check of", FD); },
+      FD->getLocation());
   size_t StackSizeBefore = Stk.size();
   Compiler<EvalEmitter> C(*this, *P, Settings, Stk, FrameAlloc);
 
@@ -76,6 +93,8 @@ void Context::isPotentialConstantExprUnevaluated(const EvalSettings &Settings,
 bool Context::evaluateAsRValue(const EvalSettings &Settings, const Expr *E,
                                APValue &Result) {
   EvalIDScope EvalScope(*this);
+  ConstevalProfiler::OwnEvaluationScope Profile(Profiler, profiledFolding,
+                                                E->getBeginLoc());
   bool Recursing = !Stk.empty();
   size_t StackSizeBefore = Stk.size();
   Compiler<EvalEmitter> C(*this, *P, Settings, Stk, FrameAlloc);
@@ -106,6 +125,8 @@ bool Context::evaluateAsRValue(const EvalSettings &Settings, const Expr *E,
 bool Context::evaluate(const EvalSettings &Settings, const Expr *E,
                        APValue &Result) {
   EvalIDScope EvalScope(*this);
+  ConstevalProfiler::OwnEvaluationScope Profile(Profiler, profiledFolding,
+                                                E->getBeginLoc());
   bool Recursing = !Stk.empty();
   size_t StackSizeBefore = Stk.size();
   Compiler<EvalEmitter> C(*this, *P, Settings, Stk, FrameAlloc);
@@ -138,6 +159,9 @@ bool Context::evaluateAsInitializer(const EvalSettings &Settings,
                                     const VarDecl *VD, const Expr *Init,
                                     APValue &Result) {
   EvalIDScope EvalScope(*this);
+  ConstevalProfiler::OwnEvaluationScope Profile(
+      Profiler, [&] { return profiledDecl("initializer of", VD); },
+      VD->getLocation());
   bool Recursing = !Stk.empty();
   size_t StackSizeBefore = Stk.size();
   Compiler<EvalEmitter> C(*this, *P, Settings, Stk, FrameAlloc);
@@ -169,6 +193,9 @@ bool Context::evaluateAsInitializer(const EvalSettings &Settings,
 
 bool Context::evaluateDestruction(const EvalSettings &Settings,
                                   const VarDecl *VD, APValue Value) {
+  ConstevalProfiler::OwnEvaluationScope Profile(
+      Profiler, [&] { return profiledDecl("destruction of", VD); },
+      VD->getLocation());
   size_t StackSizeBefore = Stk.size();
   Compiler<EvalEmitter> C(*this, *P, Settings, Stk, FrameAlloc);
 
@@ -196,6 +223,8 @@ template <typename ResultT>
 bool Context::evaluateStringRepr(const EvalSettings &Settings,
                                  const Expr *SizeExpr, const Expr *PtrExpr,
                                  ResultT &Result) {
+  ConstevalProfiler::OwnEvaluationScope Profile(Profiler, profiledFolding,
+                                                PtrExpr->getBeginLoc());
   size_t StackSizeBefore = Stk.size();
   Compiler<EvalEmitter> C(*this, *P, Settings, Stk, FrameAlloc);
 
@@ -303,6 +332,8 @@ bool Context::evaluateCharRange(const EvalSettings &Settings,
 
 bool Context::evaluateString(const EvalSettings &Settings, const Expr *E,
                              std::string &Result) {
+  ConstevalProfiler::OwnEvaluationScope Profile(Profiler, profiledFolding,
+                                                E->getBeginLoc());
   size_t StackSizeBefore = Stk.size();
   Compiler<EvalEmitter> C(*this, *P, Settings, Stk, FrameAlloc);
 
@@ -368,6 +399,8 @@ bool Context::evaluateString(const EvalSettings &Settings, const Expr *E,
 
 std::optional<uint64_t> Context::evaluateStrlen(const EvalSettings &Settings,
                                                 const Expr *E) {
+  ConstevalProfiler::OwnEvaluationScope Profile(Profiler, profiledFolding,
+                                                E->getBeginLoc());
   size_t StackSizeBefore = Stk.size();
   Compiler<EvalEmitter> C(*this, *P, Settings, Stk, FrameAlloc);
 
@@ -467,6 +500,8 @@ Context::tryEvaluateObjectSize(const EvalSettings &Settings, const Expr *E,
 std::optional<bool> Context::evaluateWithSubstitution(
     const EvalSettings &Settings, const FunctionDecl *Callee,
     ArrayRef<const Expr *> Args, const Expr *This, const Expr *Condition) {
+  ConstevalProfiler::OwnEvaluationScope Profile(Profiler, profiledFolding,
+                                                Condition->getBeginLoc());
   if (OptPrimType ConditionT = classify(Condition);
       !ConditionT || ConditionT != PT_Bool) {
     return std::nullopt;

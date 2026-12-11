@@ -9,6 +9,7 @@
 #include "clang/Frontend/FrontendAction.h"
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/ConstevalProfiler.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclGroup.h"
 #include "clang/Basic/Builtins.h"
@@ -1471,6 +1472,31 @@ bool FrontendAction::shouldEraseOutputFiles() {
 // Utility Actions
 //===----------------------------------------------------------------------===//
 
+/// The report of -fconsteval-profile: to -fconsteval-profile=<file>, or to
+/// <output>.consteval-profile.txt next to the output; without an output file
+/// (-fsyntax-only), the source's name in the current directory.
+static void writeConstevalProfile(CompilerInstance &CI,
+                                  const ConstevalProfiler &P,
+                                  StringRef Source) {
+  const FrontendOptions &FEOpts = CI.getFrontendOpts();
+  std::string Path = FEOpts.ConstevalProfilePath;
+  if (Path.empty()) {
+    if (!FEOpts.OutputFile.empty() && FEOpts.OutputFile != "-")
+      Path = FEOpts.OutputFile;
+    else
+      Path = llvm::sys::path::filename(Source).str();
+    Path += ".consteval-profile.txt";
+  }
+  std::error_code EC;
+  llvm::raw_fd_ostream OS(Path, EC, llvm::sys::fs::OF_Text);
+  if (EC) {
+    CI.getDiagnostics().Report(diag::err_fe_unable_to_open_output)
+        << Path << EC.message();
+    return;
+  }
+  P.writeReport(OS, Source, FEOpts.ConstevalProfileLimit);
+}
+
 void ASTFrontendAction::ExecuteAction() {
   CompilerInstance &CI = getCompilerInstance();
   if (!CI.hasPreprocessor())
@@ -1494,8 +1520,21 @@ void ASTFrontendAction::ExecuteAction() {
   if (!CI.hasSema())
     CI.createSema(getTranslationUnitKind(), CompletionConsumer);
 
+  // -fconsteval-profile (recon/spec/behavior.md 19).
+  const FrontendOptions &FEOpts = CI.getFrontendOpts();
+  std::unique_ptr<ConstevalProfiler> Profiler;
+  if (FEOpts.ConstevalProfile || !FEOpts.ConstevalProfilePath.empty()) {
+    Profiler = std::make_unique<ConstevalProfiler>(CI.getASTContext());
+    ConstevalProfiler::install(CI.getASTContext(), Profiler.get());
+  }
+
   ParseAST(CI.getSema(), CI.getFrontendOpts().ShowStats,
            CI.getFrontendOpts().SkipFunctionBodies);
+
+  if (Profiler) {
+    ConstevalProfiler::install(CI.getASTContext(), nullptr);
+    writeConstevalProfile(CI, *Profiler, getCurrentFileOrBufferName());
+  }
 }
 
 void PluginASTAction::anchor() { }

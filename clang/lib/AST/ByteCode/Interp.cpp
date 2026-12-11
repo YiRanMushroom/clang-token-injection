@@ -27,6 +27,8 @@
 #include "clang/Basic/TargetInfo.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
+#include <iterator>
+#include <utility>
 
 using namespace clang;
 using namespace clang::interp;
@@ -3100,6 +3102,14 @@ bool CallBI(InterpState &S, CodePtr OpPC, const CallExpr *CE,
       S.checkingPotentialConstantExpression())
     return false;
 
+  // -fconsteval-profile: a builtin (the reflection functions among them) is
+  // an entry of its own.
+  if (LLVM_UNLIKELY(S.Profiler)) {
+    S.Profiler->enterBuiltin(BuiltinID);
+    bool Result = InterpretBuiltin(S, OpPC, CE, BuiltinID);
+    S.Profiler->leave();
+    return Result;
+  }
   return InterpretBuiltin(S, OpPC, CE, BuiltinID);
 }
 
@@ -4300,17 +4310,49 @@ PRESERVE_NONE static bool InterpNext(InterpState &S);
 
 using InterpFn = bool (*)(InterpState &) PRESERVE_NONE;
 // Array of the dispatcher functions defined above.
-const InterpFn InterpFunctions[] = {
+static constexpr InterpFn InterpFunctions[] = {
 #define GET_INTERPFN_LIST
 #include "Opcodes.inc"
 #undef GET_INTERPFN_LIST
 };
+static constexpr size_t NumInterpFunctions = std::size(InterpFunctions);
+
+struct clang::interp::InterpFnTable {
+  InterpFn Fns[NumInterpFunctions];
+};
+
+// -fconsteval-profile: each dispatcher first counts the instruction (one
+// step, recon/spec/behavior.md 19). Only an evaluation with a profiler
+// dispatches through these.
+template <size_t I> PRESERVE_NONE static bool CountStep(InterpState &S) {
+  S.Profiler->countStep();
+  MUSTTAIL return InterpFunctions[I](S);
+}
+
+template <size_t... I>
+static constexpr InterpFnTable makeCountingTable(std::index_sequence<I...>) {
+  return {{&CountStep<I>...}};
+}
+
+template <size_t... I>
+static constexpr InterpFnTable makePlainTable(std::index_sequence<I...>) {
+  return {{InterpFunctions[I]...}};
+}
+
+static constexpr InterpFnTable PlainTable =
+    makePlainTable(std::make_index_sequence<NumInterpFunctions>());
+static constexpr InterpFnTable CountingTable =
+    makeCountingTable(std::make_index_sequence<NumInterpFunctions>());
+
+const InterpFnTable *clang::interp::getInterpFnTable(bool CountSteps) {
+  return CountSteps ? &CountingTable : &PlainTable;
+}
 
 #if USE_TAILCALLS
 // Read the next opcode and call the dispatcher function.
 PRESERVE_NONE static bool InterpNext(InterpState &S) {
   auto Op = S.PC.read<Opcode>();
-  auto Fn = InterpFunctions[Op];
+  auto Fn = S.Dispatch->Fns[Op];
   MUSTTAIL return Fn(S);
 }
 #endif
@@ -4325,7 +4367,7 @@ bool Interpret(InterpState &S) {
 #else
   while (true) {
     auto Op = S.PC.read<Opcode>();
-    auto Fn = InterpFunctions[Op];
+    auto Fn = S.Dispatch->Fns[Op];
 
     if (!Fn(S))
       return false;
@@ -4366,12 +4408,12 @@ PRESERVE_NONE static bool BCP(InterpState &S, CodePtr OpPC, int32_t Offset,
 
 #if USE_TAILCALLS
     auto Op = S.PC.read<Opcode>();
-    auto Fn = InterpFunctions[Op];
+    auto Fn = S.Dispatch->Fns[Op];
     return Fn(S);
 #else
     while (true) {
       auto Op = S.PC.read<Opcode>();
-      auto Fn = InterpFunctions[Op];
+      auto Fn = S.Dispatch->Fns[Op];
 
       if (!Fn(S))
         return false;
