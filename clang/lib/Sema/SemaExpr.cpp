@@ -18137,6 +18137,26 @@ ExprResult Sema::ActOnGNUNullExpr(SourceLocation TokenLoc) {
   return new (Context) GNUNullExpr(Ty, TokenLoc);
 }
 
+/// The definition of the one class a lookup found: declarations merged from
+/// several modules (a header in their global module fragments, and read again
+/// after the imports) can each be found, and the one found need not be the
+/// definition.
+template <class RecordT>
+static RecordT *singleRecordDefinition(const LookupResult &R) {
+  RecordT *Found = nullptr;
+  for (NamedDecl *D : R) {
+    auto *RD = dyn_cast<RecordT>(D->getUnderlyingDecl());
+    if (!RD || (Found && Found->getCanonicalDecl() != RD->getCanonicalDecl()))
+      return nullptr;
+    Found = RD;
+  }
+  if (!Found)
+    return nullptr;
+  if (auto *Def = Found->getDefinition())
+    return cast<RecordT>(Def);
+  return Found;
+}
+
 static CXXRecordDecl *LookupStdSourceLocationImpl(Sema &S, SourceLocation Loc) {
   CXXRecordDecl *ImplDecl = nullptr;
 
@@ -18144,13 +18164,16 @@ static CXXRecordDecl *LookupStdSourceLocationImpl(Sema &S, SourceLocation Loc) {
   if (NamespaceDecl *Std = S.getStdNamespace()) {
     LookupResult ResultSL(S, &S.PP.getIdentifierTable().get("source_location"),
                           Loc, Sema::LookupOrdinaryName);
+    ResultSL.suppressDiagnostics();
     if (S.LookupQualifiedName(ResultSL, Std)) {
-      if (auto *SLDecl = ResultSL.getAsSingle<RecordDecl>()) {
+      if (auto *SLDecl = singleRecordDefinition<RecordDecl>(ResultSL)) {
         LookupResult ResultImpl(S, &S.PP.getIdentifierTable().get("__impl"),
                                 Loc, Sema::LookupOrdinaryName);
+        // The implementation reads the private member, not the user.
+        ResultImpl.suppressDiagnostics();
         if ((SLDecl->isCompleteDefinition() || SLDecl->isBeingDefined()) &&
             S.LookupQualifiedName(ResultImpl, SLDecl)) {
-          ImplDecl = ResultImpl.getAsSingle<CXXRecordDecl>();
+          ImplDecl = singleRecordDefinition<CXXRecordDecl>(ResultImpl);
         }
       }
     }
