@@ -184,17 +184,24 @@ SemaNative *SemaNative::exchangeActive(SemaNative *N) {
 uint64_t SemaNative::QueryFrame::add(const APValue &R) {
   if (R.isReflection() && R.getReflection().isNull())
     return 0;
-  llvm::FoldingSetNodeID ID;
-  R.Profile(ID);
+  auto HandleOf = [&](size_t I) {
+    return (uint64_t(Generation) << 32) | uint64_t(I + 1);
+  };
   // Equal token sequences are not the same tokens: their tokens have origins
   // of their own (an argument's token, a fresh one), so each gets a handle.
-  if (!R.isReflection() || !R.getReflection().isTokenSequence())
-    for (size_t I = 0; I != Handles.size(); ++I)
-      if (Keys[I] == ID)
-        return (uint64_t(Generation) << 32) | uint64_t(I + 1);
+  if (R.isReflection() && R.getReflection().isTokenSequence()) {
+    Handles.push_back(R);
+    return HandleOf(Handles.size() - 1);
+  }
+  llvm::FoldingSetNodeID ID;
+  R.Profile(ID);
+  auto &Same = ByHash[ID.computeHash()];
+  for (const auto &[Key, I] : Same)
+    if (Key == ID)
+      return HandleOf(I);
+  Same.emplace_back(std::move(ID), Handles.size());
   Handles.push_back(R);
-  Keys.push_back(ID);
-  return (uint64_t(Generation) << 32) | uint64_t(Handles.size());
+  return HandleOf(Handles.size() - 1);
 }
 
 uint64_t SemaNative::handleFor(const APValue &R, bool ForNextCall) {
