@@ -1387,10 +1387,12 @@ StmtResult Parser::ParseCompoundStatementBody(bool isStmtExpr,
       Stmts.push_back(R.get());
     LastIsError = R.isInvalid() && Trap.hasUnrecoverableErrorOccurred();
     LastIsDropped = R.isInvalid() && !LastIsError;
-    // An operator macro selected at an instantiation (T2-OPER-TMPL).
+    // An operator macro selected at an instantiation (T2-OPER-TMPL). Not in
+    // a block expression, a statement expression too: its tails are kept
+    // for the instantiation (spec 16a, SemaBlockExpr.cpp), not reparsed.
     if (getLangOpts().TokenInjection)
       TokenInjection->onBlockStatementEnd(Stmts, FirstOfStmt, StmtBegin,
-                                          isStmtExpr);
+                                          isStmtExpr || inBlockExpression());
   }
   if (getLangOpts().TokenInjection)
     TokenInjection->onBlockEnd(Stmts, Tok.getLocation());
