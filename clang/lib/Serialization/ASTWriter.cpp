@@ -6270,6 +6270,11 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
       Stream.EmitRecord(TOKEN_REFLECTIONS, Rec);
     }
 
+  // Operator macros are declared here or in what this file includes or
+  // imports: importers probe operators for them.
+  if (SemaRef.TokenInjection().mayHaveOperatorMacros())
+    Stream.EmitRecord(OPERATOR_MACROS, RecordData());
+
   // Write the delegating constructors.
   RecordData DelegatingCtorDecls;
   if (!isModule)
