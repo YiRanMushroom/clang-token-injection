@@ -2726,6 +2726,21 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
   if (T.isNull())
     return false;
   ASTContext &C = S.Context;
+  // native::info and native::token_sequence are, on this side, the program's
+  // info and token_sequence (4.4).
+  if (const CXXRecordDecl *RD = T->getAsCXXRecordDecl()) {
+    const auto *NS = dyn_cast<NamespaceDecl>(RD->getDeclContext());
+    if (RD->getIdentifier() && NS && NS->getIdentifier() &&
+        NS->getName() == "native") {
+      if (RD->getName() == "info")
+        T = C.MetaInfoTy;
+      else if (RD->getName() == "token_sequence")
+        if (CXXRecordDecl *TS =
+                metaClass(S, S.TokenInjection().literalMetaNamespace(),
+                          "token_sequence", Frames.back().Loc))
+          T = C.getCanonicalTagType(TS);
+    }
+  }
   DirectQuery DQ(S, *this, Frames.back().Loc, Frames.back().Source);
   LibraryValues LV(DQ);
   std::string Shown =
@@ -2782,9 +2797,19 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
     return LV.Error.empty() ? false : Fail(LV.Error);
   }
 
+  // reflect_constant and reflect_constant_array send the value as
+  // wire<T>::to serialized it, in a string.
+  Wire Value;
+  if (Name == "reflect_constant" || Name == "reflect_constant_array") {
+    const char *VP = VA.L.back().S.data();
+    if (VA.L[0].S != "s" ||
+        !parseWire(VP, VP + VA.L.back().S.size(), Value))
+      return false;
+  }
+
   if (Name == "reflect_constant") {
     APValue V, R;
-    if (!LV.decode(T, VA.L.back(), V))
+    if (!LV.decode(T, Value, V))
       return LV.Error.empty() ? false : Fail(LV.Error);
     if (!Reflect(T, V, R))
       return Fail(DQ.Error);
@@ -2796,7 +2821,7 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
   if (Name == "reflect_constant_array") {
     // T is std::vector<E> (native_query.h); the elements as constants.
     const auto *Vec = stdSpecialization(T.getCanonicalType(), "vector");
-    const Wire &W = VA.L.back();
+    const Wire &W = Value;
     if (!Vec || W.Kind != 'l')
       return false;
     QualType E = Vec->getTemplateArgs()[0].getAsType();
