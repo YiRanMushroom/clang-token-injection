@@ -59,6 +59,25 @@ AutoExporter::AutoExporter(
       "libucrtapp",
       "libpthread",
       "libwinpthread",
+      // The MSVC runtime libraries (-export-all-symbols in the MSVC mode).
+      "msvcrt",
+      "msvcrtd",
+      "vcruntime",
+      "vcruntimed",
+      "libvcruntime",
+      "libvcruntimed",
+      "ucrt",
+      "ucrtd",
+      "libucrtd",
+      "libcmt",
+      "libcmtd",
+      "msvcprt",
+      "msvcprtd",
+      "libcpmt",
+      "libcpmtd",
+      "oldnames",
+      "concrt",
+      "libconcrt",
   };
 
   excludeObjects = {
