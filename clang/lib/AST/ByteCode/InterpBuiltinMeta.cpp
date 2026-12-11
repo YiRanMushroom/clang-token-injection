@@ -115,6 +115,57 @@ public:
     return true;
   }
 
+  // Strings are read in one go when the whole range is char-sized elements
+  // of one string literal or of one live array, all initialized: element by
+  // element, each read would build and destroy interpreter pointers. Anything
+  // else reads element by element, which diagnoses.
+  bool readString(unsigned ArgNo, uint64_t Count,
+                  std::string &Result) override {
+    if (Count < 2)
+      return MetaContext::readString(ArgNo, Count, Result);
+    QualType ElemTy = getCall()->getArg(ArgNo)->getType()->getPointeeType();
+    OptPrimType ElemT = S.getContext().classify(ElemTy);
+    if (!ElemT || (*ElemT != PT_Sint8 && *ElemT != PT_Uint8))
+      return MetaContext::readString(ArgNo, Count, Result);
+    const Pointer &P = Ptrs[ArgNo];
+    if (P.isStringPointer()) {
+      const StringLiteral *Lit = P.asStringPointer().getLiteral();
+      int64_t B = P.getIndex();
+      if (Lit->getCharByteWidth() != 1 || B < 0 ||
+          uint64_t(B) + Count > uint64_t(Lit->getLength()) + 1)
+        return MetaContext::readString(ArgNo, Count, Result);
+      StringRef Bytes = Lit->getBytes();
+      Result.reserve(Result.size() + Count);
+      for (uint64_t I = 0; I != Count; ++I) {
+        uint64_t Idx = uint64_t(B) + I;
+        Result.push_back(Idx < Bytes.size() ? Bytes[Idx] : '\0');
+      }
+      return true;
+    }
+    if (!P.isBlockPointer() || !P.isLive() || !P.isArrayElement() ||
+        P.isOnePastEnd())
+      return MetaContext::readString(ArgNo, Count, Result);
+    int64_t B = P.getIndex();
+    if (B < 0 || uint64_t(B) + Count > P.getNumElems() ||
+        !CheckLoad(S, OpPC, P))
+      return MetaContext::readString(ArgNo, Count, Result);
+    PtrView V = P.view();
+    size_t Start = Result.size();
+    Result.reserve(Start + Count);
+    for (uint64_t I = 0; I != Count; ++I) {
+      PtrView E = V.atIndex(unsigned(uint64_t(B) + I));
+      if (!E.isInitialized()) {
+        Result.resize(Start);
+        return MetaContext::readString(ArgNo, Count, Result);
+      }
+      if (*ElemT == PT_Sint8)
+        Result.push_back(char(int8_t(E.deref<PrimConv<PT_Sint8>::T>())));
+      else
+        Result.push_back(char(uint8_t(E.deref<PrimConv<PT_Uint8>::T>())));
+    }
+    return true;
+  }
+
   // G3: the vector<info> queries write their results into the vector's
   // buffer. Only std::meta::info elements are needed.
   bool writeElement(unsigned ArgNo, uint64_t Index,
