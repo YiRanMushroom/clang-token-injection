@@ -8058,7 +8058,8 @@ void Sema::CheckExplicitlyDefaultedFunction(Scope *S, FunctionDecl *FD) {
 
   FunctionDecl::DefaultedFunctionKind DefKind = FD->getDefaultedFunctionKind();
   if (!DefKind) {
-    assert(FD->getDeclContext()->isDependentContext());
+    assert(FD->getDeclContext()->isDependentContext() ||
+           FD->getOverloadedOperator() == OO_ReturnVoid);
     return;
   }
 
@@ -10173,6 +10174,24 @@ static StmtResult buildDefaultedPostfixOperatorBody(Sema &S, FunctionDecl *FD,
 
   Stmt *Stmts[] = {TmpStmt.get(), PrefixStmt.get(), Return.get()};
   return S.ActOnCompoundStmt(Loc, Loc, Stmts, /*IsStmtExpr=*/false);
+}
+
+void Sema::DefineDefaultedReturnVoid(SourceLocation UseLoc,
+                                     FunctionDecl *FD) {
+  defineDefaultedFunctionWithSynthesizedBody(
+      *this, UseLoc, FD, [&](SourceLocation BodyLoc) -> StmtResult {
+        QualType T = FD->getReturnType();
+        ExprResult E = BuildCXXTypeConstructExpr(
+            Context.getTrivialTypeSourceInfo(T, BodyLoc), BodyLoc, {},
+            BodyLoc, /*ListInitialization=*/false);
+        if (E.isInvalid())
+          return StmtError();
+        StmtResult R = BuildReturnStmt(BodyLoc, E.get());
+        if (R.isInvalid())
+          return StmtError();
+        return CompoundStmt::Create(Context, {R.get()}, FPOptionsOverride(),
+                                    BodyLoc, BodyLoc);
+      });
 }
 
 void Sema::DefineDefaultedPostfixOperator(SourceLocation UseLoc,
@@ -17910,6 +17929,24 @@ bool Sema::CheckOverloadedOperatorDeclaration(FunctionDecl *FnDecl) {
   if (Op == OO_New || Op == OO_Array_New)
     return CheckOperatorNewDeclaration(*this, FnDecl);
 
+  // Spec 16c: static T operator return_void(); in class T.
+  if (Op == OO_ReturnVoid) {
+    auto *MD = dyn_cast<CXXMethodDecl>(FnDecl);
+    if (!MD || !MD->isStatic())
+      return Diag(FnDecl->getLocation(), diag::err_ti_return_void_decl) << 0;
+    if (MD->getNumParams() || FnDecl->getType()
+                                  ->castAs<FunctionProtoType>()
+                                  ->isVariadic())
+      return Diag(FnDecl->getLocation(), diag::err_ti_return_void_decl) << 1;
+    QualType Class = Context.getCanonicalTagType(MD->getParent());
+    QualType Ret = FnDecl->getReturnType();
+    if (!Ret->isDependentType() && !Ret->isUndeducedType() &&
+        !Context.hasSameUnqualifiedType(Ret, Class))
+      return Diag(FnDecl->getLocation(), diag::err_ti_return_void_decl)
+             << 2 << Class;
+    return false;
+  }
+
   // C++ [over.oper]p7:
   //   An operator function shall either be a member function or
   //   be a non-member function and have at least one parameter
@@ -19934,6 +19971,17 @@ void Sema::SetDeclDefaulted(Decl *Dcl, SourceLocation DefaultLoc, Scope *S) {
     DefaultableKinds = diag::DefaultableFunctionKinds::Cxx20;
 
   auto *FD = dyn_cast<FunctionDecl>(Dcl);
+  // Spec 16c: a defaulted 'operator return_void' returns T(); its body is
+  // made when it is used.
+  if (FD && FD->getOverloadedOperator() == OO_ReturnVoid) {
+    FD->setDefaulted();
+    FD->setExplicitlyDefaulted();
+    FD->setDefaultLoc(DefaultLoc);
+    FD->setWillHaveBody(false);
+    if (!FD->isDependentContext() && FD != FD->getCanonicalDecl())
+      DefineDefaultedReturnVoid(DefaultLoc, FD);
+    return;
+  }
   if (!FD) {
     if (auto *FTD = dyn_cast<FunctionTemplateDecl>(Dcl)) {
       FunctionDecl::DefaultedFunctionKind DFK =

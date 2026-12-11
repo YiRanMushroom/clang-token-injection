@@ -19975,6 +19975,8 @@ void Sema::MarkFunctionReferenced(SourceLocation Loc, FunctionDecl *Func,
           DefineDefaultedComparison(Loc, Func, DFK.asComparison());
         else if (DFK.isPostfixOperator())
           DefineDefaultedPostfixOperator(Loc, Func, DFK.asPostfixOperator());
+        else if (Func->getOverloadedOperator() == OO_ReturnVoid)
+          DefineDefaultedReturnVoid(Loc, Func);
       }
 
       // Implicit instantiation of function templates and member functions of

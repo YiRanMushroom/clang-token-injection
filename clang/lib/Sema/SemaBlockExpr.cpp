@@ -18,12 +18,17 @@
 //  - an if with an else whose branches have values is c ? then : else, the
 //    branches statement expressions (its init-statement and condition
 //    variable around it): the type is that of ?: by construction;
-//  - a switch with a default in which a case group ends with a value is a
+//  - an if without an else whose then-branch has a value of a type T with
+//    operator return_void (16c) is c ? then : T::operator return_void();
+//  - a switch in which a case group ends with a value is a
 //    chain of ?: on the value of the condition, held in a variable. Each arm
 //    is a run of groups: those that fall through, up to one that ends with a
 //    value (or the last group, which ends with a jump). A run of several
 //    groups is one statement expression that goes to the group entered, so
-//    declarations and jumps over them work as in the switch.
+//    declarations and jumps over them work as in the switch. Without a
+//    default, the value when no label matches is T::operator return_void()
+//    if the arms' type T has it (16c); else every enumerator must have a
+//    label, and that value is undefined.
 //
 // A return, break or continue tail is a void statement expression that ends
 // with it; ?: takes it as a throw operand (clang/AST/BlockExprValue.h).
@@ -32,6 +37,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/BlockExprValue.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/StmtCXX.h"
 #include "clang/Basic/Builtins.h"
@@ -82,6 +88,14 @@ private:
   bool endsSwitch(Group &Last);
   /// Whether the switch's value is \p Gr's group test: null after an error.
   Expr *groupTest(Group &Gr, llvm::function_ref<Expr *()> Ref);
+  /// T::operator return_void() for a missing else or default (16c), the
+  /// value type \p T; else the error that the part is missing (\p Sw a
+  /// switch, else an if at \p Loc). Null after an error.
+  Expr *missingPart(QualType T, SourceLocation Loc, SwitchStmt *Sw,
+                    ArrayRef<Group> G);
+  /// The type of the ?: of the arms that are not jumps; null if none.
+  QualType armsType(ArrayRef<std::pair<Expr *, Expr *>> Arms,
+                    SourceLocation Loc, bool &Invalid);
 
   Sema &S;
   Scope *Sc;
@@ -98,18 +112,21 @@ bool BlockValue::has(Stmt *St) {
   if (auto *C = dyn_cast<CompoundStmt>(St))
     return !C->body_empty() && has(C->body_back());
   if (auto *If = dyn_cast<IfStmt>(St))
-    return !If->isConsteval() && If->getElse() && has(If->getThen()) &&
-           has(If->getElse());
+    // Without an else, the missing value is operator return_void's (or an
+    // error, given when the then-branch's type is known).
+    return !If->isConsteval() && has(If->getThen()) &&
+           (!If->getElse() || has(If->getElse()));
   if (auto *Sw = dyn_cast<SwitchStmt>(St)) {
     SmallVector<Group, 4> G;
     if (groups(Sw, G) != Split::OK)
       return false;
-    bool Any = false, Default = false;
-    for (Group &Gr : G) {
+    bool Any = false;
+    for (Group &Gr : G)
       Any |= has(Gr.Stmts.back());
-      Default |= Gr.Default;
-    }
-    return Any && (Default || covers(Sw, G)) && endsSwitch(G.back());
+    // Without a default (and every enumerator labeled), the missing value
+    // is operator return_void's (or an error, given when the arms' type is
+    // known).
+    return Any && endsSwitch(G.back());
   }
   return false;
 }
@@ -319,9 +336,18 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
   if (auto *If = dyn_cast<IfStmt>(St)) {
     Expr *V;
     bool Unused;
-    if (std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context)) {
+    std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context);
+    if (Taken && !*Taken) {
+      // if constexpr, false, without an else: the then-branch gives the
+      // type.
+      Expr *T = build(If->getThen(), Unused);
+      V = T ? missingPart(T->getType(), If->getIfLoc(), nullptr, {}) : nullptr;
+      if (!V)
+        return nullptr;
+    } else if (Taken) {
       // if constexpr: the branch taken; the other is discarded.
-      consume(*Taken == If->getThen() ? If->getElse() : If->getThen());
+      if (Stmt *Other = *Taken == If->getThen() ? If->getElse() : If->getThen())
+        consume(Other);
       V = build(*Taken, Unused);
       if (!V)
         return nullptr;
@@ -333,8 +359,12 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
       }
     } else {
       Expr *T = build(If->getThen(), Unused);
-      Expr *E = build(If->getElse(), Unused);
-      if (!T || !E)
+      if (!T)
+        return nullptr;
+      Expr *E = If->getElse()
+                    ? build(If->getElse(), Unused)
+                    : missingPart(T->getType(), If->getIfLoc(), nullptr, {});
+      if (!E)
         return nullptr;
       ExprResult R = S.ActOnConditionalOp(If->getIfLoc(), If->getElseLoc(),
                                           If->getCond(), T, E);
@@ -501,13 +531,15 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
   }
   Expr *V = Default;
   if (!V) {
-    // Every enumerator has a label: a value no label matches is undefined
-    // (not a constant in constant evaluation).
-    ExprResult U = S.BuildBuiltinCallExpr(
-        Loc, Builtin::BI__builtin_unreachable, MultiExprArg());
-    if (U.isInvalid())
+    bool Invalid = false;
+    QualType AT = armsType(Arms, Loc, Invalid);
+    if (Invalid)
       return nullptr;
-    V = U.get();
+    V = missingPart(AT, Loc, Sw, G);
+    if (!V) {
+      consume(Sw);
+      return nullptr;
+    }
   }
   for (auto &A : llvm::reverse(Arms)) {
     ExprResult R = S.ActOnConditionalOp(Loc, Loc, A.first, A.second, V);
@@ -558,6 +590,75 @@ Expr *BlockValue::groupTest(Group &Gr, llvm::function_ref<Expr *()> Ref) {
   return Test;
 }
 
+Expr *BlockValue::missingPart(QualType T, SourceLocation Loc, SwitchStmt *Sw,
+                              ArrayRef<Group> G) {
+  if (!T.isNull() && T->isDependentType() && !T->isReferenceType()) {
+    // T::operator return_void(), looked up when T is known.
+    ASTContext &Ctx = S.Context;
+    CXXScopeSpec SS;
+    SS.Make(Ctx, Ctx.getTrivialTypeSourceInfo(T, Loc)->getTypeLoc(), Loc);
+    DeclarationNameInfo Name(
+        Ctx.DeclarationNames.getCXXOperatorName(OO_ReturnVoid), Loc);
+    Expr *Callee = DependentScopeDeclRefExpr::Create(
+        Ctx, SS.getWithLocInContext(Ctx), SourceLocation(), Name, nullptr);
+    ExprResult C = S.BuildCallExpr(nullptr, Callee, Loc, {}, Loc);
+    return C.isUsable() ? C.get() : nullptr;
+  }
+  ExprResult R = S.TokenInjection().buildReturnVoidCall(T, Loc);
+  if (R.isInvalid())
+    return nullptr;
+  if (R.isUsable())
+    return R.get();
+  if (!Sw) {
+    S.Diag(Loc, diag::err_ti_value_part_missing) << 0;
+    return nullptr;
+  }
+  SmallVector<EnumConstantDecl *, 8> Missing;
+  if (covers(Sw, G, &Missing)) {
+    // Every enumerator has a label: a value no label matches is undefined
+    // (not a constant in constant evaluation).
+    ExprResult U = S.BuildBuiltinCallExpr(
+        Loc, Builtin::BI__builtin_unreachable, MultiExprArg());
+    return U.isUsable() ? U.get() : nullptr;
+  }
+  if (Missing.empty()) {
+    S.Diag(Sw->getSwitchLoc(), diag::err_ti_value_part_missing) << 1;
+  } else {
+    std::string List;
+    for (EnumConstantDecl *ECD : Missing)
+      List += (List.empty() ? "'" : ", '") + ECD->getNameAsString() + "'";
+    S.Diag(Sw->getSwitchLoc(), diag::err_ti_value_switch_enum_missing)
+        << conditionType(Sw) << List;
+  }
+  return nullptr;
+}
+
+QualType BlockValue::armsType(ArrayRef<std::pair<Expr *, Expr *>> Arms,
+                              SourceLocation Loc, bool &Invalid) {
+  // The arms combined as ?: combines them, on stand-ins for the values.
+  ASTContext &Ctx = S.Context;
+  Expr *Acc = nullptr;
+  for (auto &A : llvm::reverse(Arms)) {
+    Expr *V = A.second;
+    if (isJumpOperand(V))
+      continue;
+    auto *O = new (Ctx) OpaqueValueExpr(Loc, V->getType(), V->getValueKind(),
+                                        V->getObjectKind());
+    if (!Acc) {
+      Acc = O;
+      continue;
+    }
+    auto *C = new (Ctx) OpaqueValueExpr(Loc, Ctx.BoolTy, VK_PRValue);
+    ExprResult R = S.ActOnConditionalOp(Loc, Loc, C, O, Acc);
+    if (R.isInvalid()) {
+      Invalid = true;
+      return QualType();
+    }
+    Acc = R.get();
+  }
+  return Acc ? Acc->getType() : QualType();
+}
+
 bool BlockValue::diagnose(Stmt *St) {
   if (auto *C = dyn_cast<CompoundStmt>(St)) {
     return !C->body_empty() && diagnose(C->body_back());
@@ -566,13 +667,8 @@ bool BlockValue::diagnose(Stmt *St) {
     if (If->isConsteval())
       return false;
     bool T = has(If->getThen());
-    if (!If->getElse()) {
-      if (!T)
-        return false;
-      S.Diag(If->getIfLoc(), diag::err_ti_value_part_missing) << 0;
-      consume(If);
-      return true;
-    }
+    if (!If->getElse())
+      return false; // has(If) unless the then-branch has no value
     bool E = has(If->getElse());
     if (T && !E)
       return diagnose(If->getElse());
@@ -588,11 +684,9 @@ bool BlockValue::diagnose(Stmt *St) {
   Split K = groups(Sw, G, &Where);
   if (K == Split::NotGroups || K == Split::NestedLabel)
     return false;
-  bool Any = false, Default = false;
-  for (Group &Gr : G) {
-    Default |= Gr.Default;
+  bool Any = false;
+  for (Group &Gr : G)
     Any |= has(Gr.Stmts.back());
-  }
   if (!Any)
     return false;
   if (K == Split::Break)
@@ -600,20 +694,6 @@ bool BlockValue::diagnose(Stmt *St) {
   else if (!endsSwitch(G.back()))
     S.Diag(G.back().Labels.front()->getBeginLoc(),
            diag::err_ti_value_switch_group);
-  else if (!Default) {
-    SmallVector<EnumConstantDecl *, 8> Missing;
-    if (covers(Sw, G, &Missing))
-      return false;
-    if (Missing.empty()) {
-      S.Diag(Sw->getSwitchLoc(), diag::err_ti_value_part_missing) << 1;
-    } else {
-      std::string List;
-      for (EnumConstantDecl *ECD : Missing)
-        List += (List.empty() ? "'" : ", '") + ECD->getNameAsString() + "'";
-      S.Diag(Sw->getSwitchLoc(), diag::err_ti_value_switch_enum_missing)
-          << conditionType(Sw) << List;
-    }
-  }
   else
     return false;
   consume(Sw);

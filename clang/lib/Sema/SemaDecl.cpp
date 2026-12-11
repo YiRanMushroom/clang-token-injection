@@ -17193,6 +17193,11 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
         FD->setBody(Body);
       FD->setWillHaveBody(false);
 
+      // Spec 16c: 'return;' waiting for the deduced type is given its value
+      // first, so that it does not deduce void when another return deduces
+      // a type with operator return_void.
+      if (getLangOpts().TokenInjection && !FD->isDependentContext())
+        TokenInjection().finishVoidReturns(FD, FSI->VoidReturnsToDeduce);
       if (getLangOpts().CPlusPlus14) {
         if (!FD->isInvalidDecl() && Body && !FD->isDependentContext() &&
             FD->getReturnType()->isUndeducedType()) {
@@ -17231,6 +17236,11 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
                                               Proto->getExtProtoInfo()));
         }
       }
+
+      // Spec 16c: falling off the end returns T::operator return_void().
+      if (getLangOpts().TokenInjection && Body)
+        Body = TokenInjection().returnVoidAtEnd(
+            FD, Body, FSI->isCoroutine(), FSI->hasUnrecoverableErrorOccurred());
 
       // If the function implicitly returns zero (like 'main') or is naked,
       // don't complain about missing return statements.

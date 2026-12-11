@@ -38,6 +38,7 @@
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
@@ -3777,6 +3778,29 @@ StmtResult Sema::ActOnCapScopeReturnStmt(SourceLocation ReturnLoc,
   bool HasDeducedReturnType =
       CurLambda && hasDeducedReturnType(CurLambda->CallOperator);
 
+  // Spec 16c: 'return;' is 'return T::operator return_void();'. While T is
+  // to be deduced it waits for the end of the body.
+  if (!RetValExp && CurLambda && getLangOpts().TokenInjection &&
+      !ExprEvalContexts.back().isDiscardedStatementContext()) {
+    QualType RT = HasDeducedReturnType
+                      ? CurLambda->CallOperator->getReturnType()
+                      : CurCap->ReturnType;
+    if (HasDeducedReturnType && RT->isUndeducedType()) {
+      auto *RS = ReturnStmt::Create(Context, ReturnLoc, nullptr, nullptr);
+      CurCap->VoidReturnsToDeduce.push_back(RS);
+      return RS;
+    }
+    if (!RT.isNull() &&
+        (HasDeducedReturnType || !CurCap->HasImplicitReturnType)) {
+      ExprResult V = TokenInjection().buildReturnVoidCall(RT, ReturnLoc);
+      if (V.isInvalid())
+        return StmtError();
+      if (V.isUsable())
+        return ActOnCapScopeReturnStmt(ReturnLoc, V.get(), NRInfo,
+                                       SupressSimplerImplicitMoves);
+    }
+  }
+
   if (ExprEvalContexts.back().isDiscardedStatementContext() &&
       (HasDeducedReturnType || CurCap->HasImplicitReturnType)) {
     if (RetValExp) {
@@ -4235,6 +4259,22 @@ StmtResult Sema::BuildReturnStmt(SourceLocation ReturnLoc, Expr *RetValExp,
       Diag(ReturnLoc, diag::err_wasm_table_art) << 1;
       return StmtError();
     }
+  }
+
+  // Spec 16c: 'return;' is 'return T::operator return_void();'. While T is
+  // to be deduced it waits for the end of the body.
+  if (!RetValExp && getLangOpts().TokenInjection && FD &&
+      !ExprEvalContexts.back().isDiscardedStatementContext()) {
+    if (FnRetType->isUndeducedType()) {
+      auto *RS = ReturnStmt::Create(Context, ReturnLoc, nullptr, nullptr);
+      getCurFunction()->VoidReturnsToDeduce.push_back(RS);
+      return RS;
+    }
+    ExprResult V = TokenInjection().buildReturnVoidCall(FnRetType, ReturnLoc);
+    if (V.isInvalid())
+      return StmtError();
+    if (V.isUsable())
+      return BuildReturnStmt(ReturnLoc, V.get(), AllowRecovery);
   }
 
   // C++1z: discarded return statements are not considered when deducing a
