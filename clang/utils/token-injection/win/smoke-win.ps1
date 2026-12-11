@@ -135,7 +135,16 @@ function Add-Result([string]$rel, [string]$res) {
   switch ($res) {
     'PASS' { $script:pass++ } 'SKIP' { $script:skip++ } 'XFAIL' { $script:xfail++ }
     'FAIL' { $script:fail++; $script:failed += $rel
-             Write-Host ($script:lastOut -split "`n" | Select-Object -Last 40 | Out-String) }
+             $lines = $script:lastOut -split "`n"
+             # A compiler crash: its head (the assertion, the first frames)
+             # too, which the tail would cut off.
+             $crash = [array]::FindIndex([string[]]$lines, [Predicate[string]]{
+               param($l) $l -match 'Assertion .* failed|UNREACHABLE executed|^PLEASE submit a bug report|^Stack dump:' })
+             if ($crash -ge 0 -and $crash -lt $lines.Count - 40) {
+               Write-Host ($lines | Select-Object -Skip $crash -First 30 | Out-String)
+               Write-Host '...'
+             }
+             Write-Host ($lines | Select-Object -Last 40 | Out-String) }
   }
   Write-Host "$res`t$rel"
 }
