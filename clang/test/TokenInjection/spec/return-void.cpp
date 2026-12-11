@@ -171,10 +171,12 @@ constexpr Status swe(Color c) {
   });
 }
 static_assert(swe(Color::green).code == 7);
-constexpr Status if_cx() {
+// if constexpr false without an else keeps no branch: void, operator return
+// void is not used (spec 16a).
+auto if_cx() {
   return ({ if constexpr (false) { Status{1} } });
 }
-static_assert(if_cx().code == 7);
+static_assert(__is_same(decltype(if_cx()), void));
 template <class T> constexpr T tif(bool b) { return ({ if (b) { T{3} } }); }
 static_assert(tif<Status>(true).code == 3 && tif<Status>(false).code == 7);
 
