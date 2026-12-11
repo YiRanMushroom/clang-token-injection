@@ -861,6 +861,12 @@ Parser::TPResult Parser::TryParseOperatorId() {
   ConsumeToken();
 
   // Maybe this is an operator-function-id.
+  // -ftoken-injection (spec 16c): operator return_void.
+  if (getLangOpts().TokenInjection && Tok.is(tok::identifier) &&
+      Tok.getIdentifierInfo()->isStr("return_void")) {
+    ConsumeToken();
+    return TPResult::True;
+  }
   switch (Tok.getKind()) {
   case tok::kw_new: case tok::kw_delete:
     ConsumeToken();

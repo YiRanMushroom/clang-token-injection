@@ -2042,6 +2042,9 @@ static Stmt::StmtClass DecodeOperatorCall(const CXXOperatorCallExpr *S,
   case OO_Coawait:
     UnaryOp = UO_Coawait;
     return Stmt::UnaryOperatorClass;
+
+  case OO_ReturnVoid: // never an operator call (spec 16c)
+    break;
   }
 
   llvm_unreachable("Invalid overloaded operator expression");
