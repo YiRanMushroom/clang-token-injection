@@ -349,9 +349,8 @@ static std::string notesText(Sema &S, ArrayRef<PartialDiagnosticAt> Notes) {
   return Text;
 }
 
-/// extract<T>, reflect_constant(v), reflect_constant_array and
-/// literal_value: by evaluation, until values of the program's types are
-/// encoded directly (answerQuery).
+/// reflect_constant(v), reflect_constant_array and literal_value of a T
+/// whose wire<T>::from is run (answerQuery): by evaluation.
 int SemaNative::answerByEvaluation(StringRef In, std::string &Out) {
   Wire Q;
   const char *P = In.data();
@@ -516,11 +515,10 @@ int SemaNative::answerByEvaluation(StringRef In, std::string &Out) {
   QualType Extracted;
   bool Reflect = Name == "reflect_constant" || Name == "reflect_constant_array";
   bool Literal = Name == "__token_literal_value";
-  if (Name == "extract" || Literal || Reflect) {
-    // extract<T>(r) (4.4): T is named by its spelling in the program
-    // (__builtin_ti_native_ref 3); the value crosses with wire<T>. Likewise
-    // reflect_constant(v) and reflect_constant_array(r): the type of the
-    // value (a std::vector for the array), then the bytes wire<T> wrote.
+  if (Literal || Reflect) {
+    // reflect_constant(v) and reflect_constant_array(r) (4.4): the type of
+    // the value (a std::vector for the array), named by its spelling in the
+    // program, then the bytes wire<T> wrote.
     auto *TL = Args.empty() ? nullptr : dyn_cast<StringLiteral>(Args[0]);
     if (!TL || Args.size() != 2 || !S.ParseTypeFromStringCallback) {
       Out = failure("std::meta::native: malformed query");
@@ -554,10 +552,9 @@ int SemaNative::answerByEvaluation(StringRef In, std::string &Out) {
                            &TArgs);
       Extracted = QualType();
     } else {
-      // extract<T>(r), or gtl::literal_value<T>(token) (17.1): the value
-      // crosses with wire<T>.
-      Shown = (Literal ? "gtl::literal_value<" : "std::meta::extract<") +
-              TypeName + ">";
+      // gtl::literal_value<T>(token) (17.1): the value crosses with
+      // wire<T>.
+      Shown = "gtl::literal_value<" + TypeName + ">";
       Call = buildMetaCall(S, Meta, Name,
                            MutableArrayRef<Expr *>(Args).drop_front(), Loc,
                            &TArgs);
@@ -594,11 +591,19 @@ int SemaNative::answerByEvaluation(StringRef In, std::string &Out) {
     Out = failure(Shown + ": the result cannot be sent to native code");
     return 0;
   }
-  Frames.back().Answer.clear();
   SmallVector<Expr *, 2> ToEvaluate;
   if (Void)
     ToEvaluate.push_back(Call);
   ToEvaluate.push_back(Answer);
+  evaluateAnswer(ToEvaluate, Shown, Out);
+  return 0;
+}
+
+/// Evaluates \p ToEvaluate, the last of which hands the answer over
+/// (__builtin_ti_native(7)); the answer, or the failure, in \p Out.
+void SemaNative::evaluateAnswer(ArrayRef<Expr *> ToEvaluate, StringRef Shown,
+                                std::string &Out) {
+  Frames.back().Answer.clear();
   sema::MandatedEvaluationOptions EvalOpts;
   EvalOpts.Source = Frames.back().Source;
   for (Expr *E : ToEvaluate) {
@@ -606,16 +611,16 @@ int SemaNative::answerByEvaluation(StringRef In, std::string &Out) {
         sema::evaluateMandated(S, E, Expr::ConstantExprKind::Normal, EvalOpts);
     if (!R.isConstant()) {
       std::string Why = notesText(S, R.Notes);
-      Out = failure(Why.empty() ? Shown + " failed" : Shown + ": " + Why);
-      return 0;
+      Out = failure(Why.empty() ? Shown.str() + " failed"
+                                : Shown.str() + ": " + Why);
+      return;
     }
   }
   if (Frames.back().Answer.empty()) {
-    Out = failure(Shown + ": no answer");
-    return 0;
+    Out = failure(Shown.str() + ": no answer");
+    return;
   }
   Out = std::move(Frames.back().Answer);
-  return 0;
 }
 
 //===----------------------------------------------------------------------===//
@@ -2224,55 +2229,28 @@ const APValue *arrayElement(const APValue &V, uint64_t I) {
                                          : &V.getArrayFiller();
 }
 
-/// The value of field \p F of the class or union value \p V; null for a
-/// union's inactive member.
-const APValue *fieldValue(const APValue &V, const FieldDecl *F) {
-  if (V.isUnion())
-    return V.getUnionField() == F ? &V.getUnionValue() : nullptr;
-  if (!V.isStruct() || F->getFieldIndex() >= V.getStructNumFields())
-    return nullptr;
-  return &V.getStructField(F->getFieldIndex());
-}
-
-/// The value of the data member of the class value \p V (of type \p T) named
-/// one of \p Names: a direct member of \p T, else one in its bases, else one
-/// in its members of class type (the libraries keep them in subobjects:
-/// optional's _M_payload, string's _M_dataplus), depth first; its type in
-/// \p FT. Null if there is none (or it is a union's inactive member).
-const APValue *memberNamed(QualType T, const APValue &V,
-                           ArrayRef<StringRef> Names, QualType &FT) {
+/// The value of the direct data member \p Name of the class value \p V (of
+/// type \p T), its type in \p FT; null if there is none.
+const APValue *fieldNamed(QualType T, const APValue &V, StringRef Name,
+                          QualType &FT) {
   const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
-  if (!RD || !RD->hasDefinition())
+  if (!RD || !RD->hasDefinition() || !V.isStruct())
     return nullptr;
   for (const FieldDecl *F : RD->fields())
-    if (F->getIdentifier() && llvm::is_contained(Names, F->getName())) {
+    if (F->getIdentifier() && F->getName() == Name &&
+        F->getFieldIndex() < V.getStructNumFields()) {
       FT = F->getType();
-      return fieldValue(V, F);
+      return &V.getStructField(F->getFieldIndex());
     }
-  if (V.isStruct()) {
-    unsigned I = 0;
-    for (const CXXBaseSpecifier &B : RD->bases()) {
-      if (I >= V.getStructNumBases())
-        break;
-      if (const APValue *M =
-              memberNamed(B.getType(), V.getStructBase(I), Names, FT))
-        return M;
-      ++I;
-    }
-  }
-  for (const FieldDecl *F : RD->fields())
-    if (F->getType()->getAsCXXRecordDecl())
-      if (const APValue *X = fieldValue(V, F))
-        if (const APValue *M = memberNamed(F->getType(), *X, Names, FT))
-          return M;
   return nullptr;
 }
 
-/// Values of the formats the library defines for wire<T> (wire.h,
-/// native_query.h), read from and built as the compiler's own values, in C++
-/// (recon/spec/behavior.md 4.4). False with an empty Error: \p T is not such
-/// a format, or its standard library lays it out in a way not read here (its
-/// wire<T> is run then).
+/// Values of the formats whose wire<T> is the value's members in order
+/// (scalars, enumerations, info, token sequences, std::pair, std::array),
+/// read from and built as the compiler's own values, in C++, through public
+/// members only (recon/spec/behavior.md 4.4). False with an empty Error: any
+/// other T, whose wire<T> is run (a user's, or the library's for optional,
+/// expected, tuple, strings and span, through their public interface).
 class LibraryValues {
   SemaNative::DirectQuery &Q;
   ASTContext &C;
@@ -2306,8 +2284,8 @@ public:
     }
     if (const auto *S = stdSpecialization(T, "pair")) {
       QualType FT1, FT2;
-      const APValue *A = memberNamed(T, V, {"first"}, FT1);
-      const APValue *B = memberNamed(T, V, {"second"}, FT2);
+      const APValue *A = fieldNamed(T, V, "first", FT1);
+      const APValue *B = fieldNamed(T, V, "second", FT2);
       if (!A || !B)
         return false;
       (void)S;
@@ -2321,9 +2299,13 @@ public:
         list(Out, 0);
         return true;
       }
-      QualType FT;
-      const APValue *A =
-          memberNamed(T, V, {"_M_elems", "__elems_", "_Elems"}, FT);
+      // The aggregate's one member of array type, whatever its name.
+      const APValue *A = nullptr;
+      if (const CXXRecordDecl *RD = T->getAsCXXRecordDecl())
+        for (const FieldDecl *F : RD->fields())
+          if (F->getType()->isConstantArrayType() && V.isStruct() &&
+              F->getFieldIndex() < V.getStructNumFields())
+            A = &V.getStructField(F->getFieldIndex());
       if (!A)
         return false;
       list(Out, N);
@@ -2332,97 +2314,6 @@ public:
         if (!X || !encode(E, *X, Out))
           return false;
       }
-      return true;
-    }
-    if (const auto *S = stdSpecialization(T, "tuple"))
-      return encodeTuple(T, S, V, Out);
-    if (const auto *S = stdSpecialization(T, "optional")) {
-      QualType BT, VT;
-      const APValue *Has =
-          memberNamed(T, V, {"_M_engaged", "__engaged_", "_Has_value"}, BT);
-      if (!Has || !Has->isInt())
-        return false;
-      if (Has->getInt() == 0) {
-        list(Out, 0);
-        return true;
-      }
-      const APValue *X =
-          memberNamed(T, V, {"_M_value", "__val_", "_Value"}, VT);
-      if (!X)
-        return false;
-      list(Out, 1);
-      return encode(S->getTemplateArgs()[0].getAsType(), *X, Out);
-    }
-    if (const auto *S = stdSpecialization(T, "expected")) {
-      QualType BT, XT;
-      const APValue *Has =
-          memberNamed(T, V, {"_M_has_value", "__has_val_", "_Has_value"}, BT);
-      if (!Has || !Has->isInt())
-        return false;
-      bool Value = Has->getInt() != 0;
-      const APValue *X =
-          Value ? memberNamed(T, V, {"_M_val", "__val_", "_Value"}, XT)
-                : memberNamed(T, V, {"_M_unex", "__unex_", "_Unexpected"}, XT);
-      if (!X)
-        return false;
-      list(Out, 2);
-      Out += 'u';
-      put8(Out, Value);
-      return encode(S->getTemplateArgs()[Value ? 0 : 1].getAsType(), *X, Out);
-    }
-    if (stdSpecialization(T, "basic_string_view") ||
-        stdSpecialization(T, "basic_string")) {
-      // wire.h has std::string and std::string_view: char only.
-      const auto *S = stdSpecialization(T, "basic_string_view")
-                          ? stdSpecialization(T, "basic_string_view")
-                          : stdSpecialization(T, "basic_string");
-      QualType E = S->getTemplateArgs()[0].getAsType();
-      if (!C.hasSameType(E, C.CharTy))
-        return false;
-      bool View = stdSpecialization(T, "basic_string_view");
-      QualType PT, NT;
-      const APValue *P =
-          View ? memberNamed(T, V, {"_M_str", "__data_", "_Mydata"}, PT)
-               : memberNamed(T, V, {"_M_p"}, PT); // libstdc++
-      const APValue *N =
-          View ? memberNamed(T, V, {"_M_len", "__size_", "_Mysize"}, NT)
-               : memberNamed(T, V, {"_M_string_length"}, NT);
-      if (!P || !N || !N->isInt())
-        return false;
-      std::vector<APValue> Cs;
-      if (!readElements(*P, E, N->getInt().getZExtValue(), Cs))
-        return false;
-      Out += 's';
-      put8(Out, Cs.size());
-      for (const APValue &Ch : Cs) {
-        if (!Ch.isInt())
-          return false;
-        Out += char(Ch.getInt().getZExtValue() & 0xff);
-      }
-      return true;
-    }
-    if (const auto *S = stdSpecialization(T, "span")) {
-      QualType E = S->getTemplateArgs()[0].getAsType();
-      llvm::APSInt Ext = S->getTemplateArgs()[1].getAsIntegral();
-      QualType PT, NT;
-      const APValue *P = memberNamed(T, V, {"_M_ptr", "__data_", "_Mydata"}, PT);
-      if (!P)
-        return false;
-      uint64_t N = Ext.getZExtValue();
-      if (Ext.isMaxValue()) { // dynamic_extent
-        const APValue *Size = memberNamed(
-            T, V, {"_M_extent_value", "__size_", "_Mysize"}, NT);
-        if (!Size || !Size->isInt())
-          return false;
-        N = Size->getInt().getZExtValue();
-      }
-      std::vector<APValue> Xs;
-      if (!readElements(*P, E, N, Xs))
-        return false;
-      list(Out, Xs.size());
-      for (const APValue &X : Xs)
-        if (!encode(E, X, Out))
-          return false;
       return true;
     }
     return false;
@@ -2507,156 +2398,6 @@ private:
         return false;
     return true;
   }
-
-  /// std::tuple: libstdc++ (_Head_base<I, T> leaves), libc++ (__tuple_leaf<I,
-  /// T> leaves) and the MSVC STL (tuple<T, Rest...> : tuple<Rest...> with
-  /// _Myfirst._Val).
-  bool encodeTuple(QualType T, const ClassTemplateSpecializationDecl *S,
-                   const APValue &V, std::string &Out) {
-    ArrayRef<TemplateArgument> Types = S->getTemplateArgs()[0].pack_elements();
-    std::vector<const APValue *> Elems(Types.size());
-    collectTupleLeaves(T, V, Elems, 0);
-    list(Out, Types.size());
-    for (size_t I = 0; I != Types.size(); ++I)
-      if (!Elems[I] || !encode(Types[I].getAsType(), *Elems[I], Out))
-        return false;
-    return true;
-  }
-  void collectTupleLeaves(QualType T, const APValue &V,
-                          std::vector<const APValue *> &Elems, size_t Depth) {
-    const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
-    if (!RD || !V.isStruct())
-      return;
-    if (const auto *Leaf = dyn_cast<ClassTemplateSpecializationDecl>(RD)) {
-      StringRef Name = Leaf->getSpecializedTemplate()->getName();
-      if ((Name == "_Head_base" || Name == "__tuple_leaf") &&
-          Leaf->getTemplateArgs().size() >= 2 &&
-          Leaf->getTemplateArgs()[0].getKind() == TemplateArgument::Integral) {
-        uint64_t I = Leaf->getTemplateArgs()[0].getAsIntegral().getZExtValue();
-        if (I < Elems.size())
-          Elems[I] = V.getStructNumFields() ? &V.getStructField(0)
-                     : V.getStructNumBases() ? &V.getStructBase(0)
-                                             : &V;
-        return;
-      }
-    }
-    // The MSVC STL: this level's element, then the rest in the base.
-    QualType FT;
-    if (stdSpecialization(T, "tuple") && Depth < Elems.size())
-      for (const FieldDecl *F : RD->fields())
-        if (F->getIdentifier() && F->getName() == "_Myfirst") {
-          if (const APValue *X = memberNamed(F->getType(),
-                                             V.getStructField(F->getFieldIndex()),
-                                             {"_Val"}, FT))
-            Elems[Depth] = X;
-          Depth++;
-        }
-    unsigned I = 0;
-    for (const CXXBaseSpecifier &B : RD->bases())
-      if (I < V.getStructNumBases())
-        collectTupleLeaves(B.getType(), V.getStructBase(I++), Elems, Depth);
-  }
-
-  /// The \p N values of type \p Elt from where the pointer \p P points: into
-  /// a string literal, the value of a constant variable, or a lifetime-
-  /// extended temporary.
-  bool readElements(const APValue &P, QualType Elt, uint64_t N,
-                    std::vector<APValue> &Out) {
-    if (N == 0)
-      return true;
-    if (!P.isLValue() || P.isNullPointer() || !P.hasLValuePath() ||
-        P.isLValueOnePastTheEnd())
-      return false;
-    APValue::LValueBase B = P.getLValueBase();
-    ArrayRef<APValue::LValuePathEntry> Path = P.getLValuePath();
-    const APValue *Cur = nullptr;
-    QualType CT;
-    if (const Expr *E = B.dyn_cast<const Expr *>()) {
-      if (const auto *SL = dyn_cast<StringLiteral>(E)) {
-        if (Path.size() != 1 || !Elt->isIntegerType())
-          return false;
-        uint64_t I0 = Path[0].getAsArrayIndex();
-        unsigned W = C.getIntWidth(Elt);
-        bool Unsigned = !Elt->isSignedIntegerType();
-        for (uint64_t I = 0; I != N; ++I) {
-          uint64_t K = I0 + I;
-          if (K > SL->getLength())
-            return false;
-          uint32_t CU = K < SL->getLength() ? SL->getCodeUnit(K) : 0;
-          Out.push_back(APValue(llvm::APSInt(llvm::APInt(W, CU), Unsigned)));
-        }
-        return true;
-      }
-      if (const auto *MTE = dyn_cast<MaterializeTemporaryExpr>(E)) {
-        Cur = MTE->getOrCreateValue(false);
-        CT = MTE->getType();
-      }
-    } else if (const ValueDecl *D = B.dyn_cast<const ValueDecl *>()) {
-      if (const auto *VD = dyn_cast<VarDecl>(D)) {
-        Cur = VD->getEvaluatedValue();
-        if (!Cur)
-          Cur = VD->evaluateValue();
-        CT = VD->getType();
-      }
-    }
-    if (!Cur)
-      return false;
-    for (size_t K = 0; K != Path.size(); ++K) {
-      if (const ArrayType *AT = C.getAsArrayType(CT)) {
-        uint64_t Idx = Path[K].getAsArrayIndex();
-        if (K + 1 == Path.size()) {
-          for (uint64_t I = 0; I != N; ++I) {
-            const APValue *X = arrayElement(*Cur, Idx + I);
-            if (!X)
-              return false;
-            Out.push_back(*X);
-          }
-          return true;
-        }
-        Cur = arrayElement(*Cur, Idx);
-        if (!Cur)
-          return false;
-        CT = AT->getElementType();
-        continue;
-      }
-      const CXXRecordDecl *RD = CT->getAsCXXRecordDecl();
-      if (!RD)
-        return false;
-      const Decl *M = Path[K].getAsBaseOrMember().getPointer();
-      if (const auto *F = dyn_cast<FieldDecl>(M)) {
-        if (Cur->isUnion()) {
-          if (Cur->getUnionField() != F)
-            return false;
-          Cur = &Cur->getUnionValue();
-        } else {
-          if (!Cur->isStruct() || F->getFieldIndex() >= Cur->getStructNumFields())
-            return false;
-          Cur = &Cur->getStructField(F->getFieldIndex());
-        }
-        CT = F->getType();
-        continue;
-      }
-      const auto *BD = cast<CXXRecordDecl>(M)->getCanonicalDecl();
-      unsigned I = 0;
-      bool Found = false;
-      for (const CXXBaseSpecifier &Base : RD->bases()) {
-        if (Base.getType()->getAsCXXRecordDecl()->getCanonicalDecl() == BD) {
-          Found = true;
-          CT = Base.getType();
-          break;
-        }
-        ++I;
-      }
-      if (!Found || !Cur->isStruct() || I >= Cur->getStructNumBases())
-        return false;
-      Cur = &Cur->getStructBase(I);
-    }
-    // A pointer to a single object.
-    if (N != 1)
-      return false;
-    Out.push_back(*Cur);
-    return true;
-  }
 };
 
 /// gtl::literal_value's conversion of the literal's value \p UV (of type
@@ -2736,8 +2477,11 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
   QualType T;
   if (!TR.isInvalid() && TR.get())
     T = Sema::GetTypeFromParser(TR.get());
-  if (T.isNull())
-    return false;
+  if (T.isNull()) {
+    Out = failure(("std::meta::native::" + Name + ": '").str() + TA.L[1].S +
+                  "' is not a type of the program");
+    return true;
+  }
   ASTContext &C = S.Context;
   // native::info and native::token_sequence are, on this side, the program's
   // info and token_sequence (4.4).
@@ -2807,7 +2551,32 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
     std::string Enc;
     if (LV.encode(T, V, Enc))
       return Answer(Enc);
-    return LV.Error.empty() ? false : Fail(LV.Error);
+    if (!LV.Error.empty())
+      return Fail(LV.Error);
+    // Its wire<T>::to, the user's or the library's (4.4), on the value.
+    NamespaceDecl *Meta = S.TokenInjection().literalMetaNamespace();
+    EnterExpressionEvaluationContext Immediate(
+        S, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
+    Sema::SFINAETrap Trap(S);
+    // The object itself when r designates a variable (a value of a class
+    // may point into itself, as a short std::string does), else the value.
+    Expr *Value = nullptr;
+    const ReflectionValue &RV = R.getReflection();
+    if (RV.isDeclaration())
+      if (const auto *VD = dyn_cast<VarDecl>(RV.castAsDeclaration()))
+        Value = DeclRefExpr::Create(
+            C, NestedNameSpecifierLoc(), SourceLocation(),
+            const_cast<VarDecl *>(VD), /*RefersToEnclosingVariableOrCapture=*/
+            false, DQ.Loc, VD->getType().getNonReferenceType(), VK_LValue);
+    if (!Value)
+      Value = constantOf(C, T.getNonReferenceType(), V, DQ.Loc);
+    Expr *Call = Meta ? buildMetaCall(S, Meta, "__native_answer_wire",
+                                      MutableArrayRef<Expr *>(Value), DQ.Loc)
+                      : nullptr;
+    if (!Call || Trap.hasErrorOccurred())
+      return Fail("the value cannot be sent to native code");
+    evaluateAnswer(Call, Shown, Out);
+    return true;
   }
 
   // reflect_constant and reflect_constant_array send the value as
@@ -2931,8 +2700,11 @@ int SemaNative::answerQuery(StringRef In, std::string &Out) {
       Name == "reflect_constant_array" || Name == "__token_literal_value") {
     if (answerLibraryValue(In, Out))
       return 0;
-    // Other types: their wire<T> (the user's own code, or a library format
-    // not encoded here yet) is run (4.4).
+    if (Name == "extract") {
+      Out = failure("std::meta::native: malformed query");
+      return 0;
+    }
+    // A T whose wire<T>::from is run (4.4).
     return answerByEvaluation(In, Out);
   }
 

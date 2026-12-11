@@ -51,3 +51,4 @@ TokenInjection/native/translate-wire.cpp
 TokenInjection/native/decorate.cpp
 # Native code built for the MSVC target (needs Visual Studio: the MSVC tools and a Windows SDK).
 TokenInjection/native/msvc-abi.cpp
+TokenInjection/native/library-values.cpp
