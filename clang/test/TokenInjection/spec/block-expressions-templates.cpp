@@ -40,12 +40,12 @@ template <int N> constexpr auto chain() {
 // A switch on a dependent enumeration: coverage is checked per
 // instantiation.
 template <class E> constexpr int code(E e) {
-  return ({ switch (e) { case E::Red: 1 case E::Green: 2 case E::Blue: 3 } }); // #code-switch
+  return ({ switch (e) { case E::Red: 1 case E::Green: 2 case E::Blue: 3 } });
 }
 
 // A missing else of dependent type: T::operator return void() or the
 // missing-part error, per instantiation.
-template <class T> constexpr T orv(bool b) { return ({ if (b) { T{3} } }); } // #orv-if
+template <class T> constexpr T orv(bool b) { return ({ if (b) { T{3} } }); }
 
 // Nested block expressions, jumps, a switch with fallthrough.
 template <class T> constexpr T nest(T x) {
@@ -123,9 +123,10 @@ static_assert(tce<int>() == 1);
 #ifndef CODEGEN
 enum class Four { Red, Green, Blue, Extra };
 int c4 = code(Four::Extra); // expected-note {{in instantiation of}}
-// expected-error@#code-switch {{a 'switch' with a value on 'Four' needs a 'default' label or labels for every enumerator; missing: 'Extra'}}
+// expected-warning@43 {{enumeration value 'Extra' not handled in switch}}
+// expected-error@43 {{a 'switch' with a value on 'Four' needs a 'default' label or labels for every enumerator; missing: 'Extra'}}
 int o = orv<int>(true); // expected-note {{in instantiation of}}
-// expected-error@#orv-if {{an 'if' with a value needs an 'else'}}
+// expected-error@48 {{an 'if' with a value needs an 'else'}}
 
 int protect(int c) {
   return ({
