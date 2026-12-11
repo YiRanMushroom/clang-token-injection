@@ -21,23 +21,18 @@ namespace clang {
 namespace gcpp {
 
 /// Renames the P1689 rule \p Rule of \p Command for its version and machine
-/// (-fmodule-version=, -fnative-machine) and applies its plan entry
-/// (-fgcpp-plan=): a compile the plan does not need provides its name and
-/// requires nothing. \p PlanEntry is set to the plan entry read, an input of
-/// the scan. Returns false on errors (diagnosed to \p Errs).
+/// (-fmodule-version=, -fnative-machine). Returns false on errors
+/// (diagnosed to \p Errs).
 bool rewriteRule(const tooling::CompileCommand &Command, llvm::StringRef CWD,
-                 tooling::P1689Rule &Rule, std::string &PlanEntry,
-                 llvm::raw_ostream &Errs);
+                 tooling::P1689Rule &Rule, llvm::raw_ostream &Errs);
 
-/// The plan step (-format=gcpp-plan): reads the compilation database
-/// \p DatabasePath and writes \p OutputPath (plan.json), one entry file per
-/// compile in \p PlanDir, the dependency file \p DepFile (if given), and
-/// removes stale files from \p NativeModuleDir (if given). Every file is
-/// written only when its content changed. Returns false on errors.
+/// The plan step (-format=gcpp-plan, spec 4.6): reads the compilation
+/// database \p DatabasePath and \p TargetsPath (targets.json), and writes
+/// <Dir>/plan.json and <Dir>/plan.d, each only when its content changed.
+/// Returns false on errors.
 bool writePlan(tooling::DependencyScanningTool &Tool,
-               llvm::StringRef DatabasePath, llvm::StringRef OutputPath,
-               llvm::StringRef PlanDir, llvm::StringRef DepFile,
-               llvm::StringRef NativeModuleDir, llvm::raw_ostream &Errs);
+               llvm::StringRef DatabasePath, llvm::StringRef TargetsPath,
+               llvm::StringRef Dir, llvm::raw_ostream &Errs);
 
 } // namespace gcpp
 } // namespace clang

@@ -4487,10 +4487,8 @@ void Preprocessor::HandleCXXModuleDirective(Token ModuleTok) {
   if (!SeenUnitModuleDirective && !IsSynthesizedGMF &&
       IncludeMacroStack.empty() && CurLexer) {
     SeenUnitModuleDirective = true;
-    // So is a unit whose compile the plan does not need (4.6).
-    if ((getLangOpts().TokenInjection &&
-         !Words.isInBuild(getLangOpts().GcppNativeBuild)) ||
-        getPreprocessorOpts().GcppPlanEmpty) {
+    if (getLangOpts().TokenInjection &&
+        !Words.isInBuild(getLangOpts().GcppNativeBuild)) {
       UnitOutsideBuild = true;
       UnitOutsideBuildWords = Words;
       UnitOutsideBuildDecl = readOutsideModuleDecl(

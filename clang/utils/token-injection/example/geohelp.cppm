@@ -1,7 +1,6 @@
-// A native-only module of the library geo: geo imports it natively, so a
-// program that imports geo reaches it through geo (the module map names only
-// the modules a unit imports itself), and so do the native calls of geo.
-native module;
-export native module geohelp;
+// An ordinary module of the library geo. geo's native code imports it, which
+// compiles it for the native machine (spec 4.5: import gives the target
+// version, compiled for the importer's machine).
+export module geohelp;
 
 export int unit() { return 1; }

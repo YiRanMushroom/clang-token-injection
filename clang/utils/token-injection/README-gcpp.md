@@ -51,8 +51,7 @@ For the Microsoft ABI:
   built; the libraries it uses must use the same one. The compiler generates an entry for each
   native function in a DLL of its own, which passes C++ objects to the native library: the two
   must share one C runtime heap. So the static runtime (`/MT`) is an error.
-- An MSVC DLL exports only what it declares; the CMake package exports everything from the
-  native libraries it builds (`WINDOWS_EXPORT_ALL_SYMBOLS`).
+- An MSVC DLL exports only what it declares.
 
 ## CMake: the gcpp package
 
@@ -77,27 +76,29 @@ A gcpp project is built with a Ninja generator (Ninja or Ninja Multi-Config): CM
 modules with Clang only there. Another generator is a configuration error.
 
 The build uses the compiler's interface for build systems (recon/spec/behavior.md 4.6). Each
-unit has four compiles: the target version for the program (the ordinary compile), the native
-version for the native machine (`-fmodule-version=native -fnative-machine`), the target version
-for the native machine (`-fnative-machine`, when native code imports it) and the native version
-for the program (`-fmodule-version=native`, when a program unit writes `native import`). One
-plan step, `clang-scan-deps -format=gcpp-plan` on `compile_commands.json`, says which of them
-are needed; the others are empty compiles (`-fgcpp-plan=`) that cost about as much as a scan.
-A change in the plan reruns exactly the compiles whose plan entries changed.
+unit has up to three compiles: the target version for the program (the ordinary compile), the
+native version for the native machine (`-fmodule-version=native -fnative-machine`) and the target
+version for the native machine (`-fnative-machine`, when native code imports it). `import m;`
+always gives the target version of `m`, compiled for the importer's machine; there is no
+`native import`.
 
-For every target `t` that uses gcpp the package makes, at the end of the configuration:
+At the end of the configuration the package writes `<build>/gcpp/targets.json`, which describes
+the project's targets (`<build>/gcpp/<config>/` in Ninja Multi-Config). The plan step,
+`clang-scan-deps -format=gcpp-plan` on `compile_commands.json` and `targets.json`, writes
+`plan.json`: which compiles are needed, the commands of the native side, the link of each native
+library (`<build>/gcpp/native/lib<target>.native.so`) and what each target's compiles load. The
+package's converter, `gcppNinja.cmake`, turns it into `native.ninja` and one response file per
+target (`<build>/gcpp/load/<target>.rsp`). The custom target `gcpp-native` runs the nested Ninja
+on every build (`-j<n>` with `-DGCPP_NATIVE_JOBS=<n>`); every target that uses gcpp compiles with
+`@<build>/gcpp/load/<target>.rsp` and is built after it. Errors in native code appear in its
+output as usual.
 
-- `t.gcpp-native`, the native library: a shared library with `t`'s sources compiled as the
-  native version for the native machine. It links what the `target_native_*` commands name, the
-  native libraries of the targets `t` links, and `t.gcpp-for-native`;
-- `t.gcpp-for-native`, an object library: `t`'s sources for the native machine;
-- `t.gcpp-native-for-program`, an object library: the native version for the program, linked
-  into `t`.
-
-`t`'s compiles load its native library and those of its dependencies, after they are built,
-and use the native module files in `<build>/gcpp/native-modules`. A compile that calls native
-code depends on the libraries it loads: a change in native code reruns it. An INTERFACE library
-can configure the native code of everything that links it:
+A target's native library holds its native versions and the units native code imports. It links
+what the `target_native_*` commands name and the native libraries of the targets it links. The
+native code of a target may call the `@native_consteval` functions of the targets it links in
+constant evaluation: their native libraries are built first. A compile that calls native code
+depends on the libraries it loads: a change in native code reruns it. An INTERFACE library can
+configure the native code of everything that links it:
 
     cmake_minimum_required(VERSION 3.28)
     project(app CXX)
@@ -111,15 +112,18 @@ can configure the native code of everything that links it:
     target_sources(app PRIVATE FILE_SET CXX_MODULES FILES src/sql.cppm src/sql_impl.cpp)
     target_link_libraries(app PRIVATE gcpp::gcpp native_cfg)
 
-Modules of imported targets (`gcpp::gtl` among them) are compiled for the native machine too,
+Modules of imported targets (`gcpp::gtl` among them) are precompiled for the native machine too,
 when native code imports them.
+
+Native code is compiled against the native machine's C++ runtime but runs inside the compiler.
+When that runtime is not the one the compiler runs with (`--gcc-toolchain=` naming a newer GCC,
+say), the compiles that load native code run with its directory first in the loader's search
+path (`cmake -E env`, as the compiler launcher).
 
 A cross build needs no second toolchain: the native-machine compiles drop the program's target,
 sysroot and code-generation options and compile for this machine (or for `GCPP_NATIVE_TARGET`).
-In a cross build the package links each native library with the compiler (`-fnative-machine
--shared`) instead of CMake's rules for the program's platform, and compiles again for the native
-machine every target of the project named in the native link requirements. Imported libraries
-named there must be built for the native machine.
+The project's targets named in the native link requirements are compiled again for the native
+machine. Imported libraries named there must be built for the native machine.
 
 The package turns on `CMAKE_EXPORT_COMPILE_COMMANDS`: the plan step reads the program's ordinary
 compiles there, and clangd uses them.
@@ -136,5 +140,5 @@ rebuilt library is loaded as a new copy. The shared libraries a native library n
 by its run paths, on Windows in the directories the package passes (`-fnative-library-dir=`);
 a library that does not load is named in the error with the library that needs it.
 
-CMake 3.28 or later is needed. A
+CMake 3.28 or later is needed (3.25 for the converter, when the runtime path is used). A
 complete example is `clang/utils/token-injection/example` in the source tree.
