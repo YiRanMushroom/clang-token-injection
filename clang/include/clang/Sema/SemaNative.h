@@ -221,6 +221,8 @@ private:
   llvm::DenseMap<void *, Expr *> Placeholders;
   int answerByEvaluation(StringRef In, std::string &Out);
   bool answerLibraryValue(StringRef In, std::string &Out);
+  void evaluateAnswer(ArrayRef<Expr *> ToEvaluate, StringRef Shown,
+                      std::string &Out);
   const APValue *reflectionOf(uint64_t Handle) const;
   void beginCallFrame();
   void endCallFrame();
