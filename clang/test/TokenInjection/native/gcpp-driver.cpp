@@ -3,7 +3,7 @@
 // compiles for the native target with the native options; module files named
 // by their logical names; -fnative-module-dir.
 
-// RUN: rm -rf %t && mkdir -p %t/nm && touch %t/nm/b@native.pcm %t/nm/a@native.pcm
+// RUN: rm -rf %t && mkdir -p %t/nm && touch %t/nm/b@native.pcm %t/nm/a@native.pcm %t/x.obj
 
 // -fmodule-version.
 // RUN: %clang -### -c -std=c++26 -fmodule-version=native %s -o %t/x.o 2>&1 \
@@ -39,6 +39,14 @@
 // LOADS: "-cc1"
 // LOADS-SAME: "-fnative-macro-lib=libg.so"
 // LOADS-SAME: "-fnative-module-file=g.n.pcm"
+
+// Another target: the program's runtime library choice is dropped; a native
+// MSVC target uses the platform's (as its configuration file says).
+// RUN: %clang -### --target=x86_64-w64-windows-gnu --rtlib=compiler-rt \
+// RUN:   -fnative-target=x86_64-pc-windows-msvc -fnative-machine -shared \
+// RUN:   %t/x.obj -o %t/x.dll 2>&1 | FileCheck %s --check-prefix=RTLIB
+// RTLIB: "-dll"
+// RTLIB-NOT: clang_rt.builtins
 
 // The same target: everything stays; -fPIC is added.
 // RUN: %clang -### -c -std=c++26 --target=x86_64-unknown-linux-gnu -O2 \

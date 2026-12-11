@@ -1664,12 +1664,18 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
             unsigned(options::OPT_fuse_ld_EQ),
             unsigned(options::OPT_static),
             unsigned(options::OPT_static_libstdcxx),
-            unsigned(options::OPT_static_libgcc)})
+            unsigned(options::OPT_static_libgcc),
+            unsigned(options::OPT_rtlib_EQ),
+            unsigned(options::OPT_unwindlib_EQ)})
         Args.eraseArg(O);
       Extra.push_back("--target=" + Native.str());
-      // Native code is loaded into the compiler: the DLL runtime.
-      if (Native.isWindowsMSVCEnvironment())
+      // Native code is loaded into the compiler: the DLL runtime. The
+      // platform's runtime libraries, as the native target's configuration
+      // file says (it is not read for a target given here).
+      if (Native.isWindowsMSVCEnvironment()) {
         Extra.push_back("-fms-runtime-lib=dll");
+        Extra.push_back("--rtlib=platform");
+      }
     }
     if (!Native.isOSWindows() && !Args.hasArg(options::OPT_fPIC))
       Extra.push_back("-fPIC");
