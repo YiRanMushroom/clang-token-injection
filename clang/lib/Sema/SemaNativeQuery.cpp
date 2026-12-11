@@ -2224,34 +2224,47 @@ const APValue *arrayElement(const APValue &V, uint64_t I) {
                                          : &V.getArrayFiller();
 }
 
+/// The value of field \p F of the class or union value \p V; null for a
+/// union's inactive member.
+const APValue *fieldValue(const APValue &V, const FieldDecl *F) {
+  if (V.isUnion())
+    return V.getUnionField() == F ? &V.getUnionValue() : nullptr;
+  if (!V.isStruct() || F->getFieldIndex() >= V.getStructNumFields())
+    return nullptr;
+  return &V.getStructField(F->getFieldIndex());
+}
+
 /// The value of the data member of the class value \p V (of type \p T) named
-/// one of \p Names, searched in \p T and then in its bases, depth first; its
-/// type in \p FT. Null if there is none (or it is a union's inactive member).
+/// one of \p Names: a direct member of \p T, else one in its bases, else one
+/// in its members of class type (the libraries keep them in subobjects:
+/// optional's _M_payload, string's _M_dataplus), depth first; its type in
+/// \p FT. Null if there is none (or it is a union's inactive member).
 const APValue *memberNamed(QualType T, const APValue &V,
                            ArrayRef<StringRef> Names, QualType &FT) {
   const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
   if (!RD || !RD->hasDefinition())
     return nullptr;
-  for (const FieldDecl *F : RD->fields()) {
-    if (!F->getIdentifier() || !llvm::is_contained(Names, F->getName()))
-      continue;
-    FT = F->getType();
-    if (V.isUnion())
-      return V.getUnionField() == F ? &V.getUnionValue() : nullptr;
-    if (!V.isStruct() || F->getFieldIndex() >= V.getStructNumFields())
-      return nullptr;
-    return &V.getStructField(F->getFieldIndex());
+  for (const FieldDecl *F : RD->fields())
+    if (F->getIdentifier() && llvm::is_contained(Names, F->getName())) {
+      FT = F->getType();
+      return fieldValue(V, F);
+    }
+  if (V.isStruct()) {
+    unsigned I = 0;
+    for (const CXXBaseSpecifier &B : RD->bases()) {
+      if (I >= V.getStructNumBases())
+        break;
+      if (const APValue *M =
+              memberNamed(B.getType(), V.getStructBase(I), Names, FT))
+        return M;
+      ++I;
+    }
   }
-  if (!V.isStruct())
-    return nullptr;
-  unsigned I = 0;
-  for (const CXXBaseSpecifier &B : RD->bases()) {
-    if (I >= V.getStructNumBases())
-      break;
-    if (const APValue *M = memberNamed(B.getType(), V.getStructBase(I), Names, FT))
-      return M;
-    ++I;
-  }
+  for (const FieldDecl *F : RD->fields())
+    if (F->getType()->getAsCXXRecordDecl())
+      if (const APValue *X = fieldValue(V, F))
+        if (const APValue *M = memberNamed(F->getType(), *X, Names, FT))
+          return M;
   return nullptr;
 }
 
