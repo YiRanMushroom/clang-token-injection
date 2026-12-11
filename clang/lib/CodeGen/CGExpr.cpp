@@ -26,6 +26,7 @@
 #include "CodeGenPGO.h"
 #include "ConstantEmitter.h"
 #include "TargetInfo.h"
+#include "clang/AST/BlockExprValue.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ASTLambda.h"
 #include "clang/AST/Attr.h"
@@ -6239,6 +6240,16 @@ static std::optional<LValue> EmitLValueOrThrowExpression(CodeGenFunction &CGF,
     return std::nullopt;
   }
 
+  // A return, break or continue (spec 16a): no value, the block ends.
+  if (isJumpOperand(Operand)) {
+    CGF.EmitIgnoredExpr(Operand);
+    if (CGF.HaveInsertPoint()) {
+      CGF.Builder.CreateUnreachable();
+      CGF.Builder.ClearInsertionPoint();
+    }
+    return std::nullopt;
+  }
+
   return CGF.EmitLValue(Operand);
 }
 
@@ -6262,8 +6273,13 @@ std::optional<LValue> HandleConditionalOperatorLValueSimpleCase(
       CGF.markStmtMaybeUsed(Dead);
       // If a throw expression we emit it and return an undefined lvalue
       // because it can't be used.
-      if (auto *ThrowExpr = dyn_cast<CXXThrowExpr>(Live->IgnoreParens())) {
-        CGF.EmitCXXThrowExpr(ThrowExpr);
+      if (isJumpOperand(Live)) {
+        if (auto *ThrowExpr = dyn_cast<CXXThrowExpr>(Live->IgnoreParens()))
+          CGF.EmitCXXThrowExpr(ThrowExpr);
+        else {
+          CGF.EmitIgnoredExpr(Live);
+          CGF.EnsureInsertPoint();
+        }
         llvm::Type *ElemTy = CGF.ConvertType(Dead->getType());
         llvm::Type *Ty = CGF.DefaultPtrTy;
         return CGF.MakeAddrLValue(

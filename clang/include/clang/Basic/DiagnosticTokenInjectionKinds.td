@@ -41,6 +41,25 @@ def err_ti_unexpected_injected_token : Error<
   "unexpected token in injected tokens">;
 
 // Injection (T1-INJECT; texts of the GCC implementation).
+// Block expressions (spec 16a).
+def err_ti_value_part_missing : Error<
+  "%select{an 'if' with a value needs an 'else'|"
+  "a 'switch' with a value needs a 'default' label}0">;
+def err_ti_value_switch_enum_missing : Error<
+  "a 'switch' with a value on %0 needs a 'default' label or labels for every "
+  "enumerator; missing: %1">;
+def err_ti_value_switch_group : Error<
+  "the last case group of a 'switch' with a value gives no value: it ends "
+  "neither with an expression written without ';' nor with 'return', "
+  "'continue' or 'throw'">;
+def err_ti_value_switch_break : Error<
+  "a 'switch' with a value cannot be left with 'break'">;
+def err_ti_value_switch_later_use : Error<
+  "%0, declared in a case group of a 'switch' with a value, used in a later "
+  "group after a value has ended the switch: not implemented yet">;
+def err_ti_block_expr_return : Error<
+  "'return' in a block expression outside a function: there is no function "
+  "to return from">;
 def note_ti_input : Note<
   "%select{the argument is not a place of the input (current_input)|"
   "the place is no longer readable: the compiler has read past it|"

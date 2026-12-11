@@ -13,6 +13,7 @@
 
 #include "TreeTransform.h"
 #include "TypeLocBuilder.h"
+#include "clang/AST/BlockExprValue.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ASTLambda.h"
 #include "clang/AST/CXXInheritance.h"
@@ -6098,8 +6099,14 @@ QualType Sema::CXXCheckConditionalOperands(ExprResult &Cond, ExprResult &LHS,
     //   -- The second or the third operand (but not both) is a (possibly
     //      parenthesized) throw-expression; the result is of the type
     //      and value category of the other.
-    bool LThrow = isa<CXXThrowExpr>(LHS.get()->IgnoreParenImpCasts());
-    bool RThrow = isa<CXXThrowExpr>(RHS.get()->IgnoreParenImpCasts());
+    // -ftoken-injection (spec 16a): return, break and continue are void
+    // expressions like throw, as are branches that end with them.
+    bool LThrow = getLangOpts().TokenInjection
+                      ? isJumpOperand(LHS.get())
+                      : isa<CXXThrowExpr>(LHS.get()->IgnoreParenImpCasts());
+    bool RThrow = getLangOpts().TokenInjection
+                      ? isJumpOperand(RHS.get())
+                      : isa<CXXThrowExpr>(RHS.get()->IgnoreParenImpCasts());
 
     // Void expressions aren't legal in the vector-conditional expressions.
     if (IsVectorConditional) {

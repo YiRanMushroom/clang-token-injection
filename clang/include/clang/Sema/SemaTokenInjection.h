@@ -79,6 +79,14 @@ class SemaTokenInjection : public SemaBase {
 
 public:
   SemaTokenInjection(Sema &S);
+
+  /// Spec 16a: gives the last statement of the block of a block expression
+  /// its value (a tail, a block, an if or a switch with a value); \p Tails
+  /// are the tails read in it, those given to the value removed. Sets
+  /// \p HasResult when there is a value.
+  StmtResult BuildBlockExprValue(Scope *S, CompoundStmt *Body,
+                                 llvm::SmallPtrSetImpl<Stmt *> &Tails,
+                                 bool &HasResult);
   ~SemaTokenInjection();
 
 

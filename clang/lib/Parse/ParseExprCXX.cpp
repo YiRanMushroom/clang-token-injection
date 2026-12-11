@@ -3994,3 +3994,94 @@ ExprResult Parser::ParseBuiltinBitCast() {
   return Actions.ActOnBuiltinBitCastExpr(KWLoc, DeclaratorInfo, Operand,
                                          T.getCloseLocation());
 }
+
+ExprResult Parser::ParseJumpExpression() {
+  tok::TokenKind K = Tok.getKind();
+  SourceLocation Loc = ConsumeToken();
+  // The jump as a statement, in a void statement expression of its own.
+  Actions.ActOnStartStmtExpr();
+  StmtResult S;
+  if (K == tok::kw_return) {
+    bool NoFunction = returnHasNoFunction(Loc);
+    ExprResult E;
+    if (Tok.is(tok::l_brace))
+      E = ParseBraceInitializer();
+    else if (!Tok.isOneOf(tok::r_paren, tok::r_square, tok::r_brace,
+                          tok::semi, tok::comma, tok::colon, tok::eof))
+      E = ParseAssignmentExpression();
+    if (!E.isInvalid() && !NoFunction)
+      S = Actions.ActOnReturnStmt(Loc, E.get(), getCurScope());
+    else
+      S = StmtError();
+  } else if (K == tok::kw_break) {
+    S = Actions.ActOnBreakStmt(Loc, getCurScope(), nullptr, SourceLocation());
+  } else {
+    S = Actions.ActOnContinueStmt(Loc, getCurScope(), nullptr, SourceLocation());
+  }
+  if (!S.isUsable()) {
+    Actions.ActOnStmtExprError();
+    return ExprError();
+  }
+  SourceLocation End = PrevTokLocation;
+  CompoundStmt *C = CompoundStmt::Create(Actions.Context, S.get(),
+                                         FPOptionsOverride(), Loc, End);
+  return Actions.ActOnStmtExpr(getCurScope(), Loc, C, End,
+                               /*HasResult=*/false);
+}
+
+bool Parser::wrapBlockExpression() {
+  // The tokens up to the matching ')' must be there.
+  unsigned Depth = 0, N = 0;
+  for (;; ++N) {
+    const Token &T = N == 0 ? Tok : GetLookAheadToken(N);
+    if (T.is(tok::eof))
+      return false;
+    if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      ++Depth;
+    else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace) &&
+             --Depth == 0)
+      break;
+  }
+  SourceLocation Loc = Tok.getLocation();
+  Preprocessor::CurrentTokenMark Begin = PP.markCurrentToken(Tok);
+  SmallVector<Token, 64> Body;
+  for (unsigned I = 0; I != N; ++I) {
+    Body.push_back(Tok);
+    ConsumeAnyToken();
+  }
+  Body.push_back(Tok);
+  auto Make = [&](tok::TokenKind K, const char *Ident = nullptr) {
+    Token T;
+    T.startToken();
+    T.setKind(K);
+    T.setLocation(Loc);
+    if (Ident)
+      T.setIdentifierInfo(PP.getIdentifierInfo(Ident));
+    return T;
+  };
+  // [] () -> decltype(auto) { return ( { ... } ) ; } ()   ([&] where this
+  // is available: a default member initializer).
+  SmallVector<Token, 80> W;
+  W.push_back(Make(tok::l_square));
+  if (!Actions.getCurrentThisType().isNull())
+    W.push_back(Make(tok::amp));
+  W.push_back(Make(tok::r_square));
+  W.push_back(Make(tok::l_paren));
+  W.push_back(Make(tok::r_paren));
+  W.push_back(Make(tok::arrow));
+  W.push_back(Make(tok::kw_decltype, "decltype"));
+  W.push_back(Make(tok::l_paren));
+  W.push_back(Make(tok::kw_auto, "auto"));
+  W.push_back(Make(tok::r_paren));
+  W.push_back(Make(tok::l_brace));
+  W.push_back(Make(tok::kw_return, "return"));
+  W.append(Body.begin(), Body.end());
+  W.push_back(Make(tok::semi));
+  W.push_back(Make(tok::r_brace));
+  W.push_back(Make(tok::l_paren));
+  W.push_back(Make(tok::r_paren));
+  PP.SpliceTokens(Begin, W);
+  ConsumeAnyToken();
+  PendingBlockExprWrapper = true;
+  return true;
+}
