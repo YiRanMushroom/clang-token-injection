@@ -47,7 +47,7 @@
 #include <string_view>
 #endif
 #if __has_include(<iterator>)
-#include <iterator>
+#include <__meta/std_parts.h> // iterator_traits and the tags
 #define __CLANG_META_TOKENS_ITER 1
 #else
 #define __CLANG_META_TOKENS_ITER 0

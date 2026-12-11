@@ -399,6 +399,7 @@ set(cxx_files
 
 set(cxx_meta_files
   cxx/__meta/core.h
+  cxx/__meta/std_parts.h
   cxx/__meta/exception.h
   cxx/__meta/names.h
   cxx/__meta/operators.h
