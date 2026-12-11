@@ -1058,7 +1058,8 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
 }
 
 bool Preprocessor::expandTIPlainMacro(Token &Tok) {
-  if (!TIPlainMacros || DisableMacroExpansion || InMacroArgs ||
+  if (!TIPlainMacros || SuspendTIPlainMacros || DisableMacroExpansion ||
+      InMacroArgs ||
       Tok.isExpandDisabled() ||
       (CurPPLexer && CurPPLexer->ParsingPreprocessorDirective) ||
       LastLexedKind == tok::period || LastLexedKind == tok::arrow ||

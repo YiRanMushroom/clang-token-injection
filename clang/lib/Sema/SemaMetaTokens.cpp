@@ -86,6 +86,16 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       Shapes.assign({S::Sequence, S::Integer, S::Any});
       Variadic = true;
       return true;
+    case 15: // current_input ()
+      return true;
+    case 16:
+    case 17:
+    case 18:
+      Shapes.assign({S::Info});
+      return true;
+    case 19:
+      Shapes.assign({S::Info, S::Info});
+      return true;
     default:
       return false;
     }
@@ -105,10 +115,12 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     Shapes.assign({S::Info}); // is_open (r)
     return true;
   case Builtin::BI__builtin_ti_inject:
-    if (Op < 0 || Op > 4)
+    if (Op < 0 || Op > 5)
       return false;
     if (Op == 4)
       Shapes.assign({S::Info, S::Info}); // queue_meta_function (r, f)
+    else if (Op == 5)
+      Shapes.assign({S::Info}); // queue_resume_at (p)
     else if (Op == 1)
       Shapes.assign({S::Info, S::Sequence});
     else if (Op == 3)

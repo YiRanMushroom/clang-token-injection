@@ -768,6 +768,17 @@ ReflectedPreprocessorPart::createLive(const ASTContext &C, PartKind Part,
                                            {}, C.takePreprocessorPartSerial());
 }
 
+const ReflectedPreprocessorPart *
+ReflectedPreprocessorPart::createInputPlace(const ASTContext &C,
+                                            unsigned Session, unsigned Offset,
+                                            SourceLocation Point) {
+  auto *P = new (C) ReflectedPreprocessorPart(
+      InputPlace, /*Live=*/true, Point, Offset, {},
+      C.takePreprocessorPartSerial());
+  P->InputSession = Session;
+  return P;
+}
+
 const ReflectedPreprocessorPart *ReflectedPreprocessorPart::createRead(
     const ASTContext &C, PartKind Part, SourceLocation Point, unsigned Counter,
     ArrayRef<Definition> Defs, StringRef PlaceFile, unsigned PlaceLine) {
@@ -843,6 +854,8 @@ StringRef ReflectedPreprocessorPart::getPartName(PartKind Kind) {
     return "translation unit";
   case EvaluationPlace:
     return "evaluation place";
+  case InputPlace:
+    return "input place";
   }
   llvm_unreachable("unknown preprocessor part");
 }

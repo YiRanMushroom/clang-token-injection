@@ -221,6 +221,9 @@ class Preprocessor {
   TIPlainMacroHandler *TIPlainMacros = nullptr;
   /// The kind of the last token Lex returned.
   tok::TokenKind LastLexedKind = tok::unknown;
+  /// Spec 2.9: tokens are read ahead for current_input; macros declared
+  /// without '!' are not expanded.
+  bool SuspendTIPlainMacros = false;
   /// A _Pragma operator of injected tokens is being carried out
   /// (runInjectedPragmas).
   bool InInjectedPragma = false;
@@ -2041,6 +2044,22 @@ public:
   /// again, or is read by a directive or as an argument of a preprocessor
   /// macro. Returns true if the handler expanded it.
   bool expandTIPlainMacro(Token &Tok);
+  /// Spec 2.9: whether macros declared without '!' are expanded as they are
+  /// lexed; returns the previous setting.
+  bool suspendTIPlainMacros(bool Suspend) {
+    return std::exchange(SuspendTIPlainMacros, Suspend);
+  }
+  /// The cached tokens not read yet (lexed ahead, LookAhead).
+  ArrayRef<Token> getUnreadCachedTokens() const {
+    return ArrayRef<Token>(CachedTokens).drop_front(
+        std::min(CachedLexPos, CachedTokens.size()));
+  }
+  /// Removes the first \p N cached tokens not read yet (spec 2.9,
+  /// queue_resume_at), also from the copies kept for unannotated
+  /// backtracking.
+  void eraseUnreadCachedTokens(size_t N);
+  /// Replaces the cached tokens not read yet by \p Toks.
+  void replaceUnreadCachedTokens(ArrayRef<Token> Toks);
 
   /// Whether \p II is _Pragma, or __pragma under Microsoft extensions.
   bool isPragmaOperator(const IdentifierInfo *II) const {

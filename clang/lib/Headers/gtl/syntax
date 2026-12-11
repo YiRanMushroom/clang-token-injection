@@ -17,7 +17,8 @@
 // The conditions are evaluated at the call, in order; the tokens inside the
 // first block whose condition is true are inserted there, without the
 // braces. The other blocks are never parsed. gtl::declared!(name) is true
-// when name lookup at the call finds a declaration.
+// when name lookup at the call finds a declaration. gtl::IF!(c) { ... }
+// ELIF!(c) { ... } ELSE! { ... } writes the same chain without the call.
 
 #ifndef GTL_SYNTAX
 #define GTL_SYNTAX
@@ -145,9 +146,58 @@ consteval token_sequence __declared_call(token_sequence, token_sequence __a) {
                              "\")");
 }
 
+/// The tokens inside the group that opens at __p, and __p moved past it;
+/// an error naming __macro if the group does not open with __open.
+consteval token_sequence __take_group(std::meta::info &__p, const char *__open,
+                                      const char *__what) {
+  using namespace std::meta;
+  if (!token_at(__p).is(__open))
+    __token_error(__what);
+  info __end = skip_group(__p);
+  token_sequence __contents = tokens_between(next_input(__p), __end);
+  __p = __end;
+  return __contents.subseq(0, __contents.size() ? __contents.size() - 1 : 0);
+}
+
+/// Whether the tokens at __p are __word followed by '!'.
+consteval bool __word_bang(std::meta::info __p, const char *__word) {
+  using namespace std::meta;
+  return token_at(__p).is(__word) && token_at(next_input(__p)).is("!");
+}
+
+/// IF!(c) { ... } ELIF!(c) { ... } ELSE! { ... }: reads the chain after
+/// the call (2.9), skips it, and gives what conditional_compile! gives.
+consteval token_sequence __if(token_sequence, token_sequence __c) {
+  using namespace std::meta;
+  info __p = current_input();
+  token_sequence __chain =
+      ^^{ if (static_cast<bool>(\(__c))) } +
+      __queue(__take_group(__p, "{", "gtl::IF!: a block must follow"));
+  while (__word_bang(__p, "ELIF")) {
+    __p = next_input(next_input(__p));
+    token_sequence __cond = __take_group(
+        __p, "(", "gtl::ELIF!: expected '(' and a condition");
+    __chain += ^^{ else if (static_cast<bool>(\(__cond))) } +
+               __queue(__take_group(__p, "{", "gtl::ELIF!: a block must follow"));
+  }
+  if (__word_bang(__p, "ELSE")) {
+    __p = next_input(next_input(__p));
+    if (token_at(__p).is("(") &&
+        !__take_group(__p, "(", "").empty())
+      __token_error("gtl::ELSE!: takes no condition");
+    __chain += ^^{ else } +
+               __queue(__take_group(__p, "{", "gtl::ELSE!: a block must follow"));
+  }
+  queue_resume_at(__p);
+  return ^^{ consteval { \(__chain) } };
+}
+
 } // namespace __conditional
 
 consteval conditional_compile!(...) = __conditional::__compile;
+/// IF!(c) { ... } ELIF!(c) { ... } ELSE! { ... } (ELIF and ELSE are words
+/// IF! reads, not macros).
+consteval IF!(...) = __conditional::__if;
 consteval declared!(...) = __conditional::__declared_call;
 
 } // namespace gtl

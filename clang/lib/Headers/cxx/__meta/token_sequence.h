@@ -79,6 +79,36 @@ public:
 
   consteval __ti_info __info() const { return __r_; }
 
+  /// No token: what token_at gives at the end of the input (spec 2.9).
+  consteval bool is_empty() const {
+    return __builtin_ti_token_query(0, __r_) == 0;
+  }
+  /// Whether the token is spelled __s (as display_string_of shows it); an
+  /// empty token is no spelling.
+  consteval bool is(const char *__s) const {
+    if (is_empty())
+      return false;
+    const char *__t = __builtin_ti_token_text(0, __r_);
+    while (*__t && *__t == *__s)
+      ++__t, ++__s;
+    return !*__t && !*__s;
+  }
+  template <class _Str>
+    requires requires(const _Str &__x) {
+      __x.data();
+      __x.size();
+    }
+  consteval bool is(const _Str &__s) const {
+    if (is_empty())
+      return false;
+    const char *__t = __builtin_ti_token_text(0, __r_);
+    __SIZE_TYPE__ __i = 0, __n = __s.size();
+    for (; __i != __n && __t[__i]; ++__i)
+      if (__t[__i] != __s.data()[__i])
+        return false;
+    return __i == __n && !__t[__i];
+  }
+
   friend consteval bool operator==(token __a, token __b) {
     return __a.__r_ == __b.__r_;
   }

@@ -193,6 +193,25 @@ public:
   TokenInjectionDump *getInjectionDump() override;
   TokenInjectionDump *getClassFinalDump() override;
 
+  const ReflectedPreprocessorPart *
+  currentInput(InjectionSource Source) override;
+  const ReflectedPreprocessorPart *inputPlace(unsigned Session,
+                                             unsigned Offset) override;
+  InputRead inputToken(unsigned Session, unsigned Offset, Token &Tok) override;
+  void queueResumeAt(InjectionSource Source, unsigned Session, unsigned Offset,
+                     SourceRange Site) override;
+  /// queue_resume_at (spec 2.9): the last call of each evaluation.
+  struct PendingResume {
+    InjectionSource Source;
+    unsigned Session, Offset;
+    uint64_t Serial;
+  };
+  SmallVector<PendingResume, 1> Resumes;
+  /// What queue_resume_at queued for \p Block that stays: the session and
+  /// the number of tokens to remove. Forgotten.
+  std::optional<std::pair<unsigned, unsigned>>
+  takeResume(const ConstevalBlockDecl *Block);
+
   uint64_t testCount(int64_t Key) override;
   bool testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,
                       SourceLocation Loc) override;
@@ -209,6 +228,9 @@ private:
   std::deque<Frame> Frames;
   llvm::DenseMap<int64_t, uint64_t> Counters;
   SmallVector<PendingInjection, 4> Pending;
+  llvm::DenseMap<std::pair<unsigned, unsigned>,
+                 const ReflectedPreprocessorPart *>
+      InputPlaces;
 
   /// The place where the evaluation of \p Source queues what it injects,
   /// and what it queued there so far.

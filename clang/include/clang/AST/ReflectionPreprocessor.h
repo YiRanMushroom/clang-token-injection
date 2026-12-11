@@ -45,6 +45,10 @@ public:
     TranslationUnit,
     /// evaluation_place_of(c): __FILE__ and __LINE__.
     EvaluationPlace,
+    /// A place in the tokens after a consteval block or a macro call
+    /// (current_input, spec 2.9): an input session and the number of tokens
+    /// before the place. Usable only while the session lasts.
+    InputPlace,
   };
 
   /// One macro as preprocessor_definitions gives it: the name with the
@@ -69,6 +73,8 @@ private:
   mutable unsigned NextCounter;
   /// A number of its own, for mangling.
   unsigned Serial;
+  /// InputPlace: the input session (0: an empty input).
+  unsigned InputSession = 0;
   /// Context, MacroDefinitions not live: the definitions read.
   ArrayRef<Definition> Defs;
   /// Context, EvaluationPlace not live: the presumed file name and line of
@@ -100,7 +106,16 @@ public:
              unsigned Counter, ArrayRef<Definition> Defs,
              StringRef PlaceFile = {}, unsigned PlaceLine = 0);
 
+  /// The place \p Offset tokens into the input session \p Session (0: an
+  /// empty input); \p Point is the location of the token there, if any.
+  static const ReflectedPreprocessorPart *
+  createInputPlace(const ASTContext &C, unsigned Session, unsigned Offset,
+                   SourceLocation Point);
+
   PartKind getPart() const { return Part; }
+  /// InputPlace: the session, and the number of tokens before the place.
+  unsigned getInputSession() const { return InputSession; }
+  unsigned getInputOffset() const { return Counter; }
   bool isLive() const { return Live; }
   SourceLocation getPoint() const { return Point; }
   unsigned getCounter() const { return Counter; }

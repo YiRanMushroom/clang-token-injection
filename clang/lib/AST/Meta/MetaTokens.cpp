@@ -34,6 +34,7 @@
 #include "clang/AST/SemaProxy.h"
 #include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/TokenInjectionDump.h"
+#include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/TokenInjectionSema.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/AST/TokenSequenceLexing.h"
@@ -624,6 +625,169 @@ static bool evaluateDiagAt(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 static bool literalTokenValue(MetaContext &Ctx, const Token &T,
                               APValue &Result);
 
+//===----------------------------------------------------------------------===//
+// The tokens after a block or a macro call (spec 2.9)
+//===----------------------------------------------------------------------===//
+
+/// The input place \p Arg, or null after a note.
+static const ReflectedPreprocessorPart *getInputPlace(MetaContext &Ctx,
+                                                      const MetaArg &Arg) {
+  ReflectionValue R = Arg.getReflection();
+  if (R.isPreprocessor() &&
+      R.castAsPreprocessor()->getPart() == ReflectedPreprocessorPart::InputPlace)
+    return R.castAsPreprocessor();
+  Ctx.failHard(diag::note_ti_input) << 0;
+  return nullptr;
+}
+
+/// The token at \p Offset of \p Session: false after a note if the session
+/// cannot be read; \p End at the end of the input.
+static bool readInput(MetaContext &Ctx, TokenInjectionSema *TIS,
+                      unsigned Session, unsigned Offset, Token &Tok,
+                      bool &End) {
+  End = false;
+  switch (TIS->inputToken(Session, Offset, Tok)) {
+  case TokenInjectionSema::InputRead::Token:
+    return true;
+  case TokenInjectionSema::InputRead::End:
+    End = true;
+    return true;
+  case TokenInjectionSema::InputRead::Gone:
+    Ctx.failHard(diag::note_ti_input) << 1;
+    return false;
+  }
+  llvm_unreachable("unknown input result");
+}
+
+static TokenInjectionSema *getInputHost(MetaContext &Ctx) {
+  TokenInjectionSema *TIS = Ctx.getEffectsHost();
+  if (!TIS && Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
+    Ctx.failUnsupported();
+  return TIS;
+}
+
+/// 15-19: current_input, token_at, next_input, skip_group, tokens_between.
+static bool evaluateInput(MetaContext &Ctx, int64_t Op, ArrayRef<MetaArg> Args,
+                          APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  TokenInjectionSema *TIS = getInputHost(Ctx);
+  if (!TIS)
+    return false;
+  if (Op == 15) {
+    InjectionSource Source = Ctx.getSemaProxy()->getInjectionSource();
+    if (!Source) {
+      Ctx.failHard(diag::note_ti_inject_outside_block) << "current_input";
+      return false;
+    }
+    Result = APValue(ReflectionValue::makePreprocessor(TIS->currentInput(Source)));
+    return true;
+  }
+  const ReflectedPreprocessorPart *P = getInputPlace(Ctx, Args[1]);
+  if (!P)
+    return false;
+  unsigned Session = P->getInputSession(), Offset = P->getInputOffset();
+  Token Tok;
+  bool End;
+  if (Op == 19) {
+    const ReflectedPreprocessorPart *Q = getInputPlace(Ctx, Args[2]);
+    if (!Q)
+      return false;
+    if (Q->getInputSession() != Session) {
+      Ctx.failHard(diag::note_ti_input) << 0;
+      return false;
+    }
+    if (Q->getInputOffset() < Offset) {
+      Ctx.failHard(diag::note_ti_input) << 4;
+      return false;
+    }
+    SmallVector<Token, 16> Toks;
+    for (unsigned I = Offset, E = Q->getInputOffset(); I != E; ++I) {
+      if (!readInput(Ctx, TIS, Session, I, Tok, End))
+        return false;
+      if (End)
+        break;
+      Toks.push_back(Tok);
+    }
+    Result = reflect(makeSequence(C, Toks));
+    return true;
+  }
+  if (!readInput(Ctx, TIS, Session, Offset, Tok, End))
+    return false;
+  if (Op == 16) {
+    Result = reflect(End ? makeSequence(C, {}) : makeSequence(C, Tok));
+    return true;
+  }
+  if (End) {
+    Ctx.failHard(diag::note_ti_input) << 2;
+    return false;
+  }
+  unsigned Next = Offset + 1;
+  if (Op == 18) {
+    if (!Tok.isOneOf(tok::l_paren, tok::l_square, tok::l_brace)) {
+      Ctx.failHard(diag::note_ti_input) << 3;
+      return false;
+    }
+    // The end of the input is the closing bracket around the call, so the
+    // bracket is closed before it.
+    for (unsigned Depth = 1; Depth; ++Next) {
+      if (!readInput(Ctx, TIS, Session, Next, Tok, End))
+        return false;
+      if (End)
+        break;
+      if (Tok.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+        ++Depth;
+      else if (Tok.isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
+        --Depth;
+    }
+  }
+  Result = APValue(
+      ReflectionValue::makePreprocessor(TIS->inputPlace(Session, Next)));
+  return true;
+}
+
+/// inject 5 (p): queue_resume_at.
+static bool evaluateQueueResumeAt(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
+  const ReflectedPreprocessorPart *P = getInputPlace(Ctx, Args[1]);
+  if (!P)
+    return false;
+  TokenInjectionSema *TIS = getInputHost(Ctx);
+  if (!TIS)
+    return false;
+  InjectionSource Source = Ctx.getSemaProxy()->getInjectionSource();
+  if (!Source) {
+    Ctx.failHard(diag::note_ti_inject_outside_block) << "queue_resume_at";
+    return false;
+  }
+  unsigned Session = TIS->currentInput(Source)->getInputSession();
+  if (P->getInputSession() != Session) {
+    Ctx.failHard(diag::note_ti_input) << 5;
+    return false;
+  }
+  // The removed tokens have paired brackets (2.5).
+  int Depth = 0;
+  Token Tok;
+  bool End;
+  for (unsigned I = 0, E = P->getInputOffset(); I != E; ++I) {
+    if (!readInput(Ctx, TIS, Session, I, Tok, End))
+      return false;
+    if (End)
+      break;
+    if (Tok.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      ++Depth;
+    else if (Tok.isOneOf(tok::r_paren, tok::r_square, tok::r_brace) &&
+             --Depth < 0)
+      break;
+  }
+  if (Depth) {
+    Ctx.failHard(diag::note_ti_input) << 6;
+    return false;
+  }
+  if (Session)
+    TIS->queueResumeAt(Source, Session, P->getInputOffset(),
+                       Ctx.getMetafunctionCallRange());
+  return true;
+}
+
 static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                              APValue &Result) {
   ASTContext &C = Ctx.getASTContext();
@@ -735,6 +899,12 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   }
   case 14:
     return evaluateDiagAt(Ctx, Args, Result);
+  case 15:
+  case 16:
+  case 17:
+  case 18:
+  case 19:
+    return evaluateInput(Ctx, Op, Args, Result);
   default:
     return failBadOperation(Ctx, Op);
   }
@@ -1237,6 +1407,8 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
   int64_t Op = Args[0].getInt().getSExtValue();
   if (Op == 4)
     return evaluateQueueMetaFunction(Ctx, Args);
+  if (Op == 5)
+    return evaluateQueueResumeAt(Ctx, Args);
   if (Op < 0 || Op > 3 || Op == 2)
     return failBadOperation(Ctx, Op);
   const TokenSequence *Seq;

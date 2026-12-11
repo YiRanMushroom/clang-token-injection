@@ -21,6 +21,7 @@
 #ifndef LLVM_CLANG_SEMA_TOKENINJECTIONHANDLER_H
 #define LLVM_CLANG_SEMA_TOKENINJECTIONHANDLER_H
 
+#include "clang/AST/TokenInjectionSema.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
 #include "clang/Lex/Token.h"
@@ -298,6 +299,16 @@ public:
                                              const TokenSequence *Seq,
                                              SourceRange Site) = 0;
   virtual void EndWellFormedTrials() = 0;
+
+  /// Spec 2.9: the input session of the evaluation of \p Source (0: none),
+  /// and the token \p Offset tokens into the session \p Session.
+  virtual unsigned inputSession(const clang::InjectionSource &Source) {
+    return 0;
+  }
+  virtual TokenInjectionSema::InputRead
+  inputToken(unsigned Session, unsigned Offset, Token &Tok) {
+    return TokenInjectionSema::InputRead::Gone;
+  }
 
 
   /// Parse 'Code' as a single expression. Any identifier token whose name is
