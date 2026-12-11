@@ -29,11 +29,7 @@ namespace clang {
 namespace interp {
 class Context;
 class SourceMapper;
-/// The table Interpret dispatches the opcodes through (Interp.cpp).
-struct InterpFnTable;
-/// The plain table, or with \p CountSteps the one that counts each
-/// instruction for the profiler (-fconsteval-profile) first.
-const InterpFnTable *getInterpFnTable(bool CountSteps);
+
 struct EvalSettings;
 
 struct StdAllocatorCaller {
@@ -282,8 +278,7 @@ public:
   Context &Ctx;
   /// -fconsteval-profile: the profiler (null without the flag).
   ConstevalProfiler *const Profiler;
-  /// The opcode table Interpret dispatches through.
-  const InterpFnTable *const Dispatch;
+
   /// Bottom function frame.
   InterpFrame BottomFrame;
   /// The current frame.

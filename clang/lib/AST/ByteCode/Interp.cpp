@@ -27,8 +27,7 @@
 #include "clang/Basic/TargetInfo.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
-#include <iterator>
-#include <utility>
+
 
 using namespace clang;
 using namespace clang::interp;
@@ -4310,51 +4309,47 @@ PRESERVE_NONE static bool InterpNext(InterpState &S);
 
 using InterpFn = bool (*)(InterpState &) PRESERVE_NONE;
 // Array of the dispatcher functions defined above.
-static constexpr InterpFn InterpFunctions[] = {
+const InterpFn InterpFunctions[] = {
 #define GET_INTERPFN_LIST
 #include "Opcodes.inc"
 #undef GET_INTERPFN_LIST
 };
-static constexpr size_t NumInterpFunctions = std::size(InterpFunctions);
-
-struct clang::interp::InterpFnTable {
-  InterpFn Fns[NumInterpFunctions];
-};
-
-// -fconsteval-profile: each dispatcher first counts the instruction (one
-// step, recon/spec/behavior.md 19). Only an evaluation with a profiler
-// dispatches through these.
-template <size_t I> PRESERVE_NONE static bool CountStep(InterpState &S) {
-  S.Profiler->countStep();
-  MUSTTAIL return InterpFunctions[I](S);
-}
-
-template <size_t... I>
-static constexpr InterpFnTable makeCountingTable(std::index_sequence<I...>) {
-  return {{&CountStep<I>...}};
-}
-
-template <size_t... I>
-static constexpr InterpFnTable makePlainTable(std::index_sequence<I...>) {
-  return {{InterpFunctions[I]...}};
-}
-
-static constexpr InterpFnTable PlainTable =
-    makePlainTable(std::make_index_sequence<NumInterpFunctions>());
-static constexpr InterpFnTable CountingTable =
-    makeCountingTable(std::make_index_sequence<NumInterpFunctions>());
-
-const InterpFnTable *clang::interp::getInterpFnTable(bool CountSteps) {
-  return CountSteps ? &CountingTable : &PlainTable;
-}
 
 #if USE_TAILCALLS
 // Read the next opcode and call the dispatcher function.
 PRESERVE_NONE static bool InterpNext(InterpState &S) {
   auto Op = S.PC.read<Opcode>();
-  auto Fn = S.Dispatch->Fns[Op];
+  auto Fn = InterpFunctions[Op];
   MUSTTAIL return Fn(S);
 }
+
+// -fconsteval-profile: a second set of the dispatchers, which differ from
+// the ones above only in ending in a counting InterpNext (one step per
+// instruction, recon/spec/behavior.md 19). Only an evaluation with a
+// profiler enters them, so the plain path is untouched.
+namespace profiled {
+PRESERVE_NONE static bool CountingInterpNext(InterpState &S);
+
+// (A macro, as argument-dependent lookup would find the plain one too.)
+#define InterpNext CountingInterpNext
+#define GET_INTERPFN_DISPATCHERS
+#include "Opcodes.inc"
+#undef GET_INTERPFN_DISPATCHERS
+#undef InterpNext
+
+const InterpFn InterpFunctions[] = {
+#define GET_INTERPFN_LIST
+#include "Opcodes.inc"
+#undef GET_INTERPFN_LIST
+};
+
+PRESERVE_NONE static bool CountingInterpNext(InterpState &S) {
+  S.Profiler->countStep();
+  auto Op = S.PC.read<Opcode>();
+  auto Fn = InterpFunctions[Op];
+  MUSTTAIL return Fn(S);
+}
+} // namespace profiled
 #endif
 
 bool Interpret(InterpState &S) {
@@ -4363,11 +4358,26 @@ bool Interpret(InterpState &S) {
   S.PC = S.Current->getFunction()->getCodeBegin();
 
 #if USE_TAILCALLS
+  if (LLVM_UNLIKELY(S.Profiler))
+    return profiled::CountingInterpNext(S);
   return InterpNext(S);
 #else
+  if (LLVM_UNLIKELY(S.Profiler)) {
+    while (true) {
+      S.Profiler->countStep();
+      auto Op = S.PC.read<Opcode>();
+      auto Fn = InterpFunctions[Op];
+
+      if (!Fn(S))
+        return false;
+      if (OpReturns(Op))
+        break;
+    }
+    return true;
+  }
   while (true) {
     auto Op = S.PC.read<Opcode>();
-    auto Fn = S.Dispatch->Fns[Op];
+    auto Fn = InterpFunctions[Op];
 
     if (!Fn(S))
       return false;
@@ -4407,13 +4417,17 @@ PRESERVE_NONE static bool BCP(InterpState &S, CodePtr OpPC, int32_t Offset,
     auto _ = llvm::scope_exit([&]() { PopIgnoreDiags(S); });
 
 #if USE_TAILCALLS
+    if (LLVM_UNLIKELY(S.Profiler))
+      return profiled::CountingInterpNext(S);
     auto Op = S.PC.read<Opcode>();
-    auto Fn = S.Dispatch->Fns[Op];
+    auto Fn = InterpFunctions[Op];
     return Fn(S);
 #else
     while (true) {
+      if (LLVM_UNLIKELY(S.Profiler))
+        S.Profiler->countStep();
       auto Op = S.PC.read<Opcode>();
-      auto Fn = S.Dispatch->Fns[Op];
+      auto Fn = InterpFunctions[Op];
 
       if (!Fn(S))
         return false;
