@@ -313,19 +313,14 @@ public:
       TextStart += W[I] + 2;
     for (size_t RI = 0; RI != Rows.size(); ++RI) {
       const auto &R = Rows[RI];
-      std::string Line;
-      for (size_t I = 0; I != R.size(); ++I) {
-        bool Last = I + 1 == R.size();
-        size_t Pad = W[I] - std::min(W[I], R[I].size());
-        if (I < NumNumeric)
-          Line += std::string(Pad, ' ') + R[I] + "  ";
-        else
-          Line += R[I] + (Last ? "" : std::string(Pad + 2, ' '));
-      }
-      OS << Line << "\n";
+      for (size_t I = 0; I + 1 < R.size(); ++I)
+        OS << (I < NumNumeric ? llvm::right_justify(R[I], W[I])
+                              : llvm::left_justify(R[I], W[I]))
+           << "  ";
+      OS << R.back() << "\n";
       auto N = Notes.find(RI);
       if (N != Notes.end())
-        OS << std::string(TextStart, ' ') << N->second << "\n";
+        OS.indent(TextStart) << N->second << "\n";
     }
   }
 
