@@ -59,6 +59,8 @@
 // libraries' own (pid_t is int on these platforms).
 #if defined(_WIN32)
 extern "C" int __cdecl _getpid(void);
+extern "C" __declspec(dllimport) unsigned long __stdcall
+GetEnvironmentVariableA(const char *, char *, unsigned long);
 #elif defined(__GLIBC__)
 extern "C" int getpid(void) noexcept;
 #else
@@ -548,9 +550,21 @@ using __host_free_fn = void (*)(char *);
 /// gives the host's functions>" (an inherited value names another process).
 template <class = void> bool __find_host(__host_fn &__f, __host_free_fn &__free) {
   using __get_fn = void (*)(__host_fn *, __host_free_fn *);
+#if defined(_WIN32)
+  // The process environment itself, not the C runtime's copy: a native
+  // library built with another runtime than the compiler's (a debug /MDd
+  // build) took its copy when it was loaded, before the compiler set this.
+  char __buf[64];
+  unsigned long __len =
+      ::GetEnvironmentVariableA("GCPP_NATIVE_HOST", __buf, sizeof __buf);
+  if (__len == 0 || __len >= sizeof __buf)
+    return false;
+  const char *__e = __buf;
+#else
   const char *__e = ::std::getenv("GCPP_NATIVE_HOST");
   if (!__e)
     return false;
+#endif
   char *__end = nullptr;
   unsigned long long __pid = ::std::strtoull(__e, &__end, 10);
 #if defined(_WIN32)
