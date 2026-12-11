@@ -60,6 +60,7 @@
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
+#include "llvm/Support/TimeProfiler.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
@@ -4898,8 +4899,11 @@ Sema::BuildDelegatingInitializer(TypeSourceInfo *TInfo, Expr *Init,
   ExprResult DelegationInit = InitSeq.Perform(*this, DelegationEntity, Kind,
                                               Args, nullptr);
   if (!DelegationInit.isInvalid()) {
+    // A call of a consteval constructor is an immediate invocation, already
+    // wrapped in a ConstantExpr when its arguments are value-dependent.
     assert((DelegationInit.get()->containsErrors() ||
-            cast<CXXConstructExpr>(DelegationInit.get())->getConstructor()) &&
+            cast<CXXConstructExpr>(DelegationInit.get()->IgnoreImplicit())
+                ->getConstructor()) &&
            "Delegating constructor with no target?");
 
     // C++11 [class.base.init]p7:
@@ -19259,6 +19263,9 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
     TokenInjection().noteConstevalBlock(D);
 
   if (!E->isTypeDependent() && !E->isValueDependent() && !E->containsErrors()) {
+    llvm::TimeTraceScope Trace("ConstevalBlock", [&] {
+      return ConstevalLoc.printToString(getSourceManager());
+    });
     // Metafunctions are told which consteval block is being evaluated.
     sema::MandatedEvaluationOptions Opts;
     Opts.Source.Block = D;

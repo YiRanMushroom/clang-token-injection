@@ -44,6 +44,7 @@
 #include <array>
 #include <fstream>
 #include <functional>
+#include <algorithm>
 #include <set>
 #include <tuple>
 
@@ -847,6 +848,19 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   bool Cross = false;
   llvm::Triple NativeTriple(llvm::sys::getProcessTriple());
   std::vector<std::string> RuntimePath;
+  // The native target of the build, given with -fnative-target= on the
+  // compiles of the targets that use gcpp. Every native-machine command gets
+  // it: a target that does not use gcpp (a native copy) has none of its own.
+  std::string NativeTargetArg;
+  auto AddNativeTarget = [&](std::vector<std::string> &V,
+                             const CompileCommand &Cmd) {
+    if (NativeTargetArg.empty() ||
+        llvm::any_of(Cmd.CommandLine, [](const std::string &A) {
+          return StringRef(A).starts_with("-fnative-target=");
+        }))
+      return;
+    V.push_back(NativeTargetArg);
+  };
   if (!Cmds.empty()) {
     // Each distinct set of target options is asked: compiles of targets
     // that do not use gcpp may lack -fnative-target= (GCPP_NATIVE_TARGET).
@@ -854,7 +868,20 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     // else the first.
     std::vector<std::string> F;
     std::set<std::vector<std::string>> Asked;
-    for (const CompileCommand &Cmd : Cmds) {
+    // Sets that name the native target (-fnative-target=) are asked first.
+    std::vector<const CompileCommand *> Order;
+    for (const CompileCommand &Cmd : Cmds)
+      Order.push_back(&Cmd);
+    std::stable_partition(Order.begin(), Order.end(),
+                          [](const CompileCommand *C) {
+                            return llvm::any_of(
+                                C->CommandLine, [](const std::string &A) {
+                                  return StringRef(A).starts_with(
+                                      "-fnative-target=");
+                                });
+                          });
+    for (const CompileCommand *CmdP : Order) {
+      const CompileCommand &Cmd = *CmdP;
       std::vector<std::string> G = targetFlags(Cmd);
       if (!Asked.insert(G).second)
         continue;
@@ -873,6 +900,10 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         F = G;
         Cross = *PT != *NT;
         NativeTriple = llvm::Triple(*NT);
+        NativeTargetArg.clear();
+        for (const std::string &A : G)
+          if (StringRef(A).starts_with("-fnative-target="))
+            NativeTargetArg = A;
       }
       if (*PT != *NT)
         break;
@@ -1014,6 +1045,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     size_t T = TargetOf[U];
     std::string Object;
     std::vector<std::string> B{Cmds[U].CommandLine.front(), "-fnative-machine"};
+    AddNativeTarget(B, Cmds[U]);
     for (std::string &A : keptArgs(Cmds[U], LoadDir, true, Object))
       B.push_back(std::move(A));
     for (const std::string &A : Targets[T].NativeCompileOptions)
@@ -1221,6 +1253,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       if (P.V->NV)
         C.push_back("-fmodule-version=native");
       C.push_back("-fnative-machine");
+      AddNativeTarget(C, Cmds[I]);
       if (P.A.Outputs.size() > 1 &&
           !llvm::is_contained({".cppm", ".ccm", ".cxxm", ".c++m", ".ixx"},
                               llvm::sys::path::extension(P.File))) {
@@ -1372,6 +1405,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     for (std::string &A : targetFlags(*First))
       Head.push_back(std::move(A));
     Head.push_back("-fnative-machine");
+    AddNativeTarget(Head, *First);
     if (HasCopy[T]) {
       PlannedLink L;
       L.Target = D.Name;

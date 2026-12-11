@@ -1674,7 +1674,9 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
       // file says (it is not read for a target given here).
       if (Native.isWindowsMSVCEnvironment()) {
         Extra.push_back("-fms-runtime-lib=dll");
-        Extra.push_back("--rtlib=platform");
+        if (!Args.hasArg(options::OPT_c, options::OPT_S, options::OPT_E,
+                         options::OPT__precompile, options::OPT_fsyntax_only))
+          Extra.push_back("--rtlib=platform");
       }
     }
     if (!Native.isOSWindows() && !Args.hasArg(options::OPT_fPIC))

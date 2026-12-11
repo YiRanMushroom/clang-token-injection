@@ -33,6 +33,7 @@
 #include "clang/AST/SemaProxy.h"
 #include "clang/AST/TokenInjectionSema.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "llvm/Support/TimeProfiler.h"
 #include "llvm/ADT/SmallString.h"
 
 using namespace clang;
@@ -438,6 +439,9 @@ bool clang::interp::InterpretMetaBuiltin(InterpState &S, CodePtr OpPC,
                                          unsigned BuiltinID) {
   const ASTContext &ASTCtx = S.getASTContext();
   const Context &Ctx = S.getContext();
+  llvm::TimeTraceScope Trace("MetaBuiltin", [&] {
+    return ASTCtx.BuiltinInfo.getName(BuiltinID);
+  });
 
   // Pop the arguments (pushed left to right). Glvalues and pointers arrive as
   // pointers; class prvalues as pointers to their temporaries.
