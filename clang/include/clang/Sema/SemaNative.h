@@ -28,6 +28,7 @@
 #include "clang/Sema/NativeHelper.h"
 #include "clang/Sema/NativeBuildCache.h"
 #include "clang/Sema/Ownership.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/FoldingSet.h"
 #include "llvm/ADT/StringMap.h"
 #include <memory>
@@ -38,6 +39,7 @@ namespace clang {
 
 class CallExpr;
 class Decl;
+class Expr;
 class FunctionDecl;
 class NativeBuildCache;
 class Sema;
@@ -91,6 +93,8 @@ public:
   /// native call: \p Out gets the encoded answer. The status: 0, or not 0
   /// when there is no answer at all (\p Out: the message).
   int answerQuery(StringRef In, std::string &Out);
+  /// The state of answering one query (SemaNativeQuery.cpp).
+  class DirectQuery;
   /// TokenInjectionSema::nativeAnswer.
   void setAnswer(StringRef Bytes);
   /// TokenInjectionSema::nativeHandle.
@@ -203,6 +207,10 @@ private:
   uint32_t NextGeneration = 1;
   /// Where the native::exception that left the last call points.
   APValue LastWhere;
+  /// The placeholder argument of each type of a direct query.
+  llvm::DenseMap<void *, Expr *> Placeholders;
+  int answerByEvaluation(StringRef In, std::string &Out);
+  bool answerScalarValue(StringRef In, std::string &Out);
   const APValue *reflectionOf(uint64_t Handle) const;
   void beginCallFrame();
   void endCallFrame();

@@ -344,6 +344,7 @@ set(gtl_files
   gtl/native
   gtl/preprocessor
   gtl/reflect
+  gtl/string
   gtl/syntax
   gtl/text
   gtl/tokens
@@ -359,6 +360,7 @@ set(gtl_module_files
   gtl.cppm
   gtl.macros.cppm
   gtl.reflect.cppm
+  gtl.string.cppm
   gtl.syntax.cppm
   gtl.text.cppm
   gtl.tokens.cppm

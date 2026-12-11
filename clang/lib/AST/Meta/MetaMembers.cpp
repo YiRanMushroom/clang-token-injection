@@ -275,7 +275,7 @@ static CXXRecordDecl *prepareClass(MetaContext &Ctx, MetaSema &Sema,
   CXXRecordDecl *Def = RD->getDefinition();
   if (Def && Def->isBeingDefined())
     return Def;
-  if (Sema.ensureInstantiated(RD, Ctx.getCall()->getSourceRange()))
+  if (Sema.ensureInstantiated(RD, Ctx.getCallRange()))
     Def = RD->getDefinition();
   else
     Def = nullptr;
@@ -428,6 +428,7 @@ public:
     for (Decl *D = findIterableMember(Sema, *Block->decls_begin(), true); D;
          D = findIterableMember(Sema, D, false))
       Ds.push_back(D);
+    size_t NumInBlocks = Ds.size();
 
     // The members declared only elsewhere, unless every declaration is a
     // friend declaration (such a member is not visible: GCC omits it).
@@ -445,13 +446,23 @@ public:
           Ds.push_back(First);
       }
 
+    // The blocks are normally walked in source order already, so check that
+    // (adjacent declarations mostly share a file: cheap) instead of sorting,
+    // and merge in the few members declared elsewhere.
     const SourceManager &SM = Ctx.getASTContext().getSourceManager();
-    llvm::stable_sort(Ds, [&](const Decl *A, const Decl *B) {
+    auto Before = [&](const Decl *A, const Decl *B) {
       SourceLocation LA = A->getLocation(), LB = B->getLocation();
       if (LA.isInvalid() || LB.isInvalid())
         return LA.isInvalid() && LB.isValid();
       return SM.isBeforeInTranslationUnit(LA, LB);
-    });
+    };
+    auto Mid = Ds.begin() + NumInBlocks;
+    if (!std::is_sorted(Ds.begin(), Mid, Before)) {
+      llvm::stable_sort(Ds, Before);
+    } else if (Mid != Ds.end()) {
+      std::stable_sort(Mid, Ds.end(), Before);
+      std::inplace_merge(Ds.begin(), Mid, Ds.end(), Before);
+    }
     for (Decl *D : Ds)
       if (!addMember(D, /*Kind=*/0, /*InClass=*/false))
         return false;
