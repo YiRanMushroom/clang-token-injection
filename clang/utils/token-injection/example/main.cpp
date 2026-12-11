@@ -8,9 +8,11 @@ import tally;
 
 constexpr int p = geo::perimeter(2, 4);
 static_assert(p == 12);
-static_assert(twice_perimeter(2, 4) == 24);
+static_assert(twice_perimeter_2_4() == 24);
+// units' target version, compiled for the native machine, called from native
+// code (rec).
+static_assert(units_version() == 1);
 
-int units_native_version(); // side.cpp
 
 // Getters made by geo's native version (4.4).
 struct Size {
@@ -19,8 +21,8 @@ struct Size {
 };
 
 int main() {
-  // Both versions of units are in the program, each with its own entities.
-  if (version() != 1 || units_native_version() != 2)
+  // The program has units' target version.
+  if (version() != 1)
     return 1;
   if (Size{2, 4}.get_w() != 2 || Size{2, 4}.get_h() != 4)
     return 2;

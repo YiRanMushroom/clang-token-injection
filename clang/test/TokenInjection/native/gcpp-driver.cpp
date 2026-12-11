@@ -1,4 +1,4 @@
-// recon/spec/behavior.md 4.6: the driver flags of the four compiles.
+// recon/spec/behavior.md 4.6: the driver flags of the three compiles.
 // -fmodule-version=native compiles the native version; -fnative-machine
 // compiles for the native target with the native options; module files named
 // by their logical names; -fnative-module-dir.
@@ -31,6 +31,15 @@
 // CROSS-SAME: "-D" "X=1"
 // CROSS-SAME: "-D" "NAT=1"
 
+// A compile for the native machine keeps the native libraries it is given:
+// native code may call @native_consteval functions of what its target links.
+// RUN: %clang -### -c -std=c++26 -freflection -ftoken-injection -fnative-machine \
+// RUN:   -fnative-macro-lib=libg.so -fnative-module-file=g.n.pcm %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=LOADS
+// LOADS: "-cc1"
+// LOADS-SAME: "-fnative-macro-lib=libg.so"
+// LOADS-SAME: "-fnative-module-file=g.n.pcm"
+
 // The same target: everything stays; -fPIC is added.
 // RUN: %clang -### -c -std=c++26 --target=x86_64-unknown-linux-gnu -O2 \
 // RUN:   -fnative-machine %s -o %t/x.o 2>&1 | FileCheck %s --check-prefix=SAME
@@ -49,9 +58,6 @@
 // NAMES-DAG: "-fmodule-file=std=std.pcm"
 // NAMES-DAG: "-fmodule-file=cfg=c.pcm"
 // NAMES-DAG: "-ftarget-import-file=util=u.pcm"
-// RUN: %clang -### -c -std=c++26 -fmodule-file=cfg@native-for-program=c.pcm \
-// RUN:   %s -o %t/x.o 2>&1 | FileCheck %s --check-prefix=PROGRAM
-// PROGRAM: "-fnative-import-file=cfg=c.pcm"
 
 // -fnative-module-dir: a native interface compile copies its module file
 // there; a compile for the program uses every module file in it.

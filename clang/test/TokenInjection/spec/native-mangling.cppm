@@ -7,19 +7,19 @@
 // module; the native version tags every name attached to it, and its
 // initializer: Itanium mangles it as the module m.__native, the Microsoft ABI
 // (which mangles no module) gives its names the outermost scope __native.
-// Importers read the version from the module file and use the same names.
+// Native units of m read the version from the module file and use the same names.
 
 // RUN: %{cc} -triple x86_64-linux-gnu -emit-llvm m.cppm -o - | FileCheck m.cppm --check-prefix=IT-T
 // RUN: %{cc} -triple x86_64-linux-gnu -fgcpp-native-build -emit-llvm m.cppm -o - | FileCheck m.cppm --check-prefix=IT-N
 // RUN: %{cc} -triple x86_64-linux-gnu -fgcpp-native-build -emit-module-interface m.cppm -o m.n.pcm
-// RUN: %{cc} -triple x86_64-linux-gnu -emit-llvm user.cpp -fnative-import-file=m=m.n.pcm -o - | FileCheck user.cpp --check-prefix=IT
+// RUN: %{cc} -triple x86_64-linux-gnu -fgcpp-native-build -emit-llvm user.cpp -fmodule-file=m=m.n.pcm -o - | FileCheck user.cpp --check-prefix=IT
 // RUN: %{cc} -triple x86_64-linux-gnu -fgcpp-native-build -emit-module-interface p.cppm -o p.n.pcm
 // RUN: %{cc} -triple x86_64-linux-gnu -fgcpp-native-build -emit-llvm p.cppm -o - | FileCheck p.cppm
 
 // RUN: %{cc} -triple x86_64-pc-windows-msvc -emit-llvm m.cppm -o - | FileCheck m.cppm --check-prefix=MS-T
 // RUN: %{cc} -triple x86_64-pc-windows-msvc -fgcpp-native-build -emit-llvm m.cppm -o - | FileCheck m.cppm --check-prefix=MS-N
 // RUN: %{cc} -triple x86_64-pc-windows-msvc -fgcpp-native-build -emit-module-interface m.cppm -o m.n.ms.pcm
-// RUN: %{cc} -triple x86_64-pc-windows-msvc -emit-llvm user.cpp -fnative-import-file=m=m.n.ms.pcm -o - | FileCheck user.cpp --check-prefix=MS
+// RUN: %{cc} -triple x86_64-pc-windows-msvc -fgcpp-native-build -emit-llvm user.cpp -fmodule-file=m=m.n.ms.pcm -o - | FileCheck user.cpp --check-prefix=MS
 
 //--- m.cppm
 export native target module m;
@@ -81,9 +81,9 @@ export int use() { static int s = seed(); return s + t(1) + modlink(); }
 // MS-N-DAG: define internal void @"??__Eg@__native@@YAXXZ"()
 
 //--- user.cpp
-// A target unit that native-imports m uses the names of the native version.
-native import m;
-int main() { return h() + g + t(2) + n::f(); }
+// A native unit of m uses the names of m's native version.
+native module m;
+int use_all() { return h() + g + t(2) + n::f(); }
 
 // IT-DAG: @_ZW1mW8__native1g = external global i32
 // IT-DAG: declare {{.*}} @_ZW1mW8__native1hv()

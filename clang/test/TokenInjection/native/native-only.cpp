@@ -65,14 +65,16 @@ int e = nt(1);     // expected-error {{use of undeclared identifier 'nt'}}
 int f = target_private(); // expected-error {{use of undeclared identifier 'target_private'}}
 
 //--- use-native.cpp
-native import m;
+// A native unit of m: it sees m's native version, its own declarations
+// included.
+native module m;
 static_assert(which() == 1);
 int a = nf() + nv + NS{}.get() + nt(1);
 int b = tf();      // expected-error {{use of undeclared identifier 'tf'}}
 int c = tv;        // expected-error {{use of undeclared identifier 'tv'}}
 TS d;              // expected-error {{unknown type name 'TS'}}
 int e = tt(1);     // expected-error {{use of undeclared identifier 'tt'}}
-int f = native_private(); // expected-error {{use of undeclared identifier 'native_private'}}
+int f = native_private();
 
 //--- plain.cpp
 // Outside modules: the program's build keeps target_only declarations, the
