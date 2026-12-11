@@ -54,6 +54,11 @@ bool TokenSequence::followsDirectly(const ASTContext &C, const Token &A,
   if (A.isAnnotation() || B.isAnnotation() || A.getLocation().isInvalid() ||
       B.getLocation().isInvalid())
     return false;
+  // Two file locations: B follows A directly exactly when it starts where A
+  // ends. A file's range of locations ends at least one past its last
+  // character, so the end of A is never the start of another file: no lookup.
+  if (A.getLocation().isFileID() && B.getLocation().isFileID())
+    return A.getLocation().getLocWithOffset(A.getLength()) == B.getLocation();
   const SourceManager &SM = C.getSourceManager();
   auto [FA, OA] = SM.getDecomposedLoc(SM.getSpellingLoc(A.getLocation()));
   auto [FB, OB] = SM.getDecomposedLoc(SM.getSpellingLoc(B.getLocation()));
