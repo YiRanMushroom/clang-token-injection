@@ -154,6 +154,10 @@ protected:
     LLVM_PREFERRED_TYPE(bool)
     unsigned HasFPFeatures : 1;
 
+    /// -ftoken-injection (spec 16a): CompoundStmt::endsWithTail.
+    LLVM_PREFERRED_TYPE(bool)
+    unsigned EndsWithTail : 1;
+
     unsigned NumStmts;
   };
 
@@ -312,6 +316,11 @@ protected:
     /// of the form case LHS ... RHS (a GNU extension).
     LLVM_PREFERRED_TYPE(bool)
     unsigned CaseStmtIsGNURange : 1;
+
+    /// -ftoken-injection (spec 16a): the statement before this label, the
+    /// last of the case group before it, is a tail (SwitchCase::isAfterTail).
+    LLVM_PREFERRED_TYPE(bool)
+    unsigned AfterTail : 1;
 
     /// The location of the "case" or "default" keyword.
     SourceLocation KeywordLoc;
@@ -1788,6 +1797,7 @@ public:
       : Stmt(CompoundStmtClass), LBraceLoc(Loc), RBraceLoc(EndLoc) {
     CompoundStmtBits.NumStmts = 0;
     CompoundStmtBits.HasFPFeatures = 0;
+    CompoundStmtBits.EndsWithTail = 0;
   }
 
   // Build an empty compound statement.
@@ -1798,6 +1808,13 @@ public:
   unsigned size() const { return CompoundStmtBits.NumStmts; }
 
   bool hasStoredFPFeatures() const { return CompoundStmtBits.HasFPFeatures; }
+
+  /// -ftoken-injection (spec 16a): whether the statement that ends this block
+  /// (the last one, case labels looked through) is a tail: written without
+  /// ';' in a block expression whose value is built when its template is
+  /// instantiated. Set only there (SemaBlockExpr.cpp).
+  bool endsWithTail() const { return CompoundStmtBits.EndsWithTail; }
+  void setEndsWithTail(bool V = true) { CompoundStmtBits.EndsWithTail = V; }
 
   /// Get FPOptionsOverride from trailing storage.
   FPOptionsOverride getStoredFPFeatures() const {
@@ -1898,6 +1915,7 @@ protected:
   SwitchCase(StmtClass SC, SourceLocation KWLoc, SourceLocation ColonLoc)
       : Stmt(SC), ColonLoc(ColonLoc) {
     setKeywordLoc(KWLoc);
+    SwitchCaseBits.AfterTail = false;
   }
 
   SwitchCase(StmtClass SC, EmptyShell) : Stmt(SC) {}
@@ -1906,6 +1924,12 @@ public:
   const SwitchCase *getNextSwitchCase() const { return NextSwitchCase; }
   SwitchCase *getNextSwitchCase() { return NextSwitchCase; }
   void setNextSwitchCase(SwitchCase *SC) { NextSwitchCase = SC; }
+
+  /// -ftoken-injection (spec 16a): whether the statement before this label
+  /// (the last of the case group before it, its labels looked through) is a
+  /// tail, as for CompoundStmt::endsWithTail.
+  bool isAfterTail() const { return SwitchCaseBits.AfterTail; }
+  void setAfterTail(bool V = true) { SwitchCaseBits.AfterTail = V; }
 
   SourceLocation getKeywordLoc() const { return SwitchCaseBits.KeywordLoc; }
   void setKeywordLoc(SourceLocation L) { SwitchCaseBits.KeywordLoc = L; }

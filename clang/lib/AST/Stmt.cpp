@@ -386,6 +386,7 @@ CompoundStmt::CompoundStmt(ArrayRef<Stmt *> Stmts, FPOptionsOverride FPFeatures,
     : Stmt(CompoundStmtClass), LBraceLoc(LB), RBraceLoc(RB) {
   CompoundStmtBits.NumStmts = Stmts.size();
   CompoundStmtBits.HasFPFeatures = FPFeatures.requiresTrailingStorage();
+  CompoundStmtBits.EndsWithTail = 0;
   setStmts(Stmts);
   if (hasStoredFPFeatures())
     setStoredFPFeatures(FPFeatures);
@@ -415,6 +416,7 @@ CompoundStmt *CompoundStmt::CreateEmpty(const ASTContext &C, unsigned NumStmts,
   CompoundStmt *New = new (Mem) CompoundStmt(EmptyShell());
   New->CompoundStmtBits.NumStmts = NumStmts;
   New->CompoundStmtBits.HasFPFeatures = HasFPFeatures;
+  New->CompoundStmtBits.EndsWithTail = 0;
   return New;
 }
 

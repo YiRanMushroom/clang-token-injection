@@ -106,31 +106,61 @@ void SemaTokenInjection::finishVoidReturns(
 
 Stmt *SemaTokenInjection::returnVoidAtEnd(FunctionDecl *FD, Stmt *Body,
                                           bool IsCoroutine, bool HadErrors) {
-  auto *CS = dyn_cast_or_null<CompoundStmt>(Body);
   // After an error in the body (a statement dropped), the end may only seem
   // reachable.
-  if (!CS || IsCoroutine || HadErrors || FD->isInvalidDecl() ||
-      FD->isDependentContext())
+  if (!Body || HadErrors || FD->isInvalidDecl() || FD->isDependentContext())
+    return Body;
+  if (IsCoroutine) {
+    if (auto *CB = dyn_cast<CoroutineBodyStmt>(Body))
+      diagnoseCoroutineFallOff(FD, CB);
+    return Body;
+  }
+  // The end of a function-try-block is the end of its try block and of
+  // each handler.
+  auto *CS = dyn_cast<CompoundStmt>(Body);
+  auto *Try = dyn_cast<CXXTryStmt>(Body);
+  if (!CS && !Try)
     return Body;
   QualType RT = FD->getReturnType();
-  if (RT->isUndeducedType() || !findReturnVoidOperator(RT, CS->getRBracLoc()))
+  if (RT->isUndeducedType() || !findReturnVoidOperator(RT, Body->getEndLoc()))
     return Body;
   if (!sema::mayFallOffEnd(SemaRef, FD))
     return Body;
-  // An inaccessible or deleted operator is an error here, at the end that
-  // can be reached.
-  StmtResult Ret = SemaRef.BuildReturnStmt(CS->getRBracLoc(), nullptr);
-  if (Ret.isInvalid()) {
+  // The block with 'return;' at its end. An inaccessible or deleted operator
+  // is an error here, at the end that can be reached.
+  ASTContext &Ctx = getASTContext();
+  auto WithReturn = [&](CompoundStmt *B) -> CompoundStmt * {
+    StmtResult Ret = SemaRef.BuildReturnStmt(B->getRBracLoc(), nullptr);
+    if (Ret.isInvalid())
+      return nullptr;
+    SmallVector<Stmt *, 16> Stmts(B->body());
+    Stmts.push_back(Ret.get());
+    return CompoundStmt::Create(Ctx, Stmts,
+                                B->hasStoredFPFeatures()
+                                    ? B->getStoredFPFeatures()
+                                    : FPOptionsOverride(),
+                                B->getLBracLoc(), B->getRBracLoc());
+  };
+  Stmt *NewBody = nullptr;
+  if (CS) {
+    NewBody = WithReturn(CS);
+  } else if (CompoundStmt *TryBlock = WithReturn(Try->getTryBlock())) {
+    SmallVector<Stmt *, 4> Handlers;
+    for (unsigned I = 0, N = Try->getNumHandlers(); I != N; ++I) {
+      CXXCatchStmt *H = Try->getHandler(I);
+      CompoundStmt *Block = WithReturn(cast<CompoundStmt>(H->getHandlerBlock()));
+      if (!Block)
+        break;
+      Handlers.push_back(new (Ctx) CXXCatchStmt(H->getCatchLoc(),
+                                                H->getExceptionDecl(), Block));
+    }
+    if (Handlers.size() == Try->getNumHandlers())
+      NewBody = CXXTryStmt::Create(Ctx, Try->getTryLoc(), TryBlock, Handlers);
+  }
+  if (!NewBody) {
     FD->setInvalidDecl();
     return Body;
   }
-  SmallVector<Stmt *, 16> Stmts(CS->body());
-  Stmts.push_back(Ret.get());
-  Stmt *NewBody = CompoundStmt::Create(
-      getASTContext(), Stmts,
-      CS->hasStoredFPFeatures() ? CS->getStoredFPFeatures()
-                                : FPOptionsOverride(),
-      CS->getLBracLoc(), CS->getRBracLoc());
   FD->setBody(NewBody);
   return NewBody;
 }

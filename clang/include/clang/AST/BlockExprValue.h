@@ -51,6 +51,32 @@ inline bool isJumpOperand(const Expr *E) {
   return false;
 }
 
+/// The tails of the block expression whose block is \p S, if its value is
+/// built when its template is instantiated: the statements before a '}' or a
+/// case label marked as tails (CompoundStmt::endsWithTail,
+/// SwitchCase::isAfterTail; labels looked through). Nested block expressions
+/// have their own.
+inline void collectBlockTails(Stmt *S, llvm::SmallPtrSetImpl<Stmt *> &Out) {
+  auto Labeled = [](Stmt *X) {
+    while (auto *SC = dyn_cast<SwitchCase>(X))
+      X = SC->getSubStmt();
+    return X;
+  };
+  if (auto *C = dyn_cast<CompoundStmt>(S)) {
+    Stmt *Prev = nullptr;
+    for (Stmt *X : C->body()) {
+      if (auto *SC = dyn_cast<SwitchCase>(X); SC && SC->isAfterTail() && Prev)
+        Out.insert(Labeled(Prev));
+      Prev = X;
+    }
+    if (C->endsWithTail())
+      Out.insert(Labeled(C->body_back()));
+  }
+  for (Stmt *Child : S->children())
+    if (Child && !isa<StmtExpr>(Child))
+      collectBlockTails(Child, Out);
+}
+
 } // namespace clang
 
 #endif // LLVM_CLANG_AST_BLOCKEXPRVALUE_H

@@ -2937,6 +2937,8 @@ Parser::ParseParenExpression(ParenParseOption &ExprType, bool StopIfCastExpr,
       // (scopes are reused afterwards).
       Scope *WrapperFn = nullptr;
       unsigned ReturnErrors = BlockExprReturnErrors;
+      // Spec 16a: the statement expression was built with its value.
+      bool Built = false;
       if (BlockValues) {
         if (PendingBlockExprWrapper) {
           WrapperFn = getCurScope()->getFnParent();
@@ -2956,9 +2958,15 @@ Parser::ParseParenExpression(ParenParseOption &ExprType, bool StopIfCastExpr,
         llvm::SmallPtrSet<::clang::Stmt *, 8> Tails(
             BlockExprTails.begin() + TailsBegin,
                                           BlockExprTails.end());
-        if (Stmt.isUsable() && isa<CompoundStmt>(Stmt.get()))
-          Stmt = Actions.TokenInjection().BuildBlockExprValue(
-              getCurScope(), cast<CompoundStmt>(Stmt.get()), Tails, HasResult);
+        if (Stmt.isUsable() && isa<CompoundStmt>(Stmt.get())) {
+          Result = Actions.TokenInjection().BuildBlockExpr(
+              getCurScope(), Actions.getTemplateDepth(getCurScope()), OpenLoc,
+              cast<CompoundStmt>(Stmt.get()), Tok.getLocation(), Tails,
+              HasResult);
+          Built = true;
+          if (Result.isInvalid())
+            Stmt = StmtError();
+        }
         // Tails that give no value: ';' is missing.
         if (!Stmt.isInvalid())
           for (size_t I = TailsBegin; I != BlockExprTails.size(); ++I) {
@@ -2982,10 +2990,12 @@ Parser::ParseParenExpression(ParenParseOption &ExprType, bool StopIfCastExpr,
 
       // If the substmt parsed correctly, build the AST node.
       if (!Stmt.isInvalid()) {
-        Result = Actions.ActOnStmtExpr(getCurScope(), OpenLoc, Stmt.get(),
-                                       Tok.getLocation(), HasResult);
+        if (!Built)
+          Result = Actions.ActOnStmtExpr(getCurScope(), OpenLoc, Stmt.get(),
+                                         Tok.getLocation(), HasResult);
       } else {
-        Actions.ActOnStmtExprError();
+        if (!Built)
+          Actions.ActOnStmtExprError();
         // A namespace-scope wrapper returns it: an expression with errors,
         // so that its type is not deduced as void (spec 16a).
         if (WrapperFn)
