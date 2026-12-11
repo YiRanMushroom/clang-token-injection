@@ -128,7 +128,7 @@ int f(int c) {
   int m = ({ switch (c) { case 1: 2 default: f(1); } }); // expected-error {{the last case group of a 'switch' with a value gives no value}}
   int b = ({ switch (c) { case 1: if (c) break; 2 default: 3 } }); // expected-error {{a 'switch' with a value cannot be left with 'break'}}
   int j = ({ switch (c) { case 1: int k = 1; case 2: k default: 0 } }); // expected-error {{cannot jump from switch statement to this case label}} expected-note {{jump bypasses variable initialization}}
-  int l = ({ switch (c) { case 1: int k; k = 1; k case 2: k default: 0 } }); // expected-error {{'k', declared in a case group of a 'switch' with a value, used in a later group after a value has ended the switch: not implemented yet}}
+  int l = ({ switch (c) { case 1: int k; k = 1; k case 2: k default: 0 } }); // OK: the declaration is in the scope of the whole switch
   ({ if (c) { 1 } else { 2 } ; 0 }); // expected-error 2{{expected ';' after expression}} expected-warning {{expression result unused}}
   { c + 1 } // expected-error {{expected ';' after expression}} expected-warning {{expression result unused}}
   auto bad = return 1; // expected-error {{variable has incomplete type 'void'}}
