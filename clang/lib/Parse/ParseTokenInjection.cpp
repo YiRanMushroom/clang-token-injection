@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/ASTConsumer.h"
+#include "clang/AST/ConstevalProfiler.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/TokenSequence.h"
@@ -1083,6 +1084,8 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   llvm::TimeTraceScope Trace("ParseInjected", [&] {
     return std::to_string(Toks.size()) + " tokens";
   });
+  // -fconsteval-profile: the parse time of what an evaluation injected.
+  ConstevalProfiler::InjectedParseScope Profile(P.getActions().getASTContext());
   // Decided before the parse saves the outer one.
   bool ReachConsumerWithEnclosing =
       reachesConsumerWithEnclosing(Pos, Ctx.Owner);

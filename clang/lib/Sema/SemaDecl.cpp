@@ -14,6 +14,7 @@
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ASTLambda.h"
+#include "clang/AST/ConstevalProfiler.h"
 #include "clang/AST/CXXInheritance.h"
 #include "clang/AST/CharUnits.h"
 #include "clang/AST/Decl.h"
@@ -15466,6 +15467,16 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
     // constant expressions, check whether or not it actually is now.  We can't
     // do this lazily, because the result might depend on things that change
     // later, such as which constexpr functions happen to be defined.
+    ConstevalProfiler::EvaluationScope Profile(
+        Context,
+        [&] {
+          std::string What = "initializer of ";
+          llvm::raw_string_ostream OS(What);
+          var->getNameForDiagnostic(OS, getPrintingPolicy(),
+                                    /*Qualified=*/true);
+          return What;
+        },
+        var->getLocation());
     SmallVector<PartialDiagnosticAt, 8> Notes;
     if (!getLangOpts().CPlusPlus11 && !getLangOpts().C23) {
       // Prior to C++11, in contexts where a constant initializer is required,

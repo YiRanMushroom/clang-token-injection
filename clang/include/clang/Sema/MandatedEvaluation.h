@@ -72,6 +72,9 @@ struct MandatedEvaluationOptions {
   /// False for a tentative evaluation: its effects are never kept, a later
   /// evaluation of the same expression applies them.
   bool KeepEffects = true;
+  /// -fconsteval-profile: where the evaluation is, when neither an
+  /// expression nor Source says it.
+  SourceLocation Loc;
   /// Whether the evaluation is accepted, so that its effects are kept, when
   /// that is not just isConstant(): a further requirement on the value (e.g.
   /// "is a reflection"), or a language rule that accepts more (e.g. folding as
