@@ -38,10 +38,16 @@ std::string MetaContext::getBuiltinName() const {
 }
 
 QualType MetaContext::getResultType() const {
-  return Call->getType();
+  return Call ? Call->getType() : DirectResultType;
 }
 
-SourceLocation MetaContext::getLoc() const { return Call->getExprLoc(); }
+SourceLocation MetaContext::getLoc() const {
+  return Call ? Call->getExprLoc() : DirectLoc;
+}
+
+SourceRange MetaContext::getCallRange() const {
+  return Call ? Call->getSourceRange() : SourceRange(DirectLoc);
+}
 
 SemaProxy *MetaContext::getSemaProxy() const { return S.getSemaProxy(); }
 
@@ -69,6 +75,8 @@ OptionalDiagnostic MetaContext::fail(unsigned DiagID) {
 }
 
 OptionalDiagnostic MetaContext::failHard(unsigned DiagID) {
+  if (!Call)
+    return S.FFDiag(DirectLoc, DiagID);
   return S.FFDiag(Call, DiagID);
 }
 
@@ -125,7 +133,7 @@ MetaContext::getRecoverableErrorMode(SourceLocation &) {
 }
 
 SourceRange MetaContext::getMetafunctionCallRange() const {
-  return Call->getSourceRange();
+  return getCallRange();
 }
 
 SourceLocation MetaContext::getEvaluationLoc() const {

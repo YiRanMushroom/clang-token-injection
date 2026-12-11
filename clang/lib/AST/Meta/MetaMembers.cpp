@@ -275,7 +275,7 @@ static CXXRecordDecl *prepareClass(MetaContext &Ctx, MetaSema &Sema,
   CXXRecordDecl *Def = RD->getDefinition();
   if (Def && Def->isBeingDefined())
     return Def;
-  if (Sema.ensureInstantiated(RD, Ctx.getCall()->getSourceRange()))
+  if (Sema.ensureInstantiated(RD, Ctx.getCallRange()))
     Def = RD->getDefinition();
   else
     Def = nullptr;

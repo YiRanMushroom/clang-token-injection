@@ -632,9 +632,26 @@ function(_gcpp_setup)
   if(GCPP_NATIVE_JOBS)
     set(jobs "-j${GCPP_NATIVE_JOBS}")
   endif()
+  # The native libraries the step may write (4.6: <dir>/native/lib<name>.
+  # native.so, .dylib, <name>.native.dll), named as its byproducts: the
+  # program's compiles that load one list it in their dependency files, and
+  # Ninja looks at it again after the step only when an edge of this build
+  # writes it. Otherwise a relinked library leaves those compiles out of date
+  # until the next build.
+  set(nlibs "")
+  foreach(t IN LISTS listed)
+    if(CMAKE_HOST_WIN32)
+      list(APPEND nlibs "${dir}/native/${t}.native.dll")
+    elseif(CMAKE_HOST_APPLE)
+      list(APPEND nlibs "${dir}/native/lib${t}.native.dylib")
+    else()
+      list(APPEND nlibs "${dir}/native/lib${t}.native.so")
+    endif()
+  endforeach()
   add_custom_target(gcpp-native
     COMMAND "${CMAKE_MAKE_PROGRAM}" -f "${dir}/native.ninja" ${jobs}
     DEPENDS "${dir}/plan.json"
+    BYPRODUCTS ${nlibs}
     COMMENT "gcpp: building native code"
     USES_TERMINAL
     VERBATIM)

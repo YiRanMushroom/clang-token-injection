@@ -28,6 +28,7 @@
 #include "clang/Sema/NativeHelper.h"
 #include "clang/Sema/NativeBuildCache.h"
 #include "clang/Sema/Ownership.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/FoldingSet.h"
 #include "llvm/ADT/StringMap.h"
 #include <memory>
@@ -38,6 +39,7 @@ namespace clang {
 
 class CallExpr;
 class Decl;
+class Expr;
 class FunctionDecl;
 class NativeBuildCache;
 class Sema;
@@ -78,6 +80,11 @@ public:
   /// hold then.
   void release();
 
+  /// At the start of the translation unit: what the first native call will
+  /// need is built meanwhile (NativeBuildCache::prepare), with no
+  /// diagnostic.
+  void prepare();
+
   /// Native code was to be run (a call reached the libraries).
   bool usedNativeCode() const { return UsedNative; }
 
@@ -91,6 +98,8 @@ public:
   /// native call: \p Out gets the encoded answer. The status: 0, or not 0
   /// when there is no answer at all (\p Out: the message).
   int answerQuery(StringRef In, std::string &Out);
+  /// The state of answering one query (SemaNativeQuery.cpp).
+  class DirectQuery;
   /// TokenInjectionSema::nativeAnswer.
   void setAnswer(StringRef Bytes);
   /// TokenInjectionSema::nativeHandle.
@@ -166,16 +175,21 @@ private:
   /// native code has where the call has \p T.
   std::string nativeSpelling(QualType T, SourceLocation Loc);
   bool loadLibraries(SourceLocation Loc);
+  /// \p Quiet: false without a diagnostic.
   bool nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
-                    std::string &Target,
-                    bool &DebugRuntime);
+                    std::string &Target, bool &DebugRuntime,
+                    bool Quiet = false);
   Entry getEntry(const std::string &Name, const std::string &Text,
                    std::function<bool(StringRef)> OnCompileError,
                    SourceLocation Loc);
   /// The settings every native build of this compilation shares: the cache,
   /// the target, the language options, the program's other options when
   /// built for its target, -Xnative arguments.
-  bool nativeSettings(SourceLocation Loc, NativeBuildCache::Settings &Set);
+  bool nativeSettings(SourceLocation Loc, NativeBuildCache::Settings &Set,
+                      bool Quiet = false);
+  /// Creates Cache with the settings of this compilation; \p Quiet: false
+  /// without a diagnostic.
+  bool makeCache(SourceLocation Loc, bool Quiet);
 
   /// \name std::meta::native (4.4)
   ///@{
@@ -203,6 +217,10 @@ private:
   uint32_t NextGeneration = 1;
   /// Where the native::exception that left the last call points.
   APValue LastWhere;
+  /// The placeholder argument of each type of a direct query.
+  llvm::DenseMap<void *, Expr *> Placeholders;
+  int answerByEvaluation(StringRef In, std::string &Out);
+  bool answerScalarValue(StringRef In, std::string &Out);
   const APValue *reflectionOf(uint64_t Handle) const;
   void beginCallFrame();
   void endCallFrame();

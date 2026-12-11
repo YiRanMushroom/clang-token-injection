@@ -37,6 +37,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "MetaEval.h"
+#include "clang/AST/MetaDirect.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/Mangle.h"
@@ -820,4 +821,22 @@ bool meta::evaluateMetaTypes(unsigned BuiltinID, MetaContext &Ctx,
     Handled = false;
     return false;
   }
+}
+
+//===----------------------------------------------------------------------===//
+// The kinds by name (clang/AST/MetaDirect.h: the native queries)
+//===----------------------------------------------------------------------===//
+
+std::optional<unsigned> meta::typeTraitKind(StringRef Name) {
+  for (unsigned I = 0; I != std::size(Traits); ++I)
+    if (Name == Traits[I].Name)
+      return I;
+  return std::nullopt;
+}
+
+std::optional<unsigned> meta::typeTransformKind(StringRef Name) {
+  for (unsigned I = 0; I != std::size(Transforms); ++I)
+    if (Name == Transforms[I].Name)
+      return I;
+  return std::nullopt;
 }
