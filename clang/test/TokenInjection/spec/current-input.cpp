@@ -28,6 +28,18 @@ consteval semi!(...) = semi_impl;
 constexpr int s1 = semi!();
 static_assert(s1 == 1);
 
+// A default member initializer is parsed after its class: its input ends
+// with the token written after it, which the class's parse has read.
+struct S { const char *a = peek!(); int b = semi!(); };
+static_assert(S{}.a[0] == 'm' && S{}.b == 1);
+consteval seq eat_impl(seq, seq) {
+  queue_resume_at(next_input(current_input()));
+  return ^^{ 1 };
+}
+consteval eat!(...) = eat_impl;
+struct Y { int y = eat!() 99; };
+static_assert(Y{}.y == 1);
+
 // A block after the call (gtl::take_block).
 consteval seq twice_impl(seq, seq) {
   auto [body, found] = gtl::take_block();
@@ -86,6 +98,23 @@ consteval {
 constexpr int removed = 2;
 static_assert(replaced == 3 && !gtl::declared!(removed));
 
+// After '@' without brackets the input begins with the parser's current
+// token: queue_resume_at removes it too.
+consteval seq drop2_impl(seq, seq) {
+  queue_resume_at(next_input(next_input(current_input())));
+  return ^^{ constexpr };
+}
+consteval drop2!(...) = drop2_impl;
+@drop2 junk junk int dropped = 5;
+static_assert(dropped == 5);
+consteval seq drop1_impl(seq, seq) {
+  queue_resume_at(next_input(current_input()));
+  return ^^{};
+}
+consteval drop1!(...) = drop1_impl;
+struct DropIn { @drop1 junk int d = 6; };
+static_assert(DropIn{}.d == 6);
+
 // Macros without '!' are read as their names, and expanded afterwards.
 consteval seq bit_impl(seq, seq) { return ^^{ 0x4000 }; }
 consteval GLBIT(...) = bit_impl;
@@ -128,3 +157,9 @@ consteval { // expected-error {{could not evaluate consteval block}}
   queue_resume_at(skip_group(current_input()));
 }
 struct V {};
+consteval seq past_impl(seq, seq) {
+  return token_at(next_input(current_input())).is_empty() ? ^^{ 1 } : ^^{ 2 };
+}
+consteval past!(...) = past_impl;
+struct W { int w = past!(); }; // expected-error {{expansion of macro 'past!' is not a constant expression}}
+struct X { int x = eat!(); }; // expected-error {{expansion of macro 'eat!' is not a constant expression}}

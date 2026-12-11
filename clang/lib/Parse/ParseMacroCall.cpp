@@ -379,6 +379,8 @@ private:
   /// The current token after the call is not part of it: it follows the
   /// expansion (a call after '@' without '!' and without a bracket).
   bool KeepCurrent = false;
+  /// With KeepCurrent: queue_resume_at removed the current token too (2.9).
+  bool DropCurrent = false;
   /// The receiver of a receiver call as written, and the '.' or '->' after
   /// it with the 'template' that may follow.
   SmallVector<Token, 16> ReceiverTokens;
@@ -756,11 +758,15 @@ TokenInjectionParser::MacroCallParser::evaluate(
           HasTemplateArgs ? &TemplateArgs : nullptr, Receiver, Args,
           Bracketless, CallRange, ParseArguments);
   auto [Skip, Input] = TIP.endInput(Exp.Block);
-  if (Skip && KeepCurrent)
-    P.Diag(NameLoc, diag::err_ti_resume_keep_current);
-  else if (Skip)
+  // The current token is the first of the input after a call without
+  // brackets: the splice leaves it out.
+  if (Skip && KeepCurrent) {
+    DropCurrent = true;
+    P.PP.eraseUnreadCachedTokens(Skip - 1);
+  } else if (Skip) {
     P.PP.eraseUnreadCachedTokens(Skip);
-  TIP.expandPeekedPlainMacros(Input, KeepCurrent ? 0 : Skip);
+  }
+  TIP.expandPeekedPlainMacros(Input, Skip);
   return Exp;
 }
 
@@ -853,7 +859,7 @@ void TokenInjectionParser::MacroCallParser::splice(
         SmallVector<Token, 8> Block = {Make(tok::kw_consteval, "consteval"),
                                        Make(tok::l_brace), QueueTok,
                                        Make(tok::semi), Make(tok::r_brace)};
-        if (KeepCurrent)
+        if (KeepCurrent && !DropCurrent)
           Block.push_back(P.Tok);
         TIP.spliceTokens(Begin, Block);
         return;
@@ -899,7 +905,7 @@ void TokenInjectionParser::MacroCallParser::splice(
     Expansion.push_back(Placeholder);
   }
   // The end of the file is not part of the call: it follows the expansion.
-  if (Unterminated || KeepCurrent)
+  if (Unterminated || (KeepCurrent && !DropCurrent))
     Expansion.push_back(P.Tok);
   TIP.spliceTokens(Begin, Expansion);
 }
@@ -1657,9 +1663,11 @@ bool TokenInjectionParser::expandPlainMacro(Token &Name, bool HasArgs) {
     expandPlainCall(Macro, Name, Args, SourceRange(Name.getLocation(), End),
                     Expansion, &Block);
   auto [Skip, Input] = endInput(Block);
+  // The token after a late-parsed member's tokens is not among them.
+  size_t RestEnd = Input.Tail ? *Input.Tail : Input.Read.size();
   SmallVector<Token, 8> Rest(Input.Read.begin() +
-                                 std::min<size_t>(Skip, Input.Read.size()),
-                             Input.Read.end());
+                                 std::min<size_t>(Skip, RestEnd),
+                             Input.Read.begin() + RestEnd);
   // The end of the file is lexed again.
   if (!Rest.empty() && Rest.back().is(tok::eof))
     Rest.pop_back();
@@ -1762,7 +1770,7 @@ unsigned TokenInjectionParser::inputSession(const InjectionSource &Source) {
 }
 
 bool TokenInjectionParser::fillInput(InputSession &S, unsigned Offset) {
-  while (!S.End && S.Read.size() <= Offset) {
+  while (!S.End && !S.Tail && S.Read.size() <= Offset) {
     unsigned I = S.Read.size();
     Token T;
     if (S.Mode == InputMode::Lexer) {
@@ -1778,6 +1786,22 @@ bool TokenInjectionParser::fillInput(InputSession &S, unsigned Offset) {
       bool Was = P.PP.suspendTIPlainMacros(true);
       T = peekToken(P, Ahead);
       P.PP.suspendTIPlainMacros(Was);
+    }
+    if (T.is(tok::eof) && !LateInputEnds.empty() &&
+        T.getEofData() == LateInputEnds.back().first) {
+      // The end of tokens parsed after their class: the token written after
+      // them, which the class's parse has read, and nothing past it.
+      if (S.Mode == InputMode::Lexer)
+        P.PP.EnterToken(T, /*IsReinject=*/true);
+      S.Tail = I;
+      const Token &After = LateInputEnds.back().second;
+      if (After.isNot(tok::unknown)) {
+        S.Read.push_back(After);
+        if (S.Depth == 0 &&
+            After.isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
+          S.End = I;
+      }
+      break;
     }
     S.Read.push_back(T);
     if (T.is(tok::eof))
@@ -1804,6 +1828,8 @@ TokenInjectionParser::inputToken(unsigned Session, unsigned Offset,
       return TokenInjectionSema::InputRead::Gone;
     if (S.End && Offset >= *S.End)
       return TokenInjectionSema::InputRead::End;
+    if (Offset >= S.Read.size())
+      return TokenInjectionSema::InputRead::Gone;
     Tok = S.Read[Offset];
     return TokenInjectionSema::InputRead::Token;
   }
