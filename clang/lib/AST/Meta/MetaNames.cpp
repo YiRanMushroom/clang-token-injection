@@ -541,6 +541,7 @@ static constexpr OverloadedOperatorKind OperatorIndices[] = {
     OO_AmpAmp,       OO_PipePipe,     OO_LessLess,
     OO_GreaterGreater, OO_LessLessEqual, OO_GreaterGreaterEqual,
     OO_PlusPlus,     OO_MinusMinus,   OO_Comma,
+    OO_ReturnVoid, // spec 16c
 };
 
 static bool evaluateOperatorOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,

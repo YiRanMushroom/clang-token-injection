@@ -15460,6 +15460,7 @@ TreeTransform<Derived>::TransformCXXOperatorCallExpr(CXXOperatorCallExpr *E) {
   case OO_Conditional:
     llvm_unreachable("conditional operator is not actually overloadable");
 
+  case OO_ReturnVoid:
   case OO_None:
   case NUM_OVERLOADED_OPERATORS:
     llvm_unreachable("not an overloaded operator?");

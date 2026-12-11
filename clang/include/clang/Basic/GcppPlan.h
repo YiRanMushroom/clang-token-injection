@@ -7,9 +7,8 @@
 //===----------------------------------------------------------------------===//
 //
 // recon/spec/behavior.md 4.6: what the plan step (clang-scan-deps
-// -format=gcpp-plan) and the compiles that read it (-fgcpp-plan=) agree on:
-// the logical names of the four compiles of a unit and the name of a
-// compile's entry in the plan directory.
+// -format=gcpp-plan), the driver and the front end agree on: the logical
+// names of the three compiles of a unit and how the plan names files.
 //
 //===----------------------------------------------------------------------===//
 
@@ -18,24 +17,23 @@
 
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringRef.h"
-#include "llvm/Support/MD5.h"
 #include "llvm/Support/Path.h"
 #include <string>
 
 namespace clang {
 namespace gcpp {
 
-/// The suffix of a logical name: after `@` the version when it is not the
-/// target version, then `for-<machine>` when the machine is not the version's
-/// own, joined by `-`.
+/// The suffix of a logical name (spec 4.6): `@native` for the native
+/// version (compiled for the native machine), `@for-native` for the target
+/// version compiled for the native machine, none for the program's compile.
 inline llvm::StringRef nameSuffix(bool NativeVersion, bool NativeMachine) {
-  if (!NativeVersion)
-    return NativeMachine ? "@for-native" : "";
-  return NativeMachine ? "@native" : "@native-for-program";
+  if (NativeVersion)
+    return "@native";
+  return NativeMachine ? "@for-native" : "";
 }
 
 /// Splits a logical name into the module name and its version and machine.
-/// Returns false for a suffix that is not one of the four.
+/// Returns false for a suffix that is not one of the three.
 inline bool parseName(llvm::StringRef Name, llvm::StringRef &Module,
                       bool &NativeVersion, bool &NativeMachine) {
   auto [M, Suffix] = Name.split('@');
@@ -44,7 +42,7 @@ inline bool parseName(llvm::StringRef Name, llvm::StringRef &Module,
     NativeVersion = NativeMachine = false;
     return true;
   }
-  NativeVersion = Suffix == "native" || Suffix == "native-for-program";
+  NativeVersion = Suffix == "native";
   NativeMachine = Suffix == "native" || Suffix == "for-native";
   return NativeVersion || NativeMachine;
 }
@@ -70,20 +68,6 @@ inline std::string planFile(llvm::StringRef File, llvm::StringRef Directory) {
     if (C == '\\')
       C = '/';
   return S;
-}
-
-/// The name of a compile's entry in the plan directory, without `.json`: the
-/// lowercase hexadecimal MD5 of "<file>\n<module-version>\n<machine>".
-inline std::string planKey(llvm::StringRef File, bool NativeVersion,
-                           bool NativeMachine) {
-  std::string Text = File.str() + "\n" +
-                     (NativeVersion ? "native" : "target") + "\n" +
-                     (NativeMachine ? "native" : "program");
-  llvm::MD5 H;
-  H.update(Text);
-  llvm::MD5::MD5Result R;
-  H.final(R);
-  return std::string(R.digest());
 }
 
 /// The file name of a module file in the native module directory.

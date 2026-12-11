@@ -33,6 +33,10 @@ namespace sema {
 
 namespace sema {
 
+/// Whether the end of the body of \p D can be reached (from the control
+/// flow graph, as the check for a missing return finds it).
+bool mayFallOffEnd(Sema &S, const Decl *D);
+
 class AnalysisBasedWarnings {
 public:
   class Policy {

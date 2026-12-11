@@ -2864,9 +2864,11 @@ void LinkerDriver::linkerMain(ArrayRef<const char *> argsArr) {
   ctx.forEachSymtab([](SymbolTable &symtab) {
     symtab.hadExplicitExports = !symtab.exports.empty();
   });
-  if (config->mingw) {
+  if (config->mingw || args.hasArg(OPT_export_all_symbols)) {
     // In MinGW, all symbols are automatically exported if no symbols
-    // are chosen to be exported.
+    // are chosen to be exported. -export-all-symbols asks for it in the
+    // MSVC mode too (gcpp: native libraries, whose functions the compiler's
+    // generated entries call).
     maybeExportMinGWSymbols(args);
   }
 

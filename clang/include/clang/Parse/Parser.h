@@ -1352,6 +1352,10 @@ private:
     /// CachedTokens - The sequence of tokens that comprises the initializer,
     /// including any leading '='.
     CachedTokens Toks;
+
+    /// The token after the initializer as written (',' or ';'), the end of
+    /// its input for token injection (2.9); tok::unknown if none.
+    Token After = [] { Token T; T.startToken(); return T; }();
   };
 
   /// LateParsedDeclarationsContainer - During parsing of a top (non-nested)
@@ -3898,6 +3902,31 @@ private:
   /// Used to determine if an expression that is being parsed is a statement or
   /// just a regular sub-expression.
   SourceLocation ExprStatementTokLoc;
+
+  /// Spec 16a: the scopes the block expressions being parsed begin in, and
+  /// the tails read in them (expressions, and return, break, continue,
+  /// written last in a block without ';') not given to a value yet.
+  SmallVector<Scope *, 2> BlockExprScopes;
+  SmallVector<Stmt *, 8> BlockExprTails;
+  /// The functions made for block expressions outside functions, and
+  /// whether the next block expression is the one of such a function.
+  llvm::SmallPtrSet<Scope *, 2> BlockExprWrapperScopes;
+  bool PendingBlockExprWrapper = false;
+  /// 'return' read in a wrapper's block: the block expression is invalid.
+  unsigned BlockExprReturnErrors = 0;
+  /// Whether the statement being parsed is in the block of a block
+  /// expression of the function being parsed.
+  bool inBlockExpression();
+  /// Whether the current token ends a tail in a block expression: '}', or a
+  /// case or default label that ends a case group (spec 16a).
+  bool atTailEnd();
+  /// 'return' at \p Loc is in a block expression outside a function: the
+  /// error.
+  bool returnHasNoFunction(SourceLocation Loc);
+  /// return, break, continue as an expression (spec 16a).
+  ExprResult ParseJumpExpression();
+  /// ( { ... } ) outside a function: put in a function called at once.
+  bool wrapBlockExpression();
 
   /// Checks if the \p Level is valid for use in a fold expression.
   bool isFoldOperator(prec::Level Level) const;

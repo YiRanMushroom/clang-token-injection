@@ -1,14 +1,23 @@
-// rec: native code of app that uses the native version of geo, a module of
-// the library geo that app links (geo's twin gives it to app's twin).
+// rec: native code of app that uses geo, a module of the library geo that app
+// links, and units, a module of app. Native code imports their target
+// versions, compiled for the native machine (spec 4.5). geo::perimeter is
+// @native_consteval there too: it is called in constant evaluation, and the
+// compiler runs geo's native library while rec's native version compiles.
 native target module;
 #include <meta>
 export native target module rec;
 
 #ifdef __GCPP_NATIVE__
-native import geo;
-@std::meta::native_consteval_implementation export int twice_perimeter(int w, int h) {
-  return 2 * geo::perimeter(w, h);
+import geo;
+import units;
+constexpr int perimeter_2_4 = geo::perimeter(2, 4);
+@std::meta::native_consteval_implementation export int twice_perimeter_2_4() {
+  return 2 * perimeter_2_4;
+}
+@std::meta::native_consteval_implementation export int units_version() {
+  return version();
 }
 #else
-@std::meta::native_consteval export consteval int twice_perimeter(int w, int h);
+@std::meta::native_consteval export consteval int twice_perimeter_2_4();
+@std::meta::native_consteval export consteval int units_version();
 #endif

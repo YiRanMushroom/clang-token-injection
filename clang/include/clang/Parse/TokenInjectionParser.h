@@ -1059,7 +1059,18 @@ public:
     unsigned Depth = 0;
     /// What queue_resume_at removed, once taken (takeInputSkip).
     unsigned Skipped = 0;
+    /// At the end of tokens parsed after their class (pushLateInputEnd):
+    /// the index of the token after them, which the class's parse has read
+    /// (Read holds it if it is known); nothing past it can be read.
+    std::optional<unsigned> Tail;
   };
+  /// While a default member initializer is parsed after its class: the
+  /// artificial end of its tokens (\p EofData) and the token after them
+  /// as written (tok::unknown if none), the end of its input (2.9).
+  void pushLateInputEnd(const void *EofData, const Token &After) {
+    LateInputEnds.push_back({EofData, After});
+  }
+  void popLateInputEnd() { LateInputEnds.pop_back(); }
   /// Opens a session for the evaluation that follows.
   void beginInput(InputMode Mode);
   /// Closes the innermost session: the number of its tokens that
@@ -1076,6 +1087,7 @@ public:
 private:
   SmallVector<InputSession, 2> InputSessions;
   unsigned NextInputSession = 1;
+  SmallVector<std::pair<const void *, Token>, 1> LateInputEnds;
   /// Reads the session's tokens up to \p Offset; false if they cannot be
   /// read (the parser has moved).
   bool fillInput(InputSession &S, unsigned Offset);

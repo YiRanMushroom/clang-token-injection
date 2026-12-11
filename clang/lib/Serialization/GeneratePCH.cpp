@@ -144,9 +144,6 @@ void CXX20ModulesGenerator::HandleTranslationUnit(ASTContext &Ctx) {
        << (W.hasNative() ? (W.hasTarget() ? "native target" : "native")
                          : "target")
        << "\n";
-    if (PP.getPreprocessorOpts().GcppPlanEmpty)
-      OS << "provides " << D.Name
-         << PP.getPreprocessorOpts().GcppPlanEmptySuffix << "\n";
     return;
   }
 

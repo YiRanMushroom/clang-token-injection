@@ -41,9 +41,29 @@ def err_ti_unexpected_injected_token : Error<
   "unexpected token in injected tokens">;
 
 // Injection (T1-INJECT; texts of the GCC implementation).
-def err_ti_resume_keep_current : Error<
-  "queue_resume_at cannot yet remove the token after a call written after "
-  "'@' without brackets">;
+// Block expressions (spec 16a).
+def err_ti_value_part_missing : Error<
+  "%select{an 'if' with a value needs an 'else'|"
+  "a 'switch' with a value needs a 'default' label}0">;
+def err_ti_return_void_decl : Error<
+  "%select{'operator return_void' must be a static member function|"
+  "'operator return_void' must have no parameters|"
+  "'operator return_void' must return %1, its class}0">;
+def err_ti_value_switch_enum_missing : Error<
+  "a 'switch' with a value on %0 needs a 'default' label or labels for every "
+  "enumerator; missing: %1">;
+def err_ti_value_switch_group : Error<
+  "the last case group of a 'switch' with a value gives no value: it ends "
+  "neither with an expression written without ';' nor with 'return', "
+  "'continue' or 'throw'">;
+def err_ti_value_switch_break : Error<
+  "a 'switch' with a value cannot be left with 'break'">;
+def err_ti_value_switch_later_use : Error<
+  "%0, declared in a case group of a 'switch' with a value, used in a later "
+  "group after a value has ended the switch: not implemented yet">;
+def err_ti_block_expr_return : Error<
+  "'return' in a block expression outside a function: there is no function "
+  "to return from">;
 def note_ti_input : Note<
   "%select{the argument is not a place of the input (current_input)|"
   "the place is no longer readable: the compiler has read past it|"
@@ -51,9 +71,7 @@ def note_ti_input : Note<
   "skip_group: the token at the place is not an opening bracket|"
   "tokens_between: the second place is before the first|"
   "queue_resume_at: the place is not in the input of this evaluation|"
-  "queue_resume_at: the tokens to remove do not have paired brackets|"
-  "queue_resume_at: the token after a call written without brackets after "
-  "'@' cannot be removed yet}0">;
+  "queue_resume_at: the tokens to remove do not have paired brackets}0">;
 def note_ti_inject_outside_block : Note<
   "'%0' not evaluated from 'consteval' block">;
 def note_ti_inject_bad_target : Note<
@@ -581,6 +599,9 @@ def err_ti_no_module_file_of_version : Error<
 def err_ti_module_file_not_of_version : Error<
   "module file '%2' does not have the %select{target|native}1 version of "
   "module '%0'">;
+def err_ti_no_native_import : Error<
+  "there is no 'native import': a module's native version is seen only by "
+  "the compiler; 'import' gives its target version">;
 def err_ti_module_file_empty : Error<
   "module file '%0' is empty: the plan needs no compile of '%1'; module '%2' "
   "has %select{only the target version|only the native version|both "

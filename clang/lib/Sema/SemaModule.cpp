@@ -17,6 +17,7 @@
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Lex/HeaderSearch.h"
 #include "clang/Lex/Preprocessor.h"
+#include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Sema/ParsedAttr.h"
 #include "clang/Sema/SemaInternal.h"
 #include "llvm/ADT/ScopeExit.h"
@@ -636,16 +637,23 @@ DeclResult Sema::ActOnModuleImport(SourceLocation StartLoc,
   // (for an implementation, the module interface is imported implicitly,
   //  but that's handled in the module decl code).
 
-  // The version of a module that this build does not compile
-  // (recon/spec/behavior.md 4.5): `native import m;` in the program's build,
-  // `import m;` in the native build, compiled for this build's target. The
-  // two versions are unrelated modules: one may import the other.
+  // There is no `native import` (recon/spec/behavior.md 4.5): a native
+  // version's exports are seen only by the compiler. `import m;` always gives
+  // the target version of m; in native code (a native-version compile) that
+  // is the other version of a module, compiled for the native machine.
+  if (NativeImport && getLangOpts().TokenInjection &&
+      !PP.getPreprocessorOpts().GcppGeneratedNativeUnit) {
+    Diag(ImportLoc, diag::err_ti_no_native_import);
+    return true;
+  }
   bool OtherVersion = getLangOpts().CPlusPlusModules &&
                       getLangOpts().TokenInjection && !IsPartition &&
                       NativeImport != getLangOpts().GcppNativeBuild;
 
+  // A unit of m sees only its own version of m (4.5), so it never imports
+  // m, in either version.
   if (getLangOpts().CPlusPlusModules && isCurrentModulePurview() &&
-      !OtherVersion && getCurrentModule()->Name == ModuleName) {
+      getCurrentModule()->Name == ModuleName) {
     Diag(ImportLoc, diag::err_module_self_import_cxx20)
         << ModuleName << currentModuleIsImplementation();
     return true;

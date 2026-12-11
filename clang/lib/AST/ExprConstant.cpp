@@ -813,6 +813,14 @@ namespace {
     /// break/continue.
     SmallVector<const Stmt *> BreakContinueStack;
 
+    /// The result of the statement being evaluated (a StmtResult), where a
+    /// 'return' inside a statement expression in it puts its value.
+    void *CurStmtResult = nullptr;
+    /// A 'return', 'break' or 'continue' (an EvalStmtResult) that ended a
+    /// statement expression: the expression failed, and the statement that
+    /// contains it ends with this instead (spec 16a). Zero: none.
+    unsigned PendingStmtExprJump = 0;
+
     /// Set of objects that are currently being constructed.
     llvm::DenseMap<ObjectUnderConstruction, ConstructionPhase>
         ObjectsUnderConstruction;
@@ -2003,7 +2011,8 @@ static bool EvaluateIgnoredValue(EvalInfo &Info, const Expr *E) {
   APValue Scratch;
   if (!Evaluate(Scratch, Info, E))
     // We don't need the value, but we might have skipped a side effect here.
-    return Info.noteSideEffect();
+    // A jump out of a statement expression (spec 16a) is not skipped.
+    return !Info.PendingStmtExprJump && Info.noteSideEffect();
   return true;
 }
 
@@ -6010,8 +6019,30 @@ static bool CheckLocalVariableDeclaration(EvalInfo &Info, const VarDecl *VD) {
 }
 
 // Evaluate a statement.
+static EvalStmtResult EvaluateStmtImpl(StmtResult &Result, EvalInfo &Info,
+                                       const Stmt *S, const SwitchCase *Case);
+
 static EvalStmtResult EvaluateStmt(StmtResult &Result, EvalInfo &Info,
                                    const Stmt *S, const SwitchCase *Case) {
+  llvm::SaveAndRestore CurResult(Info.CurStmtResult, (void *)&Result);
+  EvalStmtResult ESR = EvaluateStmtImpl(Result, Info, S, Case);
+  // A statement expression in S was left by a jump: S ends with it.
+  if (ESR == ESR_Failed && Info.PendingStmtExprJump) {
+    ESR = EvalStmtResult(Info.PendingStmtExprJump);
+    Info.PendingStmtExprJump = 0;
+    // Variables whose initialization the jump ended: as if jumped over.
+    if (const auto *DS = dyn_cast<DeclStmt>(S))
+      for (const Decl *D : DS->decls())
+        if (const auto *VD = dyn_cast<VarDecl>(D); VD && VD->hasLocalStorage())
+          if (APValue *V = Info.CurrentCall->getCurrentTemporary(VD);
+              V && V->isAbsent())
+            *V = APValue::IndeterminateValue();
+  }
+  return ESR;
+}
+
+static EvalStmtResult EvaluateStmtImpl(StmtResult &Result, EvalInfo &Info,
+                                       const Stmt *S, const SwitchCase *Case) {
   if (!Info.nextStep(S))
     return ESR_Failed;
 
@@ -9459,26 +9490,46 @@ public:
          /**/; ++BI) {
       if (BI + 1 == BE) {
         const Expr *FinalExpr = dyn_cast<Expr>(*BI);
-        if (!FinalExpr) {
-          Info.FFDiag((*BI)->getBeginLoc(),
-                      diag::note_constexpr_stmt_expr_unsupported);
-          return false;
+        // A void statement expression may end with a statement (spec 16a:
+        // a jump expression ends with the jump).
+        if (FinalExpr || !E->getType()->isVoidType() ||
+            !Info.getLangOpts().TokenInjection) {
+          if (!FinalExpr) {
+            Info.FFDiag((*BI)->getBeginLoc(),
+                        diag::note_constexpr_stmt_expr_unsupported);
+            return false;
+          }
+          return this->Visit(FinalExpr) && Scope.destroy();
         }
-        return this->Visit(FinalExpr) && Scope.destroy();
       }
 
       APValue ReturnValue;
-      StmtResult Result = { ReturnValue, nullptr };
+      StmtResult Local = {ReturnValue, nullptr};
+      // A 'return' puts its value where the enclosing statement's would go.
+      bool Jumps = Info.getLangOpts().TokenInjection;
+      StmtResult &Result = Jumps && Info.CurStmtResult
+                               ? *static_cast<StmtResult *>(Info.CurStmtResult)
+                               : Local;
       EvalStmtResult ESR = EvaluateStmt(Result, Info, *BI);
       if (ESR != ESR_Succeeded) {
-        // FIXME: If the statement-expression terminated due to 'return',
-        // 'break', or 'continue', it would be nice to propagate that to
-        // the outer statement evaluation rather than bailing out.
+        // Left by 'return', 'break' or 'continue': the enclosing statement
+        // ends with it (spec 16a; not while evaluating speculatively).
+        if (Jumps &&
+            (ESR == ESR_Returned ? Info.CurStmtResult != nullptr
+                                 : ESR == ESR_Break || ESR == ESR_Continue) &&
+            Info.SpeculativeEvaluationDepth == 0) {
+          if (!Scope.destroy())
+            return false;
+          Info.PendingStmtExprJump = ESR;
+          return false;
+        }
         if (ESR != ESR_Failed)
           Info.FFDiag((*BI)->getBeginLoc(),
                       diag::note_constexpr_stmt_expr_unsupported);
         return false;
       }
+      if (BI + 1 == BE) // a void statement expression's last statement
+        return Scope.destroy();
     }
 
     llvm_unreachable("Return from function from the loop above.");

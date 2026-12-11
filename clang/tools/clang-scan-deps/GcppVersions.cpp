@@ -14,15 +14,13 @@
 //   target   program          m
 //   native   native           m@native
 //   target   native           m@for-native
-//   native   program          m@native-for-program
 //
-// rewriteRule renames the P1689 rule of one compile so, and applies the plan
-// (-fgcpp-plan=): a compile the plan does not need provides its name and
-// requires nothing. writePlan is the plan step (-format=gcpp-plan): from a
-// compilation database of the program's ordinary compiles it works out which
-// of the four compiles of each unit are needed and writes plan.json, one
-// entry file per compile, a dependency file, and cleans the native module
-// directory.
+// rewriteRule renames the P1689 rule of one compile so. writePlan is the plan
+// step (-format=gcpp-plan): from the program's compilation database and
+// targets.json it works out which compiles native code needs and writes
+// plan.json (every compile, the commands of the native side, the native
+// libraries' links and each target's load arguments) and plan.d, and cleans
+// the native module directory. It writes only build-system-neutral data.
 //
 //===----------------------------------------------------------------------===//
 
@@ -39,8 +37,13 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Process.h"
+#include "llvm/Support/Program.h"
+#include "llvm/TargetParser/Host.h"
+#include "llvm/TargetParser/Triple.h"
 #include "llvm/Support/raw_ostream.h"
 #include <array>
+#include <fstream>
+#include <functional>
 #include <set>
 #include <tuple>
 
@@ -343,19 +346,19 @@ void versionOf(const std::vector<std::string> &Args, bool &NativeVersion,
 }
 
 /// The logical name an import of \p Name requires in a compile of version
-/// \p NV for machine \p NM, from a unit of module \p Own.
-std::string requiredName(StringRef Name, bool NativeImport, StringRef Own,
-                         bool NV, bool NM) {
+/// \p NV for machine \p NM, from a unit of module \p Own. An import gives
+/// the target version (4.5: there is no `native import`, which the compile
+/// diagnoses), so `m@native` is never required; a partition of the
+/// importer's own module is of the importer's version.
+std::string requiredName(StringRef Name, StringRef Own, bool NV, bool NM) {
   if (gcpp::isStdModule(Name))
     return Name.str();
   StringRef Base = Name.split(':').first;
-  // A partition of the importer's own module is of the importer's version.
-  bool IV = Name.contains(':') && Base == Own.split(':').first ? NV
-                                                              : NativeImport;
+  bool IV = Name.contains(':') && Base == Own.split(':').first && NV;
   return (Name + gcpp::nameSuffix(IV, NM)).str();
 }
 
-std::string quoted(StringRef S) {
+std::string jsonQuoted(StringRef S) {
   std::string Out;
   llvm::raw_string_ostream OS(Out);
   OS << llvm::json::Value(S.str());
@@ -388,56 +391,258 @@ bool writeIfChanged(StringRef Path, StringRef Text, llvm::raw_ostream &Errs) {
   return true;
 }
 
-/// One of the four compiles of a unit, in the plan's order.
+/// One of the three compiles of a unit, in the plan's order.
 struct Variant {
   bool NV, NM;
   StringRef Suffix; // of the object and module file
 };
-const Variant Variants[4] = {{false, false, ""},
+const Variant Variants[3] = {{false, false, ""},
                              {true, true, "n"},
-                             {false, true, "fn"},
-                             {true, false, "nt"}};
+                             {false, true, "fn"}};
 
-/// The command of a compile: the entry's, with the version flags after the
-/// compiler and the outputs renamed.
-std::vector<std::string> variantCommand(const CompileCommand &C,
-                                        const Variant &V, bool Interface) {
-  if (V.Suffix.empty())
-    return C.CommandLine;
+/// Whether \p A is an option that loads native code (4.6: what a target's
+/// `load` list holds), which the plan step writes itself.
+bool isLoadOption(StringRef A) {
+  return A.starts_with("-fnative-macro-lib=") ||
+         A.starts_with("-fnative-module-dir=") ||
+         A.starts_with("-fnative-module-file=") ||
+         A.starts_with("-fnative-library-dir=");
+}
+
+/// The entry's arguments that a compile the plan writes keeps: not its
+/// outputs, dependency file, module map or load arguments. \p Object is set
+/// to the object path given with -o, absolute. With \p DropInput, the input
+/// file and -c are dropped too.
+std::vector<std::string> keptArgs(const CompileCommand &C, StringRef LoadDir,
+                                  bool DropInput, std::string &Object) {
   std::vector<std::string> Out;
-  std::string Object;
-  for (size_t I = 0; I < C.CommandLine.size(); ++I) {
+  std::string Input = gcpp::planFile(C.Filename, C.Directory);
+  for (size_t I = 1; I < C.CommandLine.size(); ++I) {
     StringRef A = C.CommandLine[I];
-    if (I == 0) {
-      Out.push_back(A.str());
-      if (V.NV)
-        Out.push_back("-fmodule-version=native");
-      if (V.NM)
-        Out.push_back("-fnative-machine");
-      continue;
-    }
-    if (A.starts_with("-fmodule-output") || isModuleMap(A))
-      continue;
     if (A == "-o" && I + 1 < C.CommandLine.size()) {
-      Object = C.CommandLine[++I];
+      Object = gcpp::planFile(C.CommandLine[++I], C.Directory);
       continue;
     }
     if (A.starts_with("-o") && A.size() > 2) {
-      Object = A.substr(2).str();
+      Object = gcpp::planFile(A.substr(2), C.Directory);
       continue;
     }
+    if (A == "-MF" || A == "-MT" || A == "-MQ") {
+      ++I;
+      continue;
+    }
+    if (A == "-MD" || A == "-MMD" || A.starts_with("-MF") ||
+        A.starts_with("-MT") || A.starts_with("-MQ") ||
+        A.starts_with("-fmodule-output") || isModuleMap(A) || isLoadOption(A))
+      continue;
+    if (A.starts_with("@") &&
+        StringRef(gcpp::planFile(A.drop_front(), C.Directory)).starts_with(LoadDir))
+      continue;
+    if (DropInput &&
+        (A == "-c" || gcpp::planFile(A, C.Directory) == Input))
+      continue;
     Out.push_back(A.str());
   }
-  if (Object.empty())
-    return Out;
-  StringRef Ext = llvm::sys::path::extension(Object);
-  StringRef Stem = StringRef(Object).drop_back(Ext.size());
-  Out.push_back("-o");
-  Out.push_back((Stem + "." + V.Suffix + Ext).str());
-  if (Interface)
-    Out.push_back(("-fmodule-output=" + Stem + "." + V.Suffix + ".pcm").str());
   return Out;
 }
+
+/// The target and sysroot options of an entry: what the native options are
+/// derived from (4.5), for the plan's links and the driver queries.
+std::vector<std::string> targetFlags(const CompileCommand &C) {
+  std::vector<std::string> Out;
+  const std::vector<std::string> &L = C.CommandLine;
+  for (size_t I = 1; I < L.size(); ++I) {
+    StringRef A = L[I];
+    if ((A == "-target" || A == "--sysroot" || A == "-isysroot" ||
+         A == "--gcc-toolchain") &&
+        I + 1 < L.size()) {
+      Out.push_back(A.str());
+      Out.push_back(L[++I]);
+      continue;
+    }
+    if (A.starts_with("--target=") || A.starts_with("--sysroot=") ||
+        A.starts_with("--gcc-toolchain=") || A.starts_with("-fnative-target=") ||
+        A.starts_with("-stdlib=") || A == "-Xnative") {
+      Out.push_back(A.str());
+      if (A == "-Xnative" && I + 1 < L.size())
+        Out.push_back(L[++I]);
+    }
+  }
+  return Out;
+}
+
+/// Runs the driver \p Compiler with \p Args and returns the first line it
+/// prints, or nothing on errors.
+std::optional<std::string> driverQuery(StringRef Compiler,
+                                       const std::vector<std::string> &Args) {
+  std::string Program = Compiler.str();
+  if (!llvm::sys::path::has_parent_path(Program))
+    if (llvm::ErrorOr<std::string> P = llvm::sys::findProgramByName(Program))
+      Program = *P;
+  SmallString<128> Out;
+  if (llvm::sys::fs::createTemporaryFile("gcpp-query", "txt", Out))
+    return std::nullopt;
+  std::vector<StringRef> Argv{Program};
+  for (const std::string &A : Args)
+    Argv.push_back(A);
+  std::optional<StringRef> Redirects[] = {std::nullopt, StringRef(Out),
+                                          StringRef("")};
+  int RC = llvm::sys::ExecuteAndWait(Program, Argv, std::nullopt, Redirects);
+  auto Buf = llvm::MemoryBuffer::getFile(Out);
+  llvm::sys::fs::remove(Out);
+  if (RC != 0 || !Buf)
+    return std::nullopt;
+  return (*Buf)->getBuffer().split('\n').first.trim().str();
+}
+
+/// The directory of the C++ runtime this process runs with, if found.
+std::string ownRuntimeDir(StringRef Library) {
+#if defined(__linux__)
+  std::ifstream Maps("/proc/self/maps");
+  std::string Line;
+  while (std::getline(Maps, Line)) {
+    size_t Slash = Line.find('/');
+    if (Slash == std::string::npos)
+      continue;
+    StringRef Path = StringRef(Line).substr(Slash).trim();
+    if (llvm::sys::path::filename(Path) == Library) {
+      SmallString<256> Real;
+      if (!llvm::sys::fs::real_path(llvm::sys::path::parent_path(Path), Real))
+        return std::string(Real);
+    }
+  }
+#endif
+  (void)Library;
+  return "";
+}
+
+struct TargetDesc {
+  struct Item {
+    std::string Str;    // a file or a flag
+    std::string Target; // or a project target
+  };
+  std::string Name, Kind;
+  std::vector<std::pair<std::string, std::string>> Sources; // file, object
+  std::vector<std::string> Links, Link;
+  std::optional<std::string> File;
+  std::vector<std::string> NativeCompileOptions;
+  std::vector<Item> NativeLink;
+  std::vector<std::string> NativeLinkOptions;
+  std::vector<std::pair<std::string, std::string>> Imported; // name, source
+};
+
+bool stringList(const llvm::json::Object &O, StringRef Key,
+                std::vector<std::string> &Out) {
+  const llvm::json::Array *A = O.getArray(Key);
+  if (!A)
+    return false;
+  for (const llvm::json::Value &V : *A) {
+    std::optional<StringRef> S = V.getAsString();
+    if (!S)
+      return false;
+    Out.push_back(S->str());
+  }
+  return true;
+}
+
+/// Reads targets.json (4.6). Returns false on errors (diagnosed).
+bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
+                 llvm::raw_ostream &Errs) {
+  auto Buf = llvm::MemoryBuffer::getFile(Path);
+  if (!Buf) {
+    Errs << "cannot read '" << Path << "'\n";
+    return false;
+  }
+  llvm::Expected<llvm::json::Value> V = llvm::json::parse((*Buf)->getBuffer());
+  if (!V) {
+    Errs << "'" << Path << "': " << llvm::toString(V.takeError()) << "\n";
+    return false;
+  }
+  auto Bad = [&](StringRef What) {
+    Errs << "'" << Path << "': " << What << "\n";
+    return false;
+  };
+  const llvm::json::Object *Root = V->getAsObject();
+  if (!Root || Root->getInteger("version") != 1)
+    return Bad("not a targets.json of version 1");
+  const llvm::json::Array *Ts = Root->getArray("targets");
+  if (!Ts)
+    return Bad("no \"targets\"");
+  llvm::StringSet<> Names;
+  for (const llvm::json::Value &TV : *Ts) {
+    const llvm::json::Object *T = TV.getAsObject();
+    if (!T)
+      return Bad("a target is not an object");
+    TargetDesc D;
+    D.Name = T->getString("name").value_or("").str();
+    D.Kind = T->getString("kind").value_or("").str();
+    if (D.Name.empty() || !Names.insert(D.Name).second)
+      return Bad("a target without a unique \"name\"");
+    if (!llvm::is_contained({"executable", "shared", "static", "object",
+                             "interface"},
+                            D.Kind))
+      return Bad("target '" + D.Name + "': unknown \"kind\"");
+    const llvm::json::Array *Ss = T->getArray("sources");
+    if (!Ss)
+      return Bad("target '" + D.Name + "': no \"sources\"");
+    for (const llvm::json::Value &SV : *Ss) {
+      const llvm::json::Object *S = SV.getAsObject();
+      auto F = S ? S->getString("file") : std::nullopt;
+      auto Ob = S ? S->getString("object") : std::nullopt;
+      if (!F || !Ob)
+        return Bad("target '" + D.Name + "': a source without file and object");
+      D.Sources.push_back({gcpp::planFile(*F, "/"), gcpp::planFile(*Ob, "/")});
+    }
+    if (!stringList(*T, "links", D.Links) || !stringList(*T, "link", D.Link) ||
+        !stringList(*T, "native-compile-options", D.NativeCompileOptions) ||
+        !stringList(*T, "native-link-options", D.NativeLinkOptions))
+      return Bad("target '" + D.Name + "': a list is missing or not of strings");
+    if (auto F = T->getString("file"))
+      D.File = F->str();
+    const llvm::json::Array *NL = T->getArray("native-link");
+    if (!NL)
+      return Bad("target '" + D.Name + "': no \"native-link\"");
+    for (const llvm::json::Value &IV : *NL) {
+      if (auto S = IV.getAsString())
+        D.NativeLink.push_back({S->str(), ""});
+      else if (auto *O = IV.getAsObject(); O && O->getString("target"))
+        D.NativeLink.push_back({"", O->getString("target")->str()});
+      else
+        return Bad("target '" + D.Name + "': a \"native-link\" item is neither "
+                   "a string nor {\"target\": ...}");
+    }
+    const llvm::json::Array *IM = T->getArray("imported-modules");
+    if (!IM)
+      return Bad("target '" + D.Name + "': no \"imported-modules\"");
+    for (const llvm::json::Value &MV : *IM) {
+      const llvm::json::Object *M = MV.getAsObject();
+      auto N = M ? M->getString("name") : std::nullopt;
+      auto S = M ? M->getString("source") : std::nullopt;
+      if (!N || !S)
+        return Bad("target '" + D.Name + "': an imported module without name "
+                   "and source");
+      D.Imported.push_back({N->str(), gcpp::planFile(*S, "/")});
+    }
+    Targets.push_back(std::move(D));
+  }
+  for (const TargetDesc &D : Targets) {
+    for (const std::string &L : D.Links)
+      if (!Names.contains(L))
+        return Bad("target '" + D.Name + "' links '" + L +
+                   "', which is not in the file");
+    for (const TargetDesc::Item &I : D.NativeLink)
+      if (!I.Target.empty() && !Names.contains(I.Target))
+        return Bad("target '" + D.Name + "': native-link target '" + I.Target +
+                   "' is not in the file");
+  }
+  return true;
+}
+
+/// A compile, an imported module's compile or a link of the plan.
+struct Action {
+  std::vector<std::string> Command, Inputs, Outputs;
+  std::string Depfile;
+};
 
 /// A compile of the plan.
 struct PlannedCompile {
@@ -446,33 +651,65 @@ struct PlannedCompile {
   bool Needed = false;
   std::optional<std::string> Provides;
   std::vector<std::string> Requires;
-  std::vector<std::string> Command;
+  std::vector<std::string> Command; // the first compile's
+  Action A;                         // the second and third compiles'
 };
 
-/// The JSON of one compile, indented by \p Indent spaces.
-std::string compileJSON(const PlannedCompile &P, unsigned Indent) {
-  std::string In(Indent, ' ');
-  std::string Out = In + "{\n";
-  auto Key = [&](StringRef K, const std::string &V, bool Last = false) {
-    Out += In + "  " + quoted(K) + ": " + V + (Last ? "\n" : ",\n");
-  };
-  auto Array = [](const std::vector<std::string> &Items) {
-    std::string S = "[";
-    for (size_t I = 0; I != Items.size(); ++I)
-      S += (I ? ", " : "") + quoted(Items[I]);
-    return S + "]";
-  };
-  Key("file", quoted(P.File));
-  Key("module-version", quoted(P.V->NV ? "native" : "target"));
-  Key("machine", quoted(P.V->NM ? "native" : "program"));
-  Key("needed", P.Needed ? "true" : "false");
-  if (P.Provides)
-    Key("provides", quoted(*P.Provides));
-  if (P.Needed)
-    Key("requires", Array(P.Requires));
-  Key("command", Array(P.Command), /*Last=*/true);
-  return Out + In + "}";
-}
+struct PlannedImport {
+  std::string Name, Source, Output;
+  std::vector<std::string> Requires;
+  Action A;
+};
+
+struct PlannedLink {
+  std::string Target, Kind;
+  Action A;
+};
+
+/// plan.json's JSON writer (4.6): two-space indentation, one key per line,
+/// arrays of strings on one line.
+class PlanWriter {
+public:
+  std::string Text;
+  void open(char C) { Text += C; Text += "\n"; ++Depth; First.push_back(true); }
+  void close(char C) {
+    --Depth;
+    First.pop_back();
+    Text += "\n" + std::string(2 * Depth, ' ') + C;
+  }
+  void key(StringRef K) {
+    sep();
+    Text += jsonQuoted(K) + ": ";
+  }
+  void item() { sep(); }
+  void str(StringRef S) { Text += jsonQuoted(S); }
+  void raw(StringRef S) { Text += S.str(); }
+  void list(const std::vector<std::string> &L) {
+    Text += "[";
+    for (size_t I = 0; I != L.size(); ++I)
+      Text += (I ? ", " : "") + jsonQuoted(L[I]);
+    Text += "]";
+  }
+  void field(StringRef K, StringRef S) { key(K); str(S); }
+  void field(StringRef K, const std::vector<std::string> &L) { key(K); list(L); }
+  void action(const Action &A) {
+    field("command", A.Command);
+    field("inputs", A.Inputs);
+    field("outputs", A.Outputs);
+    if (!A.Depfile.empty())
+      field("depfile", A.Depfile);
+  }
+
+private:
+  void sep() {
+    if (!First.back())
+      Text += ",\n";
+    First.back() = false;
+    Text += std::string(2 * Depth, ' ');
+  }
+  unsigned Depth = 0;
+  std::vector<bool> First{true};
+};
 
 std::string makeEscape(StringRef Path) {
   std::string S;
@@ -486,47 +723,20 @@ std::string makeEscape(StringRef Path) {
   return S;
 }
 
+void appendUnique(std::vector<std::string> &V, const std::string &S) {
+  if (!llvm::is_contained(V, S))
+    V.push_back(S);
+}
+
 } // namespace
 
 bool gcpp::rewriteRule(const CompileCommand &Command, StringRef CWD,
-                       P1689Rule &Rule, std::string &PlanEntry,
-                       llvm::raw_ostream &Errs) {
+                       P1689Rule &Rule, llvm::raw_ostream &Errs) {
+  (void)CWD;
+  (void)Errs;
   const std::vector<std::string> &Args = Command.CommandLine;
   bool NV, NM;
   versionOf(Args, NV, NM);
-  if (std::optional<StringRef> PlanDir = optionValue(Args, "-fgcpp-plan=")) {
-    std::string File = gcpp::planFile(Command.Filename, CWD);
-    SmallString<256> Entry(*PlanDir);
-    if (llvm::sys::path::is_relative(Entry)) {
-      Entry = CWD;
-      llvm::sys::path::append(Entry, *PlanDir);
-    }
-    llvm::sys::path::append(Entry, gcpp::planKey(File, NV, NM) + ".json");
-    PlanEntry = std::string(Entry);
-    auto Buf = llvm::MemoryBuffer::getFile(Entry);
-    if (!Buf) {
-      Errs << "no entry for this compile in the plan: '" << Entry << "' ("
-           << File << ")\n";
-      return false;
-    }
-    llvm::Expected<llvm::json::Value> V = llvm::json::parse((*Buf)->getBuffer());
-    const llvm::json::Object *O = V ? V->getAsObject() : nullptr;
-    if (!O) {
-      if (!V)
-        llvm::consumeError(V.takeError());
-      Errs << "the plan entry '" << Entry << "' is not valid\n";
-      return false;
-    }
-    // An empty compile requires nothing; it provides its unit's name (its
-    // scan names the module of a unit outside the build).
-    if (!O->getBoolean("needed").value_or(true))
-      Rule.Requires.erase(
-          llvm::remove_if(Rule.Requires,
-                          [](const P1689ModuleInfo &M) {
-                            return !M.ImplementationOf;
-                          }),
-          Rule.Requires.end());
-  }
   std::string Own;
   if (Rule.Provides)
     Own = Rule.Provides->ModuleName;
@@ -541,19 +751,32 @@ bool gcpp::rewriteRule(const CompileCommand &Command, StringRef CWD,
         M.ModuleName += gcpp::nameSuffix(NV, NM).str();
       continue;
     }
-    M.ModuleName = requiredName(M.ModuleName, M.NativeImport, Own, NV, NM);
+    M.ModuleName = requiredName(M.ModuleName, Own, NV, NM);
   }
   return true;
 }
 
 bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
-                     StringRef OutputPath, StringRef PlanDir,
-                     StringRef DepFile, StringRef NativeModuleDir,
+                     StringRef TargetsPath, StringRef DirArg,
                      llvm::raw_ostream &Errs) {
-  if (OutputPath.empty() || OutputPath == "-" || PlanDir.empty()) {
-    Errs << "-format=gcpp-plan needs -o <plan.json> and -gcpp-plan-dir=<dir>\n";
+  if (DatabasePath.empty() || TargetsPath.empty() || DirArg.empty()) {
+    Errs << "-format=gcpp-plan needs -compilation-database=, -gcpp-targets= "
+            "and -gcpp-dir=\n";
     return false;
   }
+  SmallString<256> CWD;
+  llvm::sys::fs::current_path(CWD);
+  std::string Dir = gcpp::planFile(DirArg, CWD);
+  auto In = [&](StringRef Sub) { return Dir + "/" + Sub.str(); };
+  std::string LoadDir = In("load/");
+
+  std::vector<TargetDesc> Targets;
+  if (!readTargets(TargetsPath, Targets, Errs))
+    return false;
+  llvm::StringMap<size_t> TargetIndex;
+  for (size_t T = 0; T != Targets.size(); ++T)
+    TargetIndex[Targets[T].Name] = T;
+
   std::string Err;
   std::unique_ptr<JSONCompilationDatabase> DB =
       JSONCompilationDatabase::loadFromFile(DatabasePath, Err,
@@ -562,138 +785,718 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     Errs << Err << "\n";
     return false;
   }
-  std::vector<CompileCommand> Cmds;
+  // The database entry of each unit: the one with its file and object.
+  std::vector<CompileCommand> All;
   for (const CompileCommand &C : DB->getAllCompileCommands())
     if (!optionValue(C.CommandLine, "-fmodule-version=") &&
         !hasOption(C.CommandLine, "-fnative-machine"))
-      Cmds.push_back(C);
+      All.push_back(C);
+  auto EntryObject = [](const CompileCommand &C) {
+    if (!C.Output.empty())
+      return gcpp::planFile(C.Output, C.Directory);
+    std::string Object;
+    keptArgs(C, "", false, Object);
+    return Object;
+  };
+  std::vector<CompileCommand> Cmds;
+  std::vector<size_t> TargetOf;
+  for (size_t T = 0; T != Targets.size(); ++T)
+    for (const auto &[File, Object] : Targets[T].Sources) {
+      const CompileCommand *Found = nullptr;
+      for (const CompileCommand &C : All)
+        if (gcpp::planFile(C.Filename, C.Directory) == File &&
+            EntryObject(C) == Object) {
+          Found = &C;
+          break;
+        }
+      if (!Found) {
+        Errs << "target '" << Targets[T].Name << "': no entry for " << File
+             << " with object " << Object << " in '" << DatabasePath << "'\n";
+        return false;
+      }
+      Cmds.push_back(*Found);
+      TargetOf.push_back(T);
+    }
 
-  SmallString<256> CacheDir(PlanDir);
-  llvm::sys::path::append(CacheDir, "scan-cache");
-  Scanner S(Tool, CacheDir, Errs);
+  for (StringRef Sub : {"native", "native-modules", "imported"})
+    llvm::sys::fs::create_directories(In(Sub));
+
+  // Scans, cached (4.6), without the load arguments: the native libraries
+  // may not exist yet.
+  Scanner S(Tool, In("scan-cache"), Errs);
+  auto ForScan = [&](CompileCommand C) {
+    std::vector<std::string> Args{C.CommandLine.front()};
+    for (size_t I = 1; I < C.CommandLine.size(); ++I) {
+      StringRef A = C.CommandLine[I];
+      if (isLoadOption(A) ||
+          (A.starts_with("@") &&
+           StringRef(gcpp::planFile(A.drop_front(), C.Directory)).starts_with(LoadDir)))
+        continue;
+      Args.push_back(A.str());
+    }
+    C.CommandLine = std::move(Args);
+    return C;
+  };
   std::vector<Unit> Units(Cmds.size());
   for (size_t I = 0; I != Cmds.size(); ++I)
-    if (!S.scan(Cmds[I], Cmds[I].Directory, Units[I]))
+    if (!S.scan(ForScan(Cmds[I]), Cmds[I].Directory, Units[I]))
       return false;
 
-  // Which compiles are needed: from the roots (every unit's first compile,
-  // the second compile of every unit with a native version), following what
-  // each needed compile imports, compiled for its machine.
+  // The machines (4.6, Cross builds), and the runtime native code is
+  // compiled against.
+  bool Cross = false;
+  llvm::Triple NativeTriple(llvm::sys::getProcessTriple());
+  std::vector<std::string> RuntimePath;
+  if (!Cmds.empty()) {
+    std::vector<std::string> F = targetFlags(Cmds.front());
+    std::vector<std::string> P = F, N = F;
+    P.push_back("-print-effective-triple");
+    N.push_back("-fnative-machine");
+    N.push_back("-print-effective-triple");
+    std::optional<std::string> PT = driverQuery(Cmds.front().CommandLine[0], P);
+    std::optional<std::string> NT = driverQuery(Cmds.front().CommandLine[0], N);
+    if (!PT || !NT) {
+      Errs << "cannot run '" << Cmds.front().CommandLine[0]
+           << " -print-effective-triple'\n";
+      return false;
+    }
+    Cross = *PT != *NT;
+    NativeTriple = llvm::Triple(*NT);
+    bool LibCxx = llvm::is_contained(F, "-stdlib=libc++");
+    std::string Lib =
+        NativeTriple.isOSDarwin()
+            ? "libc++.1.dylib"
+            : (NativeTriple.isOSWindows() ? ""
+                                          : (LibCxx ? "libc++.so.1"
+                                                    : "libstdc++.so.6"));
+    if (!Lib.empty()) {
+      std::vector<std::string> Q = F;
+      Q.push_back("-fnative-machine");
+      Q.push_back("-print-file-name=" + Lib);
+      std::optional<std::string> Found =
+          driverQuery(Cmds.front().CommandLine[0], Q);
+      if (Found && llvm::sys::path::is_absolute(*Found)) {
+        SmallString<256> RealDir;
+        if (!llvm::sys::fs::real_path(llvm::sys::path::parent_path(*Found),
+                                      RealDir) &&
+            std::string(RealDir) != ownRuntimeDir(Lib))
+          RuntimePath.push_back(gcpp::planFile(RealDir, "/"));
+      }
+    }
+  }
+  bool Windows = NativeTriple.isOSWindows();
+
+  // Native copies (cross builds): project targets named in native-link, and
+  // what they reach through links.
+  std::vector<bool> HasCopy(Targets.size(), false);
+  if (Cross) {
+    std::vector<size_t> Todo;
+    for (const TargetDesc &D : Targets)
+      for (const TargetDesc::Item &I : D.NativeLink)
+        if (!I.Target.empty())
+          Todo.push_back(TargetIndex[I.Target]);
+    while (!Todo.empty()) {
+      size_t T = Todo.back();
+      Todo.pop_back();
+      if (HasCopy[T] || Targets[T].Kind == "interface")
+        continue;
+      HasCopy[T] = true;
+      for (const std::string &L : Targets[T].Links)
+        Todo.push_back(TargetIndex[L]);
+    }
+  }
+
+  // Which compiles are needed: every first compile; from the roots (the
+  // second compile of every unit with a native version, the third compiles
+  // of the native copies), what each needed native-machine compile imports.
+  // An import gives the target version (4.5); a name no unit provides is an
+  // imported module of the unit's target, or an error.
   llvm::StringMap<std::vector<size_t>> ByModule;
   for (size_t I = 0; I != Units.size(); ++I)
-    if (Units[I].K != Unit::None)
+    if (Units[I].K == Unit::Interface || Units[I].K == Unit::Partition)
       ByModule[Units[I].Base].push_back(I);
   auto VariantOf = [](bool NV, bool NM) -> size_t {
-    for (size_t V = 0; V != 4; ++V)
+    for (size_t V = 0; V != 3; ++V)
       if (Variants[V].NV == NV && Variants[V].NM == NM)
         return V;
     return 0;
   };
-  std::vector<std::array<bool, 4>> Needed(Units.size(), {false, false, false,
-                                                         false});
+  std::vector<std::array<bool, 3>> Needed(Units.size(), {true, false, false});
   std::vector<std::pair<size_t, size_t>> Todo;
-  std::set<std::tuple<std::string, bool, bool>> Marked;
-  auto Mark = [&](StringRef Base, bool NV, bool NM) {
-    if (!Marked.insert({Base.str(), NV, NM}).second)
-      return;
-    auto It = ByModule.find(Base);
-    if (It == ByModule.end())
-      return; // external: listed, not followed
-    for (size_t U : It->second)
-      if (Units[U].has(NV ? NativeVersion : TargetVersion))
-        Todo.push_back({U, VariantOf(NV, NM)});
-  };
   for (size_t I = 0; I != Units.size(); ++I) {
-    Todo.push_back({I, 0});
     if (Units[I].has(NativeVersion))
       Todo.push_back({I, 1});
+    if (HasCopy[TargetOf[I]])
+      Todo.push_back({I, 2});
   }
-  while (!Todo.empty()) {
-    auto [U, V] = Todo.back();
-    Todo.pop_back();
-    if (Needed[U][V])
-      continue;
-    Needed[U][V] = true;
-    const Variant &Var = Variants[V];
-    const Unit &Un = Units[U];
-    if (Un.K == Unit::Implementation)
-      Mark(Un.Base, Var.NV, Var.NM);
-    for (const Import &Imp : Un.V[Var.NV ? NativeVersion : TargetVersion].Imports) {
-      if (gcpp::isStdModule(Imp.Name))
+  // Imported modules for the native machine: name -> index, in the order of
+  // first requirement.
+  std::vector<PlannedImport> Imports;
+  llvm::StringMap<size_t> ImportIndex;
+  std::vector<std::pair<size_t, size_t>> ImportFrom; // requiring unit, variant
+  bool OK = true;
+  // Resolves a required name of a native-machine compile of unit \p U, or of
+  // an imported module that compile requires, in target \p T.
+  std::function<void(StringRef, size_t, size_t, size_t)> Require =
+      [&](StringRef Name, size_t U, size_t V, size_t T) {
+        StringRef Base = Name.split(':').first;
+        bool Partition = Name.contains(':');
+        if (!gcpp::isStdModule(Name)) {
+          auto It = ByModule.find(Base);
+          if (It != ByModule.end()) {
+            bool IV = Partition && Units[U].Base == Base && Variants[V].NV;
+            for (size_t W : It->second)
+              if (Units[W].has(IV ? NativeVersion : TargetVersion))
+                Todo.push_back({W, VariantOf(IV, true)});
+            // Implementation units go with their module's version.
+            for (size_t W = 0; W != Units.size(); ++W)
+              if (Units[W].K == Unit::Implementation && Units[W].Base == Base &&
+                  Units[W].has(IV ? NativeVersion : TargetVersion))
+                Todo.push_back({W, VariantOf(IV, true)});
+            return;
+          }
+        }
+        if (ImportIndex.count(Name))
+          return;
+        for (const auto &[IName, Source] : Targets[T].Imported)
+          if (IName == Name) {
+            ImportIndex[Name] = Imports.size();
+            PlannedImport P;
+            P.Name = Name.str();
+            P.Source = Source;
+            P.Output = In("imported/" + Name.str() + "@for-native.pcm");
+            Imports.push_back(std::move(P));
+            ImportFrom.push_back({U, V});
+            return;
+          }
+        Errs << "'" << Name << "', required by the "
+             << (V == 1 ? "native-version" : "native-machine")
+             << " compile of " << Units[U].Source
+             << ", is provided by no unit and is not an imported module of "
+                "target '"
+             << Targets[T].Name << "'\n";
+        OK = false;
+      };
+  auto Drain = [&] {
+    while (!Todo.empty()) {
+      auto [U, V] = Todo.back();
+      Todo.pop_back();
+      if (Needed[U][V])
         continue;
-      StringRef Base = StringRef(Imp.Name).split(':').first;
-      bool IV = StringRef(Imp.Name).contains(':') && Base == Un.Base
-                    ? Var.NV
-                    : Imp.Native;
-      Mark(Base, IV, Var.NM);
+      Needed[U][V] = true;
+      const Unit &Un = Units[U];
+      for (const Import &Imp :
+           Un.V[Variants[V].NV ? NativeVersion : TargetVersion].Imports)
+        Require(Imp.Name, U, V, TargetOf[U]);
     }
+  };
+  Drain();
+  if (!OK)
+    return false;
+  // The imported modules' scans: their own requires are followed the same
+  // way (and may need more compiles).
+  auto BaseOf = [&](size_t U) {
+    size_t T = TargetOf[U];
+    std::string Object;
+    std::vector<std::string> B{Cmds[U].CommandLine.front(), "-fnative-machine"};
+    for (std::string &A : keptArgs(Cmds[U], LoadDir, true, Object))
+      B.push_back(std::move(A));
+    for (const std::string &A : Targets[T].NativeCompileOptions)
+      B.push_back(A);
+    return B;
+  };
+  std::vector<std::vector<std::string>> ImportBase;
+  for (size_t K = 0; K != Imports.size(); ++K) {
+    size_t U = ImportFrom[K].first;
+    ImportBase.push_back(BaseOf(U));
+    CompileCommand SC;
+    SC.Directory = Cmds[U].Directory;
+    SC.Filename = Imports[K].Source;
+    SC.CommandLine = ImportBase.back();
+    SC.CommandLine.push_back("-c");
+    SC.CommandLine.push_back(Imports[K].Source);
+    SC.CommandLine.push_back("-o");
+    SC.CommandLine.push_back(Imports[K].Output + ".o");
+    Unit IU;
+    if (!S.scan(ForScan(SC), SC.Directory, IU))
+      return false;
+    llvm::StringSet<> Seen;
+    for (const Import &Imp : IU.V[TargetVersion].Imports) {
+      std::string N = requiredName(Imp.Name, IU.Module, false, true);
+      if (Seen.insert(N).second)
+        Imports[K].Requires.push_back(N);
+      Require(Imp.Name, U, 2, TargetOf[U]);
+    }
+    Drain();
+    if (!OK)
+      return false;
   }
 
+  // Module outputs of the needed compiles; the commands need them all.
   std::vector<PlannedCompile> Plan;
+  llvm::StringMap<std::string> ModuleFileOf;
   for (size_t I = 0; I != Cmds.size(); ++I) {
     const Unit &Un = Units[I];
     bool Interface = Un.K == Unit::Interface || Un.K == Unit::Partition;
-    for (size_t V = 0; V != 4; ++V) {
-      const Variant &Var = Variants[V];
+    for (size_t V = 0; V != 3; ++V) {
       PlannedCompile P;
       P.File = gcpp::planFile(Cmds[I].Filename, Cmds[I].Directory);
-      P.V = &Var;
+      P.V = &Variants[V];
       P.Needed = Needed[I][V];
-      if (Interface && P.Needed)
-        P.Provides = Un.Module + gcpp::nameSuffix(Var.NV, Var.NM).str();
-      if (P.Needed) {
-        llvm::StringSet<> Seen;
-        auto Add = [&](std::string N) {
-          if (Seen.insert(N).second)
-            P.Requires.push_back(std::move(N));
-        };
-        if (Un.K == Unit::Implementation)
-          Add(Un.Base + gcpp::nameSuffix(Var.NV, Var.NM).str());
-        for (const Import &Imp :
-             Un.V[Var.NV ? NativeVersion : TargetVersion].Imports)
-          Add(requiredName(Imp.Name, Imp.Native, Un.Module, Var.NV, Var.NM));
+      if (P.Needed && Interface)
+        P.Provides = Un.Module + gcpp::nameSuffix(P.V->NV, P.V->NM).str();
+      std::string Object;
+      keptArgs(Cmds[I], LoadDir, false, Object);
+      StringRef Ext = llvm::sys::path::extension(Object);
+      std::string Stem = StringRef(Object).drop_back(Ext.size()).str();
+      if (V != 0 && P.Needed) {
+        P.A.Outputs.push_back(Stem + "." + P.V->Suffix.str() + Ext.str());
+        if (Interface) {
+          P.A.Outputs.push_back(Stem + "." + P.V->Suffix.str() + ".pcm");
+          ModuleFileOf[*P.Provides] = P.A.Outputs.back();
+        }
       }
-      P.Command = variantCommand(Cmds[I], Var, Interface);
       Plan.push_back(std::move(P));
     }
   }
 
-  // plan.json and one file per compile, each written only when it changed.
-  std::string Text = "{\n  \"version\": 1,\n  \"compiles\": [\n";
-  for (size_t I = 0; I != Plan.size(); ++I)
-    Text += compileJSON(Plan[I], 4) + (I + 1 != Plan.size() ? ",\n" : "\n");
-  Text += "  ]\n}\n";
-  bool OK = true;
-  for (const PlannedCompile &P : Plan) {
-    SmallString<256> Entry(PlanDir);
-    llvm::sys::path::append(Entry,
-                            gcpp::planKey(P.File, P.V->NV, P.V->NM) + ".json");
-    OK &= writeIfChanged(Entry, compileJSON(P, 0) + "\n", Errs);
-  }
-  OK &= writeIfChanged(OutputPath, Text, Errs);
+  // Requires, and the imported modules' own requires (scanned like units).
+  for (size_t I = 0; I != Cmds.size(); ++I)
+    for (size_t V = 0; V != 3; ++V) {
+      PlannedCompile &P = Plan[3 * I + V];
+      if (!P.Needed)
+        continue;
+      const Unit &Un = Units[I];
+      llvm::StringSet<> Seen;
+      auto Add = [&](std::string N) {
+        if (Seen.insert(N).second)
+          P.Requires.push_back(std::move(N));
+      };
+      if (Un.K == Unit::Implementation)
+        Add(Un.Base + gcpp::nameSuffix(P.V->NV, P.V->NM).str());
+      for (const Import &Imp : Un.V[P.V->NV ? NativeVersion : TargetVersion].Imports)
+        Add(requiredName(Imp.Name, Un.Module, P.V->NV, P.V->NM));
+    }
 
-  if (!DepFile.empty()) {
-    std::set<std::string> Deps = S.deps();
-    Deps.insert(gcpp::planFile(DatabasePath, "."));
-    std::string D = makeEscape(OutputPath) + ":";
-    for (const std::string &F : Deps)
-      D += " \\\n  " + makeEscape(F);
-    OK &= writeIfChanged(DepFile, D + "\n", Errs);
+  // The load arguments of each target, and its native library.
+  std::vector<std::string> LibFile(Targets.size()), LibLinkInput(Targets.size()),
+      CopyFile(Targets.size());
+  std::vector<std::vector<std::string>> LibObjects(Targets.size()),
+      CopyObjects(Targets.size()), LibModules(Targets.size());
+  for (size_t I = 0; I != Cmds.size(); ++I) {
+    size_t T = TargetOf[I];
+    for (size_t V = 1; V != 3; ++V) {
+      const PlannedCompile &P = Plan[3 * I + V];
+      if (!P.Needed)
+        continue;
+      if (V == 2 && HasCopy[T])
+        CopyObjects[T].push_back(P.A.Outputs.front());
+      else
+        LibObjects[T].push_back(P.A.Outputs.front());
+      if (V == 1 && P.A.Outputs.size() > 1)
+        LibModules[T].push_back(P.A.Outputs[1]);
+    }
   }
+  for (size_t T = 0; T != Targets.size(); ++T) {
+    const std::string &N = Targets[T].Name;
+    if (!LibObjects[T].empty()) {
+      LibFile[T] = Windows ? In("native/" + N + ".native.dll")
+                           : In("native/lib" + N + ".native" +
+                                (NativeTriple.isOSDarwin() ? ".dylib" : ".so"));
+      LibLinkInput[T] = Windows ? In("native/" + N + ".native.lib") : LibFile[T];
+    }
+    if (HasCopy[T]) {
+      bool Static = Targets[T].Kind != "shared";
+      bool MSVC = NativeTriple.isWindowsMSVCEnvironment();
+      CopyFile[T] =
+          Static ? (MSVC ? In("native/" + N + ".native.lib")
+                         : In("native/lib" + N + ".native.a"))
+                 : (Windows ? In("native/" + N + ".native.dll")
+                            : In("native/lib" + N + ".native" +
+                                 (NativeTriple.isOSDarwin() ? ".dylib" : ".so")));
+    }
+  }
+  auto LoadOf = [&](size_t T) {
+    std::vector<std::string> L;
+    std::vector<size_t> Queue{T};
+    std::set<size_t> Seen{T};
+    for (size_t Q = 0; Q != Queue.size(); ++Q) {
+      size_t X = Queue[Q];
+      if (!LibFile[X].empty())
+        L.push_back("-fnative-macro-lib=" + LibFile[X]);
+      for (const std::string &Ln : Targets[X].Links)
+        if (Seen.insert(TargetIndex[Ln]).second)
+          Queue.push_back(TargetIndex[Ln]);
+    }
+    if (L.empty())
+      return L;
+    L.push_back("-fnative-module-dir=" + In("native-modules"));
+    if (Windows)
+      L.push_back("-fnative-library-dir=" + In("native"));
+    return L;
+  };
+  // The native libraries (and their module files) that the native-machine
+  // compiles of target T load: those of its links (Order, rule 4).
+  auto NativeLoads = [&](size_t T, std::vector<std::string> &Libs,
+                         std::vector<std::string> &Modules) {
+    std::vector<size_t> Queue;
+    std::set<size_t> Seen{T};
+    for (const std::string &Ln : Targets[T].Links)
+      if (Seen.insert(TargetIndex[Ln]).second)
+        Queue.push_back(TargetIndex[Ln]);
+    for (size_t Q = 0; Q != Queue.size(); ++Q) {
+      size_t X = Queue[Q];
+      if (!LibFile[X].empty()) {
+        appendUnique(Libs, LibFile[X]);
+        for (const std::string &M : LibModules[X])
+          appendUnique(Modules, M);
+      }
+      for (const std::string &Ln : Targets[X].Links)
+        if (Seen.insert(TargetIndex[Ln]).second)
+          Queue.push_back(TargetIndex[Ln]);
+    }
+  };
+
+  // The commands of the needed native-machine compiles.
+  for (size_t I = 0; I != Cmds.size(); ++I) {
+    size_t T = TargetOf[I];
+    std::vector<std::string> Libs, Modules;
+    NativeLoads(T, Libs, Modules);
+    for (size_t V = 0; V != 3; ++V) {
+      PlannedCompile &P = Plan[3 * I + V];
+      if (V == 0) {
+        P.Command = Cmds[I].CommandLine;
+        continue;
+      }
+      if (!P.Needed)
+        continue;
+      std::string Object;
+      std::vector<std::string> C{Cmds[I].CommandLine.front()};
+      if (P.V->NV)
+        C.push_back("-fmodule-version=native");
+      C.push_back("-fnative-machine");
+      if (P.A.Outputs.size() > 1 &&
+          !llvm::is_contained({".cppm", ".ccm", ".cxxm", ".c++m", ".ixx"},
+                              llvm::sys::path::extension(P.File))) {
+        // CMake says this in the module map, which the plan drops.
+        C.push_back("-x");
+        C.push_back("c++-module");
+      }
+      for (std::string &A : keptArgs(Cmds[I], LoadDir, false, Object))
+        C.push_back(std::move(A));
+      for (const std::string &A : Targets[T].NativeCompileOptions)
+        C.push_back(A);
+      C.push_back("-o");
+      C.push_back(P.A.Outputs[0]);
+      if (P.A.Outputs.size() > 1) {
+        C.push_back("-fmodule-output=" + P.A.Outputs[1]);
+        if (P.V->NV)
+          C.push_back("-fnative-module-dir=" + In("native-modules"));
+      }
+      P.A.Inputs.push_back(P.File);
+      for (const std::string &R : P.Requires) {
+        std::string MF = ModuleFileOf.lookup(R);
+        if (MF.empty())
+          if (auto It = ImportIndex.find(R); It != ImportIndex.end())
+            MF = Imports[It->second].Output;
+        if (MF.empty())
+          continue;
+        C.push_back("-fmodule-file=" + R + "=" + MF);
+        P.A.Inputs.push_back(MF);
+      }
+      for (const std::string &L : Libs) {
+        C.push_back("-fnative-macro-lib=" + L);
+        P.A.Inputs.push_back(L);
+      }
+      for (const std::string &M : Modules)
+        C.push_back("-fnative-module-file=" + M);
+      if (Windows && !Libs.empty())
+        C.push_back("-fnative-library-dir=" + In("native"));
+      P.A.Depfile = P.A.Outputs[0] + ".d";
+      C.push_back("-MD");
+      C.push_back("-MF");
+      C.push_back(P.A.Depfile);
+      P.A.Command = std::move(C);
+    }
+  }
+
+  // The imported modules' compiles: the command of the first compile that
+  // requires each, for its source.
+  for (size_t K = 0; K != Imports.size(); ++K) {
+    PlannedImport &M = Imports[K];
+    std::vector<std::string> C = ImportBase[K];
+    C.push_back("--precompile");
+    C.push_back(M.Source);
+    C.push_back("-o");
+    C.push_back(M.Output);
+    M.A.Inputs.push_back(M.Source);
+    for (const std::string &R : M.Requires) {
+      std::string MF = ModuleFileOf.lookup(R);
+      if (MF.empty())
+        if (auto It = ImportIndex.find(R); It != ImportIndex.end())
+          MF = Imports[It->second].Output;
+      if (MF.empty())
+        continue;
+      C.push_back("-fmodule-file=" + R + "=" + MF);
+      M.A.Inputs.push_back(MF);
+    }
+    M.A.Depfile = M.Output + ".d";
+    C.push_back("-MD");
+    C.push_back("-MF");
+    C.push_back(M.A.Depfile);
+    M.A.Command = std::move(C);
+    M.A.Outputs.push_back(M.Output);
+  }
+
+  // The links: per target, its native copy, then its native library.
+  std::vector<PlannedLink> Links;
+  // Run paths: <dir>/native, and the directories of the other shared
+  // libraries linked, so the loader finds them when the compiler loads the
+  // library (4.4: the build system passes their locations).
+  auto Rpath = [&](std::vector<std::string> &C,
+                   const std::vector<std::string> &Items) {
+    if (Windows)
+      return;
+    std::vector<std::string> Dirs{In("native")};
+    for (const std::string &I : Items) {
+      StringRef F(I);
+      if (F.starts_with("-") ||
+          !(F.ends_with(".so") || F.contains(".so.") || F.ends_with(".dylib")))
+        continue;
+      StringRef Dir = llvm::sys::path::parent_path(F);
+      if (!Dir.empty())
+        appendUnique(Dirs, Dir.str());
+    }
+    for (const std::string &Dir : Dirs)
+      C.push_back("-Wl,-rpath," + Dir);
+  };
+  std::function<void(size_t, std::vector<std::string> &, std::set<size_t> &)>
+      CopyItems = [&](size_t T, std::vector<std::string> &Out,
+                      std::set<size_t> &Seen) {
+        if (!Seen.insert(T).second)
+          return;
+        if (!CopyFile[T].empty())
+          Out.push_back(CopyFile[T]);
+        if (Targets[T].Kind == "shared")
+          return;
+        for (const std::string &Ln : Targets[T].Links)
+          CopyItems(TargetIndex[Ln], Out, Seen);
+        for (const std::string &L : Targets[T].Link)
+          Out.push_back(L);
+      };
+  std::function<void(size_t, std::vector<std::string> &, std::set<size_t> &)>
+      LibsOfLinks = [&](size_t T, std::vector<std::string> &Out,
+                        std::set<size_t> &Seen) {
+        for (const std::string &Ln : Targets[T].Links) {
+          size_t X = TargetIndex[Ln];
+          if (!Seen.insert(X).second)
+            continue;
+          if (!LibLinkInput[X].empty())
+            appendUnique(Out, LibLinkInput[X]);
+          else
+            LibsOfLinks(X, Out, Seen);
+        }
+      };
+  auto FilesOf = [](const std::vector<std::string> &Items,
+                    std::vector<std::string> &Inputs) {
+    for (const std::string &I : Items)
+      if (!StringRef(I).starts_with("-"))
+        appendUnique(Inputs, I);
+  };
+  for (size_t T = 0; T != Targets.size(); ++T) {
+    const TargetDesc &D = Targets[T];
+    const CompileCommand *First = nullptr;
+    for (size_t I = 0; I != Cmds.size() && !First; ++I)
+      if (TargetOf[I] == T)
+        First = &Cmds[I];
+    if (!First)
+      continue;
+    std::vector<std::string> Head{First->CommandLine.front()};
+    for (std::string &A : targetFlags(*First))
+      Head.push_back(std::move(A));
+    Head.push_back("-fnative-machine");
+    if (HasCopy[T]) {
+      PlannedLink L;
+      L.Target = D.Name;
+      bool Static = D.Kind != "shared";
+      L.Kind = Static ? "copy-static" : "copy-shared";
+      std::vector<std::string> C = Head;
+      C.push_back(Static ? "--emit-static-lib" : "-shared");
+      for (const std::string &O : CopyObjects[T]) {
+        C.push_back(O);
+        L.A.Inputs.push_back(O);
+      }
+      if (!Static) {
+        std::vector<std::string> Items;
+        std::set<size_t> Seen{T};
+        for (const std::string &Ln : D.Links)
+          CopyItems(TargetIndex[Ln], Items, Seen);
+        for (const std::string &I : D.Link)
+          Items.push_back(I);
+        FilesOf(Items, L.A.Inputs);
+        C.insert(C.end(), Items.begin(), Items.end());
+        Rpath(C, Items);
+      }
+      C.push_back("-o");
+      C.push_back(CopyFile[T]);
+      L.A.Outputs.push_back(CopyFile[T]);
+      L.A.Command = std::move(C);
+      Links.push_back(std::move(L));
+    }
+    if (!LibFile[T].empty()) {
+      PlannedLink L;
+      L.Target = D.Name;
+      L.Kind = "native";
+      std::vector<std::string> C = Head;
+      C.push_back("-shared");
+      for (const std::string &O : LibObjects[T]) {
+        C.push_back(O);
+        L.A.Inputs.push_back(O);
+      }
+      std::vector<std::string> Items;
+      if (HasCopy[T]) {
+        std::set<size_t> Seen;
+        CopyItems(T, Items, Seen);
+      }
+      for (const TargetDesc::Item &I : D.NativeLink) {
+        if (I.Target.empty()) {
+          Items.push_back(I.Str);
+          continue;
+        }
+        size_t R = TargetIndex[I.Target];
+        if (Cross) {
+          std::set<size_t> Seen;
+          CopyItems(R, Items, Seen);
+        } else if (Targets[R].File) {
+          Items.push_back(*Targets[R].File);
+        } else {
+          Errs << "target '" << D.Name << "': native-link target '" << I.Target
+               << "' has no file to link\n";
+          return false;
+        }
+      }
+      std::set<size_t> Seen{T};
+      LibsOfLinks(T, Items, Seen);
+      FilesOf(Items, L.A.Inputs);
+      C.insert(C.end(), Items.begin(), Items.end());
+      for (const std::string &O : D.NativeLinkOptions)
+        C.push_back(O);
+      Rpath(C, Items);
+      if (Windows) {
+        // A DLL exports only what it declares: the native library exports
+        // every definition, so the compiler's generated entries reach its
+        // functions (4.4). The MSVC link writes the import library next to
+        // the DLL (<name>.native.lib); the mingw one is asked to.
+        C.push_back("-Wl,-export-all-symbols");
+        if (!NativeTriple.isWindowsMSVCEnvironment())
+          C.push_back("-Wl,--out-implib," + LibLinkInput[T]);
+      }
+      C.push_back("-o");
+      C.push_back(LibFile[T]);
+      L.A.Outputs.push_back(LibFile[T]);
+      if (LibLinkInput[T] != LibFile[T])
+        L.A.Outputs.push_back(LibLinkInput[T]);
+      L.A.Command = std::move(C);
+      Links.push_back(std::move(L));
+    }
+  }
+
+  // plan.json.
+  PlanWriter W;
+  W.open('{');
+  W.key("version");
+  W.raw("1");
+  W.field("dir", Dir);
+  W.key("cross");
+  W.raw(Cross ? "true" : "false");
+  W.field("runtime-path", RuntimePath);
+  W.key("compiles");
+  W.open('[');
+  for (const PlannedCompile &P : Plan) {
+    W.item();
+    W.open('{');
+    W.field("file", P.File);
+    W.field("module-version", P.V->NV ? "native" : "target");
+    W.field("machine", P.V->NM ? "native" : "program");
+    W.key("needed");
+    W.raw(P.Needed ? "true" : "false");
+    if (P.Needed) {
+      if (P.Provides)
+        W.field("provides", *P.Provides);
+      W.field("requires", P.Requires);
+      if (P.V->NM)
+        W.action(P.A);
+      else
+        W.field("command", P.Command);
+    }
+    W.close('}');
+  }
+  W.close(']');
+  W.key("imported");
+  W.open('[');
+  for (const PlannedImport &M : Imports) {
+    W.item();
+    W.open('{');
+    W.field("name", M.Name);
+    W.field("source", M.Source);
+    W.field("requires", M.Requires);
+    W.action(M.A);
+    W.close('}');
+  }
+  W.close(']');
+  W.key("links");
+  W.open('[');
+  for (const PlannedLink &L : Links) {
+    W.item();
+    W.open('{');
+    W.field("target", L.Target);
+    W.field("kind", L.Kind);
+    W.action(L.A);
+    W.close('}');
+  }
+  W.close(']');
+  W.key("targets");
+  W.open('[');
+  for (size_t T = 0; T != Targets.size(); ++T) {
+    W.item();
+    W.open('{');
+    W.field("name", Targets[T].Name);
+    W.field("load", LoadOf(T));
+    W.close('}');
+  }
+  W.close(']');
+  W.close('}');
+  W.Text += "\n";
+  // Empty arrays of objects as [].
+  for (StringRef K : {"imported", "links", "targets", "compiles"}) {
+    std::string From = "\"" + K.str() + "\": [\n\n  ]";
+    std::string To = "\"" + K.str() + "\": []";
+    size_t Pos = W.Text.find(From);
+    if (Pos != std::string::npos)
+      W.Text.replace(Pos, From.size(), To);
+  }
+  OK &= writeIfChanged(In("plan.json"), W.Text, Errs);
+
+  // plan.d.
+  std::set<std::string> Deps = S.deps();
+  Deps.insert(gcpp::planFile(DatabasePath, CWD));
+  Deps.insert(gcpp::planFile(TargetsPath, CWD));
+  std::string D = makeEscape(In("plan.json")) + ":";
+  for (const std::string &F : Deps)
+    D += " \\\n  " + makeEscape(F);
+  OK &= writeIfChanged(In("plan.d"), D + "\n", Errs);
 
   // No stale native module files: only those of needed compiles stay.
-  if (!NativeModuleDir.empty()) {
-    llvm::StringSet<> Keep;
-    for (const PlannedCompile &P : Plan)
-      if (P.Needed && P.V->NV && P.V->NM && P.Provides)
-        Keep.insert(gcpp::nativeModuleFileName(*P.Provides));
-    std::error_code EC;
-    for (llvm::sys::fs::directory_iterator It(NativeModuleDir, EC), End;
-         !EC && It != End; It.increment(EC)) {
-      StringRef Name = llvm::sys::path::filename(It->path());
-      if (Name.ends_with(".pcm") && !Keep.contains(Name))
-        llvm::sys::fs::remove(It->path());
-    }
+  llvm::StringSet<> Keep;
+  for (const PlannedCompile &P : Plan)
+    if (P.Needed && P.V->NV && P.V->NM && P.Provides)
+      Keep.insert(gcpp::nativeModuleFileName(*P.Provides));
+  std::error_code EC;
+  for (llvm::sys::fs::directory_iterator It(In("native-modules"), EC), End;
+       !EC && It != End; It.increment(EC)) {
+    StringRef Name = llvm::sys::path::filename(It->path());
+    if (Name.ends_with(".pcm") && !Keep.contains(Name))
+      llvm::sys::fs::remove(It->path());
   }
   return OK;
 }

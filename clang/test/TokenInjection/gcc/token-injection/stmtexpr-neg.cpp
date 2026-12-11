@@ -1,11 +1,12 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/stmtexpr-neg.C by dg2lit.py
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify %s
-// Block expressions under -ftoken-injection: the value is a prvalue (not assignable, no address); a jump into a block expression is ill-formed; outside a function body a block expression is still an error
+// Block expressions under -ftoken-injection: the value is a prvalue (not assignable, no address); a jump into a block expression is ill-formed
 // clang: Clang's wording; -Wno-switch-unreachable dropped (no such Clang
 // warning). A jump into a block expression is reported at the jump, with a
 // note at the target.
 
-int i = ({ 1; });		// expected-error {{statement expression not allowed at file scope}}
+// clang: spec 16a allows a block expression at namespace scope.
+int i = ({ 1; });
 
 void
 f (int k)

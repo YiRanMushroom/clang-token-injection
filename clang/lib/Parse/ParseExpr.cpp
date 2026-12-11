@@ -26,6 +26,7 @@
 #include "clang/AST/LocInfoType.h"
 #include "clang/Basic/PrettyStackTrace.h"
 #include "clang/Lex/LiteralSupport.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
 #include "clang/Parse/TokenInjectionParser.h"
@@ -85,6 +86,10 @@ ExprResult Parser::ParseAssignmentExpression(
 
   if (Tok.is(tok::kw_throw))
     return ParseThrowExpression();
+  // Spec 16a: return, break and continue are void expressions, like throw.
+  if (getLangOpts().TokenInjection &&
+      Tok.isOneOf(tok::kw_return, tok::kw_break, tok::kw_continue))
+    return ParseJumpExpression();
   if (Tok.is(tok::kw_co_yield))
     return ParseCoyieldExpression();
 
@@ -807,6 +812,14 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
   // by postfix exprs should set AllowSuffix to false.
   switch (SavedKind) {
   case tok::l_paren: {
+    // Spec 16a: a block expression outside a function is put in a function
+    // called at once (its variables need one).
+    if (getLangOpts().TokenInjection && NextToken().is(tok::l_brace) &&
+        !getCurScope()->getFnParent() && !getCurScope()->getBlockParent() &&
+        wrapBlockExpression())
+      return ParseCastExpression(ParseKind, isAddressOfOperand, NotCastExpr,
+                                 CorrectionBehavior, isVectorLiteral,
+                                 NotPrimaryExpression);
     // If this expression is limited to being a unary-expression, the paren can
     // not start a cast expression.
     ParenParseOption ParenExprType;
@@ -2917,7 +2930,54 @@ Parser::ParseParenExpression(ParenParseOption &ExprType, bool StopIfCastExpr,
       Actions.ActOnStartStmtExpr();
 
       bool HasResult = true;
+      // Spec 16a: the tails read in the block, and its value.
+      bool BlockValues = getLangOpts().TokenInjection;
+      size_t TailsBegin = BlockExprTails.size();
+      // The function of a namespace-scope wrapper, while its block is read
+      // (scopes are reused afterwards).
+      Scope *WrapperFn = nullptr;
+      unsigned ReturnErrors = BlockExprReturnErrors;
+      if (BlockValues) {
+        if (PendingBlockExprWrapper) {
+          WrapperFn = getCurScope()->getFnParent();
+          if (WrapperFn)
+            BlockExprWrapperScopes.insert(WrapperFn);
+          PendingBlockExprWrapper = false;
+        }
+        BlockExprScopes.push_back(getCurScope());
+      }
       StmtResult Stmt(ParseCompoundStatement(true, &HasResult));
+      if (BlockValues) {
+        BlockExprScopes.pop_back();
+        if (WrapperFn)
+          BlockExprWrapperScopes.erase(WrapperFn);
+        if (BlockExprReturnErrors != ReturnErrors)
+          Stmt = StmtError();
+        llvm::SmallPtrSet<::clang::Stmt *, 8> Tails(
+            BlockExprTails.begin() + TailsBegin,
+                                          BlockExprTails.end());
+        if (Stmt.isUsable() && isa<CompoundStmt>(Stmt.get()))
+          Stmt = Actions.TokenInjection().BuildBlockExprValue(
+              getCurScope(), cast<CompoundStmt>(Stmt.get()), Tails, HasResult);
+        // Tails that give no value: ';' is missing.
+        if (!Stmt.isInvalid())
+          for (size_t I = TailsBegin; I != BlockExprTails.size(); ++I) {
+            ::clang::Stmt *T = BlockExprTails[I];
+            if (!Tails.count(T))
+              continue;
+            SourceLocation End = PP.getLocForEndOfToken(T->getEndLoc());
+            if (isa<Expr>(T))
+              Diag(End, diag::err_expected_semi_after_expr)
+                  << FixItHint::CreateInsertion(End, ";");
+            else
+              Diag(End, diag::err_expected_semi_after_stmt)
+                  << (isa<ReturnStmt>(T)  ? "return"
+                      : isa<BreakStmt>(T) ? "break"
+                                          : "continue")
+                  << FixItHint::CreateInsertion(End, ";");
+          }
+        BlockExprTails.resize(TailsBegin);
+      }
       ExprType = ParenParseOption::CompoundStmt;
 
       // If the substmt parsed correctly, build the AST node.
@@ -2926,6 +2986,10 @@ Parser::ParseParenExpression(ParenParseOption &ExprType, bool StopIfCastExpr,
                                        Tok.getLocation(), HasResult);
       } else {
         Actions.ActOnStmtExprError();
+        // A namespace-scope wrapper returns it: an expression with errors,
+        // so that its type is not deduced as void (spec 16a).
+        if (WrapperFn)
+          Result = Actions.CreateRecoveryExpr(OpenLoc, Tok.getLocation(), {});
       }
     }
   } else if (ExprType >= ParenParseOption::CompoundLiteral && BridgeCast) {

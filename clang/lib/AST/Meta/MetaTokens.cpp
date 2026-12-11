@@ -782,6 +782,11 @@ static bool evaluateQueueResumeAt(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
     Ctx.failHard(diag::note_ti_input) << 6;
     return false;
   }
+  // The compiler resumes reading at the place: it is readable (not past the
+  // end of a default member initializer's input, where the class's parse has
+  // read on).
+  if (!End && !readInput(Ctx, TIS, Session, P->getInputOffset(), Tok, End))
+    return false;
   if (Session)
     TIS->queueResumeAt(Source, Session, P->getInputOffset(),
                        Ctx.getMetafunctionCallRange());

@@ -12,6 +12,7 @@
 
 #include "clang/AST/Expr.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/BlockExprValue.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclObjC.h"
 #include "clang/AST/DeclTemplate.h"
@@ -686,8 +687,14 @@ static Cl::Kinds ClassifyConditional(ASTContext &Ctx, const Expr *True,
     // The second or the third operand (but not both) is a (possibly
     // parenthesized) throw-expression; the result is of the [...] value
     // category of the other.
-    bool TrueIsThrow = isa<CXXThrowExpr>(True->IgnoreParenImpCasts());
-    bool FalseIsThrow = isa<CXXThrowExpr>(False->IgnoreParenImpCasts());
+    // -ftoken-injection (spec 16a): return, break and continue count like
+    // throw.
+    bool TrueIsThrow = Ctx.getLangOpts().TokenInjection
+                           ? isJumpOperand(True)
+                           : isa<CXXThrowExpr>(True->IgnoreParenImpCasts());
+    bool FalseIsThrow = Ctx.getLangOpts().TokenInjection
+                            ? isJumpOperand(False)
+                            : isa<CXXThrowExpr>(False->IgnoreParenImpCasts());
     if (const Expr *NonThrow = TrueIsThrow ? (FalseIsThrow ? nullptr : False)
                                            : (FalseIsThrow ? True : nullptr))
       return ClassifyInternal(Ctx, NonThrow);

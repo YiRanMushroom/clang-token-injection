@@ -669,16 +669,6 @@ void Preprocessor::EnterMainSourceFile() {
       if (FirstPPTok)
         FirstPPTokenLoc = FirstPPTok->getLocation();
     }
-    // A unit the plan does not need is empty (recon/spec/behavior.md 4.6): a
-    // module unit stops after its first module directive (PPDirectives.cpp),
-    // any other unit here.
-    if (PPOpts.GcppPlanEmpty && CurLexer) {
-      std::optional<StringRef> In =
-          getSourceManager().getBufferDataOrNone(MainFileID);
-      if (!In ||
-          scanInputForCXX20ModuleUnit(*In) == ModuleUnitKind::NotModuleUnit)
-        CurLexer->cutOffLexing();
-    }
   }
 
   // Preserve the historical placement in the predefines buffer for ordinary
@@ -1491,13 +1481,13 @@ std::string Preprocessor::getModuleFileOfVersion(StringRef Name, bool Native,
     return File;
   }
   const HeaderSearchOptions &Opts = getHeaderSearchInfo().getHeaderSearchOpts();
-  const decltype(Opts.PrebuiltModuleFiles) *Lists[] = {
-      Native ? &Opts.NativeImportFiles : &Opts.TargetImportFiles,
-      Native ? nullptr : &Opts.PrebuiltModuleFiles};
-  for (const auto *Files : Lists)
-    if (Files)
-      if (auto It = Files->find(Name); It != Files->end())
-        return It->second;
+  // Only the target version is another version (4.5: `native import` is only
+  // in native code).
+  if (Native)
+    return std::string();
+  for (const auto *Files : {&Opts.TargetImportFiles, &Opts.PrebuiltModuleFiles})
+    if (auto It = Files->find(Name); It != Files->end())
+      return It->second;
   return std::string();
 }
 

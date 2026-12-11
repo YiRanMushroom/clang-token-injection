@@ -199,6 +199,11 @@ public:
   /// First 'return' statement in the current function.
   SourceLocation FirstReturnLoc;
 
+  /// -ftoken-injection (spec 16c): 'return;' in a function whose return
+  /// type is still to be deduced. It returns T::operator return_void() if
+  /// the deduced T has that operator; else it deduces void as usual.
+  SmallVector<ReturnStmt *, 1> VoidReturnsToDeduce;
+
   /// First C++ 'try' or ObjC @try statement in the current function.
   SourceLocation FirstCXXOrObjCTryLoc;
   enum { TryLocIsCXX, TryLocIsObjC, Unknown } FirstTryType = Unknown;

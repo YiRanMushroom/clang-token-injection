@@ -281,6 +281,7 @@ void Parser::ParseCXXNonStaticMemberInitializer(Decl *VarD) {
     TokenInjection->onTokensOf(TokenRecorder::Part::DefaultMemberInitializer,
                                VarD, FirstLoc);
 
+  MI->After = Tok;
   // Store an artificial EOF token to ensure that we don't run off the end of
   // the initializer when we come to parse it.
   Token Eof = Token::createEof(Tok.getLocation(), VarD);
@@ -719,8 +720,12 @@ void Parser::ParseLexedMemberInitializer(LateParsedMemberInitializer &MI) {
   EnterExpressionEvaluationContext Eval(
       Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluatedIfUsed);
 
+  if (TokenInjection)
+    TokenInjection->pushLateInputEnd(MI.Field, MI.After);
   ExprResult Init = ParseCXXMemberInitializer(MI.Field, /*IsFunction=*/false,
                                               EqualLoc);
+  if (TokenInjection)
+    TokenInjection->popLateInputEnd();
 
   Actions.ActOnFinishCXXInClassMemberInitializer(MI.Field, EqualLoc, Init);
 

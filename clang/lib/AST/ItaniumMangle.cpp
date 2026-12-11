@@ -3293,6 +3293,9 @@ CXXNameMangler::mangleOperatorName(OverloadedOperatorKind OO, unsigned Arity) {
   // Proposal on cxx-abi-dev, 2015-10-21.
   //              ::= aw        # co_await
   case OO_Coawait: Out << "aw"; break;
+  // A vendor extended operator without operands (spec 16c).
+  //              ::= v0 11return_void
+  case OO_ReturnVoid: Out << "v011return_void"; break;
   // Proposed in cxx-abi github issue 43.
   //              ::= ss        # <=>
   case OO_Spaceship: Out << "ss"; break;

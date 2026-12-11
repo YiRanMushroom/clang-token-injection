@@ -28,6 +28,7 @@
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Overload.h"
 #include "clang/Sema/ScopeInfo.h"
+#include "clang/Sema/SemaTokenInjection.h"
 
 using namespace clang;
 using namespace sema;
@@ -1041,6 +1042,9 @@ StmtResult Sema::ActOnCoreturnStmt(Scope *S, SourceLocation Loc, Expr *E) {
   return BuildCoreturnStmt(Loc, E);
 }
 
+static QualType coreturnVoidValueType(Sema &S, CXXRecordDecl *Promise,
+                                      SourceLocation Loc, bool Silent);
+
 StmtResult Sema::BuildCoreturnStmt(SourceLocation Loc, Expr *E,
                                    bool IsImplicit) {
   auto *FSI = checkCoroutineContext(*this, Loc, "co_return", IsImplicit);
@@ -1068,6 +1072,19 @@ StmtResult Sema::BuildCoreturnStmt(SourceLocation Loc, Expr *E,
   }
 
   VarDecl *Promise = FSI->CoroutinePromise;
+  // Spec 16c: with no return_void, 'co_return;' is
+  // 'co_return V::operator return_void();', V the type of return_value's
+  // parameter.
+  if (!E && getLangOpts().TokenInjection && !Promise->getType()->isDependentType())
+    if (auto *RD = Promise->getType()->getAsCXXRecordDecl()) {
+      QualType V = coreturnVoidValueType(*this, RD, Loc, /*Silent=*/false);
+      if (!V.isNull()) {
+        ExprResult C = TokenInjection().buildReturnVoidCall(V, Loc);
+        if (C.isInvalid())
+          return StmtError();
+        E = C.get();
+      }
+    }
   ExprResult PC;
   if (E && (isa<InitListExpr>(E) || !E->getType()->isVoidType())) {
     getNamedReturnInfo(E, SimplerImplicitMoveMode::ForceOn);
@@ -1755,6 +1772,39 @@ bool CoroutineStmtBuilder::makeNewAndDeleteExpr() {
   return true;
 }
 
+/// Spec 16c: the type V (cv and references removed) of the parameter of the
+/// promise's return_value, a single non-template function, when the promise
+/// has no return_void and V has operator return_void; else null. Silent: also
+/// null if the call T::operator return_void() would be an error.
+static QualType coreturnVoidValueType(Sema &S, CXXRecordDecl *Promise,
+                                      SourceLocation Loc, bool Silent) {
+  ASTContext &Ctx = S.Context;
+  LookupResult RVoid(S, &Ctx.Idents.get("return_void"), Loc,
+                     Sema::LookupMemberName);
+  RVoid.suppressDiagnostics();
+  if (S.LookupQualifiedName(RVoid, Promise))
+    return QualType();
+  LookupResult RValue(S, &Ctx.Idents.get("return_value"), Loc,
+                      Sema::LookupMemberName);
+  RValue.suppressDiagnostics();
+  if (!S.LookupQualifiedName(RValue, Promise) || !RValue.isSingleResult())
+    return QualType();
+  auto *MD = dyn_cast<CXXMethodDecl>(RValue.getFoundDecl()->getUnderlyingDecl());
+  if (!MD || MD->getNumParams() != 1)
+    return QualType();
+  QualType V = MD->getParamDecl(0)->getType().getNonReferenceType()
+                   .getUnqualifiedType();
+  if (!S.TokenInjection().findReturnVoidOperator(V, Loc))
+    return QualType();
+  if (Silent) {
+    Sema::SFINAETrap Trap(S);
+    if (S.TokenInjection().buildReturnVoidCall(V, Loc).isInvalid() ||
+        Trap.hasErrorOccurred())
+      return QualType();
+  }
+  return V;
+}
+
 bool CoroutineStmtBuilder::makeOnFallthrough() {
   assert(!IsPromiseDependentType &&
          "cannot make statement while the promise type is dependent");
@@ -1771,6 +1821,17 @@ bool CoroutineStmtBuilder::makeOnFallthrough() {
       lookupMember(S, "return_void", PromiseRecordDecl, Loc, HasRVoid);
   LookupResult LRValue =
       lookupMember(S, "return_value", PromiseRecordDecl, Loc, HasRValue);
+
+  // Spec 16c: a promise may have both; flowing off the end is 'co_return;'.
+  // With return_value alone, 'co_return;' may still have a value (see
+  // BuildCoreturnStmt).
+  if (S.getLangOpts().TokenInjection &&
+      (HasRVoid || (HasRValue && !coreturnVoidValueType(S, PromiseRecordDecl,
+                                                         Loc, /*Silent=*/true)
+                                      .isNull()))) {
+    HasRVoid = true;
+    HasRValue = false;
+  }
 
   StmtResult Fallthrough;
   if (HasRVoid && HasRValue) {
