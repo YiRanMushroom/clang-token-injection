@@ -80,6 +80,11 @@ public:
   /// hold then.
   void release();
 
+  /// At the start of the translation unit: what the first native call will
+  /// need is built meanwhile (NativeBuildCache::prepare), with no
+  /// diagnostic.
+  void prepare();
+
   /// Native code was to be run (a call reached the libraries).
   bool usedNativeCode() const { return UsedNative; }
 
@@ -170,16 +175,21 @@ private:
   /// native code has where the call has \p T.
   std::string nativeSpelling(QualType T, SourceLocation Loc);
   bool loadLibraries(SourceLocation Loc);
+  /// \p Quiet: false without a diagnostic.
   bool nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
-                    std::string &Target,
-                    bool &DebugRuntime);
+                    std::string &Target, bool &DebugRuntime,
+                    bool Quiet = false);
   Entry getEntry(const std::string &Name, const std::string &Text,
                    std::function<bool(StringRef)> OnCompileError,
                    SourceLocation Loc);
   /// The settings every native build of this compilation shares: the cache,
   /// the target, the language options, the program's other options when
   /// built for its target, -Xnative arguments.
-  bool nativeSettings(SourceLocation Loc, NativeBuildCache::Settings &Set);
+  bool nativeSettings(SourceLocation Loc, NativeBuildCache::Settings &Set,
+                      bool Quiet = false);
+  /// Creates Cache with the settings of this compilation; \p Quiet: false
+  /// without a diagnostic.
+  bool makeCache(SourceLocation Loc, bool Quiet);
 
   /// \name std::meta::native (4.4)
   ///@{

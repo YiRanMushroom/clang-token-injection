@@ -116,6 +116,8 @@ public:
   /// At the end of the translation unit: the note that native calls were not
   /// run (-fnative-calls=none or isolated), if one was not.
   void diagnoseNativeCallsNotRun();
+  /// At the start of the translation unit: SemaNative::prepare.
+  void prepareNativeCode();
   /// At the very end of the translation unit: SemaNative::release.
   void releaseNativeCode();
   /// Native code was to be run in this translation unit.
