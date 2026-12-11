@@ -8,10 +8,13 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. --precompile %S/../../../lib/Headers/gtl/modules/gtl.cppm -o gtl.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. -fsyntax-only -Xclang -verify syntax.cpp
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. -fsyntax-only -Xclang -verify all.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. -fsyntax-only -Xclang -verify include-first.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. -fsyntax-only -Xclang -verify import-first.cpp
 
 // The gtl modules (recon/spec/behavior.md 17): each exports what its header
-// declares, macros included; gtl exports all of them. (A standard header
-// included next to them is not tested: ticket FIX-BC-MODULE-INCLUDE-MERGE.)
+// declares, macros included; gtl exports all of them. Headers that their
+// global module fragments include can be included too, before or after the
+// import (FIX-R13-STORED-VALUES-MULTIMOD).
 
 //--- syntax.cpp
 // expected-no-diagnostics
@@ -32,3 +35,31 @@ import gtl;
 static_assert(gtl::find_top_level(^^{ (a => b) }, "=>") == 6);
 gtl::conditional_compile!{ if (gtl::declared!(gtl::find_top_level)) { constexpr bool both = true; } }
 static_assert(both);
+
+//--- include-first.cpp
+// expected-no-diagnostics
+#include <meta>
+import gtl;
+#define ANSWER 42
+constexpr auto defs = std::meta::macro_definitions_of(std::meta::current_preprocessor_context());
+#undef ANSWER
+namespace c {
+consteval {
+  gtl::import_c_macros(defs, [](std::string_view n, std::string_view) { return n == "ANSWER"; });
+}
+}
+static_assert(c::ANSWER == 42);
+
+//--- import-first.cpp
+// expected-no-diagnostics
+import gtl;
+#include <meta>
+#define ANSWER 42
+constexpr auto defs = std::meta::macro_definitions_of(std::meta::current_preprocessor_context());
+#undef ANSWER
+namespace c {
+consteval {
+  gtl::import_c_macros(defs, [](std::string_view n, std::string_view) { return n == "ANSWER"; });
+}
+}
+static_assert(c::ANSWER == 42);
