@@ -4352,29 +4352,47 @@ PRESERVE_NONE static bool CountingInterpNext(InterpState &S) {
 } // namespace profiled
 #endif
 
+/// -fconsteval-profile: Interpret with a profiler. Each instruction is a
+/// step, and a frame Call pushed is a call of its function (the frame
+/// Context::Run made, without a caller, is the evaluation itself).
+static bool interpretProfiled(InterpState &S) {
+  ConstevalProfiler &P = *S.Profiler;
+  const Function *Func = S.Current->getFunction();
+  bool IsCall = S.Current->Caller;
+  if (IsCall)
+    P.enterFunction(Func->getDecl(), Func);
+  bool Success = true;
+#if USE_TAILCALLS
+  Success = profiled::CountingInterpNext(S);
+#else
+  while (true) {
+    P.countStep();
+    auto Op = S.PC.read<Opcode>();
+    auto Fn = InterpFunctions[Op];
+
+    if (!Fn(S)) {
+      Success = false;
+      break;
+    }
+    if (OpReturns(Op))
+      break;
+  }
+#endif
+  if (IsCall)
+    P.leave();
+  return Success;
+}
+
 bool Interpret(InterpState &S) {
   assert(S.Current->getFunction());
 
   S.PC = S.Current->getFunction()->getCodeBegin();
 
-#if USE_TAILCALLS
   if (LLVM_UNLIKELY(S.Profiler))
-    return profiled::CountingInterpNext(S);
+    return interpretProfiled(S);
+#if USE_TAILCALLS
   return InterpNext(S);
 #else
-  if (LLVM_UNLIKELY(S.Profiler)) {
-    while (true) {
-      S.Profiler->countStep();
-      auto Op = S.PC.read<Opcode>();
-      auto Fn = InterpFunctions[Op];
-
-      if (!Fn(S))
-        return false;
-      if (OpReturns(Op))
-        break;
-    }
-    return true;
-  }
   while (true) {
     auto Op = S.PC.read<Opcode>();
     auto Fn = InterpFunctions[Op];

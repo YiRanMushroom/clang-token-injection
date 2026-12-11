@@ -81,6 +81,10 @@ void disableUnsupportedOptions(CompilerInvocation &CI) {
   CI.getFrontendOpts().PluginArgs.clear();
   CI.getFrontendOpts().ProgramAction = frontend::ParseSyntaxOnly;
   CI.getFrontendOpts().ActionName.clear();
+  // -fconsteval-profile writes a report file on each parse
+  // (recon/spec/behavior.md 19); never from clangd.
+  CI.getFrontendOpts().ConstevalProfile = false;
+  CI.getFrontendOpts().ConstevalProfilePath.clear();
 
   // These options mostly affect codegen, and aren't relevant to clangd. And
   // clang will die immediately when these files are not existed.

@@ -230,8 +230,6 @@ public:
   void enterFrame(InterpFrame *F) {
     Current = F;
     ++FrameDepth;
-    if (LLVM_UNLIKELY(Profiler))
-      Profiler->enterFunction(F->getFunction()->getDecl(), F->getFunction());
   }
 
   /// Free resources associated with the current frame and set the caller to be
@@ -239,8 +237,6 @@ public:
   void exitFrame() {
     assert(Current);
     assert(FrameDepth > 0);
-    if (LLVM_UNLIKELY(Profiler))
-      Profiler->leave();
     unsigned CurrentSize = InterpFrame::allocSize(Current->getFunction());
     InterpFrame *Caller = Current->Caller;
     Current->~InterpFrame();
