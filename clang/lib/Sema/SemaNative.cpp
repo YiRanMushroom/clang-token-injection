@@ -41,6 +41,7 @@
 #include "llvm/Support/MD5.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/TimeProfiler.h"
 #include <cstdlib>
 #include <map>
 #include <mutex>
@@ -888,8 +889,8 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
 /// /MDd) of the module files (all the same) goes to \p DebugRuntime.
 /// The target itself goes to \p Triple.
 bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
-                              std::string &Target,
-                              bool &DebugRuntime) {
+                              std::string &Target, bool &DebugRuntime,
+                              bool Quiet) {
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
   const std::vector<std::string> &Args = PPOpts.NativeCompileArgs;
   std::string Given = PPOpts.NativeTarget;
@@ -908,6 +909,8 @@ bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
     if (FromModules.empty()) {
       FromModules = Builds[I].Triple;
     } else if (llvm::Triple(FromModules) != llvm::Triple(Builds[I].Triple)) {
+      if (Quiet)
+        return false;
       S.Diag(Loc, diag::err_native_targets_differ)
           << PPOpts.NativeModuleFiles[0] << FromModules
           << PPOpts.NativeModuleFiles[I] << Builds[I].Triple;
@@ -937,11 +940,15 @@ bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
     if (Builds[I].Triple.empty())
       continue;
     if (!Builds[I].DLLRuntime) {
+      if (Quiet)
+        return false;
       S.Diag(Loc, diag::err_native_msvc_runtime)
           << 0 << PPOpts.NativeModuleFiles[I];
       return false;
     }
     if (Debug && *Debug != Builds[I].DebugRuntime) {
+      if (Quiet)
+        return false;
       S.Diag(Loc, diag::err_native_msvc_runtime_mixed)
           << 0 << PPOpts.NativeModuleFiles[I] << Builds[I].DebugRuntime
           << *Debug;
@@ -962,13 +969,13 @@ static std::string md5Hex(StringRef Data) {
 }
 
 bool SemaNative::nativeSettings(SourceLocation Loc,
-                                NativeBuildCache::Settings &Set) {
+                                NativeBuildCache::Settings &Set, bool Quiet) {
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
   Set = NativeBuildCache::settingsFor(PPOpts);
   Set.PassThrough = PPOpts.NativeCompileArgs;
   Set.Extra = PPOpts.NativeExtraArgs;
   llvm::Triple Native;
-  if (!nativeTarget(Loc, Native, Set.Target, Set.DebugRuntime))
+  if (!nativeTarget(Loc, Native, Set.Target, Set.DebugRuntime, Quiet))
     return false;
   // The program's other options (target, code generation, libraries,
   // toolchain) when the native code is built for the program's target (4.5).
@@ -981,22 +988,15 @@ bool SemaNative::nativeSettings(SourceLocation Loc,
   return true;
 }
 
-SemaNative::Entry SemaNative::getEntry(const std::string &Name,
-                                         const std::string &Text,
-                                         std::function<bool(StringRef)>
-                                             OnCompileError,
-                                         SourceLocation Loc) {
-  UsedNative = true;
-  auto It = Entries.find(Text);
-  if (It != Entries.end())
-    return It->second;
-  // Building and loading the native code reads and writes files.
+bool SemaNative::makeCache(SourceLocation Loc, bool Quiet) {
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+  if (Cache)
+    return true;
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
-  if (!Cache) {
+  {
     NativeBuildCache::Settings Set;
-    if (!nativeSettings(Loc, Set))
-      return {};
+    if (!nativeSettings(Loc, Set, Quiet))
+      return false;
     // Headers are found where the module files found theirs.
     std::vector<std::pair<std::string, std::string>> Headers;
     bool Libcxx = false;
@@ -1031,11 +1031,49 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
     Set.CompileOptions.push_back("-fgcpp-generated-native-unit");
     Cache = std::make_unique<NativeBuildCache>(S.getDiagnostics(), Set);
   }
+  return true;
+}
+
+/// The headers every generated translation unit includes first: the library
+/// types that cross (4.2) can be named there.
+static const char NativeUnitPrelude[] =
+    "#include <array>\n#include <deque>\n#include <expected>\n"
+    "#include <forward_list>\n#include <list>\n#include <map>\n"
+    "#include <optional>\n#include <set>\n#include <string>\n"
+    "#include <tuple>\n#include <unordered_map>\n"
+    "#include <unordered_set>\n#include <utility>\n#include <vector>\n"
+    "#include <meta>\n";
+
+void SemaNative::prepare() {
+  // The precompiled header of what every generated unit includes is built
+  // while the translation unit is parsed, if it is not in the cache yet.
+  const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
+  if (PPOpts.NativeModuleFiles.empty() || PPOpts.NativeCalls == "none" ||
+      !makeCache(SourceLocation(), /*Quiet=*/true))
+    return;
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+  Cache->prepare(NativeUnitPrelude);
+}
+
+SemaNative::Entry SemaNative::getEntry(const std::string &Name,
+                                         const std::string &Text,
+                                         std::function<bool(StringRef)>
+                                             OnCompileError,
+                                         SourceLocation Loc) {
+  UsedNative = true;
+  auto It = Entries.find(Text);
+  if (It != Entries.end())
+    return It->second;
+  // Building and loading the native code reads and writes files.
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+  if (!makeCache(Loc, /*Quiet=*/false))
+    return {};
   if (!loadLibraries(Loc))
     return {};
   std::vector<NativeBuildCache::Object> Objects;
   NativeBuildCache::Source Src{"generated for '" + Name + "'", Text,
                                std::move(OnCompileError)};
+  Src.Prelude = NativeUnitPrelude;
   // The module files the text names (call()).
   std::string ModuleOptions;
   for (StringRef Line : llvm::split(StringRef(Text), '\n')) {
@@ -1057,6 +1095,7 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
   std::string Lib = Cache->buildLibrary(Loc, Objects, LinkOptions);
   if (Lib.empty())
     return {};
+  llvm::TimeTraceScope Trace("NativeLoad");
   std::string Err;
   if (isolated()) {
     Entry E;
@@ -1374,12 +1413,7 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
   for (;;) {
     Text = BaseText;
     // The library types that cross (4.2) can be named there.
-    Text += "#include <array>\n#include <deque>\n#include <expected>\n"
-            "#include <forward_list>\n#include <list>\n#include <map>\n"
-            "#include <optional>\n#include <set>\n#include <string>\n"
-            "#include <tuple>\n#include <unordered_map>\n"
-            "#include <unordered_set>\n#include <utility>\n#include <vector>\n";
-    Text += "#include <meta>\n" + Imports;
+    Text += NativeUnitPrelude + Imports;
     unsigned FirstTypeLine = llvm::count(Text, '\n') + 1;
     for (size_t I = 0; I != TypeArgs.size(); ++I)
       Text += "using __tin_targ" + std::to_string(I) + " = " +
