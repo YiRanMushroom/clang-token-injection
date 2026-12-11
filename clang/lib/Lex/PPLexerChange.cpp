@@ -178,8 +178,7 @@ void Preprocessor::EnterTokenStream(const Token *Toks, unsigned NumToks,
       assert(IsReinject && "new tokens in the middle of cached stream");
       // We're entering tokens into the middle of our cached token stream. We
       // can't represent that, so just insert the tokens into the buffer.
-      CachedTokens.insert(CachedTokens.begin() + CachedLexPos,
-                          Toks, Toks + NumToks);
+      enterCachedTokens(Toks, NumToks);
       if (OwnsTokens)
         delete [] Toks;
       return;

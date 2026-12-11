@@ -1961,6 +1961,12 @@ private:
   /// tokens if it is not the last token read.
   CachedTokensTy::size_type cacheCurrentToken(const Token &Current);
 
+  /// Puts \p Toks in front of the unread cached tokens. Without backtracking
+  /// the tokens read before the last one are never read again, so their slots
+  /// take \p Toks when there are enough of them; inserting would move every
+  /// unread token, and the whole tail of an injected expansion is cached.
+  void enterCachedTokens(const Token *Toks, size_t N);
+
   /// The part of SpliceTokens() for the unannotated backtrack copies: replaces
   /// the run that ends \p Tail tokens before the end of the innermost copy,
   /// and the part of it that outer copies hold, by \p Expansion. \p FirstLoc
@@ -2248,7 +2254,7 @@ public:
     } else {
       EnterCachingLexMode();
       assert(IsReinject && "new tokens in the middle of cached stream");
-      CachedTokens.insert(CachedTokens.begin()+CachedLexPos, Tok);
+      enterCachedTokens(&Tok, 1);
     }
   }
 

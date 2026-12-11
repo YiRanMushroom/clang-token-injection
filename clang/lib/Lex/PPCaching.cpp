@@ -102,8 +102,24 @@ Preprocessor::cacheCurrentToken(const Token &Current) {
   // re-reads the cached tokens already read, so it can be put in front of the
   // unread ones.
   EnterCachingLexMode();
+  if (CachedLexPos != 0) {
+    // Read already and never read again: Current takes its place.
+    CachedTokens[CachedLexPos - 1] = Current;
+    return CachedLexPos - 1;
+  }
   CachedTokens.insert(CachedTokens.begin() + CachedLexPos, Current);
   return CachedLexPos++;
+}
+
+void Preprocessor::enterCachedTokens(const Token *Toks, size_t N) {
+  if (!isBacktrackEnabled() && CachedLexPos > N) {
+    // Keep the last token read in front of Toks.
+    CachedTokens[CachedLexPos - 1 - N] = CachedTokens[CachedLexPos - 1];
+    std::copy(Toks, Toks + N, CachedTokens.begin() + (CachedLexPos - N));
+    CachedLexPos -= N;
+    return;
+  }
+  CachedTokens.insert(CachedTokens.begin() + CachedLexPos, Toks, Toks + N);
 }
 
 void Preprocessor::EnableBacktrackAtCurrentToken(const Token &Current,
