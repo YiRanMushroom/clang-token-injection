@@ -29,6 +29,7 @@
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "llvm/Support/TimeProfiler.h"
 #include <optional>
 
 using namespace clang;
@@ -1079,6 +1080,9 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
                                          ArrayRef<Token> Toks,
                                          const InjectionContext &Ctx,
                                          InjectedResult &Result) {
+  llvm::TimeTraceScope Trace("ParseInjected", [&] {
+    return std::to_string(Toks.size()) + " tokens";
+  });
   // Decided before the parse saves the outer one.
   bool ReachConsumerWithEnclosing =
       reachesConsumerWithEnclosing(Pos, Ctx.Owner);
