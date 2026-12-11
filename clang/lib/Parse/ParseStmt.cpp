@@ -16,6 +16,7 @@
 #include "clang/Basic/PrettyStackTrace.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Basic/TokenKinds.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Parse/LoopHint.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
@@ -572,6 +573,14 @@ Retry:
     return StmtEmpty();
   }
 
+  // Spec 16a: return, break, continue written last without ';' in a block
+  // of a block expression are tails (void expressions).
+  if (getLangOpts().TokenInjection && Res.isUsable() &&
+      isa<ReturnStmt, BreakStmt, ContinueStmt>(Res.get()) && atTailEnd()) {
+    BlockExprTails.push_back(Res.get());
+    return Res;
+  }
+
   // If we reached this code, the statement must end in a semicolon.
   if (!TryConsumeToken(tok::semi) && !Res.isInvalid()) {
     // If the result was valid, then we do want to diagnose this.  Use
@@ -623,6 +632,16 @@ StmtResult Parser::ParseExprStatement(ParsedStmtContext StmtCtx) {
 
     // Recover parsing as a case statement.
     return ParseCaseStatement(StmtCtx, /*MissingCase=*/true, Expr);
+  }
+
+  // Spec 16a: an expression written last in a block of a block expression
+  // without ';' is a tail.
+  if (getLangOpts().TokenInjection && atTailEnd()) {
+    ExprResult E = Actions.ActOnStmtExprResult(Expr);
+    StmtResult R = Actions.ActOnExprStmt(E, /*DiscardedValue=*/false);
+    if (R.isUsable())
+      BlockExprTails.push_back(R.get());
+    return R;
   }
 
   Token *CurTok = nullptr;
@@ -2611,7 +2630,10 @@ StmtResult Parser::ParseReturnStatement() {
   SourceLocation ReturnLoc = ConsumeToken();  // eat the 'return'.
 
   ExprResult R;
-  if (Tok.isNot(tok::semi)) {
+  bool NoFunction = !IsCoreturn && returnHasNoFunction(ReturnLoc);
+  if (Tok.isNot(tok::semi) &&
+      !(getLangOpts().TokenInjection && !IsCoreturn &&
+        atTailEnd())) {
     if (!IsCoreturn)
       PreferredType.enterReturn(Actions, Tok.getLocation());
     // FIXME: Code completion for co_return.
@@ -2636,7 +2658,42 @@ StmtResult Parser::ParseReturnStatement() {
   }
   if (IsCoreturn)
     return Actions.ActOnCoreturnStmt(getCurScope(), ReturnLoc, R.get());
+  if (NoFunction)
+    return StmtError();
   return Actions.ActOnReturnStmt(ReturnLoc, R.get(), getCurScope());
+}
+
+bool Parser::atTailEnd() {
+  // '}' ends a block; a case or default label ends a case group of a
+  // switch (spec 16a).
+  if (!Tok.is(tok::r_brace) &&
+      !(Tok.isOneOf(tok::kw_case, tok::kw_default) &&
+        getCurScope()->isSwitchScope()))
+    return false;
+  return inBlockExpression();
+}
+
+bool Parser::inBlockExpression() {
+  if (BlockExprScopes.empty())
+    return false;
+  for (Scope *S = getCurScope(); S; S = S->getParent()) {
+    if (llvm::is_contained(BlockExprScopes, S))
+      return true;
+    if (S->getFlags() & (Scope::FnScope | Scope::BlockScope | Scope::ClassScope))
+      return false;
+  }
+  return false;
+}
+
+bool Parser::returnHasNoFunction(SourceLocation Loc) {
+  if (BlockExprWrapperScopes.empty())
+    return false;
+  Scope *Fn = getCurScope()->getFnParent();
+  if (!Fn || !BlockExprWrapperScopes.count(Fn))
+    return false;
+  Diag(Loc, diag::err_ti_block_expr_return);
+  ++BlockExprReturnErrors;
+  return true;
 }
 
 StmtResult Parser::ParseDeferStatement(SourceLocation *TrailingElseLoc) {
