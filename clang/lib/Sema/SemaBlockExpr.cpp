@@ -132,11 +132,10 @@ bool BlockValue::has(Stmt *St) {
   if (auto *C = dyn_cast<CompoundStmt>(St))
     return !C->body_empty() && has(C->body_back());
   if (auto *If = dyn_cast<IfStmt>(St)) {
-    // if constexpr: the branch not discarded (at an instantiation the other
-    // is an empty block); false without an else: the then-branch gives the
-    // type of the missing value.
+    // if constexpr: the branch kept (at an instantiation the other is an
+    // empty block); none (false, no else): void, no value (user ruling).
     if (std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context))
-      return has(*Taken ? *Taken : If->getThen());
+      return *Taken && has(*Taken);
     // Without an else, the missing value is operator return void's (or an
     // error, given when the then-branch's type is known).
     return has(If->getThen()) && (!If->getElse() || has(If->getElse()));
@@ -168,7 +167,7 @@ void BlockValue::mark(Stmt *St) {
   }
   if (auto *If = dyn_cast<IfStmt>(St)) {
     std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context);
-    Stmt *Kept = Taken ? (*Taken ? *Taken : If->getThen()) : nullptr;
+    Stmt *Kept = Taken ? *Taken : nullptr;
     for (Stmt *B : {If->getThen(), If->getElse()}) {
       if (!B)
         continue;
@@ -388,14 +387,7 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
     Expr *V;
     bool Unused;
     std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context);
-    if (Taken && !*Taken) {
-      // if constexpr, false, without an else: the then-branch gives the
-      // type.
-      Expr *T = build(If->getThen(), Unused);
-      V = T ? missingPart(T->getType(), If->getIfLoc(), nullptr, {}) : nullptr;
-      if (!V)
-        return nullptr;
-    } else if (Taken) {
+    if (Taken) {
       // if constexpr: the branch taken; the other is discarded.
       if (Stmt *Other = *Taken == If->getThen() ? If->getElse() : If->getThen())
         consume(Other);
@@ -729,8 +721,14 @@ bool BlockValue::diagnose(Stmt *St) {
     return !C->body_empty() && diagnose(C->body_back());
   }
   if (auto *If = dyn_cast<IfStmt>(St)) {
-    if (std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context))
-      return diagnose(*Taken ? *Taken : If->getThen());
+    if (std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context)) {
+      if (*Taken)
+        return diagnose(*Taken);
+      // False without an else: void; the discarded branch's tails are not
+      // missing a ';'.
+      consume(If->getThen());
+      return false;
+    }
     bool T = has(If->getThen());
     if (!If->getElse())
       return false; // has(If) unless the then-branch has no value

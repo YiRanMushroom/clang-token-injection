@@ -37,6 +37,10 @@ template <int N> constexpr auto chain() {
   });
 }
 
+// No branch kept (false, no else): void, in templates as outside them.
+template <bool B> auto kept() { return ({ if constexpr (B) { Status{1} } }); }
+auto kept_plain() { return ({ if constexpr (false) { Status{1} } }); }
+
 // A switch on a dependent enumeration: coverage is checked per
 // instantiation.
 template <class E> constexpr int code(E e) {
@@ -96,6 +100,9 @@ static_assert(__is_same(decltype(pick<false>()), int));
 static_assert(__is_same(decltype(chain<0>()), char));
 static_assert(__is_same(decltype(chain<1>()), long));
 static_assert(chain<2>().code == 2);
+static_assert(__is_same(decltype(kept<true>()), Status));
+static_assert(__is_same(decltype(kept<false>()), void));
+static_assert(__is_same(decltype(kept_plain()), void));
 
 enum class Color { Red, Green, Blue };
 static_assert(code(Color::Blue) == 3);
@@ -123,10 +130,10 @@ static_assert(tce<int>() == 1);
 #ifndef CODEGEN
 enum class Four { Red, Green, Blue, Extra };
 int c4 = code(Four::Extra); // expected-note {{in instantiation of}}
-// expected-warning@43 {{enumeration value 'Extra' not handled in switch}}
-// expected-error@43 {{a 'switch' with a value on 'Four' needs a 'default' label or labels for every enumerator; missing: 'Extra'}}
+// expected-warning@47 {{enumeration value 'Extra' not handled in switch}}
+// expected-error@47 {{a 'switch' with a value on 'Four' needs a 'default' label or labels for every enumerator; missing: 'Extra'}}
 int o = orv<int>(true); // expected-note {{in instantiation of}}
-// expected-error@48 {{an 'if' with a value needs an 'else'}}
+// expected-error@52 {{an 'if' with a value needs an 'else'}}
 
 int protect(int c) {
   return ({
