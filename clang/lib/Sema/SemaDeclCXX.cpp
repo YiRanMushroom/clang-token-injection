@@ -60,6 +60,7 @@
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
+#include "llvm/Support/TimeProfiler.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
@@ -19259,6 +19260,9 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
     TokenInjection().noteConstevalBlock(D);
 
   if (!E->isTypeDependent() && !E->isValueDependent() && !E->containsErrors()) {
+    llvm::TimeTraceScope Trace("ConstevalBlock", [&] {
+      return ConstevalLoc.printToString(getSourceManager());
+    });
     // Metafunctions are told which consteval block is being evaluated.
     sema::MandatedEvaluationOptions Opts;
     Opts.Source.Block = D;

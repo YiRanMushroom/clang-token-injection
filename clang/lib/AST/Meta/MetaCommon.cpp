@@ -529,14 +529,42 @@ bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
   return D->getCanonicalDecl() == D;
 }
 
+// The declaration after D in its lexical context that also belongs there
+// semantically. Explicit specializations of templates have the semantic
+// context of their template, and out-of-line definitions that of their class,
+// but are listed in the context they are written in: skip them, so as not to
+// break redeclaration chains.
+static Decl *nextOwnDeclInContext(Decl *D) {
+  DeclContext *Lex = D->getLexicalDeclContext();
+  do
+    D = D->getNextDeclInContext();
+  while (D && D->getDeclContext() != Lex);
+  return D;
+}
+
+// The first declaration of a block (a namespace block, a class, a linkage
+// specification) that belongs there semantically.
+static Decl *firstOwnDeclInContext(DeclContext *DC) {
+  Decl *D = *DC->decls_begin();
+  if (D && D->getDeclContext() != DC)
+    D = nextOwnDeclInContext(D);
+  return D;
+}
+
 // Adapted from clang-p2996 findIterableMember. The fork also visits the
 // declarations whose lexical context is elsewhere (members of a namespace
 // declared outside its blocks) through a chain it adds to DeclContext; here
-// iteration ends at them, and members_of of a namespace takes those members
-// from the namespace's lookup table (Gatherer::namespaceMembers).
+// iteration covers the declarations written in the blocks, and members_of of
+// a namespace takes the others from the namespace's lookup table
+// (Gatherer::namespaceMembers). D is a declaration written in a block
+// (lexical context), as firstOwnDeclInContext gives it.
 Decl *meta::findIterableMember(MetaSema &Sema, Decl *D, bool Inclusive) {
   if (!D)
     return D;
+  // A declaration that belongs elsewhere is not visited; the walk goes on
+  // from it (to the previous blocks of a namespace if it is the last).
+  if (D->getDeclContext() != D->getLexicalDeclContext())
+    Inclusive = false;
 
   if (Inclusive) {
     if (isReflectableDecl(Sema, D))
@@ -544,42 +572,35 @@ Decl *meta::findIterableMember(MetaSema &Sema, Decl *D, bool Inclusive) {
 
     // The first declaration may be a linkage specification.
     if (auto *LSDecl = dyn_cast<LinkageSpecDecl>(D))
-      if (Decl *RecD = findIterableMember(Sema, *LSDecl->decls_begin(), true))
+      if (Decl *RecD =
+              findIterableMember(Sema, firstOwnDeclInContext(LSDecl), true))
         return RecD;
   }
 
   do {
-    DeclContext *DC = D->getDeclContext(); // The semantic context.
+    DeclContext *Lex = D->getLexicalDeclContext();
+    D = nextOwnDeclInContext(D);
 
-    if (D->getLexicalDeclContext() == DC) {
-      // The next declaration in the context. Explicit specializations of
-      // templates have the semantic context of their template but are listed
-      // in the context they are declared in: skip declarations of another
-      // semantic context, so as not to break redeclaration chains.
-      do {
-        D = D->getNextDeclInContext();
-      } while (D && D->getDeclContext() != DC);
-
-      // Namespaces: continue with the previous block of the namespace.
-      if (auto *NSDecl = dyn_cast<NamespaceDecl>(DC)) {
-        while (!D && NSDecl) {
-          NSDecl = NSDecl->getPreviousDecl();
-          D = NSDecl ? *NSDecl->decls_begin() : nullptr;
-        }
+    // Namespaces: continue with the previous block of the namespace. A block
+    // may begin with declarations that belong elsewhere (libstdc++'s .tcc
+    // files open namespace std with out-of-line member definitions).
+    if (auto *NSDecl = dyn_cast<NamespaceDecl>(Lex)) {
+      while (!D && NSDecl) {
+        NSDecl = NSDecl->getPreviousDecl();
+        D = NSDecl ? firstOwnDeclInContext(NSDecl) : nullptr;
       }
-    } else {
-      D = nullptr;
     }
 
     // Descend into linkage specifications to visit the members declared in
     // them (extern "C" blocks).
     if (auto *LSDecl = dyn_cast_if_present<LinkageSpecDecl>(D))
-      if (Decl *RecD = findIterableMember(Sema, *LSDecl->decls_begin(), true))
+      if (Decl *RecD =
+              findIterableMember(Sema, firstOwnDeclInContext(LSDecl), true))
         return RecD;
 
     // Pop back out of a linkage specification entered recursively.
-    if (!D && isa<LinkageSpecDecl>(DC))
-      return findIterableMember(Sema, cast<Decl>(DC), false);
+    if (!D && isa<LinkageSpecDecl>(Lex))
+      return findIterableMember(Sema, cast<Decl>(Lex), false);
   } while (D && !isReflectableDecl(Sema, D));
 
   return D;

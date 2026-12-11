@@ -36,6 +36,7 @@
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TokenInjectionHandler.h"
+#include "llvm/Support/TimeProfiler.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/SaveAndRestore.h"
 
@@ -456,6 +457,10 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
 void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
                                   ArrayRef<Expr *> Items, RunContext &Ctx,
                                   ArrayRef<Operation> Inherited) {
+  llvm::TimeTraceScope Trace("RunDecorators", [&] {
+    auto *ND = dyn_cast<NamedDecl>(Entity);
+    return ND ? ND->getQualifiedNameAsString() : std::string();
+  });
   Running.push_back(D->getCanonicalDecl());
   if (Ctx.InitializerPending)
     InitPending.push_back(D->getCanonicalDecl());

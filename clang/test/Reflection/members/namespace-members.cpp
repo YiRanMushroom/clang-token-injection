@@ -68,3 +68,17 @@ static_assert(count(^^RA::RB) == 2);
 static_assert(count(^^RA) == 2);
 namespace RC {} namespace RC { int q; } namespace RC {}
 static_assert(count(^^RC) == 1);
+
+// A block that begins with declarations belonging elsewhere (an out-of-line
+// member definition, an explicit specialization of a member): the blocks
+// before it are still listed (libstdc++'s .tcc files open namespace std so).
+namespace RD { int a; template <class T> struct V { void f(); }; }
+namespace RD { template <class T> void V<T>::f() {} int b; }
+namespace RD { template <> void V<int>::f() {} }
+namespace RD { struct W { void g(); }; }
+namespace RD { void W::g() {} }
+static_assert(count(^^RD) == 4);
+static_assert(idx(^^RD, ^^RD::a) == 0);
+static_assert(idx(^^RD, ^^RD::V) == 1);
+static_assert(idx(^^RD, ^^RD::b) == 2);
+static_assert(idx(^^RD, ^^RD::W) == 3);
