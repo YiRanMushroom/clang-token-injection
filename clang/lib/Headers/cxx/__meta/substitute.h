@@ -65,8 +65,8 @@ consteval info object_of(info __r) { return __builtin_meta_object_of(__r); }
 // standard library's <ranges> and <vector>.
 #if __has_include(<ranges>) && __has_include(<vector>) &&                      \
     __has_include(<initializer_list>)
+#include <__meta/std_parts.h>
 #include <initializer_list>
-#include <ranges>
 #include <vector>
 
 namespace std {
