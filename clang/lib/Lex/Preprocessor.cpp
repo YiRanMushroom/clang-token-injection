@@ -669,6 +669,16 @@ void Preprocessor::EnterMainSourceFile() {
       if (FirstPPTok)
         FirstPPTokenLoc = FirstPPTok->getLocation();
     }
+    // A unit the plan does not need is empty (recon/spec/behavior.md 4.6): a
+    // module unit stops after its first module directive (PPDirectives.cpp),
+    // any other unit here.
+    if (PPOpts.GcppPlanEmpty && CurLexer) {
+      std::optional<StringRef> In =
+          getSourceManager().getBufferDataOrNone(MainFileID);
+      if (!In ||
+          scanInputForCXX20ModuleUnit(*In) == ModuleUnitKind::NotModuleUnit)
+        CurLexer->cutOffLexing();
+    }
   }
 
   // Preserve the historical placement in the predefines buffer for ordinary
@@ -982,6 +992,12 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
     HandlePoisonedIdentifier(Identifier);
   }
 
+  // recon/spec/behavior.md 3.10: a macro declared without '!' (a
+  // preprocessor macro of the name comes first).
+  if (II.isTIPlainMacro() && !getMacroDefinition(&II) &&
+      expandTIPlainMacro(Identifier))
+    return false;
+
   // If this is a macro to be expanded, do it.
   if (const MacroDefinition MD = getMacroDefinition(&II)) {
     const auto *MI = MD.getMacroInfo();
@@ -1039,6 +1055,16 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
   }
 
   return true;
+}
+
+bool Preprocessor::expandTIPlainMacro(Token &Tok) {
+  if (!TIPlainMacros || DisableMacroExpansion || InMacroArgs ||
+      Tok.isExpandDisabled() ||
+      (CurPPLexer && CurPPLexer->ParsingPreprocessorDirective) ||
+      LastLexedKind == tok::period || LastLexedKind == tok::arrow ||
+      LastLexedKind == tok::coloncolon || isNextPPTokenOneOf(tok::exclaim))
+    return false;
+  return TIPlainMacros->expandPlainMacro(Tok, isNextPPTokenOneOf(tok::l_paren));
 }
 
 void Preprocessor::Lex(Token &Result) {
@@ -1157,6 +1183,7 @@ void Preprocessor::Lex(Token &Result) {
     LastExportKeyword.startToken();
   if (!IsVersionWord)
     LastVersionWord.startToken();
+  LastLexedKind = Result.getKind();
 
   --LexLevel;
 

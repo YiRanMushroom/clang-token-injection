@@ -1095,6 +1095,9 @@ def TIMacro : InheritableAttr {
     PlainForm = 2,
     /// An operator expression (consteval operator@(params) = impl;).
     OperatorForm = 3,
+    /// name, name(args) or name!(args): 'consteval name(...) = impl;'
+    /// (recon/spec/behavior.md 3.10), declared with the name itself.
+    NoBangForm = 4,
   };
   MacroForm getMacroForm() const { return MacroForm(getForm()); }
   }];

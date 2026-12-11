@@ -99,6 +99,7 @@
 #include "clang/Serialization/ModuleManager.h"
 #include "clang/Serialization/PCHContainerOperations.h"
 #include "clang/Serialization/SerializationDiagnostic.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -1211,6 +1212,7 @@ static bool isInterestingIdentifier(ASTReader &Reader, const IdentifierInfo &II,
       II.getObjCKeywordID() != tok::ObjCKeywordKind::objc_not_keyword;
   return II.hadMacroDefinition() || II.isPoisoned() ||
          (!IsModule && IsInteresting) || II.hasRevertedTokenIDToIdentifier() ||
+         II.isTIPlainMacro() ||
          (!(IsModule && Reader.getPreprocessor().getLangOpts().CPlusPlus) &&
           II.getFETokenInfo());
 }
@@ -1278,8 +1280,11 @@ IdentifierInfo *ASTIdentifierLookupTrait::ReadData(const internal_key_type& k,
   bool Poisoned = readBit(Bits);
   bool ExtensionToken = readBit(Bits);
   bool HasMacroDefinition = readBit(Bits);
+  bool TIPlainMacro = readBit(Bits);
 
   assert(Bits == 0 && "Extra bits in the identifier?");
+  if (TIPlainMacro)
+    II->setIsTIPlainMacro();
   DataLen -= sizeof(uint16_t) * 2;
 
   // Set or check the various bits in the IdentifierInfo structure.
@@ -5494,6 +5499,32 @@ ASTReader::ASTReadResult ASTReader::ReadASTCore(
   BitstreamCursor &Stream = F.Stream;
   Stream = BitstreamCursor(PCHContainerRdr.ExtractPCH(*F.Buffer));
   F.SizeInBits = F.Buffer->getBufferSize() * 8;
+
+  // The marker of an empty compile (recon/spec/behavior.md 4.5, 4.6).
+  if (StringRef Text = F.Buffer->getBuffer();
+      Text.consume_front("gcpp empty module\n")) {
+    StringRef Module, Versions, Provides;
+    while (!Text.empty()) {
+      auto [Line, Rest] = Text.split('\n');
+      Text = Rest;
+      auto [Key, Value] = Line.split(' ');
+      if (Key == "module")
+        Module = Value;
+      else if (Key == "versions")
+        Versions = Value;
+      else if (Key == "provides")
+        Provides = Value;
+    }
+    unsigned Index =
+        Versions == "native target" ? 2 : Versions == "native" ? 1 : 0;
+    if (!Provides.empty())
+      Diag(diag::err_ti_module_file_empty)
+          << FileName << Provides << Module << Index;
+    else
+      // Of the version the module does not have.
+      Diag(diag::err_ti_module_version_missing) << Module << (Index == 0);
+    return Failure;
+  }
 
   // Sniff for the signature.
   if (llvm::Error Err = doesntStartWithASTFileMagic(Stream)) {

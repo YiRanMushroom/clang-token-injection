@@ -170,6 +170,18 @@ public:
                                    const TokenSequence *Seq,
                                    SourceRange Site) override;
 
+  /// try_queue_injection (spec 2.8): one session of the parser's trials.
+  /// An accepted item's declarations stay as context for the next items;
+  /// a failing item is undone alone. At the end everything the trials did
+  /// is undone and the accepted items are queued. An accepted item that
+  /// leaves a construct open (a prefix) would be continued by the next: from
+  /// then on each item is checked with isWellFormed and queued at once.
+  bool beginTryQueue(InjectionSource Source, SourceRange Site) override;
+  std::optional<bool> tryQueueItem(InjectionSource Source,
+                                   const TokenSequence *Seq,
+                                   SourceRange Site) override;
+  void endTryQueue() override;
+
   SourceLocation getPreprocessorPoint(SourceLocation EvalLoc) override;
   unsigned getPreprocessorCounter() override;
   const TokenSequence *preprocess(const ReflectedPreprocessorPart *Defs,
@@ -197,6 +209,29 @@ private:
   std::deque<Frame> Frames;
   llvm::DenseMap<int64_t, uint64_t> Counters;
   SmallVector<PendingInjection, 4> Pending;
+
+  /// The place where the evaluation of \p Source queues what it injects,
+  /// and what it queued there so far.
+  DeclContext *injectionPlace(InjectionSource Source,
+                              SmallVectorImpl<PendingInjection> &Before);
+  /// Records the entry that undoes what a parse at \p Place declares, before
+  /// the parse; collectAddedAt completes it after the parse.
+  unsigned recordAddedAt(DeclContext *Place, SourceLocation Loc);
+  void collectAddedAt(DeclContext *Place, unsigned Index);
+  /// Undoes the entries of the innermost frame down to \p Mark.
+  void undoTo(size_t Mark);
+
+  struct TryQueueSession {
+    InjectionSource Source;
+    DeclContext *Place;
+    size_t Outer;
+    bool Fast;
+    bool BeforeBad;
+    SmallVector<std::pair<const TokenSequence *, SourceRange>, 8> Accepted;
+  };
+  SmallVector<TryQueueSession, 1> TryQueues;
+  /// Ends the parser's session of \p T and queues what it accepted.
+  void finishFastSession(TryQueueSession &T);
   /// at_runtime entries (Target: the namespace; Source unused), and whether
   /// each allows duplicates.
   SmallVector<std::pair<PendingInjection, bool>, 4> AtRuntime;

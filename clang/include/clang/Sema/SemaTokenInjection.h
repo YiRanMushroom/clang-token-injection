@@ -294,6 +294,17 @@ public:
   /// declared (3.5: no other lookup finds them).
   IdentifierInfo *getMacroIdentifier(IdentifierInfo *Name);
 
+  /// Spec 3.10: the macro declared without '!' that ordinary lookup of
+  /// \p Name (qualified by \p SS) finds from \p Sc, or null.
+  FunctionDecl *findPlainMacro(Scope *Sc, CXXScopeSpec &SS,
+                               IdentifierInfo *Name, SourceLocation NameLoc);
+  /// Spec 3.10: calls \p Macro, declared without '!', with the arguments
+  /// \p Args (the brackets included, or none) and an empty receiver.
+  const TokenSequence *expandPlainMacro(Scope *Sc, FunctionDecl *Macro,
+                                        SourceLocation NameLoc,
+                                        ArrayRef<Token> Args, SourceRange Site,
+                                        const ConstevalBlockDecl **Block);
+
   /// The macro that the call whose name is at \p NameLoc called, if any (for
   /// tools: clangd's hover and go-to-definition on the name of a macro call,
   /// which leaves no node in the AST).

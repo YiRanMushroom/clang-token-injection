@@ -1,0 +1,155 @@
+//===--- gtl/syntax - compile-time branches, as #if ---------*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+// gtl/syntax (recon/spec/behavior.md 17.5):
+//
+//   gtl::conditional_compile!{
+//     if (GL_VERSION >= 46) { void draw_modern(); }
+//     else if (gtl::declared!(glGenBuffersARB)) { void draw_vbo(); }
+//     else { void draw_legacy(); }
+//   }
+//
+// The conditions are evaluated at the call, in order; the tokens inside the
+// first block whose condition is true are inserted there, without the
+// braces. The other blocks are never parsed. gtl::declared!(name) is true
+// when name lookup at the call finds a declaration.
+
+#ifndef GTL_SYNTAX
+#define GTL_SYNTAX
+
+#include <meta>
+#include <string>
+#include <string_view>
+
+namespace gtl {
+namespace __conditional {
+
+using std::meta::token_sequence;
+
+consteval std::string_view __text_of(std::meta::token __t) {
+  auto __x = std::meta::display_string_of(__t);
+  return std::string_view(__x.data(), __x.size());
+}
+
+consteval bool __is(const token_sequence &__s, std::size_t __i,
+                    std::string_view __text) {
+  return __i < __s.size() && __text_of(__s[__i]) == __text;
+}
+
+[[noreturn]] consteval void __error(const token_sequence &__s, std::size_t __i,
+                                    const char *__what) {
+  if (__i < __s.size())
+    std::meta::error_at(__s[__i], __what);
+  std::meta::__token_error(__what);
+}
+
+/// The index of the bracket that closes the one at __i.
+consteval std::size_t __closing(const token_sequence &__s, std::size_t __i) {
+  std::size_t __depth = 0;
+  for (std::size_t __n = __s.size(); __i != __n; ++__i) {
+    if (__is(__s, __i, "(") || __is(__s, __i, "[") || __is(__s, __i, "{"))
+      ++__depth;
+    else if ((__is(__s, __i, ")") || __is(__s, __i, "]") ||
+              __is(__s, __i, "}")) &&
+             --__depth == 0)
+      return __i;
+  }
+  __error(__s, __s.size(), "gtl::conditional_compile: unpaired bracket");
+}
+
+/// The tokens __bracket ... matching bracket from __i: the ones inside;
+/// __i moves past it.
+consteval token_sequence __group(const token_sequence &__s, std::size_t &__i,
+                                 std::string_view __bracket) {
+  if (!__is(__s, __i, __bracket))
+    __error(__s, __i,
+            __bracket == "("
+                ? "gtl::conditional_compile: expected '(' and a condition"
+                : "gtl::conditional_compile: expected '{' and a block");
+  std::size_t __end = __closing(__s, __i);
+  token_sequence __contents = __s.subseq(__i + 1, __end - __i - 1);
+  __i = __end + 1;
+  return __contents;
+}
+
+/// What a taken branch runs: queues the tokens __block (a reflection of
+/// them).
+consteval void __inject(std::meta::info __block) {
+  std::meta::queue_injection(
+      token_sequence(std::meta::__token_tag(), __block));
+}
+
+/// The call of __inject for the tokens __block, which stay tokens (a
+/// constant): they are parsed only if the branch is taken. The expansion
+/// names only gtl, which is what an importer of gtl.syntax sees.
+consteval token_sequence __queue(const token_sequence &__block) {
+  return ^^{ ::gtl::__conditional::__inject(
+      \(std::meta::reflect_constant(__block.__info()))); };
+}
+
+/// conditional_compile!{ if (c) { ... } else if (c) { ... } else { ... } }:
+/// one consteval block with the chain, each branch queueing its block.
+consteval token_sequence __compile(token_sequence, token_sequence __a) {
+  token_sequence __chain;
+  std::size_t __i = 0, __n = __a.size();
+  while (true) {
+    if (!__is(__a, __i, "if"))
+      __error(__a, __i, "gtl::conditional_compile: expected 'if'");
+    ++__i;
+    token_sequence __cond = __group(__a, __i, "(");
+    token_sequence __block = __group(__a, __i, "{");
+    __chain += ^^{ if (static_cast<bool>(\(__cond))) } + __queue(__block);
+    if (__i == __n)
+      break;
+    if (!__is(__a, __i, "else"))
+      __error(__a, __i, "gtl::conditional_compile: expected 'else' or the end");
+    ++__i;
+    __chain += ^^{ else };
+    if (__is(__a, __i, "if"))
+      continue;
+    __chain += __queue(__group(__a, __i, "{"));
+    if (__i != __n)
+      __error(__a, __i,
+              "gtl::conditional_compile: nothing may follow the 'else' block");
+    break;
+  }
+  return ^^{ consteval { \(__chain) } };
+}
+
+/// Whether name lookup of __name at __scope finds a declaration (an overload
+/// set counts); __scope is by default that of the call (as a default
+/// argument, access_context::current() gives the caller's), so that the
+/// expansion of declared! names only gtl.
+consteval bool
+__declared(std::string_view __name,
+           std::meta::info __scope = std::meta::access_context::current().scope()) {
+  try {
+    return std::meta::lookup(__scope, __name) != std::meta::info();
+  } catch (...) {
+    return true;
+  }
+}
+
+consteval token_sequence __declared_call(token_sequence, token_sequence __a) {
+  std::string __name;
+  for (auto __t : __a)
+    __name += __text_of(__t);
+  if (__name.empty())
+    std::meta::__token_error("gtl::declared: expected a name");
+  return std::meta::tokenize("::gtl::__conditional::__declared(\"", __name,
+                             "\")");
+}
+
+} // namespace __conditional
+
+consteval conditional_compile!(...) = __conditional::__compile;
+consteval declared!(...) = __conditional::__declared_call;
+
+} // namespace gtl
+
+#endif // GTL_SYNTAX

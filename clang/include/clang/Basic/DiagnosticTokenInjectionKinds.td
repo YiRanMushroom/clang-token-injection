@@ -367,6 +367,14 @@ def err_ti_macro_decl_bad_impl : Error<
   "the implementation of %select{expression|operator}0 macro %1 is not a "
   "'consteval' function callable as a macro (std::meta::token_sequence "
   "receiver, std::meta::token_sequence args)">;
+def err_ti_plain_macro_params : Error<
+  "a macro declared without '!' takes the parameter list '(...)'">;
+def err_ti_plain_macro_late : Error<
+  "%0 is a macro declared without '!', found only at the instantiation (a "
+  "name that can be such a macro is decided where the template is defined)">;
+def err_ti_plain_macro_conflict : Error<
+  "%0 is declared already in this scope; a macro declared without '!' cannot "
+  "share its name">;
 def err_ti_macro_decl_in_block : Error<
   "an %select{expression|operator}0 macro is declared at namespace or class "
   "scope">;
@@ -560,6 +568,10 @@ def err_ti_no_module_file_of_version : Error<
 def err_ti_module_file_not_of_version : Error<
   "module file '%2' does not have the %select{target|native}1 version of "
   "module '%0'">;
+def err_ti_module_file_empty : Error<
+  "module file '%0' is empty: the plan needs no compile of '%1'; module '%2' "
+  "has %select{only the target version|only the native version|both "
+  "versions}3">, DefaultFatal;
 def err_ti_module_version_missing : Error<
   "module '%0' has no %select{target|native}1 version; it has only the "
   "%select{native|target}1 version">;
