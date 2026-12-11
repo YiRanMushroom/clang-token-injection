@@ -1382,6 +1382,15 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       for (const std::string &O : D.NativeLinkOptions)
         C.push_back(O);
       Rpath(C, Items);
+      if (Windows) {
+        // A DLL exports only what it declares: the native library exports
+        // every definition, so the compiler's generated entries reach its
+        // functions (4.4). The MSVC link writes the import library next to
+        // the DLL (<name>.native.lib); the mingw one is asked to.
+        C.push_back("-Wl,-export-all-symbols");
+        if (!NativeTriple.isWindowsMSVCEnvironment())
+          C.push_back("-Wl,--out-implib," + LibLinkInput[T]);
+      }
       C.push_back("-o");
       C.push_back(LibFile[T]);
       L.A.Outputs.push_back(LibFile[T]);
