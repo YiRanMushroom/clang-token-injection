@@ -1235,7 +1235,8 @@ std::optional<ExprResult> TokenInjectionParser::parseRawBracketOperator(
 bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
                                          llvm::function_ref<ExprResult()> Build,
                                          ExprResult &Result) {
-  if (!ReceiverSitesActive) {
+  if (!ReceiverSitesActive ||
+      (!Site.Selected && !P.Actions.TokenInjection().mayHaveOperatorMacros())) {
     Result = Build();
     return false;
   }

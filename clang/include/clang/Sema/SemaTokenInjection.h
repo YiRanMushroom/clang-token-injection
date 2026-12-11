@@ -848,6 +848,11 @@ public:
   /// name are instantiated): probed by substitutions without effect.
   bool selectsOperatorMacro(Stmt *S,
                             const MultiLevelTemplateArgumentList &Args);
+  /// Whether an operator macro is declared in this translation unit or in
+  /// an AST file it reads. Until then no operator can select one, and the
+  /// probes for them are skipped: code without operator macros pays nothing.
+  bool mayHaveOperatorMacros() const { return OperatorMacros; }
+  void noteOperatorMacro() { OperatorMacros = true; }
   /// Whether \p SS \p II, with \p SS dependent, names a type in the known
   /// scope: the name is then taken as if 'typename' had been written (GCC
   /// cp_parser_lookup_name in a region; Sema::getTypeName).
@@ -918,6 +923,8 @@ private:
   /// Shared with the token watcher of the preprocessor, which may outlive
   /// Sema.
   std::shared_ptr<TokenRecorder> Recorder;
+  /// See mayHaveOperatorMacros.
+  bool OperatorMacros = false;
   /// For each macro call being evaluated, innermost last: whether it is
   /// written with '->'.
   SmallVector<bool, 4> MacroCallArrows;
