@@ -206,7 +206,11 @@ private:
     QueryFrame() {}
     uint32_t Generation = 0;
     std::vector<APValue> Handles;
-    std::vector<llvm::FoldingSetNodeID> Keys;
+    /// The handles of the values other than token sequences, by the hash
+    /// of the value: a value asked for again gets its handle again.
+    llvm::DenseMap<unsigned,
+                   llvm::SmallVector<std::pair<llvm::FoldingSetNodeID, size_t>, 1>>
+        ByHash;
     /// The answer of the query being answered.
     std::string Answer;
     /// The place of the native call.
