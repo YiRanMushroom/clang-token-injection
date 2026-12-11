@@ -220,7 +220,7 @@ private:
   /// The placeholder argument of each type of a direct query.
   llvm::DenseMap<void *, Expr *> Placeholders;
   int answerByEvaluation(StringRef In, std::string &Out);
-  bool answerScalarValue(StringRef In, std::string &Out);
+  bool answerLibraryValue(StringRef In, std::string &Out);
   const APValue *reflectionOf(uint64_t Handle) const;
   void beginCallFrame();
   void endCallFrame();
