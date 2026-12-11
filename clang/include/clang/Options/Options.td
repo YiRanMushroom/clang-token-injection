@@ -4259,10 +4259,11 @@ def fnative_module_file_EQ : Joined<["-"], "fnative-module-file=">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeModuleFiles">>;
 def fnative_calls_EQ : Joined<["-"], "fnative-calls=">, Group<f_Group>,
   MetaVarName<"<mode>">, Values<"in-process,isolated,none">,
-  HelpText<"How calls of native compile-time code are run: in a separate "
-           "process, clang-native-helper next to the compiler (isolated, the "
-           "default), in this process (in-process) or not at all (none)">,
-  MarshallingInfoString<PreprocessorOpts<"NativeCalls">, [{"isolated"}]>;
+  HelpText<"How calls of native compile-time code are run: in this process "
+           "(in-process, the default), in a separate process, "
+           "clang-native-helper next to the compiler (isolated, clangd's "
+           "default) or not at all (none)">,
+  MarshallingInfoString<PreprocessorOpts<"NativeCalls">, [{"in-process"}]>;
 def fnative_helper_optional : Flag<["-"], "fnative-helper-optional">,
   Visibility<[CC1Option]>,
   HelpText<"-fnative-calls=isolated: without clang-native-helper, run no "
