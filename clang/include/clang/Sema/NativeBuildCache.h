@@ -163,9 +163,13 @@ public:
   /// Find or link, in the cache, the shared library of \p Objects linked with
   /// \p Options: its path, or "" after an error at \p Loc. A library path is
   /// content-addressed, so a changed library has a new path and a loaded one
-  /// is never replaced.
+  /// is never replaced. \p Minimal (a generated unit, ELF hosts): only the
+  /// objects and the C runtime's start files are linked, without library
+  /// search or default libraries, and by the linker itself (the command the
+  /// driver gives, computed once): its undefined symbols are those of the
+  /// libraries already loaded when it is loaded (\p Options is not used).
   std::string buildLibrary(SourceLocation Loc, ArrayRef<Object> Objects,
-                           StringRef Options);
+                           StringRef Options, bool Minimal = false);
 
   /// The options that link a library of the native code with the user's
   /// library \p Lib (-fnative-macro-lib=): its path and a run path on ELF
@@ -217,6 +221,19 @@ private:
   std::string recordObject(StringRef SourceKey, ArrayRef<std::string> Deps,
                            Object &Out);
   std::vector<std::string> baseOptions(bool Link) const;
+  /// The linker command of a minimal link (buildLibrary), with the objects
+  /// at ObjectsAt and the output at OutputAt; empty if the driver gave none.
+  struct LinkCommand {
+    std::vector<std::string> Args;
+    size_t ObjectsAt, OutputAt;
+  };
+  std::optional<LinkCommand> MinimalLink;
+public:
+  /// Libraries of generated units are linked minimally (buildLibrary).
+  bool minimalLinks() const;
+private:
+  bool minimalLinkCommand(ArrayRef<std::string> Opts, StringRef Object,
+                          StringRef Output, LinkCommand &Out);
   /// Compiles the sources \p Which. \p Pch: per source, the precompiled
   /// header it is compiled with (none if empty); a source that does not
   /// compile with one is reported in \p Retry instead (not recorded).

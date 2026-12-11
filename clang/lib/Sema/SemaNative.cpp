@@ -1086,14 +1086,19 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
       Objects.empty() ||
       Objects[0].Key.empty())
     return {};
+  // On ELF hosts a minimal link: the libraries it needs are loaded already
+  // (loadLibraries), and its undefined symbols are theirs.
   std::string LinkOptions;
+  bool Minimal = Cache->minimalLinks();
   for (const std::string &L : LoadedLibs) {
+    if (Minimal)
+      break;
     std::string O = Cache->linkOptionsFor(Loc, L);
     if (O.empty())
       return {};
     LinkOptions += O;
   }
-  std::string Lib = Cache->buildLibrary(Loc, Objects, LinkOptions);
+  std::string Lib = Cache->buildLibrary(Loc, Objects, LinkOptions, Minimal);
   if (Lib.empty())
     return {};
   llvm::TimeTraceScope Trace("NativeLoad");

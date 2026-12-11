@@ -890,17 +890,104 @@ void NativeBuildCache::finishPrepare() {
   Preparer.reset();
 }
 
+/// The words of the command lines of `clang -###` output (each word in
+/// double quotes, backslash escapes), one vector per line.
+static std::vector<std::vector<std::string>> parseCommands(StringRef Out) {
+  std::vector<std::vector<std::string>> Lines;
+  for (StringRef Line : llvm::split(Out, '\n')) {
+    Line = Line.trim();
+    if (!Line.starts_with("\""))
+      continue;
+    std::vector<std::string> Words;
+    std::string Cur;
+    bool In = false;
+    for (size_t I = 0; I < Line.size(); ++I) {
+      char C = Line[I];
+      if (!In) {
+        if (C == '"') {
+          In = true;
+          Cur.clear();
+        }
+      } else if (C == '\\' && I + 1 < Line.size()) {
+        Cur += Line[++I];
+      } else if (C == '"') {
+        In = false;
+        Words.push_back(Cur);
+      } else {
+        Cur += C;
+      }
+    }
+    Lines.push_back(std::move(Words));
+  }
+  return Lines;
+}
+
+bool NativeBuildCache::minimalLinks() const {
+  return nativeTriple(S).isOSBinFormatELF() && !isWindowsHost();
+}
+
+bool NativeBuildCache::minimalLinkCommand(ArrayRef<std::string> Opts,
+                                          StringRef Object, StringRef Output,
+                                          LinkCommand &Out) {
+  if (MinimalLink) {
+    Out = *MinimalLink;
+    return !Out.Args.empty();
+  }
+  MinimalLink = LinkCommand{{}, 0, 0};
+  std::vector<std::string> Args{Driver};
+  llvm::append_range(Args, Opts);
+  Args.push_back(Object.str());
+  Args.push_back("-o");
+  Args.push_back(Output.str());
+  Args.push_back("-###");
+  std::string Tmp =
+      join(Root, "tmp",
+           "link." + std::to_string(llvm::sys::Process::getProcessId()));
+  JobResult R = runJob(Args, Tmp + ".out", Tmp + ".rsp");
+  if (!R.Ok)
+    return false;
+  // The last command is the link; library directories are not searched.
+  std::vector<std::vector<std::string>> Lines = parseCommands(R.Output);
+  if (Lines.empty())
+    return false;
+  LinkCommand C{{}, 0, 0};
+  bool HaveObject = false, HaveOutput = false;
+  for (const std::string &W : Lines.back()) {
+    if (StringRef(W).starts_with("-L"))
+      continue;
+    if (W == Object && !HaveObject) {
+      C.ObjectsAt = C.Args.size();
+      HaveObject = true;
+      continue;
+    }
+    if (W == Output && !HaveOutput) {
+      C.OutputAt = C.Args.size();
+      HaveOutput = true;
+    }
+    C.Args.push_back(W);
+  }
+  if (!HaveObject || !HaveOutput || C.OutputAt >= C.ObjectsAt)
+    return false;
+  *MinimalLink = C;
+  Out = C;
+  return true;
+}
+
 std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
                                            ArrayRef<Object> Objects,
-                                           StringRef Options) {
+                                           StringRef Options, bool Minimal) {
   llvm::TimeTraceScope Trace("NativeLink");
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   if (Driver.empty()) {
     Diags.Report(Loc, diag::err_native_source_no_driver);
     return "";
   }
+  Minimal &= minimalLinks();
   std::vector<std::string> Opts = baseOptions(/*Link=*/true);
-  llvm::append_range(Opts, splitOptions(Options));
+  if (Minimal)
+    Opts.push_back("-nodefaultlibs");
+  else
+    llvm::append_range(Opts, splitOptions(Options));
   // -Xnative arguments come last: they add or override anything (4.5).
   llvm::append_range(Opts, S.Extra);
   std::vector<std::string> Sorted;
@@ -936,6 +1023,16 @@ std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
     Args.push_back(O.Path);
   Args.push_back("-o");
   Args.push_back(TmpLib);
+  LinkCommand C{{}, 0, 0};
+  if (Minimal && minimalLinkCommand(Opts, Objects[0].Path, TmpLib, C)) {
+    // The linker itself, with these objects and this output.
+    Args = C.Args;
+    Args[C.OutputAt] = TmpLib;
+    std::vector<std::string> Paths;
+    for (const Object &O : Objects)
+      Paths.push_back(O.Path);
+    Args.insert(Args.begin() + C.ObjectsAt, Paths.begin(), Paths.end());
+  }
   if (S.Verbose)
     Diags.Report(Loc, diag::remark_native_source) << 1 << Lib << Linking << "";
   JobResult R = runJob(Args, Tmp + ".out", Tmp + ".rsp");
