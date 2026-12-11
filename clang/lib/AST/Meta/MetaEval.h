@@ -247,7 +247,8 @@ public:
                  SmallVectorImpl<APValue> &Result);
   /// Reads \p Count code units of character-pointer argument \p ArgNo into
   /// \p Result (one byte per code unit: char and char8_t strings).
-  bool readString(unsigned ArgNo, uint64_t Count, std::string &Result);
+  virtual bool readString(unsigned ArgNo, uint64_t Count,
+                          std::string &Result);
 
   /// Result helpers: an integer or bool of the call's result type.
   APValue makeInt(uint64_t V) const;
