@@ -32,6 +32,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "MetaEval.h"
+#include "clang/AST/MetaDirect.h"
 #include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
@@ -544,6 +545,12 @@ static constexpr OverloadedOperatorKind OperatorIndices[] = {
     OO_ReturnVoid, // spec 16c
 };
 
+std::optional<StringRef> meta::operatorSymbol(uint64_t Value) {
+  if (Value == 0 || Value >= std::size(OperatorIndices))
+    return std::nullopt;
+  return StringRef(getOperatorSpelling(OperatorIndices[Value]));
+}
+
 static bool evaluateOperatorOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                                APValue &Result) {
   ReflectionValue R = Args[0].getReflection();
@@ -569,12 +576,10 @@ static bool evaluateOperatorOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 // source_location_of
 //===----------------------------------------------------------------------===//
 
-static bool evaluateSourceLocationOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
-                                     APValue &Result) {
-  ASTContext &C = Ctx.getASTContext();
-  ReflectionValue R = Args[0].getReflection();
-  SourceLocation Loc;
-  const DeclContext *DC = nullptr;
+void meta::sourceLocationOf(ReflectionValue R, SourceLocation &Loc,
+                            const DeclContext *&DC) {
+  Loc = SourceLocation();
+  DC = nullptr;
   auto FromDecl = [&](const Decl *D) {
     if (D) {
       Loc = D->getLocation();
@@ -618,6 +623,14 @@ static bool evaluateSourceLocationOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   case ReflectionKind::Preprocessor:
     break;
   }
+}
+
+static bool evaluateSourceLocationOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                                     APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  SourceLocation Loc;
+  const DeclContext *DC = nullptr;
+  sourceLocationOf(Args[0].getReflection(), Loc, DC);
   // Without a location (an unnamed type, a value, the null reflection, ...),
   // a null pointer: the source_location is then the default-constructed one
   // (its properties are implementation-defined).

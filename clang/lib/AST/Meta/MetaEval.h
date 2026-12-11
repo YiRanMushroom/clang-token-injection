@@ -99,7 +99,9 @@ public:
   ReflectionValue getReflection() const { return Value.getReflection(); }
 };
 
-enum class EvaluatorKind { Classic, Bytecode };
+/// Direct: the compiler calls the builtin itself, with no expression
+/// evaluated (clang/AST/MetaDirect.h, MetaDirect.cpp).
+enum class EvaluatorKind { Classic, Bytecode, Direct };
 
 /// The evaluation a metafunction runs in: the call, the evaluator's state
 /// (diagnostics, Sema proxy), and the evaluator-specific services (reading
@@ -113,11 +115,20 @@ class MetaContext {
   bool ThrowFailures = false;
   /// The error recorded by fail() when ThrowFailures is set.
   std::optional<PartialDiagnostic> Failure;
+  /// Without a call expression: the result type and the location.
+  QualType DirectResultType;
+  SourceLocation DirectLoc;
 
 protected:
   MetaContext(interp::State &S, const CallExpr *Call, unsigned BuiltinID,
               EvaluatorKind Kind)
       : S(S), Call(Call), BuiltinID(BuiltinID), Kind(Kind) {}
+  /// A call with no call expression (EvaluatorKind::Direct): the result
+  /// type and the location are given.
+  MetaContext(interp::State &S, unsigned BuiltinID, QualType ResultType,
+              SourceLocation Loc, EvaluatorKind Kind)
+      : S(S), Call(nullptr), BuiltinID(BuiltinID), Kind(Kind),
+        DirectResultType(ResultType), DirectLoc(Loc) {}
 
 public:
   virtual ~MetaContext();
@@ -132,6 +143,9 @@ public:
   /// The type of the call (the result type of the metafunction).
   QualType getResultType() const;
   SourceLocation getLoc() const;
+  /// The source range of the builtin call (its location when there is no
+  /// call expression).
+  SourceRange getCallRange() const;
 
   /// The Sema proxy of this evaluation; null if the evaluation is not
   /// language-mandated (folding, warnings, tooling).

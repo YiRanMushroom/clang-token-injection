@@ -1668,6 +1668,21 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
             unsigned(options::OPT_rtlib_EQ),
             unsigned(options::OPT_unwindlib_EQ)})
         Args.eraseArg(O);
+      // The program's MSVC runtime libraries (CMake's -Xclang
+      // --dependent-lib=msvcrtd) are recorded in the object as default
+      // libraries: not for a native target with another runtime.
+      if (Program.isWindowsMSVCEnvironment() &&
+          !Native.isWindowsMSVCEnvironment()) {
+        std::vector<std::string> Kept;
+        for (const Arg *A : Args.filtered(options::OPT_Xclang))
+          if (!StringRef(A->getValue()).starts_with("--dependent-lib="))
+            Kept.push_back(A->getValue());
+        Args.eraseArg(options::OPT_Xclang);
+        for (std::string &K : Kept) {
+          Extra.push_back("-Xclang");
+          Extra.push_back(std::move(K));
+        }
+      }
       Extra.push_back("--target=" + Native.str());
       // Native code is loaded into the compiler: the DLL runtime. The
       // platform's runtime libraries, as the native target's configuration

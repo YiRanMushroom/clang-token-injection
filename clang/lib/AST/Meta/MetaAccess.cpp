@@ -114,7 +114,7 @@ static CXXRecordDecl *getDesignatingClass(MetaContext &Ctx,
           : nullptr;
   if (RD)
     if (MetaSema *Sema = Ctx.getMetaSema())
-      Sema->ensureInstantiated(RD, Ctx.getCall()->getSourceRange());
+      Sema->ensureInstantiated(RD, Ctx.getCallRange());
   if (RD)
     RD = RD->getDefinition();
   if (!RD)
