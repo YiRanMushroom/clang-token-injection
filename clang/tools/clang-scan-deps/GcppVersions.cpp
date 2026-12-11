@@ -358,7 +358,7 @@ std::string requiredName(StringRef Name, StringRef Own, bool NV, bool NM) {
   return (Name + gcpp::nameSuffix(IV, NM)).str();
 }
 
-std::string quoted(StringRef S) {
+std::string jsonQuoted(StringRef S) {
   std::string Out;
   llvm::raw_string_ostream OS(Out);
   OS << llvm::json::Value(S.str());
@@ -679,15 +679,15 @@ public:
   }
   void key(StringRef K) {
     sep();
-    Text += quoted(K) + ": ";
+    Text += jsonQuoted(K) + ": ";
   }
   void item() { sep(); }
-  void str(StringRef S) { Text += quoted(S); }
+  void str(StringRef S) { Text += jsonQuoted(S); }
   void raw(StringRef S) { Text += S.str(); }
   void list(const std::vector<std::string> &L) {
     Text += "[";
     for (size_t I = 0; I != L.size(); ++I)
-      Text += (I ? ", " : "") + quoted(L[I]);
+      Text += (I ? ", " : "") + jsonQuoted(L[I]);
     Text += "]";
   }
   void field(StringRef K, StringRef S) { key(K); str(S); }
