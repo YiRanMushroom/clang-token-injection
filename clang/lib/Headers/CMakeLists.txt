@@ -352,6 +352,17 @@ set(gtl_files
 set(gtl_detail_files
   gtl/detail/hash
 )
+# The gtl headers as named modules (import gtl.syntax; ...): their sources,
+# not part of the resource headers, go to <prefix>/share/gtl, where the gcpp
+# CMake package finds them (gcpp::gtl) and compiles them in the user's build.
+set(gtl_module_files
+  gtl.cppm
+  gtl.macros.cppm
+  gtl.reflect.cppm
+  gtl.syntax.cppm
+  gtl.text.cppm
+  gtl.tokens.cppm
+)
 
 set(files
   ${core_files}
@@ -680,6 +691,22 @@ add_header_target("windows-resource-headers" ${windows_only_files})
 add_header_target("utility-resource-headers" ${utility_files})
 add_header_target("token-injection-resource-headers" "${gtl_files};${gtl_detail_files}")
 
+# The gtl module sources in the build tree, <build>/share/gtl, beside bin as
+# in an install.
+set(gtl_module_outputs)
+foreach(f ${gtl_module_files})
+  set(out "${LLVM_BINARY_DIR}/share/gtl/${f}")
+  add_custom_command(OUTPUT "${out}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gtl/modules/${f}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/gtl/modules/${f}" "${out}"
+    COMMENT "Copying gtl/modules/${f} to share/gtl")
+  list(APPEND gtl_module_outputs "${out}")
+endforeach()
+add_custom_target(gtl-module-sources DEPENDS ${gtl_module_outputs})
+set_target_properties(gtl-module-sources PROPERTIES FOLDER "Clang/Resources")
+add_dependencies(clang-resource-headers gtl-module-sources)
+
 get_clang_resource_dir(header_install_dir SUBDIR include)
 target_include_directories(clang-resource-headers INTERFACE
   $<BUILD_INTERFACE:${output_dir}>
@@ -711,6 +738,12 @@ install(
 install(
   FILES ${gtl_detail_files}
   DESTINATION ${header_install_dir}/gtl/detail
+  COMPONENT clang-resource-headers)
+
+list(TRANSFORM gtl_module_files PREPEND gtl/modules/ OUTPUT_VARIABLE gtl_module_sources)
+install(
+  FILES ${gtl_module_sources}
+  DESTINATION share/gtl
   COMPONENT clang-resource-headers)
 
 install(
