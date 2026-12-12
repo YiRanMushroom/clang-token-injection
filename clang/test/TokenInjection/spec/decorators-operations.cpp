@@ -109,3 +109,45 @@ consteval decorator_result q(info c) {
 static_assert(!is_open(^^QQ) && has_definition(^^QQ));
 inline int iv = 0;
 static_assert(is_inline(^^iv));
+
+// Spec 9.2: define_outside of a local class puts the tokens in its block,
+// right after it, where its locals are visible; also from the decorator of
+// a member of a local class, in a member function body, and in each
+// specialization of a function template.
+consteval decorator_result in_block(info c) {
+  return define_outside(^^{ using LL = \(c); constexpr int copy = local; });
+}
+consteval decorator_result in_block_member(info) {
+  return define_outside(^^{ constexpr int twice = local * 2; });
+}
+consteval decorator_result in_block_size(info c) {
+  return define_outside(^^{ static_assert(local == sizeof(\(c))); });
+}
+void local_define_outside() {
+  constexpr int local = 3;
+  @in_block struct L { int v = 1; };
+  LL l;
+  static_assert(copy == 3);
+  struct N { @in_block_member int x; };
+  static_assert(twice == 6);
+  {
+    constexpr int local = 4;
+    @in_block struct L { int v = 2; };
+    static_assert(copy == 4 && LL{}.v == 2);
+  }
+  (void)l;
+}
+struct LocalDefineOutside {
+  constexpr int f() {
+    constexpr int local = 5;
+    @in_block struct L { };
+    return copy;
+  }
+};
+static_assert(LocalDefineOutside().f() == 5);
+template <class T> void local_define_outside_t() {
+  constexpr int local = sizeof(T);
+  @in_block_size struct L { T a; };
+}
+template void local_define_outside_t<int>();
+template void local_define_outside_t<char>();

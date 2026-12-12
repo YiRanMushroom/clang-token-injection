@@ -351,6 +351,9 @@ public:
   /// Runs what waits, in order, unless a decorated declaration being parsed
   /// holds it.
   void flushFinal();
+  /// flushFinal for the entities declared in a block only (the members of
+  /// the class whose member function body is parsed wait for the class).
+  void flushLocalFinals();
   ///@}
 
   /// The definition \p Def of an entity was completed (a class at its '}',

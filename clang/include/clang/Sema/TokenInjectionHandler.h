@@ -262,6 +262,11 @@ public:
                                      llvm::function_ref<void(ArrayRef<Stmt *>)>
                                          OnStatement) = 0;
 
+  /// Spec 9.2: the tokens \p Seq of a define_outside of an entity declared
+  /// in the block being parsed, parsed there as statements, after the
+  /// declaration (onBlockStatementEnd puts them after its statement).
+  virtual void defineInBlock(const TokenSequence *Seq, SourceLocation Site) = 0;
+
   /// Not a parse: the end of the first declaration of the tokens \p Toks of
   /// a replacement, after the access-specifiers before it (spec 11.1,
   /// 11.4); \p Begin receives where the declaration begins.

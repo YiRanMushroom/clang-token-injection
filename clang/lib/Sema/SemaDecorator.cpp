@@ -2618,6 +2618,26 @@ void SemaDecorator::runFinal(const Final &F) {
       while (const auto *RD = dyn_cast<CXXRecordDecl>(
                  Outer->getLexicalDeclContext()))
         Outer = RD;
+      // In the block it was declared in: the one being parsed, or the one
+      // being instantiated (TransformInjectedTokens, Declaration form).
+      if (Outer->getDeclContext()->isFunctionOrMethod()) {
+        sema::TokenInjectionHandler *H =
+            S.TokenInjection().requireTokenInjectionHandler(Op.Site);
+        if (H && !Op.Tokens->empty() && generatedDepthOk(Op.Tokens, Op.Site)) {
+          llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+          if (S.inTemplateInstantiation()) {
+            SmallVector<Decl *, 2> Declared;
+            [[maybe_unused]] bool InBlock =
+                S.TokenInjection().injectIntoInstantiatedBlock(
+                    Op.Tokens, SourceRange(Op.Site), Declared);
+            assert(InBlock && "a decorated local declaration is instantiated "
+                              "in its block (onBlockStatementEnd)");
+          } else {
+            H->defineInBlock(Op.Tokens, Op.Site);
+          }
+        }
+        continue;
+      }
       // A block with braces only: export or extern written on the
       // declaration itself does not extend to what follows it.
       auto *Lex = const_cast<DeclContext *>(Outer->getLexicalDeclContext());
@@ -3180,6 +3200,22 @@ bool SemaDecorator::generatedDepthOk(const TokenSequence *Seq,
     Loc = Seq->tokens().front().getLocation();
   S.Diag(Loc, diag::err_ti_decorator_injection_depth) << Max;
   return false;
+}
+
+void SemaDecorator::flushLocalFinals() {
+  if (!HoldAt.empty() || Flushing)
+    return;
+  Flushing = true;
+  for (size_t I = 0; I < Finals.size();) {
+    if (!Finals[I].D->getParentFunctionOrMethod()) {
+      ++I;
+      continue;
+    }
+    Final F = std::move(Finals[I]);
+    Finals.erase(Finals.begin() + I);
+    runFinal(F);
+  }
+  Flushing = false;
 }
 
 void SemaDecorator::flushFinal() {

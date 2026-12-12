@@ -2668,17 +2668,22 @@ void TokenInjectionParser::onBlockStatementEnd(Parser::StmtVector &Stmts,
                                                unsigned First,
                                                SourceLocation Begin,
                                                bool InStmtExpr) {
+  // After the statement: what define_outside of what it declared parsed.
+  llvm::scope_exit AppendDefined([&] {
+    Stmts.append(BlockStatements.begin(), BlockStatements.end());
+    BlockStatements.clear();
+  });
   SemaTokenInjection &TI = P.Actions.TokenInjection();
   // A decorated declaration of a templated function (spec 12.4): its
   // decorators run on each specialization, where it is instantiated, with
   // the names visible before it. A local class runs them at its own
-  // instantiation.
+  // instantiation, in that place too (define_outside into the block).
   if (P.Actions.CurContext->isDependentContext() && Begin.isValid()) {
     for (unsigned I = First, N = Stmts.size(); I != N; ++I) {
       auto *DS = dyn_cast<DeclStmt>(Stmts[I]);
       if (!DS || llvm::none_of(DS->decls(), [](const Decl *D) {
             const auto *A = D->getAttr<TIDecoratorsAttr>();
-            return A && A->getPerSpecialization() && !isa<CXXRecordDecl>(D);
+            return A && A->getPerSpecialization();
           }))
         continue;
       InjectionSite Site =

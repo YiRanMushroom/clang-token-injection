@@ -721,9 +721,12 @@ TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
   if (Replaced)
     TIP.parseReplacement(SD.takeReplacement(Taken), Prefix);
   // What waits for the end of the declaration waits for the outermost class
-  // if the declaration is a member.
+  // if the declaration is a member; one in a block (of a member function)
+  // runs now, in the block (spec 9.2).
   if (P.ClassStack.empty())
     SD.flushFinal();
+  else if (Taken && Taken->getDeclContext()->isFunctionOrMethod())
+    SD.flushLocalFinals();
 }
 
 /// The declarations of \p DC after \p After (all of them if it is null).

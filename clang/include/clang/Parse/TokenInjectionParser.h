@@ -56,6 +56,7 @@ public:
                                  OnStatement) override;
   size_t replacementDeclarationEnd(ArrayRef<Token> Toks,
                                    size_t &Begin) override;
+  void defineInBlock(const TokenSequence *Seq, SourceLocation Site) override;
   ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
                                              SourceRange Site,
                                              const InjectionSite &At) override;
@@ -966,6 +967,8 @@ private:
   /// The static blocks of each class, namespace or function so far (their
   /// variables' names: the same in each translation unit for a class).
   llvm::DenseMap<const DeclContext *, unsigned> StaticBlockCounts;
+  /// What defineInBlock parsed, for the block statement being parsed.
+  SmallVector<Stmt *, 4> BlockStatements;
   /// The name of the function of the static block being parsed in a class.
   IdentifierInfo *StaticBlockFunction = nullptr;
 
