@@ -118,6 +118,44 @@ struct C {
 };
 static_assert(C::r1 && !C::r2 && sizeof(C) == sizeof(int));
 
+// A member declarator at the cut-off: a parameter list, an initializer or a
+// bit-field width may follow.
+struct CM {
+  consteval {
+    bool abs = is_well_formed(^^{ Abs ab });             // (); may follow
+    bool abs2 = is_well_formed(^^{ Abs ab; });
+    bool list = is_well_formed(^^{ int d, e });
+    bool list2 = is_well_formed(^^{ int f, Abs g; });
+    bool bits = is_well_formed(^^{ int h : 3 });
+    queue_injection(^^{ static constexpr bool r = \(tf(abs)) && !\(tf(abs2)) &&
+                        \(tf(list)) && !\(tf(list2)) && \(tf(bits)); });
+  }
+};
+static_assert(CM::r);
+
+// At an instantiation of a function template: the locals before the block.
+template <class T> int tfn() {
+  T local = 0;
+  consteval {
+    if (!is_well_formed(^^{ T copy = local; }) || is_well_formed(^^{ T copy = nolocal; }))
+      throw 1;
+  }
+  return local;
+}
+int tfn_use = tfn<int>();
+
+// In a decorator of a local class: in its block (spec 9.2), with the locals.
+consteval std::meta::decorator_result in_block(std::meta::info) {
+  if (!is_well_formed(^^{ int copy = local; }) || is_well_formed(^^{ int copy = nolocal; }))
+    throw 1;
+  return std::meta::define_outside(^^{ });
+}
+void lfn() {
+  int local = 3;
+  @in_block struct L { };
+  (void)local;
+}
+
 // In a function: statements, with the locals in scope.
 void fn() {
   int local = 0;
