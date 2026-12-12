@@ -186,3 +186,22 @@ consteval {
   bool i = is_well_formed(^^{ constexpr int z = bad<int>(); });
   (void)i;
 }
+
+// In a class being defined, the complete-class contexts of the tokens are
+// checked too: an error counts unless members declared later could remove
+// it (a name not declared yet, the class still incomplete, an overload set
+// that may grow, the class and its members).
+struct CL {
+  consteval {
+    if (std::meta::is_well_formed(^^{ int f() { return "no"; } })) throw 1;
+    if (!std::meta::is_well_formed(^^{ int g() { return later; } })) throw 2;
+    if (!std::meta::is_well_formed(^^{ int h() { return sizeof(CL); } })) throw 3;
+    if (!std::meta::is_well_formed(^^{ int k() { return over(1); } })) throw 4;
+    if (!std::meta::is_well_formed(^^{ int m() { return 1; } })) throw 5;
+    if (std::meta::is_well_formed(^^{ int d = "no"; })) throw 6;
+    if (!std::meta::is_well_formed(^^{ int e = later2; })) throw 7;
+    if (!std::meta::is_well_formed(^^{ int n() { CL a; return a.zz; } })) throw 8;
+  }
+  int later = 1, later2 = 2, zz = 3;
+  int over(int) { return 0; }
+};

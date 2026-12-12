@@ -79,6 +79,9 @@ public:
   /// During IsWellFormed: the current token is the cut-off token (the parser
   /// has not acted on it yet).
   bool atCutOffToken() const;
+  /// During a trial: the class being defined whose late-parsed parts (of
+  /// the members the trial added) are being parsed, or null (spec 2.7).
+  const CXXRecordDecl *trialLateClass() const { return TrialLateClass; }
   ///@}
 
   /// \name Hook entry points
@@ -1014,6 +1017,8 @@ private:
   const InjectedParseScope *CutOffParse = nullptr;
   /// IsWellFormed is parsing: declarations do not reach the consumer.
   bool CheckingWellFormed = false;
+  /// trialLateClass().
+  const CXXRecordDecl *TrialLateClass = nullptr;
   /// A trial's parse reached its cut-off token where the next declaration,
   /// member or statement would start (InjectedParseScope::parseItems).
   bool CutOffAtBoundary = false;
