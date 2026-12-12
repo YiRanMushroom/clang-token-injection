@@ -7919,12 +7919,31 @@ static bool refersToExpressionObject(const APValue &V) {
 /// upstream does; storing them too needs the bytecode interpreter to register a
 /// non-scalar stored value for an earlier declaration of the variable
 /// (Compiler::registerRedecl), see FIX-R13-STORED-VALUES.
+/// \p E calls a consteval function outside a constant expression whose
+/// value is kept (a ConstantExpr): its value is not computed again where the
+/// AST is read (std::define_static_array makes its array where it runs).
+static bool callsImmediateFunction(const Stmt *E) {
+  if (!E || isa<ConstantExpr>(E))
+    return false;
+  if (const auto *Call = dyn_cast<CallExpr>(E))
+    if (const FunctionDecl *FD = Call->getDirectCallee();
+        FD && FD->isImmediateFunction())
+      return true;
+  for (const Stmt *Child : E->children())
+    if (callsImmediateFunction(Child))
+      return true;
+  return false;
+}
+
 static bool shouldStoreEvaluatedValue(const ASTContext &Ctx, const APValue &V,
-                                      QualType T) {
+                                      const VarDecl *VD) {
+  QualType T = VD->getType();
   if (V.isInt() || V.isFloat())
     return true;
   if (V.isAbsent() || refersToExpressionObject(V))
     return false;
+  if (callsImmediateFunction(VD->getInit()))
+    return true;
   bool IsConstevalOnly = false, HasTokenSequence = false;
   visitConstevalOnlyConstituents(
       Ctx, V, T, [&](const ConstevalOnlyConstituent &C) {
@@ -7962,7 +7981,7 @@ void ASTRecordWriter::AddVarDeclInit(const VarDecl *VD) {
     // interpreter take it).
     const APValue *Evaluated = VD->getEvaluatedValue();
     if (Evaluated &&
-        shouldStoreEvaluatedValue(VD->getASTContext(), *Evaluated, VD->getType()))
+        shouldStoreEvaluatedValue(VD->getASTContext(), *Evaluated, VD))
       Val |= 8;
   }
   push_back(Val);

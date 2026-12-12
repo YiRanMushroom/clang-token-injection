@@ -7,7 +7,7 @@
 // dynamic initialization; at namespace scope, once in the translation unit;
 // in a function, the first time control reaches it (again after an
 // exception). A class template's block is instantiated with the
-// specialization. It declares no name.
+// specialization. It declares no name. Not in a local class.
 
 #include <cstdio>
 #include <meta>
@@ -17,7 +17,7 @@
 
 #ifdef ERRORS
 void loc() {
-  struct L { static { } };   // expected-error {{a static block in a local class is not implemented yet}}
+  struct L { static { } };   // expected-error {{a static block is not allowed in a local class}}
 }
 #else
 
