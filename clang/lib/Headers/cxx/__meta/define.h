@@ -230,9 +230,14 @@ consteval info reflect_constant_string(_Rp &&__r) {
     __SIZE_TYPE__ __n = extent_v<remove_reference_t<_Rp>>;
     if (__n && std::is_string_literal(__r))
       --__n;
+    __v.reserve(__n + 1);
     for (__SIZE_TYPE__ __i = 0; __i != __n; ++__i)
       __v.push_back(meta::reflect_constant(static_cast<_CharT>(__r[__i])));
   } else {
+    // Reserved first: growing one element at a time relocates the elements
+    // already made, step by step in constant evaluation.
+    if constexpr (ranges::sized_range<_Rp>)
+      __v.reserve(static_cast<__SIZE_TYPE__>(ranges::size(__r)) + 1);
     for (auto &&__c : __r)
       __v.push_back(meta::reflect_constant(static_cast<_CharT>(__c)));
   }
@@ -244,6 +249,8 @@ template <ranges::input_range _Rp>
 consteval info reflect_constant_array(_Rp &&__r) {
   using _Tp = ranges::range_value_t<_Rp>;
   vector<info> __v;
+  if constexpr (ranges::sized_range<_Rp>)
+    __v.reserve(static_cast<__SIZE_TYPE__>(ranges::size(__r)));
   for (auto &&__e : __r)
     __v.push_back(meta::reflect_constant(_Tp(static_cast<decltype(__e)>(__e))));
   if (__v.empty())

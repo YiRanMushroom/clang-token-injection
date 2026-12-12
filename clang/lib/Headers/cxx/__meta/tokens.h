@@ -77,6 +77,9 @@ enum class token_kind {
 
 template <class _CharT>
 constexpr __SIZE_TYPE__ __token_strlen(const _CharT *__s) {
+  // One step for char (the constant evaluator runs __builtin_strlen itself).
+  if constexpr (__is_same(_CharT, char))
+    return __builtin_strlen(__s);
   __SIZE_TYPE__ __n = 0;
   while (__s[__n])
     ++__n;
