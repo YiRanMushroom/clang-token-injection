@@ -848,11 +848,16 @@ DeclContext *
 EffectJournal::injectionPlace(InjectionSource Source,
                               SmallVectorImpl<PendingInjection> &Before) {
   // Where queue_injection would put tokens: after a consteval block, in its
-  // scope; from a decorator, in the namespace of the decorated entity
-  // (define_outside).
+  // scope; from a decorator, where define_outside puts them (spec 9.2): in
+  // the block of a local class, else in the namespace of the outermost
+  // class.
   auto *Place = const_cast<DeclContext *>(Source.getPlace());
-  if (!Source.Block)
-    Place = Place->getEnclosingNamespaceContext();
+  if (!Source.Block) {
+    while (isa<CXXRecordDecl>(Place))
+      Place = Place->getParent();
+    if (!Place->isFunctionOrMethod())
+      Place = Place->getEnclosingNamespaceContext();
+  }
   for (const PendingInjection &P : Pending)
     if (P.Source == Source &&
         (!P.Target || Decl::castToDeclContext(P.Target)->getPrimaryContext() ==

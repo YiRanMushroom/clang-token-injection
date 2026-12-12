@@ -3353,6 +3353,14 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
   //   member-declarator-list ',' member-declarator
 
   while (true) {
+    // is_well_formed (spec 2.7): at the cut-off, a member that is not a
+    // function may still become one, or get an initializer or a bit-field
+    // width; the member declarator is not finished.
+    if (TokenInjection && !DeclaratorInfo.isFunctionDeclarator() &&
+        TokenInjection->atCutOffToken()) {
+      cutOffParsing();
+      return nullptr;
+    }
     InClassInitStyle HasInClassInit = ICIS_NoInit;
     bool HasStaticInitializer = false;
     if (Tok.isOneOf(tok::equal, tok::l_brace) && PureSpecLoc.isInvalid()) {

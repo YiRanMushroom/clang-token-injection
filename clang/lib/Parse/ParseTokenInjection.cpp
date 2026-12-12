@@ -1824,6 +1824,7 @@ struct TokenInjectionParser::TrialSession {
   TrialSession(TokenInjectionParser &TIP, Sema &S) : Diagnostics(TIP, S) {}
   DeclContext *Place = nullptr;
   bool InPlace = false;
+  const InjectionSite *InstantiationSite = nullptr;
   AccessSpecifier Access = AS_none;
   WellFormedDiagnostics Diagnostics;
   NullCompletion Completion;
@@ -1844,11 +1845,17 @@ void TokenInjectionParser::BeginWellFormedTrials(const InjectionSource &Source,
   Sema &S = P.Actions;
   auto T = std::make_unique<TrialSession>(*this, S);
   T->Place = Place;
-  // A consteval block's tokens follow it where the parser is; elsewhere (a
-  // decorator, a block of a template instantiation) the site is rebuilt.
-  if (Source.Block && S.CurContext == Place)
+  // A consteval block's tokens follow it where the parser is, as do those of
+  // a decorator of a local class (in its block, spec 9.2); elsewhere (a
+  // decorator in a namespace, a block of a template instantiation) the site
+  // is rebuilt.
+  if ((Source.Block || Place->isFunctionOrMethod()) && S.CurContext == Place)
     for (Scope *Sc = P.getCurScope(); Sc && !T->InPlace; Sc = Sc->getParent())
       T->InPlace = Sc->getEntity() == Place;
+  // At a template instantiation: the site of the consteval block, whose
+  // frames name the locals before it.
+  if (!T->InPlace && Place->isFunctionOrMethod())
+    T->InstantiationSite = S.TokenInjection().getInstantiationSite(Place);
   if (auto *RD = dyn_cast<CXXRecordDecl>(Place)) {
     T->Access = Source.Block ? Source.Block->getAccess() : AS_none;
     if (T->Access == AS_none)
@@ -1897,6 +1904,12 @@ TokenInjectionParser::RunWellFormedTrial(
   CutOffAtBoundary = false;
   PendingCutOff = true;
   InjectionContext Ctx;
+  std::optional<SemaTokenInjection::LookupMarkScope> Mark;
+  if (T.InstantiationSite) {
+    Ctx = InjectionContext(*T.InstantiationSite);
+    if (T.InstantiationSite->LookupMark)
+      Mark.emplace(S.TokenInjection(), T.InstantiationSite->LookupMark);
+  }
   Ctx.Loc = Site.getBegin();
   Ctx.Context = T.Place;
   Ctx.Owner = cast<Decl>(T.Place);
