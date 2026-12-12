@@ -26,6 +26,12 @@
  *                           (__wire_store_float)
  *   's' string              8-byte length, then the bytes
  *   'l' list                8-byte count, then the elements
+ *   'a' list of numbers     the element class ('i' signed, 'u' unsigned, 'b'
+ *                           bool, 'f' floating), its size (1, 2, 4 or 8), an
+ *                           8-byte count, then the values as they are in
+ *                           memory: a vector, array or span of numbers, in one
+ *                           copy each way (std::meta::raw::store_range and
+ *                           load_range)
  * 8-byte numbers are little endian: the byte order of every host the compiler
  * runs on, which raw memory and native code use.
  */
@@ -174,6 +180,75 @@ constexpr void __wire_copy(__wire_address __d, __wire_address __s,
     __builtin_memmove(__wire_ptr(__d), __wire_ptr(__s), __n);
   }
 }
+/// __n bytes (1, 2, 4 or 8) at __a, as an unsigned integer.
+constexpr unsigned long long __wire_load_n(__wire_address __a,
+                                           unsigned __n) {
+  if consteval {
+    switch (__n) {
+    case 1:
+      return __builtin_meta_raw_load8(__a);
+    case 2:
+      return __builtin_meta_raw_load16(__a);
+    case 4:
+      return __builtin_meta_raw_load32(__a);
+    default:
+      return __builtin_meta_raw_load64(__a);
+    }
+  } else {
+    unsigned long long __v = 0;
+    __builtin_memcpy(&__v, __wire_ptr(__a), __n);
+    return __v;
+  }
+}
+/// The __n values [__f, __f + __n) to __d as they are in memory, and back:
+/// one call (std::meta::raw::store_range / load_range) in constant
+/// evaluation.
+template <class _Tp>
+constexpr void __wire_store_range(__wire_address __d, const _Tp *__f,
+                                  ::std::size_t __n) {
+  if consteval {
+    __builtin_meta_raw_store_range(__d, __f, __n);
+  } else {
+    __builtin_memcpy(__wire_ptr(__d), __f, __n * sizeof(_Tp));
+  }
+}
+template <class _Tp>
+constexpr void __wire_load_range(_Tp *__f, __wire_address __s,
+                                 ::std::size_t __n) {
+  if consteval {
+    __builtin_meta_raw_load_range(__f, __s, __n);
+  } else {
+    __builtin_memcpy(__f, __wire_ptr(__s), __n * sizeof(_Tp));
+  }
+}
+
+// The element types a list stores as they are in memory (format 'a' below):
+// integers, bool, characters, enumerations, float and double.
+template <class _Tp>
+concept __wire_packable =
+    same_as<_Tp, remove_cv_t<_Tp>> &&
+    ((is_integral_v<_Tp> &&
+      (sizeof(_Tp) == 1 || sizeof(_Tp) == 2 || sizeof(_Tp) == 4 ||
+       sizeof(_Tp) == 8)) ||
+     (is_enum_v<_Tp> && __wire_arithmetic<underlying_type_t<_Tp>> &&
+      (sizeof(_Tp) == 1 || sizeof(_Tp) == 2 || sizeof(_Tp) == 4 ||
+       sizeof(_Tp) == 8)) ||
+     same_as<_Tp, float> || same_as<_Tp, double>);
+// The element class of a packed list: 'i' signed, 'u' unsigned, 'b' bool,
+// 'f' floating point.
+template <class _Tp> constexpr unsigned char __wire_class() {
+  if constexpr (is_enum_v<_Tp>)
+    return __wire_class<underlying_type_t<_Tp>>();
+  else if constexpr (is_same_v<_Tp, bool>)
+    return 'b';
+  else if constexpr (is_floating_point_v<_Tp>)
+    return 'f';
+  else if constexpr (is_unsigned_v<_Tp>)
+    return 'u';
+  else
+    return 'i';
+}
+
 /// Copies [__p, __p + __n) (the evaluator's characters in constant
 /// evaluation) to __d.
 constexpr void __wire_copy_from(__wire_address __d, const char *__p,
@@ -286,6 +361,17 @@ public:
   constexpr __kind __get_kind() const;
   constexpr void __serialize(::std::string &__output) const;
   constexpr static __wire_data __parse(const char *&__p, const char *__end);
+  /// A list of the __n values [__first, __first + __n), stored as they are
+  /// in memory (format 'a'); it is a list like any other.
+  template <class _Tp>
+  constexpr static __wire_data __packed(const _Tp *__first, ::std::size_t __n);
+  /// The length of the list if it is stored as values of _Tp's class and
+  /// size, else size_t(-1); then __unpack copies them to __first.
+  template <class _Tp> constexpr ::std::size_t __packed_size() const;
+  template <class _Tp>
+  constexpr void __unpack(_Tp *__first, ::std::size_t __n) const {
+    __wire_load_range(__first, __bytes() + 11, __n);
+  }
   /// The encoded bytes: what the compiler or the native code is given.
   constexpr __wire_address __address() const { return __wire_load64(__p_); }
   constexpr ::std::size_t __length() const { return __wire_load64(__p_ + 8); }
@@ -447,6 +533,8 @@ constexpr __wire_data<_Dp> __wire_data<_Dp>::list(::std::span<const __wire_data>
 
 template <class _Dp>
 constexpr ::std::size_t __wire_data<_Dp>::__skip(__wire_address __a) {
+  if (__wire_load8(__a) == 'a')
+    return 11 + __wire_load8(__a + 2) * __wire_load64(__a + 3);
   switch (static_cast<__kind>(__wire_load8(__a))) {
   case __kind::__sint:
   case __kind::__uint:
@@ -472,6 +560,23 @@ constexpr ::std::size_t __wire_data<_Dp>::__measure(const char *__p,
   ::std::size_t __left = static_cast<::std::size_t>(__end - __p);
   if (__left == 0)
     __fail("std::meta::wire_data: truncated data");
+  if (*__p == 'a') {
+    if (__left < 11)
+      __fail("std::meta::wire_data: truncated data");
+    unsigned char __c = static_cast<unsigned char>(__p[1]);
+    unsigned __s = static_cast<unsigned char>(__p[2]);
+    bool __ok = __c == 'f' ? __s == 4 || __s == 8
+                : __c == 'b' ? __s == 1
+                : (__c == 'i' || __c == 'u') &&
+                      (__s == 1 || __s == 2 || __s == 4 || __s == 8);
+    if (!__ok)
+      __fail("std::meta::wire_data: malformed data");
+    const char *__q = __p + 3;
+    unsigned long long __c8 = __wire_get8(__q, __end);
+    if (__c8 > (__left - 11) / __s)
+      __fail("std::meta::wire_data: truncated data");
+    return 11 + __c8 * __s;
+  }
   switch (static_cast<__kind>(*__p)) {
   case __kind::__sint:
   case __kind::__uint:
@@ -513,14 +618,42 @@ template <class _Dp>
 constexpr typename __wire_data<_Dp>::__kind __wire_data<_Dp>::__get_kind() const {
   if (!__p_)
     __fail("std::meta::wire_data: use of a moved-from value");
-  return static_cast<__kind>(__wire_load8(__bytes()));
+  unsigned char __k = __wire_load8(__bytes());
+  return __k == 'a' ? __kind::__lst : static_cast<__kind>(__k);
 }
 
 template <class _Dp>
 constexpr ::std::size_t __wire_data<_Dp>::size() const {
   if (__get_kind() != __kind::__lst)
     __fail("std::meta::wire_data::size: not a list");
-  return __wire_load64(__bytes() + 1);
+  __wire_address __b = __bytes();
+  return __wire_load8(__b) == 'a' ? __wire_load64(__b + 3)
+                                  : __wire_load64(__b + 1);
+}
+
+template <class _Dp>
+template <class _Tp>
+constexpr __wire_data<_Dp> __wire_data<_Dp>::__packed(const _Tp *__first,
+                                                      ::std::size_t __n) {
+  __wire_address __h = __block(11 + __n * sizeof(_Tp));
+  __wire_address __q = __h + 32;
+  __wire_store8(__q, 'a');
+  __wire_store8(__q + 1, __wire_class<_Tp>());
+  __wire_store8(__q + 2, sizeof(_Tp));
+  __wire_store64(__q + 3, __n);
+  __wire_store_range(__q + 11, __first, __n);
+  return __wire_data(__take{}, __h);
+}
+
+template <class _Dp>
+template <class _Tp>
+constexpr ::std::size_t __wire_data<_Dp>::__packed_size() const {
+  __get_kind();
+  __wire_address __b = __bytes();
+  if (__wire_load8(__b) != 'a' || __wire_load8(__b + 1) != __wire_class<_Tp>() ||
+      __wire_load8(__b + 2) != sizeof(_Tp))
+    return static_cast<::std::size_t>(-1);
+  return __wire_load64(__b + 3);
 }
 
 template <class _Dp>
@@ -528,6 +661,28 @@ constexpr __wire_data<_Dp> __wire_data<_Dp>::operator[](::std::size_t __i) const
   if (__get_kind() != __kind::__lst)
     __fail("std::meta::wire_data::operator[]: not a list");
   __wire_address __b = __bytes();
+  if (__wire_load8(__b) == 'a') {
+    if (__i >= __wire_load64(__b + 3))
+      __fail("std::meta::wire_data::operator[]: index out of range");
+    unsigned char __c = __wire_load8(__b + 1);
+    unsigned __s = __wire_load8(__b + 2);
+    unsigned long long __v = __wire_load_n(__b + 11 + __i * __s, __s);
+    switch (__c) {
+    case 'b':
+      return __wire_data(__v != 0);
+    case 'u':
+      return __wire_data(__v);
+    case 'f':
+      if (__s == 4)
+        return __wire_data(
+            __builtin_bit_cast(float, static_cast<unsigned int>(__v)));
+      return __wire_data(__builtin_bit_cast(double, __v));
+    default: {
+      unsigned __shift = 64 - 8 * __s;
+      return __wire_data(static_cast<long long>(__v << __shift) >> __shift);
+    }
+    }
+  }
   if (__i >= __wire_load64(__b + 1))
     __fail("std::meta::wire_data::operator[]: index out of range");
   // The cursor in the header: the element last reached and its offset.
@@ -563,7 +718,14 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
     if (__get_kind() != __kind::__str)
       __fail("std::meta::wire_data::as<std::string>: not a string");
     __wire_address __b = __bytes();
-    return ::std::string(__wire_view(__b + 9, __wire_load64(__b + 1)));
+    ::std::size_t __n = __wire_load64(__b + 1);
+    if consteval {
+      ::std::string __s(__n, '\0');
+      __wire_load_range(__s.data(), __b + 9, __n);
+      return __s;
+    } else {
+      return ::std::string(__wire_view(__b + 9, __n));
+    }
   } else {
     static_assert(__wire_arithmetic<_Tp>,
                   "std::meta::wire_data::as<T>: T must be an arithmetic type "
@@ -775,6 +937,8 @@ template <class _Tp, ::std::size_t _Ext>
   requires __wire_sendable<remove_cv_t<_Tp>>
 struct wire<::std::span<_Tp, _Ext>> {
   static constexpr __lazy_t<_Tp, wire_data> to(const ::std::span<_Tp, _Ext> &__v) {
+    if constexpr (__wire_packable<remove_cv_t<_Tp>>)
+      return __lazy_t<_Tp, wire_data>::__packed(__v.data(), __v.size());
     ::std::vector<__lazy_t<_Tp, wire_data>> __l;
     for (const auto &__x : __v)
       __l.push_back(wire<remove_cv_t<_Tp>>::to(__x));
@@ -874,12 +1038,21 @@ struct wire<_Tp> {
   using __e = typename _Tp::value_type;
   static constexpr ::std::size_t __n = tuple_size_v<_Tp>;
   static constexpr __lazy_t<_Tp, wire_data> to(const _Tp &__v) {
+    if constexpr (__wire_packable<__e>)
+      return __lazy_t<_Tp, wire_data>::__packed(__v.data(), __n);
     ::std::vector<__lazy_t<_Tp, wire_data>> __l;
     for (const __e &__x : __v)
       __l.push_back(wire<__e>::to(__x));
     return __lazy_t<_Tp, wire_data>::list(__l);
   }
   static constexpr _Tp from(const __lazy_t<_Tp, wire_data> &__d) {
+    if constexpr (__wire_packable<__e>) {
+      if (__d.template __packed_size<__e>() == __n) {
+        _Tp __r{};
+        __d.__unpack(__r.data(), __n);
+        return __r;
+      }
+    }
     __wire_check_size<_Tp>(__d, __n);
     return [&]<::std::size_t... _Is>(index_sequence<_Is...>) {
       return _Tp{wire<__e>::from(__d[_Is])...};
@@ -915,17 +1088,41 @@ template <class _Tp>
            __wire_crosses<typename __wire_element<_Tp>::type>
 struct wire<_Tp> {
   using __e = typename __wire_element<_Tp>::type;
+  // A vector of values stored as they are: one copy each way.
+  static constexpr bool __contiguous = __wire_is_std<_Tp>("vector") &&
+                                       __wire_packable<__e> &&
+                                       !is_same_v<__e, bool>;
   static constexpr __lazy_t<_Tp, wire_data> to(const _Tp &__v) {
+    if constexpr (__contiguous)
+      return __lazy_t<_Tp, wire_data>::__packed(__v.data(), __v.size());
     ::std::vector<__lazy_t<_Tp, wire_data>> __l;
     for (const auto &__x : __v)
       __l.push_back(wire<__e>::to(__e(__x)));
     return __lazy_t<_Tp, wire_data>::list(__l);
   }
   static constexpr _Tp from(const __lazy_t<_Tp, wire_data> &__d) {
-    ::std::vector<__e> __l;
-    for (::std::size_t __i = 0, __n = __d.size(); __i != __n; ++__i)
-      __l.push_back(wire<__e>::from(__d[__i]));
-    return _Tp(__l.begin(), __l.end());
+    if constexpr (__contiguous) {
+      if (::std::size_t __n = __d.template __packed_size<__e>();
+          __n != static_cast<::std::size_t>(-1)) {
+        _Tp __r(__n);
+        __d.__unpack(__r.data(), __n);
+        return __r;
+      }
+    }
+    if constexpr (__wire_is_std<_Tp>("vector")) {
+      // The elements built in place (the other containers from a vector).
+      _Tp __r;
+      ::std::size_t __n = __d.size();
+      __r.reserve(__n);
+      for (::std::size_t __i = 0; __i != __n; ++__i)
+        __r.push_back(wire<__e>::from(__d[__i]));
+      return __r;
+    } else {
+      ::std::vector<__e> __l;
+      for (::std::size_t __i = 0, __n = __d.size(); __i != __n; ++__i)
+        __l.push_back(wire<__e>::from(__d[__i]));
+      return _Tp(__l.begin(), __l.end());
+    }
   }
 };
 

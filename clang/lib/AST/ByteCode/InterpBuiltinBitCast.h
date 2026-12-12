@@ -46,6 +46,14 @@ bool writeObjectToRaw(InterpState &S, const Pointer &Src, std::byte *Dst);
 /// makes it the active member if it is a union member.
 bool readObjectFromRaw(InterpState &S, const std::byte *Src,
                        const Pointer &Dst);
+/// writeObjectToRaw for the \p N elements of one array from \p First, one
+/// after another; false if they are not elements of one array (or, for
+/// N == 1, one object).
+bool writeRangeToRaw(InterpState &S, const Pointer &First, uint64_t N,
+                     std::byte *Dst);
+/// readObjectFromRaw for the \p N elements of one array from \p First.
+bool readRangeFromRaw(InterpState &S, const std::byte *Src,
+                      const Pointer &First, uint64_t N);
 
 } // namespace interp
 } // namespace clang

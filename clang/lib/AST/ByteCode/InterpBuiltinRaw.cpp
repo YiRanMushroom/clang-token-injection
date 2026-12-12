@@ -227,6 +227,21 @@ bool clang::interp::InterpretRawBuiltin(InterpState &S, CodePtr OpPC,
       S.FFDiag(Call->getExprLoc(), diag::note_invalid_subexpr_in_const_expr);
     return Ok;
   }
+  case Builtin::BI__builtin_meta_raw_store_range:
+  case Builtin::BI__builtin_meta_raw_load_range: {
+    uint64_t N = popInt(S, Arg(2));
+    bool Store = BuiltinID == Builtin::BI__builtin_meta_raw_store_range;
+    Pointer First = Store ? S.Stk.pop<Pointer>() : Pointer();
+    uint64_t A = popInt(S, Arg(Store ? 0 : 1));
+    if (!Store)
+      First = S.Stk.pop<Pointer>();
+    auto *Raw = static_cast<std::byte *>(addr(A));
+    bool Ok = Store ? writeRangeToRaw(S, First, N, Raw)
+                    : readRangeFromRaw(S, Raw, First, N);
+    if (!Ok)
+      S.FFDiag(Call->getExprLoc(), diag::note_invalid_subexpr_in_const_expr);
+    return Ok;
+  }
   case Builtin::BI__builtin_meta_raw_copy: {
     uint64_t N = popInt(S, Arg(2));
     void *Src = addr(popInt(S, Arg(1)));

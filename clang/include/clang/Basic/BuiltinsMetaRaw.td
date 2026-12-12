@@ -53,6 +53,13 @@ def MetaRawLoadObject : CXXMetaBuiltin<"raw_load_object",
 def MetaRawStoreObject : CXXMetaBuiltin<"raw_store_object",
     "void(unsigned long long int, void const*)", [NoThrow]>;
 
+// raw_store_range(a, first, n) / raw_load_range(first, a, n): the n
+// elements of an array of the evaluator from first, as raw_store_object /
+// raw_load_object do one after another.
+def MetaRawStoreRange : CXXMetaBuiltin<"raw_store_range",
+    "void(unsigned long long int, void const*, size_t)", [NoThrow]>;
+def MetaRawLoadRange : CXXMetaBuiltin<"raw_load_range",
+    "void(void*, unsigned long long int, size_t)", [NoThrow]>;
 // raw_copy(dst, src, bytes) (may overlap); raw_set(dst, value, bytes);
 // raw_compare(a, b, bytes) (memcmp); raw_find(a, bytes, value) (the offset of
 // the first byte equal to value, bytes if none); raw_search(a, an, b, bn, pos)

@@ -596,9 +596,9 @@ __native_values(const _Vp &...__v) {
 /// 8-byte length of __tv's bytes, those bytes and the encoded list of the
 /// arguments.
 template <class _Rp, class... _Pp>
-consteval _Rp __native_call_impl(__lazy_t<_Rp, wire_data> __tv, _Pp... __a);
+consteval _Rp __native_call_impl(__lazy_t<_Rp, wire_data> __tv, const _Pp &...__a);
 template <class _Rp, class... _Pp>
-consteval _Rp __native_call(__lazy_t<_Rp, wire_data> __tv, _Pp... __a) {
+consteval _Rp __native_call(__lazy_t<_Rp, wire_data> __tv, const _Pp &...__a) {
   // A pointer or a reference is never returned (4.2): one error, and no
   // native call.
   if constexpr (is_pointer_v<_Rp> || is_reference_v<_Rp>) {
@@ -615,7 +615,7 @@ consteval _Rp __native_call(__lazy_t<_Rp, wire_data> __tv, _Pp... __a) {
   }
 }
 template <class _Rp, class... _Pp>
-consteval _Rp __native_call_impl(__lazy_t<_Rp, wire_data> __tv, _Pp... __a) {
+consteval _Rp __native_call_impl(__lazy_t<_Rp, wire_data> __tv, const _Pp &...__a) {
   using wire_data = __lazy_t<_Rp, ::std::meta::wire_data>;
   // The input, one block: the 8-byte length of __tv's bytes, those bytes and
   // the encoded list of the arguments; the native side reads it in place.

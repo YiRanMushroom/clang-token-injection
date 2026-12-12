@@ -644,9 +644,80 @@ static Bits objectBits(const Context &Ctx, const Pointer &P) {
   return Bits(ASTCtx.getTypeSize(P.getFieldDesc()->getDataType(ASTCtx)));
 }
 
+/// One initialized primitive of type \p T at \p P to the raw memory \p At.
+static bool writePrimitiveToRaw(InterpState &S, PtrView P, PrimType T,
+                                std::byte *At) {
+  switch (T) {
+  case PT_Reflect: {
+    uint64_t H = S.getRawMemory().handle(P.deref<Reflect>().getValue());
+    std::memcpy(At, &H, sizeof(H));
+    return true;
+  }
+  case PT_Float:
+    P.deref<Floating>().bitcastToMemory(At);
+    return true;
+  case PT_Ptr:
+  case PT_MemberPtr:
+  case PT_FixedPoint:
+    return false;
+  default:
+    break;
+  }
+  BITCAST_TYPE_SWITCH(T, {
+    auto V = P.deref<T>();
+    if (!V.isNumber())
+      return false;
+    V.bitcastToMemory(At);
+  });
+  return true;
+}
+
+/// The reverse: the primitive at \p P (\p Width bits) from \p At,
+/// initialized.
+static bool readPrimitiveFromRaw(InterpState &S, const std::byte *At,
+                                 PtrView P, PrimType T, Bits Width) {
+  switch (T) {
+  case PT_Reflect: {
+    uint64_t H;
+    std::memcpy(&H, At, sizeof(H));
+    P.deref<Reflect>() = Reflect(S.getRawMemory().reflection(H));
+    break;
+  }
+  case PT_Float: {
+    const auto &Semantics =
+        S.getASTContext().getFloatTypeSemantics(P.getType());
+    Floating R = S.allocFloat(Semantics);
+    Floating::bitcastFromMemory(At, Semantics, &R);
+    P.deref<Floating>() = R;
+    break;
+  }
+  case PT_IntAPS:
+    P.deref<IntegralAP<true>>() =
+        S.allocAP<IntegralAP<true>>(Width.getQuantity());
+    IntegralAP<true>::bitcastFromMemory(At, Width.getQuantity(),
+                                        &P.deref<IntegralAP<true>>());
+    break;
+  case PT_IntAP:
+    P.deref<IntegralAP<false>>() =
+        S.allocAP<IntegralAP<false>>(Width.getQuantity());
+    IntegralAP<false>::bitcastFromMemory(At, Width.getQuantity(),
+                                         &P.deref<IntegralAP<false>>());
+    break;
+  case PT_Ptr:
+  case PT_MemberPtr:
+  case PT_FixedPoint:
+    return false;
+  default:
+    BITCAST_TYPE_SWITCH_FIXED_SIZE(
+        T, { P.deref<T>() = T::bitcastFromMemory(At, T::bitWidth()); });
+    break;
+  }
+  P.initialize();
+  return true;
+}
+
 bool clang::interp::writeObjectToRaw(InterpState &S, const Pointer &Src,
                                      std::byte *Dst) {
-  RawMemory &Raw = S.getRawMemory();
   return enumeratePointerFields(
       Src, S.getContext(), objectBits(S.getContext(), Src),
       [&](PtrView P, PrimType T, Bits BitOffset, Bits, bool) -> Result {
@@ -654,30 +725,10 @@ bool clang::interp::writeObjectToRaw(InterpState &S, const Pointer &Src,
           return Result::Failure;
         if (!P.isInitialized())
           return Result::Skip;
-        std::byte *At = Dst + BitOffset.getQuantity() / 8;
-        switch (T) {
-        case PT_Reflect: {
-          uint64_t H = Raw.handle(P.deref<Reflect>().getValue());
-          std::memcpy(At, &H, sizeof(H));
-          return Result::Success;
-        }
-        case PT_Float:
-          P.deref<Floating>().bitcastToMemory(At);
-          return Result::Success;
-        case PT_Ptr:
-        case PT_MemberPtr:
-        case PT_FixedPoint:
-          return Result::Failure;
-        default:
-          break;
-        }
-        BITCAST_TYPE_SWITCH(T, {
-          auto V = P.deref<T>();
-          if (!V.isNumber())
-            return Result::Failure;
-          V.bitcastToMemory(At);
-        });
-        return Result::Success;
+        return writePrimitiveToRaw(S, P, T,
+                                   Dst + BitOffset.getQuantity() / 8)
+                   ? Result::Success
+                   : Result::Failure;
       },
       /*Initialize=*/false);
 }
@@ -686,52 +737,89 @@ bool clang::interp::readObjectFromRaw(InterpState &S, const std::byte *Src,
                                       const Pointer &Dst) {
   if (!Dst.isRoot() && Dst.inUnion())
     Dst.activate();
-  RawMemory &Raw = S.getRawMemory();
-  const ASTContext &ASTCtx = S.getASTContext();
   return enumeratePointerFields(
       Dst, S.getContext(), objectBits(S.getContext(), Dst),
       [&](PtrView P, PrimType T, Bits BitOffset, Bits FullBitWidth,
           bool) -> Result {
         if (const FieldDecl *FD = P.getField(); FD && FD->isBitField())
           return Result::Failure;
-        const std::byte *At = Src + BitOffset.getQuantity() / 8;
-        switch (T) {
-        case PT_Reflect: {
-          uint64_t H;
-          std::memcpy(&H, At, sizeof(H));
-          P.deref<Reflect>() = Reflect(Raw.reflection(H));
-          break;
-        }
-        case PT_Float: {
-          const auto &Semantics = ASTCtx.getFloatTypeSemantics(P.getType());
-          Floating R = S.allocFloat(Semantics);
-          Floating::bitcastFromMemory(At, Semantics, &R);
-          P.deref<Floating>() = R;
-          break;
-        }
-        case PT_IntAPS:
-          P.deref<IntegralAP<true>>() =
-              S.allocAP<IntegralAP<true>>(FullBitWidth.getQuantity());
-          IntegralAP<true>::bitcastFromMemory(At, FullBitWidth.getQuantity(),
-                                              &P.deref<IntegralAP<true>>());
-          break;
-        case PT_IntAP:
-          P.deref<IntegralAP<false>>() =
-              S.allocAP<IntegralAP<false>>(FullBitWidth.getQuantity());
-          IntegralAP<false>::bitcastFromMemory(At, FullBitWidth.getQuantity(),
-                                               &P.deref<IntegralAP<false>>());
-          break;
-        case PT_Ptr:
-        case PT_MemberPtr:
-        case PT_FixedPoint:
-          return Result::Failure;
-        default:
-          BITCAST_TYPE_SWITCH_FIXED_SIZE(
-              T, { P.deref<T>() = T::bitcastFromMemory(At, T::bitWidth()); });
-          break;
-        }
-        P.initialize();
-        return Result::Success;
+        return readPrimitiveFromRaw(S, Src + BitOffset.getQuantity() / 8, P,
+                                    T, FullBitWidth)
+                   ? Result::Success
+                   : Result::Failure;
       },
       /*Initialize=*/true);
+}
+
+/// The elements [First, First + N) of one array, or the single object First
+/// (N == 1), and their size in raw memory; false if they are not there.
+static bool rangeOf(InterpState &S, const Pointer &First, uint64_t N,
+                    uint64_t &Size) {
+  if (!First.isBlockPointer() || !First.isLive())
+    return false;
+  const Descriptor *D = First.getFieldDesc();
+  const ASTContext &ASTCtx = S.getASTContext();
+  if (!D->isArray() || !First.isArrayElement()) {
+    Size = ASTCtx.getTypeSizeInChars(D->getDataType(ASTCtx)).getQuantity();
+    return N == 1;
+  }
+  Size = ASTCtx.getTypeSizeInChars(D->getElemQualType()).getQuantity();
+  return uint64_t(First.getIndex()) + N <= First.getNumElems();
+}
+
+bool clang::interp::writeRangeToRaw(InterpState &S, const Pointer &P,
+                                    uint64_t N, std::byte *Dst) {
+  // An element of a composite array comes narrowed to the element.
+  Pointer First = P.expand();
+  uint64_t Size;
+  if (N == 0)
+    return true;
+  if (!rangeOf(S, First, N, Size))
+    return false;
+  const Descriptor *D = First.getFieldDesc();
+  if (!D->isArray() || !First.isArrayElement())
+    return writeObjectToRaw(S, First, Dst);
+  uint64_t Idx = First.getIndex();
+  if (D->isPrimitiveArray()) {
+    PrimType T = D->getPrimType();
+    PtrView V = First.view();
+    for (uint64_t I = 0; I != N; ++I) {
+      PtrView E = V.atIndex(Idx + I);
+      if (E.isInitialized() && !writePrimitiveToRaw(S, E, T, Dst + I * Size))
+        return false;
+    }
+    return true;
+  }
+  for (uint64_t I = 0; I != N; ++I)
+    if (!writeObjectToRaw(S, First.atIndex(Idx + I).narrow(), Dst + I * Size))
+      return false;
+  return true;
+}
+
+bool clang::interp::readRangeFromRaw(InterpState &S, const std::byte *Src,
+                                     const Pointer &P, uint64_t N) {
+  Pointer First = P.expand();
+  uint64_t Size;
+  if (N == 0)
+    return true;
+  if (!rangeOf(S, First, N, Size))
+    return false;
+  const Descriptor *D = First.getFieldDesc();
+  if (!D->isArray() || !First.isArrayElement())
+    return readObjectFromRaw(S, Src, First);
+  uint64_t Idx = First.getIndex();
+  if (D->isPrimitiveArray()) {
+    PrimType T = D->getPrimType();
+    Bits Width(S.getASTContext().getTypeSize(D->getElemQualType()));
+    PtrView V = First.view();
+    for (uint64_t I = 0; I != N; ++I)
+      if (!readPrimitiveFromRaw(S, Src + I * Size, V.atIndex(Idx + I), T,
+                                Width))
+        return false;
+    return true;
+  }
+  for (uint64_t I = 0; I != N; ++I)
+    if (!readObjectFromRaw(S, Src + I * Size, First.atIndex(Idx + I).narrow()))
+      return false;
+  return true;
 }
