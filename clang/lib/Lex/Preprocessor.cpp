@@ -1179,10 +1179,17 @@ void Preprocessor::Lex(Token &Result) {
     CheckPointCounter = 0;
   }
 
-  if (Result.isNot(tok::kw_export) && !IsVersionWord)
-    LastExportKeyword.startToken();
-  if (!IsVersionWord)
-    LastVersionWord.startToken();
+  // Tokens put back or injected are not tokens of the file: an `export` or a
+  // version word lexed before them still introduces the module declaration
+  // that follows them in the file (token injection: a consteval block or a
+  // decorated declaration at the end of the global module fragment, whose
+  // tokens are read back together with the token after it).
+  if (!Result.getFlag(Token::IsReinjected)) {
+    if (Result.isNot(tok::kw_export) && !IsVersionWord)
+      LastExportKeyword.startToken();
+    if (!IsVersionWord)
+      LastVersionWord.startToken();
+  }
   LastLexedKind = Result.getKind();
 
   --LexLevel;
