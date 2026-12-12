@@ -599,6 +599,10 @@ EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
   if (auto *TD = dyn_cast<TemplateDecl>(D))
     if (Decl *Pattern = TD->getTemplatedDecl())
       Export(Pattern);
+  // A using-declaration: the names it brings in (export using).
+  if (auto *UD = dyn_cast<UsingDecl>(D))
+    for (UsingShadowDecl *Shadow : UD->shadows())
+      Export(Shadow);
   // The enumerators of an unscoped enum are found unqualified as if export
   // had been written on the enum.
   if (auto *ED = dyn_cast<EnumDecl>(D); ED && !ED->isScoped())

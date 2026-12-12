@@ -476,6 +476,7 @@ struct contents {
   std::vector<std::string_view> suffixes; // literal operators
   std::vector<info> nested;               // namespaces to walk as members
   std::vector<info> aliases;              // namespace aliases
+  std::vector<std::string_view> written;  // other names of using-declarations
 };
 
 struct walker {
@@ -495,6 +496,20 @@ struct walker {
       c.operator_names.push_back(operator_of(m));
   }
 
+  /// The name a using-declaration brings in (std::strlen,
+  /// std::execution::par), as its display string writes it (using a::name),
+  /// which also writes an operator or a literal operator.
+  consteval void add_using(info m, contents &c, bool global) {
+    if (has_identifier(m) && reserved(identifier_of(m), global))
+      return;
+    std::string_view s = display_string_of(m);
+    std::string_view n = s.substr(s.rfind("::") + 2);
+    if (has_identifier(m) && n == identifier_of(m))
+      c.names.push_back(n);
+    else
+      c.written.push_back(n);
+  }
+
   consteval void collect(info ns, contents &c, bool global) {
     for (info m : members_of(ns, access_context::unchecked())) {
       if (is_namespace_alias(m)) {
@@ -511,11 +526,11 @@ struct walker {
           c.nested.push_back(m);
         continue;
       }
-      add(m, c, global);
+      if (is_using_declaration(m))
+        add_using(m, c, global);
+      else
+        add(m, c, global);
     }
-    // What using-declarations bring in (std::strlen, std::execution::par).
-    for (info m : __using_declared_of(ns))
-      add(m, c, global);
   }
 
   /// Exports what ns gives; `path` names ns (empty for the global namespace).
@@ -525,12 +540,15 @@ struct walker {
     sort_unique(c.names);
     sort_unique(c.operator_names);
     sort_unique(c.suffixes);
+    sort_unique(c.written);
     for (std::string_view n : c.names)
       queue_injection(^^{ using \(path)::\(id(n)); });
     for (operators o : c.operator_names)
       queue_injection(^^{ using \(path)::operator \(tokenize(symbol_of(o))); });
     for (std::string_view s : c.suffixes)
       queue_injection(^^{ using \(path)::\(tokenize("operator\"\"" + std::string(s))); });
+    for (std::string_view w : c.written)
+      queue_injection(^^{ using \(path)::\(tokenize(std::string(w))); });
     for (info a : c.aliases)
       queue_injection(^^{ namespace \(id(identifier_of(a))) = \(dealias(a)); });
     for (info n : c.nested) {

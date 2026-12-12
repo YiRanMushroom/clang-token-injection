@@ -50,4 +50,5 @@ IF!(GL_VERSION >= 46) {
 static_assert(PICKED(one));
 static_assert(PICKED(two));
 static_assert(members_of(^^one, std::meta::access_context::unchecked()).size() == 1);
-static_assert(members_of(^^two, std::meta::access_context::unchecked()).size() == 1);
+// two: the using-declaration (5.4a) and the chosen function.
+static_assert(members_of(^^two, std::meta::access_context::unchecked()).size() == 2);

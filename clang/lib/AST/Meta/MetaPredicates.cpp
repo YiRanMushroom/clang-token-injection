@@ -139,6 +139,7 @@ const Decl *getMemberDecl(ReflectionValue R) {
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
+  case ReflectionKind::UsingDeclaration:
   case ReflectionKind::Macro:
     return nullptr;
   }
@@ -185,6 +186,7 @@ const NamedDecl *getLinkageDecl(ReflectionValue R) {
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
+  case ReflectionKind::UsingDeclaration:
   case ReflectionKind::Macro:
     return nullptr;
   }
@@ -232,6 +234,7 @@ QualType getTypeForQualifierQuery(ReflectionValue R) {
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
+  case ReflectionKind::UsingDeclaration:
   case ReflectionKind::Macro:
     return QualType();
   }
@@ -441,6 +444,7 @@ bool evaluateHasDefinition(MetaContext &Ctx, ReflectionValue R,
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
+  case ReflectionKind::UsingDeclaration:
   case ReflectionKind::Macro:
     break;
   }
@@ -768,6 +772,9 @@ bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
     return true;
   case Builtin::BI__builtin_meta_is_macro:
     Result = R.isMacro();
+    return true;
+  case Builtin::BI__builtin_meta_is_using_declaration:
+    Result = R.isUsingDeclaration();
     return true;
   default:
     Handled = false;

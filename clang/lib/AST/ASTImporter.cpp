@@ -11099,6 +11099,15 @@ ASTNodeImporter::ImportAPValue(const APValue &FromValue) {
       // Extension hook (H1): token injection imports token sequences.
       return llvm::make_error<ASTImportError>(
           ASTImportError::UnsupportedConstruct);
+    case ReflectionKind::UsingDeclaration: {
+      Decl *ToD = importChecked(
+          Err, const_cast<UsingDecl *>(From.castAsUsingDeclaration()));
+      if (Err)
+        return std::move(Err);
+      Result = APValue(
+          ReflectionValue::makeUsingDeclaration(cast<UsingDecl>(ToD)));
+      break;
+    }
     case ReflectionKind::Macro: {
       Decl *ToD = importChecked(Err, const_cast<FunctionDecl *>(From.castAsMacro()));
       if (Err)

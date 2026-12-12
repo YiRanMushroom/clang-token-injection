@@ -1771,6 +1771,15 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     Out << "mo" << Name.size() << Name;
     break;
   }
+  case ReflectionKind::UsingDeclaration: {
+    // A using-declaration of a namespace (behavior.md 5.4a): 'ud' + the
+    // length and the qualified name it declares, a project invention.
+    std::string Name;
+    llvm::raw_string_ostream OS(Name);
+    R.castAsUsingDeclaration()->printQualifiedName(OS);
+    Out << "ud" << Name.size() << Name;
+    break;
+  }
   case ReflectionKind::Macro:
     // A macro declaration (behavior.md 5.4a): 'mc' + the encoding of its
     // function, a project invention.
