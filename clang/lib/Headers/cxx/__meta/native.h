@@ -585,21 +585,20 @@ consteval void __native_throw(::std::string_view __name, const __lazy_t<__native
 /// with native_consteval_as that are not types or templates, in order: they
 /// are sent like function arguments (4.3).
 template <class... _Vp>
-consteval ::std::string __native_values(const _Vp &...__v) {
+consteval __lazy_t<__native_types<_Vp...>, wire_data>
+__native_values(const _Vp &...__v) {
   using wire_data = __lazy_t<__native_types<_Vp...>, ::std::meta::wire_data>;
-  ::std::string __s;
-  if constexpr (sizeof...(_Vp) != 0)
-    wire_data::list({__native_to<_Vp>(__v)...}).__serialize(__s);
-  return __s;
+  return wire_data::list({__native_to<_Vp>(__v)...});
 }
 
 /// The body of a function decorated with native_consteval_as: __tv is
 /// __native_values(...) of the template arguments. The compiler receives the
-/// 8-byte length of __tv, __tv and the serialized list of the arguments.
+/// 8-byte length of __tv's bytes, those bytes and the encoded list of the
+/// arguments.
 template <class _Rp, class... _Pp>
-consteval _Rp __native_call_impl(::std::string __tv, _Pp... __a);
+consteval _Rp __native_call_impl(__lazy_t<_Rp, wire_data> __tv, _Pp... __a);
 template <class _Rp, class... _Pp>
-consteval _Rp __native_call(::std::string __tv, _Pp... __a) {
+consteval _Rp __native_call(__lazy_t<_Rp, wire_data> __tv, _Pp... __a) {
   // A pointer or a reference is never returned (4.2): one error, and no
   // native call.
   if constexpr (is_pointer_v<_Rp> || is_reference_v<_Rp>) {
@@ -611,36 +610,49 @@ consteval _Rp __native_call(::std::string __tv, _Pp... __a) {
     else
       return *static_cast<remove_reference_t<_Rp> *>(nullptr);
   } else {
-    return __native_call_impl<_Rp>(static_cast<::std::string &&>(__tv),
+    return __native_call_impl<_Rp>(static_cast<decltype(__tv) &&>(__tv),
                                    __a...);
   }
 }
 template <class _Rp, class... _Pp>
-consteval _Rp __native_call_impl(::std::string __tv, _Pp... __a) {
+consteval _Rp __native_call_impl(__lazy_t<_Rp, wire_data> __tv, _Pp... __a) {
   using wire_data = __lazy_t<_Rp, ::std::meta::wire_data>;
-  ::std::string __input;
-  __wire_put8(__input, __tv.size());
-  __input += __tv;
-  wire_data::list({__native_to<_Pp>(__a)...}).__serialize(__input);
-  const char *__p = __builtin_ti_native(2, __input.data(), __input.size());
-  unsigned long long __n = __wire_get8(__p, __p + 8);
-  // 'v' and the value, or 'x', the name of the exception's type and its value.
-  const char *__e = __p + __n;
-  char __kind = *__p++;
+  // The input, one block: the 8-byte length of __tv's bytes, those bytes and
+  // the encoded list of the arguments; the native side reads it in place.
+  wire_data __args = wire_data::list({__native_to<_Pp>(__a)...});
+  ::std::size_t __tn = __tv.__length(), __an = __args.__length();
+  __wire_address __in = __wire_alloc(8 + __tn + __an);
+  __wire_store64(__in, __tn);
+  __wire_copy(__in + 8, __tv.__address(), __tn);
+  __wire_copy(__in + 8 + __tn, __args.__address(), __an);
+  // The result: its kind, and a block of raw memory the compiler allocated.
+  __wire_address __r = __wire_alloc(24);
+  (void)__builtin_ti_native(2, __in, 8 + __tn + __an, __r);
+  __wire_free(__in);
+  char __kind = static_cast<char>(__wire_load64(__r));
+  __wire_address __b = __wire_load64(__r + 8);
+  ::std::size_t __bn = __wire_load64(__r + 16);
+  __wire_free(__r);
   if (__kind == 'n') {
-    // A std::meta::native::exception left the native function (4.4).
-    ::std::string __m(__p, static_cast<::std::size_t>(__e - __p));
+    // A std::meta::native::exception left the native function (4.4): its
+    // message.
+    ::std::string __m(__wire_view(__b, __bn));
+    __wire_free(__b);
     throw exception(__m.c_str(), __builtin_ti_native_type(2));
   }
   if (__kind == 'x') {
-    unsigned long long __len = __wire_get8(__p, __e);
-    ::std::string_view __name(__p, __len);
-    __p += __len;
-    wire_data __x = wire_data::__parse(__p, __e);
+    // The name of the exception's type (8-byte length, the name) and its
+    // value.
+    ::std::size_t __len = __wire_load64(__b);
+    ::std::string __name(__wire_view(__b + 8, __len));
+    wire_data __x = wire_data::__copy_of(__b + 8 + __len, __bn - 8 - __len);
+    __wire_free(__b);
     __native_throw(__name, __x, __builtin_ti_native_ref(4, (_Rp *)nullptr),
                    __native_basic_types{});
   }
-  wire_data __d = wire_data::__parse(__p, __e);
+  // 'v': the value.
+  wire_data __d = wire_data::__copy_of(__b, __bn);
+  __wire_free(__b);
   if constexpr (is_void_v<_Rp>)
     return;
   else
@@ -916,8 +928,7 @@ int __native_thunk(_Rp (*__f)(_Pp...), const char *__input,
   try {
     wire_data __args = [&] {
       try {
-        const char *__p = __input;
-        return wire_data::__parse(__p, __input + __n);
+        return wire_data::__view(__input, __n);
       } catch (const bad_wire &__e) {
         throw __native_wire_error{__e.what()};
       }

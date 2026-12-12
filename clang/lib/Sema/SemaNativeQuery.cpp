@@ -2124,7 +2124,7 @@ const llvm::StringMap<RK> &tableKinds() {
 
 /// The serialization of \p V, a value of the arithmetic or enumeration type
 /// \p T, as wire<T>::to writes it (wire.h: an enumeration as its underlying
-/// type; floating point as __wire_put_float does). False for other types.
+/// type; floating point as __wire_store_float does). False for other types.
 bool encodeScalar(ASTContext &C, QualType T, const APValue &V,
                   std::string &Out) {
   T = T.getCanonicalType().getUnqualifiedType();

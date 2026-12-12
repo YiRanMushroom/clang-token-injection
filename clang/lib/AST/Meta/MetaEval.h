@@ -264,6 +264,13 @@ public:
   virtual bool readString(unsigned ArgNo, uint64_t Count,
                           std::string &Result);
 
+  /// New raw memory (std::meta::raw, recon/spec/behavior.md 17.6) of
+  /// \p Bytes bytes, owned by the evaluation like memory from
+  /// std::meta::raw::alloc; its address in \p Address. The base
+  /// implementation fails as unsupported: only the bytecode interpreter has
+  /// raw memory.
+  virtual bool allocateRaw(uint64_t Bytes, uint64_t &Address);
+
   /// Result helpers: an integer or bool of the call's result type.
   APValue makeInt(uint64_t V) const;
   APValue makeInt(const llvm::APSInt &V) const;
