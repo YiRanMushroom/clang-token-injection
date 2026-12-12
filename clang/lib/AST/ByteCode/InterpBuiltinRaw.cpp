@@ -22,6 +22,8 @@
 #include "Interp.h"
 #include "InterpState.h"
 #include "InterpFrame.h"
+#include "MemberPointer.h"
+#include "Record.h"
 #include "PrimType.h"
 #include "RawMemory.h"
 #include "Reflect.h"
@@ -116,6 +118,179 @@ void *clang::interp::allocateRaw(InterpState &S, const CallExpr *Call,
   }
   S.getRawMemory().Allocations.try_emplace(P, allocationSite(S, Call));
   return P;
+}
+
+namespace {
+/// What an object of the evaluator owns at a place in its bytes, so that a
+/// bit copy of it must hand it over: a Pointer or MemberPointer (on the list
+/// of the block it points to) or a primitive array's InitMapPtr.
+struct Owned {
+  unsigned Offset;
+  enum Kind : uint8_t { Ptr, MemberPtr, InitMap } K;
+};
+} // namespace
+
+static void collectOwned(const Descriptor *D, unsigned Off,
+                         SmallVectorImpl<Owned> &Out) {
+  if (D->isPrimitive()) {
+    if (D->getPrimType() == PT_Ptr)
+      Out.push_back({Off, Owned::Ptr});
+    else if (D->getPrimType() == PT_MemberPtr)
+      Out.push_back({Off, Owned::MemberPtr});
+    return;
+  }
+  if (D->isPrimitiveArray()) {
+    Out.push_back({Off, Owned::InitMap});
+    PrimType T = D->getPrimType();
+    if (T != PT_Ptr && T != PT_MemberPtr)
+      return;
+    for (unsigned I = 0, N = D->getNumElems(); I != N; ++I)
+      Out.push_back({unsigned(Off + sizeof(InitMapPtr) + I * D->getElemSize()),
+                     T == PT_Ptr ? Owned::Ptr : Owned::MemberPtr});
+    return;
+  }
+  if (D->isCompositeArray()) {
+    for (unsigned I = 0, N = D->getNumElems(); I != N; ++I)
+      collectOwned(D->ElemDesc,
+                   Off + I * D->getElemSize() + sizeof(InlineDescriptor), Out);
+    return;
+  }
+  if (D->isRecord()) {
+    const Record *R = D->ElemRecord;
+    for (const Record::Field &F : R->fields())
+      collectOwned(F.Desc, Off + F.Offset, Out);
+    for (const Record::Base &B : R->bases())
+      collectOwned(B.Desc, Off + B.Offset, Out);
+    for (const Record::Base &B : R->virtual_bases())
+      collectOwned(B.Desc, Off + B.Offset, Out);
+  }
+}
+
+/// An element of an array of the evaluator: the array's base and the element's
+/// index, from a pointer to it (narrowed or not).
+static std::optional<PtrView> arrayElement(const Pointer &P) {
+  if (!P.isBlockPointer() || !P.isLive())
+    return std::nullopt;
+  PtrView V = P.view();
+  if (V.Base != 0 && V.Base == V.Offset)
+    V = V.expand();
+  if (!V.inArray() || V.Offset == V.Base || V.isElementPastEnd())
+    return std::nullopt;
+  return V;
+}
+
+/// raw_relocate: the N objects at Src move to Dst bit for bit, with nothing
+/// run; what they own is handed over, and every pointer into them, from
+/// anywhere, points to the same place at Dst. The ranges may overlap (gtl's
+/// insert and erase use that); nothing else is checked.
+static bool relocate(InterpState &S, const Pointer &DstP, const Pointer &SrcP,
+                     uint64_t N) {
+  std::optional<PtrView> Dst = arrayElement(DstP), Src = arrayElement(SrcP);
+  if (!Dst || !Src)
+    return false;
+  if (N == 0)
+    return true;
+  const Descriptor *AD = Src->getFieldDesc();
+  bool Composite = AD->ElemDesc;
+  unsigned ES = AD->getElemSize();
+  unsigned Head = Composite ? sizeof(InlineDescriptor) : 0;
+  // Where the element storage (with its inline descriptor) starts.
+  uint64_t SrcStart = Src->Offset - Head, DstStart = Dst->Offset - Head;
+  uint64_t Bytes = N * ES;
+  Block *SB = Src->Pointee, *DB = Dst->Pointee;
+  std::byte *SData = SB->data(), *DData = DB->data();
+
+  SmallVector<Owned, 8> Per;
+  if (Composite)
+    collectOwned(AD->ElemDesc, Head, Per);
+  else if (AD->getPrimType() == PT_Ptr)
+    Per.push_back({0, Owned::Ptr});
+  else if (AD->getPrimType() == PT_MemberPtr)
+    Per.push_back({0, Owned::MemberPtr});
+
+  // Take what the objects own off them, move the bits, give it back.
+  SmallVector<Pointer, 0> Ptrs;
+  SmallVector<MemberPointer, 0> MemberPtrs;
+  unsigned NumPtrs = 0, NumMemberPtrs = 0;
+  for (const Owned &O : Per) {
+    NumPtrs += O.K == Owned::Ptr;
+    NumMemberPtrs += O.K == Owned::MemberPtr;
+  }
+  Ptrs.reserve(NumPtrs * N);
+  MemberPtrs.reserve(NumMemberPtrs * N);
+  for (uint64_t I = 0; I != N; ++I)
+    for (const Owned &O : Per) {
+      std::byte *At = SData + SrcStart + I * ES + O.Offset;
+      if (O.K == Owned::Ptr)
+        Ptrs.push_back(std::move(*reinterpret_cast<Pointer *>(At)));
+      else if (O.K == Owned::MemberPtr)
+        MemberPtrs.push_back(std::move(*reinterpret_cast<MemberPointer *>(At)));
+    }
+  std::memmove(DData + DstStart, SData + SrcStart, Bytes);
+  unsigned PI = 0, MI = 0;
+  for (uint64_t I = 0; I != N; ++I)
+    for (const Owned &O : Per) {
+      std::byte *At = DData + DstStart + I * ES + O.Offset;
+      if (O.K == Owned::Ptr)
+        new (At) Pointer(std::move(Ptrs[PI++]));
+      else if (O.K == Owned::MemberPtr)
+        new (At) MemberPointer(std::move(MemberPtrs[MI++]));
+    }
+
+  // The objects' own places: element descriptors know their index, and the
+  // elements of a primitive array are marked initialized.
+  for (uint64_t I = 0; I != N; ++I) {
+    if (Composite) {
+      auto *ID = reinterpret_cast<InlineDescriptor *>(DData + DstStart + I * ES);
+      ID->Offset = unsigned(DstStart - Dst->Base + I * ES) + Head;
+    } else {
+      PtrView{DB, Dst->Base, Dst->Offset + I * ES}.initialize();
+    }
+  }
+
+  // The source places no longer hold objects (those the move did not cover).
+  for (uint64_t I = 0; I != N; ++I) {
+    uint64_t At0 = SrcStart + I * ES;
+    if (SB == DB && At0 + ES > DstStart && At0 < DstStart + Bytes)
+      continue;
+    for (const Owned &O : Per) {
+      std::byte *At = SData + At0 + O.Offset;
+      if (O.K == Owned::Ptr)
+        new (At) Pointer();
+      else if (O.K == Owned::MemberPtr)
+        new (At) MemberPointer();
+      else
+        reinterpret_cast<InitMapPtr *>(At)->V = InitMapPtr::NoInitMapValue;
+    }
+    if (Composite)
+      reinterpret_cast<InlineDescriptor *>(SData + At0)->LifeState =
+          Lifetime::Ended;
+  }
+
+  // Every pointer into the objects at Src now points to Dst.
+  uint64_t Lo = SrcStart, Hi = SrcStart + Bytes;
+  int64_t Delta = int64_t(DstStart) - int64_t(SrcStart);
+  SmallVector<Pointer *, 16> Hit;
+  // A pointer is into the objects if its base is (a pointer into one of
+  // them), or if it is an element pointer of the source array at them.
+  auto Inside = [&](const PtrView &V) {
+    return V.Base != Src->Base && V.Base >= Lo && V.Base < Hi;
+  };
+  for (Pointer *P = SB->firstPointer(); P; P = P->nextInBlock()) {
+    PtrView V = P->view();
+    if (Inside(V) || (V.Base == Src->Base && V.Offset != V.Base &&
+                      !V.isElementPastEnd() && V.Offset >= Lo && V.Offset < Hi))
+      Hit.push_back(P);
+  }
+  for (Pointer *P : Hit) {
+    PtrView V = P->view();
+    unsigned NewBase =
+        Inside(V) ? unsigned(int64_t(V.Base) + Delta) : Dst->Base;
+    uint64_t NewOffset = V.isElementPastEnd() ? V.Offset
+                                              : uint64_t(int64_t(V.Offset) + Delta);
+    P->retarget(DB, NewBase, NewOffset);
+  }
+  return true;
 }
 
 bool clang::interp::checkRawLeaks(InterpState &S) {
@@ -226,6 +401,16 @@ bool clang::interp::InterpretRawBuiltin(InterpState &S, CodePtr OpPC,
     if (!Ok)
       S.FFDiag(Call->getExprLoc(), diag::note_invalid_subexpr_in_const_expr);
     return Ok;
+  }
+  case Builtin::BI__builtin_meta_raw_relocate: {
+    uint64_t N = popInt(S, Arg(2));
+    Pointer Src = S.Stk.pop<Pointer>();
+    Pointer Dst = S.Stk.pop<Pointer>();
+    if (!relocate(S, Dst, Src, N)) {
+      S.FFDiag(Call->getExprLoc(), diag::note_invalid_subexpr_in_const_expr);
+      return false;
+    }
+    return true;
   }
   case Builtin::BI__builtin_meta_raw_copy: {
     uint64_t N = popInt(S, Arg(2));

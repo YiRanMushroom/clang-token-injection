@@ -53,6 +53,11 @@ def MetaRawLoadObject : CXXMetaBuiltin<"raw_load_object",
 def MetaRawStoreObject : CXXMetaBuiltin<"raw_store_object",
     "void(unsigned long long int, void const*)", [NoThrow]>;
 
+// raw_relocate(dst, src, n): n objects of the evaluator move from src to dst
+// bit for bit, and every pointer into them follows (spec 17.6).
+def MetaRawRelocate : CXXMetaBuiltin<"raw_relocate",
+    "void(void*, void*, size_t)", [NoThrow]>;
+
 // raw_copy(dst, src, bytes) (may overlap); raw_set(dst, value, bytes);
 // raw_compare(a, b, bytes) (memcmp); raw_find(a, bytes, value) (the offset of
 // the first byte equal to value, bytes if none); raw_search(a, an, b, bn, pos)

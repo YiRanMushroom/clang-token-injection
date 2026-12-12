@@ -103,6 +103,8 @@ public:
   const Descriptor *getDescriptor() const { return Desc; }
   /// Checks if the block has any live pointers.
   bool hasPointers() const { return Pointers; }
+  /// The first pointer to this block; Pointer::nextInBlock gives the next.
+  Pointer *firstPointer() const { return Pointers; }
   /// Checks if the block is extern.
   bool isExtern() const { return Flags.V & BlockFlags::Extern; }
   /// Checks if the block is temporary.

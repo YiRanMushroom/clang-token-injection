@@ -250,6 +250,21 @@ consteval std::size_t gather_annotations(address __dst, std::size_t __capacity,
                                    __type, ::std::meta::info());
 }
 
+/// Moves the object at \p __src to \p __dst bit for bit, running no move
+/// constructor and no destructor: afterwards \p __dst holds it, \p __src
+/// holds none, and every pointer into it points into \p __dst, those from
+/// inside it included. \p __dst is storage for a _Tp (from
+/// std::allocator<_Tp>) holding no object; nothing is checked.
+template <class _Tp> consteval void relocate(_Tp *__dst, _Tp *__src) {
+  __builtin_meta_raw_relocate(__dst, __src, 1);
+}
+/// relocate for the \p __n objects at \p __src, to \p __dst; the ranges
+/// must not overlap.
+template <class _Tp>
+consteval void relocate_range(_Tp *__dst, _Tp *__src, std::size_t __n) {
+  __builtin_meta_raw_relocate(__dst, __src, __n);
+}
+
 } // namespace raw
 } // namespace meta
 } // namespace std
