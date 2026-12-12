@@ -319,10 +319,18 @@ template <class _Tp> consteval _Tp literal_value(std::meta::token __t) {
   return std::meta::__token_literal_value<_Tp>(__t);
 }
 template <class _Tp> _Tp literal_value(std::meta::native::token __t) {
-  static constexpr const char *__name =
-      __builtin_ti_native_ref(3, (_Tp *)nullptr);
-  return std::meta::wire<_Tp>::from(
-      std::meta::native::__query("__token_literal_value", __name, __t));
+  if constexpr (std::is_same_v<_Tp, std::string>) {
+    return std::meta::native::__result_text(
+        std::meta::native::__query("__token_string_literal", __t));
+  } else {
+    static_assert(std::is_arithmetic_v<_Tp>,
+                  "literal_value: the type is not integral, floating, "
+                  "bool, a character type or std::string");
+    static constexpr const char *__name =
+        __builtin_ti_native_ref(3, (_Tp *)nullptr);
+    return std::meta::native::__query("__token_literal_value", __name, __t)
+        .template as<_Tp>();
+  }
 }
 
 /// A cursor over a token sequence for a hand-written parser. error_here

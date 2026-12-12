@@ -263,11 +263,9 @@ def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
 //                 or consteval.
 //    6 (c, p, n)  the text of an alias template p[0, n) with the template
 //                 parameters of the class template c, naming c.
-//    7 (p, n)     std::meta::native (4.4): the encoded answer p[0, n) to the
-//                 query being answered (std::meta::__native_answer).
-//    8 (r)        a handle for the reflection r in the native call whose
-//                 query is being answered: 8 bytes, little-endian.
-//    9 (r)        the same for the next native call (its arguments).
+//    9 (r)        std::meta::native (4.4): a handle for the reflection r
+//                 in the next native call (its arguments): 8 bytes,
+//                 little-endian.
 //   10 (r, p, n)  why std::meta::lookup(r, p[0, n)) fails (4.4); null if
 //                 it does not.
 //   11 (p, n)     depends_on(p[0, n)): the file goes to the dependency

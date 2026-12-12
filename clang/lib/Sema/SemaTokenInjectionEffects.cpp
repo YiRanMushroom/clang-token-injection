@@ -474,10 +474,6 @@ QualType EffectJournal::nativeTypeNamed(StringRef Name) {
   return S.TokenInjection().native().typeNamed(Name);
 }
 
-void EffectJournal::nativeAnswer(StringRef Bytes) {
-  S.TokenInjection().native().setAnswer(Bytes);
-}
-
 uint64_t EffectJournal::nativeHandle(const APValue &Reflection,
                                      bool ForNextCall) {
   return S.TokenInjection().native().handleFor(Reflection, ForNextCall);

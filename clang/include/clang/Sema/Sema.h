@@ -12029,6 +12029,9 @@ public:
   /// Whether \p T is structural by chapter 16: by the standard rule with
   /// members and bases structural in either way, or by its interface.
   bool isStructuralTypeExt(QualType T, SourceLocation Loc);
+  /// Whether the class \p T is structural by the standard rule, its members
+  /// and bases structural in either way (its own interface is then unused).
+  bool isStructuralClassByRule(QualType T, SourceLocation Loc);
   /// Whether a template argument value of type \p T may need its interface
   /// or one of its subobjects' (a class or array type that is not
   /// structural by the standard rule).
@@ -12045,6 +12048,14 @@ public:
   /// reports their failures). Returns false after an error.
   bool formStructuralValue(QualType T, APValue &V, SourceLocation Loc,
                            StructuralEvaluator Eval, StructuralError Err);
+  /// The value \p V of type \p T (structural by its interface) that a
+  /// template argument whose r is \p R holds: from_structural(r), once for
+  /// each r, with the check that to_structural gives r back. \p R is formed
+  /// first. Returns false after an error.
+  bool formStructuralValueFromStructural(QualType T, APValue R,
+                                         SourceLocation Loc,
+                                         StructuralEvaluator Eval,
+                                         StructuralError Err, APValue &V);
   /// formStructuralValue for a template argument, with diagnostics at \p Loc,
   /// and the check of the result as a template argument value.
   bool formStructuralTemplateArgument(QualType T, APValue &V,
