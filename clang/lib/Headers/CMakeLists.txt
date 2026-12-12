@@ -360,6 +360,7 @@ set(gtl_detail_files
 set(gtl_module_files
   gtl.cppm
   gtl.macros.cppm
+  gtl.native.cppm
   gtl.reflect.cppm
   gtl.string.cppm
   gtl.syntax.cppm

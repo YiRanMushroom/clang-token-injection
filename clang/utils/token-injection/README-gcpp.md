@@ -62,7 +62,7 @@ directory is on the PATH, or with `-DCMAKE_PREFIX_PATH=<package>` (or
 - `gcpp::gcpp`, an interface target with `-std=c++26 -freflection -ftoken-injection
   -fdecorators`: link it to every target that uses the extensions;
 - `gcpp::gtl`, the gtl headers as named modules: a target that links it can write
-  `import gtl.syntax;` (`gtl.tokens`, `gtl.reflect`, `gtl.text`, `gtl.macros`, `gtl.syntax`, and
+  `import gtl.syntax;` (`gtl.tokens`, `gtl.reflect`, `gtl.text`, `gtl.macros`, `gtl.syntax`, `gtl.native`, and
   `gtl` for all of them). As for `import std;`, the package ships their sources
   (`<package>/share/gtl/*.cppm`) and CMake compiles them in your build with your options. It links
   `gcpp::gcpp`;

@@ -23,6 +23,10 @@ consteval decorator_result impl(info f) { return native_consteval_implementation
 #include <meta>
 #include <string_view>
 using namespace std::meta;
+// Both are the functions the synopsis declares.
+static_assert(is_function(^^std::meta::native_consteval_as) && is_function(^^std::meta::native_consteval_implementation_as));
+static_assert(type_of(^^std::meta::native_consteval_as) == (^^decorator_result(info, std::string_view)) &&
+              type_of(^^std::meta::native_consteval_implementation_as) == ^^decorator_result(info, std::string_view));
 consteval decorator_result nc(info f) { return native_consteval_as(f, "geo::twice"); }
 @nc consteval int two_times(int);
 static_assert(two_times(21) == 42);
