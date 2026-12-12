@@ -732,6 +732,8 @@ void ASTStmtReader::VisitInjectedTokensExpr(InjectedTokensExpr *E) {
   Call.HasReceiver = Record.readInt();
   Call.IsArrow = Record.readInt();
   if (Record.readInt())
+    Call.TemplateArgs = Record.readASTTemplateArgumentListInfo();
+  if (Record.readInt())
     Call.RawArgs = readTokens(Record);
 }
 

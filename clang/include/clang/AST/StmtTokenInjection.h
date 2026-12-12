@@ -31,6 +31,7 @@
 
 #include "clang/AST/Expr.h"
 #include "clang/AST/Stmt.h"
+#include "clang/AST/TemplateBase.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/SourceLocation.h"
 #include "llvm/Support/TrailingObjects.h"
@@ -208,6 +209,8 @@ struct InjectedTokensCall {
   /// obj.m!(...) or obj->m!(...): the first operand is the object.
   bool HasReceiver = false;
   bool IsArrow = false;
+  /// The template arguments written after the name (m<T>!), or null.
+  const ASTTemplateArgumentListInfo *TemplateArgs = nullptr;
   /// The arguments as written, if they are not parsed (a raw-token macro, a
   /// call that waits before its arguments are parsed); null if the operands
   /// after the object are the parsed arguments of an expression macro.
