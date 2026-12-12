@@ -26,6 +26,7 @@
 #include "llvm/Object/COFFImportFile.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/IOSandbox.h"
+#include "llvm/Support/LockFileManager.h"
 #include "llvm/Support/MD5.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -66,8 +67,8 @@ public:
   }
 };
 
-/// A lock or a file of another compiler older than this is left behind by
-/// a compiler that died.
+/// A file of another compiler older than this is left behind by a compiler
+/// that died; no lock is waited for longer.
 constexpr std::chrono::seconds StaleAfter(600);
 
 bool isWindowsHost() {
@@ -177,33 +178,31 @@ std::vector<std::string> readDepfile(StringRef Path, StringRef Input = "") {
   return Out;
 }
 
-/// Take the lock \p Path (created exclusively); one older than ten minutes
-/// is taken over.
-bool tryLock(StringRef Path) {
-  for (int Attempt = 0; Attempt < 2; ++Attempt) {
-    int FD;
-    if (!llvm::sys::fs::openFileForWrite(Path, FD, llvm::sys::fs::CD_CreateNew,
-                                         llvm::sys::fs::OF_None)) {
-      llvm::sys::Process::SafelyCloseFileDescriptor(FD);
-      return true;
-    }
-    llvm::sys::fs::file_status St;
-    if (!llvm::sys::fs::status(Path, St) &&
-        std::chrono::system_clock::now() - St.getLastModificationTime() >
-            StaleAfter)
-      llvm::sys::fs::remove(Path);
-    else
-      return false;
+/// A lock of the cache, \p Path ".lock" (llvm::LockFileManager: the file
+/// names its owner, and a lock whose owner died is taken over at once);
+/// released when destroyed.
+using CacheLock = std::unique_ptr<llvm::LockFileManager>;
+
+/// Take the lock \p Path; null if another compiler holds it.
+CacheLock tryLock(StringRef Path) {
+  auto L = std::make_unique<llvm::LockFileManager>(Path);
+  llvm::Expected<bool> Got = L->tryLock();
+  if (!Got) {
+    llvm::consumeError(Got.takeError());
+    return nullptr;
   }
-  return false;
+  return *Got ? std::move(L) : nullptr;
 }
 
-/// Wait until the lock \p Path is gone (at most ten minutes).
+/// Wait until the lock \p Path is released or its owner has died (at most
+/// ten minutes).
 void waitForLock(StringRef Path) {
-  auto Start = std::chrono::steady_clock::now();
-  while (llvm::sys::fs::exists(Path) &&
-         std::chrono::steady_clock::now() - Start < StaleAfter)
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  llvm::LockFileManager L(Path);
+  llvm::Expected<bool> Got = L.tryLock();
+  if (!Got)
+    llvm::consumeError(Got.takeError());
+  else if (!*Got)
+    L.waitForUnlockFor(StaleAfter);
 }
 
 /// Move \p From to \p To, which may exist already (another compiler built
@@ -493,12 +492,11 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
     return true;
   llvm::TimeTraceScope Trace("NativeCompile");
   std::string Tag = "." + std::to_string(llvm::sys::Process::getProcessId());
-  std::vector<std::string> Tmp, Lock, Input;
+  std::vector<std::string> Tmp, Input;
   std::vector<std::vector<std::string>> Commands;
   bool Ok = true;
   for (size_t I : Which) {
     Tmp.push_back(join(Root, "tmp", SourceKeys[I] + Tag));
-    Lock.push_back(join(Root, "lock", SourceKeys[I] + ".lock"));
     Input.push_back(Paths[I]);
     // Generated text: written to a temporary file and compiled from there.
     if (Sources[I].Text) {
@@ -588,7 +586,6 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
     llvm::sys::fs::remove(Tmp[K] + ".pcm");
     if (Sources[I].Text)
       llvm::sys::fs::remove(Input[K]);
-    llvm::sys::fs::remove(Lock[K]);
   }
   return Ok;
 }
@@ -672,6 +669,7 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
   bool Ok = true;
   auto Build = [&](ArrayRef<size_t> Which, SmallVectorImpl<size_t> &Retry) {
     SmallVector<size_t, 8> Mine, Theirs;
+    std::vector<CacheLock> Held;
     for (size_t I : Which) {
       std::string Output;
       if (lookupObject(Keys[I], Objects[I])) {
@@ -686,25 +684,29 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
               << 0 << Sources[I].Name << FoundInCache << "";
         reportCompileError(Loc, Sources[I], Output);
         Ok = false;
-      } else if (tryLock(join(Root, "lock", Keys[I] + ".lock"))) {
+      } else if (CacheLock L = tryLock(join(Root, "lock", Keys[I]))) {
+        Held.push_back(std::move(L));
         Mine.push_back(I);
       } else {
         Theirs.push_back(I);
       }
     }
     Ok &= runJobs(Loc, Mine, Sources, Paths, Keys, Opts, Objects, Pch, &Retry);
+    // Released before waiting for others, who may wait for these.
+    Held.clear();
 
     // The builds of other compilers: wait, then take the result, or build it
     // here if they failed.
     SmallVector<size_t, 8> Again;
     for (size_t I : Theirs) {
-      std::string Lock = join(Root, "lock", Keys[I] + ".lock");
+      std::string Lock = join(Root, "lock", Keys[I]);
       waitForLock(Lock);
       if (lookupObject(Keys[I], Objects[I])) {
         if (S.Verbose)
           Diags.Report(Loc, diag::remark_native_source)
               << 0 << Sources[I].Name << BuiltByOther << "";
-      } else if (tryLock(Lock)) {
+      } else if (CacheLock L = tryLock(Lock)) {
+        Held.push_back(std::move(L));
         Again.push_back(I);
       } else {
         Diags.Report(Loc, diag::err_native_source_locked) << Sources[I].Name;
@@ -755,12 +757,13 @@ bool NativeBuildCache::buildPrelude(StringRef Prelude,
     return true;
   if (lookupFailure(Key, Output))
     return false;
-  std::string Lock = join(Root, "lock", Key + ".lock");
-  if (!tryLock(Lock)) {
+  std::string Lock = join(Root, "lock", Key);
+  CacheLock Held = tryLock(Lock);
+  if (!Held) {
     waitForLock(Lock);
     if (lookupObject(Key, Out, ".pch"))
       return true;
-    if (!tryLock(Lock))
+    if (!(Held = tryLock(Lock)))
       return false;
   }
   // The header stays in the cache: the precompiled header names it.
@@ -801,7 +804,6 @@ bool NativeBuildCache::buildPrelude(StringRef Prelude,
   llvm::sys::fs::remove(Tmp + ".h");
   llvm::sys::fs::remove(Tmp + ".d");
   llvm::sys::fs::remove(Tmp + ".pch");
-  llvm::sys::fs::remove(Lock);
   return Ok;
 }
 
@@ -865,7 +867,8 @@ std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
   H.add(keyText(Opts));
   std::string Key = H.hex();
   std::string Lib = join(Root, "lib", Key + librarySuffix());
-  std::string Lock = join(Root, "lock", Key + ".lock");
+  std::string Lock = join(Root, "lock", Key);
+  CacheLock Held;
   for (int Attempt = 0; Attempt < 2; ++Attempt) {
     if (llvm::sys::fs::exists(Lib)) {
       if (S.Verbose)
@@ -873,7 +876,7 @@ std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
             << 1 << Lib << FoundInCache << "";
       return Lib;
     }
-    if (tryLock(Lock))
+    if ((Held = tryLock(Lock)))
       break;
     waitForLock(Lock);
   }
@@ -907,7 +910,6 @@ std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
     Ok = false;
   }
   llvm::sys::fs::remove(TmpLib);
-  llvm::sys::fs::remove(Lock);
   return Ok ? Lib : "";
 }
 

@@ -82,6 +82,10 @@ void unload(LoadedLibrarySet &Set) {
 } // namespace
 
 void SemaNative::release() {
+  // The background build of the precompiled header (prepare) is finished
+  // here, by the cache's destructor: under -disable-free nothing else joins
+  // it, and an exit during it would leave its lock and no header.
+  Cache.reset();
   Entries.clear();
   Helper.reset();
   if (Libs == LibState::Loaded)
