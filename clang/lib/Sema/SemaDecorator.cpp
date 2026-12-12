@@ -572,6 +572,12 @@ bool SemaDecorator::replace(Decl *D, Decl *Entity, const Operation &Op,
   auto *Old = cast<NamedDecl>(Entity);
   // Only at the first declaration: an earlier one could have been used
   // (milestones-r1 Part 38 (a)).
+  if (Ctx.DeclaredBefore) {
+    S.Diag(Op.Site, diag::err_ti_replace_redeclaration) << Old;
+    S.Diag(Ctx.DeclaredBefore->getLocation(), diag::note_ti_replace_earlier)
+        << Old;
+    return false;
+  }
   for (Decl *X : {D, Entity}) {
     for (Decl *Prev = X->getPreviousDecl(); Prev;
          Prev = Prev->getPreviousDecl()) {
@@ -862,8 +868,7 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
       InClass = TD;
     if (AsFriend)
       InClass = AsFriend;
-    if (!Class->containsDecl(InClass))
-      return Gap();
+    assert(Class->containsDecl(InClass) && "a member of another class");
     // What waits for it from its own members goes with it.
     if (auto *Nested = dyn_cast<CXXRecordDecl>(Entity))
       dropMemberFinals(Nested);
@@ -931,9 +936,16 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
         return false;
     return true;
   }
-  if (!RD || !RD->isBeingDefined() ||
-      !(Ctx.Instantiating || isExplicitClassSpecialization(RD)))
-    return Gap();
+  // Spec 11.3: a class not defined here (the class of a friend declaration
+  // of a class template) was declared by the template, before this
+  // specialization.
+  if (RD && !RD->isBeingDefined()) {
+    S.Diag(Op.Site, diag::err_ti_replace_redeclaration) << Old;
+    S.Diag(RD->getLocation(), diag::note_ti_replace_earlier) << Old;
+    return false;
+  }
+  assert(RD && (Ctx.Instantiating || isExplicitClassSpecialization(RD)) &&
+         "replaced at a specialization");
   SmallVector<Operation, 4> TokenOps;
   if (!replaceClassInPlace(RD, Op, Ctx, Later, Decorators, TokenOps))
     return false;
@@ -1295,6 +1307,11 @@ static const Decl *friendEntity(const Decl *D) {
 
 const TIDecoratorsAttr *
 SemaDecorator::atClassInstantiation(const Decl *Member) {
+  // A member of an anonymous struct or union is decorated in the
+  // instantiation of that class, not again through the name the enclosing
+  // class gets for it.
+  if (isa<IndirectFieldDecl>(Member))
+    return nullptr;
   const Decl *Owner = friendEntity(Member);
   if (const auto *TD = dyn_cast<TemplateDecl>(Member))
     Owner = TD->getTemplatedDecl();
@@ -1343,10 +1360,12 @@ void SemaDecorator::runMemberDecorators(
     Decl *Spec = const_cast<Decl *>(friendEntity(NewMember));
     if (!Spec || Spec->isInvalidDecl())
       continue;
-    // Spec 12.4: a member class is decorated on its definition, when that
-    // is instantiated (runAtClassInstantiation on the member class), not on
-    // the declaration the class instantiation makes.
-    if (!Key && isa<CXXRecordDecl>(Spec) && !isa<TemplateDecl>(NewMember))
+    // Spec 12.4: a member class defined in its class is decorated on its
+    // definition, when that is instantiated (runAtClassInstantiation on the
+    // member class), not on the declaration the class instantiation makes;
+    // one only declared there, on that declaration.
+    if (!Key && isa<CXXRecordDecl>(Spec) && !isa<TemplateDecl>(NewMember) &&
+        cast<CXXRecordDecl>(Member)->isThisDeclarationADefinition())
       continue;
     bool MemberTemplateSpecialized = false;
     if (auto *TD = dyn_cast<TemplateDecl>(Spec)) {

@@ -154,6 +154,10 @@ public:
     /// class template, its members, a function or variable template. They
     /// may change only the specialization: no namespace injection.
     bool Specialization = false;
+    /// The entity was declared before the decorated declaration, which
+    /// declares no new declaration of it (a friend declaration naming a
+    /// class declared earlier): it cannot be replaced (spec 11.3).
+    const Decl *DeclaredBefore = nullptr;
   };
 
   /// Runs the decorators of the TIDecorators attribute of \p D, in the order
