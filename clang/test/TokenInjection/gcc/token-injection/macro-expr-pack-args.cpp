@@ -60,7 +60,7 @@ template <class... Ts> std::string_view txt(Ts... ts) { return text!(ts...); }
 // A receiver that names a pack is the element, also where the expansion
 // uses it twice.
 struct A { int v; };
-consteval seq dbl(seq r, seq) { return ^^{ (\(r)).v + (\(r)).v }; } consteval dbl!(this auto&&, ...) = dbl;
+consteval seq dbl(seq r, seq) { return ^^{ ((\(r)).v + (\(r)).v) }; } consteval dbl!(this auto&&, ...) = dbl;
 template <class... Ts> int recv(Ts... ts) { return ((ts).dbl!() + ...); }
 
 // In the part of a block that waits for the instantiation (t.same!() with a

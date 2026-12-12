@@ -1,4 +1,4 @@
-// Spec 3.7: a waiting call in a function signature is part of the mangled
+// Spec 3.7: a dependent call in a function signature is part of the mangled
 // name as written, template arguments of m<args>!(...) included; the same
 // through a precompiled header.
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -triple x86_64-linux-gnu -include %s -emit-llvm -o - %s | FileCheck %s
@@ -25,7 +25,9 @@ int c = f3(1);
 int d = f4(1);
 #endif
 
-// CHECK-DAG: define {{.*}}@_Z2f1IiEDTu12__macro_callX4pickEXfp_EEET_(
+// A call that is expanded where the template is defined (raw tokens, known
+// template arguments) is mangled as what it expands to.
+// CHECK-DAG: define {{.*}}@_Z2f1IiEDTplfp_Li1EET_(
 // CHECK-DAG: define {{.*}}@_Z2f2IiEDTu12__macro_callX5tpickIT_EEXfp_EEES0_(
-// CHECK-DAG: define {{.*}}@_Z2f3IiEDTu12__macro_callX5tpickIlEEXfp_EEET_(
+// CHECK-DAG: define {{.*}}@_Z2f3IiEDTplfp_Lm8EET_(
 // CHECK-DAG: define {{.*}}@_Z2f4IiEDTu12__macro_callX5tsizeIT_EELj0ELy14695981039346656037EEES0_(

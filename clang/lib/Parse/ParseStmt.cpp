@@ -1350,12 +1350,6 @@ StmtResult Parser::ParseCompoundStatementBody(bool isStmtExpr,
       continue;
     }
 
-    // A macro call in a template: the rest of the block waits for the
-    // instantiation (T3-DEPMAC).
-    if (getLangOpts().TokenInjection &&
-        TokenInjection->onBlockStatementStart(Stmts, isStmtExpr))
-      continue;
-
     if (ConsumeNullStmt(Stmts))
       continue;
 
@@ -1417,8 +1411,6 @@ StmtResult Parser::ParseCompoundStatementBody(bool isStmtExpr,
       TokenInjection->onBlockStatementEnd(Stmts, FirstOfStmt, StmtBegin,
                                           isStmtExpr || inBlockExpression());
   }
-  if (getLangOpts().TokenInjection)
-    TokenInjection->onBlockEnd(Stmts, Tok.getLocation());
   // StmtExpr needs to do copy initialization for last statement.
   // If last statement is invalid, the last statement in `Stmts` will be
   // incorrect. Then the whole compound statement should also be marked as

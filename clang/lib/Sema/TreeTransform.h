@@ -215,16 +215,13 @@ public:
   bool AlwaysRebuild() { return static_cast<bool>(SemaRef.ArgPackSubstIndex); }
 
   /// Token injection (T3-INST): the placeholder \p S is a statement of a
-  /// compound statement, followed there by \p Following. If what replaces it
-  /// is a sequence of statements (the generator and the statements parsed
-  /// from the tokens), appends them to \p Out, records the declarations they
-  /// make in InjectedLocals and returns true; statements at the front of
-  /// \p Following that this replaces too are dropped from it (an operator
-  /// mark, T2-OPER-TMPL). By default, returns false: the placeholder is
-  /// transformed by TransformInjectedTokensStmt.
+  /// compound statement. If what replaces it is a sequence of statements
+  /// (the generator and the statements parsed from the tokens), appends them
+  /// to \p Out, records the declarations they make in InjectedLocals and
+  /// returns true. By default, returns false: the placeholder is transformed
+  /// by TransformInjectedTokensStmt.
   bool TransformInjectedTokens(InjectedTokensStmt *S,
-                               SmallVectorImpl<Stmt *> &Out,
-                               ArrayRef<Stmt *> &Following) {
+                               SmallVectorImpl<Stmt *> &Out) {
     return false;
   }
 
@@ -8541,7 +8538,7 @@ TreeTransform<Derived>::TransformCompoundStmt(CompoundStmt *S,
     Body = Body.drop_front();
     if (auto *Placeholder = dyn_cast<InjectedTokensStmt>(B);
         Placeholder &&
-        getDerived().TransformInjectedTokens(Placeholder, Statements, Body)) {
+        getDerived().TransformInjectedTokens(Placeholder, Statements)) {
       SubStmtChanged = true;
       continue;
     }

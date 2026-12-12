@@ -41,13 +41,15 @@ int use ()
   return f (a) + g (a) + h (a) + p (&a) + k (1) + q (2);
 }
 
-// No tokens.
-// CHECK-DAG: define {{.*}}@_Z1fI1AEDTu12__macro_callXdtfp_4getvELj0ELy14695981039346656037EEET_(
-// One token each, different spelling, different hash.
-// CHECK-DAG: define {{.*}}@_Z1gI1AEDTu12__macro_callXdtfp_4pickELj1ELy12638203693230065161EEET_(
-// CHECK-DAG: define {{.*}}@_Z1hI1AEDTu12__macro_callXdtfp_4pickELj1ELy12638202593718436950EEET_(
-// CHECK-DAG: define {{.*}}@_Z1pI1AEDTu12__macro_callXptfp_5pickpELj1ELy12638202593718436950EEEPT_(
-// Expression macro: the argument is an expression.
+// Spec 3.7: a raw-token macro is expanded where the template is defined,
+// also with a receiver whose type depends on a template parameter; the
+// signature has what it expands to.
+// CHECK-DAG: define {{.*}}@_Z1fI1AEDtdtfp_1vET_(
+// CHECK-DAG: define {{.*}}@_Z1gI1AEDtdtfp_1vET_(
+// CHECK-DAG: define {{.*}}@_Z1hI1AEDtdtfp_1wET_(
+// CHECK-DAG: define {{.*}}@_Z1pI1AEDtptfp_1wEPT_(
+// A typed macro with an argument that depends on a template parameter is a
+// dependent call, mangled as written: the argument is an expression.
 // CHECK-DAG: define {{.*}}@_Z1kIiEDTu12__macro_callX3incEXfp_EEET_(
 // CHECK-DAG: define {{.*}}@_Z1qIiEDTu12__macro_callXsr2nsE4inc2EXfp_EEET_(
 // CHECK-NOT: __macro_call{{[0-9]}}
