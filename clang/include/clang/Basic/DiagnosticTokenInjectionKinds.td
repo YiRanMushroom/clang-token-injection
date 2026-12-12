@@ -58,9 +58,6 @@ def err_ti_value_switch_group : Error<
   "'continue' or 'throw'">;
 def err_ti_value_switch_break : Error<
   "a 'switch' with a value cannot be left with 'break'">;
-def err_ti_value_switch_later_use : Error<
-  "%0, declared in a case group of a 'switch' with a value, used in a later "
-  "group after a value has ended the switch: not implemented yet">;
 def err_ti_block_expr_return : Error<
   "'return' in a block expression outside a function: there is no function "
   "to return from">;

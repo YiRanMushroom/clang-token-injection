@@ -18,6 +18,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "InterpBuiltinMeta.h"
+#include "InterpBuiltinBitCast.h"
 #include "Interp.h"
 #include "InterpState.h"
 #include "InterpFrame.h"
@@ -206,6 +207,18 @@ bool clang::interp::InterpretRawBuiltin(InterpState &S, CodePtr OpPC,
     uint64_t H = S.getRawMemory().handle(S.Stk.pop<Reflect>().getValue());
     std::memcpy(addr(popInt(S, Arg(0))), &H, sizeof(H));
     return true;
+  }
+  case Builtin::BI__builtin_meta_raw_load_object:
+  case Builtin::BI__builtin_meta_raw_store_object: {
+    Pointer Obj = S.Stk.pop<Pointer>();
+    auto *A = static_cast<std::byte *>(addr(popInt(S, Arg(0))));
+    bool Ok = Obj.isBlockPointer() && Obj.isLive() &&
+              (BuiltinID == Builtin::BI__builtin_meta_raw_store_object
+                   ? writeObjectToRaw(S, Obj, A)
+                   : readObjectFromRaw(S, A, Obj));
+    if (!Ok)
+      S.FFDiag(Call->getExprLoc(), diag::note_invalid_subexpr_in_const_expr);
+    return Ok;
   }
   case Builtin::BI__builtin_meta_raw_copy: {
     uint64_t N = popInt(S, Arg(2));

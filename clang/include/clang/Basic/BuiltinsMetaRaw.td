@@ -46,6 +46,13 @@ def MetaRawStore64 : CXXMetaBuiltin<"raw_store64",
 def MetaRawStoreInfo : CXXMetaBuiltin<"raw_store_info",
     "void(unsigned long long int, std::meta::info)", [NoThrow]>;
 
+// raw_load_object(a, obj) / raw_store_object(a, obj): a class or array object
+// of the evaluator from / to raw memory, in the target's layout.
+def MetaRawLoadObject : CXXMetaBuiltin<"raw_load_object",
+    "void(unsigned long long int, void*)", [NoThrow]>;
+def MetaRawStoreObject : CXXMetaBuiltin<"raw_store_object",
+    "void(unsigned long long int, void const*)", [NoThrow]>;
+
 // raw_copy(dst, src, bytes) (may overlap); raw_set(dst, value, bytes);
 // raw_compare(a, b, bytes) (memcmp); raw_find(a, bytes, value) (the offset of
 // the first byte equal to value, bytes if none); raw_search(a, an, b, bn, pos)

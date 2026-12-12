@@ -81,6 +81,20 @@ consteval bool others() {
 }
 static_assert(others());
 
+// Trivially copyable classes of raw-storable members are raw-backed too.
+struct Pair { info r; int n; };
+static_assert(!std::is_same_v<gtl::vector<Pair>, std::vector<Pair>>);
+consteval bool pairs() {
+  gtl::vector<Pair> v;
+  v.push_back({^^int, 1});
+  v.push_back({^^E, 2});
+  v.insert(v.begin(), Pair{^^B, 0});
+  // Elements are values: the non-const [] gives a proxy that converts.
+  Pair p = v[2], f = v[0];
+  return v.size() == 3 && f.r == (^^B) && p.r == (^^E) && p.n == 2;
+}
+static_assert(pairs());
+
 // Memory a gtl::vector still holds at the end of an evaluation is an error:
 // it cannot be a constexpr variable's value.
 constexpr gtl::vector<int> kept = {1}; // expected-error {{constexpr variable 'kept' must be initialized by a constant expression}} expected-note {{allocation performed here was not deallocated}}
