@@ -45,10 +45,9 @@ constexpr unsigned l = len("abc");
 // CHECK-NEXT: {{^ +}}top: fib {{[0-9]+$}}
 // CHECK:      {{^ *[0-9]+ +[0-9.]+ +[0-9.]+}}  static_assert{{ +}}{{.*}}consteval-profile.cpp:29:15
 // CHECK-NEXT: {{^ +}}top: fib {{[0-9]+$}}
-// What the compiler evaluates on its own is there too (the comparison folded
-// again for a warning).
-// CHECK-NEXT: {{^ *[0-9]+ +[0-9.]+ +[0-9.]+}}  folding{{ +}}{{.*}}consteval-profile.cpp:29:15
-// CHECK-NEXT: {{^ +}}top: fib {{[0-9]+$}}
+// The condition is evaluated once (no folding of its comparison for a
+// warning).
+// CHECK-NOT:  folding{{ +}}{{.*}}consteval-profile.cpp:29:15
 // CHECK:      {{^ *[0-9]+ +[0-9.]+ +[0-9.]+}}  template argument{{ +}}{{.*}}consteval-profile.cpp:30:3
 // CHECK-NEXT: {{^ +}}top: fib {{[0-9]+$}}
 // The parse of what the block injected is its parse time.
