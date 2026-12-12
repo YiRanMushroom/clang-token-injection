@@ -1329,8 +1329,33 @@ void TokenInjectionParser::parseMemberSpecification(
   P.ClassStack.push(PC);
   Sema::ParsingClassState State = P.Actions.PushParsingClass();
 
+  size_t LateBefore = PC->LateParsedDeclarations.size();
   IPS.enterTokens(Toks);
   ParseMembers();
+
+  // Spec 2.7: a trial in a class being defined parses the complete-class
+  // contexts of the members it added now (the members are undone after it);
+  // what later members could still make well-formed is not counted
+  // (WellFormedDiagnostics).
+  if (CheckingWellFormed &&
+      OC.getLatePartsMode() == sema::LatePartsMode::JoinOuter &&
+      PC->LateParsedDeclarations.size() > LateBefore) {
+    auto *Trial = new Parser::ParsingClass(Class, /*TopLevelClass=*/true,
+                                           /*IsInterface=*/false);
+    Trial->LateParsedDeclarations.append(
+        PC->LateParsedDeclarations.begin() + LateBefore,
+        PC->LateParsedDeclarations.end());
+    PC->LateParsedDeclarations.truncate(LateBefore);
+    llvm::SaveAndRestore<const CXXRecordDecl *> InLate(TrialLateClass, Class);
+    P.ClassStack.push(Trial);
+    P.ParseLexedPragmas(*Trial);
+    P.ParseLexedAttributes(*Trial);
+    P.ParseLexedMethodDeclarations(*Trial);
+    P.ParseLexedMemberInitializers(*Trial);
+    P.ParseLexedMethodDefs(*Trial);
+    P.ClassStack.pop();
+    P.DeallocateParsedClasses(Trial);
+  }
 
   // Not Parser::PopParsingClass: the ParsingClass keeps the late-parsed
   // parts.
@@ -1784,8 +1809,102 @@ public:
     if (TIP.atCutOffToken() && (ID == diag::err_undeclared_var_use ||
                                 ID == diag::err_undeclared_var_use_suggest))
       return;
+    // Spec 2.7, in the complete-class contexts of a class being defined: an
+    // error that members declared later could remove (a name not declared
+    // yet, an overload set or the class still incomplete, the class and its
+    // members) does not count; when unsure, it does not.
+    if (const CXXRecordDecl *Class = TIP.trialLateClass();
+        Class && laterMembersCouldRemove(Info, Class))
+      return;
     Error = true;
   }
+
+private:
+  static bool laterMembersCouldRemove(const Diagnostic &Info,
+                                      const CXXRecordDecl *Class) {
+    switch (Info.getID()) {
+    case diag::err_undeclared_var_use:
+    case diag::err_undeclared_var_use_suggest:
+    case diag::err_undeclared_use:
+    case diag::err_undeclared_use_suggest:
+    case diag::err_unknown_typename:
+    case diag::err_unknown_typename_suggest:
+    case diag::err_no_member:
+    case diag::err_no_member_suggest:
+    case diag::err_no_member_overloaded_arrow:
+    case diag::err_no_member_template:
+    case diag::err_no_member_template_suggest:
+    case diag::err_ovl_no_viable_function_in_call:
+    case diag::err_ovl_no_viable_member_function_in_call:
+    case diag::err_ovl_ambiguous_call:
+    case diag::err_ovl_ambiguous_member_call:
+    case diag::err_ovl_no_viable_oper:
+    case diag::err_ovl_ambiguous_oper_unary:
+    case diag::err_ovl_ambiguous_oper_binary:
+    case diag::err_ovl_no_viable_object_call:
+    case diag::err_ovl_no_viable_subscript:
+    case diag::err_ovl_no_viable_function_in_init:
+    case diag::err_ovl_ambiguous_init:
+    case diag::err_incomplete_type:
+    case diag::err_incomplete_member_access:
+    case diag::err_incomplete_nested_name_spec:
+    case diag::err_typecheck_incomplete_tag:
+      return true;
+    default:
+      break;
+    }
+    auto InClass = [&](const Decl *D) {
+      if (!D)
+        return false;
+      if (D == Class)
+        return true;
+      const DeclContext *DC = isa<DeclContext>(D) ? cast<DeclContext>(D)
+                                                  : D->getDeclContext();
+      return DC && Class->Encloses(DC);
+    };
+    auto TypeInClass = [&](QualType T) {
+      if (T.isNull())
+        return false;
+      T = T.getNonReferenceType();
+      while (T->isPointerType() || T->isArrayType() ||
+             T->isMemberPointerType())
+        T = T->isPointerType()       ? T->getPointeeType()
+            : T->isArrayType()       ? QualType(T->getArrayElementTypeNoTypeQual(), 0)
+                                     : T->getAs<MemberPointerType>()->getPointeeType();
+      return InClass(T->getAsTagDecl());
+    };
+    for (unsigned I = 0, N = Info.getNumArgs(); I != N; ++I) {
+      switch (Info.getArgKind(I)) {
+      case DiagnosticsEngine::ak_qualtype:
+        if (TypeInClass(QualType::getFromOpaquePtr(
+                reinterpret_cast<void *>(Info.getRawArg(I)))))
+          return true;
+        break;
+      case DiagnosticsEngine::ak_qualtype_pair: {
+        const auto *TD =
+            reinterpret_cast<const TemplateDiffTypes *>(Info.getRawArg(I));
+        if (TypeInClass(QualType::getFromOpaquePtr(reinterpret_cast<void *>(TD->FromType))) ||
+            TypeInClass(QualType::getFromOpaquePtr(reinterpret_cast<void *>(TD->ToType))))
+          return true;
+        break;
+      }
+      case DiagnosticsEngine::ak_nameddecl:
+        if (InClass(reinterpret_cast<const NamedDecl *>(Info.getRawArg(I))))
+          return true;
+        break;
+      case DiagnosticsEngine::ak_declcontext:
+        if (InClass(Decl::castFromDeclContext(
+                reinterpret_cast<const DeclContext *>(Info.getRawArg(I)))))
+          return true;
+        break;
+      default:
+        break;
+      }
+    }
+    return false;
+  }
+
+public:
 
 private:
   const TokenInjectionParser &TIP;
