@@ -5,6 +5,8 @@
 #                             that uses them
 #   gcpp::gtl                 the gtl modules (import gtl.syntax; ...), compiled
 #                             in the consumer's build; it links gcpp::gcpp
+#   gcpp::std_all             the module std.all (import std.all;), compiled in
+#                             the consumer's build; it links gcpp::gcpp
 #   target_native_link_libraries(), target_native_link_options(),
 #   target_native_compile_options(), target_native_compile_definitions(),
 #   target_native_include_directories()
@@ -79,6 +81,23 @@ if(NOT TARGET gcpp::gtl)
   unset(_gcpp_gtl)
   unset(_gcpp_gtl_sources)
   unset(_gcpp_gtl_modules)
+endif()
+
+# gcpp::std_all: the module std.all (spec 5.5), the whole standard library and
+# what the implementation adds to it. Its source, <package>/share/gcpp/
+# std.all.cppm, lists no names: a consteval block in it exports what the
+# standard library of the consumer's build declares.
+if(NOT TARGET gcpp::std_all)
+  get_filename_component(_gcpp_std_all "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  get_filename_component(_gcpp_std_all "${_gcpp_std_all}/../share/gcpp" ABSOLUTE)
+  add_library(gcpp::std_all INTERFACE IMPORTED GLOBAL)
+  target_sources(gcpp::std_all INTERFACE FILE_SET std_all TYPE CXX_MODULES
+    BASE_DIRS "${_gcpp_std_all}" FILES "${_gcpp_std_all}/std.all.cppm")
+  set_target_properties(gcpp::std_all PROPERTIES
+    IMPORTED_CONFIGURATIONS NOCONFIG
+    IMPORTED_CXX_MODULES_NOCONFIG "std.all=${_gcpp_std_all}/std.all.cppm")
+  target_link_libraries(gcpp::std_all INTERFACE gcpp::gcpp)
+  unset(_gcpp_std_all)
 endif()
 
 set_property(GLOBAL PROPERTY GCPP_PACKAGE_DIR "${CMAKE_CURRENT_LIST_DIR}")

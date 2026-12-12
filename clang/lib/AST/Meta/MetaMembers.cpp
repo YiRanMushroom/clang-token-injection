@@ -403,6 +403,57 @@ public:
     return true;
   }
 
+  /// The entities that the using-declarations and using-enum-declarations of
+  /// the namespace R reflects name, in declaration order, each once: what
+  /// the namespace has as names without their being members of it (the C
+  /// library in std, std::execution::par in libstdc++). Those of its inline
+  /// namespaces are not included (the caller enters them, as for members).
+  /// Internal: std.all exports these names (recon/spec/behavior.md 5.5).
+  bool usingDeclared(MetaSema &Sema) {
+    if (!R.isNamespace())
+      return failExpectedReflection(Ctx, "a namespace", R);
+    Decl *NS = const_cast<Decl *>(R.castAsNamespace());
+    if (auto *A = dyn_cast<NamespaceAliasDecl>(NS))
+      NS = A->getNamespace();
+    SmallVector<DeclContext *, 8> Blocks;
+    for (Decl *B = NS->getMostRecentDecl(); B; B = B->getPreviousDecl())
+      Blocks.push_back(cast<DeclContext>(B));
+    llvm::SmallPtrSet<const Decl *, 32> Seen;
+    // A linkage specification or an export declaration in a block is not a
+    // scope: its declarations are the namespace's.
+    auto Visit = [&](auto &Self, DeclContext *DC) -> bool {
+      for (Decl *D : DC->decls()) {
+        if (isa<LinkageSpecDecl, ExportDecl>(D)) {
+          if (!Self(Self, cast<DeclContext>(D)))
+            return false;
+          continue;
+        }
+        auto *Shadow = dyn_cast<UsingShadowDecl>(D);
+        if (!Shadow)
+          continue;
+        NamedDecl *Target = Shadow->getTargetDecl();
+        if (Target->hasAttr<TIMacroAttr>())
+          continue; // A macro is not reflected (as in members_of).
+        // The declaration that stands for the entity in members_of.
+        Decl *Entity = isa<EnumConstantDecl>(Target) ? Target : nullptr;
+        if (!Entity)
+          for (Decl *I = Target->getMostRecentDecl(); I;
+               I = I->getPreviousDecl())
+            if (isReflectableDecl(Sema, I))
+              Entity = I;
+        if (!Entity || !Seen.insert(Entity).second)
+          continue;
+        if (!addMember(Entity, /*Kind=*/0, /*InClass=*/false))
+          return false;
+      }
+      return true;
+    };
+    for (DeclContext *Block : llvm::reverse(Blocks))
+      if (!Visit(Visit, Block))
+        return false;
+    return true;
+  }
+
   /// The members of the namespace R reflects, in declaration order (as GCC):
   /// the declarations in its blocks, and the members whose declarations all
   /// lie outside them (a class first declared by an elaborated-type-specifier
@@ -529,6 +580,7 @@ bool meta::gatherMembers(MetaContext &Ctx, ReflectionValue R, MemberQuery Q,
   case MemberQuery::StaticDataMembers:
   case MemberQuery::NonstaticDataMembers:
   case MemberQuery::Subobjects:
+  case MemberQuery::UsingDeclared:
     break;
   }
 
@@ -546,6 +598,8 @@ bool meta::gatherMembers(MetaContext &Ctx, ReflectionValue R, MemberQuery Q,
     return G.members(*Sema, 2);
   case MemberQuery::Subobjects:
     return G.bases(*Sema) && G.members(*Sema, 2);
+  case MemberQuery::UsingDeclared:
+    return G.usingDeclared(*Sema);
   case MemberQuery::Enumerators:
   case MemberQuery::TemplateArguments:
   case MemberQuery::Parameters:

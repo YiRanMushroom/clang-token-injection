@@ -530,7 +530,23 @@ bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
   if (isa<ClassTemplateSpecializationDecl, VarTemplateSpecializationDecl>(D))
     return false;
 
-  return D->getCanonicalDecl() == D;
+  // One declaration stands for the entity: the first one. When that one is a
+  // friend declaration in a class (std::thread in libc++, std::call_once in
+  // libstdc++), the first declaration in the entity's own scope does.
+  Decl *Canon = D->getCanonicalDecl();
+  if (D == Canon)
+    return true;
+  auto InOwnScope = [](const Decl *I) {
+    return I->getLexicalDeclContext()->getRedeclContext()->getPrimaryContext() ==
+           I->getDeclContext()->getRedeclContext()->getPrimaryContext();
+  };
+  if (InOwnScope(Canon))
+    return false;
+  Decl *FirstOwn = nullptr;
+  for (Decl *I = D->getMostRecentDecl(); I; I = I->getPreviousDecl())
+    if (InOwnScope(I))
+      FirstOwn = I;
+  return D == FirstOwn;
 }
 
 // The declaration after D in its lexical context that also belongs there
