@@ -2290,7 +2290,13 @@ bool TemplateInstantiator::TransformInjectedTokens(
     if (!G.isUsable())
       return true;
     bool Replaced = false;
+    bool Class = false;
     for (Decl *D : DS->decls()) {
+      // A local class ran its decorators at its instantiation.
+      if (isa<CXXRecordDecl>(D)) {
+        Class = true;
+        continue;
+      }
       auto *Found = SemaRef.CurrentInstantiationScope->findInstantiationOf(D);
       Decl *Inst = dyn_cast_if_present<Decl *>(*Found);
       if (!Inst)
@@ -2317,6 +2323,9 @@ bool TemplateInstantiator::TransformInjectedTokens(
     }
     if (!Replaced)
       Out.push_back(G.get());
+    // What they define outside goes into this block, after it (spec 9.2).
+    if (Class)
+      SemaRef.TokenInjection().decorators().flushFinal();
   } else if (S->getForm() == InjectedTokensForm::OperatorMark) {
     // An operator mark (T2-OPER-TMPL, GCC "option 3"): if this
     // instantiation selects an operator macro for an operator of the next

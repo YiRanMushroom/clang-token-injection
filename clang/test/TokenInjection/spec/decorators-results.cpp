@@ -105,7 +105,8 @@ namespace n {
 n::W (*mw)() = &n::make_W;
 n::Outer::In (*mi)() = &n::make_In;
 void f() {
-  @n::fac struct L { };
+  // L make_L(); in this block, as written there.
+  @n::fac struct L { };   // expected-warning {{empty parentheses interpreted as a function declaration}}
   L (*ml)() = &make_L;
 }
 namespace other { }

@@ -367,6 +367,23 @@ void TokenInjectionParser::finishStaticBlock(Decl *D) {
     Fn->setImplicit();
 }
 
+void TokenInjectionParser::defineInBlock(const TokenSequence *Seq,
+                                         SourceLocation Site) {
+  SmallVector<Token, 32> Toks(Seq->tokens());
+  P.PP.relocateInjectedTokens(Toks, SourceRange(Site),
+                              SrcMgr::ExpansionKind::Injection);
+  // In the scope of the block, which the parser is in.
+  InjectionContext Ctx;
+  Ctx.Loc = Site;
+  Ctx.Context = P.Actions.CurContext;
+  Ctx.Owner = cast<Decl>(P.Actions.CurContext);
+  Ctx.InPlace = true;
+  Ctx.TemplateDepth = P.TemplateParameterDepth;
+  InjectedResult Result;
+  ParseInjected(InjectedPosition::StatementSeq, Toks, Ctx, Result);
+  BlockStatements.append(Result.Stmts.begin(), Result.Stmts.end());
+}
+
 bool TokenInjectionParser::beginInjection(Decl *Target,
                                           const TokenSequence *Seq,
                                           SourceRange Site,

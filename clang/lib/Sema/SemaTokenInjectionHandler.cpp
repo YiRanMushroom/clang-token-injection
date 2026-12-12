@@ -228,8 +228,11 @@ bool SemaTokenInjection::injectIntoInstantiatedClass(const CXXRecordDecl *RD,
 bool SemaTokenInjection::injectIntoInstantiatedBlock(
     const TokenSequence *Seq, SourceRange Site,
     SmallVectorImpl<Decl *> &Declared) {
+  // The block, also from the instantiation of a local class in it.
   InstantiationScope *IS = InnermostInstantiation;
-  if (!IS || !IS->Stmts)
+  while (IS && !IS->Stmts)
+    IS = IS->Prev;
+  if (!IS)
     return false;
   size_t Before = IS->Stmts->size();
   IS->inject(/*Target=*/nullptr, Seq, Site);
