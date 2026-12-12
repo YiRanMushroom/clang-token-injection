@@ -80,6 +80,11 @@ public:
   /// hold then.
   void release();
 
+  /// At the start of the translation unit: what the first native call will
+  /// need is built meanwhile (NativeBuildCache::prepare), with no
+  /// diagnostic.
+  void prepare();
+
   /// Native code was to be run (a call reached the libraries).
   bool usedNativeCode() const { return UsedNative; }
 
@@ -157,8 +162,13 @@ private:
   /// The name a type is known under, as a string literal.
   ExprResult typeName(CallExpr *Call);
   /// std::meta::__native_types<T...>{} for the types T that cross: those of
-  /// the complete specializations of std::meta::wire.
-  ExprResult crossingTypes(CallExpr *Call);
+  /// the complete specializations of std::meta::wire. \p Which: 0 all of
+  /// them; 1 those not in CrossingSnapshot; 2 those in it.
+  ExprResult crossingTypes(CallExpr *Call, unsigned Which);
+  /// The crossing types at __builtin_ti_native_ref(5), which a generated
+  /// unit has right after its imports: the shared catch object of a set of
+  /// imports catches them (Which 2), the unit the others (Which 1).
+  llvm::SmallPtrSet<const Type *, 16> CrossingSnapshot;
   ExprResult findImplementation(CallExpr *Call, bool IsSpecialization);
   /// The template of the qualified name \p Name, or null.
   TemplateDecl *lookupTemplate(StringRef Name, SourceLocation Loc);
@@ -170,16 +180,24 @@ private:
   /// native code has where the call has \p T.
   std::string nativeSpelling(QualType T, SourceLocation Loc);
   bool loadLibraries(SourceLocation Loc);
+  /// \p Quiet: false without a diagnostic.
   bool nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
-                    std::string &Target,
-                    bool &DebugRuntime);
+                    std::string &Target, bool &DebugRuntime,
+                    bool Quiet = false);
+  /// \p SharedText: the shared catch unit of \p Text's imports, linked with
+  /// it.
   Entry getEntry(const std::string &Name, const std::string &Text,
+                   const std::string &SharedText,
                    std::function<bool(StringRef)> OnCompileError,
                    SourceLocation Loc);
   /// The settings every native build of this compilation shares: the cache,
   /// the target, the language options, the program's other options when
   /// built for its target, -Xnative arguments.
-  bool nativeSettings(SourceLocation Loc, NativeBuildCache::Settings &Set);
+  bool nativeSettings(SourceLocation Loc, NativeBuildCache::Settings &Set,
+                      bool Quiet = false);
+  /// Creates Cache with the settings of this compilation; \p Quiet: false
+  /// without a diagnostic.
+  bool makeCache(SourceLocation Loc, bool Quiet);
 
   /// \name std::meta::native (4.4)
   ///@{
@@ -188,7 +206,11 @@ private:
     QueryFrame() {}
     uint32_t Generation = 0;
     std::vector<APValue> Handles;
-    std::vector<llvm::FoldingSetNodeID> Keys;
+    /// The handles of the values other than token sequences, by the hash
+    /// of the value: a value asked for again gets its handle again.
+    llvm::DenseMap<unsigned,
+                   llvm::SmallVector<std::pair<llvm::FoldingSetNodeID, size_t>, 1>>
+        ByHash;
     /// The answer of the query being answered.
     std::string Answer;
     /// The place of the native call.
@@ -210,7 +232,9 @@ private:
   /// The placeholder argument of each type of a direct query.
   llvm::DenseMap<void *, Expr *> Placeholders;
   int answerByEvaluation(StringRef In, std::string &Out);
-  bool answerScalarValue(StringRef In, std::string &Out);
+  bool answerLibraryValue(StringRef In, std::string &Out);
+  void evaluateAnswer(ArrayRef<Expr *> ToEvaluate, StringRef Shown,
+                      std::string &Out);
   const APValue *reflectionOf(uint64_t Handle) const;
   void beginCallFrame();
   void endCallFrame();

@@ -19,7 +19,7 @@ using namespace clang::interp;
 void Block::addPointer(Pointer *P) {
   assert(P);
 
-#ifndef NDEBUG
+#ifdef EXPENSIVE_CHECKS
   assert(!hasPointer(P));
 #endif
   if (Pointers)
@@ -27,7 +27,7 @@ void Block::addPointer(Pointer *P) {
   P->BS.Next = Pointers;
   P->BS.Prev = nullptr;
   Pointers = P;
-#ifndef NDEBUG
+#ifdef EXPENSIVE_CHECKS
   assert(hasPointer(P));
 #endif
 }
@@ -36,7 +36,7 @@ void Block::removePointer(Pointer *P) {
   assert(P->isBlockPointer());
   assert(P);
 
-#ifndef NDEBUG
+#ifdef EXPENSIVE_CHECKS
   assert(hasPointer(P));
 #endif
 
@@ -50,7 +50,7 @@ void Block::removePointer(Pointer *P) {
   if (BP.Next)
     BP.Next->BS.Prev = BP.Prev;
   P->BS.Pointee = nullptr;
-#ifndef NDEBUG
+#ifdef EXPENSIVE_CHECKS
   assert(!hasPointer(P));
 #endif
 }
@@ -66,7 +66,7 @@ void Block::replacePointer(Pointer *Old, Pointer *New) {
   assert(New);
   assert(New->isBlockPointer());
   assert(Old != New);
-#ifndef NDEBUG
+#ifdef EXPENSIVE_CHECKS
   assert(hasPointer(Old));
 #endif
 
@@ -84,13 +84,13 @@ void Block::replacePointer(Pointer *Old, Pointer *New) {
 
   OldBP.Pointee = nullptr;
   NewBP.Pointee = this;
-#ifndef NDEBUG
+#ifdef EXPENSIVE_CHECKS
   assert(!hasPointer(Old));
   assert(hasPointer(New));
 #endif
 }
 
-#ifndef NDEBUG
+#ifdef EXPENSIVE_CHECKS
 bool Block::hasPointer(const Pointer *P) const {
   for (const Pointer *C = Pointers; C; C = C->asBlockPointer().Next) {
     if (C == P)

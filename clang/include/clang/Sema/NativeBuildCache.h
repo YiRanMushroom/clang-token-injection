@@ -51,14 +51,17 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/TargetParser/Triple.h"
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 namespace clang {
 
 class DiagnosticsEngine;
+class NativeUnitBuilder;
 class PreprocessorOptions;
 
 class NativeBuildCache {
@@ -114,6 +117,13 @@ public:
     /// A module interface unit: its module file is built and kept too
     /// (Object::ModuleFile).
     bool ModuleInterface = false;
+    /// Headers the source includes first (#include lines), the same for many
+    /// sources: they are precompiled once (a precompiled header in the
+    /// cache, keyed like an object) and the source is compiled with it.
+    /// Only a speed-up: the source still includes them itself, and when the
+    /// precompiled header cannot be built or the source does not compile
+    /// with it, the source is compiled without it.
+    std::string Prelude = {};
   };
 
   /// An object in the cache.
@@ -131,6 +141,14 @@ public:
   };
 
   NativeBuildCache(DiagnosticsEngine &Diags, Settings S);
+  /// Waits for a precompiled header being built (prepare()).
+  ~NativeBuildCache();
+
+  /// Starts building, on another thread, the precompiled header of the
+  /// prelude \p Prelude (Source::Prelude), unless it is in the cache;
+  /// nothing is reported. The first buildObjects() that needs it waits for
+  /// it. (The header is built without the module files of a compile.)
+  void prepare(StringRef Prelude);
 
   /// The settings of a compilation's preprocessor options.
   static Settings settingsFor(const PreprocessorOptions &PPOpts);
@@ -146,9 +164,13 @@ public:
   /// Find or link, in the cache, the shared library of \p Objects linked with
   /// \p Options: its path, or "" after an error at \p Loc. A library path is
   /// content-addressed, so a changed library has a new path and a loaded one
-  /// is never replaced.
+  /// is never replaced. \p Minimal (a generated unit, ELF hosts): only the
+  /// objects and the C runtime's start files are linked, without library
+  /// search or default libraries, and by the linker itself (the command the
+  /// driver gives, computed once): its undefined symbols are those of the
+  /// libraries already loaded when it is loaded (\p Options is not used).
   std::string buildLibrary(SourceLocation Loc, ArrayRef<Object> Objects,
-                           StringRef Options);
+                           StringRef Options, bool Minimal = false);
 
   /// The options that link a library of the native code with the user's
   /// library \p Lib (-fnative-macro-lib=): its path and a run path on ELF
@@ -179,7 +201,17 @@ private:
   std::string importLibrary(SourceLocation Loc, StringRef Dll);
   /// Removes the copies of loadCopy() not used for a while, but \p Keep.
   void sweepLoadCopies(StringRef Keep);
-  bool lookupObject(StringRef SourceKey, Object &Out);
+  /// \p Ext: the suffix of the object's file (".o", ".pch").
+  bool lookupObject(StringRef SourceKey, Object &Out, StringRef Ext = ".o");
+  /// The options of every compile of buildObjects() with \p Options.
+  std::vector<std::string> compileOptions(StringRef Options) const;
+  /// The precompiled header of \p Prelude compiled with \p Opts, found or
+  /// built (Source::Prelude); nothing is reported. Not thread-safe: called
+  /// by one thread at a time (the preparing thread is joined first).
+  bool buildPrelude(StringRef Prelude, ArrayRef<std::string> Opts,
+                    Object &Out);
+  /// Joins the thread of prepare(), if any.
+  void finishPrepare();
   /// A compile of \p SourceKey that failed, while its inputs \p Deps are
   /// unchanged: its output.
   void recordFailure(StringRef SourceKey, ArrayRef<std::string> Deps,
@@ -190,11 +222,20 @@ private:
   std::string recordObject(StringRef SourceKey, ArrayRef<std::string> Deps,
                            Object &Out);
   std::vector<std::string> baseOptions(bool Link) const;
+public:
+  /// Libraries of generated units are linked minimally (buildLibrary).
+  bool minimalLinks() const;
+private:
+  /// Compiles the sources \p Which. \p Pch: per source, the precompiled
+  /// header it is compiled with (none if empty); a source that does not
+  /// compile with one is reported in \p Retry instead (not recorded).
   bool runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
                ArrayRef<Source> Sources, ArrayRef<std::string> Paths,
                ArrayRef<std::string> SourceKeys,
                ArrayRef<std::string> CompileOptions,
-               std::vector<Object> &Objects);
+               std::vector<Object> &Objects,
+               ArrayRef<std::string> Pch = {},
+               SmallVectorImpl<size_t> *Retry = nullptr);
 
   DiagnosticsEngine &Diags;
   Settings S;
@@ -202,10 +243,17 @@ private:
   void makeAbsolute(SmallVectorImpl<char> &P) const;
   std::string Root;
   std::string Driver;
+  /// Runs the builds (NativeUnitBuilderRegistry); none in a program that
+  /// does not link clangNativeBuild.
+  std::shared_ptr<NativeUnitBuilder> Builder;
   std::string Identity;
   /// The content hashes of files, computed once per compilation ("" for a
   /// file that cannot be read).
   llvm::StringMap<std::string> ContentHashes;
+  /// The thread of prepare(), while it runs or until it is joined.
+  std::thread Preparing;
+  /// The cache object of that thread.
+  std::shared_ptr<NativeBuildCache> Preparer;
 };
 
 } // namespace clang

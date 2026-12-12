@@ -768,6 +768,11 @@ enum ASTRecordTypes {
   /// std::meta::structural_interface stand for (r and the display; chapter
   /// 16 of recon/spec/behavior.md): for printing them.
   STRUCTURAL_INTERFACE_VALUES = 84,
+
+  /// Record code (empty) for an AST file in which an operator macro is
+  /// declared (-ftoken-injection): its importers probe operators for
+  /// operator macros (SemaTokenInjection::mayHaveOperatorMacros).
+  OPERATOR_MACROS = 85,
 };
 
 /// Record types used within a source manager block.

@@ -22,7 +22,8 @@ InterpState::InterpState(const EvalSettings &Settings, Program &P,
                          InterpStack &Stk, FrameAllocator &FrameAlloc,
                          Context &Ctx, SourceMapper *M)
     : State(Ctx.getASTContext(), Settings.SProxy, Settings.EvalStatus), M(M),
-      FrameAlloc(FrameAlloc), P(P), Stk(Stk), Ctx(Ctx), BottomFrame(*this),
+      FrameAlloc(FrameAlloc), P(P), Stk(Stk), Ctx(Ctx),
+      Profiler(Ctx.Profiler), BottomFrame(*this),
       Current(&BottomFrame), StepsLeft(Ctx.getLangOpts().ConstexprStepLimit),
       InfiniteSteps(StepsLeft == 0), EvalID(Ctx.getEvalID()) {
   InConstantContext = Settings.InConstantContext;
@@ -37,7 +38,7 @@ InterpState::InterpState(const EvalSettings &Settings, Program &P,
                          Context &Ctx, const Function *Func)
     : State(Ctx.getASTContext(), Settings.SProxy, Settings.EvalStatus),
       M(nullptr), FrameAlloc(FrameAlloc), P(P), Stk(Stk), Ctx(Ctx),
-      BottomFrame(*this), Current(&BottomFrame),
+      Profiler(Ctx.Profiler), BottomFrame(*this), Current(&BottomFrame),
       StepsLeft(Ctx.getLangOpts().ConstexprStepLimit),
       InfiniteSteps(StepsLeft == 0), EvalID(Ctx.getEvalID()) {
   InConstantContext = Settings.InConstantContext;
@@ -51,7 +52,8 @@ InterpState::InterpState(Expr::EvalStatus &Status, Program &P, InterpStack &Stk,
                          FrameAllocator &FrameAlloc, Context &Ctx,
                          SourceMapper *M)
     : State(Ctx.getASTContext(), /*SProxy=*/nullptr, Status), M(M),
-      FrameAlloc(FrameAlloc), P(P), Stk(Stk), Ctx(Ctx), BottomFrame(*this),
+      FrameAlloc(FrameAlloc), P(P), Stk(Stk), Ctx(Ctx),
+      Profiler(Ctx.Profiler), BottomFrame(*this),
       Current(&BottomFrame), StepsLeft(Ctx.getLangOpts().ConstexprStepLimit),
       InfiniteSteps(StepsLeft == 0), EvalID(Ctx.getEvalID()) {
   InConstantContext = true;

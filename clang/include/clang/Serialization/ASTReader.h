@@ -1063,6 +1063,9 @@ private:
   /// recorder.
   SmallVector<std::pair<ModuleFile *, RecordData>, 1> PendingTokenReflections;
 
+  /// An OPERATOR_MACROS record was read and not yet given to Sema.
+  bool PendingOperatorMacros = false;
+
   /// The STRUCTURAL_INTERFACE_VALUES records read and not yet given to the
   /// ASTContext.
   SmallVector<std::pair<ModuleFile *, RecordData>, 1>

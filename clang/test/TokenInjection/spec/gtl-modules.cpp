@@ -4,6 +4,7 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.reflect.cppm -o gtl.reflect.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.text.cppm -o gtl.text.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. --precompile %S/../../../lib/Headers/gtl/modules/gtl.string.cppm -o gtl.string.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.vector.cppm -o gtl.vector.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.macros.cppm -o gtl.macros.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.syntax.cppm -o gtl.syntax.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. --precompile %S/../../../lib/Headers/gtl/modules/gtl.cppm -o gtl.pcm

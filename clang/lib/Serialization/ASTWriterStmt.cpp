@@ -141,7 +141,8 @@ void ASTStmtWriter::VisitCompoundStmt(CompoundStmt *S) {
   VisitStmt(S);
 
   Record.push_back(S->size());
-  Record.push_back(S->hasStoredFPFeatures());
+  // Flags: stored FP features; spec 16a, a tail at the end.
+  Record.push_back(S->hasStoredFPFeatures() | (S->endsWithTail() << 1));
 
   for (auto *CS : S->body())
     Record.AddStmt(CS);
@@ -150,7 +151,7 @@ void ASTStmtWriter::VisitCompoundStmt(CompoundStmt *S) {
   Record.AddSourceLocation(S->getLBracLoc());
   Record.AddSourceLocation(S->getRBracLoc());
 
-  if (!S->hasStoredFPFeatures())
+  if (!S->hasStoredFPFeatures() && !S->endsWithTail())
     AbbrevToUse = Writer.getCompoundStmtAbbrev();
 
   Code = serialization::STMT_COMPOUND;
@@ -159,6 +160,7 @@ void ASTStmtWriter::VisitCompoundStmt(CompoundStmt *S) {
 void ASTStmtWriter::VisitSwitchCase(SwitchCase *S) {
   VisitStmt(S);
   Record.push_back(Writer.getSwitchCaseID(S));
+  Record.push_back(S->isAfterTail());
   Record.AddSourceLocation(S->getKeywordLoc());
   Record.AddSourceLocation(S->getColonLoc());
 }

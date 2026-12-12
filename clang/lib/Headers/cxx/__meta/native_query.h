@@ -46,11 +46,9 @@
 
 #include <compare>
 #include <exception>
-#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
-#include <iterator>
 #include <limits>
 #include <type_traits>
 #include <cstdlib>
@@ -61,6 +59,8 @@
 // libraries' own (pid_t is int on these platforms).
 #if defined(_WIN32)
 extern "C" int __cdecl _getpid(void);
+extern "C" __declspec(dllimport) unsigned long __stdcall
+GetEnvironmentVariableA(const char *, char *, unsigned long);
 #elif defined(__GLIBC__)
 extern "C" int getpid(void) noexcept;
 #else
@@ -77,6 +77,7 @@ enum class class_key; // token-reflections.h
 /// A handle of the running native call for __v (8 bytes: generation in the
 /// high half, index in the low half).
 template <class _Tp> consteval wire_data __native_handle_of(const _Tp &__v) {
+  using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
   const char *__p = __builtin_ti_native(8, __v);
   return wire_data(__wire_get8(__p, __p + 8));
 }
@@ -93,13 +94,14 @@ concept __native_info_range = requires(const _Tp &__r) {
 } && !is_same_v<_Tp, info>;
 
 template <class _Tp> consteval wire_data __native_encode(const _Tp &__v) {
+  using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
   if constexpr (is_same_v<_Tp, info>)
     return wire_data::list({wire_data(::std::string_view("h")),
-                            __native_handle_of(__v)});
+                            __native_handle_of<__lazy_t<_Tp, info>>(__v)});
   else if constexpr (is_same_v<_Tp, access_context>)
     return wire_data::list({wire_data(::std::string_view("a")),
-                            __native_handle_of(__v.scope()),
-                            __native_handle_of(__v.designating_class())});
+                            __native_handle_of<__lazy_t<_Tp, info>>(__v.scope()),
+                            __native_handle_of<__lazy_t<_Tp, info>>(__v.designating_class())});
   else if constexpr (is_same_v<_Tp, bool>)
     return wire_data::list({wire_data(::std::string_view("u")),
                             wire_data(static_cast<unsigned long long>(__v))});
@@ -144,15 +146,15 @@ template <class _Tp> consteval wire_data __native_encode(const _Tp &__v) {
   else if constexpr (__native_info_range<_Tp>) {
     ::std::vector<wire_data> __l;
     for (info __r : __v)
-      __l.push_back(__native_handle_of(__r));
+      __l.push_back(__native_handle_of<__lazy_t<_Tp, info>>(__r));
     return wire_data::list({wire_data(::std::string_view("l")),
                             wire_data::list(__l)});
   } else if constexpr (is_same_v<_Tp, token_sequence>)
     return wire_data::list({wire_data(::std::string_view("q")),
-                            __native_handle_of(__v.__info())});
+                            __native_handle_of<__lazy_t<_Tp, info>>(__v.__info())});
   else if constexpr (is_same_v<_Tp, token>)
     return wire_data::list({wire_data(::std::string_view("k")),
-                            __native_handle_of(__v.__info())});
+                            __native_handle_of<__lazy_t<_Tp, info>>(__v.__info())});
   else if constexpr (is_same_v<_Tp, __token_text>)
     return wire_data::list({wire_data(::std::string_view("s")),
                             wire_data(::std::string_view(__v.data(),
@@ -160,8 +162,8 @@ template <class _Tp> consteval wire_data __native_encode(const _Tp &__v) {
   else if constexpr (is_same_v<_Tp, vector<pair<info, token_sequence>>>) {
     ::std::vector<wire_data> __l;
     for (const auto &__e : __v)
-      __l.push_back(wire_data::list({__native_handle_of(__e.first),
-                                     __native_handle_of(__e.second.__info())}));
+      __l.push_back(wire_data::list({__native_handle_of<__lazy_t<_Tp, info>>(__e.first),
+                                     __native_handle_of<__lazy_t<_Tp, info>>(__e.second.__info())}));
     return wire_data::list({wire_data(::std::string_view("P")),
                             wire_data::list(__l)});
   } else if constexpr (is_same_v<_Tp, vector<pair<string_view, string_view>>>) {
@@ -173,7 +175,7 @@ template <class _Tp> consteval wire_data __native_encode(const _Tp &__v) {
   } else if constexpr (is_same_v<_Tp, vector<token_sequence>>) {
     ::std::vector<wire_data> __l;
     for (const token_sequence &__s : __v)
-      __l.push_back(__native_handle_of(__s.__info()));
+      __l.push_back(__native_handle_of<__lazy_t<_Tp, info>>(__s.__info()));
     return wire_data::list({wire_data(::std::string_view("Q")),
                             wire_data::list(__l)});
   } else {
@@ -186,6 +188,7 @@ template <class _Tp> consteval wire_data __native_encode(const _Tp &__v) {
 
 /// Evaluated by the compiler: hands over the encoded result of a query.
 template <class _Tp> consteval bool __native_answer(const _Tp &__v) {
+  using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
   ::std::string __s;
   wire_data::list({wire_data(0), __native_encode(__v)}).__serialize(__s);
   __builtin_ti_native(7, __s.data(), __s.size());
@@ -193,13 +196,15 @@ template <class _Tp> consteval bool __native_answer(const _Tp &__v) {
 }
 /// The same for extract<T>: the value as wire<T> writes it.
 template <class _Tp> consteval bool __native_answer_wire(const _Tp &__v) {
+  using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
   ::std::string __s;
   wire_data::list({wire_data(0), wire<_Tp>::to(__v)}).__serialize(__s);
   __builtin_ti_native(7, __s.data(), __s.size());
   return true;
 }
 /// The same for a query whose std::meta function returns nothing.
-consteval bool __native_answer_void() {
+template <class _Dp = void> consteval bool __native_answer_void() {
+  using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
   ::std::string __s;
   wire_data::list({wire_data(0), wire_data::list({wire_data(
                                      ::std::string_view("v"))})})
@@ -216,12 +221,14 @@ struct __native_no_infos {
 
 /// A reflection crosses as a handle of the native call (4.4): the program
 /// passes ^^T, native code gets a std::meta::native::info.
-template <> struct wire<info> {
-  static consteval wire_data to(info __r) {
+template <class _Tp>
+  requires same_as<_Tp, info>
+struct wire<_Tp> {
+  static consteval __lazy_t<_Tp, wire_data> to(info __r) {
     const char *__p = __builtin_ti_native(9, __r);
-    return wire_data(__wire_get8(__p, __p + 8));
+    return __lazy_t<_Tp, wire_data>(__wire_get8(__p, __p + 8));
   }
-  static consteval info from(const wire_data &__d) {
+  static consteval info from(const __lazy_t<_Tp, wire_data> &__d) {
     return __builtin_ti_native_type(1, __d.template as<unsigned long long>());
   }
 };
@@ -232,11 +239,13 @@ template <> struct wire<info> {
 template <> struct __native_translation<info> {
   using type = native::info;
 };
-template <> struct wire<native::info> {
-  static constexpr wire_data to(native::info __r) {
-    return wire_data(__r.__handle());
+template <class _Tp>
+  requires same_as<_Tp, native::info>
+struct wire<_Tp> {
+  static constexpr __lazy_t<_Tp, wire_data> to(native::info __r) {
+    return __lazy_t<_Tp, wire_data>(__r.__handle());
   }
-  static constexpr native::info from(const wire_data &__d) {
+  static constexpr native::info from(const __lazy_t<_Tp, wire_data> &__d) {
     return native::info(__d.template as<unsigned long long>(), 0);
   }
 };
@@ -302,11 +311,13 @@ consteval vector<token_sequence> __native_split_commas(const token_sequence &__s
 /// value crosses as wire<_Tp> writes it (the compiler names _Tp).
 template <class _Tp, __SIZE_TYPE__ _Np>
 consteval info __native_reflect_constant(const char (&__b)[_Np]) {
+  using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
   const char *__p = __b;
   return reflect_constant(wire<_Tp>::from(wire_data::__parse(__p, __b + _Np - 1)));
 }
 template <class _Vp, __SIZE_TYPE__ _Np>
 consteval info __native_reflect_constant_array(const char (&__b)[_Np]) {
+  using wire_data = __lazy_t<_Vp, ::std::meta::wire_data>;
   const char *__p = __b;
   return reflect_constant_array(
       wire<_Vp>::from(wire_data::__parse(__p, __b + _Np - 1)));
@@ -496,6 +507,9 @@ consteval void error_at(info __r, string_view __msg) {
 
 namespace native {
 
+// The native side is instantiated only by native code: its functions are
+// templates whose bodies depend on a template parameter (see wire.h).
+
 class access_context {
   info __scope_, __designating_class_;
 
@@ -506,12 +520,12 @@ public:
   info scope() const noexcept { return __scope_; }
   info designating_class() const noexcept { return __designating_class_; }
   /// The place of the native call.
-  static access_context current();
-  static access_context unprivileged();
+  template <class _Dp = void> static access_context current();
+  template <class _Dp = void> static access_context unprivileged();
   static access_context unchecked() noexcept {
     return access_context(info(), info(), 0);
   }
-  access_context via(info __cls) const;
+  template <class _Dp = void> access_context via(info __cls) const;
 };
 
 /// source_location_of(r).
@@ -534,11 +548,23 @@ using __host_free_fn = void (*)(char *);
 /// The host the compiler installed in this process: the environment
 /// variable GCPP_NATIVE_HOST holds "<process id>:<address of a function that
 /// gives the host's functions>" (an inherited value names another process).
-inline bool __find_host(__host_fn &__f, __host_free_fn &__free) {
+template <class = void> bool __find_host(__host_fn &__f, __host_free_fn &__free) {
   using __get_fn = void (*)(__host_fn *, __host_free_fn *);
+#if defined(_WIN32)
+  // The process environment itself, not the C runtime's copy: a native
+  // library built with another runtime than the compiler's (a debug /MDd
+  // build) took its copy when it was loaded, before the compiler set this.
+  char __buf[64];
+  unsigned long __len =
+      ::GetEnvironmentVariableA("GCPP_NATIVE_HOST", __buf, sizeof __buf);
+  if (__len == 0 || __len >= sizeof __buf)
+    return false;
+  const char *__e = __buf;
+#else
   const char *__e = ::std::getenv("GCPP_NATIVE_HOST");
   if (!__e)
     return false;
+#endif
   char *__end = nullptr;
   unsigned long long __pid = ::std::strtoull(__e, &__end, 10);
 #if defined(_WIN32)
@@ -559,57 +585,69 @@ inline bool __find_host(__host_fn &__f, __host_free_fn &__free) {
 
 /// Sends a query; returns the answer's value (its first element is the
 /// kind), or throws native::exception.
-inline wire_data __ask(const wire_data &__query) {
+template <class _Dp = void>
+wire_data __ask(const __lazy_t<_Dp, wire_data> &__query) {
+  using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
   static __host_fn __host = nullptr;
   static __host_free_fn __host_free = nullptr;
   if (!__host && !__find_host(__host, __host_free))
     throw exception("std::meta::native: not called from the compiler (no "
                     "native call is running)");
-  ::std::string __qin;
+  __lazy_t<_Dp, ::std::string> __qin;
   __query.__serialize(__qin);
   char *__qout = nullptr;
   unsigned long long __n = 0;
   int __status = __host(__qin.data(), __qin.size(), &__qout, &__n);
-  ::std::string __res(__qout ? __qout : "", __qout ? __n : 0);
+  __lazy_t<_Dp, ::std::string> __res(__qout ? __qout : "", __qout ? __n : 0);
   if (__qout)
     __host_free(__qout);
   if (__status != 0)
     throw exception(__res);
   const char *__p = __res.data();
-  wire_data __a = wire_data::__parse(__p, __p + __res.size());
-  if (__a[0].as<long long>() != 0)
-    throw exception(__a[1].as<::std::string>());
+  __lazy_t<_Dp, wire_data> __a = wire_data::__parse(__p, __p + __res.size());
+  if (__a[0].template as<long long>() != 0)
+    throw exception(__a[1].template as<::std::string>());
   return __a[1];
 }
 
 // Arguments, encoded by their type.
-inline wire_data __arg(info __r) {
+template <class _Dp = void> wire_data __arg(info __r) {
+  using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
   return wire_data::list(
       {wire_data(::std::string_view("h")), wire_data(__r.__handle())});
 }
-inline wire_data __arg(const access_context &__c) {
+template <class _Dp = void> wire_data __arg(const access_context &__c) {
+  using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
   return wire_data::list({wire_data(::std::string_view("a")),
                           wire_data(__c.scope().__handle()),
                           wire_data(__c.designating_class().__handle())});
 }
-inline wire_data __arg(bool __b) {
+template <class _Dp = void> wire_data __arg(bool __b) {
+  using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
   return wire_data::list({wire_data(::std::string_view("u")),
                           wire_data(static_cast<unsigned long long>(__b))});
 }
-inline wire_data __arg(::std::string_view __s) {
+template <class _Dp = void> wire_data __arg(::std::string_view __s) {
+  using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
   return wire_data::list(
       {wire_data(::std::string_view("s")), wire_data(__s)});
 }
-inline wire_data __arg(const char *__s) {
+template <class _Dp = void> wire_data __arg(const char *__s) {
+  using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
   return __arg(::std::string_view(__s));
 }
-inline wire_data __arg(const ::std::string &__s) {
+template <class _Dp = void> wire_data __arg(const ::std::string &__s) {
+  using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
   return __arg(::std::string_view(__s));
 }
 template <class _Tp>
   requires(is_integral_v<_Tp> && !is_same_v<_Tp, bool>) || is_enum_v<_Tp>
 wire_data __arg(_Tp __v) {
-  if constexpr (is_unsigned_v<_Tp>)
+  using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
+  // A character piece of tokenize, id or str_lit: text, not a number.
+  if constexpr (is_same_v<_Tp, char>)
+    return __arg(::std::string_view(&__v, 1));
+  else if constexpr (is_unsigned_v<_Tp>)
     return wire_data::list({wire_data(::std::string_view("u")),
                             wire_data(static_cast<unsigned long long>(__v))});
   else
@@ -622,6 +660,7 @@ template <class _Rg>
     ::std::end(__r);
   }
 wire_data __arg(const _Rg &__r) {
+  using wire_data = __lazy_t<_Rg, ::std::meta::wire_data>;
   ::std::vector<wire_data> __l;
   for (info __i : __r)
     __l.push_back(wire_data(__i.__handle()));
@@ -630,46 +669,46 @@ wire_data __arg(const _Rg &__r) {
 }
 
 /// The answer's value as the result kind of the table.
-inline info __result_info(const wire_data &__v) {
-  return info(__v[1].as<unsigned long long>(), 0);
+template <class _W> info __result_info(const _W &__v) {
+  return info(__v[1].template as<unsigned long long>(), 0);
 }
-inline bool __result_bool(const wire_data &__v) {
-  return __v[1].as<unsigned long long>() != 0;
+template <class _W> bool __result_bool(const _W &__v) {
+  return __v[1].template as<unsigned long long>() != 0;
 }
-inline ::std::size_t __result_size(const wire_data &__v) {
-  return __v[1].as<::std::size_t>();
+template <class _W> ::std::size_t __result_size(const _W &__v) {
+  return __v[1].template as<::std::size_t>();
 }
-inline ::std::string __result_text(const wire_data &__v) {
-  return __v[1].as<::std::string>();
+template <class _W> ::std::string __result_text(const _W &__v) {
+  return __v[1].template as<::std::string>();
 }
-inline ::std::vector<info> __result_infos(const wire_data &__v) {
-  wire_data __l = __v[1];
-  ::std::vector<info> __r;
+template <class _W> ::std::vector<info> __result_infos(const _W &__v) {
+  auto __l = __v[1];
+  __lazy_t<_W, ::std::vector<info>> __r;
   for (::std::size_t __i = 0, __n = __l.size(); __i != __n; ++__i)
-    __r.push_back(info(__l[__i].as<unsigned long long>(), 0));
+    __r.push_back(info(__l[__i].template as<unsigned long long>(), 0));
   return __r;
 }
-inline access_context __result_access(const wire_data &__v) {
-  return access_context(info(__v[1].as<unsigned long long>(), 0),
-                        info(__v[2].as<unsigned long long>(), 0), 0);
+template <class _W> access_context __result_access(const _W &__v) {
+  return access_context(info(__v[1].template as<unsigned long long>(), 0),
+                        info(__v[2].template as<unsigned long long>(), 0), 0);
 }
-inline member_offset __result_offset(const wire_data &__v) {
-  return member_offset{__v[1].as<__PTRDIFF_TYPE__>(),
-                       __v[2].as<__PTRDIFF_TYPE__>()};
+template <class _W> member_offset __result_offset(const _W &__v) {
+  return member_offset{__v[1].template as<__PTRDIFF_TYPE__>(),
+                       __v[2].template as<__PTRDIFF_TYPE__>()};
 }
-inline source_location __result_location(const wire_data &__v) {
+template <class _W> source_location __result_location(const _W &__v) {
   source_location __l;
-  __l.__file = __v[1].as<::std::string>();
-  __l.__line = __v[2].as<unsigned>();
-  __l.__column = __v[3].as<unsigned>();
-  __l.__function = __v[4].as<::std::string>();
+  __l.__file = __v[1].template as<::std::string>();
+  __l.__line = __v[2].template as<unsigned>();
+  __l.__column = __v[3].template as<unsigned>();
+  __l.__function = __v[4].template as<::std::string>();
   return __l;
 }
-inline operators __result_operator(const wire_data &__v) {
-  return static_cast<operators>(__v[1].as<long long>());
+template <class _W> operators __result_operator(const _W &__v) {
+  return static_cast<operators>(__v[1].template as<long long>());
 }
-inline strong_ordering __result_ordering(const wire_data &__v) {
-  long long __o = __v[1].as<long long>();
+template <class _W> strong_ordering __result_ordering(const _W &__v) {
+  long long __o = __v[1].template as<long long>();
   return __o < 0 ? strong_ordering::less
                  : __o > 0 ? strong_ordering::greater
                            : strong_ordering::equal;
@@ -677,7 +716,20 @@ inline strong_ordering __result_ordering(const wire_data &__v) {
 
 template <class... _Args>
 wire_data __query(::std::string_view __name, const _Args &...__a) {
+  using wire_data = __lazy_t<void(const _Args &...), ::std::meta::wire_data>;
   return __ask(wire_data::list({wire_data(__name), __arg(__a)...}));
+}
+// A function of native code whose argument is a std::meta enumeration
+// (operators, punctuator, access_kind): argument-dependent lookup also finds
+// the std::meta function of that name, a template like it; the constraint
+// makes the native one the better candidate.
+template <class _Dp>
+concept __native_preferred = true;
+
+template <class _Dp, class... _Args>
+__lazy_t<_Dp, wire_data> __lquery(::std::string_view __name,
+                                  const _Args &...__a) {
+  return __query(__name, __a...);
 }
 
 /// The value of the constant, variable or enumerator \p __r reflects, as a
@@ -685,17 +737,15 @@ wire_data __query(::std::string_view __name, const _Args &...__a) {
 template <class _Tp> _Tp extract(info __r) {
   static constexpr const char *__name =
       __builtin_ti_native_ref(3, (_Tp *)nullptr);
-  return wire<_Tp>::from(__query("extract", __name, __r));
+  return wire<_Tp>::from(__lquery<_Tp>("extract", __name, __r));
 }
 
 // ---- token sequences in native code (4.4) -------------------------------
 
 class token;
 class token_sequence;
-inline wire_data __arg(const token &__t);
-inline wire_data __arg(const token_sequence &__s);
-/// A character piece of tokenize, id or str_lit: text, not a number.
-inline wire_data __arg(char __c) { return __arg(::std::string_view(&__c, 1)); }
+template <class _Dp = void> wire_data __arg(const token &__t);
+template <class _Dp = void> wire_data __arg(const token_sequence &__s);
 
 /// A token in native code (4.4), valid only during the native call that
 /// obtained it: a handle of the program's token.
@@ -705,7 +755,6 @@ class token {
 public:
   constexpr explicit token(info __r, int) noexcept : __r_(__r) {}
   constexpr info __info() const noexcept { return __r_; }
-  friend bool operator==(const token &__a, const token &__b);
 };
 
 /// A token sequence in native code (4.4), valid only during the native call
@@ -737,10 +786,13 @@ public:
     constexpr iterator(info __s, difference_type __i) noexcept
         : __s_(__s), __i_(__i) {}
 
-    token operator*() const {
-      return token_sequence(__s_, 0)[static_cast<size_type>(__i_)];
+    template <class _Dp = void> token operator*() const {
+      return token_sequence(__s_, 0).template operator[]<_Dp>(
+          static_cast<size_type>(__i_));
     }
-    token operator[](difference_type __n) const { return *(*this + __n); }
+    template <class _Dp = void> token operator[](difference_type __n) const {
+      return (*this + __n).template operator*<_Dp>();
+    }
     iterator &operator++() noexcept { ++__i_; return *this; }
     iterator operator++(int) noexcept { iterator __t = *this; ++__i_; return __t; }
     iterator &operator--() noexcept { --__i_; return *this; }
@@ -770,86 +822,104 @@ public:
 
   constexpr token_sequence() noexcept = default;
   constexpr explicit token_sequence(info __r, int) noexcept : __r_(__r) {}
-  explicit token_sequence(const token &__t);
+  template <class _Dp = void> explicit token_sequence(const token &__t);
   constexpr info __info() const noexcept { return __r_; }
 
-  size_type size() const;
-  bool empty() const { return size() == 0; }
+  template <class _Dp = void> size_type size() const;
+  template <class _Dp = void> bool empty() const {
+    return this->template size<_Dp>() == 0;
+  }
   iterator begin() const noexcept { return iterator(__r_, 0); }
-  iterator end() const {
-    return iterator(__r_, static_cast<difference_type>(size()));
+  template <class _Dp = void> iterator end() const {
+    return iterator(__r_,
+                    static_cast<difference_type>(this->template size<_Dp>()));
   }
-  token operator[](size_type __i) const;
-  token front() const;
-  token back() const;
-  token_sequence subseq(size_type __pos, size_type __n = npos) const;
+  template <class _Dp = void> token operator[](size_type __i) const;
+  template <class _Dp = void> token front() const;
+  template <class _Dp = void> token back() const;
+  template <class _Dp = void> token_sequence subseq(size_type __pos, size_type __n = npos) const;
 
-  token_sequence operator+(const token_sequence &__o) const;
-  token_sequence operator+(const token &__t) const;
-  friend token_sequence operator+(const token &__t, const token_sequence &__s);
-  token_sequence &operator+=(const token_sequence &__o) {
-    return *this = *this + __o;
+  template <class _Dp = void> token_sequence operator+(const token_sequence &__o) const;
+  template <class _Dp = void> token_sequence operator+(const token &__t) const;
+  template <class _Dp = void> token_sequence &operator+=(const token_sequence &__o) {
+    return *this = this->template operator+<_Dp>(__o);
   }
-  token_sequence &operator+=(const token &__t) { return *this = *this + __t; }
-  bool operator==(const token_sequence &__o) const;
-  bool operator==(const token &__t) const;
+  template <class _Dp = void> token_sequence &operator+=(const token &__t) {
+    return *this = this->template operator+<_Dp>(__t);
+  }
+  template <class _Dp = void> bool operator==(const token_sequence &__o) const;
+  template <class _Dp = void> bool operator==(const token &__t) const;
 };
 
-inline wire_data __arg(const token &__t) {
+template <class _Dp> wire_data __arg(const token &__t) {
+  using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
   return wire_data::list(
       {wire_data(::std::string_view("k")), wire_data(__t.__info().__handle())});
 }
-inline wire_data __arg(const token_sequence &__s) {
+template <class _Dp> wire_data __arg(const token_sequence &__s) {
+  using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
   return wire_data::list(
       {wire_data(::std::string_view("q")), wire_data(__s.__info().__handle())});
 }
-inline token __result_token(const wire_data &__v) {
-  return token(info(__v[1].as<unsigned long long>(), 0), 0);
+template <class _W> token __result_token(const _W &__v) {
+  return token(info(__v[1].template as<unsigned long long>(), 0), 0);
 }
-inline token_sequence __result_tokens(const wire_data &__v) {
-  return token_sequence(info(__v[1].as<unsigned long long>(), 0), 0);
+template <class _W> token_sequence __result_tokens(const _W &__v) {
+  return token_sequence(info(__v[1].template as<unsigned long long>(), 0), 0);
 }
 
-inline bool operator==(const token &__a, const token &__b) {
+template <class _Dp = void>
+bool operator==(const token &__a, const token &__b) {
   // Equal handles are equal tokens; other tokens may still be equal.
   return __a.__info() == __b.__info() ||
-         __result_bool(__query("__native_token_eq", __a, __b));
+         __result_bool(__lquery<_Dp>("__native_token_eq", __a, __b));
 }
-inline token_sequence::token_sequence(const token &__t)
-    : token_sequence(token_sequence() + __t) {}
-inline token_sequence::size_type token_sequence::size() const {
+template <class _Dp>
+token_sequence::token_sequence(const token &__t)
+    : token_sequence(token_sequence().template operator+<_Dp>(__t)) {}
+template <class _Dp>
+token_sequence::size_type token_sequence::size() const {
   if (__r_ == info())
     return 0;
-  return __result_size(__query("__native_tokens_size", *this));
+  return __result_size(__lquery<_Dp>("__native_tokens_size", *this));
 }
-inline token token_sequence::operator[](size_type __i) const {
-  return __result_token(__query("__native_tokens_at", *this, __i));
+template <class _Dp>
+token token_sequence::operator[](size_type __i) const {
+  return __result_token(__lquery<_Dp>("__native_tokens_at", *this, __i));
 }
-inline token token_sequence::front() const {
-  return __result_token(__query("__native_tokens_front", *this));
+template <class _Dp>
+token token_sequence::front() const {
+  return __result_token(__lquery<_Dp>("__native_tokens_front", *this));
 }
-inline token token_sequence::back() const {
-  return __result_token(__query("__native_tokens_back", *this));
+template <class _Dp>
+token token_sequence::back() const {
+  return __result_token(__lquery<_Dp>("__native_tokens_back", *this));
 }
-inline token_sequence token_sequence::subseq(size_type __pos,
+template <class _Dp>
+token_sequence token_sequence::subseq(size_type __pos,
                                              size_type __n) const {
-  return __result_tokens(__query("__native_tokens_subseq", *this, __pos, __n));
+  return __result_tokens(__lquery<_Dp>("__native_tokens_subseq", *this, __pos, __n));
 }
-inline token_sequence token_sequence::operator+(const token_sequence &__o) const {
-  return __result_tokens(__query("__native_tokens_plus", *this, __o));
+template <class _Dp>
+token_sequence token_sequence::operator+(const token_sequence &__o) const {
+  return __result_tokens(__lquery<_Dp>("__native_tokens_plus", *this, __o));
 }
-inline token_sequence token_sequence::operator+(const token &__t) const {
-  return __result_tokens(__query("__native_tokens_plus_token", *this, __t));
+template <class _Dp>
+token_sequence token_sequence::operator+(const token &__t) const {
+  return __result_tokens(__lquery<_Dp>("__native_tokens_plus_token", *this, __t));
 }
-inline token_sequence operator+(const token &__t, const token_sequence &__s) {
-  return __result_tokens(__query("__native_token_plus_tokens", __t, __s));
+template <class _Dp = void>
+token_sequence operator+(const token &__t, const token_sequence &__s) {
+  return __result_tokens(__lquery<_Dp>("__native_token_plus_tokens", __t, __s));
 }
-inline bool token_sequence::operator==(const token_sequence &__o) const {
+template <class _Dp>
+bool token_sequence::operator==(const token_sequence &__o) const {
   return __r_ == __o.__r_ ||
-         __result_bool(__query("__native_tokens_eq", *this, __o));
+         __result_bool(__lquery<_Dp>("__native_tokens_eq", *this, __o));
 }
-inline bool token_sequence::operator==(const token &__t) const {
-  return __result_bool(__query("__native_tokens_eq_token", *this, __t));
+template <class _Dp>
+bool token_sequence::operator==(const token &__t) const {
+  return __result_bool(__lquery<_Dp>("__native_tokens_eq_token", *this, __t));
 }
 
 using ::std::meta::punctuator;
@@ -869,52 +939,67 @@ template <class... _Ts> token_sequence tokenize(const _Ts &...__pieces) {
   return __result_tokens(__query("tokenize", __pieces...));
 }
 /// The pieces of \p __s between its top-level commas (1.5).
-inline ::std::vector<token_sequence> split_commas(const token_sequence &__s,
+template <class _Dp = void>
+::std::vector<token_sequence> split_commas(const token_sequence &__s,
                                                   split_options __o = {}) {
-  wire_data __v = __query("__native_split_commas", __s, __o.angle_brackets);
-  wire_data __l = __v[1];
-  ::std::vector<token_sequence> __r;
+  auto __v = __lquery<_Dp>("__native_split_commas", __s, __o.angle_brackets);
+  auto __l = __v[1];
+  __lazy_t<_Dp, ::std::vector<token_sequence>> __r;
   for (::std::size_t __i = 0, __n = __l.size(); __i != __n; ++__i)
-    __r.push_back(token_sequence(info(__l[__i].as<unsigned long long>(), 0), 0));
+    __r.push_back(token_sequence(info(__l[__i].template as<unsigned long long>(), 0), 0));
   return __r;
 }
-inline ::std::string source_text_of(const token_sequence &__s) {
-  return __result_text(__query("source_text_of", __s));
+template <class _Dp = void>
+::std::string source_text_of(const token_sequence &__s) {
+  return __result_text(__lquery<_Dp>("source_text_of", __s));
 }
-inline ::std::string pretty_string_of(const token_sequence &__s) {
-  return __result_text(__query("pretty_string_of", __s));
+template <class _Dp = void>
+::std::string pretty_string_of(const token_sequence &__s) {
+  return __result_text(__lquery<_Dp>("pretty_string_of", __s));
 }
-inline token_kind token_kind_of(const token &__t) {
+template <class _Dp = void>
+token_kind token_kind_of(const token &__t) {
   return static_cast<token_kind>(
-      __query("token_kind_of", __t)[1].as<long long>());
+      __lquery<_Dp>("token_kind_of", __t)[1].template as<long long>());
 }
-inline punctuator punctuator_of(const token &__t) {
+template <class _Dp = void>
+punctuator punctuator_of(const token &__t) {
   return static_cast<punctuator>(
-      __query("punctuator_of", __t)[1].as<long long>());
+      __lquery<_Dp>("punctuator_of", __t)[1].template as<long long>());
 }
-inline ::std::string symbol_of(operators __o) {
-  return __result_text(__query("__native_symbol_of_operator", __o));
+template <class _Dp = void>
+  requires(__native_preferred<_Dp>)
+::std::string symbol_of(operators __o) {
+  return __result_text(__lquery<_Dp>("__native_symbol_of_operator", __o));
 }
-inline ::std::string u8symbol_of(operators __o) {
-  return __result_text(__query("__native_u8symbol_of_operator", __o));
+template <class _Dp = void>
+  requires(__native_preferred<_Dp>)
+::std::string u8symbol_of(operators __o) {
+  return __result_text(__lquery<_Dp>("__native_u8symbol_of_operator", __o));
 }
-inline ::std::string symbol_of(punctuator __p) {
-  return __result_text(__query("__native_symbol_of_punctuator", __p));
+template <class _Dp = void>
+  requires(__native_preferred<_Dp>)
+::std::string symbol_of(punctuator __p) {
+  return __result_text(__lquery<_Dp>("__native_symbol_of_punctuator", __p));
 }
-inline bool is_entity_token(const token &__t) {
-  return __result_bool(__query("is_entity_token", __t));
+template <class _Dp = void>
+bool is_entity_token(const token &__t) {
+  return __result_bool(__lquery<_Dp>("is_entity_token", __t));
 }
-inline bool is_value_token(const token &__t) {
-  return __result_bool(__query("is_value_token", __t));
+template <class _Dp = void>
+bool is_value_token(const token &__t) {
+  return __result_bool(__lquery<_Dp>("is_value_token", __t));
 }
 /// Whether __t and the token after it were written with no space between
 /// them (1.5).
-inline bool is_joint(const token &__t) {
-  return __result_bool(__query("is_joint", __t));
+template <class _Dp = void>
+bool is_joint(const token &__t) {
+  return __result_bool(__lquery<_Dp>("is_joint", __t));
 }
 /// The entity an entity token holds.
-inline info entity_of(const token &__t) {
-  return __result_info(__query("entity_of", __t));
+template <class _Dp = void>
+info entity_of(const token &__t) {
+  return __result_info(__lquery<_Dp>("entity_of", __t));
 }
 template <class _Tp>
   requires is_same_v<_Tp, token> || is_same_v<_Tp, token_sequence>
@@ -926,7 +1011,8 @@ template <class _Tp>
 void note_at(const _Tp &__t, ::std::string_view __msg) {
   (void)__query("note_at", __t, __msg);
 }
-inline void note_at(const token_sequence &__s) { (void)__query("note_at", __s); }
+template <class _Dp = void>
+void note_at(const token_sequence &__s) { (void)__lquery<_Dp>("note_at", __s); }
 
 #define __TIN_KIND_info info
 #define __TIN_KIND_bool bool
@@ -962,36 +1048,42 @@ inline void note_at(const token_sequence &__s) { (void)__query("note_at", __s); 
 #undef __TIN_NATIVE_QUERY
 
 // Results that the table's kinds do not cover.
-inline access_kind current_access() {
-  return static_cast<access_kind>(__query("current_access")[1].as<long long>());
+template <class _Dp = void>
+access_kind current_access() {
+  return static_cast<access_kind>(__lquery<_Dp>("current_access")[1].template as<long long>());
 }
-inline token_sequence access_specifier(access_kind __k) {
-  return __result_tokens(__query("__native_access_specifier", __k));
+template <class _Dp = void>
+  requires(__native_preferred<_Dp>)
+token_sequence access_specifier(access_kind __k) {
+  return __result_tokens(__lquery<_Dp>("__native_access_specifier", __k));
 }
 #if defined(__cpp_impl_token_reflections)
-inline class_key class_key_of(info __d) {
-  return static_cast<class_key>(__query("class_key_of", __d)[1].as<long long>());
+template <class _Dp = void>
+class_key class_key_of(info __d) {
+  return static_cast<class_key>(__lquery<_Dp>("class_key_of", __d)[1].template as<long long>());
 }
 /// One entry per mem-initializer of the function-body \p __b: what it
 /// initializes and its initializer (1.6).
-inline ::std::vector<::std::pair<info, token_sequence>>
+template <class _Dp = void>
+::std::vector<::std::pair<info, token_sequence>>
 member_initializers_of(info __b) {
-  wire_data __l = __query("member_initializers_of", __b)[1];
-  ::std::vector<::std::pair<info, token_sequence>> __r;
+  auto __l = __lquery<_Dp>("member_initializers_of", __b)[1];
+  __lazy_t<_Dp, ::std::vector<::std::pair<info, token_sequence>>> __r;
   for (::std::size_t __i = 0, __n = __l.size(); __i != __n; ++__i)
-    __r.emplace_back(info(__l[__i][0].as<unsigned long long>(), 0),
-                     token_sequence(info(__l[__i][1].as<unsigned long long>(), 0), 0));
+    __r.emplace_back(info(__l[__i][0].template as<unsigned long long>(), 0),
+                     token_sequence(info(__l[__i][1].template as<unsigned long long>(), 0), 0));
   return __r;
 }
 #endif
 /// One pair per macro of \p __d: its name and its replacement list (3.9).
-inline ::std::vector<::std::pair<::std::string, ::std::string>>
+template <class _Dp = void>
+::std::vector<::std::pair<::std::string, ::std::string>>
 preprocessor_definitions(info __d) {
-  wire_data __l = __query("preprocessor_definitions", __d)[1];
-  ::std::vector<::std::pair<::std::string, ::std::string>> __r;
+  auto __l = __lquery<_Dp>("preprocessor_definitions", __d)[1];
+  __lazy_t<_Dp, ::std::vector<::std::pair<::std::string, ::std::string>>> __r;
   for (::std::size_t __i = 0, __n = __l.size(); __i != __n; ++__i)
-    __r.emplace_back(__l[__i][0].as<::std::string>(),
-                     __l[__i][1].as<::std::string>());
+    __r.emplace_back(__l[__i][0].template as<::std::string>(),
+                     __l[__i][1].template as<::std::string>());
   return __r;
 }
 /// A reflection of the value \p __v, of a type that crosses.
@@ -1000,7 +1092,7 @@ template <class _Tp> info reflect_constant(const _Tp &__v) {
       __builtin_ti_native_ref(3, (_Tp *)nullptr);
   ::std::string __b;
   wire<_Tp>::to(__v).__serialize(__b);
-  return __result_info(__query("reflect_constant", __name, __b));
+  return __result_info(__lquery<_Tp>("reflect_constant", __name, __b));
 }
 /// A reflection of an array holding the elements of \p __r.
 template <class _Rg> info reflect_constant_array(const _Rg &__r) {
@@ -1010,17 +1102,20 @@ template <class _Rg> info reflect_constant_array(const _Rg &__r) {
       __builtin_ti_native_ref(3, (_Vp *)nullptr);
   ::std::string __b;
   wire<_Vp>::to(_Vp(::std::begin(__r), ::std::end(__r))).__serialize(__b);
-  return __result_info(__query("reflect_constant_array", __name, __b));
+  return __result_info(__lquery<_Rg>("reflect_constant_array", __name, __b));
 }
 
-inline access_context access_context::current() {
-  return __result_access(__query("access_context::current"));
+template <class _Dp>
+access_context access_context::current() {
+  return __result_access(__lquery<_Dp>("access_context::current"));
 }
-inline access_context access_context::unprivileged() {
-  return __result_access(__query("access_context::unprivileged"));
+template <class _Dp>
+access_context access_context::unprivileged() {
+  return __result_access(__lquery<_Dp>("access_context::unprivileged"));
 }
-inline access_context access_context::via(info __cls) const {
-  return __result_access(__query(".via", *this, __cls));
+template <class _Dp>
+access_context access_context::via(info __cls) const {
+  return __result_access(__lquery<_Dp>(".via", *this, __cls));
 }
 
 } // namespace native
@@ -1028,12 +1123,14 @@ inline access_context access_context::via(info __cls) const {
 // A token sequence crosses as a handle of the native call (4.4), both ways:
 // the program passes ^^{ ... }, native code gets a native::token_sequence;
 // native code returns one, the program gets a token_sequence it can inject.
-template <> struct wire<token_sequence> {
-  static consteval wire_data to(const token_sequence &__s) {
+template <class _Tp>
+  requires same_as<_Tp, token_sequence>
+struct wire<_Tp> {
+  static consteval __lazy_t<_Tp, wire_data> to(const token_sequence &__s) {
     const char *__p = __builtin_ti_native(9, __s.__info());
-    return wire_data(__wire_get8(__p, __p + 8));
+    return __lazy_t<_Tp, wire_data>(__wire_get8(__p, __p + 8));
   }
-  static consteval token_sequence from(const wire_data &__d) {
+  static consteval token_sequence from(const __lazy_t<_Tp, wire_data> &__d) {
     return __native_tokens_of(
         __builtin_ti_native_type(1, __d.template as<unsigned long long>()));
   }
@@ -1041,11 +1138,13 @@ template <> struct wire<token_sequence> {
 template <> struct __native_translation<token_sequence> {
   using type = native::token_sequence;
 };
-template <> struct wire<native::token_sequence> {
-  static constexpr wire_data to(const native::token_sequence &__s) {
-    return wire_data(__s.__info().__handle());
+template <class _Tp>
+  requires same_as<_Tp, native::token_sequence>
+struct wire<_Tp> {
+  static constexpr __lazy_t<_Tp, wire_data> to(const native::token_sequence &__s) {
+    return __lazy_t<_Tp, wire_data>(__s.__info().__handle());
   }
-  static constexpr native::token_sequence from(const wire_data &__d) {
+  static constexpr native::token_sequence from(const __lazy_t<_Tp, wire_data> &__d) {
     return native::token_sequence(
         native::info(__d.template as<unsigned long long>(), 0), 0);
   }

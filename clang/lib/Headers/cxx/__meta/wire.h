@@ -74,7 +74,22 @@ template <class _Tp>
 concept __wire_arithmetic =
     is_arithmetic_v<_Tp> && same_as<_Tp, remove_cv_t<_Tp>>;
 
-class wire_data {
+// What follows is instantiated only by the code that uses it (native code
+// and the native calls), not by every user of <meta>: wire_data is a
+// template, and so are the functions and specializations below, whose
+// bodies name it through a dependent type. (Library templates named in the
+// body of an ordinary inline function, or in a template's non-dependent
+// code, are instantiated in every translation unit.)
+template <class _Dp, class _Tp> struct __lazy {
+  using type = _Tp;
+};
+template <class _Dp, class _Tp> using __lazy_t = typename __lazy<_Dp, _Tp>::type;
+
+template <class _Dp = void> class __wire_data;
+/// A value as it crosses between the program and native code (4.2).
+using wire_data = __wire_data<>;
+
+template <class _Dp> class __wire_data {
 public:
   enum class __kind : unsigned char {
     __sint = 'i',
@@ -88,7 +103,7 @@ private:
   struct __node;
   __node *__p_ = nullptr;
 
-  constexpr explicit wire_data(__node *__p) : __p_(__p) {}
+  constexpr explicit __wire_data(__node *__p) : __p_(__p) {}
   constexpr static __node *__copy(const __node *__p);
 
   [[noreturn]] constexpr static void __fail(const char *__what) {
@@ -97,19 +112,19 @@ private:
 
 public:
   /// One arithmetic value.
-  template <__wire_arithmetic _Tp> constexpr wire_data(_Tp __v);
+  template <__wire_arithmetic _Tp> constexpr __wire_data(_Tp __v);
   /// One string.
-  constexpr wire_data(::std::string_view __s);
+  constexpr __wire_data(::std::string_view __s);
   /// A list.
-  constexpr static wire_data list(::std::span<const wire_data> __l);
-  constexpr static wire_data list(initializer_list<wire_data> __l) {
-    return list(::std::span<const wire_data>(__l.begin(), __l.size()));
+  constexpr static __wire_data list(::std::span<const __wire_data> __l);
+  constexpr static __wire_data list(initializer_list<__wire_data> __l) {
+    return list(::std::span<const __wire_data>(__l.begin(), __l.size()));
   }
 
-  constexpr wire_data(const wire_data &__o) : __p_(__copy(__o.__p_)) {}
-  constexpr wire_data(wire_data &&__o) noexcept
+  constexpr __wire_data(const __wire_data &__o) : __p_(__copy(__o.__p_)) {}
+  constexpr __wire_data(__wire_data &&__o) noexcept
       : __p_(::std::exchange(__o.__p_, nullptr)) {}
-  constexpr wire_data &operator=(const wire_data &__o) {
+  constexpr __wire_data &operator=(const __wire_data &__o) {
     if (this != &__o) {
       __node *__n = __copy(__o.__p_);
       __destroy();
@@ -117,52 +132,55 @@ public:
     }
     return *this;
   }
-  constexpr wire_data &operator=(wire_data &&__o) noexcept {
+  constexpr __wire_data &operator=(__wire_data &&__o) noexcept {
     if (this != &__o) {
       __destroy();
       __p_ = ::std::exchange(__o.__p_, nullptr);
     }
     return *this;
   }
-  constexpr ~wire_data() { __destroy(); }
+  constexpr ~__wire_data() { __destroy(); }
 
   /// The value as _Tp (arithmetic, exactly representable; or std::string).
   template <class _Tp> constexpr _Tp as() const;
   /// The length of the list.
   constexpr ::std::size_t size() const;
   /// An element of the list.
-  constexpr wire_data operator[](::std::size_t __i) const;
+  constexpr __wire_data operator[](::std::size_t __i) const;
 
   // Not part of the interface: the compiler's generated code and the
   // library's own specializations use them.
   constexpr __kind __get_kind() const;
   constexpr void __serialize(::std::string &__output) const;
-  constexpr static wire_data __parse(const char *&__p, const char *__end);
+  constexpr static __wire_data __parse(const char *&__p, const char *__end);
 
 private:
   constexpr void __destroy();
 };
 
-struct wire_data::__node {
+template <class _Dp> struct __wire_data<_Dp>::__node {
   __kind __k;
   long long __i = 0;
   unsigned long long __u = 0;
   long double __f = 0;
   ::std::string __s;
-  ::std::vector<wire_data> __l;
+  ::std::vector<__wire_data> __l;
 };
 
-constexpr wire_data::__node *wire_data::__copy(const __node *__p) {
+template <class _Dp>
+constexpr typename __wire_data<_Dp>::__node *__wire_data<_Dp>::__copy(const __node *__p) {
   return __p ? new __node(*__p) : nullptr;
 }
 
-constexpr void wire_data::__destroy() {
+template <class _Dp>
+constexpr void __wire_data<_Dp>::__destroy() {
   delete __p_;
   __p_ = nullptr;
 }
 
+template <class _Dp>
 template <__wire_arithmetic _Tp>
-constexpr wire_data::wire_data(_Tp __v) : __p_(new __node{}) {
+constexpr __wire_data<_Dp>::__wire_data(_Tp __v) : __p_(new __node{}) {
   if constexpr (is_floating_point_v<_Tp>) {
     __p_->__k = __kind::__float;
     __p_->__f = static_cast<long double>(__v);
@@ -175,31 +193,36 @@ constexpr wire_data::wire_data(_Tp __v) : __p_(new __node{}) {
   }
 }
 
-constexpr wire_data::wire_data(::std::string_view __s) : __p_(new __node{}) {
+template <class _Dp>
+constexpr __wire_data<_Dp>::__wire_data(::std::string_view __s) : __p_(new __node{}) {
   __p_->__k = __kind::__str;
   __p_->__s.assign(__s.data(), __s.size());
 }
 
-constexpr wire_data wire_data::list(::std::span<const wire_data> __l) {
+template <class _Dp>
+constexpr __wire_data<_Dp> __wire_data<_Dp>::list(::std::span<const __wire_data> __l) {
   __node *__n = new __node{};
   __n->__k = __kind::__lst;
   __n->__l.assign(__l.begin(), __l.end());
-  return wire_data(__n);
+  return __wire_data(__n);
 }
 
-constexpr wire_data::__kind wire_data::__get_kind() const {
+template <class _Dp>
+constexpr typename __wire_data<_Dp>::__kind __wire_data<_Dp>::__get_kind() const {
   if (!__p_)
     __fail("std::meta::wire_data: use of a moved-from value");
   return __p_->__k;
 }
 
-constexpr ::std::size_t wire_data::size() const {
+template <class _Dp>
+constexpr ::std::size_t __wire_data<_Dp>::size() const {
   if (__get_kind() != __kind::__lst)
     __fail("std::meta::wire_data::size: not a list");
   return __p_->__l.size();
 }
 
-constexpr wire_data wire_data::operator[](::std::size_t __i) const {
+template <class _Dp>
+constexpr __wire_data<_Dp> __wire_data<_Dp>::operator[](::std::size_t __i) const {
   if (__get_kind() != __kind::__lst)
     __fail("std::meta::wire_data::operator[]: not a list");
   if (__i >= __p_->__l.size())
@@ -229,7 +252,8 @@ constexpr long double __wire_pow2(int __n) {
   return __r;
 }
 
-template <class _Tp> constexpr _Tp wire_data::as() const {
+template <class _Dp>
+template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
   if constexpr (is_same_v<_Tp, ::std::string>) {
     if (__get_kind() != __kind::__str)
       __fail("std::meta::wire_data::as<std::string>: not a string");
@@ -312,7 +336,8 @@ template <class _Tp> constexpr _Tp wire_data::as() const {
   }
 }
 
-constexpr void __wire_put8(::std::string &__output, unsigned long long __v) {
+template <class _Sp>
+constexpr void __wire_put8(_Sp &__output, unsigned long long __v) {
   for (int __i = 0; __i < 8; ++__i)
     __output.push_back(static_cast<char>((__v >> (8 * __i)) & 0xff));
 }
@@ -333,7 +358,8 @@ constexpr unsigned long long __wire_get8(const char *&__p, const char *__end) {
 // 0x80 when the sign is set), then for a finite value an exponent and the
 // significand as an integer of up to 128 bits: v = (hi * 2^64 + lo) * 2^e.
 // Every step below multiplies or divides by a power of two and is exact.
-constexpr void __wire_put_float(::std::string &__output, long double __v) {
+template <class _Sp>
+constexpr void __wire_put_float(_Sp &__output, long double __v) {
   unsigned char __c = __builtin_signbit(__v) ? 0x80 : 0;
   if (__builtin_isnan(__v)) {
     __output.push_back(static_cast<char>(__c | 2));
@@ -417,7 +443,8 @@ constexpr long double __wire_get_float(const char *&__p, const char *__end) {
   return __neg ? -__a : __a;
 }
 
-constexpr void wire_data::__serialize(::std::string &__output) const {
+template <class _Dp>
+constexpr void __wire_data<_Dp>::__serialize(::std::string &__output) const {
   __kind __k = __get_kind();
   __output.push_back(static_cast<char>(__k));
   switch (__k) {
@@ -436,17 +463,18 @@ constexpr void wire_data::__serialize(::std::string &__output) const {
     break;
   case __kind::__lst:
     __wire_put8(__output, __p_->__l.size());
-    for (const wire_data &__e : __p_->__l)
+    for (const __wire_data &__e : __p_->__l)
       __e.__serialize(__output);
     break;
   }
 }
 
-constexpr wire_data wire_data::__parse(const char *&__p, const char *__end) {
+template <class _Dp>
+constexpr __wire_data<_Dp> __wire_data<_Dp>::__parse(const char *&__p, const char *__end) {
   if (__p == __end)
     __fail("std::meta::wire_data: truncated data");
   __node *__n = new __node{};
-  wire_data __r(__n);
+  __wire_data __r(__n);
   __n->__k = static_cast<__kind>(*__p++);
   switch (__n->__k) {
   case __kind::__sint:
@@ -536,8 +564,8 @@ concept __wire_object = same_as<_Tp, remove_cvref_t<_Tp>>;
 
 // The arithmetic types.
 template <__wire_arithmetic _Tp> struct wire<_Tp> {
-  static constexpr wire_data to(const _Tp &__v) { return wire_data(__v); }
-  static constexpr _Tp from(const wire_data &__d) {
+  static constexpr __lazy_t<_Tp, wire_data> to(const _Tp &__v) { return __lazy_t<_Tp, wire_data>(__v); }
+  static constexpr _Tp from(const __lazy_t<_Tp, wire_data> &__d) {
     return __d.template as<_Tp>();
   }
 };
@@ -547,28 +575,32 @@ template <class _Tp>
   requires is_enum_v<_Tp> && __wire_object<_Tp>
 struct wire<_Tp> {
   using __u = underlying_type_t<_Tp>;
-  static constexpr wire_data to(const _Tp &__v) {
-    return wire_data(static_cast<__u>(__v));
+  static constexpr __lazy_t<_Tp, wire_data> to(const _Tp &__v) {
+    return __lazy_t<_Tp, wire_data>(static_cast<__u>(__v));
   }
-  static constexpr _Tp from(const wire_data &__d) {
+  static constexpr _Tp from(const __lazy_t<_Tp, wire_data> &__d) {
     return static_cast<_Tp>(__d.template as<__u>());
   }
 };
 
-template <> struct wire<::std::string> {
-  static constexpr wire_data to(const ::std::string &__s) {
-    return wire_data(::std::string_view(__s));
+template <class _Tp>
+  requires same_as<_Tp, ::std::string>
+struct wire<_Tp> {
+  static constexpr __lazy_t<_Tp, wire_data> to(const ::std::string &__s) {
+    return __lazy_t<_Tp, wire_data>(::std::string_view(__s));
   }
-  static constexpr ::std::string from(const wire_data &__d) {
+  static constexpr ::std::string from(const __lazy_t<_Tp, wire_data> &__d) {
     return __d.template as<::std::string>();
   }
 };
 
 // The views (4.2): written as what they show, read in the native code as
 // std::string and std::vector; never read back as themselves.
-template <> struct wire<::std::string_view> {
-  static constexpr wire_data to(const ::std::string_view &__s) {
-    return wire_data(__s);
+template <class _Tp>
+  requires same_as<_Tp, ::std::string_view>
+struct wire<_Tp> {
+  static constexpr __lazy_t<_Tp, wire_data> to(const ::std::string_view &__s) {
+    return __lazy_t<_Tp, wire_data>(__s);
   }
 };
 template <> struct translate_wire<::std::string_view> {
@@ -578,11 +610,11 @@ template <> struct translate_wire<::std::string_view> {
 template <class _Tp, ::std::size_t _Ext>
   requires __wire_sendable<remove_cv_t<_Tp>>
 struct wire<::std::span<_Tp, _Ext>> {
-  static constexpr wire_data to(const ::std::span<_Tp, _Ext> &__v) {
-    ::std::vector<wire_data> __l;
+  static constexpr __lazy_t<_Tp, wire_data> to(const ::std::span<_Tp, _Ext> &__v) {
+    ::std::vector<__lazy_t<_Tp, wire_data>> __l;
     for (const auto &__x : __v)
       __l.push_back(wire<remove_cv_t<_Tp>>::to(__x));
-    return wire_data::list(__l);
+    return __lazy_t<_Tp, wire_data>::list(__l);
   }
 };
 template <class _Tp, ::std::size_t _Ext>
@@ -592,7 +624,7 @@ struct translate_wire<::std::span<_Tp, _Ext>> {
 
 // Every element of a list, rebuilt.
 template <class _Tp>
-constexpr void __wire_check_size(const wire_data &__d, ::std::size_t __n) {
+constexpr void __wire_check_size(const __lazy_t<_Tp, wire_data> &__d, ::std::size_t __n) {
   if (__d.size() != __n)
     throw bad_wire(::std::string("std::meta::wire<") +
                    ::std::string(display_string_of(^^_Tp)) +
@@ -609,16 +641,16 @@ struct wire<_Tp> {
     return (__wire_crosses<tuple_element_t<_Is, _Tp>> && ...);
   }(make_index_sequence<tuple_size_v<_Tp>>());
 
-  static constexpr wire_data to(const _Tp &__v)
+  static constexpr __lazy_t<_Tp, wire_data> to(const _Tp &__v)
     requires __ok
   {
     return [&]<::std::size_t... _Is>(index_sequence<_Is...>) {
-      ::std::vector<wire_data> __l;
+      ::std::vector<__lazy_t<_Tp, wire_data>> __l;
       (__l.push_back(wire<tuple_element_t<_Is, _Tp>>::to(get<_Is>(__v))), ...);
-      return wire_data::list(__l);
+      return __lazy_t<_Tp, wire_data>::list(__l);
     }(make_index_sequence<tuple_size_v<_Tp>>());
   }
-  static constexpr _Tp from(const wire_data &__d)
+  static constexpr _Tp from(const __lazy_t<_Tp, wire_data> &__d)
     requires __ok
   {
     __wire_check_size<_Tp>(__d, tuple_size_v<_Tp>);
@@ -634,13 +666,13 @@ template <class _Tp>
            __wire_crosses<typename _Tp::value_type>
 struct wire<_Tp> {
   using __e = typename _Tp::value_type;
-  static constexpr wire_data to(const _Tp &__v) {
+  static constexpr __lazy_t<_Tp, wire_data> to(const _Tp &__v) {
     if (!__v)
-      return wire_data::list({});
-    wire_data __x = wire<__e>::to(*__v);
-    return wire_data::list(::std::span<const wire_data>(&__x, 1));
+      return __lazy_t<_Tp, wire_data>::list({});
+    __lazy_t<_Tp, wire_data> __x = wire<__e>::to(*__v);
+    return __lazy_t<_Tp, wire_data>::list(::std::span<const __lazy_t<_Tp, wire_data>>(&__x, 1));
   }
-  static constexpr _Tp from(const wire_data &__d) {
+  static constexpr _Tp from(const __lazy_t<_Tp, wire_data> &__d) {
     if (__d.size() == 0)
       return _Tp();
     __wire_check_size<_Tp>(__d, 1);
@@ -656,13 +688,13 @@ template <class _Tp>
 struct wire<_Tp> {
   using __v = typename _Tp::value_type;
   using __e = typename _Tp::error_type;
-  static constexpr wire_data to(const _Tp &__x) {
-    wire_data __l[] = {wire_data(__x.has_value()),
+  static constexpr __lazy_t<_Tp, wire_data> to(const _Tp &__x) {
+    __lazy_t<_Tp, wire_data> __l[] = {__lazy_t<_Tp, wire_data>(__x.has_value()),
                        __x.has_value() ? wire<__v>::to(*__x)
                                        : wire<__e>::to(__x.error())};
-    return wire_data::list(__l);
+    return __lazy_t<_Tp, wire_data>::list(__l);
   }
-  static constexpr _Tp from(const wire_data &__d) {
+  static constexpr _Tp from(const __lazy_t<_Tp, wire_data> &__d) {
     __wire_check_size<_Tp>(__d, 2);
     if (__d[0].template as<bool>())
       return _Tp(wire<__v>::from(__d[1]));
@@ -677,13 +709,13 @@ template <class _Tp>
 struct wire<_Tp> {
   using __e = typename _Tp::value_type;
   static constexpr ::std::size_t __n = tuple_size_v<_Tp>;
-  static constexpr wire_data to(const _Tp &__v) {
-    ::std::vector<wire_data> __l;
+  static constexpr __lazy_t<_Tp, wire_data> to(const _Tp &__v) {
+    ::std::vector<__lazy_t<_Tp, wire_data>> __l;
     for (const __e &__x : __v)
       __l.push_back(wire<__e>::to(__x));
-    return wire_data::list(__l);
+    return __lazy_t<_Tp, wire_data>::list(__l);
   }
-  static constexpr _Tp from(const wire_data &__d) {
+  static constexpr _Tp from(const __lazy_t<_Tp, wire_data> &__d) {
     __wire_check_size<_Tp>(__d, __n);
     return [&]<::std::size_t... _Is>(index_sequence<_Is...>) {
       return _Tp{wire<__e>::from(__d[_Is])...};
@@ -719,13 +751,13 @@ template <class _Tp>
            __wire_crosses<typename __wire_element<_Tp>::type>
 struct wire<_Tp> {
   using __e = typename __wire_element<_Tp>::type;
-  static constexpr wire_data to(const _Tp &__v) {
-    ::std::vector<wire_data> __l;
+  static constexpr __lazy_t<_Tp, wire_data> to(const _Tp &__v) {
+    ::std::vector<__lazy_t<_Tp, wire_data>> __l;
     for (const auto &__x : __v)
       __l.push_back(wire<__e>::to(__e(__x)));
-    return wire_data::list(__l);
+    return __lazy_t<_Tp, wire_data>::list(__l);
   }
-  static constexpr _Tp from(const wire_data &__d) {
+  static constexpr _Tp from(const __lazy_t<_Tp, wire_data> &__d) {
     ::std::vector<__e> __l;
     for (::std::size_t __i = 0, __n = __d.size(); __i != __n; ++__i)
       __l.push_back(wire<__e>::from(__d[__i]));

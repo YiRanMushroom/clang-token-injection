@@ -309,15 +309,11 @@ private:
                          {"kind", S.InBuild ? static_cast<int64_t>(U.K) : 0},
                          {"imports", std::move(ImportsA)}};
     llvm::sys::fs::create_directories(llvm::sys::path::parent_path(File));
-    std::string Tmp = (File + ".tmp" + std::to_string(llvm::sys::Process::getProcessId())).str();
-    {
-      std::error_code EC;
-      llvm::raw_fd_ostream OS(Tmp, EC);
-      if (EC)
-        return;
+    // A cache entry: a failed write only means a rescan next time.
+    llvm::consumeError(llvm::writeToOutput(File, [&](raw_ostream &OS) {
       OS << llvm::json::Value(std::move(O));
-    }
-    llvm::sys::fs::rename(Tmp, File);
+      return llvm::Error::success();
+    }));
   }
 
   DependencyScanningTool &Tool;
@@ -374,19 +370,12 @@ bool writeIfChanged(StringRef Path, StringRef Text, llvm::raw_ostream &Errs) {
     if ((*B)->getBuffer() == Text)
       return true;
   llvm::sys::fs::create_directories(llvm::sys::path::parent_path(Path));
-  std::string Tmp =
-      (Path + ".tmp" + Twine(llvm::sys::Process::getProcessId())).str();
-  {
-    std::error_code EC;
-    llvm::raw_fd_ostream OS(Tmp, EC, llvm::sys::fs::OF_None);
-    if (EC) {
-      Errs << "cannot write '" << Tmp << "': " << EC.message() << "\n";
-      return false;
-    }
-    OS << Text;
-  }
-  if (std::error_code EC = llvm::sys::fs::rename(Tmp, Path)) {
-    Errs << "cannot write '" << Path << "': " << EC.message() << "\n";
+  if (llvm::Error E = llvm::writeToOutput(Path, [&](raw_ostream &OS) {
+        OS << Text;
+        return llvm::Error::success();
+      })) {
+    Errs << "cannot write '" << Path << "': " << llvm::toString(std::move(E))
+         << "\n";
     return false;
   }
   return true;
@@ -642,6 +631,9 @@ bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
 /// A compile, an imported module's compile or a link of the plan.
 struct Action {
   std::vector<std::string> Command, Inputs, Outputs;
+  /// The native libraries a second or third compile may load (4.6 `order`):
+  /// built before it; only those its depfile lists rerun it.
+  std::optional<std::vector<std::string>> Order;
   std::string Depfile;
 };
 
@@ -696,6 +688,8 @@ public:
   void action(const Action &A) {
     field("command", A.Command);
     field("inputs", A.Inputs);
+    if (A.Order)
+      field("order", *A.Order);
     field("outputs", A.Outputs);
     if (!A.Depfile.empty())
       field("depfile", A.Depfile);
@@ -1129,7 +1123,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   std::vector<std::string> LibFile(Targets.size()), LibLinkInput(Targets.size()),
       CopyFile(Targets.size()), CopyLinkInput(Targets.size());
   std::vector<std::vector<std::string>> LibObjects(Targets.size()),
-      CopyObjects(Targets.size()), LibModules(Targets.size());
+      CopyObjects(Targets.size());
   for (size_t I = 0; I != Cmds.size(); ++I) {
     size_t T = TargetOf[I];
     for (size_t V = 1; V != 3; ++V) {
@@ -1140,8 +1134,6 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         CopyObjects[T].push_back(P.A.Outputs.front());
       else
         LibObjects[T].push_back(P.A.Outputs.front());
-      if (V == 1 && P.A.Outputs.size() > 1)
-        LibModules[T].push_back(P.A.Outputs[1]);
     }
   }
   for (size_t T = 0; T != Targets.size(); ++T) {
@@ -1216,10 +1208,9 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       L.push_back("-fnative-library-dir=" + D);
     return L;
   };
-  // The native libraries (and their module files) that the native-machine
-  // compiles of target T load: those of its links (Order, rule 4).
+  // The native libraries that the native-machine compiles of target T load:
+  // those of its links (Order, rule 4).
   auto NativeLoads = [&](size_t T, std::vector<std::string> &Libs,
-                         std::vector<std::string> &Modules,
                          std::vector<std::string> &Dirs) {
     std::vector<size_t> Queue;
     std::set<size_t> Seen{T};
@@ -1230,8 +1221,6 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       size_t X = Queue[Q];
       if (!LibFile[X].empty()) {
         appendUnique(Libs, LibFile[X]);
-        for (const std::string &M : LibModules[X])
-          appendUnique(Modules, M);
         DllDirs(X, Dirs);
       }
       for (const std::string &Ln : Targets[X].Links)
@@ -1243,8 +1232,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   // The commands of the needed native-machine compiles.
   for (size_t I = 0; I != Cmds.size(); ++I) {
     size_t T = TargetOf[I];
-    std::vector<std::string> Libs, Modules, Dirs;
-    NativeLoads(T, Libs, Modules, Dirs);
+    std::vector<std::string> Libs, Dirs;
+    NativeLoads(T, Libs, Dirs);
     for (size_t V = 0; V != 3; ++V) {
       PlannedCompile &P = Plan[3 * I + V];
       if (V == 0) {
@@ -1272,11 +1261,15 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         C.push_back(A);
       C.push_back("-o");
       C.push_back(P.A.Outputs[0]);
+      // The module dir, once: a native interface compile copies its module
+      // file there, a compile that loads native libraries uses those in it.
+      bool ModuleDir = !Libs.empty();
       if (P.A.Outputs.size() > 1) {
         C.push_back("-fmodule-output=" + P.A.Outputs[1]);
-        if (P.V->NV)
-          C.push_back("-fnative-module-dir=" + In("native-modules"));
+        ModuleDir |= P.V->NV;
       }
+      if (ModuleDir)
+        C.push_back("-fnative-module-dir=" + In("native-modules"));
       P.A.Inputs.push_back(P.File);
       for (const std::string &R : P.Requires) {
         std::string MF = ModuleFileOf.lookup(R);
@@ -1288,12 +1281,11 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         C.push_back("-fmodule-file=" + R + "=" + MF);
         P.A.Inputs.push_back(MF);
       }
+      P.A.Order.emplace();
       for (const std::string &L : Libs) {
         C.push_back("-fnative-macro-lib=" + L);
-        P.A.Inputs.push_back(L);
+        P.A.Order->push_back(L);
       }
-      for (const std::string &M : Modules)
-        C.push_back("-fnative-module-file=" + M);
       for (const std::string &D : Dirs)
         C.push_back("-fnative-library-dir=" + D);
       P.A.Depfile = P.A.Outputs[0] + ".d";

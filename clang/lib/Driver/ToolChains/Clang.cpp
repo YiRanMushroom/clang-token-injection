@@ -4468,6 +4468,33 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
     CmdArgs.push_back("-fno-signed-wchar");
 }
 
+/// An option that changes only what this compilation reports, never the code
+/// it compiles: diagnostics (warnings, remarks, how they are shown), time and
+/// constant-evaluation profiles, crash reports. A native build does not take
+/// it: its output, and so its cache key, is the same with it or without.
+/// (A native build takes every other option of the program, 4.5: one not
+/// listed here costs a rebuild, never different code.)
+static bool isReportOnlyOption(const Option &O) {
+  if (O.matches(options::OPT_Diag_Group) ||
+      O.matches(options::OPT_pedantic_Group) || O.matches(options::OPT_w) ||
+      O.matches(options::OPT_v) || O.matches(options::OPT_save_temps) ||
+      O.matches(options::OPT_save_temps_EQ))
+    return true;
+  StringRef N = O.getPrefixedName();
+  N.consume_front("-fno-") || N.consume_front("-f");
+  for (StringRef P :
+       {"diagnostics", "color-diagnostics", "ansi-escape-codes",
+        "caret-diagnostics", "show-column", "show-source-location",
+        "message-length", "error-limit", "template-backtrace-limit",
+        "constexpr-backtrace-limit", "macro-backtrace-limit",
+        "spell-checking", "elide-type", "time-trace", "time-report",
+        "consteval-profile", "proc-stat-report", "crash-diagnostics",
+        "save-optimization-record", "optimization-record"})
+    if (N.starts_with(P))
+      return true;
+  return false;
+}
+
 /// Native builds (recon/spec/behavior.md 4.1, 4.5): the code generated for
 /// native calls and the modules the compiler builds natively are compiled by
 /// this driver again. The language options of this command line go to every
@@ -4550,7 +4577,7 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
         // this driver run; remarks are about this compilation and change no
         // output (nor the cache keys of the native builds).
         O.matches(options::OPT_Xclang) || O.matches(options::OPT__HASH_HASH_HASH) ||
-        O.matches(options::OPT_R_Group))
+        isReportOnlyOption(O))
       continue;
     StringRef Name = O.getPrefixedName();
     if (Name.starts_with("-fnative-") || Name.starts_with("-fgcpp-") ||
@@ -7537,6 +7564,10 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
   Args.AddLastArg(CmdArgs, options::OPT_ftrapv);
   Args.AddLastArg(CmdArgs, options::OPT_malign_double);
   Args.AddLastArg(CmdArgs, options::OPT_fno_temp_file);
+
+  Args.AddLastArg(CmdArgs, options::OPT_fconsteval_profile,
+                  options::OPT_fconsteval_profile_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fconsteval_profile_limit_EQ);
 
   if (const char *Name = C.getTimeTraceFile(&JA)) {
     CmdArgs.push_back(Args.MakeArgString("-ftime-trace=" + Twine(Name)));

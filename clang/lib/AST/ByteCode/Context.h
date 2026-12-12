@@ -21,6 +21,7 @@
 #include "clang/AST/ASTContext.h"
 
 namespace clang {
+class ConstevalProfiler;
 class LangOptions;
 class FunctionDecl;
 class VarDecl;
@@ -49,6 +50,9 @@ class EvalIDScope;
 class Context final {
 public:
   bool ExceptionsEnabled;
+  /// -fconsteval-profile: the profiler of the evaluations (ConstevalProfiler
+  /// install/get); null without the flag.
+  ConstevalProfiler *Profiler = nullptr;
 
   /// Initialises the constexpr VM.
   explicit Context(ASTContext &Ctx);

@@ -26,6 +26,7 @@ add_subdirectory(Options)
 add_subdirectory(Serialization)
 add_subdirectory(Frontend)
 add_subdirectory(FrontendTool)
+add_subdirectory(NativeBuild)
 add_subdirectory(Tooling)
 add_subdirectory(DependencyScanning)
 add_subdirectory(DirectoryWatcher)
@@ -56,6 +57,7 @@ if (CLANG_LIB_WERROR_GLOBAL_CTORS)
       clangFormat
       clangFrontendTool
       clangInstallAPI
+      clangNativeBuild
       clangInterpreter
       clangScalableStaticAnalysisAnalyses
       clangScalableStaticAnalysisCore

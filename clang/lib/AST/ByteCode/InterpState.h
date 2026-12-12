@@ -22,12 +22,14 @@
 #include "InterpFrame.h"
 #include "InterpStack.h"
 #include "State.h"
+#include "clang/AST/ConstevalProfiler.h"
 #include <limits>
 
 namespace clang {
 namespace interp {
 class Context;
 class SourceMapper;
+
 struct EvalSettings;
 
 struct StdAllocatorCaller {
@@ -270,6 +272,9 @@ public:
   InterpStack &Stk;
   /// Interpreter Context.
   Context &Ctx;
+  /// -fconsteval-profile: the profiler (null without the flag).
+  ConstevalProfiler *const Profiler;
+
   /// Bottom function frame.
   InterpFrame BottomFrame;
   /// The current frame.

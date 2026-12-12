@@ -12,8 +12,13 @@
 #include "clang/Driver/CreateInvocationFromArgs.h"
 #include "clang/Frontend/CompilerInvocation.h"
 #include "clang/Lex/PreprocessorOptions.h"
+#include "clang/Sema/NativeUnitBuilder.h"
 #include "clang/Serialization/PCHContainerOperations.h"
 #include "llvm/ADT/StringRef.h"
+
+// Native compile-time code is built by clangNativeBuild (NativeUnitBuilder.h).
+[[maybe_unused]] static int ClangNativeBuildAnchorDest =
+    clang::ClangNativeBuildAnchorSource;
 
 namespace clang {
 namespace clangd {
@@ -81,6 +86,10 @@ void disableUnsupportedOptions(CompilerInvocation &CI) {
   CI.getFrontendOpts().PluginArgs.clear();
   CI.getFrontendOpts().ProgramAction = frontend::ParseSyntaxOnly;
   CI.getFrontendOpts().ActionName.clear();
+  // -fconsteval-profile writes a report file on each parse
+  // (recon/spec/behavior.md 19); never from clangd.
+  CI.getFrontendOpts().ConstevalProfile = false;
+  CI.getFrontendOpts().ConstevalProfilePath.clear();
 
   // These options mostly affect codegen, and aren't relevant to clangd. And
   // clang will die immediately when these files are not existed.

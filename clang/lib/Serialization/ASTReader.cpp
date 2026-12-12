@@ -4557,6 +4557,10 @@ llvm::Error ASTReader::ReadASTBlock(ModuleFile &F,
       PendingTokenReflections.push_back({&F, Record});
       break;
 
+    case OPERATOR_MACROS:
+      PendingOperatorMacros = true;
+      break;
+
     case EXCEPTION_COPY_CONSTRUCTORS:
       if (Record.size() % 2 != 0)
         return llvm::createStringError(
@@ -9595,6 +9599,11 @@ void ASTReader::UpdateSema() {
     }
   }
   PendingTokenReflections.clear();
+
+  // An AST file declares an operator macro.
+  if (PendingOperatorMacros)
+    SemaObj->TokenInjection().noteOperatorMacro();
+  PendingOperatorMacros = false;
 
   // What values of types structural by their interface stand for.
   auto Pending = std::move(PendingStructuralInterfaceValues);

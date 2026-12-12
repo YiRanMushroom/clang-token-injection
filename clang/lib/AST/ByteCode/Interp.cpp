@@ -28,6 +28,7 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
 
+
 using namespace clang;
 using namespace clang::interp;
 
@@ -3100,6 +3101,14 @@ bool CallBI(InterpState &S, CodePtr OpPC, const CallExpr *CE,
       S.checkingPotentialConstantExpression())
     return false;
 
+  // -fconsteval-profile: a builtin (the reflection functions among them) is
+  // an entry of its own.
+  if (LLVM_UNLIKELY(S.Profiler)) {
+    S.Profiler->enterBuiltin(BuiltinID);
+    bool Result = InterpretBuiltin(S, OpPC, CE, BuiltinID);
+    S.Profiler->leave();
+    return Result;
+  }
   return InterpretBuiltin(S, OpPC, CE, BuiltinID);
 }
 
@@ -4313,13 +4322,74 @@ PRESERVE_NONE static bool InterpNext(InterpState &S) {
   auto Fn = InterpFunctions[Op];
   MUSTTAIL return Fn(S);
 }
+
+// -fconsteval-profile: a second set of the dispatchers, which differ from
+// the ones above only in ending in a counting InterpNext (one step per
+// instruction, recon/spec/behavior.md 19). Only an evaluation with a
+// profiler enters them, so the plain path is untouched.
+namespace profiled {
+PRESERVE_NONE static bool CountingInterpNext(InterpState &S);
+
+// (A macro, as argument-dependent lookup would find the plain one too.)
+#define InterpNext CountingInterpNext
+#define GET_INTERPFN_DISPATCHERS
+#include "Opcodes.inc"
+#undef GET_INTERPFN_DISPATCHERS
+#undef InterpNext
+
+const InterpFn InterpFunctions[] = {
+#define GET_INTERPFN_LIST
+#include "Opcodes.inc"
+#undef GET_INTERPFN_LIST
+};
+
+PRESERVE_NONE static bool CountingInterpNext(InterpState &S) {
+  S.Profiler->countStep();
+  auto Op = S.PC.read<Opcode>();
+  auto Fn = InterpFunctions[Op];
+  MUSTTAIL return Fn(S);
+}
+} // namespace profiled
 #endif
+
+/// -fconsteval-profile: Interpret with a profiler. Each instruction is a
+/// step, and a frame Call pushed is a call of its function (the frame
+/// Context::Run made, without a caller, is the evaluation itself).
+static bool interpretProfiled(InterpState &S) {
+  ConstevalProfiler &P = *S.Profiler;
+  const Function *Func = S.Current->getFunction();
+  bool IsCall = S.Current->Caller;
+  if (IsCall)
+    P.enterFunction(Func->getDecl(), Func);
+  bool Success = true;
+#if USE_TAILCALLS
+  Success = profiled::CountingInterpNext(S);
+#else
+  while (true) {
+    P.countStep();
+    auto Op = S.PC.read<Opcode>();
+    auto Fn = InterpFunctions[Op];
+
+    if (!Fn(S)) {
+      Success = false;
+      break;
+    }
+    if (OpReturns(Op))
+      break;
+  }
+#endif
+  if (IsCall)
+    P.leave();
+  return Success;
+}
 
 bool Interpret(InterpState &S) {
   assert(S.Current->getFunction());
 
   S.PC = S.Current->getFunction()->getCodeBegin();
 
+  if (LLVM_UNLIKELY(S.Profiler))
+    return interpretProfiled(S);
 #if USE_TAILCALLS
   return InterpNext(S);
 #else
@@ -4365,11 +4435,15 @@ PRESERVE_NONE static bool BCP(InterpState &S, CodePtr OpPC, int32_t Offset,
     auto _ = llvm::scope_exit([&]() { PopIgnoreDiags(S); });
 
 #if USE_TAILCALLS
+    if (LLVM_UNLIKELY(S.Profiler))
+      return profiled::CountingInterpNext(S);
     auto Op = S.PC.read<Opcode>();
     auto Fn = InterpFunctions[Op];
     return Fn(S);
 #else
     while (true) {
+      if (LLVM_UNLIKELY(S.Profiler))
+        S.Profiler->countStep();
       auto Op = S.PC.read<Opcode>();
       auto Fn = InterpFunctions[Op];
 

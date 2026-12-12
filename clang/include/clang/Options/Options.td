@@ -4257,12 +4257,29 @@ def fnative_module_file_EQ : Joined<["-"], "fnative-module-file=">,
   HelpText<"A compiled module file of the native compile-time code (may be "
            "given several times)">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeModuleFiles">>;
+def fconsteval_profile : Flag<["-"], "fconsteval-profile">, Group<f_Group>,
+  Visibility<[ClangOption, CC1Option, CLOption]>,
+  HelpText<"Profile constant evaluation: steps and time per evaluation and "
+           "per function, written to <output>.consteval-profile.txt">,
+  MarshallingInfoFlag<FrontendOpts<"ConstevalProfile">>;
+def fconsteval_profile_EQ : Joined<["-"], "fconsteval-profile=">,
+  Group<f_Group>, MetaVarName<"<file>">,
+  Visibility<[ClangOption, CC1Option, CLOption]>,
+  HelpText<"Profile constant evaluation, writing the report to <file>">,
+  MarshallingInfoString<FrontendOpts<"ConstevalProfilePath">>;
+def fconsteval_profile_limit_EQ : Joined<["-"], "fconsteval-profile-limit=">,
+  Group<f_Group>, MetaVarName<"<n>">,
+  Visibility<[ClangOption, CC1Option, CLOption]>,
+  HelpText<"Lines per table of the constant-evaluation profile (default 100, "
+           "0: all)">,
+  MarshallingInfoInt<FrontendOpts<"ConstevalProfileLimit">, "100">;
 def fnative_calls_EQ : Joined<["-"], "fnative-calls=">, Group<f_Group>,
   MetaVarName<"<mode>">, Values<"in-process,isolated,none">,
-  HelpText<"How calls of native compile-time code are run: in a separate "
-           "process, clang-native-helper next to the compiler (isolated, the "
-           "default), in this process (in-process) or not at all (none)">,
-  MarshallingInfoString<PreprocessorOpts<"NativeCalls">, [{"isolated"}]>;
+  HelpText<"How calls of native compile-time code are run: in this process "
+           "(in-process, the default), in a separate process, "
+           "clang-native-helper next to the compiler (isolated, clangd's "
+           "default) or not at all (none)">,
+  MarshallingInfoString<PreprocessorOpts<"NativeCalls">, [{"in-process"}]>;
 def fnative_helper_optional : Flag<["-"], "fnative-helper-optional">,
   Visibility<[CC1Option]>,
   HelpText<"-fnative-calls=isolated: without clang-native-helper, run no "

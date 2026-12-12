@@ -236,6 +236,8 @@ void SemaTokenInjection::ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form,
     }
     FD->getIdentifier()->setIsTIPlainMacro();
   }
+  if (Form == TIMacroAttr::OperatorForm)
+    noteOperatorMacro();
   Expr *Checked =
       Impl ? checkMacroImplementation(SemaRef, FD, Form, Impl) : nullptr;
   FD->addAttr(TIMacroAttr::CreateImplicit(getASTContext(), Checked, Form,
@@ -265,6 +267,8 @@ void SemaTokenInjection::instantiateMacroAttr(
   auto *FD = dyn_cast<FunctionDecl>(New);
   if (!FD || FD->hasAttr<TIMacroAttr>())
     return;
+  if (A->getForm() == TIMacroAttr::OperatorForm)
+    noteOperatorMacro();
   Expr *Impl = A->getImpl();
   if (Impl && Impl->isInstantiationDependent()) {
     EnterExpressionEvaluationContext Eval(
@@ -800,6 +804,9 @@ FunctionDecl *SemaTokenInjection::selectRawBracketMacro(
     bool &Ambiguous) {
   Ambiguous = false;
   Sema &S = SemaRef;
+  // Nothing to select before an operator macro is declared.
+  if (!OperatorMacros)
+    return nullptr;
   // A placeholder (an unresolved overload set, a builtin function named
   // in parentheses) has no type whose associated classes could be looked in.
   if (Object->isTypeDependent() || Object->containsErrors() ||
@@ -928,7 +935,8 @@ SemaTokenInjection::substituteOperator(SourceLocation OpLoc,
                                        llvm::function_ref<ExprResult()> Build) {
   Sema &S = SemaRef;
   // A probe (any operator) or no macros: as without token injection.
-  if (!S.getLangOpts().ProcMacro || OpLoc.isInvalid() || Operands.empty() ||
+  if (!S.getLangOpts().ProcMacro || !OperatorMacros || OpLoc.isInvalid() ||
+      Operands.empty() ||
       (InnermostOperatorMacro && InnermostOperatorMacro->OpLoc.isInvalid()))
     return Build();
   FunctionDecl *Macro;

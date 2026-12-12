@@ -23,6 +23,7 @@
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Lex/Preprocessor.h"
+#include "clang/Sema/AnalysisBasedWarnings.h"
 #include "clang/Sema/DynamicAllocationArgumentsCXX.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Initialization.h"
@@ -1803,6 +1804,23 @@ static QualType coreturnVoidValueType(Sema &S, CXXRecordDecl *Promise,
       return QualType();
   }
   return V;
+}
+
+void SemaTokenInjection::diagnoseCoroutineFallOff(FunctionDecl *FD,
+                                                  CoroutineBodyStmt *Body) {
+  // makeOnFallthrough made no handler when V::operator return void cannot
+  // be called here; the end is then undefined only if it cannot be reached.
+  if (Body->getFallthroughHandler())
+    return;
+  auto *RD = Body->getPromiseDecl()->getType()->getAsCXXRecordDecl();
+  if (!RD)
+    return;
+  SourceLocation End = Body->getBody()->getEndLoc();
+  QualType V = coreturnVoidValueType(SemaRef, RD, End, /*Silent=*/false);
+  if (V.isNull() || !sema::mayFallOffEnd(SemaRef, FD))
+    return;
+  if (buildReturnVoidCall(V, End).isInvalid())
+    FD->setInvalidDecl();
 }
 
 bool CoroutineStmtBuilder::makeOnFallthrough() {

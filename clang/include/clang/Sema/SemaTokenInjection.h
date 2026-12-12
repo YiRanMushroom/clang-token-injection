@@ -36,6 +36,7 @@ class PreprocessorMacros;
 class ReflectedPreprocessorPart;
 class SemaDecorator;
 class SemaNative;
+class CoroutineBodyStmt;
 class CallExpr;
 class ConstevalBlockDecl;
 class CXXRecordDecl;
@@ -80,13 +81,20 @@ class SemaTokenInjection : public SemaBase {
 public:
   SemaTokenInjection(Sema &S);
 
-  /// Spec 16a: gives the last statement of the block of a block expression
-  /// its value (a tail, a block, an if or a switch with a value); \p Tails
-  /// are the tails read in it, those given to the value removed. Sets
-  /// \p HasResult when there is a value.
-  StmtResult BuildBlockExprValue(Scope *S, CompoundStmt *Body,
-                                 llvm::SmallPtrSetImpl<Stmt *> &Tails,
-                                 bool &HasResult);
+  /// Spec 16a: the block expression ({ Body }), entered with
+  /// ActOnStartStmtExpr, its last statement given its value (a tail, a
+  /// block, an if or a switch with a value). \p Tails are the tails read in
+  /// Body; those given to the value are removed (the rest lack ';'). In a
+  /// dependent context an if or switch with a value stays as written, its
+  /// tails marked (CompoundStmt::endsWithTail), and the expression has a
+  /// dependent type; TreeTransform::TransformStmtExpr calls this again with
+  /// the instantiated statements. \p HasResult: a last expression statement
+  /// written with ';' is the value (GNU). \p S may be null.
+  ExprResult BuildBlockExpr(Scope *S, unsigned TemplateDepth,
+                            SourceLocation LParenLoc, CompoundStmt *Body,
+                            SourceLocation RParenLoc,
+                            llvm::SmallPtrSetImpl<Stmt *> &Tails,
+                            bool HasResult);
 
   /// Spec 16c: 'operator return void' of the class type \p T (cv ignored,
   /// not a reference), found by lookup in T and returning T; else null.
@@ -100,9 +108,14 @@ public:
   void finishVoidReturns(FunctionDecl *FD,
                          SmallVectorImpl<ReturnStmt *> &VoidReturns);
   /// Spec 16c: returns T::operator return void() at the closing brace of
-  /// \p FD if its end can be reached. Returns the body.
+  /// \p FD (and of each handler of a function-try-block) if its end can be
+  /// reached. For a coroutine, diagnoseCoroutineFallOff. Returns the body.
   Stmt *returnVoidAtEnd(FunctionDecl *FD, Stmt *Body, bool IsCoroutine,
                         bool HadErrors);
+  /// Spec 16c: a coroutine \p FD whose promise has only return_value, of a
+  /// type V whose operator return void cannot be called here (inaccessible,
+  /// deleted): an end that can be reached is that error (SemaCoroutine.cpp).
+  void diagnoseCoroutineFallOff(FunctionDecl *FD, CoroutineBodyStmt *Body);
   ~SemaTokenInjection();
 
 
@@ -116,6 +129,8 @@ public:
   /// At the end of the translation unit: the note that native calls were not
   /// run (-fnative-calls=none or isolated), if one was not.
   void diagnoseNativeCallsNotRun();
+  /// At the start of the translation unit: SemaNative::prepare.
+  void prepareNativeCode();
   /// At the very end of the translation unit: SemaNative::release.
   void releaseNativeCode();
   /// Native code was to be run in this translation unit.
@@ -833,6 +848,11 @@ public:
   /// name are instantiated): probed by substitutions without effect.
   bool selectsOperatorMacro(Stmt *S,
                             const MultiLevelTemplateArgumentList &Args);
+  /// Whether an operator macro is declared in this translation unit or in
+  /// an AST file it reads. Until then no operator can select one, and the
+  /// probes for them are skipped: code without operator macros pays nothing.
+  bool mayHaveOperatorMacros() const { return OperatorMacros; }
+  void noteOperatorMacro() { OperatorMacros = true; }
   /// Whether \p SS \p II, with \p SS dependent, names a type in the known
   /// scope: the name is then taken as if 'typename' had been written (GCC
   /// cp_parser_lookup_name in a region; Sema::getTypeName).
@@ -903,6 +923,8 @@ private:
   /// Shared with the token watcher of the preprocessor, which may outlive
   /// Sema.
   std::shared_ptr<TokenRecorder> Recorder;
+  /// See mayHaveOperatorMacros.
+  bool OperatorMacros = false;
   /// For each macro call being evaluated, innermost last: whether it is
   /// written with '->'.
   SmallVector<bool, 4> MacroCallArrows;

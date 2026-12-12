@@ -26,6 +26,7 @@
 #include "clang/Frontend/Utils.h"
 #include "clang/FrontendTool/Utils.h"
 #include "clang/Options/Options.h"
+#include "clang/Sema/NativeUnitBuilder.h"
 #include "clang/Serialization/ObjectFilePCHContainerReader.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/ADT/StringExtras.h"
@@ -62,6 +63,10 @@
 
 using namespace clang;
 using namespace llvm::opt;
+
+// Native compile-time code is built by clangNativeBuild (NativeUnitBuilder.h).
+[[maybe_unused]] static int ClangNativeBuildAnchorDest =
+    clang::ClangNativeBuildAnchorSource;
 
 //===----------------------------------------------------------------------===//
 // Main driver

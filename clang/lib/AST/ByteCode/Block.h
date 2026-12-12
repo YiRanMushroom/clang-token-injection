@@ -200,7 +200,8 @@ private:
   void addPointer(Pointer *P);
   void removePointer(Pointer *P);
   void replacePointer(Pointer *Old, Pointer *New);
-#ifndef NDEBUG
+#ifdef EXPENSIVE_CHECKS
+  /// Linear in the number of pointers to this block.
   bool hasPointer(const Pointer *P) const;
 #endif
 

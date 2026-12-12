@@ -156,8 +156,10 @@ void ASTStmtReader::VisitCompoundStmt(CompoundStmt *S) {
   VisitStmt(S);
   SmallVector<Stmt *, 16> Stmts;
   unsigned NumStmts = Record.readInt();
-  unsigned HasFPFeatures = Record.readInt();
+  unsigned Flags = Record.readInt();
+  unsigned HasFPFeatures = Flags & 1;
   assert(S->hasStoredFPFeatures() == HasFPFeatures);
+  S->setEndsWithTail(Flags & 2);
   while (NumStmts--)
     Stmts.push_back(Record.readSubStmt());
   S->setStmts(Stmts);
@@ -171,6 +173,7 @@ void ASTStmtReader::VisitCompoundStmt(CompoundStmt *S) {
 void ASTStmtReader::VisitSwitchCase(SwitchCase *S) {
   VisitStmt(S);
   Record.recordSwitchCaseID(S, Record.readInt());
+  S->setAfterTail(Record.readInt());
   S->setKeywordLoc(readSourceLocation());
   S->setColonLoc(readSourceLocation());
 }
@@ -3383,15 +3386,17 @@ Stmt *ASTReader::ReadStmtFromStream(ModuleFile &F) {
 
     case STMT_COMPOUND: {
       unsigned NumStmts = Record[ASTStmtReader::NumStmtFields];
-      bool HasFPFeatures = Record[ASTStmtReader::NumStmtFields + 1];
+      bool HasFPFeatures = Record[ASTStmtReader::NumStmtFields + 1] & 1;
       S = CompoundStmt::CreateEmpty(Context, NumStmts, HasFPFeatures);
       break;
     }
 
     case STMT_CASE:
+      // After the fields of VisitSwitchCase: its ID, after-tail flag and two
+      // locations.
       S = CaseStmt::CreateEmpty(
           Context,
-          /*CaseStmtIsGNURange*/ Record[ASTStmtReader::NumStmtFields + 3]);
+          /*CaseStmtIsGNURange*/ Record[ASTStmtReader::NumStmtFields + 4]);
       break;
 
     case STMT_DEFAULT:

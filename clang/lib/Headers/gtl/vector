@@ -1,0 +1,34 @@
+//===--- gtl/vector - gtl::vector, std::vector ------------------*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+// gtl/vector (recon/spec/behavior.md 17.6): gtl::vector<T> is std::vector<T>
+// for every T, std::meta::info included. gtl::members_of, bases_of,
+// static_data_members_of, nonstatic_data_members_of, enumerators_of,
+// parameters_of, template_arguments_of and annotations_of are the std::meta
+// functions of the same name.
+
+#ifndef GTL_VECTOR
+#define GTL_VECTOR
+
+#include <meta>
+#include <vector>
+
+namespace gtl {
+template <class _Tp> using vector = std::vector<_Tp>;
+
+using std::meta::annotations_of;
+using std::meta::bases_of;
+using std::meta::enumerators_of;
+using std::meta::members_of;
+using std::meta::nonstatic_data_members_of;
+using std::meta::parameters_of;
+using std::meta::static_data_members_of;
+using std::meta::template_arguments_of;
+} // namespace gtl
+
+#endif // GTL_VECTOR

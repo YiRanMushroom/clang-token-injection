@@ -947,7 +947,8 @@ bool SemaTokenInjection::hasDependentOperator(Stmt *S) {
 
 bool SemaTokenInjection::selectsOperatorMacro(
     Stmt *S, const MultiLevelTemplateArgumentList &Args) {
-  if (!S || isa<CompoundStmt>(S))
+  // Nothing can select an operator macro if none is declared.
+  if (!S || isa<CompoundStmt>(S) || !OperatorMacros)
     return false;
   SmallVector<Expr *, 4> Sites;
   SmallVector<IfStmt *, 2> ConstexprIfs;
