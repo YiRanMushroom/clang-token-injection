@@ -151,3 +151,31 @@ template <class T> int braces_bad(T t) {
 }
 int braces_bad_use = braces_bad(Pt{4}); // expected-note {{in instantiation}}
 
+
+// Spec 3.7 step 1 and 3.5: a member macro of a base that depends on a
+// template parameter is not visible at the definition (the namespace-scope
+// macro is chosen); a member macro found by ordinary lookup turns off
+// argument-dependent lookup, as for a function.
+namespace dep_base_macro {
+consteval seq at_ns(seq, seq) { return ^^{ 100 }; }
+consteval seq at_base(seq, seq) { return ^^{ 10 }; }
+consteval which!(...) = at_ns;
+template <class T> struct B { consteval which!(...) = at_base; };
+struct NB { consteval which!(...) = at_base; };
+template <class T> struct D : B<T> {
+  constexpr int f(T t) { return which!(t); }
+  constexpr int g(T t) { return D::which!(t); }   // named through the class
+};
+struct U { };
+template <class T> struct E : NB {
+  constexpr int f(T t) { return which!(t); }      // NB is not dependent
+};
+struct F : NB {
+  constexpr int f(U u) { return which!(u); }      // member found: no ADL
+};
+static_assert(D<int>().f(1) == 100);
+static_assert(D<U>().f(U{}) == 100);
+static_assert(D<int>().g(1) == 10);
+static_assert(E<U>().f(U{}) == 10);
+static_assert(F().f(U{}) == 10);
+}

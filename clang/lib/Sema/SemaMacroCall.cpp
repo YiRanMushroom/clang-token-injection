@@ -389,6 +389,16 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
   };
   for (NamedDecl *D : R)
     Consider(D);
+  // As for a function ([basic.lookup.argdep]/3, spec 3.5): a class member
+  // or a block-scope declaration found by ordinary lookup turns off
+  // argument-dependent lookup.
+  if (llvm::any_of(R, [](const NamedDecl *D) {
+        const DeclContext *DC =
+            D->getUnderlyingDecl()->getDeclContext()->getRedeclContext();
+        return isa<UsingShadowDecl>(D) ? false
+                                       : DC->isRecord() || DC->isFunctionOrMethod();
+      }))
+    ADL = false;
   if (ADL) {
     ADLResult Found;
     S.ArgumentDependentLookup(Name, Loc, CallArgs, Found);
