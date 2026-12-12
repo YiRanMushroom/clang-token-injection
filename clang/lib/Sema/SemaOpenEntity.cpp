@@ -848,6 +848,18 @@ void SemaOpenEntity::discardEntity(Decl *D, bool Replaced, SourceLocation Loc) {
           markRemovedMember(ND);
           unlinkFriend(ND);
         }
+  // The enumerators of an unscoped enumeration are names of its scope: they
+  // go with it.
+  if (auto *ED = dyn_cast_or_null<EnumDecl>(Pattern); ED && !ED->isScoped())
+    for (EnumConstantDecl *EC : ED->enumerators()) {
+      for (Scope *Sc = S.getCurScope(); Sc; Sc = Sc->getParent())
+        if (Sc->isDeclScope(EC)) {
+          Sc->RemoveDecl(EC);
+          S.IdResolver.RemoveDecl(EC);
+          break;
+        }
+      unlinkFriend(EC);
+    }
   // A class first declared by a friend declaration is hidden in its
   // namespace; the tokens that replace it declare a new one.
   if (isa<TagDecl>(D) && D->getFriendObjectKind() != Decl::FOK_None)

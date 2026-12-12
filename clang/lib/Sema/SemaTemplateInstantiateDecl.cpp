@@ -162,6 +162,10 @@ static void instantiateCxx26AnnotationAttr(
   // annotation of this declaration (annotations_of skips such copies).
   if (Annotation->isInherited())
     return;
+  // Spec 12.4: given once to the function a friend declaration names.
+  if (S.getLangOpts().Decorators &&
+      !S.TokenInjection().decorators().takeFriendAnnotation(Annotation))
+    return;
   SmallVector<const Attr *, 4> Annots;
   substCXX26Annotation(S, Annotation, TemplateArgs, Annots);
   for (const Attr *A : Annots)

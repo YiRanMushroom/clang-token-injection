@@ -2668,9 +2668,38 @@ void TokenInjectionParser::onBlockStatementEnd(Parser::StmtVector &Stmts,
                                                unsigned First,
                                                SourceLocation Begin,
                                                bool InStmtExpr) {
+  SemaTokenInjection &TI = P.Actions.TokenInjection();
+  // A decorated declaration of a templated function (spec 12.4): its
+  // decorators run on each specialization, where it is instantiated, with
+  // the names visible before it. A local class runs them at its own
+  // instantiation.
+  if (P.Actions.CurContext->isDependentContext() && Begin.isValid()) {
+    for (unsigned I = First, N = Stmts.size(); I != N; ++I) {
+      auto *DS = dyn_cast<DeclStmt>(Stmts[I]);
+      if (!DS || llvm::none_of(DS->decls(), [](const Decl *D) {
+            const auto *A = D->getAttr<TIDecoratorsAttr>();
+            return A && A->getPerSpecialization() && !isa<CXXRecordDecl>(D);
+          }))
+        continue;
+      InjectionSite Site =
+          TI.captureWaitingSite(P.getCurScope(), P.Actions.CurContext,
+                                P.TemplateParameterDepth, Begin);
+      // Not visible before it: what it declares, enumerators included.
+      llvm::SmallPtrSet<const Decl *, 4> Declared(DS->decl_begin(),
+                                                  DS->decl_end());
+      for (const Decl *D : DS->decls())
+        if (const auto *ED = dyn_cast<EnumDecl>(D))
+          Declared.insert(ED->enumerator_begin(), ED->enumerator_end());
+      for (InjectionSite::Frame &F : Site.Frames)
+        llvm::erase_if(F.Decls,
+                       [&](NamedDecl *D) { return Declared.contains(D); });
+      Stmts[I] = TI.BuildInjectedTokensStmt(
+          Site, DS, TokenSequence::createEmpty(P.Actions.Context),
+          DS->getSourceRange(), InjectedTokensForm::Declaration);
+    }
+  }
   // As for regions: not in template code (its operators are decided at
   // once, selectKnownOperator) nor in a statement expression.
-  SemaTokenInjection &TI = P.Actions.TokenInjection();
   if (!P.getLangOpts().ProcMacro || InStmtExpr || Begin.isInvalid() ||
       Stmts.size() <= First || !inTemplatedFunction(P.Actions) ||
       TI.isParsingTemplateCode() ||

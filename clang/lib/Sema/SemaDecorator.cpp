@@ -841,6 +841,59 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
     Colon.setLocation(Loc);
     return std::pair(Tok, Colon);
   };
+  // A block-scope declaration of a function template specialization: the
+  // tokens are parsed in its place in the instantiated body, with the names
+  // visible there (InjectedTokensForm::Declaration).
+  if (Ctx.Instantiating && isa<VarDecl, TypedefNameDecl, EnumDecl>(Entity) &&
+      Entity->getDeclContext()->isFunctionOrMethod()) {
+    sema::TokenInjectionHandler *H =
+        S.TokenInjection().requireTokenInjectionHandler(Op.Site);
+    if (!H)
+      return false;
+    ArrayRef<Token> T = Op.Tokens->tokens();
+    size_t Begin;
+    size_t End = H->replacementDeclarationEnd(T, Begin);
+    if (End == Begin)
+      return BadKind();
+    if (!generatedDepthOk(Op.Tokens, Op.Site))
+      return false;
+    S.OpenEntity().discardEntity(Entity, /*Replaced=*/true, Op.Site);
+    SmallVector<Decl *, 2> Declared;
+    {
+      llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+      if (!S.TokenInjection().injectIntoInstantiatedBlock(
+              TokenSequence::create(S.Context, T.take_front(End)),
+              SourceRange(Op.Site), Declared))
+        return Gap();
+    }
+    Decl *New = nullptr;
+    for (Decl *N : Declared)
+      if (auto *ND = dyn_cast<NamedDecl>(N);
+          ND && ND->getDeclName() == Old->getDeclName()) {
+        New = ND;
+        break;
+      }
+    Replacement R;
+    R.Old = Entity;
+    R.Site = Op.Site;
+    if (!checkReplacement(R, New))
+      return false;
+    LocalReplacements[Entity] = New;
+    if (End < T.size()) {
+      Operation Rest;
+      Rest.Kind = DefineOutside;
+      Rest.Tokens = TokenSequence::create(S.Context, T.drop_front(End));
+      Rest.Site = Op.Site;
+      Later.push_back(Rest);
+    }
+    Entity = New;
+    D = New;
+    for (const Operation &Other : Ops)
+      if (&Other != &Op && Other.Kind != Keep &&
+          !applyOpen(D, Entity, Other, Mode::Decorator, Ctx, Later))
+        return false;
+    return true;
+  }
   // A member of the class being instantiated.
   auto *Class = dyn_cast<CXXRecordDecl>(Entity->getDeclContext());
   // A friend function (spec 7.5): a member of its class through the friend
@@ -1539,6 +1592,34 @@ void SemaDecorator::parseGivenCode(const GivenCode &G, Decl *Owner,
           : SrcMgr::ExpansionKind::SetInitializer);
   InjectedResult R;
   H->ParseInjected(P, Toks, IC, R);
+}
+
+Decl *SemaDecorator::runOnLocalDeclaration(
+    const Decl *Pattern, Decl *Inst,
+    const MultiLevelTemplateArgumentList &Args) {
+  const auto *A = Pattern->getAttr<TIDecoratorsAttr>();
+  if (!A || !A->getPerSpecialization() || Inst->isInvalidDecl())
+    return Inst;
+  RunContext Ctx;
+  Ctx.Instantiating = true;
+  Ctx.Specialization = true;
+  runOnSpecialization(A, Inst, Args, Ctx);
+  flushFinal();
+  Decl *New = Inst;
+  for (auto It = LocalReplacements.find(New); It != LocalReplacements.end();
+       It = LocalReplacements.find(New))
+    New = It->second;
+  return New;
+}
+
+void SemaDecorator::noteFriendAnnotations(const Decl *Pattern) {
+  for (const auto *A : Pattern->specific_attrs<CXX26AnnotationAttr>())
+    FriendAnnotations.insert(A);
+}
+
+bool SemaDecorator::takeFriendAnnotation(const Attr *A) {
+  return !FriendAnnotations.contains(A) ||
+         FriendAnnotationsGiven.insert(A).second;
 }
 
 bool SemaDecorator::initializeSpecialization(

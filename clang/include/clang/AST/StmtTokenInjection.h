@@ -65,6 +65,12 @@ enum class InjectedTokensForm : unsigned {
   /// deferred region) instead of substituting the statements; otherwise the
   /// mark stands for nothing.
   OperatorMark,
+  /// A decorated block-scope declaration of a templated function (spec
+  /// 12.4), other than a class: the generator is its declaration statement.
+  /// An instantiation instantiates it, then runs its decorators on what it
+  /// declares; tokens that replace it are parsed in its place, with the
+  /// names visible before it (the bindings), and stand for it.
+  Declaration,
 };
 
 

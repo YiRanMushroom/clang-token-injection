@@ -652,6 +652,14 @@ public:
   bool injectIntoInstantiatedClass(const CXXRecordDecl *RD,
                                    const TokenSequence *Seq, SourceRange Site);
 
+  /// Spec 12.4 (replace of a block-scope declaration at its instantiation):
+  /// parses \p Seq, injected at \p Site, as statements in place of the
+  /// declaration being instantiated (InjectedTokensForm::Declaration); what
+  /// they declare is appended to \p Declared. False if no declaration of a
+  /// block is being instantiated.
+  bool injectIntoInstantiatedBlock(const TokenSequence *Seq, SourceRange Site,
+                                   SmallVectorImpl<Decl *> &Declared);
+
   /// The name of the template parameter \p Param bound to its argument in
   /// \p Args, for injected tokens parsed at \p Loc: a type alias for a type
   /// parameter, for a non-type parameter a name whose use is the argument
