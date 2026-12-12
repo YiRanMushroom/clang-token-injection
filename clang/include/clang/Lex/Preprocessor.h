@@ -33,6 +33,7 @@
 #include "clang/Lex/TextEncoding.h"
 #include "clang/Lex/Token.h"
 #include "clang/Lex/TokenLexer.h"
+#include "clang/Lex/TokenSequenceLiteralTracker.h"
 #include "clang/Support/Compiler.h"
 #include "llvm/ADT/APSInt.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -479,15 +480,16 @@ private:
   /// can introduce a module or import directive. Returns whether it did.
   bool noteVersionWord(Token &Result);
 
-  /// The nesting depth of token sequence literals ^^{ ... } at the last
-  /// token lexed from a file (noteLexedToken), and whether that token was
-  /// '^^'. Inside a literal, 'module' and 'import' at the start of a line are
-  /// plain identifiers: its tokens are data, not directives of this
-  /// translation unit (token injection, T1-MODDECL). Tracked where the lexer
-  /// produces the tokens, so every reader sees the same, also a lookahead
-  /// that reads past the '{' before any parser has seen the literal.
-  unsigned TokenSequenceLiteralDepth = 0;
-  bool LexedCaretCaret = false;
+  /// The token sequence literals ^^{ ... } open at the last token lexed from
+  /// a file (noteLexedToken). Inside a literal, 'module' and 'import' at the
+  /// start of a line are plain identifiers: its tokens are data, not
+  /// directives of this translation unit (token injection, T1-MODDECL), and
+  /// a macro declared without '!' is not called (recon/spec/behavior.md 1.1,
+  /// 3.10; it is in the operand of an interpolation, which is code).
+  /// Tracked where the lexer produces the tokens, so every reader sees the
+  /// same, also a lookahead that reads past the '{' before any parser has
+  /// seen the literal.
+  TokenSequenceLiteralTracker LexedLiterals;
 
   /// First pp-token source location in current translation unit.
   SourceLocation FirstPPTokenLoc;
@@ -2634,16 +2636,15 @@ public:
 
   /// Called by the lexer for each token it lexes from a file outside raw
   /// mode and directives, with token injection: follows the nesting of token
-  /// sequence literals (TokenSequenceLiteralDepth).
+  /// sequence literals (LexedLiterals).
   void noteLexedToken(const Token &Tok) {
-    if (Tok.is(tok::l_brace)) {
-      if (LexedCaretCaret || TokenSequenceLiteralDepth)
-        ++TokenSequenceLiteralDepth;
-    } else if (Tok.is(tok::r_brace) && TokenSequenceLiteralDepth) {
-      --TokenSequenceLiteralDepth;
-    }
-    LexedCaretCaret = Tok.is(tok::caretcaret);
+    LexedLiterals.note(Tok.getKind(),
+                       Tok.is(tok::unknown) &&
+                           LexedLiterals.inLiteralTokens() &&
+                           isLexedBackslash(Tok));
   }
+  /// Whether \p Tok, an unknown token, is a backslash.
+  bool isLexedBackslash(const Token &Tok) const;
 
   /// Diagnoses every module-declaration and import-declaration in the
   /// injected tokens \p Toks and removes it up to (not including) its ';',

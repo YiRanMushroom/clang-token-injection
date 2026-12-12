@@ -115,6 +115,7 @@ void TokenLexer::Init(const Token *TokArray, unsigned NumToks,
   NextTokGetsSpace = false;
   MacroExpansionStart = SourceLocation();
   LexingCXXModuleDirective = false;
+  Literals = TokenSequenceLiteralTracker();
 
   // Set HasLeadingSpace/AtStartOfLine so that the first token will be
   // returned unmodified.
@@ -727,6 +728,15 @@ bool TokenLexer::Lex(Token &Tok) {
   AtStartOfLine = false;
   HasLeadingSpace = false;
 
+  // Token injection (recon/spec/behavior.md 1.1): the tokens of a token
+  // sequence literal in injected tokens are data.
+  bool InLiteralTokens = false;
+  if (DisableMacroExpansion && !Macro && PP.getLangOpts().TokenInjection) {
+    InLiteralTokens = Literals.inLiteralTokens();
+    Literals.note(Tok.getKind(), InLiteralTokens && Tok.is(tok::unknown) &&
+                                     PP.isLexedBackslash(Tok));
+  }
+
   // Handle recursive expansion!
   if (!Tok.isAnnotation() && Tok.getIdentifierInfo() != nullptr &&
       (!PP.getLangOpts().CPlusPlusModules ||
@@ -750,7 +760,7 @@ bool TokenLexer::Lex(Token &Tok) {
       return PP.HandleIdentifier(Tok);
     // recon/spec/behavior.md 3.10: in injected tokens (no preprocessor
     // macros), a macro declared without '!' is still called.
-    if (DisableMacroExpansion && II->isTIPlainMacro() &&
+    if (DisableMacroExpansion && II->isTIPlainMacro() && !InLiteralTokens &&
         !PP.getActiveMacroSource() && PP.expandTIPlainMacro(Tok))
       return false;
   }
