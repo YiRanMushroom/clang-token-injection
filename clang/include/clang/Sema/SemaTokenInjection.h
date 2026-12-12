@@ -808,6 +808,38 @@ public:
   }
   /// Whether a lookup mark is active at the current level.
   bool hasActiveLookupMark() const;
+
+  /// Active while template instantiation substitutes the operator
+  /// expression \p Pattern of a template (spec 3.7, operators): overload
+  /// resolution for it stops at the first of the four steps that gives a
+  /// result (Sema's preferOperatorMacros). "Visible at the definition" is
+  /// declared before the expression was parsed; in template code parsed at
+  /// an instantiation, before the active lookup mark. Like a lookup mark, it
+  /// applies only at the level of instantiation it was made active at.
+  class OperatorDefinitionScope {
+  public:
+    OperatorDefinitionScope(SemaTokenInjection &TI, const Expr *Pattern);
+    ~OperatorDefinitionScope();
+    OperatorDefinitionScope(const OperatorDefinitionScope &) = delete;
+    OperatorDefinitionScope &
+    operator=(const OperatorDefinitionScope &) = delete;
+
+  private:
+    SemaTokenInjection &TI;
+    uint64_t SavedMark;
+    unsigned SavedLevel;
+    int64_t SavedStart;
+  };
+  /// The mark of the definition for the operator expression being
+  /// substituted at this level of instantiation (0: none).
+  uint64_t getOperatorDefinitionMark() const;
+  /// Whether the operator function or operator macro \p FD was declared
+  /// before the mark getOperatorDefinitionMark() \p Mark: one of its
+  /// declarations, or of the template or member of a template it was
+  /// instantiated from; an implicit declaration and one read from an AST
+  /// file always.
+  bool isDeclaredAtOperatorDefinition(const FunctionDecl *FD,
+                                      uint64_t Mark) const;
   ///@}
 
   /// The expression \p E of the template code being parsed, substituted
@@ -947,6 +979,12 @@ private:
   /// (negative: unknown): what is allocated from there on was declared by
   /// the code parsed under the mark, and is found.
   int64_t LookupMarkStart = -1;
+  /// OperatorDefinitionScope: the mark (0: none), the level of
+  /// instantiation it applies at, and, if it is a lookup mark, the
+  /// allocation point from which declarations are found again.
+  uint64_t OperatorDefinitionMark = 0;
+  unsigned OperatorDefinitionLevel = 0;
+  int64_t OperatorDefinitionStart = -1;
   /// The lookup mark at the end of the definition of each templated class
   /// of this translation unit (noteTemplatedClassEnd).
   llvm::DenseMap<const Decl *, uint64_t> TemplatedClassEnds;

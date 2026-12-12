@@ -563,6 +563,62 @@ bool SemaTokenInjection::hasActiveLookupMark() const {
          SemaRef.CodeSynthesisContexts.size() == LookupMarkLevel;
 }
 
+SemaTokenInjection::OperatorDefinitionScope::OperatorDefinitionScope(
+    SemaTokenInjection &TI, const Expr *Pattern)
+    : TI(TI), SavedMark(TI.OperatorDefinitionMark),
+      SavedLevel(TI.OperatorDefinitionLevel),
+      SavedStart(TI.OperatorDefinitionStart) {
+  // Nothing to order before an operator macro is declared.
+  if (!TI.OperatorMacros)
+    return;
+  TI.OperatorDefinitionLevel = TI.SemaRef.CodeSynthesisContexts.size();
+  if (TI.hasActiveLookupMark()) {
+    // Template code parsed at this instantiation: its expressions are made
+    // now; the definition is where the tokens started to wait.
+    TI.OperatorDefinitionMark = TI.ActiveLookupMark;
+    TI.OperatorDefinitionStart = TI.LookupMarkStart;
+    return;
+  }
+  int64_t At = allocationPoint(TI.getASTContext(), Pattern);
+  TI.OperatorDefinitionMark = At >= 0 ? At + 1 : 0;
+  TI.OperatorDefinitionStart = -1;
+}
+
+SemaTokenInjection::OperatorDefinitionScope::~OperatorDefinitionScope() {
+  TI.OperatorDefinitionMark = SavedMark;
+  TI.OperatorDefinitionLevel = SavedLevel;
+  TI.OperatorDefinitionStart = SavedStart;
+}
+
+uint64_t SemaTokenInjection::getOperatorDefinitionMark() const {
+  return SemaRef.CodeSynthesisContexts.size() == OperatorDefinitionLevel
+             ? OperatorDefinitionMark
+             : 0;
+}
+
+bool SemaTokenInjection::isDeclaredAtOperatorDefinition(
+    const FunctionDecl *FD, uint64_t Mark) const {
+  // A specialization and a member or friend of one are made when they are
+  // needed: what was declared is what they were instantiated from.
+  const FunctionDecl *Pattern =
+      FD->getTemplateInstantiationPattern(/*ForDefinition=*/false);
+  if (!Pattern && FD->getTemplatedKind() == FunctionDecl::TK_DependentNonTemplate)
+    Pattern = FD->getInstantiatedFromDecl();
+  if (!Pattern)
+    Pattern = FD;
+  const ASTContext &C = getASTContext();
+  int64_t Before = static_cast<int64_t>(Mark) - 1;
+  for (const FunctionDecl *R : Pattern->redecls()) {
+    if (R->isImplicit() || R->isFromASTFile())
+      return true;
+    int64_t At = allocationPoint(C, R);
+    if (At < Before ||
+        (OperatorDefinitionStart >= 0 && At >= OperatorDefinitionStart))
+      return true;
+  }
+  return false;
+}
+
 bool SemaTokenInjection::isVisibleAtLookupMarkSlow(const NamedDecl *D) const {
   // Class and block scopes are not limited (block scope is rebuilt from the
   // names recorded at the site).

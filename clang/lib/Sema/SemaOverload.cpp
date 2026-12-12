@@ -1396,11 +1396,41 @@ static void preferOperatorMacros(Sema &S, OverloadCandidateSet &CS) {
   }
   if (!Any)
     return;
+  auto Remove = [](OverloadCandidate &C) {
+    C.Viable = false;
+    C.FailureKind = ovl_non_default_multiversion_function;
+  };
+  // Spec 3.7: an operator of a template that is substituted goes through
+  // four steps, stopping at the first that gives a result: operator macros
+  // visible at the definition; operator functions visible at the definition
+  // (and the built-in meaning); operator macros found from the
+  // instantiation; operator functions found from the instantiation. The
+  // operator functions are chosen among as in any template (those found
+  // from the instantiation included): the steps decide only whether a macro
+  // is used.
+  SemaTokenInjection &TI = S.TokenInjection();
+  if (uint64_t Mark = Viable ? TI.getOperatorDefinitionMark() : 0) {
+    auto AtDefinition = [&](const OverloadCandidate &C) {
+      return !C.Function || TI.isDeclaredAtOperatorDefinition(C.Function, Mark);
+    };
+    bool MacroAtDefinition = false, FunctionAtDefinition = false;
+    for (const OverloadCandidate &C : CS) {
+      if (!C.Viable || (IsMacro(C) && C.RewriteKind) || !AtDefinition(C))
+        continue;
+      (IsMacro(C) ? MacroAtDefinition : FunctionAtDefinition) = true;
+    }
+    if (MacroAtDefinition) {
+      for (OverloadCandidate &C : CS)
+        if (C.Viable && IsMacro(C) && !AtDefinition(C))
+          Remove(C);
+    } else if (FunctionAtDefinition) {
+      Viable = false;
+    }
+  }
   for (OverloadCandidate &C : CS) {
     if (!C.Viable || (IsMacro(C) ? Viable && !C.RewriteKind : !Viable))
       continue;
-    C.Viable = false;
-    C.FailureKind = ovl_non_default_multiversion_function;
+    Remove(C);
   }
 }
 

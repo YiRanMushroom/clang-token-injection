@@ -1608,6 +1608,22 @@ namespace {
     /// tokens of the substituted operands
     /// (SemaTokenInjection::substituteOperator).
     ///@{
+    // Spec 3.7: the operator of the template that is substituted; what is
+    // visible at its definition comes before what the instantiation finds
+    // (SemaTokenInjection::OperatorDefinitionScope).
+#define TI_OPERATOR_OF_TEMPLATE(Node)                                          \
+    ExprResult Transform##Node(Node *E) {                                      \
+      SemaTokenInjection::OperatorDefinitionScope AtDefinition(                \
+          SemaRef.TokenInjection(), E);                                        \
+      return inherited::Transform##Node(E);                                    \
+    }
+    TI_OPERATOR_OF_TEMPLATE(BinaryOperator)
+    TI_OPERATOR_OF_TEMPLATE(UnaryOperator)
+    TI_OPERATOR_OF_TEMPLATE(ArraySubscriptExpr)
+    TI_OPERATOR_OF_TEMPLATE(CallExpr)
+    TI_OPERATOR_OF_TEMPLATE(CXXOperatorCallExpr)
+    TI_OPERATOR_OF_TEMPLATE(CXXFoldExpr)
+#undef TI_OPERATOR_OF_TEMPLATE
     ExprResult RebuildBinaryOperator(SourceLocation OpLoc,
                                      BinaryOperatorKind Opc, Expr *LHS,
                                      Expr *RHS,
