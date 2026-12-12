@@ -19,21 +19,15 @@
  *   { "s", text }              text
  *   { "i", n } / { "u", n }    an integer / a bool or unsigned integer
  *   { "l", { handle... } }     a range of reflections
- * The compiler calls std::meta::<name> with the arguments rebuilt, at the
- * place of the native call, and answers with { 0, value } (the value encoded
- * by its type, __native_answer below) or { 1, message } (the call failed:
- * native::exception). The name may be qualified within std::meta
- * ("access_context::current").
+ * The compiler answers directly, with the compiler code of the std::meta
+ * function of that name, at the place of the native call (nothing is
+ * evaluated, SemaNativeQuery.cpp): { 0, value } (the value encoded by its
+ * type) or { 1, message } (the query failed: native::exception). The name
+ * may be qualified within std::meta ("access_context::current").
  *
  * The functions of std::meta::native are generated from one table,
  * native_queries.def: a name and the kind of its result. Arguments are
- * encoded by their own types, and the compiler chooses the std::meta
- * function as a call written there would.
- *
- * Program side: __native_answer, evaluated by the compiler to encode the
- * result of the std::meta call (__builtin_ti_native(7) hands the bytes over;
- * __builtin_ti_native(8, v) registers a value of any type as a handle of the
- * running native call).
+ * encoded by their own types.
  */
 
 #ifndef __CLANG_META_NATIVE_QUERY_H
@@ -72,149 +66,6 @@ namespace meta {
 
 enum class class_key; // token-reflections.h
 
-// ---- program side: the answer to a query --------------------------------
-
-/// A handle of the running native call for __v (8 bytes: generation in the
-/// high half, index in the low half).
-template <class _Tp> consteval wire_data __native_handle_of(const _Tp &__v) {
-  using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
-  const char *__p = __builtin_ti_native(8, __v);
-  return wire_data(__wire_get8(__p, __p + 8));
-}
-
-template <class _Tp>
-concept __native_text_like = is_convertible_v<const _Tp &, ::std::string_view>;
-template <class _Tp>
-concept __native_u8text_like =
-    is_convertible_v<const _Tp &, ::std::u8string_view>;
-template <class _Tp>
-concept __native_info_range = requires(const _Tp &__r) {
-  { *::std::begin(__r) } -> convertible_to<info>;
-  ::std::end(__r);
-} && !is_same_v<_Tp, info>;
-
-template <class _Tp> consteval wire_data __native_encode(const _Tp &__v) {
-  using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
-  if constexpr (is_same_v<_Tp, info>)
-    return wire_data::list({wire_data(::std::string_view("h")),
-                            __native_handle_of<__lazy_t<_Tp, info>>(__v)});
-  else if constexpr (is_same_v<_Tp, access_context>)
-    return wire_data::list({wire_data(::std::string_view("a")),
-                            __native_handle_of<__lazy_t<_Tp, info>>(__v.scope()),
-                            __native_handle_of<__lazy_t<_Tp, info>>(__v.designating_class())});
-  else if constexpr (is_same_v<_Tp, bool>)
-    return wire_data::list({wire_data(::std::string_view("u")),
-                            wire_data(static_cast<unsigned long long>(__v))});
-  else if constexpr (is_enum_v<_Tp>)
-    return wire_data::list(
-        {wire_data(::std::string_view("i")),
-         wire_data(static_cast<long long>(__v))});
-  else if constexpr (is_integral_v<_Tp> && is_unsigned_v<_Tp>)
-    return wire_data::list({wire_data(::std::string_view("u")),
-                            wire_data(static_cast<unsigned long long>(__v))});
-  else if constexpr (is_integral_v<_Tp>)
-    return wire_data::list({wire_data(::std::string_view("i")),
-                            wire_data(static_cast<long long>(__v))});
-  else if constexpr (__native_text_like<_Tp>)
-    return wire_data::list({wire_data(::std::string_view("s")),
-                            wire_data(::std::string_view(__v))});
-  else if constexpr (__native_u8text_like<_Tp>) {
-    ::std::u8string_view __u(__v);
-    ::std::string __s(__u.begin(), __u.end());
-    return wire_data::list(
-        {wire_data(::std::string_view("s")), wire_data(::std::string_view(__s))});
-  } else if constexpr (is_same_v<_Tp, member_offset>)
-    return wire_data::list({wire_data(::std::string_view("m")),
-                            wire_data(static_cast<long long>(__v.bytes)),
-                            wire_data(static_cast<long long>(__v.bits))});
-  else if constexpr (is_same_v<_Tp, strong_ordering>)
-    return wire_data::list(
-        {wire_data(::std::string_view("i")),
-         wire_data(static_cast<long long>(__v < 0 ? -1 : __v > 0 ? 1 : 0))});
-  else if constexpr (requires {
-                       __v.file_name();
-                       __v.line();
-                       __v.column();
-                       __v.function_name();
-                     })
-    return wire_data::list(
-        {wire_data(::std::string_view("c")),
-         wire_data(::std::string_view(__v.file_name())),
-         wire_data(static_cast<unsigned long long>(__v.line())),
-         wire_data(static_cast<unsigned long long>(__v.column())),
-         wire_data(::std::string_view(__v.function_name()))});
-  else if constexpr (__native_info_range<_Tp>) {
-    ::std::vector<wire_data> __l;
-    for (info __r : __v)
-      __l.push_back(__native_handle_of<__lazy_t<_Tp, info>>(__r));
-    return wire_data::list({wire_data(::std::string_view("l")),
-                            wire_data::list(__l)});
-  } else if constexpr (is_same_v<_Tp, token_sequence>)
-    return wire_data::list({wire_data(::std::string_view("q")),
-                            __native_handle_of<__lazy_t<_Tp, info>>(__v.__info())});
-  else if constexpr (is_same_v<_Tp, token>)
-    return wire_data::list({wire_data(::std::string_view("k")),
-                            __native_handle_of<__lazy_t<_Tp, info>>(__v.__info())});
-  else if constexpr (is_same_v<_Tp, __token_text>)
-    return wire_data::list({wire_data(::std::string_view("s")),
-                            wire_data(::std::string_view(__v.data(),
-                                                         __v.size()))});
-  else if constexpr (is_same_v<_Tp, vector<pair<info, token_sequence>>>) {
-    ::std::vector<wire_data> __l;
-    for (const auto &__e : __v)
-      __l.push_back(wire_data::list({__native_handle_of<__lazy_t<_Tp, info>>(__e.first),
-                                     __native_handle_of<__lazy_t<_Tp, info>>(__e.second.__info())}));
-    return wire_data::list({wire_data(::std::string_view("P")),
-                            wire_data::list(__l)});
-  } else if constexpr (is_same_v<_Tp, vector<pair<string_view, string_view>>>) {
-    ::std::vector<wire_data> __l;
-    for (const auto &__e : __v)
-      __l.push_back(wire_data::list({wire_data(__e.first), wire_data(__e.second)}));
-    return wire_data::list({wire_data(::std::string_view("T")),
-                            wire_data::list(__l)});
-  } else if constexpr (is_same_v<_Tp, vector<token_sequence>>) {
-    ::std::vector<wire_data> __l;
-    for (const token_sequence &__s : __v)
-      __l.push_back(__native_handle_of<__lazy_t<_Tp, info>>(__s.__info()));
-    return wire_data::list({wire_data(::std::string_view("Q")),
-                            wire_data::list(__l)});
-  } else {
-    static_assert(is_same_v<_Tp, void>,
-                  "std::meta::native: a result of this type is not sent to "
-                  "native code");
-    return wire_data(0);
-  }
-}
-
-/// Evaluated by the compiler: hands over the encoded result of a query.
-template <class _Tp> consteval bool __native_answer(const _Tp &__v) {
-  using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
-  wire_data __a = wire_data::list({wire_data(0), __native_encode(__v)});
-  __builtin_ti_native(7, __a.__address(), __a.__length());
-  return true;
-}
-/// The same for extract<T>: the value as wire<T> writes it.
-template <class _Tp> consteval bool __native_answer_wire(const _Tp &__v) {
-  using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
-  wire_data __a = wire_data::list({wire_data(0), wire<_Tp>::to(__v)});
-  __builtin_ti_native(7, __a.__address(), __a.__length());
-  return true;
-}
-/// The same for a query whose std::meta function returns nothing.
-template <class _Dp = void> consteval bool __native_answer_void() {
-  using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
-  wire_data __a = wire_data::list(
-      {wire_data(0), wire_data::list({wire_data(::std::string_view("v"))})});
-  __builtin_ti_native(7, __a.__address(), __a.__length());
-  return true;
-}
-
-/// An empty range of reflections, as an argument of a query.
-struct __native_no_infos {
-  constexpr const info *begin() const noexcept { return nullptr; }
-  constexpr const info *end() const noexcept { return nullptr; }
-};
-
 /// A reflection crosses as a handle of the native call (4.4): the program
 /// passes ^^T, native code gets a std::meta::native::info.
 template <class _Tp>
@@ -247,88 +98,11 @@ struct wire<_Tp> {
 };
 
 // ---- program side: token sequences in native code (4.4) -----------------
-// A native::token_sequence or native::token is a handle of the reflection
-// that the program's token_sequence or token holds. The compiler rebuilds
-// an argument of kind "q" (a sequence) or "k" (a token) with the functions
-// below, and calls these helpers for the operations that are members or
-// operators in the program.
+// A native::token_sequence is a handle of the reflection that the program's
+// token_sequence holds (wire<token_sequence>).
 
 consteval token_sequence __native_tokens_of(info __r) {
   return __r == info() ? token_sequence() : token_sequence(__token_tag(), __r);
-}
-consteval token __native_token_of(info __r) {
-  // info{} (native code's token past the end, gtl::token_cursor): the end of
-  // an empty token_sequence.
-  return token(__token_tag(), __r == info() ? token_sequence().__info() : __r);
-}
-consteval __SIZE_TYPE__ __native_tokens_size(const token_sequence &__s) {
-  return __s.size();
-}
-consteval token __native_tokens_at(const token_sequence &__s,
-                                   unsigned long long __i) {
-  return __s[__i];
-}
-consteval token __native_tokens_front(const token_sequence &__s) {
-  return __s.front();
-}
-consteval token __native_tokens_back(const token_sequence &__s) {
-  return __s.back();
-}
-consteval token_sequence __native_tokens_subseq(const token_sequence &__s,
-                                                unsigned long long __pos,
-                                                unsigned long long __n) {
-  return __s.subseq(__pos, __n);
-}
-consteval token_sequence __native_tokens_plus(const token_sequence &__a,
-                                              const token_sequence &__b) {
-  return __a + __b;
-}
-consteval token_sequence __native_tokens_plus_token(const token_sequence &__a,
-                                                    token __t) {
-  return __a + __t;
-}
-consteval token_sequence __native_token_plus_tokens(token __t,
-                                                    const token_sequence &__s) {
-  return __t + __s;
-}
-consteval bool __native_tokens_eq(const token_sequence &__a,
-                                  const token_sequence &__b) {
-  return __a == __b;
-}
-consteval bool __native_tokens_eq_token(const token_sequence &__s, token __t) {
-  return __s == __t;
-}
-consteval bool __native_token_eq(token __a, token __b) { return __a == __b; }
-consteval vector<token_sequence> __native_split_commas(const token_sequence &__s,
-                                                       bool __angles) {
-  return split_commas(__s, split_options{__angles});
-}
-/// reflect_constant(v) and reflect_constant_array(r) from native code: the
-/// value crosses as wire<_Tp> writes it (the compiler names _Tp).
-template <class _Tp, __SIZE_TYPE__ _Np>
-consteval info __native_reflect_constant(const char (&__b)[_Np]) {
-  using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
-  const char *__p = __b;
-  return reflect_constant(wire<_Tp>::from(wire_data::__parse(__p, __b + _Np - 1)));
-}
-template <class _Vp, __SIZE_TYPE__ _Np>
-consteval info __native_reflect_constant_array(const char (&__b)[_Np]) {
-  using wire_data = __lazy_t<_Vp, ::std::meta::wire_data>;
-  const char *__p = __b;
-  return reflect_constant_array(
-      wire<_Vp>::from(wire_data::__parse(__p, __b + _Np - 1)));
-}
-consteval token_sequence __native_access_specifier(long long __k) {
-  return access_specifier(static_cast<access_kind>(__k));
-}
-consteval auto __native_symbol_of_operator(long long __o) {
-  return symbol_of(static_cast<operators>(__o));
-}
-consteval auto __native_u8symbol_of_operator(long long __o) {
-  return u8symbol_of(static_cast<operators>(__o));
-}
-consteval auto __native_symbol_of_punctuator(long long __p) {
-  return symbol_of(static_cast<punctuator>(__p));
 }
 
 // ---- program side: operations on one token for <gtl/tokens> ------------
@@ -618,6 +392,12 @@ template <class _Dp = void> wire_data __arg(const access_context &__c) {
                           wire_data(__c.scope().__handle()),
                           wire_data(__c.designating_class().__handle())});
 }
+/// A value that is already encoded (reflect_constant's { "v", value }).
+template <class _Wp>
+  requires same_as<_Wp, ::std::meta::wire_data>
+wire_data __arg(const _Wp &__w) {
+  return __w;
+}
 template <class _Dp = void> wire_data __arg(bool __b) {
   using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
   return wire_data::list({wire_data(::std::string_view("u")),
@@ -841,10 +621,13 @@ template <__category _Tp> _Tp __category_from(const __lazy_t<_Tp, wire_data> &__
 template <class _Tp> _Tp extract(info __r) {
   static constexpr const char *__name =
       __builtin_ti_native_ref(3, (_Tp *)nullptr);
-  if constexpr (__category<_Tp>)
+  if constexpr (__category<_Tp>) {
     return __category_from<_Tp>(__lquery<_Tp>("extract", __name, __r));
-  else
-    return wire<_Tp>::from(__lquery<_Tp>("extract", __name, __r));
+  } else {
+    static_assert(__category<_Tp>, "std::meta::native::extract: the type is "
+                                   "not a structural type");
+    __builtin_unreachable();
+  }
 }
 
 // ---- token sequences in native code (4.4) -------------------------------
@@ -1197,31 +980,37 @@ preprocessor_definitions(info __d) {
 template <class _Tp> info reflect_constant(const _Tp &__v) {
   static constexpr const char *__name =
       __builtin_ti_native_ref(3, (_Tp *)nullptr);
-  ::std::string __b;
-  if constexpr (__category<_Tp>)
-    __category_to(__v).__serialize(__b);
-  else
-    wire<_Tp>::to(__v).__serialize(__b);
-  return __result_info(__lquery<_Tp>("reflect_constant", __name, __b));
+  if constexpr (__category<_Tp>) {
+    using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
+    return __result_info(__lquery<_Tp>(
+        "reflect_constant", __name,
+        wire_data::list(
+            {wire_data(::std::string_view("v")), __category_to(__v)})));
+  } else {
+    static_assert(__category<_Tp>, "std::meta::native::reflect_constant: "
+                                   "the type is not a structural type");
+    __builtin_unreachable();
+  }
 }
 /// A reflection of an array holding the elements of \p __r.
 template <class _Rg> info reflect_constant_array(const _Rg &__r) {
-  using _Vp = ::std::vector<
-      ::std::remove_cvref_t<decltype(*::std::begin(__r))>>;
-  static constexpr const char *__name =
-      __builtin_ti_native_ref(3, (_Vp *)nullptr);
-  using _Ep = typename _Vp::value_type;
-  ::std::string __b;
+  using _Ep = ::std::remove_cvref_t<decltype(*::std::begin(__r))>;
   if constexpr (__category<_Ep>) {
+    static constexpr const char *__name =
+        __builtin_ti_native_ref(3, (_Ep *)nullptr);
     using wire_data = __lazy_t<_Rg, ::std::meta::wire_data>;
     ::std::vector<wire_data> __l;
     for (const auto &__x : __r)
       __l.push_back(__category_to(static_cast<const _Ep &>(__x)));
-    wire_data::list(__l).__serialize(__b);
+    return __result_info(__lquery<_Rg>(
+        "reflect_constant_array", __name,
+        wire_data::list({wire_data(::std::string_view("v")),
+                         wire_data::list(__l)})));
   } else {
-    wire<_Vp>::to(_Vp(::std::begin(__r), ::std::end(__r))).__serialize(__b);
+    static_assert(__category<_Ep>, "std::meta::native::reflect_constant_array: "
+                                   "the element type is not a structural type");
+    __builtin_unreachable();
   }
-  return __result_info(__lquery<_Rg>("reflect_constant_array", __name, __b));
 }
 
 template <class _Dp>

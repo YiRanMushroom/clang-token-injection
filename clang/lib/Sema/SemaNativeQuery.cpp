@@ -316,21 +316,9 @@ void SemaNative::endCallFrame() {
   Frames.pop_back();
 }
 
-void SemaNative::setAnswer(StringRef Bytes) {
-  if (!Frames.empty())
-    Frames.back().Answer = Bytes.str();
-}
-
 //===----------------------------------------------------------------------===//
 // Answering
 //===----------------------------------------------------------------------===//
-
-/// An expression of type \p T whose value is \p V (a prvalue).
-static Expr *constantOf(ASTContext &C, QualType T, const APValue &V,
-                        SourceLocation Loc) {
-  auto *OVE = new (C) OpaqueValueExpr(Loc, T, VK_PRValue);
-  return ConstantExpr::Create(C, OVE, V);
-}
 
 /// The class std::meta::<Name>, or null.
 static CXXRecordDecl *metaClass(Sema &S, NamespaceDecl *Meta, StringRef Name,
@@ -341,341 +329,6 @@ static CXXRecordDecl *metaClass(Sema &S, NamespaceDecl *Meta, StringRef Name,
   auto *RD = R.getAsSingle<CXXRecordDecl>();
   R.suppressDiagnostics();
   return RD ? RD->getDefinition() : nullptr;
-}
-
-/// A call of the function std::meta::<Path> (a member of a class with
-/// "c::f") with \p Args, or null.
-static Expr *buildMetaCall(Sema &S, NamespaceDecl *Meta, StringRef Path,
-                           MutableArrayRef<Expr *> Args, SourceLocation Loc,
-                           const TemplateArgumentListInfo *TArgs = nullptr) {
-  DeclContext *DC = Meta;
-  SmallVector<StringRef, 2> Parts;
-  Path.split(Parts, "::");
-  for (size_t I = 0; I + 1 < Parts.size(); ++I) {
-    CXXRecordDecl *RD = metaClass(S, cast<NamespaceDecl>(DC), Parts[I], Loc);
-    if (!RD || I + 2 < Parts.size())
-      return nullptr;
-    DC = RD;
-  }
-  LookupResult R(S, &S.Context.Idents.get(Parts.back()), Loc,
-                 Sema::LookupOrdinaryName);
-  R.setAllowHidden(true);
-  S.LookupQualifiedName(R, DC);
-  if (R.empty())
-    return nullptr;
-  R.suppressDiagnostics();
-  CXXScopeSpec SS;
-  ExprResult Fn =
-      TArgs ? S.BuildTemplateIdExpr(SS, SourceLocation(), R,
-                                    /*RequiresADL=*/false, TArgs)
-            : S.BuildDeclarationNameExpr(SS, R, /*NeedsADL=*/false);
-  if (Fn.isInvalid())
-    return nullptr;
-  ExprResult Call = S.BuildCallExpr(nullptr, Fn.get(), Loc, Args, Loc);
-  return Call.isInvalid() ? nullptr : Call.get();
-}
-
-/// A call of the member function <Name> of the object \p Base.
-static Expr *buildMemberCall(Sema &S, Expr *Base, StringRef Name,
-                             MutableArrayRef<Expr *> Args, SourceLocation Loc) {
-  CXXScopeSpec SS;
-  DeclarationNameInfo NI(&S.Context.Idents.get(Name), Loc);
-  ExprResult M = S.BuildMemberReferenceExpr(
-      Base, Base->getType(), Loc, /*IsArrow=*/false, SS, SourceLocation(),
-      /*FirstQualifierInScope=*/nullptr, NI, /*TemplateArgs=*/nullptr,
-      /*S=*/nullptr);
-  if (M.isInvalid())
-    return nullptr;
-  ExprResult Call = S.BuildCallExpr(nullptr, M.get(), Loc, Args, Loc);
-  return Call.isInvalid() ? nullptr : Call.get();
-}
-
-/// The text of the notes of a failed evaluation (the message of an
-/// exception that left the std::meta function, typically).
-static std::string notesText(Sema &S, ArrayRef<PartialDiagnosticAt> Notes) {
-  std::string Text;
-  for (const PartialDiagnosticAt &N : Notes) {
-    SmallString<128> Buf;
-    N.second.EmitToString(S.getDiagnostics(), Buf);
-    if (!Text.empty())
-      Text += "; ";
-    Text += Buf.str();
-  }
-  return Text;
-}
-
-/// reflect_constant(v), reflect_constant_array and literal_value of a T
-/// whose wire<T>::from is run (answerQuery): by evaluation.
-int SemaNative::answerByEvaluation(StringRef In, std::string &Out) {
-  Wire Q;
-  const char *P = In.data();
-  if (!parseWire(P, In.data() + In.size(), Q) || Q.Kind != 'l' ||
-      Q.L.empty() || Q.L[0].Kind != 's') {
-    Out = failure("std::meta::native: malformed query");
-    return 0;
-  }
-  if (Frames.empty()) {
-    Out = failure("std::meta::native: no native call is running");
-    return 0;
-  }
-  ASTContext &C = S.Context;
-  SourceLocation Loc = Frames.back().Loc;
-  // Also where <meta> is not visible: a macro call needs no <meta>.
-  NamespaceDecl *Meta = S.TokenInjection().literalMetaNamespace();
-  if (!Meta) {
-    Out = failure("std::meta::native: <meta> is not included where the "
-                  "native function is called");
-    return 0;
-  }
-  StringRef Name = Q.L[0].S;
-  QualType InfoTy = C.MetaInfoTy;
-
-  auto Reflection = [&](const Wire &W, APValue &R) -> bool {
-    uint64_t H = W.asU();
-    if (H == 0) {
-      R = APValue(ReflectionValue());
-      return true;
-    }
-    const APValue *V = reflectionOf(H);
-    if (!V)
-      return false;
-    R = *V;
-    return true;
-  };
-  const char *Stale = "std::meta::native: a std::meta::native::info used "
-                      "after the native call that obtained it ended";
-
-  // The call, as a consteval call at the place of the native call sees it;
-  // the arguments are built in the same context (a token argument is a call
-  // of a consteval function).
-  EnterExpressionEvaluationContext Immediate(
-      S, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
-  Sema::SFINAETrap Trap(S);
-
-  SmallVector<Expr *, 4> Args;
-  SmallVector<VarDecl *, 1> Lists;
-  for (size_t I = 1; I != Q.L.size(); ++I) {
-    const Wire &A = Q.L[I];
-    if (A.Kind != 'l' || A.L.empty() || A.L[0].Kind != 's') {
-      Out = failure("std::meta::native: malformed query");
-      return 0;
-    }
-    StringRef K = A.L[0].S;
-    if (K == "h" && A.L.size() == 2) {
-      APValue R;
-      if (!Reflection(A.L[1], R)) {
-        Out = failure(Stale);
-        return 0;
-      }
-      Args.push_back(constantOf(C, InfoTy, R, Loc));
-    } else if ((K == "q" || K == "k") && A.L.size() == 2) {
-      // A token sequence or a token: the program's value holding the
-      // reflection (native_query.h __native_tokens_of, __native_token_of).
-      APValue R;
-      if (!Reflection(A.L[1], R)) {
-        Out = failure("std::meta::native: a std::meta::native::" +
-                      std::string(K == "q" ? "token_sequence" : "token") +
-                      " used after the native call that obtained it ended");
-        return 0;
-      }
-      Expr *RE = constantOf(C, InfoTy, R, Loc);
-      Expr *T = buildMetaCall(S, Meta,
-                              K == "q" ? "__native_tokens_of"
-                                       : "__native_token_of",
-                              MutableArrayRef<Expr *>(RE), Loc);
-      if (!T) {
-        Out = failure("std::meta::native: <meta> has no token sequences");
-        return 0;
-      }
-      Args.push_back(T);
-    } else if (K == "a" && A.L.size() == 3) {
-      CXXRecordDecl *AC = metaClass(S, Meta, "access_context", Loc);
-      APValue Scope, Desig;
-      if (!AC) {
-        Out = failure("std::meta::native: no std::meta::access_context");
-        return 0;
-      }
-      if (!Reflection(A.L[1], Scope) || !Reflection(A.L[2], Desig)) {
-        Out = failure(Stale);
-        return 0;
-      }
-      APValue V(APValue::UninitStruct(), 0, 2);
-      V.getStructField(0) = Scope;
-      V.getStructField(1) = Desig;
-      Args.push_back(constantOf(C, C.getCanonicalTagType(AC), V, Loc));
-    } else if (K == "s" && A.L.size() == 2 && A.L[1].Kind == 's') {
-      const std::string &T = A.L[1].S;
-      QualType ArrTy = C.getStringLiteralArrayType(C.CharTy, T.size());
-      Args.push_back(StringLiteral::Create(C, T, StringLiteralKind::Ordinary,
-                                           /*Pascal=*/false, ArrTy, Loc));
-    } else if ((K == "i" || K == "u") && A.L.size() == 2) {
-      QualType IT = K == "i" ? C.LongLongTy : C.UnsignedLongLongTy;
-      llvm::APInt V(C.getIntWidth(IT), K == "i" ? uint64_t(A.L[1].asI())
-                                                : A.L[1].asU(),
-                    K == "i");
-      Args.push_back(IntegerLiteral::Create(C, V, IT, Loc));
-    } else if (K == "l" && A.L.size() == 2 && A.L[1].Kind == 'l') {
-      // A range: an lvalue of an implicit constexpr const info[N]; no
-      // element: std::meta::__native_no_infos{}.
-      size_t N = A.L[1].L.size();
-      if (!N) {
-        CXXRecordDecl *E = metaClass(S, Meta, "__native_no_infos", Loc);
-        if (!E) {
-          Out = failure("std::meta::native: malformed query");
-          return 0;
-        }
-        Args.push_back(constantOf(C, C.getCanonicalTagType(E),
-                                  APValue(APValue::UninitStruct(), 0, 0), Loc));
-        continue;
-      }
-      SmallVector<Expr *, 8> Elts;
-      for (size_t J = 0; J != N; ++J) {
-        APValue R;
-        if (!Reflection(A.L[1].L[J], R)) {
-          Out = failure(Stale);
-          return 0;
-        }
-        Elts.push_back(constantOf(C, InfoTy, R, Loc));
-      }
-      QualType AT = C.getConstantArrayType(InfoTy.withConst(),
-                                           llvm::APInt(64, N), nullptr,
-                                           ArraySizeModifier::Normal, 0);
-      auto *VD = VarDecl::Create(C, C.getTranslationUnitDecl(), Loc, Loc,
-                                 &C.Idents.get("__native_query_list"), AT,
-                                 C.getTrivialTypeSourceInfo(AT, Loc),
-                                 SC_Static);
-      VD->setImplicit();
-      VD->setConstexpr(true);
-      auto *IL = new (C) InitListExpr(C, Loc, Elts, Loc, /*isExplicit=*/false);
-      IL->setType(AT);
-      VD->setInit(IL);
-      SmallVector<PartialDiagnosticAt, 1> Notes;
-      sema::EvalProxy Proxy(S);
-      if (!VD->checkForConstantInitialization(Notes, Proxy)) {
-        Out = failure("std::meta::native: malformed query");
-        return 0;
-      }
-      Proxy.commitEffects();
-      Args.push_back(DeclRefExpr::Create(
-          C, NestedNameSpecifierLoc(), SourceLocation(), VD,
-          /*RefersToEnclosingVariableOrCapture=*/false, Loc, AT, VK_LValue));
-    } else {
-      Out = failure("std::meta::native: malformed query");
-      return 0;
-    }
-  }
-
-  Expr *Call = nullptr;
-  std::string Shown = ("std::meta::" + Name).str();
-  QualType Extracted;
-  bool Reflect = Name == "reflect_constant" || Name == "reflect_constant_array";
-  bool Literal = Name == "__token_literal_value";
-  if (Literal || Reflect) {
-    // reflect_constant(v) and reflect_constant_array(r) (4.4): the type of
-    // the value (a std::vector for the array), named by its spelling in the
-    // program, then the bytes wire<T> wrote.
-    auto *TL = Args.empty() ? nullptr : dyn_cast<StringLiteral>(Args[0]);
-    if (!TL || Args.size() != 2 || !S.ParseTypeFromStringCallback) {
-      Out = failure("std::meta::native: malformed query");
-      return 0;
-    }
-    std::string TypeName = TL->getString().str();
-    DiagnosticsEngine &D = S.getDiagnostics();
-    bool Suppressed = D.getSuppressAllDiagnostics();
-    D.setSuppressAllDiagnostics(true);
-    TypeResult TR = S.ParseTypeFromStringCallback(TypeName, "<native type>",
-                                                  SourceLocation());
-    D.setSuppressAllDiagnostics(Suppressed);
-    if (!TR.isInvalid() && TR.get())
-      Extracted = Sema::GetTypeFromParser(TR.get());
-    if (Extracted.isNull()) {
-      Out = failure(("std::meta::native::" + Name + ": '").str() + TypeName +
-                    "' is not a type of the program");
-      return 0;
-    }
-    TemplateArgumentListInfo TArgs(Loc, Loc);
-    TArgs.addArgument(TemplateArgumentLoc(
-        TemplateArgument(Extracted),
-        C.getTrivialTypeSourceInfo(Extracted, Loc)));
-    if (Reflect) {
-      Shown = ("std::meta::" + Name).str();
-      Call = buildMetaCall(S, Meta,
-                           Name == "reflect_constant"
-                               ? "__native_reflect_constant"
-                               : "__native_reflect_constant_array",
-                           MutableArrayRef<Expr *>(Args).drop_front(), Loc,
-                           &TArgs);
-      Extracted = QualType();
-    } else {
-      // gtl::literal_value<T>(token) (17.1): the value crosses with
-      // wire<T>.
-      Shown = "gtl::literal_value<" + TypeName + ">";
-      Call = buildMetaCall(S, Meta, Name,
-                           MutableArrayRef<Expr *>(Args).drop_front(), Loc,
-                           &TArgs);
-    }
-  } else if (Name.starts_with(".")) {
-    if (Args.empty()) {
-      Out = failure("std::meta::native: malformed query");
-      return 0;
-    }
-    Call = buildMemberCall(S, Args[0], Name.drop_front(),
-                           MutableArrayRef<Expr *>(Args).drop_front(), Loc);
-    Shown = ("std::meta::access_context::" + Name.drop_front()).str();
-  } else {
-    Call = buildMetaCall(S, Meta, Name, Args, Loc);
-  }
-  if (!Call || Trap.hasErrorOccurred()) {
-    Out = failure(Shown + " cannot be called with these arguments");
-    return 0;
-  }
-  // __native_answer(call), or the call and __native_answer_void().
-  bool Void = Call->getType()->isVoidType();
-  Expr *Answer = nullptr;
-  {
-    SmallVector<Expr *, 1> A;
-    if (!Void)
-      A.push_back(Call);
-    Answer = buildMetaCall(S, Meta,
-                           Void                 ? "__native_answer_void"
-                           : !Extracted.isNull() ? "__native_answer_wire"
-                                                 : "__native_answer",
-                           A, Loc);
-  }
-  if (!Answer || Trap.hasErrorOccurred()) {
-    Out = failure(Shown + ": the result cannot be sent to native code");
-    return 0;
-  }
-  SmallVector<Expr *, 2> ToEvaluate;
-  if (Void)
-    ToEvaluate.push_back(Call);
-  ToEvaluate.push_back(Answer);
-  evaluateAnswer(ToEvaluate, Shown, Out);
-  return 0;
-}
-
-/// Evaluates \p ToEvaluate, the last of which hands the answer over
-/// (__builtin_ti_native(7)); the answer, or the failure, in \p Out.
-void SemaNative::evaluateAnswer(ArrayRef<Expr *> ToEvaluate, StringRef Shown,
-                                std::string &Out) {
-  Frames.back().Answer.clear();
-  sema::MandatedEvaluationOptions EvalOpts;
-  EvalOpts.Source = Frames.back().Source;
-  for (Expr *E : ToEvaluate) {
-    sema::MandatedEvaluation R =
-        sema::evaluateMandated(S, E, Expr::ConstantExprKind::Normal, EvalOpts);
-    if (!R.isConstant()) {
-      std::string Why = notesText(S, R.Notes);
-      Out = failure(Why.empty() ? Shown.str() + " failed"
-                                : Shown.str() + ": " + Why);
-      return;
-    }
-  }
-  if (Frames.back().Answer.empty()) {
-    Out = failure(Shown.str() + ": no answer");
-    return;
-  }
-  Out = std::move(Frames.back().Answer);
 }
 
 //===----------------------------------------------------------------------===//
@@ -821,7 +474,7 @@ public:
     return N.lookupTemplate(("std::" + Name).str(), Loc);
   }
 
-  // The encoded values (__native_encode).
+  // The encoded values (native_query.h __result_*).
   void encInfo(const APValue &R, char K = 'h') {
     Out.list(2);
     Out.str(StringRef(&K, 1));
@@ -1994,6 +1647,28 @@ const llvm::StringMap<Binding> &customBindings() {
     M["symbol_of"] = M["__native_symbol_of_punctuator"];
     // __token_spelling(token) (native_query.h): token_text 5.
     M["__token_spelling"] = selected(TT, {5}, RK::text);
+    // __token_string_literal(token) (gtl::literal_value<std::string> in
+    // native code): the unescaped text of an ordinary or UTF-8 string
+    // literal (token_query 7: its length; token_text 6: its text).
+    M["__token_string_literal"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
+      if (A.size() != 1 || A[0].K != 'k')
+        return Bad(Q);
+      int64_t N = 0;
+      meta::DirectArg NA[] = {Q.integer(Q.C.IntTy, 7), Q.info(A[0].R)};
+      if (!Q.callInt(TQ, NA, N))
+        return false;
+      if (N < 0) {
+        Q.Error = "literal_value: the token is not an ordinary or UTF-8 "
+                  "string literal";
+        return false;
+      }
+      std::optional<std::string> Text;
+      meta::DirectArg XA[] = {Q.integer(Q.C.IntTy, 6), Q.info(A[0].R)};
+      if (!Q.callText(TT, XA, Text) || !Text)
+        return false;
+      Q.encText(StringRef(*Text).substr(0, N));
+      return true;
+    };
     // __token_bracket_step(token) (native_query.h): +1 for ( [ {, -1 for
     // ) ] }, else 0 (punctuator numbers of MetaTokens.cpp PunctuatorKinds).
     M["__token_bracket_step"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
@@ -2277,21 +1952,6 @@ bool decodeScalar(ASTContext &C, QualType T, const Wire &W, APValue &V) {
     I = llvm::APSInt(llvm::APInt(Width, W.asU() != 0), true);
   V = APValue(I);
   return true;
-}
-
-/// The specialization of the class template std::NAME (inline namespaces
-/// such as std::__cxx11 or std::__1 included) that \p T is, or null.
-const ClassTemplateSpecializationDecl *stdSpecialization(QualType T,
-                                                         StringRef Name) {
-  const auto *S =
-      dyn_cast_or_null<ClassTemplateSpecializationDecl>(T->getAsCXXRecordDecl());
-  if (!S)
-    return nullptr;
-  const ClassTemplateDecl *TD = S->getSpecializedTemplate();
-  if (!TD->getIdentifier() || TD->getName() != Name ||
-      !TD->getDeclContext()->isStdNamespace())
-    return nullptr;
-  return S;
 }
 
 /// Whether \p T is the class std::meta::NAME.
@@ -2605,46 +2265,22 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
       return Answer(Enc);
     if (!LV.Error.empty())
       return Fail(LV.Error);
-    // Its wire<T>::to, the user's or the library's (4.4), on the value.
-    NamespaceDecl *Meta = S.TokenInjection().literalMetaNamespace();
-    EnterExpressionEvaluationContext Immediate(
-        S, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
-    Sema::SFINAETrap Trap(S);
-    // The object itself when r designates a variable (a value of a class
-    // may point into itself, as a short std::string does), else the value.
-    Expr *Value = nullptr;
-    const ReflectionValue &RV = R.getReflection();
-    if (RV.isDeclaration())
-      if (const auto *VD = dyn_cast<VarDecl>(RV.castAsDeclaration()))
-        Value = DeclRefExpr::Create(
-            C, NestedNameSpecifierLoc(), SourceLocation(),
-            const_cast<VarDecl *>(VD), /*RefersToEnclosingVariableOrCapture=*/
-            false, DQ.Loc, VD->getType().getNonReferenceType(), VK_LValue);
-    if (!Value)
-      Value = constantOf(C, T.getNonReferenceType(), V, DQ.Loc);
-    Expr *Call = Meta ? buildMetaCall(S, Meta, "__native_answer_wire",
-                                      MutableArrayRef<Expr *>(Value), DQ.Loc)
-                      : nullptr;
-    if (!Call || Trap.hasErrorOccurred())
-      return Fail("the value cannot be sent to native code");
-    evaluateAnswer(Call, Shown, Out);
-    return true;
+    return Fail("'" + TA.L[1].S + "' is not a structural type");
   }
 
-  // reflect_constant and reflect_constant_array send the value as
-  // wire<T>::to serialized it, in a string.
-  Wire Value;
-  if (Name == "reflect_constant" || Name == "reflect_constant_array") {
-    const char *VP = VA.L.back().S.data();
-    if (VA.L[0].S != "s" ||
-        !parseWire(VP, VP + VA.L.back().S.size(), Value))
-      return false;
-  }
+  // reflect_constant and reflect_constant_array: { "v", value }, the value
+  // encoded by its category (native_query.h __category_to).
+  const Wire &Value = VA.L.back();
+  if ((Name == "reflect_constant" || Name == "reflect_constant_array") &&
+      VA.L[0].S != "v")
+    return false;
 
   if (Name == "reflect_constant") {
     APValue V, R;
     if (!LV.decode(T, Value, V))
-      return LV.Error.empty() ? false : Fail(LV.Error);
+      return LV.Error.empty() ? Fail("'" + TA.L[1].S +
+                                     "' is not a structural type")
+                              : Fail(LV.Error);
     if (!Reflect(T, V, R))
       return Fail(DQ.Error);
     DQ.Proxy.commitEffects();
@@ -2653,17 +2289,18 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
   }
 
   if (Name == "reflect_constant_array") {
-    // T is std::vector<E> (native_query.h); the elements as constants.
-    const auto *Vec = stdSpecialization(T.getCanonicalType(), "vector");
+    // T is the element type; the elements as constants.
+    QualType E = T;
     const Wire &W = Value;
-    if (!Vec || W.Kind != 'l')
+    if (W.Kind != 'l')
       return false;
-    QualType E = Vec->getTemplateArgs()[0].getAsType();
     std::vector<APValue> Infos;
     for (const Wire &X : W.L) {
       APValue V, R;
       if (!LV.decode(E, X, V))
-        return LV.Error.empty() ? false : Fail(LV.Error);
+        return LV.Error.empty() ? Fail("'" + TA.L[1].S +
+                                       "' is not a structural type")
+                                : Fail(LV.Error);
       if (!Reflect(E, V, R))
         return Fail(DQ.Error);
       Infos.push_back(R);
@@ -2685,27 +2322,9 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
     if (VA.L[0].S != "k" || !reflectionFor(VA.L[1].asU(), Tok))
       return Stale();
     QualType CT = T.getCanonicalType().getUnqualifiedType();
-    if (const auto *Str = stdSpecialization(CT, "basic_string")) {
-      if (!C.hasSameType(Str->getTemplateArgs()[0].getAsType(), C.CharTy))
-        return false;
-      int64_t N = 0;
-      meta::DirectArg NA[] = {DQ.integer(C.IntTy, 7), DQ.info(Tok)};
-      if (!DQ.callInt(Builtin::BI__builtin_ti_token_query, NA, N))
-        return Fail(DQ.Error);
-      if (N < 0)
-        return Fail("literal_value: the token is not an ordinary or UTF-8 "
-                    "string literal");
-      std::optional<std::string> Text;
-      meta::DirectArg XA[] = {DQ.integer(C.IntTy, 6), DQ.info(Tok)};
-      if (!DQ.callText(Builtin::BI__builtin_ti_token_text, XA, Text))
-        return Fail(DQ.Error);
-      std::string Enc = "s";
-      put8(Enc, N);
-      Enc += Text->substr(0, N);
-      return Answer(Enc);
-    }
     if (!CT->isArithmeticType())
-      return false;
+      return Fail("the type is not integral, floating, bool or a "
+                  "character type");
     // The literal's value as a reflection (token_seq 13), its type, then
     // the value converted to T.
     APValue Val, Ty, UV, TV;
@@ -2746,18 +2365,12 @@ int SemaNative::answerQuery(StringRef In, std::string &Out) {
   }
   StringRef Name = Q.L[0].S;
   // extract<T>, reflect_constant(v), reflect_constant_array, literal_value:
-  // values of the program's types, read and written by wire<T> (GAP: the
-  // direct encoding of those values; recon/spec/behavior.md 4.4).
+  // values of structural types, read and built by the compiler (4.4).
   if (Name == "extract" || Name == "reflect_constant" ||
       Name == "reflect_constant_array" || Name == "__token_literal_value") {
-    if (answerLibraryValue(In, Out))
-      return 0;
-    if (Name == "extract") {
+    if (!answerLibraryValue(In, Out))
       Out = failure("std::meta::native: malformed query");
-      return 0;
-    }
-    // A T whose wire<T>::from is run (4.4).
-    return answerByEvaluation(In, Out);
+    return 0;
   }
 
   // The arguments.

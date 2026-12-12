@@ -262,10 +262,6 @@ public:
   /// as the native code spells its own types, 4.2); null if there is none.
   virtual QualType nativeTypeNamed(StringRef Name) = 0;
 
-  /// std::meta::native (4.4): the encoded answer to the query being
-  /// answered (std::meta::__native_answer).
-  virtual void nativeAnswer(StringRef Bytes) = 0;
-
   /// A handle for the reflection \p Reflection: of the native call whose
   /// query is being answered, or (\p ForNextCall) of the next native call,
   /// whose arguments are being sent. 0 for the null reflection.

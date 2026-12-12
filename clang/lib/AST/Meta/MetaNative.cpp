@@ -319,22 +319,14 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                                   C.CharTy);
     return true;
   }
-  if (Op == 7 || Op == 8 || Op == 9) {
-    // std::meta::native (4.4). 7 (p, n): the encoded answer p[0, n) to the
-    // query being answered. 8 (r) / 9 (r): a handle for the reflection r, of
-    // the native call being answered / of the next native call; 8 bytes.
+  if (Op == 9) {
+    // std::meta::native (4.4). 9 (r): a handle for the reflection r in the
+    // next native call (its arguments); 8 bytes.
     TokenInjectionSema *TIS = Ctx.getEffectsHost();
     if (!TIS) {
       if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
         return Ctx.failUnsupported();
       return false;
-    }
-    if (Op == 7) {
-      // (a, n): the encoded answer in raw memory, read in place.
-      TIS->nativeAnswer(rawBytes(Args[1].getInt().getZExtValue(),
-                                 Args[2].getInt().getZExtValue()));
-      Result = Ctx.makeStaticString("", Ctx.getASTContext().CharTy);
-      return true;
     }
     const APValue &R = Args[1].getValue();
     if (!R.isReflection()) {
@@ -342,7 +334,7 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
           << Ctx.getBuiltinName() << "not a reflection";
       return false;
     }
-    uint64_t H = TIS->nativeHandle(R, Op == 9);
+    uint64_t H = TIS->nativeHandle(R, /*ForNextCall=*/true);
     std::string B;
     for (int I = 0; I < 8; ++I)
       B.push_back(static_cast<char>((H >> (8 * I)) & 0xff));
