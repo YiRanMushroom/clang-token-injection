@@ -854,6 +854,20 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
   return nullptr;
 }
 
+/// Spec 12.4: a friend declaration of a class template that names a class
+/// not depending on the template's parameters declares one entity.
+static bool isOneFriendClass(const DeclContext *DC, const Decl *Entity) {
+  const auto *Cls = dyn_cast<CXXRecordDecl>(DC);
+  if (!Cls || !isa<TagDecl>(Entity))
+    return false;
+  for (const Decl *M : Cls->decls())
+    if (const auto *FrD = dyn_cast<FriendDecl>(M))
+      if (const TypeSourceInfo *TSI = FrD->getFriendType())
+        if (TSI->getType()->getAsTagDecl() == Entity)
+          return !TSI->getType()->isDependentType();
+  return false;
+}
+
 void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
                                                 Decl *Entity,
                                                 bool RecordTokens,
@@ -872,6 +886,13 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   // run once, on the concept (spec 7.5).
   bool PerSpecialization = D.PerSpecialization;
   if (isa<ConceptDecl>(Entity) && !D.Context->isDependentContext())
+    PerSpecialization = false;
+  // One entity, not one per specialization: its decorators run once, here,
+  // unless they depend on the template's parameters themselves.
+  if (PerSpecialization && D.Site != DecoratorSite::AfterTemplateHead &&
+      isOneFriendClass(D.Context, Entity) &&
+      llvm::none_of(D.Decorators,
+                    [](Expr *E) { return E->isInstantiationDependent(); }))
     PerSpecialization = false;
   // The attribute goes on the declaration itself (the pattern of a
   // template); Sema runs the decorators on the entity it declares.
