@@ -166,6 +166,23 @@ Retry:
                       &GNUAttrs);
     goto Retry;
   }
+  // A static block (spec 16d): the declaration of its variable.
+  switch (TokenInjection->tryEnterStaticBlock(
+      TokenInjectionParser::StaticBlockSite::Block)) {
+  case TokenInjectionParser::StaticBlock::None:
+    break;
+  case TokenInjectionParser::StaticBlock::Dropped:
+    return StmtError();
+  case TokenInjectionParser::StaticBlock::Entered: {
+    StmtResult R = ParseStatementOrDeclarationAfterAttributes(
+        Stmts, StmtCtx, TrailingElseLoc, CXX11Attrs, GNUAttrs,
+        PrecedingLabels);
+    if (auto *DS = dyn_cast_or_null<DeclStmt>(R.get());
+        DS && DS->isSingleDecl())
+      TokenInjection->finishStaticBlock(DS->getSingleDecl());
+    return R;
+  }
+  }
   tok::TokenKind Kind  = Tok.getKind();
   SourceLocation AtLoc;
   switch (Kind) {

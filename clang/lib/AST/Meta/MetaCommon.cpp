@@ -500,8 +500,12 @@ bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
   if (D->isLocalExternDecl())
     return false;
 
-  // A variable the compiler made (the statements of std::meta::at_runtime).
+  // A variable the compiler made (the statements of std::meta::at_runtime,
+  // a static block), or the static member function of a static block.
   if (isa<VarDecl>(D) && D->isImplicit())
+    return false;
+  if (auto *MD = dyn_cast<CXXMethodDecl>(D); MD && MD->isImplicit() &&
+                                             MD->isStatic())
     return false;
 
   if (isa<NamespaceAliasDecl>(D))

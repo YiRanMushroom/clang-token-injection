@@ -2279,7 +2279,45 @@ bool TemplateInstantiator::TransformInjectedTokens(
           }
         });
   };
-  if (S->getForm() == InjectedTokensForm::OperatorMark) {
+  if (S->getForm() == InjectedTokensForm::Declaration) {
+    // The declaration, then the decorators on what it declares; a
+    // replacement parsed into Parsed stands for it, and for its names in
+    // what follows.
+    SemaTokenInjection::InstantiationScope Scope(
+        SemaRef.TokenInjection(), mapInjectionSite(S), Parsed);
+    auto *DS = cast<DeclStmt>(S->getGenerator());
+    StmtResult G = TransformStmt(DS);
+    if (!G.isUsable())
+      return true;
+    bool Replaced = false;
+    for (Decl *D : DS->decls()) {
+      auto *Found = SemaRef.CurrentInstantiationScope->findInstantiationOf(D);
+      Decl *Inst = dyn_cast_if_present<Decl *>(*Found);
+      if (!Inst)
+        continue;
+      Decl *New = SemaRef.TokenInjection().decorators().runOnLocalDeclaration(
+          D, Inst, TemplateArgs);
+      if (New == Inst)
+        continue;
+      Replaced = true;
+      if (!New)
+        continue;
+      *Found = New;
+      // The enumerators of an unscoped enumeration are names of the block.
+      auto *OldEnum = dyn_cast<EnumDecl>(D);
+      auto *NewEnum = dyn_cast<EnumDecl>(New);
+      if (OldEnum && NewEnum && !OldEnum->isScoped())
+        for (EnumConstantDecl *EC : OldEnum->enumerators())
+          for (EnumConstantDecl *NewEC : NewEnum->enumerators())
+            if (NewEC->getDeclName() == EC->getDeclName())
+              if (auto *F =
+                      SemaRef.CurrentInstantiationScope
+                          ->getInstantiationOfIfExists(EC))
+                *F = NewEC;
+    }
+    if (!Replaced)
+      Out.push_back(G.get());
+  } else if (S->getForm() == InjectedTokensForm::OperatorMark) {
     // An operator mark (T2-OPER-TMPL, GCC "option 3"): if this
     // instantiation selects an operator macro for an operator of the next
     // statement, that statement and the rest of the block are parsed from

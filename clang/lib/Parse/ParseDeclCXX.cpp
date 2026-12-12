@@ -2905,6 +2905,24 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
     ParsedTemplateInfo &TemplateInfo, ParsingDeclRAIIObject *TemplateDiags) {
   assert(getLangOpts().CPlusPlus &&
          "ParseCXXClassMemberDeclaration should only be called in C++ mode");
+  // A static block (spec 16d): the declarations of its function and its
+  // variable.
+  TokenInjectionParser::StaticBlock Static =
+      TemplateInfo.Kind == ParsedTemplateKind::NonTemplate
+          ? TokenInjection->tryEnterStaticBlock(
+                TokenInjectionParser::StaticBlockSite::Member)
+          : TokenInjectionParser::StaticBlock::None;
+  if (Static == TokenInjectionParser::StaticBlock::Dropped)
+    return nullptr;
+  if (Static == TokenInjectionParser::StaticBlock::Entered) {
+    ParseCXXClassMemberDeclaration(AS, AccessAttrs, TemplateInfo,
+                                   TemplateDiags);
+    DeclGroupPtrTy G = ParseCXXClassMemberDeclaration(
+        AS, AccessAttrs, TemplateInfo, TemplateDiags);
+    if (G && G.get().isSingleDecl())
+      TokenInjection->finishStaticBlock(G.get().getSingleDecl());
+    return G;
+  }
   // Decorators '@d member-declaration' (T4-DEC); attributes may come before
   // or after them.
   ParsedAttributes DecoratorAttrs(AttrFactory);

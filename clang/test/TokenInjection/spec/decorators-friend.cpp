@@ -44,3 +44,26 @@ H2<long> h2l;
 static_assert(annotations_of(^^FC).size() == 2);
 template <class T> struct H3 { @fc_tag<T> friend struct FD; };
 static_assert(annotations_of(^^FD).size() == 0);   // no specialization yet
+
+// 12.4: a friend function that does not depend on the template's
+// parameters is one function: its decorators run once, where the template
+// is defined, on that function.
+consteval decorator_result fonce(info c) { return define_outside(^^{ int \(id("ran_", identifier_of(c))) = 1; }); }
+consteval decorator_result ftag(info c) { annotate(c, reflect_constant(1)); return keep(); }
+consteval decorator_result frg(info c) { return replace(^^{ friend constexpr int \(id(identifier_of(c)))() { return 9; } }); }
+int g3();
+template <class T> struct Q3 { @fonce @ftag friend int g3(); };
+int a3 = ran_g3;
+static_assert(annotations_of(^^g3).size() == 1);
+Q3<int> q3a; Q3<char> q3b;
+static_assert(annotations_of(^^g3).size() == 1);
+template <class T> struct Q5 { @ftag friend int g5(); };
+Q5<int> q5a; Q5<char> q5b;
+int g5();
+static_assert(annotations_of(^^g5).size() == 1);
+template <class T> struct Q2 { @frg friend constexpr int g2(); };
+Q2<int> q2;
+constexpr int g2();
+static_assert(g2() == 9);
+int g6();
+template <class T> struct Q6 { @frg friend int g6(); };   // expected-error {{declared before}}
