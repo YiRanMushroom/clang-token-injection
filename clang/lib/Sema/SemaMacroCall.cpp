@@ -584,14 +584,22 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     KnownReceiver.Object = substituteKnown(Receiver->Object);
     Receiver = &KnownReceiver;
   }
+  // 3.7: template arguments written after the name (name<T>!) that depend
+  // on a template parameter and are not known yet: the macro cannot be
+  // chosen and run now, the call waits (once its name is found and its
+  // arguments are parsed, as a call whose arguments depend on one).
   TemplateArgumentListInfo KnownTemplateArgs;
+  bool UnknownTemplateArgs = false;
   if (TemplateArgs &&
       llvm::any_of(TemplateArgs->arguments(),
                    [](const TemplateArgumentLoc &A) {
                      return A.getArgument().isInstantiationDependent();
-                   }) &&
-      substituteKnown(*TemplateArgs, KnownTemplateArgs))
-    TemplateArgs = &KnownTemplateArgs;
+                   })) {
+    if (substituteKnown(*TemplateArgs, KnownTemplateArgs))
+      TemplateArgs = &KnownTemplateArgs;
+    else
+      UnknownTemplateArgs = true;
+  }
   if (Receiver && !Receiver->Object)
     return MacroExpansion::dependent(/*IsExpression=*/true);
   // 3.7: a necessarily dependent call (P::name! with a dependent P that is
@@ -639,6 +647,8 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   SmallVector<Expr *, 4> ArgExprs;
   if (!ParseArguments(ArgExprs))
     return {};
+  if (UnknownTemplateArgs)
+    return MacroExpansion::dependent(/*IsExpression=*/true);
   // Pack arguments (T2-OPER-TMPL-PACK): in template code parsed at an
   // instantiation, the macro receives one element token per substituted
   // argument, pack or not, instead of the tokens as written; elsewhere the

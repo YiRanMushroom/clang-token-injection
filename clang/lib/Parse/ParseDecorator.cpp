@@ -439,9 +439,10 @@ bool TokenInjectionParser::waitRestOfClass(AccessSpecifier AS) {
       P.Actions.TokenInjection().isParsingTemplateCode())
     return false;
   /// The member-declaration from the current token on, looked at ahead:
-  /// whether it contains a macro call ('name !', not in a macro declaration
-  /// 'consteval name !') or a '(consteval {' block, outside of token
-  /// sequence literals.
+  /// whether it contains a macro call ('name !', or 'name<args> !' and
+  /// '[:M:] !' before a bracket, as in a function body; not in a macro
+  /// declaration 'consteval name !' or 'consteval name<args> !') or a
+  /// '(consteval {' block, outside of token sequence literals.
   struct LookAheadCursor {
     Parser &P;
     unsigned N = 0;
@@ -449,6 +450,9 @@ bool TokenInjectionParser::waitRestOfClass(AccessSpecifier AS) {
     unsigned Taken = 0;
     unsigned InLiteral = 0;
     bool Found = false;
+    /// 'consteval name <' was taken: the '>' that closes it is the name of
+    /// a macro declaration.
+    bool DeclaresMacroTemplate = false;
     const Token &tok() const { return P.GetLookAheadToken(N); }
     const Token &next() const { return P.GetLookAheadToken(N + 1); }
     void take() {
@@ -477,6 +481,16 @@ bool TokenInjectionParser::waitRestOfClass(AccessSpecifier AS) {
         Found = true;
       } else if (T.is(tok::identifier) && next().is(tok::exclaim) &&
                  !(Taken && Last[0].is(tok::kw_consteval))) {
+        Found = true;
+      } else if (T.is(tok::identifier) && next().is(tok::less) && Taken &&
+                 Last[0].is(tok::kw_consteval)) {
+        DeclaresMacroTemplate = true;
+      } else if (T.isOneOf(tok::greater, tok::greatergreater, tok::r_splice,
+                           tok::annot_splice) &&
+                 next().is(tok::exclaim) &&
+                 P.GetLookAheadToken(N + 2).isOneOf(
+                     tok::l_paren, tok::l_square, tok::l_brace) &&
+                 !DeclaresMacroTemplate) {
         Found = true;
       }
       Last[1] = Last[0];
