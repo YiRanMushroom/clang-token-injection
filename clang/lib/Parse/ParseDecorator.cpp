@@ -855,17 +855,41 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
 }
 
 /// Spec 12.4: a friend declaration of a class template that names a class
-/// not depending on the template's parameters declares one entity.
-static bool isOneFriendClass(const DeclContext *DC, const Decl *Entity) {
+/// or function not depending on the template's parameters declares one
+/// entity.
+static bool isOneFriend(const DeclContext *DC, const Decl *Entity) {
   const auto *Cls = dyn_cast<CXXRecordDecl>(DC);
-  if (!Cls || !isa<TagDecl>(Entity))
+  if (!Cls)
     return false;
-  for (const Decl *M : Cls->decls())
-    if (const auto *FrD = dyn_cast<FriendDecl>(M))
-      if (const TypeSourceInfo *TSI = FrD->getFriendType())
-        if (TSI->getType()->getAsTagDecl() == Entity)
-          return !TSI->getType()->isDependentType();
+  // A friend function (its friend declaration is made after it).
+  if (const auto *FD = dyn_cast<FunctionDecl>(Entity))
+    return FD->getFriendObjectKind() != Decl::FOK_None &&
+           FD->getLexicalDeclContext() == Cls &&
+           !FD->getType()->isDependentType() &&
+           !(FD->getQualifier() && FD->getQualifier().isDependent());
+  for (const Decl *M : Cls->decls()) {
+    const auto *FrD = dyn_cast<FriendDecl>(M);
+    if (!FrD)
+      continue;
+    if (const TypeSourceInfo *TSI = FrD->getFriendType())
+      if (TSI->getType()->getAsTagDecl() == Entity)
+        return !TSI->getType()->isDependentType();
+  }
   return false;
+}
+
+/// The declaration of the friend function \p FD of a class template (its
+/// pattern, an entity of its own in Clang) in its namespace, if one comes
+/// before it: the entity it names.
+static FunctionDecl *declarationBefore(ASTContext &C, FunctionDecl *FD) {
+  DeclContext *DC = FD->getDeclContext()->getRedeclContext();
+  for (NamedDecl *ND : DC->lookup(FD->getDeclName()))
+    if (auto *Prev = dyn_cast<FunctionDecl>(ND);
+        Prev && Prev != FD && !Prev->getDescribedFunctionTemplate() &&
+        !Prev->getLexicalDeclContext()->isDependentContext() &&
+        C.hasSameType(Prev->getType(), FD->getType()))
+      return Prev;
+  return nullptr;
 }
 
 void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
@@ -889,11 +913,28 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
     PerSpecialization = false;
   // One entity, not one per specialization: its decorators run once, here,
   // unless they depend on the template's parameters themselves.
+  FunctionDecl *OnceFriend = nullptr;
+  Decl *DeclaredBefore = nullptr;
   if (PerSpecialization && D.Site != DecoratorSite::AfterTemplateHead &&
-      isOneFriendClass(D.Context, Entity) &&
+      isOneFriend(D.Context, Entity) &&
       llvm::none_of(D.Decorators,
-                    [](Expr *E) { return E->isInstantiationDependent(); }))
+                    [](Expr *E) { return E->isInstantiationDependent(); })) {
     PerSpecialization = false;
+    // A function declared before: the decorators act on that declaration.
+    // Otherwise on this one; what they annotate it with goes to the function
+    // once, with the first specialization that declares it
+    // (SemaDecorator::takeFriendAnnotation).
+    if (auto *FD = dyn_cast<FunctionDecl>(Entity)) {
+      if (FunctionDecl *Prev = declarationBefore(P.Actions.Context, FD))
+        Entity = DeclaredBefore = Prev;
+      else
+        OnceFriend = FD;
+    }
+  }
+  llvm::scope_exit OnceAnnotations([&] {
+    if (OnceFriend)
+      SD.noteFriendAnnotations(OnceFriend);
+  });
   // The attribute goes on the declaration itself (the pattern of a
   // template); Sema runs the decorators on the entity it declares.
   Decl *Owner = Entity;
@@ -919,9 +960,10 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   }
   SemaDecorator::RunContext Ctx;
   Ctx.InitializerPending = InitializerPending;
-  if (isa<TagDecl>(Entity) &&
-      P.PP.getSourceManager().isBeforeInTranslationUnit(Entity->getLocation(),
-                                                        D.AtLoc))
+  if (DeclaredBefore ||
+      (isa<TagDecl>(Entity) &&
+       P.PP.getSourceManager().isBeforeInTranslationUnit(
+           Entity->getLocation(), D.AtLoc)))
     Ctx.DeclaredBefore = Entity;
   SD.run(Owner, Ctx, D.Replacing.get(), D.PreOps);
 }

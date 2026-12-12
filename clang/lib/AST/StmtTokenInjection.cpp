@@ -67,6 +67,8 @@ StringRef InjectedTokensStmt::getFormName(InjectedTokensForm F) {
     return "expression";
   case InjectedTokensForm::OperatorMark:
     return "operator-mark";
+  case InjectedTokensForm::Declaration:
+    return "declaration";
   }
 
   llvm_unreachable("unknown injected tokens form");

@@ -185,3 +185,21 @@ consteval decorator_result rfr(info c) { return replace(^^{ friend struct \(id(i
 struct HF5 { @rfr friend struct FX5; };
 struct FX5 { int q = 1; };
 static_assert(FX5{}.q == 1);
+
+// 12.4: the block-scope declarations of a function template are decorated
+// on each specialization, where they are instantiated, and replaced in
+// their place there.
+consteval decorator_result rvl(info c) { return replace(^^{ int \(id(identifier_of(c))) = 7; }); }
+consteval decorator_result ral(info c) { return replace(^^{ using \(id(identifier_of(c))) = long; }); }
+consteval decorator_result rel(info c) { return replace(^^{ enum \(id(identifier_of(c))) { e = 5 }; }); }
+constexpr int lv0() { @rvl int m = 1; return m; }
+constexpr int la0() { @ral using A = int; return sizeof(A); }
+constexpr int le0() { @rel enum E { e }; return e; }
+static_assert(lv0() == 7 && la0() == sizeof(long) && le0() == 5);
+template <class T> constexpr int lv() { @rvl int m = 1; return m + sizeof(T); }
+template <class T> constexpr int la() { int k = 2; @ral using A = T; return sizeof(A) + k; }
+template <class T> constexpr int le() { @rel enum E { e }; return e; }
+static_assert(lv<char>() == 8 && la<char>() == sizeof(long) + 2 && le<int>() == 5);
+consteval decorator_result boom(info) { throw exception(u8"boom ran", ^^int); }
+template <class T> int lb() { @boom int m = 1; return m; }   // expected-error {{boom ran}}
+int lbx = lb<int>();

@@ -225,6 +225,20 @@ bool SemaTokenInjection::injectIntoInstantiatedClass(const CXXRecordDecl *RD,
   return false;
 }
 
+bool SemaTokenInjection::injectIntoInstantiatedBlock(
+    const TokenSequence *Seq, SourceRange Site,
+    SmallVectorImpl<Decl *> &Declared) {
+  InstantiationScope *IS = InnermostInstantiation;
+  if (!IS || !IS->Stmts)
+    return false;
+  size_t Before = IS->Stmts->size();
+  IS->inject(/*Target=*/nullptr, Seq, Site);
+  for (Stmt *St : llvm::drop_begin(*IS->Stmts, Before))
+    if (auto *DS = dyn_cast<DeclStmt>(St))
+      Declared.append(DS->decl_begin(), DS->decl_end());
+  return true;
+}
+
 const InjectionSite *
 SemaTokenInjection::getInstantiationSite(const DeclContext *DC) {
   for (InstantiationScope *IS = InnermostInstantiation; IS; IS = IS->Prev)
