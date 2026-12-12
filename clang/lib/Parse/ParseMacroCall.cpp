@@ -659,14 +659,15 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
     // The call as written, for its mangling (a spliced macro is not
     // described).
     InjectedTokensCall Call;
-    if (!HasTemplateArgs) {
-      Call.Name = Name;
-      Call.Qualifier = SS.getScopeRep();
-      Call.HasReceiver = !ReceiverOps.empty();
-      Call.IsArrow = Call.HasReceiver && ReceiverOps.front().is(tok::arrow);
-      if (!ArgsParsed)
-        Call.RawArgs = TokenSequence::create(P.Actions.Context, Args);
-    }
+    Call.Name = Name;
+    Call.Qualifier = SS.getScopeRep();
+    Call.HasReceiver = !ReceiverOps.empty();
+    Call.IsArrow = Call.HasReceiver && ReceiverOps.front().is(tok::arrow);
+    if (HasTemplateArgs)
+      Call.TemplateArgs =
+          ASTTemplateArgumentListInfo::Create(P.Actions.Context, TemplateArgs);
+    if (!ArgsParsed)
+      Call.RawArgs = TokenSequence::create(P.Actions.Context, Args);
     return P.Actions.TokenInjection().BuildInjectedTokensExpr(
         At, TokenSequence::create(P.Actions.Context, Toks),
         SourceRange(Start, P.Tok.getLocation()), Operands, Call);
