@@ -43,6 +43,36 @@ consteval bool primitives() {
 }
 static_assert(primitives());
 
+// Classes and arrays of raw-storable types, in the program's layout.
+struct P { char c; double d; };
+struct Q : P { std::meta::info r; E e[2]; raw::address a; };
+struct Ref { int &r; };
+struct Ptr { int *p; };
+struct Bits { int b : 3; };
+union U { int i; };
+struct NotTrivial { NotTrivial(const NotTrivial &); };
+static_assert(raw::storable<P> && raw::storable<Q> && raw::storable<int[3]>);
+static_assert(!raw::storable<Ref> && !raw::storable<Ptr> && !raw::storable<Bits> &&
+              !raw::storable<U> && !raw::storable<NotTrivial> && !raw::storable<int *>);
+consteval bool objects() {
+  raw::address p = raw::alloc(2 * sizeof(Q));
+  Q q;
+  q.c = 'x'; q.d = 2.5; q.r = ^^Q; q.e[0] = E::a; q.e[1] = E{7}; q.a = 42;
+  raw::store<Q>(p + sizeof(Q), q);
+  // Members are at their offsets.
+  bool ok = raw::load<char>(p + sizeof(Q) + offsetof(P, c)) == 'x' &&
+            raw::load<double>(p + sizeof(Q) + offsetof(P, d)) == 2.5 &&
+            raw::load<std::meta::info>(p + sizeof(Q) + std::meta::offset_of(^^Q::r).bytes) == (^^Q);
+  Q l = raw::load<Q>(p + sizeof(Q));
+  ok = ok && l.c == 'x' && l.d == 2.5 && l.r == (^^Q) && l.e[1] == E{7} && l.a == 42;
+  int arr[3] = {1, 2, 3};
+  raw::store<int[3]>(p, arr);
+  ok = ok && raw::load<int>(p + 2 * sizeof(int)) == 3;
+  raw::free(p);
+  return ok;
+}
+static_assert(objects());
+
 struct C { int a, b; static int s; };
 consteval std::size_t members() {
   raw::address p = raw::alloc(2 * sizeof(std::meta::info));

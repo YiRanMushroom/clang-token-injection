@@ -15,7 +15,9 @@
 #include "InterpState.h"
 #include "MemberPointer.h"
 #include "Pointer.h"
+#include "RawMemory.h"
 #include "Record.h"
+#include "Reflect.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/RecordLayout.h"
 #include "clang/Basic/TargetInfo.h"
@@ -635,4 +637,101 @@ bool clang::interp::DoMemcpy(InterpState &S, CodePtr OpPC,
   assert(ValueIndex == Values.size());
 
   return true;
+}
+
+static Bits objectBits(const Context &Ctx, const Pointer &P) {
+  const ASTContext &ASTCtx = Ctx.getASTContext();
+  return Bits(ASTCtx.getTypeSize(P.getFieldDesc()->getDataType(ASTCtx)));
+}
+
+bool clang::interp::writeObjectToRaw(InterpState &S, const Pointer &Src,
+                                     std::byte *Dst) {
+  RawMemory &Raw = S.getRawMemory();
+  return enumeratePointerFields(
+      Src, S.getContext(), objectBits(S.getContext(), Src),
+      [&](PtrView P, PrimType T, Bits BitOffset, Bits, bool) -> Result {
+        if (const FieldDecl *FD = P.getField(); FD && FD->isBitField())
+          return Result::Failure;
+        if (!P.isInitialized())
+          return Result::Skip;
+        std::byte *At = Dst + BitOffset.getQuantity() / 8;
+        switch (T) {
+        case PT_Reflect: {
+          uint64_t H = Raw.handle(P.deref<Reflect>().getValue());
+          std::memcpy(At, &H, sizeof(H));
+          return Result::Success;
+        }
+        case PT_Float:
+          P.deref<Floating>().bitcastToMemory(At);
+          return Result::Success;
+        case PT_Ptr:
+        case PT_MemberPtr:
+        case PT_FixedPoint:
+          return Result::Failure;
+        default:
+          break;
+        }
+        BITCAST_TYPE_SWITCH(T, {
+          auto V = P.deref<T>();
+          if (!V.isNumber())
+            return Result::Failure;
+          V.bitcastToMemory(At);
+        });
+        return Result::Success;
+      },
+      /*Initialize=*/false);
+}
+
+bool clang::interp::readObjectFromRaw(InterpState &S, const std::byte *Src,
+                                      const Pointer &Dst) {
+  if (!Dst.isRoot() && Dst.inUnion())
+    Dst.activate();
+  RawMemory &Raw = S.getRawMemory();
+  const ASTContext &ASTCtx = S.getASTContext();
+  return enumeratePointerFields(
+      Dst, S.getContext(), objectBits(S.getContext(), Dst),
+      [&](PtrView P, PrimType T, Bits BitOffset, Bits FullBitWidth,
+          bool) -> Result {
+        if (const FieldDecl *FD = P.getField(); FD && FD->isBitField())
+          return Result::Failure;
+        const std::byte *At = Src + BitOffset.getQuantity() / 8;
+        switch (T) {
+        case PT_Reflect: {
+          uint64_t H;
+          std::memcpy(&H, At, sizeof(H));
+          P.deref<Reflect>() = Reflect(Raw.reflection(H));
+          break;
+        }
+        case PT_Float: {
+          const auto &Semantics = ASTCtx.getFloatTypeSemantics(P.getType());
+          Floating R = S.allocFloat(Semantics);
+          Floating::bitcastFromMemory(At, Semantics, &R);
+          P.deref<Floating>() = R;
+          break;
+        }
+        case PT_IntAPS:
+          P.deref<IntegralAP<true>>() =
+              S.allocAP<IntegralAP<true>>(FullBitWidth.getQuantity());
+          IntegralAP<true>::bitcastFromMemory(At, FullBitWidth.getQuantity(),
+                                              &P.deref<IntegralAP<true>>());
+          break;
+        case PT_IntAP:
+          P.deref<IntegralAP<false>>() =
+              S.allocAP<IntegralAP<false>>(FullBitWidth.getQuantity());
+          IntegralAP<false>::bitcastFromMemory(At, FullBitWidth.getQuantity(),
+                                               &P.deref<IntegralAP<false>>());
+          break;
+        case PT_Ptr:
+        case PT_MemberPtr:
+        case PT_FixedPoint:
+          return Result::Failure;
+        default:
+          BITCAST_TYPE_SWITCH_FIXED_SIZE(
+              T, { P.deref<T>() = T::bitcastFromMemory(At, T::bitWidth()); });
+          break;
+        }
+        P.initialize();
+        return Result::Success;
+      },
+      /*Initialize=*/true);
 }

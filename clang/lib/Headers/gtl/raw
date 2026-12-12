@@ -32,11 +32,37 @@ namespace gtl::raw {
 
 using address = std::uint64_t;
 
-/// The types load and store accept: sizeof(_Tp) bytes in raw memory.
+namespace __detail {
+consteval bool __storable(std::meta::info __t) {
+  using namespace std::meta;
+  __t = remove_cv(dealias(__t));
+  if (is_integral_type(__t) || is_enum_type(__t) ||
+      is_floating_point_type(__t) || __t == dealias(^^std::meta::info))
+    return true;
+  if (is_array_type(__t))
+    return __storable(remove_all_extents(__t));
+  if (!is_class_type(__t) || is_union_type(__t) ||
+      !is_trivially_copyable_type(__t))
+    return false;
+  auto __ctx = access_context::unchecked();
+  for (info __b : bases_of(__t, __ctx))
+    if (!__storable(type_of(__b)))
+      return false;
+  for (info __m : nonstatic_data_members_of(__t, __ctx))
+    if (is_bit_field(__m) || !__storable(type_of(__m)))
+      return false;
+  return true;
+}
+} // namespace __detail
+
+/// The raw-storable types, which load and store accept: integer, character,
+/// bool, enumeration and floating-point types, std::meta::info, address,
+/// arrays of them, and trivially copyable classes, not unions, whose bases and
+/// non-static data members are all raw-storable (bit-fields excepted). A value
+/// takes sizeof(_Tp) bytes in raw memory, members at their offsets as for the
+/// target; padding is unspecified.
 template <class _Tp>
-concept storable = std::is_integral_v<_Tp> || std::is_enum_v<_Tp> ||
-                   std::is_floating_point_v<_Tp> ||
-                   std::is_same_v<_Tp, std::meta::info>;
+concept storable = __detail::__storable(^^_Tp);
 
 /// New memory of \p __bytes bytes; its contents are unspecified.
 consteval address alloc(std::size_t __bytes) {
@@ -74,7 +100,9 @@ template <std::size_t _Np> struct __bytes {
 } // namespace __detail
 
 /// The value of type _Tp at \p __a.
-template <storable _Tp> consteval _Tp load(address __a) {
+template <storable _Tp>
+  requires(!std::is_array_v<_Tp>)
+consteval _Tp load(address __a) {
   if constexpr (std::is_same_v<_Tp, std::meta::info>) {
     return __builtin_meta_raw_load_info(__a);
   } else if constexpr (std::is_same_v<_Tp, bool>) {
@@ -88,15 +116,32 @@ template <storable _Tp> consteval _Tp load(address __a) {
         __r.__b[__i] = __builtin_meta_raw_load8(__a + __i);
       return std::bit_cast<_Tp>(__r);
     }
+  } else if constexpr (std::is_class_v<_Tp>) {
+    // An object to initialize without running a constructor of _Tp.
+    union __object {
+      _Tp __v;
+      char __none;
+      constexpr __object() : __none() {}
+    } __o;
+    __builtin_meta_raw_load_object(__a, &__o.__v);
+    return __o.__v;
   } else {
     return static_cast<_Tp>(__detail::__load_bits<sizeof(_Tp)>(__a));
   }
 }
 
 /// Stores \p __v at \p __a.
+namespace __detail {
+template <class _Tp>
+using __stored = std::conditional_t<std::is_class_v<_Tp> || std::is_array_v<_Tp>,
+                                    const _Tp &, _Tp>;
+} // namespace __detail
+
 template <storable _Tp>
-consteval void store(address __a, std::type_identity_t<_Tp> __v) {
-  if constexpr (std::is_same_v<_Tp, std::meta::info>) {
+consteval void store(address __a, __detail::__stored<_Tp> __v) {
+  if constexpr (std::is_class_v<_Tp> || std::is_array_v<_Tp>) {
+    __builtin_meta_raw_store_object(__a, &__v);
+  } else if constexpr (std::is_same_v<_Tp, std::meta::info>) {
     __builtin_meta_raw_store_info(__a, __v);
   } else if constexpr (std::is_floating_point_v<_Tp>) {
     if constexpr (sizeof(_Tp) == 4)
