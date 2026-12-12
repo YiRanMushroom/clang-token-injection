@@ -773,6 +773,11 @@ enum ASTRecordTypes {
   /// declared (-ftoken-injection): its importers probe operators for
   /// operator macros (SemaTokenInjection::mayHaveOperatorMacros).
   OPERATOR_MACROS = 85,
+
+  /// The preprocessor contexts and parts that reflections in this file
+  /// refer to, each once: [N, the start of each, then their fields]
+  /// (ASTRecordWriter::writePreprocessorPartRef refers by index).
+  PREPROCESSOR_PARTS = 86,
 };
 
 /// Record types used within a source manager block.

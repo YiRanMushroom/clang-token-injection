@@ -258,37 +258,33 @@ consteval bool __literal_shaped(const std::meta::token_sequence &__v) {
   return __literal_at(__v, __i) && __i == __v.size();
 }
 
-/// Whether __name is declared where the calling consteval block's
-/// injections go, after what it queued so far: an alias of a closure type,
-/// which no other declaration of the name can match, is ill-formed there.
-consteval bool __declared(std::string_view __name) {
-  return !std::meta::is_well_formed(
-      std::meta::tokenize("using ", __name, " = decltype([] {});"));
+/// "::N::M::" for the scope __scope (a namespace or a class, as written:
+/// the scopes without a name are left out), "::" for the global namespace.
+consteval std::string __scope_prefix(std::meta::info __scope) {
+  std::string __prefix = "::";
+  for (; __scope != ^^::; __scope = std::meta::parent_of(__scope))
+    if (std::meta::has_identifier(__scope))
+      __prefix = "::" + std::string(std::meta::identifier_of(__scope)) + __prefix;
+  return __prefix;
 }
 
-/// The identifiers of the preprocessed replacement of the macro __head
-/// (function-like: called with its parameter names, which are left out),
-/// but those after '::', '.' or '->', added to __found.
-consteval void __used_names(std::meta::info __defs, std::string_view __head,
-                            std::vector<std::string> &__found) {
-  std::size_t __lp = __head.find('(');
-  std::string __call(__head.substr(0, __lp));
-  std::vector<std::string> __ps;
-  if (__lp != std::string_view::npos) {
-    __ps = __parameters(__head);
-    if (!__ps.empty() && __ps.back().ends_with("..."))
-      __ps.pop_back(); // no variadic arguments
-    __call += "(";
-    for (std::size_t __i = 0; __i != __ps.size(); ++__i)
-      __call += (__i ? ", " : "") + __ps[__i];
-    __call += ")";
-  }
-  std::meta::token_sequence __v;
+/// Whether __name is declared in the scope whose qualified name is __prefix
+/// (__scope_prefix): qualified name lookup, as gtl::declared! (an overload
+/// set counts).
+consteval bool __declared(const std::string &__prefix, std::string_view __name) {
   try {
-    __v = std::meta::preprocess(__defs, {}, {}, std::meta::tokenize(__call));
+    return std::meta::lookup(^^::, __prefix + std::string(__name)) !=
+           std::meta::info();
   } catch (...) {
-    return;
+    return true;
   }
+}
+
+/// The identifiers of __v, a macro's preprocessed replacement, but the
+/// parameters __ps and those after '::', '.' or '->', added to __found.
+consteval void __used_names(const std::meta::token_sequence &__v,
+                            const std::vector<std::string> &__ps,
+                            std::vector<std::string> &__found) {
   std::string_view __prev;
   for (std::size_t __i = 0; __i != __v.size(); ++__i) {
     std::string_view __t = std::meta::display_string_of(__v[__i]);
@@ -333,11 +329,7 @@ consteval std::string __export_used(const std::vector<std::string> &__names,
   // The using-declarations declare the names where the block stands.
   while (!std::meta::is_namespace(__scope))
     __scope = std::meta::parent_of(__scope);
-  std::string __prefix = "::";
-  for (; __scope != ^^::; __scope = std::meta::parent_of(__scope))
-    if (std::meta::has_identifier(__scope))
-      __prefix = "::" + std::string(std::meta::identifier_of(__scope)) + __prefix;
-  return __prefix + "|" + __q;
+  return __scope_prefix(__scope) + "|" + __q;
 }
 
 } // namespace __macros
@@ -393,6 +385,8 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
     bool plain;
   };
   std::vector<__late_macro> __late;
+  // Where the declarations go, for the lookups of the names taken already.
+  const std::string __here = __macros::__scope_prefix(__scope);
   for (auto [__head, __repl] : std::meta::preprocessor_definitions(__defs)) {
     std::size_t __lp = __head.find('(');
     std::string_view __macro = __head.substr(0, __lp);
@@ -400,8 +394,20 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
       continue;
     std::string __name(__rename(__macro));
     imported_macro __im{std::string(__macro), __name, macro_form::macro};
-    if (__exported)
-      __macros::__used_names(__defs, __head, __used);
+    // Each macro is preprocessed once: an object-like one by its name (its
+    // value, for the literal check and for classify), a function-like one
+    // called with its parameter names when only the names it uses are needed
+    // (classify preprocesses it with its parameters forwarded instead, below).
+    std::vector<std::string> __ps;
+    token_sequence __v;
+    bool __expanded = false;
+    bool __names_done = false; // __used_names has this macro's names
+    if (__lp == std::string_view::npos) {
+      __v = std::meta::preprocess(__defs, {}, {}, tokenize(__macro));
+      __expanded = true;
+    } else {
+      __ps = __macros::__parameters(__head);
+    }
     // Two macros renamed to the same name: the second only as name!. A name
     // declared already (checked before anything is queued: after, each check
     // would parse everything queued again) also gives only name!.
@@ -410,10 +416,31 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
       for (const std::string &__n : __declared_here)
         __taken = __taken || __n == __name;
     __declared_here.push_back(__name);
-    bool __free = !__taken && !__macros::__declared(__name);
+    bool __free = !__taken && !__macros::__declared(__here, __name);
     token_sequence __decl;
+    // A function-like macro's names, from a call with its parameter names.
+    auto __names_of_call = [&] {
+      if (!__exported || __expanded)
+        return;
+      std::vector<std::string> __args = __ps;
+      if (!__args.empty() && __args.back().ends_with("..."))
+        __args.pop_back(); // no variadic arguments
+      std::string __call(__macro);
+      __call += "(";
+      for (std::size_t __i = 0; __i != __args.size(); ++__i)
+        __call += (__i ? ", " : "") + __args[__i];
+      __call += ")";
+      try {
+        __v = std::meta::preprocess(__defs, {}, {}, tokenize(__call));
+        __expanded = true;
+      } catch (...) {
+      }
+    };
     if (!__options.classify) {
       // The default: a literal is a constant; anything else a macro.
+      __names_of_call();
+      if (__exported && __expanded)
+        __macros::__used_names(__v, __ps, __used);
       if (!__free) {
         __late.push_back({__decls.size(), __result.size(), false});
         __decls.push_back({});
@@ -421,8 +448,6 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
         continue;
       }
       if (__lp == std::string_view::npos) {
-        token_sequence __v =
-            std::meta::preprocess(__defs, {}, {}, tokenize(__macro));
         if (__macros::__literal_shaped(__v)) {
           __im.form = macro_form::constant;
           __decl = tokenize(__export, "constexpr decltype(auto) ", __name,
@@ -442,7 +467,7 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
       // Declared already: only name! (below).
     } else if (__lp == std::string_view::npos) {
       // Object-like: a constant or a reference, else a type.
-      __c.value = std::meta::preprocess(__defs, {}, {}, tokenize(__macro));
+      __c.value = __v;
       if (!__c.value.empty()) {
         __c.first = tokenize(__export, "constexpr decltype(auto) ", __name,
                              " = (") +
@@ -457,7 +482,6 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
       }
     } else {
       // Function-like: a function if it evaluates each argument once.
-      std::vector<std::string> __ps = __macros::__parameters(__head);
       bool __variadic = !__ps.empty() && __ps.back().ends_with("...");
       if (!__variadic && __macros::__evaluated_once(__repl, __ps)) {
         // Each argument as it was passed: an lvalue stays one, as in the
@@ -473,12 +497,23 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
         __call += ")";
         token_sequence __b =
             std::meta::preprocess(__defs, {}, {}, tokenize(__call));
+        if (__exported) {
+          // The names the body uses, from this expansion (static_cast and
+          // decltype are keywords, the parameters are left out).
+          __macros::__used_names(__b, __ps, __used);
+          __names_done = true;
+        }
         __c.first =
             tokenize(__export, "constexpr auto ", __name, "(", __params,
                      ") -> typename ::gtl::__macros::__result_of_body<"
                      "decltype((") +
             __b + tokenize("))>::type { return ") + __b + tokenize("; }");
       }
+    }
+    if (__exported && !__names_done) {
+      __names_of_call();
+      if (__expanded)
+        __macros::__used_names(__v, __ps, __used);
     }
     __items.push_back(std::move(__c));
   }

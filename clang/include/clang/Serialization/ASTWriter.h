@@ -49,6 +49,7 @@ namespace clang {
 class ASTContext;
 class ASTReader;
 class Attr;
+class ReflectedPreprocessorPart;
 class CodeGenOptions;
 class CXXRecordDecl;
 class FileEntry;
@@ -636,6 +637,26 @@ private:
   /// The STRUCTURAL_INTERFACE_VALUES record, prepared before the
   /// declarations and types are written.
   RecordData StructuralInterfaceRecord;
+
+  /// The preprocessor contexts and parts reflections refer to, by index into
+  /// the PREPROCESSOR_PARTS record; a part's definitions are written once,
+  /// not at each reference.
+  llvm::DenseMap<const ReflectedPreprocessorPart *, unsigned>
+      PreprocessorPartIDs;
+  /// Their fields, one after another, and where each starts.
+  RecordData PreprocessorPartFields;
+  SmallVector<uint64_t, 0> PreprocessorPartStarts;
+  /// The PREPROCESSOR_PARTS record was emitted: no reference may follow.
+  bool PreprocessorPartsWritten = false;
+  void WritePreprocessorParts();
+
+public:
+  /// The index of \p P in the PREPROCESSOR_PARTS record, its fields added
+  /// the first time.
+  unsigned getPreprocessorPartID(const ASTContext &Ctx,
+                                 const ReflectedPreprocessorPart *P);
+
+private:
   void WriteSpecialDeclRecords(Sema &SemaRef);
   void WriteSpecializationsUpdates(bool IsPartial);
   void WriteDeclUpdatesBlocks(ASTContext &Context,
