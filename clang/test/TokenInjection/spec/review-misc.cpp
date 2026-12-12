@@ -71,7 +71,7 @@ static_assert(preprocess(defs, translation_unit_of(here), evaluation_place_of(he
 // P2: import_macro takes a macro name, not a parameter list.
 consteval { queue_injection(gtl::import_macro(defs, "SQ", "sq")); }
 static_assert(sq!(3) == 9);
-consteval { queue_injection(gtl::import_macro(defs, "SQ(x)", "y")); }   // expected-error {{}} expected-note@*:* {{no such macro}}
+consteval { queue_injection(gtl::import_macro(defs, "SQ(x)", "y")); }   // expected-error {{gtl::import_macro: the macro definitions have no such macro}}
 
 // M7a: a failed static_assert prints a token literal as written.
 static_assert(^^{ 3.5 } == ^^{ 4 });            // expected-error {{static assertion failed due to requirement '^^{ 3.5 } == ^^{ 4 }'}}

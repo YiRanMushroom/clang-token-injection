@@ -21,6 +21,7 @@
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/StmtTokenInjection.h"
+#include "clang/Basic/DiagnosticAST.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Sema/DeclSpec.h"
@@ -440,6 +441,48 @@ uint64_t SemaTokenInjection::getLookupMarkNow() {
   return allocationPoint(C, C.Allocate(1, alignof(Decl))) + 1;
 }
 
+/// The text of a call in the call stack of an escaped std::meta::exception,
+/// \p Call ("f(arg, ...)"), with each argument longer than a few words
+/// (such as the message being built, a std::string object) shown as "...".
+static std::string capCallArguments(StringRef Call) {
+  constexpr size_t MaxArgument = 32;
+  size_t Open = Call.find('(');
+  if (Open == StringRef::npos || !Call.ends_with(")"))
+    return Call.str();
+  std::string Out = Call.take_front(Open + 1).str();
+  StringRef Args = Call.drop_front(Open + 1).drop_back();
+  unsigned Depth = 0;
+  char Quote = 0;
+  size_t Start = 0;
+  auto Flush = [&](size_t End) {
+    StringRef Arg = Args.slice(Start, End).trim();
+    if (Start)
+      Out += ", ";
+    Out += Arg.size() > MaxArgument ? StringRef("...") : Arg;
+  };
+  for (size_t I = 0, N = Args.size(); I != N; ++I) {
+    char C = Args[I];
+    if (Quote) {
+      if (C == '\\')
+        ++I;
+      else if (C == Quote)
+        Quote = 0;
+    } else if (C == '"' || C == '\'') {
+      Quote = C;
+    } else if (C == '(' || C == '[' || C == '{' || C == '<') {
+      ++Depth;
+    } else if ((C == ')' || C == ']' || C == '}' || C == '>') && Depth) {
+      --Depth;
+    } else if (C == ',' && !Depth) {
+      Flush(I);
+      Start = I + 1;
+    }
+  }
+  if (!Args.trim().empty())
+    Flush(Args.size());
+  return Out + ")";
+}
+
 bool SemaTokenInjection::diagnoseEscapedMetaException(
     ArrayRef<PartialDiagnosticAt> Notes, SourceLocation Fallback) {
   const auto *It = llvm::find_if(Notes, [](const PartialDiagnosticAt &N) {
@@ -462,9 +505,21 @@ bool SemaTokenInjection::diagnoseEscapedMetaException(
   SemaRef.Diag(HasFrom ? From : Fallback,
                diag::err_ti_meta_exception_escaped)
       << St->DiagArgumentsStr[1];
-  for (const PartialDiagnosticAt &N : Notes)
-    if (&N != It)
-      SemaRef.Diag(N.first, N.second);
+  // The call stack: each call at its caret only, its long arguments capped
+  // (the message it was building is the error above).
+  for (const PartialDiagnosticAt &N : Notes) {
+    if (&N == It)
+      continue;
+    const DiagnosticStorage *NS = N.second.getStorage();
+    if (N.second.getDiagID() == diag::note_constexpr_call_here && NS &&
+        NS->NumDiagArgs == 1 &&
+        NS->DiagArgumentsKind[0] == DiagnosticsEngine::ak_std_string) {
+      SemaRef.Diag(N.first, diag::note_constexpr_call_here)
+          << capCallArguments(NS->DiagArgumentsStr[0]);
+      continue;
+    }
+    SemaRef.Diag(N.first, N.second);
+  }
   return true;
 }
 
