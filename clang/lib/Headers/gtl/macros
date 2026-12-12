@@ -600,8 +600,8 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
     __decls[__l.decl] =
         __l.plain ? __macros::__plain_macro(__defs, __im.macro, __im.name,
                                             __exported, __qualify)
-                  : gtl::import_macro(__defs, __im.macro, __im.name,
-                                      __exported, __qualify);
+                  : gtl::__import_macro(__defs, __im.macro, __im.name,
+                                        __exported, __qualify);
   }
   for (const token_sequence &__d : __decls)
     std::meta::queue_injection(__d);
