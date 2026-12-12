@@ -302,6 +302,13 @@ static const CXXMethodDecl *findWhat(const CXXRecordDecl *RD,
   return nullptr;
 }
 
+/// Whether \p T is a specialization of std::basic_string.
+static bool isStdString(QualType T) {
+  const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
+  return RD && RD->isInStdNamespace() && RD->getIdentifier() &&
+         RD->getName() == "basic_string";
+}
+
 /// The NUL-terminated narrow string \p P points to.
 static std::optional<std::string> readCString(const Pointer &P) {
   if (P.isStringPointer()) {
@@ -334,13 +341,14 @@ static std::optional<std::string> readCString(const Pointer &P) {
   return std::nullopt;
 }
 
-/// Calls what() on the thrown class object, with the exception set aside and
-/// diagnostics off. Returns its string, or nothing if the type has no what()
-/// or the call does not produce a readable string.
-static std::optional<std::string> callWhat(InterpState &S, CodePtr OpPC) {
+/// Calls what() (the member \p Name) on the thrown class object, with the
+/// exception set aside and diagnostics off. Returns its string, or nothing if
+/// the type has no such member or the call does not produce a readable string.
+static std::optional<std::string> callWhat(InterpState &S, CodePtr OpPC,
+                                           StringRef Name = "what") {
   const auto *RD = QualType(S.ThrownValue->Ty, 0)->getAsCXXRecordDecl();
   const CXXMethodDecl *What =
-      findWhat(RD, &S.getASTContext().Idents.get("what"));
+      findWhat(RD, &S.getASTContext().Idents.get(Name));
   if (!What)
     return std::nullopt;
   const Function *Func = S.getContext().getOrCreateFunction(What);
@@ -470,6 +478,10 @@ bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
     // No description.
   } else if (std::optional<std::string> What = callWhat(S, OpPC)) {
     ValString = std::move(*What);
+  } else if (std::optional<std::string> Text;
+             isStdString(UncaughtType) && (Text = callWhat(S, OpPC, "c_str"))) {
+    // A thrown std::string is described by its text.
+    ValString = std::move(*Text);
   } else if (std::optional<std::string> Text;
              S.ThrownValue->T == PT_Ptr && UncaughtType->isPointerType() &&
              UncaughtType->getPointeeType()->isCharType() &&

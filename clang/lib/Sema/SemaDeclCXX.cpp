@@ -8065,6 +8065,16 @@ void Sema::CheckExplicitlyDefaultedFunction(Scope *S, FunctionDecl *FD) {
   if (!DefKind) {
     assert(FD->getDeclContext()->isDependentContext() ||
            FD->getOverloadedOperator() == OO_ReturnVoid);
+    // Spec 16c: a defaulted 'operator return void' is implicitly constexpr
+    // when T() can be used in a constant expression, like a defaulted
+    // special member.
+    if (FD->getOverloadedOperator() == OO_ReturnVoid && !FD->isConstexpr() &&
+        !FD->getDeclContext()->isDependentContext())
+      if (CXXRecordDecl *RD = FD->getReturnType()->getAsCXXRecordDecl();
+          RD && RD->isCompleteDefinition() && RD->hasConstexprDestructor())
+        if (CXXConstructorDecl *Ctor = LookupDefaultConstructor(RD);
+            Ctor && !Ctor->isDeleted() && Ctor->isConstexpr())
+          FD->setConstexprKind(ConstexprSpecKind::Constexpr);
     return;
   }
 
