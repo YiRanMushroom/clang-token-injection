@@ -728,12 +728,123 @@ __lazy_t<_Dp, wire_data> __lquery(::std::string_view __name,
   return __query(__name, __a...);
 }
 
+// ---- values by language category (4.4) ---------------------------------
+// extract, reflect_constant and reflect_constant_array read and build a value
+// by what the language says about its type, as the compiler does
+// (SemaNativeQuery.cpp, LibraryValues): scalars, enumerations, info, token
+// sequences, arrays, and classes whose bases and non-static data members
+// are all public and none mutable: the list of the bases, then the members,
+// in order.
+
+class token_sequence;
+
+consteval bool __by_category(::std::meta::info __t) {
+  namespace __m = ::std::meta;
+  __t = __m::remove_cv(__m::dealias(__t));
+  if (__m::is_arithmetic_type(__t) || __m::is_enum_type(__t) ||
+      __t == ^^info || __t == ^^token_sequence)
+    return true;
+  if (__m::is_array_type(__t))
+    return __m::extent(__t) != 0 &&
+           __by_category(__m::remove_extent(__t));
+  if (!__m::is_class_type(__t) || __m::is_union_type(__t))
+    return false;
+  auto __ctx = __m::access_context::unchecked();
+  for (__m::info __b : __m::bases_of(__t, __ctx))
+    if (!__m::is_public(__b) || __m::is_virtual(__b) ||
+        !__by_category(__m::type_of(__b)))
+      return false;
+  for (__m::info __d : __m::nonstatic_data_members_of(__t, __ctx))
+    if (!__m::is_public(__d) || __m::is_mutable_member(__d) ||
+        !__by_category(__m::type_of(__d)))
+      return false;
+  return true;
+}
+template <class _Tp>
+concept __category = __by_category(^^_Tp);
+
+template <__category _Tp> wire_data __category_to(const _Tp &__v) {
+  using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
+  if constexpr (is_arithmetic_v<_Tp>) {
+    return wire_data(__v);
+  } else if constexpr (is_enum_v<_Tp>) {
+    return wire_data(static_cast<underlying_type_t<_Tp>>(__v));
+  } else if constexpr (is_same_v<_Tp, info>) {
+    return wire_data(__v.__handle());
+  } else if constexpr (is_same_v<_Tp, token_sequence>) {
+    return wire_data(__v.__info().__handle());
+  } else if constexpr (is_array_v<_Tp>) {
+    if constexpr (__wire_packable<remove_extent_t<_Tp>> &&
+                  !is_floating_point_v<remove_extent_t<_Tp>>) {
+      return wire_data::__packed(__v + 0, extent_v<_Tp>);
+    } else {
+      ::std::vector<wire_data> __l;
+      for (const auto &__x : __v)
+        __l.push_back(__category_to(__x));
+      return wire_data::list(__l);
+    }
+  } else {
+    constexpr auto __ctx = ::std::meta::access_context::unchecked();
+    ::std::vector<wire_data> __l;
+    template for (constexpr ::std::meta::info __b : ::std::define_static_array(
+                      ::std::meta::bases_of(^^_Tp, __ctx)))
+      __l.push_back(__category_to(
+          static_cast<const typename[:::std::meta::type_of(__b):] &>(__v)));
+    template for (constexpr ::std::meta::info __d : ::std::define_static_array(
+                      ::std::meta::nonstatic_data_members_of(^^_Tp, __ctx)))
+      __l.push_back(__category_to(__v.[:__d:]));
+    return wire_data::list(__l);
+  }
+}
+
+template <__category _Tp>
+void __category_assign(_Tp &__x, const __lazy_t<_Tp, wire_data> &__d) {
+  if constexpr (is_arithmetic_v<_Tp>) {
+    __x = __d.template as<_Tp>();
+  } else if constexpr (is_enum_v<_Tp>) {
+    __x = static_cast<_Tp>(__d.template as<underlying_type_t<_Tp>>());
+  } else if constexpr (is_same_v<_Tp, info>) {
+    __x = info(__d.template as<unsigned long long>(), 0);
+  } else if constexpr (is_same_v<_Tp, token_sequence>) {
+    __x = _Tp(info(__d.template as<unsigned long long>(), 0), 0);
+  } else if constexpr (is_array_v<_Tp>) {
+    __wire_check_size<_Tp>(__d, extent_v<_Tp>);
+    for (::std::size_t __i = 0; __i != extent_v<_Tp>; ++__i)
+      __category_assign(__x[__i], __d[__i]);
+  } else {
+    constexpr auto __ctx = ::std::meta::access_context::unchecked();
+    constexpr ::std::size_t __n =
+        ::std::meta::bases_of(^^_Tp, __ctx).size() +
+        ::std::meta::nonstatic_data_members_of(^^_Tp, __ctx).size();
+    __wire_check_size<_Tp>(__d, __n);
+    ::std::size_t __i = 0;
+    template for (constexpr ::std::meta::info __b : ::std::define_static_array(
+                      ::std::meta::bases_of(^^_Tp, __ctx)))
+      __category_assign(
+          static_cast<typename[:::std::meta::type_of(__b):] &>(__x),
+          __d[__i++]);
+    template for (constexpr ::std::meta::info __m : ::std::define_static_array(
+                      ::std::meta::nonstatic_data_members_of(^^_Tp, __ctx)))
+      __category_assign(__x.[:__m:], __d[__i++]);
+  }
+}
+/// A value built member by member: value-initialized, then each member
+/// assigned.
+template <__category _Tp> _Tp __category_from(const __lazy_t<_Tp, wire_data> &__d) {
+  _Tp __x{};
+  __category_assign(__x, __d);
+  return __x;
+}
+
 /// The value of the constant, variable or enumerator \p __r reflects, as a
-/// _Tp (a type that crosses: wire<_Tp> has to and from).
+/// _Tp.
 template <class _Tp> _Tp extract(info __r) {
   static constexpr const char *__name =
       __builtin_ti_native_ref(3, (_Tp *)nullptr);
-  return wire<_Tp>::from(__lquery<_Tp>("extract", __name, __r));
+  if constexpr (__category<_Tp>)
+    return __category_from<_Tp>(__lquery<_Tp>("extract", __name, __r));
+  else
+    return wire<_Tp>::from(__lquery<_Tp>("extract", __name, __r));
 }
 
 // ---- token sequences in native code (4.4) -------------------------------
@@ -1087,7 +1198,10 @@ template <class _Tp> info reflect_constant(const _Tp &__v) {
   static constexpr const char *__name =
       __builtin_ti_native_ref(3, (_Tp *)nullptr);
   ::std::string __b;
-  wire<_Tp>::to(__v).__serialize(__b);
+  if constexpr (__category<_Tp>)
+    __category_to(__v).__serialize(__b);
+  else
+    wire<_Tp>::to(__v).__serialize(__b);
   return __result_info(__lquery<_Tp>("reflect_constant", __name, __b));
 }
 /// A reflection of an array holding the elements of \p __r.
@@ -1096,8 +1210,17 @@ template <class _Rg> info reflect_constant_array(const _Rg &__r) {
       ::std::remove_cvref_t<decltype(*::std::begin(__r))>>;
   static constexpr const char *__name =
       __builtin_ti_native_ref(3, (_Vp *)nullptr);
+  using _Ep = typename _Vp::value_type;
   ::std::string __b;
-  wire<_Vp>::to(_Vp(::std::begin(__r), ::std::end(__r))).__serialize(__b);
+  if constexpr (__category<_Ep>) {
+    using wire_data = __lazy_t<_Rg, ::std::meta::wire_data>;
+    ::std::vector<wire_data> __l;
+    for (const auto &__x : __r)
+      __l.push_back(__category_to(static_cast<const _Ep &>(__x)));
+    wire_data::list(__l).__serialize(__b);
+  } else {
+    wire<_Vp>::to(_Vp(::std::begin(__r), ::std::end(__r))).__serialize(__b);
+  }
   return __result_info(__lquery<_Rg>("reflect_constant_array", __name, __b));
 }
 

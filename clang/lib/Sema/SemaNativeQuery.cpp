@@ -61,6 +61,11 @@ struct Wire {
   unsigned long long U = 0;
   std::string S;
   std::vector<Wire> L;
+  // 'f': the class byte (0 finite, 1 infinity, 2 NaN; 0x80 the sign), and
+  // for a finite value v = (Hi * 2^64 + Lo) * 2^E (wire.h).
+  unsigned char FClass = 0;
+  long long E = 0;
+  unsigned long long Hi = 0, Lo = 0;
 
   unsigned long long asU() const { return Kind == 'i' ? (unsigned long long)I : U; }
   long long asI() const { return Kind == 'u' ? (long long)U : I; }
@@ -133,8 +138,21 @@ bool parseWire(const char *&P, const char *E, Wire &W, unsigned Depth = 0) {
     }
     return true;
   }
+  case 'f': {
+    if (P == E)
+      return false;
+    W.FClass = (unsigned char)*P++;
+    if ((W.FClass & 0x7f) > 2)
+      return false;
+    if ((W.FClass & 0x7f) != 0)
+      return true;
+    unsigned long long X;
+    if (!get8(P, E, X) || !get8(P, E, W.Hi) || !get8(P, E, W.Lo))
+      return false;
+    W.E = (long long)X;
+    return true;
+  }
   default:
-    // Floating-point values are not sent in queries.
     return false;
   }
 }
@@ -2220,6 +2238,34 @@ bool decodeScalar(ASTContext &C, QualType T, const Wire &W, APValue &V) {
   QualType U = T.getCanonicalType().getUnqualifiedType();
   if (const auto *ET = U->getAs<EnumType>())
     U = ET->getDecl()->getIntegerType().getCanonicalType();
+  if (U->isRealFloatingType()) {
+    if (W.Kind != 'f')
+      return false;
+    const llvm::fltSemantics &FS = C.getFloatTypeSemantics(U);
+    bool Neg = W.FClass & 0x80;
+    llvm::APFloat F(FS);
+    switch (W.FClass & 0x7f) {
+    case 1:
+      F = llvm::APFloat::getInf(FS, Neg);
+      break;
+    case 2:
+      F = llvm::APFloat::getQNaN(FS, Neg);
+      break;
+    default: {
+      // Exact: the value came from a value of this type.
+      llvm::APInt I(128, {W.Lo, W.Hi});
+      F.convertFromAPInt(I, /*IsSigned=*/false,
+                         llvm::APFloat::rmNearestTiesToEven);
+      if (W.E > 20000 || W.E < -20000)
+        return false;
+      F = llvm::scalbn(F, int(W.E), llvm::APFloat::rmNearestTiesToEven);
+      if (Neg)
+        F.changeSign();
+    }
+    }
+    V = APValue(F);
+    return true;
+  }
   if (!U->isIntegerType() || (W.Kind != 'i' && W.Kind != 'u'))
     return false;
   unsigned Width = C.getIntWidth(U);
@@ -2266,28 +2312,38 @@ const APValue *arrayElement(const APValue &V, uint64_t I) {
                                          : &V.getArrayFiller();
 }
 
-/// The value of the direct data member \p Name of the class value \p V (of
-/// type \p T), its type in \p FT; null if there is none.
-const APValue *fieldNamed(QualType T, const APValue &V, StringRef Name,
-                          QualType &FT) {
-  const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
-  if (!RD || !RD->hasDefinition() || !V.isStruct())
-    return nullptr;
+/// A class whose bases and non-static data members are all public and none
+/// of them mutable (the access part of the rule for structural classes),
+/// not a union.
+bool allPublic(const CXXRecordDecl *RD) {
+  if (!RD || !RD->hasDefinition() || RD->isUnion())
+    return false;
+  for (const CXXBaseSpecifier &B : RD->bases())
+    if (B.getAccessSpecifier() != AS_public || B.isVirtual())
+      return false;
   for (const FieldDecl *F : RD->fields())
-    if (F->getIdentifier() && F->getName() == Name &&
-        F->getFieldIndex() < V.getStructNumFields()) {
-      FT = F->getType();
-      return &V.getStructField(F->getFieldIndex());
-    }
-  return nullptr;
+    if (!F->isUnnamedBitField() &&
+        (F->getAccess() != AS_public || F->isMutable()))
+      return false;
+  return true;
 }
 
-/// Values of the formats whose wire<T> is the value's members in order
-/// (scalars, enumerations, info, token sequences, std::pair, std::array),
-/// read from and built as the compiler's own values, in C++, through public
-/// members only (recon/spec/behavior.md 4.4). False with an empty Error: any
-/// other T, whose wire<T> is run (a user's, or the library's for optional,
-/// expected, tuple, strings and span, through their public interface).
+/// The data members a value of the class \p RD is made of, in order (an
+/// unnamed bit-field is not one).
+unsigned namedFields(const CXXRecordDecl *RD) {
+  unsigned N = 0;
+  for (const FieldDecl *F : RD->fields())
+    N += !F->isUnnamedBitField();
+  return N;
+}
+
+/// Values read and built as the compiler's own values, in C++, by what the
+/// language says about their type (recon/spec/behavior.md 4.4): scalars,
+/// enumerations, info, token sequences, arrays, and classes all of whose
+/// bases and members are public, a list of the bases then the members in
+/// order. The native side does the same (native_query.h __category_to and
+/// __category_assign). False with an empty Error for any other T, whose
+/// wire<T> is run.
 class LibraryValues {
   SemaNative::DirectQuery &Q;
   ASTContext &C;
@@ -2297,7 +2353,7 @@ public:
 
   explicit LibraryValues(SemaNative::DirectQuery &Q) : Q(Q), C(Q.C) {}
 
-  /// wire<T>::to(V), serialized.
+  /// The encoded value V of type T.
   bool encode(QualType T, const APValue &V, std::string &Out) {
     T = T.getCanonicalType().getUnqualifiedType();
     if (T->isArithmeticType() || T->isEnumeralType())
@@ -2319,49 +2375,36 @@ public:
       put8(Out, Q.handle(*R));
       return true;
     }
-    if (const auto *S = stdSpecialization(T, "pair")) {
-      QualType FT1, FT2;
-      const APValue *A = fieldNamed(T, V, "first", FT1);
-      const APValue *B = fieldNamed(T, V, "second", FT2);
-      if (!A || !B)
-        return false;
-      (void)S;
-      list(Out, 2);
-      return encode(FT1, *A, Out) && encode(FT2, *B, Out);
-    }
-    if (const auto *S = stdSpecialization(T, "array")) {
-      QualType E = S->getTemplateArgs()[0].getAsType();
-      uint64_t N = S->getTemplateArgs()[1].getAsIntegral().getZExtValue();
-      if (N == 0) {
-        list(Out, 0);
-        return true;
-      }
-      // The aggregate's one member of array type, whatever its name.
-      const APValue *A = nullptr;
-      if (const CXXRecordDecl *RD = T->getAsCXXRecordDecl())
-        for (const FieldDecl *F : RD->fields())
-          if (F->getType()->isConstantArrayType() && V.isStruct() &&
-              F->getFieldIndex() < V.getStructNumFields())
-            A = &V.getStructField(F->getFieldIndex());
-      if (!A)
-        return false;
+    if (const auto *AT = C.getAsConstantArrayType(T)) {
+      uint64_t N = AT->getZExtSize();
       list(Out, N);
       for (uint64_t I = 0; I != N; ++I) {
-        const APValue *X = arrayElement(*A, I);
-        if (!X || !encode(E, *X, Out))
+        const APValue *X = arrayElement(V, I);
+        if (!X || !encode(AT->getElementType(), *X, Out))
           return false;
       }
       return true;
     }
-    return false;
+    const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
+    if (!allPublic(RD) || !V.isStruct())
+      return false;
+    list(Out, RD->getNumBases() + namedFields(RD));
+    unsigned I = 0;
+    for (const CXXBaseSpecifier &B : RD->bases())
+      if (!encode(B.getType(), V.getStructBase(I++), Out))
+        return false;
+    for (const FieldDecl *F : RD->fields())
+      if (!F->isUnnamedBitField() &&
+          !encode(F->getType(), V.getStructField(F->getFieldIndex()), Out))
+        return false;
+    return true;
   }
 
-  /// wire<T>::from(W), for a T a constant of which can be reflected
-  /// (reflect_constant): arithmetic and enumeration types, info, std::pair
-  /// and std::array of those.
+  /// The value of type T that W encodes, for a T a constant of which can be
+  /// reflected (reflect_constant).
   bool decode(QualType T, const Wire &W, APValue &V) {
     T = T.getCanonicalType().getUnqualifiedType();
-    if (T->isIntegralOrEnumerationType())
+    if (T->isIntegralOrEnumerationType() || T->isRealFloatingType())
       return decodeScalar(C, T, W, V);
     if (C.hasSameType(T, C.MetaInfoTy)) {
       if (W.Kind != 'u' && W.Kind != 'i')
@@ -2373,67 +2416,39 @@ public:
       }
       return true;
     }
-    if (const auto *S = stdSpecialization(T, "pair")) {
-      if (W.Kind != 'l' || W.L.size() != 2)
+    if (const auto *AT = C.getAsConstantArrayType(T)) {
+      uint64_t N = AT->getZExtSize();
+      if (W.Kind != 'l' || W.L.size() != N)
         return false;
-      APValue A, B;
-      if (!decode(S->getTemplateArgs()[0].getAsType(), W.L[0], A) ||
-          !decode(S->getTemplateArgs()[1].getAsType(), W.L[1], B))
-        return false;
-      return buildRecord(T, V, [&](const FieldDecl *F, APValue &X) {
-        if (!F->getIdentifier())
-          return false;
-        if (F->getName() == "first")
-          X = A;
-        else if (F->getName() == "second")
-          X = B;
-        else
-          return false;
-        return true;
-      });
-    }
-    if (const auto *S = stdSpecialization(T, "array")) {
-      QualType E = S->getTemplateArgs()[0].getAsType();
-      uint64_t N = S->getTemplateArgs()[1].getAsIntegral().getZExtValue();
-      if (N == 0 || W.Kind != 'l' || W.L.size() != N)
-        return false;
-      APValue Elems(APValue::UninitArray(), N, N);
+      V = APValue(APValue::UninitArray(), N, N);
       for (uint64_t I = 0; I != N; ++I)
-        if (!decode(E, W.L[I], Elems.getArrayInitializedElt(I)))
+        if (!decode(AT->getElementType(), W.L[I], V.getArrayInitializedElt(I)))
           return false;
-      return buildRecord(T, V, [&](const FieldDecl *F, APValue &X) {
-        if (!F->getType()->isConstantArrayType())
-          return false;
-        X = Elems;
-        return true;
-      });
+      return true;
     }
-    return false;
+    const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
+    if (!allPublic(RD) || W.Kind != 'l' ||
+        W.L.size() != RD->getNumBases() + namedFields(RD))
+      return false;
+    V = APValue(APValue::UninitStruct(), RD->getNumBases(),
+                std::distance(RD->field_begin(), RD->field_end()));
+    unsigned I = 0;
+    for (const CXXBaseSpecifier &B : RD->bases()) {
+      if (!decode(B.getType(), W.L[I], V.getStructBase(I)))
+        return false;
+      ++I;
+    }
+    for (const FieldDecl *F : RD->fields())
+      if (!F->isUnnamedBitField() &&
+          !decode(F->getType(), W.L[I++], V.getStructField(F->getFieldIndex())))
+        return false;
+    return true;
   }
 
 private:
   static void list(std::string &Out, uint64_t N) {
     Out += 'l';
     put8(Out, N);
-  }
-
-  /// A class value of type \p T whose data members (in \p T and its bases)
-  /// are given by \p Field; false if \p Field gives none for one of them.
-  bool buildRecord(QualType T, APValue &V,
-                   llvm::function_ref<bool(const FieldDecl *, APValue &)> Field) {
-    const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
-    if (!RD || !RD->hasDefinition() || RD->isUnion())
-      return false;
-    unsigned NF = std::distance(RD->field_begin(), RD->field_end());
-    V = APValue(APValue::UninitStruct(), RD->getNumBases(), NF);
-    unsigned I = 0;
-    for (const CXXBaseSpecifier &B : RD->bases())
-      if (!buildRecord(B.getType(), V.getStructBase(I++), Field))
-        return false;
-    for (const FieldDecl *F : RD->fields())
-      if (!Field(F, V.getStructField(F->getFieldIndex())))
-        return false;
-    return true;
   }
 };
 
