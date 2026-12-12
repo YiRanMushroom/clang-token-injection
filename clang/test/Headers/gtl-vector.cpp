@@ -1,7 +1,7 @@
 // <gtl/vector> (recon/spec/behavior.md 17.6): gtl::vector<T> is a vector on
-// <gtl/raw> memory for the types gtl::raw::load/store accept and
+// std::meta::raw memory for the types std::meta::raw::load/store accept and
 // std::vector<T> for every other T; gtl::members_of and the other queries
-// return gtl::vector<std::meta::info>, filled by gtl::raw::gather.
+// return gtl::vector<std::meta::info>, filled by std::meta::raw::gather.
 // RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Wall -Xclang -verify %s -fexperimental-new-constant-interpreter
 
 #include <gtl/vector>

@@ -1,11 +1,11 @@
-// <gtl/raw> (recon/spec/behavior.md 17.6): unchecked memory for constant
+// std::meta::raw in <meta> (recon/spec/behavior.md 17.6): unchecked memory for constant
 // evaluation. Addresses are real 64-bit addresses; nothing is checked.
 // RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Xclang -ftoken-injection -Xclang -verify %s -fexperimental-new-constant-interpreter
 
-#include <gtl/raw>
+#include <meta>
 #include <string_view>
 
-namespace raw = gtl::raw;
+namespace raw = std::meta::raw;
 enum class E : short { a = -3 };
 static_assert(std::is_same_v<raw::address, std::uint64_t>);
 

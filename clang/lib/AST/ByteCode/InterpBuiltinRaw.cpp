@@ -1,4 +1,4 @@
-//===--- InterpBuiltinRaw.cpp - The <gtl/raw> primitives ----------*- C++ -*-===//
+//===--- InterpBuiltinRaw.cpp - The std::meta::raw primitives ----------*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -89,7 +89,7 @@ static bool readChars(const Pointer &P, uint64_t N, char *Out) {
 }
 
 /// Where an allocation is reported if it is never freed: the first call
-/// outside the system headers (<gtl/raw>, the gtl containers) on the way to
+/// outside the system headers (std::meta::raw, the gtl containers) on the way to
 /// raw_alloc, or the evaluated expression.
 static SourceLocation allocationSite(InterpState &S, const CallExpr *Call) {
   const SourceManager &SM = S.getASTContext().getSourceManager();

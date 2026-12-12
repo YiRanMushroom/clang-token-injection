@@ -343,7 +343,6 @@ set(gtl_files
   gtl/map
   gtl/native
   gtl/preprocessor
-  gtl/raw
   gtl/reflect
   gtl/string
   gtl/syntax
@@ -423,6 +422,7 @@ set(cxx_meta_files
   cxx/__meta/native.h
   cxx/__meta/native_query.h
   cxx/__meta/native_queries.def
+  cxx/__meta/raw.h
   cxx/__meta/wire.h
   cxx/__meta/token-reflections.h
 )
