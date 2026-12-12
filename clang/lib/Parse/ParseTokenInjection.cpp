@@ -273,7 +273,7 @@ TokenInjectionParser::enterStaticBlock(StaticBlockSite Site) {
                           /*IsReinject=*/true);
     P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
   };
-  // GAP-16D-LOCAL-CLASS: the variable cannot be a static data member there.
+  // Spec 16d: not in a local class, as a static data member.
   if (Site == StaticBlockSite::Member &&
       cast<CXXRecordDecl>(P.Actions.CurContext)->isLocalClass()) {
     P.Diag(StaticLoc, diag::err_ti_static_block_local_class);

@@ -521,7 +521,7 @@ def err_ti_add_members_complete : Error<
 def err_ti_decorator_action_unsupported : Error<
   "'%0' in a decorator result is not implemented yet">;
 def err_ti_static_block_local_class : Error<
-  "a static block in a local class is not implemented yet">;
+  "a static block is not allowed in a local class">;
 def err_ti_replace_function_specialization : Error<
   "a specialization of the function template %0 cannot be replaced; a "
   "decorator before the template-head can replace the template">;
