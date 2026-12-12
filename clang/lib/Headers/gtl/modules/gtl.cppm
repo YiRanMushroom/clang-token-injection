@@ -16,6 +16,7 @@ export module gtl;
 export import gtl.tokens;
 export import gtl.reflect;
 export import gtl.text;
+export import gtl.raw;
 export import gtl.string;
 export import gtl.vector;
 export import gtl.macros;

@@ -4883,6 +4883,9 @@ static bool interp__builtin_ti_test_effect(InterpState &S, CodePtr OpPC,
 
 bool InterpretBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
                       uint32_t BuiltinID) {
+  // The <gtl/raw> primitives: bytecode only.
+  if (isRawBuiltin(BuiltinID))
+    return InterpretRawBuiltin(S, OpPC, Call, BuiltinID);
   // Metafunction builtins (__builtin_meta_*): the evaluator-independent core.
   if (meta::isMetaBuiltin(S.getASTContext(), BuiltinID))
     return InterpretMetaBuiltin(S, OpPC, Call, BuiltinID);

@@ -1,4 +1,4 @@
-//===--- gtl/vector - gtl::vector, std::vector ------------------*- C++ -*-===//
+//===--- gtl/vector - gtl::vector for constant evaluation -------*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,29 +6,399 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/vector (recon/spec/behavior.md 17.6): gtl::vector<T> is std::vector<T>
-// for every T, std::meta::info included. gtl::members_of, bases_of,
-// static_data_members_of, nonstatic_data_members_of, enumerators_of,
-// parameters_of, template_arguments_of and annotations_of are the std::meta
-// functions of the same name.
+// gtl/vector (recon/spec/behavior.md 17.6): gtl::vector<T> is a vector on
+// <gtl/raw> memory when T is a type gtl::raw::load/store accept (integers,
+// characters, bool, enumerations, floating-point types, std::meta::info), and
+// std::vector<T> for every other T. Library code, not built in. It has
+// std::vector's interface for use in constant evaluation; elements are values
+// in raw memory, so element access gives values (and an assignable proxy from
+// the non-const operator[]), not references. It converts to and from
+// std::vector<T>.
+//
+// gtl::members_of, bases_of, static_data_members_of, nonstatic_data_members_of,
+// enumerators_of, parameters_of, template_arguments_of and annotations_of take
+// the arguments of the std::meta functions of the same name and return
+// gtl::vector<std::meta::info>, written by gtl::raw::gather.
 
 #ifndef GTL_VECTOR
 #define GTL_VECTOR
 
+#include <compare>
+#include <cstddef>
+#include <initializer_list>
+#include <iterator>
 #include <meta>
+#include <type_traits>
 #include <vector>
+#include <gtl/raw>
 
 namespace gtl {
-template <class _Tp> using vector = std::vector<_Tp>;
 
-using std::meta::annotations_of;
-using std::meta::bases_of;
-using std::meta::enumerators_of;
-using std::meta::members_of;
-using std::meta::nonstatic_data_members_of;
-using std::meta::parameters_of;
-using std::meta::static_data_members_of;
-using std::meta::template_arguments_of;
+namespace __vec {
+[[noreturn]] consteval void __error(const char *__what) {
+  std::size_t __n = 0;
+  while (__what[__n])
+    ++__n;
+  (void)__builtin_meta_library_error(__what, __n);
+  __builtin_unreachable();
+}
+
+/// A vector of storable elements in raw memory.
+template <class _Tp> class __raw_vector {
+  static constexpr std::size_t __sz = sizeof(_Tp);
+  raw::address __p_ = 0;
+  std::size_t __n_ = 0;
+  std::size_t __cap_ = 0;
+
+  consteval raw::address __at(std::size_t __i) const { return __p_ + __i * __sz; }
+  consteval void __grow(std::size_t __need) {
+    if (__need <= __cap_)
+      return;
+    std::size_t __c = __cap_ * 2 > __need ? __cap_ * 2 : __need;
+    if (__c < 4)
+      __c = 4;
+    raw::address __q = raw::alloc(__c * __sz);
+    if (__n_)
+      raw::copy(__q, __p_, __n_ * __sz);
+    if (__p_)
+      raw::free(__p_);
+    __p_ = __q;
+    __cap_ = __c;
+  }
+
+public:
+  using value_type = _Tp;
+  using size_type = std::size_t;
+  using difference_type = std::ptrdiff_t;
+
+  /// The non-const operator[]: reads as the element, assigns by storing.
+  class reference {
+    raw::address __a_;
+
+  public:
+    consteval explicit reference(raw::address __a) : __a_(__a) {}
+    consteval operator _Tp() const { return raw::load<_Tp>(__a_); }
+    consteval reference &operator=(const _Tp &__v) {
+      raw::store<_Tp>(__a_, __v);
+      return *this;
+    }
+    consteval reference &operator=(const reference &__o) {
+      return *this = _Tp(__o);
+    }
+  };
+
+  /// A random access iterator whose elements are values.
+  class iterator {
+    raw::address __a_ = 0;
+
+  public:
+    using iterator_concept = std::random_access_iterator_tag;
+    using iterator_category = std::input_iterator_tag;
+    using value_type = _Tp;
+    using difference_type = std::ptrdiff_t;
+    using reference = _Tp;
+    using pointer = void;
+
+    constexpr iterator() = default;
+    consteval explicit iterator(raw::address __a) : __a_(__a) {}
+    consteval _Tp operator*() const { return raw::load<_Tp>(__a_); }
+    consteval _Tp operator[](difference_type __i) const {
+      return raw::load<_Tp>(__a_ + __i * __sz);
+    }
+    consteval iterator &operator++() {
+      __a_ += __sz;
+      return *this;
+    }
+    consteval iterator operator++(int) {
+      iterator __t = *this;
+      __a_ += __sz;
+      return __t;
+    }
+    consteval iterator &operator--() {
+      __a_ -= __sz;
+      return *this;
+    }
+    consteval iterator operator--(int) {
+      iterator __t = *this;
+      __a_ -= __sz;
+      return __t;
+    }
+    consteval iterator &operator+=(difference_type __d) {
+      __a_ += __d * __sz;
+      return *this;
+    }
+    consteval iterator &operator-=(difference_type __d) {
+      __a_ -= __d * __sz;
+      return *this;
+    }
+    friend consteval iterator operator+(iterator __i, difference_type __d) {
+      return __i += __d;
+    }
+    friend consteval iterator operator+(difference_type __d, iterator __i) {
+      return __i += __d;
+    }
+    friend consteval iterator operator-(iterator __i, difference_type __d) {
+      return __i -= __d;
+    }
+    friend consteval difference_type operator-(const iterator &__a,
+                                               const iterator &__b) {
+      return (difference_type(__a.__a_) - difference_type(__b.__a_)) /
+             difference_type(__sz);
+    }
+    friend constexpr bool operator==(const iterator &,
+                                     const iterator &) = default;
+    friend constexpr auto operator<=>(const iterator &,
+                                      const iterator &) = default;
+  };
+  using const_iterator = iterator;
+
+  consteval __raw_vector() = default;
+  consteval explicit __raw_vector(size_type __n) : __raw_vector(__n, _Tp()) {}
+  consteval __raw_vector(size_type __n, const _Tp &__v) { assign(__n, __v); }
+  consteval __raw_vector(std::initializer_list<_Tp> __l) {
+    reserve(__l.size());
+    for (const _Tp &__v : __l)
+      push_back(__v);
+  }
+  consteval __raw_vector(const std::vector<_Tp> &__v) {
+    reserve(__v.size());
+    for (const _Tp &__e : __v)
+      push_back(__e);
+  }
+  template <class _It>
+    requires(!std::is_integral_v<_It>)
+  consteval __raw_vector(_It __first, _It __last) {
+    for (; __first != __last; ++__first)
+      push_back(*__first);
+  }
+  consteval __raw_vector(const __raw_vector &__o) {
+    __grow(__o.__n_);
+    if (__o.__n_)
+      raw::copy(__p_, __o.__p_, __o.__n_ * __sz);
+    __n_ = __o.__n_;
+  }
+  consteval __raw_vector(__raw_vector &&__o)
+      : __p_(__o.__p_), __n_(__o.__n_), __cap_(__o.__cap_) {
+    __o.__p_ = 0;
+    __o.__n_ = __o.__cap_ = 0;
+  }
+  consteval __raw_vector &operator=(const __raw_vector &__o) {
+    if (this != &__o) {
+      __n_ = 0;
+      __grow(__o.__n_);
+      if (__o.__n_)
+        raw::copy(__p_, __o.__p_, __o.__n_ * __sz);
+      __n_ = __o.__n_;
+    }
+    return *this;
+  }
+  consteval __raw_vector &operator=(__raw_vector &&__o) {
+    if (this != &__o) {
+      raw::address __p = __p_;
+      std::size_t __c = __cap_;
+      __p_ = __o.__p_;
+      __n_ = __o.__n_;
+      __cap_ = __o.__cap_;
+      __o.__p_ = __p;
+      __o.__n_ = 0;
+      __o.__cap_ = __c;
+    }
+    return *this;
+  }
+  constexpr ~__raw_vector() {
+    if consteval {
+      if (__p_)
+        raw::free(__p_);
+    }
+  }
+
+  consteval operator std::vector<_Tp>() const {
+    std::vector<_Tp> __v;
+    __v.reserve(__n_);
+    for (std::size_t __i = 0; __i != __n_; ++__i)
+      __v.push_back(raw::load<_Tp>(__at(__i)));
+    return __v;
+  }
+
+  // Size.
+  constexpr size_type size() const { return __n_; }
+  constexpr bool empty() const { return __n_ == 0; }
+  constexpr size_type capacity() const { return __cap_; }
+  constexpr size_type max_size() const { return size_type(-1) / __sz; }
+  consteval void reserve(size_type __n) { __grow(__n); }
+  consteval void shrink_to_fit() {}
+
+  // Elements.
+  consteval _Tp operator[](size_type __i) const {
+    return raw::load<_Tp>(__at(__i));
+  }
+  consteval reference operator[](size_type __i) { return reference(__at(__i)); }
+  consteval _Tp at(size_type __i) const {
+    if (__i >= __n_)
+      __error("gtl::vector::at: position out of range");
+    return (*this)[__i];
+  }
+  consteval _Tp front() const { return (*this)[0]; }
+  consteval _Tp back() const { return (*this)[__n_ - 1]; }
+  consteval iterator begin() const { return iterator(__p_); }
+  consteval iterator end() const { return iterator(__at(__n_)); }
+  consteval iterator cbegin() const { return begin(); }
+  consteval iterator cend() const { return end(); }
+
+  // Changes.
+  consteval void push_back(const _Tp &__v) {
+    __grow(__n_ + 1);
+    raw::store<_Tp>(__at(__n_), __v);
+    ++__n_;
+  }
+  template <class... _Args> consteval _Tp emplace_back(_Args &&...__args) {
+    _Tp __v(static_cast<_Args &&>(__args)...);
+    push_back(__v);
+    return __v;
+  }
+  consteval void pop_back() {
+    if (__n_ == 0)
+      __error("gtl::vector::pop_back: empty vector");
+    --__n_;
+  }
+  consteval void clear() { __n_ = 0; }
+  consteval void resize(size_type __n, const _Tp &__v = _Tp()) {
+    if (__n <= __n_) {
+      __n_ = __n;
+      return;
+    }
+    __grow(__n);
+    while (__n_ < __n)
+      push_back(__v);
+  }
+  consteval void assign(size_type __n, const _Tp &__v) {
+    __n_ = 0;
+    resize(__n, __v);
+  }
+  consteval iterator insert(iterator __pos, const _Tp &__v) {
+    std::size_t __i = std::size_t(__pos - begin());
+    __grow(__n_ + 1);
+    if (__i < __n_)
+      raw::copy(__at(__i + 1), __at(__i), (__n_ - __i) * __sz);
+    raw::store<_Tp>(__at(__i), __v);
+    ++__n_;
+    return iterator(__at(__i));
+  }
+  consteval iterator erase(iterator __pos) { return erase(__pos, __pos + 1); }
+  consteval iterator erase(iterator __first, iterator __last) {
+    std::size_t __i = std::size_t(__first - begin());
+    std::size_t __j = std::size_t(__last - begin());
+    if (__j < __n_)
+      raw::copy(__at(__i), __at(__j), (__n_ - __j) * __sz);
+    __n_ -= __j - __i;
+    return iterator(__at(__i));
+  }
+  consteval void swap(__raw_vector &__o) {
+    __raw_vector __t = static_cast<__raw_vector &&>(__o);
+    __o = static_cast<__raw_vector &&>(*this);
+    *this = static_cast<__raw_vector &&>(__t);
+  }
+
+  friend consteval bool operator==(const __raw_vector &__a,
+                                   const __raw_vector &__b) {
+    if (__a.__n_ != __b.__n_)
+      return false;
+    if constexpr (std::is_integral_v<_Tp> || std::is_enum_v<_Tp>)
+      return raw::compare(__a.__p_, __b.__p_, __a.__n_ * __sz) == 0;
+    else {
+      for (std::size_t __i = 0; __i != __a.__n_; ++__i)
+        if (!(__a[__i] == __b[__i]))
+          return false;
+      return true;
+    }
+  }
+  friend consteval bool operator==(const __raw_vector &__a,
+                                   const std::vector<_Tp> &__b) {
+    if (__a.__n_ != __b.size())
+      return false;
+    for (std::size_t __i = 0; __i != __a.__n_; ++__i)
+      if (!(__a[__i] == __b[__i]))
+        return false;
+    return true;
+  }
+
+  /// gather: \p __which for \p __r, in one primitive when the room is enough.
+  static consteval __raw_vector __gather(std::meta::info __r, raw::list __which,
+                                         std::meta::access_context __ctx,
+                                         std::meta::info __type = {})
+    requires std::is_same_v<_Tp, std::meta::info>
+  {
+    __raw_vector __v;
+    __v.__grow(8);
+    bool __ann = __type != std::meta::info();
+    for (;;) {
+      std::size_t __n =
+          __ann ? raw::gather_annotations(__v.__p_, __v.__cap_, __r, __type)
+                : raw::gather(__v.__p_, __v.__cap_, __r, __which, __ctx);
+      if (__n <= __v.__cap_) {
+        __v.__n_ = __n;
+        return __v;
+      }
+      __v.__grow(__n);
+    }
+  }
+};
+
+template <class _Tp>
+using __vector_for = std::conditional_t<raw::storable<_Tp>, __raw_vector<_Tp>,
+                                        std::vector<_Tp>>;
+} // namespace __vec
+
+/// A vector on raw memory for the types gtl::raw::load/store accept,
+/// std::vector<T> for every other T.
+template <class _Tp> using vector = __vec::__vector_for<_Tp>;
+
+namespace __vec {
+using __infos = __raw_vector<std::meta::info>;
+consteval std::meta::access_context __unchecked() {
+  return std::meta::access_context::unchecked();
+}
+} // namespace __vec
+
+consteval vector<std::meta::info> members_of(std::meta::info __r,
+                                             std::meta::access_context __ctx) {
+  return __vec::__infos::__gather(__r, raw::list::members, __ctx);
+}
+consteval vector<std::meta::info> bases_of(std::meta::info __r,
+                                           std::meta::access_context __ctx) {
+  return __vec::__infos::__gather(__r, raw::list::bases, __ctx);
+}
+consteval vector<std::meta::info>
+static_data_members_of(std::meta::info __r, std::meta::access_context __ctx) {
+  return __vec::__infos::__gather(__r, raw::list::static_data_members, __ctx);
+}
+consteval vector<std::meta::info>
+nonstatic_data_members_of(std::meta::info __r, std::meta::access_context __ctx) {
+  return __vec::__infos::__gather(__r, raw::list::nonstatic_data_members,
+                                  __ctx);
+}
+consteval vector<std::meta::info> enumerators_of(std::meta::info __r) {
+  return __vec::__infos::__gather(__r, raw::list::enumerators,
+                                  __vec::__unchecked());
+}
+consteval vector<std::meta::info> parameters_of(std::meta::info __r) {
+  return __vec::__infos::__gather(__r, raw::list::parameters,
+                                  __vec::__unchecked());
+}
+consteval vector<std::meta::info> template_arguments_of(std::meta::info __r) {
+  return __vec::__infos::__gather(__r, raw::list::template_arguments,
+                                  __vec::__unchecked());
+}
+consteval vector<std::meta::info> annotations_of(std::meta::info __r) {
+  return __vec::__infos::__gather(__r, raw::list::annotations,
+                                  __vec::__unchecked());
+}
+consteval vector<std::meta::info> annotations_of_with_type(std::meta::info __r,
+                                                           std::meta::info __type) {
+  return __vec::__infos::__gather(__r, raw::list::annotations,
+                                  __vec::__unchecked(), __type);
+}
+
 } // namespace gtl
 
 #endif // GTL_VECTOR

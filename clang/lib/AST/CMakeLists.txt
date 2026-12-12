@@ -84,6 +84,7 @@ add_clang_library(clangAST
   ByteCode/InterpBuiltin.cpp
   ByteCode/InterpBuiltinDiag.cpp
   ByteCode/InterpBuiltinMeta.cpp
+  ByteCode/InterpBuiltinRaw.cpp
   ByteCode/InterpBuiltinBitCast.cpp
   ByteCode/InterpBuiltinObjectSize.cpp
   ByteCode/Floating.cpp
@@ -120,7 +121,7 @@ add_clang_library(clangAST
   Meta/MetaNative.cpp
   Meta/MetaParams.cpp
   Meta/MetaPredicates.cpp
-  Meta/MetaStrings.cpp
+
   Meta/MetaSubstitute.cpp
   Meta/MetaTest.cpp
   Meta/MetaTokenReflections.cpp

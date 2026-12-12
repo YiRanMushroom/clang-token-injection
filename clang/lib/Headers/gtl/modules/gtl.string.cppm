@@ -9,10 +9,12 @@ module;
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <gtl/raw>
 #include <gtl/text>
 
 export module gtl.string;
 
+export import gtl.raw;
 export import gtl.text;
 
 #pragma clang diagnostic push
