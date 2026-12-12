@@ -31,6 +31,7 @@ using seq = std::meta::token_sequence;
 
 export constexpr auto legacy_macros = macro_definitions_of(std::meta::current_preprocessor_context());
 export constexpr auto legacy_ctx = std::meta::current_preprocessor_context();  // line 9
+export constexpr auto legacy_macros_again = legacy_macros;
 
 // gtl::import_macro: function-like, object-like, variadic; exported.
 consteval { queue_injection(gtl::import_macro(legacy_macros, "DECLARE_HANDLE", "declare_handle2", true)); }
@@ -93,7 +94,9 @@ static_assert(std::string_view(Window_handle{}.n) == "Window");
 constexpr std::string_view w = where_l!();
 static_assert(w == "use.cpp:30");
 
-// The kept values keep their meaning in the importer.
+// The kept values keep their meaning in the importer; a part is written
+// once, however many reflections refer to it, and stays the same part.
+static_assert(legacy_macros_again == legacy_macros);
 static_assert(preprocess(legacy_macros, {}, {}, tokenize("LEGACY_ONLY")) == tokenize("1"));
 static_assert(preprocess(macro_definitions_of(legacy_ctx), {}, evaluation_place_of(legacy_ctx),
                          tokenize("WHERE_L")) == tokenize("\"legacy.cppm\" \":\" \"9\""));

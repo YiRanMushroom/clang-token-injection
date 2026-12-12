@@ -1066,6 +1066,21 @@ private:
   /// An OPERATOR_MACROS record was read and not yet given to Sema.
   bool PendingOperatorMacros = false;
 
+  /// The PREPROCESSOR_PARTS record of each AST file, and its parts as made,
+  /// each on first use.
+  struct PreprocessorPartTable {
+    RecordData Record;
+    SmallVector<ReflectedPreprocessorPart *, 0> Parts;
+  };
+  llvm::DenseMap<ModuleFile *, PreprocessorPartTable> PreprocessorParts;
+
+public:
+  /// The preprocessor context or part \p ID of \p F's PREPROCESSOR_PARTS
+  /// record.
+  ReflectedPreprocessorPart *getPreprocessorPart(ModuleFile &F, unsigned ID);
+
+private:
+
   /// The STRUCTURAL_INTERFACE_VALUES records read and not yet given to the
   /// ASTContext.
   SmallVector<std::pair<ModuleFile *, RecordData>, 1>
