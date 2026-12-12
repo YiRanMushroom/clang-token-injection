@@ -169,3 +169,7 @@ def MetaHasDefinition : CXXMetaBuiltin<"has_definition",
     "bool(std::meta::info)", [NoThrow]>;
 def MetaIsInline : CXXMetaBuiltin<"is_inline",
     "bool(std::meta::info)", [NoThrow]>;
+// Whether the reflection is of a macro declaration (recon/spec/behavior.md
+// 5.4a: members_of gives them).
+def MetaIsMacro : CXXMetaBuiltin<"is_macro",
+    "bool(std::meta::info)", [NoThrow]>;

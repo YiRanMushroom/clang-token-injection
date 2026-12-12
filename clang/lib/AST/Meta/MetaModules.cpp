@@ -43,6 +43,11 @@ static const Decl *getExportableEntity(MetaContext &Ctx, ReflectionValue R,
   const Decl *D = nullptr;
   if (R.isDeclaration() || R.isTemplate() || R.isType())
     D = R.getDecl();
+  else if (R.isMacro()) // A macro template: its template.
+    D = R.castAsMacro()->getDescribedFunctionTemplate()
+            ? static_cast<const Decl *>(
+                  R.castAsMacro()->getDescribedFunctionTemplate())
+            : R.castAsMacro();
   if (!D) {
     failExpectedReflection(Ctx, "an entity", R);
     return nullptr;

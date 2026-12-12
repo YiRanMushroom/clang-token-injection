@@ -36,6 +36,7 @@
 #include "MetaEval.h"
 #include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
@@ -520,6 +521,9 @@ bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
       return false;
 
   if (auto *FD = dyn_cast<FunctionDecl>(D)) {
+    // A macro declaration (its return type stays decltype(auto)).
+    if (FD->hasAttr<TIMacroAttr>())
+      return true;
     for (FunctionDecl *R = FD->getMostRecentDecl(); R; R = R->getPreviousDecl())
       if (!R->getReturnType()->isUndeducedType() &&
           Sema.hasSatisfiedConstraints(R))
@@ -800,6 +804,8 @@ StringRef meta::describeReflection(ReflectionValue R) {
     return "a base description";
   case ReflectionKind::Module:
     return "a module";
+  case ReflectionKind::Macro:
+    return "a macro";
   case ReflectionKind::Preprocessor:
     switch (R.castAsPreprocessor()->getPart()) {
     case ReflectedPreprocessorPart::Context:
