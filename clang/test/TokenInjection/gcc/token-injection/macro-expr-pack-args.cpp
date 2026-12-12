@@ -2,25 +2,28 @@
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
-// Pack arguments of waiting expression-macro calls (user decision 2026-12-02:
-// "after instantiation everything is a concrete entity; use entities, not
-// text").  The arguments of a call that waits for the instantiation are
-// parsed at the definition as template code (`ts...` is a pack expansion
-// there); at the instantiation they are substituted, a pack expansion gives
-// one argument per element, the declaration is selected with them, and
-// `args` is assembled from them: one pre-parsed element per argument,
-// separated by commas.  source_text_of(args) throws for such a sequence;
-// display_string_of shows the elements.
+// Pack arguments of dependent expression-macro calls (spec 3.7; user decision
+// 2026-12-02: "after instantiation everything is a concrete entity; use
+// entities, not text").  A call whose dependent argument meets a parameter
+// that takes its type into account (here a constrained 'auto', spec 3.7,
+// 387f79e) is a dependent expression; at the instantiation its arguments
+// are substituted, a pack expansion gives one argument per element, the
+// declaration is selected with them, and `args` is assembled from them: one
+// pre-parsed element per argument, separated by commas.
+// source_text_of(args) throws for such a sequence; display_string_of shows
+// the elements.  With an unconstrained 'auto' the call would be expanded at
+// the definition with the tokens as written.
 
 #include <meta>
 #include <string_view>
 
 using seq = std::meta::token_sequence;
+template <class T> concept any_type = true;
 
 // The example of KNOWN_ISSUES 223.
 template <class... Ts> constexpr int cnt_helper(Ts...) { return sizeof...(Ts); }
 consteval seq cnt_impl(seq, seq args) { return ^^{ ::cnt_helper(\(args)) }; }
-consteval cnt!(auto&&...) = cnt_impl;
+consteval cnt!(any_type auto&&...) = cnt_impl;
 
 template <class... Ts> int f(Ts... ts) { return cnt!(ts...); }
 
@@ -35,7 +38,7 @@ consteval seq sumsq_impl(seq, seq args) {
     r = ^^{ \(r) + (\(a)) * (\(a)) };
   return r;
 }
-consteval sumsq!(auto&&...) = sumsq_impl;
+consteval sumsq!(any_type auto&&...) = sumsq_impl;
 template <class... Ts> int sq(Ts... ts) { return sumsq!(ts...); }
 template <class... Ts> int sq2(Ts... ts) { return sumsq!((ts * 2)...); }
 
@@ -54,17 +57,16 @@ consteval seq text_impl(seq, seq args) {
   }
   return ^^{ "no throw" };
 }
-consteval text!(auto&&...) = text_impl;
+consteval text!(any_type auto&&...) = text_impl;
 template <class... Ts> std::string_view txt(Ts... ts) { return text!(ts...); }
 
-// A receiver that names a pack is the element, also where the expansion
-// uses it twice.
+// A raw receiver macro ('this auto&&') on a pack: expanded at the definition,
+// inside the fold, as ordinary template code.
 struct A { int v; };
-consteval seq dbl(seq r, seq) { return ^^{ (\(r)).v + (\(r)).v }; } consteval dbl!(this auto&&, ...) = dbl;
+consteval seq dbl(seq r, seq) { return ^^{ ((\(r)).v + (\(r)).v) }; } consteval dbl!(this auto&&, ...) = dbl;
 template <class... Ts> int recv(Ts... ts) { return ((ts).dbl!() + ...); }
 
-// In the part of a block that waits for the instantiation (t.same!() with a
-// type-dependent receiver defers the rest of the block).
+// After a receiver call that is expanded at the definition (nothing waits).
 consteval seq same(seq r, seq) { return ^^{ (\(r)) }; } consteval same!(this auto&&, ...) = same;
 template <class T, class... Ts> int region(T t, Ts... ts) {
   auto u = t.same!();
@@ -72,8 +74,7 @@ template <class T, class... Ts> int region(T t, Ts... ts) {
 }
 
 // An operator macro whose operands name a pack: the operands are the
-// elements (outside of a region and in one), and a raw-token receiver
-// macro on a pack in a region.
+// elements; and a raw-token receiver macro on a pack.
 struct V { int v; };
 consteval seq vadd_impl(seq r, seq a) { return ^^{ (\(r)).v + (\(a)).v }; }
 consteval operator+(V, V) = vadd_impl;

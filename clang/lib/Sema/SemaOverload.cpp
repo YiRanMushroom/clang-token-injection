@@ -1402,28 +1402,36 @@ static void preferOperatorMacros(Sema &S, OverloadCandidateSet &CS) {
   };
   // Spec 3.7: an operator of a template that is substituted goes through
   // four steps, stopping at the first that gives a result: operator macros
-  // visible at the definition; operator functions visible at the definition
-  // (and the built-in meaning); operator macros found from the
-  // instantiation; operator functions found from the instantiation. The
-  // operator functions are chosen among as in any template (those found
-  // from the instantiation included): the steps decide only whether a macro
-  // is used.
+  // found at the definition; operator functions found at the definition
+  // (and the built-in meaning); operator macros found through the operand
+  // types at the instantiation, friends included; operator functions found
+  // at the instantiation. The operator functions are chosen among as in any
+  // template (those found at the instantiation included): the steps decide
+  // only whether a macro is used.
   SemaTokenInjection &TI = S.TokenInjection();
   if (uint64_t Mark = Viable ? TI.getOperatorDefinitionMark() : 0) {
     auto AtDefinition = [&](const OverloadCandidate &C) {
       return !C.Function || TI.isDeclaredAtOperatorDefinition(C.Function, Mark);
     };
-    bool MacroAtDefinition = false, FunctionAtDefinition = false;
+    // A macro found at the definition: by ordinary lookup where the
+    // expression is written, or by argument-dependent lookup through an
+    // operand that does not depend on a template parameter there.
+    auto MacroAtDefinition = [&](const OverloadCandidate &C) {
+      return C.IsADLCandidate ? TI.isOperatorMacroOfKnownOperand(C.Function)
+                              : AtDefinition(C);
+    };
+    bool MacroFound = false, FunctionFound = false;
     for (const OverloadCandidate &C : CS) {
-      if (!C.Viable || (IsMacro(C) && C.RewriteKind) || !AtDefinition(C))
+      if (!C.Viable || (IsMacro(C) && C.RewriteKind))
         continue;
-      (IsMacro(C) ? MacroAtDefinition : FunctionAtDefinition) = true;
+      if (IsMacro(C) ? MacroAtDefinition(C) : AtDefinition(C))
+        (IsMacro(C) ? MacroFound : FunctionFound) = true;
     }
-    if (MacroAtDefinition) {
+    if (MacroFound) {
       for (OverloadCandidate &C : CS)
-        if (C.Viable && IsMacro(C) && !AtDefinition(C))
+        if (C.Viable && IsMacro(C) && !MacroAtDefinition(C))
           Remove(C);
-    } else if (FunctionAtDefinition) {
+    } else if (FunctionFound) {
       Viable = false;
     }
   }

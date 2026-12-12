@@ -15,7 +15,8 @@ struct S {
   int get() { return count; }                                         // OK: count is declared above
   int twice();
 
-  (consteval { if (size_of(^^T) > 4) queue_injection(^^{ int big; }); })   // expected-error {{template parameter 'T' is not known where a '(consteval { })' block runs}}
+  (consteval { if (size_of(^^T) > 4) queue_injection(^^{ int big; }); })   // expected-error {{'^^T' is not a constant expression: 'T' is a template parameter}}
+  // error: '^^T' is not a constant expression: 'T' is a template parameter
 
   (consteval { queue_injection(^^{                                    // OK: the plain block is injected now
      consteval { if (size_of(^^T) > 4) queue_injection(^^{ int big; });        // and runs for each S<T>
@@ -43,8 +44,17 @@ int *ran = &once_ns::ran;
 
 // Added (spec 2.6): the error is for a dependent expression the block contains, also on a path that is not taken.
 template <class T> struct NotTaken {
-  (consteval { if (false) { auto s = size_of(^^T); } queue_injection(^^{ int ok; }); })   // expected-error {{template parameter 'T' is not known where a '(consteval { })' block runs}}
+  (consteval { if (false) { auto s = size_of(^^T); } queue_injection(^^{ int ok; }); })   // expected-error {{'^^T' is not a constant expression: 'T' is a template parameter}}
 };
+
+// Added: the wording for a non-type parameter, a type, and an expression that names no parameter.
+template <class T, int N> struct Named {
+  (consteval { for (int i = 0; i < N; ++i) queue_injection(^^{ ; }); })   // expected-error {{'N' is not a constant expression: 'N' is a template parameter}}
+  (consteval { T x{}; })                                                  // expected-error {{'T' is not a constant expression: 'T' is a template parameter}}
+};
+template <class T> void unnamed(T t) {
+  (consteval { auto n = sizeof(t); })                                     // expected-error {{'t' is not a constant expression: its type depends on a template parameter}}
+}
 
 // Added: a template parameter written in a token literal is only a token.
 template <class T> struct Lit {

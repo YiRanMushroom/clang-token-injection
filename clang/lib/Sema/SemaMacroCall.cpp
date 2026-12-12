@@ -363,7 +363,11 @@ static FunctionDecl *
 selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
                       const TemplateArgumentListInfo *TemplateArgs,
                       const SemaTokenInjection::MacroReceiver *Recv,
-                      ArrayRef<Expr *> Args, bool *NoneAccepts = nullptr) {
+                      ArrayRef<Expr *> Args, bool *NoneAccepts = nullptr,
+                      const SmallVectorImpl<Expr *> *ADLArgs = nullptr,
+                      ArrayRef<bool> DependentArgs = {},
+                      bool ReceiverDepends = false,
+                      bool *ChoiceDepends = nullptr) {
   SourceLocation Loc = R.getNameLoc();
   DeclarationName Name = R.getLookupName();
   SmallVector<Expr *, 8> CallArgs;
@@ -400,12 +404,62 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
       }))
     ADL = false;
   if (ADL) {
+    // As for a function call: at the definition, what depends on a template
+    // parameter brings no namespaces (\p ADLArgs leaves it out); in template
+    // code read at an instantiation, the actual types bring theirs, friends
+    // included (spec 3.7).
     ADLResult Found;
-    S.ArgumentDependentLookup(Name, Loc, CallArgs, Found);
+    S.ArgumentDependentLookup(
+        Name, Loc, ADLArgs ? ArrayRef<Expr *>(*ADLArgs) : ArrayRef<Expr *>(CallArgs),
+        Found);
     for (NamedDecl *D : Found)
       Consider(D);
   }
   F.resolveKind();
+  if (ChoiceDepends) {
+    // Spec 3.7: the choice depends on a template parameter when a dependent
+    // argument (\p DependentArgs; the receiver, \p ReceiverDepends, is the
+    // argument in position 0 for a candidate with a 'this' parameter) meets,
+    // in some candidate, a parameter that accepts or ranks arguments by their
+    // type, or when there is no candidate. A parameter that accepts any type
+    // ('...', an unconstrained 'auto') does not.
+    auto AcceptsAnyType = [](const ParmVarDecl *PD) {
+      QualType T = PD->getType().getNonReferenceType();
+      if (const auto *PE = T->getAs<PackExpansionType>())
+        T = PE->getPattern().getNonReferenceType();
+      const auto *TT = T->getAs<TemplateTypeParmType>();
+      return TT && TT->getDecl() && TT->getDecl()->isImplicit() &&
+             !TT->getDecl()->hasTypeConstraint();
+    };
+    *ChoiceDepends =
+        F.empty() || llvm::any_of(F, [&](const NamedDecl *D) {
+          const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
+          if (!FD)
+            return false;
+          unsigned NP = FD->getNumParams();
+          const TIMacroAttr *A = macroAttr(D);
+          bool HasThis = NP && A && A->getForm() == TIMacroAttr::ReceiverForm;
+          if (ReceiverDepends && HasThis &&
+              !AcceptsAnyType(FD->getParamDecl(0)))
+            return true;
+          // The parameter of the argument in position I: one written there,
+          // or a function parameter pack, which takes the rest; past them,
+          // '...'.
+          unsigned Self = HasThis ? 1 : 0;
+          bool PackLast = NP && FD->getParamDecl(NP - 1)->isParameterPack();
+          for (unsigned I = 0, N = DependentArgs.size(); I != N; ++I) {
+            if (!DependentArgs[I])
+              continue;
+            unsigned Pos = I + Self;
+            if (PackLast && Pos >= NP - 1)
+              Pos = NP - 1;
+            if (Pos < NP && !AcceptsAnyType(FD->getParamDecl(Pos)))
+              return true;
+          }
+          return false;
+        });
+    return nullptr;
+  }
   if (F.empty() && NoneAccepts) {
     *NoneAccepts = true;
     return nullptr;
@@ -579,10 +633,20 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   // parameter is decided with the known arguments where they decide it
   // (substituteKnown, T3-DEPMAC); the rest waits.
   MacroReceiver KnownReceiver;
+  bool UnknownReceiver = false;
+  // What argument-dependent lookup goes through at the definition: the
+  // receiver and the arguments that do not depend on a template parameter
+  // as written.
+  SmallVector<Expr *, 4> ADLArgs;
+  if (Receiver && !Receiver->Object->isTypeDependent())
+    ADLArgs.push_back(Receiver->Object);
   if (Receiver && Receiver->Object->isTypeDependent()) {
     KnownReceiver = *Receiver;
     KnownReceiver.Object = substituteKnown(Receiver->Object);
-    Receiver = &KnownReceiver;
+    if (KnownReceiver.Object)
+      Receiver = &KnownReceiver;
+    else
+      UnknownReceiver = true;
   }
   // 3.7: template arguments written after the name (name<T>!) that depend
   // on a template parameter and are not known yet: the macro cannot be
@@ -600,14 +664,16 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     else
       UnknownTemplateArgs = true;
   }
-  if (Receiver && !Receiver->Object)
-    return MacroExpansion::dependent(/*IsExpression=*/true);
-  // 3.7: a necessarily dependent call (P::name! with a dependent P that is
-  // not the current instantiation) waits.
+  // 3.7: a macro name that depends on a template parameter (P::name! with a
+  // dependent P that is not the current instantiation) cannot be found
+  // where the template is defined.
   if (SS.isNotEmpty() && S.isDependentScopeSpecifier(SS) &&
       !S.computeDeclContext(SS, /*EnteringContext=*/false) &&
-      !substituteKnown(SS))
-    return MacroExpansion::dependent(/*IsExpression=*/true);
+      !substituteKnown(SS)) {
+    Diag(NameLoc, diag::err_ti_macro_name_dependent)
+        << MacroName << SS.getRange();
+    return {};
+  }
   if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType()) &&
       R.isAmbiguous())
     return {};
@@ -655,46 +721,60 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   // call waits.
   bool PackArgs = llvm::any_of(
       ArgExprs, [](const Expr *E) { return isa<PackExpansionExpr>(E); });
-  if (llvm::any_of(ArgExprs, [](const Expr *E) {
-        return E->isTypeDependent() || E->isValueDependent() ||
-               E->isInstantiationDependent();
-      })) {
+  auto Depends = [](const Expr *E) {
+    return E->isTypeDependent() || E->isValueDependent() ||
+           E->isInstantiationDependent();
+  };
+  for (Expr *E : ArgExprs)
+    if (!Depends(E))
+      ADLArgs.push_back(E);
+  if (UnknownReceiver || llvm::any_of(ArgExprs, Depends)) {
     SmallVector<Expr *, 4> Known;
-    if (!substituteKnown(ArgExprs, Known, /*Evaluated=*/PackArgs))
+    if (!UnknownReceiver &&
+        substituteKnown(ArgExprs, Known, /*Evaluated=*/PackArgs)) {
+      ArgExprs.assign(Known.begin(), Known.end());
+    } else if (isParsingTemplateCode()) {
       return MacroExpansion::dependent(/*IsExpression=*/true);
-    ArgExprs.assign(Known.begin(), Known.end());
-  }
-  // 3.7: in template code parsed at an instantiation, step 1 chooses among
-  // the declarations visible where the template is defined (the active
-  // lookup mark); only if none of them accepts the call, step 2 looks up
-  // again from the instantiation.
-  FunctionDecl *Macro = nullptr;
-  if (hasActiveLookupMark()) {
-    bool NoneAccepts = false;
-    Macro = selectMacro(S, Sc, R, /*ADL=*/SS.isEmpty(), TemplateArgs, Receiver,
-                        ArgExprs, &NoneAccepts);
-    if (!Macro && !NoneAccepts)
-      return {};
-    if (!Macro) {
-      LookupMarkScope Unlimited(*this, /*Mark=*/0);
-      LookupResult Again(S, R.getLookupNameInfo(), Sema::LookupOrdinaryName);
-      Again.suppressDiagnostics();
-      S.LookupParsedName(Again, Sc, &SS, /*ObjectType=*/QualType());
-      if (Again.isAmbiguous())
-        return {};
-      Macro = selectMacro(S, Sc, Again, /*ADL=*/SS.isEmpty(), TemplateArgs,
-                          Receiver, ArgExprs);
-      if (Macro)
-        checkMacroAccess(S, Again, Macro, NameLoc);
     } else {
-      checkMacroAccess(S, R, Macro, NameLoc);
+      // 3.7: where the template is defined. If the choice depends on a
+      // template parameter (a dependent argument meets a parameter that
+      // takes its type into account, or nothing is found), the macro is
+      // chosen at the instantiation, with the actual types. Otherwise the
+      // call is expanded here: a dependent argument or receiver is plain
+      // tokens, which only a parameter that accepts any type takes (an
+      // lvalue of int stands for it).
+      SmallVector<bool, 4> DependentArgs;
+      for (const Expr *E : ArgExprs)
+        DependentArgs.push_back(E->isTypeDependent());
+      bool ChoiceDepends = false;
+      if (UnknownReceiver || llvm::is_contained(DependentArgs, true))
+        selectMacro(S, Sc, R, /*ADL=*/SS.isEmpty(), TemplateArgs, Receiver,
+                    ArgExprs, /*NoneAccepts=*/nullptr, &ADLArgs, DependentArgs,
+                    UnknownReceiver, &ChoiceDepends);
+      if (ChoiceDepends)
+        return MacroExpansion::dependent(/*IsExpression=*/true);
+      ASTContext &Ctx = S.Context;
+      for (Expr *&E : ArgExprs)
+        if (E->isTypeDependent())
+          E = new (Ctx)
+              OpaqueValueExpr(E->getBeginLoc(), Ctx.IntTy, VK_LValue);
+      if (UnknownReceiver) {
+        KnownReceiver.Object = new (Ctx) OpaqueValueExpr(
+            Receiver->Object->getBeginLoc(), Ctx.IntTy, VK_LValue);
+        Receiver = &KnownReceiver;
+      }
+      // The macro gets the arguments as written, packs included.
+      PackArgs = false;
     }
-  } else {
-    Macro = selectMacro(S, Sc, R, /*ADL=*/SS.isEmpty(), TemplateArgs, Receiver,
-                        ArgExprs);
-    if (Macro)
-      checkMacroAccess(S, R, Macro, NameLoc);
   }
+  // 3.7: in template code parsed at an instantiation, ordinary lookup
+  // finds what was visible where the template is defined (the active lookup
+  // mark), argument-dependent lookup what the actual types bring.
+  FunctionDecl *Macro =
+      selectMacro(S, Sc, R, /*ADL=*/SS.isEmpty(), TemplateArgs, Receiver,
+                  ArgExprs, /*NoneAccepts=*/nullptr);
+  if (Macro)
+    checkMacroAccess(S, R, Macro, NameLoc);
   if (!Macro)
     return {};
   CalledMacros[NameLoc.getRawEncoding()] = Macro;
@@ -721,19 +801,6 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   MacroExpansion Result{Expansion};
   Result.Block = Block;
   return Result;
-}
-
-ExprResult SemaTokenInjection::BuildWaitingInjection(SourceLocation Loc,
-                                                     SourceRange Range,
-                                                     ArrayRef<Token> Toks) {
-  // Operands in the body of the block, not here: no immediate invocation.
-  EnterExpressionEvaluationContext InBlock(
-      SemaRef, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
-  ExprResult Lit = ActOnTokenSequenceLiteral(Loc, Range, Toks, /*Pieces=*/{});
-  if (!Lit.isUsable())
-    return ExprError();
-  Expr *Arg = Lit.get();
-  return buildStdMetaCall("__queue_injection", Loc, Arg, Range.getEnd());
 }
 
 const TokenSequence *SemaTokenInjection::callMacro(
@@ -988,6 +1055,7 @@ SemaTokenInjection::substituteOperator(SourceLocation OpLoc,
   InjectionSite At;
   At.Context = S.CurContext;
   At.Loc = OpLoc;
+  At.LookupMark = getOperatorDefinitionMark();
   return H->InjectExpressionAtInstantiation(Expansion, Site, At);
 }
 

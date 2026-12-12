@@ -224,13 +224,6 @@ public:
   /// is not an odr-use (Sema::CheckConstantValueOperand).
   ExprResult CheckInterpolationOperand(Expr *E);
 
-  /// The statement of a consteval block that injects code waiting for the
-  /// instantiation (a macro call where declarations stand, 3.7; the rest of
-  /// a class template after a member macro call):
-  /// std::meta::__queue_injection(^^{ Toks }).
-  ExprResult BuildWaitingInjection(SourceLocation Loc, SourceRange Range,
-                                   ArrayRef<Token> Toks);
-
   /// std::meta, for what literals, interpolations and macro calls need of
   /// <meta> (the literal's type, __interp, __interpolable,
   /// __queue_injection; <__meta/token_sequence.h>, which the compiler
@@ -699,11 +692,9 @@ public:
 
   /// \name Template code parsed at an instantiation (T3-DEPMAC,
   /// SemaTokenInjectionHandler.cpp)
-  /// The tokens of a deferred region (the rest of a block from a statement
-  /// with a macro call) and of a waiting macro call (InjectedTokensExpr) are
-  /// parsed at each instantiation as code of the template, where they stand
-  /// (GCC round 3, "the part of a block that waits is template code"): in
-  /// the context of the pattern, with the names it recorded (function
+  /// The tokens of a macro call that is a dependent expression (spec 3.7,
+  /// InjectedTokensExpr) are parsed at each instantiation as code of the
+  /// template, where they stand: in the context of the pattern, with the names it recorded (function
   /// parameter packs included) and its template parameters in scope. The
   /// instantiator then substitutes what was parsed, as any template code:
   /// a pack expansion in the tokens expands, a discarded branch of
@@ -714,18 +705,6 @@ public:
   /// it (an element of a pack, a local not yet instantiated).
   ///@{
 
-  /// Parses the tokens of the placeholder \p S (InjectedTokensForm::
-  /// Statements) as statements of the template at \p Site (in the context
-  /// of the pattern, with the names of the pattern). \p Substitute is called
-  /// with the pattern statements of each statement as soon as it is parsed,
-  /// in Sema's state at the instantiation, so that it substitutes them
-  /// before the next statement is parsed: macro calls in that statement are
-  /// decided with the instantiated locals declared before it. \p Args: the
-  /// arguments of the instantiation (Sema's current context).
-  void ParseTemplateCodeAtInstantiation(
-      const InjectedTokensStmt *S, const InjectionSite &Site,
-      const MultiLevelTemplateArgumentList &Args,
-      llvm::function_ref<void(ArrayRef<Stmt *>)> Substitute);
   /// Parses the tokens of \p E as one expression of the template.
   ExprResult
   ParseTemplateCodeAtInstantiation(const InjectedTokensExpr *E,
@@ -736,24 +715,16 @@ public:
   /// current context (no other parse or instantiation has intervened).
   bool isParsingTemplateCode() const;
 
-  /// Spec 3.7: a class template whose body waits, from a macro call or a
-  /// '(consteval { })' block on, for its instantiation. Until then it counts
-  /// as having members not known yet, as a class with a dependent base does.
-  void noteWaitingMembers(const CXXRecordDecl *RD) {
-    ClassesWithWaitingMembers.insert(RD->getCanonicalDecl());
-  }
   /// Whether \p RD may have members that are not known yet: it has a
-  /// dependent base, or a part of its body waits (spec 3.7).
+  /// dependent base.
   bool hasUnknownMembers(const CXXRecordDecl *RD) const {
-    return RD->hasAnyDependentBases() ||
-           (!ClassesWithWaitingMembers.empty() && RD->isDependentContext() &&
-            ClassesWithWaitingMembers.count(RD->getCanonicalDecl()));
+    return RD->hasAnyDependentBases();
   }
 
   /// \name Lookup in template code that waits (GCC round 3, rule R2)
   /// Unqualified and namespace-qualified names in tokens of a template that
-  /// wait for the instantiation (a deferred region, a waiting call, the
-  /// rest of a block after an operator mark) are looked up as of the point
+  /// wait for the instantiation (a dependent expression) are looked up as
+  /// of the point
   /// where the tokens start: a namespace-scope declaration made after it
   /// is not found, nor a using-directive or using-declaration at namespace
   /// scope after it, nor a hidden friend that a namespace-scope declaration
@@ -859,7 +830,12 @@ public:
     uint64_t SavedMark;
     unsigned SavedLevel;
     int64_t SavedStart;
+    SmallVector<const FunctionDecl *, 2> SavedADLMacros;
   };
+  /// Whether the operator macro \p FD, which argument-dependent lookup found
+  /// for the operator expression being substituted, was found through an
+  /// operand that does not depend on a template parameter as written.
+  bool isOperatorMacroOfKnownOperand(const FunctionDecl *FD) const;
   /// The mark of the definition for the operator expression being
   /// substituted at this level of instantiation (0: none).
   uint64_t getOperatorDefinitionMark() const;
@@ -870,6 +846,11 @@ public:
   /// file always.
   bool isDeclaredAtOperatorDefinition(const FunctionDecl *FD,
                                       uint64_t Mark) const;
+  /// Whether \p FD (what it was instantiated from) was declared before the
+  /// mark \p Mark, or from the allocation point \p Start on (by the code
+  /// read under the mark).
+  bool isDeclaredBefore(const FunctionDecl *FD, uint64_t Mark,
+                        int64_t Start) const;
   ///@}
 
   /// The expression \p E of the template code being parsed, substituted
@@ -906,18 +887,6 @@ public:
   /// template). Nothing happens if \p E is not known (substituteKnown).
   void selectKnownOperator(Expr *E);
 
-  /// Whether the block-level statement \p S of a templated function has a
-  /// type-dependent operator expression (outside of nested blocks and lambda
-  /// bodies), for which an instantiation can select an operator macro: the
-  /// parser then puts an operator mark before it (InjectedTokensForm::
-  /// OperatorMark, T2-OPER-TMPL).
-  bool hasDependentOperator(Stmt *S);
-  /// Whether the instantiation with \p Args selects an operator macro for
-  /// one of the type-dependent operator expressions of the pattern statement
-  /// \p S (as hasDependentOperator) whose operands are known (the locals they
-  /// name are instantiated): probed by substitutions without effect.
-  bool selectsOperatorMacro(Stmt *S,
-                            const MultiLevelTemplateArgumentList &Args);
   /// Whether an operator macro is declared in this translation unit or in
   /// an AST file it reads. Until then no operator can select one, and the
   /// probes for them are skipped: code without operator macros pays nothing.
@@ -969,7 +938,6 @@ public:
   ///@}
 
 private:
-  llvm::SmallPtrSet<const CXXRecordDecl *, 4> ClassesWithWaitingMembers;
   /// getCalledMacro: the macro of each call, by the location of its name.
   llvm::DenseMap<SourceLocation::UIntTy, const FunctionDecl *> CalledMacros;
   /// The test-only builtins that parse tokens (SemaTokenInjectionTest.cpp).
@@ -1017,6 +985,10 @@ private:
   uint64_t OperatorDefinitionMark = 0;
   unsigned OperatorDefinitionLevel = 0;
   int64_t OperatorDefinitionStart = -1;
+  /// The operator macros that argument-dependent lookup finds through the
+  /// operands of that expression which do not depend on a template
+  /// parameter.
+  SmallVector<const FunctionDecl *, 2> OperatorADLMacros;
   /// The lookup mark at the end of the definition of each templated class
   /// of this translation unit (noteTemplatedClassEnd).
   llvm::DenseMap<const Decl *, uint64_t> TemplatedClassEnds;
@@ -1056,13 +1028,6 @@ private:
     TemplateCodeParse *Prev;
   };
   TemplateCodeParse *InnermostTemplateCode = nullptr;
-  /// Parses \p S as template code, as one expression if \p E is not null,
-  /// else as statements passed to \p Substitute one after the other.
-  ExprResult
-  parseTemplateCode(const InjectedTokensStmt *S, const InjectedTokensExpr *E,
-                    const InjectionSite &Site,
-                    const MultiLevelTemplateArgumentList &Args,
-                    llvm::function_ref<void(ArrayRef<Stmt *>)> Substitute);
   /// Runs \p Subst with Sema's state at the instantiation (unevaluated
   /// unless \p Evaluated, errors trapped); false if it failed or reported an
   /// error.

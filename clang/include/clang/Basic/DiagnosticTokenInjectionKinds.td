@@ -362,9 +362,8 @@ def err_ti_expansion_depth : Error<
   "macro expansions and injections nested more than %0 deep (use "
   "'-fexpansion-depth=' to increase the maximum)">;
 def err_ti_paren_block_dependent : Error<
-  "%select{template parameter %1|a template parameter}0 is not known where a "
-  "'(consteval { })' block runs: the block runs once, where the template is "
-  "defined">;
+  "'%0' is not a constant expression: %select{%2 is a template parameter|"
+  "its type depends on a template parameter}1">;
 def err_ti_bracket_rule : Error<
   "this '%0' pairs with a '%1' %select{written in the source|introduced by a "
   "consteval block or a macro}2; a bracket introduced by a consteval block or a "
@@ -429,6 +428,9 @@ def err_ti_macro_expr_dependent : Error<
   "the call of %select{expression|raw-token}1 macro %0 cannot be expanded "
   "here: choosing the macro needs a type that depends on a template "
   "parameter">;
+def err_ti_macro_name_dependent : Error<
+  "the name of macro %0 depends on a template parameter: a macro is found "
+  "where the template is defined">;
 def err_ti_macro_reflected : Error<"a macro cannot be reflected">;
 def note_ti_macro_of_name : Note<
   "there is a macro %0, but macros cannot be reflected">;

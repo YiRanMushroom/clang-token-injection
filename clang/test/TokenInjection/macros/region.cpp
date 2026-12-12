@@ -1,10 +1,9 @@
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fproc-macro -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
 
-// Deferred regions (T3-DEPMAC, GCC "Macros in templates round 3" R1): in a
-// block of a templated function, the statement that contains a macro call
-// and the rest of the block wait for the instantiation and are parsed there
-// with the template arguments known. Code before the region is checked at
-// the definition.
+// Macro calls in the blocks of a templated function (spec 3.7): a call is
+// expanded where the template is defined and its tokens are ordinary
+// template code; nothing waits, so the expansion is checked there, like the
+// code around it, also when the template is never instantiated.
 
 #include <meta>
 
@@ -14,11 +13,10 @@ consteval seq bad(seq, seq) { return ^^{ undeclared_name; }; } consteval bad!(..
 consteval seq twice(seq, seq a) { return ^^{ (\(a) + \(a)) }; } consteval twice!(...) = twice;
 consteval seq decl(seq, seq a) { return ^^{ int made = \(a); }; } consteval decl!(...) = decl;
 
-// Never instantiated: the region gives no diagnostic, the code before it
-// does.
-template <class T> void n1() { int x = 0; bad!(); }
-template <class T> void n2() { x; bad!(); } // expected-error {{use of undeclared identifier 'x'}}
-template <class T> void n3() { if (true) { bad!(); } f(); } // expected-error {{use of undeclared identifier 'f'}}
+// Never instantiated: the expansion is checked like the code around it.
+template <class T> void n1() { int x = 0; bad!(); } // expected-error {{use of undeclared identifier 'undeclared_name'}} expected-note {{in expansion of macro 'bad'}}
+template <class T> void n2() { x; bad!(); } // expected-error {{use of undeclared identifier 'x'}} expected-error {{use of undeclared identifier 'undeclared_name'}} expected-note {{in expansion of macro 'bad'}}
+template <class T> void n3() { if (true) { bad!(); } f(); } // expected-error {{use of undeclared identifier 'f'}} expected-error {{use of undeclared identifier 'undeclared_name'}} expected-note {{in expansion of macro 'bad'}}
 
 // Locals before the region, nested blocks, a declaration made by an
 // expansion, a loop, a lambda body.
@@ -47,9 +45,8 @@ template <class T> constexpr int sw(T v) {
 }
 static_assert(sw(1) == 2 && sw(2) == 0);
 
-// A macro call on a local declared in the region, whose expansion is a
-// declaration: each statement of the region is substituted as soon as it
-// is parsed, so the local is known to the next one.
+// A macro call on a local whose type depends on a template parameter, whose
+// expansion is a declaration: the next statement knows what it declared.
 consteval seq same(seq r, seq) { return ^^{ (\(r)) }; } consteval same!(this auto&&, ...) = same;
 consteval seq decl_v(seq r, seq a) { return ^^{ int \(a) = (\(r)).v; }; } consteval decl_v!(this auto&&, ...) = decl_v;
 struct HasV { int v = 4; };
@@ -61,8 +58,8 @@ template <class T> constexpr int m1(T t) {
 }
 static_assert(m1(HasV{}) == 8);
 
-// An operator mark probes only the branch of an if constexpr that the
-// instantiation keeps: the discarded one is never substituted.
+// The branch of an if constexpr that the instantiation discards is never
+// substituted.
 template <class T> struct NoInst { static_assert(sizeof(T) == 0); static int *f(); };
 template <class T> constexpr int ic(T v) {
   if constexpr (sizeof(T) < 100) return 1;

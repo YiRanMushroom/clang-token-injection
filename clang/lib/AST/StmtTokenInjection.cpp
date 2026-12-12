@@ -65,8 +65,6 @@ StringRef InjectedTokensStmt::getFormName(InjectedTokensForm F) {
     return "namespace";
   case InjectedTokensForm::Expression:
     return "expression";
-  case InjectedTokensForm::OperatorMark:
-    return "operator-mark";
   case InjectedTokensForm::Declaration:
     return "declaration";
   }
