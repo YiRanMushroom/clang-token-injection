@@ -362,8 +362,9 @@ def err_ti_expansion_depth : Error<
   "macro expansions and injections nested more than %0 deep (use "
   "'-fexpansion-depth=' to increase the maximum)">;
 def err_ti_paren_block_dependent : Error<
-  "'(consteval { })' cannot be evaluated here: it depends on a template "
-  "parameter">;
+  "%select{template parameter %1|a template parameter}0 is not known where a "
+  "'(consteval { })' block runs: the block runs once, where the template is "
+  "defined">;
 def err_ti_bracket_rule : Error<
   "this '%0' pairs with a '%1' %select{written in the source|introduced by a "
   "consteval block or a macro}2; a bracket introduced by a consteval block or a "

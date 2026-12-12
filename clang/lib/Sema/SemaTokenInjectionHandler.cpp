@@ -563,6 +563,101 @@ bool SemaTokenInjection::hasActiveLookupMark() const {
          SemaRef.CodeSynthesisContexts.size() == LookupMarkLevel;
 }
 
+namespace {
+/// The template parameter that a type or an expression names, if any.
+class NamedParameterFinder : public RecursiveASTVisitor<NamedParameterFinder> {
+public:
+  const NamedDecl *Param = nullptr;
+  bool VisitTemplateTypeParmType(TemplateTypeParmType *T) {
+    Param = T->getDecl();
+    return !Param;
+  }
+  bool VisitDeclRefExpr(DeclRefExpr *E) {
+    if (E->getDecl()->isTemplateParameter())
+      Param = E->getDecl();
+    return !Param;
+  }
+  bool VisitTemplateSpecializationType(TemplateSpecializationType *T) {
+    if (TemplateDecl *TD = T->getTemplateName().getAsTemplateDecl())
+      if (TD->isTemplateParameter())
+        Param = TD;
+    return !Param;
+  }
+};
+
+/// The first expression, variable or type of a statement, in the order of
+/// the source, that depends on a template parameter.
+class FirstDependenceFinder
+    : public RecursiveASTVisitor<FirstDependenceFinder> {
+  using Base = RecursiveASTVisitor<FirstDependenceFinder>;
+
+public:
+  bool Found = false;
+  SourceRange Range;
+  const NamedDecl *Param = nullptr;
+
+  bool TraverseStmt(Stmt *S) {
+    auto *E = dyn_cast_or_null<Expr>(S);
+    if (!E || !E->isInstantiationDependent())
+      return Base::TraverseStmt(S);
+    Found = true;
+    Range = E->getSourceRange();
+    NamedParameterFinder P;
+    P.TraverseStmt(E);
+    Param = P.Param;
+    return false;
+  }
+  bool VisitValueDecl(ValueDecl *D) {
+    if (D->getType().isNull() || !D->getType()->isInstantiationDependentType())
+      return true;
+    Found = true;
+    Range = D->getSourceRange();
+    NamedParameterFinder P;
+    P.TraverseType(D->getType());
+    Param = P.Param;
+    return false;
+  }
+  bool VisitTypeLoc(TypeLoc TL) {
+    if (!TL.getType()->isInstantiationDependentType())
+      return true;
+    Found = true;
+    Range = TL.getSourceRange();
+    NamedParameterFinder P;
+    P.TraverseType(TL.getType());
+    Param = P.Param;
+    return false;
+  }
+};
+} // namespace
+
+bool SemaTokenInjection::diagnoseDependentDefinitionBlock(const Expr *Call) {
+  // The call of the block: its lambda is the object of the call, or the
+  // callee names the call operator of a static lambda.
+  const LambdaExpr *Lambda = nullptr;
+  SmallVector<const Stmt *, 8> Work{Call};
+  while (!Lambda && !Work.empty()) {
+    const Stmt *S = Work.pop_back_val();
+    if (!S)
+      continue;
+    if ((Lambda = dyn_cast<LambdaExpr>(S)))
+      break;
+    Work.append(S->child_begin(), S->child_end());
+  }
+  if (!Lambda)
+    return false;
+  FirstDependenceFinder F;
+  F.TraverseStmt(const_cast<Stmt *>(Lambda->getBody()));
+  if (!F.Found)
+    return false;
+  if (F.Param && F.Param->getIdentifier())
+    Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
+        << 0 << F.Param << F.Range;
+  else
+    Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
+        << 1 << 0 << F.Range;
+  return true;
+}
+
 SemaTokenInjection::OperatorDefinitionScope::OperatorDefinitionScope(
     SemaTokenInjection &TI, const Expr *Pattern)
     : TI(TI), SavedMark(TI.OperatorDefinitionMark),

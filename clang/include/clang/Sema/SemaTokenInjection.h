@@ -809,6 +809,36 @@ public:
   /// Whether a lookup mark is active at the current level.
   bool hasActiveLookupMark() const;
 
+  /// Spec 2.6: active while the parser reads a '(consteval { })' block of a
+  /// template that is being defined. The block runs now, once, not at each
+  /// instantiation: its lambda (and the lambdas in it) is not dependent,
+  /// though template parameters are in scope, and the block's declaration
+  /// stands outside of the template, so that no instantiation runs it again.
+  class DefinitionBlockScope {
+  public:
+    DefinitionBlockScope(SemaTokenInjection &TI, bool Active)
+        : TI(TI), Saved(TI.DefinitionBlock) {
+      TI.DefinitionBlock = Active;
+    }
+    ~DefinitionBlockScope() { TI.DefinitionBlock = Saved; }
+    DefinitionBlockScope(const DefinitionBlockScope &) = delete;
+    DefinitionBlockScope &operator=(const DefinitionBlockScope &) = delete;
+
+  private:
+    SemaTokenInjection &TI;
+    bool Saved;
+  };
+  bool isParsingDefinitionBlock() const { return DefinitionBlock; }
+  /// The block of a DefinitionBlockScope has been parsed and is about to
+  /// run: what its evaluation parses is not part of it. Returns whether the
+  /// scope was active.
+  bool takeDefinitionBlock() { return std::exchange(DefinitionBlock, false); }
+  /// Spec 2.6: the evaluation of such a block, whose call is \p Call, failed
+  /// or cannot be done. If the block has an expression, a variable or a type
+  /// that depends on a template parameter, reports at the first of them that
+  /// the parameter is not known where the block runs, and returns true.
+  bool diagnoseDependentDefinitionBlock(const Expr *Call);
+
   /// Active while template instantiation substitutes the operator
   /// expression \p Pattern of a template (spec 3.7, operators): overload
   /// resolution for it stops at the first of the four steps that gives a
@@ -979,6 +1009,8 @@ private:
   /// (negative: unknown): what is allocated from there on was declared by
   /// the code parsed under the mark, and is found.
   int64_t LookupMarkStart = -1;
+  /// DefinitionBlockScope.
+  bool DefinitionBlock = false;
   /// OperatorDefinitionScope: the mark (0: none), the level of
   /// instantiation it applies at, and, if it is a lookup mark, the
   /// allocation point from which declarations are found again.
