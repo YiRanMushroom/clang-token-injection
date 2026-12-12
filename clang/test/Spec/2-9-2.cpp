@@ -10,7 +10,6 @@
 using namespace std::meta;
 using seq = token_sequence;
 
-consteval void error(const char *msg) { throw msg; }
 struct fake_mutex { constexpr void lock() { ++locks; } int locks = 0; };
 namespace std { template <class M> struct lock_guard { constexpr lock_guard(M &m) { m.lock(); } }; }
 
@@ -25,7 +24,7 @@ struct S { const char *a = peek!(); };    // "more": the next token is `;`
 // A macro that takes the block after its call:
 consteval seq locked_impl(seq, seq mtx) {
   auto p = std::meta::current_input();
-  if (!std::meta::token_at(p).is("{")) error("locked!: a block must follow");
+  if (!std::meta::token_at(p).is("{")) throw std::meta::exception("locked!: a block must follow", ^^locked_impl);
   auto end = std::meta::skip_group(p);
   seq body = std::meta::tokens_between(p, end);      // `{ ... }`, the braces included
   std::meta::queue_resume_at(end);                   // the block is not read again after the expansion

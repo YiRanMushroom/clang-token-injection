@@ -10,6 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 #include "clang/Sema/SemaLambda.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "TypeLocBuilder.h"
 #include "clang/AST/ASTLambda.h"
 #include "clang/AST/CXXInheritance.h"
@@ -1164,7 +1165,12 @@ void Sema::ActOnLambdaExpressionAfterIntroducer(LambdaIntroducer &Intro,
   // once the bug is fixed.
   CXXRecordDecl::LambdaDependencyKind LambdaDependencyKind =
       CXXRecordDecl::LDK_Unknown;
-  if (CurScope->getTemplateParamParent() != nullptr) {
+  if (getLangOpts().TokenInjection &&
+      TokenInjection().isParsingDefinitionBlock()) {
+    // recon/spec/behavior.md 2.6: a '(consteval { })' block of a template
+    // runs where the template is defined.
+    LambdaDependencyKind = CXXRecordDecl::LDK_NeverDependent;
+  } else if (CurScope->getTemplateParamParent() != nullptr) {
     LambdaDependencyKind = CXXRecordDecl::LDK_AlwaysDependent;
   } else if (Scope *ParentScope = CurScope->getParent()) {
     // Given a lambda defined inside a requires expression,

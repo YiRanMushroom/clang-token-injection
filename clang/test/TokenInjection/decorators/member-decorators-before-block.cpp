@@ -29,9 +29,11 @@ template <class T>
 struct Tmpl { @mark T v; @mark T u; int w; consteval { queue_injection(count_marked(^^Tmpl)); } };
 static_assert(Tmpl<int>::marked == 2);
 
-// The block given by a decorator of the class template, as template code.
+// The block given by a decorator of the class template, as template code:
+// a plain block, which runs for each specialization (a bracketed block
+// would run once, where the template is defined: spec 2.6).
 consteval decorator_result counted(info c) {
-  return add_members(^^{ (consteval { queue_injection(count_marked(^^\(id(identifier_of(c))))); }) });
+  return add_members(^^{ consteval { queue_injection(count_marked(^^\(id(identifier_of(c))))); } });
 }
 @counted template <class T> struct Added { @mark T v; int w; };
 static_assert(Added<char>::marked == 1);

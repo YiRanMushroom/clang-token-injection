@@ -20,13 +20,12 @@ static_assert(std::is_same_v<decltype(gtl::taken_block::found), bool>);
 static_assert(std::is_same_v<decltype(gtl::take_block), gtl::taken_block()>);
 
 // What the example leaves out.
-consteval void error(const char *msg) { throw msg; }
 std::mutex mtx;
 int counter = 0;
 
 consteval seq locked_impl(seq, seq mtx) {
   auto [body, found] = gtl::take_block();
-  if (!found) error("locked!: a block must follow");
+  if (!found) throw std::meta::exception("locked!: a block must follow", ^^locked_impl);
   return ^^{ { std::lock_guard _g(\(mtx)); \(body) } };
 }
 consteval locked!(...) = locked_impl;
