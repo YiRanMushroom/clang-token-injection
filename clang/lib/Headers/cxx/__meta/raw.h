@@ -173,6 +173,20 @@ consteval void store(address __a, __detail::__stored<_Tp> __v) {
   }
 }
 
+/// Stores the \p __n values [__first, __first + __n) (the evaluator's) at
+/// \p __dst, one after another: what store does for each, in one call.
+template <storable _Tp>
+  requires(!std::is_array_v<_Tp>)
+consteval void store_range(address __dst, const _Tp *__first, std::size_t __n) {
+  __builtin_meta_raw_store_range(__dst, __first, __n);
+}
+/// The reverse: the \p __n values at \p __src into [__first, __first + __n).
+template <storable _Tp>
+  requires(!std::is_array_v<_Tp>)
+consteval void load_range(_Tp *__first, address __src, std::size_t __n) {
+  __builtin_meta_raw_load_range(__first, __src, __n);
+}
+
 /// Copies \p __bytes bytes from \p __src to \p __dst; they may overlap.
 consteval void copy(address __dst, address __src, std::size_t __bytes) {
   __builtin_meta_raw_copy(__dst, __src, __bytes);

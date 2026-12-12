@@ -56,7 +56,7 @@ using namespace clang;
 namespace {
 /// A decoded std::meta::wire_data value (wire.h __serialize).
 struct Wire {
-  char Kind = 0; // 'i', 'u', 'f', 's', 'l'
+  char Kind = 0; // 'i', 'u', 'f', 's', 'l' (a packed list 'a' is read as 'l')
   long long I = 0;
   unsigned long long U = 0;
   std::string S;
@@ -103,6 +103,36 @@ bool parseWire(const char *&P, const char *E, Wire &W, unsigned Depth = 0) {
       if (!parseWire(P, E, X, Depth + 1))
         return false;
     return true;
+  case 'a': {
+    // A list of integers stored as they are: the element class ('i', 'u',
+    // 'b'), its size, the count, the values.
+    if (E - P < 2)
+      return false;
+    char Class = P[0];
+    unsigned Size = (unsigned char)P[1];
+    P += 2;
+    if ((Class != 'i' && Class != 'u' && Class != 'b') ||
+        (Size != 1 && Size != 2 && Size != 4 && Size != 8) ||
+        (Class == 'b' && Size != 1) || !get8(P, E, N) ||
+        N > (unsigned long long)(E - P) / Size)
+      return false;
+    W.Kind = 'l';
+    W.L.resize(N);
+    for (Wire &X : W.L) {
+      unsigned long long V = 0;
+      std::memcpy(&V, P, Size);
+      P += Size;
+      if (Class == 'i') {
+        unsigned Shift = 64 - 8 * Size;
+        X.Kind = 'i';
+        X.I = (long long)(V << Shift) >> Shift;
+      } else {
+        X.Kind = 'u';
+        X.U = Class == 'b' ? V != 0 : V;
+      }
+    }
+    return true;
+  }
   default:
     // Floating-point values are not sent in queries.
     return false;

@@ -53,6 +53,14 @@ def MetaRawLoadObject : CXXMetaBuiltin<"raw_load_object",
 def MetaRawStoreObject : CXXMetaBuiltin<"raw_store_object",
     "void(unsigned long long int, void const*)", [NoThrow]>;
 
+// raw_store_range(a, first, n) / raw_load_range(first, a, n): the n
+// elements of an array of the evaluator from first, as raw_store_object /
+// raw_load_object do one after another.
+def MetaRawStoreRange : CXXMetaBuiltin<"raw_store_range",
+    "void(unsigned long long int, void const*, size_t)", [NoThrow]>;
+def MetaRawLoadRange : CXXMetaBuiltin<"raw_load_range",
+    "void(void*, unsigned long long int, size_t)", [NoThrow]>;
+
 // raw_relocate(dst, src, n): n objects of the evaluator move from src to dst
 // bit for bit, and every pointer into them follows (spec 17.6).
 def MetaRawRelocate : CXXMetaBuiltin<"raw_relocate",

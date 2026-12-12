@@ -86,6 +86,43 @@ consteval std::size_t members() {
 }
 static_assert(members() == 2);
 
+// store_range / load_range: n values of one array in one call.
+struct P2 { int x; double y; };
+consteval bool ranges() {
+  int a[4] = {1, -2, 3, -4};
+  P2 ps[2] = {{1, 0.5}, {2, 1.5}};
+  E es[2] = {E::a, E::a};
+  raw::address p = raw::alloc(64);
+  raw::store_range(p, a + 1, 3);
+  bool ok = raw::load<int>(p) == -2 && raw::load<int>(p + 8) == -4;
+  int b[3] = {};
+  raw::load_range(b, p, 3);
+  ok = ok && b[0] == -2 && b[1] == 3 && b[2] == -4;
+  raw::store_range(p, ps, 2);
+  P2 qs[2];
+  raw::load_range(qs, p, 2);
+  ok = ok && qs[1].x == 2 && qs[1].y == 1.5 && qs[0].y == 0.5;
+  raw::store_range(p, es, 2);
+  ok = ok && raw::load<E>(p + 2) == E::a;
+  int one = 7;
+  raw::store_range(p, &one, 1);
+  raw::load_range(b, p, 0);
+  ok = ok && raw::load<int>(p) == 7 && b[0] == -2;
+  raw::free(p);
+  return ok;
+}
+static_assert(ranges());
+// More elements than the array has.
+consteval bool past_end() {
+  int a[2] = {1, 2};
+  raw::address p = raw::alloc(16);
+  raw::store_range(p, a, 3); // expected-note {{in call to}}
+  // expected-note@* {{subexpression not valid in a constant expression}}
+  raw::free(p);
+  return true;
+}
+static_assert(past_end()); // expected-error {{static assertion expression is not an integral constant expression}} expected-note {{in call to}}
+
 // Memory still allocated when an evaluation succeeds is an error, noted at the
 // call outside the library that allocated it.
 consteval raw::address leak() {
