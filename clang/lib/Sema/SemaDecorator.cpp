@@ -107,12 +107,16 @@ bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
     S.Diag(AtLoc, diag::err_ti_decorated_partial_specialization);
     return false;
   }
-  // Spec 12.5: the decorators of a member template of a templated class,
-  // also those written before its template-head, run on each of its
-  // specializations, not on the member template when the class is
-  // instantiated; an explicit specialization of the member template written
-  // before one is formed never runs them.
+  // Spec 12.5: the decorators of a member class or variable template of a
+  // templated class, also those written before its template-head, run on
+  // each of its specializations, not on the member template when the class
+  // is instantiated; an explicit specialization of the member template
+  // written before one is formed never runs them. A member function
+  // template is decorated on its declaration (12.1, 12.4): written before
+  // its template-head, they run on the member template when the class is
+  // instantiated.
   if (PerSpecialization && !AfterTemplateHead && D->getDescribedTemplate() &&
+      !isa<FunctionTemplateDecl>(D->getDescribedTemplate()) &&
       D->getDeclContext()->isRecord() &&
       D->getDeclContext()->isDependentContext())
     AfterTemplateHead = true;

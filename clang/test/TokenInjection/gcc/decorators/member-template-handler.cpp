@@ -5,10 +5,12 @@
 // A decorator before the template-head of a member template of a plain class
 // runs once, on the member template; here it records the template on its
 // class with annotate (parent_of), and the recorded reflection is spliced.
-// clang: spec 12.5 (main ruling 2026-12-08): in a class template, the
-// decorators of a member template run on each of its specializations when it
-// is formed, not on M<int>::handler when M<int> is instantiated; here each
-// one counts itself at program start.
+// clang: spec 12.1, 12.4 (FIX-DECORATOR-MEMBER-TEMPLATE-BEFORE-HEAD, replacing
+// the main ruling of 2026-12-08): in a class template, a decorator before the
+// template-head of a member function template runs on the member template of
+// each specialization when that is instantiated (M<int>::handler, once), not
+// on each specialization of the member template; it counts itself at program
+// start.
 
 #include <meta>
 #include <cstdio>
@@ -73,10 +75,10 @@ int main() {
   Plain p;
   int c = p.template [: e_plain.handler :]<^^target_b>();
   std::printf("%d %d %d %d\n", a, b, c, runs);
-  if (a != 15 || b != 25 || c != 23 || runs != 2)
+  if (a != 15 || b != 25 || c != 23 || runs != 1)
     __builtin_abort();
 }
 // dg2lit: dg-output, see the CHECK lines at the end
 
 // dg-output of the original test:
-// CHECK: 15 25 23 2
+// CHECK: 15 25 23 1
