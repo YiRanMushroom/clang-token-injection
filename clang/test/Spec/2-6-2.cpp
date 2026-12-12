@@ -41,6 +41,11 @@ Once<int> o1;
 Once<long> o2;
 int *ran = &once_ns::ran;
 
+// Added (spec 2.6): the error is for a dependent expression the block contains, also on a path that is not taken.
+template <class T> struct NotTaken {
+  (consteval { if (false) { auto s = size_of(^^T); } queue_injection(^^{ int ok; }); })   // expected-error {{template parameter 'T' is not known where a '(consteval { })' block runs}}
+};
+
 // Added: a template parameter written in a token literal is only a token.
 template <class T> struct Lit {
   (consteval { queue_injection(^^{ T *p = nullptr; static constexpr int size = sizeof(T); }); })
