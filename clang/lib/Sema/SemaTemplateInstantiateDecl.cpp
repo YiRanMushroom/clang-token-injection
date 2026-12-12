@@ -1978,6 +1978,19 @@ Decl *TemplateDeclInstantiator::VisitVarDecl(VarDecl *D,
 
   Var->setImplicit(D->isImplicit());
 
+  // The variable of a static block (spec 16d, TokenInjectionParser::
+  // finishStaticBlock) is instantiated with the class, not on use.
+  if (D->isImplicit() && Var->isStaticDataMember() && D->hasAttr<UsedAttr>() &&
+      !Var->isInvalidDecl()) {
+    SourceLocation Loc;
+    if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(Owner))
+      Loc = Spec->getPointOfInstantiation();
+    else if (const MemberSpecializationInfo *MSInfo =
+                 cast<CXXRecordDecl>(Owner)->getMemberSpecializationInfo())
+      Loc = MSInfo->getPointOfInstantiation();
+    SemaRef.MarkVariableReferenced(Loc, Var);
+  }
+
   if (Var->isStaticLocal())
     SemaRef.CheckStaticLocalForDllExport(Var);
 
