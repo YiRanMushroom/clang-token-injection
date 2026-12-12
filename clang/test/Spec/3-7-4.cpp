@@ -1,4 +1,5 @@
-// recon/spec/behavior.md 3.7, example 4: a macro declared after the template is not a candidate, also when it would be more exact.
+// recon/spec/behavior.md 3.7, example 4: a call expanded at the definition stays as it is, also when a macro
+// declared later would be more exact.
 
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
@@ -8,15 +9,14 @@
 #include <meta>
 using namespace std::meta;
 using seq = token_sequence;
+consteval seq note_int(seq, seq) { return ^^{ 20 }; }   // added: the implementation
 
-// Changed: the declaration has its body here, since the call below is expanded where k2 is defined.
-@std::meta::macro consteval seq note(seq, seq) { return ^^{ 10 }; }      // note!(...), before the template
-consteval seq note_int(seq, seq) { return ^^{ 20 }; }
+@std::meta::macro consteval seq note(seq, seq) { return ^^{ 0 }; }   // note!(...), before the template
 
 template <class T>
-constexpr int k2(T t) { return note!(t); }           // note!(...), expanded here (changed for the check: returns it)
+constexpr int k2(T t) { return note!(t); }           // only raw candidates: note!(...), expanded here (changed for the check: returns it)
 
 consteval note!(int) = note_int;                     // after the template
-constexpr int h2() { return k2(1); }                 // still note!(...)
-static_assert(h2() == 10);
-static_assert(note!(1) == 20);                       // outside of the template the more exact one is chosen
+constexpr int h2() { return k2(1); }                 // still note!(...) (changed for the check: constexpr, returns it)
+static_assert(h2() == 0);
+static_assert(note!(1) == 20);                       // added: outside of the template the more exact one is chosen
