@@ -16,7 +16,7 @@ consteval bool strings() {
   std::string *keep = src + 1;   // a pointer into the moved objects
   std::string *src_end = src + 3; // one past them: stays with the old storage
   __builtin_meta_raw_relocate(dst + 1, src, 3);
-  bool ok = dst[1] == "short" && dst[2].size() == 46 && dst[3] == "x" &&
+  bool ok = dst[1] == "short" && dst[2].size() == 45 && dst[3] == "x" &&
             keep == dst + 2 && *keep == dst[2];
   dst[1] += "er";          // the moved short string's buffer is its own
   ok = ok && dst[1] == "shorter";

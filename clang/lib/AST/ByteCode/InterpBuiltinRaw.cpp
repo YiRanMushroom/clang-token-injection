@@ -271,18 +271,21 @@ static bool relocate(InterpState &S, const Pointer &DstP, const Pointer &SrcP,
   uint64_t Lo = SrcStart, Hi = SrcStart + Bytes;
   int64_t Delta = int64_t(DstStart) - int64_t(SrcStart);
   SmallVector<Pointer *, 16> Hit;
+  // A pointer is into the objects if its base is (a pointer into one of
+  // them), or if it is an element pointer of the source array at them.
+  auto Inside = [&](const PtrView &V) {
+    return V.Base != Src->Base && V.Base >= Lo && V.Base < Hi;
+  };
   for (Pointer *P = SB->firstPointer(); P; P = P->nextInBlock()) {
     PtrView V = P->view();
-    if ((V.Base >= Lo && V.Base < Hi) ||
-        (V.Base == Src->Base && !V.isElementPastEnd() && V.Offset >= Lo &&
-         V.Offset < Hi))
+    if (Inside(V) || (V.Base == Src->Base && V.Offset != V.Base &&
+                      !V.isElementPastEnd() && V.Offset >= Lo && V.Offset < Hi))
       Hit.push_back(P);
   }
   for (Pointer *P : Hit) {
     PtrView V = P->view();
-    unsigned NewBase = (V.Base >= Lo && V.Base < Hi)
-                           ? unsigned(int64_t(V.Base) + Delta)
-                           : Dst->Base;
+    unsigned NewBase =
+        Inside(V) ? unsigned(int64_t(V.Base) + Delta) : Dst->Base;
     uint64_t NewOffset = V.isElementPastEnd() ? V.Offset
                                               : uint64_t(int64_t(V.Offset) + Delta);
     P->retarget(DB, NewBase, NewOffset);
