@@ -6577,6 +6577,9 @@ ASTFileSignature ASTWriter::WriteASTCore(Sema *SemaPtr, StringRef isysroot,
   if (!StructuralInterfaceRecord.empty())
     Stream.EmitRecord(STRUCTURAL_INTERFACE_VALUES, StructuralInterfaceRecord);
 
+  // After everything that can hold a reflection of a preprocessor part.
+  WritePreprocessorParts();
+
   // Write the record containing weak undeclared identifiers.
   if (!WeakUndeclaredIdentifiers.empty())
     Stream.EmitRecord(WEAK_UNDECLARED_IDENTIFIERS,

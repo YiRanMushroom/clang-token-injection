@@ -570,29 +570,59 @@ void ASTRecordWriter::writeTokenSequenceRef(const TokenSequence *TS) {
 
 void ASTRecordWriter::writePreprocessorPartRef(
     const ReflectedPreprocessorPart *P) {
-  push_back(P->getPart());
-  AddSourceLocation(P->getPoint());
+  // By index: a context or its definitions hold every macro, written once in
+  // the PREPROCESSOR_PARTS record, however many reflections refer to it.
+  push_back(Writer->getPreprocessorPartID(getASTContext(), P));
+}
+
+unsigned ASTWriter::getPreprocessorPartID(const ASTContext &Ctx,
+                                          const ReflectedPreprocessorPart *P) {
+  assert(!PreprocessorPartsWritten && "a reflection of a preprocessor part "
+                                      "written after PREPROCESSOR_PARTS");
+  auto [It, New] = PreprocessorPartIDs.try_emplace(P, PreprocessorPartIDs.size());
+  if (!New)
+    return It->second;
+  RecordData &R = PreprocessorPartFields;
+  PreprocessorPartStarts.push_back(R.size());
+  R.push_back(P->getPart());
+  AddSourceLocation(P->getPoint(), R);
   // Where the counter stands: when a live context was taken, or the next
   // value of one read.
-  push_back(P->isLive() ? P->getCounter() : P->getNextCounter());
+  R.push_back(P->isLive() ? P->getCounter() : P->getNextCounter());
   // The place as __FILE__ and __LINE__ give it where it was taken: in the
   // reader the file of the point has another (absolute) name.
   if (P->getPart() == ReflectedPreprocessorPart::Context ||
       P->getPart() == ReflectedPreprocessorPart::EvaluationPlace) {
-    auto [File, Line] = P->getPlace(getASTContext());
-    AddString(File);
-    push_back(Line);
+    auto [File, Line] = P->getPlace(Ctx);
+    AddString(File, R);
+    R.push_back(Line);
   }
-  if (P->getPart() != ReflectedPreprocessorPart::Context &&
-      P->getPart() != ReflectedPreprocessorPart::MacroDefinitions)
+  if (P->getPart() == ReflectedPreprocessorPart::Context ||
+      P->getPart() == ReflectedPreprocessorPart::MacroDefinitions) {
+    ArrayRef<ReflectedPreprocessorPart::Definition> Defs =
+        P->getDefinitions(Ctx);
+    R.push_back(Defs.size());
+    for (const ReflectedPreprocessorPart::Definition &D : Defs) {
+      AddString(D.Name, R);
+      AddString(D.Replacement, R);
+    }
+  }
+  return It->second;
+}
+
+void ASTWriter::WritePreprocessorParts() {
+  PreprocessorPartsWritten = true;
+  if (PreprocessorPartStarts.empty())
     return;
-  ArrayRef<ReflectedPreprocessorPart::Definition> Defs =
-      P->getDefinitions(getASTContext());
-  push_back(Defs.size());
-  for (const ReflectedPreprocessorPart::Definition &D : Defs) {
-    AddString(D.Name);
-    AddString(D.Replacement);
-  }
+  // [N, the start of each part (from the end of the starts), its fields].
+  RecordData Rec;
+  Rec.reserve(1 + PreprocessorPartStarts.size() + PreprocessorPartFields.size());
+  Rec.push_back(PreprocessorPartStarts.size());
+  uint64_t Base = 1 + PreprocessorPartStarts.size();
+  for (uint64_t S : PreprocessorPartStarts)
+    Rec.push_back(Base + S);
+  Rec.append(PreprocessorPartFields.begin(), PreprocessorPartFields.end());
+  Stream.EmitRecord(serialization::PREPROCESSOR_PARTS, Rec);
 }
 
 static void writeTokens(ASTRecordWriter &Record, const TokenSequence *TS) {
