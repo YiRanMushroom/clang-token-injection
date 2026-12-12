@@ -221,41 +221,65 @@ consteval info __reflect_constant_array_of(const info *__vals,
 namespace std {
 namespace meta {
 
+// The reflections of the elements of a range whose size is known go into
+// an array of that size: a vector's checks on each push_back are steps of
+// constant evaluation.
+template <class _Tp, bool __term, class _Rp>
+consteval info __reflect_constant_sized(_Rp &&__r, __SIZE_TYPE__ __n) {
+  info *__v = new info[__n + __term];
+  __SIZE_TYPE__ __i = 0;
+  if constexpr (is_array_v<remove_reference_t<_Rp>>) {
+    for (; __i != __n; ++__i)
+      __v[__i] = meta::reflect_constant(static_cast<_Tp>(__r[__i]));
+  } else {
+    for (auto &&__e : __r)
+      __v[__i++] = meta::reflect_constant(_Tp(static_cast<decltype(__e)>(__e)));
+  }
+  if constexpr (__term)
+    __v[__i++] = meta::reflect_constant(_Tp());
+  info __res = meta::__reflect_constant_array_of<_Tp>(__v, __i);
+  delete[] __v;
+  return __res;
+}
+
 template <ranges::input_range _Rp>
 consteval info reflect_constant_string(_Rp &&__r) {
   using _CharT = remove_cvref_t<ranges::range_value_t<_Rp>>;
-  vector<info> __v;
   if constexpr (is_array_v<remove_reference_t<_Rp>>) {
     // A string literal object without its terminating null.
     __SIZE_TYPE__ __n = extent_v<remove_reference_t<_Rp>>;
     if (__n && std::is_string_literal(__r))
       --__n;
-    __v.reserve(__n + 1);
-    for (__SIZE_TYPE__ __i = 0; __i != __n; ++__i)
-      __v.push_back(meta::reflect_constant(static_cast<_CharT>(__r[__i])));
+    return meta::__reflect_constant_sized<_CharT, true>(__r, __n);
+  } else if constexpr (ranges::sized_range<_Rp>) {
+    return meta::__reflect_constant_sized<_CharT, true>(
+        __r, static_cast<__SIZE_TYPE__>(ranges::size(__r)));
   } else {
-    // Reserved first: growing one element at a time relocates the elements
-    // already made, step by step in constant evaluation.
-    if constexpr (ranges::sized_range<_Rp>)
-      __v.reserve(static_cast<__SIZE_TYPE__>(ranges::size(__r)) + 1);
+    vector<info> __v;
     for (auto &&__c : __r)
       __v.push_back(meta::reflect_constant(static_cast<_CharT>(__c)));
+    __v.push_back(meta::reflect_constant(_CharT()));
+    return meta::__reflect_constant_array_of<_CharT>(__v.data(), __v.size());
   }
-  __v.push_back(meta::reflect_constant(_CharT()));
-  return meta::__reflect_constant_array_of<_CharT>(__v.data(), __v.size());
 }
 
 template <ranges::input_range _Rp>
 consteval info reflect_constant_array(_Rp &&__r) {
   using _Tp = ranges::range_value_t<_Rp>;
-  vector<info> __v;
-  if constexpr (ranges::sized_range<_Rp>)
-    __v.reserve(static_cast<__SIZE_TYPE__>(ranges::size(__r)));
-  for (auto &&__e : __r)
-    __v.push_back(meta::reflect_constant(_Tp(static_cast<decltype(__e)>(__e))));
-  if (__v.empty())
-    return meta::reflect_constant(array<_Tp, 0>{});
-  return meta::__reflect_constant_array_of<_Tp>(__v.data(), __v.size());
+  if constexpr (ranges::sized_range<_Rp>) {
+    __SIZE_TYPE__ __n = static_cast<__SIZE_TYPE__>(ranges::size(__r));
+    if (__n == 0)
+      return meta::reflect_constant(array<_Tp, 0>{});
+    return meta::__reflect_constant_sized<_Tp, false>(__r, __n);
+  } else {
+    vector<info> __v;
+    for (auto &&__e : __r)
+      __v.push_back(
+          meta::reflect_constant(_Tp(static_cast<decltype(__e)>(__e))));
+    if (__v.empty())
+      return meta::reflect_constant(array<_Tp, 0>{});
+    return meta::__reflect_constant_array_of<_Tp>(__v.data(), __v.size());
+  }
 }
 
 } // namespace meta
