@@ -26,7 +26,7 @@ constexpr std::size_t target_length(std::meta::token_sequence s) { return s.size
 #endif
 }
 export namespace cppsyn {
-@gtl::target_only token_stream from(std::meta::token_sequence s) { return {sizeof(target_length(s))}; }   // the program's version only
+@gtl::target_only consteval token_stream from(std::meta::token_sequence s) { return {target_length(s)}; }   // the program's version only
 @gtl::native_only token_stream from_text(std::string_view text) { return {native_length(text)}; }    // the native version only
 }
 #ifdef __GCPP_NATIVE__
@@ -34,5 +34,6 @@ static_assert(std::meta::lookup(^^cppsyn, "from") == std::meta::info{});
 static_assert(std::meta::lookup(^^cppsyn, "from_text") != std::meta::info{});
 #else
 static_assert(std::meta::lookup(^^cppsyn, "from") != std::meta::info{});
+static_assert(cppsyn::from(^^{ a + b }).n == 3);
 static_assert(std::meta::lookup(^^cppsyn, "from_text") == std::meta::info{});
 #endif

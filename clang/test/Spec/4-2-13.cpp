@@ -12,6 +12,9 @@
 using namespace std::meta;
 
 
+// The metafunction is the function the synopsis declares.
+static_assert(is_function(^^std::meta::wire_as) &&
+              type_of(^^std::meta::wire_as) == ^^decorator_result(info, std::string_view));
 consteval decorator_result my_wire(info c) { return std::meta::wire_as(c, "geo::point"); }   // forwarding
 
 @my_wire struct pt { double x, y; };

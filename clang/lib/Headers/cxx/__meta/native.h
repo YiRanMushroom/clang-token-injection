@@ -154,11 +154,11 @@ consteval void __native_check(info __f, const char *__tag) {
 // program, a consteval function; in native code, a function the compiler
 // may call, known under that name).
 template <class _Dp = void>
-consteval decorator_result native_consteval_implementation_as(info __f,
+consteval decorator_result __native_consteval_implementation_as(info __f,
                                                               string_view);
 template <class _Dp = void>
 consteval decorator_result __native_impl_self(info __f) {
-  return native_consteval_implementation_as<_Dp>(__f, "");
+  return __native_consteval_implementation_as<_Dp>(__f, "");
 }
 
 template <class _Dp = void>
@@ -221,7 +221,7 @@ consteval void __native_alias(info __f, string_view __name, bool __impl,
 /// function template at namespace scope declared without a body, runs the
 /// native function known under __name (empty: under __f's own name).
 template <class _Dp = void>
-consteval decorator_result native_consteval_as(info __f,
+consteval decorator_result __native_consteval_as(info __f,
                                                string_view __name) {
   // Empty for __f's own qualified name: nothing more is declared.
   __name = __builtin_ti_native(0, __f, __name.data(), __name.size());
@@ -237,7 +237,7 @@ consteval decorator_result native_consteval_as(info __f,
 /// own name).
 template <class _Dp>
 consteval decorator_result
-native_consteval_implementation_as(info __f, string_view __name) {
+__native_consteval_implementation_as(info __f, string_view __name) {
   __name = __builtin_ti_native(1, __f, __name.data(), __name.size());
   __native_check<_Dp>(__f, "native_consteval_implementation");
   __native_alias<_Dp>(__f, __name, true, "native_consteval_implementation");
@@ -302,7 +302,7 @@ template <info _Name> consteval void __wire_specialization(info __spec) {
 /// declared as an alias of it. On a class template, each specialization when
 /// it is formed; the name declares an alias template, once.
 template <class _Dp = void>
-consteval decorator_result wire_as(info __cls, string_view __name) {
+consteval decorator_result __wire_as(info __cls, string_view __name) {
   if (__name.starts_with("::"))
     __name.remove_prefix(2);
   if (is_class_template(__cls)) {
@@ -477,6 +477,21 @@ consteval void __wire_define(info __cls, string_view __name, bool __alias) {
 // none). Macros, because the name may not be declared yet.
 
 /// The text of a name argument: the spellings of its tokens, joined.
+/// The metafunctions behind @wire(name), @native_consteval(name) and
+/// @native_consteval_implementation(name) (recon/spec/behavior.md 4.2, 4.3):
+/// what the decorator does for the class or function, with the name given
+/// (empty: none).
+consteval decorator_result wire_as(info __cls, string_view __name) {
+  return __wire_as<>(__cls, __name);
+}
+consteval decorator_result native_consteval_as(info __f, string_view __name) {
+  return __native_consteval_as<>(__f, __name);
+}
+consteval decorator_result
+native_consteval_implementation_as(info __f, string_view __name) {
+  return __native_consteval_implementation_as<>(__f, __name);
+}
+
 consteval ::std::string __native_name_of(token_sequence __a) {
   ::std::string __s;
   for (token __t : __a) {
