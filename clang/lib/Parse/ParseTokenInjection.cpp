@@ -384,6 +384,32 @@ void TokenInjectionParser::defineInBlock(const TokenSequence *Seq,
   BlockStatements.append(Result.Stmts.begin(), Result.Stmts.end());
 }
 
+/// The declaration of the namespace \p NS that injected tokens become
+/// members of. A declaration belongs to the module unit its namespace block
+/// belongs to, so when no block of NS is in the current module unit (NS was
+/// declared in the global module fragment, or is imported), the namespace is
+/// reopened here, as `namespace N {` written at the injection would: only
+/// then can the tokens export (recon/spec/behavior.md 2.2, 5).
+static NamespaceDecl *reopenInCurrentModule(Sema &S, NamespaceDecl *NS,
+                                            SourceLocation Loc) {
+  Module *Current = S.getCurrentModule();
+  if (!Current || !Current->isNamedModule())
+    return NS;
+  for (NamespaceDecl *R = NS->getMostRecentDecl(); R; R = R->getPreviousDecl())
+    if (R->getOwningModule() == Current)
+      return R;
+  DeclContext *Parent = NS->getDeclContext();
+  if (auto *Outer = dyn_cast<NamespaceDecl>(Parent))
+    Parent = reopenInCurrentModule(S, Outer, Loc);
+  else
+    Parent = S.Context.getTranslationUnitDecl();
+  NamespaceDecl *New = NamespaceDecl::Create(
+      S.Context, Parent, NS->isInline(), Loc, Loc, NS->getIdentifier(),
+      NS->getMostRecentDecl(), /*Nested=*/false);
+  Parent->addDecl(New);
+  return New;
+}
+
 bool TokenInjectionParser::beginInjection(Decl *Target,
                                           const TokenSequence *Seq,
                                           SourceRange Site,
@@ -412,6 +438,8 @@ bool TokenInjectionParser::beginInjection(Decl *Target,
     return false;
   }
   // Into a namespace: at its scope, whatever the scope of the block.
+  if (auto *NS = dyn_cast<NamespaceDecl>(Target))
+    Target = reopenInCurrentModule(P.Actions, NS, Ctx.Loc);
   Ctx.Context = Decl::castToDeclContext(Target);
   Ctx.Owner = Target;
   InjectedResult Result;
