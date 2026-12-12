@@ -120,7 +120,7 @@ public:
   SourceInfo findSourceForOffset(uint32_t Offset) const {
     assert(!Offsets.empty());
     assert(Offsets.size() == Infos.size());
-#ifndef NDEBUG
+#ifdef EXPENSIVE_CHECKS
     assert(llvm::is_sorted(Offsets));
 #endif
 
