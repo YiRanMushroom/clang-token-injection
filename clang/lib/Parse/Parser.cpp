@@ -804,6 +804,21 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
       TokenInjectionParser::MacroCallSite::Declaration))
     ;
 
+  // A static block (spec 16d): the declaration of its variable.
+  switch (TokenInjection->tryEnterStaticBlock(
+      TokenInjectionParser::StaticBlockSite::Namespace)) {
+  case TokenInjectionParser::StaticBlock::None:
+    break;
+  case TokenInjectionParser::StaticBlock::Dropped:
+    return nullptr;
+  case TokenInjectionParser::StaticBlock::Entered: {
+    DeclGroupPtrTy G = ParseExternalDeclaration(Attrs, DeclSpecAttrs, DS);
+    if (G && G.get().isSingleDecl())
+      TokenInjection->finishStaticBlock(G.get().getSingleDecl());
+    return G;
+  }
+  }
+
   // Decorators '@d declaration' (T4-DEC): pending until the declaration
   // takes them or ends.
   std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;

@@ -520,6 +520,8 @@ def err_ti_add_members_complete : Error<
   "class %0 is already complete: 'add_members' after its work queue">;
 def err_ti_decorator_action_unsupported : Error<
   "'%0' in a decorator result is not implemented yet">;
+def err_ti_static_block_local_class : Error<
+  "a static block in a local class is not implemented yet">;
 def err_ti_replace_function_specialization : Error<
   "a specialization of the function template %0 cannot be replaced; a "
   "decorator before the template-head can replace the template">;

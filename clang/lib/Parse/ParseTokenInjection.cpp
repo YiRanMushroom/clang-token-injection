@@ -258,6 +258,115 @@ void TokenInjectionParser::emitAtRuntime(Decl *Namespace,
   AtRuntimeVariable = nullptr;
 }
 
+TokenInjectionParser::StaticBlock
+TokenInjectionParser::enterStaticBlock(StaticBlockSite Site) {
+  if (P.NextToken().isNot(tok::l_brace))
+    return StaticBlock::None;
+  SourceLocation StaticLoc = P.ConsumeToken();
+  SmallVector<Token, 80> Toks;
+  auto Enter = [&] {
+    Toks.push_back(P.Tok);
+    auto Buf = std::make_unique<Token[]>(Toks.size());
+    std::copy(Toks.begin(), Toks.end(), Buf.get());
+    P.PP.EnterTokenStream(std::move(Buf), Toks.size(),
+                          /*DisableMacroExpansion=*/true,
+                          /*IsReinject=*/true);
+    P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+  };
+  // GAP-16D-LOCAL-CLASS: the variable cannot be a static data member there.
+  if (Site == StaticBlockSite::Member &&
+      cast<CXXRecordDecl>(P.Actions.CurContext)->isLocalClass()) {
+    P.Diag(StaticLoc, diag::err_ti_static_block_local_class);
+    P.ConsumeBrace();
+    P.SkipUntil(tok::r_brace);
+    return StaticBlock::Dropped;
+  }
+  CachedTokens Block;
+  Block.push_back(P.Tok);
+  P.ConsumeBrace();
+  if (!P.ConsumeAndStoreUntil(tok::r_brace, Block, /*StopAtSemi=*/false)) {
+    P.Diag(P.Tok, diag::err_expected) << tok::r_brace;
+    return StaticBlock::Dropped;
+  }
+  const DeclContext *DC =
+      P.Actions.CurContext->getRedeclContext()->getPrimaryContext();
+  std::string Name =
+      ("__static_block." + Twine(StaticBlockCounts[DC]++)).str();
+  IdentifierInfo *Var = &P.PP.getIdentifierTable().get(Name);
+  // The tokens around the block have no spelling of their own: they stand
+  // at the 'static' and at the '}'.
+  auto Add = [&](tok::TokenKind K, SourceLocation Loc,
+                 IdentifierInfo *II = nullptr) {
+    Token T;
+    T.startToken();
+    T.setKind(K);
+    T.setLocation(Loc);
+    if (!II && (K == tok::identifier || tok::getKeywordSpelling(K)))
+      II = &P.PP.getIdentifierTable().get(tok::getKeywordSpelling(K));
+    if (II)
+      T.setIdentifierInfo(II);
+    Toks.push_back(T);
+  };
+  SourceLocation End = Block.back().getLocation();
+  if (Site == StaticBlockSite::Member) {
+    // A complete-class context: the block is the body of a static member
+    // function, which the variable calls.
+    //   static void __static_block.N() { BLOCK }
+    //   inline static bool __static_block.N.run = (__static_block.N(), true);
+    StaticBlockFunction = Var;
+    Add(tok::kw_static, StaticLoc);
+    Add(tok::kw_void, StaticLoc);
+    Add(tok::identifier, StaticLoc, Var);
+    Add(tok::l_paren, StaticLoc);
+    Add(tok::r_paren, StaticLoc);
+    Toks.append(Block.begin(), Block.end());
+    Add(tok::kw_inline, End);
+    Add(tok::kw_static, End);
+    Add(tok::kw_bool, End);
+    Add(tok::identifier, End,
+        &P.PP.getIdentifierTable().get(Name + ".run"));
+    Add(tok::equal, End);
+    Add(tok::l_paren, End);
+    Add(tok::identifier, End, Var);
+    Add(tok::l_paren, End);
+    Add(tok::r_paren, End);
+  } else {
+    Add(tok::kw_static, StaticLoc);
+    Add(tok::kw_bool, StaticLoc);
+    Add(tok::identifier, StaticLoc, Var);
+    Add(tok::equal, StaticLoc);
+    Add(tok::l_paren, StaticLoc);
+    Add(tok::l_square, StaticLoc);
+    if (Site == StaticBlockSite::Block)
+      Add(tok::amp, StaticLoc);
+    Add(tok::r_square, StaticLoc);
+    Toks.append(Block.begin(), Block.end());
+    Add(tok::l_paren, End);
+    Add(tok::r_paren, End);
+  }
+  Add(tok::comma, End);
+  Add(tok::kw_true, End);
+  Add(tok::r_paren, End);
+  Add(tok::semi, End);
+  Enter();
+  return StaticBlock::Entered;
+}
+
+void TokenInjectionParser::finishStaticBlock(Decl *D) {
+  auto *VD = dyn_cast_or_null<VarDecl>(D);
+  if (!VD)
+    return;
+  VD->setImplicit();
+  VD->addAttr(UnusedAttr::CreateImplicit(P.Actions.Context));
+  if (!VD->isStaticDataMember())
+    return;
+  VD->addAttr(UsedAttr::CreateImplicit(P.Actions.Context));
+  // Its function, declared just before it.
+  for (NamedDecl *Fn :
+       VD->getDeclContext()->lookup(std::exchange(StaticBlockFunction, nullptr)))
+    Fn->setImplicit();
+}
+
 bool TokenInjectionParser::beginInjection(Decl *Target,
                                           const TokenSequence *Seq,
                                           SourceRange Site,

@@ -444,6 +444,34 @@ public:
     Enumerator,        ///< ParseEnumBody (spec 7.5)
   };
 
+  /// Where a static block (spec 16d) is parsed.
+  enum class StaticBlockSite { Namespace, Member, Block };
+  /// What tryEnterStaticBlock did: nothing (no static block), entered the
+  /// declarations, or dropped the block after an error.
+  enum class StaticBlock { None, Entered, Dropped };
+
+  /// At `static {`: replaces the block by the declaration of a variable,
+  /// named so that it cannot be written, that the block initializes:
+  ///   static bool __static_block.N = ([] { BLOCK } (), true);
+  /// `[&]` in a function. In a class the block is the body of a static
+  /// member function (a complete-class context) that an inline static data
+  /// member calls. That variable gives the block its time and its once (an
+  /// internal-linkage variable, an inline static data member, a static
+  /// local). If the tokens were replaced (Entered), the caller parses the
+  /// declarations (in a class: the function, then the variable) and passes
+  /// the variable to finishStaticBlock.
+  StaticBlock tryEnterStaticBlock(StaticBlockSite Site) {
+    if (P.Tok.isNot(tok::kw_static) || !P.getLangOpts().TokenInjection)
+      return StaticBlock::None;
+    return enterStaticBlock(Site);
+  }
+  /// tryEnterStaticBlock after 'static'.
+  StaticBlock enterStaticBlock(StaticBlockSite Site);
+  /// After the declaration of a static block's variable: it declares no
+  /// name (implicit, so members_of leaves it out), and in a class it is
+  /// emitted (and instantiated with a specialization) though not used.
+  void finishStaticBlock(Decl *D);
+
   /// Whether the current token begins decorators, or the first declaration
   /// of the tokens of a replacement (parseReplacement), which is parsed as a
   /// decorated declaration also without decorators.
@@ -935,6 +963,11 @@ private:
   unsigned AtRuntimeCount = 0;
   /// The name of the variable emitAtRuntime is parsing.
   IdentifierInfo *AtRuntimeVariable = nullptr;
+  /// The static blocks of each class, namespace or function so far (their
+  /// variables' names: the same in each translation unit for a class).
+  llvm::DenseMap<const DeclContext *, unsigned> StaticBlockCounts;
+  /// The name of the function of the static block being parsed in a class.
+  IdentifierInfo *StaticBlockFunction = nullptr;
 
   /// A namespace, linkage specification or export block that is \p NS or
   /// lexically contains it is being parsed, so the declarations of \p NS
