@@ -131,4 +131,4 @@ static_assert(round_trip(std::vector<geo::point>{{1, 2}, {3, 4}}));
 
 // A wire_data holds allocated memory: it lives only inside one evaluation.
 constexpr wire_data d = wire<int>::to(1); // expected-error {{must be initialized by a constant expression}} \
-                                          // expected-note {{pointer to heap-allocated object is not a constant expression}} \n                                          // expected-note@__meta/wire.h:* {{heap allocation performed here}}
+                                          // expected-note {{allocation performed here was not deallocated}}
