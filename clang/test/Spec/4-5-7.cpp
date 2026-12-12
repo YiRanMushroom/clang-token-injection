@@ -3,20 +3,23 @@
 // declaration is as if it were not written, and its body is never parsed.
 
 // REQUIRES: cxx-stdlib
-// DEFINE: %{cc} = %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators
+// DEFINE: %{cc} = %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fmodule-file=std.all=std.all.pcm -fmodule-file=gtl.tokens=gtl.tokens.pcm -fmodule-file=gtl.native=gtl.native.pcm
 // DEFINE: %{nat} = -fmodule-version=native -fnative-machine
 // RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   --precompile %S/../../lib/Headers/gcpp/std.all.cppm -o std.all.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   --precompile %S/../../lib/Headers/gtl/modules/gtl.tokens.cppm -o gtl.tokens.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fmodule-file=gtl.tokens=gtl.tokens.pcm \
+// RUN:   --precompile %S/../../lib/Headers/gtl/modules/gtl.native.cppm -o gtl.native.pcm
 // RUN: %{cc} -fsyntax-only -Xclang -verify cppsyn.cppm
 // RUN: %{cc} %{nat} -fsyntax-only -Xclang -verify cppsyn.cppm
 
 //--- cppsyn.cppm
 // expected-no-diagnostics
-native target module;
-#include <meta>
-#include <gtl/native>
-#include <string>
-#include <string_view>
 export native target module cppsyn;
+import std.all;
+import gtl.native;
 namespace cppsyn {
 export struct token_stream { std::size_t n; };
 #ifdef __GCPP_NATIVE__

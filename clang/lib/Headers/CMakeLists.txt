@@ -713,6 +713,25 @@ add_custom_target(gtl-module-sources DEPENDS ${gtl_module_outputs})
 set_target_properties(gtl-module-sources PROPERTIES FOLDER "Clang/Resources")
 add_dependencies(clang-resource-headers gtl-module-sources)
 
+# The module std.all (recon/spec/behavior.md 5.5), a source compiled in the
+# user's build like the gtl modules: <build>/share/gcpp/std.all.cppm.
+set(gcpp_module_files
+  std.all.cppm
+  )
+set(gcpp_module_outputs)
+foreach(f ${gcpp_module_files})
+  set(out "${LLVM_BINARY_DIR}/share/gcpp/${f}")
+  add_custom_command(OUTPUT "${out}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/gcpp/${f}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/gcpp/${f}" "${out}"
+    COMMENT "Copying gcpp/${f} to share/gcpp")
+  list(APPEND gcpp_module_outputs "${out}")
+endforeach()
+add_custom_target(gcpp-module-sources DEPENDS ${gcpp_module_outputs})
+set_target_properties(gcpp-module-sources PROPERTIES FOLDER "Clang/Resources")
+add_dependencies(clang-resource-headers gcpp-module-sources)
+
 get_clang_resource_dir(header_install_dir SUBDIR include)
 target_include_directories(clang-resource-headers INTERFACE
   $<BUILD_INTERFACE:${output_dir}>
@@ -750,6 +769,12 @@ list(TRANSFORM gtl_module_files PREPEND gtl/modules/ OUTPUT_VARIABLE gtl_module_
 install(
   FILES ${gtl_module_sources}
   DESTINATION share/gtl
+  COMPONENT clang-resource-headers)
+
+list(TRANSFORM gcpp_module_files PREPEND gcpp/ OUTPUT_VARIABLE gcpp_module_sources)
+install(
+  FILES ${gcpp_module_sources}
+  DESTINATION share/gcpp
   COMPONENT clang-resource-headers)
 
 install(
