@@ -627,10 +627,12 @@ public:
   /// (Sema::BuildConstevalBlockDeclaration).
   void noteConstevalBlock(const ConstevalBlockDecl *D);
 
-  /// The site of the class template specialization \p RD if it is being
-  /// instantiated (the innermost instantiation scope): its frame binds the
-  /// names of the template parameters to the arguments. Null otherwise.
-  const InjectionSite *getInstantiationSite(const CXXRecordDecl *RD);
+  /// The site of the class template specialization or function \p DC if it
+  /// is being instantiated (the innermost instantiation scope of \p DC): its
+  /// frames bind the names of the template parameters to the arguments, and
+  /// in a function those of the locals at the consteval block. Null
+  /// otherwise.
+  const InjectionSite *getInstantiationSite(const DeclContext *DC);
 
   /// The site of code given to a specialization (T4-SPEC: std::meta::set_body
   /// and set_initializer by a decorator that runs per specialization), in

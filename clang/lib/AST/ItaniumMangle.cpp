@@ -5687,6 +5687,8 @@ recurse:
     //   u 12__macro_call X <callee> E [<hash>] <arg>* E
     //   <callee> ::= dt <object> <name> | pt <object> <name> | <name>
     //            ::= sr ... <name>                (qualified, as written)
+    //   <name> is followed by I <template-arg>* E for m<args>!(...), the
+    //   template arguments as written.
     //   <hash>   ::= Lj <token count> E Ly <FNV-1a 64> E <template-arg>*
     //   <arg>    ::= X <expression> E
     // The hash is over the unparsed arguments, each token spelled as
@@ -5707,14 +5709,20 @@ recurse:
     }
     NotPrimaryExpr();
     Out << "u12__macro_callX";
+    const TemplateArgumentLoc *TArgs =
+        Call.TemplateArgs ? Call.TemplateArgs->getTemplateArgs() : nullptr;
+    unsigned NumTArgs =
+        Call.TemplateArgs ? Call.TemplateArgs->getNumTemplateArgs() : 0;
     if (Call.HasReceiver) {
       Out << (Call.IsArrow ? "pt" : "dt");
       mangleExpression(Operands.front());
       mangleSourceName(Call.Name);
+      if (Call.TemplateArgs)
+        mangleTemplateArgs(TemplateName(), TArgs, NumTArgs);
       Operands = Operands.drop_front();
     } else {
-      mangleUnresolvedName(Call.Qualifier, DeclarationName(Call.Name),
-                           /*TemplateArgs=*/nullptr, /*NumTemplateArgs=*/0);
+      mangleUnresolvedName(Call.Qualifier, DeclarationName(Call.Name), TArgs,
+                           NumTArgs);
     }
     Out << 'E';
     if (const TokenSequence *Raw = Call.RawArgs) {

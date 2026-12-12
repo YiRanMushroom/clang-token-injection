@@ -87,3 +87,18 @@ consteval bool tokens() {
 }
 static_assert(tokens());
 static_assert(!std::is_convertible_v<gtl::string, std::meta::token_sequence>);
+
+// A std::string (gtl::cat's result without a gtl::string argument) goes to the
+// string view overloads, as for std::string, not ambiguously to gtl::string's.
+consteval bool from_std_string() {
+  gtl::string s;
+  s = gtl::cat("a", 1);
+  s += gtl::cat("b", 2);
+  s.append(std::string("c"));
+  s.insert(0, std::string("<"));
+  s.replace(0, 1, std::string("["));
+  std::string t = "b2";
+  return s == "[a1b2c" && s.find(t) == 3 && s.rfind(t) == 3 &&
+         s.compare(std::string("[a1b2c")) == 0 && s.find(gtl::string("1b")) == 2;
+}
+static_assert(from_std_string());

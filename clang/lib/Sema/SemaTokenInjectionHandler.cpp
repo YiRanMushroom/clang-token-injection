@@ -226,10 +226,10 @@ bool SemaTokenInjection::injectIntoInstantiatedClass(const CXXRecordDecl *RD,
 }
 
 const InjectionSite *
-SemaTokenInjection::getInstantiationSite(const CXXRecordDecl *RD) {
+SemaTokenInjection::getInstantiationSite(const DeclContext *DC) {
   for (InstantiationScope *IS = InnermostInstantiation; IS; IS = IS->Prev)
-    if (IS->Context == RD)
-      return IS->Pattern ? &IS->getSite() : nullptr;
+    if (IS->Context == DC)
+      return IS->Pattern || IS->Site ? &IS->getSite() : nullptr;
   return nullptr;
 }
 

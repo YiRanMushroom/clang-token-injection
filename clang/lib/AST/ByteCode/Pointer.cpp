@@ -99,6 +99,18 @@ Pointer::Pointer(Pointer &&P) : Offset(P.Offset), StorageKind(P.StorageKind) {
   }
 }
 
+void Pointer::retarget(Block *NewPointee, unsigned NewBase,
+                       uint64_t NewOffset) {
+  assert(isBlockPointer() && BS.Pointee && NewPointee);
+  if (NewPointee != BS.Pointee) {
+    BS.Pointee->removePointer(this);
+    NewPointee->addPointer(this);
+    BS.Pointee = NewPointee;
+  }
+  BS.Base = NewBase;
+  Offset = NewOffset;
+}
+
 Pointer::~Pointer() {
   if (!isBlockPointer())
     return;

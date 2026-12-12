@@ -152,8 +152,14 @@ StmtResult Parser::ParseStatementOrDeclarationAfterAttributes(
 Retry:
   // A raw-token macro call where a statement starts.
   if (TokenInjection->trySpliceMacroCall(
-          TokenInjectionParser::MacroCallSite::Statement))
+          TokenInjectionParser::MacroCallSite::Statement)) {
+    // The call brought the '}' of the compound statement it stands in, which
+    // ends there (the bracket rule, spec 2.5, checks what it pairs with).
+    if (Tok.is(tok::r_brace) && PrecedingLabels.empty() &&
+        (StmtCtx & ParsedStmtContext::Compound) == ParsedStmtContext::Compound)
+      return StmtEmpty();
     goto Retry;
+  }
   if (!Decorated && TokenInjection->atDecorator()) {
     Decorated.emplace(*TokenInjection,
                       TokenInjectionParser::DecoratorSite::Block, CXX11Attrs,

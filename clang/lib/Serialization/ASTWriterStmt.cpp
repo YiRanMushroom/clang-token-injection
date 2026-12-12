@@ -663,6 +663,9 @@ void ASTStmtWriter::VisitInjectedTokensExpr(InjectedTokensExpr *E) {
   Record.AddNestedNameSpecifier(Call.Qualifier);
   Record.push_back(Call.HasReceiver);
   Record.push_back(Call.IsArrow);
+  Record.push_back(Call.TemplateArgs != nullptr);
+  if (Call.TemplateArgs)
+    Record.AddASTTemplateArgumentListInfo(Call.TemplateArgs);
   Record.push_back(Call.RawArgs != nullptr);
   if (Call.RawArgs)
     writeTokens(Record, Call.RawArgs);
