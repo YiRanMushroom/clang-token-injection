@@ -60,13 +60,13 @@ consteval std::meta::token_sequence __qualify_result(std::meta::token_sequence _
   return __res;
 }
 
-/// The tokens ", [: q :]" passing __q (see __qualify_result) to a generated
-/// call, or nothing if it is empty.
-consteval std::meta::token_sequence __qualify_arg(std::meta::info __q) {
-  if (__q == std::meta::info())
+/// The tokens ", "q"" passing __q (see __qualify_result: a prefix, '|' and
+/// names, so no character needs an escape) to a generated call as a string
+/// literal, or nothing if it is empty.
+consteval std::meta::token_sequence __qualify_arg(std::string_view __q) {
+  if (__q.empty())
     return {};
-  return std::meta::tokenize(", [:") + ^^{ \(::std::meta::reflect_constant(__q)) } +
-         std::meta::tokenize(":]");
+  return std::meta::tokenize(", \"", __q, "\"");
 }
 
 /// A call of a macro made by import_macro: the preprocessor macro __name of
@@ -89,12 +89,12 @@ __import_macro_call(std::meta::info __defs, std::meta::info __user,
 /// The tokens declaring __new_name! (inject them at namespace scope), which
 /// forwards to the preprocessor macro __pp_name of the macro definitions
 /// __defs. Throws if __defs has no macro __pp_name. (__qualify: see
-/// __qualify_result, a reflection of a string; import_c_macros passes it.)
+/// __qualify_result; import_c_macros passes it.)
 consteval std::meta::token_sequence import_macro(std::meta::info __defs,
                                                  std::string_view __pp_name,
                                                  std::string_view __new_name,
                                                  bool __exported = false,
-                                                 std::meta::info __qualify = {}) {
+                                                 std::string_view __qualify = {}) {
   long __kind = __builtin_ti_preprocessor_query(1, __defs, __pp_name.data(),
                                                 __pp_name.size());
   if (__kind < 0)
