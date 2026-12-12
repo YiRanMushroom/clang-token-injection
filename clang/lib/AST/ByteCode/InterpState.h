@@ -307,6 +307,12 @@ public:
   unsigned SpeculationDepth = 0;
 #endif
   unsigned DiagIgnoreDepth = 0;
+  /// How many speculative evaluations (__builtin_constant_p: StartSpeculation
+  /// to EndSpeculation) are running, in every build (SpeculationDepth is a
+  /// debug-only check): a
+  /// metafunction may not have effects or use Sema in one
+  /// (InterpBuiltinMeta.cpp).
+  unsigned SpeculativeEvaluations = 0;
   std::optional<bool> ConstantContextOverride;
 
   llvm::SmallVector<

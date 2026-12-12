@@ -3840,6 +3840,7 @@ inline bool PopIgnoreDiags(InterpState &S) {
 }
 
 inline bool StartSpeculation(InterpState &S) {
+  ++S.SpeculativeEvaluations;
 #ifndef NDEBUG
   ++S.SpeculationDepth;
 #endif
@@ -3873,6 +3874,7 @@ inline bool EndInit(InterpState &S) {
 // Its dispatch function will NOT call InterpNext
 // and instead simply return true.
 PRESERVE_NONE inline bool EndSpeculation(InterpState &S) {
+  --S.SpeculativeEvaluations;
 #ifndef NDEBUG
   assert(S.SpeculationDepth != 0);
   --S.SpeculationDepth;
