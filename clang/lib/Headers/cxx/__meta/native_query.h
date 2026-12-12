@@ -508,42 +508,67 @@ __lazy_t<_Dp, wire_data> __lquery(::std::string_view __name,
   return __query(__name, __a...);
 }
 
-// ---- values by language category (4.4) ---------------------------------
+// ---- values of structural types (4.4) ------------------------------------
 // extract, reflect_constant and reflect_constant_array read and build a value
 // by what the language says about its type, as the compiler does
 // (SemaNativeQuery.cpp, LibraryValues): scalars, enumerations, info, token
-// sequences, arrays, and classes whose bases and non-static data members
-// are all public and none mutable: the list of the bases, then the members,
-// in order.
+// sequences, arrays, classes whose bases and non-static data members are all
+// public and none mutable (the list of the bases, then the members, in
+// order), and a type structural through its structural_interface (chapter
+// 16) as its r: to_structural and from_structural run here.
 
 class token_sequence;
 
-consteval bool __by_category(::std::meta::info __t) {
-  namespace __m = ::std::meta;
-  __t = __m::remove_cv(__m::dealias(__t));
-  if (__m::is_arithmetic_type(__t) || __m::is_enum_type(__t) ||
-      __t == ^^info || __t == ^^token_sequence)
-    return true;
-  if (__m::is_array_type(__t))
-    return __m::extent(__t) != 0 &&
-           __by_category(__m::remove_extent(__t));
-  if (!__m::is_class_type(__t) || __m::is_union_type(__t))
+/// The type r of a _Tp has (its structural_interface's to_structural).
+template <class _Tp>
+using __structural_r = remove_cvref_t<decltype(
+    ::std::meta::structural_interface<_Tp>::to_structural(declval<const _Tp &>()))>;
+template <class _Tp>
+concept __has_interface = requires(const _Tp &__v, const __structural_r<_Tp> &__r) {
+  ::std::meta::structural_interface<_Tp>::from_structural(__r);
+};
+
+template <class _Tp> consteval bool __structural_check();
+
+/// A class structural by the standard rule (its own interface unused).
+template <class _Tp> consteval bool __by_rule() {
+  if constexpr (!is_class_v<_Tp> || is_union_v<_Tp>) {
     return false;
-  auto __ctx = __m::access_context::unchecked();
-  for (__m::info __b : __m::bases_of(__t, __ctx))
-    if (!__m::is_public(__b) || __m::is_virtual(__b) ||
-        !__by_category(__m::type_of(__b)))
-      return false;
-  for (__m::info __d : __m::nonstatic_data_members_of(__t, __ctx))
-    if (!__m::is_public(__d) || __m::is_mutable_member(__d) ||
-        !__by_category(__m::type_of(__d)))
-      return false;
-  return true;
+  } else {
+    constexpr auto __ctx = ::std::meta::access_context::unchecked();
+    bool __ok = true;
+    template for (constexpr ::std::meta::info __b : ::std::define_static_array(
+                      ::std::meta::bases_of(^^_Tp, __ctx)))
+      __ok = __ok && ::std::meta::is_public(__b) &&
+             !::std::meta::is_virtual(__b) &&
+             __structural_check<typename[:::std::meta::type_of(__b):]>();
+    template for (constexpr ::std::meta::info __d : ::std::define_static_array(
+                      ::std::meta::nonstatic_data_members_of(^^_Tp, __ctx)))
+      __ok = __ok && ::std::meta::is_public(__d) &&
+             !::std::meta::is_mutable_member(__d) &&
+             __structural_check<typename[:::std::meta::type_of(__d):]>();
+    return __ok;
+  }
+}
+
+template <class _Tp> consteval bool __structural_check() {
+  using _Up = remove_cv_t<_Tp>;
+  if constexpr (is_arithmetic_v<_Up> || is_enum_v<_Up> ||
+                is_same_v<_Up, info> || is_same_v<_Up, token_sequence>)
+    return true;
+  else if constexpr (is_array_v<_Up>)
+    return extent_v<_Up> != 0 && __structural_check<remove_extent_t<_Up>>();
+  else if constexpr (__by_rule<_Up>())
+    return true;
+  else if constexpr (__has_interface<_Up>)
+    return __structural_check<__structural_r<_Up>>();
+  else
+    return false;
 }
 template <class _Tp>
-concept __category = __by_category(^^_Tp);
+concept __structural = __structural_check<_Tp>();
 
-template <__category _Tp> wire_data __category_to(const _Tp &__v) {
+template <__structural _Tp> wire_data __structural_to(const _Tp &__v) {
   using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
   if constexpr (is_arithmetic_v<_Tp>) {
     return wire_data(__v);
@@ -560,25 +585,31 @@ template <__category _Tp> wire_data __category_to(const _Tp &__v) {
     } else {
       ::std::vector<wire_data> __l;
       for (const auto &__x : __v)
-        __l.push_back(__category_to(__x));
+        __l.push_back(__structural_to(__x));
       return wire_data::list(__l);
     }
-  } else {
+  } else if constexpr (__by_rule<_Tp>()) {
     constexpr auto __ctx = ::std::meta::access_context::unchecked();
     ::std::vector<wire_data> __l;
     template for (constexpr ::std::meta::info __b : ::std::define_static_array(
                       ::std::meta::bases_of(^^_Tp, __ctx)))
-      __l.push_back(__category_to(
+      __l.push_back(__structural_to(
           static_cast<const typename[:::std::meta::type_of(__b):] &>(__v)));
     template for (constexpr ::std::meta::info __d : ::std::define_static_array(
                       ::std::meta::nonstatic_data_members_of(^^_Tp, __ctx)))
-      __l.push_back(__category_to(__v.[:__d:]));
+      __l.push_back(__structural_to(__v.[:__d:]));
     return wire_data::list(__l);
+  } else {
+    return __structural_to(
+        ::std::meta::structural_interface<_Tp>::to_structural(__v));
   }
 }
 
-template <__category _Tp>
-void __category_assign(_Tp &__x, const __lazy_t<_Tp, wire_data> &__d) {
+template <__structural _Tp>
+_Tp __structural_from(const __lazy_t<_Tp, wire_data> &__d);
+
+template <__structural _Tp>
+void __structural_assign(_Tp &__x, const __lazy_t<_Tp, wire_data> &__d) {
   if constexpr (is_arithmetic_v<_Tp>) {
     __x = __d.template as<_Tp>();
   } else if constexpr (is_enum_v<_Tp>) {
@@ -590,8 +621,8 @@ void __category_assign(_Tp &__x, const __lazy_t<_Tp, wire_data> &__d) {
   } else if constexpr (is_array_v<_Tp>) {
     __wire_check_size<_Tp>(__d, extent_v<_Tp>);
     for (::std::size_t __i = 0; __i != extent_v<_Tp>; ++__i)
-      __category_assign(__x[__i], __d[__i]);
-  } else {
+      __structural_assign(__x[__i], __d[__i]);
+  } else if constexpr (__by_rule<_Tp>()) {
     constexpr auto __ctx = ::std::meta::access_context::unchecked();
     constexpr ::std::size_t __n =
         ::std::meta::bases_of(^^_Tp, __ctx).size() +
@@ -600,20 +631,28 @@ void __category_assign(_Tp &__x, const __lazy_t<_Tp, wire_data> &__d) {
     ::std::size_t __i = 0;
     template for (constexpr ::std::meta::info __b : ::std::define_static_array(
                       ::std::meta::bases_of(^^_Tp, __ctx)))
-      __category_assign(
+      __structural_assign(
           static_cast<typename[:::std::meta::type_of(__b):] &>(__x),
           __d[__i++]);
     template for (constexpr ::std::meta::info __m : ::std::define_static_array(
                       ::std::meta::nonstatic_data_members_of(^^_Tp, __ctx)))
-      __category_assign(__x.[:__m:], __d[__i++]);
+      __structural_assign(__x.[:__m:], __d[__i++]);
+  } else {
+    __x = __structural_from<_Tp>(__d);
   }
 }
-/// A value built member by member: value-initialized, then each member
-/// assigned.
-template <__category _Tp> _Tp __category_from(const __lazy_t<_Tp, wire_data> &__d) {
-  _Tp __x{};
-  __category_assign(__x, __d);
-  return __x;
+/// A value built from its encoding: by its interface, from_structural(r);
+/// else value-initialized, then each member assigned.
+template <__structural _Tp>
+_Tp __structural_from(const __lazy_t<_Tp, wire_data> &__d) {
+  if constexpr (is_class_v<_Tp> && !__by_rule<_Tp>()) {
+    return ::std::meta::structural_interface<_Tp>::from_structural(
+        __structural_from<__structural_r<_Tp>>(__d));
+  } else {
+    _Tp __x{};
+    __structural_assign(__x, __d);
+    return __x;
+  }
 }
 
 /// The value of the constant, variable or enumerator \p __r reflects, as a
@@ -621,10 +660,10 @@ template <__category _Tp> _Tp __category_from(const __lazy_t<_Tp, wire_data> &__
 template <class _Tp> _Tp extract(info __r) {
   static constexpr const char *__name =
       __builtin_ti_native_ref(3, (_Tp *)nullptr);
-  if constexpr (__category<_Tp>) {
-    return __category_from<_Tp>(__lquery<_Tp>("extract", __name, __r));
+  if constexpr (__structural<_Tp>) {
+    return __structural_from<_Tp>(__lquery<_Tp>("extract", __name, __r));
   } else {
-    static_assert(__category<_Tp>, "std::meta::native::extract: the type is "
+    static_assert(__structural<_Tp>, "std::meta::native::extract: the type is "
                                    "not a structural type");
     __builtin_unreachable();
   }
@@ -980,14 +1019,14 @@ preprocessor_definitions(info __d) {
 template <class _Tp> info reflect_constant(const _Tp &__v) {
   static constexpr const char *__name =
       __builtin_ti_native_ref(3, (_Tp *)nullptr);
-  if constexpr (__category<_Tp>) {
+  if constexpr (__structural<_Tp>) {
     using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
     return __result_info(__lquery<_Tp>(
         "reflect_constant", __name,
         wire_data::list(
-            {wire_data(::std::string_view("v")), __category_to(__v)})));
+            {wire_data(::std::string_view("v")), __structural_to(__v)})));
   } else {
-    static_assert(__category<_Tp>, "std::meta::native::reflect_constant: "
+    static_assert(__structural<_Tp>, "std::meta::native::reflect_constant: "
                                    "the type is not a structural type");
     __builtin_unreachable();
   }
@@ -995,19 +1034,19 @@ template <class _Tp> info reflect_constant(const _Tp &__v) {
 /// A reflection of an array holding the elements of \p __r.
 template <class _Rg> info reflect_constant_array(const _Rg &__r) {
   using _Ep = ::std::remove_cvref_t<decltype(*::std::begin(__r))>;
-  if constexpr (__category<_Ep>) {
+  if constexpr (__structural<_Ep>) {
     static constexpr const char *__name =
         __builtin_ti_native_ref(3, (_Ep *)nullptr);
     using wire_data = __lazy_t<_Rg, ::std::meta::wire_data>;
     ::std::vector<wire_data> __l;
     for (const auto &__x : __r)
-      __l.push_back(__category_to(static_cast<const _Ep &>(__x)));
+      __l.push_back(__structural_to(static_cast<const _Ep &>(__x)));
     return __result_info(__lquery<_Rg>(
         "reflect_constant_array", __name,
         wire_data::list({wire_data(::std::string_view("v")),
                          wire_data::list(__l)})));
   } else {
-    static_assert(__category<_Ep>, "std::meta::native::reflect_constant_array: "
+    static_assert(__structural<_Ep>, "std::meta::native::reflect_constant_array: "
                                    "the element type is not a structural type");
     __builtin_unreachable();
   }

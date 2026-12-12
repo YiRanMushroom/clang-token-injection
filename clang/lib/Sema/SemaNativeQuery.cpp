@@ -2046,7 +2046,9 @@ public:
       return true;
     }
     const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
-    if (!allPublic(RD) || !V.isStruct())
+    if (RD && !allPublic(RD))
+      return encodeByInterface(T, V, Out);
+    if (!RD || !V.isStruct())
       return false;
     list(Out, RD->getNumBases() + namedFields(RD));
     unsigned I = 0;
@@ -2087,7 +2089,9 @@ public:
       return true;
     }
     const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
-    if (!allPublic(RD) || W.Kind != 'l' ||
+    if (RD && !allPublic(RD))
+      return decodeByInterface(T, W, V);
+    if (!RD || W.Kind != 'l' ||
         W.L.size() != RD->getNumBases() + namedFields(RD))
       return false;
     V = APValue(APValue::UninitStruct(), RD->getNumBases(),
@@ -2109,6 +2113,83 @@ private:
   static void list(std::string &Out, uint64_t N) {
     Out += 'l';
     put8(Out, N);
+  }
+
+  // A type structural through its structural_interface (chapter 16): the
+  // value crosses as r, its value of type R, and native code calls
+  // to_structural and from_structural. On this side, as when the value is
+  // made a template argument: to_structural(v) once for a value not formed
+  // as one yet, from_structural(r) once for each r, then recorded (user,
+  // 2026-12-11: extract and reflection are forming a template argument).
+
+  /// r of the value V of type T: recorded when V was formed, else formed now.
+  bool encodeByInterface(QualType T, const APValue &V, std::string &Out) {
+    const ASTContext::StructuralInterfaceValue *SV =
+        C.getStructuralInterfaceValue(T, V);
+    if (!SV) {
+      if (!usableInterface(T))
+        return false;
+      APValue W = V;
+      if (!Q.S.formStructuralValue(T, W, Q.Loc, evaluator(), reporter()))
+        return false;
+      SV = C.getStructuralInterfaceValue(T, W);
+      if (!SV)
+        return false;
+    }
+    return encode(SV->StructuralType, SV->Structural, Out);
+  }
+
+  /// The value of type T whose r W encodes: from_structural(r).
+  bool decodeByInterface(QualType T, const Wire &W, APValue &V) {
+    const Sema::StructuralInterfaceInfo *SI = usableInterface(T);
+    APValue R;
+    if (!SI || !decode(SI->R, W, R))
+      return false;
+    return Q.S.formStructuralValueFromStructural(T, R, Q.Loc, evaluator(),
+                                                 reporter(), V);
+  }
+
+  const Sema::StructuralInterfaceInfo *usableInterface(QualType T) {
+    const Sema::StructuralInterfaceInfo *SI =
+        Q.S.lookupStructuralInterface(T, Q.Loc);
+    return SI && SI->Valid ? SI : nullptr;
+  }
+
+  std::function<bool(const Expr *, APValue &)> evaluator() {
+    return [this](const Expr *E, APValue &Out) {
+      sema::MandatedEvaluation R = sema::evaluateMandated(
+          Q.S, E, Expr::ConstantExprKind::Normal);
+      if (R.isConstant()) {
+        Out = std::move(R.Val);
+        return true;
+      }
+      Error = "a call of its structural_interface is not a constant "
+              "expression";
+      for (const PartialDiagnosticAt &N : R.Notes) {
+        SmallString<128> Buf;
+        N.second.EmitToString(Q.S.getDiagnostics(), Buf);
+        Error += "; " + Buf.str().str();
+      }
+      return false;
+    };
+  }
+  std::function<void(unsigned, QualType, StringRef, StringRef)> reporter() {
+    return [this](unsigned Which, QualType Ty, StringRef A, StringRef B) {
+      std::string TN = Ty.getAsString();
+      switch (Which) {
+      case 1:
+        Error = "structural_interface<" + TN + ">: to_structural(" +
+                "from_structural(" + A.str() + ")) is " + B.str() +
+                ", not " + A.str();
+        break;
+      case 3:
+        Error = "a " + TN + " that holds memory allocated at compile time "
+                "cannot be a constant object";
+        break;
+      default:
+        Error = "structural_interface<" + TN + "> cannot be used";
+      }
+    };
   }
 };
 

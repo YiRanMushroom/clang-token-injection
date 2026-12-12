@@ -1,9 +1,12 @@
 // recon/spec/behavior.md 4.4: extract<T> in native code reads a value of a
 // structural type by what the language says about the type: scalars,
 // enumerations, arrays, and classes whose bases and members are all public,
-// bases then members (std::pair and std::array have no code of their own).
-// A type that is not structural (std::optional, std::string) is an error in
-// the native code.
+// bases then members (std::pair and std::array have no code of their own),
+// and a type structural through its structural_interface as its r (chapter
+// 16: to_structural and from_structural run in the native code; on the
+// compiler side as when the value is made a template argument). A type that
+// is not structural (std::optional, std::string) is an error in the native
+// code.
 
 // REQUIRES: cxx-stdlib, plugins
 // RUN: rm -rf %t && split-file %s %t && cd %t
@@ -22,6 +25,7 @@
 module;
 #include <array>
 #include <meta>
+#include <tuple>
 #include <utility>
 export module gen;
 
@@ -39,7 +43,30 @@ export struct sample : base {
   int a[3];
 };
 
+export class celsius {
+  int t_;
+public:
+  constexpr celsius(int t = 0) : t_(t) {}
+  constexpr int tenths() const { return t_; }
+};
+template <> struct std::meta::structural_interface<celsius> {
+  static constexpr int to_structural(const celsius &c) { return c.tenths(); }
+  static constexpr celsius from_structural(int r) { return celsius(r); }
+};
+export struct reading { celsius low, high; int room; };
+
 export namespace gen {
+@impl long tuple_sum(info v) {
+  auto [a, b, c] = extract<std::tuple<int, char, long>>(v);
+  return a + b + c;
+}
+@impl int span_of(info v) {
+  reading r = extract<reading>(v);
+  return r.high.tenths() - r.low.tenths() + r.room;
+}
+@impl info warmer(info v) {
+  return reflect_constant(celsius(extract<celsius>(v).tenths() + 5));
+}
 @impl int pair_diff(info v) {
   auto [a, b] = extract<std::pair<int, int>>(v);
   return a - b;
@@ -69,6 +96,7 @@ export namespace gen {
 // expected-no-diagnostics
 #include <array>
 #include <meta>
+#include <tuple>
 #include <utility>
 
 consteval std::meta::decorator_result nc(std::meta::info f) {
@@ -83,7 +111,22 @@ struct sample : base {
   int a[3];
 };
 
+class celsius {
+  int t_;
+public:
+  constexpr celsius(int t = 0) : t_(t) {}
+  constexpr int tenths() const { return t_; }
+};
+template <> struct std::meta::structural_interface<celsius> {
+  static constexpr int to_structural(const celsius &c) { return c.tenths(); }
+  static constexpr celsius from_structural(int r) { return celsius(r); }
+};
+struct reading { celsius low, high; int room; };
+
 namespace gen {
+@nc consteval long tuple_sum(std::meta::info);
+@nc consteval int span_of(std::meta::info);
+@nc consteval std::meta::info warmer(std::meta::info);
 @nc consteval int pair_diff(std::meta::info);
 @nc consteval int array_sum(std::meta::info);
 @nc consteval int nested(std::meta::info);
@@ -102,6 +145,20 @@ static_assert(gen::sample_sum(^^s) == 66.5);
 static_assert(std::meta::extract<sample>(gen::twice(^^s)).d == 1.0);
 static_assert(std::meta::extract<sample>(gen::twice(^^s)).a[2] == 30);
 
+// Structural through structural_interface: a template argument's value
+// (its r recorded), and a variable's (to_structural evaluated once, as for
+// X<c>).
+constexpr std::tuple<int, char, long> t{1, 2, 3};
+static_assert(gen::tuple_sum(^^t) == 6);
+static_assert(gen::tuple_sum(std::meta::reflect_constant(t)) == 6);
+constexpr reading rd{celsius(180), celsius(215), 3};
+static_assert(gen::span_of(^^rd) == 38);
+constexpr celsius c7(7);
+static_assert(std::meta::extract<celsius>(gen::warmer(^^c7)).tenths() == 12);
+static_assert(std::meta::extract<celsius>(
+                  gen::warmer(std::meta::reflect_constant(celsius(1))))
+                  .tenths() == 6);
+
 //--- bad.cppm
 module;
 #include <meta>
@@ -116,5 +173,5 @@ export int optional_of(info v) { return extract<std::optional<int>>(v).value_or(
 // expected-error@*:* {{std::meta::native::extract: the type is not a structural type}}
 export std::string string_of(info v) { return extract<std::string>(v); }
 // expected-note@*:* 2+ {{in instantiation of}}
-// expected-note@*:* 2 {{does not satisfy '__category'}}
+// expected-note@*:* 2 {{does not satisfy '__structural'}}
 // expected-note@*:* 2 {{evaluated to false}}

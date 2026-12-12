@@ -449,19 +449,21 @@ static bool finishStructuralValue(Sema &S,
   VarDecl *Object = nullptr;
   if (!structuralObject(S, SI, T, R, Loc, Eval, Obj, Object))
     return false;
-  // to_structural(from_structural(r)) must be r.
-  APValue Back;
-  Expr *BackE =
-      buildInterfaceCall(S, SI->Spec, "to_structural", refTo(S, Object, Loc), Loc);
-  if (!BackE || !Eval(BackE, Back) ||
-      !S.formStructuralValue(SI->R, Back, Loc, Eval, Err))
-    return false;
-  if (!isSameValue(SI->R, R, Back)) {
-    Err(1, T, R.getAsString(Context, SI->R), Back.getAsString(Context, SI->R));
-    return false;
-  }
 
   if (!Context.getStructuralInterfaceValue(T, Obj)) {
+    // to_structural(from_structural(r)) must be r: checked when the object
+    // is first formed.
+    APValue Back;
+    Expr *BackE = buildInterfaceCall(S, SI->Spec, "to_structural",
+                                     refTo(S, Object, Loc), Loc);
+    if (!BackE || !Eval(BackE, Back) ||
+        !S.formStructuralValue(SI->R, Back, Loc, Eval, Err))
+      return false;
+    if (!isSameValue(SI->R, R, Back)) {
+      Err(1, T, R.getAsString(Context, SI->R),
+          Back.getAsString(Context, SI->R));
+      return false;
+    }
     ASTContext::StructuralInterfaceValue Info;
     Info.Type = T;
     Info.Value = Obj;
@@ -579,6 +581,11 @@ bool Sema::formStructuralValue(QualType T, APValue &V, SourceLocation Loc,
     return false;
   }
 
+  // A value formed already (a parameter object, or a value read from one)
+  // is what a template argument holds.
+  if (Context.getStructuralInterfaceValue(T, V))
+    return true;
+
   // r = to_structural(v), formed in its turn; v is an object while r is
   // formed (r may point into it).
   APValue R;
@@ -589,6 +596,26 @@ bool Sema::formStructuralValue(QualType T, APValue &V, SourceLocation Loc,
                                          ArgObj, Loc)
                     : nullptr;
   if (!To || !Eval(To, R) || !formStructuralValue(SI->R, R, Loc, Eval, Err))
+    return false;
+  return finishStructuralValue(*this, SI, T, R, Loc, Eval, Err, V);
+}
+
+bool Sema::formStructuralValueFromStructural(QualType T, APValue R,
+                                             SourceLocation Loc,
+                                             StructuralEvaluator Eval,
+                                             StructuralError Err,
+                                             APValue &V) {
+  T = Context.getCanonicalType(T).getUnqualifiedType();
+  const StructuralInterfaceInfo *SI = lookupStructuralInterface(T, Loc);
+  if (!SI || !SI->Valid) {
+    Err(0, T, "", "");
+    return false;
+  }
+  if (ownsLibraryMemory(Context, T)) {
+    Err(3, T, "", "");
+    return false;
+  }
+  if (!formStructuralValue(SI->R, R, Loc, Eval, Err))
     return false;
   return finishStructuralValue(*this, SI, T, R, Loc, Eval, Err, V);
 }

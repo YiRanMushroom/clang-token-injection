@@ -12045,6 +12045,14 @@ public:
   /// reports their failures). Returns false after an error.
   bool formStructuralValue(QualType T, APValue &V, SourceLocation Loc,
                            StructuralEvaluator Eval, StructuralError Err);
+  /// The value \p V of type \p T (structural by its interface) that a
+  /// template argument whose r is \p R holds: from_structural(r), once for
+  /// each r, with the check that to_structural gives r back. \p R is formed
+  /// first. Returns false after an error.
+  bool formStructuralValueFromStructural(QualType T, APValue R,
+                                         SourceLocation Loc,
+                                         StructuralEvaluator Eval,
+                                         StructuralError Err, APValue &V);
   /// formStructuralValue for a template argument, with diagnostics at \p Loc,
   /// and the check of the result as a template argument value.
   bool formStructuralTemplateArgument(QualType T, APValue &V,
