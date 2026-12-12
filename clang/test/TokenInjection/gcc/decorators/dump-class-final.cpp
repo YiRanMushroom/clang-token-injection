@@ -102,11 +102,10 @@ struct E {
 // CHECK-NEXT:  }  // body set by rebody at {{.*}}dump-class-final.cpp:37
 // CHECK-NEXT:  {{\[\[}}=2{{\]\]}} {{\[\[}}=5{{\]\]}} int m = 99;  // initializer set by reinit at {{.*}}dump-class-final.cpp:44
 // CHECK-NEXT:  int n {{\[\[}}= 3{{\]\]}} = 4;
+// CHECK-NEXT:  double q;  // added by change at {{.*}}dump-class-final.cpp:53
 // CHECK-NEXT:private:
 // CHECK-NEXT:  int z = [: std::meta::reflect_constant(3) /*entity*/ :];  // added by change at {{.*}}dump-class-final.cpp:53
 // CHECK-NEXT:  using base_t = Base /*entity*/;  // added by change at {{.*}}dump-class-final.cpp:53
-// CHECK-NEXT:public:
-// CHECK-NEXT:  double q;  // added by change at {{.*}}dump-class-final.cpp:53
 // CHECK-NEXT:};
 // CHECK-EMPTY:
 // CHECK-NEXT:template<> struct Box<int> {
