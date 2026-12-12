@@ -129,3 +129,25 @@ consteval operator+(OpW, OpW) = add_opw;
 template <class T> constexpr T sum(T a, T b) { return a + b; }
 static_assert(sum(OpW{1}, OpW{2}).v == 1003);
 static_assert(sum(1, 2) == 3);
+
+// Spec 2.5 in a template: braces introduced by macros pair with each other,
+// also in the part that waits; never with a brace written in the source.
+consteval seq open_impl(seq, seq) { return std::meta::tokenize("{"); }
+consteval seq close_impl(seq, seq) { return std::meta::tokenize("}"); }
+consteval open!(...) = open_impl;
+consteval close!(...) = close_impl;
+int braces_nt() { open!() int a = 1; close!() return 0; }
+template <class T> int braces(T t) {
+  t.decl_from!(k);
+  open!() int a = k; close!()
+  if (k) open!() return k; close!()
+  return 0;
+}
+int braces_use = braces(Pt{4});
+template <class T> int braces_bad(T t) {
+  t.decl_from!(k);                     // expected-error {{injected tokens close}}
+  { int a = k; close!() }
+  return k;
+}
+int braces_bad_use = braces_bad(Pt{4}); // expected-note {{in instantiation}}
+
