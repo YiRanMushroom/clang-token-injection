@@ -158,9 +158,13 @@ bool meta::evaluateModule(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     }
   }
   if (Op == 2) {
+    // A using-declaration: as `export using` (behavior.md 5.4a).
     const Decl *D =
-        getExportableEntity(Ctx, Args[1].getReflection(), "add_module_export",
-                            /*AllowNamespace=*/true);
+        Args[1].getReflection().isUsingDeclaration()
+            ? Args[1].getReflection().castAsUsingDeclaration()
+            : getExportableEntity(Ctx, Args[1].getReflection(),
+                                  "add_module_export",
+                                  /*AllowNamespace=*/true);
     if (!D)
       return false;
     switch (TIS->addModuleExport(const_cast<Decl *>(D),

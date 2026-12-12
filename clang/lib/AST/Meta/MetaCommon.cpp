@@ -512,6 +512,10 @@ bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
   if (isa<NamespaceAliasDecl>(D))
     return true;
 
+  // A using-declaration of a namespace (behavior.md 5.4a).
+  if (isa<UsingDecl>(D))
+    return D->getDeclContext()->getRedeclContext()->isFileContext();
+
   if (!isa<VarDecl, FunctionDecl, TypeDecl, FieldDecl, TemplateDecl,
            NamespaceDecl, TranslationUnitDecl>(D))
     return false;
@@ -806,6 +810,8 @@ StringRef meta::describeReflection(ReflectionValue R) {
     return "a module";
   case ReflectionKind::Macro:
     return "a macro";
+  case ReflectionKind::UsingDeclaration:
+    return "a using-declaration";
   case ReflectionKind::Preprocessor:
     switch (R.castAsPreprocessor()->getPart()) {
     case ReflectedPreprocessorPart::Context:

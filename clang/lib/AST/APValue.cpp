@@ -1453,6 +1453,9 @@ LinkageInfo LinkageComputer::getLVForValue(const APValue &V,
     case ReflectionKind::Macro:
       MergeLV(getLVForDecl(R.castAsMacro(), computation));
       return;
+    case ReflectionKind::UsingDeclaration:
+      // A declaration of a namespace, named by where it is (as a module).
+      return;
     case ReflectionKind::Preprocessor:
       // A preprocessor context is of one translation unit.
       MergeLV(LinkageInfo::internal());

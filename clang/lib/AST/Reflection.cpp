@@ -67,6 +67,8 @@ StringRef clang::getReflectionKindName(ReflectionKind Kind) {
     return "module";
   case ReflectionKind::Macro:
     return "macro";
+  case ReflectionKind::UsingDeclaration:
+    return "using-declaration";
   case ReflectionKind::Preprocessor:
     return "preprocessor context";
   }
@@ -224,6 +226,16 @@ const FunctionDecl *ReflectionValue::castAsMacro() const {
   return static_cast<const FunctionDecl *>(Operand);
 }
 
+ReflectionValue ReflectionValue::makeUsingDeclaration(const UsingDecl *UD) {
+  assert(UD && "reflection of a null using-declaration");
+  return ReflectionValue(ReflectionKind::UsingDeclaration, UD);
+}
+
+const UsingDecl *ReflectionValue::castAsUsingDeclaration() const {
+  assert(isUsingDeclaration() && "not a using-declaration reflection");
+  return static_cast<const UsingDecl *>(Operand);
+}
+
 QualType ReflectionValue::castAsType() const {
   assert(isType() && "not a type reflection");
   return QualType::getFromOpaquePtr(Operand);
@@ -326,6 +338,7 @@ const Decl *ReflectionValue::getDecl() const {
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Module:
+  case ReflectionKind::UsingDeclaration:
   case ReflectionKind::Macro:
   case ReflectionKind::Preprocessor:
     return nullptr;
@@ -435,6 +448,7 @@ bool ReflectionValue::operator==(const ReflectionValue &RHS) const {
     // Uniqued nodes.
     return false;
   case ReflectionKind::Macro:
+  case ReflectionKind::UsingDeclaration:
     return getCanonicalDeclOperand(static_cast<const Decl *>(Operand)) ==
            getCanonicalDeclOperand(static_cast<const Decl *>(RHS.Operand));
   case ReflectionKind::Module:
@@ -466,6 +480,7 @@ void ReflectionValue::Profile(llvm::FoldingSetNodeID &ID) const {
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::Macro:
+  case ReflectionKind::UsingDeclaration:
     ID.AddPointer(getCanonicalDeclOperand(static_cast<const Decl *>(Operand)));
     return;
   case ReflectionKind::Template: {
@@ -620,6 +635,10 @@ void ReflectionValue::print(llvm::raw_ostream &OS,
   case ReflectionKind::Macro:
     OS << "macro ";
     castAsMacro()->printQualifiedName(OS, Policy);
+    return;
+  case ReflectionKind::UsingDeclaration:
+    OS << "using-declaration ";
+    castAsUsingDeclaration()->printQualifiedName(OS, Policy);
     return;
   case ReflectionKind::Preprocessor:
     OS << '<' << ReflectedPreprocessorPart::getPartName(castAsPreprocessor()->getPart())
