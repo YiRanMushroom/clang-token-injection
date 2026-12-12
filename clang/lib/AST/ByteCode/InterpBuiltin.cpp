@@ -2391,9 +2391,17 @@ static bool interp__builtin_memcmp(InterpState &S, CodePtr OpPC,
   if (!CheckLoad(S, OpPC, PtrA, AK_Read) || !CheckLoad(S, OpPC, PtrB, AK_Read))
     return false;
 
-  // Now, read both pointers to a buffer and compare those.
+  // Now, read both pointers to a buffer and compare those. Only the elements
+  // that can be compared are read: at most Size of them, from the pointer to
+  // the end of its array (reading to the end made every call cost the size
+  // of the whole array).
+  auto ElemsToRead = [Size](const Pointer &P) -> uint64_t {
+    uint64_t NumElems = P.getNumElems();
+    uint64_t Index = std::max<int64_t>(P.getIndex(), 0);
+    return std::min<uint64_t>(Size, NumElems > Index ? NumElems - Index : 0);
+  };
   BitcastBuffer BufferA(
-      Bits(ASTCtx.getTypeSize(ElemTypeA) * PtrA.getNumElems()));
+      Bits(ASTCtx.getTypeSize(ElemTypeA) * ElemsToRead(PtrA)));
   readPointerToBuffer(S.getContext(), PtrA, BufferA, /*ReturnOnUninit=*/false);
 
   // FIXME: The swapping here is UNDOING something we do when reading the
@@ -2402,7 +2410,7 @@ static bool interp__builtin_memcmp(InterpState &S, CodePtr OpPC,
     swapBytes(BufferA.Data.get(), BufferA.byteSize().getQuantity());
 
   BitcastBuffer BufferB(
-      Bits(ASTCtx.getTypeSize(ElemTypeB) * PtrB.getNumElems()));
+      Bits(ASTCtx.getTypeSize(ElemTypeB) * ElemsToRead(PtrB)));
   readPointerToBuffer(S.getContext(), PtrB, BufferB, /*ReturnOnUninit=*/false);
   // FIXME: The swapping here is UNDOING something we do when reading the
   // data into the buffer.
@@ -4883,7 +4891,7 @@ static bool interp__builtin_ti_test_effect(InterpState &S, CodePtr OpPC,
 
 bool InterpretBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
                       uint32_t BuiltinID) {
-  // The <gtl/raw> primitives: bytecode only.
+  // The std::meta::raw primitives: bytecode only.
   if (isRawBuiltin(BuiltinID))
     return InterpretRawBuiltin(S, OpPC, Call, BuiltinID);
   // Metafunction builtins (__builtin_meta_*): the evaluator-independent core.

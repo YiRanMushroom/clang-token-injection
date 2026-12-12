@@ -9,11 +9,9 @@ module;
 #include <meta>
 #include <type_traits>
 #include <vector>
-#include <gtl/raw>
 
 export module gtl.vector;
 
-export import gtl.raw;
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Winclude-angled-in-module-purview"

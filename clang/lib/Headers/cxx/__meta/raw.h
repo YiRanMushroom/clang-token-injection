@@ -1,43 +1,55 @@
-//===--- gtl/raw - unchecked memory for constant evaluation -----*- C++ -*-===//
-//
-// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
-// See https://llvm.org/LICENSE.txt for license information.
-// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
-//
-//===----------------------------------------------------------------------===//
+/*===---- __meta/raw.h - <meta>: unchecked memory for constant evaluation --===
+ *
+ * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+ * See https://llvm.org/LICENSE.txt for license information.
+ * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+ *
+ *===-----------------------------------------------------------------------===
+ *
+ * std::meta::raw (recon/spec/behavior.md 17.6): memory outside the evaluator's
+ * object model, for library code (std::meta::wire_data, gtl::string,
+ * gtl::vector). An address is a real address of the compiler, 64 bits on every
+ * target; nothing is checked and nothing is tracked: whoever calls these
+ * guarantees their use. A wrong address reads or overwrites the compiler's own
+ * memory. Memory from alloc must be freed before the outermost evaluation that
+ * allocated it ends: an evaluation that succeeds with memory still allocated is
+ * an error. The compiler releases it either way.
+ *
+ * The builtins are clang/include/clang/Basic/BuiltinsMetaRaw.td; the bytecode
+ * interpreter evaluates them.
+ */
 
-// gtl/raw (recon/spec/behavior.md 17.6): memory outside the evaluator's object
-// model, for library containers (gtl::string, gtl::vector). An address is a
-// real address of the compiler, 64 bits on every target; nothing is checked
-// and nothing is tracked: whoever calls these guarantees their use. A wrong
-// address reads or overwrites the compiler's own memory. Memory from alloc must
-// be freed before the outermost evaluation that allocated it ends: an
-// evaluation that succeeds with memory still allocated is an error. The
-// compiler releases it either way.
-//
-// The builtins are clang/include/clang/Basic/BuiltinsMetaRaw.td; the bytecode
-// interpreter evaluates them.
+#ifndef __CLANG_META_RAW_H
+#define __CLANG_META_RAW_H
 
-#ifndef GTL_RAW
-#define GTL_RAW
+#include <__meta/core.h>
+#include <__meta/access.h>
+#include <__meta/members.h>
+#include <__meta/predicates.h>
+#include <__meta/types.h>
+
+// Library code on the standard library: without it, nothing (as wire.h).
+#if __has_include(<bit>) && __has_include(<string_view>) &&                   \
+    __has_include(<type_traits>)
 
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <meta>
 #include <string_view>
 #include <type_traits>
 
-namespace gtl::raw {
+namespace std {
+namespace meta {
+namespace raw {
 
 using address = std::uint64_t;
 
 namespace __detail {
-consteval bool __storable(std::meta::info __t) {
+consteval bool __storable(::std::meta::info __t) {
   using namespace std::meta;
   __t = remove_cv(dealias(__t));
   if (is_integral_type(__t) || is_enum_type(__t) ||
-      is_floating_point_type(__t) || __t == dealias(^^std::meta::info))
+      is_floating_point_type(__t) || __t == dealias(^^::std::meta::info))
     return true;
   if (is_array_type(__t))
     return __storable(remove_all_extents(__t));
@@ -56,7 +68,7 @@ consteval bool __storable(std::meta::info __t) {
 } // namespace __detail
 
 /// The raw-storable types, which load and store accept: integer, character,
-/// bool, enumeration and floating-point types, std::meta::info, address,
+/// bool, enumeration and floating-point types, ::std::meta::info, address,
 /// arrays of them, and trivially copyable classes, not unions, whose bases and
 /// non-static data members are all raw-storable (bit-fields excepted). A value
 /// takes sizeof(_Tp) bytes in raw memory, members at their offsets as for the
@@ -103,7 +115,7 @@ template <std::size_t _Np> struct __bytes {
 template <storable _Tp>
   requires(!std::is_array_v<_Tp>)
 consteval _Tp load(address __a) {
-  if constexpr (std::is_same_v<_Tp, std::meta::info>) {
+  if constexpr (std::is_same_v<_Tp, ::std::meta::info>) {
     return __builtin_meta_raw_load_info(__a);
   } else if constexpr (std::is_same_v<_Tp, bool>) {
     return __builtin_meta_raw_load8(__a) != 0;
@@ -141,7 +153,7 @@ template <storable _Tp>
 consteval void store(address __a, __detail::__stored<_Tp> __v) {
   if constexpr (std::is_class_v<_Tp> || std::is_array_v<_Tp>) {
     __builtin_meta_raw_store_object(__a, &__v);
-  } else if constexpr (std::is_same_v<_Tp, std::meta::info>) {
+  } else if constexpr (std::is_same_v<_Tp, ::std::meta::info>) {
     __builtin_meta_raw_store_info(__a, __v);
   } else if constexpr (std::is_floating_point_v<_Tp>) {
     if constexpr (sizeof(_Tp) == 4)
@@ -216,28 +228,32 @@ enum class list : unsigned {
 
 /// Writes the reflections the std::meta function \p __which returns for
 /// \p __r (in the access context of \p __ctx for the member and base lists) to
-/// \p __dst, sizeof(std::meta::info) bytes each, if they are at most
+/// \p __dst, sizeof(::std::meta::info) bytes each, if they are at most
 /// \p __capacity;
 /// returns their number either way.
 consteval std::size_t
-gather(address __dst, std::size_t __capacity, std::meta::info __r, list __which,
-       std::meta::access_context __ctx = std::meta::access_context::unchecked()) {
+gather(address __dst, std::size_t __capacity, ::std::meta::info __r, list __which,
+       ::std::meta::access_context __ctx = ::std::meta::access_context::unchecked()) {
   // Only the member and base lists take an access context.
   bool __access = __which <= list::subobjects;
   return __builtin_meta_raw_gather(
       __dst, __capacity, __r, static_cast<unsigned>(__which),
-      __access ? __ctx.scope() : std::meta::info(),
-      __access ? __ctx.designating_class() : std::meta::info());
+      __access ? __ctx.scope() : ::std::meta::info(),
+      __access ? __ctx.designating_class() : ::std::meta::info());
 }
 /// The annotations of \p __r whose type is \p __type.
 consteval std::size_t gather_annotations(address __dst, std::size_t __capacity,
-                                         std::meta::info __r,
-                                         std::meta::info __type) {
+                                         ::std::meta::info __r,
+                                         ::std::meta::info __type) {
   return __builtin_meta_raw_gather(__dst, __capacity, __r,
                                    static_cast<unsigned>(list::annotations),
-                                   __type, std::meta::info());
+                                   __type, ::std::meta::info());
 }
 
-} // namespace gtl::raw
+} // namespace raw
+} // namespace meta
+} // namespace std
 
-#endif // GTL_RAW
+#endif
+
+#endif // __CLANG_META_RAW_H

@@ -1,4 +1,4 @@
-//===--- InterpBuiltinRaw.cpp - The <gtl/raw> primitives ----------*- C++ -*-===//
+//===--- InterpBuiltinRaw.cpp - The std::meta::raw primitives ----------*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -91,7 +91,7 @@ static bool readChars(const Pointer &P, uint64_t N, char *Out) {
 }
 
 /// Where an allocation is reported if it is never freed: the first call
-/// outside the system headers (<gtl/raw>, the gtl containers) on the way to
+/// outside the system headers (std::meta::raw, the gtl containers) on the way to
 /// raw_alloc, or the evaluated expression.
 static SourceLocation allocationSite(InterpState &S, const CallExpr *Call) {
   const SourceManager &SM = S.getASTContext().getSourceManager();
@@ -107,6 +107,17 @@ static SourceLocation allocationSite(InterpState &S, const CallExpr *Call) {
     F = Caller;
   }
   return Loc;
+}
+
+void *clang::interp::allocateRaw(InterpState &S, const CallExpr *Call,
+                                 uint64_t Bytes) {
+  void *P = std::malloc(Bytes ? Bytes : 1);
+  if (!P) {
+    S.FFDiag(Call->getExprLoc(), diag::note_invalid_subexpr_in_const_expr);
+    return nullptr;
+  }
+  S.getRawMemory().Allocations.try_emplace(P, allocationSite(S, Call));
+  return P;
 }
 
 namespace {
@@ -333,13 +344,9 @@ bool clang::interp::InterpretRawBuiltin(InterpState &S, CodePtr OpPC,
 
   switch (BuiltinID) {
   case Builtin::BI__builtin_meta_raw_alloc: {
-    uint64_t N = popInt(S, Arg(0));
-    void *P = std::malloc(N ? N : 1);
-    if (!P) {
-      S.FFDiag(Call->getExprLoc(), diag::note_invalid_subexpr_in_const_expr);
+    void *P = allocateRaw(S, Call, popInt(S, Arg(0)));
+    if (!P)
       return false;
-    }
-    S.getRawMemory().Allocations.try_emplace(P, allocationSite(S, Call));
     pushInt(S, uint64_t(uintptr_t(P)), RT);
     return true;
   }

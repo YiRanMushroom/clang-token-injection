@@ -189,27 +189,23 @@ template <class _Tp> consteval wire_data __native_encode(const _Tp &__v) {
 /// Evaluated by the compiler: hands over the encoded result of a query.
 template <class _Tp> consteval bool __native_answer(const _Tp &__v) {
   using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
-  ::std::string __s;
-  wire_data::list({wire_data(0), __native_encode(__v)}).__serialize(__s);
-  __builtin_ti_native(7, __s.data(), __s.size());
+  wire_data __a = wire_data::list({wire_data(0), __native_encode(__v)});
+  __builtin_ti_native(7, __a.__address(), __a.__length());
   return true;
 }
 /// The same for extract<T>: the value as wire<T> writes it.
 template <class _Tp> consteval bool __native_answer_wire(const _Tp &__v) {
   using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
-  ::std::string __s;
-  wire_data::list({wire_data(0), wire<_Tp>::to(__v)}).__serialize(__s);
-  __builtin_ti_native(7, __s.data(), __s.size());
+  wire_data __a = wire_data::list({wire_data(0), wire<_Tp>::to(__v)});
+  __builtin_ti_native(7, __a.__address(), __a.__length());
   return true;
 }
 /// The same for a query whose std::meta function returns nothing.
 template <class _Dp = void> consteval bool __native_answer_void() {
   using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
-  ::std::string __s;
-  wire_data::list({wire_data(0), wire_data::list({wire_data(
-                                     ::std::string_view("v"))})})
-      .__serialize(__s);
-  __builtin_ti_native(7, __s.data(), __s.size());
+  wire_data __a = wire_data::list(
+      {wire_data(0), wire_data::list({wire_data(::std::string_view("v"))})});
+  __builtin_ti_native(7, __a.__address(), __a.__length());
   return true;
 }
 

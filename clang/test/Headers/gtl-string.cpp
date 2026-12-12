@@ -1,4 +1,4 @@
-// <gtl/string> (recon/spec/behavior.md 17.6): a string on <gtl/raw> memory.
+// <gtl/string> (recon/spec/behavior.md 17.6): a string on std::meta::raw memory.
 // RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Xclang -ftoken-injection -Wall -Werror %s
 
 #include <gtl/string>

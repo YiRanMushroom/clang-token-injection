@@ -248,6 +248,9 @@ module;
 #include <meta>
 #include <string>
 #include "c.h"
+// Uses no name of its own: its result qualifies nothing, though glClear's
+// uses glad_glClear.
+#define glPass(x) (x)
 #include <gtl/macros>
 export module cgl;
 // glClear expands to glad_glClear, which import_c_macros exports; glBegin is
@@ -268,6 +271,12 @@ import cgl;
 void draw() {
   glClear(GL_COLOR_BUFFER_BIT);
   glBegin(GL_TRIANGLES);
+}
+// Each macro's result qualifies only the names its own expansion uses: a
+// name from the use's arguments stays the user's.
+int local() {
+  int glad_glClear = 3;
+  return glPass(glad_glClear);
 }
 // expected-no-diagnostics
 

@@ -99,6 +99,12 @@ public:
     return interp::evaluateNested(S, E, Kind, Result);
   }
 
+  bool allocateRaw(uint64_t Bytes, uint64_t &Address) override {
+    void *P = interp::allocateRaw(S, getCall(), Bytes);
+    Address = uint64_t(uintptr_t(P));
+    return P;
+  }
+
   bool readElement(unsigned ArgNo, uint64_t Index, APValue &Result) override {
     const Expr *ArgE = getCall()->getArg(ArgNo);
     QualType ElemTy = ArgE->getType()->getPointeeType();

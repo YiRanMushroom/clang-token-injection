@@ -51,6 +51,10 @@ inline bool isRawBuiltin(unsigned BuiltinID) {
          BuiltinID <= Builtin::BI__builtin_meta_raw_view;
 }
 
+/// New raw memory of \p Bytes bytes, as std::meta::raw::alloc at \p Call
+/// gives it (InterpBuiltinRaw.cpp); null if there is none.
+void *allocateRaw(InterpState &S, const CallExpr *Call, uint64_t Bytes);
+
 /// Interprets a call of the <gtl/raw> primitive \p BuiltinID
 /// (InterpBuiltinRaw.cpp).
 bool InterpretRawBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,

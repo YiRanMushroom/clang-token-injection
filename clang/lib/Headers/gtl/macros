@@ -194,7 +194,7 @@ consteval std::meta::token_sequence __plain_macro(std::meta::info __defs,
                                                   std::string_view __pp_name,
                                                   std::string_view __new_name,
                                                   bool __exported,
-                                                  std::meta::info __qualify) {
+                                                  std::string_view __qualify) {
   return std::meta::tokenize(
              "consteval ::std::meta::token_sequence __gtl_c_", __new_name,
              "(::std::meta::token_sequence, ::std::meta::token_sequence __a) "
@@ -303,12 +303,11 @@ consteval void __used_names(const std::meta::token_sequence &__v,
 
 /// export using ::name; for each of __names (sorted, unique) that names an
 /// entity of the global namespace that is not exported (spec 17.4); returns
-/// the string __qualify_result takes: the prefix of the namespace __scope is
-/// in, then those names.
-consteval std::string __export_used(const std::vector<std::string> &__names,
-                                    std::vector<std::meta::token_sequence> &__decls,
-                                    std::meta::info __scope) {
-  std::string __q = " ";
+/// those names (sorted).
+consteval std::vector<std::string>
+__export_used(const std::vector<std::string> &__names,
+              std::vector<std::meta::token_sequence> &__decls) {
+  std::vector<std::string> __exp;
   for (const std::string &__n : __names) {
     std::meta::info __r;
     bool __overloaded = false;
@@ -322,14 +321,26 @@ consteval std::string __export_used(const std::vector<std::string> &__names,
          std::meta::is_exported(__r) || std::meta::has_internal_linkage(__r)))
       continue;
     __decls.push_back(std::meta::tokenize("export using ::", __n, ";"));
-    __q += __n + " ";
+    __exp.push_back(__n);
   }
+  return __exp;
+}
+
+/// The string __qualify_result takes for a macro whose expansion uses
+/// __mine: __prefix, '|', then those of __mine that are in __exp (sorted),
+/// each between spaces; empty if none is.
+consteval std::string __qualify_list(const std::string &__prefix,
+                                     std::vector<std::string> __mine,
+                                     const std::vector<std::string> &__exp) {
+  std::sort(__mine.begin(), __mine.end());
+  __mine.erase(std::unique(__mine.begin(), __mine.end()), __mine.end());
+  std::string __q = " ";
+  for (const std::string &__n : __mine)
+    if (std::binary_search(__exp.begin(), __exp.end(), __n))
+      __q += __n + " ";
   if (__q.size() == 1)
     return {};
-  // The using-declarations declare the names where the block stands.
-  while (!std::meta::is_namespace(__scope))
-    __scope = std::meta::parent_of(__scope);
-  return __scope_prefix(__scope) + "|" + __q;
+  return __prefix + "|" + __q;
 }
 
 } // namespace __macros
@@ -377,7 +388,9 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
   std::vector<__classify_item> __items;
   bool __exported = __options.exported;
   const char *__export = __exported ? "export " : "";
-  std::vector<std::string> __used; // with __exported
+  // With __exported: the names each macro's expansion uses, by its index in
+  // __result; each macro's result qualifies only its own (spec 17.4).
+  std::vector<std::vector<std::string>> __names_of;
   // The macros declared after the exports are known (their results name the
   // exported names qualified): the index in __decls, and the macro.
   struct __late_macro {
@@ -402,6 +415,7 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
     token_sequence __v;
     bool __expanded = false;
     bool __names_done = false; // __used_names has this macro's names
+    std::vector<std::string> __mine; // the names its expansion uses
     if (__lp == std::string_view::npos) {
       __v = std::meta::preprocess(__defs, {}, {}, tokenize(__macro));
       __expanded = true;
@@ -440,7 +454,8 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
       // The default: a literal is a constant; anything else a macro.
       __names_of_call();
       if (__exported && __expanded)
-        __macros::__used_names(__v, __ps, __used);
+        __macros::__used_names(__v, __ps, __mine);
+      __names_of.push_back(std::move(__mine));
       if (!__free) {
         __late.push_back({__decls.size(), __result.size(), false});
         __decls.push_back({});
@@ -463,6 +478,7 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
     }
     __classify_item __c{__result.size(), {}, {}, {}, __free};
     __result.push_back(__im);
+    __names_of.emplace_back();
     if (!__c.free) {
       // Declared already: only name! (below).
     } else if (__lp == std::string_view::npos) {
@@ -500,7 +516,7 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
         if (__exported) {
           // The names the body uses, from this expansion (static_cast and
           // decltype are keywords, the parameters are left out).
-          __macros::__used_names(__b, __ps, __used);
+          __macros::__used_names(__b, __ps, __names_of[__c.index]);
           __names_done = true;
         }
         __c.first =
@@ -513,7 +529,7 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
     if (__exported && !__names_done) {
       __names_of_call();
       if (__expanded)
-        __macros::__used_names(__v, __ps, __used);
+        __macros::__used_names(__v, __ps, __names_of[__c.index]);
     }
     __items.push_back(std::move(__c));
   }
@@ -560,16 +576,27 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
         __decls.push_back({});
       }
   }
-  std::meta::info __qualify;
+  std::vector<std::string> __exp; // the names exported
+  std::string __prefix;           // of the namespace the block is in
   if (__exported) {
+    std::vector<std::string> __used;
+    for (const std::vector<std::string> &__m : __names_of)
+      __used.insert(__used.end(), __m.begin(), __m.end());
     std::sort(__used.begin(), __used.end());
     __used.erase(std::unique(__used.begin(), __used.end()), __used.end());
-    std::string __q = __macros::__export_used(__used, __decls, __scope);
-    if (!__q.empty())
-      __qualify = std::meta::reflect_constant_string(__q);
+    __exp = __macros::__export_used(__used, __decls);
+    // The using-declarations declare the names where the block stands.
+    std::meta::info __ns = __scope;
+    while (!std::meta::is_namespace(__ns))
+      __ns = std::meta::parent_of(__ns);
+    __prefix = __macros::__scope_prefix(__ns);
   }
   for (const __late_macro &__l : __late) {
     const imported_macro &__im = __result[__l.result];
+    std::string __qualify;
+    if (!__exp.empty())
+      __qualify =
+          __macros::__qualify_list(__prefix, __names_of[__l.result], __exp);
     __decls[__l.decl] =
         __l.plain ? __macros::__plain_macro(__defs, __im.macro, __im.name,
                                             __exported, __qualify)

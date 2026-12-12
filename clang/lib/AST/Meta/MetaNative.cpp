@@ -22,6 +22,7 @@
 #include "clang/Basic/FileManager.h"
 #include "clang/Basic/SourceManager.h"
 #include "llvm/Support/Path.h"
+#include <cstring>
 
 using namespace clang;
 using namespace clang::meta;
@@ -30,6 +31,12 @@ static bool readText(MetaContext &Ctx, unsigned PtrArg, ArrayRef<MetaArg> Args,
                      std::string &Text) {
   uint64_t N = Args[PtrArg + 1].getInt().getZExtValue();
   return N == 0 || Ctx.readString(PtrArg, N, Text);
+}
+
+/// The bytes [A, A + N) of raw memory (std::meta::raw, recon/spec/behavior.md
+/// 17.6): a real address of the compiler.
+static StringRef rawBytes(uint64_t A, uint64_t N) {
+  return StringRef(reinterpret_cast<const char *>(uintptr_t(A)), N);
 }
 
 /// \p Path made absolute: a relative path is relative to the directory of
@@ -323,10 +330,9 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       return false;
     }
     if (Op == 7) {
-      std::string Bytes;
-      if (!readText(Ctx, 1, Args, Bytes))
-        return false;
-      TIS->nativeAnswer(Bytes);
+      // (a, n): the encoded answer in raw memory, read in place.
+      TIS->nativeAnswer(rawBytes(Args[1].getInt().getZExtValue(),
+                                 Args[2].getInt().getZExtValue()));
       Result = Ctx.makeStaticString("", Ctx.getASTContext().CharTy);
       return true;
     }
@@ -422,9 +428,15 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return false;
   }
   if (Op == 2) {
-    std::string In, Out;
-    if (!readText(Ctx, 1, Args, In))
-      return false;
+    // (a, n, r), raw memory (std::meta::raw, 17.6): [a, a + n) is the 8-byte
+    // length of the values of the template arguments, those values and the
+    // encoded list of the arguments (std::meta::__native_call_impl), given to
+    // the native side in place. The result goes to new raw memory of the
+    // evaluation; the 24 bytes at r get its kind ('v', 'x' or 'n'), its
+    // address and its length.
+    StringRef In = rawBytes(Args[1].getInt().getZExtValue(),
+                            Args[2].getInt().getZExtValue());
+    std::string Out;
     const FunctionDecl *FD = Ctx.getCallingFunction();
     SourceRange Call = Ctx.getCallingFunctionCallRange();
     if (Call.isInvalid())
@@ -437,12 +449,18 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
           << (FD ? FD->getQualifiedNameAsString() : std::string("?"));
       return false;
     }
-    std::string R;
-    uint64_t Len = Out.size();
-    for (int I = 0; I < 8; ++I)
-      R.push_back(static_cast<char>((Len >> (8 * I)) & 0xff));
-    R += Out;
-    Result = Ctx.makeStaticString(R, Ctx.getASTContext().CharTy);
+    StringRef Body = StringRef(Out).drop_front();
+    uint64_t B = 0;
+    if (!Ctx.allocateRaw(Body.size(), B))
+      return false;
+    std::memcpy(reinterpret_cast<void *>(uintptr_t(B)), Body.data(),
+                Body.size());
+    uint64_t Slot[3] = {uint64_t((unsigned char)Out[0]), B, Body.size()};
+    std::memcpy(reinterpret_cast<void *>(
+                    uintptr_t(Args[3].getInt().getZExtValue())),
+                Slot, sizeof(Slot));
+    Result = APValue(APValue::LValueBase(), CharUnits::Zero(),
+                     APValue::NoLValuePath(), /*IsNullPtr=*/true);
     return true;
   }
   // Op 0, 1: the decorators; op 4: the name of a class.
