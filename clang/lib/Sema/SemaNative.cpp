@@ -121,6 +121,8 @@ bool SemaNative::decorate(bool Implementation, Decl *D, StringRef Name,
                                                /*Implementation=*/false, Site));
     return true;
   }
+  if (!Implementation)
+    prepare();
   FunctionDecl *FD = D ? D->getAsFunction() : nullptr;
   if (!FD)
     return Fail(NotFunction);
@@ -1077,6 +1079,9 @@ static const char CrossingSnapshotLine[] =
 void SemaNative::prepare() {
   // The precompiled header of what every generated unit includes is built
   // while the translation unit is parsed, if it is not in the cache yet.
+  // Once: a cache made already is preparing, or building for a call.
+  if (Cache)
+    return;
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
   if (PPOpts.NativeModuleFiles.empty() || PPOpts.NativeCalls == "none" ||
       !makeCache(SourceLocation(), /*Quiet=*/true))

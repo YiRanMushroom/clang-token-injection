@@ -80,9 +80,10 @@ public:
   /// hold then.
   void release();
 
-  /// At the start of the translation unit: what the first native call will
-  /// need is built meanwhile (NativeBuildCache::prepare), with no
-  /// diagnostic.
+  /// At the first native declaration of the translation unit (decorate): what
+  /// the first native call will need is built meanwhile
+  /// (NativeBuildCache::prepare), with no diagnostic. A translation unit that
+  /// meets no native code starts nothing.
   void prepare();
 
   /// Native code was to be run (a call reached the libraries).

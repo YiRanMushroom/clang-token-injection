@@ -69,7 +69,6 @@ void SemaTokenInjection::nativeLibraryDecls(
     Native->libraryDecls(Decls);
 }
 
-void SemaTokenInjection::prepareNativeCode() { native().prepare(); }
 
 void SemaTokenInjection::diagnoseNativeCallsNotRun() {
   if (Native)
