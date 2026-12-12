@@ -238,6 +238,20 @@ bool Sema::usesStructuralInterface(QualType T) {
          (T->isRecordType() || T->isArrayType()) && !T->isStructuralType();
 }
 
+bool Sema::isStructuralClassByRule(QualType T, SourceLocation Loc) {
+  if (T->isStructuralType())
+    return true;
+  const auto *RD = T->getAsCXXRecordDecl();
+  if (!getLangOpts().Reflection || !RD || !RD->hasDefinition())
+    return false;
+  RD = RD->getDefinition();
+  if (!StructuralInProgress.insert(RD).second)
+    return false;
+  bool Result = isStructuralByRule(*this, RD, Loc);
+  StructuralInProgress.erase(RD);
+  return Result;
+}
+
 bool Sema::isStructuralTypeExt(QualType T, SourceLocation Loc) {
   if (T->isStructuralType())
     return true;

@@ -12029,6 +12029,9 @@ public:
   /// Whether \p T is structural by chapter 16: by the standard rule with
   /// members and bases structural in either way, or by its interface.
   bool isStructuralTypeExt(QualType T, SourceLocation Loc);
+  /// Whether the class \p T is structural by the standard rule, its members
+  /// and bases structural in either way (its own interface is then unused).
+  bool isStructuralClassByRule(QualType T, SourceLocation Loc);
   /// Whether a template argument value of type \p T may need its interface
   /// or one of its subobjects' (a class or array type that is not
   /// structural by the standard rule).

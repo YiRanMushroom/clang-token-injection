@@ -1972,22 +1972,6 @@ const APValue *arrayElement(const APValue &V, uint64_t I) {
                                          : &V.getArrayFiller();
 }
 
-/// A class whose bases and non-static data members are all public and none
-/// of them mutable (the access part of the rule for structural classes),
-/// not a union.
-bool allPublic(const CXXRecordDecl *RD) {
-  if (!RD || !RD->hasDefinition() || RD->isUnion())
-    return false;
-  for (const CXXBaseSpecifier &B : RD->bases())
-    if (B.getAccessSpecifier() != AS_public || B.isVirtual())
-      return false;
-  for (const FieldDecl *F : RD->fields())
-    if (!F->isUnnamedBitField() &&
-        (F->getAccess() != AS_public || F->isMutable()))
-      return false;
-  return true;
-}
-
 /// The data members a value of the class \p RD is made of, in order (an
 /// unnamed bit-field is not one).
 unsigned namedFields(const CXXRecordDecl *RD) {
@@ -2046,9 +2030,11 @@ public:
       return true;
     }
     const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
-    if (RD && !allPublic(RD))
+    if (!RD || RD->isUnion())
+      return false;
+    if (!Q.S.isStructuralClassByRule(T, Q.Loc))
       return encodeByInterface(T, V, Out);
-    if (!RD || !V.isStruct())
+    if (!V.isStruct())
       return false;
     list(Out, RD->getNumBases() + namedFields(RD));
     unsigned I = 0;
@@ -2089,9 +2075,11 @@ public:
       return true;
     }
     const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
-    if (RD && !allPublic(RD))
+    if (!RD || RD->isUnion())
+      return false;
+    if (!Q.S.isStructuralClassByRule(T, Q.Loc))
       return decodeByInterface(T, W, V);
-    if (!RD || W.Kind != 'l' ||
+    if (W.Kind != 'l' ||
         W.L.size() != RD->getNumBases() + namedFields(RD))
       return false;
     V = APValue(APValue::UninitStruct(), RD->getNumBases(),
