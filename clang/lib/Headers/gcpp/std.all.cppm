@@ -453,9 +453,13 @@ export module std.all;
 namespace __std_all {
 using namespace std::meta;
 
-/// A reserved identifier: _ and an upper-case letter first, or __ anywhere.
-consteval bool reserved(std::string_view n) {
-  return n.contains("__") ||
+/// A reserved identifier: _ and an upper-case letter first, or __ anywhere; in
+/// the global namespace any name that starts with _. The standard names
+/// _Exit.
+consteval bool reserved(std::string_view n, bool global = false) {
+  if (n == "_Exit")
+    return false;
+  return n.contains("__") || (global && n.starts_with('_')) ||
          (n.size() > 1 && n[0] == '_' && n[1] >= 'A' && n[1] <= 'Z');
 }
 
@@ -488,7 +492,7 @@ struct walker {
   std::vector<info> walked;
   std::vector<std::string_view> global; // the identifiers exported from ::
 
-  consteval void collect(info ns, contents &c) {
+  consteval void collect(info ns, contents &c, bool global) {
     for (info m : members_of(ns, access_context::unchecked())) {
       if (is_namespace_alias(m)) {
         if (!reserved(identifier_of(m)))
@@ -499,7 +503,7 @@ struct walker {
         if (!has_identifier(m))
           continue;
         if (is_inline(m))
-          collect(m, c);
+          collect(m, c, global);
         if (!reserved(identifier_of(m)))
           c.nested.push_back(m);
         continue;
@@ -509,7 +513,7 @@ struct walker {
       if (is_literal_operator(m) || is_literal_operator_template(m))
         c.suffixes.push_back(identifier_of(m));
       else if (has_identifier(m)) {
-        if (std::string_view n = identifier_of(m); !reserved(n))
+        if (std::string_view n = identifier_of(m); !reserved(n, global))
           c.names.push_back(n);
       } else if (is_operator_function(m) || is_operator_function_template(m))
         c.operator_names.push_back(operator_of(m));
@@ -519,7 +523,7 @@ struct walker {
   /// Exports what ns gives; `path` names ns (empty for the global namespace).
   consteval void walk(info ns, token_sequence path) {
     contents c;
-    collect(ns, c);
+    collect(ns, c, ns == ^^::);
     sort_unique(c.names);
     sort_unique(c.operator_names);
     sort_unique(c.suffixes);
@@ -560,6 +564,12 @@ consteval void export_all() {
 } // namespace __std_all
 
 consteval { __std_all::export_all(); }
+
+// The using-directive the standard puts in std::chrono: `using namespace
+// std::chrono;` gives the literals.
+export namespace std::chrono {
+using namespace std::literals::chrono_literals;
+} // namespace std::chrono
 
 // The macros of <meta> (recon/spec/behavior.md 3.2, 4.2, 4.3, 5.2): a macro is
 // not a member that members_of lists, so these are named here.
