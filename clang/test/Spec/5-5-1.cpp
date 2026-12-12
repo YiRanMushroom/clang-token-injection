@@ -35,6 +35,7 @@ constexpr auto t = 5s;
 static_assert(t.count() == 5);
 
 //--- uses.cpp
+#include <version>
 import std.all;
 using namespace std::string_literals;
 // Additions of <meta>: a token literal with injection, a decorator.
@@ -79,6 +80,11 @@ int main() {
   th.join();
   std::println("{}", std::numeric_limits<double>::round_style == std::round_to_nearest);
   // CHECK: true
+#ifdef __cpp_lib_execution
+  // A name a namespace has through a using-declaration is a name of it (libstdc++ declares these elsewhere).
+  std::sort(std::execution::seq, v.begin(), v.end());
+  static_assert(std::is_execution_policy_v<std::execution::parallel_policy>);
+#endif
   // _Exit is exported although it looks reserved.
   std::cout.flush();
   if (v.empty()) { ::_Exit(1); std::_Exit(1); }

@@ -495,7 +495,9 @@ enum class MemberQuery : unsigned {
   Annotations = 8,          ///< annotations_of (R7, MetaAnnotations.cpp); the
                             ///< scope argument is the type of
                             ///< annotations_of_with_type (null: all)
-  Last = Annotations
+  UsingDeclared = 9,        ///< __using_declared_of (internal; no access
+                            ///< context)
+  Last = UsingDeclared
 };
 
 /// Appends to \p Out the reflections that query \p Q yields for \p R in the

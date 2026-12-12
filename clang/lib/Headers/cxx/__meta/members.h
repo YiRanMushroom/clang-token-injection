@@ -78,6 +78,15 @@ consteval vector<info> template_arguments_of(info __r) {
   return __gather_members(__r, 6);
 }
 
+// Internal (share/gcpp/std.all.cppm; recon/spec/behavior.md 5.5): the
+// entities that the using-declarations and using-enum-declarations of the
+// namespace __ns name, in declaration order, each once. A function is given
+// for each overload named. These are names of __ns that members_of does not
+// list; those of an inline namespace of __ns are not included.
+consteval vector<info> __using_declared_of(info __ns) {
+  return __gather_members(__ns, 9);
+}
+
 } // namespace meta
 } // namespace std
 
