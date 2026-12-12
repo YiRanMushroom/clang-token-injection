@@ -61,6 +61,44 @@ int use_late() { return late<HasPM>(); } // expected-note {{in instantiation}}
 consteval { queue_injection(^^{ constexpr int injected = OUTER; }); }
 static_assert(injected == 5);
 
+// Spec 1.1, 1.4: the tokens of a literal are not looked up, so such a macro
+// named in a literal is not called where the literal is written; it is
+// called where the tokens are read. The operand of an interpolation is code.
+// The same for a literal in injected tokens (in place, into a namespace,
+// into a class, from a macro).
+namespace in_literal {
+consteval token_sequence seven_impl(token_sequence, token_sequence) { return ^^{ 7 }; }
+consteval SEVEN(...) = seven_impl;
+static_assert(^^{ x SEVEN y }.size() == 3);
+static_assert(^^{ SEVEN(a b) }.size() == 5 && ^^{ SEVEN(a b) } != ^^{ 7 });
+consteval token_sequence n_impl(token_sequence, token_sequence a) {
+  return ^^{ \(std::meta::reflect_constant(int(a.size()))) };
+}
+consteval NTOKENS(...) = n_impl;
+consteval token_sequence wrap(token_sequence a) { return ^^{ NTOKENS(\(a)) }; }
+constexpr int n = (consteval { queue_injection(wrap(^^{ x y z })); });
+static_assert(n == 5);                                   // ( x y z )
+consteval token_sequence lit_impl(token_sequence, token_sequence) { return ^^{ ^^{ q } }; }
+consteval LIT(...) = lit_impl;
+constexpr token_sequence operand = ^^{ a \(LIT) b SEVEN };
+static_assert(operand == ^^{ a q b SEVEN });
+template <class T> consteval token_sequence in_template() { return ^^{ a \(LIT) b SEVEN(x y) }; }
+static_assert(in_template<int>() == ^^{ a q b SEVEN(x y) });
+consteval { queue_injection(^^{ consteval token_sequence inner1() { return ^^{ SEVEN(a b) }; } }); }
+static_assert(inner1().size() == 5);
+namespace N { }
+consteval { queue_injection(^^N, ^^{ consteval token_sequence inner2() { return ^^{ SEVEN(a b) }; } }); }
+static_assert(N::inner2().size() == 5);
+struct S { consteval { queue_injection(^^{ static consteval token_sequence inner3() { return ^^{ SEVEN(a b) }; } }); } };
+static_assert(S::inner3().size() == 5);
+@std::meta::macro consteval token_sequence mk(token_sequence, token_sequence) {
+  return ^^{ consteval token_sequence inner4() { return ^^{ SEVEN(a b) }; } };
+}
+mk!()
+static_assert(inner4().size() == 5);
+static_assert(SEVEN == 7 && (consteval { queue_injection(inner4()); }) == 7);   // called where the tokens are read
+}
+
 // The preprocessor does not know these macros.
 #ifdef GL_TRIANGLES
 #error not a preprocessor macro

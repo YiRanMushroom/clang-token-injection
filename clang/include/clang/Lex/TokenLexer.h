@@ -14,6 +14,7 @@
 #define LLVM_CLANG_LEX_TOKENLEXER_H
 
 #include "clang/Basic/SourceLocation.h"
+#include "clang/Lex/TokenSequenceLiteralTracker.h"
 #include "llvm/ADT/ArrayRef.h"
 
 namespace clang {
@@ -95,6 +96,11 @@ class TokenLexer {
   /// This is true when tokens lexed from the TokenLexer
   /// should not be subject to further macro expansion.
   bool DisableMacroExpansion : 1;
+
+  /// Token injection: the token sequence literals open in the tokens of a
+  /// token stream read so far. A macro declared without '!' is not called in
+  /// the tokens of a literal (recon/spec/behavior.md 1.1, 3.10).
+  TokenSequenceLiteralTracker Literals;
 
   /// When true, the produced tokens have Token::IsReinjected flag set.
   /// See the flag documentation for details.

@@ -1702,9 +1702,20 @@ bool TokenInjectionParser::expandPlainMacro(Token &Name, bool HasArgs) {
 
 void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
   CXXScopeSpec NoSS;
+  // 1.1: the tokens of a literal among them are not looked up; the operand
+  // of an interpolation that the literal fills in is code.
+  TokenSequenceLiteralTracker Literals;
+  SourceManager &SM = P.PP.getSourceManager();
+  auto Note = [&](const Token &T) {
+    Literals.note(T.getKind(),
+                  T.is(tok::unknown) && Literals.inLiteralTokens() &&
+                      T.getLength() == 1 && T.getLocation().isValid() &&
+                      *SM.getCharacterData(T.getLocation()) == '\\');
+  };
   for (unsigned I = 0; I < Toks.size();) {
     const Token &T = Toks[I];
     bool Candidate =
+        !Literals.inLiteralTokens() &&
         T.is(tok::identifier) && !T.isExpandDisabled() &&
         T.getIdentifierInfo()->isTIPlainMacro() &&
         !(I && Toks[I - 1].isOneOf(tok::period, tok::arrow,
@@ -1716,6 +1727,7 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
                         T.getLocation())
                   : nullptr;
     if (!Macro) {
+      Note(T);
       ++I;
       continue;
     }
