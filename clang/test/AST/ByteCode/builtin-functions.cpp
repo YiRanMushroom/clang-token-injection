@@ -1667,6 +1667,16 @@ namespace Memcmp {
   static_assert(__builtin_memcmp(u8"abab\0banana", u8"abab\0banana", 100) == 0); // both-error {{not an integral constant}} \
                                                                                  // both-note {{dereferenced one-past-the-end}}
 
+  // Pointers into an array: only the elements from the pointer on count.
+  constexpr char abcd[] = {'a', 'b', 'c', 'd'};
+  constexpr char cdx[] = {'c', 'd', 'x'};
+  static_assert(__builtin_memcmp(abcd + 2, cdx, 2) == 0);
+  static_assert(__builtin_memcmp(abcd + 1, cdx + 1, 1) == -1);
+  static_assert(__builtin_memcmp(cdx + 2, abcd + 3, 1) == 1);
+  static_assert(__builtin_memcmp(abcd + 4, cdx, 0) == 0);
+  static_assert(__builtin_memcmp(abcd + 2, cdx, 3) == -1); // both-error {{not an integral constant}} \
+                                                           // both-note {{dereferenced one-past-the-end}}
+
   static_assert(__builtin_bcmp("abaa", "abba", 3) != 0);
   static_assert(__builtin_bcmp("abaa", "abba", 2) == 0);
   static_assert(__builtin_bcmp("a\203", "a", 2) != 0);
