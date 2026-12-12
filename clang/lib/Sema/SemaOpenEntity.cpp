@@ -848,6 +848,10 @@ void SemaOpenEntity::discardEntity(Decl *D, bool Replaced, SourceLocation Loc) {
           markRemovedMember(ND);
           unlinkFriend(ND);
         }
+  // A class first declared by a friend declaration is hidden in its
+  // namespace; the tokens that replace it declare a new one.
+  if (isa<TagDecl>(D) && D->getFriendObjectKind() != Decl::FOK_None)
+    unlinkFriend(cast<NamedDecl>(D));
   DeclContext *DC = D->getLexicalDeclContext();
   if (auto *Cls = dyn_cast<CXXRecordDecl>(DC)) {
     // A friend function is a member of the class only through its friend
@@ -857,11 +861,14 @@ void SemaOpenEntity::discardEntity(Decl *D, bool Replaced, SourceLocation Loc) {
     if (D->getFriendObjectKind() != Decl::FOK_None)
       if (FriendDecl *FrD = friendDeclarationOf(Cls, D))
         Member = FrD;
-    if (OpenClass *OC = getOpenClass(Cls)) {
+    // A class template being defined has no layout to recompute (a friend
+    // of it is replaced where the template is defined, spec 12.4).
+    if (OpenClass *OC = getOpenClass(Cls); OC && !Cls->isDependentContext()) {
       removeMembers(*OC, Member);
       return;
     }
-    if (Member != D && Cls->containsDecl(Member)) {
+    if ((Member != D || Cls->isDependentContext()) &&
+        Cls->containsDecl(Member)) {
       removeFromClass(Cls, nullptr, Member);
       return;
     }

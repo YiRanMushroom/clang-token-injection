@@ -172,5 +172,16 @@ struct FX1;
 struct HF1 { @rz friend struct FX1; };               // expected-error {{declared before}}
 struct HF3 { @rz friend struct FX3; };
 static_assert(HF3::FX3{}.z == 3);
-template <class T> struct HF2 { @rz friend struct FX2; };   // expected-error {{declared before}}
-HF2<int> hf2;
+// 12.4: a friend that does not depend on the template's parameters is one
+// entity: its decorator runs once, where the template is defined.
+template <class T> struct HF2 { @rz friend struct FX2; };
+HF2<int> hf2; HF2<char> hf2c;
+static_assert(HF2<int>::FX2{}.z == 3 && HF2<char>::FX2{}.z == 3);
+struct FX4;
+template <class T> struct HF4 { @rz friend struct FX4; };   // expected-error {{declared before}}
+// The old class leaves lookup: the friend declaration in the tokens
+// declares a new one.
+consteval decorator_result rfr(info c) { return replace(^^{ friend struct \(id(identifier_of(c))); }); }
+struct HF5 { @rfr friend struct FX5; };
+struct FX5 { int q = 1; };
+static_assert(FX5{}.q == 1);
