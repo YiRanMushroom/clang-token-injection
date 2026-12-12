@@ -1,8 +1,8 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/added-hash-finalize.C by dg2lit.py
-// REQUIRES: cxx-stdlib
-// clang: GCC runs the program; Clang does not emit Q<int>::later yet
-// (FIX-FINALIZE-TMPL-SDM), so the symbols are checked only.
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -O0 -S -o - %s | FileCheck %s
+// REQUIRES: cxx-stdlib-run
+// RUN: %clang %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -O0 -S -o - %s | FileCheck %s
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass %s -o %t
+// RUN: %t
 // Symbol names of added members: members that the class's own
 // on_finalize metafunction adds after the class is complete carry their
 // content tag too (a hidden friend, a member function, a static data
@@ -54,5 +54,4 @@ main ()
 // CHECK-DAG: _ZNK1P5twiceB19inj5f742a3b4f8e12c0Ev:
 // CHECK-DAG: _ZNK1QIiE5twiceB19inj5f742a3b4f8e12c0Ev:
 // CHECK-DAG: _ZN1P5laterB19injd9db4ef1a353dbd9E:
-// Referenced only (FIX-FINALIZE-TMPL-SDM).
-// CHECK-DAG: _ZN1QIiE5laterB19injd9db4ef1a353dbd9E
+// CHECK-DAG: _ZN1QIiE5laterB19injd9db4ef1a353dbd9E:

@@ -1237,6 +1237,15 @@ void TokenInjectionParser::parseMemberSpecification(
       ParsedAttributes AccessAttrs(P.AttrFactory);
       Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
           AS, AccessAttrs, TagType, Class);
+      // A static data member of a class instantiated from a template: the
+      // consumer sees those of the template through their instantiation,
+      // this one only here (a class not instantiated is walked by the
+      // consumer with its members).
+      if (G && !CheckingWellFormed &&
+          Class->getTemplateSpecializationKind() == TSK_ImplicitInstantiation)
+        for (Decl *D : G.get())
+          if (auto *VD = dyn_cast<VarDecl>(D); VD && VD->isStaticDataMember())
+            P.Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(VD));
       // Before the next one, which may name what it declared.
       if (Complete)
         P.Actions.OpenEntity().checkCompleteClassAddition();
