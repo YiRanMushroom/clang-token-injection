@@ -31,7 +31,6 @@
 // CHECK-NEXT:   "version": 1,
 // CHECK-NEXT:   "dir": "[[PREFIX]]/g",
 // CHECK-NEXT:   "cross": false,
-// CHECK-NEXT:   "runtime-path": [{{.*}}],
 // CHECK-NEXT:   "compiles": [
 // CHECK-NEXT:     {
 // CHECK-NEXT:       "file": "[[PREFIX]]/util.cppm",
@@ -115,9 +114,9 @@
 // CHECK-NEXT:     {
 // CHECK-NEXT:       "target": "lib",
 // CHECK-NEXT:       "kind": "native",
-// CHECK-NEXT:       "command": [{{.*}}"-fnative-machine", "-shared", "[[PREFIX]]/util.fn.o", "[[PREFIX]]/cfg.n.o", {{.*}}"-o", "[[PREFIX]]/g/native/liblib.native.so"],
 // CHECK-NEXT:       "inputs": ["[[PREFIX]]/util.fn.o", "[[PREFIX]]/cfg.n.o"],
-// CHECK-NEXT:       "outputs": ["[[PREFIX]]/g/native/liblib.native.so"]
+// CHECK-NEXT:       "outputs": ["[[PREFIX]]/g/native/liblib.native.so"],
+// CHECK-NEXT:       "command": [{{.*}}"-fnative-machine", "-shared", "[[PREFIX]]/util.fn.o", "[[PREFIX]]/cfg.n.o", {{.*}}"-o", "[[PREFIX]]/g/native/liblib.native.so"]
 // CHECK-NEXT:     }
 // CHECK-NEXT:   ],
 // What the compiles of each target load: lib's own native library, and for
@@ -131,7 +130,8 @@
 // CHECK-NEXT:       "name": "app",
 // CHECK-NEXT:       "load": ["-fnative-macro-lib=[[PREFIX]]/g/native/liblib.native.so", "-fnative-module-dir=[[PREFIX]]/g/native-modules"]
 // CHECK-NEXT:     }
-// CHECK-NEXT:   ]
+// CHECK-NEXT:   ],
+// CHECK-NEXT:   "runtime-path": [{{.*}}]
 // CHECK-NEXT: }
 
 // DEPS: g/plan.json: \

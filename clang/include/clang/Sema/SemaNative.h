@@ -106,7 +106,8 @@ public:
   /// TokenInjectionSema::nativeReflection.
   bool reflectionFor(uint64_t Handle, APValue &Reflection);
   /// TokenInjectionSema::nativeLookup.
-  bool lookup(const APValue &Scope, StringRef Name, APValue &Result,
+  bool lookup(const APValue &Scope, StringRef Name,
+              const TokenSequence *Tokens, SourceLocation Loc, APValue &Result,
               std::string &Error);
   /// TokenInjectionSema::nativeDependsOn.
   void dependsOn(StringRef Path);

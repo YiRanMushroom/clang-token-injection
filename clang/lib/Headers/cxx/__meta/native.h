@@ -59,10 +59,11 @@ constexpr bool __wire_translated_v = __wire_translated<_Tp>;
 // template (a template is checked when a specialization is used). A
 // parameter needs only wire<T>::to (the native code may read it as another
 // type, translate_wire, 4.2); a result is read back with wire<T>::from.
+// Returns what is wrong with the type, or nothing.
 template <class _Dp = void>
-consteval void __native_check_type(info __t, const char *__tag,
-                                   string_view __what, bool __result,
-                                   bool __needs_from) {
+consteval __lazy_t<_Dp, ::std::string>
+__native_check_type(info __t, string_view __what, bool __result,
+                    bool __needs_from) {
   using __str = __lazy_t<_Dp, ::std::string>;
   // A reference or a pointer crosses only as an argument, through
   // translate_wire (4.2): its value is sent, and the native code has the
@@ -74,16 +75,16 @@ consteval void __native_check_type(info __t, const char *__tag,
                            __str(display_string_of(__t)) +
                            (__ref ? "' is a reference: " : "' is a pointer: ");
     if (__result)
-      consteval_error_str(__tag, __head + (__ref ? "a reference" : "a pointer") +
+      return (__head + (__ref ? "a reference" : "a pointer") +
                                      " cannot be returned");
     if (__needs_from)
-      consteval_error_str(__tag, __head + "the native function has the type "
+      return (__head + "the native function has the type "
                                           "the program's argument is read as "
                                           "(std::meta::translate_wire<" +
                                           __str(display_string_of(__u)) +
                                           ">::type)");
     if (!extract<bool>(substitute(^^__wire_translated_v, {__u})))
-      consteval_error_str(__tag, __head + "it crosses only through "
+      return (__head + "it crosses only through "
                                           "std::meta::translate_wire<" +
                                           __str(display_string_of(__u)) +
                                           ">, which is not defined");
@@ -91,7 +92,7 @@ consteval void __native_check_type(info __t, const char *__tag,
   bool __sendable = extract<bool>(substitute(^^__wire_sendable_v, {__u}));
   if (__needs_from && __sendable &&
       !extract<bool>(substitute(^^__wire_crosses_v, {__u})))
-    consteval_error_str(__tag, __str(__what) + " '" +
+    return (__str(__what) + " '" +
                                    __str(display_string_of(__t)) +
                                    (__result ? "' cannot be returned"
                                              : "' cannot be read") +
@@ -99,7 +100,7 @@ consteval void __native_check_type(info __t, const char *__tag,
                                    __str(display_string_of(__u)) +
                                    "> has no from");
   if (!__sendable)
-    consteval_error_str(__tag, __str(__what) + " '" +
+    return (__str(__what) + " '" +
                                    __str(display_string_of(__t)) +
                                    "' does not cross: std::meta::wire<" +
                                    __str(display_string_of(__u)) +
@@ -109,7 +110,7 @@ consteval void __native_check_type(info __t, const char *__tag,
   if (!__result && !__needs_from && !__ref && !is_pointer_type(__u) &&
       !extract<bool>(substitute(^^__wire_crosses_v, {__u})) &&
       !extract<bool>(substitute(^^__wire_translated_v, {__u})))
-    consteval_error_str(__tag, __str(__what) + " '" +
+    return (__str(__what) + " '" +
                                    __str(display_string_of(__t)) +
                                    "' cannot cross: std::meta::wire<" +
                                    __str(display_string_of(__u)) +
@@ -117,8 +118,11 @@ consteval void __native_check_type(info __t, const char *__tag,
                                    "std::meta::translate_wire<" +
                                    __str(display_string_of(__u)) +
                                    "> is not defined");
+  return {};
 }
 
+// Every type that is wrong is reported, in order; the last report ends the
+// evaluation.
 template <class _Dp = void>
 consteval void __native_check(info __f, const char *__tag) {
   if (!is_function(__f))
@@ -126,12 +130,23 @@ consteval void __native_check(info __f, const char *__tag) {
   // The native code reads the parameters and writes the result; the
   // program writes the arguments and reads the result.
   bool __impl = string_view(__tag) == "native_consteval_implementation";
-  for (info __p : parameters_of(__f))
-    __native_check_type<_Dp>(type_of(__p), __tag, "the parameter type", false,
-                        __impl);
+  using __str = __lazy_t<_Dp, ::std::string>;
+  __str __last;
+  auto __report = [&](__str __msg) {
+    if (__msg.empty())
+      return;
+    if (!__last.empty())
+      constexpr_error_str(__tag, __last);
+    __last = __msg;
+  };
   info __r = return_type_of(__f);
   if (__r != ^^void)
-    __native_check_type<_Dp>(__r, __tag, "the return type", true, !__impl);
+    __report(__native_check_type<_Dp>(__r, "the return type", true, !__impl));
+  for (info __p : parameters_of(__f))
+    __report(__native_check_type<_Dp>(type_of(__p), "the parameter type",
+                                      false, __impl));
+  if (!__last.empty())
+    consteval_error_str(__tag, __last);
 }
 
 // Declares the qualified name __name as another name for the function __f:

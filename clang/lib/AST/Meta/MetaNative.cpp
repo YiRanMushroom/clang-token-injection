@@ -224,7 +224,20 @@ bool meta::evaluateNativeType(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     std::string Name, Error;
     if (!readText(Ctx, 2, Args, Name))
       return false;
-    if (!TIS->nativeLookup(Args[1].getValue(), Name, Result, Error))
+    if (!TIS->nativeLookup(Args[1].getValue(), Name, nullptr, Ctx.getLoc(),
+                           Result, Error))
+      Result = APValue(ReflectionValue());
+    return true;
+  }
+  if (Op == 4) {
+    // Op 4 (r, t): std::meta::lookup(r, t), t a token sequence; as op 3 (op
+    // 14 of __builtin_ti_native gives the failure).
+    const APValue &T = Args[2].getValue();
+    std::string Error;
+    if (!T.isReflection() || !T.getReflection().isTokenSequence() ||
+        !TIS->nativeLookup(Args[1].getValue(), "",
+                           T.getReflection().castAsTokenSequence(),
+                           Ctx.getLoc(), Result, Error))
       Result = APValue(ReflectionValue());
     return true;
   }
@@ -341,9 +354,10 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     Result = Ctx.makeStaticString(B, Ctx.getASTContext().CharTy);
     return true;
   }
-  if (Op >= 10 && Op <= 13) {
+  if (Op >= 10 && Op <= 14) {
     // 4.4, in std::meta and std::meta::native. 10 (r, p, n): why
-    // lookup(r, p[0, n)) fails, null if it does not. 11 (p, n):
+    // lookup(r, p[0, n)) fails, null if it does not; 14 (r, t): the same
+    // for the token sequence t. 11 (p, n):
     // depends_on(p[0, n)). 12 (p, n, line, column, mp, mn):
     // error_in_file(p[0, n), line, column, mp[0, mn]). 13 (r, mp, mn):
     // error_at(r, mp[0, mn]).
@@ -354,12 +368,23 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
         return Ctx.failUnsupported();
       return false;
     }
-    if (Op == 10) {
+    if (Op == 10 || Op == 14) {
       std::string Name, Error;
       APValue R;
-      if (!readText(Ctx, 2, Args, Name))
+      const TokenSequence *Tokens = nullptr;
+      if (Op == 14) {
+        const APValue &T = Args[2].getValue();
+        if (!T.isReflection() || !T.getReflection().isTokenSequence()) {
+          Ctx.failHard(diag::note_ti_bad_token_operation)
+              << Ctx.getBuiltinName() << "a token sequence is expected";
+          return false;
+        }
+        Tokens = T.getReflection().castAsTokenSequence();
+      } else if (!readText(Ctx, 2, Args, Name)) {
         return false;
-      if (TIS->nativeLookup(Args[1].getValue(), Name, R, Error)) {
+      }
+      if (TIS->nativeLookup(Args[1].getValue(), Name, Tokens, Ctx.getLoc(), R,
+                            Error)) {
         Result = APValue(APValue::LValueBase(), CharUnits::Zero(),
                          APValue::NoLValuePath(), /*IsNullPtr=*/true);
         return true;
