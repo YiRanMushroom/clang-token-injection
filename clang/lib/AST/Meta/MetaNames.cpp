@@ -196,6 +196,14 @@ static std::optional<NoIdentifier> findIdentifier(const ASTContext &C,
   case ReflectionKind::Module:
   case ReflectionKind::Preprocessor:
     return NoIdentifier{diag::metafn_cannot_have_name};
+  case ReflectionKind::UsingDeclaration: {
+    // behavior.md 5.4a: the name it introduces; an operator has none.
+    DeclarationName DN = R.castAsUsingDeclaration()->getDeclName();
+    if (DN.getNameKind() == DeclarationName::CXXOperatorName)
+      return notIdentifier(3);
+    Name = identifierOfName(DN);
+    break;
+  }
   case ReflectionKind::Macro: {
     // behavior.md 5.4a: the name of the macro; an operator macro has none.
     DeclarationName DN = R.castAsMacro()->getDeclName();
@@ -549,6 +557,16 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
   // consteval show!(int) = show_int.
   case ReflectionKind::Macro:
     return macroDeclarationText(C, R.castAsMacro());
+  // A using-declaration in its qualified form (behavior.md 5.4a):
+  // using impl::f.
+  case ReflectionKind::UsingDeclaration: {
+    const UsingDecl *UD = R.castAsUsingDeclaration();
+    OS << "using ";
+    if (NestedNameSpecifier Q = UD->getQualifier())
+      Q.print(OS, Policy);
+    OS << UD->getNameInfo().getAsString();
+    break;
+  }
   // A preprocessor context or part: what it is.
   case ReflectionKind::Preprocessor:
     return ReflectedPreprocessorPart::getPartName(
@@ -666,6 +684,7 @@ void meta::sourceLocationOf(ReflectionValue R, SourceLocation &Loc,
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Module:
+  case ReflectionKind::UsingDeclaration:
   case ReflectionKind::Macro:
   case ReflectionKind::Preprocessor:
     break;

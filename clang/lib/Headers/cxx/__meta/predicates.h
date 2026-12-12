@@ -390,6 +390,13 @@ consteval bool is_inline(info __r) { return __builtin_meta_is_inline(__r); }
 /// \return \c true if \p __r represents a macro declaration
 /// (recon/spec/behavior.md 5.4a; members_of gives them); \c false otherwise.
 consteval bool is_macro(info __r) { return __builtin_meta_is_macro(__r); }
+
+/// \return \c true if \p __r represents a using-declaration
+/// (recon/spec/behavior.md 5.4a; members_of of a namespace gives them);
+/// \c false otherwise.
+consteval bool is_using_declaration(info __r) {
+  return __builtin_meta_is_using_declaration(__r);
+}
 #endif
 
 } // namespace meta
