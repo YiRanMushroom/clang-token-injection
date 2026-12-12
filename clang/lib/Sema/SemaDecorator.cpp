@@ -60,6 +60,17 @@ enum DecoratorAction : int {
 };
 } // namespace
 
+/// Spec 9.2: what a decorator queued while it ran, in call order, comes
+/// before what it returned: \p Queue appends the queued operations after
+/// the returned ones, from \p Start on, and they are moved in front.
+static bool queuedFirst(SmallVectorImpl<SemaDecorator::Operation> &Ops,
+                        size_t Start, llvm::function_ref<bool()> Queue) {
+  size_t Returned = Ops.size();
+  bool OK = Queue();
+  std::rotate(Ops.begin() + Start, Ops.begin() + Returned, Ops.end());
+  return OK;
+}
+
 static const char *actionName(int Kind) {
   switch (Kind) {
   case AddMembers:
@@ -450,8 +461,12 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
     }
     return false;
   }
-  return readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops) &&
-         queuedOperations(/*D=*/nullptr, Queued, Mode::Decorator, Ops);
+  size_t Start = Ops.size();
+  if (!readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops))
+    return false;
+  return queuedFirst(Ops, Start, [&] {
+    return queuedOperations(/*D=*/nullptr, Queued, Mode::Decorator, Ops);
+  });
 }
 
 void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
@@ -1964,10 +1979,12 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
     }
     return false;
   }
+  size_t Start = Ops.size();
   if (!ResultTy->isVoidType() &&
       !readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops))
     return false;
-  return queuedOperations(D, Queued, M, Ops);
+  return queuedFirst(Ops, Start,
+                     [&] { return queuedOperations(D, Queued, M, Ops); });
 }
 
 /// The class that \p D is or is a member of; null for anything else.
@@ -1982,8 +1999,8 @@ static CXXRecordDecl *classOf(Decl *D) {
 bool SemaDecorator::queuedOperations(Decl *D,
                                      ArrayRef<sema::PendingInjection> Queued,
                                      Mode M, SmallVectorImpl<Operation> &Ops) {
-  // What the decorator queued with queue_injection, after the operations of
-  // its result (GCC cp_injections_to_ops): queue_injection(ts) and
+  // What the decorator queued with queue_injection (queuedFirst puts it
+  // before the operations of its result): queue_injection(ts) and
   // queue_injection(ns, ts) are define_outside, queue_injection(c, ts) of
   // its own class add_members; from an on_finalize metafunction of a
   // member, also of the member's class.
