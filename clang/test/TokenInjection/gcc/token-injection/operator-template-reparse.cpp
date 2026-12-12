@@ -23,9 +23,9 @@ consteval seq asg_impl(seq r, seq a) { return ^^{ \(r).v = \(a) }; }
 struct Y { int v; friend consteval operator+=(Y&, int) = asg_impl; };
 
 constexpr W w5{5}, w3{3};
-// Outside of a template: w5.v + 1 * 2.
-static_assert(w5++ * 2 == 7);
-// Inside: (w5.v + 1) * 2.
+// Outside of a template: (w5.v + 1) * 2.
+static_assert(w5++ * 2 == 12);
+// The same inside.
 template <class T> constexpr int g1(T a) { return a++ * 2; }
 static_assert(g1(w5) == 12);
 static_assert(g1(5) == 10);			// no macro selected

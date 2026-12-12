@@ -21,3 +21,12 @@ consteval operator[](W, ...) = index_w;
 // Changed for the check: constexpr.
 constexpr W w4 = w1[from 1 to 3];      // left = `w1`, right = `from 1 to 3`
 static_assert(w4.v == 13);
+
+// Added (prose after example 3): the result is one operand, in a template and outside one.
+struct V { int v; };
+consteval seq inc_v(seq r, seq) { return ^^{ \(r).v + 1 }; }
+consteval operator++(V, int) = inc_v;
+constexpr V a{5};
+static_assert(a++ * 2 == 12);                          // (a.v + 1) * 2
+template <class T> constexpr int twice_inc(T t) { return t++ * 2; }
+static_assert(twice_inc(a) == 12);                     // the same in a template

@@ -1169,8 +1169,9 @@ bool TokenInjectionParser::spliceReceiverCall(ExprResult &LHS) {
 // 2026-12-02 b): the selection is made on the parse of the operator
 // expression and stands; receiver = the left or only operand as written,
 // args = the right operand or what is between the brackets; the tokens of
-// the expression are replaced by the expansion, which is parsed from there
-// as the replaced tokens would have been. Operators in the expansion select
+// the expression are replaced by the expansion in parentheses (one operand,
+// spec 3.6), which is parsed from there as the replaced tokens would have
+// been. Operators in the expansion select
 // operator macros again (the depth limit stops a macro that expands to
 // itself).
 
@@ -1302,7 +1303,20 @@ bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
   ParsedPieces Pieces;
   noteParsedPiece(Pieces, Receiver, Site.ReceiverExpr);
   noteParsedPiece(Pieces, Args, Site.ArgsExpr);
-  SmallVector<Token, 32> Expansion(Seq->tokens().begin(), Seq->tokens().end());
+  // Spec 3.6: the tokens stand for the operator expression as one operand,
+  // as if in parentheses; the operators around it apply to the whole of it.
+  // The parentheses are introduced by the macro, as its tokens are.
+  SmallVector<Token, 32> Expansion;
+  auto Paren = [&](tok::TokenKind K) {
+    Token T;
+    T.startToken();
+    T.setKind(K);
+    P.PP.CreateString(tok::getPunctuatorSpelling(K), T);
+    return T;
+  };
+  Expansion.push_back(Paren(tok::l_paren));
+  Expansion.append(Seq->tokens().begin(), Seq->tokens().end());
+  Expansion.push_back(Paren(tok::r_paren));
   SmallVector<ParsedRun, 4> Runs;
   findParsedRuns(Expansion, 0, Pieces, Runs);
   P.PP.relocateInjectedTokens(Expansion, Range,
