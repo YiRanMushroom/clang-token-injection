@@ -120,8 +120,14 @@ bool clang::interp::checkRawLeaks(InterpState &S) {
     llvm::sort(Sites, [&](SourceLocation A, SourceLocation B) {
       return SM.isBeforeInTranslationUnit(A, B);
     });
-    for (SourceLocation Loc : ArrayRef(Sites).take_front(3))
-      S.CCEDiag(Loc, diag::note_constexpr_memory_leak) << (Count[Loc] - 1);
+    // The first note is the evaluation's diagnostic; the others go with it.
+    bool First = true;
+    for (SourceLocation Loc : ArrayRef(Sites).take_front(3)) {
+      (First ? S.CCEDiag(Loc, diag::note_constexpr_memory_leak)
+             : S.Note(Loc, diag::note_constexpr_memory_leak))
+          << (Count[Loc] - 1);
+      First = false;
+    }
   }
   for (const auto &A : Raw.Allocations)
     std::free(A.first);

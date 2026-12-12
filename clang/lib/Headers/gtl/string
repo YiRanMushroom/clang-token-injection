@@ -202,12 +202,17 @@ public:
 
   // Characters. data() is a string literal with the text (made once per
   // change); begin() and end() point into it.
-  consteval const char *data() const {
-    if (!__view_)
-      __view_ = raw::view(__p_, __n_).data();
+  // constexpr, so that concept checks (std::ranges::begin, string_view's
+  // range constructor) can name them; they have a value only in constant
+  // evaluation, like every member.
+  constexpr const char *data() const {
+    if consteval {
+      if (!__view_)
+        __view_ = raw::view(__p_, __n_).data();
+    }
     return __view_;
   }
-  consteval const char *c_str() const { return data(); }
+  constexpr const char *c_str() const { return data(); }
   consteval char operator[](size_type __i) const {
     return raw::load<char>(__p_ + __i);
   }
@@ -219,10 +224,10 @@ public:
   }
   consteval char front() const { return (*this)[0]; }
   consteval char back() const { return (*this)[__n_ - 1]; }
-  consteval const char *begin() const { return data(); }
-  consteval const char *end() const { return data() + __n_; }
-  consteval const char *cbegin() const { return begin(); }
-  consteval const char *cend() const { return end(); }
+  constexpr const char *begin() const { return data(); }
+  constexpr const char *end() const { return data() + __n_; }
+  constexpr const char *cbegin() const { return begin(); }
+  constexpr const char *cend() const { return end(); }
 
   // Conversions.
   consteval operator std::string_view() const {
@@ -472,7 +477,7 @@ public:
   }
   template <__str::__text_like _Tp>
   friend consteval string operator+(const _Tp &__a, const string &__b) {
-    string __r(std::string_view(__a));
+    string __r{std::string_view(__a)};
     __r.append(__b);
     return __r;
   }

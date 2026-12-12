@@ -45,9 +45,10 @@ bool evaluateNested(InterpState &Parent, const Expr *E, ConstantExprKind Kind,
 
 /// Whether \p BuiltinID is a <gtl/raw> primitive
 /// (clang/include/clang/Basic/BuiltinsMetaRaw.td).
+/// The IDs are in name order: raw_alloc is the first, raw_view the last.
 inline bool isRawBuiltin(unsigned BuiltinID) {
   return BuiltinID >= Builtin::BI__builtin_meta_raw_alloc &&
-         BuiltinID <= Builtin::BI__builtin_meta_raw_gather;
+         BuiltinID <= Builtin::BI__builtin_meta_raw_view;
 }
 
 /// Interprets a call of the <gtl/raw> primitive \p BuiltinID

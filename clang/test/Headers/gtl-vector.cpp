@@ -2,7 +2,7 @@
 // <gtl/raw> memory for the types gtl::raw::load/store accept and
 // std::vector<T> for every other T; gtl::members_of and the other queries
 // return gtl::vector<std::meta::info>, filled by gtl::raw::gather.
-// RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Wall -Werror %s -fexperimental-new-constant-interpreter
+// RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Wall -Xclang -verify %s -fexperimental-new-constant-interpreter
 
 #include <gtl/vector>
 #include <string>
@@ -32,7 +32,7 @@ static_assert(gtl::annotations_of_with_type(^^A, ^^char).size() == 0);
 // A list longer than the first room the gather tries.
 struct Many { int a, b, c, d, e, f, g, h, i, j, k; };
 static_assert(gtl::nonstatic_data_members_of(^^Many, ctx).size() == 11);
-static_assert(gtl::nonstatic_data_members_of(^^Many, ctx)[10] == ^^Many::k);
+static_assert(gtl::nonstatic_data_members_of(^^Many, ctx)[10] == (^^Many::k));
 
 // The example of the specification.
 struct S { int a; void f(); private: int b; public: static int c; };
@@ -55,7 +55,7 @@ consteval bool ints() {
   v[1] = 10;
   v.insert(v.begin() + 1, 7);
   v.erase(v.begin());
-  if (v != gtl::vector<int>{7, 10, 2, -4, 5}) return false;
+  if (!(v == gtl::vector<int>{7, 10, 2, -4, 5})) return false;
   int sum = 0;
   for (int x : v) sum += x;
   if (sum != 20) return false;
@@ -77,6 +77,10 @@ consteval bool others() {
   gtl::vector<info> is = {^^int, ^^E, ^^B::i};
   is.push_back(info());
   return es[0] == E::y && ds[1] == -2.25 && bs[2] && !bs[1] && cs[2] == 'z' &&
-         is[1] == ^^E && is[2] == ^^B::i && is[3] == info() && is.size() == 4;
+         is[1] == (^^E) && is[2] == (^^B::i) && is[3] == info() && is.size() == 4;
 }
 static_assert(others());
+
+// Memory a gtl::vector still holds at the end of an evaluation is an error:
+// it cannot be a constexpr variable's value.
+constexpr gtl::vector<int> kept = {1}; // expected-error {{constexpr variable 'kept' must be initialized by a constant expression}} expected-note {{allocation performed here was not deallocated}}
