@@ -139,6 +139,7 @@ const Decl *getMemberDecl(ReflectionValue R) {
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
+  case ReflectionKind::Macro:
     return nullptr;
   }
   llvm_unreachable("unknown reflection kind");
@@ -184,6 +185,7 @@ const NamedDecl *getLinkageDecl(ReflectionValue R) {
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
+  case ReflectionKind::Macro:
     return nullptr;
   }
   llvm_unreachable("unknown reflection kind");
@@ -230,6 +232,7 @@ QualType getTypeForQualifierQuery(ReflectionValue R) {
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
+  case ReflectionKind::Macro:
     return QualType();
   }
   llvm_unreachable("unknown reflection kind");
@@ -438,6 +441,7 @@ bool evaluateHasDefinition(MetaContext &Ctx, ReflectionValue R,
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
+  case ReflectionKind::Macro:
     break;
   }
   return failExpectedReflection(Ctx, "an entity that has a definition", R);
@@ -761,6 +765,9 @@ bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateHasDefinition(Ctx, R, Result);
   case Builtin::BI__builtin_meta_is_inline:
     Result = isInline(R);
+    return true;
+  case Builtin::BI__builtin_meta_is_macro:
+    Result = R.isMacro();
     return true;
   default:
     Handled = false;

@@ -139,7 +139,15 @@ enum class ReflectionKind : std::uint8_t {
   /// (clang/AST/ReflectionPreprocessor.h). Equal for the same node only.
   Preprocessor,
 
-  LastKind = Preprocessor
+  /// A macro declaration (recon/spec/behavior.md 3, 5.4a: members_of gives
+  /// them). Operand: const FunctionDecl * with a TIMacroAttr, one per
+  /// declaration (each overload is one). Equal for the same declaration.
+  /// identifier_of, display_string_of (the declaration as written),
+  /// is_exported and add_module_export take it; predicates are false for it
+  /// and every other query rejects it.
+  Macro,
+
+  LastKind = Macro
 };
 
 /// Whether \p D is exported from its module (std::meta::is_exported,
@@ -221,6 +229,7 @@ public:
   static ReflectionValue makeModule(const Module *M);
   static ReflectionValue
   makePreprocessor(const ReflectedPreprocessorPart *P);
+  static ReflectionValue makeMacro(const FunctionDecl *FD);
   /// @}
 
   /// Do not use this other than to implement serialization and the bytecode
@@ -260,6 +269,7 @@ public:
   }
   bool isModule() const { return Kind == ReflectionKind::Module; }
   bool isPreprocessor() const { return Kind == ReflectionKind::Preprocessor; }
+  bool isMacro() const { return Kind == ReflectionKind::Macro; }
 
   /// \name Asserting accessors, one per kind.
   /// @{
@@ -281,6 +291,7 @@ public:
   const ReflectedBaseDescription *castAsBaseDescription() const;
   const Module *castAsModule() const;
   const ReflectedPreprocessorPart *castAsPreprocessor() const;
+  const FunctionDecl *castAsMacro() const;
   /// @}
 
   /// The declaration of the reflected entity, or null if it has none

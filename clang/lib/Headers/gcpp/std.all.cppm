@@ -481,7 +481,8 @@ struct contents {
 struct walker {
   std::vector<info> walked;
 
-  /// A name of a namespace: the function, variable, type or template m.
+  /// A name of a namespace: the function, variable, type, template or macro
+  /// m (members_of gives macro declarations, behavior.md 5.4a).
   consteval void add(info m, contents &c, bool global) {
     if (has_internal_linkage(m))
       return; // cannot be exported
@@ -561,13 +562,3 @@ consteval { __std_all::export_all(); }
 export namespace std::chrono {
 using namespace std::literals::chrono_literals;
 } // namespace std::chrono
-
-// The macros of <meta> (recon/spec/behavior.md 3.2, 4.2, 4.3, 5.2): a macro is
-// not a member that members_of lists, so these are named here.
-export namespace std::meta {
-using std::meta::macro;
-using std::meta::native_consteval;
-using std::meta::native_consteval_implementation;
-using std::meta::reflect_module;
-using std::meta::wire;
-} // namespace std::meta

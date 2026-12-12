@@ -1771,6 +1771,13 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     Out << "mo" << Name.size() << Name;
     break;
   }
+  case ReflectionKind::Macro:
+    // A macro declaration (behavior.md 5.4a): 'mc' + the encoding of its
+    // function, a project invention.
+    Out << "mc";
+    mangleFunctionEncoding(
+        getReflectedFunctionGlobalDecl(R.castAsMacro()));
+    break;
   case ReflectionKind::Preprocessor: {
     // A preprocessor context or part (behavior.md 3.9): 'pp' + its number,
     // a project invention (it has internal linkage).
