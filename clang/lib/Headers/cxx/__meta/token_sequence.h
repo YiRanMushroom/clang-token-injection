@@ -221,9 +221,18 @@ public:
   consteval token_sequence() : __r_(__builtin_ti_token_seq(1)) {}
   consteval token_sequence(__token_tag, __ti_info __r) : __r_(__r) {}
 
-  /// token_sequence{t1, t2, ...} (the header has no initializer_list).
-  consteval explicit token_sequence(token __t) : token_sequence() {
-    *this += __t;
+  /// One token, from a token: converts implicitly, so that the constructor
+  /// below takes {t} in copy-list-initialization, while copy-initialization
+  /// from a token, which would need this conversion as a second
+  /// user-defined one, does not (no conversion from token).
+  struct __one_token {
+    token __t;
+    consteval __one_token(token __t) : __t(__t) {}
+  };
+  /// token_sequence(t), token_sequence{t}, = {t}; {t1, t2, ...} below (the
+  /// header has no initializer_list).
+  consteval token_sequence(__one_token __o) : token_sequence() {
+    *this += __o.__t;
   }
   template <class... _Ts>
     requires(__is_same(_Ts, token) && ...)
