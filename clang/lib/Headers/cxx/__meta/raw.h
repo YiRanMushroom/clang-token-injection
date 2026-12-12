@@ -142,18 +142,16 @@ consteval _Tp load(address __a) {
   }
 }
 
-/// Stores \p __v at \p __a.
-namespace __detail {
-template <class _Tp>
-using __stored = std::conditional_t<std::is_class_v<_Tp> || std::is_array_v<_Tp>,
-                                    const _Tp &, _Tp>;
-} // namespace __detail
-
+/// Stores \p __v at \p __a. A class or an array is taken by reference.
 template <storable _Tp>
-consteval void store(address __a, __detail::__stored<_Tp> __v) {
-  if constexpr (std::is_class_v<_Tp> || std::is_array_v<_Tp>) {
-    __builtin_meta_raw_store_object(__a, &__v);
-  } else if constexpr (std::is_same_v<_Tp, ::std::meta::info>) {
+  requires(std::is_class_v<_Tp> || std::is_array_v<_Tp>)
+consteval void store(address __a, const _Tp &__v) {
+  __builtin_meta_raw_store_object(__a, &__v);
+}
+template <storable _Tp>
+  requires(!std::is_class_v<_Tp> && !std::is_array_v<_Tp>)
+consteval void store(address __a, _Tp __v) {
+  if constexpr (std::is_same_v<_Tp, ::std::meta::info>) {
     __builtin_meta_raw_store_info(__a, __v);
   } else if constexpr (std::is_floating_point_v<_Tp>) {
     if constexpr (sizeof(_Tp) == 4)
