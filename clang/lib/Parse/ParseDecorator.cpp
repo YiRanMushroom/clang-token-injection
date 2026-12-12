@@ -441,8 +441,9 @@ bool TokenInjectionParser::waitRestOfClass(AccessSpecifier AS) {
   /// The member-declaration from the current token on, looked at ahead:
   /// whether it contains a macro call ('name !', or 'name<args> !' and
   /// '[:M:] !' before a bracket, as in a function body; not in a macro
-  /// declaration 'consteval name !' or 'consteval name<args> !') or a
-  /// '(consteval {' block, outside of token sequence literals.
+  /// declaration 'consteval name !' or 'consteval name<args> !'), outside
+  /// of token sequence literals. (A '(consteval { })' block does not make
+  /// anything wait: spec 2.6.)
   struct LookAheadCursor {
     Parser &P;
     unsigned N = 0;
@@ -476,9 +477,6 @@ bool TokenInjectionParser::waitRestOfClass(AccessSpecifier AS) {
         ++Taken;
         ++N;
         return;
-      } else if (T.is(tok::l_paren) && next().is(tok::kw_consteval) &&
-                 P.GetLookAheadToken(N + 2).is(tok::l_brace)) {
-        Found = true;
       } else if (T.is(tok::identifier) && next().is(tok::exclaim) &&
                  !(Taken && Last[0].is(tok::kw_consteval))) {
         Found = true;

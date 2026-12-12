@@ -68,11 +68,16 @@ template <class T> struct Holder {
 static_assert(Holder<long>{}.field == 7);
 static_assert(__is_same(decltype(Holder<char>{}.field), char));
 
-// (consteval { }) where a member declaration stands in a template.
+// (consteval { }) where a member declaration stands in a template (2.6): it
+// runs once, where the template is defined; a template parameter in its
+// tokens is only a token, in its own code it is not known.
 template <class T> struct Sized {
-  (consteval { queue_injection(^^{ static constexpr int size = \(reflect_constant((int)sizeof(T))); }); })
+  (consteval { queue_injection(^^{ static constexpr int size = sizeof(T); }); })
 };
 static_assert(Sized<double>::size == sizeof(double));
+template <class T> struct SizedNow {
+  (consteval { queue_injection(^^{ static constexpr int size = \(reflect_constant((int)sizeof(T))); }); }) // expected-error {{template parameter 'T' is not known where a '(consteval { })' block runs}}
+};
 }
 
 // Neither in a function body nor in a class body: expanded at the definition,

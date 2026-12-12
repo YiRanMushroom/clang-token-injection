@@ -2049,102 +2049,15 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
     }
     return true;
   }
-  if (P.Actions.CurContext->isDependentContext() && !InBaseSpecifier &&
-      !P.Actions.TokenInjection().isParsingTemplateCode()) {
-    // In a template the block runs at each instantiation (2.4, 2.6): the
-    // construct waits, as one expression, for the instantiation, which
-    // parses its tokens again (InjectedTokensExpr). In a block of a templated
-    // function the rest of the block waits instead (onBlockStatementStart).
-    SmallVector<Token, 32> Toks;
-    Toks.push_back(P.Tok);
-    P.ConsumeParen();
-    CachedTokens Body;
-    if (!P.ConsumeAndStoreUntil(tok::r_paren, Body, /*StopAtSemi=*/false,
-                                /*ConsumeFinalToken=*/false)) {
-      P.Diag(P.Tok, diag::err_expected) << tok::r_paren;
-      return true;
-    }
-    Toks.append(Body.begin(), Body.end());
-    Toks.push_back(P.Tok);
-    SourceRange Range(Start, P.Tok.getLocation());
-    ExprResult E = ExprError();
-    if (Site == MacroCallSite::Declaration ||
-        Site == MacroCallSite::MemberDeclaration) {
-      // Where declarations stand, the construct is the consteval block it
-      // contains: it runs at each instantiation and its tokens are read
-      // there, in place (2.4, 2.6).
-      SmallVector<Token, 32> Block(Body.begin(), Body.end());
-      spliceTokens(Begin, Block);
-      return true;
-    }
-    if (Site == MacroCallSite::DeclSpecifier ||
-        Site == MacroCallSite::DeclSpecifierScan) {
-      P.Diag(Start, diag::err_ti_paren_block_dependent);
-    } else {
-      InjectionSite At = P.Actions.TokenInjection().captureWaitingSite(
-          P.getCurScope(), P.Actions.CurContext, P.TemplateParameterDepth,
-          Start);
-      E = P.Actions.TokenInjection().BuildInjectedTokensExpr(
-          At, TokenSequence::create(P.Actions.Context, Toks), Range,
-          /*Operands=*/{}, InjectedTokensCall());
-    }
-    SmallVector<Token, 1> Expansion;
-    if (Site != MacroCallSite::Declaration &&
-        Site != MacroCallSite::MemberDeclaration) {
-      Token Placeholder;
-      Placeholder.startToken();
-      Placeholder.setKind(tok::annot_primary_expr);
-      Placeholder.setLocation(Start);
-      Placeholder.setAnnotationEndLoc(Range.getEnd());
-      Parser::setExprAnnotation(Placeholder, E);
-      Expansion.push_back(Placeholder);
-    }
-    spliceTokens(Begin, Expansion);
-    return true;
-  }
-  if (P.TemplateParameterDepth > 0 &&
-      !P.Actions.TokenInjection().isParsingTemplateCode()) {
-    // Spec 3.7: in a template, outside of a function body and a class body
-    // (the declaration of a function, alias or variable template), the block
-    // runs at the definition and its result is ordinary template code. It
-    // runs where the template is declared, without the template parameters
-    // (a use of one is an error).
-    P.ConsumeParen();
-    CachedTokens Body;
-    if (!P.ConsumeAndStoreUntil(tok::r_paren, Body, /*StopAtSemi=*/false,
-                                /*ConsumeFinalToken=*/false)) {
-      P.Diag(P.Tok, diag::err_expected) << tok::r_paren;
-      return true;
-    }
-    // In a base-specifier the class is not entered yet: the block runs in
-    // the scope around it.
-    DeclContext *DC = P.Actions.CurContext;
-    if (InBaseSpecifier)
-      while (DC->isRecord())
-        DC = DC->getParent();
-    InjectionContext Ctx;
-    Ctx.Loc = Start;
-    Ctx.Context = DC;
-    Ctx.Owner = cast<Decl>(DC);
-    InjectedResult Result;
-    SmallVector<Token, 32> Toks(Body.begin(), Body.end());
-    InParenBlock = true;
-    ParenBlockTokens.clear();
-    // In a class (a member template), the block is a member of it.
-    if (auto *RD = dyn_cast<CXXRecordDecl>(DC)) {
-      Ctx.OpenClass = P.Actions.OpenEntity().getOpenClass(RD);
-      Ctx.Access = AS_public;
-    }
-    ParseInjected(DC->isRecord()
-                      ? InjectedPosition::MemberSpecification
-                      : InjectedPosition::DeclarationSeq,
-                  Toks, Ctx, Result);
-    InParenBlock = false;
-    SmallVector<Token, 32> Expansion = std::move(ParenBlockTokens);
-    ParenBlockTokens.clear();
-    spliceTokens(Begin, Expansion);
-    return true;
-  }
+  // Spec 2.6: in a template the block runs when the parser reaches it, at
+  // the definition, once; its tokens are ordinary template code and nothing
+  // waits. (In template code that is read at an instantiation, a waiting
+  // part after a macro call, the parser reaches it then.)
+  SemaTokenInjection::DefinitionBlockScope AtDefinition(
+      P.Actions.TokenInjection(),
+      (P.TemplateParameterDepth > 0 ||
+       P.Actions.CurContext->isDependentContext()) &&
+          !P.Actions.TokenInjection().isParsingTemplateCode());
   P.ConsumeParen();
   SourceLocation DeclEnd;
   InParenBlock = true;
@@ -2594,11 +2507,6 @@ TokenInjectionParser::RegionScan TokenInjectionParser::scanRegionStart() {
       }
       break;
     case tok::l_paren:
-      // (consteval { }) waits like a macro call (spec 2.6).
-      if (peekToken(P, I + 1).is(tok::kw_consteval) &&
-          peekToken(P, I + 2).is(tok::l_brace))
-        return Ended || Blocks ? RegionScan::Later : RegionScan::ThisStatement;
-      [[fallthrough]];
     case tok::l_square:
     case tok::l_splice:
       Stack.push_back({T.getKind(), false});

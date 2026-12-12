@@ -19265,10 +19265,19 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
     return nullptr;
 
   Expr *E = FullExpr.get();
-  auto *D = ConstevalBlockDecl::Create(Context, CurContext, ConstevalLoc, Call);
-  if (AS != AS_none && isa<CXXRecordDecl>(CurContext))
+  // recon/spec/behavior.md 2.6: a '(consteval { })' block of a template that
+  // is being defined runs now, once. Its declaration stands outside of the
+  // template: no instantiation runs it again.
+  bool AtDefinition =
+      getLangOpts().TokenInjection && TokenInjection().takeDefinitionBlock();
+  DeclContext *Owner = CurContext;
+  if (AtDefinition)
+    while (Owner->isDependentContext())
+      Owner = Owner->getParent();
+  auto *D = ConstevalBlockDecl::Create(Context, Owner, ConstevalLoc, Call);
+  if (AS != AS_none && isa<CXXRecordDecl>(Owner))
     D->setAccess(AS);
-  CurContext->addDecl(D);
+  Owner->addDecl(D);
   // The instantiation of a template that is waiting for this block parses
   // what its evaluation injects (T3-INST).
   if (getLangOpts().TokenInjection)
@@ -19283,6 +19292,11 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
     Opts.Source.Block = D;
     sema::MandatedEvaluation Eval = sema::evaluateMandated(
         *this, Call, ConstantExprKind::ConstevalBlock, Opts);
+    // 2.6: the evaluation reached something that depends on a template
+    // parameter.
+    if (!Eval.isConstant() && !Eval.alreadyDiagnosed() && AtDefinition &&
+        TokenInjection().diagnoseDependentDefinitionBlock(Call))
+      return D;
     if (!Eval.isConstant() && !Eval.alreadyDiagnosed() &&
         !TokenInjection().diagnoseEscapedMetaException(Eval.Notes,
                                                        ConstevalLoc)) {
@@ -19290,6 +19304,8 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
       for (PartialDiagnosticAt PD : Eval.Notes)
         Diag(PD.first, PD.second);
     }
+  } else if (AtDefinition && !E->containsErrors()) {
+    TokenInjection().diagnoseDependentDefinitionBlock(Call);
   }
 
   return D;
