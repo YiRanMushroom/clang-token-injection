@@ -309,15 +309,11 @@ private:
                          {"kind", S.InBuild ? static_cast<int64_t>(U.K) : 0},
                          {"imports", std::move(ImportsA)}};
     llvm::sys::fs::create_directories(llvm::sys::path::parent_path(File));
-    std::string Tmp = (File + ".tmp" + std::to_string(llvm::sys::Process::getProcessId())).str();
-    {
-      std::error_code EC;
-      llvm::raw_fd_ostream OS(Tmp, EC);
-      if (EC)
-        return;
+    // A cache entry: a failed write only means a rescan next time.
+    llvm::consumeError(llvm::writeToOutput(File, [&](raw_ostream &OS) {
       OS << llvm::json::Value(std::move(O));
-    }
-    llvm::sys::fs::rename(Tmp, File);
+      return llvm::Error::success();
+    }));
   }
 
   DependencyScanningTool &Tool;
@@ -374,19 +370,12 @@ bool writeIfChanged(StringRef Path, StringRef Text, llvm::raw_ostream &Errs) {
     if ((*B)->getBuffer() == Text)
       return true;
   llvm::sys::fs::create_directories(llvm::sys::path::parent_path(Path));
-  std::string Tmp =
-      (Path + ".tmp" + Twine(llvm::sys::Process::getProcessId())).str();
-  {
-    std::error_code EC;
-    llvm::raw_fd_ostream OS(Tmp, EC, llvm::sys::fs::OF_None);
-    if (EC) {
-      Errs << "cannot write '" << Tmp << "': " << EC.message() << "\n";
-      return false;
-    }
-    OS << Text;
-  }
-  if (std::error_code EC = llvm::sys::fs::rename(Tmp, Path)) {
-    Errs << "cannot write '" << Path << "': " << EC.message() << "\n";
+  if (llvm::Error E = llvm::writeToOutput(Path, [&](raw_ostream &OS) {
+        OS << Text;
+        return llvm::Error::success();
+      })) {
+    Errs << "cannot write '" << Path << "': " << llvm::toString(std::move(E))
+         << "\n";
     return false;
   }
   return true;
