@@ -784,15 +784,6 @@ uint64_t SemaTokenInjection::getOperatorDefinitionMark() const {
              : 0;
 }
 
-bool SemaTokenInjection::isDeclaredAtDefinition(const NamedDecl *D) const {
-  if (!hasActiveLookupMark())
-    return true;
-  const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
-  if (!FD)
-    return true;
-  return isDeclaredBefore(FD, ActiveLookupMark, LookupMarkStart);
-}
-
 bool SemaTokenInjection::isDeclaredAtOperatorDefinition(
     const FunctionDecl *FD, uint64_t Mark) const {
   return isDeclaredBefore(FD, Mark, OperatorDefinitionStart);

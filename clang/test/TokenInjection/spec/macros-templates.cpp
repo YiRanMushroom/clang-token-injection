@@ -21,19 +21,19 @@ static_assert(g(Pt{4}) == 5);
 
 // A typed macro with an argument that depends on a template parameter: a
 // dependent expression, chosen at the instantiation among the macros found
-// where the template is defined. One declared later is no candidate.
+// where the template is defined and those found through the argument types.
 consteval seq show_int(seq, seq) { return ^^{ 1 }; }
 consteval seq show_long(seq, seq) { return ^^{ 3 }; }
 consteval show!(int) = show_int;
 consteval show!(long) = show_long;
 template <class T>
-constexpr int dump(T t) { return show!(t); }   // expected-error {{no macro 'show!' accepts the arguments}}
+constexpr int dump(T t) { return show!(t); }
 struct Pt2 { int x; };
 consteval seq show_pt2(seq, seq) { return ^^{ 2 }; }
 consteval show!(Pt2) = show_pt2;
 static_assert(dump(1) == 1 && dump(1L) == 3);
-int no_pt2 = dump(Pt2{2});
-static_assert(show!(Pt2{2}) == 2);             // not in a template: found
+static_assert(dump(Pt2{2}) == 2);              // through Pt2, declared after the template
+static_assert(show!(Pt2{2}) == 2);
 
 // Only macros that take raw tokens are found: expanded where the template is
 // defined. One declared later is no candidate, also when it is more exact.
@@ -45,8 +45,11 @@ consteval seq note_int(seq, seq) { return ^^{ 20 }; }
 consteval note!(int) = note_int;
 static_assert(k(1) == 10);
 
-// No macro of that name where the template is defined: an error there.
-template <class T> void none(T t) { no_such!(t); }   // expected-error {{there is no macro 'no_such!'}}
+// No macro of that name where the template is defined: an error there when
+// nothing depends on a template parameter; with a dependent argument, a
+// dependent expression (an error only at an instantiation that finds none).
+template <class T> void none(T t) { no_such!(1); }   // expected-error {{there is no macro 'no_such!'}}
+template <class T> void later_only(T t) { no_such!(t); }
 
 // A macro name that depends on a template parameter: an error where the
 // template is defined, in every position.
@@ -194,10 +197,10 @@ static_assert(E<U>().f(U{}) == 10);
 static_assert(F().f(U{}) == 10);
 }
 
-// Spec 3.7, operators in a template: operator macros visible at the
-// definition; operator functions visible at the definition; operator
-// functions found from the instantiation. Operator macros are not looked up
-// from the instantiation.
+// Spec 3.7, operators in a template: operator macros found at the
+// definition; operator functions found at the definition; operator macros
+// found through the operand types at the instantiation; operator functions
+// found at the instantiation.
 namespace op_steps {
 struct W { int v; };
 constexpr W operator+(W a, W b) { return W{a.v + b.v}; }
@@ -212,16 +215,16 @@ template <class T> struct S {
   constexpr T m(T a, T b) const { return a + b; }
   T d = T{1} + T{2};
 };
-template <class T> constexpr T sum_x(T a, T b) { return a + b; }   // expected-error {{invalid operands to binary expression ('op_steps::X' and 'op_steps::X')}}
+template <class T> constexpr T sum_x(T a, T b) { return a + b; }
 consteval seq add_w(seq l, seq) { return ^^{ (\(l)) }; }
 consteval operator+(W, W) = add_w;                         // after: the function is step 2
 consteval seq add_x(seq l, seq) { return ^^{ decltype(\(l)){ 7 } }; }
-consteval operator+(X, X) = add_x;                         // after, no function: never found from the template
-constexpr Y operator+(Y a, Y b) { return Y{a.v + b.v}; }   // after, no macro: step 3
+consteval operator+(X, X) = add_x;                         // after, no function: step 3
+constexpr Y operator+(Y a, Y b) { return Y{a.v + b.v}; }   // after, no macro: step 4
 constexpr Z operator+(Z, Z) { return Z{-1}; }              // after: the macro is step 1
 static_assert(sum(W{1}, W{2}).v == 3 && sum2(W{1}, W{2}).v == 3);
 static_assert(S<W>{}.m(W{1}, W{2}).v == 3 && S<W>{}.d.v == 3);
-X no_x = sum_x(X{1}, X{2});
+static_assert(sum_x(X{1}, X{2}).v == 7);
 static_assert(sum(Y{1}, Y{2}).v == 3 && sum2(Y{1}, Y{2}).v == 3);
 static_assert(sum(Z{1}, Z{2}).v == 1003 && sum2(Z{1}, Z{2}).v == 1003);
 static_assert(S<Z>{}.m(Z{1}, Z{2}).v == 1003 && S<Z>{}.d.v == 1003);

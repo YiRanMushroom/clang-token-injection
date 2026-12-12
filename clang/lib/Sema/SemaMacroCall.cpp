@@ -359,30 +359,14 @@ static Expr *receiverArgument(const SemaTokenInjection::MacroReceiver &R) {
 /// arguments \p TemplateArgs if not null (3.4): overload resolution, a
 /// declaration being a candidate only for its own call form. Returns the
 /// selected declaration, or null after a diagnostic.
-/// Whether the macro declaration \p D takes raw tokens only: '...', after
-/// 'this auto&&' for the receiver form, with an implementation that does
-/// not depend on the receiver's type. Choosing it needs no type (spec 3.7).
-static bool takesRawTokens(const SemaTokenInjection &TI, const NamedDecl *D) {
-  const TIMacroAttr *A = macroAttr(D);
-  const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
-  if (!A || !FD || !FD->isVariadic())
-    return false;
-  if (A->getForm() != TIMacroAttr::ReceiverForm)
-    return FD->getNumParams() == 0;
-  if (FD->getNumParams() != 1)
-    return false;
-  QualType T = FD->getParamDecl(0)->getType().getNonReferenceType();
-  return isa<TemplateTypeParmType>(T.getCanonicalType()) &&
-         TI.getMacroImplementation(FD);
-}
-
 static FunctionDecl *
 selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
                       const TemplateArgumentListInfo *TemplateArgs,
                       const SemaTokenInjection::MacroReceiver *Recv,
                       ArrayRef<Expr *> Args, bool *NoneAccepts = nullptr,
                       const SmallVectorImpl<Expr *> *ADLArgs = nullptr,
-                      SemaTokenInjection::MacroCandidates *Kind = nullptr) {
+                      ArrayRef<bool> DependentArgs = {},
+                      bool *ChoiceDepends = nullptr) {
   SourceLocation Loc = R.getNameLoc();
   DeclarationName Name = R.getLookupName();
   SmallVector<Expr *, 8> CallArgs;
@@ -419,28 +403,37 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
       }))
     ADL = false;
   if (ADL) {
-    // Spec 3.7: the candidates are found where the call is written. What
-    // depends on a template parameter brings no namespaces (\p ADLArgs
-    // leaves it out), and in template code read at an instantiation only
-    // what was declared before the template counts.
+    // As for a function call: at the definition, what depends on a template
+    // parameter brings no namespaces (\p ADLArgs leaves it out); in template
+    // code read at an instantiation, the actual types bring theirs, friends
+    // included (spec 3.7).
     ADLResult Found;
     S.ArgumentDependentLookup(
         Name, Loc, ADLArgs ? ArrayRef<Expr *>(*ADLArgs) : ArrayRef<Expr *>(CallArgs),
         Found);
     for (NamedDecl *D : Found)
-      if (S.TokenInjection().isDeclaredAtDefinition(D))
-        Consider(D);
+      Consider(D);
   }
   F.resolveKind();
-  if (Kind) {
-    // Only what the candidates are is asked.
-    *Kind = F.empty() ? SemaTokenInjection::MacroCandidates::None
-            : llvm::all_of(F,
-                           [&](const NamedDecl *D) {
-                             return takesRawTokens(S.TokenInjection(), D);
-                           })
-                ? SemaTokenInjection::MacroCandidates::RawOnly
-                : SemaTokenInjection::MacroCandidates::Typed;
+  if (ChoiceDepends) {
+    // Spec 3.7: the choice depends on a template parameter when an argument
+    // in \p DependentArgs meets a typed parameter of some candidate (matched
+    // by position; the receiver takes no part), or when there is no
+    // candidate.
+    *ChoiceDepends =
+        F.empty() || llvm::any_of(F, [&](const NamedDecl *D) {
+          const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
+          if (!FD)
+            return false;
+          // A typed parameter at a position: one written there, or a
+          // function parameter pack, which takes the rest.
+          unsigned Self = Recv ? 1 : 0, NP = FD->getNumParams();
+          bool PackLast = NP && FD->getParamDecl(NP - 1)->isParameterPack();
+          for (unsigned I = 0, N = DependentArgs.size(); I != N; ++I)
+            if (DependentArgs[I] && (I + Self < NP || PackLast))
+              return true;
+          return false;
+        });
     return nullptr;
   }
   if (F.empty() && NoneAccepts) {
@@ -617,14 +610,12 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   // (substituteKnown, T3-DEPMAC); the rest waits.
   MacroReceiver KnownReceiver;
   bool UnknownReceiver = false;
-  // What argument-dependent lookup goes through: the receiver and the
-  // arguments that do not depend on a template parameter as written.
-  bool SomeDepend = false;
+  // What argument-dependent lookup goes through at the definition: the
+  // receiver and the arguments that do not depend on a template parameter
+  // as written.
   SmallVector<Expr *, 4> ADLArgs;
   if (Receiver && !Receiver->Object->isTypeDependent())
     ADLArgs.push_back(Receiver->Object);
-  else if (Receiver)
-    SomeDepend = true;
   if (Receiver && Receiver->Object->isTypeDependent()) {
     KnownReceiver = *Receiver;
     KnownReceiver.Object = substituteKnown(Receiver->Object);
@@ -710,12 +701,9 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     return E->isTypeDependent() || E->isValueDependent() ||
            E->isInstantiationDependent();
   };
-  for (Expr *E : ArgExprs) {
-    if (Depends(E))
-      SomeDepend = true;
-    else
+  for (Expr *E : ArgExprs)
+    if (!Depends(E))
       ADLArgs.push_back(E);
-  }
   if (UnknownReceiver || llvm::any_of(ArgExprs, Depends)) {
     SmallVector<Expr *, 4> Known;
     if (!UnknownReceiver &&
@@ -724,20 +712,25 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     } else if (isParsingTemplateCode()) {
       return MacroExpansion::dependent(/*IsExpression=*/true);
     } else {
-      // 3.7: where the template is defined. No macro of that name: an error
-      // here. Only macros that take raw tokens: the choice does not need
-      // the types that are not known yet, the call is expanded here; such
-      // an argument is plain tokens, such a receiver stands for any object.
-      // A typed macro among them: the macro is chosen at the instantiation,
-      // with the actual types.
-      MacroCandidates Kind = MacroCandidates::None;
-      selectMacro(S, Sc, R, /*ADL=*/SS.isEmpty(), TemplateArgs, Receiver,
-                  ArgExprs, /*NoneAccepts=*/nullptr, &ADLArgs, &Kind);
-      if (Kind == MacroCandidates::Typed)
+      // 3.7: where the template is defined. If the choice depends on a
+      // template parameter (a dependent argument meets a typed parameter, or
+      // nothing is found), the macro is chosen at the instantiation, with
+      // the actual types. Otherwise the call is expanded here: a dependent
+      // argument is plain tokens, a dependent receiver stands for any
+      // object.
+      SmallVector<bool, 4> DependentArgs;
+      for (const Expr *E : ArgExprs)
+        DependentArgs.push_back(E->isTypeDependent());
+      bool ChoiceDepends = false;
+      if (llvm::is_contained(DependentArgs, true))
+        selectMacro(S, Sc, R, /*ADL=*/SS.isEmpty(), TemplateArgs, Receiver,
+                    ArgExprs, /*NoneAccepts=*/nullptr, &ADLArgs, DependentArgs,
+                    &ChoiceDepends);
+      if (ChoiceDepends)
         return MacroExpansion::dependent(/*IsExpression=*/true);
       ASTContext &Ctx = S.Context;
       for (Expr *&E : ArgExprs)
-        if (Depends(E))
+        if (E->isTypeDependent())
           E = new (Ctx)
               OpaqueValueExpr(E->getBeginLoc(), Ctx.VoidTy, VK_PRValue);
       if (UnknownReceiver) {
@@ -749,13 +742,12 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
       PackArgs = false;
     }
   }
-  // 3.7: in template code parsed at an instantiation, the candidates are
-  // the declarations visible where the template is defined (the active
-  // lookup mark); there is no second lookup from the instantiation.
+  // 3.7: in template code parsed at an instantiation, ordinary lookup
+  // finds what was visible where the template is defined (the active lookup
+  // mark), argument-dependent lookup what the actual types bring.
   FunctionDecl *Macro =
       selectMacro(S, Sc, R, /*ADL=*/SS.isEmpty(), TemplateArgs, Receiver,
-                  ArgExprs, /*NoneAccepts=*/nullptr,
-                  SomeDepend ? &ADLArgs : nullptr);
+                  ArgExprs, /*NoneAccepts=*/nullptr);
   if (Macro)
     checkMacroAccess(S, R, Macro, NameLoc);
   if (!Macro)

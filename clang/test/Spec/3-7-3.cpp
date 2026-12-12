@@ -30,3 +30,13 @@ template <class T> pick!(T{}) k(T);                // OK: pick_any, chosen here;
 static_assert(__is_same(decltype(f(1)), Wrap<int>) && __is_same(A<long>, Wrap<long>));
 static_assert(__is_same(decltype(g(1)), char) && __is_same(decltype(g(1L)), double));
 static_assert(__is_same(decltype(k(1)), short) && __is_same(decltype(k(1L)), short));
+
+// Added (prose of 3.7): by position. Every dependent argument goes to the '...' of every candidate:
+// expanded at the definition. A dependent argument at a typed parameter: a dependent expression.
+consteval seq log_impl(seq, seq) { return ^^{ 5 }; }
+consteval log!(int level, ...) = log_impl;
+template <class T> constexpr int logged(T t) { return log!(1, t); }   // expanded here
+consteval seq lvl_impl(seq, seq) { return ^^{ 6 }; }
+consteval lvl!(int level, ...) = lvl_impl;
+template <class T> constexpr int leveled(T t) { return lvl!(t, 1); }  // t meets 'int level': dependent
+static_assert(logged(1) == 5 && logged(2.5) == 5 && leveled(1) == 6);

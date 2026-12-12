@@ -839,15 +839,6 @@ public:
   /// The mark of the definition for the operator expression being
   /// substituted at this level of instantiation (0: none).
   uint64_t getOperatorDefinitionMark() const;
-  /// Spec 3.7: whether the macro declaration \p D, found by
-  /// argument-dependent lookup, is a candidate: always outside of template
-  /// code read at an instantiation; there, if it was declared before the
-  /// template was defined (the active lookup mark).
-  bool isDeclaredAtDefinition(const NamedDecl *D) const;
-  /// What the candidates of a macro call are (spec 3.7): none; only macros
-  /// that take raw tokens, so that the choice needs no type; or a macro
-  /// with typed parameters among them.
-  enum class MacroCandidates { None, RawOnly, Typed };
   /// Whether the operator function or operator macro \p FD was declared
   /// before the mark getOperatorDefinitionMark() \p Mark: one of its
   /// declarations, or of the template or member of a template it was
