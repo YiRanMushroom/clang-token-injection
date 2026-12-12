@@ -898,6 +898,10 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   }
   SemaDecorator::RunContext Ctx;
   Ctx.InitializerPending = InitializerPending;
+  if (isa<TagDecl>(Entity) &&
+      P.PP.getSourceManager().isBeforeInTranslationUnit(Entity->getLocation(),
+                                                        D.AtLoc))
+    Ctx.DeclaredBefore = Entity;
   SD.run(Owner, Ctx, D.Replacing.get(), D.PreOps);
 }
 

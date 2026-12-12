@@ -156,3 +156,21 @@ struct HF { @rf friend constexpr int get(HF) { return 0; } };
 static_assert(get(HF{}) == 1);
 template <class T> struct HT { @rf friend constexpr int get(HT) { return 0; } };
 static_assert(get(HT<int>{}) == 1 && get(HT<char>{}) == 1);
+
+// 11.3 at instantiation: a member of an anonymous struct of a class template,
+// and a member class only declared in its class, are replaced in each
+// specialization.
+consteval decorator_result rv7(info c) { return replace(^^{ int \(id(identifier_of(c))) = 7; }); }
+consteval decorator_result rz(info c) { return replace(^^{ struct \(id(identifier_of(c))) { int z = 3; }; }); }
+template <class T> struct HA { struct { @rv7 int m; }; };
+static_assert(HA<int>{}.m == 7);
+template <class T> struct HD { @rz struct In; };
+static_assert(HD<int>::In{}.z == 3);
+// The class of a friend declaration was declared before it: by an earlier
+// declaration, or, in a class template, by the template.
+struct FX1;
+struct HF1 { @rz friend struct FX1; };               // expected-error {{declared before}}
+struct HF3 { @rz friend struct FX3; };
+static_assert(HF3::FX3{}.z == 3);
+template <class T> struct HF2 { @rz friend struct FX2; };   // expected-error {{declared before}}
+HF2<int> hf2;
