@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "InterpState.h"
+#include "RawMemory.h"
 #include "EvalSettings.h"
 #include "InterpFrame.h"
 #include "InterpStack.h"
@@ -93,6 +94,12 @@ InterpState::~InterpState() {
   }
 }
 
+RawMemory &InterpState::getRawMemory() {
+  if (!Raw)
+    Raw = std::make_unique<RawMemory>();
+  return *Raw;
+}
+
 void InterpState::cleanup() {
   // As a last resort, make sure all pointers still pointing to a dead block
   // don't point to it anymore.
@@ -122,6 +129,8 @@ void InterpState::deallocateWithPointers(Block *B) {
 }
 
 bool InterpState::maybeDiagnoseDanglingAllocations() {
+  if (Raw && !Raw->Allocations.empty() && !checkRawLeaks(*this))
+    return false;
   if (!Alloc)
     return true;
 

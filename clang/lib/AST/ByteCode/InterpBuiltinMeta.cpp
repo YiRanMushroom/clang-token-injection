@@ -27,6 +27,7 @@
 #include "InterpState.h"
 #include "PrimType.h"
 #include "Program.h"
+#include "RawMemory.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
@@ -82,8 +83,12 @@ class BytecodeMetaContext final : public meta::MetaContext {
   CodePtr OpPC;
   /// The pointer value of each pointer or glvalue argument.
   ArrayRef<Pointer> Ptrs;
+  /// __builtin_meta_raw_gather: where writeElement writes, in raw memory.
+  uint64_t RawDst = 0;
 
 public:
+  void setRawDestination(uint64_t Dst) { RawDst = Dst; }
+
   BytecodeMetaContext(InterpState &S, CodePtr OpPC, const CallExpr *Call,
                       unsigned BuiltinID, ArrayRef<Pointer> Ptrs)
       : MetaContext(S, Call, BuiltinID, meta::EvaluatorKind::Bytecode), S(S),
@@ -170,6 +175,14 @@ public:
   // buffer. Only std::meta::info elements are needed.
   bool writeElement(unsigned ArgNo, uint64_t Index,
                     const APValue &V) override {
+    if (RawDst) {
+      if (!V.isReflection())
+        return failUnsupported();
+      uint64_t H = S.getRawMemory().handle(V.getReflection());
+      std::memcpy(reinterpret_cast<void *>(uintptr_t(RawDst + Index * 8)), &H,
+                  sizeof(H));
+      return true;
+    }
     const Expr *ArgE = getCall()->getArg(ArgNo);
     QualType ElemTy = ArgE->getType()->getPointeeType();
     if (S.getContext().classify(ElemTy) != PT_Reflect || !V.isReflection())
@@ -553,6 +566,74 @@ bool clang::interp::InterpretMetaBuiltin(InterpState &S, CodePtr OpPC,
         << RT << MetaCtx.getBuiltinName() << 1;
     return false;
   }
+  return true;
+}
+
+bool clang::interp::InterpretRawGather(InterpState &S, CodePtr OpPC,
+                                       const CallExpr *Call) {
+  const ASTContext &ASTCtx = S.getASTContext();
+  const Context &Ctx = S.getContext();
+  auto PopInt = [&](unsigned I) {
+    uint64_t R = 0;
+    INT_TYPE_SWITCH(*Ctx.classify(Call->getArg(I)->getType()),
+                    { R = static_cast<uint64_t>(S.Stk.pop<T>()); });
+    return R;
+  };
+  APValue Designating = S.Stk.pop<Reflect>().toAPValue(ASTCtx);
+  APValue Scope = S.Stk.pop<Reflect>().toAPValue(ASTCtx);
+  uint64_t Query = PopInt(3);
+  APValue R = S.Stk.pop<Reflect>().toAPValue(ASTCtx);
+  uint64_t Capacity = PopInt(1);
+  uint64_t Dst = PopInt(0);
+
+  // members_gather(dst, capacity, r, query, scope, designating_class), once
+  // for the count and, if it fits, once more writing to raw memory.
+  QualType SizeTy = Call->getArg(1)->getType();
+  auto Run = [&](uint64_t RawDst, uint64_t Cap, uint64_t &Count) {
+    SmallVector<meta::MetaArg, 6> Args;
+    Args.emplace_back(Call->getArg(0),
+                      RawDst ? APValue(llvm::APSInt(llvm::APInt(64, RawDst),
+                                                    /*isUnsigned=*/true))
+                             : APValue(APValue::LValueBase(), CharUnits::Zero(),
+                                       APValue::NoLValuePath(),
+                                       /*IsNullPtr=*/true));
+    Args.emplace_back(Call->getArg(1),
+                      APValue(ASTCtx.MakeIntValue(Cap, SizeTy)));
+    Args.emplace_back(Call->getArg(2), R);
+    Args.emplace_back(Call->getArg(3),
+                      APValue(ASTCtx.MakeIntValue(
+                          Query, Call->getArg(3)->getType())));
+    Args.emplace_back(Call->getArg(4), Scope);
+    Args.emplace_back(Call->getArg(5), Designating);
+    SmallVector<Pointer, 6> Ptrs(6);
+    BytecodeMetaContext MetaCtx(S, OpPC, Call,
+                                Builtin::BI__builtin_meta_members_gather, Ptrs);
+    MetaCtx.setRawDestination(RawDst);
+    if (Ctx.ExceptionsEnabled && !S.checkingPotentialConstantExpression())
+      MetaCtx.setThrowFailures();
+    APValue Result;
+    bool Ok;
+    {
+      EvalIDScope IDScope(S.getContext());
+      Ok = meta::evaluate(Builtin::BI__builtin_meta_members_gather, MetaCtx,
+                          Args, Result);
+    }
+    if (!Ok) {
+      if (const PartialDiagnostic *Failure = MetaCtx.getThrownFailure())
+        return throwMetaFailure(S, OpPC, MetaCtx, *Failure);
+      return false;
+    }
+    Count = Result.getInt().getZExtValue();
+    return true;
+  };
+
+  uint64_t Count = 0;
+  if (!Run(0, 0, Count))
+    return false;
+  if (Dst && Count != 0 && Count <= Capacity && !Run(Dst, Count, Count))
+    return false;
+  INT_TYPE_SWITCH(*Ctx.classify(Call->getType()),
+                  { S.Stk.push<T>(T::from(Count)); });
   return true;
 }
 

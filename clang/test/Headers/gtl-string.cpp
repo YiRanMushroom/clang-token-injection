@@ -1,6 +1,5 @@
-// <gtl/string> (recon/spec/behavior.md 17.6): a string the compiler keeps.
+// <gtl/string> (recon/spec/behavior.md 17.6): a string on <gtl/raw> memory.
 // RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Xclang -ftoken-injection -Wall -Werror %s
-// RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Xclang -ftoken-injection -Wall -Werror %s -fno-experimental-new-constant-interpreter -DCLASSIC
 
 #include <gtl/string>
 
@@ -77,7 +76,6 @@ static_assert(std::is_same_v<decltype(gtl::cat(gtl::string("a"), 1, 'c')), gtl::
 static_assert(gtl::cat(gtl::string("f"), 1, '_', "x", std::string_view("y")) == "f1_xy");
 static_assert(std::is_same_v<decltype(gtl::cat("a", 1)), std::string>);
 
-#ifndef CLASSIC // Token sequences are evaluated by the bytecode interpreter only.
 // A piece of id, str_lit and tokenize; like every string not interpolable.
 consteval bool tokens() {
   gtl::string n = "value";
@@ -89,4 +87,3 @@ consteval bool tokens() {
 }
 static_assert(tokens());
 static_assert(!std::is_convertible_v<gtl::string, std::meta::token_sequence>);
-#endif

@@ -29,6 +29,7 @@ namespace clang {
 namespace interp {
 class Context;
 class SourceMapper;
+struct RawMemory;
 
 struct EvalSettings;
 
@@ -96,6 +97,7 @@ public:
   Context &getContext() const { return Ctx; }
 
   void setEvalLocation(SourceLocation SL) { this->EvalLocation = SL; }
+  SourceLocation getEvalLocation() const { return EvalLocation; }
 
   DynamicAllocator &getAllocator() {
     if (!Alloc) {
@@ -244,6 +246,11 @@ public:
     Current = Caller;
     --FrameDepth;
   }
+
+  /// The <gtl/raw> memory of this evaluation (RawMemory.h), made at the
+  /// first raw_alloc; released with the state.
+  std::unique_ptr<RawMemory> Raw;
+  RawMemory &getRawMemory();
 
 private:
   friend class EvaluationResult;
