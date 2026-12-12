@@ -1046,37 +1046,32 @@ std::string NativeBuildCache::loadCopy(StringRef Lib, std::string &Err) {
   std::string Dir = join(Root, "load", Hash);
   std::string Name = std::string(llvm::sys::path::filename(Lib));
   std::string Copy = child(Dir, Name);
+  // When it was last used: copies used recently are kept. Written first,
+  // so that a sweep does not take a copy being made.
+  std::error_code EC = llvm::sys::fs::create_directories(Dir);
+  if (!EC) {
+    std::error_code UsedEC;
+    llvm::raw_fd_ostream Used(child(Dir, "used"), UsedEC,
+                              llvm::sys::fs::OF_None);
+  }
   if (!llvm::sys::fs::exists(Copy)) {
-    // Written in a directory of its own, which is then renamed into place
-    // (another compiler may make the same one).
-    std::string Tmp = join(
-        Root, "tmp",
-        Hash + "." + std::to_string(llvm::sys::Process::getProcessId()) +
-            ".load");
-    std::error_code EC = llvm::sys::fs::create_directories(Tmp);
-    if (!EC)
-      EC = llvm::sys::fs::create_directories(child(Root, "load"));
-    if (!EC) {
-      llvm::raw_fd_ostream OS(child(Tmp, Name), EC, llvm::sys::fs::OF_None);
-      if (!EC) {
-        OS << C;
-        OS.close();
-        EC = OS.error();
-      }
-    }
-    if (EC || llvm::sys::fs::rename(Tmp, Dir)) {
-      llvm::sys::fs::remove_directories(Tmp, /*IgnoreErrors=*/true);
+    // The copy appears whole or not at all: written beside its name and
+    // renamed by handle (another compiler may make the same one, with the
+    // same content). A directory is not renamed: on Windows that can wait
+    // for 30 s after a file in it was written.
+    if (llvm::Error E = EC ? llvm::errorCodeToError(EC)
+                           : llvm::writeToOutput(Copy, [&](raw_ostream &OS) {
+                               OS << C;
+                               return llvm::Error::success();
+                             })) {
+      std::string Msg = llvm::toString(std::move(E));
       if (!llvm::sys::fs::exists(Copy)) {
-        Err = "it cannot be copied into the cache " + Root +
-              (EC ? ": " + EC.message() : "");
+        Err = "it cannot be copied into the cache " + Root + ": " + Msg;
         return "";
       }
     }
     sweepLoadCopies(Hash);
   }
-  // When it was last used: copies used recently are kept.
-  std::error_code EC;
-  llvm::raw_fd_ostream Used(child(Dir, "used"), EC, llvm::sys::fs::OF_None);
   return Copy;
 }
 
