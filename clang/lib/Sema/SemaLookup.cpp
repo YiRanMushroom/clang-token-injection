@@ -4632,10 +4632,35 @@ static void LookupPotentialTypoResult(Sema &SemaRef,
                                       bool isObjCIvarLookup,
                                       bool FindHidden);
 
+/// Token injection (recon/spec/behavior.md 11.1, 11.5): whether \p D is an
+/// entity that replace or discard removed, or is declared in one. Such an
+/// entity is not suggested as a correction.
+static bool isInDiscardedEntity(const Decl *D) {
+  for (; D && !isa<TranslationUnitDecl>(D);
+       D = Decl::castFromDeclContext(D->getDeclContext()))
+    if (D->hasAttr<TIDiscardedAttr>())
+      return true;
+  return false;
+}
+
 /// Check whether the declarations found for a typo correction are
 /// visible. Set the correction's RequiresImport flag to true if none of the
 /// declarations are visible, false otherwise.
 static void checkCorrectionVisibility(Sema &SemaRef, TypoCorrection &TC) {
+  // Token injection: what replace or discard removed is no correction.
+  if (SemaRef.getLangOpts().TokenInjection &&
+      llvm::any_of(TC, isInDiscardedEntity)) {
+    llvm::SmallVector<NamedDecl *, 4> Kept;
+    for (NamedDecl *D : TC)
+      if (!isInDiscardedEntity(D))
+        Kept.push_back(D);
+    if (Kept.empty()) {
+      TC = TypoCorrection();
+      return;
+    }
+    TC.setCorrectionDecls(Kept);
+  }
+
   TypoCorrection::decl_iterator DI = TC.begin(), DE = TC.end();
 
   for (/**/; DI != DE; ++DI)
