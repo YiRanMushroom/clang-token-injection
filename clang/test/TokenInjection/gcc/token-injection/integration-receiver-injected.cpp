@@ -2,7 +2,10 @@
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
-// Integration (M6 with the macros-only rule and deferral of 2026-12-02): obj.name!() in tokens injected into a template means the same as the call written in the template, in expression and statement position (KNOWN_ISSUES 177)
+// Integration: obj.name!() written in a template and in tokens a consteval block injects into it, in expression and
+// statement position (KNOWN_ISSUES 177). Spec 3.7 (387f79e): with only size!(this auto&&, ...) visible where the
+// template is defined, the written call is expanded there; the injected tokens are read at each instantiation, where
+// the friend of Own is found through the receiver.
 
 #include <meta>
 
@@ -13,9 +16,12 @@ consteval auto size(seq receiver, seq) -> seq { return ^^{ ((\(receiver)).size()
 consteval size!(this auto&&, ...) = size;
 struct Two { constexpr int size() const { return 2; } };
 
-// A class with an annotated member macro of that name: it wins.
+// A class with a friend macro of that name: it wins where it is found.
 consteval auto own_impl(seq, seq) -> seq { return ^^{ 7 }; }
-struct Own { friend consteval size!(this const Own&) = own_impl; };
+struct Own {
+  constexpr int size() const { return 3; }
+  friend consteval size!(this const Own&) = own_impl;
+};
 
 template <class T> struct Box {
   T held;
@@ -27,7 +33,9 @@ template <class T> struct Box {
   }
 };
 static_assert(Box<Two>{}.written() == 20 && Box<Two>{}.injected() == 20);
-static_assert(Box<Own>{}.written() == 7 && Box<Own>{}.injected() == 7);
+static_assert(Box<Own>{}.written() == 30 && Box<Own>{}.injected() == 7);
+constexpr Own own{};
+static_assert(own.size!() == 7);
 
 // Statement position, in a loop.
 consteval auto bump(seq r, seq) -> seq { return ^^{ ++(\(r)).n; }; } consteval bump!(this auto&&, ...) = bump;

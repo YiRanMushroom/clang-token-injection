@@ -366,6 +366,7 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
                       ArrayRef<Expr *> Args, bool *NoneAccepts = nullptr,
                       const SmallVectorImpl<Expr *> *ADLArgs = nullptr,
                       ArrayRef<bool> DependentArgs = {},
+                      bool ReceiverDepends = false,
                       bool *ChoiceDepends = nullptr) {
   SourceLocation Loc = R.getNameLoc();
   DeclarationName Name = R.getLookupName();
@@ -416,22 +417,45 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
   }
   F.resolveKind();
   if (ChoiceDepends) {
-    // Spec 3.7: the choice depends on a template parameter when an argument
-    // in \p DependentArgs meets a typed parameter of some candidate (matched
-    // by position; the receiver takes no part), or when there is no
-    // candidate.
+    // Spec 3.7: the choice depends on a template parameter when a dependent
+    // argument (\p DependentArgs; the receiver, \p ReceiverDepends, is the
+    // argument in position 0 for a candidate with a 'this' parameter) meets,
+    // in some candidate, a parameter that accepts or ranks arguments by their
+    // type, or when there is no candidate. A parameter that accepts any type
+    // ('...', an unconstrained 'auto') does not.
+    auto AcceptsAnyType = [](const ParmVarDecl *PD) {
+      QualType T = PD->getType().getNonReferenceType();
+      if (const auto *PE = T->getAs<PackExpansionType>())
+        T = PE->getPattern().getNonReferenceType();
+      const auto *TT = T->getAs<TemplateTypeParmType>();
+      return TT && TT->getDecl() && TT->getDecl()->isImplicit() &&
+             !TT->getDecl()->hasTypeConstraint();
+    };
     *ChoiceDepends =
         F.empty() || llvm::any_of(F, [&](const NamedDecl *D) {
           const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
           if (!FD)
             return false;
-          // A typed parameter at a position: one written there, or a
-          // function parameter pack, which takes the rest.
-          unsigned Self = Recv ? 1 : 0, NP = FD->getNumParams();
+          unsigned NP = FD->getNumParams();
+          const TIMacroAttr *A = macroAttr(D);
+          bool HasThis = NP && A && A->getForm() == TIMacroAttr::ReceiverForm;
+          if (ReceiverDepends && HasThis &&
+              !AcceptsAnyType(FD->getParamDecl(0)))
+            return true;
+          // The parameter of the argument in position I: one written there,
+          // or a function parameter pack, which takes the rest; past them,
+          // '...'.
+          unsigned Self = HasThis ? 1 : 0;
           bool PackLast = NP && FD->getParamDecl(NP - 1)->isParameterPack();
-          for (unsigned I = 0, N = DependentArgs.size(); I != N; ++I)
-            if (DependentArgs[I] && (I + Self < NP || PackLast))
+          for (unsigned I = 0, N = DependentArgs.size(); I != N; ++I) {
+            if (!DependentArgs[I])
+              continue;
+            unsigned Pos = I + Self;
+            if (PackLast && Pos >= NP - 1)
+              Pos = NP - 1;
+            if (Pos < NP && !AcceptsAnyType(FD->getParamDecl(Pos)))
               return true;
+          }
           return false;
         });
     return nullptr;
@@ -713,26 +737,27 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
       return MacroExpansion::dependent(/*IsExpression=*/true);
     } else {
       // 3.7: where the template is defined. If the choice depends on a
-      // template parameter (a dependent argument meets a typed parameter, or
-      // nothing is found), the macro is chosen at the instantiation, with
-      // the actual types. Otherwise the call is expanded here: a dependent
-      // argument is plain tokens, a dependent receiver stands for any
-      // object.
+      // template parameter (a dependent argument meets a parameter that
+      // takes its type into account, or nothing is found), the macro is
+      // chosen at the instantiation, with the actual types. Otherwise the
+      // call is expanded here: a dependent argument or receiver is plain
+      // tokens, which only a parameter that accepts any type takes (an
+      // lvalue of int stands for it).
       SmallVector<bool, 4> DependentArgs;
       for (const Expr *E : ArgExprs)
         DependentArgs.push_back(E->isTypeDependent());
       bool ChoiceDepends = false;
-      if (llvm::is_contained(DependentArgs, true))
+      if (UnknownReceiver || llvm::is_contained(DependentArgs, true))
         selectMacro(S, Sc, R, /*ADL=*/SS.isEmpty(), TemplateArgs, Receiver,
                     ArgExprs, /*NoneAccepts=*/nullptr, &ADLArgs, DependentArgs,
-                    &ChoiceDepends);
+                    UnknownReceiver, &ChoiceDepends);
       if (ChoiceDepends)
         return MacroExpansion::dependent(/*IsExpression=*/true);
       ASTContext &Ctx = S.Context;
       for (Expr *&E : ArgExprs)
         if (E->isTypeDependent())
           E = new (Ctx)
-              OpaqueValueExpr(E->getBeginLoc(), Ctx.VoidTy, VK_PRValue);
+              OpaqueValueExpr(E->getBeginLoc(), Ctx.IntTy, VK_LValue);
       if (UnknownReceiver) {
         KnownReceiver.Object = new (Ctx) OpaqueValueExpr(
             Receiver->Object->getBeginLoc(), Ctx.IntTy, VK_LValue);

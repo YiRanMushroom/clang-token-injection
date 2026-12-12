@@ -40,3 +40,14 @@ consteval seq lvl_impl(seq, seq) { return ^^{ 6 }; }
 consteval lvl!(int level, ...) = lvl_impl;
 template <class T> constexpr int leveled(T t) { return lvl!(t, 1); }  // t meets 'int level': dependent
 static_assert(logged(1) == 5 && logged(2.5) == 5 && leveled(1) == 6);
+
+// Added (prose, 752f217 and 387f79e): the receiver is the argument in position 0 for a 'this' parameter; a
+// parameter that accepts any type ('this auto&&') counts like '...'.
+struct Sz { int n; };
+consteval seq sz_typed(seq r, seq) { return ^^{ (\(r)).n }; }
+consteval szt!(this const Sz&) = sz_typed;
+template <class T> constexpr int szt_of(T t) { return t.szt!(); }   // a dependent expression: 'this const Sz&'
+consteval seq sz_raw(seq r, seq) { return ^^{ (\(r)).n * 2 }; }
+consteval szr!(this auto&&, ...) = sz_raw;
+template <class T> constexpr int szr_of(T t) { return t.szr!(); }   // expanded here
+static_assert(szt_of(Sz{4}) == 4 && szr_of(Sz{4}) == 8);
