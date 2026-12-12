@@ -152,9 +152,12 @@ template <class T> int braces_bad(T t) {
 int braces_bad_use = braces_bad(Pt{4}); // expected-note {{in instantiation}}
 
 
-// Spec 3.7 step 1 and 3.5: a member macro of a base that depends on a
-// template parameter is not visible at the definition (the namespace-scope
-// macro is chosen); a member macro found by ordinary lookup turns off
+// Spec 2.4 and 3.5: a macro call written in the body of a class template is
+// read when the class is instantiated, where its bases are known: a member
+// macro of a base that depends on a template parameter is found, as in a
+// class that is no template. Spec 3.7 step 1: in a member defined outside the
+// class the base is not known at the definition (the namespace-scope macro
+// is chosen). A member macro found by ordinary lookup turns off
 // argument-dependent lookup, as for a function.
 namespace dep_base_macro {
 consteval seq at_ns(seq, seq) { return ^^{ 100 }; }
@@ -163,9 +166,13 @@ consteval which!(...) = at_ns;
 template <class T> struct B { consteval which!(...) = at_base; };
 struct NB { consteval which!(...) = at_base; };
 template <class T> struct D : B<T> {
+  constexpr int out(T t) const;
   constexpr int f(T t) { return which!(t); }
   constexpr int g(T t) { return D::which!(t); }   // named through the class
+  template <class V> constexpr int h(V v) { return which!(v); }
+  consteval { queue_injection(^^{ constexpr int inj() const { return which!(1); } }); }
 };
+template <class T> constexpr int D<T>::out(T t) const { return which!(t); }
 struct U { };
 template <class T> struct E : NB {
   constexpr int f(T t) { return which!(t); }      // NB is not dependent
@@ -173,9 +180,67 @@ template <class T> struct E : NB {
 struct F : NB {
   constexpr int f(U u) { return which!(u); }      // member found: no ADL
 };
-static_assert(D<int>().f(1) == 100);
-static_assert(D<U>().f(U{}) == 100);
+static_assert(D<int>().f(1) == 10);
+static_assert(D<U>().f(U{}) == 10);
 static_assert(D<int>().g(1) == 10);
+static_assert(D<int>().h('a') == 10);
+static_assert(D<int>().inj() == 10);
+static_assert(D<int>().out(1) == 100);
+static_assert(D<U>().out(U{}) == 100);
 static_assert(E<U>().f(U{}) == 10);
 static_assert(F().f(U{}) == 10);
+}
+
+// Spec 3.7, operators in a template: operator macros visible at the
+// definition; operator functions visible at the definition; operator macros
+// found from the instantiation; operator functions found from the
+// instantiation.
+namespace op_steps {
+struct W { int v; };
+constexpr W operator+(W a, W b) { return W{a.v + b.v}; }
+struct X { int v; };
+struct Y { int v; };
+struct Z { int v; };
+consteval seq add_z(seq l, seq r) { return ^^{ Z{ (\(l)).v + (\(r)).v + 1000 } }; }
+consteval operator+(Z, Z) = add_z;                         // step 1 for Z
+template <class T> constexpr T sum(T a, T b) { return a + b; }
+template <class T> constexpr T sum2(T a, T b) { T r = a + b; return r; }
+template <class T> struct S {
+  constexpr T m(T a, T b) const { return a + b; }
+  T d = T{1} + T{2};
+};
+consteval seq add_w(seq l, seq) { return ^^{ (\(l)) }; }
+consteval operator+(W, W) = add_w;                         // after: the function is step 2
+consteval seq add_x(seq l, seq) { return ^^{ decltype(\(l)){ 7 } }; }
+consteval operator+(X, X) = add_x;                         // after, no function: step 3
+constexpr Y operator+(Y a, Y b) { return Y{a.v + b.v}; }   // after, no macro: step 4
+constexpr Z operator+(Z, Z) { return Z{-1}; }              // after: the macro is step 1
+static_assert(sum(W{1}, W{2}).v == 3 && sum2(W{1}, W{2}).v == 3);
+static_assert(S<W>{}.m(W{1}, W{2}).v == 3 && S<W>{}.d.v == 3);
+static_assert(sum(X{1}, X{2}).v == 7 && sum2(X{1}, X{2}).v == 7);
+static_assert(S<X>{}.m(X{1}, X{2}).v == 7 && S<X>{}.d.v == 7);
+static_assert(sum(Y{1}, Y{2}).v == 3 && sum2(Y{1}, Y{2}).v == 3);
+static_assert(sum(Z{1}, Z{2}).v == 1003 && sum2(Z{1}, Z{2}).v == 1003);
+static_assert(S<Z>{}.m(Z{1}, Z{2}).v == 1003 && S<Z>{}.d.v == 1003);
+static_assert((W{1} + W{2}).v == 1);                       // not in a template: the macro
+}
+
+// Spec 3.7: name<args>!(...) whose template arguments depend on a template
+// parameter waits: as an expression in a declaration, with its
+// member-declaration in a class body.
+namespace tmpl_args_wait {
+template <class U> consteval seq size_impl(seq, seq) { return ^^{ sizeof(\(^^U)) }; }
+template <class U> consteval size_of!(...) = size_impl<U>;
+template <class T> constexpr auto f(T) -> decltype(size_of<T>!()) { return sizeof(T); }
+template <class T> constexpr decltype(size_of<T>!()) f2(T) { return sizeof(T); }
+template <class T> constexpr int vt = size_of<T>!();
+template <class U> struct S {
+  template <class T>
+  static constexpr auto g(T) -> decltype(size_of<T>!() + size_of<U>!()) {
+    return sizeof(T) + sizeof(U);
+  }
+  static constexpr decltype(size_of<U>!()) h() { return 0; }
+};
+static_assert(f(1) == sizeof(int) && f2('a') == 1 && vt<short> == sizeof(short));
+static_assert(S<char>::g(1) == sizeof(int) + 1 && S<char>::h() == 0);
 }

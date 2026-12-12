@@ -2571,33 +2571,9 @@ bool Sema::LookupQualifiedName(LookupResult &R, DeclContext *LookupCtx,
   DeclarationName Name = R.getLookupName();
   unsigned IDNS = R.getIdentifierNamespace();
 
-  // Spec 3.7: in code parsed at an instantiation, step 1 of finding a macro
-  // (name!) chooses among the declarations visible where the template is
-  // defined: unqualified lookup does not look into a base that depended on a
-  // template parameter there.
-  const CXXRecordDecl *Pattern =
-      InUnqualifiedLookup && TokenInjection().hasActiveLookupMark() &&
-              Name.isIdentifier() &&
-              Name.getAsIdentifierInfo()->getName().ends_with("!")
-          ? LookupRec->getTemplateInstantiationPattern()
-          : nullptr;
-  llvm::SmallPtrSet<const CXXRecordDecl *, 4> KnownBases;
-  if (Pattern)
-    for (const CXXBaseSpecifier &B : Pattern->bases())
-      if (!B.getType()->isDependentType())
-        if (const CXXRecordDecl *BR = B.getType()->getAsCXXRecordDecl())
-          KnownBases.insert(BR->getCanonicalDecl());
-
   // Look for this member in our base classes.
-  auto BaseCallback = [Name, IDNS, Pattern,
-                       &KnownBases](const CXXBaseSpecifier *Specifier,
-                                    CXXBasePath &Path) -> bool {
-    if (Pattern) {
-      const CXXRecordDecl *First =
-          Path.front().Base->getType()->getAsCXXRecordDecl();
-      if (!First || !KnownBases.contains(First->getCanonicalDecl()))
-        return false;
-    }
+  auto BaseCallback = [Name, IDNS](const CXXBaseSpecifier *Specifier,
+                                   CXXBasePath &Path) -> bool {
     CXXRecordDecl *BaseRecord = Specifier->getType()->getAsCXXRecordDecl();
     // Drop leading non-matching lookup results from the declaration list so
     // we don't need to consider them again below.

@@ -15,12 +15,17 @@ template <class U> consteval tpick!(...) = tpick_impl<U>;
 template <class T> auto f1(T t) -> decltype(pick!(t)) { return t; }
 template <class T> auto f2(T t) -> decltype(tpick<T>!(t)) { return t; }
 template <class T> auto f3(T t) -> decltype(tpick<long>!(t)) { return t; }
+template <class U> consteval seq tsize_impl(seq, seq) { return ^^{ sizeof(\(^^U)) }; }
+template <class U> consteval tsize!(...) = tsize_impl<U>;
+template <class T> auto f4(T) -> decltype(tsize<T>!()) { return sizeof(T); }
 #else
 int a = f1(1);
 int b = f2(1);
 int c = f3(1);
+int d = f4(1);
 #endif
 
 // CHECK-DAG: define {{.*}}@_Z2f1IiEDTu12__macro_callX4pickEXfp_EEET_(
 // CHECK-DAG: define {{.*}}@_Z2f2IiEDTu12__macro_callX5tpickIT_EEXfp_EEES0_(
 // CHECK-DAG: define {{.*}}@_Z2f3IiEDTu12__macro_callX5tpickIlEEXfp_EEET_(
+// CHECK-DAG: define {{.*}}@_Z2f4IiEDTu12__macro_callX5tsizeIT_EELj0ELy14695981039346656037EEES0_(
