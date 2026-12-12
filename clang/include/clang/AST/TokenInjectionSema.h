@@ -273,11 +273,13 @@ public:
   /// that left the last native call points. False if there is none.
   virtual bool nativeReflection(uint64_t Handle, APValue &Reflection) = 0;
 
-  /// std::meta::lookup(scope, name) (4.4): \p Name looked up at the scope
-  /// \p Scope (a reflection) as if written there; the null reflection if
-  /// nothing is found. False with \p Error when the result is not one
-  /// entity.
+  /// std::meta::lookup(scope, name) and lookup(scope, tokens) (4.4): the
+  /// text \p Name, or the tokens \p Tokens if not null, looked up at the
+  /// scope \p Scope (a reflection) as if written there at \p Loc: a name, a
+  /// type-id or an id-expression; the null reflection if nothing is found.
+  /// False with \p Error when the result is not one entity.
   virtual bool nativeLookup(const APValue &Scope, StringRef Name,
+                            const TokenSequence *Tokens, SourceLocation Loc,
                             APValue &Result, std::string &Error) = 0;
 
   /// std::meta::depends_on(path) (4.4): the compilation read the file

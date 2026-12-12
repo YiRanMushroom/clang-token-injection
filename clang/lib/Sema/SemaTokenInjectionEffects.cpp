@@ -484,8 +484,11 @@ bool EffectJournal::nativeReflection(uint64_t Handle, APValue &Reflection) {
 }
 
 bool EffectJournal::nativeLookup(const APValue &Scope, StringRef Name,
-                                 APValue &Result, std::string &Error) {
-  return S.TokenInjection().native().lookup(Scope, Name, Result, Error);
+                                 const TokenSequence *Tokens,
+                                 SourceLocation Loc, APValue &Result,
+                                 std::string &Error) {
+  return S.TokenInjection().native().lookup(Scope, Name, Tokens, Loc, Result,
+                                            Error);
 }
 
 void EffectJournal::nativeDependsOn(StringRef Path) {

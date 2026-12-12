@@ -30,6 +30,7 @@
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/MetaDirect.h"
 #include "clang/AST/TokenSequence.h"
+#include "clang/AST/TokenSequenceLexing.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
@@ -42,8 +43,11 @@
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "clang/Sema/TokenInjectionHandler.h"
 #include "clang/Sema/SemaProxy.h"
 #include "llvm/ADT/FoldingSet.h"
+#include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Process.h"
 #include <cstdlib>
@@ -1808,7 +1812,7 @@ const llvm::StringMap<Binding> &customBindings() {
       if (A.size() != 2 || A[0].K != 'h' || A[1].K != 's')
         return Bad(Q);
       APValue R;
-      if (!Q.N.lookup(A[0].R, A[1].S, R, Q.Error))
+      if (!Q.N.lookup(A[0].R, A[1].S, nullptr, SourceLocation(), R, Q.Error))
         return false;
       Q.encInfo(R);
       return true;
@@ -2589,8 +2593,65 @@ static APValue reflectionOfDecl(ASTContext &C, NamedDecl *ND) {
   return APValue();
 }
 
-bool SemaNative::lookup(const APValue &Scope, StringRef Name, APValue &Result,
-                        std::string &Error) {
+/// The reflection of what the tokens \p Toks mean at \p DC when they are not
+/// a qualified name: a type-id, else an id-expression; the null reflection
+/// if they are neither. Nothing is diagnosed.
+static bool lookupParsed(Sema &S, DeclContext *DC, SourceLocation Loc,
+                         SmallVectorImpl<Token> &Toks, StringRef Text,
+                         APValue &Result, std::string &Error) {
+  sema::TokenInjectionHandler *H =
+      S.TokenInjection().requireTokenInjectionHandler(Loc);
+  if (!H) {
+    Error = "std::meta::lookup: no parser is available";
+    return false;
+  }
+  S.getPreprocessor().relocateInjectedTokens(Toks, SourceRange(Loc),
+                                             SrcMgr::ExpansionKind::Injection);
+  InjectionContext IC;
+  IC.Context = DC;
+  IC.Loc = Loc;
+  DiagnosticsEngine &Diags = S.getDiagnostics();
+  bool Suppressed = Diags.getSuppressAllDiagnostics();
+  Diags.setSuppressAllDiagnostics(true);
+  llvm::scope_exit Restore(
+      [&] { Diags.setSuppressAllDiagnostics(Suppressed); });
+  llvm::SaveAndRestore NoTypos(S.DisableTypoCorrection, true);
+  {
+    DiagnosticErrorTrap Trap(Diags);
+    InjectedResult R;
+    if (H->ParseInjected(InjectedPosition::TypeId, Toks, IC, R) && R.Type &&
+        !Trap.hasErrorOccurred()) {
+      Result = APValue(ReflectionValue::makeType(R.Type->getType()));
+      return true;
+    }
+  }
+  DiagnosticErrorTrap Trap(Diags);
+  Sema::ContextRAII Context(S, DC);
+  EnterExpressionEvaluationContext Unevaluated(
+      S, Sema::ExpressionEvaluationContext::Unevaluated);
+  InjectedResult R;
+  if (H->ParseInjected(InjectedPosition::Expression, Toks, IC, R) &&
+      R.Expr.isUsable() && !Trap.hasErrorOccurred()) {
+    Expr *E = R.Expr.get()->IgnoreParens();
+    if (isa<OverloadExpr>(E)) {
+      Error = ("std::meta::lookup: '" + Text +
+               "' does not name one entity (ambiguous or overloaded)")
+                  .str();
+      return false;
+    }
+    if (auto *DRE = dyn_cast<DeclRefExpr>(E)) {
+      Result = reflectionOfDecl(S.Context, DRE->getDecl());
+      if (!Result.isAbsent())
+        return true;
+    }
+  }
+  Result = APValue(ReflectionValue());
+  return true;
+}
+
+bool SemaNative::lookup(const APValue &Scope, StringRef Name,
+                        const TokenSequence *Tokens, SourceLocation Loc,
+                        APValue &Result, std::string &Error) {
   ASTContext &C = S.Context;
   // The scope: a namespace, a class or a function.
   DeclContext *DC = nullptr;
@@ -2610,7 +2671,29 @@ bool SemaNative::lookup(const APValue &Scope, StringRef Name, APValue &Result,
             "function";
     return false;
   }
+  if (Loc.isInvalid() && !Frames.empty())
+    Loc = Frames.back().Loc;
+  // Tokens are a qualified name when identifiers and :: alternate; their
+  // text is then looked up like a name given as text.
+  std::string Spelled;
+  SmallVector<Token, 16> Toks;
+  bool IsName = true;
+  if (Tokens) {
+    Toks.assign(Tokens->tokens().begin(), Tokens->tokens().end());
+    llvm::raw_string_ostream OS(Spelled);
+    Tokens->print(OS, C);
+    bool WantName = true;
+    for (const Token &T : Toks) {
+      bool Colons = T.is(tok::coloncolon);
+      if (!Colons && !(WantName && T.is(tok::identifier)))
+        IsName = false;
+      WantName = Colons;
+    }
+    IsName = IsName && !WantName && !Toks.empty();
+    Name = Spelled;
+  }
   Name = Name.trim();
+  StringRef Whole = Name;
   bool Global = Name.consume_front("::");
   SmallVector<StringRef, 4> Parts;
   Name.split(Parts, "::");
@@ -2618,14 +2701,24 @@ bool SemaNative::lookup(const APValue &Scope, StringRef Name, APValue &Result,
     P = P.trim();
     if (P.empty() || !llvm::all_of(P, [](char Ch) {
           return isAlphanumeric(Ch) || Ch == '_' || Ch == '$';
-        }) || isDigit(P[0])) {
-      Error = ("std::meta::lookup: '" + Name +
-               "' is not a name (a template-id is given as tokens)")
-                  .str();
-      return false;
-    }
+        }) || isDigit(P[0]))
+      IsName = false;
   }
-  SourceLocation Loc = Frames.empty() ? SourceLocation() : Frames.back().Loc;
+  if (!IsName) {
+    // A type-id or an id-expression (std::vector<int>): parsed at the scope.
+    if (!Tokens &&
+        !lexTokenText(C, Whole, "<lookup>", Loc, Toks, [](const StrayToken &) {
+          return false;
+        })) {
+      Result = APValue(ReflectionValue());
+      return true;
+    }
+    if (Toks.empty()) {
+      Result = APValue(ReflectionValue());
+      return true;
+    }
+    return lookupParsed(S, DC, Loc, Toks, Whole, Result, Error);
+  }
   NamedDecl *Found = nullptr;
   for (size_t I = 0; I != Parts.size(); ++I) {
     LookupResult R(S, &C.Idents.get(Parts[I]), Loc, Sema::LookupOrdinaryName);

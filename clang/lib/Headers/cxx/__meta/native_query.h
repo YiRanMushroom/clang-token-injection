@@ -245,13 +245,21 @@ template <class _Tp> consteval _Tp __token_literal_value(token __t) {
 // ---- new in 4.4, in std::meta and in std::meta::native ------------------
 
 /// What the name \p __name means at \p __scope, looked up as if written
-/// there (a qualified name as written): the null reflection if nothing is
-/// found; throws if the result is not one entity.
+/// there (a qualified name as written; a type-id or an id-expression is
+/// parsed there): the null reflection if nothing is found; throws if the
+/// result is not one entity.
 consteval info lookup(info __scope, string_view __name) {
   if (const char *__e =
           __builtin_ti_native(10, __scope, __name.data(), __name.size()))
     __library_error(__e);
   return __builtin_ti_native_type(3, __scope, __name.data(), __name.size());
+}
+/// The same for tokens: a name, a type-id or an id-expression
+/// (std::vector<int>).
+consteval info lookup(info __scope, const token_sequence &__tokens) {
+  if (const char *__e = __builtin_ti_native(14, __scope, __tokens.__info()))
+    __library_error(__e);
+  return __builtin_ti_native_type(4, __scope, __tokens.__info());
 }
 /// This compilation read the file \p __path: it goes to the dependency
 /// output (-MD). A relative path is relative to the directory of the source

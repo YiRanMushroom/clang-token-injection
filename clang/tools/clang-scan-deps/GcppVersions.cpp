@@ -1492,7 +1492,6 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   W.field("dir", Dir);
   W.key("cross");
   W.raw(Cross ? "true" : "false");
-  W.field("runtime-path", RuntimePath);
   W.key("compiles");
   W.open('[');
   for (const PlannedCompile &P : Plan) {
@@ -1534,7 +1533,9 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     W.open('{');
     W.field("target", L.Target);
     W.field("kind", L.Kind);
-    W.action(L.A);
+    W.field("inputs", L.A.Inputs);
+    W.field("outputs", L.A.Outputs);
+    W.field("command", L.A.Command);
     W.close('}');
   }
   W.close(']');
@@ -1548,6 +1549,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     W.close('}');
   }
   W.close(']');
+  W.field("runtime-path", RuntimePath);
   W.close('}');
   W.Text += "\n";
   // Empty arrays of objects as [].
