@@ -804,6 +804,9 @@ FunctionDecl *SemaTokenInjection::selectRawBracketMacro(
     bool &Ambiguous) {
   Ambiguous = false;
   Sema &S = SemaRef;
+  // Nothing to select before an operator macro is declared.
+  if (!OperatorMacros)
+    return nullptr;
   // A placeholder (an unresolved overload set, a builtin function named
   // in parentheses) has no type whose associated classes could be looked in.
   if (Object->isTypeDependent() || Object->containsErrors() ||
