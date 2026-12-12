@@ -70,7 +70,7 @@ static const InterpFrame *getMetafunctionFrame(const InterpFrame *F) {
 TokenInjectionSema *clang::interp::getEffectsHost(const InterpState &S) {
   SemaProxy *SP = S.getSemaProxy();
   if (!SP || S.checkingPotentialConstantExpression() ||
-      S.checkingForUndefinedBehavior() || S.SpeculationDepth != 0)
+      S.checkingForUndefinedBehavior() || S.SpeculativeEvaluations != 0)
     return nullptr;
   return SP->getTokenInjectionSema();
 }
@@ -676,7 +676,7 @@ bool clang::interp::evaluateNested(InterpState &Parent, const Expr *E,
   // The nested evaluation may request effects and Sema services only if the
   // parent may.
   SemaProxy *SP = Parent.getSemaProxy();
-  if (Parent.checkingForUndefinedBehavior() || Parent.SpeculationDepth != 0)
+  if (Parent.checkingForUndefinedBehavior() || Parent.SpeculativeEvaluations != 0)
     SP = nullptr;
 
   // Its notes, with its own call stack, become the parent's.
