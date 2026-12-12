@@ -1450,6 +1450,9 @@ LinkageInfo LinkageComputer::getLVForValue(const APValue &V,
     case ReflectionKind::Module:
       // A module is the same in every translation unit.
       return;
+    case ReflectionKind::Macro:
+      MergeLV(getLVForDecl(R.castAsMacro(), computation));
+      return;
     case ReflectionKind::Preprocessor:
       // A preprocessor context is of one translation unit.
       MergeLV(LinkageInfo::internal());

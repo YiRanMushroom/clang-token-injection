@@ -386,6 +386,10 @@ consteval bool has_definition(info __r) {
 /// (also implicitly inline) or an inline namespace; a variable or function
 /// template by its pattern; \c false otherwise.
 consteval bool is_inline(info __r) { return __builtin_meta_is_inline(__r); }
+
+/// \return \c true if \p __r represents a macro declaration
+/// (recon/spec/behavior.md 5.4a; members_of gives them); \c false otherwise.
+consteval bool is_macro(info __r) { return __builtin_meta_is_macro(__r); }
 #endif
 
 } // namespace meta

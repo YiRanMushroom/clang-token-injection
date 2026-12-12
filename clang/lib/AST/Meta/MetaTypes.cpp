@@ -633,6 +633,7 @@ bool getSizeOf(MetaContext &Ctx, ReflectionValue R, bool AllowBitField,
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
+  case ReflectionKind::Macro:
     return failProperty(Ctx, PropSize, R);
   }
   Size = C.getTypeSizeInChars(T).getQuantity();
@@ -725,6 +726,7 @@ bool evaluateAlignmentOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
+  case ReflectionKind::Macro:
     return failProperty(Ctx, PropAlignment, R);
   }
   Result = Ctx.makeInt(C.getTypeAlignInChars(T).getQuantity());

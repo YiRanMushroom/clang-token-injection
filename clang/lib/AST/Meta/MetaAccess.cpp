@@ -54,6 +54,9 @@ static NamedDecl *getClassMemberDecl(ReflectionValue R) {
   case ReflectionKind::Template:
     D = R.castAsTemplate().getAsTemplateDecl();
     break;
+  case ReflectionKind::Macro:
+    D = R.castAsMacro();
+    break;
   default:
     return nullptr;
   }
