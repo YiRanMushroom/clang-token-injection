@@ -463,23 +463,13 @@ consteval bool reserved(std::string_view n, bool global = false) {
          (n.size() > 1 && n[0] == '_' && n[1] >= 'A' && n[1] <= 'Z');
 }
 
-/// Whether std::<name> names something (for a name std has only through a
-/// using-declaration, which members_of does not list).
-consteval bool named_in_std(std::string_view name) {
-  try {
-    return lookup(^^::, "std::" + std::string(name)) != info{};
-  } catch (...) {
-    return true; // overloaded
-  }
-}
-
 template <class T> consteval void sort_unique(std::vector<T> &v) {
   std::ranges::sort(v);
   v.erase(std::ranges::unique(v).begin(), v.end());
 }
 
-/// What a namespace gives: its own members and those of the inline namespaces
-/// in it.
+/// What a namespace gives: its own members, the names it has through
+/// using-declarations, and those of the inline namespaces in it.
 struct contents {
   std::vector<std::string_view> names;    // identifiers
   std::vector<operators> operator_names;  // operator functions
@@ -490,7 +480,19 @@ struct contents {
 
 struct walker {
   std::vector<info> walked;
-  std::vector<std::string_view> global; // the identifiers exported from ::
+
+  /// A name of a namespace: the function, variable, type or template m.
+  consteval void add(info m, contents &c, bool global) {
+    if (has_internal_linkage(m))
+      return; // cannot be exported
+    if (is_literal_operator(m) || is_literal_operator_template(m))
+      c.suffixes.push_back(identifier_of(m));
+    else if (has_identifier(m)) {
+      if (std::string_view n = identifier_of(m); !reserved(n, global))
+        c.names.push_back(n);
+    } else if (is_operator_function(m) || is_operator_function_template(m))
+      c.operator_names.push_back(operator_of(m));
+  }
 
   consteval void collect(info ns, contents &c, bool global) {
     for (info m : members_of(ns, access_context::unchecked())) {
@@ -508,16 +510,11 @@ struct walker {
           c.nested.push_back(m);
         continue;
       }
-      if (has_internal_linkage(m))
-        continue; // cannot be exported
-      if (is_literal_operator(m) || is_literal_operator_template(m))
-        c.suffixes.push_back(identifier_of(m));
-      else if (has_identifier(m)) {
-        if (std::string_view n = identifier_of(m); !reserved(n, global))
-          c.names.push_back(n);
-      } else if (is_operator_function(m) || is_operator_function_template(m))
-        c.operator_names.push_back(operator_of(m));
+      add(m, c, global);
     }
+    // What using-declarations bring in (std::strlen, std::execution::par).
+    for (info m : __using_declared_of(ns))
+      add(m, c, global);
   }
 
   /// Exports what ns gives; `path` names ns (empty for the global namespace).
@@ -527,12 +524,6 @@ struct walker {
     sort_unique(c.names);
     sort_unique(c.operator_names);
     sort_unique(c.suffixes);
-    if (ns == ^^::)
-      global = c.names;
-    else if (ns == ^^std)
-      for (std::string_view g : global)
-        if (!std::ranges::binary_search(c.names, g) && named_in_std(g))
-          c.names.push_back(g);
     for (std::string_view n : c.names)
       queue_injection(^^{ using \(path)::\(id(n)); });
     for (operators o : c.operator_names)

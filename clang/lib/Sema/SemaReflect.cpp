@@ -205,6 +205,13 @@ ExprResult SemaReflection::ActOnCXXReflectExpr(SourceLocation CaretCaretLoc,
                              SS.isNotEmpty());
 }
 
+bool SemaReflection::isSameNamespaceUsing(const UsingShadowDecl *USD) {
+  const DeclContext *Using = USD->getDeclContext()->getRedeclContext();
+  const DeclContext *Target =
+      USD->getTargetDecl()->getDeclContext()->getRedeclContext();
+  return Using->isFileContext() && Using->InEnclosingNamespaceSetOf(Target);
+}
+
 ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
                                                SourceRange OperandRange,
                                                NamedDecl *D,
@@ -220,7 +227,7 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
   // and reflects a separate entity, ^^S::R != ^^Color::R; recorded in
   // gcc-divergences.md).
   if (auto *USD = dyn_cast<UsingShadowDecl>(D)) {
-    if (IsReflectionName) {
+    if (IsReflectionName && !isSameNamespaceUsing(USD)) {
       Diag(Loc, diag::err_reflect_using_declaration);
       Diag(USD->getIntroducer()->getLocation(), diag::note_using_decl) << 0;
       return ExprError();
@@ -298,9 +305,12 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
 ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
                                                SourceRange OperandRange,
                                                TemplateName Name) {
-  if (Name.getAsUsingShadowDecl()) {
-    Diag(OperandRange.getBegin(), diag::err_reflect_using_declaration);
-    return ExprError();
+  if (UsingShadowDecl *USD = Name.getAsUsingShadowDecl()) {
+    if (!isSameNamespaceUsing(USD)) {
+      Diag(OperandRange.getBegin(), diag::err_reflect_using_declaration);
+      return ExprError();
+    }
+    Name = TemplateName(cast<TemplateDecl>(USD->getTargetDecl()));
   }
   if (Name.getKind() == TemplateName::OverloadedTemplate ||
       Name.getKind() == TemplateName::AssumedTemplate) {

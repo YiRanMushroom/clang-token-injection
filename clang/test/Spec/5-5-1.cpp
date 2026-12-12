@@ -15,6 +15,10 @@
 // RUN: %{cc} -fmodule-file=std.all=std.all.pcm -fsyntax-only -Xclang -verify underscore.cpp
 // RUN: %{cc} -Wno-reserved-module-identifier --precompile -x c++-module %{std-module} -o std.pcm
 // RUN: %{cc} -fmodule-file=std=std.pcm -fmodule-file=std.all=std.all.pcm -fsyntax-only -Xclang -verify both.cpp
+// A using-declaration in the entity's own namespace is transparent to ^^.
+// RUN: %{cc} -fmodule-file=std.all=std.all.pcm -fsyntax-only -Xclang -verify reflect.cpp
+// RUN: %{cc} -fmodule-file=std=std.pcm -fsyntax-only -Xclang -verify -DSTD reflect.cpp
+// RUN: %{cc} -fsyntax-only -Xclang -verify using.cpp
 // 17.4: `import std.all; import gtl.macros;` is enough for gtl::import_c_macros.
 // RUN: %{cc} --precompile %S/../../lib/Headers/gtl/modules/gtl.macros.cppm -o gtl.macros.pcm
 // RUN: %{cc} -fmodule-file=std.all=std.all.pcm -fmodule-file=gtl.macros=gtl.macros.pcm -fsyntax-only -Xclang -verify gl.cppm
@@ -31,6 +35,7 @@ constexpr auto t = 5s;
 static_assert(t.count() == 5);
 
 //--- uses.cpp
+#include <version>
 import std.all;
 using namespace std::string_literals;
 // Additions of <meta>: a token literal with injection, a decorator.
@@ -75,10 +80,61 @@ int main() {
   th.join();
   std::println("{}", std::numeric_limits<double>::round_style == std::round_to_nearest);
   // CHECK: true
+#ifdef __cpp_lib_execution
+  // A name a namespace has through a using-declaration is a name of it (libstdc++ declares these elsewhere).
+  std::sort(std::execution::seq, v.begin(), v.end());
+  static_assert(std::is_execution_policy_v<std::execution::parallel_policy>);
+#endif
   // _Exit is exported although it looks reserved.
   std::cout.flush();
   if (v.empty()) { ::_Exit(1); std::_Exit(1); }
 }
+
+//--- reflect.cpp
+#ifdef STD
+#include <meta>
+import std;
+#else
+import std.all;
+#endif
+using namespace std::meta;
+constexpr info v = ^^std::vector;                  // the template, as after #include <vector>
+static_assert(is_class_template(v) && identifier_of(v) == "vector");
+static_assert(substitute(v, {^^int}) == ^^std::vector<int>);
+constexpr info s = ^^std::string;                  // declared in an inline namespace of std in libstdc++
+static_assert(is_type_alias(s) && dealias(s) == ^^std::basic_string<char>);
+static_assert(is_variable(^^std::cout));
+static_assert(is_function(^^std::terminate));
+static_assert(is_concept(^^std::integral));
+static_assert(is_variable_template(^^std::is_same_v));
+static_assert(is_alias_template(^^std::remove_const_t));
+static_assert(is_enumerator(^^std::round_to_nearest));
+// A using-declaration that brings a name into another namespace is not transparent, as in C++26.
+constexpr info e = ^^std::strlen;   // expected-error {{cannot reflect a name found through a using-declaration}}
+// expected-note@*:* 0+ {{}}
+
+//--- using.cpp
+namespace N {
+int x;
+struct S {};
+template <class T> struct V {};
+void f();
+namespace inner { int y; }
+inline namespace il { struct I {}; }
+} // namespace N
+namespace N { using N::x; using N::S; using N::V; using N::f; using N::I; }   // in the entity's own namespace
+namespace M { using N::x; using N::S; using N::V; }                           // expected-note 0+ {{}}
+namespace N { using inner::y; }                                               // expected-note 0+ {{}}
+constexpr auto a = ^^N::x, b = ^^N::S, c = ^^N::V, d = ^^N::f;
+constexpr auto i = ^^N::I;
+static_assert(i == ^^N::il::I);
+constexpr auto e1 = ^^M::x;   // expected-error {{cannot reflect a name found through a using-declaration}}
+constexpr auto e2 = ^^M::S;   // expected-error {{cannot reflect a name found through a using-declaration}}
+constexpr auto e3 = ^^M::V;   // expected-error {{cannot reflect a name found through a using-declaration}}
+constexpr auto e4 = ^^N::y;   // expected-error {{cannot reflect a name found through a using-declaration}}
+struct B { int m; };
+struct D : B { using B::m; }; // expected-note 0+ {{}}
+constexpr auto e5 = ^^D::m;   // expected-error {{cannot reflect a name found through a using-declaration}}
 
 //--- chrono.cpp
 // expected-no-diagnostics

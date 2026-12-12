@@ -19085,13 +19085,20 @@ ExprResult Sema::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
 
   // [expr.reflect]/5.1 makes reflection-names found through using-declarations
   // ill-formed. A cv-qualified or elaborated type-id instead reflects its type.
+  // A using-declaration in the entity's own namespace is transparent
+  // (recon/spec/behavior.md 5.5).
   if (const auto *UT = dyn_cast<UsingType>(QT.getTypePtr())) {
     if (!QT.hasLocalQualifiers() &&
         UT->getKeyword() == ElaboratedTypeKeyword::None) {
-      Diag(TypeLoc, diag::err_reflect_using_declaration);
-      Diag(UT->getDecl()->getIntroducer()->getLocation(), diag::note_using_decl)
-          << 0;
-      return ExprError();
+      if (!SemaReflection::isSameNamespaceUsing(UT->getDecl())) {
+        Diag(TypeLoc, diag::err_reflect_using_declaration);
+        Diag(UT->getDecl()->getIntroducer()->getLocation(),
+             diag::note_using_decl)
+            << 0;
+        return ExprError();
+      }
+      QT = UT->desugar();
+      TSI = Context.getTrivialTypeSourceInfo(QT, TypeLoc);
     }
   }
   return CXXReflectExpr::Create(Context, CaretCaretLoc, TSI);
