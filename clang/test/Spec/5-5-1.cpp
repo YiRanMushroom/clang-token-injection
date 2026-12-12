@@ -11,6 +11,8 @@
 // RUN: %{cc} -fmodule-file=std.all=std.all.pcm -fsyntax-only -Xclang -verify example.cpp
 // RUN: %{cc} %{cxx-stdlib-run} -fmodule-file=std.all=std.all.pcm uses.cpp std.all.pcm -o uses
 // RUN: ./uses | FileCheck uses.cpp
+// RUN: %{cc} -fmodule-file=std.all=std.all.pcm -fsyntax-only -Xclang -verify chrono.cpp
+// RUN: %{cc} -fmodule-file=std.all=std.all.pcm -fsyntax-only -Xclang -verify underscore.cpp
 // RUN: %{cc} -Wno-reserved-module-identifier --precompile -x c++-module %{std-module} -o std.pcm
 // RUN: %{cc} -fmodule-file=std=std.pcm -fmodule-file=std.all=std.all.pcm -fsyntax-only -Xclang -verify both.cpp
 // 17.4: `import std.all; import gtl.macros;` is enough for gtl::import_c_macros.
@@ -73,7 +75,21 @@ int main() {
   th.join();
   std::println("{}", std::numeric_limits<double>::round_style == std::round_to_nearest);
   // CHECK: true
+  // _Exit is exported although it looks reserved.
+  std::cout.flush();
+  if (v.empty()) { ::_Exit(1); std::_Exit(1); }
 }
+
+//--- chrono.cpp
+// expected-no-diagnostics
+import std.all;
+using namespace std::chrono;          // the using-directive the standard puts in std::chrono gives the literals
+static_assert((5s).count() == 5);
+
+//--- underscore.cpp
+import std.all;
+void f() { _exit(0); }   // expected-error {{'_exit' must be declared before it is used}} a name of the global namespace that starts with _ is not exported
+// expected-note@*:* {{declaration here is not visible}}
 
 //--- both.cpp
 // expected-no-diagnostics
