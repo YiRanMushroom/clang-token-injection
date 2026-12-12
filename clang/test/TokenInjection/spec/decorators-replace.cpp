@@ -203,3 +203,14 @@ static_assert(lv<char>() == 8 && la<char>() == sizeof(long) + 2 && le<int>() == 
 consteval decorator_result boom(info) { throw exception(u8"boom ran", ^^int); }
 template <class T> int lb() { @boom int m = 1; return m; }   // expected-error {{boom ran}}
 int lbx = lb<int>();
+
+// Spec 11.1: the replaced class is gone; a member of it is not offered as a
+// correction for a name the new class does not have.
+namespace no_suggestion {
+consteval decorator_result rep(info) { return replace(^^{ struct Q1 { }; }); }
+@rep struct Q1 { int gone_member; };
+int Q1::*p = &Q1::gone_member;   // expected-error-re {{no member named 'gone_member' in 'no_suggestion::Q1'{{$}}}}
+}
+consteval decorator_result rep_global(info) { return replace(^^{ struct Q2 { }; }); }
+@rep_global struct Q2 { int gone_member; };
+int Q2::*p2 = &Q2::gone_member;  // expected-error-re {{no member named 'gone_member' in 'Q2'{{$}}}}
