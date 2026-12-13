@@ -1107,7 +1107,9 @@ void TokenInjectionParser::InjectedParseScope::enterTokens(
   unsigned N = Mat.size();
   auto Buf = std::make_unique<Token[]>(N + 2 + CutOff);
   std::copy(Mat.begin(), Mat.end(), Buf.get());
-  SourceLocation EndLoc = N ? Mat.back().getEndLoc() : Loc;
+  // At the end of the last token given (the one logged, which
+  // collectLayerTokens() knows), not of its materialization.
+  SourceLocation EndLoc = Toks.empty() ? Loc : Toks.back().getEndLoc();
   if (CutOff) {
     Buf[N] = Token::create(tok::code_completion, EndLoc);
     TIP.CutOffParse = this;
