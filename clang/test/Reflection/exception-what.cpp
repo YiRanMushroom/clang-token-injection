@@ -37,6 +37,9 @@ WHAT(size_of(^^::), "reflection not suitable for size_of");
 WHAT(offset_of(^^::), "reflection unsuitable for offset_of");
 WHAT(extract<int>(^^::), "reflection does not represent an annotation or a "
                          "valid argument to a splice-expression");
+constexpr const char *lit = "ab";
+// constant_of(r) is reflect_constant([: r :]).
+WHAT(constant_of(^^lit), "provided value cannot be represented by a reflection");
 WHAT(data_member_spec(^^int, {.name = "consteval"}), "name is a keyword");
 WHAT(data_member_spec(^^int, {.name = "x", .bit_width = -1}),
      "bit_width is negative");
