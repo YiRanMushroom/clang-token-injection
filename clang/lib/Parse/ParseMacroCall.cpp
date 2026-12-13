@@ -422,7 +422,41 @@ private:
   SmallVector<Expr *, 4> Operands;
   /// Whether the arguments have been parsed (an expression macro).
   bool ArgsParsed = false;
+  /// The expansion is kept for the next read of the call for types
+  /// (ReadExpansions), unless it queued tokens of its own (splice()).
+  bool KeepExpansion = false;
+
+  /// The expansion kept for this call, if it is read for types.
+  const ReadExpansion *keptExpansion() const;
+  std::pair<SourceLocation::UIntTy, SourceLocation::UIntTy> placeKey() const {
+    return {NameLoc.getRawEncoding(), CallRange.getEnd().getRawEncoding()};
+  }
 };
+
+/// Whether \p A and \p B are the same token of a call read again: location,
+/// kind and value.
+static bool sameCallToken(const Token &A, const Token &B) {
+  if (A.getLocation() != B.getLocation() || A.getKind() != B.getKind() ||
+      A.getLength() != B.getLength())
+    return false;
+  if (A.isAnnotation())
+    return A.getAnnotationValue() == B.getAnnotationValue();
+  if (A.isLiteral())
+    return A.getLiteralData() == B.getLiteralData();
+  return A.getIdentifierInfo() == B.getIdentifierInfo();
+}
+
+const TokenInjectionParser::ReadExpansion *
+TokenInjectionParser::MacroCallParser::keptExpansion() const {
+  auto It = TIP.ReadExpansions.find(placeKey());
+  if (It == TIP.ReadExpansions.end())
+    return nullptr;
+  for (const ReadExpansion &R : It->second)
+    if (R.Context == P.Actions.CurContext && R.Args.size() == Args.size() &&
+        llvm::equal(R.Args, Args, sameCallToken))
+      return &R;
+  return nullptr;
+}
 
 /// The receiver call that onExpressionStatement() (or a declaration site)
 /// has chosen: the first token of the statement and the '.' or '->' of the
@@ -715,9 +749,25 @@ TokenInjectionParser::MacroCallParser::evaluate(
   // is no expression is an invalid argument of type void, which only '...'
   // accepts. (The whole is tried first as an expression-list, so that a
   // comma in a template argument list stays inside its argument.)
+  // Spec 0.1: a call read again for types (a typed macro call in the
+  // arguments of another) has the expansion it had in the first such read.
+  // Only a call with plain arguments, whose implementation did not read the
+  // tokens after it (2.9).
+  bool Plain = !HasTemplateArgs && !Receiver && !Bracketless && !KeepCurrent &&
+               NameLoc.isValid() && CallRange.getEnd().isValid();
+  if (Plain && TIP.TypeReads) {
+    if (const ReadExpansion *R = keptExpansion()) {
+      SemaTokenInjection::MacroExpansion Exp;
+      Exp.Tokens = R->Tokens;
+      Exp.IsExpression = R->IsExpression;
+      return Exp;
+    }
+  }
   auto ParseArguments = [&](SmallVectorImpl<Expr *> &Out) {
     if (Args.empty())
       return true;
+    ++TIP.TypeReads;
+    llvm::scope_exit EndRead([&] { --TIP.TypeReads; });
     // Only the types matter: an unevaluated operand, analysed tentatively
     // (no diagnostics, no typo correction). The expressions are not reused
     // for the expansion, which is parsed where it is put.
@@ -794,6 +844,8 @@ TokenInjectionParser::MacroCallParser::evaluate(
           HasTemplateArgs ? &TemplateArgs : nullptr, Receiver, Args,
           Bracketless, CallRange, ParseArguments);
   auto [Skip, Input] = TIP.endInput(Exp.Block);
+  KeepExpansion = Plain && TIP.TypeReads && Exp.Tokens && !Exp.Dependent &&
+                  !Skip && !Input.Bound;
   // The current token is the first of the input after a call without
   // brackets: the splice leaves it out.
   if (Skip && KeepCurrent) {
@@ -882,6 +934,10 @@ void TokenInjectionParser::MacroCallParser::splice(
       }
     }
     size_t Queued = Expansion.size();
+    if (KeepExpansion && !Queued && !keptExpansion())
+      TIP.ReadExpansions[placeKey()].push_back(
+          {P.Actions.CurContext, SmallVector<Token, 8>(Args.begin(), Args.end()),
+           Seq, Exp.IsExpression});
     Expansion.append(Seq->tokens().begin(), Seq->tokens().end());
     SmallVector<ParsedRun, 4> Runs;
     findParsedRuns(Expansion, Queued, Pieces, Runs);

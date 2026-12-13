@@ -1153,6 +1153,24 @@ private:
   /// The annot_ti_parsed_operand token that the parsed expression beginning
   /// at a location stands for, by that location (beginsAt()).
   llvm::DenseMap<SourceLocation::UIntTy, SourceLocation> ParsedOperandStarts;
+  /// The expansion of a macro call made while arguments are read only to
+  /// find their types (3.4), kept for the next such read of the same call
+  /// (spec 0.1: a nested call is expanded once, not once per read). The
+  /// arguments of a call inserted into its expansion keep their locations, so
+  /// the same call is at the same locations in each read; the entry is for
+  /// those locations (the name and the end of the call), its context and its
+  /// argument tokens.
+  struct ReadExpansion {
+    const DeclContext *Context;
+    SmallVector<Token, 8> Args;
+    const TokenSequence *Tokens;
+    bool IsExpression;
+  };
+  llvm::DenseMap<std::pair<SourceLocation::UIntTy, SourceLocation::UIntTy>,
+                 SmallVector<ReadExpansion, 1>>
+      ReadExpansions;
+  /// How many reads of arguments for their types are going on.
+  unsigned TypeReads = 0;
   /// The statement macro call of the innermost expression statement being
   /// classified by onExpressionStatement(), if any.
   StatementCall *InnermostStatementCall = nullptr;
