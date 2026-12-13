@@ -20,6 +20,7 @@
 #include "clang/Lex/LiteralSupport.h"
 #include "clang/Parse/Parser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
+#include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/ParsedTemplate.h"
@@ -2045,6 +2046,16 @@ Sema::ConditionResult Parser::ParseCondition(StmtResult *InitStmt,
     }
   }
 
+  // Token injection (spec 7.5): a decorated declaration here. Replaced, the
+  // condition is parsed again from the replacing tokens.
+  std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
+  if (TokenInjection->atDecorator())
+    Decorated.emplace(*TokenInjection,
+                      TokenInjectionParser::DecoratorSite::Statement, attrs);
+  auto Again = [&] {
+    return ParseCondition(InitStmt, Loc, CK, MissingOK, FRI, AfterInitStmt);
+  };
+
   // Determine what kind of thing we have.
   switch (isCXXConditionDeclarationOrInitStatement(InitStmt, FRI)) {
   case ConditionOrInitStatement::Expression: {
@@ -2104,6 +2115,17 @@ Sema::ConditionResult Parser::ParseCondition(StmtResult *InitStmt,
       ParsedAttributes DeclSpecAttrs(AttrFactory);
       DG = ParseSimpleDeclaration(DeclaratorContext::SelectionInit, DeclEnd,
                                   attrs, DeclSpecAttrs, /*RequireSemi=*/true);
+      // The ';' is not part of a decorated declaration here: it follows the
+      // tokens of a replacement.
+      if (Decorated) {
+        Token Semi;
+        Semi.startToken();
+        Semi.setKind(tok::semi);
+        Semi.setLocation(DeclEnd);
+        Semi.setLength(1);
+        if (TokenInjection->endStatementDeclaration(Decorated, Semi))
+          return Again();
+      }
     }
     *InitStmt = Actions.ActOnDeclStmt(DG, DeclStart, DeclEnd);
     ExtensionGuard.reset();
@@ -2120,6 +2142,18 @@ Sema::ConditionResult Parser::ParseCondition(StmtResult *InitStmt,
     ParsedAttributes DeclSpecAttrs(AttrFactory);
     DeclGroupPtrTy DG = ParseSimpleDeclaration(
         DeclaratorContext::ForInit, DeclEnd, attrs, DeclSpecAttrs, false, FRI);
+    if (Decorated && FRI->ParsedForRangeDecl()) {
+      Token Colon;
+      Colon.startToken();
+      Colon.setKind(tok::colon);
+      Colon.setLocation(FRI->ColonLoc);
+      Colon.setLength(1);
+      if (TokenInjection->endStatementDeclaration(Decorated, Colon)) {
+        FRI->RangeParsed = true;
+        FRI->ColonLoc = SourceLocation();
+        return Again();
+      }
+    }
     FRI->LoopVar = Actions.ActOnDeclStmt(DG, DeclStart, Tok.getLocation());
     return Sema::ConditionResult();
   }
@@ -2167,6 +2201,18 @@ Sema::ConditionResult Parser::ParseCondition(StmtResult *InitStmt,
     return Sema::ConditionError();
   Decl *DeclOut = Dcl.get();
 
+  // Token injection (spec 7.5): the decorators of the variable run before its
+  // initializer; replaced, the condition is parsed again from the replacing
+  // tokens.
+  SourceLocation InitStart = Tok.getLocation();
+  TokenInjectionParser::InitAction InitAction =
+      Decorated ? TokenInjection->onInitializerStart(DeclOut)
+                : TokenInjectionParser::InitAction::None;
+  if (InitAction == TokenInjectionParser::InitAction::Skip) {
+    TokenInjection->endStatementDeclaration(Decorated);
+    return Again();
+  }
+
   // '=' assignment-expression
   // If a '==' or '+=' is found, suggest a fixit to '='.
   bool CopyInitialization = isTokenEqualOrEqualTypo();
@@ -2192,12 +2238,17 @@ Sema::ConditionResult Parser::ParseCondition(StmtResult *InitStmt,
     Diag(DeclOut->getLocation(), diag::err_expected_init_in_condition);
   }
 
+  if (InitAction == TokenInjectionParser::InitAction::Entered)
+    TokenInjection->onInitializerEnd(DeclOut, InitStart, /*Entered=*/true);
+
   if (!InitExpr.isInvalid())
     Actions.AddInitializerToDecl(DeclOut, InitExpr.get(), !CopyInitialization);
   else
     Actions.ActOnInitializerError(DeclOut);
 
   Actions.FinalizeDeclaration(DeclOut);
+  if (TokenInjection->endStatementDeclaration(Decorated))
+    return Again();
   return Actions.ActOnConditionVariable(DeclOut, Loc, CK);
 }
 

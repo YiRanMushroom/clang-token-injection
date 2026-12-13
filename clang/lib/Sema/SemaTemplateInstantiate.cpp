@@ -2281,7 +2281,13 @@ bool TemplateInstantiator::TransformInjectedTokens(
     SemaTokenInjection::InstantiationScope Scope(
         SemaRef.TokenInjection(), mapInjectionSite(S), Parsed);
     auto *DS = cast<DeclStmt>(S->getGenerator());
+    // Their decorators run below, not as they are instantiated
+    // (SemaDecorator::runOnStatementVariable).
+    auto &Block = SemaRef.TokenInjection().decorators().BlockDeclarations;
+    Block.insert(DS->decl_begin(), DS->decl_end());
     StmtResult G = TransformStmt(DS);
+    for (Decl *D : DS->decls())
+      Block.erase(D);
     if (!G.isUsable())
       return true;
     bool Replaced = false;

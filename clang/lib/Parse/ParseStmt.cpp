@@ -2234,6 +2234,14 @@ Parser::ParseForStatement(SourceLocation *TrailingElseLoc,
 
   SourceLocation EmptyInitStmtSemiLoc;
 
+  // Token injection (spec 7.5): a decorated declaration in the for-init or
+  // the range-for. Replaced, it is parsed again from the replacing tokens.
+  std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
+ForInit:
+  if (getLangOpts().CPlusPlus && TokenInjection->atDecorator())
+    Decorated.emplace(*TokenInjection,
+                      TokenInjectionParser::DecoratorSite::Statement, attrs);
+
   // Parse the first part of the for specifier.
   if (Tok.is(tok::semi)) {  // for (;
     ProhibitAttributes(attrs);
@@ -2294,6 +2302,21 @@ Parser::ParseForStatement(SourceLocation *TrailingElseLoc,
       DG = ParseSimpleDeclaration(
           DeclaratorContext::ForInit, DeclEnd, attrs, DeclSpecAttrs, false,
           MightBeForRangeStmt ? &ForRangeInfo : nullptr);
+      if (Decorated) {
+        std::optional<Token> Colon;
+        if (ForRangeInfo.ParsedForRangeDecl()) {
+          Colon.emplace();
+          Colon->startToken();
+          Colon->setKind(tok::colon);
+          Colon->setLocation(ForRangeInfo.ColonLoc);
+          Colon->setLength(1);
+        }
+        if (TokenInjection->endStatementDeclaration(Decorated, Colon)) {
+          ForRangeInfo.RangeParsed = Colon.has_value();
+          ForRangeInfo.ColonLoc = SourceLocation();
+          goto ForInit;
+        }
+      }
       FirstPart = Actions.ActOnDeclStmt(DG, DeclStart, Tok.getLocation());
       if (ForRangeInfo.ParsedForRangeDecl()) {
         DiagCompat(ForRangeInfo.ColonLoc, diag_compat::for_range);

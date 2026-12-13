@@ -6813,6 +6813,15 @@ void Sema::BuildVariableInstantiation(
     InstantiateVariableInitializer(NewVar, OldVar, TemplateArgs);
   }
 
+  // Token injection (spec 7.5, 12.4): a decorated variable of a for-init, an
+  // init-statement, a condition or a range-for runs its decorators here, as
+  // one of a block does in its block (after the initializer: FIX-10-5-LOCAL-
+  // INIT-AT-INSTANTIATION).
+  if (getLangOpts().Decorators && NewVar->isLocalVarDecl() &&
+      !NewVar->getDeclContext()->isDependentContext())
+    TokenInjection().decorators().runOnStatementVariable(OldVar, NewVar,
+                                                         TemplateArgs);
+
   // Diagnose unused local variables with dependent types, where the diagnostic
   // will have been deferred.
   if (!NewVar->isInvalidDecl() &&

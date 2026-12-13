@@ -161,6 +161,9 @@ public:
     /// declares no new declaration of it (a friend declaration naming a
     /// class declared earlier): it cannot be replaced (spec 11.3).
     const Decl *DeclaredBefore = nullptr;
+    /// A variable of a for-init, an init-statement, a condition or a
+    /// range-for being instantiated (spec 7.5, runOnStatementVariable).
+    bool InStatement = false;
   };
 
   /// Runs the decorators of the TIDecorators attribute of \p D, in the order
@@ -229,6 +232,16 @@ public:
   /// instantiation.
   void keepForInstantiation(const TIDecoratorsAttr *A, Decl *New,
                             const MultiLevelTemplateArgumentList &Args);
+  /// Spec 7.5, 12.4: the decorators of the local variable \p Pattern of a
+  /// templated function, run on \p Inst, instantiated from it with \p Args,
+  /// before its initializer, unless \p Pattern is declared by a statement of
+  /// a block (BlockDeclarations, runOnLocalDeclaration): a variable of a
+  /// for-init, an init-statement, a condition or a range-for.
+  void runOnStatementVariable(const VarDecl *Pattern, VarDecl *Inst,
+                              const MultiLevelTemplateArgumentList &Args);
+  /// The declarations of the block-scope declaration statement whose
+  /// instantiation runs their decorators (TransformInjectedTokens).
+  llvm::SmallPtrSet<const Decl *, 4> BlockDeclarations;
 
   /// Spec 12.4: the decorators of the friend function \p Pattern of a class
   /// template, which names one function, ran once on it: the annotations it

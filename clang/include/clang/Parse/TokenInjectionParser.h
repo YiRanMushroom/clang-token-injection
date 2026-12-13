@@ -427,6 +427,9 @@ public:
     Block,             ///< ParseStatementOrDeclarationAfterAttributes
     AfterTemplateHead, ///< ParseDeclarationAfterTemplate
     Enumerator,        ///< ParseEnumBody (spec 7.5)
+    /// A for-init, an init-statement, a condition or a range-for (spec 7.5):
+    /// the declaration ends at ';', ')' or ':', which is not part of it.
+    Statement,
   };
 
   /// Where a static block (spec 16d) is parsed.
@@ -533,6 +536,8 @@ public:
     /// declaration (spec 7.3): not part of it; a replacement is parsed
     /// inside them.
     SmallVector<Token, 3> Prefix;
+    /// Put after the tokens of a replacement (endStatementDeclaration).
+    SmallVector<Token, 1> Suffix;
     /// The first function declarator of the declaration has been seen
     /// (defersDefaultArguments), and its default arguments wait for the
     /// decorators.
@@ -549,6 +554,15 @@ public:
     /// returned for the entity (spec 13.2), applied before its decorators.
     SmallVector<SemaDecorator::Operation, 2> PreOps;
   };
+
+
+  /// Spec 7.5: ends the decorated declaration \p D of a statement place, if
+  /// any (DecoratorSite::Statement). Returns whether its entity was replaced:
+  /// the tokens of the replacement are then the next ones, to be parsed as
+  /// a declaration of that place, followed by \p After if given (the ':' of
+  /// a range-for whose range was parsed).
+  bool endStatementDeclaration(std::optional<DecoratedDeclaration> &D,
+                               std::optional<Token> After = std::nullopt);
 
   /// Hides the pending decorated declaration while a construct inside it
   /// that is not part of it is parsed (a compound statement, a namespace
@@ -1183,7 +1197,10 @@ private:
   /// Consumes the tokens of the declaration that begins at the current
   /// token into \p Out: up to its ';', or to the '}' that ends a function
   /// body, a namespace or a linkage specification, pairing brackets.
-  void collectDeclarationTokens(SmallVectorImpl<Token> &Out);
+  /// \p InStatement: of a statement place (DecoratorSite::Statement), up to
+  /// the ';', ')' or ':' that ends it there, without it.
+  void collectDeclarationTokens(SmallVectorImpl<Token> &Out,
+                                bool InStatement = false);
   /// The number of tokens from the current one that are `export` or
   /// `extern "string"` not followed by '{' (DecoratedDeclaration::Prefix).
   unsigned linkagePrefixLength();
@@ -1215,9 +1232,12 @@ private:
   /// declaration whose entity was replaced, parses the tokens of \p R in
   /// its place, as if written after it; their first declaration takes \p R
   /// (PendingReplacement).
-  /// \p Prefix (DecoratedDeclaration::Prefix) is put back before them.
+  /// \p Prefix (DecoratedDeclaration::Prefix) is put back before them, and
+  /// \p Suffix after the first declaration. \p InStatement: the declaration
+  /// of a statement place, which ends at ';', ')' or ':' (spec 7.5).
   void parseReplacement(std::unique_ptr<SemaDecorator::Replacement> R,
-                        ArrayRef<Token> Prefix = {});
+                        ArrayRef<Token> Prefix = {}, ArrayRef<Token> Suffix = {},
+                        bool InStatement = false);
   /// The replacement whose tokens are being parsed until their first
   /// declaration takes it.
   std::unique_ptr<SemaDecorator::Replacement> PendingReplacement;
