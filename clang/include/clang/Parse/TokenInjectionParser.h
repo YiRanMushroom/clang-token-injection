@@ -54,8 +54,8 @@ public:
                              AccessSpecifier &Access,
                              llvm::function_ref<void(ArrayRef<Stmt *>)>
                                  OnStatement) override;
-  size_t replacementDeclarationEnd(ArrayRef<Token> Toks,
-                                   size_t &Begin) override;
+  size_t replacementDeclarationEnd(ArrayRef<Token> Toks, size_t &Begin,
+                                   bool InStatement = false) override;
   void defineInBlock(const TokenSequence *Seq, SourceLocation Site) override;
   ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
                                              SourceRange Site,
@@ -932,6 +932,9 @@ private:
                       const InjectionContext &Ctx, InjectedResult &Result);
   void parseEnumerators(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                         const InjectionContext &Ctx, InjectedResult &Result);
+  void parseStatementVariable(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                              const InjectionContext &Ctx,
+                              InjectedResult &Result);
 
   /// Exports the namespaces from \p Target outward that an injected
   /// exported declaration made exported (M1).

@@ -46,9 +46,22 @@ template <class T> constexpr int b_cond() { if (@tg T e = 1) return annotations_
 template <class T> constexpr int b_range() { T a[2] = {1, 2}; for (@tg T e : a) return annotations_of(^^e).size(); return 0; }
 static_assert(b_for<int>() == 1 && b_if<int>() == 1 && b_cond<int>() == 1 && b_range<int>() == 1);
 
-// Not implemented yet: replace in a template (GAP-7-5-REPLACE-AT-INSTANTIATION), declarations after
-// the first (GAP-7-5-REPLACE-MORE-DECLS).
-template <class T> constexpr int b_replace() { if (@rl T e = 1) return e; return 0; } // expected-error {{'replace' in a decorator result is not implemented yet}}
-int x = b_replace<int>();
+// Replaced in a template, for each specialization: the tokens are a declaration of that place, with
+// the names visible there; the rest of the statement uses the replacement. A range-for variable
+// replaced without an initializer is initialized with the element.
+consteval decorator_result rk(info v) { return replace(^^{ long \(id(identifier_of(v))) = k + p }); }
+consteval decorator_result rref(info v) { return replace(^^{ const long &\(id(identifier_of(v))) }); }
+template <class T> constexpr int r_cond() { if (@rl T e = 1) return sizeof(e) + e; return 0; }
+template <class T> constexpr int r_if() { if (@rl T e = 1; true) return sizeof(e) + e; return 0; }
+template <class T> constexpr int r_for() { for (@rl T i = 1; ;) return sizeof(i) + i; }
+template <class T> constexpr int r_range() { T a[2] = {1, 2}; int s = 0; for (@rr T e : a) s += sizeof(e) + e; return s; }
+template <class T> constexpr int r_switch(int p) { int k = 10; switch (@rk T e = 1; e) { default: return sizeof(e) + e; } }
+template <class T> constexpr int r_ref() { long a[2] = {1, 2}; int s = 0; for (@rref auto &e : a) s += e; return s; }
+template <class T> constexpr int r_lambda() { return [](auto) { if (@rl T e = 1) return (int)sizeof(e) + (int)e; return 0; }(0); }
+template <class T> constexpr int r_while() { int n = 0; while (@rl T e = n) return sizeof(e) + e; return 0; }
+static_assert(r_cond<int>() == 15 && r_if<int>() == 15 && r_for<int>() == 15 && r_range<int>() == 19);
+static_assert(r_switch<int>(5) == 23 && r_ref<int>() == 3 && r_lambda<int>() == 15 && r_while<int>() == 15);
+
+// Not implemented yet: declarations after the first (GAP-7-5-REPLACE-MORE-DECLS).
 consteval decorator_result two(info v) { return replace(^^{ long \(id(identifier_of(v))) = 7; int extra = 3; }); }
 void more() { if (@two int e = 1) {} } // expected-error {{'replace' in a decorator result is not implemented yet}}

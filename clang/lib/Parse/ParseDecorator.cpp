@@ -874,8 +874,9 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
 }
 
 size_t TokenInjectionParser::replacementDeclarationEnd(ArrayRef<Token> Toks,
-                                                      size_t &Begin) {
-  return firstDeclarationEnd(Toks, Begin);
+                                                      size_t &Begin,
+                                                      bool InStatement) {
+  return firstDeclarationEnd(Toks, Begin, InStatement);
 }
 
 void TokenInjectionParser::parseReplacement(

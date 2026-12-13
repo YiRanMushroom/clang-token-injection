@@ -139,6 +139,12 @@ enum class InjectedPosition {
   /// 'replace' declares again (spec 7.5, 12.4). The enumerators are
   /// returned in InjectedResult::Decls.
   Enumerators,
+  /// The declaration of one local variable of a statement place (spec 7.5),
+  /// at the site in the function being instantiated: of a for-init, an
+  /// init-statement or a condition, or, with InjectionContext::ForRange, of
+  /// a range-for whose range is parsed. The variable is returned in
+  /// InjectedResult::Decls.
+  StatementVariable,
 };
 
 /// Where and how injected tokens are parsed: the site (its context, frames,
@@ -173,6 +179,8 @@ struct InjectionContext : InjectionSite {
   /// (of the class being parsed) and StatementSeq only; Decorators is always
   /// parsed in place.
   bool InPlace = false;
+  /// StatementVariable: the variable of a range-for.
+  bool ForRange = false;
   /// StatementSeq: if set, called with what each statement of the sequence
   /// produced (a consteval block: itself and what it injected) as soon as it
   /// is parsed, before the next one is, instead of collecting the statements
@@ -274,7 +282,8 @@ public:
   /// a replacement, after the access-specifiers before it (spec 11.1,
   /// 11.4); \p Begin receives where the declaration begins.
   virtual size_t replacementDeclarationEnd(ArrayRef<Token> Toks,
-                                           size_t &Begin) = 0;
+                                           size_t &Begin,
+                                           bool InStatement = false) = 0;
 
   /// T3-DEPMAC: parses the fixed tokens \p Seq of an InjectedTokensExpr,
   /// written at \p Site, as one expression where the template that contains

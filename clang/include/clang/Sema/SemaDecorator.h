@@ -162,8 +162,11 @@ public:
     /// class declared earlier): it cannot be replaced (spec 11.3).
     const Decl *DeclaredBefore = nullptr;
     /// A variable of a for-init, an init-statement, a condition or a
-    /// range-for being instantiated (spec 7.5, runOnStatementVariable).
-    bool InStatement = false;
+    /// range-for being instantiated from this pattern with StatementArgs
+    /// (spec 7.5, runOnStatementVariable): 'replace' parses its tokens as a
+    /// declaration of that place.
+    const VarDecl *StatementPattern = nullptr;
+    const MultiLevelTemplateArgumentList *StatementArgs = nullptr;
   };
 
   /// Runs the decorators of the TIDecorators attribute of \p D, in the order
@@ -240,6 +243,9 @@ public:
   /// an init-statement, a condition or a range-for.
   void runOnStatementVariable(const VarDecl *Pattern, VarDecl *Inst,
                               const MultiLevelTemplateArgumentList &Args);
+  /// What stands for the local variable \p Var after its decorators: \p Var
+  /// or its replacement.
+  Decl *localReplacementOf(Decl *Var) const;
   /// The declarations of the block-scope declaration statement whose
   /// instantiation runs their decorators (TransformInjectedTokens).
   llvm::SmallPtrSet<const Decl *, 4> BlockDeclarations;
