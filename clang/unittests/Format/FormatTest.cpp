@@ -27423,6 +27423,16 @@ TEST_F(FormatTest, GcppSyntax) {
   verifyFormat("native target module db:types; // an implementation partition "
                "in both versions");
   verifyFormat("export native module sql;");
+
+  // An annotation's = belongs to [[=, in every style: [[=a, =b]].
+  verifyFormat("struct [[=expose{}]] S {};", "struct [[= expose{}]] S {};");
+  verifyFormat("[[=a, =b(1)]] int x;", "[[ = a,  = b(1)]] int x;");
+  verifyFormat("[[nodiscard, =gtl::wire{}]] int f();");
+  verifyFormat("struct [[=expose{}]] S {};", getGoogleStyle());
+  FormatStyle Spaces = getLLVMStyle();
+  Spaces.SpaceBeforeAssignmentOperators = true;
+  Spaces.SpacesInSquareBrackets = true;
+  verifyFormat("[[=a, =b]] int y;", Spaces);
 }
 
 // A multi-line token literal is indented as a braced block; its tokens, the
