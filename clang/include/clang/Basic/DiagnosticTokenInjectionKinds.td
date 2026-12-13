@@ -363,7 +363,8 @@ def err_ti_expansion_depth : Error<
   "'-fexpansion-depth=' to increase the maximum)">;
 def err_ti_paren_block_dependent : Error<
   "'%0' is not a constant expression: %select{%2 is a template parameter|"
-  "its type depends on a template parameter}1">;
+  "its type depends on a template parameter|"
+  "%2 depends on a template parameter}1">;
 def err_ti_bracket_rule : Error<
   "this '%0' pairs with a '%1' %select{written in the source|introduced by a "
   "consteval block or a macro}2; a bracket introduced by a consteval block or a "

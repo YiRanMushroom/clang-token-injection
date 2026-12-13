@@ -607,6 +607,8 @@ public:
   bool Found = false;
   SourceRange Range;
   const NamedDecl *Param = nullptr;
+  /// The expression found (null for a type).
+  const Expr *Dependent = nullptr;
 
   bool TraverseStmt(Stmt *S) {
     auto *E = dyn_cast_or_null<Expr>(S);
@@ -627,6 +629,7 @@ public:
       }
     }
     Range = E->getSourceRange();
+    Dependent = E;
     return false;
   }
   bool VisitTypeLoc(TypeLoc TL) {
@@ -665,20 +668,38 @@ bool SemaTokenInjection::diagnoseDependentDefinitionBlock(const Expr *Call) {
   F.TraverseStmt(const_cast<Stmt *>(Lambda->getBody()));
   if (!F.Found)
     return false;
-  // The expression as written.
+  // The expression as written; in injected tokens, which have no source
+  // text (a token spliced in by \( ) has the location of the splice), the
+  // expression printed (spec 2.6: the message names the expression).
   Sema &S = SemaRef;
-  std::string Text = Lexer::getSourceText(
-                         CharSourceRange::getTokenRange(F.Range),
-                         S.getSourceManager(), S.getLangOpts())
-                         .str();
+  SourceManager &SM = S.getSourceManager();
+  std::string Text;
+  if (F.Range.getBegin().isFileID() && F.Range.getEnd().isFileID())
+    Text = Lexer::getSourceText(CharSourceRange::getTokenRange(F.Range), SM,
+                                S.getLangOpts())
+               .str();
+  if (Text.empty() && F.Dependent) {
+    llvm::raw_string_ostream OS(Text);
+    // An injected-class-name as it is written: History, not History<T>.
+    PrintingPolicy Policy = S.getPrintingPolicy();
+    Policy.PrintInjectedClassNameWithArguments = false;
+    F.Dependent->printPretty(OS, nullptr, Policy);
+  }
   for (char &C : Text)
     if (C == '\n' || C == '\r' || C == '\t')
       C = ' ';
-  if (Text.empty())
-    Text = "this";
+  // A reflection of an entity that depends (the injected-class-name of a
+  // class template): that entity; a name whose type depends keeps "its type".
+  const NamedDecl *Entity = nullptr;
+  if (const auto *R = dyn_cast_or_null<CXXReflectExpr>(F.Dependent))
+    if (const TypeSourceInfo *TSI = R->getTypeSourceInfo())
+      Entity = TSI->getType()->getAsTagDecl();
   if (F.Param && F.Param->getIdentifier())
     Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
         << Text << 0 << F.Param << F.Range;
+  else if (Entity && Entity->getIdentifier())
+    Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
+        << Text << 2 << Entity << F.Range;
   else
     Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
         << Text << 1 << 0 << F.Range;

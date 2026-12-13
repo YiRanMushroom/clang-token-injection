@@ -497,6 +497,14 @@ private:
   /// after a diagnostic.
   bool attachOnSubstitution(Decl *Entity, const Decl *Metafn,
                             SourceLocation Loc);
+  /// Spec 12.5, 12.1: the members add_members gave to a member class
+  /// template of a class template specialization (E<X>::MT, canonical), from
+  /// a decorator before its head, run when E<X> was instantiated; E<X>::MT
+  /// is only declared then, so they are added to each of its
+  /// specializations when that is instantiated (template code of the
+  /// template).
+  llvm::DenseMap<const ClassTemplateDecl *, SmallVector<Operation, 1>>
+      MemberTemplateMembers;
   /// The on_instantiation metafunctions of each class template (its
   /// pattern, canonical), in the order they were attached.
   llvm::DenseMap<const CXXRecordDecl *,

@@ -107,19 +107,11 @@ bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
     S.Diag(AtLoc, diag::err_ti_decorated_partial_specialization);
     return false;
   }
-  // Spec 12.5: the decorators of a member class or variable template of a
-  // templated class, also those written before its template-head, run on
-  // each of its specializations, not on the member template when the class
-  // is instantiated; an explicit specialization of the member template
-  // written before one is formed never runs them. A member function
-  // template is decorated on its declaration (12.1, 12.4): written before
-  // its template-head, they run on the member template when the class is
-  // instantiated.
-  if (PerSpecialization && !AfterTemplateHead && D->getDescribedTemplate() &&
-      !isa<FunctionTemplateDecl>(D->getDescribedTemplate()) &&
-      D->getDeclContext()->isRecord() &&
-      D->getDeclContext()->isDependentContext())
-    AfterTemplateHead = true;
+  // Spec 12.5 (12.1): a decorator before the head of a member template of a
+  // templated class works on the template, a declaration of the class: it
+  // runs once for each specialization of the class, on its member template,
+  // when that is instantiated; one after the head runs on each
+  // specialization of the member template.
   auto *A = TIDecoratorsAttr::CreateImplicit(
       S.Context, const_cast<Expr **>(Decorators.data()), Decorators.size(),
       PerSpecialization, AfterTemplateHead, SourceRange(AtLoc));
@@ -1501,15 +1493,32 @@ void SemaDecorator::runAtClassInstantiation(
   } else {
     runMemberDecorators(Members, Args, Ctx, /*SkipExplicit=*/false);
   }
+  // A specialization of a member template E<X>::MT (spec 12.5): the members
+  // the decorators before its head gave the member template; those
+  // decorators ran on it, not on its specializations.
+  auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(Inst);
+  if (CTS && !MemberTemplateMembers.empty()) {
+    auto It = MemberTemplateMembers.find(
+        CTS->getSpecializedTemplate()->getCanonicalDecl());
+    if (It != MemberTemplateMembers.end())
+      for (const Operation &Op : SmallVector<Operation, 1>(It->second)) {
+        if (!generatedDepthOk(Op.Tokens, Op.Site))
+          continue;
+        llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+        S.TokenInjection().injectIntoInstantiatedClass(Inst, Op.Tokens,
+                                                       SourceRange(Op.Site));
+      }
+  }
   // Then its own, written after the template-head (GCC
   // cp_decorated_class_open).
   if (const auto *A = Pattern->getAttr<TIDecoratorsAttr>();
-      A && A->getPerSpecialization())
+      A && A->getPerSpecialization() &&
+      (!CTS || A->getAfterTemplateHead()))
     runOnSpecialization(A, Inst, Args, Ctx);
   // Then the on_instantiation metafunctions of its template: the same thing
   // as decorators written after the template-head (spec 12.2), run after
   // those.
-  if (auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(Inst)) {
+  if (CTS) {
     ClassTemplateDecl *CT = CTS->getSpecializedTemplate();
     while (ClassTemplateDecl *From = CT->getInstantiatedFromMemberTemplate())
       CT = From;
@@ -2171,8 +2180,20 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
     // A class template decorated before its template-head: the members go
     // into its pattern, where they may name its parameters, so every
     // specialization has them (GCC exit-template-whole.C).
-    if (auto *CT = dyn_cast<ClassTemplateDecl>(D); CT && !RD)
+    auto *CT = dyn_cast<ClassTemplateDecl>(D);
+    if (CT && !RD)
       RD = CT->getTemplatedDecl();
+    else if (RD && !CT)
+      CT = RD->getDescribedClassTemplate();
+    // A member template of a specialization being instantiated (E<X>::MT,
+    // spec 12.5): only declared; its specializations get the members.
+    if (CT && !Op.MemberOf && Ctx.Instantiating && !RD->isBeingDefined() &&
+        !RD->isCompleteDefinition() &&
+        CT->getInstantiatedFromMemberTemplate()) {
+      if (!Op.Tokens->empty())
+        MemberTemplateMembers[CT->getCanonicalDecl()].push_back(Op);
+      return true;
+    }
     bool FromMember = Op.MemberOf;
     if (FromMember) {
       RD = Op.MemberOf;
