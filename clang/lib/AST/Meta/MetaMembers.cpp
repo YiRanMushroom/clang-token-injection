@@ -579,8 +579,11 @@ static bool evaluateMembersGather(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   bool HasDst = !(Dst.isLValue() && Dst.isNullPointer());
   uint64_t Capacity = Args[1].getInt().getZExtValue();
   uint64_t Query = Args[3].getInt().getZExtValue();
-  if (Query > static_cast<unsigned>(MemberQuery::Last))
-    return Ctx.failUnsupported();
+  if (Query > static_cast<unsigned>(MemberQuery::Last)) {
+    Ctx.fail(diag::note_meta_invalid_kind_argument)
+        << 4 << Ctx.getBuiltinName() << 2;
+    return false;
+  }
 
   SmallVector<ReflectionValue, 16> Out;
   if (!gatherMembers(Ctx, Args[2].getReflection(),

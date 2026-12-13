@@ -284,15 +284,24 @@ bool needsConcreteType(const TraitEntry &Entry) {
 bool evaluateTypeTrait(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                        APValue &Result) {
   uint64_t Kind = Args[0].getInt().getZExtValue();
-  // <meta> passes the kinds of its own table, with their arity.
-  assert(Kind < std::size(Traits) && "unknown type trait kind");
+  // <meta> passes the kinds of its own table, with their arity; a direct
+  // call of the builtin may pass anything.
+  if (Kind >= std::size(Traits)) {
+    Ctx.fail(diag::note_meta_invalid_kind_argument)
+        << 1 << Ctx.getBuiltinName() << 0;
+    return false;
+  }
   const TraitEntry &Entry = Traits[Kind];
 
   uint64_t Count = Args[2].getInt().getZExtValue();
   unsigned Arity =
       Entry.Own == OwnTrait::None ? getTypeTraitArity(Entry.Kind) : 1;
-  assert((Arity ? Count == Arity : Count != 0) &&
-         "a type trait with the wrong number of types");
+  if (Arity ? Count != Arity : Count == 0) {
+    Ctx.fail(diag::note_meta_invalid_type_count_argument)
+        << 3 << Ctx.getBuiltinName() << static_cast<unsigned>(Count)
+        << (Arity == 0) << (Arity ? Arity : 1);
+    return false;
+  }
 
   SmallVector<APValue, 4> Elements;
   if (!Ctx.readArray(1, Count, Elements))
@@ -331,7 +340,11 @@ bool evaluateTypeTrait(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 bool evaluateTypeTransform(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                            APValue &Result) {
   uint64_t Kind = Args[0].getInt().getZExtValue();
-  assert(Kind < std::size(Transforms) && "unknown type transform kind");
+  if (Kind >= std::size(Transforms)) {
+    Ctx.fail(diag::note_meta_invalid_kind_argument)
+        << 1 << Ctx.getBuiltinName() << 1;
+    return false;
+  }
   const TransformEntry &Entry = Transforms[Kind];
 
   QualType T;
