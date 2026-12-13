@@ -365,6 +365,9 @@ public:
   /// declaration that is not its definition, spec 9.3) is queued, to run
   /// where what waits for final entities runs.
   void definitionDone(Decl *Def);
+  /// The end of the translation unit: the define_outside of class
+  /// declarations that got no definition take effect (spec 9.2).
+  void defineOutsideAtEnd();
 
   /// \name What waits for another translation unit (FIX-HOOKS-SERIALIZE)
   /// on_substitution, on_instantiation and on_derived metafunctions and the
@@ -391,14 +394,17 @@ public:
     /// Metafn ran for the specialization Entity, or for the alias template
     /// specialization Type (canonical).
     SubstitutionRun,
+    /// Entity: a class declared, not defined (definitionKey); Op waits for
+    /// its definition (on_finalize, on_definition, define_outside; 9.2, 9.3).
+    AwaitingDefinition,
   };
   struct Saved {
     SavedKind Kind;
     const Decl *Entity = nullptr;
     const Decl *Metafn = nullptr;
     QualType Type;
-    /// Of MemberTemplateMembers and TemplateAddition: Kind, Tokens, Metafn
-    /// and Site.
+    /// Of MemberTemplateMembers, TemplateAddition and AwaitingDefinition:
+    /// Kind, Tokens, Metafn, Namespace and Site.
     Operation Op;
     SourceLocation Loc;
   };
@@ -407,6 +413,9 @@ public:
   void forEachSaved(llvm::function_ref<void(const Saved &)> F) const;
   /// Adds an entry read from an AST file.
   void addSaved(const Saved &E);
+  /// What identifies an operation waiting for a definition among those of
+  /// its entity.
+  static const void *awaitingId(const Operation &Op);
   ///@}
 
   /// \name on_substitution (spec 12.3)
@@ -544,6 +553,9 @@ private:
   llvm::DenseSet<std::pair<const Decl *, const Decl *>> ReadHooks;
   /// The template code read from AST files.
   llvm::SmallPtrSet<const TokenSequence *, 4> ReadTokens;
+  /// The operations waiting for a definition read from AST files: their
+  /// tokens, or their metafunction.
+  llvm::DenseSet<std::pair<const Decl *, const void *>> ReadAwaiting;
   /// The alias template specializations whose decorators ran, by canonical
   /// type: what each names when a decorator replaced it, else null.
   llvm::DenseMap<const void *, QualType> AliasSpecializations;
