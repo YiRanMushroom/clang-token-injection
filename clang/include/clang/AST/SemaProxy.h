@@ -83,6 +83,13 @@ public:
   /// What this evaluation is, if it may queue injections (InjectionSource).
   virtual InjectionSource getInjectionSource() const { return {}; }
 
+  /// Whether the compiler only tries this evaluation, to learn whether
+  /// something happens to be a constant (the constant-initialization check of
+  /// a variable that is not constexpr or constinit, a narrowing check): it
+  /// runs no native call, which is not a constant expression there
+  /// (recon/spec/behavior.md 4.3).
+  virtual bool isTried() const { return false; }
+
   /// The consteval block (C++26 [dcl.pre]) whose evaluation this is, or null
   /// if this is the evaluation of anything else. Metafunctions that produce
   /// injected declarations (define_aggregate) require one: a consteval block

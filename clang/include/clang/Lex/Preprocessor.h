@@ -1515,6 +1515,14 @@ public:
     OnToken = std::move(F);
   }
 
+  /// Takes the token watchers away, for tokens that are not tokens of the
+  /// translation unit; setTokenWatcher gives them back.
+  llvm::unique_function<void(const clang::Token &)> takeTokenWatcher() {
+    auto F = std::move(OnToken);
+    OnToken = nullptr;
+    return F;
+  }
+
   /// Like setTokenWatcher, but keeps the function registered before: both
   /// are called on each token, that one first (token reflections record
   /// the tokens while -fcoverage-mapping, for example, watches them too).
