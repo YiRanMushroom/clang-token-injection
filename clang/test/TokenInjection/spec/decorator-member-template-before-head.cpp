@@ -3,8 +3,8 @@
 // template. For a member function template of a class template that is the
 // member template of each specialization, E<X>::h, decorated with its
 // declaration when E<X> is instantiated; not again for a specialization of h.
-// A member class template keeps 12.5: its decorators run on each of its
-// specializations when that is formed.
+// Spec 12.5 (5226b77): the same for member class and variable templates; a
+// decorator after the head runs on each specialization of the member template.
 
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
@@ -66,6 +66,22 @@ template <class T> struct E {
 };
 E<char> e;                               // the decorator runs here
 
-// A member class template: on each of its specializations (12.5).
-template <class T> struct F { @boom template <class U> struct MT { }; };
-F<char> f;                                // OK: no specialization of MT formed yet
+// A member class template: the same, before the head; after it, on each of
+// its specializations.
+template <class T> struct F { @boom template <class U> struct MT { }; };   // expected-error {{the call of the decorator is not a constant expression}}
+F<char> f;                                // the decorator runs here
+template <class T> struct F2 { template <class U> @boom struct MT { }; };
+F2<char> f2;                              // OK: no specialization of MT formed yet
+
+// A member variable template: once, with the class instantiation, also when a
+// specialization is used later.
+template <class T> struct VT { @mark{} template <class U> static constexpr int v = 1; };
+static_assert(recs(^^VT<int>) == 1);
+constexpr int vu = VT<int>::v<long>;
+static_assert(vu == 1 && recs(^^VT<int>) == 1);
+
+// A member class template: the same; its specializations do not run it again.
+template <class T> struct CT { @mark{} template <class U> struct MT { }; };
+static_assert(recs(^^CT<int>) == 1);
+CT<int>::MT<long> ctm;
+static_assert(recs(^^CT<int>) == 1);

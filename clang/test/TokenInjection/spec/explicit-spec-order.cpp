@@ -43,23 +43,22 @@ template <> template <class U> struct F<long>::MT { };
 template <> template <> struct F<short>::MT<int> { };
 template <> template <class U> struct F<short>::MT { };
 
-// Members run their decorators when the class is instantiated (12.4), a member
-// function template too, on the member template, when they are written before
-// its template-head (12.1); a member class template runs them on each of its
-// specializations when that is formed, also those written before its
-// template-head (12.5).
+// Members run their decorators when the class is instantiated (12.4); so does a
+// member template, on the member template, for decorators written before its
+// template-head (12.5, 12.1); written after the head, they run on each of its
+// specializations when that is formed.
 consteval decorator_result boom(info) { throw 1; }
 template <class T> struct G {
-  @boom static int s;                         // expected-error {{the call of the decorator is not a constant expression}} expected-note@51 {{uncaught exception}} expected-note {{in call to}}
-  @boom template <class U> struct MT { };     // expected-error {{the call of the decorator is not a constant expression}} expected-note@51 {{uncaught exception}} expected-note {{in call to}}
-  @boom template <class U> static int ft(U) { return 0; }   // expected-error {{the call of the decorator is not a constant expression}} expected-note@51 {{uncaught exception}} expected-note {{in call to}}
+  @boom static int s;                         // expected-error {{the call of the decorator is not a constant expression}} expected-note@50 {{uncaught exception}} expected-note {{in call to}}
+  @boom template <class U> struct MT { };     // expected-error {{the call of the decorator is not a constant expression}} expected-note@50 {{uncaught exception}} expected-note {{in call to}}
+  @boom template <class U> static int ft(U) { return 0; }   // expected-error {{the call of the decorator is not a constant expression}} expected-note@50 {{uncaught exception}} expected-note {{in call to}}
 };
 G<char> g;                                    // expected-note {{in instantiation of template class}}
-template <class T> struct H { @boom template <class U> struct MT { }; };
+template <class T> struct H { template <class U> @boom struct MT { }; };
 H<char> h;                                    // OK: no specialization of MT formed yet
 template <> template <class U> struct H<char>::MT { };       // OK: boom never runs for H<char>::MT
 H<char>::MT<int> hm;
-G<char>::MT<int> gm;                          // expected-note {{in instantiation of template class}}
+G<char>::MT<int> gm;
 
 consteval decorator_result count(info r) {
   return add_members(^^{ static constexpr bool counted = true; });
