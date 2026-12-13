@@ -799,6 +799,30 @@ bool SemaDecorator::replaceVarSpecialization(VarTemplateSpecializationDecl *VS,
   return true;
 }
 
+/// Whether \p Var is the variable of the condition of a for in \p S.
+static bool isForCondition(const Stmt *S, const VarDecl *Var) {
+  if (!S)
+    return false;
+  if (const auto *F = dyn_cast<ForStmt>(S); F && F->getConditionVariable() == Var)
+    return true;
+  for (const Stmt *Child : S->children())
+    if (isForCondition(Child, Var))
+      return true;
+  return false;
+}
+
+/// The token that ends the declaration of the variable \p Var of a
+/// statement place (spec 7.5): ':' of a range-for, ')' of the condition of
+/// an if, a switch or a while, ';' otherwise.
+static tok::TokenKind statementPlaceEnd(const VarDecl *Var) {
+  if (Var->isCXXForRangeDecl())
+    return tok::colon;
+  if (!Var->isCXXCondDecl())
+    return tok::semi;
+  const Decl *Owner = Decl::castFromDeclContext(Var->getDeclContext());
+  return isForCondition(Owner->getBody(), Var) ? tok::semi : tok::r_paren;
+}
+
 bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
                                          const Operation &Op,
                                          ArrayRef<Operation> Ops,
@@ -870,9 +894,6 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
     size_t End = H->replacementDeclarationEnd(T, Begin, /*InStatement=*/true);
     if (End == Begin)
       return BadKind();
-    // Declarations after the first (GAP-7-5-REPLACE-MORE-DECLS).
-    if ((End < T.size() && T[End].is(tok::semi) ? End + 1 : End) < T.size())
-      return Gap();
     if (!generatedDepthOk(Op.Tokens, Op.Site))
       return false;
     InjectionContext IC(S.TokenInjection().makeSpecializationSite(
@@ -881,8 +902,8 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
     S.TokenInjection().addLocalFrame(IC, Ctx.StatementPattern, Var,
                                      /*WithVariable=*/false);
     IC.Loc = Op.Site;
-    IC.ForRange = Var->isCXXForRangeDecl();
-    SmallVector<Token, 16> Toks(T.begin() + Begin, T.begin() + End);
+    IC.StatementEnd = statementPlaceEnd(Ctx.StatementPattern);
+    SmallVector<Token, 16> Toks(T.begin() + Begin, T.end());
     S.getPreprocessor().relocateInjectedTokens(
         Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
     S.OpenEntity().discardEntity(Entity, /*Replaced=*/true, Op.Site);

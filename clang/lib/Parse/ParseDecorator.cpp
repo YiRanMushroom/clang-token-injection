@@ -896,29 +896,27 @@ void TokenInjectionParser::parseReplacement(
     SD.checkReplacement(*R, nullptr);
     return;
   }
-  // In a statement place the first declaration ends before its ';' (spec
-  // 7.5).
-  size_t RestBegin =
-      InStatement && End < All.size() && All[End].is(tok::semi) ? End + 1 : End;
-  // Declarations after the first, in the scope of the for, if or switch
-  // (GAP-7-5-REPLACE-MORE-DECLS).
-  if (InStatement && RestBegin < All.size()) {
-    P.Diag(R->Site, diag::err_ti_decorator_action_unsupported) << "replace";
-    RestBegin = All.size();
-  }
-  if (RestBegin < All.size()) {
+  // In a statement place they are one declaration of that place, with no
+  // terminating ';' (spec 7.5): what follows it is a syntax error there.
+  if (!InStatement && End < All.size()) {
     SemaDecorator::Operation Rest;
     Rest.Kind = SemaDecorator::DefineOutsideKind;
-    Rest.Tokens =
-        TokenSequence::create(P.Actions.Context, All.drop_front(RestBegin));
+    Rest.Tokens = TokenSequence::create(P.Actions.Context, All.drop_front(End));
     Rest.Site = R->Site;
     R->Inherited.push_back(Rest);
   }
   // Inside the export or linkage specification it was written in (7.3).
-  SmallVector<Token, 32> Toks(All.begin(), All.begin() + End);
+  SmallVector<Token, 32> Toks(All.begin(),
+                              InStatement ? All.end() : All.begin() + End);
   Toks.insert(Toks.begin() + Begin, Prefix.begin(), Prefix.end());
   P.PP.relocateInjectedTokens(Toks, SourceRange(R->Site),
                               SrcMgr::ExpansionKind::Injection);
+  if (End + Prefix.size() < Toks.size()) {
+    diagnoseAfterStatementDeclaration(
+        Toks[End + Prefix.size()],
+        (Suffix.empty() ? P.Tok : Suffix.front()).getKind());
+    Toks.resize(End + Prefix.size());
+  }
   prepareInjectedTokens(Toks);
   PendingReplacementPrefix.clear();
   for (unsigned I = 0; I != Prefix.size(); ++I)
@@ -931,6 +929,14 @@ void TokenInjectionParser::parseReplacement(
   Toks.append(Suffix.begin(), Suffix.end());
   Toks.push_back(P.Tok);
   spliceTokens(Mark, Toks);
+}
+
+void TokenInjectionParser::diagnoseAfterStatementDeclaration(
+    const Token &T, tok::TokenKind End) {
+  if (End == tok::semi && T.is(tok::semi))
+    P.Diag(T, diag::err_extraneous_token_before_semi) << ";";
+  else
+    P.Diag(T, diag::err_expected) << End;
 }
 
 bool TokenInjectionParser::endStatementDeclaration(

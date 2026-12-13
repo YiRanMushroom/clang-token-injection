@@ -1641,12 +1641,24 @@ void TokenInjectionParser::parseStatementVariable(InjectedParseScope &IPS,
                                                   const InjectionContext &Ctx,
                                                   InjectedResult &Result) {
   IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
+  // One declaration of that place, with no terminating ';': what follows it
+  // is a syntax error there.
+  SmallVector<Token, 16> All(Toks.begin(), Toks.end());
+  size_t Begin;
+  size_t DeclEnd =
+      replacementDeclarationEnd(All, Begin, /*InStatement=*/true);
+  if (DeclEnd < All.size()) {
+    diagnoseAfterStatementDeclaration(All[DeclEnd], Ctx.StatementEnd);
+    All.resize(DeclEnd);
+  }
+  // The declaration stands when only what followed it was wrong.
+  unsigned ErrorsBefore = IPS.getNumErrors();
   // The token that ends the declaration there: ':' of a range-for, whose
   // range is parsed (ForRangeInit::RangeParsed), ';' otherwise.
-  SmallVector<Token, 16> All(Toks.begin(), Toks.end());
+  bool ForRange = Ctx.StatementEnd == tok::colon;
   Token End;
   End.startToken();
-  End.setKind(Ctx.ForRange ? tok::colon : tok::semi);
+  End.setKind(ForRange ? tok::colon : tok::semi);
   End.setLocation(Toks.empty() ? Ctx.Loc : Toks.back().getEndLoc());
   End.setLength(0);
   All.push_back(End);
@@ -1654,13 +1666,14 @@ void TokenInjectionParser::parseStatementVariable(InjectedParseScope &IPS,
   Parser::ForRangeInit FRI;
   FRI.RangeParsed = true;
   ParsedAttributes Attrs(P.AttrFactory), DeclSpecAttrs(P.AttrFactory);
-  SourceLocation DeclEnd;
+  SourceLocation ParsedEnd;
   Parser::DeclGroupPtrTy DG = P.ParseSimpleDeclaration(
-      DeclaratorContext::ForInit, DeclEnd, Attrs, DeclSpecAttrs,
-      /*RequireSemi=*/false, Ctx.ForRange ? &FRI : nullptr);
-  if (!Ctx.ForRange)
+      DeclaratorContext::ForInit, ParsedEnd, Attrs, DeclSpecAttrs,
+      /*RequireSemi=*/false, ForRange ? &FRI : nullptr);
+  if (!ForRange)
     P.TryConsumeToken(tok::semi);
-  if (!IPS.finishUnit(diag::err_ti_unexpected_injected_token) || !DG) {
+  IPS.finishUnit(diag::err_ti_unexpected_injected_token);
+  if (!DG || IPS.getNumErrors() != ErrorsBefore) {
     IPS.setFailed();
     return;
   }

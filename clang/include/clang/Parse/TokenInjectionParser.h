@@ -563,6 +563,9 @@ public:
   /// a range-for whose range was parsed).
   bool endStatementDeclaration(std::optional<DecoratedDeclaration> &D,
                                std::optional<Token> After = std::nullopt);
+  /// Spec 7.5: \p T follows, in replacing tokens, the declaration of a
+  /// statement place that \p End ends: the syntax error there.
+  void diagnoseAfterStatementDeclaration(const Token &T, tok::TokenKind End);
 
   /// Hides the pending decorated declaration while a construct inside it
   /// that is not part of it is parsed (a compound statement, a namespace
