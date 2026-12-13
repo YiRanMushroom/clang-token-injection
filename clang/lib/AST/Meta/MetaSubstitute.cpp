@@ -565,6 +565,17 @@ static bool extract(MetaContext &Ctx, QualType T, ReflectionValue R,
     if (!C.hasSameType(T.getUnqualifiedType(), U.getUnqualifiedType()))
       return Mismatch(1, U, /*AsRef=*/false);
     return readObjectValue(Ctx, LV, Result);
+  } else if (const auto *VD = dyn_cast_if_present<VarDecl>(D);
+             VD && !VD->getType().getNonReferenceType()->isRecordType() &&
+             !VD->getType().getNonReferenceType()->isArrayType()) {
+    // A variable usable in constant expressions: its value, which need not
+    // be one reflect_constant can represent (a pointer into a string
+    // literal); P2996 [meta.reflection.extract].
+    ensureInstantiated(Ctx, VD);
+    if (!readValue(Ctx, makeVarRef(C, Loc, VD), V))
+      return false;
+    U = VD->getType().getNonReferenceType();
+    What = 1;
   } else if (R.isObject() || isa_and_present<VarDecl>(D)) {
     // extract-value<T>(constant_of(r)) ([meta.reflection.extract]): the value
     // must be one reflect_constant can represent (a structural type; an array
