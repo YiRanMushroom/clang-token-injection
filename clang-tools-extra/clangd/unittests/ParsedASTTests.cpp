@@ -124,6 +124,23 @@ TEST(ParsedASTTest, TopLevelDecls) {
                    AllOf(declNamed("X"), declKind("VarTemplate"))}));
 }
 
+// TOOL-CLANGD: after an import whose module file cannot be read (a fatal
+// module loader failure), a module declaration puts its tokens back; its
+// keyword was produced twice, which the token collector could not map (a
+// crash).
+TEST(ParsedASTTest, ModuleDeclarationAfterFailedImport) {
+  TestTU TU = TestTU::withCode(R"cpp(// error-ok
+module;
+import a;
+export module m;
+int x;
+)cpp");
+  TU.ExtraArgs = {"-std=c++20", "-fmodule-file=a=" + testPath("missing.pcm")};
+  auto AST = TU.build();
+  auto Spelled = AST.getTokens().spelledTokens(AST.getSourceManager().getMainFileID());
+  EXPECT_FALSE(Spelled.empty());
+}
+
 TEST(ParsedASTTest, DoesNotGetIncludedTopDecls) {
   TestTU TU;
   TU.HeaderCode = R"cpp(

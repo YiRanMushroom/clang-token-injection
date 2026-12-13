@@ -62,9 +62,11 @@ static void skipBadDecorator(Parser &P, Token &Tok) {
       P.SkipUntil(Close);
       continue;
     }
-    if (const IdentifierInfo *II = Tok.getIdentifierInfo())
-      if (II->isKeyword(P.getLangOpts()))
-        return;
+    // An annotation (a name the failed parse already looked up) is skipped.
+    if (!Tok.isAnnotation())
+      if (const IdentifierInfo *II = Tok.getIdentifierInfo())
+        if (II->isKeyword(P.getLangOpts()))
+          return;
     P.ConsumeAnyToken();
   }
 }
