@@ -427,8 +427,8 @@ def err_ti_macro_expr_bad_arguments : Error<
   "the arguments of expression macro %0 are not expressions">;
 def err_ti_macro_expr_dependent : Error<
   "the call of %select{expression|raw-token}1 macro %0 cannot be expanded "
-  "here: choosing the macro needs a type that depends on a template "
-  "parameter">;
+  "here: %select{choosing the macro needs a type that depends on a template "
+  "parameter|its template arguments depend on a template parameter}2">;
 def err_ti_macro_name_dependent : Error<
   "the name of macro %0 depends on a template parameter: a macro is found "
   "where the template is defined">;

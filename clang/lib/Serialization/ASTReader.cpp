@@ -9637,6 +9637,7 @@ void ASTReader::UpdateSema() {
         if (R.readBool())
           E.Op.Tokens = R.readTokenSequenceRef();
         E.Op.Metafn = R.readDecl();
+        E.Op.Namespace = cast_or_null<DeclContext>(R.readDecl());
         E.Op.Site = R.readSourceLocation();
         E.Loc = R.readSourceLocation();
         SemaObj->TokenInjection().decorators().addSaved(E);

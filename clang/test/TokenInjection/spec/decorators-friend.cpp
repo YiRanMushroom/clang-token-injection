@@ -24,6 +24,8 @@ struct HF {
   @tag friend Y;                                                       // expected-error {{declares nothing}}
 };
 static_assert(twice(HF{2}) == 4);
+// X is declared, not defined: define_outside waits for its definition (spec 9.2).
+class X { };
 int sx = saw_x;
 
 // In a class template a decorated friend is a decorated member (chapter 12):

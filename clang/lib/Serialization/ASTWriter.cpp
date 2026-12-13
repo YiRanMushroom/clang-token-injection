@@ -6368,6 +6368,7 @@ void ASTWriter::writeDecoratorHooks(Sema &SemaRef, RecordDataImpl &Out) {
         if (E.Op.Tokens)
           Rec.writeTokenSequenceRef(E.Op.Tokens);
         Rec.AddDeclRef(E.Op.Metafn);
+        Rec.AddDeclRef(E.Op.Namespace ? cast<Decl>(E.Op.Namespace) : nullptr);
         Rec.AddSourceLocation(E.Op.Site);
         Rec.AddSourceLocation(E.Loc);
       });
