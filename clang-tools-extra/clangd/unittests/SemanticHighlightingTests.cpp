@@ -1179,6 +1179,34 @@ TEST(SemanticHighlighting, NoCrash) {
   }
 }
 
+// TOOL-CLANGD: P2996: the name after '^^' is highlighted; the '^^' and the
+// '[:' of a splice, where the AST puts the reflected or spliced entity, are
+// not. (Not with Annotations: '^' marks a point there.)
+TEST(SemanticHighlighting, Reflection) {
+  llvm::StringRef Code = R"cpp(
+    int target = 1;
+    constexpr decltype(^^int) r = ^^target;
+    int u = [: r :];
+  )cpp";
+  TestTU TU = TestTU::withCode(Code);
+  TU.ExtraArgs = {"-std=c++26", "-freflection"};
+  auto AST = TU.build();
+  auto Tokens =
+      getSemanticHighlightings(AST, /*IncludeInactiveRegionTokens=*/false);
+  auto KindAt = [&](llvm::StringRef S, size_t From) -> std::optional<HighlightingKind> {
+    Position P = offsetToPosition(Code, Code.find(S, From));
+    for (const HighlightingToken &T : Tokens)
+      if (T.R.start == P)
+        return T.Kind;
+    return std::nullopt;
+  };
+  size_t R = Code.find("r =");
+  EXPECT_EQ(KindAt("target", R), HighlightingKind::Variable);
+  EXPECT_EQ(KindAt("^^", R), std::nullopt);
+  EXPECT_EQ(KindAt("[:", 0), std::nullopt);
+  EXPECT_EQ(KindAt("r :]", 0), HighlightingKind::Variable);
+}
+
 TEST(SemanticHighlighting, ScopeModifiers) {
   const char *TestCases[] = {
       R"cpp(

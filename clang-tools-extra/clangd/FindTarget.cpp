@@ -290,6 +290,11 @@ public:
       void VisitSizeOfPackExpr(const SizeOfPackExpr *SE) {
         Outer.add(SE->getPack(), Flags);
       }
+      // P2996 ^^x: the reflected entity (a type operand has its TypeLoc).
+      void VisitCXXReflectExpr(const CXXReflectExpr *RE) {
+        if (RE->getOperandKind() == CXXReflectExpr::OperandKind::Entity)
+          Outer.add(RE->getReflection().getDecl(), Flags);
+      }
       void VisitCXXConstructExpr(const CXXConstructExpr *CCE) {
         Outer.add(CCE->getConstructor(), Flags);
       }
@@ -761,6 +766,19 @@ llvm::SmallVector<ReferenceLoc> refInStmt(const Stmt *S,
       Refs.push_back(ReferenceLoc{
           E->getQualifierLoc(), E->getNameInfo().getLoc(), /*IsDecl=*/false,
           explicitReferenceTargets(DynTypedNode::create(*E), {}, Resolver)});
+    }
+
+    // P2996 ^^x: a reference to the reflected entity at its name, the last
+    // token of the operand (a type operand has its TypeLoc).
+    void VisitCXXReflectExpr(const CXXReflectExpr *E) {
+      if (E->getOperandKind() != CXXReflectExpr::OperandKind::Entity)
+        return;
+      if (const auto *D =
+              llvm::dyn_cast_or_null<NamedDecl>(E->getReflection().getDecl()))
+        Refs.push_back(ReferenceLoc{NestedNameSpecifierLoc(),
+                                    E->getOperandRange().getEnd(),
+                                    /*IsDecl=*/false,
+                                    {D}});
     }
 
     void VisitMemberExpr(const MemberExpr *E) {
