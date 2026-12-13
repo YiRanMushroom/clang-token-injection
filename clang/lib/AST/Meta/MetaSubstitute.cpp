@@ -153,17 +153,22 @@ static Expr *makeVarRef(ASTContext &C, SourceLocation Loc, const VarDecl *VD) {
 }
 
 /// The value of the subobject that the path of the lvalue \p LV designates
-/// in \p V, the value of its complete object of type \p T; null if the value
-/// does not have it.
-static const APValue *walkLValuePath(ASTContext &C, QualType T,
+/// in \p V, the value of its complete object of type \p T; null, reported,
+/// if it is a member of a union that is not active.
+static const APValue *walkLValuePath(MetaContext &Ctx, QualType T,
                                      const APValue *V, const APValue &LV) {
-  if (!LV.hasLValuePath())
-    return LV.getLValueOffset().isZero() ? V : nullptr;
+  ASTContext &C = Ctx.getASTContext();
+  // An object that can be reflected is within its complete object, which
+  // has no virtual base (it is usable in constant expressions).
+  if (!LV.hasLValuePath()) {
+    assert(LV.getLValueOffset().isZero() && "an object outside its array");
+    return V;
+  }
   for (APValue::LValuePathEntry E : LV.getLValuePath()) {
     if (const ArrayType *AT = C.getAsArrayType(T)) {
       uint64_t I = E.getAsArrayIndex();
-      if (!V->isArray() || I >= V->getArraySize())
-        return nullptr;
+      assert(V->isArray() && I < V->getArraySize() &&
+             "an element outside its array");
       V = I < V->getArrayInitializedElts() ? &V->getArrayInitializedElt(I)
                                            : &V->getArrayFiller();
       T = AT->getElementType();
@@ -171,28 +176,32 @@ static const APValue *walkLValuePath(ASTContext &C, QualType T,
     }
     const Decl *D = E.getAsBaseOrMember().getPointer();
     if (const auto *FD = dyn_cast<FieldDecl>(D)) {
-      if (V->isUnion() && V->getUnionField() == FD)
+      if (V->isUnion()) {
+        if (V->getUnionField() != FD) {
+          const FieldDecl *Active = V->getUnionField();
+          Ctx.fail(diag::note_constexpr_access_inactive_union_member)
+              << /*read of*/ 0 << FD << !Active << Active;
+          return nullptr;
+        }
         V = &V->getUnionValue();
-      else if (V->isStruct())
+      } else {
         V = &V->getStructField(FD->getFieldIndex());
-      else
-        return nullptr;
+      }
       T = FD->getType();
       continue;
     }
     // A non-virtual base class subobject.
     const auto *Base = cast<CXXRecordDecl>(D);
     const auto *RD = T->getAsCXXRecordDecl();
-    if (!RD || !V->isStruct() || E.getAsBaseOrMember().getInt())
-      return nullptr;
+    assert(RD && V->isStruct() && !E.getAsBaseOrMember().getInt() &&
+           "a base subobject of an object that is not a class");
     unsigned I = 0;
     for (const CXXBaseSpecifier &B : RD->bases()) {
       if (declaresSameEntity(B.getType()->getAsCXXRecordDecl(), Base))
         break;
       ++I;
     }
-    if (I == V->getStructNumBases())
-      return nullptr;
+    assert(I != V->getStructNumBases() && "a base that is not a direct base");
     V = &V->getStructBase(I);
     T = C.getCanonicalTagType(Base);
   }
@@ -224,13 +233,12 @@ static bool readValue(MetaContext &Ctx, Expr *GL, APValue &Result) {
 
 /// Reads the value of the object the lvalue \p LV designates from the value
 /// its complete object holds: a variable usable in constant expressions, a
-/// template parameter object or a lifetime-extended temporary. Nothing is
-/// evaluated.
+/// template parameter object, an unnamed global constant or a
+/// lifetime-extended temporary. Nothing is evaluated.
 static bool readObjectValue(MetaContext &Ctx, const APValue &LV,
                             APValue &Result) {
   ASTContext &C = Ctx.getASTContext();
-  if (!LV.isLValue())
-    return Ctx.failNotImplemented();
+  assert(LV.isLValue() && "an object is designated by an lvalue");
   const ValueDecl *Base = LV.getLValueBase().dyn_cast<const ValueDecl *>();
   const APValue *V = nullptr;
   QualType T;
@@ -245,6 +253,11 @@ static bool readObjectValue(MetaContext &Ctx, const APValue &LV,
                  dyn_cast_if_present<TemplateParamObjectDecl>(Base)) {
     V = &TPO->getValue();
     T = TPO->getType();
+  } else if (const auto *UGC =
+                 dyn_cast_if_present<UnnamedGlobalConstantDecl>(Base)) {
+    // The object of __builtin_source_location() (std::source_location).
+    V = &UGC->getValue();
+    T = UGC->getType();
   } else if (const auto *MTE = dyn_cast_if_present<MaterializeTemporaryExpr>(
                  LV.getLValueBase().dyn_cast<const Expr *>())) {
     // A temporary whose lifetime a variable extends ([expr.const]): its
@@ -257,10 +270,12 @@ static bool readObjectValue(MetaContext &Ctx, const APValue &LV,
     V = MTE->getOrCreateValue(/*MayCreate=*/false);
     T = MTE->getType();
   }
-  if (V)
-    V = walkLValuePath(C, T, V, LV);
+  // reflect_object gives no other complete objects (not a string literal or
+  // a typeid object: they cannot be template arguments).
+  assert(V && "an object whose complete object has no value");
+  V = walkLValuePath(Ctx, T, V, LV);
   if (!V)
-    return Ctx.failNotImplemented();
+    return false;
   Result = *V;
   return true;
 }
@@ -738,9 +753,11 @@ static bool substitute(MetaContext &Ctx, ReflectionValue Templ,
   TemplateDecl *TD = Templ.castAsTemplate().getAsTemplateDecl();
   if (!TD || TD->isInvalidDecl())
     return failExpectedReflection(Ctx, "a template", Templ);
-  if (!isa<ClassTemplateDecl, TypeAliasTemplateDecl, FunctionTemplateDecl,
-           VarTemplateDecl, ConceptDecl>(TD))
-    return Ctx.failNotImplemented();
+  // A template template parameter is replaced before anything is evaluated;
+  // the builtin templates are members of the global namespace (members_of).
+  assert((isa<ClassTemplateDecl, TypeAliasTemplateDecl, FunctionTemplateDecl,
+              VarTemplateDecl, ConceptDecl, BuiltinTemplateDecl>(TD)) &&
+         "a kind of template that cannot be substituted");
 
   SmallVector<TemplateArgument, 8> TArgs;
   TArgs.reserve(Args.size());
@@ -767,6 +784,11 @@ static bool substitute(MetaContext &Ctx, ReflectionValue Templ,
     Result = ReflectionValue::makeType(T);
   } else if (auto *TATD = dyn_cast<TypeAliasTemplateDecl>(TD)) {
     QualType T = MS->substitute(TATD, TArgs, Loc);
+    if (T.isNull())
+      return true;
+    Result = ReflectionValue::makeType(T);
+  } else if (auto *BTD = dyn_cast<BuiltinTemplateDecl>(TD)) {
+    QualType T = MS->substitute(BTD, TArgs, Loc);
     if (T.isNull())
       return true;
     Result = ReflectionValue::makeType(T);
