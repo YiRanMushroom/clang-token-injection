@@ -11,38 +11,39 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/SemaNative.h"
-#include "clang/Sema/SemaTokenInjection.h"
-#include "clang/AST/DeclLookups.h"
-#include "clang/Basic/TargetInfo.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/ConstevalProfiler.h"
 #include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclLookups.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/QualTypeNames.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/TargetInfo.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/NativeBuildCache.h"
 #include "clang/Sema/NativeHelper.h"
+#include "clang/Sema/NativeQuiet.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/ScopeExit.h"
-#include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/Support/ConvertUTF.h"
 #include "llvm/Support/DynamicLibrary.h"
-#include "llvm/Support/Process.h"
-#include "llvm/TargetParser/Host.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/IOSandbox.h"
 #include "llvm/Support/MD5.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/Process.h"
 #include "llvm/Support/TimeProfiler.h"
+#include "llvm/Support/VirtualFileSystem.h"
+#include "llvm/TargetParser/Host.h"
 #include <cstdlib>
 #include <map>
 #include <mutex>
@@ -886,6 +887,7 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
         std::string Err;
         llvm::sys::DynamicLibrary DL =
             llvm::sys::DynamicLibrary::getLibrary(Copies[I].c_str(), &Err);
+        quietNativeRuntimes();
         if (!DL.isValid()) {
           if (!Set.Holders) {
             unload(Set);
@@ -1071,18 +1073,6 @@ static const char NativeUnitPrelude[] =
     "#include <unordered_set>\n#include <utility>\n#include <vector>\n"
     "#include <meta>\n";
 
-/// In the unit linked into every library of generated code: on Windows, the
-/// debug C runtime reports a failed assertion, abort() and terminate() (also
-/// the one of an unwind out of a crash) on stderr, not in a dialog box that
-/// waits for a click: the compiler or the helper process would wait for it.
-static const char NativeUnitNoDialogs[] =
-    "#if defined(_WIN32) && defined(_DEBUG)\n#include <crtdbg.h>\n"
-    "static const int __tin_no_dialogs = [] {\n"
-    "  for (int __k : {_CRT_ASSERT, _CRT_ERROR}) {\n"
-    "    _CrtSetReportMode(__k, _CRTDBG_MODE_FILE);\n"
-    "    _CrtSetReportFile(__k, _CRTDBG_FILE_STDERR);\n  }\n"
-    "  return 0;\n}();\n#endif\n";
-
 /// After the imports of a generated unit: the crossing types every unit
 /// with these imports has (crossingTypes).
 static const char CrossingSnapshotLine[] =
@@ -1167,6 +1157,7 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
   }
   llvm::sys::DynamicLibrary DL =
       llvm::sys::DynamicLibrary::getLibrary(Lib.c_str(), &Err);
+  quietNativeRuntimes();
   if (!DL.isValid()) {
     S.Diag(Loc, diag::err_native_load) << Lib << Err;
     return {};
@@ -1500,8 +1491,7 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
       "  return ::std::meta::__native_catch(__e, __res, "
       "__builtin_ti_native_ref(4, (int *)nullptr, 2), "
       "::std::meta::__native_basic_types{}, "
-      "::std::meta::__native_types<>{});\n}\n" +
-      NativeUnitNoDialogs;
+      "::std::meta::__native_types<>{});\n}\n";
   std::vector<std::string> Thrown;
   // The reflections native code obtains during the call (4.4): the handles
   // of the arguments were made while they were sent.
