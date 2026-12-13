@@ -48,6 +48,27 @@ if config.has_plugins and config.llvm_plugin_ext:
     config.available_features.add("plugins")
     config.substitutions.append(("%pluginext", config.llvm_plugin_ext))
 
+# Tests of gcpp code (reflection, token injection: <meta> needs a C++ standard
+# library with the C++23/26 parts it uses) declare "REQUIRES: cxx-stdlib" and
+# put "%{cxx-stdlib}" in their compile flags, as clang/test does (lit.cfg.py
+# there): CLANG_TEST_GCC_TOOLCHAIN names a GCC installation whose libstdc++ to
+# use; otherwise the host's /usr when its libstdc++ has <print>.
+def _cxx_stdlib_root():
+    import glob
+
+    for root in (os.environ.get("CLANG_TEST_GCC_TOOLCHAIN", ""), "/usr"):
+        if root and glob.glob(os.path.join(root, "include", "c++", "*", "print")):
+            return root
+    return None
+
+
+_cxx_stdlib_dir = _cxx_stdlib_root()
+if _cxx_stdlib_dir is not None:
+    config.available_features.add("cxx-stdlib")
+config.substitutions.append(
+    ("%{cxx-stdlib}", "--gcc-toolchain=" + _cxx_stdlib_dir if _cxx_stdlib_dir else "")
+)
+
 # It is not realistically possible to account for all options that could
 # possibly be present in system and user configuration files, so disable
 # default configs for the test runs.

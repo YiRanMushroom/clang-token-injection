@@ -888,6 +888,7 @@ std::vector<LocatedSymbol> locateSymbolAt(ParsedAST &AST, Position Pos,
          CurLoc.takeError());
     return {};
   }
+  *CurLoc = decoratorNameLoc(*CurLoc, AST.getTokens());
 
   const syntax::Token *TouchedIdentifier = nullptr;
   auto TokensTouchingCursor =

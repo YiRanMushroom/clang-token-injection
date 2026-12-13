@@ -829,6 +829,13 @@ private:
       // type's range.
       if (auto AT = TL->getAs<AttributedTypeLoc>())
         S = AT.getModifiedLoc().getSourceRange();
+      // The type of a macro declaration (token injection) is not written:
+      // the rewrite gives it 'decltype(auto) (...)' at the macro's name,
+      // which belongs to the declaration.
+      if (!Stack.empty())
+        if (const auto *FD = Stack.top()->ASTNode.get<FunctionDecl>();
+            FD && FD->hasAttr<TIMacroAttr>())
+          return true;
     }
     // SourceRange often doesn't manage to accurately cover attributes.
     // Fortunately, attributes are rare. The decorators of a declaration
@@ -850,6 +857,10 @@ private:
     if (const auto *A = N.get<Attr>()) {
       if (Written(A))
         return false;
+      // The mark of a macro declaration (token injection): its range is the
+      // macro's name, which belongs to the declaration.
+      if (isa<TIMacroAttr>(A))
+        return true;
     }
     if (!SelChecker.mayHit(S)) {
       dlog("{2}skip: {0} {1}", printNodeToString(N, PrintPolicy),

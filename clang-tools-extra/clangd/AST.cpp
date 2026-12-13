@@ -770,6 +770,18 @@ bool isInTokenInjectionMacroCall(const SourceManager &SM, SourceLocation Loc) {
   return false;
 }
 
+SourceLocation decoratorNameLoc(SourceLocation Loc,
+                                const syntax::TokenBuffer &TB) {
+  const syntax::Token *At = TB.spelledTokenContaining(Loc);
+  if (!At || At->kind() != tok::at)
+    return Loc;
+  llvm::ArrayRef<syntax::Token> File =
+      TB.spelledTokens(TB.sourceManager().getFileID(At->location()));
+  if (At + 1 == File.end())
+    return Loc;
+  return (At + 1)->location();
+}
+
 std::vector<const Attr *> getAttributes(const DynTypedNode &N) {
   std::vector<const Attr *> Result;
   if (const auto *TL = N.get<TypeLoc>()) {

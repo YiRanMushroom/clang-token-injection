@@ -1047,9 +1047,28 @@ getSemanticHighlightings(ParsedAST &AST, bool IncludeInactiveRegionTokens) {
   // Highlight 'decltype' and 'auto' as their underlying types.
   CollectExtraHighlightings(Builder).TraverseAST(C);
   // Highlight all decls and references coming from the AST.
+  // Reflection and token injection: the references the compiler puts at a
+  // '^^' (a token sequence literal calls a function there), a '[:' (the
+  // spliced entity) or a '\' (an interpolation) are not names.
+  auto AtPunctuator = [&](SourceLocation Loc) {
+    const SourceManager &SM = AST.getSourceManager();
+    SourceLocation Spelling = SM.getSpellingLoc(Loc);
+    // The token buffer has the spelled tokens of the main file only.
+    if (!SM.isWrittenInMainFile(Spelling))
+      return false;
+    const syntax::Token *T = AST.getTokens().spelledTokenContaining(Spelling);
+    if (!T)
+      return false;
+    if (T->kind() == tok::unknown)
+      return T->text(SM) == "\\";
+    return T->kind() == tok::caretcaret || T->kind() == tok::l_splice ||
+           T->kind() == tok::r_splice;
+  };
   findExplicitReferences(
       C,
       [&](ReferenceLoc R) {
+        if (AtPunctuator(R.NameLoc))
+          return;
         for (const NamedDecl *Decl : R.Targets) {
           if (!canHighlightName(Decl->getDeclName()))
             continue;
