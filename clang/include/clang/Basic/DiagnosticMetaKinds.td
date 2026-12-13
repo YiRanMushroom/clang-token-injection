@@ -39,6 +39,12 @@ def note_meta_unsupported_result : Note<
 def note_meta_not_implemented : Note<"%0 is not implemented yet">;
 def note_meta_invalid_array_argument : Note<
   "argument %0 of %1 does not point into an array of at least %2 elements">;
+def note_meta_invalid_kind_argument : Note<
+  "argument %0 of %1 is not a kind of "
+  "%select{type trait|type transformation|member query}2">;
+def note_meta_invalid_type_count_argument : Note<
+  "argument %0 of %1 is %2, but the trait takes %select{|at least }3%4 "
+  "%plural{1:type|:types}4">;
 def err_meta_builtin_requires_pointer_argument : Error<
   "argument %0 of %1 must be a pointer, not %2">;
 
