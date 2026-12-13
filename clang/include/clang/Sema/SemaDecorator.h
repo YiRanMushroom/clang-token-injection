@@ -223,6 +223,12 @@ public:
   /// nothing.
   Decl *runOnLocalDeclaration(const Decl *Pattern, Decl *Inst,
                               const MultiLevelTemplateArgumentList &Args);
+  /// Spec 12.4: \p New, instantiated from a declaration with the decorators
+  /// \p A into a context that is still a template (a generic lambda in a
+  /// template), gets them, substituted with \p Args, to run at its own
+  /// instantiation.
+  void keepForInstantiation(const TIDecoratorsAttr *A, Decl *New,
+                            const MultiLevelTemplateArgumentList &Args);
 
   /// Spec 12.4: the decorators of the friend function \p Pattern of a class
   /// template, which names one function, ran once on it: the annotations it
