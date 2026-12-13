@@ -1158,11 +1158,12 @@ private:
   /// (spec 0.1: a nested call is expanded once, not once per read). The
   /// arguments of a call inserted into its expansion keep their locations, so
   /// the same call is at the same locations in each read; the entry is for
-  /// those locations (the name and the end of the call), its context and its
-  /// argument tokens.
+  /// those locations (the name and the end of the call), its context, its
+  /// argument tokens and its receiver's.
   struct ReadExpansion {
     const DeclContext *Context;
     SmallVector<Token, 8> Args;
+    SmallVector<Token, 4> Receiver;
     const TokenSequence *Tokens;
     bool IsExpression;
   };

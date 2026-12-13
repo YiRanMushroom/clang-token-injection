@@ -44,3 +44,13 @@ constexpr double x = 1.5;
 // lambda!'s argument show!(x) is a double (x is the variable); in the lambda
 // it reads x as the parameter: an int, so which! chooses one.
 static_assert(which!(lambda!(show!(x))) == 1);
+
+// Calls with template arguments, nested.
+template <class T> consteval seq tid_impl(seq, seq a) { return ^^{ (\(a)) }; }
+template <class T> consteval tid!(T) = tid_impl<T>;
+static_assert(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(1)))))))))))))))))))))))))))))) == 1);
+
+// Receiver calls whose typed argument holds the next one.
+consteval seq m_impl(seq r, seq a) { return ^^{ ((\(r)).v + (\(a))) }; }
+consteval m!(this const W&, int) = m_impl;
+static_assert(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(0)))))))))))))))))))))))))))))) == 30);

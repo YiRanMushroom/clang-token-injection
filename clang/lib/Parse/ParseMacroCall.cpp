@@ -453,7 +453,9 @@ TokenInjectionParser::MacroCallParser::keptExpansion() const {
     return nullptr;
   for (const ReadExpansion &R : It->second)
     if (R.Context == P.Actions.CurContext && R.Args.size() == Args.size() &&
-        llvm::equal(R.Args, Args, sameCallToken))
+        llvm::equal(R.Args, Args, sameCallToken) &&
+        R.Receiver.size() == ReceiverTokens.size() &&
+        llvm::equal(R.Receiver, ReceiverTokens, sameCallToken))
       return &R;
   return nullptr;
 }
@@ -751,10 +753,10 @@ TokenInjectionParser::MacroCallParser::evaluate(
   // comma in a template argument list stays inside its argument.)
   // Spec 0.1: a call read again for types (a typed macro call in the
   // arguments of another) has the expansion it had in the first such read.
-  // Only a call with plain arguments, whose implementation did not read the
-  // tokens after it (2.9).
-  bool Plain = !HasTemplateArgs && !Receiver && !Bracketless && !KeepCurrent &&
-               NameLoc.isValid() && CallRange.getEnd().isValid();
+  // Only a call with brackets, whose implementation did not read the tokens
+  // after it (2.9).
+  bool Plain = !Bracketless && !KeepCurrent && NameLoc.isValid() &&
+               CallRange.getEnd().isValid();
   if (Plain && TIP.TypeReads) {
     if (const ReadExpansion *R = keptExpansion()) {
       SemaTokenInjection::MacroExpansion Exp;
@@ -937,6 +939,7 @@ void TokenInjectionParser::MacroCallParser::splice(
     if (KeepExpansion && !Queued && !keptExpansion())
       TIP.ReadExpansions[placeKey()].push_back(
           {P.Actions.CurContext, SmallVector<Token, 8>(Args.begin(), Args.end()),
+           SmallVector<Token, 4>(ReceiverTokens.begin(), ReceiverTokens.end()),
            Seq, Exp.IsExpression});
     Expansion.append(Seq->tokens().begin(), Seq->tokens().end());
     SmallVector<ParsedRun, 4> Runs;
