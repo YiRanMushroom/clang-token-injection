@@ -1,0 +1,46 @@
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fsyntax-only -Xclang -verify %s
+
+// Spec 0.1: a macro call nested in the arguments of a typed macro (3.4) is
+// expanded once, not once per read of the arguments, so nesting costs linear
+// time (PERF-MACRO-NESTED-REEXPAND). Each case below takes 2^30 expansions
+// when every read expands the nested calls again.
+
+// expected-no-diagnostics
+#include <meta>
+using seq = std::meta::token_sequence;
+
+struct W { int v; };
+consteval seq add_w(seq l, seq r) { return ^^{ W{ (\(l)).v + (\(r)).v } }; }
+consteval operator+(W, W) = add_w;
+consteval seq idf(seq, seq a) { return ^^{ (\(a)) }; }
+consteval id!(W) = idf;
+consteval id!(int) = idf;
+constexpr W w{1};
+
+// Typed calls nested in typed calls.
+static_assert(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(1)))))))))))))))))))))))))))))) == 1);
+
+// Operator calls (3.6) whose left operand is a typed call.
+static_assert(((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!(w) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)) + w)).v == 31);
+
+// An operator call whose right operand is a nest of typed calls.
+static_assert(((w + id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(w)))))))))))))))))))))))))))))))).v == 2);
+
+// A nested call read again where its arguments mean something else: the
+// expansion of the first read is not reused there.
+consteval seq one(seq, seq) { return ^^{ 1 }; }
+consteval seq two(seq, seq) { return ^^{ 2 }; }
+consteval which!(int) = one;
+consteval which!(double) = two;
+consteval seq as_int(seq, seq a) { return ^^{ int(\(a)) }; }
+consteval seq as_double(seq, seq a) { return ^^{ double(\(a)) }; }
+consteval show!(int) = as_int;
+consteval show!(double) = as_double;
+consteval seq in_lambda(seq, seq a) { return ^^{ [](int x) { return \(a); }(0) }; }
+consteval lambda!(double) = in_lambda;
+constexpr double x = 1.5;
+// lambda!'s argument show!(x) is a double (x is the variable); in the lambda
+// it reads x as the parameter: an int, so which! chooses one.
+static_assert(which!(lambda!(show!(x))) == 1);
