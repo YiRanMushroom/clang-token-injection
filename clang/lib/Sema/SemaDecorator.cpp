@@ -855,6 +855,10 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
   // A block-scope declaration of a function template specialization: the
   // tokens are parsed in its place in the instantiated body, with the names
   // visible there (InjectedTokensForm::Declaration).
+  // Spec 7.5: the tokens of a replacement would be parsed as a declaration of
+  // that place (GAP-7-5-REPLACE-AT-INSTANTIATION).
+  if (Ctx.InStatement)
+    return Gap();
   if (Ctx.Instantiating && isa<VarDecl, TypedefNameDecl, EnumDecl>(Entity) &&
       Entity->getDeclContext()->isFunctionOrMethod()) {
     sema::TokenInjectionHandler *H =
@@ -1642,6 +1646,21 @@ void SemaDecorator::keepForInstantiation(
   New->addAttr(TIDecoratorsAttr::CreateImplicit(
       S.Context, Decorators.data(), Decorators.size(),
       A->getPerSpecialization(), A->getAfterTemplateHead(), A->getRange()));
+}
+
+void SemaDecorator::runOnStatementVariable(
+    const VarDecl *Pattern, VarDecl *Inst,
+    const MultiLevelTemplateArgumentList &Args) {
+  const auto *A = Pattern->getAttr<TIDecoratorsAttr>();
+  if (!A || !A->getPerSpecialization() || Inst->isInvalidDecl() ||
+      BlockDeclarations.contains(Pattern))
+    return;
+  RunContext Ctx;
+  Ctx.Instantiating = true;
+  Ctx.Specialization = true;
+  Ctx.InStatement = true;
+  runOnSpecialization(A, Inst, Args, Ctx);
+  flushFinal();
 }
 
 Decl *SemaDecorator::runOnLocalDeclaration(

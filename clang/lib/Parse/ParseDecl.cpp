@@ -2428,10 +2428,11 @@ Parser::DeclGroupPtrTy Parser::ParseDeclGroup(ParsingDeclSpec &DS,
     bool IsForRangeLoopOrExpansionStmt = false;
     if (TryConsumeToken(tok::colon, FRI->ColonLoc)) {
       IsForRangeLoopOrExpansionStmt = true;
-      if (getLangOpts().OpenMP && !FRI->ExpansionStmt)
+      if (getLangOpts().OpenMP && !FRI->ExpansionStmt && !FRI->RangeParsed)
         Actions.OpenMP().startOpenMPCXXRangeFor();
 
-      ParseForRangeInitializerAfterColon(*FRI, &DS);
+      if (!std::exchange(FRI->RangeParsed, false))
+        ParseForRangeInitializerAfterColon(*FRI, &DS);
     }
 
     Decl *ThisDecl = Actions.ActOnDeclarator(getCurScope(), D);
