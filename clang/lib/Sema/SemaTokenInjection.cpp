@@ -51,6 +51,26 @@ SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {
 
 SemaTokenInjection::~SemaTokenInjection() = default;
 
+Module *SemaTokenInjection::instantiationModule(const Decl *D) const {
+  for (; D; D = D->getDeclContext() ? Decl::castFromDeclContext(D->getDeclContext())
+                                    : nullptr) {
+    const Decl *Pattern = nullptr;
+    if (const auto *RD = dyn_cast<CXXRecordDecl>(D))
+      Pattern = RD->getTemplateInstantiationPattern();
+    else if (const auto *FD = dyn_cast<FunctionDecl>(D))
+      Pattern = FD->getTemplateInstantiationPattern();
+    else if (const auto *VD = dyn_cast<VarDecl>(D))
+      Pattern = VD->getTemplateInstantiationPattern();
+    if (!Pattern)
+      continue;
+    Module *M = Pattern->getOwningModuleForLinkage();
+    if (!M || M == SemaRef.getCurrentModule())
+      return nullptr;
+    return M;
+  }
+  return nullptr;
+}
+
 SemaDecorator &SemaTokenInjection::decorators() {
   if (!Decorators)
     Decorators = std::make_unique<SemaDecorator>(SemaRef);

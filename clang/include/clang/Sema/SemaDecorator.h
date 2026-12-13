@@ -808,8 +808,10 @@ private:
   llvm::DenseMap<const CXXRecordDecl *, SmallVector<Operation, 1>>
       TemplateAdditions;
   llvm::SmallPtrSet<const TokenSequence *, 4> TemplateAdditionTokens;
+  /// \p From: the entity the tokens come from (at an instantiation, they
+  /// are attached to the template's module, spec 0.3).
   void parseOutside(const TokenSequence *Seq, DeclContext *NS,
-                    SourceLocation Site);
+                    SourceLocation Site, const Decl *From = nullptr);
   /// Whether the declarations of \p Seq may be generated one level deeper
   /// than GenDepth (-fexpansion-depth=); if not, an error at the code that
   /// generates them (the first token of \p Seq, else \p Site).
