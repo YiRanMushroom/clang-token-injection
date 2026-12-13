@@ -76,6 +76,7 @@
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaRISCV.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/AST/TokenRecorder.h"
 #include "clang/Sema/Weak.h"
 #include "clang/Serialization/ASTBitCodes.h"
@@ -5945,6 +5946,14 @@ void ASTWriter::PrepareWritingSpecialDecls(Sema &SemaRef) {
         GetDeclRef(D);
   }
 
+  // What waits for an importer's specializations or derived classes (record
+  // DECORATOR_HOOKS): written once here so that what it refers to is
+  // written.
+  if (Context.getLangOpts().Decorators) {
+    RecordData Ignored;
+    writeDecoratorHooks(SemaRef, Ignored);
+  }
+
   if (GeneratingReducedBMI)
     return;
 
@@ -6275,6 +6284,14 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
   if (SemaRef.TokenInjection().mayHaveOperatorMacros())
     Stream.EmitRecord(OPERATOR_MACROS, RecordData());
 
+  // What waits for an importer's specializations or derived classes.
+  if (Context.getLangOpts().Decorators) {
+    RecordData Hooks;
+    writeDecoratorHooks(SemaRef, Hooks);
+    if (!Hooks.empty())
+      Stream.EmitRecord(DECORATOR_HOOKS, Hooks);
+  }
+
   // Write the delegating constructors.
   RecordData DelegatingCtorDecls;
   if (!isModule)
@@ -6336,6 +6353,24 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
 
   if (!VTablesToEmit.empty())
     Stream.EmitRecord(VTABLES_TO_EMIT, VTablesToEmit);
+}
+
+void ASTWriter::writeDecoratorHooks(Sema &SemaRef, RecordDataImpl &Out) {
+  ASTRecordWriter Rec(SemaRef.Context, *this, Out);
+  SemaRef.TokenInjection().decorators().forEachSaved(
+      [&](const SemaDecorator::Saved &E) {
+        Rec.push_back(static_cast<unsigned>(E.Kind));
+        Rec.AddDeclRef(E.Entity);
+        Rec.AddDeclRef(E.Metafn);
+        Rec.AddTypeRef(E.Type);
+        Rec.push_back(E.Op.Kind);
+        Rec.push_back(E.Op.Tokens != nullptr);
+        if (E.Op.Tokens)
+          Rec.writeTokenSequenceRef(E.Op.Tokens);
+        Rec.AddDeclRef(E.Op.Metafn);
+        Rec.AddSourceLocation(E.Op.Site);
+        Rec.AddSourceLocation(E.Loc);
+      });
 }
 
 ASTFileSignature ASTWriter::WriteASTCore(Sema *SemaPtr, StringRef isysroot,

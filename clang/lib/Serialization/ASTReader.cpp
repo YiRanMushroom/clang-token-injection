@@ -85,6 +85,7 @@
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaRISCV.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/AST/TokenRecorder.h"
 #include "clang/Sema/Weak.h"
 #include "clang/Serialization/ASTBitCodes.h"
@@ -4559,6 +4560,10 @@ llvm::Error ASTReader::ReadASTBlock(ModuleFile &F,
 
     case OPERATOR_MACROS:
       PendingOperatorMacros = true;
+      break;
+
+    case DECORATOR_HOOKS:
+      PendingDecoratorHooks.push_back({&F, Record});
       break;
 
     case PREPROCESSOR_PARTS: {
@@ -9614,6 +9619,29 @@ void ASTReader::UpdateSema() {
   if (PendingOperatorMacros)
     SemaObj->TokenInjection().noteOperatorMacro();
   PendingOperatorMacros = false;
+
+  // What of the AST files waits for specializations or derived classes formed
+  // here.
+  auto Hooks = std::move(PendingDecoratorHooks);
+  PendingDecoratorHooks.clear();
+  if (SemaObj->getLangOpts().Decorators)
+    for (auto &[MF, Rec] : Hooks) {
+      ASTRecordReader R(*this, *MF);
+      R.setRecord(Rec);
+      while (R.getIdx() < R.size()) {
+        SemaDecorator::Saved E{static_cast<SemaDecorator::SavedKind>(R.readInt())};
+        E.Entity = R.readDecl();
+        E.Metafn = R.readDecl();
+        E.Type = R.readQualType();
+        E.Op.Kind = R.readInt();
+        if (R.readBool())
+          E.Op.Tokens = R.readTokenSequenceRef();
+        E.Op.Metafn = R.readDecl();
+        E.Op.Site = R.readSourceLocation();
+        E.Loc = R.readSourceLocation();
+        SemaObj->TokenInjection().decorators().addSaved(E);
+      }
+    }
 
   // What values of types structural by their interface stand for.
   auto Pending = std::move(PendingStructuralInterfaceValues);
