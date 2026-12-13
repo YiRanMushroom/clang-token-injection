@@ -121,6 +121,12 @@ public:
 
   /// Decorators (T4-DEC, SemaDecorator.h), created on first use.
   SemaDecorator &decorators();
+  /// The module that what tokens inserted into a namespace at \p D declare
+  /// is attached to, if not the current one: at an instantiation (D or a
+  /// context of it is a specialization), the module of the template
+  /// (recon/spec/behavior.md 0.3), as for a friend defined in a class
+  /// template; null otherwise.
+  Module *instantiationModule(const Decl *D) const;
 
   /// Native compile-time code (SemaNative.h), created on first use.
   SemaNative &native();

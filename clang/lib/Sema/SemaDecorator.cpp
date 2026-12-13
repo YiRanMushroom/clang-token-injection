@@ -2720,7 +2720,7 @@ void SemaDecorator::runFinal(const Final &F) {
       if (Block && Lex->getRedeclContext()->Equals(NS))
         NS = Lex;
     }
-    parseOutside(Op.Tokens, NS, Op.Site);
+    parseOutside(Op.Tokens, NS, Op.Site, D);
   }
   // discard(): hidden from name lookup, after everything else (spec 11.5).
   // A class is known to be an anonymous union only after its declaration,
@@ -3221,7 +3221,7 @@ void SemaDecorator::addToSpecialization(ClassTemplateSpecializationDecl *Spec,
 }
 
 void SemaDecorator::parseOutside(const TokenSequence *Seq, DeclContext *NS,
-                                 SourceLocation Site) {
+                                 SourceLocation Site, const Decl *From) {
   if (Seq->empty() || !generatedDepthOk(Seq, Site))
     return;
   sema::TokenInjectionHandler *H =
@@ -3236,6 +3236,8 @@ void SemaDecorator::parseOutside(const TokenSequence *Seq, DeclContext *NS,
   IC.Loc = Site;
   IC.Context = NS;
   IC.Owner = Decl::castFromDeclContext(NS);
+  if (From)
+    IC.AttachTo = S.TokenInjection().instantiationModule(From);
   InjectedResult R;
   H->ParseInjected(InjectedPosition::DeclarationSeq, Toks, IC, R);
 }
