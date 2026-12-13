@@ -809,6 +809,7 @@ private:
   ///
   /// This is used when loading a precompiled preamble.
   std::pair<int, bool> SkipMainFilePreamble;
+  SourceLocation PreambleGMFLoc;
 
   /// Implicit input directives waiting to be entered after a global module
   /// fragment introducer, if the main file starts a module unit.
@@ -2452,6 +2453,14 @@ public:
   void setSkipMainFilePreamble(unsigned Bytes, bool StartOfLine) {
     SkipMainFilePreamble.first = Bytes;
     SkipMainFilePreamble.second = StartOfLine;
+  }
+
+  /// The 'module' of the global module fragment introducer "module;" in the
+  /// part of the main file that the precompiled preamble covers
+  /// (Lexer::ComputePreamble takes it in): the parser starts in the global
+  /// module fragment. Invalid if there is none.
+  SourceLocation getPreambleGlobalModuleFragmentLoc() const {
+    return PreambleGMFLoc;
   }
 
   /// Forwarding function for diagnostics.  This emits a diagnostic at
