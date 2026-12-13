@@ -5,7 +5,6 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 
-// expected-no-diagnostics
 #include <meta>
 using namespace std::meta;
 using seq = token_sequence;
@@ -19,4 +18,4 @@ constexpr int k2(T t) { return note!(t); }           // only raw candidates: not
 consteval note!(int) = note_int;                     // after the template
 constexpr int h2() { return k2(1); }                 // still note!(...) (changed for the check: constexpr, returns it)
 static_assert(h2() == 0);
-static_assert(note!(1) == 20);                       // added: outside of the template the more exact one is chosen
+int n = note!(1);   // expected-error {{argument 1 of the call of macro note! is '...' in a declaration found for the call and has a written type in another}} (added: both are found now; 3.4, no mixing)

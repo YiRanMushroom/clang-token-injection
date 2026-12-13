@@ -2,9 +2,9 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fsyntax-only -Xclang -verify %s
 
-// Spec 0.1: a macro call nested in the arguments of a typed macro (3.4) is
-// expanded once, not once per read of the arguments, so nesting costs linear
-// time (PERF-MACRO-NESTED-REEXPAND). Each case below takes 2^30 expansions
+// Spec 0.1: a macro call nested in the arguments of a typed macro (3.4) runs
+// once, not once per read of the arguments, so nesting costs linear time
+// (PERF-MACRO-NESTED-REEXPAND). Each case below takes 2^30 expansions
 // when every read expands the nested calls again.
 
 // expected-no-diagnostics
@@ -28,8 +28,8 @@ static_assert(((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!((id!(
 // An operator call whose right operand is a nest of typed calls.
 static_assert(((w + id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(w)))))))))))))))))))))))))))))))).v == 2);
 
-// A nested call read again where its arguments mean something else: the
-// expansion of the first read is not reused there.
+// A nested call copied to where its arguments mean something else: the copy
+// uses the result of the call's one run (spec 0.1).
 consteval seq one(seq, seq) { return ^^{ 1 }; }
 consteval seq two(seq, seq) { return ^^{ 2 }; }
 consteval which!(int) = one;
@@ -41,9 +41,10 @@ consteval show!(double) = as_double;
 consteval seq in_lambda(seq, seq a) { return ^^{ [](int x) { return \(a); }(0) }; }
 consteval lambda!(double) = in_lambda;
 constexpr double x = 1.5;
-// lambda!'s argument show!(x) is a double (x is the variable); in the lambda
-// it reads x as the parameter: an int, so which! chooses one.
-static_assert(which!(lambda!(show!(x))) == 1);
+// show!(x) runs in lambda!'s read for types, where x is the double variable:
+// double(x). In the lambda that result is used again, so the lambda returns
+// a double and which! chooses two.
+static_assert(which!(lambda!(show!(x))) == 2);
 
 // Calls with template arguments, nested.
 template <class T> consteval seq tid_impl(seq, seq a) { return ^^{ (\(a)) }; }

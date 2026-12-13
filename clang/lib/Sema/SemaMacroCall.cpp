@@ -347,6 +347,74 @@ void SemaTokenInjection::noteMacroOfName(Scope *Sc, CXXScopeSpec &SS,
         << MacroName;
 }
 
+namespace {
+/// What a macro declaration has at an argument position (3.4).
+enum class PositionKind { Typed, Dots, Absent };
+} // namespace
+
+/// What the macro declaration \p D has at argument position \p I (counted
+/// from 0, after the receiver): a written type (a parameter, or a parameter
+/// pack, which takes the rest), '...', or nothing.
+static PositionKind positionKind(const NamedDecl *D, unsigned I) {
+  const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
+  if (!FD)
+    return PositionKind::Absent;
+  unsigned NP = FD->getNumParams();
+  const TIMacroAttr *A = macroAttr(D);
+  unsigned Self = NP && A && A->getForm() == TIMacroAttr::ReceiverForm;
+  bool PackLast = NP > Self && FD->getParamDecl(NP - 1)->isParameterPack();
+  unsigned Pos = I + Self;
+  if (Pos < NP || (PackLast && Pos >= NP - 1))
+    return PositionKind::Typed;
+  return FD->isVariadic() ? PositionKind::Dots : PositionKind::Absent;
+}
+
+/// How far the declarations \p Ds have written types (~0u: a parameter pack),
+/// and the first position where one has '...' and another a written type, if
+/// any (3.4: no mixing).
+static std::pair<unsigned, std::optional<unsigned>>
+typedPositions(ArrayRef<const NamedDecl *> Ds) {
+  unsigned Extent = 0;
+  for (const NamedDecl *D : Ds) {
+    const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
+    if (!FD)
+      continue;
+    unsigned I = 0;
+    // Past the written parameters a position is '...' or nothing, or a pack.
+    for (unsigned NP = FD->getNumParams() + 1; I <= NP; ++I)
+      if (positionKind(D, I) != PositionKind::Typed)
+        break;
+    Extent = std::max(Extent, I > FD->getNumParams() ? ~0u : I);
+  }
+  std::optional<unsigned> Mixed;
+  for (const NamedDecl *D : Ds) {
+    const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
+    if (!FD || !FD->isVariadic())
+      continue;
+    // Its first '...' position: after its written parameters.
+    unsigned First = 0;
+    while (positionKind(D, First) == PositionKind::Typed)
+      ++First;
+    if (First < Extent && (!Mixed || First < *Mixed))
+      Mixed = First;
+  }
+  return {Extent, Mixed};
+}
+
+/// Diagnoses the call of \p Name, whose argument position \p I is '...' in
+/// \p Dots and a written type in \p Typed (null: \p I was analyzed because
+/// ordinary lookup found nothing, 3.5).
+static void diagnoseMixedPosition(Sema &S, SourceLocation Loc,
+                                  DeclarationName Name, unsigned I,
+                                  const NamedDecl *Dots,
+                                  const NamedDecl *Typed) {
+  S.Diag(Loc, diag::err_ti_macro_mixed_position)
+      << I + 1 << Name.getAsString() << (Typed ? 0 : 1);
+  S.Diag(Dots->getLocation(), diag::note_ti_macro_position_dots) << I + 1;
+  if (Typed)
+    S.Diag(Typed->getLocation(), diag::note_ti_macro_position_typed) << I + 1;
+}
+
 /// The first argument of a receiver call: the expression written before '.'
 /// or '->' (3.3: '->' is only spelling).
 static Expr *receiverArgument(const SemaTokenInjection::MacroReceiver &R) {
@@ -367,7 +435,8 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
                       const SmallVectorImpl<Expr *> *ADLArgs = nullptr,
                       ArrayRef<bool> DependentArgs = {},
                       bool ReceiverDepends = false,
-                      bool *ChoiceDepends = nullptr) {
+                      bool *ChoiceDepends = nullptr,
+                      unsigned Analyzed = 0) {
   SourceLocation Loc = R.getNameLoc();
   DeclarationName Name = R.getLookupName();
   SmallVector<Expr *, 8> CallArgs;
@@ -416,6 +485,24 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
       Consider(D);
   }
   F.resolveKind();
+  // 3.4: no declaration found for the call has '...' at a position that was
+  // analyzed (the found ones have a type there, or argument-dependent lookup
+  // needed it).
+  for (unsigned I = 0; I != Analyzed; ++I) {
+    const NamedDecl *Dots = nullptr, *Typed = nullptr;
+    for (const NamedDecl *D : F) {
+      PositionKind K = positionKind(D, I);
+      if (K == PositionKind::Dots && !Dots)
+        Dots = D;
+      if (K == PositionKind::Typed && !Typed)
+        Typed = D;
+    }
+    if (Dots) {
+      if (!ChoiceDepends)
+        diagnoseMixedPosition(S, Loc, Name, I, Dots, Typed);
+      return nullptr;
+    }
+  }
   if (ChoiceDepends) {
     // Spec 3.7: the choice depends on a template parameter when a dependent
     // argument (\p DependentArgs; the receiver, \p ReceiverDepends, is the
@@ -708,11 +795,49 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     return {};
   }
 
-  // 3.4: the arguments are parsed as expressions only to find their types;
-  // an argument that is no expression is accepted only by '...'.
+  // 3.4: the arguments at the positions where the declarations found have a
+  // written type are analyzed where they are written, the others are not
+  // looked at; where one has '...' and another a type, the call is
+  // ill-formed. With nothing found, every argument is analyzed (for
+  // argument-dependent lookup, 3.5); with '...' everywhere, nothing is, and
+  // argument-dependent lookup adds nothing.
+  unsigned Want = Receiver ? TIMacroAttr::ReceiverForm : TIMacroAttr::PlainForm;
+  SmallVector<const NamedDecl *, 4> Found;
+  for (const NamedDecl *D : R)
+    if (const TIMacroAttr *A = macroAttr(D); !A || A->getForm() == Want)
+      Found.push_back(D);
+  unsigned Limit = ~0u;
+  std::optional<unsigned> Mixed;
+  if (!Found.empty()) {
+    std::tie(Limit, Mixed) = typedPositions(Found);
+    if (Mixed)
+      Limit = std::min(Limit, *Mixed);
+  }
+  bool UseADL = SS.isEmpty() && (Found.empty() || Limit != 0 || Receiver);
   SmallVector<Expr *, 4> ArgExprs;
-  if (!ParseArguments(ArgExprs))
+  SmallVector<Token, 16> ImplArgs;
+  bool More = false;
+  if (!ParseArguments(Limit, ArgExprs, More, ImplArgs))
     return {};
+  if (Mixed && ArgExprs.size() == *Mixed && More) {
+    const NamedDecl *Dots = nullptr, *Typed = nullptr;
+    for (const NamedDecl *D : Found) {
+      PositionKind K = positionKind(D, *Mixed);
+      if (K == PositionKind::Dots && !Dots)
+        Dots = D;
+      if (K == PositionKind::Typed && !Typed)
+        Typed = D;
+    }
+    diagnoseMixedPosition(S, NameLoc, MacroName, *Mixed, Dots, Typed);
+    return {};
+  }
+  unsigned Analyzed = ArgExprs.size();
+  // The positions after them, not looked at: one argument stands for them,
+  // so that a declaration that does not reach them does not accept the call.
+  if (More)
+    ArgExprs.push_back(new (S.Context) OpaqueValueExpr(
+        Site.getEnd(), S.Context.VoidTy, VK_PRValue));
+  Args = ImplArgs;
   if (UnknownTemplateArgs)
     return MacroExpansion::dependent(/*IsExpression=*/true);
   // Pack arguments (T2-OPER-TMPL-PACK): in template code parsed at an
@@ -748,9 +873,9 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
         DependentArgs.push_back(E->isTypeDependent());
       bool ChoiceDepends = false;
       if (UnknownReceiver || llvm::is_contained(DependentArgs, true))
-        selectMacro(S, Sc, R, /*ADL=*/SS.isEmpty(), TemplateArgs, Receiver,
-                    ArgExprs, /*NoneAccepts=*/nullptr, &ADLArgs, DependentArgs,
-                    UnknownReceiver, &ChoiceDepends);
+        selectMacro(S, Sc, R, UseADL, TemplateArgs, Receiver, ArgExprs,
+                    /*NoneAccepts=*/nullptr, &ADLArgs, DependentArgs,
+                    UnknownReceiver, &ChoiceDepends, Analyzed);
       if (ChoiceDepends)
         return MacroExpansion::dependent(/*IsExpression=*/true);
       ASTContext &Ctx = S.Context;
@@ -771,8 +896,10 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   // finds what was visible where the template is defined (the active lookup
   // mark), argument-dependent lookup what the actual types bring.
   FunctionDecl *Macro =
-      selectMacro(S, Sc, R, /*ADL=*/SS.isEmpty(), TemplateArgs, Receiver,
-                  ArgExprs, /*NoneAccepts=*/nullptr);
+      selectMacro(S, Sc, R, UseADL, TemplateArgs, Receiver, ArgExprs,
+                  /*NoneAccepts=*/nullptr, /*ADLArgs=*/nullptr,
+                  /*DependentArgs=*/{}, /*ReceiverDepends=*/false,
+                  /*ChoiceDepends=*/nullptr, Analyzed);
   if (Macro)
     checkMacroAccess(S, R, Macro, NameLoc);
   if (!Macro)

@@ -13,6 +13,7 @@ template <class T> struct Wrap { };
 consteval seq typ_impl(seq, seq a) { return ^^{ Wrap<\(a)> }; }
 consteval seq pick_int(seq, seq) { return ^^{ 'a' }; }      // a char
 consteval seq pick_long(seq, seq) { return ^^{ 2.5 }; }     // a double
+consteval seq raw_impl(seq, seq) { return ^^{ short }; }
 consteval seq pick_any(seq, seq) { return ^^{ short }; }
 
 consteval typ!(...) = typ_impl;                    // takes raw tokens; gives, say, std::vector<T>
@@ -24,8 +25,10 @@ consteval pick!(long) = pick_long;
 template <class T> decltype(pick!(T{})) g(T);      // OK: an expression; pick is chosen when T is known
 template <class T> pick!(T{}) h(T);                // expected-error {{pick!}} expected-error {{expected unqualified-id}}
 
-consteval pick!(...) = pick_any;
-template <class T> pick!(T{}) k(T);                // OK: pick_any, chosen here; never pick_int or pick_long
+consteval raw!(...) = raw_impl;
+template <class T> raw!(T{}) k(T);                 // OK: raw!(...) takes the tokens as written and runs here
+consteval pick!(...) = pick_any;                   // with pick!(int) and pick!(long): a later call of pick! is ill-formed (3.4)
+int later = pick!(1);                              // expected-error {{argument 1 of the call of macro pick! is '...' in a declaration found for the call and has a written type in another}} (added)
 
 static_assert(__is_same(decltype(f(1)), Wrap<int>) && __is_same(A<long>, Wrap<long>));
 static_assert(__is_same(decltype(g(1)), char) && __is_same(decltype(g(1L)), double));
