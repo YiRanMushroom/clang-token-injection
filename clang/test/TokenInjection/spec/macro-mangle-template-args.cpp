@@ -28,6 +28,6 @@ int d = f4(1);
 // A call that is expanded where the template is defined (raw tokens, known
 // template arguments) is mangled as what it expands to.
 // CHECK-DAG: define {{.*}}@_Z2f1IiEDTplfp_Li1EET_(
-// CHECK-DAG: define {{.*}}@_Z2f2IiEDTu12__macro_callX5tpickIT_EEXfp_EEES0_(
+// CHECK-DAG: define {{.*}}@_Z2f2IiEDTu12__macro_callX5tpickIT_EELj1ELy12638201494206808739EEES0_(
 // CHECK-DAG: define {{.*}}@_Z2f3IiEDTplfp_Lm8EET_(
 // CHECK-DAG: define {{.*}}@_Z2f4IiEDTu12__macro_callX5tsizeIT_EELj0ELy14695981039346656037EEES0_(

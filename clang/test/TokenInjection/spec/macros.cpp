@@ -119,14 +119,18 @@ consteval seq impl_a(seq, seq) { return ^^{ 'a' }; }
 consteval seq impl_b(seq, seq) { return ^^{ 'b' }; }
 consteval seq impl_c(seq, seq) { return ^^{ 'c' }; }
 consteval pick!(int, ...) = impl_a;
-consteval pick!(int, int, ...) = impl_b;
-consteval pick!(int, int) = impl_c;
+consteval pick!(long, ...) = impl_b;
+consteval pick!(int) = impl_c;
 static_assert(pick!(1, x y z) == 'a');
-static_assert(pick!(1, 2, x y z) == 'b');
-static_assert(pick!(1, 2) == 'c');
-consteval amb!(long, int, ...) = impl_a;
-consteval amb!(int, ...) = impl_b;
+static_assert(pick!(1L, x y z) == 'b');
+static_assert(pick!(1) == 'c');
+consteval amb!(long, int) = impl_a;
+consteval amb!(int, long) = impl_b;
 int amb1 = amb!(1, 2); // expected-error {{call of macro 'amb!' is ambiguous}}
+consteval mix!(int, ...) = impl_a;
+consteval mix!(int, int) = impl_b;
+int mix1 = mix!(1, 2); // expected-error {{argument 2 of the call of macro mix! is '...' in a declaration found for the call and has a written type in another}}
+static_assert(mix!(1) == 'a');
 
 struct Base { };  struct Derived : Base { };
 consteval seq tag_base(seq, seq) { return ^^{ 1 }; }
@@ -146,8 +150,7 @@ consteval seq dual_impl(seq, seq) { return ^^{ 20 }; }
 consteval seq dual_any(seq, seq) { return ^^{ 10 }; }
 consteval dual!(...) = dual_any;
 consteval dual!(int) = dual_impl;
-static_assert(dual!(1) == 20);
-static_assert(dual!(int) == 10);
+int dual1 = dual!(1); // expected-error {{argument 1 of the call of macro dual! is '...' in a declaration found for the call and has a written type in another}}
 
 // 3.5 How the macro is found.
 namespace lib {

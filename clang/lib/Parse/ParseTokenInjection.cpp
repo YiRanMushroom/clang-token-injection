@@ -2311,6 +2311,57 @@ void TokenInjectionParser::EndWellFormedTrials() {
     Diags.Report(D);
 }
 
+bool TokenInjectionParser::parseArgumentsInPlace(
+    ArrayRef<Token> Toks, SourceLocation Loc, unsigned Limit,
+    SmallVectorImpl<Expr *> &Out, size_t &RestBegin) {
+  RestBegin = Toks.size();
+  InjectedParseScope IPS(*this, P.TemplateParameterDepth, Loc,
+                         /*InPlace=*/true);
+  IPS.enterTokens(Toks);
+  // As Parser::ParseExpressionList, stopping after Limit arguments.
+  while (!IPS.atEnd()) {
+    ExprResult E = P.Tok.is(tok::l_brace) ? P.ParseBraceInitializer()
+                                          : P.ParseAssignmentExpression();
+    if (P.Tok.is(tok::ellipsis))
+      E = P.Actions.ActOnPackExpansion(E.get(), P.ConsumeToken());
+    if (E.isInvalid()) {
+      IPS.setFailed();
+      break;
+    }
+    Out.push_back(E.get());
+    if (IPS.atEnd() || P.Tok.isNot(tok::comma))
+      break;
+    if (Out.size() == Limit) {
+      // The comma before the arguments that are not looked at.
+      SourceLocation Comma = P.Tok.getLocation();
+      const Token *It = llvm::find_if(Toks, [&](const Token &T) {
+        return T.is(tok::comma) && T.getLocation() == Comma;
+      });
+      if (It == Toks.end()) {
+        IPS.setFailed();
+        break;
+      }
+      RestBegin = It - Toks.begin();
+      while (!IPS.atEnd())
+        P.ConsumeAnyToken();
+      break;
+    }
+    P.ConsumeToken(); // ','
+  }
+  return IPS.finishUnit(diag::err_ti_unexpected_injected_token);
+}
+
+void TokenInjectionParser::scanInPlace(ArrayRef<Token> Toks,
+                                       SourceLocation Loc,
+                                       llvm::function_ref<void()> Step) {
+  InjectedParseScope IPS(*this, P.TemplateParameterDepth, Loc,
+                         /*InPlace=*/true);
+  IPS.enterTokens(Toks);
+  while (!IPS.atEnd())
+    Step();
+  IPS.finishUnit(diag::err_ti_unexpected_injected_token);
+}
+
 bool TokenInjectionParser::parseInPlace(
     ArrayRef<Token> Toks, SourceLocation Loc, ExprResult *One,
     SmallVectorImpl<Expr *> *List, ArrayRef<ParsedRun> Runs,

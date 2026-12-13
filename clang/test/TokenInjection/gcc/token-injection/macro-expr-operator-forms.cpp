@@ -64,7 +64,7 @@ static_assert((a % 1 + 2 * 3) == 17);            // precedence as written: (a % 
 
 // Operands are other macro calls or expansions.
 consteval auto two(seq, seq) -> seq { return ^^{ 2 }; } consteval two!(...) = two;
-static_assert((a % two!()) == 14);              // a | two ! ( )
+static_assert((a % two!()) == 11);              // a | 2: the operand was analyzed, its call replaced by its expansion (0.1)
 
 // In a default member initializer and a default argument.
 struct Holder {

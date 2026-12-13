@@ -291,10 +291,16 @@ public:
   };
 
 
-  /// Parses the argument tokens of a call as an expression-list (possibly
-  /// empty) into its argument; false after an error (diagnosed).
-  using MacroArgumentParser =
-      llvm::function_ref<bool(SmallVectorImpl<Expr *> &)>;
+  /// Analyzes the arguments of a call at its first \p Limit positions (all of
+  /// them for ~0u) where they are written, as an expression-list (3.4), into
+  /// the expressions \p Out (one of type void for an argument that is no
+  /// expression); \p More: the call has positions after them, which are not
+  /// looked at; \p ImplArgs: the argument tokens for the implementation, those
+  /// of the analyzed positions with their macro calls replaced by their
+  /// results (0.1). False after an error (diagnosed).
+  using MacroArgumentParser = llvm::function_ref<bool(
+      unsigned Limit, SmallVectorImpl<Expr *> &Out, bool &More,
+      SmallVectorImpl<Token> &ImplArgs)>;
 
   /// The call \p SS \p Name!(...) written at \p Site in the scope \p S, the
   /// name at \p NameLoc: looks up the macro (with a receiver of class type
