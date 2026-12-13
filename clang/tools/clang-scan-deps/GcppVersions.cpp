@@ -399,6 +399,50 @@ bool isLoadOption(StringRef A) {
          A.starts_with("-fnative-library-dir=");
 }
 
+/// Native code for an MSVC target uses the DLL C runtime, whatever the
+/// program's: it is built with the options of the machine that compiles
+/// (4.5), and the native library and the entries the compiler generates are
+/// DLLs that pass C++ objects to each other (one heap). The program's choice
+/// becomes the DLL runtime of the same kind (release or debug): clang-cl's
+/// /MT[d] (-MT[d]), the driver's -fms-runtime-lib=static[_dbg] and CMake's
+/// -Xclang --dependent-lib=libcmt[d]; without a choice (the driver's default
+/// is static), -fms-runtime-lib=dll.
+void useDLLRuntime(std::vector<std::string> &C) {
+  bool CL = llvm::sys::path::stem(C.front()).contains_insensitive("clang-cl") ||
+            llvm::is_contained(C, "--driver-mode=cl");
+  bool Chosen = false, Static = false, HasDLL = false;
+  for (size_t I = 1; I < C.size(); ++I) {
+    StringRef A = C[I];
+    if (CL && A.size() >= 3 && (A[0] == '/' || A[0] == '-') &&
+        (A.substr(1) == "MT" || A.substr(1) == "MTd" || A.substr(1) == "MD" ||
+         A.substr(1) == "MDd")) {
+      Chosen = true;
+      if (A[2] == 'T')
+        C[I] = (A.take_front(2) + "D" + A.substr(3)).str();
+      continue;
+    }
+    if (A.consume_front("-fms-runtime-lib=")) {
+      Chosen = true;
+      if (A.consume_front("static"))
+        C[I] = ("-fms-runtime-lib=dll" + A).str();
+      continue;
+    }
+    if (A.consume_front("--dependent-lib=") && A.consume_front("libcmt")) {
+      Chosen = Static = true;
+      C[I] = ("--dependent-lib=msvcrt" + A).str();
+      continue;
+    }
+    if (StringRef(C[I]).starts_with("--dependent-lib=msvcrt"))
+      Chosen = true;
+    if (C[I] == "-D_DLL")
+      HasDLL = true;
+  }
+  if (Static && !HasDLL)
+    C.push_back("-D_DLL");
+  if (!Chosen && !CL)
+    C.push_back("-fms-runtime-lib=dll");
+}
+
 /// The entry's arguments that a compile the plan writes keeps: not its
 /// outputs, dependency file, module map or load arguments. \p Object is set
 /// to the object path given with -o, absolute. With \p DropInput, the input
@@ -1259,6 +1303,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         C.push_back(std::move(A));
       for (const std::string &A : Targets[T].NativeCompileOptions)
         C.push_back(A);
+      if (NativeTriple.isWindowsMSVCEnvironment())
+        useDLLRuntime(C);
       C.push_back("-o");
       C.push_back(P.A.Outputs[0]);
       // The module dir, once: a native interface compile copies its module
