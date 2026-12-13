@@ -212,6 +212,14 @@ private:
   /// matter, as we don't change them.
   unsigned addMultilineToken(const FormatToken &Current, LineState &State);
 
+  /// gcpp: places a multi-line token literal ^^{ ... }: its lines are
+  /// indented as a braced block's (the closing } as the line it opens on,
+  /// the others one level in, keeping their indentation relative to each
+  /// other); tokens and the spacing within a line stay as written. Lines that
+  /// begin inside a literal or a block comment are not touched.
+  unsigned addGcppTokenLiteral(const FormatToken &Current, LineState &State,
+                               bool DryRun);
+
   /// Returns \c true if the next token starts a multiline string
   /// literal.
   ///
