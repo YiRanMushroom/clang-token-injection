@@ -1602,6 +1602,15 @@ void UnwrappedLineParser::parseStructuralElement(
       *IfLeftBrace = Tok;
     return;
   }
+  case tok::kw_template:
+    // gcpp: an expansion statement, template for (...), is a for loop; the
+    // line is a loop's for what starts it (TT_ExpansionStmtTemplate).
+    if (!IsCpp || Tokens->peekNextToken()->isNot(tok::kw_for))
+      break;
+    FormatTok->setFinalizedType(TT_ExpansionStmtTemplate);
+    nextToken();
+    parseForOrWhileLoop();
+    return;
   case tok::kw_for:
   case tok::kw_while:
     if (Style.isJavaScript() && Line->MustBeDeclaration) {
