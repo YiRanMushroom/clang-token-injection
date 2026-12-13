@@ -325,8 +325,9 @@ def err_native_implib : Error<
 def err_native_entry : Error<"the native library '%0' has no entry '%1'">;
 def err_native_wire : Error<"%0">;
 def err_native_targ : Error<
-  "native function '%0': a template argument of type %1 cannot be sent: "
-  "pointers and references do not cross">;
+  "native function '%0': a template argument of type %1 cannot be sent: a "
+  "pointer or a reference arrives as its translate_wire type, which the "
+  "native template's parameter of type %1 cannot take">;
 def err_native_no_type : Error<
   "the native code has no template '%0'">;
 def err_native_exception : Error<

@@ -126,6 +126,6 @@ static_assert(tq::sz<app::only_here>() == 4); // expected-error {{not an integra
 
 constexpr int k = 4;
 static_assert(tq::deref<k>() == 4); // expected-error {{not an integral constant expression}} \
-  // expected-error {{a template argument of type 'const int &' cannot be sent: pointers and references do not cross}}
+  // expected-error {{a template argument of type 'const int &' cannot be sent: a pointer or a reference arrives as its translate_wire type, which the native template's parameter of type 'const int &' cannot take}}
 
 // expected-note@*:* 0+ {{}}
