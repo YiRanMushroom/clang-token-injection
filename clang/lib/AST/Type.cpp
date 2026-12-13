@@ -4393,6 +4393,18 @@ StringRef CountAttributedType::getAttributeName(bool WithMacroPrefix) const {
 #undef ENUMERATE_ATTRS
 }
 
+/// Token injection (spec 11.3, 12.4): an alias of a template whose decorators
+/// run per specialization may be replaced there; every use of it in an
+/// instantiation means the replacement, so its uses are instantiated, as
+/// those of a variable are.
+static TypeDependence decoratedAliasDependence(const TypedefNameDecl *D) {
+  if (!D->hasAttrs() || !D->getDeclContext()->isDependentContext())
+    return TypeDependence{};
+  const auto *A = D->getAttr<TIDecoratorsAttr>();
+  return A && A->getPerSpecialization() ? TypeDependence::Instantiation
+                                        : TypeDependence{};
+}
+
 TypedefType::TypedefType(TypeClass TC, ElaboratedTypeKeyword Keyword,
                          NestedNameSpecifier Qualifier,
                          const TypedefNameDecl *D, QualType UnderlyingType,
@@ -4400,6 +4412,7 @@ TypedefType::TypedefType(TypeClass TC, ElaboratedTypeKeyword Keyword,
     : TypeWithKeyword(
           Keyword, TC, UnderlyingType.getCanonicalType(),
           toSemanticDependence(UnderlyingType->getDependence()) |
+              decoratedAliasDependence(D) |
               (Qualifier
                    ? toTypeDependence(Qualifier.getDependence() &
                                       ~NestedNameSpecifierDependence::Dependent)
