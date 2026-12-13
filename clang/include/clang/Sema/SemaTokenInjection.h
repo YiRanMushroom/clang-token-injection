@@ -642,6 +642,13 @@ public:
   makeSpecializationSite(const Decl *Pattern, DeclContext *Context,
                          const MultiLevelTemplateArgumentList &Args,
                          SourceLocation Loc);
+  /// Adds to \p Site a frame naming what is visible at the local variable
+  /// \p Inst, instantiated from \p Pattern, as the instantiations of the
+  /// names visible at \p Pattern in the body of its function: the
+  /// parameters, the declarations before it in the enclosing blocks and
+  /// statements, and \p Inst itself (spec 10.5: its initializer).
+  void addLocalFrame(InjectionSite &Site, const VarDecl *Pattern,
+                     VarDecl *Inst);
 
   /// T4-SPEC (add_members from a decorator that runs per specialization):
   /// parses \p Seq, injected at \p Site, as members of the class template

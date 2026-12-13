@@ -1618,6 +1618,9 @@ void SemaDecorator::parseGivenCode(const GivenCode &G, Decl *Owner,
                         : Owner->getDeclContext();
   InjectionContext IC(
       S.TokenInjection().makeSpecializationSite(Pattern, DC, Args, G.Site));
+  // The initializer of a local variable sees the names visible there.
+  if (auto *Var = dyn_cast<VarDecl>(Owner); Var && Var->isLocalVarDecl())
+    S.TokenInjection().addLocalFrame(IC, cast<VarDecl>(Pattern), Var);
   IC.Owner = Owner;
   SmallVector<Token, 32> Toks(G.Tokens->tokens());
   S.getPreprocessor().relocateInjectedTokens(
@@ -1652,13 +1655,12 @@ void SemaDecorator::runOnStatementVariable(
     const VarDecl *Pattern, VarDecl *Inst,
     const MultiLevelTemplateArgumentList &Args) {
   const auto *A = Pattern->getAttr<TIDecoratorsAttr>();
-  if (!A || !A->getPerSpecialization() || Inst->isInvalidDecl() ||
-      BlockDeclarations.contains(Pattern))
+  if (!A || !A->getPerSpecialization() || Inst->isInvalidDecl())
     return;
   RunContext Ctx;
   Ctx.Instantiating = true;
   Ctx.Specialization = true;
-  Ctx.InStatement = true;
+  Ctx.InStatement = !BlockDeclarations.contains(Pattern);
   runOnSpecialization(A, Inst, Args, Ctx);
   flushFinal();
 }

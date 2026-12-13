@@ -6797,8 +6797,18 @@ void Sema::BuildVariableInstantiation(
   Context.setManglingNumber(NewVar, Context.getManglingNumber(OldVar));
   Context.setStaticLocalNumber(NewVar, Context.getStaticLocalNumber(OldVar));
 
+  // Token injection (spec 7.5, 10.5, 12.4): a decorated local variable runs
+  // its decorators before its initializer, which they may give
+  // (std::meta::set_initializer); a replaced one is not initialized.
+  if (getLangOpts().Decorators && NewVar->isLocalVarDecl() &&
+      !NewVar->getDeclContext()->isDependentContext())
+    TokenInjection().decorators().runOnStatementVariable(OldVar, NewVar,
+                                                         TemplateArgs);
+
   // Figure out whether to eagerly instantiate the initializer.
-  if (InstantiatingVarTemplate || InstantiatingVarTemplatePartialSpec) {
+  if (getLangOpts().Decorators &&
+      TokenInjection().decorators().isReplaced(NewVar)) {
+  } else if (InstantiatingVarTemplate || InstantiatingVarTemplatePartialSpec) {
     // We're producing a template. Don't instantiate the initializer yet.
   } else if (NewVar->getType()->isUndeducedType()) {
     // We need the type to complete the declaration of the variable.
@@ -6812,15 +6822,6 @@ void Sema::BuildVariableInstantiation(
   } else {
     InstantiateVariableInitializer(NewVar, OldVar, TemplateArgs);
   }
-
-  // Token injection (spec 7.5, 12.4): a decorated variable of a for-init, an
-  // init-statement, a condition or a range-for runs its decorators here, as
-  // one of a block does in its block (after the initializer: FIX-10-5-LOCAL-
-  // INIT-AT-INSTANTIATION).
-  if (getLangOpts().Decorators && NewVar->isLocalVarDecl() &&
-      !NewVar->getDeclContext()->isDependentContext())
-    TokenInjection().decorators().runOnStatementVariable(OldVar, NewVar,
-                                                         TemplateArgs);
 
   // Diagnose unused local variables with dependent types, where the diagnostic
   // will have been deferred.

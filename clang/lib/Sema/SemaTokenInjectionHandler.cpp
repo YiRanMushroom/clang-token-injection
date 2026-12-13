@@ -216,6 +216,110 @@ InjectionSite SemaTokenInjection::makeSpecializationSite(
   return Site;
 }
 
+/// Adds the names \p D declares to \p Visible.
+static void declareNames(const Decl *D,
+                         SmallVectorImpl<const NamedDecl *> &Visible) {
+  if (const auto *ND = dyn_cast<NamedDecl>(D);
+      ND && ND->getDeclName() && !ND->isImplicit())
+    Visible.push_back(ND);
+  if (const auto *ED = dyn_cast<EnumDecl>(D); ED && !ED->isScoped())
+    for (const EnumConstantDecl *EC : ED->enumerators())
+      Visible.push_back(EC);
+}
+
+/// Whether \p S contains the declaration of \p Target, outside a lambda;
+/// then \p Visible ends with the names visible there that \p S declares.
+static bool namesVisibleAt(const Stmt *S, const VarDecl *Target,
+                           SmallVectorImpl<const NamedDecl *> &Visible) {
+  if (!S || isa<LambdaExpr>(S))
+    return false;
+  size_t Size = Visible.size();
+  auto Declares = [&](const Stmt *Init) {
+    if (const auto *DS = dyn_cast_or_null<DeclStmt>(Init))
+      for (const Decl *D : DS->decls())
+        declareNames(D, Visible);
+  };
+  auto Found = [&](const VarDecl *VD) {
+    if (VD == Target)
+      return true;
+    if (VD)
+      declareNames(VD, Visible);
+    return false;
+  };
+  if (const auto *DS = dyn_cast<DeclStmt>(S)) {
+    for (const Decl *D : DS->decls()) {
+      if (D == Target)
+        return true;
+      declareNames(D, Visible);
+    }
+  } else if (const auto *CS = dyn_cast<CompoundStmt>(S)) {
+    for (const Stmt *Child : CS->body()) {
+      if (namesVisibleAt(Child, Target, Visible))
+        return true;
+      if (isa<DeclStmt>(Child))
+        Declares(Child);
+    }
+  } else if (const auto *If = dyn_cast<IfStmt>(S)) {
+    if (namesVisibleAt(If->getInit(), Target, Visible))
+      return true;
+    Declares(If->getInit());
+    if (Found(If->getConditionVariable()) ||
+        namesVisibleAt(If->getThen(), Target, Visible) ||
+        namesVisibleAt(If->getElse(), Target, Visible))
+      return true;
+  } else if (const auto *Sw = dyn_cast<SwitchStmt>(S)) {
+    if (namesVisibleAt(Sw->getInit(), Target, Visible))
+      return true;
+    Declares(Sw->getInit());
+    if (Found(Sw->getConditionVariable()) ||
+        namesVisibleAt(Sw->getBody(), Target, Visible))
+      return true;
+  } else if (const auto *W = dyn_cast<WhileStmt>(S)) {
+    if (Found(W->getConditionVariable()) ||
+        namesVisibleAt(W->getBody(), Target, Visible))
+      return true;
+  } else if (const auto *F = dyn_cast<ForStmt>(S)) {
+    if (namesVisibleAt(F->getInit(), Target, Visible))
+      return true;
+    Declares(F->getInit());
+    if (Found(F->getConditionVariable()) ||
+        namesVisibleAt(F->getBody(), Target, Visible))
+      return true;
+  } else if (const auto *R = dyn_cast<CXXForRangeStmt>(S)) {
+    if (namesVisibleAt(R->getInit(), Target, Visible))
+      return true;
+    Declares(R->getInit());
+    if (Found(R->getLoopVariable()) ||
+        namesVisibleAt(R->getBody(), Target, Visible))
+      return true;
+  } else {
+    for (const Stmt *Child : S->children())
+      if (namesVisibleAt(Child, Target, Visible))
+        return true;
+  }
+  Visible.resize(Size);
+  return false;
+}
+
+void SemaTokenInjection::addLocalFrame(InjectionSite &Site,
+                                       const VarDecl *Pattern, VarDecl *Inst) {
+  const Decl *Owner = Decl::castFromDeclContext(Pattern->getDeclContext());
+  SmallVector<const NamedDecl *, 8> Visible;
+  if (const FunctionDecl *FD = Owner->getAsFunction())
+    for (const ParmVarDecl *P : FD->parameters())
+      declareNames(P, Visible);
+  namesVisibleAt(Owner->getBody(), Pattern, Visible);
+  InjectionSite::Frame F;
+  for (const NamedDecl *D : Visible)
+    if (auto *Found =
+            SemaRef.CurrentInstantiationScope->getInstantiationOfIfExists(D))
+      if (auto *ND = dyn_cast_if_present<NamedDecl>(
+              dyn_cast_if_present<Decl *>(*Found)))
+        F.Decls.push_back(ND);
+  F.Decls.push_back(Inst);
+  Site.Frames.push_back(std::move(F));
+}
+
 bool SemaTokenInjection::injectIntoInstantiatedClass(const CXXRecordDecl *RD,
                                                      const TokenSequence *Seq,
                                                      SourceRange Site) {
