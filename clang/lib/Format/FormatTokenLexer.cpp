@@ -938,53 +938,6 @@ void FormatTokenLexer::handleCSharpVerbatimAndInterpolatedStrings() {
   resetLexer(SourceMgr.getFileOffset(Lex->getSourceLocation(Offset + 1)));
 }
 
-/// The end of the bracketed group that begins at \p P (one of ( [ {), or
-/// null if it does not close before \p End. Brackets are counted outside
-/// string and character literals and comments.
-static const char *skipGcppGroup(const char *P, const char *End) {
-  SmallVector<char, 8> Closers;
-  for (; P < End; ++P) {
-    char C = *P;
-    if (C == '(' || C == '[' || C == '{') {
-      Closers.push_back(C == '(' ? ')' : C == '[' ? ']' : '}');
-    } else if (C == ')' || C == ']' || C == '}') {
-      if (Closers.empty() || Closers.back() != C)
-        return nullptr;
-      Closers.pop_back();
-      if (Closers.empty())
-        return P + 1;
-    } else if (C == '/' && P + 1 < End && P[1] == '/') {
-      while (P < End && *P != '\n')
-        ++P;
-    } else if (C == '/' && P + 1 < End && P[1] == '*') {
-      for (P += 2; P + 1 < End && !(P[0] == '*' && P[1] == '/'); ++P)
-        ;
-      ++P;
-    } else if (C == 'R' && P + 1 < End && P[1] == '"' &&
-               !isAsciiIdentifierContinue(P[-1])) {
-      // A raw string literal R"delim( ... )delim".
-      const char *Open = P + 2;
-      const char *Paren = Open;
-      while (Paren < End && *Paren != '(')
-        ++Paren;
-      std::string Close = ")" + std::string(Open, Paren) + "\"";
-      StringRef Rest(Paren, End - Paren);
-      size_t At = Rest.find(Close);
-      if (At == StringRef::npos)
-        return nullptr;
-      P = Paren + At + Close.size() - 1;
-    } else if (C == '"' || (C == '\'' &&
-                            !(isAsciiIdentifierContinue(P[-1]) && P + 1 < End &&
-                              isAsciiIdentifierContinue(P[1])))) {
-      // A string or character literal (not a digit separator).
-      for (++P; P < End && *P != C && *P != '\n'; ++P)
-        if (*P == '\\')
-          ++P;
-    }
-  }
-  return nullptr;
-}
-
 void FormatTokenLexer::extendGcppToken(FormatToken &Tok, const char *End) {
   StringRef Text(Tok.TokenText.data(), End - Tok.TokenText.data());
   Tok.TokenText = Text;

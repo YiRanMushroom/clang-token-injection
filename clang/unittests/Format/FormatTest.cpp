@@ -27425,6 +27425,50 @@ TEST_F(FormatTest, GcppSyntax) {
   verifyFormat("export native module sql;");
 }
 
+// A multi-line token literal is indented as a braced block; its tokens, the
+// spacing within its lines and the lines inside a literal or a block comment
+// stay as written.
+TEST_F(FormatTest, GcppTokenLiteralIndent) {
+  verifyFormat("void f() {\n"
+               "  consteval {\n"
+               "    inject(^^{\n"
+               "      int  q;\n"
+               "        if (x) {\n"
+               "          y  =>  z;\n"
+               "        }\n"
+               "    });\n"
+               "  }\n"
+               "}",
+               "void f() {\n"
+               "consteval {\n"
+               "inject(^^{\n"
+               "        int  q;\n"
+               "          if (x) {\n"
+               "            y  =>  z;\n"
+               "          }\n"
+               "        });\n"
+               "}\n"
+               "}");
+  verifyFormat("constexpr auto t = ^^{\n"
+               "  a + b;\n"
+               "\n"
+               "  c;\n"
+               "};",
+               "constexpr auto t = ^^{\n"
+               "      a + b;\n"
+               "   \n"
+               "      c;\n"
+               "    };");
+  verifyFormat("auto s = ^^{ x;\n"
+               "  y; };",
+               "auto s = ^^{ x;\n"
+               "      y; };");
+  verifyNoChange("auto s = ^^{ R\"(  keep\n"
+                 "      this)\" /* and\n"
+                 "    this */\n"
+                 "};");
+}
+
 // A line comment broken after an attribute does not move what follows.
 TEST_F(FormatTest, BrokenCommentAfterAttribute) {
   verifyFormat("[[deprecated(\"abcdefghijklmnopqrstuvwx\")]] // the same as\n"
