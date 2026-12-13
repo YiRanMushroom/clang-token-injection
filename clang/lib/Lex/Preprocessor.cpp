@@ -1039,9 +1039,14 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
       !CurLexer->ParsingPreprocessorDirective &&
       Identifier.isModuleContextualKeyword() &&
       HandleModuleContextualKeyword(Identifier)) {
+    // With a fatal failure in the module loader, we abort parsing: the
+    // keyword is the token. Only for a failure of this directive: after an
+    // earlier one, the directive put its tokens back, the keyword among them,
+    // and the keyword must not be produced twice (clangd's TokenCollector
+    // cannot map it).
+    bool FailedBefore = hadModuleLoaderFatalFailure();
     HandleDirective(Identifier);
-    // With a fatal failure in the module loader, we abort parsing.
-    return hadModuleLoaderFatalFailure();
+    return !FailedBefore && hadModuleLoaderFatalFailure();
   }
 
   return true;
