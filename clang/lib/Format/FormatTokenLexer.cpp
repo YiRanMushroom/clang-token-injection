@@ -18,6 +18,7 @@
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Format/Format.h"
+#include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/Regex.h"
 
 namespace clang {
@@ -133,6 +134,9 @@ ArrayRef<FormatToken *> FormatTokenLexer::lex() {
     } else if (Style.isTextProto()) {
       tryParsePythonComment();
     }
+
+    if (Style.isCpp())
+      handleGcppVerbatim();
 
     tryMergePreviousTokens();
 
@@ -932,6 +936,108 @@ void FormatTokenLexer::handleCSharpVerbatimAndInterpolatedStrings() {
 
   assert(Offset < End);
   resetLexer(SourceMgr.getFileOffset(Lex->getSourceLocation(Offset + 1)));
+}
+
+void FormatTokenLexer::extendGcppToken(FormatToken &Tok, const char *End) {
+  StringRef Text(Tok.TokenText.data(), End - Tok.TokenText.data());
+  Tok.TokenText = Text;
+  size_t FirstBreak = Text.find('\n');
+  Tok.ColumnWidth = encoding::columnWidthWithTabs(
+      Text.substr(0, FirstBreak), Tok.OriginalColumn, Style.TabWidth, Encoding);
+  if (FirstBreak != StringRef::npos) {
+    Tok.IsMultiline = true;
+    Tok.LastLineColumnWidth = encoding::columnWidthWithTabs(
+        Text.substr(Text.rfind('\n') + 1), 0, Style.TabWidth, Encoding);
+  }
+  resetLexer(SourceMgr.getFileOffset(Lex->getSourceLocation(End)));
+}
+
+void FormatTokenLexer::handleGcppVerbatim() {
+  FormatToken &Tok = *Tokens.back();
+  const char *Pos = Lex->getBufferLocation();
+  const char *End = Lex->getBuffer().end();
+  auto SkipBlanks = [&](const char *P) {
+    while (P < End && (*P == ' ' || *P == '\t'))
+      ++P;
+    return P;
+  };
+  // A token literal: ^^{ ... }, kept as one literal.
+  if (Tok.is(tok::caretcaret)) {
+    const char *Open = SkipBlanks(Pos);
+    if (Open == End || *Open != '{')
+      return;
+    if (const char *Close = skipGcppGroup(Open, End)) {
+      Tok.Tok.setKind(tok::string_literal);
+      Tok.setFinalizedType(TT_GcppTokenLiteral);
+      extendGcppToken(Tok, Close);
+    }
+    return;
+  }
+  // A macro call: the ! right after the name (or after the > of written
+  // template arguments) and the bracketed arguments after it.
+  if (Tok.is(tok::exclaim) && Tokens.size() >= 2) {
+    FormatToken &Prev = *Tokens[Tokens.size() - 2];
+    if (Tok.NewlinesBefore > 0 ||
+        Prev.TokenText.end() != Tok.TokenText.begin() ||
+        !Prev.isOneOf(tok::identifier, tok::greater)) {
+      return;
+    }
+    const char *Open = SkipBlanks(Pos);
+    const char *Close =
+        Open < End && (*Open == '(' || *Open == '[' || *Open == '{')
+            ? skipGcppGroup(Open, End)
+            : nullptr;
+    if (!Close) {
+      if (Prev.is(tok::identifier)) {
+        // name! with no arguments written: the name and the !.
+        Prev.TokenText =
+            StringRef(Prev.TokenText.data(), Pos - Prev.TokenText.data());
+        Prev.ColumnWidth += 1;
+        Tokens.pop_back();
+      }
+      return;
+    }
+    if (Prev.is(tok::identifier)) {
+      Tokens.pop_back();
+      extendGcppToken(Prev, Close);
+      return;
+    }
+    // After written template arguments: name<T>!(t).
+    Tok.Tok.setKind(tok::identifier);
+    Tok.setFinalizedType(TT_GcppMacroArgs);
+    extendGcppToken(Tok, Close);
+    return;
+  }
+  // A decorator: @ and a (qualified) name, then its bracketed arguments.
+  if (Tok.is(tok::at)) {
+    const char *P = Pos;
+    while (P < End && (isAsciiIdentifierContinue(*P) || *P == ':'))
+      ++P;
+    if (P == Pos || !isAsciiIdentifierStart(*Pos))
+      return;
+    // Objective-C's @ keywords are not decorators (clang-format reads
+    // Objective-C in C++ files too).
+    if (llvm::StringSwitch<bool>(StringRef(Pos, P - Pos))
+            .Cases({"interface", "implementation", "protocol", "end", "class",
+                    "property", "synthesize", "dynamic", "selector", "encode",
+                    "defs", "private", "protected", "public", "package"},
+                   true)
+            .Cases({"optional", "required", "try", "catch", "finally", "throw",
+                    "synchronized", "autoreleasepool", "import", "available",
+                    "compatibility_alias", "YES", "NO", "true", "false"},
+                   true)
+            .Default(false)) {
+      return;
+    }
+    if (P < End && (*P == '(' || *P == '{')) {
+      if (const char *Close = skipGcppGroup(P, End))
+        P = Close;
+    }
+    Tok.Tok.setKind(tok::identifier);
+    Tok.setType(TT_AttributeMacro);
+    extendGcppToken(Tok, P);
+    return;
+  }
 }
 
 void FormatTokenLexer::handleTableGenMultilineString() {
