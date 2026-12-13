@@ -284,15 +284,15 @@ bool needsConcreteType(const TraitEntry &Entry) {
 bool evaluateTypeTrait(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                        APValue &Result) {
   uint64_t Kind = Args[0].getInt().getZExtValue();
-  if (Kind >= std::size(Traits))
-    return Ctx.failNotImplemented();
+  // <meta> passes the kinds of its own table, with their arity.
+  assert(Kind < std::size(Traits) && "unknown type trait kind");
   const TraitEntry &Entry = Traits[Kind];
 
   uint64_t Count = Args[2].getInt().getZExtValue();
   unsigned Arity =
       Entry.Own == OwnTrait::None ? getTypeTraitArity(Entry.Kind) : 1;
-  if (Arity ? Count != Arity : Count == 0)
-    return Ctx.failNotImplemented();
+  assert((Arity ? Count == Arity : Count != 0) &&
+         "a type trait with the wrong number of types");
 
   SmallVector<APValue, 4> Elements;
   if (!Ctx.readArray(1, Count, Elements))
@@ -331,8 +331,7 @@ bool evaluateTypeTrait(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 bool evaluateTypeTransform(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                            APValue &Result) {
   uint64_t Kind = Args[0].getInt().getZExtValue();
-  if (Kind >= std::size(Transforms))
-    return Ctx.failNotImplemented();
+  assert(Kind < std::size(Transforms) && "unknown type transform kind");
   const TransformEntry &Entry = Transforms[Kind];
 
   QualType T;

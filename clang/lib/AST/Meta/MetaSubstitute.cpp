@@ -660,8 +660,7 @@ bool meta::constantOf(MetaContext &Ctx, ReflectionValue R,
   // element made into a template parameter object of type const T[n]
   // (P2996R13 [meta.reflection.extract], R5).
   if (const ArrayType *AT = C.getAsArrayType(GL->getType())) {
-    if (!V.isArray())
-      return Ctx.failNotImplemented();
+    assert(V.isArray() && "the value of an array is not an array");
     QualType ElemTy = AT->getElementType().getUnqualifiedType();
     SmallVector<ReflectionValue, 16> Elems;
     for (unsigned I = 0, N = V.getArraySize(); I != N; ++I) {
