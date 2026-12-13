@@ -141,8 +141,9 @@ enum class InjectedPosition {
   Enumerators,
   /// The declaration of one local variable of a statement place (spec 7.5),
   /// at the site in the function being instantiated: of a for-init, an
-  /// init-statement or a condition, or, with InjectionContext::ForRange, of
-  /// a range-for whose range is parsed. The variable is returned in
+  /// init-statement or a condition, or of a range-for whose range is parsed
+  /// (InjectionContext::StatementEnd is ':'). What follows the declaration
+  /// in the tokens is a syntax error there. The variable is returned in
   /// InjectedResult::Decls.
   StatementVariable,
 };
@@ -179,8 +180,10 @@ struct InjectionContext : InjectionSite {
   /// (of the class being parsed) and StatementSeq only; Decorators is always
   /// parsed in place.
   bool InPlace = false;
-  /// StatementVariable: the variable of a range-for.
-  bool ForRange = false;
+  /// StatementVariable: the token that ends the declaration in that place:
+  /// ':' of a range-for, ')' of the condition of an if, a switch or a
+  /// while, ';' otherwise.
+  tok::TokenKind StatementEnd = tok::semi;
   /// StatementSeq: if set, called with what each statement of the sequence
   /// produced (a consteval block: itself and what it injected) as soon as it
   /// is parsed, before the next one is, instead of collecting the statements

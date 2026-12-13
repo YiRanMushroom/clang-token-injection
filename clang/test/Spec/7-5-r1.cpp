@@ -62,6 +62,21 @@ template <class T> constexpr int r_while() { int n = 0; while (@rl T e = n) retu
 static_assert(r_cond<int>() == 15 && r_if<int>() == 15 && r_for<int>() == 15 && r_range<int>() == 19);
 static_assert(r_switch<int>(5) == 23 && r_ref<int>() == 3 && r_lambda<int>() == 15 && r_while<int>() == 15);
 
-// Not implemented yet: declarations after the first (GAP-7-5-REPLACE-MORE-DECLS).
-consteval decorator_result two(info v) { return replace(^^{ long \(id(identifier_of(v))) = 7; int extra = 3; }); }
-void more() { if (@two int e = 1) {} } // expected-error {{'replace' in a decorator result is not implemented yet}}
+// The tokens are one declaration of that place, with no terminating ';': what follows it is the
+// ordinary syntax error there (user ruling 2026-12-13), in a template too.
+consteval decorator_result two(info v) { return replace(^^{ long \(id(identifier_of(v))) = 7; int extra = 3 }); }
+consteval decorator_result semi(info v) { return replace(^^{ long \(id(identifier_of(v))) = 7; }); }
+consteval decorator_result tworr(info v) { return replace(^^{ long \(id(identifier_of(v))); int extra }); }
+void n_cond() { if (@two int e = 1) {} } // expected-error {{expected ')'}}
+void n_init() { if (@two int e = 1; true) {} } // expected-error {{extraneous ';' before ';'}}
+void n_semi() { if (@semi int e = 1; true) {} } // expected-error {{extraneous ';' before ';'}}
+void n_for() { for (@two int i = 1; ;) {} } // expected-error {{extraneous ';' before ';'}}
+void n_forcond() { for (; @two int e = 1; ) {} } // expected-error {{extraneous ';' before ';'}}
+void n_while() { while (@two int e = 1) {} } // expected-error {{expected ')'}}
+void n_switch() { switch (@two int e = 1) {} } // expected-error {{expected ')'}}
+void n_range() { long a[2] = {}; for (@tworr long e : a) {} } // expected-error {{expected ':'}}
+template <class T> void t_cond() { if (@two T e = 1) {} } // expected-error {{expected ')'}}
+template <class T> void t_init() { if (@semi T e = 1; true) {} } // expected-error {{extraneous ';' before ';'}}
+template <class T> void t_forcond() { for (; @two T e = 1; ) {} } // expected-error {{extraneous ';' before ';'}}
+template <class T> void t_range() { long a[2] = {}; for (@tworr T e : a) {} } // expected-error {{expected ':'}}
+void use() { t_cond<int>(); t_init<int>(); t_forcond<int>(); t_range<long>(); }
