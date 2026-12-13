@@ -208,8 +208,9 @@ std::string tokenInjectionMacroDefinition(ParsedAST &AST,
 /// Text edits there would change the call, not the code the location is in.
 bool isInTokenInjectionMacroCall(const SourceManager &SM, SourceLocation Loc);
 /// Token injection: a location on the '@' of a decorator ('@d declaration')
-/// stands for the decorator written after it: the location of the token after
-/// the '@'. Any other location is returned unchanged.
+/// stands for the decorator written after it: the location of its name, the
+/// last one of a qualified name ('@ns::d'). Any other location is returned
+/// unchanged.
 SourceLocation decoratorNameLoc(SourceLocation Loc,
                                 const syntax::TokenBuffer &TB);
 
