@@ -781,7 +781,8 @@ enum ASTRecordTypes {
 
   /// What waits for an importer's specializations or derived classes
   /// (-fdecorators; SemaDecorator::forEachSaved): for each, [kind, entity,
-  /// metafunction, type, operation kind, has tokens, tokens, location].
+  /// metafunction, type, operation kind, has tokens, tokens, operation
+  /// metafunction, operation namespace, operation site, location].
   DECORATOR_HOOKS = 87,
 };
 

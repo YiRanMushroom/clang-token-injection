@@ -374,6 +374,9 @@ private:
 
   /// The macro as written, for diagnostics: the name, or the splice.
   std::string diagName() const;
+  /// Whether the template arguments written in the call depend on a template
+  /// parameter (name<T>!()).
+  bool dependentTemplateArgs() const;
 
   /// The parsed call depends on a template parameter (\p IsExpression: an
   /// expression macro was found): the expression that waits for the
@@ -656,7 +659,7 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
        Site == MacroCallSite::DeclSpecifier ||
        Site == MacroCallSite::DeclSpecifierScan)) {
     P.Diag(NameLoc, diag::err_ti_macro_expr_dependent)
-        << diagName() << !IsExpression;
+        << diagName() << !IsExpression << dependentTemplateArgs();
     return ExprError();
   }
   SmallVector<Token, 32> Toks(ReceiverTokens.begin(), ReceiverTokens.end());
@@ -689,8 +692,15 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
   }
 
   P.Diag(NameLoc, diag::err_ti_macro_expr_dependent)
-      << diagName() << !IsExpression;
+      << diagName() << !IsExpression << dependentTemplateArgs();
   return ExprError();
+}
+
+bool TokenInjectionParser::MacroCallParser::dependentTemplateArgs() const {
+  return HasTemplateArgs &&
+         llvm::any_of(TemplateArgs.arguments(), [](const TemplateArgumentLoc &A) {
+           return A.getArgument().isDependent();
+         });
 }
 
 SemaTokenInjection::MacroExpansion
