@@ -2705,6 +2705,102 @@ void SemaDecorator::runFinal(const Final &F) {
   }
 }
 
+void SemaDecorator::forEachSaved(
+    llvm::function_ref<void(const Saved &)> F) const {
+  auto Hooks = [&](SavedKind Kind, const Decl *Entity, const auto &V) {
+    for (const auto &[Metafn, Loc] : V)
+      if (!ReadHooks.count({Entity, Metafn})) {
+        Saved E{Kind, Entity, Metafn};
+        E.Loc = Loc;
+        F(E);
+      }
+  };
+  for (const auto &[TD, V] : SubstitutionHooks)
+    Hooks(SavedKind::Substitution, TD, V);
+  for (const auto &[Pattern, V] : InstantiationHooks)
+    for (const auto &[Metafn, Loc] : V)
+      if (!ReadHooks.count({Pattern, Metafn})) {
+        Saved E{LimitedInstantiationHooks.count({Pattern, Metafn})
+                    ? SavedKind::LimitedInstantiation
+                    : SavedKind::Instantiation,
+                Pattern, Metafn};
+        E.Loc = Loc;
+        F(E);
+      }
+  for (const auto &[RD, V] : DerivedHooks)
+    Hooks(SavedKind::Derived, RD, V);
+  auto Code = [&](SavedKind Kind, const Decl *Entity, const auto &Ops) {
+    for (const Operation &Op : Ops)
+      if (!ReadTokens.count(Op.Tokens)) {
+        Saved E{Kind, Entity};
+        E.Op = Op;
+        F(E);
+      }
+  };
+  for (const auto &[CT, Ops] : MemberTemplateMembers)
+    Code(SavedKind::MemberTemplateMembers, CT, Ops);
+  for (const auto &[Pattern, Ops] : TemplateAdditions)
+    Code(SavedKind::TemplateAddition, Pattern, Ops);
+  for (const auto &Run : SubstitutionsRun) {
+    if (ReadSubstitutionsRun.count(Run))
+      continue;
+    Saved E{SavedKind::SubstitutionRun, nullptr, Run.first};
+    if (const auto *T = dyn_cast<const Type *>(Run.second))
+      E.Type = QualType(T, 0);
+    else
+      E.Entity = cast<const Decl *>(Run.second);
+    F(E);
+  }
+}
+
+void SemaDecorator::addSaved(const Saved &E) {
+  auto Hook = [&](auto &V) {
+    const Decl *Entity = E.Entity->getCanonicalDecl();
+    if (!ReadHooks.insert({Entity, E.Metafn}).second)
+      return;
+    for (const auto &H : V)
+      if (H.first == E.Metafn)
+        return;
+    V.push_back({E.Metafn, E.Loc});
+  };
+  switch (E.Kind) {
+  case SavedKind::Substitution:
+    Hook(SubstitutionHooks[E.Entity->getCanonicalDecl()]);
+    return;
+  case SavedKind::LimitedInstantiation:
+    LimitedInstantiationHooks.insert(
+        {cast<CXXRecordDecl>(E.Entity->getCanonicalDecl()), E.Metafn});
+    [[fallthrough]];
+  case SavedKind::Instantiation:
+    Hook(InstantiationHooks[cast<CXXRecordDecl>(E.Entity->getCanonicalDecl())]);
+    return;
+  case SavedKind::Derived:
+    Hook(DerivedHooks[cast<CXXRecordDecl>(E.Entity->getCanonicalDecl())]);
+    return;
+  case SavedKind::MemberTemplateMembers:
+    ReadTokens.insert(E.Op.Tokens);
+    MemberTemplateMembers[cast<ClassTemplateDecl>(E.Entity->getCanonicalDecl())]
+        .push_back(E.Op);
+    return;
+  case SavedKind::TemplateAddition:
+    ReadTokens.insert(E.Op.Tokens);
+    TemplateAdditionTokens.insert(E.Op.Tokens);
+    TemplateAdditions[cast<CXXRecordDecl>(E.Entity->getCanonicalDecl())]
+        .push_back(E.Op);
+    return;
+  case SavedKind::SubstitutionRun: {
+    SpecializationKey Key;
+    if (E.Entity)
+      Key = E.Entity->getCanonicalDecl();
+    else
+      Key = E.Type.getCanonicalType().getTypePtr();
+    SubstitutionsRun.insert({E.Metafn, Key});
+    ReadSubstitutionsRun.insert({E.Metafn, Key});
+    return;
+  }
+  }
+}
+
 bool SemaDecorator::attachOnSubstitution(Decl *Entity, const Decl *Metafn,
                                          SourceLocation Loc) {
   auto *TD = dyn_cast<TemplateDecl>(Entity);
@@ -2742,7 +2838,7 @@ bool SemaDecorator::attachOnSubstitution(Decl *Entity, const Decl *Metafn,
 }
 
 void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
-                                         QualType T, const void *Key,
+                                         QualType T, SpecializationKey Key,
                                          SourceLocation Loc) {
   auto It = SubstitutionHooks.find(TD->getCanonicalDecl());
   if (It == SubstitutionHooks.end())

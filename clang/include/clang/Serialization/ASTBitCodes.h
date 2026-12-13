@@ -778,6 +778,11 @@ enum ASTRecordTypes {
   /// refer to, each once: [N, the start of each, then their fields]
   /// (ASTRecordWriter::writePreprocessorPartRef refers by index).
   PREPROCESSOR_PARTS = 86,
+
+  /// What waits for an importer's specializations or derived classes
+  /// (-fdecorators; SemaDecorator::forEachSaved): for each, [kind, entity,
+  /// metafunction, type, operation kind, has tokens, tokens, location].
+  DECORATOR_HOOKS = 87,
 };
 
 /// Record types used within a source manager block.

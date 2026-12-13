@@ -4098,7 +4098,7 @@ QualType Sema::CheckTemplateIdType(ElaboratedTypeKeyword Keyword,
                   ElaboratedTypeKeyword::None,
                   Context.getCanonicalTemplateName(TemplateName(Template)),
                   CTAI.CanonicalConverted)
-              .getAsOpaquePtr(),
+              .getTypePtr(),
           TemplateLoc);
   }
   return Result;
