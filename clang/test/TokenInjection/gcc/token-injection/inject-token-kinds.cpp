@@ -5,6 +5,7 @@
 // P4380R1 §2 — every kind of token the M2 library makes, through an injection: value tokens keep type and value, string values are literals, operators and punctuators are themselves, tokenize output parses like source, a local constexpr sequence can be interpolated in a consteval block
 
 #include <meta>
+#include <gtl/tokens>
 #include <string_view>
 
 using namespace std::literals;
@@ -72,7 +73,7 @@ static_assert(tk == 28 && ^^decltype(tk) == ^^const unsigned long long);
 
 // A sequence built with the library and taken apart again.
 consteval {
-  std::meta::list_builder lb(^^{ + });
+  gtl::list_builder lb(^^{ + });
   for (int i = 1; i <= 4; ++i)
     lb += ^^{ \(std::meta::reflect_constant(i)) };
   std::meta::token_sequence sum = lb;

@@ -1,6 +1,6 @@
 // Token sequences through <meta> without token sequence literals (T1-OPS):
 // tokenize, id, str_lit, the token_sequence members, the token queries,
-// display_string_of, list_builder and the interpolation entry points that a
+// display_string_of and the interpolation entry points that a
 // literal ^^{ } uses (__interp, __interp_list, __tokens_literal).
 //
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fcxx-exceptions -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
@@ -193,16 +193,6 @@ static_assert(__interp_list(punctuator::semicolon, ab, ab) ==
 static_assert(__interp_list(tokenize("||"), id("x"), id("y")) ==
               tokenize("x || y"));
 static_assert(__tokens_literal(__builtin_ti_token_seq(0, ab)) == ab);
-
-// list_builder: the delimiter only between pieces that are not empty.
-consteval token_sequence build_list() {
-  list_builder lb(tokenize(","));
-  lb += ab;
-  lb += token_sequence();
-  lb += id("c");
-  return lb;
-}
-static_assert(build_list() == tokenize("a + b , c"));
 
 // Violated preconditions throw std::meta::exception.
 template <class F> consteval bool throws(F f) {

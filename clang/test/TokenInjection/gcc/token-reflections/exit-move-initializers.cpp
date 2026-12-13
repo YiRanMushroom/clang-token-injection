@@ -4,6 +4,7 @@
 // project extension X1 — exit example, without injection: carry a class's default member initializers and a constructor's mem-initializer-list and body over into the text of another class
 
 #include <meta>
+#include <gtl/tokens>
 #include <string_view>
 
 struct Src {
@@ -34,7 +35,7 @@ consteval std::meta::token_sequence clone(std::meta::info cls, std::string_view 
     body += ^^{ ; };
   }
   auto fb = function_body_of(ctor(cls));
-  std::meta::list_builder inits(^^{ , });
+  gtl::list_builder inits(^^{ , });
   for (auto [what, init] : member_initializers_of(fb))
     inits += ^^{ \(std::meta::id(identifier_of(what))) \(init) };
   body += ^^{ \(std::meta::id(name))(int x) : \(inits) \(body_tokens_of(fb)) };

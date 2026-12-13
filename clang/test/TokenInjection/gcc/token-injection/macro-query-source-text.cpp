@@ -10,6 +10,7 @@
 //   consteval auto source_text_of(token_sequence) -> string_view;
 
 #include <meta>
+#include <gtl/tokens>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -50,7 +51,7 @@ static_assert(sizeof(text!(f())) == sizeof("f()"));
 // neither piece.
 // DECISION NEEDED: source_text_of a piece cut out of a macro argument by split_commas or subseq.
 // Assumed: works when the piece is a contiguous run of the argument's tokens.
-consteval auto second_text(seq, seq args_) -> seq { auto parts_ = std::meta::split_commas(args_); seq b = parts_[1];
+consteval auto second_text(seq, seq args_) -> seq { auto parts_ = gtl::split_commas(args_); seq b = parts_[1];
     return ^^{ \(std::meta::str_lit(source_text_of(b))) };
 } consteval second_text!(...) = second_text;
 static_assert(second_text!(f(1, 2), g()) == "g()"sv);

@@ -13,6 +13,7 @@
 // `obj.Base::name!(...)` keeps member semantics.
 
 #include <meta>
+#include <gtl/tokens>
 
 using seq = std::meta::token_sequence;
 
@@ -26,7 +27,7 @@ namespace my {
     return std::meta::macro_receiver_is_arrow() ? ^^{ ((\(receiver))->v) } : ^^{ ((\(receiver)).v) };
   }
   consteval auto plus_impl(seq receiver, seq args) -> seq {
-    if (receiver.empty()) return ^^{ (1000 + \(std::meta::reflect_constant(std::meta::split_commas(args).size()))) };
+    if (receiver.empty()) return ^^{ (1000 + \(std::meta::reflect_constant(gtl::split_commas(args).size()))) };
     return ^^{ ((\(receiver)).v + (\(args))) };
   }
   consteval plus!(this const P&, int) = plus_impl; consteval plus_n!(const P&, int) = plus_impl;

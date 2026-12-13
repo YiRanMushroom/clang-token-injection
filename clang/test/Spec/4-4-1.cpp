@@ -12,6 +12,7 @@
 //--- gen.cppm
 native module;
 #include <meta>
+#include <gtl/tokens>
 #include <string>
 export native module gen;
 // native version
@@ -19,7 +20,7 @@ export native module gen;
 export std::meta::native::token_sequence getters(std::meta::native::token_sequence fields) {
   using namespace std::meta::native;
   token_sequence out;
-  for (auto f : split_commas(fields))
+  for (auto f : gtl::split_commas(fields))
     out = out + tokenize("auto get_" + source_text_of(f) + "() const { return ") + f + tokenize("; }");
   return out;
 }

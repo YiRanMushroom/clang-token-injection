@@ -10,6 +10,7 @@
 // template was parsed.)
 
 #include <meta>
+#include <gtl/tokens>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -28,7 +29,7 @@ static_assert(size<int> == sizeof(int));
 
 // Statement and declaration positions inside templates.
 consteval auto declare(seq, seq args) -> seq {
-    auto parts = std::meta::split_commas(args);
+    auto parts = gtl::split_commas(args);
     seq type = parts[0], name = parts[1];
     return ^^{ \(type) \(name) {}; };
 }

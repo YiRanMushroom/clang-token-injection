@@ -8,6 +8,7 @@
 
 #include <concepts>
 #include <meta>
+#include <gtl/tokens>
 #include <source_location>
 #include <string_view>
 #include <vector>
@@ -52,7 +53,7 @@ consteval auto on_line_10_or_later(seq, seq e) -> seq {
 static_assert(on_line_10_or_later!(f()));
 
 // Each argument has its own location, and so does a slice of one.
-consteval auto second_line(seq, seq args_) -> seq { auto parts_ = std::meta::split_commas(args_); seq b = parts_[1];
+consteval auto second_line(seq, seq args_) -> seq { auto parts_ = gtl::split_commas(args_); seq b = parts_[1];
     return ^^{ \(std::meta::reflect_constant(source_location_of(b).line())) };
 }
 constexpr unsigned l2 = second_line!(f(),

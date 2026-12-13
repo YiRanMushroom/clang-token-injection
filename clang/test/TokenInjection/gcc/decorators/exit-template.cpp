@@ -5,6 +5,7 @@
 // X2 decorators exit — template <class T> @value struct Box (decorator after the template-head): the decorator runs on each specialization while it is open, sees its data members with the arguments substituted, and adds members to it (the version that makes the data members private under new names is exit-template-needs-remove.C)
 
 #include <meta>
+#include <gtl/tokens>
 #include <compare>
 #include <type_traits>
 
@@ -12,8 +13,8 @@ consteval std::meta::decorator_result value(std::meta::info cls) {
   auto ctx = std::meta::access_context::unchecked();
   auto name = std::meta::id(identifier_of(template_of(cls)));
   std::meta::token_sequence getters = ^^{ };
-  auto params = std::meta::list_builder(^^{ , });
-  auto inits = std::meta::list_builder(^^{ , });
+  auto params = gtl::list_builder(^^{ , });
+  auto inits = gtl::list_builder(^^{ , });
   for (auto m : nonstatic_data_members_of(cls, ctx)) {
     auto id = std::meta::id(identifier_of(m));
     auto getter = std::meta::id("get_", identifier_of(m));

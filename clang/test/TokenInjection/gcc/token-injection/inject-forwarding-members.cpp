@@ -3,14 +3,15 @@
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
 // P4380R1 §2.1 — build parameter and argument lists piecewise with list_builder, optional `const` token (example from P3294R2 §4.11)
-// Uses std::meta::list_builder and std::meta::id from M2.
+// Uses gtl::list_builder and std::meta::id from M2.
 
 #include <meta>
+#include <gtl/tokens>
 #include <string_view>
 #include <type_traits>
 
 consteval auto tokens_for(std::meta::info mem) -> std::meta::token_sequence {
-  std::meta::list_builder params(^^{ , }), args(^^{ , });
+  gtl::list_builder params(^^{ , }), args(^^{ , });
   int k = 0;
   for (auto param : parameters_of(mem)) {
     auto pN = std::meta::id("p", k++);

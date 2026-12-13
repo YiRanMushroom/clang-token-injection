@@ -11,6 +11,7 @@
 #include <cassert>
 #include <functional>
 #include <meta>
+#include <gtl/tokens>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -52,7 +53,7 @@ struct MockCalculator : Calculator {
             std::meta::info ret = return_type_of(m);
 
             // The handler member's type: std::function<R(Params...)>.
-            auto ptypes = std::meta::list_builder(^^{ , });
+            auto ptypes = gtl::list_builder(^^{ , });
             for (std::meta::info p : parameters_of(m)) {
                 ptypes += ^^{ \(type_of(p)) };
             }

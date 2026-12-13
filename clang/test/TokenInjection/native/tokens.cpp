@@ -37,7 +37,7 @@ export namespace gen {
 // The example of 4.4: tokens in, tokens out, injected by the caller.
 @impl token_sequence getters(token_sequence fields) {
   token_sequence out;
-  for (auto f : split_commas(fields))
+  for (auto f : gtl::split_commas(fields))
     out = out + tokenize("auto get_" + source_text_of(f) + "() const { return ") +
           f + tokenize("; }");
   return out;
@@ -64,8 +64,8 @@ export namespace gen {
          s.back() == id("b") && !s.empty() && token_sequence{}.empty() &&
          (s.end() - s.begin()) == 3 && s == tokenize("a + b") &&
          !(s == tokenize("a + c")) && token_sequence(id("x", 1)) == tokenize("x1") &&
-         split_commas(tokenize("A<b, c>")).size() == 2 &&
-         split_commas(tokenize("A<b, c>"), {.angle_brackets = true}).size() == 1;
+         gtl::split_commas(tokenize("A<b, c>")).size() == 2 &&
+         gtl::split_commas(tokenize("A<b, c>"), {.angle_brackets = true}).size() == 1;
 }
 @impl token_sequence built() {
   token_sequence s = tokenize("int v = ", 4, ";");
@@ -95,7 +95,7 @@ export namespace gen {
   return out;
 }
 @impl int check_fields(token_sequence fields) {
-  for (auto f : split_commas(fields))
+  for (auto f : gtl::split_commas(fields))
     if (source_text_of(f) == "bad")
       error_at(f, "no field named bad");
   return 0;

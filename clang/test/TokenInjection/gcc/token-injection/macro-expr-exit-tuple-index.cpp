@@ -11,13 +11,14 @@
 #include <concepts>
 #include <cstddef>
 #include <meta>
+#include <gtl/tokens>
 #include <string>
 #include <tuple>
 
 using seq = std::meta::token_sequence;
 
 consteval auto index_impl(seq receiver, seq args) -> seq {
-  if (std::meta::split_commas(args).size() != 1) throw "one index expected";
+  if (gtl::split_commas(args).size() != 1) throw "one index expected";
   return ^^{ std::get<\(args)>((\(receiver)).elems) };
 }
 

@@ -2,27 +2,28 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
-// P4380R1 §2.1 — std::meta::list_builder: delimited concatenation that skips empty pieces and converts to token_sequence
+// P4380R1 §2.1 — gtl::list_builder: delimited concatenation that skips empty pieces and converts to token_sequence
 // Behaviour follows the class definition printed in §2.1 and the listing in §4.1.
 
 #include <meta>
+#include <gtl/tokens>
 #include <string_view>
 #include <type_traits>
 #include <vector>
 
-using std::meta::list_builder;
+using gtl::list_builder;
 using std::meta::token_sequence;
 
 // explicit list_builder(token_sequence delim = ^^{ });
-static_assert(std::is_constructible_v<list_builder, token_sequence>);
-static_assert(std::is_default_constructible_v<list_builder>);
-static_assert(!std::is_convertible_v<token_sequence, list_builder>);     // explicit
+static_assert(std::is_constructible_v<list_builder<>, token_sequence>);
+static_assert(std::is_default_constructible_v<list_builder<>>);
+static_assert(!std::is_convertible_v<token_sequence, list_builder<>>);     // explicit
 // operator token_sequence() const — implicit
-static_assert(std::is_convertible_v<list_builder const&, token_sequence>);
+static_assert(std::is_convertible_v<list_builder<> const&, token_sequence>);
 
 // With a delimiter: placed between pieces, never first or last.
 consteval token_sequence comma_list(std::vector<token_sequence> pieces) {
-  auto result = std::meta::list_builder(^^{ , });
+  auto result = gtl::list_builder(^^{ , });
   for (auto const& p : pieces) result += p;
   return result;                                  // implicit conversion
 }
@@ -37,7 +38,7 @@ static_assert(comma_list({^^{ }, ^^{ }}) == ^^{ });
 
 // Without a delimiter: plain concatenation (§2.1 `vtable_members`, `forwarders`).
 consteval token_sequence statements() {
-  auto body = std::meta::list_builder();
+  auto body = gtl::list_builder();
   body += ^^{ a(); };
   body += ^^{ };
   body += ^^{ b(); };
@@ -64,8 +65,8 @@ static_assert(names(3) == ^^{ p0, p1, p2 });
 static_assert(names(0).empty());
 
 // operator+= returns void (§2.1, §4.1).
-static_assert(std::is_void_v<decltype(std::declval<list_builder&>() += std::declval<token_sequence>())>);
-static_assert(std::is_void_v<decltype(std::declval<list_builder&>() += std::declval<std::meta::token>())>);
+static_assert(std::is_void_v<decltype(std::declval<list_builder<>&>() += std::declval<token_sequence>())>);
+static_assert(std::is_void_v<decltype(std::declval<list_builder<>&>() += std::declval<std::meta::token>())>);
 
 // One builder appended to another: converts, then counts as one piece
 // (§2.1 `params += param_tokens(parameters_of(mem));`).
@@ -80,7 +81,7 @@ static_assert(nested() == ^^{ void const*, int, long });
 
 // Two declarators on one line, as §2.1 writes them.
 consteval bool two_builders() {
-  std::meta::list_builder params(^^{ , }), args(^^{ , });
+  gtl::list_builder params(^^{ , }), args(^^{ , });
   params += ^^{ int p0 };
   args += ^^{ p0 };
   params += ^^{ int p1 };

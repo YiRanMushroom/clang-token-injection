@@ -20,6 +20,11 @@
 //   gtl::find_top_level(s, ",")       index of the first top-level match, or
 //                                     s.size()
 //   gtl::split_top_level(s, ",")      the pieces between top-level matches
+//   gtl::split_commas(s, {.angle_brackets = true})
+//                                     the pieces between top-level commas,
+//                                     < > as brackets too if asked
+//   gtl::list_builder(delim)          += pieces, joined by delim where not
+//                                     empty
 //   gtl::spelling_of(tok)             the spelling of one token as written
 //   gtl::literal_value<T>(tok)        the value of a literal token
 //   gtl::token_cursor                 a cursor for a hand-written parser
@@ -310,6 +315,96 @@ split_top_level(const std::meta::native::token_sequence &__s,
   return __split_top_level<__token_ops<std::meta::native::token_sequence>>(
       __s, __spelling);
 }
+
+/// Options of split_commas.
+struct split_options {
+  /// Also treat < and > as brackets: every < opens one, > closes one and >>
+  /// two; a > with no < open inside the same (), [] or {} is an ordinary
+  /// token, and so are >=, >>= and ->.
+  bool angle_brackets = false;
+};
+
+template <class _Ops>
+constexpr std::vector<typename _Ops::sequence>
+__split_commas(const typename _Ops::sequence &__s, split_options __o) {
+  std::vector<typename _Ops::sequence> __r;
+  std::size_t __n = __s.size();
+  if (__n == 0)
+    return __r;
+  int __depth = 0;
+  std::vector<int> __angles; // the bracket depth of each open <
+  auto __close_angle = [&] {
+    if (__o.angle_brackets && !__angles.empty() && __angles.back() == __depth)
+      __angles.pop_back();
+  };
+  std::size_t __start = 0;
+  for (std::size_t __i = 0; __i != __n; ++__i) {
+    // The punctuator characters of the token, its only query (a digraph
+    // has those of its punctuator; [: and :] are no brackets).
+    std::string __c = _Ops::punct_chars(__s[__i]);
+    if (__c == "(" || __c == "[" || __c == "{") {
+      ++__depth;
+    } else if (__c == ")" || __c == "]" || __c == "}") {
+      if (__depth > 0)
+        --__depth;
+      while (!__angles.empty() && __angles.back() > __depth)
+        __angles.pop_back();
+    } else if (__c == "<") {
+      if (__o.angle_brackets)
+        __angles.push_back(__depth);
+    } else if (__c == ">>") {
+      __close_angle();
+      __close_angle();
+    } else if (__c == ">") {
+      __close_angle();
+    } else if (__c == "," && __depth == 0 && __angles.empty()) {
+      __r.push_back(__s.subseq(__start, __i - __start));
+      __start = __i + 1;
+    }
+  }
+  __r.push_back(__s.subseq(__start, __n - __start));
+  return __r;
+}
+
+/// The pieces of __s between its top-level commas, without the commas: none
+/// for an empty sequence, an empty last piece after a trailing comma. (), []
+/// and {} (also as digraphs) nest; a closer that matches nothing does not go
+/// below the top level, and ends every < opened inside it. The splice
+/// delimiters [: :] are not brackets.
+consteval std::vector<std::meta::token_sequence>
+split_commas(const std::meta::token_sequence &__s, split_options __o = {}) {
+  return __split_commas<__token_ops<std::meta::token_sequence>>(__s, __o);
+}
+inline std::vector<std::meta::native::token_sequence>
+split_commas(const std::meta::native::token_sequence &__s,
+             split_options __o = {}) {
+  return __split_commas<__token_ops<std::meta::native::token_sequence>>(__s,
+                                                                        __o);
+}
+
+/// Concatenation with a delimiter between the pieces that are not empty:
+/// `gtl::list_builder params(^^{ , }); params += p; ... \tokens(params)`.
+/// Convertible to the sequence.
+template <class _Seq = std::meta::token_sequence> class list_builder {
+  _Seq __delim_;
+  _Seq __seq_;
+
+public:
+  constexpr explicit list_builder(_Seq __delim = _Seq()) : __delim_(__delim) {}
+
+  constexpr void operator+=(const _Seq &__piece) {
+    if (__piece.empty())
+      return;
+    if (!__seq_.empty())
+      __seq_ += __delim_;
+    __seq_ += __piece;
+  }
+  constexpr void operator+=(typename __token_ops<_Seq>::token __t) {
+    *this += _Seq() + __t;
+  }
+
+  constexpr operator _Seq() const { return __seq_; }
+};
 
 /// The value of the literal token __t: _Tp integral, floating, bool, char
 /// (or another character type) or std::string (a string literal,

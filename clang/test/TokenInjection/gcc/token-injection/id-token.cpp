@@ -7,6 +7,7 @@
 // m1/id-basic.C; this file checks what needs `token` as a type)
 
 #include <meta>
+#include <gtl/tokens>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -48,7 +49,7 @@ static_assert(token_sequence{id("x"), id("y")} == ^^{ x y });
 static_assert(^^{ auto } + id("v", 0) == ^^{ auto v0 });
 
 consteval token_sequence params(int n) {
-  auto out = std::meta::list_builder(^^{ , });
+  auto out = gtl::list_builder(^^{ , });
   for (int k = 0; k < n; ++k) {
     auto pN = id("p", k);                        // named first, then \(pN): §2.1
     out += ^^{ auto&& \(pN) };
