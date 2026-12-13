@@ -85,6 +85,9 @@ static bool isCppAttribute(bool IsCpp, const FormatToken &Tok) {
   // We assume nobody will name an ObjC variable 'using'.
   if (AttrTok->startsSequence(tok::kw_using, tok::identifier, tok::colon))
     return true;
+  // gcpp: an annotation, [[=expr]] (P3394).
+  if (AttrTok->is(tok::equal))
+    return true;
   if (AttrTok->isNot(tok::identifier))
     return false;
   while (AttrTok && !AttrTok->startsSequence(tok::r_square, tok::r_square)) {
@@ -889,6 +892,14 @@ private:
           }
         }
         ColonFound = true;
+      }
+      // An annotation: = at the start of an attribute list or after a comma
+      // in it belongs to its value, [[=a, =b]].
+      if (IsInnerSquare && CurrentToken->is(tok::equal) &&
+          CurrentToken->Previous &&
+          (CurrentToken->Previous == Left ||
+           CurrentToken->Previous->is(tok::comma))) {
+        CurrentToken->setFinalizedType(TT_AnnotationEqual);
       }
       if (CurrentToken->is(tok::comma) && Left->is(TT_ObjCMethodExpr) &&
           !ColonFound) {
@@ -5263,6 +5274,11 @@ bool TokenAnnotator::spaceRequiredBefore(const AnnotatedLine &Line,
   // gcpp: the arguments of a macro call stay at its name (name<T>!(t)).
   if (Right.is(TT_GcppMacroArgs))
     return false;
+  // gcpp: an annotation's = belongs to [[= (or the , before it): [[=a, =b]].
+  if (Left.is(TT_AnnotationEqual))
+    return false;
+  if (Right.is(TT_AnnotationEqual))
+    return Left.is(tok::comma);
 
   const bool IsVerilog = Style.isVerilog();
   assert(!IsVerilog || !IsCpp);

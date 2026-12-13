@@ -28,6 +28,7 @@ add_clang_library(clangSema
   JumpDiagnostics.cpp
   MultiplexExternalSemaSource.cpp
   NativeBuildCache.cpp
+  NativeQuiet.cpp
   NativeHelper.cpp
   ParsedAttr.cpp
   Scope.cpp

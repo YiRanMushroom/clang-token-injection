@@ -29,6 +29,8 @@ namespace format {
   TYPE(ArrayInitializerLSquare)                                                \
   TYPE(ArraySubscriptLSquare)                                                  \
   TYPE(AttributeColon)                                                         \
+  /* gcpp: the = of an annotation, [[=a, =b]] (P3394). */                      \
+  TYPE(AnnotationEqual)                                                        \
   TYPE(AttributeLParen)                                                        \
   TYPE(AttributeLSquare)                                                       \
   TYPE(AttributeMacro)                                                         \

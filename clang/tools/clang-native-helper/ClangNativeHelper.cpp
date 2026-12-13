@@ -17,6 +17,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/NativeHelperProtocol.h"
+#include "clang/Sema/NativeQuiet.h"
 #include "llvm/Support/DynamicLibrary.h"
 #include <cstdio>
 #include <cstdlib>
@@ -125,6 +126,7 @@ bool serve(std::string *Answer, int *AnswerStatus) {
       std::string Err;
       llvm::sys::DynamicLibrary DL =
           llvm::sys::DynamicLibrary::getPermanentLibrary(In.c_str(), &Err);
+      clang::quietNativeRuntimes();
       if (!DL.isValid()) {
         if (!writeAll(frame(Error, Err)))
           return false;

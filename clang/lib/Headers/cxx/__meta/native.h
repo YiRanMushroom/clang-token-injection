@@ -948,10 +948,13 @@ bool __native_shared_catch(const exception_ptr &__e, ::std::string &__res);
 
 /// _Thrown: the types of exceptions the native function threw in an earlier
 /// run of this call, named by the compiler (__native_types<...>).
+/// No exception leaves it, but it is not noexcept: on Windows the recovery of
+/// the compiler from a crash in native code unwinds through it (longjmp), and
+/// a noexcept frame would call terminate() there.
 template <class _Thrown, class _Rp, class... _Pp>
 int __native_thunk(_Rp (*__f)(_Pp...), const char *__input,
                    unsigned long long __n, char **__output,
-                   unsigned long long *__outn) noexcept {
+                   unsigned long long *__outn) try {
   using wire_data = __lazy_t<_Rp, ::std::meta::wire_data>;
   ::std::string __res;
   int __status = 0;
@@ -1012,6 +1015,8 @@ int __native_thunk(_Rp (*__f)(_Pp...), const char *__input,
   *__output = __buf;
   *__outn = __res.size();
   return __status;
+} catch (...) {
+  return 4;
 }
 
 inline void __native_free(char *__p) noexcept { ::std::free(__p); }
