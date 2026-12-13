@@ -1292,36 +1292,44 @@ void DeclPrinter::printTemplateParameters(const TemplateParameterList *Params,
     Out << ' ';
 }
 
+/// Prints \p Arg, the argument for the parameter \p Index of \p Params, in a
+/// template argument list after \p First arguments: the elements of a pack
+/// are arguments of the list, as the type printer prints them (`v<int,
+/// double>`, not `v<<int, double>>`, which reads as shift operators).
+static void printTemplateArgumentOfList(raw_ostream &Out,
+                                        const PrintingPolicy &Policy,
+                                        const TemplateArgument &Arg,
+                                        const TemplateParameterList *Params,
+                                        unsigned Index, bool &First) {
+  if (Arg.getKind() == TemplateArgument::Pack) {
+    for (const TemplateArgument &Element : Arg.pack_elements())
+      printTemplateArgumentOfList(Out, Policy, Element, Params, Index, First);
+    return;
+  }
+  if (!First)
+    Out << ", ";
+  First = false;
+  Arg.print(Policy, Out,
+            !Params || TemplateParameterList::shouldIncludeTypeForArgument(
+                           Policy, Params, Index));
+}
+
 void DeclPrinter::printTemplateArguments(ArrayRef<TemplateArgument> Args,
                                          const TemplateParameterList *Params) {
   Out << "<";
-  for (size_t I = 0, E = Args.size(); I < E; ++I) {
-    if (I)
-      Out << ", ";
-    if (!Params)
-      Args[I].print(Policy, Out, /*IncludeType*/ true);
-    else
-      Args[I].print(Policy, Out,
-                    TemplateParameterList::shouldIncludeTypeForArgument(
-                        Policy, Params, I));
-  }
+  bool First = true;
+  for (size_t I = 0, E = Args.size(); I < E; ++I)
+    printTemplateArgumentOfList(Out, Policy, Args[I], Params, I, First);
   Out << ">";
 }
 
 void DeclPrinter::printTemplateArguments(ArrayRef<TemplateArgumentLoc> Args,
                                          const TemplateParameterList *Params) {
   Out << "<";
-  for (size_t I = 0, E = Args.size(); I < E; ++I) {
-    if (I)
-      Out << ", ";
-    if (!Params)
-      Args[I].getArgument().print(Policy, Out, /*IncludeType*/ true);
-    else
-      Args[I].getArgument().print(
-          Policy, Out,
-          TemplateParameterList::shouldIncludeTypeForArgument(Policy, Params,
-                                                              I));
-  }
+  bool First = true;
+  for (size_t I = 0, E = Args.size(); I < E; ++I)
+    printTemplateArgumentOfList(Out, Policy, Args[I].getArgument(), Params, I,
+                                First);
   Out << ">";
 }
 

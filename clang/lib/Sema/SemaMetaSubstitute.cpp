@@ -221,6 +221,12 @@ QualType MetaSemaImpl::substitute(ClassTemplateDecl *TD,
   return substituteType(S, TD, TArgs, InstantiateLoc);
 }
 
+QualType MetaSemaImpl::substitute(BuiltinTemplateDecl *TD,
+                                  ArrayRef<TemplateArgument> TArgs,
+                                  SourceLocation InstantiateLoc) {
+  return substituteType(S, TD, TArgs, InstantiateLoc);
+}
+
 FunctionDecl *MetaSemaImpl::substitute(FunctionTemplateDecl *TD,
                                        ArrayRef<TemplateArgument> TArgs,
                                        SourceLocation InstantiateLoc) {

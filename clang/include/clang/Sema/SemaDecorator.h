@@ -161,6 +161,12 @@ public:
     /// declares no new declaration of it (a friend declaration naming a
     /// class declared earlier): it cannot be replaced (spec 11.3).
     const Decl *DeclaredBefore = nullptr;
+    /// A variable of a for-init, an init-statement, a condition or a
+    /// range-for being instantiated from this pattern with StatementArgs
+    /// (spec 7.5, runOnStatementVariable): 'replace' parses its tokens as a
+    /// declaration of that place.
+    const VarDecl *StatementPattern = nullptr;
+    const MultiLevelTemplateArgumentList *StatementArgs = nullptr;
   };
 
   /// Runs the decorators of the TIDecorators attribute of \p D, in the order
@@ -229,6 +235,20 @@ public:
   /// instantiation.
   void keepForInstantiation(const TIDecoratorsAttr *A, Decl *New,
                             const MultiLevelTemplateArgumentList &Args);
+  /// Spec 7.5, 10.5, 12.4: the decorators of the local variable \p Pattern
+  /// of a templated function, run on \p Inst, instantiated from it with
+  /// \p Args, before its initializer (std::meta::set_initializer may give
+  /// it one): of a declaration statement of a block (BlockDeclarations; what
+  /// they do to the block runs in TransformInjectedTokens), of a for-init,
+  /// an init-statement, a condition or a range-for.
+  void runOnStatementVariable(const VarDecl *Pattern, VarDecl *Inst,
+                              const MultiLevelTemplateArgumentList &Args);
+  /// What stands for the local variable \p Var after its decorators: \p Var
+  /// or its replacement.
+  Decl *localReplacementOf(Decl *Var) const;
+  /// The declarations of the block-scope declaration statement whose
+  /// instantiation runs their decorators (TransformInjectedTokens).
+  llvm::SmallPtrSet<const Decl *, 4> BlockDeclarations;
 
   /// Spec 12.4: the decorators of the friend function \p Pattern of a class
   /// template, which names one function, ran once on it: the annotations it

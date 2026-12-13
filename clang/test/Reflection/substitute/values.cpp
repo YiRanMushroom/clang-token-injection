@@ -76,6 +76,13 @@ static_assert(extract<int>(^^ref) == 42);
 static_assert(extract<E>(^^e1) == e1);
 static_assert(extract<int S::*>(^^S::m) == &S::m);
 static_assert(extract<int (S::*)() const>(^^S::get) == &S::get);
+// A pointer to member with a path (a member of a base).
+struct PB { int x; };
+struct PD : PB { int y; };
+constexpr int PD::*pm = &PB::x;
+constexpr PD pd{{7}, 2};
+static_assert(extract<int PD::*>(^^pm) == pm);
+static_assert(pd.*extract<int PD::*>(^^pm) == 7);
 
 // constant_of.
 static_assert(constant_of(^^g) == reflect_constant(42));

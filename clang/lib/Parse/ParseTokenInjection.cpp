@@ -1296,6 +1296,9 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   case InjectedPosition::Enumerators:
     parseEnumerators(IPS, Toks, Ctx, Result);
     break;
+  case InjectedPosition::StatementVariable:
+    parseStatementVariable(IPS, Toks, Ctx, Result);
+    break;
   }
   return IPS.succeeded();
 }
@@ -1323,6 +1326,7 @@ bool TokenInjectionParser::reachesConsumerWithEnclosing(
   case InjectedPosition::ClassHead:
   case InjectedPosition::TypeId:
   case InjectedPosition::Enumerators:
+  case InjectedPosition::StatementVariable:
     return false;
   }
   return DC->getRedeclContext()->isFileContext() && isBeingParsed(DC);
@@ -1632,6 +1636,51 @@ bool TokenInjectionParser::isBeingParsed(const DeclContext *NS) const {
   }
 }
 
+void TokenInjectionParser::parseStatementVariable(InjectedParseScope &IPS,
+                                                  ArrayRef<Token> Toks,
+                                                  const InjectionContext &Ctx,
+                                                  InjectedResult &Result) {
+  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
+  // One declaration of that place, with no terminating ';': what follows it
+  // is a syntax error there.
+  SmallVector<Token, 16> All(Toks.begin(), Toks.end());
+  size_t Begin;
+  size_t DeclEnd =
+      replacementDeclarationEnd(All, Begin, /*InStatement=*/true);
+  if (DeclEnd < All.size()) {
+    diagnoseAfterStatementDeclaration(All[DeclEnd], Ctx.StatementEnd);
+    All.resize(DeclEnd);
+  }
+  // The declaration stands when only what followed it was wrong.
+  unsigned ErrorsBefore = IPS.getNumErrors();
+  // The token that ends the declaration there: ':' of a range-for, whose
+  // range is parsed (ForRangeInit::RangeParsed), ';' otherwise.
+  bool ForRange = Ctx.StatementEnd == tok::colon;
+  Token End;
+  End.startToken();
+  End.setKind(ForRange ? tok::colon : tok::semi);
+  End.setLocation(Toks.empty() ? Ctx.Loc : Toks.back().getEndLoc());
+  End.setLength(0);
+  All.push_back(End);
+  IPS.enterTokens(All);
+  Parser::ForRangeInit FRI;
+  FRI.RangeParsed = true;
+  ParsedAttributes Attrs(P.AttrFactory), DeclSpecAttrs(P.AttrFactory);
+  SourceLocation ParsedEnd;
+  Parser::DeclGroupPtrTy DG = P.ParseSimpleDeclaration(
+      DeclaratorContext::ForInit, ParsedEnd, Attrs, DeclSpecAttrs,
+      /*RequireSemi=*/false, ForRange ? &FRI : nullptr);
+  if (!ForRange)
+    P.TryConsumeToken(tok::semi);
+  IPS.finishUnit(diag::err_ti_unexpected_injected_token);
+  if (!DG || IPS.getNumErrors() != ErrorsBefore) {
+    IPS.setFailed();
+    return;
+  }
+  for (Decl *D : DG.get())
+    Result.Decls.push_back(D);
+}
+
 void TokenInjectionParser::parseExpression(InjectedParseScope &IPS,
                                            ArrayRef<Token> Toks,
                                            const InjectionContext &Ctx,
@@ -1841,12 +1890,13 @@ void TokenInjectionParser::parseInitializer(InjectedParseScope &IPS,
     return;
   }
   auto *Var = cast<VarDecl>(Ctx.Owner);
-  assert(!Var->isLocalVarDeclOrParm() &&
-         "the initializer of a local variable: when a feature asks");
+  assert(!isa<ParmVarDecl>(Var) && "a default argument is not parsed here");
   Sema &Actions = P.Actions;
   DeclContext *DC = Var->getDeclContext();
   Sema::ContextRAII SavedContext(Actions, DC);
-  IPS.enterSite(DC, Ctx, /*LocalFrames=*/false);
+  // A local variable (spec 10.5): with the names visible at it
+  // (SemaTokenInjection::addLocalFrame).
+  IPS.enterSite(DC, Ctx, /*LocalFrames=*/Var->isLocalVarDecl());
   IPS.enterTokens(Toks);
 
   if (IPS.atEnd()) {

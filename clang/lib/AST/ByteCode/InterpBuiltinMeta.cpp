@@ -109,8 +109,8 @@ public:
     const Expr *ArgE = getCall()->getArg(ArgNo);
     QualType ElemTy = ArgE->getType()->getPointeeType();
     OptPrimType ElemT = S.getContext().classify(ElemTy);
-    if (!ElemT)
-      return failUnsupported();
+    // <meta> reads arrays of scalars and of std::meta::info only.
+    assert(ElemT && "an array argument of a meta builtin holds class objects");
 
     // Pointer plus Index, with the interpreter's own arithmetic and checks.
     using IndexT = PrimConv<PT_Uint64>::T;
@@ -182,8 +182,7 @@ public:
   bool writeElement(unsigned ArgNo, uint64_t Index,
                     const APValue &V) override {
     if (RawDst) {
-      if (!V.isReflection())
-        return failUnsupported();
+      assert(V.isReflection() && "raw results are std::meta::info only");
       uint64_t H = S.getRawMemory().handle(V.getReflection());
       std::memcpy(reinterpret_cast<void *>(uintptr_t(RawDst + Index * 8)), &H,
                   sizeof(H));
@@ -191,8 +190,9 @@ public:
     }
     const Expr *ArgE = getCall()->getArg(ArgNo);
     QualType ElemTy = ArgE->getType()->getPointeeType();
-    if (S.getContext().classify(ElemTy) != PT_Reflect || !V.isReflection())
-      return failUnsupported();
+    // The vector<info> queries (G3) are the only ones that write elements.
+    assert(S.getContext().classify(ElemTy) == PT_Reflect && V.isReflection() &&
+           "a meta builtin writes only std::meta::info");
 
     // Pointer plus Index, then a store, with the interpreter's own checks.
     using IndexT = PrimConv<PT_Uint64>::T;
@@ -490,10 +490,14 @@ static bool pushPrimitive(InterpState &S, CodePtr OpPC, PrimType T,
   case PT_Ptr:
     return pushLValue(S, OpPC, V, Loc);
   case PT_MemberPtr:
-    // G6: extract of a pointer to member.
-    if (!V.isMemberPointer() || !V.getMemberPointerPath().empty())
+    // G6: extract of a pointer to member, with its path as the compiler
+    // emits a constant one (Compiler::visitAPValue).
+    if (!V.isMemberPointer())
       return false;
     S.Stk.push<MemberPointer>(MemberPointer(V.getMemberPointerDecl()));
+    for (const CXXRecordDecl *Entry : V.getMemberPointerPath())
+      if (!CopyMemberPtrPath(S, Entry, V.isMemberPointerToDerivedMember()))
+        return false;
     return true;
   case PT_Reflect:
     if (!V.isReflection())

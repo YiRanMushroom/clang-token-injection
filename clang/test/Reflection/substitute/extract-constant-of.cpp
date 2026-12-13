@@ -28,4 +28,17 @@ static_assert(std::meta::extract<const int &>(^^i) == 42);
 
 constexpr int arr[] = {1, 2, 3};
 static_assert(std::meta::extract<const int *>(^^arr)[2] == 3);
-// expected-note@*:* 1 {{in call to '__throw_meta_exception(}}
+
+// A pointer into a string literal is not a template argument, so
+// reflect_constant cannot represent it; the reference path reads the variable.
+constexpr const char *lit = "ab";
+constexpr const char *e = std::meta::extract<const char *>(^^lit); // expected-error {{constexpr variable 'e' must be initialized by a constant expression}} expected-note {{in call to 'extract<const char *>(^^lit)'}}
+// expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'provided value cannot be represented by a reflection'}}
+static_assert(std::meta::extract<const char *const &>(^^lit) == lit);
+static_assert(std::meta::extract<const char *const &>(^^lit)[1] == 'b');
+consteval int local() {
+  constexpr int y = 3;
+  return std::meta::extract<int>(^^y);
+}
+static_assert(local() == 3);
+// expected-note@*:* 2 {{in call to '__throw_meta_exception(}}

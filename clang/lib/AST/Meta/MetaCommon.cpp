@@ -885,8 +885,14 @@ static constexpr MetaExceptionText MetaExceptionTexts[] = {
     forFunction("object_of", "reflection does not represent an object with "
                              "static storage duration, or a reference to such "
                              "an object"),
-    forFunction("constant_of", "reflection does not represent an annotation "
-                               "or a valid argument to a splice-expression"),
+    // constant_of(r) is reflect_constant([: r :]): a value it cannot
+    // represent fails with reflect_constant's text (the diagnostic's own).
+    forError("constant_of", diag::metafn_expected_reflection_of_but_got,
+             "reflection does not represent an annotation or a valid argument "
+             "to a splice-expression"),
+    forError("constant_of", diag::metafn_expected_reflection_of,
+             "reflection does not represent an annotation or a valid argument "
+             "to a splice-expression"),
     forFunction("parent_of", "reflection does not represent an entity with "
                              "parent"),
     forFunction("type_of", "reflection does not have a type"),

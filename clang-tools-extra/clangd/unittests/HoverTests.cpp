@@ -410,10 +410,30 @@ class Foo final {})cpp";
          HI.NamespaceScope = "";
          HI.Name = "foo";
          HI.Kind = index::SymbolKind::Function;
-         HI.Definition = "template <> void foo<Foo, char, 0, false, <>>()";
+         HI.Definition = "template <> void foo<Foo, char, 0, false>()";
          HI.ReturnType = "void";
          HI.Type = "void ()";
          HI.Parameters.emplace();
+       }},
+      // A specialization of a variadic function template: the elements of
+      // the pack are arguments of the list, not a list of their own
+      // (`v<<int, double>>` reads as shift operators).
+      {R"cpp(
+          template <class... T> int v(const T &...t) { return 0; }
+          int use = [[^v]](1, 2.0);
+          )cpp",
+       [](HoverInfo &HI) {
+         HI.NamespaceScope = "";
+         HI.Name = "v";
+         HI.Kind = index::SymbolKind::Function;
+         HI.Definition =
+             "template <> int v<int, double>(const int &t, const double &t)";
+         HI.ReturnType = "int";
+         HI.Type = "int (const int &, const double &)";
+         HI.Parameters = {
+             {{"const int &"}, std::string("t"), std::nullopt},
+             {{"const double &"}, std::string("t"), std::nullopt},
+         };
        }},
       // Function decl
       {R"cpp(
