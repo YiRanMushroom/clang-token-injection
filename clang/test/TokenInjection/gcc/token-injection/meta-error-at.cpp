@@ -7,9 +7,10 @@
 // reported; warning_at is -Wmeta-diagnostics.
 
 #include <meta>
+#include <gtl/tokens>
 
 using seq = std::meta::token_sequence;
-using std::meta::split_commas;
+using gtl::split_commas;
 
 // A raw-token macro that rejects its second and third arguments, where
 // they are written in the call, and returns the first.

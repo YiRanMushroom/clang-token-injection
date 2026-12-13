@@ -16,6 +16,7 @@
 // written as a call.
 
 #include <meta>
+#include <gtl/tokens>
 
 using seq = std::meta::token_sequence;
 
@@ -23,7 +24,7 @@ consteval auto count_impl(seq receiver, seq args) -> seq {
   return ^^{ \(std::meta::reflect_constant(receiver.size() * 10 + args.size())) };
 }
 consteval auto pieces_impl(seq, seq args) -> seq {
-  return ^^{ \(std::meta::reflect_constant(std::meta::split_commas(args).size())) };
+  return ^^{ \(std::meta::reflect_constant(gtl::split_commas(args).size())) };
 }
 consteval auto first_impl(seq receiver, seq) -> seq {
   return ^^{ (\(receiver)).v };

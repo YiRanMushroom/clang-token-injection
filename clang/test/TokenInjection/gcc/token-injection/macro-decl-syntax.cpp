@@ -11,15 +11,16 @@
 // the tokens.  A macro cannot be reflected (spec 3.3).
 
 #include <meta>
+#include <gtl/tokens>
 #include <string_view>
 using seq = std::meta::token_sequence;
 
-consteval seq first_impl(seq, seq a) { return ^^{ (\(std::meta::split_commas(a)[0])) }; }
+consteval seq first_impl(seq, seq a) { return ^^{ (\(gtl::split_commas(a)[0])) }; }
 consteval seq neg_impl(seq, seq a) { return ^^{ (-(\(a))) }; }
 consteval seq dneg_impl(seq, seq a) { return ^^{ (-2.0 * (\(a))) }; }
 consteval seq len_impl(seq r, seq a) { return ^^{ ((\(r)).n + ::std::string_view(\(a)).size()) }; }
 consteval seq getn_impl(seq r, seq) { return ^^{ (\(r)).n }; }
-consteval seq argc_impl(seq, seq a) { return ^^{ \(std::meta::reflect_constant(int(std::meta::split_commas(a).size()))) }; }
+consteval seq argc_impl(seq, seq a) { return ^^{ \(std::meta::reflect_constant(int(gtl::split_commas(a).size()))) }; }
 
 // Namespace scope; overloads; abbreviated template.
 consteval first!(auto&& a, auto&& b) = first_impl;

@@ -4,6 +4,7 @@
 // Spec chapter 1: token sequences.
 #include <array>
 #include <meta>
+#include <gtl/tokens>
 using seq = std::meta::token_sequence;
 using namespace std::meta;
 
@@ -110,10 +111,10 @@ namespace other {
 }
 
 // 1.5
-static_assert(split_commas(^^{ a, f(b, c), {d, e} }).size() == 3);
-static_assert(split_commas(^^{ A<b, c> }).size() == 2);
-static_assert(split_commas(^^{ A<b, c> }, {.angle_brackets = true}).size() == 1);
-static_assert(split_commas(^^{ }).size() == 0 && split_commas(^^{ a,,b }).size() == 3);
+static_assert(gtl::split_commas(^^{ a, f(b, c), {d, e} }).size() == 3);
+static_assert(gtl::split_commas(^^{ A<b, c> }).size() == 2);
+static_assert(gtl::split_commas(^^{ A<b, c> }, {.angle_brackets = true}).size() == 1);
+static_assert(gtl::split_commas(^^{ }).size() == 0 && gtl::split_commas(^^{ a,,b }).size() == 3);
 static_assert(source_text_of(^^{ a  +  b }) == "a  +  b");
 constexpr auto bad_text = source_text_of(^^{ a } + ^^{ b });       // expected-error {{}}
 static_assert(display_string_of(^^{ a + b }).size() > 0);

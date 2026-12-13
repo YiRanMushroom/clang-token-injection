@@ -6,6 +6,7 @@
 // X2 decorators round 2 exit — a decorator that changes the signature of a function template's specializations (T -> const T&, an added defaulted parameter): calls resolved with the template as written still work, since the transformed function accepts the same arguments; taking its address is an error (neg-templates.C)
 
 #include <meta>
+#include <gtl/tokens>
 #include <string_view>
 #include <string>
 #include <type_traits>
@@ -17,7 +18,7 @@ consteval std::string_view name_of(std::meta::info f) {
 }
 
 consteval auto by_ref(std::meta::info f) -> std::meta::token_sequence {
-  auto params = std::meta::list_builder(^^{ , });
+  auto params = gtl::list_builder(^^{ , });
   for (auto p : parameters_of(f))
     params += ^^{ const \(remove_cvref(type_of(p)))& \(std::meta::id(identifier_of(p))) };
   return ^^{

@@ -6,6 +6,7 @@
 // Only braces must balance inside a literal; parentheses and brackets need not.
 
 #include <meta>
+#include <gtl/tokens>
 
 constexpr int sum(auto... v) { return (0 + ... + v); }
 
@@ -29,7 +30,7 @@ static_assert(total == 10);
 struct P {
   int a, b;
   consteval {
-    auto inits = std::meta::list_builder(^^{ , });
+    auto inits = gtl::list_builder(^^{ , });
     inits += ^^{ a(1) };
     inits += ^^{ b(2) };
     queue_injection(^^{ constexpr P() : \(inits) { } });

@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <list>
 #include <meta>
+#include <gtl/tokens>
 #include <ranges>
 #include <string>
 #include <vector>
@@ -53,7 +54,7 @@ consteval auto lambda(seq, seq args) -> seq {
     params = params.subseq(1, params.size() - 2);
   seq decls;
   if (not params.empty())
-    for (seq name : std::meta::split_commas(params)) {
+    for (seq name : gtl::split_commas(params)) {
       if (not decls.empty()) decls += ^^{ , };
       decls += ^^{ auto&& \(name) };
     }
@@ -77,7 +78,7 @@ consteval auto map_fn(seq receiver, seq args) -> seq {
 } consteval map_fn!(this auto&&, ...) = map_fn;
 // reduce!{ init, (acc, v) => acc + v }
 consteval auto reduce(seq receiver, seq args) -> seq {
-  seq init = std::meta::split_commas(args)[0];
+  seq init = gtl::split_commas(args)[0];
   seq fn = args.subseq(init.size() + 1);
   return ^^{ std::ranges::fold_left(\(receiver), \(init), lambda!{ \(fn) }) };
 } consteval reduce!(...) = reduce; consteval reduce!(this auto&&, ...) = reduce;

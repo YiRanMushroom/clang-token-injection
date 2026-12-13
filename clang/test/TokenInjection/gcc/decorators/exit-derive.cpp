@@ -5,9 +5,10 @@
 // X2 decorators exit — a derive-like @with_eq: the class stays as written and an operator== over its data members is defined after it, in the enclosing namespace (define_outside)
 
 #include <meta>
+#include <gtl/tokens>
 
 consteval std::meta::decorator_result with_eq(std::meta::info cls) {
-  auto cmp = std::meta::list_builder(^^{ and });
+  auto cmp = gtl::list_builder(^^{ and });
   for (auto m : nonstatic_data_members_of(cls, std::meta::access_context::unchecked())) {
     auto mn = std::meta::id(identifier_of(m));
     cmp += ^^{ a.\(mn) == b.\(mn) };

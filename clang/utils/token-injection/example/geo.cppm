@@ -1,6 +1,7 @@
 // geo: the program uses its target version; its native version runs inside
 // the compiler.
 native target module;
+#include <gtl/tokens>
 #include <meta>
 export native target module geo;
 
@@ -17,7 +18,7 @@ int twice_sum(int a, int b); // geo_impl.cpp
 getters(std::meta::native::token_sequence fields) {
   using namespace std::meta::native;
   token_sequence out;
-  for (auto f : split_commas(fields))
+  for (auto f : gtl::split_commas(fields))
     out = out + tokenize("auto get_" + source_text_of(f) + "() const { return ") +
           f + tokenize("; }");
   return out;

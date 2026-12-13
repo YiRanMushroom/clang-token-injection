@@ -860,7 +860,6 @@ bool token_sequence::operator==(const token &__t) const {
 }
 
 using ::std::meta::punctuator;
-using ::std::meta::split_options;
 using ::std::meta::token_kind;
 
 /// One identifier token: the pieces (text and integers) concatenated.
@@ -874,17 +873,6 @@ template <class... _Ts> token str_lit(const _Ts &...__pieces) {
 /// The tokens of the pieces concatenated, lexed once.
 template <class... _Ts> token_sequence tokenize(const _Ts &...__pieces) {
   return __result_tokens(__query("tokenize", __pieces...));
-}
-/// The pieces of \p __s between its top-level commas (1.5).
-template <class _Dp = void>
-::std::vector<token_sequence> split_commas(const token_sequence &__s,
-                                                  split_options __o = {}) {
-  auto __v = __lquery<_Dp>("__native_split_commas", __s, __o.angle_brackets);
-  auto __l = __v[1];
-  __lazy_t<_Dp, ::std::vector<token_sequence>> __r;
-  for (::std::size_t __i = 0, __n = __l.size(); __i != __n; ++__i)
-    __r.push_back(token_sequence(info(__l[__i].template as<unsigned long long>(), 0), 0));
-  return __r;
 }
 template <class _Dp = void>
 ::std::string source_text_of(const token_sequence &__s) {

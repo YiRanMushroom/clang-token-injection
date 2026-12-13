@@ -7,6 +7,7 @@
 // class at its closing brace, checks it and keeps it.
 
 #include <meta>
+#include <gtl/tokens>
 #include <compare>
 #include <type_traits>
 
@@ -18,8 +19,8 @@ consteval std::meta::decorator_result value(std::meta::info cls) {
   auto name = std::meta::id(has_template_arguments(cls) ? identifier_of(template_of(cls)) : identifier_of(cls));
   std::meta::token_sequence data = ^^{ };
   std::meta::token_sequence getters = ^^{ };
-  auto params = std::meta::list_builder(^^{ , });
-  auto inits = std::meta::list_builder(^^{ , });
+  auto params = gtl::list_builder(^^{ , });
+  auto inits = gtl::list_builder(^^{ , });
   for (auto m : nonstatic_data_members_of(cls, ctx)) {
     auto id = std::meta::id(identifier_of(m));
     auto member = std::meta::id(identifier_of(m), "_");

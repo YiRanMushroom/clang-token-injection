@@ -9,12 +9,13 @@
 // the others as tokens; the levels are counted where the tokens are
 // finally parsed.
 #include <meta>
+#include <gtl/tokens>
 using seq = std::meta::token_sequence;
 
 // def_adder!(name, k) defines a macro name!(x) that expands to (x + k).
 // \(x) is the generated macro's; \^(k) is def_adder's.
 consteval seq def_adder(seq, seq args) {
-  auto parts = std::meta::split_commas(args);
+  auto parts = gtl::split_commas(args);
   seq name = parts[0], k = parts[1];
   return ^^{
     consteval seq \(name)(seq, seq x) {
@@ -30,11 +31,11 @@ static_assert(add9!(1) * 2 == 20);
 // def_maker!(maker, base) defines a macro maker!(name, k) that defines a
 // macro name!(x) expanding to (x + k + base): three literals.
 consteval seq def_maker(seq, seq args) {
-  auto parts = std::meta::split_commas(args);
+  auto parts = gtl::split_commas(args);
   seq maker = parts[0], base = parts[1];
   return ^^{
     consteval seq \(maker)(seq, seq a) {
-      auto p = std::meta::split_commas(a);
+      auto p = gtl::split_commas(a);
       return ^^{
 	consteval seq \(p[0])(seq, seq x) {
 	  return ^^{ ((\(x)) + \^(p[1]) + \^^(base)) };

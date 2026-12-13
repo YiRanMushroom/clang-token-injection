@@ -15,6 +15,7 @@
 // function over token sequences, not just "no matching function".
 
 #include <meta>
+#include <gtl/tokens>
 
 using seq = std::meta::token_sequence;
 
@@ -64,7 +65,7 @@ constexpr int m5 = lambda!(1);
 
 // Accepted variations (see the DECISION NEEDED above).
 consteval auto deduced(seq, seq x) { return x; }
-consteval auto builder(seq, seq x) { auto b = std::meta::list_builder(^^{ + }); b += x; b += x; return b; }
+consteval auto builder(seq, seq x) { auto b = gtl::list_builder(^^{ + }); b += x; b += x; return b; }
 static_assert(deduced!(4) == 4);
 static_assert(builder!(4) == 8);
 

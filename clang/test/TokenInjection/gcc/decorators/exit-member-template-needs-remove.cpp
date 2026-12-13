@@ -6,6 +6,7 @@
 // (needs std::meta::remove and define_outside: integral_only changes the signature; set_initializer on a static data member template specialization is not supported; the set_body part is exit-member-template.C) X2 decorators round 3 exit — member function templates and static data member templates with the decorator after the template-head: each specialization is transformed once; the transformed members are added to the class under a reserved name, so they do not take part in overload resolution; a member whose transformed form does not accept the call is discarded and another overload chosen
 
 #include <meta>
+#include <gtl/tokens>
 #include <string_view>
 #include <cstdio>
 
@@ -18,7 +19,7 @@ consteval std::string_view name_of(std::meta::info f) {
 // Logs each call of the member; the body is the written one (a lambda that
 // captures this).
 consteval seq logged(std::meta::info f) {
-  auto params = std::meta::list_builder(^^{ , });
+  auto params = gtl::list_builder(^^{ , });
   for (auto p : parameters_of(f))
     params += ^^{ \(type_of(p)) \(std::meta::id(identifier_of(p))) };
   auto quals = is_const(f) ? ^^{ const } : ^^{ };

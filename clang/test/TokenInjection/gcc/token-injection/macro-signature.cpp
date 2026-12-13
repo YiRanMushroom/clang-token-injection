@@ -10,6 +10,7 @@
 // the same as calling it in the body.
 
 #include <meta>
+#include <gtl/tokens>
 #include <string_view>
 using namespace std::literals;
 using seq = std::meta::token_sequence;
@@ -72,9 +73,9 @@ static_assert(over!() == 2);
 static_assert(variadic!() == 2);
 
 // The result converts to token_sequence like the operand of a return.
-consteval std::meta::list_builder built(seq, seq args)
+consteval gtl::list_builder<> built(seq, seq args)
 {
-  std::meta::list_builder b;
+  gtl::list_builder<> b;
   b += args;
   b += ^^{ 5 };
   return b;
