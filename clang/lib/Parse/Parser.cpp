@@ -618,6 +618,13 @@ bool Parser::ParseFirstTopLevelDecl(DeclGroupPtrTy &Result,
   // For C++20 modules, a module decl must be the first in the TU.  We also
   // need to track module imports.
   ImportState = Sema::ModuleImportState::FirstDecl;
+  // The precompiled preamble took in "module;": the main file continues the
+  // global module fragment.
+  if (SourceLocation GMF = PP.getPreambleGlobalModuleFragmentLoc();
+      GMF.isValid()) {
+    ImportState = Sema::ModuleImportState::GlobalFragment;
+    Actions.ActOnGlobalModuleFragmentDecl(GMF);
+  }
   bool NoTopLevelDecls = ParseTopLevelDecl(Result, ImportState);
 
   // C11 6.9p1 says translation units must have at least one top-level
