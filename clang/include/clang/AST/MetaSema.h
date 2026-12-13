@@ -201,6 +201,11 @@ public:
   virtual QualType substitute(ClassTemplateDecl *TD,
                               ArrayRef<TemplateArgument> TArgs,
                               SourceLocation InstantiateLoc) = 0;
+  /// A builtin template (__make_integer_seq, __type_pack_element, ...):
+  /// the type it gives.
+  virtual QualType substitute(BuiltinTemplateDecl *TD,
+                              ArrayRef<TemplateArgument> TArgs,
+                              SourceLocation InstantiateLoc) = 0;
   virtual FunctionDecl *substitute(FunctionTemplateDecl *TD,
                                    ArrayRef<TemplateArgument> TArgs,
                                    SourceLocation InstantiateLoc) = 0;
