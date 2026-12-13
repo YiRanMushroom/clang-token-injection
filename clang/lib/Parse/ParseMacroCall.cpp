@@ -1183,6 +1183,11 @@ bool TokenInjectionParser::collectLayerTokens(
       }
       Out.push_back(Layer[Index]);
     }
+    // The end of tokens parsed on their own (InjectedParseScope): the parse
+    // stops at the end of their last token (the arguments of a typed macro
+    // read for their types, 3.4).
+    if (!Inclusive && !Layer.empty() && Layer.back().getEndLoc() == Stop)
+      return true;
     if (Entry == Source)
       return false;
     SourceLocation End = InjectedLog[Entry].ReplacedEnd;
