@@ -811,9 +811,9 @@ public:
   bool diagnoseDependentDefinitionBlock(const Expr *Call);
 
   /// Active while template instantiation substitutes the operator
-  /// expression \p Pattern of a template (spec 3.7, operators): overload
-  /// resolution for it stops at the first of the four steps that gives a
-  /// result (Sema's preferOperatorMacros). "Visible at the definition" is
+  /// expression \p Pattern of a template (spec 3.7, operators): the names in
+  /// the expansion of an operator macro chosen for it are looked up as at
+  /// the definition (substituteOperator). "Visible at the definition" is
   /// declared before the expression was parsed; in template code parsed at
   /// an instantiation, before the active lookup mark. Like a lookup mark, it
   /// applies only at the level of instantiation it was made active at.
@@ -830,22 +830,10 @@ public:
     uint64_t SavedMark;
     unsigned SavedLevel;
     int64_t SavedStart;
-    SmallVector<const FunctionDecl *, 2> SavedADLMacros;
   };
-  /// Whether the operator macro \p FD, which argument-dependent lookup found
-  /// for the operator expression being substituted, was found through an
-  /// operand that does not depend on a template parameter as written.
-  bool isOperatorMacroOfKnownOperand(const FunctionDecl *FD) const;
   /// The mark of the definition for the operator expression being
   /// substituted at this level of instantiation (0: none).
   uint64_t getOperatorDefinitionMark() const;
-  /// Whether the operator function or operator macro \p FD was declared
-  /// before the mark getOperatorDefinitionMark() \p Mark: one of its
-  /// declarations, or of the template or member of a template it was
-  /// instantiated from; an implicit declaration and one read from an AST
-  /// file always.
-  bool isDeclaredAtOperatorDefinition(const FunctionDecl *FD,
-                                      uint64_t Mark) const;
   /// Whether \p FD (what it was instantiated from) was declared before the
   /// mark \p Mark, or from the allocation point \p Start on (by the code
   /// read under the mark).
@@ -985,10 +973,6 @@ private:
   uint64_t OperatorDefinitionMark = 0;
   unsigned OperatorDefinitionLevel = 0;
   int64_t OperatorDefinitionStart = -1;
-  /// The operator macros that argument-dependent lookup finds through the
-  /// operands of that expression which do not depend on a template
-  /// parameter.
-  SmallVector<const FunctionDecl *, 2> OperatorADLMacros;
   /// The lookup mark at the end of the definition of each templated class
   /// of this translation unit (noteTemplatedClassEnd).
   llvm::DenseMap<const Decl *, uint64_t> TemplatedClassEnds;

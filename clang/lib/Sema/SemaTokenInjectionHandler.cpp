@@ -706,14 +706,6 @@ bool SemaTokenInjection::diagnoseDependentDefinitionBlock(const Expr *Call) {
   return true;
 }
 
-/// The function a candidate stands for when it is compared with what was
-/// found at the definition: what it was instantiated from.
-static const FunctionDecl *declaredFunction(const FunctionDecl *FD) {
-  if (const FunctionDecl *P =
-          FD->getTemplateInstantiationPattern(/*ForDefinition=*/false))
-    FD = P;
-  return FD->getCanonicalDecl();
-}
 
 SemaTokenInjection::OperatorDefinitionScope::OperatorDefinitionScope(
     SemaTokenInjection &TI, const Expr *Pattern)
@@ -723,8 +715,6 @@ SemaTokenInjection::OperatorDefinitionScope::OperatorDefinitionScope(
   // Nothing to order before an operator macro is declared.
   if (!TI.OperatorMacros)
     return;
-  SavedADLMacros = std::move(TI.OperatorADLMacros);
-  TI.OperatorADLMacros.clear();
   TI.OperatorDefinitionLevel = TI.SemaRef.CodeSynthesisContexts.size();
   if (TI.hasActiveLookupMark()) {
     // Template code parsed at this instantiation: its expressions are made
@@ -736,58 +726,6 @@ SemaTokenInjection::OperatorDefinitionScope::OperatorDefinitionScope(
     TI.OperatorDefinitionMark = At >= 0 ? At + 1 : 0;
     TI.OperatorDefinitionStart = -1;
   }
-  // Spec 3.7: the candidates are found where the expression is written. An
-  // operand that depends on a template parameter brings no namespaces; the
-  // others do.
-  OverloadedOperatorKind Op = OO_None;
-  SmallVector<Expr *, 4> Known;
-  bool AnyDepends = false;
-  auto Operand = [&](const Expr *E) {
-    if (!E)
-      return;
-    if (E->isTypeDependent())
-      AnyDepends = true;
-    else
-      Known.push_back(const_cast<Expr *>(E));
-  };
-  if (const auto *BO = dyn_cast<BinaryOperator>(Pattern)) {
-    Op = BinaryOperator::getOverloadedOperator(BO->getOpcode());
-    Operand(BO->getLHS());
-    Operand(BO->getRHS());
-  } else if (const auto *UO = dyn_cast<UnaryOperator>(Pattern)) {
-    Op = UnaryOperator::getOverloadedOperator(UO->getOpcode());
-    Operand(UO->getSubExpr());
-  } else if (const auto *OC = dyn_cast<CXXOperatorCallExpr>(Pattern)) {
-    Op = OC->getOperator();
-    for (const Expr *A : OC->arguments())
-      Operand(A);
-  } else if (const auto *AS = dyn_cast<ArraySubscriptExpr>(Pattern)) {
-    Op = OO_Subscript;
-    Operand(AS->getLHS());
-    Operand(AS->getRHS());
-  } else if (const auto *CE = dyn_cast<CallExpr>(Pattern);
-             CE && CE->getCallee()->getType()->isRecordType()) {
-    Op = OO_Call;
-    Operand(CE->getCallee());
-    for (const Expr *A : CE->arguments())
-      Operand(A);
-  }
-  if (Op == OO_None || !AnyDepends || Known.empty())
-    return;
-  Sema &S = TI.SemaRef;
-  ADLResult Found;
-  S.ArgumentDependentLookup(
-      S.Context.DeclarationNames.getCXXOperatorName(Op), Pattern->getExprLoc(),
-      Known, Found);
-  for (NamedDecl *D : Found)
-    if (const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
-        FD && FD->hasAttr<TIMacroAttr>())
-      TI.OperatorADLMacros.push_back(FD->getCanonicalDecl());
-}
-
-bool SemaTokenInjection::isOperatorMacroOfKnownOperand(
-    const FunctionDecl *FD) const {
-  return llvm::is_contained(OperatorADLMacros, declaredFunction(FD));
 }
 
 SemaTokenInjection::OperatorDefinitionScope::~OperatorDefinitionScope() {
@@ -796,7 +734,6 @@ SemaTokenInjection::OperatorDefinitionScope::~OperatorDefinitionScope() {
   TI.OperatorDefinitionMark = SavedMark;
   TI.OperatorDefinitionLevel = SavedLevel;
   TI.OperatorDefinitionStart = SavedStart;
-  TI.OperatorADLMacros = std::move(SavedADLMacros);
 }
 
 uint64_t SemaTokenInjection::getOperatorDefinitionMark() const {
@@ -805,10 +742,6 @@ uint64_t SemaTokenInjection::getOperatorDefinitionMark() const {
              : 0;
 }
 
-bool SemaTokenInjection::isDeclaredAtOperatorDefinition(
-    const FunctionDecl *FD, uint64_t Mark) const {
-  return isDeclaredBefore(FD, Mark, OperatorDefinitionStart);
-}
 
 bool SemaTokenInjection::isDeclaredBefore(const FunctionDecl *FD,
                                           uint64_t Mark, int64_t Start) const {
