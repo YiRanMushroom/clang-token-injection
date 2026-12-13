@@ -490,10 +490,14 @@ static bool pushPrimitive(InterpState &S, CodePtr OpPC, PrimType T,
   case PT_Ptr:
     return pushLValue(S, OpPC, V, Loc);
   case PT_MemberPtr:
-    // G6: extract of a pointer to member.
-    if (!V.isMemberPointer() || !V.getMemberPointerPath().empty())
+    // G6: extract of a pointer to member, with its path as the compiler
+    // emits a constant one (Compiler::visitAPValue).
+    if (!V.isMemberPointer())
       return false;
     S.Stk.push<MemberPointer>(MemberPointer(V.getMemberPointerDecl()));
+    for (const CXXRecordDecl *Entry : V.getMemberPointerPath())
+      if (!CopyMemberPtrPath(S, Entry, V.isMemberPointerToDerivedMember()))
+        return false;
     return true;
   case PT_Reflect:
     if (!V.isReflection())
