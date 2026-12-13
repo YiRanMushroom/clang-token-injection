@@ -93,8 +93,7 @@ public:
   QualType substitute(TypeAliasTemplateDecl *TD,
                       ArrayRef<TemplateArgument> TArgs,
                       SourceLocation InstantiateLoc) override;
-  QualType substitute(BuiltinTemplateDecl *TD,
-                      ArrayRef<TemplateArgument> TArgs,
+  QualType substitute(BuiltinTemplateDecl *TD, ArrayRef<TemplateArgument> TArgs,
                       SourceLocation InstantiateLoc) override;
   QualType substitute(ClassTemplateDecl *TD,
                       ArrayRef<TemplateArgument> TArgs,

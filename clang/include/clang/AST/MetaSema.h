@@ -42,6 +42,7 @@ namespace clang {
 class APValue;
 class Attr;
 class AttributeCommonInfo;
+class BuiltinTemplateDecl;
 class ClassTemplateDecl;
 class ClassTemplateSpecializationDecl;
 class ConceptDecl;
