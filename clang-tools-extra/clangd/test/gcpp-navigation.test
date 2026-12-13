@@ -9,7 +9,7 @@
 
 {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{"textDocument":{"hover":{"contentFormat":["plaintext"]}}},"trace":"off"}}
 ---
-{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp","languageId":"cpp","version":1,"text":"#include <meta>\nusing namespace std::meta;\nconsteval token_sequence twice_impl(token_sequence, token_sequence a) { return ^^{ (\\(a)) * 2 }; }\nconsteval twice!(...) = twice_impl;\nint t = twice!(3);\nconsteval decorator_result mark(info) { return keep(); }\n@mark struct S { };\n"}}}
+{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp","languageId":"cpp","version":1,"text":"#include <meta>\nusing namespace std::meta;\nconsteval token_sequence twice_impl(token_sequence, token_sequence a) { return ^^{ (\\(a)) * 2 }; }\nconsteval twice!(...) = twice_impl;\nint t = twice!(3);\nconsteval decorator_result mark(info) { return keep(); }\n@mark struct S { };\nnamespace ns { consteval decorator_result deco(info) { return keep(); } }\n@mark @ns::deco struct S2 { };\n"}}}
 #      CHECK:  "method": "textDocument/publishDiagnostics",
 # CHECK-NEXT:  "params": {
 # CHECK-NEXT:    "diagnostics": [],
@@ -39,6 +39,12 @@
 {"jsonrpc":"2.0","id":5,"method":"textDocument/hover","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":6,"character":0}}}
 #      CHECK:  "id": 5,
 # CHECK:      "value": "function mark{{.*}}"
+---
+{"jsonrpc":"2.0","id":8,"method":"textDocument/definition","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":8,"character":6}}}
+#      CHECK:  "id": 8,
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 42,
+# CHECK-NEXT:            "line": 7
 ---
 {"jsonrpc":"2.0","id":6,"method":"textDocument/completion","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":4,"character":15}}}
 #      CHECK:  "id": 6,

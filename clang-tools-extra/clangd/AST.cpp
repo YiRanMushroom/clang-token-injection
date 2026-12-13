@@ -777,9 +777,18 @@ SourceLocation decoratorNameLoc(SourceLocation Loc,
     return Loc;
   llvm::ArrayRef<syntax::Token> File =
       TB.spelledTokens(TB.sourceManager().getFileID(At->location()));
-  if (At + 1 == File.end())
-    return Loc;
-  return (At + 1)->location();
+  // The decorator is the last name of a qualified name: @ns::deco.
+  const syntax::Token *Name = nullptr;
+  for (const syntax::Token *T = At + 1; T != File.end(); ++T) {
+    if (T->kind() == tok::coloncolon)
+      continue;
+    if (T->kind() != tok::identifier)
+      break;
+    Name = T;
+    if (T + 1 == File.end() || (T + 1)->kind() != tok::coloncolon)
+      break;
+  }
+  return Name ? Name->location() : Loc;
 }
 
 std::vector<const Attr *> getAttributes(const DynTypedNode &N) {
