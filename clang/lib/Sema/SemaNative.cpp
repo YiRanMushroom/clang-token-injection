@@ -1277,8 +1277,9 @@ void SemaNative::noteOutOfDate(const FunctionDecl *FD, SourceLocation Loc) {
   if (!M || !M->isNamedModule())
     return;
   std::string Owner = M->getPrimaryModuleInterfaceName().str();
+  // A file that cannot be read ("": reported already) may be the one.
   bool Given = llvm::any_of(PPOpts.NativeModuleNames, [&](StringRef N) {
-    return N == Owner || N.starts_with(Owner + ":");
+    return N.empty() || N == Owner || N.starts_with(Owner + ":");
   });
   if (!Given && NotedOutOfDate.insert(":" + Owner).second)
     S.Diag(Loc, diag::note_native_module_none) << Owner;
