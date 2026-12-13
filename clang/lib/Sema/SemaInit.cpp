@@ -10139,6 +10139,7 @@ static Expr *evaluateNarrowingOperandWithEffects(Sema &S, Expr *PostInit) {
     Sema::TentativeAnalysisScope Tentative(S);
     sema::MandatedEvaluationOptions Opts;
     Opts.KeepEffects = false;
+    Opts.Tried = true;
     Eval = sema::evaluateMandated(S, Operand, ConstantExprKind::Normal, Opts);
   }
   if (!Eval.isConstant())

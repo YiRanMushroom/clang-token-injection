@@ -50,6 +50,10 @@ public:
 
   InjectionSource getInjectionSource() const override { return Source; }
 
+  /// The compiler only tries this evaluation (SemaProxy::isTried).
+  void setTried() { Tried = true; }
+  bool isTried() const override { return Tried; }
+
 private:
   Sema &SemaRef;
   InjectionSource Source;
@@ -58,6 +62,7 @@ private:
   /// by the constructor when token injection is on.
   std::optional<unsigned> EffectFrame;
   bool CommitEffects = false;
+  bool Tried = false;
 
   /// Created on first use: most evaluations call no metafunction that needs
   /// Sema.

@@ -72,6 +72,8 @@ struct MandatedEvaluationOptions {
   /// False for a tentative evaluation: its effects are never kept, a later
   /// evaluation of the same expression applies them.
   bool KeepEffects = true;
+  /// The compiler only tries the evaluation (SemaProxy::isTried).
+  bool Tried = false;
   /// -fconsteval-profile: where the evaluation is, when neither an
   /// expression nor Source says it.
   SourceLocation Loc;

@@ -15,16 +15,15 @@
 #include "Format.h"
 #include "HeaderSourceSwitch.h"
 #include "InlayHints.h"
+#include "NativeWatcher.h"
 #include "ParsedAST.h"
 #include "Preamble.h"
-#include "NativeWatcher.h"
-#include "TokenSequenceCompletion.h"
-#include "clang/Lex/PreprocessorOptions.h"
 #include "Protocol.h"
 #include "SemanticHighlighting.h"
 #include "SemanticSelection.h"
 #include "SourceCode.h"
 #include "TUScheduler.h"
+#include "TokenSequenceCompletion.h"
 #include "XRefs.h"
 #include "clang-include-cleaner/Record.h"
 #include "index/FileIndex.h"
@@ -36,11 +35,13 @@
 #include "support/Context.h"
 #include "support/Logger.h"
 #include "support/MemoryTree.h"
+#include "support/Shutdown.h"
 #include "support/ThreadsafeFS.h"
 #include "support/Trace.h"
 #include "clang/Basic/Stack.h"
 #include "clang/Format/Format.h"
 #include "clang/Lex/Preprocessor.h"
+#include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Sema/NativeHelper.h"
 #include "clang/Tooling/CompilationDatabase.h"
 #include "clang/Tooling/Core/Replacement.h"
@@ -271,10 +272,13 @@ ClangdServer::ClangdServer(const GlobalCompilationDatabase &CDB,
       ContextProvider(Opts.ContextProvider) {
   // Native compile-time code (token injection) running in the helper process
   // stops when TUScheduler stops the build it serves: when its file is
-  // closed, or when a newer update supersedes it after a while.
+  // closed, or when a newer update supersedes it after a while; and when
+  // clangd is asked to end (SIGTERM, SIGINT), so that native code that does
+  // not return cannot keep it running.
   static std::once_flag InterruptCheckSet;
   std::call_once(InterruptCheckSet, [] {
-    NativeHelper::setInterruptCheck([] { return buildStopped(); });
+    NativeHelper::setInterruptCheck(
+        [] { return buildStopped() || shutdownRequested(); });
   });
   if (Opts.AsyncThreadsCount != 0)
     IndexTasks.emplace();

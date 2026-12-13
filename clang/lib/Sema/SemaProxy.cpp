@@ -114,6 +114,8 @@ static MandatedEvaluation evaluateMandatedImpl(
   Eval.Diag = &R.Notes;
   Eval.ExtendedDiag = Opts.ExtendedNotes;
   EvalProxy SProxy(S, Opts.Source);
+  if (Opts.Tried)
+    SProxy.setTried();
   R.Evaluated = Evaluate(Eval, SProxy);
   R.Val = std::move(Eval.Val);
   R.HasSideEffects = Eval.HasSideEffects;

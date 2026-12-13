@@ -8636,6 +8636,14 @@ TypeResult Parser::ParseTypeFromString(StringRef TypeStr, StringRef Context,
   // Add the current token back.
   Tokens.push_back(Tok);
 
+  // The tokens of the string are not tokens of the translation unit, nor is
+  // the current token entered again after them: the token watchers (clangd's
+  // token buffer, token reflections) do not see them. A native call asks for
+  // a type by name wherever the parser is (4.4).
+  auto Watcher = PP.takeTokenWatcher();
+  llvm::scope_exit RestoreWatcher(
+      [&] { PP.setTokenWatcher(std::move(Watcher)); });
+
   // Enter the tokens into the token stream.
   PP.EnterTokenStream(Tokens, /*DisableMacroExpansion=*/false,
                       /*IsReinject=*/false);

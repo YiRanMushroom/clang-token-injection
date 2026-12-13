@@ -35,6 +35,7 @@ clang_target_link_libraries(clangdMain
   clangBasic
   clangFormat
   clangFrontend
+  clangSema
   clangTooling
   clangToolingSyntax
   )
