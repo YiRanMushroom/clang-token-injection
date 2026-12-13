@@ -4628,6 +4628,9 @@ LangOptions getFormattingLangOpts(const FormatStyle &Style) {
     LangOpts.CPlusPlus20 = SinceCpp20;
     LangOpts.CPlusPlus23 = LexingStd >= FormatStyle::LS_Cpp23;
     LangOpts.CPlusPlus26 = LexingStd >= FormatStyle::LS_Cpp26;
+    // gcpp: ^^ and the splice brackets [: :] (C++26 reflection) in every
+    // standard, as the compiler's -freflection (recon/spec/behavior.md).
+    LangOpts.Reflection = 1;
     [[fallthrough]];
   default:
     LangOpts.CPlusPlus = 1;

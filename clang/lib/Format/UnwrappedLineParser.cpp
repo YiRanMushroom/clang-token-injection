@@ -2146,6 +2146,16 @@ void UnwrappedLineParser::parseStructuralElement(
       if (Style.isJavaScript())
         break;
 
+      // gcpp: a macro call with a trailing block, name!{ ... } (one token, see
+      // FormatTokenLexer::handleGcppVerbatim), ends its statement when the
+      // next token starts a new line.
+      if (IsCpp && PreviousToken->is(tok::identifier) && Text.contains('!') &&
+          Text.ends_with("}") && FormatTok->NewlinesBefore > 0 &&
+          tokenCanStartNewLine(*FormatTok)) {
+        addUnwrappedLine();
+        return;
+      }
+
       auto OneTokenSoFar = [&]() {
         auto I = Line->Tokens.begin(), E = Line->Tokens.end();
         while (I != E && I->Tok->is(tok::comment))

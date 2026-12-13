@@ -2017,6 +2017,27 @@ public:
         return Type;
     }
 
+    // gcpp (recon/spec/behavior.md 4.5): native import m;  native module m;
+    // native target module m;  (also after export) are not wrapped, as an
+    // import declaration.
+    if (IsCpp) {
+      const FormatToken *Word = CurrentToken;
+      if (Word->is(tok::kw_export) && Word->Next)
+        Word = Word->Next;
+      const FormatToken *Kw = Word->Next;
+      if (Kw && Kw->TokenText == "target")
+        Kw = Kw->Next;
+      if (Word->is(tok::identifier) && Word->TokenText == "native" && Kw &&
+          (Kw->TokenText == "import" || Kw->TokenText == "module")) {
+        while (CurrentToken) {
+          if (CurrentToken->is(tok::colon))
+            CurrentToken->setFinalizedType(TT_ModulePartitionColon);
+          next();
+        }
+        return LT_ImportStatement;
+      }
+    }
+
     // Directly allow to 'import <string-literal>' to support protocol buffer
     // definitions (github.com/google/protobuf) or missing "#" (either way we
     // should not break the line).
@@ -2487,7 +2508,8 @@ private:
         Contexts.back().CaretFound = true;
     } else if (Current.isOneOf(tok::minusminus, tok::plusplus)) {
       Current.setType(determineIncrementUsage(Current));
-    } else if (Current.isOneOf(tok::exclaim, tok::tilde)) {
+    } else if (Current.isOneOf(tok::exclaim, tok::tilde, tok::caretcaret)) {
+      // ^^ is the reflection operator (gcpp, C++26).
       Current.setType(TT_UnaryOperator);
     } else if (Current.is(tok::question)) {
       if (Style.isJavaScript() && Line.MustBeDeclaration &&
@@ -3116,7 +3138,7 @@ private:
 
     if (PrevToken->Tok.isLiteral() ||
         PrevToken->isOneOf(tok::r_paren, tok::r_square, tok::kw_true,
-                           tok::kw_false, tok::r_brace)) {
+                           tok::kw_false, tok::r_brace, tok::r_splice)) {
       return TT_BinaryOperator;
     }
 
@@ -4828,8 +4850,22 @@ bool TokenAnnotator::spaceRequiredBetween(const AnnotatedLine &Line,
   }
   if (Right.is(tok::less) && Left.is(tok::kw_template))
     return Style.SpaceAfterTemplateKeyword;
-  if (Left.isOneOf(tok::exclaim, tok::tilde))
+  if (Left.isOneOf(tok::exclaim, tok::tilde, tok::caretcaret))
     return false;
+  // gcpp: a splice is written [: r :]; its brackets sit as an operand's.
+  if (Left.is(tok::l_splice) || Right.is(tok::r_splice))
+    return true;
+  if (Right.is(tok::l_splice)) {
+    return Left.isNoneOf(tok::l_paren, tok::l_square, tok::l_splice,
+                         tok::period, tok::arrow, tok::coloncolon,
+                         TT_TemplateOpener, TT_UnaryOperator);
+  }
+  if (Left.is(tok::r_splice)) {
+    return Right.isNoneOf(tok::coloncolon, tok::l_paren, tok::period,
+                          tok::arrow, tok::semi, tok::comma, tok::r_paren,
+                          tok::r_square, tok::r_splice, tok::ellipsis,
+                          TT_TemplateOpener, TT_TemplateCloser);
+  }
   if (Left.is(tok::at) &&
       Right.isOneOf(tok::identifier, tok::string_literal, tok::char_constant,
                     tok::numeric_constant, tok::l_paren, tok::l_brace,
@@ -5223,6 +5259,10 @@ bool TokenAnnotator::spaceRequiredBefore(const AnnotatedLine &Line,
   // clang-format-off section).
   if (Left.Finalized)
     return Right.hasWhitespaceBefore();
+
+  // gcpp: the arguments of a macro call stay at its name (name<T>!(t)).
+  if (Right.is(TT_GcppMacroArgs))
+    return false;
 
   const bool IsVerilog = Style.isVerilog();
   assert(!IsVerilog || !IsCpp);
@@ -6374,12 +6414,30 @@ bool TokenAnnotator::mustBreakBefore(AnnotatedLine &Line,
     return true;
   }
 
+  // gcpp: a decorator that ends its line (perhaps with a comment) stays on
+  // a line of its own, before what it decorates.
+  if (IsCpp && Right.NewlinesBefore > 0) {
+    const FormatToken *Before =
+        Left.is(tok::comment) ? Left.getPreviousNonComment() : &Left;
+    if (Before && Before->is(TT_AttributeMacro) &&
+        Before->TokenText.starts_with("@")) {
+      Line.ReturnTypeWrapped = true;
+      return true;
+    }
+  }
+
   return false;
 }
 
 bool TokenAnnotator::canBreakBefore(const AnnotatedLine &Line,
                                     const FormatToken &Right) const {
   const FormatToken &Left = *Right.Previous;
+  // gcpp: not inside ^^x, a splice's brackets, or before the arguments of a
+  // macro call.
+  if (Right.is(TT_GcppMacroArgs) ||
+      Left.isOneOf(tok::caretcaret, tok::l_splice) || Right.is(tok::r_splice)) {
+    return false;
+  }
   // Language-specific stuff.
   if (Style.isCSharp()) {
     if (Left.isOneOf(TT_CSharpNamedArgumentColon, TT_AttributeColon) ||
