@@ -1460,7 +1460,10 @@ void SemaDecorator::runMemberDecorators(
 bool SemaDecorator::runMemberAtClassInstantiation(
     Decl *Member, Decl *NewMember,
     const MultiLevelTemplateArgumentList &Args) {
-  if (defersMemberDecorators())
+  // Still a template (a local class of a generic lambda in a template): its
+  // own instantiation runs them (keepForInstantiation).
+  if (defersMemberDecorators() ||
+      NewMember->getDeclContext()->isDependentContext())
     return false;
   RunContext Ctx;
   Ctx.Instantiating = true;
@@ -1474,7 +1477,7 @@ void SemaDecorator::runAtClassInstantiation(
     CXXRecordDecl *Inst, const CXXRecordDecl *Pattern,
     ArrayRef<std::pair<Decl *, Decl *>> Members,
     const MultiLevelTemplateArgumentList &Args, bool MembersRun) {
-  if (Inst->isInvalidDecl())
+  if (Inst->isInvalidDecl() || Inst->getDeclContext()->isDependentContext())
     return;
   RunContext Ctx;
   Ctx.Instantiating = true;
@@ -1620,6 +1623,25 @@ void SemaDecorator::parseGivenCode(const GivenCode &G, Decl *Owner,
           : SrcMgr::ExpansionKind::SetInitializer);
   InjectedResult R;
   H->ParseInjected(P, Toks, IC, R);
+}
+
+void SemaDecorator::keepForInstantiation(
+    const TIDecoratorsAttr *A, Decl *New,
+    const MultiLevelTemplateArgumentList &Args) {
+  if (!A->getPerSpecialization())
+    return;
+  EnterExpressionEvaluationContext Eval(
+      S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+  SmallVector<Expr *, 4> Decorators;
+  for (Expr *E : ArrayRef<Expr *>(A->decorators_begin(), A->decorators_size())) {
+    ExprResult R = S.SubstExpr(E, Args);
+    if (R.isInvalid())
+      return;
+    Decorators.push_back(R.get());
+  }
+  New->addAttr(TIDecoratorsAttr::CreateImplicit(
+      S.Context, Decorators.data(), Decorators.size(),
+      A->getPerSpecialization(), A->getAfterTemplateHead(), A->getRange()));
 }
 
 Decl *SemaDecorator::runOnLocalDeclaration(
