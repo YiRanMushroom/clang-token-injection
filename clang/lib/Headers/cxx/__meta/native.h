@@ -651,14 +651,14 @@ consteval _Rp __native_call_impl(__lazy_t<_Rp, wire_data> __tv, const _Pp &...__
   // the encoded list of the arguments; the native side reads it in place.
   wire_data __args = wire_data::list({__native_to<_Pp>(__a)...});
   ::std::size_t __tn = __tv.__length(), __an = __args.__length();
-  __wire_address __in = __wire_alloc(8 + __tn + __an);
-  __wire_store64(__in, __tn);
-  __wire_copy(__in + 8, __tv.__address(), __tn);
-  __wire_copy(__in + 8 + __tn, __args.__address(), __an);
+  __wire_address __inb = __wire_alloc(8 + __tn + __an);
+  __wire_store64(__inb, __tn);
+  __wire_copy(__inb + 8, __tv.__address(), __tn);
+  __wire_copy(__inb + 8 + __tn, __args.__address(), __an);
   // The result: its kind, and a block of raw memory the compiler allocated.
   __wire_address __r = __wire_alloc(24);
-  (void)__builtin_ti_native(2, __in, 8 + __tn + __an, __r);
-  __wire_free(__in);
+  (void)__builtin_ti_native(2, __inb, 8 + __tn + __an, __r);
+  __wire_free(__inb);
   char __kind = static_cast<char>(__wire_load64(__r));
   __wire_address __b = __wire_load64(__r + 8);
   ::std::size_t __bn = __wire_load64(__r + 16);
