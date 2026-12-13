@@ -232,11 +232,12 @@ public:
   /// instantiation.
   void keepForInstantiation(const TIDecoratorsAttr *A, Decl *New,
                             const MultiLevelTemplateArgumentList &Args);
-  /// Spec 7.5, 12.4: the decorators of the local variable \p Pattern of a
-  /// templated function, run on \p Inst, instantiated from it with \p Args,
-  /// before its initializer, unless \p Pattern is declared by a statement of
-  /// a block (BlockDeclarations, runOnLocalDeclaration): a variable of a
-  /// for-init, an init-statement, a condition or a range-for.
+  /// Spec 7.5, 10.5, 12.4: the decorators of the local variable \p Pattern
+  /// of a templated function, run on \p Inst, instantiated from it with
+  /// \p Args, before its initializer (std::meta::set_initializer may give
+  /// it one): of a declaration statement of a block (BlockDeclarations; what
+  /// they do to the block runs in TransformInjectedTokens), of a for-init,
+  /// an init-statement, a condition or a range-for.
   void runOnStatementVariable(const VarDecl *Pattern, VarDecl *Inst,
                               const MultiLevelTemplateArgumentList &Args);
   /// The declarations of the block-scope declaration statement whose
