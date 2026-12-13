@@ -1841,12 +1841,13 @@ void TokenInjectionParser::parseInitializer(InjectedParseScope &IPS,
     return;
   }
   auto *Var = cast<VarDecl>(Ctx.Owner);
-  assert(!Var->isLocalVarDeclOrParm() &&
-         "the initializer of a local variable: when a feature asks");
+  assert(!isa<ParmVarDecl>(Var) && "a default argument is not parsed here");
   Sema &Actions = P.Actions;
   DeclContext *DC = Var->getDeclContext();
   Sema::ContextRAII SavedContext(Actions, DC);
-  IPS.enterSite(DC, Ctx, /*LocalFrames=*/false);
+  // A local variable (spec 10.5): with the names visible at it
+  // (SemaTokenInjection::addLocalFrame).
+  IPS.enterSite(DC, Ctx, /*LocalFrames=*/Var->isLocalVarDecl());
   IPS.enterTokens(Toks);
 
   if (IPS.atEnd()) {
