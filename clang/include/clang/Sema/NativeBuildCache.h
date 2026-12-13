@@ -112,6 +112,16 @@ public:
     /// Given the output of a compile of it that failed: true if it reported
     /// the error itself (in place of "does not compile").
     std::function<bool(StringRef Output)> OnCompileError = {};
+    /// Code the compiler generated (Name names the function it calls), not a
+    /// file of the user's.
+    bool Generated = false;
+    /// For diagnostics: "the native source 'Name'", or "the native code
+    /// generated for 'Name'".
+    std::string describe() const {
+      return (Generated ? "the native code generated for '"
+                        : "the native source '") +
+             Name + "'";
+    }
     /// The language it is compiled as (-x), if not the one of its name.
     std::string Language = {};
     /// A module interface unit: its module file is built and kept too

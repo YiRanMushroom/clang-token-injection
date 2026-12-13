@@ -476,7 +476,7 @@ void NativeBuildCache::reportCompileError(SourceLocation Loc,
                                           const Source &Src,
                                           StringRef Output) {
   if (!Src.OnCompileError || !Src.OnCompileError(Output))
-    Diags.Report(Loc, diag::err_native_source_compile) << Src.Name;
+    Diags.Report(Loc, diag::err_native_source_compile) << Src.describe();
   Diags.Report(Loc, diag::note_native_source_output) << 0 << Output;
 }
 
@@ -528,7 +528,7 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
     Args.push_back(Tmp.back() + ".o");
     if (S.Verbose)
       Diags.Report(Loc, diag::remark_native_source)
-          << 0 << Sources[I].Name << Compiling << commandText(Args);
+          << 0 << Sources[I].describe() << Compiling << commandText(Args);
     Commands.push_back(std::move(Args));
   }
 
@@ -552,7 +552,7 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
       Retry->push_back(I);
     } else if (!R.Started) {
       Diags.Report(Loc, diag::err_native_source_run)
-          << Driver << 0 << Sources[I].Name << R.Error;
+          << Driver << 0 << Sources[I].describe() << R.Error;
       Ok = false;
     } else if (!R.Ok) {
       // Kept as an object is: a compile that failed fails again until its
@@ -577,7 +577,7 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
         Objects[I] = std::move(O);
       } else {
         Diags.Report(Loc, diag::err_native_source_store)
-            << 0 << Sources[I].Name << Root << "cannot rename the object";
+            << 0 << Sources[I].describe() << Root << "cannot rename the object";
         Ok = false;
       }
     }
@@ -604,7 +604,7 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
   }
   if (!Builder) {
     Diags.Report(Loc, diag::err_native_source_run)
-        << Driver << 0 << Sources.front().Name << NoBuilder;
+        << Driver << 0 << Sources.front().describe() << NoBuilder;
     return false;
   }
   for (const char *D : {"manifest", "obj", "lib", "lock", "tmp", "failed"})
@@ -675,13 +675,13 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
       if (lookupObject(Keys[I], Objects[I])) {
         if (S.Verbose)
           Diags.Report(Loc, diag::remark_native_source)
-              << 0 << Sources[I].Name << FoundInCache << "";
+              << 0 << Sources[I].describe() << FoundInCache << "";
       } else if (lookupFailure(SourceKeys[I], Output)) {
         // Failures are recorded for the compile without a precompiled
         // header.
         if (S.Verbose)
           Diags.Report(Loc, diag::remark_native_source)
-              << 0 << Sources[I].Name << FoundInCache << "";
+              << 0 << Sources[I].describe() << FoundInCache << "";
         reportCompileError(Loc, Sources[I], Output);
         Ok = false;
       } else if (CacheLock L = tryLock(join(Root, "lock", Keys[I]))) {
@@ -704,12 +704,13 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
       if (lookupObject(Keys[I], Objects[I])) {
         if (S.Verbose)
           Diags.Report(Loc, diag::remark_native_source)
-              << 0 << Sources[I].Name << BuiltByOther << "";
+              << 0 << Sources[I].describe() << BuiltByOther << "";
       } else if (CacheLock L = tryLock(Lock)) {
         Held.push_back(std::move(L));
         Again.push_back(I);
       } else {
-        Diags.Report(Loc, diag::err_native_source_locked) << Sources[I].Name;
+        Diags.Report(Loc, diag::err_native_source_locked)
+            << Sources[I].describe();
         Ok = false;
       }
     }

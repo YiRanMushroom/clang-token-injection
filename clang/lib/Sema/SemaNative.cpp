@@ -1107,11 +1107,11 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
   if (!loadLibraries(Loc))
     return {};
   std::vector<NativeBuildCache::Object> Objects;
-  NativeBuildCache::Source Src{"generated for '" + Name + "'", Text,
-                               std::move(OnCompileError)};
+  NativeBuildCache::Source Src{Name, Text, std::move(OnCompileError)};
+  Src.Generated = true;
   Src.Prelude = NativeUnitPrelude;
-  NativeBuildCache::Source Shared{"generated for '" + Name + "'", SharedText,
-                                  nullptr};
+  NativeBuildCache::Source Shared{Name, SharedText, nullptr};
+  Shared.Generated = true;
   Shared.Prelude = NativeUnitPrelude;
   // The module files the text names (call()).
   std::string ModuleOptions;
@@ -1250,6 +1250,39 @@ void SemaNative::diagnoseNotRun() {
 
 bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
                       SourceLocation Loc, InjectionSource Source) {
+  unsigned Errors = S.getDiagnostics().getNumErrors();
+  if (runCall(FD, In, Out, Loc, Source))
+    return true;
+  if (S.getDiagnostics().getNumErrors() != Errors)
+    noteOutOfDate(FD, Loc);
+  return false;
+}
+
+void SemaNative::noteOutOfDate(const FunctionDecl *FD, SourceLocation Loc) {
+  // A failed call says what of the native side the build has not made
+  // (again) yet: an editor (clangd) sees the program's sources as they are,
+  // the native side as last built. Each once.
+  const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
+  for (size_t I = 0; I != PPOpts.NativeModuleFiles.size(); ++I)
+    if (I < PPOpts.NativeModuleBuilds.size() &&
+        !PPOpts.NativeModuleBuilds[I].ChangedInput.empty() &&
+        NotedOutOfDate.insert(PPOpts.NativeModuleFiles[I]).second)
+      S.Diag(Loc, diag::note_native_module_out_of_date)
+          << PPOpts.NativeModuleFiles[I]
+          << PPOpts.NativeModuleBuilds[I].ChangedInput;
+  const Module *M = FD ? FD->getOwningModule() : nullptr;
+  if (!M || !M->isNamedModule())
+    return;
+  std::string Owner = M->getPrimaryModuleInterfaceName().str();
+  bool Given = llvm::any_of(PPOpts.NativeModuleNames, [&](StringRef N) {
+    return N == Owner || N.starts_with(Owner + ":");
+  });
+  if (!Given && NotedOutOfDate.insert(":" + Owner).second)
+    S.Diag(Loc, diag::note_native_module_none) << Owner;
+}
+
+bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
+                         SourceLocation Loc, InjectionSource Source) {
   // -fnative-calls=: "none" runs no call, nor does "isolated" without the
   // helper (clang-native-helper next to this program) when that is optional
   // (clangd's default). The evaluation fails (note_ti_native_call_failed, by
