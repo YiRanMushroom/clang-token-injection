@@ -1071,6 +1071,18 @@ static const char NativeUnitPrelude[] =
     "#include <unordered_set>\n#include <utility>\n#include <vector>\n"
     "#include <meta>\n";
 
+/// In the unit linked into every library of generated code: on Windows, the
+/// debug C runtime reports a failed assertion, abort() and terminate() (also
+/// the one of an unwind out of a crash) on stderr, not in a dialog box that
+/// waits for a click: the compiler or the helper process would wait for it.
+static const char NativeUnitNoDialogs[] =
+    "#if defined(_WIN32) && defined(_DEBUG)\n#include <crtdbg.h>\n"
+    "static const int __tin_no_dialogs = [] {\n"
+    "  for (int __k : {_CRT_ASSERT, _CRT_ERROR}) {\n"
+    "    _CrtSetReportMode(__k, _CRTDBG_MODE_FILE);\n"
+    "    _CrtSetReportFile(__k, _CRTDBG_FILE_STDERR);\n  }\n"
+    "  return 0;\n}();\n#endif\n";
+
 /// After the imports of a generated unit: the crossing types every unit
 /// with these imports has (crossingTypes).
 static const char CrossingSnapshotLine[] =
@@ -1488,7 +1500,8 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
       "  return ::std::meta::__native_catch(__e, __res, "
       "__builtin_ti_native_ref(4, (int *)nullptr, 2), "
       "::std::meta::__native_basic_types{}, "
-      "::std::meta::__native_types<>{});\n}\n";
+      "::std::meta::__native_types<>{});\n}\n" +
+      NativeUnitNoDialogs;
   std::vector<std::string> Thrown;
   // The reflections native code obtains during the call (4.4): the handles
   // of the arguments were made while they were sent.
