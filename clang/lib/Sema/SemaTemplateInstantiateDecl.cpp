@@ -983,6 +983,15 @@ void Sema::InstantiateAttrs(const MultiLevelTemplateArgumentList &TemplateArgs,
       continue;
     }
 
+    // Decorators run on a real instantiation; one that is still a template
+    // keeps them for its own (a generic lambda in a template).
+    if (const auto *Decorators = dyn_cast<TIDecoratorsAttr>(TmplAttr)) {
+      if (New->getDeclContext()->isDependentContext())
+        TokenInjection().decorators().keepForInstantiation(Decorators, New,
+                                                           TemplateArgs);
+      continue;
+    }
+
     // An expression or operator macro: its implementation is substituted and
     // checked (T2-OPER).
     if (const auto *Macro = dyn_cast<TIMacroAttr>(TmplAttr)) {
