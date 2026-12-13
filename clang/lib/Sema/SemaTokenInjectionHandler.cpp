@@ -302,7 +302,8 @@ static bool namesVisibleAt(const Stmt *S, const VarDecl *Target,
 }
 
 void SemaTokenInjection::addLocalFrame(InjectionSite &Site,
-                                       const VarDecl *Pattern, VarDecl *Inst) {
+                                       const VarDecl *Pattern, VarDecl *Inst,
+                                       bool WithVariable) {
   const Decl *Owner = Decl::castFromDeclContext(Pattern->getDeclContext());
   SmallVector<const NamedDecl *, 8> Visible;
   if (const FunctionDecl *FD = Owner->getAsFunction())
@@ -316,7 +317,8 @@ void SemaTokenInjection::addLocalFrame(InjectionSite &Site,
       if (auto *ND = dyn_cast_if_present<NamedDecl>(
               dyn_cast_if_present<Decl *>(*Found)))
         F.Decls.push_back(ND);
-  F.Decls.push_back(Inst);
+  if (WithVariable)
+    F.Decls.push_back(Inst);
   Site.Frames.push_back(std::move(F));
 }
 

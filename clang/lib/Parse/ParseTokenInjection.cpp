@@ -1296,6 +1296,9 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   case InjectedPosition::Enumerators:
     parseEnumerators(IPS, Toks, Ctx, Result);
     break;
+  case InjectedPosition::StatementVariable:
+    parseStatementVariable(IPS, Toks, Ctx, Result);
+    break;
   }
   return IPS.succeeded();
 }
@@ -1323,6 +1326,7 @@ bool TokenInjectionParser::reachesConsumerWithEnclosing(
   case InjectedPosition::ClassHead:
   case InjectedPosition::TypeId:
   case InjectedPosition::Enumerators:
+  case InjectedPosition::StatementVariable:
     return false;
   }
   return DC->getRedeclContext()->isFileContext() && isBeingParsed(DC);
@@ -1630,6 +1634,38 @@ bool TokenInjectionParser::isBeingParsed(const DeclContext *NS) const {
       return false;
     S = I->getSavedScope();
   }
+}
+
+void TokenInjectionParser::parseStatementVariable(InjectedParseScope &IPS,
+                                                  ArrayRef<Token> Toks,
+                                                  const InjectionContext &Ctx,
+                                                  InjectedResult &Result) {
+  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
+  // The token that ends the declaration there: ':' of a range-for, whose
+  // range is parsed (ForRangeInit::RangeParsed), ';' otherwise.
+  SmallVector<Token, 16> All(Toks.begin(), Toks.end());
+  Token End;
+  End.startToken();
+  End.setKind(Ctx.ForRange ? tok::colon : tok::semi);
+  End.setLocation(Toks.empty() ? Ctx.Loc : Toks.back().getEndLoc());
+  End.setLength(0);
+  All.push_back(End);
+  IPS.enterTokens(All);
+  Parser::ForRangeInit FRI;
+  FRI.RangeParsed = true;
+  ParsedAttributes Attrs(P.AttrFactory), DeclSpecAttrs(P.AttrFactory);
+  SourceLocation DeclEnd;
+  Parser::DeclGroupPtrTy DG = P.ParseSimpleDeclaration(
+      DeclaratorContext::ForInit, DeclEnd, Attrs, DeclSpecAttrs,
+      /*RequireSemi=*/false, Ctx.ForRange ? &FRI : nullptr);
+  if (!Ctx.ForRange)
+    P.TryConsumeToken(tok::semi);
+  if (!IPS.finishUnit(diag::err_ti_unexpected_injected_token) || !DG) {
+    IPS.setFailed();
+    return;
+  }
+  for (Decl *D : DG.get())
+    Result.Decls.push_back(D);
 }
 
 void TokenInjectionParser::parseExpression(InjectedParseScope &IPS,

@@ -646,9 +646,10 @@ public:
   /// \p Inst, instantiated from \p Pattern, as the instantiations of the
   /// names visible at \p Pattern in the body of its function: the
   /// parameters, the declarations before it in the enclosing blocks and
-  /// statements, and \p Inst itself (spec 10.5: its initializer).
+  /// statements, and, if \p WithVariable, \p Inst itself (spec 10.5: its
+  /// initializer; not for the tokens that replace it).
   void addLocalFrame(InjectionSite &Site, const VarDecl *Pattern,
-                     VarDecl *Inst);
+                     VarDecl *Inst, bool WithVariable = true);
 
   /// T4-SPEC (add_members from a decorator that runs per specialization):
   /// parses \p Seq, injected at \p Site, as members of the class template

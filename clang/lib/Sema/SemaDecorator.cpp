@@ -855,10 +855,64 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
   // A block-scope declaration of a function template specialization: the
   // tokens are parsed in its place in the instantiated body, with the names
   // visible there (InjectedTokensForm::Declaration).
-  // Spec 7.5: the tokens of a replacement would be parsed as a declaration of
-  // that place (GAP-7-5-REPLACE-AT-INSTANTIATION).
-  if (Ctx.InStatement)
-    return Gap();
+  // Spec 7.5: a variable of a for-init, an init-statement, a condition or a
+  // range-for. The first declaration of the tokens is parsed as a
+  // declaration of that place, with the names visible there; the statement
+  // is instantiated with it (TemplateDeclInstantiator::VisitVarDecl).
+  if (Ctx.StatementPattern) {
+    auto *Var = cast<VarDecl>(Entity);
+    sema::TokenInjectionHandler *H =
+        S.TokenInjection().requireTokenInjectionHandler(Op.Site);
+    if (!H)
+      return false;
+    ArrayRef<Token> T = Op.Tokens->tokens();
+    size_t Begin;
+    size_t End = H->replacementDeclarationEnd(T, Begin, /*InStatement=*/true);
+    if (End == Begin)
+      return BadKind();
+    // Declarations after the first (GAP-7-5-REPLACE-MORE-DECLS).
+    if ((End < T.size() && T[End].is(tok::semi) ? End + 1 : End) < T.size())
+      return Gap();
+    if (!generatedDepthOk(Op.Tokens, Op.Site))
+      return false;
+    InjectionContext IC(S.TokenInjection().makeSpecializationSite(
+        Ctx.StatementPattern, Var->getDeclContext(), *Ctx.StatementArgs,
+        Op.Site));
+    S.TokenInjection().addLocalFrame(IC, Ctx.StatementPattern, Var,
+                                     /*WithVariable=*/false);
+    IC.Loc = Op.Site;
+    IC.ForRange = Var->isCXXForRangeDecl();
+    SmallVector<Token, 16> Toks(T.begin() + Begin, T.begin() + End);
+    S.getPreprocessor().relocateInjectedTokens(
+        Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
+    S.OpenEntity().discardEntity(Entity, /*Replaced=*/true, Op.Site);
+    InjectedResult Parsed;
+    {
+      llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+      H->ParseInjected(InjectedPosition::StatementVariable, Toks, IC, Parsed);
+    }
+    auto *New = Parsed.Decls.empty() ? nullptr
+                                     : dyn_cast<VarDecl>(Parsed.Decls.front());
+    Replacement R;
+    R.Old = Entity;
+    R.Site = Op.Site;
+    if (!checkReplacement(R, New))
+      return false;
+    if (Var->isCXXCondDecl())
+      New->setCXXCondDecl();
+    LocalReplacements[Entity] = New;
+    // The pattern's variable means the replacement in what follows.
+    if (auto *Found = S.CurrentInstantiationScope->findInstantiationOf(
+            Ctx.StatementPattern))
+      *Found = New;
+    Entity = New;
+    D = New;
+    for (const Operation &Other : Ops)
+      if (&Other != &Op && Other.Kind != Keep &&
+          !applyOpen(D, Entity, Other, Mode::Decorator, Ctx, Later))
+        return false;
+    return true;
+  }
   if (Ctx.Instantiating && isa<VarDecl, TypedefNameDecl, EnumDecl>(Entity) &&
       Entity->getDeclContext()->isFunctionOrMethod()) {
     sema::TokenInjectionHandler *H =
@@ -1660,9 +1714,19 @@ void SemaDecorator::runOnStatementVariable(
   RunContext Ctx;
   Ctx.Instantiating = true;
   Ctx.Specialization = true;
-  Ctx.InStatement = !BlockDeclarations.contains(Pattern);
+  if (!BlockDeclarations.contains(Pattern)) {
+    Ctx.StatementPattern = Pattern;
+    Ctx.StatementArgs = &Args;
+  }
   runOnSpecialization(A, Inst, Args, Ctx);
   flushFinal();
+}
+
+Decl *SemaDecorator::localReplacementOf(Decl *Var) const {
+  for (auto It = LocalReplacements.find(Var); It != LocalReplacements.end();
+       It = LocalReplacements.find(Var))
+    Var = It->second;
+  return Var;
 }
 
 Decl *SemaDecorator::runOnLocalDeclaration(

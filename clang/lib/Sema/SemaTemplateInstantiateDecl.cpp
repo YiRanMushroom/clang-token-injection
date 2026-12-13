@@ -1956,6 +1956,14 @@ Decl *TemplateDeclInstantiator::VisitVarDecl(VarDecl *D,
 
   SemaRef.BuildVariableInstantiation(Var, D, TemplateArgs, LateAttrs, Owner,
                                      StartingScope, InstantiatingVarTemplate);
+  // Token injection (spec 7.5): replaced by its decorator, a variable of a
+  // statement place is instantiated as its replacement (one of a block is
+  // replaced in its block, TransformInjectedTokens).
+  if (SemaRef.getLangOpts().Decorators &&
+      !SemaRef.TokenInjection().decorators().BlockDeclarations.contains(D))
+    if (Decl *New = SemaRef.TokenInjection().decorators().localReplacementOf(Var);
+        New != Var)
+      return New;
   if (D->isNRVOVariable() && !Var->isInvalidDecl()) {
     // The variable may be declared in the body of an expansion statement:
     // the return statement belongs to the enclosing function.
@@ -6806,8 +6814,16 @@ void Sema::BuildVariableInstantiation(
                                                          TemplateArgs);
 
   // Figure out whether to eagerly instantiate the initializer.
-  if (getLangOpts().Decorators &&
-      TokenInjection().decorators().isReplaced(NewVar)) {
+  if (Decl *New = getLangOpts().Decorators
+                      ? TokenInjection().decorators().localReplacementOf(NewVar)
+                      : NewVar;
+      New != NewVar) {
+    // A replaced range-for variable is initialized with the element, as the
+    // one written would be (the initializer of the pattern, *__begin, when
+    // the range does not depend on the template parameters; otherwise the
+    // range-for statement is built again with it).
+    if (OldVar->isCXXForRangeDecl() && OldVar->getInit())
+      InstantiateVariableInitializer(cast<VarDecl>(New), OldVar, TemplateArgs);
   } else if (InstantiatingVarTemplate || InstantiatingVarTemplatePartialSpec) {
     // We're producing a template. Don't instantiate the initializer yet.
   } else if (NewVar->getType()->isUndeducedType()) {
