@@ -62,10 +62,14 @@ directory is on the PATH, or with `-DCMAKE_PREFIX_PATH=<package>` (or
 - `gcpp::gcpp`, an interface target with `-std=c++26 -freflection -ftoken-injection
   -fdecorators`: link it to every target that uses the extensions;
 - `gcpp::gtl`, the gtl headers as named modules: a target that links it can write
-  `import gtl.syntax;` (`gtl.tokens`, `gtl.reflect`, `gtl.text`, `gtl.macros`, `gtl.syntax`, and
+  `import gtl.syntax;` (`gtl.tokens`, `gtl.reflect`, `gtl.text`, `gtl.macros`, `gtl.syntax`, `gtl.native`, and
   `gtl` for all of them). As for `import std;`, the package ships their sources
   (`<package>/share/gtl/*.cppm`) and CMake compiles them in your build with your options. It links
   `gcpp::gcpp`;
+- `gcpp::std_all`, the module `std.all`: a target that links it can write `import std.all;` and gets
+  the whole standard library (the C functions too) and everything `<meta>` adds. Its source
+  (`<package>/share/gcpp/std.all.cppm`) lists no names; it exports what the standard library of your
+  build declares. It links `gcpp::gcpp`;
 - `target_native_link_libraries`, `target_native_link_options`, `target_native_compile_options`,
   `target_native_compile_definitions` and `target_native_include_directories`
   (`PRIVATE|PUBLIC|INTERFACE`): usage requirements of the native code only;

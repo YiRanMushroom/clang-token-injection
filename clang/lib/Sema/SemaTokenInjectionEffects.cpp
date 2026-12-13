@@ -474,10 +474,6 @@ QualType EffectJournal::nativeTypeNamed(StringRef Name) {
   return S.TokenInjection().native().typeNamed(Name);
 }
 
-void EffectJournal::nativeAnswer(StringRef Bytes) {
-  S.TokenInjection().native().setAnswer(Bytes);
-}
-
 uint64_t EffectJournal::nativeHandle(const APValue &Reflection,
                                      bool ForNextCall) {
   return S.TokenInjection().native().handleFor(Reflection, ForNextCall);
@@ -488,8 +484,11 @@ bool EffectJournal::nativeReflection(uint64_t Handle, APValue &Reflection) {
 }
 
 bool EffectJournal::nativeLookup(const APValue &Scope, StringRef Name,
-                                 APValue &Result, std::string &Error) {
-  return S.TokenInjection().native().lookup(Scope, Name, Result, Error);
+                                 const TokenSequence *Tokens,
+                                 SourceLocation Loc, APValue &Result,
+                                 std::string &Error) {
+  return S.TokenInjection().native().lookup(Scope, Name, Tokens, Loc, Result,
+                                            Error);
 }
 
 void EffectJournal::nativeDependsOn(StringRef Path) {
@@ -600,6 +599,10 @@ EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
   if (auto *TD = dyn_cast<TemplateDecl>(D))
     if (Decl *Pattern = TD->getTemplatedDecl())
       Export(Pattern);
+  // A using-declaration: the names it brings in (export using).
+  if (auto *UD = dyn_cast<UsingDecl>(D))
+    for (UsingShadowDecl *Shadow : UD->shadows())
+      Export(Shadow);
   // The enumerators of an unscoped enum are found unqualified as if export
   // had been written on the enum.
   if (auto *ED = dyn_cast<EnumDecl>(D); ED && !ED->isScoped())
@@ -848,11 +851,16 @@ DeclContext *
 EffectJournal::injectionPlace(InjectionSource Source,
                               SmallVectorImpl<PendingInjection> &Before) {
   // Where queue_injection would put tokens: after a consteval block, in its
-  // scope; from a decorator, in the namespace of the decorated entity
-  // (define_outside).
+  // scope; from a decorator, where define_outside puts them (spec 9.2): in
+  // the block of a local class, else in the namespace of the outermost
+  // class.
   auto *Place = const_cast<DeclContext *>(Source.getPlace());
-  if (!Source.Block)
-    Place = Place->getEnclosingNamespaceContext();
+  if (!Source.Block) {
+    while (isa<CXXRecordDecl>(Place))
+      Place = Place->getParent();
+    if (!Place->isFunctionOrMethod())
+      Place = Place->getEnclosingNamespaceContext();
+  }
   for (const PendingInjection &P : Pending)
     if (P.Source == Source &&
         (!P.Target || Decl::castToDeclContext(P.Target)->getPrimaryContext() ==

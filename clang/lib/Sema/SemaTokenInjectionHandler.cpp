@@ -21,8 +21,10 @@
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/StmtTokenInjection.h"
+#include "clang/Basic/DiagnosticAST.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/SourceManager.h"
+#include "clang/Lex/Lexer.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
@@ -225,11 +227,28 @@ bool SemaTokenInjection::injectIntoInstantiatedClass(const CXXRecordDecl *RD,
   return false;
 }
 
+bool SemaTokenInjection::injectIntoInstantiatedBlock(
+    const TokenSequence *Seq, SourceRange Site,
+    SmallVectorImpl<Decl *> &Declared) {
+  // The block, also from the instantiation of a local class in it.
+  InstantiationScope *IS = InnermostInstantiation;
+  while (IS && !IS->Stmts)
+    IS = IS->Prev;
+  if (!IS)
+    return false;
+  size_t Before = IS->Stmts->size();
+  IS->inject(/*Target=*/nullptr, Seq, Site);
+  for (Stmt *St : llvm::drop_begin(*IS->Stmts, Before))
+    if (auto *DS = dyn_cast<DeclStmt>(St))
+      Declared.append(DS->decl_begin(), DS->decl_end());
+  return true;
+}
+
 const InjectionSite *
-SemaTokenInjection::getInstantiationSite(const CXXRecordDecl *RD) {
+SemaTokenInjection::getInstantiationSite(const DeclContext *DC) {
   for (InstantiationScope *IS = InnermostInstantiation; IS; IS = IS->Prev)
-    if (IS->Context == RD)
-      return IS->Pattern ? &IS->getSite() : nullptr;
+    if (IS->Context == DC)
+      return IS->Pattern || IS->Site ? &IS->getSite() : nullptr;
   return nullptr;
 }
 
@@ -423,6 +442,48 @@ uint64_t SemaTokenInjection::getLookupMarkNow() {
   return allocationPoint(C, C.Allocate(1, alignof(Decl))) + 1;
 }
 
+/// The text of a call in the call stack of an escaped std::meta::exception,
+/// \p Call ("f(arg, ...)"), with each argument longer than a few words
+/// (such as the message being built, a std::string object) shown as "...".
+static std::string capCallArguments(StringRef Call) {
+  constexpr size_t MaxArgument = 32;
+  size_t Open = Call.find('(');
+  if (Open == StringRef::npos || !Call.ends_with(")"))
+    return Call.str();
+  std::string Out = Call.take_front(Open + 1).str();
+  StringRef Args = Call.drop_front(Open + 1).drop_back();
+  unsigned Depth = 0;
+  char Quote = 0;
+  size_t Start = 0;
+  auto Flush = [&](size_t End) {
+    StringRef Arg = Args.slice(Start, End).trim();
+    if (Start)
+      Out += ", ";
+    Out += Arg.size() > MaxArgument ? StringRef("...") : Arg;
+  };
+  for (size_t I = 0, N = Args.size(); I != N; ++I) {
+    char C = Args[I];
+    if (Quote) {
+      if (C == '\\')
+        ++I;
+      else if (C == Quote)
+        Quote = 0;
+    } else if (C == '"' || C == '\'') {
+      Quote = C;
+    } else if (C == '(' || C == '[' || C == '{' || C == '<') {
+      ++Depth;
+    } else if ((C == ')' || C == ']' || C == '}' || C == '>') && Depth) {
+      --Depth;
+    } else if (C == ',' && !Depth) {
+      Flush(I);
+      Start = I + 1;
+    }
+  }
+  if (!Args.trim().empty())
+    Flush(Args.size());
+  return Out + ")";
+}
+
 bool SemaTokenInjection::diagnoseEscapedMetaException(
     ArrayRef<PartialDiagnosticAt> Notes, SourceLocation Fallback) {
   const auto *It = llvm::find_if(Notes, [](const PartialDiagnosticAt &N) {
@@ -445,9 +506,21 @@ bool SemaTokenInjection::diagnoseEscapedMetaException(
   SemaRef.Diag(HasFrom ? From : Fallback,
                diag::err_ti_meta_exception_escaped)
       << St->DiagArgumentsStr[1];
-  for (const PartialDiagnosticAt &N : Notes)
-    if (&N != It)
-      SemaRef.Diag(N.first, N.second);
+  // The call stack: each call at its caret only, its long arguments capped
+  // (the message it was building is the error above).
+  for (const PartialDiagnosticAt &N : Notes) {
+    if (&N == It)
+      continue;
+    const DiagnosticStorage *NS = N.second.getStorage();
+    if (N.second.getDiagID() == diag::note_constexpr_call_here && NS &&
+        NS->NumDiagArgs == 1 &&
+        NS->DiagArgumentsKind[0] == DiagnosticsEngine::ak_std_string) {
+      SemaRef.Diag(N.first, diag::note_constexpr_call_here)
+          << capCallArguments(NS->DiagArgumentsStr[0]);
+      continue;
+    }
+    SemaRef.Diag(N.first, N.second);
+  }
   return true;
 }
 
@@ -491,6 +564,253 @@ bool SemaTokenInjection::hasActiveLookupMark() const {
          SemaRef.CodeSynthesisContexts.size() == LookupMarkLevel;
 }
 
+namespace {
+/// The template parameter that a type or an expression names, if any.
+class NamedParameterFinder : public RecursiveASTVisitor<NamedParameterFinder> {
+public:
+  const NamedDecl *Param = nullptr;
+  bool VisitTemplateTypeParmType(TemplateTypeParmType *T) {
+    Param = T->getDecl();
+    return !Param;
+  }
+  bool VisitDeclRefExpr(DeclRefExpr *E) {
+    if (E->getDecl()->isTemplateParameter())
+      Param = E->getDecl();
+    return !Param;
+  }
+  bool VisitTemplateSpecializationType(TemplateSpecializationType *T) {
+    if (TemplateDecl *TD = T->getTemplateName().getAsTemplateDecl())
+      if (TD->isTemplateParameter())
+        Param = TD;
+    return !Param;
+  }
+};
+
+/// The first expression or type of a statement, in the order of the source,
+/// that depends on a template parameter: the innermost expression that names
+/// the parameter, or else the innermost one that depends on one.
+class FirstDependenceFinder
+    : public RecursiveASTVisitor<FirstDependenceFinder> {
+  using Base = RecursiveASTVisitor<FirstDependenceFinder>;
+
+  static const NamedDecl *paramOf(Expr *E) {
+    NamedParameterFinder P;
+    P.TraverseStmt(E);
+    return P.Param;
+  }
+  static bool isDependent(const Stmt *S) {
+    const auto *E = dyn_cast_or_null<Expr>(S);
+    return E && E->isInstantiationDependent();
+  }
+
+public:
+  bool Found = false;
+  SourceRange Range;
+  const NamedDecl *Param = nullptr;
+
+  bool TraverseStmt(Stmt *S) {
+    auto *E = dyn_cast_or_null<Expr>(S);
+    if (!E || !E->isInstantiationDependent())
+      return Base::TraverseStmt(S);
+    Found = true;
+    Param = paramOf(E);
+    // Down to the innermost expression that still names the parameter (or,
+    // if none is named, that still depends on one).
+    for (bool Deeper = true; Deeper;) {
+      Deeper = false;
+      for (Stmt *C : E->children()) {
+        if (!isDependent(C) || (Param && !paramOf(cast<Expr>(C))))
+          continue;
+        E = cast<Expr>(C);
+        Deeper = true;
+        break;
+      }
+    }
+    Range = E->getSourceRange();
+    return false;
+  }
+  bool VisitTypeLoc(TypeLoc TL) {
+    if (!TL.getType()->isInstantiationDependentType())
+      return true;
+    NamedParameterFinder P;
+    P.TraverseType(TL.getType());
+    // A type that names no parameter (auto before it is deduced): what
+    // makes it dependent follows.
+    if (!P.Param)
+      return true;
+    Found = true;
+    Range = TL.getSourceRange();
+    Param = P.Param;
+    return false;
+  }
+};
+} // namespace
+
+bool SemaTokenInjection::diagnoseDependentDefinitionBlock(const Expr *Call) {
+  // The call of the block: its lambda is the object of the call, or the
+  // callee names the call operator of a static lambda.
+  const LambdaExpr *Lambda = nullptr;
+  SmallVector<const Stmt *, 8> Work{Call};
+  while (!Lambda && !Work.empty()) {
+    const Stmt *S = Work.pop_back_val();
+    if (!S)
+      continue;
+    if ((Lambda = dyn_cast<LambdaExpr>(S)))
+      break;
+    Work.append(S->child_begin(), S->child_end());
+  }
+  if (!Lambda)
+    return false;
+  FirstDependenceFinder F;
+  F.TraverseStmt(const_cast<Stmt *>(Lambda->getBody()));
+  if (!F.Found)
+    return false;
+  // The expression as written.
+  Sema &S = SemaRef;
+  std::string Text = Lexer::getSourceText(
+                         CharSourceRange::getTokenRange(F.Range),
+                         S.getSourceManager(), S.getLangOpts())
+                         .str();
+  for (char &C : Text)
+    if (C == '\n' || C == '\r' || C == '\t')
+      C = ' ';
+  if (Text.empty())
+    Text = "this";
+  if (F.Param && F.Param->getIdentifier())
+    Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
+        << Text << 0 << F.Param << F.Range;
+  else
+    Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
+        << Text << 1 << 0 << F.Range;
+  return true;
+}
+
+/// The function a candidate stands for when it is compared with what was
+/// found at the definition: what it was instantiated from.
+static const FunctionDecl *declaredFunction(const FunctionDecl *FD) {
+  if (const FunctionDecl *P =
+          FD->getTemplateInstantiationPattern(/*ForDefinition=*/false))
+    FD = P;
+  return FD->getCanonicalDecl();
+}
+
+SemaTokenInjection::OperatorDefinitionScope::OperatorDefinitionScope(
+    SemaTokenInjection &TI, const Expr *Pattern)
+    : TI(TI), SavedMark(TI.OperatorDefinitionMark),
+      SavedLevel(TI.OperatorDefinitionLevel),
+      SavedStart(TI.OperatorDefinitionStart) {
+  // Nothing to order before an operator macro is declared.
+  if (!TI.OperatorMacros)
+    return;
+  SavedADLMacros = std::move(TI.OperatorADLMacros);
+  TI.OperatorADLMacros.clear();
+  TI.OperatorDefinitionLevel = TI.SemaRef.CodeSynthesisContexts.size();
+  if (TI.hasActiveLookupMark()) {
+    // Template code parsed at this instantiation: its expressions are made
+    // now; the definition is where the tokens started to wait.
+    TI.OperatorDefinitionMark = TI.ActiveLookupMark;
+    TI.OperatorDefinitionStart = TI.LookupMarkStart;
+  } else {
+    int64_t At = allocationPoint(TI.getASTContext(), Pattern);
+    TI.OperatorDefinitionMark = At >= 0 ? At + 1 : 0;
+    TI.OperatorDefinitionStart = -1;
+  }
+  // Spec 3.7: the candidates are found where the expression is written. An
+  // operand that depends on a template parameter brings no namespaces; the
+  // others do.
+  OverloadedOperatorKind Op = OO_None;
+  SmallVector<Expr *, 4> Known;
+  bool AnyDepends = false;
+  auto Operand = [&](const Expr *E) {
+    if (!E)
+      return;
+    if (E->isTypeDependent())
+      AnyDepends = true;
+    else
+      Known.push_back(const_cast<Expr *>(E));
+  };
+  if (const auto *BO = dyn_cast<BinaryOperator>(Pattern)) {
+    Op = BinaryOperator::getOverloadedOperator(BO->getOpcode());
+    Operand(BO->getLHS());
+    Operand(BO->getRHS());
+  } else if (const auto *UO = dyn_cast<UnaryOperator>(Pattern)) {
+    Op = UnaryOperator::getOverloadedOperator(UO->getOpcode());
+    Operand(UO->getSubExpr());
+  } else if (const auto *OC = dyn_cast<CXXOperatorCallExpr>(Pattern)) {
+    Op = OC->getOperator();
+    for (const Expr *A : OC->arguments())
+      Operand(A);
+  } else if (const auto *AS = dyn_cast<ArraySubscriptExpr>(Pattern)) {
+    Op = OO_Subscript;
+    Operand(AS->getLHS());
+    Operand(AS->getRHS());
+  } else if (const auto *CE = dyn_cast<CallExpr>(Pattern);
+             CE && CE->getCallee()->getType()->isRecordType()) {
+    Op = OO_Call;
+    Operand(CE->getCallee());
+    for (const Expr *A : CE->arguments())
+      Operand(A);
+  }
+  if (Op == OO_None || !AnyDepends || Known.empty())
+    return;
+  Sema &S = TI.SemaRef;
+  ADLResult Found;
+  S.ArgumentDependentLookup(
+      S.Context.DeclarationNames.getCXXOperatorName(Op), Pattern->getExprLoc(),
+      Known, Found);
+  for (NamedDecl *D : Found)
+    if (const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
+        FD && FD->hasAttr<TIMacroAttr>())
+      TI.OperatorADLMacros.push_back(FD->getCanonicalDecl());
+}
+
+bool SemaTokenInjection::isOperatorMacroOfKnownOperand(
+    const FunctionDecl *FD) const {
+  return llvm::is_contained(OperatorADLMacros, declaredFunction(FD));
+}
+
+SemaTokenInjection::OperatorDefinitionScope::~OperatorDefinitionScope() {
+  if (!TI.OperatorMacros)
+    return;
+  TI.OperatorDefinitionMark = SavedMark;
+  TI.OperatorDefinitionLevel = SavedLevel;
+  TI.OperatorDefinitionStart = SavedStart;
+  TI.OperatorADLMacros = std::move(SavedADLMacros);
+}
+
+uint64_t SemaTokenInjection::getOperatorDefinitionMark() const {
+  return SemaRef.CodeSynthesisContexts.size() == OperatorDefinitionLevel
+             ? OperatorDefinitionMark
+             : 0;
+}
+
+bool SemaTokenInjection::isDeclaredAtOperatorDefinition(
+    const FunctionDecl *FD, uint64_t Mark) const {
+  return isDeclaredBefore(FD, Mark, OperatorDefinitionStart);
+}
+
+bool SemaTokenInjection::isDeclaredBefore(const FunctionDecl *FD,
+                                          uint64_t Mark, int64_t Start) const {
+  // A specialization and a member or friend of one are made when they are
+  // needed: what was declared is what they were instantiated from.
+  const FunctionDecl *Pattern =
+      FD->getTemplateInstantiationPattern(/*ForDefinition=*/false);
+  if (!Pattern && FD->getTemplatedKind() == FunctionDecl::TK_DependentNonTemplate)
+    Pattern = FD->getInstantiatedFromDecl();
+  if (!Pattern)
+    Pattern = FD;
+  const ASTContext &C = getASTContext();
+  int64_t Before = static_cast<int64_t>(Mark) - 1;
+  for (const FunctionDecl *R : Pattern->redecls()) {
+    if (R->isImplicit() || R->isFromASTFile())
+      return true;
+    int64_t At = allocationPoint(C, R);
+    if (At < Before || (Start >= 0 && At >= Start))
+      return true;
+  }
+  return false;
+}
+
 bool SemaTokenInjection::isVisibleAtLookupMarkSlow(const NamedDecl *D) const {
   // Class and block scopes are not limited (block scope is rebuilt from the
   // names recorded at the site).
@@ -526,11 +846,11 @@ bool SemaTokenInjection::isVisibleAtLookupMarkSlow(const NamedDecl *D) const {
 // Template code parsed at an instantiation (T3-DEPMAC)
 //===----------------------------------------------------------------------===//
 
-ExprResult SemaTokenInjection::parseTemplateCode(
-    const InjectedTokensStmt *S, const InjectedTokensExpr *E,
-    const InjectionSite &Site, const MultiLevelTemplateArgumentList &Args,
-    llvm::function_ref<void(ArrayRef<Stmt *>)> Substitute) {
+ExprResult SemaTokenInjection::ParseTemplateCodeAtInstantiation(
+    const InjectedTokensExpr *E, const InjectionSite &Site,
+    const MultiLevelTemplateArgumentList &Args) {
   Sema &SR = SemaRef;
+  const InjectedTokensStmt *S = E->getPlaceholder();
   sema::TokenInjectionHandler *H =
       requireTokenInjectionHandler(S->getBeginLoc());
   if (!H)
@@ -584,52 +904,12 @@ ExprResult SemaTokenInjection::parseTemplateCode(
         SR.getCurFunction()->SwitchStack.push_back(Own);
       }
     SourceRange Range(S->getBeginLoc(), S->getEndLoc());
-    if (E) {
-      Result = H->InjectExpressionAtInstantiation(S->getTokens(), Range, Site);
-    } else {
-      // Each statement is substituted as soon as it is parsed, in Sema's
-      // state at the instantiation: the function scope of the instantiation
-      // (the scratch one of the pattern is set aside), its context, 'this'
-      // and pack element. The locals it declares are then instantiated, so
-      // that the macro calls of the next statement can be decided with them
-      // (substituteKnown); GCC uses stand-in declarations instead.
-      AccessSpecifier Access = AS_none;
-      H->InjectAtInstantiation(
-          /*Target=*/nullptr, S->getTokens(), Range, Site, Access,
-          [&](ArrayRef<Stmt *> Pattern) {
-            sema::FunctionScopeInfo *PatternScope =
-                SR.FunctionScopes.pop_back_val();
-            {
-              Sema::ContextRAII AtInstantiation(SR, State.Instantiation,
-                                                /*NewThisContext=*/false);
-              QualType SavedThis =
-                  std::exchange(SR.CXXThisTypeOverride, State.ThisType);
-              Sema::ArgPackSubstIndexRAII Element(SR, State.PackIndex);
-              Substitute(Pattern);
-              SR.CXXThisTypeOverride = SavedThis;
-            }
-            SR.FunctionScopes.push_back(PatternScope);
-          });
-    }
+    Result = H->InjectExpressionAtInstantiation(S->getTokens(), Range, Site);
     if (InFunction)
       SR.PopFunctionScopeInfo();
   }
   InnermostTemplateCode = State.Prev;
   return Result;
-}
-
-void SemaTokenInjection::ParseTemplateCodeAtInstantiation(
-    const InjectedTokensStmt *S, const InjectionSite &Site,
-    const MultiLevelTemplateArgumentList &Args,
-    llvm::function_ref<void(ArrayRef<Stmt *>)> Substitute) {
-  parseTemplateCode(S, /*E=*/nullptr, Site, Args, Substitute);
-}
-
-ExprResult SemaTokenInjection::ParseTemplateCodeAtInstantiation(
-    const InjectedTokensExpr *E, const InjectionSite &Site,
-    const MultiLevelTemplateArgumentList &Args) {
-  return parseTemplateCode(E->getPlaceholder(), E, Site, Args,
-                           /*Substitute=*/nullptr);
 }
 
 bool SemaTokenInjection::isKnownTypeName(const CXXScopeSpec &SS,
@@ -860,140 +1140,6 @@ void SemaTokenInjection::selectKnownOperator(Expr *E) {
   }
   substituteKnown(E);
   Scope->OpLoc = OpLoc;
-}
-
-namespace {
-/// The outermost type-dependent operator expressions of a block-level
-/// statement, outside of nested blocks and lambda bodies (they have marks of
-/// their own); an operator macro can be selected for them at an
-/// instantiation (T2-OPER-TMPL).
-class DependentOperatorFinder
-    : public RecursiveASTVisitor<DependentOperatorFinder> {
-public:
-  /// \p Sites: collect the sites (else only whether there is one) and the
-  /// 'if constexpr' statements in \p ConstexprIfs, whose branches are not
-  /// searched: only the branch that an instantiation keeps is substituted.
-  explicit DependentOperatorFinder(SmallVectorImpl<Expr *> *Sites,
-                                   SmallVectorImpl<IfStmt *> *ConstexprIfs =
-                                       nullptr)
-      : Sites(Sites), ConstexprIfs(ConstexprIfs) {}
-  bool Found = false;
-
-  bool TraverseIfStmt(IfStmt *S) {
-    if (!S->isConstexpr() || !ConstexprIfs)
-      return RecursiveASTVisitor::TraverseIfStmt(S);
-    if (!TraverseStmt(S->getInit()) ||
-        !TraverseStmt(S->getConditionVariableDeclStmt()) ||
-        !TraverseStmt(S->getCond()))
-      return false;
-    ConstexprIfs->push_back(S);
-    return true;
-  }
-  // Satisfied or not as the instantiation decides; never probed.
-  bool TraverseRequiresExpr(RequiresExpr *) { return true; }
-
-  bool TraverseStmt(Stmt *S) {
-    if (auto *E = dyn_cast_or_null<Expr>(S); E && isSite(E)) {
-      Found = true;
-      if (Sites)
-        Sites->push_back(E);
-      return Sites != nullptr;
-    }
-    return RecursiveASTVisitor::TraverseStmt(S);
-  }
-  bool TraverseCompoundStmt(CompoundStmt *) { return true; }
-  bool TraverseLambdaExpr(LambdaExpr *) { return true; }
-  bool TraverseStmtExpr(StmtExpr *) { return true; }
-  bool TraverseInjectedTokensStmt(InjectedTokensStmt *) { return true; }
-  bool TraverseInjectedTokensExpr(InjectedTokensExpr *) { return true; }
-
-private:
-  static bool isSite(const Expr *E) {
-    if (!E->isTypeDependent())
-      return false;
-    if (const auto *BO = dyn_cast<BinaryOperator>(E))
-      return BinaryOperator::getOverloadedOperator(BO->getOpcode()) !=
-                 OO_None &&
-             (BO->getLHS()->isTypeDependent() ||
-              BO->getRHS()->isTypeDependent());
-    if (const auto *UO = dyn_cast<UnaryOperator>(E))
-      return UnaryOperator::getOverloadedOperator(UO->getOpcode()) !=
-                 OO_None &&
-             UO->getSubExpr()->isTypeDependent();
-    // a(...) with a variable a of a dependent type; a call of a function
-    // found by name (qualified or not, a member function included) is not
-    // an operator.
-    if (const auto *CE = dyn_cast<CallExpr>(E);
-        CE && !isa<CXXOperatorCallExpr>(E)) {
-      const auto *Callee =
-          dyn_cast<DeclRefExpr>(CE->getCallee()->IgnoreParenImpCasts());
-      return Callee && Callee->isTypeDependent() &&
-             isa<VarDecl, BindingDecl>(Callee->getDecl());
-    }
-    return isa<CXXOperatorCallExpr, ArraySubscriptExpr>(E);
-  }
-  SmallVectorImpl<Expr *> *Sites;
-  SmallVectorImpl<IfStmt *> *ConstexprIfs;
-};
-} // namespace
-
-bool SemaTokenInjection::hasDependentOperator(Stmt *S) {
-  if (isa<CompoundStmt>(S))
-    return false;
-  DependentOperatorFinder F(/*Sites=*/nullptr);
-  F.TraverseStmt(S);
-  return F.Found;
-}
-
-bool SemaTokenInjection::selectsOperatorMacro(
-    Stmt *S, const MultiLevelTemplateArgumentList &Args) {
-  // Nothing can select an operator macro if none is declared.
-  if (!S || isa<CompoundStmt>(S) || !OperatorMacros)
-    return false;
-  SmallVector<Expr *, 4> Sites;
-  SmallVector<IfStmt *, 2> ConstexprIfs;
-  DependentOperatorFinder F(&Sites, &ConstexprIfs);
-  F.TraverseStmt(S);
-  Sema &SR = SemaRef;
-  // The branch of an 'if constexpr' that the instantiation keeps, if its
-  // condition is known; the other one is never substituted.
-  for (IfStmt *If : ConstexprIfs) {
-    if (If->getInit() || If->getConditionVariable() ||
-        !isKnown(If->getCond(), /*Expands=*/false, SR.ArgPackSubstIndex,
-                 SR.CurrentInstantiationScope))
-      continue;
-    ExprResult Cond;
-    {
-      EnterExpressionEvaluationContext ConstantEvaluated(
-          SR, Sema::ExpressionEvaluationContext::ConstantEvaluated);
-      Sema::SFINAETrap Trap(SR);
-      Cond = SR.SubstExpr(If->getCond(), Args);
-      if (Trap.hasErrorOccurred())
-        continue;
-    }
-    bool Value;
-    if (!Cond.isUsable() || Cond.get()->isValueDependent() ||
-        !Cond.get()->EvaluateAsBooleanCondition(Value, SR.Context))
-      continue;
-    if (Value ? selectsOperatorMacro(If->getThen(), Args)
-              : selectsOperatorMacro(If->getElse(), Args))
-      return true;
-  }
-  for (Expr *E : Sites) {
-    if (!isKnown(E, /*Expands=*/false, SR.ArgPackSubstIndex,
-                 SR.CurrentInstantiationScope))
-      continue;
-    OperatorMacroScope Scope(*this, /*OpLoc=*/SourceLocation());
-    {
-      EnterExpressionEvaluationContext Unevaluated(
-          SR, Sema::ExpressionEvaluationContext::Unevaluated);
-      Sema::SFINAETrap Trap(SR);
-      (void)SR.SubstExpr(E, Args);
-    }
-    if (Scope.getSelected())
-      return true;
-  }
-  return false;
 }
 
 SpliceSpecifier *

@@ -11,6 +11,7 @@
 
 #include "Source.h"
 #include "clang/AST/Expr.h"
+#include "clang/Basic/Builtins.h"
 
 namespace clang {
 class APValue;
@@ -41,6 +42,29 @@ TokenInjectionSema *getEffectsHost(const InterpState &S);
 /// expression results cross: \p E cannot refer to objects of the parent.
 bool evaluateNested(InterpState &Parent, const Expr *E, ConstantExprKind Kind,
                     APValue &Result);
+
+/// Whether \p BuiltinID is a <gtl/raw> primitive
+/// (clang/include/clang/Basic/BuiltinsMetaRaw.td).
+/// The IDs are in name order: raw_alloc is the first, raw_view the last.
+inline bool isRawBuiltin(unsigned BuiltinID) {
+  return BuiltinID >= Builtin::BI__builtin_meta_raw_alloc &&
+         BuiltinID <= Builtin::BI__builtin_meta_raw_view;
+}
+
+/// New raw memory of \p Bytes bytes, as std::meta::raw::alloc at \p Call
+/// gives it (InterpBuiltinRaw.cpp); null if there is none.
+void *allocateRaw(InterpState &S, const CallExpr *Call, uint64_t Bytes);
+
+/// Interprets a call of the <gtl/raw> primitive \p BuiltinID
+/// (InterpBuiltinRaw.cpp).
+bool InterpretRawBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
+                         unsigned BuiltinID);
+
+/// Interprets __builtin_meta_raw_gather(dst, capacity, r, query, scope,
+/// designating_class): the reflections members_gather gives for the last
+/// four arguments, written to raw memory at dst if they are at most capacity;
+/// pushes their number.
+bool InterpretRawGather(InterpState &S, CodePtr OpPC, const CallExpr *Call);
 
 /// Interprets __builtin_ti_test_generic2(^^v), the test hook of
 /// evaluateNested.

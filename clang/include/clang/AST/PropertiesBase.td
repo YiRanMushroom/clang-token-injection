@@ -652,10 +652,13 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
                          reflectionKind == ReflectionKind::Namespace }];
     let Read = [{ reflection.getDecl() }];
   }
-  // Token reflections: the function or class of a body or definition.
+  // Token reflections: the function or class of a body or definition; the
+  // function of a macro declaration.
   def : Property<"reflectionBodyOf", DeclRef> {
     let Conditional = [{ reflectionKind == ReflectionKind::FunctionBody ||
-                         reflectionKind == ReflectionKind::ClassDefinition }];
+                         reflectionKind == ReflectionKind::ClassDefinition ||
+                         reflectionKind == ReflectionKind::Macro ||
+                         reflectionKind == ReflectionKind::UsingDeclaration }];
     let Read = [{ static_cast<const Decl *>(reflection.getOpaqueOperand()) }];
   }
   def : Property<"reflectionTemplate", TemplateName> {
@@ -796,6 +799,12 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
       return APValue(ReflectionValue::makePreprocessor(*preprocessorPart));
     case ReflectionKind::FunctionBody:
       return APValue(ReflectionValue::makeFunctionBody(*reflectionBodyOf));
+    case ReflectionKind::Macro:
+      return APValue(ReflectionValue::makeMacro(
+          cast<FunctionDecl>(*reflectionBodyOf)));
+    case ReflectionKind::UsingDeclaration:
+      return APValue(ReflectionValue::makeUsingDeclaration(
+          cast<UsingDecl>(*reflectionBodyOf)));
     case ReflectionKind::ClassDefinition:
       return APValue(ReflectionValue::makeClassDefinition(
           cast<CXXRecordDecl>(*reflectionBodyOf)));

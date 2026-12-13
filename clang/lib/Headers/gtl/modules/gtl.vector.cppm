@@ -2,10 +2,16 @@
 // (recon/spec/behavior.md 17.6).
 
 module;
+#include <compare>
+#include <cstddef>
+#include <initializer_list>
+#include <iterator>
 #include <meta>
+#include <type_traits>
 #include <vector>
 
 export module gtl.vector;
+
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Winclude-angled-in-module-purview"

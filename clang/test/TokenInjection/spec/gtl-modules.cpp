@@ -4,12 +4,15 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.reflect.cppm -o gtl.reflect.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.text.cppm -o gtl.text.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. --precompile %S/../../../lib/Headers/gtl/modules/gtl.string.cppm -o gtl.string.pcm
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.vector.cppm -o gtl.vector.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. --precompile %S/../../../lib/Headers/gtl/modules/gtl.vector.cppm -o gtl.vector.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.macros.cppm -o gtl.macros.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.syntax.cppm -o gtl.syntax.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. --precompile %S/../../../lib/Headers/gtl/modules/gtl.native.cppm -o gtl.native.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. --precompile %S/../../../lib/Headers/gtl/modules/gtl.cppm -o gtl.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. -fsyntax-only -Xclang -verify syntax.cpp
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. -fsyntax-only -Xclang -verify all.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fprebuilt-module-path=. -fsyntax-only -Xclang -verify native.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fprebuilt-module-path=. -fsyntax-only -Xclang -verify native.cpp -DALL
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. -fsyntax-only -Xclang -verify include-first.cpp
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. -fsyntax-only -Xclang -verify import-first.cpp
 
@@ -37,6 +40,20 @@ import gtl;
 static_assert(gtl::find_top_level(^^{ (a => b) }, "=>") == 6);
 gtl::conditional_compile!{ if (gtl::declared!(gtl::find_top_level)) { constexpr bool both = true; } }
 static_assert(both);
+
+//--- native.cpp
+// expected-no-diagnostics
+// gtl.native (4.5): the decorators of <gtl/native>, and gtl.tokens with it.
+#include <meta>
+#ifdef ALL
+import gtl;
+#else
+import gtl.native;
+#endif
+@gtl::target_only constexpr int here() { return 1; }
+@gtl::native_only int not_here() { this is never parsed }
+static_assert(here() == 1 && std::meta::lookup(^^::, "not_here") == std::meta::info{});
+static_assert(gtl::find_top_level(^^{ (a => b) }, "=>") == 6);
 
 //--- include-first.cpp
 // expected-no-diagnostics

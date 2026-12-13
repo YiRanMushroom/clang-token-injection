@@ -59,10 +59,11 @@ constexpr bool __wire_translated_v = __wire_translated<_Tp>;
 // template (a template is checked when a specialization is used). A
 // parameter needs only wire<T>::to (the native code may read it as another
 // type, translate_wire, 4.2); a result is read back with wire<T>::from.
+// Returns what is wrong with the type, or nothing.
 template <class _Dp = void>
-consteval void __native_check_type(info __t, const char *__tag,
-                                   string_view __what, bool __result,
-                                   bool __needs_from) {
+consteval __lazy_t<_Dp, ::std::string>
+__native_check_type(info __t, string_view __what, bool __result,
+                    bool __needs_from) {
   using __str = __lazy_t<_Dp, ::std::string>;
   // A reference or a pointer crosses only as an argument, through
   // translate_wire (4.2): its value is sent, and the native code has the
@@ -74,16 +75,16 @@ consteval void __native_check_type(info __t, const char *__tag,
                            __str(display_string_of(__t)) +
                            (__ref ? "' is a reference: " : "' is a pointer: ");
     if (__result)
-      consteval_error_str(__tag, __head + (__ref ? "a reference" : "a pointer") +
+      return (__head + (__ref ? "a reference" : "a pointer") +
                                      " cannot be returned");
     if (__needs_from)
-      consteval_error_str(__tag, __head + "the native function has the type "
+      return (__head + "the native function has the type "
                                           "the program's argument is read as "
                                           "(std::meta::translate_wire<" +
                                           __str(display_string_of(__u)) +
                                           ">::type)");
     if (!extract<bool>(substitute(^^__wire_translated_v, {__u})))
-      consteval_error_str(__tag, __head + "it crosses only through "
+      return (__head + "it crosses only through "
                                           "std::meta::translate_wire<" +
                                           __str(display_string_of(__u)) +
                                           ">, which is not defined");
@@ -91,7 +92,7 @@ consteval void __native_check_type(info __t, const char *__tag,
   bool __sendable = extract<bool>(substitute(^^__wire_sendable_v, {__u}));
   if (__needs_from && __sendable &&
       !extract<bool>(substitute(^^__wire_crosses_v, {__u})))
-    consteval_error_str(__tag, __str(__what) + " '" +
+    return (__str(__what) + " '" +
                                    __str(display_string_of(__t)) +
                                    (__result ? "' cannot be returned"
                                              : "' cannot be read") +
@@ -99,7 +100,7 @@ consteval void __native_check_type(info __t, const char *__tag,
                                    __str(display_string_of(__u)) +
                                    "> has no from");
   if (!__sendable)
-    consteval_error_str(__tag, __str(__what) + " '" +
+    return (__str(__what) + " '" +
                                    __str(display_string_of(__t)) +
                                    "' does not cross: std::meta::wire<" +
                                    __str(display_string_of(__u)) +
@@ -109,7 +110,7 @@ consteval void __native_check_type(info __t, const char *__tag,
   if (!__result && !__needs_from && !__ref && !is_pointer_type(__u) &&
       !extract<bool>(substitute(^^__wire_crosses_v, {__u})) &&
       !extract<bool>(substitute(^^__wire_translated_v, {__u})))
-    consteval_error_str(__tag, __str(__what) + " '" +
+    return (__str(__what) + " '" +
                                    __str(display_string_of(__t)) +
                                    "' cannot cross: std::meta::wire<" +
                                    __str(display_string_of(__u)) +
@@ -117,8 +118,11 @@ consteval void __native_check_type(info __t, const char *__tag,
                                    "std::meta::translate_wire<" +
                                    __str(display_string_of(__u)) +
                                    "> is not defined");
+  return {};
 }
 
+// Every type that is wrong is reported, in order; the last report ends the
+// evaluation.
 template <class _Dp = void>
 consteval void __native_check(info __f, const char *__tag) {
   if (!is_function(__f))
@@ -126,12 +130,23 @@ consteval void __native_check(info __f, const char *__tag) {
   // The native code reads the parameters and writes the result; the
   // program writes the arguments and reads the result.
   bool __impl = string_view(__tag) == "native_consteval_implementation";
-  for (info __p : parameters_of(__f))
-    __native_check_type<_Dp>(type_of(__p), __tag, "the parameter type", false,
-                        __impl);
+  using __str = __lazy_t<_Dp, ::std::string>;
+  __str __last;
+  auto __report = [&](__str __msg) {
+    if (__msg.empty())
+      return;
+    if (!__last.empty())
+      constexpr_error_str(__tag, __last);
+    __last = __msg;
+  };
   info __r = return_type_of(__f);
   if (__r != ^^void)
-    __native_check_type<_Dp>(__r, __tag, "the return type", true, !__impl);
+    __report(__native_check_type<_Dp>(__r, "the return type", true, !__impl));
+  for (info __p : parameters_of(__f))
+    __report(__native_check_type<_Dp>(type_of(__p), "the parameter type",
+                                      false, __impl));
+  if (!__last.empty())
+    consteval_error_str(__tag, __last);
 }
 
 // Declares the qualified name __name as another name for the function __f:
@@ -139,11 +154,11 @@ consteval void __native_check(info __f, const char *__tag) {
 // program, a consteval function; in native code, a function the compiler
 // may call, known under that name).
 template <class _Dp = void>
-consteval decorator_result native_consteval_implementation_as(info __f,
+consteval decorator_result __native_consteval_implementation_as(info __f,
                                                               string_view);
 template <class _Dp = void>
 consteval decorator_result __native_impl_self(info __f) {
-  return native_consteval_implementation_as<_Dp>(__f, "");
+  return __native_consteval_implementation_as<_Dp>(__f, "");
 }
 
 template <class _Dp = void>
@@ -206,7 +221,7 @@ consteval void __native_alias(info __f, string_view __name, bool __impl,
 /// function template at namespace scope declared without a body, runs the
 /// native function known under __name (empty: under __f's own name).
 template <class _Dp = void>
-consteval decorator_result native_consteval_as(info __f,
+consteval decorator_result __native_consteval_as(info __f,
                                                string_view __name) {
   // Empty for __f's own qualified name: nothing more is declared.
   __name = __builtin_ti_native(0, __f, __name.data(), __name.size());
@@ -222,7 +237,7 @@ consteval decorator_result native_consteval_as(info __f,
 /// own name).
 template <class _Dp>
 consteval decorator_result
-native_consteval_implementation_as(info __f, string_view __name) {
+__native_consteval_implementation_as(info __f, string_view __name) {
   __name = __builtin_ti_native(1, __f, __name.data(), __name.size());
   __native_check<_Dp>(__f, "native_consteval_implementation");
   __native_alias<_Dp>(__f, __name, true, "native_consteval_implementation");
@@ -287,7 +302,7 @@ template <info _Name> consteval void __wire_specialization(info __spec) {
 /// declared as an alias of it. On a class template, each specialization when
 /// it is formed; the name declares an alias template, once.
 template <class _Dp = void>
-consteval decorator_result wire_as(info __cls, string_view __name) {
+consteval decorator_result __wire_as(info __cls, string_view __name) {
   if (__name.starts_with("::"))
     __name.remove_prefix(2);
   if (is_class_template(__cls)) {
@@ -462,6 +477,21 @@ consteval void __wire_define(info __cls, string_view __name, bool __alias) {
 // none). Macros, because the name may not be declared yet.
 
 /// The text of a name argument: the spellings of its tokens, joined.
+/// The metafunctions behind @wire(name), @native_consteval(name) and
+/// @native_consteval_implementation(name) (recon/spec/behavior.md 4.2, 4.3):
+/// what the decorator does for the class or function, with the name given
+/// (empty: none).
+consteval decorator_result wire_as(info __cls, string_view __name) {
+  return __wire_as<>(__cls, __name);
+}
+consteval decorator_result native_consteval_as(info __f, string_view __name) {
+  return __native_consteval_as<>(__f, __name);
+}
+consteval decorator_result
+native_consteval_implementation_as(info __f, string_view __name) {
+  return __native_consteval_implementation_as<>(__f, __name);
+}
+
 consteval ::std::string __native_name_of(token_sequence __a) {
   ::std::string __s;
   for (token __t : __a) {
@@ -585,21 +615,20 @@ consteval void __native_throw(::std::string_view __name, const __lazy_t<__native
 /// with native_consteval_as that are not types or templates, in order: they
 /// are sent like function arguments (4.3).
 template <class... _Vp>
-consteval ::std::string __native_values(const _Vp &...__v) {
+consteval __lazy_t<__native_types<_Vp...>, wire_data>
+__native_values(const _Vp &...__v) {
   using wire_data = __lazy_t<__native_types<_Vp...>, ::std::meta::wire_data>;
-  ::std::string __s;
-  if constexpr (sizeof...(_Vp) != 0)
-    wire_data::list({__native_to<_Vp>(__v)...}).__serialize(__s);
-  return __s;
+  return wire_data::list({__native_to<_Vp>(__v)...});
 }
 
 /// The body of a function decorated with native_consteval_as: __tv is
 /// __native_values(...) of the template arguments. The compiler receives the
-/// 8-byte length of __tv, __tv and the serialized list of the arguments.
+/// 8-byte length of __tv's bytes, those bytes and the encoded list of the
+/// arguments.
 template <class _Rp, class... _Pp>
-consteval _Rp __native_call_impl(::std::string __tv, _Pp... __a);
+consteval _Rp __native_call_impl(__lazy_t<_Rp, wire_data> __tv, const _Pp &...__a);
 template <class _Rp, class... _Pp>
-consteval _Rp __native_call(::std::string __tv, _Pp... __a) {
+consteval _Rp __native_call(__lazy_t<_Rp, wire_data> __tv, const _Pp &...__a) {
   // A pointer or a reference is never returned (4.2): one error, and no
   // native call.
   if constexpr (is_pointer_v<_Rp> || is_reference_v<_Rp>) {
@@ -611,36 +640,49 @@ consteval _Rp __native_call(::std::string __tv, _Pp... __a) {
     else
       return *static_cast<remove_reference_t<_Rp> *>(nullptr);
   } else {
-    return __native_call_impl<_Rp>(static_cast<::std::string &&>(__tv),
+    return __native_call_impl<_Rp>(static_cast<decltype(__tv) &&>(__tv),
                                    __a...);
   }
 }
 template <class _Rp, class... _Pp>
-consteval _Rp __native_call_impl(::std::string __tv, _Pp... __a) {
+consteval _Rp __native_call_impl(__lazy_t<_Rp, wire_data> __tv, const _Pp &...__a) {
   using wire_data = __lazy_t<_Rp, ::std::meta::wire_data>;
-  ::std::string __input;
-  __wire_put8(__input, __tv.size());
-  __input += __tv;
-  wire_data::list({__native_to<_Pp>(__a)...}).__serialize(__input);
-  const char *__p = __builtin_ti_native(2, __input.data(), __input.size());
-  unsigned long long __n = __wire_get8(__p, __p + 8);
-  // 'v' and the value, or 'x', the name of the exception's type and its value.
-  const char *__e = __p + __n;
-  char __kind = *__p++;
+  // The input, one block: the 8-byte length of __tv's bytes, those bytes and
+  // the encoded list of the arguments; the native side reads it in place.
+  wire_data __args = wire_data::list({__native_to<_Pp>(__a)...});
+  ::std::size_t __tn = __tv.__length(), __an = __args.__length();
+  __wire_address __inb = __wire_alloc(8 + __tn + __an);
+  __wire_store64(__inb, __tn);
+  __wire_copy(__inb + 8, __tv.__address(), __tn);
+  __wire_copy(__inb + 8 + __tn, __args.__address(), __an);
+  // The result: its kind, and a block of raw memory the compiler allocated.
+  __wire_address __r = __wire_alloc(24);
+  (void)__builtin_ti_native(2, __inb, 8 + __tn + __an, __r);
+  __wire_free(__inb);
+  char __kind = static_cast<char>(__wire_load64(__r));
+  __wire_address __b = __wire_load64(__r + 8);
+  ::std::size_t __bn = __wire_load64(__r + 16);
+  __wire_free(__r);
   if (__kind == 'n') {
-    // A std::meta::native::exception left the native function (4.4).
-    ::std::string __m(__p, static_cast<::std::size_t>(__e - __p));
+    // A std::meta::native::exception left the native function (4.4): its
+    // message.
+    ::std::string __m(__wire_view(__b, __bn));
+    __wire_free(__b);
     throw exception(__m.c_str(), __builtin_ti_native_type(2));
   }
   if (__kind == 'x') {
-    unsigned long long __len = __wire_get8(__p, __e);
-    ::std::string_view __name(__p, __len);
-    __p += __len;
-    wire_data __x = wire_data::__parse(__p, __e);
+    // The name of the exception's type (8-byte length, the name) and its
+    // value.
+    ::std::size_t __len = __wire_load64(__b);
+    ::std::string __name(__wire_view(__b + 8, __len));
+    wire_data __x = wire_data::__copy_of(__b + 8 + __len, __bn - 8 - __len);
+    __wire_free(__b);
     __native_throw(__name, __x, __builtin_ti_native_ref(4, (_Rp *)nullptr),
                    __native_basic_types{});
   }
-  wire_data __d = wire_data::__parse(__p, __e);
+  // 'v': the value.
+  wire_data __d = wire_data::__copy_of(__b, __bn);
+  __wire_free(__b);
   if constexpr (is_void_v<_Rp>)
     return;
   else
@@ -916,8 +958,7 @@ int __native_thunk(_Rp (*__f)(_Pp...), const char *__input,
   try {
     wire_data __args = [&] {
       try {
-        const char *__p = __input;
-        return wire_data::__parse(__p, __input + __n);
+        return wire_data::__view(__input, __n);
       } catch (const bad_wire &__e) {
         throw __native_wire_error{__e.what()};
       }

@@ -58,9 +58,6 @@ def err_ti_value_switch_group : Error<
   "'continue' or 'throw'">;
 def err_ti_value_switch_break : Error<
   "a 'switch' with a value cannot be left with 'break'">;
-def err_ti_value_switch_later_use : Error<
-  "%0, declared in a case group of a 'switch' with a value, used in a later "
-  "group after a value has ended the switch: not implemented yet">;
 def err_ti_block_expr_return : Error<
   "'return' in a block expression outside a function: there is no function "
   "to return from">;
@@ -365,8 +362,8 @@ def err_ti_expansion_depth : Error<
   "macro expansions and injections nested more than %0 deep (use "
   "'-fexpansion-depth=' to increase the maximum)">;
 def err_ti_paren_block_dependent : Error<
-  "'(consteval { })' cannot be evaluated here: it depends on a template "
-  "parameter">;
+  "'%0' is not a constant expression: %select{%2 is a template parameter|"
+  "its type depends on a template parameter}1">;
 def err_ti_bracket_rule : Error<
   "this '%0' pairs with a '%1' %select{written in the source|introduced by a "
   "consteval block or a macro}2; a bracket introduced by a consteval block or a "
@@ -431,6 +428,9 @@ def err_ti_macro_expr_dependent : Error<
   "the call of %select{expression|raw-token}1 macro %0 cannot be expanded "
   "here: choosing the macro needs a type that depends on a template "
   "parameter">;
+def err_ti_macro_name_dependent : Error<
+  "the name of macro %0 depends on a template parameter: a macro is found "
+  "where the template is defined">;
 def err_ti_macro_reflected : Error<"a macro cannot be reflected">;
 def note_ti_macro_of_name : Note<
   "there is a macro %0, but macros cannot be reflected">;
@@ -523,6 +523,8 @@ def err_ti_add_members_complete : Error<
   "class %0 is already complete: 'add_members' after its work queue">;
 def err_ti_decorator_action_unsupported : Error<
   "'%0' in a decorator result is not implemented yet">;
+def err_ti_static_block_local_class : Error<
+  "a static block is not allowed in a local class">;
 def err_ti_replace_function_specialization : Error<
   "a specialization of the function template %0 cannot be replaced; a "
   "decorator before the template-head can replace the template">;

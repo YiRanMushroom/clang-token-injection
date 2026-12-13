@@ -98,6 +98,17 @@ template <class _CharT> constexpr void __append_char(string &__s, _CharT __c) {
   }
 }
 
+// Characters printed as themselves (printable ASCII but '"' and '\\').
+template <class _CharT>
+constexpr void __append_plain(string &__s, const _CharT *__p,
+                              __SIZE_TYPE__ __n) {
+  if constexpr (is_same_v<_CharT, char>)
+    __s.append(__p, __n);
+  else
+    for (__SIZE_TYPE__ __i = 0; __i != __n; ++__i)
+      __s += static_cast<char>(__p[__i]);
+}
+
 // How the compiler prints the value __v as a template argument.
 template <class _Tp> consteval string __display_value(const _Tp &__v) {
   return string(meta::display_string_of(meta::reflect_constant(__v)));
@@ -116,9 +127,23 @@ struct structural_interface<basic_string_view<_CharT, _Traits>> {
     return basic_string_view<_CharT, _Traits>(__r.__data, __r.__size);
   }
   static consteval string display(basic_string_view<_CharT, _Traits> __s) {
-    string __res = "\"";
-    for (_CharT __c : __s)
+    // Runs of characters printed as themselves are appended at once.
+    string __res;
+    __res.reserve(__s.size() + 2);
+    __res += '"';
+    const _CharT *__p = __s.data();
+    __SIZE_TYPE__ __n = __s.size(), __run = 0;
+    for (__SIZE_TYPE__ __i = 0; __i != __n; ++__i) {
+      _CharT __c = __p[__i];
+      auto __v = static_cast<unsigned long long>(__c);
+      if (__v >= 0x20 && __v < 0x7f && __c != _CharT('"') &&
+          __c != _CharT('\\'))
+        continue;
+      __structural::__append_plain(__res, __p + __run, __i - __run);
       __structural::__append_char(__res, __c);
+      __run = __i + 1;
+    }
+    __structural::__append_plain(__res, __p + __run, __n - __run);
     __res += '"';
     return __res;
   }

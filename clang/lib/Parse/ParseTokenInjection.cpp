@@ -258,6 +258,158 @@ void TokenInjectionParser::emitAtRuntime(Decl *Namespace,
   AtRuntimeVariable = nullptr;
 }
 
+TokenInjectionParser::StaticBlock
+TokenInjectionParser::enterStaticBlock(StaticBlockSite Site) {
+  if (P.NextToken().isNot(tok::l_brace))
+    return StaticBlock::None;
+  SourceLocation StaticLoc = P.ConsumeToken();
+  SmallVector<Token, 80> Toks;
+  auto Enter = [&] {
+    Toks.push_back(P.Tok);
+    auto Buf = std::make_unique<Token[]>(Toks.size());
+    std::copy(Toks.begin(), Toks.end(), Buf.get());
+    P.PP.EnterTokenStream(std::move(Buf), Toks.size(),
+                          /*DisableMacroExpansion=*/true,
+                          /*IsReinject=*/true);
+    P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+  };
+  // Spec 16d: not in a local class, as a static data member.
+  if (Site == StaticBlockSite::Member &&
+      cast<CXXRecordDecl>(P.Actions.CurContext)->isLocalClass()) {
+    P.Diag(StaticLoc, diag::err_ti_static_block_local_class);
+    P.ConsumeBrace();
+    P.SkipUntil(tok::r_brace);
+    return StaticBlock::Dropped;
+  }
+  CachedTokens Block;
+  Block.push_back(P.Tok);
+  P.ConsumeBrace();
+  if (!P.ConsumeAndStoreUntil(tok::r_brace, Block, /*StopAtSemi=*/false)) {
+    P.Diag(P.Tok, diag::err_expected) << tok::r_brace;
+    return StaticBlock::Dropped;
+  }
+  const DeclContext *DC =
+      P.Actions.CurContext->getRedeclContext()->getPrimaryContext();
+  std::string Name =
+      ("__static_block." + Twine(StaticBlockCounts[DC]++)).str();
+  IdentifierInfo *Var = &P.PP.getIdentifierTable().get(Name);
+  // The tokens around the block have no spelling of their own: they stand
+  // at the 'static' and at the '}'.
+  auto Add = [&](tok::TokenKind K, SourceLocation Loc,
+                 IdentifierInfo *II = nullptr) {
+    Token T;
+    T.startToken();
+    T.setKind(K);
+    T.setLocation(Loc);
+    if (!II && (K == tok::identifier || tok::getKeywordSpelling(K)))
+      II = &P.PP.getIdentifierTable().get(tok::getKeywordSpelling(K));
+    if (II)
+      T.setIdentifierInfo(II);
+    Toks.push_back(T);
+  };
+  SourceLocation End = Block.back().getLocation();
+  if (Site == StaticBlockSite::Member) {
+    // A complete-class context: the block is the body of a static member
+    // function, which the variable calls.
+    //   static void __static_block.N() { BLOCK }
+    //   inline static bool __static_block.N.run = (__static_block.N(), true);
+    StaticBlockFunction = Var;
+    Add(tok::kw_static, StaticLoc);
+    Add(tok::kw_void, StaticLoc);
+    Add(tok::identifier, StaticLoc, Var);
+    Add(tok::l_paren, StaticLoc);
+    Add(tok::r_paren, StaticLoc);
+    Toks.append(Block.begin(), Block.end());
+    Add(tok::kw_inline, End);
+    Add(tok::kw_static, End);
+    Add(tok::kw_bool, End);
+    Add(tok::identifier, End,
+        &P.PP.getIdentifierTable().get(Name + ".run"));
+    Add(tok::equal, End);
+    Add(tok::l_paren, End);
+    Add(tok::identifier, End, Var);
+    Add(tok::l_paren, End);
+    Add(tok::r_paren, End);
+  } else {
+    Add(tok::kw_static, StaticLoc);
+    Add(tok::kw_bool, StaticLoc);
+    Add(tok::identifier, StaticLoc, Var);
+    Add(tok::equal, StaticLoc);
+    Add(tok::l_paren, StaticLoc);
+    Add(tok::l_square, StaticLoc);
+    if (Site == StaticBlockSite::Block)
+      Add(tok::amp, StaticLoc);
+    Add(tok::r_square, StaticLoc);
+    Toks.append(Block.begin(), Block.end());
+    Add(tok::l_paren, End);
+    Add(tok::r_paren, End);
+  }
+  Add(tok::comma, End);
+  Add(tok::kw_true, End);
+  Add(tok::r_paren, End);
+  Add(tok::semi, End);
+  Enter();
+  return StaticBlock::Entered;
+}
+
+void TokenInjectionParser::finishStaticBlock(Decl *D) {
+  auto *VD = dyn_cast_or_null<VarDecl>(D);
+  if (!VD)
+    return;
+  VD->setImplicit();
+  VD->addAttr(UnusedAttr::CreateImplicit(P.Actions.Context));
+  if (!VD->isStaticDataMember())
+    return;
+  VD->addAttr(UsedAttr::CreateImplicit(P.Actions.Context));
+  // Its function, declared just before it.
+  for (NamedDecl *Fn :
+       VD->getDeclContext()->lookup(std::exchange(StaticBlockFunction, nullptr)))
+    Fn->setImplicit();
+}
+
+void TokenInjectionParser::defineInBlock(const TokenSequence *Seq,
+                                         SourceLocation Site) {
+  SmallVector<Token, 32> Toks(Seq->tokens());
+  P.PP.relocateInjectedTokens(Toks, SourceRange(Site),
+                              SrcMgr::ExpansionKind::Injection);
+  // In the scope of the block, which the parser is in.
+  InjectionContext Ctx;
+  Ctx.Loc = Site;
+  Ctx.Context = P.Actions.CurContext;
+  Ctx.Owner = cast<Decl>(P.Actions.CurContext);
+  Ctx.InPlace = true;
+  Ctx.TemplateDepth = P.TemplateParameterDepth;
+  InjectedResult Result;
+  ParseInjected(InjectedPosition::StatementSeq, Toks, Ctx, Result);
+  BlockStatements.append(Result.Stmts.begin(), Result.Stmts.end());
+}
+
+/// The declaration of the namespace \p NS that injected tokens become
+/// members of. A declaration belongs to the module unit its namespace block
+/// belongs to, so when no block of NS is in the current module unit (NS was
+/// declared in the global module fragment, or is imported), the namespace is
+/// reopened here, as `namespace N {` written at the injection would: only
+/// then can the tokens export (recon/spec/behavior.md 2.2, 5).
+static NamespaceDecl *reopenInCurrentModule(Sema &S, NamespaceDecl *NS,
+                                            SourceLocation Loc) {
+  Module *Current = S.getCurrentModule();
+  if (!Current || !Current->isNamedModule())
+    return NS;
+  for (NamespaceDecl *R = NS->getMostRecentDecl(); R; R = R->getPreviousDecl())
+    if (R->getOwningModule() == Current)
+      return R;
+  DeclContext *Parent = NS->getDeclContext();
+  if (auto *Outer = dyn_cast<NamespaceDecl>(Parent))
+    Parent = reopenInCurrentModule(S, Outer, Loc);
+  else
+    Parent = S.Context.getTranslationUnitDecl();
+  NamespaceDecl *New = NamespaceDecl::Create(
+      S.Context, Parent, NS->isInline(), Loc, Loc, NS->getIdentifier(),
+      NS->getMostRecentDecl(), /*Nested=*/false);
+  Parent->addDecl(New);
+  return New;
+}
+
 bool TokenInjectionParser::beginInjection(Decl *Target,
                                           const TokenSequence *Seq,
                                           SourceRange Site,
@@ -286,6 +438,8 @@ bool TokenInjectionParser::beginInjection(Decl *Target,
     return false;
   }
   // Into a namespace: at its scope, whatever the scope of the block.
+  if (auto *NS = dyn_cast<NamespaceDecl>(Target))
+    Target = reopenInCurrentModule(P.Actions, NS, Ctx.Loc);
   Ctx.Context = Decl::castToDeclContext(Target);
   Ctx.Owner = Target;
   InjectedResult Result;
@@ -1237,6 +1391,15 @@ void TokenInjectionParser::parseMemberSpecification(
       ParsedAttributes AccessAttrs(P.AttrFactory);
       Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
           AS, AccessAttrs, TagType, Class);
+      // A static data member of a class instantiated from a template: the
+      // consumer sees those of the template through their instantiation,
+      // this one only here (a class not instantiated is walked by the
+      // consumer with its members).
+      if (G && !CheckingWellFormed &&
+          Class->getTemplateSpecializationKind() == TSK_ImplicitInstantiation)
+        for (Decl *D : G.get())
+          if (auto *VD = dyn_cast<VarDecl>(D); VD && VD->isStaticDataMember())
+            P.Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(VD));
       // Before the next one, which may name what it declared.
       if (Complete)
         P.Actions.OpenEntity().checkCompleteClassAddition();
@@ -1320,8 +1483,33 @@ void TokenInjectionParser::parseMemberSpecification(
   P.ClassStack.push(PC);
   Sema::ParsingClassState State = P.Actions.PushParsingClass();
 
+  size_t LateBefore = PC->LateParsedDeclarations.size();
   IPS.enterTokens(Toks);
   ParseMembers();
+
+  // Spec 2.7: a trial in a class being defined parses the complete-class
+  // contexts of the members it added now (the members are undone after it);
+  // what later members could still make well-formed is not counted
+  // (WellFormedDiagnostics).
+  if (CheckingWellFormed &&
+      OC.getLatePartsMode() == sema::LatePartsMode::JoinOuter &&
+      PC->LateParsedDeclarations.size() > LateBefore) {
+    auto *Trial = new Parser::ParsingClass(Class, /*TopLevelClass=*/true,
+                                           /*IsInterface=*/false);
+    Trial->LateParsedDeclarations.append(
+        PC->LateParsedDeclarations.begin() + LateBefore,
+        PC->LateParsedDeclarations.end());
+    PC->LateParsedDeclarations.truncate(LateBefore);
+    llvm::SaveAndRestore<const CXXRecordDecl *> InLate(TrialLateClass, Class);
+    P.ClassStack.push(Trial);
+    P.ParseLexedPragmas(*Trial);
+    P.ParseLexedAttributes(*Trial);
+    P.ParseLexedMethodDeclarations(*Trial);
+    P.ParseLexedMemberInitializers(*Trial);
+    P.ParseLexedMethodDefs(*Trial);
+    P.ClassStack.pop();
+    P.DeallocateParsedClasses(Trial);
+  }
 
   // Not Parser::PopParsingClass: the ParsingClass keeps the late-parsed
   // parts.
@@ -1775,8 +1963,102 @@ public:
     if (TIP.atCutOffToken() && (ID == diag::err_undeclared_var_use ||
                                 ID == diag::err_undeclared_var_use_suggest))
       return;
+    // Spec 2.7, in the complete-class contexts of a class being defined: an
+    // error that members declared later could remove (a name not declared
+    // yet, an overload set or the class still incomplete, the class and its
+    // members) does not count; when unsure, it does not.
+    if (const CXXRecordDecl *Class = TIP.trialLateClass();
+        Class && laterMembersCouldRemove(Info, Class))
+      return;
     Error = true;
   }
+
+private:
+  static bool laterMembersCouldRemove(const Diagnostic &Info,
+                                      const CXXRecordDecl *Class) {
+    switch (Info.getID()) {
+    case diag::err_undeclared_var_use:
+    case diag::err_undeclared_var_use_suggest:
+    case diag::err_undeclared_use:
+    case diag::err_undeclared_use_suggest:
+    case diag::err_unknown_typename:
+    case diag::err_unknown_typename_suggest:
+    case diag::err_no_member:
+    case diag::err_no_member_suggest:
+    case diag::err_no_member_overloaded_arrow:
+    case diag::err_no_member_template:
+    case diag::err_no_member_template_suggest:
+    case diag::err_ovl_no_viable_function_in_call:
+    case diag::err_ovl_no_viable_member_function_in_call:
+    case diag::err_ovl_ambiguous_call:
+    case diag::err_ovl_ambiguous_member_call:
+    case diag::err_ovl_no_viable_oper:
+    case diag::err_ovl_ambiguous_oper_unary:
+    case diag::err_ovl_ambiguous_oper_binary:
+    case diag::err_ovl_no_viable_object_call:
+    case diag::err_ovl_no_viable_subscript:
+    case diag::err_ovl_no_viable_function_in_init:
+    case diag::err_ovl_ambiguous_init:
+    case diag::err_incomplete_type:
+    case diag::err_incomplete_member_access:
+    case diag::err_incomplete_nested_name_spec:
+    case diag::err_typecheck_incomplete_tag:
+      return true;
+    default:
+      break;
+    }
+    auto InClass = [&](const Decl *D) {
+      if (!D)
+        return false;
+      if (D == Class)
+        return true;
+      const DeclContext *DC = isa<DeclContext>(D) ? cast<DeclContext>(D)
+                                                  : D->getDeclContext();
+      return DC && Class->Encloses(DC);
+    };
+    auto TypeInClass = [&](QualType T) {
+      if (T.isNull())
+        return false;
+      T = T.getNonReferenceType();
+      while (T->isPointerType() || T->isArrayType() ||
+             T->isMemberPointerType())
+        T = T->isPointerType()       ? T->getPointeeType()
+            : T->isArrayType()       ? QualType(T->getArrayElementTypeNoTypeQual(), 0)
+                                     : T->getAs<MemberPointerType>()->getPointeeType();
+      return InClass(T->getAsTagDecl());
+    };
+    for (unsigned I = 0, N = Info.getNumArgs(); I != N; ++I) {
+      switch (Info.getArgKind(I)) {
+      case DiagnosticsEngine::ak_qualtype:
+        if (TypeInClass(QualType::getFromOpaquePtr(
+                reinterpret_cast<void *>(Info.getRawArg(I)))))
+          return true;
+        break;
+      case DiagnosticsEngine::ak_qualtype_pair: {
+        const auto *TD =
+            reinterpret_cast<const TemplateDiffTypes *>(Info.getRawArg(I));
+        if (TypeInClass(QualType::getFromOpaquePtr(reinterpret_cast<void *>(TD->FromType))) ||
+            TypeInClass(QualType::getFromOpaquePtr(reinterpret_cast<void *>(TD->ToType))))
+          return true;
+        break;
+      }
+      case DiagnosticsEngine::ak_nameddecl:
+        if (InClass(reinterpret_cast<const NamedDecl *>(Info.getRawArg(I))))
+          return true;
+        break;
+      case DiagnosticsEngine::ak_declcontext:
+        if (InClass(Decl::castFromDeclContext(
+                reinterpret_cast<const DeclContext *>(Info.getRawArg(I)))))
+          return true;
+        break;
+      default:
+        break;
+      }
+    }
+    return false;
+  }
+
+public:
 
 private:
   const TokenInjectionParser &TIP;
@@ -1824,6 +2106,7 @@ struct TokenInjectionParser::TrialSession {
   TrialSession(TokenInjectionParser &TIP, Sema &S) : Diagnostics(TIP, S) {}
   DeclContext *Place = nullptr;
   bool InPlace = false;
+  const InjectionSite *InstantiationSite = nullptr;
   AccessSpecifier Access = AS_none;
   WellFormedDiagnostics Diagnostics;
   NullCompletion Completion;
@@ -1844,11 +2127,17 @@ void TokenInjectionParser::BeginWellFormedTrials(const InjectionSource &Source,
   Sema &S = P.Actions;
   auto T = std::make_unique<TrialSession>(*this, S);
   T->Place = Place;
-  // A consteval block's tokens follow it where the parser is; elsewhere (a
-  // decorator, a block of a template instantiation) the site is rebuilt.
-  if (Source.Block && S.CurContext == Place)
+  // A consteval block's tokens follow it where the parser is, as do those of
+  // a decorator of a local class (in its block, spec 9.2); elsewhere (a
+  // decorator in a namespace, a block of a template instantiation) the site
+  // is rebuilt.
+  if ((Source.Block || Place->isFunctionOrMethod()) && S.CurContext == Place)
     for (Scope *Sc = P.getCurScope(); Sc && !T->InPlace; Sc = Sc->getParent())
       T->InPlace = Sc->getEntity() == Place;
+  // At a template instantiation: the site of the consteval block, whose
+  // frames name the locals before it.
+  if (!T->InPlace && Place->isFunctionOrMethod())
+    T->InstantiationSite = S.TokenInjection().getInstantiationSite(Place);
   if (auto *RD = dyn_cast<CXXRecordDecl>(Place)) {
     T->Access = Source.Block ? Source.Block->getAccess() : AS_none;
     if (T->Access == AS_none)
@@ -1897,6 +2186,12 @@ TokenInjectionParser::RunWellFormedTrial(
   CutOffAtBoundary = false;
   PendingCutOff = true;
   InjectionContext Ctx;
+  std::optional<SemaTokenInjection::LookupMarkScope> Mark;
+  if (T.InstantiationSite) {
+    Ctx = InjectionContext(*T.InstantiationSite);
+    if (T.InstantiationSite->LookupMark)
+      Mark.emplace(S.TokenInjection(), T.InstantiationSite->LookupMark);
+  }
   Ctx.Loc = Site.getBegin();
   Ctx.Context = T.Place;
   Ctx.Owner = cast<Decl>(T.Place);

@@ -648,30 +648,42 @@ TokenSequence *ASTRecordReader::readTokenSequenceRef() {
 }
 
 ReflectedPreprocessorPart *ASTRecordReader::readPreprocessorPartRef() {
-  auto Part = static_cast<ReflectedPreprocessorPart::PartKind>(readInt());
-  SourceLocation Point = readSourceLocation();
-  unsigned Counter = readInt();
+  return Reader->getPreprocessorPart(*F, readInt());
+}
+
+ReflectedPreprocessorPart *ASTReader::getPreprocessorPart(ModuleFile &F,
+                                                          unsigned ID) {
+  PreprocessorPartTable &T = PreprocessorParts[&F];
+  assert(ID < T.Parts.size() && "no such preprocessor part");
+  if (ReflectedPreprocessorPart *P = T.Parts[ID])
+    return P;
+  const RecordData &Record = T.Record;
+  unsigned Idx = Record[1 + ID];
+  auto Part = static_cast<ReflectedPreprocessorPart::PartKind>(Record[Idx++]);
+  SourceLocation Point = ReadSourceLocation(F, Record, Idx);
+  unsigned Counter = Record[Idx++];
   std::string PlaceFile;
   unsigned PlaceLine = 0;
   if (Part == ReflectedPreprocessorPart::Context ||
       Part == ReflectedPreprocessorPart::EvaluationPlace) {
-    PlaceFile = readString();
-    PlaceLine = readInt();
+    PlaceFile = ReadString(Record, Idx);
+    PlaceLine = Record[Idx++];
   }
   SmallVector<std::string, 0> Strings;
   SmallVector<ReflectedPreprocessorPart::Definition, 0> Defs;
   if (Part == ReflectedPreprocessorPart::Context ||
       Part == ReflectedPreprocessorPart::MacroDefinitions) {
-    unsigned N = readInt();
+    unsigned N = Record[Idx++];
     Strings.reserve(2 * N);
     for (unsigned I = 0; I != 2 * N; ++I)
-      Strings.push_back(readString());
+      Strings.push_back(ReadString(Record, Idx));
     for (unsigned I = 0; I != N; ++I)
       Defs.push_back({Strings[2 * I], Strings[2 * I + 1]});
   }
-  return const_cast<ReflectedPreprocessorPart *>(
-      ReflectedPreprocessorPart::createRead(getContext(), Part, Point, Counter,
-                                            Defs, PlaceFile, PlaceLine));
+  return T.Parts[ID] = const_cast<ReflectedPreprocessorPart *>(
+             ReflectedPreprocessorPart::createRead(getContext(), Part, Point,
+                                                   Counter, Defs, PlaceFile,
+                                                   PlaceLine));
 }
 
 static const TokenSequence *readTokens(ASTRecordReader &Record) {
@@ -719,6 +731,8 @@ void ASTStmtReader::VisitInjectedTokensExpr(InjectedTokensExpr *E) {
   Call.Qualifier = Record.readNestedNameSpecifier();
   Call.HasReceiver = Record.readInt();
   Call.IsArrow = Record.readInt();
+  if (Record.readInt())
+    Call.TemplateArgs = Record.readASTTemplateArgumentListInfo();
   if (Record.readInt())
     Call.RawArgs = readTokens(Record);
 }

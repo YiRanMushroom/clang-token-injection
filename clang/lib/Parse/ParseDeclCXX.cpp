@@ -2905,6 +2905,24 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
     ParsedTemplateInfo &TemplateInfo, ParsingDeclRAIIObject *TemplateDiags) {
   assert(getLangOpts().CPlusPlus &&
          "ParseCXXClassMemberDeclaration should only be called in C++ mode");
+  // A static block (spec 16d): the declarations of its function and its
+  // variable.
+  TokenInjectionParser::StaticBlock Static =
+      TemplateInfo.Kind == ParsedTemplateKind::NonTemplate
+          ? TokenInjection->tryEnterStaticBlock(
+                TokenInjectionParser::StaticBlockSite::Member)
+          : TokenInjectionParser::StaticBlock::None;
+  if (Static == TokenInjectionParser::StaticBlock::Dropped)
+    return nullptr;
+  if (Static == TokenInjectionParser::StaticBlock::Entered) {
+    ParseCXXClassMemberDeclaration(AS, AccessAttrs, TemplateInfo,
+                                   TemplateDiags);
+    DeclGroupPtrTy G = ParseCXXClassMemberDeclaration(
+        AS, AccessAttrs, TemplateInfo, TemplateDiags);
+    if (G && G.get().isSingleDecl())
+      TokenInjection->finishStaticBlock(G.get().getSingleDecl());
+    return G;
+  }
   // Decorators '@d member-declaration' (T4-DEC); attributes may come before
   // or after them.
   ParsedAttributes DecoratorAttrs(AttrFactory);
@@ -3353,6 +3371,14 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
   //   member-declarator-list ',' member-declarator
 
   while (true) {
+    // is_well_formed (spec 2.7): at the cut-off, a member that is not a
+    // function may still become one, or get an initializer or a bit-field
+    // width; the member declarator is not finished.
+    if (TokenInjection && !DeclaratorInfo.isFunctionDeclarator() &&
+        TokenInjection->atCutOffToken()) {
+      cutOffParsing();
+      return nullptr;
+    }
     InClassInitStyle HasInClassInit = ICIS_NoInit;
     bool HasStaticInitializer = false;
     if (Tok.isOneOf(tok::equal, tok::l_brace) && PureSpecLoc.isInvalid()) {
@@ -3717,9 +3743,6 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclarationWithPragmas(
     Decl *TagDecl) {
   ParenBraceBracketBalancer BalancerRAIIObj(*this);
 
-  // Spec 3.7: from a member-declaration with a macro call on, the body of a
-  // class template waits for the instantiation.
-  TokenInjection->waitRestOfClass(AS);
   // Raw-token macro calls where a member-declaration starts.
   while (TokenInjection->trySpliceMacroCall(
       TokenInjectionParser::MacroCallSite::MemberDeclaration))

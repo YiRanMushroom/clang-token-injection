@@ -162,6 +162,10 @@ static void instantiateCxx26AnnotationAttr(
   // annotation of this declaration (annotations_of skips such copies).
   if (Annotation->isInherited())
     return;
+  // Spec 12.4: given once to the function a friend declaration names.
+  if (S.getLangOpts().Decorators &&
+      !S.TokenInjection().decorators().takeFriendAnnotation(Annotation))
+    return;
   SmallVector<const Attr *, 4> Annots;
   substCXX26Annotation(S, Annotation, TemplateArgs, Annots);
   for (const Attr *A : Annots)
@@ -1973,6 +1977,19 @@ Decl *TemplateDeclInstantiator::VisitVarDecl(VarDecl *D,
   }
 
   Var->setImplicit(D->isImplicit());
+
+  // The variable of a static block (spec 16d, TokenInjectionParser::
+  // finishStaticBlock) is instantiated with the class, not on use.
+  if (D->isImplicit() && Var->isStaticDataMember() && D->hasAttr<UsedAttr>() &&
+      !Var->isInvalidDecl()) {
+    SourceLocation Loc;
+    if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(Owner))
+      Loc = Spec->getPointOfInstantiation();
+    else if (const MemberSpecializationInfo *MSInfo =
+                 cast<CXXRecordDecl>(Owner)->getMemberSpecializationInfo())
+      Loc = MSInfo->getPointOfInstantiation();
+    SemaRef.MarkVariableReferenced(Loc, Var);
+  }
 
   if (Var->isStaticLocal())
     SemaRef.CheckStaticLocalForDllExport(Var);

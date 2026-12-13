@@ -164,14 +164,16 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     if (Op == 0 || Op == 1 || Op == 4)
       Shapes.assign({S::Info, S::Any, S::Integer}); // (f, p, n)
     else if (Op == 2)
-      Shapes.assign({S::Any, S::Integer}); // (p, n)
+      Shapes.assign({S::Integer, S::Integer, S::Integer}); // (a, n, r)
     else if (Op == 3)
       Shapes.assign({S::Info}); // (f)
     else if (Op == 5)
       Shapes.assign({S::Info, S::Any, S::Integer, S::Integer}); // (f, p, n, i)
     else if (Op == 6)
       Shapes.assign({S::Info, S::Any, S::Integer}); // (c, p, n)
-    else if (Op == 7 || Op == 11)
+    else if (Op == 7)
+      Shapes.assign({S::Integer, S::Integer}); // (a, n)
+    else if (Op == 11)
       Shapes.assign({S::Any, S::Integer}); // (p, n)
     else if (Op == 8 || Op == 9)
       Shapes.assign({S::Info}); // (r)
@@ -180,6 +182,8 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     else if (Op == 12) // (p, n, line, column, mp, mn)
       Shapes.assign(
           {S::Any, S::Integer, S::Integer, S::Integer, S::Any, S::Integer});
+    else if (Op == 14)
+      Shapes.assign({S::Info, S::Info}); // (r, t)
     else
       return false;
     return true;
@@ -192,6 +196,8 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       Shapes.clear(); // ()
     else if (Op == 3)
       Shapes.assign({S::Info, S::Any, S::Integer}); // (r, p, n)
+    else if (Op == 4)
+      Shapes.assign({S::Info, S::Info}); // (r, t)
     else
       return false;
     return true;

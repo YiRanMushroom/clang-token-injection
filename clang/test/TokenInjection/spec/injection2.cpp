@@ -84,6 +84,24 @@ template <class T> int adl() {
 int found_by_adl(Arg);
 int ra = adl<Arg>();           // argument-dependent lookup is not limited
 
+// The bases of the class being instantiated are known when the tokens are
+// parsed: unqualified names find members of every base, also one that
+// depends on a template parameter or was added by add_base (macro names:
+// macros-templates.cpp, dep_base_macro).
+template <class T> struct DepB { int base_v = 1; };
+template <class T>
+struct DepD : DepB<T> {
+  consteval { queue_injection(^^{ constexpr int get() const { return base_v; } }); }
+};
+static_assert(DepD<int>{}.get() == 1);
+struct AddedB { int added_v = 2; };
+template <class T>
+struct DepA {
+  consteval { add_base(^^DepA, ^^AddedB); }
+  consteval { queue_injection(^^{ constexpr int get() const { return added_v; } }); }
+};
+static_assert(DepA<int>{}.get() == 2);
+
 template <class T>
 struct Reg {
   consteval { queue_injection(^^::, ^^{ void reg(\(^^T)); }); }

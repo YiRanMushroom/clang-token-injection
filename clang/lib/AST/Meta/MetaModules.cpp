@@ -43,6 +43,11 @@ static const Decl *getExportableEntity(MetaContext &Ctx, ReflectionValue R,
   const Decl *D = nullptr;
   if (R.isDeclaration() || R.isTemplate() || R.isType())
     D = R.getDecl();
+  else if (R.isMacro()) // A macro template: its template.
+    D = R.castAsMacro()->getDescribedFunctionTemplate()
+            ? static_cast<const Decl *>(
+                  R.castAsMacro()->getDescribedFunctionTemplate())
+            : R.castAsMacro();
   if (!D) {
     failExpectedReflection(Ctx, "an entity", R);
     return nullptr;
@@ -153,9 +158,13 @@ bool meta::evaluateModule(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     }
   }
   if (Op == 2) {
+    // A using-declaration: as `export using` (behavior.md 5.4a).
     const Decl *D =
-        getExportableEntity(Ctx, Args[1].getReflection(), "add_module_export",
-                            /*AllowNamespace=*/true);
+        Args[1].getReflection().isUsingDeclaration()
+            ? Args[1].getReflection().castAsUsingDeclaration()
+            : getExportableEntity(Ctx, Args[1].getReflection(),
+                                  "add_module_export",
+                                  /*AllowNamespace=*/true);
     if (!D)
       return false;
     switch (TIS->addModuleExport(const_cast<Decl *>(D),

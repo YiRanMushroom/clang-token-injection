@@ -36,6 +36,7 @@
 #include "MetaEval.h"
 #include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
@@ -500,12 +501,20 @@ bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
   if (D->isLocalExternDecl())
     return false;
 
-  // A variable the compiler made (the statements of std::meta::at_runtime).
+  // A variable the compiler made (the statements of std::meta::at_runtime,
+  // a static block), or the static member function of a static block.
   if (isa<VarDecl>(D) && D->isImplicit())
+    return false;
+  if (auto *MD = dyn_cast<CXXMethodDecl>(D); MD && MD->isImplicit() &&
+                                             MD->isStatic())
     return false;
 
   if (isa<NamespaceAliasDecl>(D))
     return true;
+
+  // A using-declaration of a namespace (behavior.md 5.4a).
+  if (isa<UsingDecl>(D))
+    return D->getDeclContext()->getRedeclContext()->isFileContext();
 
   if (!isa<VarDecl, FunctionDecl, TypeDecl, FieldDecl, TemplateDecl,
            NamespaceDecl, TranslationUnitDecl>(D))
@@ -516,6 +525,9 @@ bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
       return false;
 
   if (auto *FD = dyn_cast<FunctionDecl>(D)) {
+    // A macro declaration (its return type stays decltype(auto)).
+    if (FD->hasAttr<TIMacroAttr>())
+      return true;
     for (FunctionDecl *R = FD->getMostRecentDecl(); R; R = R->getPreviousDecl())
       if (!R->getReturnType()->isUndeducedType() &&
           Sema.hasSatisfiedConstraints(R))
@@ -526,7 +538,23 @@ bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
   if (isa<ClassTemplateSpecializationDecl, VarTemplateSpecializationDecl>(D))
     return false;
 
-  return D->getCanonicalDecl() == D;
+  // One declaration stands for the entity: the first one. When that one is a
+  // friend declaration in a class (std::thread in libc++, std::call_once in
+  // libstdc++), the first declaration in the entity's own scope does.
+  Decl *Canon = D->getCanonicalDecl();
+  if (D == Canon)
+    return true;
+  auto InOwnScope = [](const Decl *I) {
+    return I->getLexicalDeclContext()->getRedeclContext()->getPrimaryContext() ==
+           I->getDeclContext()->getRedeclContext()->getPrimaryContext();
+  };
+  if (InOwnScope(Canon))
+    return false;
+  Decl *FirstOwn = nullptr;
+  for (Decl *I = D->getMostRecentDecl(); I; I = I->getPreviousDecl())
+    if (InOwnScope(I))
+      FirstOwn = I;
+  return D == FirstOwn;
 }
 
 // The declaration after D in its lexical context that also belongs there
@@ -780,6 +808,10 @@ StringRef meta::describeReflection(ReflectionValue R) {
     return "a base description";
   case ReflectionKind::Module:
     return "a module";
+  case ReflectionKind::Macro:
+    return "a macro";
+  case ReflectionKind::UsingDeclaration:
+    return "a using-declaration";
   case ReflectionKind::Preprocessor:
     switch (R.castAsPreprocessor()->getPart()) {
     case ReflectedPreprocessorPart::Context:

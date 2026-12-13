@@ -53,6 +53,14 @@ public:
   ExprResult ActOnCXXReflectGlobalNamespace(SourceLocation CaretCaretLoc,
                                             SourceLocation ColonColonLoc);
 
+  /// Whether \p USD comes from a using-declaration in the entity's own
+  /// namespace (namespace std { using std::vector; }, the entity possibly in
+  /// an inline namespace of it), which is how a module exports a name of its
+  /// global module fragment. Such a using-declaration is transparent to ^^
+  /// (recon/spec/behavior.md 5.5); one that brings a name into another
+  /// namespace or a class is not ([expr.reflect]/5.1).
+  static bool isSameNamespaceUsing(const UsingShadowDecl *USD);
+
   /// Builds a reflect-expression designating the entity that the declaration
   /// \p D (found by lookup, or the result of template instantiation)
   /// declares. Diagnoses declarations that cannot be reflected.

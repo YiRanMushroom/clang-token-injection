@@ -95,6 +95,26 @@ static_assert(round_trip(std::optional<int>{4}) && round_trip(std::optional<int>
 static_assert(round_trip(std::expected<double, std::string>{2.0}));
 static_assert(round_trip(std::expected<double, int>{std::unexpect, 3}));
 static_assert(round_trip(std::array<int, 3>{1, 2, 3}));
+// A vector or array of numbers is one list of values stored as they are; it
+// reads like any list.
+static_assert([] {
+  wire_data d = wire<std::vector<short>>::to({-1, 2, -3});
+  wire_data e = wire<std::array<color, 2>>::to({color::red, color::blue});
+  wire_data f = wire<std::vector<double>>::to({0.5});
+  return d.size() == 3 && d[0].as<int>() == -1 && d[2].as<long>() == -3 &&
+         e[1].as<int>() == 200 && f[0].as<double>() == 0.5 &&
+         wire<std::vector<long>>::from(d) == std::vector<long>{-1, 2, -3} &&
+         wire<std::vector<short>>::from(wire_data::list({wire_data(4)})) ==
+             std::vector<short>{4} &&
+         wire<std::vector<unsigned char>>::from(
+             wire<std::vector<int>>::to({255}))[0] == 255;
+}());
+static_assert(throws_bad_wire([] {
+  return wire<std::vector<unsigned char>>::from(wire<std::vector<int>>::to({256}));
+}));
+static_assert(round_trip(std::vector<bool>{true, false}) &&
+              round_trip(std::array<bool, 2>{false, true}) &&
+              round_trip(std::vector<char>{'a', 'b'}));
 static_assert(throws_bad_wire([] {
   return wire<std::array<int, 3>>::from(wire<std::vector<int>>::to({1, 2}));
 }));
@@ -131,4 +151,4 @@ static_assert(round_trip(std::vector<geo::point>{{1, 2}, {3, 4}}));
 
 // A wire_data holds allocated memory: it lives only inside one evaluation.
 constexpr wire_data d = wire<int>::to(1); // expected-error {{must be initialized by a constant expression}} \
-                                          // expected-note {{pointer to heap-allocated object is not a constant expression}} \n                                          // expected-note@__meta/wire.h:* {{heap allocation performed here}}
+                                          // expected-note {{allocation performed here was not deallocated}}

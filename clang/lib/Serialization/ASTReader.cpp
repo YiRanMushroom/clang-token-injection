@@ -4561,6 +4561,16 @@ llvm::Error ASTReader::ReadASTBlock(ModuleFile &F,
       PendingOperatorMacros = true;
       break;
 
+    case PREPROCESSOR_PARTS: {
+      if (Record.empty() || Record.size() < 1 + Record[0])
+        return llvm::createStringError(std::errc::illegal_byte_sequence,
+                                       "invalid preprocessor parts record");
+      PreprocessorPartTable &T = PreprocessorParts[&F];
+      T.Record = Record;
+      T.Parts.assign(Record[0], nullptr);
+      break;
+    }
+
     case EXCEPTION_COPY_CONSTRUCTORS:
       if (Record.size() % 2 != 0)
         return llvm::createStringError(

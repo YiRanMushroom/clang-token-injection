@@ -1771,6 +1771,22 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     Out << "mo" << Name.size() << Name;
     break;
   }
+  case ReflectionKind::UsingDeclaration: {
+    // A using-declaration of a namespace (behavior.md 5.4a): 'ud' + the
+    // length and the qualified name it declares, a project invention.
+    std::string Name;
+    llvm::raw_string_ostream OS(Name);
+    R.castAsUsingDeclaration()->printQualifiedName(OS);
+    Out << "ud" << Name.size() << Name;
+    break;
+  }
+  case ReflectionKind::Macro:
+    // A macro declaration (behavior.md 5.4a): 'mc' + the encoding of its
+    // function, a project invention.
+    Out << "mc";
+    mangleFunctionEncoding(
+        getReflectedFunctionGlobalDecl(R.castAsMacro()));
+    break;
   case ReflectionKind::Preprocessor: {
     // A preprocessor context or part (behavior.md 3.9): 'pp' + its number,
     // a project invention (it has internal linkage).
@@ -5687,6 +5703,8 @@ recurse:
     //   u 12__macro_call X <callee> E [<hash>] <arg>* E
     //   <callee> ::= dt <object> <name> | pt <object> <name> | <name>
     //            ::= sr ... <name>                (qualified, as written)
+    //   <name> is followed by I <template-arg>* E for m<args>!(...), the
+    //   template arguments as written.
     //   <hash>   ::= Lj <token count> E Ly <FNV-1a 64> E <template-arg>*
     //   <arg>    ::= X <expression> E
     // The hash is over the unparsed arguments, each token spelled as
@@ -5707,14 +5725,20 @@ recurse:
     }
     NotPrimaryExpr();
     Out << "u12__macro_callX";
+    const TemplateArgumentLoc *TArgs =
+        Call.TemplateArgs ? Call.TemplateArgs->getTemplateArgs() : nullptr;
+    unsigned NumTArgs =
+        Call.TemplateArgs ? Call.TemplateArgs->getNumTemplateArgs() : 0;
     if (Call.HasReceiver) {
       Out << (Call.IsArrow ? "pt" : "dt");
       mangleExpression(Operands.front());
       mangleSourceName(Call.Name);
+      if (Call.TemplateArgs)
+        mangleTemplateArgs(TemplateName(), TArgs, NumTArgs);
       Operands = Operands.drop_front();
     } else {
-      mangleUnresolvedName(Call.Qualifier, DeclarationName(Call.Name),
-                           /*TemplateArgs=*/nullptr, /*NumTemplateArgs=*/0);
+      mangleUnresolvedName(Call.Qualifier, DeclarationName(Call.Name), TArgs,
+                           NumTArgs);
     }
     Out << 'E';
     if (const TokenSequence *Raw = Call.RawArgs) {

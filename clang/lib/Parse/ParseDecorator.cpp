@@ -431,116 +431,6 @@ template <class Cursor> static void scanDeclaration(Cursor &C) {
   }
 }
 
-bool TokenInjectionParser::waitRestOfClass(AccessSpecifier AS) {
-  if (!SpliceSitesActive || P.Tok.isOneOf(tok::r_brace, tok::eof))
-    return false;
-  auto *RD = dyn_cast<CXXRecordDecl>(P.Actions.CurContext);
-  if (!RD || !RD->isDependentContext() ||
-      P.Actions.TokenInjection().isParsingTemplateCode())
-    return false;
-  /// The member-declaration from the current token on, looked at ahead:
-  /// whether it contains a macro call ('name !', not in a macro declaration
-  /// 'consteval name !') or a '(consteval {' block, outside of token
-  /// sequence literals.
-  struct LookAheadCursor {
-    Parser &P;
-    unsigned N = 0;
-    Token Last[2];
-    unsigned Taken = 0;
-    unsigned InLiteral = 0;
-    bool Found = false;
-    const Token &tok() const { return P.GetLookAheadToken(N); }
-    const Token &next() const { return P.GetLookAheadToken(N + 1); }
-    void take() {
-      Token T = tok();
-      if (InLiteral) {
-        if (T.is(tok::l_brace))
-          ++InLiteral;
-        else if (T.is(tok::r_brace))
-          --InLiteral;
-      } else if (T.is(tok::caretcaret) && next().is(tok::l_brace)) {
-        // '^^{': the '{' opens the literal.
-        InLiteral = 0;
-        Last[1] = Last[0];
-        Last[0] = T;
-        ++Taken;
-        ++N;
-        InLiteral = 1;
-        Token Brace = tok();
-        Last[1] = Last[0];
-        Last[0] = Brace;
-        ++Taken;
-        ++N;
-        return;
-      } else if (T.is(tok::l_paren) && next().is(tok::kw_consteval) &&
-                 P.GetLookAheadToken(N + 2).is(tok::l_brace)) {
-        Found = true;
-      } else if (T.is(tok::identifier) && next().is(tok::exclaim) &&
-                 !(Taken && Last[0].is(tok::kw_consteval))) {
-        Found = true;
-      }
-      Last[1] = Last[0];
-      Last[0] = T;
-      ++Taken;
-      ++N;
-    }
-    const Token *taken(unsigned K) const {
-      return K < Taken && K < 2 ? &Last[K] : nullptr;
-    }
-  };
-  LookAheadCursor C{P};
-  // An access-specifier is not a member-declaration.
-  if (P.Tok.isOneOf(tok::kw_public, tok::kw_protected, tok::kw_private) &&
-      P.NextToken().is(tok::colon))
-    return false;
-  scanDeclaration(C);
-  if (!C.Found)
-    return false;
-  SourceLocation Start = P.Tok.getLocation();
-  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
-  SmallVector<Token, 64> Toks;
-  auto Make = [&](tok::TokenKind K, const char *Ident = nullptr) {
-    Token T;
-    T.startToken();
-    T.setKind(K);
-    T.setLocation(Start);
-    if (Ident)
-      T.setIdentifierInfo(P.PP.getIdentifierInfo(Ident));
-    return T;
-  };
-  // The access in effect where the waiting tokens begin.
-  switch (AS) {
-  case AS_public:
-    Toks.push_back(Make(tok::kw_public, "public"));
-    break;
-  case AS_protected:
-    Toks.push_back(Make(tok::kw_protected, "protected"));
-    break;
-  default:
-    Toks.push_back(Make(tok::kw_private, "private"));
-    break;
-  }
-  Toks.push_back(Make(tok::colon));
-  CachedTokens Body;
-  P.ConsumeAndStoreUntil(tok::r_brace, Body, /*StopAtSemi=*/false,
-                         /*ConsumeFinalToken=*/false);
-  Toks.append(Body.begin(), Body.end());
-  SourceLocation End = Body.empty() ? Start : Body.back().getLocation();
-  ExprResult Queue = P.Actions.TokenInjection().BuildWaitingInjection(
-      Start, SourceRange(Start, End), Toks);
-  if (!Queue.isUsable())
-    return false;
-  P.Actions.TokenInjection().noteWaitingMembers(RD);
-  Token QueueTok = Make(tok::annot_primary_expr);
-  QueueTok.setAnnotationEndLoc(End);
-  Parser::setExprAnnotation(QueueTok, Queue);
-  SmallVector<Token, 8> Block = {Make(tok::kw_consteval, "consteval"),
-                                 Make(tok::l_brace), QueueTok, Make(tok::semi),
-                                 Make(tok::r_brace), P.Tok};
-  spliceTokens(Begin, Block);
-  return true;
-}
-
 void TokenInjectionParser::collectDeclarationTokens(SmallVectorImpl<Token> &Out) {
   /// The parser's tokens, taken into \p Out as they are consumed.
   struct ParserCursor {
@@ -721,9 +611,12 @@ TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
   if (Replaced)
     TIP.parseReplacement(SD.takeReplacement(Taken), Prefix);
   // What waits for the end of the declaration waits for the outermost class
-  // if the declaration is a member.
+  // if the declaration is a member; one in a block (of a member function)
+  // runs now, in the block (spec 9.2).
   if (P.ClassStack.empty())
     SD.flushFinal();
+  else if (Taken && Taken->getDeclContext()->isFunctionOrMethod())
+    SD.flushLocalFinals();
 }
 
 /// The declarations of \p DC after \p After (all of them if it is null).
@@ -854,6 +747,44 @@ TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
   return nullptr;
 }
 
+/// Spec 12.4: a friend declaration of a class template that names a class
+/// or function not depending on the template's parameters declares one
+/// entity.
+static bool isOneFriend(const DeclContext *DC, const Decl *Entity) {
+  const auto *Cls = dyn_cast<CXXRecordDecl>(DC);
+  if (!Cls)
+    return false;
+  // A friend function (its friend declaration is made after it).
+  if (const auto *FD = dyn_cast<FunctionDecl>(Entity))
+    return FD->getFriendObjectKind() != Decl::FOK_None &&
+           FD->getLexicalDeclContext() == Cls &&
+           !FD->getType()->isDependentType() &&
+           !(FD->getQualifier() && FD->getQualifier().isDependent());
+  for (const Decl *M : Cls->decls()) {
+    const auto *FrD = dyn_cast<FriendDecl>(M);
+    if (!FrD)
+      continue;
+    if (const TypeSourceInfo *TSI = FrD->getFriendType())
+      if (TSI->getType()->getAsTagDecl() == Entity)
+        return !TSI->getType()->isDependentType();
+  }
+  return false;
+}
+
+/// The declaration of the friend function \p FD of a class template (its
+/// pattern, an entity of its own in Clang) in its namespace, if one comes
+/// before it: the entity it names.
+static FunctionDecl *declarationBefore(ASTContext &C, FunctionDecl *FD) {
+  DeclContext *DC = FD->getDeclContext()->getRedeclContext();
+  for (NamedDecl *ND : DC->lookup(FD->getDeclName()))
+    if (auto *Prev = dyn_cast<FunctionDecl>(ND);
+        Prev && Prev != FD && !Prev->getDescribedFunctionTemplate() &&
+        !Prev->getLexicalDeclContext()->isDependentContext() &&
+        C.hasSameType(Prev->getType(), FD->getType()))
+      return Prev;
+  return nullptr;
+}
+
 void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
                                                 Decl *Entity,
                                                 bool RecordTokens,
@@ -873,6 +804,30 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   bool PerSpecialization = D.PerSpecialization;
   if (isa<ConceptDecl>(Entity) && !D.Context->isDependentContext())
     PerSpecialization = false;
+  // One entity, not one per specialization: its decorators run once, here,
+  // unless they depend on the template's parameters themselves.
+  FunctionDecl *OnceFriend = nullptr;
+  Decl *DeclaredBefore = nullptr;
+  if (PerSpecialization && D.Site != DecoratorSite::AfterTemplateHead &&
+      isOneFriend(D.Context, Entity) &&
+      llvm::none_of(D.Decorators,
+                    [](Expr *E) { return E->isInstantiationDependent(); })) {
+    PerSpecialization = false;
+    // A function declared before: the decorators act on that declaration.
+    // Otherwise on this one; what they annotate it with goes to the function
+    // once, with the first specialization that declares it
+    // (SemaDecorator::takeFriendAnnotation).
+    if (auto *FD = dyn_cast<FunctionDecl>(Entity)) {
+      if (FunctionDecl *Prev = declarationBefore(P.Actions.Context, FD))
+        Entity = DeclaredBefore = Prev;
+      else
+        OnceFriend = FD;
+    }
+  }
+  llvm::scope_exit OnceAnnotations([&] {
+    if (OnceFriend)
+      SD.noteFriendAnnotations(OnceFriend);
+  });
   // The attribute goes on the declaration itself (the pattern of a
   // template); Sema runs the decorators on the entity it declares.
   Decl *Owner = Entity;
@@ -898,6 +853,11 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   }
   SemaDecorator::RunContext Ctx;
   Ctx.InitializerPending = InitializerPending;
+  if (DeclaredBefore ||
+      (isa<TagDecl>(Entity) &&
+       P.PP.getSourceManager().isBeforeInTranslationUnit(
+           Entity->getLocation(), D.AtLoc)))
+    Ctx.DeclaredBefore = Entity;
   SD.run(Owner, Ctx, D.Replacing.get(), D.PreOps);
 }
 

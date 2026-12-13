@@ -152,13 +152,36 @@ StmtResult Parser::ParseStatementOrDeclarationAfterAttributes(
 Retry:
   // A raw-token macro call where a statement starts.
   if (TokenInjection->trySpliceMacroCall(
-          TokenInjectionParser::MacroCallSite::Statement))
+          TokenInjectionParser::MacroCallSite::Statement)) {
+    // The call brought the '}' of the compound statement it stands in, which
+    // ends there (the bracket rule, spec 2.5, checks what it pairs with).
+    if (Tok.is(tok::r_brace) && PrecedingLabels.empty() &&
+        (StmtCtx & ParsedStmtContext::Compound) == ParsedStmtContext::Compound)
+      return StmtEmpty();
     goto Retry;
+  }
   if (!Decorated && TokenInjection->atDecorator()) {
     Decorated.emplace(*TokenInjection,
                       TokenInjectionParser::DecoratorSite::Block, CXX11Attrs,
                       &GNUAttrs);
     goto Retry;
+  }
+  // A static block (spec 16d): the declaration of its variable.
+  switch (TokenInjection->tryEnterStaticBlock(
+      TokenInjectionParser::StaticBlockSite::Block)) {
+  case TokenInjectionParser::StaticBlock::None:
+    break;
+  case TokenInjectionParser::StaticBlock::Dropped:
+    return StmtError();
+  case TokenInjectionParser::StaticBlock::Entered: {
+    StmtResult R = ParseStatementOrDeclarationAfterAttributes(
+        Stmts, StmtCtx, TrailingElseLoc, CXX11Attrs, GNUAttrs,
+        PrecedingLabels);
+    if (auto *DS = dyn_cast_or_null<DeclStmt>(R.get());
+        DS && DS->isSingleDecl())
+      TokenInjection->finishStaticBlock(DS->getSingleDecl());
+    return R;
+  }
   }
   tok::TokenKind Kind  = Tok.getKind();
   SourceLocation AtLoc;
@@ -1327,12 +1350,6 @@ StmtResult Parser::ParseCompoundStatementBody(bool isStmtExpr,
       continue;
     }
 
-    // A macro call in a template: the rest of the block waits for the
-    // instantiation (T3-DEPMAC).
-    if (getLangOpts().TokenInjection &&
-        TokenInjection->onBlockStatementStart(Stmts, isStmtExpr))
-      continue;
-
     if (ConsumeNullStmt(Stmts))
       continue;
 
@@ -1394,8 +1411,6 @@ StmtResult Parser::ParseCompoundStatementBody(bool isStmtExpr,
       TokenInjection->onBlockStatementEnd(Stmts, FirstOfStmt, StmtBegin,
                                           isStmtExpr || inBlockExpression());
   }
-  if (getLangOpts().TokenInjection)
-    TokenInjection->onBlockEnd(Stmts, Tok.getLocation());
   // StmtExpr needs to do copy initialization for last statement.
   // If last statement is invalid, the last statement in `Stmts` will be
   // incorrect. Then the whole compound statement should also be marked as

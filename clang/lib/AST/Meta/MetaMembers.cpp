@@ -79,6 +79,8 @@ static bool evaluateTypeOf(MetaContext &Ctx, ReflectionValue R,
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
+  case ReflectionKind::UsingDeclaration:
+  case ReflectionKind::Macro:
     Ctx.fail(diag::metafn_no_associated_property)
         << describeReflection(R) << 0;
     return false;
@@ -174,6 +176,8 @@ static const Decl *getParentQueryDecl(ReflectionValue R, bool &HasProperty) {
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
+  case ReflectionKind::UsingDeclaration:
+  case ReflectionKind::Macro:
     break;
   }
   HasProperty = false;
@@ -365,7 +369,16 @@ public:
   bool addMember(Decl *D, unsigned Kind, bool InClass) {
     if (isImplicitDeductionGuide(D))
       return true;
-    ReflectionValue M = makeDeclReflection(Ctx.getASTContext(), D);
+    // A macro declaration, also a macro template (behavior.md 5.4a).
+    const Decl *Pattern = D;
+    if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+      Pattern = FTD->getTemplatedDecl();
+    ReflectionValue M =
+        Pattern->hasAttr<TIMacroAttr>()
+            ? ReflectionValue::makeMacro(cast<FunctionDecl>(Pattern))
+        : isa<UsingDecl>(D)
+            ? ReflectionValue::makeUsingDeclaration(cast<UsingDecl>(D))
+            : makeDeclReflection(Ctx.getASTContext(), D);
     if (M.isNull())
       return true;
     if (Kind == 1 && !(M.isDeclaration() && isa<VarDecl>(D)))

@@ -13121,6 +13121,14 @@ static void AnalyzeComparison(Sema &S, BinaryOperator *E) {
   Expr *LHS = E->getLHS();
   Expr *RHS = E->getRHS();
 
+  // Where the expression must be a constant (a static_assert condition, a
+  // template argument), each operand it evaluates is a constant, as when both
+  // are found to be below; finding them would evaluate the operands once more
+  // before the whole expression is evaluated.
+  if (S.currentEvaluationContext().Context ==
+      Sema::ExpressionEvaluationContext::ConstantEvaluated)
+    return AnalyzeImpConvsInComparison(S, E);
+
   if (T->isIntegralType(S.Context)) {
     std::optional<llvm::APSInt> RHSValue =
         RHS->getIntegerConstantExpr(S.Context);

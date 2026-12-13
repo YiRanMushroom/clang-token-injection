@@ -43,6 +43,9 @@
 #include "clang/AST/PrettyPrinter.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/Module.h"
+#include "clang/Basic/CharInfo.h"
+#include "clang/Basic/SourceManager.h"
+#include "clang/Lex/Lexer.h"
 #include "llvm/Support/raw_ostream.h"
 #include <iterator>
 #include <optional>
@@ -193,6 +196,25 @@ static std::optional<NoIdentifier> findIdentifier(const ASTContext &C,
   case ReflectionKind::Module:
   case ReflectionKind::Preprocessor:
     return NoIdentifier{diag::metafn_cannot_have_name};
+  case ReflectionKind::UsingDeclaration: {
+    // behavior.md 5.4a: the name it introduces; an operator has none.
+    DeclarationName DN = R.castAsUsingDeclaration()->getDeclName();
+    if (DN.getNameKind() == DeclarationName::CXXOperatorName)
+      return notIdentifier(3);
+    Name = identifierOfName(DN);
+    break;
+  }
+  case ReflectionKind::Macro: {
+    // behavior.md 5.4a: the name of the macro; an operator macro has none.
+    DeclarationName DN = R.castAsMacro()->getDeclName();
+    if (DN.getNameKind() == DeclarationName::CXXOperatorName)
+      return notIdentifier(3);
+    // The function of a macro is named with its '!' (show!).
+    Name = identifierOfName(DN);
+    if (!Name.empty() && Name.back() == '!')
+      Name.pop_back();
+    break;
+  }
   }
   if (Name.empty())
     return anonymous();
@@ -382,6 +404,34 @@ static void printFunctionSignature(raw_ostream &OS, const Decl *D,
 /// (lib::pt, lib::S::m, lib::C<int>::In), not as written at the call site.
 /// A class template specialization is written with its arguments; a
 /// declaration in a function body is written unqualified, as GCC does.
+/// A macro declaration as written, from `consteval` to the end of the
+/// implementation, its whitespace runs written as one space
+/// (behavior.md 5.4a: "consteval show!(int) = show_int").
+static std::string macroDeclarationText(const ASTContext &C,
+                                        const FunctionDecl *FD) {
+  const SourceManager &SM = C.getSourceManager();
+  SourceLocation Begin = FD->getBeginLoc(), End = FD->getEndLoc();
+  if (const FunctionTemplateDecl *FTD = FD->getDescribedFunctionTemplate())
+    Begin = FTD->getBeginLoc();
+  if (const auto *A = FD->getAttr<TIMacroAttr>(); A && A->getImpl())
+    End = A->getImpl()->getEndLoc();
+  CharSourceRange Range = SM.getExpansionRange(
+      CharSourceRange::getTokenRange(Begin, End));
+  StringRef Text = Lexer::getSourceText(Range, SM, C.getLangOpts());
+  std::string Out;
+  for (char Ch : Text) {
+    if (isWhitespace(Ch)) {
+      if (!Out.empty() && Out.back() != ' ')
+        Out += ' ';
+      continue;
+    }
+    Out += Ch;
+  }
+  if (!Out.empty() && Out.back() == ' ')
+    Out.pop_back();
+  return Out;
+}
+
 static std::string displayString(const ASTContext &C, ReflectionValue R) {
   std::string Out;
   llvm::raw_string_ostream OS(Out);
@@ -503,6 +553,20 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
   // A module: its name as written in a module-declaration (a.b, a.b:p).
   case ReflectionKind::Module:
     return R.castAsModule()->getFullModuleName();
+  // A macro declaration as written (behavior.md 5.4a):
+  // consteval show!(int) = show_int.
+  case ReflectionKind::Macro:
+    return macroDeclarationText(C, R.castAsMacro());
+  // A using-declaration in its qualified form (behavior.md 5.4a):
+  // using impl::f.
+  case ReflectionKind::UsingDeclaration: {
+    const UsingDecl *UD = R.castAsUsingDeclaration();
+    OS << "using ";
+    if (NestedNameSpecifier Q = UD->getQualifier())
+      Q.print(OS, Policy);
+    OS << UD->getNameInfo().getAsString();
+    break;
+  }
   // A preprocessor context or part: what it is.
   case ReflectionKind::Preprocessor:
     return ReflectedPreprocessorPart::getPartName(
@@ -620,6 +684,8 @@ void meta::sourceLocationOf(ReflectionValue R, SourceLocation &Loc,
   case ReflectionKind::ClassDefinition:
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Module:
+  case ReflectionKind::UsingDeclaration:
+  case ReflectionKind::Macro:
   case ReflectionKind::Preprocessor:
     break;
   }

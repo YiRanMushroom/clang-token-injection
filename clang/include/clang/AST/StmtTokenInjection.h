@@ -31,6 +31,7 @@
 
 #include "clang/AST/Expr.h"
 #include "clang/AST/Stmt.h"
+#include "clang/AST/TemplateBase.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/SourceLocation.h"
 #include "llvm/Support/TrailingObjects.h"
@@ -56,14 +57,12 @@ enum class InjectedTokensForm : unsigned {
   /// One expression, in place of the InjectedTokensExpr that owns the
   /// placeholder.
   Expression,
-  /// An operator mark (T2-OPER-TMPL, GCC "option 3"): put before a
-  /// block-level statement of a templated function that has a type-dependent
-  /// operator expression; the fixed tokens run from that statement to the end
-  /// of the block. An instantiation that selects an operator macro for one of
-  /// the statement's operators parses these tokens as template code (as a
-  /// deferred region) instead of substituting the statements; otherwise the
-  /// mark stands for nothing.
-  OperatorMark,
+  /// A decorated block-scope declaration of a templated function (spec
+  /// 12.4), other than a class: the generator is its declaration statement.
+  /// An instantiation instantiates it, then runs its decorators on what it
+  /// declares; tokens that replace it are parsed in its place, with the
+  /// names visible before it (the bindings), and stand for it.
+  Declaration,
 };
 
 
@@ -208,6 +207,8 @@ struct InjectedTokensCall {
   /// obj.m!(...) or obj->m!(...): the first operand is the object.
   bool HasReceiver = false;
   bool IsArrow = false;
+  /// The template arguments written after the name (m<T>!), or null.
+  const ASTTemplateArgumentListInfo *TemplateArgs = nullptr;
   /// The arguments as written, if they are not parsed (a raw-token macro, a
   /// call that waits before its arguments are parsed); null if the operands
   /// after the object are the parsed arguments of an expression macro.

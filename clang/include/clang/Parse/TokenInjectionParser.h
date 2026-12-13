@@ -56,6 +56,7 @@ public:
                                  OnStatement) override;
   size_t replacementDeclarationEnd(ArrayRef<Token> Toks,
                                    size_t &Begin) override;
+  void defineInBlock(const TokenSequence *Seq, SourceLocation Site) override;
   ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
                                              SourceRange Site,
                                              const InjectionSite &At) override;
@@ -79,6 +80,9 @@ public:
   /// During IsWellFormed: the current token is the cut-off token (the parser
   /// has not acted on it yet).
   bool atCutOffToken() const;
+  /// During a trial: the class being defined whose late-parsed parts (of
+  /// the members the trial added) are being parsed, or null (spec 2.7).
+  const CXXRecordDecl *trialLateClass() const { return TrialLateClass; }
   ///@}
 
   /// \name Hook entry points
@@ -102,28 +106,12 @@ public:
                       Parser::ParsedStmtContext StmtCtx,
                       ArrayRef<LabelDecl *> PrecedingLabels, StmtResult &Res);
 
-  /// The start of a statement directly in a compound statement (the loop of
-  /// ParseCompoundStatementBody; \p InStmtExpr: the body of a statement
-  /// expression). In a block of a templated function, a statement that
-  /// contains a macro call written with '!' (outside of a nested block)
-  /// starts a deferred region (T3-DEPMAC, GCC rule R1 of "Macros in
-  /// templates round 3"): its tokens and those that follow, up to the '}'
-  /// that closes the block, are consumed and become an InjectedTokensStmt
-  /// with these fixed tokens, appended to \p Stmts, which is parsed for each
-  /// instantiation with the template arguments known (ParseMacroCall.cpp).
-  /// Returns true then; the current token is the '}'.
-  bool onBlockStatementStart(Parser::StmtVector &Stmts, bool InStmtExpr);
   /// After a block-level statement, which began at \p Begin and produced
-  /// \p Stmts from index \p First on (T2-OPER-TMPL, GCC "option 3"): if it
-  /// has a type-dependent operator expression in a templated function, an
-  /// operator mark (InjectedTokensForm::OperatorMark) is put before it when
-  /// the block ends (onBlockEnd), with the tokens from \p Begin to the end of
-  /// the block and the names visible before the statement.
+  /// \p Stmts from index \p First on: a decorated declaration of a
+  /// templated function becomes a placeholder (spec 12.4), and what
+  /// define_outside put into the block follows it.
   void onBlockStatementEnd(Parser::StmtVector &Stmts, unsigned First,
                            SourceLocation Begin, bool InStmtExpr);
-  /// The end of the block whose statements are \p Stmts, its '}' at
-  /// \p Close: inserts the operator marks of its statements.
-  void onBlockEnd(Parser::StmtVector &Stmts, SourceLocation Close);
 
   /// The start of a namespace-scope declaration (ParseExternalDeclaration).
   bool onDeclarationStart(Parser::DeclGroupPtrTy &Result);
@@ -441,6 +429,34 @@ public:
     Enumerator,        ///< ParseEnumBody (spec 7.5)
   };
 
+  /// Where a static block (spec 16d) is parsed.
+  enum class StaticBlockSite { Namespace, Member, Block };
+  /// What tryEnterStaticBlock did: nothing (no static block), entered the
+  /// declarations, or dropped the block after an error.
+  enum class StaticBlock { None, Entered, Dropped };
+
+  /// At `static {`: replaces the block by the declaration of a variable,
+  /// named so that it cannot be written, that the block initializes:
+  ///   static bool __static_block.N = ([] { BLOCK } (), true);
+  /// `[&]` in a function. In a class the block is the body of a static
+  /// member function (a complete-class context) that an inline static data
+  /// member calls. That variable gives the block its time and its once (an
+  /// internal-linkage variable, an inline static data member, a static
+  /// local). If the tokens were replaced (Entered), the caller parses the
+  /// declarations (in a class: the function, then the variable) and passes
+  /// the variable to finishStaticBlock.
+  StaticBlock tryEnterStaticBlock(StaticBlockSite Site) {
+    if (P.Tok.isNot(tok::kw_static) || !P.getLangOpts().TokenInjection)
+      return StaticBlock::None;
+    return enterStaticBlock(Site);
+  }
+  /// tryEnterStaticBlock after 'static'.
+  StaticBlock enterStaticBlock(StaticBlockSite Site);
+  /// After the declaration of a static block's variable: it declares no
+  /// name (implicit, so members_of leaves it out), and in a class it is
+  /// emitted (and instantiated with a specialization) though not used.
+  void finishStaticBlock(Decl *D);
+
   /// Whether the current token begins decorators, or the first declaration
   /// of the tokens of a replacement (parseReplacement), which is parsed as a
   /// decorated declaration also without decorators.
@@ -705,13 +721,6 @@ public:
   /// production from the new current token. Otherwise the result is false and
   /// nothing has been consumed. Inactive (one test) unless a feature that
   /// splices is enabled, so the sites need no guard.
-  /// Spec 3.7, where a member-declaration of a class template starts: if it
-  /// contains a macro call or a '(consteval { })' block, it and the rest of
-  /// the class body wait for the instantiation, as a consteval block that
-  /// injects their tokens (\p AS: the access in effect). True if so: the
-  /// current token is then the first of that block.
-  bool waitRestOfClass(AccessSpecifier AS);
-
   bool trySpliceMacroCall(MacroCallSite Site) {
     return SpliceSitesActive &&
            P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope,
@@ -932,6 +941,13 @@ private:
   unsigned AtRuntimeCount = 0;
   /// The name of the variable emitAtRuntime is parsing.
   IdentifierInfo *AtRuntimeVariable = nullptr;
+  /// The static blocks of each class, namespace or function so far (their
+  /// variables' names: the same in each translation unit for a class).
+  llvm::DenseMap<const DeclContext *, unsigned> StaticBlockCounts;
+  /// What defineInBlock parsed, for the block statement being parsed.
+  SmallVector<Stmt *, 4> BlockStatements;
+  /// The name of the function of the static block being parsed in a class.
+  IdentifierInfo *StaticBlockFunction = nullptr;
 
   /// A namespace, linkage specification or export block that is \p NS or
   /// lexically contains it is being parsed, so the declarations of \p NS
@@ -950,8 +966,8 @@ private:
 
   /// Spec 2.6: '( consteval { ... } )' at the current token. The block runs
   /// now, and the whole construct, brackets included, is replaced by the
-  /// tokens it queued (ParseMacroCall.cpp). In a template the construct
-  /// waits for the instantiation.
+  /// tokens it queued (ParseMacroCall.cpp), in a template too: it runs at
+  /// the definition, once.
   bool spliceConstevalBlock(MacroCallSite Site);
   /// spliceConstevalBlock is parsing the block: onAfterConstevalBlock leaves
   /// what it queued in ParenBlockTokens.
@@ -1014,6 +1030,8 @@ private:
   const InjectedParseScope *CutOffParse = nullptr;
   /// IsWellFormed is parsing: declarations do not reach the consumer.
   bool CheckingWellFormed = false;
+  /// trialLateClass().
+  const CXXRecordDecl *TrialLateClass = nullptr;
   /// A trial's parse reached its cut-off token where the next declaration,
   /// member or statement would start (InjectedParseScope::parseItems).
   bool CutOffAtBoundary = false;
@@ -1132,17 +1150,6 @@ private:
   /// The injected token sequences, in the order they were read; the source
   /// tokens are those of Sema's TokenRecorder.
   SmallVector<InjectedTokens, 0> InjectedLog;
-  /// An operator mark whose tokens are known when its block ends
-  /// (onBlockStatementEnd, onBlockEnd): the statements of the block, the
-  /// index of the marked statement there, where it begins and the names
-  /// visible before it. Innermost block last.
-  struct PendingOperatorMark {
-    const Parser::StmtVector *Block;
-    unsigned Index;
-    SourceLocation Begin;
-    InjectionSite Site;
-  };
-  SmallVector<PendingOperatorMark, 4> PendingOperatorMarks;
   /// The entries of InjectedLog and the index in each of the logged tokens
   /// with a location, in the order they were logged. A token of an expansion
   /// that kept its location (an argument of the call) is in the expansion and
@@ -1225,24 +1232,6 @@ private:
   /// injects at instantiation (T3-INST).
   Decl *PlaceholderBlock = nullptr;
   InjectionSite PlaceholderSite;
-  /// \name Deferred regions (T3-DEPMAC)
-  ///@{
-  /// Where the statement at the current token stands relative to the next
-  /// macro call of its block (scanRegionStart).
-  enum class RegionScan {
-    /// No macro call up to the end of the block.
-    None,
-    /// The statement contains a call outside of a nested block.
-    ThisStatement,
-    /// The next call is in a nested block or in a later statement.
-    Later,
-  };
-  RegionScan scanRegionStart();
-  /// The closing brace of the block being parsed, when the scan reached it
-  /// without a macro call: its statements before it need no scan. Cleared
-  /// at the end of that block (onBlockEnd).
-  SourceLocation NoMacroCallsUntil;
-  ///@}
 };
 
 } // namespace clang

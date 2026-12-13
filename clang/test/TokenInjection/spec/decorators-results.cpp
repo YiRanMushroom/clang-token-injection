@@ -105,7 +105,8 @@ namespace n {
 n::W (*mw)() = &n::make_W;
 n::Outer::In (*mi)() = &n::make_In;
 void f() {
-  @n::fac struct L { };
+  // L make_L(); in this block, as written there.
+  @n::fac struct L { };   // expected-warning {{empty parentheses interpreted as a function declaration}}
   L (*ml)() = &make_L;
 }
 namespace other { }
@@ -179,3 +180,24 @@ static_assert(!has_reg<Base>);
 consteval decorator_result again(info c) { return on_class_completing(^^again); }
 consteval decorator_result loop(info) { return on_class_completing(^^again); }
 struct Loop { @loop int a; };                        // expected-error {{256}}
+
+// Spec 9.2: what a decorator queues while it runs comes first, in call
+// order, then what it returns, in the order written.
+consteval decorator_result queued_then_returned(info c) {
+  queue_injection(^^{ constexpr int qr1 = 1; });
+  queue_injection(^^{ constexpr int qr2 = qr1 + 1; });
+  return define_outside(^^{ constexpr int qr3 = qr2 + 1; })
+      .with_next(define_outside(^^{ constexpr int qr4 = qr3 + 1; }));
+}
+@queued_then_returned struct QR { };
+static_assert(qr4 == 4);
+consteval decorator_result members_queued_then_returned(info c) {
+  queue_injection(c, ^^{ static constexpr int m1 = 1; });
+  return add_members(^^{ static constexpr int m2 = m1 + 1; });
+}
+@members_queued_then_returned struct MQR { };
+static_assert(MQR::m2 == 2);
+void queued_then_returned_local() {
+  @queued_then_returned struct L { };
+  static_assert(qr4 == 4);
+}

@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// import gtl; gives all of gtl.tokens, gtl.reflect, gtl.text, gtl.macros and
-// gtl.syntax (recon/spec/behavior.md 17).
+// import gtl; gives all of gtl.tokens, gtl.reflect, gtl.text, gtl.string,
+// gtl.vector, gtl.macros, gtl.syntax and gtl.native (recon/spec/behavior.md 17).
 //
 //===----------------------------------------------------------------------===//
 
@@ -20,3 +20,4 @@ export import gtl.string;
 export import gtl.vector;
 export import gtl.macros;
 export import gtl.syntax;
+export import gtl.native;

@@ -224,13 +224,6 @@ public:
   /// is not an odr-use (Sema::CheckConstantValueOperand).
   ExprResult CheckInterpolationOperand(Expr *E);
 
-  /// The statement of a consteval block that injects code waiting for the
-  /// instantiation (a macro call where declarations stand, 3.7; the rest of
-  /// a class template after a member macro call):
-  /// std::meta::__queue_injection(^^{ Toks }).
-  ExprResult BuildWaitingInjection(SourceLocation Loc, SourceRange Range,
-                                   ArrayRef<Token> Toks);
-
   /// std::meta, for what literals, interpolations and macro calls need of
   /// <meta> (the literal's type, __interp, __interpolable,
   /// __queue_injection; <__meta/token_sequence.h>, which the compiler
@@ -627,10 +620,12 @@ public:
   /// (Sema::BuildConstevalBlockDeclaration).
   void noteConstevalBlock(const ConstevalBlockDecl *D);
 
-  /// The site of the class template specialization \p RD if it is being
-  /// instantiated (the innermost instantiation scope): its frame binds the
-  /// names of the template parameters to the arguments. Null otherwise.
-  const InjectionSite *getInstantiationSite(const CXXRecordDecl *RD);
+  /// The site of the class template specialization or function \p DC if it
+  /// is being instantiated (the innermost instantiation scope of \p DC): its
+  /// frames bind the names of the template parameters to the arguments, and
+  /// in a function those of the locals at the consteval block. Null
+  /// otherwise.
+  const InjectionSite *getInstantiationSite(const DeclContext *DC);
 
   /// The site of code given to a specialization (T4-SPEC: std::meta::set_body
   /// and set_initializer by a decorator that runs per specialization), in
@@ -649,6 +644,14 @@ public:
   /// injects. False (nothing done) if \p RD is not being instantiated.
   bool injectIntoInstantiatedClass(const CXXRecordDecl *RD,
                                    const TokenSequence *Seq, SourceRange Site);
+
+  /// Spec 12.4 (replace of a block-scope declaration at its instantiation):
+  /// parses \p Seq, injected at \p Site, as statements in place of the
+  /// declaration being instantiated (InjectedTokensForm::Declaration); what
+  /// they declare is appended to \p Declared. False if no declaration of a
+  /// block is being instantiated.
+  bool injectIntoInstantiatedBlock(const TokenSequence *Seq, SourceRange Site,
+                                   SmallVectorImpl<Decl *> &Declared);
 
   /// The name of the template parameter \p Param bound to its argument in
   /// \p Args, for injected tokens parsed at \p Loc: a type alias for a type
@@ -689,11 +692,9 @@ public:
 
   /// \name Template code parsed at an instantiation (T3-DEPMAC,
   /// SemaTokenInjectionHandler.cpp)
-  /// The tokens of a deferred region (the rest of a block from a statement
-  /// with a macro call) and of a waiting macro call (InjectedTokensExpr) are
-  /// parsed at each instantiation as code of the template, where they stand
-  /// (GCC round 3, "the part of a block that waits is template code"): in
-  /// the context of the pattern, with the names it recorded (function
+  /// The tokens of a macro call that is a dependent expression (spec 3.7,
+  /// InjectedTokensExpr) are parsed at each instantiation as code of the
+  /// template, where they stand: in the context of the pattern, with the names it recorded (function
   /// parameter packs included) and its template parameters in scope. The
   /// instantiator then substitutes what was parsed, as any template code:
   /// a pack expansion in the tokens expands, a discarded branch of
@@ -704,18 +705,6 @@ public:
   /// it (an element of a pack, a local not yet instantiated).
   ///@{
 
-  /// Parses the tokens of the placeholder \p S (InjectedTokensForm::
-  /// Statements) as statements of the template at \p Site (in the context
-  /// of the pattern, with the names of the pattern). \p Substitute is called
-  /// with the pattern statements of each statement as soon as it is parsed,
-  /// in Sema's state at the instantiation, so that it substitutes them
-  /// before the next statement is parsed: macro calls in that statement are
-  /// decided with the instantiated locals declared before it. \p Args: the
-  /// arguments of the instantiation (Sema's current context).
-  void ParseTemplateCodeAtInstantiation(
-      const InjectedTokensStmt *S, const InjectionSite &Site,
-      const MultiLevelTemplateArgumentList &Args,
-      llvm::function_ref<void(ArrayRef<Stmt *>)> Substitute);
   /// Parses the tokens of \p E as one expression of the template.
   ExprResult
   ParseTemplateCodeAtInstantiation(const InjectedTokensExpr *E,
@@ -726,24 +715,16 @@ public:
   /// current context (no other parse or instantiation has intervened).
   bool isParsingTemplateCode() const;
 
-  /// Spec 3.7: a class template whose body waits, from a macro call or a
-  /// '(consteval { })' block on, for its instantiation. Until then it counts
-  /// as having members not known yet, as a class with a dependent base does.
-  void noteWaitingMembers(const CXXRecordDecl *RD) {
-    ClassesWithWaitingMembers.insert(RD->getCanonicalDecl());
-  }
   /// Whether \p RD may have members that are not known yet: it has a
-  /// dependent base, or a part of its body waits (spec 3.7).
+  /// dependent base.
   bool hasUnknownMembers(const CXXRecordDecl *RD) const {
-    return RD->hasAnyDependentBases() ||
-           (!ClassesWithWaitingMembers.empty() && RD->isDependentContext() &&
-            ClassesWithWaitingMembers.count(RD->getCanonicalDecl()));
+    return RD->hasAnyDependentBases();
   }
 
   /// \name Lookup in template code that waits (GCC round 3, rule R2)
   /// Unqualified and namespace-qualified names in tokens of a template that
-  /// wait for the instantiation (a deferred region, a waiting call, the
-  /// rest of a block after an operator mark) are looked up as of the point
+  /// wait for the instantiation (a dependent expression) are looked up as
+  /// of the point
   /// where the tokens start: a namespace-scope declaration made after it
   /// is not found, nor a using-directive or using-declaration at namespace
   /// scope after it, nor a hidden friend that a namespace-scope declaration
@@ -798,6 +779,78 @@ public:
   }
   /// Whether a lookup mark is active at the current level.
   bool hasActiveLookupMark() const;
+
+  /// Spec 2.6: active while the parser reads a '(consteval { })' block of a
+  /// template that is being defined. The block runs now, once, not at each
+  /// instantiation: its lambda (and the lambdas in it) is not dependent,
+  /// though template parameters are in scope, and the block's declaration
+  /// stands outside of the template, so that no instantiation runs it again.
+  class DefinitionBlockScope {
+  public:
+    DefinitionBlockScope(SemaTokenInjection &TI, bool Active)
+        : TI(TI), Saved(TI.DefinitionBlock) {
+      TI.DefinitionBlock = Active;
+    }
+    ~DefinitionBlockScope() { TI.DefinitionBlock = Saved; }
+    DefinitionBlockScope(const DefinitionBlockScope &) = delete;
+    DefinitionBlockScope &operator=(const DefinitionBlockScope &) = delete;
+
+  private:
+    SemaTokenInjection &TI;
+    bool Saved;
+  };
+  bool isParsingDefinitionBlock() const { return DefinitionBlock; }
+  /// The block of a DefinitionBlockScope has been parsed and is about to
+  /// run: what its evaluation parses is not part of it. Returns whether the
+  /// scope was active.
+  bool takeDefinitionBlock() { return std::exchange(DefinitionBlock, false); }
+  /// Spec 2.6: the evaluation of such a block, whose call is \p Call, failed
+  /// or cannot be done. If the block has an expression, a variable or a type
+  /// that depends on a template parameter, reports at the first of them that
+  /// the parameter is not known where the block runs, and returns true.
+  bool diagnoseDependentDefinitionBlock(const Expr *Call);
+
+  /// Active while template instantiation substitutes the operator
+  /// expression \p Pattern of a template (spec 3.7, operators): overload
+  /// resolution for it stops at the first of the four steps that gives a
+  /// result (Sema's preferOperatorMacros). "Visible at the definition" is
+  /// declared before the expression was parsed; in template code parsed at
+  /// an instantiation, before the active lookup mark. Like a lookup mark, it
+  /// applies only at the level of instantiation it was made active at.
+  class OperatorDefinitionScope {
+  public:
+    OperatorDefinitionScope(SemaTokenInjection &TI, const Expr *Pattern);
+    ~OperatorDefinitionScope();
+    OperatorDefinitionScope(const OperatorDefinitionScope &) = delete;
+    OperatorDefinitionScope &
+    operator=(const OperatorDefinitionScope &) = delete;
+
+  private:
+    SemaTokenInjection &TI;
+    uint64_t SavedMark;
+    unsigned SavedLevel;
+    int64_t SavedStart;
+    SmallVector<const FunctionDecl *, 2> SavedADLMacros;
+  };
+  /// Whether the operator macro \p FD, which argument-dependent lookup found
+  /// for the operator expression being substituted, was found through an
+  /// operand that does not depend on a template parameter as written.
+  bool isOperatorMacroOfKnownOperand(const FunctionDecl *FD) const;
+  /// The mark of the definition for the operator expression being
+  /// substituted at this level of instantiation (0: none).
+  uint64_t getOperatorDefinitionMark() const;
+  /// Whether the operator function or operator macro \p FD was declared
+  /// before the mark getOperatorDefinitionMark() \p Mark: one of its
+  /// declarations, or of the template or member of a template it was
+  /// instantiated from; an implicit declaration and one read from an AST
+  /// file always.
+  bool isDeclaredAtOperatorDefinition(const FunctionDecl *FD,
+                                      uint64_t Mark) const;
+  /// Whether \p FD (what it was instantiated from) was declared before the
+  /// mark \p Mark, or from the allocation point \p Start on (by the code
+  /// read under the mark).
+  bool isDeclaredBefore(const FunctionDecl *FD, uint64_t Mark,
+                        int64_t Start) const;
   ///@}
 
   /// The expression \p E of the template code being parsed, substituted
@@ -834,18 +887,6 @@ public:
   /// template). Nothing happens if \p E is not known (substituteKnown).
   void selectKnownOperator(Expr *E);
 
-  /// Whether the block-level statement \p S of a templated function has a
-  /// type-dependent operator expression (outside of nested blocks and lambda
-  /// bodies), for which an instantiation can select an operator macro: the
-  /// parser then puts an operator mark before it (InjectedTokensForm::
-  /// OperatorMark, T2-OPER-TMPL).
-  bool hasDependentOperator(Stmt *S);
-  /// Whether the instantiation with \p Args selects an operator macro for
-  /// one of the type-dependent operator expressions of the pattern statement
-  /// \p S (as hasDependentOperator) whose operands are known (the locals they
-  /// name are instantiated): probed by substitutions without effect.
-  bool selectsOperatorMacro(Stmt *S,
-                            const MultiLevelTemplateArgumentList &Args);
   /// Whether an operator macro is declared in this translation unit or in
   /// an AST file it reads. Until then no operator can select one, and the
   /// probes for them are skipped: code without operator macros pays nothing.
@@ -897,7 +938,6 @@ public:
   ///@}
 
 private:
-  llvm::SmallPtrSet<const CXXRecordDecl *, 4> ClassesWithWaitingMembers;
   /// getCalledMacro: the macro of each call, by the location of its name.
   llvm::DenseMap<SourceLocation::UIntTy, const FunctionDecl *> CalledMacros;
   /// The test-only builtins that parse tokens (SemaTokenInjectionTest.cpp).
@@ -937,6 +977,18 @@ private:
   /// (negative: unknown): what is allocated from there on was declared by
   /// the code parsed under the mark, and is found.
   int64_t LookupMarkStart = -1;
+  /// DefinitionBlockScope.
+  bool DefinitionBlock = false;
+  /// OperatorDefinitionScope: the mark (0: none), the level of
+  /// instantiation it applies at, and, if it is a lookup mark, the
+  /// allocation point from which declarations are found again.
+  uint64_t OperatorDefinitionMark = 0;
+  unsigned OperatorDefinitionLevel = 0;
+  int64_t OperatorDefinitionStart = -1;
+  /// The operator macros that argument-dependent lookup finds through the
+  /// operands of that expression which do not depend on a template
+  /// parameter.
+  SmallVector<const FunctionDecl *, 2> OperatorADLMacros;
   /// The lookup mark at the end of the definition of each templated class
   /// of this translation unit (noteTemplatedClassEnd).
   llvm::DenseMap<const Decl *, uint64_t> TemplatedClassEnds;
@@ -976,13 +1028,6 @@ private:
     TemplateCodeParse *Prev;
   };
   TemplateCodeParse *InnermostTemplateCode = nullptr;
-  /// Parses \p S as template code, as one expression if \p E is not null,
-  /// else as statements passed to \p Substitute one after the other.
-  ExprResult
-  parseTemplateCode(const InjectedTokensStmt *S, const InjectedTokensExpr *E,
-                    const InjectionSite &Site,
-                    const MultiLevelTemplateArgumentList &Args,
-                    llvm::function_ref<void(ArrayRef<Stmt *>)> Substitute);
   /// Runs \p Subst with Sema's state at the instantiation (unevaluated
   /// unless \p Evaluated, errors trapped); false if it failed or reported an
   /// error.

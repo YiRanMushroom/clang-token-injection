@@ -3,10 +3,11 @@
 // expected-no-diagnostics
 
 // (consteval { }) in the body of a member function template that a decorator
-// adds to a class template: at each instantiation of the function, the block
-// is replaced by the statements it queues (spec 2.6). The member functions
-// written in the class are parsed first; what was found while scanning them
-// for blocks and macro calls does not hold for the bodies parsed after them.
+// adds to a class template: the block runs once, where the body is read, and
+// is replaced by the statements it queues, which are ordinary template code
+// (spec 2.6). The member functions written in the class are parsed first;
+// what was found while scanning them for macro calls does not hold for the
+// bodies parsed after them.
 
 #include <meta>
 using namespace std::meta;
@@ -19,16 +20,15 @@ template <class... T> struct Store {
 }
 struct Ref { const int *p; };
 
-consteval token_sequence body(info) {
+consteval token_sequence body() {
   // A declaration first: it is a statement, not an expression.
   return ^^{ N::Store st{1, 2}; return st.n; };
 }
 
 consteval decorator_result counted(info c) {
-  token_sequence self = ^^{ ^^\(id(identifier_of(c))) };
   return add_members(^^{
   public:
-    template <typename> static constexpr auto make() { (consteval { queue_injection(body(\(self))); }) }
+    template <typename> static constexpr auto make() { (consteval { queue_injection(body()); }) }
     struct tag {};
     template <typename Tag> static constexpr inline auto content = make<Tag>();
     // Instantiated when it is used, with the class complete.

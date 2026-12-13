@@ -101,14 +101,13 @@ public:
   int answerQuery(StringRef In, std::string &Out);
   /// The state of answering one query (SemaNativeQuery.cpp).
   class DirectQuery;
-  /// TokenInjectionSema::nativeAnswer.
-  void setAnswer(StringRef Bytes);
   /// TokenInjectionSema::nativeHandle.
   uint64_t handleFor(const APValue &Reflection, bool ForNextCall);
   /// TokenInjectionSema::nativeReflection.
   bool reflectionFor(uint64_t Handle, APValue &Reflection);
   /// TokenInjectionSema::nativeLookup.
-  bool lookup(const APValue &Scope, StringRef Name, APValue &Result,
+  bool lookup(const APValue &Scope, StringRef Name,
+              const TokenSequence *Tokens, SourceLocation Loc, APValue &Result,
               std::string &Error);
   /// TokenInjectionSema::nativeDependsOn.
   void dependsOn(StringRef Path);
@@ -212,8 +211,6 @@ private:
     llvm::DenseMap<unsigned,
                    llvm::SmallVector<std::pair<llvm::FoldingSetNodeID, size_t>, 1>>
         ByHash;
-    /// The answer of the query being answered.
-    std::string Answer;
     /// The place of the native call.
     SourceLocation Loc;
     /// What the evaluation that made the call evaluates (a consteval block,
@@ -232,10 +229,7 @@ private:
   APValue LastWhere;
   /// The placeholder argument of each type of a direct query.
   llvm::DenseMap<void *, Expr *> Placeholders;
-  int answerByEvaluation(StringRef In, std::string &Out);
   bool answerLibraryValue(StringRef In, std::string &Out);
-  void evaluateAnswer(ArrayRef<Expr *> ToEvaluate, StringRef Shown,
-                      std::string &Out);
   const APValue *reflectionOf(uint64_t Handle) const;
   void beginCallFrame();
   void endCallFrame();

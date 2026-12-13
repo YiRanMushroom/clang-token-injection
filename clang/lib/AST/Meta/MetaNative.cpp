@@ -22,6 +22,7 @@
 #include "clang/Basic/FileManager.h"
 #include "clang/Basic/SourceManager.h"
 #include "llvm/Support/Path.h"
+#include <cstring>
 
 using namespace clang;
 using namespace clang::meta;
@@ -30,6 +31,12 @@ static bool readText(MetaContext &Ctx, unsigned PtrArg, ArrayRef<MetaArg> Args,
                      std::string &Text) {
   uint64_t N = Args[PtrArg + 1].getInt().getZExtValue();
   return N == 0 || Ctx.readString(PtrArg, N, Text);
+}
+
+/// The bytes [A, A + N) of raw memory (std::meta::raw, recon/spec/behavior.md
+/// 17.6): a real address of the compiler.
+static StringRef rawBytes(uint64_t A, uint64_t N) {
+  return StringRef(reinterpret_cast<const char *>(uintptr_t(A)), N);
 }
 
 /// \p Path made absolute: a relative path is relative to the directory of
@@ -217,7 +224,20 @@ bool meta::evaluateNativeType(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     std::string Name, Error;
     if (!readText(Ctx, 2, Args, Name))
       return false;
-    if (!TIS->nativeLookup(Args[1].getValue(), Name, Result, Error))
+    if (!TIS->nativeLookup(Args[1].getValue(), Name, nullptr, Ctx.getLoc(),
+                           Result, Error))
+      Result = APValue(ReflectionValue());
+    return true;
+  }
+  if (Op == 4) {
+    // Op 4 (r, t): std::meta::lookup(r, t), t a token sequence; as op 3 (op
+    // 14 of __builtin_ti_native gives the failure).
+    const APValue &T = Args[2].getValue();
+    std::string Error;
+    if (!T.isReflection() || !T.getReflection().isTokenSequence() ||
+        !TIS->nativeLookup(Args[1].getValue(), "",
+                           T.getReflection().castAsTokenSequence(),
+                           Ctx.getLoc(), Result, Error))
       Result = APValue(ReflectionValue());
     return true;
   }
@@ -312,23 +332,14 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                                   C.CharTy);
     return true;
   }
-  if (Op == 7 || Op == 8 || Op == 9) {
-    // std::meta::native (4.4). 7 (p, n): the encoded answer p[0, n) to the
-    // query being answered. 8 (r) / 9 (r): a handle for the reflection r, of
-    // the native call being answered / of the next native call; 8 bytes.
+  if (Op == 9) {
+    // std::meta::native (4.4). 9 (r): a handle for the reflection r in the
+    // next native call (its arguments); 8 bytes.
     TokenInjectionSema *TIS = Ctx.getEffectsHost();
     if (!TIS) {
       if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
         return Ctx.failUnsupported();
       return false;
-    }
-    if (Op == 7) {
-      std::string Bytes;
-      if (!readText(Ctx, 1, Args, Bytes))
-        return false;
-      TIS->nativeAnswer(Bytes);
-      Result = Ctx.makeStaticString("", Ctx.getASTContext().CharTy);
-      return true;
     }
     const APValue &R = Args[1].getValue();
     if (!R.isReflection()) {
@@ -336,16 +347,17 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
           << Ctx.getBuiltinName() << "not a reflection";
       return false;
     }
-    uint64_t H = TIS->nativeHandle(R, Op == 9);
+    uint64_t H = TIS->nativeHandle(R, /*ForNextCall=*/true);
     std::string B;
     for (int I = 0; I < 8; ++I)
       B.push_back(static_cast<char>((H >> (8 * I)) & 0xff));
     Result = Ctx.makeStaticString(B, Ctx.getASTContext().CharTy);
     return true;
   }
-  if (Op >= 10 && Op <= 13) {
+  if (Op >= 10 && Op <= 14) {
     // 4.4, in std::meta and std::meta::native. 10 (r, p, n): why
-    // lookup(r, p[0, n)) fails, null if it does not. 11 (p, n):
+    // lookup(r, p[0, n)) fails, null if it does not; 14 (r, t): the same
+    // for the token sequence t. 11 (p, n):
     // depends_on(p[0, n)). 12 (p, n, line, column, mp, mn):
     // error_in_file(p[0, n), line, column, mp[0, mn]). 13 (r, mp, mn):
     // error_at(r, mp[0, mn]).
@@ -356,12 +368,23 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
         return Ctx.failUnsupported();
       return false;
     }
-    if (Op == 10) {
+    if (Op == 10 || Op == 14) {
       std::string Name, Error;
       APValue R;
-      if (!readText(Ctx, 2, Args, Name))
+      const TokenSequence *Tokens = nullptr;
+      if (Op == 14) {
+        const APValue &T = Args[2].getValue();
+        if (!T.isReflection() || !T.getReflection().isTokenSequence()) {
+          Ctx.failHard(diag::note_ti_bad_token_operation)
+              << Ctx.getBuiltinName() << "a token sequence is expected";
+          return false;
+        }
+        Tokens = T.getReflection().castAsTokenSequence();
+      } else if (!readText(Ctx, 2, Args, Name)) {
         return false;
-      if (TIS->nativeLookup(Args[1].getValue(), Name, R, Error)) {
+      }
+      if (TIS->nativeLookup(Args[1].getValue(), Name, Tokens, Ctx.getLoc(), R,
+                            Error)) {
         Result = APValue(APValue::LValueBase(), CharUnits::Zero(),
                          APValue::NoLValuePath(), /*IsNullPtr=*/true);
         return true;
@@ -422,9 +445,15 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return false;
   }
   if (Op == 2) {
-    std::string In, Out;
-    if (!readText(Ctx, 1, Args, In))
-      return false;
+    // (a, n, r), raw memory (std::meta::raw, 17.6): [a, a + n) is the 8-byte
+    // length of the values of the template arguments, those values and the
+    // encoded list of the arguments (std::meta::__native_call_impl), given to
+    // the native side in place. The result goes to new raw memory of the
+    // evaluation; the 24 bytes at r get its kind ('v', 'x' or 'n'), its
+    // address and its length.
+    StringRef In = rawBytes(Args[1].getInt().getZExtValue(),
+                            Args[2].getInt().getZExtValue());
+    std::string Out;
     const FunctionDecl *FD = Ctx.getCallingFunction();
     SourceRange Call = Ctx.getCallingFunctionCallRange();
     if (Call.isInvalid())
@@ -437,12 +466,18 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
           << (FD ? FD->getQualifiedNameAsString() : std::string("?"));
       return false;
     }
-    std::string R;
-    uint64_t Len = Out.size();
-    for (int I = 0; I < 8; ++I)
-      R.push_back(static_cast<char>((Len >> (8 * I)) & 0xff));
-    R += Out;
-    Result = Ctx.makeStaticString(R, Ctx.getASTContext().CharTy);
+    StringRef Body = StringRef(Out).drop_front();
+    uint64_t B = 0;
+    if (!Ctx.allocateRaw(Body.size(), B))
+      return false;
+    std::memcpy(reinterpret_cast<void *>(uintptr_t(B)), Body.data(),
+                Body.size());
+    uint64_t Slot[3] = {uint64_t((unsigned char)Out[0]), B, Body.size()};
+    std::memcpy(reinterpret_cast<void *>(
+                    uintptr_t(Args[3].getInt().getZExtValue())),
+                Slot, sizeof(Slot));
+    Result = APValue(APValue::LValueBase(), CharUnits::Zero(),
+                     APValue::NoLValuePath(), /*IsNullPtr=*/true);
     return true;
   }
   // Op 0, 1: the decorators; op 4: the name of a class.

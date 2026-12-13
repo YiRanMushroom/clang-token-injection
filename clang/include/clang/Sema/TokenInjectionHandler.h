@@ -171,9 +171,7 @@ struct InjectionContext : InjectionSite {
   /// StatementSeq: if set, called with what each statement of the sequence
   /// produced (a consteval block: itself and what it injected) as soon as it
   /// is parsed, before the next one is, instead of collecting the statements
-  /// in InjectedResult::Stmts. Template code parsed at an instantiation is
-  /// substituted statement by statement here, so that a statement sees the
-  /// instantiated locals declared before it (T3-DEPMAC).
+  /// in InjectedResult::Stmts.
   llvm::function_ref<void(ArrayRef<Stmt *>)> OnStatement;
   /// Decorators: the attribute-specifiers among the tokens are not applied
   /// to Owner but returned in InjectedResult::Attributes (the expansion of
@@ -261,6 +259,11 @@ public:
                                      AccessSpecifier &Access,
                                      llvm::function_ref<void(ArrayRef<Stmt *>)>
                                          OnStatement) = 0;
+
+  /// Spec 9.2: the tokens \p Seq of a define_outside of an entity declared
+  /// in the block being parsed, parsed there as statements, after the
+  /// declaration (onBlockStatementEnd puts them after its statement).
+  virtual void defineInBlock(const TokenSequence *Seq, SourceLocation Site) = 0;
 
   /// Not a parse: the end of the first declaration of the tokens \p Toks of
   /// a replacement, after the access-specifiers before it (spec 11.1,

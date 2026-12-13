@@ -156,3 +156,61 @@ struct HF { @rf friend constexpr int get(HF) { return 0; } };
 static_assert(get(HF{}) == 1);
 template <class T> struct HT { @rf friend constexpr int get(HT) { return 0; } };
 static_assert(get(HT<int>{}) == 1 && get(HT<char>{}) == 1);
+
+// 11.3 at instantiation: a member of an anonymous struct of a class template,
+// and a member class only declared in its class, are replaced in each
+// specialization.
+consteval decorator_result rv7(info c) { return replace(^^{ int \(id(identifier_of(c))) = 7; }); }
+consteval decorator_result rz(info c) { return replace(^^{ struct \(id(identifier_of(c))) { int z = 3; }; }); }
+template <class T> struct HA { struct { @rv7 int m; }; };
+static_assert(HA<int>{}.m == 7);
+template <class T> struct HD { @rz struct In; };
+static_assert(HD<int>::In{}.z == 3);
+// The class of a friend declaration was declared before it: by an earlier
+// declaration, or, in a class template, by the template.
+struct FX1;
+struct HF1 { @rz friend struct FX1; };               // expected-error {{declared before}}
+struct HF3 { @rz friend struct FX3; };
+static_assert(HF3::FX3{}.z == 3);
+// 12.4: a friend that does not depend on the template's parameters is one
+// entity: its decorator runs once, where the template is defined.
+template <class T> struct HF2 { @rz friend struct FX2; };
+HF2<int> hf2; HF2<char> hf2c;
+static_assert(HF2<int>::FX2{}.z == 3 && HF2<char>::FX2{}.z == 3);
+struct FX4;
+template <class T> struct HF4 { @rz friend struct FX4; };   // expected-error {{declared before}}
+// The old class leaves lookup: the friend declaration in the tokens
+// declares a new one.
+consteval decorator_result rfr(info c) { return replace(^^{ friend struct \(id(identifier_of(c))); }); }
+struct HF5 { @rfr friend struct FX5; };
+struct FX5 { int q = 1; };
+static_assert(FX5{}.q == 1);
+
+// 12.4: the block-scope declarations of a function template are decorated
+// on each specialization, where they are instantiated, and replaced in
+// their place there.
+consteval decorator_result rvl(info c) { return replace(^^{ int \(id(identifier_of(c))) = 7; }); }
+consteval decorator_result ral(info c) { return replace(^^{ using \(id(identifier_of(c))) = long; }); }
+consteval decorator_result rel(info c) { return replace(^^{ enum \(id(identifier_of(c))) { e = 5 }; }); }
+constexpr int lv0() { @rvl int m = 1; return m; }
+constexpr int la0() { @ral using A = int; return sizeof(A); }
+constexpr int le0() { @rel enum E { e }; return e; }
+static_assert(lv0() == 7 && la0() == sizeof(long) && le0() == 5);
+template <class T> constexpr int lv() { @rvl int m = 1; return m + sizeof(T); }
+template <class T> constexpr int la() { int k = 2; @ral using A = T; return sizeof(A) + k; }
+template <class T> constexpr int le() { @rel enum E { e }; return e; }
+static_assert(lv<char>() == 8 && la<char>() == sizeof(long) + 2 && le<int>() == 5);
+consteval decorator_result boom(info) { throw exception(u8"boom ran", ^^int); }
+template <class T> int lb() { @boom int m = 1; return m; }   // expected-error {{boom ran}}
+int lbx = lb<int>();
+
+// Spec 11.1: the replaced class is gone; a member of it is not offered as a
+// correction for a name the new class does not have.
+namespace no_suggestion {
+consteval decorator_result rep(info) { return replace(^^{ struct Q1 { }; }); }
+@rep struct Q1 { int gone_member; };
+int Q1::*p = &Q1::gone_member;   // expected-error-re {{no member named 'gone_member' in 'no_suggestion::Q1'{{$}}}}
+}
+consteval decorator_result rep_global(info) { return replace(^^{ struct Q2 { }; }); }
+@rep_global struct Q2 { int gone_member; };
+int Q2::*p2 = &Q2::gone_member;  // expected-error-re {{no member named 'gone_member' in 'Q2'{{$}}}}

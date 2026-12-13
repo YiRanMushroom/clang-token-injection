@@ -154,6 +154,10 @@ public:
     /// class template, its members, a function or variable template. They
     /// may change only the specialization: no namespace injection.
     bool Specialization = false;
+    /// The entity was declared before the decorated declaration, which
+    /// declares no new declaration of it (a friend declaration naming a
+    /// class declared earlier): it cannot be replaced (spec 11.3).
+    const Decl *DeclaredBefore = nullptr;
   };
 
   /// Runs the decorators of the TIDecorators attribute of \p D, in the order
@@ -208,6 +212,22 @@ public:
   Expr *nameMetafunctionIn(DeclContext *DC, const Decl *Metafn,
                            SourceLocation Loc);
   ///@}
+
+  /// Spec 12.4: the decorators of the block-scope declaration \p Pattern of
+  /// a templated function, run on \p Inst, instantiated from it with \p
+  /// Args (InjectedTokensForm::Declaration). Returns what stands for \p Inst
+  /// after them: \p Inst, its replacement, or null if it was replaced by
+  /// nothing.
+  Decl *runOnLocalDeclaration(const Decl *Pattern, Decl *Inst,
+                              const MultiLevelTemplateArgumentList &Args);
+
+  /// Spec 12.4: the decorators of the friend function \p Pattern of a class
+  /// template, which names one function, ran once on it: the annotations it
+  /// has now are the function's, not one set per specialization.
+  void noteFriendAnnotations(const Decl *Pattern);
+  /// Whether the annotation \p A of a friend function pattern is put on an
+  /// instantiation: once (noteFriendAnnotations), always for any other.
+  bool takeFriendAnnotation(const Attr *A);
 
   /// \name Per-specialization decorators (T4-SPEC)
   /// Decorators written after a template-head, or on a member of a templated
@@ -331,6 +351,9 @@ public:
   /// Runs what waits, in order, unless a decorated declaration being parsed
   /// holds it.
   void flushFinal();
+  /// flushFinal for the entities declared in a block only (the members of
+  /// the class whose member function body is parsed wait for the class).
+  void flushLocalFinals();
   ///@}
 
   /// The definition \p Def of an entity was completed (a class at its '}',
@@ -737,6 +760,13 @@ private:
   /// The specializations whose decorators ran (specializationUsed;
   /// canonical).
   llvm::SmallPtrSet<const Decl *, 8> SpecializationsRun;
+  /// A block-scope declaration replaced at its instantiation, and its
+  /// replacement (runOnLocalDeclaration).
+  llvm::DenseMap<const Decl *, Decl *> LocalReplacements;
+  /// noteFriendAnnotations, and those given to the function already (the
+  /// pattern names one function: its instantiations are its declarations).
+  llvm::SmallPtrSet<const Attr *, 4> FriendAnnotations;
+  llvm::SmallPtrSet<const Attr *, 4> FriendAnnotationsGiven;
   /// The bodies set by set_body and the initializers set by set_initializer
   /// (by the canonical declaration of the entity).
   llvm::DenseMap<const Decl *, GivenCode> Given;

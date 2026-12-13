@@ -1047,9 +1047,18 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
   return true;
 }
 
+bool Preprocessor::isLexedBackslash(const Token &Tok) const {
+  if (Tok.getLocation().isInvalid())
+    return false;
+  bool Invalid = false;
+  const char *Text = SourceMgr.getCharacterData(Tok.getLocation(), &Invalid);
+  return !Invalid && Tok.getLength() == 1 && *Text == '\\';
+}
+
 bool Preprocessor::expandTIPlainMacro(Token &Tok) {
+  // recon/spec/behavior.md 1.1: the tokens of a literal are not looked up.
   if (!TIPlainMacros || SuspendTIPlainMacros || DisableMacroExpansion ||
-      InMacroArgs ||
+      InMacroArgs || LexedLiterals.inLiteralTokens() ||
       Tok.isExpandDisabled() ||
       (CurPPLexer && CurPPLexer->ParsingPreprocessorDirective) ||
       LastLexedKind == tok::period || LastLexedKind == tok::arrow ||
@@ -1170,10 +1179,17 @@ void Preprocessor::Lex(Token &Result) {
     CheckPointCounter = 0;
   }
 
-  if (Result.isNot(tok::kw_export) && !IsVersionWord)
-    LastExportKeyword.startToken();
-  if (!IsVersionWord)
-    LastVersionWord.startToken();
+  // Tokens put back or injected are not tokens of the file: an `export` or a
+  // version word lexed before them still introduces the module declaration
+  // that follows them in the file (token injection: a consteval block or a
+  // decorated declaration at the end of the global module fragment, whose
+  // tokens are read back together with the token after it).
+  if (!Result.getFlag(Token::IsReinjected)) {
+    if (Result.isNot(tok::kw_export) && !IsVersionWord)
+      LastExportKeyword.startToken();
+    if (!IsVersionWord)
+      LastVersionWord.startToken();
+  }
   LastLexedKind = Result.getKind();
 
   --LexLevel;
@@ -1493,7 +1509,7 @@ std::string Preprocessor::getModuleFileOfVersion(StringRef Name, bool Native,
 
 bool Preprocessor::noteVersionWord(Token &Result) {
   if (LexLevel != 1 || Result.isNot(tok::identifier) ||
-      Result.getFlag(Token::IsReinjected) || TokenSequenceLiteralDepth ||
+      Result.getFlag(Token::IsReinjected) || !LexedLiterals.empty() ||
       !Result.getLocation().isFileID() ||
       !isVersionWord(Result.getIdentifierInfo()))
     return false;
@@ -1522,7 +1538,7 @@ bool Preprocessor::noteVersionWord(Token &Result) {
 
 bool Preprocessor::HandleModuleContextualKeyword(Token &Result) {
   if (!getLangOpts().CPlusPlusModules || !Result.isModuleContextualKeyword() ||
-      TokenSequenceLiteralDepth)
+      !LexedLiterals.empty())
     return false;
 
   if (Result.is(tok::kw_export)) {

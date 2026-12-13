@@ -1583,8 +1583,7 @@ namespace {
     /// a function whose instantiation is no longer dependent is replaced by
     /// its generator and the statements parsed from what it injects.
     bool TransformInjectedTokens(InjectedTokensStmt *S,
-                                 SmallVectorImpl<Stmt *> &Out,
-                                 ArrayRef<Stmt *> &Following);
+                                 SmallVectorImpl<Stmt *> &Out);
     /// A placeholder elsewhere: as above, as one compound statement; in a
     /// context that stays dependent, a placeholder whose names are those
     /// of this instantiation.
@@ -1608,6 +1607,22 @@ namespace {
     /// tokens of the substituted operands
     /// (SemaTokenInjection::substituteOperator).
     ///@{
+    // Spec 3.7: the operator of the template that is substituted; what is
+    // visible at its definition comes before what the instantiation finds
+    // (SemaTokenInjection::OperatorDefinitionScope).
+#define TI_OPERATOR_OF_TEMPLATE(Node)                                          \
+    ExprResult Transform##Node(Node *E) {                                      \
+      SemaTokenInjection::OperatorDefinitionScope AtDefinition(                \
+          SemaRef.TokenInjection(), E);                                        \
+      return inherited::Transform##Node(E);                                    \
+    }
+    TI_OPERATOR_OF_TEMPLATE(BinaryOperator)
+    TI_OPERATOR_OF_TEMPLATE(UnaryOperator)
+    TI_OPERATOR_OF_TEMPLATE(ArraySubscriptExpr)
+    TI_OPERATOR_OF_TEMPLATE(CallExpr)
+    TI_OPERATOR_OF_TEMPLATE(CXXOperatorCallExpr)
+    TI_OPERATOR_OF_TEMPLATE(CXXFoldExpr)
+#undef TI_OPERATOR_OF_TEMPLATE
     ExprResult RebuildBinaryOperator(SourceLocation OpLoc,
                                      BinaryOperatorKind Opc, Expr *LHS,
                                      Expr *RHS,
@@ -2255,45 +2270,57 @@ InjectionSite TemplateInstantiator::mapInjectionSite(InjectedTokensStmt *S,
 }
 
 bool TemplateInstantiator::TransformInjectedTokens(
-    InjectedTokensStmt *S, SmallVectorImpl<Stmt *> &Out,
-    ArrayRef<Stmt *> &Following) {
+    InjectedTokensStmt *S, SmallVectorImpl<Stmt *> &Out) {
   if (SemaRef.CurContext->isDependentContext())
     return false;
   SmallVector<Stmt *, 8> Parsed;
-  // The tokens are code of the template, parsed where they stand and
-  // substituted like the statements around them, each as soon as it is
-  // parsed (T3-DEPMAC).
-  auto ParseAsTemplateCode = [&] {
-    SemaRef.TokenInjection().ParseTemplateCodeAtInstantiation(
-        S, mapInjectionSite(S, /*AsTemplateCode=*/true), TemplateArgs,
-        [&](ArrayRef<Stmt *> Pattern) {
-          for (Stmt *P : Pattern) {
-            ArrayRef<Stmt *> None;
-            if (auto *Placeholder = dyn_cast<InjectedTokensStmt>(P);
-                Placeholder &&
-                TransformInjectedTokens(Placeholder, Parsed, None))
-              continue;
-            StmtResult R = TransformStmt(P);
-            if (R.isUsable())
-              Parsed.push_back(R.get());
-          }
-        });
-  };
-  if (S->getForm() == InjectedTokensForm::OperatorMark) {
-    // An operator mark (T2-OPER-TMPL, GCC "option 3"): if this
-    // instantiation selects an operator macro for an operator of the next
-    // statement, that statement and the rest of the block are parsed from
-    // their tokens, so that the expansion is spliced as outside of a
-    // template; otherwise the mark stands for nothing.
-    if (Following.empty() || !SemaRef.TokenInjection().selectsOperatorMacro(
-                                 Following.front(), TemplateArgs))
+  if (S->getForm() == InjectedTokensForm::Declaration) {
+    // The declaration, then the decorators on what it declares; a
+    // replacement parsed into Parsed stands for it, and for its names in
+    // what follows.
+    SemaTokenInjection::InstantiationScope Scope(
+        SemaRef.TokenInjection(), mapInjectionSite(S), Parsed);
+    auto *DS = cast<DeclStmt>(S->getGenerator());
+    StmtResult G = TransformStmt(DS);
+    if (!G.isUsable())
       return true;
-    Following = {};
-    ParseAsTemplateCode();
-  } else if (!S->getGenerator() &&
-             S->getForm() == InjectedTokensForm::Statements) {
-    // A deferred region.
-    ParseAsTemplateCode();
+    bool Replaced = false;
+    bool Class = false;
+    for (Decl *D : DS->decls()) {
+      // A local class ran its decorators at its instantiation.
+      if (isa<CXXRecordDecl>(D)) {
+        Class = true;
+        continue;
+      }
+      auto *Found = SemaRef.CurrentInstantiationScope->findInstantiationOf(D);
+      Decl *Inst = dyn_cast_if_present<Decl *>(*Found);
+      if (!Inst)
+        continue;
+      Decl *New = SemaRef.TokenInjection().decorators().runOnLocalDeclaration(
+          D, Inst, TemplateArgs);
+      if (New == Inst)
+        continue;
+      Replaced = true;
+      if (!New)
+        continue;
+      *Found = New;
+      // The enumerators of an unscoped enumeration are names of the block.
+      auto *OldEnum = dyn_cast<EnumDecl>(D);
+      auto *NewEnum = dyn_cast<EnumDecl>(New);
+      if (OldEnum && NewEnum && !OldEnum->isScoped())
+        for (EnumConstantDecl *EC : OldEnum->enumerators())
+          for (EnumConstantDecl *NewEC : NewEnum->enumerators())
+            if (NewEC->getDeclName() == EC->getDeclName())
+              if (auto *F =
+                      SemaRef.CurrentInstantiationScope
+                          ->getInstantiationOfIfExists(EC))
+                *F = NewEC;
+    }
+    if (!Replaced)
+      Out.push_back(G.get());
+    // What they define outside goes into this block, after it (spec 9.2).
+    if (Class)
+      SemaRef.TokenInjection().decorators().flushFinal();
   } else {
     SemaTokenInjection::InstantiationScope Scope(
         SemaRef.TokenInjection(), mapInjectionSite(S), Parsed);
@@ -2322,8 +2349,7 @@ TemplateInstantiator::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
   SourceRange Range(S->getBeginLoc(), S->getEndLoc());
   if (!SemaRef.CurContext->isDependentContext()) {
     SmallVector<Stmt *, 8> Stmts;
-    ArrayRef<Stmt *> None;
-    TransformInjectedTokens(S, Stmts, None);
+    TransformInjectedTokens(S, Stmts);
     return CompoundStmt::Create(SemaRef.Context, Stmts, FPOptionsOverride(),
                                 Range.getBegin(), Range.getEnd());
   }
@@ -2343,17 +2369,37 @@ TemplateInstantiator::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
 ExprResult
 TemplateInstantiator::TransformInjectedTokensExpr(InjectedTokensExpr *E) {
   // The call waits while an argument for a template parameter visible to it
-  // is not known: in a context that stays dependent, unless every level of
-  // template parameters it sees is substituted by non-dependent arguments
-  // (the declaration of a function template specialization, whose type is
-  // substituted in the context of the template).
+  // is not known: the arguments do not reach every level of template
+  // parameters it sees (a member template, when its class is instantiated),
+  // or the context stays dependent, unless every level is substituted by
+  // non-dependent arguments (the declaration of a function template
+  // specialization, whose type is substituted in the context of the
+  // template).
   InjectionSite Site =
       mapInjectionSite(E->getPlaceholder(), /*AsTemplateCode=*/true);
-  if (SemaRef.CurContext->isDependentContext() &&
-      (TemplateArgs.getNumRetainedOuterLevels() != 0 ||
-       TemplateArgs.getNumLevels() < Site.TemplateDepth ||
-       TemplateArgs.isAnyArgInstantiationDependent()))
-    return inherited::TransformInjectedTokensExpr(E);
+  if (TemplateArgs.getNumLevels() < Site.TemplateDepth ||
+      (SemaRef.CurContext->isDependentContext() &&
+       (TemplateArgs.getNumRetainedOuterLevels() != 0 ||
+        TemplateArgs.isAnyArgInstantiationDependent()))) {
+    // The placeholder stays, with the names of this instantiation (its
+    // tokens are not parsed, also when the context is not dependent).
+    InjectedTokensStmt *Old = E->getPlaceholder();
+    StmtResult Kept = SemaRef.TokenInjection().BuildInjectedTokensStmt(
+        mapInjectionSite(Old), /*Generator=*/nullptr, Old->getTokens(),
+        SourceRange(Old->getBeginLoc(), Old->getEndLoc()), Old->getForm());
+    auto *Placeholder = dyn_cast_or_null<InjectedTokensStmt>(Kept.get());
+    if (!Placeholder)
+      return ExprError();
+    SmallVector<Expr *, 4> Operands;
+    for (Expr *Operand : E->getOperands()) {
+      ExprResult O = TransformExpr(Operand);
+      if (O.isInvalid())
+        return ExprError();
+      Operands.push_back(O.get());
+    }
+    return InjectedTokensExpr::Create(SemaRef.Context, Placeholder, Operands,
+                                      E->getCall());
+  }
   // The call is code of the template, parsed where it stands and
   // substituted (an element of a pack included, in an expansion).
   ExprResult Pattern =

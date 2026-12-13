@@ -1,0 +1,53 @@
+// recon/spec/behavior.md 3.7, example 3: arguments that depend on a template parameter: raw tokens, a dependent expression, or plain tokens in a declaration.
+
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+
+#include <meta>
+using namespace std::meta;
+using seq = token_sequence;
+
+// Added: the implementations. typ! gives Wrap<T> (the spec says std::vector<T>, say).
+template <class T> struct Wrap { };
+consteval seq typ_impl(seq, seq a) { return ^^{ Wrap<\(a)> }; }
+consteval seq pick_int(seq, seq) { return ^^{ 'a' }; }      // a char
+consteval seq pick_long(seq, seq) { return ^^{ 2.5 }; }     // a double
+consteval seq pick_any(seq, seq) { return ^^{ short }; }
+
+consteval typ!(...) = typ_impl;                    // takes raw tokens; gives, say, std::vector<T>
+template <class T> typ!(T) f(T);                   // OK: reads as  template <class T> std::vector<T> f(T);
+template <class T> using A = typ!(T);              // OK
+
+consteval pick!(int)  = pick_int;
+consteval pick!(long) = pick_long;
+template <class T> decltype(pick!(T{})) g(T);      // OK: an expression; pick is chosen when T is known
+template <class T> pick!(T{}) h(T);                // expected-error {{pick!}} expected-error {{expected unqualified-id}}
+
+consteval pick!(...) = pick_any;
+template <class T> pick!(T{}) k(T);                // OK: pick_any, chosen here; never pick_int or pick_long
+
+static_assert(__is_same(decltype(f(1)), Wrap<int>) && __is_same(A<long>, Wrap<long>));
+static_assert(__is_same(decltype(g(1)), char) && __is_same(decltype(g(1L)), double));
+static_assert(__is_same(decltype(k(1)), short) && __is_same(decltype(k(1L)), short));
+
+// Added (prose of 3.7): by position. Every dependent argument goes to the '...' of every candidate:
+// expanded at the definition. A dependent argument at a typed parameter: a dependent expression.
+consteval seq log_impl(seq, seq) { return ^^{ 5 }; }
+consteval log!(int level, ...) = log_impl;
+template <class T> constexpr int logged(T t) { return log!(1, t); }   // expanded here
+consteval seq lvl_impl(seq, seq) { return ^^{ 6 }; }
+consteval lvl!(int level, ...) = lvl_impl;
+template <class T> constexpr int leveled(T t) { return lvl!(t, 1); }  // t meets 'int level': dependent
+static_assert(logged(1) == 5 && logged(2.5) == 5 && leveled(1) == 6);
+
+// Added (prose, 752f217 and 387f79e): the receiver is the argument in position 0 for a 'this' parameter; a
+// parameter that accepts any type ('this auto&&') counts like '...'.
+struct Sz { int n; };
+consteval seq sz_typed(seq r, seq) { return ^^{ (\(r)).n }; }
+consteval szt!(this const Sz&) = sz_typed;
+template <class T> constexpr int szt_of(T t) { return t.szt!(); }   // a dependent expression: 'this const Sz&'
+consteval seq sz_raw(seq r, seq) { return ^^{ (\(r)).n * 2 }; }
+consteval szr!(this auto&&, ...) = sz_raw;
+template <class T> constexpr int szr_of(T t) { return t.szr!(); }   // expanded here
+static_assert(szt_of(Sz{4}) == 4 && szr_of(Sz{4}) == 8);
