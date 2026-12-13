@@ -27375,11 +27375,30 @@ TEST_F(FormatTest, GcppSyntax) {
                  "  });\n"
                  "}");
 
-  // A splice is written [: r :].
-  verifyFormat("auto x = [: r :];", "auto x = [:r:];");
-  verifyFormat("auto y = s.[: m :];");
-  verifyFormat("typename [: r :] v;");
-  verifyFormat("auto z = [: r :](1, 2) + [: q :];");
+  // A splice is written [:r:].
+  verifyFormat("auto x = [:r:];", "auto x = [: r :];");
+  verifyFormat("auto y = s.[:m:];");
+  verifyFormat("typename [:r:] v;");
+  verifyFormat("auto z = [:r:](1, 2) + [:q:];");
+  verifyFormat("using T = [:^^int:];");
+
+  // An expansion statement is a for loop, with a braced body or not.
+  verifyFormat("void f() {\n"
+               "  template for (constexpr info en : "
+               "define_static_array(enumerators_of(^^E)))\n"
+               "    if (e == [:en:])\n"
+               "      return identifier_of(en);\n"
+               "}",
+               "void f() {\n"
+               "  template for (constexpr info en : "
+               "define_static_array(enumerators_of(^^E)))\n"
+               "    if (e == [:en:]) return identifier_of(en);\n"
+               "}");
+  verifyFormat("void f() {\n"
+               "  template for (auto x : xs) {\n"
+               "    g(x);\n"
+               "  }\n"
+               "}");
 
   // Macro calls keep their arguments as written, at the name.
   verifyNoChange("auto f = first!(v) + gtl::max!( a , b );");

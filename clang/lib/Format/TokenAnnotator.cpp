@@ -4863,9 +4863,10 @@ bool TokenAnnotator::spaceRequiredBetween(const AnnotatedLine &Line,
     return Style.SpaceAfterTemplateKeyword;
   if (Left.isOneOf(tok::exclaim, tok::tilde, tok::caretcaret))
     return false;
-  // gcpp: a splice is written [: r :]; its brackets sit as an operand's.
+  // gcpp: a splice is written [:r:], as P2996 writes it; its brackets sit as
+  // an operand's.
   if (Left.is(tok::l_splice) || Right.is(tok::r_splice))
-    return true;
+    return false;
   if (Right.is(tok::l_splice)) {
     return Left.isNoneOf(tok::l_paren, tok::l_square, tok::l_splice,
                          tok::period, tok::arrow, tok::coloncolon,
