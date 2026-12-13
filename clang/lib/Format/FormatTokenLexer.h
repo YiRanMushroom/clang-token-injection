@@ -93,6 +93,16 @@ private:
 
   void handleCSharpVerbatimAndInterpolatedStrings();
 
+  // gcpp (recon/spec/behavior.md): the parts written as raw tokens are kept
+  // as written, each one token whose text is the source, so that formatting
+  // neither changes their tokens nor the spacing that tells joint tokens
+  // apart: a token literal ^^{ ... }, the arguments of a macro call
+  // name!(...), name!{...}, name![...] (merged into the name), and a
+  // decorator @d, @d(...), @d{...}.
+  void handleGcppVerbatim();
+  // Extends \p Tok over the buffer up to \p End and lexes on from there.
+  void extendGcppToken(FormatToken &Tok, const char *End);
+
   // Handles TableGen multiline strings. It has the form [{ ... }].
   void handleTableGenMultilineString();
   // Handles TableGen numeric like identifiers.

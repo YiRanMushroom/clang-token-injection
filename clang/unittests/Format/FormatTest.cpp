@@ -27356,6 +27356,88 @@ TEST_F(FormatTest, FormatsVaOptWithTrailingComma) {
   verifyNoCrash("enum E { A = f([] { return 1;\n", NoShortEnums);
 }
 
+// gcpp syntax (recon/spec/behavior.md): reflection, token literals, splices,
+// macro calls and declarations, decorators, consteval and static blocks.
+TEST_F(FormatTest, GcppSyntax) {
+  // ^^x is a prefix operator; ^ is still binary.
+  verifyFormat("constexpr auto r = ^^int;", "constexpr auto r = ^^ int;");
+  verifyFormat("auto m = ^^S::f;");
+  verifyFormat("int q = a ^ b;");
+
+  // A token literal keeps its tokens and their spacing as written: => is not
+  // = >, a  +  b keeps its spaces, \( ) and \id( ) stay.
+  verifyNoChange(
+      "constexpr auto t = ^^{ a  =>  b \\( x ) \\id( \"n\" , i ) };");
+  verifyFormat("auto s = ^^{ x >> y };");
+  verifyNoChange("consteval {\n"
+                 "  inject(^^{\n"
+                 "    int  q;\n"
+                 "  });\n"
+                 "}");
+
+  // A splice is written [: r :].
+  verifyFormat("auto x = [: r :];", "auto x = [:r:];");
+  verifyFormat("auto y = s.[: m :];");
+  verifyFormat("typename [: r :] v;");
+  verifyFormat("auto z = [: r :](1, 2) + [: q :];");
+
+  // Macro calls keep their arguments as written, at the name.
+  verifyNoChange("auto f = first!(v) + gtl::max!( a , b );");
+  verifyFormat("auto g = first<int>!(v);");
+  verifyFormat("gtl::implement_wire<third::vec3>!();");
+  verifyNoChange("void f() {\n"
+                 "  log!;\n"
+                 "  ELSE! { f(); }\n"
+                 "  x = 1;\n"
+                 "}");
+
+  // Macro declarations.
+  verifyFormat("template <class T>\n"
+               "consteval seq first!(std::vector<T>) = first_impl<T>;",
+               getLLVMStyleWithColumns(60));
+  verifyFormat("consteval first<bool>!(std::vector<bool>) = first_bool;");
+
+  // Decorators: @d, @d(...), @d{...}, a qualified name; one that ends its
+  // line stays there.
+  verifyFormat("@wire struct shape {\n"
+               "  double w, h;\n"
+               "};");
+  verifyNoChange("@d{ k  =>  v } int z;");
+  verifyNoChange("@std::meta::macro\n"
+                 "consteval seq where(seq, seq);");
+  verifyFormat("@std::meta::macro consteval seq where(seq, seq);");
+  verifyFormat("@native_consteval_implementation(geo::area) // known as "
+               "geo::area\n"
+               "double area_impl(geo::shape s);");
+  // Objective-C's @ keywords are not decorators.
+  verifyFormat("@interface Foo\n"
+               "@end");
+
+  // consteval and static blocks.
+  verifyFormat("struct S {\n"
+               "  (consteval { define(^^S); });\n"
+               "  static { init(); }\n"
+               "};");
+
+  // native import and native (target) module declarations are not wrapped.
+  verifyFormat("native target module db:types; // an implementation partition "
+               "in both versions");
+  verifyFormat("export native module sql;");
+}
+
+// A line comment broken after an attribute does not move what follows.
+TEST_F(FormatTest, BrokenCommentAfterAttribute) {
+  verifyFormat("[[deprecated(\"abcdefghijklmnopqrstuvwx\")]] // the same as\n"
+               "                                           // "
+               "@native_consteval_implementation:\n"
+               "double perimeter(int s) {\n"
+               "  return 2 * s;\n"
+               "}",
+               "[[deprecated(\"abcdefghijklmnopqrstuvwx\")]] // the same as "
+               "@native_consteval_implementation:\n"
+               "double perimeter(int s) { return 2 * s; }");
+}
+
 } // namespace
 } // namespace test
 } // namespace format

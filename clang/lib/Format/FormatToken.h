@@ -32,6 +32,9 @@ namespace format {
   TYPE(AttributeLParen)                                                        \
   TYPE(AttributeLSquare)                                                       \
   TYPE(AttributeMacro)                                                         \
+  /* gcpp: raw-token parts kept as written (FormatTokenLexer.cpp). */          \
+  TYPE(GcppMacroArgs)                                                          \
+  TYPE(GcppTokenLiteral)                                                       \
   TYPE(AttributeRParen)                                                        \
   TYPE(AttributeRSquare)                                                       \
   TYPE(BinaryOperator)                                                         \

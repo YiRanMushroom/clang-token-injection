@@ -3208,7 +3208,12 @@ ContinuationIndenter::breakProtrudingToken(const FormatToken &Current,
     if (Current.is(TT_BlockComment))
       State.NoContinuation = true;
 
-    State.Stack.back().LastSpace = StartColumn;
+    // A line comment ends its line: what follows it does not line up with
+    // the comment's broken lines (else [[a]] // long comment before a
+    // declaration moved the declaration under the comment, and formatting
+    // again moved it back).
+    if (Current.isNot(TT_LineComment))
+      State.Stack.back().LastSpace = StartColumn;
   }
 
   Token->updateNextToken(State);
