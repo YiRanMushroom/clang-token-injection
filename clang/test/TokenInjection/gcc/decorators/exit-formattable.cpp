@@ -5,6 +5,7 @@
 // X2 decorators round 2 exit — void decorators: @formattable and @hashable return void, replace nothing, run on the complete real class and inject std::formatter / std::hash specializations into the global namespace (qualified names)
 
 #include <meta>
+#include <gtl/tokens>
 #include <format>
 #include <string>
 #include <unordered_set>
@@ -12,7 +13,7 @@
 
 consteval void formattable_fin(std::meta::info cls) {
   std::string fmt = std::string(identifier_of(cls)) + "{{";
-  auto args = std::meta::list_builder(^^{ , });
+  auto args = gtl::list_builder(^^{ , });
   bool first = true;
   for (auto m : nonstatic_data_members_of(cls, std::meta::access_context::unchecked())) {
     fmt += (first ? "" : ", ") + std::string(identifier_of(m)) + "={}";

@@ -1107,7 +1107,9 @@ void TokenInjectionParser::InjectedParseScope::enterTokens(
   unsigned N = Mat.size();
   auto Buf = std::make_unique<Token[]>(N + 2 + CutOff);
   std::copy(Mat.begin(), Mat.end(), Buf.get());
-  SourceLocation EndLoc = N ? Mat.back().getEndLoc() : Loc;
+  // At the end of the last token given (the one logged, which
+  // collectLayerTokens() knows), not of its materialization.
+  SourceLocation EndLoc = Toks.empty() ? Loc : Toks.back().getEndLoc();
   if (CutOff) {
     Buf[N] = Token::create(tok::code_completion, EndLoc);
     TIP.CutOffParse = this;
@@ -2307,6 +2309,57 @@ void TokenInjectionParser::EndWellFormedTrials() {
   Diags.setErrorState(T->Errors);
   for (const StoredDiagnostic &D : T->Diagnostics.Hard)
     Diags.Report(D);
+}
+
+bool TokenInjectionParser::parseArgumentsInPlace(
+    ArrayRef<Token> Toks, SourceLocation Loc, unsigned Limit,
+    SmallVectorImpl<Expr *> &Out, size_t &RestBegin) {
+  RestBegin = Toks.size();
+  InjectedParseScope IPS(*this, P.TemplateParameterDepth, Loc,
+                         /*InPlace=*/true);
+  IPS.enterTokens(Toks);
+  // As Parser::ParseExpressionList, stopping after Limit arguments.
+  while (!IPS.atEnd()) {
+    ExprResult E = P.Tok.is(tok::l_brace) ? P.ParseBraceInitializer()
+                                          : P.ParseAssignmentExpression();
+    if (P.Tok.is(tok::ellipsis))
+      E = P.Actions.ActOnPackExpansion(E.get(), P.ConsumeToken());
+    if (E.isInvalid()) {
+      IPS.setFailed();
+      break;
+    }
+    Out.push_back(E.get());
+    if (IPS.atEnd() || P.Tok.isNot(tok::comma))
+      break;
+    if (Out.size() == Limit) {
+      // The comma before the arguments that are not looked at.
+      SourceLocation Comma = P.Tok.getLocation();
+      const Token *It = llvm::find_if(Toks, [&](const Token &T) {
+        return T.is(tok::comma) && T.getLocation() == Comma;
+      });
+      if (It == Toks.end()) {
+        IPS.setFailed();
+        break;
+      }
+      RestBegin = It - Toks.begin();
+      while (!IPS.atEnd())
+        P.ConsumeAnyToken();
+      break;
+    }
+    P.ConsumeToken(); // ','
+  }
+  return IPS.finishUnit(diag::err_ti_unexpected_injected_token);
+}
+
+void TokenInjectionParser::scanInPlace(ArrayRef<Token> Toks,
+                                       SourceLocation Loc,
+                                       llvm::function_ref<void()> Step) {
+  InjectedParseScope IPS(*this, P.TemplateParameterDepth, Loc,
+                         /*InPlace=*/true);
+  IPS.enterTokens(Toks);
+  while (!IPS.atEnd())
+    Step();
+  IPS.finishUnit(diag::err_ti_unexpected_injected_token);
 }
 
 bool TokenInjectionParser::parseInPlace(

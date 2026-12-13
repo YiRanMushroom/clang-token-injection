@@ -6,6 +6,7 @@
 // M1 keeps as an internal builtin: m1/report-tokens.C).
 
 #include <meta>
+#include <gtl/tokens>
 #include <string_view>
 
 // std::constexpr_print_str (P2758R5) is not in the GCC baseline; this branch
@@ -43,7 +44,7 @@ consteval {
 
 // The §2.11 shape: print a piece while building a larger sequence.
 consteval std::meta::token_sequence build(std::string_view prefix) {
-  auto inits = std::meta::list_builder(^^{ , });
+  auto inits = gtl::list_builder(^^{ , });
   for (int k = 0; k < 2; ++k) {
     auto pN = std::meta::id(prefix, k);
     auto next_fn = ^^{ static_cast<decltype(\(pN))&&>(\(pN)) };

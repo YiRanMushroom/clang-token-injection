@@ -4,12 +4,13 @@
 // project extension X1 — exit example, without injection: take a function's body and default arguments and wrap the body in logging as the text of another function
 
 #include <meta>
+#include <gtl/tokens>
 #include <string_view>
 
 int compute(int x, int y = 10) { int r = x * y; return r + 1; }
 
 consteval std::meta::token_sequence logged(std::meta::info fn, std::string_view name) {
-  std::meta::list_builder params(^^{ , });
+  gtl::list_builder params(^^{ , });
   for (auto p : parameters_of(fn)) {
     auto one = ^^{ \(type_of(p)) \(std::meta::id(identifier_of(p))) };
     if (has_default_argument(p))

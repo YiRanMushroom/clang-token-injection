@@ -15,6 +15,7 @@
 // the definition with the tokens as written.
 
 #include <meta>
+#include <gtl/tokens>
 #include <string_view>
 
 using seq = std::meta::token_sequence;
@@ -34,7 +35,7 @@ template <class... Ts> int mixed(Ts... ts) { return cnt!(1, ts..., 2); }
 // 0 + (E1) * (E1) + (E2) * (E2) ...
 consteval seq sumsq_impl(seq, seq args) {
   seq r = ^^{ 0 };
-  for (seq a : split_commas(args))
+  for (seq a : gtl::split_commas(args))
     r = ^^{ \(r) + (\(a)) * (\(a)) };
   return r;
 }

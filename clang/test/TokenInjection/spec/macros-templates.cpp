@@ -129,8 +129,8 @@ consteval pick!(long) = pick_long;
 template <class T> decltype(pick!(T{})) gpick(T);
 template <class T> pick!(T{}) hpick(T);    // expected-error {{no macro 'pick!' accepts the arguments}} expected-error {{expected unqualified-id}}
 consteval seq pick_any(seq, seq) { return ^^{ char }; }
-consteval pick!(...) = pick_any;
-template <class T> pick!(T{}) kpick(T);
+consteval raw!(...) = pick_any;
+template <class T> raw!(T{}) kpick(T);
 static_assert(__is_same(decltype(kpick(1)), char));
 template <class T> pick!(1L) kpick2(T);
 static_assert(__is_same(decltype(kpick2(1)), long));

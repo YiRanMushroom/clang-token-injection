@@ -8,6 +8,7 @@
 // are only input for the decorator.
 
 #include <meta>
+#include <gtl/tokens>
 #include <type_traits>
 
 consteval std::meta::decorator_result interface(std::meta::info proto) {
@@ -19,7 +20,7 @@ consteval std::meta::decorator_result interface(std::meta::info proto) {
   for (auto mem : members_of(proto, ctx)) {
     if (not is_function(mem) or is_special_member_function(mem) or not has_identifier(mem))
       continue;
-    auto params = std::meta::list_builder(^^{ , });
+    auto params = gtl::list_builder(^^{ , });
     int k = 0;
     for (auto p : parameters_of(mem))
       params += ^^{ \(type_of(p)) \(std::meta::id("p", k++)) };

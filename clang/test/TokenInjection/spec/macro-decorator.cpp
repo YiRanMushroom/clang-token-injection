@@ -54,12 +54,12 @@ std::string str;
 auto n1 = str.len!();
 auto n3 = -str.len!();
 
-// 3.4: a std::meta::macro function is the declaration name!(...).
+// 3.4: a std::meta::macro function is the declaration name!(...), so a
+// declaration with a written type cannot be found with it (no mixing).
 @std::meta::macro consteval seq dual(seq, seq) { return ^^{ 10 }; }
 consteval seq dual_impl(seq, seq)              { return ^^{ 20 }; }
 consteval dual!(int) = dual_impl;
-static_assert(dual!(1) == 20);
-static_assert(dual!(int) == 10);
+int dual1 = dual!(1); // expected-error {{argument 1 of the call of macro dual! is '...' in a declaration found for the call and has a written type in another}}
 
 // 3.5: qualified, and using.
 namespace lib {

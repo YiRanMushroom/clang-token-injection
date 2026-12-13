@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <meta>
+#include <gtl/tokens>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -29,7 +30,7 @@ consteval auto λ(std::meta::token_sequence, std::meta::token_sequence body) -> 
         }
     }
 
-    auto params = std::meta::list_builder(^^{ , });
+    auto params = gtl::list_builder(^^{ , });
     for (int i = 1; i <= arity.value_or(0); ++i) {
         params += ^^{ auto&& \(std::meta::id("_", i)) };
     }

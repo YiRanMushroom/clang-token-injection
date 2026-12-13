@@ -9,6 +9,7 @@
 // the injecting call is this project's addition (milestone M3 注入位置诊断链).
 
 #include <meta>
+#include <gtl/tokens>
 
 // Case 1: a syntax error inside one literal ("VTable auto" in the paper).
 struct VTable { int (*f0)(int); };
@@ -28,8 +29,8 @@ struct A {
 // Case 2: syntactically fine, but an identifier made by id() is wrong
 // ("q" instead of "p"): the error points at the id(...) call that made it.
 consteval auto inject_forwarder() -> void {
-  auto params = std::meta::list_builder(^^{ , });
-  auto args = std::meta::list_builder(^^{ , });
+  auto params = gtl::list_builder(^^{ , });
+  auto args = gtl::list_builder(^^{ , });
   for (int k = 0; k < 1; ) {
     params += ^^{ int \(std::meta::id("p", k)) };
     auto pN = std::meta::id("q", k++);  // "expanded from here" (LOC below)
@@ -44,8 +45,8 @@ struct B {
   consteval { inject_forwarder(); }
 };
 // The identifier made by id() is located at the id(...) call.
-// LOC: inject-diag-location.cpp:38:3: error: use of undeclared identifier 'q0'
-// LOC: inject-diag-location.cpp:35:15: note: expanded from here
+// LOC: inject-diag-location.cpp:39:3: error: use of undeclared identifier 'q0'
+// LOC: inject-diag-location.cpp:36:15: note: expanded from here
 
 // The same sequence printed first, as §2.11 does to find the cause.
 // TODO(api): std::constexpr_print_str is P2758; display_string_of spacing is by

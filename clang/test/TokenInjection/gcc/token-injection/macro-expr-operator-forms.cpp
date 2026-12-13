@@ -16,6 +16,7 @@
 // written as a call.
 
 #include <meta>
+#include <gtl/tokens>
 
 using seq = std::meta::token_sequence;
 
@@ -23,7 +24,7 @@ consteval auto count_impl(seq receiver, seq args) -> seq {
   return ^^{ \(std::meta::reflect_constant(receiver.size() * 10 + args.size())) };
 }
 consteval auto pieces_impl(seq, seq args) -> seq {
-  return ^^{ \(std::meta::reflect_constant(std::meta::split_commas(args).size())) };
+  return ^^{ \(std::meta::reflect_constant(gtl::split_commas(args).size())) };
 }
 consteval auto first_impl(seq receiver, seq) -> seq {
   return ^^{ (\(receiver)).v };
@@ -63,7 +64,7 @@ static_assert((a % 1 + 2 * 3) == 17);            // precedence as written: (a % 
 
 // Operands are other macro calls or expansions.
 consteval auto two(seq, seq) -> seq { return ^^{ 2 }; } consteval two!(...) = two;
-static_assert((a % two!()) == 14);              // a | two ! ( )
+static_assert((a % two!()) == 11);              // a | 2: the operand was analyzed, its call replaced by its expansion (0.1)
 
 // In a default member initializer and a default argument.
 struct Holder {

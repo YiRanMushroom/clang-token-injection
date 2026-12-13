@@ -8,6 +8,7 @@
 // interpolated as `\(params)` throughout §2.1.
 
 #include <meta>
+#include <gtl/tokens>
 #include <type_traits>
 #include <vector>
 
@@ -15,7 +16,7 @@ using std::meta::token_sequence;
 
 // list_builder: `consteval operator token_sequence() const`.
 consteval token_sequence with_builder() {
-  auto params = std::meta::list_builder(^^{ , });
+  auto params = gtl::list_builder(^^{ , });
   params += ^^{ void const* obj };
   params += ^^{ int p0 };
   return ^^{ +[](\(params)) { } };
@@ -24,14 +25,14 @@ static_assert(with_builder() == ^^{ +[](void const* obj, int p0) { } });
 static_assert(with_builder().size() == 14);       // the tokens, not one artificial token
 
 consteval token_sequence with_empty_builder() {
-  auto none = std::meta::list_builder();
+  auto none = gtl::list_builder();
   return ^^{ f(\(none)) };
 }
 static_assert(with_empty_builder() == ^^{ f() });
 
 // §2.2 writes `\(fmt_body);` for a builder holding statements.
 consteval token_sequence statements() {
-  auto fmt_body = std::meta::list_builder();
+  auto fmt_body = gtl::list_builder();
   fmt_body += ^^{ a(); };
   fmt_body += ^^{ return out; };
   return ^^{ { \(fmt_body) } };

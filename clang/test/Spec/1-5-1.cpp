@@ -5,13 +5,14 @@
 // RUN:   -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 
 #include <meta>
+#include <gtl/tokens>
 using namespace std::meta;
 using seq = token_sequence;
 
-static_assert(split_commas(^^{ a, f(b, c), {d, e} }).size() == 3);           // OK: ( ) [ ] { } protect commas
-static_assert(split_commas(^^{ A<b, c> }).size() == 2);                       // OK: < > are not brackets
-static_assert(split_commas(^^{ A<b, c> }, {.angle_brackets = true}).size() == 1);
-static_assert(split_commas(^^{ }).size() == 0 && split_commas(^^{ a,,b }).size() == 3);
+static_assert(gtl::split_commas(^^{ a, f(b, c), {d, e} }).size() == 3);           // OK: ( ) [ ] { } protect commas
+static_assert(gtl::split_commas(^^{ A<b, c> }).size() == 2);                       // OK: < > are not brackets
+static_assert(gtl::split_commas(^^{ A<b, c> }, {.angle_brackets = true}).size() == 1);
+static_assert(gtl::split_commas(^^{ }).size() == 0 && gtl::split_commas(^^{ a,,b }).size() == 3);
 static_assert(source_text_of(^^{ a  +  b }) == "a  +  b");    // OK: as written, for one stretch of source
 constexpr auto bad = source_text_of(^^{ a } + ^^{ b });       // expected-error {{must be initialized by a constant expression}}
 static_assert(display_string_of(^^{ a + b }).size() > 0);     // OK: for people; spacing not specified

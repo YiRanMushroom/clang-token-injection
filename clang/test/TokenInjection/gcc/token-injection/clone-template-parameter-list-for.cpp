@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <meta>
+#include <gtl/tokens>
 #include <type_traits>
 
 template <class A, std::size_t N, class... Rest>
@@ -44,7 +45,7 @@ consteval void inject_arity(std::meta::info tmpl) {
   auto args = template_argument_list_for(d);
   queue_injection(^^::, ^^{
     template <\(head)>
-    constexpr int arity<\(tmpl)<\(args)>> = \(std::meta::reflect_constant(split_commas(args).size()));
+    constexpr int arity<\(tmpl)<\(args)>> = \(std::meta::reflect_constant(gtl::split_commas(args).size()));
   });
 }
 consteval { inject_arity(^^Shape); }

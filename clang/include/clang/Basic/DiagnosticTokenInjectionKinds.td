@@ -424,6 +424,12 @@ def err_ti_macro_expr_no_match : Error<
 def err_ti_macro_expr_ambiguous : Error<
   "call of macro %0 is ambiguous">;
 def err_ti_macro_undeclared : Error<"there is no macro %0">;
+def err_ti_macro_mixed_position : Error<
+  "argument %0 of the call of macro %1 is '...' in a declaration found for "
+  "the call %select{and has a written type in another|but was analyzed to "
+  "look up the macro}2">;
+def note_ti_macro_position_dots : Note<"'...' at argument %0">;
+def note_ti_macro_position_typed : Note<"a written type at argument %0">;
 def err_ti_macro_redeclared : Error<
   "macro %0 is already declared with the same parameters">;
 def err_ti_macro_expr_bad_arguments : Error<

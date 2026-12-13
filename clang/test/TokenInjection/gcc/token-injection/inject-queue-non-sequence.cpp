@@ -6,6 +6,7 @@
 // conversion from it, so these fail in overload resolution.
 
 #include <meta>
+#include <gtl/tokens>
 
 // clang: a block whose body is invalid is an error too. queue_injection is
 // found by argument-dependent lookup only: with a string it is undeclared.
@@ -25,7 +26,7 @@ struct S {
 // `queue_injection(forwarders)`).
 struct T {
   consteval {
-    auto lb = std::meta::list_builder();
+    auto lb = gtl::list_builder();
     lb += ^^{ int a; };
     lb += ^^{ int b; };
     queue_injection(lb);

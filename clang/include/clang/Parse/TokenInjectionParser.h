@@ -1153,6 +1153,59 @@ private:
   /// The annot_ti_parsed_operand token that the parsed expression beginning
   /// at a location stands for, by that location (beginsAt()).
   llvm::DenseMap<SourceLocation::UIntTy, SourceLocation> ParsedOperandStarts;
+  /// The one result of each macro call (spec 0.1: a call runs once, where
+  /// the parser first reads it; every later read and every copy uses that
+  /// result). A call is identified by where it is written: the locations of
+  /// its name and its end (the tokens of a call inserted into an expansion
+  /// keep their locations), its argument and receiver tokens, and, in a
+  /// template, the instantiation. The result is the tokens it returned (none
+  /// after a diagnostic), what it queued at the call and what it skipped
+  /// (2.9).
+  struct MacroCallResult {
+    const Decl *Instantiation;
+    SmallVector<Token, 8> Args;
+    SmallVector<Token, 4> Receiver;
+    unsigned Skip;
+    SmallVector<std::pair<const TokenSequence *, SourceRange>, 1> Queued;
+    const TokenSequence *Tokens;
+    bool IsExpression;
+  };
+  llvm::DenseMap<std::pair<SourceLocation::UIntTy, SourceLocation::UIntTy>,
+                 SmallVector<MacroCallResult, 1>>
+      MacroCallResults;
+  /// How many reads of arguments for their types are going on (3.4), and
+  /// whether diagnostics were suppressed before the outermost: a call in
+  /// such a read runs there for good, with its diagnostics.
+  unsigned TypeReads = 0;
+  bool SuppressedBeforeTypeReads = false;
+
+  /// Spec 0.1: replaces the macro calls in \p Toks, an argument at a position
+  /// with a written type, a receiver or an operand of an operator macro, that
+  /// were analyzed where they are written, by their results (the analysis ran
+  /// them; each runs once), and the calls in those results the same way, until
+  /// no call is left. The calls are found by their form, not by parsing the
+  /// tokens; each is at an expression site. \p Loc: where the tokens are.
+  void expandCallsIn(SmallVectorImpl<Token> &Toks, SourceLocation Loc);
+  /// Appends the parser's current token to the tokens of a call's arguments:
+  /// a token of the parse cache gives the tokens it stands for, and a
+  /// materialized entity token (\p EntityLoc: the last one given) the
+  /// entity token.
+  void appendArgumentToken(SmallVectorImpl<Token> &Out,
+                           SourceLocation &EntityLoc);
+  /// Parses the arguments \p Toks of a call where it is, as an
+  /// expression-list, up to \p Limit arguments, into \p Out; \p RestBegin: the
+  /// index of the comma after the last of them if more follow (they are not
+  /// parsed), else Toks.size(). False if they are not such a list.
+  bool parseArgumentsInPlace(ArrayRef<Token> Toks, SourceLocation Loc,
+                             unsigned Limit, SmallVectorImpl<Expr *> &Out,
+                             size_t &RestBegin);
+  /// \p Toks parsed as an expression only for its type (diagnostics
+  /// suppressed); an error if they are none.
+  ExprResult parseForType(ArrayRef<Token> Toks, SourceLocation Loc);
+  /// Makes \p Toks the parser's input where it is (as parseInPlace() does)
+  /// and calls \p Step until the parser has read them all.
+  void scanInPlace(ArrayRef<Token> Toks, SourceLocation Loc,
+                   llvm::function_ref<void()> Step);
   /// The statement macro call of the innermost expression statement being
   /// classified by onExpressionStatement(), if any.
   StatementCall *InnermostStatementCall = nullptr;

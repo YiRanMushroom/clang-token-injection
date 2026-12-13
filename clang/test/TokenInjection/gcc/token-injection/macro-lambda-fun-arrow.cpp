@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <meta>
+#include <gtl/tokens>
 #include <vector>
 
 struct Fun {
@@ -20,7 +21,7 @@ struct Fun {
 };
 
 consteval auto parse_fun(std::meta::token_sequence tokens) -> Fun {
-    auto args = std::meta::list_builder(^^{ , });
+    auto args = gtl::list_builder(^^{ , });
     for (std::size_t i = 0; i < tokens.size(); ++i) {
         auto const tok = tokens[i];
         if (token_kind_of(tok) == std::meta::token_kind::identifier) {
