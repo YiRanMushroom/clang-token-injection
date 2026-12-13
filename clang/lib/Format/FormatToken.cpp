@@ -14,6 +14,7 @@
 
 #include "FormatToken.h"
 #include "ContinuationIndenter.h"
+#include "clang/Basic/CharInfo.h"
 #include "llvm/ADT/SmallVector.h"
 #include <climits>
 
@@ -88,6 +89,54 @@ bool FormatToken::mustBreakAfterAttributes(const FormatStyle &Style) const {
   default: // ABS_Leave and ABS_LeaveAll
     return NewlinesBefore > 0;
   }
+}
+
+const char *skipGcppGroup(const char *P, const char *End,
+                          SmallVectorImpl<const char *> *CodeLines) {
+  SmallVector<char, 8> Closers;
+  for (; P < End; ++P) {
+    char C = *P;
+    if (C == '(' || C == '[' || C == '{') {
+      Closers.push_back(C == '(' ? ')' : C == '[' ? ']' : '}');
+    } else if (C == ')' || C == ']' || C == '}') {
+      if (Closers.empty() || Closers.back() != C)
+        return nullptr;
+      Closers.pop_back();
+      if (Closers.empty())
+        return P + 1;
+    } else if (C == '\n') {
+      if (CodeLines)
+        CodeLines->push_back(P + 1);
+    } else if (C == '/' && P + 1 < End && P[1] == '/') {
+      while (P + 1 < End && P[1] != '\n')
+        ++P;
+    } else if (C == '/' && P + 1 < End && P[1] == '*') {
+      for (P += 2; P + 1 < End && !(P[0] == '*' && P[1] == '/'); ++P)
+        ;
+      ++P;
+    } else if (C == 'R' && P + 1 < End && P[1] == '"' &&
+               !isAsciiIdentifierContinue(P[-1])) {
+      // A raw string literal R"delim( ... )delim".
+      const char *Open = P + 2;
+      const char *Paren = Open;
+      while (Paren < End && *Paren != '(')
+        ++Paren;
+      std::string Close = ")" + std::string(Open, Paren) + "\"";
+      StringRef Rest(Paren, End - Paren);
+      size_t At = Rest.find(Close);
+      if (At == StringRef::npos)
+        return nullptr;
+      P = Paren + At + Close.size() - 1;
+    } else if (C == '"' || (C == '\'' &&
+                            !(isAsciiIdentifierContinue(P[-1]) && P + 1 < End &&
+                              isAsciiIdentifierContinue(P[1])))) {
+      // A string or character literal (not a digit separator).
+      for (++P; P < End && *P != C && *P != '\n'; ++P)
+        if (*P == '\\')
+          ++P;
+    }
+  }
+  return nullptr;
 }
 
 bool FormatToken::opensBlockOrBlockTypeList(const FormatStyle &Style) const {

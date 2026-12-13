@@ -2621,6 +2621,78 @@ unsigned ContinuationIndenter::addMultilineToken(const FormatToken &Current,
   return 0;
 }
 
+unsigned ContinuationIndenter::addGcppTokenLiteral(const FormatToken &Current,
+                                                   LineState &State,
+                                                   bool DryRun) {
+  StringRef Text = Current.TokenText;
+  SmallVector<const char *, 8> Starts;
+  skipGcppGroup(Text.data() + Text.find('{'), Text.end(), &Starts);
+  if (Starts.empty() || State.Line->InPPDirective || Current.Finalized)
+    return addMultilineToken(Current, State);
+
+  struct LineInfo {
+    size_t Begin;        // offset of the line's first character
+    size_t ContentBegin; // offset of its first non-blank character
+    StringRef Content;   // without the indentation and a trailing \r
+    unsigned Indent;
+  };
+  SmallVector<LineInfo, 8> Lines;
+  for (const char *S : Starts) {
+    size_t Begin = S - Text.data();
+    size_t End = Text.find('\n', Begin);
+    StringRef Raw = Text.slice(Begin, End);
+    Raw.consume_back("\r");
+    size_t Blank = std::min(Raw.find_first_not_of(" \t"), Raw.size());
+    Lines.push_back({Begin, Begin + Blank, Raw.substr(Blank),
+                     encoding::columnWidthWithTabs(Raw.substr(0, Blank), 0,
+                                                   Style.TabWidth, Encoding)});
+  }
+  // The closing } on a line of its own lines up with the opening line.
+  const bool Closing =
+      Lines.back().Content.starts_with("}") &&
+      Lines.back().Begin + Lines.back().Content.size() +
+              (Lines.back().ContentBegin - Lines.back().Begin) ==
+          Text.size();
+  unsigned Base = UINT_MAX;
+  for (size_t I = 0, E = Lines.size() - (Closing ? 1 : 0); I < E; ++I)
+    if (!Lines[I].Content.empty())
+      Base = std::min(Base, Lines[I].Indent);
+
+  const unsigned StartColumn = State.Column - Current.ColumnWidth;
+  const unsigned OpenIndent =
+      std::min(StartColumn, State.Stack.back().NestedBlockIndent);
+  unsigned LastColumn = 0;
+  for (size_t I = 0; I < Lines.size(); ++I) {
+    const LineInfo &L = Lines[I];
+    unsigned NewIndent = 0;
+    if (!L.Content.empty()) {
+      NewIndent = Closing && I + 1 == Lines.size()
+                      ? OpenIndent
+                      : OpenIndent + Style.IndentWidth + (L.Indent - Base);
+    }
+    if (!DryRun) {
+      size_t Offset = L.Begin - 1; // the \n
+      if (Offset > 0 && Text[Offset - 1] == '\r')
+        --Offset;
+      Whitespaces.replaceWhitespaceInToken(
+          Current, Offset, L.ContentBegin - Offset, /*PreviousPostfix=*/"",
+          /*CurrentPrefix=*/"", /*InPPDirective=*/false, /*Newlines=*/1,
+          NewIndent);
+    }
+    LastColumn =
+        NewIndent + encoding::columnWidthWithTabs(L.Content, NewIndent,
+                                                  Style.TabWidth, Encoding);
+  }
+
+  for (ParenState &Paren : State.Stack)
+    Paren.BreakBeforeParameter = true;
+  const unsigned ColumnsUsed = State.Column;
+  State.Column = LastColumn;
+  if (ColumnsUsed > getColumnLimit(State))
+    return Style.PenaltyExcessCharacter * (ColumnsUsed - getColumnLimit(State));
+  return 0;
+}
+
 unsigned ContinuationIndenter::handleEndOfLine(const FormatToken &Current,
                                                LineState &State, bool DryRun,
                                                bool AllowBreak, bool Newline) {
@@ -2632,6 +2704,8 @@ unsigned ContinuationIndenter::handleEndOfLine(const FormatToken &Current,
       (!Current.MacroCtx || Current.MacroCtx->Role != MR_ExpandedArg)) {
     Penalty = reformatRawStringLiteral(Current, State, *RawStringStyle, DryRun,
                                        Newline);
+  } else if (Current.IsMultiline && Current.is(TT_GcppTokenLiteral)) {
+    Penalty = addGcppTokenLiteral(Current, State, DryRun);
   } else if (Current.IsMultiline && Current.isNot(TT_BlockComment)) {
     // Don't break multi-line tokens other than block comments and raw string
     // literals. Instead, just update the state.
@@ -3208,7 +3282,12 @@ ContinuationIndenter::breakProtrudingToken(const FormatToken &Current,
     if (Current.is(TT_BlockComment))
       State.NoContinuation = true;
 
-    State.Stack.back().LastSpace = StartColumn;
+    // A line comment ends its line: what follows it does not line up with
+    // the comment's broken lines (else [[a]] // long comment before a
+    // declaration moved the declaration under the comment, and formatting
+    // again moved it back).
+    if (Current.isNot(TT_LineComment))
+      State.Stack.back().LastSpace = StartColumn;
   }
 
   Token->updateNextToken(State);

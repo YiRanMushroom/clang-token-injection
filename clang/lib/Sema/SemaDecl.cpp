@@ -15501,6 +15501,8 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
           }
         }
         EvalProxy SProxy(*this);
+        if (!var->isConstexpr() && !var->hasAttr<ConstInitAttr>())
+          SProxy.setTried();
         if (var->checkForConstantInitialization(Notes, SProxy))
           SProxy.commitEffects();
         Notes.clear();
@@ -15510,8 +15512,12 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
         Notes.back().second << CacheCulprit->getSourceRange();
       }
     } else {
-      // Evaluate the initializer to see if it's a constant initializer.
+      // Evaluate the initializer to see if it's a constant initializer. For a
+      // variable that is not constexpr or constinit the compiler only tries
+      // (no native call runs, 4.3).
       EvalProxy SProxy(*this);
+      if (!var->isConstexpr() && !var->hasAttr<ConstInitAttr>())
+        SProxy.setTried();
       HasConstInit = var->checkForConstantInitialization(Notes, SProxy);
       if (HasConstInit)
         SProxy.commitEffects();

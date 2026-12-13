@@ -1332,6 +1332,7 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
     return std::nullopt;
   }
   const auto &TB = AST.getTokens();
+  *CurLoc = decoratorNameLoc(*CurLoc, TB);
   auto TokensTouchingCursor = syntax::spelledTokensTouching(*CurLoc, TB);
   // Early exit if there were no tokens around the cursor.
   if (TokensTouchingCursor.empty())
@@ -1423,6 +1424,14 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
       if (const auto *DeclToUse = pickDeclToUse(Decls)) {
         HoverCountMetric.record(1, "decl");
         HI = getHoverContents(DeclToUse, PP, Index, TB);
+        // A macro declaration (token injection), as on a call of it.
+        if (const auto *FD = dyn_cast<FunctionDecl>(DeclToUse);
+            FD && FD->hasAttr<TIMacroAttr>()) {
+          HI->ReturnType.reset();
+          HI->Type.reset();
+          HI->Definition = tokenInjectionMacroDefinition(AST, FD);
+          DefinitionAsWritten = true;
+        }
         // Layout info only shown when hovering on the field/class itself.
         if (DeclToUse == N->ASTNode.get<Decl>())
           addLayoutInfo(*DeclToUse, *HI);

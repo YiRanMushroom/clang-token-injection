@@ -1798,6 +1798,25 @@ void fun() {
   }
 }
 
+// TOOL-CLANGD: hover on P2996 ^^x shows the reflected entity. (Not with
+// Annotations: '^' marks a point there.)
+TEST(Hover, Reflection) {
+  llvm::StringRef Code = R"cpp(
+    int target = 1;
+    constexpr auto r = ^^target;
+  )cpp";
+  TestTU TU = TestTU::withCode(Code);
+  TU.ExtraArgs = {"-std=c++26", "-freflection"};
+  auto AST = TU.build();
+  for (llvm::StringRef S : {"^^", "target;"}) {
+    auto H = getHover(AST, offsetToPosition(Code, Code.find(S)),
+                      format::getLLVMStyle(), nullptr);
+    ASSERT_TRUE(H) << S;
+    EXPECT_EQ(H->Name, "target") << S;
+    EXPECT_EQ(H->Kind, index::SymbolKind::Variable) << S;
+  }
+}
+
 TEST(Hover, NoHover) {
   llvm::StringRef Tests[] = {
       "^int main() {}",

@@ -2255,7 +2255,13 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
     return true;
   }
   case DefineOutside:
-    Later.push_back(Op);
+    // After on_finalize (spec 9.2): for a class declaration that is not its
+    // definition, after the definition; with none, at the end of the
+    // translation unit (defineOutsideAtEnd).
+    if (DeclarationOnly)
+      AwaitingDefinition[definitionKey(Entity)].push_back(Op);
+    else
+      Later.push_back(Op);
     return true;
   case OnInstantiation:
     return attachOnInstantiation(Entity, Op.Metafn, Op.Site,
@@ -2367,6 +2373,29 @@ void SemaDecorator::attachOnDefinition(Decl *D, const Operation &Op,
     return;
   }
   AwaitingDefinition[definitionKey(D)].push_back(Fin);
+}
+
+void SemaDecorator::defineOutsideAtEnd() {
+  SmallVector<std::pair<Decl *, SmallVector<Operation, 1>>, 2> Ends;
+  for (auto &[Key, Ops] : AwaitingDefinition) {
+    SmallVector<Operation, 1> Outside;
+    for (const Operation &Op : Ops)
+      if (Op.Kind == DefineOutside)
+        Outside.push_back(Op);
+    if (!Outside.empty())
+      Ends.push_back({const_cast<Decl *>(Key), std::move(Outside)});
+  }
+  // In the order of the declarations.
+  const SourceManager &SM = S.getSourceManager();
+  llvm::sort(Ends, [&](const auto &A, const auto &B) {
+    return SM.isBeforeInTranslationUnit(A.first->getLocation(),
+                                        B.first->getLocation());
+  });
+  for (auto &[D, Ops] : Ends) {
+    AwaitingDefinition.erase(D);
+    queueFinal(D, Ops, /*AtEnd=*/true);
+  }
+  flushFinal();
 }
 
 void SemaDecorator::definitionDone(Decl *Def) {
@@ -2691,7 +2720,7 @@ void SemaDecorator::runFinal(const Final &F) {
       if (Block && Lex->getRedeclContext()->Equals(NS))
         NS = Lex;
     }
-    parseOutside(Op.Tokens, NS, Op.Site);
+    parseOutside(Op.Tokens, NS, Op.Site, D);
   }
   // discard(): hidden from name lookup, after everything else (spec 11.5).
   // A class is known to be an anonymous union only after its declaration,
@@ -2702,6 +2731,123 @@ void SemaDecorator::runFinal(const Final &F) {
       S.Diag(*Discarded, diag::err_ti_discard_not_allowed) << 2;
     else
       S.OpenEntity().discardEntity(Entity, /*Replaced=*/false, *Discarded);
+  }
+}
+
+const void *SemaDecorator::awaitingId(const Operation &Op) {
+  return Op.Tokens ? static_cast<const void *>(Op.Tokens) : Op.Metafn;
+}
+
+void SemaDecorator::forEachSaved(
+    llvm::function_ref<void(const Saved &)> F) const {
+  auto Hooks = [&](SavedKind Kind, const Decl *Entity, const auto &V) {
+    for (const auto &[Metafn, Loc] : V)
+      if (!ReadHooks.count({Entity, Metafn})) {
+        Saved E{Kind, Entity, Metafn};
+        E.Loc = Loc;
+        F(E);
+      }
+  };
+  for (const auto &[TD, V] : SubstitutionHooks)
+    Hooks(SavedKind::Substitution, TD, V);
+  for (const auto &[Pattern, V] : InstantiationHooks)
+    for (const auto &[Metafn, Loc] : V)
+      if (!ReadHooks.count({Pattern, Metafn})) {
+        Saved E{LimitedInstantiationHooks.count({Pattern, Metafn})
+                    ? SavedKind::LimitedInstantiation
+                    : SavedKind::Instantiation,
+                Pattern, Metafn};
+        E.Loc = Loc;
+        F(E);
+      }
+  for (const auto &[RD, V] : DerivedHooks)
+    Hooks(SavedKind::Derived, RD, V);
+  auto Code = [&](SavedKind Kind, const Decl *Entity, const auto &Ops) {
+    for (const Operation &Op : Ops)
+      if (!ReadTokens.count(Op.Tokens)) {
+        Saved E{Kind, Entity};
+        E.Op = Op;
+        F(E);
+      }
+  };
+  for (const auto &[CT, Ops] : MemberTemplateMembers)
+    Code(SavedKind::MemberTemplateMembers, CT, Ops);
+  for (const auto &[Pattern, Ops] : TemplateAdditions)
+    Code(SavedKind::TemplateAddition, Pattern, Ops);
+  for (const auto &[Key, Ops] : AwaitingDefinition)
+    for (const Operation &Op : Ops)
+      if (!ReadAwaiting.count({Key, awaitingId(Op)})) {
+        Saved E{SavedKind::AwaitingDefinition, Key};
+        E.Op = Op;
+        F(E);
+      }
+  for (const auto &Run : SubstitutionsRun) {
+    if (ReadSubstitutionsRun.count(Run))
+      continue;
+    Saved E{SavedKind::SubstitutionRun, nullptr, Run.first};
+    if (const auto *T = dyn_cast<const Type *>(Run.second))
+      E.Type = QualType(T, 0);
+    else
+      E.Entity = cast<const Decl *>(Run.second);
+    F(E);
+  }
+}
+
+void SemaDecorator::addSaved(const Saved &E) {
+  auto Hook = [&](auto &V) {
+    const Decl *Entity = E.Entity->getCanonicalDecl();
+    if (!ReadHooks.insert({Entity, E.Metafn}).second)
+      return;
+    for (const auto &H : V)
+      if (H.first == E.Metafn)
+        return;
+    V.push_back({E.Metafn, E.Loc});
+  };
+  switch (E.Kind) {
+  case SavedKind::Substitution:
+    Hook(SubstitutionHooks[E.Entity->getCanonicalDecl()]);
+    return;
+  case SavedKind::LimitedInstantiation:
+    LimitedInstantiationHooks.insert(
+        {cast<CXXRecordDecl>(E.Entity->getCanonicalDecl()), E.Metafn});
+    [[fallthrough]];
+  case SavedKind::Instantiation:
+    Hook(InstantiationHooks[cast<CXXRecordDecl>(E.Entity->getCanonicalDecl())]);
+    return;
+  case SavedKind::Derived:
+    Hook(DerivedHooks[cast<CXXRecordDecl>(E.Entity->getCanonicalDecl())]);
+    return;
+  case SavedKind::MemberTemplateMembers:
+    ReadTokens.insert(E.Op.Tokens);
+    MemberTemplateMembers[cast<ClassTemplateDecl>(E.Entity->getCanonicalDecl())]
+        .push_back(E.Op);
+    return;
+  case SavedKind::TemplateAddition:
+    ReadTokens.insert(E.Op.Tokens);
+    TemplateAdditionTokens.insert(E.Op.Tokens);
+    TemplateAdditions[cast<CXXRecordDecl>(E.Entity->getCanonicalDecl())]
+        .push_back(E.Op);
+    return;
+  case SavedKind::AwaitingDefinition: {
+    // A later AST file of the chain may have defined it.
+    if (hasDefinitionNow(E.Entity))
+      return;
+    const Decl *Key = definitionKey(E.Entity);
+    if (!ReadAwaiting.insert({Key, awaitingId(E.Op)}).second)
+      return;
+    AwaitingDefinition[Key].push_back(E.Op);
+    return;
+  }
+  case SavedKind::SubstitutionRun: {
+    SpecializationKey Key;
+    if (E.Entity)
+      Key = E.Entity->getCanonicalDecl();
+    else
+      Key = E.Type.getCanonicalType().getTypePtr();
+    SubstitutionsRun.insert({E.Metafn, Key});
+    ReadSubstitutionsRun.insert({E.Metafn, Key});
+    return;
+  }
   }
 }
 
@@ -2742,7 +2888,7 @@ bool SemaDecorator::attachOnSubstitution(Decl *Entity, const Decl *Metafn,
 }
 
 void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
-                                         QualType T, const void *Key,
+                                         QualType T, SpecializationKey Key,
                                          SourceLocation Loc) {
   auto It = SubstitutionHooks.find(TD->getCanonicalDecl());
   if (It == SubstitutionHooks.end())
@@ -3075,7 +3221,7 @@ void SemaDecorator::addToSpecialization(ClassTemplateSpecializationDecl *Spec,
 }
 
 void SemaDecorator::parseOutside(const TokenSequence *Seq, DeclContext *NS,
-                                 SourceLocation Site) {
+                                 SourceLocation Site, const Decl *From) {
   if (Seq->empty() || !generatedDepthOk(Seq, Site))
     return;
   sema::TokenInjectionHandler *H =
@@ -3090,6 +3236,8 @@ void SemaDecorator::parseOutside(const TokenSequence *Seq, DeclContext *NS,
   IC.Loc = Site;
   IC.Context = NS;
   IC.Owner = Decl::castFromDeclContext(NS);
+  if (From)
+    IC.AttachTo = S.TokenInjection().instantiationModule(From);
   InjectedResult R;
   H->ParseInjected(InjectedPosition::DeclarationSeq, Toks, IC, R);
 }

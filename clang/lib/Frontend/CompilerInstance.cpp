@@ -473,6 +473,22 @@ class ModuleNameReader : public ASTReaderListener {
 public:
   std::string Name;
   PreprocessorOptions::NativeModuleBuild Build;
+  /// When the module file was written (for inputs stored without a time).
+  llvm::sys::TimePoint<> FileTime;
+  bool needsInputFileVisitation() override { return true; }
+  bool visitInputFileAsRequested(StringRef, StringRef Filename, bool IsSystem,
+                                 bool IsOverridden, time_t StoredTime,
+                                 bool) override {
+    if (IsSystem || IsOverridden || !Build.ChangedInput.empty())
+      return true;
+    llvm::sys::fs::file_status St;
+    if (llvm::sys::fs::status(Filename, St) ||
+        (StoredTime
+             ? llvm::sys::toTimeT(St.getLastModificationTime()) != StoredTime
+             : St.getLastModificationTime() > FileTime))
+      Build.ChangedInput = Filename.str();
+    return true;
+  }
   void ReadModuleName(StringRef ModuleName) override { Name = ModuleName; }
   bool ReadLanguageOptions(const LangOptions &LangOpts, StringRef, bool,
                            bool) override {
@@ -575,6 +591,9 @@ static void readNativeModuleNames(CompilerInstance &CI) {
     // system only.
     SmallString<256> Abs(F);
     CI.getFileManager().getVirtualFileSystem().makeAbsolute(Abs);
+    llvm::sys::fs::file_status St;
+    if (!llvm::sys::fs::status(Abs, St))
+      R.FileTime = St.getLastModificationTime();
     if (ASTReader::readASTFileControlBlock(
             Abs, DiskFiles, *NoModules, CI.getPCHContainerReader(),
             /*FindModuleFileExtensions=*/false, R,

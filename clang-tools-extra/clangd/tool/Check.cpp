@@ -54,6 +54,7 @@
 #include "refactor/Tweak.h"
 #include "support/Context.h"
 #include "support/Logger.h"
+#include "support/Shutdown.h"
 #include "support/ThreadsafeFS.h"
 #include "support/Trace.h"
 #include "clang/AST/ASTContext.h"
@@ -61,6 +62,7 @@
 #include "clang/Basic/LLVM.h"
 #include "clang/Format/Format.h"
 #include "clang/Frontend/CompilerInvocation.h"
+#include "clang/Sema/NativeHelper.h"
 #include "clang/Tooling/CompilationDatabase.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
@@ -483,6 +485,9 @@ public:
 
 bool check(llvm::StringRef File, const ThreadsafeFS &TFS,
            ClangdLSPServer::Options &&Opts) {
+  // A native call (token injection) that does not return ends when the check
+  // is interrupted (SIGINT, SIGTERM), as in the server.
+  NativeHelper::setInterruptCheck([] { return shutdownRequested(); });
   std::optional<Range> LineRange;
   if (!CheckFileLines.empty()) {
     uint32_t Begin = 0, End = std::numeric_limits<uint32_t>::max();

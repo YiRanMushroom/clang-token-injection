@@ -720,6 +720,8 @@ private:
   void WriteDeclAbbrevs();
   void WriteDecl(ASTContext &Context, Decl *D);
 
+  /// The record DECORATOR_HOOKS (SemaDecorator::forEachSaved).
+  void writeDecoratorHooks(Sema &SemaRef, RecordDataImpl &Out);
   ASTFileSignature WriteASTCore(Sema *SemaPtr, StringRef isysroot,
                                 Module *WritingModule);
 

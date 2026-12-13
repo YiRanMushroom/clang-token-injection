@@ -1,0 +1,59 @@
+# gcpp (TOOL-CLANGD): go-to-definition, hover and completion on macro
+# declarations and calls (spec 3), decorators (spec 12) and token sequence
+# literals (spec 1). Needs <meta> and the C++ standard library it uses.
+# REQUIRES: cxx-stdlib
+# RUN: rm -rf %t.dir && mkdir -p %t.dir
+# RUN: echo '[{"directory": "%/t.dir", "command": "clang++ -std=c++26 -freflection -ftoken-injection -fdecorators %{cxx-stdlib} main.cpp", "file": "main.cpp"}]' > %t.dir/compile_commands.json
+# RUN: sed -e "s|INPUT_DIR|%/t.dir|g" %s > %t.test.1
+# RUN: clangd -lit-test -enable-config=0 --compile-commands-dir=%t.dir < %t.test.1 | FileCheck -strict-whitespace %t.test.1
+
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{"textDocument":{"hover":{"contentFormat":["plaintext"]}}},"trace":"off"}}
+---
+{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp","languageId":"cpp","version":1,"text":"#include <meta>\nusing namespace std::meta;\nconsteval token_sequence twice_impl(token_sequence, token_sequence a) { return ^^{ (\\(a)) * 2 }; }\nconsteval twice!(...) = twice_impl;\nint t = twice!(3);\nconsteval decorator_result mark(info) { return keep(); }\n@mark struct S { };\nnamespace ns { consteval decorator_result deco(info) { return keep(); } }\n@mark @ns::deco struct S2 { };\n"}}}
+#      CHECK:  "method": "textDocument/publishDiagnostics",
+# CHECK-NEXT:  "params": {
+# CHECK-NEXT:    "diagnostics": [],
+---
+{"jsonrpc":"2.0","id":1,"method":"textDocument/definition","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":3,"character":10}}}
+#      CHECK:  "id": 1,
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 10,
+# CHECK-NEXT:            "line": 3
+---
+{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":3,"character":10}}}
+#      CHECK:  "id": 2,
+# CHECK:      "value": "function twice!\n\nconsteval twice!(...) = twice_impl"
+---
+{"jsonrpc":"2.0","id":3,"method":"textDocument/definition","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":4,"character":8}}}
+#      CHECK:  "id": 3,
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 10,
+# CHECK-NEXT:            "line": 3
+---
+{"jsonrpc":"2.0","id":4,"method":"textDocument/definition","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":6,"character":0}}}
+#      CHECK:  "id": 4,
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 27,
+# CHECK-NEXT:            "line": 5
+---
+{"jsonrpc":"2.0","id":5,"method":"textDocument/hover","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":6,"character":0}}}
+#      CHECK:  "id": 5,
+# CHECK:      "value": "function mark{{.*}}"
+---
+{"jsonrpc":"2.0","id":8,"method":"textDocument/definition","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":8,"character":6}}}
+#      CHECK:  "id": 8,
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 42,
+# CHECK-NEXT:            "line": 7
+---
+{"jsonrpc":"2.0","id":6,"method":"textDocument/completion","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":4,"character":15}}}
+#      CHECK:  "id": 6,
+# CHECK:    "isIncomplete":
+---
+{"jsonrpc":"2.0","id":7,"method":"textDocument/completion","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":2,"character":90}}}
+#      CHECK:  "id": 7,
+# CHECK:    "isIncomplete":
+---
+{"jsonrpc":"2.0","id":9,"method":"shutdown"}
+---
+{"jsonrpc":"2.0","method":"exit"}

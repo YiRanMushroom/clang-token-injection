@@ -20,11 +20,14 @@
 #define LLVM_CLANG_SEMA_SEMADECORATOR_H
 
 #include "clang/AST/DeclarationName.h"
+#include "clang/AST/TypeBase.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/PointerUnion.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include <memory>
@@ -362,9 +365,64 @@ public:
   /// declaration that is not its definition, spec 9.3) is queued, to run
   /// where what waits for final entities runs.
   void definitionDone(Decl *Def);
+  /// The end of the translation unit: the define_outside of class
+  /// declarations that got no definition take effect (spec 9.2).
+  void defineOutsideAtEnd();
+
+  /// \name What waits for another translation unit (FIX-HOOKS-SERIALIZE)
+  /// on_substitution, on_instantiation and on_derived metafunctions and the
+  /// template code of class templates wait for specializations or derived
+  /// classes, which a translation unit that uses the AST file (a PCH, a
+  /// preamble, a module) forms: the AST file keeps them (ASTWriter, record
+  /// DECORATOR_HOOKS) and the reader adds them back.
+  ///@{
+  enum class SavedKind : unsigned {
+    /// Entity: the template (canonical); Metafn.
+    Substitution,
+    /// Entity: the pattern of the class template (canonical); Metafn.
+    Instantiation,
+    /// The same, attached by a metafunction applied later (spec 15.3): it
+    /// runs on the complete specialization.
+    LimitedInstantiation,
+    /// Entity: the class (canonical; a class template's pattern); Metafn.
+    Derived,
+    /// Entity: the member template E<X>::MT (canonical); Op (spec 12.5).
+    MemberTemplateMembers,
+    /// Entity: the pattern of the class template (canonical); Op (spec
+    /// 15.3, queue_meta_function).
+    TemplateAddition,
+    /// Metafn ran for the specialization Entity, or for the alias template
+    /// specialization Type (canonical).
+    SubstitutionRun,
+    /// Entity: a class declared, not defined (definitionKey); Op waits for
+    /// its definition (on_finalize, on_definition, define_outside; 9.2, 9.3).
+    AwaitingDefinition,
+  };
+  struct Saved {
+    SavedKind Kind;
+    const Decl *Entity = nullptr;
+    const Decl *Metafn = nullptr;
+    QualType Type;
+    /// Of MemberTemplateMembers, TemplateAddition and AwaitingDefinition:
+    /// Kind, Tokens, Metafn, Namespace and Site.
+    Operation Op;
+    SourceLocation Loc;
+  };
+  /// Calls \p F for each entry that this translation unit made (those read
+  /// from an AST file are in that file).
+  void forEachSaved(llvm::function_ref<void(const Saved &)> F) const;
+  /// Adds an entry read from an AST file.
+  void addSaved(const Saved &E);
+  /// What identifies an operation waiting for a definition among those of
+  /// its entity.
+  static const void *awaitingId(const Operation &Op);
+  ///@}
 
   /// \name on_substitution (spec 12.3)
   ///@{
+  /// A specialization: its canonical declaration; of an alias template, its
+  /// canonical type.
+  using SpecializationKey = llvm::PointerUnion<const Decl *, const Type *>;
   /// Whether a template has on_substitution metafunctions: only then need
   /// the places where specializations are formed call specializationFormed.
   bool hasSubstitutionHooks() const { return !SubstitutionHooks.empty(); }
@@ -376,7 +434,7 @@ public:
   /// specialization) or of the type \p T (class and alias templates). What
   /// they inject is parsed at once. Nothing while it is dependent.
   void specializationFormed(TemplateDecl *TD, Decl *Spec, QualType T,
-                            const void *Key, SourceLocation Loc);
+                            SpecializationKey Key, SourceLocation Loc);
 
   /// The specialization \p Sugared of the alias template \p TD, which names
   /// \p Aliased, was formed for the first time (spec 12.4: decorated as a
@@ -488,7 +546,16 @@ private:
       SubstitutionHooks;
   /// The specializations (keys of specializationFormed) each metafunction
   /// ran for.
-  llvm::DenseSet<std::pair<const Decl *, const void *>> SubstitutionsRun;
+  llvm::DenseSet<std::pair<const Decl *, SpecializationKey>> SubstitutionsRun;
+  /// The entries of SubstitutionsRun read from AST files.
+  llvm::DenseSet<std::pair<const Decl *, SpecializationKey>> ReadSubstitutionsRun;
+  /// The hooks read from AST files.
+  llvm::DenseSet<std::pair<const Decl *, const Decl *>> ReadHooks;
+  /// The template code read from AST files.
+  llvm::SmallPtrSet<const TokenSequence *, 4> ReadTokens;
+  /// The operations waiting for a definition read from AST files: their
+  /// tokens, or their metafunction.
+  llvm::DenseSet<std::pair<const Decl *, const void *>> ReadAwaiting;
   /// The alias template specializations whose decorators ran, by canonical
   /// type: what each names when a decorator replaced it, else null.
   llvm::DenseMap<const void *, QualType> AliasSpecializations;
@@ -741,8 +808,10 @@ private:
   llvm::DenseMap<const CXXRecordDecl *, SmallVector<Operation, 1>>
       TemplateAdditions;
   llvm::SmallPtrSet<const TokenSequence *, 4> TemplateAdditionTokens;
+  /// \p From: the entity the tokens come from (at an instantiation, they
+  /// are attached to the template's module, spec 0.3).
   void parseOutside(const TokenSequence *Seq, DeclContext *NS,
-                    SourceLocation Site);
+                    SourceLocation Site, const Decl *From = nullptr);
   /// Whether the declarations of \p Seq may be generated one level deeper
   /// than GenDepth (-fexpansion-depth=); if not, an error at the code that
   /// generates them (the first token of \p Seq, else \p Site).

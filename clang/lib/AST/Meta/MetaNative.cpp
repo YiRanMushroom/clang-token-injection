@@ -437,9 +437,10 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return false;
   }
   // A native call and the record of a decoration are effects: only in an
-  // evaluation the language requires.
+  // evaluation the language requires, not in one the compiler only tries
+  // (4.3), where the call is quietly not a constant expression.
   TokenInjectionSema *TIS = Ctx.getEffectsHost();
-  if (!TIS) {
+  if (!TIS || (Ctx.getSemaProxy() && Ctx.getSemaProxy()->isTried())) {
     if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
       return Ctx.failUnsupported();
     return false;

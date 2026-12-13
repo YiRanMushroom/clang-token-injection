@@ -32,6 +32,9 @@ namespace format {
   TYPE(AttributeLParen)                                                        \
   TYPE(AttributeLSquare)                                                       \
   TYPE(AttributeMacro)                                                         \
+  /* gcpp: raw-token parts kept as written (FormatTokenLexer.cpp). */          \
+  TYPE(GcppMacroArgs)                                                          \
+  TYPE(GcppTokenLiteral)                                                       \
   TYPE(AttributeRParen)                                                        \
   TYPE(AttributeRSquare)                                                       \
   TYPE(BinaryOperator)                                                         \
@@ -2148,6 +2151,14 @@ inline bool continuesLineComment(const FormatToken &FormatTok,
          isLineComment(*Previous) &&
          FormatTok.OriginalColumn >= MinContinueColumn;
 }
+
+/// gcpp: the end of the bracketed group that begins at \p P (one of ( [ {),
+/// or null if it does not close before \p End. Brackets are counted outside
+/// string and character literals and comments. When \p CodeLines is given,
+/// it gets the start of every line in the group that does not begin inside
+/// a literal or a block comment.
+const char *skipGcppGroup(const char *P, const char *End,
+                          SmallVectorImpl<const char *> *CodeLines = nullptr);
 
 // Returns \c true if \c Current starts a new parameter.
 bool startsNextParameter(const FormatToken &Current, const FormatStyle &Style);

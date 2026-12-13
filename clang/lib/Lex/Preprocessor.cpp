@@ -636,9 +636,34 @@ void Preprocessor::EnterMainSourceFile() {
 
     // If we've been asked to skip bytes in the main file (e.g., as part of a
     // precompiled preamble), do so now.
-    if (SkipMainFilePreamble.first > 0)
+    if (SkipMainFilePreamble.first > 0) {
       CurLexer->SetByteOffset(SkipMainFilePreamble.first,
                               SkipMainFilePreamble.second);
+      // The preamble may take in "module;" (Lexer::ComputePreamble): a
+      // 'module' at the start of a line, then ';'.
+      if (getLangOpts().CPlusPlusModules) {
+        llvm::MemoryBufferRef Buf = SourceMgr.getBufferOrFake(MainFileID);
+        const char *End = Buf.getBufferStart() + SkipMainFilePreamble.first;
+        Lexer Raw(SourceMgr.getLocForStartOfFile(MainFileID), getLangOpts(),
+                  Buf.getBufferStart(), Buf.getBufferStart(),
+                  Buf.getBufferEnd());
+        Token T;
+        do {
+          Raw.LexFromRawLexer(T);
+          if (Raw.getBufferLocation() > End)
+            break;
+          if (T.isAtStartOfLine() && T.is(tok::raw_identifier) &&
+              T.getRawIdentifier() == "module") {
+            Token Semi;
+            Raw.LexFromRawLexer(Semi);
+            if (Semi.is(tok::semi)) {
+              PreambleGMFLoc = T.getLocation();
+              break;
+            }
+          }
+        } while (T.isNot(tok::eof));
+      }
+    }
 
     // Tell the header info that the main file was entered.  If the file is later
     // #imported, it won't be re-entered.
@@ -1039,9 +1064,14 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
       !CurLexer->ParsingPreprocessorDirective &&
       Identifier.isModuleContextualKeyword() &&
       HandleModuleContextualKeyword(Identifier)) {
+    // With a fatal failure in the module loader, we abort parsing: the
+    // keyword is the token. Only for a failure of this directive: after an
+    // earlier one, the directive put its tokens back, the keyword among them,
+    // and the keyword must not be produced twice (clangd's TokenCollector
+    // cannot map it).
+    bool FailedBefore = hadModuleLoaderFatalFailure();
     HandleDirective(Identifier);
-    // With a fatal failure in the module loader, we abort parsing.
-    return hadModuleLoaderFatalFailure();
+    return !FailedBefore && hadModuleLoaderFatalFailure();
   }
 
   return true;
@@ -1074,8 +1104,10 @@ void Preprocessor::Lex(Token &Result) {
   while (!CurLexerCallback(*this, Result))
     ;
 
-  if (Result.is(tok::unknown) && TheModuleLoader.HadFatalFailure)
+  if (Result.is(tok::unknown) && TheModuleLoader.HadFatalFailure) {
+    --LexLevel;
     return;
+  }
 
   if (Result.is(tok::code_completion) && Result.getIdentifierInfo()) {
     // Remember the identifier before code completion token.

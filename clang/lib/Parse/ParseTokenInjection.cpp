@@ -437,7 +437,11 @@ bool TokenInjectionParser::beginInjection(Decl *Target,
     }
     return false;
   }
-  // Into a namespace: at its scope, whatever the scope of the block.
+  // Into a namespace: at its scope, whatever the scope of the block. At an
+  // instantiation of a template of another module, attached to that module
+  // (recon/spec/behavior.md 0.3).
+  Ctx.AttachTo = P.Actions.TokenInjection().instantiationModule(
+      Decl::castFromDeclContext(P.Actions.CurContext));
   if (auto *NS = dyn_cast<NamespaceDecl>(Target))
     Target = reopenInCurrentModule(P.Actions, NS, Ctx.Loc);
   Ctx.Context = Decl::castToDeclContext(Target);
@@ -1547,6 +1551,19 @@ void TokenInjectionParser::finishInjectedClass(sema::OpenClass &OC) {
   P.ClassStack.pop();
 }
 
+/// Attaches \p D, declared at an instantiation of a template of \p M, to M
+/// (recon/spec/behavior.md 0.3); visible here, as an instantiated friend is.
+static void attachToModule(Decl *D, Module *M) {
+  D->setModuleOwnershipKind(Decl::ModuleOwnershipKind::Visible);
+  D->setLocalOwningModule(M);
+  if (auto *TD = dyn_cast<TemplateDecl>(D))
+    if (Decl *Pattern = TD->getTemplatedDecl())
+      attachToModule(Pattern, M);
+  if (auto *NS = dyn_cast<NamespaceDecl>(D))
+    for (Decl *Member : NS->decls())
+      attachToModule(Member, M);
+}
+
 void TokenInjectionParser::parseDeclarationSeq(
     InjectedParseScope &IPS, ArrayRef<Token> Toks, const InjectionContext &Ctx,
     bool ReachConsumerWithEnclosing) {
@@ -1576,6 +1593,9 @@ void TokenInjectionParser::parseDeclarationSeq(
       ;
     Parser::DeclGroupPtrTy G =
         P.ParseExternalDeclaration(DeclAttrs, DeclSpecAttrs);
+    if (G && Ctx.AttachTo)
+      for (Decl *D : G.get())
+        attachToModule(D, Ctx.AttachTo);
     if (G && !ReachConsumerWithEnclosing && !CheckingWellFormed)
       P.Actions.getASTConsumer().HandleTopLevelDecl(G.get());
     return bool(G);

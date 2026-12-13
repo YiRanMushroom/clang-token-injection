@@ -22,6 +22,7 @@
 #include "clang/AST/TypeLoc.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Lex/MacroInfo.h"
+#include "clang/Tooling/Syntax/Tokens.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
@@ -206,6 +207,12 @@ std::string tokenInjectionMacroDefinition(ParsedAST &AST,
 /// `name!(...)` (not in one of its arguments, whose tokens keep their place).
 /// Text edits there would change the call, not the code the location is in.
 bool isInTokenInjectionMacroCall(const SourceManager &SM, SourceLocation Loc);
+/// Token injection: a location on the '@' of a decorator ('@d declaration')
+/// stands for the decorator written after it: the location of its name, the
+/// last one of a qualified name ('@ns::d'). Any other location is returned
+/// unchanged.
+SourceLocation decoratorNameLoc(SourceLocation Loc,
+                                const syntax::TokenBuffer &TB);
 
 /// Gets the nested name specifier necessary for spelling \p ND in \p
 /// DestContext, at \p InsertionPoint. It selects the shortest suffix of \p ND

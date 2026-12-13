@@ -463,6 +463,30 @@ TEST(LocateSymbol, AnonymousStructFields) {
       UnorderedElementsAre(sym("Foo", Code.range("2"), Code.range("2"))));
 }
 
+// TOOL-CLANGD: P2996 ^^x goes to the reflected entity, from its name and from
+// the '^^'. (Not with Annotations: '^' marks a point there.)
+TEST(LocateSymbol, Reflection) {
+  llvm::StringRef Code = R"cpp(
+    int target = 1;
+    constexpr auto r1 = ^^target;
+    constexpr auto r2 = ^^target;
+  )cpp";
+  auto At = [&](llvm::StringRef S, size_t From = 0) {
+    return offsetToPosition(Code, Code.find(S, From));
+  };
+  size_t Decl = Code.find("target");
+  Range Target{offsetToPosition(Code, Decl),
+               offsetToPosition(Code, Decl + 6)};
+  TestTU TU = TestTU::withCode(Code);
+  TU.ExtraArgs = {"-std=c++26", "-freflection"};
+  auto AST = TU.build();
+  size_t R1 = Code.find("r1"), R2 = Code.find("r2");
+  for (Position P : {At("target", R1), At("^^", R2)})
+    EXPECT_THAT(locateSymbolAt(AST, P, TU.index().get()),
+                ElementsAre(sym("target", Target, Target)))
+        << P;
+}
+
 TEST(LocateSymbol, FindOverrides) {
   auto Code = Annotations(R"cpp(
     class Foo {

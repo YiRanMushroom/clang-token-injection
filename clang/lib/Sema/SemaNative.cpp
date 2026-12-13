@@ -1071,6 +1071,18 @@ static const char NativeUnitPrelude[] =
     "#include <unordered_set>\n#include <utility>\n#include <vector>\n"
     "#include <meta>\n";
 
+/// In the unit linked into every library of generated code: on Windows, the
+/// debug C runtime reports a failed assertion, abort() and terminate() (also
+/// the one of an unwind out of a crash) on stderr, not in a dialog box that
+/// waits for a click: the compiler or the helper process would wait for it.
+static const char NativeUnitNoDialogs[] =
+    "#if defined(_WIN32) && defined(_DEBUG)\n#include <crtdbg.h>\n"
+    "static const int __tin_no_dialogs = [] {\n"
+    "  for (int __k : {_CRT_ASSERT, _CRT_ERROR}) {\n"
+    "    _CrtSetReportMode(__k, _CRTDBG_MODE_FILE);\n"
+    "    _CrtSetReportFile(__k, _CRTDBG_FILE_STDERR);\n  }\n"
+    "  return 0;\n}();\n#endif\n";
+
 /// After the imports of a generated unit: the crossing types every unit
 /// with these imports has (crossingTypes).
 static const char CrossingSnapshotLine[] =
@@ -1107,11 +1119,11 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
   if (!loadLibraries(Loc))
     return {};
   std::vector<NativeBuildCache::Object> Objects;
-  NativeBuildCache::Source Src{"generated for '" + Name + "'", Text,
-                               std::move(OnCompileError)};
+  NativeBuildCache::Source Src{Name, Text, std::move(OnCompileError)};
+  Src.Generated = true;
   Src.Prelude = NativeUnitPrelude;
-  NativeBuildCache::Source Shared{"generated for '" + Name + "'", SharedText,
-                                  nullptr};
+  NativeBuildCache::Source Shared{Name, SharedText, nullptr};
+  Shared.Generated = true;
   Shared.Prelude = NativeUnitPrelude;
   // The module files the text names (call()).
   std::string ModuleOptions;
@@ -1250,6 +1262,39 @@ void SemaNative::diagnoseNotRun() {
 
 bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
                       SourceLocation Loc, InjectionSource Source) {
+  unsigned Errors = S.getDiagnostics().getNumErrors();
+  if (runCall(FD, In, Out, Loc, Source))
+    return true;
+  if (S.getDiagnostics().getNumErrors() != Errors)
+    noteOutOfDate(FD, Loc);
+  return false;
+}
+
+void SemaNative::noteOutOfDate(const FunctionDecl *FD, SourceLocation Loc) {
+  // A failed call says what of the native side the build has not made
+  // (again) yet: an editor (clangd) sees the program's sources as they are,
+  // the native side as last built. Each once.
+  const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
+  for (size_t I = 0; I != PPOpts.NativeModuleFiles.size(); ++I)
+    if (I < PPOpts.NativeModuleBuilds.size() &&
+        !PPOpts.NativeModuleBuilds[I].ChangedInput.empty() &&
+        NotedOutOfDate.insert(PPOpts.NativeModuleFiles[I]).second)
+      S.Diag(Loc, diag::note_native_module_out_of_date)
+          << PPOpts.NativeModuleFiles[I]
+          << PPOpts.NativeModuleBuilds[I].ChangedInput;
+  const Module *M = FD ? FD->getOwningModule() : nullptr;
+  if (!M || !M->isNamedModule())
+    return;
+  std::string Owner = M->getPrimaryModuleInterfaceName().str();
+  bool Given = llvm::any_of(PPOpts.NativeModuleNames, [&](StringRef N) {
+    return N == Owner || N.starts_with(Owner + ":");
+  });
+  if (!Given && NotedOutOfDate.insert(":" + Owner).second)
+    S.Diag(Loc, diag::note_native_module_none) << Owner;
+}
+
+bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
+                         SourceLocation Loc, InjectionSource Source) {
   // -fnative-calls=: "none" runs no call, nor does "isolated" without the
   // helper (clang-native-helper next to this program) when that is optional
   // (clangd's default). The evaluation fails (note_ti_native_call_failed, by
@@ -1455,7 +1500,8 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
       "  return ::std::meta::__native_catch(__e, __res, "
       "__builtin_ti_native_ref(4, (int *)nullptr, 2), "
       "::std::meta::__native_basic_types{}, "
-      "::std::meta::__native_types<>{});\n}\n";
+      "::std::meta::__native_types<>{});\n}\n" +
+      NativeUnitNoDialogs;
   std::vector<std::string> Thrown;
   // The reflections native code obtains during the call (4.4): the handles
   // of the arguments were made while they were sent.

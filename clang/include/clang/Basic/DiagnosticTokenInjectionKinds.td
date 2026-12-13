@@ -263,21 +263,17 @@ def err_native_source_no_driver : Error<
 def err_native_source_read : Error<
   "cannot read the native source '%0': %1">;
 def err_native_source_run : Error<
-  "cannot run '%0' to %select{compile the native source '%2'|link the native "
-  "library}1: %3">;
-def err_native_source_compile : Error<
-  "the native source '%0' does not compile">;
+  "cannot run '%0' to %select{compile %2|link the native library}1: %3">;
+def err_native_source_compile : Error<"%0 does not compile">;
 def err_native_source_link : Error<
   "the native library does not link">;
 def note_native_source_output : Note<
   "the native %select{compiler|linker}0 said: %1">;
 def err_native_source_store : Error<
-  "cannot store %select{the object of the native source '%1'|the native "
-  "library}0 in '%2': %3">;
-def err_native_source_locked : Error<
-  "the native source '%0' is locked by another compiler">;
+  "cannot store %select{the object of %1|the native library}0 in '%2': %3">;
+def err_native_source_locked : Error<"%0 is locked by another compiler">;
 def remark_native_source : Remark<
-  "native %select{source|library}0 '%1': %select{found in the cache|"
+  "%select{%1|native library '%1'}0: %select{found in the cache|"
   "compiling: %3|linking|built by another compiler}2">,
   InGroup<DiagGroup<"native-source">>, DefaultRemark, ShowInSystemHeader;
 
@@ -291,6 +287,12 @@ def err_native_decorate_kind : Error<
 def err_native_no_code : Error<
   "no native code was given on the command line (-fnative-module-file=, "
   "-fnative-macro-lib=) for the native function '%0'">;
+def note_native_module_out_of_date : Note<
+  "the native module file '%0' is out of date: '%1' changed since it was "
+  "built; build the project to update it">;
+def note_native_module_none : Note<
+  "no native module file of module '%0' was given (-fnative-module-file=, "
+  "-fnative-module-dir=); build the project to make it">;
 def err_native_module_name : Error<
   "cannot read the module of the module file '%0' (-fnative-module-file=)">;
 def err_native_no_function : Error<
@@ -427,8 +429,8 @@ def err_ti_macro_expr_bad_arguments : Error<
   "the arguments of expression macro %0 are not expressions">;
 def err_ti_macro_expr_dependent : Error<
   "the call of %select{expression|raw-token}1 macro %0 cannot be expanded "
-  "here: choosing the macro needs a type that depends on a template "
-  "parameter">;
+  "here: %select{choosing the macro needs a type that depends on a template "
+  "parameter|its template arguments depend on a template parameter}2">;
 def err_ti_macro_name_dependent : Error<
   "the name of macro %0 depends on a template parameter: a macro is found "
   "where the template is defined">;

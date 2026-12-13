@@ -25,12 +25,13 @@
 #include "clang/AST/Type.h"
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/SourceLocation.h"
-#include "clang/Sema/NativeHelper.h"
 #include "clang/Sema/NativeBuildCache.h"
+#include "clang/Sema/NativeHelper.h"
 #include "clang/Sema/Ownership.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/FoldingSet.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringSet.h"
 #include <memory>
 #include <optional>
 #include <string>
@@ -246,6 +247,14 @@ private:
   llvm::StringMap<std::string> ModuleFileHashes;
   /// err_native_helper_missing was given (once).
   bool HelperMissing = false;
+  /// call() without the notes of noteOutOfDate.
+  bool runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
+               SourceLocation Loc, InjectionSource Source);
+  /// After a failed call: the native module files that are out of date, and
+  /// the module of \p FD if no native module file of it was given.
+  void noteOutOfDate(const FunctionDecl *FD, SourceLocation Loc);
+  /// What noteOutOfDate said (files; ":" and a module name).
+  llvm::StringSet<> NotedOutOfDate;
   enum class LibState { NotLoaded, Loaded, Failed } Libs = LibState::NotLoaded;
   /// The entry of each generated translation unit loaded (by its text).
   llvm::StringMap<Entry> Entries;

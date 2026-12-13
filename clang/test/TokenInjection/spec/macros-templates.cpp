@@ -197,10 +197,10 @@ static_assert(E<U>().f(U{}) == 10);
 static_assert(F().f(U{}) == 10);
 }
 
-// Spec 3.7, operators in a template: operator macros found at the
-// definition; operator functions found at the definition; operator macros
-// found through the operand types at the instantiation; operator functions
-// found at the instantiation.
+// Spec 3.7 (f53c243), operators in a template: at the instantiation the choice
+// of 3.6: operator macros visible at the definition or found through the
+// operand types, together; else operator functions and built-ins by standard
+// lookup.
 namespace op_steps {
 struct W { int v; };
 constexpr W operator+(W a, W b) { return W{a.v + b.v}; }
@@ -208,7 +208,7 @@ struct X { int v; };
 struct Y { int v; };
 struct Z { int v; };
 consteval seq add_z(seq l, seq r) { return ^^{ Z{ (\(l)).v + (\(r)).v + 1000 } }; }
-consteval operator+(Z, Z) = add_z;                         // step 1 for Z
+consteval operator+(Z, Z) = add_z;                         // a macro at the definition
 template <class T> constexpr T sum(T a, T b) { return a + b; }
 template <class T> constexpr T sum2(T a, T b) { T r = a + b; return r; }
 template <class T> struct S {
@@ -217,13 +217,13 @@ template <class T> struct S {
 };
 template <class T> constexpr T sum_x(T a, T b) { return a + b; }
 consteval seq add_w(seq l, seq) { return ^^{ (\(l)) }; }
-consteval operator+(W, W) = add_w;                         // after: the function is step 2
+consteval operator+(W, W) = add_w;                         // after, found through W: chosen before the function
 consteval seq add_x(seq l, seq) { return ^^{ decltype(\(l)){ 7 } }; }
-consteval operator+(X, X) = add_x;                         // after, no function: step 3
-constexpr Y operator+(Y a, Y b) { return Y{a.v + b.v}; }   // after, no macro: step 4
-constexpr Z operator+(Z, Z) { return Z{-1}; }              // after: the macro is step 1
-static_assert(sum(W{1}, W{2}).v == 3 && sum2(W{1}, W{2}).v == 3);
-static_assert(S<W>{}.m(W{1}, W{2}).v == 3 && S<W>{}.d.v == 3);
+consteval operator+(X, X) = add_x;                         // after, no function
+constexpr Y operator+(Y a, Y b) { return Y{a.v + b.v}; }   // after, no macro
+constexpr Z operator+(Z, Z) { return Z{-1}; }              // after: the macro is chosen
+static_assert(sum(W{1}, W{2}).v == 1 && sum2(W{1}, W{2}).v == 1);
+static_assert(S<W>{}.m(W{1}, W{2}).v == 1 && S<W>{}.d.v == 1);
 static_assert(sum_x(X{1}, X{2}).v == 7);
 static_assert(sum(Y{1}, Y{2}).v == 3 && sum2(Y{1}, Y{2}).v == 3);
 static_assert(sum(Z{1}, Z{2}).v == 1003 && sum2(Z{1}, Z{2}).v == 1003);

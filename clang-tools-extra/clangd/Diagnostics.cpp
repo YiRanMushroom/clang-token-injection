@@ -72,6 +72,8 @@ const char *getDiagnosticCode(unsigned ID) {
 #include "clang/Basic/DiagnosticRefactoringKinds.inc"
 #include "clang/Basic/DiagnosticSemaKinds.inc"
 #include "clang/Basic/DiagnosticSerializationKinds.inc"
+#include "clang/Basic/DiagnosticTokenInjectionKinds.inc"
+#include "clang/Basic/DiagnosticMetaKinds.inc"
 #undef DIAG
   default:
     return nullptr;
