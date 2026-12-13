@@ -1792,6 +1792,9 @@ private:
     ExprResult RangeExpr;
     SmallVector<MaterializeTemporaryExpr *, 8> LifetimeExtendTemps;
     CXXExpansionStmtDecl *ExpansionStmt = nullptr;
+    /// Token injection (spec 7.5): RangeExpr was parsed for a decorated
+    /// declaration that was replaced; the replacement takes it.
+    bool RangeParsed = false;
     bool ParsedForRangeDecl() { return !ColonLoc.isInvalid(); }
   };
   struct ForRangeInfo : ForRangeInit {

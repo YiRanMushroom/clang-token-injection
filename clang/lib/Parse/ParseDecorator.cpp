@@ -312,7 +312,10 @@ struct ArrayCursor {
 /// Takes the tokens of one declaration from \p C (spec 13.2): up to its ';'
 /// or to the '}' that ends a function body, a namespace or a linkage
 /// specification, found by pairing brackets; template-heads first.
-template <class Cursor> static void scanDeclaration(Cursor &C) {
+/// \p InStatement: of a statement place (spec 7.5), up to the ';', ')' or
+/// ':' that ends it there, which is not taken.
+template <class Cursor>
+static void scanDeclaration(Cursor &C, bool InStatement = false) {
   auto Tok = [&]() -> const Token & { return C.tok(); };
   // A bracketed group, from its opening bracket.
   auto Group = [&] {
@@ -363,7 +366,8 @@ template <class Cursor> static void scanDeclaration(Cursor &C) {
       // The end of what encloses the declaration.
       return;
     case tok::semi:
-      C.take();
+      if (!InStatement)
+        C.take();
       return;
     case tok::kw_class:
     case tok::kw_struct:
@@ -392,6 +396,9 @@ template <class Cursor> static void scanDeclaration(Cursor &C) {
       break;
     }
     case tok::colon:
+      // The range of a range-for.
+      if (InStatement && !ClassLike)
+        return;
       // The base clause of a class, or the underlying type of an enum; after
       // the parameters of a function, its ctor-initializer.
       BaseClause |= ClassLike && !SawParen;
@@ -433,7 +440,8 @@ template <class Cursor> static void scanDeclaration(Cursor &C) {
   }
 }
 
-void TokenInjectionParser::collectDeclarationTokens(SmallVectorImpl<Token> &Out) {
+void TokenInjectionParser::collectDeclarationTokens(SmallVectorImpl<Token> &Out,
+                                                    bool InStatement) {
   /// The parser's tokens, taken into \p Out as they are consumed.
   struct ParserCursor {
     Parser &P;
@@ -451,7 +459,7 @@ void TokenInjectionParser::collectDeclarationTokens(SmallVectorImpl<Token> &Out)
     }
   };
   ParserCursor C{P, Out};
-  scanDeclaration(C);
+  scanDeclaration(C, InStatement);
 }
 
 unsigned TokenInjectionParser::linkagePrefixLength() {
@@ -474,7 +482,8 @@ unsigned TokenInjectionParser::linkagePrefixLength() {
 /// The end of the first declaration of the tokens of a replacement \p Toks,
 /// after the access-specifiers before it (spec 11.1, 11.4); \p Begin
 /// receives where the declaration begins.
-static size_t firstDeclarationEnd(ArrayRef<Token> Toks, size_t &Begin) {
+static size_t firstDeclarationEnd(ArrayRef<Token> Toks, size_t &Begin,
+                                  bool InStatement = false) {
   Begin = 0;
   while (Begin + 1 < Toks.size() &&
          Toks[Begin].isOneOf(tok::kw_public, tok::kw_protected,
@@ -482,7 +491,7 @@ static size_t firstDeclarationEnd(ArrayRef<Token> Toks, size_t &Begin) {
          Toks[Begin + 1].is(tok::colon))
     Begin += 2;
   ArrayCursor C(Toks, Begin);
-  scanDeclaration(C);
+  scanDeclaration(C, InStatement);
   return C.I;
 }
 
@@ -510,7 +519,7 @@ bool TokenInjectionParser::runTokenDecorators(DecoratedDeclaration &D) {
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
   SourceLocation First = P.Tok.getLocation();
   SmallVector<Token, 32> Toks;
-  collectDeclarationTokens(Toks);
+  collectDeclarationTokens(Toks, D.Site == DecoratorSite::Statement);
   SourceRange Written(First, P.PrevTokLocation);
   bool Replaced = false, Discarded = false;
   for (unsigned I = 0; I != Work.size() && !Discarded; ++I) {
@@ -611,7 +620,8 @@ TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
   SD.release();
   // The tokens of a replacement are parsed in place of the declaration.
   if (Replaced)
-    TIP.parseReplacement(SD.takeReplacement(Taken), Prefix);
+    TIP.parseReplacement(SD.takeReplacement(Taken), Prefix, Suffix,
+                         Site == DecoratorSite::Statement);
   // What waits for the end of the declaration waits for the outermost class
   // if the declaration is a member; one in a block (of a member function)
   // runs now, in the block (spec 9.2).
@@ -869,7 +879,8 @@ size_t TokenInjectionParser::replacementDeclarationEnd(ArrayRef<Token> Toks,
 }
 
 void TokenInjectionParser::parseReplacement(
-    std::unique_ptr<SemaDecorator::Replacement> R, ArrayRef<Token> Prefix) {
+    std::unique_ptr<SemaDecorator::Replacement> R, ArrayRef<Token> Prefix,
+    ArrayRef<Token> Suffix, bool InStatement) {
   if (!R)
     return;
   SemaDecorator &SD = P.Actions.TokenInjection().decorators();
@@ -879,15 +890,26 @@ void TokenInjectionParser::parseReplacement(
   // stay in effect); the declarations after it land where define_outside
   // would put them.
   size_t Begin;
-  size_t End = firstDeclarationEnd(All, Begin);
+  size_t End = firstDeclarationEnd(All, Begin, InStatement);
   if (End == Begin) {
     SD.checkReplacement(*R, nullptr);
     return;
   }
-  if (End < All.size()) {
+  // In a statement place the first declaration ends before its ';' (spec
+  // 7.5).
+  size_t RestBegin =
+      InStatement && End < All.size() && All[End].is(tok::semi) ? End + 1 : End;
+  // Declarations after the first, in the scope of the for, if or switch
+  // (GAP-7-5-REPLACE-MORE-DECLS).
+  if (InStatement && RestBegin < All.size()) {
+    P.Diag(R->Site, diag::err_ti_decorator_action_unsupported) << "replace";
+    RestBegin = All.size();
+  }
+  if (RestBegin < All.size()) {
     SemaDecorator::Operation Rest;
     Rest.Kind = SemaDecorator::DefineOutsideKind;
-    Rest.Tokens = TokenSequence::create(P.Actions.Context, All.drop_front(End));
+    Rest.Tokens =
+        TokenSequence::create(P.Actions.Context, All.drop_front(RestBegin));
     Rest.Site = R->Site;
     R->Inherited.push_back(Rest);
   }
@@ -905,8 +927,19 @@ void TokenInjectionParser::parseReplacement(
   PendingReplacementAt = Toks[Begin].getLocation();
   PendingReplacement = std::move(R);
   Preprocessor::CurrentTokenMark Mark = P.PP.markCurrentToken(P.Tok);
+  Toks.append(Suffix.begin(), Suffix.end());
   Toks.push_back(P.Tok);
   spliceTokens(Mark, Toks);
+}
+
+bool TokenInjectionParser::endStatementDeclaration(
+    std::optional<DecoratedDeclaration> &D, std::optional<Token> After) {
+  if (!D)
+    return false;
+  if (After)
+    D->Suffix.push_back(*After);
+  D.reset();
+  return PendingReplacement != nullptr;
 }
 
 //===----------------------------------------------------------------------===//
@@ -1300,7 +1333,13 @@ TokenInjectionParser::onInitializerStart(Decl *ThisDecl) {
   if (P.Tok.is(tok::equal)) {
     Init.push_back(P.Tok);
     P.ConsumeToken();
-    P.ConsumeAndStoreInitializer(Init, CachedInitKind::DefaultInitializer);
+    // In a statement place (spec 7.5) the initializer ends at the ')' or ';'
+    // that ends the declaration there.
+    if (D->Site == DecoratorSite::Statement)
+      P.ConsumeAndStoreUntil(tok::r_paren, tok::semi, Init,
+                             /*StopAtSemi=*/false, /*ConsumeFinalToken=*/false);
+    else
+      P.ConsumeAndStoreInitializer(Init, CachedInitKind::DefaultInitializer);
   } else if (P.Tok.is(tok::l_paren) && !VD->getLexicalDeclContext()->isRecord()) {
     Init.push_back(P.Tok);
     P.ConsumeParen();
