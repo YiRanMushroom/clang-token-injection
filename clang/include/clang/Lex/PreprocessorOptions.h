@@ -140,6 +140,9 @@ public:
     /// recon/spec/behavior.md 4.5): native code imports it with
     /// `native import`, else with `import`.
     bool NativeVersion = false;
+    /// An input file of it (not a system header) that changed, or is gone,
+    /// since it was written: the module file is out of date. Empty if none.
+    std::string ChangedInput;
   };
   std::vector<NativeModuleBuild> NativeModuleBuilds;
 
