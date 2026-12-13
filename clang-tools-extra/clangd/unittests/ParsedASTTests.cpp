@@ -141,6 +141,22 @@ int x;
   EXPECT_FALSE(Spelled.empty());
 }
 
+// TOOL-CLANGD: the preamble takes in "module;" (Lexer::ComputePreamble); the
+// main file continues the global module fragment, so a declaration there is
+// not one before the module declaration.
+TEST(ParsedASTTest, GlobalModuleFragmentInPreamble) {
+  TestTU TU = TestTU::withCode(R"cpp(module;
+#include "h.h"
+using T = int;
+export module m;
+T x;
+)cpp");
+  TU.AdditionalFiles["h.h"] = "int y;";
+  TU.ExtraArgs = {"-std=c++20", "-xc++-module"};
+  auto AST = TU.build();
+  EXPECT_THAT(AST.getDiagnostics(), testing::IsEmpty());
+}
+
 TEST(ParsedASTTest, DoesNotGetIncludedTopDecls) {
   TestTU TU;
   TU.HeaderCode = R"cpp(
