@@ -1602,6 +1602,16 @@ void UnwrappedLineParser::parseStructuralElement(
       *IfLeftBrace = Tok;
     return;
   }
+  case tok::l_paren:
+    // gcpp: a consteval block, (consteval { ... }), is a declaration or a
+    // statement of its own, with or without a semicolon after it.
+    if (!IsCpp || Tokens->peekNextToken()->isNot(tok::kw_consteval))
+      break;
+    parseParens();
+    if (FormatTok->is(tok::semi))
+      nextToken();
+    addUnwrappedLine();
+    return;
   case tok::kw_template:
     // gcpp: an expansion statement, template for (...), is a for loop; the
     // line is a loop's for what starts it (TT_ExpansionStmtTemplate).
