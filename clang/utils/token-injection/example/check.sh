@@ -25,4 +25,8 @@ cmake --build "$B" $C
 # the native step, which always run).
 ! cmake --build "$B" $C | grep -E "Building|Scanning|Linking"
 test "$("$APP")" = 12
+# The compiles CMake runs and the plan's commands run with the same
+# runtime-path (4.6).
+test "$(grep -ho "path_list_prepend:[^ ]*" "$B"/build*.ninja | sort -u)" = \
+     "$(grep -rho "path_list_prepend:[^ ]*" "$B"/gcpp --include=native.ninja | sort -u)"
 echo ok

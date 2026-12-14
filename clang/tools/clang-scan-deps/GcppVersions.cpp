@@ -567,7 +567,9 @@ std::optional<std::string> driverQuery(StringRef Compiler,
   return (*Buf)->getBuffer().split('\n').first.trim().str();
 }
 
-/// The directory of the C++ runtime this process runs with, if found.
+/// The directory of the C++ runtime this process runs with, if found: the
+/// file mapped for \p Library (a soname, such as libstdc++.so.6) is named by
+/// its version (libstdc++.so.6.0.33).
 std::string ownRuntimeDir(StringRef Library) {
 #if defined(__linux__)
   std::ifstream Maps("/proc/self/maps");
@@ -577,7 +579,9 @@ std::string ownRuntimeDir(StringRef Library) {
     if (Slash == std::string::npos)
       continue;
     StringRef Path = StringRef(Line).substr(Slash).trim();
-    if (llvm::sys::path::filename(Path) == Library) {
+    StringRef Name = llvm::sys::path::filename(Path);
+    if (Name.consume_front(Library) &&
+        (Name.empty() || Name.starts_with("."))) {
       SmallString<256> Real;
       if (!llvm::sys::fs::real_path(llvm::sys::path::parent_path(Path), Real))
         return std::string(Real);
