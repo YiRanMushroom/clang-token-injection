@@ -1049,15 +1049,46 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
                 Targets[TargetOf[I]].NativeCompileOptions))
       return false;
 
-  // Native copies (cross builds): project targets named in native-link, and
-  // what they reach through links.
+  // Native copies (4.6): project targets named in native-link, and what they
+  // reach through links, in a cross build; in a build for the program's
+  // machine, those whose build waits for the native step: a target whose
+  // compiles, or those of a target it reaches through links, load native code.
+  std::vector<bool> Loads(Targets.size(), false);
+  for (size_t I = 0; I != Cmds.size(); ++I) {
+    llvm::opt::InputArgList Args;
+    for (const DriverArg &D : driverArgs(Cmds[I].CommandLine, Args))
+      if (isLoadArg(D, LoadDir, Cmds[I].Directory))
+        Loads[TargetOf[I]] = true;
+  }
+  auto WaitsForNative = [&](size_t T) {
+    std::vector<size_t> Queue{T};
+    std::set<size_t> Seen{T};
+    for (size_t Q = 0; Q != Queue.size(); ++Q) {
+      if (Loads[Queue[Q]])
+        return true;
+      for (const std::string &Ln : Targets[Queue[Q]].Links)
+        if (Seen.insert(TargetIndex[Ln]).second)
+          Queue.push_back(TargetIndex[Ln]);
+    }
+    return false;
+  };
   std::vector<bool> HasCopy(Targets.size(), false);
-  if (Cross) {
+  {
     std::vector<size_t> Todo;
     for (const TargetDesc &D : Targets)
-      for (const TargetDesc::Item &I : D.NativeLink)
-        if (!I.Target.empty())
-          Todo.push_back(TargetIndex[I.Target]);
+      for (const TargetDesc::Item &I : D.NativeLink) {
+        if (I.Target.empty())
+          continue;
+        size_t R = TargetIndex[I.Target];
+        // An executable cannot be linked (4.6).
+        if (Targets[R].Kind == "executable") {
+          Errs << "target '" << D.Name << "': native-link names '" << I.Target
+               << "', an executable; a native link takes libraries\n";
+          return false;
+        }
+        if (Cross || WaitsForNative(R))
+          Todo.push_back(R);
+      }
     while (!Todo.empty()) {
       size_t T = Todo.back();
       Todo.pop_back();
@@ -1314,7 +1345,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       std::string F;
       if (!I.Target.empty()) {
         const TargetDesc &R = Targets[TargetIndex[I.Target]];
-        if (!Cross && R.File)
+        if (!HasCopy[TargetIndex[I.Target]] && R.File)
           F = *R.File;
       } else if (StringRef(I.Str).starts_with("-L") && I.Str.size() > 2) {
         // A library whose DLL is not next to its import library gives that
@@ -1605,7 +1636,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
           continue;
         }
         size_t R = TargetIndex[I.Target];
-        if (Cross) {
+        if (HasCopy[R]) {
           std::set<size_t> Seen;
           CopyItems(R, Items, Seen);
         } else if (Targets[R].File) {
@@ -1632,6 +1663,71 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       L.A.Command = std::move(C);
       Links.push_back(std::move(L));
     }
+  }
+
+  // A cycle among the native step's actions (4.6): a native library whose
+  // link reaches a native copy whose compiles load that library.
+  {
+    struct Node {
+      const Action *A;
+      std::string What;
+    };
+    std::vector<Node> Nodes;
+    for (const PlannedCompile &P : Plan)
+      if (P.Needed && P.V->NM)
+        Nodes.push_back(
+            {&P.A, "the compile of " + P.File +
+                       " for the native "
+                       "machine (target '" +
+                       Targets[TargetOf[(&P - Plan.data()) / 3]].Name + "')"});
+    for (const PlannedImport &M : Imports)
+      Nodes.push_back({&M.A, "the compile of imported module " + M.Name});
+    for (const PlannedLink &L : Links)
+      Nodes.push_back({&L.A, (L.Kind == "native" ? "the native library of '"
+                                                 : "the native copy of '") +
+                                 L.Target + "'"});
+    llvm::StringMap<size_t> Producer;
+    for (size_t N = 0; N != Nodes.size(); ++N)
+      for (const std::string &O : Nodes[N].A->Outputs)
+        Producer[O] = N;
+    auto Deps = [&](size_t N) {
+      std::vector<size_t> Out;
+      auto Add = [&](const std::string &F) {
+        if (auto It = Producer.find(F); It != Producer.end())
+          Out.push_back(It->second);
+      };
+      for (const std::string &F : Nodes[N].A->Inputs)
+        Add(F);
+      if (Nodes[N].A->Order)
+        for (const std::string &F : *Nodes[N].A->Order)
+          Add(F);
+      return Out;
+    };
+    // 0: not visited, 1: on the path, 2: done.
+    std::vector<char> State(Nodes.size(), 0);
+    std::vector<size_t> Path;
+    std::function<bool(size_t)> Visit = [&](size_t N) {
+      State[N] = 1;
+      Path.push_back(N);
+      for (size_t M : Deps(N)) {
+        if (State[M] == 1) {
+          Errs << "the native step has a cycle:";
+          auto It = llvm::find(Path, M);
+          for (; It != Path.end(); ++It)
+            Errs << "\n  " << Nodes[*It].What << " needs";
+          Errs << "\n  " << Nodes[M].What << "\n";
+          return false;
+        }
+        if (State[M] == 0 && !Visit(M))
+          return false;
+      }
+      Path.pop_back();
+      State[N] = 2;
+      return true;
+    };
+    for (size_t N = 0; N != Nodes.size(); ++N)
+      if (State[N] == 0 && !Visit(N))
+        return false;
   }
 
   // plan.json.
