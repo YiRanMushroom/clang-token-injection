@@ -2760,18 +2760,24 @@ void TokenInjectionParser::rewriteMacroDeclaration(
   bool HasThis = Written[FirstParam].is(tok::kw_this);
   bool Receiver = !IsOperator && HasThis;
   unsigned Skip = HasThis && !MemberOperator ? 1 : 0;
-  // Spec 3.2: 'this ..., ...' takes any receiver, as plain tokens and
-  // unranked, and any arguments: as for 'this ...', the receiver and the
-  // arguments meet the parameter list '(...)'.
+  // Spec 3.2: a receiver 'this ...' accepts any receiver, as plain tokens,
+  // and does not rank it. Followed by '...' only (or by nothing), the
+  // receiver and the arguments meet the parameter list '(...)'. Followed by
+  // a position with a written type, the receiver is a parameter 'auto &&'
+  // that selectMacro leaves out of the ranking (AnyReceiver).
+  bool AnyReceiver = false;
   if (Receiver && FirstParam + 2 < CloseIdx &&
       Written[FirstParam + 1].is(tok::ellipsis) &&
       Written[FirstParam + 2].is(tok::comma)) {
-    if (!(Written[FirstParam + 3].is(tok::ellipsis) &&
-          FirstParam + 4 == CloseIdx))
-      P.Diag(Written[FirstParam + 3], diag::err_ti_macro_untyped_receiver_typed);
     Skip = 3;
+    AnyReceiver = !(Written[FirstParam + 3].is(tok::ellipsis) &&
+                    FirstParam + 4 == CloseIdx);
   }
   Rewrite.push_back(Written[OpenIdx]);
+  if (AnyReceiver)
+    for (tok::TokenKind K : {tok::kw_auto, tok::ampamp, tok::comma})
+      Rewrite.push_back(
+          makeRewriteToken(P.PP, K, Written[FirstParam].getLocation()));
   Rewrite.append(Written.begin() + FirstParam + Skip,
                  Written.begin() + CloseIdx + 1);
   if (AddSemi)
@@ -2819,7 +2825,7 @@ void TokenInjectionParser::rewriteMacroDeclaration(
                   : NoBang   ? TIMacroAttr::NoBangForm
                   : Receiver ? TIMacroAttr::ReceiverForm
                              : TIMacroAttr::PlainForm;
-  DS.setTIMacro(Form, Impl);
+  DS.setTIMacro(Form, Impl, AnyReceiver);
 }
 
 void TokenInjectionParser::onBlockStatementEnd(Parser::StmtVector &Stmts,

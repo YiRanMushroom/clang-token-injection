@@ -398,9 +398,6 @@ def err_ti_macro_decl_empty_impl : Error<
 def err_ti_macro_decl_after_impl : Error<
   "expected ';' after the implementation function of "
   "%select{expression|operator}0 macro %1">;
-def err_ti_macro_untyped_receiver_typed : Error<
-  "a position with a written type after the receiver 'this ...' is not "
-  "implemented">;
 def err_ti_macro_decl_bad_impl : Error<
   "the implementation of %select{expression|operator}0 macro %1 is not a "
   "'consteval' function callable as a macro (std::meta::token_sequence "

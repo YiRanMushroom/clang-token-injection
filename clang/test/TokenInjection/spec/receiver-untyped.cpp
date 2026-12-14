@@ -6,6 +6,7 @@
 // receiver form is 'name!(this ..., ...)'. The receiver is still read as an
 // expression before the '.', and its type is used for argument-dependent
 // lookup.
+// expected-no-diagnostics
 #include <meta>
 using namespace std::meta;
 using seq = token_sequence;
@@ -38,6 +39,20 @@ int g() {
 }
 static_assert(twice!(3) == 6 && (4).twice!() == 8);
 
-// A written type after 'this ...' is not implemented.
-consteval seq bad_impl(seq, seq) { return ^^{ 0 }; }
-consteval bad!(this ..., int) = bad_impl;   // expected-error {{a position with a written type after the receiver 'this ...' is not implemented}}
+// A position with a written type after 'this ...': the receiver is still
+// any receiver, unranked; the typed position chooses.
+consteval seq at_impl(seq r, seq a) { return ^^{ (\(r)).v + \(a) }; }
+consteval at!(this ..., int) = at_impl;
+static_assert(p.at!(1) == 5);
+static_assert((Pt{2}).at!(3) == 5);
+
+consteval seq one_impl(seq, seq) { return ^^{ 1 }; }
+consteval seq two_impl(seq, seq) { return ^^{ 2 }; }
+consteval sel!(this ..., int) = one_impl;
+consteval sel!(this const Pt &, long) = two_impl;
+constexpr int sel_int() { Pt q{1}; return q.sel!(1); }
+// Ranked, the receiver q would bind better to the 'this ...' declaration's
+// parameter than to 'const Pt &' and the call would be ambiguous; unranked,
+// the long argument chooses.
+constexpr int sel_long() { Pt q{1}; return q.sel!(1L); }
+static_assert(sel_int() == 1 && sel_long() == 2);

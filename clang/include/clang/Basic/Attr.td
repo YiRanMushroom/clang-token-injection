@@ -1093,7 +1093,8 @@ def TIHiding : Attr {
 // the function is the same macro.
 def TIMacro : InheritableAttr {
   let Spellings = [];
-  let Args = [ExprArgument<"Impl", /*opt=*/1>, UnsignedArgument<"Form">];
+  let Args = [ExprArgument<"Impl", /*opt=*/1>, UnsignedArgument<"Form">,
+              BoolArgument<"AnyReceiver", /*opt=*/1>];
   let TemplateDependent = 1;
   let SemaHandler = 0;
   let Documentation = [InternalOnly];
@@ -1111,6 +1112,8 @@ def TIMacro : InheritableAttr {
     NoBangForm = 4,
   };
   MacroForm getMacroForm() const { return MacroForm(getForm()); }
+  // getAnyReceiver(): the receiver was declared 'this ...' and is the first
+  // parameter, which accepts any type and is not ranked (spec 3.2).
   }];
 }
 
