@@ -1447,7 +1447,7 @@ static bool evaluateInject(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
                      Ctx.getCallingFunction()),
                  TokenInjectionDump::entityName(Target), Site.getBegin(),
                  /*Extra=*/"", Seq);
-  // The final class definitions: who queued what is parsed at the call.
+  // The final class definitions: who queued what, by the call.
   if (TokenInjectionDump *CF = TIS->getClassFinalDump(); CF && Op != 3)
     CF->noteInjectionBy(
         Site.getBegin(),

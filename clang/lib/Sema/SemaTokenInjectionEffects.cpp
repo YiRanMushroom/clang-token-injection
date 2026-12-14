@@ -139,9 +139,14 @@ private:
 
 void EffectJournal::queueInjection(InjectionSource Source, Decl *Target,
                                    const TokenSequence *Seq,
-                                   SourceRange Site) {
+                                   SourceRange Call) {
+  // Spec 0.3a: the tokens are located at the construct that inserted them,
+  // the block, wherever the call is and wherever the tokens go.
+  SourceRange Site = Call;
+  if (Source.Block && Source.Block->getLocation().isValid())
+    Site = SourceRange(Source.Block->getLocation());
   uint64_t Serial = NextSerial++;
-  Pending.push_back({Source, Target, Seq, Site, Serial});
+  Pending.push_back({Source, Target, Seq, Site, Call, Serial});
   record(std::make_unique<QueuedInjection>(*this, Serial));
 }
 
@@ -250,7 +255,7 @@ void EffectJournal::queueAtRuntime(InjectionSource Source, Decl *Namespace,
                                    bool AllowDuplicates) {
   uint64_t Serial = NextSerial++;
   AtRuntime.push_back(
-      {{Source, Namespace, Seq, Site, Serial}, AllowDuplicates});
+      {{Source, Namespace, Seq, Site, Site, Serial}, AllowDuplicates});
   record(std::make_unique<QueuedInjection>(*this, Serial));
 }
 

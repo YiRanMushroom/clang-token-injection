@@ -90,11 +90,29 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
   SmallVector<Run, 4> Runs;
   SmallVector<std::pair<unsigned, unsigned>, 64> Extents(Toks.size());
   for (unsigned I = 0, N = Toks.size(); I != N; ++I) {
-    const Token &Tok = Toks[I];
+    Token &Tok = Toks[I];
     SourceLocation Loc = Tok.getLocation();
-    // Without a location, or re-injected from an earlier expansion.
-    if (Loc.isInvalid() || Loc.isMacroID())
+    if (Loc.isInvalid())
       continue;
+    if (Loc.isMacroID()) {
+      // Spec 0.3a: a token of a preprocessor macro expanded in the token
+      // sequence, outside the site, is an inserted token too: it gets a
+      // location at the site, spelled where it is. One re-injected from an
+      // earlier expansion keeps its location.
+      const SrcMgr::ExpansionInfo &E =
+          SM.getSLocEntry(SM.getFileID(Loc)).getExpansion();
+      if (E.getKind() != SrcMgr::ExpansionKind::Macro || GivenCode ||
+          Tok.isAnnotation())
+        continue;
+      auto [EFID, EOff] = SM.getDecomposedLoc(SM.getExpansionLoc(Loc));
+      if (InSite(EFID, EOff))
+        continue;
+      Tok.setLocation(SM.createExpansionLoc(
+          SM.getSpellingLoc(Loc), Begin, End, std::max(Tok.getLength(), 1u),
+          /*ExpansionIsTokenRange=*/true, /*LoadedID=*/0, /*LoadedOffset=*/0,
+          Kind));
+      continue;
+    }
     auto [FID, Off] = SM.getDecomposedLoc(Loc);
     if (!GivenCode && InSite(FID, Off))
       continue;

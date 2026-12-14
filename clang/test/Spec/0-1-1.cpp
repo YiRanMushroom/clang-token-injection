@@ -30,7 +30,7 @@ static_assert(wrap!(peek!()) == 'c' + 0);
 // read (added: the second run defines counter::ran again).
 namespace counter {}
 consteval seq id_once(seq, seq a) {
-  queue_injection(^^counter, ^^{ int ran = 1; }); // expected-error {{redefinition of 'ran'}}
+  queue_injection(^^counter, ^^{ int ran = 1; }); // expected-error@39 {{redefinition of 'ran'}}
   return ^^{ (\(a)) };
 }
 consteval idc!(int) = id_once;

@@ -50,8 +50,12 @@ struct PendingInjection {
   /// The namespace or class to inject into, or null: where the block is.
   Decl *Target;
   const TokenSequence *Seq;
-  /// The call of queue_injection.
+  /// Where the tokens are located (spec 0.3a): the block that queued them
+  /// (that of a macro call stands at the call), else the call.
   SourceRange Site;
+  /// The call of queue_injection (or try_queue): who queued them, for
+  /// -fdump-lang-class-final.
+  SourceRange Call;
   /// Identifies the entry for the undo of its effect.
   uint64_t Serial;
 };

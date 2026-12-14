@@ -119,6 +119,6 @@ constexpr auto unchecked = ^^{ auto bad = ^^{ \(no_such_name) \(nor_this) }; };
 
 // clang: Clang's wording.
 consteval {
-  queue_injection(^^{ constexpr auto bad = ^^{ \(no_such_name) }; });	// expected-error {{use of undeclared identifier 'no_such_name'}}
-  // expected-note@-1 {{in token sequence injected here}}
+  queue_injection(^^{ constexpr auto bad = ^^{ \(no_such_name) }; });	// expected-error@121 {{use of undeclared identifier 'no_such_name'}}
+  // expected-note@121 {{in token sequence injected here}}
 }
