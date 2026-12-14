@@ -44,9 +44,15 @@ namespace __vec {
   (void)__builtin_meta_library_error(__what, __n);
   __builtin_unreachable();
 }
+} // namespace __vec
+
+/// gtl::vector<T> (17.6), one class template: a vector on raw memory for the
+/// types std::meta::raw::load/store accept, a vector of objects for every
+/// other T. The second parameter, which chooses, is not written.
+template <class _Tp, bool = std::meta::raw::storable<_Tp>> class vector;
 
 /// A vector of storable elements in raw memory.
-template <class _Tp> class __raw_vector {
+template <class _Tp> class vector<_Tp, true> {
   static constexpr std::size_t __sz = sizeof(_Tp);
   std::meta::raw::address __p_ = 0;
   std::size_t __n_ = 0;
@@ -154,37 +160,37 @@ public:
   };
   using const_iterator = iterator;
 
-  consteval __raw_vector() = default;
-  consteval explicit __raw_vector(size_type __n) : __raw_vector(__n, _Tp()) {}
-  consteval __raw_vector(size_type __n, const _Tp &__v) { assign(__n, __v); }
-  consteval __raw_vector(std::initializer_list<_Tp> __l) {
+  consteval vector() = default;
+  consteval explicit vector(size_type __n) : vector(__n, _Tp()) {}
+  consteval vector(size_type __n, const _Tp &__v) { assign(__n, __v); }
+  consteval vector(std::initializer_list<_Tp> __l) {
     reserve(__l.size());
     for (const _Tp &__v : __l)
       push_back(__v);
   }
-  consteval __raw_vector(const std::vector<_Tp> &__v) {
+  consteval vector(const std::vector<_Tp> &__v) {
     reserve(__v.size());
     for (const _Tp &__e : __v)
       push_back(__e);
   }
   template <class _It>
     requires(!std::is_integral_v<_It>)
-  consteval __raw_vector(_It __first, _It __last) {
+  consteval vector(_It __first, _It __last) {
     for (; __first != __last; ++__first)
       push_back(*__first);
   }
-  consteval __raw_vector(const __raw_vector &__o) {
+  consteval vector(const vector &__o) {
     __grow(__o.__n_);
     if (__o.__n_)
       std::meta::raw::copy(__p_, __o.__p_, __o.__n_ * __sz);
     __n_ = __o.__n_;
   }
-  consteval __raw_vector(__raw_vector &&__o)
+  consteval vector(vector &&__o)
       : __p_(__o.__p_), __n_(__o.__n_), __cap_(__o.__cap_) {
     __o.__p_ = 0;
     __o.__n_ = __o.__cap_ = 0;
   }
-  consteval __raw_vector &operator=(const __raw_vector &__o) {
+  consteval vector &operator=(const vector &__o) {
     if (this != &__o) {
       __n_ = 0;
       __grow(__o.__n_);
@@ -194,7 +200,7 @@ public:
     }
     return *this;
   }
-  consteval __raw_vector &operator=(__raw_vector &&__o) {
+  consteval vector &operator=(vector &&__o) {
     if (this != &__o) {
       std::meta::raw::address __p = __p_;
       std::size_t __c = __cap_;
@@ -207,7 +213,7 @@ public:
     }
     return *this;
   }
-  constexpr ~__raw_vector() {
+  constexpr ~vector() {
     if consteval {
       if (__p_)
         std::meta::raw::free(__p_);
@@ -260,7 +266,7 @@ public:
   }
   consteval void pop_back() {
     if (__n_ == 0)
-      __error("gtl::vector::pop_back: empty vector");
+      __vec::__error("gtl::vector::pop_back: empty vector");
     --__n_;
   }
   consteval void clear() { __n_ = 0; }
@@ -295,14 +301,14 @@ public:
     __n_ -= __j - __i;
     return iterator(__at(__i));
   }
-  consteval void swap(__raw_vector &__o) {
-    __raw_vector __t = static_cast<__raw_vector &&>(__o);
-    __o = static_cast<__raw_vector &&>(*this);
-    *this = static_cast<__raw_vector &&>(__t);
+  consteval void swap(vector &__o) {
+    vector __t = static_cast<vector &&>(__o);
+    __o = static_cast<vector &&>(*this);
+    *this = static_cast<vector &&>(__t);
   }
 
-  friend consteval bool operator==(const __raw_vector &__a,
-                                   const __raw_vector &__b) {
+  friend consteval bool operator==(const vector &__a,
+                                   const vector &__b) {
     if (__a.__n_ != __b.__n_)
       return false;
     if constexpr (std::is_integral_v<_Tp> || std::is_enum_v<_Tp>)
@@ -314,7 +320,7 @@ public:
       return true;
     }
   }
-  friend consteval bool operator==(const __raw_vector &__a,
+  friend consteval bool operator==(const vector &__a,
                                    const std::vector<_Tp> &__b) {
     if (__a.__n_ != __b.size())
       return false;
@@ -325,12 +331,12 @@ public:
   }
 
   /// gather: \p __which for \p __r, in one primitive when the room is enough.
-  static consteval __raw_vector __gather(std::meta::info __r, std::meta::raw::list __which,
+  static consteval vector __gather(std::meta::info __r, std::meta::raw::list __which,
                                          std::meta::access_context __ctx,
                                          std::meta::info __type = {})
     requires std::is_same_v<_Tp, std::meta::info>
   {
-    __raw_vector __v;
+    vector __v;
     __v.__grow(8);
     bool __ann = __type != std::meta::info();
     for (;;) {
@@ -349,7 +355,7 @@ public:
 /// A vector of other elements on the evaluator's memory (std::allocator<T>).
 /// It moves its elements with relocate_range when it grows, inserts or erases,
 /// never one by one; elements are objects, so access gives references.
-template <class _Tp> class __heap_vector {
+template <class _Tp> class vector<_Tp, false> {
   _Tp *__b_ = nullptr;
   std::size_t __n_ = 0;
   std::size_t __cap_ = 0;
@@ -399,27 +405,27 @@ public:
   using iterator = _Tp *;
   using const_iterator = const _Tp *;
 
-  constexpr __heap_vector() = default;
-  consteval explicit __heap_vector(size_type __n) { resize(__n); }
-  consteval __heap_vector(size_type __n, const _Tp &__v) { assign(__n, __v); }
-  consteval __heap_vector(std::initializer_list<_Tp> __l)
-      : __heap_vector(__l.begin(), __l.end()) {}
-  consteval __heap_vector(const std::vector<_Tp> &__v)
-      : __heap_vector(__v.begin(), __v.end()) {}
+  constexpr vector() = default;
+  consteval explicit vector(size_type __n) { resize(__n); }
+  consteval vector(size_type __n, const _Tp &__v) { assign(__n, __v); }
+  consteval vector(std::initializer_list<_Tp> __l)
+      : vector(__l.begin(), __l.end()) {}
+  consteval vector(const std::vector<_Tp> &__v)
+      : vector(__v.begin(), __v.end()) {}
   template <class _It>
     requires(!std::is_integral_v<_It>)
-  consteval __heap_vector(_It __first, _It __last) {
+  consteval vector(_It __first, _It __last) {
     for (; __first != __last; ++__first)
       emplace_back(*__first);
   }
-  consteval __heap_vector(const __heap_vector &__o)
-      : __heap_vector(__o.begin(), __o.end()) {}
-  constexpr __heap_vector(__heap_vector &&__o)
+  consteval vector(const vector &__o)
+      : vector(__o.begin(), __o.end()) {}
+  constexpr vector(vector &&__o)
       : __b_(__o.__b_), __n_(__o.__n_), __cap_(__o.__cap_) {
     __o.__b_ = nullptr;
     __o.__n_ = __o.__cap_ = 0;
   }
-  consteval __heap_vector &operator=(const __heap_vector &__o) {
+  consteval vector &operator=(const vector &__o) {
     if (this != &__o) {
       clear();
       reserve(__o.__n_);
@@ -428,7 +434,7 @@ public:
     }
     return *this;
   }
-  constexpr __heap_vector &operator=(__heap_vector &&__o) {
+  constexpr vector &operator=(vector &&__o) {
     if (this != &__o) {
       __release();
       __b_ = __o.__b_;
@@ -439,7 +445,7 @@ public:
     }
     return *this;
   }
-  constexpr ~__heap_vector() { __release(); }
+  constexpr ~vector() { __release(); }
 
   consteval operator std::vector<_Tp>() const {
     return std::vector<_Tp>(begin(), end());
@@ -490,7 +496,7 @@ public:
   consteval void push_back(_Tp &&__v) { emplace_back(static_cast<_Tp &&>(__v)); }
   consteval void pop_back() {
     if (__n_ == 0)
-      __error("gtl::vector::pop_back: empty vector");
+      __vec::__error("gtl::vector::pop_back: empty vector");
     std::destroy_at(__b_ + --__n_);
   }
   constexpr void clear() {
@@ -557,7 +563,7 @@ public:
     __n_ -= __j - __i;
     return __b_ + __i;
   }
-  constexpr void swap(__heap_vector &__o) {
+  constexpr void swap(vector &__o) {
     _Tp *__b = __b_;
     std::size_t __n = __n_, __c = __cap_;
     __b_ = __o.__b_;
@@ -568,8 +574,8 @@ public:
     __o.__cap_ = __c;
   }
 
-  friend consteval bool operator==(const __heap_vector &__a,
-                                   const __heap_vector &__b) {
+  friend consteval bool operator==(const vector &__a,
+                                   const vector &__b) {
     if (__a.__n_ != __b.__n_)
       return false;
     for (std::size_t __i = 0; __i != __a.__n_; ++__i)
@@ -577,7 +583,7 @@ public:
         return false;
     return true;
   }
-  friend consteval bool operator==(const __heap_vector &__a,
+  friend consteval bool operator==(const vector &__a,
                                    const std::vector<_Tp> &__b) {
     if (__a.__n_ != __b.size())
       return false;
@@ -588,17 +594,15 @@ public:
   }
 };
 
-template <class _Tp>
-using __vector_for = std::conditional_t<std::meta::raw::storable<_Tp>, __raw_vector<_Tp>,
-                                        __heap_vector<_Tp>>;
-} // namespace __vec
-
-/// A vector on raw memory for the types std::meta::raw::load/store accept,
-/// std::vector<T> for every other T.
-template <class _Tp> using vector = __vec::__vector_for<_Tp>;
+// As std::vector's.
+template <class _Tp> vector(std::initializer_list<_Tp>) -> vector<_Tp>;
+template <class _Tp> vector(std::size_t, const _Tp &) -> vector<_Tp>;
+template <class _Tp> vector(const std::vector<_Tp> &) -> vector<_Tp>;
+template <std::input_iterator _It>
+vector(_It, _It) -> vector<std::iter_value_t<_It>>;
 
 namespace __vec {
-using __infos = __raw_vector<std::meta::info>;
+using __infos = vector<std::meta::info>;
 consteval std::meta::access_context __unchecked() {
   return std::meta::access_context::unchecked();
 }

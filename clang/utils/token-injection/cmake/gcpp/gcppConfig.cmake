@@ -214,17 +214,17 @@ function(_gcpp_uses t out)
     list(POP_FRONT todo cur)
     _gcpp_link_items(${cur} items)
     foreach(i IN LISTS items)
+      # As CMake stores it ($<LINK_ONLY:gcpp::gcpp>, ...); through what the
+      # items link, imported targets too (gcpp::gtl, gcpp::std_all).
+      _gcpp_link_item("${i}" i)
       if(i STREQUAL "gcpp::gcpp")
         set(${out} TRUE PARENT_SCOPE)
         return()
       endif()
       _gcpp_real_target("${i}" r)
       if(r AND NOT r IN_LIST seen)
-        get_target_property(imported ${r} IMPORTED)
-        if(NOT imported)
-          list(APPEND seen ${r})
-          list(APPEND todo ${r})
-        endif()
+        list(APPEND seen ${r})
+        list(APPEND todo ${r})
       endif()
     endforeach()
   endwhile()
@@ -846,21 +846,33 @@ function(_gcpp_setup)
 
   _gcpp_runtime_env(env)
   foreach(t IN LISTS users)
+    # An INTERFACE library compiles nothing: the targets that link it use
+    # gcpp through it and get these.
+    get_target_property(type ${t} TYPE)
+    if(type STREQUAL "INTERFACE_LIBRARY")
+      continue()
+    endif()
     add_dependencies(${t} gcpp-native)
     # The file exists from configure on (empty until the plan step writes
     # it): other compiles may copy the target's options and run before the
     # plan step, such as the scan of CMake 4.5's synthesized std module
-    # targets (@cmake_cxx_std@synth_N).
-    if(NOT EXISTS "${dir}/load/${t}.rsp")
-      file(WRITE "${dir}/load/${t}.rsp" "")
+    # targets (@cmake_cxx_std@synth_N). One per configuration.
+    set(empty "${dir}/load/${t}.rsp")
+    if(multi)
+      set(empty "")
+      foreach(c IN LISTS CMAKE_CONFIGURATION_TYPES)
+        list(APPEND empty "${CMAKE_BINARY_DIR}/gcpp/${c}/load/${t}.rsp")
+      endforeach()
     endif()
-    target_compile_options(${t} PRIVATE "@${dir}/load/${t}.rsp")
-    # A change in what the target loads reruns its compiles.
-    _gcpp_sources(${t} files sets)
-    if(files)
-      set_property(SOURCE ${files} TARGET_DIRECTORY ${t} APPEND PROPERTY
-                   OBJECT_DEPENDS "${dir}/load/${t}.rsp")
-    endif()
+    foreach(f IN LISTS empty)
+      if(NOT EXISTS "${f}")
+        file(WRITE "${f}" "")
+      endif()
+    endforeach()
+    # A change in what the target loads reruns its compiles: the file is in
+    # their dependency files.
+    target_compile_options(${t} PRIVATE "@${dir}/load/${t}.rsp"
+      "SHELL:-Xclang -fdepfile-entry=${dir}/load/${t}.rsp")
     if(env)
       get_target_property(l ${t} CXX_COMPILER_LAUNCHER)
       if(NOT l)
