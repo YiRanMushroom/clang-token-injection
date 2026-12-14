@@ -4449,6 +4449,8 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
                     options::OPT_fno_decorators);
   Args.addOptInFlag(CmdArgs, options::OPT_fexperimental_macro_support,
                     options::OPT_fno_experimental_macro_support);
+  Args.addOptInFlag(CmdArgs, options::OPT_frelaxed_dependent_names,
+                    options::OPT_fno_relaxed_dependent_names);
   Args.AddLastArg(CmdArgs, options::OPT_fexpansion_depth_EQ);
   Args.addOptInFlag(CmdArgs, options::OPT_fsplice_ctor_dtor,
                     options::OPT_fno_splice_ctor_dtor);
@@ -4541,6 +4543,8 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
            options::OPT_fno_decorators,
            options::OPT_fexperimental_macro_support,
            options::OPT_fno_experimental_macro_support,
+           options::OPT_frelaxed_dependent_names,
+           options::OPT_fno_relaxed_dependent_names,
            options::OPT_fexpansion_depth_EQ,
            options::OPT_fsplice_ctor_dtor, options::OPT_fno_splice_ctor_dtor,
            options::OPT_fexceptions, options::OPT_fno_exceptions,

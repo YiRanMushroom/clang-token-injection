@@ -4234,6 +4234,12 @@ defm experimental_macro_support : BoolFOption<"experimental-macro-support",
           "consteval blocks at each instantiation, with the arguments known "
           "(experimental; implies -ftoken-injection)">,
   NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
+defm relaxed_dependent_names : BoolFOption<"relaxed-dependent-names",
+  LangOpts<"RelaxedDependentNames">, DefaultFalse,
+  PosFlag<SetTrue, [], [], "With -fexperimental-macro-support, allow "
+          "'typename' and 'template' to be left out before a dependent name "
+          "in template parts read at the instantiation">,
+  NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
 defm decorators : BoolFOption<"decorators",
   LangOpts<"Decorators">, DefaultFalse,
   PosFlag<SetTrue, [], [], "Enable experimental decorators @d on "

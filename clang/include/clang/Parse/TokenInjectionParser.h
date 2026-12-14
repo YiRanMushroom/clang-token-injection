@@ -69,19 +69,41 @@ public:
   /// name!(...), an identifier that names a macro declared without '!',
   /// 'consteval {', 'static {' or '@', outside token sequence literals.
   bool templateBodyUsesMacros(ArrayRef<Token> Toks);
+  /// What storeTemplateBody did with a body.
+  enum class StoredBody {
+    /// It uses macros or blocks: \p Toks hold it, to be kept.
+    Kept,
+    /// It is put back to be read now, as if at the instantiation, followed by
+    /// a marker; finishAsIfBody ends it (spec 3a.6: a name that leaves out
+    /// 'typename' or 'template' drops that read, and the body is kept).
+    AsIf,
+    /// It is put back to be read now (delayed template parsing).
+    Parsed,
+  };
   /// Stores the function body that starts at the current token in \p Toks
-  /// (macros declared without '!' not expanded) and returns true if it is
-  /// to be kept (templateBodyUsesMacros); otherwise puts it back, to be
-  /// parsed now.
-  bool storeTemplateBody(CachedTokens &Toks);
+  /// (macros declared without '!' not expanded) and says what is done with
+  /// it. \p SiteScope: the scope whose names the body sees, for keeping it.
+  StoredBody storeTemplateBody(CachedTokens &Toks, Scope *SiteScope);
   /// The body \p Toks of the function template pattern \p FD, in the scope
   /// \p S (its template parameters'), is kept and read at each
   /// instantiation (SemaTokenInjection::BuildKeptTemplateBody).
   void keepTemplateBody(FunctionDecl *FD, CachedTokens &Toks, Scope *S);
-  /// The body of the generic lambda being parsed, at its '{', if it is
-  /// kept (3a.2: no capture-default, and it uses macros or blocks); null if
-  /// it is to be parsed now.
-  Stmt *keepGenericLambdaBody();
+  /// After the body of \p FD that storeTemplateBody put back (AsIf): goes
+  /// past its marker; if the read was dropped, \p FD's body is kept.
+  void finishAsIfBody(Decl *FD);
+  /// The body of the lambda being parsed, at its '{': a generic lambda
+  /// without a capture-default keeps it if it uses macros or blocks, or if
+  /// its read leaves out 'typename' or 'template' (3a.2, 3a.6); otherwise it
+  /// is parsed now.
+  StmtResult parseLambdaBody();
+  /// At a statement of a compound statement: if the as-if body being read
+  /// was dropped, the rest of it is skipped (the statement loops end).
+  void skipDroppedAsIfBody();
+  /// At the start of a statement of an as-if body: a dependent qualified
+  /// name without 'typename' followed by a declarator ('T::type * p;',
+  /// 'T::type & r = x;'), which Clang reads as an expression, drops it.
+  void checkOmittedTypename();
+  bool DropAsIfBody() override;
 
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
@@ -1069,6 +1091,20 @@ private:
   Parser &P;
   /// The innermost nested parse of injected tokens, if any.
   InjectedParseScope *InnermostParse = nullptr;
+  /// Spec 3a.6: the bodies read at their definition as if at the
+  /// instantiation (storeTemplateBody), innermost last.
+  struct AsIfBody {
+    CachedTokens Toks;
+    InjectionSite Site;
+    /// The parse it is read in: a name in a nested parse is not its own.
+    InjectedParseScope *Parse;
+    bool Dropped = false;
+    bool WasSuppressed = false;
+  };
+  SmallVector<std::unique_ptr<AsIfBody>, 2> AsIfBodies;
+  /// Goes past the marker of the innermost as-if body; returns it if its
+  /// read was dropped.
+  std::unique_ptr<AsIfBody> endAsIfBody();
   /// IsWellFormed: the next nested parse ends its tokens with a cut-off
   /// token (InjectedParseScope::enterTokens), and sets CutOffParse.
   bool PendingCutOff = false;

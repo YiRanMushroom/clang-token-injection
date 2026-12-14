@@ -308,6 +308,14 @@ public:
                                                ArrayRef<Token> Toks,
                                                const InjectionSite &At) = 0;
 
+  /// Spec 3a.6 (-fexperimental-macro-support): the parse has reached a
+  /// dependent name that leaves out 'typename' or 'template', in a function
+  /// template's or generic lambda's body read at its definition (one with no
+  /// macro or block). That parse is dropped and the body kept, to be read at
+  /// each instantiation, where what the name is is known. Returns true if
+  /// it was dropped (diagnostics are suppressed until the body ends).
+  virtual bool DropAsIfBody() = 0;
+
   /// The result of a well-formedness trial: whether no error was diagnosed
   /// before the parser reached the cut-off; whether the parse stopped inside
   /// a construct (a class, a function, a declaration) instead of between two

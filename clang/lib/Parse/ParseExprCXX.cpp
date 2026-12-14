@@ -26,6 +26,7 @@
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCodeCompletion.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/SemaReflection.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/ErrorHandling.h"
@@ -597,12 +598,35 @@ bool Parser::ParseOptionalCXXScopeSpecifier(
         continue;
       }
 
+      // Spec 3a.6 (-fexperimental-macro-support): in template code read with
+      // the arguments known, the name is a template or not as the known
+      // scope says; 'template' may be left out.
+      bool KnownTemplate = false;
+      if (MemberOfUnknownSpecialization && !Disambiguation && !IsTypename &&
+          getLangOpts().ExperimentalMacroSupport) {
+        std::optional<bool> Known =
+            ObjectType ? Actions.TokenInjection().isKnownMemberTemplate(
+                             Actions.GetTypeFromParser(ObjectType), &II,
+                             Tok.getLocation())
+                       : Actions.TokenInjection().isKnownTemplateName(
+                             SS, &II, Tok.getLocation());
+        if (Known) {
+          KnownTemplate = *Known;
+          MemberOfUnknownSpecialization = *Known;
+        }
+      }
+
       if (MemberOfUnknownSpecialization && !Disambiguation &&
           (ObjectType || SS.isSet()) &&
-          (IsTypename || isTemplateArgumentList(1) == TPResult::True)) {
+          (IsTypename || KnownTemplate ||
+           isTemplateArgumentList(1) == TPResult::True)) {
+        // Spec 3a.6: in a body read as if at the instantiation, the read is
+        // dropped (the body is read at each instantiation).
+        if (getLangOpts().ExperimentalMacroSupport && !KnownTemplate)
+          TokenInjection->DropAsIfBody();
         // If we had errors before, ObjectType can be dependent even without any
         // templates. Do not report missing template keyword in that case.
-        if (!ObjectHadErrors) {
+        if (!ObjectHadErrors && !KnownTemplate) {
           // We have something like t::getAs<T>, where getAs is a
           // member of an unknown specialization. However, this will only
           // parse correctly as a template, so suggest the keyword 'template'
@@ -1566,8 +1590,7 @@ ExprResult Parser::ParseLambdaExpressionAfterIntroducer(
 
   // Spec 3a.2: a generic lambda's body that is kept is read for each
   // specialization of its call operator.
-  Stmt *Kept = TokenInjection->keepGenericLambdaBody();
-  StmtResult Stmt(Kept ? Kept : ParseCompoundStatementBody());
+  StmtResult Stmt(TokenInjection->parseLambdaBody());
   BodyScope.Exit();
   TemplateParamScope.Exit();
   LambdaScope.Exit();
@@ -2449,6 +2472,29 @@ bool Parser::ParseUnqualifiedIdTemplateId(
       if (TNK == TNK_Undeclared_template &&
           isTemplateArgumentList(0) == TPResult::False)
         return false;
+
+      // Spec 3a.6 (-fexperimental-macro-support): in template code read with
+      // the arguments known, a member of the object's type is a template or
+      // not as that type says; 'template' may be left out.
+      if (TNK == TNK_Non_template && MemberOfUnknownSpecialization &&
+          ObjectType && TemplateKWLoc.isInvalid() &&
+          getLangOpts().ExperimentalMacroSupport) {
+        if (std::optional<bool> Known =
+                Actions.TokenInjection().isKnownMemberTemplate(
+                    Actions.GetTypeFromParser(ObjectType),
+                    Actions.GetNameFromUnqualifiedId(Id).getName(),
+                    Id.StartLocation)) {
+          if (!*Known)
+            return false;
+          TNK = Actions.ActOnTemplateName(
+              getCurScope(), SS, TemplateKWLoc, Id, ObjectType,
+              EnteringContext, Template, /*AllowInjectedClassName*/ true);
+          MemberOfUnknownSpecialization = false;
+        } else if (isTemplateArgumentList(0) != TPResult::False) {
+          // Read as if at the instantiation: not decided here.
+          TokenInjection->DropAsIfBody();
+        }
+      }
 
       if (TNK == TNK_Non_template && MemberOfUnknownSpecialization &&
           ObjectType && isTemplateArgumentList(0) == TPResult::True) {

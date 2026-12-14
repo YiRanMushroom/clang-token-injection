@@ -644,21 +644,116 @@ bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
   return false;
 }
 
-bool TokenInjectionParser::storeTemplateBody(CachedTokens &Toks) {
+TokenInjectionParser::StoredBody
+TokenInjectionParser::storeTemplateBody(CachedTokens &Toks, Scope *SiteScope) {
   bool Suspended = P.PP.suspendTIPlainMacros(true);
   P.LexTemplateFunctionForLateParsing(Toks);
   P.PP.suspendTIPlainMacros(Suspended);
   if (templateBodyUsesMacros(Toks))
-    return true;
-  // Put back, owned by the preprocessor (\p Toks may not outlive them).
-  Toks.push_back(P.Tok);
-  auto Back = std::make_unique<Token[]>(Toks.size());
+    return StoredBody::Kept;
+  // Put back, owned by the preprocessor (\p Toks may not outlive them). An
+  // as-if read ends at an eof that marks the end of the body.
+  bool AsIf = P.getLangOpts().RelaxedDependentNames &&
+              !P.getLangOpts().DelayedTemplateParsing && !Toks.empty();
+  size_t N = Toks.size() + 1 + AsIf;
+  auto Back = std::make_unique<Token[]>(N);
   llvm::copy(Toks, Back.get());
-  P.PP.EnterTokenStream(std::move(Back), Toks.size(),
-                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+  if (AsIf) {
+    auto E = std::make_unique<AsIfBody>();
+    E->Toks = Toks;
+    E->Site = P.Actions.TokenInjection().captureWaitingSite(
+        SiteScope, P.Actions.CurContext, P.TemplateParameterDepth,
+        Toks.front().getLocation());
+    E->Parse = InnermostParse;
+    Back[Toks.size()] = Token::createEof(Toks.back().getEndLoc(), E.get());
+    AsIfBodies.push_back(std::move(E));
+  }
+  Back[N - 1] = P.Tok;
+  P.PP.EnterTokenStream(std::move(Back), N, /*DisableMacroExpansion=*/true,
+                        /*IsReinject=*/true);
   P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
   Toks.clear();
-  return false;
+  return AsIf ? StoredBody::AsIf : StoredBody::Parsed;
+}
+
+bool TokenInjectionParser::DropAsIfBody() {
+  if (AsIfBodies.empty() || AsIfBodies.back()->Parse != InnermostParse)
+    return false;
+  AsIfBody &E = *AsIfBodies.back();
+  if (!E.Dropped) {
+    E.Dropped = true;
+    E.WasSuppressed = P.Diags.getSuppressAllDiagnostics();
+    P.Diags.setSuppressAllDiagnostics(true);
+  }
+  return true;
+}
+
+void TokenInjectionParser::skipDroppedAsIfBody() {
+  // Not while the parser may backtrack: the tokens skipped would come back.
+  if (AsIfBodies.empty() || !AsIfBodies.back()->Dropped ||
+      AsIfBodies.back()->Parse != InnermostParse || P.PP.isBacktrackEnabled())
+    return;
+  const AsIfBody *E = AsIfBodies.back().get();
+  while (!(P.Tok.is(tok::eof) && P.Tok.getEofData() == E))
+    P.ConsumeAnyToken();
+}
+
+void TokenInjectionParser::checkOmittedTypename() {
+  if (AsIfBodies.empty() || AsIfBodies.back()->Dropped ||
+      AsIfBodies.back()->Parse != InnermostParse || P.Tok.isNot(tok::identifier))
+    return;
+  // T :: name (:: name)* followed by a declarator: '*', '&' or '&&' and a
+  // name, or a name.
+  unsigned K = 0;
+  if (P.GetLookAheadToken(1).isNot(tok::coloncolon))
+    return;
+  while (P.GetLookAheadToken(K + 1).is(tok::coloncolon) &&
+         P.GetLookAheadToken(K + 2).is(tok::identifier))
+    K += 2;
+  if (!K)
+    return;
+  const Token &After = P.GetLookAheadToken(K + 1);
+  bool Declarator =
+      After.is(tok::identifier) ||
+      (After.isOneOf(tok::star, tok::amp, tok::ampamp) &&
+       P.GetLookAheadToken(K + 2).is(tok::identifier));
+  if (!Declarator)
+    return;
+  NamedDecl *First = P.Actions.LookupSingleName(
+      P.getCurScope(), P.Tok.getIdentifierInfo(), P.Tok.getLocation(),
+      Sema::LookupOrdinaryName);
+  if (isa_and_nonnull<TemplateTypeParmDecl>(First))
+    DropAsIfBody();
+}
+
+std::unique_ptr<TokenInjectionParser::AsIfBody>
+TokenInjectionParser::endAsIfBody() {
+  std::unique_ptr<AsIfBody> E = AsIfBodies.pop_back_val();
+  while (!(P.Tok.is(tok::eof) && P.Tok.getEofData() == E.get()))
+    P.ConsumeAnyToken();
+  P.ConsumeAnyToken();
+  if (!E->Dropped)
+    return nullptr;
+  P.Diags.setSuppressAllDiagnostics(E->WasSuppressed);
+  return E;
+}
+
+/// What a dropped read declared in \p FD (its parameters and locals) is
+/// removed: \p FD is as if its body had been kept at the definition.
+static void removeReadDecls(FunctionDecl *FD) {
+  SmallVector<Decl *, 8> Made(FD->decls_begin(), FD->decls_end());
+  for (Decl *D : llvm::reverse(Made))
+    FD->removeDecl(D);
+}
+
+void TokenInjectionParser::finishAsIfBody(Decl *D) {
+  std::unique_ptr<AsIfBody> E = endAsIfBody();
+  FunctionDecl *FD = D ? D->getAsFunction() : nullptr;
+  if (!E || !FD)
+    return;
+  removeReadDecls(FD);
+  E->Site.Context = FD;
+  FD->setBody(P.Actions.TokenInjection().BuildKeptTemplateBody(E->Site, E->Toks));
 }
 
 void TokenInjectionParser::keepTemplateBody(FunctionDecl *FD,
@@ -670,22 +765,30 @@ void TokenInjectionParser::keepTemplateBody(FunctionDecl *FD,
       Toks));
 }
 
-Stmt *TokenInjectionParser::keepGenericLambdaBody() {
-  if (!P.getLangOpts().ExperimentalMacroSupport)
-    return nullptr;
+StmtResult TokenInjectionParser::parseLambdaBody() {
   sema::LambdaScopeInfo *LSI = P.Actions.getCurLambda();
-  if (!LSI || LSI->ImpCaptureStyle != sema::LambdaScopeInfo::ImpCap_None ||
+  if (!P.getLangOpts().ExperimentalMacroSupport || !LSI ||
+      LSI->ImpCaptureStyle != sema::LambdaScopeInfo::ImpCap_None ||
       !LSI->CallOperator->getDescribedFunctionTemplate())
-    return nullptr;
-  CachedTokens Toks;
-  if (!storeTemplateBody(Toks))
-    return nullptr;
+    return P.ParseCompoundStatementBody();
   SemaTokenInjection &TI = P.Actions.TokenInjection();
-  return TI.BuildKeptTemplateBody(
-      TI.captureWaitingSite(P.getCurScope(), LSI->CallOperator,
-                            P.TemplateParameterDepth,
-                            Toks.front().getLocation()),
-      Toks);
+  CachedTokens Toks;
+  StoredBody How = storeTemplateBody(Toks, P.getCurScope());
+  if (How == StoredBody::Kept)
+    return TI.BuildKeptTemplateBody(
+        TI.captureWaitingSite(P.getCurScope(), LSI->CallOperator,
+                              P.TemplateParameterDepth,
+                              Toks.front().getLocation()),
+        Toks);
+  StmtResult Body = P.ParseCompoundStatementBody();
+  if (How != StoredBody::AsIf)
+    return Body;
+  std::unique_ptr<AsIfBody> E = endAsIfBody();
+  if (!E)
+    return Body;
+  removeReadDecls(LSI->CallOperator);
+  E->Site.Context = LSI->CallOperator;
+  return TI.BuildKeptTemplateBody(E->Site, E->Toks);
 }
 
 //===----------------------------------------------------------------------===//

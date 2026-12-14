@@ -996,6 +996,22 @@ public:
   /// Whether \p SS \p II, with \p SS dependent, names a type in the known
   /// scope: the name is then taken as if 'typename' had been written (GCC
   /// cp_parser_lookup_name in a region; Sema::getTypeName).
+  /// Spec 3a.6: in template code read with the arguments known, whether the
+  /// member \p Name of the dependent object type \p ObjectType is a template
+  /// (a function, class, variable or alias template); std::nullopt if the
+  /// type is not known.
+  std::optional<bool> isKnownMemberTemplate(QualType ObjectType,
+                                            DeclarationName Name,
+                                            SourceLocation Loc);
+  /// As isKnownMemberTemplate, for the name \p Name in the dependent scope
+  /// \p SS.
+  std::optional<bool> isKnownTemplateName(const CXXScopeSpec &SS,
+                                          DeclarationName Name,
+                                          SourceLocation Loc);
+  /// TokenInjectionHandler::DropAsIfBody, if there is a parser.
+  bool dropAsIfBody(SourceLocation Loc) {
+    return Handler && Handler->DropAsIfBody();
+  }
   bool isKnownTypeName(const CXXScopeSpec &SS, const IdentifierInfo &II,
                        SourceLocation NameLoc);
 
@@ -1145,6 +1161,9 @@ private:
     /// context (a default member initializer).
     QualType ThisType;
     TemplateCodeParse *Prev;
+    /// Spec 3a.6: whether a dependent name may leave out 'typename' and
+    /// 'template' (a kept body: as recorded with it; T3-DEPMAC code: yes).
+    bool RelaxedNames = true;
   };
   TemplateCodeParse *InnermostTemplateCode = nullptr;
   /// The reads of kept bodies going on (innermost last): the function, its

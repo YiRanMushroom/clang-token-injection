@@ -2376,8 +2376,10 @@ TemplateInstantiator::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
       return StmtError();
     Generator = G.get();
   }
-  return SemaRef.TokenInjection().BuildInjectedTokensStmt(
+  InjectedTokensStmt *Kept = SemaRef.TokenInjection().BuildInjectedTokensStmt(
       mapInjectionSite(S), Generator, S->getTokens(), Range, S->getForm());
+  Kept->setRelaxedNames(S->hasRelaxedNames());
+  return Kept;
 }
 
 InjectionSite

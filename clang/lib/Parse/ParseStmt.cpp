@@ -1296,6 +1296,14 @@ StmtResult Parser::ParseCompoundStatementBody(bool isStmtExpr,
   bool LastIsDropped = false;
   while (!tryParseMisplacedModuleImport() && Tok.isNot(tok::r_brace) &&
          Tok.isNot(tok::eof)) {
+    // Spec 3a.6: a body read as if at the instantiation that leaves out
+    // 'typename' or 'template' is not read further.
+    if (getLangOpts().ExperimentalMacroSupport) {
+      TokenInjection->skipDroppedAsIfBody();
+      if (Tok.is(tok::eof))
+        break;
+      TokenInjection->checkOmittedTypename();
+    }
     if (Tok.is(tok::annot_pragma_unused)) {
       HandlePragmaUnused();
       continue;
