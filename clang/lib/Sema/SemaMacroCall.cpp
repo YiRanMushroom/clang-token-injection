@@ -1031,6 +1031,27 @@ const TokenSequence *SemaTokenInjection::callMacro(
     ArrayRef<Token> Args, SourceRange Site, StringRef DumpKind,
     const ConstevalBlockDecl **Block) {
   Sema &S = SemaRef;
+  // Spec 3a.2 (CTAD): a call of a constructor declaration that was read at
+  // the definition is not run again by a read of the member list.
+  if (!ClassMemberReads.empty())
+    if (const TokenSequence *Once =
+            OnceExpansions.lookup(NameLoc.getRawEncoding()))
+      return Once;
+  const TokenSequence *Expansion =
+      callMacroNow(Sc, R, CallSS, Name, NameLoc, TemplateArgs, ReceiverTokens,
+                   IsArrow, Args, Site, DumpKind, Block);
+  if (CollectingOnce && Expansion)
+    CollectingOnce->push_back({NameLoc.getRawEncoding(), Expansion});
+  return Expansion;
+}
+
+const TokenSequence *SemaTokenInjection::callMacroNow(
+    Scope *Sc, LookupResult &R, CXXScopeSpec &CallSS, DeclarationName Name,
+    SourceLocation NameLoc, const TemplateArgumentListInfo *TemplateArgs,
+    ArrayRef<Token> ReceiverTokens, bool IsArrow,
+    ArrayRef<Token> Args, SourceRange Site, StringRef DumpKind,
+    const ConstevalBlockDecl **Block) {
+  Sema &S = SemaRef;
   // The call is a constant expression of its own wherever it is written
   // (also in a template: the macro sees tokens, never dependent values).
   EnterExpressionEvaluationContext Eval(

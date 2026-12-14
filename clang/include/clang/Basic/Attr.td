@@ -1031,7 +1031,9 @@ def TIConstantValue : InheritableParamAttr {
 // with its arguments known. On the pattern only.
 def TIKeptMembers : Attr {
   let Spellings = [];
-  let Args = [ExprArgument<"Kept">];
+  // Bases: the base clause from its ':', when it uses macros (then read with
+  // the member list).
+  let Args = [ExprArgument<"Kept">, ExprArgument<"Bases", /*opt=*/1>];
   let Clone = 0;
   let SemaHandler = 0;
   let Documentation = [InternalOnly];

@@ -714,6 +714,46 @@ ExprResult TokenInjectionParser::keepTemplateExpression(KeptExpression Part) {
   return ExprResult();
 }
 
+/// The class of \p TagDecl (a class template is given as the template), if
+/// its member list may be kept: a primary class template that is not in
+/// another template. (Partial specializations, member classes and local
+/// classes of templates: later steps.)
+static CXXRecordDecl *keptClassCandidate(Decl *TagDecl, SemaTokenInjection &TI) {
+  auto *RD = dyn_cast<CXXRecordDecl>(TagDecl);
+  if (auto *CTD = dyn_cast<ClassTemplateDecl>(TagDecl))
+    RD = CTD->getTemplatedDecl();
+  if (!RD || !RD->getDescribedClassTemplate() ||
+      RD->getDeclContext()->isDependentContext() ||
+      TI.isParsingTemplateCode() || TI.classMembersReadPattern(RD))
+    return nullptr;
+  return RD;
+}
+
+bool TokenInjectionParser::keepClassBases(Decl *TagDecl) {
+  SemaTokenInjection &TI = P.Actions.TokenInjection();
+  CXXRecordDecl *RD = keptClassCandidate(TagDecl, TI);
+  if (!RD)
+    return false;
+  CachedTokens Toks;
+  bool Suspended = P.PP.suspendTIPlainMacros(true);
+  P.ConsumeAndStoreUntil(tok::l_brace, Toks, /*StopAtSemi=*/true,
+                         /*ConsumeFinalToken=*/false);
+  P.PP.suspendTIPlainMacros(Suspended);
+  if (P.Tok.is(tok::l_brace) && templateBodyUsesMacros(Toks)) {
+    KeptBasesOf = RD;
+    KeptBases = std::move(Toks);
+    return true;
+  }
+  // Put back, owned by the preprocessor.
+  Toks.push_back(P.Tok);
+  auto Back = std::make_unique<Token[]>(Toks.size());
+  llvm::copy(Toks, Back.get());
+  P.PP.EnterTokenStream(std::move(Back), Toks.size(),
+                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+  P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+  return false;
+}
+
 bool TokenInjectionParser::keepClassMembers(Decl *TagDecl) {
   // The class of a class template is given as the template.
   auto *RD = dyn_cast<CXXRecordDecl>(TagDecl);
@@ -724,6 +764,9 @@ bool TokenInjectionParser::keepClassMembers(Decl *TagDecl) {
   Sema &S = P.Actions;
   SemaTokenInjection &TI = S.TokenInjection();
   if (CXXRecordDecl *Pattern = TI.classMembersReadPattern(RD)) {
+    // Bases read with the member list have been parsed.
+    if (Pattern->getAttr<TIKeptMembersAttr>()->getBases())
+      return false;
     // The read of a kept member list: the bases are those of the pattern,
     // read at the definition.
     SmallVector<CXXBaseSpecifier *, 4> Bases;
@@ -732,24 +775,28 @@ bool TokenInjectionParser::keepClassMembers(Decl *TagDecl) {
     S.AttachBaseSpecifiers(RD, Bases);
     return false;
   }
-  // A primary class template that is not in another template. (Partial
-  // specializations, member classes and local classes of templates: later
-  // steps.)
-  if (!RD->getDescribedClassTemplate() ||
-      RD->getDeclContext()->isDependentContext() || TI.isParsingTemplateCode())
+  if (!keptClassCandidate(TagDecl, TI))
     return false;
+  bool BasesKept = KeptBasesOf == RD;
   CachedTokens Toks;
   bool Suspended = P.PP.suspendTIPlainMacros(true);
   P.ConsumeAndStoreUntil(tok::r_brace, Toks, /*StopAtSemi=*/false,
                          /*ConsumeFinalToken=*/false);
   P.PP.suspendTIPlainMacros(Suspended);
-  if (!Toks.empty() && templateBodyUsesMacros(Toks)) {
-    ExprResult Kept = TI.BuildKeptTemplateExpression(
+  if (BasesKept || (!Toks.empty() && templateBodyUsesMacros(Toks))) {
+    InjectionSite Site =
         TI.captureWaitingSite(P.getCurScope(), RD, P.TemplateParameterDepth,
-                              Toks.front().getLocation()),
-        Toks);
+                              P.Tok.getLocation());
+    // An empty list is kept as no tokens.
+    ExprResult Kept = TI.BuildKeptTemplateExpression(Site, Toks);
+    Expr *Bases = nullptr;
+    if (BasesKept) {
+      Bases = TI.BuildKeptTemplateExpression(Site, KeptBases).get();
+      KeptBasesOf = nullptr;
+      KeptBases.clear();
+    }
     RD->addAttr(TIKeptMembersAttr::CreateImplicit(S.Context, Kept.get(),
-                                                  RD->getLocation()));
+                                                  Bases, RD->getLocation()));
     readKeptConstructors(TagDecl, RD, Toks);
     return true;
   }
@@ -856,7 +903,7 @@ namespace {
 /// A constructor declaration found in a kept member list: its tokens
 /// [Begin, End) and the access in effect there.
 struct KeptConstructor {
-  size_t Begin, End;
+  size_t Begin, Name, End;
   AccessSpecifier Access;
 };
 } // namespace
@@ -973,7 +1020,7 @@ static void findKeptConstructors(ArrayRef<Token> Toks,
             break;
           }
         }
-        Out.push_back({I, E, AS});
+        Out.push_back({I, J, E, AS});
         I = E;
         continue;
       }
@@ -1068,6 +1115,8 @@ void TokenInjectionParser::readKeptConstructors(Decl *TagDecl,
     std::unique_ptr<DiagnosticConsumer> PrevOwner = Diags.takeClient();
     auto Errors = Diags.getErrorState();
     Diags.setClient(&Withheld, /*ShouldOwnClient=*/false);
+    SmallVector<SemaTokenInjection::OnceExpansion, 2> Once;
+    P.Actions.TokenInjection().collectOnceExpansions(&Once);
     AccessSpecifier AS = K.Access;
     ParsedAttributes AccessAttrs(P.AttrFactory);
     Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
@@ -1075,6 +1124,9 @@ void TokenInjectionParser::readKeptConstructors(Decl *TagDecl,
     while (!(P.Tok.is(tok::eof) && P.Tok.getEofData() == RD))
       P.ConsumeAnyToken();
     P.ConsumeAnyToken();
+    P.Actions.TokenInjection().collectOnceExpansions(nullptr);
+    if (!Withheld.Error)
+      P.Actions.TokenInjection().keepOnceExpansions(Once);
     if (PrevOwner)
       Diags.setClient(PrevOwner.release(), /*ShouldOwnClient=*/true);
     else
@@ -1086,6 +1138,29 @@ void TokenInjectionParser::readKeptConstructors(Decl *TagDecl,
       for (clang::Decl *D : G.get())
         if (D->getDeclContext() == RD)
           RD->removeDecl(D);
+    if (Withheld.Error || !G)
+      continue;
+    // A constructor that gave a guide: each read of the member list must
+    // read it as found. One with a decorator may be replaced by it.
+    bool Decorated = llvm::any_of(
+        Toks.slice(K.Begin, K.Name - K.Begin),
+        [](const Token &T) { return T.is(tok::at); });
+    if (Decorated)
+      continue;
+    std::string Shown;
+    for (size_t I = K.Name; I != K.End; ++I) {
+      const Token &T = Toks[I];
+      if (T.is(tok::kw_noexcept) || T.is(tok::kw_requires))
+        break;
+      if (!Shown.empty() && (T.isAnyIdentifier() || T.isLiteral() ||
+                             tok::getKeywordSpelling(T.getKind())) &&
+          (Toks[I - 1].isAnyIdentifier() || Toks[I - 1].isLiteral() ||
+           tok::getKeywordSpelling(Toks[I - 1].getKind())))
+        Shown += ' ';
+      Shown += P.PP.getSpelling(T);
+    }
+    P.Actions.TokenInjection().noteGuideConstructor(
+        RD, Toks[K.Name].getLocation(), Shown);
   }
 }
 
@@ -2507,8 +2582,8 @@ void TokenInjectionParser::ReadTemplateBodyAtInstantiation(
 }
 
 void TokenInjectionParser::ReadClassMembersAtInstantiation(
-    CXXRecordDecl *Copy, ArrayRef<Token> Toks, const InjectionSite &At,
-    SourceRange Braces) {
+    CXXRecordDecl *Copy, ArrayRef<Token> Bases, ArrayRef<Token> Toks,
+    const InjectionSite &At, SourceRange Braces) {
   // As ParseClassSpecifier parses a class body, in the scopes of the
   // template.
   InjectedParseScope IPS(*this, At.TemplateDepth, At.Loc);
@@ -2517,7 +2592,7 @@ void TokenInjectionParser::ReadClassMembersAtInstantiation(
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
   IPS.enterSite(Parent, At, /*LocalFrames=*/false);
-  SmallVector<Token, 64> Body;
+  SmallVector<Token, 64> Body(Bases.begin(), Bases.end());
   auto Brace = [&](tok::TokenKind K, SourceLocation Loc) {
     Token T;
     T.startToken();

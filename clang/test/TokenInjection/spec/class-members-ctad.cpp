@@ -65,3 +65,50 @@ template <class T> struct Agg2 { field!(x) T v; };
 template <class T> Agg2(T) -> Agg2<T>;
 Agg2 a2{0};
 static_assert(std::is_same_v<decltype(a2), Agg2<int>>);
+
+// A macro call in a constructor declaration that does not need T runs once,
+// at the definition; each specialization uses the declaration as read.
+namespace counter {}
+consteval seq once_impl(seq, seq) {
+  queue_injection(^^counter, ^^{ constexpr int ran = 1; });
+  return ^^{ int };
+}
+consteval once!(...) = once_impl;
+template <class T> struct Once {
+  field!(n)
+  Once(T, once!()) {}
+};
+Once o1{1, 2};
+Once o2{1L, 2};
+static_assert(std::is_same_v<decltype(o2), Once<long>>);
+static_assert(counter::ran == 1);
+
+// Each constructor that gave a guide must be read, at each specialization,
+// as found at the definition.
+consteval seq skip_impl(seq, seq) {
+  info p = current_input();
+  while (!token_at(p).is(";"))
+    p = token_at(p).is("(") ? skip_group(p) : next_input(p);
+  queue_resume_at(next_input(p));
+  return ^^{};
+}
+consteval skip_next!(...) = skip_impl;
+template <class T> struct Skip {
+  skip_next!()
+  Skip(T); // expected-note {{the constructor declared here, found at the definition}}
+};
+Skip<int> *sp; // a pointer needs no read
+int use_skip() { return sizeof(Skip<int>); } // expected-error {{the constructor 'Skip(T)', which a deduction guide was made from, is not read as declared when the member list is read for 'Skip<int>'}}
+
+// Reading ahead that stops before the constructor, and skipping one that
+// gave no guide, are fine.
+template <class T> struct Skip2 {
+  using value_type = T;
+  skip_next!()
+  int dropped;
+  Skip2(T) {}
+  skip_next!()
+  Skip2(value_type, int);
+};
+Skip2 s2{1};
+static_assert(sizeof(s2) > 0);

@@ -4007,7 +4007,13 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
     }
   }
 
-  if (Tok.is(tok::colon)) {
+  // Spec 3a.2 (-fexperimental-macro-support): a class template's base clause
+  // that uses macros is kept with its member list.
+  if (Tok.is(tok::colon) && TagDecl &&
+      getLangOpts().ExperimentalMacroSupport &&
+      TokenInjection->keepClassBases(TagDecl)) {
+    // The tokens up to the '{' are kept.
+  } else if (Tok.is(tok::colon)) {
     ParseScope InheritanceScope(this, getCurScope()->getFlags() |
                                           Scope::ClassInheritanceScope);
 
