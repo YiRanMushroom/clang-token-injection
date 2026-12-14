@@ -22,6 +22,14 @@
 // RUN: diff %t/g/plan.json %t/plan-1.json
 // RUN: find %t/g/plan.json %t/g/plan.d -newer %t/stamp | count 0
 
+// A cached scan the plan does not use is removed; those it uses stay.
+// RUN: touch %t/g/scan-cache/stale.json
+// RUN: ls %t/g/scan-cache | count 8
+// RUN: clang-scan-deps -format=gcpp-plan -compilation-database=%t/compile_commands.json \
+// RUN:   -gcpp-targets=%t/targets.json -gcpp-dir=%t/g
+// RUN: not ls %t/g/scan-cache/stale.json
+// RUN: ls %t/g/scan-cache | count 7
+
 // P1689 names of the compiles.
 // RUN: sed -e "s|DIR|%/t|g" -e "s|CLANG|%clang|g" %t/cdb2.json.in > %t/cdb2.json
 // RUN: clang-scan-deps -format=p1689 -compilation-database %t/cdb2.json > %t/p1689.json

@@ -952,6 +952,41 @@ void FormatTokenLexer::extendGcppToken(FormatToken &Tok, const char *End) {
   resetLexer(SourceMgr.getFileOffset(Lex->getSourceLocation(End)));
 }
 
+/// Whether the > or >> at \p Index can close the written template arguments of
+/// a name (name<T>!(...)): a < before it, after a name, with no bracket left
+/// open between them and nothing that ends or joins expressions at their
+/// level (x > !(y) is a comparison).
+bool FormatTokenLexer::closesGcppTemplateArgs(size_t Index) const {
+  int Angles = 0, Brackets = 0;
+  for (size_t I = Index + 1; I-- > 0;) {
+    const FormatToken &T = *Tokens[I];
+    if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace)) {
+      ++Brackets;
+      continue;
+    }
+    if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace)) {
+      if (Brackets-- == 0)
+        return false;
+      continue;
+    }
+    if (Brackets > 0)
+      continue;
+    if (T.is(tok::greater)) {
+      ++Angles;
+    } else if (T.is(tok::greatergreater)) {
+      Angles += 2;
+    } else if (T.is(tok::less)) {
+      if (--Angles == 0)
+        return I > 0 && Tokens[I - 1]->is(tok::identifier);
+    } else if (T.isOneOf(tok::semi, tok::ampamp, tok::pipepipe, tok::question,
+                         tok::equalequal, tok::exclaimequal, tok::lessequal,
+                         tok::greaterequal, tok::kw_return)) {
+      return false;
+    }
+  }
+  return false;
+}
+
 void FormatTokenLexer::handleGcppVerbatim() {
   FormatToken &Tok = *Tokens.back();
   const char *Pos = Lex->getBufferLocation();
@@ -966,7 +1001,7 @@ void FormatTokenLexer::handleGcppVerbatim() {
     const char *Open = SkipBlanks(Pos);
     if (Open == End || *Open != '{')
       return;
-    if (const char *Close = skipGcppGroup(Open, End)) {
+    if (const char *Close = skipGcppGroup(LangOpts, Open, End)) {
       Tok.Tok.setKind(tok::string_literal);
       Tok.setFinalizedType(TT_GcppTokenLiteral);
       extendGcppToken(Tok, Close);
@@ -977,15 +1012,16 @@ void FormatTokenLexer::handleGcppVerbatim() {
   // template arguments) and the bracketed arguments after it.
   if (Tok.is(tok::exclaim) && Tokens.size() >= 2) {
     FormatToken &Prev = *Tokens[Tokens.size() - 2];
-    if (Tok.NewlinesBefore > 0 ||
-        Prev.TokenText.end() != Tok.TokenText.begin() ||
-        !Prev.isOneOf(tok::identifier, tok::greater)) {
+    if (Tok.NewlinesBefore > 0 || Tok.hasWhitespaceBefore() ||
+        !Prev.isOneOf(tok::identifier, tok::greater, tok::greatergreater) ||
+        (Prev.isNot(tok::identifier) &&
+         !closesGcppTemplateArgs(Tokens.size() - 2))) {
       return;
     }
     const char *Open = SkipBlanks(Pos);
     const char *Close =
         Open < End && (*Open == '(' || *Open == '[' || *Open == '{')
-            ? skipGcppGroup(Open, End)
+            ? skipGcppGroup(LangOpts, Open, End)
             : nullptr;
     if (!Close) {
       if (Prev.is(tok::identifier)) {
@@ -1030,7 +1066,7 @@ void FormatTokenLexer::handleGcppVerbatim() {
       return;
     }
     if (P < End && (*P == '(' || *P == '{')) {
-      if (const char *Close = skipGcppGroup(P, End))
+      if (const char *Close = skipGcppGroup(LangOpts, P, End))
         P = Close;
     }
     Tok.Tok.setKind(tok::identifier);

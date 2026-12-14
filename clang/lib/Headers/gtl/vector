@@ -30,6 +30,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <meta>
+#include <stdexcept>
 #include <type_traits>
 #include <vector>
 
@@ -236,7 +237,7 @@ public:
   consteval reference operator[](size_type __i) { return reference(__at(__i)); }
   consteval _Tp at(size_type __i) const {
     if (__i >= __n_)
-      __error("gtl::vector::at: position out of range");
+      throw std::out_of_range("gtl::vector::at: position out of range");
     return (*this)[__i];
   }
   consteval _Tp front() const { return (*this)[0]; }
@@ -457,12 +458,12 @@ public:
   constexpr const _Tp &operator[](size_type __i) const { return __b_[__i]; }
   consteval _Tp &at(size_type __i) {
     if (__i >= __n_)
-      __error("gtl::vector::at: position out of range");
+      throw std::out_of_range("gtl::vector::at: position out of range");
     return __b_[__i];
   }
   consteval const _Tp &at(size_type __i) const {
     if (__i >= __n_)
-      __error("gtl::vector::at: position out of range");
+      throw std::out_of_range("gtl::vector::at: position out of range");
     return __b_[__i];
   }
   constexpr _Tp &front() { return __b_[0]; }

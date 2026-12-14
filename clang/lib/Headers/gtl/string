@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <meta>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -85,9 +86,10 @@ class string {
     __p_ = __q;
     __cap_ = __c;
   }
+  // A position past the end: std::out_of_range, as std::string throws.
   consteval void __check_pos(std::size_t __pos, const char *__what) const {
     if (__pos > __n_)
-      __str::__error(__what);
+      throw std::out_of_range(__what);
   }
   /// \p __len more characters at the end, to fill; returns where they start.
   /// The common change, without __open's general case.
@@ -236,7 +238,7 @@ public:
   consteval reference operator[](size_type __i) { return reference(this, __i); }
   consteval char at(size_type __i) const {
     if (__i >= __n_)
-      __str::__error("gtl::string::at: position out of range");
+      throw std::out_of_range("gtl::string::at: position out of range");
     return (*this)[__i];
   }
   consteval char front() const { return (*this)[0]; }
@@ -278,7 +280,7 @@ public:
   consteval string &append(std::string_view __s, size_type __pos,
                            size_type __n = npos) {
     if (__pos > __s.size())
-      __str::__error("gtl::string::append: position out of range");
+      throw std::out_of_range("gtl::string::append: position out of range");
     return append(__s.substr(__pos, __n));
   }
   template <__str::__view _Tp> consteval string &operator+=(const _Tp &__t) {

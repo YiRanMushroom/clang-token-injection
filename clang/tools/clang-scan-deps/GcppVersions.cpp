@@ -25,8 +25,9 @@
 //===----------------------------------------------------------------------===//
 
 #include "GcppVersions.h"
-#include "clang/Basic/GcppPlan.h"
 #include "clang/Basic/DiagnosticOptions.h"
+#include "clang/Basic/GcppPlan.h"
+#include "clang/Basic/Version.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
 #include "clang/Tooling/JSONCompilationDatabase.h"
 #include "llvm/ADT/StringMap.h"
@@ -38,13 +39,14 @@
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Process.h"
 #include "llvm/Support/Program.h"
+#include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
-#include "llvm/Support/raw_ostream.h"
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <functional>
-#include <algorithm>
+#include <optional>
 #include <set>
 #include <tuple>
 
@@ -75,6 +77,9 @@ struct Unit {
   std::string Base;   // the primary module
   Kind K = None;
   VersionScan V[2];
+  /// The target version for the native machine (the third compile), when it
+  /// is needed.
+  std::optional<VersionScan> TargetForNative;
 
   bool has(Version Ver) const {
     return K == None ? Ver == TargetVersion : V[Ver].InBuild;
@@ -172,15 +177,56 @@ public:
           llvm::raw_ostream &Errs)
       : Tool(Tool), CacheDir(CacheDir), Errs(Errs) {}
 
-  /// Scans both versions of the unit of \p Cmd.
+  /// Scans the target version of the unit of \p Cmd for the native machine
+  /// (the third compile, 4.6) into U.TargetForNative.
+  bool scanTargetForNative(const CompileCommand &Cmd, StringRef CWD, Unit &U,
+                           ArrayRef<std::string> NativeFirst,
+                           ArrayRef<std::string> NativeLast) {
+    CompileCommand N = Cmd;
+    N.CommandLine.insert(N.CommandLine.begin() + 1, NativeFirst.begin(),
+                         NativeFirst.end());
+    llvm::append_range(N.CommandLine, NativeLast);
+    Unit T;
+    if (!scanVersion(N, CWD, TargetVersion, T))
+      return false;
+    U.TargetForNative = std::move(T.V[TargetVersion]);
+    return true;
+  }
+
   /// The files the scans read (from the cache too).
   const std::set<std::string> &deps() const { return Deps; }
 
-  bool scan(const CompileCommand &Cmd, StringRef CWD, Unit &U) {
+  /// Removes the cached scans this plan did not use (of units no longer in
+  /// the build, of older command lines or compilers).
+  void prune() {
+    if (CacheDir.empty())
+      return;
+    std::error_code EC;
+    std::vector<std::string> Stale;
+    for (llvm::sys::fs::directory_iterator It(CacheDir, EC), End;
+         !EC && It != End; It.increment(EC))
+      if (StringRef(It->path()).ends_with(".json") &&
+          !Used.contains(llvm::sys::path::filename(It->path())))
+        Stale.push_back(It->path());
+    for (const std::string &F : Stale)
+      llvm::sys::fs::remove(F);
+  }
+
+  /// Scans both versions of the unit of \p Cmd. The native version is
+  /// compiled for the native machine (4.6): its scan has \p NativeFirst
+  /// after the compiler and \p NativeLast at the end (-fnative-machine, the
+  /// native target, the target's native compile options).
+  bool scan(const CompileCommand &Cmd, StringRef CWD, Unit &U,
+            ArrayRef<std::string> NativeFirst = {},
+            ArrayRef<std::string> NativeLast = {}) {
     U.Source = Cmd.Filename;
-    for (Version Ver : {TargetVersion, NativeVersion})
-      if (!scanVersion(Cmd, CWD, Ver, U))
-        return false;
+    CompileCommand N = Cmd;
+    N.CommandLine.insert(N.CommandLine.begin() + 1, NativeFirst.begin(),
+                         NativeFirst.end());
+    llvm::append_range(N.CommandLine, NativeLast);
+    if (!scanVersion(Cmd, CWD, TargetVersion, U) ||
+        !scanVersion(N, CWD, NativeVersion, U))
+      return false;
     for (Version Ver : {TargetVersion, NativeVersion})
       if (U.V[Ver].InBuild && U.K == Unit::None) {
         // Only units with a module declaration are in a version.
@@ -194,7 +240,10 @@ private:
                    Unit &U) {
     std::string Key;
     {
+      // The scanner's own version: another compiler may scan differently.
       llvm::MD5 H;
+      H.update(getClangFullRepositoryVersion());
+      H.update(StringRef("\0", 1));
       H.update(CWD);
       for (const std::string &A : Cmd.CommandLine) {
         H.update(A);
@@ -207,6 +256,7 @@ private:
     }
     SmallString<256> CacheFile(CacheDir);
     llvm::sys::path::append(CacheFile, Key + ".json");
+    Used.insert(Key + ".json");
     if (!CacheDir.empty() && readCache(CacheFile, Ver, U))
       return true;
 
@@ -319,6 +369,7 @@ private:
   DependencyScanningTool &Tool;
   std::string CacheDir;
   llvm::raw_ostream &Errs;
+  llvm::StringSet<> Used;
   std::set<std::string> Deps;
 };
 
@@ -397,50 +448,6 @@ bool isLoadOption(StringRef A) {
          A.starts_with("-fnative-module-dir=") ||
          A.starts_with("-fnative-module-file=") ||
          A.starts_with("-fnative-library-dir=");
-}
-
-/// Native code for an MSVC target uses the DLL C runtime, whatever the
-/// program's: it is built with the options of the machine that compiles
-/// (4.5), and the native library and the entries the compiler generates are
-/// DLLs that pass C++ objects to each other (one heap). The program's choice
-/// becomes the DLL runtime of the same kind (release or debug): clang-cl's
-/// /MT[d] (-MT[d]), the driver's -fms-runtime-lib=static[_dbg] and CMake's
-/// -Xclang --dependent-lib=libcmt[d]; without a choice (the driver's default
-/// is static), -fms-runtime-lib=dll.
-void useDLLRuntime(std::vector<std::string> &C) {
-  bool CL = llvm::sys::path::stem(C.front()).contains_insensitive("clang-cl") ||
-            llvm::is_contained(C, "--driver-mode=cl");
-  bool Chosen = false, Static = false, HasDLL = false;
-  for (size_t I = 1; I < C.size(); ++I) {
-    StringRef A = C[I];
-    if (CL && A.size() >= 3 && (A[0] == '/' || A[0] == '-') &&
-        (A.substr(1) == "MT" || A.substr(1) == "MTd" || A.substr(1) == "MD" ||
-         A.substr(1) == "MDd")) {
-      Chosen = true;
-      if (A[2] == 'T')
-        C[I] = (A.take_front(2) + "D" + A.substr(3)).str();
-      continue;
-    }
-    if (A.consume_front("-fms-runtime-lib=")) {
-      Chosen = true;
-      if (A.consume_front("static"))
-        C[I] = ("-fms-runtime-lib=dll" + A).str();
-      continue;
-    }
-    if (A.consume_front("--dependent-lib=") && A.consume_front("libcmt")) {
-      Chosen = Static = true;
-      C[I] = ("--dependent-lib=msvcrt" + A).str();
-      continue;
-    }
-    if (StringRef(C[I]).starts_with("--dependent-lib=msvcrt"))
-      Chosen = true;
-    if (C[I] == "-D_DLL")
-      HasDLL = true;
-  }
-  if (Static && !HasDLL)
-    C.push_back("-D_DLL");
-  if (!Chosen && !CL)
-    C.push_back("-fms-runtime-lib=dll");
 }
 
 /// The entry's arguments that a compile the plan writes keeps: not its
@@ -876,10 +883,6 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     C.CommandLine = std::move(Args);
     return C;
   };
-  std::vector<Unit> Units(Cmds.size());
-  for (size_t I = 0; I != Cmds.size(); ++I)
-    if (!S.scan(ForScan(Cmds[I]), Cmds[I].Directory, Units[I]))
-      return false;
 
   // The machines (4.6, Cross builds), and the runtime native code is
   // compiled against.
@@ -970,6 +973,20 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   }
   bool Windows = NativeTriple.isOSWindows();
 
+  // The native-machine compiles are scanned for the native machine (4.6):
+  // -fnative-machine, the native target, the target's native compile
+  // options.
+  auto NativeFirst = [&](size_t I) {
+    std::vector<std::string> First{"-fnative-machine"};
+    AddNativeTarget(First, Cmds[I]);
+    return First;
+  };
+  std::vector<Unit> Units(Cmds.size());
+  for (size_t I = 0; I != Cmds.size(); ++I)
+    if (!S.scan(ForScan(Cmds[I]), Cmds[I].Directory, Units[I], NativeFirst(I),
+                Targets[TargetOf[I]].NativeCompileOptions))
+      return false;
+
   // Native copies (cross builds): project targets named in native-link, and
   // what they reach through links.
   std::vector<bool> HasCopy(Targets.size(), false);
@@ -1040,13 +1057,15 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
             return;
           }
         }
-        if (ImportIndex.count(Name))
+        // An imported module, by the name native-machine compiles require.
+        std::string Key = requiredName(Name, "", false, true);
+        if (ImportIndex.count(Key))
           return;
         for (const auto &[IName, Source] : Targets[T].Imported)
           if (IName == Name) {
-            ImportIndex[Name] = Imports.size();
+            ImportIndex[Key] = Imports.size();
             PlannedImport P;
-            P.Name = Name.str();
+            P.Name = Key;
             P.Source = Source;
             P.Output = In("imported/" + Name.str() + "@for-native.pcm");
             Imports.push_back(std::move(P));
@@ -1061,6 +1080,18 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
              << Targets[T].Name << "'\n";
         OK = false;
       };
+  // The scan of compile V of unit U; the third compile's when first asked.
+  auto ScanOf = [&](size_t U, size_t V) -> const VersionScan * {
+    Unit &Un = Units[U];
+    if (Variants[V].NV || !Variants[V].NM)
+      return &Un.V[Variants[V].NV ? NativeVersion : TargetVersion];
+    if (!Un.TargetForNative &&
+        !S.scanTargetForNative(ForScan(Cmds[U]), Cmds[U].Directory, Un,
+                               NativeFirst(U),
+                               Targets[TargetOf[U]].NativeCompileOptions))
+      return nullptr;
+    return &*Un.TargetForNative;
+  };
   auto Drain = [&] {
     while (!Todo.empty()) {
       auto [U, V] = Todo.back();
@@ -1068,9 +1099,12 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       if (Needed[U][V])
         continue;
       Needed[U][V] = true;
-      const Unit &Un = Units[U];
-      for (const Import &Imp :
-           Un.V[Variants[V].NV ? NativeVersion : TargetVersion].Imports)
+      const VersionScan *Scan = ScanOf(U, V);
+      if (!Scan) {
+        OK = false;
+        continue;
+      }
+      for (const Import &Imp : Scan->Imports)
         Require(Imp.Name, U, V, TargetOf[U]);
     }
   };
@@ -1117,6 +1151,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       return false;
   }
 
+  S.prune();
+
   // Module outputs of the needed compiles; the commands need them all.
   std::vector<PlannedCompile> Plan;
   llvm::StringMap<std::string> ModuleFileOf;
@@ -1159,7 +1195,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       };
       if (Un.K == Unit::Implementation)
         Add(Un.Base + gcpp::nameSuffix(P.V->NV, P.V->NM).str());
-      for (const Import &Imp : Un.V[P.V->NV ? NativeVersion : TargetVersion].Imports)
+      for (const Import &Imp : ScanOf(I, V)->Imports)
         Add(requiredName(Imp.Name, Un.Module, P.V->NV, P.V->NM));
     }
 
@@ -1303,8 +1339,6 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         C.push_back(std::move(A));
       for (const std::string &A : Targets[T].NativeCompileOptions)
         C.push_back(A);
-      if (NativeTriple.isWindowsMSVCEnvironment())
-        useDLLRuntime(C);
       C.push_back("-o");
       C.push_back(P.A.Outputs[0]);
       // The module dir, once: a native interface compile copies its module

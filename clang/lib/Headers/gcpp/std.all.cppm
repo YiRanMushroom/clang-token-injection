@@ -513,7 +513,7 @@ struct walker {
   consteval void collect(info ns, contents &c, bool global) {
     for (info m : members_of(ns, access_context::unchecked())) {
       if (is_namespace_alias(m)) {
-        if (!reserved(identifier_of(m)))
+        if (!reserved(identifier_of(m), global))
           c.aliases.push_back(m);
         continue;
       }
@@ -522,7 +522,7 @@ struct walker {
           continue;
         if (is_inline(m))
           collect(m, c, global);
-        if (!reserved(identifier_of(m)))
+        if (!reserved(identifier_of(m), global))
           c.nested.push_back(m);
         continue;
       }
