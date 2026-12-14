@@ -1363,6 +1363,17 @@ const llvm::StringMap<Binding> &customBindings() {
       Q.encInfo(R);
       return true;
     };
+    // literal_of(token) (17): token_seq 13.
+    M["literal_of"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
+      if (A.size() != 1 || A[0].K != 'k')
+        return Bad(Q);
+      meta::DirectArg LA[] = {Q.integer(Q.C.IntTy, 13), Q.info(A[0].R)};
+      APValue R;
+      if (!Q.callInfo(TS, LA, R))
+        return false;
+      Q.encInfo(R);
+      return true;
+    };
     for (auto [Name, Sev] : {std::pair<StringRef, int>{"error_at", 0},
                              {"warning_at", 1},
                              {"note_at", 2}}) {

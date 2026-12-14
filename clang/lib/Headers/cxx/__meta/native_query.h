@@ -799,6 +799,11 @@ bool is_joint(const token &__t) {
 template <class _Dp = void>::std::string spelling_of(const token &__t) {
   return __result_text(__lquery<_Dp>("spelling_of", __t));
 }
+/// The value of the literal token __t (17; std::meta::literal_of), as the
+/// compiler reads it.
+template <class _Dp = void> info literal_of(const token &__t) {
+  return __result_info(__lquery<_Dp>("literal_of", __t));
+}
 /// The entity an entity token holds.
 template <class _Dp = void>
 info entity_of(const token &__t) {
