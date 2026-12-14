@@ -10427,8 +10427,9 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
   // An expression or operator macro (T2-OPER): before the checks that
   // depend on it (operator=, operator[] and operator() may be non-members).
   if (unsigned Form = D.getDeclSpec().getTIMacroForm())
-    TokenInjection().ActOnMacroDeclaration(NewFD, Form,
-                                           D.getDeclSpec().getTIMacroImpl());
+    TokenInjection().ActOnMacroDeclaration(
+        NewFD, Form, D.getDeclSpec().getTIMacroImpl(),
+        D.getDeclSpec().getTIMacroAnyReceiver());
 
   if (OriginalLexicalContext && OriginalLexicalContext->isObjCContainer())
     NewFD->setTopLevelDeclInObjCContainer();

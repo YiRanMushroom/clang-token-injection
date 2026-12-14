@@ -221,7 +221,7 @@ static Expr *checkMacroImplementation(Sema &S, const FunctionDecl *Macro,
 }
 
 void SemaTokenInjection::ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form,
-                                               Expr *Impl) {
+                                               Expr *Impl, bool AnyReceiver) {
   // 3.10: nothing else of the name of a macro declared without '!' in the
   // same scope, a macro with '!' (named X!) included. (The declaration is not
   // visible yet.)
@@ -257,7 +257,7 @@ void SemaTokenInjection::ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form,
   Expr *Checked =
       Impl ? checkMacroImplementation(SemaRef, FD, Form, Impl) : nullptr;
   FD->addAttr(TIMacroAttr::CreateImplicit(getASTContext(), Checked, Form,
-                                          FD->getLocation()));
+                                          AnyReceiver, FD->getLocation()));
 }
 
 void SemaTokenInjection::checkMacroRedeclaration(FunctionDecl *FD) {
@@ -296,7 +296,7 @@ void SemaTokenInjection::instantiateMacroAttr(
                                           Subst.get());
   }
   FD->addAttr(TIMacroAttr::CreateImplicit(getASTContext(), Impl, A->getForm(),
-                                          A->getRange()));
+                                          A->getAnyReceiver(), A->getRange()));
 }
 
 FunctionDecl *
@@ -585,6 +585,17 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
     Explicit = *TemplateArgs;
   S.AddOverloadedCallCandidates(F, TemplateArgs ? &Explicit : nullptr,
                                 CallArgs, CS);
+  // Spec 3.2: a receiver declared 'this ...' is not ranked. As for the
+  // object of a static member function ([over.match.best]/1), its conversion
+  // is neither better nor worse than any other. (A function template's
+  // candidate is deduced first: Clang defers the deduction otherwise.)
+  if (Recv) {
+    CS.InjectNonDeducedTemplateCandidates(S);
+    for (OverloadCandidate &C : CS)
+      if (const TIMacroAttr *A = macroAttr(C.FoundDecl.getDecl());
+          A && A->getAnyReceiver())
+        C.IgnoreObjectArgument = true;
+  }
   OverloadCandidateSet::iterator Best;
   switch (CS.BestViableFunction(S, Loc, Best)) {
   case OR_Success:

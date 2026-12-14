@@ -511,6 +511,9 @@ private:
   /// macro) and the reflection of the implementation (null after an error).
   unsigned TIMacroForm = 0;
   Expr *TIMacroImpl = nullptr;
+  /// The receiver was declared 'this ...' and is a parameter that is not
+  /// ranked (TIMacroAttr::AnyReceiver).
+  bool TIMacroAnyReceiver = false;
 
   static bool isTypeRep(TST T) {
     return T == TST_atomic || T == TST_typename || T == TST_typeofType ||
@@ -931,9 +934,11 @@ public:
   /// Token injection (T2-OPER): see TIMacroForm.
   unsigned getTIMacroForm() const { return TIMacroForm; }
   Expr *getTIMacroImpl() const { return TIMacroImpl; }
-  void setTIMacro(unsigned Form, Expr *Impl) {
+  bool getTIMacroAnyReceiver() const { return TIMacroAnyReceiver; }
+  void setTIMacro(unsigned Form, Expr *Impl, bool AnyReceiver) {
     TIMacroForm = Form;
     TIMacroImpl = Impl;
+    TIMacroAnyReceiver = AnyReceiver;
   }
 
   AttributePool &getAttributePool() const {

@@ -426,7 +426,8 @@ public:
   /// \p Form (TIMacroAttr::MacroForm) whose implementation is \p Impl (null
   /// after an error): checks the implementation unless it is dependent and
   /// attaches the attribute (Sema::ActOnFunctionDeclarator).
-  void ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form, Expr *Impl);
+  void ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form, Expr *Impl,
+                             bool AnyReceiver);
 
   /// The macro declaration \p FD has been checked as a redeclaration
   /// (Sema::ActOnFunctionDeclarator): one with the same name and parameters
