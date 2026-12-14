@@ -28,6 +28,7 @@
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/NativeBuildCache.h"
 #include "clang/Sema/NativeHelper.h"
+#include "clang/Sema/NativeLoad.h"
 #include "clang/Sema/NativeQuiet.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaTokenInjection.h"
@@ -798,28 +799,16 @@ static std::string missingDependency(StringRef Lib, StringRef LoadError,
   return "";
 }
 
-/// The directories of -fnative-library-dir= in the loader's search: on
-/// Windows on the PATH of this process (and so of the native helper); ELF
-/// libraries find theirs by their run paths.
-static void addLibraryDirs(const std::vector<std::string> &Dirs) {
-#ifdef _WIN32
-  if (Dirs.empty())
-    return;
-  std::string Path = llvm::sys::Process::GetEnv("PATH").value_or("");
-  std::string Add;
-  for (const std::string &D : Dirs) {
-    SmallString<256> P(D);
+/// The directories of -fnative-library-dir=, absolute, for loadNativeLibrary.
+std::vector<std::string> SemaNative::libraryDirs() const {
+  std::vector<std::string> Dirs;
+  for (const std::string &D :
+       S.getPreprocessor().getPreprocessorOpts().NativeLibraryDirs) {
+    SmallString<256> P(absolutePath(D));
     llvm::sys::path::native(P);
-    Add += std::string(P) + ";";
+    Dirs.push_back(std::string(P));
   }
-  if (StringRef(Path).starts_with(Add))
-    return;
-  std::wstring W;
-  if (llvm::ConvertUTF8toWide(Add + Path, W))
-    _wputenv_s(L"PATH", W.c_str());
-#else
-  (void)Dirs;
-#endif
+  return Dirs;
 }
 
 void SemaNative::diagnoseLoadFailure(SourceLocation Loc, StringRef Lib,
@@ -838,7 +827,6 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
     return Libs == LibState::Loaded;
   Libs = LibState::Failed;
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
-  addLibraryDirs(S.getPreprocessor().getPreprocessorOpts().NativeLibraryDirs);
   // What is loaded is a copy of each library in the cache (loadCopy), by
   // its absolute path in the form of the host (the Windows loader takes
   // only backslashes): a library of the native code that needs it finds
@@ -887,7 +875,7 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
       for (size_t I = Set.Libs.size(); I != Copies.size(); ++I) {
         std::string Err;
         llvm::sys::DynamicLibrary DL =
-            llvm::sys::DynamicLibrary::getLibrary(Copies[I].c_str(), &Err);
+            loadNativeLibrary(Copies[I], libraryDirs(), &Err);
         quietNativeRuntimes();
         if (!DL.isValid()) {
           if (!Set.Holders) {
@@ -1156,8 +1144,7 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
     Entries[Text] = E;
     return E;
   }
-  llvm::sys::DynamicLibrary DL =
-      llvm::sys::DynamicLibrary::getLibrary(Lib.c_str(), &Err);
+  llvm::sys::DynamicLibrary DL = loadNativeLibrary(Lib, libraryDirs(), &Err);
   quietNativeRuntimes();
   if (!DL.isValid()) {
     S.Diag(Loc, diag::err_native_load) << Lib << Err;
@@ -1298,7 +1285,7 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
   if (Mode == "isolated" && !Helper) {
     std::string Program = NativeHelper::find();
     if (!Program.empty()) {
-      Helper = std::make_unique<NativeHelper>(Program);
+      Helper = std::make_unique<NativeHelper>(Program, libraryDirs());
     } else if (!Opts.NativeHelperOptional) {
       if (!HelperMissing)
         S.Diag(Loc, diag::err_native_helper_missing) << NativeHelper::path();
