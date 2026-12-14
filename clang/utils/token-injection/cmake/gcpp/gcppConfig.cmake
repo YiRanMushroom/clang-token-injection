@@ -45,7 +45,9 @@ define_property(TARGET PROPERTY GCPP_NATIVE_TARGET
   INITIALIZE_FROM_VARIABLE GCPP_NATIVE_TARGET
   BRIEF_DOCS "The target of native code (-fnative-target=)")
 
-# The plan step reads the program's ordinary compiles.
+# The plan step reads the program's ordinary compiles: compile_commands.json
+# has them for the targets made from here on (and _gcpp_setup sets it on
+# the targets it lists, also those made before find_package(gcpp)).
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(GCPP_COMPILE_OPTIONS -std=c++26 -freflection -ftoken-injection -fdecorators)
@@ -758,6 +760,7 @@ function(_gcpp_setup)
 
   set(entries "")
   foreach(t IN LISTS listed)
+    set_property(TARGET ${t} PROPERTY EXPORT_COMPILE_COMMANDS ON)
     _gcpp_target_json(${t} "${listed}" e)
     list(APPEND entries "${e}")
   endforeach()
@@ -855,8 +858,8 @@ function(_gcpp_setup)
   # After the targets whose files native links use, also those an imported
   # target brings.
   foreach(t IN LISTS listed)
-    _gcpp_native_reqs(${t} LINK_LIBRARIES nlibs)
-    foreach(l IN LISTS nlibs)
+    _gcpp_native_reqs(${t} LINK_LIBRARIES reqs)
+    foreach(l IN LISTS reqs)
       _gcpp_link_item("${l}" l)
       _gcpp_real_target("${l}" x)
       if(x AND x IN_LIST listed)
