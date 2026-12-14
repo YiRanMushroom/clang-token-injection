@@ -423,10 +423,14 @@ function(_gcpp_native_reqs t kind out)
   set(${out} "${items}" PARENT_SCOPE)
 endfunction()
 
-# A JSON string from a CMake value (which may hold generator expressions).
+# A JSON string from a CMake value (which may hold generator expressions:
+# what they give, paths as CMake writes them, is not escaped again).
 function(_gcpp_json out s)
   string(REPLACE "\\" "\\\\" s "${s}")
   string(REPLACE "\"" "\\\"" s "${s}")
+  string(REPLACE "\n" "\\n" s "${s}")
+  string(REPLACE "\r" "\\r" s "${s}")
+  string(REPLACE "\t" "\\t" s "${s}")
   set(${out} "\"${s}\"" PARENT_SCOPE)
 endfunction()
 

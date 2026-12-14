@@ -31,6 +31,7 @@
 #include "clang/Driver/Compilation.h"
 #include "clang/Driver/Driver.h"
 #include "clang/Driver/ToolChain.h"
+#include "clang/Driver/Types.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
 #include "clang/Options/Options.h"
 #include "clang/Tooling/JSONCompilationDatabase.h"
@@ -777,11 +778,18 @@ struct PlannedLink {
 class PlanWriter {
 public:
   std::string Text;
-  void open(char C) { Text += C; Text += "\n"; ++Depth; First.push_back(true); }
+  void open(char C) {
+    Text += C;
+    ++Depth;
+    First.push_back(true);
+  }
+  /// An empty object or array closes on its line: {} or [].
   void close(char C) {
     --Depth;
+    if (!First.back())
+      Text += "\n" + std::string(2 * Depth, ' ');
     First.pop_back();
-    Text += "\n" + std::string(2 * Depth, ' ') + C;
+    Text += C;
   }
   void key(StringRef K) {
     sep();
@@ -810,8 +818,7 @@ public:
 
 private:
   void sep() {
-    if (!First.back())
-      Text += ",\n";
+    Text += First.back() ? "\n" : ",\n";
     First.back() = false;
     Text += std::string(2 * Depth, ' ');
   }
@@ -1387,9 +1394,11 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       C.push_back("-fnative-machine");
       AddNativeTarget(C, Cmds[I]);
       if (P.A.Outputs.size() > 1 &&
-          !llvm::is_contained({".cppm", ".ccm", ".cxxm", ".c++m", ".ixx"},
-                              llvm::sys::path::extension(P.File))) {
-        // CMake says this in the module map, which the plan drops.
+          driver::types::lookupTypeForExtension(
+              llvm::sys::path::extension(P.File).drop_front()) !=
+              driver::types::TY_CXXModule) {
+        // An interface the driver does not know by its extension (.ixx,
+        // .mpp): CMake says this in the module map, which the plan drops.
         C.push_back("-x");
         C.push_back("c++-module");
       }
@@ -1695,14 +1704,6 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   W.field("runtime-path", RuntimePath);
   W.close('}');
   W.Text += "\n";
-  // Empty arrays of objects as [].
-  for (StringRef K : {"imported", "links", "targets", "compiles"}) {
-    std::string From = "\"" + K.str() + "\": [\n\n  ]";
-    std::string To = "\"" + K.str() + "\": []";
-    size_t Pos = W.Text.find(From);
-    if (Pos != std::string::npos)
-      W.Text.replace(Pos, From.size(), To);
-  }
   OK &= writeIfChanged(In("plan.json"), W.Text, Errs);
 
   // plan.d.

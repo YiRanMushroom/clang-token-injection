@@ -14,6 +14,11 @@
 // RUN:   -fnative-calls=isolated -fnative-module-file=st.pcm \
 // RUN:   -fnative-macro-lib=./libst%pluginext -fnative-cache-path=%t/cache \
 // RUN:   -fsyntax-only -Xclang -verify main.cpp
+// The helper gets the library directories, made absolute.
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fnative-calls=isolated -fnative-module-file=st.pcm -fnative-library-dir=dlls \
+// RUN:   -fnative-macro-lib=./libst%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
 // Relative native paths are taken from the compilation working directory
 // (-working-directory=, as clangd sets it for each command), not from the
 // directory the compiler runs in:
