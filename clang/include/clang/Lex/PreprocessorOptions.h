@@ -134,6 +134,9 @@ public:
     /// The version of the compiler that wrote the file (its full repository
     /// version), also when the file cannot be read otherwise.
     std::string CompilerVersion;
+    /// The language standard it was compiled in (-std=, such as c++26); ""
+    /// if it cannot be read.
+    std::string LangStandard;
     std::string Triple;
     bool DLLRuntime = false;
     bool DebugRuntime = false;

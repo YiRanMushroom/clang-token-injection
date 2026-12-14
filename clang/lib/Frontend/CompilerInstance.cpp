@@ -499,6 +499,9 @@ public:
   bool ReadLanguageOptions(const LangOptions &LangOpts, StringRef, bool,
                            bool) override {
     Build.NativeVersion = LangOpts.GcppNativeBuild;
+    if (LangOpts.LangStd != LangStandard::lang_unspecified)
+      Build.LangStandard =
+          LangStandard::getLangStandardForKind(LangOpts.LangStd).getName();
     return false;
   }
   bool ReadTargetOptions(const TargetOptions &TargetOpts, StringRef, bool,

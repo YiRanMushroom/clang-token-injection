@@ -28,6 +28,16 @@
 // RUN:   -fmodule-file=cnt=cnt.pcm -fnative-module-file=other-native.pcm \
 // RUN:   -fnative-macro-lib=./libcnt%pluginext -fnative-cache-path=%t/cache \
 // RUN:   -fsyntax-only -Xclang -verify=none -Xclang -verify-ignore-unexpected=note main.cpp
+// The program is compiled in another language mode than its native module file
+// (4.5: native code takes the program's): both modes are named.
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build --precompile cnt.cppm -o cnt2-native.pcm
+// RUN: %clang %{cxx-stdlib} -std=gnu++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   --precompile cnt.cppm -o cnt-gnu.pcm
+// RUN: %clang %{cxx-stdlib} -std=gnu++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fmodule-file=cnt=cnt-gnu.pcm -fnative-module-file=cnt2-native.pcm \
+// RUN:   -fnative-macro-lib=./libcnt%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify=mode -Xclang -verify-ignore-unexpected=note main.cpp
 
 //--- cnt-v1.cppm
 native target module;
@@ -59,3 +69,5 @@ static_assert(cnt::add(1, 2) == 3);
 // none-error@-4 {{the native code generated for 'cnt::add' does not compile}}
 // none-note@-5 {{no native module file of module 'cnt' was given (-fnative-module-file=, -fnative-module-dir=); build the project to make it}}
 // none-error@-6 {{static assertion expression is not an integral constant expression}}
+// mode-error@-7 {{the native module file 'cnt2-native.pcm' (-fnative-module-file=) was built with -std=c++2c, and this compilation uses -std=gnu++2c; build it with -std=gnu++2c}}
+// mode-error@-8 {{static assertion expression is not an integral constant expression}}

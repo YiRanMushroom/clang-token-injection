@@ -1,12 +1,19 @@
 // geo: the program uses its target version; its native version runs inside
 // the compiler.
 native target module;
+#ifndef GEO_IMPORT_GTL
 #include <gtl/tokens>
+#endif
 #include <meta>
 export native target module geo;
 
 #ifdef __GCPP_NATIVE__
 import geohelp; // compiled for the native machine
+#ifdef GEO_IMPORT_GTL
+// A module of an imported library (gcpp::gtl), compiled for the native
+// machine (check-matrix.sh).
+import gtl.tokens;
+#endif
 namespace geo {
 int twice_sum(int a, int b); // geo_impl.cpp
 @std::meta::native_consteval_implementation export int perimeter(int w, int h) {

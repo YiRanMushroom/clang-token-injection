@@ -16,10 +16,24 @@
 cmake_minimum_required(VERSION 3.28)
 project(native_example CXX)
 
+# The project shapes of the path matrix (check-matrix.sh); the defaults are
+# the example.
+set(GCPP_EX_GEO STATIC CACHE STRING "geo: STATIC, SHARED or OBJECT")
+set(GCPP_EX_MATHC SHARED CACHE STRING
+    "mathc: SHARED, STATIC, or IMPORTED (the library GCPP_EX_MATHC_FILE)")
+set(GCPP_EX_MATHC_FILE "" CACHE FILEPATH "mathc built elsewhere (IMPORTED)")
+option(GCPP_EX_IMPORT_GTL "geo's native code imports gtl.tokens" OFF)
+
 # Ordinary C++, used by the native code. Made before find_package(gcpp):
 # the package lists it all the same.
-add_library(mathc SHARED mathc/mathc.cpp)
-set_target_properties(mathc PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+if(GCPP_EX_MATHC STREQUAL "IMPORTED")
+  add_library(mathc UNKNOWN IMPORTED)
+  set_target_properties(mathc PROPERTIES IMPORTED_LOCATION "${GCPP_EX_MATHC_FILE}")
+else()
+  add_library(mathc ${GCPP_EX_MATHC} mathc/mathc.cpp)
+  set_target_properties(mathc PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON
+                                         POSITION_INDEPENDENT_CODE ON)
+endif()
 
 find_package(gcpp REQUIRED)
 
@@ -37,11 +51,15 @@ add_library(native_cfg INTERFACE)
 target_native_compile_definitions(native_cfg INTERFACE GEO_UNIT=1)
 target_native_link_libraries(native_cfg INTERFACE mathc_api)
 
-add_library(geo STATIC)
+add_library(geo ${GCPP_EX_GEO})
+set_target_properties(geo PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 target_sources(geo PUBLIC FILE_SET CXX_MODULES FILES geo.cppm tally.cppm geohelp.cppm)
 target_sources(geo PRIVATE geo_impl.cpp)
 # gcpp::gtl brings gcpp::gcpp: geo uses gcpp through it.
 target_link_libraries(geo PUBLIC gcpp::gtl native_cfg)
+if(GCPP_EX_IMPORT_GTL)
+  target_compile_definitions(geo PRIVATE GEO_IMPORT_GTL)
+endif()
 
 add_executable(app main.cpp)
 target_sources(app PRIVATE FILE_SET CXX_MODULES FILES units.cppm rec.cppm)

@@ -2,13 +2,17 @@
 # Builds the example with the given clang++ and runs it: prints 12. gcpp is
 # taken from GCPP_DIR, by default the source tree's. GCPP_GENERATOR picks the
 # CMake generator (default Ninja; "Ninja Multi-Config" builds Release).
+# GCPP_CMAKE_ARGS: more CMake options (a shape of check-matrix.sh); with
+# GCPP_RUN=0 the program is built, not run (a cross build).
 set -e
 CXX=${1:?usage: check.sh <clang++> [build dir]}
 B=${2:-$(mktemp -d)}
 HERE=$(cd "$(dirname "$0")" && pwd)
 GCPP_DIR=${GCPP_DIR:-$HERE/../cmake/gcpp}
 G=${GCPP_GENERATOR:-Ninja}
-cmake -G "$G" -DCMAKE_CXX_COMPILER="$CXX" -Dgcpp_DIR="$GCPP_DIR" -S "$HERE" -B "$B" >/dev/null
+# shellcheck disable=SC2086 # GCPP_CMAKE_ARGS is a list of options
+cmake -G "$G" -DCMAKE_CXX_COMPILER="$CXX" -Dgcpp_DIR="$GCPP_DIR" ${GCPP_CMAKE_ARGS:-} \
+  -S "$HERE" -B "$B" >/dev/null
 if [ "$G" = "Ninja Multi-Config" ]; then
   C="--config Release"
   APP="$B/Release/app"
@@ -24,7 +28,9 @@ cmake --build "$B" $C
 # Nothing changed: no compile, scan or link runs (only the compiler stamp and
 # the native step, which always run).
 ! cmake --build "$B" $C | grep -E "Building|Scanning|Linking"
-test "$("$APP")" = 12
+if [ "${GCPP_RUN:-1}" != 0 ]; then
+  test "$("$APP")" = 12
+fi
 # The compiles CMake runs and the plan's commands run with the same
 # runtime-path (4.6).
 test "$(grep -ho "path_list_prepend:[^ ]*" "$B"/build*.ninja | sort -u)" = \
