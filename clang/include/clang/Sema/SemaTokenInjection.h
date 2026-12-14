@@ -769,6 +769,12 @@ public:
   /// names of \p Site, and read at each instantiation: a compound statement
   /// whose only statement is an InjectedTokensStmt of the form FunctionBody.
   Stmt *BuildKeptTemplateBody(const InjectionSite &Site, ArrayRef<Token> Toks);
+  /// Spec 3a.2: an expression part of a template (a default argument, a
+  /// noexcept operand, a variable template's initializer) that uses macros
+  /// or blocks, kept as the waiting expression of its tokens \p Toks with the
+  /// names of \p Site.
+  ExprResult BuildKeptTemplateExpression(const InjectionSite &Site,
+                                         ArrayRef<Token> Toks);
   /// The kept body of \p FD (BuildKeptTemplateBody), null if its body is
   /// not kept; also while it is being read.
   InjectedTokensStmt *keptTemplateBody(const FunctionDecl *FD) const;

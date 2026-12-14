@@ -549,11 +549,14 @@ InjectedTokensStmt *SemaTokenInjection::BuildInjectedTokensStmt(
 ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
     const InjectionSite &Site, const TokenSequence *Tokens, SourceRange Range,
     ArrayRef<Expr *> Operands, const InjectedTokensCall &Call) {
-  return InjectedTokensExpr::Create(
-      getASTContext(),
+  InjectedTokensStmt *Placeholder =
       BuildInjectedTokensStmt(Site, /*Generator=*/nullptr, Tokens, Range,
-                              InjectedTokensForm::Expression),
-      Operands, Call);
+                              InjectedTokensForm::Expression);
+  // A waiting call (T3-DEPMAC) knows its dependent names at the
+  // instantiation; a kept part says otherwise (BuildKeptTemplateExpression).
+  Placeholder->setRelaxedNames(true);
+  return InjectedTokensExpr::Create(getASTContext(), Placeholder, Operands,
+                                    Call);
 }
 
 //===----------------------------------------------------------------------===//
@@ -999,6 +1002,7 @@ ExprResult SemaTokenInjection::ParseTemplateCodeAtInstantiation(
                           SR.ArgPackSubstIndex,
                           SR.CXXThisTypeOverride,
                           InnermostTemplateCode};
+  State.RelaxedNames = S->hasRelaxedNames();
   InnermostTemplateCode = &State;
   // Names are looked up as of the point where the tokens started to wait
   // (R2), also in the substitution of each statement.
@@ -1081,6 +1085,19 @@ Stmt *SemaTokenInjection::BuildKeptTemplateBody(const InjectionSite &Site,
   Kept->setRelaxedNames(getLangOpts().RelaxedDependentNames);
   return CompoundStmt::Create(Ctx, Kept, FPOptionsOverride(), Range.getBegin(),
                               Range.getEnd());
+}
+
+ExprResult
+SemaTokenInjection::BuildKeptTemplateExpression(const InjectionSite &Site,
+                                                ArrayRef<Token> Toks) {
+  ASTContext &Ctx = getASTContext();
+  ExprResult E = BuildInjectedTokensExpr(
+      Site, TokenSequence::create(Ctx, Toks),
+      SourceRange(Toks.front().getLocation(), Toks.back().getLocation()),
+      /*Operands=*/{}, InjectedTokensCall());
+  cast<InjectedTokensExpr>(E.get())->getPlaceholder()->setRelaxedNames(
+      getLangOpts().RelaxedDependentNames);
+  return E;
 }
 
 InjectedTokensStmt *

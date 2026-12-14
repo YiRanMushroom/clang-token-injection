@@ -2414,6 +2414,7 @@ TemplateInstantiator::TransformInjectedTokensExpr(InjectedTokensExpr *E) {
     auto *Placeholder = dyn_cast_or_null<InjectedTokensStmt>(Kept.get());
     if (!Placeholder)
       return ExprError();
+    Placeholder->setRelaxedNames(Old->hasRelaxedNames());
     SmallVector<Expr *, 4> Operands;
     for (Expr *Operand : E->getOperands()) {
       ExprResult O = TransformExpr(Operand);

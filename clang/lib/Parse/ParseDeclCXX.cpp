@@ -4404,7 +4404,13 @@ ExceptionSpecificationType Parser::tryParseExceptionSpecification(
 
     EnterExpressionEvaluationContext ConstantEvaluated(
         Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated);
-    NoexceptExpr = ParseConstantExpressionInExprEvalContext();
+    // Spec 3a.2: the operand of a template's 'noexcept' that uses macros
+    // is read at the instantiation.
+    if (getLangOpts().ExperimentalMacroSupport && TemplateParameterDepth)
+      NoexceptExpr = TokenInjection->keepTemplateExpression(
+          TokenInjectionParser::KeptExpression::Noexcept);
+    if (!NoexceptExpr.isUsable())
+      NoexceptExpr = ParseConstantExpressionInExprEvalContext();
 
     T.consumeClose();
     if (!NoexceptExpr.isInvalid()) {

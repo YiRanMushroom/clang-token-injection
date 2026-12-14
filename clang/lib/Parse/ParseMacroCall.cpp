@@ -856,10 +856,20 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
   // body, a call that cannot be expanded at the definition waits only at an
   // expression position; one that forms part of the declaration itself is
   // an error.
+  // Spec 3a.5 (-fexperimental-macro-support): in a part of a template read
+  // at the definition (a function template's signature, requires-clause or
+  // decltype return type; a concept; an alias template; a variable
+  // template's type), nothing waits: a call that needs a template parameter
+  // is an error at any site. (Parts read at the instantiation are kept and
+  // read as template code with the arguments known; the members of a class
+  // template are not kept yet and wait as in the default mode.)
+  bool DefinitionPart = P.getLangOpts().ExperimentalMacroSupport &&
+                        P.TemplateParameterDepth > 0 &&
+                        !P.Actions.CurContext->isDependentContext();
   if ((P.TemplateParameterDepth > 0 ||
        P.Actions.CurContext->isDependentContext()) &&
       !P.Actions.TokenInjection().isParsingTemplateCode() &&
-      (Site == MacroCallSite::Declaration ||
+      (DefinitionPart || Site == MacroCallSite::Declaration ||
        Site == MacroCallSite::MemberDeclaration ||
        Site == MacroCallSite::DeclSpecifier ||
        Site == MacroCallSite::DeclSpecifierScan)) {
