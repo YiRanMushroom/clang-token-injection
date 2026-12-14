@@ -13,6 +13,9 @@
 // RUN:   -gcpp-targets=%t/targets.json -gcpp-dir=%t/g
 // RUN: FileCheck %s -DPREFIX=%/t < %t/g/plan.json
 // RUN: FileCheck %s --check-prefix=DEPS -DPREFIX=%/t < %t/g/plan.d
+// The load file a compile names as a dependency (the CMake package's
+// -fdepfile-entry=) is the plan step's output, not its input.
+// RUN: not grep load/ %t/g/plan.d
 
 // The same inputs leave every output as it is.
 // RUN: cp %t/g/plan.json %t/plan-1.json
@@ -182,7 +185,7 @@ int main() { return answer() == 42 ? 0 : 1; }
 { "directory": "DIR", "file": "DIR/cfg.cppm", "output": "DIR/cfg.o",
   "arguments": ["CLANG", "-std=c++26", "-freflection", "-ftoken-injection", "-c", "DIR/cfg.cppm", "-o", "DIR/cfg.o"] },
 { "directory": "DIR", "file": "DIR/main.cpp", "output": "DIR/main.o",
-  "arguments": ["CLANG", "-std=c++26", "-freflection", "-ftoken-injection", "-c", "DIR/main.cpp", "-o", "DIR/main.o"] },
+  "arguments": ["CLANG", "-std=c++26", "-freflection", "-ftoken-injection", "@DIR/g/load/app.rsp", "-Xclang", "-fdepfile-entry=DIR/g/load/app.rsp", "-c", "DIR/main.cpp", "-o", "DIR/main.o"] },
 { "directory": "DIR", "file": "DIR/other.cpp", "output": "DIR/other.o",
   "arguments": ["CLANG", "-std=c++26", "-c", "DIR/other.cpp", "-o", "DIR/other.o"] }
 ]

@@ -10,11 +10,19 @@ GCPP_DIR=${GCPP_DIR:-$HERE/../cmake/gcpp}
 G=${GCPP_GENERATOR:-Ninja}
 cmake -G "$G" -DCMAKE_CXX_COMPILER="$CXX" -Dgcpp_DIR="$GCPP_DIR" -S "$HERE" -B "$B" >/dev/null
 if [ "$G" = "Ninja Multi-Config" ]; then
-  cmake --build "$B" --config Release
+  C="--config Release"
   APP="$B/Release/app"
 else
-  cmake --build "$B"
+  C=""
   APP="$B/app"
 fi
+cmake --build "$B" $C
+# Again: the second build reads the dependencies the first one recorded. The
+# plan step wrote the load files after CMake's module scans read them, so
+# those scans may run again.
+cmake --build "$B" $C
+# Nothing changed: no compile, scan or link runs (only the compiler stamp and
+# the native step, which always run).
+! cmake --build "$B" $C | grep -E "Building|Scanning|Linking"
 test "$("$APP")" = 12
 echo ok
