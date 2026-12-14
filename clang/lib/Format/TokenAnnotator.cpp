@@ -5139,6 +5139,9 @@ bool TokenAnnotator::spaceRequiredBetween(const AnnotatedLine &Line,
              spaceRequiredBeforeParens(Right);
     }
     if (Left.is(TT_IfMacro)) {
+      // A gtl macro's arguments follow its ! (IF!(c)).
+      if (Left.TokenText.ends_with("!"))
+        return false;
       return Style.SpaceBeforeParensOptions.AfterIfMacros ||
              spaceRequiredBeforeParens(Right);
     }

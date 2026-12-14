@@ -38,8 +38,12 @@ target_native_link_libraries(native_cfg INTERFACE mathc_api)
 add_library(geo STATIC)
 target_sources(geo PUBLIC FILE_SET CXX_MODULES FILES geo.cppm tally.cppm geohelp.cppm)
 target_sources(geo PRIVATE geo_impl.cpp)
-target_link_libraries(geo PUBLIC gcpp::gcpp native_cfg)
+# gcpp::gtl brings gcpp::gcpp: geo uses gcpp through it.
+target_link_libraries(geo PUBLIC gcpp::gtl native_cfg)
 
 add_executable(app main.cpp)
 target_sources(app PRIVATE FILE_SET CXX_MODULES FILES units.cppm rec.cppm)
-target_link_libraries(app PRIVATE geo)
+# An INTERFACE library may link gcpp::gcpp; its linkers use gcpp.
+add_library(uses_gcpp INTERFACE)
+target_link_libraries(uses_gcpp INTERFACE gcpp::gcpp)
+target_link_libraries(app PRIVATE geo uses_gcpp)

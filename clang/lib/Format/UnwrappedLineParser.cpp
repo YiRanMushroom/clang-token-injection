@@ -3401,6 +3401,12 @@ FormatToken *UnwrappedLineParser::parseIfThenElse(IfStmtKind *IfKind,
     } else {
       parseUnbracedBody(/*CheckEOF=*/true);
     }
+  } else if (IfLeftBrace && FormatTok->is(TT_IfMacro) &&
+             FormatTok->TokenText.ends_with("!") &&
+             FormatTok->NewlinesBefore == 0) {
+    // A gtl if macro's chain, written after the block's brace:
+    // IF!(c) { ... } ELIF!(c) { ... } ELSE! { ... } (IfMacros), as else if.
+    parseIfThenElse(/*IfKind=*/nullptr, KeepIfBraces);
   } else {
     if (Style.InsertBraces && isFollowedByConditionalElse())
       TokenAfterIfWithConditionalElse = FormatTok;

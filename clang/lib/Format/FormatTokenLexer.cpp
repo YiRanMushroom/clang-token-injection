@@ -1012,6 +1012,17 @@ void FormatTokenLexer::handleGcppVerbatim() {
   // template arguments) and the bracketed arguments after it.
   if (Tok.is(tok::exclaim) && Tokens.size() >= 2) {
     FormatToken &Prev = *Tokens[Tokens.size() - 2];
+    // An if macro written as a gtl macro (IF!(c) { ... } ELIF!(c) { ... }
+    // ELSE! { ... }, IfMacros): the name and the !, then the condition as an
+    // if statement's.
+    if (Prev.is(TT_IfMacro) && Tok.NewlinesBefore == 0 &&
+        !Tok.hasWhitespaceBefore()) {
+      Prev.TokenText =
+          StringRef(Prev.TokenText.data(), Pos - Prev.TokenText.data());
+      Prev.ColumnWidth += 1;
+      Tokens.pop_back();
+      return;
+    }
     if (Tok.NewlinesBefore > 0 || Tok.hasWhitespaceBefore() ||
         !Prev.isOneOf(tok::identifier, tok::greater, tok::greatergreater) ||
         (Prev.isNot(tok::identifier) &&

@@ -17,6 +17,7 @@
 #include "clang/Driver/Compilation.h"
 #include "clang/Driver/Driver.h"
 #include "clang/Driver/Job.h"
+#include "clang/Driver/ToolChain.h"
 #include "clang/Frontend/CompilerInvocation.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
 #include "clang/Sema/NativeUnitBuilder.h"
@@ -49,7 +50,9 @@ public:
 };
 
 /// A driver run: the compilation of a command line, the driver's
-/// diagnostics written to Text.
+/// diagnostics written to Text. Set up as clang_main (tools/driver/driver.cpp)
+/// sets up a run of the same program: a target and driver mode in the
+/// program's name (x86_64-w64-mingw32-clang++) apply.
 struct DriverRun {
   std::string Text;
   llvm::raw_string_ostream OS{Text};
@@ -62,13 +65,24 @@ struct DriverRun {
   std::unique_ptr<driver::Compilation> C;
 
   DriverRun(llvm::StringRef Driver, llvm::ArrayRef<std::string> Args) {
+    driver::ParsedClangName TargetAndMode =
+        driver::ToolChain::getTargetAndModeFromProgramName(Driver);
     Words.push_back(Driver.str());
+    // Before the arguments, which may override them.
+    if (TargetAndMode.TargetIsValid) {
+      Words.push_back("-target");
+      Words.push_back(TargetAndMode.TargetPrefix);
+    }
+    if (TargetAndMode.DriverMode)
+      Words.push_back(TargetAndMode.DriverMode);
     llvm::append_range(Words, Args);
     for (const std::string &W : Words)
       Argv.push_back(W.c_str());
     DiagOpts = CreateAndPopulateDiagOpts(Argv);
+    // The driver's own diagnostics use no suppression mappings (clang_main).
     DiagOpts->DiagnosticSuppressionMappingsFile.clear();
     P = new Printer(OS, *DiagOpts);
+    // A driver named cl reports as clang-cl, not as MSVC (clang_main).
     llvm::StringRef Prefix = llvm::sys::path::stem(Driver);
     P->setPrefix(Prefix.equals_insensitive("cl") ? "clang-cl" : Prefix.str());
     Diags = std::make_unique<DiagnosticsEngine>(DiagnosticIDs::create(),
@@ -76,6 +90,7 @@ struct DriverRun {
     D = std::make_unique<driver::Driver>(Driver,
                                          llvm::sys::getDefaultTargetTriple(),
                                          *Diags, "clang LLVM compiler");
+    D->setTargetAndMode(TargetAndMode);
     C.reset(D->BuildCompilation(Argv));
   }
 
