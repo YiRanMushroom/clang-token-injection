@@ -66,7 +66,6 @@ enum Version { TargetVersion = 0, NativeVersion = 1 };
 
 struct Import {
   std::string Name;
-  bool Native = false;
 };
 
 /// What one version of a unit is: whether the unit is in it, and what it
@@ -335,7 +334,7 @@ private:
         S.InBuild = !M.OutsideBuild;
         continue;
       }
-      S.Imports.push_back({M.ModuleName, M.NativeImport});
+      S.Imports.push_back({M.ModuleName});
     }
     U.Base = StringRef(U.Module).split(':').first.str();
     std::vector<std::string> Read = parseMakeDeps(MakeOut);
@@ -376,11 +375,10 @@ private:
     }
     if (const llvm::json::Array *Is = O->getArray("imports"))
       for (const llvm::json::Value &I : *Is) {
-        const llvm::json::Array *P = I.getAsArray();
-        if (!P || P->size() != 2)
+        std::optional<StringRef> N = I.getAsString();
+        if (!N)
           return false;
-        S.Imports.push_back({(*P)[0].getAsString().value_or("").str(),
-                             (*P)[1].getAsBoolean().value_or(false)});
+        S.Imports.push_back({N->str()});
       }
     return true;
   }
@@ -392,7 +390,7 @@ private:
       DepsA.push_back(llvm::json::Array{D, modTime(D)});
     const VersionScan &S = U.V[Ver];
     for (const Import &I : S.Imports)
-      ImportsA.push_back(llvm::json::Array{I.Name, I.Native});
+      ImportsA.push_back(I.Name);
     llvm::json::Object O{{"deps", std::move(DepsA)},
                          {"inbuild", S.InBuild},
                          {"module", S.InBuild ? U.Module : std::string()},

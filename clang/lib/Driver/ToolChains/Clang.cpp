@@ -4510,8 +4510,8 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
   Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_EQ);
   Args.AddLastArg(CmdArgs, options::OPT_fnative_target_EQ);
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_library_dir_EQ);
-  // Any program may `native import` its own modules (4.5) once the language
-  // extensions are on.
+  // The native options reach the front end once the language extensions are
+  // on (4.5).
   if (!Args.hasArg(options::OPT_fnative_module_file_EQ,
                    options::OPT_fnative_macro_lib_EQ,
                    options::OPT_ftoken_injection, options::OPT_freflection,

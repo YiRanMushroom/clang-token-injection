@@ -15,11 +15,13 @@
 # -DCMAKE_PREFIX_PATH=<package>.
 cmake_minimum_required(VERSION 3.28)
 project(native_example CXX)
-find_package(gcpp REQUIRED)
 
-# Ordinary C++, used by the native code.
+# Ordinary C++, used by the native code. Made before find_package(gcpp):
+# the package lists it all the same.
 add_library(mathc SHARED mathc/mathc.cpp)
 set_target_properties(mathc PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+
+find_package(gcpp REQUIRED)
 
 # mathc as a package would give it: an imported target with usage
 # requirements (its header's directory, a definition, what it links).
