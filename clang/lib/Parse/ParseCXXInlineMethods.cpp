@@ -616,6 +616,13 @@ void Parser::ParseLexedMethodDef(LexedMethod &LM) {
   // If this is a member template, introduce the template parameter scope.
   ReenterTemplateScopeRAII InFunctionTemplateScope(*this, LM.D);
 
+  // Spec 3a.2 (-fexperimental-macro-support): the body of a templated member
+  // function that uses macros is read when the member is instantiated.
+  if (getLangOpts().ExperimentalMacroSupport && LM.D)
+    if (FunctionDecl *FD = LM.D->getAsFunction();
+        FD && FD->isTemplated() && TokenInjection->keepMemberBody(FD, LM.Toks))
+      return;
+
   ParenBraceBracketBalancer BalancerRAIIObj(*this);
 
   assert(!LM.Toks.empty() && "Empty body!");

@@ -60,6 +60,10 @@ public:
   ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
                                              SourceRange Site,
                                              const InjectionSite &At) override;
+  void ReadClassMembersAtInstantiation(CXXRecordDecl *Copy,
+                                       ArrayRef<Token> Toks,
+                                       const InjectionSite &At,
+                                       SourceRange Braces) override;
   void ReadTemplateBodyAtInstantiation(FunctionDecl *Pattern,
                                        ArrayRef<Token> Toks,
                                        const InjectionSite &At) override;
@@ -120,6 +124,23 @@ public:
   /// the instantiation with the arguments known. Unset (the tokens put back)
   /// if it does not, or if it is a braced list.
   ExprResult keepTemplateExpression(KeptExpression Part);
+  /// Spec 3a.2 (-fexperimental-macro-support), after the '{' of the member
+  /// specification of \p TagDecl: the member list of a class template that
+  /// uses macros is kept as tokens, up to its '}' (true). In the read of a
+  /// kept member list, the copy gets the bases of the pattern.
+  bool keepClassMembers(Decl *TagDecl);
+  /// Spec 3a.2: the cached body \p Toks of the templated member function
+  /// \p FD, if it uses macros, is kept and read when the member is
+  /// instantiated (true).
+  bool keepMemberBody(FunctionDecl *FD, CachedTokens &Toks);
+  /// Spec 3a.2 (CTAD): reads the declarations, without bodies, of the
+  /// constructors written at the top level of the kept member list \p Toks
+  /// of \p TagDecl into the pattern, so that implicit deduction guides come
+  /// from them. One that fails (a member's name, ...) is dropped.
+  void readKeptConstructors(Decl *TagDecl, CXXRecordDecl *RD,
+                            ArrayRef<Token> Toks);
+  /// The constructor declarations of a kept member list are being read.
+  bool ReadingKeptConstructors = false;
 
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
@@ -1326,6 +1347,9 @@ private:
     /// (TokenInjectionDump::originOf).
     std::string DumpWho;
     SourceLocation DumpWhere;
+    /// Written tokens read again: a kept member list of a class template
+    /// (spec 3a.2), whose members are written members, not added ones.
+    bool Written = false;
   };
   /// The injected token sequences, in the order they were read; the source
   /// tokens are those of Sema's TokenRecorder.

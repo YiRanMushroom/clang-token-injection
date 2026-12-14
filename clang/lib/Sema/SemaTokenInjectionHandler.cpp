@@ -1159,6 +1159,66 @@ Stmt *SemaTokenInjection::readTemplateBodyAt(
   return FD->getBody();
 }
 
+CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
+    CXXRecordDecl *Instantiation, CXXRecordDecl *Pattern,
+    const MultiLevelTemplateArgumentList &Args, SourceLocation Loc) {
+  Sema &SR = SemaRef;
+  ASTContext &C = getASTContext();
+  InjectedTokensStmt *Kept =
+      cast<InjectedTokensExpr>(Pattern->getAttr<TIKeptMembersAttr>()->getKept())
+          ->getPlaceholder();
+  InjectionSite Site = keptCodeSite(Kept, Args, Loc);
+  sema::TokenInjectionHandler *H = requireTokenInjectionHandler(Site.Loc);
+  if (!H)
+    return nullptr;
+  // The copy: a class of the template that lookup does not find, so its
+  // members are template code; the specialization is its instantiation as
+  // it is the pattern's.
+  auto *Copy = CXXRecordDecl::Create(C, Pattern->getTagKind(),
+                                     Pattern->getDeclContext(),
+                                     Pattern->getBeginLoc(),
+                                     Pattern->getLocation(),
+                                     Pattern->getIdentifier());
+  Copy->setDescribedClassTemplate(Pattern->getDescribedClassTemplate());
+  Copy->setLexicalDeclContext(Pattern->getLexicalDeclContext());
+  Copy->setAccess(Pattern->getAccess());
+  Copy->setImplicit();
+  // As Sema::ActOnTag starts a definition.
+  Copy->startDefinition();
+  ClassMemberCopies[Instantiation] = Copy;
+  ClassMemberReads.push_back({Copy, Pattern});
+  llvm::scope_exit PopRead([&] { ClassMemberReads.pop_back(); });
+  // As readTemplateBodyAt.
+  TemplateCodeParse State{&Args,
+                          Copy,
+                          SR.CurContext,
+                          SR.CurrentInstantiationScope,
+                          SR.ArgPackSubstIndex,
+                          SR.CXXThisTypeOverride,
+                          InnermostTemplateCode};
+  State.RelaxedNames = Kept->hasRelaxedNames();
+  InnermostTemplateCode = &State;
+  llvm::scope_exit Pop([&] { InnermostTemplateCode = State.Prev; });
+  LookupMarkScope Mark(*this, Site.LookupMark);
+  Sema::ArgPackSubstIndexRAII NoElement(SR, std::nullopt);
+  H->ReadClassMembersAtInstantiation(Copy, Kept->getTokens()->tokens(), Site,
+                                     Pattern->getBraceRange());
+  return Copy;
+}
+
+CXXRecordDecl *
+SemaTokenInjection::classMembersReadPattern(const CXXRecordDecl *Copy) const {
+  for (const auto &[Read, Pattern] : ClassMemberReads)
+    if (Read == Copy)
+      return Pattern;
+  return nullptr;
+}
+
+CXXRecordDecl *
+SemaTokenInjection::classMembersRead(const CXXRecordDecl *Instantiation) const {
+  return ClassMemberCopies.lookup(Instantiation);
+}
+
 void SemaTokenInjection::endTemplateBodyRead(FunctionDecl *FD) {
   TemplateBodyRead Saved = TemplateBodyReads.pop_back_val();
   SmallVector<Decl *, 8> Made(FD->decls_begin(), FD->decls_end());

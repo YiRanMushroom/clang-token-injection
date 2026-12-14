@@ -714,6 +714,55 @@ ExprResult TokenInjectionParser::keepTemplateExpression(KeptExpression Part) {
   return ExprResult();
 }
 
+bool TokenInjectionParser::keepClassMembers(Decl *TagDecl) {
+  // The class of a class template is given as the template.
+  auto *RD = dyn_cast<CXXRecordDecl>(TagDecl);
+  if (auto *CTD = dyn_cast<ClassTemplateDecl>(TagDecl))
+    RD = CTD->getTemplatedDecl();
+  if (!RD)
+    return false;
+  Sema &S = P.Actions;
+  SemaTokenInjection &TI = S.TokenInjection();
+  if (CXXRecordDecl *Pattern = TI.classMembersReadPattern(RD)) {
+    // The read of a kept member list: the bases are those of the pattern,
+    // read at the definition.
+    SmallVector<CXXBaseSpecifier *, 4> Bases;
+    for (const CXXBaseSpecifier &B : Pattern->bases())
+      Bases.push_back(new (S.Context) CXXBaseSpecifier(B));
+    S.AttachBaseSpecifiers(RD, Bases);
+    return false;
+  }
+  // A primary class template that is not in another template. (Partial
+  // specializations, member classes and local classes of templates: later
+  // steps.)
+  if (!RD->getDescribedClassTemplate() ||
+      RD->getDeclContext()->isDependentContext() || TI.isParsingTemplateCode())
+    return false;
+  CachedTokens Toks;
+  bool Suspended = P.PP.suspendTIPlainMacros(true);
+  P.ConsumeAndStoreUntil(tok::r_brace, Toks, /*StopAtSemi=*/false,
+                         /*ConsumeFinalToken=*/false);
+  P.PP.suspendTIPlainMacros(Suspended);
+  if (!Toks.empty() && templateBodyUsesMacros(Toks)) {
+    ExprResult Kept = TI.BuildKeptTemplateExpression(
+        TI.captureWaitingSite(P.getCurScope(), RD, P.TemplateParameterDepth,
+                              Toks.front().getLocation()),
+        Toks);
+    RD->addAttr(TIKeptMembersAttr::CreateImplicit(S.Context, Kept.get(),
+                                                  RD->getLocation()));
+    readKeptConstructors(TagDecl, RD, Toks);
+    return true;
+  }
+  // Put back, owned by the preprocessor.
+  Toks.push_back(P.Tok);
+  auto Back = std::make_unique<Token[]>(Toks.size());
+  llvm::copy(Toks, Back.get());
+  P.PP.EnterTokenStream(std::move(Back), Toks.size(),
+                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+  P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+  return false;
+}
+
 bool TokenInjectionParser::DropAsIfBody() {
   if (AsIfBodies.empty() || AsIfBodies.back()->Parse != InnermostParse)
     return false;
@@ -801,6 +850,251 @@ void TokenInjectionParser::keepTemplateBody(FunctionDecl *FD,
       TI.captureWaitingSite(S, FD, P.TemplateParameterDepth,
                             Toks.front().getLocation()),
       Toks));
+}
+
+namespace {
+/// A constructor declaration found in a kept member list: its tokens
+/// [Begin, End) and the access in effect there.
+struct KeptConstructor {
+  size_t Begin, End;
+  AccessSpecifier Access;
+};
+} // namespace
+
+/// Spec 3a.2 (P3294 668be8e): the constructor declarations at the top level
+/// of the member list \p Toks of the class \p Name. Nothing is expanded. A
+/// declaration may start at the start, after ';', after a '{...}' group,
+/// after an access specifier, or after a macro call or block (one opaque
+/// item); 'explicit', 'constexpr', 'consteval', 'inline', 'template <...>',
+/// attributes and decorators are skipped, then the class name followed by
+/// '(' is a constructor declaration, which ends after its parameters and a
+/// trailing noexcept, attributes and requires-clause.
+static void findKeptConstructors(ArrayRef<Token> Toks,
+                                 const IdentifierInfo *Name,
+                                 AccessSpecifier AS,
+                                 SmallVectorImpl<KeptConstructor> &Out) {
+  size_t N = Toks.size();
+  auto Is = [&](size_t I, tok::TokenKind K) {
+    return I < N && Toks[I].is(K);
+  };
+  // The index after the bracket group that starts at I.
+  auto SkipGroup = [&](size_t I) {
+    tok::TokenKind Open = Toks[I].getKind();
+    tok::TokenKind Close = Open == tok::l_paren    ? tok::r_paren
+                           : Open == tok::l_square ? tok::r_square
+                                                   : tok::r_brace;
+    unsigned Depth = 0;
+    for (; I != N; ++I) {
+      if (Toks[I].is(Open))
+        ++Depth;
+      else if (Toks[I].is(Close) && --Depth == 0)
+        return I + 1;
+    }
+    return N;
+  };
+  // The index after the template argument list whose '<' is at I.
+  auto SkipAngles = [&](size_t I) {
+    unsigned Depth = 0;
+    while (I != N) {
+      if (Toks[I].isOneOf(tok::l_paren, tok::l_square, tok::l_brace)) {
+        I = SkipGroup(I);
+        continue;
+      }
+      if (Toks[I].is(tok::less))
+        ++Depth;
+      else if (Toks[I].is(tok::greater) && --Depth == 0)
+        return I + 1;
+      else if (Toks[I].is(tok::greatergreater) && Depth <= 2) {
+        if (Depth == 1 || (Depth -= 2) == 0)
+          return I + 1;
+      }
+      ++I;
+    }
+    return N;
+  };
+  auto IsCall = [&](size_t I) {
+    return Is(I, tok::identifier) && Is(I + 1, tok::exclaim) &&
+           Is(I + 2, tok::l_paren);
+  };
+  bool AtStart = true;
+  for (size_t I = 0; I < N;) {
+    if (AtStart) {
+      AtStart = false;
+      if (Toks[I].isOneOf(tok::kw_public, tok::kw_protected,
+                          tok::kw_private) &&
+          Is(I + 1, tok::colon)) {
+        AS = Toks[I].is(tok::kw_public)      ? AS_public
+             : Toks[I].is(tok::kw_protected) ? AS_protected
+                                             : AS_private;
+        I += 2;
+        AtStart = true;
+        continue;
+      }
+      size_t J = I;
+      while (J < N) {
+        if (Toks[J].isOneOf(tok::kw_constexpr, tok::kw_consteval,
+                            tok::kw_inline)) {
+          ++J;
+        } else if (Toks[J].is(tok::kw_explicit)) {
+          J = Is(J + 1, tok::l_paren) ? SkipGroup(J + 1) : J + 1;
+        } else if (Toks[J].is(tok::kw_template) && Is(J + 1, tok::less)) {
+          J = SkipAngles(J + 1);
+        } else if (Toks[J].is(tok::l_square) && Is(J + 1, tok::l_square)) {
+          J = SkipGroup(J);
+        } else if (Toks[J].is(tok::at)) {
+          // A decorator: '@' and a postfix-expression.
+          ++J;
+          while (Is(J, tok::identifier) || Is(J, tok::coloncolon))
+            ++J;
+          if (Is(J, tok::less))
+            J = SkipAngles(J);
+          if (Is(J, tok::l_paren))
+            J = SkipGroup(J);
+        } else {
+          break;
+        }
+      }
+      if (Is(J, tok::identifier) && Toks[J].getIdentifierInfo() == Name &&
+          Is(J + 1, tok::l_paren)) {
+        size_t E = SkipGroup(J + 1);
+        while (E < N) {
+          if (Toks[E].is(tok::kw_noexcept)) {
+            E = Is(E + 1, tok::l_paren) ? SkipGroup(E + 1) : E + 1;
+          } else if (Toks[E].is(tok::l_square) && Is(E + 1, tok::l_square)) {
+            E = SkipGroup(E);
+          } else if (Toks[E].is(tok::kw_requires)) {
+            for (++E; E < N && !Toks[E].isOneOf(tok::colon, tok::l_brace,
+                                                tok::equal, tok::semi,
+                                                tok::kw_try);)
+              E = Toks[E].isOneOf(tok::l_paren, tok::l_square)
+                      ? SkipGroup(E)
+                      : E + 1;
+          } else {
+            break;
+          }
+        }
+        Out.push_back({I, E, AS});
+        I = E;
+        continue;
+      }
+    }
+    const Token &T = Toks[I];
+    if (IsCall(I)) {
+      I = SkipGroup(I + 2);
+      AtStart = true;
+    } else if (T.is(tok::kw_consteval) && Is(I + 1, tok::l_brace)) {
+      I = SkipGroup(I + 1);
+      AtStart = true;
+    } else if (T.is(tok::l_brace)) {
+      I = SkipGroup(I);
+      AtStart = true;
+    } else if (T.isOneOf(tok::l_paren, tok::l_square)) {
+      I = SkipGroup(I);
+    } else if (T.is(tok::semi)) {
+      ++I;
+      AtStart = true;
+    } else {
+      ++I;
+    }
+  }
+}
+
+namespace {
+/// The diagnostics of the read of a kept constructor declaration, which are
+/// withheld: an error makes the declaration give no guide. A 3a.5 error (a
+/// macro call that needs a template parameter) is an error of the program:
+/// it is kept, with its notes, and reported after the read.
+class KeptConstructorDiagnostics final : public DiagnosticConsumer {
+public:
+  bool Error = false;
+  std::vector<StoredDiagnostic> Kept;
+
+  void HandleDiagnostic(DiagnosticsEngine::Level Level,
+                        const Diagnostic &Info) override {
+    DiagnosticConsumer::HandleDiagnostic(Level, Info);
+    if (Level == DiagnosticsEngine::Note) {
+      if (LastKept)
+        Kept.emplace_back(Level, Info);
+      return;
+    }
+    LastKept = false;
+    if (Level < DiagnosticsEngine::Error)
+      return;
+    Error = true;
+    if (Info.getID() == diag::err_ti_macro_expr_dependent) {
+      LastKept = true;
+      Kept.emplace_back(Level, Info);
+    }
+  }
+
+private:
+  bool LastKept = false;
+};
+} // namespace
+
+void TokenInjectionParser::readKeptConstructors(Decl *TagDecl,
+                                                CXXRecordDecl *RD,
+                                                ArrayRef<Token> Toks) {
+  SmallVector<KeptConstructor, 4> Found;
+  findKeptConstructors(Toks, RD->getIdentifier(),
+                       RD->isClass() ? AS_private : AS_public, Found);
+  if (Found.empty())
+    return;
+  DeclSpec::TST TagType = RD->isUnion()    ? DeclSpec::TST_union
+                          : RD->isStruct() ? DeclSpec::TST_struct
+                                           : DeclSpec::TST_class;
+  llvm::SaveAndRestore Reading(ReadingKeptConstructors, true);
+  for (const KeptConstructor &K : Found) {
+    // The declaration alone, then ';' and an eof that ends it; then the
+    // current token, which the stream goes on with.
+    SmallVector<Token, 32> Decl(Toks.begin() + K.Begin, Toks.begin() + K.End);
+    Token Semi;
+    Semi.startToken();
+    Semi.setKind(tok::semi);
+    Semi.setLocation(Decl.back().getEndLoc());
+    Semi.setLength(1);
+    Decl.push_back(Semi);
+    Decl.push_back(Token::createEof(Semi.getLocation(), RD));
+    Decl.push_back(P.Tok);
+    auto Back = std::make_unique<Token[]>(Decl.size());
+    llvm::copy(Decl, Back.get());
+    P.PP.EnterTokenStream(std::move(Back), Decl.size(),
+                          /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+    P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+    // Errors other than 3a.5 are withheld: such a declaration gives no guide.
+    DiagnosticsEngine &Diags = P.Diags;
+    KeptConstructorDiagnostics Withheld;
+    DiagnosticConsumer *PrevClient = Diags.getClient();
+    std::unique_ptr<DiagnosticConsumer> PrevOwner = Diags.takeClient();
+    auto Errors = Diags.getErrorState();
+    Diags.setClient(&Withheld, /*ShouldOwnClient=*/false);
+    AccessSpecifier AS = K.Access;
+    ParsedAttributes AccessAttrs(P.AttrFactory);
+    Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
+        AS, AccessAttrs, TagType, TagDecl);
+    while (!(P.Tok.is(tok::eof) && P.Tok.getEofData() == RD))
+      P.ConsumeAnyToken();
+    P.ConsumeAnyToken();
+    if (PrevOwner)
+      Diags.setClient(PrevOwner.release(), /*ShouldOwnClient=*/true);
+    else
+      Diags.setClient(PrevClient, /*ShouldOwnClient=*/false);
+    Diags.setErrorState(Errors);
+    for (const StoredDiagnostic &D : Withheld.Kept)
+      Diags.Report(D);
+    if (Withheld.Error && G)
+      for (clang::Decl *D : G.get())
+        if (D->getDeclContext() == RD)
+          RD->removeDecl(D);
+  }
+}
+
+bool TokenInjectionParser::keepMemberBody(FunctionDecl *FD,
+                                          CachedTokens &Toks) {
+  if (Toks.empty() || !templateBodyUsesMacros(Toks))
+    return false;
+  keepTemplateBody(FD, Toks, P.getCurScope());
+  return true;
 }
 
 StmtResult TokenInjectionParser::parseLambdaBody() {
@@ -2209,6 +2503,41 @@ void TokenInjectionParser::ReadTemplateBodyAtInstantiation(
     Decl *D = P.Actions.ActOnStartOfFunctionDef(P.getCurScope(), FD);
     P.ParseFunctionBody(D, FnScope);
   }
+  IPS.finishUnit(diag::err_ti_unexpected_injected_token);
+}
+
+void TokenInjectionParser::ReadClassMembersAtInstantiation(
+    CXXRecordDecl *Copy, ArrayRef<Token> Toks, const InjectionSite &At,
+    SourceRange Braces) {
+  // As ParseClassSpecifier parses a class body, in the scopes of the
+  // template.
+  InjectedParseScope IPS(*this, At.TemplateDepth, At.Loc);
+  DeclContext *Parent = Copy->getDeclContext();
+  Sema::ContextRAII SavedContext(P.Actions, Parent);
+  EnterExpressionEvaluationContext EvalContext(
+      P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
+  IPS.enterSite(Parent, At, /*LocalFrames=*/false);
+  SmallVector<Token, 64> Body;
+  auto Brace = [&](tok::TokenKind K, SourceLocation Loc) {
+    Token T;
+    T.startToken();
+    T.setKind(K);
+    T.setLocation(Loc);
+    T.setLength(1);
+    Body.push_back(T);
+  };
+  Brace(tok::l_brace, Braces.getBegin());
+  Body.append(Toks.begin(), Toks.end());
+  Brace(tok::r_brace, Braces.getEnd());
+  IPS.enterTokens(Body);
+  if (LogInjected)
+    InjectedLog.back().Written = true;
+  DeclSpec::TST TagType = Copy->isUnion()    ? DeclSpec::TST_union
+                          : Copy->isStruct() ? DeclSpec::TST_struct
+                                             : DeclSpec::TST_class;
+  ParsedAttributes Attrs(P.AttrFactory);
+  P.ParseCXXMemberSpecification(Copy->getLocation(), SourceLocation(), Attrs,
+                                TagType, Copy);
   IPS.finishUnit(diag::err_ti_unexpected_injected_token);
 }
 
