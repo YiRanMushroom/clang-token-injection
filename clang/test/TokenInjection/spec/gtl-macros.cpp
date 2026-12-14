@@ -151,7 +151,41 @@ static_assert(e_GL_TRIANGLES!() == 4 && e_GL_TRIANGLES == 0);
 static_assert(e_SQUARE!(3) == 9 && e_GL_NEG == -1);
 }
 
-// expected-no-diagnostics
+// Importing again: the same macro of the same definitions is skipped, in
+// both forms; the others are declared (two overlapping calls).
+namespace f {
+int f_SQUARE;
+consteval {
+  gtl::import_c_macros(defs, [](std::string_view n, std::string_view) {
+                         return n == "GL_TRIANGLES" || n == "SQUARE";
+                       },
+                       [](std::string_view n) { return "f_" + std::string(n); });
+}
+consteval {
+  if (gtl::import_c_macros(defs, [](std::string_view n, std::string_view) {
+                             return n == "GL_TRIANGLES" || n == "SQUARE" ||
+                                    n == "GL_NEG";
+                           },
+                           [](std::string_view n) { return "f_" + std::string(n); })
+          .size() != 1)
+    throw "only GL_NEG is new";
+}
+static_assert(f_GL_TRIANGLES == 4 && f_SQUARE!(3) == 9 && f_GL_NEG == -1);
+}
+
+// A name that is already another macro without '!' is an error naming both.
+namespace g {
+consteval std::meta::token_sequence four(std::meta::token_sequence,
+                                         std::meta::token_sequence) {
+  return ^^{ 4 };
+}
+consteval neg(...) = four;
+// expected-error@+2 {{gtl::import_c_macros: 'neg' is already a different macro without '!', so the macro GL_NEG cannot be imported as neg}}
+// expected-note@* 3 {{in call to}}
+consteval {
+  gtl::import_c_macros(defs, [](std::string_view n, std::string_view) { return n == "GL_NEG"; }, [](std::string_view) { return "neg"; });
+}
+}
 
 //--- gl.cppm
 module;

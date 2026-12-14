@@ -63,6 +63,12 @@ static_assert(!is_function(nth_macro(^^n, 0)) && !is_function_template(nth_macro
 // Not in a module: not exported.
 static_assert(!is_exported(nth_macro(^^n, 0)));
 
+// lookup finds a macro without '!' as the same macro reflection.
+consteval seq one_impl(seq, seq) { return ^^{ 1 }; }
+namespace lk { consteval one(...) = one_impl; }
+static_assert(is_macro(lookup(^^lk, "one")) && !is_function(lookup(^^lk, "one")));
+static_assert(lookup(^^lk, "one") == members_of(^^lk, access_context::unchecked())[0]);
+
 // Members of a class.
 struct C {
   int x;
