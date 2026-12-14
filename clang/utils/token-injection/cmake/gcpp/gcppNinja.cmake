@@ -32,11 +32,14 @@ endif()
 
 # CMake lists split at ';' outside square brackets. Strings from plan.json
 # are kept in lists with ';', '[' and ']' replaced by control characters,
-# which JSON text cannot hold unescaped, and get them back when written.
+# which JSON text cannot hold unescaped, and get them back when written; so is
+# '\\', which would escape a ';' after it (an argument ending in one).
 string(ASCII 1 gcpp_semi)
 string(ASCII 2 gcpp_lb)
 string(ASCII 3 gcpp_rb)
+string(ASCII 4 gcpp_bs)
 macro(gcpp_escape var)
+  string(REPLACE "\\" "${gcpp_bs}" ${var} "${${var}}")
   string(REPLACE ";" "${gcpp_semi}" ${var} "${${var}}")
   string(REPLACE "[" "${gcpp_lb}" ${var} "${${var}}")
   string(REPLACE "]" "${gcpp_rb}" ${var} "${${var}}")
@@ -45,6 +48,7 @@ macro(gcpp_unescape var)
   string(REPLACE "${gcpp_semi}" ";" ${var} "${${var}}")
   string(REPLACE "${gcpp_lb}" "[" ${var} "${${var}}")
   string(REPLACE "${gcpp_rb}" "]" ${var} "${${var}}")
+  string(REPLACE "${gcpp_bs}" "\\" ${var} "${${var}}")
 endmacro()
 
 # A JSON array of strings as a CMake list (items escaped).
@@ -70,7 +74,7 @@ function(gcpp_array out e key)
   set(items "")
   if(e MATCHES "\n      \"${key}\": ${gcpp_lb}([^\n]*)${gcpp_rb}")
     set(raw "${CMAKE_MATCH_1}")
-    if(raw MATCHES "[\\\\]|\"\"")
+    if(raw MATCHES "${gcpp_bs}|\"\"")
       gcpp_unescape(e)
       gcpp_json_list(items "${e}" ${key})
     elseif(NOT raw STREQUAL "")
@@ -146,20 +150,40 @@ if(runtime_path)
   endforeach()
 endif()
 
-# The command of the list variable \p var (escaped), each argument quoted for
-# the shell Ninja runs commands with, escaped for Ninja.
-function(gcpp_command out var)
-  set(words "")
-  foreach(a IN LISTS env_prefix ${var})
-    if(CMAKE_HOST_WIN32)
-      if(a MATCHES "[ \t\"&|<>^()%!]" OR a STREQUAL "")
-        string(REPLACE "\"" "\\\"" a "${a}")
-        set(a "\"${a}\"")
-      endif()
-    elseif(NOT a MATCHES "^[A-Za-z0-9_@%+=:,./-]+$")
-      string(REPLACE "'" "'\\''" a "${a}")
-      set(a "'${a}'")
+# The argument in \p var (escaped) quoted for \p how: CMD, a command line Ninja starts
+# (/bin/sh -c on POSIX hosts); RSP, a response file the driver reads (its GNU
+# rules on POSIX hosts: backslashes escape, also inside quotes). On Windows
+# both are split by CommandLineToArgvW's rules, where backslashes are literal
+# except before a quote: those before a quote, and those before the closing
+# quote, are doubled.
+function(gcpp_quote var how)
+  set(a "${${var}}")
+  gcpp_unescape(a)
+  if(CMAKE_HOST_WIN32)
+    if(a STREQUAL "" OR a MATCHES "[ \t\"]")
+      string(REGEX REPLACE "(\\\\*)\"" "\\1\\1\\\\\"" a "${a}")
+      string(REGEX REPLACE "(\\\\+)$" "\\1\\1" a "${a}")
+      set(a "\"${a}\"")
     endif()
+  elseif(a MATCHES "^[A-Za-z0-9_@%+=:,./-]+$")
+  elseif(how STREQUAL "RSP")
+    string(REPLACE "\\" "\\\\" a "${a}")
+    string(REPLACE "\"" "\\\"" a "${a}")
+    set(a "\"${a}\"")
+  else()
+    string(REPLACE "'" "'\\''" a "${a}")
+    set(a "'${a}'")
+  endif()
+  gcpp_escape(a)
+  set(${var} "${a}" PARENT_SCOPE)
+endfunction()
+
+# The arguments in the lists named after \p how (escaped), as text of
+# native.ninja for \p how (gcpp_quote): quoted, joined, escaped for Ninja.
+function(gcpp_words out how)
+  set(words "")
+  foreach(a IN LISTS ${ARGN})
+    gcpp_quote(a ${how})
     list(APPEND words "${a}")
   endforeach()
   list(JOIN words " " line)
@@ -180,7 +204,7 @@ gcpp_escape(builddir)
 gcpp_paths(builddir builddir)
 string(APPEND ninja "builddir = ${builddir}\n\n"
   "rule gcpp_cc\n  command = $cmd\n  depfile = $depfile\n  deps = gcc\n\n"
-  "rule gcpp_link\n  command = $cmd\n\n")
+  "rule gcpp_link\n  command = $cmd\n  rspfile = $rsp\n  rspfile_content = $args\n\n")
 
 # One edge per action, from the text of its entry \p e (escaped):
 # build <outputs>: <rule> <inputs> || <order>.
@@ -190,7 +214,20 @@ function(gcpp_edge rule e)
   gcpp_array(outputs "${e}" outputs)
   gcpp_paths(o outputs)
   gcpp_paths(i inputs)
-  gcpp_command(cmd command)
+  if(rule STREQUAL "gcpp_link")
+    # The arguments in a response file, which the driver reads with the
+    # host's quoting: a link's command line can pass the system's limit.
+    list(GET command 0 tool)
+    list(SUBLIST command 1 -1 args)
+    list(GET outputs 0 rsp)
+    set(rsp "${rsp}.rsp")
+    set(at "@${rsp}")
+    gcpp_words(cmd CMD env_prefix tool at)
+    gcpp_words(args RSP args)
+    gcpp_paths(rsp rsp)
+  else()
+    gcpp_words(cmd CMD env_prefix command)
+  endif()
   # A compile's native libraries are order-only (4.6 `order`): its depfile
   # names the ones it loaded, which alone rerun it.
   gcpp_array(order "${e}" order)
@@ -202,7 +239,9 @@ function(gcpp_edge rule e)
     set(i "${i} || ${oo}")
   endif()
   set(edge "build ${o}: ${rule} ${i}\n  cmd = ${cmd}\n")
-  if(rule STREQUAL "gcpp_cc")
+  if(rule STREQUAL "gcpp_link")
+    string(APPEND edge "  rsp = ${rsp}\n  args = ${args}\n")
+  else()
     gcpp_unescape(e)
     string(JSON depfile GET "${e}" depfile)
     gcpp_escape(depfile)
@@ -258,12 +297,8 @@ foreach(e IN LISTS entries)
   string(JSON name GET "${e}" name)
   set(text "")
   foreach(a IN LISTS load)
+    gcpp_quote(a RSP)
     gcpp_unescape(a)
-    if(a MATCHES "[ \t\"'\\\\]")
-      string(REPLACE "\\" "\\\\" a "${a}")
-      string(REPLACE "\"" "\\\"" a "${a}")
-      set(a "\"${a}\"")
-    endif()
     string(APPEND text "${a}\n")
   endforeach()
   gcpp_write("${dir}/load/${name}.rsp" "${text}")

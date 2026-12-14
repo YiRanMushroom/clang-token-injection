@@ -1,0 +1,63 @@
+// recon/spec/behavior.md 4.6: the converter quotes every argument of
+// plan.json's commands and of the targets' load lists so that the program
+// gets it back unchanged: a compile as Ninja starts it, a link from its
+// response file, a load file read by the driver.
+
+RUN: rm -rf %t && split-file %s %t && mkdir -p %t/g "%t/sp ace" && cp %t/t.cpp "%t/sp ace/t.cpp"
+RUN: %python %t/gen.py %/t %python %clang > %t/g/plan.json
+RUN: cmake -DGCPP_PLAN=%t/g/plan.json -P %S/../../utils/token-injection/cmake/gcpp/gcppNinja.cmake
+RUN: ninja -f %t/g/native.ninja %t/out.json %t/link.out
+RUN: %python %t/check.py %t/g/plan.json %t/out.json
+RUN: %clang -fsyntax-only -std=c++17 @%t/g/load/t.rsp %t/t-load.cpp
+
+//--- gen.py
+import json, sys
+d, py, clang = sys.argv[1:4]
+# Spaces and tabs, quotes, backslashes before a quote and at the end, an
+# empty argument; what the shells and Ninja treat specially.
+args = ["a b", 'x"y', 'back\\"q', 't ail\\', "", 'a\\\\"b', "c:\\p\\d\\",
+        "100%", "a&b|c^d(e)!f<g>", "$x $$y", "semi;colon", "[br]", "it's",
+        "tab\there", "*?~#`"]
+def entry(fields):
+    return ("    {\n" + ",\n".join("      %s: %s" % (json.dumps(k), json.dumps(v))
+                                   for k, v in fields) + "\n    }")
+compile_ = entry([
+    ("file", d + "/a.cpp"), ("machine", "native"), ("needed", True),
+    ("inputs", []), ("outputs", [d + "/out.json"]),
+    ("command", [py, d + "/argv.py", d + "/out.json", d + "/out.d"] + args),
+    ("depfile", d + "/out.d"), ("order", [])])
+# A link reads its arguments from a response file.
+link = entry([
+    ("target", "t"), ("kind", "native"), ("inputs", []),
+    ("outputs", [d + "/link.out"]),
+    ("command", [clang, "-fsyntax-only", "-std=c++17", d + "/sp ace/t.cpp",
+                 '-DS="a b\\\\c\\"d"', "-DQ='q'"])])
+target = entry([
+    ("name", "t"), ("load", ['-DL="a b\\\\c\\"d"', "-DQ='q'", "-DE="])])
+print("{")
+print('  "version": 1,\n  "dir": %s,\n  "cross": false,' % json.dumps(d + "/g"))
+print('  "compiles": [\n%s\n  ],' % compile_)
+print('  "imported": [],')
+print('  "links": [\n%s\n  ],' % link)
+print('  "targets": [\n%s\n  ],' % target)
+print('  "runtime-path": []\n}')
+
+//--- argv.py
+import json, sys
+json.dump(sys.argv[3:], open(sys.argv[1], "w"))
+open(sys.argv[2], "w").write("out.json:\n")
+
+//--- check.py
+import json, sys
+want = json.load(open(sys.argv[1]))["compiles"][0]["command"][4:]
+got = json.load(open(sys.argv[2]))
+if got != want:
+    sys.exit("got %r\nwant %r" % (got, want))
+
+//--- t.cpp
+static_assert(__builtin_strcmp(S, "a b\\c\"d") == 0, "");
+static_assert(Q == 'q', "");
+
+//--- t-load.cpp
+static_assert(__builtin_strcmp(L, "a b\\c\"d") == 0, "");
+static_assert(Q == 'q', "");
