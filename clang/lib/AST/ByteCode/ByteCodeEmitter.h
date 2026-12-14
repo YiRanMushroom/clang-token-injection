@@ -36,6 +36,9 @@ public:
 protected:
   ByteCodeEmitter(Context &Ctx, Program &P) : Ctx(Ctx), P(P) {}
 
+  /// See EvalEmitter: a compiled function has no result object of its own.
+  bool keepsResultObject() const { return false; }
+
   virtual ~ByteCodeEmitter() {}
 
   /// Define a label.

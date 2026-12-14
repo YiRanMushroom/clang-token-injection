@@ -1,8 +1,9 @@
 // recon/spec/behavior.md 5.4a: members_of of a namespace also gives its
 // using-declarations, one reflection each, in declaration order with the
 // other members; is_using_declaration tells them apart. display_string_of
-// (the using-declaration in its qualified form), identifier_of and
-// add_module_export take them; every other query throws.
+// (the using-declaration in its qualified form), identifier_of, is_exported
+// and add_module_export take them; the other is_... predicates are false;
+// every other query throws.
 
 // REQUIRES: cxx-stdlib
 // DEFINE: %{cc} = %clangxx %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection
@@ -60,9 +61,10 @@ static_assert(display_string_of(nth_using(^^B, 3)) == "using A::operator+");
 static_assert(display_string_of(nth_using(^^B, 4)) == "using A::in::deep");
 static_assert(display_string_of(nth_using(^^::, 0)) == "using ::A::x");
 static_assert(nth_using(^^B, 0) == nth_using(^^B, 0) && nth_using(^^B, 0) != nth_using(^^B, 1));
-// Predicates are false for it.
+// Predicates are false for it; not in a module, it is not exported.
 static_assert(!is_variable(nth_using(^^B, 0)) && !is_function(nth_using(^^B, 1)) &&
               !is_type(nth_using(^^B, 2)) && !has_internal_linkage(nth_using(^^B, 0)));
+static_assert(!is_exported(nth_using(^^B, 0)));
 
 // A class's using-declarations are not given.
 struct Base { int m; };
@@ -77,7 +79,6 @@ static_assert([] consteval {
 // Every other operation throws: what it names may be an overload set.
 constexpr auto t = type_of(nth_using(^^B, 0));   // expected-error {{must be initialized by a constant expression}}
 // expected-note@* 1+ {{}}
-constexpr auto e = is_exported(nth_using(^^B, 0)); // expected-error {{must be initialized by a constant expression}}
 
 //--- m.cppm
 module;
@@ -87,10 +88,12 @@ namespace impl { export constexpr int f(int i) { return i; } constexpr int f(lon
 export namespace api { int g() { return 4; } }
 namespace api { using impl::f; using impl::T; int h(); }
 
+static_assert(!is_exported(members_of(^^api, std::meta::access_context::current())[1]));
 consteval {
   for (auto r : members_of(^^api, std::meta::access_context::current()))
     if (is_using_declaration(r)) std::meta::add_module_export(r);   // export using impl::f; export using impl::T;
 }
+static_assert(is_exported(members_of(^^api, std::meta::access_context::current())[1]));
 static_assert(display_string_of(members_of(^^api, std::meta::access_context::current())[1]) == "using impl::f");
 static_assert(identifier_of(members_of(^^api, std::meta::access_context::current())[1]) == "f");
 

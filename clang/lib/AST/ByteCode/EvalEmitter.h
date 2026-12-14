@@ -77,6 +77,14 @@ protected:
   EvalEmitter(Context &Ctx, Program &P, Expr::EvalStatus &Status,
               InterpStack &Stk, FrameAllocator &FrameAlloc);
 
+  /// Whether the object the evaluated expression initializes outlives the
+  /// evaluation though its full-expression's temporaries do not: an
+  /// immediate invocation, whose result object is destroyed later, by its
+  /// owner (ConstantExprKind::ImmediateInvocation).
+  bool keepsResultObject() const {
+    return ConstexprKind == ConstantExprKind::ImmediateInvocation;
+  }
+
   unsigned currentCodeSize() const {
     llvm_unreachable("Should never be called on EvalEmitter");
     return 0;

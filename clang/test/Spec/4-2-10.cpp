@@ -34,4 +34,12 @@ using namespace std::meta;
 // expected-note@*:* 0+ {{}}
 static_assert(count("abc") == 3);
 static_assert(text_size(std::string_view("ab")) == 2);     // the native code instantiates text_size<std::string>
+// T = const char*, a type argument of pointer type, is replaced by its
+// translate_wire type as a function argument is (review item [3.16]); the
+// user defines both, the library defines none.
+template <> struct std::meta::wire<const char*> {
+  static constexpr wire_data to(const char* s) { return wire_data(std::string_view(s)); }
+};
+template <> struct std::meta::translate_wire<const char*> { using type = std::string; };
+static_assert(text_size("abcd") == 4);                     // the native text_size<std::string>
 @native_consteval consteval std::string_view name();       // expected-error {{the return type 'std::basic_string_view<char>' cannot be returned}}
