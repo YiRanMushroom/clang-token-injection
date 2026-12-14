@@ -490,6 +490,12 @@ public:
     return true;
   }
   void ReadModuleName(StringRef ModuleName) override { Name = ModuleName; }
+  bool ReadFullVersionInformation(StringRef FullVersion) override {
+    Build.CompilerVersion = FullVersion.str();
+    // A file of another compiler cannot be imported (the compiler's
+    // err_ast_file_different_branch): it has no module name here.
+    return FullVersion != getClangFullRepositoryVersion();
+  }
   bool ReadLanguageOptions(const LangOptions &LangOpts, StringRef, bool,
                            bool) override {
     Build.NativeVersion = LangOpts.GcppNativeBuild;
@@ -597,8 +603,11 @@ static void readNativeModuleNames(CompilerInstance &CI) {
     if (ASTReader::readASTFileControlBlock(
             Abs, DiskFiles, *NoModules, CI.getPCHContainerReader(),
             /*FindModuleFileExtensions=*/false, R,
-            /*ValidateDiagnosticOptions=*/false))
+            /*ValidateDiagnosticOptions=*/false)) {
+      std::string Version = std::move(R.Build.CompilerVersion);
       R = ModuleNameReader();
+      R.Build.CompilerVersion = std::move(Version);
+    }
     PPOpts.NativeModuleNames.push_back(R.Name);
     PPOpts.NativeModuleBuilds.push_back(R.Build);
   }

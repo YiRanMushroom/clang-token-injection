@@ -295,6 +295,9 @@ def note_native_module_none : Note<
   "-fnative-module-dir=); build the project to make it">;
 def err_native_module_name : Error<
   "cannot read the module of the module file '%0' (-fnative-module-file=)">;
+def err_native_module_version : Error<
+  "the native module file '%0' (-fnative-module-file=) was built by a "
+  "different compiler (%1) than this one (%2); build the project to update it">;
 def err_native_no_function : Error<
   "the native code has no function known as '%0'">;
 def err_native_no_signature : Error<
