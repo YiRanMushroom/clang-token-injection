@@ -8,10 +8,9 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile -Xclang -verify nsgl.cppm -o nsgl.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -fmodule-file=nsgl=nsgl.pcm ns-use.cpp
 
-// Spec 17.4: gtl::import_c_macros declares a constant for each selected macro
-// that gives a literal, and otherwise a macro called without '!' (3.10) that
-// forwards to the preprocessor; with {.classify = true} also a reference, a
-// type alias or a function where one is equivalent to the macro.
+// Spec 17.4: gtl::import_c_macros declares, for each selected macro, a macro
+// called without '!' (3.10) that forwards to the preprocessor, so the name is
+// used as in C; a name declared already gives the name! form.
 
 //--- c.h
 // glad's patterns
@@ -67,7 +66,7 @@ constexpr auto defs = std::meta::macro_definitions_of(std::meta::current_preproc
 #include <gtl/macros>
 #include <type_traits>
 #undef taken
-namespace c { int m_taken = 7; }
+namespace d { int d_taken = 7; }
 
 PFNGLCLEARPROC glad_glClear = nullptr;
 GLboolean __GLEW_VERSION_1_1 = 0;
@@ -78,133 +77,75 @@ consteval bool mine(std::string_view n, std::string_view) {
                              "GL_VERSION_STRING", "glClear", "GLEW_GET_VAR", "GLEW_GET_FUN",
                              "GLEW_VERSION_1_1", "TWICE_PLUS", "MAX_OF", "PICK", "AND_THEN", "FIRST_OR",
                              "CAT", "STR", "LOG", "CHECK", "SQUARE", "NEGATE", "NOW", "HERE", "taken",
-                             "MAKE_VERSION", "SIZE_OF", "ID", "CALL1", "IS_CONST"})
+                             "MAKE_VERSION", "SIZE_OF", "ID", "CALL1", "IS_CONST", "GL_NEG", "GL_CAST",
+                             "GL_COLOR_BUFFER_BIT"})
     if (n == m)
       return true;
   return false;
 }
 
-consteval gtl::macro_form form_of(const std::vector<gtl::imported_macro> &r, std::string_view m) {
-  for (auto &i : r)
-    if (i.macro == m)
-      return i.form;
-  throw "not imported";
-}
-
-// With classify.
-namespace c {
+// Every selected macro is a macro called without '!' that forwards to the
+// preprocessor, unqualified inside the namespace.
+namespace d {
 consteval {
   // Prefixed: the header's macros are still defined here.
   auto r = gtl::import_c_macros(defs, [](std::string_view n, std::string_view v) { return mine(n, v); },
-                                [](std::string_view n) { return "m_" + std::string(n); }, {.classify = true});
-  using enum gtl::macro_form;
-  if (r.size() != 30)
+                                [](std::string_view n) { return "d_" + std::string(n); });
+  static_assert(std::is_same_v<decltype(r), std::vector<gtl::imported_macro>>);
+  if (r.size() != 33)
     throw "count";
   // The order of preprocessor_definitions.
   std::size_t i = 0;
   for (auto [n, v] : std::meta::preprocessor_definitions(defs))
     if (mine(n.substr(0, n.find('(')), v) && r[i++].macro != n.substr(0, n.find('(')))
       throw "order";
-  for (std::string_view m : {"GL_TRIANGLES", "GL_INVALID_INDEX"})
-    if (form_of(r, m) != constant) throw m;
-  for (std::string_view m : {"GL_VERSION_STRING", "glClear", "GLEW_VERSION_1_1"})
-    if (form_of(r, m) != reference) throw m;
-  if (form_of(r, "GLchar") != type) throw "GLchar";
-  for (std::string_view m : {"GLEW_GET_FUN", "GLEW_GET_VAR", "TWICE_PLUS", "NEGATE", "ID", "MAKE_VERSION", "CALL1"})
-    if (form_of(r, m) != function) throw m;
-  for (std::string_view m : {"GLAPI", "APIENTRY", "APIENTRYP", "SIZE_OF", "IS_CONST", "PICK", "MAX_OF", "AND_THEN", "FIRST_OR", "CAT", "STR",
-                             "LOG", "CHECK", "SQUARE", "NOW", "HERE", "taken"})
-    if (form_of(r, m) != macro) throw m;
+  for (auto &m : r)
+    if (m.name != "d_" + m.macro)
+      throw "name";
 }
-}
-
-// constant
-static_assert(c::m_GL_TRIANGLES == 4);
-static_assert(std::is_same_v<decltype(c::m_GL_TRIANGLES), const int>);
-static_assert(c::m_GL_INVALID_INDEX == 0xFFFFFFFFu);
-// reference: a string literal; glad's pointer, called through its current value
-static_assert(std::is_same_v<decltype(c::m_GL_VERSION_STRING), const char (&)[4]>);
-static_assert(&c::m_glClear == &glad_glClear);
-static_assert(&c::m_GLEW_VERSION_1_1 == &__GLEW_VERSION_1_1);
-void clear_with(PFNGLCLEARPROC p) { glad_glClear = p; c::m_glClear(1); }
-// type
-static_assert(std::is_same_v<c::m_GLchar, char>);
-// function: each argument evaluated once
-static_assert(c::m_TWICE_PLUS(2, 3) == 5);
-static_assert(c::m_NEGATE(4) == -4);
-static_assert(&c::m_GLEW_GET_FUN(__GLEW_VERSION_1_1) == &__GLEW_VERSION_1_1);
-// an lvalue argument gives an lvalue, as in the macro; an rvalue one a value
-static_assert(&c::m_ID(__GLEW_VERSION_1_1) == &__GLEW_VERSION_1_1);
-static_assert(std::is_same_v<decltype(c::m_ID(1 + 2)), int>);
-static_assert(c::m_ID(1 + 2) == 3);
-constexpr int twice(int v) { return 2 * v; }
-static_assert(c::m_CALL1(twice, 1 + 2) == 6);
-static_assert(&c::m_GLEW_GET_VAR(__GLEW_VERSION_1_1) == &__GLEW_VERSION_1_1);
-// precedence is not checked: the function takes 1 + 1 as one value (the macro gives 10003)
-static_assert(c::m_MAKE_VERSION(1 + 1, 2) == 20002);
-// macro (3.10, no '!'): the preprocessor's own result at each use
-static_assert(c::m_SIZE_OF(int) == sizeof(int));
-static_assert(c::m_PICK(true, 9) == 9 && c::m_PICK(false, 9) == 0);
-static_assert(c::m_MAX_OF(2, 7) == 7);
-static_assert(c::m_SQUARE(3) == 9);
-static_assert(c::m_SQUARE!(3) == 9);
-static_assert(c::m_CAT(GL_, TRIANGLES) == 4);
-static_assert(std::string_view(c::m_STR(a + b)) == "a + b");
-c::m_GLAPI int declared_extern;
-int at_each_use() { return c::m_NOW + c::m_NOW; }
-static_assert(c::m_HERE == __LINE__);
-// a name declared already: name!
-static_assert(c::m_taken!() == 1);
-int still_taken() { return c::m_taken; }
-
-// A second import makes only name! macros: every name is declared.
-namespace c {
-consteval {
-  for (auto &i : gtl::import_c_macros(defs, [](std::string_view n, std::string_view) { return n == "GL_TRIANGLES"; },
-                                      [](std::string_view n) { return "m_" + std::string(n); }, {.classify = true}))
-    if (i.form != gtl::macro_form::macro) throw "redeclared";
-}
-}
-
-// The default: literals (with a sign, brackets, a cast) are constants, every
-// other macro is called without '!', unqualified inside the namespace.
-namespace d {
-consteval {
-  using enum gtl::macro_form;
-  auto r = gtl::import_c_macros(defs, [](std::string_view n, std::string_view v) {
-                                  return mine(n, v) || n == "GL_NEG" || n == "GL_CAST" || n == "GL_COLOR_BUFFER_BIT";
-                                },
-                                [](std::string_view n) { return "d_" + std::string(n); });
-  if (r.size() != 33)
-    throw "count";
-  for (auto &i : r)
-    if ((i.form == constant) != (i.macro.starts_with("GL_") || i.macro == "taken"))
-      throw i.macro;
-}
+// Constants read as their tokens, usable in constant expressions, as in C.
 static_assert(d_GL_TRIANGLES == 4 && d_GL_INVALID_INDEX == 0xFFFFFFFFu && d_GL_VERSION_STRING[0] == '4');
 static_assert(d_GL_NEG == -1 && d_GL_CAST == 0x8B31u);
-static_assert(d_MAX_OF(2, d_GL_TRIANGLES) == 4 && d_SQUARE(3) == 9 && d_TWICE_PLUS(1, 2) == 3);
-static_assert(std::string_view(d_STR(x)) == "x" && d_CAT(GL_, TRIANGLES) == 4);
+static_assert(std::is_same_v<decltype(d_GL_TRIANGLES), int>);
+// glad's pointer, called through its current value.
+static_assert(&d_glClear == &glad_glClear);
 static_assert(&d_GLEW_VERSION_1_1 == &__GLEW_VERSION_1_1);
+inline void clear() { d_glClear(d_GL_COLOR_BUFFER_BIT); }
+// Types and attributes.
 d_GLAPI int declared_extern;
 d_GLchar letter = 'x';
 static_assert(std::is_same_v<decltype(letter), char>);
-inline void clear() { d_glClear(d_GL_COLOR_BUFFER_BIT); }
+// Function-like macros as in C: arguments as written, # and ##, statements.
+static_assert(d_TWICE_PLUS(2, 3) == 5 && d_NEGATE(4) == -4 && d_SQUARE(3) == 9);
+static_assert(d_MAX_OF(2, d_GL_TRIANGLES) == 4 && d_PICK(true, 9) == 9 && d_PICK(false, 9) == 0);
+static_assert(&d_GLEW_GET_VAR(__GLEW_VERSION_1_1) == &__GLEW_VERSION_1_1);
+static_assert(&d_ID(__GLEW_VERSION_1_1) == &__GLEW_VERSION_1_1);
+constexpr int twice(int v) { return 2 * v; }
+static_assert(d_CALL1(twice, 1 + 2) == 6);
+// The macro's own precedence: 1 + 1 * 10000 + 2.
+static_assert(d_MAKE_VERSION(1 + 1, 2) == 10003);
+static_assert(d_SIZE_OF(int) == sizeof(int));
+static_assert(std::string_view(d_STR(a + b)) == "a + b" && d_CAT(GL_, TRIANGLES) == 4);
+static_assert(d_SQUARE!(3) == 9);
 inline void check(int v) { d_CHECK(v > 0); }
+// Evaluated at each use.
+int at_each_use() { return d_NOW + d_NOW; }
+static_assert(d_HERE == __LINE__);
+// A name declared already: name!.
+static_assert(d_taken!() == 1);
+int still_taken() { return d_taken; }
 }
 static_assert(d::d_MAX_OF(1, 2) == 2);
 
-// The default, too: a name declared already gives only name!.
+// A name declared already gives only name!; the others are plain.
 namespace e {
 constexpr int e_GL_TRIANGLES = 0;
 int e_SQUARE;
 consteval {
-  for (auto &i : gtl::import_c_macros(defs, [](std::string_view n, std::string_view) {
-                                        return n == "GL_TRIANGLES" || n == "SQUARE" || n == "GL_NEG";
-                                      },
-                                      [](std::string_view n) { return "e_" + std::string(n); }))
-    if ((i.form == gtl::macro_form::macro) != (i.macro != "GL_NEG"))
-      throw i.macro;
+  gtl::import_c_macros(defs, [](std::string_view n, std::string_view) {
+                         return n == "GL_TRIANGLES" || n == "SQUARE" || n == "GL_NEG";
+                       },
+                       [](std::string_view n) { return "e_" + std::string(n); });
 }
 static_assert(e_GL_TRIANGLES!() == 4 && e_GL_TRIANGLES == 0);
 static_assert(e_SQUARE!(3) == 9 && e_GL_NEG == -1);
