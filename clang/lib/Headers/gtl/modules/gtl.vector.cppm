@@ -2,11 +2,12 @@
 // (recon/spec/behavior.md 17.6).
 
 module;
+#include <meta>
 #include <compare>
 #include <cstddef>
 #include <initializer_list>
 #include <iterator>
-#include <meta>
+#include <stdexcept>
 #include <type_traits>
 #include <vector>
 

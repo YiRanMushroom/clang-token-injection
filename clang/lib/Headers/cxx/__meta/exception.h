@@ -306,6 +306,20 @@ consteval void __throw_meta_exception(const char8_t *__what,
   __builtin_unreachable();
 }
 
+#if __has_include(<string_view>)
+/// Throws std::meta::exception whose from() is the function the program
+/// called (the first call on the evaluation's stack made from outside system
+/// headers) and whose where() is that call's location, as <meta>'s own
+/// checks do (recon/spec/behavior.md 17).
+[[noreturn]] consteval void library_error(::std::string_view __what) {
+  (void)__builtin_meta_library_error(__what.data(), __what.size());
+  __builtin_unreachable();
+}
+#endif
+
+/// A hash of the reflection __r: equal reflections give equal values (17).
+consteval __SIZE_TYPE__ hash_of(info __r) { return __builtin_meta_hash(__r); }
+
 } // namespace meta
 } // namespace std
 

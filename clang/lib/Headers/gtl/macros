@@ -310,7 +310,7 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
   // exported names qualified): the index in __decls, and the macro.
   struct __late_macro {
     std::size_t decl, result;
-    bool plain;
+    bool plain, function_like;
   };
   std::vector<__late_macro> __late;
   __late.reserve(__all.size());
@@ -350,12 +350,11 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
         if (__b != __before.end() && __b->second == __macro)
           continue;
         if (__what == 1)
-          std::meta::__library_error(
+          std::meta::library_error(
               ::gtl::cat("gtl::import_c_macros: '", __name,
                          "' is already a different macro without '!', so the "
                          "macro ",
-                         __macro, " cannot be imported as ", __name)
-                  .c_str());
+                         __macro, " cannot be imported as ", __name));
       }
     }
     // The names its expansion uses: an object-like macro preprocessed by its
@@ -385,7 +384,8 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
       }
     }
     __names_of.push_back(std::move(__mine));
-    __late.push_back({__decls.size(), __result.size(), __free});
+    __late.push_back({__decls.size(), __result.size(), __free,
+                      __lp != std::string_view::npos});
     __decls.push_back({});
     __result.push_back({std::string(__macro), std::move(__name)});
   }
@@ -409,7 +409,8 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
         __l.plain ? __macros::__plain_macro(__defs, __im.macro, __im.name,
                                             __exported, __qualify)
                   : gtl::__import_macro(__defs, __im.macro, __im.name,
-                                        __exported, __qualify);
+                                        __exported, __qualify,
+                                        __l.function_like);
   }
   // The record of this call, for a later one.
   if (!__result.empty()) {

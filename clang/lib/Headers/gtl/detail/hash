@@ -68,7 +68,7 @@ namespace gtl {
 
 #if defined(__cpp_impl_reflection)
     consteval std::size_t hash_code(std::meta::info __r) {
-        return __builtin_meta_hash(__r);
+        return std::meta::hash_of(__r);
     }
 #endif
 

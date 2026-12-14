@@ -272,6 +272,14 @@ template <class _Tp> consteval const char *__native_name_of_type() {
   return __builtin_ti_native_ref(3, (_Tp *)nullptr);
 }
 
+/// The name under which the type __r is known in native code (4.2): its own
+/// qualified name, or the one wire_as (or @wire, implement_wire) gave it
+/// (17).
+consteval string_view native_name_of(info __r) {
+  return extract<const char *(*)()>(
+      substitute(^^__native_name_of_type, {__r}))();
+}
+
 template <auto> struct __lazy_value {};
 template <info _Name> consteval void __wire_specialization(info __spec) {
   ::std::string __n;

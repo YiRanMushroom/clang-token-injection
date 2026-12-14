@@ -1,14 +1,19 @@
 // gtl.string.cppm - the module gtl.string: <gtl/string> as a named module
 // (recon/spec/behavior.md 17.6).
 module;
+#include <meta>
+#include <bit>
 #include <compare>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
-#include <meta>
+#include <limits>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 #include <gtl/text>
 
 export module gtl.string;
