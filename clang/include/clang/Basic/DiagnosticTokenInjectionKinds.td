@@ -401,6 +401,12 @@ def err_ti_macro_decl_empty_impl : Error<
 def err_ti_macro_decl_after_impl : Error<
   "expected ';' after the implementation function of "
   "%select{expression|operator}0 macro %1">;
+def err_ti_guide_constructor_not_read : Error<
+  "the constructor '%0', which a deduction guide was made from, is not read "
+  "as declared when the member list is read for %1: a macro or block reads "
+  "ahead past it, changes it, or turns it into something else">;
+def note_ti_guide_constructor : Note<
+  "the constructor declared here, found at the definition">;
 def err_ti_macro_decl_bad_impl : Error<
   "the implementation of %select{expression|operator}0 macro %1 is not a "
   "'consteval' function callable as a macro (std::meta::token_sequence "

@@ -4216,12 +4216,10 @@ bool Sema::InstantiateClassImpl(
   Instantiation->setTagKind(Pattern->getTagKind());
 
   // Do substitution on the base class specifiers.
-  if (SubstBaseSpecifiers(Instantiation, Pattern, TemplateArgs))
-    Instantiation->setInvalidDecl();
-
   // Spec 3a.2 (-fexperimental-macro-support): a member list kept as tokens
-  // is read for this specialization, as template code with its arguments
-  // known, into a copy of the pattern; the members are instantiated from it.
+  // (with a base clause that uses macros) is read for this specialization,
+  // as template code with its arguments known, into a copy of the pattern;
+  // the bases and members are instantiated from it.
   if (getLangOpts().ExperimentalMacroSupport &&
       Pattern->hasAttr<TIKeptMembersAttr>()) {
     Pattern = TokenInjection().readClassMembersAt(Instantiation, Pattern,
@@ -4230,6 +4228,9 @@ bool Sema::InstantiateClassImpl(
     if (!Pattern)
       return true;
   }
+
+  if (SubstBaseSpecifiers(Instantiation, Pattern, TemplateArgs))
+    Instantiation->setInvalidDecl();
 
   TemplateDeclInstantiator Instantiator(*this, Instantiation, TemplateArgs);
   Instantiator.setEvaluateConstraints(false);

@@ -790,6 +790,25 @@ public:
                                     CXXRecordDecl *Pattern,
                                     const MultiLevelTemplateArgumentList &Args,
                                     SourceLocation Loc);
+  /// Spec 3a.2 (CTAD): the macro calls of a constructor declaration read at
+  /// the definition run once; each read of the member list uses their
+  /// expansions (by the location of the macro's name). While \p Into is
+  /// set, the expansions are collected there; keepOnceExpansions keeps those
+  /// of a declaration that was read.
+  using OnceExpansion = std::pair<SourceLocation::UIntTy, const TokenSequence *>;
+  void collectOnceExpansions(SmallVectorImpl<OnceExpansion> *Into) {
+    CollectingOnce = Into;
+  }
+  void keepOnceExpansions(ArrayRef<OnceExpansion> Kept) {
+    OnceExpansions.insert(Kept.begin(), Kept.end());
+  }
+  /// Spec 3a.2: a constructor of the kept member list of \p Pattern, whose
+  /// name is at \p NameLoc, gave a deduction guide; each read of the list
+  /// must read it as found (\p Shown: its declarator as written).
+  void noteGuideConstructor(const CXXRecordDecl *Pattern,
+                            SourceLocation NameLoc, StringRef Shown) {
+    GuideConstructors[Pattern].push_back({NameLoc, Shown.str()});
+  }
   /// The pattern whose kept member list is being read into \p Copy, or null.
   CXXRecordDecl *classMembersReadPattern(const CXXRecordDecl *Copy) const;
   /// The copy the members of the specialization \p Instantiation were
@@ -1157,6 +1176,13 @@ private:
                                  ArrayRef<Token> Args, SourceRange Site,
                                  StringRef DumpKind,
                                  const ConstevalBlockDecl **Block = nullptr);
+  const TokenSequence *
+  callMacroNow(Scope *Sc, LookupResult &R, CXXScopeSpec &CallSS,
+               DeclarationName Name, SourceLocation NameLoc,
+               const TemplateArgumentListInfo *TemplateArgs,
+               ArrayRef<Token> ReceiverTokens, bool IsArrow,
+               ArrayRef<Token> Args, SourceRange Site, StringRef DumpKind,
+               const ConstevalBlockDecl **Block);
   std::unique_ptr<TokenInjectionDump> InjectionDump;
   std::unique_ptr<TokenInjectionDump> ClassFinalDump;
   /// The innermost instantiation scope (T3-INST).
@@ -1199,6 +1225,14 @@ private:
   /// The reads of kept member lists going on: the copy and its pattern.
   SmallVector<std::pair<const CXXRecordDecl *, CXXRecordDecl *>, 2>
       ClassMemberReads;
+  SmallVectorImpl<OnceExpansion> *CollectingOnce = nullptr;
+  struct GuideConstructor {
+    SourceLocation NameLoc;
+    std::string Shown;
+  };
+  llvm::DenseMap<const CXXRecordDecl *, SmallVector<GuideConstructor, 2>>
+      GuideConstructors;
+  llvm::DenseMap<SourceLocation::UIntTy, const TokenSequence *> OnceExpansions;
   /// Each specialization whose member list was read, and its copy.
   llvm::DenseMap<const CXXRecordDecl *, CXXRecordDecl *> ClassMemberCopies;
   /// Runs \p Subst with Sema's state at the instantiation (unevaluated

@@ -307,7 +307,9 @@ public:
   /// Spec 3a.2: parses the kept member list \p Toks of a class template
   /// into \p Copy, a dependent copy of the pattern, as the member
   /// specification between \p Braces, at \p At.
+  /// \p Bases: the kept base clause from its ':', if any.
   virtual void ReadClassMembersAtInstantiation(CXXRecordDecl *Copy,
+                                               ArrayRef<Token> Bases,
                                                ArrayRef<Token> Toks,
                                                const InjectionSite &At,
                                                SourceRange Braces) = 0;

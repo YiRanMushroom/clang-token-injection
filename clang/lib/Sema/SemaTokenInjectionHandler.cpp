@@ -1091,9 +1091,12 @@ ExprResult
 SemaTokenInjection::BuildKeptTemplateExpression(const InjectionSite &Site,
                                                 ArrayRef<Token> Toks) {
   ASTContext &Ctx = getASTContext();
+  // An empty part (a member list kept for its base clause) is at the site.
+  SourceRange Range = Toks.empty() ? SourceRange(Site.Loc)
+                                   : SourceRange(Toks.front().getLocation(),
+                                                 Toks.back().getLocation());
   ExprResult E = BuildInjectedTokensExpr(
-      Site, TokenSequence::create(Ctx, Toks),
-      SourceRange(Toks.front().getLocation(), Toks.back().getLocation()),
+      Site, TokenSequence::create(Ctx, Toks), Range,
       /*Operands=*/{}, InjectedTokensCall());
   cast<InjectedTokensExpr>(E.get())->getPlaceholder()->setRelaxedNames(
       getLangOpts().RelaxedDependentNames);
@@ -1164,9 +1167,15 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
     const MultiLevelTemplateArgumentList &Args, SourceLocation Loc) {
   Sema &SR = SemaRef;
   ASTContext &C = getASTContext();
+  const auto *A = Pattern->getAttr<TIKeptMembersAttr>();
   InjectedTokensStmt *Kept =
-      cast<InjectedTokensExpr>(Pattern->getAttr<TIKeptMembersAttr>()->getKept())
-          ->getPlaceholder();
+      cast<InjectedTokensExpr>(A->getKept())->getPlaceholder();
+  ArrayRef<Token> Bases;
+  if (A->getBases())
+    Bases = cast<InjectedTokensExpr>(A->getBases())
+                ->getPlaceholder()
+                ->getTokens()
+                ->tokens();
   InjectionSite Site = keptCodeSite(Kept, Args, Loc);
   sema::TokenInjectionHandler *H = requireTokenInjectionHandler(Site.Loc);
   if (!H)
@@ -1201,8 +1210,26 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
   llvm::scope_exit Pop([&] { InnermostTemplateCode = State.Prev; });
   LookupMarkScope Mark(*this, Site.LookupMark);
   Sema::ArgPackSubstIndexRAII NoElement(SR, std::nullopt);
-  H->ReadClassMembersAtInstantiation(Copy, Kept->getTokens()->tokens(), Site,
-                                     Pattern->getBraceRange());
+  H->ReadClassMembersAtInstantiation(Copy, Bases, Kept->getTokens()->tokens(),
+                                     Site, Pattern->getBraceRange());
+  // Each constructor that gave a guide is read as it was found: it is a
+  // constructor of the copy, its name where it was.
+  auto G = GuideConstructors.find(Pattern);
+  if (G != GuideConstructors.end()) {
+    llvm::SmallDenseSet<SourceLocation, 4> Read;
+    for (Decl *D : Copy->decls()) {
+      if (auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+        D = FTD->getTemplatedDecl();
+      if (isa<CXXConstructorDecl>(D))
+        Read.insert(D->getLocation());
+    }
+    for (const GuideConstructor &C : G->second)
+      if (!Read.contains(C.NameLoc)) {
+        Diag(Loc, diag::err_ti_guide_constructor_not_read)
+            << C.Shown << SR.Context.getCanonicalTagType(Instantiation);
+        Diag(C.NameLoc, diag::note_ti_guide_constructor);
+      }
+  }
   return Copy;
 }
 

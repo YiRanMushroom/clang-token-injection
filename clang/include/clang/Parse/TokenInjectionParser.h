@@ -61,6 +61,7 @@ public:
                                              SourceRange Site,
                                              const InjectionSite &At) override;
   void ReadClassMembersAtInstantiation(CXXRecordDecl *Copy,
+                                       ArrayRef<Token> Bases,
                                        ArrayRef<Token> Toks,
                                        const InjectionSite &At,
                                        SourceRange Braces) override;
@@ -129,6 +130,13 @@ public:
   /// uses macros is kept as tokens, up to its '}' (true). In the read of a
   /// kept member list, the copy gets the bases of the pattern.
   bool keepClassMembers(Decl *TagDecl);
+  /// At the ':' of the base clause of \p TagDecl: a base clause of a class
+  /// template that uses macros is kept, up to the '{' (true); the member list
+  /// is then kept too.
+  bool keepClassBases(Decl *TagDecl);
+  /// The class whose base clause was kept, and its tokens.
+  const CXXRecordDecl *KeptBasesOf = nullptr;
+  CachedTokens KeptBases;
   /// Spec 3a.2: the cached body \p Toks of the templated member function
   /// \p FD, if it uses macros, is kept and read when the member is
   /// instantiated (true).
