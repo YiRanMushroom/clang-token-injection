@@ -16,6 +16,7 @@
 #include "clang/AST/ConstevalProfiler.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/StmtTokenInjection.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticParse.h"
 #include "clang/Basic/DiagnosticSema.h"
@@ -157,7 +158,8 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
     }
     SmallVector<Token, 32> Toks;
     if (beginInjection(E.Target, E.Seq, E.Site, Toks,
-                       SrcMgr::ExpansionKind::Injection, Depth + 1))
+                       SrcMgr::ExpansionKind::Injection, Depth + 1,
+                       E.Call.getBegin()))
       InPlace.append(Toks.begin(), Toks.end());
   }
   // 2.9: the tokens queue_resume_at removes from the block's input.
@@ -467,14 +469,24 @@ bool TokenInjectionParser::beginInjection(Decl *Target,
                                           SourceRange Site,
                                           SmallVectorImpl<Token> &Toks,
                                           SrcMgr::ExpansionKind Kind,
-                                          unsigned Depth) {
+                                          unsigned Depth,
+                                          SourceLocation Call) {
   if (Seq->empty())
     return false;
   Toks.assign(Seq->tokens().begin(), Seq->tokens().end());
-  // The site is the start of the call (a point, as GCC's note): tokens
-  // written in its arguments, a literal passed to it, are injected tokens
-  // too, not macro call arguments that keep their place.
+  // The site is a point (as GCC's note): tokens written in the arguments of
+  // the call, a literal passed to it, are injected tokens too, not macro
+  // call arguments that keep their place.
   P.PP.relocateInjectedTokens(Toks, SourceRange(Site.getBegin()), Kind);
+  // -fdump-lang-class-final: who queued them is the call, not the site.
+  if (Call.isValid())
+    if (TokenInjectionDump *Dump =
+            P.Actions.TokenInjection().getClassFinalDump()) {
+      const SourceManager &SM = P.PP.getSourceManager();
+      for (const Token &T : Toks)
+        if (T.getLocation().isMacroID())
+          Dump->noteExpansionCall(SM.getFileID(T.getLocation()), Call);
+    }
   if (Depth) {
     const SourceManager &SM = P.PP.getSourceManager();
     for (const Token &T : Toks)

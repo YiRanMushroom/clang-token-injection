@@ -3,8 +3,8 @@
 
 // Spec 0.1: a consteval block in injected tokens that injects a block, nested
 // deeper than the limit, is an error, at namespace scope, in a class and in a
-// function (the injected tokens are relocated to the queue_injection call, so
-// their depth is that of the block that injected them). A chain within the
+// function (spec 0.3a: the injected tokens are located at the block that
+// queued them, so the error is at the outermost block written in the source). A chain within the
 // limit is accepted. Macros without '!' that expand to each other stop as in
 // C: a macro is not a call in the rescan of its own expansion.
 
@@ -13,7 +13,7 @@ using namespace std::meta;
 using seq = std::meta::token_sequence;
 
 consteval void rec(int n) {
-  queue_injection(^^{ consteval { rec(\(reflect_constant(n + 1))); } }); // expected-error 3 {{nested more than 8 deep}}
+  queue_injection(^^{ consteval { rec(\(reflect_constant(n + 1))); } }); // expected-error@18 {{nested more than 8 deep}} expected-error@19 {{nested more than 8 deep}} expected-error@20 {{nested more than 8 deep}}
 }
 consteval { rec(0); }
 struct S { consteval { rec(0); } };

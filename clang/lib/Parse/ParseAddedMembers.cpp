@@ -74,9 +74,16 @@ void TokenInjectionParser::MemberDeclarationScope::finish(DeclGroupRef G) {
       Written = Written.drop_front();
   TokenInjectionDump::Origin By;
   if (Added) {
-    const InjectedTokens &E = TIP.InjectedLog[Entry];
-    By.Who = E.DumpWho.empty() ? "<injection>" : E.DumpWho;
-    By.Where = E.DumpWhere.isValid() ? E.DumpWhere : First;
+    // The tokens of several injections may be parsed as one run (a block's
+    // in place): the member's own expansion says who queued it.
+    FileID FID = TIP.P.PP.getSourceManager().getFileID(First);
+    if (First.isMacroID() && Dump->hasExpansionCall(FID)) {
+      By = Dump->originOf(First, FID, /*MacroCall=*/false);
+    } else {
+      const InjectedTokens &E = TIP.InjectedLog[Entry];
+      By.Who = E.DumpWho.empty() ? "<injection>" : E.DumpWho;
+      By.Where = E.DumpWhere.isValid() ? E.DumpWhere : First;
+    }
   }
   Dump->noteMember(Class, Decls, Written, Added ? &By : nullptr, Tag);
 }

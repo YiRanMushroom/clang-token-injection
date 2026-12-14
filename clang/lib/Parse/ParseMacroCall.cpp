@@ -1182,7 +1182,8 @@ void TokenInjectionParser::MacroCallParser::splice(
           QueuedSeqs.push_back({E.Seq, E.Site});
         SmallVector<Token, 32> Toks;
         if (TIP.beginInjection(E.Target, E.Seq, E.Site, Toks,
-                               SrcMgr::ExpansionKind::Injection, Depth))
+                               SrcMgr::ExpansionKind::Injection, Depth,
+                               E.Call.getBegin()))
           Expansion.append(Toks.begin(), Toks.end());
       }
     }
@@ -1354,6 +1355,7 @@ void TokenInjectionParser::logInjectedTokens(ArrayRef<Token> Toks) {
           P.Actions.TokenInjection().getClassFinalDump()) {
     const SourceManager &SM = P.PP.getSourceManager();
     std::optional<SrcMgr::ExpansionInfo> Newest;
+    FileID NewestFID;
     SourceLocation::UIntTy NewestOffset = 0;
     for (const Token &T : Toks) {
       if (!T.getLocation().isMacroID())
@@ -1365,12 +1367,13 @@ void TokenInjectionParser::logInjectedTokens(ArrayRef<Token> Toks) {
         continue;
       if (!Newest || E.getOffset() > NewestOffset) {
         Newest = E.getExpansion();
+        NewestFID = SM.getFileID(T.getLocation());
         NewestOffset = E.getOffset();
       }
     }
     if (Newest) {
       TokenInjectionDump::Origin O = Dump->originOf(
-          Newest->getExpansionLocStart(),
+          Newest->getExpansionLocStart(), NewestFID,
           Newest->getKind() == SrcMgr::ExpansionKind::MacroCall);
       InjectedLog.back().DumpWho = O.Who;
       InjectedLog.back().DumpWhere = O.Where;
@@ -1994,7 +1997,8 @@ bool TokenInjectionParser::expandPlainCall(FunctionDecl *Macro,
     for (const sema::PendingInjection &E : J.takePendingInjections(Block)) {
       SmallVector<Token, 32> Toks;
       if (beginInjection(E.Target, E.Seq, E.Site, Toks,
-                         SrcMgr::ExpansionKind::Injection, Depth))
+                         SrcMgr::ExpansionKind::Injection, Depth,
+                         E.Call.getBegin()))
         Out.append(Toks.begin(), Toks.end());
     }
   }

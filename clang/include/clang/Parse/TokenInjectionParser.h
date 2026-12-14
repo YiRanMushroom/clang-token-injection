@@ -956,7 +956,7 @@ private:
       Decl *Target, const TokenSequence *Seq, SourceRange Site,
       SmallVectorImpl<Token> &Toks,
       SrcMgr::ExpansionKind Kind = SrcMgr::ExpansionKind::Injection,
-      unsigned Depth = 0);
+      unsigned Depth = 0, SourceLocation Call = SourceLocation());
 
   /// The variable of one at_runtime entry (emitAtRuntime).
   void emitAtRuntime(Decl *Namespace, const TokenSequence *Stmts,

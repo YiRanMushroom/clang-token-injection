@@ -138,9 +138,19 @@ public:
     TokenInjectionDump *Dump;
   };
 
-  /// The origin of injected tokens relocated to \p Site by an expansion of
-  /// kind \p MacroCall (a macro) or not (an injection).
-  Origin originOf(SourceLocation Site, bool MacroCall) const;
+  /// The tokens relocated into the expansion \p FID were queued by the call
+  /// \p Call (noteInjectionBy): they are located elsewhere (spec 0.3a).
+  void noteExpansionCall(FileID FID, SourceLocation Call) {
+    ExpansionCalls.try_emplace(FID, Call);
+  }
+  /// Whether noteExpansionCall named the call for \p FID.
+  bool hasExpansionCall(FileID FID) const {
+    return ExpansionCalls.count(FID);
+  }
+
+  /// The origin of injected tokens relocated to \p Site, in the expansion
+  /// \p FID, of kind \p MacroCall (a macro) or not (an injection).
+  Origin originOf(SourceLocation Site, FileID FID, bool MacroCall) const;
 
   /// The parser read a member-declaration of \p Class that declared
   /// \p Decls, from the tokens \p Toks (as written, decorators left out);
@@ -204,6 +214,8 @@ private:
   llvm::DenseMap<const Decl *, std::unique_ptr<DeclEdits>> Edits;
   /// noteInjectionBy, by site.
   llvm::DenseMap<SourceLocation, QueuedBy> InjectionsBy;
+  /// noteExpansionCall.
+  llvm::DenseMap<FileID, SourceLocation> ExpansionCalls;
   /// The OriginScopes, innermost last.
   llvm::SmallVector<ScopeOrigin, 2> Scopes;
 

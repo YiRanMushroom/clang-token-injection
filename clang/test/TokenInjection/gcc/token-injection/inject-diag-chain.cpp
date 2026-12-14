@@ -13,7 +13,7 @@
 constexpr auto inner = ^^{ int a = undeclared_a; };
 struct S {
   consteval {
-    queue_injection(^^{					// expected-note 2 {{in token sequence injected here}} expected-error {{use of undeclared identifier 'undeclared_a'}}
+    queue_injection(^^{					// expected-note@15 2 {{in token sequence injected here}} expected-error@15 {{use of undeclared identifier 'undeclared_a'}}
       consteval { queue_injection(inner); }
     });
   }
@@ -23,7 +23,7 @@ struct S {
 // complete, after the injection itself is over.
 struct L {
   consteval {
-    queue_injection(^^{					// expected-note {{in token sequence injected here}} expected-error {{use of undeclared identifier 'undeclared_b'}} expected-error {{use of undeclared identifier 'undeclared_c'}} expected-error {{use of undeclared identifier 'undeclared_d'}}
+    queue_injection(^^{					// expected-note@25 {{in token sequence injected here}} expected-error@25 {{use of undeclared identifier 'undeclared_b'}} expected-error@25 {{use of undeclared identifier 'undeclared_c'}} expected-error@25 {{use of undeclared identifier 'undeclared_d'}}
       int f() { return undeclared_b; }
       int g(int x = undeclared_c);
       int m = undeclared_d;
@@ -35,10 +35,10 @@ struct L {
 namespace N {}
 void h() {
   consteval {
-    queue_injection(^^N, ^^{ int v = undeclared_e; });	// expected-error {{use of undeclared identifier 'undeclared_e'}}
-    // expected-note@-1 {{in token sequence injected here}}
-    queue_injection(^^{ undeclared_f(); });		// expected-error {{use of undeclared identifier 'undeclared_f'}}
-    // expected-note@-1 {{in token sequence injected here}}
+    queue_injection(^^N, ^^{ int v = undeclared_e; });	// expected-error@37 {{use of undeclared identifier 'undeclared_e'}}
+    // expected-note@37 {{in token sequence injected here}}
+    queue_injection(^^{ undeclared_f(); });		// expected-error@37 {{use of undeclared identifier 'undeclared_f'}}
+    // expected-note@37 {{in token sequence injected here}}
   }
 }
 

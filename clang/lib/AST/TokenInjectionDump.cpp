@@ -140,7 +140,10 @@ TokenInjectionDump::OriginScope::~OriginScope() {
 }
 
 TokenInjectionDump::Origin
-TokenInjectionDump::originOf(SourceLocation Site, bool MacroCall) const {
+TokenInjectionDump::originOf(SourceLocation Site, FileID FID,
+                             bool MacroCall) const {
+  if (auto C = ExpansionCalls.find(FID); C != ExpansionCalls.end())
+    Site = C->second;
   auto It = InjectionsBy.find(Site);
   bool Known = It != InjectionsBy.end();
   if (MacroCall)
