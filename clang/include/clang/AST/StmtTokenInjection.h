@@ -129,6 +129,9 @@ class InjectedTokensStmt final
   friend TrailingObjects;
 
   InjectedTokensForm Form = InjectedTokensForm::Statements;
+  /// Spec 3a.6: the kept code may leave out 'typename' and 'template' (the
+  /// setting of the translation unit that defines it).
+  bool RelaxedNames = false;
   unsigned NumBindings;
   unsigned NumFrames;
   Stmt *Generator = nullptr;
@@ -158,6 +161,8 @@ public:
                                          unsigned NumFrames);
 
   InjectedTokensForm getForm() const { return Form; }
+  bool hasRelaxedNames() const { return RelaxedNames; }
+  void setRelaxedNames(bool R) { RelaxedNames = R; }
   static StringRef getFormName(InjectedTokensForm F);
   static StringRef getBindingKindName(InjectedTokensBindingKind K);
 

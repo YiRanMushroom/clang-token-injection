@@ -1052,6 +1052,8 @@ ExprResult SemaTokenInjection::ParseTemplateCodeAtInstantiation(
 bool SemaTokenInjection::isKnownTypeName(const CXXScopeSpec &SS,
                                          const IdentifierInfo &II,
                                          SourceLocation NameLoc) {
+  if (!isParsingTemplateCode() || !InnermostTemplateCode->RelaxedNames)
+    return false;
   CXXScopeSpec Known(SS);
   if (!substituteKnown(Known))
     return false;
@@ -1073,9 +1075,10 @@ Stmt *SemaTokenInjection::BuildKeptTemplateBody(const InjectionSite &Site,
                                                 ArrayRef<Token> Toks) {
   ASTContext &Ctx = getASTContext();
   SourceRange Range(Toks.front().getLocation(), Toks.back().getLocation());
-  Stmt *Kept = BuildInjectedTokensStmt(Site, /*Generator=*/nullptr,
-                                       TokenSequence::create(Ctx, Toks), Range,
-                                       InjectedTokensForm::FunctionBody);
+  InjectedTokensStmt *Kept = BuildInjectedTokensStmt(
+      Site, /*Generator=*/nullptr, TokenSequence::create(Ctx, Toks), Range,
+      InjectedTokensForm::FunctionBody);
+  Kept->setRelaxedNames(getLangOpts().RelaxedDependentNames);
   return CompoundStmt::Create(Ctx, Kept, FPOptionsOverride(), Range.getBegin(),
                               Range.getEnd());
 }
@@ -1124,6 +1127,7 @@ Stmt *SemaTokenInjection::readTemplateBodyAt(
                           SR.ArgPackSubstIndex,
                           SR.CXXThisTypeOverride,
                           InnermostTemplateCode};
+  State.RelaxedNames = Kept->hasRelaxedNames();
   InnermostTemplateCode = &State;
   llvm::scope_exit Pop([&] { InnermostTemplateCode = State.Prev; });
   // Names at namespace scope as of the definition (3a.1).
@@ -1273,6 +1277,63 @@ bool SemaTokenInjection::substituteKnown(ArrayRef<Expr *> Exprs,
     return false;
   Out.assign(Result.begin(), Result.end());
   return true;
+}
+
+std::optional<bool>
+SemaTokenInjection::isKnownMemberTemplate(QualType ObjectType,
+                                          DeclarationName Name,
+                                          SourceLocation Loc) {
+  if (!isParsingTemplateCode() || !InnermostTemplateCode->RelaxedNames)
+    return std::nullopt;
+  KnownChecker C(InnermostTemplateCode->Locals);
+  C.TraverseType(ObjectType);
+  if (!C.Known)
+    return std::nullopt;
+  std::optional<bool> IsTemplate;
+  withKnownArguments([&] {
+    QualType T = SemaRef.SubstType(ObjectType, *InnermostTemplateCode->Args,
+                                   Loc, DeclarationName());
+    if (T.isNull() || T->isDependentType())
+      return false;
+    if (const auto *PT = T->getAs<PointerType>())
+      T = PT->getPointeeType();
+    auto *RD = T->getAsCXXRecordDecl();
+    if (!RD || !SemaRef.isCompleteType(Loc, T))
+      return false;
+    LookupResult R(SemaRef, Name, Loc, Sema::LookupOrdinaryName);
+    R.suppressDiagnostics();
+    SemaRef.LookupQualifiedName(R, RD);
+    IsTemplate = llvm::any_of(R, [](const NamedDecl *D) {
+      return isa<TemplateDecl>(D->getUnderlyingDecl());
+    });
+    return true;
+  });
+  return IsTemplate;
+}
+
+std::optional<bool>
+SemaTokenInjection::isKnownTemplateName(const CXXScopeSpec &SS,
+                                        DeclarationName Name,
+                                        SourceLocation Loc) {
+  if (!isParsingTemplateCode() || !InnermostTemplateCode->RelaxedNames)
+    return std::nullopt;
+  CXXScopeSpec Known(SS);
+  if (!substituteKnown(Known))
+    return std::nullopt;
+  std::optional<bool> IsTemplate;
+  withKnownArguments([&] {
+    DeclContext *DC = SemaRef.computeDeclContext(Known);
+    if (!DC || SemaRef.RequireCompleteDeclContext(Known, DC))
+      return false;
+    LookupResult R(SemaRef, Name, Loc, Sema::LookupOrdinaryName);
+    R.suppressDiagnostics();
+    SemaRef.LookupQualifiedName(R, DC);
+    IsTemplate = llvm::any_of(R, [](const NamedDecl *D) {
+      return isa<TemplateDecl>(D->getUnderlyingDecl());
+    });
+    return true;
+  });
+  return IsTemplate;
 }
 
 bool SemaTokenInjection::substituteKnown(CXXScopeSpec &SS) {

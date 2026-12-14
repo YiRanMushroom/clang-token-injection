@@ -700,6 +700,7 @@ void ASTStmtReader::VisitInjectedTokensStmt(InjectedTokensStmt *S) {
   (void)NumBindings;
   (void)NumFrames;
   S->Form = static_cast<InjectedTokensForm>(Record.readInt());
+  S->RelaxedNames = Record.readInt();
   S->Range = readSourceRange();
   S->Context = cast_or_null<DeclContext>(readDecl());
   S->Generator = Record.readSubStmt();
