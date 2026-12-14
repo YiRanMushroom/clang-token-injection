@@ -1283,6 +1283,9 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
   if (Mode == "isolated" && !Helper) {
     std::string Program = NativeHelper::find();
     if (!Program.empty()) {
+      // The library directories are made absolute against the working
+      // directory, which is read from the file system.
+      auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
       Helper = std::make_unique<NativeHelper>(Program, libraryDirs());
     } else if (!Opts.NativeHelperOptional) {
       if (!HelperMissing)
