@@ -19,6 +19,8 @@
 #include "clang/Driver/Job.h"
 #include "clang/Driver/ToolChain.h"
 #include "clang/Frontend/CompilerInvocation.h"
+#include "clang/Frontend/SerializedDiagnosticReader.h"
+#include "clang/Frontend/SerializedDiagnostics.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
 #include "clang/Sema/NativeUnitBuilder.h"
 #include "llvm/ADT/StringExtras.h"
@@ -104,12 +106,45 @@ void trimEnd(std::string &S) {
     S.pop_back();
 }
 
+/// The first error in a serialized diagnostics file.
+class FirstError : public serialized_diags::SerializedDiagnosticReader {
+public:
+  std::string File;
+  unsigned Line = 0;
+
+protected:
+  llvm::DenseMap<unsigned, std::string> Files;
+
+  std::error_code visitFilenameRecord(unsigned ID, unsigned, unsigned,
+                                      llvm::StringRef Name) override {
+    Files[ID] = Name.str();
+    return {};
+  }
+  std::error_code visitDiagnosticRecord(unsigned Severity,
+                                        const serialized_diags::Location &L,
+                                        unsigned, unsigned,
+                                        llvm::StringRef) override {
+    if (!Line && (Severity == serialized_diags::Error ||
+                  Severity == serialized_diags::Fatal)) {
+      File = Files.lookup(L.FileID);
+      Line = L.Line;
+    }
+    return {};
+  }
+};
+
 class DriverNativeUnitBuilder : public NativeUnitBuilder {
 public:
   Result run(llvm::StringRef Driver, llvm::ArrayRef<std::string> Args,
-             llvm::StringRef OutputFile) override {
+             llvm::StringRef OutputFile,
+             llvm::StringRef DiagnosticsFile) override {
     Result R;
-    DriverRun Run(Driver, Args);
+    std::vector<std::string> All(Args.begin(), Args.end());
+    if (!DiagnosticsFile.empty()) {
+      All.push_back("--serialize-diagnostics");
+      All.push_back(DiagnosticsFile.str());
+    }
+    DriverRun Run(Driver, All);
     if (!Run.failed()) {
       std::optional<llvm::StringRef> Redirects[] = {llvm::StringRef(""),
                                                     OutputFile, OutputFile};
@@ -133,6 +168,14 @@ public:
     llvm::sys::fs::remove(OutputFile);
     R.Output = Run.Text + Commands;
     trimEnd(R.Output);
+    if (!DiagnosticsFile.empty()) {
+      FirstError E;
+      if (!E.readDiagnostics(DiagnosticsFile)) {
+        R.FirstErrorFile = std::move(E.File);
+        R.FirstErrorLine = E.Line;
+      }
+      llvm::sys::fs::remove(DiagnosticsFile);
+    }
     return R;
   }
 };
