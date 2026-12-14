@@ -1705,6 +1705,11 @@ void Sema::checkExposure(const TranslationUnitDecl *TU) {
       if (!Referenced->isFromASTFile())
         return;
 
+      // The function's own parameters and local entities (of the pattern,
+      // when its body is checked) are not entities of another unit.
+      if (BodyOwner->Encloses(Referenced->getDeclContext()))
+        return;
+
       if (!Referenced->isInAnotherModuleUnit())
         return;
 
