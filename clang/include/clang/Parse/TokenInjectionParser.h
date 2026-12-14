@@ -948,10 +948,15 @@ private:
   /// namespace, whose declarations the tokens are and have been parsed, or a
   /// class, which has been diagnosed); otherwise \p Toks are the tokens,
   /// relocated to the site.
+  /// Parses \p Toks, queued in place by the consteval block \p Block, now
+  /// rather than after the block: an injection into a namespace queued after
+  /// them follows (spec 2.2).
+  void parseInPlaceNow(ConstevalBlockDecl *Block, ArrayRef<Token> Toks);
   bool beginInjection(
       Decl *Target, const TokenSequence *Seq, SourceRange Site,
       SmallVectorImpl<Token> &Toks,
-      SrcMgr::ExpansionKind Kind = SrcMgr::ExpansionKind::Injection);
+      SrcMgr::ExpansionKind Kind = SrcMgr::ExpansionKind::Injection,
+      unsigned Depth = 0);
 
   /// The variable of one at_runtime entry (emitAtRuntime).
   void emitAtRuntime(Decl *Namespace, const TokenSequence *Stmts,
@@ -1186,6 +1191,22 @@ private:
   /// no call is left. The calls are found by their form, not by parsing the
   /// tokens; each is at an expression site. \p Loc: where the tokens are.
   void expandCallsIn(SmallVectorImpl<Token> &Toks, SourceLocation Loc);
+  /// Where the parser found the receiver of each receiver call it ran to
+  /// begin (the postfix-expression before the call's '.' or '->'), by the
+  /// location of the '.' or '->': expandCallsIn() replaces the same tokens.
+  llvm::DenseMap<SourceLocation::UIntTy, SourceLocation> ReceiverStarts;
+  /// The nesting of macro expansion and injection at \p Loc (spec 0.1:
+  /// deeper than -fexpansion-depth is an error): the macro-call expansions
+  /// and injections \p Loc is in, where the tokens of an injection from a
+  /// consteval block count at the depth of the block (InjectionDepths).
+  unsigned nestingDepth(SourceLocation Loc) const;
+  /// The depth of the tokens a consteval block injected, by the FileID of
+  /// their relocation (relocateInjectedTokens puts them at the call of
+  /// queue_injection, which is not inside the block).
+  llvm::DenseMap<FileID, unsigned> InjectionDepths;
+  /// The macro declared without '!' whose expansion the tokens of a FileID
+  /// are (expandPlainCall).
+  llvm::DenseMap<FileID, const IdentifierInfo *> PlainExpansions;
   /// Appends the parser's current token to the tokens of a call's arguments:
   /// a token of the parse cache gives the tokens it stands for, and a
   /// materialized entity token (\p EntityLoc: the last one given) the

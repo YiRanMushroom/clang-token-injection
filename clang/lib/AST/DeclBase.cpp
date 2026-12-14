@@ -1841,6 +1841,10 @@ void DeclContext::addHiddenDecl(Decl *D) {
   if (!D->isFromASTFile()) {
     if (auto *Import = dyn_cast<ImportDecl>(D))
       D->getASTContext().addedLocalImportDecl(Import);
+    // Token injection: the order of the declarations of namespace scope.
+    if (getRedeclContext()->isFileContext() &&
+        D->getASTContext().getLangOpts().TokenInjection)
+      D->getASTContext().addedTIDecl(D);
   }
 }
 

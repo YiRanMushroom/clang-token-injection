@@ -48,6 +48,7 @@
 #include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/EffectJournal.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/ParsedTemplate.h"
@@ -145,15 +146,16 @@ static tok::TokenKind closerOf(tok::TokenKind K) {
   }
 }
 
-/// The number of macro-call expansions and injections \p Loc is in (spec:
-/// nesting of macro expansion and injection, -fexpansion-depth).
-static unsigned expansionDepth(const SourceManager &SM, SourceLocation Loc) {
+unsigned TokenInjectionParser::nestingDepth(SourceLocation Loc) const {
+  const SourceManager &SM = P.PP.getSourceManager();
   unsigned Depth = 0;
   for (; Loc.isMacroID(); Loc = SM.getImmediateMacroCallerLoc(Loc)) {
+    FileID F = SM.getFileID(Loc);
+    if (auto It = InjectionDepths.find(F); It != InjectionDepths.end())
+      return Depth + It->second;
     if (SM.isMacroArgExpansion(Loc))
       continue;
-    SrcMgr::ExpansionKind K =
-        SM.getSLocEntry(SM.getFileID(Loc)).getExpansion().getKind();
+    SrcMgr::ExpansionKind K = SM.getSLocEntry(F).getExpansion().getKind();
     if (K == SrcMgr::ExpansionKind::MacroCall ||
         K == SrcMgr::ExpansionKind::Injection)
       ++Depth;
@@ -229,6 +231,22 @@ static unsigned afterTemplateArguments(Parser &P, unsigned I) {
   return Angles < 0 ? 0 : I + 1;
 }
 
+/// Whether a macro may be called \p Name! (or, 3.10, \p Name is a macro
+/// declared without '!'): before the template argument list after \p Name
+/// is looked for, which is a scan to the end of the expression when '<' is a
+/// comparison.
+static bool mayNameMacro(Parser &P, const IdentifierInfo *Name) {
+  if (Name->isTIPlainMacro())
+    return true;
+  IdentifierTable &Table = P.getPreprocessor().getIdentifierTable();
+  SmallString<32> Bang(Name->getName());
+  Bang += '!';
+  if (Table.find(Bang) != Table.end())
+    return true;
+  IdentifierInfoLookup *External = Table.getExternalIdentifierLookup();
+  return External && External->get(Bang);
+}
+
 static std::optional<MacroCallShape> macroCallName(Parser &P, unsigned I,
                                                    bool Bracketless = false,
                                                    bool CheckTemplate = false,
@@ -242,9 +260,14 @@ static std::optional<MacroCallShape> macroCallName(Parser &P, unsigned I,
       I += 2;
       continue;
     }
-    unsigned After = peekToken(P, I + 1).is(tok::less)
-                         ? afterTemplateArguments(P, I + 1)
-                         : 0;
+    // A qualifier with template arguments names a template, not a variable.
+    const Token &Q = peekToken(P, I);
+    unsigned After =
+        peekToken(P, I + 1).is(tok::less) &&
+                P.getActions().TokenInjection().mayNameTemplate(
+                    P.getCurScope(), Q.getIdentifierInfo(), Q.getLocation())
+            ? afterTemplateArguments(P, I + 1)
+            : 0;
     if (!After || !peekToken(P, After).is(tok::coloncolon))
       break;
     I = After + 1;
@@ -259,6 +282,8 @@ static std::optional<MacroCallShape> macroCallName(Parser &P, unsigned I,
   } else if (Name.isNot(tok::identifier)) {
     return std::nullopt;
   } else if (peekToken(P, Shape.Bang).is(tok::less)) {
+    if (RequireBang && !mayNameMacro(P, Name.getIdentifierInfo()))
+      return std::nullopt;
     Shape.TemplateArgs = true;
     Shape.Bang = afterTemplateArguments(P, Shape.Bang);
     if (!Shape.Bang)
@@ -733,7 +758,16 @@ void TokenInjectionParser::expandCallsIn(SmallVectorImpl<Token> &Toks,
       // r.name!(...): the receiver is the chain before the '.' or '->'.
       if (P.Tok.isOneOf(tok::period, tok::arrow)) {
         unsigned I = P.GetLookAheadToken(1).is(tok::kw_template) ? 2 : 1;
+        // A call the parser ran: its receiver began where the parser found
+        // it; else the chain before the '.'.
         size_t B = receiverChainStart(Out);
+        if (auto It = ReceiverStarts.find(P.Tok.getLocation().getRawEncoding());
+            It != ReceiverStarts.end())
+          for (size_t J = Out.size(); J--;)
+            if (Out[J].getLocation() == It->second) {
+              B = J;
+              break;
+            }
         if (B != Out.size() && macroCallName(P, I, /*Bracketless=*/true)) {
           SmallVector<Token, 16> Chain(Out.begin() + B, Out.end());
           Out.resize(B);
@@ -799,7 +833,7 @@ TokenInjectionParser::findInjectedEntityToken(const Token &Tok) const {
 
 bool TokenInjectionParser::MacroCallParser::tooDeep() {
   unsigned Max = P.getLangOpts().ExpansionDepth;
-  if (!Max || expansionDepth(P.PP.getSourceManager(), NameLoc) < Max)
+  if (!Max || TIP.nestingDepth(NameLoc) < Max)
     return false;
   P.Diag(NameLoc, diag::err_ti_expansion_depth) << Max;
   return true;
@@ -1063,6 +1097,8 @@ bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
   // A receiver in tokens that are not parsed (expandCallsIn()) is given; its
   // parse is only for its type and stands for nothing in the expansion.
   bool Given = !GivenReceiver.empty();
+  if (!Given)
+    TIP.ReceiverStarts[P.Tok.getLocation().getRawEncoding()] = Start;
   ReceiverTokens.assign(GivenReceiver.begin(), GivenReceiver.end());
   bool HaveTokens =
       Given ||
@@ -1130,6 +1166,9 @@ void TokenInjectionParser::MacroCallParser::splice(
   if (Exp.Dependent)
     Value = waitingCall(Site, Exp.IsExpression);
   if (const TokenSequence *Seq = Exp.Tokens) {
+    // What the implementation queued is one level deeper than the call
+    // (spec 0.1, -fexpansion-depth).
+    unsigned Depth = TIP.nestingDepth(NameLoc) + 1;
     // 3.1: what the implementation queued itself comes first.
     if (Exp.Block) {
       sema::EffectJournal &J =
@@ -1141,14 +1180,16 @@ void TokenInjectionParser::MacroCallParser::splice(
         if (!E.Target)
           QueuedSeqs.push_back({E.Seq, E.Site});
         SmallVector<Token, 32> Toks;
-        if (TIP.beginInjection(E.Target, E.Seq, E.Site, Toks))
+        if (TIP.beginInjection(E.Target, E.Seq, E.Site, Toks,
+                               SrcMgr::ExpansionKind::Injection, Depth))
           Expansion.append(Toks.begin(), Toks.end());
       }
     }
     if (Reused) {
       for (const auto &[QSeq, QSite] : Reused->Queued) {
         SmallVector<Token, 32> Toks;
-        if (TIP.beginInjection(/*Target=*/nullptr, QSeq, QSite, Toks))
+        if (TIP.beginInjection(/*Target=*/nullptr, QSeq, QSite, Toks,
+                               SrcMgr::ExpansionKind::Injection, Depth))
           Expansion.append(Toks.begin(), Toks.end());
       }
     }
@@ -1573,9 +1614,8 @@ bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
     P.Diag(Site.OpLoc, diag::err_ti_macro_receiver_unavailable) << Macro;
     return false;
   }
-  const SourceManager &SM = P.PP.getSourceManager();
   if (unsigned Max = P.getLangOpts().ExpansionDepth;
-      Max && expansionDepth(SM, Site.OpLoc) >= Max) {
+      Max && nestingDepth(Site.OpLoc) >= Max) {
     P.Diag(Site.OpLoc, diag::err_ti_expansion_depth) << Max;
     return false;
   }
@@ -1892,6 +1932,12 @@ bool TokenInjectionParser::expandPlainCall(FunctionDecl *Macro,
                                            const ConstevalBlockDecl **BlockOut) {
   Sema &S = P.Actions;
   const ConstevalBlockDecl *Block = nullptr;
+  // Spec 0.1: deeper than -fexpansion-depth is an error.
+  if (unsigned Max = P.getLangOpts().ExpansionDepth;
+      Max && nestingDepth(Name.getLocation()) >= Max) {
+    P.Diag(Name, diag::err_ti_expansion_depth) << Max;
+    return false;
+  }
   const TokenSequence *Seq = S.TokenInjection().expandPlainMacro(
       P.getCurScope(), Macro, Name.getLocation(), Args, Site, &Block);
   if (!Seq)
@@ -1901,9 +1947,11 @@ bool TokenInjectionParser::expandPlainCall(FunctionDecl *Macro,
   // 3.1: what the implementation queued itself comes first.
   if (Block) {
     sema::EffectJournal &J = S.TokenInjection().getEffectJournal();
+    unsigned Depth = nestingDepth(Name.getLocation()) + 1;
     for (const sema::PendingInjection &E : J.takePendingInjections(Block)) {
       SmallVector<Token, 32> Toks;
-      if (beginInjection(E.Target, E.Seq, E.Site, Toks))
+      if (beginInjection(E.Target, E.Seq, E.Site, Toks,
+                         SrcMgr::ExpansionKind::Injection, Depth))
         Out.append(Toks.begin(), Toks.end());
     }
   }
@@ -1911,13 +1959,24 @@ bool TokenInjectionParser::expandPlainCall(FunctionDecl *Macro,
   Out.append(Seq->tokens().begin(), Seq->tokens().end());
   P.PP.relocateInjectedTokens(MutableArrayRef<Token>(Out).drop_front(Queued),
                               Site, SrcMgr::ExpansionKind::MacroCall);
+  // 3.10, as in C: in its expansion, neither the macro nor a macro whose
+  // expansion the call is in is a call again.
+  const SourceManager &SM = P.PP.getSourceManager();
+  const IdentifierInfo *II = Name.getIdentifierInfo();
+  llvm::SmallPtrSet<const IdentifierInfo *, 4> Active = {II};
+  for (SourceLocation L = Name.getLocation(); L.isMacroID();
+       L = SM.getImmediateMacroCallerLoc(L))
+    if (auto It = PlainExpansions.find(SM.getFileID(L));
+        It != PlainExpansions.end())
+      Active.insert(It->second);
+  for (const Token &T : ArrayRef<Token>(Out).drop_front(Queued))
+    if (T.getLocation().isMacroID())
+      PlainExpansions.try_emplace(SM.getFileID(T.getLocation()), II);
   SmallVector<Token, 32> Prepared(Out.begin(), Out.end());
   prepareInjectedTokens(Prepared, /*Runs=*/{});
   Out.assign(Prepared.begin(), Prepared.end());
-  // The macro's own name is not a call again (as in C).
-  IdentifierInfo *II = Name.getIdentifierInfo();
   for (Token &T : Out)
-    if (T.is(tok::identifier) && T.getIdentifierInfo() == II)
+    if (T.is(tok::identifier) && Active.count(T.getIdentifierInfo()))
       T.setFlag(Token::DisableExpand);
   return true;
 }
@@ -2047,7 +2106,8 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
     expandPlainCall(Macro, Name, Args, Site, Expansion);
     Toks.erase(Toks.begin() + I, Toks.begin() + E);
     Toks.insert(Toks.begin() + I, Expansion.begin(), Expansion.end());
-    // The expansion is read again (its own name is not expanded).
+    // The expansion is read again (expandPlainCall disabled the macros it
+    // is an expansion of).
   }
 }
 
@@ -2314,10 +2374,9 @@ bool TokenInjectionParser::spliceMacroCall(MacroCallSite Site) {
 
 bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
   SourceLocation Start = P.Tok.getLocation();
-  SourceManager &SM = P.PP.getSourceManager();
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
   unsigned Max = P.getLangOpts().ExpansionDepth;
-  if (Max && expansionDepth(SM, Start) >= Max) {
+  if (Max && nestingDepth(Start) >= Max) {
     P.Diag(Start, diag::err_ti_expansion_depth) << Max;
     P.ConsumeParen();
     P.SkipUntil(tok::r_paren, Parser::StopAtSemi | Parser::StopBeforeMatch);
@@ -2592,14 +2651,6 @@ void TokenInjectionParser::rewriteMacroDeclaration(
     P.Diag(peekToken(P, OpenIdx), diag::err_ti_plain_macro_params);
     Erroneous = true;
   }
-  bool InBlock = DSC == Ctx::DSC_normal &&
-                 P.Actions.CurContext->isFunctionOrMethod();
-  if (InBlock) {
-    P.Diag(peekToken(P, NameIdx), diag::err_ti_macro_decl_in_block)
-        << IsOperator;
-    Erroneous = true;
-  }
-
   // Take the tokens.
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
   SmallVector<Token, 32> Written;

@@ -15,6 +15,7 @@
 #ifndef LLVM_CLANG_SEMA_SEMATOKENINJECTION_H
 #define LLVM_CLANG_SEMA_SEMATOKENINJECTION_H
 
+#include "clang/AST/DeclID.h"
 #include "clang/AST/TemplateBase.h"
 #include "clang/Basic/OptionalUnsigned.h"
 #include "clang/Basic/OperatorKinds.h"
@@ -24,11 +25,13 @@
 #include "clang/Sema/SemaBase.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include <memory>
 #include <optional>
+#include <tuple>
 
 namespace clang {
 
@@ -366,6 +369,9 @@ public:
   /// variable, a parameter, a data member, an enumerator or a non-type
   /// template parameter, for which a < b > !(c) is (a < b) > (!(c)), as
   /// a < b > (c) is (a < b) > (c). Diagnoses nothing.
+  /// Whether \p Name, followed by '<', may begin a template-id: it does
+  /// not name a variable (a < b is a comparison).
+  bool mayNameTemplate(Scope *S, IdentifierInfo *Name, SourceLocation NameLoc);
   bool canBeMacroTemplateName(Scope *S, IdentifierInfo *Name,
                               SourceLocation NameLoc);
 
@@ -735,6 +741,16 @@ public:
   /// current context (no other parse or instantiation has intervened).
   bool isParsingTemplateCode() const;
 
+  /// Spec 16d: a static block, whose 'static' is at \p StaticLoc, is parsed
+  /// as the body of a function or a lambda declared there.
+  void noteStaticBlock(SourceLocation StaticLoc) {
+    StaticBlocks.insert(StaticLoc.getRawEncoding());
+  }
+  /// Whether \p FD is the function or lambda call operator that the block of
+  /// a static block is parsed as: a return or a coroutine keyword in it
+  /// would leave the block or act on the enclosing function (spec 16d).
+  bool isStaticBlockFunction(const FunctionDecl *FD) const;
+
   /// Whether \p RD may have members that are not known yet: it has a
   /// dependent base.
   bool hasUnknownMembers(const CXXRecordDecl *RD) const {
@@ -786,14 +802,40 @@ public:
     SemaTokenInjection &TI;
     uint64_t SavedMark;
     unsigned SavedLevel;
-    int64_t SavedStart;
+    uint64_t SavedStart;
   };
+  /// A lookup mark is a point in the order in which a file added
+  /// declarations of namespace scope (ASTContext::getTIDeclOrder): the file
+  /// (0: this translation unit; else the module file index of the AST file,
+  /// as in GlobalDeclID) and the order of the next declaration there.
+  static uint64_t makeLookupMark(unsigned File, uint64_t Order) {
+    return Order ? (uint64_t(File) << 48) | Order : 0;
+  }
+  /// The order of \p Mark, for the file that writes it (ASTWriterStmt): a
+  /// mark of another file is before every declaration of the writing file.
+  static uint64_t lookupMarkOrderInFile(uint64_t Mark) {
+    if (!Mark)
+      return 0;
+    return Mark >> 48 ? 1 : Mark;
+  }
+  /// Adds the order of the declarations of an AST file (record
+  /// TI_DECL_ORDERS): \p File as in makeLookupMark, \p Imports the files it
+  /// imports (also indirectly), and for each declaration its order or, for
+  /// a templated class, the end of its definition.
+  void addImportedDeclOrders(
+      unsigned File, ArrayRef<unsigned> Imports,
+      ArrayRef<std::tuple<GlobalDeclID, uint64_t, bool>> Entries);
+  /// Calls \p F for the end of the definition of each templated class of
+  /// this translation unit (for TI_DECL_ORDERS).
+  void forEachTemplatedClassEnd(
+      llvm::function_ref<void(const Decl *, uint64_t)> F) const;
   /// Whether lookup finds \p D under the active lookup mark: a declaration
   /// whose (redeclaration) context is a namespace is found if one of its
   /// declarations that ordinary lookup finds (not a friend or block-scope
-  /// declaration) was made before the mark, or if it is implicit (a
-  /// builtin) or read from an AST file (decided by the import; see the
-  /// tk notes of T3-DEPMAC).
+  /// declaration) was made before the mark, or by the code parsed under
+  /// it, or if it is implicit (a builtin). A declaration of an AST file is
+  /// before a mark of this translation unit, and before a mark of an AST
+  /// file that imports it.
   bool isVisibleAtLookupMark(const NamedDecl *D) const {
     return !ActiveLookupMark || isVisibleAtLookupMarkSlow(D);
   }
@@ -849,16 +891,10 @@ public:
     SemaTokenInjection &TI;
     uint64_t SavedMark;
     unsigned SavedLevel;
-    int64_t SavedStart;
   };
   /// The mark of the definition for the operator expression being
   /// substituted at this level of instantiation (0: none).
   uint64_t getOperatorDefinitionMark() const;
-  /// Whether \p FD (what it was instantiated from) was declared before the
-  /// mark \p Mark, or from the allocation point \p Start on (by the code
-  /// read under the mark).
-  bool isDeclaredBefore(const FunctionDecl *FD, uint64_t Mark,
-                        int64_t Start) const;
   ///@}
 
   /// The expression \p E of the template code being parsed, substituted
@@ -971,6 +1007,8 @@ private:
   std::shared_ptr<TokenRecorder> Recorder;
   /// See mayHaveOperatorMacros.
   bool OperatorMacros = false;
+  /// See noteStaticBlock.
+  llvm::DenseSet<SourceLocation::UIntTy> StaticBlocks;
   /// For each macro call being evaluated, innermost last: whether it is
   /// written with '->'.
   SmallVector<bool, 4> MacroCallArrows;
@@ -981,21 +1019,35 @@ private:
   /// (Sema::CodeSynthesisContexts) it applies at (LookupMarkScope).
   uint64_t ActiveLookupMark = 0;
   unsigned LookupMarkLevel = 0;
-  /// The allocation point at which the active lookup mark was made active
-  /// (negative: unknown): what is allocated from there on was declared by
+  /// The order of this translation unit at which the active lookup mark was
+  /// made active (0: none): what is declared from there on was declared by
   /// the code parsed under the mark, and is found.
-  int64_t LookupMarkStart = -1;
+  uint64_t LookupMarkStart = 0;
   /// DefinitionBlockScope.
   bool DefinitionBlock = false;
-  /// OperatorDefinitionScope: the mark (0: none), the level of
-  /// instantiation it applies at, and, if it is a lookup mark, the
-  /// allocation point from which declarations are found again.
+  /// OperatorDefinitionScope: the mark (0: none) and the level of
+  /// instantiation it applies at.
   uint64_t OperatorDefinitionMark = 0;
   unsigned OperatorDefinitionLevel = 0;
-  int64_t OperatorDefinitionStart = -1;
   /// The lookup mark at the end of the definition of each templated class
   /// of this translation unit (noteTemplatedClassEnd).
   llvm::DenseMap<const Decl *, uint64_t> TemplatedClassEnds;
+  /// Of the AST files (addImportedDeclOrders): the order of each
+  /// declaration of namespace scope and the end of the definition of each
+  /// templated class, by GlobalDeclID, and the files each file imports.
+  llvm::DenseMap<uint64_t, uint64_t> ImportedDeclOrders;
+  llvm::DenseMap<uint64_t, uint64_t> ImportedClassEnds;
+  llvm::DenseMap<unsigned, SmallVector<unsigned, 4>> FileImports;
+  /// The file (as in makeLookupMark) and order of \p D (0: unknown).
+  std::pair<unsigned, uint64_t> declOrder(const Decl *D) const;
+  /// Whether \p D, at the order \p At, comes before \p Mark.
+  bool isBeforeMark(std::pair<unsigned, uint64_t> At, uint64_t Mark) const;
+  /// The mark just after the declaration of \p D: of the declaration of
+  /// namespace scope that contains it.
+  uint64_t markAfter(const Decl *D) const;
+  /// The mark of the end of the definition of \p Pattern: of the outermost
+  /// templated class that encloses it, else markAfter.
+  uint64_t definitionMark(const Decl *Pattern) const;
   bool isVisibleAtLookupMarkSlow(const NamedDecl *D) const;
 
   /// Calls the macro implementation found in \p R (named with \p CallSS) in

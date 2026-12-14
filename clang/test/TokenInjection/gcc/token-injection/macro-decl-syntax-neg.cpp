@@ -19,7 +19,7 @@ consteval ovl!(double) = one_impl;
 constexpr auto r = ^^ovl;	// expected-error {{names more than one declaration of an expression macro}}
 
 void g() {
-  consteval local!(int) = one_impl;	// expected-error {{declared at namespace or class scope}}
+  consteval local!(int) = one_impl;	// a block may declare a macro (review M14)
 }
 consteval noimpl!(int);		// expected-error {{expected '= implementation'}}
 // dg2lit: was { dg-prune-output "declaration does not declare anything" }

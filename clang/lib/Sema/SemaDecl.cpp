@@ -10410,7 +10410,11 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
   bool isVirtualOkay = false;
 
   DeclContext *OriginalDC = DC;
-  bool IsLocalExternDecl = adjustContextForLocalExternDecl(DC);
+  // Spec 3.5: a macro declared in a block is a member of the block, which
+  // hides a macro of an enclosing scope; it redeclares nothing outside.
+  bool BlockMacro =
+      D.getDeclSpec().getTIMacroForm() && DC->isFunctionOrMethod();
+  bool IsLocalExternDecl = !BlockMacro && adjustContextForLocalExternDecl(DC);
 
   FunctionDecl *NewFD = CreateNewFunctionDecl(*this, D, DC, R, TInfo, SC,
                                               isVirtualOkay);
@@ -10830,7 +10834,8 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
   }
 
   // Filter out previous declarations that don't match the scope.
-  FilterLookupForScope(Previous, OriginalDC, S, shouldConsiderLinkage(NewFD),
+  FilterLookupForScope(Previous, OriginalDC, S,
+                       shouldConsiderLinkage(NewFD) && !BlockMacro,
                        D.getCXXScopeSpec().isNotEmpty() ||
                        isMemberSpecialization ||
                        isFunctionTemplateSpecialization);

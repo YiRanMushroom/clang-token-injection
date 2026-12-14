@@ -306,13 +306,10 @@ public:
 
   /// Records the declarations the parse added.
   void collectAdded() {
-    bool After = !LastBefore;
-    for (Decl *D : RD->decls()) {
-      if (After)
-        Added.push_back(D);
-      else if (D == LastBefore)
-        After = true;
-    }
+    for (Decl *D = LastBefore ? LastBefore->getNextDeclInContext()
+                              : *RD->decls_begin();
+         D; D = D->getNextDeclInContext())
+      Added.push_back(D);
   }
 
   void undo(Sema &S) override {
@@ -345,10 +342,8 @@ public:
 
 private:
   static Decl *lastDecl(CXXRecordDecl *RD) {
-    Decl *Last = nullptr;
-    for (Decl *D : RD->decls())
-      Last = D;
-    return Last;
+    (void)RD->decls_begin();
+    return RD->getLastDeclNoLoad();
   }
 
   CXXRecordDecl *RD;
@@ -717,13 +712,10 @@ public:
       : DC(DC), Loc(Loc), LastBefore(lastDecl(DC)) {}
 
   void collectAdded() {
-    bool After = !LastBefore;
-    for (Decl *D : DC->decls()) {
-      if (After)
-        Added.push_back(D);
-      else if (D == LastBefore)
-        After = true;
-    }
+    for (Decl *D = LastBefore ? LastBefore->getNextDeclInContext()
+                              : *DC->decls_begin();
+         D; D = D->getNextDeclInContext())
+      Added.push_back(D);
   }
 
   void undo(Sema &S) override {
@@ -748,25 +740,22 @@ private:
   /// the translation unit and for the module: no unused-declaration warning,
   /// no module initializer for them.
   void forget(Sema &S, const llvm::SmallPtrSetImpl<const Decl *> &Gone) {
+    // The trial's declarations are the last ones added.
     auto &Unused = S.UnusedFileScopedDecls;
-    SmallVector<const DeclaratorDecl *, 8> Keep;
-    for (auto I = Unused.begin(nullptr, /*LocalOnly=*/true), E = Unused.end();
-         I != E; ++I)
-      if (!Gone.count(*I))
-        Keep.push_back(*I);
-    Unused.erase(Unused.begin(nullptr, /*LocalOnly=*/true), Unused.end());
-    for (const DeclaratorDecl *D : Keep)
-      Unused.push_back(D);
+    auto B = Unused.begin(nullptr, /*LocalOnly=*/true), E = Unused.end();
+    auto I = E;
+    while (I != B && Gone.count(*std::prev(I)))
+      --I;
+    Unused.erase(I, E);
     for (const Decl *D : Gone)
       if (Module *M = D->getOwningModule())
         S.Context.removeModuleInitializer(M, const_cast<Decl *>(D));
   }
 
   static Decl *lastDecl(DeclContext *DC) {
-    Decl *Last = nullptr;
-    for (Decl *D : DC->decls())
-      Last = D;
-    return Last;
+    // Loads the declarations of an AST file once.
+    (void)DC->decls_begin();
+    return DC->getLastDeclNoLoad();
   }
 
   /// A redeclaration taken out leaves its chain: a later redeclaration

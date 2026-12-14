@@ -221,20 +221,35 @@ static Expr *checkMacroImplementation(Sema &S, const FunctionDecl *Macro,
 
 void SemaTokenInjection::ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form,
                                                Expr *Impl) {
-  if (Form == TIMacroAttr::NoBangForm) {
-    // 3.10: nothing else of the name in the same scope. (The declaration
-    // is not visible yet.)
-    LookupResult Prev(SemaRef, FD->getDeclName(), FD->getLocation(),
+  // 3.10: nothing else of the name of a macro declared without '!' in the
+  // same scope, a macro with '!' (named X!) included. (The declaration is not
+  // visible yet.)
+  auto Conflict = [&](DeclarationName Name, bool OnlyPlain) {
+    LookupResult Prev(SemaRef, Name, FD->getLocation(),
                       Sema::LookupOrdinaryName);
     Prev.suppressDiagnostics();
     SemaRef.LookupQualifiedName(Prev, FD->getDeclContext());
-    if (!Prev.empty()) {
+    for (NamedDecl *D : Prev) {
+      const auto *M = D->getUnderlyingDecl()->getAsFunction();
+      const auto *A = M ? M->getAttr<TIMacroAttr>() : nullptr;
+      if (OnlyPlain && !(A && A->getForm() == TIMacroAttr::NoBangForm))
+        continue;
       Diag(FD->getLocation(), diag::err_ti_plain_macro_conflict)
-          << FD->getDeclName();
-      Diag((*Prev.begin())->getLocation(), diag::note_previous_declaration);
+          << (OnlyPlain ? Name : FD->getDeclName());
+      Diag(D->getLocation(), diag::note_previous_declaration);
       FD->setInvalidDecl();
+      return;
     }
+  };
+  if (Form == TIMacroAttr::NoBangForm) {
+    Conflict(FD->getDeclName(), /*OnlyPlain=*/false);
+    if (!FD->isInvalidDecl())
+      Conflict(getMacroIdentifier(FD->getIdentifier()), /*OnlyPlain=*/false);
     FD->getIdentifier()->setIsTIPlainMacro();
+  } else if (IdentifierInfo *II = FD->getIdentifier();
+             II && II->getName().ends_with("!")) {
+    Conflict(&getASTContext().Idents.get(II->getName().drop_back()),
+             /*OnlyPlain=*/true);
   }
   if (Form == TIMacroAttr::OperatorForm)
     noteOperatorMacro();
@@ -309,9 +324,11 @@ bool SemaTokenInjection::diagnoseMacroUse(const NamedDecl *D,
     return true;
   }
   // 3.10: an expression that finds a macro declared without '!' is a
-  // dependent name that finds it only at the instantiation.
+  // dependent name that finds it only at the instantiation, or the name of
+  // the macro in an expansion of itself, where it is not a call.
   if (A->getMacroForm() == TIMacroAttr::NoBangForm) {
-    Diag(Loc, diag::err_ti_plain_macro_late) << FD;
+    Diag(Loc, diag::err_ti_plain_macro_late)
+        << FD << !SemaRef.inTemplateInstantiation();
     return true;
   }
   Diag(Loc, diag::err_ti_macro_expr_use)
@@ -600,6 +617,11 @@ bool SemaTokenInjection::canBeMacroTemplateName(Scope *Sc,
   M.suppressDiagnostics();
   if (SemaRef.LookupName(M, Sc))
     return true;
+  return mayNameTemplate(Sc, Name, NameLoc);
+}
+
+bool SemaTokenInjection::mayNameTemplate(Scope *Sc, IdentifierInfo *Name,
+                                         SourceLocation NameLoc) {
   LookupResult R(SemaRef, DeclarationNameInfo(Name, NameLoc),
                  Sema::LookupOrdinaryName);
   R.suppressDiagnostics();

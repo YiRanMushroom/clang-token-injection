@@ -6284,6 +6284,30 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
   if (SemaRef.TokenInjection().mayHaveOperatorMacros())
     Stream.EmitRecord(OPERATOR_MACROS, RecordData());
 
+  // The order of the declarations of namespace scope, for lookup marks. Of
+  // those this file declared, one that an is_well_formed trial or a
+  // replacement took out again is not written (nor is one a reduced BMI
+  // leaves out).
+  if (Context.getLangOpts().TokenInjection) {
+    RecordData Orders;
+    for (const auto &[D, N] : Context.getTIDeclOrders())
+      if (DeclIDs.contains(D)) {
+        AddDeclRef(D, Orders);
+        Orders.push_back(N);
+        Orders.push_back(false);
+      }
+    SemaRef.TokenInjection().forEachTemplatedClassEnd(
+        [&](const Decl *D, uint64_t N) {
+          if (!DeclIDs.contains(D))
+            return;
+          AddDeclRef(D, Orders);
+          Orders.push_back(N);
+          Orders.push_back(true);
+        });
+    if (!Orders.empty())
+      Stream.EmitRecord(TI_DECL_ORDERS, Orders);
+  }
+
   // What waits for an importer's specializations or derived classes.
   if (Context.getLangOpts().Decorators) {
     RecordData Hooks;

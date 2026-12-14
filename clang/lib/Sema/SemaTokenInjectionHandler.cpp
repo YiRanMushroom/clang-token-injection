@@ -157,13 +157,6 @@ collectTemplateParameterLists(const Decl *D,
   }
 }
 
-/// The position of \p P, allocated by \p C, in the order of allocation
-/// (negative for an object of a slab of its own, which no declaration
-/// needs).
-static int64_t allocationPoint(const ASTContext &C, const void *P) {
-  return C.getAllocator().identifyKnownObject(P);
-}
-
 const InjectionSite &SemaTokenInjection::InstantiationScope::getSite() {
   if (Site)
     return *Site;
@@ -173,25 +166,11 @@ const InjectionSite &SemaTokenInjection::InstantiationScope::getSite() {
   Site.emplace(TI.makeSpecializationSite(Pattern, Context, *TemplateArgs,
                                          cast<Decl>(Context)->getLocation()));
   // Spec 2.4: names are looked up as in any template, from the definition
-  // of the template (argument-dependent lookup is not limited).
-  // The definition of the outermost templated class enclosing the pattern
+  // of the template (argument-dependent lookup is not limited): the end of
+  // the definition of the outermost templated class enclosing the pattern
   // (a member class of a class template sees the whole enclosing
-  // definition). A pattern read from an AST file has no end recorded: its
-  // own position.
-  uint64_t End = 0;
-  for (const Decl *D = Pattern;;) {
-    if (auto It = TI.TemplatedClassEnds.find(D);
-        It != TI.TemplatedClassEnds.end())
-      End = std::max(End, It->second);
-    const auto *Parent = dyn_cast<CXXRecordDecl>(D->getDeclContext());
-    if (!Parent)
-      break;
-    D = Parent;
-  }
-  if (End)
-    Site->LookupMark = End;
-  else if (int64_t At = allocationPoint(TI.getASTContext(), Pattern); At >= 0)
-    Site->LookupMark = At + 1;
+  // definition).
+  Site->LookupMark = TI.definitionMark(Pattern);
   return *Site;
 }
 
@@ -541,11 +520,85 @@ ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
 uint64_t SemaTokenInjection::getLookupMarkNow() {
   if (hasActiveLookupMark())
     return ActiveLookupMark;
-  // Every declaration made from now on is allocated after this byte. The
-  // mark is its position + 1, so that 0 means no mark and 1 (a mark read
-  // from an AST file) is before every declaration of this translation unit.
-  ASTContext &C = getASTContext();
-  return allocationPoint(C, C.Allocate(1, alignof(Decl))) + 1;
+  return makeLookupMark(0, getASTContext().getTINextDeclOrder());
+}
+
+void SemaTokenInjection::addImportedDeclOrders(
+    unsigned File, ArrayRef<unsigned> Imports,
+    ArrayRef<std::tuple<GlobalDeclID, uint64_t, bool>> Entries) {
+  FileImports[File].assign(Imports.begin(), Imports.end());
+  for (const auto &[ID, N, ClassEnd] : Entries)
+    (ClassEnd ? ImportedClassEnds : ImportedDeclOrders)[ID.getRawValue()] = N;
+}
+
+void SemaTokenInjection::forEachTemplatedClassEnd(
+    llvm::function_ref<void(const Decl *, uint64_t)> F) const {
+  for (const auto &[D, Mark] : TemplatedClassEnds)
+    F(D, Mark);
+}
+
+std::pair<unsigned, uint64_t>
+SemaTokenInjection::declOrder(const Decl *D) const {
+  if (!D->isFromASTFile())
+    return {0, getASTContext().getTIDeclOrder(D)};
+  GlobalDeclID ID = D->getGlobalID();
+  return {ID.getModuleFileIndex(), ImportedDeclOrders.lookup(ID.getRawValue())};
+}
+
+bool SemaTokenInjection::isBeforeMark(std::pair<unsigned, uint64_t> At,
+                                      uint64_t Mark) const {
+  unsigned MarkFile = Mark >> 48;
+  uint64_t MarkOrder = Mark & ((uint64_t(1) << 48) - 1);
+  if (At.first == MarkFile)
+    return At.second < MarkOrder;
+  // A declaration of this translation unit comes after an AST file's mark;
+  // one of an AST file before this translation unit's mark, and before the
+  // mark of a file that imports it.
+  if (At.first == 0)
+    return false;
+  if (MarkFile == 0)
+    return true;
+  auto It = FileImports.find(MarkFile);
+  return It != FileImports.end() && llvm::is_contained(It->second, At.first);
+}
+
+uint64_t SemaTokenInjection::markAfter(const Decl *D) const {
+  for (;;) {
+    if (const auto *FD = dyn_cast<FunctionDecl>(D))
+      if (const FunctionTemplateDecl *FTD = FD->getDescribedFunctionTemplate())
+        D = FTD;
+    if (const auto *RD = dyn_cast<CXXRecordDecl>(D))
+      if (const ClassTemplateDecl *CTD = RD->getDescribedClassTemplate())
+        D = CTD;
+    if (const auto *VD = dyn_cast<VarDecl>(D))
+      if (const VarTemplateDecl *VTD = VD->getDescribedVarTemplate())
+        D = VTD;
+    const DeclContext *DC = D->getLexicalDeclContext();
+    if (!DC || DC->getRedeclContext()->isFileContext())
+      break;
+    D = cast<Decl>(DC);
+  }
+  auto [File, Order] = declOrder(D);
+  return makeLookupMark(File, Order + 1);
+}
+
+uint64_t SemaTokenInjection::definitionMark(const Decl *Pattern) const {
+  uint64_t End = 0;
+  for (const Decl *D = Pattern;;) {
+    if (!D->isFromASTFile()) {
+      if (auto It = TemplatedClassEnds.find(D); It != TemplatedClassEnds.end())
+        End = std::max(End, It->second);
+    } else if (uint64_t N = ImportedClassEnds.lookup(
+                   D->getGlobalID().getRawValue())) {
+      End = std::max(End,
+                     makeLookupMark(D->getGlobalID().getModuleFileIndex(), N));
+    }
+    const auto *Parent = dyn_cast<CXXRecordDecl>(D->getDeclContext());
+    if (!Parent)
+      break;
+    D = Parent;
+  }
+  return End ? End : markAfter(Pattern);
 }
 
 /// The text of a call in the call stack of an escaped std::meta::exception,
@@ -633,9 +686,7 @@ bool SemaTokenInjection::diagnoseEscapedMetaException(
 void SemaTokenInjection::noteTemplatedClassEnd(const CXXRecordDecl *RD) {
   if (!RD->isDependentContext())
     return;
-  ASTContext &C = getASTContext();
-  if (int64_t At = allocationPoint(C, C.Allocate(1, alignof(Decl))); At >= 0)
-    TemplatedClassEnds[RD] = At + 1;
+  TemplatedClassEnds[RD] = getASTContext().getTINextDeclOrder();
 }
 
 InjectionSite SemaTokenInjection::captureWaitingSite(Scope *S,
@@ -653,10 +704,8 @@ SemaTokenInjection::LookupMarkScope::LookupMarkScope(SemaTokenInjection &TI,
       SavedLevel(TI.LookupMarkLevel), SavedStart(TI.LookupMarkStart) {
   TI.ActiveLookupMark = Mark;
   TI.LookupMarkLevel = TI.SemaRef.CodeSynthesisContexts.size();
-  if (Mark) {
-    ASTContext &C = TI.getASTContext();
-    TI.LookupMarkStart = allocationPoint(C, C.Allocate(1, alignof(Decl)));
-  }
+  if (Mark)
+    TI.LookupMarkStart = TI.getASTContext().getTINextDeclOrder();
 }
 
 SemaTokenInjection::LookupMarkScope::~LookupMarkScope() {
@@ -816,8 +865,7 @@ bool SemaTokenInjection::diagnoseDependentDefinitionBlock(const Expr *Call) {
 SemaTokenInjection::OperatorDefinitionScope::OperatorDefinitionScope(
     SemaTokenInjection &TI, const Expr *Pattern)
     : TI(TI), SavedMark(TI.OperatorDefinitionMark),
-      SavedLevel(TI.OperatorDefinitionLevel),
-      SavedStart(TI.OperatorDefinitionStart) {
+      SavedLevel(TI.OperatorDefinitionLevel) {
   // Nothing to order before an operator macro is declared.
   if (!TI.OperatorMacros)
     return;
@@ -826,11 +874,22 @@ SemaTokenInjection::OperatorDefinitionScope::OperatorDefinitionScope(
     // Template code parsed at this instantiation: its expressions are made
     // now; the definition is where the tokens started to wait.
     TI.OperatorDefinitionMark = TI.ActiveLookupMark;
-    TI.OperatorDefinitionStart = TI.LookupMarkStart;
-  } else {
-    int64_t At = allocationPoint(TI.getASTContext(), Pattern);
-    TI.OperatorDefinitionMark = At >= 0 ? At + 1 : 0;
-    TI.OperatorDefinitionStart = -1;
+    return;
+  }
+  // The definition of the template being instantiated.
+  TI.OperatorDefinitionMark = 0;
+  for (const DeclContext *DC = TI.SemaRef.CurContext; DC;
+       DC = DC->getParent()) {
+    const Decl *D = dyn_cast<Decl>(DC);
+    const Decl *Of = nullptr;
+    if (const auto *FD = dyn_cast_or_null<FunctionDecl>(D))
+      Of = FD->getTemplateInstantiationPattern(/*ForDefinition=*/false);
+    else if (const auto *RD = dyn_cast_or_null<CXXRecordDecl>(D))
+      Of = RD->getTemplateInstantiationPattern();
+    if (Of) {
+      TI.OperatorDefinitionMark = TI.definitionMark(Of);
+      break;
+    }
   }
 }
 
@@ -839,7 +898,6 @@ SemaTokenInjection::OperatorDefinitionScope::~OperatorDefinitionScope() {
     return;
   TI.OperatorDefinitionMark = SavedMark;
   TI.OperatorDefinitionLevel = SavedLevel;
-  TI.OperatorDefinitionStart = SavedStart;
 }
 
 uint64_t SemaTokenInjection::getOperatorDefinitionMark() const {
@@ -849,44 +907,18 @@ uint64_t SemaTokenInjection::getOperatorDefinitionMark() const {
 }
 
 
-bool SemaTokenInjection::isDeclaredBefore(const FunctionDecl *FD,
-                                          uint64_t Mark, int64_t Start) const {
-  // A specialization and a member or friend of one are made when they are
-  // needed: what was declared is what they were instantiated from.
-  const FunctionDecl *Pattern =
-      FD->getTemplateInstantiationPattern(/*ForDefinition=*/false);
-  if (!Pattern && FD->getTemplatedKind() == FunctionDecl::TK_DependentNonTemplate)
-    Pattern = FD->getInstantiatedFromDecl();
-  if (!Pattern)
-    Pattern = FD;
-  const ASTContext &C = getASTContext();
-  int64_t Before = static_cast<int64_t>(Mark) - 1;
-  for (const FunctionDecl *R : Pattern->redecls()) {
-    if (R->isImplicit() || R->isFromASTFile())
-      return true;
-    int64_t At = allocationPoint(C, R);
-    if (At < Before || (Start >= 0 && At >= Start))
-      return true;
-  }
-  return false;
-}
-
 bool SemaTokenInjection::isVisibleAtLookupMarkSlow(const NamedDecl *D) const {
   // Class and block scopes are not limited (block scope is rebuilt from the
   // names recorded at the site).
   if (!hasActiveLookupMark() ||
       !D->getDeclContext()->getRedeclContext()->isFileContext())
     return true;
-  const ASTContext &C = getASTContext();
-  int64_t Mark = static_cast<int64_t>(ActiveLookupMark) - 1;
   for (const Decl *R : D->redecls()) {
     // Builtins are declared before everything (Clang declares them when
     // they are first looked up), and so are the other implicit declarations
     // of namespaces, except the shadows of a using-declaration (implicit, but
-    // made where the using-declaration is written). An entity of an AST
-    // file: GCC decides by the position of the import; Clang finds it
-    // (imports precede the templates that use them).
-    if ((R->isImplicit() && !isa<UsingShadowDecl>(R)) || R->isFromASTFile())
+    // made where the using-declaration is written).
+    if (R->isImplicit() && !isa<UsingShadowDecl>(R))
       return true;
     // A friend or block-scope declaration does not make the name visible
     // to ordinary lookup.
@@ -895,8 +927,9 @@ bool SemaTokenInjection::isVisibleAtLookupMarkSlow(const NamedDecl *D) const {
     // Before the mark; or made by the code parsed under it (a class
     // declared by an elaborated-type-specifier of a member parsed at the
     // instantiation).
-    int64_t At = allocationPoint(C, R);
-    if (At < Mark || (LookupMarkStart >= 0 && At >= LookupMarkStart))
+    std::pair<unsigned, uint64_t> At = declOrder(R);
+    if (isBeforeMark(At, ActiveLookupMark) ||
+        (LookupMarkStart && At.first == 0 && At.second >= LookupMarkStart))
       return true;
   }
   return false;

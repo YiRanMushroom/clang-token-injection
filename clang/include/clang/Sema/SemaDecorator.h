@@ -443,21 +443,24 @@ public:
     FriendAnnotationGiven,
     /// Entity: a class with bases (for on_derived attached later, 15.3).
     ClassWithBases,
+    /// Entity (definitionKey) is a replacement whose first declaration has
+    /// the tokens Op.Tokens (for a token decorator brought in later, 13.2).
+    ReplacementTokens,
   };
   struct Saved {
     SavedKind Kind;
     const Decl *Entity = nullptr;
     const Decl *Metafn = nullptr;
-    QualType Type;
+    QualType Type{};
     /// Of AliasSpecialization.
-    SmallVector<TemplateArgument, 2> Args;
-    QualType Result;
+    SmallVector<TemplateArgument, 2> Args{};
+    QualType Result{};
     /// Of FriendAnnotationGiven.
     unsigned Index = 0;
     /// Of MemberTemplateMembers, TemplateAddition and AwaitingDefinition:
     /// Kind, Tokens, Metafn, Namespace and Site.
-    Operation Op;
-    SourceLocation Loc;
+    Operation Op{};
+    SourceLocation Loc{};
   };
   /// Calls \p F for each entry that this translation unit made (those read
   /// from an AST file are in that file).
@@ -849,7 +852,7 @@ private:
   llvm::DenseMap<const Decl *, SmallVector<Operation, 1>> AddedMembers;
   llvm::DenseMap<const Decl *, SmallVector<AddedBase, 1>> AddedBases;
   /// The tokens of the first declaration of each replacement.
-  llvm::DenseMap<const Decl *, SmallVector<Token, 16>> ReplacementTokens;
+  llvm::DenseMap<const Decl *, const TokenSequence *> ReplacementTokens;
   /// The tokens of the declaration \p D lexed again from its source range.
   void lexDeclaration(const Decl *D, SmallVectorImpl<Token> &Out) const;
 
