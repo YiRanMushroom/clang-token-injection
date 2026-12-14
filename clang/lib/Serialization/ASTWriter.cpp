@@ -6363,6 +6363,11 @@ void ASTWriter::writeDecoratorHooks(Sema &SemaRef, RecordDataImpl &Out) {
         Rec.AddDeclRef(E.Entity);
         Rec.AddDeclRef(E.Metafn);
         Rec.AddTypeRef(E.Type);
+        Rec.push_back(E.Args.size());
+        for (const TemplateArgument &A : E.Args)
+          Rec.AddTemplateArgument(A);
+        Rec.AddTypeRef(E.Result);
+        Rec.push_back(E.Index);
         Rec.push_back(E.Op.Kind);
         Rec.push_back(E.Op.Tokens != nullptr);
         if (E.Op.Tokens)

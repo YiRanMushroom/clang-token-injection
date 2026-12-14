@@ -1769,8 +1769,9 @@ Decl *SemaDecorator::runOnLocalDeclaration(
 }
 
 void SemaDecorator::noteFriendAnnotations(const Decl *Pattern) {
+  unsigned I = 0;
   for (const auto *A : Pattern->specific_attrs<CXX26AnnotationAttr>())
-    FriendAnnotations.insert(A);
+    FriendAnnotations.try_emplace(A, Pattern, I++);
 }
 
 bool SemaDecorator::takeFriendAnnotation(const Attr *A) {
@@ -2909,6 +2910,44 @@ void SemaDecorator::forEachSaved(
         E.Op = Op;
         F(E);
       }
+  for (const Decl *D : SpecializationsRun)
+    if (!ReadSpecializationsRun.count(D))
+      F(Saved{SavedKind::SpecializationRun, D});
+  for (const auto &[Key, Result] : AliasSpecializations)
+    if (!ReadAliasSpecializations.count(Key)) {
+      const auto *T = cast<TemplateSpecializationType>(
+          QualType::getFromOpaquePtr(Key).getTypePtr());
+      Saved E{SavedKind::AliasSpecialization,
+              T->getTemplateName().getAsTemplateDecl()};
+      E.Args.append(T->template_arguments().begin(),
+                    T->template_arguments().end());
+      E.Result = Result;
+      F(E);
+    }
+  for (const auto &[D, G] : Given)
+    if (!ReadTokens.count(G.Tokens)) {
+      Saved E{SavedKind::GivenCode, D};
+      E.Op.Tokens = G.Tokens;
+      E.Op.Site = G.Site;
+      F(E);
+    }
+  for (const Decl *D : ReplacedVarSpecializations)
+    if (!D->isFromASTFile())
+      F(Saved{SavedKind::ReplacedVarSpecialization, D});
+  // A friend from an AST file was noted there.
+  for (const auto &[A, Friend] : FriendAnnotations)
+    if (Friend.second == 0 && !Friend.first->isFromASTFile())
+      F(Saved{SavedKind::FriendAnnotation, Friend.first});
+  for (const Attr *A : FriendAnnotationsGiven)
+    if (!ReadFriendAnnotationsGiven.count(A)) {
+      auto It = FriendAnnotations.find(A);
+      Saved E{SavedKind::FriendAnnotationGiven, It->second.first};
+      E.Index = It->second.second;
+      F(E);
+    }
+  for (const CXXRecordDecl *RD : ClassesWithBases)
+    if (!RD->isFromASTFile())
+      F(Saved{SavedKind::ClassWithBases, RD});
   for (const auto &Run : SubstitutionsRun) {
     if (ReadSubstitutionsRun.count(Run))
       continue;
@@ -2976,6 +3015,42 @@ void SemaDecorator::addSaved(const Saved &E) {
     ReadSubstitutionsRun.insert({E.Metafn, Key});
     return;
   }
+  case SavedKind::SpecializationRun: {
+    const Decl *D = E.Entity->getCanonicalDecl();
+    SpecializationsRun.insert(D);
+    ReadSpecializationsRun.insert(D);
+    return;
+  }
+  case SavedKind::AliasSpecialization: {
+    const void *Key = aliasSpecializationKey(
+        cast<TypeAliasTemplateDecl>(const_cast<Decl *>(E.Entity)), E.Args);
+    AliasSpecializations.try_emplace(Key, E.Result);
+    ReadAliasSpecializations.insert(Key);
+    return;
+  }
+  case SavedKind::GivenCode:
+    ReadTokens.insert(E.Op.Tokens);
+    Given.try_emplace(givenKey(E.Entity), GivenCode{E.Op.Tokens, E.Op.Site});
+    return;
+  case SavedKind::ReplacedVarSpecialization:
+    ReplacedVarSpecializations.insert(E.Entity->getCanonicalDecl());
+    return;
+  case SavedKind::FriendAnnotation:
+    noteFriendAnnotations(E.Entity);
+    return;
+  case SavedKind::FriendAnnotationGiven: {
+    noteFriendAnnotations(E.Entity);
+    auto Annotations = E.Entity->specific_attrs<CXX26AnnotationAttr>();
+    auto It = Annotations.begin();
+    std::advance(It, E.Index);
+    FriendAnnotationsGiven.insert(*It);
+    ReadFriendAnnotationsGiven.insert(*It);
+    return;
+  }
+  case SavedKind::ClassWithBases:
+    ClassesWithBases.push_back(
+        cast<CXXRecordDecl>(const_cast<Decl *>(E.Entity)));
+    return;
   }
 }
 
@@ -3058,6 +3133,16 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
   }
 }
 
+const void *
+SemaDecorator::aliasSpecializationKey(TypeAliasTemplateDecl *TD,
+                                      ArrayRef<TemplateArgument> Args) const {
+  return S.Context
+      .getCanonicalTemplateSpecializationType(
+          ElaboratedTypeKeyword::None,
+          S.Context.getCanonicalTemplateName(TemplateName(TD)), Args)
+      .getAsOpaquePtr();
+}
+
 QualType SemaDecorator::aliasSpecializationFormed(
     TypeAliasTemplateDecl *TD, ArrayRef<TemplateArgument> Converted,
     QualType Sugared, QualType Aliased, SourceLocation Loc) {
@@ -3065,12 +3150,7 @@ QualType SemaDecorator::aliasSpecializationFormed(
   const auto *A = Pattern->getAttr<TIDecoratorsAttr>();
   if (!A || !A->getAfterTemplateHead())
     return Aliased;
-  const void *Key =
-      S.Context
-          .getCanonicalTemplateSpecializationType(
-              ElaboratedTypeKeyword::None,
-              S.Context.getCanonicalTemplateName(TemplateName(TD)), Converted)
-          .getAsOpaquePtr();
+  const void *Key = aliasSpecializationKey(TD, Converted);
   auto [It, First] = AliasSpecializations.try_emplace(Key, QualType());
   if (!First)
     return It->second.isNull() ? Aliased : It->second;
