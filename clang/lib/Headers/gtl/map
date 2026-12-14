@@ -63,10 +63,10 @@ namespace gtl {
         constexpr const_iterator end() const { return __entries_.end(); }
 
         // first element whose key is not less than k / greater than k
-        constexpr iterator lower_bound(_Key const &__k) { return begin() + __bound(__k, false); }
-        constexpr const_iterator lower_bound(_Key const &__k) const { return begin() + __bound(__k, false); }
-        constexpr iterator upper_bound(_Key const &__k) { return begin() + __bound(__k, true); }
-        constexpr const_iterator upper_bound(_Key const &__k) const { return begin() + __bound(__k, true); }
+        constexpr iterator lower_bound(_Key const &__k) { return begin() + __partition_point(__k, false); }
+        constexpr const_iterator lower_bound(_Key const &__k) const { return begin() + __partition_point(__k, false); }
+        constexpr iterator upper_bound(_Key const &__k) { return begin() + __partition_point(__k, true); }
+        constexpr const_iterator upper_bound(_Key const &__k) const { return begin() + __partition_point(__k, true); }
 
         constexpr iterator find(_Key const &__k) {
             auto __it = lower_bound(__k);
@@ -143,7 +143,7 @@ namespace gtl {
 
     private:
         // binary search: number of elements with key < k (upper: key <= k)
-        constexpr size_type __bound(_Key const &__k, bool __upper) const {
+        constexpr size_type __partition_point(_Key const &__k, bool __upper) const {
             size_type __lo = 0, __hi = __entries_.size();
             while (__lo < __hi) {
                 size_type __mid = __lo + (__hi - __lo) / 2;

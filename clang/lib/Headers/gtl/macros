@@ -170,7 +170,7 @@ consteval std::string __record_name(const std::string &__prefix,
 /// where the block stands: name to macro; and how many records there are.
 consteval std::size_t
 __imported_before(const std::string &__prefix, std::size_t __hash,
-                  ::gtl::hash_map<std::string_view, std::string_view> &__out) {
+                  ::gtl::hash_map<std::string_view, std::string_view> &__dest) {
   std::size_t __n = 0;
   for (;; ++__n) {
     std::meta::info __r =
@@ -182,7 +182,7 @@ __imported_before(const std::string &__prefix, std::size_t __hash,
       std::size_t __sp = __all.find(' ', 1);
       std::string_view __e = __all.substr(1, __sp - 1);
       std::size_t __eq = __e.find('=');
-      __out.try_emplace(__e.substr(0, __eq), __e.substr(__eq + 1));
+      __dest.try_emplace(__e.substr(0, __eq), __e.substr(__eq + 1));
       __all.remove_prefix(__sp);
       if (__all.size() == 1)
         break;

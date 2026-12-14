@@ -41,11 +41,9 @@
 #define GTL_TOKENS
 
 #include <meta>
-#include <charconv>
 #include <limits>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <type_traits>
 #include <vector>
 
@@ -557,21 +555,21 @@ inline int __digit(char __c) {
 }
 
 /// Appends the code point __c in UTF-8.
-inline void __put_utf8(std::string &__out, unsigned long __c) {
+inline void __put_utf8(std::string &__dest, unsigned long __c) {
   if (__c < 0x80) {
-    __out += char(__c);
+    __dest += char(__c);
   } else if (__c < 0x800) {
-    __out += char(0xC0 | (__c >> 6));
-    __out += char(0x80 | (__c & 0x3F));
+    __dest += char(0xC0 | (__c >> 6));
+    __dest += char(0x80 | (__c & 0x3F));
   } else if (__c < 0x10000) {
-    __out += char(0xE0 | (__c >> 12));
-    __out += char(0x80 | ((__c >> 6) & 0x3F));
-    __out += char(0x80 | (__c & 0x3F));
+    __dest += char(0xE0 | (__c >> 12));
+    __dest += char(0x80 | ((__c >> 6) & 0x3F));
+    __dest += char(0x80 | (__c & 0x3F));
   } else {
-    __out += char(0xF0 | (__c >> 18));
-    __out += char(0x80 | ((__c >> 12) & 0x3F));
-    __out += char(0x80 | ((__c >> 6) & 0x3F));
-    __out += char(0x80 | (__c & 0x3F));
+    __dest += char(0xF0 | (__c >> 18));
+    __dest += char(0x80 | ((__c >> 12) & 0x3F));
+    __dest += char(0x80 | ((__c >> 6) & 0x3F));
+    __dest += char(0x80 | (__c & 0x3F));
   }
 }
 
@@ -585,12 +583,12 @@ inline unsigned long __next(std::string_view __b, std::size_t &__i,
   if (__c != '\\')
     return static_cast<unsigned char>(__c);
   char __e = __b[__i++];
-  auto __number = [&](int __base, std::size_t __max, bool __braced) {
+  auto __number = [&](int __base, std::size_t __limit, bool __braced) {
     unsigned long __v = 0;
     std::size_t __n = 0;
     if (__braced)
       ++__i;
-    while (__i < __b.size() && __n < __max && __digit(__b[__i]) < __base) {
+    while (__i < __b.size() && __n < __limit && __digit(__b[__i]) < __base) {
       __v = __v * __base + __digit(__b[__i++]);
       ++__n;
     }
@@ -642,7 +640,7 @@ inline std::string __string(std::string_view __s) {
       !(__p.empty() || __p == "u8" || __p == "R" || __p == "u8R"))
     __fail("the token is not an ordinary or UTF-8 string literal");
   std::string_view __rest = __s.substr(__p.size());
-  std::string __out;
+  std::string __dest;
   if (!__p.empty() && __p.back() == 'R') {
     std::size_t __open = __rest.find('(');
     std::size_t __delim = __open - 1;
@@ -654,11 +652,11 @@ inline std::string __string(std::string_view __s) {
     bool __cp;
     unsigned long __c = __next(__b, __i, __cp);
     if (__cp)
-      __put_utf8(__out, __c);
+      __put_utf8(__dest, __c);
     else
-      __out += char(__c);
+      __dest += char(__c);
   }
-  return __out;
+  return __dest;
 }
 
 /// Whether the integer __v (of a literal, not negative) fits _Tp.
@@ -671,7 +669,8 @@ template <class _Tp> bool __fits(unsigned long long __v) {
 }
 
 /// The value of the literal __s as a _Tp (arithmetic).
-template <class _Tp> _Tp __value(std::string_view __s) {
+template <class _Tp>
+_Tp __value(std::string_view __s, const std::meta::native::token &__t) {
   if (__s == "true" || __s == "false")
     return __fits<_Tp>(__s == "true") || !std::is_integral_v<_Tp>
                ? static_cast<_Tp>(__s == "true")
@@ -716,27 +715,33 @@ template <class _Tp> _Tp __value(std::string_view __s) {
     if constexpr (std::is_integral_v<_Tp>) {
       __fail("a floating value does not fit an integral type");
     } else {
-      const char *__first = __d.data() + (__hex ? 2 : 0);
-      const char *__last = __d.data() + __d.size();
-      std::chars_format __f =
-          __hex ? std::chars_format::hex : std::chars_format::general;
-      // The literal's type from its suffix, then the value converted.
-      char __suffix = __d.back();
-      long double __v = 0;
-      std::from_chars_result __r;
-      if (__suffix == 'f' || __suffix == 'F') {
-        float __x;
-        __r = std::from_chars(__first, __last, __x, __f);
-        __v = __x;
-      } else if (__suffix == 'l' || __suffix == 'L') {
-        __r = std::from_chars(__first, __last, __v, __f);
+      // The value as the compiler reads the literal (literal_of): correctly
+      // rounded and the same as at compile time; its type from the suffix.
+      // The suffix: what follows the exponent's digits, or with no
+      // exponent, the digits and the point.
+      std::size_t __k = __d.find_first_of(__hex ? "pP" : "eE");
+      if (__k == std::string::npos) {
+        __k = __d.find_first_not_of("0123456789.");
       } else {
-        double __x;
-        __r = std::from_chars(__first, __last, __x, __f);
-        __v = __x;
+        ++__k;
+        if (__k < __d.size() && (__d[__k] == '+' || __d[__k] == '-'))
+          ++__k;
+        while (__k < __d.size() && __d[__k] >= '0' && __d[__k] <= '9')
+          ++__k;
       }
-      if (__r.ec != std::errc())
-        __fail("the token is not a floating literal");
+      if (__k == std::string::npos)
+        __k = __d.size();
+      std::string_view __suffix = std::string_view(__d).substr(__k);
+      std::meta::native::info __r = std::meta::native::literal_of(__t);
+      long double __v;
+      if (__suffix == "f" || __suffix == "F")
+        __v = std::meta::native::extract<float>(__r);
+      else if (__suffix == "l" || __suffix == "L")
+        __v = std::meta::native::extract<long double>(__r);
+      else if (__suffix.empty())
+        __v = std::meta::native::extract<double>(__r);
+      else
+        __fail("the literal's type is not an arithmetic type");
       if (__v > (std::numeric_limits<_Tp>::max)() ||
           __v < -(std::numeric_limits<_Tp>::max)())
         __fail("the value does not fit the type");
@@ -773,7 +778,7 @@ template <class _Tp> _Tp literal_value(std::meta::native::token __t) {
     static_assert(std::is_arithmetic_v<_Tp>,
                   "literal_value: the type is not integral, floating, "
                   "bool, a character type or std::string");
-    return __lit::__value<_Tp>(std::meta::native::spelling_of(__t));
+    return __lit::__value<_Tp>(std::meta::native::spelling_of(__t), __t);
   }
 }
 
