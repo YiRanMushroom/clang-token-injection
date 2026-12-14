@@ -198,8 +198,12 @@ bool meta::evaluateModuleQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     Result = Ctx.makeInt(Ctx.getLangOpts().GcppNativeBuild ? 1 : 0);
     return true;
   }
-  const Decl *D =
-      getExportableEntity(Ctx, Args[1].getReflection(), "is_exported");
+  // A using-declaration: whether it is exported (written with export, or
+  // after add_module_export), as an entity is (behavior.md 5.4a).
+  const ReflectionValue &R = Args[1].getReflection();
+  const Decl *D = R.isUsingDeclaration()
+                      ? R.castAsUsingDeclaration()
+                      : getExportableEntity(Ctx, R, "is_exported");
   if (!D)
     return false;
   Result = Ctx.makeInt(isExportedEntity(D) ? 1 : 0);
