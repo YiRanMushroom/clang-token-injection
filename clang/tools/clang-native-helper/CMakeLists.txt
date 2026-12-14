@@ -4,8 +4,10 @@ set(LLVM_LINK_COMPONENTS
   Support
   )
 
-# NativeQuiet.cpp has no dependencies: compiled in, not clangSema linked.
+# NativeLoad.cpp and NativeQuiet.cpp need only Support: compiled in, not
+# clangSema linked.
 add_clang_tool(clang-native-helper
   ClangNativeHelper.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/Sema/NativeLoad.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/Sema/NativeQuiet.cpp
   )

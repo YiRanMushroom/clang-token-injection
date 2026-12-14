@@ -62,9 +62,13 @@ void EffectJournal::closeFrame(unsigned Depth, bool Commit) {
     SmallVector<std::unique_ptr<JournalEntry>, 2> Entries =
         std::move(F.Entries);
     Frames.pop_back();
-    if (!Frames.empty())
+    if (!Frames.empty()) {
       for (std::unique_ptr<JournalEntry> &E : Entries)
         Frames.back().Entries.push_back(std::move(E));
+      return;
+    }
+    for (std::unique_ptr<JournalEntry> &E : Entries)
+      E->commit(S);
     return;
   }
   for (std::unique_ptr<JournalEntry> &E : llvm::reverse(F.Entries))
@@ -139,9 +143,14 @@ private:
 
 void EffectJournal::queueInjection(InjectionSource Source, Decl *Target,
                                    const TokenSequence *Seq,
-                                   SourceRange Site) {
+                                   SourceRange Call) {
+  // Spec 0.3a: the tokens are located at the construct that inserted them,
+  // the block, wherever the call is and wherever the tokens go.
+  SourceRange Site = Call;
+  if (Source.Block && Source.Block->getLocation().isValid())
+    Site = SourceRange(Source.Block->getLocation());
   uint64_t Serial = NextSerial++;
-  Pending.push_back({Source, Target, Seq, Site, Serial});
+  Pending.push_back({Source, Target, Seq, Site, Call, Serial});
   record(std::make_unique<QueuedInjection>(*this, Serial));
 }
 
@@ -250,7 +259,7 @@ void EffectJournal::queueAtRuntime(InjectionSource Source, Decl *Namespace,
                                    bool AllowDuplicates) {
   uint64_t Serial = NextSerial++;
   AtRuntime.push_back(
-      {{Source, Namespace, Seq, Site, Serial}, AllowDuplicates});
+      {{Source, Namespace, Seq, Site, Site, Serial}, AllowDuplicates});
   record(std::make_unique<QueuedInjection>(*this, Serial));
 }
 
@@ -306,13 +315,10 @@ public:
 
   /// Records the declarations the parse added.
   void collectAdded() {
-    bool After = !LastBefore;
-    for (Decl *D : RD->decls()) {
-      if (After)
-        Added.push_back(D);
-      else if (D == LastBefore)
-        After = true;
-    }
+    for (Decl *D = LastBefore ? LastBefore->getNextDeclInContext()
+                              : *RD->decls_begin();
+         D; D = D->getNextDeclInContext())
+      Added.push_back(D);
   }
 
   void undo(Sema &S) override {
@@ -345,10 +351,8 @@ public:
 
 private:
   static Decl *lastDecl(CXXRecordDecl *RD) {
-    Decl *Last = nullptr;
-    for (Decl *D : RD->decls())
-      Last = D;
-    return Last;
+    (void)RD->decls_begin();
+    return RD->getLastDeclNoLoad();
   }
 
   CXXRecordDecl *RD;
@@ -492,7 +496,32 @@ bool EffectJournal::nativeLookup(const APValue &Scope, StringRef Name,
 }
 
 void EffectJournal::nativeDependsOn(StringRef Path) {
-  S.TokenInjection().native().dependsOn(Path);
+  // Spec 2.7: the dependency output is outside the compiler, so the record
+  // waits until the evaluation commits; an undone one (an is_well_formed
+  // trial) leaves none.
+  struct DependsOn final : JournalEntry {
+    std::string Path;
+    DependsOn(StringRef Path) : Path(Path) {}
+    void undo(Sema &) override {}
+    void commit(Sema &S) override {
+      S.TokenInjection().native().dependsOn(Path);
+    }
+  };
+  if (!hasOpenFrame()) {
+    S.TokenInjection().native().dependsOn(Path);
+    return;
+  }
+  record(std::make_unique<DependsOn>(Path));
+}
+
+void EffectJournal::recordCounter() {
+  // Spec 2.7: a trial gives back the values of __COUNTER__ it took.
+  struct Counter final : JournalEntry {
+    unsigned Value;
+    Counter(unsigned Value) : Value(Value) {}
+    void undo(Sema &S) override { S.getPreprocessor().setCounterValue(Value); }
+  };
+  record(std::make_unique<Counter>(S.getPreprocessor().getCounterValue()));
 }
 
 const Module *EffectJournal::findImportedModule(StringRef Name) {
@@ -699,6 +728,13 @@ EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
     record(std::move(Entry));
   if (!OK)
     return AddBaseResult::Failed;
+  // Spec 3a.1: as a written base that depends on a template parameter.
+  if (S.TokenInjection().addedBaseIsDependent(RD, Site)) {
+    auto &Added = const_cast<CXXBaseSpecifier &>(RD->bases_begin()[Before]);
+    SmallVector<const Attr *, 2> Attrs(Added.attrs());
+    Attrs.push_back(TIDependentBaseAttr::CreateImplicit(S.Context));
+    Added.setAttrs(S.Context, Attrs);
+  }
   if (S.getLangOpts().Decorators)
     S.TokenInjection().decorators().noteAddedBase(RD, Base, Access, Virtual,
                                                   Init, Site);
@@ -717,13 +753,10 @@ public:
       : DC(DC), Loc(Loc), LastBefore(lastDecl(DC)) {}
 
   void collectAdded() {
-    bool After = !LastBefore;
-    for (Decl *D : DC->decls()) {
-      if (After)
-        Added.push_back(D);
-      else if (D == LastBefore)
-        After = true;
-    }
+    for (Decl *D = LastBefore ? LastBefore->getNextDeclInContext()
+                              : *DC->decls_begin();
+         D; D = D->getNextDeclInContext())
+      Added.push_back(D);
   }
 
   void undo(Sema &S) override {
@@ -738,8 +771,10 @@ public:
       if (auto *DC = dyn_cast<DeclContext>(D))
         Work.append(DC->decls_begin(), DC->decls_end());
     }
-    for (Decl *D : llvm::reverse(Added))
-      remove(S, D);
+    // From the last: each one is then the last of its context, after the
+    // one before it (or after LastBefore), so taking it out is O(1).
+    for (size_t I = Added.size(); I--;)
+      remove(S, Added[I], I ? Added[I - 1] : LastBefore);
     forget(S, Gone);
   }
 
@@ -748,25 +783,22 @@ private:
   /// the translation unit and for the module: no unused-declaration warning,
   /// no module initializer for them.
   void forget(Sema &S, const llvm::SmallPtrSetImpl<const Decl *> &Gone) {
+    // The trial's declarations are the last ones added.
     auto &Unused = S.UnusedFileScopedDecls;
-    SmallVector<const DeclaratorDecl *, 8> Keep;
-    for (auto I = Unused.begin(nullptr, /*LocalOnly=*/true), E = Unused.end();
-         I != E; ++I)
-      if (!Gone.count(*I))
-        Keep.push_back(*I);
-    Unused.erase(Unused.begin(nullptr, /*LocalOnly=*/true), Unused.end());
-    for (const DeclaratorDecl *D : Keep)
-      Unused.push_back(D);
+    auto B = Unused.begin(nullptr, /*LocalOnly=*/true), E = Unused.end();
+    auto I = E;
+    while (I != B && Gone.count(*std::prev(I)))
+      --I;
+    Unused.erase(I, E);
     for (const Decl *D : Gone)
       if (Module *M = D->getOwningModule())
         S.Context.removeModuleInitializer(M, const_cast<Decl *>(D));
   }
 
   static Decl *lastDecl(DeclContext *DC) {
-    Decl *Last = nullptr;
-    for (Decl *D : DC->decls())
-      Last = D;
-    return Last;
+    // Loads the declarations of an AST file once.
+    (void)DC->decls_begin();
+    return DC->getLastDeclNoLoad();
   }
 
   /// A redeclaration taken out leaves its chain: a later redeclaration
@@ -792,7 +824,9 @@ private:
       US->unlinkFromRedeclChain(C);
   }
 
-  void remove(Sema &S, Decl *D) {
+  /// Takes \p D out; \p Before, if given, is the declaration before it in
+  /// its lexical context (the trial's own declarations).
+  void remove(Sema &S, Decl *D, std::optional<Decl *> Before = std::nullopt) {
     // The declarations of a namespace defined again are found through its
     // first definition; those of a linkage specification or export block,
     // through the enclosing context.
@@ -819,8 +853,12 @@ private:
         break;
       }
     DeclContext *Lexical = D->getLexicalDeclContext();
-    if (Lexical->containsDecl(D))
-      Lexical->removeDecl(D);
+    if (Lexical->containsDecl(D)) {
+      if (Before)
+        Lexical->removeDecl(D, *Before);
+      else
+        Lexical->removeDecl(D);
+    }
     if (Prev && Prev->getDeclName()) {
       DeclContext *Sem =
           Prev->getDeclContext()->getRedeclContext()->getPrimaryContext();
@@ -905,6 +943,7 @@ std::optional<bool> EffectJournal::isWellFormed(InjectionSource Source,
   // Everything the parse does is undone: entries recorded from here on
   // (nested evaluations join this frame) and what it declared.
   size_t Mark = Frames.back().Entries.size();
+  recordCounter();
   H->BeginWellFormedTrials(Source, Place, Site);
   unsigned Index = recordAddedAt(Place, Site.getBegin());
   bool OK = H->RunWellFormedTrial(Before, Seq, Site).OK;
@@ -922,6 +961,7 @@ bool EffectJournal::beginTryQueue(InjectionSource Source, SourceRange Site) {
   DeclContext *Place = injectionPlace(Source, Before);
   TryQueueSession T{Source, Place, Frames.back().Entries.size(),
                     /*Fast=*/true, /*BeforeBad=*/false, {}};
+  recordCounter();
   H->BeginWellFormedTrials(Source, Place, Site);
   // What was queued before: parsed once, kept as context.
   if (!Before.empty()) {

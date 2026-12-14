@@ -389,14 +389,14 @@ static std::vector<std::string> moduleFilesOf(ArrayRef<std::string> Options) {
 
 void NativeBuildCache::recordFailure(StringRef SourceKey,
                                      ArrayRef<std::string> Deps,
-                                     StringRef Output) {
-  // The inputs, each a tab and its path, a tab and its content hash; then
-  // the output.
+                                     const Failure &F) {
+  // The inputs, each a tab and its path, a tab and its content hash; the
+  // error line; then the output.
   std::string Text;
   for (const std::string &D : Deps)
     Text += '\t' + D + '\t' + contentHash(D);
-  Text += '\n';
-  Text += Output;
+  Text += '\n' + std::to_string(F.ErrorLine) + '\n';
+  Text += F.Output;
   std::string Tmp =
       join(Root, "tmp",
            SourceKey.str() + ".failed." +
@@ -412,11 +412,12 @@ void NativeBuildCache::recordFailure(StringRef SourceKey,
     llvm::sys::fs::remove(Tmp);
 }
 
-bool NativeBuildCache::lookupFailure(StringRef SourceKey, std::string &Output) {
+bool NativeBuildCache::lookupFailure(StringRef SourceKey, Failure &Out) {
   std::string F;
   if (!readFile(join(Root, "failed", SourceKey), F))
     return false;
   auto [Deps, Rest] = StringRef(F).split('\n');
+  auto [Line, Output] = Rest.split('\n');
   SmallVector<StringRef, 16> D;
   if (!Deps.empty())
     Deps.drop_front().split(D, '\t', /*MaxSplit=*/-1, /*KeepEmpty=*/true);
@@ -425,7 +426,8 @@ bool NativeBuildCache::lookupFailure(StringRef SourceKey, std::string &Output) {
   for (size_t I = 0; I != D.size(); I += 2)
     if (contentHash(D[I]) != D[I + 1])
       return false;
-  Output = Rest.str();
+  Line.getAsInteger(10, Out.ErrorLine);
+  Out.Output = Output.str();
   return true;
 }
 
@@ -472,12 +474,11 @@ std::vector<std::string> NativeBuildCache::baseOptions(bool Link) const {
   return V;
 }
 
-void NativeBuildCache::reportCompileError(SourceLocation Loc,
-                                          const Source &Src,
-                                          StringRef Output) {
-  if (!Src.OnCompileError || !Src.OnCompileError(Output))
+void NativeBuildCache::reportCompileError(SourceLocation Loc, const Source &Src,
+                                          const Failure &F) {
+  if (!Src.OnCompileError || !Src.OnCompileError(F.ErrorLine))
     Diags.Report(Loc, diag::err_native_source_compile) << Src.describe();
-  Diags.Report(Loc, diag::note_native_source_output) << 0 << Output;
+  Diags.Report(Loc, diag::note_native_source_output) << 0 << F.Output;
 }
 
 bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
@@ -538,7 +539,7 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
     for (size_t K = 0; K != Which.size(); ++K)
       Pool.async([&, K] {
         Results[K] = Builder->run(Driver, ArrayRef(Commands[K]).drop_front(),
-                                  Tmp[K] + ".out");
+                                  Tmp[K] + ".out", Tmp[K] + ".dia");
       });
     Pool.wait();
   }
@@ -559,8 +560,9 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
       // source, its options or one of its inputs changes.
       std::vector<std::string> Deps = readDepfile(Tmp[K] + ".d", Input[K]);
       llvm::append_range(Deps, moduleFilesOf(CompileOptions));
-      recordFailure(SourceKeys[I], Deps, R.Output);
-      reportCompileError(Loc, Sources[I], R.Output);
+      Failure F{R.FirstErrorFile == Input[K] ? R.FirstErrorLine : 0, R.Output};
+      recordFailure(SourceKeys[I], Deps, F);
+      reportCompileError(Loc, Sources[I], F);
       Ok = false;
     } else {
       Object O;
@@ -671,18 +673,18 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
     SmallVector<size_t, 8> Mine, Theirs;
     std::vector<CacheLock> Held;
     for (size_t I : Which) {
-      std::string Output;
+      Failure F;
       if (lookupObject(Keys[I], Objects[I])) {
         if (S.Verbose)
           Diags.Report(Loc, diag::remark_native_source)
               << 0 << Sources[I].describe() << FoundInCache << "";
-      } else if (lookupFailure(SourceKeys[I], Output)) {
+      } else if (lookupFailure(SourceKeys[I], F)) {
         // Failures are recorded for the compile without a precompiled
         // header.
         if (S.Verbose)
           Diags.Report(Loc, diag::remark_native_source)
               << 0 << Sources[I].describe() << FoundInCache << "";
-        reportCompileError(Loc, Sources[I], Output);
+        reportCompileError(Loc, Sources[I], F);
         Ok = false;
       } else if (CacheLock L = tryLock(join(Root, "lock", Keys[I]))) {
         Held.push_back(std::move(L));
@@ -753,10 +755,10 @@ bool NativeBuildCache::buildPrelude(StringRef Prelude,
   H.add("c++-header+pch");
   H.add(Prelude);
   std::string Key = H.hex();
-  std::string Output;
+  Failure F;
   if (lookupObject(Key, Out, ".pch"))
     return true;
-  if (lookupFailure(Key, Output))
+  if (lookupFailure(Key, F))
     return false;
   std::string Lock = join(Root, "lock", Key);
   CacheLock Held = tryLock(Lock);
@@ -799,7 +801,7 @@ bool NativeBuildCache::buildPrelude(StringRef Prelude,
       Out.Path = join(Root, "obj", Out.Key + ".pch");
       Ok = moveIntoPlace(Tmp + ".pch", Out.Path);
     } else if (R.Started) {
-      recordFailure(Key, Deps, R.Output);
+      recordFailure(Key, Deps, Failure{0, R.Output});
     }
   }
   llvm::sys::fs::remove(Tmp + ".h");

@@ -55,7 +55,7 @@ constexpr unsigned l = len("abc");
 // CHECK:      {{^ *[0-9]+ +[0-9.]+ +[0-9.]+}}  consteval call twice{{ +}}{{.*}}consteval-profile.cpp:31:20
 // CHECK-NEXT: {{^ +}}top: twice 7; sq 4{{$}}
 // CHECK:      {{^ *[0-9]+ +[0-9.]+ +[0-9.]+}}  initializer of l{{ +}}{{.*}}consteval-profile.cpp:35:20
-// CHECK:      {{^ *[0-9]+ +[0-9.]+ +[0-9.]+}}  initializer of z{{ +}}{{.*}}consteval-profile.cpp:33:3
+// CHECK:      {{^ *[0-9]+ +[0-9.]+ +[0-9.]+}}  initializer of z{{ +}}{{.*}}consteval-profile.cpp:32:1
 //
 // Then the functions, by self steps.
 // CHECK:      Functions, by self steps ({{[0-9]+}})

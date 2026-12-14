@@ -497,23 +497,23 @@ struct walker {
   }
 
   /// The name a using-declaration brings in (std::strlen,
-  /// std::execution::par), as its display string writes it (using a::name),
-  /// which also writes an operator or a literal operator.
+  /// std::execution::par): its identifier; an operator or a literal operator
+  /// has none (spec 5.4a), and is written as its display string writes it
+  /// (using a::operator==).
   consteval void add_using(info m, contents &c, bool global) {
-    if (has_identifier(m) && reserved(identifier_of(m), global))
+    if (has_identifier(m)) {
+      if (!reserved(identifier_of(m), global))
+        c.names.push_back(identifier_of(m));
       return;
+    }
     std::string_view s = display_string_of(m);
-    std::string_view n = s.substr(s.rfind("::") + 2);
-    if (has_identifier(m) && n == identifier_of(m))
-      c.names.push_back(n);
-    else
-      c.written.push_back(n);
+    c.written.push_back(s.substr(s.rfind("::") + 2));
   }
 
   consteval void collect(info ns, contents &c, bool global) {
     for (info m : members_of(ns, access_context::unchecked())) {
       if (is_namespace_alias(m)) {
-        if (!reserved(identifier_of(m)))
+        if (!reserved(identifier_of(m), global))
           c.aliases.push_back(m);
         continue;
       }
@@ -522,7 +522,7 @@ struct walker {
           continue;
         if (is_inline(m))
           collect(m, c, global);
-        if (!reserved(identifier_of(m)))
+        if (!reserved(identifier_of(m), global))
           c.nested.push_back(m);
         continue;
       }

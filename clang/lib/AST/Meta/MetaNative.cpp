@@ -200,6 +200,15 @@ bool meta::evaluateNativeType(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return false;
   }
   int64_t Op = Args[0].getInt().getSExtValue();
+  // A macro found by lookup is reflected as members_of gives it (5.4a).
+  auto AsMacro = [&] {
+    if (!Result.isReflection() || !Result.getReflection().isDeclaration())
+      return;
+    if (const auto *FD =
+            dyn_cast<FunctionDecl>(Result.getReflection().castAsDeclaration()))
+      if (FD->hasAttr<TIMacroAttr>())
+        Result = APValue(ReflectionValue::makeMacro(FD));
+  };
   if (Op == 1 || Op == 2) {
     // Op 1 (h): the reflection the handle h of a native call stands for
     // (4.4); op 2 (): where the native::exception that left the last native
@@ -227,6 +236,7 @@ bool meta::evaluateNativeType(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     if (!TIS->nativeLookup(Args[1].getValue(), Name, nullptr, Ctx.getLoc(),
                            Result, Error))
       Result = APValue(ReflectionValue());
+    AsMacro();
     return true;
   }
   if (Op == 4) {
@@ -239,6 +249,7 @@ bool meta::evaluateNativeType(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                            T.getReflection().castAsTokenSequence(),
                            Ctx.getLoc(), Result, Error))
       Result = APValue(ReflectionValue());
+    AsMacro();
     return true;
   }
   std::string Name;

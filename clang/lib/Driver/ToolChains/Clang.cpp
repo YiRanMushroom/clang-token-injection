@@ -4447,6 +4447,8 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
                     options::OPT_fno_token_reflections);
   Args.addOptInFlag(CmdArgs, options::OPT_fdecorators,
                     options::OPT_fno_decorators);
+  Args.addOptInFlag(CmdArgs, options::OPT_fexperimental_macro_support,
+                    options::OPT_fno_experimental_macro_support);
   Args.AddLastArg(CmdArgs, options::OPT_fexpansion_depth_EQ);
   Args.addOptInFlag(CmdArgs, options::OPT_fsplice_ctor_dtor,
                     options::OPT_fno_splice_ctor_dtor);
@@ -4499,9 +4501,10 @@ static bool isReportOnlyOption(const Option &O) {
 /// native calls and the modules the compiler builds natively are compiled by
 /// this driver again. The language options of this command line go to every
 /// native build; its preprocessor options to the modules built natively;
-/// every other option (target, code generation, libraries, toolchain) only
-/// when the native build is for this command line's target (the front end
-/// decides); -Xnative arguments last.
+/// its other compile options too, except those that choose the target, its
+/// system and its runtime (isNativeTargetChoice); those, and the options of
+/// the link and the toolchain, only when the native build is for this
+/// command line's target (the front end decides); -Xnative arguments last.
 static void RenderNativeOptions(const Driver &D, const ArgList &Args,
                                 ArgStringList &CmdArgs) {
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_macro_lib_EQ);
@@ -4510,8 +4513,8 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
   Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_EQ);
   Args.AddLastArg(CmdArgs, options::OPT_fnative_target_EQ);
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_library_dir_EQ);
-  // Any program may `native import` its own modules (4.5) once the language
-  // extensions are on.
+  // The native options reach the front end once the language extensions are
+  // on (4.5).
   if (!Args.hasArg(options::OPT_fnative_module_file_EQ,
                    options::OPT_fnative_macro_lib_EQ,
                    options::OPT_ftoken_injection, options::OPT_freflection,
@@ -4535,7 +4538,10 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
            options::OPT_fno_token_injection, options::OPT_fproc_macro,
            options::OPT_fno_proc_macro, options::OPT_ftoken_reflections,
            options::OPT_fno_token_reflections, options::OPT_fdecorators,
-           options::OPT_fno_decorators, options::OPT_fexpansion_depth_EQ,
+           options::OPT_fno_decorators,
+           options::OPT_fexperimental_macro_support,
+           options::OPT_fno_experimental_macro_support,
+           options::OPT_fexpansion_depth_EQ,
            options::OPT_fsplice_ctor_dtor, options::OPT_fno_splice_ctor_dtor,
            options::OPT_fexceptions, options::OPT_fno_exceptions,
            options::OPT_fcxx_exceptions, options::OPT_fno_cxx_exceptions,
@@ -4586,7 +4592,11 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
         Name.starts_with("-fprebuilt-module-path") ||
         Name.starts_with("-fdump-"))
       continue;
-    Render(A, "-fnative-program-arg=");
+    bool Compile = O.matches(options::OPT_CompileOnly_Group) ||
+                   O.matches(options::OPT_DebugInfo_Group);
+    Render(A, Compile && !tools::isNativeTargetChoice(*A)
+                  ? "-fnative-compile-arg="
+                  : "-fnative-program-arg=");
   }
 }
 

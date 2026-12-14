@@ -278,18 +278,17 @@ ClangdServer::ClangdServer(const GlobalCompilationDatabase &CDB,
   static std::once_flag InterruptCheckSet;
   std::call_once(InterruptCheckSet, [] {
     NativeHelper::setInterruptCheck(
-        [] { return buildStopped() || shutdownRequested(); });
+        [] { return interruptBuildIfStopped() || shutdownRequested(); });
   });
   if (Opts.AsyncThreadsCount != 0)
     IndexTasks.emplace();
   // Pass a callback into `WorkScheduler` to extract symbols from a newly
   // parsed file and rebuild the file index synchronously each time an AST
   // is parsed.
-  // Called on the watcher's thread: TUScheduler::rebuild may be.
+  // Called on the watcher's thread.
   NativeDeps = std::make_unique<NativeWatcher>(
       [this](std::vector<std::string> Files) {
-        for (const std::string &F : Files)
-          WorkScheduler->rebuild(F);
+        nativeDependenciesChanged(Files);
       });
   TokenSequences = std::make_unique<TokenSequenceInjectionStore>();
   WorkScheduler.emplace(CDB, TUScheduler::Options(Opts),
@@ -360,7 +359,29 @@ void ClangdServer::addDocument(PathRef File, llvm::StringRef Contents,
                                WantDiagnostics WantDiags, bool ForceRebuild) {
   bool NewModule = ModulesManager && ModulesManager->observeSourcePath(File);
 
-  std::string ActualVersion = DraftMgr.addDraft(File, Version, Contents);
+  bool NewFile;
+  {
+    // With nativeDependenciesChanged: a draft and its update go together.
+    std::lock_guard<std::mutex> Lock(DocumentUpdateMutex);
+    std::string ActualVersion = DraftMgr.addDraft(File, Version, Contents);
+    NewFile = WorkScheduler->update(
+        File,
+        makeParseInputs(File, Contents, std::move(ActualVersion),
+                        ForceRebuild),
+        WantDiags);
+  }
+  // If we loaded Foo.h, we want to make sure Foo.cpp is indexed.
+  if (NewFile && BackgroundIdx)
+    BackgroundIdx->boostRelated(File);
+  if (NewModule)
+    reparseOpenFilesIfNeeded(
+        [&](PathRef OpenFile) { return !pathEqual(OpenFile, File); });
+}
+
+ParseInputs ClangdServer::makeParseInputs(PathRef File,
+                                          llvm::StringRef Contents,
+                                          std::string Version,
+                                          bool ForceRebuild) {
   ParseOptions Opts;
   Opts.PreambleParseForwardingFunctions = PreambleParseForwardingFunctions;
   Opts.ImportInsertions = ImportInsertions;
@@ -369,20 +390,27 @@ void ClangdServer::addDocument(PathRef File, llvm::StringRef Contents,
   ParseInputs Inputs;
   Inputs.TFS = &getHeaderFS();
   Inputs.Contents = std::string(Contents);
-  Inputs.Version = std::move(ActualVersion);
+  Inputs.Version = std::move(Version);
   Inputs.ForceRebuild = ForceRebuild;
   Inputs.Opts = std::move(Opts);
   Inputs.Index = Index;
   Inputs.FeatureModules = FeatureModules;
   Inputs.ModulesManager = ModulesManager;
   adjustParseInputs(Inputs, File);
-  bool NewFile = WorkScheduler->update(File, Inputs, WantDiags);
-  // If we loaded Foo.h, we want to make sure Foo.cpp is indexed.
-  if (NewFile && BackgroundIdx)
-    BackgroundIdx->boostRelated(File);
-  if (NewModule)
-    reparseOpenFilesIfNeeded(
-        [&](PathRef OpenFile) { return !pathEqual(OpenFile, File); });
+  return Inputs;
+}
+
+void ClangdServer::nativeDependenciesChanged(
+    llvm::ArrayRef<std::string> Files) {
+  // The current draft: an update queued before it may not have run yet.
+  std::lock_guard<std::mutex> Lock(DocumentUpdateMutex);
+  for (const std::string &File : Files)
+    if (auto Draft = DraftMgr.getDraft(File))
+      WorkScheduler->update(File,
+                            makeParseInputs(File, *Draft->Contents,
+                                            Draft->Version,
+                                            /*ForceRebuild=*/true),
+                            WantDiagnostics::Auto);
 }
 
 void ClangdServer::reparseOpenFilesIfNeeded(

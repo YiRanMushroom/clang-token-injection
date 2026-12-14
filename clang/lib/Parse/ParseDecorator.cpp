@@ -280,8 +280,7 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
   P.MaybeParseCXX11Attributes(Attrs);
   Context = P.Actions.CurContext;
   ErrorsBefore = P.Diags.getNumErrors();
-  for (Decl *D : Context->noload_decls())
-    LastBefore = D;
+  LastBefore = Context->getLastDeclNoLoad();
   UsingDirectivesBefore = llvm::size(P.getCurScope()->using_directives());
   TIP.PendingDecorated = this;
   P.Actions.TokenInjection().decorators().hold();
@@ -408,6 +407,22 @@ static void scanDeclaration(Cursor &C, bool InStatement = false) {
     case tok::l_square:
       Group();
       break;
+    case tok::kw_requires: {
+      // A requires-expression, where an expression starts (after the
+      // 'requires' of a requires-clause, an operator or a '('): its
+      // parameters and its body are not the function's.
+      const Token *Last = C.taken(0);
+      C.take();
+      if (!Last || !Last->isOneOf(tok::kw_requires, tok::ampamp,
+                                  tok::pipepipe, tok::exclaim, tok::l_paren,
+                                  tok::equal, tok::comma))
+        break;
+      if (Tok().is(tok::l_paren))
+        Group();
+      if (Tok().is(tok::l_brace))
+        Group();
+      break;
+    }
     case tok::l_brace: {
       const Token *Last = C.taken(0), *BeforeLast = C.taken(1);
       bool Linkage = Last && BeforeLast && BeforeLast->is(tok::kw_extern) &&
@@ -634,13 +649,10 @@ TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
 /// The declarations of \p DC after \p After (all of them if it is null).
 static SmallVector<Decl *, 4> declarationsAfter(DeclContext *DC, Decl *After) {
   SmallVector<Decl *, 4> Result;
-  bool Seen = !After;
-  for (Decl *D : DC->noload_decls()) {
-    if (Seen)
-      Result.push_back(D);
-    else if (D == After)
-      Seen = true;
-  }
+  for (Decl *D = After ? After->getNextDeclInContext()
+                       : *DC->noload_decls_begin();
+       D; D = D->getNextDeclInContext())
+    Result.push_back(D);
   return Result;
 }
 

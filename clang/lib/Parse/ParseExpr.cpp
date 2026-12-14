@@ -3301,6 +3301,12 @@ ExprResult Parser::ParseStringLiteralExpression(bool AllowUserDefinedLiteral,
   do {
     StringToks.push_back(Tok);
     ConsumeAnyToken();
+    // Spec 0 (phases 5 and 6): adjacent string literals are joined whether
+    // written or inserted: "a" bstr!() is "ab". A macro call or block after
+    // a string is spliced first, as after an operand.
+    while (TokenInjection->trySpliceMacroCall(
+        TokenInjectionParser::MacroCallSite::BinaryOperator))
+      ;
   } while (tokenIsLikeStringLiteral(Tok, getLangOpts()));
 
   if (Unevaluated) {

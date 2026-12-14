@@ -2219,6 +2219,11 @@ InjectionSite TemplateInstantiator::mapInjectionSite(InjectedTokensStmt *S,
   };
   ArrayRef<InjectedTokensBinding> Bindings = S->getBindings();
   unsigned I = 0;
+  // The levels around the code where it is: the level of a generic lambda
+  // has no name in the frames (its template parameters are invented).
+  if (AsTemplateCode)
+    if (const auto *D = dyn_cast_or_null<Decl>(Site.Context))
+      Site.TemplateDepth = std::max(Site.TemplateDepth, D->getTemplateDepth());
   for (const InjectedTokensFrame &F : S->getFrames()) {
     InjectionSite::Frame NF;
     NF.IsTemplateParams = F.Flags & InjectedTokensFrame::TemplateParams;
@@ -2266,6 +2271,7 @@ InjectionSite TemplateInstantiator::mapInjectionSite(InjectedTokensStmt *S,
     Site.Frames.insert(Site.Frames.begin() + Pos, std::move(Injected));
     ++Pos;
   }
+  Site.AtInstantiation = !AsTemplateCode;
   return Site;
 }
 
@@ -2354,6 +2360,8 @@ StmtResult
 TemplateInstantiator::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
   SourceRange Range(S->getBeginLoc(), S->getEndLoc());
   if (!SemaRef.CurContext->isDependentContext()) {
+    assert(S->getForm() != InjectedTokensForm::FunctionBody &&
+           "a kept body is read before it is instantiated");
     SmallVector<Stmt *, 8> Stmts;
     TransformInjectedTokens(S, Stmts);
     return CompoundStmt::Create(SemaRef.Context, Stmts, FPOptionsOverride(),
@@ -2370,6 +2378,14 @@ TemplateInstantiator::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
   }
   return SemaRef.TokenInjection().BuildInjectedTokensStmt(
       mapInjectionSite(S), Generator, S->getTokens(), Range, S->getForm());
+}
+
+InjectionSite
+SemaTokenInjection::keptCodeSite(InjectedTokensStmt *S,
+                                 const MultiLevelTemplateArgumentList &Args,
+                                 SourceLocation Loc) {
+  TemplateInstantiator Instantiator(SemaRef, Args, Loc, DeclarationName());
+  return Instantiator.mapInjectionSite(S, /*AsTemplateCode=*/true);
 }
 
 ExprResult
@@ -3971,6 +3987,16 @@ substBaseSpecifierAttrs(Sema &S, const CXXBaseSpecifier &Pattern,
   New->setAttrs(S.Context, Attrs);
 }
 
+/// Spec 3a.1: \p New is instantiated from a base-specifier that depends on a
+/// template parameter.
+static void markDependentBase(Sema &S, CXXBaseSpecifier *New) {
+  if (!S.getLangOpts().TokenInjection)
+    return;
+  SmallVector<const Attr *, 2> Attrs(New->attrs());
+  Attrs.push_back(TIDependentBaseAttr::CreateImplicit(S.Context));
+  New->setAttrs(S.Context, Attrs);
+}
+
 void clang::substCXX26Annotation(
     Sema &S, const CXX26AnnotationAttr *Annotation,
     const MultiLevelTemplateArgumentList &TemplateArgs,
@@ -4037,6 +4063,7 @@ Sema::SubstBaseSpecifiers(CXXRecordDecl *Instantiation,
                   SourceLocation())) {
             substBaseSpecifierAttrs(*this, Base, InstantiatedBase,
                                     *ArgsForSubst);
+            markDependentBase(*this, InstantiatedBase);
             InstantiatedBases.push_back(InstantiatedBase);
           } else
             Invalid = true;
@@ -4071,6 +4098,7 @@ Sema::SubstBaseSpecifiers(CXXRecordDecl *Instantiation,
                                BaseTypeLoc,
                                EllipsisLoc)) {
       substBaseSpecifierAttrs(*this, Base, InstantiatedBase, TemplateArgs);
+      markDependentBase(*this, InstantiatedBase);
       InstantiatedBases.push_back(InstantiatedBase);
     } else
       Invalid = true;

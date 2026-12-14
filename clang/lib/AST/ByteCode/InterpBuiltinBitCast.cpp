@@ -716,15 +716,49 @@ static bool readPrimitiveFromRaw(InterpState &S, const std::byte *At,
   return true;
 }
 
+/// The width of the bit-field at \p P, or zero if it is not one.
+static unsigned bitFieldWidth(PtrView P, Bits FullBitWidth) {
+  if (const FieldDecl *FD = P.getField(); FD && FD->isBitField())
+    return std::min(FD->getBitWidthValue(),
+                    (unsigned)FullBitWidth.getQuantity());
+  return 0;
+}
+
+/// Copies \p Width bits from bit \p FromBit of \p From to bit \p ToBit of
+/// \p To (bits numbered from the least significant of each byte, bytes in
+/// order: the layout of a little-endian target).
+static void copyBits(const std::byte *From, uint64_t FromBit, std::byte *To,
+                     uint64_t ToBit, uint64_t Width) {
+  for (uint64_t I = 0; I != Width; ++I) {
+    uint64_t F = FromBit + I, T = ToBit + I;
+    std::byte Bit = (From[F / 8] >> (F % 8)) & std::byte{1};
+    To[T / 8] = (To[T / 8] & ~(std::byte{1} << (T % 8))) | (Bit << (T % 8));
+  }
+}
+
 bool clang::interp::writeObjectToRaw(InterpState &S, const Pointer &Src,
                                      std::byte *Dst) {
+  bool Little = S.getASTContext().getTargetInfo().isLittleEndian();
   return enumeratePointerFields(
       Src, S.getContext(), objectBits(S.getContext(), Src),
-      [&](PtrView P, PrimType T, Bits BitOffset, Bits, bool) -> Result {
-        if (const FieldDecl *FD = P.getField(); FD && FD->isBitField())
-          return Result::Failure;
+      [&](PtrView P, PrimType T, Bits BitOffset, Bits FullBitWidth,
+          bool) -> Result {
         if (!P.isInitialized())
           return Result::Skip;
+        if (const FieldDecl *FD = P.getField(); FD && FD->isBitField()) {
+          // Only its bits, at its bit offset (the bit-field layout of
+          // little-endian targets).
+          unsigned W = bitFieldWidth(P, FullBitWidth);
+          if (W == 0)
+            return Result::Skip;
+          if (!Little || llvm::sys::IsBigEndianHost)
+            return Result::Failure;
+          SmallVector<std::byte, 16> V(FullBitWidth.roundToBytes());
+          if (!writePrimitiveToRaw(S, P, T, V.data()))
+            return Result::Failure;
+          copyBits(V.data(), 0, Dst, BitOffset.getQuantity(), W);
+          return Result::Success;
+        }
         return writePrimitiveToRaw(S, P, T,
                                    Dst + BitOffset.getQuantity() / 8)
                    ? Result::Success
@@ -735,14 +769,30 @@ bool clang::interp::writeObjectToRaw(InterpState &S, const Pointer &Src,
 
 bool clang::interp::readObjectFromRaw(InterpState &S, const std::byte *Src,
                                       const Pointer &Dst) {
+  bool Little = S.getASTContext().getTargetInfo().isLittleEndian();
   if (!Dst.isRoot() && Dst.inUnion())
     Dst.activate();
   return enumeratePointerFields(
       Dst, S.getContext(), objectBits(S.getContext(), Dst),
       [&](PtrView P, PrimType T, Bits BitOffset, Bits FullBitWidth,
           bool) -> Result {
-        if (const FieldDecl *FD = P.getField(); FD && FD->isBitField())
-          return Result::Failure;
+        if (const FieldDecl *FD = P.getField(); FD && FD->isBitField()) {
+          if (!Little || llvm::sys::IsBigEndianHost)
+            return Result::Failure;
+          // Its bits, extended to its type as the type's signedness says.
+          unsigned W = bitFieldWidth(P, FullBitWidth);
+          SmallVector<std::byte, 16> V(FullBitWidth.roundToBytes());
+          copyBits(Src, BitOffset.getQuantity(), V.data(), 0, W);
+          if (W != 0 && W < FullBitWidth.getQuantity() &&
+              FD->getType()->isSignedIntegerOrEnumerationType() &&
+              ((V[(W - 1) / 8] >> ((W - 1) % 8)) & std::byte{1}) !=
+                  std::byte{0})
+            for (uint64_t I = W; I != uint64_t(FullBitWidth.getQuantity()); ++I)
+              V[I / 8] |= std::byte{1} << (I % 8);
+          return readPrimitiveFromRaw(S, V.data(), P, T, FullBitWidth)
+                     ? Result::Success
+                     : Result::Failure;
+        }
         return readPrimitiveFromRaw(S, Src + BitOffset.getQuantity() / 8, P,
                                     T, FullBitWidth)
                    ? Result::Success

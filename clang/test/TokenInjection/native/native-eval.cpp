@@ -53,6 +53,9 @@ namespace txt {
 @gtl::native_eval export template <class T>
 requires (sizeof(T) >= 4)
 constexpr T twice(T v) { return v + v; }
+// A leading attribute-specifier-seq stays first: consteval follows it.
+@gtl::native_eval export [[nodiscard]] [[maybe_unused]] int eight() { return 8; }
+@gtl::native_eval export template <class T> [[nodiscard]] T same(T v) { return v; }
 // Exported from both versions without export.
 @gtl::native_eval std::string quiet(std::string s) { return "(" + s + ")"; }
 // A helper of the module's own code: exported natively only.
@@ -75,6 +78,8 @@ static_assert(txt::shout("abc") == "ABC!");
 static_assert(txt::twice(21) == 42);
 static_assert(txt::twice(1.5) == 3.0);
 static_assert(txt::quiet("q") == "(q)");
+static_assert(txt::eight() == 8);
+static_assert(txt::same(7) == 7);
 static_assert(txt::join(", ", 1, 2, 3) == "1, 2, 3");
 static_assert(txt::join_impl(std::string("-"), 1) == "1"); // expected-error {{declaration of 'join_impl' must be imported from module 'upper' before it is required}} expected-note@upper.cppm:* {{declaration here is not visible}} expected-note@upper.cppm:* {{in token sequence injected here}}
 std::string at_run_time() {

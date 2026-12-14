@@ -2600,6 +2600,9 @@ public:
 
   /// Removes a declaration from this context.
   void removeDecl(Decl *D);
+  /// Removes the declaration \p D, which follows \p Prev in this context
+  /// (null: \p D is the first one), without walking the declarations.
+  void removeDecl(Decl *D, Decl *Prev);
 
   /// Checks whether a declaration is in this context.
   bool containsDecl(Decl *D) const;
@@ -2732,6 +2735,10 @@ public:
     if (ES && LookupPtr)
       DeclContextBits.NeedToReconcileExternalVisibleStorage = true;
   }
+
+  /// The last declaration stored in this context, without loading the
+  /// declarations of an external source (as noload_decls()).
+  Decl *getLastDeclNoLoad() const { return LastDecl; }
 
   /// Determine whether the given declaration is stored in the list of
   /// declarations lexically within this context.

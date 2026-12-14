@@ -18,8 +18,10 @@
 
 module;
 #include <meta>
+#include <limits>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 #include <gtl/tokens>
 

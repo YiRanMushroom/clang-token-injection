@@ -15,20 +15,24 @@
 #ifndef LLVM_CLANG_SEMA_SEMATOKENINJECTION_H
 #define LLVM_CLANG_SEMA_SEMATOKENINJECTION_H
 
+#include "clang/AST/DeclID.h"
 #include "clang/AST/TemplateBase.h"
 #include "clang/Basic/OptionalUnsigned.h"
 #include "clang/Basic/OperatorKinds.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
+#include "clang/Lex/Token.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBase.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include <memory>
 #include <optional>
+#include <tuple>
 
 namespace clang {
 
@@ -366,6 +370,9 @@ public:
   /// variable, a parameter, a data member, an enumerator or a non-type
   /// template parameter, for which a < b > !(c) is (a < b) > (!(c)), as
   /// a < b > (c) is (a < b) > (c). Diagnoses nothing.
+  /// Whether \p Name, followed by '<', may begin a template-id: it does
+  /// not name a variable (a < b is a comparison).
+  bool mayNameTemplate(Scope *S, IdentifierInfo *Name, SourceLocation NameLoc);
   bool canBeMacroTemplateName(Scope *S, IdentifierInfo *Name,
                               SourceLocation NameLoc);
 
@@ -626,7 +633,37 @@ public:
   /// and evaluates it, then parses what it queued, in the innermost
   /// instantiation scope of Sema's current context.
   Decl *InstantiateConstevalBlock(SourceLocation Loc, Expr *Call,
-                                  AccessSpecifier AS = AS_none);
+                                  AccessSpecifier AS,
+                                  const ConstevalBlockDecl *Pattern);
+  /// \name Dependent bases at an instantiation (spec 3a.1)
+  /// Unqualified names in tokens parsed at an instantiation, as code of the
+  /// specialization, are looked up as if the tokens were written in the
+  /// template: they do not find members of a base that depends on a
+  /// template parameter (TIDependentBaseAttr), as in standard C++.
+  ///@{
+  /// A parse of tokens whose site is at an instantiation begins / ends.
+  void beginParseAtInstantiation() { ++ParsesAtInstantiation; }
+  void endParseAtInstantiation() {
+    if (!--ParsesAtInstantiation)
+      SkippedBaseMember = nullptr;
+  }
+  /// Whether unqualified lookup in a class skips the base \p Base: a parse
+  /// at an instantiation is going on and \p Base depends on a template
+  /// parameter.
+  bool skipsBase(const CXXBaseSpecifier &Base) const;
+  /// Unqualified lookup skipped \p D, a member of a base skipsBase()
+  /// names; the diagnostic of a lookup of its name that finds nothing says
+  /// so (takeSkippedBaseMember()).
+  void noteSkippedBaseMember(NamedDecl *D) { SkippedBaseMember = D; }
+  /// The member noteSkippedBaseMember() recorded if it is named \p Name.
+  NamedDecl *takeSkippedBaseMember(DeclarationName Name);
+  /// Whether the base that add_base, called at \p Call, adds to \p RD
+  /// depends on a template parameter: \p RD is being instantiated, the call
+  /// is evaluated for a consteval block of the template, and the argument
+  /// that gives the base depends on a template parameter there (a call
+  /// outside the block: the block depends on one).
+  bool addedBaseIsDependent(const CXXRecordDecl *RD, SourceRange Call) const;
+  ///@}
 
   /// The consteval block \p D has been created and is about to be evaluated
   /// (Sema::BuildConstevalBlockDeclaration).
@@ -726,6 +763,32 @@ public:
   ///@{
 
   /// Parses the tokens of \p E as one expression of the template.
+  /// Spec 3a.2 (-fexperimental-macro-support): the body of a function
+  /// template or of a generic lambda's call operator that uses macros or
+  /// blocks, kept as the tokens \p Toks (from '{', ':' or 'try') with the
+  /// names of \p Site, and read at each instantiation: a compound statement
+  /// whose only statement is an InjectedTokensStmt of the form FunctionBody.
+  Stmt *BuildKeptTemplateBody(const InjectionSite &Site, ArrayRef<Token> Toks);
+  /// The kept body of \p FD (BuildKeptTemplateBody), null if its body is
+  /// not kept; also while it is being read.
+  InjectedTokensStmt *keptTemplateBody(const FunctionDecl *FD) const;
+  /// Whether the kept body of \p FD is being read.
+  bool isReadingTemplateBody(const FunctionDecl *FD) const;
+  /// Reads the kept body of \p FD for the instantiation with \p Args, in
+  /// its context (the parameters of the specialization are in the current
+  /// instantiation scope). \p FD has it, and the declarations it made, until
+  /// endTemplateBodyRead, which gives back what it had before (the kept
+  /// body, or what a read for another specialization that is going on
+  /// made). Returns the body, null if there is none (an error).
+  Stmt *readTemplateBodyAt(FunctionDecl *FD,
+                           const MultiLevelTemplateArgumentList &Args);
+  void endTemplateBodyRead(FunctionDecl *FD);
+  /// The names visible to the kept code \p S, read as template code with the
+  /// arguments \p Args known (defined with the template instantiator).
+  InjectionSite keptCodeSite(InjectedTokensStmt *S,
+                             const MultiLevelTemplateArgumentList &Args,
+                             SourceLocation Loc);
+
   ExprResult
   ParseTemplateCodeAtInstantiation(const InjectedTokensExpr *E,
                                    const InjectionSite &Site,
@@ -734,6 +797,16 @@ public:
   /// Whether template code is being parsed at an instantiation, in Sema's
   /// current context (no other parse or instantiation has intervened).
   bool isParsingTemplateCode() const;
+
+  /// Spec 16d: a static block, whose 'static' is at \p StaticLoc, is parsed
+  /// as the body of a function or a lambda declared there.
+  void noteStaticBlock(SourceLocation StaticLoc) {
+    StaticBlocks.insert(StaticLoc.getRawEncoding());
+  }
+  /// Whether \p FD is the function or lambda call operator that the block of
+  /// a static block is parsed as: a return or a coroutine keyword in it
+  /// would leave the block or act on the enclosing function (spec 16d).
+  bool isStaticBlockFunction(const FunctionDecl *FD) const;
 
   /// Whether \p RD may have members that are not known yet: it has a
   /// dependent base.
@@ -786,14 +859,40 @@ public:
     SemaTokenInjection &TI;
     uint64_t SavedMark;
     unsigned SavedLevel;
-    int64_t SavedStart;
+    uint64_t SavedStart;
   };
+  /// A lookup mark is a point in the order in which a file added
+  /// declarations of namespace scope (ASTContext::getTIDeclOrder): the file
+  /// (0: this translation unit; else the module file index of the AST file,
+  /// as in GlobalDeclID) and the order of the next declaration there.
+  static uint64_t makeLookupMark(unsigned File, uint64_t Order) {
+    return Order ? (uint64_t(File) << 48) | Order : 0;
+  }
+  /// The order of \p Mark, for the file that writes it (ASTWriterStmt): a
+  /// mark of another file is before every declaration of the writing file.
+  static uint64_t lookupMarkOrderInFile(uint64_t Mark) {
+    if (!Mark)
+      return 0;
+    return Mark >> 48 ? 1 : Mark;
+  }
+  /// Adds the order of the declarations of an AST file (record
+  /// TI_DECL_ORDERS): \p File as in makeLookupMark, \p Imports the files it
+  /// imports (also indirectly), and for each declaration its order or, for
+  /// a templated class, the end of its definition.
+  void addImportedDeclOrders(
+      unsigned File, ArrayRef<unsigned> Imports,
+      ArrayRef<std::tuple<GlobalDeclID, uint64_t, bool>> Entries);
+  /// Calls \p F for the end of the definition of each templated class of
+  /// this translation unit (for TI_DECL_ORDERS).
+  void forEachTemplatedClassEnd(
+      llvm::function_ref<void(const Decl *, uint64_t)> F) const;
   /// Whether lookup finds \p D under the active lookup mark: a declaration
   /// whose (redeclaration) context is a namespace is found if one of its
   /// declarations that ordinary lookup finds (not a friend or block-scope
-  /// declaration) was made before the mark, or if it is implicit (a
-  /// builtin) or read from an AST file (decided by the import; see the
-  /// tk notes of T3-DEPMAC).
+  /// declaration) was made before the mark, or by the code parsed under
+  /// it, or if it is implicit (a builtin). A declaration of an AST file is
+  /// before a mark of this translation unit, and before a mark of an AST
+  /// file that imports it.
   bool isVisibleAtLookupMark(const NamedDecl *D) const {
     return !ActiveLookupMark || isVisibleAtLookupMarkSlow(D);
   }
@@ -849,16 +948,10 @@ public:
     SemaTokenInjection &TI;
     uint64_t SavedMark;
     unsigned SavedLevel;
-    int64_t SavedStart;
   };
   /// The mark of the definition for the operator expression being
   /// substituted at this level of instantiation (0: none).
   uint64_t getOperatorDefinitionMark() const;
-  /// Whether \p FD (what it was instantiated from) was declared before the
-  /// mark \p Mark, or from the allocation point \p Start on (by the code
-  /// read under the mark).
-  bool isDeclaredBefore(const FunctionDecl *FD, uint64_t Mark,
-                        int64_t Start) const;
   ///@}
 
   /// The expression \p E of the template code being parsed, substituted
@@ -971,6 +1064,8 @@ private:
   std::shared_ptr<TokenRecorder> Recorder;
   /// See mayHaveOperatorMacros.
   bool OperatorMacros = false;
+  /// See noteStaticBlock.
+  llvm::DenseSet<SourceLocation::UIntTy> StaticBlocks;
   /// For each macro call being evaluated, innermost last: whether it is
   /// written with '->'.
   SmallVector<bool, 4> MacroCallArrows;
@@ -981,21 +1076,35 @@ private:
   /// (Sema::CodeSynthesisContexts) it applies at (LookupMarkScope).
   uint64_t ActiveLookupMark = 0;
   unsigned LookupMarkLevel = 0;
-  /// The allocation point at which the active lookup mark was made active
-  /// (negative: unknown): what is allocated from there on was declared by
+  /// The order of this translation unit at which the active lookup mark was
+  /// made active (0: none): what is declared from there on was declared by
   /// the code parsed under the mark, and is found.
-  int64_t LookupMarkStart = -1;
+  uint64_t LookupMarkStart = 0;
   /// DefinitionBlockScope.
   bool DefinitionBlock = false;
-  /// OperatorDefinitionScope: the mark (0: none), the level of
-  /// instantiation it applies at, and, if it is a lookup mark, the
-  /// allocation point from which declarations are found again.
+  /// OperatorDefinitionScope: the mark (0: none) and the level of
+  /// instantiation it applies at.
   uint64_t OperatorDefinitionMark = 0;
   unsigned OperatorDefinitionLevel = 0;
-  int64_t OperatorDefinitionStart = -1;
   /// The lookup mark at the end of the definition of each templated class
   /// of this translation unit (noteTemplatedClassEnd).
   llvm::DenseMap<const Decl *, uint64_t> TemplatedClassEnds;
+  /// Of the AST files (addImportedDeclOrders): the order of each
+  /// declaration of namespace scope and the end of the definition of each
+  /// templated class, by GlobalDeclID, and the files each file imports.
+  llvm::DenseMap<uint64_t, uint64_t> ImportedDeclOrders;
+  llvm::DenseMap<uint64_t, uint64_t> ImportedClassEnds;
+  llvm::DenseMap<unsigned, SmallVector<unsigned, 4>> FileImports;
+  /// The file (as in makeLookupMark) and order of \p D (0: unknown).
+  std::pair<unsigned, uint64_t> declOrder(const Decl *D) const;
+  /// Whether \p D, at the order \p At, comes before \p Mark.
+  bool isBeforeMark(std::pair<unsigned, uint64_t> At, uint64_t Mark) const;
+  /// The mark just after the declaration of \p D: of the declaration of
+  /// namespace scope that contains it.
+  uint64_t markAfter(const Decl *D) const;
+  /// The mark of the end of the definition of \p Pattern: of the outermost
+  /// templated class that encloses it, else markAfter.
+  uint64_t definitionMark(const Decl *Pattern) const;
   bool isVisibleAtLookupMarkSlow(const NamedDecl *D) const;
 
   /// Calls the macro implementation found in \p R (named with \p CallSS) in
@@ -1015,6 +1124,12 @@ private:
   std::unique_ptr<TokenInjectionDump> ClassFinalDump;
   /// The innermost instantiation scope (T3-INST).
   InstantiationScope *InnermostInstantiation = nullptr;
+  /// Spec 3a.1: the parses at an instantiation going on, the member the
+  /// last lookup in one skipped, and the blocks of templates being
+  /// instantiated (innermost last).
+  unsigned ParsesAtInstantiation = 0;
+  NamedDecl *SkippedBaseMember = nullptr;
+  SmallVector<const ConstevalBlockDecl *, 2> PatternBlocks;
   /// Template code parsed at an instantiation (T3-DEPMAC).
   struct TemplateCodeParse {
     const MultiLevelTemplateArgumentList *Args;
@@ -1032,6 +1147,15 @@ private:
     TemplateCodeParse *Prev;
   };
   TemplateCodeParse *InnermostTemplateCode = nullptr;
+  /// The reads of kept bodies going on (innermost last): the function, its
+  /// kept body, and what it had before.
+  struct TemplateBodyRead {
+    const FunctionDecl *FD;
+    InjectedTokensStmt *Kept;
+    Stmt *Body;
+    SmallVector<Decl *, 8> Decls;
+  };
+  SmallVector<TemplateBodyRead, 2> TemplateBodyReads;
   /// Runs \p Subst with Sema's state at the instantiation (unevaluated
   /// unless \p Evaluated, errors trapped); false if it failed or reported an
   /// error.

@@ -20,6 +20,7 @@
 #include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/StmtVisitor.h"
 #include "clang/AST/TypeBase.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Serialization/ASTReader.h"
 #include "clang/Serialization/ASTRecordWriter.h"
 #include "llvm/Bitstream/BitstreamWriter.h"
@@ -639,7 +640,7 @@ void ASTStmtWriter::VisitInjectedTokensStmt(InjectedTokensStmt *S) {
   Record.AddDeclRef(cast_or_null<Decl>(S->getContext()));
   Record.AddStmt(S->getGenerator());
   writeTokens(Record, S->getTokens());
-  Record.push_back(S->getLookupMark() != 0);
+  Record.push_back(SemaTokenInjection::lookupMarkOrderInFile(S->getLookupMark()));
   for (const InjectedTokensFrame &F : S->getFrames()) {
     Record.push_back(F.NumBindings);
     Record.push_back(F.Flags);

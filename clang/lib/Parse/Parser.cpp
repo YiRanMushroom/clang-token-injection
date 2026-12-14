@@ -1342,6 +1342,33 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
         Diag(AL.getLoc(), diag::warn_attribute_on_function_definition) << AL;
   }
 
+  // Spec 3a.2 (-fexperimental-macro-support): the body of a function
+  // template that uses macros or blocks is read at each instantiation, as
+  // template code with the arguments known (macros needing a template
+  // parameter run then, once per specialization); it is kept as tokens.
+  // The body is stored (macros declared without '!' not expanded) and
+  // looked at; one that is not kept is put back and parsed now.
+  CachedTokens KeptBody;
+  if (getLangOpts().ExperimentalMacroSupport && Tok.isNot(tok::equal) &&
+      TemplateInfo.Kind == ParsedTemplateKind::Template &&
+      LateParsedAttrs->empty() && TokenInjection->storeTemplateBody(KeptBody)) {
+    MultiTemplateParamsArg TemplateParameterLists(*TemplateInfo.TemplateParams);
+    ParseScope BodyScope(this, Scope::FnScope | Scope::DeclScope |
+                                   Scope::CompoundStmtScope);
+    Scope *ParentScope = getCurScope()->getParent();
+    D.setFunctionDefinitionKind(FunctionDefinitionKind::Definition);
+    Decl *DP = Actions.HandleDeclarator(ParentScope, D,
+                                        TemplateParameterLists);
+    D.complete(DP);
+    D.getMutableDeclSpec().abort();
+    if (DP) {
+      FunctionDecl *FnD = DP->getAsFunction();
+      Actions.CheckForFunctionRedefinition(FnD);
+      TokenInjection->keepTemplateBody(FnD, KeptBody, ParentScope);
+    }
+    return DP;
+  }
+
   // In delayed template parsing mode, for function template we consume the
   // tokens and store them for late parsing at the end of the translation unit.
   if (getLangOpts().DelayedTemplateParsing && Tok.isNot(tok::equal) &&

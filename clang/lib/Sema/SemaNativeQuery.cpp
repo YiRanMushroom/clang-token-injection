@@ -335,6 +335,20 @@ static CXXRecordDecl *metaClass(Sema &S, NamespaceDecl *Meta, StringRef Name,
   return RD ? RD->getDefinition() : nullptr;
 }
 
+CXXRecordDecl *SemaNative::tokenSequenceClass() {
+  if (!TokenSequenceClass)
+    if (NamespaceDecl *Meta = S.TokenInjection().literalMetaNamespace())
+      TokenSequenceClass =
+          metaClass(S, Meta, "token_sequence", SourceLocation());
+  return TokenSequenceClass;
+}
+
+bool SemaNative::isTokenSequence(QualType T) {
+  const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
+  CXXRecordDecl *TS = RD ? tokenSequenceClass() : nullptr;
+  return TS && declaresSameEntity(RD, TS);
+}
+
 //===----------------------------------------------------------------------===//
 // Answering directly (4.4: "the compiler answers a query directly, with the
 // same compiler code that implements the std::meta function")
@@ -1349,6 +1363,17 @@ const llvm::StringMap<Binding> &customBindings() {
       Q.encInfo(R);
       return true;
     };
+    // literal_of(token) (17): token_seq 13.
+    M["literal_of"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
+      if (A.size() != 1 || A[0].K != 'k')
+        return Bad(Q);
+      meta::DirectArg LA[] = {Q.integer(Q.C.IntTy, 13), Q.info(A[0].R)};
+      APValue R;
+      if (!Q.callInfo(TS, LA, R))
+        return false;
+      Q.encInfo(R);
+      return true;
+    };
     for (auto [Name, Sev] : {std::pair<StringRef, int>{"error_at", 0},
                              {"warning_at", 1},
                              {"note_at", 2}}) {
@@ -1576,43 +1601,8 @@ const llvm::StringMap<Binding> &customBindings() {
     M["__native_symbol_of_operator"] = OpSymbol(false);
     M["__native_u8symbol_of_operator"] = OpSymbol(true);
     M["symbol_of"] = M["__native_symbol_of_punctuator"];
-    // __token_spelling(token) (native_query.h): token_text 5.
-    M["__token_spelling"] = selected(TT, {5}, RK::text);
-    // __token_string_literal(token) (gtl::literal_value<std::string> in
-    // native code): the unescaped text of an ordinary or UTF-8 string
-    // literal (token_query 7: its length; token_text 6: its text).
-    M["__token_string_literal"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
-      if (A.size() != 1 || A[0].K != 'k')
-        return Bad(Q);
-      int64_t N = 0;
-      meta::DirectArg NA[] = {Q.integer(Q.C.IntTy, 7), Q.info(A[0].R)};
-      if (!Q.callInt(TQ, NA, N))
-        return false;
-      if (N < 0) {
-        Q.Error = "literal_value: the token is not an ordinary or UTF-8 "
-                  "string literal";
-        return false;
-      }
-      std::optional<std::string> Text;
-      meta::DirectArg XA[] = {Q.integer(Q.C.IntTy, 6), Q.info(A[0].R)};
-      if (!Q.callText(TT, XA, Text) || !Text)
-        return false;
-      Q.encText(StringRef(*Text).substr(0, N));
-      return true;
-    };
-    // __token_bracket_step(token) (native_query.h): +1 for ( [ {, -1 for
-    // ) ] }, else 0 (punctuator numbers of MetaTokens.cpp PunctuatorKinds).
-    M["__token_bracket_step"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
-      if (A.size() != 1 || A[0].K != 'k')
-        return Bad(Q);
-      int64_t P = 0;
-      meta::DirectArg PA[] = {Q.integer(Q.C.IntTy, 3), Q.info(A[0].R)};
-      if (!Q.callInt(TQ, PA, P))
-        return false;
-      int64_t Step = P >= 0 && P <= 5 ? (P % 2 ? -1 : 1) : 0;
-      Q.encI(Step);
-      return true;
-    };
+    // spelling_of(token) (17): token_text 5.
+    M["spelling_of"] = selected(TT, {5}, RK::text);
     // identifier_of(token) (tokens.h): the spelling of an identifier token.
     {
       auto OfInfo = same(Builtin::BI__builtin_meta_identifier_of);
@@ -1635,31 +1625,6 @@ const llvm::StringMap<Binding> &customBindings() {
         return true;
       };
     }
-    // __token_punct_chars(token) (native_query.h): a punctuator's primary
-    // spelling; empty for other tokens and for one spelled with letters.
-    M["__token_punct_chars"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
-      if (A.size() != 1 || A[0].K != 'k')
-        return Bad(Q);
-      int64_t P = 0;
-      meta::DirectArg PA[] = {Q.integer(Q.C.IntTy, 3), Q.info(A[0].R)};
-      if (!Q.callInt(TQ, PA, P))
-        return false;
-      std::optional<std::string> Out(std::in_place);
-      if (P >= 0) {
-        meta::DirectArg SA[] = {Q.integer(Q.C.IntTy, 5), Q.info(A[0].R)};
-        std::optional<std::string> W;
-        if (!Q.callText(TT, SA, W))
-          return false;
-        if (!W->empty() && !isAsciiIdentifierStart((*W)[0])) {
-          meta::DirectArg YA[] = {Q.integer(Q.C.IntTy, 3),
-                                  Q.integer(Q.C.IntTy, P)};
-          if (!Q.callText(TT, YA, Out))
-            return false;
-        }
-      }
-      Q.encText(*Out);
-      return true;
-    };
     M["u8symbol_of"] = OpSymbol(true);
     M["offset_of"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
       if (A.size() != 1 || A[0].K != 'h')
@@ -1885,15 +1850,6 @@ bool decodeScalar(ASTContext &C, QualType T, const Wire &W, APValue &V) {
   return true;
 }
 
-/// Whether \p T is the class std::meta::NAME.
-bool isStdMetaClass(QualType T, StringRef Name) {
-  const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
-  if (!RD || !RD->getIdentifier() || RD->getName() != Name)
-    return false;
-  const auto *NS = dyn_cast<NamespaceDecl>(RD->getDeclContext());
-  return NS && NS->getIdentifier() && NS->getName() == "meta" &&
-         NS->getParent()->isStdNamespace();
-}
 
 /// Element \p I of the array value \p V, or null past its end.
 const APValue *arrayElement(const APValue &V, uint64_t I) {
@@ -1940,7 +1896,7 @@ public:
       put8(Out, Q.handle(V));
       return true;
     }
-    if (isStdMetaClass(T, "token_sequence")) {
+    if (Q.N.isTokenSequence(T)) {
       const APValue *R = &V;
       if (R->isStruct() && R->getStructNumFields())
         R = &R->getStructField(0);
@@ -2112,57 +2068,6 @@ private:
   }
 };
 
-/// gtl::literal_value's conversion of the literal's value \p UV (of type
-/// \p U) to \p T (native_query.h __literal_as): false with \p Err if it does
-/// not fit.
-bool convertLiteral(ASTContext &C, QualType T, const APValue &UV, APValue &TV,
-                    std::string &Err) {
-  T = T.getCanonicalType().getUnqualifiedType();
-  if (T->isRealFloatingType()) {
-    const llvm::fltSemantics &TS = C.getFloatTypeSemantics(T);
-    bool Lost = false;
-    if (UV.isFloat()) {
-      llvm::APFloat F = UV.getFloat();
-      if (F.isFinite()) {
-        // A value out of the range of T does not fit; rounding does.
-        llvm::APFloat Max = llvm::APFloat::getLargest(TS);
-        Max.convert(F.getSemantics(), llvm::APFloat::rmNearestTiesToEven,
-                    &Lost);
-        llvm::APFloat A = F;
-        A.clearSign();
-        if (A.compare(Max) == llvm::APFloat::cmpGreaterThan) {
-          Err = "literal_value: the value does not fit the type";
-          return false;
-        }
-      }
-      F.convert(TS, llvm::APFloat::rmNearestTiesToEven, &Lost);
-      TV = APValue(F);
-      return true;
-    }
-    llvm::APFloat F(TS);
-    F.convertFromAPInt(UV.getInt(), UV.getInt().isSigned(),
-                       llvm::APFloat::rmNearestTiesToEven);
-    TV = APValue(F);
-    return true;
-  }
-  if (UV.isFloat()) {
-    Err = "literal_value: a floating value does not fit an integral type";
-    return false;
-  }
-  const llvm::APSInt &V = UV.getInt();
-  unsigned W = C.getIntWidth(T);
-  bool Unsigned = !T->isSignedIntegerType();
-  llvm::APSInt R = V.extOrTrunc(W);
-  R.setIsUnsigned(Unsigned);
-  if (!llvm::APSInt::isSameValue(R, V) ||
-      (T->isBooleanType() && V != 0 && V != 1)) {
-    Err = "literal_value: the value does not fit the type";
-    return false;
-  }
-  TV = APValue(R);
-  return true;
-}
-
 } // namespace
 
 /// extract<T>(r), reflect_constant(v), reflect_constant_array(r) and
@@ -2204,18 +2109,14 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
       if (RD->getName() == "info")
         T = C.MetaInfoTy;
       else if (RD->getName() == "token_sequence")
-        if (CXXRecordDecl *TS =
-                metaClass(S, S.TokenInjection().literalMetaNamespace(),
-                          "token_sequence", Frames.back().Loc))
+        if (CXXRecordDecl *TS = tokenSequenceClass())
           T = C.getCanonicalTagType(TS);
     }
   }
   DirectQuery DQ(S, *this, Frames.back().Loc, Frames.back().Source);
   LibraryValues LV(DQ);
   std::string Shown =
-      Name == "__token_literal_value"
-          ? ("gtl::literal_value<" + TA.L[1].S + ">")
-          : ("std::meta::native::" + Name + "<" + TA.L[1].S + ">").str();
+      ("std::meta::native::" + Name + "<" + TA.L[1].S + ">").str();
   auto Answer = [&](StringRef Enc) {
     Out = "l";
     put8(Out, 2);
@@ -2317,37 +2218,6 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
     return Answer(DQ.Out.S);
   }
 
-  if (Name == "__token_literal_value") {
-    APValue Tok;
-    if (VA.L[0].S != "k" || !reflectionFor(VA.L[1].asU(), Tok))
-      return Stale();
-    QualType CT = T.getCanonicalType().getUnqualifiedType();
-    if (!CT->isArithmeticType())
-      return Fail("the type is not integral, floating, bool or a "
-                  "character type");
-    // The literal's value as a reflection (token_seq 13), its type, then
-    // the value converted to T.
-    APValue Val, Ty, UV, TV;
-    meta::DirectArg VA2[] = {DQ.integer(C.IntTy, 13), DQ.info(Tok)};
-    if (!DQ.callInfo(Builtin::BI__builtin_ti_token_seq, VA2, Val))
-      return Fail(DQ.Error);
-    meta::DirectArg TA2[] = {DQ.info(Val)};
-    if (!DQ.callInfo(Builtin::BI__builtin_meta_type_of, TA2, Ty))
-      return Fail(DQ.Error);
-    ReflectionValue RT = Ty.getReflection();
-    if (!RT.isType() || !RT.castAsType()->isArithmeticType())
-      return Fail("literal_value: the literal's type is not an arithmetic "
-                  "type");
-    QualType U = RT.castAsType();
-    if (!Extract(U, Val, UV))
-      return Fail(DQ.Error);
-    std::string Err, Enc;
-    if (!convertLiteral(C, CT, UV, TV, Err))
-      return Fail(Err);
-    if (!encodeScalar(C, CT, TV, Enc))
-      return false;
-    return Answer(Enc);
-  }
   return false;
 }
 
@@ -2364,10 +2234,10 @@ int SemaNative::answerQuery(StringRef In, std::string &Out) {
     return 0;
   }
   StringRef Name = Q.L[0].S;
-  // extract<T>, reflect_constant(v), reflect_constant_array, literal_value:
-  // values of structural types, read and built by the compiler (4.4).
+  // extract<T>, reflect_constant(v), reflect_constant_array: values of
+  // structural types, read and built by the compiler (4.4).
   if (Name == "extract" || Name == "reflect_constant" ||
-      Name == "reflect_constant_array" || Name == "__token_literal_value") {
+      Name == "reflect_constant_array") {
     if (!answerLibraryValue(In, Out))
       Out = failure("std::meta::native: malformed query");
     return 0;
@@ -2696,9 +2566,10 @@ void SemaNative::dependsOn(StringRef Path) {
   PPCallbacks *CB = PP.getPPCallbacks();
   if (!CB)
     return;
-  FileManager &FM = S.getSourceManager().getFileManager();
-  if (OptionalFileEntryRef F = FM.getOptionalFileRef(Path))
-    CB->HasEmbed(SourceLocation(), Path, /*IsAngled=*/false, *F);
+  // A file that is not there is not listed: a dependency file naming it
+  // would make the compile out of date on every build.
+  if (S.getSourceManager().getFileManager().getOptionalFileRef(Path))
+    CB->ExternalFileDependency(Path);
   else
     CB->FileNotFound(Path);
 }

@@ -92,12 +92,8 @@ consteval std::meta::token_sequence __import_macro(std::meta::info __defs,
                                                    std::string_view __pp_name,
                                                    std::string_view __new_name,
                                                    bool __exported,
-                                                   std::string_view __qualify) {
-  long __kind = __builtin_ti_preprocessor_query(1, __defs, __pp_name.data(),
-                                                __pp_name.size());
-  if (__kind < 0)
-    std::meta::__token_error(
-        "gtl::import_macro: the macro definitions have no such macro");
+                                                   std::string_view __qualify,
+                                                   bool __function_like) {
   return std::meta::tokenize(
              "consteval ::std::meta::token_sequence __gtl_import_", __new_name,
              "(::std::meta::token_sequence, ::std::meta::token_sequence __a) "
@@ -105,7 +101,7 @@ consteval std::meta::token_sequence __import_macro(std::meta::info __defs,
          ^^{ \(::std::meta::reflect_constant(__defs)) } +
          std::meta::tokenize(
              ", ::std::meta::current_preprocessor_context(), \"", __pp_name,
-             "\", ", __kind == 1 ? "true" : "false", ", __a") +
+             "\", ", __function_like ? "true" : "false", ", __a") +
          __qualify_arg(__qualify) +
          std::meta::tokenize("); } ", __exported ? "export " : "", "consteval ",
                              __new_name, "!(...) = __gtl_import_", __new_name,
@@ -119,7 +115,12 @@ consteval std::meta::token_sequence import_macro(std::meta::info __defs,
                                                  std::string_view __pp_name,
                                                  std::string_view __new_name,
                                                  bool __exported = false) {
-  return __import_macro(__defs, __pp_name, __new_name, __exported, {});
+  for (auto [__head, __repl] : std::meta::preprocessor_definitions(__defs))
+    if (__head.substr(0, __head.find('(')) == __pp_name)
+      return __import_macro(__defs, __pp_name, __new_name, __exported, {},
+                            __head.find('(') != std::string_view::npos);
+  std::meta::library_error(
+      "gtl::import_macro: the macro definitions have no such macro");
 }
 
 } // namespace gtl

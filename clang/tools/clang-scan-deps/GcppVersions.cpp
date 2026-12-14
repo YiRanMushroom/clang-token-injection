@@ -25,12 +25,19 @@
 //===----------------------------------------------------------------------===//
 
 #include "GcppVersions.h"
-#include "clang/Basic/GcppPlan.h"
 #include "clang/Basic/DiagnosticOptions.h"
+#include "clang/Basic/GcppPlan.h"
+#include "clang/Basic/Version.h"
+#include "clang/Driver/Compilation.h"
+#include "clang/Driver/Driver.h"
+#include "clang/Driver/ToolChain.h"
+#include "clang/Driver/Types.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
+#include "clang/Options/Options.h"
 #include "clang/Tooling/JSONCompilationDatabase.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
+#include "llvm/Option/ArgList.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/MD5.h"
@@ -38,13 +45,14 @@
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Process.h"
 #include "llvm/Support/Program.h"
+#include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/Triple.h"
-#include "llvm/Support/raw_ostream.h"
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <functional>
-#include <algorithm>
+#include <optional>
 #include <set>
 #include <tuple>
 
@@ -58,7 +66,6 @@ enum Version { TargetVersion = 0, NativeVersion = 1 };
 
 struct Import {
   std::string Name;
-  bool Native = false;
 };
 
 /// What one version of a unit is: whether the unit is in it, and what it
@@ -75,13 +82,15 @@ struct Unit {
   std::string Base;   // the primary module
   Kind K = None;
   VersionScan V[2];
+  /// The target version for the native machine (the third compile), when it
+  /// is needed.
+  std::optional<VersionScan> TargetForNative;
 
   bool has(Version Ver) const {
     return K == None ? Ver == TargetVersion : V[Ver].InBuild;
   }
 };
 
-bool startsWithOption(StringRef A, StringRef Opt) { return A.starts_with(Opt); }
 
 /// Whether \p A is a build system's module map of a compile (CMake's
 /// `@<object>.modmap`): written per compile, after the plan.
@@ -89,28 +98,63 @@ bool isModuleMap(StringRef A) {
   return A.starts_with("@") && A.ends_with(".modmap");
 }
 
+/// One argument of a compile command after the compiler, as the driver's
+/// option table reads it (Clang's options): the option, and the words it was
+/// written as.
+struct DriverArg {
+  const llvm::opt::Arg *A;
+  std::vector<std::string> Words;
+  bool is(options::ID ID) const { return A->getOption().matches(ID); }
+  /// For an input, its file name.
+  bool isInput() const {
+    return A->getOption().getKind() == llvm::opt::Option::InputClass;
+  }
+  StringRef value() const { return A->getNumValues() ? A->getValue() : ""; }
+};
+
+/// The arguments of \p CommandLine after the compiler. \p Args keeps what
+/// they point into.
+std::vector<DriverArg> driverArgs(const std::vector<std::string> &CommandLine,
+                                  llvm::opt::InputArgList &Args) {
+  std::vector<const char *> Argv;
+  for (size_t I = 1; I < CommandLine.size(); ++I)
+    Argv.push_back(CommandLine[I].c_str());
+  unsigned MissingIndex, MissingCount;
+  Args = getDriverOptTable().ParseArgs(
+      Argv, MissingIndex, MissingCount,
+      llvm::opt::Visibility(options::ClangOption));
+  std::vector<const llvm::opt::Arg *> L(Args.begin(), Args.end());
+  std::vector<DriverArg> Out;
+  for (size_t K = 0; K != L.size(); ++K) {
+    unsigned End = K + 1 < L.size() ? L[K + 1]->getIndex() : Argv.size();
+    DriverArg D{L[K], {}};
+    for (unsigned W = L[K]->getIndex(); W < End; ++W)
+      D.Words.push_back(Argv[W]);
+    Out.push_back(std::move(D));
+  }
+  return Out;
+}
+
+/// Whether \p D is an output of the build's dependency scanning or
+/// dependency files (-M..., CMake's module map), which the plan's commands
+/// give themselves.
+bool isDependencyArg(const DriverArg &D) {
+  return D.is(options::OPT_M_Group) || (D.isInput() && isModuleMap(D.value()));
+}
+
 /// The command line of a scan of one version: no dependency file and no
 /// module map of the build; the native version with -fgcpp-native-build.
 std::vector<std::string> scanCommandLine(const std::vector<std::string> &In,
                                          Version Ver, StringRef DepsTarget) {
-  std::vector<std::string> Out;
-  for (size_t I = 0; I < In.size(); ++I) {
-    StringRef A = In[I];
-    if (A == "-MD" || A == "-MMD" || isModuleMap(A))
-      continue;
-    if (A == "-MF" || A == "-MT" || A == "-MQ") {
-      ++I;
-      continue;
-    }
-    if (startsWithOption(A, "-MF") || startsWithOption(A, "-MT") ||
-        startsWithOption(A, "-MQ"))
-      continue;
-    Out.push_back(In[I]);
-    if (I == 0 && Ver == NativeVersion) {
-      Out.push_back("-Xclang");
-      Out.push_back("-fgcpp-native-build");
-    }
+  std::vector<std::string> Out{In.front()};
+  if (Ver == NativeVersion) {
+    Out.push_back("-Xclang");
+    Out.push_back("-fgcpp-native-build");
   }
+  llvm::opt::InputArgList Args;
+  for (const DriverArg &D : driverArgs(In, Args))
+    if (!isDependencyArg(D))
+      llvm::append_range(Out, D.Words);
   // The files the scan read, for the cache.
   Out.push_back("-MD");
   Out.push_back("-MF");
@@ -172,15 +216,56 @@ public:
           llvm::raw_ostream &Errs)
       : Tool(Tool), CacheDir(CacheDir), Errs(Errs) {}
 
-  /// Scans both versions of the unit of \p Cmd.
+  /// Scans the target version of the unit of \p Cmd for the native machine
+  /// (the third compile, 4.6) into U.TargetForNative.
+  bool scanTargetForNative(const CompileCommand &Cmd, StringRef CWD, Unit &U,
+                           ArrayRef<std::string> NativeFirst,
+                           ArrayRef<std::string> NativeLast) {
+    CompileCommand N = Cmd;
+    N.CommandLine.insert(N.CommandLine.begin() + 1, NativeFirst.begin(),
+                         NativeFirst.end());
+    llvm::append_range(N.CommandLine, NativeLast);
+    Unit T;
+    if (!scanVersion(N, CWD, TargetVersion, T))
+      return false;
+    U.TargetForNative = std::move(T.V[TargetVersion]);
+    return true;
+  }
+
   /// The files the scans read (from the cache too).
   const std::set<std::string> &deps() const { return Deps; }
 
-  bool scan(const CompileCommand &Cmd, StringRef CWD, Unit &U) {
+  /// Removes the cached scans this plan did not use (of units no longer in
+  /// the build, of older command lines or compilers).
+  void prune() {
+    if (CacheDir.empty())
+      return;
+    std::error_code EC;
+    std::vector<std::string> Stale;
+    for (llvm::sys::fs::directory_iterator It(CacheDir, EC), End;
+         !EC && It != End; It.increment(EC))
+      if (StringRef(It->path()).ends_with(".json") &&
+          !Used.contains(llvm::sys::path::filename(It->path())))
+        Stale.push_back(It->path());
+    for (const std::string &F : Stale)
+      llvm::sys::fs::remove(F);
+  }
+
+  /// Scans both versions of the unit of \p Cmd. The native version is
+  /// compiled for the native machine (4.6): its scan has \p NativeFirst
+  /// after the compiler and \p NativeLast at the end (-fnative-machine, the
+  /// native target, the target's native compile options).
+  bool scan(const CompileCommand &Cmd, StringRef CWD, Unit &U,
+            ArrayRef<std::string> NativeFirst = {},
+            ArrayRef<std::string> NativeLast = {}) {
     U.Source = Cmd.Filename;
-    for (Version Ver : {TargetVersion, NativeVersion})
-      if (!scanVersion(Cmd, CWD, Ver, U))
-        return false;
+    CompileCommand N = Cmd;
+    N.CommandLine.insert(N.CommandLine.begin() + 1, NativeFirst.begin(),
+                         NativeFirst.end());
+    llvm::append_range(N.CommandLine, NativeLast);
+    if (!scanVersion(Cmd, CWD, TargetVersion, U) ||
+        !scanVersion(N, CWD, NativeVersion, U))
+      return false;
     for (Version Ver : {TargetVersion, NativeVersion})
       if (U.V[Ver].InBuild && U.K == Unit::None) {
         // Only units with a module declaration are in a version.
@@ -194,7 +279,10 @@ private:
                    Unit &U) {
     std::string Key;
     {
+      // The scanner's own version: another compiler may scan differently.
       llvm::MD5 H;
+      H.update(getClangFullRepositoryVersion());
+      H.update(StringRef("\0", 1));
       H.update(CWD);
       for (const std::string &A : Cmd.CommandLine) {
         H.update(A);
@@ -207,6 +295,7 @@ private:
     }
     SmallString<256> CacheFile(CacheDir);
     llvm::sys::path::append(CacheFile, Key + ".json");
+    Used.insert(Key + ".json");
     if (!CacheDir.empty() && readCache(CacheFile, Ver, U))
       return true;
 
@@ -245,7 +334,7 @@ private:
         S.InBuild = !M.OutsideBuild;
         continue;
       }
-      S.Imports.push_back({M.ModuleName, M.NativeImport});
+      S.Imports.push_back({M.ModuleName});
     }
     U.Base = StringRef(U.Module).split(':').first.str();
     std::vector<std::string> Read = parseMakeDeps(MakeOut);
@@ -286,11 +375,10 @@ private:
     }
     if (const llvm::json::Array *Is = O->getArray("imports"))
       for (const llvm::json::Value &I : *Is) {
-        const llvm::json::Array *P = I.getAsArray();
-        if (!P || P->size() != 2)
+        std::optional<StringRef> N = I.getAsString();
+        if (!N)
           return false;
-        S.Imports.push_back({(*P)[0].getAsString().value_or("").str(),
-                             (*P)[1].getAsBoolean().value_or(false)});
+        S.Imports.push_back({N->str()});
       }
     return true;
   }
@@ -302,7 +390,7 @@ private:
       DepsA.push_back(llvm::json::Array{D, modTime(D)});
     const VersionScan &S = U.V[Ver];
     for (const Import &I : S.Imports)
-      ImportsA.push_back(llvm::json::Array{I.Name, I.Native});
+      ImportsA.push_back(I.Name);
     llvm::json::Object O{{"deps", std::move(DepsA)},
                          {"inbuild", S.InBuild},
                          {"module", S.InBuild ? U.Module : std::string()},
@@ -319,6 +407,7 @@ private:
   DependencyScanningTool &Tool;
   std::string CacheDir;
   llvm::raw_ostream &Errs;
+  llvm::StringSet<> Used;
   std::set<std::string> Deps;
 };
 
@@ -390,57 +479,23 @@ const Variant Variants[3] = {{false, false, ""},
                              {true, true, "n"},
                              {false, true, "fn"}};
 
-/// Whether \p A is an option that loads native code (4.6: what a target's
-/// `load` list holds), which the plan step writes itself.
-bool isLoadOption(StringRef A) {
-  return A.starts_with("-fnative-macro-lib=") ||
-         A.starts_with("-fnative-module-dir=") ||
-         A.starts_with("-fnative-module-file=") ||
-         A.starts_with("-fnative-library-dir=");
-}
-
-/// Native code for an MSVC target uses the DLL C runtime, whatever the
-/// program's: it is built with the options of the machine that compiles
-/// (4.5), and the native library and the entries the compiler generates are
-/// DLLs that pass C++ objects to each other (one heap). The program's choice
-/// becomes the DLL runtime of the same kind (release or debug): clang-cl's
-/// /MT[d] (-MT[d]), the driver's -fms-runtime-lib=static[_dbg] and CMake's
-/// -Xclang --dependent-lib=libcmt[d]; without a choice (the driver's default
-/// is static), -fms-runtime-lib=dll.
-void useDLLRuntime(std::vector<std::string> &C) {
-  bool CL = llvm::sys::path::stem(C.front()).contains_insensitive("clang-cl") ||
-            llvm::is_contained(C, "--driver-mode=cl");
-  bool Chosen = false, Static = false, HasDLL = false;
-  for (size_t I = 1; I < C.size(); ++I) {
-    StringRef A = C[I];
-    if (CL && A.size() >= 3 && (A[0] == '/' || A[0] == '-') &&
-        (A.substr(1) == "MT" || A.substr(1) == "MTd" || A.substr(1) == "MD" ||
-         A.substr(1) == "MDd")) {
-      Chosen = true;
-      if (A[2] == 'T')
-        C[I] = (A.take_front(2) + "D" + A.substr(3)).str();
-      continue;
-    }
-    if (A.consume_front("-fms-runtime-lib=")) {
-      Chosen = true;
-      if (A.consume_front("static"))
-        C[I] = ("-fms-runtime-lib=dll" + A).str();
-      continue;
-    }
-    if (A.consume_front("--dependent-lib=") && A.consume_front("libcmt")) {
-      Chosen = Static = true;
-      C[I] = ("--dependent-lib=msvcrt" + A).str();
-      continue;
-    }
-    if (StringRef(C[I]).starts_with("--dependent-lib=msvcrt"))
-      Chosen = true;
-    if (C[I] == "-D_DLL")
-      HasDLL = true;
-  }
-  if (Static && !HasDLL)
-    C.push_back("-D_DLL");
-  if (!Chosen && !CL)
-    C.push_back("-fms-runtime-lib=dll");
+/// Whether \p D loads native code (4.6: what a target's `load` list holds,
+/// directly or in a load file under \p LoadDir, or names that file), which
+/// the plan step writes itself.
+bool isLoadArg(const DriverArg &D, StringRef LoadDir, StringRef Directory) {
+  auto InLoadDir = [&](StringRef F) {
+    return StringRef(gcpp::planFile(F, Directory)).starts_with(LoadDir);
+  };
+  if (D.isInput())
+    return D.value().starts_with("@") && InLoadDir(D.value().drop_front());
+  // The load file as a dependency of the compile (the CMake package): the
+  // plan step writes it, so its scans and compiles do not depend on it.
+  if (D.is(options::OPT_Xclang) && D.value().starts_with("-fdepfile-entry="))
+    return InLoadDir(D.value().substr(strlen("-fdepfile-entry=")));
+  return D.is(options::OPT_fnative_macro_lib_EQ) ||
+         D.is(options::OPT_fnative_module_dir_EQ) ||
+         D.is(options::OPT_fnative_module_file_EQ) ||
+         D.is(options::OPT_fnative_library_dir_EQ);
 }
 
 /// The entry's arguments that a compile the plan writes keeps: not its
@@ -451,31 +506,21 @@ std::vector<std::string> keptArgs(const CompileCommand &C, StringRef LoadDir,
                                   bool DropInput, std::string &Object) {
   std::vector<std::string> Out;
   std::string Input = gcpp::planFile(C.Filename, C.Directory);
-  for (size_t I = 1; I < C.CommandLine.size(); ++I) {
-    StringRef A = C.CommandLine[I];
-    if (A == "-o" && I + 1 < C.CommandLine.size()) {
-      Object = gcpp::planFile(C.CommandLine[++I], C.Directory);
+  llvm::opt::InputArgList Args;
+  for (const DriverArg &D : driverArgs(C.CommandLine, Args)) {
+    if (D.is(options::OPT_o)) {
+      Object = gcpp::planFile(D.value(), C.Directory);
       continue;
     }
-    if (A.starts_with("-o") && A.size() > 2) {
-      Object = gcpp::planFile(A.substr(2), C.Directory);
-      continue;
-    }
-    if (A == "-MF" || A == "-MT" || A == "-MQ") {
-      ++I;
-      continue;
-    }
-    if (A == "-MD" || A == "-MMD" || A.starts_with("-MF") ||
-        A.starts_with("-MT") || A.starts_with("-MQ") ||
-        A.starts_with("-fmodule-output") || isModuleMap(A) || isLoadOption(A))
-      continue;
-    if (A.starts_with("@") &&
-        StringRef(gcpp::planFile(A.drop_front(), C.Directory)).starts_with(LoadDir))
+    if (isDependencyArg(D) || D.is(options::OPT_fmodule_output) ||
+        D.is(options::OPT_fmodule_output_EQ) ||
+        isLoadArg(D, LoadDir, C.Directory))
       continue;
     if (DropInput &&
-        (A == "-c" || gcpp::planFile(A, C.Directory) == Input))
+        (D.is(options::OPT_c) ||
+         (D.isInput() && gcpp::planFile(D.value(), C.Directory) == Input)))
       continue;
-    Out.push_back(A.str());
+    llvm::append_range(Out, D.Words);
   }
   return Out;
 }
@@ -484,52 +529,73 @@ std::vector<std::string> keptArgs(const CompileCommand &C, StringRef LoadDir,
 /// derived from (4.5), for the plan's links and the driver queries.
 std::vector<std::string> targetFlags(const CompileCommand &C) {
   std::vector<std::string> Out;
-  const std::vector<std::string> &L = C.CommandLine;
-  for (size_t I = 1; I < L.size(); ++I) {
-    StringRef A = L[I];
-    if ((A == "-target" || A == "--sysroot" || A == "-isysroot" ||
-         A == "--gcc-toolchain") &&
-        I + 1 < L.size()) {
-      Out.push_back(A.str());
-      Out.push_back(L[++I]);
-      continue;
-    }
-    if (A.starts_with("--target=") || A.starts_with("--sysroot=") ||
-        A.starts_with("--gcc-toolchain=") || A.starts_with("-fnative-target=") ||
-        A.starts_with("-stdlib=") || A == "-Xnative") {
-      Out.push_back(A.str());
-      if (A == "-Xnative" && I + 1 < L.size())
-        Out.push_back(L[++I]);
-    }
-  }
+  llvm::opt::InputArgList Args;
+  for (const DriverArg &D : driverArgs(C.CommandLine, Args))
+    if (llvm::any_of(
+            std::initializer_list<options::ID>{
+                options::OPT_target, options::OPT__sysroot_EQ,
+                options::OPT_isysroot, options::OPT_gcc_toolchain,
+                options::OPT_gcc_install_dir_EQ, options::OPT_config,
+                options::OPT_m16, options::OPT_m32, options::OPT_m64,
+                options::OPT_mx32, options::OPT_arch,
+                options::OPT_fnative_target_EQ, options::OPT_stdlib_EQ,
+                options::OPT_Xnative},
+            [&](options::ID ID) { return D.is(ID); }))
+      llvm::append_range(Out, D.Words);
   return Out;
 }
 
-/// Runs the driver \p Compiler with \p Args and returns the first line it
-/// prints, or nothing on errors.
-std::optional<std::string> driverQuery(StringRef Compiler,
-                                       const std::vector<std::string> &Args) {
+/// What the driver \p Compiler says for the options \p Args, asked in this
+/// process (the compilation is built, nothing is run): its effective triple
+/// (-print-effective-triple) and, for \p FileName, the file it finds by that
+/// name (-print-file-name=). Nothing on errors.
+struct DriverAnswer {
+  std::string Triple, File;
+};
+std::optional<DriverAnswer> askDriver(StringRef Compiler,
+                                      const std::vector<std::string> &Args,
+                                      StringRef FileName = {}) {
   std::string Program = Compiler.str();
   if (!llvm::sys::path::has_parent_path(Program))
     if (llvm::ErrorOr<std::string> P = llvm::sys::findProgramByName(Program))
       Program = *P;
-  SmallString<128> Out;
-  if (llvm::sys::fs::createTemporaryFile("gcpp-query", "txt", Out))
+  // As clang_main: the target and mode of a prefixed name (x86_64-w64-
+  // mingw32-clang++) before the arguments, which may override them.
+  driver::ParsedClangName TM =
+      driver::ToolChain::getTargetAndModeFromProgramName(Program);
+  std::vector<std::string> Words{Program};
+  if (TM.TargetIsValid) {
+    Words.push_back("-target");
+    Words.push_back(TM.TargetPrefix);
+  }
+  if (TM.DriverMode)
+    Words.push_back(TM.DriverMode);
+  llvm::append_range(Words, Args);
+  // An input, which is not read.
+  for (const char *A : {"-fsyntax-only", "-x", "c++", "-"})
+    Words.push_back(A);
+  std::vector<const char *> Argv;
+  for (const std::string &W : Words)
+    Argv.push_back(W.c_str());
+  DiagnosticOptions DiagOpts;
+  DiagnosticsEngine Diags(DiagnosticIDs::create(), DiagOpts,
+                          new IgnoringDiagConsumer());
+  driver::Driver D(Program, llvm::sys::getDefaultTargetTriple(), Diags);
+  D.setTargetAndMode(TM);
+  std::unique_ptr<driver::Compilation> C(D.BuildCompilation(Argv));
+  if (!C || C->containsError() || Diags.hasErrorOccurred())
     return std::nullopt;
-  std::vector<StringRef> Argv{Program};
-  for (const std::string &A : Args)
-    Argv.push_back(A);
-  std::optional<StringRef> Redirects[] = {std::nullopt, StringRef(Out),
-                                          StringRef("")};
-  int RC = llvm::sys::ExecuteAndWait(Program, Argv, std::nullopt, Redirects);
-  auto Buf = llvm::MemoryBuffer::getFile(Out);
-  llvm::sys::fs::remove(Out);
-  if (RC != 0 || !Buf)
-    return std::nullopt;
-  return (*Buf)->getBuffer().split('\n').first.trim().str();
+  const driver::ToolChain &TC = C->getDefaultToolChain();
+  DriverAnswer A;
+  A.Triple = TC.ComputeEffectiveClangTriple(C->getArgs());
+  if (!FileName.empty())
+    A.File = D.GetFilePath(FileName, TC);
+  return A;
 }
 
-/// The directory of the C++ runtime this process runs with, if found.
+/// The directory of the C++ runtime this process runs with, if found: the
+/// file mapped for \p Library (a soname, such as libstdc++.so.6) is named by
+/// its version (libstdc++.so.6.0.33).
 std::string ownRuntimeDir(StringRef Library) {
 #if defined(__linux__)
   std::ifstream Maps("/proc/self/maps");
@@ -539,7 +605,9 @@ std::string ownRuntimeDir(StringRef Library) {
     if (Slash == std::string::npos)
       continue;
     StringRef Path = StringRef(Line).substr(Slash).trim();
-    if (llvm::sys::path::filename(Path) == Library) {
+    StringRef Name = llvm::sys::path::filename(Path);
+    if (Name.consume_front(Library) &&
+        (Name.empty() || Name.starts_with("."))) {
       SmallString<256> Real;
       if (!llvm::sys::fs::real_path(llvm::sys::path::parent_path(Path), Real))
         return std::string(Real);
@@ -708,11 +776,18 @@ struct PlannedLink {
 class PlanWriter {
 public:
   std::string Text;
-  void open(char C) { Text += C; Text += "\n"; ++Depth; First.push_back(true); }
+  void open(char C) {
+    Text += C;
+    ++Depth;
+    First.push_back(true);
+  }
+  /// An empty object or array closes on its line: {} or [].
   void close(char C) {
     --Depth;
+    if (!First.back())
+      Text += "\n" + std::string(2 * Depth, ' ');
     First.pop_back();
-    Text += "\n" + std::string(2 * Depth, ' ') + C;
+    Text += C;
   }
   void key(StringRef K) {
     sep();
@@ -741,8 +816,7 @@ public:
 
 private:
   void sep() {
-    if (!First.back())
-      Text += ",\n";
+    Text += First.back() ? "\n" : ",\n";
     First.back() = false;
     Text += std::string(2 * Depth, ' ');
   }
@@ -864,22 +938,14 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   // may not exist yet.
   Scanner S(Tool, In("scan-cache"), Errs);
   auto ForScan = [&](CompileCommand C) {
-    std::vector<std::string> Args{C.CommandLine.front()};
-    for (size_t I = 1; I < C.CommandLine.size(); ++I) {
-      StringRef A = C.CommandLine[I];
-      if (isLoadOption(A) ||
-          (A.starts_with("@") &&
-           StringRef(gcpp::planFile(A.drop_front(), C.Directory)).starts_with(LoadDir)))
-        continue;
-      Args.push_back(A.str());
-    }
-    C.CommandLine = std::move(Args);
+    std::vector<std::string> Words{C.CommandLine.front()};
+    llvm::opt::InputArgList Args;
+    for (const DriverArg &D : driverArgs(C.CommandLine, Args))
+      if (!isLoadArg(D, LoadDir, C.Directory))
+        llvm::append_range(Words, D.Words);
+    C.CommandLine = std::move(Words);
     return C;
   };
-  std::vector<Unit> Units(Cmds.size());
-  for (size_t I = 0; I != Cmds.size(); ++I)
-    if (!S.scan(ForScan(Cmds[I]), Cmds[I].Directory, Units[I]))
-      return false;
 
   // The machines (4.6, Cross builds), and the runtime native code is
   // compiled against.
@@ -923,17 +989,16 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       std::vector<std::string> G = targetFlags(Cmd);
       if (!Asked.insert(G).second)
         continue;
-      std::vector<std::string> P = G, N = G;
-      P.push_back("-print-effective-triple");
+      std::vector<std::string> N = G;
       N.push_back("-fnative-machine");
-      N.push_back("-print-effective-triple");
-      std::optional<std::string> PT = driverQuery(Cmd.CommandLine[0], P);
-      std::optional<std::string> NT = driverQuery(Cmd.CommandLine[0], N);
-      if (!PT || !NT) {
-        Errs << "cannot run '" << Cmd.CommandLine[0]
-             << " -print-effective-triple'\n";
+      std::optional<DriverAnswer> PA = askDriver(Cmd.CommandLine[0], G);
+      std::optional<DriverAnswer> NA = askDriver(Cmd.CommandLine[0], N);
+      if (!PA || !NA) {
+        Errs << "the driver '" << Cmd.CommandLine[0]
+             << "' rejects the target options of a compile\n";
         return false;
       }
+      const std::string *PT = &PA->Triple, *NT = &NA->Triple;
       if (Asked.size() == 1 || *PT != *NT) {
         F = G;
         Cross = *PT != *NT;
@@ -956,9 +1021,9 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     if (!Lib.empty()) {
       std::vector<std::string> Q = F;
       Q.push_back("-fnative-machine");
-      Q.push_back("-print-file-name=" + Lib);
-      std::optional<std::string> Found =
-          driverQuery(Cmds.front().CommandLine[0], Q);
+      std::optional<DriverAnswer> A =
+          askDriver(Cmds.front().CommandLine[0], Q, Lib);
+      const std::string *Found = A ? &A->File : nullptr;
       if (Found && llvm::sys::path::is_absolute(*Found)) {
         SmallString<256> RealDir;
         if (!llvm::sys::fs::real_path(llvm::sys::path::parent_path(*Found),
@@ -970,15 +1035,60 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   }
   bool Windows = NativeTriple.isOSWindows();
 
-  // Native copies (cross builds): project targets named in native-link, and
-  // what they reach through links.
+  // The native-machine compiles are scanned for the native machine (4.6):
+  // -fnative-machine, the native target, the target's native compile
+  // options.
+  auto NativeFirst = [&](size_t I) {
+    std::vector<std::string> First{"-fnative-machine"};
+    AddNativeTarget(First, Cmds[I]);
+    return First;
+  };
+  std::vector<Unit> Units(Cmds.size());
+  for (size_t I = 0; I != Cmds.size(); ++I)
+    if (!S.scan(ForScan(Cmds[I]), Cmds[I].Directory, Units[I], NativeFirst(I),
+                Targets[TargetOf[I]].NativeCompileOptions))
+      return false;
+
+  // Native copies (4.6): project targets named in native-link, and what they
+  // reach through links, in a cross build; in a build for the program's
+  // machine, those whose build waits for the native step: a target whose
+  // compiles, or those of a target it reaches through links, load native code.
+  std::vector<bool> Loads(Targets.size(), false);
+  for (size_t I = 0; I != Cmds.size(); ++I) {
+    llvm::opt::InputArgList Args;
+    for (const DriverArg &D : driverArgs(Cmds[I].CommandLine, Args))
+      if (isLoadArg(D, LoadDir, Cmds[I].Directory))
+        Loads[TargetOf[I]] = true;
+  }
+  auto WaitsForNative = [&](size_t T) {
+    std::vector<size_t> Queue{T};
+    std::set<size_t> Seen{T};
+    for (size_t Q = 0; Q != Queue.size(); ++Q) {
+      if (Loads[Queue[Q]])
+        return true;
+      for (const std::string &Ln : Targets[Queue[Q]].Links)
+        if (Seen.insert(TargetIndex[Ln]).second)
+          Queue.push_back(TargetIndex[Ln]);
+    }
+    return false;
+  };
   std::vector<bool> HasCopy(Targets.size(), false);
-  if (Cross) {
+  {
     std::vector<size_t> Todo;
     for (const TargetDesc &D : Targets)
-      for (const TargetDesc::Item &I : D.NativeLink)
-        if (!I.Target.empty())
-          Todo.push_back(TargetIndex[I.Target]);
+      for (const TargetDesc::Item &I : D.NativeLink) {
+        if (I.Target.empty())
+          continue;
+        size_t R = TargetIndex[I.Target];
+        // An executable cannot be linked (4.6).
+        if (Targets[R].Kind == "executable") {
+          Errs << "target '" << D.Name << "': native-link names '" << I.Target
+               << "', an executable; a native link takes libraries\n";
+          return false;
+        }
+        if (Cross || WaitsForNative(R))
+          Todo.push_back(R);
+      }
     while (!Todo.empty()) {
       size_t T = Todo.back();
       Todo.pop_back();
@@ -1040,13 +1150,15 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
             return;
           }
         }
-        if (ImportIndex.count(Name))
+        // An imported module, by the name native-machine compiles require.
+        std::string Key = requiredName(Name, "", false, true);
+        if (ImportIndex.count(Key))
           return;
         for (const auto &[IName, Source] : Targets[T].Imported)
           if (IName == Name) {
-            ImportIndex[Name] = Imports.size();
+            ImportIndex[Key] = Imports.size();
             PlannedImport P;
-            P.Name = Name.str();
+            P.Name = Key;
             P.Source = Source;
             P.Output = In("imported/" + Name.str() + "@for-native.pcm");
             Imports.push_back(std::move(P));
@@ -1061,6 +1173,18 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
              << Targets[T].Name << "'\n";
         OK = false;
       };
+  // The scan of compile V of unit U; the third compile's when first asked.
+  auto ScanOf = [&](size_t U, size_t V) -> const VersionScan * {
+    Unit &Un = Units[U];
+    if (Variants[V].NV || !Variants[V].NM)
+      return &Un.V[Variants[V].NV ? NativeVersion : TargetVersion];
+    if (!Un.TargetForNative &&
+        !S.scanTargetForNative(ForScan(Cmds[U]), Cmds[U].Directory, Un,
+                               NativeFirst(U),
+                               Targets[TargetOf[U]].NativeCompileOptions))
+      return nullptr;
+    return &*Un.TargetForNative;
+  };
   auto Drain = [&] {
     while (!Todo.empty()) {
       auto [U, V] = Todo.back();
@@ -1068,9 +1192,12 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       if (Needed[U][V])
         continue;
       Needed[U][V] = true;
-      const Unit &Un = Units[U];
-      for (const Import &Imp :
-           Un.V[Variants[V].NV ? NativeVersion : TargetVersion].Imports)
+      const VersionScan *Scan = ScanOf(U, V);
+      if (!Scan) {
+        OK = false;
+        continue;
+      }
+      for (const Import &Imp : Scan->Imports)
         Require(Imp.Name, U, V, TargetOf[U]);
     }
   };
@@ -1117,6 +1244,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       return false;
   }
 
+  S.prune();
+
   // Module outputs of the needed compiles; the commands need them all.
   std::vector<PlannedCompile> Plan;
   llvm::StringMap<std::string> ModuleFileOf;
@@ -1159,7 +1288,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       };
       if (Un.K == Unit::Implementation)
         Add(Un.Base + gcpp::nameSuffix(P.V->NV, P.V->NM).str());
-      for (const Import &Imp : Un.V[P.V->NV ? NativeVersion : TargetVersion].Imports)
+      for (const Import &Imp : ScanOf(I, V)->Imports)
         Add(requiredName(Imp.Name, Un.Module, P.V->NV, P.V->NM));
     }
 
@@ -1174,10 +1303,11 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       const PlannedCompile &P = Plan[3 * I + V];
       if (!P.Needed)
         continue;
+      // The native library has every second and third compile (4.6); a
+      // native copy has the third compiles.
+      LibObjects[T].push_back(P.A.Outputs.front());
       if (V == 2 && HasCopy[T])
         CopyObjects[T].push_back(P.A.Outputs.front());
-      else
-        LibObjects[T].push_back(P.A.Outputs.front());
     }
   }
   for (size_t T = 0; T != Targets.size(); ++T) {
@@ -1215,7 +1345,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       std::string F;
       if (!I.Target.empty()) {
         const TargetDesc &R = Targets[TargetIndex[I.Target]];
-        if (!Cross && R.File)
+        if (!HasCopy[TargetIndex[I.Target]] && R.File)
           F = *R.File;
       } else if (StringRef(I.Str).starts_with("-L") && I.Str.size() > 2) {
         // A library whose DLL is not next to its import library gives that
@@ -1293,9 +1423,11 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       C.push_back("-fnative-machine");
       AddNativeTarget(C, Cmds[I]);
       if (P.A.Outputs.size() > 1 &&
-          !llvm::is_contained({".cppm", ".ccm", ".cxxm", ".c++m", ".ixx"},
-                              llvm::sys::path::extension(P.File))) {
-        // CMake says this in the module map, which the plan drops.
+          driver::types::lookupTypeForExtension(
+              llvm::sys::path::extension(P.File).drop_front()) !=
+              driver::types::TY_CXXModule) {
+        // An interface the driver does not know by its extension (.ixx,
+        // .mpp): CMake says this in the module map, which the plan drops.
         C.push_back("-x");
         C.push_back("c++-module");
       }
@@ -1303,19 +1435,14 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         C.push_back(std::move(A));
       for (const std::string &A : Targets[T].NativeCompileOptions)
         C.push_back(A);
-      if (NativeTriple.isWindowsMSVCEnvironment())
-        useDLLRuntime(C);
       C.push_back("-o");
       C.push_back(P.A.Outputs[0]);
-      // The module dir, once: a native interface compile copies its module
-      // file there, a compile that loads native libraries uses those in it.
-      bool ModuleDir = !Libs.empty();
       if (P.A.Outputs.size() > 1) {
         C.push_back("-fmodule-output=" + P.A.Outputs[1]);
-        ModuleDir |= P.V->NV;
+        // A native interface compile copies its module file there.
+        if (P.V->NV)
+          C.push_back("-fnative-module-dir=" + In("native-modules"));
       }
-      if (ModuleDir)
-        C.push_back("-fnative-module-dir=" + In("native-modules"));
       P.A.Inputs.push_back(P.File);
       for (const std::string &R : P.Requires) {
         std::string MF = ModuleFileOf.lookup(R);
@@ -1328,10 +1455,13 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         P.A.Inputs.push_back(MF);
       }
       P.A.Order.emplace();
+      // The load arguments of the links (4.6, in their order).
       for (const std::string &L : Libs) {
         C.push_back("-fnative-macro-lib=" + L);
         P.A.Order->push_back(L);
       }
+      if (!Libs.empty())
+        C.push_back("-fnative-module-dir=" + In("native-modules"));
       for (const std::string &D : Dirs)
         C.push_back("-fnative-library-dir=" + D);
       P.A.Depfile = P.A.Outputs[0] + ".d";
@@ -1491,9 +1621,14 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         L.A.Inputs.push_back(O);
       }
       std::vector<std::string> Items;
+      // Its third compiles need what the target's copy links: the copies of
+      // its links and its link items.
       if (HasCopy[T]) {
-        std::set<size_t> Seen;
-        CopyItems(T, Items, Seen);
+        std::set<size_t> Seen{T};
+        for (const std::string &Ln : D.Links)
+          CopyItems(TargetIndex[Ln], Items, Seen);
+        for (const std::string &Ln : D.Link)
+          Items.push_back(Ln);
       }
       for (const TargetDesc::Item &I : D.NativeLink) {
         if (I.Target.empty()) {
@@ -1501,7 +1636,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
           continue;
         }
         size_t R = TargetIndex[I.Target];
-        if (Cross) {
+        if (HasCopy[R]) {
           std::set<size_t> Seen;
           CopyItems(R, Items, Seen);
         } else if (Targets[R].File) {
@@ -1528,6 +1663,71 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       L.A.Command = std::move(C);
       Links.push_back(std::move(L));
     }
+  }
+
+  // A cycle among the native step's actions (4.6): a native library whose
+  // link reaches a native copy whose compiles load that library.
+  {
+    struct Node {
+      const Action *A;
+      std::string What;
+    };
+    std::vector<Node> Nodes;
+    for (const PlannedCompile &P : Plan)
+      if (P.Needed && P.V->NM)
+        Nodes.push_back(
+            {&P.A, "the compile of " + P.File +
+                       " for the native "
+                       "machine (target '" +
+                       Targets[TargetOf[(&P - Plan.data()) / 3]].Name + "')"});
+    for (const PlannedImport &M : Imports)
+      Nodes.push_back({&M.A, "the compile of imported module " + M.Name});
+    for (const PlannedLink &L : Links)
+      Nodes.push_back({&L.A, (L.Kind == "native" ? "the native library of '"
+                                                 : "the native copy of '") +
+                                 L.Target + "'"});
+    llvm::StringMap<size_t> Producer;
+    for (size_t N = 0; N != Nodes.size(); ++N)
+      for (const std::string &O : Nodes[N].A->Outputs)
+        Producer[O] = N;
+    auto Deps = [&](size_t N) {
+      std::vector<size_t> Out;
+      auto Add = [&](const std::string &F) {
+        if (auto It = Producer.find(F); It != Producer.end())
+          Out.push_back(It->second);
+      };
+      for (const std::string &F : Nodes[N].A->Inputs)
+        Add(F);
+      if (Nodes[N].A->Order)
+        for (const std::string &F : *Nodes[N].A->Order)
+          Add(F);
+      return Out;
+    };
+    // 0: not visited, 1: on the path, 2: done.
+    std::vector<char> State(Nodes.size(), 0);
+    std::vector<size_t> Path;
+    std::function<bool(size_t)> Visit = [&](size_t N) {
+      State[N] = 1;
+      Path.push_back(N);
+      for (size_t M : Deps(N)) {
+        if (State[M] == 1) {
+          Errs << "the native step has a cycle:";
+          auto It = llvm::find(Path, M);
+          for (; It != Path.end(); ++It)
+            Errs << "\n  " << Nodes[*It].What << " needs";
+          Errs << "\n  " << Nodes[M].What << "\n";
+          return false;
+        }
+        if (State[M] == 0 && !Visit(M))
+          return false;
+      }
+      Path.pop_back();
+      State[N] = 2;
+      return true;
+    };
+    for (size_t N = 0; N != Nodes.size(); ++N)
+      if (State[N] == 0 && !Visit(N))
+        return false;
   }
 
   // plan.json.
@@ -1598,14 +1798,6 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   W.field("runtime-path", RuntimePath);
   W.close('}');
   W.Text += "\n";
-  // Empty arrays of objects as [].
-  for (StringRef K : {"imported", "links", "targets", "compiles"}) {
-    std::string From = "\"" + K.str() + "\": [\n\n  ]";
-    std::string To = "\"" + K.str() + "\": []";
-    size_t Pos = W.Text.find(From);
-    if (Pos != std::string::npos)
-      W.Text.replace(Pos, From.size(), To);
-  }
   OK &= writeIfChanged(In("plan.json"), W.Text, Errs);
 
   // plan.d.
@@ -1613,8 +1805,11 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   Deps.insert(gcpp::planFile(DatabasePath, CWD));
   Deps.insert(gcpp::planFile(TargetsPath, CWD));
   std::string D = makeEscape(In("plan.json")) + ":";
+  // Not what the plan step writes itself (the load files): a dependency on
+  // its own output is a cycle.
   for (const std::string &F : Deps)
-    D += " \\\n  " + makeEscape(F);
+    if (!StringRef(F).starts_with(LoadDir))
+      D += " \\\n  " + makeEscape(F);
   OK &= writeIfChanged(In("plan.d"), D + "\n", Errs);
 
   // No stale native module files: only those of needed compiles stay.

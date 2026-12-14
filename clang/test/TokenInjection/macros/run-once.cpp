@@ -2,9 +2,10 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 
-// Spec 0.1: a macro call runs once, where the parser first reads it; every
-// later read and every copy uses that result: the tokens it returned, what it
-// queued at the call and what it skipped (2.9). An argument of a typed macro
+// Spec 0.1: a macro call runs once where it stands; every later read of it
+// uses that result: the tokens it returned, what it queued at the call and
+// what it skipped (2.9). A call an outer result holds twice is two calls,
+// each run where it is read (P3294 f9fbac1; call-copies.cpp). An argument of a typed macro
 // is read for its type before the outer macro runs, so a call in it runs
 // there. The depth-30 nests take 2^30 runs when each read runs the call.
 
@@ -33,10 +34,11 @@ static_assert(show!(ix!(peek!())) == 2);
 // wrap!(...) does not read its argument: peek! is first read in wrap!'s result
 // and sees `+`.
 static_assert(wrap!(peek!()) == 'c' + 0);
-// id! runs once: a second run would define counter::ran again.
+// twice!(idc!(3)): two calls of idc!: the second run defines counter::ran
+// again.
 namespace counter {}
 consteval seq id_once(seq, seq a) {
-  queue_injection(^^counter, ^^{ int ran = 1; });
+  queue_injection(^^counter, ^^{ int ran = 1; }); // expected-error@47 {{redefinition of 'ran'}}
   return ^^{ (\(a)) };
 }
 consteval idc!(int) = id_once;
@@ -81,11 +83,11 @@ consteval seq locked_impl(seq, seq mtx) {
 consteval locked!(...) = locked_impl;
 static_assert(id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r = 0; locked!(m) { r = 1 + 0; } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()); } return r; }()) == 30);
 
-// A failing call reports once: twice!'s two copies use the one failure; in
+// A failing call reports at each run: twice!'s two copies are two calls; in
 // a read for types the failure is reported where the call is.
 consteval seq bad_impl(seq, seq) { throw std::meta::exception(u8"bad! failed", ^^bad_impl); }
 consteval bad!(...) = bad_impl;
-constexpr int f = twice!(bad!());    // expected-error {{expansion of macro 'bad!' is not a constant expression}}
+constexpr int f = twice!(bad!());    // expected-error 2 {{expansion of macro 'bad!' is not a constant expression}}
 consteval only!(int) = s1;
 constexpr int g = only!(bad!());     // expected-error {{expansion of macro 'bad!' is not a constant expression}} \
                                      // expected-error {{no macro 'only!' accepts the arguments}}

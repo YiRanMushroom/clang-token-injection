@@ -2571,16 +2571,26 @@ bool Sema::LookupQualifiedName(LookupResult &R, DeclContext *LookupCtx,
   DeclarationName Name = R.getLookupName();
   unsigned IDNS = R.getIdentifierNamespace();
 
+  // Spec 3a.1: in tokens parsed at an instantiation, unqualified lookup does
+  // not look into a base that depends on a template parameter ([temp.dep]p3).
+  bool SkipDependent = InUnqualifiedLookup && getLangOpts().TokenInjection;
+  SemaTokenInjection *TI = SkipDependent ? &TokenInjection() : nullptr;
+
   // Look for this member in our base classes.
-  auto BaseCallback = [Name, IDNS](const CXXBaseSpecifier *Specifier,
-                                   CXXBasePath &Path) -> bool {
+  auto BaseCallback = [Name, IDNS, TI](const CXXBaseSpecifier *Specifier,
+                                       CXXBasePath &Path) -> bool {
     CXXRecordDecl *BaseRecord = Specifier->getType()->getAsCXXRecordDecl();
     // Drop leading non-matching lookup results from the declaration list so
     // we don't need to consider them again below.
     for (Path.Decls = BaseRecord->lookup(Name).begin();
          Path.Decls != Path.Decls.end(); ++Path.Decls) {
-      if ((*Path.Decls)->isInIdentifierNamespace(IDNS))
+      if ((*Path.Decls)->isInIdentifierNamespace(IDNS)) {
+        if (TI && TI->skipsBase(*Path.front().Base)) {
+          TI->noteSkippedBaseMember(*Path.Decls);
+          return false;
+        }
         return true;
+      }
     }
     return false;
   };

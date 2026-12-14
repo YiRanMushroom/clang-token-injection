@@ -16,6 +16,7 @@
 #include "clang/AST/ConstevalProfiler.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/StmtTokenInjection.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/DiagnosticParse.h"
 #include "clang/Basic/DiagnosticSema.h"
@@ -25,11 +26,14 @@
 #include "clang/Sema/CodeCompleteConsumer.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
+#include "clang/AST/ASTLambda.h"
 #include "clang/Sema/Scope.h"
+#include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/SemaCodeCompletion.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/TimeProfiler.h"
 #include <optional>
 
@@ -136,24 +140,29 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
     }
     return;
   }
+  // Spec 0.1: a block in injected tokens that injects a block, nested more
+  // than -fexpansion-depth deep, is an error.
+  unsigned Depth = nestingDepth(Block->getLocation());
+  if (unsigned Max = P.getLangOpts().ExpansionDepth; Max && Depth >= Max) {
+    P.Actions.TokenInjection().getEffectJournal().takePendingInjections(Block);
+    P.Diag(Block->getLocation(), diag::err_ti_expansion_depth) << Max;
+    return;
+  }
   SmallVector<Token, 32> InPlace;
   for (const sema::PendingInjection &E :
        P.Actions.TokenInjection().getEffectJournal().takePendingInjections(
            Block)) {
-    // 2.2: both forms take effect in the order of the calls. At namespace
-    // scope, tokens queued for the block before an injection into a
-    // namespace are parsed first, as declarations where the block stands.
-    if (E.Target && !InPlace.empty() && !Paren && DC->isFileContext()) {
-      InjectionContext Ctx;
-      Ctx.Loc = Block->getLocation();
-      Ctx.Context = DC;
-      Ctx.Owner = cast<Decl>(DC);
-      InjectedResult Result;
-      ParseInjected(InjectedPosition::DeclarationSeq, InPlace, Ctx, Result);
+    // 2.2: both forms take effect in the order of the calls. Tokens queued
+    // for the block before an injection into a namespace are parsed first,
+    // where the block stands.
+    if (E.Target && !InPlace.empty() && !Paren) {
+      parseInPlaceNow(Block, InPlace);
       InPlace.clear();
     }
     SmallVector<Token, 32> Toks;
-    if (beginInjection(E.Target, E.Seq, E.Site, Toks))
+    if (beginInjection(E.Target, E.Seq, E.Site, Toks,
+                       SrcMgr::ExpansionKind::Injection, Depth + 1,
+                       E.Call.getBegin()))
       InPlace.append(Toks.begin(), Toks.end());
   }
   // 2.9: the tokens queue_resume_at removes from the block's input.
@@ -173,6 +182,38 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
     P.ConsumeAnyToken();
   InPlace.push_back(P.Tok);
   spliceTokens(Begin, InPlace);
+}
+
+void TokenInjectionParser::parseInPlaceNow(ConstevalBlockDecl *Block,
+                                           ArrayRef<Token> Toks) {
+  Sema &S = P.Actions;
+  DeclContext *DC = Block->getDeclContext();
+  InjectionContext Ctx;
+  Ctx.Loc = Block->getLocation();
+  Ctx.Context = DC;
+  Ctx.Owner = cast<Decl>(DC);
+  if (auto *RD = dyn_cast<CXXRecordDecl>(DC)) {
+    // Members of the class being defined, at the access of the block.
+    sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);
+    InjectionSite At;
+    At.Context = RD;
+    At.Loc = Ctx.Loc;
+    AccessSpecifier AS = Block->getAccess();
+    if (AS == AS_none)
+      AS = RD->isClass() ? AS_private : AS_public;
+    S.OpenEntity().addMembers(*OC, Toks, At, AS);
+    return;
+  }
+  InjectedResult Result;
+  if (DC->isFunctionOrMethod()) {
+    // Statements of the block statement, after it (onBlockStatementEnd).
+    Ctx.InPlace = true;
+    Ctx.TemplateDepth = P.TemplateParameterDepth;
+    ParseInjected(InjectedPosition::StatementSeq, Toks, Ctx, Result);
+    BlockStatements.append(Result.Stmts.begin(), Result.Stmts.end());
+    return;
+  }
+  ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
 }
 
 bool TokenInjectionParser::emitAtRuntime() {
@@ -273,14 +314,26 @@ TokenInjectionParser::enterStaticBlock(StaticBlockSite Site) {
                           /*IsReinject=*/true);
     P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
   };
-  // Spec 16d: not in a local class, as a static data member.
-  if (Site == StaticBlockSite::Member &&
-      cast<CXXRecordDecl>(P.Actions.CurContext)->isLocalClass()) {
-    P.Diag(StaticLoc, diag::err_ti_static_block_local_class);
-    P.ConsumeBrace();
-    P.SkipUntil(tok::r_brace);
-    return StaticBlock::Dropped;
+  // Spec 16d: not in a local class or an unnamed class, nor in a class
+  // nested in one, where standard C++ has no static data member.
+  if (Site == StaticBlockSite::Member) {
+    std::optional<unsigned> Kind;
+    for (const DeclContext *DC = P.Actions.CurContext; DC && !Kind;
+         DC = DC->getParent()) {
+      if (DC->isFunctionOrMethod())
+        Kind = 0;
+      else if (const auto *RD = dyn_cast<CXXRecordDecl>(DC);
+               RD && !RD->getDeclName())
+        Kind = 1;
+    }
+    if (Kind) {
+      P.Diag(StaticLoc, diag::err_ti_static_block_local_class) << *Kind;
+      P.ConsumeBrace();
+      P.SkipUntil(tok::r_brace);
+      return StaticBlock::Dropped;
+    }
   }
+  P.Actions.TokenInjection().noteStaticBlock(StaticLoc);
   CachedTokens Block;
   Block.push_back(P.Tok);
   P.ConsumeBrace();
@@ -290,9 +343,13 @@ TokenInjectionParser::enterStaticBlock(StaticBlockSite Site) {
   }
   const DeclContext *DC =
       P.Actions.CurContext->getRedeclContext()->getPrimaryContext();
-  std::string Name =
-      ("__static_block." + Twine(StaticBlockCounts[DC]++)).str();
-  IdentifierInfo *Var = &P.PP.getIdentifierTable().get(Name);
+  // A namespace may have blocks from an AST file already.
+  std::string Name;
+  IdentifierInfo *Var;
+  do {
+    Name = ("__static_block." + Twine(StaticBlockCounts[DC]++)).str();
+    Var = &P.PP.getIdentifierTable().get(Name);
+  } while (DC->isFileContext() && !DC->lookup(Var).empty());
   // The tokens around the block have no spelling of their own: they stand
   // at the 'static' and at the '}'.
   auto Add = [&](tok::TokenKind K, SourceLocation Loc,
@@ -414,16 +471,37 @@ bool TokenInjectionParser::beginInjection(Decl *Target,
                                           const TokenSequence *Seq,
                                           SourceRange Site,
                                           SmallVectorImpl<Token> &Toks,
-                                          SrcMgr::ExpansionKind Kind) {
+                                          SrcMgr::ExpansionKind Kind,
+                                          unsigned Depth,
+                                          SourceLocation Call) {
   if (Seq->empty())
     return false;
   Toks.assign(Seq->tokens().begin(), Seq->tokens().end());
-  // The site is the start of the call (a point, as GCC's note): tokens
-  // written in its arguments, a literal passed to it, are injected tokens
-  // too, not macro call arguments that keep their place.
+  // The site is a point (as GCC's note): tokens written in the arguments of
+  // the call, a literal passed to it, are injected tokens too, not macro
+  // call arguments that keep their place.
   P.PP.relocateInjectedTokens(Toks, SourceRange(Site.getBegin()), Kind);
+  // -fdump-lang-class-final: who queued them is the call, not the site.
+  if (Call.isValid())
+    if (TokenInjectionDump *Dump =
+            P.Actions.TokenInjection().getClassFinalDump()) {
+      const SourceManager &SM = P.PP.getSourceManager();
+      for (const Token &T : Toks)
+        if (T.getLocation().isMacroID())
+          Dump->noteExpansionCall(SM.getFileID(T.getLocation()), Call);
+    }
+  if (Depth) {
+    const SourceManager &SM = P.PP.getSourceManager();
+    for (const Token &T : Toks)
+      if (T.getLocation().isMacroID())
+        InjectionDepths.try_emplace(SM.getFileID(T.getLocation()), Depth);
+  }
   if (!Target)
     return true;
+  // Spec 2.7: of the tokens is_well_formed checks, nothing remains; what a
+  // block or a macro in them queues into another scope is dropped.
+  if (CheckingWellFormed)
+    return false;
   InjectionContext Ctx;
   Ctx.Loc = Site.getBegin();
   // X2: into a class only from a decorator of that class (T4); once the
@@ -525,6 +603,90 @@ ExprResult TokenInjectionParser::InjectExpressionAtInstantiation(
 }
 
 bool TokenInjectionParser::onDeferrableClassEnd(Decl *TagDecl) { return false; }
+
+bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
+  for (size_t I = 0, N = Toks.size(); I != N; ++I) {
+    const Token &T = Toks[I];
+    auto Next = [&](size_t K) {
+      return I + K < N ? Toks[I + K].getKind() : tok::eof;
+    };
+    switch (T.getKind()) {
+    case tok::caretcaret:
+      // A token sequence literal: its tokens are not calls.
+      if (Next(1) == tok::l_brace) {
+        unsigned Depth = 0;
+        for (++I; I != N; ++I) {
+          if (Toks[I].is(tok::l_brace))
+            ++Depth;
+          else if (Toks[I].is(tok::r_brace) && --Depth == 0)
+            break;
+        }
+        if (I == N)
+          return false;
+      }
+      break;
+    case tok::identifier:
+      if (T.getIdentifierInfo()->isTIPlainMacro() ||
+          (Next(1) == tok::exclaim && Next(2) == tok::l_paren))
+        return true;
+      break;
+    case tok::kw_consteval:
+    case tok::kw_static:
+      if (Next(1) == tok::l_brace)
+        return true;
+      break;
+    case tok::at:
+      return true;
+    default:
+      break;
+    }
+  }
+  return false;
+}
+
+bool TokenInjectionParser::storeTemplateBody(CachedTokens &Toks) {
+  bool Suspended = P.PP.suspendTIPlainMacros(true);
+  P.LexTemplateFunctionForLateParsing(Toks);
+  P.PP.suspendTIPlainMacros(Suspended);
+  if (templateBodyUsesMacros(Toks))
+    return true;
+  // Put back, owned by the preprocessor (\p Toks may not outlive them).
+  Toks.push_back(P.Tok);
+  auto Back = std::make_unique<Token[]>(Toks.size());
+  llvm::copy(Toks, Back.get());
+  P.PP.EnterTokenStream(std::move(Back), Toks.size(),
+                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+  P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+  Toks.clear();
+  return false;
+}
+
+void TokenInjectionParser::keepTemplateBody(FunctionDecl *FD,
+                                            CachedTokens &Toks, Scope *S) {
+  SemaTokenInjection &TI = P.Actions.TokenInjection();
+  FD->setBody(TI.BuildKeptTemplateBody(
+      TI.captureWaitingSite(S, FD, P.TemplateParameterDepth,
+                            Toks.front().getLocation()),
+      Toks));
+}
+
+Stmt *TokenInjectionParser::keepGenericLambdaBody() {
+  if (!P.getLangOpts().ExperimentalMacroSupport)
+    return nullptr;
+  sema::LambdaScopeInfo *LSI = P.Actions.getCurLambda();
+  if (!LSI || LSI->ImpCaptureStyle != sema::LambdaScopeInfo::ImpCap_None ||
+      !LSI->CallOperator->getDescribedFunctionTemplate())
+    return nullptr;
+  CachedTokens Toks;
+  if (!storeTemplateBody(Toks))
+    return nullptr;
+  SemaTokenInjection &TI = P.Actions.TokenInjection();
+  return TI.BuildKeptTemplateBody(
+      TI.captureWaitingSite(P.getCurScope(), LSI->CallOperator,
+                            P.TemplateParameterDepth,
+                            Toks.front().getLocation()),
+      Toks);
+}
 
 //===----------------------------------------------------------------------===//
 // Parsing injected tokens
@@ -655,6 +817,9 @@ private:
   bool InPlace;
   unsigned ErrorsAtStart;
   bool Failed = false;
+  /// The site is at an instantiation (SemaTokenInjection::
+  /// beginParseAtInstantiation).
+  bool AtInstantiation = false;
   llvm::SmallPtrSet<const Scope *, 8> SiteScopes;
 
   Scope *SavedScope;
@@ -731,6 +896,8 @@ TokenInjectionParser::InjectedParseScope::InjectedParseScope(
 }
 
 TokenInjectionParser::InjectedParseScope::~InjectedParseScope() {
+  if (AtInstantiation)
+    P.Actions.TokenInjection().endParseAtInstantiation();
   if (Trap && Trap->hasErrorOccurred())
     OuterTrap->setErrorOccurred();
   Trap.reset();
@@ -790,6 +957,10 @@ void TokenInjectionParser::InjectedParseScope::enterScope(
 
 void TokenInjectionParser::InjectedParseScope::enterSite(
     DeclContext *Innermost, const InjectionSite &Site, bool LocalFrames) {
+  if (Site.AtInstantiation && !AtInstantiation) {
+    AtInstantiation = true;
+    P.Actions.TokenInjection().beginParseAtInstantiation();
+  }
   bool TemplateFramesDone = false;
   auto EnterTemplateFrames = [&] {
     if (TemplateFramesDone)
@@ -1881,6 +2052,25 @@ void TokenInjectionParser::parseFunctionBody(InjectedParseScope &IPS,
     P.Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(FD));
 }
 
+void TokenInjectionParser::ReadTemplateBodyAtInstantiation(
+    FunctionDecl *FD, ArrayRef<Token> Toks, const InjectionSite &At) {
+  // Modelled on parseFunctionBody (set_body) and ParseLateTemplatedFuncDef.
+  InjectedParseScope IPS(*this, At.TemplateDepth, At.Loc);
+  DeclContext *LexicalParent = FD->getLexicalParent();
+  Sema::ContextRAII SavedContext(P.Actions, LexicalParent);
+  // A lambda's body sees the names of the function it is in.
+  IPS.enterSite(LexicalParent, At, /*LocalFrames=*/isLambdaCallOperator(FD));
+  IPS.enterTokens(Toks);
+  {
+    Parser::ParseScope FnScope(&P, Scope::FnScope | Scope::DeclScope |
+                                       Scope::CompoundStmtScope);
+    Sema::FPFeaturesStateRAII SaveFPFeatures(P.Actions);
+    Decl *D = P.Actions.ActOnStartOfFunctionDef(P.getCurScope(), FD);
+    P.ParseFunctionBody(D, FnScope);
+  }
+  IPS.finishUnit(diag::err_ti_unexpected_injected_token);
+}
+
 void TokenInjectionParser::parseInitializer(InjectedParseScope &IPS,
                                             ArrayRef<Token> Toks,
                                             const InjectionContext &Ctx,
@@ -2022,7 +2212,10 @@ public:
     LastHard = false;
     if (Level < DiagnosticsEngine::Error)
       return;
-    if (S.CodeSynthesisContexts.size() > Depth) {
+    // The nesting limit (spec 0.1) is an error of the program, as an error
+    // inside an instantiation is.
+    if (S.CodeSynthesisContexts.size() > Depth ||
+        Info.getID() == diag::err_ti_expansion_depth) {
       LastHard = true;
       Hard.emplace_back(Level, Info);
       return;
@@ -2238,11 +2431,19 @@ TokenInjectionParser::RunWellFormedTrial(
     SourceRange Site) {
   Sema &S = P.Actions;
   TrialSession &T = *TrialSessions.back();
+  // Spec 0.1: a check nested in the tokens of a check counts toward
+  // -fexpansion-depth.
+  unsigned Depth = nestingDepth(Site.getBegin()) + TrialSessions.size();
+  if (unsigned Max = P.getLangOpts().ExpansionDepth; Max && Depth > Max) {
+    P.Diag(Site.getBegin(), diag::err_ti_expansion_depth) << Max;
+    return {false, false};
+  }
   // What the evaluation queued for this place so far, then the tokens.
   SmallVector<Token, 64> Toks;
   auto Add = [&](const TokenSequence *TS, SourceRange At) {
     SmallVector<Token, 32> V;
-    if (beginInjection(/*Target=*/nullptr, TS, At, V))
+    if (beginInjection(/*Target=*/nullptr, TS, At, V,
+                       SrcMgr::ExpansionKind::Injection, Depth))
       Toks.append(V.begin(), V.end());
   };
   for (const sema::PendingInjection &E : Before)

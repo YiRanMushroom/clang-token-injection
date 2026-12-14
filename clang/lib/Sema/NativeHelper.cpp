@@ -12,6 +12,7 @@
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/IOSandbox.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/Program.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -152,7 +153,9 @@ struct NativeHelper::Process {
   }
 };
 
-NativeHelper::NativeHelper(std::string Program) : Program(std::move(Program)) {}
+NativeHelper::NativeHelper(std::string Program,
+                           std::vector<std::string> LibraryDirs)
+    : Program(std::move(Program)), LibraryDirs(std::move(LibraryDirs)) {}
 
 NativeHelper::~NativeHelper() {
   if (P)
@@ -217,17 +220,19 @@ bool NativeHelper::start(llvm::StringRef ForLibrary, Failure &F) {
   SI.hStdOutput = ChildOut;
   SI.hStdError = GetStdHandle(STD_ERROR_HANDLE);
   PROCESS_INFORMATION PI{};
-  std::wstring Wide;
-  if (!llvm::ConvertUTF8toWide(Program, Wide)) {
+  // The helper's arguments: this handle, then the library directories.
+  std::string Handle = std::to_string(reinterpret_cast<uintptr_t>(Self));
+  std::vector<llvm::StringRef> Args{Program, Handle};
+  Args.insert(Args.end(), LibraryDirs.begin(), LibraryDirs.end());
+  llvm::ErrorOr<std::wstring> Cmd = llvm::sys::flattenWindowsCommandLine(Args);
+  if (!Cmd) {
     CloseHandle(ChildIn);
     CloseHandle(ChildOut);
     if (Self)
       CloseHandle(Self);
     return CannotStart("bad path");
   }
-  std::wstring Cmd = L"\"" + Wide + L"\" " +
-                     std::to_wstring(reinterpret_cast<uintptr_t>(Self));
-  BOOL Ok = CreateProcessW(nullptr, Cmd.data(), nullptr, nullptr, TRUE,
+  BOOL Ok = CreateProcessW(nullptr, Cmd->data(), nullptr, nullptr, TRUE,
                            CREATE_NO_WINDOW, nullptr, nullptr, &SI, &PI);
   CloseHandle(ChildIn);
   CloseHandle(ChildOut);

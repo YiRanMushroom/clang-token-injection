@@ -60,6 +60,28 @@ public:
   ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
                                              SourceRange Site,
                                              const InjectionSite &At) override;
+  void ReadTemplateBodyAtInstantiation(FunctionDecl *Pattern,
+                                       ArrayRef<Token> Toks,
+                                       const InjectionSite &At) override;
+
+  /// Spec 3a.2 (-fexperimental-macro-support): whether the tokens \p Toks of
+  /// a function body use a macro, a block or a decorator: a macro call
+  /// name!(...), an identifier that names a macro declared without '!',
+  /// 'consteval {', 'static {' or '@', outside token sequence literals.
+  bool templateBodyUsesMacros(ArrayRef<Token> Toks);
+  /// Stores the function body that starts at the current token in \p Toks
+  /// (macros declared without '!' not expanded) and returns true if it is
+  /// to be kept (templateBodyUsesMacros); otherwise puts it back, to be
+  /// parsed now.
+  bool storeTemplateBody(CachedTokens &Toks);
+  /// The body \p Toks of the function template pattern \p FD, in the scope
+  /// \p S (its template parameters'), is kept and read at each
+  /// instantiation (SemaTokenInjection::BuildKeptTemplateBody).
+  void keepTemplateBody(FunctionDecl *FD, CachedTokens &Toks, Scope *S);
+  /// The body of the generic lambda being parsed, at its '{', if it is
+  /// kept (3a.2: no capture-default, and it uses macros or blocks); null if
+  /// it is to be parsed now.
+  Stmt *keepGenericLambdaBody();
 
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
@@ -948,10 +970,15 @@ private:
   /// namespace, whose declarations the tokens are and have been parsed, or a
   /// class, which has been diagnosed); otherwise \p Toks are the tokens,
   /// relocated to the site.
+  /// Parses \p Toks, queued in place by the consteval block \p Block, now
+  /// rather than after the block: an injection into a namespace queued after
+  /// them follows (spec 2.2).
+  void parseInPlaceNow(ConstevalBlockDecl *Block, ArrayRef<Token> Toks);
   bool beginInjection(
       Decl *Target, const TokenSequence *Seq, SourceRange Site,
       SmallVectorImpl<Token> &Toks,
-      SrcMgr::ExpansionKind Kind = SrcMgr::ExpansionKind::Injection);
+      SrcMgr::ExpansionKind Kind = SrcMgr::ExpansionKind::Injection,
+      unsigned Depth = 0, SourceLocation Call = SourceLocation());
 
   /// The variable of one at_runtime entry (emitAtRuntime).
   void emitAtRuntime(Decl *Namespace, const TokenSequence *Stmts,
@@ -1153,14 +1180,15 @@ private:
   /// The annot_ti_parsed_operand token that the parsed expression beginning
   /// at a location stands for, by that location (beginsAt()).
   llvm::DenseMap<SourceLocation::UIntTy, SourceLocation> ParsedOperandStarts;
-  /// The one result of each macro call (spec 0.1: a call runs once, where
-  /// the parser first reads it; every later read and every copy uses that
-  /// result). A call is identified by where it is written: the locations of
-  /// its name and its end (the tokens of a call inserted into an expansion
-  /// keep their locations), its argument and receiver tokens, and, in a
-  /// template, the instantiation. The result is the tokens it returned (none
-  /// after a diagnostic), what it queued at the call and what it skipped
-  /// (2.9).
+  /// The one result of each macro call (spec 0.1: a call runs once where it
+  /// stands; a later read of it, such as the expansion of the analyzed
+  /// arguments of an outer call or of a receiver, uses that result). A call
+  /// is identified by where it is written: the locations of its name and its
+  /// end (the tokens of a call inserted into an expansion keep their
+  /// locations, except for its copies: separateCopies()), its argument and
+  /// receiver tokens, and, in a template, the instantiation. The result is
+  /// the tokens it returned (none after a diagnostic), what it queued at the
+  /// call, what it skipped (2.9) and the locations its copies were given.
   struct MacroCallResult {
     const Decl *Instantiation;
     SmallVector<Token, 8> Args;
@@ -1169,6 +1197,7 @@ private:
     SmallVector<std::pair<const TokenSequence *, SourceRange>, 1> Queued;
     const TokenSequence *Tokens;
     bool IsExpression;
+    SmallVector<SourceLocation, 0> CopyLocs;
   };
   llvm::DenseMap<std::pair<SourceLocation::UIntTy, SourceLocation::UIntTy>,
                  SmallVector<MacroCallResult, 1>>
@@ -1186,6 +1215,32 @@ private:
   /// no call is left. The calls are found by their form, not by parsing the
   /// tokens; each is at an expression site. \p Loc: where the tokens are.
   void expandCallsIn(SmallVectorImpl<Token> &Toks, SourceLocation Loc);
+  /// Spec 0.1: a call that the result of the call at \p Site holds twice is
+  /// two calls. Each token of \p Toks (relocated already) that occurs in it
+  /// again gets a location of its own there, spelled where the first is, so
+  /// that the calls in the copies are told apart; \p Given, from the
+  /// call's earlier run, makes a read of the same result again give its
+  /// copies the same locations. The locations given are appended to
+  /// \p Made.
+  void separateCopies(MutableArrayRef<Token> Toks, SourceRange Site,
+                      ArrayRef<SourceLocation> Given,
+                      SmallVectorImpl<SourceLocation> &Made);
+  /// Where the parser found the receiver of each receiver call it ran to
+  /// begin (the postfix-expression before the call's '.' or '->'), by the
+  /// location of the '.' or '->': expandCallsIn() replaces the same tokens.
+  llvm::DenseMap<SourceLocation::UIntTy, SourceLocation> ReceiverStarts;
+  /// The nesting of macro expansion and injection at \p Loc (spec 0.1:
+  /// deeper than -fexpansion-depth is an error): the macro-call expansions
+  /// and injections \p Loc is in, where the tokens of an injection from a
+  /// consteval block count at the depth of the block (InjectionDepths).
+  unsigned nestingDepth(SourceLocation Loc) const;
+  /// The depth of the tokens a consteval block injected, by the FileID of
+  /// their relocation (relocateInjectedTokens puts them at the call of
+  /// queue_injection, which is not inside the block).
+  llvm::DenseMap<FileID, unsigned> InjectionDepths;
+  /// The macro declared without '!' whose expansion the tokens of a FileID
+  /// are (expandPlainCall).
+  llvm::DenseMap<FileID, const IdentifierInfo *> PlainExpansions;
   /// Appends the parser's current token to the tokens of a call's arguments:
   /// a token of the parse cache gives the tokens it stands for, and a
   /// materialized entity token (\p EntityLoc: the last one given) the

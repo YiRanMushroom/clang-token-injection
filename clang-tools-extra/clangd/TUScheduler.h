@@ -274,11 +274,6 @@ public:
   /// if requested with WantDiags::Auto or WantDiags::Yes.
   void remove(PathRef File);
 
-  /// Rebuilds the preamble and the AST of \p File, if open, from its
-  /// current inputs (what they depend on changed outside the editor: native
-  /// code). Unlike the other methods, from any thread.
-  void rebuild(PathRef File);
-
   /// Schedule an async task with no dependencies.
   /// Path may be empty (it is used only to set the Context).
   void run(llvm::StringRef Name, llvm::StringRef Path,
@@ -374,8 +369,8 @@ private:
   Semaphore Barrier;
   Semaphore QuickRunBarrier;
   llvm::StringMap<std::unique_ptr<FileData>> Files;
-  /// Held by changes of Files and by rebuild(), which reads it from another
-  /// thread.
+  /// Held by changes of Files and by update(), which
+  /// ClangdServer::nativeDependenciesChanged calls from another thread.
   std::mutex FilesMutex;
   std::unique_ptr<ASTCache> IdleASTs;
   std::unique_ptr<HeaderIncluderCache> HeaderIncluders;

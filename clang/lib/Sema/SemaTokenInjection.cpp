@@ -225,3 +225,15 @@ void SemaTokenInjection::finishHidingDeclaration(Decl *D) {
   PendingHiding.erase(It);
   SemaRef.PushOnScopeChains(ND, S, /*AddToContext=*/false);
 }
+
+bool SemaTokenInjection::isStaticBlockFunction(const FunctionDecl *FD) const {
+  if (!FD || StaticBlocks.empty())
+    return false;
+  // A lambda stands where its introducer does; the function of a block in a
+  // class, where its name does: both at the 'static'.
+  SourceLocation Loc = FD->getLocation();
+  if (const auto *MD = dyn_cast<CXXMethodDecl>(FD);
+      MD && MD->getParent()->isLambda())
+    Loc = MD->getParent()->getLocation();
+  return StaticBlocks.contains(Loc.getRawEncoding());
+}

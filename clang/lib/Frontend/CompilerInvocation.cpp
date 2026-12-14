@@ -631,7 +631,7 @@ static bool FixupInvocation(CompilerInvocation &Invocation,
   // Token injection: every option implies -ftoken-injection, which implies
   // -freflection (as in the GCC implementation).
   if (LangOpts.ProcMacro || LangOpts.TokenReflections || LangOpts.Decorators ||
-      LangOpts.TokenInjectionTestHooks)
+      LangOpts.TokenInjectionTestHooks || LangOpts.ExperimentalMacroSupport)
     LangOpts.TokenInjection = true;
   // Macros (spec chapter 3) are part of token injection; -fproc-macro is an
   // alias of -ftoken-injection.

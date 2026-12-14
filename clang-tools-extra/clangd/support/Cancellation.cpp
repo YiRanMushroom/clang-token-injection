@@ -35,6 +35,7 @@ std::pair<Context, Canceler> cancelableTask(int Reason) {
 namespace {
 struct BuildStop {
   std::shared_ptr<std::atomic<bool>> Stopped;
+  std::shared_ptr<std::atomic<bool>> Interrupted;
   const BuildStop *Parent;
 };
 Key<BuildStop> BuildStopKey;
@@ -43,6 +44,7 @@ Key<BuildStop> BuildStopKey;
 std::pair<Context, Canceler> stoppableBuild() {
   BuildStop State;
   State.Stopped = std::make_shared<std::atomic<bool>>(false);
+  State.Interrupted = std::make_shared<std::atomic<bool>>(false);
   State.Parent = Context::current().get(BuildStopKey);
   return {Context::current().derive(BuildStopKey, State),
           [Flag(State.Stopped)] { Flag->store(true); }};
@@ -54,6 +56,34 @@ bool buildStopped(const Context &Ctx) {
     if (State->Stopped->load())
       return true;
   return false;
+}
+
+bool interruptBuildIfStopped(const Context &Ctx) {
+  bool Stopped = false;
+  for (const BuildStop *State = Ctx.get(BuildStopKey); State;
+       State = State->Parent)
+    if (State->Stopped->load()) {
+      State->Interrupted->store(true);
+      Stopped = true;
+    }
+  return Stopped;
+}
+
+bool buildInterrupted(const Context &Ctx) {
+  for (const BuildStop *State = Ctx.get(BuildStopKey); State;
+       State = State->Parent)
+    if (State->Interrupted->load())
+      return true;
+  return false;
+}
+
+Context withoutBuild(const Context &Ctx) {
+  // A build of its own that nobody stops ends the chain.
+  BuildStop State;
+  State.Stopped = std::make_shared<std::atomic<bool>>(false);
+  State.Interrupted = std::make_shared<std::atomic<bool>>(false);
+  State.Parent = nullptr;
+  return Ctx.derive(BuildStopKey, State);
 }
 
 int isCancelled(const Context &Ctx) {

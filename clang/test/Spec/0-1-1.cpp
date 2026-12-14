@@ -1,10 +1,9 @@
-// recon/spec/behavior.md 0.1, example 1: a written type is evaluated first, and the expanded result goes back; a `...` argument is not looked at; each macro call runs once.
+// recon/spec/behavior.md 0.1, example 1: a written type is evaluated first, and the expanded result goes back; a `...` argument is not looked at; each macro call runs once where it stands; a call an outer result holds twice is two calls (P3294 f9fbac1).
 
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
-// RUN:   -fsyntax-only -Xclang -verify %s
+// RUN:   -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 
-// expected-no-diagnostics
 #include <meta>
 using seq = std::meta::token_sequence;
 // Added: the implementations, which check what they receive.
@@ -27,11 +26,11 @@ consteval peek!(...) = peek_impl;
 consteval seq plus0(seq, seq a) { return ^^{ \(a) + 0 }; }
 consteval wrap!(...) = plus0;
 static_assert(wrap!(peek!()) == 'c' + 0);
-// twice!(id!(1)): twice!(...) returns \(a) * \(a); id! runs once, both copies use its
-// result (added: a second run would define counter::ran again).
+// twice!(id!(1)): twice!(...) returns \(a) * \(a): two calls of id!, each run where it is
+// read (added: the second run defines counter::ran again).
 namespace counter {}
 consteval seq id_once(seq, seq a) {
-  queue_injection(^^counter, ^^{ int ran = 1; });
+  queue_injection(^^counter, ^^{ int ran = 1; }); // expected-error@39 {{redefinition of 'ran'}}
   return ^^{ (\(a)) };
 }
 consteval idc!(int) = id_once;

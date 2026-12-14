@@ -178,6 +178,12 @@ public:
     this->Ctx->Descriptors[*Idx].emplace_back(Local);
   }
 
+  /// The object of the local added last outlives this scope: its destructor
+  /// is not called here (it is not enabled by default and never enabled).
+  void keepLastObject() {
+    this->Ctx->Descriptors[*Idx].back().EnabledByDefault = false;
+  }
+
   bool emitDestructors(const Expr *E = nullptr) override {
     if (!Idx)
       return true;
@@ -5996,6 +6002,11 @@ bool Compiler<Emitter>::visitExpr(const Expr *E, bool DestroyToplevelScope) {
   // For us, that means everything we don't
   // have a PrimType for.
   if (UnsignedOrNone LocalOffset = this->allocateLocal(E)) {
+    // The result object of an immediate invocation is not destroyed with the
+    // full-expression's temporaries: its destructor is not called (it is
+    // never enabled), though the scope still ends its storage.
+    if (this->keepsResultObject())
+      RootScope.keepLastObject();
     InitLinkScope<Emitter> ILS(this, InitLink::Temp(*LocalOffset));
     if (!this->emitGetPtrLocal(*LocalOffset, E))
       return false;

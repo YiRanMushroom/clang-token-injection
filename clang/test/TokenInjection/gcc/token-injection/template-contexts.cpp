@@ -47,7 +47,7 @@ template <class B> struct D : B {
   consteval { queue_injection(^^{
     int extra = this->base_v + 1;
     D() : B() {}
-    int h(int k = sizeof(B)) noexcept(noexcept(B())) { return k + extra + base_v; }
+    int h(int k = sizeof(B)) noexcept(noexcept(B())) { return k + extra + this->base_v; }
   }); }
 };
 struct Base { int base_v = 5; };

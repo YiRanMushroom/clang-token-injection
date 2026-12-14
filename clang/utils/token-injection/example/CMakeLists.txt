@@ -1,11 +1,12 @@
 # An example of native code (recon/spec/behavior.md 4.5): geo is a module with
 # a target version and a native version. app calls geo::perimeter at compile
 # time; the call runs geo's native version inside the compiler, which uses the
-# ordinary shared library mathc. units has both versions too; main.cpp and
-# rec's native code import its target version. rec's native code imports geo
-# and calls geo::perimeter in constant evaluation, which runs geo's native
-# library. geohelp and tally are plain modules of geo; geo's native code
-# imports geohelp, compiled for the native machine.
+# ordinary shared library mathc, through the imported target mathc_api. units
+# has both versions too; main.cpp and rec's native code import its target
+# version. rec's native code imports geo and calls geo::perimeter in
+# constant evaluation, which runs geo's native library. geohelp and tally
+# are plain modules of geo; geo's native code imports geohelp, compiled for
+# the native machine.
 #
 #   cmake -G Ninja -DCMAKE_CXX_COMPILER=<package>/bin/clang++ -S . -B build
 #   cmake --build build && ./build/app
@@ -14,22 +15,37 @@
 # -DCMAKE_PREFIX_PATH=<package>.
 cmake_minimum_required(VERSION 3.28)
 project(native_example CXX)
-find_package(gcpp REQUIRED)
 
-# Ordinary C++, used by the native code.
+# Ordinary C++, used by the native code. Made before find_package(gcpp):
+# the package lists it all the same.
 add_library(mathc SHARED mathc/mathc.cpp)
 set_target_properties(mathc PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+
+find_package(gcpp REQUIRED)
+
+# mathc as a package would give it: an imported target with usage
+# requirements (its header's directory, a definition, what it links).
+find_package(Threads REQUIRED)
+add_library(mathc_api INTERFACE IMPORTED)
+set_target_properties(mathc_api PROPERTIES
+  INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/mathc/include"
+  INTERFACE_COMPILE_DEFINITIONS MATHC_API=1
+  INTERFACE_LINK_LIBRARIES "mathc;Threads::Threads")
 
 # What the native builds of the targets linking it use.
 add_library(native_cfg INTERFACE)
 target_native_compile_definitions(native_cfg INTERFACE GEO_UNIT=1)
-target_native_link_libraries(native_cfg INTERFACE mathc)
+target_native_link_libraries(native_cfg INTERFACE mathc_api)
 
 add_library(geo STATIC)
 target_sources(geo PUBLIC FILE_SET CXX_MODULES FILES geo.cppm tally.cppm geohelp.cppm)
 target_sources(geo PRIVATE geo_impl.cpp)
-target_link_libraries(geo PUBLIC gcpp::gcpp native_cfg)
+# gcpp::gtl brings gcpp::gcpp: geo uses gcpp through it.
+target_link_libraries(geo PUBLIC gcpp::gtl native_cfg)
 
 add_executable(app main.cpp)
 target_sources(app PRIVATE FILE_SET CXX_MODULES FILES units.cppm rec.cppm)
-target_link_libraries(app PRIVATE geo)
+# An INTERFACE library may link gcpp::gcpp; its linkers use gcpp.
+add_library(uses_gcpp INTERFACE)
+target_link_libraries(uses_gcpp INTERFACE gcpp::gcpp)
+target_link_libraries(app PRIVATE geo uses_gcpp)

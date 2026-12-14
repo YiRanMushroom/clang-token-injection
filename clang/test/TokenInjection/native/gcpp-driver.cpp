@@ -17,15 +17,16 @@
 // RUN:   | FileCheck %s --check-prefix=BAD
 // BAD: error: invalid value 'both' in '-fmodule-version=both'
 
-// -fnative-machine for another target: the program's target and
-// code-generation options are dropped, -Xnative arguments come last.
+// -fnative-machine for another target: the options that choose the program's
+// target, its system and its runtime are dropped, -O stays (4.5), -Xnative
+// arguments come last.
 // RUN: %clang -### -c -std=c++26 --target=aarch64-linux-gnu --sysroot=/sdk -O2 \
 // RUN:   -march=armv8.2-a -DX=1 -fnative-target=x86_64-unknown-linux-gnu \
 // RUN:   -Xnative -DNAT=1 -fnative-machine %s -o %t/x.o 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=CROSS
-// CROSS: "-cc1" "-triple" "x86_64-unknown-linux-gnu"
+// CROSS: "-cc1" "-triple" "x86_64-unknown-linux-gnu" "-O2"
 // CROSS-NOT: "/sdk"
-// CROSS-NOT: "-O2"
+// CROSS-NOT: "+v8.2a"
 // CROSS-NOT: "-fnative-target
 // CROSS-SAME: "-mrelocation-model" "pic"
 // CROSS-SAME: "-D" "X=1"
@@ -57,6 +58,44 @@
 // DEPLIB-NOT: --dependent-lib=msvcrtd
 // DEPLIB: "-fno-pch-timestamp"
 // DEPLIB-NOT: --dependent-lib=msvcrtd
+
+// Another target: code generation stays (LTO, sanitizers, stack protection,
+// profiles, debug information), and so do the language and preprocessor
+// options; -m... options go, -mllvm too (4.5).
+// RUN: %clang -### -c -std=c++26 --target=aarch64-linux-gnu -O2 -flto=thin \
+// RUN:   -fsanitize=address -fstack-protector-strong -fprofile-instr-generate -g \
+// RUN:   -mllvm -inline-threshold=1 -fno-rtti -fno-exceptions -I/inc \
+// RUN:   -fnative-target=x86_64-unknown-linux-gnu -fnative-machine %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=CODEGEN
+// CODEGEN: "-cc1" "-triple" "x86_64-unknown-linux-gnu" "-O2"
+// CODEGEN-SAME: "-flto=thin"
+// CODEGEN-SAME: "-debug-info-kind=constructor"
+// CODEGEN-SAME: "-fprofile-instrument=clang"
+// CODEGEN-SAME: "-I" "/inc"
+// CODEGEN-SAME: "-stack-protector"
+// CODEGEN-SAME: "-fno-rtti"
+// CODEGEN-SAME: "-fsanitize=address"
+// CODEGEN-NOT: "-inline-threshold=1"
+// CODEGEN: "-x" "c++"
+
+// The same MSVC target: the program's static C runtime becomes the DLL one
+// of the same kind (4.5), given to the driver or as CMake gives it.
+// RUN: %clang -### -c --target=x86_64-pc-windows-msvc -fms-runtime-lib=static_dbg \
+// RUN:   -fnative-target=x86_64-pc-windows-msvc -fnative-machine %t/x.cpp -o %t/y.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=MSRT
+// MSRT: "-cc1"
+// MSRT-NOT: libcmt
+// MSRT-SAME: "--dependent-lib=msvcrtd"
+// MSRT-NOT: libcmt
+// RUN: %clang -### -c --target=x86_64-pc-windows-msvc -D_MT \
+// RUN:   -Xclang --dependent-lib=libcmt -fnative-target=x86_64-pc-windows-msvc \
+// RUN:   -fnative-machine %t/x.cpp -o %t/y.o 2>&1 | FileCheck %s --check-prefix=MSRT2
+// MSRT2: "-cc1"
+// MSRT2-NOT: libcmt
+// MSRT2-SAME: "-D" "_DLL"
+// MSRT2-NOT: libcmt
+// MSRT2-SAME: "--dependent-lib=msvcrt"
+// MSRT2-NOT: libcmt
 
 // The same target: everything stays; -fPIC is added.
 // RUN: %clang -### -c -std=c++26 --target=x86_64-unknown-linux-gnu -O2 \

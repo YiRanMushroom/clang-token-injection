@@ -272,6 +272,14 @@ template <class _Tp> consteval const char *__native_name_of_type() {
   return __builtin_ti_native_ref(3, (_Tp *)nullptr);
 }
 
+/// The name under which the type __r is known in native code (4.2): its own
+/// qualified name, or the one wire_as (or @wire, implement_wire) gave it
+/// (17).
+consteval string_view native_name_of(info __r) {
+  return extract<const char *(*)()>(
+      substitute(^^__native_name_of_type, {__r}))();
+}
+
 template <auto> struct __lazy_value {};
 template <info _Name> consteval void __wire_specialization(info __spec) {
   ::std::string __n;
@@ -946,12 +954,31 @@ __attribute__((__visibility__("hidden")))
 #endif
 bool __native_shared_catch(const exception_ptr &__e, ::std::string &__res);
 
-/// _Thrown: the types of exceptions the native function threw in an earlier
-/// run of this call, named by the compiler (__native_types<...>).
+/// The exception that left a native function, when its type is not one
+/// this unit catches: the compiler names its type in a unit of its own,
+/// whose entry (__native_catch_pending) is given this object's address. One
+/// per thread: compilations share a loaded library.
+inline exception_ptr &__native_pending() {
+  static thread_local exception_ptr __e;
+  return __e;
+}
+
+/// Writes \p __res for the compiler (malloc'ed; freed by __native_free).
+inline int __native_reply(const ::std::string &__res, int __status,
+                          char **__output, unsigned long long *__outn) {
+  char *__buf = static_cast<char *>(::std::malloc(__res.size() + 1));
+  if (!__buf)
+    return 4;
+  ::std::memcpy(__buf, __res.data(), __res.size());
+  *__output = __buf;
+  *__outn = __res.size();
+  return __status;
+}
+
 /// No exception leaves it, but it is not noexcept: on Windows the recovery of
 /// the compiler from a crash in native code unwinds through it (longjmp), and
 /// a noexcept frame would call terminate() there.
-template <class _Thrown, class _Rp, class... _Pp>
+template <class _Rp, class... _Pp>
 int __native_thunk(_Rp (*__f)(_Pp...), const char *__input,
                    unsigned long long __n, char **__output,
                    unsigned long long *__outn) try {
@@ -997,10 +1024,17 @@ int __native_thunk(_Rp (*__f)(_Pp...), const char *__input,
       if (__native_shared_catch(__e, __res) ||
           __native_catch(__e, __res,
                          __builtin_ti_native_ref(4, (_Rp *)nullptr, 1),
-                         __native_types<>{}, _Thrown{}))
+                         __native_types<>{}, __native_types<>{})) {
         __status = 3;
-      else
-        __res = __native_thrown_type_name();
+      } else {
+        // Status 2: the address of the kept exception (8 bytes) and its
+        // type's name as the runtime spells it.
+        __native_pending() = __e;
+        __res.clear();
+        __wire_put8(__res,
+                    reinterpret_cast<__UINTPTR_TYPE__>(&__native_pending()));
+        __res += __native_thrown_type_name();
+      }
     } catch (const __native_wire_error &__e) {
       __status = 1;
       __res = __e.__what;
@@ -1008,13 +1042,38 @@ int __native_thunk(_Rp (*__f)(_Pp...), const char *__input,
       __res.clear();
     }
   }
-  char *__buf = static_cast<char *>(::std::malloc(__res.size() + 1));
-  if (!__buf)
-    return 4;
-  ::std::memcpy(__buf, __res.data(), __res.size());
-  *__output = __buf;
-  *__outn = __res.size();
-  return __status;
+  return __native_reply(__res, __status, __output, __outn);
+} catch (...) {
+  return 4;
+}
+
+/// The entry of the unit the compiler makes for an exception of a type the
+/// native function's unit did not catch (status 2): __input is the address
+/// of that exception (8 bytes); _Thrown names its type. Status 3 as from
+/// __native_thunk, 1 for a bad_wire, 2 when the type does not cross.
+template <class _Thrown>
+int __native_catch_pending(const char *__input, unsigned long long __n,
+                           char **__output, unsigned long long *__outn) try {
+  unsigned long long __a = 0;
+  for (unsigned __i = 0; __i < 8 && __i < __n; ++__i)
+    __a |= (unsigned long long)(unsigned char)__input[__i] << (8 * __i);
+  exception_ptr &__slot =
+      *reinterpret_cast<exception_ptr *>(static_cast<__UINTPTR_TYPE__>(__a));
+  exception_ptr __e = ::std::move(__slot);
+  __slot = nullptr;
+  ::std::string __res;
+  int __status = 2;
+  try {
+    if (__native_catch(__e, __res, __native_types<>{}, __native_types<>{},
+                       _Thrown{}))
+      __status = 3;
+    else
+      __res.clear();
+  } catch (const __native_wire_error &__x) {
+    __status = 1;
+    __res = __x.__what;
+  }
+  return __native_reply(__res, __status, __output, __outn);
 } catch (...) {
   return 4;
 }

@@ -1,6 +1,6 @@
 // recon/spec/behavior.md 17.4, examples 1 and 2: <gtl/macros>: the
 // declarations of the synopsis, and a module that gives importers the GL_*
-// macros of a header as constants.
+// macros of a header as macros without '!' that read as in C.
 
 // REQUIRES: cxx-stdlib
 // DEFINE: %{cc} = %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -I%t/inc
@@ -23,14 +23,11 @@ void glBegin(unsigned mode);
 #include <concepts>
 #include <string>
 #include <vector>
-using enum gtl::macro_form;
-static_assert(std::is_scoped_enum_v<gtl::macro_form>);
-constexpr gtl::macro_form forms[] = {constant, reference, type, function, macro};
 static_assert(std::same_as<decltype(gtl::imported_macro::macro), std::string>);   // the preprocessor macro's name
 static_assert(std::same_as<decltype(gtl::imported_macro::name), std::string>);    // the name declared for it
-static_assert(std::same_as<decltype(gtl::imported_macro::form), gtl::macro_form>);
-static_assert(!gtl::import_options{}.exported && !gtl::import_options{}.classify);
-static_assert(gtl::import_options{.exported = true, .classify = true}.classify);
+static_assert(!gtl::import_options{}.exported && gtl::import_options{.exported = true}.exported);
+// imported_macro has the two members only.
+static_assert(std::meta::nonstatic_data_members_of(^^gtl::imported_macro, std::meta::access_context::unchecked()).size() == 2);
 
 #define ONE 1
 #define TWO (ONE + ONE)
@@ -43,8 +40,8 @@ namespace all {
     // One entry per selected macro; their order is that of preprocessor_definitions (unspecified).
     bool one = false, two = false;
     for (const gtl::imported_macro &m : made) {
-      one = one || (m.macro == "ONE" && m.name == "ONE" && m.form == constant);
-      two = two || (m.macro == "TWO" && m.name == "TWO" && m.form == macro);
+      one = one || (m.macro == "ONE" && m.name == "ONE");
+      two = two || (m.macro == "TWO" && m.name == "TWO");
     }
     if (made.size() != 2 || !one || !two)
       throw "import_c_macros";
@@ -52,7 +49,7 @@ namespace all {
 }
 #undef ONE
 #undef TWO
-static_assert(all::ONE == 1);
+static_assert(all::ONE == 1 && all::TWO == 2);
 // The defaults of Select and Rename.
 static_assert(gtl::select_all{}("A", "1") && std::string(gtl::keep_name{}("A")) == "A");
 
@@ -76,6 +73,6 @@ namespace gl {
 // expected-no-diagnostics
 // an importer:
 import gl;
-static_assert(gl::TRIANGLES == 0x0004);    // OK: a constant
+static_assert(gl::TRIANGLES == 0x0004);    // OK: reads as 0x0004
 static_assert(gl::COLOR_BUFFER_BIT == 0x4000 && gl::VERSION_STRING[0] == '4');
 void draw() { gl::BEGIN_TRIANGLES; }       // a macro without '!': reads as glBegin(0x0004)

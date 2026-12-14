@@ -77,6 +77,10 @@ struct InjectionSite {
   /// up at namespace scope (SemaTokenInjection::LookupMarkScope); 0 for
   /// none.
   uint64_t LookupMark = 0;
+  /// The tokens are parsed at an instantiation, as non-dependent code of the
+  /// specialization (T3-INST, T4-SPEC): unqualified names do not find
+  /// members of its dependent bases (spec 3a.1; TIDependentBaseAttr).
+  bool AtInstantiation = false;
 
   /// Records the site of the Scope chain \p S (the parser's current scope)
   /// whose innermost context is \p Context.
@@ -295,6 +299,14 @@ public:
   virtual ExprResult
   InjectExpressionAtInstantiation(const TokenSequence *Seq, SourceRange Site,
                                   const InjectionSite &At) = 0;
+
+  /// Spec 3a.2 (-fexperimental-macro-support): parses the kept tokens
+  /// \p Toks of the body of the function template pattern \p Pattern (from
+  /// '{', ':' or 'try') as its body, as template code with the names of
+  /// \p At, where a specialization of it is being instantiated.
+  virtual void ReadTemplateBodyAtInstantiation(FunctionDecl *Pattern,
+                                               ArrayRef<Token> Toks,
+                                               const InjectionSite &At) = 0;
 
   /// The result of a well-formedness trial: whether no error was diagnosed
   /// before the parser reached the cut-off; whether the parse stopped inside

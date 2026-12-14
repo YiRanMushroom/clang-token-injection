@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <meta>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -38,12 +39,8 @@ namespace gtl {
 class string;
 
 namespace __str {
-[[noreturn]] consteval void __error(const char *__what) {
-  std::size_t __n = 0;
-  while (__what[__n])
-    ++__n;
-  (void)__builtin_meta_library_error(__what, __n);
-  __builtin_unreachable();
+[[noreturn]] consteval void __error(std::string_view __what) {
+  std::meta::library_error(__what);
 }
 
 /// A text a gtl::string takes: what converts to std::string_view, but not a
@@ -65,6 +62,11 @@ class string {
   std::meta::raw::address __p_ = 0;
   std::size_t __n_ = 0;
   std::size_t __cap_ = 0;
+  // A reflection, so the value is consteval-only ([expr.const], P4101): the
+  // object exists only in constant evaluation, so a variable outside an
+  // immediate function context that holds one is ill-formed where it is
+  // declared, and a constexpr function or lambda that holds one is immediate.
+  std::meta::info __consteval_only_ = ^^int;
   /// data(): the text as a string literal, made when first asked for after a
   /// change.
   mutable const char *__view_ = nullptr;
@@ -85,9 +87,10 @@ class string {
     __p_ = __q;
     __cap_ = __c;
   }
+  // A position past the end: std::out_of_range, as std::string throws.
   consteval void __check_pos(std::size_t __pos, const char *__what) const {
     if (__pos > __n_)
-      __str::__error(__what);
+      throw std::out_of_range(__what);
   }
   /// \p __len more characters at the end, to fill; returns where they start.
   /// The common change, without __open's general case.
@@ -236,7 +239,7 @@ public:
   consteval reference operator[](size_type __i) { return reference(this, __i); }
   consteval char at(size_type __i) const {
     if (__i >= __n_)
-      __str::__error("gtl::string::at: position out of range");
+      throw std::out_of_range("gtl::string::at: position out of range");
     return (*this)[__i];
   }
   consteval char front() const { return (*this)[0]; }
@@ -256,7 +259,7 @@ public:
   template <__str::__view _Tp> consteval string &append(const _Tp &__t) {
     std::string_view __s(__t);
     std::size_t __m = __s.size();
-    __builtin_meta_raw_copy_from(__extend(__m), __s.data(), __m);
+    std::meta::raw::copy_from(__extend(__m), __s);
     return *this;
   }
   consteval string &append(const string &__s) {
@@ -267,8 +270,8 @@ public:
     return *this;
   }
   consteval string &append(const char *__s) {
-    std::size_t __m = __builtin_strlen(__s);
-    __builtin_meta_raw_copy_from(__extend(__m), __s, __m);
+    std::string_view __v(__s);
+    std::meta::raw::copy_from(__extend(__v.size()), __v);
     return *this;
   }
   consteval string &append(size_type __n, char __c) {
@@ -278,7 +281,7 @@ public:
   consteval string &append(std::string_view __s, size_type __pos,
                            size_type __n = npos) {
     if (__pos > __s.size())
-      __str::__error("gtl::string::append: position out of range");
+      throw std::out_of_range("gtl::string::append: position out of range");
     return append(__s.substr(__pos, __n));
   }
   template <__str::__view _Tp> consteval string &operator+=(const _Tp &__t) {
@@ -291,7 +294,7 @@ public:
     return *this;
   }
   consteval void push_back(char __c) {
-    __builtin_meta_raw_store8(__extend(1), static_cast<unsigned char>(__c));
+    std::meta::raw::store(__extend(1), static_cast<unsigned char>(__c));
   }
   consteval void pop_back() {
     if (__n_ == 0)

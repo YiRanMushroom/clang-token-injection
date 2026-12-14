@@ -25,4 +25,4 @@ consteval { queue_injection(call); }   // expected-note {{injected here}} expect
 
 // The same through the + operator.
 constexpr auto call2 = ^^{ constexpr int c = } + name_only + ^^{ (1); };
-consteval { queue_injection(call2); }  // expected-note {{injected here}} expected-error {{use of undeclared identifier 'PLUS_ONE'}}
+consteval { queue_injection(call2); }  // expected-note {{injected here}} expected-error {{'PLUS_ONE' is defined as a function-like macro}}

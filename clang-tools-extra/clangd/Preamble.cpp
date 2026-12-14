@@ -36,6 +36,7 @@
 #include "clang/Frontend/CompilerInvocation.h"
 #include "clang/Frontend/FrontendActions.h"
 #include "clang/Frontend/PrecompiledPreamble.h"
+#include "clang/Lex/DependencyDirectivesScanner.h"
 #include "clang/Lex/HeaderSearch.h"
 #include "clang/Lex/Lexer.h"
 #include "clang/Lex/PPCallbacks.h"
@@ -743,6 +744,26 @@ buildPreamble(PathRef FileName, CompilerInvocation CI,
   return nullptr;
 }
 
+/// Whether the directives scanner sees a module or import line in
+/// \p Contents. One it cannot scan is taken to have one.
+static bool hasModuleLines(llvm::StringRef Contents) {
+  SmallVector<dependency_directives_scan::Token> Tokens;
+  SmallVector<dependency_directives_scan::Directive> Directives;
+  if (scanSourceForDependencyDirectives(Contents, Tokens, Directives))
+    return true;
+  return llvm::any_of(Directives, [](const auto &D) {
+    switch (D.Kind) {
+    case dependency_directives_scan::cxx_module_decl:
+    case dependency_directives_scan::cxx_import_decl:
+    case dependency_directives_scan::cxx_export_module_decl:
+    case dependency_directives_scan::cxx_export_import_decl:
+      return true;
+    default:
+      return false;
+    }
+  });
+}
+
 bool isPreambleCompatible(const PreambleData &Preamble,
                           const ParseInputs &Inputs, PathRef FileName,
                           const CompilerInvocation &CI) {
@@ -758,6 +779,14 @@ bool isPreambleCompatible(const PreambleData &Preamble,
   // import has been introduced.
   auto RequiredModulesMatch = [&]() -> bool {
     if (!Inputs.ModulesManager || !Preamble.RequiredModules)
+      return true;
+    // Checked after CanReuse: the preamble and the files it includes are
+    // unchanged, so if they required no module, only a module or import line
+    // of the file itself can add one. Modules support is on by default; a
+    // file of a project without modules is not scanned on every edit (review
+    // E18).
+    if (Preamble.RequiredModules->getRequiredModuleNames().empty() &&
+        !hasModuleLines(Inputs.Contents))
       return true;
     auto NewNames = Inputs.ModulesManager->getRequiredModuleNames(FileName);
     llvm::StringSet<> NewNameSet;

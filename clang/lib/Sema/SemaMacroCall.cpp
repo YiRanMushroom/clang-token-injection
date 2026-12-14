@@ -57,6 +57,7 @@
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclFriend.h"
 #include "clang/AST/DeclTemplate.h"
+#include "clang/AST/DynamicRecursiveASTVisitor.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/PrettyPrinter.h"
@@ -221,20 +222,35 @@ static Expr *checkMacroImplementation(Sema &S, const FunctionDecl *Macro,
 
 void SemaTokenInjection::ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form,
                                                Expr *Impl) {
-  if (Form == TIMacroAttr::NoBangForm) {
-    // 3.10: nothing else of the name in the same scope. (The declaration
-    // is not visible yet.)
-    LookupResult Prev(SemaRef, FD->getDeclName(), FD->getLocation(),
+  // 3.10: nothing else of the name of a macro declared without '!' in the
+  // same scope, a macro with '!' (named X!) included. (The declaration is not
+  // visible yet.)
+  auto Conflict = [&](DeclarationName Name, bool OnlyPlain) {
+    LookupResult Prev(SemaRef, Name, FD->getLocation(),
                       Sema::LookupOrdinaryName);
     Prev.suppressDiagnostics();
     SemaRef.LookupQualifiedName(Prev, FD->getDeclContext());
-    if (!Prev.empty()) {
+    for (NamedDecl *D : Prev) {
+      const auto *M = D->getUnderlyingDecl()->getAsFunction();
+      const auto *A = M ? M->getAttr<TIMacroAttr>() : nullptr;
+      if (OnlyPlain && !(A && A->getForm() == TIMacroAttr::NoBangForm))
+        continue;
       Diag(FD->getLocation(), diag::err_ti_plain_macro_conflict)
-          << FD->getDeclName();
-      Diag((*Prev.begin())->getLocation(), diag::note_previous_declaration);
+          << (OnlyPlain ? Name : FD->getDeclName());
+      Diag(D->getLocation(), diag::note_previous_declaration);
       FD->setInvalidDecl();
+      return;
     }
+  };
+  if (Form == TIMacroAttr::NoBangForm) {
+    Conflict(FD->getDeclName(), /*OnlyPlain=*/false);
+    if (!FD->isInvalidDecl())
+      Conflict(getMacroIdentifier(FD->getIdentifier()), /*OnlyPlain=*/false);
     FD->getIdentifier()->setIsTIPlainMacro();
+  } else if (IdentifierInfo *II = FD->getIdentifier();
+             II && II->getName().ends_with("!")) {
+    Conflict(&getASTContext().Idents.get(II->getName().drop_back()),
+             /*OnlyPlain=*/true);
   }
   if (Form == TIMacroAttr::OperatorForm)
     noteOperatorMacro();
@@ -309,9 +325,11 @@ bool SemaTokenInjection::diagnoseMacroUse(const NamedDecl *D,
     return true;
   }
   // 3.10: an expression that finds a macro declared without '!' is a
-  // dependent name that finds it only at the instantiation.
+  // dependent name that finds it only at the instantiation, or the name of
+  // the macro in an expansion of itself, where it is not a call.
   if (A->getMacroForm() == TIMacroAttr::NoBangForm) {
-    Diag(Loc, diag::err_ti_plain_macro_late) << FD;
+    Diag(Loc, diag::err_ti_plain_macro_late)
+        << FD << !SemaRef.inTemplateInstantiation();
     return true;
   }
   Diag(Loc, diag::err_ti_macro_expr_use)
@@ -600,6 +618,11 @@ bool SemaTokenInjection::canBeMacroTemplateName(Scope *Sc,
   M.suppressDiagnostics();
   if (SemaRef.LookupName(M, Sc))
     return true;
+  return mayNameTemplate(Sc, Name, NameLoc);
+}
+
+bool SemaTokenInjection::mayNameTemplate(Scope *Sc, IdentifierInfo *Name,
+                                         SourceLocation NameLoc) {
   LookupResult R(SemaRef, DeclarationNameInfo(Name, NameLoc),
                  Sema::LookupOrdinaryName);
   R.suppressDiagnostics();
@@ -698,6 +721,58 @@ static void checkMacroAccess(Sema &S, LookupResult &R, FunctionDecl *Macro,
     }
 }
 
+/// Spec 3a.2 (-fexperimental-macro-support): a generic lambda with a
+/// capture-default is read where it is, so that its implicit captures are
+/// known when the closure is made; a macro call there whose choice depends on
+/// the lambda's own parameters cannot be decided. Reports it and returns true
+/// if a dependent argument of \p ArgExprs names a parameter of the innermost
+/// lambda or a type of its template parameters.
+static bool diagnoseDefaultCaptureWait(Sema &S, SourceLocation NameLoc,
+                                       IdentifierInfo *MacroName,
+                                       ArrayRef<Expr *> ArgExprs) {
+  if (!S.getLangOpts().ExperimentalMacroSupport)
+    return false;
+  sema::LambdaScopeInfo *LSI = S.getCurLambda();
+  if (!LSI || LSI->ImpCaptureStyle == sema::LambdaScopeInfo::ImpCap_None ||
+      !LSI->CallOperator)
+    return false;
+  struct Finder : DynamicRecursiveASTVisitor {
+    const CXXMethodDecl *Op;
+    unsigned Depth;
+    bool HasDepth;
+    const NamedDecl *Found = nullptr;
+    bool VisitDeclRefExpr(DeclRefExpr *E) override {
+      if (isa<ParmVarDecl>(E->getDecl()) &&
+          E->getDecl()->getDeclContext() == Op && E->isTypeDependent())
+        Found = E->getDecl();
+      return !Found;
+    }
+    bool VisitTemplateTypeParmType(TemplateTypeParmType *T) override {
+      if (HasDepth && T->getDepth() == Depth && T->getDecl())
+        Found = T->getDecl();
+      return !Found;
+    }
+  } F;
+  F.Op = LSI->CallOperator;
+  F.HasDepth = LSI->TemplateParams.size() || LSI->GLTemplateParameterList;
+  F.Depth = LSI->AutoTemplateParameterDepth;
+  for (Expr *E : ArgExprs) {
+    if (!E->isTypeDependent() && !E->isValueDependent())
+      continue;
+    F.TraverseStmt(E);
+    if (!F.Found)
+      F.TraverseType(E->getType());
+    if (F.Found)
+      break;
+  }
+  if (!F.Found)
+    return false;
+  S.Diag(NameLoc, diag::err_ti_lambda_default_capture_macro)
+      << MacroName << F.Found;
+  S.Diag(LSI->IntroducerRange.getBegin(), diag::note_ti_lambda_list_captures);
+  return true;
+}
+
 SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name, SourceLocation NameLoc,
     const TemplateArgumentListInfo *TemplateArgs, const MacroReceiver *Receiver,
@@ -789,8 +864,9 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
       return Result;
     }
 
-  // Without a qualifier argument-dependent lookup may still find one (3.5).
-  if (R.empty() && SS.isNotEmpty()) {
+  // Spec 3.5: only a receiver call may still be found by argument-dependent
+  // lookup.
+  if (R.empty() && (SS.isNotEmpty() || !Receiver)) {
     Diag(NameLoc, diag::err_ti_macro_undeclared) << MacroName;
     return {};
   }
@@ -798,9 +874,9 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   // 3.4: the arguments at the positions where the declarations found have a
   // written type are analyzed where they are written, the others are not
   // looked at; where one has '...' and another a type, the call is
-  // ill-formed. With nothing found, every argument is analyzed (for
-  // argument-dependent lookup, 3.5); with '...' everywhere, nothing is, and
-  // argument-dependent lookup adds nothing.
+  // ill-formed. With nothing found (a receiver call), every argument is
+  // analyzed (for argument-dependent lookup, 3.5); with '...' everywhere,
+  // nothing is, and argument-dependent lookup adds nothing.
   unsigned Want = Receiver ? TIMacroAttr::ReceiverForm : TIMacroAttr::PlainForm;
   SmallVector<const NamedDecl *, 4> Found;
   for (const NamedDecl *D : R)
@@ -813,7 +889,9 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     if (Mixed)
       Limit = std::min(Limit, *Mixed);
   }
-  bool UseADL = SS.isEmpty() && (Found.empty() || Limit != 0 || Receiver);
+  // Spec 3.5 (P3294 89891be): argument-dependent lookup only for the
+  // receiver form (and operators); name!(...) uses ordinary lookup alone.
+  bool UseADL = SS.isEmpty() && Receiver;
   SmallVector<Expr *, 4> ArgExprs;
   SmallVector<Token, 16> ImplArgs;
   bool More = false;
@@ -859,6 +937,8 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
         substituteKnown(ArgExprs, Known, /*Evaluated=*/PackArgs)) {
       ArgExprs.assign(Known.begin(), Known.end());
     } else if (isParsingTemplateCode()) {
+      if (diagnoseDefaultCaptureWait(S, NameLoc, MacroName, ArgExprs))
+        return {};
       return MacroExpansion::dependent(/*IsExpression=*/true);
     } else {
       // 3.7: where the template is defined. If the choice depends on a
@@ -876,8 +956,11 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
         selectMacro(S, Sc, R, UseADL, TemplateArgs, Receiver, ArgExprs,
                     /*NoneAccepts=*/nullptr, &ADLArgs, DependentArgs,
                     UnknownReceiver, &ChoiceDepends, Analyzed);
-      if (ChoiceDepends)
+      if (ChoiceDepends) {
+        if (diagnoseDefaultCaptureWait(S, NameLoc, MacroName, ArgExprs))
+          return {};
         return MacroExpansion::dependent(/*IsExpression=*/true);
+      }
       ASTContext &Ctx = S.Context;
       for (Expr *&E : ArgExprs)
         if (E->isTypeDependent())

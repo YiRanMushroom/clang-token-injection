@@ -105,141 +105,15 @@ consteval token_sequence __native_tokens_of(info __r) {
   return __r == info() ? token_sequence() : token_sequence(__token_tag(), __r);
 }
 
-// ---- program side: operations on one token for <gtl/tokens> ------------
-// Here rather than in gtl/tokens so that native code reaches them through
-// queries (17.1: the gtl helpers take native tokens too).
+// ---- program side: a token's spelling (17) --------------------------------
 
-/// gtl::spelling_of: the spelling of the token __t as written.
-consteval __token_text __token_spelling(token __t) {
-  return __token_text(__builtin_ti_token_text(5, __t.__info()));
-}
-/// The change of bracket depth at the token __t: +1 for an opening bracket,
-/// -1 for a closing one, 0 for others (also as digraphs).
-consteval int __token_bracket_step(token __t) {
-  long __p = __builtin_ti_token_query(3, __t.__info());
-  if (__p < 0)
-    return 0;
-  switch (static_cast<punctuator>(__p)) {
-  case punctuator::left_paren:
-  case punctuator::left_square:
-  case punctuator::left_brace:
-    return 1;
-  case punctuator::right_paren:
-  case punctuator::right_square:
-  case punctuator::right_brace:
-    return -1;
-  default:
-    return 0;
-  }
-}
-
-/// The characters by which gtl matches the punctuator token __t (17.1): its
-/// primary spelling, so a digraph as the punctuator it is (<: as [); empty
-/// for any other token and for an alternative token spelled with letters
-/// (`and`), which is matched as a whole.
-consteval __token_text __token_punct_chars(token __t) {
-  long __p = __builtin_ti_token_query(3, __t.__info());
-  if (__p < 0)
-    return __token_text("");
-  __token_text __w = __token_spelling(__t);
-  if (__w.empty() || (__w[0] >= 'a' && __w[0] <= 'z') ||
-      (__w[0] >= 'A' && __w[0] <= 'Z') || __w[0] == '_')
-    return __token_text("");
-  return symbol_of(static_cast<punctuator>(__p));
-}
-
-/// Whether the integral value __v fits the integral type _Tp.
-template <class _Tp, class _Up> consteval bool __fits_integral(_Up __v) {
-  if constexpr (::std::is_same_v<_Tp, bool>) {
-    return __v == _Up(0) || __v == _Up(1);
-  } else if constexpr (::std::is_same_v<_Up, bool> ||
-                       !::std::numeric_limits<_Up>::is_signed) {
-    return static_cast<unsigned long long>(__v) <=
-           static_cast<unsigned long long>((::std::numeric_limits<_Tp>::max)());
-  } else {
-    long long __s = __v;
-    if (__s < 0)
-      return ::std::numeric_limits<_Tp>::is_signed &&
-             __s >= static_cast<long long>((::std::numeric_limits<_Tp>::min)());
-    return static_cast<unsigned long long>(__s) <=
-           static_cast<unsigned long long>((::std::numeric_limits<_Tp>::max)());
-  }
-}
-
-/// The value __v (of the literal's type _Up) as a _Tp, if it fits.
-template <class _Tp, class _Up> consteval _Tp __literal_as(info __v) {
-  _Up __u = extract<_Up>(__v);
-  if constexpr (::std::is_floating_point_v<_Tp>) {
-    if constexpr (::std::is_floating_point_v<_Up>) {
-      // A value out of the range of _Tp does not fit; rounding does.
-      if (__u == __u && __u - __u == __u - __u) {
-        long double __l = __u;
-        if (__l > (::std::numeric_limits<_Tp>::max)() ||
-            __l < -(::std::numeric_limits<_Tp>::max)())
-          __token_error(
-              "literal_value: the value does not fit the type");
-      }
-    }
-    return static_cast<_Tp>(__u);
-  } else {
-    if constexpr (::std::is_floating_point_v<_Up>) {
-      __token_error(
-          "literal_value: a floating value does not fit an integral type");
-    } else {
-      if (!__fits_integral<_Tp>(__u))
-        __token_error(
-            "literal_value: the value does not fit the type");
-      return static_cast<_Tp>(__u);
-    }
-  }
-}
-
-/// gtl::literal_value: the value of the literal token __t: _Tp integral, floating, bool, char
-/// (or another character type) or ::std::string (a string literal,
-/// unescaped). A token that is not such a literal, or a value that does not
-/// fit _Tp, is an error (an exception).
-template <class _Tp> consteval _Tp __token_literal_value(token __t) {
-  if constexpr (::std::is_same_v<_Tp, ::std::string>) {
-    long __n = __builtin_ti_token_query(7, __t.__info());
-    if (__n < 0)
-      __token_error(
-          "literal_value: the token is not an ordinary or UTF-8 string "
-          "literal");
-    return ::std::string(__builtin_ti_token_text(6, __t.__info()),
-                       static_cast<::std::size_t>(__n));
-  } else {
-    static_assert(::std::is_arithmetic_v<_Tp>,
-                  "literal_value: the type is not integral, floating, "
-                  "bool, a character type or ::std::string");
-    // Throws if __t is not a literal.
-    info __v = __builtin_ti_token_seq(13, __t.__info());
-    info __ty = type_of(__v);
-#define __GTL_LITERAL_TYPE(_Up)                                                \
-  if (__ty == ^^_Up)                                                           \
-    return __literal_as<_Tp, _Up>(__v);
-    __GTL_LITERAL_TYPE(bool)
-    __GTL_LITERAL_TYPE(char)
-    __GTL_LITERAL_TYPE(signed char)
-    __GTL_LITERAL_TYPE(unsigned char)
-    __GTL_LITERAL_TYPE(wchar_t)
-    __GTL_LITERAL_TYPE(char8_t)
-    __GTL_LITERAL_TYPE(char16_t)
-    __GTL_LITERAL_TYPE(char32_t)
-    __GTL_LITERAL_TYPE(short)
-    __GTL_LITERAL_TYPE(unsigned short)
-    __GTL_LITERAL_TYPE(int)
-    __GTL_LITERAL_TYPE(unsigned int)
-    __GTL_LITERAL_TYPE(long)
-    __GTL_LITERAL_TYPE(unsigned long)
-    __GTL_LITERAL_TYPE(long long)
-    __GTL_LITERAL_TYPE(unsigned long long)
-    __GTL_LITERAL_TYPE(float)
-    __GTL_LITERAL_TYPE(double)
-    __GTL_LITERAL_TYPE(long double)
-#undef __GTL_LITERAL_TYPE
-    __token_error(
-        "literal_value: the literal's type is not an arithmetic type");
-  }
+/// The characters of the token __t: for a token from source, as written (a
+/// literal with its prefix and quotes); for a token of tokenize, its
+/// characters in the string; for an entity or value token, a spelling for
+/// people only, as display_string_of.
+consteval ::std::string_view spelling_of(token __t) {
+  __token_text __s(__builtin_ti_token_text(5, __t.__info()));
+  return ::std::string_view(__s.data(), __s.size());
 }
 
 // ---- new in 4.4, in std::meta and in std::meta::native ------------------
@@ -920,6 +794,15 @@ bool is_value_token(const token &__t) {
 template <class _Dp = void>
 bool is_joint(const token &__t) {
   return __result_bool(__lquery<_Dp>("is_joint", __t));
+}
+/// The characters of the token __t (17; std::meta::spelling_of).
+template <class _Dp = void>::std::string spelling_of(const token &__t) {
+  return __result_text(__lquery<_Dp>("spelling_of", __t));
+}
+/// The value of the literal token __t (17; std::meta::literal_of), as the
+/// compiler reads it.
+template <class _Dp = void> info literal_of(const token &__t) {
+  return __result_info(__lquery<_Dp>("literal_of", __t));
 }
 /// The entity an entity token holds.
 template <class _Dp = void>

@@ -48,12 +48,37 @@ struct P { char c; double d; };
 struct Q : P { std::meta::info r; E e[2]; raw::address a; };
 struct Ref { int &r; };
 struct Ptr { int *p; };
-struct Bits { int b : 3; };
+struct Bits { int b : 3; unsigned u : 5; bool f : 1; int w; };
 union U { int i; };
 struct NotTrivial { NotTrivial(const NotTrivial &); };
-static_assert(raw::storable<P> && raw::storable<Q> && raw::storable<int[3]>);
-static_assert(!raw::storable<Ref> && !raw::storable<Ptr> && !raw::storable<Bits> &&
-              !raw::storable<U> && !raw::storable<NotTrivial> && !raw::storable<int *>);
+static_assert(raw::storable<P> && raw::storable<Q> && raw::storable<int[3]> &&
+              raw::storable<Bits>);
+static_assert(!raw::storable<Ref> && !raw::storable<Ptr> && !raw::storable<U> &&
+              !raw::storable<NotTrivial> && !raw::storable<int *>);
+
+// Every raw-storable type keeps its value: 128-bit integers, x86's 80-bit
+// long double (with padding), bit-fields (in the program's layout).
+consteval bool wide() {
+  raw::address p = raw::alloc(64);
+  bool ok = true;
+#ifdef __SIZEOF_INT128__
+  raw::store<unsigned __int128>(p, (unsigned __int128)1 << 100 | 5);
+  raw::store<__int128>(p + 16, -((__int128)1 << 90));
+  ok = ok && raw::load<unsigned __int128>(p) == ((unsigned __int128)1 << 100 | 5) &&
+       raw::load<__int128>(p + 16) == -((__int128)1 << 90) &&
+       raw::load<unsigned long long>(p + 8) == 1ull << 36;
+#endif
+  raw::store<long double>(p + 32, 1.25L);
+  ok = ok && raw::load<long double>(p + 32) == 1.25L;
+  Bits b{-3, 17, true, 9};
+  raw::store<Bits>(p + 48, b);
+  Bits l = raw::load<Bits>(p + 48);
+  ok = ok && l.b == -3 && l.u == 17 && l.f && l.w == 9 &&
+       raw::load<int>(p + 48 + offsetof(Bits, w)) == 9;
+  raw::free(p);
+  return ok;
+}
+static_assert(wide());
 consteval bool objects() {
   raw::address p = raw::alloc(2 * sizeof(Q));
   Q q;

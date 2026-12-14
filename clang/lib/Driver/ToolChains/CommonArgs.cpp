@@ -681,6 +681,22 @@ void tools::addLinkerCompressDebugSectionsOption(
   }
 }
 
+bool tools::isNativeTargetChoice(const Arg &A) {
+  using namespace options;
+  const Option &O = A.getOption();
+  // -m... (-march=, -m32, -mllvm, ...).
+  if (O.matches(OPT_m_Group))
+    return true;
+  for (unsigned ID :
+       {OPT_target, OPT_target_legacy_spelling, OPT__sysroot_EQ, OPT_isysroot,
+        OPT_gcc_toolchain, OPT_mllvm, OPT_fuse_ld_EQ, OPT_static,
+        OPT_static_libstdcxx, OPT_static_libgcc, OPT_rtlib_EQ, OPT_unwindlib_EQ,
+        OPT_stdlib_EQ, OPT_fms_runtime_lib_EQ})
+    if (O.matches(ID))
+      return true;
+  return false;
+}
+
 bool tools::useMachORelocatableDwarf(const llvm::Triple &T,
                                      unsigned DwarfVersion) {
   // 32-bit ARM and x86 Mach-O use scattered relocations.

@@ -152,7 +152,8 @@ consteval dual!(...) = dual_any;
 consteval dual!(int) = dual_impl;
 int dual1 = dual!(1); // expected-error {{argument 1 of the call of macro dual! is '...' in a declaration found for the call and has a written type in another}}
 
-// 3.5 How the macro is found.
+// 3.5 How the macro is found (P3294 89891be: no argument-dependent lookup
+// for name!(...); a friend is found through a receiver).
 namespace lib {
   struct Pt { int x; };
   consteval seq show_pt(seq, seq a) { return ^^{ (\(a)).x }; }
@@ -160,7 +161,9 @@ namespace lib {
   consteval len2!(this auto&&, ...) = len_impl;
 }
 constexpr lib::Pt pt{1};
-static_assert(show!(pt) == 1);
+int show_adl = show!(pt); // expected-error {{no macro 'show!' accepts the arguments}}
+static_assert(lib::show!(pt) == 1);
+using lib::show;
 int show = 0;
 static_assert(show!(pt) == 1);
 auto a2 = s.len2!(); // expected-error {{there is no macro 'len2!'}}
@@ -172,11 +175,12 @@ consteval seq make_impl(seq, seq a) { return ^^{ \(a) + 1 }; }
 consteval seq describe_impl(seq, seq) { return ^^{ 5 }; }
 struct S {
   consteval make!(int) = make_impl;
-  friend consteval describe!(const S&) = describe_impl;
+  friend consteval describe!(this const S&) = describe_impl;
 };
 constexpr S s_obj;
 static_assert(S::make!(1) == 2);
-static_assert(describe!(s_obj) == 5);
+static_assert(s_obj.describe!() == 5);
+int describe_plain = describe!(s_obj); // expected-error {{there is no macro 'describe!'}}
 int no_make = make!(1); // expected-error {{there is no macro 'make!'}}
 
 // A macro cannot be reflected.

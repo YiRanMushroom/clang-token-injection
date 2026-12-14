@@ -729,7 +729,7 @@ bool ContinuationIndenter::mustBreak(const LineState &State) {
   }
 
   if (Current.is(TT_FunctionDeclarationName) &&
-      !State.Line->ReturnTypeWrapped &&
+      !State.Line->ReturnTypeWrapped && !State.Line->DecoratorWrapped &&
       // Don't break before a C# function when no break after return type.
       (!Style.isCSharp() ||
        Style.BreakAfterReturnType > FormatStyle::RTBS_ExceptShortType) &&
@@ -1723,7 +1723,8 @@ ContinuationIndenter::getNewLineColumn(const LineState &State) {
          !Current.isBinaryOperator()))) ||
       (!Style.IndentWrappedFunctionNames &&
        NextNonComment->isOneOf(tok::kw_operator, TT_FunctionDeclarationName)) ||
-      (State.Line->ReturnTypeWrapped && PreviousNonComment &&
+      ((State.Line->ReturnTypeWrapped || State.Line->DecoratorWrapped) &&
+       PreviousNonComment &&
        isReturnTypePrefixSpecifier(*PreviousNonComment))) {
     return std::max(IndentationAndAlignment(CurrentState.LastSpace),
                     CurrentState.Indent);
@@ -2626,7 +2627,12 @@ unsigned ContinuationIndenter::addGcppTokenLiteral(const FormatToken &Current,
                                                    bool DryRun) {
   StringRef Text = Current.TokenText;
   SmallVector<const char *, 8> Starts;
-  skipGcppGroup(Text.data() + Text.find('{'), Text.end(), &Starts);
+  // The lexer reads up to the end of the file's buffer; the group closes at
+  // the end of the token.
+  StringRef Buffer =
+      SourceMgr.getBufferData(SourceMgr.getFileID(Current.Tok.getLocation()));
+  skipGcppGroup(getFormattingLangOpts(Style), Text.data() + Text.find('{'),
+                Buffer.end(), &Starts);
   if (Starts.empty() || State.Line->InPPDirective || Current.Finalized)
     return addMultilineToken(Current, State);
 

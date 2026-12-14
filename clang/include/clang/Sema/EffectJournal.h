@@ -40,6 +40,9 @@ public:
   virtual ~JournalEntry();
   /// Undoes the effect. Entries are undone in reverse order of recording.
   virtual void undo(Sema &S) = 0;
+  /// The outermost evaluation has committed: an effect held until then (one
+  /// outside the compiler, which cannot be undone) takes place.
+  virtual void commit(Sema &S) {}
 };
 
 /// A token sequence queued by queue_injection (TokenInjectionSema), which the
@@ -50,8 +53,12 @@ struct PendingInjection {
   /// The namespace or class to inject into, or null: where the block is.
   Decl *Target;
   const TokenSequence *Seq;
-  /// The call of queue_injection.
+  /// Where the tokens are located (spec 0.3a): the block that queued them
+  /// (that of a macro call stands at the call), else the call.
   SourceRange Site;
+  /// The call of queue_injection (or try_queue): who queued them, for
+  /// -fdump-lang-class-final.
+  SourceRange Call;
   /// Identifies the entry for the undo of its effect.
   uint64_t Serial;
 };
@@ -150,6 +157,8 @@ public:
                     const TokenSequence *Tokens, SourceLocation Loc,
                     APValue &Result, std::string &Error) override;
   void nativeDependsOn(StringRef Path) override;
+  /// Records the value of __COUNTER__, given back when undone (a trial).
+  void recordCounter();
   const Module *findImportedModule(StringRef Name) override;
   ModuleExportResult addModuleExport(Decl *D, SourceRange Site) override;
   ModuleExportResult addModuleReexport(const Module *M,

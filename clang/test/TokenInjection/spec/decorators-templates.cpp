@@ -217,3 +217,10 @@ static_assert(va<char>[2] == 3 && sizeof(va<char>) == 3 * sizeof(int));
 consteval decorator_result wrong_var(info) { return replace(^^{ int other_name = 1; }); }
 template <class T> @wrong_var T vw = T();
 int vwi = vw<int>;                                   // expected-error@* {{same kind}}
+
+// 12.3: the function of on_substitution returns nothing; one that returns a
+// decorator_result is an error (review D9).
+consteval decorator_result sub_result(info) { return keep(); }
+consteval decorator_result bad_sub(info) { return on_substitution(^^sub_result); }
+@bad_sub template <class T> struct BadSub { };
+BadSub<int> *bad_sub_p; // expected-error@* {{an 'on_substitution' function must return 'void', not 'decorator_result'}}

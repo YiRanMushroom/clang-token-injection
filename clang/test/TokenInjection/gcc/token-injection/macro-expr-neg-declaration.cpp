@@ -62,14 +62,15 @@ template <class U> consteval auto tmpl_impl(seq, seq a) -> seq { return ^^{ (\(a
 template <class U> constexpr int tmpl_bad = 0;
 template <class U>
 struct W {
-  friend consteval good!(W, int) = tmpl_impl<U>;
+  friend consteval good!(this W, int) = tmpl_impl<U>;
 };
-static_assert(good!(W<int>{}, 3) == 3);	// expected-warning {{left operand of comma operator has no effect}}
+// clang: a friend is found through the receiver (P3294 89891be).
+static_assert(W<int>{}.good!(3) == 3);
 
-// Not in a block.
+// In a block too (spec 3.5; review M14).
 void f() {
-  consteval in_block!(int) = impl;		// expected-error {{an expression macro is declared at namespace or class scope}}
-  consteval operator%(A, A) = impl;		// expected-error {{an operator macro is declared at namespace or class scope}}
+  consteval in_block!(int) = impl;
+  consteval operator%(A, A) = impl;
 }
 
 // An impl may itself be usable as a raw-token macro: it is an ordinary

@@ -20,6 +20,7 @@
 #define LLVM_CLANG_SEMA_SEMADECORATOR_H
 
 #include "clang/AST/DeclarationName.h"
+#include "clang/AST/TemplateBase.h"
 #include "clang/AST/TypeBase.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
@@ -423,16 +424,43 @@ public:
     /// Entity: a class declared, not defined (definitionKey); Op waits for
     /// its definition (on_finalize, on_definition, define_outside; 9.2, 9.3).
     AwaitingDefinition,
+    /// The decorators of the specialization Entity (canonical) ran (12.4).
+    SpecializationRun,
+    /// The decorators of the specialization of the alias template Entity
+    /// for Args ran; Result is what it names when they replaced it, else
+    /// null.
+    AliasSpecialization,
+    /// Entity (givenKey) was given the code Op.Tokens at Op.Site by
+    /// set_body or set_initializer (10.4, 10.5).
+    GivenCode,
+    /// The variable template specialization Entity (canonical) was replaced
+    /// (12.4).
+    ReplacedVarSpecialization,
+    /// Entity: a friend in a class template that declares one entity; its
+    /// annotations are given once (12.4).
+    FriendAnnotation,
+    /// The Index-th annotation of the friend Entity was given.
+    FriendAnnotationGiven,
+    /// Entity: a class with bases (for on_derived attached later, 15.3).
+    ClassWithBases,
+    /// Entity (definitionKey) is a replacement whose first declaration has
+    /// the tokens Op.Tokens (for a token decorator brought in later, 13.2).
+    ReplacementTokens,
   };
   struct Saved {
     SavedKind Kind;
     const Decl *Entity = nullptr;
     const Decl *Metafn = nullptr;
-    QualType Type;
+    QualType Type{};
+    /// Of AliasSpecialization.
+    SmallVector<TemplateArgument, 2> Args{};
+    QualType Result{};
+    /// Of FriendAnnotationGiven.
+    unsigned Index = 0;
     /// Of MemberTemplateMembers, TemplateAddition and AwaitingDefinition:
     /// Kind, Tokens, Metafn, Namespace and Site.
-    Operation Op;
-    SourceLocation Loc;
+    Operation Op{};
+    SourceLocation Loc{};
   };
   /// Calls \p F for each entry that this translation unit made (those read
   /// from an AST file are in that file).
@@ -582,9 +610,18 @@ private:
   /// The operations waiting for a definition read from AST files: their
   /// tokens, or their metafunction.
   llvm::DenseSet<std::pair<const Decl *, const void *>> ReadAwaiting;
+  /// The entries of SpecializationsRun, AliasSpecializations and
+  /// FriendAnnotationsGiven read from AST files.
+  llvm::SmallPtrSet<const Decl *, 4> ReadSpecializationsRun;
+  llvm::DenseSet<const void *> ReadAliasSpecializations;
+  llvm::SmallPtrSet<const Attr *, 4> ReadFriendAnnotationsGiven;
   /// The alias template specializations whose decorators ran, by canonical
   /// type: what each names when a decorator replaced it, else null.
   llvm::DenseMap<const void *, QualType> AliasSpecializations;
+  /// The key of the specialization of \p TD for \p Args in
+  /// AliasSpecializations: its canonical type.
+  const void *aliasSpecializationKey(TypeAliasTemplateDecl *TD,
+                                     ArrayRef<TemplateArgument> Args) const;
   /// Attaches the on_substitution metafunction \p Metafn to the template
   /// \p Entity, and runs it for the specializations formed before; false
   /// after a diagnostic.
@@ -815,7 +852,7 @@ private:
   llvm::DenseMap<const Decl *, SmallVector<Operation, 1>> AddedMembers;
   llvm::DenseMap<const Decl *, SmallVector<AddedBase, 1>> AddedBases;
   /// The tokens of the first declaration of each replacement.
-  llvm::DenseMap<const Decl *, SmallVector<Token, 16>> ReplacementTokens;
+  llvm::DenseMap<const Decl *, const TokenSequence *> ReplacementTokens;
   /// The tokens of the declaration \p D lexed again from its source range.
   void lexDeclaration(const Decl *D, SmallVectorImpl<Token> &Out) const;
 
@@ -866,9 +903,11 @@ private:
   /// A block-scope declaration replaced at its instantiation, and its
   /// replacement (runOnLocalDeclaration).
   llvm::DenseMap<const Decl *, Decl *> LocalReplacements;
-  /// noteFriendAnnotations, and those given to the function already (the
+  /// noteFriendAnnotations (with the friend and the annotation's index
+  /// among its annotations), and those given to the function already (the
   /// pattern names one function: its instantiations are its declarations).
-  llvm::SmallPtrSet<const Attr *, 4> FriendAnnotations;
+  llvm::DenseMap<const Attr *, std::pair<const Decl *, unsigned>>
+      FriendAnnotations;
   llvm::SmallPtrSet<const Attr *, 4> FriendAnnotationsGiven;
   /// The bodies set by set_body and the initializers set by set_initializer
   /// (by the canonical declaration of the entity).

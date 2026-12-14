@@ -17,7 +17,10 @@
 #include "clang/Driver/Compilation.h"
 #include "clang/Driver/Driver.h"
 #include "clang/Driver/Job.h"
+#include "clang/Driver/ToolChain.h"
 #include "clang/Frontend/CompilerInvocation.h"
+#include "clang/Frontend/SerializedDiagnosticReader.h"
+#include "clang/Frontend/SerializedDiagnostics.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
 #include "clang/Sema/NativeUnitBuilder.h"
 #include "llvm/ADT/StringExtras.h"
@@ -49,7 +52,9 @@ public:
 };
 
 /// A driver run: the compilation of a command line, the driver's
-/// diagnostics written to Text.
+/// diagnostics written to Text. Set up as clang_main (tools/driver/driver.cpp)
+/// sets up a run of the same program: a target and driver mode in the
+/// program's name (x86_64-w64-mingw32-clang++) apply.
 struct DriverRun {
   std::string Text;
   llvm::raw_string_ostream OS{Text};
@@ -62,13 +67,24 @@ struct DriverRun {
   std::unique_ptr<driver::Compilation> C;
 
   DriverRun(llvm::StringRef Driver, llvm::ArrayRef<std::string> Args) {
+    driver::ParsedClangName TargetAndMode =
+        driver::ToolChain::getTargetAndModeFromProgramName(Driver);
     Words.push_back(Driver.str());
+    // Before the arguments, which may override them.
+    if (TargetAndMode.TargetIsValid) {
+      Words.push_back("-target");
+      Words.push_back(TargetAndMode.TargetPrefix);
+    }
+    if (TargetAndMode.DriverMode)
+      Words.push_back(TargetAndMode.DriverMode);
     llvm::append_range(Words, Args);
     for (const std::string &W : Words)
       Argv.push_back(W.c_str());
     DiagOpts = CreateAndPopulateDiagOpts(Argv);
+    // The driver's own diagnostics use no suppression mappings (clang_main).
     DiagOpts->DiagnosticSuppressionMappingsFile.clear();
     P = new Printer(OS, *DiagOpts);
+    // A driver named cl reports as clang-cl, not as MSVC (clang_main).
     llvm::StringRef Prefix = llvm::sys::path::stem(Driver);
     P->setPrefix(Prefix.equals_insensitive("cl") ? "clang-cl" : Prefix.str());
     Diags = std::make_unique<DiagnosticsEngine>(DiagnosticIDs::create(),
@@ -76,6 +92,7 @@ struct DriverRun {
     D = std::make_unique<driver::Driver>(Driver,
                                          llvm::sys::getDefaultTargetTriple(),
                                          *Diags, "clang LLVM compiler");
+    D->setTargetAndMode(TargetAndMode);
     C.reset(D->BuildCompilation(Argv));
   }
 
@@ -89,12 +106,45 @@ void trimEnd(std::string &S) {
     S.pop_back();
 }
 
+/// The first error in a serialized diagnostics file.
+class FirstError : public serialized_diags::SerializedDiagnosticReader {
+public:
+  std::string File;
+  unsigned Line = 0;
+
+protected:
+  llvm::DenseMap<unsigned, std::string> Files;
+
+  std::error_code visitFilenameRecord(unsigned ID, unsigned, unsigned,
+                                      llvm::StringRef Name) override {
+    Files[ID] = Name.str();
+    return {};
+  }
+  std::error_code visitDiagnosticRecord(unsigned Severity,
+                                        const serialized_diags::Location &L,
+                                        unsigned, unsigned,
+                                        llvm::StringRef) override {
+    if (!Line && (Severity == serialized_diags::Error ||
+                  Severity == serialized_diags::Fatal)) {
+      File = Files.lookup(L.FileID);
+      Line = L.Line;
+    }
+    return {};
+  }
+};
+
 class DriverNativeUnitBuilder : public NativeUnitBuilder {
 public:
   Result run(llvm::StringRef Driver, llvm::ArrayRef<std::string> Args,
-             llvm::StringRef OutputFile) override {
+             llvm::StringRef OutputFile,
+             llvm::StringRef DiagnosticsFile) override {
     Result R;
-    DriverRun Run(Driver, Args);
+    std::vector<std::string> All(Args.begin(), Args.end());
+    if (!DiagnosticsFile.empty()) {
+      All.push_back("--serialize-diagnostics");
+      All.push_back(DiagnosticsFile.str());
+    }
+    DriverRun Run(Driver, All);
     if (!Run.failed()) {
       std::optional<llvm::StringRef> Redirects[] = {llvm::StringRef(""),
                                                     OutputFile, OutputFile};
@@ -118,6 +168,14 @@ public:
     llvm::sys::fs::remove(OutputFile);
     R.Output = Run.Text + Commands;
     trimEnd(R.Output);
+    if (!DiagnosticsFile.empty()) {
+      FirstError E;
+      if (!E.readDiagnostics(DiagnosticsFile)) {
+        R.FirstErrorFile = std::move(E.File);
+        R.FirstErrorLine = E.Line;
+      }
+      llvm::sys::fs::remove(DiagnosticsFile);
+    }
     return R;
   }
 };
