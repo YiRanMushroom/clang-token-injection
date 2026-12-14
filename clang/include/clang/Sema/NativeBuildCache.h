@@ -109,9 +109,10 @@ public:
   struct Source {
     std::string Name;
     std::optional<std::string> Text;
-    /// Given the output of a compile of it that failed: true if it reported
-    /// the error itself (in place of "does not compile").
-    std::function<bool(StringRef Output)> OnCompileError = {};
+    /// Given the line of the first error a compile of it that failed
+    /// reported in it (0: none there): true if it reported the error itself
+    /// (in place of "does not compile").
+    std::function<bool(unsigned ErrorLine)> OnCompileError = {};
     /// Code the compiler generated (Name names the function it calls), not a
     /// file of the user's.
     bool Generated = false;
@@ -222,13 +223,19 @@ private:
                     Object &Out);
   /// Joins the thread of prepare(), if any.
   void finishPrepare();
+  /// A compile that failed: the line of its first error in its source (0:
+  /// none there), and its output.
+  struct Failure {
+    unsigned ErrorLine = 0;
+    std::string Output;
+  };
   /// A compile of \p SourceKey that failed, while its inputs \p Deps are
-  /// unchanged: its output.
+  /// unchanged.
   void recordFailure(StringRef SourceKey, ArrayRef<std::string> Deps,
-                     StringRef Output);
-  bool lookupFailure(StringRef SourceKey, std::string &Output);
+                     const Failure &F);
+  bool lookupFailure(StringRef SourceKey, Failure &F);
   void reportCompileError(SourceLocation Loc, const Source &Src,
-                          StringRef Output);
+                          const Failure &F);
   std::string recordObject(StringRef SourceKey, ArrayRef<std::string> Deps,
                            Object &Out);
   std::vector<std::string> baseOptions(bool Link) const;

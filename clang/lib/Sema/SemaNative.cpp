@@ -465,12 +465,8 @@ std::string SemaNative::nativeSpelling(QualType T, SourceLocation Loc) {
   if (!C.hasQualifiers()) {
     if (C->isMetaInfoType())
       return "::std::meta::native::info";
-    if (const auto *RD = C->getAsCXXRecordDecl())
-      if (RD->getIdentifier() && RD->getName() == "token_sequence")
-        if (const auto *NS = dyn_cast<NamespaceDecl>(RD->getDeclContext()))
-          if (NS->getIdentifier() && NS->getName() == "meta" &&
-              NS->getParent()->isStdNamespace())
-            return "::std::meta::native::token_sequence";
+    if (isTokenSequence(C))
+      return "::std::meta::native::token_sequence";
   }
   // What the native code has where the call has T (4.2): T itself, or the
   // type translate_wire<T> names where the call is formed. translate_wire is
@@ -539,8 +535,8 @@ ExprResult SemaNative::findImplementation(CallExpr *Call,
   if (!Lit || !FnTy)
     return Misuse("expected a name and a function pointer type");
   StringRef Name = Lit->getString();
-  // The template arguments: std::type_identity<T>{} for a type T, else the
-  // value.
+  // The template arguments: __tin_type<T>{} (NativeUnitPrelude) for a type
+  // T, else the value.
   TemplateArgumentListInfo TArgs(Loc, Loc);
   for (unsigned I = 3, N = Call->getNumArgs(); I != N; ++I) {
     Expr *E = Call->getArg(I);
@@ -558,7 +554,8 @@ ExprResult SemaNative::findImplementation(CallExpr *Call,
           S.Context, TemplateArgument(TemplateName(TD)), Loc,
           NestedNameSpecifierLoc(), Loc));
     } else if (Spec && Spec->getIdentifier() &&
-        Spec->getName() == "type_identity" && Spec->isInStdNamespace()) {
+               Spec->getName() == "__tin_type" &&
+               Spec->getDeclContext()->isTranslationUnit()) {
       QualType A = Spec->getTemplateArgs()[0].getAsType();
       TArgs.addArgument(TemplateArgumentLoc(
           TemplateArgument(A), S.Context.getTrivialTypeSourceInfo(A, Loc)));
@@ -1060,7 +1057,9 @@ static const char NativeUnitPrelude[] =
     "#include <optional>\n#include <set>\n#include <string>\n"
     "#include <tuple>\n#include <unordered_map>\n"
     "#include <unordered_set>\n#include <utility>\n#include <vector>\n"
-    "#include <meta>\n";
+    "#include <meta>\n"
+    // How a type template argument is written in __builtin_ti_native_ref(2).
+    "template <class> struct __tin_type {};\n";
 
 /// After the imports of a generated unit: the crossing types every unit
 /// with these imports has (crossingTypes).
@@ -1081,12 +1080,11 @@ void SemaNative::prepare() {
   Cache->prepare(NativeUnitPrelude);
 }
 
-SemaNative::Entry SemaNative::getEntry(const std::string &Name,
-                                         const std::string &Text,
-                                         const std::string &SharedText,
-                                         std::function<bool(StringRef)>
-                                             OnCompileError,
-                                         SourceLocation Loc) {
+SemaNative::Entry
+SemaNative::getEntry(const std::string &Name, const std::string &Text,
+                     const std::string &SharedText,
+                     std::function<bool(unsigned)> OnCompileError,
+                     SourceLocation Loc) {
   UsedNative = true;
   auto It = Entries.find(Text);
   if (It != Entries.end())
@@ -1428,7 +1426,7 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
         return;
       case TemplateArgument::Type:
         // A type argument is passed as what the native code has for it.
-        TArgText += ", ::std::type_identity<__tin_targ" +
+        TArgText += ", ::__tin_type<__tin_targ" +
                     std::to_string(TypeArgs.size()) + ">{}";
         TypeArgs.push_back(
             {nativeSpelling(A.getAsType(), Loc), printType(A.getAsType())});
@@ -1517,29 +1515,12 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
       "), __input, __n, __output, __outn);\n}\n" + EntryTail;
 
   // An error on the line of a type argument: the native code has no type
-  // of that name. First: the first line of the names checked; Error: what
-  // to report for the name on the line, by its index.
-  auto ErrorLine = [](StringRef Output) -> std::optional<unsigned> {
-    size_t At = Output.find(": error: ");
-    if (At == StringRef::npos)
-      return std::nullopt;
-    StringRef Head = Output.substr(0, At);
-    size_t Colon = Head.rfind(':');
-    if (Colon == StringRef::npos)
-      return std::nullopt;
-    StringRef Pos = Head.take_front(Colon);
-    unsigned Line = 0;
-    if (Pos.substr(Pos.rfind(':') + 1).getAsInteger(10, Line))
-      return std::nullopt;
-    return Line;
-  };
-  auto OnCompileError = [&](StringRef Output) {
-    std::optional<unsigned> Line = ErrorLine(Output);
-    if (!Line || *Line < FirstTypeLine ||
-        *Line >= FirstTypeLine + TypeArgs.size())
+  // of that name. FirstTypeLine: the first line of the names checked.
+  auto OnCompileError = [&](unsigned Line) {
+    if (Line < FirstTypeLine || Line >= FirstTypeLine + TypeArgs.size())
       return false;
     S.Diag(Loc, diag::err_native_no_type_arg)
-        << TypeArgs[*Line - FirstTypeLine].Shown << Name;
+        << TypeArgs[Line - FirstTypeLine].Shown << Name;
     return true;
   };
   // Runs entry E with input I.
@@ -1570,8 +1551,7 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
     }
     return true;
   };
-  auto Load = [&](const std::string &T,
-                  std::function<bool(StringRef)> OnError) {
+  auto Load = [&](const std::string &T, std::function<bool(unsigned)> OnError) {
     ConstevalProfiler::NativeScope Profile(
         S.getASTContext(), ConstevalProfiler::EntryKind::NativeLoad, FD);
     return getEntry(Name, T, SharedText, std::move(OnError), Loc);
@@ -1601,8 +1581,8 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
                  "__output, __outn);\n}\n" +
                  EntryTail;
     // A thrown type the native code cannot name does not cross.
-    auto OnCatchError = [&](StringRef Output) {
-      if (ErrorLine(Output) != ThrownLine)
+    auto OnCatchError = [&](unsigned Line) {
+      if (Line != ThrownLine)
         return false;
       S.Diag(Loc, diag::err_native_exception) << Name;
       return true;

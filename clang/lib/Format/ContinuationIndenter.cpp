@@ -729,7 +729,7 @@ bool ContinuationIndenter::mustBreak(const LineState &State) {
   }
 
   if (Current.is(TT_FunctionDeclarationName) &&
-      !State.Line->ReturnTypeWrapped &&
+      !State.Line->ReturnTypeWrapped && !State.Line->DecoratorWrapped &&
       // Don't break before a C# function when no break after return type.
       (!Style.isCSharp() ||
        Style.BreakAfterReturnType > FormatStyle::RTBS_ExceptShortType) &&
@@ -1723,7 +1723,8 @@ ContinuationIndenter::getNewLineColumn(const LineState &State) {
          !Current.isBinaryOperator()))) ||
       (!Style.IndentWrappedFunctionNames &&
        NextNonComment->isOneOf(tok::kw_operator, TT_FunctionDeclarationName)) ||
-      (State.Line->ReturnTypeWrapped && PreviousNonComment &&
+      ((State.Line->ReturnTypeWrapped || State.Line->DecoratorWrapped) &&
+       PreviousNonComment &&
        isReturnTypePrefixSpecifier(*PreviousNonComment))) {
     return std::max(IndentationAndAlignment(CurrentState.LastSpace),
                     CurrentState.Indent);

@@ -42,14 +42,21 @@ public:
     /// What the driver and the commands wrote (their diagnostics), trailing
     /// white space removed.
     std::string Output;
+    /// With a diagnostics file: where the first error the commands reported
+    /// is, its file as the compile named it and its line (0: no error).
+    std::string FirstErrorFile;
+    unsigned FirstErrorLine = 0;
   };
 
   /// Runs the driver \p Driver (the clang executable) with \p Args, its
   /// arguments without the program name: the commands of the compilation
   /// run as processes, their output in \p OutputFile (read, then removed).
-  /// Called on several threads at once.
+  /// With \p DiagnosticsFile they also serialize their diagnostics there
+  /// (--serialize-diagnostics), from which the first error is read (then
+  /// removed). Called on several threads at once.
   virtual Result run(llvm::StringRef Driver, llvm::ArrayRef<std::string> Args,
-                     llvm::StringRef OutputFile) = 0;
+                     llvm::StringRef OutputFile,
+                     llvm::StringRef DiagnosticsFile = {}) = 0;
 };
 
 /// The builders linked into this program; NativeBuildCache uses the first.

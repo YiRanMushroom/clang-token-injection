@@ -335,6 +335,20 @@ static CXXRecordDecl *metaClass(Sema &S, NamespaceDecl *Meta, StringRef Name,
   return RD ? RD->getDefinition() : nullptr;
 }
 
+CXXRecordDecl *SemaNative::tokenSequenceClass() {
+  if (!TokenSequenceClass)
+    if (NamespaceDecl *Meta = S.TokenInjection().literalMetaNamespace())
+      TokenSequenceClass =
+          metaClass(S, Meta, "token_sequence", SourceLocation());
+  return TokenSequenceClass;
+}
+
+bool SemaNative::isTokenSequence(QualType T) {
+  const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
+  CXXRecordDecl *TS = RD ? tokenSequenceClass() : nullptr;
+  return TS && declaresSameEntity(RD, TS);
+}
+
 //===----------------------------------------------------------------------===//
 // Answering directly (4.4: "the compiler answers a query directly, with the
 // same compiler code that implements the std::meta function")
@@ -1885,15 +1899,6 @@ bool decodeScalar(ASTContext &C, QualType T, const Wire &W, APValue &V) {
   return true;
 }
 
-/// Whether \p T is the class std::meta::NAME.
-bool isStdMetaClass(QualType T, StringRef Name) {
-  const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
-  if (!RD || !RD->getIdentifier() || RD->getName() != Name)
-    return false;
-  const auto *NS = dyn_cast<NamespaceDecl>(RD->getDeclContext());
-  return NS && NS->getIdentifier() && NS->getName() == "meta" &&
-         NS->getParent()->isStdNamespace();
-}
 
 /// Element \p I of the array value \p V, or null past its end.
 const APValue *arrayElement(const APValue &V, uint64_t I) {
@@ -1940,7 +1945,7 @@ public:
       put8(Out, Q.handle(V));
       return true;
     }
-    if (isStdMetaClass(T, "token_sequence")) {
+    if (Q.N.isTokenSequence(T)) {
       const APValue *R = &V;
       if (R->isStruct() && R->getStructNumFields())
         R = &R->getStructField(0);
@@ -2204,9 +2209,7 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
       if (RD->getName() == "info")
         T = C.MetaInfoTy;
       else if (RD->getName() == "token_sequence")
-        if (CXXRecordDecl *TS =
-                metaClass(S, S.TokenInjection().literalMetaNamespace(),
-                          "token_sequence", Frames.back().Loc))
+        if (CXXRecordDecl *TS = tokenSequenceClass())
           T = C.getCanonicalTagType(TS);
     }
   }
@@ -2696,9 +2699,10 @@ void SemaNative::dependsOn(StringRef Path) {
   PPCallbacks *CB = PP.getPPCallbacks();
   if (!CB)
     return;
-  FileManager &FM = S.getSourceManager().getFileManager();
-  if (OptionalFileEntryRef F = FM.getOptionalFileRef(Path))
-    CB->HasEmbed(SourceLocation(), Path, /*IsAngled=*/false, *F);
+  // A file that is not there is not listed: a dependency file naming it
+  // would make the compile out of date on every build.
+  if (S.getSourceManager().getFileManager().getOptionalFileRef(Path))
+    CB->ExternalFileDependency(Path);
   else
     CB->FileNotFound(Path);
 }

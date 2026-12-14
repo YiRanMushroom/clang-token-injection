@@ -28,6 +28,9 @@
 #include "clang/Basic/DiagnosticOptions.h"
 #include "clang/Basic/GcppPlan.h"
 #include "clang/Basic/Version.h"
+#include "clang/Driver/Compilation.h"
+#include "clang/Driver/Driver.h"
+#include "clang/Driver/ToolChain.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
 #include "clang/Options/Options.h"
 #include "clang/Tooling/JSONCompilationDatabase.h"
@@ -543,28 +546,52 @@ std::vector<std::string> targetFlags(const CompileCommand &C) {
   return Out;
 }
 
-/// Runs the driver \p Compiler with \p Args and returns the first line it
-/// prints, or nothing on errors.
-std::optional<std::string> driverQuery(StringRef Compiler,
-                                       const std::vector<std::string> &Args) {
+/// What the driver \p Compiler says for the options \p Args, asked in this
+/// process (the compilation is built, nothing is run): its effective triple
+/// (-print-effective-triple) and, for \p FileName, the file it finds by that
+/// name (-print-file-name=). Nothing on errors.
+struct DriverAnswer {
+  std::string Triple, File;
+};
+std::optional<DriverAnswer> askDriver(StringRef Compiler,
+                                      const std::vector<std::string> &Args,
+                                      StringRef FileName = {}) {
   std::string Program = Compiler.str();
   if (!llvm::sys::path::has_parent_path(Program))
     if (llvm::ErrorOr<std::string> P = llvm::sys::findProgramByName(Program))
       Program = *P;
-  SmallString<128> Out;
-  if (llvm::sys::fs::createTemporaryFile("gcpp-query", "txt", Out))
+  // As clang_main: the target and mode of a prefixed name (x86_64-w64-
+  // mingw32-clang++) before the arguments, which may override them.
+  driver::ParsedClangName TM =
+      driver::ToolChain::getTargetAndModeFromProgramName(Program);
+  std::vector<std::string> Words{Program};
+  if (TM.TargetIsValid) {
+    Words.push_back("-target");
+    Words.push_back(TM.TargetPrefix);
+  }
+  if (TM.DriverMode)
+    Words.push_back(TM.DriverMode);
+  llvm::append_range(Words, Args);
+  // An input, which is not read.
+  for (const char *A : {"-fsyntax-only", "-x", "c++", "-"})
+    Words.push_back(A);
+  std::vector<const char *> Argv;
+  for (const std::string &W : Words)
+    Argv.push_back(W.c_str());
+  DiagnosticOptions DiagOpts;
+  DiagnosticsEngine Diags(DiagnosticIDs::create(), DiagOpts,
+                          new IgnoringDiagConsumer());
+  driver::Driver D(Program, llvm::sys::getDefaultTargetTriple(), Diags);
+  D.setTargetAndMode(TM);
+  std::unique_ptr<driver::Compilation> C(D.BuildCompilation(Argv));
+  if (!C || C->containsError() || Diags.hasErrorOccurred())
     return std::nullopt;
-  std::vector<StringRef> Argv{Program};
-  for (const std::string &A : Args)
-    Argv.push_back(A);
-  std::optional<StringRef> Redirects[] = {std::nullopt, StringRef(Out),
-                                          StringRef("")};
-  int RC = llvm::sys::ExecuteAndWait(Program, Argv, std::nullopt, Redirects);
-  auto Buf = llvm::MemoryBuffer::getFile(Out);
-  llvm::sys::fs::remove(Out);
-  if (RC != 0 || !Buf)
-    return std::nullopt;
-  return (*Buf)->getBuffer().split('\n').first.trim().str();
+  const driver::ToolChain &TC = C->getDefaultToolChain();
+  DriverAnswer A;
+  A.Triple = TC.ComputeEffectiveClangTriple(C->getArgs());
+  if (!FileName.empty())
+    A.File = D.GetFilePath(FileName, TC);
+  return A;
 }
 
 /// The directory of the C++ runtime this process runs with, if found: the
@@ -957,17 +984,16 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
       std::vector<std::string> G = targetFlags(Cmd);
       if (!Asked.insert(G).second)
         continue;
-      std::vector<std::string> P = G, N = G;
-      P.push_back("-print-effective-triple");
+      std::vector<std::string> N = G;
       N.push_back("-fnative-machine");
-      N.push_back("-print-effective-triple");
-      std::optional<std::string> PT = driverQuery(Cmd.CommandLine[0], P);
-      std::optional<std::string> NT = driverQuery(Cmd.CommandLine[0], N);
-      if (!PT || !NT) {
-        Errs << "cannot run '" << Cmd.CommandLine[0]
-             << " -print-effective-triple'\n";
+      std::optional<DriverAnswer> PA = askDriver(Cmd.CommandLine[0], G);
+      std::optional<DriverAnswer> NA = askDriver(Cmd.CommandLine[0], N);
+      if (!PA || !NA) {
+        Errs << "the driver '" << Cmd.CommandLine[0]
+             << "' rejects the target options of a compile\n";
         return false;
       }
+      const std::string *PT = &PA->Triple, *NT = &NA->Triple;
       if (Asked.size() == 1 || *PT != *NT) {
         F = G;
         Cross = *PT != *NT;
@@ -990,9 +1016,9 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     if (!Lib.empty()) {
       std::vector<std::string> Q = F;
       Q.push_back("-fnative-machine");
-      Q.push_back("-print-file-name=" + Lib);
-      std::optional<std::string> Found =
-          driverQuery(Cmds.front().CommandLine[0], Q);
+      std::optional<DriverAnswer> A =
+          askDriver(Cmds.front().CommandLine[0], Q, Lib);
+      const std::string *Found = A ? &A->File : nullptr;
       if (Found && llvm::sys::path::is_absolute(*Found)) {
         SmallString<256> RealDir;
         if (!llvm::sys::fs::real_path(llvm::sys::path::parent_path(*Found),
