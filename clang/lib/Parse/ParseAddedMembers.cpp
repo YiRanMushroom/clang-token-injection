@@ -34,7 +34,8 @@ TokenInjectionParser::MemberDeclarationScope::MemberDeclarationScope(
   // injected tokens are written members.
   First = DumpFirst = TIP.P.Tok.getLocation();
   std::optional<unsigned> E = TIP.getInjectedEntry(First);
-  Added = E && E != TIP.getInjectedEntry(RD->getLocation());
+  Added = E && E != TIP.getInjectedEntry(RD->getLocation()) &&
+          !TIP.InjectedLog[*E].Written;
   if (!Added && !TIP.P.Actions.TokenInjection().getClassFinalDump())
     return;
   if (Added)

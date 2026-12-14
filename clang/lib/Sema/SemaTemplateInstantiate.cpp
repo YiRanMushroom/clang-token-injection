@@ -4219,6 +4219,18 @@ bool Sema::InstantiateClassImpl(
   if (SubstBaseSpecifiers(Instantiation, Pattern, TemplateArgs))
     Instantiation->setInvalidDecl();
 
+  // Spec 3a.2 (-fexperimental-macro-support): a member list kept as tokens
+  // is read for this specialization, as template code with its arguments
+  // known, into a copy of the pattern; the members are instantiated from it.
+  if (getLangOpts().ExperimentalMacroSupport &&
+      Pattern->hasAttr<TIKeptMembersAttr>()) {
+    Pattern = TokenInjection().readClassMembersAt(Instantiation, Pattern,
+                                                  TemplateArgs,
+                                                  PointOfInstantiation);
+    if (!Pattern)
+      return true;
+  }
+
   TemplateDeclInstantiator Instantiator(*this, Instantiation, TemplateArgs);
   Instantiator.setEvaluateConstraints(false);
   SmallVector<Decl*, 4> Fields;
@@ -5084,6 +5096,12 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
             Instantiation->isLocalClass()
                 ? Instantiation->getInstantiatedFromMemberClass()
                 : Instantiation->getTemplateInstantiationPattern();
+        // Token injection (spec 3a.2): a member list read for the
+        // specialization.
+        if (getLangOpts().ExperimentalMacroSupport)
+          if (CXXRecordDecl *Read =
+                  TokenInjection().classMembersRead(Instantiation))
+            ClassPattern = Read;
 
         DeclContext::lookup_result Lookup =
             ClassPattern->lookup(Field->getDeclName());

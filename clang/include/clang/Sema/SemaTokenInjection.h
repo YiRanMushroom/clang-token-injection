@@ -781,6 +781,20 @@ public:
   InjectedTokensStmt *keptTemplateBody(const FunctionDecl *FD) const;
   /// Whether the kept body of \p FD is being read.
   bool isReadingTemplateBody(const FunctionDecl *FD) const;
+  /// Spec 3a.2: reads the kept member list of the class template pattern
+  /// \p Pattern (TIKeptMembersAttr) for its specialization \p Instantiation,
+  /// as template code with the arguments \p Args known, into a dependent
+  /// copy of the pattern, which it returns: the specialization's members are
+  /// instantiated from it.
+  CXXRecordDecl *readClassMembersAt(CXXRecordDecl *Instantiation,
+                                    CXXRecordDecl *Pattern,
+                                    const MultiLevelTemplateArgumentList &Args,
+                                    SourceLocation Loc);
+  /// The pattern whose kept member list is being read into \p Copy, or null.
+  CXXRecordDecl *classMembersReadPattern(const CXXRecordDecl *Copy) const;
+  /// The copy the members of the specialization \p Instantiation were
+  /// instantiated from (readClassMembersAt), or null.
+  CXXRecordDecl *classMembersRead(const CXXRecordDecl *Instantiation) const;
   /// Reads the kept body of \p FD for the instantiation with \p Args, in
   /// its context (the parameters of the specialization are in the current
   /// instantiation scope). \p FD has it, and the declarations it made, until
@@ -1182,6 +1196,11 @@ private:
     SmallVector<Decl *, 8> Decls;
   };
   SmallVector<TemplateBodyRead, 2> TemplateBodyReads;
+  /// The reads of kept member lists going on: the copy and its pattern.
+  SmallVector<std::pair<const CXXRecordDecl *, CXXRecordDecl *>, 2>
+      ClassMemberReads;
+  /// Each specialization whose member list was read, and its copy.
+  llvm::DenseMap<const CXXRecordDecl *, CXXRecordDecl *> ClassMemberCopies;
   /// Runs \p Subst with Sema's state at the instantiation (unevaluated
   /// unless \p Evaluated, errors trapped); false if it failed or reported an
   /// error.

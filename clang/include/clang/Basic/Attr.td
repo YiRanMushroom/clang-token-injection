@@ -1025,6 +1025,18 @@ def TIConstantValue : InheritableParamAttr {
 // of the member template, not when the class is instantiated). Not
 // inherited: decorators belong to one declaration, not to its
 // redeclarations.
+// Spec 3a.2 (-fexperimental-macro-support): the member list of a class
+// template that uses macros, kept as tokens (an InjectedTokensExpr whose
+// placeholder holds them) and read for each specialization as template code
+// with its arguments known. On the pattern only.
+def TIKeptMembers : Attr {
+  let Spellings = [];
+  let Args = [ExprArgument<"Kept">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
 def TIDecorators : Attr {
   let Spellings = [];
   let Args = [VariadicExprArgument<"Decorators">,

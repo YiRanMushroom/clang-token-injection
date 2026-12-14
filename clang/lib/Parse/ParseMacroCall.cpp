@@ -863,9 +863,12 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
   // is an error at any site. (Parts read at the instantiation are kept and
   // read as template code with the arguments known; the members of a class
   // template are not kept yet and wait as in the default mode.)
+  // The constructor declarations of a kept member list are read at the
+  // definition too (CTAD, 3a.2).
   bool DefinitionPart = P.getLangOpts().ExperimentalMacroSupport &&
                         P.TemplateParameterDepth > 0 &&
-                        !P.Actions.CurContext->isDependentContext();
+                        (!P.Actions.CurContext->isDependentContext() ||
+                         TIP.ReadingKeptConstructors);
   if ((P.TemplateParameterDepth > 0 ||
        P.Actions.CurContext->isDependentContext()) &&
       !P.Actions.TokenInjection().isParsingTemplateCode() &&

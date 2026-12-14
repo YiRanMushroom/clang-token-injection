@@ -304,6 +304,13 @@ public:
   /// \p Toks of the body of the function template pattern \p Pattern (from
   /// '{', ':' or 'try') as its body, as template code with the names of
   /// \p At, where a specialization of it is being instantiated.
+  /// Spec 3a.2: parses the kept member list \p Toks of a class template
+  /// into \p Copy, a dependent copy of the pattern, as the member
+  /// specification between \p Braces, at \p At.
+  virtual void ReadClassMembersAtInstantiation(CXXRecordDecl *Copy,
+                                               ArrayRef<Token> Toks,
+                                               const InjectionSite &At,
+                                               SourceRange Braces) = 0;
   virtual void ReadTemplateBodyAtInstantiation(FunctionDecl *Pattern,
                                                ArrayRef<Token> Toks,
                                                const InjectionSite &At) = 0;

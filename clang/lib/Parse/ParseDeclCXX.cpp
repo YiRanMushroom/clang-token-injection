@@ -4079,9 +4079,13 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
   ParsedAttributes AccessAttrs(AttrFactory);
 
   if (TagDecl) {
+    // Spec 3a.2 (-fexperimental-macro-support): a class template's member
+    // list that uses macros is kept and read for each specialization.
+    bool Kept = getLangOpts().ExperimentalMacroSupport &&
+                TokenInjection->keepClassMembers(TagDecl);
     // While we still have something to read, read the member-declarations.
-    while (!tryParseMisplacedModuleImport() && Tok.isNot(tok::r_brace) &&
-           Tok.isNot(tok::eof)) {
+    while (!Kept && !tryParseMisplacedModuleImport() &&
+           Tok.isNot(tok::r_brace) && Tok.isNot(tok::eof)) {
       // Each iteration of this loop reads one member-declaration.
       ParseCXXClassMemberDeclarationWithPragmas(
           CurAS, AccessAttrs, static_cast<DeclSpec::TST>(TagType), TagDecl);

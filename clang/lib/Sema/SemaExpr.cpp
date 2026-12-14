@@ -6079,12 +6079,17 @@ ExprResult Sema::BuildCXXDefaultArgExpr(SourceLocation CallLoc,
                                    Init, InitializationContext->Context);
 }
 
-static FieldDecl *FindFieldDeclInstantiationPattern(const ASTContext &Ctx,
+static FieldDecl *FindFieldDeclInstantiationPattern(Sema &S,
                                                     FieldDecl *Field) {
-  if (FieldDecl *Pattern = Ctx.getInstantiatedFromUnnamedFieldDecl(Field))
+  if (FieldDecl *Pattern =
+          S.getASTContext().getInstantiatedFromUnnamedFieldDecl(Field))
     return Pattern;
   auto *ParentRD = cast<CXXRecordDecl>(Field->getParent());
   CXXRecordDecl *ClassPattern = ParentRD->getTemplateInstantiationPattern();
+  // Token injection (spec 3a.2): a member list read for the specialization.
+  if (S.getLangOpts().ExperimentalMacroSupport)
+    if (CXXRecordDecl *Read = S.TokenInjection().classMembersRead(ParentRD))
+      ClassPattern = Read;
   DeclContext::lookup_result Lookup =
       ClassPattern->lookup(Field->getDeclName());
   auto Rng = llvm::make_filter_range(
@@ -6109,7 +6114,7 @@ ExprResult Sema::BuildCXXDefaultInitInternal(SourceLocation Loc,
     // Maybe we haven't instantiated the in-class initializer. Go check the
     // pattern FieldDecl to see if it has one.
     FieldDecl *Pattern =
-        FindFieldDeclInstantiationPattern(getASTContext(), Field);
+        FindFieldDeclInstantiationPattern(*this, Field);
     // A field that token injection added to the instantiation has no
     // pattern: its initializer is parsed, not instantiated, and is diagnosed
     // below if it is not parsed yet.
