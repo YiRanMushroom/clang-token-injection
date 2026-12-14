@@ -121,7 +121,8 @@ consteval std::size_t __skip_primary(const std::meta::token_sequence &__s,
 }
 
 /// The index where the decl-specifiers of the function declaration __s
-/// begin: after its template-heads and their requires-clauses.
+/// begin: after its template-heads and their requires-clauses, and after its
+/// leading attribute-specifier-seq ([[...]], alignas(...)).
 consteval std::size_t __specifiers_begin(const std::meta::token_sequence &__s) {
   std::size_t __i = 0;
   while (__is(__s, __i, "template")) {
@@ -141,7 +142,14 @@ consteval std::size_t __specifiers_begin(const std::meta::token_sequence &__s) {
       }
     }
   }
-  return __i;
+  for (;;) {
+    if (__is(__s, __i, "[") && __is(__s, __i + 1, "["))
+      __i = __skip_group(__s, __i);
+    else if (__is(__s, __i, "alignas") && __is(__s, __i + 1, "("))
+      __i = __skip_group(__s, __i + 1);
+    else
+      return __i;
+  }
 }
 
 /// The index where the body of the function definition __s begins (its

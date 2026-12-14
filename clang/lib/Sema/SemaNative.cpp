@@ -1490,7 +1490,6 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
       return false;
     }
   }
-  // Run again (Thrown) when an exception of a type not named yet left it.
   const std::string BaseText = Text;
   // The catch of the exceptions of the types every unit with these imports
   // has (the snapshot): compiled once for them, linked into each unit.
@@ -1502,7 +1501,10 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
       "__builtin_ti_native_ref(4, (int *)nullptr, 2), "
       "::std::meta::__native_basic_types{}, "
       "::std::meta::__native_types<>{});\n}\n";
-  std::vector<std::string> Thrown;
+  static const char EntryTail[] =
+      "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
+      "extern \"C\" void __tin_native_free(char *__p) "
+      "{ ::std::meta::__native_free(__p); }\n";
   // The reflections native code obtains during the call (4.4): the handles
   // of the arguments were made while they were sent.
   beginCallFrame();
@@ -1510,125 +1512,143 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
   Frames.back().Source = Source;
   LastWhere = APValue();
   llvm::scope_exit EndFrame([&] { endCallFrame(); });
-  for (;;) {
-    Text = BaseText;
-    // The library types that cross (4.2) can be named there.
-    Text += NativeUnitPrelude + Imports + CrossingSnapshotLine;
-    unsigned FirstTypeLine = llvm::count(Text, '\n') + 1;
-    for (size_t I = 0; I != TypeArgs.size(); ++I)
-      Text += "using __tin_targ" + std::to_string(I) + " = " +
-              TypeArgs[I].Spelling + ";\n";
-    // The types of exceptions an earlier run threw, by the runtime's spelling
-    // (4.3: an exception crosses if its type does).
-    unsigned FirstThrownLine = llvm::count(Text, '\n') + 1;
-    std::string ThrownList;
-    for (size_t I = 0; I != Thrown.size(); ++I) {
-      Text += "using __tin_thrown" + std::to_string(I) + " = " + Thrown[I] +
-              ";\n";
-      ThrownList += (I ? ", __tin_thrown" : "__tin_thrown") + std::to_string(I);
-    }
-    Text += std::string("#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
-            "extern \"C\" int __tin_native_entry(const char *__input, unsigned "
-            "long long __n, char **__output, unsigned long long *__outn) {\n"
-            "  return ::std::meta::__native_thunk<::std::meta::__native_types<") +
-            ThrownList + ">>(__builtin_ti_native_ref(" +
-            (FD->getTemplateSpecializationArgs() ? "2" : "1") + ", \"" +
-            Quoted + "\", static_cast<" + SigText + ">(nullptr)" +
-            TArgText + "), __input, __n, __output, __outn);\n}\n" +
-            "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
-            "extern \"C\" void __tin_native_free(char *__p) "
-            "{ ::std::meta::__native_free(__p); }\n";
 
-    // An error on the line of a type argument: the native code has no type
-    // of that name.
-    auto OnCompileError = [&](StringRef Output) {
-      size_t At = Output.find(": error: ");
-      if (At == StringRef::npos)
-        return false;
-      StringRef Head = Output.substr(0, At);
-      size_t Colon = Head.rfind(':');
-      if (Colon == StringRef::npos)
-        return false;
-      StringRef Pos = Head.take_front(Colon);
-      unsigned Line = 0;
-      if (Pos.substr(Pos.rfind(':') + 1).getAsInteger(10, Line))
-        return false;
-      // A thrown type the native code cannot name does not cross.
-      if (Line >= FirstThrownLine && Line < FirstThrownLine + Thrown.size()) {
-        S.Diag(Loc, diag::err_native_exception) << Name;
-        return true;
-      }
-      if (Line < FirstTypeLine || Line >= FirstTypeLine + TypeArgs.size())
-        return false;
-      S.Diag(Loc, diag::err_native_no_type_arg)
-          << TypeArgs[Line - FirstTypeLine].Shown << Name;
-      return true;
-    };
-    std::optional<ConstevalProfiler::NativeScope> Load;
-    Load.emplace(S.getASTContext(), ConstevalProfiler::EntryKind::NativeLoad,
-                 FD);
-    Entry E = getEntry(Name, Text, SharedText, OnCompileError, Loc);
-    Load.reset();
-    if (!E.valid())
+  // The library types that cross (4.2) can be named there.
+  Text = BaseText + NativeUnitPrelude + Imports + CrossingSnapshotLine;
+  unsigned FirstTypeLine = llvm::count(Text, '\n') + 1;
+  for (size_t I = 0; I != TypeArgs.size(); ++I)
+    Text += "using __tin_targ" + std::to_string(I) + " = " +
+            TypeArgs[I].Spelling + ";\n";
+  Text +=
+      std::string(
+          "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
+          "extern \"C\" int __tin_native_entry(const char *__input, unsigned "
+          "long long __n, char **__output, unsigned long long *__outn) {\n"
+          "  return ::std::meta::__native_thunk(__builtin_ti_native_ref(") +
+      (FD->getTemplateSpecializationArgs() ? "2" : "1") + ", \"" + Quoted +
+      "\", static_cast<" + SigText + ">(nullptr)" + TArgText +
+      "), __input, __n, __output, __outn);\n}\n" + EntryTail;
+
+  // An error on the line of a type argument: the native code has no type
+  // of that name. First: the first line of the names checked; Error: what
+  // to report for the name on the line, by its index.
+  auto ErrorLine = [](StringRef Output) -> std::optional<unsigned> {
+    size_t At = Output.find(": error: ");
+    if (At == StringRef::npos)
+      return std::nullopt;
+    StringRef Head = Output.substr(0, At);
+    size_t Colon = Head.rfind(':');
+    if (Colon == StringRef::npos)
+      return std::nullopt;
+    StringRef Pos = Head.take_front(Colon);
+    unsigned Line = 0;
+    if (Pos.substr(Pos.rfind(':') + 1).getAsInteger(10, Line))
+      return std::nullopt;
+    return Line;
+  };
+  auto OnCompileError = [&](StringRef Output) {
+    std::optional<unsigned> Line = ErrorLine(Output);
+    if (!Line || *Line < FirstTypeLine ||
+        *Line >= FirstTypeLine + TypeArgs.size())
       return false;
+    S.Diag(Loc, diag::err_native_no_type_arg)
+        << TypeArgs[*Line - FirstTypeLine].Shown << Name;
+    return true;
+  };
+  // Runs entry E with input I.
+  auto Run = [&](const Entry &E, StringRef I, int &Status) {
     ConstevalProfiler::NativeScope Profile(
         S.getASTContext(), ConstevalProfiler::EntryKind::Native, FD);
-    int Status = 0;
+    Out.clear();
     if (E.Handle) {
       NativeHelper::Failure F;
       auto Ask = [&](StringRef Query, std::string &Answer) {
         return answerQuery(Query, Answer);
       };
-      if (!Helper->call(*E.Handle, In, Status, Out, F, Ask)) {
+      if (!Helper->call(*E.Handle, I, Status, Out, F, Ask)) {
         diagnoseHelperFailure(F, Name, Loc);
         return false;
       }
-    } else {
-      char *Buf = nullptr;
-      unsigned long long N = 0;
-      installInProcessHost();
-      SemaNative *Prev = exchangeActive(this);
-      Status = E.Call(In.data(), In.size(), &Buf, &N);
-      exchangeActive(Prev);
-      if (Buf) {
-        Out.assign(Buf, N);
-        E.Free(Buf);
-      }
-    }
-    // An exception whose type was not known to cross: the call runs again
-    // with that type named, once for each type.
-    if (Status == 2 && !Out.empty() && Thrown.size() < 16 &&
-        !llvm::is_contained(Thrown, Out)) {
-      Thrown.push_back(Out);
-      Out.clear();
-      continue;
-    }
-    switch (Status) {
-    case 0:
-      // The result: a value ('v'), or an exception that crosses ('x': its
-      // type's name and its value), thrown at the call (__native_call).
-      Out.insert(0, 1, 'v');
-      return true;
-    case 3:
-      Out.insert(0, 1, 'x');
-      return true;
-    case 5: {
-      // A std::meta::native::exception (4.4): the 8-byte handle of where()
-      // and the message; thrown at the call as a std::meta::exception ('n').
-      uint64_t H = 0;
-      for (int I = 0; I < 8 && I < (int)Out.size(); ++I)
-        H |= uint64_t((unsigned char)Out[I]) << (8 * I);
-      if (const APValue *W = H ? reflectionOf(H) : nullptr)
-        LastWhere = *W;
-      Out = "n" + (Out.size() > 8 ? Out.substr(8) : std::string());
       return true;
     }
-    case 1:
-      S.Diag(Loc, diag::err_native_wire) << Out;
-      return false;
-    default:
+    char *Buf = nullptr;
+    unsigned long long N = 0;
+    installInProcessHost();
+    SemaNative *Prev = exchangeActive(this);
+    Status = E.Call(I.data(), I.size(), &Buf, &N);
+    exchangeActive(Prev);
+    if (Buf) {
+      Out.assign(Buf, N);
+      E.Free(Buf);
+    }
+    return true;
+  };
+  auto Load = [&](const std::string &T,
+                  std::function<bool(StringRef)> OnError) {
+    ConstevalProfiler::NativeScope Profile(
+        S.getASTContext(), ConstevalProfiler::EntryKind::NativeLoad, FD);
+    return getEntry(Name, T, SharedText, std::move(OnError), Loc);
+  };
+
+  Entry E = Load(Text, OnCompileError);
+  if (!E.valid())
+    return false;
+  int Status = 0;
+  if (!Run(E, In, Status))
+    return false;
+  // An exception of a type the unit does not catch: the native code keeps
+  // it, and a unit of its own names the type (by the runtime's spelling)
+  // and catches it (4.3: an exception crosses if its type does). The
+  // function ran once.
+  if (Status == 2 && Out.size() > 8) {
+    std::string Address = Out.substr(0, 8), Thrown = Out.substr(8);
+    std::string CatchText =
+        BaseText + NativeUnitPrelude + Imports + CrossingSnapshotLine;
+    unsigned ThrownLine = llvm::count(CatchText, '\n') + 1;
+    CatchText += "using __tin_thrown = " + Thrown + ";\n" +
+                 "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
+                 "extern \"C\" int __tin_native_entry(const char *__input, "
+                 "unsigned long long __n, char **__output, unsigned long long "
+                 "*__outn) {\n  return ::std::meta::__native_catch_pending<"
+                 "::std::meta::__native_types<__tin_thrown>>(__input, __n, "
+                 "__output, __outn);\n}\n" +
+                 EntryTail;
+    // A thrown type the native code cannot name does not cross.
+    auto OnCatchError = [&](StringRef Output) {
+      if (ErrorLine(Output) != ThrownLine)
+        return false;
       S.Diag(Loc, diag::err_native_exception) << Name;
+      return true;
+    };
+    Entry C = Load(CatchText, OnCatchError);
+    if (!C.valid() || !Run(C, Address, Status))
       return false;
-    }
+  }
+  switch (Status) {
+  case 0:
+    // The result: a value ('v'), or an exception that crosses ('x': its
+    // type's name and its value), thrown at the call (__native_call).
+    Out.insert(0, 1, 'v');
+    return true;
+  case 3:
+    Out.insert(0, 1, 'x');
+    return true;
+  case 5: {
+    // A std::meta::native::exception (4.4): the 8-byte handle of where()
+    // and the message; thrown at the call as a std::meta::exception ('n').
+    uint64_t H = 0;
+    for (int I = 0; I < 8 && I < (int)Out.size(); ++I)
+      H |= uint64_t((unsigned char)Out[I]) << (8 * I);
+    if (const APValue *W = H ? reflectionOf(H) : nullptr)
+      LastWhere = *W;
+    Out = "n" + (Out.size() > 8 ? Out.substr(8) : std::string());
+    return true;
+  }
+  case 1:
+    S.Diag(Loc, diag::err_native_wire) << Out;
+    return false;
+  default:
+    S.Diag(Loc, diag::err_native_exception) << Name;
+    return false;
   }
 }

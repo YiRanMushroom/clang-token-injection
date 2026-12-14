@@ -2626,7 +2626,12 @@ unsigned ContinuationIndenter::addGcppTokenLiteral(const FormatToken &Current,
                                                    bool DryRun) {
   StringRef Text = Current.TokenText;
   SmallVector<const char *, 8> Starts;
-  skipGcppGroup(Text.data() + Text.find('{'), Text.end(), &Starts);
+  // The lexer reads up to the end of the file's buffer; the group closes at
+  // the end of the token.
+  StringRef Buffer =
+      SourceMgr.getBufferData(SourceMgr.getFileID(Current.Tok.getLocation()));
+  skipGcppGroup(getFormattingLangOpts(Style), Text.data() + Text.find('{'),
+                Buffer.end(), &Starts);
   if (Starts.empty() || State.Line->InPPDirective || Current.Finalized)
     return addMultilineToken(Current, State);
 

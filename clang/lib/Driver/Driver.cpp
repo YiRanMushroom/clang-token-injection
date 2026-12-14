@@ -7,8 +7,6 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Driver/Driver.h"
-#include "clang/Basic/GcppPlan.h"
-#include "llvm/Support/JSON.h"
 #include "ClangCLArgs.h"
 #include "ToolChains/AIX.h"
 #include "ToolChains/AMDGPU.h"
@@ -56,6 +54,7 @@
 #include "ToolChains/XCore.h"
 #include "ToolChains/ZOS.h"
 #include "clang/Basic/DiagnosticDriver.h"
+#include "clang/Basic/GcppPlan.h"
 #include "clang/Basic/TargetID.h"
 #include "clang/Basic/Version.h"
 #include "clang/Config/config.h"
@@ -76,8 +75,10 @@
 #include "clang/ScalableStaticAnalysis/Core/TUSummary/ExtractorRegistry.h"
 #include "clang/ScalableStaticAnalysis/SSAFForceLinker.h" // IWYU pragma: keep
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
@@ -1552,6 +1553,57 @@ bool Driver::loadDefaultConfigFiles(llvm::cl::ExpansionContext &ExpCtx) {
   return false;
 }
 
+/// Spec 4.5: whether a native build for another target than the program's
+/// drops this option of the program's: the target and code-generation
+/// options go. Of the compile options (-f, -m, -O, -W, -g, preprocessor) it
+/// keeps the language options (those -cc1 keeps in LangOptions by their
+/// marshalling, and the few it reads by hand), the preprocessor options, the
+/// diagnostics, the compile's own and gcpp's. Of the others it drops those
+/// that choose the target, its system and its runtime; actions and the
+/// driver's own options stay. Linker options stay too: a compile ignores
+/// them, and a native link gets only those its command was written with
+/// (4.6).
+static bool isDroppedForOtherTarget(const Arg &A) {
+  using namespace options;
+  static const llvm::DenseSet<unsigned> Kept = [] {
+    llvm::DenseSet<unsigned> S;
+#define LANG_OPTION_WITH_MARSHALLING(PREFIX_TYPE, SPELLING_OFFSET, ID, ...)    \
+  S.insert(OPT_##ID);
+#include "clang/Options/Options.inc"
+#undef LANG_OPTION_WITH_MARSHALLING
+    for (unsigned ID :
+         {// Language options -cc1 reads by hand.
+          OPT_std_EQ, OPT_ftemplate_depth_EQ, OPT_fconstexpr_depth_EQ,
+          OPT_fconstexpr_steps_EQ, OPT_fbracket_depth_EQ, OPT_funsigned_char,
+          OPT_fshort_wchar, OPT_fwrapv, OPT_fno_builtin, OPT_fblocks,
+          OPT_fno_blocks, OPT_fopenmp, OPT_fms_compatibility_version,
+          // The compile's own.
+          OPT_fmodule_output, OPT_fmodule_output_EQ, OPT_fmodules_reduced_bmi,
+          OPT_Xclang,
+          // gcpp (4.1, 4.5, 4.6).
+          OPT_fnative_macro_lib_EQ, OPT_fnative_module_file_EQ,
+          OPT_fnative_calls_EQ, OPT_fnative_helper_optional,
+          OPT_fnative_cache_path_EQ, OPT_fnative_compile_arg_EQ,
+          OPT_fnative_program_arg_EQ, OPT_fnative_preprocessor_arg_EQ,
+          OPT_fnative_target_EQ, OPT_fnative_extra_arg_EQ,
+          OPT_fnative_library_dir_EQ, OPT_fnative_machine})
+      S.insert(ID);
+    return S;
+  }();
+  const Option &O = A.getOption();
+  for (unsigned ID :
+       {OPT_target, OPT_target_legacy_spelling, OPT__sysroot_EQ, OPT_isysroot,
+        OPT_gcc_toolchain, OPT_mllvm, OPT_fuse_ld_EQ, OPT_static,
+        OPT_static_libstdcxx, OPT_static_libgcc, OPT_rtlib_EQ, OPT_unwindlib_EQ,
+        OPT_stdlib_EQ})
+    if (O.matches(ID))
+      return true;
+  if (O.matches(OPT_CompileOnly_Group) || O.matches(OPT_DebugInfo_Group))
+    return !Kept.contains(O.getID()) && !O.matches(OPT_Diag_Group) &&
+           !O.matches(OPT_Preprocessor_Group);
+  return false;
+}
+
 /// Spec 4.6: -fmodule-version= and -fnative-machine. Every compile is one
 /// version of one unit for one machine; these flags say which on an otherwise
 /// unchanged command line. -fmodule-version=native compiles the native
@@ -1654,22 +1706,11 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
                 Native.getOS() == Program.getOS() &&
                 Native.getEnvironment() == Program.getEnvironment();
     if (!Same) {
-      for (unsigned O :
-           {unsigned(options::OPT_target),
-            unsigned(options::OPT_target_legacy_spelling),
-            unsigned(options::OPT__sysroot_EQ),
-            unsigned(options::OPT__sysroot),
-            unsigned(options::OPT_isysroot),
-            unsigned(options::OPT_gcc_toolchain),
-            unsigned(options::OPT_m_Group),
-            unsigned(options::OPT_O_Group),
-            unsigned(options::OPT_fms_runtime_lib_EQ),
-            unsigned(options::OPT_fuse_ld_EQ),
-            unsigned(options::OPT_static),
-            unsigned(options::OPT_static_libstdcxx),
-            unsigned(options::OPT_static_libgcc),
-            unsigned(options::OPT_rtlib_EQ),
-            unsigned(options::OPT_unwindlib_EQ)})
+      llvm::SmallSetVector<unsigned, 16> Drop;
+      for (const Arg *A : Args)
+        if (isDroppedForOtherTarget(*A))
+          Drop.insert(A->getOption().getID());
+      for (unsigned O : Drop)
         Args.eraseArg(O);
       // The program's MSVC runtime libraries (CMake's -Xclang
       // --dependent-lib=msvcrtd) are recorded in the object as default
@@ -1687,15 +1728,55 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
         }
       }
       Extra.push_back("--target=" + Native.str());
-      // Native code is loaded into the compiler: the DLL runtime. The
-      // platform's runtime libraries, as the native target's configuration
-      // file says (it is not read for a target given here).
-      if (Native.isWindowsMSVCEnvironment()) {
-        Extra.push_back("-fms-runtime-lib=dll");
-        if (!Args.hasArg(options::OPT_c, options::OPT_S, options::OPT_E,
-                         options::OPT__precompile, options::OPT_fsyntax_only))
-          Extra.push_back("--rtlib=platform");
+      // The platform's runtime libraries, as the native target's
+      // configuration file says (it is not read for a target given here).
+      if (Native.isWindowsMSVCEnvironment() &&
+          !Args.hasArg(options::OPT_c, options::OPT_S, options::OPT_E,
+                       options::OPT__precompile, options::OPT_fsyntax_only))
+        Extra.push_back("--rtlib=platform");
+    }
+    // Native code is loaded into the compiler and passes C++ objects to the
+    // units the compiler generates (one heap): for an MSVC target it uses the
+    // DLL C runtime of the program's kind, release or debug (4.5): the
+    // driver's -fms-runtime-lib=static[_dbg] and CMake's -Xclang
+    // --dependent-lib=libcmt[d] become the DLL ones; without a choice (the
+    // driver's default is static), -fms-runtime-lib=dll.
+    if (Native.isWindowsMSVCEnvironment()) {
+      bool Chosen = false;
+      if (const Arg *A = Args.getLastArg(options::OPT_fms_runtime_lib_EQ)) {
+        Chosen = true;
+        StringRef V = A->getValue();
+        std::string RT = V.ends_with("_dbg") ? "dll_dbg" : "dll";
+        Args.eraseArg(options::OPT_fms_runtime_lib_EQ);
+        Extra.push_back("-fms-runtime-lib=" + RT);
       }
+      bool Static = false;
+      std::vector<std::string> Xclang;
+      for (const Arg *A : Args.filtered(options::OPT_Xclang)) {
+        StringRef V = A->getValue();
+        if (V.consume_front("--dependent-lib=") &&
+            (V.starts_with("libcmt") || V.starts_with("msvcrt"))) {
+          Chosen = true;
+          if (V.consume_front("libcmt")) {
+            Static = true;
+            Xclang.push_back(("--dependent-lib=msvcrt" + V).str());
+            continue;
+          }
+        }
+        Xclang.push_back(A->getValue());
+      }
+      if (Static) {
+        Args.eraseArg(options::OPT_Xclang);
+        for (std::string &X : Xclang) {
+          Extra.push_back("-Xclang");
+          Extra.push_back(std::move(X));
+        }
+        if (!llvm::any_of(Args.getAllArgValues(options::OPT_D),
+                          [](StringRef D) { return D == "_DLL"; }))
+          Extra.push_back("-D_DLL");
+      }
+      if (!Chosen)
+        Extra.push_back("-fms-runtime-lib=dll");
     }
     if (!Native.isOSWindows() && !Args.hasArg(options::OPT_fPIC))
       Extra.push_back("-fPIC");

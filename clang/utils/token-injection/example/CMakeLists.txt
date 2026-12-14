@@ -1,11 +1,12 @@
 # An example of native code (recon/spec/behavior.md 4.5): geo is a module with
 # a target version and a native version. app calls geo::perimeter at compile
 # time; the call runs geo's native version inside the compiler, which uses the
-# ordinary shared library mathc. units has both versions too; main.cpp and
-# rec's native code import its target version. rec's native code imports geo
-# and calls geo::perimeter in constant evaluation, which runs geo's native
-# library. geohelp and tally are plain modules of geo; geo's native code
-# imports geohelp, compiled for the native machine.
+# ordinary shared library mathc, through the imported target mathc_api. units
+# has both versions too; main.cpp and rec's native code import its target
+# version. rec's native code imports geo and calls geo::perimeter in
+# constant evaluation, which runs geo's native library. geohelp and tally
+# are plain modules of geo; geo's native code imports geohelp, compiled for
+# the native machine.
 #
 #   cmake -G Ninja -DCMAKE_CXX_COMPILER=<package>/bin/clang++ -S . -B build
 #   cmake --build build && ./build/app
@@ -20,10 +21,19 @@ find_package(gcpp REQUIRED)
 add_library(mathc SHARED mathc/mathc.cpp)
 set_target_properties(mathc PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
 
+# mathc as a package would give it: an imported target with usage
+# requirements (its header's directory, a definition, what it links).
+find_package(Threads REQUIRED)
+add_library(mathc_api INTERFACE IMPORTED)
+set_target_properties(mathc_api PROPERTIES
+  INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/mathc/include"
+  INTERFACE_COMPILE_DEFINITIONS MATHC_API=1
+  INTERFACE_LINK_LIBRARIES "mathc;Threads::Threads")
+
 # What the native builds of the targets linking it use.
 add_library(native_cfg INTERFACE)
 target_native_compile_definitions(native_cfg INTERFACE GEO_UNIT=1)
-target_native_link_libraries(native_cfg INTERFACE mathc)
+target_native_link_libraries(native_cfg INTERFACE mathc_api)
 
 add_library(geo STATIC)
 target_sources(geo PUBLIC FILE_SET CXX_MODULES FILES geo.cppm tally.cppm geohelp.cppm)
