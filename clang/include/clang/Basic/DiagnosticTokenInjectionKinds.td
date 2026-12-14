@@ -298,6 +298,9 @@ def err_native_module_name : Error<
 def err_native_module_version : Error<
   "the native module file '%0' (-fnative-module-file=) was built by a "
   "different compiler (%1) than this one (%2); build the project to update it">;
+def err_native_module_standard : Error<
+  "the native module file '%0' (-fnative-module-file=) was built with "
+  "-std=%1, and this compilation uses -std=%2; build it with -std=%2">;
 def err_native_no_function : Error<
   "the native code has no function known as '%0'">;
 def err_native_no_signature : Error<

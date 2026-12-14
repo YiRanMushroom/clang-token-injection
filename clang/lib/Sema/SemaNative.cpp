@@ -1355,6 +1355,21 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
         S.Diag(Loc, diag::err_native_module_name) << F;
       return false;
     }
+    // Native code is compiled in the program's language mode (4.5): a file
+    // of another is refused, as the compiler refuses any module file of
+    // another mode, here with both modes named.
+    if (I < PPOpts.NativeModuleBuilds.size() &&
+        !PPOpts.NativeModuleBuilds[I].LangStandard.empty() &&
+        S.getLangOpts().LangStd != LangStandard::lang_unspecified) {
+      StringRef Own =
+          LangStandard::getLangStandardForKind(S.getLangOpts().LangStd)
+              .getName();
+      if (PPOpts.NativeModuleBuilds[I].LangStandard != Own) {
+        S.Diag(Loc, diag::err_native_module_standard)
+            << F << PPOpts.NativeModuleBuilds[I].LangStandard << Own;
+        return false;
+      }
+    }
     // The content of the module file is part of the cache key: read once
     // in a translation unit.
     auto [It, New] = ModuleFileHashes.try_emplace(F);
