@@ -1375,6 +1375,7 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
         HI = getHoverContents(Macro, PP, Index, TB);
         // A macro declaration is parsed as a function returning
         // decltype(auto) named name!: show it as written, without the type.
+        HI->Kind = index::SymbolKind::Macro;
         HI->ReturnType.reset();
         HI->Type.reset();
         HI->Definition = tokenInjectionMacroDefinition(AST, Macro);
@@ -1427,6 +1428,7 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
         // A macro declaration (token injection), as on a call of it.
         if (const auto *FD = dyn_cast<FunctionDecl>(DeclToUse);
             FD && FD->hasAttr<TIMacroAttr>()) {
+          HI->Kind = index::SymbolKind::Macro;
           HI->ReturnType.reset();
           HI->Type.reset();
           HI->Definition = tokenInjectionMacroDefinition(AST, FD);

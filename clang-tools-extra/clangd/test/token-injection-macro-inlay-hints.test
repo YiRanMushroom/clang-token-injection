@@ -1,0 +1,33 @@
+# Inlay hints at a macro call: the names of the macro's parameters at the
+# spelled arguments (after a receiver; none where the argument is a name equal
+# to the parameter or follows /*name=*/); the calls the expansion writes get none.
+#
+# RUN: clangd -compile_args_from=lsp -lit-test < %s | FileCheck -strict-whitespace %s
+# UNSUPPORTED: system-windows
+{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"processId": 123, "rootPath": "clangd", "capabilities": {}, "trace": "off"}}
+---
+{"jsonrpc": "2.0", "method": "workspace/didChangeConfiguration", "params": {"settings": {"compilationDatabaseChanges": {"/clangd-test/main.cpp": {"workingDirectory": "/clangd-test", "compilationCommand": ["clang", "-std=c++26", "-freflection", "-ftoken-injection", "-c", "main.cpp"]}}}}}
+---
+{"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "test:///main.cpp", "languageId": "cpp", "version": 1, "text": "#include <meta>\nusing seq = std::meta::token_sequence;\nconstexpr int show(int lhs, int rhs) { return lhs + rhs; }\nconsteval seq log_impl(seq, seq a) { return ^^{ show(\\(a)) }; }\nconsteval log!(int level, int value) = log_impl;\nstruct W { int v; };\nconsteval seq get_impl(seq r, seq a) { return ^^{ (\\(r)).v + show(\\(a), 0) }; }\nconsteval get!(this const W& self, int offset) = get_impl;\nconstexpr W w{1};\nint a = log!(1, 2) + w.get!(3);\nint level = 0;\nint b = log!(level, /*value=*/4) + show(5, 6);\n"}}}
+---
+{"jsonrpc": "2.0", "id": 1, "method": "clangd/inlayHints", "params": {"textDocument": {"uri": "test:///main.cpp"}, "range": {"start": {"line": 9, "character": 0}, "end": {"line": 10, "character": 0}}}}
+#      CHECK:  "id": 1,
+#  CHECK-NOT:  "label": "lhs: "
+#      CHECK:      "label": "level: ",
+#  CHECK-NOT:  "label": "lhs: "
+#      CHECK:      "label": "value: ",
+#  CHECK-NOT:  "label": "lhs: "
+#      CHECK:      "label": "offset: ",
+#  CHECK-NOT:  "label": "lhs: "
+---
+{"jsonrpc": "2.0", "id": 2, "method": "clangd/inlayHints", "params": {"textDocument": {"uri": "test:///main.cpp"}, "range": {"start": {"line": 11, "character": 0}, "end": {"line": 12, "character": 0}}}}
+#      CHECK:  "id": 2,
+#  CHECK-NOT:  "label": "level: "
+#  CHECK-NOT:  "label": "value: "
+#      CHECK:      "label": "lhs: ",
+#      CHECK:      "label": "rhs: ",
+#  CHECK-NOT:  "label"
+---
+{"jsonrpc": "2.0", "id": 3, "method": "shutdown"}
+---
+{"jsonrpc": "2.0", "method": "exit"}
