@@ -116,9 +116,11 @@ consteval _Tp load(address __a) {
     return __builtin_meta_raw_load_info(__a);
   } else if constexpr (std::is_same_v<_Tp, bool>) {
     return __builtin_meta_raw_load8(__a) != 0;
-  } else if constexpr (std::is_floating_point_v<_Tp> &&
-                       (sizeof(_Tp) == 4 || sizeof(_Tp) == 8)) {
-    return std::bit_cast<_Tp>(__detail::__load_bits<sizeof(_Tp)>(__a));
+  } else if constexpr (__is_floating_point(_Tp) &&
+                       (sizeof(_Tp) == 2 || sizeof(_Tp) == 4 ||
+                        sizeof(_Tp) == 8)) {
+    // The bits (_Float16 and __bf16 too), not the value converted.
+    return __builtin_bit_cast(_Tp, __detail::__load_bits<sizeof(_Tp)>(__a));
   } else if constexpr (!std::is_class_v<_Tp> &&
                        (sizeof(_Tp) == 1 || sizeof(_Tp) == 2 ||
                         sizeof(_Tp) == 4 || sizeof(_Tp) == 8)) {
@@ -157,11 +159,14 @@ consteval void store(address __a, _Tp __v) {
     // Another size (a 128-bit integer, long double with its padding): the
     // value as the evaluator stores it.
     __builtin_meta_raw_store_object(__a, &__v);
-  } else if constexpr (std::is_floating_point_v<_Tp>) {
-    if constexpr (sizeof(_Tp) == 4)
-      __builtin_meta_raw_store32(__a, std::bit_cast<unsigned int>(__v));
+  } else if constexpr (__is_floating_point(_Tp)) {
+    if constexpr (sizeof(_Tp) == 2)
+      __builtin_meta_raw_store16(__a, __builtin_bit_cast(unsigned short, __v));
+    else if constexpr (sizeof(_Tp) == 4)
+      __builtin_meta_raw_store32(__a, __builtin_bit_cast(unsigned int, __v));
     else
-      __builtin_meta_raw_store64(__a, std::bit_cast<unsigned long long>(__v));
+      __builtin_meta_raw_store64(__a,
+                                 __builtin_bit_cast(unsigned long long, __v));
   } else if constexpr (std::is_enum_v<_Tp>) {
     __detail::__store_bits<sizeof(_Tp)>(
         __a, static_cast<std::underlying_type_t<_Tp>>(__v));
