@@ -153,6 +153,7 @@ private:
   /// \p Path made absolute against the compilation's working directory (its
   /// file system's: clangd's command directory), not this process's.
   std::string absolutePath(StringRef Path) const;
+  std::vector<std::string> libraryDirs() const;
   std::string workingDir() const;
   /// The error for a failed request to the helper (\p Name: the native
   /// function called).
