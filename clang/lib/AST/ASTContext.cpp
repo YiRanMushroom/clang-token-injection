@@ -14014,6 +14014,25 @@ ASTContext::getManglingNumberContext(const DeclContext *DC) {
   return *MCtx;
 }
 
+std::unique_ptr<MangleNumberingContext>
+ASTContext::takeManglingNumberContext(const DeclContext *DC) {
+  auto I = MangleNumberingContexts.find(DC->getPrimaryContext());
+  if (I == MangleNumberingContexts.end())
+    return nullptr;
+  std::unique_ptr<MangleNumberingContext> M = std::move(I->second);
+  MangleNumberingContexts.erase(I);
+  return M;
+}
+
+void ASTContext::restoreManglingNumberContext(
+    const DeclContext *DC, std::unique_ptr<MangleNumberingContext> M) {
+  DC = DC->getPrimaryContext();
+  if (M)
+    MangleNumberingContexts[DC] = std::move(M);
+  else
+    MangleNumberingContexts.erase(DC);
+}
+
 MangleNumberingContext &
 ASTContext::getManglingNumberContext(NeedExtraManglingDecl_t, const Decl *D) {
   assert(LangOpts.CPlusPlus); // We don't need mangling numbers for plain C.

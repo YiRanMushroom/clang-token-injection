@@ -1564,7 +1564,10 @@ ExprResult Parser::ParseLambdaExpressionAfterIntroducer(
     return ExprError();
   }
 
-  StmtResult Stmt(ParseCompoundStatementBody());
+  // Spec 3a.2: a generic lambda's body that is kept is read for each
+  // specialization of its call operator.
+  Stmt *Kept = TokenInjection->keepGenericLambdaBody();
+  StmtResult Stmt(Kept ? Kept : ParseCompoundStatementBody());
   BodyScope.Exit();
   TemplateParamScope.Exit();
   LambdaScope.Exit();

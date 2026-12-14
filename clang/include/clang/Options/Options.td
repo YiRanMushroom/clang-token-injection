@@ -4228,6 +4228,12 @@ defm token_reflections : BoolFOption<"token-reflections",
   PosFlag<SetTrue, [], [], "Enable experimental token reflections "
           "(implies -ftoken-injection)">,
   NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
+defm experimental_macro_support : BoolFOption<"experimental-macro-support",
+  LangOpts<"ExperimentalMacroSupport">, DefaultFalse,
+  PosFlag<SetTrue, [], [], "Read the parts of templates that use macros or "
+          "consteval blocks at each instantiation, with the arguments known "
+          "(experimental; implies -ftoken-injection)">,
+  NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
 defm decorators : BoolFOption<"decorators",
   LangOpts<"Decorators">, DefaultFalse,
   PosFlag<SetTrue, [], [], "Enable experimental decorators @d on "

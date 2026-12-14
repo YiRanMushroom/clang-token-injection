@@ -21,6 +21,7 @@
 #include "clang/Basic/OperatorKinds.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
+#include "clang/Lex/Token.h"
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/SemaBase.h"
 #include "clang/Sema/TokenInjectionHandler.h"
@@ -762,6 +763,32 @@ public:
   ///@{
 
   /// Parses the tokens of \p E as one expression of the template.
+  /// Spec 3a.2 (-fexperimental-macro-support): the body of a function
+  /// template or of a generic lambda's call operator that uses macros or
+  /// blocks, kept as the tokens \p Toks (from '{', ':' or 'try') with the
+  /// names of \p Site, and read at each instantiation: a compound statement
+  /// whose only statement is an InjectedTokensStmt of the form FunctionBody.
+  Stmt *BuildKeptTemplateBody(const InjectionSite &Site, ArrayRef<Token> Toks);
+  /// The kept body of \p FD (BuildKeptTemplateBody), null if its body is
+  /// not kept; also while it is being read.
+  InjectedTokensStmt *keptTemplateBody(const FunctionDecl *FD) const;
+  /// Whether the kept body of \p FD is being read.
+  bool isReadingTemplateBody(const FunctionDecl *FD) const;
+  /// Reads the kept body of \p FD for the instantiation with \p Args, in
+  /// its context (the parameters of the specialization are in the current
+  /// instantiation scope). \p FD has it, and the declarations it made, until
+  /// endTemplateBodyRead, which gives back what it had before (the kept
+  /// body, or what a read for another specialization that is going on
+  /// made). Returns the body, null if there is none (an error).
+  Stmt *readTemplateBodyAt(FunctionDecl *FD,
+                           const MultiLevelTemplateArgumentList &Args);
+  void endTemplateBodyRead(FunctionDecl *FD);
+  /// The names visible to the kept code \p S, read as template code with the
+  /// arguments \p Args known (defined with the template instantiator).
+  InjectionSite keptCodeSite(InjectedTokensStmt *S,
+                             const MultiLevelTemplateArgumentList &Args,
+                             SourceLocation Loc);
+
   ExprResult
   ParseTemplateCodeAtInstantiation(const InjectedTokensExpr *E,
                                    const InjectionSite &Site,
@@ -1120,6 +1147,15 @@ private:
     TemplateCodeParse *Prev;
   };
   TemplateCodeParse *InnermostTemplateCode = nullptr;
+  /// The reads of kept bodies going on (innermost last): the function, its
+  /// kept body, and what it had before.
+  struct TemplateBodyRead {
+    const FunctionDecl *FD;
+    InjectedTokensStmt *Kept;
+    Stmt *Body;
+    SmallVector<Decl *, 8> Decls;
+  };
+  SmallVector<TemplateBodyRead, 2> TemplateBodyReads;
   /// Runs \p Subst with Sema's state at the instantiation (unevaluated
   /// unless \p Evaluated, errors trapped); false if it failed or reported an
   /// error.

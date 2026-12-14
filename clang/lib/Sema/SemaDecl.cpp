@@ -16814,6 +16814,12 @@ Decl *Sema::ActOnStartOfFunctionDef(Scope *FnBodyScope, Decl *D,
              "when instantiating a generic lambda!");
       RebuildLambdaScopeInfo(cast<CXXMethodDecl>(D));
     }
+  } else if (isLambdaCallOperator(FD) &&
+             TokenInjection().isReadingTemplateBody(FD)) {
+    // Spec 3a.2: the kept body of a generic lambda, read for a
+    // specialization of its call operator, as template code: its explicit
+    // captures are known.
+    RebuildLambdaScopeInfo(cast<CXXMethodDecl>(D))->AfterParameterList = true;
   } else {
     // Enter a new function scope
     PushFunctionScope();

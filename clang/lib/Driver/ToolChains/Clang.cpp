@@ -4447,6 +4447,8 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
                     options::OPT_fno_token_reflections);
   Args.addOptInFlag(CmdArgs, options::OPT_fdecorators,
                     options::OPT_fno_decorators);
+  Args.addOptInFlag(CmdArgs, options::OPT_fexperimental_macro_support,
+                    options::OPT_fno_experimental_macro_support);
   Args.AddLastArg(CmdArgs, options::OPT_fexpansion_depth_EQ);
   Args.addOptInFlag(CmdArgs, options::OPT_fsplice_ctor_dtor,
                     options::OPT_fno_splice_ctor_dtor);
@@ -4536,7 +4538,10 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
            options::OPT_fno_token_injection, options::OPT_fproc_macro,
            options::OPT_fno_proc_macro, options::OPT_ftoken_reflections,
            options::OPT_fno_token_reflections, options::OPT_fdecorators,
-           options::OPT_fno_decorators, options::OPT_fexpansion_depth_EQ,
+           options::OPT_fno_decorators,
+           options::OPT_fexperimental_macro_support,
+           options::OPT_fno_experimental_macro_support,
+           options::OPT_fexpansion_depth_EQ,
            options::OPT_fsplice_ctor_dtor, options::OPT_fno_splice_ctor_dtor,
            options::OPT_fexceptions, options::OPT_fno_exceptions,
            options::OPT_fcxx_exceptions, options::OPT_fno_cxx_exceptions,
