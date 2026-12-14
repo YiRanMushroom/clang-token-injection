@@ -784,6 +784,12 @@ enum ASTRecordTypes {
   /// metafunction, type, operation kind, has tokens, tokens, operation
   /// metafunction, operation namespace, operation site, location].
   DECORATOR_HOOKS = 87,
+
+  /// The order in which the file added declarations of namespace scope, and
+  /// where the definitions of templated classes end (-ftoken-injection;
+  /// SemaTokenInjection lookup marks): for each, [declaration, order, is the
+  /// end of a class definition].
+  TI_DECL_ORDERS = 88,
 };
 
 /// Record types used within a source manager block.

@@ -85,6 +85,28 @@ TEST(CancellationTest, AsynCancellationTest) {
 
   EXPECT_TRUE(HasCancelled);
 }
+
+// A stopped build is complete unless native code ended because of the stop;
+// a task a build schedules is not stopped with it (review E1-E3).
+TEST(CancellationTest, BuildStopCountsOnlyWhenNativeCodeSawIt) {
+  auto [BuildCtx, Stop] = stoppableBuild();
+  WithContext Build(std::move(BuildCtx));
+  EXPECT_FALSE(buildStopped());
+  Stop();
+  EXPECT_TRUE(buildStopped());
+  EXPECT_FALSE(buildInterrupted());
+  {
+    Context Scheduled = withoutBuild();
+    EXPECT_FALSE(buildStopped(Scheduled));
+    EXPECT_FALSE(buildInterrupted(Scheduled));
+  }
+  EXPECT_TRUE(interruptBuildIfStopped());
+  EXPECT_TRUE(buildInterrupted());
+  // A build started inside the interrupted one is incomplete with it.
+  auto [InnerCtx, InnerStop] = stoppableBuild();
+  EXPECT_TRUE(buildInterrupted(InnerCtx));
+  EXPECT_FALSE(buildInterrupted(withoutBuild()));
+}
 } // namespace
 } // namespace clangd
 } // namespace clang

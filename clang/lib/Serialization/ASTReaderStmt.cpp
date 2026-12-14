@@ -49,6 +49,7 @@
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
 #include "clang/Lex/Token.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Serialization/ASTBitCodes.h"
 #include "clang/Serialization/ASTRecordReader.h"
 #include "llvm/ADT/DenseMap.h"
@@ -703,10 +704,9 @@ void ASTStmtReader::VisitInjectedTokensStmt(InjectedTokensStmt *S) {
   S->Context = cast_or_null<DeclContext>(readDecl());
   S->Generator = Record.readSubStmt();
   S->Tokens = readTokens(Record);
-  // A lookup mark is a point of the translation unit that wrote it: in this
-  // one, only the declarations read from AST files (and implicit ones) are
-  // before it (SemaTokenInjection::isVisibleAtLookupMark).
-  S->LookupMark = Record.readInt() ? 1 : 0;
+  // A lookup mark is a point of the file that wrote it.
+  S->LookupMark = SemaTokenInjection::makeLookupMark(
+      Record.getModuleFile().Index + 1, Record.readInt());
   for (InjectedTokensFrame &F : S->getTrailingObjects<InjectedTokensFrame>(
            S->NumFrames)) {
     F.NumBindings = Record.readInt();

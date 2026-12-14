@@ -95,6 +95,20 @@ std::pair<Context, Canceler> stoppableBuild();
 /// stopped.
 bool buildStopped(const Context &Ctx = Context::current());
 
+/// For native compile-time code that checks whether to end: whether the
+/// build was stopped, as buildStopped(); if so, the build counts as
+/// interrupted (buildInterrupted). Nothing else in a build checks the stop,
+/// so a build that was stopped but not interrupted is complete.
+bool interruptBuildIfStopped(const Context &Ctx = Context::current());
+
+/// Whether native code of the build of \p Ctx, or of one it was started in,
+/// ended because the build was stopped: what the build made is incomplete.
+bool buildInterrupted(const Context &Ctx = Context::current());
+
+/// \p Ctx without its builds: a task that a build schedules (the AST of a
+/// preamble) is not stopped with it.
+Context withoutBuild(const Context &Ctx = Context::current());
+
 /// Conventional error when no result is returned due to cancellation.
 class CancelledError : public llvm::ErrorInfo<CancelledError> {
 public:

@@ -4566,6 +4566,10 @@ llvm::Error ASTReader::ReadASTBlock(ModuleFile &F,
       PendingDecoratorHooks.push_back({&F, Record});
       break;
 
+    case TI_DECL_ORDERS:
+      PendingTIDeclOrders.push_back({&F, Record});
+      break;
+
     case PREPROCESSOR_PARTS: {
       if (Record.empty() || Record.size() < 1 + Record[0])
         return llvm::createStringError(std::errc::illegal_byte_sequence,
@@ -9620,6 +9624,26 @@ void ASTReader::UpdateSema() {
     SemaObj->TokenInjection().noteOperatorMacro();
   PendingOperatorMacros = false;
 
+  // The order of the declarations of namespace scope of the AST files, for
+  // lookup marks.
+  auto Orders = std::move(PendingTIDeclOrders);
+  PendingTIDeclOrders.clear();
+  if (SemaObj->getLangOpts().TokenInjection)
+    for (auto &[MF, Rec] : Orders) {
+      SmallVector<std::tuple<GlobalDeclID, uint64_t, bool>, 16> Entries;
+      for (unsigned I = 0; I < Rec.size();) {
+        GlobalDeclID ID = ReadDeclID(*MF, Rec, I);
+        uint64_t N = Rec[I++];
+        bool ClassEnd = Rec[I++];
+        Entries.push_back({ID, N, ClassEnd});
+      }
+      SmallVector<unsigned, 4> Imports;
+      for (ModuleFile *Imported : MF->TransitiveImports)
+        Imports.push_back(Imported->Index + 1);
+      SemaObj->TokenInjection().addImportedDeclOrders(MF->Index + 1, Imports,
+                                                      Entries);
+    }
+
   // What of the AST files waits for specializations or derived classes formed
   // here.
   auto Hooks = std::move(PendingDecoratorHooks);
@@ -9633,6 +9657,10 @@ void ASTReader::UpdateSema() {
         E.Entity = R.readDecl();
         E.Metafn = R.readDecl();
         E.Type = R.readQualType();
+        for (unsigned I = 0, N = R.readInt(); I != N; ++I)
+          E.Args.push_back(R.readTemplateArgument(/*Canonicalize=*/true));
+        E.Result = R.readQualType();
+        E.Index = R.readInt();
         E.Op.Kind = R.readInt();
         if (R.readBool())
           E.Op.Tokens = R.readTokenSequenceRef();

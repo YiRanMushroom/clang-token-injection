@@ -108,3 +108,8 @@ static_assert(SEVEN == 7 && (consteval { queue_injection(inner4()); }) == 7);   
 consteval BAD(int) = count_impl; // expected-error {{a macro declared without '!' takes the parameter list '(...)'}}
 int dup;
 consteval dup(...) = count_impl; // expected-error {{'dup' is declared already in this scope}}
+// A macro with '!' of the same name, in either order (review M11).
+consteval bang1!(int) = count_impl;
+consteval bang1(...) = count_impl; // expected-error {{'bang1' is declared already in this scope}}
+consteval bang2(...) = count_impl;
+consteval bang2!(int) = count_impl; // expected-error {{'bang2' is declared already in this scope}}

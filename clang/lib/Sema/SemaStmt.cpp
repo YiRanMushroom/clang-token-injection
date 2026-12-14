@@ -38,6 +38,7 @@
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -4129,6 +4130,13 @@ Sema::ActOnReturnStmt(SourceLocation ReturnLoc, Expr *RetValExp,
   ExprResult RetVal = RetValExp;
   if (RetVal.isInvalid())
     return StmtError();
+
+  // Spec 16d: a return in a static block would leave the block.
+  if (getLangOpts().TokenInjection &&
+      TokenInjection().isStaticBlockFunction(
+          getCurFunctionDecl(/*AllowLambda=*/true)))
+    return StmtError(Diag(ReturnLoc, diag::err_ti_static_block_jump)
+                     << "return");
 
   if (getCurScope()->isInOpenACCComputeConstructScope())
     return StmtError(

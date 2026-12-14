@@ -895,6 +895,9 @@ private:
   /// Allocator for partial diagnostics.
   PartialDiagnostic::DiagStorageAllocator DiagAllocator;
 
+  llvm::DenseMap<const Decl *, uint64_t> TIDeclOrder;
+  uint64_t TINextDeclOrder = 1;
+
   /// The current C++ ABI.
   std::unique_ptr<CXXABI> ABI;
   CXXABI *createCXXABI(const TargetInfo &T);
@@ -1361,6 +1364,20 @@ public:
   /// Notify the AST context that a new import declaration has been
   /// parsed or implicitly created within this translation unit.
   void addedLocalImportDecl(ImportDecl *Import);
+
+  /// Token injection: the order in which this translation unit added
+  /// declarations to contexts of namespace scope, from 1; 0 for the others
+  /// and for those read from AST files (what is visible at a template
+  /// definition, spec 2.4 and 3.7; SemaTokenInjection::LookupMarkScope).
+  uint64_t getTIDeclOrder(const Decl *D) const {
+    return TIDeclOrder.lookup(D);
+  }
+  /// The order the next such declaration gets.
+  uint64_t getTINextDeclOrder() const { return TINextDeclOrder; }
+  const llvm::DenseMap<const Decl *, uint64_t> &getTIDeclOrders() const {
+    return TIDeclOrder;
+  }
+  void addedTIDecl(const Decl *D) { TIDeclOrder[D] = TINextDeclOrder++; }
 
   static ImportDecl *getNextLocalImport(ImportDecl *Import) {
     return Import->getNextLocalImport();

@@ -312,8 +312,8 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R,
     size_t Begin;
     size_t End = H->replacementDeclarationEnd(T, Begin);
     if (End > Begin)
-      ReplacementTokens[definitionKey(D)].assign(T.begin() + Begin,
-                                                 T.begin() + End);
+      ReplacementTokens[definitionKey(D)] = TokenSequence::create(
+          S.Context, T.slice(Begin, End - Begin));
   }
   SmallVector<Operation, 4> Inherited(R->Inherited.begin(),
                                       R->Inherited.end());
@@ -387,8 +387,17 @@ bool SemaDecorator::takesTokens(const Expr *Callable) const {
   // The parameter type decides the kind (spec 7.1); an overload set of
   // both kinds is an error (hasBothKinds).
   SmallVector<const Decl *, 4> C = candidatesOf(Callable);
-  return !C.empty() &&
-         llvm::all_of(C, [&](const Decl *D) { return takesTokens(D); });
+  if (!C.empty())
+    return llvm::all_of(C, [&](const Decl *D) { return takesTokens(D); });
+  // Any other expression (spec 7.3): a pointer or reference to a function
+  // has the parameter type in its type.
+  QualType T = Callable->getType().getNonReferenceType();
+  if (const auto *PT = T->getAs<PointerType>())
+    T = PT->getPointeeType();
+  const auto *FPT = T->getAs<FunctionProtoType>();
+  return FPT && FPT->getNumParams() == 1 &&
+         S.TokenInjection().isTokenSequenceType(
+             FPT->getParamType(0).getNonReferenceType().getUnqualifiedType());
 }
 
 bool SemaDecorator::hasBothKinds(const Expr *Callable) const {
@@ -1769,8 +1778,9 @@ Decl *SemaDecorator::runOnLocalDeclaration(
 }
 
 void SemaDecorator::noteFriendAnnotations(const Decl *Pattern) {
+  unsigned I = 0;
   for (const auto *A : Pattern->specific_attrs<CXX26AnnotationAttr>())
-    FriendAnnotations.insert(A);
+    FriendAnnotations.try_emplace(A, Pattern, I++);
 }
 
 bool SemaDecorator::takeFriendAnnotation(const Attr *A) {
@@ -2088,6 +2098,12 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
     if (Call.isInvalid() || Call.get()->containsErrors())
       return false;
     ResultTy = Call.get()->getType();
+    // 12.3: the function of on_substitution only injects declarations; it
+    // returns nothing.
+    if (M == Mode::Substitution && !ResultTy->isVoidType()) {
+      S.Diag(Loc, diag::err_ti_on_substitution_bad_return) << ResultTy;
+      return false;
+    }
     // A decorator returns a decorator_result; a metafunction a decorator
     // result runs may also return void.
     if (!isDecoratorResult(ResultTy->getAsCXXRecordDecl()) &&
@@ -2549,7 +2565,7 @@ void SemaDecorator::declarationTokens(const Decl *D,
   } else if (auto It = ReplacementTokens.find(definitionKey(D));
              It != ReplacementTokens.end()) {
     // The first declaration of a replacement: its tokens.
-    Out.append(It->second.begin(), It->second.end());
+    Out.append(It->second->tokens().begin(), It->second->tokens().end());
   } else {
     // A declaration without decorators (a metafunction applied with
     // queue_meta_function brings in a token decorator): its tokens as
@@ -2909,6 +2925,50 @@ void SemaDecorator::forEachSaved(
         E.Op = Op;
         F(E);
       }
+  for (const Decl *D : SpecializationsRun)
+    if (!ReadSpecializationsRun.count(D))
+      F(Saved{SavedKind::SpecializationRun, D});
+  for (const auto &[Key, Result] : AliasSpecializations)
+    if (!ReadAliasSpecializations.count(Key)) {
+      const auto *T = cast<TemplateSpecializationType>(
+          QualType::getFromOpaquePtr(Key).getTypePtr());
+      Saved E{SavedKind::AliasSpecialization,
+              T->getTemplateName().getAsTemplateDecl()};
+      E.Args.append(T->template_arguments().begin(),
+                    T->template_arguments().end());
+      E.Result = Result;
+      F(E);
+    }
+  for (const auto &[D, G] : Given)
+    if (!ReadTokens.count(G.Tokens)) {
+      Saved E{SavedKind::GivenCode, D};
+      E.Op.Tokens = G.Tokens;
+      E.Op.Site = G.Site;
+      F(E);
+    }
+  for (const Decl *D : ReplacedVarSpecializations)
+    if (!D->isFromASTFile())
+      F(Saved{SavedKind::ReplacedVarSpecialization, D});
+  for (const auto &[D, Seq] : ReplacementTokens)
+    if (!ReadTokens.count(Seq)) {
+      Saved E{SavedKind::ReplacementTokens, D};
+      E.Op.Tokens = Seq;
+      F(E);
+    }
+  // A friend from an AST file was noted there.
+  for (const auto &[A, Friend] : FriendAnnotations)
+    if (Friend.second == 0 && !Friend.first->isFromASTFile())
+      F(Saved{SavedKind::FriendAnnotation, Friend.first});
+  for (const Attr *A : FriendAnnotationsGiven)
+    if (!ReadFriendAnnotationsGiven.count(A)) {
+      auto It = FriendAnnotations.find(A);
+      Saved E{SavedKind::FriendAnnotationGiven, It->second.first};
+      E.Index = It->second.second;
+      F(E);
+    }
+  for (const CXXRecordDecl *RD : ClassesWithBases)
+    if (!RD->isFromASTFile())
+      F(Saved{SavedKind::ClassWithBases, RD});
   for (const auto &Run : SubstitutionsRun) {
     if (ReadSubstitutionsRun.count(Run))
       continue;
@@ -2976,6 +3036,46 @@ void SemaDecorator::addSaved(const Saved &E) {
     ReadSubstitutionsRun.insert({E.Metafn, Key});
     return;
   }
+  case SavedKind::SpecializationRun: {
+    const Decl *D = E.Entity->getCanonicalDecl();
+    SpecializationsRun.insert(D);
+    ReadSpecializationsRun.insert(D);
+    return;
+  }
+  case SavedKind::AliasSpecialization: {
+    const void *Key = aliasSpecializationKey(
+        cast<TypeAliasTemplateDecl>(const_cast<Decl *>(E.Entity)), E.Args);
+    AliasSpecializations.try_emplace(Key, E.Result);
+    ReadAliasSpecializations.insert(Key);
+    return;
+  }
+  case SavedKind::GivenCode:
+    ReadTokens.insert(E.Op.Tokens);
+    Given.try_emplace(givenKey(E.Entity), GivenCode{E.Op.Tokens, E.Op.Site});
+    return;
+  case SavedKind::ReplacedVarSpecialization:
+    ReplacedVarSpecializations.insert(E.Entity->getCanonicalDecl());
+    return;
+  case SavedKind::ReplacementTokens:
+    ReadTokens.insert(E.Op.Tokens);
+    ReplacementTokens.try_emplace(definitionKey(E.Entity), E.Op.Tokens);
+    return;
+  case SavedKind::FriendAnnotation:
+    noteFriendAnnotations(E.Entity);
+    return;
+  case SavedKind::FriendAnnotationGiven: {
+    noteFriendAnnotations(E.Entity);
+    auto Annotations = E.Entity->specific_attrs<CXX26AnnotationAttr>();
+    auto It = Annotations.begin();
+    std::advance(It, E.Index);
+    FriendAnnotationsGiven.insert(*It);
+    ReadFriendAnnotationsGiven.insert(*It);
+    return;
+  }
+  case SavedKind::ClassWithBases:
+    ClassesWithBases.push_back(
+        cast<CXXRecordDecl>(const_cast<Decl *>(E.Entity)));
+    return;
   }
 }
 
@@ -3058,6 +3158,16 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
   }
 }
 
+const void *
+SemaDecorator::aliasSpecializationKey(TypeAliasTemplateDecl *TD,
+                                      ArrayRef<TemplateArgument> Args) const {
+  return S.Context
+      .getCanonicalTemplateSpecializationType(
+          ElaboratedTypeKeyword::None,
+          S.Context.getCanonicalTemplateName(TemplateName(TD)), Args)
+      .getAsOpaquePtr();
+}
+
 QualType SemaDecorator::aliasSpecializationFormed(
     TypeAliasTemplateDecl *TD, ArrayRef<TemplateArgument> Converted,
     QualType Sugared, QualType Aliased, SourceLocation Loc) {
@@ -3065,12 +3175,7 @@ QualType SemaDecorator::aliasSpecializationFormed(
   const auto *A = Pattern->getAttr<TIDecoratorsAttr>();
   if (!A || !A->getAfterTemplateHead())
     return Aliased;
-  const void *Key =
-      S.Context
-          .getCanonicalTemplateSpecializationType(
-              ElaboratedTypeKeyword::None,
-              S.Context.getCanonicalTemplateName(TemplateName(TD)), Converted)
-          .getAsOpaquePtr();
+  const void *Key = aliasSpecializationKey(TD, Converted);
   auto [It, First] = AliasSpecializations.try_emplace(Key, QualType());
   if (!First)
     return It->second.isNull() ? Aliased : It->second;
@@ -3236,6 +3341,13 @@ void SemaDecorator::applyMetaFunction(Decl *D, const FunctionDecl *Fn,
   Op.Metafn = Fn;
   Op.Site = Site;
   Final F{D, {Op}, GenDepth, false};
+  // Spec 0.1: one applied by a metafunction that queue_meta_function applied
+  // is nested in it.
+  if (unsigned Max = S.getLangOpts().ExpansionDepth;
+      Max && MetaFunctionDepth >= Max) {
+    S.Diag(Site, diag::err_ti_meta_function_depth) << Max;
+    return;
+  }
   llvm::SaveAndRestore Depth(MetaFunctionDepth, MetaFunctionDepth + 1);
   runFinal(F);
 }

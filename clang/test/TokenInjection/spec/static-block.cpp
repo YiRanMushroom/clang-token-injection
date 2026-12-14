@@ -7,7 +7,7 @@
 // dynamic initialization; at namespace scope, once in the translation unit;
 // in a function, the first time control reaches it (again after an
 // exception). A class template's block is instantiated with the
-// specialization. It declares no name. Not in a local class.
+// specialization. It declares no name. Not in a local or an unnamed class.
 
 #include <cstdio>
 #include <meta>
@@ -18,6 +18,26 @@
 #ifdef ERRORS
 void loc() {
   struct L { static { } };   // expected-error {{a static block is not allowed in a local class}}
+}
+// As in an unnamed class, or a class nested in one (review A7).
+struct Outer { struct { static { } } m; };                // expected-error {{a static block is not allowed in an unnamed class}}
+struct Outer2 { struct { struct In { static { } }; } m; }; // expected-error {{a static block is not allowed in an unnamed class}}
+// A jump out of the block, or a coroutine keyword acting on the enclosing
+// function, is ill-formed; in a function or lambda nested in the block it is
+// that function's (review A8).
+int ret() {
+  static { return 1; }                  // expected-error {{'return' cannot be used in a static block}}
+  static { auto l = [] { return 1; }; (void)l(); }
+  for (;;) {
+    static { break; }                   // expected-error {{'break' statement not in loop or switch statement}}
+  }
+  static { for (int i = 0; i < 2; ++i) { if (i) break; continue; } }
+  return 0;
+}
+struct Ret { static { return; } };      // expected-error {{'return' cannot be used in a static block}}
+static { return; }                      // expected-error {{'return' cannot be used in a static block}}
+void co() {
+  static { co_return; }                 // expected-error {{'co_return' cannot be used in a static block}}
 }
 #else
 

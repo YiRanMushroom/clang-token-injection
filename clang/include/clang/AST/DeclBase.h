@@ -2733,6 +2733,10 @@ public:
       DeclContextBits.NeedToReconcileExternalVisibleStorage = true;
   }
 
+  /// The last declaration stored in this context, without loading the
+  /// declarations of an external source (as noload_decls()).
+  Decl *getLastDeclNoLoad() const { return LastDecl; }
+
   /// Determine whether the given declaration is stored in the list of
   /// declarations lexically within this context.
   bool isDeclInLexicalTraversal(const Decl *D) const {

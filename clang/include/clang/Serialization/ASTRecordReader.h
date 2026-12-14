@@ -43,6 +43,9 @@ class ASTRecordReader
   using RecordDataImpl = ASTReader::RecordDataImpl;
 
 public:
+  /// The AST file the record is read from.
+  ModuleFile &getModuleFile() const { return *F; }
+
   /// Construct an ASTRecordReader that uses the default encoding scheme.
   /// Reads from \p R, a record already read.
   void setRecord(const RecordDataImpl &R) {

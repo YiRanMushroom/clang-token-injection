@@ -29,6 +29,7 @@
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Overload.h"
 #include "clang/Sema/ScopeInfo.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 
 using namespace clang;
@@ -193,6 +194,12 @@ static bool isValidCoroutineContext(Sema &S, SourceLocation Loc,
     S.Diag(Loc, isa<ObjCMethodDecl>(S.CurContext)
                     ? diag::err_coroutine_objc_method
                     : diag::err_coroutine_outside_function) << Keyword;
+    return false;
+  }
+  // Spec 16d: in a static block, it would act on the enclosing function.
+  if (S.getLangOpts().TokenInjection &&
+      S.TokenInjection().isStaticBlockFunction(FD)) {
+    S.Diag(Loc, diag::err_ti_static_block_jump) << Keyword;
     return false;
   }
 

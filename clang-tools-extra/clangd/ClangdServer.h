@@ -253,6 +253,10 @@ public:
   /// This will typically only rebuild if something other than the source has
   /// changed (e.g. the CDB yields different flags, or files included in the
   /// preamble have been modified).
+  /// The native code the open \p Files depend on changed (NativeWatcher):
+  /// their current drafts are built again. From any thread.
+  void nativeDependenciesChanged(llvm::ArrayRef<std::string> Files);
+
   void reparseOpenFilesIfNeeded(
       llvm::function_ref<bool(llvm::StringRef File)> Filter);
 
@@ -539,6 +543,11 @@ private:
   // Store of the current versions of the open documents.
   // Only written from the main thread (despite being threadsafe).
   DraftStore DraftMgr;
+  /// Held while a draft is stored and its update queued (addDocument,
+  /// nativeDependenciesChanged, which runs on another thread).
+  std::mutex DocumentUpdateMutex;
+  ParseInputs makeParseInputs(PathRef File, llvm::StringRef Contents,
+                              std::string Version, bool ForceRebuild);
 
   std::unique_ptr<ThreadsafeFS> DirtyFS;
   std::function<Context(PathRef)> ContextProvider;

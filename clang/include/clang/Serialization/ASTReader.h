@@ -1067,6 +1067,8 @@ private:
   bool PendingOperatorMacros = false;
   /// The DECORATOR_HOOKS records read, for UpdateSema.
   SmallVector<std::pair<ModuleFile *, RecordData>, 1> PendingDecoratorHooks;
+  /// TI_DECL_ORDERS records read before Sema was available.
+  SmallVector<std::pair<ModuleFile *, RecordData>, 1> PendingTIDeclOrders;
 
   /// The PREPROCESSOR_PARTS record of each AST file, and its parts as made,
   /// each on first use.
