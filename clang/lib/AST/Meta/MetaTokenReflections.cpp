@@ -814,7 +814,7 @@ static bool macroDeclaration(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   if (Form == 0 || Form == 2)
     Declare("...");
   if (Form == 0 || Form == 1)
-    Declare("this auto&&, ...");
+    Declare("this ..., ...");
   SmallVector<Token, 32> Toks;
   if (!lexTextAtCall(Ctx, Text, "<std::meta::macro>", Toks))
     return false;

@@ -1422,6 +1422,12 @@ static bool IsOverloadOrOverrideImpl(Sema &SemaRef, FunctionDecl *New,
   // with the same parameters coexist.
   if (New->hasAttr<TIMacroAttr>() != Old->hasAttr<TIMacroAttr>())
     return true;
+  // Spec 3.2: name!(...) and name!(this ..., ...) are different macros
+  // (one is called without a receiver, the other with one), whatever their
+  // parameters.
+  if (const auto *NA = New->getAttr<TIMacroAttr>())
+    if (NA->getForm() != Old->getAttr<TIMacroAttr>()->getForm())
+      return true;
 
   // MSVCRT user defined entry points cannot be overloaded.
   if (New->isMSVCRTEntryPoint())

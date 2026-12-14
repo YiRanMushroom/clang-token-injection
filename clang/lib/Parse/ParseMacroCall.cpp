@@ -2759,9 +2759,20 @@ void TokenInjectionParser::rewriteMacroDeclaration(
   bool MemberOperator = IsOperator && DSC == Ctx::DSC_class && !WroteFriend;
   bool HasThis = Written[FirstParam].is(tok::kw_this);
   bool Receiver = !IsOperator && HasThis;
+  unsigned Skip = HasThis && !MemberOperator ? 1 : 0;
+  // Spec 3.2: 'this ..., ...' takes any receiver, as plain tokens and
+  // unranked, and any arguments: as for 'this ...', the receiver and the
+  // arguments meet the parameter list '(...)'.
+  if (Receiver && FirstParam + 2 < CloseIdx &&
+      Written[FirstParam + 1].is(tok::ellipsis) &&
+      Written[FirstParam + 2].is(tok::comma)) {
+    if (!(Written[FirstParam + 3].is(tok::ellipsis) &&
+          FirstParam + 4 == CloseIdx))
+      P.Diag(Written[FirstParam + 3], diag::err_ti_macro_untyped_receiver_typed);
+    Skip = 3;
+  }
   Rewrite.push_back(Written[OpenIdx]);
-  Rewrite.append(Written.begin() + FirstParam +
-                     (HasThis && !MemberOperator ? 1 : 0),
+  Rewrite.append(Written.begin() + FirstParam + Skip,
                  Written.begin() + CloseIdx + 1);
   if (AddSemi)
     Rewrite.push_back(
