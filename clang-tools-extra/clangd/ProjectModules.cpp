@@ -11,7 +11,6 @@
 #include "support/Logger.h"
 #include "clang/DependencyScanning/DependencyScanningService.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
-#include "clang/Lex/DependencyDirectivesScanner.h"
 #include "clang/Tooling/DependencyScanningTool.h"
 #include "clang/Tooling/Tooling.h"
 #include "llvm/ADT/SmallString.h"
@@ -291,36 +290,8 @@ PathRef ModuleDependencyScanner::getSourceForModuleName(
   return {};
 }
 
-/// Whether the directives scanner sees a module or import line in \p File.
-/// A file without one is not scanned for the modules it requires: modules
-/// support is on by default, and the scan would cost every file of a project
-/// without modules (review E18). A file it cannot read or scan is scanned.
-static bool hasModuleLines(const ThreadsafeFS &TFS, PathRef File) {
-  auto Buffer = TFS.view(std::nullopt)->getBufferForFile(File);
-  if (!Buffer)
-    return true;
-  SmallVector<dependency_directives_scan::Token> Tokens;
-  SmallVector<dependency_directives_scan::Directive> Directives;
-  if (scanSourceForDependencyDirectives((*Buffer)->getBuffer(), Tokens,
-                                        Directives))
-    return true;
-  return llvm::any_of(Directives, [](const auto &D) {
-    switch (D.Kind) {
-    case dependency_directives_scan::cxx_module_decl:
-    case dependency_directives_scan::cxx_import_decl:
-    case dependency_directives_scan::cxx_export_module_decl:
-    case dependency_directives_scan::cxx_export_import_decl:
-      return true;
-    default:
-      return false;
-    }
-  });
-}
-
 std::vector<std::string> ModuleDependencyScanner::getRequiredModules(
     PathRef File, const ProjectModules::CommandMangler &Mangler) {
-  if (!hasModuleLines(TFS, File))
-    return {};
   auto ScanningResult = scan(File, Mangler);
   if (!ScanningResult)
     return {};
