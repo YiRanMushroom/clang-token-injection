@@ -100,6 +100,7 @@ private:
   // name!(...), name!{...}, name![...] (merged into the name), and a
   // decorator @d, @d(...), @d{...}.
   void handleGcppVerbatim();
+  bool closesGcppTemplateArgs(size_t Index) const;
   // Extends \p Tok over the buffer up to \p End and lexes on from there.
   void extendGcppToken(FormatToken &Tok, const char *End);
 

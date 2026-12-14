@@ -13,6 +13,9 @@
 // RUN:   -gcpp-targets=%t/targets.json -gcpp-dir=%t/g
 // RUN: FileCheck %s -DPREFIX=%/t < %t/g/plan.json
 // RUN: FileCheck %s --check-prefix=DEPS -DPREFIX=%/t < %t/g/plan.d
+// The load file a compile names as a dependency (the CMake package's
+// -fdepfile-entry=) is the plan step's output, not its input.
+// RUN: not grep load/ %t/g/plan.d
 
 // The same inputs leave every output as it is.
 // RUN: cp %t/g/plan.json %t/plan-1.json
@@ -21,6 +24,14 @@
 // RUN:   -gcpp-targets=%t/targets.json -gcpp-dir=%t/g
 // RUN: diff %t/g/plan.json %t/plan-1.json
 // RUN: find %t/g/plan.json %t/g/plan.d -newer %t/stamp | count 0
+
+// A cached scan the plan does not use is removed; those it uses stay.
+// RUN: touch %t/g/scan-cache/stale.json
+// RUN: ls %t/g/scan-cache | count 8
+// RUN: clang-scan-deps -format=gcpp-plan -compilation-database=%t/compile_commands.json \
+// RUN:   -gcpp-targets=%t/targets.json -gcpp-dir=%t/g
+// RUN: not ls %t/g/scan-cache/stale.json
+// RUN: ls %t/g/scan-cache | count 7
 
 // P1689 names of the compiles.
 // RUN: sed -e "s|DIR|%/t|g" -e "s|CLANG|%clang|g" %t/cdb2.json.in > %t/cdb2.json
@@ -174,7 +185,7 @@ int main() { return answer() == 42 ? 0 : 1; }
 { "directory": "DIR", "file": "DIR/cfg.cppm", "output": "DIR/cfg.o",
   "arguments": ["CLANG", "-std=c++26", "-freflection", "-ftoken-injection", "-c", "DIR/cfg.cppm", "-o", "DIR/cfg.o"] },
 { "directory": "DIR", "file": "DIR/main.cpp", "output": "DIR/main.o",
-  "arguments": ["CLANG", "-std=c++26", "-freflection", "-ftoken-injection", "-c", "DIR/main.cpp", "-o", "DIR/main.o"] },
+  "arguments": ["CLANG", "-std=c++26", "-freflection", "-ftoken-injection", "@DIR/g/load/app.rsp", "-Xclang", "-fdepfile-entry=DIR/g/load/app.rsp", "-c", "DIR/main.cpp", "-o", "DIR/main.o"] },
 { "directory": "DIR", "file": "DIR/other.cpp", "output": "DIR/other.o",
   "arguments": ["CLANG", "-std=c++26", "-c", "DIR/other.cpp", "-o", "DIR/other.o"] }
 ]

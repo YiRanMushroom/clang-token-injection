@@ -15,6 +15,7 @@
 #include "FormatToken.h"
 #include "ContinuationIndenter.h"
 #include "clang/Basic/CharInfo.h"
+#include "clang/Lex/Lexer.h"
 #include "llvm/ADT/SmallVector.h"
 #include <climits>
 
@@ -91,52 +92,53 @@ bool FormatToken::mustBreakAfterAttributes(const FormatStyle &Style) const {
   }
 }
 
-const char *skipGcppGroup(const char *P, const char *End,
+const char *skipGcppGroup(const LangOptions &LangOpts, const char *P,
+                          const char *End,
                           SmallVectorImpl<const char *> *CodeLines) {
-  SmallVector<char, 8> Closers;
-  for (; P < End; ++P) {
-    char C = *P;
-    if (C == '(' || C == '[' || C == '{') {
-      Closers.push_back(C == '(' ? ')' : C == '[' ? ']' : '}');
-    } else if (C == ')' || C == ']' || C == '}') {
-      if (Closers.empty() || Closers.back() != C)
+  // The group's tokens, as the lexer reads them: literals with their
+  // prefixes (u8R"x(...)x", L'a'), digit separators and comments.
+  Lexer Raw(SourceLocation(), LangOpts, P, P, End);
+  Raw.SetCommentRetentionState(true);
+  SmallVector<tok::TokenKind, 8> Closers;
+  const char *Prev = P;
+  for (;;) {
+    Token Tok;
+    bool AtEnd = Raw.LexFromRawLexer(Tok);
+    const char *TokEnd = Raw.getBufferLocation();
+    const char *TokBegin = TokEnd - Tok.getLength();
+    // The lines that begin between tokens (not inside a literal or a
+    // comment).
+    if (CodeLines) {
+      for (const char *C = Prev; C < TokBegin; ++C)
+        if (*C == '\n')
+          CodeLines->push_back(C + 1);
+    }
+    Prev = TokEnd;
+    switch (Tok.getKind()) {
+    case tok::l_paren:
+      Closers.push_back(tok::r_paren);
+      break;
+    case tok::l_square:
+      Closers.push_back(tok::r_square);
+      break;
+    case tok::l_brace:
+      Closers.push_back(tok::r_brace);
+      break;
+    case tok::r_paren:
+    case tok::r_square:
+    case tok::r_brace:
+      if (Closers.empty() || Closers.back() != Tok.getKind())
         return nullptr;
       Closers.pop_back();
       if (Closers.empty())
-        return P + 1;
-    } else if (C == '\n') {
-      if (CodeLines)
-        CodeLines->push_back(P + 1);
-    } else if (C == '/' && P + 1 < End && P[1] == '/') {
-      while (P + 1 < End && P[1] != '\n')
-        ++P;
-    } else if (C == '/' && P + 1 < End && P[1] == '*') {
-      for (P += 2; P + 1 < End && !(P[0] == '*' && P[1] == '/'); ++P)
-        ;
-      ++P;
-    } else if (C == 'R' && P + 1 < End && P[1] == '"' &&
-               !isAsciiIdentifierContinue(P[-1])) {
-      // A raw string literal R"delim( ... )delim".
-      const char *Open = P + 2;
-      const char *Paren = Open;
-      while (Paren < End && *Paren != '(')
-        ++Paren;
-      std::string Close = ")" + std::string(Open, Paren) + "\"";
-      StringRef Rest(Paren, End - Paren);
-      size_t At = Rest.find(Close);
-      if (At == StringRef::npos)
-        return nullptr;
-      P = Paren + At + Close.size() - 1;
-    } else if (C == '"' || (C == '\'' &&
-                            !(isAsciiIdentifierContinue(P[-1]) && P + 1 < End &&
-                              isAsciiIdentifierContinue(P[1])))) {
-      // A string or character literal (not a digit separator).
-      for (++P; P < End && *P != C && *P != '\n'; ++P)
-        if (*P == '\\')
-          ++P;
+        return TokEnd;
+      break;
+    default:
+      break;
     }
+    if (AtEnd || Tok.is(tok::eof))
+      return nullptr;
   }
-  return nullptr;
 }
 
 bool FormatToken::opensBlockOrBlockTypeList(const FormatStyle &Style) const {

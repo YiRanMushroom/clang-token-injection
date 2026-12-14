@@ -183,13 +183,19 @@ static std::optional<PtrView> arrayElement(const Pointer &P) {
 /// run; what they own is handed over, and every pointer into them, from
 /// anywhere, points to the same place at Dst. The ranges may overlap (gtl's
 /// insert and erase use that); nothing else is checked.
-static bool relocate(InterpState &S, const Pointer &DstP, const Pointer &SrcP,
-                     uint64_t N) {
+static bool relocate(InterpState &S, const CallExpr *Call, const Pointer &DstP,
+                     const Pointer &SrcP, uint64_t N) {
   std::optional<PtrView> Dst = arrayElement(DstP), Src = arrayElement(SrcP);
-  if (!Dst || !Src)
+  if (!Dst) {
+    S.FFDiag(Call->getExprLoc(), diag::note_constexpr_raw_relocate) << 0;
     return false;
+  }
   if (N == 0)
     return true;
+  if (!Src) {
+    S.FFDiag(Call->getExprLoc(), diag::note_constexpr_raw_relocate) << 1;
+    return false;
+  }
   const Descriptor *AD = Src->getFieldDesc();
   bool Composite = AD->ElemDesc;
   unsigned ES = AD->getElemSize();
@@ -421,11 +427,7 @@ bool clang::interp::InterpretRawBuiltin(InterpState &S, CodePtr OpPC,
     uint64_t N = popInt(S, Arg(2));
     Pointer Src = S.Stk.pop<Pointer>();
     Pointer Dst = S.Stk.pop<Pointer>();
-    if (!relocate(S, Dst, Src, N)) {
-      S.FFDiag(Call->getExprLoc(), diag::note_invalid_subexpr_in_const_expr);
-      return false;
-    }
-    return true;
+    return relocate(S, Call, Dst, Src, N);
   }
   case Builtin::BI__builtin_meta_raw_copy: {
     uint64_t N = popInt(S, Arg(2));

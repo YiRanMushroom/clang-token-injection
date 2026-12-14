@@ -4,10 +4,6 @@
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
-// The gtl support library: project-written, shared verbatim with the GCC
-// fork (contrib/token-injection/include/gtl/); everything below this header
-// is identical there.
-//
 //===----------------------------------------------------------------------===//
 
 // gtl/map: gtl::map, a simple container for consteval code (and run time).
@@ -41,124 +37,124 @@
 namespace gtl {
 
     // ---------------------------------------------------------------------------------------------------------
-    template<class K, class V, class Compare = std::less<K>>
+    template<class _Key, class _Tp, class _Compare = std::less<_Key>>
     class map {
     public:
-        using key_type = K;
-        using mapped_type = V;
-        using value_type = std::pair<K, V>;
+        using key_type = _Key;
+        using mapped_type = _Tp;
+        using value_type = std::pair<_Key, _Tp>;
         using size_type = std::size_t;
-        using key_compare = Compare;
+        using key_compare = _Compare;
         using iterator = typename std::vector<value_type>::iterator;
         using const_iterator = typename std::vector<value_type>::const_iterator;
 
         constexpr map() = default;
-        constexpr map(std::initializer_list<value_type> init) {
-            for (auto const &v: init) insert(v);
+        constexpr map(std::initializer_list<value_type> __init) {
+            for (auto const &__v: __init) insert(__v);
         }
 
-        constexpr size_type size() const { return entries_.size(); }
-        constexpr bool empty() const { return entries_.empty(); }
-        constexpr void clear() { entries_.clear(); }
+        constexpr size_type size() const { return __entries_.size(); }
+        constexpr bool empty() const { return __entries_.empty(); }
+        constexpr void clear() { __entries_.clear(); }
 
-        constexpr iterator begin() { return entries_.begin(); }
-        constexpr iterator end() { return entries_.end(); }
-        constexpr const_iterator begin() const { return entries_.begin(); }
-        constexpr const_iterator end() const { return entries_.end(); }
+        constexpr iterator begin() { return __entries_.begin(); }
+        constexpr iterator end() { return __entries_.end(); }
+        constexpr const_iterator begin() const { return __entries_.begin(); }
+        constexpr const_iterator end() const { return __entries_.end(); }
 
         // first element whose key is not less than k / greater than k
-        constexpr iterator lower_bound(K const &k) { return begin() + bound(k, false); }
-        constexpr const_iterator lower_bound(K const &k) const { return begin() + bound(k, false); }
-        constexpr iterator upper_bound(K const &k) { return begin() + bound(k, true); }
-        constexpr const_iterator upper_bound(K const &k) const { return begin() + bound(k, true); }
+        constexpr iterator lower_bound(_Key const &__k) { return begin() + __bound(__k, false); }
+        constexpr const_iterator lower_bound(_Key const &__k) const { return begin() + __bound(__k, false); }
+        constexpr iterator upper_bound(_Key const &__k) { return begin() + __bound(__k, true); }
+        constexpr const_iterator upper_bound(_Key const &__k) const { return begin() + __bound(__k, true); }
 
-        constexpr iterator find(K const &k) {
-            auto it = lower_bound(k);
-            return it != end() && !Compare{}(k, it->first) ? it : end();
+        constexpr iterator find(_Key const &__k) {
+            auto __it = lower_bound(__k);
+            return __it != end() && !_Compare{}(__k, __it->first) ? __it : end();
         }
-        constexpr const_iterator find(K const &k) const {
-            auto it = lower_bound(k);
-            return it != end() && !Compare{}(k, it->first) ? it : end();
+        constexpr const_iterator find(_Key const &__k) const {
+            auto __it = lower_bound(__k);
+            return __it != end() && !_Compare{}(__k, __it->first) ? __it : end();
         }
-        constexpr bool contains(K const &k) const { return find(k) != end(); }
-        constexpr size_type count(K const &k) const { return contains(k) ? 1 : 0; }
+        constexpr bool contains(_Key const &__k) const { return find(__k) != end(); }
+        constexpr size_type count(_Key const &__k) const { return contains(__k) ? 1 : 0; }
 
-        constexpr V &at(K const &k) {
-            auto it = find(k);
-            if (it == end()) throw std::out_of_range("gtl::map::at: no such key");
-            return it->second;
+        constexpr _Tp &at(_Key const &__k) {
+            auto __it = find(__k);
+            if (__it == end()) throw std::out_of_range("gtl::map::at: no such key");
+            return __it->second;
         }
-        constexpr V const &at(K const &k) const {
-            auto it = find(k);
-            if (it == end()) throw std::out_of_range("gtl::map::at: no such key");
-            return it->second;
+        constexpr _Tp const &at(_Key const &__k) const {
+            auto __it = find(__k);
+            if (__it == end()) throw std::out_of_range("gtl::map::at: no such key");
+            return __it->second;
         }
 
-        constexpr V &operator[](K const &k) { return try_emplace(k).first->second; }
+        constexpr _Tp &operator[](_Key const &__k) { return try_emplace(__k).first->second; }
 
-        template<class... Args>
-        constexpr std::pair<iterator, bool> try_emplace(K k, Args &&...args) {
-            auto it = lower_bound(k);
-            if (it != end() && !Compare{}(k, it->first)) return {it, false};
-            return {entries_.emplace(it, std::piecewise_construct, std::forward_as_tuple(std::move(k)),
-                                     std::forward_as_tuple(std::forward<Args>(args)...)),
+        template<class... _Args>
+        constexpr std::pair<iterator, bool> try_emplace(_Key __k, _Args &&...__args) {
+            auto __it = lower_bound(__k);
+            if (__it != end() && !_Compare{}(__k, __it->first)) return {__it, false};
+            return {__entries_.emplace(__it, std::piecewise_construct, std::forward_as_tuple(std::move(__k)),
+                                     std::forward_as_tuple(std::forward<_Args>(__args)...)),
                     true};
         }
-        constexpr std::pair<iterator, bool> insert(value_type const &v) { return try_emplace(v.first, v.second); }
-        template<class M>
-        constexpr std::pair<iterator, bool> insert_or_assign(K k, M &&m) {
-            auto it = find(k);
-            if (it == end()) return try_emplace(std::move(k), std::forward<M>(m));
-            it->second = std::forward<M>(m);
-            return {it, false};
+        constexpr std::pair<iterator, bool> insert(value_type const &__v) { return try_emplace(__v.first, __v.second); }
+        template<class _Mp>
+        constexpr std::pair<iterator, bool> insert_or_assign(_Key __k, _Mp &&__m) {
+            auto __it = find(__k);
+            if (__it == end()) return try_emplace(std::move(__k), std::forward<_Mp>(__m));
+            __it->second = std::forward<_Mp>(__m);
+            return {__it, false};
         }
 
-        constexpr size_type erase(K const &k) {
-            auto it = find(k);
-            if (it == end()) return 0;
-            entries_.erase(it);
+        constexpr size_type erase(_Key const &__k) {
+            auto __it = find(__k);
+            if (__it == end()) return 0;
+            __entries_.erase(__it);
             return 1;
         }
-        constexpr iterator erase(const_iterator pos) { return entries_.erase(pos); }
+        constexpr iterator erase(const_iterator __pos) { return __entries_.erase(__pos); }
 
-        constexpr const_iterator cbegin() const { return entries_.cbegin(); }
-        constexpr const_iterator cend() const { return entries_.cend(); }
+        constexpr const_iterator cbegin() const { return __entries_.cbegin(); }
+        constexpr const_iterator cend() const { return __entries_.cend(); }
 
-        template<class It>
-        constexpr void insert(It first, It last) {
-            for (; first != last; ++first) insert(*first);
+        template<class _It>
+        constexpr void insert(_It __first, _It __last) {
+            for (; __first != __last; ++__first) insert(*__first);
         }
-        constexpr void insert(std::initializer_list<value_type> init) { insert(init.begin(), init.end()); }
-        template<class... Args>
-        constexpr std::pair<iterator, bool> emplace(Args &&...args) {
-            value_type v(std::forward<Args>(args)...);
-            return try_emplace(std::move(v.first), std::move(v.second));
+        constexpr void insert(std::initializer_list<value_type> __init) { insert(__init.begin(), __init.end()); }
+        template<class... _Args>
+        constexpr std::pair<iterator, bool> emplace(_Args &&...__args) {
+            value_type __v(std::forward<_Args>(__args)...);
+            return try_emplace(std::move(__v.first), std::move(__v.second));
         }
-        constexpr iterator erase(iterator pos) { return entries_.erase(pos); }
-        constexpr iterator erase(const_iterator first, const_iterator last) { return entries_.erase(first, last); }
-        constexpr void swap(map &o) noexcept { std::swap(*this, o); }
-        friend constexpr void swap(map &a, map &b) noexcept { a.swap(b); }
+        constexpr iterator erase(iterator __pos) { return __entries_.erase(__pos); }
+        constexpr iterator erase(const_iterator __first, const_iterator __last) { return __entries_.erase(__first, __last); }
+        constexpr void swap(map &__o) noexcept { std::swap(*this, __o); }
+        friend constexpr void swap(map &__a, map &__b) noexcept { __a.swap(__b); }
 
-        constexpr std::pair<iterator, iterator> equal_range(K const &k) { return {lower_bound(k), upper_bound(k)}; }
-        constexpr std::pair<const_iterator, const_iterator> equal_range(K const &k) const {
-            return {lower_bound(k), upper_bound(k)};
+        constexpr std::pair<iterator, iterator> equal_range(_Key const &__k) { return {lower_bound(__k), upper_bound(__k)}; }
+        constexpr std::pair<const_iterator, const_iterator> equal_range(_Key const &__k) const {
+            return {lower_bound(__k), upper_bound(__k)};
         }
-        friend constexpr bool operator==(map const &a, map const &b) { return a.entries_ == b.entries_; }
+        friend constexpr bool operator==(map const &__a, map const &__b) { return __a.__entries_ == __b.__entries_; }
 
     private:
         // binary search: number of elements with key < k (upper: key <= k)
-        constexpr size_type bound(K const &k, bool upper) const {
-            size_type lo = 0, hi = entries_.size();
-            while (lo < hi) {
-                size_type mid = lo + (hi - lo) / 2;
-                bool go_right = upper ? !Compare{}(k, entries_[mid].first) : Compare{}(entries_[mid].first, k);
-                if (go_right) lo = mid + 1;
-                else hi = mid;
+        constexpr size_type __bound(_Key const &__k, bool __upper) const {
+            size_type __lo = 0, __hi = __entries_.size();
+            while (__lo < __hi) {
+                size_type __mid = __lo + (__hi - __lo) / 2;
+                bool __right = __upper ? !_Compare{}(__k, __entries_[__mid].first) : _Compare{}(__entries_[__mid].first, __k);
+                if (__right) __lo = __mid + 1;
+                else __hi = __mid;
             }
-            return lo;
+            return __lo;
         }
 
-        std::vector<value_type> entries_; // sorted by key
+        std::vector<value_type> __entries_; // sorted by key
     };
 
 } // namespace gtl

@@ -61,7 +61,7 @@ consteval bool __storable(::std::meta::info __t) {
     if (!__storable(type_of(__b)))
       return false;
   for (info __m : nonstatic_data_members_of(__t, __ctx))
-    if (is_bit_field(__m) || !__storable(type_of(__m)))
+    if (!__storable(type_of(__m)))
       return false;
   return true;
 }
@@ -70,7 +70,7 @@ consteval bool __storable(::std::meta::info __t) {
 /// The raw-storable types, which load and store accept: integer, character,
 /// bool, enumeration and floating-point types, ::std::meta::info, address,
 /// arrays of them, and trivially copyable classes, not unions, whose bases and
-/// non-static data members are all raw-storable (bit-fields excepted). A value
+/// non-static data members are all raw-storable. A value
 /// takes sizeof(_Tp) bytes in raw memory, members at their offsets as for the
 /// target; padding is unspecified.
 template <class _Tp>
@@ -106,9 +106,6 @@ consteval void __store_bits(address __a, _Up __v) {
   else
     __builtin_meta_raw_store64(__a, static_cast<unsigned long long>(__v));
 }
-template <std::size_t _Np> struct __bytes {
-  unsigned char __b[_Np];
-};
 } // namespace __detail
 
 /// The value of type _Tp at \p __a.
@@ -119,16 +116,20 @@ consteval _Tp load(address __a) {
     return __builtin_meta_raw_load_info(__a);
   } else if constexpr (std::is_same_v<_Tp, bool>) {
     return __builtin_meta_raw_load8(__a) != 0;
-  } else if constexpr (std::is_floating_point_v<_Tp>) {
-    if constexpr (sizeof(_Tp) == 4 || sizeof(_Tp) == 8) {
-      return std::bit_cast<_Tp>(__detail::__load_bits<sizeof(_Tp)>(__a));
-    } else {
-      __detail::__bytes<sizeof(_Tp)> __r{};
-      for (std::size_t __i = 0; __i != sizeof(_Tp); ++__i)
-        __r.__b[__i] = __builtin_meta_raw_load8(__a + __i);
-      return std::bit_cast<_Tp>(__r);
-    }
-  } else if constexpr (std::is_class_v<_Tp>) {
+  } else if constexpr (std::is_floating_point_v<_Tp> &&
+                       (sizeof(_Tp) == 4 || sizeof(_Tp) == 8)) {
+    return std::bit_cast<_Tp>(__detail::__load_bits<sizeof(_Tp)>(__a));
+  } else if constexpr (!std::is_class_v<_Tp> &&
+                       (sizeof(_Tp) == 1 || sizeof(_Tp) == 2 ||
+                        sizeof(_Tp) == 4 || sizeof(_Tp) == 8)) {
+    return static_cast<_Tp>(__detail::__load_bits<sizeof(_Tp)>(__a));
+  } else if constexpr (!std::is_class_v<_Tp>) {
+    // Another size (a 128-bit integer, long double with its padding): the
+    // value as the evaluator stores it.
+    _Tp __v{};
+    __builtin_meta_raw_load_object(__a, &__v);
+    return __v;
+  } else {
     // An object to initialize without running a constructor of _Tp.
     union __object {
       _Tp __v;
@@ -137,8 +138,6 @@ consteval _Tp load(address __a) {
     } __o;
     __builtin_meta_raw_load_object(__a, &__o.__v);
     return __o.__v;
-  } else {
-    return static_cast<_Tp>(__detail::__load_bits<sizeof(_Tp)>(__a));
   }
 }
 
@@ -153,16 +152,16 @@ template <storable _Tp>
 consteval void store(address __a, _Tp __v) {
   if constexpr (std::is_same_v<_Tp, ::std::meta::info>) {
     __builtin_meta_raw_store_info(__a, __v);
+  } else if constexpr (sizeof(_Tp) != 1 && sizeof(_Tp) != 2 &&
+                       sizeof(_Tp) != 4 && sizeof(_Tp) != 8) {
+    // Another size (a 128-bit integer, long double with its padding): the
+    // value as the evaluator stores it.
+    __builtin_meta_raw_store_object(__a, &__v);
   } else if constexpr (std::is_floating_point_v<_Tp>) {
     if constexpr (sizeof(_Tp) == 4)
       __builtin_meta_raw_store32(__a, std::bit_cast<unsigned int>(__v));
-    else if constexpr (sizeof(_Tp) == 8)
+    else
       __builtin_meta_raw_store64(__a, std::bit_cast<unsigned long long>(__v));
-    else {
-      auto __r = std::bit_cast<__detail::__bytes<sizeof(_Tp)>>(__v);
-      for (std::size_t __i = 0; __i != sizeof(_Tp); ++__i)
-        __builtin_meta_raw_store8(__a + __i, __r.__b[__i]);
-    }
   } else if constexpr (std::is_enum_v<_Tp>) {
     __detail::__store_bits<sizeof(_Tp)>(
         __a, static_cast<std::underlying_type_t<_Tp>>(__v));
@@ -271,7 +270,7 @@ template <class _Tp> consteval void relocate(_Tp *__dst, _Tp *__src) {
   __builtin_meta_raw_relocate(__dst, __src, 1);
 }
 /// relocate for the \p __n objects at \p __src, to \p __dst; the ranges
-/// must not overlap.
+/// may overlap, as with memmove.
 template <class _Tp>
 consteval void relocate_range(_Tp *__dst, _Tp *__src, std::size_t __n) {
   __builtin_meta_raw_relocate(__dst, __src, __n);

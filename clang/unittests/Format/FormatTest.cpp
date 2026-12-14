@@ -27369,6 +27369,11 @@ TEST_F(FormatTest, GcppSyntax) {
   verifyNoChange(
       "constexpr auto t = ^^{ a  =>  b \\( x ) \\id( \"n\" , i ) };");
   verifyFormat("auto s = ^^{ x >> y };");
+  // Literals with a prefix, and digit separators, are read as the lexer
+  // reads them: a bracket in them does not end the literal.
+  verifyNoChange("auto u = ^^{ f(u8R\"x(a\"})x\", 2); int   b; };");
+  verifyNoChange("auto v = ^^{ f(LR\"(})\", L'}', u8'}', U'}'); int   b; };");
+  verifyNoChange("auto w = ^^{ g(1'000, 0x1'f); int   b; };");
   verifyNoChange("consteval {\n"
                  "  inject(^^{\n"
                  "    int  q;\n"
@@ -27407,6 +27412,12 @@ TEST_F(FormatTest, GcppSyntax) {
   verifyNoChange("auto f = first!(v) + gtl::max!( a , b );");
   verifyFormat("auto g = first<int>!(v);");
   verifyFormat("gtl::implement_wire<third::vec3>!();");
+  // A > that closes no template arguments is an operator: ! is its operand's.
+  verifyFormat("int f(int x, int y) { return x > !(y); }",
+               "int f(int x,int y){return x>!(y);}");
+  verifyFormat("bool b = x > !(y);", "bool b = x>!(y);");
+  verifyFormat("bool c = (p < q) > !(r);", "bool c = (p<q)>!(r);");
+  verifyFormat("auto h = a::b<c<int>>!(v);");
   verifyNoChange("void f() {\n"
                  "  log!;\n"
                  "  ELSE! { f(); }\n"
@@ -27472,6 +27483,37 @@ TEST_F(FormatTest, GcppSyntax) {
 // A multi-line token literal is indented as a braced block; its tokens, the
 // spacing within its lines and the lines inside a literal or a block comment
 // stay as written.
+TEST_F(FormatTest, GcppIfMacros) {
+  // gtl::IF! and the words it reads, as IfMacros: a chain kept as written,
+  // no space before the condition.
+  FormatStyle Style = getLLVMStyle();
+  Style.IfMacros = {"IF", "ELIF", "ELSE"};
+  verifyFormat("IF!(GL_VERSION >= 46) {\n"
+               "  void draw_modern();\n"
+               "} ELIF!(gtl::declared!(glGenBuffersARB)) {\n"
+               "  void draw_vbo();\n"
+               "} ELSE! {\n"
+               "  void draw_legacy();\n"
+               "}",
+               "IF!(GL_VERSION>=46){ void draw_modern(); } "
+               "ELIF!(gtl::declared!(glGenBuffersARB)) { void draw_vbo(); } "
+               "ELSE! { void draw_legacy(); }",
+               Style);
+  verifyFormat("void f() {\n"
+               "  IF!(N > 1) {\n"
+               "    g();\n"
+               "  } ELSE!() {\n"
+               "    h();\n"
+               "  }\n"
+               "}",
+               Style);
+  // Without the !, an if macro is as before.
+  verifyFormat("IF (x) {\n"
+               "  g();\n"
+               "}",
+               Style);
+}
+
 TEST_F(FormatTest, GcppTokenLiteralIndent) {
   verifyFormat("void f() {\n"
                "  consteval {\n"

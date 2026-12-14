@@ -15,7 +15,8 @@
 // RUN:   -fnative-module-file=geo.pcm -fnative-macro-lib=./libgeo%pluginext \
 // RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
 // The second compilation finds everything in the cache. (One library more
-// than the calls: the call that throws runs again with the thrown type named.)
+// than the calls: the exception of the call that throws is caught by a unit that
+// names its type.)
 // RUN: ls %t/cache/lib | count 7
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fnative-module-file=geo.pcm -fnative-macro-lib=./libgeo%pluginext \
