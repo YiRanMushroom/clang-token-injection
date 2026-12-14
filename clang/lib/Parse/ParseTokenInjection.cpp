@@ -718,6 +718,9 @@ private:
   bool InPlace;
   unsigned ErrorsAtStart;
   bool Failed = false;
+  /// The site is at an instantiation (SemaTokenInjection::
+  /// beginParseAtInstantiation).
+  bool AtInstantiation = false;
   llvm::SmallPtrSet<const Scope *, 8> SiteScopes;
 
   Scope *SavedScope;
@@ -794,6 +797,8 @@ TokenInjectionParser::InjectedParseScope::InjectedParseScope(
 }
 
 TokenInjectionParser::InjectedParseScope::~InjectedParseScope() {
+  if (AtInstantiation)
+    P.Actions.TokenInjection().endParseAtInstantiation();
   if (Trap && Trap->hasErrorOccurred())
     OuterTrap->setErrorOccurred();
   Trap.reset();
@@ -853,6 +858,10 @@ void TokenInjectionParser::InjectedParseScope::enterScope(
 
 void TokenInjectionParser::InjectedParseScope::enterSite(
     DeclContext *Innermost, const InjectionSite &Site, bool LocalFrames) {
+  if (Site.AtInstantiation && !AtInstantiation) {
+    AtInstantiation = true;
+    P.Actions.TokenInjection().beginParseAtInstantiation();
+  }
   bool TemplateFramesDone = false;
   auto EnterTemplateFrames = [&] {
     if (TemplateFramesDone)

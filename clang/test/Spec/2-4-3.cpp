@@ -1,18 +1,17 @@
-// recon/spec/behavior.md 2.4, example 3: injected tokens find members of a base that depends on a template parameter.
+// recon/spec/archive/behavior-restrictive.md 3a.1 by default, same in behavior.md 3a.1 (P3294 8f502da; formerly 2.4 example 3): unqualified names in injected tokens do not find
+// members of a base that depends on a template parameter, as written by hand; this-> does.
 
-// REQUIRES: cxx-stdlib-run
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fdecorators %s -o %t
-// RUN: %t
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 
 #include <meta>
 using namespace std::meta;
-using seq = token_sequence;
 
 template <class T> struct B { int base_v = 1; };
 template <class T>
 struct D : B<T> {
-  consteval { queue_injection(^^{ int get() { return base_v; } }); }   // base_v: found in B<T>
+  consteval { queue_injection(^^{ int get() { return base_v; } }); }        // expected-error {{explicit qualification required to use member 'base_v' from dependent base class}}
+  consteval { queue_injection(^^{ int get2() { return this->base_v; } }); } // OK, as written by hand
 };
-int x = D<int>{}.get();        // OK: 1; written by hand in D, it would need this->base_v
-
-int main() { return x == 1 ? 0 : 1; }
+int x = D<int>{}.get2();
+int y = D<int>{}.get();

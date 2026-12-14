@@ -2520,7 +2520,7 @@ Decl *TemplateDeclInstantiator::VisitConstevalBlockDecl(ConstevalBlockDecl *D) {
   // (T3-INST).
   if (SemaRef.getLangOpts().TokenInjection)
     return SemaRef.TokenInjection().InstantiateConstevalBlock(
-        D->getLocation(), Call.get(), D->getAccess());
+        D->getLocation(), Call.get(), D->getAccess(), D);
   return SemaRef.BuildConstevalBlockDeclaration(D->getLocation(), Call.get(),
                                                 D->getAccess());
 }

@@ -2266,6 +2266,7 @@ InjectionSite TemplateInstantiator::mapInjectionSite(InjectedTokensStmt *S,
     Site.Frames.insert(Site.Frames.begin() + Pos, std::move(Injected));
     ++Pos;
   }
+  Site.AtInstantiation = !AsTemplateCode;
   return Site;
 }
 
@@ -3971,6 +3972,16 @@ substBaseSpecifierAttrs(Sema &S, const CXXBaseSpecifier &Pattern,
   New->setAttrs(S.Context, Attrs);
 }
 
+/// Spec 3a.1: \p New is instantiated from a base-specifier that depends on a
+/// template parameter.
+static void markDependentBase(Sema &S, CXXBaseSpecifier *New) {
+  if (!S.getLangOpts().TokenInjection)
+    return;
+  SmallVector<const Attr *, 2> Attrs(New->attrs());
+  Attrs.push_back(TIDependentBaseAttr::CreateImplicit(S.Context));
+  New->setAttrs(S.Context, Attrs);
+}
+
 void clang::substCXX26Annotation(
     Sema &S, const CXX26AnnotationAttr *Annotation,
     const MultiLevelTemplateArgumentList &TemplateArgs,
@@ -4037,6 +4048,7 @@ Sema::SubstBaseSpecifiers(CXXRecordDecl *Instantiation,
                   SourceLocation())) {
             substBaseSpecifierAttrs(*this, Base, InstantiatedBase,
                                     *ArgsForSubst);
+            markDependentBase(*this, InstantiatedBase);
             InstantiatedBases.push_back(InstantiatedBase);
           } else
             Invalid = true;
@@ -4071,6 +4083,7 @@ Sema::SubstBaseSpecifiers(CXXRecordDecl *Instantiation,
                                BaseTypeLoc,
                                EllipsisLoc)) {
       substBaseSpecifierAttrs(*this, Base, InstantiatedBase, TemplateArgs);
+      markDependentBase(*this, InstantiatedBase);
       InstantiatedBases.push_back(InstantiatedBase);
     } else
       Invalid = true;

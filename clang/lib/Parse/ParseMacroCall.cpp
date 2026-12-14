@@ -1160,6 +1160,7 @@ void TokenInjectionParser::MacroCallParser::splice(
     const SemaTokenInjection::MacroExpansion &Exp) {
   SmallVector<Token, 32> Expansion;
   SmallVector<std::pair<const TokenSequence *, SourceRange>, 1> QueuedSeqs;
+  SmallVector<SourceLocation, 0> CopyLocs;
   // A call that waits for the instantiation stands where it is written as
   // one expression, like an erroneous one.
   ExprResult Value = ExprError();
@@ -1200,6 +1201,11 @@ void TokenInjectionParser::MacroCallParser::splice(
     P.PP.relocateInjectedTokens(
         MutableArrayRef<Token>(Expansion).drop_front(Queued), CallRange,
         SrcMgr::ExpansionKind::MacroCall);
+    TIP.separateCopies(MutableArrayRef<Token>(Expansion).drop_front(Queued),
+                       CallRange,
+                       Reused ? ArrayRef<SourceLocation>(Reused->CopyLocs)
+                              : ArrayRef<SourceLocation>(),
+                       CopyLocs);
     TIP.prepareInjectedTokens(Expansion, Runs);
     // The stream goes on after the last replaced token (receiver tokens).
     if (TIP.ReceiverSitesActive && !TIP.InjectedLog.empty())
@@ -1224,7 +1230,8 @@ void TokenInjectionParser::MacroCallParser::splice(
     TIP.MacroCallResults[placeKey()].push_back(
         {instantiation(), SmallVector<Token, 8>(Args.begin(), Args.end()),
          SmallVector<Token, 4>(ReceiverTokens.begin(), ReceiverTokens.end()),
-         ResultSkip, std::move(QueuedSeqs), Exp.Tokens, Exp.IsExpression});
+         ResultSkip, std::move(QueuedSeqs), Exp.Tokens, Exp.IsExpression,
+         std::move(CopyLocs)});
   TIP.spliceTokens(Begin, Expansion);
 }
 
@@ -1657,6 +1664,8 @@ bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
   findParsedRuns(Expansion, 0, Pieces, Runs);
   P.PP.relocateInjectedTokens(Expansion, Range,
                               SrcMgr::ExpansionKind::MacroCall);
+  SmallVector<SourceLocation, 4> CopyLocs;
+  separateCopies(Expansion, Range, {}, CopyLocs);
   prepareInjectedTokens(Expansion, Runs);
   // The stream goes on after the last replaced token.
   if (!InjectedLog.empty())
@@ -1702,6 +1711,40 @@ static bool sameToken(const Token &A, const Token &B) {
   if (A.isAnnotation())
     return A.getAnnotationValue() == B.getAnnotationValue();
   return A.getIdentifierInfo() == B.getIdentifierInfo();
+}
+
+void TokenInjectionParser::separateCopies(MutableArrayRef<Token> Toks,
+                                          SourceRange Site,
+                                          ArrayRef<SourceLocation> Given,
+                                          SmallVectorImpl<SourceLocation> &Made) {
+  SourceManager &SM = P.PP.getSourceManager();
+  llvm::SmallDenseSet<SourceLocation::UIntTy, 32> Seen;
+  for (Token &T : Toks) {
+    SourceLocation L = T.getLocation();
+    // (An annotation stands for what it designates wherever it is.)
+    if (L.isInvalid() || T.isAnnotation() || Seen.insert(L.getRawEncoding()).second)
+      continue;
+    SourceLocation New;
+    if (Made.size() < Given.size()) {
+      New = Given[Made.size()];
+    } else if (L.isMacroID()) {
+      // A token relocated to the site (relocateInjectedTokens()): a copy
+      // there, spelled where the first is.
+      CharSourceRange Range = SM.getImmediateExpansionRange(L);
+      New = SM.createExpansionLoc(SM.getImmediateSpellingLoc(L),
+                                  Range.getBegin(), Range.getEnd(),
+                                  T.getLength());
+    } else {
+      // A token written inside the site (an argument), which keeps its
+      // location: the copy is expanded at the site.
+      New = SM.createExpansionLoc(L, Site.getBegin(),
+                                  Site.getEnd().isValid() ? Site.getEnd()
+                                                          : Site.getBegin(),
+                                  T.getLength());
+    }
+    Made.push_back(New);
+    T.setLocation(New);
+  }
 }
 
 void TokenInjectionParser::findParsedRuns(ArrayRef<Token> Toks, unsigned From,

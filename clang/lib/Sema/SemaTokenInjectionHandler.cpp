@@ -38,6 +38,7 @@
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/ScopeExit.h"
 #include <algorithm>
 
 using namespace clang;
@@ -180,6 +181,7 @@ InjectionSite SemaTokenInjection::makeSpecializationSite(
   InjectionSite Site;
   Site.Context = Context;
   Site.Loc = Loc;
+  Site.AtInstantiation = true;
   InjectionSite::Frame F;
   F.IsTemplateParams = true;
   SmallVector<TemplateParameterList *, 4> Lists;
@@ -382,9 +384,11 @@ void SemaTokenInjection::InstantiationScope::noteInstantiatedMember(
       Templated->setAccess(InjectedAccess);
 }
 
-Decl *SemaTokenInjection::InstantiateConstevalBlock(SourceLocation Loc,
-                                                    Expr *Call,
-                                                    AccessSpecifier AS) {
+Decl *SemaTokenInjection::InstantiateConstevalBlock(
+    SourceLocation Loc, Expr *Call, AccessSpecifier AS,
+    const ConstevalBlockDecl *Pattern) {
+  PatternBlocks.push_back(Pattern);
+  llvm::scope_exit PopPattern([&] { PatternBlocks.pop_back(); });
   InstantiationScope *IS = InnermostInstantiation;
   if (!IS || IS->Context != SemaRef.CurContext)
     return SemaRef.BuildConstevalBlockDeclaration(Loc, Call, AS);
@@ -397,6 +401,46 @@ Decl *SemaTokenInjection::InstantiateConstevalBlock(SourceLocation Loc,
       IS->inject(E.Target, E.Seq, E.Site);
   IS->Block = nullptr;
   return D;
+}
+
+bool SemaTokenInjection::skipsBase(const CXXBaseSpecifier &Base) const {
+  return ParsesAtInstantiation &&
+         llvm::any_of(Base.attrs(), llvm::IsaPred<TIDependentBaseAttr>);
+}
+
+NamedDecl *SemaTokenInjection::takeSkippedBaseMember(DeclarationName Name) {
+  NamedDecl *D = SkippedBaseMember;
+  if (!D || D->getDeclName() != Name)
+    return nullptr;
+  SkippedBaseMember = nullptr;
+  return D;
+}
+
+/// The call in \p S (a statement of the pattern of a consteval block,
+/// lambda bodies included) whose range is \p Range, if any.
+static const CallExpr *findCall(const Stmt *S, SourceRange Range) {
+  if (!S)
+    return nullptr;
+  if (const auto *CE = dyn_cast<CallExpr>(S);
+      CE && CE->getSourceRange() == Range)
+    return CE;
+  if (const auto *L = dyn_cast<LambdaExpr>(S))
+    return findCall(L->getBody(), Range);
+  for (const Stmt *Child : S->children())
+    if (const CallExpr *CE = findCall(Child, Range))
+      return CE;
+  return nullptr;
+}
+
+bool SemaTokenInjection::addedBaseIsDependent(const CXXRecordDecl *RD,
+                                              SourceRange Call) const {
+  if (PatternBlocks.empty() || !RD->getTemplateInstantiationPattern())
+    return false;
+  const Expr *Block = PatternBlocks.back()->getCallExpr();
+  // add_base(class, base, ...): the base is the second argument.
+  if (const CallExpr *CE = findCall(Block, Call); CE && CE->getNumArgs() >= 2)
+    return CE->getArg(1)->isInstantiationDependent();
+  return Block->isInstantiationDependent();
 }
 
 void SemaTokenInjection::noteConstevalBlock(const ConstevalBlockDecl *D) {

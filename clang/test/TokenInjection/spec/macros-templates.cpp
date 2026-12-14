@@ -21,18 +21,19 @@ static_assert(g(Pt{4}) == 5);
 
 // A typed macro with an argument that depends on a template parameter: a
 // dependent expression, chosen at the instantiation among the macros found
-// where the template is defined and those found through the argument types.
+// where the template is defined (no argument-dependent lookup for
+// name!(...), P3294 89891be; the receiver form has it: Spec/3-7-2.cpp).
 consteval seq show_int(seq, seq) { return ^^{ 1 }; }
 consteval seq show_long(seq, seq) { return ^^{ 3 }; }
 consteval show!(int) = show_int;
 consteval show!(long) = show_long;
 template <class T>
-constexpr int dump(T t) { return show!(t); }
+constexpr int dump(T t) { return show!(t); }    // expected-error {{no macro 'show!' accepts the arguments}}
 struct Pt2 { int x; };
 consteval seq show_pt2(seq, seq) { return ^^{ 2 }; }
 consteval show!(Pt2) = show_pt2;
 static_assert(dump(1) == 1 && dump(1L) == 3);
-static_assert(dump(Pt2{2}) == 2);              // through Pt2, declared after the template
+int dump_pt2 = dump(Pt2{2});                    // show!(Pt2) is declared after the template
 static_assert(show!(Pt2{2}) == 2);
 
 // Only macros that take raw tokens are found: expanded where the template is
@@ -45,11 +46,11 @@ consteval seq note_int(seq, seq) { return ^^{ 20 }; }
 consteval note!(int) = note_int;
 static_assert(k(1) == 10);
 
-// No macro of that name where the template is defined: an error there when
-// nothing depends on a template parameter; with a dependent argument, a
-// dependent expression (an error only at an instantiation that finds none).
+// No macro of that name where the template is defined: an error there, also
+// with a dependent argument (nothing can find one later: no
+// argument-dependent lookup for name!(...)).
 template <class T> void none(T t) { no_such!(1); }   // expected-error {{there is no macro 'no_such!'}}
-template <class T> void later_only(T t) { no_such!(t); }
+template <class T> void later_only(T t) { no_such!(t); } // expected-error {{there is no macro 'no_such!'}}
 
 // A macro name that depends on a template parameter: an error where the
 // template is defined, in every position.
@@ -163,7 +164,9 @@ int braces_use = braces(Pt{4});
 // where the template is defined, so a member macro of a base that depends on
 // a template parameter is not found there (the namespace-scope macro is, if
 // there is one). Tokens that a plain block injects are read when the class is
-// instantiated, where the bases are known: there it is found. A member macro
+// instantiated, and are looked up as if written in the template (archive
+// behavior-restrictive.md 3a.1 by default): there it is not found either,
+// and the namespace-scope macro is. A member macro
 // found by ordinary lookup turns off argument-dependent lookup, as for a
 // function.
 namespace dep_base_macro {
@@ -190,7 +193,7 @@ struct F : NB {
 static_assert(D<int>().f(1) == 100);
 static_assert(D<U>().f(U{}) == 100);
 static_assert(D<int>().h('a') == 100);
-static_assert(D<int>().inj() == 10);
+static_assert(D<int>().inj() == 100);
 static_assert(D<int>().out(1) == 100);
 static_assert(D<U>().out(U{}) == 100);
 static_assert(E<U>().f(U{}) == 10);

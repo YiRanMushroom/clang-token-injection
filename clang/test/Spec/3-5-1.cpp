@@ -1,4 +1,4 @@
-// recon/spec/behavior.md 3.5, example 1: name! finds macro declarations only: inner scopes, qualified names, argument-dependent lookup; a variable of the same name does not get in the way.
+// recon/spec/behavior.md 3.5, example 1 (P3294 89891be): name! finds macro declarations only, by ordinary lookup: inner scopes, qualified names, using-declarations; no argument-dependent lookup for name!(...) (only for the receiver form and operators); a variable of the same name does not get in the way.
 
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
@@ -23,9 +23,13 @@ namespace lib {
 
 void use() {   // added: a function around the statements
 lib::Pt p{1};
-show!(p);                    // OK: found through the type of p
+show!(p);                    // expected-error {{there is no macro 'show!'}}
+lib::show!(p);               // OK: qualified name
+{
+using lib::show;
 int show = 0;                // does not get in the way
-show!(p);                    // still OK
+show!(p);                    // OK
+}
 
 std::string s;
 auto a = s.len!();           // expected-error {{there is no macro 'len!'}}
@@ -39,7 +43,8 @@ static_assert(std::is_same_v<decltype(c), std::size_t>);
 // Added: the same calls with their values, in a function and at namespace scope.
 constexpr int check() {
   lib::Pt p{1};
-  int r = show!(p);
+  int r = lib::show!(p);
+  using lib::show;
   int show = 0;
   r += 10 * show!(p);
   return r + show;
@@ -47,7 +52,8 @@ constexpr int check() {
 static_assert(check() == 11);
 namespace at_namespace_scope {
 constexpr lib::Pt p{1};
-constexpr int r1 = show!(p);
+constexpr int r1 = lib::show!(p);
+using lib::show;
 int show = 0;
 constexpr int r2 = show!(p);
 static_assert(r1 == 1 && r2 == 1);

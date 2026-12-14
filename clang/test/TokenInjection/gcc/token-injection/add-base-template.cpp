@@ -2,7 +2,7 @@
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
 // RUN: %t
-// add_base in a member consteval block of a class template: evaluated per specialization, so the base may depend on the template arguments and differ between specializations; members of the template name the added base through this-> (as for a dependent base); members injected from the block see it unqualified; initializers and virtual bases per specialization
+// add_base in a member consteval block of a class template: evaluated per specialization, so the base may depend on the template arguments and differ between specializations; members of the template name the added base through this-> (as for a dependent base); clang: so do members injected from the block (archive behavior-restrictive.md 3a.1 by default: the argument of add_base depends on a template parameter); initializers and virtual bases per specialization
 
 #include <meta>
 using namespace std::meta;
@@ -20,7 +20,7 @@ struct Box {
     add_base(^^Box, ^^Extra);
     if (is_polymorphic_type(^^Extra))
       add_base(^^Box, ^^Counted, ^^{ (sizeof(T)) });
-    queue_injection(^^{ int injected() const { return e; } });
+    queue_injection(^^{ int injected() const { return this->e; } });
   }
   Box() { }
   int extra() const { return this->e; }

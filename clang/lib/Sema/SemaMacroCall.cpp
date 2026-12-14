@@ -811,8 +811,9 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
       return Result;
     }
 
-  // Without a qualifier argument-dependent lookup may still find one (3.5).
-  if (R.empty() && SS.isNotEmpty()) {
+  // Spec 3.5: only a receiver call may still be found by argument-dependent
+  // lookup.
+  if (R.empty() && (SS.isNotEmpty() || !Receiver)) {
     Diag(NameLoc, diag::err_ti_macro_undeclared) << MacroName;
     return {};
   }
@@ -820,9 +821,9 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   // 3.4: the arguments at the positions where the declarations found have a
   // written type are analyzed where they are written, the others are not
   // looked at; where one has '...' and another a type, the call is
-  // ill-formed. With nothing found, every argument is analyzed (for
-  // argument-dependent lookup, 3.5); with '...' everywhere, nothing is, and
-  // argument-dependent lookup adds nothing.
+  // ill-formed. With nothing found (a receiver call), every argument is
+  // analyzed (for argument-dependent lookup, 3.5); with '...' everywhere,
+  // nothing is, and argument-dependent lookup adds nothing.
   unsigned Want = Receiver ? TIMacroAttr::ReceiverForm : TIMacroAttr::PlainForm;
   SmallVector<const NamedDecl *, 4> Found;
   for (const NamedDecl *D : R)
@@ -835,7 +836,9 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     if (Mixed)
       Limit = std::min(Limit, *Mixed);
   }
-  bool UseADL = SS.isEmpty() && (Found.empty() || Limit != 0 || Receiver);
+  // Spec 3.5 (P3294 89891be): argument-dependent lookup only for the
+  // receiver form (and operators); name!(...) uses ordinary lookup alone.
+  bool UseADL = SS.isEmpty() && Receiver;
   SmallVector<Expr *, 4> ArgExprs;
   SmallVector<Token, 16> ImplArgs;
   bool More = false;
