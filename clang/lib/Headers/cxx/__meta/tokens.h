@@ -397,6 +397,13 @@ consteval info constant_of(token __t) {
   return __builtin_ti_token_seq(12, __t.__info());
 }
 
+/// The value of the literal token __t (17): what reflect_constant gives for
+/// a number, character or bool literal, what reflect_constant_string gives
+/// for a string literal (of its character type); a std::meta::exception for
+/// any other token.
+consteval info literal_of(token __t) {
+  return __builtin_ti_token_seq(13, __t.__info());
+}
 
 /// In the expansion of a macro call: whether the call is written with '->'
 /// (obj->name!(...)); false for obj.name!(...) and name!(...).

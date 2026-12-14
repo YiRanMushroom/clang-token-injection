@@ -75,6 +75,9 @@ class token {
   __ti_info __r_;
 
 public:
+  /// The empty token (is_empty() true, is() false), as token_at gives at the
+  /// end of the input (17).
+  consteval token() : __r_(__builtin_ti_token_seq(1)) {}
   consteval token(__token_tag, __ti_info __r) : __r_(__r) {}
 
   consteval __ti_info __info() const { return __r_; }

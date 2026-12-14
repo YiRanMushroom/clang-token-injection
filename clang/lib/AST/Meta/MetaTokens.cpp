@@ -1055,10 +1055,11 @@ static bool charLiteralValue(const ASTContext &C, const Token &T, QualType &Ty,
   return true;
 }
 
-/// literal_value: the value of the literal token \p T (an integer,
+/// literal_of (spec 17): the value of the literal token \p T (an integer,
 /// floating or character literal, true or false; a value token; or an
-/// interpolated value reflection), as
-/// reflect_constant gives it. Fails (an exception) for another token.
+/// interpolated value reflection), as reflect_constant gives it; for a string
+/// literal, what reflect_constant_string gives. Fails (an exception) for
+/// another token.
 static bool literalTokenValue(MetaContext &Ctx, const Token &T,
                               APValue &Result) {
   ASTContext &C = Ctx.getASTContext();
@@ -1086,6 +1087,50 @@ static bool literalTokenValue(MetaContext &Ctx, const Token &T,
       V = APValue(llvm::APSInt(llvm::APInt(1, T.is(tok::kw_true)),
                                /*isUnsigned=*/true));
       Found = true;
+    } else if (tok::isStringLiteral(T.getKind())) {
+      // A string literal: what reflect_constant_string gives, the array of
+      // its code units and a terminating null, of its character type.
+      std::string Units;
+      unsigned Width;
+      if (parseStringLiteral(C, T.getKind(), TokenSequence::spelling(T), Units,
+                             Width)) {
+        QualType CharTy;
+        switch (T.getKind()) {
+        case tok::wide_string_literal:
+          CharTy = C.WideCharTy;
+          break;
+        case tok::utf8_string_literal:
+          CharTy = C.getLangOpts().Char8 ? C.Char8Ty : C.CharTy;
+          break;
+        case tok::utf16_string_literal:
+          CharTy = C.Char16Ty;
+          break;
+        case tok::utf32_string_literal:
+          CharTy = C.Char32Ty;
+          break;
+        default:
+          CharTy = C.CharTy;
+          break;
+        }
+        unsigned Bits = C.getTypeSize(CharTy);
+        bool Unsigned = !CharTy->isSignedIntegerType();
+        SmallVector<ReflectionValue, 32> Elems;
+        for (size_t I = 0, N = Units.size() / Width; I <= N; ++I) {
+          uint64_t U = 0;
+          if (I != N)
+            std::memcpy(&U, Units.data() + I * Width, Width);
+          Elems.push_back(ReflectionValue::makeValue(
+              C, CharTy,
+              APValue(llvm::APSInt(llvm::APInt(Bits, U, /*isSigned=*/false,
+                                               /*implicitTrunc=*/true),
+                                   Unsigned))));
+        }
+        ReflectionValue R;
+        if (!meta::reflectConstantArray(Ctx, CharTy, Elems, R))
+          return false;
+        Result = APValue(R);
+        return true;
+      }
     } else {
       Found = charLiteralValue(C, T, Ty, V);
     }
