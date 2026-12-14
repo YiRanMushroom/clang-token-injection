@@ -107,6 +107,11 @@ export namespace gen {
   token hex = tokenize("0x10")[0];
   out += "," + gtl::spelling_of(hex) + "," + std::to_string(gtl::literal_value<int>(hex));
   out += "," + gtl::literal_value<std::string>(tokenize("\"a\\n\"")[0]);
+  out += gtl::literal_value<double>(tokenize("2.5e1")[0]) == 25.0 &&
+                 gtl::literal_value<float>(tokenize("0x1p-2f")[0]) == 0.25f &&
+                 gtl::literal_value<int>(tokenize("'A'")[0]) == 65
+             ? ",floats"
+             : ",wrong floats";
   gtl::token_cursor c(s);
   c.next();
   out += c.accept("(") ? ",accepted" : ",not accepted";
@@ -188,7 +193,7 @@ static_assert(gen::joints(^^{ a>>b > > c }) == "jj----");
 constexpr int checked = gen::check_fields(^^{ x, bad, y }); // expected-error {{no field named bad}}
 
 static_assert(gen::gtl_helpers(^^{ f(a, b), [c, d], e => g }) ==
-              "3,14,0x10,16,a\n,accepted,a,does not fit");
+              "3,14,0x10,16,a\n,floats,accepted,a,does not fit");
 constexpr int cursor = gen::cursor_error(^^{ x }); // expected-error {{expected (}}
 
 static_assert(gen::keep(^^{ a b }) == "kept");

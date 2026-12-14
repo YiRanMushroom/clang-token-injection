@@ -49,7 +49,7 @@ consteval ret!(...) = ret_impl;
 consteval seq var_impl(seq, seq args,
                        access_context ctx = access_context::current()) {
   auto parts = gtl::split_top_level(args, ",");
-  std::string name = gtl::spelling_of(parts[0][0]);
+  std::string name(gtl::spelling_of(parts[0][0]));
   std::string want = gtl::literal_value<std::string>(parts[1][0]);
   for (info m : members_of(ctx.scope(), access_context::unchecked()))
     if (is_variable(m) && has_identifier(m) && identifier_of(m) == name) {

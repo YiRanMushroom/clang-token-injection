@@ -19,6 +19,7 @@
 #ifndef GTL_TEXT
 #define GTL_TEXT
 
+#include <bit>
 #include <concepts>
 #include <cstdint>
 #include <limits>
@@ -228,12 +229,14 @@ constexpr void __shortest(_Tp __v, std::string &__digits, int &__k) {
 }
 
 template <class _Tp> constexpr std::string __floating(_Tp __v) {
-  if (__builtin_isnan(__v))
-    return __builtin_signbit(__v) ? "-nan" : "nan";
-  std::string __sign = __builtin_signbit(__v) ? "-" : "";
-  if (__builtin_signbit(__v))
+  // The sign bit, also of -0.0 and of a NaN (through double).
+  bool __neg = std::bit_cast<unsigned long long>(static_cast<double>(__v)) >> 63;
+  if (__v != __v)
+    return __neg ? "-nan" : "nan";
+  std::string __sign = __neg ? "-" : "";
+  if (__neg)
     __v = -__v;
-  if (__builtin_isinf(__v))
+  if (__v > (std::numeric_limits<_Tp>::max)())
     return __sign + "inf";
   if (__v == 0)
     return __sign + "0";

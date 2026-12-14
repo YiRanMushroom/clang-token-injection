@@ -6,6 +6,10 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. --precompile %S/../../../lib/Headers/gtl/modules/gtl.string.cppm -o gtl.string.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. --precompile %S/../../../lib/Headers/gtl/modules/gtl.vector.cppm -o gtl.vector.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.macros.cppm -o gtl.macros.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.map.cppm -o gtl.map.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.hash_map.cppm -o gtl.hash_map.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.wire.cppm -o gtl.wire.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.preprocessor.cppm -o gtl.preprocessor.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %S/../../../lib/Headers/gtl/modules/gtl.syntax.cppm -o gtl.syntax.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. --precompile %S/../../../lib/Headers/gtl/modules/gtl.native.cppm -o gtl.native.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fprebuilt-module-path=. --precompile %S/../../../lib/Headers/gtl/modules/gtl.cppm -o gtl.pcm
@@ -40,6 +44,14 @@ import gtl;
 static_assert(gtl::find_top_level(^^{ (a => b) }, "=>") == 6);
 gtl::conditional_compile!{ if (gtl::declared!(gtl::find_top_level)) { constexpr bool both = true; } }
 static_assert(both);
+// gtl.map, gtl.hash_map, gtl.wire and gtl.preprocessor come with gtl.
+static_assert([] consteval {
+  gtl::map<int, int> m{{1, 2}};
+  gtl::hash_map<int, int> h{{3, 4}};
+  return m.at(1) + h.at(3);
+}() == 6);
+gtl::conditional_compile!{ if (gtl::declared!(gtl::import_macro)) { constexpr bool pp = true; } }
+static_assert(pp);
 
 //--- native.cpp
 // expected-no-diagnostics

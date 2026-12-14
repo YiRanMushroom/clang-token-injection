@@ -16,6 +16,8 @@
 //===----------------------------------------------------------------------===//
 
 module;
+#include <meta>
+#include <bit>
 #include <concepts>
 #include <cstdint>
 #include <limits>

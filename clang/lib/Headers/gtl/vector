@@ -37,12 +37,8 @@
 namespace gtl {
 
 namespace __vec {
-[[noreturn]] consteval void __error(const char *__what) {
-  std::size_t __n = 0;
-  while (__what[__n])
-    ++__n;
-  (void)__builtin_meta_library_error(__what, __n);
-  __builtin_unreachable();
+[[noreturn]] consteval void __error(std::string_view __what) {
+  std::meta::library_error(__what);
 }
 } // namespace __vec
 

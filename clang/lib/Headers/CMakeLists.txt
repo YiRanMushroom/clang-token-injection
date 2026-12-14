@@ -359,14 +359,18 @@ set(gtl_detail_files
 # CMake package finds them (gcpp::gtl) and compiles them in the user's build.
 set(gtl_module_files
   gtl.cppm
+  gtl.hash_map.cppm
   gtl.macros.cppm
+  gtl.map.cppm
   gtl.native.cppm
+  gtl.preprocessor.cppm
   gtl.reflect.cppm
   gtl.string.cppm
   gtl.syntax.cppm
   gtl.text.cppm
   gtl.tokens.cppm
   gtl.vector.cppm
+  gtl.wire.cppm
 )
 
 set(files

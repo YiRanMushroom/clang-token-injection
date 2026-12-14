@@ -105,47 +105,15 @@ consteval token_sequence __native_tokens_of(info __r) {
   return __r == info() ? token_sequence() : token_sequence(__token_tag(), __r);
 }
 
-// ---- program side: operations on one token for <gtl/tokens> ------------
-// Here rather than in gtl/tokens so that native code reaches them through
-// queries (17.1: the gtl helpers take native tokens too).
+// ---- program side: a token's spelling (17) --------------------------------
 
-/// gtl::spelling_of: the spelling of the token __t as written.
-consteval __token_text __token_spelling(token __t) {
-  return __token_text(__builtin_ti_token_text(5, __t.__info()));
-}
-/// The change of bracket depth at the token __t: +1 for an opening bracket,
-/// -1 for a closing one, 0 for others (also as digraphs).
-consteval int __token_bracket_step(token __t) {
-  long __p = __builtin_ti_token_query(3, __t.__info());
-  if (__p < 0)
-    return 0;
-  switch (static_cast<punctuator>(__p)) {
-  case punctuator::left_paren:
-  case punctuator::left_square:
-  case punctuator::left_brace:
-    return 1;
-  case punctuator::right_paren:
-  case punctuator::right_square:
-  case punctuator::right_brace:
-    return -1;
-  default:
-    return 0;
-  }
-}
-
-/// The characters by which gtl matches the punctuator token __t (17.1): its
-/// primary spelling, so a digraph as the punctuator it is (<: as [); empty
-/// for any other token and for an alternative token spelled with letters
-/// (`and`), which is matched as a whole.
-consteval __token_text __token_punct_chars(token __t) {
-  long __p = __builtin_ti_token_query(3, __t.__info());
-  if (__p < 0)
-    return __token_text("");
-  __token_text __w = __token_spelling(__t);
-  if (__w.empty() || (__w[0] >= 'a' && __w[0] <= 'z') ||
-      (__w[0] >= 'A' && __w[0] <= 'Z') || __w[0] == '_')
-    return __token_text("");
-  return symbol_of(static_cast<punctuator>(__p));
+/// The characters of the token __t: for a token from source, as written (a
+/// literal with its prefix and quotes); for a token of tokenize, its
+/// characters in the string; for an entity or value token, a spelling for
+/// people only, as display_string_of.
+consteval ::std::string_view spelling_of(token __t) {
+  __token_text __s(__builtin_ti_token_text(5, __t.__info()));
+  return ::std::string_view(__s.data(), __s.size());
 }
 
 /// Whether the integral value __v fits the integral type _Tp.
@@ -920,6 +888,10 @@ bool is_value_token(const token &__t) {
 template <class _Dp = void>
 bool is_joint(const token &__t) {
   return __result_bool(__lquery<_Dp>("is_joint", __t));
+}
+/// The characters of the token __t (17; std::meta::spelling_of).
+template <class _Dp = void>::std::string spelling_of(const token &__t) {
+  return __result_text(__lquery<_Dp>("spelling_of", __t));
 }
 /// The entity an entity token holds.
 template <class _Dp = void>
