@@ -473,7 +473,7 @@ private:
     // Try to merge a control statement block with left brace unwrapped.
     if (TheLine->Last->is(tok::l_brace) && FirstNonComment != TheLine->Last &&
         (FirstNonComment->isOneOf(tok::kw_if, tok::kw_while, tok::kw_for,
-                                  TT_ForEachMacro) ||
+                                  TT_ForEachMacro, TT_ExpansionStmtTemplate) ||
          (TheLine->Last->is(TT_ExportLBrace) &&
           !Style.BraceWrapping.AfterExportBlock))) {
       return Style.AllowShortBlocksOnASingleLine != FormatStyle::SBS_Never
@@ -609,7 +609,7 @@ private:
                  : 0;
     }
     if (TheLine->First->isOneOf(tok::kw_for, tok::kw_while, tok::kw_do,
-                                TT_ForEachMacro)) {
+                                TT_ForEachMacro, TT_ExpansionStmtTemplate)) {
       return Style.AllowShortLoopsOnASingleLine
                  ? tryMergeSimpleControlStatement(I, E, Limit)
                  : 0;
@@ -831,7 +831,8 @@ private:
       return 0;
     // Don't merge with loops, ifs, a single semicolon or a line comment.
     if (I[1]->First->isOneOf(tok::semi, tok::kw_if, tok::kw_for, tok::kw_while,
-                             TT_ForEachMacro, TT_LineComment)) {
+                             TT_ForEachMacro, TT_ExpansionStmtTemplate,
+                             TT_LineComment)) {
       return 0;
     }
     // Only inline simple if's (no nested if or else), unless specified
@@ -871,7 +872,7 @@ private:
       if (Line->First->isOneOf(tok::kw_case, tok::kw_default, tok::r_brace))
         break;
       if (Line->First->isOneOf(tok::kw_if, tok::kw_for, tok::kw_switch,
-                               tok::kw_while) ||
+                               tok::kw_while, TT_ExpansionStmtTemplate) ||
           EndsWithComment) {
         return 0;
       }
@@ -935,7 +936,8 @@ private:
 
     auto IsCtrlStmt = [](const auto &Line) {
       return Line.First->isOneOf(tok::kw_if, tok::kw_else, tok::kw_while,
-                                 tok::kw_do, tok::kw_for, TT_ForEachMacro);
+                                 tok::kw_do, tok::kw_for, TT_ForEachMacro,
+                                 TT_ExpansionStmtTemplate);
     };
 
     const bool IsSplitBlock =
@@ -967,14 +969,14 @@ private:
       }
       if (!Style.AllowShortLoopsOnASingleLine &&
           Line.First->isOneOf(tok::kw_while, tok::kw_do, tok::kw_for,
-                              TT_ForEachMacro) &&
+                              TT_ForEachMacro, TT_ExpansionStmtTemplate) &&
           !Style.BraceWrapping.AfterControlStatement &&
           I[1]->First->isNot(tok::r_brace)) {
         return 0;
       }
       if (!Style.AllowShortLoopsOnASingleLine &&
           Line.First->isOneOf(tok::kw_while, tok::kw_do, tok::kw_for,
-                              TT_ForEachMacro) &&
+                              TT_ForEachMacro, TT_ExpansionStmtTemplate) &&
           Style.BraceWrapping.AfterControlStatement ==
               FormatStyle::BWACS_Always &&
           I + 2 != E && I[2]->First->isNot(tok::r_brace)) {

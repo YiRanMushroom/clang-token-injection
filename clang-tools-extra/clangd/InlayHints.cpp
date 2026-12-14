@@ -13,6 +13,7 @@
 #include "Protocol.h"
 #include "SourceCode.h"
 #include "clang/AST/ASTDiagnostic.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclBase.h"
 #include "clang/AST/DeclarationName.h"
@@ -378,7 +379,8 @@ public:
   InlayHintVisitor(std::vector<InlayHint> &Results, ParsedAST &AST,
                    const Config &Cfg, std::optional<Range> RestrictRange,
                    InlayHintOptions HintOptions)
-      : Results(Results), AST(AST.getASTContext()), Tokens(AST.getTokens()),
+      : Results(Results), Parsed(AST), AST(AST.getASTContext()),
+        Tokens(AST.getTokens()),
         Cfg(Cfg), RestrictRange(std::move(RestrictRange)),
         MainFileID(AST.getSourceManager().getMainFileID()),
         Resolver(AST.getHeuristicResolver()),
@@ -771,6 +773,12 @@ private:
         Args.size() == 0)
       return;
 
+    // Token injection: a call written by the expansion of a macro call gets
+    // no hints; its arguments may be spelled in the arguments of the macro
+    // call, which show the macro's own parameter names (macroCallHints()).
+    if (isInTokenInjectionMacroCall(AST.getSourceManager(), RParenOrBraceLoc))
+      return;
+
     // The parameter name of a move or copy constructor is not very interesting.
     if (Callee.Decl)
       if (auto *Ctor = dyn_cast<CXXConstructorDecl>(Callee.Decl))
@@ -887,6 +895,76 @@ private:
     default:
       return false;
     }
+  }
+
+public:
+  /// Token injection: at the arguments of each macro call name!(...) in the
+  /// main file, the names of the macro's parameters (after a receiver), as
+  /// for a function call. A parameter pack and '...' get none.
+  void macroCallHints() {
+    if (!Cfg.InlayHints.Parameters || !AST.getLangOpts().TokenInjection)
+      return;
+    ArrayRef<syntax::Token> Toks = Tokens.spelledTokens(MainFileID);
+    for (size_t I = 0; I + 2 < Toks.size(); ++I) {
+      if (Toks[I].kind() != tok::identifier ||
+          Toks[I + 1].kind() != tok::exclaim ||
+          Toks[I + 2].kind() != tok::l_paren)
+        continue;
+      const auto *FD = dyn_cast_or_null<FunctionDecl>(
+          calledTokenInjectionMacro(Parsed, Toks[I].location()));
+      if (!FD)
+        continue;
+      ArrayRef<ParmVarDecl *> Params = FD->parameters();
+      const auto *A = FD->getAttr<TIMacroAttr>();
+      if (A && A->getForm() == TIMacroAttr::ReceiverForm && !Params.empty())
+        Params = Params.drop_front();
+      // The arguments: split at the commas outside brackets.
+      size_t J = I + 3, Arg = 0;
+      unsigned Depth = 0;
+      bool Start = true;
+      for (; J < Toks.size() && Arg < Params.size(); ++J) {
+        tok::TokenKind K = Toks[J].kind();
+        if (Depth == 0 && K == tok::r_paren)
+          break;
+        if (Start) {
+          Start = false;
+          const ParmVarDecl *P = Params[Arg];
+          StringRef Name = P->getName();
+          if (P->isParameterPack())
+            break;
+          bool Same = K == tok::identifier &&
+                      (J + 1 == Toks.size() ||
+                       Toks[J + 1].kind() == tok::comma ||
+                       Toks[J + 1].kind() == tok::r_paren) &&
+                      Toks[J].text(AST.getSourceManager()) == Name;
+          if (!Name.empty() && !Same &&
+              !precededByComment(Toks[J].location(), Name))
+            addInlayHint(SourceRange(Toks[J].location()), HintSide::Left,
+                         InlayHintKind::Parameter, "", Name, ": ");
+        }
+        if (K == tok::l_paren || K == tok::l_square || K == tok::l_brace)
+          ++Depth;
+        else if (K == tok::r_paren || K == tok::r_square || K == tok::r_brace)
+          Depth -= Depth != 0;
+        else if (Depth == 0 && K == tok::comma) {
+          ++Arg;
+          Start = true;
+        }
+      }
+    }
+  }
+
+private:
+  bool precededByComment(SourceLocation Loc, StringRef ParamName) {
+    auto Decomposed = AST.getSourceManager().getDecomposedLoc(Loc);
+    StringRef SourcePrefix = MainFileBuf.substr(0, Decomposed.second).rtrim();
+    if (!SourcePrefix.consume_back("*/"))
+      return false;
+    llvm::StringLiteral IgnoreChars = " =.";
+    SourcePrefix = SourcePrefix.rtrim(IgnoreChars);
+    if (!SourcePrefix.consume_back(ParamName.trim(IgnoreChars)))
+      return false;
+    return SourcePrefix.rtrim(IgnoreChars).ends_with("/*");
   }
 
   bool shouldHintName(const Expr *Arg, StringRef ParamName) {
@@ -1191,6 +1269,7 @@ private:
   }
 
   std::vector<InlayHint> &Results;
+  ParsedAST &Parsed;
   ASTContext &AST;
   const syntax::TokenBuffer &Tokens;
   const Config &Cfg;
@@ -1214,6 +1293,7 @@ std::vector<InlayHint> inlayHints(ParsedAST &AST,
   InlayHintVisitor Visitor(Results, AST, Cfg, std::move(RestrictRange),
                            HintOptions);
   Visitor.TraverseAST(AST.getASTContext());
+  Visitor.macroCallHints();
 
   // De-duplicate hints. Duplicates can sometimes occur due to e.g. explicit
   // template instantiations.

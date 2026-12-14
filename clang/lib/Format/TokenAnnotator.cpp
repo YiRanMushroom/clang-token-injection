@@ -4863,19 +4863,21 @@ bool TokenAnnotator::spaceRequiredBetween(const AnnotatedLine &Line,
     return Style.SpaceAfterTemplateKeyword;
   if (Left.isOneOf(tok::exclaim, tok::tilde, tok::caretcaret))
     return false;
-  // gcpp: a splice is written [: r :]; its brackets sit as an operand's.
+  // gcpp: a splice is written [:r:], as P2996 writes it; its brackets sit as
+  // an operand's.
   if (Left.is(tok::l_splice) || Right.is(tok::r_splice))
-    return true;
+    return false;
   if (Right.is(tok::l_splice)) {
     return Left.isNoneOf(tok::l_paren, tok::l_square, tok::l_splice,
                          tok::period, tok::arrow, tok::coloncolon,
                          TT_TemplateOpener, TT_UnaryOperator);
   }
+  // A splice before { or ( is as the type name it stands for: [:^^int:]{}.
   if (Left.is(tok::r_splice)) {
-    return Right.isNoneOf(tok::coloncolon, tok::l_paren, tok::period,
-                          tok::arrow, tok::semi, tok::comma, tok::r_paren,
-                          tok::r_square, tok::r_splice, tok::ellipsis,
-                          TT_TemplateOpener, TT_TemplateCloser);
+    return Right.isNoneOf(tok::coloncolon, tok::l_paren, tok::l_brace,
+                          tok::period, tok::arrow, tok::semi, tok::comma,
+                          tok::r_paren, tok::r_square, tok::r_splice,
+                          tok::ellipsis, TT_TemplateOpener, TT_TemplateCloser);
   }
   if (Left.is(tok::at) &&
       Right.isOneOf(tok::identifier, tok::string_literal, tok::char_constant,

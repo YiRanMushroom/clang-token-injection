@@ -12,11 +12,11 @@
 ---
 {"jsonrpc":"2.0","id":1,"method":"textDocument/hover","params":{"textDocument":{"uri":"test:///main.cpp"},"position":{"line":4,"character":9}}}
 #      CHECK:  "id": 1,
-#      CHECK:      "value": "function twice!\n\nconsteval twice!(...) = twice_impl"
+#      CHECK:      "value": "macro twice!\n\nconsteval twice!(...) = twice_impl"
 ---
 {"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"test:///main.cpp"},"position":{"line":4,"character":21}}}
 #      CHECK:  "id": 2,
-#      CHECK:      "value": "function thrice!\n\nconsteval thrice!(...) = thrice"
+#      CHECK:      "value": "macro thrice!\n\nconsteval thrice!(...) = thrice"
 ---
 {"jsonrpc":"2.0","id":3,"method":"shutdown"}
 ---
