@@ -1,5 +1,7 @@
-# gcppCompiler.cmake: the gcpp CMake package's compiler stamp. Run on every
-# build (the custom target gcpp-compiler):
+# gcppCompiler.cmake: the gcpp CMake package's compiler stamp, for a compiler
+# without a VERSION file beside its bin/ (a development tree; a package's is
+# compared by gcppCompiler.bat or gcppCompiler.sh). Run on every build (the
+# custom target gcpp-compiler):
 #
 #   cmake -DGCPP_CXX=<compiler> -DGCPP_STAMP=<build>/gcpp/compiler -P gcppCompiler.cmake
 #

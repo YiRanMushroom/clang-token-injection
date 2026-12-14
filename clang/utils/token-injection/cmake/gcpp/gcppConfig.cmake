@@ -648,11 +648,28 @@ function(_gcpp_setup)
   # step and the actions of native.ninja here). Its byproduct makes Ninja look
   # at the file again after the check, so an unchanged compiler reruns
   # nothing.
+  # A package has a VERSION file beside bin/, which names its revision: its
+  # content is compared with the shell's own commands (gcppCompiler.bat,
+  # gcppCompiler.sh), with no process but the one the build starts for every
+  # custom command. A compiler without one (a development tree) is asked for
+  # its version (gcppCompiler.cmake).
   get_property(pkg GLOBAL PROPERTY GCPP_PACKAGE_DIR)
   set(stamp "${CMAKE_BINARY_DIR}/gcpp/compiler")
+  get_filename_component(version "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  get_filename_component(version "${version}/../VERSION" ABSOLUTE)
+  if(EXISTS "${version}" AND CMAKE_HOST_WIN32)
+    file(TO_NATIVE_PATH "${pkg}/gcppCompiler.bat" check)
+    file(TO_NATIVE_PATH "${version}" version_n)
+    file(TO_NATIVE_PATH "${stamp}" stamp_n)
+    set(check_cmd "${check}" "${version_n}" "${stamp_n}")
+  elseif(EXISTS "${version}")
+    set(check_cmd /bin/sh "${pkg}/gcppCompiler.sh" "${version}" "${stamp}")
+  else()
+    set(check_cmd "${CMAKE_COMMAND}" "-DGCPP_CXX=${CMAKE_CXX_COMPILER}"
+                  "-DGCPP_STAMP=${stamp}" -P "${pkg}/gcppCompiler.cmake")
+  endif()
   add_custom_target(gcpp-compiler
-    COMMAND "${CMAKE_COMMAND}" "-DGCPP_CXX=${CMAKE_CXX_COMPILER}"
-            "-DGCPP_STAMP=${stamp}" -P "${pkg}/gcppCompiler.cmake"
+    COMMAND ${check_cmd}
     BYPRODUCTS "${stamp}"
     VERBATIM)
 
