@@ -1,0 +1,2 @@
+# REQUIRES: cxx-stdlib
+# RUN: rm -rf %t && %python %S/scale.py well_formed 4000 %t -- %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only

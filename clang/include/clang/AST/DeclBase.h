@@ -2600,6 +2600,9 @@ public:
 
   /// Removes a declaration from this context.
   void removeDecl(Decl *D);
+  /// Removes the declaration \p D, which follows \p Prev in this context
+  /// (null: \p D is the first one), without walking the declarations.
+  void removeDecl(Decl *D, Decl *Prev);
 
   /// Checks whether a declaration is in this context.
   bool containsDecl(Decl *D) const;

@@ -694,6 +694,13 @@ EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
     record(std::move(Entry));
   if (!OK)
     return AddBaseResult::Failed;
+  // Spec 3a.1: as a written base that depends on a template parameter.
+  if (S.TokenInjection().addedBaseIsDependent(RD, Site)) {
+    auto &Added = const_cast<CXXBaseSpecifier &>(RD->bases_begin()[Before]);
+    SmallVector<const Attr *, 2> Attrs(Added.attrs());
+    Attrs.push_back(TIDependentBaseAttr::CreateImplicit(S.Context));
+    Added.setAttrs(S.Context, Attrs);
+  }
   if (S.getLangOpts().Decorators)
     S.TokenInjection().decorators().noteAddedBase(RD, Base, Access, Virtual,
                                                   Init, Site);
@@ -730,8 +737,10 @@ public:
       if (auto *DC = dyn_cast<DeclContext>(D))
         Work.append(DC->decls_begin(), DC->decls_end());
     }
-    for (Decl *D : llvm::reverse(Added))
-      remove(S, D);
+    // From the last: each one is then the last of its context, after the
+    // one before it (or after LastBefore), so taking it out is O(1).
+    for (size_t I = Added.size(); I--;)
+      remove(S, Added[I], I ? Added[I - 1] : LastBefore);
     forget(S, Gone);
   }
 
@@ -781,7 +790,9 @@ private:
       US->unlinkFromRedeclChain(C);
   }
 
-  void remove(Sema &S, Decl *D) {
+  /// Takes \p D out; \p Before, if given, is the declaration before it in
+  /// its lexical context (the trial's own declarations).
+  void remove(Sema &S, Decl *D, std::optional<Decl *> Before = std::nullopt) {
     // The declarations of a namespace defined again are found through its
     // first definition; those of a linkage specification or export block,
     // through the enclosing context.
@@ -808,8 +819,12 @@ private:
         break;
       }
     DeclContext *Lexical = D->getLexicalDeclContext();
-    if (Lexical->containsDecl(D))
-      Lexical->removeDecl(D);
+    if (Lexical->containsDecl(D)) {
+      if (Before)
+        Lexical->removeDecl(D, *Before);
+      else
+        Lexical->removeDecl(D);
+    }
     if (Prev && Prev->getDeclName()) {
       DeclContext *Sem =
           Prev->getDeclContext()->getRedeclContext()->getPrimaryContext();

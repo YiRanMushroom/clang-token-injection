@@ -1158,14 +1158,15 @@ private:
   /// The annot_ti_parsed_operand token that the parsed expression beginning
   /// at a location stands for, by that location (beginsAt()).
   llvm::DenseMap<SourceLocation::UIntTy, SourceLocation> ParsedOperandStarts;
-  /// The one result of each macro call (spec 0.1: a call runs once, where
-  /// the parser first reads it; every later read and every copy uses that
-  /// result). A call is identified by where it is written: the locations of
-  /// its name and its end (the tokens of a call inserted into an expansion
-  /// keep their locations), its argument and receiver tokens, and, in a
-  /// template, the instantiation. The result is the tokens it returned (none
-  /// after a diagnostic), what it queued at the call and what it skipped
-  /// (2.9).
+  /// The one result of each macro call (spec 0.1: a call runs once where it
+  /// stands; a later read of it, such as the expansion of the analyzed
+  /// arguments of an outer call or of a receiver, uses that result). A call
+  /// is identified by where it is written: the locations of its name and its
+  /// end (the tokens of a call inserted into an expansion keep their
+  /// locations, except for its copies: separateCopies()), its argument and
+  /// receiver tokens, and, in a template, the instantiation. The result is
+  /// the tokens it returned (none after a diagnostic), what it queued at the
+  /// call, what it skipped (2.9) and the locations its copies were given.
   struct MacroCallResult {
     const Decl *Instantiation;
     SmallVector<Token, 8> Args;
@@ -1174,6 +1175,7 @@ private:
     SmallVector<std::pair<const TokenSequence *, SourceRange>, 1> Queued;
     const TokenSequence *Tokens;
     bool IsExpression;
+    SmallVector<SourceLocation, 0> CopyLocs;
   };
   llvm::DenseMap<std::pair<SourceLocation::UIntTy, SourceLocation::UIntTy>,
                  SmallVector<MacroCallResult, 1>>
@@ -1191,6 +1193,16 @@ private:
   /// no call is left. The calls are found by their form, not by parsing the
   /// tokens; each is at an expression site. \p Loc: where the tokens are.
   void expandCallsIn(SmallVectorImpl<Token> &Toks, SourceLocation Loc);
+  /// Spec 0.1: a call that the result of the call at \p Site holds twice is
+  /// two calls. Each token of \p Toks (relocated already) that occurs in it
+  /// again gets a location of its own there, spelled where the first is, so
+  /// that the calls in the copies are told apart; \p Given, from the
+  /// call's earlier run, makes a read of the same result again give its
+  /// copies the same locations. The locations given are appended to
+  /// \p Made.
+  void separateCopies(MutableArrayRef<Token> Toks, SourceRange Site,
+                      ArrayRef<SourceLocation> Given,
+                      SmallVectorImpl<SourceLocation> &Made);
   /// Where the parser found the receiver of each receiver call it ran to
   /// begin (the postfix-expression before the call's '.' or '->'), by the
   /// location of the '.' or '->': expandCallsIn() replaces the same tokens.

@@ -632,7 +632,37 @@ public:
   /// and evaluates it, then parses what it queued, in the innermost
   /// instantiation scope of Sema's current context.
   Decl *InstantiateConstevalBlock(SourceLocation Loc, Expr *Call,
-                                  AccessSpecifier AS = AS_none);
+                                  AccessSpecifier AS,
+                                  const ConstevalBlockDecl *Pattern);
+  /// \name Dependent bases at an instantiation (spec 3a.1)
+  /// Unqualified names in tokens parsed at an instantiation, as code of the
+  /// specialization, are looked up as if the tokens were written in the
+  /// template: they do not find members of a base that depends on a
+  /// template parameter (TIDependentBaseAttr), as in standard C++.
+  ///@{
+  /// A parse of tokens whose site is at an instantiation begins / ends.
+  void beginParseAtInstantiation() { ++ParsesAtInstantiation; }
+  void endParseAtInstantiation() {
+    if (!--ParsesAtInstantiation)
+      SkippedBaseMember = nullptr;
+  }
+  /// Whether unqualified lookup in a class skips the base \p Base: a parse
+  /// at an instantiation is going on and \p Base depends on a template
+  /// parameter.
+  bool skipsBase(const CXXBaseSpecifier &Base) const;
+  /// Unqualified lookup skipped \p D, a member of a base skipsBase()
+  /// names; the diagnostic of a lookup of its name that finds nothing says
+  /// so (takeSkippedBaseMember()).
+  void noteSkippedBaseMember(NamedDecl *D) { SkippedBaseMember = D; }
+  /// The member noteSkippedBaseMember() recorded if it is named \p Name.
+  NamedDecl *takeSkippedBaseMember(DeclarationName Name);
+  /// Whether the base that add_base, called at \p Call, adds to \p RD
+  /// depends on a template parameter: \p RD is being instantiated, the call
+  /// is evaluated for a consteval block of the template, and the argument
+  /// that gives the base depends on a template parameter there (a call
+  /// outside the block: the block depends on one).
+  bool addedBaseIsDependent(const CXXRecordDecl *RD, SourceRange Call) const;
+  ///@}
 
   /// The consteval block \p D has been created and is about to be evaluated
   /// (Sema::BuildConstevalBlockDeclaration).
@@ -1067,6 +1097,12 @@ private:
   std::unique_ptr<TokenInjectionDump> ClassFinalDump;
   /// The innermost instantiation scope (T3-INST).
   InstantiationScope *InnermostInstantiation = nullptr;
+  /// Spec 3a.1: the parses at an instantiation going on, the member the
+  /// last lookup in one skipped, and the blocks of templates being
+  /// instantiated (innermost last).
+  unsigned ParsesAtInstantiation = 0;
+  NamedDecl *SkippedBaseMember = nullptr;
+  SmallVector<const ConstevalBlockDecl *, 2> PatternBlocks;
   /// Template code parsed at an instantiation (T3-DEPMAC).
   struct TemplateCodeParse {
     const MultiLevelTemplateArgumentList *Args;

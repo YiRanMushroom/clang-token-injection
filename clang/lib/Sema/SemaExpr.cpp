@@ -2688,6 +2688,16 @@ bool Sema::DiagnoseEmptyLookup(Scope *S, CXXScopeSpec &SS, LookupResult &R,
   DeclarationName Name = R.getLookupName();
   SourceRange NameRange = R.getLookupNameInfo().getSourceRange();
 
+  // Spec 3a.1: the name is a member of a dependent base, which tokens parsed
+  // at an instantiation do not see unqualified (as in C++ templates).
+  if (getLangOpts().TokenInjection && SS.isEmpty())
+    if (NamedDecl *D = TokenInjection().takeSkippedBaseMember(Name)) {
+      Diag(R.getNameLoc(), diag::err_found_in_dependent_base)
+          << Name << FixItHint::CreateInsertion(R.getNameLoc(), "this->");
+      Diag(D->getLocation(), diag::note_member_declared_at);
+      return true;
+    }
+
   unsigned diagnostic = diag::err_undeclared_var_use;
   unsigned diagnostic_suggest = diag::err_undeclared_var_use_suggest;
   if (Name.getNameKind() == DeclarationName::CXXOperatorName ||

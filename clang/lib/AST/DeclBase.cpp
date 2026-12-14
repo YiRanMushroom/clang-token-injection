@@ -1761,22 +1761,34 @@ void DeclContext::removeDecl(Decl *D) {
   assert((D->NextInContextAndBits.getPointer() || D == LastDecl) &&
          "decl is not in decls list");
 
-  // Remove D from the decl chain.  This is O(n) but hopefully rare.
-  if (D == FirstDecl) {
-    if (D == LastDecl)
-      FirstDecl = LastDecl = nullptr;
-    else
-      FirstDecl = D->NextInContextAndBits.getPointer();
-  } else {
+  // Find D in the decl chain.  This is O(n) but hopefully rare.
+  Decl *Prev = nullptr;
+  if (D != FirstDecl) {
     for (Decl *I = FirstDecl; true; I = I->NextInContextAndBits.getPointer()) {
       assert(I && "decl not found in linked list");
       if (I->NextInContextAndBits.getPointer() == D) {
-        I->NextInContextAndBits.setPointer(D->NextInContextAndBits.getPointer());
-        if (D == LastDecl) LastDecl = I;
+        Prev = I;
         break;
       }
     }
   }
+  removeDecl(D, Prev);
+}
+
+void DeclContext::removeDecl(Decl *D, Decl *Prev) {
+  assert(D->getLexicalDeclContext() == this &&
+         "decl being removed from non-lexical context");
+  assert((Prev ? Prev->NextInContextAndBits.getPointer() == D
+               : D == FirstDecl) &&
+         "decl does not follow Prev");
+
+  // Remove D from the decl chain.
+  if (Prev)
+    Prev->NextInContextAndBits.setPointer(D->NextInContextAndBits.getPointer());
+  else
+    FirstDecl = D->NextInContextAndBits.getPointer();
+  if (D == LastDecl)
+    LastDecl = Prev;
 
   // Mark that D is no longer in the decl chain.
   D->NextInContextAndBits.setPointer(nullptr);

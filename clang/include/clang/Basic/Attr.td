@@ -1040,6 +1040,17 @@ def TIDecorators : Attr {
 // std::meta::discard: its name is unbound. Nothing of a replaced entity is
 // emitted (CodeGenModule::EmitTopLevelDecl). Implicit; its location is the
 // decorator.
+// Token injection (spec 3a.1): a base of a class template specialization whose
+// base-specifier in the template depends on a template parameter, or that
+// add_base added with an argument that does (in a block of the template).
+// Unqualified names in tokens parsed at the instantiation do not find its
+// members, as in standard C++.
+def TIDependentBase : Attr {
+  let Spellings = [];
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
 def TIDiscarded : Attr {
   let Spellings = [];
   let Args = [BoolArgument<"Replaced">];

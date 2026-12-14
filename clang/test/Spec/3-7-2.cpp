@@ -1,6 +1,8 @@
-// recon/spec/behavior.md 3.7, example 2: where the macro is looked up: a dependent expression is looked up as a
-// dependent function call (the definition, and the argument types at the instantiation); a call that does not
-// depend on a template parameter must find its macro at the definition.
+// recon/spec/archive/behavior-restrictive.md 3a.5 by default (P3294 8f502da; formerly behavior.md 3.7 example 2):
+// where the macro is looked up: a dependent expression is looked up with the macros found at the definition and,
+// for the receiver form, those found through the receiver's type at the instantiation; written show!(t), only
+// those visible at the definition; a call that does not depend on a template parameter must find its macro at
+// the definition.
 
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
@@ -14,22 +16,30 @@ using seq = token_sequence;
 consteval seq show_int(seq, seq) { return ^^{ 1 }; }
 consteval seq show_pt2(seq, seq) { return ^^{ 2 }; }
 
-consteval show!(int) = show_int;         // before the template
+consteval show!(this int) = show_int;    // before the template
 
 template <class T>
-void dump(T t) { show!(t); }             // a dependent expression: show!(int) has a typed parameter
+void dump(T t) { t.show!(); }            // a dependent expression: show!(this int) has a typed receiver
 
-struct Pt2 { int x; };
-consteval show!(Pt2) = show_pt2;         // after the template, in Pt2's namespace
+namespace geo {
+  struct Pt2 { int x; };
+  consteval show!(this Pt2) = show_pt2;  // after the template, in Pt2's namespace
+}
 
 void h() {
-  dump(1);          // show!(int)
-  dump(Pt2{2});     // show!(Pt2): found through the argument's type at the instantiation
+  dump(1);            // show!(this int)
+  dump(geo::Pt2{2});  // show!(this geo::Pt2): found through the receiver's type at the instantiation
 }
 
 template <class T> void bad() { later!(1); }   // expected-error {{later!}}
 
-// Added: which macro each call uses.
-template <class T> constexpr int dump_value(T t) { return show!(t); }
+// Added: which macro each call uses; written show!(t), the call sees only the macros visible at the definition.
+template <class T> constexpr int dump_value(T t) { return t.show!(); }
 static_assert(dump_value(1) == 1);
-static_assert(dump_value(Pt2{2}) == 2);
+static_assert(dump_value(geo::Pt2{2}) == 2);
+consteval seq plain_int(seq, seq) { return ^^{ 1 }; }
+consteval plain!(int) = plain_int;
+template <class T> constexpr int plain_value(T t) { return plain!(t); }   // expected-error {{no macro 'plain!' accepts the arguments}}
+namespace geo { consteval seq plain_pt2(seq, seq) { return ^^{ 2 }; } consteval plain!(Pt2) = plain_pt2; }
+static_assert(plain_value(1) == 1);
+int pv = plain_value(geo::Pt2{2});
