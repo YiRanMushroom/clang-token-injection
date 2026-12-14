@@ -4499,9 +4499,10 @@ static bool isReportOnlyOption(const Option &O) {
 /// native calls and the modules the compiler builds natively are compiled by
 /// this driver again. The language options of this command line go to every
 /// native build; its preprocessor options to the modules built natively;
-/// every other option (target, code generation, libraries, toolchain) only
-/// when the native build is for this command line's target (the front end
-/// decides); -Xnative arguments last.
+/// its other compile options too, except those that choose the target, its
+/// system and its runtime (isNativeTargetChoice); those, and the options of
+/// the link and the toolchain, only when the native build is for this
+/// command line's target (the front end decides); -Xnative arguments last.
 static void RenderNativeOptions(const Driver &D, const ArgList &Args,
                                 ArgStringList &CmdArgs) {
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_macro_lib_EQ);
@@ -4586,7 +4587,11 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
         Name.starts_with("-fprebuilt-module-path") ||
         Name.starts_with("-fdump-"))
       continue;
-    Render(A, "-fnative-program-arg=");
+    bool Compile = O.matches(options::OPT_CompileOnly_Group) ||
+                   O.matches(options::OPT_DebugInfo_Group);
+    Render(A, Compile && !tools::isNativeTargetChoice(*A)
+                  ? "-fnative-compile-arg="
+                  : "-fnative-program-arg=");
   }
 }
 

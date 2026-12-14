@@ -50,6 +50,14 @@ export native target module m;
 @gtl::native_only export template <class T> T nt(T t) { return t + native_helper(); }
 @gtl::target_only export template <class T> T tt(T t) { return t + target_helper(); }
 
+// The declarator, bases and members name a type of one version only.
+@gtl::native_only struct native_handle { int fd = native_helper(); };
+@gtl::native_only export native_handle open_db(const char *path);
+@gtl::native_only export struct db : native_handle { native_handle h; };
+@gtl::native_only export template <class T> native_handle wrap(T);
+@gtl::target_only struct target_handle { int id = target_helper(); };
+@gtl::target_only export target_handle open_file(const char *path);
+
 // Kept without export: not visible to importers.
 @gtl::native_only int native_private() { return native_helper(); }
 @gtl::target_only int target_private() { return target_helper(); }

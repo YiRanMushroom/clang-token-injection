@@ -66,6 +66,11 @@ class string {
   std::meta::raw::address __p_ = 0;
   std::size_t __n_ = 0;
   std::size_t __cap_ = 0;
+  // A reflection, so the value is consteval-only ([expr.const], P4101): the
+  // object exists only in constant evaluation, so a variable outside an
+  // immediate function context that holds one is ill-formed where it is
+  // declared, and a constexpr function or lambda that holds one is immediate.
+  std::meta::info __consteval_only_ = ^^int;
   /// data(): the text as a string literal, made when first asked for after a
   /// change.
   mutable const char *__view_ = nullptr;

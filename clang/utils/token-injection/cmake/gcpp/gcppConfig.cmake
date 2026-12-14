@@ -856,13 +856,16 @@ function(_gcpp_setup)
     USES_TERMINAL
     VERBATIM)
   # After the targets whose files native links use, also those an imported
-  # target brings.
+  # target brings. A target that uses gcpp waits for the native step itself:
+  # native links use its native copy (4.6), built in the step.
   foreach(t IN LISTS listed)
     _gcpp_native_reqs(${t} LINK_LIBRARIES reqs)
     foreach(l IN LISTS reqs)
       _gcpp_link_item("${l}" l)
       _gcpp_real_target("${l}" x)
-      if(x AND x IN_LIST listed)
+      if(x AND x IN_LIST users)
+        continue()
+      elseif(x AND x IN_LIST listed)
         add_dependencies(gcpp-native ${x})
       elseif(x)
         _gcpp_usage(${x} "${listed}" unused_opts unused_link unused_lopts xts)

@@ -1553,64 +1553,14 @@ bool Driver::loadDefaultConfigFiles(llvm::cl::ExpansionContext &ExpCtx) {
   return false;
 }
 
-/// Spec 4.5: whether a native build for another target than the program's
-/// drops this option of the program's: the target and code-generation
-/// options go. Of the compile options (-f, -m, -O, -W, -g, preprocessor) it
-/// keeps the language options (those -cc1 keeps in LangOptions by their
-/// marshalling, and the few it reads by hand), the preprocessor options, the
-/// diagnostics, the compile's own and gcpp's. Of the others it drops those
-/// that choose the target, its system and its runtime; actions and the
-/// driver's own options stay. Linker options stay too: a compile ignores
-/// them, and a native link gets only those its command was written with
-/// (4.6).
-static bool isDroppedForOtherTarget(const Arg &A) {
-  using namespace options;
-  static const llvm::DenseSet<unsigned> Kept = [] {
-    llvm::DenseSet<unsigned> S;
-#define LANG_OPTION_WITH_MARSHALLING(PREFIX_TYPE, SPELLING_OFFSET, ID, ...)    \
-  S.insert(OPT_##ID);
-#include "clang/Options/Options.inc"
-#undef LANG_OPTION_WITH_MARSHALLING
-    for (unsigned ID :
-         {// Language options -cc1 reads by hand.
-          OPT_std_EQ, OPT_ftemplate_depth_EQ, OPT_fconstexpr_depth_EQ,
-          OPT_fconstexpr_steps_EQ, OPT_fbracket_depth_EQ, OPT_funsigned_char,
-          OPT_fshort_wchar, OPT_fwrapv, OPT_fno_builtin, OPT_fblocks,
-          OPT_fno_blocks, OPT_fopenmp, OPT_fms_compatibility_version,
-          // The compile's own.
-          OPT_fmodule_output, OPT_fmodule_output_EQ, OPT_fmodules_reduced_bmi,
-          OPT_Xclang,
-          // gcpp (4.1, 4.5, 4.6).
-          OPT_fnative_macro_lib_EQ, OPT_fnative_module_file_EQ,
-          OPT_fnative_calls_EQ, OPT_fnative_helper_optional,
-          OPT_fnative_cache_path_EQ, OPT_fnative_compile_arg_EQ,
-          OPT_fnative_program_arg_EQ, OPT_fnative_preprocessor_arg_EQ,
-          OPT_fnative_target_EQ, OPT_fnative_extra_arg_EQ,
-          OPT_fnative_library_dir_EQ, OPT_fnative_machine})
-      S.insert(ID);
-    return S;
-  }();
-  const Option &O = A.getOption();
-  for (unsigned ID :
-       {OPT_target, OPT_target_legacy_spelling, OPT__sysroot_EQ, OPT_isysroot,
-        OPT_gcc_toolchain, OPT_mllvm, OPT_fuse_ld_EQ, OPT_static,
-        OPT_static_libstdcxx, OPT_static_libgcc, OPT_rtlib_EQ, OPT_unwindlib_EQ,
-        OPT_stdlib_EQ})
-    if (O.matches(ID))
-      return true;
-  if (O.matches(OPT_CompileOnly_Group) || O.matches(OPT_DebugInfo_Group))
-    return !Kept.contains(O.getID()) && !O.matches(OPT_Diag_Group) &&
-           !O.matches(OPT_Preprocessor_Group);
-  return false;
-}
-
 /// Spec 4.6: -fmodule-version= and -fnative-machine. Every compile is one
 /// version of one unit for one machine; these flags say which on an otherwise
 /// unchanged command line. -fmodule-version=native compiles the native
 /// version. -fnative-machine compiles for the native target (-fnative-target=,
 /// else the program's target if it runs on this machine, else this compiler's
 /// default) with the native options of 4.5: when the native target differs
-/// from the program's, without the target and code-generation options; -fPIC
+/// from the program's, without the options that choose the target, its
+/// system and its runtime; -fPIC
 /// where the system has it; the -Xnative arguments last. Such a compile keeps
 /// the native libraries it is given (the native libraries of its target's
 /// links).
@@ -1708,7 +1658,7 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
     if (!Same) {
       llvm::SmallSetVector<unsigned, 16> Drop;
       for (const Arg *A : Args)
-        if (isDroppedForOtherTarget(*A))
+        if (tools::isNativeTargetChoice(*A))
           Drop.insert(A->getOption().getID());
       for (unsigned O : Drop)
         Args.eraseArg(O);
