@@ -27381,6 +27381,9 @@ TEST_F(FormatTest, GcppSyntax) {
   verifyFormat("typename [:r:] v;");
   verifyFormat("auto z = [:r:](1, 2) + [:q:];");
   verifyFormat("using T = [:^^int:];");
+  // Before { or ( a splice is as the type name it stands for.
+  verifyFormat("auto i = [:^^int:]{} + [:^^int:](2);",
+               "auto i = [:^^int:] {} + [:^^int:] (2);");
 
   // An expansion statement is a for loop, with a braced body or not.
   verifyFormat("void f() {\n"
@@ -27431,6 +27434,18 @@ TEST_F(FormatTest, GcppSyntax) {
   // Objective-C's @ keywords are not decorators.
   verifyFormat("@interface Foo\n"
                "@end");
+
+  // A consteval block is a declaration or statement of its own, with or
+  // without a semicolon after it.
+  verifyFormat("struct S {\n"
+               "  (consteval { define(^^S); }) // c\n"
+               "  int get();\n"
+               "  (consteval { define(^^S); })\n"
+               "};");
+  verifyFormat("void f() {\n"
+               "  (consteval { g(); })\n"
+               "  h();\n"
+               "}");
 
   // consteval and static blocks.
   verifyFormat("struct S {\n"

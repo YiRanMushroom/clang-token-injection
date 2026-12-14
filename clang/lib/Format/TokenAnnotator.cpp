@@ -4872,11 +4872,12 @@ bool TokenAnnotator::spaceRequiredBetween(const AnnotatedLine &Line,
                          tok::period, tok::arrow, tok::coloncolon,
                          TT_TemplateOpener, TT_UnaryOperator);
   }
+  // A splice before { or ( is as the type name it stands for: [:^^int:]{}.
   if (Left.is(tok::r_splice)) {
-    return Right.isNoneOf(tok::coloncolon, tok::l_paren, tok::period,
-                          tok::arrow, tok::semi, tok::comma, tok::r_paren,
-                          tok::r_square, tok::r_splice, tok::ellipsis,
-                          TT_TemplateOpener, TT_TemplateCloser);
+    return Right.isNoneOf(tok::coloncolon, tok::l_paren, tok::l_brace,
+                          tok::period, tok::arrow, tok::semi, tok::comma,
+                          tok::r_paren, tok::r_square, tok::r_splice,
+                          tok::ellipsis, TT_TemplateOpener, TT_TemplateCloser);
   }
   if (Left.is(tok::at) &&
       Right.isOneOf(tok::identifier, tok::string_literal, tok::char_constant,
