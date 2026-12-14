@@ -656,6 +656,17 @@ static bool writePrimitiveToRaw(InterpState &S, PtrView P, PrimType T,
   case PT_Float:
     P.deref<Floating>().bitcastToMemory(At);
     return true;
+  case PT_IntAP:
+  case PT_IntAPS: {
+    // All of its storage: the width of a bit-precise integer need not be a
+    // multiple of 8 bits.
+    unsigned Storage = S.getASTContext().getTypeSize(P.getType());
+    APInt V = T == PT_IntAPS
+                  ? P.deref<IntegralAP<true>>().getValue().sext(Storage)
+                  : P.deref<IntegralAP<false>>().getValue().zext(Storage);
+    llvm::StoreIntToMemory(V, reinterpret_cast<uint8_t *>(At), Storage / 8);
+    return true;
+  }
   case PT_Ptr:
   case PT_MemberPtr:
   case PT_FixedPoint:
@@ -676,6 +687,25 @@ static bool writePrimitiveToRaw(InterpState &S, PtrView P, PrimType T,
 /// initialized.
 static bool readPrimitiveFromRaw(InterpState &S, const std::byte *At,
                                  PtrView P, PrimType T, Bits Width) {
+  // A bit-precise integer narrower than its storage: the bits above its
+  // width are padding, and its value is its width's bits, extended as its
+  // signedness says.
+  SmallVector<std::byte, 16> Extended;
+  unsigned IntWidth = Width.getQuantity();
+  if (const auto *BT = P.getType()->getAs<BitIntType>();
+      BT && BT->getNumBits() < Width.getQuantity()) {
+    IntWidth = BT->getNumBits();
+    Extended.assign(At, At + Width.roundToBytes());
+    bool Negative = BT->isSigned() &&
+                    ((Extended[(IntWidth - 1) / 8] >> ((IntWidth - 1) % 8)) &
+                     std::byte{1}) != std::byte{0};
+    for (uint64_t I = IntWidth; I != uint64_t(Width.getQuantity()); ++I) {
+      std::byte Bit = std::byte{1} << (I % 8);
+      Extended[I / 8] =
+          Negative ? Extended[I / 8] | Bit : Extended[I / 8] & ~Bit;
+    }
+    At = Extended.data();
+  }
   switch (T) {
   case PT_Reflect: {
     uint64_t H;
@@ -692,17 +722,21 @@ static bool readPrimitiveFromRaw(InterpState &S, const std::byte *At,
     break;
   }
   case PT_IntAPS:
-    P.deref<IntegralAP<true>>() =
-        S.allocAP<IntegralAP<true>>(Width.getQuantity());
-    IntegralAP<true>::bitcastFromMemory(At, Width.getQuantity(),
-                                        &P.deref<IntegralAP<true>>());
+  case PT_IntAP: {
+    // All of its storage, then its width's bits (above).
+    APInt V(Width.getQuantity(), 0);
+    llvm::LoadIntFromMemory(V, reinterpret_cast<const uint8_t *>(At),
+                            Width.roundToBytes());
+    V = V.trunc(IntWidth);
+    if (T == PT_IntAPS) {
+      P.deref<IntegralAP<true>>() = S.allocAP<IntegralAP<true>>(IntWidth);
+      P.deref<IntegralAP<true>>().copy(V);
+    } else {
+      P.deref<IntegralAP<false>>() = S.allocAP<IntegralAP<false>>(IntWidth);
+      P.deref<IntegralAP<false>>().copy(V);
+    }
     break;
-  case PT_IntAP:
-    P.deref<IntegralAP<false>>() =
-        S.allocAP<IntegralAP<false>>(Width.getQuantity());
-    IntegralAP<false>::bitcastFromMemory(At, Width.getQuantity(),
-                                         &P.deref<IntegralAP<false>>());
-    break;
+  }
   case PT_Ptr:
   case PT_MemberPtr:
   case PT_FixedPoint:

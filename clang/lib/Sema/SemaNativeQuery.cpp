@@ -60,13 +60,16 @@ using namespace clang;
 namespace {
 /// A decoded std::meta::wire_data value (wire.h __serialize).
 struct Wire {
-  char Kind = 0; // 'i', 'u', 'f', 's', 'l' (a packed list 'a' is read as 'l')
+  char Kind = 0; // 'i', 'u', 'I', 'f', 's', 'l' (a packed list 'a' is read
+                 // as 'l')
   long long I = 0;
   unsigned long long U = 0;
   std::string S;
   std::vector<Wire> L;
   // 'f': the class byte (0 finite, 1 infinity, 2 NaN; 0x80 the sign), and
-  // for a finite value v = (Hi * 2^64 + Lo) * 2^E (wire.h).
+  // for a finite value v = (Hi * 2^64 + Lo) * 2^E (wire.h). 'I', an integer
+  // 'i' and 'u' cannot hold: FClass 0x80 if it is negative, the magnitude
+  // Hi * 2^64 + Lo.
   unsigned char FClass = 0;
   long long E = 0;
   unsigned long long Hi = 0, Lo = 0;
@@ -98,6 +101,11 @@ bool parseWire(const char *&P, const char *E, Wire &W, unsigned Depth = 0) {
     return true;
   case 'u':
     return get8(P, E, W.U);
+  case 'I':
+    if (P == E || (unsigned char)*P > 1)
+      return false;
+    W.FClass = *P++ ? 0x80 : 0;
+    return get8(P, E, W.Hi) && get8(P, E, W.Lo);
   case 's':
     if (!get8(P, E, N) || (unsigned long long)(E - P) < N)
       return false;
@@ -1749,28 +1757,37 @@ bool encodeScalar(ASTContext &C, QualType T, const APValue &V,
   T = T.getCanonicalType().getUnqualifiedType();
   if (const auto *ET = T->getAs<EnumType>())
     T = ET->getDecl()->getIntegerType().getCanonicalType();
-  if (T->isBooleanType() || T->isUnsignedIntegerType()) {
-    if (!V.isInt())
-      return false;
-    Out += 'u';
-    put8(Out, V.getInt().getZExtValue());
-    return true;
-  }
   if (T->isIntegerType()) {
     if (!V.isInt())
       return false;
-    Out += 'i';
-    put8(Out, (unsigned long long)V.getInt().getExtValue());
+    const llvm::APSInt &I = V.getInt();
+    bool Unsigned = T->isBooleanType() || T->isUnsignedIntegerType();
+    if (Unsigned ? I.isIntN(64) : I.isSignedIntN(64)) {
+      Out += Unsigned ? 'u' : 'i';
+      put8(Out,
+           Unsigned ? I.getZExtValue() : (unsigned long long)I.getSExtValue());
+      return true;
+    }
+    // 'I': the sign, then the magnitude in 128 bits.
+    bool Negative = !Unsigned && I.isNegative();
+    llvm::APInt M = I.zext(I.getBitWidth() + 1);
+    if (Negative)
+      M = -I.sext(I.getBitWidth() + 1);
+    if (M.getActiveBits() > 128)
+      return false;
+    M = M.zextOrTrunc(128);
+    Out += 'I';
+    Out += char(Negative);
+    put8(Out, M.extractBitsAsZExtValue(64, 64));
+    put8(Out, M.extractBitsAsZExtValue(64, 0));
     return true;
   }
   if (T->isRealFloatingType()) {
     if (!V.isFloat())
       return false;
-    // In the program's long double: v = a * 2^e, 2^(d-1) <= a < 2^d.
-    const llvm::fltSemantics &LD = C.getFloatTypeSemantics(C.LongDoubleTy);
+    // In its own type: v = a * 2^e, 2^(d-1) <= a < 2^d.
     llvm::APFloat F = V.getFloat();
-    bool Lost = false;
-    F.convert(LD, llvm::APFloat::rmNearestTiesToEven, &Lost);
+    const llvm::fltSemantics &LD = F.getSemantics();
     Out += 'f';
     unsigned char Sign = F.isNegative() ? 0x80 : 0;
     if (F.isNaN()) {
@@ -1837,15 +1854,24 @@ bool decodeScalar(ASTContext &C, QualType T, const Wire &W, APValue &V) {
     V = APValue(F);
     return true;
   }
-  if (!U->isIntegerType() || (W.Kind != 'i' && W.Kind != 'u'))
+  if (!U->isIntegerType() || (W.Kind != 'i' && W.Kind != 'u' && W.Kind != 'I'))
     return false;
   unsigned Width = C.getIntWidth(U);
   bool Unsigned = !U->isSignedIntegerType();
-  llvm::APSInt I(llvm::APInt(64, W.asU()), Unsigned);
-  I = I.extOrTrunc(Width);
-  I.setIsUnsigned(Unsigned);
+  llvm::APSInt I;
+  if (W.Kind == 'I') {
+    llvm::APInt M(std::max(Width, 128u) + 1, {W.Lo, W.Hi});
+    if (W.FClass & 0x80)
+      M.negate();
+    I = llvm::APSInt(M.trunc(Width), Unsigned);
+  } else {
+    // 'i' sign-extends, 'u' zero-extends (wire.h).
+    I = llvm::APSInt(llvm::APInt(64, W.asU()), W.Kind == 'u');
+    I = I.extOrTrunc(Width);
+    I.setIsUnsigned(Unsigned);
+  }
   if (U->isBooleanType())
-    I = llvm::APSInt(llvm::APInt(Width, W.asU() != 0), true);
+    I = llvm::APSInt(llvm::APInt(Width, !I.isZero()), true);
   V = APValue(I);
   return true;
 }

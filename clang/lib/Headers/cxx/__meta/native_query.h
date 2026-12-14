@@ -435,7 +435,7 @@ template <class _Tp> consteval bool __by_rule() {
 
 template <class _Tp> consteval bool __structural_check() {
   using _Up = remove_cv_t<_Tp>;
-  if constexpr (is_arithmetic_v<_Up> || is_enum_v<_Up> ||
+  if constexpr (__is_arithmetic(_Up) || is_enum_v<_Up> ||
                 is_same_v<_Up, info> || is_same_v<_Up, token_sequence>)
     return true;
   else if constexpr (is_array_v<_Up>)
@@ -452,7 +452,7 @@ concept __structural = __structural_check<_Tp>();
 
 template <__structural _Tp> wire_data __structural_to(const _Tp &__v) {
   using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
-  if constexpr (is_arithmetic_v<_Tp>) {
+  if constexpr (__is_arithmetic(_Tp)) {
     return wire_data(__v);
   } else if constexpr (is_enum_v<_Tp>) {
     return wire_data(static_cast<underlying_type_t<_Tp>>(__v));
@@ -462,7 +462,7 @@ template <__structural _Tp> wire_data __structural_to(const _Tp &__v) {
     return wire_data(__v.__info().__handle());
   } else if constexpr (is_array_v<_Tp>) {
     if constexpr (__wire_packable<remove_extent_t<_Tp>> &&
-                  !is_floating_point_v<remove_extent_t<_Tp>>) {
+                  !__is_floating_point(remove_extent_t<_Tp>)) {
       return wire_data::__packed(__v + 0, extent_v<_Tp>);
     } else {
       ::std::vector<wire_data> __l;
@@ -492,7 +492,7 @@ _Tp __structural_from(const __lazy_t<_Tp, wire_data> &__d);
 
 template <__structural _Tp>
 void __structural_assign(_Tp &__x, const __lazy_t<_Tp, wire_data> &__d) {
-  if constexpr (is_arithmetic_v<_Tp>) {
+  if constexpr (__is_arithmetic(_Tp)) {
     __x = __d.template as<_Tp>();
   } else if constexpr (is_enum_v<_Tp>) {
     __x = static_cast<_Tp>(__d.template as<underlying_type_t<_Tp>>());
