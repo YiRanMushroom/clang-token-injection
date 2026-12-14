@@ -22,6 +22,7 @@
 #include "clang/AST/QualTypeNames.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/TargetInfo.h"
+#include "clang/Basic/Version.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Sema/Lookup.h"
@@ -1355,7 +1356,15 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
     const std::string &F = PPOpts.NativeModuleFiles[I];
     if (I >= PPOpts.NativeModuleNames.size() ||
         PPOpts.NativeModuleNames[I].empty()) {
-      S.Diag(Loc, diag::err_native_module_name) << F;
+      StringRef Version =
+          I < PPOpts.NativeModuleBuilds.size()
+              ? StringRef(PPOpts.NativeModuleBuilds[I].CompilerVersion)
+              : StringRef();
+      if (!Version.empty() && Version != getClangFullRepositoryVersion())
+        S.Diag(Loc, diag::err_native_module_version)
+            << F << Version << getClangFullRepositoryVersion();
+      else
+        S.Diag(Loc, diag::err_native_module_name) << F;
       return false;
     }
     // The content of the module file is part of the cache key: read once

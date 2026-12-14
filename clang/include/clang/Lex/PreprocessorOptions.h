@@ -131,6 +131,9 @@ public:
   /// entries, system header prefixes, overlays and sysroot), and whether it
   /// used libc++.
   struct NativeModuleBuild {
+    /// The version of the compiler that wrote the file (its full repository
+    /// version), also when the file cannot be read otherwise.
+    std::string CompilerVersion;
     std::string Triple;
     bool DLLRuntime = false;
     bool DebugRuntime = false;
