@@ -2219,6 +2219,11 @@ InjectionSite TemplateInstantiator::mapInjectionSite(InjectedTokensStmt *S,
   };
   ArrayRef<InjectedTokensBinding> Bindings = S->getBindings();
   unsigned I = 0;
+  // The levels around the code where it is: the level of a generic lambda
+  // has no name in the frames (its template parameters are invented).
+  if (AsTemplateCode)
+    if (const auto *D = dyn_cast_or_null<Decl>(Site.Context))
+      Site.TemplateDepth = std::max(Site.TemplateDepth, D->getTemplateDepth());
   for (const InjectedTokensFrame &F : S->getFrames()) {
     InjectionSite::Frame NF;
     NF.IsTemplateParams = F.Flags & InjectedTokensFrame::TemplateParams;
@@ -2355,6 +2360,8 @@ StmtResult
 TemplateInstantiator::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
   SourceRange Range(S->getBeginLoc(), S->getEndLoc());
   if (!SemaRef.CurContext->isDependentContext()) {
+    assert(S->getForm() != InjectedTokensForm::FunctionBody &&
+           "a kept body is read before it is instantiated");
     SmallVector<Stmt *, 8> Stmts;
     TransformInjectedTokens(S, Stmts);
     return CompoundStmt::Create(SemaRef.Context, Stmts, FPOptionsOverride(),
@@ -2371,6 +2378,14 @@ TemplateInstantiator::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
   }
   return SemaRef.TokenInjection().BuildInjectedTokensStmt(
       mapInjectionSite(S), Generator, S->getTokens(), Range, S->getForm());
+}
+
+InjectionSite
+SemaTokenInjection::keptCodeSite(InjectedTokensStmt *S,
+                                 const MultiLevelTemplateArgumentList &Args,
+                                 SourceLocation Loc) {
+  TemplateInstantiator Instantiator(SemaRef, Args, Loc, DeclarationName());
+  return Instantiator.mapInjectionSite(S, /*AsTemplateCode=*/true);
 }
 
 ExprResult

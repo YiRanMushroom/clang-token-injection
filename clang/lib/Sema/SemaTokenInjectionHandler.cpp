@@ -1069,6 +1069,85 @@ bool SemaTokenInjection::isKnownTypeName(const CXXScopeSpec &SS,
   return IsType;
 }
 
+Stmt *SemaTokenInjection::BuildKeptTemplateBody(const InjectionSite &Site,
+                                                ArrayRef<Token> Toks) {
+  ASTContext &Ctx = getASTContext();
+  SourceRange Range(Toks.front().getLocation(), Toks.back().getLocation());
+  Stmt *Kept = BuildInjectedTokensStmt(Site, /*Generator=*/nullptr,
+                                       TokenSequence::create(Ctx, Toks), Range,
+                                       InjectedTokensForm::FunctionBody);
+  return CompoundStmt::Create(Ctx, Kept, FPOptionsOverride(), Range.getBegin(),
+                              Range.getEnd());
+}
+
+InjectedTokensStmt *
+SemaTokenInjection::keptTemplateBody(const FunctionDecl *FD) const {
+  for (const TemplateBodyRead &R : TemplateBodyReads)
+    if (R.FD == FD)
+      return R.Kept;
+  auto *Body = dyn_cast_or_null<CompoundStmt>(FD->getBody());
+  if (!Body || Body->size() != 1)
+    return nullptr;
+  auto *Kept = dyn_cast<InjectedTokensStmt>(Body->body_front());
+  return Kept && Kept->getForm() == InjectedTokensForm::FunctionBody ? Kept
+                                                                     : nullptr;
+}
+
+bool SemaTokenInjection::isReadingTemplateBody(const FunctionDecl *FD) const {
+  return !TemplateBodyReads.empty() && TemplateBodyReads.back().FD == FD;
+}
+
+Stmt *SemaTokenInjection::readTemplateBodyAt(
+    FunctionDecl *FD, const MultiLevelTemplateArgumentList &Args) {
+  Sema &SR = SemaRef;
+  InjectedTokensStmt *Kept = keptTemplateBody(FD);
+  InjectionSite Site = keptCodeSite(Kept, Args, Kept->getBeginLoc());
+  // Each read starts from the declaration alone: what another read made (its
+  // body, its parameters and locals in the function) is set aside.
+  TemplateBodyRead &Saved = TemplateBodyReads.emplace_back();
+  Saved.FD = FD;
+  Saved.Kept = Kept;
+  Saved.Body = FD->getBody();
+  FD->setBody(nullptr);
+  Saved.Decls.assign(FD->decls_begin(), FD->decls_end());
+  for (Decl *D : llvm::reverse(Saved.Decls))
+    FD->removeDecl(D);
+  sema::TokenInjectionHandler *H = requireTokenInjectionHandler(Site.Loc);
+  if (!H)
+    return nullptr;
+  // As ParseTemplateCodeAtInstantiation: macro calls and blocks that need a
+  // template parameter are decided with the arguments of the instantiation.
+  TemplateCodeParse State{&Args,
+                          FD,
+                          SR.CurContext,
+                          SR.CurrentInstantiationScope,
+                          SR.ArgPackSubstIndex,
+                          SR.CXXThisTypeOverride,
+                          InnermostTemplateCode};
+  InnermostTemplateCode = &State;
+  llvm::scope_exit Pop([&] { InnermostTemplateCode = State.Prev; });
+  // Names at namespace scope as of the definition (3a.1).
+  LookupMarkScope Mark(*this, Site.LookupMark);
+  Sema::ArgPackSubstIndexRAII NoElement(SR, std::nullopt);
+  // The body read is the pattern's own: the function scope of the
+  // specialization, already entered, is set aside while it lasts (a lambda's
+  // captures are looked for in the scopes that enclose the pattern).
+  sema::FunctionScopeInfo *Specialization = SR.FunctionScopes.pop_back_val();
+  H->ReadTemplateBodyAtInstantiation(FD, Kept->getTokens()->tokens(), Site);
+  SR.FunctionScopes.push_back(Specialization);
+  return FD->getBody();
+}
+
+void SemaTokenInjection::endTemplateBodyRead(FunctionDecl *FD) {
+  TemplateBodyRead Saved = TemplateBodyReads.pop_back_val();
+  SmallVector<Decl *, 8> Made(FD->decls_begin(), FD->decls_end());
+  for (Decl *D : llvm::reverse(Made))
+    FD->removeDecl(D);
+  for (Decl *D : Saved.Decls)
+    FD->addDecl(D);
+  FD->setBody(Saved.Body);
+}
+
 bool SemaTokenInjection::isParsingTemplateCode() const {
   const TemplateCodeParse *T = InnermostTemplateCode;
   return T && SemaRef.CurrentInstantiationScope == T->Locals &&

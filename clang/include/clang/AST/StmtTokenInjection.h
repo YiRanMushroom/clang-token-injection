@@ -57,6 +57,12 @@ enum class InjectedTokensForm : unsigned {
   /// One expression, in place of the InjectedTokensExpr that owns the
   /// placeholder.
   Expression,
+  /// Spec 3a.2 (-fexperimental-macro-support): the whole body of a function
+  /// template or of a generic lambda's call operator (from '{', ':' or
+  /// 'try'), kept as tokens and read for each specialization as template
+  /// code with its arguments known. It is the only statement of the
+  /// function's body.
+  FunctionBody,
   /// A decorated block-scope declaration of a templated function (spec
   /// 12.4), other than a class: the generator is its declaration statement.
   /// An instantiation instantiates it, then runs its decorators on what it

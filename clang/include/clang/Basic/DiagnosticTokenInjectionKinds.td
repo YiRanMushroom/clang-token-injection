@@ -425,6 +425,10 @@ def err_ti_macro_expr_no_match : Error<
 def err_ti_macro_expr_ambiguous : Error<
   "call of macro %0 is ambiguous">;
 def err_ti_macro_undeclared : Error<"there is no macro %0">;
+def err_ti_lambda_default_capture_macro : Error<
+  "cannot determine what the default capture of this lambda captures: the "
+  "call of macro %0 depends on the type of lambda parameter %1">;
+def note_ti_lambda_list_captures : Note<"list the captures explicitly">;
 def err_ti_macro_mixed_position : Error<
   "argument %0 of the call of macro %1 is '...' in a declaration found for "
   "the call %select{and has a written type in another|but was analyzed to "

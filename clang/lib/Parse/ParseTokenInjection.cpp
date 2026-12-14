@@ -26,11 +26,14 @@
 #include "clang/Sema/CodeCompleteConsumer.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
+#include "clang/AST/ASTLambda.h"
 #include "clang/Sema/Scope.h"
+#include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/SemaCodeCompletion.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/Support/TimeProfiler.h"
 #include <optional>
 
@@ -600,6 +603,90 @@ ExprResult TokenInjectionParser::InjectExpressionAtInstantiation(
 }
 
 bool TokenInjectionParser::onDeferrableClassEnd(Decl *TagDecl) { return false; }
+
+bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
+  for (size_t I = 0, N = Toks.size(); I != N; ++I) {
+    const Token &T = Toks[I];
+    auto Next = [&](size_t K) {
+      return I + K < N ? Toks[I + K].getKind() : tok::eof;
+    };
+    switch (T.getKind()) {
+    case tok::caretcaret:
+      // A token sequence literal: its tokens are not calls.
+      if (Next(1) == tok::l_brace) {
+        unsigned Depth = 0;
+        for (++I; I != N; ++I) {
+          if (Toks[I].is(tok::l_brace))
+            ++Depth;
+          else if (Toks[I].is(tok::r_brace) && --Depth == 0)
+            break;
+        }
+        if (I == N)
+          return false;
+      }
+      break;
+    case tok::identifier:
+      if (T.getIdentifierInfo()->isTIPlainMacro() ||
+          (Next(1) == tok::exclaim && Next(2) == tok::l_paren))
+        return true;
+      break;
+    case tok::kw_consteval:
+    case tok::kw_static:
+      if (Next(1) == tok::l_brace)
+        return true;
+      break;
+    case tok::at:
+      return true;
+    default:
+      break;
+    }
+  }
+  return false;
+}
+
+bool TokenInjectionParser::storeTemplateBody(CachedTokens &Toks) {
+  bool Suspended = P.PP.suspendTIPlainMacros(true);
+  P.LexTemplateFunctionForLateParsing(Toks);
+  P.PP.suspendTIPlainMacros(Suspended);
+  if (templateBodyUsesMacros(Toks))
+    return true;
+  // Put back, owned by the preprocessor (\p Toks may not outlive them).
+  Toks.push_back(P.Tok);
+  auto Back = std::make_unique<Token[]>(Toks.size());
+  llvm::copy(Toks, Back.get());
+  P.PP.EnterTokenStream(std::move(Back), Toks.size(),
+                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+  P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+  Toks.clear();
+  return false;
+}
+
+void TokenInjectionParser::keepTemplateBody(FunctionDecl *FD,
+                                            CachedTokens &Toks, Scope *S) {
+  SemaTokenInjection &TI = P.Actions.TokenInjection();
+  FD->setBody(TI.BuildKeptTemplateBody(
+      TI.captureWaitingSite(S, FD, P.TemplateParameterDepth,
+                            Toks.front().getLocation()),
+      Toks));
+}
+
+Stmt *TokenInjectionParser::keepGenericLambdaBody() {
+  if (!P.getLangOpts().ExperimentalMacroSupport)
+    return nullptr;
+  sema::LambdaScopeInfo *LSI = P.Actions.getCurLambda();
+  if (!LSI || LSI->ImpCaptureStyle != sema::LambdaScopeInfo::ImpCap_None ||
+      !LSI->CallOperator->getDescribedFunctionTemplate())
+    return nullptr;
+  CachedTokens Toks;
+  if (!storeTemplateBody(Toks))
+    return nullptr;
+  SemaTokenInjection &TI = P.Actions.TokenInjection();
+  return TI.BuildKeptTemplateBody(
+      TI.captureWaitingSite(P.getCurScope(), LSI->CallOperator,
+                            P.TemplateParameterDepth,
+                            Toks.front().getLocation()),
+      Toks);
+}
 
 //===----------------------------------------------------------------------===//
 // Parsing injected tokens
@@ -1963,6 +2050,25 @@ void TokenInjectionParser::parseFunctionBody(InjectedParseScope &IPS,
   IPS.finishUnit(diag::err_ti_unexpected_injected_token);
   if (!ReachConsumerWithEnclosing)
     P.Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(FD));
+}
+
+void TokenInjectionParser::ReadTemplateBodyAtInstantiation(
+    FunctionDecl *FD, ArrayRef<Token> Toks, const InjectionSite &At) {
+  // Modelled on parseFunctionBody (set_body) and ParseLateTemplatedFuncDef.
+  InjectedParseScope IPS(*this, At.TemplateDepth, At.Loc);
+  DeclContext *LexicalParent = FD->getLexicalParent();
+  Sema::ContextRAII SavedContext(P.Actions, LexicalParent);
+  // A lambda's body sees the names of the function it is in.
+  IPS.enterSite(LexicalParent, At, /*LocalFrames=*/isLambdaCallOperator(FD));
+  IPS.enterTokens(Toks);
+  {
+    Parser::ParseScope FnScope(&P, Scope::FnScope | Scope::DeclScope |
+                                       Scope::CompoundStmtScope);
+    Sema::FPFeaturesStateRAII SaveFPFeatures(P.Actions);
+    Decl *D = P.Actions.ActOnStartOfFunctionDef(P.getCurScope(), FD);
+    P.ParseFunctionBody(D, FnScope);
+  }
+  IPS.finishUnit(diag::err_ti_unexpected_injected_token);
 }
 
 void TokenInjectionParser::parseInitializer(InjectedParseScope &IPS,

@@ -60,6 +60,28 @@ public:
   ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
                                              SourceRange Site,
                                              const InjectionSite &At) override;
+  void ReadTemplateBodyAtInstantiation(FunctionDecl *Pattern,
+                                       ArrayRef<Token> Toks,
+                                       const InjectionSite &At) override;
+
+  /// Spec 3a.2 (-fexperimental-macro-support): whether the tokens \p Toks of
+  /// a function body use a macro, a block or a decorator: a macro call
+  /// name!(...), an identifier that names a macro declared without '!',
+  /// 'consteval {', 'static {' or '@', outside token sequence literals.
+  bool templateBodyUsesMacros(ArrayRef<Token> Toks);
+  /// Stores the function body that starts at the current token in \p Toks
+  /// (macros declared without '!' not expanded) and returns true if it is
+  /// to be kept (templateBodyUsesMacros); otherwise puts it back, to be
+  /// parsed now.
+  bool storeTemplateBody(CachedTokens &Toks);
+  /// The body \p Toks of the function template pattern \p FD, in the scope
+  /// \p S (its template parameters'), is kept and read at each
+  /// instantiation (SemaTokenInjection::BuildKeptTemplateBody).
+  void keepTemplateBody(FunctionDecl *FD, CachedTokens &Toks, Scope *S);
+  /// The body of the generic lambda being parsed, at its '{', if it is
+  /// kept (3a.2: no capture-default, and it uses macros or blocks); null if
+  /// it is to be parsed now.
+  Stmt *keepGenericLambdaBody();
 
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,

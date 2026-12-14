@@ -3861,6 +3861,14 @@ public:
   enum NeedExtraManglingDecl_t { NeedExtraManglingDecl };
   MangleNumberingContext &getManglingNumberContext(NeedExtraManglingDecl_t,
                                                    const Decl *D);
+  /// Takes the context for mangling numbers in \p DC out, null if there is
+  /// none: numbering in \p DC starts again, as if nothing had been numbered
+  /// there. restoreManglingNumberContext puts it back, dropping the one made
+  /// in between.
+  std::unique_ptr<MangleNumberingContext>
+  takeManglingNumberContext(const DeclContext *DC);
+  void restoreManglingNumberContext(const DeclContext *DC,
+                                    std::unique_ptr<MangleNumberingContext> M);
 
   std::unique_ptr<MangleNumberingContext> createMangleNumberingContext() const;
 

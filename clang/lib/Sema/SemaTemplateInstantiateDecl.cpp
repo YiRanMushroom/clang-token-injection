@@ -18,6 +18,7 @@
 #include "clang/AST/DependentDiagnostic.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/MangleNumberingContext.h"
 #include "clang/AST/PrettyDeclStackTrace.h"
 #include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/TypeLoc.h"
@@ -6239,6 +6240,11 @@ void Sema::InstantiateFunctionDefinition(SourceLocation PointOfInstantiation,
     return;
   }
 
+  // Spec 3a.2 (-fexperimental-macro-support): a body kept as tokens is read
+  // below, for this specialization.
+  bool ReadBody = getLangOpts().ExperimentalMacroSupport &&
+                  TokenInjection().keptTemplateBody(PatternDecl);
+
   // Postpone late parsed template instantiations.
   if (PatternDecl->isLateTemplateParsed() &&
       !LateTemplateParser) {
@@ -6539,6 +6545,30 @@ void Sema::InstantiateFunctionDefinition(SourceLocation PointOfInstantiation,
     if (addInstantiatedParametersToScope(Function, PatternDecl, Scope,
                                          TemplateArgs))
       return;
+
+    // The kept body, read with the parameters of the specialization in
+    // scope (a macro call may name them); the pattern has it until the
+    // instantiation is done. Lambdas and local classes of each read are
+    // numbered from the start, so that a specialization mangles the same in
+    // every translation unit.
+    auto *ReadPattern = const_cast<FunctionDecl *>(PatternDecl);
+    std::unique_ptr<MangleNumberingContext> OtherNumbering;
+    if (ReadBody)
+      OtherNumbering = Context.takeManglingNumberContext(ReadPattern);
+    llvm::scope_exit EndRead([&] {
+      if (!ReadBody)
+        return;
+      TokenInjection().endTemplateBodyRead(ReadPattern);
+      Context.restoreManglingNumberContext(ReadPattern,
+                                           std::move(OtherNumbering));
+    });
+    if (ReadBody) {
+      Pattern = TokenInjection().readTemplateBodyAt(ReadPattern, TemplateArgs);
+      if (!Pattern) {
+        Function->setInvalidDecl();
+        return;
+      }
+    }
 
     StmtResult Body;
     if (PatternDecl->hasSkippedBody()) {
