@@ -2684,6 +2684,27 @@ static bool CheckConstexprMissingReturn(Sema &SemaRef,
   return OK;
 }
 
+/// A function that becomes immediate makes its body an immediate function
+/// context ([expr.const]): the calls in it that were folded as immediate
+/// invocations before that was known (a constant whose value is consteval-only
+/// escalates only once it is folded, P4101) are no immediate invocations, and
+/// are evaluated with the function. A folded value may hold what its own
+/// evaluation already destroyed, such as raw memory the result's destructor
+/// freed. Nested lambdas are functions of their own.
+static void unfoldImmediateInvocations(Stmt *S) {
+  if (!S)
+    return;
+  for (Stmt *&Child : S->children()) {
+    while (auto *CE = dyn_cast_or_null<ConstantExpr>(Child)) {
+      if (!CE->isImmediateInvocation())
+        break;
+      Child = CE->getSubExpr();
+    }
+    if (Child && !isa<LambdaExpr>(Child))
+      unfoldImmediateInvocations(Child);
+  }
+}
+
 bool Sema::CheckImmediateEscalatingFunctionDefinition(
     FunctionDecl *FD, const sema::FunctionScopeInfo *FSI) {
   if (!getLangOpts().CPlusPlus20 || !FD->isImmediateEscalating())
@@ -2698,6 +2719,10 @@ bool Sema::CheckImmediateEscalatingFunctionDefinition(
   FD->setBodyContainsImmediateEscalatingExpressions(
       FSI->FoundImmediateEscalatingExpression);
   if (FSI->FoundImmediateEscalatingExpression) {
+    unfoldImmediateInvocations(FD->getBody());
+    if (auto *Ctor = dyn_cast<CXXConstructorDecl>(FD))
+      for (CXXCtorInitializer *Init : Ctor->inits())
+        unfoldImmediateInvocations(Init->getInit());
     auto it = UndefinedButUsed.find(FD->getCanonicalDecl());
     bool CallBeingResolved = llvm::any_of(
         FunctionScopes, [&](const sema::FunctionScopeInfo *Caller) {

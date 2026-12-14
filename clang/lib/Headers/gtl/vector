@@ -57,6 +57,11 @@ template <class _Tp> class vector<_Tp, true> {
   std::meta::raw::address __p_ = 0;
   std::size_t __n_ = 0;
   std::size_t __cap_ = 0;
+  // A reflection, so the value is consteval-only ([expr.const], P4101): the
+  // object exists only in constant evaluation, so a variable outside an
+  // immediate function context that holds one is ill-formed where it is
+  // declared, and a constexpr function or lambda that holds one is immediate.
+  std::meta::info __consteval_only_ = ^^int;
 
   consteval std::meta::raw::address __at(std::size_t __i) const { return __p_ + __i * __sz; }
   consteval void __grow(std::size_t __need) {
@@ -82,6 +87,7 @@ public:
   /// The non-const operator[]: reads as the element, assigns by storing.
   class reference {
     std::meta::raw::address __a_;
+    std::meta::info __consteval_only_ = ^^int; // as the vector's
 
   public:
     consteval explicit reference(std::meta::raw::address __a) : __a_(__a) {}
@@ -98,6 +104,7 @@ public:
   /// A random access iterator whose elements are values.
   class iterator {
     std::meta::raw::address __a_ = 0;
+    std::meta::info __consteval_only_ = ^^int; // as the vector's
 
   public:
     using iterator_concept = std::random_access_iterator_tag;
@@ -359,6 +366,11 @@ template <class _Tp> class vector<_Tp, false> {
   _Tp *__b_ = nullptr;
   std::size_t __n_ = 0;
   std::size_t __cap_ = 0;
+  // A reflection, so the value is consteval-only ([expr.const], P4101): the
+  // object exists only in constant evaluation, so a variable outside an
+  // immediate function context that holds one is ill-formed where it is
+  // declared, and a constexpr function or lambda that holds one is immediate.
+  std::meta::info __consteval_only_ = ^^int;
 
   static constexpr _Tp *__allocate(std::size_t __c) {
     return std::allocator<_Tp>().allocate(__c);
