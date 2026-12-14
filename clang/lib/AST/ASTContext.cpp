@@ -7837,6 +7837,13 @@ static bool hasSameOverloadableAttrs(const FunctionDecl *A,
   // Note that pass_object_size attributes are represented in the function's
   // ExtParameterInfo, so we don't need to check them here.
 
+  // Token injection (spec 3.2): name!(...) and name!(this ..., ...) are
+  // different macros whatever their parameters; a macro is no function.
+  const auto *AM = A->getAttr<TIMacroAttr>();
+  const auto *BM = B->getAttr<TIMacroAttr>();
+  if (bool(AM) != bool(BM) || (AM && AM->getForm() != BM->getForm()))
+    return false;
+
   llvm::FoldingSetNodeID Cand1ID, Cand2ID;
   auto AEnableIfAttrs = A->specific_attrs<EnableIfAttr>();
   auto BEnableIfAttrs = B->specific_attrs<EnableIfAttr>();

@@ -856,10 +856,20 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
   // body, a call that cannot be expanded at the definition waits only at an
   // expression position; one that forms part of the declaration itself is
   // an error.
+  // Spec 3a.5 (-fexperimental-macro-support): in a part of a template read
+  // at the definition (a function template's signature, requires-clause or
+  // decltype return type; a concept; an alias template; a variable
+  // template's type), nothing waits: a call that needs a template parameter
+  // is an error at any site. (Parts read at the instantiation are kept and
+  // read as template code with the arguments known; the members of a class
+  // template are not kept yet and wait as in the default mode.)
+  bool DefinitionPart = P.getLangOpts().ExperimentalMacroSupport &&
+                        P.TemplateParameterDepth > 0 &&
+                        !P.Actions.CurContext->isDependentContext();
   if ((P.TemplateParameterDepth > 0 ||
        P.Actions.CurContext->isDependentContext()) &&
       !P.Actions.TokenInjection().isParsingTemplateCode() &&
-      (Site == MacroCallSite::Declaration ||
+      (DefinitionPart || Site == MacroCallSite::Declaration ||
        Site == MacroCallSite::MemberDeclaration ||
        Site == MacroCallSite::DeclSpecifier ||
        Site == MacroCallSite::DeclSpecifierScan)) {
@@ -2749,9 +2759,20 @@ void TokenInjectionParser::rewriteMacroDeclaration(
   bool MemberOperator = IsOperator && DSC == Ctx::DSC_class && !WroteFriend;
   bool HasThis = Written[FirstParam].is(tok::kw_this);
   bool Receiver = !IsOperator && HasThis;
+  unsigned Skip = HasThis && !MemberOperator ? 1 : 0;
+  // Spec 3.2: 'this ..., ...' takes any receiver, as plain tokens and
+  // unranked, and any arguments: as for 'this ...', the receiver and the
+  // arguments meet the parameter list '(...)'.
+  if (Receiver && FirstParam + 2 < CloseIdx &&
+      Written[FirstParam + 1].is(tok::ellipsis) &&
+      Written[FirstParam + 2].is(tok::comma)) {
+    if (!(Written[FirstParam + 3].is(tok::ellipsis) &&
+          FirstParam + 4 == CloseIdx))
+      P.Diag(Written[FirstParam + 3], diag::err_ti_macro_untyped_receiver_typed);
+    Skip = 3;
+  }
   Rewrite.push_back(Written[OpenIdx]);
-  Rewrite.append(Written.begin() + FirstParam +
-                     (HasThis && !MemberOperator ? 1 : 0),
+  Rewrite.append(Written.begin() + FirstParam + Skip,
                  Written.begin() + CloseIdx + 1);
   if (AddSemi)
     Rewrite.push_back(

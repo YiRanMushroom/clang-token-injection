@@ -676,6 +676,44 @@ TokenInjectionParser::storeTemplateBody(CachedTokens &Toks, Scope *SiteScope) {
   return AsIf ? StoredBody::AsIf : StoredBody::Parsed;
 }
 
+ExprResult TokenInjectionParser::keepTemplateExpression(KeptExpression Part) {
+  if (P.Tok.is(tok::l_brace))
+    return ExprResult();
+  CachedTokens Toks;
+  bool Suspended = P.PP.suspendTIPlainMacros(true);
+  switch (Part) {
+  case KeptExpression::DefaultArgument:
+    P.ConsumeAndStoreInitializer(Toks,
+                                 CachedInitKind::DefaultArgument);
+    break;
+  case KeptExpression::Initializer:
+    P.ConsumeAndStoreInitializer(Toks,
+                                 CachedInitKind::DefaultInitializer);
+    break;
+  case KeptExpression::Noexcept:
+    P.ConsumeAndStoreUntil(tok::r_paren, Toks, /*StopAtSemi=*/true,
+                           /*ConsumeFinalToken=*/false);
+    break;
+  }
+  P.PP.suspendTIPlainMacros(Suspended);
+  if (!Toks.empty() && templateBodyUsesMacros(Toks)) {
+    SemaTokenInjection &TI = P.Actions.TokenInjection();
+    return TI.BuildKeptTemplateExpression(
+        TI.captureWaitingSite(P.getCurScope(), P.Actions.CurContext,
+                              P.TemplateParameterDepth,
+                              Toks.front().getLocation()),
+        Toks);
+  }
+  // Put back, owned by the preprocessor.
+  Toks.push_back(P.Tok);
+  auto Back = std::make_unique<Token[]>(Toks.size());
+  llvm::copy(Toks, Back.get());
+  P.PP.EnterTokenStream(std::move(Back), Toks.size(),
+                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+  P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+  return ExprResult();
+}
+
 bool TokenInjectionParser::DropAsIfBody() {
   if (AsIfBodies.empty() || AsIfBodies.back()->Parse != InnermostParse)
     return false;

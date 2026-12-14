@@ -105,6 +105,22 @@ public:
   void checkOmittedTypename();
   bool DropAsIfBody() override;
 
+  /// A part of a template read at the instantiation that is one expression.
+  enum class KeptExpression {
+    /// A default argument, after its '='.
+    DefaultArgument,
+    /// A variable template's initializer, after its '='.
+    Initializer,
+    /// The operand of 'noexcept', after its '('.
+    Noexcept,
+  };
+  /// Spec 3a.2 (-fexperimental-macro-support): the expression part \p Part
+  /// that starts at the current token, if it uses macros or blocks, is kept
+  /// as one waiting expression of its tokens (InjectedTokensExpr), read at
+  /// the instantiation with the arguments known. Unset (the tokens put back)
+  /// if it does not, or if it is a braced list.
+  ExprResult keepTemplateExpression(KeptExpression Part);
+
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
                                SourceLocation InjectionLoc) override;
