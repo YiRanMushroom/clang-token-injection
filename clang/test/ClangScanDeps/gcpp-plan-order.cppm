@@ -18,7 +18,9 @@
 // app's native version may load lib's native library, which it links.
 // CHECK:            "provides": "use@native",
 // CHECK-NEXT:       "requires": [],
-// CHECK-NEXT:       "command": [{{.*}}"-fnative-module-dir=[[PREFIX]]/g/native-modules", {{.*}}"-fnative-macro-lib=[[PREFIX]]/g/native/liblib.native.so", "-MD", {{.*}}],
+// 4.6: the interface's own -fnative-module-dir after -fmodule-output, then
+// the load arguments of its links (libraries, then the module dir).
+// CHECK-NEXT:       "command": [{{.*}}"-fmodule-output=[[PREFIX]]/use.n.pcm", "-fnative-module-dir=[[PREFIX]]/g/native-modules", "-fnative-macro-lib=[[PREFIX]]/g/native/liblib.native.so", "-fnative-module-dir=[[PREFIX]]/g/native-modules", "-MD", {{.*}}],
 // CHECK-NEXT:       "inputs": ["[[PREFIX]]/use.cppm"],
 // CHECK-NEXT:       "order": ["[[PREFIX]]/g/native/liblib.native.so"],
 // CHECK-NEXT:       "outputs": ["[[PREFIX]]/use.n.o", "[[PREFIX]]/use.n.pcm"],
