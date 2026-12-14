@@ -62,9 +62,13 @@ void EffectJournal::closeFrame(unsigned Depth, bool Commit) {
     SmallVector<std::unique_ptr<JournalEntry>, 2> Entries =
         std::move(F.Entries);
     Frames.pop_back();
-    if (!Frames.empty())
+    if (!Frames.empty()) {
       for (std::unique_ptr<JournalEntry> &E : Entries)
         Frames.back().Entries.push_back(std::move(E));
+      return;
+    }
+    for (std::unique_ptr<JournalEntry> &E : Entries)
+      E->commit(S);
     return;
   }
   for (std::unique_ptr<JournalEntry> &E : llvm::reverse(F.Entries))
@@ -492,7 +496,32 @@ bool EffectJournal::nativeLookup(const APValue &Scope, StringRef Name,
 }
 
 void EffectJournal::nativeDependsOn(StringRef Path) {
-  S.TokenInjection().native().dependsOn(Path);
+  // Spec 2.7: the dependency output is outside the compiler, so the record
+  // waits until the evaluation commits; an undone one (an is_well_formed
+  // trial) leaves none.
+  struct DependsOn final : JournalEntry {
+    std::string Path;
+    DependsOn(StringRef Path) : Path(Path) {}
+    void undo(Sema &) override {}
+    void commit(Sema &S) override {
+      S.TokenInjection().native().dependsOn(Path);
+    }
+  };
+  if (!hasOpenFrame()) {
+    S.TokenInjection().native().dependsOn(Path);
+    return;
+  }
+  record(std::make_unique<DependsOn>(Path));
+}
+
+void EffectJournal::recordCounter() {
+  // Spec 2.7: a trial gives back the values of __COUNTER__ it took.
+  struct Counter final : JournalEntry {
+    unsigned Value;
+    Counter(unsigned Value) : Value(Value) {}
+    void undo(Sema &S) override { S.getPreprocessor().setCounterValue(Value); }
+  };
+  record(std::make_unique<Counter>(S.getPreprocessor().getCounterValue()));
 }
 
 const Module *EffectJournal::findImportedModule(StringRef Name) {
@@ -914,6 +943,7 @@ std::optional<bool> EffectJournal::isWellFormed(InjectionSource Source,
   // Everything the parse does is undone: entries recorded from here on
   // (nested evaluations join this frame) and what it declared.
   size_t Mark = Frames.back().Entries.size();
+  recordCounter();
   H->BeginWellFormedTrials(Source, Place, Site);
   unsigned Index = recordAddedAt(Place, Site.getBegin());
   bool OK = H->RunWellFormedTrial(Before, Seq, Site).OK;
@@ -931,6 +961,7 @@ bool EffectJournal::beginTryQueue(InjectionSource Source, SourceRange Site) {
   DeclContext *Place = injectionPlace(Source, Before);
   TryQueueSession T{Source, Place, Frames.back().Entries.size(),
                     /*Fast=*/true, /*BeforeBad=*/false, {}};
+  recordCounter();
   H->BeginWellFormedTrials(Source, Place, Site);
   // What was queued before: parsed once, kept as context.
   if (!Before.empty()) {
