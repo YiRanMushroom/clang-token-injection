@@ -6442,7 +6442,7 @@ bool TokenAnnotator::mustBreakBefore(AnnotatedLine &Line,
         Left.is(tok::comment) ? Left.getPreviousNonComment() : &Left;
     if (Before && Before->is(TT_AttributeMacro) &&
         Before->TokenText.starts_with("@")) {
-      Line.ReturnTypeWrapped = true;
+      Line.DecoratorWrapped = true;
       return true;
     }
   }

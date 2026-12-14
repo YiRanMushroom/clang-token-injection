@@ -348,8 +348,8 @@ def TIPreprocessorText : TokenInjectionBuiltin<"preprocessor_text",
 //                 exactly that type.
 //    2 ("name", (R (*)(P...))0, targs...)  the same for the specialization
 //                 of a native function template for the template arguments
-//                 targs, all of them: a type T as std::type_identity<T>{}, a
-//                 value as itself.
+//                 targs, all of them: a type T as __tin_type<T>{} (declared
+//                 in the unit's prelude), a value as itself.
 //    3 ((T *)nullptr)  the name T is known under (4.2), a string literal.
 //    4 ((T *)nullptr)  std::meta::__native_types<U...>{}: the types U of the
 //                 complete specializations of std::meta::wire where it is

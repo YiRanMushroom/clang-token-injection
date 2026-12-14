@@ -17,8 +17,10 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/NativeHelperProtocol.h"
+#include "clang/Sema/NativeLoad.h"
 #include "clang/Sema/NativeQuiet.h"
 #include "llvm/Support/DynamicLibrary.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -106,6 +108,9 @@ void watchParent(const char *Arg) {
 #endif
 }
 std::vector<Lib> Libs;
+/// Where the libraries find theirs (loadNativeLibrary): the arguments after
+/// the parent's.
+std::vector<std::string> Dirs;
 
 /// Serves requests until 'Q' or the end of input (true: 'Q'), or, with
 /// \p Answer, until the answer 'V' to a query (true: one came).
@@ -124,8 +129,7 @@ bool serve(std::string *Answer, int *AnswerStatus) {
     }
     if (Kind == Load) {
       std::string Err;
-      llvm::sys::DynamicLibrary DL =
-          llvm::sys::DynamicLibrary::getPermanentLibrary(In.c_str(), &Err);
+      llvm::sys::DynamicLibrary DL = clang::loadNativeLibrary(In, Dirs, &Err);
       clang::quietNativeRuntimes();
       if (!DL.isValid()) {
         if (!writeAll(frame(Error, Err)))
@@ -217,6 +221,7 @@ void setHostVariable() {
 int main(int argc, char **argv) {
   if (argc > 1)
     watchParent(argv[1]);
+  Dirs.assign(argv + std::min(argc, 2), argv + argc);
 #ifdef _WIN32
   _setmode(0, _O_BINARY);
   _setmode(1, _O_BINARY);

@@ -48,6 +48,10 @@ class TemplateDecl;
 
 class SemaNative {
 public:
+  /// The class std::meta::token_sequence, found once (null before <meta>
+  /// declared it); whether \p T is it.
+  CXXRecordDecl *tokenSequenceClass();
+  bool isTokenSequence(QualType T);
   explicit SemaNative(Sema &S);
   ~SemaNative();
 
@@ -153,6 +157,7 @@ private:
   /// \p Path made absolute against the compilation's working directory (its
   /// file system's: clangd's command directory), not this process's.
   std::string absolutePath(StringRef Path) const;
+  std::vector<std::string> libraryDirs() const;
   std::string workingDir() const;
   /// The error for a failed request to the helper (\p Name: the native
   /// function called).
@@ -188,9 +193,9 @@ private:
   /// \p SharedText: the shared catch unit of \p Text's imports, linked with
   /// it.
   Entry getEntry(const std::string &Name, const std::string &Text,
-                   const std::string &SharedText,
-                   std::function<bool(StringRef)> OnCompileError,
-                   SourceLocation Loc);
+                 const std::string &SharedText,
+                 std::function<bool(unsigned)> OnCompileError,
+                 SourceLocation Loc);
   /// The settings every native build of this compilation shares: the cache,
   /// the target, the language options, the program's other options when
   /// built for its target, -Xnative arguments.
@@ -247,6 +252,7 @@ private:
   llvm::StringMap<std::string> ModuleFileHashes;
   /// err_native_helper_missing was given (once).
   bool HelperMissing = false;
+  CXXRecordDecl *TokenSequenceClass = nullptr;
   /// call() without the notes of noteOutOfDate.
   bool runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
                SourceLocation Loc, InjectionSource Source);

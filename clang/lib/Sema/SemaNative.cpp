@@ -28,6 +28,7 @@
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/NativeBuildCache.h"
 #include "clang/Sema/NativeHelper.h"
+#include "clang/Sema/NativeLoad.h"
 #include "clang/Sema/NativeQuiet.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaTokenInjection.h"
@@ -464,12 +465,8 @@ std::string SemaNative::nativeSpelling(QualType T, SourceLocation Loc) {
   if (!C.hasQualifiers()) {
     if (C->isMetaInfoType())
       return "::std::meta::native::info";
-    if (const auto *RD = C->getAsCXXRecordDecl())
-      if (RD->getIdentifier() && RD->getName() == "token_sequence")
-        if (const auto *NS = dyn_cast<NamespaceDecl>(RD->getDeclContext()))
-          if (NS->getIdentifier() && NS->getName() == "meta" &&
-              NS->getParent()->isStdNamespace())
-            return "::std::meta::native::token_sequence";
+    if (isTokenSequence(C))
+      return "::std::meta::native::token_sequence";
   }
   // What the native code has where the call has T (4.2): T itself, or the
   // type translate_wire<T> names where the call is formed. translate_wire is
@@ -538,8 +535,8 @@ ExprResult SemaNative::findImplementation(CallExpr *Call,
   if (!Lit || !FnTy)
     return Misuse("expected a name and a function pointer type");
   StringRef Name = Lit->getString();
-  // The template arguments: std::type_identity<T>{} for a type T, else the
-  // value.
+  // The template arguments: __tin_type<T>{} (NativeUnitPrelude) for a type
+  // T, else the value.
   TemplateArgumentListInfo TArgs(Loc, Loc);
   for (unsigned I = 3, N = Call->getNumArgs(); I != N; ++I) {
     Expr *E = Call->getArg(I);
@@ -557,7 +554,8 @@ ExprResult SemaNative::findImplementation(CallExpr *Call,
           S.Context, TemplateArgument(TemplateName(TD)), Loc,
           NestedNameSpecifierLoc(), Loc));
     } else if (Spec && Spec->getIdentifier() &&
-        Spec->getName() == "type_identity" && Spec->isInStdNamespace()) {
+               Spec->getName() == "__tin_type" &&
+               Spec->getDeclContext()->isTranslationUnit()) {
       QualType A = Spec->getTemplateArgs()[0].getAsType();
       TArgs.addArgument(TemplateArgumentLoc(
           TemplateArgument(A), S.Context.getTrivialTypeSourceInfo(A, Loc)));
@@ -798,28 +796,16 @@ static std::string missingDependency(StringRef Lib, StringRef LoadError,
   return "";
 }
 
-/// The directories of -fnative-library-dir= in the loader's search: on
-/// Windows on the PATH of this process (and so of the native helper); ELF
-/// libraries find theirs by their run paths.
-static void addLibraryDirs(const std::vector<std::string> &Dirs) {
-#ifdef _WIN32
-  if (Dirs.empty())
-    return;
-  std::string Path = llvm::sys::Process::GetEnv("PATH").value_or("");
-  std::string Add;
-  for (const std::string &D : Dirs) {
-    SmallString<256> P(D);
+/// The directories of -fnative-library-dir=, absolute, for loadNativeLibrary.
+std::vector<std::string> SemaNative::libraryDirs() const {
+  std::vector<std::string> Dirs;
+  for (const std::string &D :
+       S.getPreprocessor().getPreprocessorOpts().NativeLibraryDirs) {
+    SmallString<256> P(absolutePath(D));
     llvm::sys::path::native(P);
-    Add += std::string(P) + ";";
+    Dirs.push_back(std::string(P));
   }
-  if (StringRef(Path).starts_with(Add))
-    return;
-  std::wstring W;
-  if (llvm::ConvertUTF8toWide(Add + Path, W))
-    _wputenv_s(L"PATH", W.c_str());
-#else
-  (void)Dirs;
-#endif
+  return Dirs;
 }
 
 void SemaNative::diagnoseLoadFailure(SourceLocation Loc, StringRef Lib,
@@ -838,7 +824,6 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
     return Libs == LibState::Loaded;
   Libs = LibState::Failed;
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
-  addLibraryDirs(S.getPreprocessor().getPreprocessorOpts().NativeLibraryDirs);
   // What is loaded is a copy of each library in the cache (loadCopy), by
   // its absolute path in the form of the host (the Windows loader takes
   // only backslashes): a library of the native code that needs it finds
@@ -887,7 +872,7 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
       for (size_t I = Set.Libs.size(); I != Copies.size(); ++I) {
         std::string Err;
         llvm::sys::DynamicLibrary DL =
-            llvm::sys::DynamicLibrary::getLibrary(Copies[I].c_str(), &Err);
+            loadNativeLibrary(Copies[I], libraryDirs(), &Err);
         quietNativeRuntimes();
         if (!DL.isValid()) {
           if (!Set.Holders) {
@@ -1072,7 +1057,9 @@ static const char NativeUnitPrelude[] =
     "#include <optional>\n#include <set>\n#include <string>\n"
     "#include <tuple>\n#include <unordered_map>\n"
     "#include <unordered_set>\n#include <utility>\n#include <vector>\n"
-    "#include <meta>\n";
+    "#include <meta>\n"
+    // How a type template argument is written in __builtin_ti_native_ref(2).
+    "template <class> struct __tin_type {};\n";
 
 /// After the imports of a generated unit: the crossing types every unit
 /// with these imports has (crossingTypes).
@@ -1093,12 +1080,11 @@ void SemaNative::prepare() {
   Cache->prepare(NativeUnitPrelude);
 }
 
-SemaNative::Entry SemaNative::getEntry(const std::string &Name,
-                                         const std::string &Text,
-                                         const std::string &SharedText,
-                                         std::function<bool(StringRef)>
-                                             OnCompileError,
-                                         SourceLocation Loc) {
+SemaNative::Entry
+SemaNative::getEntry(const std::string &Name, const std::string &Text,
+                     const std::string &SharedText,
+                     std::function<bool(unsigned)> OnCompileError,
+                     SourceLocation Loc) {
   UsedNative = true;
   auto It = Entries.find(Text);
   if (It != Entries.end())
@@ -1156,8 +1142,7 @@ SemaNative::Entry SemaNative::getEntry(const std::string &Name,
     Entries[Text] = E;
     return E;
   }
-  llvm::sys::DynamicLibrary DL =
-      llvm::sys::DynamicLibrary::getLibrary(Lib.c_str(), &Err);
+  llvm::sys::DynamicLibrary DL = loadNativeLibrary(Lib, libraryDirs(), &Err);
   quietNativeRuntimes();
   if (!DL.isValid()) {
     S.Diag(Loc, diag::err_native_load) << Lib << Err;
@@ -1298,7 +1283,10 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
   if (Mode == "isolated" && !Helper) {
     std::string Program = NativeHelper::find();
     if (!Program.empty()) {
-      Helper = std::make_unique<NativeHelper>(Program);
+      // The library directories are made absolute against the working
+      // directory, which is read from the file system.
+      auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+      Helper = std::make_unique<NativeHelper>(Program, libraryDirs());
     } else if (!Opts.NativeHelperOptional) {
       if (!HelperMissing)
         S.Diag(Loc, diag::err_native_helper_missing) << NativeHelper::path();
@@ -1441,7 +1429,7 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
         return;
       case TemplateArgument::Type:
         // A type argument is passed as what the native code has for it.
-        TArgText += ", ::std::type_identity<__tin_targ" +
+        TArgText += ", ::__tin_type<__tin_targ" +
                     std::to_string(TypeArgs.size()) + ">{}";
         TypeArgs.push_back(
             {nativeSpelling(A.getAsType(), Loc), printType(A.getAsType())});
@@ -1530,29 +1518,12 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
       "), __input, __n, __output, __outn);\n}\n" + EntryTail;
 
   // An error on the line of a type argument: the native code has no type
-  // of that name. First: the first line of the names checked; Error: what
-  // to report for the name on the line, by its index.
-  auto ErrorLine = [](StringRef Output) -> std::optional<unsigned> {
-    size_t At = Output.find(": error: ");
-    if (At == StringRef::npos)
-      return std::nullopt;
-    StringRef Head = Output.substr(0, At);
-    size_t Colon = Head.rfind(':');
-    if (Colon == StringRef::npos)
-      return std::nullopt;
-    StringRef Pos = Head.take_front(Colon);
-    unsigned Line = 0;
-    if (Pos.substr(Pos.rfind(':') + 1).getAsInteger(10, Line))
-      return std::nullopt;
-    return Line;
-  };
-  auto OnCompileError = [&](StringRef Output) {
-    std::optional<unsigned> Line = ErrorLine(Output);
-    if (!Line || *Line < FirstTypeLine ||
-        *Line >= FirstTypeLine + TypeArgs.size())
+  // of that name. FirstTypeLine: the first line of the names checked.
+  auto OnCompileError = [&](unsigned Line) {
+    if (Line < FirstTypeLine || Line >= FirstTypeLine + TypeArgs.size())
       return false;
     S.Diag(Loc, diag::err_native_no_type_arg)
-        << TypeArgs[*Line - FirstTypeLine].Shown << Name;
+        << TypeArgs[Line - FirstTypeLine].Shown << Name;
     return true;
   };
   // Runs entry E with input I.
@@ -1583,8 +1554,7 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
     }
     return true;
   };
-  auto Load = [&](const std::string &T,
-                  std::function<bool(StringRef)> OnError) {
+  auto Load = [&](const std::string &T, std::function<bool(unsigned)> OnError) {
     ConstevalProfiler::NativeScope Profile(
         S.getASTContext(), ConstevalProfiler::EntryKind::NativeLoad, FD);
     return getEntry(Name, T, SharedText, std::move(OnError), Loc);
@@ -1614,8 +1584,8 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
                  "__output, __outn);\n}\n" +
                  EntryTail;
     // A thrown type the native code cannot name does not cross.
-    auto OnCatchError = [&](StringRef Output) {
-      if (ErrorLine(Output) != ThrownLine)
+    auto OnCatchError = [&](unsigned Line) {
+      if (Line != ThrownLine)
         return false;
       S.Diag(Loc, diag::err_native_exception) << Name;
       return true;

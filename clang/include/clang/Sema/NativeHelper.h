@@ -46,8 +46,9 @@ public:
     std::string Library, Message;
   };
 
-  /// \p Program: the helper executable.
-  explicit NativeHelper(std::string Program);
+  /// \p Program: the helper executable; \p LibraryDirs: where the libraries
+  /// it loads find theirs (loadNativeLibrary).
+  NativeHelper(std::string Program, std::vector<std::string> LibraryDirs);
   ~NativeHelper();
 
   /// Where the helper is looked for: next to this executable (clang, clangd).
@@ -78,6 +79,7 @@ private:
                char &ReplyKind, std::string &Reply, Failure &F);
 
   std::string Program;
+  std::vector<std::string> LibraryDirs;
   std::unique_ptr<Process> P;
   /// Every library loaded, in order: loaded again in a new helper, so that
   /// the handles stay the same.
