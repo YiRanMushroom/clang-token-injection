@@ -270,7 +270,7 @@ template <class _Tp> consteval void relocate(_Tp *__dst, _Tp *__src) {
   __builtin_meta_raw_relocate(__dst, __src, 1);
 }
 /// relocate for the \p __n objects at \p __src, to \p __dst; the ranges
-/// must not overlap.
+/// may overlap, as with memmove.
 template <class _Tp>
 consteval void relocate_range(_Tp *__dst, _Tp *__src, std::size_t __n) {
   __builtin_meta_raw_relocate(__dst, __src, __n);

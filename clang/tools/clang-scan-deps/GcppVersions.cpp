@@ -478,13 +478,18 @@ const Variant Variants[3] = {{false, false, ""},
                              {false, true, "fn"}};
 
 /// Whether \p D loads native code (4.6: what a target's `load` list holds,
-/// directly or in a load file under \p LoadDir), which the plan step writes
-/// itself.
+/// directly or in a load file under \p LoadDir, or names that file), which
+/// the plan step writes itself.
 bool isLoadArg(const DriverArg &D, StringRef LoadDir, StringRef Directory) {
+  auto InLoadDir = [&](StringRef F) {
+    return StringRef(gcpp::planFile(F, Directory)).starts_with(LoadDir);
+  };
   if (D.isInput())
-    return D.value().starts_with("@") &&
-           StringRef(gcpp::planFile(D.value().drop_front(), Directory))
-               .starts_with(LoadDir);
+    return D.value().starts_with("@") && InLoadDir(D.value().drop_front());
+  // The load file as a dependency of the compile (the CMake package): the
+  // plan step writes it, so its scans and compiles do not depend on it.
+  if (D.is(options::OPT_Xclang) && D.value().starts_with("-fdepfile-entry="))
+    return InLoadDir(D.value().substr(strlen("-fdepfile-entry=")));
   return D.is(options::OPT_fnative_macro_lib_EQ) ||
          D.is(options::OPT_fnative_module_dir_EQ) ||
          D.is(options::OPT_fnative_module_file_EQ) ||
@@ -1675,8 +1680,11 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   Deps.insert(gcpp::planFile(DatabasePath, CWD));
   Deps.insert(gcpp::planFile(TargetsPath, CWD));
   std::string D = makeEscape(In("plan.json")) + ":";
+  // Not what the plan step writes itself (the load files): a dependency on
+  // its own output is a cycle.
   for (const std::string &F : Deps)
-    D += " \\\n  " + makeEscape(F);
+    if (!StringRef(F).starts_with(LoadDir))
+      D += " \\\n  " + makeEscape(F);
   OK &= writeIfChanged(In("plan.d"), D + "\n", Errs);
 
   // No stale native module files: only those of needed compiles stay.

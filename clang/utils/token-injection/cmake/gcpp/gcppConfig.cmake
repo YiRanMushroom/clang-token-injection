@@ -318,19 +318,37 @@ function(_gcpp_program_flags out)
   if(CMAKE_SYSROOT)
     list(APPEND f "--sysroot=${CMAKE_SYSROOT}")
   endif()
+  if(CMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN)
+    list(APPEND f "--gcc-toolchain=${CMAKE_CXX_COMPILER_EXTERNAL_TOOLCHAIN}")
+  endif()
   set(${out} "${f}" PARENT_SCOPE)
 endfunction()
 
-# runtime-path (4.6), found at configure time with the plan step's driver
-# query: the directory of the native machine's C++ runtime when it is not the
-# one the compiler runs with. Compiles that load native code run with it
-# first in the loader's search path.
-function(_gcpp_runtime_env out)
+# runtime-path (4.6) for the compiles of <t>, found at configure time with
+# the plan step's driver query: the native options (the program's target
+# flags and <t>'s native target), -fnative-machine, -print-file-name= of the
+# runtime. The directory of the native machine's C++ runtime when it is not
+# the one the compiler runs with; compiles that load native code run with it
+# first in the loader's search path. Asked once per set of native options.
+# Not on Windows: the driver does not find a DLL with -print-file-name=.
+function(_gcpp_runtime_env t out)
   set(${out} "" PARENT_SCOPE)
   if(CMAKE_HOST_WIN32)
     return()
   endif()
   _gcpp_program_flags(f)
+  get_target_property(nt ${t} GCPP_NATIVE_TARGET)
+  if(nt)
+    list(APPEND f "-fnative-target=${nt}")
+  endif()
+  string(MD5 key "${f}")
+  get_property(known GLOBAL PROPERTY _GCPP_RUNTIME_ENV_${key} SET)
+  if(known)
+    get_property(env GLOBAL PROPERTY _GCPP_RUNTIME_ENV_${key})
+    set(${out} "${env}" PARENT_SCOPE)
+    return()
+  endif()
+  set_property(GLOBAL PROPERTY _GCPP_RUNTIME_ENV_${key} "")
   if(CMAKE_HOST_APPLE)
     set(lib libc++.1.dylib)
     set(var DYLD_LIBRARY_PATH)
@@ -366,8 +384,9 @@ function(_gcpp_runtime_env out)
   if(dir STREQUAL own)
     return()
   endif()
-  set(${out} "${CMAKE_COMMAND};-E;env;--modify;${var}=path_list_prepend:${dir}"
-      PARENT_SCOPE)
+  set(env "${CMAKE_COMMAND};-E;env;--modify;${var}=path_list_prepend:${dir}")
+  set_property(GLOBAL PROPERTY _GCPP_RUNTIME_ENV_${key} "${env}")
+  set(${out} "${env}" PARENT_SCOPE)
 endfunction()
 
 # The native requirements of <kind> that apply to <t>'s native code: its own
@@ -772,6 +791,9 @@ function(_gcpp_setup)
     COMMAND ${check_cmd}
     BYPRODUCTS "${stamp}"
     VERBATIM)
+  # Also now: the compiles that do not wait for gcpp-compiler (CMake's module
+  # scans) find the stamp they depend on from the first build on.
+  execute_process(COMMAND ${check_cmd})
 
   # The plan step, then the converter.
   if(CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS)
@@ -844,7 +866,6 @@ function(_gcpp_setup)
     endforeach()
   endforeach()
 
-  _gcpp_runtime_env(env)
   foreach(t IN LISTS users)
     # An INTERFACE library compiles nothing: the targets that link it use
     # gcpp through it and get these.
@@ -873,6 +894,7 @@ function(_gcpp_setup)
     # their dependency files.
     target_compile_options(${t} PRIVATE "@${dir}/load/${t}.rsp"
       "SHELL:-Xclang -fdepfile-entry=${dir}/load/${t}.rsp")
+    _gcpp_runtime_env(${t} env)
     if(env)
       get_target_property(l ${t} CXX_COMPILER_LAUNCHER)
       if(NOT l)
