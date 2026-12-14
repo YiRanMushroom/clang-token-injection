@@ -657,8 +657,6 @@ public:
   ASTWorker(const ASTWorker &other) = delete;
   ASTWorker &operator=(const ASTWorker &other) = delete;
   void update(ParseInputs Inputs, WantDiagnostics, bool ContentChanged);
-  /// TUScheduler::rebuild.
-  void rebuild();
   void
   runWithAST(llvm::StringRef Name,
              llvm::unique_function<void(llvm::Expected<InputsAndAST>)> Action,
@@ -895,18 +893,6 @@ ASTWorker::~ASTWorker() {
 #endif
 }
 
-void ASTWorker::rebuild() {
-  ParseInputs Inputs;
-  {
-    std::lock_guard<std::mutex> Lock(Mutex);
-    Inputs = FileInputs;
-  }
-  if (!Inputs.TFS)
-    return;
-  Inputs.ForceRebuild = true;
-  update(std::move(Inputs), WantDiagnostics::Auto, /*ContentChanged=*/false);
-}
-
 void ASTWorker::update(ParseInputs Inputs, WantDiagnostics WantDiags,
                        bool ContentChanged) {
   llvm::StringLiteral TaskName = "Update";
@@ -1140,7 +1126,8 @@ void PreambleThread::build(Request Req) {
                                 std::move(PI));
       },
       &Stats);
-  LatestBuildStopped = buildStopped();
+  // Native code ended early: the preamble is incomplete.
+  LatestBuildStopped = buildInterrupted();
   if (!LatestBuild)
     return;
   reportPreambleBuild(Stats, IsFirstPreamble);
@@ -1200,8 +1187,9 @@ void ASTWorker::updatePreamble(std::unique_ptr<CompilerInvocation> CI,
   }
   {
     std::lock_guard<std::mutex> Lock(Mutex);
+    // Not stopped with the preamble build that schedules it.
     PreambleRequests.push_back({std::move(Task), std::string(TaskName),
-                                steady_clock::now(), Context::current().clone(),
+                                steady_clock::now(), withoutBuild(),
                                 std::nullopt, std::nullopt,
                                 TUScheduler::NoInvalidation, nullptr});
   }
@@ -1277,9 +1265,9 @@ void ASTWorker::generateDiagnostics(
       Status.Details.ReuseAST = false;
       Status.Details.BuildFailed = !NewAST;
     });
-    // Stopped (superseded or the file closed): its diagnostics would say so;
-    // the next build reports the file.
-    if (buildStopped())
+    // Native code ended early (superseded or the file closed): its
+    // diagnostics would say so; the next build reports the file.
+    if (buildInterrupted())
       return;
     AST = NewAST ? std::make_unique<ParsedAST>(std::move(*NewAST)) : nullptr;
   } else {
@@ -1762,13 +1750,6 @@ bool TUScheduler::update(PathRef File, ParseInputs Inputs,
   if (ContentChanged)
     LastActiveFile = File.str();
   return NewFile;
-}
-
-void TUScheduler::rebuild(PathRef File) {
-  std::lock_guard<std::mutex> Lock(FilesMutex);
-  auto It = Files.find(File);
-  if (It != Files.end())
-    It->second->Worker->rebuild();
 }
 
 void TUScheduler::remove(PathRef File) {

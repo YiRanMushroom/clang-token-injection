@@ -474,6 +474,25 @@ struct bar { T x; };
   EXPECT_FALSE(DiagConsumer.hadErrorInLastDiags());
 }
 
+// Native code a file depends on changed while an edit of it is still queued:
+// the file is built again from its current draft, not from the inputs of its
+// last build (review E4).
+TEST(ClangdServerTest, NativeDependencyChangeBuildsCurrentDraft) {
+  MockFS FS;
+  ErrorCheckingCallbacks DiagConsumer;
+  MockCompilationDatabase CDB;
+  ClangdServer Server(CDB, FS, ClangdServer::optsForTest(), &DiagConsumer);
+
+  auto FooCpp = testPath("foo.cpp");
+  FS.Files[FooCpp] = "";
+  runAddDocument(Server, FooCpp, "int x = ;");
+  EXPECT_TRUE(DiagConsumer.hadErrorInLastDiags());
+  Server.addDocument(FooCpp, "int x = 1;");
+  Server.nativeDependenciesChanged(std::vector<std::string>{FooCpp});
+  ASSERT_TRUE(Server.blockUntilIdleForTest());
+  EXPECT_FALSE(DiagConsumer.hadErrorInLastDiags());
+}
+
 TEST(ClangdServerTest, ForceReparseCompileCommandDefines) {
   MockFS FS;
   ErrorCheckingCallbacks DiagConsumer;
