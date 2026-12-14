@@ -25,7 +25,10 @@
 # gcpp-native runs the nested Ninja on every build (-j${GCPP_NATIVE_JOBS} when
 # set). Every target that uses gcpp gets @<dir>/load/<t>.rsp, what its
 # compiles load, and is ordered after gcpp-native. Native code needs a Ninja
-# generator.
+# generator. The custom target gcpp-compiler keeps <build>/gcpp/compiler, the
+# compiler's version (gcppCompiler.cmake); every compile, the plan step and
+# the native step depend on it, so a new compiler rebuilds what the old one
+# made.
 
 include_guard(GLOBAL)
 
@@ -46,6 +49,14 @@ define_property(TARGET PROPERTY GCPP_NATIVE_TARGET
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(GCPP_COMPILE_OPTIONS -std=c++26 -freflection -ftoken-injection -fdecorators)
+# The compiler stamp (gcppCompiler.cmake) in every compile's dependency file:
+# a new compiler reruns the compile. Through gcpp::gcpp it reaches every
+# compile of gcpp code, those of the imported modules CMake compiles for the
+# program (gcpp::gtl, gcpp::std_all) included. The driver does not pass
+# -fdepfile-entry= on, so -Xclang does; SHELL: keeps CMake from merging the
+# -Xclang of two options.
+list(APPEND GCPP_COMPILE_OPTIONS
+  "SHELL:-Xclang -fdepfile-entry=${CMAKE_BINARY_DIR}/gcpp/compiler")
 set(_gcpp_nt "$<TARGET_PROPERTY:GCPP_NATIVE_TARGET>")
 list(APPEND GCPP_COMPILE_OPTIONS
   "$<$<BOOL:${_gcpp_nt}>:-fnative-target=${_gcpp_nt}>")
@@ -246,11 +257,20 @@ function(_gcpp_imported_modules t out)
   set(${out} "${found}" PARENT_SCOPE)
 endfunction()
 
-# The C++ sources of <t>, absolute, and its module file sets as
-# "<set>|<visibility>".
+# The C++ sources of <t>, absolute, those of the module file sets it compiles
+# included, and its module file sets as "<set>|<visibility>".
 function(_gcpp_sources t sources_out sets_out)
   get_target_property(src ${t} SOURCE_DIR)
   get_target_property(sources ${t} SOURCES)
+  get_target_property(own_sets ${t} CXX_MODULE_SETS)
+  if(own_sets)
+    foreach(s IN LISTS own_sets)
+      get_target_property(mf ${t} CXX_MODULE_SET_${s})
+      if(mf)
+        list(APPEND sources ${mf})
+      endif()
+    endforeach()
+  endif()
   set(abs)
   foreach(s IN LISTS sources)
     if(s MATCHES "^\\$<")
@@ -264,6 +284,7 @@ function(_gcpp_sources t sources_out sets_out)
       list(APPEND abs "${s}")
     endif()
   endforeach()
+  list(REMOVE_DUPLICATES abs)
   get_target_property(sets ${t} CXX_MODULE_SETS)
   get_target_property(isets ${t} INTERFACE_CXX_MODULE_SETS)
   if(NOT sets)
@@ -621,6 +642,37 @@ function(_gcpp_setup)
   file(GENERATE OUTPUT "${dir}/targets.json" CONTENT
     "{\n  \"version\": 1,\n  \"targets\": [\n${entries_j}\n  ]\n}\n")
 
+  # The compiler stamp, checked on every build and written only when the
+  # compiler's version changed (gcppCompiler.cmake): what the old compiler
+  # made depends on it (the compiles through -fdepfile-entry= above, the plan
+  # step and the actions of native.ninja here). Its byproduct makes Ninja look
+  # at the file again after the check, so an unchanged compiler reruns
+  # nothing.
+  # A package has a VERSION file beside bin/, which names its revision: its
+  # content is compared with the shell's own commands (gcppCompiler.bat,
+  # gcppCompiler.sh), with no process but the one the build starts for every
+  # custom command. A compiler without one (a development tree) is asked for
+  # its version (gcppCompiler.cmake).
+  get_property(pkg GLOBAL PROPERTY GCPP_PACKAGE_DIR)
+  set(stamp "${CMAKE_BINARY_DIR}/gcpp/compiler")
+  get_filename_component(version "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  get_filename_component(version "${version}/../VERSION" ABSOLUTE)
+  if(EXISTS "${version}" AND CMAKE_HOST_WIN32)
+    file(TO_NATIVE_PATH "${pkg}/gcppCompiler.bat" check)
+    file(TO_NATIVE_PATH "${version}" version_n)
+    file(TO_NATIVE_PATH "${stamp}" stamp_n)
+    set(check_cmd "${check}" "${version_n}" "${stamp_n}")
+  elseif(EXISTS "${version}")
+    set(check_cmd /bin/sh "${pkg}/gcppCompiler.sh" "${version}" "${stamp}")
+  else()
+    set(check_cmd "${CMAKE_COMMAND}" "-DGCPP_CXX=${CMAKE_CXX_COMPILER}"
+                  "-DGCPP_STAMP=${stamp}" -P "${pkg}/gcppCompiler.cmake")
+  endif()
+  add_custom_target(gcpp-compiler
+    COMMAND ${check_cmd}
+    BYPRODUCTS "${stamp}"
+    VERBATIM)
+
   # The plan step, then the converter.
   if(CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS)
     set(scan "${CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS}")
@@ -628,7 +680,6 @@ function(_gcpp_setup)
     get_filename_component(bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
     set(scan "${bin}/clang-scan-deps")
   endif()
-  get_property(pkg GLOBAL PROPERTY GCPP_PACKAGE_DIR)
   set(rsps "")
   foreach(t IN LISTS listed)
     list(APPEND rsps "${dir}/load/${t}.rsp")
@@ -640,8 +691,9 @@ function(_gcpp_setup)
             "-compilation-database=${CMAKE_BINARY_DIR}/compile_commands.json"
             "-gcpp-targets=${dir}/targets.json" "-gcpp-dir=${dir}"
     COMMAND "${CMAKE_COMMAND}" "-DGCPP_PLAN=${dir}/plan.json"
-            -P "${pkg}/gcppNinja.cmake"
+            "-DGCPP_STAMP=${stamp}" -P "${pkg}/gcppNinja.cmake"
     DEPENDS "${CMAKE_BINARY_DIR}/compile_commands.json" "${dir}/targets.json"
+            "${stamp}"
     DEPFILE "${dir}/plan.d"
     COMMENT "gcpp: planning the native side"
     VERBATIM)

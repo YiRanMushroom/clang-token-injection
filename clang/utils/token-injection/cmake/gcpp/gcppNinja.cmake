@@ -2,11 +2,13 @@
 # 4.6). It turns plan.json, the build-system-neutral output of the plan step,
 # into a Ninja file for the native side and one response file per target:
 #
-#   cmake -DGCPP_PLAN=<dir>/plan.json -P gcppNinja.cmake
+#   cmake -DGCPP_PLAN=<dir>/plan.json [-DGCPP_STAMP=<file>] -P gcppNinja.cmake
 #
 # It writes <dir>/native.ninja and <dir>/load/<name>.rsp, each only when its
 # content changed, and deletes the response files of targets no longer
-# listed. It does nothing that plan.json does not say.
+# listed. It does nothing that plan.json does not say, except that every
+# action of native.ninja also depends on GCPP_STAMP when it is given (the
+# package's compiler stamp: a new compiler reruns them all).
 #
 # string(JSON) parses the whole text it is given on every call, so each entry
 # of plan.json is cut out of the text once (the format puts every entry of
@@ -166,6 +168,12 @@ function(gcpp_command out var)
   set(${out} "${line}" PARENT_SCOPE)
 endfunction()
 
+set(stamp "")
+if(GCPP_STAMP)
+  set(stamp "${GCPP_STAMP}")
+  gcpp_escape(stamp)
+  gcpp_paths(stamp stamp)
+endif()
 set(ninja "ninja_required_version = 1.10\n")
 set(builddir "${dir}/native-build")
 gcpp_escape(builddir)
@@ -186,6 +194,9 @@ function(gcpp_edge rule e)
   # A compile's native libraries are order-only (4.6 `order`): its depfile
   # names the ones it loaded, which alone rerun it.
   gcpp_array(order "${e}" order)
+  if(stamp)
+    set(i "${i} | ${stamp}")
+  endif()
   if(order)
     gcpp_paths(oo order)
     set(i "${i} || ${oo}")

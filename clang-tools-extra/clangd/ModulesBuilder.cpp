@@ -11,6 +11,7 @@
 #include "Protocol.h"
 #include "SourceCode.h"
 #include "support/Logger.h"
+#include "clang/Basic/Version.h"
 #include "clang/Driver/Types.h"
 #include "clang/Frontend/FrontendAction.h"
 #include "clang/Frontend/FrontendActions.h"
@@ -148,6 +149,10 @@ std::string getCompileCommandStringHash(const tooling::CompileCommand &Cmd) {
   // The module-unit source path is already encoded in the parent cache
   // directory. Output is rewritten while staging the BMI, so hash only the
   // semantic compile command to keep the cache key stable across rebuilds.
+  // gcpp: and the compiler's version, which a BMI must match: another clangd
+  // (an older package) keeps its BMIs apart instead of replacing these.
+  SerializedCommand.append(getClangFullRepositoryVersion());
+  SerializedCommand.push_back('\0');
   SerializedCommand.append(Cmd.Directory);
   SerializedCommand.push_back('\0');
   for (const auto &Arg : Cmd.CommandLine) {
