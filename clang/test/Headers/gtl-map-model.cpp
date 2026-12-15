@@ -3,10 +3,13 @@
 // erases (by key, by position, by range), ranges and initializer lists with
 // repeated keys, string keys (a key moved from would show), and a hash that
 // collides on purpose so that erase moves slots back within a cluster.
+// Iterators are used as forward iterators (hash_map's are, as
+// std::unordered_map's).
 // RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Wall -Werror %s
 
 #include <gtl/hash_map>
 #include <gtl/map>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -94,12 +97,12 @@ template <class M, bool Ordered> consteval bool run(unsigned long long seed) {
     case 4: { // erase by position: the next one is returned
       if (g.empty())
         break;
-      auto it = g.begin() + r.next(unsigned(g.size()));
+      auto it = std::next(g.begin(), r.next(unsigned(g.size())));
       int key = it->first;
       auto next = g.erase(it);
       m.erase(m.begin() + modelFind(m, key));
       Model o = Ordered ? sorted(m) : m;
-      std::size_t at = std::size_t(next - g.begin());
+      std::size_t at = std::size_t(std::distance(g.begin(), next));
       if (at > o.size() || (at != o.size() && next->first != o[at].first))
         return false;
       break;
@@ -113,9 +116,9 @@ template <class M, bool Ordered> consteval bool run(unsigned long long seed) {
         n = g.size() - b;
       std::vector<int> keys;
       for (std::size_t i = b; i < b + n; ++i)
-        keys.push_back((g.begin() + i)->first);
-      auto next = g.erase(g.cbegin() + b, g.cbegin() + b + n);
-      if (std::size_t(next - g.begin()) != b)
+        keys.push_back(std::next(g.begin(), i)->first);
+      auto next = g.erase(std::next(g.cbegin(), b), std::next(g.cbegin(), b + n));
+      if (std::size_t(std::distance(g.begin(), next)) != b)
         return false;
       for (int key : keys)
         m.erase(m.begin() + modelFind(m, key));
@@ -165,3 +168,32 @@ consteval bool lists() {
   return horder == "b=1;a=2;";
 }
 static_assert(lists());
+
+// it = erase(it) over the whole map, every other entry erased: the dead
+// entries pass half on the way, so the entries are compacted under the loop,
+// and the iterator erase returns follows them.
+template <class M> consteval bool eraseWhileIterating() {
+  M g;
+  for (int i = 0; i < 100; ++i)
+    g[i * 7] = i;
+  int seen = 0;
+  for (auto it = g.begin(); it != g.end(); ++seen)
+    if (it->second % 2 == 0)
+      it = g.erase(it);
+    else
+      ++it;
+  if (seen != 100 || g.size() != 50)
+    return false;
+  int expect = 1;
+  for (auto [k, v] : g) {
+    if (v != expect || k != expect * 7)
+      return false;
+    expect += 2;
+  }
+  for (auto it = g.begin(); it != g.end();)
+    it = g.erase(it);
+  return g.empty() && g.begin() == g.end() && !g.contains(7);
+}
+static_assert(eraseWhileIterating<gtl::hash_map<int, int>>());
+static_assert(eraseWhileIterating<gtl::hash_map<int, int, Collide>>());
+static_assert(eraseWhileIterating<gtl::map<int, int>>());

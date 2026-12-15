@@ -254,16 +254,16 @@ __export_used(const __name_table &__names,
 /// The string __qualify_result takes for a macro whose expansion uses the
 /// names numbered __mine: __prefix, '|', then those of them exported
 /// (__exp), each between spaces; empty if none is.
-consteval std::string __qualify_list(const std::string &__prefix,
-                                     const std::vector<unsigned> &__mine,
-                                     const __name_table &__names,
-                                     const std::vector<char> &__exp) {
+consteval std::string
+__qualify_list(const std::string &__prefix, const std::vector<unsigned> &__mine,
+               const std::vector<std::string_view> &__names,
+               const std::vector<char> &__exp) {
   std::string __q;
   for (unsigned __k : __mine)
     if (__exp[__k]) {
       if (__q.empty())
         (__q = __prefix) += "| ";
-      (__q += (__names.begin() + __k)->first) += ' ';
+      (__q += __names[__k]) += ' ';
     }
   return __q;
 }
@@ -389,10 +389,15 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
     __decls.push_back({});
     __result.push_back({std::string(__macro), std::move(__name)});
   }
-  std::vector<char> __exp; // by number in __used: exported
-  std::string __prefix;    // of the namespace the block is in
+  // By number in __used: whether it is exported, and the name.
+  std::vector<char> __exp;
+  std::vector<std::string_view> __name_of;
+  std::string __prefix; // of the namespace the block is in
   if (__exported) {
     __exp = __macros::__export_used(__used, __decls);
+    __name_of.resize(__used.size());
+    for (const auto &[__n, __k] : __used)
+      __name_of[__k] = __n;
     // The using-declarations declare the names where the block stands.
     std::meta::info __ns = __scope;
     while (!std::meta::is_namespace(__ns))
@@ -404,7 +409,7 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
     std::string __qualify;
     if (!__names_of[__l.result].empty())
       __qualify = __macros::__qualify_list(__prefix, __names_of[__l.result],
-                                           __used, __exp);
+                                           __name_of, __exp);
     __decls[__l.decl] =
         __l.plain ? __macros::__plain_macro(__defs, __im.macro, __im.name,
                                             __exported, __qualify)
