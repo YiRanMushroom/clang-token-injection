@@ -7586,7 +7586,11 @@ void ASTWriter::associateDeclWithFile(const Decl *D, LocalDeclID ID) {
 
   SourceManager &SM = PP->getSourceManager();
   SourceLocation FileLoc = SM.getFileLoc(Loc);
-  assert(SM.isLocalSourceLocation(FileLoc));
+  // Token injection: a declaration injected at a construct in an AST file
+  // this one builds on is located there (spec 0.3a); that file and its
+  // declarations belong to the other AST file.
+  if (SM.isLoadedSourceLocation(FileLoc))
+    return;
   auto [FID, Offset] = SM.getDecomposedLoc(FileLoc);
   if (FID.isInvalid())
     return;

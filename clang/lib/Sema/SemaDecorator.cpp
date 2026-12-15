@@ -3240,7 +3240,9 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
       DeclContext *NS = Op.Namespace;
       if (!NS)
         NS = TD->getDeclContext()->getEnclosingNamespaceContext();
-      parseOutside(Op.Tokens, NS, Op.Site.isValid() ? Op.Site : Loc);
+      // Its tokens are where the specialization was first formed (spec
+      // 0.3a).
+      parseOutside(Op.Tokens, NS, Loc);
     }
   }
 }
