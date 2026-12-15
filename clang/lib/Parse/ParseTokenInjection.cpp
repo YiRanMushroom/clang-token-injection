@@ -3443,7 +3443,21 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
     return X;
   };
   // The copy of Pattern for element I: each pack it names is P...[I].
-  auto Copy = [&](ArrayRef<Tk> Pattern, unsigned I, SmallVectorImpl<Tk> &Out) {
+  // Every token of it has a location of its own, as a token is found by its
+  // location (the receiver of a macro call, getReceiverTokens): the '...[I]'
+  // after a pack are expansions at the pack spelled there, and copies after
+  // the first are expansions at the expansion's '...' (Site) spelled at the
+  // pattern.
+  SourceManager &SM = P.PP.getSourceManager();
+  auto Fresh = [&](Token &T, SourceLocation At) {
+    T.setLocation(SM.createExpansionLoc(
+        T.getLocation(), At, At, std::max(T.getLength(), 1u),
+        /*ExpansionIsTokenRange=*/true, /*LoadedID=*/0, /*LoadedOffset=*/0,
+        SrcMgr::ExpansionKind::Injection));
+  };
+  auto Copy = [&](ArrayRef<Tk> Pattern, unsigned I, SmallVectorImpl<Tk> &Out,
+                  SourceLocation Site) {
+    size_t From = Out.size();
     for (size_t J = 0, N = Pattern.size(); J != N; ++J) {
       const Token &T = Pattern[J].T;
       Out.push_back(Pattern[J]);
@@ -3461,16 +3475,25 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
       Index.T.setKind(tok::numeric_constant);
       Out.push_back(Index);
       Out.push_back(Punct(tok::r_square, Loc));
+      for (size_t K = Out.size() - 4, E = Out.size(); K != E; ++K)
+        if (K != E - 2)
+          Fresh(Out[K].T, Loc);
     }
+    if (I)
+      for (size_t J = From, N = Out.size(); J != N; ++J)
+        if (Out[J].T.getLocation().isValid())
+          Fresh(Out[J].T, Site);
   };
   // A copied pattern: the input of a macro call in a copy ends where the
   // copy ends, at End (and at the token after the last copy, After).
-  auto Copied = [&](ArrayRef<Tk> Pattern, SourceLocation End,
-                    const Tk *After) {
-    SourceRange R(Pattern.front().T.getLocation(),
-                  Pattern.back().T.getLocation());
-    if (!llvm::is_contained(PackCopyPatterns, R))
-      PackCopyPatterns.push_back(R);
+  auto Copied = [&](ArrayRef<Tk> Pattern, SourceLocation End, const Tk *After,
+                    SourceLocation Site) {
+    // A copy is at the pattern, or (relocated) at the '...'.
+    for (SourceRange R : {SourceRange(Pattern.front().T.getLocation(),
+                                      Pattern.back().T.getLocation()),
+                          SourceRange(Site)})
+      if (!llvm::is_contained(PackCopyPatterns, R))
+        PackCopyPatterns.push_back(R);
     PackCopyEnds.insert(End);
     if (After)
       PackCopyEnds.insert(After->T.getLocation());
@@ -3527,10 +3550,10 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
         Out.append(Left.begin(), Left.end());
         for (unsigned K = 0; K != InitSize; ++K) {
           Out.push_back(Op);
-          Copy(Pattern, K, Out);
+          Copy(Pattern, K, Out, T.getLocation());
           Out.push_back(Punct(tok::r_paren, T.getLocation()));
         }
-        Copied(Pattern, Op.T.getLocation(), nullptr);
+        Copied(Pattern, Op.T.getLocation(), nullptr, T.getLocation());
         I = End - 1;
         continue;
       }
@@ -3541,7 +3564,7 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
       // E0 op (E1 op (... op (EN-1 [op init]))).
       Out.resize(Start);
       for (unsigned K = 0; K != Size; ++K) {
-        Copy(Left, K, Out);
+        Copy(Left, K, Out, T.getLocation());
         if (K + 1 != Size || Binary) {
           Out.push_back(Op);
           Out.push_back(Punct(tok::l_paren, T.getLocation()));
@@ -3551,7 +3574,7 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
         Out.append(Init.begin(), Init.end());
       for (unsigned K = 0; K + 1 < Size + Binary; ++K)
         Out.push_back(Punct(tok::r_paren, T.getLocation()));
-      Copied(Left, Op.T.getLocation(), nullptr);
+      Copied(Left, Op.T.getLocation(), nullptr, T.getLocation());
       I = End - 1;
       continue;
     }
@@ -3569,11 +3592,11 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
       for (unsigned K = 0; K != Size; ++K) {
         if (K)
           Out.push_back(Op);
-        Copy(Pattern, K, Out);
+        Copy(Pattern, K, Out, T.getLocation());
         if (K)
           Out.push_back(Punct(tok::r_paren, T.getLocation()));
       }
-      Copied(Pattern, Op.T.getLocation(), nullptr);
+      Copied(Pattern, Op.T.getLocation(), nullptr, T.getLocation());
       I = End - 1;
       continue;
     }
@@ -3588,9 +3611,9 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
     for (unsigned K = 0; K != Size; ++K) {
       if (K)
         Out.push_back(Punct(tok::comma, T.getLocation()));
-      Copy(Pattern, K, Out);
+      Copy(Pattern, K, Out, T.getLocation());
     }
-    Copied(Pattern, T.getLocation(), Next);
+    Copied(Pattern, T.getLocation(), Next, T.getLocation());
     // No element: the comma before or after the expansion goes too.
     if (!Size) {
       if (!Out.empty() && Out.back().T.is(tok::comma))
@@ -3712,8 +3735,15 @@ void TokenInjectionParser::expandPacksOfStatement() {
   }
   for (const Token &T : Stmt)
     Packs->Expanded.insert(T.getLocation());
-  if (llvm::any_of(Stmt, [](const Token &T) { return T.is(tok::ellipsis); }))
+  if (llvm::any_of(Stmt, [](const Token &T) { return T.is(tok::ellipsis); })) {
+    SourceLocation Last = Stmt.back().getLocation();
     expandPackPatterns(Stmt, {}, /*Statement=*/true);
+    // The tokens read now, for the receiver of a macro call in them (the
+    // stream then goes on after the statement's last token).
+    logInjectedTokens(Stmt);
+    if (LogInjected)
+      InjectedLog.back().ReplacedEnd = Last;
+  }
   if (After)
     Stmt.push_back(*After);
   auto Buf = std::make_unique<Token[]>(Stmt.size());
