@@ -5,7 +5,7 @@
 // - the arithmetic types are the compiler's, whatever the library and the
 //   language mode say (__int128 outside GNU modes, _Float16, __bf16,
 //   __float128, _BitInt);
-// - an integer of 128 bits crosses whole;
+// - an integer crosses whole, of any width (_BitInt(256) near its limits);
 // - a floating value crosses in its own type: exactly, with its sign, its
 //   infinities, NaN and denormal values;
 // - as<T> takes any value T holds exactly, whatever type it was made from;
@@ -88,6 +88,8 @@ enum e128 : __int128 { big = (__int128)1 << 120 };
   unsigned __int128 u128;
   _BitInt(37) b37;
   unsigned _BitInt(100) b100;
+  _BitInt(256) b256;
+  unsigned _BitInt(300) b300;
   float f;
   double d;
   long double ld;
@@ -159,6 +161,9 @@ template <class T, class... Ts> consteval bool row(Ts... vs) {
 }
 
 template <class T> using L = std::numeric_limits<T>;
+using i256 = _BitInt(256);
+using u300 = unsigned _BitInt(300);
+constexpr i256 max256 = i256(~(unsigned _BitInt(256))0 >> 1);
 static_assert(row<bool>(false, true));
 static_assert(row<char>('a', -1, 127));
 static_assert(row<signed char>(-128, 127));
@@ -179,6 +184,10 @@ static_assert(row<__int128>(-((__int128)1 << 127), ((__int128)1 << 100) + 5, -1)
 static_assert(row<unsigned __int128>(~(unsigned __int128)0, (unsigned __int128)1 << 64));
 static_assert(row<_BitInt(37)>(-5, (1LL << 36) - 1, -(1LL << 36)));
 static_assert(row<unsigned _BitInt(100)>(~(unsigned _BitInt(100))0, 1));
+static_assert(row<i256>(max256, max256 - 1, -max256, -max256 - 1, i256(1) << 200,
+                        -(i256(1) << 130) + 1, 5, -5));
+static_assert(row<u300>(~u300(0), ~u300(0) - 7, u300(1) << 299, 1));
+static_assert(row<_BitInt(129)>(_BitInt(129)(1) << 128, ~(_BitInt(129)(1) << 128)));
 static_assert(row<float>(0.1f, -L<float>::denorm_min(), L<float>::max(), -0.0f,
                          L<float>::infinity(), L<float>::quiet_NaN()));
 static_assert(row<double>(0.1, L<double>::denorm_min(), -L<double>::max(), -0.0,
@@ -213,7 +222,8 @@ constexpr shapes::all one = {
     true, -1, -128, 255, L'x', u8'x', 0xffff, 0x10ffff, -32768, 65535,
     L<int>::min(), ~0u, L<long>::min(), ~0ul, L<long long>::min(), ~0ull,
     -((__int128)1 << 127), ~(unsigned __int128)0, -(1LL << 36),
-    ~(unsigned _BitInt(100))0, -L<float>::denorm_min(), 0.1,
+    ~(unsigned _BitInt(100))0, -max256 - 1, ~u300(0) - 7,
+    -L<float>::denorm_min(), 0.1,
     L<long double>::denorm_min(), (_Float16)-0x1p-24, (__bf16)0x1p127,
 #ifdef __SIZEOF_FLOAT128__
     (__float128)1 / 3,
@@ -248,6 +258,20 @@ static_assert(bad([] { return wire_data((__int128)1 << 100).as<long long>(); }))
 static_assert(bad([] { return wire_data(((__int128)1 << 100) + 1).as<double>(); }));
 static_assert(bad([] { return wire_data((unsigned __int128)1 << 127).as<__int128>(); }));
 static_assert(bad([] { return wire_data(-1).as<unsigned __int128>(); }));
+// Wider than 128 bits: a value of another type in a _BitInt, a power of two
+// in a floating type, nothing T does not hold.
+static_assert(wire_data(i256(1) << 200).as<double>() == 0x1p200);
+static_assert(wire_data(0x1p200).as<i256>() == i256(1) << 200);
+static_assert(wire_data(-(__int128)1 << 127).as<i256>() == -(i256(1) << 127));
+static_assert(wire_data(max256).as<u300>() == u300(max256));
+static_assert(wire_data(~u300(0) >> 45).as<unsigned _BitInt(255)>() ==
+              ~(unsigned _BitInt(255))0);
+static_assert(bad([] { return wire_data((i256(1) << 200) + 1).as<double>(); }));
+static_assert(bad([] { return wire_data(i256(1) << 200).as<unsigned __int128>(); }));
+static_assert(bad([] { return wire_data(max256).as<long long>(); }));
+static_assert(bad([] { return wire_data(-max256).as<u300>(); }));
+static_assert(bad([] { return wire_data(~u300(0)).as<i256>(); }));
+static_assert(bad([] { return wire_data(u300(max256) + 1).as<i256>(); }));
 static_assert(bad([] { return wire_data(0.1).as<_Float16>(); }));
 static_assert(bad([] { return wire_data(70000.0).as<_Float16>(); }));
 static_assert(bad([] { return wire_data((_BitInt(37))(1LL << 35)).as<_BitInt(36)>(); }));
