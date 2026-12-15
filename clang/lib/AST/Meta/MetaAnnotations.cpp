@@ -189,9 +189,12 @@ bool meta::gatherAnnotations(MetaContext &Ctx, ReflectionValue R,
   case ReflectionKind::BaseDescription:
   case ReflectionKind::Preprocessor:
   case ReflectionKind::Module:
+    break;
   case ReflectionKind::UsingDeclaration:
   case ReflectionKind::Macro:
-    break;
+    // Spec 5.4a (P3294 e09d95e): members of a namespace or class that are
+    // not annotatable; none (a walk over members_of needs no filter).
+    return true;
   }
   return failExpectedReflection(Ctx, AnnotatableEntity, R);
 }

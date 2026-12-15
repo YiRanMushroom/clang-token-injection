@@ -819,11 +819,21 @@ bool CXXRecordDecl::hasAnyDependentBases() const {
   // Token injection: a member consteval block of a template runs per
   // specialization and may add bases there (std::meta::add_base), so the
   // members of the template name their members as members of a dependent
-  // base (GCC: any_dependent_bases_p).
-  return getLangOpts().TokenInjection &&
-         llvm::any_of(decls(), [](const Decl *D) {
-           return isa<ConstevalBlockDecl>(D);
-         });
+  // base (GCC: any_dependent_bases_p). So may a member list kept as its
+  // tokens (spec 3a.2, -fexperimental-macro-support: it uses a block, a
+  // macro or a decorator), whose blocks are read for each specialization,
+  // also in the copy read for one (SemaTokenInjection::readClassMembersAt:
+  // described by a template whose pattern is another class).
+  if (!getLangOpts().TokenInjection)
+    return false;
+  if (hasAttr<TIKeptMembersAttr>())
+    return true;
+  if (const ClassTemplateDecl *CT = getDescribedClassTemplate();
+      CT && CT->getTemplatedDecl() != this)
+    return true;
+  return llvm::any_of(decls(), [](const Decl *D) {
+    return isa<ConstevalBlockDecl>(D);
+  });
 }
 
 bool CXXRecordDecl::isTriviallyCopyable() const {
