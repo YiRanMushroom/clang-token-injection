@@ -60,6 +60,22 @@ bool clang::checkMetaTypesCall(Sema &S, unsigned BuiltinID, CallExpr *TheCall,
 std::optional<bool> MetaSemaImpl::evaluateTypeTrait(TypeTrait Kind,
                                                     ArrayRef<QualType> Args,
                                                     SourceLocation Loc) {
+  // A dependent class of a template (its pattern, as the scope of template
+  // code, or a specialization of a class template) is a class, a union or an
+  // enumeration whatever its arguments.
+  if (Args.size() == 1 && Args[0]->isDependentType() &&
+      (Kind == UTT_IsClass || Kind == UTT_IsUnion || Kind == UTT_IsEnum)) {
+    const TagDecl *TD = Args[0]->getAsTagDecl();
+    if (const auto *TST = Args[0]->getAs<TemplateSpecializationType>();
+        !TD && TST)
+      if (const auto *CTD = dyn_cast_or_null<ClassTemplateDecl>(
+              TST->getTemplateName().getAsTemplateDecl()))
+        TD = CTD->getTemplatedDecl();
+    if (TD)
+      return Kind == UTT_IsEnum    ? isa<EnumDecl>(TD)
+             : Kind == UTT_IsUnion ? TD->isUnion()
+                                   : isa<RecordDecl>(TD) && !TD->isUnion();
+  }
   SmallVector<TypeSourceInfo *, 4> TInfos;
   for (QualType T : Args)
     TInfos.push_back(S.Context.getTrivialTypeSourceInfo(T, Loc));

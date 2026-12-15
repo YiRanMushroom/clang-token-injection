@@ -44,6 +44,12 @@ inline bool isJumpOperand(const Expr *E) {
   if (!SE || !SE->getType()->isVoidType() || SE->getSubStmt()->body_empty())
     return false;
   const Stmt *Last = SE->getSubStmt()->body_back();
+  // A branch ending with a block that ends with the jump.
+  while (const auto *C = dyn_cast<CompoundStmt>(Last)) {
+    if (C->body_empty())
+      return false;
+    Last = C->body_back();
+  }
   if (isa<ReturnStmt, BreakStmt, ContinueStmt>(Last))
     return true;
   if (const auto *LE = dyn_cast<Expr>(Last))
