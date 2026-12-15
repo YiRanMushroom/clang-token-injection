@@ -26,11 +26,14 @@ template <class T> struct Box {
   constexpr T get() const { return T(v) + count; }
   // Never called: its macro never runs.
   int never() { return fail!(); }
+  // Called: its macro runs when the member is instantiated.
+  constexpr int sized() const { return sizeof(typ!(T{})); }
 };
 static_assert(std::is_same_v<decltype(Box<int>::v), int>);
 static_assert(std::is_same_v<decltype(Box<long>::v), long long>);
 static_assert(Box<int>{1}.get() == 8);
 static_assert(Box<long>{2}.count == 7);
+static_assert(Box<int>{}.sized() == 4 && Box<long>{}.sized() == 8);
 
 // Members of the class read late see each other.
 template <class T> struct Pair {
