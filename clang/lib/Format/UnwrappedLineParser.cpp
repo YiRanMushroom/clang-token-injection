@@ -1614,7 +1614,9 @@ void UnwrappedLineParser::parseStructuralElement(
     return;
   case tok::kw_template:
     // gcpp: an expansion statement, template for (...), is a for loop; the
-    // line is a loop's for what starts it (TT_ExpansionStmtTemplate).
+    // line is a loop's for what starts it (TT_ExpansionStmtTemplate). When
+    // upstream clang-format parses expansion statements (C++26), its handling
+    // replaces this case and the l_paren one (review R24).
     if (!IsCpp || Tokens->peekNextToken()->isNot(tok::kw_for))
       break;
     FormatTok->setFinalizedType(TT_ExpansionStmtTemplate);
