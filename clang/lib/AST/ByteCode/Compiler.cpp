@@ -7725,8 +7725,8 @@ bool Compiler<Emitter>::visitCXXForRangeStmt(const CXXForRangeStmt *S) {
   LabelTy EndLabel = this->getLabel();
   LabelTy CondLabel = this->getLabel();
   LabelTy IncLabel = this->getLabel();
+  LabelTy BreakLabel = this->getLabel();
   LocalScope<Emitter> WholeLoopScope(this);
-  LoopScope<Emitter> LS(this, S, EndLabel, IncLabel);
 
   // Emit declarations needed in the loop.
   if (Init && !this->visitStmt(Init))
@@ -7739,6 +7739,10 @@ bool Compiler<Emitter>::visitCXXForRangeStmt(const CXXForRangeStmt *S) {
     return false;
 
   LocalScope<Emitter> CondScope(this);
+  // The loop variable is in CondScope, so a break or continue in the body
+  // leaves it to BreakLabel or IncLabel to destroy ([stmt.ranged]: it is
+  // destroyed at the end of each iteration, before ++__begin).
+  LoopScope<Emitter> LS(this, S, BreakLabel, IncLabel);
   // Now the condition as well as the loop variable assignment.
   this->fallthrough(CondLabel);
   this->emitLabel(CondLabel);
@@ -7751,21 +7755,21 @@ bool Compiler<Emitter>::visitCXXForRangeStmt(const CXXForRangeStmt *S) {
     return false;
 
   // Body.
-  {
-    if (!this->visitStmt(Body))
-      return false;
+  if (!this->visitStmt(Body))
+    return false;
 
-    this->fallthrough(IncLabel);
-    this->emitLabel(IncLabel);
-    if (!this->discard(Inc))
-      return false;
-  }
-
+  this->fallthrough(IncLabel);
+  this->emitLabel(IncLabel);
   if (!CondScope.destroyLocals())
+    return false;
+  if (!this->discard(Inc))
     return false;
   if (!this->jump(CondLabel, S))
     return false;
 
+  this->emitLabel(BreakLabel);
+  if (!CondScope.destroyLocals())
+    return false;
   this->fallthrough(EndLabel);
   this->emitLabel(EndLabel);
   return WholeLoopScope.destroyLocals();
