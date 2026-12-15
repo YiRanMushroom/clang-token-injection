@@ -91,3 +91,15 @@ consteval seq mq_impl(seq, seq) {
 consteval mq!(...) = mq_impl;
 constexpr int mq_use = mq!();                             // line 92
 static_assert(mtarget::from_macro == 92);
+
+// What an on_substitution hook inserts: where the specialization was first
+// formed (spec 0.3a, 12.3).
+consteval void sub_mk(info) {
+  queue_injection(^^::, ^^{
+    constexpr unsigned from_substitution = std::source_location::current().line();
+  });
+}
+consteval decorator_result sub_hook(info) { return on_substitution(^^sub_mk); }
+@sub_hook template <class T> struct SubBox { T v; };
+SubBox<int> sub_formed;                                   // line 104
+static_assert(from_substitution == 104);
