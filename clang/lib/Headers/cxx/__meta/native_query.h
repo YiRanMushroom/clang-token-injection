@@ -291,18 +291,21 @@ template <class _Dp = void> wire_data __arg(const ::std::string &__s) {
   return __arg(::std::string_view(__s));
 }
 template <class _Tp>
-  requires(is_integral_v<_Tp> && !is_same_v<_Tp, bool>) || is_enum_v<_Tp>
+  requires(__is_integral(_Tp) && !is_same_v<_Tp, bool>) || is_enum_v<_Tp>
 wire_data __arg(_Tp __v) {
   using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
   // A character piece of tokenize, id or str_lit: text, not a number.
-  if constexpr (is_same_v<_Tp, char>)
+  if constexpr (is_same_v<_Tp, char>) {
     return __arg(::std::string_view(&__v, 1));
-  else if constexpr (is_unsigned_v<_Tp>)
-    return wire_data::list({wire_data(::std::string_view("u")),
-                            wire_data(static_cast<unsigned long long>(__v))});
-  else
-    return wire_data::list({wire_data(::std::string_view("i")),
-                            wire_data(static_cast<long long>(__v))});
+  } else {
+    // At its own width: wire_data takes any integer of up to 128 bits.
+    using _Ip = typename ::std::conditional_t<
+        is_enum_v<_Tp>, ::std::underlying_type<_Tp>,
+        ::std::type_identity<_Tp>>::type;
+    return wire_data::list(
+        {wire_data(::std::string_view(__is_signed(_Ip) ? "i" : "u")),
+         wire_data(static_cast<_Ip>(__v))});
+  }
 }
 template <class _Rg>
   requires requires(const _Rg &__r) {

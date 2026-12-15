@@ -18,14 +18,13 @@
 //===----------------------------------------------------------------------===//
 
 module;
-#include <bit>
 #include <concepts>
 #include <cstdint>
-#include <limits>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <vector>
+#include <gtl/detail/arith>
 
 export module gtl.text;
 

@@ -369,6 +369,9 @@ struct QArg {
   std::string S;
   long long I = 0;
   unsigned long long U = 0;
+  /// 'i', 'u': the value at its width (up to 128 bits; I and U are its low
+  /// 64).
+  llvm::APSInt Int;
   std::vector<APValue> List;
 };
 
@@ -427,6 +430,17 @@ public:
   }
   meta::DirectArg info(const APValue &R) {
     return {placeholder(C.MetaInfoTy), R, nullptr};
+  }
+  /// An integer of 64 bits or less as long long or unsigned long long, a
+  /// wider one as __int128 or unsigned __int128.
+  meta::DirectArg integer(const llvm::APSInt &V) {
+    bool Wide = V.getSignificantBits() > 64 ||
+                (V.isUnsigned() && V.getActiveBits() > 64);
+    QualType T = V.isUnsigned()
+                     ? (Wide ? C.UnsignedInt128Ty : C.UnsignedLongLongTy)
+                     : (Wide ? C.Int128Ty : C.LongLongTy);
+    llvm::APSInt I = V.extOrTrunc(C.getIntWidth(T));
+    return {placeholder(T), APValue(I), nullptr};
   }
   meta::DirectArg integer(QualType T, uint64_t V) {
     T = T.isNull() ? C.LongLongTy : T;
@@ -1236,10 +1250,8 @@ const llvm::StringMap<Binding> &customBindings() {
               Args.push_back(Q.integer(C.getSizeType(), X.S.size()));
               break;
             case 'i':
-              Args.push_back(Q.integer(C.LongLongTy, X.U));
-              break;
             case 'u':
-              Args.push_back(Q.integer(C.UnsignedLongLongTy, X.U));
+              Args.push_back(Q.integer(X.Int));
               break;
             case 'q':
             case 'k':
@@ -2043,9 +2055,22 @@ int SemaNative::answerQuery(StringRef In, std::string &Out) {
     case 'i':
     case 'u':
       Ok = Ok && A.L.size() == 2;
+      Ok = Ok &&
+           (A.L[1].Kind == 'i' || A.L[1].Kind == 'u' || A.L[1].Kind == 'I');
       if (Ok) {
         X.I = A.L[1].asI();
         X.U = A.L[1].asU();
+        if (A.L[1].Kind == 'I') {
+          // wire.h: sign, then the magnitude's high and low 64 bits.
+          llvm::APInt M(129, {A.L[1].Lo, A.L[1].Hi});
+          if (A.L[1].FClass & 0x80)
+            M.negate();
+          X.Int = llvm::APSInt(M.trunc(128), X.K == 'u');
+          X.I = (long long)A.L[1].Lo;
+          X.U = A.L[1].Lo;
+        } else {
+          X.Int = llvm::APSInt(llvm::APInt(64, X.U, X.K == 'i'), X.K == 'u');
+        }
       }
       break;
     case 'l':

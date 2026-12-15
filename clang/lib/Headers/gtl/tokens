@@ -41,7 +41,7 @@
 #define GTL_TOKENS
 
 #include <meta>
-#include <limits>
+#include <gtl/detail/arith>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -441,45 +441,24 @@ public:
 /// fit _Tp, is an error (an exception; native::exception in native code).
 namespace __lit {
 
-/// Whether the integral value __v fits the integral type _Tp.
-template <class _Tp, class _Up> constexpr bool __fits_integral(_Up __v) {
-  if constexpr (std::is_same_v<_Tp, bool>) {
-    return __v == _Up(0) || __v == _Up(1);
-  } else if constexpr (std::is_same_v<_Up, bool> ||
-                       !std::numeric_limits<_Up>::is_signed) {
-    return static_cast<unsigned long long>(__v) <=
-           static_cast<unsigned long long>((std::numeric_limits<_Tp>::max)());
-  } else {
-    long long __s = __v;
-    if (__s < 0)
-      return std::numeric_limits<_Tp>::is_signed &&
-             __s >= static_cast<long long>((std::numeric_limits<_Tp>::min)());
-    return static_cast<unsigned long long>(__s) <=
-           static_cast<unsigned long long>((std::numeric_limits<_Tp>::max)());
-  }
-}
-
 /// The value __v (of the literal's type _Up) as a _Tp, if it fits.
 template <class _Tp, class _Up> consteval _Tp __as(std::meta::info __v) {
   _Up __u = std::meta::extract<_Up>(__v);
-  if constexpr (std::is_floating_point_v<_Tp>) {
-    if constexpr (std::is_floating_point_v<_Up>) {
+  if constexpr (__is_floating_point(_Tp)) {
+    if constexpr (__is_floating_point(_Up)) {
       // A value out of the range of _Tp does not fit; rounding does.
-      if (__u == __u && __u - __u == __u - __u) {
-        long double __l = __u;
-        if (__l > (std::numeric_limits<_Tp>::max)() ||
-            __l < -(std::numeric_limits<_Tp>::max)())
-          std::meta::library_error(
-              "literal_value: the value does not fit the type");
-      }
+      if (__u == __u && __u - __u == __u - __u &&
+          !__detail::__in_range<_Tp>(__u))
+        std::meta::library_error(
+            "literal_value: the value does not fit the type");
     }
     return static_cast<_Tp>(__u);
   } else {
-    if constexpr (std::is_floating_point_v<_Up>) {
+    if constexpr (__is_floating_point(_Up)) {
       std::meta::library_error(
           "literal_value: a floating value does not fit an integral type");
     } else {
-      if (!__fits_integral<_Tp>(__u))
+      if (!__detail::__fits<_Tp>(__u))
         std::meta::library_error(
             "literal_value: the value does not fit the type");
       return static_cast<_Tp>(__u);
@@ -511,31 +490,16 @@ template <class _Tp> consteval _Tp literal_value(std::meta::token __t) {
       __s += static_cast<char>(__p[__i]);
     return __s;
   } else {
-    static_assert(std::is_arithmetic_v<_Tp>,
+    static_assert(__is_arithmetic(_Tp),
                   "literal_value: the type is not integral, floating, "
                   "bool, a character type or std::string");
-    if (__ty == ^^bool) return __lit::__as<_Tp, bool>(__v);
-    if (__ty == ^^char) return __lit::__as<_Tp, char>(__v);
-    if (__ty == ^^signed char) return __lit::__as<_Tp, signed char>(__v);
-    if (__ty == ^^unsigned char) return __lit::__as<_Tp, unsigned char>(__v);
-    if (__ty == ^^wchar_t) return __lit::__as<_Tp, wchar_t>(__v);
-    if (__ty == ^^char8_t) return __lit::__as<_Tp, char8_t>(__v);
-    if (__ty == ^^char16_t) return __lit::__as<_Tp, char16_t>(__v);
-    if (__ty == ^^char32_t) return __lit::__as<_Tp, char32_t>(__v);
-    if (__ty == ^^short) return __lit::__as<_Tp, short>(__v);
-    if (__ty == ^^unsigned short) return __lit::__as<_Tp, unsigned short>(__v);
-    if (__ty == ^^int) return __lit::__as<_Tp, int>(__v);
-    if (__ty == ^^unsigned) return __lit::__as<_Tp, unsigned>(__v);
-    if (__ty == ^^long) return __lit::__as<_Tp, long>(__v);
-    if (__ty == ^^unsigned long) return __lit::__as<_Tp, unsigned long>(__v);
-    if (__ty == ^^long long) return __lit::__as<_Tp, long long>(__v);
-    if (__ty == ^^unsigned long long)
-      return __lit::__as<_Tp, unsigned long long>(__v);
-    if (__ty == ^^float) return __lit::__as<_Tp, float>(__v);
-    if (__ty == ^^double) return __lit::__as<_Tp, double>(__v);
-    if (__ty == ^^long double) return __lit::__as<_Tp, long double>(__v);
-    std::meta::library_error(
-        "literal_value: the literal's type is not an arithmetic type");
+    // The conversion from the literal's own type, whatever it is (also
+    // f16 and q literals).
+    if (!std::meta::is_arithmetic_type(__ty))
+      std::meta::library_error(
+          "literal_value: the literal's type is not an arithmetic type");
+    return std::meta::extract<_Tp (*)(std::meta::info)>(
+        std::meta::substitute(^^__lit::__as, {^^_Tp, __ty}))(__v);
   }
 }
 namespace __lit {
@@ -659,22 +623,11 @@ inline std::string __string(std::string_view __s) {
   return __dest;
 }
 
-/// Whether the integer __v (of a literal, not negative) fits _Tp.
-template <class _Tp> bool __fits(unsigned long long __v) {
-  if constexpr (std::is_same_v<_Tp, bool>)
-    return __v <= 1;
-  else
-    return __v <= static_cast<unsigned long long>(
-                      (std::numeric_limits<_Tp>::max)());
-}
-
 /// The value of the literal __s as a _Tp (arithmetic).
 template <class _Tp>
 _Tp __value(std::string_view __s, const std::meta::native::token &__t) {
   if (__s == "true" || __s == "false")
-    return __fits<_Tp>(__s == "true") || !std::is_integral_v<_Tp>
-               ? static_cast<_Tp>(__s == "true")
-               : _Tp();
+    return static_cast<_Tp>(__s == "true");
   if (__s.empty())
     __fail("the token is not a literal");
   // A character literal: its value (an ordinary one as a char).
@@ -690,14 +643,9 @@ _Tp __value(std::string_view __s, const std::meta::native::token &__t) {
     }
     if (__p.empty() && __n == 1)
       __v = static_cast<char>(__v);
-    if constexpr (std::is_integral_v<_Tp>) {
-      if (__v < 0 && !(std::is_signed_v<_Tp> &&
-                       __v >= static_cast<long long>(
-                                  (std::numeric_limits<_Tp>::min)())))
+    if constexpr (__is_integral(_Tp))
+      if (!__detail::__fits<_Tp>(__v))
         __fail("the value does not fit the type");
-      if (__v >= 0 && !__fits<_Tp>(static_cast<unsigned long long>(__v)))
-        __fail("the value does not fit the type");
-    }
     return static_cast<_Tp>(__v);
   }
   if (!(__s[0] >= '0' && __s[0] <= '9') && __s[0] != '.')
@@ -712,7 +660,7 @@ _Tp __value(std::string_view __s, const std::meta::native::token &__t) {
       (__hex ? __d.find_first_of("pP") != std::string::npos
              : __d.find_first_of("eE") != std::string::npos);
   if (__floating) {
-    if constexpr (std::is_integral_v<_Tp>) {
+    if constexpr (__is_integral(_Tp)) {
       __fail("a floating value does not fit an integral type");
     } else {
       // The value as the compiler reads the literal (literal_of): correctly
@@ -733,19 +681,26 @@ _Tp __value(std::string_view __s, const std::meta::native::token &__t) {
         __k = __d.size();
       std::string_view __suffix = std::string_view(__d).substr(__k);
       std::meta::native::info __r = std::meta::native::literal_of(__t);
-      long double __v;
+      // The value in the literal's type, then in _Tp if it is in range.
+      auto __from = [&]<class _Lp>() -> _Tp {
+        _Lp __v = std::meta::native::extract<_Lp>(__r);
+        if (!__detail::__in_range<_Tp>(__v))
+          __fail("the value does not fit the type");
+        return static_cast<_Tp>(__v);
+      };
       if (__suffix == "f" || __suffix == "F")
-        __v = std::meta::native::extract<float>(__r);
-      else if (__suffix == "l" || __suffix == "L")
-        __v = std::meta::native::extract<long double>(__r);
-      else if (__suffix.empty())
-        __v = std::meta::native::extract<double>(__r);
-      else
-        __fail("the literal's type is not an arithmetic type");
-      if (__v > (std::numeric_limits<_Tp>::max)() ||
-          __v < -(std::numeric_limits<_Tp>::max)())
-        __fail("the value does not fit the type");
-      return static_cast<_Tp>(__v);
+        return __from.template operator()<float>();
+      if (__suffix == "l" || __suffix == "L")
+        return __from.template operator()<long double>();
+      if (__suffix.empty())
+        return __from.template operator()<double>();
+      if (__suffix == "f16" || __suffix == "F16")
+        return __from.template operator()<_Float16>();
+#ifdef __SIZEOF_FLOAT128__
+      if (__suffix == "q" || __suffix == "Q")
+        return __from.template operator()<__float128>();
+#endif
+      __fail("the literal's type is not an arithmetic type");
     }
   }
   int __base = 10;
@@ -756,6 +711,7 @@ _Tp __value(std::string_view __s, const std::meta::native::token &__t) {
     __base = 2, __i = 2;
   else if (__d.size() > 1 && __d[0] == '0')
     __base = 8, __i = 1;
+  // The suffix (u, l, ...) ends the digits.
   unsigned long long __v = 0;
   for (; __i < __d.size() && __digit(__d[__i]) < __base; ++__i) {
     unsigned long long __n = __v * __base + __digit(__d[__i]);
@@ -763,8 +719,8 @@ _Tp __value(std::string_view __s, const std::meta::native::token &__t) {
       __fail("the value does not fit the type");
     __v = __n;
   }
-  if constexpr (std::is_integral_v<_Tp>)
-    if (!__fits<_Tp>(__v))
+  if constexpr (__is_integral(_Tp))
+    if (!__detail::__fits<_Tp>(__v))
       __fail("the value does not fit the type");
   return static_cast<_Tp>(__v);
 }
@@ -775,7 +731,7 @@ template <class _Tp> _Tp literal_value(std::meta::native::token __t) {
   if constexpr (std::is_same_v<_Tp, std::string>) {
     return __lit::__string(std::meta::native::spelling_of(__t));
   } else {
-    static_assert(std::is_arithmetic_v<_Tp>,
+    static_assert(__is_arithmetic(_Tp),
                   "literal_value: the type is not integral, floating, "
                   "bool, a character type or std::string");
     return __lit::__value<_Tp>(std::meta::native::spelling_of(__t), __t);

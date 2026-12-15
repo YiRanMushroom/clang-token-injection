@@ -564,7 +564,9 @@ static NumericLiteral analyzeNumericLiteral(const ASTContext &C,
                  : S == "l"    ? C.LongDoubleTy
                  : S == "f16"  ? C.Float16Ty
                  : S == "bf16" ? C.BFloat16Ty
-                               : QualType();
+                 : S == "q" && C.getTargetInfo().hasFloat128Type()
+                     ? C.Float128Ty
+                     : QualType();
     if (T.isNull())
       return L;
     llvm::APFloat F(C.getFloatTypeSemantics(T));
@@ -633,6 +635,8 @@ static StringRef literalSuffix(const ASTContext &C, QualType T) {
       return "f16";
     case BuiltinType::BFloat16:
       return "bf16";
+    case BuiltinType::Float128:
+      return "q";
     default:
       break;
     }
