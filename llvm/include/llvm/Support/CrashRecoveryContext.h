@@ -72,6 +72,23 @@ public:
   /// Return true if the current thread is recovering from a crash.
   LLVM_ABI static bool isRecoveringFromCrash();
 
+  /// While an object of this class lives on a thread, code runs there that
+  /// handles its own exceptions: a library loaded and called by the program,
+  /// which may raise and handle access violations on purpose (a Java virtual
+  /// machine). On Windows the vectored handler of crash recovery, which sees
+  /// an exception before any frame does, then leaves it to the frames of
+  /// that code; the caller handles what they leave (a __try/__except around
+  /// the call). Signals on POSIX already go to the handler installed last.
+  class ForeignCodeScope {
+    bool Prev;
+
+  public:
+    LLVM_ABI ForeignCodeScope();
+    LLVM_ABI ~ForeignCodeScope();
+    ForeignCodeScope(const ForeignCodeScope &) = delete;
+    ForeignCodeScope &operator=(const ForeignCodeScope &) = delete;
+  };
+
   /// Execute the provided callback function (with the given arguments) in
   /// a protected context.
   ///

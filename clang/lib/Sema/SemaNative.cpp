@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/SemaNative.h"
+#include "NativeCallGuard.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/ConstevalProfiler.h"
@@ -43,6 +44,7 @@
 #include "llvm/Support/ConvertUTF.h"
 #include "llvm/Support/DynamicLibrary.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/Format.h"
 #include "llvm/Support/IOSandbox.h"
 #include "llvm/Support/MD5.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -1580,8 +1582,16 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
     unsigned long long N = 0;
     installInProcessHost();
     SemaNative *Prev = exchangeActive(this);
-    Status = E.Call(I.data(), I.size(), &Buf, &N);
+    unsigned long Exception = 0;
+    Status = native::callGuarded(E.Call, I.data(), I.size(), &Buf, &N,
+                                 Exception);
     exchangeActive(Prev);
+    if (Exception) {
+      std::string Code;
+      llvm::raw_string_ostream(Code) << llvm::format_hex(Exception, 10);
+      S.Diag(Loc, diag::err_native_crashed) << Name << Code;
+      return false;
+    }
     if (Buf) {
       Out.assign(Buf, N);
       E.Free(Buf);
