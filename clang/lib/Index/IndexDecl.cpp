@@ -12,6 +12,7 @@
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/DeclVisitor.h"
+#include "clang/AST/TokenInjectionStandIn.h"
 #include "clang/Index/IndexDataConsumer.h"
 #include "clang/Index/IndexSymbol.h"
 
@@ -795,6 +796,13 @@ public:
 } // anonymous namespace
 
 bool IndexingContext::indexDecl(const Decl *D) {
+  // gcpp spec 16d: a `static { }` block is an implicit declaration around the
+  // code written in it.
+  if (const Stmt *Block = getStaticBlockCode(D)) {
+    indexBody(Block, dyn_cast<NamedDecl>(D->getDeclContext()),
+              D->getDeclContext());
+    return true;
+  }
   if (D->isImplicit() && shouldIgnoreIfImplicit(D))
     return true;
 
