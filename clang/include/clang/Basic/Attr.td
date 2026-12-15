@@ -1046,6 +1046,17 @@ def TIKeptMembers : Attr {
 // Spec 3a.2 (CTAD): a constructor of a kept member list, read at the
 // definition, that gave a deduction guide; each read of the list must read
 // it as found. Shown: its declarator as written.
+// Spec 3a.2: an out-of-class definition of a member of a class template
+// whose member list is kept, from its 'template' to the end of its body
+// (an InjectedTokensExpr): read with each read of the member list.
+def TIKeptOutOfClass : Attr {
+  let Spellings = [];
+  let Args = [ExprArgument<"Kept">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
 def TIGuideConstructor : Attr {
   let Spellings = [];
   let Args = [StringArgument<"Shown">];

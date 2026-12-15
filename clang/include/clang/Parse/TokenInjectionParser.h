@@ -60,6 +60,8 @@ public:
   ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
                                              SourceRange Site,
                                              const InjectionSite &At) override;
+  void ReadOutOfClassDefinition(ArrayRef<Token> Toks,
+                                const InjectionSite &At) override;
   void ReadClassMembersAtInstantiation(CXXRecordDecl *Copy,
                                        ArrayRef<Token> Bases,
                                        ArrayRef<Token> Toks,
@@ -134,6 +136,12 @@ public:
   /// template that uses macros is kept, up to the '{' (true); the member list
   /// is then kept too.
   bool keepClassBases(Decl *TagDecl);
+  /// Before the body of the function definition \p D: an out-of-class
+  /// definition of a member of a class template whose member list is kept
+  /// is kept, from its 'template' to the end of its body (true), and read
+  /// into each copy (SemaTokenInjection::readOutOfClassDefinitions).
+  bool keepOutOfClassDefinition(Declarator &D,
+                                const Parser::ParsedTemplateInfo &TemplateInfo);
   /// The class whose base clause was kept, and its tokens.
   const CXXRecordDecl *KeptBasesOf = nullptr;
   CachedTokens KeptBases;

@@ -756,6 +756,46 @@ bool TokenInjectionParser::keepClassBases(Decl *TagDecl) {
   return false;
 }
 
+bool TokenInjectionParser::keepOutOfClassDefinition(
+    Declarator &D, const Parser::ParsedTemplateInfo &TemplateInfo) {
+  Sema &S = P.Actions;
+  SemaTokenInjection &TI = S.TokenInjection();
+  auto *RD = dyn_cast_or_null<CXXRecordDecl>(
+      S.computeDeclContext(D.getCXXScopeSpec(), /*EnteringContext=*/true));
+  if (!RD || !RD->hasAttr<TIKeptMembersAttr>() || TI.isParsingTemplateCode() ||
+      TI.classMembersReadPattern(RD) || !TemplateInfo.TemplateParams ||
+      TemplateInfo.TemplateParams->empty())
+    return false;
+  // The head and the declarator as the parser received them, then the body.
+  const TokenRecorder *Rec = TI.getTokenRecorder();
+  SourceLocation Begin = TemplateInfo.TemplateParams->front()->getTemplateLoc();
+  std::optional<unsigned> First = Rec->find(Begin);
+  std::optional<unsigned> Last = Rec->find(P.PrevTokLocation);
+  if (!First || !Last || *Last < *First)
+    return false;
+  CachedTokens Toks(Rec->tokens().begin() + *First,
+                    Rec->tokens().begin() + *Last + 1);
+  CachedTokens Body;
+  bool Suspended = P.PP.suspendTIPlainMacros(true);
+  P.LexTemplateFunctionForLateParsing(Body);
+  P.PP.suspendTIPlainMacros(Suspended);
+  Toks.append(Body.begin(), Body.end());
+  // The site: the namespace, outside the template head the tokens hold.
+  Scope *Sc = P.getCurScope();
+  while (Sc && (Sc->isTemplateParamScope() || !Sc->getEntity() ||
+                !Sc->getEntity()->isFileContext()))
+    Sc = Sc->getParent();
+  DeclContext *NS = S.CurContext;
+  while (!NS->isFileContext())
+    NS = NS->getParent();
+  ExprResult Kept = TI.BuildKeptTemplateExpression(
+      TI.captureWaitingSite(Sc, NS, /*TemplateDepth=*/0, Begin), Toks);
+  RD->addAttr(TIKeptOutOfClassAttr::CreateImplicit(S.Context, Kept.get(),
+                                                   Begin));
+  TI.readOutOfClassDefinitionForExisting(RD, Kept.get());
+  return true;
+}
+
 bool TokenInjectionParser::keepClassMembers(Decl *TagDecl) {
   // The class of a class template is given as the template.
   auto *RD = dyn_cast<CXXRecordDecl>(TagDecl);
@@ -2628,6 +2668,27 @@ void TokenInjectionParser::ReadClassMembersAtInstantiation(
   ParsedAttributes Attrs(P.AttrFactory);
   P.ParseCXXMemberSpecification(Copy->getLocation(), SourceLocation(), Attrs,
                                 TagType, Copy);
+  IPS.finishUnit(diag::err_ti_unexpected_injected_token);
+}
+
+void TokenInjectionParser::ReadOutOfClassDefinition(ArrayRef<Token> Toks,
+                                                    const InjectionSite &At) {
+  // As parseDeclarationSeq parses declarations injected into a namespace.
+  InjectedParseScope IPS(*this, At.TemplateDepth, At.Loc);
+  DeclContext *NS = At.Context;
+  Sema::ContextRAII SavedContext(P.Actions, NS);
+  EnterExpressionEvaluationContext EvalContext(
+      P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
+  IPS.enterSite(NS, At, /*LocalFrames=*/false);
+  IPS.enterTokens(Toks);
+  if (LogInjected)
+    InjectedLog.back().Written = true;
+  ParsedAttributes DeclAttrs(P.AttrFactory);
+  ParsedAttributes DeclSpecAttrs(P.AttrFactory);
+  Parser::DeclGroupPtrTy G =
+      P.ParseExternalDeclaration(DeclAttrs, DeclSpecAttrs);
+  if (G && !CheckingWellFormed)
+    P.Actions.getASTConsumer().HandleTopLevelDecl(G.get());
   IPS.finishUnit(diag::err_ti_unexpected_injected_token);
 }
 

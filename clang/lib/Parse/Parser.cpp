@@ -1348,6 +1348,13 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
   // parameter run then, once per specialization); it is kept as tokens.
   // The body is stored (macros declared without '!' not expanded) and
   // looked at; one that is not kept is put back and parsed now.
+  // An out-of-class definition of a member of a class template whose member
+  // list is kept: kept too, and read with each read of the member list.
+  if (getLangOpts().ExperimentalMacroSupport &&
+      TemplateInfo.Kind == ParsedTemplateKind::Template &&
+      D.getCXXScopeSpec().isNotEmpty() &&
+      TokenInjection->keepOutOfClassDefinition(D, TemplateInfo))
+    return nullptr;
   CachedTokens KeptBody;
   TokenInjectionParser::StoredBody Stored =
       TokenInjectionParser::StoredBody::Parsed;

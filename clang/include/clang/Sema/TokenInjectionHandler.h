@@ -307,6 +307,10 @@ public:
   /// Spec 3a.2: parses the kept member list \p Toks of a class template
   /// into \p Copy, a dependent copy of the pattern, as the member
   /// specification between \p Braces, at \p At.
+  /// Spec 3a.2: parses the kept out-of-class member definition \p Toks (from
+  /// its 'template') at \p At, a namespace.
+  virtual void ReadOutOfClassDefinition(ArrayRef<Token> Toks,
+                                        const InjectionSite &At) = 0;
   /// \p Bases: the kept base clause from its ':', if any.
   virtual void ReadClassMembersAtInstantiation(CXXRecordDecl *Copy,
                                                ArrayRef<Token> Bases,
