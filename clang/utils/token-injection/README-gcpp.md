@@ -55,8 +55,17 @@ For the Microsoft ABI:
 
 ## CMake: the gcpp package
 
-`find_package(gcpp REQUIRED)` finds `<package>/lib/cmake/gcpp` when the package's `bin`
-directory is on the PATH, or with `-DCMAKE_PREFIX_PATH=<package>` (or
+The whole setup of a project is the package's toolchain file:
+
+    cmake -G Ninja -S <src> -B <build> -DCMAKE_TOOLCHAIN_FILE=<package>/lib/cmake/gcpp/gcpp-toolchain.cmake
+
+It makes the package's `clang`, `clang++` and `clang-scan-deps` the project's compilers (found from the
+file's own location) and puts the package on `CMAKE_PREFIX_PATH`. It chooses no target: add
+`-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc` for the Microsoft ABI, or a target and sysroot for a
+cross build, as usual. Without it, set `CMAKE_CXX_COMPILER` to the package's `clang++` yourself.
+
+`find_package(gcpp REQUIRED)` finds `<package>/lib/cmake/gcpp` with the toolchain file, when the package's
+`bin` directory is on the PATH, or with `-DCMAKE_PREFIX_PATH=<package>` (or
 `-Dgcpp_DIR=<package>/lib/cmake/gcpp`). It provides:
 
 - `gcpp::gcpp`, an interface target with `-std=c++26 -freflection -ftoken-injection
