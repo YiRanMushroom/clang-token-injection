@@ -439,6 +439,18 @@ static Expr *receiverArgument(const SemaTokenInjection::MacroReceiver &R) {
   return R.Object;
 }
 
+/// As for a function ([basic.lookup.argdep]/3, spec 3.5): a class member or
+/// a block-scope declaration found by ordinary lookup turns off
+/// argument-dependent lookup.
+static bool turnsOffADL(const LookupResult &R) {
+  return llvm::any_of(R, [](const NamedDecl *D) {
+    const DeclContext *DC =
+        D->getUnderlyingDecl()->getDeclContext()->getRedeclContext();
+    return isa<UsingShadowDecl>(D) ? false
+                                   : DC->isRecord() || DC->isFunctionOrMethod();
+  });
+}
+
 /// Selects the macro declaration \p Name ("name!") called with \p Args
 /// (after the object of \p Recv) among the declarations \p R found and, if
 /// \p ADL, those argument-dependent lookup finds, with the explicit template
@@ -480,24 +492,18 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
   };
   for (NamedDecl *D : R)
     Consider(D);
-  // As for a function ([basic.lookup.argdep]/3, spec 3.5): a class member
-  // or a block-scope declaration found by ordinary lookup turns off
-  // argument-dependent lookup.
-  if (llvm::any_of(R, [](const NamedDecl *D) {
-        const DeclContext *DC =
-            D->getUnderlyingDecl()->getDeclContext()->getRedeclContext();
-        return isa<UsingShadowDecl>(D) ? false
-                                       : DC->isRecord() || DC->isFunctionOrMethod();
-      }))
+  if (turnsOffADL(R))
     ADL = false;
   if (ADL) {
-    // As for a function call: at the definition, what depends on a template
-    // parameter brings no namespaces (\p ADLArgs leaves it out); in template
-    // code read at an instantiation, the actual types bring theirs, friends
-    // included (spec 3.7).
+    // Spec 3.5: through the receiver alone (the namespaces of its type, the
+    // friends of its class). At the definition, a receiver that depends on a
+    // template parameter brings none (\p ADLArgs leaves it out); in template
+    // code read at an instantiation, the actual type brings its own (3.7).
     ADLResult Found;
     S.ArgumentDependentLookup(
-        Name, Loc, ADLArgs ? ArrayRef<Expr *>(*ADLArgs) : ArrayRef<Expr *>(CallArgs),
+        Name, Loc,
+        ADLArgs ? ArrayRef<Expr *>(*ADLArgs)
+                : ArrayRef<Expr *>(CallArgs).take_front(Recv ? 1 : 0),
         Found);
     for (NamedDecl *D : Found)
       Consider(D);
@@ -850,7 +856,26 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   }
   // Spec 3.5 (P3294 89891be): argument-dependent lookup only for the
   // receiver form (and operators); name!(...) uses ordinary lookup alone.
+  // The receiver is read before the call (review [3.3]): the candidates
+  // found through it are known now, and their typed positions are analyzed
+  // as those of the others.
   bool UseADL = SS.isEmpty() && Receiver;
+  if (UseADL && !UnknownReceiver && !turnsOffADL(R)) {
+    ADLResult Through;
+    S.ArgumentDependentLookup(R.getLookupName(), NameLoc, Receiver->Object,
+                              Through);
+    size_t Ordinary = Found.size();
+    for (NamedDecl *D : Through)
+      if (const TIMacroAttr *A = macroAttr(D);
+          (!A || A->getForm() == Want) &&
+          !llvm::is_contained(ArrayRef(Found).take_front(Ordinary), D))
+        Found.push_back(D);
+    if (Found.size() != Ordinary) {
+      std::tie(Limit, Mixed) = typedPositions(Found);
+      if (Mixed)
+        Limit = std::min(Limit, *Mixed);
+    }
+  }
   SmallVector<Expr *, 4> ArgExprs;
   SmallVector<Token, 16> ImplArgs;
   bool More = false;
@@ -887,9 +912,6 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     return E->isTypeDependent() || E->isValueDependent() ||
            E->isInstantiationDependent();
   };
-  for (Expr *E : ArgExprs)
-    if (!Depends(E))
-      ADLArgs.push_back(E);
   if (UnknownReceiver || llvm::any_of(ArgExprs, Depends)) {
     SmallVector<Expr *, 4> Known;
     if (!UnknownReceiver &&
