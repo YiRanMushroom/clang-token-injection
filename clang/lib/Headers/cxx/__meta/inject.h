@@ -72,6 +72,14 @@ consteval info skip_group(info __p) { return __builtin_ti_token_seq(18, __p); }
 consteval token_sequence tokens_between(info __from, info __to) {
   return token_sequence(__token_tag(), __builtin_ti_token_seq(19, __from, __to));
 }
+/// The tokens that begin a declaration of the kind of __r, up to and
+/// including its name (recon/spec/behavior.md 12.2): a class's class-key, an
+/// alias's 'using', a variable's specifiers and type, a function's
+/// specifiers, return type, parameters, qualifiers and noexcept. A
+/// specialization's name is an entity token for it.
+consteval token_sequence decl_of(info __r) {
+  return token_sequence(__token_tag(), __builtin_ti_token_seq(20, __r));
+}
 /// Queued like queue_injection: when the queued tokens are put in, the
 /// tokens from current_input() up to __p are removed (they must have paired
 /// brackets). The last call counts.
