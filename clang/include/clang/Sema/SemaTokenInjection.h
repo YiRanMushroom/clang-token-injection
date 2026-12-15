@@ -658,12 +658,17 @@ public:
   void noteSkippedBaseMember(NamedDecl *D) { SkippedBaseMember = D; }
   /// The member noteSkippedBaseMember() recorded if it is named \p Name.
   NamedDecl *takeSkippedBaseMember(DeclarationName Name);
-  /// Whether the base that add_base, called at \p Call, adds to \p RD
-  /// depends on a template parameter: \p RD is being instantiated, the call
-  /// is evaluated for a consteval block of the template, and the argument
-  /// that gives the base depends on a template parameter there (a call
-  /// outside the block: the block depends on one).
-  bool addedBaseIsDependent(const CXXRecordDecl *RD, SourceRange Call) const;
+  /// Whether the base that add_base adds to \p RD depends on a template
+  /// parameter: \p RD is being instantiated, the call is evaluated for a
+  /// consteval block of the template, and the argument that gives the base
+  /// depends on a template parameter there. \p Calls are the calls the
+  /// evaluation is in, the add_base call first: an argument in a function
+  /// the block calls is followed through the parameters it reads to the
+  /// arguments of the call, up to the block (where it cannot be followed:
+  /// whether the block depends on one).
+  bool addedBaseIsDependent(
+      const CXXRecordDecl *RD,
+      ArrayRef<TokenInjectionSema::EvaluationCall> Calls) const;
   ///@}
 
   /// The consteval block \p D has been created and is about to be evaluated

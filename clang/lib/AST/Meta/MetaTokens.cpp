@@ -1882,8 +1882,10 @@ static bool evaluateAddBase(MetaContext &Ctx, TokenInjectionSema &TIS,
     return false;
   }
   unsigned Index;
-  switch (TIS.addBase(const_cast<CXXRecordDecl *>(Class), Base, Access,
-                      Virtual, Init, Ctx.getMetafunctionCallRange(), Index)) {
+  SmallVector<TokenInjectionSema::EvaluationCall, 8> Calls;
+  Ctx.getEvaluationCalls(Calls);
+  switch (TIS.addBase(const_cast<CXXRecordDecl *>(Class), Base, Access, Virtual,
+                      Init, Ctx.getMetafunctionCallRange(), Calls, Index)) {
   case TokenInjectionSema::AddBaseResult::Added:
     break;
   case TokenInjectionSema::AddBaseResult::NotOpen:

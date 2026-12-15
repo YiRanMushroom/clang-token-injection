@@ -706,7 +706,8 @@ private:
 TokenInjectionSema::AddBaseResult
 EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
                        bool Virtual, const TokenSequence *Init,
-                       SourceRange Site, unsigned &Index) {
+                       SourceRange Site, ArrayRef<EvaluationCall> Calls,
+                       unsigned &Index) {
   sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);
   if (!OC)
     return AddBaseResult::NotOpen;
@@ -729,7 +730,7 @@ EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
   if (!OK)
     return AddBaseResult::Failed;
   // Spec 3a.1: as a written base that depends on a template parameter.
-  if (S.TokenInjection().addedBaseIsDependent(RD, Site)) {
+  if (S.TokenInjection().addedBaseIsDependent(RD, Calls)) {
     auto &Added = const_cast<CXXBaseSpecifier &>(RD->bases_begin()[Before]);
     SmallVector<const Attr *, 2> Attrs(Added.attrs());
     Attrs.push_back(TIDependentBaseAttr::CreateImplicit(S.Context));

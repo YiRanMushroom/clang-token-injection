@@ -433,14 +433,109 @@ static const CallExpr *findCall(const Stmt *S, SourceRange Range) {
   return nullptr;
 }
 
-bool SemaTokenInjection::addedBaseIsDependent(const CXXRecordDecl *RD,
-                                              SourceRange Call) const {
+/// Whether \p E, in the pattern of a consteval block, depends on a template
+/// parameter, also through the initializers of the local variables it reads
+/// (`info b = ^^T; add_base(c, b);`).
+static bool dependsInPattern(const Stmt *E,
+                             llvm::SmallPtrSetImpl<const VarDecl *> &Seen) {
+  if (!E)
+    return false;
+  if (const auto *X = dyn_cast<Expr>(E); X && X->isInstantiationDependent())
+    return true;
+  if (const auto *DRE = dyn_cast<DeclRefExpr>(E))
+    if (const auto *V = dyn_cast<VarDecl>(DRE->getDecl());
+        V && V->isLocalVarDecl() && Seen.insert(V).second)
+      return dependsInPattern(V->getInit(), Seen);
+  for (const Stmt *Child : E->children())
+    if (dependsInPattern(Child, Seen))
+      return true;
+  return false;
+}
+
+namespace {
+/// What an expression in a function the block calls reads of that function:
+/// the indices of its parameters, also through the initializers of its local
+/// variables; Unknown when it reads a variable of another function (a
+/// capture), which cannot be followed.
+struct ParamReads {
+  const FunctionDecl *F;
+  llvm::SmallPtrSet<const VarDecl *, 8> Seen;
+  SmallVector<unsigned, 4> Params;
+  bool Unknown = false;
+
+  void visit(const Stmt *E) {
+    if (!E)
+      return;
+    if (const auto *DRE = dyn_cast<DeclRefExpr>(E))
+      if (const auto *V = dyn_cast<VarDecl>(DRE->getDecl());
+          V && V->isLocalVarDeclOrParm() && Seen.insert(V).second) {
+        if (V->getParentFunctionOrMethod() != F)
+          Unknown = true;
+        else if (const auto *P = dyn_cast<ParmVarDecl>(V))
+          Params.push_back(P->getFunctionScopeIndex());
+        else
+          visit(V->getInit());
+      }
+    for (const Stmt *Child : E->children())
+      visit(Child);
+  }
+};
+} // namespace
+
+bool SemaTokenInjection::addedBaseIsDependent(
+    const CXXRecordDecl *RD,
+    ArrayRef<TokenInjectionSema::EvaluationCall> Calls) const {
   if (PatternBlocks.empty() || !RD->getTemplateInstantiationPattern())
     return false;
   const Expr *Block = PatternBlocks.back()->getCallExpr();
-  // add_base(class, base, ...): the base is the second argument.
-  if (const CallExpr *CE = findCall(Block, Call); CE && CE->getNumArgs() >= 2)
-    return CE->getArg(1)->isInstantiationDependent();
+  // The arguments of the call at each level that matter, or the whole call:
+  // first the base, the second argument of add_base(class, base, ...); then
+  // the arguments the parameters the callee read are.
+  SmallVector<unsigned, 4> Args = {1};
+  bool Whole = false;
+  const FunctionDecl *Callee = nullptr;
+  for (const TokenInjectionSema::EvaluationCall &Call : Calls) {
+    auto ArgsOf = [&](const CallExpr *CE) {
+      SmallVector<const Expr *, 4> Es;
+      if (Whole) {
+        Es.push_back(CE);
+        return Es;
+      }
+      // An operator call of a member function has the object first.
+      unsigned Shift = isa<CXXOperatorCallExpr>(CE) && Callee &&
+                               isa<CXXMethodDecl>(Callee) &&
+                               cast<CXXMethodDecl>(Callee)->isInstance()
+                           ? 1
+                           : 0;
+      for (unsigned I : Args)
+        if (I + Shift < CE->getNumArgs())
+          Es.push_back(CE->getArg(I + Shift));
+      return Es;
+    };
+    // In the block: its pattern says.
+    if (const CallExpr *CE = findCall(Block, Call.Range)) {
+      llvm::SmallPtrSet<const VarDecl *, 8> Seen;
+      return llvm::any_of(
+          ArgsOf(CE), [&](const Expr *E) { return dependsInPattern(E, Seen); });
+    }
+    const FunctionDecl *F = Call.Function;
+    const CallExpr *CE =
+        F && F->getBody() ? findCall(F->getBody(), Call.Range) : nullptr;
+    if (!CE)
+      break;
+    ParamReads Reads{F, {}, {}};
+    for (const Expr *E : ArgsOf(CE))
+      Reads.visit(E);
+    if (Reads.Unknown)
+      break;
+    // A specialization of a function template: what it gives may depend on
+    // its template arguments, so on the whole call of it.
+    Whole = F->isTemplateInstantiation();
+    if (Reads.Params.empty() && !Whole)
+      return false;
+    Args = std::move(Reads.Params);
+    Callee = F;
+  }
   return Block->isInstantiationDependent();
 }
 
