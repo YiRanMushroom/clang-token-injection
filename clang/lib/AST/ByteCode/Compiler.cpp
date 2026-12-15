@@ -7459,6 +7459,13 @@ bool Compiler<Emitter>::visitReturnStmt(const ReturnStmt *RS) {
   // statement expression are destroyed by the cleanups below.
   if (this->InStmtExpr && !Ctx.getLangOpts().TokenInjection)
     return this->emitUnsupported(RS);
+  // An expression evaluated on its own (EvalEmitter; function bodies are
+  // compiled by ByteCodeEmitter) that a return would leave: no value, not a
+  // constant expression (as CodeGen's isEvaluatable asks of a ?: with such a
+  // branch, spec 16a).
+  if constexpr (std::is_same_v<Emitter, EvalEmitter>)
+    if (this->InStmtExpr)
+      return this->emitInvalid(RS);
 
   if (const Expr *RE = RS->getRetValue()) {
     LocalScope<Emitter> RetScope(this);

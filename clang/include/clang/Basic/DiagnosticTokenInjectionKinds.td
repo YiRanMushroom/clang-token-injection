@@ -472,6 +472,10 @@ def err_ti_macro_expr_dependent : Error<
   "the call of macro %0 cannot be expanded here: %select{choosing the macro "
   "needs a type that depends on a template parameter|its template arguments "
   "depend on a template parameter}1">;
+def err_ti_macro_impl_dependent : Error<
+  "macro %0 depends on a template parameter through its implementation %1, "
+  "so it cannot be expanded at the definition">;
+def note_ti_macro_impl : Note<"implementation of macro %0 declared here">;
 def err_ti_macro_name_dependent : Error<
   "the name of macro %0 depends on a template parameter: a macro is found "
   "where the template is defined">;

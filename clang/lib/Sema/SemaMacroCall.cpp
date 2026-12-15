@@ -70,6 +70,7 @@
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Basic/DiagnosticSema.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Lex/Lexer.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Initialization.h"
@@ -298,6 +299,15 @@ void SemaTokenInjection::instantiateMacroAttr(
   }
   FD->addAttr(TIMacroAttr::CreateImplicit(getASTContext(), Impl, A->getForm(),
                                           A->getAnyReceiver(), A->getRange()));
+}
+
+/// Whether the implementation of the macro \p FD depends on a template
+/// parameter (a member of the class template that declares it): it is known
+/// at an instantiation.
+static bool implementationDepends(const FunctionDecl *FD) {
+  const auto *A = FD->getAttr<TIMacroAttr>();
+  const Expr *Impl = A ? A->getImpl() : nullptr;
+  return Impl && !isa<ConstantExpr>(Impl) && Impl->isInstantiationDependent();
 }
 
 FunctionDecl *
@@ -944,8 +954,50 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     checkMacroAccess(S, R, Macro, NameLoc);
   if (!Macro)
     return {};
+  // A macro of a class template whose implementation depends on a template
+  // parameter (= m_impl, a member of it): known in the specialization, where
+  // the call is expanded. In template code parsed at an instantiation, the
+  // macro of the specialization (lookup found the template's).
+  if (implementationDepends(Macro) && isParsingTemplateCode()) {
+    withKnownArguments([&] {
+      if (auto *Inst = dyn_cast_or_null<FunctionDecl>(SemaRef.FindInstantiatedDecl(
+              NameLoc, Macro, *InnermostTemplateCode->Args)))
+        Macro = Inst;
+      return true;
+    });
+  }
   CalledMacros[NameLoc.getRawEncoding()] = Macro;
   FunctionDecl *Impl = getMacroImplementation(Macro);
+  if (!Impl && implementationDepends(Macro)) {
+    // Restrictive 3a.5: without the option the call is read once, where the
+    // template is defined; the macro depends on a template parameter, as a
+    // dependent macro name does.
+    if (!S.getLangOpts().ExperimentalMacroSupport) {
+      Expr *Named = Macro->getAttr<TIMacroAttr>()->getImpl();
+      const FunctionDecl *ImplFD = namedImplementation(S, Named);
+      std::string What =
+          ImplFD ? ImplFD->getQualifiedNameAsString()
+                 : Lexer::getSourceText(
+                       CharSourceRange::getTokenRange(Named->getSourceRange()),
+                       S.getSourceManager(), S.getLangOpts())
+                       .str();
+      if (ImplFD)
+        if (const auto *RD = dyn_cast<CXXRecordDecl>(ImplFD->getDeclContext());
+            RD && RD->getDescribedClassTemplate()) {
+          // Box<T>::m_impl: the template with its parameters.
+          What = QualType(S.Context.getCanonicalTagType(RD)).getAsString(
+                     S.getPrintingPolicy()) +
+                 "::" + ImplFD->getNameAsString();
+        }
+      S.Diag(NameLoc, diag::err_ti_macro_impl_dependent)
+          << Macro << ("'" + What + "'");
+      S.Diag(ImplFD ? ImplFD->getLocation() : Named->getExprLoc(),
+             diag::note_ti_macro_impl)
+          << Macro;
+      return {};
+    }
+    return MacroExpansion::dependent(/*IsExpression=*/true);
+  }
   // An erroneous implementation has been diagnosed at the declaration.
   if (!Impl)
     return {};
