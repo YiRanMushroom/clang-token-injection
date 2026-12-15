@@ -30,7 +30,7 @@ struct L2 { int a, b; };
 L3 *p3 = make_L3();
 // Tokens that need the definition fail there, as when written by hand.
 consteval decorator_result size(info c) {
-  return define_outside(^^{ constexpr unsigned \(id("size_", identifier_of(c))) = sizeof(\(c)); }); // expected-error {{incomplete type}}
+  return define_outside(^^{ constexpr unsigned \(id("size_", identifier_of(c))) = sizeof(\(c)); });
 }
-@size struct L4;
+@size struct L4; // expected-error {{incomplete type}}
 struct L4 { int a; };
