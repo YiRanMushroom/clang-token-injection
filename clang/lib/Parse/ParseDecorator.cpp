@@ -828,6 +828,10 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   bool PerSpecialization = D.PerSpecialization;
   if (isa<ConceptDecl>(Entity) && !D.Context->isDependentContext())
     PerSpecialization = false;
+  // A partial specialization: its decorators run once, at its declaration
+  // (review [3.11]).
+  if (isa<VarTemplatePartialSpecializationDecl>(Entity))
+    PerSpecialization = false;
   // One entity, not one per specialization: its decorators run once, here,
   // unless they depend on the template's parameters themselves.
   FunctionDecl *OnceFriend = nullptr;
@@ -1489,7 +1493,9 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
   // on_derived of its bases), before its completion.
   if (Took && Took->hasWork()) {
     TIP.recordDeclarationTokens(*Took, TagDecl);
-    if (Took->PerSpecialization) {
+    // (Those of a partial specialization run once, here: review [3.11].)
+    if (Took->PerSpecialization &&
+        !isa<ClassTemplatePartialSpecializationDecl>(TagDecl)) {
       // They run on each specialization while it is instantiated, from the
       // pattern (SemaDecorator::runAtClassInstantiation).
       Decl *Pattern = TagDecl;
