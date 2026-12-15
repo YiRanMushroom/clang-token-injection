@@ -795,9 +795,14 @@ bool TokenInjectionParser::keepClassMembers(Decl *TagDecl) {
       KeptBasesOf = nullptr;
       KeptBases.clear();
     }
-    RD->addAttr(TIKeptMembersAttr::CreateImplicit(S.Context, Kept.get(),
-                                                  Bases, RD->getLocation()));
-    readKeptConstructors(TagDecl, RD, Toks);
+    SmallVector<SemaTokenInjection::OnceExpansion, 2> Once;
+    readKeptConstructors(TagDecl, RD, Toks, Once);
+    SmallVector<Expr *, 2> OnceExprs;
+    for (const SemaTokenInjection::OnceExpansion &O : Once)
+      OnceExprs.push_back(TI.BuildOnceExpansion(Site, O));
+    RD->addAttr(TIKeptMembersAttr::CreateImplicit(
+        S.Context, Kept.get(), Bases, OnceExprs.data(), OnceExprs.size(),
+        RD->getLocation()));
     return true;
   }
   // Put back, owned by the preprocessor.
@@ -1079,9 +1084,9 @@ private:
 };
 } // namespace
 
-void TokenInjectionParser::readKeptConstructors(Decl *TagDecl,
-                                                CXXRecordDecl *RD,
-                                                ArrayRef<Token> Toks) {
+void TokenInjectionParser::readKeptConstructors(
+    Decl *TagDecl, CXXRecordDecl *RD, ArrayRef<Token> Toks,
+    SmallVectorImpl<SemaTokenInjection::OnceExpansion> &OnceOut) {
   SmallVector<KeptConstructor, 4> Found;
   findKeptConstructors(Toks, RD->getIdentifier(),
                        RD->isClass() ? AS_private : AS_public, Found);
@@ -1126,7 +1131,7 @@ void TokenInjectionParser::readKeptConstructors(Decl *TagDecl,
     P.ConsumeAnyToken();
     P.Actions.TokenInjection().collectOnceExpansions(nullptr);
     if (!Withheld.Error)
-      P.Actions.TokenInjection().keepOnceExpansions(Once);
+      OnceOut.append(Once.begin(), Once.end());
     if (PrevOwner)
       Diags.setClient(PrevOwner.release(), /*ShouldOwnClient=*/true);
     else
@@ -1159,8 +1164,14 @@ void TokenInjectionParser::readKeptConstructors(Decl *TagDecl,
         Shown += ' ';
       Shown += P.PP.getSpelling(T);
     }
-    P.Actions.TokenInjection().noteGuideConstructor(
-        RD, Toks[K.Name].getLocation(), Shown);
+    for (clang::Decl *D : G.get()) {
+      if (auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+        D = FTD->getTemplatedDecl();
+      if (isa<CXXConstructorDecl>(D))
+        D->addAttr(TIGuideConstructorAttr::CreateImplicit(P.Actions.Context,
+                                                          Shown,
+                                                          D->getLocation()));
+    }
   }
 }
 

@@ -1033,7 +1033,22 @@ def TIKeptMembers : Attr {
   let Spellings = [];
   // Bases: the base clause from its ':', when it uses macros (then read with
   // the member list).
-  let Args = [ExprArgument<"Kept">, ExprArgument<"Bases", /*opt=*/1>];
+  // Once: the expansions of the macro calls of the constructor declarations
+  // read at the definition (CTAD), each an InjectedTokensExpr at the name of
+  // its macro; the reads of the member list use them.
+  let Args = [ExprArgument<"Kept">, ExprArgument<"Bases", /*opt=*/1>,
+              VariadicExprArgument<"Once">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
+// Spec 3a.2 (CTAD): a constructor of a kept member list, read at the
+// definition, that gave a deduction guide; each read of the list must read
+// it as found. Shown: its declarator as written.
+def TIGuideConstructor : Attr {
+  let Spellings = [];
+  let Args = [StringArgument<"Shown">];
   let Clone = 0;
   let SemaHandler = 0;
   let Documentation = [InternalOnly];
