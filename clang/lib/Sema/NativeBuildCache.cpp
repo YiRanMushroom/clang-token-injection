@@ -7,10 +7,7 @@
 //===----------------------------------------------------------------------===//
 //
 // This file implements the cache of native objects and libraries built from
-// source. The on-disk format (layout, keys, manifest
-// lines, locks) is that of the GCC implementation, so that one cache
-// directory serves both compilers; the code is written from its description,
-// not taken from GCC.
+// source (layout, keys, manifest lines and locks: NativeBuildCache.h).
 //
 //===----------------------------------------------------------------------===//
 
@@ -74,6 +71,19 @@ public:
 /// A file of another compiler older than this is left behind by a compiler
 /// that died; no lock is waited for longer.
 constexpr std::chrono::seconds StaleAfter(600);
+
+/// Removes the files of <cache>/tmp that a compiler that died left behind.
+void sweepTmp(StringRef Tmp) {
+  std::error_code EC;
+  auto Now = std::chrono::system_clock::now();
+  for (llvm::sys::fs::directory_iterator It(Tmp, EC), End; !EC && It != End;
+       It.increment(EC)) {
+    llvm::sys::fs::file_status St;
+    if (!llvm::sys::fs::status(It->path(), St) &&
+        Now - St.getLastModificationTime() >= StaleAfter)
+      llvm::sys::fs::remove(It->path());
+  }
+}
 
 bool isWindowsHost() {
   return llvm::Triple(llvm::sys::getProcessTriple()).isOSWindows();
@@ -249,7 +259,7 @@ NativeBuildCache::NativeBuildCache(DiagnosticsEngine &Diags, Settings Set)
           Base = *Home + "/.cache";
     }
     R = Base && !Base->empty() ? *Base : std::string(".");
-    llvm::sys::path::append(R, "gtl-native");
+    llvm::sys::path::append(R, "gcpp-native");
   }
   makeAbsolute(R);
   llvm::sys::path::native(R);
@@ -498,6 +508,7 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
   if (Which.empty())
     return true;
   llvm::TimeTraceScope Trace("NativeCompile");
+  sweepTmp(join(Root, "tmp"));
   std::string Tag = "." + std::to_string(llvm::sys::Process::getProcessId());
   std::vector<std::string> Tmp, Input;
   std::vector<std::vector<std::string>> Commands;

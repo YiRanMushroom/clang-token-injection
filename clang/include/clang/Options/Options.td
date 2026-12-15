@@ -4303,8 +4303,8 @@ def fnative_helper_optional : Flag<["-"], "fnative-helper-optional">, Group<gcpp
 def fnative_cache_path_EQ : Joined<["-"], "fnative-cache-path=">,
   Group<gcpp_Group>, MetaVarName<"<dir>">,
   HelpText<"Where the code generated for native compile-time code is kept "
-           "(default: $XDG_CACHE_HOME/gtl-native, "
-           "~/.cache/gtl-native, %LOCALAPPDATA%\\gtl-native)">,
+           "(default: $XDG_CACHE_HOME/gcpp-native, "
+           "~/.cache/gcpp-native, %LOCALAPPDATA%\\gcpp-native)">,
   MarshallingInfoString<PreprocessorOpts<"NativeCacheDir">>;
 // The options of the driver's command line that the code generated for
 // native compile-time code is compiled with too (the driver adds them; cc1

@@ -157,6 +157,20 @@ void State::addNotes(ArrayRef<PartialDiagnosticAt> Notes) {
   EvalStatus.Diag->append(Notes.begin(), Notes.end());
 }
 
+/// Whether \p FD carries a native call (spec 4): a std::meta::__native_*
+/// function of <meta>, or a lambda in one. The call stack goes from the
+/// native function to its caller without them.
+static bool isNativeCallPlumbing(const FunctionDecl *FD) {
+  if (const auto *MD = dyn_cast_if_present<CXXMethodDecl>(FD);
+      MD && MD->getParent()->isLambda())
+    FD = dyn_cast<FunctionDecl>(MD->getParent()->getDeclContext());
+  if (!FD || !FD->getIdentifier() || !FD->getName().starts_with("__native_"))
+    return false;
+  const auto *Meta = dyn_cast<NamespaceDecl>(FD->getDeclContext());
+  return Meta && Meta->getIdentifier() && Meta->getName() == "meta" &&
+         Meta->getParent()->isStdNamespace();
+}
+
 void State::addCallStack(unsigned Limit) {
   // Determine which calls to skip, if any.
   unsigned ActiveCalls = getCallStackDepth() - 1;
@@ -187,6 +201,9 @@ void State::addCallStack(unsigned Limit) {
     // Don't print 'in call to operator()()' for consteval blocks.
     if (const auto *MD = dyn_cast<CXXMethodDecl>(F->getCallee());
         MD && MD->getParent()->isLambdaForConstevalBlock())
+      continue;
+
+    if (isNativeCallPlumbing(F->getCallee()))
       continue;
 
     // Use a different note for an inheriting constructor, because from the

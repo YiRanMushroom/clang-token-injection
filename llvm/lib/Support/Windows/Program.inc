@@ -226,8 +226,9 @@ static bool Execute(ProcessInfo &PI, StringRef Program,
   }
 
   // Create a child process.
-  STARTUPINFOW si;
-  memset(&si, 0, sizeof(si));
+  STARTUPINFOEXW six;
+  memset(&six, 0, sizeof(six));
+  STARTUPINFOW &si = six.StartupInfo;
   si.cb = sizeof(si);
   si.hStdInput = INVALID_HANDLE_VALUE;
   si.hStdOutput = INVALID_HANDLE_VALUE;
@@ -290,12 +291,40 @@ static bool Execute(ProcessInfo &PI, StringRef Program,
   if (DetachProcess)
     CreateFlags |= DETACHED_PROCESS;
 
+  // With redirects the child inherits its standard handles and nothing else.
+  // Otherwise a child that another thread starts at the same time inherits
+  // these handles too and keeps the files open while it runs: they cannot be
+  // deleted (the files are not opened for sharing deletion).
+  std::vector<char> AttributeList;
+  HANDLE Inherited[] = {si.hStdInput, si.hStdOutput, si.hStdError};
+  if (!Redirects.empty()) {
+    SIZE_T Size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &Size);
+    AttributeList.resize(Size);
+    six.lpAttributeList =
+        reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(AttributeList.data());
+    if (!InitializeProcThreadAttributeList(six.lpAttributeList, 1, 0, &Size) ||
+        !UpdateProcThreadAttribute(six.lpAttributeList, 0,
+                                   PROC_THREAD_ATTRIBUTE_HANDLE_LIST, Inherited,
+                                   sizeof(Inherited), nullptr, nullptr)) {
+      MakeErrMsg(ErrMsg, "can't limit the handles the child inherits");
+      CloseHandle(si.hStdInput);
+      CloseHandle(si.hStdOutput);
+      CloseHandle(si.hStdError);
+      return false;
+    }
+    si.cb = sizeof(six);
+    CreateFlags |= EXTENDED_STARTUPINFO_PRESENT;
+  }
+
   std::vector<wchar_t> CommandUtf16(Command.size() + 1, 0);
   std::copy(Command.begin(), Command.end(), CommandUtf16.begin());
   BOOL rc = CreateProcessW(ProgramUtf16.data(), CommandUtf16.data(), 0, 0, TRUE,
                            CreateFlags, EnvBlock.empty() ? 0 : EnvBlock.data(),
                            0, &si, &pi);
   DWORD err = GetLastError();
+  if (six.lpAttributeList)
+    DeleteProcThreadAttributeList(six.lpAttributeList);
 
   // Regardless of whether the process got created or not, we are done with
   // the handles we created for it to inherit.
