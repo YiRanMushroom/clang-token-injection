@@ -2448,6 +2448,11 @@ Parser::DeclGroupPtrTy Parser::ParseDeclGroup(ParsingDeclSpec &DS,
     return Actions.FinalizeDeclaratorGroup(getCurScope(), DS, ThisDecl);
   }
 
+  // Spec 3a.2: an out-of-class definition of a static data member of a class
+  // template whose member list is read late is read with it.
+  if (getLangOpts().ExperimentalMacroSupport &&
+      TokenInjection->keepOutOfClassVariable(D, TemplateInfo))
+    return nullptr;
   SmallVector<Decl *, 8> DeclsInGroup;
   Decl *FirstDecl =
       ParseDeclarationAfterDeclaratorAndAttributes(D, TemplateInfo, FRI);
