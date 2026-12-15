@@ -168,8 +168,14 @@ static void collectOwned(const Descriptor *D, unsigned Off,
 
 /// An element of an array of the evaluator: the array's base and the element's
 /// index, from a pointer to it (narrowed or not).
+/// An element of storage from std::allocator (17.6): an object from new or a
+/// local ends its life only by delete or its scope, which would destroy it a
+/// second time.
 static std::optional<PtrView> arrayElement(const Pointer &P) {
-  if (!P.isBlockPointer() || !P.isLive())
+  if (!P.isBlockPointer() || !P.isLive() || !P.block()->isDynamic())
+    return std::nullopt;
+  DynAllocKind K = P.block()->getDescriptor()->getDynAllocKind();
+  if (K != DynAllocKind::StdAllocator && K != DynAllocKind::BuiltinOperatorNew)
     return std::nullopt;
   PtrView V = P.view();
   if (V.Base != 0 && V.Base == V.Offset)

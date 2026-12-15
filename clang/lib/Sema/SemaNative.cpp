@@ -773,8 +773,9 @@ static std::vector<std::string> peImports(StringRef Image) {
 
 /// The library \p Lib needs that could not be loaded, to name it when \p Lib
 /// fails to load (recon/spec/behavior.md 4.1): from the loader's message on
-/// ELF systems, from the DLLs a PE image imports that are found neither in
-/// \p Dirs, next to \p Lib, in the system directory nor on the PATH, else "".
+/// ELF systems, from the DLLs a PE image imports that are found where the
+/// loader looks (4.6): neither in \p Dirs, the compiler's directory nor the
+/// system directory (not on PATH, not next to \p Lib), else "".
 static std::string missingDependency(StringRef Lib, StringRef LoadError,
                                      const std::vector<std::string> &Dirs) {
   auto Buf = llvm::MemoryBuffer::getFile(Lib, /*IsText=*/false,
@@ -791,15 +792,11 @@ static std::string missingDependency(StringRef Lib, StringRef LoadError,
     return "";
   }
   std::vector<std::string> Search(Dirs.begin(), Dirs.end());
-  Search.push_back(std::string(llvm::sys::path::parent_path(Lib)));
+  static int Anchor;
+  Search.push_back(std::string(llvm::sys::path::parent_path(
+      llvm::sys::fs::getMainExecutable("clang", &Anchor))));
   if (std::optional<std::string> Root = llvm::sys::Process::GetEnv("SystemRoot"))
     Search.push_back(*Root + "\\System32");
-  if (std::optional<std::string> Path = llvm::sys::Process::GetEnv("PATH")) {
-    SmallVector<StringRef, 16> Parts;
-    StringRef(*Path).split(Parts, ';', -1, false);
-    for (StringRef P : Parts)
-      Search.push_back(P.str());
-  }
   for (const std::string &Dll : peImports(Image)) {
     StringRef D(Dll);
     // API sets are resolved by the loader itself.
