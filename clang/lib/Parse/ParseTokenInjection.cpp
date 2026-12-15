@@ -1320,7 +1320,7 @@ void TokenInjectionParser::captureNamedInKeptBody(ArrayRef<Token> Toks) {
     if (!S.getCurrentThisType().isNull())
       S.CheckCXXThisCapture(Loc);
   };
-  auto Capture = [&](const Token &T, bool Local, SourceRange) {
+  auto Capture = [&](const Token &T, bool Local) {
     if (Local)
       return;
     LookupResult R(S, T.getIdentifierInfo(), T.getLocation(),
@@ -1348,19 +1348,12 @@ void TokenInjectionParser::captureNamedInKeptBody(ArrayRef<Token> Toks) {
 
 void TokenInjectionParser::scanKeptBody(
     ArrayRef<Token> Toks,
-    llvm::function_ref<void(const Token &, bool Local, SourceRange Specs)>
-        Name,
+    llvm::function_ref<void(const Token &, bool Local)> Name,
     llvm::function_ref<void(SourceLocation)> CaptureThis) {
-  // The names the body declares, innermost last, and the decl-specifiers
-  // of each.
+  // The names the body declares, innermost last.
   SmallVector<const IdentifierInfo *, 16> Declared;
-  SmallVector<SourceRange, 16> DeclaredSpecs;
-  SourceRange Specs;
   auto Capture = [&](const Token &T) {
-    for (size_t J = Declared.size(); J-- > 0;)
-      if (Declared[J] == T.getIdentifierInfo())
-        return Name(T, true, DeclaredSpecs[J]);
-    Name(T, false, SourceRange());
+    Name(T, llvm::is_contained(Declared, T.getIdentifierInfo()));
   };
   // A tentative parse from the current token leaves the tokens as they were
   // (not annotated: a name annotated as a variable is no identifier for the
@@ -1378,8 +1371,6 @@ void TokenInjectionParser::scanKeptBody(
     Try();
     Declared.append(P.TentativelyDeclaredIdentifiers.begin() + From,
                     P.TentativelyDeclaredIdentifiers.end());
-    DeclaredSpecs.resize(Declared.size(), Specs);
-    Specs = SourceRange();
     PA.Revert();
   };
   // A simple declaration: its decl-specifiers, each consumed as Clang's
@@ -1414,11 +1405,8 @@ void TokenInjectionParser::scanKeptBody(
   };
   auto DeclareSimple = [&] {
     DeclaredBy([&] {
-      SourceLocation Begin = P.Tok.getLocation();
-      if (Specifiers()) {
-        Specs = SourceRange(Begin, P.PrevTokLocation);
+      if (Specifiers())
         P.TryParseInitDeclaratorList(/*MayHaveTrailingReturnType=*/false);
-      }
     });
   };
   // The parameters of a lambda, from after its '('.
@@ -1460,7 +1448,6 @@ void TokenInjectionParser::scanKeptBody(
   tok::TokenKind Prev = tok::unknown;
   auto Pop = [&] {
     Declared.resize(Frames.back().Names);
-    DeclaredSpecs.resize(Frames.back().Names);
     Frames.pop_back();
   };
   // The statement a header controls has ended: an 'else' continues it.
@@ -3122,7 +3109,8 @@ static bool isFoldOperator(tok::TokenKind K) {
 }
 
 void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
-                                              ArrayRef<ParmVarDecl *> Params) {
+                                              ArrayRef<ParmVarDecl *> Params,
+                                              bool Statement) {
   // (Only in template code read at an instantiation are the sizes of its
   // packs known: packSizeAtInstantiation.)
   SemaTokenInjection &TI = P.Actions.TokenInjection();
@@ -3138,9 +3126,10 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
         return PVD;
     return nullptr;
   };
-  // The uses of names the body declares where they are used (computed when
-  // first needed).
-  std::optional<llvm::DenseMap<SourceLocation, SourceRange>> LocalUses;
+  // The uses of names the tokens declare where they are used (computed when
+  // first needed). (Of a statement: the names declared before it are known
+  // to Sema.)
+  std::optional<llvm::DenseSet<SourceLocation>> LocalUses;
   auto Local = [&](const Token &T) {
     if (!LocalUses) {
       LocalUses.emplace();
@@ -3151,11 +3140,26 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
       bool Quiet = Diags.getSuppressAllDiagnostics();
       Diags.setSuppressAllDiagnostics(true);
       llvm::scope_exit Loud([&] { Diags.setSuppressAllDiagnostics(Quiet); });
+      // A statement is walked as a block.
+      SmallVector<Token, 64> Block;
+      if (Statement) {
+        auto Brace = [&](tok::TokenKind K, SourceLocation Loc) {
+          Token B;
+          B.startToken();
+          B.setKind(K);
+          B.setLocation(Loc);
+          B.setLength(1);
+          Block.push_back(B);
+        };
+        Brace(tok::l_brace, Toks.front().getLocation());
+        Block.append(Toks.begin(), Toks.end());
+        Brace(tok::r_brace, Toks.back().getLocation());
+      }
       scanKeptBody(
-          Toks,
-          [&](const Token &U, bool L, SourceRange Specs) {
+          Statement ? ArrayRef<Token>(Block) : ArrayRef<Token>(Toks),
+          [&](const Token &U, bool L) {
             if (L)
-              LocalUses->try_emplace(U.getLocation(), Specs);
+              LocalUses->insert(U.getLocation());
           },
           [](SourceLocation) {});
     }
@@ -3200,61 +3204,11 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
     }
     return nullptr;
   };
-  // The type a local variable is declared with, if its decl-specifiers
-  // name a class: a (qualified) name, or a template-id of a class template.
-  auto LocalType = [&](const Token &T) -> QualType {
-    SourceRange Specs = LocalUses->lookup(T.getLocation());
-    if (Specs.isInvalid())
-      return QualType();
-    size_t B = 0, N = Toks.size();
-    while (B != N && Toks[B].getLocation() != Specs.getBegin())
-      ++B;
-    size_t E = B;
-    while (E != N && Toks[E].getLocation() != Specs.getEnd())
-      ++E;
-    if (E == N)
-      return QualType();
-    ++E;
-    while (B != E &&
-           Toks[B].isOneOf(tok::kw_const, tok::kw_volatile, tok::kw_static,
-                           tok::kw_constexpr, tok::kw_inline,
-                           tok::kw_thread_local, tok::kw_register,
-                           tok::kw_mutable, tok::kw_constinit))
-      ++B;
-    DeclContext *DC = nullptr;
-    if (B != E && Toks[B].is(tok::coloncolon)) {
-      DC = S.Context.getTranslationUnitDecl();
-      ++B;
-    }
-    while (B != E && Toks[B].is(tok::identifier)) {
-      LookupResult R(S, Toks[B].getIdentifierInfo(), Toks[B].getLocation(),
-                     B + 1 != E && Toks[B + 1].is(tok::coloncolon)
-                         ? Sema::LookupNestedNameSpecifierName
-                         : Sema::LookupOrdinaryName);
-      Lookup(R, DC);
-      if (!R.isSingleResult())
-        return QualType();
-      NamedDecl *D = R.getFoundDecl()->getUnderlyingDecl();
-      if (B + 1 != E && Toks[B + 1].is(tok::coloncolon)) {
-        DC = ScopeOf(D);
-        if (!DC)
-          return QualType();
-        B += 2;
-        continue;
-      }
-      if (auto *CTD = dyn_cast<ClassTemplateDecl>(D))
-        return S.Context.getTypeDeclType(
-            static_cast<const TypeDecl *>(CTD->getTemplatedDecl()));
-      if (auto *TD = dyn_cast<TypeDecl>(D); TD && B + 1 == E)
-        return S.Context.getTypeDeclType(TD);
-      return QualType();
-    }
-    return QualType();
-  };
   // Whether the '<' at Toks[I] opens a template argument list, as the
   // parser decides it: after a name that names a template ([temp.names]/3),
   // after 'template', after a cast keyword. At an instantiation the names
-  // are known; a name the body declares before is no template.
+  // are known; a name the tokens declare before is no template, and the
+  // type of an object they declare is not known.
   auto OpensArguments = [&](size_t I) {
     if (!I)
       return false;
@@ -3314,9 +3268,7 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
       QualType T;
       if (Object.is(tok::kw_this) && Before->is(tok::arrow)) {
         T = S.getCurrentThisType();
-      } else if (Object.is(tok::identifier) && Local(Object)) {
-        T = LocalType(Object);
-      } else if (Object.is(tok::identifier)) {
+      } else if (Object.is(tok::identifier) && !Local(Object)) {
         if (ParmVarDecl *PVD = Param(Object.getIdentifierInfo())) {
           T = PVD->getType();
         } else {
@@ -3652,6 +3604,56 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
     Toks.push_back(X.T);
 }
 
+void TokenInjectionParser::expandPacksOfStatement() {
+  PackStatementBody *Packs = PackStatements;
+  SourceLocation Loc = P.Tok.getLocation();
+  if (!Packs || !Packs->Body.contains(Loc) || Packs->Expanded.contains(Loc))
+    return;
+  // The statement's own tokens: of one with a header (for, if, switch, a
+  // while), the header; of a label, up to its ':'; of a block, an 'else',
+  // 'do', 'try' or a static block, none (its statements are statements);
+  // else up to its ';'. The token after them is read too (After).
+  const Token First = P.Tok;
+  if (First.isOneOf(tok::l_brace, tok::kw_else, tok::kw_do, tok::kw_try) ||
+      (First.isOneOf(tok::kw_static, tok::kw_consteval) &&
+       P.NextToken().is(tok::l_brace)))
+    return;
+  bool Header =
+      First.isOneOf(tok::kw_for, tok::kw_if, tok::kw_while, tok::kw_switch);
+  bool Label = First.isOneOf(tok::kw_case, tok::kw_default) ||
+               (First.is(tok::identifier) && P.NextToken().is(tok::colon));
+  SmallVector<Token, 32> Stmt{First};
+  std::optional<Token> After;
+  for (unsigned Depth = 0;;) {
+    Token T;
+    P.PP.Lex(T);
+    bool Opens = T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
+    bool Closes = T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
+    if (T.is(tok::eof) || (Closes && !Depth) ||
+        (Header && !Depth && !Opens &&
+         !T.isOneOf(tok::exclaim, tok::kw_constexpr, tok::kw_consteval))) {
+      After = T;
+      break;
+    }
+    Stmt.push_back(T);
+    Depth += Opens;
+    Depth -= Closes;
+    if (!Depth && (Header ? Closes : T.is(Label ? tok::colon : tok::semi)))
+      break;
+  }
+  for (const Token &T : Stmt)
+    Packs->Expanded.insert(T.getLocation());
+  if (llvm::any_of(Stmt, [](const Token &T) { return T.is(tok::ellipsis); }))
+    expandPackPatterns(Stmt, {}, /*Statement=*/true);
+  if (After)
+    Stmt.push_back(*After);
+  auto Buf = std::make_unique<Token[]>(Stmt.size());
+  llvm::copy(Stmt, Buf.get());
+  P.PP.EnterTokenStream(std::move(Buf), Stmt.size(),
+                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+  P.PP.Lex(P.Tok);
+}
+
 void TokenInjectionParser::ReadTemplateBodyAtInstantiation(
     FunctionDecl *FD, ArrayRef<Token> Toks, const InjectionSite &At) {
   // Modelled on parseFunctionBody (set_body) and ParseLateTemplatedFuncDef.
@@ -3660,8 +3662,32 @@ void TokenInjectionParser::ReadTemplateBodyAtInstantiation(
   Sema::ContextRAII SavedContext(P.Actions, LexicalParent);
   // A lambda's body sees the names of the function it is in.
   IPS.enterSite(LexicalParent, At, /*LocalFrames=*/isLambdaCallOperator(FD));
-  SmallVector<Token, 128> Body(Toks.begin(), Toks.end());
+  // The packs of the body's statements are expanded as each is read
+  // (expandPacksOfStatement); those of a ctor-initializer, before the
+  // body's '{' (a '{' after a name or a template-id opens an initializer),
+  // first.
+  size_t Open = 0;
+  for (unsigned Depth = 0; Open != Toks.size(); ++Open) {
+    const Token &T = Toks[Open];
+    if (T.is(tok::l_brace) && !Depth &&
+        !(Open && Toks[Open - 1].isOneOf(tok::identifier, tok::greater,
+                                         tok::greatergreater)))
+      break;
+    if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      ++Depth;
+    else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
+      --Depth;
+  }
+  SmallVector<Token, 128> Body(Toks.begin(), Toks.begin() + Open);
   expandPackPatterns(Body, FD->parameters());
+  Body.append(Toks.begin() + Open, Toks.end());
+  PackStatementBody Packs;
+  if (llvm::any_of(Toks.drop_front(Open),
+                   [](const Token &T) { return T.is(tok::ellipsis); }))
+    for (const Token &T : Toks.drop_front(Open))
+      Packs.Body.insert(T.getLocation());
+  llvm::SaveAndRestore InBody(PackStatements,
+                              Packs.Body.empty() ? nullptr : &Packs);
   IPS.enterTokens(Body);
   {
     Parser::ParseScope FnScope(&P, Scope::FnScope | Scope::DeclScope |
