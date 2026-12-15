@@ -71,7 +71,15 @@ set(LIBS
   clangSerialization
   clangTooling
   clangUnifiedSymbolResolution
+  # Native compile-time code built in this library (NativeUnitBuilder.h).
+  clangNativeBuild
 )
+
+# The host table native code finds (clang/Sema/NativeHost.h): a program that
+# embeds the compiler through libclang is no clang executable.
+if(TARGET clangNativeHost)
+  list(APPEND SOURCES $<TARGET_OBJECTS:clangNativeHost>)
+endif()
 
 if (HAVE_LIBDL)
   list(APPEND LIBS ${CMAKE_DL_LIBS})
