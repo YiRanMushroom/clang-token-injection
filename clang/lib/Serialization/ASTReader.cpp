@@ -318,6 +318,16 @@ static bool checkLanguageOptions(const LangOptions &LangOpts,
   // FIXME: Replace with C++20 `using enum LangOptions::CompatibilityKind`.
   using CK = LangOptions::CompatibilityKind;
 
+  // The permissive and the restrictive version of the language (spec 3a,
+  // -fexperimental-macro-support) are two languages: named both.
+  if (LangOpts.ExperimentalMacroSupport !=
+      ExistingLangOpts.ExperimentalMacroSupport) {
+    if (Diags)
+      Diags->Report(diag::err_ast_file_macro_support_mismatch)
+          << ModuleFilename << LangOpts.ExperimentalMacroSupport;
+    return true;
+  }
+
 #define LANGOPT(Name, Bits, Default, Compatibility, Description)               \
   if constexpr (CK::Compatibility != CK::Benign) {                             \
     if ((CK::Compatibility == CK::NotCompatible) ||                            \
