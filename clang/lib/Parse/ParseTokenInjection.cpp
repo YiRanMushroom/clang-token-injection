@@ -1224,6 +1224,9 @@ bool TokenInjectionParser::keepMemberBody(FunctionDecl *FD,
   if (Toks.empty() || !templateBodyUsesMacros(Toks))
     return false;
   keepTemplateBody(FD, Toks, P.getCurScope());
+  // The member was declared as one whose body comes later; the kept body is
+  // its definition now (ActOnFinishFunctionBody would clear this).
+  FD->setWillHaveBody(false);
   return true;
 }
 

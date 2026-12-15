@@ -1162,6 +1162,19 @@ Stmt *SemaTokenInjection::readTemplateBodyAt(
   return FD->getBody();
 }
 
+/// Attaches \p D and what it contains to \p M, as declarations injected at
+/// an instantiation of a template of M are (spec 0.3).
+static void attachReadToModule(Decl *D, Module *M) {
+  D->setModuleOwnershipKind(Decl::ModuleOwnershipKind::Visible);
+  D->setLocalOwningModule(M);
+  if (auto *TD = dyn_cast<TemplateDecl>(D))
+    if (Decl *Templated = TD->getTemplatedDecl())
+      attachReadToModule(Templated, M);
+  if (auto *DC = dyn_cast<DeclContext>(D))
+    for (Decl *Member : DC->decls())
+      attachReadToModule(Member, M);
+}
+
 CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
     CXXRecordDecl *Instantiation, CXXRecordDecl *Pattern,
     const MultiLevelTemplateArgumentList &Args, SourceLocation Loc) {
@@ -1230,6 +1243,22 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
   for (const auto *OC : Pattern->specific_attrs<TIKeptOutOfClassAttr>())
     readOutOfClassInto(Copy, Pattern, OC->getKept());
   InnermostTemplateCode = &State;
+  // A class template of another module, read here: what the read made
+  // belongs to that module (its macros and names are visible to the later
+  // reads of kept bodies, as at an instantiation of its own templates).
+  if (Module *M = Pattern->getOwningModule();
+      M && M != SR.getCurrentModule() &&
+      SR.getLangOpts().trackLocalOwningModule()) {
+    attachReadToModule(Copy, M);
+    for (Decl *D : Copy->decls()) {
+      if (auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+        D = FTD->getTemplatedDecl();
+      if (auto *FD = dyn_cast<FunctionDecl>(D))
+        for (FunctionDecl *Redecl : FD->redecls())
+          if (Redecl != FD)
+            attachReadToModule(Redecl, M);
+    }
+  }
   // Each constructor that gave a guide is read as it was found: it is a
   // constructor of the copy, its name where it was.
   auto Constructors = [](const CXXRecordDecl *RD) {
