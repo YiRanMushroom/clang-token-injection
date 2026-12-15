@@ -2132,6 +2132,13 @@ void Parser::ParseClassSpecifier(tok::TokenKind TagTokKind,
     } else {
       // Okay, this is a class definition.
       TUK = TagUseKind::Definition;
+      // Spec 3a.2: an out-of-class definition of a member class of a class
+      // template whose member list is read late is read with it.
+      if (getLangOpts().ExperimentalMacroSupport &&
+          TokenInjection->keepOutOfClassClass(SS, TemplateInfo)) {
+        DS.SetTypeSpecError();
+        return;
+      }
     }
   } else if (isClassCompatibleKeyword() &&
              (NextToken().is(tok::l_square) ||

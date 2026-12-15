@@ -60,6 +60,15 @@ public:
   ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
                                              SourceRange Site,
                                              const InjectionSite &At) override;
+  /// The class template whose kept member list an out-of-class definition
+  /// at \p SS (with \p TemplateInfo) belongs to, or null.
+  CXXRecordDecl *keptOutOfClassTarget(
+      const CXXScopeSpec &SS, const Parser::ParsedTemplateInfo &TemplateInfo);
+  /// Keeps the out-of-class definition from its 'template' to the last
+  /// token consumed, then \p Tail, with \p RD.
+  void keepOutOfClass(CXXRecordDecl *RD,
+                      const Parser::ParsedTemplateInfo &TemplateInfo,
+                      ArrayRef<Token> Tail);
   void ReadOutOfClassDefinition(ArrayRef<Token> Toks,
                                 const InjectionSite &At) override;
   void ReadClassMembersAtInstantiation(CXXRecordDecl *Copy,
@@ -142,6 +151,15 @@ public:
   /// into each copy (SemaTokenInjection::readOutOfClassDefinitions).
   bool keepOutOfClassDefinition(Declarator &D,
                                 const Parser::ParsedTemplateInfo &TemplateInfo);
+  /// After the declarator \p D of a variable: the same for an out-of-class
+  /// definition of a static data member (to its ';').
+  bool keepOutOfClassVariable(Declarator &D,
+                              const Parser::ParsedTemplateInfo &TemplateInfo);
+  /// At the '{' (or base clause) of the class \p SS::name: the same for an
+  /// out-of-class definition of a member class (to its '}'); the declaration
+  /// specifiers are then an error, without a diagnostic.
+  bool keepOutOfClassClass(const CXXScopeSpec &SS,
+                           const Parser::ParsedTemplateInfo &TemplateInfo);
   /// The class whose base clause was kept, and its tokens.
   const CXXRecordDecl *KeptBasesOf = nullptr;
   CachedTokens KeptBases;

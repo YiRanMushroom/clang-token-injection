@@ -1250,13 +1250,16 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
       M && M != SR.getCurrentModule() &&
       SR.getLangOpts().trackLocalOwningModule()) {
     attachReadToModule(Copy, M);
+    // And the definitions read out of the class (redeclarations in the
+    // namespace).
     for (Decl *D : Copy->decls()) {
-      if (auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
-        D = FTD->getTemplatedDecl();
-      if (auto *FD = dyn_cast<FunctionDecl>(D))
-        for (FunctionDecl *Redecl : FD->redecls())
-          if (Redecl != FD)
-            attachReadToModule(Redecl, M);
+      if (auto *TD = dyn_cast<TemplateDecl>(D))
+        D = TD->getTemplatedDecl();
+      if (!D)
+        continue;
+      for (Decl *Redecl : D->redecls())
+        if (Redecl != D)
+          attachReadToModule(Redecl, M);
     }
   }
   // Each constructor that gave a guide is read as it was found: it is a

@@ -722,11 +722,15 @@ static CXXRecordDecl *keptClassCandidate(Decl *TagDecl, SemaTokenInjection &TI) 
   auto *RD = dyn_cast<CXXRecordDecl>(TagDecl);
   if (auto *CTD = dyn_cast<ClassTemplateDecl>(TagDecl))
     RD = CTD->getTemplatedDecl();
-  if (!RD ||
-      !(RD->getDescribedClassTemplate() ||
-        isa<ClassTemplatePartialSpecializationDecl>(RD)) ||
-      RD->getDeclContext()->isDependentContext() ||
-      TI.isParsingTemplateCode() || TI.classMembersReadPattern(RD))
+  if (!RD || TI.isParsingTemplateCode() || TI.classMembersReadPattern(RD))
+    return nullptr;
+  // A class template or partial specialization, or a member class of a class
+  // template, in its own definition: one inside the class is read with it.
+  bool Template = RD->getDescribedClassTemplate() ||
+                  isa<ClassTemplatePartialSpecializationDecl>(RD);
+  bool InTemplate = RD->getDeclContext()->isDependentContext();
+  if (InTemplate ? !RD->isOutOfLine() || !RD->getDeclContext()->isRecord()
+                 : !Template)
     return nullptr;
   return RD;
 }
@@ -756,30 +760,42 @@ bool TokenInjectionParser::keepClassBases(Decl *TagDecl) {
   return false;
 }
 
-bool TokenInjectionParser::keepOutOfClassDefinition(
-    Declarator &D, const Parser::ParsedTemplateInfo &TemplateInfo) {
+CXXRecordDecl *TokenInjectionParser::keptOutOfClassTarget(
+    const CXXScopeSpec &SS, const Parser::ParsedTemplateInfo &TemplateInfo) {
+  if (!P.getLangOpts().ExperimentalMacroSupport ||
+      TemplateInfo.Kind != ParsedTemplateKind::Template ||
+      SS.isEmpty() || !TemplateInfo.TemplateParams ||
+      TemplateInfo.TemplateParams->empty())
+    return nullptr;
   Sema &S = P.Actions;
   SemaTokenInjection &TI = S.TokenInjection();
   auto *RD = dyn_cast_or_null<CXXRecordDecl>(
-      S.computeDeclContext(D.getCXXScopeSpec(), /*EnteringContext=*/true));
+      S.computeDeclContext(SS, /*EnteringContext=*/true));
   if (!RD || !RD->hasAttr<TIKeptMembersAttr>() || TI.isParsingTemplateCode() ||
-      TI.classMembersReadPattern(RD) || !TemplateInfo.TemplateParams ||
-      TemplateInfo.TemplateParams->empty())
-    return false;
-  // The head and the declarator as the parser received them, then the body.
+      TI.classMembersReadPattern(RD))
+    return nullptr;
+  return RD;
+}
+
+void TokenInjectionParser::keepOutOfClass(
+    CXXRecordDecl *RD, const Parser::ParsedTemplateInfo &TemplateInfo,
+    ArrayRef<Token> Tail) {
+  Sema &S = P.Actions;
+  SemaTokenInjection &TI = S.TokenInjection();
+  // The tokens as the parser received them, from 'template' to the last one
+  // consumed, then Tail.
   const TokenRecorder *Rec = TI.getTokenRecorder();
   SourceLocation Begin = TemplateInfo.TemplateParams->front()->getTemplateLoc();
   std::optional<unsigned> First = Rec->find(Begin);
-  std::optional<unsigned> Last = Rec->find(P.PrevTokLocation);
-  if (!First || !Last || *Last < *First)
-    return false;
-  CachedTokens Toks(Rec->tokens().begin() + *First,
-                    Rec->tokens().begin() + *Last + 1);
-  CachedTokens Body;
-  bool Suspended = P.PP.suspendTIPlainMacros(true);
-  P.LexTemplateFunctionForLateParsing(Body);
-  P.PP.suspendTIPlainMacros(Suspended);
-  Toks.append(Body.begin(), Body.end());
+  assert(First && "the tokens were recorded");
+  // Up to the first occurrence of the last token consumed (a lookahead may
+  // have recorded what follows it already).
+  ArrayRef<Token> All = Rec->tokens();
+  unsigned Last = *First;
+  while (All[Last].getLocation() != P.PrevTokLocation)
+    ++Last;
+  CachedTokens Toks(All.begin() + *First, All.begin() + Last + 1);
+  Toks.append(Tail.begin(), Tail.end());
   // The site: the namespace, outside the template head the tokens hold.
   Scope *Sc = P.getCurScope();
   while (Sc && (Sc->isTemplateParamScope() || !Sc->getEntity() ||
@@ -793,6 +809,55 @@ bool TokenInjectionParser::keepOutOfClassDefinition(
   RD->addAttr(TIKeptOutOfClassAttr::CreateImplicit(S.Context, Kept.get(),
                                                    Begin));
   TI.readOutOfClassDefinitionForExisting(RD, Kept.get());
+}
+
+bool TokenInjectionParser::keepOutOfClassDefinition(
+    Declarator &D, const Parser::ParsedTemplateInfo &TemplateInfo) {
+  CXXRecordDecl *RD = keptOutOfClassTarget(D.getCXXScopeSpec(), TemplateInfo);
+  if (!RD)
+    return false;
+  // The body is lexed (macros declared without a bang not expanded); all
+  // of it is recorded.
+  CachedTokens Body;
+  bool Suspended = P.PP.suspendTIPlainMacros(true);
+  P.LexTemplateFunctionForLateParsing(Body);
+  P.PP.suspendTIPlainMacros(Suspended);
+  keepOutOfClass(RD, TemplateInfo, {});
+  return true;
+}
+
+bool TokenInjectionParser::keepOutOfClassVariable(
+    Declarator &D, const Parser::ParsedTemplateInfo &TemplateInfo) {
+  CXXRecordDecl *RD = keptOutOfClassTarget(D.getCXXScopeSpec(), TemplateInfo);
+  if (!RD)
+    return false;
+  // Up to and including the ';' (the initializer read with the class).
+  bool Suspended = P.PP.suspendTIPlainMacros(true);
+  P.SkipUntil(tok::semi);
+  P.PP.suspendTIPlainMacros(Suspended);
+  keepOutOfClass(RD, TemplateInfo, {});
+  return true;
+}
+
+bool TokenInjectionParser::keepOutOfClassClass(
+    const CXXScopeSpec &SS, const Parser::ParsedTemplateInfo &TemplateInfo) {
+  CXXRecordDecl *RD = keptOutOfClassTarget(SS, TemplateInfo);
+  if (!RD)
+    return false;
+  // Up to and including the closing '}', then a ';' (what follows is left
+  // to the declaration being parsed).
+  bool Suspended = P.PP.suspendTIPlainMacros(true);
+  P.SkipUntil(tok::l_brace, Parser::StopAtSemi | Parser::StopBeforeMatch);
+  if (P.Tok.is(tok::l_brace)) {
+    P.ConsumeBrace();
+    P.SkipUntil(tok::r_brace);
+  }
+  P.PP.suspendTIPlainMacros(Suspended);
+  Token Semi;
+  Semi.startToken();
+  Semi.setKind(tok::semi);
+  Semi.setLocation(P.PrevTokLocation);
+  keepOutOfClass(RD, TemplateInfo, Semi);
   return true;
 }
 
@@ -2646,7 +2711,9 @@ void TokenInjectionParser::ReadClassMembersAtInstantiation(
   // template.
   InjectedParseScope IPS(*this, At.TemplateDepth, At.Loc);
   DeclContext *Parent = Copy->getDeclContext();
-  Sema::ContextRAII SavedContext(P.Actions, Parent);
+  // The class is defined in its lexical context (a member class defined out
+  // of its class: the namespace).
+  Sema::ContextRAII SavedContext(P.Actions, Copy->getLexicalParent());
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
   IPS.enterSite(Parent, At, /*LocalFrames=*/false);

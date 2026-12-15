@@ -1351,8 +1351,6 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
   // An out-of-class definition of a member of a class template whose member
   // list is kept: kept too, and read with each read of the member list.
   if (getLangOpts().ExperimentalMacroSupport &&
-      TemplateInfo.Kind == ParsedTemplateKind::Template &&
-      D.getCXXScopeSpec().isNotEmpty() &&
       TokenInjection->keepOutOfClassDefinition(D, TemplateInfo))
     return nullptr;
   CachedTokens KeptBody;
