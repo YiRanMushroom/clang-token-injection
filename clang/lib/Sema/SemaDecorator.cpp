@@ -101,6 +101,61 @@ static const char *actionName(int Kind) {
   return "keep";
 }
 
+/// The expansion log (-fdump-lang-injection), in the format of the GCC
+/// implementation: a record for the run of the decorator or hook
+/// \p Callable (\p Kind: "decorator", "hook:on_finalize", ...) on \p Target
+/// at \p Loc; one level deeper, what it did while it ran (written by the
+/// builtins) and then each operation of its result, "op:<action>", with its
+/// tokens. Not for the library's own decorators (a reserved name).
+namespace {
+class DumpedRun {
+public:
+  DumpedRun(TokenInjectionDump *Dump, StringRef Kind, const Expr *Callable,
+            std::string Target, SourceLocation Loc, StringRef Extra)
+      : Dump(Dump), Name(TokenInjectionDump::calleeName(Callable)),
+        Target(std::move(Target)), Loc(Loc) {
+    StringRef Last = StringRef(Name).rsplit("::").second;
+    if (Last.empty())
+      Last = Name;
+    if (Dump && Last.starts_with("__"))
+      this->Dump = nullptr;
+    if (!this->Dump)
+      return;
+    Level = Dump->levelOf(Loc);
+    Dump->record(Level, Kind, Name, this->Target, Loc, Extra,
+                 /*Toks=*/nullptr);
+    Dump->pushEvaluation(Level + 1);
+  }
+  ~DumpedRun() { finish(); }
+  /// The evaluation has ended (what follows is the parse of its results).
+  void finish() {
+    if (Dump && !Finished)
+      Dump->popEvaluation();
+    Finished = true;
+  }
+  void operations(ArrayRef<SemaDecorator::Operation> Ops) {
+    if (!Dump)
+      return;
+    for (const SemaDecorator::Operation &Op : Ops) {
+      std::string Extra;
+      if (Op.Namespace)
+        Extra =
+            "in " + TokenInjectionDump::entityName(cast<Decl>(Op.Namespace));
+      Dump->record(Level + 1, std::string("op:") + actionName(Op.Kind),
+                   Op.Metafn ? TokenInjectionDump::entityName(Op.Metafn) : Name,
+                   Target, Loc, Extra, Op.Tokens);
+    }
+  }
+
+private:
+  TokenInjectionDump *Dump;
+  std::string Name, Target;
+  SourceLocation Loc;
+  unsigned Level = 0;
+  bool Finished = false;
+};
+} // namespace
+
 bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
                            SourceLocation AtLoc, bool PerSpecialization,
                            bool AfterTemplateHead) {
@@ -393,6 +448,8 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
   // declaration has been parsed, like the other results (spec 13.2).
   InjectionSource Source;
   Source.TokenDecoratorPlace = S.CurContext;
+  DumpedRun Dumped(S.TokenInjection().getInjectionDump(), "decorator", Callable,
+                   /*Target=*/"", Loc, /*Extra=*/"");
   sema::MandatedEvaluation Result;
   QualType ResultTy;
   {
@@ -422,6 +479,7 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
     Opts.Source = Source;
     Result = sema::evaluateMandated(S, Full.get(), ConstantExprKind::Normal,
                                     Opts);
+    Dumped.finish();
   }
   SmallVector<sema::PendingInjection, 2> Queued =
       S.TokenInjection().getEffectJournal().takePendingInjections(Source);
@@ -437,6 +495,7 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
   size_t Start = Ops.size();
   if (!readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops))
     return false;
+  Dumped.operations(ArrayRef(Ops).drop_front(Start));
   return queuedFirst(Ops, Start, [&] {
     return queuedOperations(/*D=*/nullptr, Queued, Mode::Decorator, Ops);
   });
@@ -1653,7 +1712,7 @@ void SemaDecorator::runAtClassInstantiation(
         }
         if (Expr *Callee = nameMetafunction(Inst, Metafn, Loc)) {
           // A function run by a result may return void (spec 9).
-          HookCallees.insert(Callee);
+          HookCallees.try_emplace(Callee, OnInstantiation);
           Items.push_back(Callee);
         }
       }
@@ -1938,6 +1997,7 @@ void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
   SmallVector<Operation, 4> Later;
   constexpr unsigned MaxRounds = 256;
   for (unsigned Round = 0;; ++Round) {
+    llvm::SaveAndRestore InRound(WorkQueueRound, Round + 1);
     // A round takes everything attached to the class so far.
     SmallVector<Hook, 4> Items;
     llvm::erase_if(Completing, [&](const Hook &H) {
@@ -1969,7 +2029,7 @@ void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
       if (H.Derived) {
         if (!Callee)
           continue;
-        HookCallees.insert(Callee);
+        HookCallees.try_emplace(Callee, OnDerived);
         Expr *One[] = {Callee};
         RunContext DerivedCtx = Ctx;
         DerivedCtx.InPlaceClass = true;
@@ -2114,6 +2174,17 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
   SourceLocation Loc = Callable->getBeginLoc();
   InjectionSource Source;
   Source.Decorated = D;
+  auto Hook = HookCallees.find(Callable);
+  std::string DumpKind = M == Mode::Final          ? "hook:on_finalize"
+                         : M == Mode::Queue        ? "hook:on_class_completing"
+                         : M == Mode::Substitution ? "hook:on_substitution"
+                         : Hook != HookCallees.end()
+                             ? std::string("hook:") + actionName(Hook->second)
+                             : "decorator";
+  DumpedRun Dumped(S.TokenInjection().getInjectionDump(), DumpKind, Callable,
+                   TokenInjectionDump::entityName(Entity ? Entity : D), Loc,
+                   WorkQueueRound ? "round " + std::to_string(WorkQueueRound)
+                                  : "");
   sema::MandatedEvaluation Result;
   QualType ResultTy;
   {
@@ -2172,6 +2243,7 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
     Opts.Source = Source;
     Result = sema::evaluateMandated(S, Full.get(), ConstantExprKind::Normal,
                                     Opts);
+    Dumped.finish();
   }
   SmallVector<sema::PendingInjection, 2> Queued =
       S.TokenInjection().getEffectJournal().takePendingInjections(Source);
@@ -2189,6 +2261,7 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
   if (!ResultTy->isVoidType() &&
       !readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops))
     return false;
+  Dumped.operations(ArrayRef(Ops).drop_front(Start));
   return queuedFirst(Ops, Start,
                      [&] { return queuedOperations(D, Queued, M, Ops); });
 }

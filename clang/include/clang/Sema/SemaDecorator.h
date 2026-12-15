@@ -666,9 +666,14 @@ public:
   /// Whether \p VS was replaced (spec 12.4): its type is that of the tokens,
   /// not the template's.
   bool isReplacedVarSpecialization(const VarDecl *VS) const;
-  /// The on_instantiation metafunctions, run as decorators after the
-  /// template-head: they may return void.
-  llvm::SmallPtrSet<const Expr *, 4> HookCallees;
+  /// The metafunctions of on_instantiation, run as decorators after the
+  /// template-head, and of a base's on_derived, run as decorators of the
+  /// class: they may return void. The value is the action (the expansion
+  /// log names the hook).
+  llvm::DenseMap<const Expr *, int> HookCallees;
+  /// The round of the work queue running (from 1; 0: none), for the
+  /// expansion log.
+  unsigned WorkQueueRound = 0;
   /// While a metafunction applied with queue_meta_function runs (spec 15.3).
   unsigned MetaFunctionDepth = 0;
   /// The classes with bases, at their end (for on_derived attached later).
