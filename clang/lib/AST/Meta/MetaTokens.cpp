@@ -1944,6 +1944,16 @@ static bool evaluateRemove(MetaContext &Ctx, TokenInjectionSema &TIS,
   if (TokenInjectionDump *CF = TIS.getClassFinalDump())
     CF->noteAnnotationsChanged(
         R.getReflection().getAnnotationOperand()->getOwner());
+  if (TokenInjectionDump *Dump = TIS.getInjectionDump()) {
+    SourceLocation Loc = Ctx.getMetafunctionCallRange().getBegin();
+    Dump->recordText(
+        Dump->levelOf(Loc), "remove",
+        TokenInjectionDump::metafunctionName(Ctx.getCallingFunction()),
+        TokenInjectionDump::entityName(Owner), Loc, /*Extra=*/"",
+        TokenInjectionDump::annotationText(
+            Ctx.getASTContext(),
+            cast<CXX26AnnotationAttr>(R.getReflection().castAsAnnotation())));
+  }
   Result = APValue(ReflectionValue());
   return true;
 }
@@ -1986,6 +1996,12 @@ static bool evaluateSetBody(MetaContext &Ctx, TokenInjectionSema &TIS,
         FD, /*Body=*/true, Body,
         TokenInjectionDump::metafunctionName(Ctx.getCallingFunction()),
         Ctx.getMetafunctionCallRange().getBegin());
+  if (TokenInjectionDump *Dump = TIS.getInjectionDump()) {
+    SourceLocation Loc = Ctx.getMetafunctionCallRange().getBegin();
+    Dump->record(Dump->levelOf(Loc), "set_body",
+                 TokenInjectionDump::metafunctionName(Ctx.getCallingFunction()),
+                 TokenInjectionDump::entityName(FD), Loc, /*Extra=*/"", Body);
+  }
   Result = APValue(ReflectionValue());
   return true;
 }
@@ -2057,6 +2073,12 @@ static bool evaluateSetInitializer(MetaContext &Ctx, TokenInjectionSema &TIS,
         D, /*Body=*/false, Init,
         TokenInjectionDump::metafunctionName(Ctx.getCallingFunction()),
         Ctx.getMetafunctionCallRange().getBegin());
+  if (TokenInjectionDump *Dump = TIS.getInjectionDump()) {
+    SourceLocation Loc = Ctx.getMetafunctionCallRange().getBegin();
+    Dump->record(Dump->levelOf(Loc), "set_initializer",
+                 TokenInjectionDump::metafunctionName(Ctx.getCallingFunction()),
+                 TokenInjectionDump::entityName(D), Loc, /*Extra=*/"", Init);
+  }
   Result = APValue(ReflectionValue());
   return true;
 }
@@ -2115,6 +2137,23 @@ static bool evaluateEdit(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   }
   if (TokenInjectionDump *CF = TIS->getClassFinalDump())
     CF->noteAnnotationsChanged(Entity);
+  // The expansion log: the annotation added (the last one).
+  if (TokenInjectionDump *Dump = TIS->getInjectionDump()) {
+    const Decl *D = Entity;
+    if (const auto *TD = dyn_cast<TemplateDecl>(D))
+      D = TD->getTemplatedDecl();
+    const CXX26AnnotationAttr *Added = nullptr;
+    for (const auto *A : D->specific_attrs<CXX26AnnotationAttr>())
+      if (!A->isRemoved())
+        Added = A;
+    SourceLocation Loc = Ctx.getMetafunctionCallRange().getBegin();
+    Dump->recordText(
+        Dump->levelOf(Loc), "annotate",
+        TokenInjectionDump::metafunctionName(Ctx.getCallingFunction()),
+        TokenInjectionDump::entityName(Entity), Loc, /*Extra=*/"",
+        Added ? TokenInjectionDump::annotationText(Ctx.getASTContext(), Added)
+              : "");
+  }
   Result = APValue(ReflectionValue());
   return true;
 }
