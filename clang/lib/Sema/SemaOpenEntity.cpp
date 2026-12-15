@@ -49,17 +49,16 @@ void OpenClass::addField(FieldDecl *FD) {
     Collector->Add(FD, Segment);
 }
 
-SmallVector<FieldDecl *, 8> OpenClass::getFields() const {
-  SmallVector<FieldDecl *, 8> Out;
-  if (InstantiatedFields) {
-    for (Decl *D : *InstantiatedFields)
-      if (auto *FD = dyn_cast<FieldDecl>(D))
-        Out.push_back(FD);
-    return Out;
-  }
-  ArrayRef<FieldDecl *> F = Collector->getFields(Segment);
-  Out.append(F.begin(), F.end());
-  return Out;
+size_t OpenClass::fieldListSize() const {
+  return InstantiatedFields ? InstantiatedFields->size()
+                            : Collector->getNumFields(Segment);
+}
+
+void OpenClass::truncateFields(size_t N) {
+  if (InstantiatedFields)
+    InstantiatedFields->truncate(N);
+  else
+    Collector->Truncate(Segment, N);
 }
 
 bool OpenClass::removeField(FieldDecl *FD) {
@@ -796,8 +795,26 @@ void SemaOpenEntity::removeMembers(OpenClass &OC, ArrayRef<Decl *> Members) {
   RD->recomputeDefinitionData(KeepAbstract);
 }
 
+void SemaOpenEntity::removeTrailingMembers(OpenClass &OC, Decl *LastBefore) {
+  CXXRecordDecl *RD = OC.getClass();
+  SmallVector<Decl *, 8> Tail;
+  for (Decl *D = LastBefore ? LastBefore->getNextDeclInContext()
+                            : *RD->decls_begin();
+       D; D = D->getNextDeclInContext())
+    Tail.push_back(D);
+  for (size_t I = Tail.size(); I--;) {
+    forgetMember(RD, nullptr, Tail[I]);
+    RD->removeDecl(Tail[I], I ? Tail[I - 1] : LastBefore);
+  }
+}
+
 void SemaOpenEntity::removeFromClass(CXXRecordDecl *RD, OpenClass *OC,
                                      Decl *D) {
+  forgetMember(RD, OC, D);
+  RD->removeDecl(D);
+}
+
+void SemaOpenEntity::forgetMember(CXXRecordDecl *RD, OpenClass *OC, Decl *D) {
   Sema &S = SemaRef;
   if (auto *ND = dyn_cast<NamedDecl>(D)) {
     // Unqualified lookup inside the member specification goes through the
@@ -817,7 +834,6 @@ void SemaOpenEntity::removeFromClass(CXXRecordDecl *RD, OpenClass *OC,
     assert(Removed && "a field of an open class is in its field list");
     (void)Removed;
   }
-  RD->removeDecl(D);
   markRemovedMember(D);
   if (auto *Friend = dyn_cast<FriendDecl>(D)) {
     if (NamedDecl *ND = Friend->getFriendDecl()) {

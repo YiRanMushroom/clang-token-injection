@@ -89,6 +89,19 @@ public:
     return false;
   }
 
+  /// The number of fields of the class of segment \p Segment (token
+  /// injection).
+  size_t getNumFields(unsigned Segment) const { return FieldCount[Segment]; }
+
+  /// Keeps the first \p N fields of the class of segment \p Segment (token
+  /// injection: an undo of a parse that added the others).
+  void Truncate(unsigned Segment, size_t N) {
+    size_t End = getSegmentEnd(Segment);
+    size_t Begin = End - FieldCount[Segment];
+    Fields.erase(Fields.begin() + Begin + N, Fields.begin() + End);
+    FieldCount[Segment] = N;
+  }
+
   /// getCurNumField - The number of fields added to the currently parsed class.
   size_t getCurNumFields() const {
     assert(!FieldCount.empty() && "no currently-parsed class");

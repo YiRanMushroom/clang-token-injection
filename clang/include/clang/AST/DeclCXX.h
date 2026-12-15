@@ -685,6 +685,21 @@ public:
   DefinitionDataSnapshot saveDefinitionData() const;
   void restoreDefinitionData(const DefinitionDataSnapshot &Saved);
 
+  /// What adding members changes besides the bits of the definition data:
+  /// the friend chain, the conversion functions, the bases whose constructors
+  /// are inherited and the member flags of RecordDecl (token injection: the
+  /// undo of a parse that added members to a class being defined restores
+  /// them, instead of recomputing them from every member).
+  struct MemberListSnapshot {
+    FriendDecl *FirstFriend;
+    SmallVector<DeclAccessPair, 4> Conversions;
+    SmallVector<bool, 4> InheritConstructors;
+    bool HasObjectMember, HasVolatileMember, HasUninitializedExplicitInitFields;
+    RecordArgPassingKind ArgPassing;
+  };
+  MemberListSnapshot saveMemberLists() const;
+  void restoreMemberLists(const MemberListSnapshot &Saved);
+
   /// Whether every read of a field of the definition data through a property
   /// getter of this class (any redeclaration) is reported to the
   /// ASTContext's CXXRecordReadObserver, which must be set while it is (token

@@ -85,11 +85,13 @@ public:
   LateParts *getLateParts() const { return Late.get(); }
   void setLateParts(std::unique_ptr<LateParts> L) { Late = std::move(L); }
 
-  /// The fields that ActOnFields will lay out, so far. They include a field
-  /// that is not a member: one that redeclares a member (invalid).
-  SmallVector<FieldDecl *, 8> getFields() const;
-  /// Takes \p FD out of them (an undo of a parse that added it).
-  void dropField(FieldDecl *FD) { removeField(FD); }
+  /// The fields that ActOnFields will lay out, so far, include a field that
+  /// is not a member: one that redeclares a member (invalid).
+  /// The length of the field list, for truncateFields.
+  size_t fieldListSize() const;
+  /// Takes out the fields added after the list had \p N entries (an undo of
+  /// a parse that added them; one that redeclares a member included).
+  void truncateFields(size_t N);
 
 private:
   friend class ::clang::SemaOpenEntity;
@@ -379,6 +381,17 @@ private:
   /// Removes \p D from its class \p RD (lookup, the scopes being parsed,
   /// the field list of \p OC if any) and marks it removed.
   void removeFromClass(CXXRecordDecl *RD, sema::OpenClass *OC, Decl *D);
+  /// What removeFromClass does besides taking \p D out of the member list.
+  void forgetMember(CXXRecordDecl *RD, sema::OpenClass *OC, Decl *D);
+
+public:
+  /// Takes out the members of the open class \p OC declared after \p
+  /// LastBefore (all of them if it is null), in time proportional to their
+  /// number: the undo of a parse that added them, which restores the
+  /// definition data and the field list itself (FIX-A5-CLASS-TRIAL).
+  void removeTrailingMembers(sema::OpenClass &OC, Decl *LastBefore);
+
+private:
   /// Whether the member \p D, just declared in the complete class of the
   /// current addition, may not be added; diagnoses it.
   bool rejectCompleteClassMember(Decl *D);
