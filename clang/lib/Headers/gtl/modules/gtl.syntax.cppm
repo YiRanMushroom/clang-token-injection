@@ -6,12 +6,14 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// import gtl.syntax; gives what #include <gtl/syntax> gives: the declarations
-// of the header, macros included, exported. Its standard headers are included
-// first, in the global module fragment, so that the include in the purview adds
-// only the gtl declarations; extern "C++" keeps them in the global module, so
-// that other gtl modules exporting the same declarations agree
-// (recon/spec/behavior.md 17).
+// import gtl.syntax; gives what #include <gtl/syntax> gives
+// (recon/spec/behavior.md 17): its declarations, exported, and the modules
+// of the gtl headers it includes. The global module fragment includes what
+// the header includes, in its order (test/Headers/gtl-module-includes.cpp
+// checks that the lists match); the header itself, included with quotes, is
+// the purview's one include, so -Winclude-angled-in-module-purview stays
+// on. extern "C++" keeps the declarations in the global module, so that gtl
+// modules that export the same ones agree.
 //
 //===----------------------------------------------------------------------===//
 
@@ -22,9 +24,6 @@ module;
 
 export module gtl.syntax;
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Winclude-angled-in-module-purview"
 export extern "C++" {
-#include <gtl/syntax>
+#include "gtl/syntax"
 }
-#pragma clang diagnostic pop

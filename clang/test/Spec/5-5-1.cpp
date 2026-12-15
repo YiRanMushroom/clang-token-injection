@@ -20,8 +20,14 @@
 // RUN: %{cc} -fmodule-file=std=std.pcm -fsyntax-only -Xclang -verify -DSTD reflect.cpp
 // RUN: %{cc} -fsyntax-only -Xclang -verify using.cpp
 // 17.4: `import std.all; import gtl.macros;` is enough for gtl::import_c_macros.
-// RUN: %{cc} --precompile %S/../../lib/Headers/gtl/modules/gtl.macros.cppm -o gtl.macros.pcm
-// RUN: %{cc} -fmodule-file=std.all=std.all.pcm -fmodule-file=gtl.macros=gtl.macros.pcm -fsyntax-only -Xclang -verify gl.cppm
+// gtl.macros imports the modules of the gtl headers its header includes.
+// RUN: %{cc} -fprebuilt-module-path=. --precompile %S/../../lib/Headers/gtl/modules/gtl.tokens.cppm -o gtl.tokens.pcm
+// RUN: %{cc} -fprebuilt-module-path=. --precompile %S/../../lib/Headers/gtl/modules/gtl.text.cppm -o gtl.text.pcm
+// RUN: %{cc} -fprebuilt-module-path=. --precompile %S/../../lib/Headers/gtl/modules/gtl.preprocessor.cppm -o gtl.preprocessor.pcm
+// RUN: %{cc} -fprebuilt-module-path=. --precompile %S/../../lib/Headers/gtl/modules/gtl.vector.cppm -o gtl.vector.pcm
+// RUN: %{cc} -fprebuilt-module-path=. --precompile %S/../../lib/Headers/gtl/modules/gtl.hash_map.cppm -o gtl.hash_map.pcm
+// RUN: %{cc} -fprebuilt-module-path=. --precompile %S/../../lib/Headers/gtl/modules/gtl.macros.cppm -o gtl.macros.pcm
+// RUN: %{cc} -fmodule-file=std.all=std.all.pcm -fprebuilt-module-path=. -fsyntax-only -Xclang -verify gl.cppm
 
 //--- example.cpp
 // expected-no-diagnostics
