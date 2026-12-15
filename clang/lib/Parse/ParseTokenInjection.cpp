@@ -645,10 +645,19 @@ bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
         return true;
       break;
     case tok::kw_consteval:
-    case tok::kw_static:
+    case tok::kw_static: {
+      // Not 'if consteval {' or 'if !consteval {', a statement.
+      auto Prev = [&](size_t K) {
+        return I >= K ? Toks[I - K].getKind() : tok::unknown;
+      };
+      if (T.is(tok::kw_consteval) &&
+          (Prev(1) == tok::kw_if ||
+           (Prev(1) == tok::exclaim && Prev(2) == tok::kw_if)))
+        break;
       if (Next(1) == tok::l_brace)
         return true;
       break;
+    }
     case tok::at:
       return true;
     default:

@@ -853,6 +853,8 @@ private:
   void lexDeclaration(const Decl *D, SmallVectorImpl<Token> &Out) const;
 
 public:
+  /// Whether a base of \p RD, direct or not, has on_derived metafunctions.
+  bool hasDerivedHooksFrom(const CXXRecordDecl *RD);
   /// std::meta::add_base added a base to the open class \p RD; kept if its
   /// decorators are running (a replacement gets it, spec 11.2).
   void noteAddedBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,

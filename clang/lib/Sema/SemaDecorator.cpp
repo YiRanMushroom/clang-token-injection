@@ -2103,6 +2103,15 @@ void SemaDecorator::collectOnDerived(const CXXRecordDecl *RD,
   Walk(Walk, RD);
 }
 
+bool SemaDecorator::hasDerivedHooksFrom(const CXXRecordDecl *RD) {
+  if (DerivedHooks.empty())
+    return false;
+  llvm::SmallPtrSet<const Decl *, 4> Seen;
+  SmallVector<Hook, 2> Items;
+  collectOnDerived(RD, Seen, Items);
+  return !Items.empty();
+}
+
 bool SemaDecorator::attachOnDerived(Decl *Entity, const Decl *Metafn,
                                     SourceLocation Loc) {
   if (auto *CT = dyn_cast<ClassTemplateDecl>(Entity))
