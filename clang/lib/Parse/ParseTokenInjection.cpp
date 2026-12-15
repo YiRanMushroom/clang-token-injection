@@ -3479,21 +3479,15 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
         if (K != E - 2)
           Fresh(Out[K].T, Loc);
     }
-    if (I)
-      for (size_t J = From, N = Out.size(); J != N; ++J)
-        if (Out[J].T.getLocation().isValid())
-          Fresh(Out[J].T, Site);
+    for (size_t J = From, N = Out.size(); J != N; ++J) {
+      if (I && Out[J].T.getLocation().isValid())
+        Fresh(Out[J].T, Site);
+      PackCopyTokens.insert(Out[J].T.getLocation());
+    }
   };
   // A copied pattern: the input of a macro call in a copy ends where the
   // copy ends, at End (and at the token after the last copy, After).
-  auto Copied = [&](ArrayRef<Tk> Pattern, SourceLocation End, const Tk *After,
-                    SourceLocation Site) {
-    // A copy is at the pattern, or (relocated) at the '...'.
-    for (SourceRange R : {SourceRange(Pattern.front().T.getLocation(),
-                                      Pattern.back().T.getLocation()),
-                          SourceRange(Site)})
-      if (!llvm::is_contained(PackCopyPatterns, R))
-        PackCopyPatterns.push_back(R);
+  auto Copied = [&](SourceLocation End, const Tk *After) {
     PackCopyEnds.insert(End);
     if (After)
       PackCopyEnds.insert(After->T.getLocation());
@@ -3553,7 +3547,7 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
           Copy(Pattern, K, Out, T.getLocation());
           Out.push_back(Punct(tok::r_paren, T.getLocation()));
         }
-        Copied(Pattern, Op.T.getLocation(), nullptr, T.getLocation());
+        Copied(Op.T.getLocation(), nullptr);
         I = End - 1;
         continue;
       }
@@ -3574,7 +3568,7 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
         Out.append(Init.begin(), Init.end());
       for (unsigned K = 0; K + 1 < Size + Binary; ++K)
         Out.push_back(Punct(tok::r_paren, T.getLocation()));
-      Copied(Left, Op.T.getLocation(), nullptr, T.getLocation());
+      Copied(Op.T.getLocation(), nullptr);
       I = End - 1;
       continue;
     }
@@ -3596,7 +3590,7 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
         if (K)
           Out.push_back(Punct(tok::r_paren, T.getLocation()));
       }
-      Copied(Pattern, Op.T.getLocation(), nullptr, T.getLocation());
+      Copied(Op.T.getLocation(), nullptr);
       I = End - 1;
       continue;
     }
@@ -3613,7 +3607,7 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
         Out.push_back(Punct(tok::comma, T.getLocation()));
       Copy(Pattern, K, Out, T.getLocation());
     }
-    Copied(Pattern, T.getLocation(), Next, T.getLocation());
+    Copied(T.getLocation(), Next);
     // No element: the comma before or after the expansion goes too.
     if (!Size) {
       if (!Out.empty() && Out.back().T.is(tok::comma))

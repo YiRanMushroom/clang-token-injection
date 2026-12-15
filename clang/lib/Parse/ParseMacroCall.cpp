@@ -2176,16 +2176,7 @@ void TokenInjectionParser::beginInput(InputMode Mode, SourceLocation Call) {
   S.Id = NextInputSession++;
   S.Mode = Mode;
   S.Current = P.Tok.getLocation();
-  if (!PackCopyPatterns.empty()) {
-    SourceManager &SM = P.PP.getSourceManager();
-    SourceLocation L = SM.getFileLoc(Call.isValid() ? Call : S.Current);
-    for (SourceRange R : PackCopyPatterns)
-      if (!SM.isBeforeInTranslationUnit(L, SM.getFileLoc(R.getBegin())) &&
-          !SM.isBeforeInTranslationUnit(SM.getFileLoc(R.getEnd()), L)) {
-        S.InCopy = true;
-        break;
-      }
-  }
+  S.InCopy = PackCopyTokens.contains(Call.isValid() ? Call : S.Current);
   InputSessions.push_back(std::move(S));
 }
 
