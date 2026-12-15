@@ -1033,15 +1033,14 @@ const TokenSequence *SemaTokenInjection::callMacro(
   Sema &S = SemaRef;
   // Spec 3a.2 (CTAD): a call of a constructor declaration that was read at
   // the definition is not run again by a read of the member list.
-  if (!ClassMemberReads.empty())
-    if (const TokenSequence *Once =
-            OnceExpansions.lookup(NameLoc.getRawEncoding()))
+  for (const ClassMemberRead &Read : llvm::reverse(ClassMemberReads))
+    if (const TokenSequence *Once = Read.Once.lookup(NameLoc))
       return Once;
   const TokenSequence *Expansion =
       callMacroNow(Sc, R, CallSS, Name, NameLoc, TemplateArgs, ReceiverTokens,
                    IsArrow, Args, Site, DumpKind, Block);
   if (CollectingOnce && Expansion)
-    CollectingOnce->push_back({NameLoc.getRawEncoding(), Expansion});
+    CollectingOnce->push_back({NameLoc, Expansion});
   return Expansion;
 }
 

@@ -145,8 +145,10 @@ public:
   /// constructors written at the top level of the kept member list \p Toks
   /// of \p TagDecl into the pattern, so that implicit deduction guides come
   /// from them. One that fails (a member's name, ...) is dropped.
-  void readKeptConstructors(Decl *TagDecl, CXXRecordDecl *RD,
-                            ArrayRef<Token> Toks);
+  /// \p Once: the expansions of their macro calls, which ran once.
+  void readKeptConstructors(
+      Decl *TagDecl, CXXRecordDecl *RD, ArrayRef<Token> Toks,
+      SmallVectorImpl<std::pair<SourceLocation, const TokenSequence *>> &Once);
   /// The constructor declarations of a kept member list are being read.
   bool ReadingKeptConstructors = false;
 

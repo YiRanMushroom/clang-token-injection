@@ -1195,7 +1195,12 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
   // As Sema::ActOnTag starts a definition.
   Copy->startDefinition();
   ClassMemberCopies[Instantiation] = Copy;
-  ClassMemberReads.push_back({Copy, Pattern});
+  ClassMemberRead &Read = ClassMemberReads.emplace_back();
+  Read.Copy = Copy;
+  Read.Pattern = Pattern;
+  for (Expr *E : A->once())
+    Read.Once[E->getBeginLoc()] =
+        cast<InjectedTokensExpr>(E)->getPlaceholder()->getTokens();
   llvm::scope_exit PopRead([&] { ClassMemberReads.pop_back(); });
   // As readTemplateBodyAt.
   TemplateCodeParse State{&Args,
@@ -1214,31 +1219,42 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
                                      Site, Pattern->getBraceRange());
   // Each constructor that gave a guide is read as it was found: it is a
   // constructor of the copy, its name where it was.
-  auto G = GuideConstructors.find(Pattern);
-  if (G != GuideConstructors.end()) {
-    llvm::SmallDenseSet<SourceLocation, 4> Read;
-    for (Decl *D : Copy->decls()) {
-      if (auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+  auto Constructors = [](const CXXRecordDecl *RD) {
+    SmallVector<const CXXConstructorDecl *, 4> Out;
+    for (const Decl *D : RD->decls()) {
+      if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
         D = FTD->getTemplatedDecl();
-      if (isa<CXXConstructorDecl>(D))
-        Read.insert(D->getLocation());
+      if (const auto *CD = dyn_cast<CXXConstructorDecl>(D))
+        Out.push_back(CD);
     }
-    for (const GuideConstructor &C : G->second)
-      if (!Read.contains(C.NameLoc)) {
-        Diag(Loc, diag::err_ti_guide_constructor_not_read)
-            << C.Shown << SR.Context.getCanonicalTagType(Instantiation);
-        Diag(C.NameLoc, diag::note_ti_guide_constructor);
-      }
-  }
+    return Out;
+  };
+  llvm::SmallDenseSet<SourceLocation, 4> ReadAt;
+  for (const CXXConstructorDecl *CD : Constructors(Copy))
+    ReadAt.insert(CD->getLocation());
+  for (const CXXConstructorDecl *CD : Constructors(Pattern))
+    if (const auto *G = CD->getAttr<TIGuideConstructorAttr>();
+        G && !ReadAt.contains(CD->getLocation())) {
+      Diag(Loc, diag::err_ti_guide_constructor_not_read)
+          << G->getShown() << SR.Context.getCanonicalTagType(Instantiation);
+      Diag(CD->getLocation(), diag::note_ti_guide_constructor);
+    }
   return Copy;
 }
 
 CXXRecordDecl *
 SemaTokenInjection::classMembersReadPattern(const CXXRecordDecl *Copy) const {
-  for (const auto &[Read, Pattern] : ClassMemberReads)
-    if (Read == Copy)
-      return Pattern;
+  for (const ClassMemberRead &R : ClassMemberReads)
+    if (R.Copy == Copy)
+      return R.Pattern;
   return nullptr;
+}
+
+Expr *SemaTokenInjection::BuildOnceExpansion(const InjectionSite &Site,
+                                             const OnceExpansion &Once) {
+  return BuildInjectedTokensExpr(Site, Once.second, SourceRange(Once.first),
+                                 /*Operands=*/{}, InjectedTokensCall())
+      .get();
 }
 
 CXXRecordDecl *
