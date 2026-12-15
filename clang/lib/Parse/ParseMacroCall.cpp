@@ -485,7 +485,9 @@ static bool sameCallToken(const Token &A, const Token &B) {
 
 bool TokenInjectionParser::MacroCallParser::sameCall(
     const MacroCallResult &R) const {
-  return R.Instantiation == instantiation() && R.Args.size() == Args.size() &&
+  return R.Instantiation == instantiation() &&
+         R.PackIndex == P.Actions.TokenInjection().templateCodePackIndex() &&
+         R.Args.size() == Args.size() &&
          llvm::equal(R.Args, Args, sameCallToken) &&
          R.Receiver.size() == ReceiverTokens.size() &&
          llvm::equal(R.Receiver, ReceiverTokens, sameCallToken);
@@ -1242,7 +1244,8 @@ void TokenInjectionParser::MacroCallParser::splice(
     Expansion.push_back(P.Tok);
   if (KeepResult)
     TIP.MacroCallResults[placeKey()].push_back(
-        {instantiation(), SmallVector<Token, 8>(Args.begin(), Args.end()),
+        {instantiation(), P.Actions.TokenInjection().templateCodePackIndex(),
+         SmallVector<Token, 8>(Args.begin(), Args.end()),
          SmallVector<Token, 4>(ReceiverTokens.begin(), ReceiverTokens.end()),
          ResultSkip, std::move(QueuedSeqs), Exp.Tokens, Exp.IsExpression,
          std::move(CopyLocs)});
