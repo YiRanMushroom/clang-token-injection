@@ -32,6 +32,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <gtl/detail/raw>
 #include <gtl/text>
 
 namespace gtl {
@@ -39,10 +40,6 @@ namespace gtl {
 class string;
 
 namespace __str {
-[[noreturn]] consteval void __error(std::string_view __what) {
-  std::meta::library_error(__what);
-}
-
 /// A text a gtl::string takes: what converts to std::string_view, but not a
 /// gtl::string (those have their own overloads) nor a character.
 template <class _Tp>
@@ -74,18 +71,7 @@ class string {
   consteval void __changed() { __view_ = nullptr; }
   /// Room for \p __need characters, the text kept.
   consteval void __grow(std::size_t __need) {
-    if (__need <= __cap_)
-      return;
-    std::size_t __c = __cap_ * 2 > __need ? __cap_ * 2 : __need;
-    if (__c < 16)
-      __c = 16;
-    std::meta::raw::address __q = std::meta::raw::alloc(__c);
-    if (__n_)
-      std::meta::raw::copy(__q, __p_, __n_);
-    if (__p_)
-      std::meta::raw::free(__p_);
-    __p_ = __q;
-    __cap_ = __c;
+    __detail::__raw_grow(__p_, __cap_, __n_, __need, 1, 16);
   }
   // A position past the end: std::out_of_range, as std::string throws.
   consteval void __check_pos(std::size_t __pos, const char *__what) const {
@@ -298,7 +284,7 @@ public:
   }
   consteval void pop_back() {
     if (__n_ == 0)
-      __str::__error("gtl::string::pop_back: empty string");
+      __detail::__error("gtl::string::pop_back: empty string");
     --__n_;
     __changed();
   }
