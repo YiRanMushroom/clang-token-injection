@@ -15,15 +15,19 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/NativeBuildCache.h"
-#include "clang/Sema/NativeUnitBuilder.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/Version.h"
 #include "clang/Lex/PreprocessorOptions.h"
+#include "clang/Options/OptionUtils.h"
+#include "clang/Options/Options.h"
+#include "clang/Sema/NativeUnitBuilder.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Object/COFF.h"
 #include "llvm/Object/COFFImportFile.h"
+#include "llvm/Option/Arg.h"
+#include "llvm/Option/OptTable.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/IOSandbox.h"
 #include "llvm/Support/LockFileManager.h"
@@ -380,10 +384,12 @@ std::string NativeBuildCache::recordObject(StringRef SourceKey,
 /// of a compile that its depfile does not list.
 static std::vector<std::string> moduleFilesOf(ArrayRef<std::string> Options) {
   std::vector<std::string> Out;
-  for (StringRef O : Options)
-    if (O.consume_front("-fmodule-file="))
-      Out.push_back(O.rsplit('=').second.empty() ? O.str()
-                                                 : O.rsplit('=').second.str());
+  forEachOption(Options, llvm::opt::Visibility(options::ClangOption),
+                [&](const llvm::opt::Arg &A, ArrayRef<std::string>) {
+                  if (A.getOption().matches(options::OPT_fmodule_file))
+                    Out.push_back(
+                        splitModuleFileValue(A.getValue()).second.str());
+                });
   return Out;
 }
 
@@ -649,9 +655,11 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
   // key of its own (the header's object key is part of it).
   // The header is the same for every module: built without module files.
   std::vector<std::string> Pch(N), Keys = SourceKeys, PreludeOpts;
-  for (const std::string &O : Opts)
-    if (!StringRef(O).starts_with("-fmodule-file="))
-      PreludeOpts.push_back(O);
+  forEachOption(Opts, llvm::opt::Visibility(options::ClangOption),
+                [&](const llvm::opt::Arg &A, ArrayRef<std::string> Words) {
+                  if (!A.getOption().matches(options::OPT_fmodule_file))
+                    llvm::append_range(PreludeOpts, Words);
+                });
   for (size_t I = 0; I != N; ++I) {
     if (Sources[I].Prelude.empty())
       continue;

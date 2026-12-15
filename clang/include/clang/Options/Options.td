@@ -4258,14 +4258,17 @@ defm splice_ctor_dtor : BoolFOption<"splice-ctor-dtor",
   PosFlag<SetTrue, [], [], "Allow reflections of constructors and destructors "
           "to be spliced in calls (implies -freflection)">,
   NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
-def fnative_macro_lib_EQ : Joined<["-"], "fnative-macro-lib=">, Group<f_Group>,
+// The options of a compilation's own native code and dumps (4.1, 4.6): its
+// native builds do not take them (RenderNativeOptions).
+def gcpp_Group : OptionGroup<"<gcpp group>">, Group<f_Group>, DocFlatten;
+def fnative_macro_lib_EQ : Joined<["-"], "fnative-macro-lib=">, Group<gcpp_Group>,
   MetaVarName<"<path>">,
   HelpText<"The built code of the native modules (token injection, "
            "chapter 4)">,
   MarshallingInfoStringVector<LangOpts<"NativeMacroLibs">>,
   ShouldParseIf<cplusplus.KeyPath>;
 def fnative_module_file_EQ : Joined<["-"], "fnative-module-file=">,
-  Group<f_Group>, MetaVarName<"<file>">,
+  Group<gcpp_Group>, MetaVarName<"<file>">,
   HelpText<"A compiled module file of the native compile-time code (may be "
            "given several times)">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeModuleFiles">>;
@@ -4285,20 +4288,20 @@ def fconsteval_profile_limit_EQ : Joined<["-"], "fconsteval-profile-limit=">,
   HelpText<"Lines per table of the constant-evaluation profile (default 100, "
            "0: all)">,
   MarshallingInfoInt<FrontendOpts<"ConstevalProfileLimit">, "100">;
-def fnative_calls_EQ : Joined<["-"], "fnative-calls=">, Group<f_Group>,
+def fnative_calls_EQ : Joined<["-"], "fnative-calls=">, Group<gcpp_Group>,
   MetaVarName<"<mode>">, Values<"in-process,isolated,none">,
   HelpText<"How calls of native compile-time code are run: in this process "
            "(in-process, the default), in a separate process, "
            "clang-native-helper next to the compiler (isolated, clangd's "
            "default) or not at all (none)">,
   MarshallingInfoString<PreprocessorOpts<"NativeCalls">, [{"in-process"}]>;
-def fnative_helper_optional : Flag<["-"], "fnative-helper-optional">,
+def fnative_helper_optional : Flag<["-"], "fnative-helper-optional">, Group<gcpp_Group>,
   Visibility<[CC1Option]>,
   HelpText<"-fnative-calls=isolated: without clang-native-helper, run no "
            "native call (with a remark) instead of an error">,
   MarshallingInfoFlag<PreprocessorOpts<"NativeHelperOptional">>;
 def fnative_cache_path_EQ : Joined<["-"], "fnative-cache-path=">,
-  Group<f_Group>, MetaVarName<"<dir>">,
+  Group<gcpp_Group>, MetaVarName<"<dir>">,
   HelpText<"Where the code generated for native compile-time code is kept "
            "(default: $XDG_CACHE_HOME/gtl-native, "
            "~/.cache/gtl-native, %LOCALAPPDATA%\\gtl-native)">,
@@ -4307,26 +4310,26 @@ def fnative_cache_path_EQ : Joined<["-"], "fnative-cache-path=">,
 // native compile-time code is compiled with too (the driver adds them; cc1
 // only): the language options and where headers, libraries and the toolchain
 // are found.
-def fnative_compile_arg_EQ : Joined<["-"], "fnative-compile-arg=">,
+def fnative_compile_arg_EQ : Joined<["-"], "fnative-compile-arg=">, Group<gcpp_Group>,
   Visibility<[CC1Option]>,
   HelpText<"An option of the driver's command line for the generated native "
            "code">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeCompileArgs">>;
 // The other options of the driver's command line (cc1 only): the native code
 // gets them only when it is built for the program's target.
-def fnative_program_arg_EQ : Joined<["-"], "fnative-program-arg=">,
+def fnative_program_arg_EQ : Joined<["-"], "fnative-program-arg=">, Group<gcpp_Group>,
   Visibility<[CC1Option]>,
   HelpText<"An option of the driver's command line, for native code built "
            "for the program's target">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeProgramArgs">>;
 // The preprocessor options of the driver's command line (cc1 only): the
 // modules the compiler builds natively get them whatever their target.
-def fnative_preprocessor_arg_EQ : Joined<["-"], "fnative-preprocessor-arg=">,
+def fnative_preprocessor_arg_EQ : Joined<["-"], "fnative-preprocessor-arg=">, Group<gcpp_Group>,
   Visibility<[CC1Option]>,
   HelpText<"A preprocessor option of the driver's command line, for the "
            "modules built natively">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativePreprocessorArgs">>;
-def fnative_target_EQ : Joined<["-"], "fnative-target=">, Group<f_Group>,
+def fnative_target_EQ : Joined<["-"], "fnative-target=">, Group<gcpp_Group>,
   MetaVarName<"<triple>">,
   HelpText<"The target of native builds (default: the program's target if it "
            "runs on this machine, else this machine's)">,
@@ -4334,34 +4337,34 @@ def fnative_target_EQ : Joined<["-"], "fnative-target=">, Group<f_Group>,
 def Xnative : Separate<["-"], "Xnative">, Visibility<[ClangOption]>,
   MetaVarName<"<arg>">,
   HelpText<"Pass <arg> to native builds (compiling and linking)">;
-def fnative_extra_arg_EQ : Joined<["-"], "fnative-extra-arg=">,
+def fnative_extra_arg_EQ : Joined<["-"], "fnative-extra-arg=">, Group<gcpp_Group>,
   Visibility<[CC1Option]>,
   HelpText<"An -Xnative argument: last on every native compile and link">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeExtraArgs">>;
 def fnative_library_dir_EQ : Joined<["-"], "fnative-library-dir=">,
-  Group<f_Group>, MetaVarName<"<dir>">,
+  Group<gcpp_Group>, MetaVarName<"<dir>">,
   HelpText<"A directory searched for the shared libraries native code "
            "depends on when it is loaded">,
   MarshallingInfoStringVector<PreprocessorOpts<"NativeLibraryDirs">>;
 def fdump_lang_injection_EQ : Joined<["-"], "fdump-lang-injection=">,
-  Group<f_Group>, MetaVarName<"<file>">,
+  Group<gcpp_Group>, MetaVarName<"<file>">,
   HelpText<"Write the expansion log of token injection (macro expansions, "
            "injections, one record per event) to <file> (stdout, stderr: "
            "those streams)">,
   MarshallingInfoString<LangOpts<"TokenInjectionDumpFile">>,
   ShouldParseIf<cplusplus.KeyPath>;
 def fdump_lang_class_final_EQ : Joined<["-"], "fdump-lang-class-final=">,
-  Group<f_Group>, MetaVarName<"<file>">,
+  Group<gcpp_Group>, MetaVarName<"<file>">,
   HelpText<"Write the final definitions of the classes that metaprogramming "
            "changed to <file> (stdout, stderr: those streams)">,
   MarshallingInfoString<LangOpts<"TokenInjectionClassDumpFile">>,
   ShouldParseIf<cplusplus.KeyPath>;
 } // let Visibility = [ClangOption, CC1Option]
 def fdump_lang_injection : Flag<["-"], "fdump-lang-injection">,
-  Group<f_Group>,
+  Group<gcpp_Group>,
   HelpText<"Write the expansion log of token injection to <output>.injection">;
 def fdump_lang_class_final : Flag<["-"], "fdump-lang-class-final">,
-  Group<f_Group>,
+  Group<gcpp_Group>,
   HelpText<"Write the final definitions of the classes that metaprogramming "
            "changed to <output>.class-final">;
 def ftarget_import_file_EQ : Joined<["-"], "ftarget-import-file=">,
@@ -4374,27 +4377,27 @@ def fmodule_version_EQ : Joined<["-"], "fmodule-version=">,
   Values<"target,native">,
   HelpText<"Compile the target (default) or the native version of the unit">;
 def fnative_machine : Flag<["-"], "fnative-machine">,
-  Group<f_Group>, Visibility<[ClangOption]>,
+  Group<gcpp_Group>, Visibility<[ClangOption]>,
   HelpText<"Compile (or link) for the native machine with the native options: "
            "-fnative-target, without the program's target and code-generation "
            "options when the targets differ, -Xnative arguments last">;
 def fnative_module_dir_EQ : Joined<["-"], "fnative-module-dir=">,
-  Group<f_Group>, Visibility<[ClangOption]>, MetaVarName<"<dir>">,
+  Group<gcpp_Group>, Visibility<[ClangOption]>, MetaVarName<"<dir>">,
   HelpText<"On a native-version compile for the native machine: also write "
            "the module file to <dir>/<logical name>.pcm. On other compiles: "
            "use every module file in <dir> as -fnative-module-file">;
-def fgcpp_native_module_copy_EQ : Joined<["-"], "fgcpp-native-module-copy=">,
+def fgcpp_native_module_copy_EQ : Joined<["-"], "fgcpp-native-module-copy=">, Group<gcpp_Group>,
   Visibility<[CC1Option]>, MetaVarName<"<dir>">,
   HelpText<"Also write the module file to <dir>/<logical name>.pcm (spec 4.6)">,
   MarshallingInfoString<PreprocessorOpts<"GcppNativeModuleCopy">>;
-def fgcpp_native_build : Flag<["-"], "fgcpp-native-build">,
+def fgcpp_native_build : Flag<["-"], "fgcpp-native-build">, Group<gcpp_Group>,
   Visibility<[CC1Option]>,
   HelpText<"Compile the native version of the program's modules: units "
            "declared native are compiled, the others are empty, "
            "__GCPP_NATIVE__ is defined">,
   MarshallingInfoFlag<LangOpts<"GcppNativeBuild">>,
   ShouldParseIf<cplusplus.KeyPath>;
-def fgcpp_generated_native_unit : Flag<["-"], "fgcpp-generated-native-unit">,
+def fgcpp_generated_native_unit : Flag<["-"], "fgcpp-generated-native-unit">, Group<gcpp_Group>,
   Visibility<[CC1Option]>,
   HelpText<"The unit is generated by the compiler to call native code: it "
            "imports native versions of modules (native import), which only "

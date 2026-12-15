@@ -25,6 +25,8 @@
 #include "clang/Basic/Version.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/PreprocessorOptions.h"
+#include "clang/Options/OptionUtils.h"
+#include "clang/Options/Options.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/NativeBuildCache.h"
 #include "clang/Sema/NativeHelper.h"
@@ -35,6 +37,8 @@
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Option/Arg.h"
+#include "llvm/Option/OptTable.h"
 #include "llvm/Support/ConvertUTF.h"
 #include "llvm/Support/DynamicLibrary.h"
 #include "llvm/Support/FileSystem.h"
@@ -909,13 +913,13 @@ bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
   const std::vector<std::string> &Args = PPOpts.NativeCompileArgs;
   std::string Given = PPOpts.NativeTarget;
-  for (size_t I = 0; Given.empty() && I != Args.size(); ++I) {
-    StringRef A = Args[I];
-    if (A.consume_front("--target=") || A.consume_front("-target="))
-      Given = A.str();
-    else if ((A == "-target" || A == "--target") && I + 1 != Args.size())
-      Given = Args[++I];
-  }
+  // The last --target of the native compile options, as the driver takes it.
+  if (Given.empty())
+    forEachOption(Args, llvm::opt::Visibility(options::ClangOption),
+                  [&](const llvm::opt::Arg &A, ArrayRef<std::string>) {
+                    if (A.getOption().matches(options::OPT_target))
+                      Given = A.getValue();
+                  });
   std::string FromModules;
   const auto &Builds = PPOpts.NativeModuleBuilds;
   for (size_t I = 0; I != Builds.size(); ++I) {
