@@ -5,6 +5,7 @@ set(LLVM_LINK_COMPONENTS
   FrontendOpenMP
   MC
   Object
+  Option
   Support
   TargetParser
   )
@@ -160,5 +161,6 @@ add_clang_library(clangSema
   clangBasic
   clangEdit
   clangLex
+  clangOptions
   clangSupport
   )

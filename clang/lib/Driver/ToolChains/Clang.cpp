@@ -4484,19 +4484,77 @@ static bool isReportOnlyOption(const Option &O) {
       O.matches(options::OPT_v) || O.matches(options::OPT_save_temps) ||
       O.matches(options::OPT_save_temps_EQ))
     return true;
-  StringRef N = O.getPrefixedName();
-  N.consume_front("-fno-") || N.consume_front("-f");
-  for (StringRef P :
-       {"diagnostics", "color-diagnostics", "ansi-escape-codes",
-        "caret-diagnostics", "show-column", "show-source-location",
-        "message-length", "error-limit", "template-backtrace-limit",
-        "constexpr-backtrace-limit", "macro-backtrace-limit",
-        "spell-checking", "elide-type", "time-trace", "time-report",
-        "consteval-profile", "proc-stat-report", "crash-diagnostics",
-        "save-optimization-record", "optimization-record"})
-    if (N.starts_with(P))
-      return true;
-  return false;
+  // How diagnostics are shown, and the reports of timing, profiling,
+  // optimization records and crashes (their aliases match through them).
+  static constexpr options::ID Report[] = {
+      options::OPT_fansi_escape_codes,
+      options::OPT_fcaret_diagnostics,
+      options::OPT_fcaret_diagnostics_max_lines_EQ,
+      options::OPT_fcolor_diagnostics,
+      options::OPT_fconsteval_profile,
+      options::OPT_fconsteval_profile_EQ,
+      options::OPT_fconsteval_profile_limit_EQ,
+      options::OPT_fconstexpr_backtrace_limit_EQ,
+      options::OPT_fcrash_diagnostics_EQ,
+      options::OPT_fcrash_diagnostics_dir,
+      options::OPT_fcrash_diagnostics_tar,
+      options::OPT_fdiagnostics_absolute_paths,
+      options::OPT_fdiagnostics_color_EQ,
+      options::OPT_fdiagnostics_fixit_info,
+      options::OPT_fdiagnostics_format,
+      options::OPT_fdiagnostics_format_EQ,
+      options::OPT_fdiagnostics_hotness_threshold_EQ,
+      options::OPT_fdiagnostics_misexpect_tolerance_EQ,
+      options::OPT_fdiagnostics_parseable_fixits,
+      options::OPT_fdiagnostics_print_source_range_info,
+      options::OPT_fdiagnostics_show_category,
+      options::OPT_fdiagnostics_show_category_EQ,
+      options::OPT_fdiagnostics_show_hotness,
+      options::OPT_fdiagnostics_show_inlining_chain,
+      options::OPT_fdiagnostics_show_line_numbers,
+      options::OPT_fdiagnostics_show_location_EQ,
+      options::OPT_fdiagnostics_show_note_include_stack,
+      options::OPT_fdiagnostics_show_option,
+      options::OPT_fdiagnostics_show_template_tree,
+      options::OPT_ferror_limit,
+      options::OPT_ferror_limit_EQ,
+      options::OPT_fmacro_backtrace_limit_EQ,
+      options::OPT_fmessage_length_EQ,
+      options::OPT_fno_caret_diagnostics,
+      options::OPT_fno_color_diagnostics,
+      options::OPT_fno_diagnostics_fixit_info,
+      options::OPT_fno_diagnostics_show_hotness,
+      options::OPT_fno_diagnostics_show_inlining_chain,
+      options::OPT_fno_diagnostics_show_line_numbers,
+      options::OPT_fno_diagnostics_show_note_include_stack,
+      options::OPT_fno_diagnostics_show_option,
+      options::OPT_fno_diagnostics_use_presumed_location,
+      options::OPT_fno_elide_type,
+      options::OPT_fno_save_optimization_record,
+      options::OPT_fno_show_column,
+      options::OPT_fno_show_source_location,
+      options::OPT_fno_spell_checking,
+      options::OPT_foptimization_record_file_EQ,
+      options::OPT_foptimization_record_passes_EQ,
+      options::OPT_fproc_stat_report,
+      options::OPT_fproc_stat_report_EQ,
+      options::OPT_fsave_optimization_record,
+      options::OPT_fsave_optimization_record_EQ,
+      options::OPT_fshow_column,
+      options::OPT_fshow_source_location,
+      options::OPT_fspell_checking,
+      options::OPT_fspell_checking_limit_EQ,
+      options::OPT_ftemplate_backtrace_limit_EQ,
+      options::OPT_ftime_report,
+      options::OPT_ftime_report_EQ,
+      options::OPT_ftime_report_json,
+      options::OPT_ftime_trace,
+      options::OPT_ftime_trace_EQ,
+      options::OPT_ftime_trace_compress_EQ,
+      options::OPT_ftime_trace_granularity_EQ,
+      options::OPT_ftime_trace_verbose,
+      options::OPT_gen_reproducer_eq};
+  return llvm::any_of(Report, [&](options::ID ID) { return O.matches(ID); });
 }
 
 /// Native builds (recon/spec/behavior.md 4.1, 4.5): the code generated for
@@ -4589,12 +4647,15 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
         O.matches(options::OPT_Xclang) || O.matches(options::OPT__HASH_HASH_HASH) ||
         isReportOnlyOption(O))
       continue;
-    StringRef Name = O.getPrefixedName();
-    if (Name.starts_with("-fnative-") || Name.starts_with("-fgcpp-") ||
-        Name.starts_with("-fmodule-file") ||
-        Name.starts_with("-fmodule-output") ||
-        Name.starts_with("-fprebuilt-module-path") ||
-        Name.starts_with("-fdump-"))
+    // This compilation's own native code, dumps and module files: the
+    // native builds get their own.
+    if (O.matches(options::OPT_gcpp_Group) ||
+        O.matches(options::OPT_fmodule_file) ||
+        O.matches(options::OPT_fmodule_file_deps) ||
+        O.matches(options::OPT_fmodule_file_deps_EQ) ||
+        O.matches(options::OPT_fmodule_output) ||
+        O.matches(options::OPT_fmodule_output_EQ) ||
+        O.matches(options::OPT_fprebuilt_module_path))
       continue;
     bool Compile = O.matches(options::OPT_CompileOnly_Group) ||
                    O.matches(options::OPT_DebugInfo_Group);

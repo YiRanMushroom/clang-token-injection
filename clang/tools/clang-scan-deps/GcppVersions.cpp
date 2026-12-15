@@ -33,6 +33,7 @@
 #include "clang/Driver/ToolChain.h"
 #include "clang/Driver/Types.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
+#include "clang/Options/OptionUtils.h"
 #include "clang/Options/Options.h"
 #include "clang/Tooling/JSONCompilationDatabase.h"
 #include "llvm/ADT/StringMap.h"
@@ -133,6 +134,14 @@ std::vector<DriverArg> driverArgs(const std::vector<std::string> &CommandLine,
     Out.push_back(std::move(D));
   }
   return Out;
+}
+
+/// Whether the command line \p CommandLine (the compiler first) has the
+/// option \p ID.
+bool hasOption(const std::vector<std::string> &CommandLine, options::ID ID) {
+  llvm::opt::InputArgList Args;
+  return llvm::any_of(driverArgs(CommandLine, Args),
+                      [&](const DriverArg &D) { return D.is(ID); });
 }
 
 /// Whether \p D is an output of the build's dependency scanning or
@@ -490,8 +499,15 @@ bool isLoadArg(const DriverArg &D, StringRef LoadDir, StringRef Directory) {
     return D.value().starts_with("@") && InLoadDir(D.value().drop_front());
   // The load file as a dependency of the compile (the CMake package): the
   // plan step writes it, so its scans and compiles do not depend on it.
-  if (D.is(options::OPT_Xclang) && D.value().starts_with("-fdepfile-entry="))
-    return InLoadDir(D.value().substr(strlen("-fdepfile-entry=")));
+  if (D.is(options::OPT_Xclang)) {
+    bool Load = false;
+    forEachOption(D.value().str(), llvm::opt::Visibility(options::CC1Option),
+                  [&](const llvm::opt::Arg &A, ArrayRef<std::string>) {
+                    if (A.getOption().matches(options::OPT_fdepfile_entry))
+                      Load = InLoadDir(A.getValue());
+                  });
+    return Load;
+  }
   return D.is(options::OPT_fnative_macro_lib_EQ) ||
          D.is(options::OPT_fnative_module_dir_EQ) ||
          D.is(options::OPT_fnative_module_file_EQ) ||
@@ -959,9 +975,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   auto AddNativeTarget = [&](std::vector<std::string> &V,
                              const CompileCommand &Cmd) {
     if (NativeTargetArg.empty() ||
-        llvm::any_of(Cmd.CommandLine, [](const std::string &A) {
-          return StringRef(A).starts_with("-fnative-target=");
-        }))
+        hasOption(Cmd.CommandLine, options::OPT_fnative_target_EQ))
       return;
     V.push_back(NativeTargetArg);
   };
@@ -976,14 +990,10 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     std::vector<const CompileCommand *> Order;
     for (const CompileCommand &Cmd : Cmds)
       Order.push_back(&Cmd);
-    std::stable_partition(Order.begin(), Order.end(),
-                          [](const CompileCommand *C) {
-                            return llvm::any_of(
-                                C->CommandLine, [](const std::string &A) {
-                                  return StringRef(A).starts_with(
-                                      "-fnative-target=");
-                                });
-                          });
+    std::stable_partition(
+        Order.begin(), Order.end(), [](const CompileCommand *C) {
+          return hasOption(C->CommandLine, options::OPT_fnative_target_EQ);
+        });
     for (const CompileCommand *CmdP : Order) {
       const CompileCommand &Cmd = *CmdP;
       std::vector<std::string> G = targetFlags(Cmd);
@@ -1004,9 +1014,12 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         Cross = *PT != *NT;
         NativeTriple = llvm::Triple(*NT);
         NativeTargetArg.clear();
-        for (const std::string &A : G)
-          if (StringRef(A).starts_with("-fnative-target="))
-            NativeTargetArg = A;
+        forEachOption(
+            G, llvm::opt::Visibility(options::ClangOption),
+            [&](const llvm::opt::Arg &A, ArrayRef<std::string> W) {
+              if (A.getOption().matches(options::OPT_fnative_target_EQ))
+                NativeTargetArg = llvm::join(W, "");
+            });
       }
       if (*PT != *NT)
         break;
@@ -1341,23 +1354,35 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     if (!Windows)
       return;
     appendUnique(Dirs, In("native"));
+    // The strings of native-link as the driver reads them: the directory of
+    // each file, and each -L directory (a library whose DLL is not next to
+    // its import library gives that directory in native-link itself).
+    std::vector<std::string> Strs;
+    for (const TargetDesc::Item &I : Targets[X].NativeLink)
+      if (I.Target.empty())
+        Strs.push_back(I.Str);
+    std::vector<std::string> DirOf(Strs.size());
+    forEachOption(Strs, llvm::opt::Visibility(options::ClangOption),
+                  [&](const llvm::opt::Arg &A, ArrayRef<std::string>) {
+                    if (A.getOption().matches(options::OPT_L))
+                      DirOf[A.getIndex()] = A.getValue();
+                    else if (A.getOption().getKind() ==
+                             llvm::opt::Option::InputClass)
+                      DirOf[A.getIndex()] =
+                          llvm::sys::path::parent_path(A.getValue()).str();
+                  });
+    size_t S = 0;
     for (const TargetDesc::Item &I : Targets[X].NativeLink) {
-      std::string F;
+      std::string Dir;
       if (!I.Target.empty()) {
         const TargetDesc &R = Targets[TargetIndex[I.Target]];
         if (!HasCopy[TargetIndex[I.Target]] && R.File)
-          F = *R.File;
-      } else if (StringRef(I.Str).starts_with("-L") && I.Str.size() > 2) {
-        // A library whose DLL is not next to its import library gives that
-        // directory in native-link itself.
-        appendUnique(Dirs, I.Str.substr(2));
-        continue;
-      } else if (!StringRef(I.Str).starts_with("-")) {
-        F = I.Str;
+          Dir = llvm::sys::path::parent_path(*R.File).str();
+      } else {
+        Dir = DirOf[S++];
       }
-      StringRef Dir = llvm::sys::path::parent_path(F);
       if (!Dir.empty())
-        appendUnique(Dirs, Dir.str());
+        appendUnique(Dirs, Dir);
     }
   };
   auto LoadOf = [&](size_t T) {
