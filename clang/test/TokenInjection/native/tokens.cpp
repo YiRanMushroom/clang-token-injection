@@ -128,7 +128,12 @@ export namespace gen {
   out += gtl::literal_value<double>(tokenize("1.5f16")[0]) == 1.5 &&
                  gtl::literal_value<_Float16>(tokenize("0.25")[0]) == (_Float16)0.25 &&
                  gtl::literal_value<unsigned __int128>(tokenize("42ull")[0]) == 42 &&
-                 gtl::literal_value<double>(tokenize("2.5q")[0]) == 2.5
+                 gtl::literal_value<double>(tokenize("2.5q")[0]) == 2.5 &&
+                 gtl::literal_value<unsigned _BitInt(200)>(tokenize(
+                     "0x1FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF__uwb")[0]) ==
+                     ((unsigned _BitInt(200))1 << 193) - 1 &&
+                 gtl::literal_value<__int128>(tokenize("170141183460469231731687303715884105727__wb")[0]) ==
+                     (__int128)(~(unsigned __int128)0 >> 1)
              ? ",f16"
              : ",wrong f16";
   gtl::token_cursor c(s);
