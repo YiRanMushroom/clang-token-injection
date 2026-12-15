@@ -48,7 +48,7 @@ static_assert(by_ref() == 102);
 
 // A name right after '.' is not looked up: p, which cannot be copied, is
 // not captured by [=] (q is).
-struct NoCopy { NoCopy() = default; NoCopy(const NoCopy &) = delete; int v = 4; }; // expected-note 2 {{'NoCopy' has been explicitly marked deleted here}}
+struct NoCopy { NoCopy() = default; NoCopy(const NoCopy &) = delete; int v = 4; }; // expected-note 3 {{'NoCopy' has been explicitly marked deleted here}}
 struct Q { int p = 6; };
 int over_capture() {
   NoCopy p;
@@ -66,10 +66,39 @@ int named_alone() {
                                                   // expected-note {{'p' is captured because the body of this lambda names it}}
   return g(1);
 }
+// Names the body declares, where they are in scope, are not captured: an
+// outer p that cannot be copied is not, in a block, a for-init, a range-for,
+// a condition, a catch parameter or a nested lambda's parameter.
 int redeclared() {
   NoCopy p;
-  auto g = [=](auto x) { NoCopy p; return inc!(x) + p.v; }; // expected-error {{call to deleted constructor of 'NoCopy'}} \
-                                                            // expected-note {{'p' is captured because the body of this lambda names it}}
+  auto g = [=](auto x) { NoCopy p; return inc!(x) + p.v; };
+  auto f = [=](auto x) {
+    int s = 0;
+    for (NoCopy p; s < 1; ++s) s += p.v;
+    for (auto &p : {1, 2}) s += p;
+    if (NoCopy p; true) s += p.v;
+    try { throw 1; } catch (NoCopy &p) { s += p.v; } catch (...) {}
+    auto l = [](NoCopy &p) { return p.v; };
+    { NoCopy p; s += p.v; }
+    return inc!(x) + s + l(*new NoCopy);
+  };
+  return g(1) + f(1);
+}
+// Out of its scope, the name is the outer one again.
+int scope_ends() {
+  NoCopy p;
+  auto g = [=](auto x) { { NoCopy p; } return inc!(x) + p.v; }; // expected-error {{call to deleted constructor of 'NoCopy'}} \
+                                                                // expected-note {{'p' is captured because the body of this lambda names it}}
+  return g(1);
+}
+// A statement that starts with a macro call cannot be told: its names are
+// captured.
+consteval seq decl_type_impl(seq, seq) { return ^^{ NoCopy }; }
+consteval decl_type!(...) = decl_type_impl;
+int macro_first() {
+  NoCopy p;
+  auto g = [=](auto x) { decl_type!(x) p; return inc!(x) + p.v; }; // expected-error {{call to deleted constructor of 'NoCopy'}} \
+                                                                   // expected-note {{'p' is captured because the body of this lambda names it}}
   return g(1);
 }
 
