@@ -2876,7 +2876,10 @@ void TokenInjectionParser::parseExpression(InjectedParseScope &IPS,
                                            const InjectionContext &Ctx,
                                            InjectedResult &Result) {
   IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
-  IPS.enterTokens(Toks);
+  // Template code read at an instantiation (a kept part): its packs first.
+  SmallVector<Token, 64> Expanded(Toks.begin(), Toks.end());
+  expandPackPatterns(Expanded);
+  IPS.enterTokens(Expanded);
   ExprResult E = P.ParseExpression();
   if (!IPS.finishUnit(diag::err_ti_tokens_after_injected_expression))
     E = ExprError();
@@ -3069,6 +3072,282 @@ void TokenInjectionParser::parseFunctionBody(InjectedParseScope &IPS,
     P.Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(FD));
 }
 
+/// The binary operators a fold-expression may have ([expr.prim.fold]).
+static bool isFoldOperator(tok::TokenKind K) {
+  switch (K) {
+  case tok::plus: case tok::minus: case tok::star: case tok::slash:
+  case tok::percent: case tok::caret: case tok::amp: case tok::pipe:
+  case tok::lessless: case tok::greatergreater: case tok::plusequal:
+  case tok::minusequal: case tok::starequal: case tok::slashequal:
+  case tok::percentequal: case tok::caretequal: case tok::ampequal:
+  case tok::pipeequal: case tok::lesslessequal:
+  case tok::greatergreaterequal: case tok::equal: case tok::equalequal:
+  case tok::exclaimequal: case tok::less: case tok::greater:
+  case tok::lessequal: case tok::greaterequal: case tok::ampamp:
+  case tok::pipepipe: case tok::comma: case tok::periodstar:
+  case tok::arrowstar:
+    return true;
+  default:
+    return false;
+  }
+}
+
+void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
+                                              ArrayRef<ParmVarDecl *> Params) {
+  // (Only in template code read at an instantiation are the sizes of its
+  // packs known: packSizeAtInstantiation.)
+  SemaTokenInjection &TI = P.Actions.TokenInjection();
+  bool Any = false;
+  for (size_t I = 0, N = Toks.size(); I != N && !Any; ++I)
+    Any = Toks[I].is(tok::ellipsis);
+  if (!Any)
+    return;
+  // The pack an identifier names, if any.
+  auto PackOf = [&](const Token &T) -> const NamedDecl * {
+    if (T.isNot(tok::identifier))
+      return nullptr;
+    const IdentifierInfo *II = T.getIdentifierInfo();
+    for (ParmVarDecl *PVD : Params)
+      if (PVD->getIdentifier() == II)
+        return PVD->isParameterPack() ? PVD : nullptr;
+    LookupResult R(P.Actions, II, T.getLocation(), Sema::LookupOrdinaryName);
+    R.suppressDiagnostics();
+    if (!P.Actions.LookupName(R, P.getCurScope()) || !R.isSingleResult())
+      return nullptr;
+    const NamedDecl *D = R.getFoundDecl();
+    bool Pack = false;
+    if (const auto *TTP = dyn_cast<TemplateTypeParmDecl>(D))
+      Pack = TTP->isParameterPack();
+    else if (const auto *NTTP = dyn_cast<NonTypeTemplateParmDecl>(D))
+      Pack = NTTP->isParameterPack();
+    else if (const auto *TTP = dyn_cast<TemplateTemplateParmDecl>(D))
+      Pack = TTP->isParameterPack();
+    else if (const auto *VD = dyn_cast<VarDecl>(D))
+      Pack = VD->isParameterPack();
+    return Pack ? D : nullptr;
+  };
+  auto IsOpen = [](const Token &T) {
+    return T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
+  };
+  auto IsClose = [](const Token &T) {
+    return T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
+  };
+  // Where the pattern ending at Out.end() starts: after the ',', the opening
+  // bracket or the ':' that comes before it at its level ('<' is an opening
+  // bracket when nothing in the pattern closes it).
+  auto PatternStart = [&](ArrayRef<Token> Out) {
+    unsigned Depth = 0, Angles = 0;
+    for (size_t J = Out.size(); J-- > 0;) {
+      const Token &T = Out[J];
+      if (IsClose(T)) {
+        ++Depth;
+      } else if (T.is(tok::greater)) {
+        ++Angles;
+      } else if (T.is(tok::greatergreater)) {
+        Angles += 2;
+      } else if (IsOpen(T)) {
+        if (!Depth)
+          return J + 1;
+        --Depth;
+      } else if (T.is(tok::less)) {
+        if (!Depth && !Angles)
+          return J + 1;
+        if (Angles)
+          --Angles;
+      } else if (!Depth && !Angles &&
+                 T.isOneOf(tok::comma, tok::colon, tok::semi, tok::equal)) {
+        return J + 1;
+      }
+    }
+    return size_t(0);
+  };
+  // Whether a pattern holds a macro call or a block, and no pack expansion
+  // of its own; and the size of the packs it names.
+  auto Expandable = [&](ArrayRef<Token> Pattern, unsigned &Size) {
+    bool Macro = false;
+    UnsignedOrNone Found = std::nullopt;
+    for (size_t J = 0, N = Pattern.size(); J != N; ++J) {
+      const Token &T = Pattern[J];
+      if (T.is(tok::ellipsis))
+        return false;
+      if ((T.is(tok::identifier) && J + 1 != N &&
+           Pattern[J + 1].is(tok::exclaim)) ||
+          (T.isOneOf(tok::kw_consteval, tok::kw_static) && J + 1 != N &&
+           Pattern[J + 1].is(tok::l_brace)) ||
+          (T.is(tok::identifier) && T.getIdentifierInfo()->isTIPlainMacro()))
+        Macro = true;
+      if (J && Pattern[J - 1].isOneOf(tok::period, tok::arrow,
+                                      tok::coloncolon))
+        continue;
+      if (const NamedDecl *D = PackOf(T)) {
+        UnsignedOrNone N = TI.packSizeAtInstantiation(D);
+        if (!N || (Found && *Found != *N))
+          return false;
+        Found = N;
+      }
+    }
+    if (!Macro || !Found)
+      return false;
+    Size = *Found;
+    return true;
+  };
+  auto Punct = [](tok::TokenKind K, SourceLocation Loc) {
+    Token T;
+    T.startToken();
+    T.setKind(K);
+    T.setLocation(Loc);
+    T.setLength(tok::getPunctuatorSpelling(K)
+                    ? strlen(tok::getPunctuatorSpelling(K))
+                    : 0);
+    return T;
+  };
+  // The copy of Pattern for element I: each pack it names is P...[I].
+  auto Copy = [&](ArrayRef<Token> Pattern, unsigned I,
+                  SmallVectorImpl<Token> &Out) {
+    for (size_t J = 0, N = Pattern.size(); J != N; ++J) {
+      const Token &T = Pattern[J];
+      Out.push_back(T);
+      if (J && Pattern[J - 1].isOneOf(tok::period, tok::arrow,
+                                      tok::coloncolon))
+        continue;
+      if (!PackOf(T))
+        continue;
+      SourceLocation Loc = T.getLocation();
+      Out.push_back(Punct(tok::ellipsis, Loc));
+      Out.push_back(Punct(tok::l_square, Loc));
+      Token Index;
+      Index.startToken();
+      P.PP.CreateString(std::to_string(I), Index, Loc, Loc);
+      Index.setKind(tok::numeric_constant);
+      Out.push_back(Index);
+      Out.push_back(Punct(tok::r_square, Loc));
+    }
+  };
+  // The tokens from In[From] to the ')' that closes the fold (excluded).
+  auto ToClose = [&](ArrayRef<Token> In, size_t From) {
+    unsigned Depth = 0;
+    for (size_t J = From, N = In.size(); J != N; ++J) {
+      if (IsOpen(In[J]))
+        ++Depth;
+      else if (IsClose(In[J]) && Depth-- == 0)
+        return J;
+    }
+    return In.size();
+  };
+
+  SmallVector<Token, 128> In(Toks.begin(), Toks.end());
+  SmallVector<Token, 128> Out;
+  for (size_t I = 0, N = In.size(); I != N; ++I) {
+    const Token &T = In[I];
+    const Token *Next = I + 1 != N ? &In[I + 1] : nullptr;
+    // Not an expansion: pack indexing P...[i], a pack declarator.
+    if (T.isNot(tok::ellipsis) ||
+        (Next && Next->isOneOf(tok::l_square, tok::identifier))) {
+      Out.push_back(T);
+      continue;
+    }
+    unsigned Size;
+    // A fold: ( pattern op ... [op init] ) or ( [init op] ... op pattern ).
+    // (An operator before '...' that is not right after the operand of a
+    // fold, such as the '>' of a template argument list, ends a list
+    // pattern.)
+    bool RightFold = false;
+    size_t Start = 0;
+    if (!Out.empty() && isFoldOperator(Out.back().getKind())) {
+      ArrayRef<Token> Before(Out.begin(), Out.size() - 1);
+      Start = PatternStart(Before);
+      RightFold = Start && Out[Start - 1].is(tok::l_paren);
+    }
+    bool LeftFold = !RightFold && !Out.empty() && Out.back().is(tok::l_paren) &&
+                    Next && isFoldOperator(Next->getKind());
+    if (RightFold) {
+      Token Op = Out.back();
+      SmallVector<Token, 16> Left(Out.begin() + Start, Out.end() - 1);
+      bool Binary = Next && isFoldOperator(Next->getKind());
+      size_t End = Binary ? ToClose(In, I + 2) : I + 1;
+      ArrayRef<Token> Init(In.begin() + std::min(I + 2, End),
+                           In.begin() + End);
+      unsigned InitSize;
+      // ( init op ... op pattern ): a left fold, the pattern on the right.
+      if (Binary && !Expandable(Left, Size) && Expandable(Init, InitSize)) {
+        SmallVector<Token, 16> Pattern(Init.begin(), Init.end());
+        Out.resize(Start);
+        for (unsigned K = 0; K != InitSize; ++K)
+          Out.push_back(Punct(tok::l_paren, T.getLocation()));
+        Out.append(Left.begin(), Left.end());
+        for (unsigned K = 0; K != InitSize; ++K) {
+          Out.push_back(Op);
+          Copy(Pattern, K, Out);
+          Out.push_back(Punct(tok::r_paren, T.getLocation()));
+        }
+        I = End - 1;
+        continue;
+      }
+      if (!Expandable(Left, Size) || (!Binary && !Size)) {
+        Out.push_back(T);
+        continue;
+      }
+      // E0 op (E1 op (... op (EN-1 [op init]))).
+      Out.resize(Start);
+      for (unsigned K = 0; K != Size; ++K) {
+        Copy(Left, K, Out);
+        if (K + 1 != Size || Binary) {
+          Out.push_back(Op);
+          Out.push_back(Punct(tok::l_paren, T.getLocation()));
+        }
+      }
+      if (Binary)
+        Out.append(Init.begin(), Init.end());
+      for (unsigned K = 0; K + 1 < Size + Binary; ++K)
+        Out.push_back(Punct(tok::r_paren, T.getLocation()));
+      I = End - 1;
+      continue;
+    }
+    if (LeftFold) {
+      // ( ... op pattern ): (((E0) op E1) op ...).
+      Token Op = *Next;
+      size_t End = ToClose(In, I + 2);
+      SmallVector<Token, 16> Pattern(In.begin() + I + 2, In.begin() + End);
+      if (!Expandable(Pattern, Size) || !Size) {
+        Out.push_back(T);
+        continue;
+      }
+      for (unsigned K = 0; K + 1 < Size; ++K)
+        Out.push_back(Punct(tok::l_paren, T.getLocation()));
+      for (unsigned K = 0; K != Size; ++K) {
+        if (K)
+          Out.push_back(Op);
+        Copy(Pattern, K, Out);
+        if (K)
+          Out.push_back(Punct(tok::r_paren, T.getLocation()));
+      }
+      I = End - 1;
+      continue;
+    }
+    // A list: pattern... becomes the copies, separated by commas.
+    Start = PatternStart(Out);
+    SmallVector<Token, 16> Pattern(Out.begin() + Start, Out.end());
+    if (Pattern.empty() || !Expandable(Pattern, Size)) {
+      Out.push_back(T);
+      continue;
+    }
+    Out.resize(Start);
+    for (unsigned K = 0; K != Size; ++K) {
+      if (K)
+        Out.push_back(Punct(tok::comma, T.getLocation()));
+      Copy(Pattern, K, Out);
+    }
+    // No element: the comma before or after the expansion goes too.
+    if (!Size) {
+      if (!Out.empty() && Out.back().is(tok::comma))
+        Out.pop_back();
+      else if (Next && Next->is(tok::comma))
+        ++I;
+    }
+  }
+  Toks.assign(Out.begin(), Out.end());
+}
+
 void TokenInjectionParser::ReadTemplateBodyAtInstantiation(
     FunctionDecl *FD, ArrayRef<Token> Toks, const InjectionSite &At) {
   // Modelled on parseFunctionBody (set_body) and ParseLateTemplatedFuncDef.
@@ -3077,7 +3356,9 @@ void TokenInjectionParser::ReadTemplateBodyAtInstantiation(
   Sema::ContextRAII SavedContext(P.Actions, LexicalParent);
   // A lambda's body sees the names of the function it is in.
   IPS.enterSite(LexicalParent, At, /*LocalFrames=*/isLambdaCallOperator(FD));
-  IPS.enterTokens(Toks);
+  SmallVector<Token, 128> Body(Toks.begin(), Toks.end());
+  expandPackPatterns(Body, FD->parameters());
+  IPS.enterTokens(Body);
   {
     Parser::ParseScope FnScope(&P, Scope::FnScope | Scope::DeclScope |
                                        Scope::CompoundStmtScope);
@@ -3113,6 +3394,7 @@ void TokenInjectionParser::ReadClassMembersAtInstantiation(
   Brace(tok::l_brace, Braces.getBegin());
   Body.append(Toks.begin(), Toks.end());
   Brace(tok::r_brace, Braces.getEnd());
+  expandPackPatterns(Body);
   IPS.enterTokens(Body);
   if (LogInjected)
     InjectedLog.back().Written = true;

@@ -112,6 +112,14 @@ public:
   /// its read leaves out 'typename' or 'template' (3a.2, 3a.6); otherwise it
   /// is parsed now.
   StmtResult parseLambdaBody();
+  /// Spec 3a.2, packs: in template code about to be read at an
+  /// instantiation, each pack expansion whose pattern holds a macro call or
+  /// a block is expanded first: one copy of the pattern per element, the
+  /// element's pack named P...[i] in it, then read in place. \p Params: the
+  /// parameters of the function whose body \p Toks is, if any (not in scope
+  /// yet). Packs are otherwise found by lookup in the current scope.
+  void expandPackPatterns(SmallVectorImpl<Token> &Toks,
+                          ArrayRef<ParmVarDecl *> Params = {});
   /// Spec 3a.2: what the capture-default of the generic lambda being parsed
   /// captures when its body \p Toks (from its '{') is kept.
   void captureNamedInKeptBody(ArrayRef<Token> Toks);

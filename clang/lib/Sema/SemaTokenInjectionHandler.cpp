@@ -1332,48 +1332,35 @@ void SemaTokenInjection::readOutOfClassDefinitionForExisting(
     readOutOfClassInto(Copy, Pattern, Kept);
 }
 
-TypeSourceInfo *
-SemaTokenInjection::waitingCallAsType(InjectedTokensExpr *E,
-                                      SourceLocation EllipsisLoc) {
-  ASTContext &C = getASTContext();
-  InjectedTokensStmt *Old = E->getPlaceholder();
-  if (Old->getForm() != InjectedTokensForm::Expression ||
-      Old->getTokens()->empty())
-    return nullptr;
-  // The same call, with the same names, read as '^^' and the call: the
-  // reflection of the type it expands to.
-  ArrayRef<Token> Toks = Old->getTokens()->tokens();
-  SmallVector<Token, 16> Reflected;
-  Token Reflect;
-  Reflect.startToken();
-  Reflect.setKind(tok::caretcaret);
-  Reflect.setLocation(Toks.front().getLocation());
-  Reflect.setLength(2);
-  Reflected.push_back(Reflect);
-  Reflected.append(Toks.begin(), Toks.end());
-  InjectedTokensStmt *P = InjectedTokensStmt::Create(
-      C, InjectedTokensForm::Expression, Old->getSourceRange(),
-      Old->getContext(), /*Generator=*/nullptr,
-      TokenSequence::create(C, Reflected), Old->getBindings(),
-      Old->getFrames(), Old->getLookupMark());
-  P->setRelaxedNames(Old->hasRelaxedNames());
-  Expr *Operand =
-      InjectedTokensExpr::Create(C, P, E->getOperands(), E->getCall());
-  SourceLocation Begin = E->getBeginLoc();
-  SpliceSpecifier *Splice =
-      SemaRef.Reflection().ActOnSpliceSpecifier(Begin, Operand, E->getEndLoc());
-  if (!Splice)
-    return nullptr;
-  TypeLocBuilder TLB;
-  QualType T = SemaRef.Reflection().BuildReflectionSpliceType(TLB, Begin,
-                                                              Splice);
-  if (T.isNull())
-    return nullptr;
-  if (EllipsisLoc.isValid()) {
-    T = C.getPackExpansionType(T, std::nullopt);
-    TLB.push<PackExpansionTypeLoc>(T).setEllipsisLoc(EllipsisLoc);
+UnsignedOrNone
+SemaTokenInjection::packSizeAtInstantiation(const NamedDecl *Pack) const {
+  const TemplateCodeParse *T = InnermostTemplateCode;
+  if (!T || !T->Args)
+    return std::nullopt;
+  if (isa<VarDecl>(Pack)) {
+    // A function parameter pack (or an init-capture pack): its elements.
+    LocalInstantiationScope *Locals =
+        T->Locals ? T->Locals : SemaRef.CurrentInstantiationScope;
+    if (!Locals)
+      return std::nullopt;
+    auto *Found = Locals->getInstantiationOfIfExists(Pack);
+    if (!Found)
+      return std::nullopt;
+    if (auto *Elements =
+            dyn_cast<LocalInstantiationScope::DeclArgumentPack *>(*Found))
+      return Elements->size();
+    return std::nullopt;
   }
-  return TLB.getTypeSourceInfo(C, T);
+  if (!isa<TemplateTypeParmDecl, NonTypeTemplateParmDecl,
+           TemplateTemplateParmDecl>(Pack))
+    return std::nullopt;
+  auto [Depth, Index] = getDepthAndIndex(Pack);
+  if (!T->Args->hasTemplateArgument(Depth, Index))
+    return std::nullopt;
+  const TemplateArgument &A = (*T->Args)(Depth, Index);
+  if (A.getKind() != TemplateArgument::Pack)
+    return std::nullopt;
+  return A.pack_size();
 }
 
 CXXRecordDecl *SemaTokenInjection::readCopyOf(CXXRecordDecl *RD) const {
