@@ -2756,9 +2756,57 @@ void TokenInjectionParser::finishInjectedClass(sema::OpenClass &OC) {
   P.ParseLexedMethodDeclarations(*L.PC);
   P.Actions.ActOnFinishCXXMemberDecls();
   P.ParseLexedMemberInitializers(*L.PC);
-  P.ParseLexedMethodDefs(*L.PC);
+  {
+    // The bodies of its member functions are read when they are used, as
+    // those of a class template's members (keepInjectedBody).
+    llvm::SaveAndRestore<const CXXRecordDecl *> Keep(KeepBodiesOf, Class);
+    llvm::SaveAndRestore<const InjectionSite *> KeepSite(KeepBodiesSite,
+                                                         &L.Site);
+    P.ParseLexedMethodDefs(*L.PC);
+  }
   P.Actions.PopParsingClass(State);
   P.ClassStack.pop();
+}
+
+bool TokenInjectionParser::keepInjectedBody(FunctionDecl *FD,
+                                            CachedTokens &Toks) {
+  // Members of a class template specialization (an instantiated local class
+  // is read with its function). A member template's body is a template's; a
+  // member of a nested class is read with its class.
+  if (!KeepBodiesOf || !isa<ClassTemplateSpecializationDecl>(KeepBodiesOf) ||
+      FD->getDeclContext() != KeepBodiesOf || FD->isTemplated() ||
+      Toks.empty())
+    return false;
+  FD->setBody(
+      P.Actions.TokenInjection().BuildKeptTemplateBody(*KeepBodiesSite, Toks));
+  FD->setWillHaveBody(false);
+  return true;
+}
+
+void TokenInjectionParser::ReadInjectedBody(FunctionDecl *FD,
+                                            ArrayRef<Token> Toks,
+                                            const InjectionSite &Site) {
+  auto *Class = cast<CXXRecordDecl>(FD->getDeclContext());
+  // A body read here is not kept again (a use while the injected members'
+  // bodies are kept).
+  llvm::SaveAndRestore<const CXXRecordDecl *> Keep(KeepBodiesOf, nullptr);
+  InjectedParseScope IPS(*this, Site.TemplateDepth, Site.Loc);
+  Sema::ContextRAII SavedContext(P.Actions, Class);
+  EnterExpressionEvaluationContext EvalContext(
+      P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
+  IPS.enterSite(Class, Site, /*LocalFrames=*/false);
+  IPS.enterTokens({});
+  auto *PC = new Parser::ParsingClass(Class, /*TopLevelClass=*/true,
+                                      /*IsInterface=*/false);
+  auto *LM = new Parser::LexedMethod(&P, FD);
+  LM->Toks.append(Toks.begin(), Toks.end());
+  PC->LateParsedDeclarations.push_back(LM);
+  P.ClassStack.push(PC);
+  Sema::ParsingClassState State = P.Actions.PushParsingClass();
+  P.ParseLexedMethodDefs(*PC);
+  P.Actions.PopParsingClass(State);
+  P.ClassStack.pop();
+  P.DeallocateParsedClasses(PC);
 }
 
 /// Attaches \p D, declared at an instantiation of a template of \p M, to M

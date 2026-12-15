@@ -12,6 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "TypeLocBuilder.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ASTLambda.h"
 #include "clang/AST/DeclBase.h"
@@ -35,7 +36,6 @@
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
-#include "TypeLocBuilder.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseSet.h"
@@ -481,6 +481,31 @@ struct ParamReads {
   }
 };
 } // namespace
+
+void SemaTokenInjection::readInjectedBody(FunctionDecl *FD) {
+  // Only an injected member of a specialization has a kept body without
+  // being templated (TokenInjectionParser::keepInjectedBody).
+  if (FD->isTemplated() ||
+      !isa<ClassTemplateSpecializationDecl>(FD->getDeclContext()))
+    return;
+  InjectedTokensStmt *Kept = keptTemplateBody(FD);
+  if (!Kept)
+    return;
+  sema::TokenInjectionHandler *H =
+      requireTokenInjectionHandler(FD->getLocation());
+  if (!H)
+    return;
+  // The site of the injection, a specialization (makeSpecializationSite):
+  // nothing to map; unqualified names do not find members of dependent bases.
+  InjectionSite Site = keptSiteOutsideTemplates(Kept);
+  Site.AtInstantiation = true;
+  // Names at namespace scope as of the injection.
+  LookupMarkScope Mark(*this, Site.LookupMark);
+  // The function has no body while it is read (a call of itself in it is a
+  // use of a function being defined).
+  FD->setBody(nullptr);
+  H->ReadInjectedBody(FD, Kept->getTokens()->tokens(), Site);
+}
 
 bool SemaTokenInjection::addedBaseIsDependent(
     const CXXRecordDecl *RD,
@@ -1395,23 +1420,30 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
   return Copy;
 }
 
-void SemaTokenInjection::readOutOfClassInto(CXXRecordDecl *Copy,
-                                            CXXRecordDecl *Pattern,
-                                            Expr *Kept) {
-  InjectedTokensStmt *P = cast<InjectedTokensExpr>(Kept)->getPlaceholder();
-  // The site is a namespace, outside any template: nothing to map.
+InjectionSite
+SemaTokenInjection::keptSiteOutsideTemplates(const InjectedTokensStmt *S) {
   InjectionSite Site;
-  Site.Context = P->getContext();
-  Site.Loc = P->getBeginLoc();
-  Site.LookupMark = P->getLookupMark();
-  ArrayRef<InjectedTokensBinding> Bindings = P->getBindings();
+  Site.Context = S->getContext();
+  Site.Loc = S->getBeginLoc();
+  Site.LookupMark = S->getLookupMark();
+  ArrayRef<InjectedTokensBinding> Bindings = S->getBindings();
   unsigned I = 0;
-  for (const InjectedTokensFrame &F : P->getFrames()) {
+  for (const InjectedTokensFrame &F : S->getFrames()) {
     InjectionSite::Frame NF;
+    NF.IsTemplateParams = F.Flags & InjectedTokensFrame::TemplateParams;
     for (unsigned E = I + F.NumBindings; I != E; ++I)
       NF.Decls.push_back(Bindings[I].Decl);
     Site.Frames.push_back(std::move(NF));
   }
+  return Site;
+}
+
+void SemaTokenInjection::readOutOfClassInto(CXXRecordDecl *Copy,
+                                            CXXRecordDecl *Pattern,
+                                            Expr *Kept) {
+  InjectedTokensStmt *P = cast<InjectedTokensExpr>(Kept)->getPlaceholder();
+  // The site is a namespace, outside any template.
+  InjectionSite Site = keptSiteOutsideTemplates(P);
   sema::TokenInjectionHandler *H = requireTokenInjectionHandler(Site.Loc);
   if (!H)
     return;

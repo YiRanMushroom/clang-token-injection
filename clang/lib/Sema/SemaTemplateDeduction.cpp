@@ -5741,6 +5741,9 @@ bool Sema::DeduceReturnType(FunctionDecl *FD, SourceLocation Loc,
     runWithSufficientStackSpace(Loc, [&] {
       InstantiateFunctionDefinition(Loc, FD);
     });
+  } else if (getLangOpts().TokenInjection) {
+    // Token injection: an injected member whose body is read when it is used.
+    TokenInjection().readInjectedBody(FD);
   }
 
   bool StillUndeduced = FD->getReturnType()->isUndeducedType();

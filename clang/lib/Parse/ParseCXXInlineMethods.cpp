@@ -613,6 +613,13 @@ void Parser::ParseLexedMethodDef(LexedMethod &LM) {
     if (FunctionDecl *FD = LM.D->getAsFunction())
       TokenInjection->takeSetBody(FD, LM.Toks);
 
+  // Archive spec behavior-restrictive.md 3a.1: the body of a member function
+  // injected into a class template specialization is read when it is used.
+  if (TokenInjection && LM.D)
+    if (FunctionDecl *FD = LM.D->getAsFunction();
+        FD && TokenInjection->keepInjectedBody(FD, LM.Toks))
+      return;
+
   // If this is a member template, introduce the template parameter scope.
   ReenterTemplateScopeRAII InFunctionTemplateScope(*this, LM.D);
 
