@@ -1359,7 +1359,10 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
     }
   }
   // Each constructor that gave a guide is read as it was found: it is a
-  // constructor of the copy, its name where it was.
+  // constructor of the copy, its name where it was, and its declaration
+  // begins where it began (an item before it that gives `explicit` or a
+  // template-head changes it and keeps the name; a macro call in the
+  // declaration gives at every read what it gave at the definition).
   auto Constructors = [](const CXXRecordDecl *RD) {
     SmallVector<const CXXConstructorDecl *, 4> Out;
     for (const Decl *D : RD->decls()) {
@@ -1370,16 +1373,25 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
     }
     return Out;
   };
-  llvm::SmallDenseSet<SourceLocation, 4> ReadAt;
+  auto Start = [](const CXXConstructorDecl *CD) {
+    if (const FunctionTemplateDecl *FTD = CD->getDescribedFunctionTemplate())
+      return FTD->getBeginLoc();
+    return CD->getBeginLoc();
+  };
+  llvm::SmallDenseMap<SourceLocation, SourceLocation, 4> ReadAt;
   for (const CXXConstructorDecl *CD : Constructors(Copy))
-    ReadAt.insert(CD->getLocation());
-  for (const CXXConstructorDecl *CD : Constructors(Pattern))
-    if (const auto *G = CD->getAttr<TIGuideConstructorAttr>();
-        G && !ReadAt.contains(CD->getLocation())) {
-      Diag(Loc, diag::err_ti_guide_constructor_not_read)
-          << G->getShown() << SR.Context.getCanonicalTagType(Instantiation);
-      Diag(CD->getLocation(), diag::note_ti_guide_constructor);
-    }
+    ReadAt.try_emplace(CD->getLocation(), Start(CD));
+  for (const CXXConstructorDecl *CD : Constructors(Pattern)) {
+    const auto *G = CD->getAttr<TIGuideConstructorAttr>();
+    if (!G)
+      continue;
+    if (auto It = ReadAt.find(CD->getLocation());
+        It != ReadAt.end() && It->second == Start(CD))
+      continue;
+    Diag(Loc, diag::err_ti_guide_constructor_not_read)
+        << G->getShown() << SR.Context.getCanonicalTagType(Instantiation);
+    Diag(CD->getLocation(), diag::note_ti_guide_constructor);
+  }
   return Copy;
 }
 

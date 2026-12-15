@@ -100,6 +100,42 @@ template <class T> struct Skip {
 Skip<int> *sp; // a pointer needs no read
 int use_skip() { return sizeof(Skip<int>); } // expected-error {{the constructor 'Skip(T)', which a deduction guide was made from, is not read as declared when the member list is read for 'Skip<int>'}}
 
+// An item before the constructor that gives `explicit` or a template-head
+// changes it, its name where it was. A macro call in the declaration gives
+// at every read what it gave at the definition.
+consteval seq explicit_impl(seq, seq) { return ^^{ explicit }; }
+consteval make_explicit!(...) = explicit_impl;
+consteval seq head_impl(seq, seq) { return ^^{ template <class U> }; }
+consteval make_template!(...) = head_impl;
+template <class T> struct Ex {
+  make_explicit!()
+  Ex(T); // expected-note {{the constructor declared here, found at the definition}}
+};
+int use_ex() { return sizeof(Ex<int>); } // expected-error {{the constructor 'Ex(T)', which a deduction guide was made from, is not read as declared when the member list is read for 'Ex<int>'}}
+template <class T> struct Head {
+  make_template!()
+  Head(T); // expected-note {{the constructor declared here, found at the definition}}
+};
+int use_head() { return sizeof(Head<int>); } // expected-error {{the constructor 'Head(T)', which a deduction guide was made from, is not read as declared when the member list is read for 'Head<int>'}}
+struct Later;
+consteval seq ty_impl(seq, seq) {
+  return is_complete_type(^^Later) ? ^^{ long } : ^^{ int };
+}
+consteval ty!(...) = ty_impl;
+template <class T> struct Same {
+  Same(T, ty!());
+};
+struct Later {};
+static_assert(sizeof(Same<int>) > 0);
+
+// A pack and a constructor template, written explicit, are read as declared.
+template <class... Ts> struct Pk {
+  explicit Pk(Ts...);
+  template <class U> Pk(U *, Ts...);
+};
+Pk pk(1, 2L);
+static_assert(sizeof(Pk<int, long>) > 0);
+
 // Reading ahead that stops before the constructor, and skipping one that
 // gave no guide, are fine.
 template <class T> struct Skip2 {
