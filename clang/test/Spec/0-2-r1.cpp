@@ -28,15 +28,7 @@ template <class T> struct C {
   consteval { queue_injection(^^{ int fine }); }  // expected-error {{expected ';' at end of declaration list}}
 };
 C<int> c;
-// A macro call at an instantiation: current_input() at the end too.
-consteval token_sequence end_impl(token_sequence, token_sequence) {
-  if (!token_at(current_input()).is_empty()) throw "macro: not at the end";
-  return ^^{ 1 };
-}
-consteval at_end!(int) = end_impl;
-consteval at_end!(double) = end_impl;
-template <class T> int f(T t) { int x = at_end!(t); return x; }
-int g = f(1);
+// (A macro call is no longer expanded at an instantiation: restrictive 3a.5, P3294 bb3efe0.)
 // The end itself may be given.
 template <class T> struct D {
   consteval { queue_resume_at(current_input()); }

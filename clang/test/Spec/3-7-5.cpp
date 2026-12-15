@@ -30,9 +30,9 @@ struct Box : Base<T> {
     Box::m!(t);                // OK: Box is the current instantiation; m is found now
     name!(t);                  // OK: an unqualified name, found now
     t.name!();                 // OK: the receiver takes no part in lookup
-    name<T>!(t);               // OK: name is found now; a dependent expression, name<T> runs at the instantiation
+    name<T>!(t);               // expected-error {{its template arguments depend on a template parameter}} (restrictive 3a.5, P3294 bb3efe0: a macro template with a dependent argument cannot run at the definition)
   }
   // Added: the values of the OK calls.
-  constexpr int ok(T t) const { return Box::m!(t) * 100 + name!(t) + t.name!() + name<T>!(t); }
+  constexpr int ok(T t) const { return Box::m!(t) * 100 + name!(t) + t.name!(); }
 };
-static_assert(Box<HasName>{}.ok(HasName{}) == 500 + sizeof(HasName));
+static_assert(Box<HasName>{}.ok(HasName{}) == 500);

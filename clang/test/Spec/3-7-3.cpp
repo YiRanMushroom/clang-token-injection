@@ -22,7 +22,7 @@ template <class T> using A = typ!(T);              // OK
 
 consteval pick!(int)  = pick_int;
 consteval pick!(long) = pick_long;
-template <class T> decltype(pick!(T{})) g(T);      // OK: an expression; pick is chosen when T is known
+template <class T> decltype(pick!(T{})) g(T);      // expected-error {{choosing the macro needs a type that depends on a template parameter}} (P3294 bb3efe0: a typed call does not wait)
 template <class T> pick!(T{}) h(T);                // expected-error {{pick!}} expected-error {{expected unqualified-id}}
 
 consteval raw!(...) = raw_impl;
@@ -31,7 +31,6 @@ consteval pick!(...) = pick_any;                   // with pick!(int) and pick!(
 int later = pick!(1);                              // expected-error {{argument 1 of the call of macro pick! is '...' in a declaration found for the call and has a written type in another}} (added)
 
 static_assert(__is_same(decltype(f(1)), Wrap<int>) && __is_same(A<long>, Wrap<long>));
-static_assert(__is_same(decltype(g(1)), char) && __is_same(decltype(g(1L)), double));
 static_assert(__is_same(decltype(k(1)), short) && __is_same(decltype(k(1L)), short));
 
 // Added (prose of 3.7): by position. Every dependent argument goes to the '...' of every candidate:
@@ -41,16 +40,15 @@ consteval log!(int level, ...) = log_impl;
 template <class T> constexpr int logged(T t) { return log!(1, t); }   // expanded here
 consteval seq lvl_impl(seq, seq) { return ^^{ 6 }; }
 consteval lvl!(int level, ...) = lvl_impl;
-template <class T> constexpr int leveled(T t) { return lvl!(t, 1); }  // t meets 'int level': dependent
-static_assert(logged(1) == 5 && logged(2.5) == 5 && leveled(1) == 6);
+template <class T> constexpr int leveled(T t) { return lvl!(t, 1); }  // expected-error {{choosing the macro needs a type that depends on a template parameter}}
+static_assert(logged(1) == 5 && logged(2.5) == 5);
 
 // Added (prose, 752f217 and 387f79e): the receiver is the argument in position 0 for a 'this' parameter; a
 // parameter that accepts any type ('this auto&&') counts like '...'.
 struct Sz { int n; };
 consteval seq sz_typed(seq r, seq) { return ^^{ (\(r)).n }; }
 consteval szt!(this const Sz&) = sz_typed;
-template <class T> constexpr int szt_of(T t) { return t.szt!(); }   // a dependent expression: 'this const Sz&'
+template <class T> constexpr int szt_of(T t) { return t.szt!(); }   // expected-error {{choosing the macro needs a type that depends on a template parameter}}
 consteval seq sz_raw(seq r, seq) { return ^^{ (\(r)).n * 2 }; }
 consteval szr!(this auto&&, ...) = sz_raw;
-template <class T> constexpr int szr_of(T t) { return t.szr!(); }   // expanded here
-static_assert(szt_of(Sz{4}) == 4 && szr_of(Sz{4}) == 8);
+template <class T> constexpr int szr_of(T t) { return t.szr!(); }   // expected-error {{choosing the macro needs a type that depends on a template parameter}} ('this auto&&' is a written type, P3294 bb3efe0)

@@ -47,8 +47,8 @@ static_assert(sw(1) == 2 && sw(2) == 0);
 
 // A macro call on a local whose type depends on a template parameter, whose
 // expansion is a declaration: the next statement knows what it declared.
-consteval seq same(seq r, seq) { return ^^{ (\(r)) }; } consteval same!(this auto&&, ...) = same;
-consteval seq decl_v(seq r, seq a) { return ^^{ int \(a) = (\(r)).v; }; } consteval decl_v!(this auto&&, ...) = decl_v;
+consteval seq same(seq r, seq) { return ^^{ (\(r)) }; } consteval same!(this ..., ...) = same;
+consteval seq decl_v(seq r, seq a) { return ^^{ int \(a) = (\(r)).v; }; } consteval decl_v!(this ..., ...) = decl_v;
 struct HasV { int v = 4; };
 template <class T> constexpr int m1(T t) {
   auto u = t.same!();

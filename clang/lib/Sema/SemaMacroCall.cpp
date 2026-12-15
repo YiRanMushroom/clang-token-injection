@@ -54,6 +54,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/ASTLambda.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclFriend.h"
 #include "clang/AST/DeclTemplate.h"
@@ -528,45 +529,24 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
     }
   }
   if (ChoiceDepends) {
-    // Spec 3.7: the choice depends on a template parameter when a dependent
-    // argument (\p DependentArgs; the receiver, \p ReceiverDepends, is the
-    // argument in position 0 for a candidate with a 'this' parameter) meets,
-    // in some candidate, a parameter that accepts or ranks arguments by their
-    // type, or when there is no candidate. A parameter that accepts any type
-    // ('...', an unconstrained 'auto') does not.
-    auto AcceptsAnyType = [](const ParmVarDecl *PD) {
-      QualType T = PD->getType().getNonReferenceType();
-      if (const auto *PE = T->getAs<PackExpansionType>())
-        T = PE->getPattern().getNonReferenceType();
-      const auto *TT = T->getAs<TemplateTypeParmType>();
-      return TT && TT->getDecl() && TT->getDecl()->isImplicit() &&
-             !TT->getDecl()->hasTypeConstraint();
-    };
+    // Spec 3a.5 (P3294 bb3efe0): the choice depends on a template parameter
+    // when a dependent argument (\p DependentArgs; the receiver, \p
+    // ReceiverDepends, is the argument in position 0 for a candidate with a
+    // 'this' parameter) meets, in some candidate, a written type ('auto' in
+    // any form included), or when there is no candidate. Only '...' takes it
+    // as plain tokens.
     *ChoiceDepends =
         F.empty() || llvm::any_of(F, [&](const NamedDecl *D) {
           const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
           if (!FD)
             return false;
-          unsigned NP = FD->getNumParams();
           const TIMacroAttr *A = macroAttr(D);
-          bool HasThis = NP && A && A->getForm() == TIMacroAttr::ReceiverForm;
-          if (ReceiverDepends && HasThis &&
-              !AcceptsAnyType(FD->getParamDecl(0)))
+          if (ReceiverDepends && FD->getNumParams() && A &&
+              A->getForm() == TIMacroAttr::ReceiverForm)
             return true;
-          // The parameter of the argument in position I: one written there,
-          // or a function parameter pack, which takes the rest; past them,
-          // '...'.
-          unsigned Self = HasThis ? 1 : 0;
-          bool PackLast = NP && FD->getParamDecl(NP - 1)->isParameterPack();
-          for (unsigned I = 0, N = DependentArgs.size(); I != N; ++I) {
-            if (!DependentArgs[I])
-              continue;
-            unsigned Pos = I + Self;
-            if (PackLast && Pos >= NP - 1)
-              Pos = NP - 1;
-            if (Pos < NP && !AcceptsAnyType(FD->getParamDecl(Pos)))
+          for (unsigned I = 0, N = DependentArgs.size(); I != N; ++I)
+            if (DependentArgs[I] && positionKind(D, I) == PositionKind::Typed)
               return true;
-          }
           return false;
         });
     return nullptr;
@@ -1263,7 +1243,37 @@ SemaTokenInjection::substituteOperator(SourceLocation OpLoc,
   At.Context = S.CurContext;
   At.Loc = OpLoc;
   At.LookupMark = getOperatorDefinitionMark();
+  llvm::SaveAndRestore<const FunctionDecl *> Expanding(ExpandingOperatorMacro,
+                                                      Macro);
   return H->InjectExpressionAtInstantiation(Expansion, Site, At);
+}
+
+bool SemaTokenInjection::diagnoseUncapturedInOperatorExpansion(
+    DeclarationName Name, SourceLocation Loc) {
+  Sema &S = SemaRef;
+  if (!ExpandingOperatorMacro || !isLambdaCallOperator(S.CurContext))
+    return false;
+  // The functions the lambda is in, innermost first.
+  for (DeclContext *DC = S.CurContext->getParent(); DC; DC = DC->getParent()) {
+    auto *FD = dyn_cast<FunctionDecl>(DC);
+    if (!FD)
+      continue;
+    const VarDecl *Found = nullptr;
+    for (const ParmVarDecl *PVD : FD->parameters())
+      if (PVD->getDeclName() == Name)
+        Found = PVD;
+    for (const Decl *D : FD->decls())
+      if (const auto *VD = dyn_cast<VarDecl>(D);
+          VD && VD->getDeclName() == Name && VD->isLocalVarDecl())
+        Found = VD;
+    if (!Found)
+      continue;
+    Diag(Loc, diag::err_ti_operator_macro_uncaptured)
+        << Found << ExpandingOperatorMacro;
+    Diag(Found->getLocation(), diag::note_declared_at);
+    return true;
+  }
+  return false;
 }
 
 bool SemaTokenInjection::isTokenSequenceType(QualType T) {

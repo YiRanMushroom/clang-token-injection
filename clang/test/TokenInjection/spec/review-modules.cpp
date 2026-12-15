@@ -1,7 +1,7 @@
 // REQUIRES: cxx-stdlib
 // RUN: rm -rf %t && split-file %s %t && cd %t
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile m.cppm -o m.pcm
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -fmodule-file=m=m.pcm user.cpp -Xclang -verify
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile m.cppm -o m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -fmodule-file=m=m.pcm user.cpp -Xclang -verify
 
 // Review items M1 (an exported declaration injected into a namespace from
 // outside it is visible to importers) and M2 (a macro call in a class

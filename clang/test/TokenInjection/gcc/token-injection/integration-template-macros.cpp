@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/integration-template-macros.C by dg2lit.py
 // REQUIRES: cxx-stdlib-run
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fproc-macro %s -o %t
 // RUN: %t
 // Integration (M6 with M4/M7/M8): tokens injected into a template and parsed at instantiation use raw-token macros, receiver macros and expression macros; a dependent expression-macro call next to an injection
 

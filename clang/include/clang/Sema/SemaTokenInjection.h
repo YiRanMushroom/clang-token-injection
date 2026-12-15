@@ -658,6 +658,13 @@ public:
   void noteSkippedBaseMember(NamedDecl *D) { SkippedBaseMember = D; }
   /// The member noteSkippedBaseMember() recorded if it is named \p Name.
   NamedDecl *takeSkippedBaseMember(DeclarationName Name);
+  /// Spec 3a.5: \p Name, which a lookup in the expansion of an operator macro
+  /// read in a lambda did not find, names a local variable or parameter of a
+  /// function the lambda is in. What a lambda captures is decided by the
+  /// expression as written, so it is not captured: reports that, naming the
+  /// variable and the macro. True if it did.
+  bool diagnoseUncapturedInOperatorExpansion(DeclarationName Name,
+                                             SourceLocation Loc);
   /// Whether the base that add_base adds to \p RD depends on a template
   /// parameter: \p RD is being instantiated, the call is evaluated for a
   /// consteval block of the template, and the argument that gives the base
@@ -1145,6 +1152,9 @@ private:
   /// The innermost operator expression being built by the parser
   /// (T2-OPER-FORM).
   OperatorMacroScope *InnermostOperatorMacro = nullptr;
+  /// The operator macro whose expansion is being read at an instantiation
+  /// (substituteOperator).
+  const FunctionDecl *ExpandingOperatorMacro = nullptr;
   /// The active lookup mark (0: none) and the level of instantiation
   /// (Sema::CodeSynthesisContexts) it applies at (LookupMarkScope).
   uint64_t ActiveLookupMark = 0;
