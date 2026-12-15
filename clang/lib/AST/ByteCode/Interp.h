@@ -2565,6 +2565,54 @@ bool InitElem(InterpState &S, CodePtr OpPC, uint32_t Idx) {
   return true;
 }
 
+/// Initializes the elements of a primitive array from \p Start on with the
+/// value (the array filler of an initializer list, a zero-initialization):
+/// one value for all, not one evaluation per element. A trivially copyable
+/// value is stored directly; the elements are then all initialized at once
+/// when the ones before \p Start are.
+template <PrimType Name, class T = typename PrimConv<Name>::T>
+bool InitElems(InterpState &S, CodePtr OpPC, uint32_t Start) {
+  const T &Value = S.Stk.pop<T>();
+  const Pointer &Ptr = S.Stk.peek<Pointer>();
+  if (Ptr.isConstexprUnknown())
+    return false;
+  const Descriptor *Desc = Ptr.getFieldDesc();
+  if (!Desc->isPrimitiveArray() || Desc->isUnknownSizeArray())
+    return false;
+  if (!CheckLive(S, OpPC, Ptr, AK_Assign))
+    return false;
+  unsigned NumElems = Desc->getNumElems();
+  if (Start >= NumElems)
+    return true;
+  if constexpr (std::is_trivially_copyable_v<T>) {
+    // The array's init map (at the array itself, as initializeElement uses
+    // it) says all initialized once the elements before Start are, if no
+    // element's lifetime has ended.
+    InitMapPtr &IM = Ptr.view().getInitMap();
+    bool BeforeInitialized =
+        IM.allInitialized() ||
+        (IM.hasInitMap() ? IM->allElementsAlive() : Start == 0);
+    if (IM.hasInitMap())
+      for (unsigned I = 0; I != Start && BeforeInitialized; ++I)
+        BeforeInitialized = IM->isElementInitialized(I);
+    if (BeforeInitialized) {
+      // The elements are ElemSize apart (an offset may not fit 32 bits).
+      char *Elems = reinterpret_cast<char *>(&Ptr.elem<T>(0));
+      size_t ElemSize = Desc->getElemSize();
+      for (size_t I = Start; I != NumElems; ++I)
+        *reinterpret_cast<T *>(Elems + I * ElemSize) = Value;
+      IM.noteAllInitialized();
+      return true;
+    }
+  }
+  for (unsigned I = Start; I != NumElems; ++I) {
+    bool WasInitialized = Ptr.isElementInitialized(I);
+    Ptr.initializeElement(I);
+    initPrimitive(Ptr.elem<T>(I), Value, WasInitialized);
+  }
+  return true;
+}
+
 /// The same as InitElem, but pops the pointer as well.
 template <PrimType Name, class T = typename PrimConv<Name>::T>
 bool InitElemPop(InterpState &S, CodePtr OpPC, uint32_t Idx) {

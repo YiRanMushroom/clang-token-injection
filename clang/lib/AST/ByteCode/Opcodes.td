@@ -658,6 +658,13 @@ def InitElemPop : Opcode {
   let Args = [ArgUint32];
   let HasGroup = 1;
 }
+// [Pointer, Value] -> [Pointer]: every element of the primitive array from
+// the index on (an array filler).
+def InitElems : Opcode {
+  let Types = [AllTypeClass];
+  let Args = [ArgUint32];
+  let HasGroup = 1;
+}
 
 //===----------------------------------------------------------------------===//
 // Pointer arithmetic.
