@@ -12,8 +12,10 @@
 #include "support/Trace.h"
 #include "clang/AST/ASTConcept.h"
 #include "clang/AST/ASTTypeTraits.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/PrettyPrinter.h"
@@ -608,6 +610,75 @@ bool isImplicit(const Stmt *S) {
 // selected or contain some nodes that are.
 //
 // For simple cases (not inside macros) we prune subtrees that don't intersect.
+// gcpp spec 2.4a (-fexperimental-macro-support): the body of a template that
+// uses macros is kept as tokens and parsed for each instantiation, so the
+// template's own body holds no parsed code. The body of an instantiation
+// stands for it: its tokens are those of the template, at their locations.
+Stmt *instantiatedKeptBody(Stmt *Body) {
+  auto *CS = llvm::dyn_cast_or_null<CompoundStmt>(Body);
+  if (!CS || CS->size() != 1)
+    return nullptr;
+  auto *Kept = llvm::dyn_cast<InjectedTokensStmt>(CS->body_front());
+  if (!Kept || Kept->getForm() != InjectedTokensForm::FunctionBody ||
+      Kept->getGenerator())
+    return nullptr;
+  auto *FD = llvm::dyn_cast_or_null<FunctionDecl>(Kept->getContext());
+  if (!FD)
+    return nullptr;
+  if (FunctionTemplateDecl *FTD = FD->getDescribedFunctionTemplate()) {
+    for (FunctionDecl *Spec : FTD->specializations())
+      if (Spec->getTemplateSpecializationKind() != TSK_ExplicitSpecialization)
+        if (Stmt *B = Spec->getBody())
+          return B;
+    return nullptr;
+  }
+  // A member of a class template: its instantiation in a specialization.
+  const auto *MD = llvm::dyn_cast<CXXMethodDecl>(FD);
+  ClassTemplateDecl *CTD =
+      MD ? MD->getParent()->getDescribedClassTemplate() : nullptr;
+  if (!CTD)
+    return nullptr;
+  for (ClassTemplateSpecializationDecl *Spec : CTD->specializations())
+    for (Decl *D : Spec->decls())
+      if (auto *M = llvm::dyn_cast<CXXMethodDecl>(D);
+          M && M->getInstantiatedFromMemberFunction() == FD)
+        if (Stmt *B = M->getBody())
+          return B;
+  return nullptr;
+}
+
+// The same for a class template whose member list is kept (spec 3a.2): the
+// members of a specialization stand for its members.
+CXXRecordDecl *instantiatedKeptMembers(CXXRecordDecl *RD) {
+  if (!RD->hasAttr<TIKeptMembersAttr>())
+    return nullptr;
+  ClassTemplateDecl *CTD = RD->getDescribedClassTemplate();
+  if (!CTD)
+    return nullptr;
+  for (ClassTemplateSpecializationDecl *Spec : CTD->specializations())
+    if (Spec->getSpecializationKind() != TSK_ExplicitSpecialization &&
+        Spec->isCompleteDefinition())
+      return Spec;
+  return nullptr;
+}
+
+// gcpp spec 16d: a `static { }` block is an implicit declaration made by
+// the parser, `__static_block.N`: a static member function whose body is the
+// block, or a variable whose initializer calls a lambda whose body is the
+// block. The block is written code.
+Stmt *staticBlockCode(Decl *D) {
+  const auto *ND = llvm::dyn_cast<NamedDecl>(D);
+  const IdentifierInfo *II = ND ? ND->getIdentifier() : nullptr;
+  if (!II || !II->getName().starts_with("__static_block.") ||
+      II->getName().ends_with(".run"))
+    return nullptr;
+  if (auto *FD = llvm::dyn_cast<FunctionDecl>(D))
+    return FD->getBody();
+  if (auto *VD = llvm::dyn_cast<VarDecl>(D))
+    return VD->getInit();
+  return nullptr;
+}
+
 class SelectionVisitor : public RecursiveASTVisitor<SelectionVisitor> {
 public:
   // Runs the visitor to gather selected nodes and their ancestors.
@@ -638,12 +709,29 @@ public:
       return Base::TraverseDecl(X); // Already pushed by constructor.
     // Base::TraverseDecl will suppress children, but not this node itself.
     if (X && X->isImplicit()) {
+      if (Stmt *Block = staticBlockCode(X))
+        return TraverseStmt(Block);
       // Most implicit nodes have only implicit children and can be skipped.
       // However there are exceptions (`void foo(Concept auto x)`), and
       // the base implementation knows how to find them.
       return Base::TraverseDecl(X);
     }
     return traverseNode(X, [&] { return Base::TraverseDecl(X); });
+  }
+  bool TraverseCXXRecordDecl(CXXRecordDecl *X) {
+    CXXRecordDecl *Instantiated = instantiatedKeptMembers(X);
+    if (!Base::TraverseCXXRecordDecl(X))
+      return false;
+    if (Instantiated)
+      for (Decl *D : Instantiated->decls())
+        if (!TraverseDecl(D))
+          return false;
+    return true;
+  }
+  bool TraverseStmt(Stmt *X, DataRecursionQueue *Queue = nullptr) {
+    if (Stmt *Instantiated = instantiatedKeptBody(X))
+      X = Instantiated;
+    return Base::TraverseStmt(X, Queue);
   }
   bool TraverseTypeLoc(TypeLoc X, bool TraverseQualifier = true) {
     return traverseNode(
