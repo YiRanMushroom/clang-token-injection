@@ -160,6 +160,11 @@ public:
   /// and returns null.
   sema::TokenInjectionHandler *requireTokenInjectionHandler(SourceLocation Loc);
 
+  /// Archive spec behavior-restrictive.md 3a.1: \p FD is used; if it is a
+  /// member function injected into a class template specialization whose
+  /// body was kept at the specialization's completion, its body is read.
+  void readInjectedBody(FunctionDecl *FD);
+
   /// The journal of the effects requested by the constant evaluator
   /// (SemaTokenInjectionEffects.cpp), created on first use.
   sema::EffectJournal &getEffectJournal();
@@ -839,6 +844,9 @@ public:
   void endTemplateBodyRead(FunctionDecl *FD);
   /// The names visible to the kept code \p S, read as template code with the
   /// arguments \p Args known (defined with the template instantiator).
+  /// The site of the kept code \p S, kept outside any template (its names
+  /// are as they were found).
+  InjectionSite keptSiteOutsideTemplates(const InjectedTokensStmt *S);
   InjectionSite keptCodeSite(InjectedTokensStmt *S,
                              const MultiLevelTemplateArgumentList &Args,
                              SourceLocation Loc);

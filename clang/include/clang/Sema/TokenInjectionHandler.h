@@ -316,6 +316,12 @@ public:
                                                ArrayRef<Token> Toks,
                                                const InjectionSite &At,
                                                SourceRange Braces) = 0;
+  /// Archive spec behavior-restrictive.md 3a.1: parses the kept body \p Toks
+  /// of \p FD, a member function injected into a class template
+  /// specialization, at the site \p At of the injection, now that the
+  /// function is used.
+  virtual void ReadInjectedBody(FunctionDecl *FD, ArrayRef<Token> Toks,
+                                const InjectionSite &At) = 0;
   /// Spec 3a.2: parses the kept out-of-class member definition \p Toks (from
   /// its 'template') at \p At, a namespace.
   virtual void ReadOutOfClassDefinition(ArrayRef<Token> Toks,

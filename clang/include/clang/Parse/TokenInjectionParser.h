@@ -79,6 +79,8 @@ public:
   void ReadTemplateBodyAtInstantiation(FunctionDecl *Pattern,
                                        ArrayRef<Token> Toks,
                                        const InjectionSite &At) override;
+  void ReadInjectedBody(FunctionDecl *FD, ArrayRef<Token> Toks,
+                        const InjectionSite &At) override;
 
   /// Spec 3a.2 (-fexperimental-macro-support): whether the tokens \p Toks of
   /// a function body use a macro, a block or a decorator: a macro call
@@ -191,6 +193,12 @@ public:
   /// \p FD, if it uses macros, is kept and read when the member is
   /// instantiated (true).
   bool keepMemberBody(FunctionDecl *FD, CachedTokens &Toks);
+  /// Archive spec behavior-restrictive.md 3a.1: the cached body \p Toks of
+  /// the member function \p FD of the specialization whose injected members
+  /// finishInjectedClass parses is kept, with the site of the injection, as
+  /// a template's body is (SemaTokenInjection::BuildKeptTemplateBody), and
+  /// read when the function is used (true).
+  bool keepInjectedBody(FunctionDecl *FD, CachedTokens &Toks);
   /// Spec 3a.2 (CTAD): reads the declarations, without bodies, of the
   /// constructors written at the top level of the kept member list \p Toks
   /// of \p TagDecl into the pattern, so that implicit deduction guides come
@@ -1212,6 +1220,11 @@ private:
   bool CheckingWellFormed = false;
   /// trialLateClass().
   const CXXRecordDecl *TrialLateClass = nullptr;
+  /// While finishInjectedClass parses the bodies of the members injected
+  /// into a specialization: the specialization and the site of the
+  /// injection.
+  const CXXRecordDecl *KeepBodiesOf = nullptr;
+  const InjectionSite *KeepBodiesSite = nullptr;
   /// A trial's parse reached its cut-off token where the next declaration,
   /// member or statement would start (InjectedParseScope::parseItems).
   bool CutOffAtBoundary = false;

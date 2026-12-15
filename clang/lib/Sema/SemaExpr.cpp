@@ -19906,6 +19906,13 @@ void Sema::MarkFunctionReferenced(SourceLocation Loc, FunctionDecl *Func,
       isPotentiallyConstantEvaluatedContext(*this) &&
       isImplicitlyDefinableConstexprFunction(Func);
 
+  // Token injection (archive spec behavior-restrictive.md 3a.1): the body of
+  // a member function injected into a class template specialization is read
+  // when the function is used.
+  if (getLangOpts().TokenInjection &&
+      (OdrUse != OdrUseContext::None || NeededForConstantEvaluation))
+    TokenInjection().readInjectedBody(Func);
+
   // Determine whether we require a function definition to exist, per
   // C++11 [temp.inst]p3:
   //   Unless a function template specialization has been explicitly
