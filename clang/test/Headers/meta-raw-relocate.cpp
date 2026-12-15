@@ -29,3 +29,26 @@ consteval bool to_local() {
   return true;
 }
 static_assert(to_local()); // expected-error {{not an integral constant expression}} expected-note {{in call to}} expected-note@*:* {{in call to}}
+
+// Elements of a local array or of new[] are not storage from std::allocator
+// either: their scope or delete[] would destroy them again.
+consteval bool from_local_array() {
+  std::allocator<int> a;
+  int *d = a.allocate(2);
+  int s[2] = {1, 2};
+  std::meta::raw::relocate_range(d, s, 2); // expected-note@*:* {{std::meta::raw::relocate: the source is not an element of an array (storage from std::allocator)}}
+  a.deallocate(d, 2);
+  return true;
+}
+static_assert(from_local_array()); // expected-error {{not an integral constant expression}} expected-note {{in call to}} expected-note@*:* {{in call to}}
+
+consteval bool from_array_new() {
+  std::allocator<int> a;
+  int *d = a.allocate(2);
+  int *s = new int[2]{1, 2};
+  std::meta::raw::relocate_range(d, s, 2); // expected-note@*:* {{std::meta::raw::relocate: the source is not an element of an array (storage from std::allocator)}}
+  delete[] s;
+  a.deallocate(d, 2);
+  return true;
+}
+static_assert(from_array_new()); // expected-error {{not an integral constant expression}} expected-note {{in call to}} expected-note@*:* {{in call to}}
