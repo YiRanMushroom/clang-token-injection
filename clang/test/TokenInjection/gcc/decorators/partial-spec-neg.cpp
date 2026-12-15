@@ -1,10 +1,11 @@
 // Converted from gcc/testsuite/g++.dg/decorators/partial-spec-neg.C by dg2lit.py
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
-// Spec 12.5: a template that has decorators (before or after its
-// template-head, on_instantiation hooks) cannot be partially specialized,
-// and a partial specialization cannot be decorated.  Templates without
-// decorators are unaffected.
+// expected-no-diagnostics
+// Spec 12.5 (review [3.11], replacing the ban): a template that has
+// decorators (before or after its template-head, on_instantiation hooks)
+// may be partially specialized, and a partial specialization may be
+// decorated.
 
 #include <meta>
 
@@ -18,28 +19,27 @@ template <int N>
 consteval decorator_result inst(info) { return on_instantiation(^^hook<N>); }
 
 // Decorators after the template-head of the primary.
-template <class T> @mark<1> struct A { T t; };	// expected-note {{decorated}}
-template <class T> struct A<T*> { };		// expected-error {{a template that has decorators cannot be partially specialized}}
+template <class T> @mark<1> struct A { T t; };
+template <class T> struct A<T*> { };
 
 // Decorators before the template-head of the primary, with a hook.
-@inst<2> template <class T> struct B { T t; };	// expected-note {{decorated}}
-template <class T> struct B<T*> { };		// expected-error {{a template that has decorators cannot be partially specialized}}
+@inst<2> template <class T> struct B { T t; };
+template <class T> struct B<T*> { };
 
 // Only a decorator before the template-head.
-@mark<3> template <class T> struct C { T t; };	// expected-note {{decorated}}
-template <class T> struct C<T*>;		// expected-error {{a template that has decorators cannot be partially specialized}}
+@mark<3> template <class T> struct C { T t; };
+template <class T> struct C<T*>;
 
-// A partial specialization declared before the primary is decorated: the
-// error is at the partial specialization.
+// A partial specialization declared before the primary is decorated.
 template <class T> struct D;
-template <class T> struct D<T*> { };		// expected-error {{a template that has decorators cannot be partially specialized}}
-@mark<4> template <class T> struct D { T t; };	// expected-note {{decorated}}
+template <class T> struct D<T*> { };
+@mark<4> template <class T> struct D { T t; };
 
 // Decorators written on a partial specialization, after or before its
 // template-head.
 template <class T> struct E { T t; };
-template <class T> @mark<5> struct E<T*> { };	// expected-error {{a partial specialization cannot be decorated}}
-@mark<6> template <class T> struct E<T&> { };	// expected-error {{a partial specialization cannot be decorated}}
+template <class T> @mark<5> struct E<T*> { };
+@mark<6> template <class T> struct E<T&> { };
 
 // Unaffected: partial and explicit specializations of a template without
 // decorators (also one whose members are decorated), explicit
