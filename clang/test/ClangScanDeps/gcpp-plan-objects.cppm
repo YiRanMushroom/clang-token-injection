@@ -28,6 +28,17 @@
 // RUN:   -gcpp-targets=%t/noobj.json -gcpp-dir=%t/g4 2>&1 | FileCheck %s --check-prefix=NOOBJ
 // NOOBJ: target 'lib': a source without "object"
 
+// The paths of targets.json are absolute, and a static or shared target has
+// its "file" (B25).
+// RUN: sed -e "s|DIR|%/t|g" %t/relative.json.in > %t/relative.json
+// RUN: sed -e "s|DIR|%/t|g" %t/nofile.json.in > %t/nofile.json
+// RUN: not clang-scan-deps -format=gcpp-plan -compilation-database=%t/compile_commands.json \
+// RUN:   -gcpp-targets=%t/relative.json -gcpp-dir=%t/g5 2>&1 | FileCheck %s --check-prefix=RELATIVE
+// RELATIVE: target 'lib': a source path is not absolute: 'cfg.o'
+// RUN: not clang-scan-deps -format=gcpp-plan -compilation-database=%t/compile_commands.json \
+// RUN:   -gcpp-targets=%t/nofile.json -gcpp-dir=%t/g6 2>&1 | FileCheck %s --check-prefix=NOFILE
+// NOFILE: target 'lib': a static target without "file"
+
 //--- cfg.cppm
 native target module;
 export native target module cfg;
@@ -83,6 +94,24 @@ export int one() { return 1; }
   { "name": "lib", "kind": "static",
     "sources": [ { "file": "DIR/cfg.cppm" } ],
     "links": [], "link": [], "file": "DIR/liblib.a",
+    "native-compile-options": [], "native-link": [], "native-link-options": [],
+    "imported-modules": [] }
+] }
+
+//--- relative.json.in
+{ "version": 1, "targets": [
+  { "name": "lib", "kind": "static",
+    "sources": [ { "object": "cfg.o" } ],
+    "links": [], "link": [], "file": "DIR/liblib.a",
+    "native-compile-options": [], "native-link": [], "native-link-options": [],
+    "imported-modules": [] }
+] }
+
+//--- nofile.json.in
+{ "version": 1, "targets": [
+  { "name": "lib", "kind": "static",
+    "sources": [ { "object": "DIR/cfg.o" } ],
+    "links": [], "link": [],
     "native-compile-options": [], "native-link": [], "native-link-options": [],
     "imported-modules": [] }
 ] }

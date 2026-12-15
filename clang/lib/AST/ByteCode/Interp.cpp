@@ -466,6 +466,32 @@ static SourceLocation metaExceptionFrom(InterpState &S,
   return D ? D->getLocation() : SourceLocation();
 }
 
+/// Whether \p V holds a pointer or a reference: its text names the object it
+/// points into by the expression that made it.
+static bool holdsPointer(const APValue &V) {
+  switch (V.getKind()) {
+  case APValue::LValue:
+    return true;
+  case APValue::Struct:
+    for (unsigned I = 0; I != V.getStructNumBases(); ++I)
+      if (holdsPointer(V.getStructBase(I)))
+        return true;
+    for (unsigned I = 0; I != V.getStructNumFields(); ++I)
+      if (holdsPointer(V.getStructField(I)))
+        return true;
+    return false;
+  case APValue::Union:
+    return V.getUnionField() && holdsPointer(V.getUnionValue());
+  case APValue::Array:
+    for (unsigned I = 0; I != V.getArrayInitializedElts(); ++I)
+      if (holdsPointer(V.getArrayInitializedElt(I)))
+        return true;
+    return V.hasArrayFiller() && holdsPointer(V.getArrayFiller());
+  default:
+    return false;
+  }
+}
+
 bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
   assert(S.ThrownValue);
   QualType UncaughtType = QualType(S.ThrownValue->Ty, 0);
@@ -493,8 +519,14 @@ bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
       ValString =
           S.ThrownValue->B->deref<T>().toDiagnosticString(S.getASTContext());
     });
-  } else {
-    ValString = Pointer(S.ThrownValue->B).toDiagnosticString(S.getASTContext());
+  } else if (std::optional<APValue> V =
+                 Pointer(S.ThrownValue->B)
+                     .toRValue(S.getContext(), UncaughtType);
+             V && !holdsPointer(*V)) {
+    // A class without what(): its value, not the expression that made it
+    // (for a native call, one of the plumbing). With a pointer in it (a
+    // std::string member) the note names the type only.
+    ValString = V->getAsString(S.getASTContext(), UncaughtType);
   }
   // A std::meta::exception: its own note, at the throw, carrying the
   // declaration of the entity it carries (from()) if any; a consteval block
@@ -506,7 +538,7 @@ bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
         << UncaughtType << ValString << From.getRawEncoding();
   } else {
     S.FFDiag(S.ThrownValue->Loc, diag::note_constexpr_uncaught_exception)
-        << UncaughtType << ValString;
+        << UncaughtType << ValString.empty() << ValString;
   }
   // Where it was thrown from: the calls that were active at the throw.
   S.addNotes(S.ThrownValue->CallStack);

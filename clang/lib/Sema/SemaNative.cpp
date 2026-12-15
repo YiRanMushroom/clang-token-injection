@@ -21,6 +21,7 @@
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/QualTypeNames.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/GcppPlan.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Basic/Version.h"
 #include "clang/Lex/Preprocessor.h"
@@ -964,7 +965,7 @@ bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
   if (Given.empty() && Target.empty()) {
     const llvm::Triple &Program = S.Context.getTargetInfo().getTriple();
     llvm::Triple Host(llvm::sys::getProcessTriple());
-    if (Program.getArch() == Host.getArch() && Program.getOS() == Host.getOS())
+    if (gcpp::sameMachine(Program, Host, /*Environment=*/false))
       Target = Program.str();
   }
   llvm::Triple T(Given.empty() ? Target : Given);
@@ -1018,9 +1019,7 @@ bool SemaNative::nativeSettings(SourceLocation Loc,
   // The program's other options (target, code generation, libraries,
   // toolchain) when the native code is built for the program's target (4.5).
   const llvm::Triple &Program = S.Context.getTargetInfo().getTriple();
-  if (Native.getArch() == Program.getArch() &&
-      Native.getOS() == Program.getOS() &&
-      Native.getEnvironment() == Program.getEnvironment())
+  if (gcpp::sameMachine(Native, Program))
     llvm::append_range(Set.PassThrough, PPOpts.NativeProgramArgs);
   Set.WorkingDir = workingDir();
   return true;

@@ -681,6 +681,8 @@ bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
     Errs << "'" << Path << "': " << What << "\n";
     return false;
   };
+  // The paths of targets.json are absolute (4.6).
+  auto Relative = [](StringRef P) { return !llvm::sys::path::is_absolute(P); };
   const llvm::json::Object *Root = V->getAsObject();
   if (!Root || Root->getInteger("version") != 1)
     return Bad("not a targets.json of version 1");
@@ -710,6 +712,9 @@ bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
       if (!Ob)
         return Bad("target '" + D.Name + "': a source without \"object\"");
       auto F = S->getString("file");
+      if (Relative(*Ob) || (F && Relative(*F)))
+        return Bad("target '" + D.Name + "': a source path is not absolute: '" +
+                   (Relative(*Ob) ? *Ob : *F).str() + "'");
       D.Sources.push_back(
           {F ? gcpp::planFile(*F, "/") : "", gcpp::planFile(*Ob, "/")});
     }
@@ -717,8 +722,15 @@ bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
         !stringList(*T, "native-compile-options", D.NativeCompileOptions) ||
         !stringList(*T, "native-link-options", D.NativeLinkOptions))
       return Bad("target '" + D.Name + "': a list is missing or not of strings");
-    if (auto F = T->getString("file"))
+    if (auto F = T->getString("file")) {
+      if (Relative(*F))
+        return Bad("target '" + D.Name + "': \"file\" is not absolute: '" +
+                   F->str() + "'");
       D.File = F->str();
+    } else if (D.Kind == "static" || D.Kind == "shared") {
+      return Bad("target '" + D.Name + "': a " + D.Kind +
+                 " target without \"file\"");
+    }
     const llvm::json::Array *NL = T->getArray("native-link");
     if (!NL)
       return Bad("target '" + D.Name + "': no \"native-link\"");
@@ -741,6 +753,9 @@ bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
       if (!N || !S)
         return Bad("target '" + D.Name + "': an imported module without name "
                    "and source");
+      if (Relative(*S))
+        return Bad("target '" + D.Name + "': imported module '" + N->str() +
+                   "': \"source\" is not absolute: '" + S->str() + "'");
       D.Imported.push_back({N->str(), gcpp::planFile(*S, "/")});
     }
     Targets.push_back(std::move(D));
