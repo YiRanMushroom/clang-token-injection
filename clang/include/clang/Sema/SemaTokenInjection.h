@@ -839,6 +839,12 @@ public:
   /// Whether template code is being parsed at an instantiation, in Sema's
   /// current context (no other parse or instantiation has intervened).
   bool isParsingTemplateCode() const;
+  /// Spec 3a.2: a macro call that waits (\p E) where a type is expected (a
+  /// template argument for a type parameter): the type its expansion is,
+  /// read when it is substituted, as a splice of '^^' and the call; a pack
+  /// expansion if \p EllipsisLoc is valid. Null if \p E is no such call.
+  TypeSourceInfo *waitingCallAsType(InjectedTokensExpr *E,
+                                    SourceLocation EllipsisLoc);
   /// The element of a pack expansion the template code being parsed is a
   /// copy for (spec 3a.2, packs), if any.
   UnsignedOrNone templateCodePackIndex() const {

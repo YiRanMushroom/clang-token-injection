@@ -41,6 +41,7 @@
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaInternal.h"
+#include "clang/AST/StmtTokenInjection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
@@ -5308,6 +5309,22 @@ bool Sema::CheckTemplateTypeArgument(
     if (Pattern.isPackExpansion())
       Pattern = Pattern.getPackExpansionPattern();
     Expr *E = Pattern.getAsExpr();
+
+    // Token injection (spec 3a.2): a macro call that waits stands for the
+    // type it expands to, read when it is substituted.
+    if (getLangOpts().ExperimentalMacroSupport)
+      if (auto *Waiting = dyn_cast<InjectedTokensExpr>(E->IgnoreParens()))
+        if (TypeSourceInfo *T = TokenInjection().waitingCallAsType(
+                Waiting, Arg.isPackExpansion()
+                             ? cast<PackExpansionExpr>(Arg.getAsExpr())
+                                   ->getEllipsisLoc()
+                             : SourceLocation())) {
+          TSI = T;
+          ArgType = T->getType();
+          AL = TemplateArgumentLoc(TemplateArgument(ArgType),
+                                   TemplateArgumentLocInfo(TSI));
+          break;
+        }
 
     if (DependentScopeDeclRefExpr *ArgExpr =
             dyn_cast<DependentScopeDeclRefExpr>(E)) {
