@@ -2631,9 +2631,16 @@ bool Compiler<Emitter>::visitInitList(ArrayRef<const Expr *> Inits,
       }
     }
 
-    // Expand the filler expression.
+    // Expand the filler expression. A primitive element's filler is a value
+    // initialization: evaluated once, stored into all remaining elements.
     // FIXME: This should go away.
-    if (ArrayFiller && !isa<NoInitExpr>(ArrayFiller)) {
+    if (ArrayFiller && !isa<NoInitExpr>(ArrayFiller) && InitT &&
+        ElementIndex != NumElems) {
+      if (!this->visit(ArrayFiller))
+        return false;
+      if (!this->emitInitElems(*InitT, ElementIndex, ArrayFiller))
+        return false;
+    } else if (ArrayFiller && !isa<NoInitExpr>(ArrayFiller)) {
       for (; ElementIndex != NumElems; ++ElementIndex) {
         if (!this->visitArrayElemInit(ElementIndex, ArrayFiller, InitT))
           return false;
@@ -5582,13 +5589,11 @@ bool Compiler<Emitter>::visitZeroArrayInitializer(QualType T, const Expr *E) {
   size_t NumElems = cast<ConstantArrayType>(AT)->getZExtSize();
 
   if (OptPrimType ElemT = classify(ElemType)) {
-    for (size_t I = 0; I != NumElems; ++I) {
-      if (!this->visitZeroInitializer(*ElemT, ElemType, E))
-        return false;
-      if (!this->emitInitElem(*ElemT, I, E))
-        return false;
-    }
-    return true;
+    if (NumElems == 0)
+      return true;
+    if (!this->visitZeroInitializer(*ElemT, ElemType, E))
+      return false;
+    return this->emitInitElems(*ElemT, 0, E);
   }
   if (ElemType->isRecordType()) {
     const Record *R = getRecord(ElemType);
