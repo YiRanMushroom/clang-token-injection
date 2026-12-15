@@ -694,6 +694,25 @@ ExprResult SemaNative::checkRef(CallExpr *Call) {
     CrossingSnapshot.clear();
     return crossingTypes(Call, 3);
   }
+  // 6: whether the class T has the shape the standard structural rule asks
+  // of the class itself (Sema::isStructuralClassShape), a bool.
+  if (Op == 6) {
+    QualType T = pointeeOfArg(Call);
+    if (T.isNull()) {
+      S.Diag(Call->getBeginLoc(), diag::err_native_ref_misuse)
+          << "expected (T *)nullptr";
+      return ExprError();
+    }
+    const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
+    if (RD && !S.RequireCompleteType(Call->getBeginLoc(), T,
+                                     diag::err_incomplete_type))
+      RD = RD->getDefinition();
+    else
+      RD = nullptr;
+    return CXXBoolLiteralExpr::Create(S.Context,
+                                      RD && S.isStructuralClassShape(RD),
+                                      S.Context.BoolTy, Call->getBeginLoc());
+  }
   S.Diag(Call->getBeginLoc(), diag::err_native_ref_misuse)
       << "operation " + std::to_string(Op.getSExtValue()) + " does not exist";
   return ExprError();

@@ -354,6 +354,13 @@ def TIPreprocessorText : TokenInjectionBuiltin<"preprocessor_text",
 //    4 ((T *)nullptr)  std::meta::__native_types<U...>{}: the types U of the
 //                 complete specializations of std::meta::wire where it is
 //                 instantiated (T only delays it to the instantiation).
+//    5 ()         takes the snapshot of the crossing types that op 4 with a
+//                 third argument 1 or 2 compares with: an int 0.
+//    6 ((T *)nullptr)  whether the class T has the shape the standard
+//                 structural rule asks of the class itself: literal, its
+//                 bases public and not virtual, its non-static data members
+//                 public, not mutable, of no rvalue reference type (their
+//                 types are not looked at): a bool (native_query.h).
 def TINativeRef : LangBuiltin<"TOKEN_INJECTION_LANG"> {
   let Spellings = ["__builtin_ti_native_ref"];
   let Prototype = "void(...)";

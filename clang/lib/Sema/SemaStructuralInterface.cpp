@@ -46,22 +46,30 @@ using namespace clang;
 /// The members and bases of \p RD are public, not mutable and of structural
 /// types in either way, and \p RD is literal: the standard rule with
 /// chapter 16's members.
-static bool isStructuralByRule(Sema &S, const CXXRecordDecl *RD,
-                               SourceLocation Loc) {
+bool Sema::isStructuralClassShape(const CXXRecordDecl *RD) {
   if (!RD->isLiteral())
     return false;
   for (const CXXBaseSpecifier &B : RD->bases())
-    if (B.getAccessSpecifier() != AS_public || B.isVirtual() ||
-        !S.isStructuralTypeExt(B.getType(), Loc))
+    if (B.getAccessSpecifier() != AS_public || B.isVirtual())
       return false;
-  for (const FieldDecl *FD : RD->fields()) {
+  for (const FieldDecl *FD : RD->fields())
     if (FD->getAccess() != AS_public || FD->isMutable() ||
         FD->getType()->isRValueReferenceType())
       return false;
+  return true;
+}
+
+static bool isStructuralByRule(Sema &S, const CXXRecordDecl *RD,
+                               SourceLocation Loc) {
+  if (!S.isStructuralClassShape(RD))
+    return false;
+  for (const CXXBaseSpecifier &B : RD->bases())
+    if (!S.isStructuralTypeExt(B.getType(), Loc))
+      return false;
+  for (const FieldDecl *FD : RD->fields())
     if (!S.isStructuralTypeExt(S.Context.getBaseElementType(FD->getType()),
                                Loc))
       return false;
-  }
   return true;
 }
 

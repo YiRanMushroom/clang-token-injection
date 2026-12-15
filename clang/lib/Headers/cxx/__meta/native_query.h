@@ -404,23 +404,23 @@ concept __has_interface = requires(const _Tp &__v, const __structural_r<_Tp> &__
 
 template <class _Tp> consteval bool __structural_check();
 
-/// A class structural by the standard rule (its own interface unused).
+/// A class structural by the standard rule (its own interface unused): the
+/// compiler's conditions on the class itself (the same as the program
+/// side's, Sema::isStructuralClassShape), then its bases and members cross.
+/// A union does not: which member is active is not known.
 template <class _Tp> consteval bool __by_rule() {
-  if constexpr (!is_class_v<_Tp> || is_union_v<_Tp>) {
+  if constexpr (!is_class_v<_Tp> || is_union_v<_Tp> ||
+                !__builtin_ti_native_ref(6, (_Tp *)nullptr)) {
     return false;
   } else {
     constexpr auto __ctx = ::std::meta::access_context::unchecked();
     bool __ok = true;
     template for (constexpr ::std::meta::info __b : ::std::define_static_array(
                       ::std::meta::bases_of(^^_Tp, __ctx)))
-      __ok = __ok && ::std::meta::is_public(__b) &&
-             !::std::meta::is_virtual(__b) &&
-             __structural_check<typename[:::std::meta::type_of(__b):]>();
+      __ok = __ok && __structural_check<typename[:::std::meta::type_of(__b):]>();
     template for (constexpr ::std::meta::info __d : ::std::define_static_array(
                       ::std::meta::nonstatic_data_members_of(^^_Tp, __ctx)))
-      __ok = __ok && ::std::meta::is_public(__d) &&
-             !::std::meta::is_mutable_member(__d) &&
-             __structural_check<typename[:::std::meta::type_of(__d):]>();
+      __ok = __ok && __structural_check<typename[:::std::meta::type_of(__d):]>();
     return __ok;
   }
 }
