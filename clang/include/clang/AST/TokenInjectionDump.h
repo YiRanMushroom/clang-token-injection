@@ -48,6 +48,7 @@ class raw_ostream;
 namespace clang {
 
 class ASTContext;
+class CXX26AnnotationAttr;
 class CXXRecordDecl;
 class Decl;
 class Expr;
@@ -99,6 +100,9 @@ public:
   /// The qualified name of \p D (a namespace, a class, a member) as a
   /// target; "::" for the global namespace.
   static std::string entityName(const Decl *D);
+  /// The annotation \p A as written: [[=v]].
+  static std::string annotationText(const ASTContext &C,
+                                    const CXX26AnnotationAttr *A);
 
   ///@}
 

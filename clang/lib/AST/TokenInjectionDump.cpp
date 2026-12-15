@@ -218,24 +218,32 @@ void TokenInjectionDump::noteAnnotationsChanged(const Decl *D) {
 
 /// The annotations of \p D as [[=v]] each: after \p Sep, or followed by a
 /// space if \p Sep is empty.
-static void printAnnotations(raw_ostream &Out, const ASTContext &C,
-                             const Decl *D, StringRef Sep) {
-  if (const auto *TD = dyn_cast<TemplateDecl>(D))
-    D = TD->getTemplatedDecl();
+std::string TokenInjectionDump::annotationText(const ASTContext &C,
+                                               const CXX26AnnotationAttr *A) {
   PrintingPolicy Policy = C.getPrintingPolicy();
   Policy.SuppressTagKeyword = true;
   Policy.Bool = true;
   Policy.FullyQualifiedName = true;
   Policy.UseEnumeratorsInValues = true;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  Out << "[[=";
+  if (A->getArg()->isValueDependent())
+    A->getArg()->printPretty(Out, nullptr, Policy);
+  else
+    A->getValue().printPretty(Out, Policy, A->getArg()->getType(), &C);
+  Out << "]]";
+  return Text;
+}
+
+static void printAnnotations(raw_ostream &Out, const ASTContext &C,
+                             const Decl *D, StringRef Sep) {
+  if (const auto *TD = dyn_cast<TemplateDecl>(D))
+    D = TD->getTemplatedDecl();
   for (const auto *A : D->specific_attrs<CXX26AnnotationAttr>()) {
     if (A->isRemoved())
       continue;
-    Out << Sep << "[[=";
-    if (A->getArg()->isValueDependent())
-      A->getArg()->printPretty(Out, nullptr, Policy);
-    else
-      A->getValue().printPretty(Out, Policy, A->getArg()->getType(), &C);
-    Out << "]]";
+    Out << Sep << TokenInjectionDump::annotationText(C, A);
     if (Sep.empty())
       Out << ' ';
   }
@@ -562,7 +570,19 @@ std::string TokenInjectionDump::entityName(const Decl *D) {
     return "";
   if (isa<TranslationUnitDecl>(D))
     return "::";
-  if (const auto *ND = dyn_cast<NamedDecl>(D))
+  if (const auto *ND = dyn_cast<NamedDecl>(D)) {
+    // A specialization with its arguments: W<int>.
+    if (isa<ClassTemplateSpecializationDecl, VarTemplateSpecializationDecl>(
+            ND) ||
+        (isa<FunctionDecl>(ND) &&
+         cast<FunctionDecl>(ND)->getTemplateSpecializationArgs())) {
+      std::string Name;
+      llvm::raw_string_ostream OS(Name);
+      ND->getNameForDiagnostic(OS, ND->getASTContext().getPrintingPolicy(),
+                               /*Qualified=*/true);
+      return Name;
+    }
     return ND->getQualifiedNameAsString();
+  }
   return "";
 }

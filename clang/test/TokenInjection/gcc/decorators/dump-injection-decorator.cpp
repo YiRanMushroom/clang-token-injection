@@ -1,7 +1,9 @@
 // Converted from gcc/testsuite/g++.dg/decorators/dump-injection-decorator.C by dg2lit.py
-// DG2LIT-MANUAL: dg-final scan-lang-dump (dump/assembler scan)
+// The dg-final scans are the LOG checks at the end (locations point at the
+// decorator's name, after the '@'; a decorator macro is a macro:raw record).
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -Xclang -fmetaclass -fsyntax-only -Xclang -fdump-lang-injection=stdout %s | FileCheck %s --check-prefix=LOG --match-full-lines
 // expected-no-diagnostics
 // -fdump-lang-injection (IMPLEMENTATION_NOTES, "Dumps"): a record per
 // decorator run and per metafunction run by the work queue (with its
@@ -83,3 +85,37 @@ W<int> w;
 // dg2lit: was { dg-final { scan-lang-dump {\n#[0-9]+ hook:on_finalize fin -> D at [^\n]*:57:1\n} "injection" } }
 // dg2lit: was { dg-final { scan-lang-dump {\n#[0-9]+ decorator on_inst -> W at [^\n]*:66:1\n  #[0-9]+ op:on_instantiation inst_hook -> W at [^\n]*:66:1\n} "injection" } }
 // dg2lit: was { dg-final { scan-lang-dump {\n#[0-9]+ hook:on_instantiation inst_hook -> W<int> at [^\n]*:66:1\n  #[0-9]+ queue_injection inst_hook -> W<int> at [^\n]*:20:53\n    \| int from_hook;\n} "injection" } }
+
+// LOG:#{{[0-9]+}} decorator rebody -> D::f at {{.*}}:66:4
+// LOG-NEXT:  #{{[0-9]+}} set_body rebody -> D::f at {{.*}}:47:3
+// LOG-NEXT:    | {
+// LOG-NEXT:    |   return 7;
+// LOG-NEXT:    | }
+// LOG-NEXT:  #{{[0-9]+}} op:keep rebody -> D::f at {{.*}}:66:4
+// LOG-NEXT:#{{[0-9]+}} decorator reinit -> D::m at {{.*}}:67:4
+// LOG-NEXT:  #{{[0-9]+}} set_initializer reinit -> D::m at {{.*}}:53:3
+// LOG-NEXT:    | = 99
+// LOG-NEXT:  #{{[0-9]+}} op:keep reinit -> D::m at {{.*}}:67:4
+// LOG-NEXT:#{{[0-9]+}} decorator change -> D at {{.*}}:63:2
+// LOG-NEXT:  #{{[0-9]+}} annotate change -> D at {{.*}}:32:3
+// LOG-NEXT:    | {{\[\[=7\]\]}}
+// LOG-NEXT:  #{{[0-9]+}} add_base change -> D at {{.*}}:34:3
+// LOG-NEXT:    | public Base
+// LOG-NEXT:  #{{[0-9]+}} queue_injection change -> D at {{.*}}:38:3
+// LOG-NEXT:    | double q;
+// LOG-NEXT:  #{{[0-9]+}} op:add_members change -> D at {{.*}}:63:2
+// LOG-NEXT:    | int z = std::meta::reflect_constant(3) /*entity*/;
+// LOG-NEXT:  #{{[0-9]+}} op:define_outside change -> D at {{.*}}:63:2
+// LOG-NEXT:    | int outside () {
+// LOG-NEXT:    |   return 1;
+// LOG-NEXT:    | }
+// LOG-NEXT:  #{{[0-9]+}} op:on_finalize fin -> D at {{.*}}:63:2
+// LOG-NEXT:  #{{[0-9]+}} op:on_class_completing check -> D at {{.*}}:63:2
+// LOG-NEXT:#{{[0-9]+}} hook:on_class_completing check -> D at {{.*}}:63:2 round 1
+// LOG-NEXT:#{{[0-9]+}} hook:on_derived derived_hook -> D at {{.*}}:28:2 round 1
+// LOG-NEXT:#{{[0-9]+}} hook:on_finalize fin -> D at {{.*}}:63:2
+// LOG-NEXT:#{{[0-9]+}} decorator on_inst -> W at {{.*}}:72:2
+// LOG-NEXT:  #{{[0-9]+}} op:on_instantiation inst_hook -> W at {{.*}}:72:2
+// LOG-NEXT:#{{[0-9]+}} hook:on_instantiation inst_hook -> W<int> at {{.*}}:72:2
+// LOG-NEXT:  #{{[0-9]+}} queue_injection inst_hook -> W<int> at {{.*}}:25:37
+// LOG-NEXT:    | int from_hook;
