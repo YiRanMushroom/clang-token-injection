@@ -1768,6 +1768,10 @@ namespace {
     ExprResult TransformPredefinedExpr(PredefinedExpr *E);
     ExprResult TransformDeclRefExpr(DeclRefExpr *E);
     ExprResult TransformMemberExpr(MemberExpr *E);
+    ExprResult TransformUnresolvedLookupExpr(UnresolvedLookupExpr *E);
+    ExprResult TransformUnresolvedLookupExpr(UnresolvedLookupExpr *E,
+                                             bool IsAddressOfOperand);
+    ExprResult TransformUnresolvedMemberExpr(UnresolvedMemberExpr *E);
     ExprResult TransformCXXDefaultArgExpr(CXXDefaultArgExpr *E);
 
     ExprResult TransformTemplateParmRefExpr(DeclRefExpr *E,
@@ -2933,6 +2937,32 @@ ExprResult TemplateInstantiator::TransformMemberExpr(MemberExpr *E) {
     SemaRef.TokenInjection().warnIfHiddenByAddedMember(E->getMemberDecl(),
                                                        E->getMemberLoc());
   return inherited::TransformMemberExpr(E);
+}
+
+// Token injection (spec 3a.3): as TransformDeclRefExpr, for an overload set
+// found unqualified at the definition and resolved here.
+ExprResult
+TemplateInstantiator::TransformUnresolvedLookupExpr(UnresolvedLookupExpr *E) {
+  return TransformUnresolvedLookupExpr(E, /*IsAddressOfOperand=*/false);
+}
+
+ExprResult
+TemplateInstantiator::TransformUnresolvedLookupExpr(UnresolvedLookupExpr *E,
+                                                    bool IsAddressOfOperand) {
+  if (SemaRef.getLangOpts().TokenInjection && !E->getQualifier() &&
+      E->getNumDecls() != 0)
+    SemaRef.TokenInjection().warnIfHiddenByAddedMember(*E->decls_begin(),
+                                                       E->getNameLoc());
+  return inherited::TransformUnresolvedLookupExpr(E, IsAddressOfOperand);
+}
+
+ExprResult
+TemplateInstantiator::TransformUnresolvedMemberExpr(UnresolvedMemberExpr *E) {
+  if (SemaRef.getLangOpts().TokenInjection && !E->getQualifier() &&
+      E->isImplicitAccess() && E->getNumDecls() != 0)
+    SemaRef.TokenInjection().warnIfHiddenByAddedMember(*E->decls_begin(),
+                                                       E->getMemberLoc());
+  return inherited::TransformUnresolvedMemberExpr(E);
 }
 
 ExprResult TemplateInstantiator::TransformCXXDefaultArgExpr(

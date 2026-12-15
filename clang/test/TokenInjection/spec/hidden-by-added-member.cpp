@@ -33,3 +33,11 @@ template <class T> struct T2 : R {
   int f() { return r() + s(); } // expected-warning {{'r' refers to 'R::r', found at the definition; 'T2<int>' has its own 'r', added by an on_derived hook}} def-warning {{'s' refers to 's', found at the definition; 'T2<int>' has its own 's', added by a consteval block}}
 };
 int x = T1<int>{}.f()[0] + T1<int>{}.g()[0] + T1<int>{}.h() + T1<int>{}.w() + T2<int>{}.f();
+
+// An overload set found at the definition, resolved at the instantiation.
+consteval decorator_result addo(info) { return add_members(^^{ static int o(long) { return 2; } int p(long) { return 2; } }); }
+struct OBase { static int o(int) { return 1; } static int o(char) { return 1; } int p(int) { return 1; } int p(char) { return 1; } };
+template <class T> @addo struct T3 : OBase {
+  int f(T t) { return o(t) + p(t); } // expected-warning {{'o' refers to 'OBase::o', found at the definition; 'T3<int>' has its own 'o'}} expected-warning {{'p' refers to 'OBase::p', found at the definition; 'T3<int>' has its own 'p'}}
+};
+int y = T3<int>{}.f(1);
