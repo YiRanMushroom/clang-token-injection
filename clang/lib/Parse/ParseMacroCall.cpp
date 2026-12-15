@@ -950,7 +950,7 @@ TokenInjectionParser::MacroCallParser::evaluate(
     if (Reused) {
       // What the run skipped, of the tokens after the call here.
       if (unsigned Skip = Reused->Skip) {
-        TIP.beginInput(InputMode::AfterCurrent);
+        TIP.beginInput(InputMode::AfterCurrent, NameLoc);
         TokenInjectionParser::InputSession &S = TIP.InputSessions.back();
         TIP.fillInput(S, Skip - 1);
         Skip = std::min<unsigned>(Skip, S.End ? *S.End : S.Read.size());
@@ -1072,7 +1072,8 @@ TokenInjectionParser::MacroCallParser::evaluate(
   };
   // 2.9: the tokens after the call are its input; what queue_resume_at
   // removes is not read again.
-  TIP.beginInput(KeepCurrent ? InputMode::AtCurrent : InputMode::AfterCurrent);
+  TIP.beginInput(KeepCurrent ? InputMode::AtCurrent : InputMode::AfterCurrent,
+                 NameLoc);
   // In a read for types the call runs for good (spec 0.1): its diagnostics
   // are reported.
   std::optional<Sema::NonSFINAEContext> Reported;
@@ -2081,7 +2082,7 @@ bool TokenInjectionParser::expandPlainMacro(Token &Name, bool HasArgs) {
   // 2.9: the tokens after the call are read from the preprocessor into the
   // session and put back after the evaluation, but for those
   // queue_resume_at removes.
-  beginInput(InputMode::Lexer);
+  beginInput(InputMode::Lexer, Name.getLocation());
   const ConstevalBlockDecl *Block = nullptr;
   if (!After)
     expandPlainCall(Macro, Name, Args, SourceRange(Name.getLocation(), End),
@@ -2187,11 +2188,21 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
 // expanded when the session ends. queue_resume_at removes the first tokens
 // of the session where the queued tokens are put in.
 
-void TokenInjectionParser::beginInput(InputMode Mode) {
+void TokenInjectionParser::beginInput(InputMode Mode, SourceLocation Call) {
   InputSession S;
   S.Id = NextInputSession++;
   S.Mode = Mode;
   S.Current = P.Tok.getLocation();
+  if (!PackCopyPatterns.empty()) {
+    SourceManager &SM = P.PP.getSourceManager();
+    SourceLocation L = SM.getFileLoc(Call.isValid() ? Call : S.Current);
+    for (SourceRange R : PackCopyPatterns)
+      if (!SM.isBeforeInTranslationUnit(L, SM.getFileLoc(R.getBegin())) &&
+          !SM.isBeforeInTranslationUnit(SM.getFileLoc(R.getEnd()), L)) {
+        S.InCopy = true;
+        break;
+      }
+  }
   InputSessions.push_back(std::move(S));
 }
 
@@ -2242,6 +2253,11 @@ bool TokenInjectionParser::fillInput(InputSession &S, unsigned Offset) {
     }
     S.Read.push_back(T);
     if (T.is(tok::eof))
+      S.End = I;
+    // The end of a copy of a pack expansion's pattern, as a closing bracket.
+    else if (S.InCopy && S.Depth == 0 &&
+             !T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace) &&
+             PackCopyEnds.contains(T.getLocation()))
       S.End = I;
     else if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
       ++S.Depth;
@@ -2398,7 +2414,8 @@ bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
   SmallVector<Token, 32> Expansion;
   // 2.9: the tokens after the call; what queue_resume_at removes is
   // replaced with the call.
-  beginInput(KeepCurrent ? InputMode::AtCurrent : InputMode::AfterCurrent);
+  beginInput(KeepCurrent ? InputMode::AtCurrent : InputMode::AfterCurrent,
+             Name.getLocation());
   const ConstevalBlockDecl *Block = nullptr;
   if (!Unterminated)
     expandPlainCall(Macro, Name, Args, SourceRange(Name.getLocation(), End),
