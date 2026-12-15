@@ -11,8 +11,9 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "MetaEval.h"
+#include "../ByteCode/Frame.h"
 #include "../ByteCode/State.h"
+#include "MetaEval.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/MetaSema.h"
@@ -138,6 +139,25 @@ MetaContext::getRecoverableErrorMode(SourceLocation &) {
 
 SourceRange MetaContext::getMetafunctionCallRange() const {
   return getCallRange();
+}
+
+void MetaContext::getEvaluationCalls(
+    SmallVectorImpl<TokenInjectionSema::EvaluationCall> &Calls) const {
+  SourceRange R = getMetafunctionCallRange();
+  const interp::Frame *F = S.getCurrentFrame();
+  // Above the frames of the <meta> functions: from the function that makes
+  // the metafunction call.
+  for (const interp::Frame *G = F; G && G->getCaller(); G = G->getCaller())
+    if (G->getCallRange() == R) {
+      F = G->getCaller();
+      break;
+    }
+  // The frame where the evaluation starts has no caller and no call.
+  for (; F && F->getCaller(); F = F->getCaller()) {
+    Calls.push_back({F->getCallee(), R});
+    R = F->getCallRange();
+  }
+  Calls.push_back({F ? F->getCallee() : nullptr, R});
 }
 
 SourceLocation MetaContext::getEvaluationLoc() const {
