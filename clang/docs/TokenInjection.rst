@@ -66,8 +66,8 @@ Options
 
 ``-fnative-cache-path=<dir>``
   Where the code the compiler generates for native calls is kept (default:
-  ``$XDG_CACHE_HOME/gtl-native``, else ``~/.cache/gtl-native``;
-  ``%LOCALAPPDATA%\gtl-native`` on Windows).
+  ``$XDG_CACHE_HOME/gcpp-native``, else ``~/.cache/gcpp-native``;
+  ``%LOCALAPPDATA%\gcpp-native`` on Windows).
 
 Every option except ``-fsplice-ctor-dtor`` implies ``-ftoken-injection``. All
 of them require ``-std=c++26`` or later. The spellings and feature-test macros

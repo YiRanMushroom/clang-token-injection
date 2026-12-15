@@ -7,11 +7,8 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// The one place that finds or builds native code from source (token
-/// injection): objects and
-/// shared libraries in a two-level content-addressed cache shared by every
-/// translation unit and project, and by the GCC implementation (same layout,
-/// keys and locking; contrib/token-injection/NATIVE-CACHE.md of the GCC
-/// fork):
+/// injection): objects and shared libraries in a two-level content-addressed
+/// cache shared by every translation unit and project:
 ///
 ///   <cache>/manifest/<source key>  one line per object built from that
 ///                                  source: object key, then each included
@@ -72,8 +69,8 @@ public:
   /// compiler's own).
   static llvm::Triple nativeTriple(const Settings &S);
   struct Settings {
-    /// The cache directory; empty: the default ($XDG_CACHE_HOME/gtl-native,
-    /// else ~/.cache/gtl-native; %LOCALAPPDATA%\gtl-native on Windows).
+    /// The cache directory; empty: the default ($XDG_CACHE_HOME/gcpp-native,
+    /// else ~/.cache/gcpp-native; %LOCALAPPDATA%\gcpp-native on Windows).
     std::string CacheDir;
     /// Options of the compiler's own command line that every native compile
     /// and link gets too and that are part of the keys (include and library
