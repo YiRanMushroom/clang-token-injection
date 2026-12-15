@@ -1646,15 +1646,12 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
     std::string NT;
     if (Arg *A = Args.getLastArg(options::OPT_fnative_target_EQ))
       NT = A->getValue();
-    else if (Program.getArch() == Host.getArch() &&
-             Program.getOS() == Host.getOS())
+    else if (gcpp::sameMachine(Program, Host, /*Environment=*/false))
       NT = Program.str();
     else
       NT = DefaultTriple.str();
     llvm::Triple Native(llvm::Triple::normalize(NT));
-    bool Same = Native.getArch() == Program.getArch() &&
-                Native.getOS() == Program.getOS() &&
-                Native.getEnvironment() == Program.getEnvironment();
+    bool Same = gcpp::sameMachine(Native, Program);
     if (!Same) {
       llvm::SmallSetVector<unsigned, 16> Drop;
       for (const Arg *A : Args)

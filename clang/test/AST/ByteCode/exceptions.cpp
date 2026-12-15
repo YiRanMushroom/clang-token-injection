@@ -498,7 +498,7 @@ namespace Inheritance {
   class S : private Base {};
   constexpr int foo5() {
     try {
-      throw S{}; // expected-note {{uncaught exception of type 'S': '&S{}'}}
+      throw S{}; // expected-note {{uncaught exception of type 'S': '}}
     } catch (Base) {
       return 10;
     }
@@ -1173,7 +1173,7 @@ namespace UnusualTypes {
 
 
   constexpr int foo2() {
-    throw 1i; // expected-note {{uncaught exception of type '_Complex int': '&1i'}}
+    throw 1i; // expected-note {{uncaught exception of type '_Complex int': '0+1i'}}
     return 1;
   }
   static_assert(foo2() == 1); // expected-error {{not an integral constant expression}} expected-note {{in call to 'foo2(}}

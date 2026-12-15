@@ -18,6 +18,7 @@
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Path.h"
+#include "llvm/TargetParser/Triple.h"
 #include <string>
 
 namespace clang {
@@ -45,6 +46,17 @@ inline bool parseName(llvm::StringRef Name, llvm::StringRef &Module,
   NativeVersion = Suffix == "native";
   NativeMachine = Suffix == "native" || Suffix == "for-native";
   return NativeVersion || NativeMachine;
+}
+
+/// Whether two triples name one machine for native code (4.5, 4.6): the
+/// same architecture and system, and with \p Environment the same
+/// environment. darwin and macos are one system, as in the effective triple
+/// (-print-effective-triple gives macosx for both).
+inline bool sameMachine(const llvm::Triple &A, const llvm::Triple &B,
+                        bool Environment = true) {
+  return A.getArch() == B.getArch() &&
+         (A.getOS() == B.getOS() || (A.isMacOSX() && B.isMacOSX())) &&
+         (!Environment || A.getEnvironment() == B.getEnvironment());
 }
 
 /// Modules of the standard library keep their names: they are compiled by
