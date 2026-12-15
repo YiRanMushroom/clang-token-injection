@@ -125,6 +125,35 @@ template <class... Ts> constexpr int angles(Ts... ts) {
 static_assert(angles(1, 2.5) == 1 * 10000 + 6 * 1000 + 7 * 100 + 2 * 10 + 8 - 2);
 template <class... Ts> constexpr int param(int a, Ts... ts) { return sum(0, a < show!(ts)...); }
 static_assert(param(1, 1, 2.5) == 1);
+// A body's packs are expanded a statement at a time, as it is read: the
+// statements before are known, so the type of an object they declare is
+// known however it is declared.
+template <class T> struct HB {
+  template <int N> constexpr int get() const { return N; }
+  int m = 0;
+};
+template <class... Ts> constexpr int earlier(Ts... ts) {
+  auto x = H{};
+  decltype(x) d;
+  const auto &r = d;
+  HB<int> y;
+  if (sum(0, x.m < show!(ts)...) != 2)
+    return -1;
+  for (int i = sum(0, r.m < show!(ts)...); i != 2;)
+    return -2;
+  return sum(0, d.m < show!(ts)...) * 1000 + sum(y.get<6>(), show!(ts)...) * 100 +
+         sum(0, y.m < show!(ts)...) * 10 + sum(x.get<1>(), show!(ts)...);
+}
+static_assert(earlier(1, 2.5) == 2 * 1000 + 9 * 100 + 2 * 10 + 4);
+template <class... Ts> constexpr int loop(Ts... ts) {
+  H h;
+  int n = 0;
+  do
+    n += sum(0, h.m < show!(ts)...);
+  while (sum(0, h.m < show!(ts)...) * 3 > n);
+  return n;
+}
+static_assert(loop(1, 2.5) == 6);
 
 // The input of a macro call in a copy ends where the copy ends.
 consteval int rest_count() {

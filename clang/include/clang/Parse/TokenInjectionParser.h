@@ -119,21 +119,23 @@ public:
   /// parameters of the function whose body \p Toks is, if any (not in scope
   /// yet). Packs are otherwise found by lookup in the current scope.
   void expandPackPatterns(SmallVectorImpl<Token> &Toks,
-                          ArrayRef<ParmVarDecl *> Params = {});
+                          ArrayRef<ParmVarDecl *> Params = {},
+                          bool Statement = false);
+  /// Spec 3a.2: at the start of a statement of a function body read at an
+  /// instantiation, expands the packs of the statement's own tokens (for
+  /// one with a header, of the header), so that the statements before it
+  /// are known to Sema: a name before a '<' is looked up as declared.
+  void expandPacksOfStatement();
   /// Spec 3a.2: what the capture-default of the generic lambda being parsed
   /// captures when its body \p Toks (from its '{') is kept.
   void captureNamedInKeptBody(ArrayRef<Token> Toks);
   /// Walks \p Toks, the tokens of a body, through the parser tentatively
   /// (they are left as they are): \p Name is called for each name it uses
   /// (not after '.', '->' or '::'), with whether the body declares it
-  /// where it is used and, if so, the decl-specifiers it is declared with
-  /// (their first and last token; invalid if not known), and \p This for
-  /// each 'this'.
-  void scanKeptBody(
-      ArrayRef<Token> Toks,
-      llvm::function_ref<void(const Token &, bool Local, SourceRange Specs)>
-          Name,
-      llvm::function_ref<void(SourceLocation)> This);
+  /// where it is used, and \p This for each 'this'.
+  void scanKeptBody(ArrayRef<Token> Toks,
+                    llvm::function_ref<void(const Token &, bool Local)> Name,
+                    llvm::function_ref<void(SourceLocation)> This);
   /// At a statement of a compound statement: if the as-if body being read
   /// was dropped, the rest of it is skipped (the statement loops end).
   void skipDroppedAsIfBody();
@@ -1293,6 +1295,13 @@ private:
   /// copies, the token after the last).
   SmallVector<SourceRange, 4> PackCopyPatterns;
   llvm::DenseSet<SourceLocation> PackCopyEnds;
+  /// The function body read at an instantiation whose packs are expanded a
+  /// statement at a time: the locations of its tokens, and of those already
+  /// expanded (a copy has the locations of its pattern).
+  struct PackStatementBody {
+    llvm::DenseSet<SourceLocation> Body, Expanded;
+  };
+  PackStatementBody *PackStatements = nullptr;
   /// Reads the session's tokens up to \p Offset; false if they cannot be
   /// read (the parser has moved).
   bool fillInput(InputSession &S, unsigned Offset);
