@@ -711,18 +711,31 @@ _Tp __value(std::string_view __s, const std::meta::native::token &__t) {
     __base = 2, __i = 2;
   else if (__d.size() > 1 && __d[0] == '0')
     __base = 8, __i = 1;
-  // The suffix (u, l, ...) ends the digits.
-  unsigned long long __v = 0;
-  for (; __i < __d.size() && __digit(__d[__i]) < __base; ++__i) {
-    unsigned long long __n = __v * __base + __digit(__d[__i]);
-    if (__n / __base != __v)
-      __fail("the value does not fit the type");
-    __v = __n;
+  // The suffix (u, l, __wb, ...) ends the digits. An integral _Tp is read at
+  // its own width (a bit-precise literal can be wider than any other type).
+  if constexpr (__is_integral(_Tp) && !__is_same(_Tp, bool)) {
+    constexpr _Tp __max = __detail::__max_of<_Tp>;
+    _Tp __v = 0;
+    for (; __i < __d.size() && __digit(__d[__i]) < __base; ++__i) {
+      _Tp __g = static_cast<_Tp>(__digit(__d[__i]));
+      if (__v > static_cast<_Tp>((__max - __g) / static_cast<_Tp>(__base)))
+        __fail("the value does not fit the type");
+      __v = static_cast<_Tp>(__v * static_cast<_Tp>(__base) + __g);
+    }
+    return __v;
+  } else {
+    unsigned long long __v = 0;
+    for (; __i < __d.size() && __digit(__d[__i]) < __base; ++__i) {
+      unsigned long long __n = __v * __base + __digit(__d[__i]);
+      if (__n / __base != __v)
+        __fail("the value does not fit the type");
+      __v = __n;
+    }
+    if constexpr (__is_same(_Tp, bool))
+      if (__v > 1)
+        __fail("the value does not fit the type");
+    return static_cast<_Tp>(__v);
   }
-  if constexpr (__is_integral(_Tp))
-    if (!__detail::__fits<_Tp>(__v))
-      __fail("the value does not fit the type");
-  return static_cast<_Tp>(__v);
 }
 
 } // namespace __lit
