@@ -715,14 +715,16 @@ ExprResult TokenInjectionParser::keepTemplateExpression(KeptExpression Part) {
 }
 
 /// The class of \p TagDecl (a class template is given as the template), if
-/// its member list may be kept: a primary class template that is not in
-/// another template. (Partial specializations, member classes and local
-/// classes of templates: later steps.)
+/// its member list may be kept: a class template or partial specialization
+/// that is not in another template. (A member class or local class of a
+/// template is read with what encloses it.)
 static CXXRecordDecl *keptClassCandidate(Decl *TagDecl, SemaTokenInjection &TI) {
   auto *RD = dyn_cast<CXXRecordDecl>(TagDecl);
   if (auto *CTD = dyn_cast<ClassTemplateDecl>(TagDecl))
     RD = CTD->getTemplatedDecl();
-  if (!RD || !RD->getDescribedClassTemplate() ||
+  if (!RD ||
+      !(RD->getDescribedClassTemplate() ||
+        isa<ClassTemplatePartialSpecializationDecl>(RD)) ||
       RD->getDeclContext()->isDependentContext() ||
       TI.isParsingTemplateCode() || TI.classMembersReadPattern(RD))
     return nullptr;
@@ -795,8 +797,10 @@ bool TokenInjectionParser::keepClassMembers(Decl *TagDecl) {
       KeptBasesOf = nullptr;
       KeptBases.clear();
     }
+    // Deduction guides come from the primary template only.
     SmallVector<SemaTokenInjection::OnceExpansion, 2> Once;
-    readKeptConstructors(TagDecl, RD, Toks, Once);
+    if (RD->getDescribedClassTemplate())
+      readKeptConstructors(TagDecl, RD, Toks, Once);
     SmallVector<Expr *, 2> OnceExprs;
     for (const SemaTokenInjection::OnceExpansion &O : Once)
       OnceExprs.push_back(TI.BuildOnceExpansion(Site, O));

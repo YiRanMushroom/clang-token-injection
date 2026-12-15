@@ -1188,7 +1188,12 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
                                      Pattern->getBeginLoc(),
                                      Pattern->getLocation(),
                                      Pattern->getIdentifier());
-  Copy->setDescribedClassTemplate(Pattern->getDescribedClassTemplate());
+  // (A partial specialization's copy is described by the primary template:
+  // what names it is mapped to the specialization all the same.)
+  ClassTemplateDecl *Template = Pattern->getDescribedClassTemplate();
+  if (auto *PS = dyn_cast<ClassTemplatePartialSpecializationDecl>(Pattern))
+    Template = PS->getSpecializedTemplate();
+  Copy->setDescribedClassTemplate(Template);
   Copy->setLexicalDeclContext(Pattern->getLexicalDeclContext());
   Copy->setAccess(Pattern->getAccess());
   Copy->setImplicit();
