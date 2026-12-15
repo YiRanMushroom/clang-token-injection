@@ -2449,13 +2449,10 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
     return true;
   }
   case DefineOutside:
-    // After on_finalize (spec 9.2): for a class declaration that is not its
-    // definition, after the definition; with none, at the end of the
-    // translation unit (defineOutsideAtEnd).
-    if (DeclarationOnly)
-      AwaitingDefinition[definitionKey(Entity)].push_back(Op);
-    else
-      Later.push_back(Op);
+    // After on_finalize (spec 9.2); for a declaration that is not a
+    // definition, right after it, without waiting for a definition (review
+    // [3.8]): tokens that need the definition fail there.
+    Later.push_back(Op);
     return true;
   case OnInstantiation:
     return attachOnInstantiation(Entity, Op.Metafn, Op.Site,
@@ -2567,29 +2564,6 @@ void SemaDecorator::attachOnDefinition(Decl *D, const Operation &Op,
     return;
   }
   AwaitingDefinition[definitionKey(D)].push_back(Fin);
-}
-
-void SemaDecorator::defineOutsideAtEnd() {
-  SmallVector<std::pair<Decl *, SmallVector<Operation, 1>>, 2> Ends;
-  for (auto &[Key, Ops] : AwaitingDefinition) {
-    SmallVector<Operation, 1> Outside;
-    for (const Operation &Op : Ops)
-      if (Op.Kind == DefineOutside)
-        Outside.push_back(Op);
-    if (!Outside.empty())
-      Ends.push_back({const_cast<Decl *>(Key), std::move(Outside)});
-  }
-  // In the order of the declarations.
-  const SourceManager &SM = S.getSourceManager();
-  llvm::sort(Ends, [&](const auto &A, const auto &B) {
-    return SM.isBeforeInTranslationUnit(A.first->getLocation(),
-                                        B.first->getLocation());
-  });
-  for (auto &[D, Ops] : Ends) {
-    AwaitingDefinition.erase(D);
-    queueFinal(D, Ops, /*AtEnd=*/true);
-  }
-  flushFinal();
 }
 
 void SemaDecorator::definitionDone(Decl *Def) {
