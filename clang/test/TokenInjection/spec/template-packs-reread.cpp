@@ -154,6 +154,46 @@ template <class... Ts> constexpr int loop(Ts... ts) {
   return n;
 }
 static_assert(loop(1, 2.5) == 6);
+// So are the bodies of member functions: in a member list read late (it
+// uses a macro outside the bodies), and of a class template whose member
+// list is read as written.
+struct F {
+  int f = 0;
+  template <int N> constexpr int g() const { return N; }
+};
+template <class... Ts> struct Late {
+  static constexpr int k = show!(1);
+  static constexpr int typed(Ts... ts) {
+    F x;
+    HB<int> y;
+    return sum(0, x.f < show!(ts)...) * 100 + sum(0, y.m < show!(ts)...) * 10 +
+           sum(x.g<show!(ts)>()...);
+  }
+  constexpr int member(Ts... ts) const {
+    const F &x = F{};
+    return sum(0, x.f < show!(ts)...);
+  }
+  // The class's own pack.
+  static constexpr int own() {
+    F x;
+    return sum(0, x.f < show!(Ts{})...) * 10 + sum(x.g<show!(Ts{})>()...);
+  }
+};
+static_assert(Late<int, double>::own() == 2 * 10 + 3);
+static_assert(Late<int, double>::typed(1, 2.5) == 2 * 100 + 2 * 10 + 3);
+static_assert(Late<int, double>{}.member(1, 2.5) == 2);
+template <class... Ts> struct Written {
+  static constexpr int typed(Ts... ts) {
+    F x;
+    return sum(0, x.f < show!(ts)...) * 10 + sum(x.g<show!(ts)>()...);
+  }
+  static constexpr int own() {
+    F x;
+    return sum(0, x.f < show!(Ts{})...) * 10 + sum(x.g<show!(Ts{})>()...);
+  }
+};
+static_assert(Written<int, double>::typed(1, 2.5) == 2 * 10 + 3);
+static_assert(Written<int, double>::own() == 2 * 10 + 3);
 
 // The input of a macro call in a copy ends where the copy ends.
 consteval int rest_count() {
