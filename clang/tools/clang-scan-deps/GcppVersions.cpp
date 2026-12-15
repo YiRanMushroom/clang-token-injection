@@ -35,7 +35,7 @@
 #include "clang/Frontend/TextDiagnosticPrinter.h"
 #include "clang/Options/OptionUtils.h"
 #include "clang/Options/Options.h"
-#include "clang/Tooling/JSONCompilationDatabase.h"
+#include "clang/Tooling/CompilationDatabase.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Option/ArgList.h"
@@ -887,7 +887,8 @@ bool gcpp::rewriteRule(const CompileCommand &Command, StringRef CWD,
   return true;
 }
 
-bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
+bool gcpp::writePlan(DependencyScanningTool &Tool,
+                     ArrayRef<CompileCommand> Commands, StringRef DatabasePath,
                      StringRef TargetsPath, StringRef DirArg,
                      llvm::raw_ostream &Errs) {
   if (DatabasePath.empty() || TargetsPath.empty() || DirArg.empty()) {
@@ -908,18 +909,10 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   for (size_t T = 0; T != Targets.size(); ++T)
     TargetIndex[Targets[T].Name] = T;
 
-  std::string Err;
-  std::unique_ptr<JSONCompilationDatabase> DB =
-      JSONCompilationDatabase::loadFromFile(DatabasePath, Err,
-                                            JSONCommandLineSyntax::AutoDetect);
-  if (!DB) {
-    Errs << Err << "\n";
-    return false;
-  }
   // The database entry of each unit: the one with its object, and its file
   // when targets.json gives one (4.6).
   std::vector<CompileCommand> All;
-  for (const CompileCommand &C : DB->getAllCompileCommands())
+  for (const CompileCommand &C : Commands)
     if (!hasOption(C.CommandLine, options::OPT_fmodule_version_EQ) &&
         !hasOption(C.CommandLine, options::OPT_fnative_machine))
       All.push_back(C);
