@@ -2646,6 +2646,13 @@ bool Sema::DiagnoseDependentMemberLookup(const LookupResult &R) {
   if (R.getRepresentativeDecl()->getDeclContext()->Equals(R.getNamingClass())) {
     DiagID = getLangOpts().MSVCCompat ? diag::ext_found_later_in_class
                                       : diag::err_found_later_in_class;
+  } else if (getLangOpts().TokenInjection &&
+             R.getRepresentativeDecl()->getDeclContext()->isRecord() &&
+             R.getRepresentativeDecl()->getDeclContext()->Encloses(
+                 CurContext)) {
+    // Token injection: a member of the class itself, which a consteval block
+    // of the class template added (CXXRecordDecl::hasAnyDependentBases).
+    DiagID = diag::err_ti_found_from_block;
   } else if (getLangOpts().MSVCCompat) {
     DiagID = diag::ext_found_in_dependent_base;
     NoteID = diag::note_dependent_member_use;
@@ -2693,7 +2700,12 @@ bool Sema::DiagnoseEmptyLookup(Scope *S, CXXScopeSpec &SS, LookupResult &R,
   // at an instantiation do not see unqualified (as in C++ templates).
   if (getLangOpts().TokenInjection && SS.isEmpty())
     if (NamedDecl *D = TokenInjection().takeSkippedBaseMember(Name)) {
-      Diag(R.getNameLoc(), diag::err_found_in_dependent_base)
+      // A member of the class itself: one a consteval block of the class
+      // template added (CXXRecordDecl::hasAnyDependentBases).
+      const auto *RD = dyn_cast<CXXRecordDecl>(D->getDeclContext());
+      Diag(R.getNameLoc(), RD && RD->Encloses(CurContext)
+                               ? diag::err_ti_found_from_block
+                               : diag::err_found_in_dependent_base)
           << Name << FixItHint::CreateInsertion(R.getNameLoc(), "this->");
       Diag(D->getLocation(), diag::note_member_declared_at);
       return true;

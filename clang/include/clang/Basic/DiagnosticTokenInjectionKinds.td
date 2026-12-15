@@ -439,6 +439,10 @@ def err_ti_macro_expr_no_match : Error<
 def err_ti_macro_expr_ambiguous : Error<
   "call of macro %0 is ambiguous">;
 def err_ti_macro_undeclared : Error<"there is no macro %0">;
+def err_ti_found_from_block : Error<
+  "explicit qualification required to use member %0: a consteval block of the "
+  "class template adds it, so it is named as a member of a dependent base "
+  "(write 'this->')">;
 def err_ti_lambda_uncaptured_in_expansion : Error<
   "%select{the expansion of macro '%0!'|tokens injected here}2 use%select{s|}2 "
   "%1, which this lambda does not capture">;
