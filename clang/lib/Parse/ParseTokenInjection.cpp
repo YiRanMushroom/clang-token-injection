@@ -1296,46 +1296,383 @@ bool TokenInjectionParser::keepMemberBody(FunctionDecl *FD,
   return true;
 }
 
-/// Spec 3a.2: what the capture-default of the generic lambda being parsed
-/// captures when its body \p Toks is kept: each identifier not right after
-/// '.', '->' or '::' is looked up here; a variable of an enclosing function
-/// is captured, 'this' or a non-static member captures 'this'.
-static void captureNamedInKeptBody(Parser &P, ArrayRef<Token> Toks) {
-  Sema &S = P.getActions();
+/// Spec 3a.2: each identifier of the body, macro calls' arguments and
+/// receivers included, except one right after '.', '->' or '::' and one the
+/// body declares where that declaration is in scope, is looked up here; a
+/// variable of an enclosing function is captured, 'this' or a non-static
+/// member captures 'this'. The tokens are read again through the parser,
+/// from a copy, so that Clang's tentative parse tells a declaration from an
+/// expression (at a statement start outside macro calls, in the header of a
+/// for, if, while, switch or catch, and in a nested lambda's parameters);
+/// the names it declares belong to the block, or to the statement, they are
+/// declared in. A statement that starts with a macro call is not one whose
+/// names can be told.
+void TokenInjectionParser::captureNamedInKeptBody(ArrayRef<Token> Toks) {
+  Sema &S = P.Actions;
   sema::LambdaScopeInfo *LSI = S.getCurLambda();
   auto CaptureThis = [&](SourceLocation Loc) {
     if (!S.getCurrentThisType().isNull())
       S.CheckCXXThisCapture(Loc);
   };
-  for (size_t I = 0, N = Toks.size(); I != N; ++I) {
-    const Token &T = Toks[I];
-    if (T.is(tok::kw_this)) {
-      CaptureThis(T.getLocation());
-      continue;
-    }
-    if (!T.is(tok::identifier) ||
-        (I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon)))
-      continue;
+  // The names the body declares, innermost last.
+  SmallVector<const IdentifierInfo *, 16> Declared;
+  auto Capture = [&](const Token &T) {
+    if (llvm::is_contained(Declared, T.getIdentifierInfo()))
+      return;
     LookupResult R(S, T.getIdentifierInfo(), T.getLocation(),
                    Sema::LookupOrdinaryName);
     R.suppressDiagnostics();
     if (!S.LookupName(R, P.getCurScope()))
-      continue;
+      return;
     NamedDecl *D = R.getRepresentativeDecl()->getUnderlyingDecl();
     if (isa<FieldDecl, IndirectFieldDecl>(D) ||
         (isa<CXXMethodDecl>(D) && !cast<CXXMethodDecl>(D)->isStatic())) {
       CaptureThis(T.getLocation());
-      continue;
+      return;
     }
     auto *V = dyn_cast<ValueDecl>(D);
     if (!V || !isa<VarDecl, BindingDecl>(V) ||
         V->getDeclContext() == LSI->CallOperator ||
         !V->getDeclContext()->isFunctionOrMethod())
-      continue;
+      return;
     if (auto *VD = dyn_cast<VarDecl>(V); VD && !VD->hasLocalStorage())
-      continue;
+      return;
     S.tryCaptureVariable(V, T.getLocation());
+  };
+  // A tentative parse from the current token leaves the tokens as they were
+  // (not annotated: a name annotated as a variable is no identifier for the
+  // declarator nor for the scan).
+  auto Tentatively = [&](auto Try) {
+    Parser::TentativeParsingAction PA(P, /*Unannotated=*/true);
+    auto R = Try();
+    PA.Revert();
+    return R;
+  };
+  // The names a tentative parse from the current token declares.
+  auto DeclaredBy = [&](llvm::function_ref<void()> Try) {
+    Parser::TentativeParsingAction PA(P, /*Unannotated=*/true);
+    size_t From = P.TentativelyDeclaredIdentifiers.size();
+    Try();
+    Declared.append(P.TentativelyDeclaredIdentifiers.begin() + From,
+                    P.TentativelyDeclaredIdentifiers.end());
+    PA.Revert();
+  };
+  // A simple declaration: its decl-specifiers, each consumed as Clang's
+  // tentative parse does, up to the identifier after a type (asking whether
+  // that is a decl-specifier would annotate a declarator-id that names a
+  // variable already), then its init-declarators.
+  // The copy ends at an eof marked with this.
+  char Marker;
+  auto AtEnd = [&] {
+    return P.Tok.is(tok::eof) && P.Tok.getEofData() == &Marker;
+  };
+  auto Specifiers = [&] {
+    bool SawType = false;
+    while (true) {
+      const Token &T = P.Tok;
+      if (T.is(tok::identifier) && SawType)
+        break;
+      if (!T.isOneOf(tok::identifier, tok::annot_typename,
+                     tok::annot_cxxscope, tok::coloncolon) &&
+          !tok::getKeywordSpelling(T.getKind()))
+        break;
+      bool Specifier = T.isOneOf(
+          tok::kw_const, tok::kw_volatile, tok::kw_static, tok::kw_extern,
+          tok::kw_thread_local, tok::kw_constexpr, tok::kw_constinit,
+          tok::kw_inline, tok::kw_mutable, tok::kw_register,
+          tok::kw_typedef, tok::kw_friend, tok::kw_consteval);
+      if (P.TryConsumeDeclarationSpecifier() == Parser::TPResult::Error)
+        return false;
+      SawType |= !Specifier;
+    }
+    return true;
+  };
+  auto DeclareSimple = [&] {
+    DeclaredBy([&] {
+      if (Specifiers())
+        P.TryParseInitDeclaratorList(/*MayHaveTrailingReturnType=*/false);
+    });
+  };
+  // The parameters of a lambda, from after its '('.
+  auto DeclareParameters = [&] {
+    DeclaredBy([&] {
+      while (P.Tok.isNot(tok::r_paren) && !AtEnd() && Specifiers()) {
+        P.TryParseDeclarator(/*mayBeAbstract=*/true);
+        P.SkipUntil(tok::comma, tok::r_paren,
+                    Parser::StopAtSemi | Parser::StopBeforeMatch);
+        if (!P.TryConsumeToken(tok::comma))
+          break;
+      }
+    });
+  };
+
+  // Read the copy, then the token that was current.
+  size_t N = Toks.size() + 2;
+  auto Copy = std::make_unique<Token[]>(N);
+  llvm::copy(Toks, Copy.get());
+  Copy[N - 2] = Token::createEof(Toks.back().getEndLoc(), &Marker);
+  Copy[N - 1] = P.Tok;
+  bool Suspended = P.PP.suspendTIPlainMacros(true);
+  P.PP.EnterTokenStream(std::move(Copy), N, /*DisableMacroExpansion=*/true,
+                        /*IsReinject=*/true);
+  P.ConsumeAnyToken();
+
+  // What the names declared at a point belong to: a block (until its '}'),
+  // or a statement with a header (for, if, while, switch, catch, a lambda
+  // with parameters) until the end of the statement it controls.
+  struct Frame {
+    enum { Block, Header, AwaitBody, BodyBlock, BodyStatement } Phase;
+    size_t Names;
+    unsigned Braces, Parens; // depths at the frame's start
+    bool IsIf = false, IsLambda = false;
+  };
+  SmallVector<Frame, 8> Frames;
+  unsigned Braces = 0, Parens = 0, Squares = 0;
+  bool StmtStart = false;
+  tok::TokenKind Prev = tok::unknown;
+  auto Pop = [&] {
+    Declared.resize(Frames.back().Names);
+    Frames.pop_back();
+  };
+  // The statement a header controls has ended: an 'else' continues it.
+  auto EndControlled = [&] {
+    while (!Frames.empty() &&
+           (Frames.back().Phase == Frame::BodyBlock ||
+            Frames.back().Phase == Frame::BodyStatement)) {
+      if (Frames.back().IsIf && P.Tok.is(tok::kw_else)) {
+        Frames.back().IsIf = false;
+        Frames.back().Phase = Frame::AwaitBody;
+        return;
+      }
+      Pop();
+      // An enclosing statement that controlled this one as a statement ends
+      // with it.
+      if (Frames.empty() || Frames.back().Phase != Frame::BodyStatement ||
+          Frames.back().Braces != Braces)
+        return;
+    }
+  };
+  while (!AtEnd()) {
+    const Token T = P.Tok;
+    // A statement start: is a declaration there?
+    if (StmtStart && !T.isOneOf(tok::l_brace, tok::r_brace, tok::semi)) {
+      StmtStart = false;
+      bool MacroCall = T.is(tok::identifier) &&
+                       (T.getIdentifierInfo()->isTIPlainMacro() ||
+                        P.NextToken().is(tok::exclaim));
+      if (T.isOneOf(tok::kw_case, tok::kw_default)) {
+        P.SkipUntil(tok::colon, Parser::StopAtSemi);
+        StmtStart = true;
+        Prev = tok::colon;
+        continue;
+      }
+      if (T.is(tok::identifier) && P.NextToken().is(tok::colon)) {
+        P.ConsumeToken();
+        P.ConsumeToken();
+        StmtStart = true;
+        Prev = tok::colon;
+        continue;
+      }
+      if (!MacroCall && !T.isOneOf(tok::at, tok::kw_consteval) &&
+          Tentatively([&] {
+            return P.isCXXDeclarationStatement(
+                /*DisambiguatingWithExpression=*/true);
+          }))
+        DeclareSimple();
+      continue;
+    }
+    // A header: for, if, while, switch, catch.
+    if (T.isOneOf(tok::kw_for, tok::kw_if, tok::kw_while, tok::kw_switch,
+                  tok::kw_catch)) {
+      bool IsIf = T.is(tok::kw_if);
+      Prev = T.getKind();
+      P.ConsumeToken();
+      if (IsIf && P.Tok.is(tok::exclaim))
+        P.ConsumeToken();
+      if (IsIf && P.Tok.isOneOf(tok::kw_constexpr, tok::kw_consteval))
+        P.ConsumeToken();
+      if (P.Tok.isNot(tok::l_paren)) {
+        // if consteval { }: a block.
+        Frames.push_back({Frame::AwaitBody, Declared.size(), Braces, Parens,
+                          IsIf});
+        continue;
+      }
+      Frames.push_back({Frame::Header, Declared.size(), Braces, Parens, IsIf});
+      P.ConsumeParen();
+      ++Parens;
+      Prev = tok::l_paren;
+      if (T.is(tok::kw_for)) {
+        if (Tentatively([&] { return P.isForInitDeclaration(); }))
+          DeclareSimple();
+      } else if (T.is(tok::kw_catch)) {
+        if (P.Tok.isNot(tok::ellipsis))
+          DeclareSimple();
+      } else {
+        auto K = Tentatively([&] {
+          return P.isCXXConditionDeclarationOrInitStatement(
+              /*CanBeInitStmt=*/T.isNot(tok::kw_while),
+              /*CanBeForRangeDecl=*/false);
+        });
+        if (K == Parser::ConditionOrInitStatement::ConditionDecl ||
+            K == Parser::ConditionOrInitStatement::InitStmtDecl)
+          DeclareSimple();
+      }
+      continue;
+    }
+    // A nested lambda: its parameters belong to its body.
+    // ('[' after an operand, or after a keyword such as a type's, is a
+    // subscript or a declarator.)
+    bool AfterKeyword = tok::getKeywordSpelling(Prev) &&
+                        !(Prev == tok::kw_return || Prev == tok::kw_co_return ||
+                          Prev == tok::kw_co_yield || Prev == tok::kw_co_await ||
+                          Prev == tok::kw_throw || Prev == tok::kw_else ||
+                          Prev == tok::kw_do || Prev == tok::kw_case);
+    if (T.is(tok::l_square) && P.NextToken().isNot(tok::l_square) &&
+        !AfterKeyword &&
+        !(Prev == tok::identifier || Prev == tok::r_paren ||
+          Prev == tok::r_square || Prev == tok::r_brace ||
+          Prev == tok::numeric_constant || tok::isStringLiteral(Prev) ||
+          tok::isAnnotation(Prev))) {
+      Frames.push_back({Frame::Header, Declared.size(), Braces, Parens});
+      Frames.back().IsLambda = true;
+      Frames.back().Parens = Squares; // the introducer ends at its ']'
+    }
+    switch (T.getKind()) {
+    case tok::identifier:
+      if (!(Prev == tok::period || Prev == tok::arrow ||
+            Prev == tok::coloncolon || Prev == tok::annot_cxxscope))
+        Capture(T);
+      // A macro call: its arguments are tokens, read as they are.
+      if (P.NextToken().is(tok::exclaim)) {
+        P.ConsumeToken();
+        P.ConsumeToken();
+        Prev = tok::exclaim;
+        if (P.Tok.is(tok::l_paren)) {
+          P.ConsumeParen();
+          for (unsigned Depth = 1; Depth && !AtEnd();) {
+            const Token A = P.Tok;
+            if (A.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+              ++Depth;
+            else if (A.isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
+              --Depth;
+            if (A.is(tok::identifier) &&
+                !(Prev == tok::period || Prev == tok::arrow ||
+                  Prev == tok::coloncolon || Prev == tok::annot_cxxscope))
+              Capture(A);
+            else if (A.is(tok::kw_this))
+              CaptureThis(A.getLocation());
+            Prev = A.getKind();
+            P.ConsumeAnyToken();
+          }
+        }
+        continue;
+      }
+      break;
+    case tok::kw_this:
+      CaptureThis(T.getLocation());
+      break;
+    case tok::kw_else:
+    case tok::kw_do:
+      StmtStart = true;
+      break;
+    case tok::l_square:
+      ++Squares;
+      break;
+    case tok::r_square:
+      --Squares;
+      if (!Frames.empty() && Frames.back().IsLambda &&
+          Frames.back().Phase == Frame::Header &&
+          Frames.back().Parens == Squares)
+        Frames.back().Phase = Frame::AwaitBody;
+      break;
+    case tok::l_paren:
+      ++Parens;
+      // The parameters of a lambda.
+      if (!Frames.empty() && Frames.back().IsLambda &&
+          Frames.back().Phase == Frame::AwaitBody) {
+        Prev = T.getKind();
+        P.ConsumeParen();
+        DeclareParameters();
+        continue;
+      }
+      break;
+    case tok::r_paren:
+      --Parens;
+      if (!Frames.empty() && !Frames.back().IsLambda &&
+          Frames.back().Phase == Frame::Header &&
+          Frames.back().Parens == Parens) {
+        Frames.back().Phase = Frame::AwaitBody;
+        Prev = T.getKind();
+        P.ConsumeParen();
+        if (P.Tok.isNot(tok::l_brace)) {
+          Frames.back().Phase = Frame::BodyStatement;
+          StmtStart = true;
+        }
+        continue;
+      }
+      break;
+    case tok::semi:
+      // The init-statement of an if or switch, then its condition.
+      if (!Frames.empty() && Frames.back().Phase == Frame::Header &&
+          Parens == Frames.back().Parens + 1 && !Frames.back().IsLambda) {
+        Prev = T.getKind();
+        P.ConsumeToken();
+        auto K = Tentatively([&] {
+          return P.isCXXConditionDeclarationOrInitStatement(
+              /*CanBeInitStmt=*/false, /*CanBeForRangeDecl=*/false);
+        });
+        if (K == Parser::ConditionOrInitStatement::ConditionDecl)
+          DeclareSimple();
+        continue;
+      }
+      if (Frames.empty() || Frames.back().Phase != Frame::Header)
+        StmtStart = true;
+      if (!Frames.empty() && Frames.back().Phase == Frame::BodyStatement &&
+          Frames.back().Braces == Braces && Frames.back().Parens == Parens) {
+        Prev = T.getKind();
+        P.ConsumeToken();
+        EndControlled();
+        continue;
+      }
+      break;
+    case tok::l_brace:
+      ++Braces;
+      if (!Frames.empty() && Frames.back().Phase == Frame::AwaitBody)
+        Frames.back().Phase = Frame::BodyBlock;
+      else
+        Frames.push_back({Frame::Block, Declared.size(), Braces, Parens});
+      StmtStart = true;
+      break;
+    case tok::r_brace: {
+      Prev = T.getKind();
+      P.ConsumeBrace();
+      --Braces;
+      StmtStart = true;
+      if (!Frames.empty() && Frames.back().Phase == Frame::Block &&
+          Frames.back().Braces == Braces + 1) {
+        Pop();
+      } else if (!Frames.empty() && Frames.back().Phase == Frame::BodyBlock &&
+                 Frames.back().Braces == Braces) {
+        // A lambda's body ends the lambda, an expression; a statement's
+        // block ends the statement.
+        if (Frames.back().IsLambda) {
+          Pop();
+          StmtStart = false;
+        } else {
+          Frames.back().Phase = Frame::BodyStatement;
+          EndControlled();
+        }
+      }
+      continue;
+    }
+    default:
+      break;
+    }
+    Prev = T.getKind();
+    P.ConsumeAnyToken();
   }
+  P.ConsumeAnyToken();
+  P.PP.suspendTIPlainMacros(Suspended);
 }
 
 StmtResult TokenInjectionParser::parseLambdaBody() {
@@ -1348,7 +1685,7 @@ StmtResult TokenInjectionParser::parseLambdaBody() {
   CachedTokens Toks;
   StoredBody How = storeTemplateBody(Toks, P.getCurScope());
   if (How == StoredBody::Kept && Default)
-    captureNamedInKeptBody(P, Toks);
+    captureNamedInKeptBody(Toks);
   if (How == StoredBody::Kept)
     return TI.BuildKeptTemplateBody(
         TI.captureWaitingSite(P.getCurScope(), LSI->CallOperator,
@@ -1364,7 +1701,7 @@ StmtResult TokenInjectionParser::parseLambdaBody() {
   removeReadDecls(LSI->CallOperator);
   E->Site.Context = LSI->CallOperator;
   if (Default)
-    captureNamedInKeptBody(P, E->Toks);
+    captureNamedInKeptBody(E->Toks);
   return TI.BuildKeptTemplateBody(E->Site, E->Toks);
 }
 

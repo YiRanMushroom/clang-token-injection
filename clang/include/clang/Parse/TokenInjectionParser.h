@@ -112,6 +112,9 @@ public:
   /// its read leaves out 'typename' or 'template' (3a.2, 3a.6); otherwise it
   /// is parsed now.
   StmtResult parseLambdaBody();
+  /// Spec 3a.2: what the capture-default of the generic lambda being parsed
+  /// captures when its body \p Toks (from its '{') is kept.
+  void captureNamedInKeptBody(ArrayRef<Token> Toks);
   /// At a statement of a compound statement: if the as-if body being read
   /// was dropped, the rest of it is skipped (the statement loops end).
   void skipDroppedAsIfBody();
