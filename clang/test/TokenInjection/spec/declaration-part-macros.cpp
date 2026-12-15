@@ -17,13 +17,13 @@ consteval pick!(long) = long_impl;
 consteval seq typ_impl(seq, seq a) { return a + ^^{ * }; }
 consteval typ!(...) = typ_impl;
 
-template <class T> decltype(pick!(T{})) g(T);           // expected-error {{call of expression macro 'pick!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
-template <class T> void p1(T t, decltype(pick!(t)) y);  // expected-error {{call of expression macro 'pick!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
-template <class T> requires (pick!(T{}) == 1) void p2(T); // expected-error {{call of expression macro 'pick!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
-template <class T> concept C = pick!(T{}) == 1;         // expected-error {{call of expression macro 'pick!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
-template <class T> decltype(pick!(T{})) vt = 0;         // expected-error {{call of expression macro 'pick!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
+template <class T> decltype(pick!(T{})) g(T);           // expected-error {{call of macro 'pick!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
+template <class T> void p1(T t, decltype(pick!(t)) y);  // expected-error {{call of macro 'pick!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
+template <class T> requires (pick!(T{}) == 1) void p2(T); // expected-error {{call of macro 'pick!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
+template <class T> concept C = pick!(T{}) == 1;         // expected-error {{call of macro 'pick!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
+template <class T> decltype(pick!(T{})) vt = 0;         // expected-error {{call of macro 'pick!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
 struct S {
-  template <class T> decltype(pick!(T{})) m(T);         // expected-error {{call of expression macro 'pick!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
+  template <class T> decltype(pick!(T{})) m(T);         // expected-error {{call of macro 'pick!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
 };
 
 // Where a result needs T, the body computes it with a deduced return type.

@@ -1605,12 +1605,14 @@ void SemaDecorator::runAtClassInstantiation(
   }
   // A specialization of a member template E<X>::MT (spec 12.5): the members
   // the decorators before its head gave the member template; those
-  // decorators ran on it, not on its specializations.
+  // decorators ran on it, not on its specializations. Of a class template
+  // with -fexperimental-macro-support: those that use macros (3a.2). Not for
+  // one made from a partial specialization, whose pattern is its own.
   auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(Inst);
-  if (CTS && !MemberTemplateMembers.empty()) {
-    auto It = MemberTemplateMembers.find(
+  if (CTS && !SpecializationMembers.empty() && !madeFromPartial(CTS)) {
+    auto It = SpecializationMembers.find(
         CTS->getSpecializedTemplate()->getCanonicalDecl());
-    if (It != MemberTemplateMembers.end())
+    if (It != SpecializationMembers.end())
       for (const Operation &Op : SmallVector<Operation, 1>(It->second)) {
         if (!generatedDepthOk(Op.Tokens, Op.Site))
           continue;
@@ -2384,7 +2386,7 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
         !RD->isCompleteDefinition() &&
         CT->getInstantiatedFromMemberTemplate()) {
       if (!Op.Tokens->empty())
-        MemberTemplateMembers[CT->getCanonicalDecl()].push_back(Op);
+        SpecializationMembers[CT->getCanonicalDecl()].push_back(Op);
       return true;
     }
     bool FromMember = Op.MemberOf;
@@ -2423,6 +2425,15 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
       return false;
     if (Op.Tokens->empty())
       return true;
+    // -fexperimental-macro-support (spec 3a.2, 12.1): template code of a
+    // class template that uses macros is read for each specialization, as a
+    // kept member list is: each gets the members when it is instantiated.
+    if (CT && !FromMember && !CT->getDeclContext()->isDependentContext() &&
+        S.getLangOpts().ExperimentalMacroSupport &&
+        H->TokensUseMacros(Op.Tokens->tokens())) {
+      SpecializationMembers[CT->getCanonicalDecl()].push_back(Op);
+      return true;
+    }
     SmallVector<Token, 32> Toks(Op.Tokens->tokens());
     S.getPreprocessor().relocateInjectedTokens(
         Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
@@ -2997,8 +3008,8 @@ void SemaDecorator::forEachSaved(
         F(E);
       }
   };
-  for (const auto &[CT, Ops] : MemberTemplateMembers)
-    Code(SavedKind::MemberTemplateMembers, CT, Ops);
+  for (const auto &[CT, Ops] : SpecializationMembers)
+    Code(SavedKind::SpecializationMembers, CT, Ops);
   for (const auto &[Pattern, Ops] : TemplateAdditions)
     Code(SavedKind::TemplateAddition, Pattern, Ops);
   for (const auto &[Key, Ops] : AwaitingDefinition)
@@ -3088,9 +3099,9 @@ void SemaDecorator::addSaved(const Saved &E) {
   case SavedKind::Derived:
     Hook(DerivedHooks[cast<CXXRecordDecl>(E.Entity->getCanonicalDecl())]);
     return;
-  case SavedKind::MemberTemplateMembers:
+  case SavedKind::SpecializationMembers:
     ReadTokens.insert(E.Op.Tokens);
-    MemberTemplateMembers[cast<ClassTemplateDecl>(E.Entity->getCanonicalDecl())]
+    SpecializationMembers[cast<ClassTemplateDecl>(E.Entity->getCanonicalDecl())]
         .push_back(E.Op);
     return;
   case SavedKind::TemplateAddition:

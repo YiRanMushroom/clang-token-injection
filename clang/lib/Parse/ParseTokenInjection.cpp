@@ -637,6 +637,13 @@ bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
           (Next(1) == tok::exclaim && Next(2) == tok::l_paren))
         return true;
       break;
+    case tok::greater:
+    case tok::greatergreater:
+      // The end of the template arguments of a macro template (name<T>!(...));
+      // also a comparison with a negation, which is read the same when kept.
+      if (Next(1) == tok::exclaim && Next(2) == tok::l_paren)
+        return true;
+      break;
     case tok::kw_consteval:
     case tok::kw_static:
       if (Next(1) == tok::l_brace)
