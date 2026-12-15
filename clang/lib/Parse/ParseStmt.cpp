@@ -63,6 +63,9 @@ StmtResult Parser::ParseStatementOrDeclaration(
 
   ParenBraceBracketBalancer BalancerRAIIObj(*this);
 
+  if (getLangOpts().ExperimentalMacroSupport)
+    TokenInjection->expandPacksOfStatement();
+
   // Because we're parsing either a statement or a declaration, the order of
   // attribute parsing is important. [[]] attributes at the start of a
   // statement are different from [[]] attributes that follow an __attribute__
@@ -2060,6 +2063,8 @@ Parser::ParseDoStatement(llvm::ArrayRef<LabelDecl *> PrecedingLabels) {
     }
     return StmtError();
   }
+  if (getLangOpts().ExperimentalMacroSupport)
+    TokenInjection->expandPacksOfStatement();
   SourceLocation WhileLoc = ConsumeToken();
 
   if (Tok.isNot(tok::l_paren)) {

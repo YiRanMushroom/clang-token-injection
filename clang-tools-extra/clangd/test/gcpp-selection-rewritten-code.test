@@ -1,0 +1,74 @@
+# gcpp: hover, go-to-definition, references and highlights in code the parser
+# rewrites. Spec 2.4a, 3a.2
+# (-fexperimental-macro-support): a template body or member list that uses
+# macros is kept as tokens and parsed for each specialization, whose parse is
+# used. Spec 16d: a `static { }` block is an implicit declaration around the
+# block as written.
+# REQUIRES: cxx-stdlib
+# RUN: rm -rf %t.dir && mkdir -p %t.dir
+# RUN: echo '[{"directory": "%/t.dir", "command": "clang++ -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support %{cxx-stdlib} main.cpp", "file": "main.cpp"}]' > %t.dir/compile_commands.json
+# RUN: sed -e "s|INPUT_DIR|%/t.dir|g" %s > %t.test.1
+# RUN: clangd -lit-test -enable-config=0 --compile-commands-dir=%t.dir < %t.test.1 | FileCheck -strict-whitespace %t.test.1
+
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{"textDocument":{"hover":{"contentFormat":["plaintext"]}}},"trace":"off"}}
+---
+{"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp", "languageId": "cpp", "version": 1, "text": "#include <meta>\nusing seq = std::meta::token_sequence;\nconsteval seq twice_impl(seq, seq a) { return ^^{ (\\(a)) * 2 }; }\nconsteval twice!(...) = twice_impl;\nstruct Item { int weight = 4; };\ntemplate <class T> int scaled(T t) { return twice!(t.weight); }\nint run() { return scaled(Item{}); }\ntemplate <class T> struct Box { T value; int doubled() const { return twice!(value); } };\nint use() { return Box<int>{3}.doubled(); }\nint counter = 0;\nstruct SB { static { counter += 1; } };\nint fb() { static { counter = 2; } return counter; }\n"}}}
+#      CHECK:  "method": "textDocument/publishDiagnostics",
+# CHECK-NEXT:  "params": {
+# CHECK-NEXT:    "diagnostics": [],
+---
+{"jsonrpc": "2.0", "id": 1, "method": "textDocument/hover", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp"}, "position": {"line": 5, "character": 53}}}
+#      CHECK:  "id": 1,
+# CHECK:      "value": "field weight{{.*}}"
+---
+{"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp"}, "position": {"line": 5, "character": 53}}}
+#      CHECK:  "id": 2,
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 18,
+# CHECK-NEXT:            "line": 4
+---
+{"jsonrpc": "2.0", "id": 3, "method": "textDocument/hover", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp"}, "position": {"line": 7, "character": 77}}}
+#      CHECK:  "id": 3,
+# CHECK:      "value": "field value{{.*}}"
+---
+{"jsonrpc": "2.0", "id": 4, "method": "textDocument/definition", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp"}, "position": {"line": 7, "character": 77}}}
+#      CHECK:  "id": 4,
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 34,
+# CHECK-NEXT:            "line": 7
+---
+{"jsonrpc": "2.0", "id": 6, "method": "textDocument/hover", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp"}, "position": {"line": 10, "character": 21}}}
+#      CHECK:  "id": 6,
+# CHECK:      "value": "variable counter{{.*}}"
+---
+{"jsonrpc": "2.0", "id": 7, "method": "textDocument/hover", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp"}, "position": {"line": 11, "character": 20}}}
+#      CHECK:  "id": 7,
+# CHECK:      "value": "variable counter{{.*}}"
+---
+{"jsonrpc": "2.0", "id": 8, "method": "textDocument/references", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp"}, "position": {"line": 9, "character": 4}, "context": {"includeDeclaration": false}}}
+#      CHECK:  "id": 8,
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 21,
+# CHECK-NEXT:            "line": 10
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 20,
+# CHECK-NEXT:            "line": 11
+---
+{"jsonrpc": "2.0", "id": 9, "method": "textDocument/references", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp"}, "position": {"line": 4, "character": 18}, "context": {"includeDeclaration": false}}}
+#      CHECK:  "id": 9,
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 53,
+# CHECK-NEXT:            "line": 5
+---
+{"jsonrpc": "2.0", "id": 10, "method": "textDocument/documentHighlight", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp"}, "position": {"line": 7, "character": 34}}}
+#      CHECK:  "id": 10,
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 34,
+# CHECK-NEXT:            "line": 7
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 77,
+# CHECK-NEXT:            "line": 7
+---
+{"jsonrpc":"2.0","id":5,"method":"shutdown"}
+---
+{"jsonrpc":"2.0","method":"exit"}
