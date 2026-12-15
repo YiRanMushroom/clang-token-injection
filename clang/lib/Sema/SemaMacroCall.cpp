@@ -732,58 +732,6 @@ static void checkMacroAccess(Sema &S, LookupResult &R, FunctionDecl *Macro,
     }
 }
 
-/// Spec 3a.2 (-fexperimental-macro-support): a generic lambda with a
-/// capture-default is read where it is, so that its implicit captures are
-/// known when the closure is made; a macro call there whose choice depends on
-/// the lambda's own parameters cannot be decided. Reports it and returns true
-/// if a dependent argument of \p ArgExprs names a parameter of the innermost
-/// lambda or a type of its template parameters.
-static bool diagnoseDefaultCaptureWait(Sema &S, SourceLocation NameLoc,
-                                       IdentifierInfo *MacroName,
-                                       ArrayRef<Expr *> ArgExprs) {
-  if (!S.getLangOpts().ExperimentalMacroSupport)
-    return false;
-  sema::LambdaScopeInfo *LSI = S.getCurLambda();
-  if (!LSI || LSI->ImpCaptureStyle == sema::LambdaScopeInfo::ImpCap_None ||
-      !LSI->CallOperator)
-    return false;
-  struct Finder : DynamicRecursiveASTVisitor {
-    const CXXMethodDecl *Op;
-    unsigned Depth;
-    bool HasDepth;
-    const NamedDecl *Found = nullptr;
-    bool VisitDeclRefExpr(DeclRefExpr *E) override {
-      if (isa<ParmVarDecl>(E->getDecl()) &&
-          E->getDecl()->getDeclContext() == Op && E->isTypeDependent())
-        Found = E->getDecl();
-      return !Found;
-    }
-    bool VisitTemplateTypeParmType(TemplateTypeParmType *T) override {
-      if (HasDepth && T->getDepth() == Depth && T->getDecl())
-        Found = T->getDecl();
-      return !Found;
-    }
-  } F;
-  F.Op = LSI->CallOperator;
-  F.HasDepth = LSI->TemplateParams.size() || LSI->GLTemplateParameterList;
-  F.Depth = LSI->AutoTemplateParameterDepth;
-  for (Expr *E : ArgExprs) {
-    if (!E->isTypeDependent() && !E->isValueDependent())
-      continue;
-    F.TraverseStmt(E);
-    if (!F.Found)
-      F.TraverseType(E->getType());
-    if (F.Found)
-      break;
-  }
-  if (!F.Found)
-    return false;
-  S.Diag(NameLoc, diag::err_ti_lambda_default_capture_macro)
-      << MacroName << F.Found;
-  S.Diag(LSI->IntroducerRange.getBegin(), diag::note_ti_lambda_list_captures);
-  return true;
-}
-
 SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name, SourceLocation NameLoc,
     const TemplateArgumentListInfo *TemplateArgs, const MacroReceiver *Receiver,
@@ -948,8 +896,6 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
         substituteKnown(ArgExprs, Known, /*Evaluated=*/PackArgs)) {
       ArgExprs.assign(Known.begin(), Known.end());
     } else if (isParsingTemplateCode()) {
-      if (diagnoseDefaultCaptureWait(S, NameLoc, MacroName, ArgExprs))
-        return {};
       return MacroExpansion::dependent(/*IsExpression=*/true);
     } else {
       // 3.7: where the template is defined. If the choice depends on a
@@ -968,8 +914,6 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
                     /*NoneAccepts=*/nullptr, &ADLArgs, DependentArgs,
                     UnknownReceiver, &ChoiceDepends, Analyzed);
       if (ChoiceDepends) {
-        if (diagnoseDefaultCaptureWait(S, NameLoc, MacroName, ArgExprs))
-          return {};
         return MacroExpansion::dependent(/*IsExpression=*/true);
       }
       ASTContext &Ctx = S.Context;
