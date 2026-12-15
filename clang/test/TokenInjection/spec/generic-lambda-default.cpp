@@ -1,0 +1,77 @@
+// REQUIRES: cxx-stdlib
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s
+//
+// Spec 3a.2 (-fexperimental-macro-support), generic lambdas with a
+// capture-default whose body has a macro call that needs the lambda's own
+// parameters: the body is read when the call operator is instantiated, and
+// what the default captures is decided at the lambda by scanning the body's
+// tokens. A use of an uncaptured variable that an expansion introduces is an
+// error when the body is read.
+#include <meta>
+using namespace std::meta;
+using seq = token_sequence;
+
+consteval seq inc_int(seq, seq a) { return ^^{ (\(a) + 1) }; }
+consteval seq inc_long(seq, seq a) { return ^^{ (\(a) + 2) }; }
+consteval inc!(int) = inc_int;
+consteval inc!(long) = inc_long;
+consteval seq uses_z_impl(seq, seq a) { return ^^{ \(a) + z }; }
+consteval uses_z!(int) = uses_z_impl;
+
+// The spec's example.
+constexpr int example() {
+  int y = 1;
+  auto f = [y](auto x) { return inc!(x) * 3 + y; };
+  auto g = [&](auto x) { return inc!(x) * 3 + y; }; // y is captured by reference
+  auto h = [&](auto x) { return x + y; };
+  return f(1) + g(1L) + h(1);
+}
+static_assert(example() == 7 + 10 + 2);
+
+// By copy: the closure holds y as it was.
+constexpr int by_copy() {
+  int y = 1;
+  auto g = [=](auto x) { return inc!(x) + y; };
+  y = 100;
+  return g(1);
+}
+static_assert(by_copy() == 3);
+
+// By reference: the closure sees y change.
+constexpr int by_ref() {
+  int y = 1;
+  auto g = [&](auto x) { return inc!(x) + y; };
+  y = 100;
+  return g(1);
+}
+static_assert(by_ref() == 102);
+
+// A name right after '.' is not looked up: p, which cannot be copied, is
+// not captured by [=] (q is).
+struct NoCopy { NoCopy() = default; NoCopy(const NoCopy &) = delete; int v = 4; };
+struct Q { int p = 6; };
+int over_capture() {
+  NoCopy p;
+  Q q;
+  auto g = [=](auto x) { return inc!(x) + q.p; };
+  return g(1) + p.v;
+}
+
+// 'this' in [&], named in the body or by a member's name.
+struct S {
+  int m = 5;
+  constexpr int run() {
+    auto g = [&](auto x) { return inc!(x) + m + this->m; };
+    return g(1);
+  }
+};
+static_assert(S{}.run() == 12);
+
+// The expansion uses z, which the body does not name.
+int uncaptured() {
+  int y = 1, z = 2;
+  auto k = [=](auto x) { return uses_z!(x) + y; }; // expected-error {{the expansion of macro 'uses_z!' uses 'z', which this lambda does not capture}} \
+                                                   // expected-note {{pass it to the macro, or list it in the captures}} \
+                                                   // expected-note {{in expansion of macro 'uses_z'}}
+  return k(1); // expected-note {{in instantiation of function template specialization}}
+}

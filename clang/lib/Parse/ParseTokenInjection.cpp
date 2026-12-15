@@ -26,6 +26,7 @@
 #include "clang/Sema/CodeCompleteConsumer.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
+#include "clang/Sema/Lookup.h"
 #include "clang/AST/ASTLambda.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/ScopeInfo.h"
@@ -1295,15 +1296,59 @@ bool TokenInjectionParser::keepMemberBody(FunctionDecl *FD,
   return true;
 }
 
+/// Spec 3a.2: what the capture-default of the generic lambda being parsed
+/// captures when its body \p Toks is kept: each identifier not right after
+/// '.', '->' or '::' is looked up here; a variable of an enclosing function
+/// is captured, 'this' or a non-static member captures 'this'.
+static void captureNamedInKeptBody(Parser &P, ArrayRef<Token> Toks) {
+  Sema &S = P.getActions();
+  sema::LambdaScopeInfo *LSI = S.getCurLambda();
+  auto CaptureThis = [&](SourceLocation Loc) {
+    if (!S.getCurrentThisType().isNull())
+      S.CheckCXXThisCapture(Loc);
+  };
+  for (size_t I = 0, N = Toks.size(); I != N; ++I) {
+    const Token &T = Toks[I];
+    if (T.is(tok::kw_this)) {
+      CaptureThis(T.getLocation());
+      continue;
+    }
+    if (!T.is(tok::identifier) ||
+        (I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon)))
+      continue;
+    LookupResult R(S, T.getIdentifierInfo(), T.getLocation(),
+                   Sema::LookupOrdinaryName);
+    R.suppressDiagnostics();
+    if (!S.LookupName(R, P.getCurScope()))
+      continue;
+    NamedDecl *D = R.getRepresentativeDecl()->getUnderlyingDecl();
+    if (isa<FieldDecl, IndirectFieldDecl>(D) ||
+        (isa<CXXMethodDecl>(D) && !cast<CXXMethodDecl>(D)->isStatic())) {
+      CaptureThis(T.getLocation());
+      continue;
+    }
+    auto *V = dyn_cast<ValueDecl>(D);
+    if (!V || !isa<VarDecl, BindingDecl>(V) ||
+        V->getDeclContext() == LSI->CallOperator ||
+        !V->getDeclContext()->isFunctionOrMethod())
+      continue;
+    if (auto *VD = dyn_cast<VarDecl>(V); VD && !VD->hasLocalStorage())
+      continue;
+    S.tryCaptureVariable(V, T.getLocation());
+  }
+}
+
 StmtResult TokenInjectionParser::parseLambdaBody() {
   sema::LambdaScopeInfo *LSI = P.Actions.getCurLambda();
   if (!P.getLangOpts().ExperimentalMacroSupport || !LSI ||
-      LSI->ImpCaptureStyle != sema::LambdaScopeInfo::ImpCap_None ||
       !LSI->CallOperator->getDescribedFunctionTemplate())
     return P.ParseCompoundStatementBody();
+  bool Default = LSI->ImpCaptureStyle != sema::LambdaScopeInfo::ImpCap_None;
   SemaTokenInjection &TI = P.Actions.TokenInjection();
   CachedTokens Toks;
   StoredBody How = storeTemplateBody(Toks, P.getCurScope());
+  if (How == StoredBody::Kept && Default)
+    captureNamedInKeptBody(P, Toks);
   if (How == StoredBody::Kept)
     return TI.BuildKeptTemplateBody(
         TI.captureWaitingSite(P.getCurScope(), LSI->CallOperator,
@@ -1318,6 +1363,8 @@ StmtResult TokenInjectionParser::parseLambdaBody() {
     return Body;
   removeReadDecls(LSI->CallOperator);
   E->Site.Context = LSI->CallOperator;
+  if (Default)
+    captureNamedInKeptBody(P, E->Toks);
   return TI.BuildKeptTemplateBody(E->Site, E->Toks);
 }
 
