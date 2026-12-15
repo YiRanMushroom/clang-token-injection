@@ -168,6 +168,7 @@ public:
   AddBaseResult addBase(CXXRecordDecl *RD, QualType Base,
                         AccessSpecifier Access, bool Virtual,
                         const TokenSequence *Init, SourceRange Site,
+                        ArrayRef<EvaluationCall> Calls,
                         unsigned &Index) override;
 
   std::optional<int64_t> macroCallQuery(int64_t Op) override;

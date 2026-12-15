@@ -12,6 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "TypeLocBuilder.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ASTLambda.h"
 #include "clang/AST/DeclBase.h"
@@ -35,7 +36,6 @@
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
-#include "TypeLocBuilder.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseSet.h"
@@ -433,14 +433,134 @@ static const CallExpr *findCall(const Stmt *S, SourceRange Range) {
   return nullptr;
 }
 
-bool SemaTokenInjection::addedBaseIsDependent(const CXXRecordDecl *RD,
-                                              SourceRange Call) const {
+/// Whether \p E, in the pattern of a consteval block, depends on a template
+/// parameter, also through the initializers of the local variables it reads
+/// (`info b = ^^T; add_base(c, b);`).
+static bool dependsInPattern(const Stmt *E,
+                             llvm::SmallPtrSetImpl<const VarDecl *> &Seen) {
+  if (!E)
+    return false;
+  if (const auto *X = dyn_cast<Expr>(E); X && X->isInstantiationDependent())
+    return true;
+  if (const auto *DRE = dyn_cast<DeclRefExpr>(E))
+    if (const auto *V = dyn_cast<VarDecl>(DRE->getDecl());
+        V && V->isLocalVarDecl() && Seen.insert(V).second)
+      return dependsInPattern(V->getInit(), Seen);
+  for (const Stmt *Child : E->children())
+    if (dependsInPattern(Child, Seen))
+      return true;
+  return false;
+}
+
+namespace {
+/// What an expression in a function the block calls reads of that function:
+/// the indices of its parameters, also through the initializers of its local
+/// variables; Unknown when it reads a variable of another function (a
+/// capture), which cannot be followed.
+struct ParamReads {
+  const FunctionDecl *F;
+  llvm::SmallPtrSet<const VarDecl *, 8> Seen;
+  SmallVector<unsigned, 4> Params;
+  bool Unknown = false;
+
+  void visit(const Stmt *E) {
+    if (!E)
+      return;
+    if (const auto *DRE = dyn_cast<DeclRefExpr>(E))
+      if (const auto *V = dyn_cast<VarDecl>(DRE->getDecl());
+          V && V->isLocalVarDeclOrParm() && Seen.insert(V).second) {
+        if (V->getParentFunctionOrMethod() != F)
+          Unknown = true;
+        else if (const auto *P = dyn_cast<ParmVarDecl>(V))
+          Params.push_back(P->getFunctionScopeIndex());
+        else
+          visit(V->getInit());
+      }
+    for (const Stmt *Child : E->children())
+      visit(Child);
+  }
+};
+} // namespace
+
+void SemaTokenInjection::readInjectedBody(FunctionDecl *FD) {
+  // Only an injected member of a specialization has a kept body without
+  // being templated (TokenInjectionParser::keepInjectedBody).
+  if (FD->isTemplated() ||
+      !isa<ClassTemplateSpecializationDecl>(FD->getDeclContext()))
+    return;
+  InjectedTokensStmt *Kept = keptTemplateBody(FD);
+  if (!Kept)
+    return;
+  sema::TokenInjectionHandler *H =
+      requireTokenInjectionHandler(FD->getLocation());
+  if (!H)
+    return;
+  // The site of the injection, a specialization (makeSpecializationSite):
+  // nothing to map; unqualified names do not find members of dependent bases.
+  InjectionSite Site = keptSiteOutsideTemplates(Kept);
+  Site.AtInstantiation = true;
+  // Names at namespace scope as of the injection.
+  LookupMarkScope Mark(*this, Site.LookupMark);
+  // The function has no body while it is read (a call of itself in it is a
+  // use of a function being defined).
+  FD->setBody(nullptr);
+  H->ReadInjectedBody(FD, Kept->getTokens()->tokens(), Site);
+}
+
+bool SemaTokenInjection::addedBaseIsDependent(
+    const CXXRecordDecl *RD,
+    ArrayRef<TokenInjectionSema::EvaluationCall> Calls) const {
   if (PatternBlocks.empty() || !RD->getTemplateInstantiationPattern())
     return false;
   const Expr *Block = PatternBlocks.back()->getCallExpr();
-  // add_base(class, base, ...): the base is the second argument.
-  if (const CallExpr *CE = findCall(Block, Call); CE && CE->getNumArgs() >= 2)
-    return CE->getArg(1)->isInstantiationDependent();
+  // The arguments of the call at each level that matter, or the whole call:
+  // first the base, the second argument of add_base(class, base, ...); then
+  // the arguments the parameters the callee read are.
+  SmallVector<unsigned, 4> Args = {1};
+  bool Whole = false;
+  const FunctionDecl *Callee = nullptr;
+  for (const TokenInjectionSema::EvaluationCall &Call : Calls) {
+    auto ArgsOf = [&](const CallExpr *CE) {
+      SmallVector<const Expr *, 4> Es;
+      if (Whole) {
+        Es.push_back(CE);
+        return Es;
+      }
+      // An operator call of a member function has the object first.
+      unsigned Shift = isa<CXXOperatorCallExpr>(CE) && Callee &&
+                               isa<CXXMethodDecl>(Callee) &&
+                               cast<CXXMethodDecl>(Callee)->isInstance()
+                           ? 1
+                           : 0;
+      for (unsigned I : Args)
+        if (I + Shift < CE->getNumArgs())
+          Es.push_back(CE->getArg(I + Shift));
+      return Es;
+    };
+    // In the block: its pattern says.
+    if (const CallExpr *CE = findCall(Block, Call.Range)) {
+      llvm::SmallPtrSet<const VarDecl *, 8> Seen;
+      return llvm::any_of(
+          ArgsOf(CE), [&](const Expr *E) { return dependsInPattern(E, Seen); });
+    }
+    const FunctionDecl *F = Call.Function;
+    const CallExpr *CE =
+        F && F->getBody() ? findCall(F->getBody(), Call.Range) : nullptr;
+    if (!CE)
+      break;
+    ParamReads Reads{F, {}, {}};
+    for (const Expr *E : ArgsOf(CE))
+      Reads.visit(E);
+    if (Reads.Unknown)
+      break;
+    // A specialization of a function template: what it gives may depend on
+    // its template arguments, so on the whole call of it.
+    Whole = F->isTemplateInstantiation();
+    if (Reads.Params.empty() && !Whole)
+      return false;
+    Args = std::move(Reads.Params);
+    Callee = F;
+  }
   return Block->isInstantiationDependent();
 }
 
@@ -1264,7 +1384,10 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
     }
   }
   // Each constructor that gave a guide is read as it was found: it is a
-  // constructor of the copy, its name where it was.
+  // constructor of the copy, its name where it was, and its declaration
+  // begins where it began (an item before it that gives `explicit` or a
+  // template-head changes it and keeps the name; a macro call in the
+  // declaration gives at every read what it gave at the definition).
   auto Constructors = [](const CXXRecordDecl *RD) {
     SmallVector<const CXXConstructorDecl *, 4> Out;
     for (const Decl *D : RD->decls()) {
@@ -1275,36 +1398,52 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
     }
     return Out;
   };
-  llvm::SmallDenseSet<SourceLocation, 4> ReadAt;
+  auto Start = [](const CXXConstructorDecl *CD) {
+    if (const FunctionTemplateDecl *FTD = CD->getDescribedFunctionTemplate())
+      return FTD->getBeginLoc();
+    return CD->getBeginLoc();
+  };
+  llvm::SmallDenseMap<SourceLocation, SourceLocation, 4> ReadAt;
   for (const CXXConstructorDecl *CD : Constructors(Copy))
-    ReadAt.insert(CD->getLocation());
-  for (const CXXConstructorDecl *CD : Constructors(Pattern))
-    if (const auto *G = CD->getAttr<TIGuideConstructorAttr>();
-        G && !ReadAt.contains(CD->getLocation())) {
-      Diag(Loc, diag::err_ti_guide_constructor_not_read)
-          << G->getShown() << SR.Context.getCanonicalTagType(Instantiation);
-      Diag(CD->getLocation(), diag::note_ti_guide_constructor);
-    }
+    ReadAt.try_emplace(CD->getLocation(), Start(CD));
+  for (const CXXConstructorDecl *CD : Constructors(Pattern)) {
+    const auto *G = CD->getAttr<TIGuideConstructorAttr>();
+    if (!G)
+      continue;
+    if (auto It = ReadAt.find(CD->getLocation());
+        It != ReadAt.end() && It->second == Start(CD))
+      continue;
+    Diag(Loc, diag::err_ti_guide_constructor_not_read)
+        << G->getShown() << SR.Context.getCanonicalTagType(Instantiation);
+    Diag(CD->getLocation(), diag::note_ti_guide_constructor);
+  }
   return Copy;
+}
+
+InjectionSite
+SemaTokenInjection::keptSiteOutsideTemplates(const InjectedTokensStmt *S) {
+  InjectionSite Site;
+  Site.Context = S->getContext();
+  Site.Loc = S->getBeginLoc();
+  Site.LookupMark = S->getLookupMark();
+  ArrayRef<InjectedTokensBinding> Bindings = S->getBindings();
+  unsigned I = 0;
+  for (const InjectedTokensFrame &F : S->getFrames()) {
+    InjectionSite::Frame NF;
+    NF.IsTemplateParams = F.Flags & InjectedTokensFrame::TemplateParams;
+    for (unsigned E = I + F.NumBindings; I != E; ++I)
+      NF.Decls.push_back(Bindings[I].Decl);
+    Site.Frames.push_back(std::move(NF));
+  }
+  return Site;
 }
 
 void SemaTokenInjection::readOutOfClassInto(CXXRecordDecl *Copy,
                                             CXXRecordDecl *Pattern,
                                             Expr *Kept) {
   InjectedTokensStmt *P = cast<InjectedTokensExpr>(Kept)->getPlaceholder();
-  // The site is a namespace, outside any template: nothing to map.
-  InjectionSite Site;
-  Site.Context = P->getContext();
-  Site.Loc = P->getBeginLoc();
-  Site.LookupMark = P->getLookupMark();
-  ArrayRef<InjectedTokensBinding> Bindings = P->getBindings();
-  unsigned I = 0;
-  for (const InjectedTokensFrame &F : P->getFrames()) {
-    InjectionSite::Frame NF;
-    for (unsigned E = I + F.NumBindings; I != E; ++I)
-      NF.Decls.push_back(Bindings[I].Decl);
-    Site.Frames.push_back(std::move(NF));
-  }
+  // The site is a namespace, outside any template.
+  InjectionSite Site = keptSiteOutsideTemplates(P);
   sema::TokenInjectionHandler *H = requireTokenInjectionHandler(Site.Loc);
   if (!H)
     return;

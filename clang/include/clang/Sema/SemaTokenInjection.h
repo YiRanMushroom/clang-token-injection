@@ -160,6 +160,11 @@ public:
   /// and returns null.
   sema::TokenInjectionHandler *requireTokenInjectionHandler(SourceLocation Loc);
 
+  /// Archive spec behavior-restrictive.md 3a.1: \p FD is used; if it is a
+  /// member function injected into a class template specialization whose
+  /// body was kept at the specialization's completion, its body is read.
+  void readInjectedBody(FunctionDecl *FD);
+
   /// The journal of the effects requested by the constant evaluator
   /// (SemaTokenInjectionEffects.cpp), created on first use.
   sema::EffectJournal &getEffectJournal();
@@ -658,12 +663,24 @@ public:
   void noteSkippedBaseMember(NamedDecl *D) { SkippedBaseMember = D; }
   /// The member noteSkippedBaseMember() recorded if it is named \p Name.
   NamedDecl *takeSkippedBaseMember(DeclarationName Name);
-  /// Whether the base that add_base, called at \p Call, adds to \p RD
-  /// depends on a template parameter: \p RD is being instantiated, the call
-  /// is evaluated for a consteval block of the template, and the argument
-  /// that gives the base depends on a template parameter there (a call
-  /// outside the block: the block depends on one).
-  bool addedBaseIsDependent(const CXXRecordDecl *RD, SourceRange Call) const;
+  /// Spec 3a.5: \p Name, which a lookup in the expansion of an operator macro
+  /// read in a lambda did not find, names a local variable or parameter of a
+  /// function the lambda is in. What a lambda captures is decided by the
+  /// expression as written, so it is not captured: reports that, naming the
+  /// variable and the macro. True if it did.
+  bool diagnoseUncapturedInOperatorExpansion(DeclarationName Name,
+                                             SourceLocation Loc);
+  /// Whether the base that add_base adds to \p RD depends on a template
+  /// parameter: \p RD is being instantiated, the call is evaluated for a
+  /// consteval block of the template, and the argument that gives the base
+  /// depends on a template parameter there. \p Calls are the calls the
+  /// evaluation is in, the add_base call first: an argument in a function
+  /// the block calls is followed through the parameters it reads to the
+  /// arguments of the call, up to the block (where it cannot be followed:
+  /// whether the block depends on one).
+  bool addedBaseIsDependent(
+      const CXXRecordDecl *RD,
+      ArrayRef<TokenInjectionSema::EvaluationCall> Calls) const;
   ///@}
 
   /// The consteval block \p D has been created and is about to be evaluated
@@ -827,6 +844,9 @@ public:
   void endTemplateBodyRead(FunctionDecl *FD);
   /// The names visible to the kept code \p S, read as template code with the
   /// arguments \p Args known (defined with the template instantiator).
+  /// The site of the kept code \p S, kept outside any template (its names
+  /// are as they were found).
+  InjectionSite keptSiteOutsideTemplates(const InjectedTokensStmt *S);
   InjectionSite keptCodeSite(InjectedTokensStmt *S,
                              const MultiLevelTemplateArgumentList &Args,
                              SourceLocation Loc);
@@ -1140,6 +1160,9 @@ private:
   /// The innermost operator expression being built by the parser
   /// (T2-OPER-FORM).
   OperatorMacroScope *InnermostOperatorMacro = nullptr;
+  /// The operator macro whose expansion is being read at an instantiation
+  /// (substituteOperator).
+  const FunctionDecl *ExpandingOperatorMacro = nullptr;
   /// The active lookup mark (0: none) and the level of instantiation
   /// (Sema::CodeSynthesisContexts) it applies at (LookupMarkScope).
   uint64_t ActiveLookupMark = 0;

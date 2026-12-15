@@ -19,7 +19,7 @@ consteval seq show_pt2(seq, seq) { return ^^{ 2 }; }
 consteval show!(this int) = show_int;    // before the template
 
 template <class T>
-void dump(T t) { t.show!(); }            // a dependent expression: show!(this int) has a typed receiver
+void dump(T t) { t.show!(); }            // expected-error {{choosing the macro needs a type that depends on a template parameter}} (P3294 bb3efe0, ac68cc4: by default a typed receiver may not meet a dependent one)
 
 namespace geo {
   struct Pt2 { int x; };
@@ -34,12 +34,9 @@ void h() {
 template <class T> void bad() { later!(1); }   // expected-error {{later!}}
 
 // Added: which macro each call uses; written show!(t), the call sees only the macros visible at the definition.
-template <class T> constexpr int dump_value(T t) { return t.show!(); }
-static_assert(dump_value(1) == 1);
-static_assert(dump_value(geo::Pt2{2}) == 2);
+template <class T> constexpr int dump_value(T t) { return t.show!(); }   // expected-error {{choosing the macro needs a type that depends on a template parameter}}
 consteval seq plain_int(seq, seq) { return ^^{ 1 }; }
 consteval plain!(int) = plain_int;
-template <class T> constexpr int plain_value(T t) { return plain!(t); }   // expected-error {{no macro 'plain!' accepts the arguments}}
+template <class T> constexpr int plain_value(T t) { return plain!(t); }   // expected-error {{choosing the macro needs a type that depends on a template parameter}}
 namespace geo { consteval seq plain_pt2(seq, seq) { return ^^{ 2 }; } consteval plain!(Pt2) = plain_pt2; }
-static_assert(plain_value(1) == 1);
-int pv = plain_value(geo::Pt2{2});
+

@@ -309,9 +309,10 @@ namespace {
 class AddedMembers final : public JournalEntry {
 public:
   explicit AddedMembers(CXXRecordDecl *RD, sema::OpenClass *OC)
-      : RD(RD), Saved(RD->saveDefinitionData()), LastBefore(lastDecl(RD)),
+      : RD(RD), Saved(RD->saveDefinitionData()),
+        SavedLists(RD->saveMemberLists()), LastBefore(lastDecl(RD)),
         WasInvalid(RD->isInvalidDecl()), SavedAccess(RD->getAccess()),
-        FieldsBefore(OC->getFields()) {}
+        FieldsBefore(OC->fieldListSize()) {}
 
   /// Records the declarations the parse added.
   void collectAdded() {
@@ -328,14 +329,14 @@ public:
     sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);
     if (!OC)
       return;
-    SmallVector<Decl *, 4> Members(llvm::reverse(Added));
-    S.OpenEntity().removeMembers(*OC, Members);
-    // A field that redeclares a member is laid out but is no member.
-    for (FieldDecl *FD : OC->getFields())
-      if (!llvm::is_contained(FieldsBefore, FD) && !RD->containsDecl(FD))
-        OC->dropField(FD);
+    // The members it added are the last ones (what joined later was undone
+    // first): taken out in time proportional to their number, not to the
+    // class's (FIX-A5-CLASS-TRIAL).
+    S.OpenEntity().removeTrailingMembers(*OC, LastBefore);
+    // Also a field that redeclares a member, laid out but no member.
+    OC->truncateFields(FieldsBefore);
     // Declarations that the evaluation still refers to must not be used.
-    for (Decl *D : Members) {
+    for (Decl *D : Added) {
       D->setInvalidDecl();
       if (auto *Friend = dyn_cast<FriendDecl>(D))
         if (NamedDecl *ND = Friend->getFriendDecl())
@@ -344,9 +345,8 @@ public:
     // A field of an incomplete type made the class invalid (and public).
     RD->setInvalidDecl(WasInvalid);
     RD->setAccess(SavedAccess);
-    // removeMembers rebuilt the friend chain and the conversion functions
-    // from the remaining members; the bits are restored exactly.
     RD->restoreDefinitionData(Saved);
+    RD->restoreMemberLists(SavedLists);
   }
 
 private:
@@ -357,10 +357,11 @@ private:
 
   CXXRecordDecl *RD;
   CXXRecordDecl::DefinitionDataSnapshot Saved;
+  CXXRecordDecl::MemberListSnapshot SavedLists;
   Decl *LastBefore;
   bool WasInvalid;
   AccessSpecifier SavedAccess;
-  SmallVector<FieldDecl *, 8> FieldsBefore;
+  size_t FieldsBefore;
   SmallVector<Decl *, 4> Added;
 };
 
@@ -706,7 +707,8 @@ private:
 TokenInjectionSema::AddBaseResult
 EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
                        bool Virtual, const TokenSequence *Init,
-                       SourceRange Site, unsigned &Index) {
+                       SourceRange Site, ArrayRef<EvaluationCall> Calls,
+                       unsigned &Index) {
   sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);
   if (!OC)
     return AddBaseResult::NotOpen;
@@ -729,7 +731,7 @@ EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
   if (!OK)
     return AddBaseResult::Failed;
   // Spec 3a.1: as a written base that depends on a template parameter.
-  if (S.TokenInjection().addedBaseIsDependent(RD, Site)) {
+  if (S.TokenInjection().addedBaseIsDependent(RD, Calls)) {
     auto &Added = const_cast<CXXBaseSpecifier &>(RD->bases_begin()[Before]);
     SmallVector<const Attr *, 2> Attrs(Added.attrs());
     Attrs.push_back(TIDependentBaseAttr::CreateImplicit(S.Context));

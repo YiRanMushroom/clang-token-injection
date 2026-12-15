@@ -10,7 +10,11 @@
 
 #include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
+#include "clang/AST/DeclTemplate.h"
+#include "clang/AST/ExprCXX.h"
 #include "clang/AST/DependenceFlags.h"
+#include "clang/AST/TokenInjectionStandIn.h"
 
 using namespace clang;
 
@@ -175,4 +179,75 @@ Token CXXTokenSequenceExpr::makeInterpolationSlot(SourceLocation Loc) {
   T.setAnnotationEndLoc(Loc);
   T.setAnnotationValue(nullptr);
   return T;
+}
+
+Stmt *clang::getKeptBodyStandIn(const Stmt *Body) {
+  const auto *CS = dyn_cast_or_null<CompoundStmt>(Body);
+  if (!CS || CS->size() != 1)
+    return nullptr;
+  const auto *Kept = dyn_cast<InjectedTokensStmt>(CS->body_front());
+  if (!Kept || Kept->getForm() != InjectedTokensForm::FunctionBody ||
+      Kept->getGenerator())
+    return nullptr;
+  const auto *FD = dyn_cast_or_null<FunctionDecl>(Kept->getContext());
+  if (!FD)
+    return nullptr;
+  if (FunctionTemplateDecl *FTD = FD->getDescribedFunctionTemplate()) {
+    for (FunctionDecl *Spec : FTD->specializations())
+      if (Spec->getTemplateSpecializationKind() != TSK_ExplicitSpecialization)
+        if (Stmt *B = Spec->getBody())
+          return B;
+    return nullptr;
+  }
+  // A member of a class template: its instantiation in a specialization.
+  const auto *MD = dyn_cast<CXXMethodDecl>(FD);
+  ClassTemplateDecl *CTD =
+      MD ? MD->getParent()->getDescribedClassTemplate() : nullptr;
+  if (!CTD)
+    return nullptr;
+  for (ClassTemplateSpecializationDecl *Spec : CTD->specializations())
+    for (Decl *D : Spec->decls())
+      if (auto *M = dyn_cast<CXXMethodDecl>(D);
+          M && M->getInstantiatedFromMemberFunction() == FD)
+        if (Stmt *B = M->getBody())
+          return B;
+  return nullptr;
+}
+
+CXXRecordDecl *clang::getKeptMembersStandIn(const CXXRecordDecl *RD) {
+  if (!RD->hasAttr<TIKeptMembersAttr>())
+    return nullptr;
+  ClassTemplateDecl *CTD = RD->getDescribedClassTemplate();
+  if (!CTD)
+    return nullptr;
+  for (ClassTemplateSpecializationDecl *Spec : CTD->specializations())
+    if (Spec->getSpecializationKind() != TSK_ExplicitSpecialization &&
+        Spec->isCompleteDefinition())
+      return Spec;
+  return nullptr;
+}
+
+Stmt *clang::getStaticBlockCode(const Decl *D) {
+  const auto *ND = dyn_cast<NamedDecl>(D);
+  const IdentifierInfo *II = ND ? ND->getIdentifier() : nullptr;
+  if (!D->isImplicit() || !II ||
+      !II->getName().starts_with("__static_block.") ||
+      II->getName().ends_with(".run"))
+    return nullptr;
+  if (const auto *FD = dyn_cast<FunctionDecl>(D))
+    return FD->getBody();
+  // The variable's initializer is `([] { BLOCK }(), true)`: the lambda's body.
+  const auto *VD = dyn_cast<VarDecl>(D);
+  llvm::SmallVector<const Stmt *, 8> Work;
+  if (VD && VD->getInit())
+    Work.push_back(VD->getInit());
+  while (!Work.empty()) {
+    const Stmt *S = Work.pop_back_val();
+    if (const auto *L = dyn_cast<LambdaExpr>(S))
+      return L->getBody();
+    for (const Stmt *C : S->children())
+      if (C)
+        Work.push_back(C);
+  }
+  return nullptr;
 }

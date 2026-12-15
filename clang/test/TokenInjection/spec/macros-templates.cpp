@@ -9,7 +9,7 @@ using seq = std::meta::token_sequence;
 
 struct Pt { int v; };
 consteval seq decl_from(seq r, seq name) { return ^^{ int \(name) = (\(r)).v; }; }
-consteval decl_from!(this auto&&, ...) = decl_from;
+consteval decl_from!(this ..., ...) = decl_from;
 
 template <class T>
 constexpr int g(T t) {
@@ -19,21 +19,17 @@ constexpr int g(T t) {
 }
 static_assert(g(Pt{4}) == 5);
 
-// A typed macro with an argument that depends on a template parameter: a
-// dependent expression, chosen at the instantiation among the macros found
-// where the template is defined (no argument-dependent lookup for
-// name!(...), P3294 89891be; the receiver form has it: Spec/3-7-2.cpp).
+// A typed macro with an argument that depends on a template parameter is
+// ill-formed by default (restrictive 3a.5, P3294 bb3efe0).
 consteval seq show_int(seq, seq) { return ^^{ 1 }; }
 consteval seq show_long(seq, seq) { return ^^{ 3 }; }
 consteval show!(int) = show_int;
 consteval show!(long) = show_long;
 template <class T>
-constexpr int dump(T t) { return show!(t); }    // expected-error {{no macro 'show!' accepts the arguments}}
+constexpr int dump(T t) { return show!(t); }    // expected-error {{choosing the macro needs a type that depends on a template parameter}}
 struct Pt2 { int x; };
 consteval seq show_pt2(seq, seq) { return ^^{ 2 }; }
 consteval show!(Pt2) = show_pt2;
-static_assert(dump(1) == 1 && dump(1L) == 3);
-int dump_pt2 = dump(Pt2{2});                    // show!(Pt2) is declared after the template
 static_assert(show!(Pt2{2}) == 2);
 
 // Only macros that take raw tokens are found: expanded where the template is
@@ -127,7 +123,7 @@ consteval seq pick_int(seq, seq) { return ^^{ int }; }
 consteval seq pick_long(seq, seq) { return ^^{ long }; }
 consteval pick!(int) = pick_int;
 consteval pick!(long) = pick_long;
-template <class T> decltype(pick!(T{})) gpick(T);
+template <class T> decltype(pick!(T{})) gpick(T);  // expected-error {{choosing the macro needs a type that depends on a template parameter}}
 template <class T> pick!(T{}) hpick(T);    // expected-error {{no macro 'pick!' accepts the arguments}} expected-error {{expected unqualified-id}}
 consteval seq pick_any(seq, seq) { return ^^{ char }; }
 consteval raw!(...) = pick_any;
@@ -234,23 +230,16 @@ static_assert(S<Z>{}.m(Z{1}, Z{2}).v == 1003 && S<Z>{}.d.v == 1003);
 static_assert((W{1} + W{2}).v == 1 && (X{1} + X{2}).v == 7);   // not in a template: the macro
 }
 
-// Spec 3.7: name<args>!(...) whose written template arguments depend on a
-// template parameter is a dependent expression where an expression can
-// stand, also in a member template of a class template.
+// name<args>!(...) whose written template arguments depend on a template
+// parameter is ill-formed by default, also where an expression can stand
+// (restrictive 3a.5, P3294 bb3efe0).
 namespace tmpl_args_wait {
 template <class U> consteval seq size_impl(seq, seq) { return ^^{ sizeof(\(^^U)) }; }
 template <class U> consteval size_of!(...) = size_impl<U>;
-template <class T> constexpr auto f(T) -> decltype(size_of<T>!()) { return sizeof(T); }
-template <class T> constexpr decltype(size_of<T>!()) f2(T) { return sizeof(T); }
-template <class T> constexpr int vt = size_of<T>!();
+template <class T> constexpr auto f(T) -> decltype(size_of<T>!()) { return sizeof(T); }  // expected-error {{its template arguments depend on a template parameter}}
+template <class T> constexpr int vt = size_of<T>!();  // expected-error {{its template arguments depend on a template parameter}}
 template <class U> struct S {
-  template <class T>
-  static constexpr auto g(T) -> decltype(size_of<T>!() + size_of<U>!()) {
-    return sizeof(T) + sizeof(U);
-  }
-  static constexpr decltype(size_of<U>!()) h() { return 0; }
+  static constexpr decltype(size_of<U>!()) h() { return 0; }  // expected-error {{its template arguments depend on a template parameter}}
 };
-static_assert(f(1) == sizeof(int) && f2('a') == 1 && vt<short> == sizeof(short));
-static_assert(S<char>::g(1) == sizeof(int) + 1 && S<char>::h() == 0);
 template <class T> size_of<T>!() bad(T);   // expected-error {{cannot be expanded here}} expected-error {{expected unqualified-id}}
 }

@@ -79,6 +79,8 @@ public:
   void ReadTemplateBodyAtInstantiation(FunctionDecl *Pattern,
                                        ArrayRef<Token> Toks,
                                        const InjectionSite &At) override;
+  void ReadInjectedBody(FunctionDecl *FD, ArrayRef<Token> Toks,
+                        const InjectionSite &At) override;
 
   /// Spec 3a.2 (-fexperimental-macro-support): whether the tokens \p Toks of
   /// a function body use a macro, a block or a decorator: a macro call
@@ -119,21 +121,23 @@ public:
   /// parameters of the function whose body \p Toks is, if any (not in scope
   /// yet). Packs are otherwise found by lookup in the current scope.
   void expandPackPatterns(SmallVectorImpl<Token> &Toks,
-                          ArrayRef<ParmVarDecl *> Params = {});
+                          ArrayRef<ParmVarDecl *> Params = {},
+                          bool Statement = false);
+  /// Spec 3a.2: at the start of a statement of a function body read at an
+  /// instantiation, expands the packs of the statement's own tokens (for
+  /// one with a header, of the header), so that the statements before it
+  /// are known to Sema: a name before a '<' is looked up as declared.
+  void expandPacksOfStatement();
   /// Spec 3a.2: what the capture-default of the generic lambda being parsed
   /// captures when its body \p Toks (from its '{') is kept.
   void captureNamedInKeptBody(ArrayRef<Token> Toks);
   /// Walks \p Toks, the tokens of a body, through the parser tentatively
   /// (they are left as they are): \p Name is called for each name it uses
   /// (not after '.', '->' or '::'), with whether the body declares it
-  /// where it is used and, if so, the decl-specifiers it is declared with
-  /// (their first and last token; invalid if not known), and \p This for
-  /// each 'this'.
-  void scanKeptBody(
-      ArrayRef<Token> Toks,
-      llvm::function_ref<void(const Token &, bool Local, SourceRange Specs)>
-          Name,
-      llvm::function_ref<void(SourceLocation)> This);
+  /// where it is used, and \p This for each 'this'.
+  void scanKeptBody(ArrayRef<Token> Toks,
+                    llvm::function_ref<void(const Token &, bool Local)> Name,
+                    llvm::function_ref<void(SourceLocation)> This);
   /// At a statement of a compound statement: if the as-if body being read
   /// was dropped, the rest of it is skipped (the statement loops end).
   void skipDroppedAsIfBody();
@@ -189,6 +193,12 @@ public:
   /// \p FD, if it uses macros, is kept and read when the member is
   /// instantiated (true).
   bool keepMemberBody(FunctionDecl *FD, CachedTokens &Toks);
+  /// Archive spec behavior-restrictive.md 3a.1: the cached body \p Toks of
+  /// the member function \p FD of the specialization whose injected members
+  /// finishInjectedClass parses is kept, with the site of the injection, as
+  /// a template's body is (SemaTokenInjection::BuildKeptTemplateBody), and
+  /// read when the function is used (true).
+  bool keepInjectedBody(FunctionDecl *FD, CachedTokens &Toks);
   /// Spec 3a.2 (CTAD): reads the declarations, without bodies, of the
   /// constructors written at the top level of the kept member list \p Toks
   /// of \p TagDecl into the pattern, so that implicit deduction guides come
@@ -1210,6 +1220,11 @@ private:
   bool CheckingWellFormed = false;
   /// trialLateClass().
   const CXXRecordDecl *TrialLateClass = nullptr;
+  /// While finishInjectedClass parses the bodies of the members injected
+  /// into a specialization: the specialization and the site of the
+  /// injection.
+  const CXXRecordDecl *KeepBodiesOf = nullptr;
+  const InjectionSite *KeepBodiesSite = nullptr;
   /// A trial's parse reached its cut-off token where the next declaration,
   /// member or statement would start (InjectedParseScope::parseItems).
   bool CutOffAtBoundary = false;
@@ -1288,11 +1303,18 @@ private:
   SmallVector<InputSession, 2> InputSessions;
   unsigned NextInputSession = 1;
   SmallVector<std::pair<const void *, Token>, 1> LateInputEnds;
-  /// Spec 3a.2: the patterns of the pack expansions expandPackPatterns has
-  /// copied, and the tokens that end a copy (a comma or an operator between
-  /// copies, the token after the last).
-  SmallVector<SourceRange, 4> PackCopyPatterns;
+  /// Spec 3a.2: the tokens of the copies expandPackPatterns has made (each
+  /// has a location of its own), and the tokens that end a copy (a comma or
+  /// an operator between copies, the token after the last).
+  llvm::DenseSet<SourceLocation> PackCopyTokens;
   llvm::DenseSet<SourceLocation> PackCopyEnds;
+  /// The function body read at an instantiation whose packs are expanded a
+  /// statement at a time: the locations of its tokens, and of those already
+  /// expanded (a copy has the locations of its pattern).
+  struct PackStatementBody {
+    llvm::DenseSet<SourceLocation> Body, Expanded;
+  };
+  PackStatementBody *PackStatements = nullptr;
   /// Reads the session's tokens up to \p Offset; false if they cannot be
   /// read (the parser has moved).
   bool fillInput(InputSession &S, unsigned Offset);

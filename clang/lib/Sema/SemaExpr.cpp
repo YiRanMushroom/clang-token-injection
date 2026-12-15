@@ -2698,6 +2698,11 @@ bool Sema::DiagnoseEmptyLookup(Scope *S, CXXScopeSpec &SS, LookupResult &R,
       Diag(D->getLocation(), diag::note_member_declared_at);
       return true;
     }
+  // Spec 3a.5: a local named only by an operator macro's expansion.
+  if (getLangOpts().TokenInjection && SS.isEmpty() &&
+      TokenInjection().diagnoseUncapturedInOperatorExpansion(Name,
+                                                             R.getNameLoc()))
+    return true;
 
   unsigned diagnostic = diag::err_undeclared_var_use;
   unsigned diagnostic_suggest = diag::err_undeclared_var_use_suggest;
@@ -19900,6 +19905,13 @@ void Sema::MarkFunctionReferenced(SourceLocation Loc, FunctionDecl *Func,
   bool NeededForConstantEvaluation =
       isPotentiallyConstantEvaluatedContext(*this) &&
       isImplicitlyDefinableConstexprFunction(Func);
+
+  // Token injection (archive spec behavior-restrictive.md 3a.1): the body of
+  // a member function injected into a class template specialization is read
+  // when the function is used.
+  if (getLangOpts().TokenInjection &&
+      (OdrUse != OdrUseContext::None || NeededForConstantEvaluation))
+    TokenInjection().readInjectedBody(Func);
 
   // Determine whether we require a function definition to exist, per
   // C++11 [temp.inst]p3:

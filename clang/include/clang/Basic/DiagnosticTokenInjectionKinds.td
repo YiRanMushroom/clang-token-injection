@@ -455,6 +455,9 @@ def err_ti_macro_redeclared : Error<
   "macro %0 is already declared with the same parameters">;
 def err_ti_macro_expr_bad_arguments : Error<
   "the arguments of expression macro %0 are not expressions">;
+def err_ti_operator_macro_uncaptured : Error<
+  "%0 is not captured: only the expansion of operator macro %1 names it, and "
+  "what a lambda captures is decided by the expression as written">;
 def err_ti_macro_expr_dependent : Error<
   "the call of %select{expression|raw-token}1 macro %0 cannot be expanded "
   "here: %select{choosing the macro needs a type that depends on a template "

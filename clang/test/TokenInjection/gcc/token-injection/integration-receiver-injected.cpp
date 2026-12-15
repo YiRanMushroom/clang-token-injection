@@ -3,7 +3,7 @@
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
 // RUN: %t
 // Integration: obj.name!() written in a template and in tokens a consteval block injects into it, in expression and
-// statement position (KNOWN_ISSUES 177). Spec 3.7 (387f79e): with only size!(this auto&&, ...) visible where the
+// statement position (KNOWN_ISSUES 177). Spec 3.7 (387f79e): with only size!(this ..., ...) visible where the
 // template is defined, the written call is expanded there; the injected tokens are read at each instantiation, where
 // the friend of Own is found through the receiver.
 
@@ -13,7 +13,7 @@ using seq = std::meta::token_sequence;
 
 // A raw-token macro with the name of an ordinary member function.
 consteval auto size(seq receiver, seq) -> seq { return ^^{ ((\(receiver)).size() * 10) }; }
-consteval size!(this auto&&, ...) = size;
+consteval size!(this ..., ...) = size;
 struct Two { constexpr int size() const { return 2; } };
 
 // A class with a friend macro of that name: it wins where it is found.
@@ -38,7 +38,7 @@ constexpr Own own{};
 static_assert(own.size!() == 7);
 
 // Statement position, in a loop.
-consteval auto bump(seq r, seq) -> seq { return ^^{ ++(\(r)).n; }; } consteval bump!(this auto&&, ...) = bump;
+consteval auto bump(seq r, seq) -> seq { return ^^{ ++(\(r)).n; }; } consteval bump!(this ..., ...) = bump;
 struct C { int n = 0; };
 template <class T> int f(T t)
 {

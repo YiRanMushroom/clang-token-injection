@@ -1,5 +1,5 @@
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s
 // expected-no-diagnostics
 //
 // Spec 3.7: a macro call in a generic lambda that depends on the lambda's own

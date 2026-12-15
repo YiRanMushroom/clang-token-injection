@@ -214,6 +214,13 @@ public:
   virtual bool setInitializer(const DeclaratorDecl *D,
                               const TokenSequence *Init, SourceRange Site) = 0;
 
+  /// A call the evaluation is in, innermost first: the function it is
+  /// written in (null where the evaluation starts) and its range.
+  struct EvaluationCall {
+    const FunctionDecl *Function;
+    SourceRange Range;
+  };
+
   enum class AddBaseResult {
     Added,
     /// The class is not open (being defined, not yet complete): no
@@ -229,10 +236,12 @@ public:
   /// defined, and gives its index in \p Index. \p Init (null or empty for
   /// none) is the initializer that the user-provided constructors of \p RD
   /// that do not name the base use. \p Site is the call of the <meta>
-  /// function. Undone if the evaluation fails.
+  /// function, and \p Calls the calls the evaluation is in (Calls[0] is
+  /// the call of the <meta> function). Undone if the evaluation fails.
   virtual AddBaseResult addBase(CXXRecordDecl *RD, QualType Base,
                                 AccessSpecifier Access, bool Virtual,
                                 const TokenSequence *Init, SourceRange Site,
+                                ArrayRef<EvaluationCall> Calls,
                                 unsigned &Index) = 0;
 
   ///@}

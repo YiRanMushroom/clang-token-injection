@@ -42,6 +42,7 @@
 #include "clang/AST/Expr.h"
 #include "clang/AST/OptionalDiagnostic.h"
 #include "clang/AST/Reflection.h"
+#include "clang/AST/TokenInjectionSema.h"
 #include "clang/Basic/DiagnosticMeta.h"
 #include "clang/Basic/PartialDiagnostic.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -228,6 +229,10 @@ public:
   /// is not called from <meta>: where an effect such as queue_injection takes
   /// place. The base implementation returns the builtin call.
   virtual SourceRange getMetafunctionCallRange() const;
+  /// The calls the evaluation is in, innermost first: the call of the
+  /// metafunction, then the call of each function of the call stack.
+  void getEvaluationCalls(
+      SmallVectorImpl<TokenInjectionSema::EvaluationCall> &Calls) const;
 
   /// Where the expression being evaluated is (recon/spec/behavior.md 3.9,
   /// the point of current_preprocessor_context): the call of the outermost

@@ -12,6 +12,7 @@
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/ExprConcepts.h"
 #include "clang/AST/RecursiveASTVisitor.h"
+#include "clang/AST/TokenInjectionStandIn.h"
 #include "clang/AST/Type.h"
 #include "clang/Sema/HeuristicResolver.h"
 
@@ -521,5 +522,9 @@ void IndexingContext::indexBody(const Stmt *S, const NamedDecl *Parent,
 
   if (!DC)
     DC = Parent->getLexicalDeclContext();
+  // gcpp spec 2.4a: a template body kept as tokens is indexed in the parsed
+  // body that stands for it.
+  if (const Stmt *StandIn = getKeptBodyStandIn(S))
+    S = StandIn;
   BodyIndexer(*this, Parent, DC).TraverseStmt(const_cast<Stmt*>(S));
 }

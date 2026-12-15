@@ -158,6 +158,9 @@ public:
     /// class template, its members, a function or variable template. They
     /// may change only the specialization: no namespace injection.
     bool Specialization = false;
+    /// A function run by a base's on_derived (spec 9.4): the class is open,
+    /// a replace rewrites it in place.
+    bool InPlaceClass = false;
     /// The entity was declared before the decorated declaration, which
     /// declares no new declaration of it (a friend declaration naming a
     /// class declared earlier): it cannot be replaced (spec 11.3).
@@ -777,6 +780,8 @@ private:
     /// Attached by the decorator of a member of the class (its work does not
     /// go over to a replacement of the class, spec 11.2).
     bool FromMember = false;
+    /// Run by a base's on_derived: a decorator of the class (spec 9.4).
+    bool Derived = false;
   };
 
   /// Calls \p Callable (a decorator, or a metafunction for \p M) on the

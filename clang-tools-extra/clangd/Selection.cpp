@@ -12,13 +12,16 @@
 #include "support/Trace.h"
 #include "clang/AST/ASTConcept.h"
 #include "clang/AST/ASTTypeTraits.h"
+#include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/PrettyPrinter.h"
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/StmtTokenInjection.h"
+#include "clang/AST/TokenInjectionStandIn.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/Basic/OperatorKinds.h"
 #include "clang/Basic/SourceLocation.h"
@@ -638,12 +641,31 @@ public:
       return Base::TraverseDecl(X); // Already pushed by constructor.
     // Base::TraverseDecl will suppress children, but not this node itself.
     if (X && X->isImplicit()) {
+      if (Stmt *Block = getStaticBlockCode(X))
+        return TraverseStmt(Block);
       // Most implicit nodes have only implicit children and can be skipped.
       // However there are exceptions (`void foo(Concept auto x)`), and
       // the base implementation knows how to find them.
       return Base::TraverseDecl(X);
     }
     return traverseNode(X, [&] { return Base::TraverseDecl(X); });
+  }
+  // gcpp: code the parser kept or rewrote is selected in the parsed code that
+  // stands for it (clang/AST/TokenInjectionStandIn.h).
+  bool TraverseCXXRecordDecl(CXXRecordDecl *X) {
+    CXXRecordDecl *Instantiated = getKeptMembersStandIn(X);
+    if (!Base::TraverseCXXRecordDecl(X))
+      return false;
+    if (Instantiated)
+      for (Decl *D : Instantiated->decls())
+        if (!TraverseDecl(D))
+          return false;
+    return true;
+  }
+  bool TraverseStmt(Stmt *X, DataRecursionQueue *Queue = nullptr) {
+    if (Stmt *Instantiated = getKeptBodyStandIn(X))
+      X = Instantiated;
+    return Base::TraverseStmt(X, Queue);
   }
   bool TraverseTypeLoc(TypeLoc X, bool TraverseQualifier = true) {
     return traverseNode(

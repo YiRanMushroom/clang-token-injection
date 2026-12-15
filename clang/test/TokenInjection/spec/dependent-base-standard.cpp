@@ -46,12 +46,10 @@ template <class T> struct M : MB<T> {
 inline int classes() { return sizeof(F<int>) + M<int>::inj; }
 
 //--- use.cpp
-// From the PCH the tokens of a site in it are placed where the parse is
-// (relocateInjectedTokens), not at the block (SPEC-SOURCE-LOCATION).
-// pch-error@* 3 {{explicit qualification required to use member 'base_v' from dependent base class}}
+// From the PCH too the tokens of a block are at the block (spec 0.3a).
 int f1 = F<int>{}.good();
-int f2 = F<int>{}.bad();     // expected-error@body.h:14 {{explicit qualification required to use member 'base_v' from dependent base class}}
-int p1 = P<B<int>>{}.bad();  // expected-error@body.h:19 {{explicit qualification required to use member 'base_v' from dependent base class}}
+int f2 = F<int>{}.bad();     // expected-error@body.h:14 {{explicit qualification required to use member 'base_v' from dependent base class}} pch-error@body.h:14 {{explicit qualification required to use member 'base_v' from dependent base class}}
+int p1 = P<B<int>>{}.bad();  // expected-error@body.h:19 {{explicit qualification required to use member 'base_v' from dependent base class}} pch-error@body.h:19 {{explicit qualification required to use member 'base_v' from dependent base class}}
 int a1 = A<int>{}.good();
-int a2 = A<int>{}.bad();     // expected-error@body.h:25 {{explicit qualification required to use member 'base_v' from dependent base class}}
+int a2 = A<int>{}.bad();     // expected-error@body.h:25 {{explicit qualification required to use member 'base_v' from dependent base class}} pch-error@body.h:25 {{explicit qualification required to use member 'base_v' from dependent base class}}
 static_assert(M<int>::inj == 100);

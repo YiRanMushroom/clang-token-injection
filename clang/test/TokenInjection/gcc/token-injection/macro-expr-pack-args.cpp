@@ -1,6 +1,10 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-pack-args.C by dg2lit.py
 // REQUIRES: cxx-stdlib-run
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// With -fexperimental-macro-support: the body is read at the instantiation, and a
+// typed call on the elements of a pack being expanded waits as one operand
+// (3a.2); by default such a call is ill-formed (restrictive 3a.5, P3294
+// bb3efe0: spec/restrictive-operators-only-wait.cpp).
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro -fexperimental-macro-support %s -o %t
 // RUN: %t
 // Pack arguments of dependent expression-macro calls (spec 3.7; user decision
 // 2026-12-02: "after instantiation everything is a concrete entity; use
@@ -95,6 +99,7 @@ int main() {
   if (opk(V{1}, V{2}) != 205) __builtin_abort();
   if (opk_region(A{10}, V{1}, V{2}) != 15) __builtin_abort();
   if (recv_region(A{10}, A{1}, A{2}) != 16) __builtin_abort();
+  if (recv(A{1}, A{2}) != 6) __builtin_abort();
   if (f(1, 2.0, 'c') != 3) __builtin_abort();
   if (f() != 0) __builtin_abort();
   if (mixed(1, 2.0, 'c') != 5) __builtin_abort();
@@ -102,6 +107,5 @@ int main() {
   if (which(1, 2) != 100 || which(1.0, 2.0) != 200) __builtin_abort();
   std::string_view s = txt(1, 2);
   if (s.find("ts#0") == s.npos || s.find("ts#1") == s.npos) __builtin_abort();
-  if (recv(A{1}, A{2}) != 6) __builtin_abort();
   if (region(A{10}, 1, 2) != 10 + 2 + 5) __builtin_abort();
 }

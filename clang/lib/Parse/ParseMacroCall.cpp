@@ -470,7 +470,8 @@ private:
 
 /// Whether \p A and \p B are the same token of a call read again: location,
 /// kind and spelling (the tokens of one ^^{ } have the same locations at each
-/// call of its implementation).
+/// call of its implementation). A literal's spelling is where its location
+/// says: the literal data of a token kept from an earlier read may be gone.
 static bool sameCallToken(const Token &A, const Token &B) {
   if (A.getLocation() != B.getLocation() || A.getKind() != B.getKind() ||
       A.getLength() != B.getLength())
@@ -478,8 +479,7 @@ static bool sameCallToken(const Token &A, const Token &B) {
   if (A.isAnnotation())
     return A.getAnnotationValue() == B.getAnnotationValue();
   if (A.isLiteral())
-    return StringRef(A.getLiteralData(), A.getLength()) ==
-           StringRef(B.getLiteralData(), B.getLength());
+    return true;
   return A.getIdentifierInfo() == B.getIdentifierInfo();
 }
 
@@ -848,36 +848,19 @@ std::string TokenInjectionParser::MacroCallParser::diagName() const {
 ExprResult
 TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
                                                    bool IsExpression) {
-  // Spec 3.7: a dependent expression waits as one expression. It is kept as its tokens as written (an annotated
-  // qualifier or splice stands for the pattern's names), parsed again at
-  // the instantiation with the names visible here (InjectedTokensExpr).
-  // A receiver call keeps its receiver as written and the '.' or '->' in
-  // front of the call (the whole postfix-expression is replaced). Not
-  // where no expression can stand.
-  // Spec 3.7: in a template but neither in a function body nor in a class
-  // body, a call that cannot be expanded at the definition waits only at an
-  // expression position; one that forms part of the declaration itself is
-  // an error.
-  // Spec 3a.5 (-fexperimental-macro-support): in a part of a template read
-  // at the definition (a function template's signature, requires-clause or
-  // decltype return type; a concept; an alias template; a variable
-  // template's type), nothing waits: a call that needs a template parameter
-  // is an error at any site. (Parts read at the instantiation are kept and
-  // read as template code with the arguments known; the members of a class
-  // template are not kept yet and wait as in the default mode.)
-  // The constructor declarations of a kept member list are read at the
-  // definition too (CTAD, 3a.2).
-  bool DefinitionPart = P.getLangOpts().ExperimentalMacroSupport &&
-                        P.TemplateParameterDepth > 0 &&
-                        (!P.Actions.CurContext->isDependentContext() ||
-                         TIP.ReadingKeptConstructors);
-  if ((P.TemplateParameterDepth > 0 ||
-       P.Actions.CurContext->isDependentContext()) &&
-      !P.Actions.TokenInjection().isParsingTemplateCode() &&
-      (DefinitionPart || Site == MacroCallSite::Declaration ||
-       Site == MacroCallSite::MemberDeclaration ||
-       Site == MacroCallSite::DeclSpecifier ||
-       Site == MacroCallSite::DeclSpecifierScan)) {
+  // Spec 3a.5 (both versions; restrictive P3294 bb3efe0): in a template only
+  // an operator expression waits for the instantiation. A macro call that
+  // cannot be expanded where it is read (a written type meets an argument or
+  // a receiver whose type depends on a template parameter, a macro template
+  // whose template arguments depend on one) is ill-formed. Only in template
+  // code read at an instantiation (-fexperimental-macro-support, 3a.2) does a
+  // typed call whose argument type is still not known (an element of a pack
+  // being expanded, a generic lambda's own parameter) wait, as one operand:
+  // it is kept as its tokens as written and parsed again when the type is
+  // known (InjectedTokensExpr). A receiver call keeps its receiver as written
+  // and the '.' or '->' in front of the call (the whole postfix-expression is
+  // replaced).
+  if (!P.Actions.TokenInjection().isParsingTemplateCode()) {
     P.Diag(NameLoc, diag::err_ti_macro_expr_dependent)
         << diagName() << !IsExpression << dependentTemplateArgs();
     return ExprError();
@@ -2193,16 +2176,7 @@ void TokenInjectionParser::beginInput(InputMode Mode, SourceLocation Call) {
   S.Id = NextInputSession++;
   S.Mode = Mode;
   S.Current = P.Tok.getLocation();
-  if (!PackCopyPatterns.empty()) {
-    SourceManager &SM = P.PP.getSourceManager();
-    SourceLocation L = SM.getFileLoc(Call.isValid() ? Call : S.Current);
-    for (SourceRange R : PackCopyPatterns)
-      if (!SM.isBeforeInTranslationUnit(L, SM.getFileLoc(R.getBegin())) &&
-          !SM.isBeforeInTranslationUnit(SM.getFileLoc(R.getEnd()), L)) {
-        S.InCopy = true;
-        break;
-      }
-  }
+  S.InCopy = PackCopyTokens.contains(Call.isValid() ? Call : S.Current);
   InputSessions.push_back(std::move(S));
 }
 

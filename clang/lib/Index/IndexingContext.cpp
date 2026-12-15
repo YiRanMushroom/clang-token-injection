@@ -158,6 +158,15 @@ bool IndexingContext::importedModule(const ImportDecl *ImportD) {
 }
 
 bool IndexingContext::isTemplateImplicitInstantiation(const Decl *D) {
+  // gcpp spec 3a.2: the members of a specialization of a class template whose
+  // member list is kept as tokens are read from those tokens, not instantiated
+  // from members of the template (it has none).
+  if (const auto *Spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+          D->getDeclContext());
+      Spec && Spec->getSpecializedTemplate()
+                  ->getTemplatedDecl()
+                  ->hasAttr<TIKeptMembersAttr>())
+    return false;
   TemplateSpecializationKind TKind = TSK_Undeclared;
   if (const ClassTemplateSpecializationDecl *
       SD = dyn_cast<ClassTemplateSpecializationDecl>(D)) {

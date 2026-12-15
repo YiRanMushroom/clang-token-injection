@@ -46,7 +46,7 @@ template <class T> struct Mem { @note static constexpr int x = 1; };
 template <class T> struct Blk { consteval { queue_injection(^^{ static constexpr int sz = sizeof(T); }); } };
 // 7. a dependent macro call
 consteval token_sequence twice_impl(token_sequence, token_sequence a) { return ^^{ (\(a)) * 2 }; }
-consteval twice!(int) = twice_impl;
+consteval twice!(...) = twice_impl;  // raw: expanded at the definition (P3294 bb3efe0)
 template <class T> constexpr T tw(T t) { return twice!(t); }
 // 8. a decorator before the head of a member class template (12.5)
 template <class T> struct Outer { @addm template <class U> struct MT { }; };

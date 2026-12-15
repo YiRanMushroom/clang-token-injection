@@ -26,6 +26,7 @@
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/StmtVisitor.h"
 #include "clang/AST/TemplateBase.h"
+#include "clang/AST/TokenInjectionStandIn.h"
 #include "clang/AST/Type.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/AST/TypeLocVisitor.h"
@@ -965,6 +966,29 @@ public:
                              const HeuristicResolver *Resolver)
       : Out(Out), Resolver(Resolver) {
     assert(Out);
+  }
+
+  // gcpp: code the parser kept or rewrote is visited in the parsed code that
+  // stands for it (clang/AST/TokenInjectionStandIn.h).
+  bool TraverseStmt(Stmt *S, DataRecursionQueue *Queue = nullptr) {
+    if (Stmt *StandIn = getKeptBodyStandIn(S))
+      S = StandIn;
+    return RecursiveASTVisitor::TraverseStmt(S, Queue);
+  }
+  bool TraverseDecl(Decl *D) {
+    if (D)
+      if (Stmt *Block = getStaticBlockCode(D))
+        return TraverseStmt(Block);
+    return RecursiveASTVisitor::TraverseDecl(D);
+  }
+  bool TraverseCXXRecordDecl(CXXRecordDecl *RD) {
+    if (!RecursiveASTVisitor::TraverseCXXRecordDecl(RD))
+      return false;
+    if (CXXRecordDecl *StandIn = getKeptMembersStandIn(RD))
+      for (Decl *D : StandIn->decls())
+        if (!TraverseDecl(D))
+          return false;
+    return true;
   }
 
   bool VisitTypeLoc(TypeLoc TTL) {

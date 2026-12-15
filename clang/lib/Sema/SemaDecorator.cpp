@@ -510,7 +510,7 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
       const auto *Rep = llvm::find_if(
           Ops, [](const Operation &Op) { return Op.Kind == Replace; });
       if (Rep != Ops.end() &&
-          (Ctx.Instantiating || Ctx.Specialization ||
+          (Ctx.Instantiating || Ctx.Specialization || Ctx.InPlaceClass ||
            isExplicitClassSpecialization(Entity))) {
         if (++InPlace >= 256) {
           S.Diag(Rep->Site, diag::err_ti_replace_recursion)
@@ -1099,7 +1099,8 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
     S.Diag(RD->getLocation(), diag::note_ti_replace_earlier) << Old;
     return false;
   }
-  assert(RD && (Ctx.Instantiating || isExplicitClassSpecialization(RD)) &&
+  assert(RD && (Ctx.Instantiating || Ctx.InPlaceClass ||
+                isExplicitClassSpecialization(RD)) &&
          "replaced at a specialization");
   SmallVector<Operation, 4> TokenOps;
   if (!replaceClassInPlace(RD, Op, Ctx, Later, Decorators, TokenOps))
@@ -1219,7 +1220,8 @@ bool SemaDecorator::replaceClassInPlace(CXXRecordDecl *RD, const Operation &Op,
     // Spec 12.2: an instantiated specialization is declared with
     // std::meta::decl_of of it (its name an entity token), not with
     // 'template <>' or the name of its template.
-    bool Instantiated = !isExplicitClassSpecialization(RD);
+    bool Instantiated = isa<ClassTemplateSpecializationDecl>(RD) &&
+                        !isExplicitClassSpecialization(RD);
     if (At(I + 2) && T[I].is(tok::kw_template) && T[I + 1].is(tok::less) &&
         T[I + 2].is(tok::greater)) {
       if (Instantiated) {
@@ -1962,6 +1964,24 @@ void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
     for (unsigned K = 0; K != Items.size(); ++K) {
       Hook H = Items[K];
       Expr *Callee = nameMetafunction(RD, H.Metafn, H.Loc);
+      // A function a base's on_derived runs is a decorator of the class: it
+      // may change or replace it within 11.3 (spec 9.4, review [3.12]).
+      if (H.Derived) {
+        if (!Callee)
+          continue;
+        HookCallees.insert(Callee);
+        Expr *One[] = {Callee};
+        RunContext DerivedCtx = Ctx;
+        DerivedCtx.InPlaceClass = true;
+        runDecorators(RD, Entity, One, DerivedCtx);
+        if (isReplaced(RD)) {
+          InCtx.Access = Ctx.Access;
+          queueFinal(RD, Later, /*AtEnd=*/true);
+          return;
+        }
+        drainPassed();
+        continue;
+      }
       SmallVector<Operation, 4> Ops;
       if (!Callee || !call(RD, Entity, Callee, Mode::Queue, Ops))
         continue;
@@ -2014,7 +2034,8 @@ void SemaDecorator::collectOnDerived(const CXXRecordDecl *RD,
         continue;
       for (const auto &[Metafn, Loc] : It->second)
         if (Seen.insert(Metafn).second)
-          Items.push_back({Derived, Metafn, Loc});
+          Items.push_back({Derived, Metafn, Loc, /*FromMember=*/false,
+                           /*Derived=*/true});
     }
   };
   Walk(Walk, RD);
@@ -3219,7 +3240,9 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
       DeclContext *NS = Op.Namespace;
       if (!NS)
         NS = TD->getDeclContext()->getEnclosingNamespaceContext();
-      parseOutside(Op.Tokens, NS, Op.Site.isValid() ? Op.Site : Loc);
+      // Its tokens are where the specialization was first formed (spec
+      // 0.3a).
+      parseOutside(Op.Tokens, NS, Loc);
     }
   }
 }
