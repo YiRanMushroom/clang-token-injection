@@ -30,7 +30,6 @@ namespace interp {
 class Context;
 class SourceMapper;
 struct RawMemory;
-
 struct EvalSettings;
 
 struct StdAllocatorCaller {
@@ -247,7 +246,7 @@ public:
     --FrameDepth;
   }
 
-  /// The <gtl/raw> memory of this evaluation (RawMemory.h), made at the
+  /// The std::meta::raw memory of this evaluation (RawMemory.h), made at the
   /// first raw_alloc; released with the state.
   std::unique_ptr<RawMemory> Raw;
   RawMemory &getRawMemory();
@@ -281,7 +280,6 @@ public:
   Context &Ctx;
   /// -fconsteval-profile: the profiler (null without the flag).
   ConstevalProfiler *const Profiler;
-
   /// Bottom function frame.
   InterpFrame BottomFrame;
   /// The current frame.
@@ -297,13 +295,13 @@ public:
   const bool InfiniteSteps = false;
   /// ID identifying this evaluation.
   const unsigned EvalID;
-
   unsigned FrameDepth = 0;
+
   unsigned StringID = 0;
 
   EvaluationKind EvalKind = EvaluationKind::None;
   std::unique_ptr<ThrowValue> ThrownValue;
-  /// R12: this evaluation reached an error of __builtin_constexpr_diag, which
+  /// This evaluation reached an error of __builtin_constexpr_diag, which
   /// reported it and ends the evaluation: no message after it is emitted.
   bool ConstexprErroneous = false;
 
@@ -316,9 +314,8 @@ public:
   unsigned DiagIgnoreDepth = 0;
   /// How many speculative evaluations (__builtin_constant_p: StartSpeculation
   /// to EndSpeculation) are running, in every build (SpeculationDepth is a
-  /// debug-only check): a
-  /// metafunction may not have effects or use Sema in one
-  /// (InterpBuiltinMeta.cpp).
+  /// debug-only check): a metafunction may not have effects or use Sema in
+  /// one (InterpBuiltinMeta.cpp).
   unsigned SpeculativeEvaluations = 0;
   std::optional<bool> ConstantContextOverride;
 

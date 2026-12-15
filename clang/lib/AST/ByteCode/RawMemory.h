@@ -1,4 +1,4 @@
-//===--- RawMemory.h - The <gtl/raw> memory of an evaluation ----*- C++ -*-===//
+//===--- RawMemory.h - std::meta::raw memory of an evaluation ---*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// What the <gtl/raw> primitives (InterpBuiltinRaw.cpp) keep for one
+// What the std::meta::raw primitives (InterpBuiltinRaw.cpp) keep for one
 // evaluation: its live allocations and the reflections stored in raw memory.
 // An InterpState makes one at the first raw_alloc.
 //

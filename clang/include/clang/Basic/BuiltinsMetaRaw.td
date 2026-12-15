@@ -1,4 +1,4 @@
-//===--- BuiltinsMetaRaw.td - <gtl/raw>: unchecked memory -------*- C++ -*-===//
+//===--- BuiltinsMetaRaw.td - std::meta::raw: unchecked memory --*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,14 +6,15 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The primitives of <gtl/raw> (recon/spec/behavior.md 17.6): memory outside the
-// evaluator's object model. An address is a real address of the compiler's
-// process, 64 bits on every target; nothing is checked and nothing is
-// tracked. Memory from raw_alloc must be freed before the evaluation that
+// The primitives of std::meta::raw (recon/spec/behavior.md 17.6): memory
+// outside the evaluator's object model. An address is a real address of the
+// compiler's process, 64 bits on every target; nothing is checked and nothing
+// is tracked. Memory from raw_alloc must be freed before the evaluation that
 // allocated it ends: an evaluation that succeeds with memory still allocated is
 // not a constant expression (the memory is released either way).
 // Evaluated by the bytecode interpreter only
-// (clang/lib/AST/ByteCode/InterpBuiltinRaw.cpp); <gtl/raw> wraps them.
+// (clang/lib/AST/ByteCode/InterpBuiltinRaw.cpp); std::meta::raw
+// (<__meta/raw.h>) wraps them.
 //
 //===----------------------------------------------------------------------===//
 

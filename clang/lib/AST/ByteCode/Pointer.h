@@ -1260,19 +1260,19 @@ public:
     return view().getLifetime();
   }
 
-  /// Start the lifetime of this pointer. This works for pointer with an
-  /// InlineDescriptor as well as primitive array elements. Pointers are usually
-  /// alive by default, unless the underlying object has been allocated with
-  /// std::allocator. This function is used by std::construct_at.
   /// The next pointer to the same block (Block::firstPointer).
   Pointer *nextInBlock() const {
     assert(isBlockPointer());
     return BS.Next;
   }
   /// Makes this block pointer point to \p NewPointee at \p NewBase and
-  /// \p NewOffset (<gtl/raw> relocate, InterpBuiltinRaw.cpp).
+  /// \p NewOffset (std::meta::raw relocate, InterpBuiltinRaw.cpp).
   void retarget(Block *NewPointee, unsigned NewBase, uint64_t NewOffset);
 
+  /// Start the lifetime of this pointer. This works for pointer with an
+  /// InlineDescriptor as well as primitive array elements. Pointers are usually
+  /// alive by default, unless the underlying object has been allocated with
+  /// std::allocator. This function is used by std::construct_at.
   void startLifetime() const { setLifeState(Lifetime::Started); }
   /// Ends the lifetime of the pointer. This works for pointer with an
   /// InlineDescriptor as well as primitive array elements. This function is

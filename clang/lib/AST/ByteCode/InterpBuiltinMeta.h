@@ -43,7 +43,7 @@ TokenInjectionSema *getEffectsHost(const InterpState &S);
 bool evaluateNested(InterpState &Parent, const Expr *E, ConstantExprKind Kind,
                     APValue &Result);
 
-/// Whether \p BuiltinID is a <gtl/raw> primitive
+/// Whether \p BuiltinID is a std::meta::raw primitive
 /// (clang/include/clang/Basic/BuiltinsMetaRaw.td).
 /// The IDs are in name order: raw_alloc is the first, raw_view the last.
 inline bool isRawBuiltin(unsigned BuiltinID) {
@@ -55,7 +55,7 @@ inline bool isRawBuiltin(unsigned BuiltinID) {
 /// gives it (InterpBuiltinRaw.cpp); null if there is none.
 void *allocateRaw(InterpState &S, const CallExpr *Call, uint64_t Bytes);
 
-/// Interprets a call of the <gtl/raw> primitive \p BuiltinID
+/// Interprets a call of the std::meta::raw primitive \p BuiltinID
 /// (InterpBuiltinRaw.cpp).
 bool InterpretRawBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
                          unsigned BuiltinID);
