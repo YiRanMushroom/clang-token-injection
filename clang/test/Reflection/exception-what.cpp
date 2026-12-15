@@ -35,6 +35,11 @@ WHAT(type_of(^^::), "reflection does not have a type");
 WHAT(parent_of(^^::), "reflection does not represent an entity with parent");
 WHAT(size_of(^^::), "reflection not suitable for size_of");
 WHAT(offset_of(^^::), "reflection unsuitable for offset_of");
+// A member of a class still being defined.
+struct Open {
+  int a;
+  WHAT(offset_of(^^a), "the class is not complete yet");
+};
 WHAT(extract<int>(^^::), "reflection does not represent an annotation or a "
                          "valid argument to a splice-expression");
 constexpr const char *lit = "ab";

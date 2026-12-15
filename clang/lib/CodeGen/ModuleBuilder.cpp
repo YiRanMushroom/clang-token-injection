@@ -310,6 +310,12 @@ namespace {
     }
 
     void HandleTranslationUnit(ASTContext &Ctx) override {
+      // An inline member function whose body is read where it is used (a body
+      // a decorator added to a class template specialization) may be defined
+      // at the end of the translation unit, after the last top-level
+      // declaration, when a used vtable marks it referenced.
+      if (!Diags.hasUnrecoverableErrorOccurred())
+        EmitDeferredDecls();
       // Release the Builder when there is no error.
       if (!Diags.hasUnrecoverableErrorOccurred() && Builder)
         Builder->Release();

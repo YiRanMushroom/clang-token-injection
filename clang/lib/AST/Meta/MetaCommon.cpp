@@ -932,6 +932,8 @@ static constexpr MetaExceptionText MetaExceptionTexts[] = {
     forFunction("via", "via argument other than null or complete class type "
                        "reflection"),
     // Layout.
+    forError("offset_of", diag::metafn_cannot_introspect_type,
+             "the class is not complete yet"),
     forFunction("offset_of", "reflection unsuitable for offset_of"),
     forFunction("size_of", "reflection not suitable for size_of"),
     forFunction("alignment_of", "reflection not suitable for alignment_of"),
