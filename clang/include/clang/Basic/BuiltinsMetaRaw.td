@@ -68,7 +68,8 @@ def MetaRawRelocate : CXXMetaBuiltin<"raw_relocate",
 
 // raw_copy(dst, src, bytes) (may overlap); raw_set(dst, value, bytes);
 // raw_compare(a, b, bytes) (memcmp); raw_find(a, bytes, value) (the offset of
-// the first byte equal to value, bytes if none); raw_search(a, an, b, bn, pos)
+// the first byte equal to value, bytes if none); raw_rfind(a, bytes, value)
+// (the offset of the last one, bytes if none); raw_search(a, an, b, bn, pos)
 // (the offset of the first occurrence of b[0, bn) in a[pos, an), size_t(-1) if
 // none).
 def MetaRawCopy : CXXMetaBuiltin<"raw_copy",
@@ -78,6 +79,8 @@ def MetaRawSet : CXXMetaBuiltin<"raw_set",
 def MetaRawCompare : CXXMetaBuiltin<"raw_compare",
     "int(unsigned long long int, unsigned long long int, size_t)", [NoThrow]>;
 def MetaRawFind : CXXMetaBuiltin<"raw_find",
+    "size_t(unsigned long long int, size_t, unsigned char)", [NoThrow]>;
+def MetaRawRfind : CXXMetaBuiltin<"raw_rfind",
     "size_t(unsigned long long int, size_t, unsigned char)", [NoThrow]>;
 def MetaRawSearch : CXXMetaBuiltin<"raw_search",
     "size_t(unsigned long long int, size_t, unsigned long long int, size_t, "
