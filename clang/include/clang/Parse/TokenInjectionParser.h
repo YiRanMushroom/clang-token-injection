@@ -1295,11 +1295,15 @@ private:
   /// is identified by where it is written: the locations of its name and its
   /// end (the tokens of a call inserted into an expansion keep their
   /// locations, except for its copies: separateCopies()), its argument and
-  /// receiver tokens, and, in a template, the instantiation. The result is
+  /// receiver tokens, and, in a template, the instantiation and the element
+  /// of a pack expansion a copy is read for (each copy of the pattern is
+  /// read on its own, spec 3a.2; its tokens may keep their locations). The
+  /// result is
   /// the tokens it returned (none after a diagnostic), what it queued at the
   /// call, what it skipped (2.9) and the locations its copies were given.
   struct MacroCallResult {
     const Decl *Instantiation;
+    UnsignedOrNone PackIndex;
     SmallVector<Token, 8> Args;
     SmallVector<Token, 4> Receiver;
     unsigned Skip;

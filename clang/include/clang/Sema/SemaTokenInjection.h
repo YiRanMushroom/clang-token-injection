@@ -839,6 +839,12 @@ public:
   /// Whether template code is being parsed at an instantiation, in Sema's
   /// current context (no other parse or instantiation has intervened).
   bool isParsingTemplateCode() const;
+  /// The element of a pack expansion the template code being parsed is a
+  /// copy for (spec 3a.2, packs), if any.
+  UnsignedOrNone templateCodePackIndex() const {
+    return InnermostTemplateCode ? InnermostTemplateCode->PackIndex
+                                 : std::nullopt;
+  }
 
   /// Spec 16d: a static block, whose 'static' is at \p StaticLoc, is parsed
   /// as the body of a function or a lambda declared there.

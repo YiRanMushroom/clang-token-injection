@@ -10,6 +10,7 @@
 //
 //===----------------------------------------------------------------------===//
 #include "clang/Sema/SemaLambda.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "TypeLocBuilder.h"
 #include "clang/AST/ASTLambda.h"
@@ -2344,6 +2345,13 @@ ExprResult Sema::BuildLambdaExpr(SourceLocation StartLoc,
 
     // Form the initializer for the capture field.
     ExprResult Init = BuildCaptureInit(From, ImplicitCaptureLoc);
+    // Token injection (spec 3a.2): a body kept to be read later captured
+    // what its tokens name.
+    if (Init.isInvalid() && IsImplicit && From.isVariableCapture() &&
+        LangOpts.ExperimentalMacroSupport &&
+        TokenInjection().keptTemplateBody(CallOperator))
+      Diag(From.getLocation(), diag::note_ti_lambda_scan_capture)
+          << From.getVariable();
 
     // FIXME: Skip this capture if the capture is not used, the initializer
     // has no side-effects, the type of the capture is trivial, and the

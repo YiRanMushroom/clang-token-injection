@@ -48,13 +48,29 @@ static_assert(by_ref() == 102);
 
 // A name right after '.' is not looked up: p, which cannot be copied, is
 // not captured by [=] (q is).
-struct NoCopy { NoCopy() = default; NoCopy(const NoCopy &) = delete; int v = 4; };
+struct NoCopy { NoCopy() = default; NoCopy(const NoCopy &) = delete; int v = 4; }; // expected-note 2 {{'NoCopy' has been explicitly marked deleted here}}
 struct Q { int p = 6; };
 int over_capture() {
   NoCopy p;
   Q q;
   auto g = [=](auto x) { return inc!(x) + q.p; };
   return g(1) + p.v;
+}
+
+// A captured variable that [=] cannot copy is the usual error, with a note
+// saying why it is captured: named alone in the body, or redeclared there
+// (over-capture).
+int named_alone() {
+  NoCopy p;
+  auto g = [=](auto x) { return inc!(x) + p.v; }; // expected-error {{call to deleted constructor of 'NoCopy'}} \
+                                                  // expected-note {{'p' is captured because the body of this lambda names it}}
+  return g(1);
+}
+int redeclared() {
+  NoCopy p;
+  auto g = [=](auto x) { NoCopy p; return inc!(x) + p.v; }; // expected-error {{call to deleted constructor of 'NoCopy'}} \
+                                                            // expected-note {{'p' is captured because the body of this lambda names it}}
+  return g(1);
 }
 
 // 'this' in [&], named in the body or by a member's name.

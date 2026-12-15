@@ -304,22 +304,22 @@ public:
   /// \p Toks of the body of the function template pattern \p Pattern (from
   /// '{', ':' or 'try') as its body, as template code with the names of
   /// \p At, where a specialization of it is being instantiated.
+  virtual void ReadTemplateBodyAtInstantiation(FunctionDecl *Pattern,
+                                               ArrayRef<Token> Toks,
+                                               const InjectionSite &At) = 0;
   /// Spec 3a.2: parses the kept member list \p Toks of a class template
   /// into \p Copy, a dependent copy of the pattern, as the member
-  /// specification between \p Braces, at \p At.
-  /// Spec 3a.2: parses the kept out-of-class member definition \p Toks (from
-  /// its 'template') at \p At, a namespace.
-  virtual void ReadOutOfClassDefinition(ArrayRef<Token> Toks,
-                                        const InjectionSite &At) = 0;
-  /// \p Bases: the kept base clause from its ':', if any.
+  /// specification between \p Braces, at \p At. \p Bases: the kept base
+  /// clause from its ':', if any.
   virtual void ReadClassMembersAtInstantiation(CXXRecordDecl *Copy,
                                                ArrayRef<Token> Bases,
                                                ArrayRef<Token> Toks,
                                                const InjectionSite &At,
                                                SourceRange Braces) = 0;
-  virtual void ReadTemplateBodyAtInstantiation(FunctionDecl *Pattern,
-                                               ArrayRef<Token> Toks,
-                                               const InjectionSite &At) = 0;
+  /// Spec 3a.2: parses the kept out-of-class member definition \p Toks (from
+  /// its 'template') at \p At, a namespace.
+  virtual void ReadOutOfClassDefinition(ArrayRef<Token> Toks,
+                                        const InjectionSite &At) = 0;
 
   /// Spec 3a.6 (-fexperimental-macro-support): the parse has reached a
   /// dependent name that leaves out 'typename' or 'template', in a function

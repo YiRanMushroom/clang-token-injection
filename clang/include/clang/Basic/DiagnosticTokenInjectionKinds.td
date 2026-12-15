@@ -438,6 +438,8 @@ def err_ti_lambda_uncaptured_in_expansion : Error<
   "the expansion of macro '%0' uses %1, which this lambda does not capture">;
 def note_ti_lambda_uncaptured_in_expansion : Note<
   "pass it to the macro, or list it in the captures">;
+def note_ti_lambda_scan_capture : Note<
+  "%0 is captured because the body of this lambda names it">;
 def err_ti_macro_mixed_position : Error<
   "argument %0 of the call of macro %1 is '...' in a declaration found for "
   "the call %select{and has a written type in another|but was analyzed to "
