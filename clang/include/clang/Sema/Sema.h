@@ -12032,6 +12032,11 @@ public:
   /// Whether the class \p T is structural by the standard rule, its members
   /// and bases structural in either way (its own interface is then unused).
   bool isStructuralClassByRule(QualType T, SourceLocation Loc);
+  /// The standard rule's conditions on the class \p RD itself: a literal
+  /// type whose bases are public and not virtual and whose non-static data
+  /// members are public, not mutable and of no rvalue reference type; the
+  /// types of its bases and members are not looked at.
+  bool isStructuralClassShape(const CXXRecordDecl *RD);
   /// Whether a template argument value of type \p T may need its interface
   /// or one of its subobjects' (a class or array type that is not
   /// structural by the standard rule).
