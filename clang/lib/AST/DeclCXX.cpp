@@ -195,6 +195,47 @@ void CXXRecordDecl::restoreDefinitionData(const DefinitionDataSnapshot &Saved) {
 #include "clang/AST/CXXRecordDeclDefinitionBits.def"
 }
 
+CXXRecordDecl::MemberListSnapshot CXXRecordDecl::saveMemberLists() const {
+  const struct DefinitionData &DD = data();
+  ASTContext &C = getASTContext();
+  MemberListSnapshot S{
+      cast_or_null<FriendDecl>(DD.FirstFriend.get(C.getExternalSource())),
+      {},
+      {},
+      hasObjectMember(),
+      hasVolatileMember(),
+      hasUninitializedExplicitInitFields(),
+      getArgPassingRestrictions()};
+  for (auto I = DD.Conversions.get(C).begin(),
+            E = DD.Conversions.get(C).end();
+       I != E; ++I)
+    S.Conversions.push_back(I.getPair());
+  for (const CXXBaseSpecifier &B : DD.bases())
+    S.InheritConstructors.push_back(B.getInheritConstructors());
+  return S;
+}
+
+void CXXRecordDecl::restoreMemberLists(const MemberListSnapshot &Saved) {
+  struct DefinitionData &DD = data();
+  ASTContext &C = getASTContext();
+  DD.FirstFriend = Saved.FirstFriend;
+  ASTUnresolvedSet &Convs = DD.Conversions.get(C);
+  Convs.clear();
+  for (DeclAccessPair P : Saved.Conversions)
+    Convs.addDecl(C, P.getDecl(), P.getAccess());
+  DD.VisibleConversions.get(C).clear();
+  DD.ComputedVisibleConversions = false;
+  DD.HasODRHash = false;
+  DD.ODRHash = 0;
+  for (unsigned I = 0; I != DD.NumBases; ++I)
+    DD.getBases()[I].setInheritConstructors(Saved.InheritConstructors[I]);
+  setHasObjectMember(Saved.HasObjectMember);
+  setHasVolatileMember(Saved.HasVolatileMember);
+  setHasUninitializedExplicitInitFields(
+      Saved.HasUninitializedExplicitInitFields);
+  setArgPassingRestrictions(Saved.ArgPassing);
+}
+
 void CXXRecordDecl::noteDefinitionDataRead(DefinitionField F, unsigned Mask,
                                            unsigned Value) const {
   CXXRecordReadObserver *Observer = getASTContext().getCXXRecordReadObserver();
