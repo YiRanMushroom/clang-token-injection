@@ -34,13 +34,9 @@
 #include <type_traits>
 #include <vector>
 
-namespace gtl {
+#include <gtl/detail/raw>
 
-namespace __vec {
-[[noreturn]] consteval void __error(std::string_view __what) {
-  std::meta::library_error(__what);
-}
-} // namespace __vec
+namespace gtl {
 
 /// gtl::vector<T> (17.6), one class template: a vector on raw memory for the
 /// types std::meta::raw::load/store accept, a vector of objects for every
@@ -61,18 +57,7 @@ template <class _Tp> class vector<_Tp, true> {
 
   consteval std::meta::raw::address __at(std::size_t __i) const { return __p_ + __i * __sz; }
   consteval void __grow(std::size_t __need) {
-    if (__need <= __cap_)
-      return;
-    std::size_t __c = __cap_ * 2 > __need ? __cap_ * 2 : __need;
-    if (__c < 4)
-      __c = 4;
-    std::meta::raw::address __q = std::meta::raw::alloc(__c * __sz);
-    if (__n_)
-      std::meta::raw::copy(__q, __p_, __n_ * __sz);
-    if (__p_)
-      std::meta::raw::free(__p_);
-    __p_ = __q;
-    __cap_ = __c;
+    __detail::__raw_grow(__p_, __cap_, __n_, __need, __sz, 4);
   }
 
 public:
@@ -269,7 +254,7 @@ public:
   }
   consteval void pop_back() {
     if (__n_ == 0)
-      __vec::__error("gtl::vector::pop_back: empty vector");
+      __detail::__error("gtl::vector::pop_back: empty vector");
     --__n_;
   }
   consteval void clear() { __n_ = 0; }
@@ -504,7 +489,7 @@ public:
   consteval void push_back(_Tp &&__v) { emplace_back(static_cast<_Tp &&>(__v)); }
   consteval void pop_back() {
     if (__n_ == 0)
-      __vec::__error("gtl::vector::pop_back: empty vector");
+      __detail::__error("gtl::vector::pop_back: empty vector");
     std::destroy_at(__b_ + --__n_);
   }
   constexpr void clear() {
