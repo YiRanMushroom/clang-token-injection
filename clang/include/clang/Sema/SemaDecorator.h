@@ -411,8 +411,8 @@ public:
     LimitedInstantiation,
     /// Entity: the class (canonical; a class template's pattern); Metafn.
     Derived,
-    /// Entity: the member template E<X>::MT (canonical); Op (spec 12.5).
-    MemberTemplateMembers,
+    /// Entity: the class template (canonical); Op (spec 12.5, 3a.2).
+    SpecializationMembers,
     /// Entity: the pattern of the class template (canonical); Op (spec
     /// 15.3, queue_meta_function).
     TemplateAddition,
@@ -455,7 +455,7 @@ public:
     QualType Result{};
     /// Of FriendAnnotationGiven.
     unsigned Index = 0;
-    /// Of MemberTemplateMembers, TemplateAddition and AwaitingDefinition:
+    /// Of SpecializationMembers, TemplateAddition and AwaitingDefinition:
     /// Kind, Tokens, Metafn, Namespace and Site.
     Operation Op{};
     SourceLocation Loc{};
@@ -619,9 +619,11 @@ private:
   /// a decorator before its head, run when E<X> was instantiated; E<X>::MT
   /// is only declared then, so they are added to each of its
   /// specializations when that is instantiated (template code of the
-  /// template).
+  /// template). Also those of a class template that use macros, with
+  /// -fexperimental-macro-support (spec 3a.2, 12.1: read for each
+  /// specialization, as a kept member list is).
   llvm::DenseMap<const ClassTemplateDecl *, SmallVector<Operation, 1>>
-      MemberTemplateMembers;
+      SpecializationMembers;
   /// The on_instantiation metafunctions of each class template (its
   /// pattern, canonical), in the order they were attached.
   llvm::DenseMap<const CXXRecordDecl *,

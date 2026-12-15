@@ -440,7 +440,8 @@ def err_ti_macro_expr_ambiguous : Error<
   "call of macro %0 is ambiguous">;
 def err_ti_macro_undeclared : Error<"there is no macro %0">;
 def err_ti_lambda_uncaptured_in_expansion : Error<
-  "the expansion of macro '%0' uses %1, which this lambda does not capture">;
+  "%select{the expansion of macro '%0!'|tokens injected here}2 use%select{s|}2 "
+  "%1, which this lambda does not capture">;
 def note_ti_lambda_uncaptured_in_expansion : Note<
   "pass it to the macro, or list it in the captures">;
 def note_ti_lambda_scan_capture : Note<
@@ -459,9 +460,9 @@ def err_ti_operator_macro_uncaptured : Error<
   "%0 is not captured: only the expansion of operator macro %1 names it, and "
   "what a lambda captures is decided by the expression as written">;
 def err_ti_macro_expr_dependent : Error<
-  "the call of %select{expression|raw-token}1 macro %0 cannot be expanded "
-  "here: %select{choosing the macro needs a type that depends on a template "
-  "parameter|its template arguments depend on a template parameter}2">;
+  "the call of macro %0 cannot be expanded here: %select{choosing the macro "
+  "needs a type that depends on a template parameter|its template arguments "
+  "depend on a template parameter}1">;
 def err_ti_macro_name_dependent : Error<
   "the name of macro %0 depends on a template parameter: a macro is found "
   "where the template is defined">;

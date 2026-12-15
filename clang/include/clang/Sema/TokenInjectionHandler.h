@@ -316,6 +316,10 @@ public:
                                                ArrayRef<Token> Toks,
                                                const InjectionSite &At,
                                                SourceRange Braces) = 0;
+  /// Spec 3a.2 (-fexperimental-macro-support): whether the tokens \p Toks
+  /// use a macro, a block or a decorator, so that, as template code, they
+  /// are kept and read for each specialization.
+  virtual bool TokensUseMacros(ArrayRef<Token> Toks) = 0;
   /// Archive spec behavior-restrictive.md 3a.1: parses the kept body \p Toks
   /// of \p FD, a member function injected into a class template
   /// specialization, at the site \p At of the injection, now that the

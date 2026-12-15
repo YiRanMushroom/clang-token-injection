@@ -20971,8 +20971,10 @@ bool Sema::tryCaptureVariable(
               ++End;
             Macro = StringRef(Begin, End - Begin);
           }
+          // (Tokens that an implementation queued are located at the call
+          // as an injection, not as the call's expansion.)
           Diag(ExprLoc, diag::err_ti_lambda_uncaptured_in_expansion)
-              << (Macro + "!").str() << Var;
+              << Macro << Var << Macro.empty();
           Diag(LSI->Lambda->getBeginLoc(),
                diag::note_ti_lambda_uncaptured_in_expansion);
           return true;
