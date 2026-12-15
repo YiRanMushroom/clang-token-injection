@@ -19,14 +19,13 @@
 #ifndef GTL_TEXT
 #define GTL_TEXT
 
-#include <bit>
 #include <concepts>
 #include <cstdint>
-#include <limits>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <vector>
+#include <gtl/detail/arith>
 
 namespace gtl {
 
@@ -115,10 +114,9 @@ struct __big {
 /// position of the decimal point: __v reads back from 0.__digits * 10^__k.
 template <class _Tp>
 constexpr void __shortest(_Tp __v, std::string &__digits, int &__k) {
-  using __lim = std::numeric_limits<_Tp>;
-  constexpr int __p = __lim::digits;
+  constexpr int __p = __detail::__digits<_Tp>;
   // The least exponent of the significand as an integer: subnormals have it.
-  constexpr int __emin = __lim::min_exponent - __p;
+  constexpr int __emin = __detail::__min_exponent<_Tp> - __p;
   // __v = __f * 2^__e, __f an integer of at most __p bits, exactly (scaling
   // by 2 is exact).
   int __e = 0;
@@ -229,14 +227,14 @@ constexpr void __shortest(_Tp __v, std::string &__digits, int &__k) {
 }
 
 template <class _Tp> constexpr std::string __floating(_Tp __v) {
-  // The sign bit, also of -0.0 and of a NaN (through double).
-  bool __neg = std::bit_cast<unsigned long long>(static_cast<double>(__v)) >> 63;
+  // The sign bit, also of -0.0 and of a NaN.
+  bool __neg = __builtin_signbit(__v);
   if (__v != __v)
     return __neg ? "-nan" : "nan";
   std::string __sign = __neg ? "-" : "";
   if (__neg)
     __v = -__v;
-  if (__v > (std::numeric_limits<_Tp>::max)())
+  if (__builtin_isinf(__v))
     return __sign + "inf";
   if (__v == 0)
     return __sign + "0";
@@ -269,19 +267,16 @@ template <class _Tp> constexpr std::string __floating(_Tp __v) {
 }
 
 template <class _Tp> constexpr std::string __integer(_Tp __v) {
-  using _Up = std::make_unsigned_t<_Tp>;
-  bool __neg = false;
-  _Up __u = _Up(__v);
-  if constexpr (std::is_signed_v<_Tp>)
-    if (__v < 0) {
-      __neg = true;
-      __u = _Up(0) - __u;
-    }
+  // The digits from the value itself (a negative one's remainders are not
+  // positive), so that no unsigned counterpart is needed: the library has
+  // none for some types (__int128 in a strict mode, _BitInt).
+  bool __neg = __v < _Tp(0);
   std::string __s;
   do {
-    __s.insert(__s.begin(), char('0' + __u % 10));
-    __u /= 10;
-  } while (__u);
+    int __d = static_cast<int>(__v % _Tp(10));
+    __s.insert(__s.begin(), char('0' + (__neg ? -__d : __d)));
+    __v /= _Tp(10);
+  } while (__v != _Tp(0));
   if (__neg)
     __s.insert(__s.begin(), '-');
   return __s;
@@ -289,10 +284,9 @@ template <class _Tp> constexpr std::string __integer(_Tp __v) {
 
 } // namespace __text
 
-template <class _Tp>
-  requires std::is_arithmetic_v<_Tp>
+template <__detail::__arithmetic _Tp>
 constexpr std::string to_string(_Tp __v) {
-  if constexpr (std::is_floating_point_v<_Tp>)
+  if constexpr (__is_floating_point(_Tp))
     return __text::__floating(__v);
   else if constexpr (std::is_same_v<_Tp, bool>)
     return __v ? "1" : "0"; // as std::to_string
@@ -307,10 +301,10 @@ template <class _Tp> constexpr void __append(std::string &__s, const _Tp &__a) {
     __s += __a;
   else if constexpr (std::is_convertible_v<const _Tp &, std::string_view>)
     __s += std::string_view(__a);
-  else if constexpr (std::is_arithmetic_v<_Dp>)
+  else if constexpr (__is_arithmetic(_Dp))
     __s += gtl::to_string(__a);
   else
-    static_assert(std::is_arithmetic_v<_Dp>,
+    static_assert(__is_arithmetic(_Dp),
                   "gtl::cat: a string, string view, character pointer, "
                   "character or arithmetic value");
 }

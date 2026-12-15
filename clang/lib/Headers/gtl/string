@@ -564,10 +564,10 @@ template <class _Tp> consteval void __append(gtl::string &__s, const _Tp &__a) {
     __s += __a;
   else if constexpr (std::is_convertible_v<const _Tp &, std::string_view>)
     __s += std::string_view(__a);
-  else if constexpr (std::is_arithmetic_v<_Dp>)
+  else if constexpr (__is_arithmetic(_Dp))
     __s += std::string_view(gtl::to_string(__a));
   else
-    static_assert(std::is_arithmetic_v<_Dp>,
+    static_assert(__is_arithmetic(_Dp),
                   "gtl::cat: a string, string view, character pointer, "
                   "character or arithmetic value");
 }
