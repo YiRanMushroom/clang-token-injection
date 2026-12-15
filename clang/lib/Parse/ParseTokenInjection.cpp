@@ -1314,10 +1314,8 @@ void TokenInjectionParser::captureNamedInKeptBody(ArrayRef<Token> Toks) {
     if (!S.getCurrentThisType().isNull())
       S.CheckCXXThisCapture(Loc);
   };
-  // The names the body declares, innermost last.
-  SmallVector<const IdentifierInfo *, 16> Declared;
-  auto Capture = [&](const Token &T) {
-    if (llvm::is_contained(Declared, T.getIdentifierInfo()))
+  auto Capture = [&](const Token &T, bool Local, SourceRange) {
+    if (Local)
       return;
     LookupResult R(S, T.getIdentifierInfo(), T.getLocation(),
                    Sema::LookupOrdinaryName);
@@ -1339,6 +1337,25 @@ void TokenInjectionParser::captureNamedInKeptBody(ArrayRef<Token> Toks) {
       return;
     S.tryCaptureVariable(V, T.getLocation());
   };
+  scanKeptBody(Toks, Capture, CaptureThis);
+}
+
+void TokenInjectionParser::scanKeptBody(
+    ArrayRef<Token> Toks,
+    llvm::function_ref<void(const Token &, bool Local, SourceRange Specs)>
+        Name,
+    llvm::function_ref<void(SourceLocation)> CaptureThis) {
+  // The names the body declares, innermost last, and the decl-specifiers
+  // of each.
+  SmallVector<const IdentifierInfo *, 16> Declared;
+  SmallVector<SourceRange, 16> DeclaredSpecs;
+  SourceRange Specs;
+  auto Capture = [&](const Token &T) {
+    for (size_t J = Declared.size(); J-- > 0;)
+      if (Declared[J] == T.getIdentifierInfo())
+        return Name(T, true, DeclaredSpecs[J]);
+    Name(T, false, SourceRange());
+  };
   // A tentative parse from the current token leaves the tokens as they were
   // (not annotated: a name annotated as a variable is no identifier for the
   // declarator nor for the scan).
@@ -1355,6 +1372,8 @@ void TokenInjectionParser::captureNamedInKeptBody(ArrayRef<Token> Toks) {
     Try();
     Declared.append(P.TentativelyDeclaredIdentifiers.begin() + From,
                     P.TentativelyDeclaredIdentifiers.end());
+    DeclaredSpecs.resize(Declared.size(), Specs);
+    Specs = SourceRange();
     PA.Revert();
   };
   // A simple declaration: its decl-specifiers, each consumed as Clang's
@@ -1389,8 +1408,11 @@ void TokenInjectionParser::captureNamedInKeptBody(ArrayRef<Token> Toks) {
   };
   auto DeclareSimple = [&] {
     DeclaredBy([&] {
-      if (Specifiers())
+      SourceLocation Begin = P.Tok.getLocation();
+      if (Specifiers()) {
+        Specs = SourceRange(Begin, P.PrevTokLocation);
         P.TryParseInitDeclaratorList(/*MayHaveTrailingReturnType=*/false);
+      }
     });
   };
   // The parameters of a lambda, from after its '('.
@@ -1432,6 +1454,7 @@ void TokenInjectionParser::captureNamedInKeptBody(ArrayRef<Token> Toks) {
   tok::TokenKind Prev = tok::unknown;
   auto Pop = [&] {
     Declared.resize(Frames.back().Names);
+    DeclaredSpecs.resize(Frames.back().Names);
     Frames.pop_back();
   };
   // The statement a header controls has ended: an 'else' continues it.
@@ -3097,22 +3120,244 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
   // (Only in template code read at an instantiation are the sizes of its
   // packs known: packSizeAtInstantiation.)
   SemaTokenInjection &TI = P.Actions.TokenInjection();
+  Sema &S = P.Actions;
   bool Any = false;
   for (size_t I = 0, N = Toks.size(); I != N && !Any; ++I)
     Any = Toks[I].is(tok::ellipsis);
   if (!Any)
     return;
+  auto Param = [&](const IdentifierInfo *II) -> ParmVarDecl * {
+    for (ParmVarDecl *PVD : Params)
+      if (PVD->getIdentifier() == II)
+        return PVD;
+    return nullptr;
+  };
+  // The uses of names the body declares where they are used (computed when
+  // first needed).
+  std::optional<llvm::DenseMap<SourceLocation, SourceRange>> LocalUses;
+  auto Local = [&](const Token &T) {
+    if (!LocalUses) {
+      LocalUses.emplace();
+      // The walk only reads (its macro calls are tokens, not yet copied
+      // for an element; what it cannot parse is no diagnostic).
+      llvm::SaveAndRestore NoCalls(NoSplice, true);
+      DiagnosticsEngine &Diags = P.PP.getDiagnostics();
+      bool Quiet = Diags.getSuppressAllDiagnostics();
+      Diags.setSuppressAllDiagnostics(true);
+      llvm::scope_exit Loud([&] { Diags.setSuppressAllDiagnostics(Quiet); });
+      scanKeptBody(
+          Toks,
+          [&](const Token &U, bool L, SourceRange Specs) {
+            if (L)
+              LocalUses->try_emplace(U.getLocation(), Specs);
+          },
+          [](SourceLocation) {});
+    }
+    return LocalUses->contains(T.getLocation());
+  };
+  auto Lookup = [&](LookupResult &R, DeclContext *DC) {
+    R.suppressDiagnostics();
+    if (DC)
+      S.LookupQualifiedName(R, DC);
+    else
+      S.LookupName(R, P.getCurScope());
+  };
+  // What a lookup of the name before a '<' found ([temp.names]/3).
+  enum class Found { Nothing, Template, Functions, Other };
+  auto Kind = [&](LookupResult &R) {
+    if (R.empty())
+      return Found::Nothing;
+    bool Functions = true;
+    for (NamedDecl *D : R) {
+      D = D->getUnderlyingDecl();
+      if (isa<TemplateDecl>(D))
+        return Found::Template;
+      Functions &= isa<FunctionDecl>(D);
+    }
+    return Functions ? Found::Functions : Found::Other;
+  };
+  // The class or namespace a nested-name-specifier names, if it is known.
+  auto ScopeOf = [&](NamedDecl *D) -> DeclContext * {
+    D = D->getUnderlyingDecl();
+    if (auto *NS = dyn_cast<NamespaceDecl>(D))
+      return NS;
+    if (auto *NA = dyn_cast<NamespaceAliasDecl>(D))
+      return NA->getNamespace();
+    if (auto *TD = dyn_cast<TypeDecl>(D)) {
+      QualType T = S.Context.getTypeDeclType(TD);
+      if (T->isDependentType())
+        return nullptr;
+      if (auto *RD = T->getAsCXXRecordDecl())
+        return RD->hasDefinition() ? RD->getDefinition() : nullptr;
+      if (auto *ED = T->getAsEnumDecl())
+        return ED;
+    }
+    return nullptr;
+  };
+  // The type a local variable is declared with, if its decl-specifiers
+  // name a class: a (qualified) name, or a template-id of a class template.
+  auto LocalType = [&](const Token &T) -> QualType {
+    SourceRange Specs = LocalUses->lookup(T.getLocation());
+    if (Specs.isInvalid())
+      return QualType();
+    size_t B = 0, N = Toks.size();
+    while (B != N && Toks[B].getLocation() != Specs.getBegin())
+      ++B;
+    size_t E = B;
+    while (E != N && Toks[E].getLocation() != Specs.getEnd())
+      ++E;
+    if (E == N)
+      return QualType();
+    ++E;
+    while (B != E &&
+           Toks[B].isOneOf(tok::kw_const, tok::kw_volatile, tok::kw_static,
+                           tok::kw_constexpr, tok::kw_inline,
+                           tok::kw_thread_local, tok::kw_register,
+                           tok::kw_mutable, tok::kw_constinit))
+      ++B;
+    DeclContext *DC = nullptr;
+    if (B != E && Toks[B].is(tok::coloncolon)) {
+      DC = S.Context.getTranslationUnitDecl();
+      ++B;
+    }
+    while (B != E && Toks[B].is(tok::identifier)) {
+      LookupResult R(S, Toks[B].getIdentifierInfo(), Toks[B].getLocation(),
+                     B + 1 != E && Toks[B + 1].is(tok::coloncolon)
+                         ? Sema::LookupNestedNameSpecifierName
+                         : Sema::LookupOrdinaryName);
+      Lookup(R, DC);
+      if (!R.isSingleResult())
+        return QualType();
+      NamedDecl *D = R.getFoundDecl()->getUnderlyingDecl();
+      if (B + 1 != E && Toks[B + 1].is(tok::coloncolon)) {
+        DC = ScopeOf(D);
+        if (!DC)
+          return QualType();
+        B += 2;
+        continue;
+      }
+      if (auto *CTD = dyn_cast<ClassTemplateDecl>(D))
+        return S.Context.getTypeDeclType(
+            static_cast<const TypeDecl *>(CTD->getTemplatedDecl()));
+      if (auto *TD = dyn_cast<TypeDecl>(D); TD && B + 1 == E)
+        return S.Context.getTypeDeclType(TD);
+      return QualType();
+    }
+    return QualType();
+  };
+  // Whether the '<' at Toks[I] opens a template argument list, as the
+  // parser decides it: after a name that names a template ([temp.names]/3),
+  // after 'template', after a cast keyword. At an instantiation the names
+  // are known; a name the body declares before is no template.
+  auto OpensArguments = [&](size_t I) {
+    if (!I)
+      return false;
+    const Token &Prev = Toks[I - 1];
+    if (Prev.isOneOf(tok::kw_template, tok::kw_static_cast,
+                     tok::kw_dynamic_cast, tok::kw_const_cast,
+                     tok::kw_reinterpret_cast))
+      return true;
+    if (Prev.isNot(tok::identifier))
+      return false;
+    const Token *Before = I >= 2 ? &Toks[I - 2] : nullptr;
+    if (Before && Before->is(tok::kw_template))
+      return true;
+    const IdentifierInfo *II = Prev.getIdentifierInfo();
+    LookupResult R(S, II, Prev.getLocation(), Sema::LookupOrdinaryName);
+    // A qualified name: the template named in the class or namespace.
+    if (Before && Before->is(tok::coloncolon)) {
+      SmallVector<const Token *, 4> Path;
+      size_t K = I - 2; // the '::'
+      bool Global = false;
+      while (true) {
+        if (K >= 1 && Toks[K - 1].is(tok::identifier)) {
+          Path.push_back(&Toks[K - 1]);
+          if (K >= 2 && Toks[K - 2].is(tok::coloncolon)) {
+            K -= 2;
+            continue;
+          }
+          break;
+        }
+        if (K >= 1 && Toks[K - 1].isOneOf(tok::greater, tok::r_paren,
+                                          tok::greatergreater))
+          return false; // a template-id or decltype: not known here
+        Global = true;
+        break;
+      }
+      DeclContext *DC = Global ? S.Context.getTranslationUnitDecl() : nullptr;
+      for (size_t J = Path.size(); J-- > 0;) {
+        const Token &C = *Path[J];
+        if (!DC && Local(C))
+          return false;
+        LookupResult CR(S, C.getIdentifierInfo(), C.getLocation(),
+                        Sema::LookupNestedNameSpecifierName);
+        Lookup(CR, DC);
+        if (!CR.isSingleResult())
+          return false;
+        DC = ScopeOf(CR.getFoundDecl());
+        if (!DC)
+          return false;
+      }
+      Lookup(R, DC);
+      return Kind(R) == Found::Template;
+    }
+    // A member: the template named in the class of the object expression,
+    // else as an unqualified name.
+    if (Before && Before->isOneOf(tok::period, tok::arrow) && I >= 3) {
+      const Token &Object = Toks[I - 3];
+      QualType T;
+      if (Object.is(tok::kw_this) && Before->is(tok::arrow)) {
+        T = S.getCurrentThisType();
+      } else if (Object.is(tok::identifier) && Local(Object)) {
+        T = LocalType(Object);
+      } else if (Object.is(tok::identifier)) {
+        if (ParmVarDecl *PVD = Param(Object.getIdentifierInfo())) {
+          T = PVD->getType();
+        } else {
+          LookupResult OR(S, Object.getIdentifierInfo(), Object.getLocation(),
+                          Sema::LookupOrdinaryName);
+          Lookup(OR, nullptr);
+          if (OR.isSingleResult())
+            if (auto *VD = dyn_cast<ValueDecl>(
+                    OR.getFoundDecl()->getUnderlyingDecl()))
+              T = VD->getType();
+        }
+      }
+      if (!T.isNull()) {
+        T = T.getNonReferenceType();
+        if (Before->is(tok::arrow) && T->isPointerType())
+          T = T->getPointeeType();
+        if (auto *RD = T->getAsCXXRecordDecl();
+            RD && RD->hasDefinition()) {
+          Lookup(R, RD->getDefinition());
+          if (Found K = Kind(R); K != Found::Nothing)
+            return K == Found::Template;
+          if (T->isDependentType())
+            return false;
+          R.clear();
+        } else if (T->isDependentType()) {
+          return false;
+        }
+      }
+    } else if (Local(Prev) || Param(II)) {
+      return false;
+    }
+    Lookup(R, nullptr);
+    Found K = Kind(R);
+    return K == Found::Template || K == Found::Functions ||
+           K == Found::Nothing;
+  };
+
   // The pack an identifier names, if any.
   auto PackOf = [&](const Token &T) -> const NamedDecl * {
     if (T.isNot(tok::identifier))
       return nullptr;
     const IdentifierInfo *II = T.getIdentifierInfo();
-    for (ParmVarDecl *PVD : Params)
-      if (PVD->getIdentifier() == II)
-        return PVD->isParameterPack() ? PVD : nullptr;
-    LookupResult R(P.Actions, II, T.getLocation(), Sema::LookupOrdinaryName);
+    if (ParmVarDecl *PVD = Param(II))
+      return PVD->isParameterPack() ? PVD : nullptr;
+    LookupResult R(S, II, T.getLocation(), Sema::LookupOrdinaryName);
     R.suppressDiagnostics();
-    if (!P.Actions.LookupName(R, P.getCurScope()) || !R.isSingleResult())
+    if (!S.LookupName(R, P.getCurScope()) || !R.isSingleResult())
       return nullptr;
     const NamedDecl *D = R.getFoundDecl();
     bool Pack = false;
@@ -3132,30 +3377,68 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
   auto IsClose = [](const Token &T) {
     return T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
   };
+
+  // The tokens, with the '<' that open a template argument list and the
+  // '>' (or '>>') that close one or two.
+  struct Tk {
+    Token T;
+    bool Opens = false;
+    unsigned char Closes = 0;
+  };
+  SmallVector<Tk, 128> In;
+  {
+    SmallVector<bool, 16> Stack; // true: a template argument list
+    for (size_t I = 0, N = Toks.size(); I != N; ++I) {
+      Tk X{Toks[I]};
+      const Token &T = X.T;
+      if (IsOpen(T)) {
+        Stack.push_back(false);
+      } else if (IsClose(T)) {
+        while (!Stack.empty() && Stack.back())
+          Stack.pop_back();
+        if (!Stack.empty())
+          Stack.pop_back();
+      } else if (T.is(tok::less) && OpensArguments(I)) {
+        X.Opens = true;
+        Stack.push_back(true);
+      } else if (T.isOneOf(tok::greater, tok::greatergreater) &&
+                 !Stack.empty() && Stack.back()) {
+        Stack.pop_back();
+        X.Closes = 1;
+        if (T.is(tok::greatergreater) && !Stack.empty() && Stack.back()) {
+          Stack.pop_back();
+          X.Closes = 2;
+        }
+      }
+      In.push_back(X);
+    }
+  }
+  auto FoldOp = [](const Tk &X) {
+    return !X.Opens && !X.Closes && isFoldOperator(X.T.getKind());
+  };
   // Where the pattern ending at Out.end() starts: after the ',', the opening
-  // bracket or the ':' that comes before it at its level ('<' is an opening
-  // bracket when nothing in the pattern closes it).
-  auto PatternStart = [&](ArrayRef<Token> Out) {
+  // bracket (or template argument list) or the ':' that comes before it at
+  // its level.
+  auto PatternStart = [&](ArrayRef<Tk> Out) {
     unsigned Depth = 0, Angles = 0;
     for (size_t J = Out.size(); J-- > 0;) {
-      const Token &T = Out[J];
-      if (IsClose(T)) {
+      const Tk &X = Out[J];
+      if (IsClose(X.T)) {
         ++Depth;
-      } else if (T.is(tok::greater)) {
-        ++Angles;
-      } else if (T.is(tok::greatergreater)) {
-        Angles += 2;
-      } else if (IsOpen(T)) {
+      } else if (IsOpen(X.T)) {
         if (!Depth)
           return J + 1;
         --Depth;
-      } else if (T.is(tok::less)) {
-        if (!Depth && !Angles)
+      } else if (Depth) {
+        continue;
+      } else if (X.Closes) {
+        Angles += X.Closes;
+      } else if (X.Opens) {
+        if (!Angles)
           return J + 1;
-        if (Angles)
-          --Angles;
-      } else if (!Depth && !Angles &&
-                 T.isOneOf(tok::comma, tok::colon, tok::semi, tok::equal)) {
+        --Angles;
+      } else if (!Angles &&
+                 X.T.isOneOf(tok::comma, tok::colon, tok::semi, tok::equal)) {
         return J + 1;
       }
     }
@@ -3163,21 +3446,21 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
   };
   // Whether a pattern holds a macro call or a block, and no pack expansion
   // of its own; and the size of the packs it names.
-  auto Expandable = [&](ArrayRef<Token> Pattern, unsigned &Size) {
+  auto Expandable = [&](ArrayRef<Tk> Pattern, unsigned &Size) {
     bool Macro = false;
     UnsignedOrNone Found = std::nullopt;
     for (size_t J = 0, N = Pattern.size(); J != N; ++J) {
-      const Token &T = Pattern[J];
+      const Token &T = Pattern[J].T;
       if (T.is(tok::ellipsis))
         return false;
       if ((T.is(tok::identifier) && J + 1 != N &&
-           Pattern[J + 1].is(tok::exclaim)) ||
+           Pattern[J + 1].T.is(tok::exclaim)) ||
           (T.isOneOf(tok::kw_consteval, tok::kw_static) && J + 1 != N &&
-           Pattern[J + 1].is(tok::l_brace)) ||
+           Pattern[J + 1].T.is(tok::l_brace)) ||
           (T.is(tok::identifier) && T.getIdentifierInfo()->isTIPlainMacro()))
         Macro = true;
-      if (J && Pattern[J - 1].isOneOf(tok::period, tok::arrow,
-                                      tok::coloncolon))
+      if (J && Pattern[J - 1].T.isOneOf(tok::period, tok::arrow,
+                                        tok::coloncolon))
         continue;
       if (const NamedDecl *D = PackOf(T)) {
         UnsignedOrNone N = TI.packSizeAtInstantiation(D);
@@ -3192,85 +3475,94 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
     return true;
   };
   auto Punct = [](tok::TokenKind K, SourceLocation Loc) {
-    Token T;
-    T.startToken();
-    T.setKind(K);
-    T.setLocation(Loc);
-    T.setLength(tok::getPunctuatorSpelling(K)
-                    ? strlen(tok::getPunctuatorSpelling(K))
-                    : 0);
-    return T;
+    Tk X;
+    X.T.startToken();
+    X.T.setKind(K);
+    X.T.setLocation(Loc);
+    X.T.setLength(tok::getPunctuatorSpelling(K)
+                      ? strlen(tok::getPunctuatorSpelling(K))
+                      : 0);
+    return X;
   };
   // The copy of Pattern for element I: each pack it names is P...[I].
-  auto Copy = [&](ArrayRef<Token> Pattern, unsigned I,
-                  SmallVectorImpl<Token> &Out) {
+  auto Copy = [&](ArrayRef<Tk> Pattern, unsigned I, SmallVectorImpl<Tk> &Out) {
     for (size_t J = 0, N = Pattern.size(); J != N; ++J) {
-      const Token &T = Pattern[J];
-      Out.push_back(T);
-      if (J && Pattern[J - 1].isOneOf(tok::period, tok::arrow,
-                                      tok::coloncolon))
+      const Token &T = Pattern[J].T;
+      Out.push_back(Pattern[J]);
+      if (J && Pattern[J - 1].T.isOneOf(tok::period, tok::arrow,
+                                        tok::coloncolon))
         continue;
       if (!PackOf(T))
         continue;
       SourceLocation Loc = T.getLocation();
       Out.push_back(Punct(tok::ellipsis, Loc));
       Out.push_back(Punct(tok::l_square, Loc));
-      Token Index;
-      Index.startToken();
-      P.PP.CreateString(std::to_string(I), Index, Loc, Loc);
-      Index.setKind(tok::numeric_constant);
+      Tk Index;
+      Index.T.startToken();
+      P.PP.CreateString(std::to_string(I), Index.T, Loc, Loc);
+      Index.T.setKind(tok::numeric_constant);
       Out.push_back(Index);
       Out.push_back(Punct(tok::r_square, Loc));
     }
   };
+  // A copied pattern: the input of a macro call in a copy ends where the
+  // copy ends, at End (and at the token after the last copy, After).
+  auto Copied = [&](ArrayRef<Tk> Pattern, SourceLocation End,
+                    const Tk *After) {
+    SourceRange R(Pattern.front().T.getLocation(),
+                  Pattern.back().T.getLocation());
+    if (!llvm::is_contained(PackCopyPatterns, R))
+      PackCopyPatterns.push_back(R);
+    PackCopyEnds.insert(End);
+    if (After)
+      PackCopyEnds.insert(After->T.getLocation());
+  };
   // The tokens from In[From] to the ')' that closes the fold (excluded).
-  auto ToClose = [&](ArrayRef<Token> In, size_t From) {
+  auto ToClose = [&](ArrayRef<Tk> In, size_t From) {
     unsigned Depth = 0;
     for (size_t J = From, N = In.size(); J != N; ++J) {
-      if (IsOpen(In[J]))
+      if (IsOpen(In[J].T))
         ++Depth;
-      else if (IsClose(In[J]) && Depth-- == 0)
+      else if (IsClose(In[J].T) && Depth-- == 0)
         return J;
     }
     return In.size();
   };
 
-  SmallVector<Token, 128> In(Toks.begin(), Toks.end());
-  SmallVector<Token, 128> Out;
+  SmallVector<Tk, 128> Out;
   for (size_t I = 0, N = In.size(); I != N; ++I) {
-    const Token &T = In[I];
-    const Token *Next = I + 1 != N ? &In[I + 1] : nullptr;
+    const Tk &X = In[I];
+    const Token &T = X.T;
+    const Tk *Next = I + 1 != N ? &In[I + 1] : nullptr;
     // Not an expansion: pack indexing P...[i], a pack declarator.
     if (T.isNot(tok::ellipsis) ||
-        (Next && Next->isOneOf(tok::l_square, tok::identifier))) {
-      Out.push_back(T);
+        (Next && Next->T.isOneOf(tok::l_square, tok::identifier))) {
+      Out.push_back(X);
       continue;
     }
     unsigned Size;
     // A fold: ( pattern op ... [op init] ) or ( [init op] ... op pattern ).
     // (An operator before '...' that is not right after the operand of a
-    // fold, such as the '>' of a template argument list, ends a list
-    // pattern.)
+    // fold ends a list pattern.)
     bool RightFold = false;
     size_t Start = 0;
-    if (!Out.empty() && isFoldOperator(Out.back().getKind())) {
-      ArrayRef<Token> Before(Out.begin(), Out.size() - 1);
+    if (!Out.empty() && FoldOp(Out.back())) {
+      ArrayRef<Tk> Before(Out.begin(), Out.size() - 1);
       Start = PatternStart(Before);
-      RightFold = Start && Out[Start - 1].is(tok::l_paren);
+      RightFold = Start && Out[Start - 1].T.is(tok::l_paren);
     }
-    bool LeftFold = !RightFold && !Out.empty() && Out.back().is(tok::l_paren) &&
-                    Next && isFoldOperator(Next->getKind());
+    bool LeftFold = !RightFold && !Out.empty() &&
+                    Out.back().T.is(tok::l_paren) && Next && FoldOp(*Next);
     if (RightFold) {
-      Token Op = Out.back();
-      SmallVector<Token, 16> Left(Out.begin() + Start, Out.end() - 1);
-      bool Binary = Next && isFoldOperator(Next->getKind());
+      Tk Op = Out.back();
+      SmallVector<Tk, 16> Left(Out.begin() + Start, Out.end() - 1);
+      bool Binary = Next && FoldOp(*Next);
       size_t End = Binary ? ToClose(In, I + 2) : I + 1;
-      ArrayRef<Token> Init(In.begin() + std::min(I + 2, End),
-                           In.begin() + End);
+      ArrayRef<Tk> Init(In.begin() + std::min(I + 2, End), In.begin() + End);
       unsigned InitSize;
       // ( init op ... op pattern ): a left fold, the pattern on the right.
       if (Binary && !Expandable(Left, Size) && Expandable(Init, InitSize)) {
-        SmallVector<Token, 16> Pattern(Init.begin(), Init.end());
+        SmallVector<Tk, 16> Pattern(Init.begin(), Init.end());
         Out.resize(Start);
         for (unsigned K = 0; K != InitSize; ++K)
           Out.push_back(Punct(tok::l_paren, T.getLocation()));
@@ -3280,11 +3572,12 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
           Copy(Pattern, K, Out);
           Out.push_back(Punct(tok::r_paren, T.getLocation()));
         }
+        Copied(Pattern, Op.T.getLocation(), nullptr);
         I = End - 1;
         continue;
       }
       if (!Expandable(Left, Size) || (!Binary && !Size)) {
-        Out.push_back(T);
+        Out.push_back(X);
         continue;
       }
       // E0 op (E1 op (... op (EN-1 [op init]))).
@@ -3300,16 +3593,17 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
         Out.append(Init.begin(), Init.end());
       for (unsigned K = 0; K + 1 < Size + Binary; ++K)
         Out.push_back(Punct(tok::r_paren, T.getLocation()));
+      Copied(Left, Op.T.getLocation(), nullptr);
       I = End - 1;
       continue;
     }
     if (LeftFold) {
       // ( ... op pattern ): (((E0) op E1) op ...).
-      Token Op = *Next;
+      Tk Op = *Next;
       size_t End = ToClose(In, I + 2);
-      SmallVector<Token, 16> Pattern(In.begin() + I + 2, In.begin() + End);
+      SmallVector<Tk, 16> Pattern(In.begin() + I + 2, In.begin() + End);
       if (!Expandable(Pattern, Size) || !Size) {
-        Out.push_back(T);
+        Out.push_back(X);
         continue;
       }
       for (unsigned K = 0; K + 1 < Size; ++K)
@@ -3321,14 +3615,15 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
         if (K)
           Out.push_back(Punct(tok::r_paren, T.getLocation()));
       }
+      Copied(Pattern, Op.T.getLocation(), nullptr);
       I = End - 1;
       continue;
     }
     // A list: pattern... becomes the copies, separated by commas.
     Start = PatternStart(Out);
-    SmallVector<Token, 16> Pattern(Out.begin() + Start, Out.end());
+    SmallVector<Tk, 16> Pattern(Out.begin() + Start, Out.end());
     if (Pattern.empty() || !Expandable(Pattern, Size)) {
-      Out.push_back(T);
+      Out.push_back(X);
       continue;
     }
     Out.resize(Start);
@@ -3337,15 +3632,18 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
         Out.push_back(Punct(tok::comma, T.getLocation()));
       Copy(Pattern, K, Out);
     }
+    Copied(Pattern, T.getLocation(), Next);
     // No element: the comma before or after the expansion goes too.
     if (!Size) {
-      if (!Out.empty() && Out.back().is(tok::comma))
+      if (!Out.empty() && Out.back().T.is(tok::comma))
         Out.pop_back();
-      else if (Next && Next->is(tok::comma))
+      else if (Next && Next->T.is(tok::comma))
         ++I;
     }
   }
-  Toks.assign(Out.begin(), Out.end());
+  Toks.clear();
+  for (const Tk &X : Out)
+    Toks.push_back(X.T);
 }
 
 void TokenInjectionParser::ReadTemplateBodyAtInstantiation(

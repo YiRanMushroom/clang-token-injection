@@ -123,6 +123,17 @@ public:
   /// Spec 3a.2: what the capture-default of the generic lambda being parsed
   /// captures when its body \p Toks (from its '{') is kept.
   void captureNamedInKeptBody(ArrayRef<Token> Toks);
+  /// Walks \p Toks, the tokens of a body, through the parser tentatively
+  /// (they are left as they are): \p Name is called for each name it uses
+  /// (not after '.', '->' or '::'), with whether the body declares it
+  /// where it is used and, if so, the decl-specifiers it is declared with
+  /// (their first and last token; invalid if not known), and \p This for
+  /// each 'this'.
+  void scanKeptBody(
+      ArrayRef<Token> Toks,
+      llvm::function_ref<void(const Token &, bool Local, SourceRange Specs)>
+          Name,
+      llvm::function_ref<void(SourceLocation)> This);
   /// At a statement of a compound statement: if the as-if body being read
   /// was dropped, the rest of it is skipped (the statement loops end).
   void skipDroppedAsIfBody();
@@ -867,7 +878,7 @@ public:
   /// nothing has been consumed. Inactive (one test) unless a feature that
   /// splices is enabled, so the sites need no guard.
   bool trySpliceMacroCall(MacroCallSite Site) {
-    return SpliceSitesActive &&
+    return SpliceSitesActive && !NoSplice &&
            P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope,
                          tok::coloncolon, tok::annot_template_id,
                          tok::l_splice, tok::annot_splice, tok::l_paren) &&
@@ -1248,6 +1259,9 @@ public:
     /// the index of the token after them, which the class's parse has read
     /// (Read holds it if it is known); nothing past it can be read.
     std::optional<unsigned> Tail;
+    /// The call is in a copy of a pack expansion's pattern (spec 3a.2): its
+    /// input ends where the copy ends (PackCopyEnds).
+    bool InCopy = false;
   };
   /// While a default member initializer is parsed after its class: the
   /// artificial end of its tokens (\p EofData) and the token after them
@@ -1257,7 +1271,8 @@ public:
   }
   void popLateInputEnd() { LateInputEnds.pop_back(); }
   /// Opens a session for the evaluation that follows.
-  void beginInput(InputMode Mode);
+  /// \p Call: where the call (or block) is, if not at the current token.
+  void beginInput(InputMode Mode, SourceLocation Call = SourceLocation());
   /// Closes the innermost session: the number of its tokens that
   /// queue_resume_at of \p Block (the block evaluated, null if none) asks
   /// to remove, and the session.
@@ -1273,12 +1288,19 @@ private:
   SmallVector<InputSession, 2> InputSessions;
   unsigned NextInputSession = 1;
   SmallVector<std::pair<const void *, Token>, 1> LateInputEnds;
+  /// Spec 3a.2: the patterns of the pack expansions expandPackPatterns has
+  /// copied, and the tokens that end a copy (a comma or an operator between
+  /// copies, the token after the last).
+  SmallVector<SourceRange, 4> PackCopyPatterns;
+  llvm::DenseSet<SourceLocation> PackCopyEnds;
   /// Reads the session's tokens up to \p Offset; false if they cannot be
   /// read (the parser has moved).
   bool fillInput(InputSession &S, unsigned Offset);
 
   /// Whether trySpliceMacroCall() can splice.
   const bool SpliceSitesActive = spliceSitesActive(P.getLangOpts());
+  /// While expandPackPatterns walks a body: its macro calls are tokens.
+  bool NoSplice = false;
   /// The calls of __ti_test_splice evaluated so far.
   llvm::DenseSet<SourceLocation> EvaluatedTestCalls;
   /// The starts of the runs replaced by -fti-splice-stress so far.

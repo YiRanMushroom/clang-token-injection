@@ -103,5 +103,44 @@ static_assert(none() == 0);
 template <class... Ts> constexpr bool all(Ts... ts) { return ((show!(ts) == 1) && ...); }
 static_assert(all() && all(1) && !all(1, 2.5));
 
+// A '<' in a pattern opens a template argument list where the parser's
+// rule says so: after a name that names a template (the body's own names
+// are known where they are used), else it is a less-than.
+template <class T> constexpr int vt = 3;
+namespace ns {
+template <class T> constexpr int w = 4;
+constexpr int x = 0;
+}
+struct H {
+  template <int N> constexpr int get() const { return N; }
+  int m = 0;
+};
+template <class... Ts> constexpr int angles(Ts... ts) {
+  int a = 1;
+  H h;
+  return sum(0, a < show!(ts)...) * 10000 + sum(vt<int>, show!(ts)...) * 1000 +
+         sum(ns::w<int>, show!(ts)...) * 100 + sum(0, ns::x < show!(ts)...) * 10 +
+         sum(h.get<5>(), show!(ts)...) - sum(0, h.m < show!(ts)...);
+}
+static_assert(angles(1, 2.5) == 1 * 10000 + 6 * 1000 + 7 * 100 + 2 * 10 + 8 - 2);
+template <class... Ts> constexpr int param(int a, Ts... ts) { return sum(0, a < show!(ts)...); }
+static_assert(param(1, 1, 2.5) == 1);
+
+// The input of a macro call in a copy ends where the copy ends.
+consteval int rest_count() {
+  int n = 0;
+  for (auto in = std::meta::current_input();
+       !std::meta::token_at(in).is_empty(); in = std::meta::next_input(in))
+    ++n;
+  return n;
+}
+consteval seq rest_impl(seq, seq) { return ^^{ \(std::meta::reflect_constant(rest_count())) }; }
+consteval rest!(int) = rest_impl;
+consteval rest!(double) = rest_impl;
+template <class... Ts> constexpr int rest_list(Ts... ts) { return sum(rest!(ts) * 10 + 1 ...); }
+static_assert(rest_list(1, 2.5, 1) == 3 * 41);
+template <class... Ts> constexpr int rest_fold(Ts... ts) { return (rest!(ts) * 10 + ...); }
+static_assert(rest_fold(1, 2.5) == 40);
+
 // '^^' reflects the type a macro call expands to.
 static_assert(^^typ!(1L) == ^^long long);
