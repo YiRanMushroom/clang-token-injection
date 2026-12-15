@@ -936,6 +936,191 @@ access_context access_context::via(info __cls) const {
   return __result_access(__lquery<_Dp>(".via", *this, __cls));
 }
 
+// The functions <meta> defines through others (types.h, scope.h), defined
+// the same way from the queries above: the compiler answers only those that
+// are one std::meta builtin each.
+
+/// ::std::<name>, as the program's standard library declares it (^^::std::x
+/// in <meta>).
+template <class _Dp> info __std_template(const char *__name) {
+  __lazy_t<_Dp, ::std::string> __q = ::std::string("::std::") + __name;
+  info __r = lookup(access_context::unprivileged<_Dp>().scope(), __q);
+  if (__r == info())
+    throw exception(::std::string("std::") + __name +
+                    " is not declared (include its header)");
+  return __r;
+}
+/// \p __lead, then the elements of \p __r.
+template <class _Dp, class _Rg>
+__lazy_t<_Dp, ::std::vector<info>> __infos(::std::initializer_list<info> __lead,
+                                           _Rg &&__r) {
+  __lazy_t<_Dp, ::std::vector<info>> __v(__lead);
+  for (info __x : __r)
+    __v.push_back(__x);
+  return __v;
+}
+template <class _Dp>
+bool __substitute_bool(const char *__t, const __lazy_t<_Dp, ::std::vector<info>> &__a) {
+  return extract<__lazy_t<_Dp, bool>>(substitute(__std_template<_Dp>(__t), __a));
+}
+template <class _Dp>
+info __substitute_type(const char *__t, const __lazy_t<_Dp, ::std::vector<info>> &__a) {
+  return dealias(substitute(__std_template<_Dp>(__t), __a));
+}
+
+template <class _Dp = void> bool is_default_constructible_type(info __t) {
+  return is_constructible_type(__t, __lazy_t<_Dp, ::std::vector<info>>());
+}
+template <class _Dp = void> bool is_copy_constructible_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_constructible_type(__u, ::std::vector<info>{add_lvalue_reference(add_const(__u))});
+}
+template <class _Dp = void> bool is_move_constructible_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_constructible_type(__u, ::std::vector<info>{add_rvalue_reference(__u)});
+}
+template <class _Dp = void> bool is_trivially_default_constructible_type(info __t) {
+  return is_trivially_constructible_type(__t, __lazy_t<_Dp, ::std::vector<info>>());
+}
+template <class _Dp = void> bool is_trivially_copy_constructible_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_trivially_constructible_type(
+      __u, ::std::vector<info>{add_lvalue_reference(add_const(__u))});
+}
+template <class _Dp = void> bool is_trivially_move_constructible_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_trivially_constructible_type(__u, ::std::vector<info>{add_rvalue_reference(__u)});
+}
+template <class _Dp = void> bool is_nothrow_default_constructible_type(info __t) {
+  return is_nothrow_constructible_type(__t, __lazy_t<_Dp, ::std::vector<info>>());
+}
+template <class _Dp = void> bool is_nothrow_copy_constructible_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_nothrow_constructible_type(
+      __u, ::std::vector<info>{add_lvalue_reference(add_const(__u))});
+}
+template <class _Dp = void> bool is_nothrow_move_constructible_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_nothrow_constructible_type(__u, ::std::vector<info>{add_rvalue_reference(__u)});
+}
+
+template <class _Dp = void> bool is_copy_assignable_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_assignable_type(add_lvalue_reference(__u), add_lvalue_reference(add_const(__u)));
+}
+template <class _Dp = void> bool is_move_assignable_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_assignable_type(add_lvalue_reference(__u), add_rvalue_reference(__u));
+}
+template <class _Dp = void> bool is_trivially_copy_assignable_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_trivially_assignable_type(add_lvalue_reference(__u),
+                                      add_lvalue_reference(add_const(__u)));
+}
+template <class _Dp = void> bool is_trivially_move_assignable_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_trivially_assignable_type(add_lvalue_reference(__u), add_rvalue_reference(__u));
+}
+template <class _Dp = void> bool is_nothrow_copy_assignable_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_nothrow_assignable_type(add_lvalue_reference(__u),
+                                    add_lvalue_reference(add_const(__u)));
+}
+template <class _Dp = void> bool is_nothrow_move_assignable_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_nothrow_assignable_type(add_lvalue_reference(__u), add_rvalue_reference(__u));
+}
+
+template <class _Dp = void> bool is_swappable_with_type(info __dst, info __src) {
+  return __substitute_bool<_Dp>("is_swappable_with_v", {__dst, __src});
+}
+template <class _Dp = void> bool is_swappable_type(info __t) {
+  return __substitute_bool<_Dp>("is_swappable_v", {__t});
+}
+template <class _Dp = void> bool is_nothrow_swappable_with_type(info __dst, info __src) {
+  return __substitute_bool<_Dp>("is_nothrow_swappable_with_v", {__dst, __src});
+}
+template <class _Dp = void> bool is_nothrow_swappable_type(info __t) {
+  return __substitute_bool<_Dp>("is_nothrow_swappable_v", {__t});
+}
+template <class _Dp = void> info unwrap_reference(info __t) {
+  return __substitute_type<_Dp>("unwrap_reference_t", {__t});
+}
+template <class _Dp = void> info unwrap_ref_decay(info __t) {
+  return __substitute_type<_Dp>("unwrap_ref_decay_t", {__t});
+}
+
+template <class _Rg = ::std::initializer_list<info>>
+bool is_invocable_type(info __t, _Rg &&__args) {
+  return __substitute_bool<_Rg>("is_invocable_v", __infos<_Rg>({__t}, __args));
+}
+template <class _Rg = ::std::initializer_list<info>>
+bool is_invocable_r_type(info __r, info __t, _Rg &&__args) {
+  return __substitute_bool<_Rg>("is_invocable_r_v", __infos<_Rg>({__r, __t}, __args));
+}
+template <class _Rg = ::std::initializer_list<info>>
+bool is_nothrow_invocable_type(info __t, _Rg &&__args) {
+  return __substitute_bool<_Rg>("is_nothrow_invocable_v", __infos<_Rg>({__t}, __args));
+}
+template <class _Rg = ::std::initializer_list<info>>
+bool is_nothrow_invocable_r_type(info __r, info __t, _Rg &&__args) {
+  return __substitute_bool<_Rg>("is_nothrow_invocable_r_v",
+                                __infos<_Rg>({__r, __t}, __args));
+}
+template <class _Rg = ::std::initializer_list<info>>
+info common_type(_Rg &&__args) {
+  return __substitute_type<_Rg>("common_type_t", __infos<_Rg>({}, __args));
+}
+template <class _Rg = ::std::initializer_list<info>>
+info common_reference(_Rg &&__args) {
+  return __substitute_type<_Rg>("common_reference_t", __infos<_Rg>({}, __args));
+}
+template <class _Rg = ::std::initializer_list<info>>
+info invoke_result(info __t, _Rg &&__args) {
+  return __substitute_type<_Rg>("invoke_result_t", __infos<_Rg>({__t}, __args));
+}
+
+template <class _Dp = void> ::std::size_t tuple_size(info __t) {
+  return extract<__lazy_t<_Dp, ::std::size_t>>(
+      substitute(__std_template<_Dp>("tuple_size_v"), ::std::vector<info>{__t}));
+}
+template <class _Dp = void> info tuple_element(::std::size_t __i, info __t) {
+  return __substitute_type<_Dp>(
+      "tuple_element_t", {reflect_constant(__lazy_t<_Dp, ::std::size_t>(__i)), __t});
+}
+template <class _Dp = void> ::std::size_t variant_size(info __t) {
+  return extract<__lazy_t<_Dp, ::std::size_t>>(
+      substitute(__std_template<_Dp>("variant_size_v"), ::std::vector<info>{__t}));
+}
+template <class _Dp = void> info variant_alternative(::std::size_t __i, info __t) {
+  return __substitute_type<_Dp>(
+      "variant_alternative_t", {reflect_constant(__lazy_t<_Dp, ::std::size_t>(__i)), __t});
+}
+
+/// The function, class or namespace of the place of the native call
+/// (scope.h), with <meta>'s messages.
+template <class _Dp = void> info current_function() {
+  __lazy_t<_Dp, info> __s = access_context::current<_Dp>().scope();
+  if (!is_function(__s))
+    throw exception("current scope does not represent a function");
+  return __s;
+}
+template <class _Dp = void> info current_class() {
+  __lazy_t<_Dp, info> __s = access_context::current<_Dp>().scope();
+  if (is_function(__s) && is_class_member(__s))
+    __s = parent_of(__s);
+  if (!is_type(__s) || !is_class_type(__s))
+    throw exception(
+        "current scope does not represent a class nor a member function");
+  return __s;
+}
+template <class _Dp = void> info current_namespace() {
+  __lazy_t<_Dp, info> __s = access_context::current<_Dp>().scope();
+  while (!is_namespace(__s))
+    __s = parent_of(__s);
+  return __s;
+}
+
 } // namespace native
 
 // A token sequence crosses as a handle of the native call (4.4), both ways:

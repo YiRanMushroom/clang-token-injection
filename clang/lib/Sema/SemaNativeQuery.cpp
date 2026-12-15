@@ -485,9 +485,6 @@ public:
   }
 
   uint64_t handle(const APValue &R) { return N.handleFor(R, false); }
-  TemplateDecl *stdTemplate(StringRef Name) {
-    return N.lookupTemplate(("std::" + Name).str(), Loc);
-  }
 
   // The encoded values (native_query.h __result_*).
   void encInfo(const APValue &R, char K = 'h') {
@@ -712,17 +709,6 @@ bool trait(SemaNative::DirectQuery &Q, unsigned Kind, std::vector<APValue> Ts,
   return true;
 }
 
-bool transform(SemaNative::DirectQuery &Q, StringRef Name, const APValue &T,
-               APValue &R) {
-  std::optional<unsigned> K = meta::typeTransformKind(Name);
-  if (!K) {
-    Q.Error = ("no type transformation " + Name).str();
-    return false;
-  }
-  meta::DirectArg Args[] = {Q.integer(Q.C.UnsignedIntTy, *K), Q.info(T)};
-  return Q.callInfo(Builtin::BI__builtin_meta_type_transform, Args, R);
-}
-
 Binding traitRow(unsigned Kind) {
   return [Kind](SemaNative::DirectQuery &Q, ArrayRef<QArg> A, RK) {
     bool V = false;
@@ -822,159 +808,6 @@ Binding inaccessibleRow(unsigned Query) {
   };
 }
 
-/// The traits <meta> defines through another trait (types.h): the trait
-/// \p Base of T and the types \p Args gives.
-Binding derivedTrait(StringRef Base,
-                     std::function<bool(SemaNative::DirectQuery &,
-                                        const APValue &,
-                                        std::vector<APValue> &)>
-                         Args) {
-  return [Base = Base.str(), Args](SemaNative::DirectQuery &Q,
-                                   ArrayRef<QArg> A, RK) {
-    if (A.size() != 1 || A[0].K != 'h') {
-      Q.Error = "cannot be called with these arguments";
-      return false;
-    }
-    std::optional<unsigned> K = meta::typeTraitKind(Base);
-    std::vector<APValue> Ts;
-    if (!K) {
-      Q.Error = "no type trait " + Base;
-      return false;
-    }
-    if (!Args(Q, A[0].R, Ts))
-      return false;
-    bool V = false;
-    if (!trait(Q, *K, Ts, V))
-      return false;
-    Q.encU(V);
-    return true;
-  };
-}
-
-/// T, then const T& / T&& (the constructible traits).
-auto constructFrom(StringRef How) {
-  return [How = How.str()](SemaNative::DirectQuery &Q, const APValue &T,
-                           std::vector<APValue> &Ts) {
-    Ts.push_back(T);
-    if (How == "default")
-      return true;
-    APValue X;
-    if (How == "copy") {
-      APValue CT;
-      if (!transform(Q, "add_const", T, CT) ||
-          !transform(Q, "add_lvalue_reference", CT, X))
-        return false;
-    } else if (!transform(Q, "add_rvalue_reference", T, X)) {
-      return false;
-    }
-    Ts.push_back(X);
-    return true;
-  };
-}
-
-/// T&, then const T& / T&& (the assignable traits).
-auto assignFrom(StringRef How) {
-  return [How = How.str()](SemaNative::DirectQuery &Q, const APValue &T,
-                           std::vector<APValue> &Ts) {
-    APValue L, X;
-    if (!transform(Q, "add_lvalue_reference", T, L))
-      return false;
-    Ts.push_back(L);
-    if (How == "copy") {
-      APValue CT;
-      if (!transform(Q, "add_const", T, CT) ||
-          !transform(Q, "add_lvalue_reference", CT, X))
-        return false;
-    } else if (!transform(Q, "add_rvalue_reference", T, X)) {
-      return false;
-    }
-    Ts.push_back(X);
-    return true;
-  };
-}
-
-/// The template ::std::<Name>, as a reflection.
-bool stdTemplate(SemaNative::DirectQuery &Q, StringRef Name, APValue &R) {
-  TemplateDecl *TD = Q.stdTemplate(Name);
-  if (!TD) {
-    Q.Error = ("std::" + Name + " is not declared (include its header)").str();
-    return false;
-  }
-  R = APValue(ReflectionValue::makeTemplate(TemplateName(TD)));
-  return true;
-}
-
-/// substitute(^^std::<Name>, Args) (__builtin_meta_substitute).
-bool substituteStd(SemaNative::DirectQuery &Q, StringRef Name,
-                   std::vector<APValue> Args, APValue &R) {
-  APValue T;
-  if (!stdTemplate(Q, Name, T))
-    return false;
-  meta::DirectArg A[] = {Q.info(T), Q.array(Q.C.MetaInfoTy, Args),
-                         Q.integer(Q.C.getSizeType(), Args.size())};
-  return Q.callInfo(Builtin::BI__builtin_meta_substitute, A, R);
-}
-
-/// The value of the variable \p R reflects (a specialization substitute
-/// gave): the value its instantiation computed (extract).
-bool variableValue(SemaNative::DirectQuery &Q, const APValue &R,
-                   APValue &V) {
-  const auto *VD = R.isReflection() && R.getReflection().isDeclaration()
-                       ? dyn_cast<VarDecl>(R.getReflection().castAsDeclaration())
-                       : nullptr;
-  const APValue *Val = VD ? VD->getEvaluatedValue() : nullptr;
-  if (!Val) {
-    Q.Error = "the value is not known";
-    return false;
-  }
-  V = *Val;
-  return true;
-}
-
-/// A row of <meta> defined as substitute into a standard template (types.h):
-/// the arguments are \p Leading reflections of the query's, then a range.
-/// \p Result: "type" (dealias the result), "bool" or "size" (its value).
-Binding substituteRow(StringRef Templ, StringRef Result, bool IndexFirst = false) {
-  return [Templ = Templ.str(), Result = Result.str(),
-          IndexFirst](SemaNative::DirectQuery &Q, ArrayRef<QArg> A, RK) {
-    std::vector<APValue> Args;
-    if (IndexFirst) {
-      // tuple_element(i, T): reflect_constant(i), T.
-      if (A.size() != 2 || (A[0].K != 'i' && A[0].K != 'u') || A[1].K != 'h') {
-        Q.Error = "cannot be called with these arguments";
-        return false;
-      }
-      APValue I;
-      meta::DirectArg RA[] = {Q.integer(Q.C.getSizeType(), A[0].U)};
-      if (!Q.callInfo(Builtin::BI__builtin_meta_reflect_constant, RA, I))
-        return false;
-      Args = {I, A[1].R};
-    } else {
-      Args = allInfos(A);
-    }
-    APValue R;
-    if (!substituteStd(Q, Templ, Args, R))
-      return false;
-    if (Result == "type") {
-      meta::DirectArg DA[] = {Q.info(R)};
-      APValue T;
-      if (!Q.callInfo(Builtin::BI__builtin_meta_dealias, DA, T))
-        return false;
-      Q.encInfo(T);
-      return true;
-    }
-    APValue V;
-    if (!variableValue(Q, R, V))
-      return false;
-    if (!V.isInt()) {
-      Q.Error = "the value is not an integer";
-      return false;
-    }
-    Q.encU(V.getInt().getZExtValue());
-    return true;
-  };
-}
-
 /// A __builtin_ti_* row: the builtin with \p Sel first, then the query's
 /// arguments (flattened as for the builtins of std::meta).
 Binding selected(unsigned ID, std::vector<int64_t> Sel, RK Kind,
@@ -1069,12 +902,6 @@ bool tokenEquals(const APValue &A, const APValue &B) {
          A.getReflection() == B.getReflection();
 }
 
-/// The punctuator of the token \p T, or -1 (token_query 3).
-bool punctuatorOf(SemaNative::DirectQuery &Q, const APValue &T, int64_t &P) {
-  meta::DirectArg A[] = {Q.integer(Q.C.IntTy, 3), Q.info(T)};
-  return Q.callInt(Builtin::BI__builtin_ti_token_query, A, P);
-}
-
 const llvm::StringMap<Binding> &customBindings() {
   using Q_ = SemaNative::DirectQuery;
   static const llvm::StringMap<Binding> M = [] {
@@ -1098,116 +925,10 @@ const llvm::StringMap<Binding> &customBindings() {
     M["has_inaccessible_nonstatic_data_members"] = inaccessibleRow(3);
     M["has_inaccessible_subobjects"] = inaccessibleRow(4);
 
-    // Traits <meta> defines through others (types.h).
-    for (StringRef P : {"", "trivially_", "nothrow_"}) {
-      std::string Base = ("is_" + P + "constructible_type").str();
-      std::string BaseA = ("is_" + P + "assignable_type").str();
-      M[("is_" + P + "default_constructible_type").str()] =
-          derivedTrait(Base, constructFrom("default"));
-      M[("is_" + P + "copy_constructible_type").str()] =
-          derivedTrait(Base, constructFrom("copy"));
-      M[("is_" + P + "move_constructible_type").str()] =
-          derivedTrait(Base, constructFrom("move"));
-      M[("is_" + P + "copy_assignable_type").str()] =
-          derivedTrait(BaseA, assignFrom("copy"));
-      M[("is_" + P + "move_assignable_type").str()] =
-          derivedTrait(BaseA, assignFrom("move"));
-    }
-    M["is_swappable_with_type"] = substituteRow("is_swappable_with_v", "bool");
-    M["is_swappable_type"] = substituteRow("is_swappable_v", "bool");
-    M["is_nothrow_swappable_with_type"] =
-        substituteRow("is_nothrow_swappable_with_v", "bool");
-    M["is_nothrow_swappable_type"] =
-        substituteRow("is_nothrow_swappable_v", "bool");
-    M["is_invocable_type"] = substituteRow("is_invocable_v", "bool");
-    M["is_invocable_r_type"] = substituteRow("is_invocable_r_v", "bool");
-    M["is_nothrow_invocable_type"] =
-        substituteRow("is_nothrow_invocable_v", "bool");
-    M["is_nothrow_invocable_r_type"] =
-        substituteRow("is_nothrow_invocable_r_v", "bool");
-    M["unwrap_reference"] = substituteRow("unwrap_reference_t", "type");
-    M["unwrap_ref_decay"] = substituteRow("unwrap_ref_decay_t", "type");
-    M["common_type"] = substituteRow("common_type_t", "type");
-    M["common_reference"] = substituteRow("common_reference_t", "type");
-    M["invoke_result"] = substituteRow("invoke_result_t", "type");
-    M["tuple_size"] = substituteRow("tuple_size_v", "size");
-    M["variant_size"] = substituteRow("variant_size_v", "size");
-    M["tuple_element"] = substituteRow("tuple_element_t", "type", true);
-    M["variant_alternative"] =
-        substituteRow("variant_alternative_t", "type", true);
-
     // The scope of the call (scope.h).
     auto Scope = [](Q_ &Q, APValue &S) {
       return Q.callInfo(Builtin::BI__builtin_meta_access_context,
                         ArrayRef<meta::DirectArg>(), S);
-    };
-    auto Pred = [](Q_ &Q, unsigned ID, const APValue &R, bool &V) {
-      int64_t X = 0;
-      meta::DirectArg A[] = {Q.info(R)};
-      if (!Q.callInt(ID, A, X))
-        return false;
-      V = X != 0;
-      return true;
-    };
-    auto Parent = [](Q_ &Q, const APValue &R, APValue &P) {
-      meta::DirectArg A[] = {Q.info(R)};
-      return Q.callInfo(Builtin::BI__builtin_meta_parent_of, A, P);
-    };
-    M["current_function"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
-      APValue S;
-      bool F = false;
-      if (!A.empty())
-        return Bad(Q);
-      if (!Scope(Q, S) || !Pred(Q, Builtin::BI__builtin_meta_is_function, S, F))
-        return false;
-      if (!F) {
-        Q.Error = "current scope does not represent a function";
-        return false;
-      }
-      Q.encInfo(S);
-      return true;
-    };
-    M["current_class"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
-      APValue S;
-      bool F = false, Mem = false, T = false;
-      if (!A.empty())
-        return Bad(Q);
-      if (!Scope(Q, S) || !Pred(Q, Builtin::BI__builtin_meta_is_function, S, F))
-        return false;
-      if (F && (!Pred(Q, Builtin::BI__builtin_meta_is_class_member, S, Mem)))
-        return false;
-      if (F && Mem && !Parent(Q, S, S))
-        return false;
-      if (!Pred(Q, Builtin::BI__builtin_meta_is_type, S, T))
-        return false;
-      if (T) {
-        std::optional<unsigned> K = meta::typeTraitKind("is_class_type");
-        if (!K || !trait(Q, *K, {S}, T))
-          return false;
-      }
-      if (!T) {
-        Q.Error = "current scope does not represent a class nor a member "
-                  "function";
-        return false;
-      }
-      Q.encInfo(S);
-      return true;
-    };
-    M["current_namespace"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
-      APValue S;
-      bool NS = false;
-      if (!A.empty() || !Scope(Q, S))
-        return A.empty() ? false : Bad(Q);
-      while (true) {
-        if (!Pred(Q, Builtin::BI__builtin_meta_is_namespace, S, NS))
-          return false;
-        if (NS)
-          break;
-        if (!Parent(Q, S, S))
-          return false;
-      }
-      Q.encInfo(S);
-      return true;
     };
     M["access_context::current"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
       APValue S;
