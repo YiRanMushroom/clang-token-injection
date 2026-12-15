@@ -26,11 +26,13 @@ namespace gcpp {
 bool rewriteRule(const tooling::CompileCommand &Command, llvm::StringRef CWD,
                  tooling::P1689Rule &Rule, llvm::raw_ostream &Errs);
 
-/// The plan step (-format=gcpp-plan, spec 4.6): reads the compilation
-/// database \p DatabasePath and \p TargetsPath (targets.json), and writes
-/// <Dir>/plan.json and <Dir>/plan.d, each only when its content changed.
-/// Returns false on errors.
+/// The plan step (-format=gcpp-plan, spec 4.6): reads \p Commands, the
+/// entries of the compilation database \p DatabasePath as clang-scan-deps
+/// expanded and inferred them (response files, target, driver mode), and
+/// \p TargetsPath (targets.json), and writes <Dir>/plan.json and <Dir>/plan.d,
+/// each only when its content changed. Returns false on errors.
 bool writePlan(tooling::DependencyScanningTool &Tool,
+               llvm::ArrayRef<tooling::CompileCommand> Commands,
                llvm::StringRef DatabasePath, llvm::StringRef TargetsPath,
                llvm::StringRef Dir, llvm::raw_ostream &Errs);
 

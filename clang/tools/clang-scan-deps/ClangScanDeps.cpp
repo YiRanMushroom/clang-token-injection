@@ -910,6 +910,13 @@ int clang_scan_deps_main(int argc, char **argv, const llvm::ToolContext &) {
     Compilations = inferToolLocation(std::move(Compilations));
   }
 
+  // The plan step (4.6) reads the commands as they are now, response files
+  // expanded and target and driver mode inferred, not the preprocessor-only
+  // ones below.
+  std::vector<tooling::CompileCommand> PlanCommands;
+  if (Format == ScanningOutputFormat::GcppPlan)
+    PlanCommands = Compilations->getAllCompileCommands();
+
   // The command options are rewritten to run Clang in preprocessor only mode.
   auto AdjustingCompilations =
       std::make_unique<tooling::ArgumentsAdjustingCompilations>(
@@ -1224,8 +1231,8 @@ int clang_scan_deps_main(int argc, char **argv, const llvm::ToolContext &) {
 
     if (Format == ScanningOutputFormat::GcppPlan) {
       DependencyScanningTool Tool(Service);
-      return !gcpp::writePlan(Tool, CompilationDB, GcppTargets, GcppDir,
-                              llvm::errs());
+      return !gcpp::writePlan(Tool, PlanCommands, CompilationDB, GcppTargets,
+                              GcppDir, llvm::errs());
     }
 
     if (Inputs.size() == 1) {
