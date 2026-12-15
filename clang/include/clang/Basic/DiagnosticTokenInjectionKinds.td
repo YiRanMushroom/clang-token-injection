@@ -474,6 +474,9 @@ def err_ti_macro_expr_dependent : Error<
   "the call of macro %0 cannot be expanded here: %select{choosing the macro "
   "needs a type that depends on a template parameter|its template arguments "
   "depend on a template parameter}1">;
+def err_ti_macro_keyword_name : Error<
+  "a macro cannot be named '%0!': an operand may follow '%0', so '%0 !(' "
+  "already means something">;
 def err_ti_macro_impl_dependent : Error<
   "macro %0 depends on a template parameter through its implementation %1, "
   "so it cannot be expanded at the definition">;

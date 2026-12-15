@@ -222,7 +222,13 @@ class alignas(IdentifierInfoAlignment) IdentifierInfo {
   LLVM_PREFERRED_TYPE(bool)
   unsigned IsTIPlainMacro : 1;
 
-  // 20 bits left in a 64-bit word.
+  // Spec 3.1: a keyword that may name a macro (kw ! ( never begins standard
+  // code); followed by '!' '(', it is an identifier, the name of a call
+  // (Preprocessor::convertTIKeywordMacroName).
+  LLVM_PREFERRED_TYPE(bool)
+  unsigned IsTIKeywordMacroName : 1;
+
+  // 19 bits left in a 64-bit word.
 
   // Managed by the language front-end.
   void *FETokenInfo = nullptr;
@@ -240,7 +246,8 @@ class alignas(IdentifierInfoAlignment) IdentifierInfo {
         RevertedTokenID(false), OutOfDate(false), IsModulesImport(false),
         IsModulesDecl(false), IsMangledOpenMPVariantName(false),
         IsDeprecatedMacro(false), IsRestrictExpansion(false), IsFinal(false),
-        IsKeywordInCpp(false), IsTIPlainMacro(false) {}
+        IsKeywordInCpp(false), IsTIPlainMacro(false),
+        IsTIKeywordMacroName(false) {}
 
 public:
   IdentifierInfo(const IdentifierInfo &) = delete;
@@ -319,6 +326,13 @@ public:
     NeedsHandleIdentifier = true;
     if (isFromAST())
       setChangedSinceDeserialization();
+  }
+
+  /// Spec 3.1: whether this keyword may name a macro.
+  bool isTIKeywordMacroName() const { return IsTIKeywordMacroName; }
+  void setIsTIKeywordMacroName() {
+    IsTIKeywordMacroName = true;
+    NeedsHandleIdentifier = true;
   }
 
   void setIsDeprecatedMacro(bool Val) {
@@ -627,7 +641,7 @@ private:
     NeedsHandleIdentifier = isPoisoned() || hasMacroDefinition() ||
                             isExtensionToken() || isFutureCompatKeyword() ||
                             isOutOfDate() || isImportKeyword() ||
-                            isTIPlainMacro();
+                            isTIPlainMacro() || isTIKeywordMacroName();
   }
 };
 

@@ -2574,7 +2574,18 @@ void TokenInjectionParser::rewriteMacroDeclaration(
     ++BangIdx;
   }
   bool NoBang = false;
-  if (peekToken(P, NameIdx).is(tok::identifier) &&
+  // Spec 3.1: a keyword names a macro when 'kw ! (' never begins standard
+  // code; another keyword is an error.
+  const Token NameTok = peekToken(P, NameIdx);
+  const IdentifierInfo *NameII =
+      NameTok.isAnnotation() ? nullptr : NameTok.getIdentifierInfo();
+  bool KeywordName = NameTok.isNot(tok::identifier) &&
+                     NameTok.isNot(tok::kw_operator) && NameII &&
+                     BangIdx == NameIdx + 1 &&
+                     peekToken(P, BangIdx).is(tok::exclaim) &&
+                     peekToken(P, BangIdx + 1).is(tok::l_paren);
+  bool BadKeywordName = KeywordName && !NameII->isTIKeywordMacroName();
+  if ((NameTok.is(tok::identifier) || KeywordName) &&
       peekToken(P, BangIdx).is(tok::exclaim)) {
     NameLen = BangIdx - NameIdx;
   } else if (peekToken(P, NameIdx).is(tok::kw_operator)) {
@@ -2710,6 +2721,10 @@ void TokenInjectionParser::rewriteMacroDeclaration(
     P.Diag(peekToken(P, OpenIdx), diag::err_ti_plain_macro_params);
     Erroneous = true;
   }
+  if (BadKeywordName) {
+    P.Diag(NameTok, diag::err_ti_macro_keyword_name) << NameII->getName();
+    Erroneous = true;
+  }
   // Take the tokens.
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
   SmallVector<Token, 32> Written;
@@ -2749,6 +2764,7 @@ void TokenInjectionParser::rewriteMacroDeclaration(
     // The name is the identifier "name!" (3.5), followed by the template
     // arguments of an explicit specialization.
     Token Id = Written[NameIdx];
+    Id.setKind(tok::identifier); // also a keyword name (spec 3.1)
     Id.setIdentifierInfo(P.Actions.TokenInjection().getMacroIdentifier(
         Written[NameIdx].getIdentifierInfo()));
     Rewrite.push_back(Id);

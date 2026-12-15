@@ -2074,6 +2074,10 @@ public:
   /// again, or is read by a directive or as an argument of a preprocessor
   /// macro. Returns true if the handler expanded it.
   bool expandTIPlainMacro(Token &Tok);
+  /// Spec 3.1: \p Tok is a keyword that may name a macro
+  /// (IdentifierInfo::isTIKeywordMacroName). Followed by '!' '('
+  /// (\p BangParen), it is an identifier, the name of a call.
+  void convertTIKeywordMacroName(Token &Tok, bool BangParen);
   /// Spec 2.9: whether macros declared without '!' are expanded as they are
   /// lexed; returns the previous setting.
   bool suspendTIPlainMacros(bool Suspend) {

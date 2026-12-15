@@ -219,6 +219,33 @@ void Preprocessor::Initialize(const TargetInfo &Target,
   // Populate the identifier table with info about keywords for the current language.
   Identifiers.AddKeywords(LangOpts);
 
+  // Spec 3.1: the keywords that may name a macro, those after which '!' '('
+  // never begins standard code: not return, throw, co_return, co_yield,
+  // co_await, sizeof, alignof, new, delete, do, else, case, requires,
+  // operator, this (an operand may follow them).
+  if (LangOpts.TokenInjection)
+    for (tok::TokenKind K :
+         {tok::kw_alignas, tok::kw_asm, tok::kw_auto, tok::kw_bool,
+          tok::kw_break, tok::kw_catch, tok::kw_char, tok::kw_char8_t,
+          tok::kw_char16_t, tok::kw_char32_t, tok::kw_class, tok::kw_concept,
+          tok::kw_const, tok::kw_consteval, tok::kw_constexpr,
+          tok::kw_constinit, tok::kw_const_cast, tok::kw_continue,
+          tok::kw_decltype, tok::kw_default, tok::kw_double,
+          tok::kw_dynamic_cast, tok::kw_enum, tok::kw_explicit, tok::kw_extern,
+          tok::kw_false, tok::kw_float, tok::kw_for, tok::kw_friend,
+          tok::kw_goto, tok::kw_if, tok::kw_inline, tok::kw_int, tok::kw_long,
+          tok::kw_mutable, tok::kw_namespace, tok::kw_noexcept,
+          tok::kw_nullptr, tok::kw_private, tok::kw_protected,
+          tok::kw_public, tok::kw_register, tok::kw_reinterpret_cast,
+          tok::kw_short, tok::kw_signed, tok::kw_static,
+          tok::kw_static_assert, tok::kw_static_cast, tok::kw_struct,
+          tok::kw_switch, tok::kw_template, tok::kw_thread_local,
+          tok::kw_true, tok::kw_try, tok::kw_typedef, tok::kw_typeid,
+          tok::kw_typename, tok::kw_union, tok::kw_unsigned, tok::kw_using,
+          tok::kw_virtual, tok::kw_void, tok::kw_volatile, tok::kw_wchar_t,
+          tok::kw_while})
+      getIdentifierInfo(tok::getKeywordSpelling(K))->setIsTIKeywordMacroName();
+
   // Initialize the __FTL_EVAL_METHOD__ macro to the TargetInfo.
   setTUFPEvalMethod(getTargetInfo().getFPEvalMethod());
 
@@ -1007,6 +1034,11 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
     HandlePoisonedIdentifier(Identifier);
   }
 
+  // Spec 3.1: a keyword that names a macro, read from a file (in tokens,
+  // TokenLexer::Lex).
+  if (II.isTIKeywordMacroName() && CurLexer)
+    convertTIKeywordMacroName(Identifier, CurLexer->isBangParenNext());
+
   // recon/spec/behavior.md 3.10: a macro declared without '!' (a
   // preprocessor macro of the name comes first).
   if (II.isTIPlainMacro() && !getMacroDefinition(&II) &&
@@ -1355,6 +1387,13 @@ bool Preprocessor::LexHeaderName(Token &FilenameTok, bool AllowMacroExpansion) {
   }
 
   return false;
+}
+
+void Preprocessor::convertTIKeywordMacroName(Token &Tok, bool BangParen) {
+  // 'kw ! (' is no standard code: the name of a call, whatever macros are
+  // declared (the call's lookup finds one or reports none).
+  if (BangParen)
+    Tok.setKind(tok::identifier);
 }
 
 std::optional<Token> Preprocessor::peekNextPPToken() const {
