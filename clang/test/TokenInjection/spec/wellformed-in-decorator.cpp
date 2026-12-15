@@ -1,10 +1,9 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -Xclang -verify %s
-// XFAIL: *
 // SPEC-WELLFORMED-IN-DECORATOR: spec 2.7 (P3294 968143d, user, review [3.7]):
 // is_well_formed and try_queue_injection in a decorator or a hook are
 // errors: what queue_injection queues there goes to a place that does not
-// exist yet, so there is nothing to check against. The fork accepts both.
+// exist yet, so there is nothing to check against.
 #include <meta>
 using namespace std::meta;
 

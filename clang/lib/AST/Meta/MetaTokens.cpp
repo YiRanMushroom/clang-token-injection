@@ -1392,6 +1392,16 @@ static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       return false;
     }
     SourceRange Site = Ctx.getMetafunctionCallRange();
+    // Spec 2.7, 2.8: an error in a decorator or a hook (reported once, at
+    // the start; no item is queued).
+    if (!Source.Block) {
+      if (Op == 10)
+        Ctx.getASTContext().getDiagnostics().Report(
+            Site.getBegin(), diag::err_ti_wellformed_in_decorator)
+            << "try_queue_injection";
+      Result = Ctx.makeInt(llvm::APSInt::get(Op == 11 ? 0 : 1));
+      return true;
+    }
     if (Op == 10) {
       if (!TIS->beginTryQueue(Source, Site))
         return Ctx.failUnsupported();
@@ -1431,6 +1441,15 @@ static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     if (!Source) {
       Ctx.failHard(diag::note_ti_inject_outside_block) << "is_well_formed";
       return false;
+    }
+    // Spec 2.7: an error in a decorator or a hook.
+    if (!Source.Block) {
+      Ctx.getASTContext().getDiagnostics().Report(
+          Ctx.getMetafunctionCallRange().getBegin(),
+          diag::err_ti_wellformed_in_decorator)
+          << "is_well_formed";
+      Result = Ctx.makeInt(llvm::APSInt::get(0));
+      return true;
     }
     std::optional<bool> OK =
         TIS->isWellFormed(Source, Seq, Ctx.getMetafunctionCallRange());
