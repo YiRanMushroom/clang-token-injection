@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/macro-expr-exit-debug-overload.C by dg2lit.py
 // REQUIRES: cxx-stdlib-run
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fproc-macro %s -o %t
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fproc-macro %s -o %t
 // RUN: %t
 // Project design (milestones-r1.md M8), exit example: one name `debug`, several declarations, the implementation chosen by argument type; Logger's member-style `debug` declared outside the class
 //

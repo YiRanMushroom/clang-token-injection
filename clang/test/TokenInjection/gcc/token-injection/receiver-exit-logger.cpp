@@ -79,7 +79,7 @@ consteval {
             {
                 return log_macro(\(e), receiver, args);
             }
-            consteval \(name)!(this auto&&, ...) = \(name);
+            consteval \(name)!(this ..., ...) = \(name);
         });
     }
 }

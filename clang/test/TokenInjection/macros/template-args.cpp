@@ -42,10 +42,10 @@ void f() {
   static_assert(zero == 0);
 }
 
-// In a block of a template: the region waits for the instantiation.
+// In a template: template arguments that depend on its parameters are
+// ill-formed by default (restrictive 3a.5, P3294 bb3efe0).
 template <class T>
-constexpr int in_template() { return size_of<T>!() + add<sizeof(T)>!(0); }
-static_assert(in_template<int>() == sizeof(int) + sizeof(int) + 10);
+constexpr int in_template() { return size_of<T>!() + add<sizeof(T)>!(0); } // expected-error {{its template arguments depend on a template parameter}} expected-error {{its template arguments depend on a template parameter}}
 
 // a < b > !(c) with a variable, a parameter or an enumerator a is a
 // comparison.

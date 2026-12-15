@@ -11,7 +11,7 @@
 using seq = std::meta::token_sequence;
 struct A { int v = 3; };
 A a;
-consteval seq getv(seq r, seq) { return ^^{ (\(r)).v }; } consteval getv!(this auto&&, ...) = getv;
+consteval seq getv(seq r, seq) { return ^^{ (\(r)).v }; } consteval getv!(this ..., ...) = getv;
 consteval seq name_a(seq, seq) { return ^^{ a }; } consteval name_a!(...) = name_a;
 consteval seq sum(seq, seq) { return ^^{ a.v + 1 }; } consteval sum!(...) = sum;
 consteval seq acc_impl(seq, seq) { return ^^{ a.v }; } consteval acc!(...) = acc_impl;

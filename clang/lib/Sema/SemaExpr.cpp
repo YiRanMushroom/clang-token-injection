@@ -2698,6 +2698,11 @@ bool Sema::DiagnoseEmptyLookup(Scope *S, CXXScopeSpec &SS, LookupResult &R,
       Diag(D->getLocation(), diag::note_member_declared_at);
       return true;
     }
+  // Spec 3a.5: a local named only by an operator macro's expansion.
+  if (getLangOpts().TokenInjection && SS.isEmpty() &&
+      TokenInjection().diagnoseUncapturedInOperatorExpansion(Name,
+                                                             R.getNameLoc()))
+    return true;
 
   unsigned diagnostic = diag::err_undeclared_var_use;
   unsigned diagnostic_suggest = diag::err_undeclared_var_use_suggest;

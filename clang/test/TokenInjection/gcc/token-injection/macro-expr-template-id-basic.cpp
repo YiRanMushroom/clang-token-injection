@@ -102,16 +102,15 @@ static_assert(s.minus<long>!(2) == 38L);
 static_assert(std::same_as<decltype(s.minus<short>!(2)), short>);
 constexpr long e0 = minus<long>!(s, 2);                 // plain form: minus is declared with `this`
 
-// In a template: template arguments that depend on its parameters.
+// In a template: template arguments that depend on its parameters, or a
+// typed receiver that does, are ill-formed by default (restrictive 3a.5,
+// P3294 bb3efe0).
 template <class T, int N>
 constexpr auto in_template(int x) {
-  return cast_to<T>!(add<N>!(x));
+  return cast_to<T>!(add<N>!(x)); // expected-error {{its template arguments depend on a template parameter}}
 }
-static_assert(in_template<long, 2>(40) == 42L);
-static_assert(std::same_as<decltype(in_template<char, 1>(1)), char>);
 template <class T>
-constexpr auto dependent_object(const T& t) { return t.template plus<long>!(1) + t.template minus<long>!(1); }
-static_assert(dependent_object(s) == 41 + 39);
+constexpr auto dependent_object(const T& t) { return t.template plus<long>!(1) + t.template minus<long>!(1); } // expected-error 2 {{choosing the macro needs a type that depends on a template parameter}}
 
 // Errors.
 consteval auto raw(seq, seq) -> seq { return ^^{ 0 }; } consteval raw!(...) = raw;
@@ -122,7 +121,7 @@ int e4 = nothing<int>!(1);                      // not declared
 
 // clang: Clang's wording; one error for add<1, 2>, the reason is a note.
 // expected-error@103 {{'minus!' is declared only for calls with a receiver: write 'obj.minus!(...)'}}
-// expected-error@118 {{no macro 'raw!' accepts the arguments}}
-// expected-error@119 {{no macro 'cast_to!' accepts the arguments}}
-// expected-error@120 {{no macro 'add!' accepts the arguments}}
-// expected-error@121 {{there is no macro 'nothing!'}}
+// expected-error@117 {{no macro 'raw!' accepts the arguments}}
+// expected-error@118 {{no macro 'cast_to!' accepts the arguments}}
+// expected-error@119 {{no macro 'add!' accepts the arguments}}
+// expected-error@120 {{there is no macro 'nothing!'}}

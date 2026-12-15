@@ -1,7 +1,6 @@
 // recon/spec/behavior.md 3.9 (SPEC-FE-REVIEW-1213b): current_preprocessor_context() in a template: at
 // the definition for a macro call expanded there and for (consteval { }), at the point of instantiation
 // for a plain consteval { } block and a dependent macro call.
-// expected-no-diagnostics
 
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
@@ -26,9 +25,8 @@ consteval late!(...) = late_impl;
 consteval late_dep!(int) = late_impl;
 consteval late_dep!(double) = late_impl;
 template <class T> constexpr bool at_def(T) { return late!(); }
-template <class T> constexpr bool at_inst(T t) { return late_dep!(t); }
+template <class T> constexpr bool at_inst(T t) { return late_dep!(t); }  // expected-error {{choosing the macro needs a type that depends on a template parameter}} (P3294 bb3efe0: a typed call does not wait)
 #define LATE 1
 static_assert(P<int>::plain_late, "plain block: point of instantiation");
 static_assert(!P<int>::paren_late, "(consteval {}): definition");
 static_assert(!at_def(1), "macro call expanded at the definition");
-static_assert(at_inst(1), "dependent macro call: point of instantiation");
