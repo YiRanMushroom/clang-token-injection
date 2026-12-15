@@ -390,13 +390,54 @@ public:
     __r.__n_ = __n;
     return __r;
   }
+  /// A search for the evaluator's characters \p __s, in place: each place of
+  /// its first character (raw::find / raw::rfind), then the rest compared.
+  consteval size_type __find_text(std::string_view __s, size_type __pos) const {
+    if (__pos > __n_ || __s.size() > __n_ - __pos)
+      return npos;
+    if (__s.empty())
+      return __pos;
+    unsigned char __c = static_cast<unsigned char>(__s[0]);
+    std::size_t __last = __n_ - __s.size();
+    while (__pos <= __last) {
+      std::size_t __k = __last - __pos + 1;
+      std::size_t __j = std::meta::raw::find(__p_ + __pos, __k, __c);
+      if (__j == __k)
+        return npos;
+      __pos += __j;
+      if (std::meta::raw::compare(__p_ + __pos, __s) == 0)
+        return __pos;
+      ++__pos;
+    }
+    return npos;
+  }
+  consteval size_type __rfind_text(std::string_view __s, size_type __pos) const {
+    if (__s.size() > __n_)
+      return npos;
+    std::size_t __i = __n_ - __s.size();
+    if (__pos < __i)
+      __i = __pos;
+    if (__s.empty())
+      return __i;
+    unsigned char __c = static_cast<unsigned char>(__s[0]);
+    for (;;) {
+      std::size_t __j = std::meta::raw::rfind(__p_, __i + 1, __c);
+      if (__j == __i + 1)
+        return npos;
+      if (std::meta::raw::compare(__p_ + __j, __s) == 0)
+        return __j;
+      if (__j == 0)
+        return npos;
+      __i = __j - 1;
+    }
+  }
   consteval size_type find(const string &__s, size_type __pos = 0) const {
     if (__pos > __n_)
       return npos;
     return std::meta::raw::search(__p_, __n_, __s.__p_, __s.__n_, __pos);
   }
   template <__str::__view _Tp> consteval size_type find(const _Tp &__t, size_type __pos = 0) const {
-    return find(string(std::string_view(__t)), __pos);
+    return __find_text(std::string_view(__t), __pos);
   }
   consteval size_type find(const char *__s, size_type __pos = 0) const {
     return find(std::string_view(__s), __pos);
@@ -414,25 +455,33 @@ public:
     std::size_t __i = __n_ - __s.__n_;
     if (__pos < __i)
       __i = __pos;
-    for (++__i; __i-- > 0;)
-      if (std::meta::raw::compare(__p_ + __i, __s.__p_, __s.__n_) == 0)
-        return __i;
-    return npos;
+    if (__s.__n_ == 0)
+      return __i;
+    // The last place of its first character at or before __i, then the rest.
+    unsigned char __c = std::meta::raw::load<unsigned char>(__s.__p_);
+    for (;;) {
+      std::size_t __j = std::meta::raw::rfind(__p_, __i + 1, __c);
+      if (__j == __i + 1)
+        return npos;
+      if (std::meta::raw::compare(__p_ + __j, __s.__p_, __s.__n_) == 0)
+        return __j;
+      if (__j == 0)
+        return npos;
+      __i = __j - 1;
+    }
   }
   template <__str::__view _Tp> consteval size_type rfind(const _Tp &__t,
                                                      size_type __pos = npos) const {
-    return rfind(string(std::string_view(__t)), __pos);
+    return __rfind_text(std::string_view(__t), __pos);
   }
   consteval size_type rfind(const char *__s, size_type __pos = npos) const {
     return rfind(std::string_view(__s), __pos);
   }
   consteval size_type rfind(char __c, size_type __pos = npos) const {
-    if (__n_ == 0)
-      return npos;
-    for (size_type __i = __pos < __n_ ? __pos + 1 : __n_; __i-- > 0;)
-      if ((*this)[__i] == __c)
-        return __i;
-    return npos;
+    std::size_t __k = __pos < __n_ ? __pos + 1 : __n_;
+    std::size_t __j =
+        std::meta::raw::rfind(__p_, __k, static_cast<unsigned char>(__c));
+    return __j == __k ? npos : __j;
   }
   consteval bool starts_with(std::string_view __s) const {
     return __s.size() <= __n_ && std::meta::raw::compare(__p_, __s) == 0;

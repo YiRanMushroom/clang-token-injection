@@ -461,6 +461,16 @@ bool clang::interp::InterpretRawBuiltin(InterpState &S, CodePtr OpPC,
     pushInt(S, F ? uint64_t(uintptr_t(F)) - A : N, RT);
     return true;
   }
+  case Builtin::BI__builtin_meta_raw_rfind: {
+    uint64_t V = popInt(S, Arg(2));
+    uint64_t N = popInt(S, Arg(1));
+    const auto *A = static_cast<const unsigned char *>(addr(popInt(S, Arg(0))));
+    uint64_t I = N;
+    while (I != 0 && A[I - 1] != uint8_t(V))
+      --I;
+    pushInt(S, I ? I - 1 : N, RT);
+    return true;
+  }
   case Builtin::BI__builtin_meta_raw_search: {
     uint64_t Pos = popInt(S, Arg(4));
     uint64_t BN = popInt(S, Arg(3)), B = popInt(S, Arg(2));
