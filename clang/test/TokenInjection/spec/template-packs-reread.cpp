@@ -4,12 +4,12 @@
 //
 // Spec 3a.2 (-fexperimental-macro-support), packs: a pack expansion that
 // holds a macro call is expanded first, and each element's copy of the
-// pattern is read on its own, with that element's type known; in a function
-// body and in the parts read late outside one (a variable template's
-// initializer, a default argument, a noexcept specifier). A macro call in a
-// type position of the pattern (a template argument) is the type it expands
-// to for each element. A part whose tokens are all in brackets pairs them as
-// written.
+// pattern is read on its own, with that element's type known, a macro call
+// in it read in place (it may expand to anything: a type, two template
+// arguments, part of an expression); in a function body, in a member list
+// and base clause, and in the parts read late outside them (a variable
+// template's initializer, a default argument, a noexcept specifier). A part
+// whose tokens are all in brackets pairs them as written.
 #include <meta>
 #include <tuple>
 #include <type_traits>
@@ -78,5 +78,30 @@ template <class T> struct B {};
 template <class... Ts> struct D : B<typ!(Ts{})>... {};
 static_assert(std::is_base_of_v<B<int>, D<int, long>> &&
               std::is_base_of_v<B<long long>, D<int, long>>);
+// The pattern of a cast, of sizeof, a macro call that expands to two
+// template arguments, and one that expands to part of an expression.
+consteval seq pair_impl(seq, seq) { return ^^{ int, long }; }
+consteval pair!(int) = pair_impl;
+consteval seq tens_impl(seq, seq a) { return ^^{ \(a) * 10 + }; }
+consteval tens!(int) = tens_impl;
+template <class... Ts> constexpr long cast(Ts... ts) {
+  return (static_cast<typ!(ts)>(ts) + ... + 0);
+}
+static_assert(cast(1, 2L) == 3);
+template <class... Ts> constexpr int sizes(Ts... ts) { return (sizeof(typ!(ts)) + ...); }
+static_assert(sizes(1, 1L) == 12);
+template <class A, class B> constexpr int two() { return sizeof(A) + sizeof(B); }
+template <class... Ts> constexpr int pairs(Ts... ts) { return (two<pair!(ts)>() + ...); }
+static_assert(pairs(1, 2) == 24);
+template <class... Ts> constexpr int parts(Ts... ts) { return (tens!(ts) 1 + ...); }
+static_assert(parts(1, 2) == 32);
+// A left fold, and no element.
+template <class... Ts> constexpr int left(Ts... ts) { return (... - show!(ts)); }
+static_assert(left(1, 2.5, 2.5) == -3);
+template <class... Ts> constexpr int none(Ts... ts) { return sum(0, show!(ts)...); }
+static_assert(none() == 0);
+template <class... Ts> constexpr bool all(Ts... ts) { return ((show!(ts) == 1) && ...); }
+static_assert(all() && all(1) && !all(1, 2.5));
+
 // '^^' reflects the type a macro call expands to.
 static_assert(^^typ!(1L) == ^^long long);
