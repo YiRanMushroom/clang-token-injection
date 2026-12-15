@@ -3628,30 +3628,42 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
 }
 
 /// The '{' and '}' of the bodies of the member functions defined in \p Toks,
-/// a member list: at the list's level, a '{' after a declarator with
-/// parameters, not after '=' (an initializer), nor in a class or enum
-/// head; one right after a name or a template-id opens an initializer
-/// (a member's, or a ctor-initializer's), unless the name is 'override' or
-/// 'final', or the declaration has a trailing return type or a
-/// requires-clause.
+/// a member list, and in the member lists of the classes it defines: at a
+/// member list's level, a '{' after a declarator with parameters, not after
+/// '=' (an initializer); one right after a name or a template-id opens an
+/// initializer (a member's, or a ctor-initializer's), unless the name is
+/// 'override' or 'final', or the declaration has a trailing return type or
+/// a requires-clause. A '{' in a class head opens a member list.
 static SmallVector<std::pair<size_t, size_t>, 8>
 memberFunctionBodies(ArrayRef<Token> Toks) {
   SmallVector<std::pair<size_t, size_t>, 8> Bodies;
-  bool Params = false, Equal = false, Head = false, Trailing = false;
-  unsigned Depth = 0;
+  // The member declaration being read, at each member list's level.
+  struct MemberDecl {
+    bool Params = false, Equal = false, Head = false, Trailing = false;
+  };
+  SmallVector<MemberDecl, 4> Lists(1);
+  unsigned Depth = 0; // brackets within the declaration
   for (size_t I = 0, N = Toks.size(); I != N; ++I) {
     const Token &T = Toks[I];
+    bool Opens = T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
+    bool Closes = T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
     if (Depth) {
-      Depth += T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
-      Depth -= T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
+      Depth += Opens;
+      Depth -= Closes;
       continue;
     }
-    auto Ends = [&] { Params = Equal = Head = Trailing = false; };
-    if (T.isOneOf(tok::semi, tok::colon) &&
-        (T.is(tok::semi) ||
-         (I && Toks[I - 1].isOneOf(tok::kw_public, tok::kw_private,
-                                   tok::kw_protected)))) {
-      Ends();
+    MemberDecl &D = Lists.back();
+    if (T.is(tok::semi) || (T.is(tok::colon) && I &&
+                            Toks[I - 1].isOneOf(tok::kw_public, tok::kw_private,
+                                                tok::kw_protected))) {
+      D = MemberDecl();
+      continue;
+    }
+    if (T.is(tok::r_brace)) {
+      // The end of a nested member list; its class's declaration goes on.
+      if (Lists.size() == 1)
+        break;
+      Lists.pop_back();
       continue;
     }
     if (T.is(tok::l_brace)) {
@@ -3661,37 +3673,42 @@ memberFunctionBodies(ArrayRef<Token> Toks) {
                    (Prev->is(tok::identifier) &&
                     !Prev->getIdentifierInfo()->isStr("override") &&
                     !Prev->getIdentifierInfo()->isStr("final")));
-      if (Params && !Equal && !Head && (!AfterName || Trailing)) {
+      if (D.Head && !D.Params && !D.Equal) {
+        Lists.emplace_back();
+        continue;
+      }
+      if (D.Params && !D.Equal && !D.Head && (!AfterName || D.Trailing)) {
         size_t Close = I + 1;
-        for (unsigned D = 1; Close != N; ++Close) {
-          D += Toks[Close].isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
-          D -= Toks[Close].isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
-          if (!D)
+        for (unsigned B = 1; Close != N; ++Close) {
+          B += Toks[Close].isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
+          B -= Toks[Close].isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
+          if (!B)
             break;
         }
         if (Close == N)
           break;
         Bodies.push_back({I, Close});
         I = Close;
-        Ends();
+        D = MemberDecl();
         continue;
       }
       ++Depth;
       continue;
     }
-    if (T.isOneOf(tok::l_paren, tok::l_square)) {
-      Params |= T.is(tok::l_paren);
+    if (Opens) {
+      D.Params |= T.is(tok::l_paren);
       ++Depth;
       continue;
     }
     if (T.is(tok::equal))
-      Equal = true;
-    else if (T.isOneOf(tok::kw_class, tok::kw_struct, tok::kw_union,
-                       tok::kw_enum) &&
-             !Params)
-      Head = true;
+      D.Equal = true;
+    else if (T.isOneOf(tok::kw_class, tok::kw_struct, tok::kw_union) &&
+             !D.Params)
+      D.Head = true;
+    else if (T.is(tok::kw_enum) && !D.Params)
+      D.Equal = true; // its enumerators: no member list
     else if (T.isOneOf(tok::arrow, tok::kw_requires))
-      Trailing = true;
+      D.Trailing = true;
   }
   return Bodies;
 }
