@@ -1,4 +1,5 @@
-# gcpp: hover and go-to-definition in code the parser rewrites. Spec 2.4a, 3a.2
+# gcpp: hover, go-to-definition, references and highlights in code the parser
+# rewrites. Spec 2.4a, 3a.2
 # (-fexperimental-macro-support): a template body or member list that uses
 # macros is kept as tokens and parsed for each specialization, whose parse is
 # used. Spec 16d: a `static { }` block is an implicit declaration around the
@@ -43,6 +44,30 @@
 {"jsonrpc": "2.0", "id": 7, "method": "textDocument/hover", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp"}, "position": {"line": 11, "character": 20}}}
 #      CHECK:  "id": 7,
 # CHECK:      "value": "variable counter{{.*}}"
+---
+{"jsonrpc": "2.0", "id": 8, "method": "textDocument/references", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp"}, "position": {"line": 9, "character": 4}, "context": {"includeDeclaration": false}}}
+#      CHECK:  "id": 8,
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 21,
+# CHECK-NEXT:            "line": 10
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 20,
+# CHECK-NEXT:            "line": 11
+---
+{"jsonrpc": "2.0", "id": 9, "method": "textDocument/references", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp"}, "position": {"line": 4, "character": 18}, "context": {"includeDeclaration": false}}}
+#      CHECK:  "id": 9,
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 53,
+# CHECK-NEXT:            "line": 5
+---
+{"jsonrpc": "2.0", "id": 10, "method": "textDocument/documentHighlight", "params": {"textDocument": {"uri": "file://INPUT_DIR/main.cpp"}, "position": {"line": 7, "character": 34}}}
+#      CHECK:  "id": 10,
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 34,
+# CHECK-NEXT:            "line": 7
+# CHECK:          "start": {
+# CHECK-NEXT:            "character": 77,
+# CHECK-NEXT:            "line": 7
 ---
 {"jsonrpc":"2.0","id":5,"method":"shutdown"}
 ---

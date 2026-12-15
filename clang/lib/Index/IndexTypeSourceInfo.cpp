@@ -10,6 +10,7 @@
 #include "clang/AST/ASTConcept.h"
 #include "clang/AST/PrettyPrinter.h"
 #include "clang/AST/RecursiveASTVisitor.h"
+#include "clang/AST/TokenInjectionStandIn.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/Sema/HeuristicResolver.h"
 #include "llvm/ADT/ScopeExit.h"
@@ -292,6 +293,11 @@ void IndexingContext::indexTagDecl(const TagDecl *D,
         }
       }
       indexDeclContext(D);
+      // gcpp spec 3a.2: a class template whose member list is kept as tokens
+      // has its members in the specialization that stands for it.
+      if (const auto *RD = dyn_cast<CXXRecordDecl>(D))
+        if (const CXXRecordDecl *StandIn = getKeptMembersStandIn(RD))
+          indexDeclContext(StandIn);
     }
   }
 }
