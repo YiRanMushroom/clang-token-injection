@@ -509,7 +509,8 @@ if (NOT LLVM_INSTALL_TOOLCHAIN_ONLY)
 endif()
 
 # gcpp (Generative C++): the CMake package <prefix>/lib/cmake/gcpp (find_package(gcpp):
-# gcpp::gcpp, gcpp::gtl, target_native_*, the converter gcppNinja.cmake) and
+# gcpp::gcpp, gcpp::gtl, target_native_*, the converter gcppNinja.cmake, the toolchain file
+# gcpp-toolchain.cmake) and
 # <prefix>/README-gcpp.md, also in a toolchain-only install.
 add_custom_target(gcpp-package
   DEPENDS utils/token-injection/cmake/gcpp/gcppConfig.cmake
@@ -517,6 +518,7 @@ add_custom_target(gcpp-package
           utils/token-injection/cmake/gcpp/gcppCompiler.cmake
           utils/token-injection/cmake/gcpp/gcppCompiler.bat
           utils/token-injection/cmake/gcpp/gcppCompiler.sh
+          utils/token-injection/cmake/gcpp/gcpp-toolchain.cmake
           utils/token-injection/README-gcpp.md)
 set_target_properties(gcpp-package PROPERTIES FOLDER "Clang/Misc")
 install(DIRECTORY utils/token-injection/cmake/gcpp
