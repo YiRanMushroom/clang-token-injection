@@ -398,6 +398,43 @@ static PositionKind positionKind(const NamedDecl *D, unsigned I) {
   return FD->isVariadic() ? PositionKind::Dots : PositionKind::Absent;
 }
 
+/// Whether the macro declaration \p D takes \p N arguments (after the
+/// receiver): its required ones, and no more than it has, unless it has '...'
+/// or a parameter pack.
+static bool takesArguments(const NamedDecl *D, unsigned N) {
+  const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
+  if (!FD)
+    return false;
+  const TIMacroAttr *A = macroAttr(D);
+  unsigned Self =
+      FD->getNumParams() && A && A->getForm() == TIMacroAttr::ReceiverForm;
+  unsigned Required = FD->getMinRequiredArguments();
+  Required = Required > Self ? Required - Self : 0;
+  if (N < Required)
+    return false;
+  return N + Self <= FD->getNumParams() || FD->isVariadic() ||
+         (FD->getNumParams() > Self &&
+          FD->getParamDecl(FD->getNumParams() - 1)->isParameterPack());
+}
+
+/// Whether the parameter of the macro declaration \p D at argument position
+/// \p I (a written type) is an unconstrained placeholder: auto, auto&,
+/// const auto&, auto&&, or such a pack.
+static bool acceptsAnyType(const NamedDecl *D, unsigned I) {
+  const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
+  const TIMacroAttr *A = macroAttr(D);
+  unsigned NP = FD->getNumParams();
+  unsigned Self = NP && A && A->getForm() == TIMacroAttr::ReceiverForm;
+  const ParmVarDecl *P = FD->getParamDecl(std::min(I + Self, NP - 1));
+  QualType T = P->getType();
+  if (const auto *PE = T->getAs<PackExpansionType>())
+    T = PE->getPattern();
+  T = T.getNonReferenceType();
+  const auto *TTP = T->getAs<TemplateTypeParmType>();
+  const TemplateTypeParmDecl *Param = TTP ? TTP->getDecl() : nullptr;
+  return Param && Param->isImplicit() && !Param->hasTypeConstraint();
+}
+
 /// How far the declarations \p Ds have written types (~0u: a parameter pack),
 /// and the first position where one has '...' and another a written type, if
 /// any (3.4: no mixing).
@@ -559,6 +596,33 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
               return true;
           return false;
         });
+    // Restrictive 3a.5 (P3294 cfc54eb): a dependent argument at a position
+    // whose type is an unconstrained placeholder (auto, const auto&, ...) in
+    // the only declaration found that reaches it and takes the call's number
+    // of arguments accepts any type: nothing about its type decides, so the
+    // call is chosen now (the argument stands as plain tokens, as at '...').
+    // With the option the call waits instead.
+    if (*ChoiceDepends && !F.empty() && !ReceiverDepends &&
+        !S.getLangOpts().ExperimentalMacroSupport) {
+      bool Binds = true;
+      for (unsigned I = 0, N = DependentArgs.size(); I != N && Binds; ++I) {
+        if (!DependentArgs[I])
+          continue;
+        const NamedDecl *Reaches = nullptr;
+        unsigned Count = 0;
+        for (const NamedDecl *D : F)
+          if (positionKind(D, I) != PositionKind::Absent &&
+              takesArguments(D, N)) {
+            Reaches = D;
+            ++Count;
+          }
+        Binds = Count == 1 &&
+                (positionKind(Reaches, I) == PositionKind::Dots ||
+                 acceptsAnyType(Reaches, I));
+      }
+      if (Binds)
+        *ChoiceDepends = false;
+    }
     return nullptr;
   }
   if (F.empty() && NoneAccepts) {
