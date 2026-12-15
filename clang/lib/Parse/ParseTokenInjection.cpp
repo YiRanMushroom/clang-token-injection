@@ -3604,6 +3604,75 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
     Toks.push_back(X.T);
 }
 
+/// The '{' and '}' of the bodies of the member functions defined in \p Toks,
+/// a member list: at the list's level, a '{' after a declarator with
+/// parameters, not after '=' (an initializer), nor in a class or enum
+/// head; one right after a name or a template-id opens an initializer
+/// (a member's, or a ctor-initializer's), unless the name is 'override' or
+/// 'final', or the declaration has a trailing return type or a
+/// requires-clause.
+static SmallVector<std::pair<size_t, size_t>, 8>
+memberFunctionBodies(ArrayRef<Token> Toks) {
+  SmallVector<std::pair<size_t, size_t>, 8> Bodies;
+  bool Params = false, Equal = false, Head = false, Trailing = false;
+  unsigned Depth = 0;
+  for (size_t I = 0, N = Toks.size(); I != N; ++I) {
+    const Token &T = Toks[I];
+    if (Depth) {
+      Depth += T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
+      Depth -= T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
+      continue;
+    }
+    auto Ends = [&] { Params = Equal = Head = Trailing = false; };
+    if (T.isOneOf(tok::semi, tok::colon) &&
+        (T.is(tok::semi) ||
+         (I && Toks[I - 1].isOneOf(tok::kw_public, tok::kw_private,
+                                   tok::kw_protected)))) {
+      Ends();
+      continue;
+    }
+    if (T.is(tok::l_brace)) {
+      const Token *Prev = I ? &Toks[I - 1] : nullptr;
+      bool AfterName =
+          Prev && (Prev->isOneOf(tok::greater, tok::greatergreater) ||
+                   (Prev->is(tok::identifier) &&
+                    !Prev->getIdentifierInfo()->isStr("override") &&
+                    !Prev->getIdentifierInfo()->isStr("final")));
+      if (Params && !Equal && !Head && (!AfterName || Trailing)) {
+        size_t Close = I + 1;
+        for (unsigned D = 1; Close != N; ++Close) {
+          D += Toks[Close].isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
+          D -= Toks[Close].isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
+          if (!D)
+            break;
+        }
+        if (Close == N)
+          break;
+        Bodies.push_back({I, Close});
+        I = Close;
+        Ends();
+        continue;
+      }
+      ++Depth;
+      continue;
+    }
+    if (T.isOneOf(tok::l_paren, tok::l_square)) {
+      Params |= T.is(tok::l_paren);
+      ++Depth;
+      continue;
+    }
+    if (T.is(tok::equal))
+      Equal = true;
+    else if (T.isOneOf(tok::kw_class, tok::kw_struct, tok::kw_union,
+                       tok::kw_enum) &&
+             !Params)
+      Head = true;
+    else if (T.isOneOf(tok::arrow, tok::kw_requires))
+      Trailing = true;
+  }
+  return Bodies;
+}
+
 void TokenInjectionParser::expandPacksOfStatement() {
   PackStatementBody *Packs = PackStatements;
   SourceLocation Loc = P.Tok.getLocation();
@@ -3722,9 +3791,37 @@ void TokenInjectionParser::ReadClassMembersAtInstantiation(
     Body.push_back(T);
   };
   Brace(tok::l_brace, Braces.getBegin());
-  Body.append(Toks.begin(), Toks.end());
+  // The packs of the member functions' bodies are expanded a statement at
+  // a time, as each is read (expandPacksOfStatement); the rest first.
+  SmallVector<std::pair<size_t, size_t>, 8> Bodies = memberFunctionBodies(Toks);
+  PackStatementBody Packs;
+  size_t From = 0;
+  for (auto [Open, Close] : Bodies) {
+    Body.append(Toks.begin() + From, Toks.begin() + Open + 1);
+    for (size_t I = Open + 1; I != Close; ++I)
+      Packs.Body.insert(Toks[I].getLocation());
+    From = Close;
+  }
+  Body.append(Toks.begin() + From, Toks.end());
   Brace(tok::r_brace, Braces.getEnd());
   expandPackPatterns(Body);
+  // Each body back after its '{' (no pattern holds a function body).
+  if (!Bodies.empty()) {
+    SmallVector<Token, 64> Whole;
+    size_t Next = 0;
+    for (const Token &T : Body) {
+      Whole.push_back(T);
+      if (Next != Bodies.size() && T.is(tok::l_brace) &&
+          T.getLocation() == Toks[Bodies[Next].first].getLocation()) {
+        Whole.append(Toks.begin() + Bodies[Next].first + 1,
+                     Toks.begin() + Bodies[Next].second);
+        ++Next;
+      }
+    }
+    Body = std::move(Whole);
+  }
+  llvm::SaveAndRestore InBodies(PackStatements,
+                                Packs.Body.empty() ? nullptr : &Packs);
   IPS.enterTokens(Body);
   if (LogInjected)
     InjectedLog.back().Written = true;
