@@ -130,10 +130,11 @@ template <> int E<char>::m();
 static_assert(annotations_of(^^E<char>::m).size() == 0);
 
 template <class T> @tag1 struct P { };
-template <class T> struct P<T*> { };                 // expected-error {{}}
+template <class T> struct P<T*> { };                 // OK (review [3.11])
 template <class T> struct Q { };
-template <class T> @tag1 struct Q<T*> { };           // expected-error {{}}
-@tag1 template <class T> struct Q<T**> { };          // expected-error {{}}
+consteval decorator_result null_only(info e) { if (e != info{}) throw 1; return keep(); }
+template <class T> @null_only struct Q<T*> { };      // OK: it receives info{}
+@null_only template <class T> struct Q<T**> { };     // OK
 
 // 12.4 A specialization of a function template is not replaced.
 consteval decorator_result rf(info) { return replace(^^{ int frep(int); }); }

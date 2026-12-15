@@ -502,10 +502,6 @@ def err_ti_decorator_no_entity : Error<
   "a static_assert-declaration cannot be decorated|"
   "a friend declaration without a class-key cannot be decorated: it names a "
   "type, it declares nothing|a deduction guide cannot be decorated}0">;
-def err_ti_decorated_partial_specialization : Error<
-  "a partial specialization cannot be decorated">;
-def err_ti_partial_specialization_of_decorated : Error<
-  "a template that has decorators cannot be partially specialized">;
 def err_ti_on_substitution_misplaced : Error<
   "'on_substitution' applies to a template">;
 def err_ti_on_substitution_bad_return : Error<
@@ -513,7 +509,6 @@ def err_ti_on_substitution_bad_return : Error<
 def err_ti_on_substitution_result : Error<
   "an 'on_substitution' metafunction can only inject declarations; it cannot "
   "return '%0'">;
-def note_ti_template_decorated : Note<"%0 is decorated">;
 def err_ti_alias_specialization_result : Error<
   "a decorator of a specialization of the alias template %0 cannot return "
   "'%1'">;

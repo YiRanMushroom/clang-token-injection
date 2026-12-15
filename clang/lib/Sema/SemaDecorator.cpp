@@ -34,6 +34,7 @@
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaReflection.h"
+#include "clang/Sema/TemplateDeduction.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TokenInjectionHandler.h"
@@ -103,10 +104,13 @@ static const char *actionName(int Kind) {
 bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
                            SourceLocation AtLoc, bool PerSpecialization,
                            bool AfterTemplateHead) {
+  // Spec 12 (review [3.11]): a partial specialization may be decorated; its
+  // decorators run once, at its declaration (an info decorator receives
+  // std::meta::info{} for now), not for each specialization made from it.
   if (isa<ClassTemplatePartialSpecializationDecl,
           VarTemplatePartialSpecializationDecl>(D)) {
-    S.Diag(AtLoc, diag::err_ti_decorated_partial_specialization);
-    return false;
+    PerSpecialization = false;
+    AfterTemplateHead = false;
   }
   // Spec 12.5 (12.1): a decorator before the head of a member template of a
   // templated class works on the template, a declaration of the class: it
@@ -117,77 +121,40 @@ bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
       S.Context, const_cast<Expr **>(Decorators.data()), Decorators.size(),
       PerSpecialization, AfterTemplateHead, SourceRange(AtLoc));
   D->addAttr(A);
-  diagnosePartialSpecializationsOf(D, A);
   return true;
-}
-
-void SemaDecorator::diagnosePartialSpecializationsOf(
-    Decl *D, const TIDecoratorsAttr *A) {
-  // A class or variable template decorated (before its template-head: the
-  // template; after it: its pattern) after partial specializations of it
-  // were declared.
-  auto *CT = dyn_cast<ClassTemplateDecl>(D);
-  if (auto *RD = dyn_cast<CXXRecordDecl>(D))
-    CT = RD->getDescribedClassTemplate();
-  if (CT) {
-    SmallVector<ClassTemplatePartialSpecializationDecl *, 4> Partials;
-    CT->getPartialSpecializations(Partials);
-    for (ClassTemplatePartialSpecializationDecl *P : Partials)
-      diagnosePartialSpecialization(P, CT, A);
-  }
-  auto *VT = dyn_cast<VarTemplateDecl>(D);
-  if (auto *VD = dyn_cast<VarDecl>(D))
-    VT = VD->getDescribedVarTemplate();
-  if (VT) {
-    SmallVector<VarTemplatePartialSpecializationDecl *, 4> Partials;
-    VT->getPartialSpecializations(Partials);
-    for (VarTemplatePartialSpecializationDecl *P : Partials)
-      diagnosePartialSpecialization(P, VT, A);
-  }
 }
 
 //===----------------------------------------------------------------------===//
 // Specializations of decorated templates (T4-SPEC-EXPL)
 //===----------------------------------------------------------------------===//
 
-const TIDecoratorsAttr *
-SemaDecorator::templateDecoration(const RedeclarableTemplateDecl *T) {
-  for (const RedeclarableTemplateDecl *R : T->redecls()) {
-    if (const auto *A = R->getAttr<TIDecoratorsAttr>())
-      return A;
-    if (const auto *CT = dyn_cast<ClassTemplateDecl>(R)) {
-      for (const TagDecl *P : CT->getTemplatedDecl()->redecls())
-        if (const auto *A = P->getAttr<TIDecoratorsAttr>())
-          return A;
-    } else if (const auto *VT = dyn_cast<VarTemplateDecl>(R)) {
-      for (const VarDecl *P : VT->getTemplatedDecl()->redecls())
-        if (const auto *A = P->getAttr<TIDecoratorsAttr>())
-          return A;
+/// Spec 12 (review [3.11]): whether the specialization \p Spec is made from a
+/// partial specialization (the one chosen, or, before it is instantiated, one
+/// that matches its arguments now): the primary template's decorators and
+/// hooks for each specialization do not run for it.
+bool SemaDecorator::madeFromPartial(const Decl *Spec) {
+  if (const auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(Spec)) {
+    if (isa<ClassTemplatePartialSpecializationDecl *>(
+            CTS->getSpecializedTemplateOrPartial()))
+      return true;
+    if (CTS->getSpecializationKind() == TSK_ExplicitSpecialization ||
+        CTS->hasDefinition())
+      return false;
+    SmallVector<ClassTemplatePartialSpecializationDecl *, 4> Partials;
+    CTS->getSpecializedTemplate()->getPartialSpecializations(Partials);
+    for (ClassTemplatePartialSpecializationDecl *P : Partials) {
+      Sema::SFINAETrap Trap(S);
+      sema::TemplateDeductionInfo Info(CTS->getLocation());
+      if (S.DeduceTemplateArguments(P, CTS->getTemplateArgs().asArray(),
+                                    Info) == TemplateDeductionResult::Success)
+        return true;
     }
+    return false;
   }
-  return nullptr;
-}
-
-void SemaDecorator::diagnosePartialSpecialization(
-    NamedDecl *P, NamedDecl *T, const TIDecoratorsAttr *A) {
-  if (!DiagnosedPartials.insert(P->getCanonicalDecl()).second)
-    return;
-  S.Diag(P->getLocation(), diag::err_ti_partial_specialization_of_decorated);
-  S.Diag(A->getLocation(), diag::note_ti_template_decorated) << T;
-}
-
-void SemaDecorator::checkPartialSpecialization(
-    ClassTemplatePartialSpecializationDecl *P) {
-  if (const TIDecoratorsAttr *A =
-          templateDecoration(P->getSpecializedTemplate()))
-    diagnosePartialSpecialization(P, P->getSpecializedTemplate(), A);
-}
-
-void SemaDecorator::checkPartialSpecialization(
-    VarTemplatePartialSpecializationDecl *P) {
-  if (const TIDecoratorsAttr *A =
-          templateDecoration(P->getSpecializedTemplate()))
-    diagnosePartialSpecialization(P, P->getSpecializedTemplate(), A);
+  if (const auto *VTS = dyn_cast<VarTemplateSpecializationDecl>(Spec))
+    return isa<VarTemplatePartialSpecializationDecl *>(
+        VTS->getSpecializedTemplateOrPartial());
+  return false;
 }
 
 SemaDecorator::ExplicitSpecializationScope::ExplicitSpecializationScope(
@@ -1659,7 +1626,9 @@ void SemaDecorator::runAtClassInstantiation(
   // Then the on_instantiation metafunctions of its template: the same thing
   // as decorators written after the template-head (spec 12.2), run after
   // those.
-  if (CTS) {
+  // (Not for a specialization made from a partial specialization: review
+  // [3.11].)
+  if (CTS && !madeFromPartial(CTS)) {
     ClassTemplateDecl *CT = CTS->getSpecializedTemplate();
     while (ClassTemplateDecl *From = CT->getInstantiatedFromMemberTemplate())
       CT = From;
@@ -1906,7 +1875,7 @@ void SemaDecorator::specializationUsed(Decl *D) {
     Pattern = FD->getTemplateInstantiationPattern(/*ForDefinition=*/false);
   } else if (auto *VS = dyn_cast<VarTemplateSpecializationDecl>(D)) {
     if (VS->getSpecializationKind() == TSK_ExplicitSpecialization ||
-        isa<VarTemplatePartialSpecializationDecl>(VS) ||
+        isa<VarTemplatePartialSpecializationDecl>(VS) || madeFromPartial(VS) ||
         isExplicitMemberTemplate(VS->getSpecializedTemplate()))
       return;
     Pattern = VS->getTemplateInstantiationPattern();
@@ -2133,8 +2102,17 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
     EnterExpressionEvaluationContext Eval(
         S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
     Sema::NonSFINAEContext Reported(S);
+    // A partial specialization: std::meta::info{} for now (review [3.11]).
+    bool Partial = !EntityType &&
+                   isa<ClassTemplatePartialSpecializationDecl,
+                       VarTemplatePartialSpecializationDecl>(Entity);
     ExprResult Refl =
-        EntityType
+        Partial
+            ? ExprResult(new (S.Context) CXXScalarValueInitExpr(
+                  S.Context.MetaInfoTy,
+                  S.Context.getTrivialTypeSourceInfo(S.Context.MetaInfoTy, Loc),
+                  Loc))
+        : EntityType
             ? S.BuildCXXReflectExpr(
                   Loc, S.Context.getTrivialTypeSourceInfo(*EntityType, Loc))
             : S.Reflection().BuildCXXReflectExpr(
@@ -3204,6 +3182,10 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
                                          SourceLocation Loc) {
   auto It = SubstitutionHooks.find(TD->getCanonicalDecl());
   if (It == SubstitutionHooks.end())
+    return;
+  // Only for specializations made from the primary template (review
+  // [3.11]).
+  if (Spec && madeFromPartial(Spec))
     return;
   // While the arguments contain a template parameter nothing runs.
   if ((!T.isNull() && T->isInstantiationDependentType()) ||

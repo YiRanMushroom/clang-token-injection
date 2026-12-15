@@ -351,8 +351,6 @@ public:
   };
   /// The partial specialization \p P was declared: an error if its template
   /// is decorated.
-  void checkPartialSpecialization(ClassTemplatePartialSpecializationDecl *P);
-  void checkPartialSpecialization(VarTemplatePartialSpecializationDecl *P);
   ///@}
 
   /// \name The work queue of a class
@@ -555,20 +553,9 @@ public:
   ///@}
 
 private:
-  /// The decoration of the class or variable template \p T (decorators
-  /// before or after its template-head): the TIDecorators attribute of a
-  /// declaration of it or of its pattern, or null.
-  static const TIDecoratorsAttr *
-  templateDecoration(const RedeclarableTemplateDecl *T);
-  /// The error at the partial specialization \p P of the template \p T
-  /// decorated by \p A, once for each partial specialization.
-  void diagnosePartialSpecialization(NamedDecl *P, NamedDecl *T,
-                                     const TIDecoratorsAttr *A);
-  /// The error at the partial specializations of the class or variable
-  /// template that \p D declares, now decorated by \p A.
-  void diagnosePartialSpecializationsOf(Decl *D, const TIDecoratorsAttr *A);
-  /// The partial specializations diagnosed.
-  llvm::SmallPtrSet<const Decl *, 4> DiagnosedPartials;
+  /// Whether the specialization \p Spec is made from a partial
+  /// specialization (review [3.11]).
+  bool madeFromPartial(const Decl *Spec);
   /// The member decorators of a class instantiated in the declaration of an
   /// explicit specialization (ExplicitSpecializationScope).
   struct DeferredMembers {
