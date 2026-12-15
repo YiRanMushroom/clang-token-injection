@@ -6,42 +6,39 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// import gtl.macros; gives what #include <gtl/macros> gives: the declarations
-// of the header and the gtl headers it includes, macros included, exported,
-// and std::meta::macro_definitions_of and current_preprocessor_context. Its
-// standard headers are included first, in the global module fragment, so that
-// the include in the purview adds only the gtl declarations; extern "C++" keeps
-// them in the global module, so that other gtl modules exporting the same
-// declarations agree (recon/spec/behavior.md 17).
+// import gtl.macros; gives what #include <gtl/macros> gives
+// (recon/spec/behavior.md 17): its declarations, exported, and the modules
+// of the gtl headers it includes. The global module fragment includes what
+// the header includes, in its order (test/Headers/gtl-module-includes.cpp
+// checks that the lists match); the header itself, included with quotes, is
+// the purview's one include, so -Winclude-angled-in-module-purview stays
+// on. extern "C++" keeps the declarations in the global module, so that gtl
+// modules that export the same ones agree.
 //
 //===----------------------------------------------------------------------===//
 
 module;
+#include <gtl/hash_map>
+#include <gtl/preprocessor>
+#include <gtl/text>
+#include <gtl/tokens>
 #include <meta>
-#include <bit>
-#include <concepts>
-#include <cstddef>
-#include <cstdint>
 #include <initializer_list>
-#include <limits>
-#include <stdexcept>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
-#include <utility>
 #include <vector>
 
 export module gtl.macros;
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Winclude-angled-in-module-purview"
+export import gtl.hash_map;
+export import gtl.preprocessor;
+export import gtl.text;
+export import gtl.tokens;
+
 export extern "C++" {
-#include <gtl/tokens>
-#include <gtl/preprocessor>
-#include <gtl/macros>
+#include "gtl/macros"
 }
-#pragma clang diagnostic pop
 
 // The queries import_c_macros takes its definitions from (3.9), so that
 // import std; import gtl.macros; is enough (recon/spec/behavior.md 17.4).

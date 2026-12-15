@@ -6,32 +6,27 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// import gtl.native; gives what #include <gtl/native> gives: native_eval,
-// native_only and target_only (recon/spec/behavior.md 4.5), exported, and
-// gtl.tokens, which the header includes. The headers it includes come first,
-// in the global module fragment, so that the include in the purview adds only
-// its own declarations; extern "C++" keeps them in the global module, so that
-// other gtl modules exporting the same declarations agree
-// (recon/spec/behavior.md 17).
+// import gtl.native; gives what #include <gtl/native> gives
+// (recon/spec/behavior.md 17): its declarations, exported, and the modules
+// of the gtl headers it includes. The global module fragment includes what
+// the header includes, in its order (test/Headers/gtl-module-includes.cpp
+// checks that the lists match); the header itself, included with quotes, is
+// the purview's one include, so -Winclude-angled-in-module-purview stays
+// on. extern "C++" keeps the declarations in the global module, so that gtl
+// modules that export the same ones agree.
 //
 //===----------------------------------------------------------------------===//
 
 module;
 #include <meta>
-#include <limits>
+#include <gtl/tokens>
 #include <string>
 #include <string_view>
-#include <type_traits>
-#include <vector>
-#include <gtl/tokens>
 
 export module gtl.native;
 
 export import gtl.tokens;
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Winclude-angled-in-module-purview"
 export extern "C++" {
-#include <gtl/native>
+#include "gtl/native"
 }
-#pragma clang diagnostic pop
