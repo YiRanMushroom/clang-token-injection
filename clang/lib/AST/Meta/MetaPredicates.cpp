@@ -773,6 +773,33 @@ bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
   case Builtin::BI__builtin_meta_is_macro:
     Result = R.isMacro();
     return true;
+  // Spec 16e.
+  case Builtin::BI__builtin_meta_is_constexpr:
+    if (const FunctionDecl *FD = getFunction(R))
+      Result = FD->isConstexpr();
+    else if (const VarDecl *VD = getVariable(R))
+      Result = VD->isConstexpr();
+    else
+      Result = false;
+    return true;
+  case Builtin::BI__builtin_meta_is_immediate_function: {
+    const FunctionDecl *FD = getFunction(R);
+    if (!FD) {
+      Result = false;
+      return true;
+    }
+    // Whether a specialization escalated is known once its body is
+    // instantiated.
+    if (FD->isImmediateEscalating() && FD->isTemplateInstantiation() &&
+        !FD->isDefined())
+      if (const FunctionDecl *Pattern = FD->getTemplateInstantiationPattern();
+          Pattern && Pattern->isDefined())
+        if (MetaSema *S = Ctx.getMetaSema())
+          S->ensureInstantiated(const_cast<FunctionDecl *>(FD),
+                                Ctx.getCallRange());
+    Result = FD->isImmediateFunction();
+    return true;
+  }
   case Builtin::BI__builtin_meta_is_using_declaration:
     Result = R.isUsingDeclaration();
     return true;

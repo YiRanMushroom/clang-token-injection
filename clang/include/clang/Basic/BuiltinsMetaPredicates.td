@@ -173,6 +173,12 @@ def MetaIsInline : CXXMetaBuiltin<"is_inline",
 // 5.4a: members_of gives them).
 def MetaIsMacro : CXXMetaBuiltin<"is_macro",
     "bool(std::meta::info)", [NoThrow]>;
+// Spec 16e: a function or variable declared constexpr (or consteval), and a
+// function that is immediate (consteval, or escalated, 6a).
+def MetaIsConstexpr : CXXMetaBuiltin<"is_constexpr",
+    "bool(std::meta::info)", [NoThrow]>;
+def MetaIsImmediateFunction : CXXMetaBuiltin<"is_immediate_function",
+    "bool(std::meta::info)", [NoThrow]>;
 // Whether the reflection is of a using-declaration (recon/spec/behavior.md
 // 5.4a: members_of of a namespace gives them).
 def MetaIsUsingDeclaration : CXXMetaBuiltin<"is_using_declaration",

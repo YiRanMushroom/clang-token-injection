@@ -109,6 +109,13 @@ consteval string_view display_string_of(info __r) {
 consteval u8string_view u8display_string_of(info __r) {
   return u8string_view(__builtin_meta_u8display_string_of(__r));
 }
+
+/// The name of the entity \p __r for the linker, under the target's ABI (a
+/// class or enumeration: the name of its type_info); throws if it has none
+/// (has_linkage_name, recon/spec/behavior.md 16e).
+consteval string_view linkage_name_of(info __r) {
+  return string_view(__builtin_meta_linkage_name_of(__r));
+}
 #endif // __cpp_lib_string_view
 
 #if defined(__cpp_lib_source_location)
