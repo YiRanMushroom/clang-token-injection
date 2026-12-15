@@ -239,6 +239,21 @@ configure_file(AST/gen_ast_dump_json_test.py
 add_custom_target(clang-test-depends DEPENDS ${CLANG_TEST_DEPS})
 set_target_properties(clang-test-depends PROPERTIES FOLDER "Clang/Tests")
 
+# gcpp: the tools the fork's tag subset of tests runs (TokenInjection, Spec,
+# Headers, Reflection, ClangScanDeps, Index, Misc, clangd's), one target for
+# the cache fill, ti-verify and the workers' builds. clangd is defined later,
+# with clang-tools-extra.
+set(GCPP_TEST_DEPS clang clang-format clang-scan-deps clang-native-helper
+  diagtool c-index-test FileCheck not count split-file llvm-config)
+if(TARGET libclang)
+  list(APPEND GCPP_TEST_DEPS libclang)
+endif()
+if("clang-tools-extra" IN_LIST LLVM_ENABLE_PROJECTS)
+  list(APPEND GCPP_TEST_DEPS clangd)
+endif()
+add_custom_target(gcpp-test-depends DEPENDS ${GCPP_TEST_DEPS})
+set_target_properties(gcpp-test-depends PROPERTIES FOLDER "Clang/Tests")
+
 add_lit_testsuite(check-clang "Running the Clang regression and unit tests"
   ${CMAKE_CURRENT_BINARY_DIR}
   #LIT ${LLVM_LIT}
