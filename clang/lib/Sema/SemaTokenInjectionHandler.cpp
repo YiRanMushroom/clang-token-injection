@@ -482,6 +482,90 @@ struct ParamReads {
 };
 } // namespace
 
+void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
+                                                   SourceLocation Loc) {
+  Sema &SR = SemaRef;
+  const DeclContext *BoundDC = Bound->getDeclContext()->getRedeclContext();
+  if (!BoundDC->isRecord() && !BoundDC->isFileContext())
+    return;
+  if (!Bound->getDeclName().isIdentifier())
+    return;
+  // The class of the member function being instantiated.
+  const auto *FD = dyn_cast_or_null<FunctionDecl>(SR.getFunctionLevelDeclContext());
+  if (!FD)
+    return;
+  const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(FD->getParent());
+  if (!Spec || Spec == BoundDC)
+    return;
+  const CXXRecordDecl *Pattern = Spec->getTemplateInstantiationPattern();
+  if (!Pattern)
+    return;
+  // A member of the class itself: of its pattern, or of the copy of its
+  // member list read for this specialization (-fexperimental-macro-support,
+  // where what a block adds is a member before the bodies are read).
+  if (const auto *BR = dyn_cast<CXXRecordDecl>(BoundDC);
+      BR && BR->getDescribedClassTemplate() &&
+      BR->getDescribedClassTemplate()->getCanonicalDecl() ==
+          Spec->getSpecializedTemplate()->getCanonicalDecl())
+    return;
+  DeclarationName Name = Bound->getDeclName();
+  DeclContextLookupResult Own = Spec->lookup(Name);
+  if (Own.empty() || !Pattern->lookup(Name).empty())
+    return;
+  const NamedDecl *Added = Own.front();
+  // A virtual function the added member overrides: the call dispatches to it.
+  if (const auto *BoundMD = dyn_cast<CXXMethodDecl>(Bound);
+      BoundMD && BoundMD->isVirtual()) {
+    for (const NamedDecl *A : Own)
+      if (const auto *MD = dyn_cast<CXXMethodDecl>(A)) {
+        SmallVector<const CXXMethodDecl *, 4> Work{MD};
+        while (!Work.empty()) {
+          const CXXMethodDecl *M = Work.pop_back_val();
+          if (M->getCanonicalDecl() == BoundMD->getCanonicalDecl())
+            return;
+          Work.append(M->begin_overridden_methods(),
+                      M->end_overridden_methods());
+        }
+      }
+  }
+  // Who added it: the site of its tokens' injection (a decorator of the
+  // class, at its name; a consteval block, at 'consteval'; otherwise an
+  // on_derived hook of a base).
+  SourceManager &SM = SR.getSourceManager();
+  unsigned Who = 2;
+  std::string Decorator;
+  for (SourceLocation L = Added->getLocation(); L.isMacroID();
+       L = SM.getImmediateMacroCallerLoc(L)) {
+    if (SM.isMacroArgExpansion(L))
+      continue;
+    const SrcMgr::ExpansionInfo &E =
+        SM.getSLocEntry(SM.getFileID(L)).getExpansion();
+    if (E.getKind() != SrcMgr::ExpansionKind::Injection)
+      continue;
+    SourceLocation Site = E.getExpansionLocStart();
+    Token T;
+    if (Lexer::getRawToken(SM.getSpellingLoc(Site), T, SM, SR.getLangOpts(),
+                           /*IgnoreWhiteSpace=*/true))
+      break;
+    if (T.is(tok::raw_identifier) && T.getRawIdentifier() == "consteval") {
+      Who = 1;
+    } else if (T.is(tok::raw_identifier)) {
+      if (const auto *A = Pattern->getAttr<TIDecoratorsAttr>())
+        for (const Expr *Dec : A->decorators())
+          if (SM.getFileLoc(Dec->getBeginLoc()) == SM.getFileLoc(Site)) {
+            Who = 0;
+            Decorator = T.getRawIdentifier().str();
+          }
+    }
+    break;
+  }
+  SR.Diag(Loc, diag::warn_ti_hidden_by_added_member)
+      << Name.getAsString() << Bound->getQualifiedNameAsString() << Spec
+      << Who << Decorator
+      << FixItHint::CreateInsertion(Loc, "this->");
+  SR.Diag(Added->getLocation(), diag::note_ti_added_member) << Added;
+}
+
 void SemaTokenInjection::readInjectedBody(FunctionDecl *FD) {
   // Only an injected member of a specialization has a kept body without
   // being templated (TokenInjectionParser::keepInjectedBody).

@@ -1,14 +1,13 @@
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -Xclang -verify %s
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fexperimental-macro-support -fsyntax-only -Xclang -verify %s
-// expected-no-diagnostics
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 
 // Spec 3a.3 (P3294 2cfeb81): a class template whose own decorators or whose
 // bases' on_derived hooks may add members counts as having members that are
 // not known yet: this->m and S::m in its member bodies are looked up at the
 // instantiation and find the added member, also when a non-dependent base has
 // one of that name; an unqualified m follows the standard dependent-base
-// lookup.
+// lookup (and is warned about: hidden-by-added-member.cpp).
 #include <meta>
 using namespace std::meta;
 consteval decorator_result addq(info) { return add_members(^^{ static constexpr int q() { return 2; } }); }
@@ -19,13 +18,13 @@ struct Base { static constexpr int q() { return 1; } };
 template <class T> @addq struct T1 : Base {
   constexpr int viaThis() const { return this->q(); }
   constexpr int viaClass() const { return T1::q(); }
-  constexpr int unqualified() const { return q(); }
+  constexpr int unqualified() const { return q(); } // expected-warning {{'q' refers to 'Base::q', found at the definition; 'T1<int>' has its own 'q'}}
 };
 static_assert(T1<int>{}.viaThis() == 2 && T1<int>{}.viaClass() == 2 && T1<int>{}.unqualified() == 1);
 
 template <class T> struct T2 : R, Base {
   constexpr int viaThis() const { return this->q(); }
-  constexpr int unqualified() const { return q(); }
+  constexpr int unqualified() const { return q(); } // expected-warning {{'q' refers to 'Base::q', found at the definition; 'T2<int>' has its own 'q'}}
 };
 static_assert(T2<int>{}.viaThis() == 2 && T2<int>{}.unqualified() == 1);
 

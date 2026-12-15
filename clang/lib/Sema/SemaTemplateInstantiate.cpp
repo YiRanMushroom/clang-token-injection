@@ -1767,6 +1767,7 @@ namespace {
     TransformOpenACCRoutineDeclAttr(const OpenACCRoutineDeclAttr *A);
     ExprResult TransformPredefinedExpr(PredefinedExpr *E);
     ExprResult TransformDeclRefExpr(DeclRefExpr *E);
+    ExprResult TransformMemberExpr(MemberExpr *E);
     ExprResult TransformCXXDefaultArgExpr(CXXDefaultArgExpr *E);
 
     ExprResult TransformTemplateParmRefExpr(DeclRefExpr *E,
@@ -2916,7 +2917,22 @@ TemplateInstantiator::TransformDeclRefExpr(DeclRefExpr *E) {
       return TransformFunctionParmPackRefExpr(E, PD);
     }
 
+  // Token injection (spec 3a.3): a name bound at the definition that a member
+  // added to the specialization now hides.
+  if (SemaRef.getLangOpts().TokenInjection && !E->hasQualifier())
+    SemaRef.TokenInjection().warnIfHiddenByAddedMember(D, E->getLocation());
+
   return inherited::TransformDeclRefExpr(E);
+}
+
+ExprResult TemplateInstantiator::TransformMemberExpr(MemberExpr *E) {
+  // Token injection (spec 3a.3): as TransformDeclRefExpr, for a member of a
+  // base named unqualified (an implicit 'this->').
+  if (SemaRef.getLangOpts().TokenInjection && !E->hasQualifier() &&
+      E->isImplicitAccess())
+    SemaRef.TokenInjection().warnIfHiddenByAddedMember(E->getMemberDecl(),
+                                                       E->getMemberLoc());
+  return inherited::TransformMemberExpr(E);
 }
 
 ExprResult TemplateInstantiator::TransformCXXDefaultArgExpr(
