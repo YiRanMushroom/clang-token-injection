@@ -1200,6 +1200,7 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
   // As Sema::ActOnTag starts a definition.
   Copy->startDefinition();
   ClassMemberCopies[Instantiation] = Copy;
+  AllCopies.push_back({Copy, Pattern});
   ClassMemberRead &Read = ClassMemberReads.emplace_back();
   Read.Copy = Copy;
   Read.Pattern = Pattern;
@@ -1222,6 +1223,13 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
   Sema::ArgPackSubstIndexRAII NoElement(SR, std::nullopt);
   H->ReadClassMembersAtInstantiation(Copy, Bases, Kept->getTokens()->tokens(),
                                      Site, Pattern->getBraceRange());
+  // The out-of-class definitions of its members seen so far: each is a
+  // template definition of its own (not template code with the arguments),
+  // read where it stands, with the copy as its class.
+  InnermostTemplateCode = nullptr;
+  for (const auto *OC : Pattern->specific_attrs<TIKeptOutOfClassAttr>())
+    readOutOfClassInto(Copy, Pattern, OC->getKept());
+  InnermostTemplateCode = &State;
   // Each constructor that gave a guide is read as it was found: it is a
   // constructor of the copy, its name where it was.
   auto Constructors = [](const CXXRecordDecl *RD) {
@@ -1245,6 +1253,59 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
       Diag(CD->getLocation(), diag::note_ti_guide_constructor);
     }
   return Copy;
+}
+
+void SemaTokenInjection::readOutOfClassInto(CXXRecordDecl *Copy,
+                                            CXXRecordDecl *Pattern,
+                                            Expr *Kept) {
+  InjectedTokensStmt *P = cast<InjectedTokensExpr>(Kept)->getPlaceholder();
+  // The site is a namespace, outside any template: nothing to map.
+  InjectionSite Site;
+  Site.Context = P->getContext();
+  Site.Loc = P->getBeginLoc();
+  Site.LookupMark = P->getLookupMark();
+  ArrayRef<InjectedTokensBinding> Bindings = P->getBindings();
+  unsigned I = 0;
+  for (const InjectedTokensFrame &F : P->getFrames()) {
+    InjectionSite::Frame NF;
+    for (unsigned E = I + F.NumBindings; I != E; ++I)
+      NF.Decls.push_back(Bindings[I].Decl);
+    Site.Frames.push_back(std::move(NF));
+  }
+  sema::TokenInjectionHandler *H = requireTokenInjectionHandler(Site.Loc);
+  if (!H)
+    return;
+  bool Pushed = ClassMemberReads.empty() ||
+                ClassMemberReads.back().Copy != Copy;
+  if (Pushed) {
+    ClassMemberRead &Read = ClassMemberReads.emplace_back();
+    Read.Copy = Copy;
+    Read.Pattern = Pattern;
+  }
+  // Names at namespace scope as of the definition itself.
+  LookupMarkScope Mark(*this, Site.LookupMark);
+  H->ReadOutOfClassDefinition(P->getTokens()->tokens(), Site);
+  if (Pushed)
+    ClassMemberReads.pop_back();
+}
+
+void SemaTokenInjection::readOutOfClassDefinitionForExisting(
+    CXXRecordDecl *Pattern, Expr *Kept) {
+  SmallVector<CXXRecordDecl *, 4> Copies;
+  for (const auto &[Copy, P] : AllCopies)
+    if (P == Pattern)
+      Copies.push_back(Copy);
+  for (CXXRecordDecl *Copy : Copies)
+    readOutOfClassInto(Copy, Pattern, Kept);
+}
+
+CXXRecordDecl *SemaTokenInjection::readCopyOf(CXXRecordDecl *RD) const {
+  if (!RD)
+    return RD;
+  for (const ClassMemberRead &R : llvm::reverse(ClassMemberReads))
+    if (R.Pattern->getCanonicalDecl() == RD->getCanonicalDecl())
+      return const_cast<CXXRecordDecl *>(R.Copy);
+  return RD;
 }
 
 CXXRecordDecl *

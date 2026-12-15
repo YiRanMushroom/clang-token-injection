@@ -802,6 +802,15 @@ public:
   }
   Expr *BuildOnceExpansion(const InjectionSite &Site,
                            const OnceExpansion &Once);
+  /// While a member list of \p RD is read (or what goes with it), the copy
+  /// it is read into: a qualifier that names the class (the current
+  /// instantiation, C<T>::) names the copy. Otherwise \p RD.
+  CXXRecordDecl *readCopyOf(CXXRecordDecl *RD) const;
+  /// Spec 3a.2: an out-of-class definition of a member of \p Pattern was
+  /// kept as \p Kept after specializations of it were read: it is read
+  /// into their copies now.
+  void readOutOfClassDefinitionForExisting(CXXRecordDecl *Pattern,
+                                           Expr *Kept);
   /// The pattern whose kept member list is being read into \p Copy, or null.
   CXXRecordDecl *classMembersReadPattern(const CXXRecordDecl *Copy) const;
   /// The copy the members of the specialization \p Instantiation were
@@ -1224,6 +1233,12 @@ private:
   };
   SmallVector<ClassMemberRead, 2> ClassMemberReads;
   SmallVectorImpl<OnceExpansion> *CollectingOnce = nullptr;
+  /// Reads the kept out-of-class definition \p Kept of a member of \p Pattern
+  /// into \p Copy.
+  void readOutOfClassInto(CXXRecordDecl *Copy, CXXRecordDecl *Pattern,
+                          Expr *Kept);
+  /// Each copy and its pattern.
+  SmallVector<std::pair<CXXRecordDecl *, CXXRecordDecl *>, 4> AllCopies;
   /// Each specialization whose member list was read, and its copy.
   llvm::DenseMap<const CXXRecordDecl *, CXXRecordDecl *> ClassMemberCopies;
   /// Runs \p Subst with Sema's state at the instantiation (unevaluated
