@@ -1303,10 +1303,10 @@ private:
   SmallVector<InputSession, 2> InputSessions;
   unsigned NextInputSession = 1;
   SmallVector<std::pair<const void *, Token>, 1> LateInputEnds;
-  /// Spec 3a.2: the patterns of the pack expansions expandPackPatterns has
-  /// copied, and the tokens that end a copy (a comma or an operator between
-  /// copies, the token after the last).
-  SmallVector<SourceRange, 4> PackCopyPatterns;
+  /// Spec 3a.2: the tokens of the copies expandPackPatterns has made (each
+  /// has a location of its own), and the tokens that end a copy (a comma or
+  /// an operator between copies, the token after the last).
+  llvm::DenseSet<SourceLocation> PackCopyTokens;
   llvm::DenseSet<SourceLocation> PackCopyEnds;
   /// The function body read at an instantiation whose packs are expanded a
   /// statement at a time: the locations of its tokens, and of those already

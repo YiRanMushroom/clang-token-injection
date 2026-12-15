@@ -194,6 +194,24 @@ template <class... Ts> struct Written {
 };
 static_assert(Written<int, double>::typed(1, 2.5) == 2 * 10 + 3);
 static_assert(Written<int, double>::own() == 2 * 10 + 3);
+// And of a nested class's member functions.
+template <class... Ts> struct Outer {
+  static constexpr int k = show!(1);
+  struct Inner {
+    static constexpr int own() {
+      F x;
+      return sum(0, x.f < show!(Ts{})...) * 10 + sum(x.g<show!(Ts{})>()...);
+    }
+    struct Deeper {
+      constexpr int own() const {
+        HB<int> y;
+        return sum(0, y.m < show!(Ts{})...);
+      }
+    };
+  };
+};
+static_assert(Outer<int, double>::Inner::own() == 2 * 10 + 3);
+static_assert(Outer<int, double>::Inner::Deeper{}.own() == 2);
 
 // The input of a macro call in a copy ends where the copy ends.
 consteval int rest_count() {
