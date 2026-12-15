@@ -6,9 +6,13 @@
 // holds a macro call is expanded first, and each element's copy of the
 // pattern is read on its own, with that element's type known; in a function
 // body and in the parts read late outside one (a variable template's
-// initializer, a default argument, a noexcept specifier). A part whose
-// tokens are all in brackets pairs them as written.
+// initializer, a default argument, a noexcept specifier). A macro call in a
+// type position of the pattern (a template argument) is the type it expands
+// to for each element. A part whose tokens are all in brackets pairs them as
+// written.
 #include <meta>
+#include <tuple>
+#include <type_traits>
 using seq = std::meta::token_sequence;
 consteval seq si(seq, seq) { return ^^{ 1 }; }
 consteval seq sd(seq, seq) { return ^^{ 2 }; }
@@ -55,3 +59,24 @@ template <class T> constexpr int paren = (show!(T{}));
 static_assert(paren<double> == 2);
 template <class T> constexpr int paren2 = (1 * show!(T{}));
 static_assert(paren2<double> == 2);
+
+// A macro call in a type position of the pattern.
+consteval seq ti(seq, seq) { return ^^{ int }; }
+consteval seq tl(seq, seq) { return ^^{ long long }; }
+consteval typ!(int) = ti;
+consteval typ!(long) = tl;
+template <class... Ts> constexpr bool body(Ts... ts) {
+  std::tuple<typ!(ts)...> t;
+  return std::is_same_v<decltype(t), std::tuple<int, long long>>;
+}
+static_assert(body(1, 1L));
+template <class... Ts> struct A { using type = std::tuple<typ!(Ts{})...>; };
+static_assert(std::is_same_v<A<int, long>::type, std::tuple<int, long long>>);
+template <class... Ts> struct M { std::tuple<typ!(Ts{})...> t; };
+static_assert(sizeof(M<long, long>) == 16);
+template <class T> struct B {};
+template <class... Ts> struct D : B<typ!(Ts{})>... {};
+static_assert(std::is_base_of_v<B<int>, D<int, long>> &&
+              std::is_base_of_v<B<long long>, D<int, long>>);
+// '^^' reflects the type a macro call expands to.
+static_assert(^^typ!(1L) == ^^long long);

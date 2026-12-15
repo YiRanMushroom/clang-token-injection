@@ -38,6 +38,12 @@ ExprResult Parser::ParseCXXReflectExpression() {
       Actions, Sema::ExpressionEvaluationContext::Unevaluated);
   assert(Tok.is(tok::caretcaret));
   SourceLocation CaretCaretLoc = ConsumeToken();
+  // Token injection: a macro call where the operand starts is expanded
+  // first, as where a type starts ('^^typ!(x)' reflects the type it expands
+  // to; spec 3a.2 reads a waiting call in a type position so).
+  while (TokenInjection->trySpliceMacroCall(
+      TokenInjectionParser::MacroCallSite::DeclSpecifier))
+    ;
   SourceLocation OperandLoc = Tok.getLocation();
 
   // '^^::' reflects the global namespace.

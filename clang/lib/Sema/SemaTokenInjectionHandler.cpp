@@ -35,6 +35,7 @@
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "TypeLocBuilder.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseSet.h"
@@ -1329,6 +1330,50 @@ void SemaTokenInjection::readOutOfClassDefinitionForExisting(
       Copies.push_back(Copy);
   for (CXXRecordDecl *Copy : Copies)
     readOutOfClassInto(Copy, Pattern, Kept);
+}
+
+TypeSourceInfo *
+SemaTokenInjection::waitingCallAsType(InjectedTokensExpr *E,
+                                      SourceLocation EllipsisLoc) {
+  ASTContext &C = getASTContext();
+  InjectedTokensStmt *Old = E->getPlaceholder();
+  if (Old->getForm() != InjectedTokensForm::Expression ||
+      Old->getTokens()->empty())
+    return nullptr;
+  // The same call, with the same names, read as '^^' and the call: the
+  // reflection of the type it expands to.
+  ArrayRef<Token> Toks = Old->getTokens()->tokens();
+  SmallVector<Token, 16> Reflected;
+  Token Reflect;
+  Reflect.startToken();
+  Reflect.setKind(tok::caretcaret);
+  Reflect.setLocation(Toks.front().getLocation());
+  Reflect.setLength(2);
+  Reflected.push_back(Reflect);
+  Reflected.append(Toks.begin(), Toks.end());
+  InjectedTokensStmt *P = InjectedTokensStmt::Create(
+      C, InjectedTokensForm::Expression, Old->getSourceRange(),
+      Old->getContext(), /*Generator=*/nullptr,
+      TokenSequence::create(C, Reflected), Old->getBindings(),
+      Old->getFrames(), Old->getLookupMark());
+  P->setRelaxedNames(Old->hasRelaxedNames());
+  Expr *Operand =
+      InjectedTokensExpr::Create(C, P, E->getOperands(), E->getCall());
+  SourceLocation Begin = E->getBeginLoc();
+  SpliceSpecifier *Splice =
+      SemaRef.Reflection().ActOnSpliceSpecifier(Begin, Operand, E->getEndLoc());
+  if (!Splice)
+    return nullptr;
+  TypeLocBuilder TLB;
+  QualType T = SemaRef.Reflection().BuildReflectionSpliceType(TLB, Begin,
+                                                              Splice);
+  if (T.isNull())
+    return nullptr;
+  if (EllipsisLoc.isValid()) {
+    T = C.getPackExpansionType(T, std::nullopt);
+    TLB.push<PackExpansionTypeLoc>(T).setEllipsisLoc(EllipsisLoc);
+  }
+  return TLB.getTypeSourceInfo(C, T);
 }
 
 CXXRecordDecl *SemaTokenInjection::readCopyOf(CXXRecordDecl *RD) const {
