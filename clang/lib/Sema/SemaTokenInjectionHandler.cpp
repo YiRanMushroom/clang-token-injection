@@ -1633,13 +1633,32 @@ bool SemaTokenInjection::isParsingTemplateCode() const {
 
 namespace {
 /// Whether template code can be substituted now: the locals of the pattern
-/// it names (variables, local classes and type aliases) are instantiated.
-/// (A local class instantiated on demand before its declaration statement
-/// would be instantiated twice.)
+/// it names (variables, local classes and type aliases) are instantiated, or
+/// declared in the code itself (the variables of a consteval block's body,
+/// a loop's variable), which its substitution instantiates. (A local class
+/// instantiated on demand before its declaration statement would be
+/// instantiated twice.)
 class KnownChecker : public RecursiveASTVisitor<KnownChecker> {
 public:
   explicit KnownChecker(LocalInstantiationScope *Locals) : Locals(Locals) {}
   bool Known = true;
+
+  bool VisitVarDecl(VarDecl *D) {
+    Inner.insert(D);
+    return true;
+  }
+  bool VisitBindingDecl(BindingDecl *D) {
+    Inner.insert(D);
+    return true;
+  }
+  bool VisitTagDecl(TagDecl *D) {
+    Inner.insert(D);
+    return true;
+  }
+  bool VisitTypedefNameDecl(TypedefNameDecl *D) {
+    Inner.insert(D);
+    return true;
+  }
 
   bool VisitDeclRefExpr(DeclRefExpr *E) {
     if (isa<VarDecl, BindingDecl>(E->getDecl()))
@@ -1657,12 +1676,15 @@ public:
 
 private:
   void check(const Decl *D) {
+    if (Inner.contains(D))
+      return;
     const DeclContext *DC = D->getDeclContext();
     if (DC->isFunctionOrMethod() && DC->isDependentContext() &&
         !(Locals && Locals->getInstantiationOfIfExists(D)))
       Known = false;
   }
   LocalInstantiationScope *Locals;
+  llvm::SmallPtrSet<const Decl *, 8> Inner;
 };
 } // namespace
 
