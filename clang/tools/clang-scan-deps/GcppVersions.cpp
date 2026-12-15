@@ -420,24 +420,24 @@ private:
   std::set<std::string> Deps;
 };
 
-std::optional<StringRef> optionValue(const std::vector<std::string> &Args,
-                                     StringRef Opt) {
-  std::optional<StringRef> V;
-  for (const std::string &A : Args)
-    if (StringRef(A).starts_with(Opt))
-      V = StringRef(A).substr(Opt.size());
+/// The value of the last option \p ID of the command line \p CommandLine
+/// (the compiler first).
+std::optional<std::string>
+lastValue(const std::vector<std::string> &CommandLine, options::ID ID) {
+  std::optional<std::string> V;
+  llvm::opt::InputArgList Args;
+  for (const DriverArg &D : driverArgs(CommandLine, Args))
+    if (D.is(ID))
+      V = D.value().str();
   return V;
 }
 
-bool hasOption(const std::vector<std::string> &Args, StringRef Opt) {
-  return llvm::any_of(Args, [&](const std::string &A) { return A == Opt; });
-}
-
 /// The version and machine of a compile command (spec 4.6).
-void versionOf(const std::vector<std::string> &Args, bool &NativeVersion,
+void versionOf(const std::vector<std::string> &CommandLine, bool &NativeVersion,
                bool &NativeMachine) {
-  NativeVersion = optionValue(Args, "-fmodule-version=") == StringRef("native");
-  NativeMachine = hasOption(Args, "-fnative-machine");
+  NativeVersion =
+      lastValue(CommandLine, options::OPT_fmodule_version_EQ) == "native";
+  NativeMachine = hasOption(CommandLine, options::OPT_fnative_machine);
 }
 
 /// The logical name an import of \p Name requires in a compile of version
@@ -640,7 +640,8 @@ struct TargetDesc {
     std::string Target; // or a project target
   };
   std::string Name, Kind;
-  std::vector<std::pair<std::string, std::string>> Sources; // file, object
+  std::vector<std::pair<std::string, std::string>>
+      Sources; // file or "", object
   std::vector<std::string> Links, Link;
   std::optional<std::string> File;
   std::vector<std::string> NativeCompileOptions;
@@ -705,11 +706,12 @@ bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
       return Bad("target '" + D.Name + "': no \"sources\"");
     for (const llvm::json::Value &SV : *Ss) {
       const llvm::json::Object *S = SV.getAsObject();
-      auto F = S ? S->getString("file") : std::nullopt;
       auto Ob = S ? S->getString("object") : std::nullopt;
-      if (!F || !Ob)
-        return Bad("target '" + D.Name + "': a source without file and object");
-      D.Sources.push_back({gcpp::planFile(*F, "/"), gcpp::planFile(*Ob, "/")});
+      if (!Ob)
+        return Bad("target '" + D.Name + "': a source without \"object\"");
+      auto F = S->getString("file");
+      D.Sources.push_back(
+          {F ? gcpp::planFile(*F, "/") : "", gcpp::planFile(*Ob, "/")});
     }
     if (!stringList(*T, "links", D.Links) || !stringList(*T, "link", D.Link) ||
         !stringList(*T, "native-compile-options", D.NativeCompileOptions) ||
@@ -914,11 +916,12 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     Errs << Err << "\n";
     return false;
   }
-  // The database entry of each unit: the one with its file and object.
+  // The database entry of each unit: the one with its object, and its file
+  // when targets.json gives one (4.6).
   std::vector<CompileCommand> All;
   for (const CompileCommand &C : DB->getAllCompileCommands())
-    if (!optionValue(C.CommandLine, "-fmodule-version=") &&
-        !hasOption(C.CommandLine, "-fnative-machine"))
+    if (!hasOption(C.CommandLine, options::OPT_fmodule_version_EQ) &&
+        !hasOption(C.CommandLine, options::OPT_fnative_machine))
       All.push_back(C);
   auto EntryObject = [](const CompileCommand &C) {
     if (!C.Output.empty())
@@ -927,20 +930,28 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     keptArgs(C, "", false, Object);
     return Object;
   };
+  llvm::StringMap<std::vector<const CompileCommand *>> ByObject;
+  for (const CompileCommand &C : All)
+    ByObject[EntryObject(C)].push_back(&C);
   std::vector<CompileCommand> Cmds;
   std::vector<size_t> TargetOf;
   for (size_t T = 0; T != Targets.size(); ++T)
     for (const auto &[File, Object] : Targets[T].Sources) {
       const CompileCommand *Found = nullptr;
-      for (const CompileCommand &C : All)
-        if (gcpp::planFile(C.Filename, C.Directory) == File &&
-            EntryObject(C) == Object) {
-          Found = &C;
-          break;
-        }
+      auto It = ByObject.find(Object);
+      if (It != ByObject.end())
+        for (const CompileCommand *C : It->second)
+          if (File.empty() ||
+              gcpp::planFile(C->Filename, C->Directory) == File) {
+            Found = C;
+            break;
+          }
       if (!Found) {
-        Errs << "target '" << Targets[T].Name << "': no entry for " << File
-             << " with object " << Object << " in '" << DatabasePath << "'\n";
+        Errs << "target '" << Targets[T].Name << "': no entry with object "
+             << Object;
+        if (!File.empty())
+          Errs << " for " << File;
+        Errs << " in '" << DatabasePath << "'\n";
         return false;
       }
       Cmds.push_back(*Found);
