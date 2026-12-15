@@ -58,6 +58,7 @@
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/SemaReflection.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
@@ -3224,7 +3225,14 @@ void Sema::ActOnBaseSpecifiers(Decl *ClassDecl,
     return;
 
   AdjustDeclIfTemplate(ClassDecl);
-  AttachBaseSpecifiers(cast<CXXRecordDecl>(ClassDecl), Bases);
+  auto *Class = cast<CXXRecordDecl>(ClassDecl);
+  AttachBaseSpecifiers(Class, Bases);
+  // Token injection (spec 3a.3, 12.2): a template whose base has on_derived
+  // hooks may gain members in each specialization: it names its members as
+  // members of a dependent base (CXXRecordDecl::hasAnyDependentBases).
+  if (getLangOpts().Decorators && Class->isDependentContext() &&
+      TokenInjection().decorators().hasDerivedHooksFrom(Class))
+    Class->addAttr(TIDependentBaseAttr::CreateImplicit(Context));
 }
 
 bool Sema::IsDerivedFrom(SourceLocation Loc, CXXRecordDecl *Derived,
