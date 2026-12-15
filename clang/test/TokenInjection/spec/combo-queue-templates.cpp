@@ -90,10 +90,10 @@ consteval decorator_result inst2(info) { return on_instantiation(^^inst_then); }
 static_assert(count(^^X5<int>) == 1 && at(^^X5<int>, 0) == 5);
 
 // (6) A decorator after the head returns then() of a token decorator: it runs
-// for the specialization, on the tokens of the declaration, and may replace
-// the specialization (12.2).
+// for the specialization, on the tokens of the declaration, which begin as
+// decl_of writes it (12.2), and may replace the specialization.
 consteval decorator_result tsp(seq decl) {
-  return replace(^^{ struct X6 { static constexpr int k = 6; }; });
+  return replace(^^{ \(decl.subseq(0, 2)) { static constexpr int k = 6; }; });
 }
 consteval decorator_result after_then(info) { return then(^^tsp); }
 template <class T> @after_then struct X6 { T v; };
@@ -130,7 +130,8 @@ static_assert(count(^^f10<int>) == 2 && at(^^f10<int>, 0) == 1);
 // (10) A variable template after the head: info decorator per
 // specialization, then() of a token decorator that replaces it.
 consteval decorator_result tv(seq decl) {
-  return replace(^^{ long v11 = 11; });
+  // decl_of's tokens of v11<int>: its type and name; the type is replaced.
+  return replace(^^{ long \(decl.subseq(1, 1)) = 11; });
 }
 consteval decorator_result after_v(info) { return then(^^tv); }
 template <class T> @after_v T v11 = T();

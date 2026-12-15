@@ -522,6 +522,30 @@ static QualType integerLiteralType(const ASTContext &C, const llvm::APInt &V,
   return QualType();
 }
 
+/// Whether \p S is a bit-precise suffix of C++ (__wb, __WB, with u or U
+/// before, after the underscores or at the end, as the lexer reads it), and
+/// then whether it is unsigned.
+static std::optional<bool> bitIntSuffix(StringRef S) {
+  auto IsU = [](char Ch) { return Ch == 'u' || Ch == 'U'; };
+  bool U = false;
+  if (!S.empty() && IsU(S[0]) && S.substr(1).starts_with("__")) {
+    U = true;
+    S = S.drop_front();
+  }
+  if (!S.consume_front("__"))
+    return std::nullopt;
+  if (!U && !S.empty() && IsU(S[0])) {
+    U = true;
+    S = S.drop_front();
+  } else if (!U && S.size() == 3 && IsU(S[2])) {
+    U = true;
+    S = S.drop_back();
+  }
+  if (S != "wb" && S != "WB")
+    return std::nullopt;
+  return U;
+}
+
 /// Analyzes the spelling of a numeric literal token.
 static NumericLiteral analyzeNumericLiteral(const ASTContext &C,
                                             StringRef Spelling) {
@@ -564,7 +588,9 @@ static NumericLiteral analyzeNumericLiteral(const ASTContext &C,
                  : S == "l"    ? C.LongDoubleTy
                  : S == "f16"  ? C.Float16Ty
                  : S == "bf16" ? C.BFloat16Ty
-                               : QualType();
+                 : S == "q" && C.getTargetInfo().hasFloat128Type()
+                     ? C.Float128Ty
+                     : QualType();
     if (T.isNull())
       return L;
     llvm::APFloat F(C.getFloatTypeSemantics(T));
@@ -584,6 +610,19 @@ static NumericLiteral analyzeNumericLiteral(const ASTContext &C,
                                                      : 10;
   if (Num.substr(DigitsBegin).getAsInteger(Radix, L.Int))
     return L;
+  // A bit-precise literal (__wb, __uwb): the least width that holds the
+  // value, one more bit when it is signed (as Sema gives it).
+  if (std::optional<bool> Unsigned =
+          C.getLangOpts().CPlusPlus ? bitIntSuffix(Suffix) : std::nullopt) {
+    unsigned Width =
+        std::max(L.Int.getActiveBits(), 1u) + (*Unsigned ? 0u : 1u);
+    if (Width > C.getTargetInfo().getMaxBitIntWidth())
+      return L;
+    L.Int = L.Int.zextOrTrunc(Width);
+    L.Type = C.getBitIntType(*Unsigned, Width);
+    L.Valid = true;
+    return L;
+  }
   // u, l, ll, z and their combinations, in either order ([lex.icon]).
   static constexpr StringRef Standard[] = {"",    "u",   "l", "ul", "lu", "ll",
                                            "ull", "llu", "z", "uz", "zu"};
@@ -633,6 +672,8 @@ static StringRef literalSuffix(const ASTContext &C, QualType T) {
       return "f16";
     case BuiltinType::BFloat16:
       return "bf16";
+    case BuiltinType::Float128:
+      return "q";
     default:
       break;
     }

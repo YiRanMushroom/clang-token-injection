@@ -63,18 +63,21 @@ void blk_union() {
   ba = 1;
 }
 
-// 12.5: partial specializations of variable templates.
+// 12.5: partial specializations of variable templates (allowed, review
+// [3.11]).
 consteval decorator_result d(info) { return keep(); }
-template <class T> @d constexpr int var = 0;    // expected-note {{is decorated}}
-template <class T> constexpr int var<T*> = 1;   // expected-error {{a template that has decorators cannot be partially specialized}}
-@d template <class T> constexpr int var2 = 0;   // expected-note {{is decorated}}
-template <class T> constexpr int var2<T*> = 1;  // expected-error {{a template that has decorators cannot be partially specialized}}
+template <class T> @d constexpr int var = 0;
+template <class T> constexpr int var<T*> = 1;
+static_assert(var<int> == 0 && var<int*> == 1);
+@d template <class T> constexpr int var2 = 0;
+template <class T> constexpr int var2<T*> = 1;
 template <class T> constexpr int w = 0;
-template <class T> @d constexpr int w<T*> = 1;  // expected-error {{a partial specialization cannot be decorated}}
-@d template <class T> constexpr int w<T**> = 2; // expected-error {{a partial specialization cannot be decorated}}
+template <class T> @d constexpr int w<T*> = 1;
+@d template <class T> constexpr int w<T**> = 2;
+static_assert(w<int**> == 2);
 struct Out {
-  template <class T> @d static constexpr int mv = 0;    // expected-note {{is decorated}}
-  template <class T> static constexpr int mv<T*> = 1;   // expected-error {{a template that has decorators cannot be partially specialized}}
+  template <class T> @d static constexpr int mv = 0;
+  template <class T> static constexpr int mv<T*> = 1;
 };
 
 // 15.1: no assignment operator after completion, not only copy and move.

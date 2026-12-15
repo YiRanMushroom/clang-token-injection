@@ -144,10 +144,10 @@ template <class T> int tfn() {
 }
 int tfn_use = tfn<int>();
 
-// In a decorator of a local class: in its block (spec 9.2), with the locals.
+// In a decorator (also of a local class) it is an error (spec 2.7, review
+// [3.7]): the place its queue_injection would use does not exist yet.
 consteval std::meta::decorator_result in_block(std::meta::info) {
-  if (!is_well_formed(^^{ int copy = local; }) || is_well_formed(^^{ int copy = nolocal; }))
-    throw 1;
+  bool a = is_well_formed(^^{ int copy = local; }); // expected-error {{cannot be called in a decorator or a hook}}
   return std::meta::define_outside(^^{ });
 }
 void lfn() {
@@ -169,16 +169,7 @@ void fn() {
   (void)fresh;
 }
 
-// In a decorator: where define_outside (queue_injection(tokens)) puts them.
-consteval std::meta::decorator_result probe(std::meta::info c) {
-  bool make = is_well_formed(^^{ \(c) make_W(); });
-  bool again = is_well_formed(^^{ struct W { }; });
-  return std::meta::define_outside(
-      ^^{ constexpr bool probe_make = \(tf(make)), probe_again = \(tf(again)); });
-}
-@probe struct W { };
-static_assert(probe_make && !probe_again);
-W make_W();
+
 
 // An error inside a template instantiation is an error of the program.
 template <class T> constexpr int bad() { return T::nope; } // expected-error {{cannot be used prior to '::'}}

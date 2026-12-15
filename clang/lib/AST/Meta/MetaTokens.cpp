@@ -30,6 +30,7 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclOfTokens.h"
 #include "clang/AST/MetaSema.h"
 #include "clang/AST/SemaProxy.h"
 #include "clang/AST/StmtTokenInjection.h"
@@ -793,6 +794,208 @@ static bool evaluateQueueResumeAt(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
   return true;
 }
 
+DeclOfResult clang::declOfTokens(
+    ASTContext &C, const APValue &V, SmallVectorImpl<Token> &Toks,
+    llvm::function_ref<bool(StringRef, SmallVectorImpl<Token> &)> Lex) {
+  auto Bad = [] { return DeclOfResult::NotDeclaration; };
+  if (!V.isReflection())
+    return Bad();
+  ReflectionValue RV = V.getReflection();
+  auto Key = [&](tok::TokenKind K) { Toks.push_back(makeToken(C, K)); };
+  auto Entity = [&](const APValue &E) {
+    Toks.push_back(TokenSequence::makeBoundToken(C, C.MetaInfoTy, E,
+                                                 SourceLocation()));
+  };
+  auto TypeTok = [&](QualType T) {
+    Entity(APValue(ReflectionValue::makeType(T)));
+  };
+  auto Ident = [&](const IdentifierInfo *II) {
+    Toks.push_back(makeIdentifierToken(*const_cast<IdentifierInfo *>(II)));
+  };
+  // The name: a specialization's is an entity token for it.
+  auto Name = [&](const NamedDecl *ND, bool Specialization) {
+    if (Specialization) {
+      Entity(V);
+      return true;
+    }
+    DeclarationName DN = ND->getDeclName();
+    switch (DN.getNameKind()) {
+    case DeclarationName::Identifier:
+      Ident(DN.getAsIdentifierInfo());
+      return true;
+    case DeclarationName::CXXConstructorName:
+      Ident(cast<CXXRecordDecl>(ND->getDeclContext())->getIdentifier());
+      return true;
+    case DeclarationName::CXXDestructorName:
+      Key(tok::tilde);
+      Ident(cast<CXXRecordDecl>(ND->getDeclContext())->getIdentifier());
+      return true;
+    case DeclarationName::CXXConversionFunctionName:
+      Key(tok::kw_operator);
+      TypeTok(DN.getCXXNameType());
+      return true;
+    default: {
+      SmallVector<Token, 4> Spelled;
+      if (!Lex(DN.getAsString(), Spelled))
+        return false;
+      Toks.append(Spelled.begin(), Spelled.end());
+      return true;
+    }
+    }
+  };
+  if (RV.isType()) {
+    QualType T = RV.castAsType();
+    if (const auto *TST = T->getAs<TemplateSpecializationType>();
+        TST && TST->isTypeAlias()) {
+      Key(tok::kw_using);
+      Entity(V);
+    } else if (const auto *TT = T->getAs<TypedefType>()) {
+      Key(tok::kw_using);
+      Ident(TT->getDecl()->getIdentifier());
+    } else if (const CXXRecordDecl *RD = T->getAsCXXRecordDecl()) {
+      switch (RD->getTagKind()) {
+      case TagTypeKind::Class:
+        Key(tok::kw_class);
+        break;
+      case TagTypeKind::Union:
+        Key(tok::kw_union);
+        break;
+      default:
+        Key(tok::kw_struct);
+        break;
+      }
+      Name(RD, isa<ClassTemplateSpecializationDecl>(RD));
+    } else {
+      return Bad();
+    }
+    return DeclOfResult::Ok;
+  }
+  if (!RV.isDeclaration())
+    return Bad();
+  const ValueDecl *D = RV.castAsDeclaration();
+  if (const auto *VD = dyn_cast<VarDecl>(D); VD && !isa<ParmVarDecl>(VD)) {
+    if (VD->isConstexpr())
+      Key(tok::kw_constexpr);
+    if (VD->hasAttr<ConstInitAttr>())
+      Key(tok::kw_constinit);
+    if (VD->isInlineSpecified())
+      Key(tok::kw_inline);
+    if (VD->getStorageClass() == SC_Static)
+      Key(tok::kw_static);
+    else if (VD->getStorageClass() == SC_Extern)
+      Key(tok::kw_extern);
+    if (VD->getTSCSpec() == TSCS_thread_local)
+      Key(tok::kw_thread_local);
+    QualType T = VD->getType();
+    if (VD->isConstexpr() && T.isLocalConstQualified())
+      T.removeLocalConst();
+    TypeTok(T);
+    Name(VD, isa<VarTemplateSpecializationDecl>(VD));
+    return DeclOfResult::Ok;
+  }
+  const auto *FD = dyn_cast<FunctionDecl>(D);
+  if (!FD)
+    return Bad();
+  const auto *MD = dyn_cast<CXXMethodDecl>(FD);
+  if (MD && MD->isStatic())
+    Key(tok::kw_static);
+  if (MD && MD->isVirtualAsWritten())
+    Key(tok::kw_virtual);
+  if (FD->isConsteval())
+    Key(tok::kw_consteval);
+  else if (FD->isConstexprSpecified())
+    Key(tok::kw_constexpr);
+  if (FD->isInlineSpecified())
+    Key(tok::kw_inline);
+  if (ExplicitSpecifier::getFromDecl(const_cast<FunctionDecl *>(FD))
+          .isExplicit())
+    Key(tok::kw_explicit);
+  if (!isa<CXXConstructorDecl, CXXDestructorDecl, CXXConversionDecl>(FD)) {
+    QualType RT = FD->getDeclaredReturnType();
+    if (const auto *AT = dyn_cast<AutoType>(RT.getTypePtr());
+        AT && !RT.hasLocalQualifiers()) {
+      if (AT->isDecltypeAuto()) {
+        Key(tok::kw_decltype);
+        Key(tok::l_paren);
+        Key(tok::kw_auto);
+        Key(tok::r_paren);
+      } else {
+        Key(tok::kw_auto);
+      }
+    } else {
+      TypeTok(RT);
+    }
+  }
+  if (!Name(FD, false))
+    return DeclOfResult::NotLexed;
+  Key(tok::l_paren);
+  for (unsigned I = 0, N = FD->getNumParams(); I != N; ++I) {
+    const ParmVarDecl *PVD = FD->getParamDecl(I);
+    if (I)
+      Key(tok::comma);
+    if (PVD->isExplicitObjectParameter())
+      Key(tok::kw_this);
+    TypeTok(PVD->getType());
+    if (const IdentifierInfo *II = PVD->getIdentifier())
+      Ident(II);
+  }
+  if (FD->isVariadic()) {
+    if (FD->getNumParams())
+      Key(tok::comma);
+    Key(tok::ellipsis);
+  }
+  Key(tok::r_paren);
+  if (MD && MD->isImplicitObjectMemberFunction()) {
+    if (MD->isConst())
+      Key(tok::kw_const);
+    if (MD->isVolatile())
+      Key(tok::kw_volatile);
+    if (MD->getRefQualifier() == RQ_LValue)
+      Key(tok::amp);
+    else if (MD->getRefQualifier() == RQ_RValue)
+      Key(tok::ampamp);
+  }
+  if (const auto *FPT = FD->getType()->getAs<FunctionProtoType>()) {
+    switch (FPT->getExceptionSpecType()) {
+    case EST_BasicNoexcept:
+    case EST_NoexceptTrue:
+    case EST_DynamicNone:
+      Key(tok::kw_noexcept);
+      break;
+    case EST_NoexceptFalse:
+      Key(tok::kw_noexcept);
+      Key(tok::l_paren);
+      Key(tok::kw_false);
+      Key(tok::r_paren);
+      break;
+    default:
+      break;
+    }
+  }
+  return DeclOfResult::Ok;
+}
+
+/// std::meta::decl_of (spec 12.2).
+static bool evaluateDeclOf(MetaContext &Ctx, const MetaArg &Arg,
+                           APValue &Result) {
+  SmallVector<Token, 16> Toks;
+  switch (declOfTokens(Ctx.getASTContext(), Arg.getValue(), Toks,
+                       [&](StringRef Text, SmallVectorImpl<Token> &Out) {
+                         return meta::lexTextAtCall(Ctx, Text, "<decl_of>",
+                                                    Out);
+                       })) {
+  case DeclOfResult::NotDeclaration:
+    Ctx.failHard(diag::note_ti_decl_of_kind);
+    return false;
+  case DeclOfResult::NotLexed:
+    return false;
+  case DeclOfResult::Ok:
+    break;
+  }
+  Result = reflect(makeSequenceAtCall(Ctx, Toks));
+  return true;
+}
+
 static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                              APValue &Result) {
   ASTContext &C = Ctx.getASTContext();
@@ -910,6 +1113,8 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   case 18:
   case 19:
     return evaluateInput(Ctx, Op, Args, Result);
+  case 20:
+    return evaluateDeclOf(Ctx, Args[1], Result);
   default:
     return failBadOperation(Ctx, Op);
   }
@@ -1187,6 +1392,16 @@ static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       return false;
     }
     SourceRange Site = Ctx.getMetafunctionCallRange();
+    // Spec 2.7, 2.8: an error in a decorator or a hook (reported once, at
+    // the start; no item is queued).
+    if (!Source.Block) {
+      if (Op == 10)
+        Ctx.getASTContext().getDiagnostics().Report(
+            Site.getBegin(), diag::err_ti_wellformed_in_decorator)
+            << "try_queue_injection";
+      Result = Ctx.makeInt(llvm::APSInt::get(Op == 11 ? 0 : 1));
+      return true;
+    }
     if (Op == 10) {
       if (!TIS->beginTryQueue(Source, Site))
         return Ctx.failUnsupported();
@@ -1226,6 +1441,15 @@ static bool evaluateTokenQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     if (!Source) {
       Ctx.failHard(diag::note_ti_inject_outside_block) << "is_well_formed";
       return false;
+    }
+    // Spec 2.7: an error in a decorator or a hook.
+    if (!Source.Block) {
+      Ctx.getASTContext().getDiagnostics().Report(
+          Ctx.getMetafunctionCallRange().getBegin(),
+          diag::err_ti_wellformed_in_decorator)
+          << "is_well_formed";
+      Result = Ctx.makeInt(llvm::APSInt::get(0));
+      return true;
     }
     std::optional<bool> OK =
         TIS->isWellFormed(Source, Seq, Ctx.getMetafunctionCallRange());

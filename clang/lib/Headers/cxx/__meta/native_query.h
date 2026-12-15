@@ -10,9 +10,10 @@
  *
  * Native side: namespace std::meta::native. A query is a wire_data list
  *   { name, argument... }
- * sent to the compiler through the host table of the executable this code
- * runs in (__gcpp_native_host, which every clang executable exports and the
- * compiler and clang-native-helper fill in; clang/Sema/NativeHost.h).
+ * sent to the compiler through the host table of the process this code runs
+ * in (__gcpp_native_host, which every clang executable and the libraries that
+ * embed the compiler export, and the compiler and clang-native-helper fill
+ * in; clang/Sema/NativeHost.h, which gives the order it is looked for in).
  * An argument is a list
  * whose first element is its kind:
  *   { "h", handle }            a reflection (native::info)
@@ -48,10 +49,12 @@
 #include <type_traits>
 #include <cstdlib>
 
-// The lookup of a symbol of the executable, for __find_host: declared here
-// rather than by including <windows.h> / <dlfcn.h>, which would put their
-// names into every translation unit that includes <meta>. The declarations
-// match the system's own (HMODULE, FARPROC; dlsym).
+// The lookup of a symbol among the loaded modules, for __find_host:
+// declared here rather than by including <windows.h> / <psapi.h> /
+// <dlfcn.h> / <link.h> / <mach-o/dyld.h>, which would put their names into
+// every translation unit that includes <meta>. The declarations match the
+// system's own (HMODULE, FARPROC, HANDLE, DWORD; dlsym, dlopen, dlclose,
+// dl_iterate_phdr; the dyld image list).
 #if defined(_WIN32)
 struct HINSTANCE__;
 extern "C" __declspec(dllimport) HINSTANCE__ *__stdcall
@@ -59,10 +62,25 @@ GetModuleHandleW(const wchar_t *);
 using __gcpp_farproc = __INTPTR_TYPE__(__stdcall *)();
 extern "C" __declspec(dllimport) __gcpp_farproc __stdcall
 GetProcAddress(HINSTANCE__ *, const char *);
+extern "C" __declspec(dllimport) void *__stdcall GetCurrentProcess();
+extern "C" int __stdcall K32EnumProcessModules(void *, HINSTANCE__ **,
+                                               unsigned long, unsigned long *);
 #elif defined(__GLIBC__)
 extern "C" void *dlsym(void *__restrict, const char *__restrict) noexcept;
+extern "C" void *dlopen(const char *, int) noexcept;
+extern "C" int dlclose(void *) noexcept;
 #else
 extern "C" void *dlsym(void *__restrict, const char *__restrict);
+extern "C" void *dlopen(const char *, int);
+extern "C" int dlclose(void *);
+#endif
+#if defined(__linux__)
+struct dl_phdr_info;
+extern "C" int dl_iterate_phdr(int (*)(dl_phdr_info *, __SIZE_TYPE__, void *),
+                               void *);
+#elif defined(__APPLE__)
+extern "C" unsigned int _dyld_image_count();
+extern "C" const char *_dyld_get_image_name(unsigned int);
 #endif
 
 namespace std {
@@ -201,25 +219,80 @@ using __host_fn = int (*)(const char *, unsigned long long, char **,
                           unsigned long long *);
 using __host_free_fn = void (*)(char *);
 
-/// The host table of the executable (clang/Sema/NativeHost.h), or null in
-/// a program that is no clang executable.
+/// The host table of the process (clang/Sema/NativeHost.h, in its order:
+/// the compiler's find() looks in the same one), or null when no module
+/// exports one.
 struct __host_table {
   __host_fn __query;
   __host_free_fn __free;
 };
 template <class = void> __host_table *__find_host() {
-  using __get_fn = __host_table *(*)();
+  constexpr const char *__name = "__gcpp_native_host";
+  void *__sym = nullptr;
 #if defined(_WIN32)
-  __get_fn __get = reinterpret_cast<__get_fn>(
-      ::GetProcAddress(::GetModuleHandleW(nullptr), "__gcpp_native_host"));
-#elif defined(__APPLE__)
-  __get_fn __get = reinterpret_cast<__get_fn>(
-      ::dlsym(reinterpret_cast<void *>(-2), "__gcpp_native_host"));
+  __sym = reinterpret_cast<void *>(
+      ::GetProcAddress(::GetModuleHandleW(nullptr), __name));
+  if (!__sym) {
+    // The loaded modules, the executable first.
+    ::std::vector<HINSTANCE__ *> __m(64);
+    unsigned long __need = 0;
+    while (::K32EnumProcessModules(
+               ::GetCurrentProcess(), __m.data(),
+               static_cast<unsigned long>(__m.size() * sizeof(void *)),
+               &__need) &&
+           __need > __m.size() * sizeof(void *))
+      __m.resize(__need / sizeof(void *));
+    for (::std::size_t __i = 1, __n = __need / sizeof(void *);
+         __i < __n && __i < __m.size() && !__sym; ++__i)
+      __sym = reinterpret_cast<void *>(::GetProcAddress(__m[__i], __name));
+  }
 #else
-  __get_fn __get =
-      reinterpret_cast<__get_fn>(::dlsym(nullptr, "__gcpp_native_host"));
+  // RTLD_DEFAULT; then RTLD_LAZY | RTLD_NOLOAD.
+#if defined(__APPLE__)
+  __sym = ::dlsym(reinterpret_cast<void *>(-2), __name);
+  constexpr int __noload = 0x1 | 0x10;
+#else
+  __sym = ::dlsym(nullptr, __name);
+  constexpr int __noload = 0x1 | 0x4;
 #endif
-  return __get ? __get() : nullptr;
+#if defined(__linux__)
+  struct __found {
+    const char *__name;
+    void *__sym;
+  } __f{__name, nullptr};
+  if (!__sym)
+    ::dl_iterate_phdr(
+        [](dl_phdr_info *__info, __SIZE_TYPE__, void *__data) {
+          // dl_phdr_info starts with dlpi_addr, then dlpi_name, on every
+          // ELF system; the executable has no name (looked in above).
+          const char *__file = *reinterpret_cast<const char *const *>(
+              reinterpret_cast<const char *>(__info) + sizeof(void *));
+          if (!*__file)
+            return 0;
+          void *__h = ::dlopen(__file, __noload);
+          if (!__h)
+            return 0;
+          __found *__f = static_cast<__found *>(__data);
+          __f->__sym = ::dlsym(__h, __f->__name);
+          ::dlclose(__h);
+          return __f->__sym ? 1 : 0;
+        },
+        &__f);
+  if (!__sym)
+    __sym = __f.__sym;
+#elif defined(__APPLE__)
+  for (unsigned int __i = 1, __n = ::_dyld_image_count(); __i < __n && !__sym;
+       ++__i)
+    if (void *__h = ::dlopen(::_dyld_get_image_name(__i), __noload)) {
+      __sym = ::dlsym(__h, __name);
+      ::dlclose(__h);
+    }
+#else
+  (void)__noload;
+#endif
+#endif
+  using __get_fn = __host_table *(*)();
+  return __sym ? reinterpret_cast<__get_fn>(__sym)() : nullptr;
 }
 
 /// Sends a query; returns the answer's value (its first element is the
@@ -231,7 +304,8 @@ wire_data __ask(const __lazy_t<_Dp, wire_data> &__query) {
   static __host_table *const __table = __find_host();
   if (!__table)
     throw exception("std::meta::native: this library is not running inside "
-                    "the compiler (the program exports no __gcpp_native_host)");
+                    "the compiler (no module of the program exports "
+                    "__gcpp_native_host)");
   __host_fn __host = __table->__query;
   __host_free_fn __host_free = __table->__free;
   if (!__host || !__host_free)
@@ -291,18 +365,21 @@ template <class _Dp = void> wire_data __arg(const ::std::string &__s) {
   return __arg(::std::string_view(__s));
 }
 template <class _Tp>
-  requires(is_integral_v<_Tp> && !is_same_v<_Tp, bool>) || is_enum_v<_Tp>
+  requires(__is_integral(_Tp) && !is_same_v<_Tp, bool>) || is_enum_v<_Tp>
 wire_data __arg(_Tp __v) {
   using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
   // A character piece of tokenize, id or str_lit: text, not a number.
-  if constexpr (is_same_v<_Tp, char>)
+  if constexpr (is_same_v<_Tp, char>) {
     return __arg(::std::string_view(&__v, 1));
-  else if constexpr (is_unsigned_v<_Tp>)
-    return wire_data::list({wire_data(::std::string_view("u")),
-                            wire_data(static_cast<unsigned long long>(__v))});
-  else
-    return wire_data::list({wire_data(::std::string_view("i")),
-                            wire_data(static_cast<long long>(__v))});
+  } else {
+    // At its own width: wire_data takes an integer of any width.
+    using _Ip = typename ::std::conditional_t<
+        is_enum_v<_Tp>, ::std::underlying_type<_Tp>,
+        ::std::type_identity<_Tp>>::type;
+    return wire_data::list(
+        {wire_data(::std::string_view(__is_signed(_Ip) ? "i" : "u")),
+         wire_data(static_cast<_Ip>(__v))});
+  }
 }
 template <class _Rg>
   requires requires(const _Rg &__r) {

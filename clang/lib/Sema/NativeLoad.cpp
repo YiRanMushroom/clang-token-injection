@@ -8,13 +8,20 @@
 
 #include "clang/Sema/NativeLoad.h"
 #include "clang/Sema/NativeHost.h"
+#include <vector>
 #ifndef _WIN32
 #include <dlfcn.h>
+#endif
+#if defined(__linux__)
+#include <link.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
 #endif
 #ifdef _WIN32
 #include "llvm/Support/ConvertUTF.h"
 #include "llvm/Support/Windows/WindowsSupport.h"
 #include <mutex>
+#include <psapi.h>
 #include <windows.h>
 #endif
 
@@ -53,13 +60,74 @@ clang::loadNativeLibrary(const std::string &Path,
 }
 
 clang::native_host::Table *clang::native_host::find() {
-  using GetFn = Table *(*)();
+  // The order of NativeHost.h, which native_query.h's __find_host follows.
+  static constexpr const char *Name = "__gcpp_native_host";
+  void *Sym = nullptr;
 #ifdef _WIN32
-  auto Get = reinterpret_cast<GetFn>(reinterpret_cast<void *>(
-      ::GetProcAddress(::GetModuleHandleW(nullptr), "__gcpp_native_host")));
+  Sym = reinterpret_cast<void *>(
+      ::GetProcAddress(::GetModuleHandleW(nullptr), Name));
+  if (!Sym) {
+    // The loaded modules, the executable first.
+    std::vector<HMODULE> M(64);
+    DWORD Need = 0;
+    while (::K32EnumProcessModules(::GetCurrentProcess(), M.data(),
+                                   DWORD(M.size() * sizeof(HMODULE)), &Need) &&
+           Need > M.size() * sizeof(HMODULE))
+      M.resize(Need / sizeof(HMODULE));
+    for (size_t I = 1, N = Need / sizeof(HMODULE);
+         I < N && I < M.size() && !Sym; ++I)
+      Sym = reinterpret_cast<void *>(::GetProcAddress(M[I], Name));
+  }
 #else
-  auto Get =
-      reinterpret_cast<GetFn>(::dlsym(RTLD_DEFAULT, "__gcpp_native_host"));
+  Sym = ::dlsym(RTLD_DEFAULT, Name);
+#if defined(__linux__)
+  if (!Sym)
+    ::dl_iterate_phdr(
+        [](dl_phdr_info *Info, size_t, void *Data) {
+          // The executable has no name; its table was looked for above.
+          if (!*Info->dlpi_name)
+            return 0;
+          void *H = ::dlopen(Info->dlpi_name, RTLD_LAZY | RTLD_NOLOAD);
+          if (!H)
+            return 0;
+          void *S = ::dlsym(H, Name);
+          ::dlclose(H);
+          *static_cast<void **>(Data) = S;
+          return S ? 1 : 0;
+        },
+        &Sym);
+#elif defined(__APPLE__)
+  for (uint32_t I = 1, N = ::_dyld_image_count(); I < N && !Sym; ++I)
+    if (void *H =
+            ::dlopen(::_dyld_get_image_name(I), RTLD_LAZY | RTLD_NOLOAD)) {
+      Sym = ::dlsym(H, Name);
+      ::dlclose(H);
+    }
 #endif
-  return Get ? Get() : nullptr;
+#endif
+  using GetFn = Table *(*)();
+  return Sym ? reinterpret_cast<GetFn>(Sym)() : nullptr;
+}
+
+std::string clang::native_host::compilerModulePath() {
+#ifdef _WIN32
+  HMODULE M = nullptr;
+  if (!::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&compilerModulePath), &M))
+    return "";
+  std::vector<wchar_t> Buf(32768);
+  DWORD N = ::GetModuleFileNameW(M, Buf.data(), DWORD(Buf.size()));
+  std::string Path;
+  if (N == 0 || N == Buf.size() ||
+      !llvm::convertWideToUTF8(std::wstring(Buf.data(), N), Path))
+    return "";
+  return Path;
+#else
+  Dl_info I;
+  if (!::dladdr(reinterpret_cast<void *>(&compilerModulePath), &I) ||
+      !I.dli_fname)
+    return "";
+  return I.dli_fname;
+#endif
 }

@@ -18,6 +18,7 @@
 #include "clang/Lex/PreprocessorOptions.h"
 #include "clang/Options/OptionUtils.h"
 #include "clang/Options/Options.h"
+#include "clang/Sema/NativeHost.h"
 #include "clang/Sema/NativeUnitBuilder.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -267,19 +268,35 @@ NativeBuildCache::NativeBuildCache(DiagnosticsEngine &Diags, Settings Set)
 
   // The driver is this compiler's own executable (the -cc1 tool is the
   // driver binary), never a compiler found on PATH. A tool that is not a
-  // clang driver (clangd) uses the clang next to it.
+  // clang driver (clangd) uses the clang next to it; a program that embeds
+  // the compiler as a library (libclang) and has none, the clang next to
+  // that library or in the bin directory beside it.
   static int Anchor;
   Driver = llvm::sys::fs::getMainExecutable("clang", &Anchor);
   StringRef Stem = llvm::sys::path::stem(Driver);
   if (!Driver.empty() && !Stem.starts_with_insensitive("clang-cl") &&
       !(Stem.starts_with_insensitive("clang") &&
         (Stem.size() == 5 || Stem[5] == '+' || Stem[5] == '-'))) {
-    SmallString<256> Sibling(llvm::sys::path::parent_path(Driver));
-    llvm::sys::path::append(Sibling, "clang");
+    auto ClangIn = [](StringRef Dir) {
+      SmallString<256> P(Dir);
+      llvm::sys::path::append(P, "clang");
 #ifdef _WIN32
-    Sibling += ".exe";
+      P += ".exe";
 #endif
-    Driver = std::string(Sibling);
+      return std::string(P);
+    };
+    Driver = ClangIn(llvm::sys::path::parent_path(Driver));
+    std::string Lib = native_host::compilerModulePath();
+    if (!llvm::sys::fs::is_regular_file(Driver) && !Lib.empty()) {
+      StringRef LibDir = llvm::sys::path::parent_path(Lib);
+      for (std::string C :
+           {ClangIn(LibDir),
+            ClangIn((llvm::sys::path::parent_path(LibDir) + "/bin").str())})
+        if (llvm::sys::fs::is_regular_file(C)) {
+          Driver = C;
+          break;
+        }
+    }
   }
 
   // The compiler identity: its version and its binary (path, size, time), so

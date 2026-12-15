@@ -19,7 +19,7 @@
 
 module;
 #include <meta>
-#include <limits>
+#include <gtl/detail/arith>
 #include <string>
 #include <string_view>
 #include <type_traits>

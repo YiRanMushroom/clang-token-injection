@@ -69,11 +69,12 @@ struct Wire {
   std::vector<Wire> L;
   // 'f': the class byte (0 finite, 1 infinity, 2 NaN; 0x80 the sign), and
   // for a finite value v = (Hi * 2^64 + Lo) * 2^E (wire.h). 'I', an integer
-  // 'i' and 'u' cannot hold: FClass 0x80 if it is negative, the magnitude
-  // Hi * 2^64 + Lo.
+  // 'i' and 'u' cannot hold, of any width: FClass 0x80 if it is negative,
+  // the magnitude Mag (a multiple of 64 bits).
   unsigned char FClass = 0;
   long long E = 0;
   unsigned long long Hi = 0, Lo = 0;
+  llvm::APInt Mag;
 
   unsigned long long asU() const { return Kind == 'i' ? (unsigned long long)I : U; }
   long long asI() const { return Kind == 'u' ? (long long)U : I; }
@@ -102,11 +103,21 @@ bool parseWire(const char *&P, const char *E, Wire &W, unsigned Depth = 0) {
     return true;
   case 'u':
     return get8(P, E, W.U);
-  case 'I':
+  case 'I': {
+    // The sign, the count of words, the words, least significant first.
     if (P == E || (unsigned char)*P > 1)
       return false;
     W.FClass = *P++ ? 0x80 : 0;
-    return get8(P, E, W.Hi) && get8(P, E, W.Lo);
+    if (!get8(P, E, N) || N > (unsigned long long)(E - P) / 8)
+      return false;
+    SmallVector<uint64_t, 4> Words(std::max(N, 1ull), 0);
+    for (unsigned long long I = 0, X; I != N; ++I) {
+      get8(P, E, X);
+      Words[I] = X;
+    }
+    W.Mag = llvm::APInt(64 * Words.size(), Words);
+    return true;
+  }
   case 's':
     if (!get8(P, E, N) || (unsigned long long)(E - P) < N)
       return false;
@@ -369,6 +380,9 @@ struct QArg {
   std::string S;
   long long I = 0;
   unsigned long long U = 0;
+  /// 'i', 'u': the value at its width (up to 128 bits; I and U are its low
+  /// 64).
+  llvm::APSInt Int;
   std::vector<APValue> List;
 };
 
@@ -427,6 +441,21 @@ public:
   }
   meta::DirectArg info(const APValue &R) {
     return {placeholder(C.MetaInfoTy), R, nullptr};
+  }
+  /// An integer of 64 bits or less as long long or unsigned long long, a
+  /// wider one as __int128 or unsigned __int128.
+  meta::DirectArg integer(const llvm::APSInt &V) {
+    // long long, or the least wider type that holds it: (unsigned) __int128,
+    // then a _BitInt.
+    unsigned Bits = V.isUnsigned() ? std::max(V.getActiveBits(), 1u)
+                                   : V.getSignificantBits();
+    QualType T = Bits > 128 ? C.getBitIntType(V.isUnsigned(), Bits)
+                 : Bits > 64
+                     ? (V.isUnsigned() ? C.UnsignedInt128Ty : C.Int128Ty)
+                 : V.isUnsigned() ? C.UnsignedLongLongTy
+                                  : C.LongLongTy;
+    llvm::APSInt I = V.extOrTrunc(C.getIntWidth(T));
+    return {placeholder(T), APValue(I), nullptr};
   }
   meta::DirectArg integer(QualType T, uint64_t V) {
     T = T.isNull() ? C.LongLongTy : T;
@@ -1236,10 +1265,8 @@ const llvm::StringMap<Binding> &customBindings() {
               Args.push_back(Q.integer(C.getSizeType(), X.S.size()));
               break;
             case 'i':
-              Args.push_back(Q.integer(C.LongLongTy, X.U));
-              break;
             case 'u':
-              Args.push_back(Q.integer(C.UnsignedLongLongTy, X.U));
+              Args.push_back(Q.integer(X.Int));
               break;
             case 'q':
             case 'k':
@@ -1478,18 +1505,19 @@ bool encodeScalar(ASTContext &C, QualType T, const APValue &V,
            Unsigned ? I.getZExtValue() : (unsigned long long)I.getSExtValue());
       return true;
     }
-    // 'I': the sign, then the magnitude in 128 bits.
+    // 'I': the sign, the count of words, the magnitude's words, least
+    // significant first.
     bool Negative = !Unsigned && I.isNegative();
     llvm::APInt M = I.zext(I.getBitWidth() + 1);
     if (Negative)
       M = -I.sext(I.getBitWidth() + 1);
-    if (M.getActiveBits() > 128)
-      return false;
-    M = M.zextOrTrunc(128);
+    unsigned Words = (M.getActiveBits() + 63) / 64;
+    M = M.zextOrTrunc(64 * Words);
     Out += 'I';
     Out += char(Negative);
-    put8(Out, M.extractBitsAsZExtValue(64, 64));
-    put8(Out, M.extractBitsAsZExtValue(64, 0));
+    put8(Out, Words);
+    for (unsigned W = 0; W != Words; ++W)
+      put8(Out, M.extractBitsAsZExtValue(64, 64 * W));
     return true;
   }
   if (T->isRealFloatingType()) {
@@ -1570,7 +1598,7 @@ bool decodeScalar(ASTContext &C, QualType T, const Wire &W, APValue &V) {
   bool Unsigned = !U->isSignedIntegerType();
   llvm::APSInt I;
   if (W.Kind == 'I') {
-    llvm::APInt M(std::max(Width, 128u) + 1, {W.Lo, W.Hi});
+    llvm::APInt M = W.Mag.zext(std::max(Width, W.Mag.getBitWidth()) + 1);
     if (W.FClass & 0x80)
       M.negate();
     I = llvm::APSInt(M.trunc(Width), Unsigned);
@@ -2043,9 +2071,23 @@ int SemaNative::answerQuery(StringRef In, std::string &Out) {
     case 'i':
     case 'u':
       Ok = Ok && A.L.size() == 2;
+      Ok = Ok &&
+           (A.L[1].Kind == 'i' || A.L[1].Kind == 'u' || A.L[1].Kind == 'I');
       if (Ok) {
         X.I = A.L[1].asI();
         X.U = A.L[1].asU();
+        if (A.L[1].Kind == 'I') {
+          // wire.h: the sign, then the magnitude.
+          const llvm::APInt &Mag = A.L[1].Mag;
+          llvm::APInt M = Mag.zext(Mag.getBitWidth() + 1);
+          if (A.L[1].FClass & 0x80)
+            M.negate();
+          X.Int = llvm::APSInt(X.K == 'u' ? Mag : M, X.K == 'u');
+          X.U = Mag.extractBitsAsZExtValue(64, 0);
+          X.I = (long long)X.U;
+        } else {
+          X.Int = llvm::APSInt(llvm::APInt(64, X.U, X.K == 'i'), X.K == 'u');
+        }
       }
       break;
     case 'l':

@@ -204,6 +204,12 @@ static bool typeInfoIsInStandardLibrary(const BuiltinType *Ty) {
   //
   // GCC also emits RTTI for __int128.
   // FIXME: We do not emit RTTI information for decimal types here.
+  //
+  // Only the types a runtime built by clang has (EmitFundamentalRTTIDescriptors):
+  // not _Float16 or __ibm128, whose type_info libc++abi does not define (a
+  // catch of _Float16 then needs a symbol no clang-built runtime has, as in
+  // llvm-mingw's). Their type_info is emitted where it is used, as for __bf16
+  // and _BitInt.
 
   // Types added here must also be added to EmitFundamentalRTTIDescriptors in
   // clang/lib/CodeGen/ItaniumCXXABI.cpp.
@@ -229,9 +235,7 @@ static bool typeInfoIsInStandardLibrary(const BuiltinType *Ty) {
   case BuiltinType::Float:
   case BuiltinType::Double:
   case BuiltinType::LongDouble:
-  case BuiltinType::Float16:
   case BuiltinType::Float128:
-  case BuiltinType::Ibm128:
   case BuiltinType::Char8:
   case BuiltinType::Char16:
   case BuiltinType::Char32:
@@ -290,6 +294,8 @@ static bool typeInfoIsInStandardLibrary(const BuiltinType *Ty) {
   case BuiltinType::SatUFract:
   case BuiltinType::SatULongFract:
   case BuiltinType::BFloat16:
+  case BuiltinType::Float16:
+  case BuiltinType::Ibm128:
   case BuiltinType::MetaInfo:
     return false;
 

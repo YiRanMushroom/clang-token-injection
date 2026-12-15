@@ -354,6 +354,7 @@ set(gtl_files
 set(gtl_detail_files
   gtl/detail/hash
   gtl/detail/raw
+  gtl/detail/arith
 )
 # The gtl headers as named modules (import gtl.syntax; ...): their sources,
 # not part of the resource headers, go to <prefix>/share/gtl, where the gcpp
@@ -541,6 +542,21 @@ function(copy_header_to_output_dir src_dir file)
   set(out_files ${out_files} PARENT_SCOPE)
 endfunction(copy_header_to_output_dir)
 
+# gcpp: removes the files under <dir>/<sub> that are not among \p ARGN
+# (paths relative to <dir>). A copy rule never deletes its old outputs, so a
+# header dropped from a list would stay in the build tree, used by tests and
+# packed into packages. Run at configure time, which every change of the
+# lists causes; the fork's own directories (gtl, cxx, share/gtl) only.
+function(gcpp_remove_unlisted dir sub)
+  file(GLOB_RECURSE present RELATIVE "${dir}" "${dir}/${sub}/*")
+  foreach(f IN LISTS present)
+    if(NOT f IN_LIST ARGN)
+      message(STATUS "Removing ${dir}/${f}: not a resource header any more")
+      file(REMOVE "${dir}/${f}")
+    endif()
+  endforeach()
+endfunction()
+
 function(clang_generate_header td_option td_file out_file)
   clang_tablegen(${out_file} ${td_option}
   EXTRA_INCLUDES ${CLANG_SOURCE_DIR}/include/clang/Basic/
@@ -560,6 +576,19 @@ foreach( f ${files} ${cxx_files} ${cxx_meta_files} ${gtl_files} ${gtl_detail_fil
            ${llvm_offload_wrapper_files} ${gpu_hip_wrapper_files})
   copy_header_to_output_dir(${CMAKE_CURRENT_SOURCE_DIR} ${f})
 endforeach( f )
+if("${CMAKE_CFG_INTDIR}" STREQUAL ".")
+  set(gcpp_output_dirs "${output_dir}")
+else()
+  set(gcpp_output_dirs)
+  foreach(BUILD_MODE ${CMAKE_CONFIGURATION_TYPES})
+    string(REPLACE ${CMAKE_CFG_INTDIR} ${BUILD_MODE} d ${output_dir})
+    list(APPEND gcpp_output_dirs "${d}")
+  endforeach()
+endif()
+foreach(d IN LISTS gcpp_output_dirs)
+  gcpp_remove_unlisted("${d}" gtl ${gtl_files} ${gtl_detail_files})
+  gcpp_remove_unlisted("${d}" cxx ${cxx_files} ${cxx_meta_files})
+endforeach()
 
 # Generate header files and copy them to the build directory
 if(ARM IN_LIST LLVM_TARGETS_TO_BUILD OR AArch64 IN_LIST LLVM_TARGETS_TO_BUILD)
@@ -714,6 +743,8 @@ foreach(f ${gtl_module_files})
     COMMENT "Copying gtl/modules/${f} to share/gtl")
   list(APPEND gtl_module_outputs "${out}")
 endforeach()
+list(TRANSFORM gtl_module_files PREPEND gtl/ OUTPUT_VARIABLE gcpp_shared)
+gcpp_remove_unlisted("${LLVM_BINARY_DIR}/share" gtl ${gcpp_shared})
 add_custom_target(gtl-module-sources DEPENDS ${gtl_module_outputs})
 set_target_properties(gtl-module-sources PROPERTIES FOLDER "Clang/Resources")
 add_dependencies(clang-resource-headers gtl-module-sources)

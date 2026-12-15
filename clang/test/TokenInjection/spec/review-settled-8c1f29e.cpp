@@ -20,13 +20,8 @@ using namespace std::meta;
 using seq = token_sequence;
 // [3.4] equality ignores jointness.
 static_assert(^^{ a => b } == ^^{ a = > b }, "3.4");
-// [3.7] is_well_formed in a decorator: right after the declaration, in its scope.
-consteval decorator_result chk(info) {
-  bool ok = is_well_formed(^^{ int q = v_decl; });
-  return define_outside(^^{ constexpr bool chk_ok = \(reflect_constant(ok)); });
-}
-@chk int v_decl = 1;
-static_assert(chk_ok, "3.7");
+// [3.7] is_well_formed in a decorator is an error now (spec 2.7, review
+// [3.7]): wellformed-in-decorator.cpp.
 // [3.10] queue_injection(parent_of(m)) from a member's decorator: right after it, its access.
 consteval decorator_result add_after(info m) {
   queue_injection(parent_of(m), ^^{ int added = 2; });

@@ -64,6 +64,17 @@ export namespace gen {
          s.back() == id("b") && !s.empty() && token_sequence{}.empty() &&
          (s.end() - s.begin()) == 3 && s == tokenize("a + b") &&
          !(s == tokenize("a + c")) && token_sequence(id("x", 1)) == tokenize("x1") &&
+         // Integer pieces at their own width, also 128 bits and wider.
+         token_sequence(id("x", (unsigned __int128)1 << 100)) ==
+             tokenize("x1267650600228229401496703205376") &&
+         tokenize(-((__int128)1 << 90), ";") ==
+             tokenize("-1237940039285380274899124224;") &&
+         tokenize(~(unsigned __int128)0) ==
+             tokenize("340282366920938463463374607431768211455") &&
+         tokenize(-((_BitInt(200))1 << 150)) ==
+             tokenize("-1427247692705959881058285969449495136382746624") &&
+         token_sequence(id("x", ~(unsigned _BitInt(200))0)) ==
+             tokenize("x1606938044258990275541962092341162602522202993782792835301375") &&
          gtl::split_commas(tokenize("A<b, c>")).size() == 2 &&
          gtl::split_commas(tokenize("A<b, c>"), {.angle_brackets = true}).size() == 1;
 }
@@ -117,14 +128,18 @@ export namespace gen {
                  gtl::literal_value<float>(tokenize("16777217.0")[0]) == 16777216.0f
              ? ",floats"
              : ",wrong floats";
-  try {
-    (void)gtl::literal_value<double>(tokenize("1.0f16")[0]);
-    out += ",f16 accepted";
-  } catch (const exception &e) {
-    out += std::string_view(e.what()).find("not an arithmetic type") != std::string_view::npos
-               ? std::string(",f16")
-               : std::string(",") + e.what();
-  }
+  // Every arithmetic type and the literals of the extended floating types.
+  out += gtl::literal_value<double>(tokenize("1.5f16")[0]) == 1.5 &&
+                 gtl::literal_value<_Float16>(tokenize("0.25")[0]) == (_Float16)0.25 &&
+                 gtl::literal_value<unsigned __int128>(tokenize("42ull")[0]) == 42 &&
+                 gtl::literal_value<double>(tokenize("2.5q")[0]) == 2.5 &&
+                 gtl::literal_value<unsigned _BitInt(200)>(tokenize(
+                     "0x1FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF__uwb")[0]) ==
+                     ((unsigned _BitInt(200))1 << 193) - 1 &&
+                 gtl::literal_value<__int128>(tokenize("170141183460469231731687303715884105727__wb")[0]) ==
+                     (__int128)(~(unsigned __int128)0 >> 1)
+             ? ",f16"
+             : ",wrong f16";
   gtl::token_cursor c(s);
   c.next();
   out += c.accept("(") ? ",accepted" : ",not accepted";

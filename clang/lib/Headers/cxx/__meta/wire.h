@@ -21,9 +21,10 @@
  * code the compiler generates and the compiler (SemaNativeQuery.cpp):
  *   'i' signed integer      8 bytes, two's complement
  *   'u' unsigned integer    8 bytes
- *   'I' wider integer       a sign byte (1 negative), then the magnitude,
- *                           16 bytes, high half first: an integer 'i' and 'u'
- *                           cannot hold
+ *   'I' wider integer       a sign byte (1 negative), an 8-byte count n,
+ *                           then the magnitude in n 8-byte words, least
+ *                           significant first: an integer 'i' and 'u'
+ *                           cannot hold, of any width (a _BitInt)
  *   'f' floating value      a class byte (0 finite, 1 infinity, 2 NaN; 0x80
  *                           the sign), then for a finite value an 8-byte
  *                           exponent e and a 16-byte significand m, high half
@@ -158,6 +159,15 @@ struct __wire_number {
   }
   constexpr bool operator==(const __wire_number &) const = default;
 };
+// __cls 3: an integer whose odd part is wider than 128 bits (an 'I' value
+// only a _BitInt wider than 128 bits holds; as<T> reads it from the words).
+
+// The width of a bit-precise integer type (a _BitInt wider than 128 bits
+// crosses through the unsigned type of its width, word by word).
+template <class> constexpr int __wire_bitint_width = 0;
+template <unsigned _Np> constexpr int __wire_bitint_width<_BitInt(_Np)> = _Np;
+template <unsigned _Np>
+constexpr int __wire_bitint_width<unsigned _BitInt(_Np)> = _Np;
 
 // Conversions between a floating value and 128 bits made of 64-bit halves:
 // a direct one is a compiler-rt call (__fixunssfti, __floatuntidf, ...) that
@@ -186,7 +196,7 @@ template <class _Tp> constexpr _Tp __wire_float_of(unsigned __int128 __m) {
 
 // The number __v is: a floating value with its significand an integer below
 // 2^digits (every step multiplies or divides by a power of two and is exact);
-// an integer as it is.
+// an integer of at most 128 bits as it is.
 template <class _Tp> constexpr __wire_number __wire_number_of(_Tp __v) {
   __wire_number __n;
   if constexpr (__is_floating_point(_Tp)) {
@@ -216,14 +226,6 @@ template <class _Tp> constexpr __wire_number __wire_number_of(_Tp __v) {
       __n.__m = __wire_u128_of(__x);
     }
   } else {
-    if constexpr (sizeof(_Tp) > sizeof(unsigned __int128)) {
-      // A bit-precise integer wider than 128 bits.
-      constexpr unsigned __int128 __all = ~static_cast<unsigned __int128>(0);
-      if (__v > static_cast<_Tp>(__all) ||
-          (__v < 0 && -(__v + 1) >= static_cast<_Tp>(__all)))
-        throw bad_wire("std::meta::wire_data: an integer of more than 128 "
-                       "bits");
-    }
     if constexpr (__is_signed(_Tp))
       __n.__neg = __v < 0;
     __n.__m = static_cast<unsigned __int128>(__v);
@@ -553,8 +555,8 @@ private:
 template <class _Dp>
 template <__wire_arithmetic _Tp>
 constexpr __wire_data<_Dp>::__wire_data(_Tp __v) {
-  __wire_number __n = __wire_number_of(__v);
   if constexpr (__is_floating_point(_Tp)) {
+    __wire_number __n = __wire_number_of(__v);
     __p_ = __block(__n.__cls ? 2 : 26);
     __wire_store8(__p_ + 32, static_cast<unsigned char>(__kind::__float));
     __wire_store8(__p_ + 33, (__n.__neg ? 0x80 : 0) | __n.__cls);
@@ -563,23 +565,49 @@ constexpr __wire_data<_Dp>::__wire_data(_Tp __v) {
       __wire_store64(__p_ + 42, static_cast<unsigned long long>(__n.__m >> 64));
       __wire_store64(__p_ + 50, static_cast<unsigned long long>(__n.__m));
     }
-  } else if (__is_signed(_Tp) &&
-             (__n.__neg ? __n.__m <= (static_cast<unsigned __int128>(1) << 63)
-                        : __n.__m < (static_cast<unsigned __int128>(1) << 63))) {
-    __p_ = __block(9);
-    __wire_store8(__p_ + 32, static_cast<unsigned char>(__kind::__sint));
-    __wire_store64(__p_ + 33, static_cast<unsigned long long>(
-                                  __n.__neg ? -__n.__m : __n.__m));
-  } else if (!__is_signed(_Tp) && (__n.__m >> 64) == 0) {
-    __p_ = __block(9);
-    __wire_store8(__p_ + 32, static_cast<unsigned char>(__kind::__uint));
-    __wire_store64(__p_ + 33, static_cast<unsigned long long>(__n.__m));
   } else {
-    __p_ = __block(18);
-    __wire_store8(__p_ + 32, static_cast<unsigned char>(__kind::__big));
-    __wire_store8(__p_ + 33, __n.__neg);
-    __wire_store64(__p_ + 34, static_cast<unsigned long long>(__n.__m >> 64));
-    __wire_store64(__p_ + 42, static_cast<unsigned long long>(__n.__m));
+    // The sign and the magnitude's words, least significant first; __k of
+    // them up to the last that is not zero.
+    constexpr int __nw =
+        sizeof(_Tp) > sizeof(unsigned __int128) ? (sizeof(_Tp) + 7) / 8 : 2;
+    bool __neg = false;
+    unsigned long long __w[__nw] = {};
+    if constexpr (sizeof(_Tp) > sizeof(unsigned __int128)) {
+      using _Up = unsigned _BitInt(__wire_bitint_width<_Tp>);
+      _Up __u = static_cast<_Up>(__v);
+      if constexpr (__is_signed(_Tp))
+        if (__v < 0) {
+          __neg = true;
+          __u = -__u;
+        }
+      for (int __i = 0; __u != 0; ++__i, __u >>= 64)
+        __w[__i] = static_cast<unsigned long long>(__u);
+    } else {
+      __wire_number __n = __wire_number_of(__v);
+      __neg = __n.__neg;
+      __w[0] = static_cast<unsigned long long>(__n.__m);
+      __w[1] = static_cast<unsigned long long>(__n.__m >> 64);
+    }
+    int __k = __nw;
+    while (__k > 0 && __w[__k - 1] == 0)
+      --__k;
+    if (__is_signed(_Tp) && __k <= 1 &&
+        (__neg ? __w[0] <= 1ull << 63 : __w[0] < 1ull << 63)) {
+      __p_ = __block(9);
+      __wire_store8(__p_ + 32, static_cast<unsigned char>(__kind::__sint));
+      __wire_store64(__p_ + 33, __neg ? 0ull - __w[0] : __w[0]);
+    } else if (!__is_signed(_Tp) && __k <= 1) {
+      __p_ = __block(9);
+      __wire_store8(__p_ + 32, static_cast<unsigned char>(__kind::__uint));
+      __wire_store64(__p_ + 33, __w[0]);
+    } else {
+      __p_ = __block(10 + 8 * __k);
+      __wire_store8(__p_ + 32, static_cast<unsigned char>(__kind::__big));
+      __wire_store8(__p_ + 33, __neg);
+      __wire_store64(__p_ + 34, static_cast<unsigned long long>(__k));
+      for (int __i = 0; __i < __k; ++__i)
+        __wire_store64(__p_ + 42 + 8 * __i, __w[__i]);
+    }
   }
 }
 
@@ -620,7 +648,7 @@ constexpr ::std::size_t __wire_data<_Dp>::__skip(__wire_address __a) {
   case __kind::__uint:
     return 9;
   case __kind::__big:
-    return 18;
+    return 10 + 8 * __wire_load64(__a + 2);
   case __kind::__float:
     return (__wire_load8(__a + 1) & 0x7f) == 0 ? 26 : 2;
   case __kind::__str:
@@ -665,12 +693,17 @@ constexpr ::std::size_t __wire_data<_Dp>::__measure(const char *__p,
     if (__left < 9)
       __fail("std::meta::wire_data: truncated data");
     return 9;
-  case __kind::__big:
-    if (__left < 18)
+  case __kind::__big: {
+    if (__left < 10)
       __fail("std::meta::wire_data: truncated data");
     if (static_cast<unsigned char>(__p[1]) > 1)
       __fail("std::meta::wire_data: malformed data");
-    return 18;
+    const char *__q = __p + 2;
+    unsigned long long __c = __wire_get8(__q, __end);
+    if (__c > (__left - 10) / 8)
+      __fail("std::meta::wire_data: truncated data");
+    return 10 + 8 * __c;
+  }
   case __kind::__float: {
     if (__left < 2)
       __fail("std::meta::wire_data: truncated data");
@@ -806,12 +839,40 @@ constexpr __wire_number __wire_data<_Dp>::__number() const {
   case __kind::__uint:
     __n.__m = __wire_load64(__bytes() + 1);
     break;
-  case __kind::__big:
+  case __kind::__big: {
+    // Made canonical here, from the lowest and highest words that are not
+    // zero: a magnitude of any width whose odd part has at most 128 bits is
+    // a number like another; a wider one is class 3.
     __n.__neg = __wire_load8(__bytes() + 1);
-    __n.__m = static_cast<unsigned __int128>(__wire_load64(__bytes() + 2))
-                  << 64 |
-              __wire_load64(__bytes() + 10);
+    unsigned long long __c = __wire_load64(__bytes() + 2);
+    auto __word = [&](unsigned long long __i) {
+      return __wire_load64(__bytes() + 10 + 8 * __i);
+    };
+    unsigned long long __lo = 0, __hi = __c;
+    while (__lo < __c && __word(__lo) == 0)
+      ++__lo;
+    if (__lo == __c)
+      break;
+    while (__word(__hi - 1) == 0)
+      --__hi;
+    --__hi;
+    int __z = __builtin_ctzg(__word(__lo));
+    long long __bits = 64 * static_cast<long long>(__hi - __lo) + 64 -
+                       __builtin_clzg(__word(__hi)) - __z;
+    if (__bits > 128) {
+      __n.__cls = 3;
+      break;
+    }
+    // At most three words (an odd part of 128 bits shifted by __z > 0).
+    __n.__e = 64 * static_cast<long long>(__lo) + __z;
+    __n.__m = static_cast<unsigned __int128>(__word(__lo)) >> __z;
+    if (__lo + 1 <= __hi)
+      __n.__m |= static_cast<unsigned __int128>(__word(__lo + 1)) << (64 - __z);
+    if (__lo + 2 <= __hi)
+      __n.__m |= static_cast<unsigned __int128>(__word(__lo + 2))
+                 << (128 - __z);
     break;
+  }
   case __kind::__float: {
     unsigned char __c = __wire_load8(__bytes() + 1);
     __n.__neg = __c & 0x80;
@@ -857,6 +918,9 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
       // Exact on the way to a value of _Tp; a value _Tp cannot hold ends as
       // another value, which the comparison below sees.
       _Tp __t;
+      // An odd part wider than 128 bits is in no floating-point type.
+      if (__n.__cls == 3)
+        __fail(__no);
       if (__n.__cls == 1) {
         __t = static_cast<_Tp>(__builtin_huge_vall());
       } else if (__n.__cls == 2) {
@@ -885,6 +949,32 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
       if (!(__r == __n))
         __fail(__no);
       return __t;
+    } else if constexpr (sizeof(_Tp) > sizeof(unsigned __int128)) {
+      // A _BitInt wider than 128 bits: the magnitude in the unsigned type of
+      // its width (from the words of an 'I' value, else from the number),
+      // then in the range of _Tp.
+      constexpr int __w = __wire_bitint_width<_Tp>;
+      using _Up = unsigned _BitInt(__w);
+      bool __neg = __n.__neg;
+      _Up __u = 0;
+      if (__get_kind() == __kind::__big) {
+        for (unsigned long long __i = __wire_load64(__bytes() + 2); __i-- > 0;) {
+          if (__u >> (__w - 64) != 0)
+            __fail(__no);
+          __u = __u << 64 | __wire_load64(__bytes() + 10 + 8 * __i);
+        }
+      } else {
+        if (__n.__cls != 0 || __n.__e < 0 ||
+            128 - __builtin_clzg(__n.__m, 128) + __n.__e > __w)
+          __fail(__no);
+        __u = static_cast<_Up>(__n.__m) << __n.__e;
+      }
+      constexpr _Up __max = __is_signed(_Tp) ? ~_Up(0) >> 1 : ~_Up(0);
+      if (__u == 0)
+        return _Tp(0);
+      if (__neg ? !__is_signed(_Tp) || __u > __max + 1 : __u > __max)
+        __fail(__no);
+      return __neg ? static_cast<_Tp>(-__u) : static_cast<_Tp>(__u);
     } else {
       // An integer: __m * 2^__e in 128 bits, then in the range of _Tp.
       if (__n.__cls != 0 || __n.__e < 0)
@@ -900,13 +990,9 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
           __fail(__no);
         return true;
       } else {
-        if constexpr (sizeof(_Tp) <= sizeof(unsigned __int128)) {
-          constexpr unsigned __int128 __max = __wire_max<_Tp>;
-          if (__n.__neg ? !__is_signed(_Tp) || __u > __max + 1 : __u > __max)
-            __fail(__no);
-        } else if (__n.__neg && !__is_signed(_Tp)) {
+        constexpr unsigned __int128 __max = __wire_max<_Tp>;
+        if (__n.__neg ? !__is_signed(_Tp) || __u > __max + 1 : __u > __max)
           __fail(__no);
-        }
         if (!__n.__neg)
           return static_cast<_Tp>(__u);
         return static_cast<_Tp>(-static_cast<_Tp>(__u - 1) - 1);

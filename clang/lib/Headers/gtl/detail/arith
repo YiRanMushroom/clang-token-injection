@@ -1,0 +1,113 @@
+//===--- gtl/detail/arith - The arithmetic types of gtl ---------*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+// gtl/detail/arith: which types are arithmetic and their limits, from the
+// compiler's traits, not the library's (as <meta>'s wire code does): the
+// library's leave out some of them, and which ones depends on the library and
+// the language mode (__int128 outside GNU modes in libstdc++; _Float16,
+// __bf16, __float128 and _BitInt have no std::numeric_limits).
+
+#ifndef GTL_DETAIL_ARITH
+#define GTL_DETAIL_ARITH
+
+namespace gtl::__detail {
+
+template <class _Tp>
+concept __arithmetic = __is_arithmetic(_Tp);
+template <class _Tp>
+concept __integral = __is_integral(_Tp);
+template <class _Tp>
+concept __floating = __is_floating_point(_Tp);
+
+/// The largest value of the integral type _Tp, not bool, found without an
+/// unsigned counterpart (the library has none for some types): for a signed
+/// type the highest power of two below the sign bit, twice less one
+/// (shifting into the sign bit is modular).
+template <__integral _Tp>
+inline constexpr _Tp __max_of = [] {
+  if constexpr (!__is_signed(_Tp)) {
+    return _Tp(~_Tp(0));
+  } else {
+    _Tp __m = 1;
+    while (_Tp(__m << 1) > _Tp(0))
+      __m = _Tp(__m << 1);
+    return _Tp(__m + (__m - 1));
+  }
+}();
+
+/// Whether the integer __v fits the integral type _Tp: it converts and back
+/// (conversions are modular) with its sign.
+template <__integral _Tp, __integral _Up> constexpr bool __fits(_Up __v) {
+  if constexpr (__is_same(_Tp, bool))
+    return __v == _Up(0) || __v == _Up(1);
+  else
+    return static_cast<_Up>(static_cast<_Tp>(__v)) == __v &&
+           (__v < _Up(0)) == (static_cast<_Tp>(__v) < _Tp(0));
+}
+
+/// The bits of the significand of the floating type _Tp.
+template <__floating _Tp>
+inline constexpr int __digits = [] {
+  _Tp __p = 1;
+  int __d = 0;
+  while (static_cast<_Tp>(__p + 1) - __p == 1) {
+    __p *= 2;
+    ++__d;
+  }
+  return __d;
+}();
+/// std::numeric_limits<_Tp>::max_exponent: 2^(__max_exponent - 1) is the
+/// largest power of two.
+template <__floating _Tp>
+inline constexpr int __max_exponent = [] {
+  _Tp __x = 1;
+  int __e = 1;
+  while (!__builtin_isinf(__x * 2)) {
+    __x *= 2;
+    ++__e;
+  }
+  return __e;
+}();
+/// std::numeric_limits<_Tp>::min_exponent: 2^(__min_exponent - 1) is the
+/// least normal value.
+template <__floating _Tp>
+inline constexpr int __min_exponent = [] {
+  _Tp __x = 1;
+  int __e = 1;
+  while (__builtin_isnormal(__x / 2)) {
+    __x /= 2;
+    --__e;
+  }
+  return __e;
+}();
+/// The largest finite value of the floating type _Tp.
+template <__floating _Tp>
+inline constexpr _Tp __max_finite = [] {
+  _Tp __x = 1; // the largest power of two
+  while (!__builtin_isinf(__x * 2))
+    __x *= 2;
+  _Tp __ulp = 1; // 2^(1 - digits)
+  for (int __i = 1; __i < __digits<_Tp>; ++__i)
+    __ulp /= 2;
+  return __x + __x * (1 - __ulp);
+}();
+
+/// Whether the finite floating value __v is within the range of the floating
+/// type _Tp (it may round).
+template <__floating _Tp, __floating _Up> constexpr bool __in_range(_Up __v) {
+  if constexpr (__max_exponent<_Up> <= __max_exponent<_Tp>) {
+    return true;
+  } else {
+    _Up __m = static_cast<_Up>(__max_finite<_Tp>);
+    return __v <= __m && __v >= -__m;
+  }
+}
+
+} // namespace gtl::__detail
+
+#endif // GTL_DETAIL_ARITH
