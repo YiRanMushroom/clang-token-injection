@@ -392,9 +392,6 @@ public:
   /// declaration that is not its definition, spec 9.3) is queued, to run
   /// where what waits for final entities runs.
   void definitionDone(Decl *Def);
-  /// The end of the translation unit: the define_outside of class
-  /// declarations that got no definition take effect (spec 9.2).
-  void defineOutsideAtEnd();
 
   /// \name What waits for another translation unit (FIX-HOOKS-SERIALIZE)
   /// on_substitution, on_instantiation and on_derived metafunctions and the
