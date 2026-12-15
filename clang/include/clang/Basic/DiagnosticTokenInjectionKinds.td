@@ -69,6 +69,9 @@ def note_ti_input : Note<
   "tokens_between: the second place is before the first|"
   "queue_resume_at: the place is not in the input of this evaluation|"
   "queue_resume_at: the tokens to remove do not have paired brackets}0">;
+def err_ti_wellformed_in_decorator : Error<
+  "'%0' cannot be called in a decorator or a hook: the place its "
+  "'queue_injection' would put tokens at does not exist yet">;
 def note_ti_inject_outside_block : Note<
   "'%0' not evaluated from 'consteval' block">;
 def note_ti_inject_bad_target : Note<
