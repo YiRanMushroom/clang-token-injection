@@ -159,6 +159,31 @@ struct __wire_number {
   constexpr bool operator==(const __wire_number &) const = default;
 };
 
+// Conversions between a floating value and 128 bits made of 64-bit halves:
+// a direct one is a compiler-rt call (__fixunssfti, __floatuntidf, ...) that
+// an MSVC link does not have. __x is an integer below 2^digits.
+template <class _Tp> constexpr unsigned __int128 __wire_u128_of(_Tp __x) {
+  if constexpr (__wire_digits<_Tp> <= 64) {
+    return static_cast<unsigned long long>(__x);
+  } else {
+    const _Tp __p64 = __wire_pow2<_Tp>(64);
+    unsigned long long __hi = static_cast<unsigned long long>(__x / __p64);
+    unsigned long long __lo =
+        static_cast<unsigned long long>(__x - static_cast<_Tp>(__hi) * __p64);
+    return static_cast<unsigned __int128>(__hi) << 64 | __lo;
+  }
+}
+// The value of __m in _Tp, rounded twice when it does not fit (the decoder
+// checks that the value it makes encodes as what it read).
+template <class _Tp> constexpr _Tp __wire_float_of(unsigned __int128 __m) {
+  unsigned long long __hi = static_cast<unsigned long long>(__m >> 64);
+  _Tp __t = static_cast<_Tp>(static_cast<unsigned long long>(__m));
+  // Only then 2^64, which _Float16 does not hold.
+  if (__hi)
+    __t += static_cast<_Tp>(__hi) * __wire_pow2<_Tp>(64);
+  return __t;
+}
+
 // The number __v is: a floating value with its significand an integer below
 // 2^digits (every step multiplies or divides by a power of two and is exact);
 // an integer as it is.
@@ -188,7 +213,7 @@ template <class _Tp> constexpr __wire_number __wire_number_of(_Tp __v) {
         __x *= __pk;
       for (; __x < __bottom; --__n.__e)
         __x *= 2;
-      __n.__m = static_cast<unsigned __int128>(__x);
+      __n.__m = __wire_u128_of(__x);
     }
   } else {
     if constexpr (sizeof(_Tp) > sizeof(unsigned __int128)) {
@@ -842,7 +867,7 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
           __fail(__no);
         constexpr int __k = __wire_step<_Tp>;
         const _Tp __pk = __wire_pow2<_Tp>(__k);
-        __t = static_cast<_Tp>(__n.__m);
+        __t = __wire_float_of<_Tp>(__n.__m);
         long long __e = __n.__e;
         for (; __e >= __k; __e -= __k)
           __t *= __pk;
