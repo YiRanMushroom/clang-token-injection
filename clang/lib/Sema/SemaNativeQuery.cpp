@@ -40,16 +40,17 @@
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/MandatedEvaluation.h"
+#include "clang/Sema/NativeHost.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaNative.h"
+#include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/TokenInjectionHandler.h"
-#include "clang/Sema/SemaProxy.h"
 #include "llvm/ADT/FoldingSet.h"
 #include "llvm/ADT/ScopeExit.h"
-#include "llvm/Support/SaveAndRestore.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Process.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -207,29 +208,17 @@ int hostQuery(const char *In, unsigned long long N, char **Out,
 }
 
 void hostFree(char *P) { std::free(P); }
-
-using HostFn = int (*)(const char *, unsigned long long, char **,
-                       unsigned long long *);
-using HostFreeFn = void (*)(char *);
-
-void getHost(HostFn *F, HostFreeFn *Free) {
-  *F = hostQuery;
-  *Free = hostFree;
-}
 } // namespace
 
 void SemaNative::installInProcessHost() {
   static std::once_flag Once;
   std::call_once(Once, [] {
-    // "<process id>:<address of getHost>": native code finds the host there
-    // (native_query.h __find_host); a child process inheriting it ignores it.
-    std::string V = std::to_string(llvm::sys::Process::getProcessId()) + ":" +
-                    llvm::utohexstr(reinterpret_cast<uintptr_t>(&getHost));
-#ifdef _WIN32
-    _putenv_s("GCPP_NATIVE_HOST", V.c_str());
-#else
-    ::setenv("GCPP_NATIVE_HOST", V.c_str(), 1);
-#endif
+    // In the table the executable exports (NativeHost.h); a compiler
+    // embedded in another program has none: native code finds no host.
+    if (native_host::Table *T = native_host::find()) {
+      T->Free = hostFree;
+      T->Query = hostQuery;
+    }
   });
 }
 

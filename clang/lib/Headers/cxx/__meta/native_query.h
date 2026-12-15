@@ -10,9 +10,10 @@
  *
  * Native side: namespace std::meta::native. A query is a wire_data list
  *   { name, argument... }
- * sent to the compiler through the host the compiler installed in this
- * process (GCPP_NATIVE_HOST, set by the compiler and clang-native-helper;
- * SemaNative.cpp, ClangNativeHelper.cpp). An argument is a list
+ * sent to the compiler through the host table of the executable this code
+ * runs in (__gcpp_native_host, which every clang executable exports and the
+ * compiler and clang-native-helper fill in; clang/Sema/NativeHost.h).
+ * An argument is a list
  * whose first element is its kind:
  *   { "h", handle }            a reflection (native::info)
  *   { "a", handle, handle }    an access_context (scope, designating class)
@@ -47,18 +48,21 @@
 #include <type_traits>
 #include <cstdlib>
 
-// The process id, for __find_host: declared here rather than by including
-// <unistd.h> / <process.h>, which would put the POSIX (or CRT) names into
-// every translation unit that includes <meta>. The declarations match the C
-// libraries' own (pid_t is int on these platforms).
+// The lookup of a symbol of the executable, for __find_host: declared here
+// rather than by including <windows.h> / <dlfcn.h>, which would put their
+// names into every translation unit that includes <meta>. The declarations
+// match the system's own (HMODULE, FARPROC; dlsym).
 #if defined(_WIN32)
-extern "C" int __cdecl _getpid(void);
-extern "C" __declspec(dllimport) unsigned long __stdcall
-GetEnvironmentVariableA(const char *, char *, unsigned long);
+struct HINSTANCE__;
+extern "C" __declspec(dllimport) HINSTANCE__ *__stdcall
+GetModuleHandleW(const wchar_t *);
+using __gcpp_farproc = __INTPTR_TYPE__(__stdcall *)();
+extern "C" __declspec(dllimport) __gcpp_farproc __stdcall
+GetProcAddress(HINSTANCE__ *, const char *);
 #elif defined(__GLIBC__)
-extern "C" int getpid(void) noexcept;
+extern "C" void *dlsym(void *__restrict, const char *__restrict) noexcept;
 #else
-extern "C" int getpid(void);
+extern "C" void *dlsym(void *__restrict, const char *__restrict);
 #endif
 
 namespace std {
@@ -197,42 +201,25 @@ using __host_fn = int (*)(const char *, unsigned long long, char **,
                           unsigned long long *);
 using __host_free_fn = void (*)(char *);
 
-/// The host the compiler installed in this process: the environment
-/// variable GCPP_NATIVE_HOST holds "<process id>:<address of a function that
-/// gives the host's functions>" (an inherited value names another process).
-template <class = void> bool __find_host(__host_fn &__f, __host_free_fn &__free) {
-  using __get_fn = void (*)(__host_fn *, __host_free_fn *);
+/// The host table of the executable (clang/Sema/NativeHost.h), or null in
+/// a program that is no clang executable.
+struct __host_table {
+  __host_fn __query;
+  __host_free_fn __free;
+};
+template <class = void> __host_table *__find_host() {
+  using __get_fn = __host_table *(*)();
 #if defined(_WIN32)
-  // The process environment itself, not the C runtime's copy: a native
-  // library built with another runtime than the compiler's (a debug /MDd
-  // build) took its copy when it was loaded, before the compiler set this.
-  char __buf[64];
-  unsigned long __len =
-      ::GetEnvironmentVariableA("GCPP_NATIVE_HOST", __buf, sizeof __buf);
-  if (__len == 0 || __len >= sizeof __buf)
-    return false;
-  const char *__e = __buf;
+  __get_fn __get = reinterpret_cast<__get_fn>(
+      ::GetProcAddress(::GetModuleHandleW(nullptr), "__gcpp_native_host"));
+#elif defined(__APPLE__)
+  __get_fn __get = reinterpret_cast<__get_fn>(
+      ::dlsym(reinterpret_cast<void *>(-2), "__gcpp_native_host"));
 #else
-  const char *__e = ::std::getenv("GCPP_NATIVE_HOST");
-  if (!__e)
-    return false;
+  __get_fn __get =
+      reinterpret_cast<__get_fn>(::dlsym(nullptr, "__gcpp_native_host"));
 #endif
-  char *__end = nullptr;
-  unsigned long long __pid = ::std::strtoull(__e, &__end, 10);
-#if defined(_WIN32)
-  if (__pid != static_cast<unsigned long long>(::_getpid()))
-#else
-  if (__pid != static_cast<unsigned long long>(::getpid()))
-#endif
-    return false;
-  if (!__end || *__end != ':')
-    return false;
-  unsigned long long __addr = ::std::strtoull(__end + 1, nullptr, 16);
-  __get_fn __get = reinterpret_cast<__get_fn>(static_cast<__UINTPTR_TYPE__>(__addr));
-  if (!__get)
-    return false;
-  __get(&__f, &__free);
-  return __f && __free;
+  return __get ? __get() : nullptr;
 }
 
 /// Sends a query; returns the answer's value (its first element is the
@@ -240,9 +227,14 @@ template <class = void> bool __find_host(__host_fn &__f, __host_free_fn &__free)
 template <class _Dp = void>
 wire_data __ask(const __lazy_t<_Dp, wire_data> &__query) {
   using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
-  static __host_fn __host = nullptr;
-  static __host_free_fn __host_free = nullptr;
-  if (!__host && !__find_host(__host, __host_free))
+  // Looked up once: the executable does not change.
+  static __host_table *const __table = __find_host();
+  if (!__table)
+    throw exception("std::meta::native: this library is not running inside "
+                    "the compiler (the program exports no __gcpp_native_host)");
+  __host_fn __host = __table->__query;
+  __host_free_fn __host_free = __table->__free;
+  if (!__host || !__host_free)
     throw exception("std::meta::native: not called from the compiler (no "
                     "native call is running)");
   __lazy_t<_Dp, ::std::string> __qin;

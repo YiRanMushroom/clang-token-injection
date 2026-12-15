@@ -1,0 +1,55 @@
+# recon/spec/behavior.md 4.4: a native call run in clangd itself asks the
+# compiler through the host table clangd exports (NativeHost.h), as clang's.
+
+# REQUIRES: cxx-stdlib, plugins
+# RUN: rm -rf %t && split-file %s %t && cd %t
+# RUN: clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+# RUN:   --precompile gen.cppm -o gen.pcm
+# RUN: clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+# RUN:   -fPIC -c gen.pcm -o gen.o
+# RUN: clang++ %{cxx-stdlib} -shared gen.o -o libgen%pluginext
+# RUN: sed -e "s|STDLIB|%{cxx-stdlib}|" -e "s|DIR|%/t|g" -e "s|PLUGINEXT|%pluginext|" flags.in > compile_flags.txt
+# RUN: clangd -enable-config=0 --native-calls=in-process -check=%t/main.cpp 2>&1 \
+# RUN:   | FileCheck %s
+# CHECK: All checks completed, 0 errors
+
+#--- gen.cppm
+module;
+#include <meta>
+#include <string>
+export module gen;
+
+consteval std::meta::decorator_result impl(std::meta::info f) {
+  return std::meta::native_consteval_implementation_as(f, "");
+}
+
+export namespace gen {
+@impl std::string name(std::meta::native::info t) {
+  return std::meta::native::identifier_of(t);
+}
+} // namespace gen
+
+#--- main.cpp
+#include <meta>
+#include <string>
+
+consteval std::meta::decorator_result nc(std::meta::info f) {
+  return std::meta::native_consteval_as(f, "");
+}
+
+namespace gen {
+@nc consteval std::string name(std::meta::info);
+} // namespace gen
+
+struct Row {};
+static_assert(gen::name(^^Row) == "Row");
+
+#--- flags.in
+STDLIB
+-std=c++26
+-freflection
+-ftoken-injection
+-fdecorators
+-fnative-module-file=DIR/gen.pcm
+-fnative-macro-lib=DIR/libgenPLUGINEXT
+-fnative-cache-path=DIR/cache
