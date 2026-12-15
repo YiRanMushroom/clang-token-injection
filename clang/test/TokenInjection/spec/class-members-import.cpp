@@ -9,8 +9,10 @@
 // Spec 3a.2 (-fexperimental-macro-support): a class template whose member
 // list is read late, imported from a module or a PCH and specialized in the
 // importer. A macro call in a constructor declaration ran once, where the
-// template is defined; the importer's reads use its expansion (a second run
-// would define counter::ran again). The check that each specialization reads
+// template is defined; the importer's reads use its expansion. A second run
+// would give a different type (Second, as it sees the counter::ran the first
+// run defined), so a constructor taking First shows that only the defining
+// unit's run is used. The check that each specialization reads
 // a guide's constructor as found applies in the importer too.
 
 //--- defs.h
@@ -18,9 +20,15 @@
 using namespace std::meta;
 using seq = token_sequence;
 namespace counter {}
+struct First {};
+struct Second {};
+// The first run defines counter::ran and gives First; a later run, which
+// sees ran, gives Second.
 consteval seq once_impl(seq, seq) {
-  queue_injection(^^counter, ^^{ inline constexpr int ran = 1; });
-  return ^^{ int };
+  bool again = !members_of(^^counter, access_context::unchecked()).empty();
+  if (!again)
+    queue_injection(^^counter, ^^{ int ran = 1; });
+  return again ? ^^{ Second } : ^^{ First };
 }
 consteval once!(...) = once_impl;
 consteval seq field_impl(seq, seq a) { return ^^{ int \(a) = 7; }; }
@@ -47,21 +55,24 @@ module;
 #include "defs.h"
 export module m;
 export using ::Once;
+export using ::First;
 export using ::Skip;
 export using ::counter::ran;
 
 //--- use.cpp
 import m;
-constexpr Once o1{1, 2};
-constexpr Once o2{1L, 2};
-static_assert(o1.n == 7 && o2.n == 7 && ran == 1);
+constexpr Once o1{1, First{}};
+constexpr Once o2{1L, First{}};
+static_assert(o1.n == 7 && o2.n == 7);
+int *rp = &ran;
 int s = sizeof(Skip<int>); // expected-error {{the constructor 'Skip(T)', which a deduction guide was made from, is not read as declared when the member list is read for 'Skip<int>'}}
 
 //--- h.h
 #include "defs.h"
 
 //--- use-pch.cpp
-constexpr Once o1{1, 2};
-constexpr Once o2{1L, 2};
-static_assert(o1.n == 7 && o2.n == 7 && counter::ran == 1);
+constexpr Once o1{1, First{}};
+constexpr Once o2{1L, First{}};
+static_assert(o1.n == 7 && o2.n == 7);
+int *rp = &counter::ran;
 int s = sizeof(Skip<int>); // expected-error {{the constructor 'Skip(T)', which a deduction guide was made from, is not read as declared when the member list is read for 'Skip<int>'}}
