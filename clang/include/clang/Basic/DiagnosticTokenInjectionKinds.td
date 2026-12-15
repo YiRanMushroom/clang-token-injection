@@ -439,6 +439,11 @@ def err_ti_macro_expr_no_match : Error<
 def err_ti_macro_expr_ambiguous : Error<
   "call of macro %0 is ambiguous">;
 def err_ti_macro_undeclared : Error<"there is no macro %0">;
+def warn_ti_hidden_by_added_member : Warning<
+  "'%0' refers to '%1', found at the definition; %2 has its own '%0', added "
+  "by %select{decorator '%4'|a consteval block|an on_derived hook}3; write "
+  "'this->%0' to use it">, InGroup<DiagGroup<"gcpp-hidden-by-added-member">>;
+def note_ti_added_member : Note<"%0 is added here">;
 def err_ti_found_from_block : Error<
   "explicit qualification required to use member %0: a consteval block of the "
   "class template adds it, so it is named as a member of a dependent base "

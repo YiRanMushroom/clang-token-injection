@@ -668,6 +668,13 @@ public:
   /// function the lambda is in. What a lambda captures is decided by the
   /// expression as written, so it is not captured: reports that, naming the
   /// variable and the macro. True if it did.
+  /// Spec 3a.3 (WARN-BASE-MEMBER-HIDDEN-LATER): \p Bound, named unqualified
+  /// at \p Loc in a member body of a class template, was found at the
+  /// definition in a base or a namespace; if the specialization being
+  /// instantiated now has a member of that name that its pattern does not
+  /// declare (added by a decorator, an on_derived hook or a consteval block),
+  /// warns, unless \p Bound is virtual and the added member overrides it.
+  void warnIfHiddenByAddedMember(const NamedDecl *Bound, SourceLocation Loc);
   bool diagnoseUncapturedInOperatorExpansion(DeclarationName Name,
                                              SourceLocation Loc);
   /// Whether the base that add_base adds to \p RD depends on a template
