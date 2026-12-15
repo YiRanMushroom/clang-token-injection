@@ -211,5 +211,22 @@ static_assert(rest_list(1, 2.5, 1) == 3 * 41);
 template <class... Ts> constexpr int rest_fold(Ts... ts) { return (rest!(ts) * 10 + ...); }
 static_assert(rest_fold(1, 2.5) == 40);
 
+// A receiver macro in a copy: its receiver is that copy's element
+// (each copy after the first has locations of its own), in a body, a member
+// list and a variable template's initializer.
+struct RV { int v; };
+consteval seq twov(seq r, seq) { return ^^{ ((\(r)).v * 10 + (\(r)).v) }; }
+consteval twov!(this auto&&, ...) = twov;
+template <class... Ts> constexpr int rfold(Ts... ts) { return ((ts).twov!() + ...); }
+static_assert(rfold(RV{1}, RV{2}, RV{3}) == 66);
+template <class... Ts> constexpr int rlist(Ts... ts) { return sum(ts.twov!()...); }
+static_assert(rlist(RV{1}, RV{2}) == 33);
+template <int... Ns> struct RL {
+  static constexpr int v = (RV{Ns}.twov!() + ...);
+};
+static_assert(RL<1, 4>::v == 55);
+template <int... Ns> constexpr int rvar = sum(RV{Ns}.twov!()...);
+static_assert(rvar<2, 3> == 55);
+
 // '^^' reflects the type a macro call expands to.
 static_assert(^^typ!(1L) == ^^long long);

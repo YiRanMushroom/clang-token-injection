@@ -98,7 +98,8 @@ template <class T, class... Ts> int recv_region(T t, Ts... ts) {
 int main() {
   if (opk(V{1}, V{2}) != 205) __builtin_abort();
   if (opk_region(A{10}, V{1}, V{2}) != 15) __builtin_abort();
-  // recv_region and recv: FIX-PACK-COPY-RECEIVER-FOLD (17 and 7 with the option).
+  if (recv_region(A{10}, A{1}, A{2}) != 16) __builtin_abort();
+  if (recv(A{1}, A{2}) != 6) __builtin_abort();
   if (f(1, 2.0, 'c') != 3) __builtin_abort();
   if (f() != 0) __builtin_abort();
   if (mixed(1, 2.0, 'c') != 5) __builtin_abort();
